@@ -105,17 +105,27 @@ Routed to `orbit-identity` (projected in `orbit-board` and `orbit-notify`).
 
 Routed to `orbit-identity`. All `comment.*` calls require `orbit-comments` to be enabled (`PLUGIN_DISABLED` otherwise). Note that permanent comment deletion is human-only and has no `comment.remove` operation.
 
+From 0.1.0 agents write comments through `comment.post`, `comment.reply` and `comment.state`, which require `agent: { harness, model }` (each 1–40 characters, no line breaks, control characters or `@`); the bridge derives `authors: ["agent", <operator>]` itself and the operator's rights apply. `comment.add`, `comment.edit` and `comment.resolve` accept the same optional `agent`. The agent, the plural authors, each comment's origin and the extended anchor live in provenance records (`<store>/log/provenance/<YYYY-MM>/<event-id>.json`), which builds before 0.1.0 never read; see CONTRACT.md, "Comment provenance and agents (0.1.0)".
+
 | Operation | Parameters | Result Summary | Notes |
 | --- | --- | --- | --- |
-| `comment.query` | `{ path?, status?: "open" \| "resolved" \| "all", author?, mention?, limit? }` | `{ threads: [...] }` | Lists comment threads and replies with anchor state (`attached`, `orphaned`). |
-| `comment.capture` | `{ path, quote, heading?, lineHint? }` | `{ anchor }` | Computes a resilient quote + context anchor descriptor before `comment.add`. |
-| `comment.add` | `{ path, body, anchor?, parentId? }` | `{ thread, comment }` | Starts a new anchored thread on `path` or appends a reply to `parentId`. |
-| `comment.edit` | `{ id, body }` | `{ comment }` | Edits an existing comment authored by the active operator. |
-| `comment.resolve` | `{ threadId, resolved?: boolean, note? }` | `{ thread }` | Resolves or reopens a comment thread. |
-| `comment.reattach` | `{ threadId, anchor }` | `{ thread }` | Re-binds an orphaned thread to a current text selection anchor. |
-| `comment.open` | `{ threadId }` | `{ opened: true, path }` | Opens the note and scrolls the margin rail to `threadId`. |
-| `comment.react` | `{ id, emoji, remove?: boolean }` | `{ reactions }` | Toggles an emoji reaction on a comment. |
-| `comment.reactions` | `{ id }` | `{ reactions }` | Returns aggregated reaction counts and actors for comment `id`. |
+| `comment.query` | `{ path?, member?, text? }` (`member` takes `@me`) | `[topic]` | Posts topics: task, decision and document threads with their comments (see CONTRACT.md, Posts topics). Archived threads are left out. |
+| `comment.capture` | `{ path, expectedHash, from, to, mode?: "text" \| "structure" }` | `anchor` | `expectedHash` is the workspace document hash; offsets are UTF-16 offsets of the saved text (LF, no BOM); `from === to` captures the whole document. Fails with "Save and reindex the document before capturing a comment." for a page the index has not seen yet. Prefer `comment.select` and `comment.post`. |
+| `comment.add` | `{ topicKind: "document" \| "task" \| "decision", topicId?, text, parentId?, anchor?, expectedSourceHash?, expectedTopicHeads?, expectedParentHeads?, agent? }` | `comment` record | A new document thread omits `topicId` and gives `anchor` (from `comment.capture`) and `expectedSourceHash`; a reply gives `topicId`, `parentId` and the heads. Prefer `comment.post` and `comment.reply`. |
+| `comment.edit` | `{ id, patch: { text? \| deleted? }, expectedHeads, expectedTopicHeads, expectedSourceHash?, agent? }` | `comment` record | Own comments only (an admin may change `deleted`, never `text`). |
+| `comment.resolve` | `{ id, resolved: boolean, expectedHeads, expectedTopicHeads?, expectedSourceHash?, agent? }` | `comment` record | Resolves or reopens a thread root (its owner or an admin). Prefer `comment.state`. |
+| `comment.reattach` | `{ id, anchor, expectedHeads, expectedSourceHash }` | `comment` record | The root's owner (or an admin) re-binds a thread to a newly captured anchor. |
+| `comment.open` | `{ id, source? }` | navigation result | Opens the comment's thread (document threads in their note); `source: true` opens the source line. |
+| `comment.react` | `{ id, value: "like" \| "dislike" \| "neutral", expectedHeads, expectedCommentHeads, expectedTopicHeads, expectedSourceHash?, resolve? }` | `reaction` record | The operator's own reaction; `expectedHeads` of the own reaction (`[]` the first time). |
+| `comment.reactions` | `{ id }` | `{ like, dislike, own, excluded }` | Counts per comment; `own` is the operator's reaction. |
+| `comment.threads` | `{ path?, state?: "open" \| "resolved" \| "all", author?, writer?: "agent" \| "human" \| "any", since?, limit?: 1-100, cursor? }` | `{ threads, next, total, revision }` | From 0.1.0. The read model: per thread its selected content, position (`anchor.mode`, `block`, `headings`, `startLine`/`endLine` from 1, `detached`, `fallback`), state and every comment with `authors`, `agent`, times, reactions, `origin` (the version and passage it was written against) and `changes`. One call per document with `path`; page the vault with `cursor`. |
+| `comment.thread` | `{ id }` | `{ thread }` fields | From 0.1.0. One thread of the read model by its root ID. |
+| `comment.select` | `{ path, selector }` | `{ path, documentHash, mode, from, to, startLine, endLine, quote, length }` | From 0.1.0. Shows what a selector picks without writing. Selectors: `{quote, prefix?, suffix?, occurrence?}`, `{start: {quote,…}, end: {quote,…}}`, `{lines: {from, to}}`, `{heading: [titles]}`, `{block: {kind, heading?, occurrence?}}`, `{document: true}`. |
+| `comment.post` | `{ path, selector, text, agent: { harness, model } }` | thread | From 0.1.0. A new thread written by the agent for the operator: `authors: ["agent", <operator>]`, the operator's rights. Ambiguous or missing selectors fail with `ORBIT_COMMENT_SELECTOR_AMBIGUOUS` or `ORBIT_COMMENT_SELECTOR_NOT_FOUND` and list the candidates (JSON after `Candidates: `). |
+| `comment.reply` | `{ threadId, parentId?, text, agent, expectedHeads }` | thread | From 0.1.0. Replies to the root or to `parentId`; `expectedHeads` of the comment answered, from the read model. |
+| `comment.state` | `{ id, resolved? \| deleted?, agent, expectedHeads }` | thread | From 0.1.0. Resolve or reopen a thread root, or soft-delete or restore a comment, as its owner (or an admin) would; the change names the agent. |
+| `comment.format.get` | `{}` | `{ format, formatBy, formatAt, ready, blocking, members }` | From 0.1.0. The team's comment format (1: authors and agents beside the records; 2: in the records) and which devices read format 2. |
+| `comment.format.set` | `{ format: 2, force? }` | same as get | From 0.1.0. Maintainers only. Turns comment format 2 on; refused with `CONFLICT` while a recently seen device runs an older build, unless `force: true`. |
 | `review.list` | `{ status?: "pending" \| "approved" \| "changes_requested" \| "all", reviewer?, path? }` | `{ reviews: [...] }` | Lists page review requests (`status: review` notes and explicit reviewer requests). |
 | `review.timeline` | `{ path }` | `{ path, rounds: [...] }` | Returns full review request, verdict, and revision history for `path`. |
 | `review.request` | `{ path, reviewers: string[], note? }` | `{ review }` | Requests human review on `path` and emits review notifications to `reviewers`. |
@@ -147,7 +157,9 @@ Routed to `orbit-notify`.
 | Operation | Parameters | Result Summary | Notes |
 | --- | --- | --- | --- |
 | `notify.list` | `{ view?: "inbox" \| "todo" \| "activity" \| "archived", unreadOnly?: boolean, kind?, limit? }` | `{ items: [...], unreadCount, todoCount }` | Lists deduplicated notices (`mention`, `assignment`, `review`, `vote`, `reply`, `verdict`) or activity items for the active operator. |
-| `notify.review` | `{ path? }` | `{ pending: [...] }` | Lists pending page reviews awaiting the active operator's verdict or follow-up. |
+| `notify.review` | `{ summary, paths?, decisions?, tasks?, key?, agent?, title?, body?, to?, days? }` | `{ id, notice, status }` | An agent asks its operator to review finished work: writes a notice from the operator's agent (authors `["agent", <operator>]`) and, when the operator is a recipient (the default), records the agent row with its banner at once. `agent` is `{ harness, model }` (two labels of at most 40 characters, no line breaks, no `@`). Without a `key` the content is the key, so a repeated request is a `duplicate`. |
+| `notify.notice` | `{ agent, body, to?, title?, paths?, tasks?, decisions?, key?, days? }` | `{ notice, status }` or the `notify.review` result when the operator is a recipient | 0.1.0. Posts a notice on the message board: `to` is `"*"` (everyone) or member logins (default the operator); `agent` is required; `body` 1–2,000 characters; shown for `days` (1–90, default 30). The member is always the operator: a caller never chooses it. Recipients see it in Notify's **Notices** and on Board's **Message board** with the three tags `@<harness>/<model>`, `@Agent`, `@<operator>`. |
+| `notify.withdraw` | `{ notice }` | `{ withdrawn }` | 0.1.0. Removes a notice the operator sent; another member's notice is refused. |
 | `notify.read` | `{ ids?: string[], all?: boolean }` | `{ updated: number }` | Updates read marks in `Collaboration/state/accounts/<login>/notify--<device>.json`. |
 | `notify.archive` | `{ ids: string[] }` | `{ archived: number }` | Archives completed notification items out of the primary inbox. |
 | `notify.restore` | `{ ids: string[] }` | `{ restored: number }` | Restores archived notification items back to the inbox. |
@@ -188,6 +200,7 @@ Routed to `orbit-identity`.
 | `journal.receipts` | `{ path?, actor?, limit? }` | `{ receipts: [...] }` | Lists local/shared recovery snapshots recorded before edits, merges, or normalizations. |
 | `journal.restore` | `{ receiptId, targetPath? }` | `{ restored: true, path, sha256 }` | Restores a file from `receiptId` after checking `editRefusal` and recording a pre-restore receipt. |
 | `journal.capacity` | `{}` | `{ hotBytes, coldBytes, receiptCount, budgetBytes }` | Reports hot event/history footprint and packed archive size under `Collaboration/log/`. |
+| `journal.held` | `{}` | `{ files, records, ignored }` | 0.1.0: the event files, records and stray names this device set aside instead of stopping the journal (paths, IDs and reasons only). A held record is out of every list and refuses writes; a record "needs a newer build" when a newer Orbit wrote it. |
 | `journal.cold` | `{ limit? }` | `{ archives: [...] }` | Lists compacted cold journal bundles. |
 | `journal.thaw` | `{ archiveId, receiptId? }` | `{ entries: [...] }` | Inspects receipts inside a cold archive without overwriting live vault notes. |
 | `journal.compact` | `{ dryRun?: boolean }` | `{ moved, bytesSaved, dryRun }` | Moves aged hot journal blobs into deduplicated cold archives (`dryRun` defaults to `true`). |
@@ -212,3 +225,17 @@ Refusals carry `error.code`: `invalid` (a missing, malformed or unknown field, o
 ```json
 {"operation":"cards.switch","path":"Notes/Reading list.md","line":12,"card":true}
 ```
+
+## 13. Document Lifecycle Operations
+
+Routed to `orbit-identity` (0.1.0). Every write accepts per-item `choices` (`{ "<kind>:<id>": "keep" | "archive" | "delete", "attachment:<path>": … }`) and defaults to a dry run that returns the full impact. Operations that an agent applies carry `agent: { harness, model }` (contract C1) in the operation record. Records hold paths, IDs, logins and times only ([CONTRACT: Document references and lifecycle operations](../../../Obsidian/orbit-collab-core/CONTRACT.md#document-references-and-lifecycle-operations)).
+
+| Operation | Parameters | Result Summary | Notes |
+| --- | --- | --- | --- |
+| `lifecycle.impact` | `{ action?: "archive" \| "delete", paths, choices? }` | `{ affected, documents, counts, items, followers, shared, attachments, links }` | What archiving or deleting the files or folders takes with it; changes nothing. |
+| `lifecycle.scan` | `{}` | `{ at, counts, findings }` | Dangling pointers, orphans, cycles, leaks, unused attachments and stuck operations. |
+| `lifecycle.settle` | `{ choices?, agent?, dryRun?: boolean }` | `{ dryRun, impact, operation }` | Items whose documents were archived or deleted elsewhere; applying records one operation (`dryRun` defaults to `true`). |
+| `lifecycle.collect` | `{ dryRun?: boolean, shared?: boolean }` | `{ dryRun, positions, temporary, provenance, left }` | Removes only derived and disposable data (`dryRun` defaults to `true`); `shared` (maintainers) also removes provenance records whose journal record has been gone for 30 days, in one commit. |
+| `document.archive` | `{ paths, choices?, to?, agent?, dryRun?: boolean }` | `{ dryRun, operation, impact }` | Archives into `Archive/<date>-<topic>/<path>` (or `to` for one path); Orbit Sync is paused so the team receives one commit. |
+| `document.delete` | `{ paths, choices?, agent?, dryRun?: boolean }` | `{ dryRun, operation, impact }` | Trashes the documents; `delete` choices purge decisions and threads with receipts (owner or admin). |
+| `document.restore` | `{ path? , operation?, dryRun?: boolean }` | `{ dryRun, operations, moves, missing }` | Moves archived documents back and undoes the operation's flags, fields and receipts; a deleted document must come back from the trash or Git first. |

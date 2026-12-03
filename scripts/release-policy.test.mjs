@@ -80,6 +80,7 @@ test('Orbit Collab has a suite version over plugin versions; Split Explorer cont
     for (const lang of ['', '.zh-CN']) f.write(`${directory}/CHANGELOG${lang}.md`, `## ${versions[directory]} — 2026-10-09\n\n- Fixture release.\n`);
   }
   suite('0.0.3');
+  f.write('Obsidian/install.sh', '#!/bin/sh\n');
   f.commit();
   const result = f.check({ base: released, branch: 'orbit-collab', tag: 'orbit-collab-v0.0.3' });
   assert.equal(result.tool, 'orbit-collab');
@@ -98,6 +99,11 @@ test('Orbit Collab has a suite version over plugin versions; Split Explorer cont
   f.write('Obsidian/orbit-identity/src/plugin.js', 'const BUILD = "2026.10.09";\n');
   f.write('Obsidian/split-explorer/manifest.json', JSON.stringify({ id: 'orbit-split-explorer', version: '0.0.6' })); f.commit();
   assert.throws(() => f.check({ base: released, branch: 'orbit-collab' }), /manifest.json must match/);
+});
+test('the Team edition owns the vault installer Obsidian/install.sh, which no other tool may release', t => {
+  assert.deepEqual(TOOLS['orbit-collab'].paths, ['Obsidian/install.sh']);
+  const f = fixture(t); f.tool('orbit-personal', '0.0.1'); f.write('Obsidian/install.sh', '#!/bin/sh\n'); f.commit();
+  assert.throws(() => f.check({ branch: 'orbit-personal' }), /exactly one tool/);
 });
 test('initial Pi Metrics release uses its own branch and zero baseline', t => {
   const f = fixture(t); f.tool('pi-metrics', '0.0.1'); f.commit();

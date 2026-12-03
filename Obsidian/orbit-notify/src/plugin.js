@@ -3,8 +3,8 @@ const { Plugin, PluginSettingTab, Setting, Notice, TFile, parseYaml } = require(
 const { createNotifier } = require("../../orbit-collab-core/native-notification");
 const { documentLifecycle, boundDecision } = require("../../orbit-collab-core/notifications");
 const { NotificationDelivery, initialState, validRows, quote, plainTitle, rowId, KINDS } = require("../../orbit-collab-core/notifications");
-const { todoSection, activitySection } = require("../../orbit-collab-core/notify-sections");
-const { archivedPath, hiddenPath, protectedPath, safePath, mentionSpans, splitFrontmatter } = require("../../orbit-collab-core/markdown");
+const { todoSection, activitySection, legacyPaneOf, TODO_SECTIONS, ACTIVITY_SECTIONS } = require("../../orbit-collab-core/notify-sections");
+const { archivedPath, hiddenPath, protectedPath, safePath, mentionSpans, splitFrontmatter, digest } = require("../../orbit-collab-core/markdown");
 const { mayResend, mentionText } = require("../../orbit-collab-core/activity");
 const { configurePermissions } = require("../../orbit-collab-core/permissions");
 const { decisionState } = require("../../orbit-core/collab/decisions-tally");
@@ -32,6 +32,7 @@ const { ReminderView } = require("./view");
 const { Lists } = require("./todos");
 const { Navigation } = require("./navigate");
 const { Releases } = require("./releases");
+const noticesModule = () => require("./notices");
 const { BulletinView, Bulletin, BULLETIN, bulletinState } = require("./bulletin");
 const { Stats } = require("./stats-data");
 
@@ -144,7 +145,7 @@ registerCatalogs([
 const SNAPSHOT_MS = 30000;
 const IDENTITY_READY = "identity:reminders";
 const RIBBON_TITLE = "Orbit Notify";
-const QUIET_STORE_PLACES = new Set(["accounts", "devices", "anchors", "index", "conflicts", "boards", "diagnostics", "explorer", "history", "historyPacks", "reports", "catalog"]);
+const QUIET_STORE_PLACES = new Set(["accounts", "devices", "anchors", "index", "conflicts", "boards", "diagnostics", "explorer", "history", "historyPacks", "reports", "catalog", "provenance", "provenancePacks", "staging", "capabilities", "commentFormat"]);
 const notReady = (message, extra = {}) => Object.assign(new Error(message), { notReady: true, ...extra });
 const OPEN_IN = ["reuse", "current", "tab"];
 const OPEN_IN_LABELS = { reuse: "Go to the tab that shows it, else use the current tab", current: "Open in the current tab", tab: "Open in a new tab" };
@@ -153,13 +154,14 @@ const PERMISSION = { granted: "System notifications: allowed", denied: "System n
 const KIND_SETTINGS = [
   ["mention", "Mentions and assignments", "Someone mentions you or @all, asks for your decision, or assigns a page or task to you."],
   ["task", "Task updates", "A task you created or assigned was completed."],
-  ["comment", "Comments", "Comments on your text, pages, tasks or decisions, replies to you, and replies in threads you joined."],
+  ["comment", "Discussions", "Comments on your text, pages, tasks or decisions, replies to you, and replies in threads you joined."],
   ["edit", "Edits", "Another member edits text you wrote or a page you own."],
   ["decision", "Decision results", "A decision you could vote on has an outcome."],
   ["review", "Agent page reviews", "An agent page waits for your review or re-review, or a reviewer asks for changes to your page."],
-  ["agent", "Agent notices", "Your own agent session finished a task and asks you to review it."],
+  ["agent", "Notices", "Announcements to everyone, messages to you, and your own agents' reports."],
 ];
-const REVIEW_FIELDS = ["operation", "summary", "paths", "decisions", "tasks", "key"];
+const REVIEW_FIELDS = ["operation", "summary", "paths", "decisions", "tasks", "key", "to", "title", "body", "days", "agent"];
+const NOTICE_FIELDS = ["operation", "to", "title", "body", "paths", "decisions", "tasks", "key", "days", "agent"];
 const PRIORITY = { urgent: ["Urgent", "red"], high: ["High", "orange"], medium: ["Medium", "yellow"], low: ["Low", "gray"] };
 const TASK_STATUS = { backlog: ["Backlog", "gray"], todo: ["To do", "gray"], "in-progress": ["In progress", "yellow"], "in-review": ["In review", "purple"], done: ["Done", "green"], canceled: ["Canceled", "gray"] };
 const VOTE_PHASE = { draft: ["Draft", "gray"], voting: ["Voting", "purple"], ended: ["Ended", "gray"], closed: ["Closed", "gray"] };
@@ -285,6 +287,10 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       markRead: (ids, read = true) => this.markReadIds(ids, read), archive: ids => this.archiveIds(ids), restore: ids => this.restoreIds(ids),
       actions: id => this.menuActions(id), runAction: (id, action) => this.runMenuAction(id, action),
       mentionTimes: ids => this.mentionTimes(ids),
+      sections: () => this.sections(),
+      notices: () => this.noticeBoard(),
+      postNotice: input => this.postNotice({ to: input?.to, title: input?.title, body: input?.body, paths: input?.paths, days: input?.days }),
+      withdrawNotice: id => this.withdrawNotice(id),
       testBanner: () => this.sendTest(),
       provide: (id, provider) => this.provided.provide(id, provider), withdraw: id => this.provided.withdraw(id) });
     this.startCount();
@@ -396,9 +402,13 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
         const paths = [file?.path, oldPath].filter(path => typeof path === "string");
         if (name !== "modify" && (file?.extension === "md" || paths.some(path => path.endsWith(".md")))) this.statsVersion = (this.statsVersion || 0) + 1;
         if (paths.some(path => path === this.syncConfigPath())) this.maintainersMemo = null;
-        const releasesPrefix = `${place("releases")}/`;
+        const releasesPrefix = `${place("releases")}/`, noticesPrefix = `${place("notices")}/`;
         if (paths.some(path => path.startsWith(releasesPrefix))) {
           this.invalidateReleases?.();
+          this.schedule({ releases: true });
+        }
+        if (paths.some(path => path.startsWith(noticesPrefix))) {
+          this.invalidateNotices();
           this.schedule({ releases: true });
         }
       }));
@@ -534,10 +544,12 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const signature = root ? await readGitHeadSignature(root) : "";
     if (!this.active || (signature && signature === (pulled ? this.lastPulledSig : this.lastKnownHeadSig))) return;
     if (signature) { this.lastKnownHeadSig = signature; if (pulled) this.lastPulledSig = signature; }
-    const releasesPrefix = `${place("releases")}/`;
+    const releasesPrefix = `${place("releases")}/`, noticesPrefix = `${place("notices")}/`;
     const feed = !own && (paths === null || paths.some(path => this.feedPath(path)));
-    const releases = paths === null || paths.some(path => typeof path === "string" && path.startsWith(releasesPrefix));
+    const notices = paths === null || paths.some(path => typeof path === "string" && path.startsWith(noticesPrefix));
+    const releases = notices || paths.some(path => typeof path === "string" && path.startsWith(releasesPrefix));
     if (releases) this.invalidateReleases?.();
+    if (notices) this.invalidateNotices();
     if (pulled) this.epoch++;
     this.resetPollBackoff();
     if (feed || releases || pulled) this.schedule({ feed, releases });
@@ -697,9 +709,15 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   tab() { return this.store().get("ui:tab") === "todo" ? "todo" : "activity"; }
   setTab(id) { this.store().set("ui:tab", id === "todo" ? "todo" : "activity"); this.changed(); }
-  paneOpen(tab, id, last = false) { const value = this.device.panes?.[tab]?.open?.[id]; return typeof value === "boolean" ? value : !last; }
+  paneOpen(tab, id, last = false) {
+    const open = this.device.panes?.[tab]?.open || {}, value = Object.hasOwn(open, id) ? open[id] : open[legacyPaneOf(id)];
+    return typeof value === "boolean" ? value : !last;
+  }
   setPaneOpen(tab, id, open) { this.savePanes(tab, item => ({ ...item, open: { ...item.open, [id]: Boolean(open) } })); }
-  paneShare(tab, id) { const value = this.device.panes?.[tab]?.shares?.[id]; return Number.isFinite(value) ? value : 1; }
+  paneShare(tab, id) {
+    const shares = this.device.panes?.[tab]?.shares || {}, value = Object.hasOwn(shares, id) ? shares[id] : shares[legacyPaneOf(id)];
+    return Number.isFinite(value) ? value : 1;
+  }
   setPaneShares(tab, shares) {
     const clean = Object.fromEntries(Object.entries(shares).filter(([id, value]) => PANE_ID.test(id) && Number.isFinite(value)).map(([id, value]) => [id, Math.min(Math.max(value, SHARE_MIN), SHARE_MAX)]));
     this.savePanes(tab, item => ({ ...item, shares: { ...item.shares, ...clean } }));
@@ -732,8 +750,9 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     let open = 0, unread = 0;
     try {
       const { rows, api, actor } = await this.snapshot();
-      const list = this.todoList(rows, api, actor, Date.now(), { record: false }).open;
+      const lists = this.todoList(rows, api, actor, Date.now(), { record: false }), list = lists.open;
       open = list.length; unread = list.filter(row => !this.todoRead(row.id)).length; this.lastCount = { actor, open, unread };
+      this.publishSections(actor, list, this.activityEntries(actor, api, rows, { record: false }));
     } catch {
       const actor = this.provider()?.getActor?.();
       if (actor && this.lastCount?.actor === actor) { ({ open, unread } = this.lastCount); } else { open = 0; unread = 0; }
@@ -743,6 +762,19 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     el.textContent = t("To-do {count}", { count: open });
     const tip = t("{open} open to-dos, {unread} unread", { open, unread });
     el.setAttribute("aria-label", tip);
+  }
+  publishSections(actor, todo, activity) {
+    const todoCounts = Object.fromEntries(TODO_SECTIONS.map(id => [id, 0])), activityCounts = Object.fromEntries(ACTIVITY_SECTIONS.map(id => [id, 0]));
+    for (const row of todo) todoCounts[todoSection(row) || "tasks"] += 1;
+    for (const entry of activity) if (!entry.read) activityCounts[activitySection(entry)] += 1;
+    const next = Object.freeze({ actor, todo: Object.freeze(todoCounts), activity: Object.freeze(activityCounts) });
+    if (JSON.stringify(next) === JSON.stringify(this.sectionCounts || null)) return;
+    this.sectionCounts = next;
+    if (this.active) this.app.workspace.trigger("orbit-notify:counts", next);
+  }
+  sections() {
+    const actor = this.provider()?.getActor?.();
+    return actor && this.sectionCounts?.actor === actor ? this.sectionCounts : null;
   }
   async refresh({ force = false, feed = true, releases = force } = {}) {
     if (!this.delivery) throw new Error(this.lastError || "Notification receipts are unavailable.");
@@ -766,6 +798,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       await this.ensureAccount(actor, api);
       if (runFeed) await this.runFeed(actor, api, forced);
       await this.ingestReleases(actor, api, { force: forced || runReleases });
+      await this.ingestNotices(actor, api, { force: forced || runReleases });
       if (this.journalBehind(actor, api)) { try { await api.refresh(); } catch (failure) { this.logger?.warn("notify.journal-refresh-failed", { error: failure?.name || "Error" }); } }
       const snapshot = await this.snapshot({ fresh: forced || runReleases });
       if (snapshot.actor !== actor || snapshot.api !== api) { this.cycles.again(); return; }
@@ -934,6 +967,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const task = id => { const found = record(api, "task", id); return { kind: "task", id, title: found?.values?.title || "", path: found?.source?.path || "", unavailable: !found }; };
     const decision = id => { const found = record(api, "decision", id); return { kind: "decision", id, title: found?.values?.title || "", unavailable: !found }; };
     if (row.kind === "notice") return { kind: "none" };
+    if (row.kind === "message") { const item = this.noticeOf(row); return { kind: "notice", id: item?.record.id || "", path: row.path, title: item ? item.record.title || plainTitle(item.record.body, 120) : "", unavailable: !item }; }
     if (row.kind === "release") { const record = this.releaseOf(row.path); return { kind: "release", path: row.path, title: record?.title || "", unavailable: !record }; }
     if (row.kind === "agent") return row.paths?.length ? page(row.paths[0]) : row.decisions?.length ? decision(row.decisions[0]) : row.tasks?.length ? task(row.tasks[0]) : { kind: "none" };
     if (row.kind === "assignment" && row.topicKind === "task") return task(row.topicId);
@@ -988,6 +1022,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (activity) {
       const target = facts.target = this.target(row, api);
       if (target.kind === "none") return facts;
+      if (target.kind === "notice") { facts.item = facts.title = target.title; return facts; }
       if (target.kind === "release") {
         const record = this.releaseOf(row.path);
         facts.item = facts.title = record?.title || "";
@@ -1075,6 +1110,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       return comment && !comment.values.deleted && typeof comment.values.text === "string"
         ? { text: comment.values.text, sourcePath: this.topicPath({ topicKind: row.kind === "document" ? "document" : row.kind, topicId: row.targetId, path: row.sourcePath }, api) } : null;
     }
+    if (row.kind === "message") { const item = this.noticeOf(row); return item ? { text: item.record.body, sourcePath: "" } : null; }
     if (row.kind === "agent") return row.summary ? { text: row.summary, sourcePath: row.paths?.[0] || "" } : null;
     if (row.kind === "comment") await this.thawed(api, "comment", row.commentId);
     if (row.kind === "decision") await this.thawed(api, "decision", row.decisionId || row.topicId);
@@ -1226,6 +1262,12 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   async request(input) {
     if (!input || typeof input !== "object" || Array.isArray(input) || typeof input.operation !== "string") throw new Error("Provide a JSON request object with an operation.");
     if (input.operation === "notify.review") return this.reviewRequest(input);
+    if (input.operation === "notify.notice") return this.noticeRequest(input);
+    if (input.operation === "notify.withdraw") {
+      const unknown = Object.keys(input).filter(key => !["operation", "notice"].includes(key));
+      if (unknown.length) throw new Error(`Unknown notify.withdraw fields: ${unknown.join(", ")}.`);
+      return this.withdrawNotice(input.notice);
+    }
     if (input.operation === "notify.list") return this.listRequest();
     if (input.operation === "notify.stats") return this.statsRequest(input);
     if (input.operation === "notify.resend") {
@@ -1251,7 +1293,9 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const list = this.checkIds(ids);
     if (typeof read !== "boolean") throw new Error("read must be true or false.");
     const { actor, api, rows: reminders } = await this.snapshot(), activity = this.activityMap(actor, api, reminders);
-    const rows = list.filter(id => activity.has(id) && activity.get(id).read !== read), todos = list.filter(id => !activity.has(id) && this.todoRead(id, actor) !== read);
+    const notices = new Map((this.noticeBoard(actor)?.items || []).filter(item => item.row).map(item => [item.row, item]));
+    const rows = list.filter(id => (activity.has(id) ? activity.get(id).read !== read : notices.has(id) && notices.get(id).read !== read));
+    const todos = list.filter(id => !activity.has(id) && !notices.has(id) && this.todoRead(id, actor) !== read);
     if (rows.length) this.markActivity(rows, read, actor);
     if (todos.length) this.markTodos(todos, read, { actor });
     return { updated: rows.length + todos.length };
@@ -1279,39 +1323,44 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (!entry) throw new Error("This action is not available for that to-do.");
     entry.run(); return { ran: action };
   }
-  async reviewRequest(input) {
-    if (!this.delivery) throw new Error("Notification state is unavailable. Review Orbit Notify before requesting a review.");
+  async reviewRequest(input) { return this.noticeRequest(input, { review: true }); }
+  async noticeRequest(input, { review = false } = {}) {
+    if (!this.delivery) throw new Error("Notification state is unavailable. Review Orbit Notify before sending a notice.");
     const api = this.provider(), actor = api?.getActor();
-    if (!actor || !this.current(actor, api)) throw new Error("No current Orbit identity: enable Orbit Identity with the operator's Git identity and resolve its diagnostics before notify.review.");
-    const unknown = Object.keys(input).filter(key => !REVIEW_FIELDS.includes(key));
-    if (unknown.length) throw new Error(`Unknown notify.review fields: ${unknown.join(", ")}.`);
-    const summary = typeof input.summary === "string" ? input.summary.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").trim() : "";
-    if (!summary || summary.length > 200) throw new Error("summary must be 1–200 characters.");
+    if (!actor || !this.current(actor, api)) throw new Error(`No current Orbit identity: enable Orbit Identity with the operator's Git identity and resolve its diagnostics before ${input.operation}.`);
+    const unknown = Object.keys(input).filter(key => !(review ? REVIEW_FIELDS : NOTICE_FIELDS).includes(key));
+    if (unknown.length) throw new Error(`Unknown ${input.operation} fields: ${unknown.join(", ")}.`);
+    if (!review && input.agent === undefined) throw new Error("agent is required: { harness, model } names the agent session that sends the notice.");
+    const summary = typeof input.summary === "string" ? input.summary.replace(/[\x00-\x1f\x7f-\x9f]/g, " ").trim() : "";
+    if (review && (!summary || summary.length > 200)) throw new Error("summary must be 1–200 characters.");
     const list = (name, max) => {
       const value = input[name] ?? [];
       if (!Array.isArray(value) || value.length > 20 || value.some(item => typeof item !== "string" || !item || item.length > max) || new Set(value).size !== value.length) throw new Error(`${name} must be a list of at most 20 unique, non-empty strings.`);
       return [...value];
     };
     const paths = list("paths", 1024), decisions = list("decisions", 256), tasks = list("tasks", 256);
-    for (const path of paths) {
-      const file = this.app.vault.getAbstractFileByPath(path);
-      if (!file || file.extension !== "md" || file.path !== path || !this.allowed(path, api)) throw new Error(`Page is missing or outside the allowed scope: ${path}`);
-    }
-    for (const id of decisions) if (!api.get("decision", id)) throw new Error(`Decision not found: ${id}`);
-    for (const id of tasks) if (!api.get("task", id)) throw new Error(`Task not found: ${id}`);
     if (input.key !== undefined && (typeof input.key !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(input.key))) throw new Error("key must be 1–128 characters from A–Z, a–z, 0–9, '.', '_', ':' and '-'.");
-    for (const path of paths) {
-      try { const review = this.review(api, path); if (review && review.state !== "approved" && typeof api.reviews?.ensureDecision === "function") await api.reviews.ensureDecision(path); }
-      catch {}
+    if (input.to !== undefined && input.to !== "*" && !Array.isArray(input.to)) throw new Error('to must be "*" for everyone or a list of member logins.');
+    const to = input.to === undefined ? [actor] : input.to === "*" ? ["*"] : input.to;
+    const members = new Set(memberList(api).map(member => member.id));
+    for (const login of to) if (login !== "*" && !members.has(login)) throw new Error(`Not a member of the team: ${login}`);
+    if (review) {
+      for (const path of paths) {
+        try { const page = this.review(api, path); if (page && page.state !== "approved" && typeof api.reviews?.ensureDecision === "function") await api.reviews.ensureDecision(path); }
+        catch {}
+      }
     }
-    const id = rowId(actor, "agent", input.key || JSON.stringify([paths, decisions, tasks, summary]));
-    const row = { id, group: paths.length ? `agent:page:${paths[0]}` : `agent:${id}`, kind: "agent", reason: "agent-finished", sender: actor, senders: [actor], path: paths[0] || "", paths, decisions, tasks, summary, agent: true, request: true, at: Date.now(), count: 1 };
-    const ingested = await this.delivery.ingest(actor, { rows: [row] }, api);
-    if (ingested.status === "unavailable") throw new Error("Identity changed while recording the review request.");
-    if (ingested.duplicates) return { id, status: "duplicate" };
+    const key = input.key || (review ? `c-${digest(JSON.stringify([paths, decisions, tasks, summary])).slice(0, 32)}` : undefined);
+    const body = typeof input.body === "string" && input.body.trim() ? input.body : summary;
+    const posted = await this.postNotice({ to, title: input.title, body, paths, tasks, decisions, key, days: input.days, agent: input.agent ?? null, byAgent: true });
+    const local = posted.notice.to.includes(actor) ? this.noticeRowOf(actor, posted.path, posted.notice) : null;
+    if (!local) return { notice: posted.notice.id, status: posted.duplicate ? "duplicate" : "posted" };
+    const ingested = await this.delivery.ingest(actor, { rows: [local] }, api);
+    if (ingested.status === "unavailable") throw new Error("Identity changed while recording the notice.");
+    if (ingested.duplicates || posted.duplicate) return { id: local.id, notice: posted.notice.id, status: "duplicate" };
     try { await this.refresh(); } catch {}
-    const status = this.delivery.receipt(actor, id)?.status;
-    return { id, status: ["submitted", "folded", "failed"].includes(status) ? status : this.delivery.state.enabled ? "pending" : "disabled" };
+    const status = this.delivery.receipt(actor, local.id)?.status;
+    return { id: local.id, notice: posted.notice.id, status: ["submitted", "folded", "failed"].includes(status) ? status : this.delivery.state.enabled ? "pending" : "disabled" };
   }
   async listRequest() {
     const { actor, api, rows } = await this.snapshot(), receipts = this.delivery?.state.actors[actor]?.receipts || {};
@@ -1336,6 +1385,9 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     releaseKitStyles(this);
   }
 };
+for (const name of ["invalidateNotices", "notices", "readNotices", "noticeOf", "noticeRowOf", "noticeOfAgentRow", "noticeRows", "noticeShown", "ingestNotices", "pruneNotices", "postNotice", "withdrawNotice", "noticeBoard"]) {
+  Object.defineProperty(module.exports.prototype, name, { configurable: true, writable: true, value(...args) { return noticesModule().Notices.prototype[name].apply(this, args); } });
+}
 for (const part of [Lists, Navigation, Releases, Bulletin, Stats]) {
   for (const name of Object.getOwnPropertyNames(part.prototype)) if (name !== "constructor") Object.defineProperty(module.exports.prototype, name, Object.getOwnPropertyDescriptor(part.prototype, name));
 }

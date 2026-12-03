@@ -12,6 +12,8 @@ const { createLoadState } = require("../ui/load-state");
 const { loadSurface, runBusy } = require("../ui/loading");
 const { sliceWork } = require("../runtime/frame");
 const { t, language } = require("../runtime/i18n");
+const agentTags = () => require("./agent-tags");
+const VERSION_COMMENTS_WAIT_MS = 150, VERSION_COMMENT_TEXT = 240, VERSION_COMMENT_QUOTE = 300;
 
 const {
   VIEW_TYPE, NOTE_CHANGES_LIMIT, VIEW_HISTORY_LIMIT, readHistory, readTexts, readChange, revealChange, startupTurn, followPath, report,
@@ -220,6 +222,7 @@ class ChangesView extends ItemView {
       }
     };
     this.registerEvent(this.app.workspace.on("orbit-moves:changed", followMoved));
+    this.registerEvent(this.app.workspace.on("orbit-comments:changed", () => this.queueComments()));
     this.registerEvent(this.app.workspace.on("orbit-identity:loaded", followMoved));
     try { this.stopBus = require("../runtime/change-bus").changeBus(this.app).subscribe(["git.head"], detail => this.headChanged(detail)); }
     catch (error) { this.stopBus = null; report(this.app, "info", "changes.bus-unavailable", { data: { error: error?.name || "Error" } }); }
@@ -228,6 +231,7 @@ class ChangesView extends ItemView {
   async onClose() {
     this.closed = true;
     clearTimeout(this.headTimer); this.headTimer = null;
+    clearTimeout(this.commentsTimer); this.commentsTimer = null; this.versionComments = null;
     for (const stop of [this.stopHead, this.stopBus]) { try { stop?.(); } catch (error) { report(this.app, "info", "changes.stop-failed", { data: { error: error?.name || "Error" } }); } }
     this.stopHead = null; this.stopBus = null;
     this.historyLoad?.destroy(); this.diffLoad?.destroy();
@@ -352,6 +356,7 @@ class ChangesView extends ItemView {
       }
       this.renderTitle(); this.renderPeople();
       if (!value.keep || before !== this.selectionKey() || !this.model) this.renderSelection();
+      this.queueComments();
     }
     if (value.full && value.limit < VIEW_HISTORY_LIMIT) void Promise.resolve().then(() => this.extendHistory(value));
   }
@@ -473,7 +478,57 @@ class ChangesView extends ItemView {
     const members = membersOf(this.app), since = index < 0, change = since ? this.sinceChange : this.changes[index], facts = this.facts.get(keyOf(change));
     const shown = facts ? [facts.added, facts.removed, summaryText(facts.summary)] : [];
     if (since) return JSON.stringify(["since", keyOf(change), ...shown, this.unseen.map(item => [item.editor || "", nameOf(members, item.editor || "")])]);
-    return JSON.stringify([keyOf(change), ...shown, nameOf(members, change.editor || ""), kit.relativeTime(timeOf(change.at))]);
+    return JSON.stringify([keyOf(change), ...shown, nameOf(members, change.editor || ""), kit.relativeTime(timeOf(change.at)), this.versionComments?.get(keyOf(change))?.length || 0, language()]);
+  }
+  queueComments() {
+    if (this.closed) return;
+    clearTimeout(this.commentsTimer);
+    this.commentsTimer = setTimeout(() => { this.commentsTimer = null; void this.loadComments(); }, VERSION_COMMENTS_WAIT_MS);
+  }
+  async loadComments() {
+    const path = this.path, comments = identityApi(this.app)?.comments;
+    let threads = [];
+    if (path && typeof comments?.pathThreads === "function") { try { threads = await comments.pathThreads(path); } catch { threads = []; } }
+    if (this.closed || path !== this.path) return;
+    const ordered = (this.all || []).filter(change => !change.extra).sort((a, b) => timeOf(a.at) - timeOf(b.at)), byKey = new Map();
+    for (const thread of threads) for (const comment of thread.comments || []) {
+      const at = Date.parse(comment.origin?.at || comment.createdAt || "");
+      if (!Number.isFinite(at) || comment.deleted) continue;
+      let owner = null;
+      for (const change of ordered) { if (timeOf(change.at) <= at) owner = change; else break; }
+      if (!owner) continue;
+      const key = keyOf(owner);
+      if (!byKey.has(key)) byKey.set(key, []);
+      byKey.get(key).push({ thread, comment });
+    }
+    const signature = JSON.stringify([...byKey].map(([key, list]) => [key, list.map(item => [item.comment.id, item.comment.body, item.comment.agent?.model || ""])]));
+    if (signature === this.commentsSignature) return;
+    this.commentsSignature = signature; this.versionComments = byKey;
+    if (this.nodesEl) this.syncRows(this.drawn);
+    if (this.model) this.renderDiff();
+  }
+  versionNotes(host) {
+    const key = this.selected.length === 1 ? this.selected[0] : "", list = key ? this.versionComments?.get(key) || [] : [];
+    if (!list.length) return;
+    const members = membersOf(this.app), box = kit.el(host, "section", "orbit-changes-comments");
+    box.setAttribute("aria-label", t("Comments written on this version"));
+    kit.el(box, "h4", "orbit-changes-comments-title", t("Comments written on this version ({count})", { count: list.length }));
+    for (const { thread, comment } of list) {
+      const item = kit.el(box, "article", "orbit-changes-comment"), head = kit.el(item, "div", "orbit-changes-comment-head");
+      person(this.app, head, comment.author, { members });
+      if (comment.agent) agentTags().renderAgentTags(head, { agent: comment.agent, authors: comment.authors, members });
+      else kit.el(head, "span", "orbit-changes-comment-name", nameOf(members, comment.author));
+      kit.el(head, "span", "orbit-changes-comment-time", kit.relativeTime(Date.parse(comment.createdAt))).title = exactTime(comment.createdAt);
+      const body = String(comment.body || "");
+      kit.el(item, "p", "orbit-changes-comment-body", body.length > VERSION_COMMENT_TEXT ? `${body.slice(0, VERSION_COMMENT_TEXT)}…` : body);
+      const quote = String(comment.origin?.quote || "");
+      if (quote) kit.el(item, "blockquote", "orbit-changes-comment-quote", quote.length > VERSION_COMMENT_QUOTE ? `${quote.slice(0, VERSION_COMMENT_QUOTE)}…` : quote);
+      const open = kit.button(item, { label: t("Open the thread"), icon: "message-square", variant: "link", size: "small", onClick: () => {
+        const api = this.app.plugins?.plugins?.["orbit-comments"]?.api;
+        if (typeof api?.reveal === "function") void Promise.resolve(api.reveal({ topicId: thread.id, commentId: comment.id })).catch(error => new Notice(shownError(error, t("This change is unavailable."))));
+      } });
+      open.dataset.action = "open-thread";
+    }
   }
   fillNode(row, index) {
     const members = membersOf(this.app), since = index < 0, change = since ? this.sinceChange : this.changes[index];
@@ -501,6 +556,13 @@ class ChangesView extends ItemView {
     stats(kit.cell(row, "mod-num"), facts);
     const detail = kit.cell(row, "mod-detail", facts ? summaryText(facts.summary) : "");
     detail.title = detail.textContent;
+    const notes = this.versionComments?.get(key)?.length || 0;
+    if (notes) {
+      const mark = kit.el(detail, "span", "orbit-changes-comment-mark"), label = t("{count} comments were written on this version", { count: notes });
+      mark.appendChild(this.glyph("message-square")); kit.el(mark, "span", "", String(notes));
+      mark.setAttribute("role", "img"); mark.setAttribute("aria-label", label); mark.title = label;
+      detail.prepend(mark);
+    }
     return row;
   }
   drawGraph() {
@@ -661,6 +723,7 @@ class ChangesView extends ItemView {
     this.observer.disconnect(); this.lazy = new Map();
     host.replaceChildren(); this.pane.classList.toggle("is-split", this.split);
     this.caption(host);
+    this.versionNotes(host);
     const hunks = this.filter.size ? diff.hunks.filter(h => this.ownersOf(h).some(login => this.filter.has(login))) : diff.hunks;
     let props = this.display.props;
     if (!props) {

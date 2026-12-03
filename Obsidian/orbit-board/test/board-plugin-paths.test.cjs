@@ -272,7 +272,7 @@ test("The active tab's count is drawn at once and the other tabs' after the firs
   f.bumpRevision();
   assert.deepEqual(drawn, ["tasks"]);
   f.flushRaf(); await settle();
-  assert.deepEqual(drawn.slice(1).sort(), ["decisions", "mentions", "posts", "reviews"]);
+  assert.deepEqual(drawn.slice(1).sort(), ["decisions", "mentions", "notices", "posts", "reviews"]);
   assert.equal(f.view.tabs.get("tasks").querySelector(".orbit-ui-count")?.textContent, "3");
   drawn.length = 0;
   f.app.workspace.trigger("orbit-comments:changed");

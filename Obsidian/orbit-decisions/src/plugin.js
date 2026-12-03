@@ -134,6 +134,7 @@ class OrbitDecisionsPlugin extends Plugin {
       locate: id => this.locate(id),
       vote: (id, choices) => this.vote(id, choices),
       documentBound: id => { try { return this.homes?.bound(id) || null; } catch { return null; } },
+      placements: () => { try { return Object.fromEntries([...(this.homes?.byPath || [])].map(([path, ids]) => [path, [...ids]])); } catch { return {}; } },
       query: () => provider(this.app)?.list("decision") || [],
       request: request => this.request(request),
     };

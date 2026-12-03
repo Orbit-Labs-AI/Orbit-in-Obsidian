@@ -107,9 +107,9 @@ export function teamhubDashboardInput({ addDays, pathKey }, { days = DASHBOARD_R
 
 const INBOX_SECTION_ROWS = Object.freeze([
   { section: "mentions", kind: "mention", reason: "mention" },
-  { section: "comments", kind: "comment", reason: "commented-your-task" },
+  { section: "discussions", kind: "comment", reason: "commented-your-task" },
   { section: "edits", kind: "edit", reason: "edited-your-page" },
-  { section: "updates", kind: "assignment", reason: "assigned-task" },
+  { section: "progress", kind: "assignment", reason: "assigned-task" },
 ]);
 
 export function teamhubInboxRows(reader, { perSection = INBOX_ROWS_PER_SECTION, nowMs = FIXTURE_NOW_MS } = {}) {

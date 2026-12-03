@@ -32,6 +32,7 @@ export const TOOLS = {
   // release is 0.0.1.
   'orbit-collab': {
     directory: 'Obsidian/orbit-collab-core', branch: 'orbit-collab', baseline: '0.0.1', manifests: ['package.json', 'suite.json'],
+    paths: ['Obsidian/install.sh'],
     suite: {
       name: 'Orbit Collab', manifest: 'suite.json', host: 'Obsidian/orbit-identity',
       build: { file: 'Obsidian/orbit-identity/src/plugin.js', pattern: /^const BUILD = "(\d{4}\.\d{2}\.\d{2})";$/m },
@@ -49,7 +50,7 @@ export const TOOLS = {
 const SHARED_PATHS = /^(?:README(?:\.zh-CN)?\.md|AGENTS\.md|CONTRIBUTING\.md|LICENSE|\.gitignore|\.pi-lens\.json|\.oxlintrc\.json|\.markdownlint(?:-cli2)?\.jsonc|\.yamllint\.yaml|\.github\/.*|docs\/.*|scripts\/.*|Obsidian\/orbit-core\/.*)$/;
 const DATED_HEADING = /^## (\S+) (?:—|-) (\d{4}-\d{2}-\d{2})$/;
 
-const ownsPath = (tool, file) => [tool.directory, ...Object.keys(tool.plugins ?? {})].some(directory => file.startsWith(`${directory}/`));
+const ownsPath = (tool, file) => (tool.paths ?? []).includes(file) || [tool.directory, ...Object.keys(tool.plugins ?? {})].some(directory => file.startsWith(`${directory}/`));
 
 function parseJson(text, label) {
   try {
