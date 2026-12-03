@@ -334,6 +334,7 @@ class OrbitIdentityPlugin extends Plugin {
         documentLifecycle: this.api.documentLifecycle,
         moves: this.api.moves,
         references: this.api.references,
+        changes: Object.freeze({ lanes: require("../../orbit-core/collab/changes-people").peopleLanes(this.app) }),
       },
     });
 

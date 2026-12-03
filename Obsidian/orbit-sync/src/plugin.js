@@ -702,13 +702,14 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         filterCommit: (paths, options) => (this.configSync?.filterCommit ? this.configSync.filterCommit(paths, options) : { stage: paths, revert: [] }),
         signingRequired: () => this.configSync?.signingRequired?.() || false,
         signedOnly: path => this.configSync?.signedOnly?.(path) || false,
+        signersFile: path => this.configSync?.signersFile?.(path) || false,
         afterRevert: paths => this.configSync?.afterRevert?.(paths),
         keepsLocal: path => this.configSync?.keepsLocal?.(path) || false,
         members: () => this.identity()?.getMembers?.() || [],
         devices: () => [this.identity()?.deviceId?.(), this.app.plugins?.plugins?.["orbit-split-explorer"]?.deviceId].filter(id => typeof id === "string" && id),
         onConflicts: () => this.queueConflicts(0),
         commitTrailer: staged => trailerBlock(this.tracker.sessionsFor(staged, Date.now())),
-        afterCommit: (staged, detail) => { this.tracker.committed(staged); this.announceCommit(staged, detail); },
+        afterCommit: (staged, detail) => { this.tracker.committed(staged); this.announceCommit(staged, detail); void this.configSync?.afterCommit?.(staged, detail)?.catch?.(() => {}); },
         hot: () => this.presence.hot(this.app.workspace.getActiveFile?.()?.path || "", Date.now()),
       } });
     return engine;
@@ -1330,6 +1331,17 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.render(); this.engine?.touch();
     return { ok: true };
   }
+  async signersRequest(input) {
+    const refuse = message => requestErrors().requestRefusal(message, "INVALID_ARGUMENT");
+    if (!this.configSync?.signersStatus) throw requestErrors().requestRefusal("The team settings are not running on this device.", "NOT_READY");
+    const action = input.action === undefined ? "status" : input.action;
+    if (action === "status") return this.configSync.signersStatus();
+    if (action !== "pin") throw refuse("action must be status or pin.");
+    if (input.commit !== undefined && typeof input.commit !== "string") throw refuse("commit must be a string.");
+    if (input.fingerprint !== undefined && typeof input.fingerprint !== "string") throw refuse("fingerprint must be a string.");
+    if (input.fingerprints !== undefined && !(Array.isArray(input.fingerprints) && input.fingerprints.every(item => typeof item === "string"))) throw refuse("fingerprints must be a list of strings.");
+    return this.configSync.pinSigners({ commit: input.commit, fingerprint: input.fingerprint, fingerprints: input.fingerprints });
+  }
   async request(input) {
     try { return await this.answerRequest(input); }
     catch (error) { throw requestErrors().requestError(error); }
@@ -1354,6 +1366,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       case "sync.cleanup": return this.cleanup({ dryRun: input.dryRun !== false });
       case "sync.deletions": return strip(await this.deletions(input.action));
       case "sync.access": return this.accessRequest({ action: input.action === undefined ? "list" : input.action, path: input.path, paths: input.paths });
+      case "sync.signers": return this.signersRequest(input);
       default: throw requestErrors().requestRefusal(`Unknown operation ${input.operation}.`, "UNKNOWN_OPERATION");
     }
   }
