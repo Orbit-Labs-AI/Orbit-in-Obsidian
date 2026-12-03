@@ -48,7 +48,16 @@ A module that only one plugin uses lives in that plugin's `src/`. Modules reach 
 
 ## Checking a build in Obsidian
 
-A build is checked in an isolated Obsidian (its own HOME, profile and debug port) on a synthetic vault, never in a person's vault. The harness of the Orbit suite for shared vaults on the `orbit-collab` branch (`Obsidian/orbit-collab-core/e2e/host.mjs`) starts and stops such a host; its fixtures and scenarios assume Git and are not used.
+A build is checked in an isolated Obsidian (its own HOME, profile and debug port) on a synthetic vault, never in a person's vault. The host launcher of the Orbit suite for shared vaults (`Obsidian/orbit-collab-core/e2e/host.mjs`) starts and stops such a host; its fixtures and scenarios assume Git and are not used. Orbit Personal's own scenarios are in `e2e/`:
+
+```sh
+ORBIT_E2E_PORT_BASE=9700 ORBIT_E2E_TMP=/private/tmp/orbit-e2e-personal node e2e/run.mjs [history] [comments] [guide] [--keep]
+```
+
+- `ORBIT_E2E_PORT_BASE` is the first of ten free ports; `ORBIT_E2E_TMP` a folder outside any Git work tree and any vault. Each run builds the plugins into a new environment there, makes its vaults, starts the hosts, and writes `results/results.json` (every check with its evidence), the screenshots and the Obsidian logs into it.
+- `history`: the history page on a vault inside a Git repository (commits, a rename, changes not committed, an ignored and an untracked note), File recovery's snapshots, a stand-in for Obsidian Sync's interface, and a vault without a repository. `comments`: agents' comments through the request channel, Notify's rows, a rename, and two vaults that exchange their comment files. `guide`: the getting started guide on a new vault and on a vault that held Orbit Personal before.
+- The vaults keep deleted files in their own `.trash` (`trashOption: "local"`), never in the system's trash, and start with the guide closed except in `guide`.
+- A host never gets window focus, so Obsidian's `activeWindow` can stay on another window, such as the Settings window, and keys then go to that window: make the main window active before pressing keys in it.
 
 - The vault must be outside any Git work tree and hold no real notes.
 - Launch once to trust the vault and turn the plugins on, then launch again: only the second launch loads the plugins before the layout is ready, as a real start does.

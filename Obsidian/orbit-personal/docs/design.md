@@ -17,7 +17,7 @@ The code keeps no identity, with one exception: comment records name their write
 
 | ID | Name | Holds |
 | --- | --- | --- |
-| `orbit-personal` | Orbit Personal | The record service: the store, the vault scan, tasks, reminders, reviews, settings, the agent requests, the text width slider, and the history page of a note |
+| `orbit-personal` | Orbit Personal | The record service: the store, the vault scan, tasks, reminders, reviews, comments, settings, the agent requests, the text width slider, the history page of a note and the getting started guide |
 | `orbit-board` | Orbit Board | Tasks (list, table, board, whiteboard) and the Reviews tab |
 | `orbit-notify` | Orbit Notify | To-dos, notices from agents, system banners, the activity view with its change log |
 | `orbit-split-explorer` | Orbit Split View | The file explorer in a Human and an Agent section |
@@ -158,6 +158,12 @@ A note's history comes from up to three sources, merged into one timeline by tim
 - **File recovery**, when that core plugin is on: the snapshots that it keeps of this device (by default every 5 minutes while a note changes, for 7 days), read with one read-only query of its database; identical snapshots in a row count once.
 
 Without any source the page says what would give the note a history. Problems are states, never error boxes: Git not installed, no repository, no commits yet, a note that Git ignores or that no commit holds, a shallow clone (the history may stop early), Sync not connected, its history unreadable (offline). The view reads again 1.5 seconds after the note is saved or Git's HEAD moves. Nothing of the history is written anywhere.
+
+## Getting started guide
+
+- **Once, for a new vault.** The guide opens by itself when this start of Orbit Personal created the store (`ensureStore` found no marker). A vault that held a store before, an update or a second device whose store arrived by sync, records `existing` and opens nothing.
+- **Recorded in the settings.** `guide` in `orbit-personal`'s `data.json`: `shown` when it opened by itself, `dismissed` when the person closed it (its button, Escape, a step's button), `existing` as above. Only a person's close records `dismissed`; an unload or a quit leaves `shown`, so the guide opens again at the next start. The command **Open the getting started guide** and the settings' **Getting started** open it whatever is recorded, in the main window (also from the Settings window).
+- **Contents.** The plugins that arrived (enabled ones only) and four steps: a first task (done when a task exists), what needs you in Notify, the history of a note (its button needs an open note), and the agents. A step's button closes the guide and opens its place.
 
 ## PDF export
 
