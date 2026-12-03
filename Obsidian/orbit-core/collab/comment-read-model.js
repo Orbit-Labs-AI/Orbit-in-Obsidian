@@ -19,18 +19,13 @@ function genesisOf(record) {
   return history.find(event => !event?.parents?.length) || history[0] || null;
 }
 
-function provenanceAt(provenanceOf, record, event) {
-  const value = event ? provenanceOf(event.id) : null;
-  return value && value.entity === "comment" && value.entityId === record.id && value.actor === event.actor && value.at === event.at ? value : null;
-}
-
 function agentOf(value) {
   const agent = value?.agent ? normalizeAgent(value.agent) : null;
   return agent ? { harness: agent.harness, model: agent.model } : null;
 }
 
-function originModel(record, genesis, value) {
-  const origin = record.values.origin || value?.origin;
+function originModel(record, genesis) {
+  const origin = record.values.origin;
   if (origin) {
     const placed = origin.state !== "document";
     return { at: genesis?.at || null, recorded: true, version: { hash: origin.version.hash, blob: origin.version.blob }, state: origin.state, quote: origin.quote, length: origin.length,
@@ -44,12 +39,12 @@ function originModel(record, genesis, value) {
   return { at: genesis?.at || null, recorded: false, version: null, state: null, quote: "", length: 0, startLine: null, endLine: null, headings: [], block: null };
 }
 
-function changesOf(record, provenanceOf) {
+function changesOf(record) {
   const out = [];
   for (const event of record.history || []) {
     if (!event?.parents?.length) continue;
-    const patch = event.patch || {}, value = provenanceAt(provenanceOf, record, event), agent = agentOf(value), authors = [...authorsOf(value?.authors, event.actor)];
-    const change = to => out.push({ at: event.at, by: event.actor, authors, to, agent });
+    const patch = event.patch || {}, authors = [...authorsOf(patch.authors, event.actor)], agent = patch.authors ? agentOf(patch) : null;
+    const change = to => out.push({ at: event.at, by: authors[authors.length - 1] || event.actor, authors, to, agent });
     if (Object.hasOwn(patch, "resolved")) change(patch.resolved ? "resolved" : "open");
     if (Object.hasOwn(patch, "deleted")) change(patch.deleted ? "deleted" : "restored");
     if (Object.hasOwn(patch, "text")) change("edited");
@@ -58,16 +53,16 @@ function changesOf(record, provenanceOf) {
   return out;
 }
 
-function commentModel(record, depth, { provenanceOf, reactionsOf }) {
-  const genesis = genesisOf(record), value = provenanceAt(provenanceOf, record, genesis);
+function commentModel(record, depth, { reactionsOf }) {
+  const genesis = genesisOf(record);
   const edits = (record.history || []).filter(event => event?.parents?.length && Object.hasOwn(event.patch || {}, "text"));
   const reactions = reactionsOf(record.id) || {};
   return {
-    id: record.id, parentId: record.values.parentId || null, depth, author: record.values.owner, authors: [...authorsOf(record.values.authors || value?.authors, record.values.owner)], agent: agentOf(record.values.authors ? record.values : value), format: Array.isArray(record.values.authors) ? 2 : 1,
+    id: record.id, parentId: record.values.parentId || null, depth, author: record.values.owner, authors: [...authorsOf(record.values.authors, record.values.owner)], agent: record.values.authors ? agentOf(record.values) : null,
     createdAt: genesis?.at || null, editedAt: edits.length ? edits[edits.length - 1].at : null,
     body: record.values.deleted || conflicted(record) ? "" : String(record.values.text || ""), deleted: Boolean(record.values.deleted), conflicted: conflicted(record),
     heads: [...(record.heads || [])], reactions: { like: reactions.like || 0, dislike: reactions.dislike || 0 },
-    origin: originModel(record, genesis, value), changes: changesOf(record, provenanceOf),
+    origin: originModel(record, genesis), changes: changesOf(record),
   };
 }
 
@@ -110,8 +105,8 @@ function anchorModel(root, location, text, mode, key) {
   };
 }
 
-function threadModel(root, replies, { path, location, text, textKey = "", mode = "text", provenanceOf = () => null, reactionsOf = () => null }) {
-  const options = { provenanceOf, reactionsOf };
+function threadModel(root, replies, { path, location, text, textKey = "", mode = "text", reactionsOf = () => null }) {
+  const options = { reactionsOf };
   const comments = [commentModel(root, 0, options), ...orderedReplies(root.id, replies).map(([record, depth]) => commentModel(record, depth, options))];
   const times = [root, ...replies].flatMap(record => (record.history || []).map(event => String(event?.at || ""))).filter(Boolean).sort();
   return {

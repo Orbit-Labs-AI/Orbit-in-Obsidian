@@ -144,7 +144,7 @@ registerCatalogs([
 const SNAPSHOT_MS = 30000;
 const IDENTITY_READY = "identity:reminders";
 const RIBBON_TITLE = "Orbit Notify";
-const QUIET_STORE_PLACES = new Set(["accounts", "devices", "anchors", "index", "conflicts", "boards", "diagnostics", "explorer", "history", "historyPacks", "reports", "catalog", "provenance", "provenancePacks", "staging", "capabilities", "commentFormat"]);
+const QUIET_STORE_PLACES = new Set(["accounts", "devices", "anchors", "index", "conflicts", "boards", "diagnostics", "explorer", "history", "historyPacks", "reports", "catalog", "staging"]);
 const notReady = (message, extra = {}) => Object.assign(new Error(message), { notReady: true, ...extra });
 const OPEN_IN = ["reuse", "current", "tab"];
 const OPEN_IN_LABELS = { reuse: "Go to the tab that shows it, else use the current tab", current: "Open in the current tab", tab: "Open in a new tab" };

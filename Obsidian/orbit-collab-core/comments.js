@@ -14,7 +14,6 @@ const { deviceIdOf } = require("./account-state");
 const { createLogger } = require("./diagnostics");
 const { discussionTopics, recentDeletion, adminAccess, adminsOf, UNDO_MS } = require("./comment-topics");
 const agentIdentity = () => require("./agent-identity");
-const provenanceModule = () => require("./provenance");
 const origins = () => require("./comment-origin");
 const selectors = () => require("./comment-selector");
 const readModel = () => require("./comment-read-model");
@@ -106,23 +105,7 @@ class CommentsService {
     this.lifecycleWrites = new Map();
     this.pathTopics = new Map(); this.locationsVersion = 0;
     this.shownTexts = new Map();
-    this.capturedRanges = new Map(); this.pendingProvenance = new Map(); this.provenanceStore = null;
-  }
-  get provenance() {
-    if (!this.provenanceStore) {
-      const { ProvenanceStore } = provenanceModule();
-      this.provenanceStore = new ProvenanceStore(this.app, {
-        onChange: () => this.provenanceChanged(),
-        onError: (error, path) => this.log().error("comments.provenance-read-failed", error, { path }),
-      });
-      if (this.disposed) this.provenanceStore.dispose();
-    }
-    return this.provenanceStore;
-  }
-  provenanceChanged() {
-    if (this.disposed || !this.started) return;
-    this.schedule();
-    this.app.workspace.trigger("orbit-comments:changed");
+    this.capturedRanges = new Map();
   }
   get workspace() { return this.plugin.workspaceService; }
   get journal() { return this.plugin.journal; }
@@ -156,10 +139,10 @@ class CommentsService {
     const vault = this.app.vault;
     if (typeof vault?.on === "function") {
       this.fileRefs = [
-        vault.on("create", file => { this.hints.changed(file?.path); this.provenanceStore?.changed(file?.path); }),
-        vault.on("modify", file => { this.hints.changed(file?.path); this.provenanceStore?.changed(file?.path); }),
-        vault.on("delete", file => { this.hints.changed(file?.path, true); this.provenanceStore?.changed(file?.path, true); }),
-        vault.on("rename", (file, oldPath) => { this.hints.changed(oldPath, true); this.hints.changed(file?.path); this.provenanceStore?.changed(oldPath, true); this.provenanceStore?.changed(file?.path); }),
+        vault.on("create", file => this.hints.changed(file?.path)),
+        vault.on("modify", file => this.hints.changed(file?.path)),
+        vault.on("delete", file => this.hints.changed(file?.path, true)),
+        vault.on("rename", (file, oldPath) => { this.hints.changed(oldPath, true); this.hints.changed(file?.path); }),
       ];
       for (const ref of this.fileRefs) this.plugin.registerEvent(ref);
     }
@@ -458,20 +441,8 @@ class CommentsService {
   extensionOf(root) {
     const anchor = root?.values?.anchor;
     if (!anchor || anchor.kind !== "range" || !Array.isArray(root.history)) return null;
-    const native = root.values.range;
-    if (native && native.anchor === anchorIdentity(anchor)) return { key: `native:${native.anchor}`, range: native };
-    for (let index = root.history.length - 1; index >= 0; index--) {
-      const event = root.history[index];
-      if (!event?.patch || !Object.hasOwn(event.patch, "anchor")) continue;
-      if (!this.provenance.known(event.id)) {
-        void this.provenance.load([event]).then(found => { if (found) this.provenanceChanged(); }, () => {});
-        return { key: `?${event.id}`, range: null };
-      }
-      const value = this.provenance.get(event.id), range = value?.range;
-      const valid = Boolean(range) && value.entity === "comment" && value.entityId === root.id && value.actor === event.actor && value.at === event.at && range.anchor === anchorIdentity(anchor);
-      return valid ? { key: event.id, range } : null;
-    }
-    return null;
+    const range = root.values.range;
+    return range && range.anchor === anchorIdentity(anchor) ? { key: range.anchor, range } : null;
   }
   placeIn(root, raw, hash, hints, extension = this.extensionOf(root)) {
     const anchor = root.values.anchor, result = resolveAnchor(anchor, raw, hints, { documentHash: hash });
@@ -499,33 +470,12 @@ class CommentsService {
     origins().validateRange(candidate);
     return candidate.anchor === anchorHash(anchor) && candidate.start.offset === anchor.from ? candidate : null;
   }
-  formatTwo() { try { return this.journal.commentFormat?.() === 2; } catch { return false; } }
-  provenanceOf(values, previous, patch, raw, doc, options) {
-    const agent = options.agent === undefined || options.agent === null ? null : agentIdentity().validateAgent(options.agent);
-    const origin = !previous && values.documentId && raw !== null ? this.originAt(values, raw, doc, options) : null;
+  placementOf(values, previous, patch, raw, doc, options) {
+    if (options.agent !== undefined && options.agent !== null) agentIdentity().validateAgent(options.agent);
+    if (!previous && values.documentId && raw !== null) patch.origin = this.originAt(values, raw, doc, options);
     const range = patch.anchor ? this.rangeFor(patch.anchor, options) : null;
-    const native = this.formatTwo() && (!previous || Array.isArray(previous.values?.authors));
-    if (native) {
-      if (!previous) {
-        patch.authors = [...agentIdentity().authorsFor(this.plugin.getActor(), agent)];
-        if (agent) patch.agent = { harness: agent.harness, model: agent.model };
-        if (origin) patch.origin = origin;
-      }
-      if (range && values.documentId && !values.parentId) patch.range = range;
-      for (const field of ["authors", "agent", "origin", "range"]) if (Object.hasOwn(patch, field)) values[field] = patch[field];
-    }
-    const sidecar = native ? { agent: previous ? agent : null, origin: null, range: null } : { agent, origin, range };
-    const build = sidecar.agent || sidecar.origin || sidecar.range ? provenanceModule().provenanceFor(sidecar) : null;
-    if (!build) return null;
-    return event => { const value = build(event); this.pendingProvenance.set(event.id, value); return value; };
-  }
-  settleProvenance(result) {
-    for (const event of result?.history || []) {
-      const value = this.pendingProvenance.get(event.id);
-      if (value) { this.pendingProvenance.delete(event.id); this.provenance.remember(value); }
-    }
-    if (this.pendingProvenance.size > 32) this.pendingProvenance.clear();
-    return result;
+    if (range && values.documentId && !values.parentId) patch.range = range;
+    for (const field of ["origin", "range"]) if (Object.hasOwn(patch, field)) values[field] = patch[field];
   }
   publishLocations(pass, { partial }) {
     let changed = false;
@@ -814,7 +764,7 @@ class CommentsService {
       const expected = captureAnchor(doc.source.path, raw, { from: patch.anchor.from, to: patch.anchor.to, documentKey: doc.documentKey });
       if (!equal(expected, patch.anchor)) throw new Error("The captured document anchor changed. Capture it again.");
     }
-    const provenance = this.provenanceOf(values, previous, patch, raw, doc, options);
+    this.placementOf(values, previous, patch, raw, doc, options);
     const check = async () => {
       if (this.plugin.commentsService !== this || this.disposed) throw new Error("Comments provider changed. Review before saving.");
       if (values.parentId) {
@@ -827,7 +777,7 @@ class CommentsService {
       if (this.sourceFor(values, id)?.file !== doc.file) throw new Error("Document identity changed before commenting.");
       await options.beforeWrite?.();
     };
-    const result = this.settleProvenance(await this.plugin.withJournal(() => this.journal.mutate("comment", id, patch, { ...options, ...(provenance ? { provenance } : {}), beforeWrite: check })));
+    const result = await this.plugin.withJournal(() => this.journal.mutate("comment", id, patch, { ...options, beforeWrite: check }));
     this.schedule(); return result;
   }
   async mutateDetached(id, patch, options, previous, actor) {
@@ -842,10 +792,10 @@ class CommentsService {
       await options.beforeWrite?.();
     };
     await check();
-    const provenance = this.provenanceOf(previous.values, previous, patch, null, null, options);
+    this.placementOf(previous.values, previous, patch, null, null, options);
     this.lifecycleWrites.set(id, root.values.owner);
     try {
-      const result = this.settleProvenance(await this.plugin.withJournal(() => this.journal.mutate("comment", id, patch, { ...options, ...(provenance ? { provenance } : {}), beforeWrite: check })));
+      const result = await this.plugin.withJournal(() => this.journal.mutate("comment", id, patch, { ...options, beforeWrite: check }));
       this.schedule(); return result;
     } finally { this.lifecycleWrites.delete(id); }
   }
@@ -880,8 +830,8 @@ class CommentsService {
     };
     await beforeWrite();
     const patch = { taskId: topicKind === "task" ? topicId : "", decisionId: topicKind === "decision" ? topicId : "", parentId, text, deleted: false };
-    const provenance = this.provenanceOf({}, null, patch, null, null, options);
-    return this.settleProvenance(await this.plugin.mutate("comment", id, patch, { expectedHeads: [], beforeWrite, ...(provenance ? { provenance } : {}) }));
+    this.placementOf({}, null, patch, null, null, options);
+    return this.plugin.mutate("comment", id, patch, { expectedHeads: [], beforeWrite, ...(options.agent ? { agent: options.agent } : {}) });
   }
   async edit(id, patch, options) {
     if (!patch || Object.keys(patch).some(key => !["text", "deleted"].includes(key))) throw new Error("Comment edits support text and deleted only.");
@@ -907,8 +857,8 @@ class CommentsService {
       await options.beforeWrite?.();
     };
     await beforeWrite();
-    const provenance = this.provenanceOf(record.values, record, patch, null, null, options);
-    return this.settleProvenance(await this.plugin.mutate("comment", id, patch, { ...options, beforeWrite, ...(provenance ? { provenance } : {}) }));
+    this.placementOf(record.values, record, patch, null, null, options);
+    return this.plugin.mutate("comment", id, patch, { ...options, beforeWrite });
   }
   async resolve(id, resolved, options) {
     const record = this.journal.get("comment", id);
@@ -1058,19 +1008,10 @@ class CommentsService {
     if (chosen.length) throw this.coded(`The operator is the member of this device; remove ${chosen.join(", ")} from the request.`, "INVALID_ARGUMENT");
   }
   attribution(record) {
-    const native = record?.values;
-    if (Array.isArray(native?.authors) && native.authors.length) return native.agent ? { authors: native.authors, agent: native.agent } : null;
-    const history = Array.isArray(record?.history) ? record.history : [], genesis = history.find(event => !event?.parents?.length) || history[0];
-    if (!genesis?.id || !genesis.at || this.disposed) return null;
-    if (!this.provenance.known(genesis.id)) {
-      void this.provenance.load([genesis]).then(found => { if (found) this.provenanceChanged(); }, () => {});
-      return null;
-    }
-    const value = this.provenance.get(genesis.id);
-    if (!value?.agent || value.entityId !== record.id || value.actor !== genesis.actor || value.at !== genesis.at) return null;
-    return { authors: value.authors, agent: value.agent };
+    const values = record?.values;
+    return Array.isArray(values?.authors) && values.authors.length && values.agent ? { authors: values.authors, agent: values.agent } : null;
   }
-  threadsRevision() { return `${this.index().commentsRevision}:${this.locationsVersion}:${this.provenance.version}`; }
+  threadsRevision() { return `${this.index().commentsRevision}:${this.locationsVersion}`; }
   threadPath(id) {
     const location = this.location(id), root = this.journal.get("comment", id);
     return location.path || this.bindings.get(id)?.path || root?.values.anchor?.path || "";
@@ -1078,9 +1019,6 @@ class CommentsService {
   async threadModels(roots, listing) {
     const replies = new Map(roots.map(root => [root.id, []]));
     for (const record of listing.comments) if (record.values.parentId && replies.has(record.values.documentId)) replies.get(record.values.documentId).push(record);
-    const events = [];
-    for (const root of roots) for (const record of [root, ...replies.get(root.id)]) for (const event of record.history || []) if (event?.id && event?.at) events.push(event);
-    await this.provenance.load(events);
     const texts = new Map();
     const textOf = async path => {
       if (texts.has(path)) return texts.get(path);
@@ -1094,7 +1032,7 @@ class CommentsService {
       const path = this.threadPath(root.id), location = this.location(root.id), source = await textOf(location.status === "attached" || location.fallback ? path : "");
       const usable = source.text !== null && source.key === location.documentHash ? source : { text: null, key: "" };
       models.push(readModel().threadModel(root, replies.get(root.id), { path, location, text: usable.text, textKey: usable.key, mode: this.extensionOf(root)?.range?.mode || "text",
-        provenanceOf: id => this.provenance.get(id) || null, reactionsOf: id => this.reactions(id) }));
+        reactionsOf: id => this.reactions(id) }));
     }
     return models;
   }
@@ -1102,7 +1040,6 @@ class CommentsService {
     const { threadFilter, threadMatches, byActivity, afterCursor, cursorOf } = readModel(), spec = threadFilter(filters);
     if (!this.healthy()) throw this.coded("Comments are not ready. Try again once the vault has loaded.", "NOT_READY");
     if (spec.path && spec.state !== "open") await this.thawThreads(spec.path);
-    await this.provenance.load(this.index().roots.flatMap(root => (root.history || []).filter(event => Object.hasOwn(event?.patch || {}, "anchor"))));
     await this.refresh();
     const listing = this.index();
     const roots = listing.roots.filter(root => !this.archived("document", root.id) && (!spec.path || this.threadPath(root.id) === spec.path));
@@ -1123,13 +1060,11 @@ class CommentsService {
     if (thaw) await this.thawThreads(path);
     await this.refresh();
     const listing = this.index(), roots = listing.roots.filter(root => this.threadPath(root.id) === path && !this.archived("document", root.id));
-    await this.provenance.load(roots.flatMap(root => (root.history || []).filter(event => Object.hasOwn(event?.patch || {}, "anchor"))));
     return this.threadModels(roots, listing);
   }
   async thread(id) {
     const root = this.journal.get("comment", id);
     if (!root || root.values.documentId !== id || root.values.parentId) throw this.coded("No document thread has this ID.", "NOT_FOUND");
-    await this.provenance.load(root.history || []);
     await this.refresh();
     return (await this.threadModels([this.journal.get("comment", id) || root], this.index()))[0];
   }
@@ -1200,7 +1135,7 @@ class CommentsService {
     for (const ref of this.fileRefs || []) this.app.vault.offref?.(ref);
     for (const { timer } of this.hintQueue.values()) clearTimeout(timer);
     for (const { timer } of this.confirmations.values()) if (timer) clearTimeout(timer);
-    this.hintQueue.clear(); this.confirmations.clear(); this.hints.dispose(); this.provenanceStore?.dispose(); this.capturedRanges.clear(); this.pendingProvenance.clear();
+    this.hintQueue.clear(); this.confirmations.clear(); this.hints.dispose(); this.capturedRanges.clear();
     this.bindings.clear(); this.locations.clear(); this.removedHints.clear(); this.hintKeys.clear(); this.shownTexts.clear();
     const logger = this.logger;
     this.logger = null;
