@@ -190,8 +190,8 @@ export default {
         if (!tab) return null;
         tab.click(); await new Promise(resolve => setTimeout(resolve, 1500));
         const count = Number((tab.textContent.match(/\d+/) || ['0'])[0]);
-        const model = (await window.app.plugins.plugins['orbit-notify'].api.request({ operation: 'notify.list' })).activity.filter(row => row.section === 'notices').length;
-        return { count, model };
+        const listed = (await window.app.plugins.plugins['orbit-notify'].api.request({ operation: 'notify.list' })).activity.filter(row => row.section === 'notices');
+        return { count, model: listed.filter(row => !row.read).length, rows: listed.map(row => [row.kind, row.read ? 'read' : 'unread', row.reason]) };
       });
       ctx.check('qa-26: the Board\'s 留言板 count equals the notices Notify lists', Boolean(board) && board.count === board.model, board);
     });

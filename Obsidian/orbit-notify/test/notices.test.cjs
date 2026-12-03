@@ -115,6 +115,41 @@ test("a notice withdrawn on another device leaves the open Activity and the mess
   assert.equal(alice.plugin.markRevision, steady, "an unchanged list announces nothing");
 });
 
+test("qa-26: the message board and Notify's Notices hold the same notices for a member and count the same unread ones, whatever came before", async () => {
+  const vault = memoryVault(), bob = device("bob", vault), alice = device("alice", vault);
+  vault.getAbstractFileByPath = target => (target === "Notes/Plan.md" ? { path: target, extension: "md" } : null);
+  const { activitySection } = loader.createSandbox(HOST).require(core("notify-sections.js"));
+  const agent = { harness: "Claude Code", model: "Opus 5.5" };
+  const everyone = await alice.plugin.postNotice({ to: ["*"], body: "Office closed on Friday." });
+  const read = await alice.plugin.postNotice({ to: ["bob"], body: "Read on the message board." });
+  const withdrawn = await alice.plugin.postNotice({ to: ["bob"], body: "Withdrawn by its sender." });
+  const expired = await alice.plugin.postNotice({ to: ["bob"], body: "Past its time." });
+  await alice.plugin.postNotice({ to: ["carol"], body: "For another member." });
+  const report = await bob.plugin.postNotice({ to: ["bob"], body: "Finished the plan.", paths: ["Notes/Plan.md"], agent, byAgent: true });
+  const second = await bob.plugin.postNotice({ to: ["bob"], body: "Finished the totals.", paths: ["Notes/Plan.md"], agent, byAgent: true });
+  const reportGone = await bob.plugin.postNotice({ to: ["bob"], body: "A report withdrawn later.", agent, byAgent: true });
+  const reportOld = await bob.plugin.postNotice({ to: ["bob"], body: "A report past its time.", agent, byAgent: true });
+  const own = await bob.plugin.postNotice({ to: ["*"], body: "Bob's own announcement." });
+  const ownAgent = await bob.plugin.postNotice({ to: ["*"], body: "Bob's agent to everyone.", agent, byAgent: true });
+  await bob.plugin.ingestNotices("bob", bob.api, { force: true });
+  bob.plugin.snapshot = async () => ({ actor: "bob", api: bob.api, rows: [] });
+  const itemOf = id => bob.plugin.noticeBoard("bob").items.find(item => item.id === id);
+  assert.deepEqual(await bob.plugin.markReadIds([itemOf(read.notice.id).row], true), { updated: 1 });
+  await alice.plugin.withdrawNotice(withdrawn.notice.id);
+  await bob.plugin.withdrawNotice(reportGone.notice.id);
+  for (const { notice, path: file } of [expired, reportOld]) vault.files.set(file, { text: JSON.stringify({ ...notice, at: new Date(Date.now() - 40 * 86400000).toISOString(), expires: new Date(Date.now() - 10 * 86400000).toISOString() }), mtime: Date.now() + 1000 });
+  await bob.plugin.notices({ force: true });
+  const ids = list => list.map(entry => entry.notice.id).sort();
+  const notices = bob.plugin.activity("bob").filter(row => activitySection(row) === "notices");
+  const board = bob.plugin.noticeBoard("bob").items, inNotices = board.filter(item => item.row);
+  assert.deepEqual(inNotices.map(item => item.id).sort(), ids([everyone, read, report, second]), "withdrawn, expired and other members' notices leave both");
+  assert.deepEqual(notices.map(row => row.id).sort(), inNotices.map(item => item.row).sort(), "Notices lists exactly the message board's notices to the member, an agent's report to its own member included");
+  assert.deepEqual(board.filter(item => !item.row).map(item => item.id).sort(), ids([own, ownAgent]), "the member's own other notices are only under Sent");
+  bob.plugin.publishSections("bob", [], bob.plugin.activityEntries("bob", bob.api, []));
+  assert.equal(inNotices.filter(item => !item.read).length, 3);
+  assert.equal(bob.plugin.sections().activity.notices, 3, "Notify counts each unread notice of that set once: two reports about one page are two notices, as on the message board");
+});
+
 test("a notice read on the message board before its row reached the inbox stays read when the row arrives", async () => {
   const vault = memoryVault(), bob = device("bob", vault), alice = device("alice", vault);
   await bob.plugin.postNotice({ to: ["alice"], body: "Please look at the plan." });
