@@ -7,6 +7,7 @@ const layout = require("../collab/store-layout.js");
 const { Journal } = require("../collab/journal.js");
 const { newId } = require("../runtime/ids.js");
 const { tallyDecision, heldBallotsOf } = require("../collab/decisions-tally.js");
+const { reviewState, HELD_VERDICT_TEXT } = require("../collab/review-state.js");
 
 const ROOT = "Collaboration";
 const EVENTS = ROOT + "/log/events";
@@ -235,5 +236,43 @@ describe("a vote this build cannot read", () => {
     const after = tallyDecision(alice.get("decision", decisionId), alice.list("ballot"), now, { held: heldBallotsOf(alice.held(), decisionId) });
     assert.equal(after.result.incomplete, undefined);
     assert.equal(after.voters, 2);
+  });
+});
+
+describe("a review verdict this build cannot read", () => {
+  async function round() {
+    const vault = memoryVault(), alice = journalOn(vault, "alice");
+    await alice.refresh();
+    const decisionId = newId();
+    await alice.mutate("decision", decisionId, decision({ title: "审阅：说明页", options: [{ id: "approve", label: "通过" }, { id: "revise", label: "需修改" }], eligible: ["bob"], quorum: 1 }));
+    const frontmatter = { Author: ["alice"], Owner: "alice", Reviewer: ["bob"] };
+    const verdict = { schema: 1, id: newId(), entity: "ballot", entityId: decisionId + "--bob", actor: "bob", at: new Date(Date.UTC(2026, 11, 3)).toISOString(), parents: [], patch: { decisionId, choices: ["revise"], otherText: "", withdrawn: false, owner: "bob", futureField: true } };
+    const stateOf = () => reviewState(frontmatter, { decision: alice.get("decision", decisionId), ballots: alice.list("ballot").filter(ballot => ballot.values.decisionId === decisionId), held: heldBallotsOf(alice.held(), decisionId) });
+    return { vault, alice, verdict, stateOf };
+  }
+
+  it("a reviewer's verdict written by a newer build leaves the round incomplete and waiting here, and complete once the field is known", async () => {
+    const { vault, alice, verdict, stateOf } = await round();
+    vault.put(eventFile(verdict), eventText(verdict));
+    await alice.refresh();
+    const waiting = stateOf();
+    assert.equal(waiting.incomplete, true);
+    assert.equal(waiting.state, "pending", "not approved, not changes requested");
+    assert.ok(HELD_VERDICT_TEXT.includes("cannot be read"));
+    vault.put(eventFile(verdict), eventText({ ...verdict, patch: { ...verdict.patch, futureField: undefined } }));
+    await alice.refresh();
+    const known = stateOf();
+    assert.equal(known.incomplete, undefined);
+    assert.equal(known.state, "changes-requested");
+  });
+
+  it("a verdict in a foreign name changes nothing", async () => {
+    const { vault, alice, verdict, stateOf } = await round();
+    const before = stateOf();
+    const forged = { ...verdict, actor: "mallory" };
+    vault.put(eventFile(forged), eventText(forged));
+    await alice.refresh();
+    assert.ok(alice.held().ignored.some(entry => entry.path === eventFile(forged)));
+    assert.deepEqual(stateOf(), before);
   });
 });

@@ -9,7 +9,8 @@ const props = require("./properties");
 const { GitHistory, gitBinary } = require("./git-history");
 const { t } = require("../orbit-core/runtime/i18n");
 const { isReviewDecision } = require("../orbit-core/collab/core-constants");
-const { reviewState, reviewersOf, legacyReview, legacyPatch, readCallout, reviewRequester, waitsFor, canStepReview, bannerLine, withBanner, MOVES, VERDICTS, OPTIONS } = require("./review-state");
+const { reviewState, reviewersOf, legacyReview, legacyPatch, readCallout, reviewRequester, waitsFor, canStepReview, bannerLine, withBanner, MOVES, VERDICTS, OPTIONS, HELD_VERDICT_TEXT } = require("./review-state");
+const { heldBallotsOf } = require("../orbit-core/collab/decisions-tally");
 
 const titleOf = path => String(path).split("/").at(-1).replace(/\.md$/i, "");
 const normalizeText = text => String(text ?? "").replace(/\r\n/g, "\n").replace(/^\uFEFF/, "");
@@ -154,7 +155,9 @@ class ReviewService {
     const callout = this.callouts.get(file.path);
     if (callout === null && !legacyReview(frontmatter)) return null;
     const decision = this.decisionOf(file.path, frontmatter, byPage);
-    const info = reviewState(frontmatter, { decision, ballots: decision ? this.ballotsOf(decision) : [], callout });
+    let held = 0;
+    try { held = decision ? heldBallotsOf(this.plugin.api?.held?.(), decision.id) : 0; } catch { held = 0; }
+    const info = reviewState(frontmatter, { decision, ballots: decision ? this.ballotsOf(decision) : [], callout, held });
     if (!info) return null;
     info.authors = info.authors.filter(login => login !== props.AGENT_ID);
     const actor = this.plugin.getActor();
@@ -171,7 +174,7 @@ class ReviewService {
     const canRevise = Boolean(actor) && !hardBlocked && canStepReview({ ...info, state: "changes-requested" }, "revised", actor, { requester, canEditPage });
     const canRequest = Boolean(actor) && !hardBlocked && (canReview || canRevise || canEditPage);
     return { path: file.path, title: titleOf(file.path), ...info, callout: callout?.type || "", updated: file.stat?.mtime || 0, canReview, canRevise, canRequest, requester,
-      waiting: waitsFor(info, actor, requester), next: MOVES[info.state].filter(to => !hardBlocked && canStepReview(info, to, actor, { requester, canEditPage })) };
+      waiting: waitsFor(info, actor, requester), next: info.incomplete ? [] : MOVES[info.state].filter(to => !hardBlocked && canStepReview(info, to, actor, { requester, canEditPage })) };
   }
   list() {
     const rows = [], byPage = this.decisionsByPage();
@@ -217,6 +220,7 @@ class ReviewService {
     await this.settleEditors(file, raw);
     const info = this.describe(file, parsed.frontmatter);
     if (!info) throw new Error(t("This page is not under review."));
+    if (info.incomplete) throw new Error(t(HELD_VERDICT_TEXT));
     if (expected && info.state !== expected) throw new Error(t("This review changed. Review the page again before choosing."));
     if (!MOVES[info.state].includes(to)) throw new Error(t("This review step is not available now."));
     if (!info.next.includes(to)) throw new Error(t(VERDICTS.includes(to) ? "Only the page's reviewers can approve, request changes or reopen it." : "You cannot edit this page."));
