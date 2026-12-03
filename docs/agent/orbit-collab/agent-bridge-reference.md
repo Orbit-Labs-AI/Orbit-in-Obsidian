@@ -210,6 +210,7 @@ Routed to `orbit-identity`.
 | `journal.receipts` | `{ path?, actor?, limit? }` | `{ receipts: [...] }` | Lists local/shared recovery snapshots recorded before edits, merges, or normalizations. |
 | `journal.restore` | `{ receiptId, targetPath? }` | `{ restored: true, path, sha256 }` | Restores a file from `receiptId` after checking `editRefusal` and recording a pre-restore receipt. |
 | `journal.capacity` | `{}` | `{ hotBytes, coldBytes, receiptCount, budgetBytes }` | Reports hot event/history footprint and packed archive size under `Collaboration/log/`. |
+| `journal.held` | `{}` | `{ files, records, ignored }` | 0.1.0: the event files, records and stray names this device set aside instead of stopping the journal (paths, IDs and reasons only). A held record is out of every list and refuses writes; a record "needs a newer build" when a newer Orbit wrote it. |
 | `journal.cold` | `{ limit? }` | `{ archives: [...] }` | Lists compacted cold journal bundles. |
 | `journal.thaw` | `{ archiveId, receiptId? }` | `{ entries: [...] }` | Inspects receipts inside a cold archive without overwriting live vault notes. |
 | `journal.compact` | `{ dryRun?: boolean }` | `{ moved, bytesSaved, dryRun }` | Moves aged hot journal blobs into deduplicated cold archives (`dryRun` defaults to `true`). |

@@ -272,6 +272,7 @@ class OrbitIdentityPlugin extends Plugin {
       archive: (kind, id, options) => this.flagRecord("archive", kind, id, options),
       unarchive: (kind, id) => this.flagRecord("unarchive", kind, id),
       errors: () => { this.assertActive(); return this.journal.errors(); },
+      held: (kind, id) => { this.assertActive(); return kind === undefined ? this.journal.held() : this.journal.heldRecord(kind, id); },
       isCold: (kind, id) => { this.assertActive(); return this.journal.isCold(kind, id); },
       coldTopics: spec => { this.assertActive(); return this.journal.coldTopics(spec); },
       thaw: spec => this.thaw(spec),
@@ -1419,6 +1420,7 @@ class OrbitIdentityPlugin extends Plugin {
 
   journalChanged(detail) {
     if (this.disposed) return;
+    this.noteHeld();
     const keys = Array.isArray(detail?.keys) ? Object.freeze([...detail.keys]) : null;
     const places = Array.isArray(detail?.places) ? Object.freeze([...detail.places]) : null;
     this.changed();
@@ -1428,6 +1430,17 @@ class OrbitIdentityPlugin extends Plugin {
 
   problems() {
     return [...new Set([this.identityError, this.journalError, this.settingsError, this.folderError, this.backgroundError, ...Object.values(this.issues || {})].filter(Boolean))];
+  }
+
+  noteHeld() {
+    let held = null;
+    try { held = this.journal?.held?.() || null; } catch { held = null; }
+    const records = held?.records?.length || 0, files = held?.files?.length || 0;
+    const message = records || files ? t("{records} record(s) and {files} file(s) of the shared log cannot be read on this device and are set aside; see Rebuild caches and clean up.", { records, files }) : "";
+    if (message === this.heldNotice) return;
+    this.heldNotice = message;
+    if (message) this.logger?.info?.("journal.held-summary", { records, files, ignored: held?.ignored?.length || 0 });
+    this.setIssue("journal-held", message && this.isAdmin(this.getActor()) ? new Error(message) : null);
   }
 
   renderStatus() {

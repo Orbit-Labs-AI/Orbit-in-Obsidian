@@ -320,6 +320,24 @@ const FINDING_TEXT = Object.freeze({
 
 class MaintenanceModal extends ReportModal {
   constructor(plugin) { super(plugin, t("Rebuild caches and clean up")); }
+  journalSection() {
+    let held = null;
+    try { held = this.plugin.journal?.held?.() || null; } catch { held = null; }
+    if (!held) return;
+    const section = this.section(t("Shared log"));
+    section.dataset.section = "journal";
+    const total = held.records.length + held.files.length + held.ignored.length;
+    if (!total) { section.createDiv({ cls: "orbit-ui-empty", text: t("Every record and file of the shared log reads normally.") }); return; }
+    const newer = held.records.some(entry => entry.hold === "newer") || held.files.some(entry => entry.kind === "newer");
+    section.createDiv({ cls: "orbit-ui-field-help", text: t("{records} record(s) set aside, {files} file(s) that cannot be read, {ignored} stray file(s) or folder(s) ignored. Everything else keeps working.", { records: held.records.length, files: held.files.length, ignored: held.ignored.length }) });
+    section.createDiv({ cls: "orbit-ui-field-help", text: newer ? t("Some of them were written by a newer Orbit build: update Orbit on this device to read them.") : t("A maintainer can repair or remove the listed files with Git; the records come back by themselves.") });
+    const entries = [
+      ...held.records.map(entry => [t("Record {key}", { key: entry.key }), t(entry.reason)]),
+      ...held.files.map(entry => [entry.path, t(entry.reason)]),
+      ...held.ignored.map(entry => [entry.path, t("Ignored: {reason}", { reason: t(entry.reason) })]),
+    ];
+    this.ends.push(windowed(section, entries, (parent, [title, meta]) => row(parent, title, meta), this.modalEl));
+  }
   lifecycleSection() {
     const service = this.plugin.referencesService?.();
     if (!service) return;
@@ -364,6 +382,7 @@ class MaintenanceModal extends ReportModal {
       const element = row(device, describe(item), t("Empty it yourself when you no longer need what it holds."));
       if (typeof this.app.showInFolder === "function") button(element, t("Show in folder"), () => this.app.showInFolder(item.path), { quiet: true, small: true });
     }
+    this.journalSection();
     this.lifecycleSection();
     if (state.admin) {
       const shared = this.section(t("Shared files (maintainers)"));
