@@ -118,7 +118,7 @@ function lineContext(text) {
 
 function isProtectedAnchorLine(line, flag) {
   if (flag?.protected) return true;
-  const stripped = flag?.stripped ?? String(line || "").replace(/^(?:\s{0,3}> ?)*\s*(?:[-*+]|\d+[.)])\s+(?:\[[^\]]\]\s+)?/, "");
+  const stripped = flag?.stripped ?? String(line || "").replace(/^(?=((?:\s{0,3}> ?)*))\1\s*(?:[-*+]|\d+[.)])\s+(?:\[[^\]]\]\s+)?/, "");
   return Boolean(parseFenceOpen(stripped) || isMathFenceLine(stripped) || /^\s*<!--/.test(stripped));
 }
 
@@ -624,8 +624,8 @@ function patchBlock(raw, record, patch, promote = false, members = []) {
     if (typeof patch.title !== "string" || !patch.title.trim() || /[\r\n]/.test(patch.title)) {
       throw new Error("Task titles must be one nonempty line.");
     }
-    const marker = /^((?:\s*> ?)*\s*(?:[-*+]|\d+[.)])\s+\[[^\]]\]\s+)/.exec(block)?.[1]
-      || /^(\s*#{1,6}\s+|(?:\s*> ?)+\s*\[![^\]\s]+\][+-]?\s*|(?:\s*> ?)+|\s*(?:[-*+]|\d+[.)])\s+)/.exec(block)?.[1]
+    const marker = /^((?:\s*>)*\s*(?:[-*+]|\d+[.)])\s+\[[^\]]\]\s+)/.exec(block)?.[1]
+      || /^(\s*#{1,6}\s+|(?:\s*>)+\s*\[![^\]\s]+\][+-]?\s*|(?:\s*>)+ ?|\s*(?:[-*+]|\d+[.)])\s+)/.exec(block)?.[1]
       || "";
     const anchor = /\s+\^[\w-]+\s*$/.exec(block)?.[0] || "";
     const metadata = [...block.matchAll(/\s*<!--\s*orbit-(?:status:[a-z-]+|id:[0-9a-f-]{36})\s*-->/g)].map(match => match[0]).join("");
@@ -637,9 +637,9 @@ function patchBlock(raw, record, patch, promote = false, members = []) {
   }
   if (patch.status !== undefined) {
     if (!STATES.includes(patch.status)) throw new Error("Unknown task status.");
-    if (!/^((?:\s*> ?)*\s*(?:[-*+]|\d+[.)])\s+)\[[^\]]\]/.test(block)) throw new Error("Accept this candidate as a native task before changing status.");
+    if (!/^((?:\s*>)*\s*(?:[-*+]|\d+[.)])\s+)\[[^\]]\]/.test(block)) throw new Error("Accept this candidate as a native task before changing status.");
     block = block
-      .replace(/^((?:\s*> ?)*\s*(?:[-*+]|\d+[.)])\s+)\[[^\]]\]/, `$1[${patch.status === "done" ? "x" : " "}]`)
+      .replace(/^((?:\s*>)*\s*(?:[-*+]|\d+[.)])\s+)\[[^\]]\]/, `$1[${patch.status === "done" ? "x" : " "}]`)
       .replace(/\s*<!--\s*orbit-status:[a-z-]+\s*-->/g, "");
     if (!["todo", "done"].includes(patch.status)) {
       const anchor = /\s+\^[\w-]+\s*$/.exec(block)?.[0] || "";
@@ -671,7 +671,7 @@ function patchBlock(raw, record, patch, promote = false, members = []) {
     const trailing = blockLines.at(-1) || "";
     if (!STANDALONE_ANCHOR.test(trailing) && !hasOwnIdAnchor) {
       const listLead = source.structure === "list"
-        ? /^((?:\s{0,3}> ?)*)(\s*(?:[-*+]|\d+[.)])\s+)/.exec(blockLines[0] || "")
+        ? /^(?=((?:\s{0,3}> ?)*))\1(\s*(?:[-*+]|\d+[.)])\s+)/.exec(blockLines[0] || "")
         : null;
       const prefix = listLead
         ? `${listLead[1]}${" ".repeat(listLead[2].replace(/\t/g, "    ").length)}`
