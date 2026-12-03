@@ -31,6 +31,7 @@ node e2e/run.mjs release team-config                   # selected scenarios
 node e2e/run.mjs --fixture teamhub                     # every scenario of the TeamHub-shaped fixture
 node e2e/run.mjs --fixture teamhub board notify        # selected scenarios of that fixture
 node e2e/run.mjs --fixture teamhub --from <ref> upgrade  # the upgrade from an older commit's build to this checkout's
+node e2e/run.mjs --fixture teamhub --from <ref>        # every upgrade scenario, each in an environment of its own on that build
 node e2e/run.mjs --fixture teamhub startup             # the startup scenario, measured on this build
 node e2e/run.mjs --compare <ref>                       # the perf scenarios on that commit's build, then on this checkout
 node e2e/run.mjs --help                                # the options and exit codes
@@ -43,7 +44,10 @@ Options:
   default. A scenario names the fixture it was written for, and a run takes only the scenarios of its fixture: naming a
   scenario of another fixture stops the run with exit code 2 instead of skipping it.
 - `--from <git ref>` starts the vault on the build of an older commit and runs the scenarios marked as upgrade
-  scenarios, which install this checkout's build into it the way a maintainer does. Without `--from`, upgrade scenarios
+  scenarios, which install this checkout's build into it the way a maintainer does. Each upgrade scenario gets an
+  environment of its own that starts on that build, created after the previous scenario's environment is removed, so a
+  scenario never starts on the build that an earlier one installed (from 0.1.0-dev.18; before, the scenarios of one
+  launch shared an environment and only the first started on the older build). Without `--from`, upgrade scenarios
   are not chosen.
 - `--compare <ref>` runs the perf scenarios (`startup`) twice, each side in an environment of its own: first on the
   build of that commit, then on this checkout, and compares the two ([the startup scenario](#the-startup-scenario)). It
