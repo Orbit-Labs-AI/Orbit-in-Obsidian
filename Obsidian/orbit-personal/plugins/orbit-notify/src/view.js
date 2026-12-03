@@ -658,6 +658,9 @@ class NotifyView extends ItemView {
       box.remove();
     }), "mod-primary");
     send.dataset.action = "send";
+    const ready = () => { send.disabled = !input.value.trim(); };
+    input.addEventListener("input", ready);
+    ready();
     textButton(actions, t("Cancel"), () => box.remove(), "mod-quiet").dataset.action = "cancel";
     input.addEventListener("keydown", event => {
       if (event.key === "Escape") { event.preventDefault(); box.remove(); }
