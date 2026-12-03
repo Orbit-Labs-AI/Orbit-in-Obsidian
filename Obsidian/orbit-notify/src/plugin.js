@@ -846,8 +846,13 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (!api || typeof api.add !== "function") throw new Error("Enable Orbit Comments to reply.");
     const thread = await api.thread(row.topicId), comment = thread?.comments?.find(item => item.id === row.commentId);
     if (!thread || thread.deleted || !comment || comment.deleted) throw new Error("This comment is no longer available.");
+    let revision = null;
+    try { revision = this.provider()?.comments?.revision?.("document", row.topicId) || null; } catch { revision = null; }
     let result;
-    try { result = await api.add({ topicKind: "document", topicId: row.topicId, parentId: row.commentId, text, expectedTopicHeads: [...(thread.heads || [])], expectedParentHeads: [...(comment.heads || [])] }); }
+    try {
+      result = await api.add({ topicKind: "document", topicId: row.topicId, parentId: row.commentId, text, expectedTopicHeads: [...(revision?.expectedTopicHeads || thread.heads || [])], expectedParentHeads: [...(comment.heads || [])],
+        ...(typeof revision?.expectedSourceHash === "string" ? { expectedSourceHash: revision.expectedSourceHash } : {}) });
+    }
     catch (error) { throw new Error(t("The reply was not sent. {reason}", { reason: t(String(error?.message || "")) }).trim()); }
     this.markActivity((row.rows || [row]).map(item => item.id), true);
     return result;
@@ -1486,12 +1491,17 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const { actor, api, rows } = await this.snapshot(), receipts = this.delivery?.state.actors[actor]?.receipts || {};
     const strip = ({ title: _title, summary: _summary, reminder: _reminder, rows: _rows, ...row }) => row;
     const status = this.feed?.status || {};
+    const stateOf = row => {
+      const thread = row.kind === "comment" && row.topicKind === "document" ? this.threadCache?.models.get(row.topicId)?.model : null;
+      const info = thread?.document && documentState().DOCUMENT_STATE_LOOKS[thread.document.state] ? thread.document : this.documentStateOf(row.path || row.sourcePath || (row.kind === "page" ? row.targetId : ""));
+      return info ? { state: info.state, ...(info.path && info.path !== row.path ? { statePath: info.path } : {}) } : {};
+    };
     const activity = [...this.activityMap(actor, api, rows).values()].map(row => {
       const extra = row.reminder ? { targetId: row.reminder.targetId, sourcePath: row.reminder.sourcePath || "", ...(row.reminder.commentId ? { commentId: row.reminder.commentId } : {}) } : {};
-      return { ...strip(row), ...extra, section: activitySection(row) };
+      return { ...strip(row), ...extra, ...stateOf(row), section: activitySection(row) };
     });
     return { actor, feed: { state: status.state || "idle", reason: status.reason || "", at: status.at || 0, cursor: this.delivery?.cursor(actor)?.head || "" },
-      activity, todo: this.todos(rows).map(row => ({ ...strip(row), section: todoSection(row) || "tasks", delivery: receipts[row.id]?.status || "", read: this.todoRead(row.id), archived: this.archivedAt(row) !== undefined })) };
+      activity, todo: this.todos(rows).map(row => ({ ...strip(row), ...stateOf(row), section: todoSection(row) || "tasks", delivery: receipts[row.id]?.status || "", read: this.todoRead(row.id), archived: this.archivedAt(row) !== undefined })) };
   }
   unload() { this.unloading = true; return super.unload(); }
   onunload() {

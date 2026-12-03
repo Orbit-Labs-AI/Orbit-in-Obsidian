@@ -56,6 +56,7 @@ test("a comment row shows who wrote what on which passage, from the comments rea
   const env = await viewsEnv();
   try {
     const api = identityApi();
+    api.comments = { revision: (kind, id) => (kind === "document" && id === "root-1" ? { expectedTopicHeads: ["h-root"], expectedSourceHash: "hash-1" } : {}) };
     const row = { id: hex(7), group: "thread:root-1", kind: "comment", reason: "comment-mention", sender: "alice", senders: ["alice"], path: "Notes/Plan.md", line: 3,
       commentId: "comment-2", topicKind: "document", topicId: "root-1", at: Date.now() - 60000, count: 1, read: false };
     const plugin = inboxPlugin(env, { api, inbox: [row] });
@@ -88,7 +89,7 @@ test("a comment row shows who wrote what on which passage, from the comments rea
     field.value = "Checked, they add up.";
     live.querySelector('[data-action="send"]').click();
     await env.advance(500);
-    assert.deepEqual(added, [{ topicKind: "document", topicId: "root-1", parentId: "comment-2", text: "Checked, they add up.", expectedTopicHeads: ["h-root"], expectedParentHeads: ["h-2"] }]);
+    assert.deepEqual(added, [{ topicKind: "document", topicId: "root-1", parentId: "comment-2", text: "Checked, they add up.", expectedTopicHeads: ["h-root"], expectedParentHeads: ["h-2"], expectedSourceHash: "hash-1" }]);
     await view.onClose();
   } finally { env.done(); }
 });
@@ -106,6 +107,8 @@ test("a row of an archived page keeps the page's last name as its title and show
     const row = view.contentEl.querySelector(".orbit-notify-row:not(.is-snapshot)");
     assert.equal(row.querySelector(".orbit-notify-card-title").textContent, "Launch plan", "not just 'Page no longer available'");
     assert.equal(row.querySelector(".orbit-document-state")?.dataset.documentState, "archived");
+    const listed = await plugin.listRequest();
+    assert.equal(listed.activity.find(item => item.path === "Notes/Launch plan.md")?.state, "archived", "notify.list marks the row with its page's state");
     assert.equal(plugin.endState({ kind: "task", targetId: "t9" }, api, api.getActor()), "held");
     assert.equal(plugin.endState({ kind: "task", targetId: "t8" }, api, api.getActor()), "removed");
     assert.equal(plugin.gone(api, "task", "t9", true, "missing-event"), false, "a held item is never reported as deleted");
@@ -132,6 +135,36 @@ test("a comment card of a page that was archived shows the shared Archive chip",
     assert.ok(card);
     assert.equal(card.querySelector(".orbit-document-state")?.dataset.documentState, "archived");
     assert.equal(card.querySelector(".orbit-notify-card-title").textContent, "Plan");
+    await view.onClose();
+  } finally { env.done(); }
+});
+
+test("a focused Activity row keeps the focus when a newer edit joins it and the row's lead changes", async t => {
+  const env = await viewsEnv();
+  try {
+    const api = identityApi();
+    const older = activityRow(1, { path: "Notes/Plan.md", sender: "alice" }), other = activityRow(2, { path: "Notes/Other.md", sender: "carol" });
+    const plugin = inboxPlugin(env, { api, inbox: [older, other] });
+    const view = openView(env, env.ReminderView, plugin);
+    await view.onOpen();
+    await env.advance(2000);
+    const rowOf = name => [...view.contentEl.querySelectorAll(".orbit-notify-row:not(.is-snapshot)")].find(row => row.querySelector(".orbit-notify-card-title")?.textContent.includes(name));
+    const before = rowOf("Plan");
+    assert.ok(before, "the Plan row is drawn");
+    const proto = Object.getPrototypeOf(before), rects = Object.getOwnPropertyDescriptor(proto, "getClientRects");
+    proto.getClientRects = function () { return this.isConnected ? [{ width: 1, height: 1 }] : []; };
+    t.after(() => { if (rects) Object.defineProperty(proto, "getClientRects", rects); else delete proto.getClientRects; });
+    before.focus();
+    assert.equal(env.host.document.activeElement, before, "the row takes the focus");
+    const key = before.dataset.key, id = before.dataset.id;
+    const { read: _read, ...newer } = { ...activityRow(3, { path: "Notes/Plan.md", sender: "alice" }), at: older.at + 30000 };
+    await plugin.delivery.ingest(api.getActor(), { rows: [newer], quiet: true }, api);
+    plugin.changed();
+    await env.advance(2000);
+    const after = view.contentEl.querySelector(`.orbit-notify-row[data-key="${key}"]`);
+    assert.ok(after, "the row keeps its key");
+    assert.notEqual(after.dataset.id, id, "the newer edit leads the row now");
+    assert.equal(env.host.document.activeElement?.dataset?.key, key, "the focus stays on the same row, not on its neighbour");
     await view.onClose();
   } finally { env.done(); }
 });
