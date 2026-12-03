@@ -4,6 +4,7 @@ const { validLogin } = require("../runtime/login");
 const { validateFields, adminReceiptEnvelope, LEGACY_ROOT, RECHECK_FIELDS, UUID, iso, validId, isReviewDecision } = require("./core-constants");
 const { storePath, recordPath, recordAt, inStore, ROOT, PLACES, canonicalPath, spelledLike } = require("./store-layout");
 const { digest, safePath, protectedPath, mentionSpans, resolveAssignments, splitFrontmatter } = require("./markdown");
+const { voteFenceLine } = require("./mentions");
 const { documentAuthors, documentOwner, agentAuthored } = require("./document-metadata");
 const { boardKindOf } = require("./properties");
 const { notifyRound, mayResend } = require("./resend");
@@ -519,6 +520,7 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     const mentioned = new Map();
     for (const item of picks) {
       if (remaining <= 0) break;
+      if (voteFenceLine(after.lines[item.j + 1])) continue;
       const request = DECISION_TAG.test(stripCode(after.lines[item.j]));
       for (let k = 0; k < item.entry.count && remaining > 0; k++, remaining--) {
         const occurrence = counted.get(item.key) || 0; counted.set(item.key, occurrence + 1);

@@ -82,22 +82,23 @@ function validNotice(value, fileName = "") {
   });
 }
 
+const invalidNotice = message => Object.assign(new Error(message), { code: "INVALID_ARGUMENT" });
 function createNotice({ id, at, by, agent = null, byAgent = false, to, title = "", body, paths, tasks, decisions, key, days = NOTICE_SHOWN_DAYS }) {
-  if (!validLogin(by)) throw new Error("A notice needs the sender's login.");
+  if (!validLogin(by)) throw invalidNotice("A notice needs the sender's login.");
   const label = agent === null || agent === undefined ? null : validateAgent(agent);
   const list = recipients(to);
-  if (!list) throw new Error(`to must be ["*"] for everyone, or 1–${NOTICE_RECIPIENTS_MAX} member logins.`);
+  if (!list) throw invalidNotice(`to must be ["*"] for everyone, or 1–${NOTICE_RECIPIENTS_MAX} member logins.`);
   const cleanTitle = titleText(title);
-  if (cleanTitle === null) throw new Error(`title must be one line of at most ${NOTICE_TITLE_MAX} characters.`);
+  if (cleanTitle === null) throw invalidNotice(`title must be one line of at most ${NOTICE_TITLE_MAX} characters.`);
   const text = bodyText(body);
-  if (!text) throw new Error(`body must be 1–${NOTICE_BODY_MAX} characters.`);
-  if (!Number.isSafeInteger(days) || days < 1 || days > NOTICE_SHOWN_MAX_DAYS) throw new Error(`days must be 1–${NOTICE_SHOWN_MAX_DAYS}.`);
+  if (!text) throw invalidNotice(`body must be 1–${NOTICE_BODY_MAX} characters.`);
+  if (!Number.isSafeInteger(days) || days < 1 || days > NOTICE_SHOWN_MAX_DAYS) throw invalidNotice(`days must be 1–${NOTICE_SHOWN_MAX_DAYS}.`);
   const time = Date.parse(at), expires = new Date(time + days * DAY_MS).toISOString();
   const record = { schema: NOTICE_SCHEMA, id, at, by, authors: authorsOf(by, label || byAgent), ...(label ? { agent: label } : {}), to: list, ...(cleanTitle ? { title: cleanTitle } : {}), body: text,
     ...(paths?.length ? { paths } : {}), ...(tasks?.length ? { tasks } : {}), ...(decisions?.length ? { decisions } : {}), ...(key ? { key } : {}), expires };
   const valid = validNotice(record, `${id}.json`);
-  if (!valid) throw new Error("The notice is invalid: check its links, its key and its time.");
-  if (JSON.stringify(record).length > NOTICE_BYTES_MAX) throw new Error("The notice is too large.");
+  if (!valid) throw invalidNotice("The notice is invalid: check its links, its key and its time.");
+  if (JSON.stringify(record).length > NOTICE_BYTES_MAX) throw invalidNotice("The notice is too large.");
   return valid;
 }
 
