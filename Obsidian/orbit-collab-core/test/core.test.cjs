@@ -162,15 +162,25 @@ test("a corrupt or Git conflict event file is held and listed, every other recor
   assert.equal(a.adapter.files.get(bad), '<<<<<<< HEAD\n{}\n=======\n');
   a.adapter.files.delete(bad); await a.journal.refresh(); assert.deepEqual(a.journal.held().files, []);
 });
-test("missing parents, changed owners and unsupported schema cannot become valid history: the record is held and refuses writes, the store stays readable", async () => {
-  for (const [mutate, hold] of [[event => { event.parents = [newId()]; }, "projection"], [event => { event.schema = 99; }, "newer"], [event => { event.patch.owner = "bob"; }, "projection"]]) {
+test("missing parents and changed owners cannot become valid history: the record is held and refuses writes, the store stays readable", async () => {
+  for (const mutate of [event => { event.parents = [newId()]; }, event => { event.patch.owner = "bob"; }]) {
     const a = setup(); const id = newId(), other = newId(); await a.journal.mutate("task", id, task()); await a.journal.mutate("task", other, task());
     const [p, event] = eventFor(a.adapter, value => value.entityId === id); mutate(event); a.adapter.files.set(p, JSON.stringify(event));
     await a.journal.refresh(); assert.deepEqual(a.journal.errors(), []);
-    assert.equal(a.journal.get("task", id), null); assert.equal(a.journal.heldRecord("task", id).hold, hold);
+    assert.equal(a.journal.get("task", id), null); assert.equal(a.journal.heldRecord("task", id).hold, "projection");
     await assert.rejects(a.journal.mutate("task", id, { status: "done" }), /cannot be changed on this device/);
     await a.journal.mutate("task", other, { status: "done" }); assert.equal(a.journal.get("task", other).values.status, "done");
   }
+});
+
+test("a newer build's event that is the only trace of its task is listed as newer and holds nothing (REV-2b), and the store stays readable and writable", async () => {
+  const a = setup(); const id = newId(), other = newId(); await a.journal.mutate("task", id, task()); await a.journal.mutate("task", other, task());
+  const [p, event] = eventFor(a.adapter, value => value.entityId === id); event.schema = 99; a.adapter.files.set(p, JSON.stringify(event));
+  await a.journal.refresh(); assert.deepEqual(a.journal.errors(), []);
+  assert.equal(a.journal.get("task", id), null);
+  assert.equal(a.journal.heldRecord("task", id), null);
+  assert.deepEqual(a.journal.held().files.map(entry => [entry.path, entry.kind]), [[p, "newer"]]);
+  await a.journal.mutate("task", other, { status: "done" }); assert.equal(a.journal.get("task", other).values.status, "done");
 });
 test("tampered foreign-owner ballot events are rejected on replay", async () => {
   const a = setup(); const id = newId(); await a.journal.mutate("decision", id, decision()); await a.journal.mutate("ballot", `${id}--alice`, ballot(id));
