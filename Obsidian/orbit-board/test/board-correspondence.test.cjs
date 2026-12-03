@@ -39,6 +39,68 @@ test("on Related to me, a tab's number is the number Orbit Notify shows in its m
   assert.equal(countOf(f, "mentions"), "");
 });
 
+test("a page mention that Orbit Notify still holds while its page is being written waits on the Board too and lists when the hold ends; a vote's own @ line never lists, and an Orbit block never shows in a mention's text", async t => {
+  const f = await createBoardFixture();
+  t.after(() => f.cleanup());
+  const mention = (id, path, text) => ({ ...f.makeRecord("task", id, { title: text.split("\n")[0], assignee: f.plugin.snapshot().actor }, { nativeKind: "mention", source: { path, text, line: 3 } }), ownMentions: [f.plugin.snapshot().actor], assignees: [f.plugin.snapshot().actor] });
+  const me = f.plugin.snapshot().actor;
+  f.bumpRevision(state => {
+    state.tasks = [mention("m1", "Notes/plan.md", `@${me} look at this`), mention("m2", "Notes/vote.md", `@${me}\n\`\`\`orbit-decision\n{"id":"d1"}\n\`\`\``),
+      mention("m3", "Notes/other.md", `@${me} the chart below\n\`\`\`orbit-chart\n{"kind":"bar"}\n\`\`\``)];
+  });
+  let held = ["Notes/plan.md"];
+  f.app.plugins.plugins["orbit-notify"] = { api: { version: 1, sections: () => null, heldPaths: () => held } };
+  const listed = () => f.view.visibleTasks(f.plugin.snapshot(), "mentions", "@me").map(task => task.id).sort();
+  assert.deepEqual(listed(), ["m3"]);
+  held = [];
+  assert.deepEqual(listed(), ["m1", "m3"]);
+  for (const path of ["Notes/plan.md", "Notes/other.md"]) f.view.setFolded(`mentions:${path}`, false, "mentions");
+  f.view.selectTab("mentions", "@me");
+  f.bumpRevision(state => { state.tasks = state.tasks.map(task => ({ ...task, heads: [`${task.heads[0]}+`] })); });
+  const titles = [...f.view.board.querySelectorAll(".orbit-board-mention .orbit-board-title")].map(node => `${node.textContent}|${node.title}`);
+  assert.equal(titles.length, 2, JSON.stringify(titles));
+  assert.ok(titles.every(text => !/orbit-|"kind"|"id"/.test(text)), JSON.stringify(titles));
+});
+
+test("Mentions lists the @all mentions that Notify counts, so its number and its listing agree; turning Include @all off is a filter and shows the listing's own count", async t => {
+  const f = await createBoardFixture();
+  t.after(() => f.cleanup());
+  const me = f.plugin.snapshot().actor;
+  const mention = (id, text, extra) => ({ ...f.makeRecord("task", id, { title: text, assignee: extra.assignee || "" }, { nativeKind: "mention", source: { path: `Notes/${id}.md`, text, line: 1 } }), ...extra });
+  f.bumpRevision(state => { state.tasks = [mention("m1", `@${me} one`, { ownMentions: [me], assignees: [me] }), mention("m2", "@all two", { ownMentions: [], broadcast: true, assignees: [] })]; });
+  f.app.plugins.plugins["orbit-notify"] = { api: { version: 1, sections: () => sections({}, { mentions: 2 }) } };
+  assert.equal(f.view.includeBroadcast, true, "Include @all is on by default");
+  assert.deepEqual(f.view.visibleTasks(f.plugin.snapshot(), "mentions", "@me").map(task => task.id).sort(), ["m1", "m2"]);
+  f.view.drawStaleCounts();
+  assert.equal(countOf(f, "mentions"), "2");
+  f.view.includeBroadcast = false;
+  f.view.drawStaleCounts();
+  assert.deepEqual(f.view.visibleTasks(f.plugin.snapshot(), "mentions", "@me").map(task => task.id), ["m1"]);
+  assert.equal(countOf(f, "mentions"), "1");
+});
+
+test("Reviews lists the pull requests that Orbit Notify counts in its Reviews section, and a click opens one through Notify", async t => {
+  const f = await createBoardFixture();
+  t.after(() => f.cleanup());
+  f.identityApi.reviews = { version: 1, list: () => [], get: () => null };
+  const opened = [];
+  const requests = [{ id: "a".repeat(64), title: "acme/widgets #12 Fix the parser", reason: "@carol asks for your review.", sender: "carol" }];
+  f.app.plugins.plugins["orbit-notify"] = { api: { version: 1, sections: () => sections({ reviews: 1 }), reviewRequests: () => requests, openReviewRequest: async id => { opened.push(id); } } };
+  f.view.selectTab("reviews", "@me");
+  f.flushRaf();
+  const rows = [...f.view.board.querySelectorAll(".orbit-board-review.is-request")];
+  assert.equal(rows.length, 1);
+  assert.match(rows[0].textContent, /Fix the parser/);
+  f.view.drawStaleCounts();
+  assert.equal(countOf(f, "reviews"), "1");
+  rows[0].click();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(opened, [requests[0].id]);
+  f.view.selectTab("reviews", "");
+  f.flushRaf();
+  assert.equal(f.view.board.querySelectorAll(".orbit-board-review.is-request").length, 0, "another scope lists only page reviews");
+});
+
 test("another member, All, a search or a filter shows the tab's own listing count, never Notify's", async t => {
   const f = await tasksFixture(t);
   f.app.plugins.plugins["orbit-notify"] = { api: { version: 1, sections: () => sections({ tasks: 1 }) } };
@@ -124,4 +186,56 @@ test("the message board's number on Related to me counts its unread notices, and
   f.view.selectTab("notices", "");
   f.view.drawStaleCounts();
   assert.equal(countOf(f, "notices"), "3");
+});
+
+test("a task that a lifecycle operation archived lists under Archived with its page's state chip; a task deleted with its page leaves the Board; a kept task stays open (qa-20)", async t => {
+  const f = await tasksFixture(t);
+  const facts = { t1: { state: "archived", ops: ["op-1"], at: "2026-12-03T10:00:00.000Z", actor: "maint" }, t2: { state: "deleted", ops: ["op-2"], at: "2026-12-03T10:00:00.000Z", actor: "maint" },
+    t3: { state: "kept", ops: [], at: "2026-12-03T10:00:00.000Z", actor: "maint" } };
+  f.identityApi.references = { version: 1, recordState: (kind, id) => (kind === "task" ? facts[id] || null : null), linkState: () => "live" };
+  f.app.workspace.trigger("orbit-references:changed", {});
+  const tasks = f.plugin.snapshot().tasks;
+  assert.deepEqual(tasks.map(task => [task.id, Boolean(task.values.archived)]).sort(), [["t1", true], ["t3", false]]);
+  assert.equal(tasks.find(task => task.id === "t1").lifecycle.state, "archived");
+  f.view.drawStaleCounts();
+  assert.equal(countOf(f, "tasks"), "1", "the number counts the open task only");
+  facts.t1 = null;
+  f.app.workspace.trigger("orbit-references:changed", {});
+  const back = f.plugin.snapshot().tasks.find(task => task.id === "t1");
+  assert.ok(!back.values.archived && !back.lifecycle, "a restore brings the task back to its open list");
+});
+
+test("a decision with a ballot this device cannot read says that its result waits for it, and Board shows how many tasks and decisions it cannot read (lifecycle-1, lifecycle-2)", async t => {
+  const f = await createBoardFixture();
+  t.after(() => f.cleanup());
+  const decision = f.makeRecord("decision", "d1", { title: "Pick a name", status: "open", options: [{ id: "a", label: "A" }, { id: "b", label: "B" }], owner: "alice", mode: "single", quorum: 1, eligible: [], allowOther: false });
+  const ballots = [f.makeRecord("ballot", "d1--alice", { decisionId: "d1", choices: ["a"], owner: "alice" })];
+  const held = { records: [{ key: "ballot:d1--bob", kind: "ballot", id: "d1--bob", hold: "newer", reason: "" }, { key: "task:t9", kind: "task", id: "t9", hold: "held", reason: "" }] };
+  const plain = f.decisionsModule.decisionState(decision, ballots, {});
+  assert.ok(!/cannot be read|无法读取/.test(plain.note?.text || ""), "without held ballots there is no such note");
+  const waiting = f.decisionsModule.decisionState(decision, ballots, { heldBallots: id => (id === "d1" ? 1 : 0) });
+  assert.match(waiting.note?.text || "", /cannot be read|无法读取/);
+  assert.ok(waiting.vote?.tally?.held > 0 || waiting.vote?.result?.incomplete === true, "the tally knows a ballot is held");
+  f.identityApi.held = () => held;
+  assert.equal(f.decisionsModule.heldBallotsFor(f.app).of("d1"), 1);
+  f.view.selectTab("tasks", "");
+  f.flushRaf();
+  f.bumpRevision(() => {});
+  assert.ok(f.view.heldLine?.isConnected, "the Tasks tab says that a task cannot be read on this device");
+  assert.match(f.view.heldLine.textContent, /1/);
+  f.identityApi.held = () => ({ records: [] });
+  f.bumpRevision(() => {});
+  assert.equal(f.view.heldLine, null, "the line leaves once everything can be read");
+});
+
+test("a review whose verdict this device cannot read says that the review waits for it", async t => {
+  const f = await createBoardFixture();
+  t.after(() => f.cleanup());
+  const me = f.plugin.snapshot().actor;
+  f.identityApi.reviews = { version: 1, get: () => null, list: () => [{ path: "Notes/Plan.md", title: "Plan", state: "pending", round: 1, updated: "2026-12-03T10:00:00.000Z", next: [], reviewers: [me], authors: ["bob"], incomplete: true, held: ["bob"] }] };
+  f.view.selectTab("reviews", "");
+  f.flushRaf();
+  const row = f.view.board.querySelector(".orbit-board-review");
+  assert.ok(row, "the review is listed");
+  assert.match(row.textContent, /cannot be read|无法读取/);
 });

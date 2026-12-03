@@ -251,3 +251,30 @@ test("REV-1: a second forged change of a file that this maintainer device rolled
     assert.deepEqual(fs.readdirSync(path.join(s.maint, ".obsidian/plugins/demo")).sort(), ["main.js"], "no conflict copy of a build it can restore from Git");
   } finally { s.cleanup(); }
 });
+
+test("qa-27: a device that holds local commits fetches again after a pull refused for a second spelling, so it syncs once the remote has dropped it", async () => {
+  const s = scratchRepos();
+  try {
+    const maint = engineFor(s, s.maint);
+    await maint.cycle("manual");
+    s.git(s.bob, "pull", "-q", "--ff-only", "origin", "collab");
+    fs.writeFileSync(path.join(s.root, "twin.txt"), "twin\n");
+    const blob = s.git(s.bob, "hash-object", "-w", path.join(s.root, "twin.txt")).trim();
+    s.git(s.bob, "update-index", "--add", "--cacheinfo", `100644,${blob},ReadMe.md`);
+    s.git(s.bob, "commit", "-q", "-m", "second spelling");
+    s.git(s.bob, "push", "-q", "origin", "collab");
+    s.write(s.maint, "notes/mine.md", "mine\n");
+    maint.touch("notes/mine.md");
+    await maint.cycle("change");
+    assert.equal(maint.status().state, "blocked", "the pull with the second spelling is refused");
+    assert.equal(s.read(s.maint, "README.md"), "init\n");
+    s.git(s.bob, "rm", "-q", "--cached", "ReadMe.md");
+    s.git(s.bob, "commit", "-q", "-m", "drop the second spelling");
+    s.git(s.bob, "push", "-q", "origin", "collab");
+    await maint.cycle("timer");
+    assert.equal(maint.status().state, "synced", JSON.stringify({ state: maint.status().state, detail: maint.status().detail }));
+    assert.equal(s.remoteText("notes/mine.md"), "mine\n", "the held local commit goes out");
+    assert.equal(s.read(s.maint, "README.md"), "init\n");
+    assert.equal(s.git(s.maint, "ls-tree", "--name-only", "HEAD", "ReadMe.md").trim(), "", "the second spelling never reached the device's tree");
+  } finally { s.cleanup(); }
+});

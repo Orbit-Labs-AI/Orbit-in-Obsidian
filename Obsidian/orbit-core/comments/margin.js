@@ -1,5 +1,6 @@
 "use strict";
 const { Component, setIcon } = require("obsidian");
+const { wordingOf, edition } = require("./edition");
 const { personColor } = require("../collab/person-style");
 const { t, language } = require("../runtime/i18n");
 const kit = require("../collab/ui-kit");
@@ -330,6 +331,7 @@ class MarginRail {
     this.board = iconButton(tools, "kanban-square", "Show all comments on the Board", () => { void plugin.run(() => plugin.openBoard(this.notePath)); });
     this.changesTool = iconButton(tools, "history", "Edit history of this note", () => this.openChanges(), "orbit-comments-changes-tool");
     node(this.changesTool, "span", "orbit-comments-changes-dot").setAttribute("aria-hidden", "true");
+    if (this.plugin?.historyShown === false) this.changesTool.hidden = true;
     this.sidebarTool = iconButton(tools, "panel-right", "Show comments in the sidebar", () => { void plugin.run(() => plugin.showSidebar({ path: this.notePath, focus: true })); }, "orbit-comments-sidebar-tool");
     this.structureTool = iconButton(tools, "box-select", "Comment on a structure", () => { const view = this.adapter.source?.(); void plugin.run(() => plugin.startStructureMode(view)); }, "orbit-comments-structure-tool");
     this.changesTool.dataset.action = "history"; this.sidebarTool.dataset.action = "sidebar"; this.structureTool.dataset.action = "structure";
@@ -443,6 +445,7 @@ class MarginRail {
       relabel(this.add, this.commentable === false ? "Comments are not available for this note: it is outside the shared workspace." : "Comment on the selection or the whole document");
       this.board.disabled = !boardReady; writeAttribute(this.board, "aria-disabled", String(!boardReady));
       relabel(this.board, boardReady ? "Show all comments on the Board" : "Enable Orbit Board to see all comments.");
+      this.board.hidden = edition()?.board === false;
       writeAttribute(this.el, "aria-label", t("Comments"));
       writeText(this.chipCount, open ? String(open) : "");
       this.chip.dataset.tone = attention ? "orange" : open ? "accent" : "gray"; writeAttribute(this.chip, "aria-label", t("Show comments ({count})", { count: open }));
@@ -474,9 +477,9 @@ class MarginRail {
     const info = path ? this.plugin.changesOf?.(path) : null, count = info?.others?.length || 0, since = count ? this.plugin.changesSince?.(path) ?? 0 : 0;
     const unseen = count > 0 && info.others.some(change => Date.parse(change.at) > since);
     this.changeCount = count; this.changesUnseen = unseen;
-    const text = unseen ? t("Edit history of this note (new changes by other members)") : t("Edit history of this note");
+    const text = unseen ? t(wordingOf("history-unseen", this.plugin?.adapter || undefined)) : t("Edit history of this note");
     for (const button of [this.changes, this.changesTool]) { button.setAttribute("aria-label", text); button.classList.toggle("has-unseen", unseen); }
-    this.changesTool.hidden = false;
+    this.changesTool.hidden = this.plugin?.historyShown === false;
   }
   get notePath() { return this.path || this.adapter?.path?.() || ""; }
   openChanges() { const path = this.notePath; if (path) void this.plugin.run(() => this.plugin.openNoteChanges(path)); }

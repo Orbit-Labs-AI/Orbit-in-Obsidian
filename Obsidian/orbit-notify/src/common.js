@@ -50,7 +50,7 @@ function dueText(value) {
   catch { return value; }
 }
 const REFRESH_EVENTS = Object.freeze(["orbit-collab:changed", "orbit-workspace:changed", "orbit-identity:changed", "orbit-identity:loaded", "orbit-comments:changed", "orbit-identity:lifecycle", "orbit-reminders:changed"]);
-const REDRAW_EVENTS = Object.freeze(["orbit-reviews:changed", "orbit-moves:changed", "orbit-language:changed"]);
+const REDRAW_EVENTS = Object.freeze(["orbit-reviews:changed", "orbit-moves:changed", "orbit-language:changed", "orbit-references:changed"]);
 const EPOCH_EVENTS = Object.freeze([...REFRESH_EVENTS, ...REDRAW_EVENTS]);
 const quietDelta = part => Boolean(part) && typeof part === "object" && ["changed", "removed"].every(key => Array.isArray(part[key]) && !part[key].length);
 const workspaceQuiet = detail => Boolean(detail) && typeof detail === "object" && quietDelta(detail.records) && quietDelta(detail.documents);

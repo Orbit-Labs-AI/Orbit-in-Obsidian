@@ -4,7 +4,7 @@ How Orbit Cards (Tweet Card up to 0.0.5) came about and how it changed, newest f
 
 ## Process
 
-- From suite 0.0.6 on, Tweet Card is a plugin of the Orbit collaboration suite, Orbit Collab. It is developed on the `orbit-collab` branch by the suite's [development conventions](../../orbit-collab-core/docs/development.md) and released with the suite (tag `orbit-collab-v<suite version>`); its own version rises by one patch in a suite release whose shipped files changed ([Orbit Collab versions](../../../docs/releases.md#orbit-collab-versions)). Up to `tweet-card-v0.0.4` it was developed on the long-lived `tweet-card` branch and released on its own; that branch was deleted on 2026-10-29, and no new `tweet-card-v*` tags are made.
+- From suite 0.0.6 on, Tweet Card is a plugin of the Team edition of Orbit in Obsidian, Orbit in Obsidian Team. It is developed on the `orbit-collab` branch by the suite's [development conventions](../../orbit-collab-core/docs/development.md) and released with the suite (tag `orbit-collab-v<suite version>`); its own version rises by one patch in a suite release whose shipped files changed ([Orbit in Obsidian Team versions](../../../docs/releases.md#orbit-collab-versions)). Up to `tweet-card-v0.0.4` it was developed on the long-lived `tweet-card` branch and released on its own; that branch was deleted on 2026-10-29, and no new `tweet-card-v*` tags are made.
 - A routine release raises only the last number, for example 0.0.4 → 0.0.5. Raising the middle number (0.x.0) is a periodic milestone that needs `yhyfhgs`'s explicit approval; 1.0.0 is never released on anyone's initiative.
 - The Orbit Labs team vault (TeamHub) carries the build in `.obsidian/plugins/orbit-tweet-card/`; the suite installs and updates it with the other suite plugins, and Orbit Sync shares the build with every member.
 
@@ -87,9 +87,9 @@ How Orbit Cards (Tweet Card up to 0.0.5) came about and how it changed, newest f
 
 **Verification.** Live Preview settled in 13–14 ms instead of 22–28 ms with 30 cached links (isolated Obsidian 1.15).
 
-## Unreleased — joining Orbit Collab
+## Unreleased — joining Orbit in Obsidian Team
 
-**Request (`yhyfhgs`, 2026-10-29).** Add Tweet Card to the collaboration suite, as Diagrams joined it in suite 0.0.5.
+**Request (`yhyfhgs`, 2026-10-29).** Add Tweet Card to the Team edition, as Diagrams joined it in suite 0.0.5.
 
 **Decisions.**
 

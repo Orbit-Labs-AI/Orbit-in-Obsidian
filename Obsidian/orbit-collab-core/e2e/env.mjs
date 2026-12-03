@@ -107,7 +107,7 @@ function teamhubFiles(syncJson, plugins) {
     '产品与研发/协作测试/并发编辑.md': fm([...dated, 'Author:', '  - maint', '  - bob'], '## 第一段\n\n春天的早晨，团队在讨论第一段的内容。\n\n## 第二段\n\n第二段描述了项目的进度和下一步计划。\n'),
     '市场与增长/推广计划.md': fm([...dated, 'Author:', '  - bob'], '## 渠道\n\n- 社区\n- 公众号\n'),
     'Archive/项目/旧项目/记录.md': '# 旧记录\n\n已归档的内容。\n',
-    '.obsidian/app.json': JSON.stringify({ readableLineLength: true, promptDelete: false, nativeMenus: false, alwaysUpdateLinks: true, newFileLocation: 'current' }, null, 2) + '\n',
+    '.obsidian/app.json': JSON.stringify({ readableLineLength: true, promptDelete: false, nativeMenus: false, alwaysUpdateLinks: true, newFileLocation: 'current', trashOption: 'local' }, null, 2) + '\n',
     '.obsidian/community-plugins.json': JSON.stringify(plugins, null, 2) + '\n',
     '.gitignore': ignoreLines(plugins),
   };
@@ -122,7 +122,7 @@ const ignoreLines = plugins => [
 function fixtureFiles(syncJson, plugins) {
   const fm = (lines, body) => `---\n${lines.join('\n')}\n---\n\n${body}`;
   const files = {
-    'README.md': '# Orbit E2E vault\n\nA synthetic vault for the Orbit collaboration suite end-to-end harness. Nothing here is real team data.\n',
+    'README.md': '# Orbit E2E vault\n\nA synthetic vault for the Team edition of Orbit in Obsidian end-to-end harness. Nothing here is real team data.\n',
     '.gitattributes': '* text=auto eol=lf\n.split-explorer merge=union\n',
     '.split-explorer': '# Agent rules for this vault (synthetic)\n/Agent\n/tools\n',
     '.agents/skills/demo/SKILL.md': '# Demo skill\n\nA hidden folder that Split Explorer lists only while Show hidden items is on.\n',
@@ -143,7 +143,7 @@ function fixtureFiles(syncJson, plugins) {
     'Agent/collaboration/settings.json': JSON.stringify({ version: 1, rosterSource: '', watchedFolders: [''], excludedFolders: ['templates', 'attachments', 'tools', 'guides'] }, null, 2) + '\n',
     'Agent/collaboration/releases/.gitkeep': '',
     'tools/obsidian/sync.json': JSON.stringify(syncJson, null, 2) + '\n',
-    '.obsidian/app.json': JSON.stringify({ readableLineLength: true, promptDelete: false, nativeMenus: false, alwaysUpdateLinks: true }, null, 2) + '\n',
+    '.obsidian/app.json': JSON.stringify({ readableLineLength: true, promptDelete: false, nativeMenus: false, alwaysUpdateLinks: true, trashOption: 'local' }, null, 2) + '\n',
     '.obsidian/community-plugins.json': JSON.stringify(plugins, null, 2) + '\n',
     '.gitignore': ignoreLines(plugins),
   };

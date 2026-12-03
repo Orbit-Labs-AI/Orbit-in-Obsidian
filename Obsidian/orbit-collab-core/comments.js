@@ -3,9 +3,9 @@
 const { validateFields } = require("../orbit-core/collab/core-constants");
 const { newId } = require("../orbit-core/runtime/ids");
 const { validLogin } = require("../orbit-core/runtime/login");
-const { digest, archivedPath } = require("./markdown");
+const { digest } = require("./markdown");
 const { canEdit, assertCanEdit } = require("./permissions");
-const { captureAnchor, resolveAnchor, validateAnchor, commentTopic, normalized, lineAt, anchorHash, canonical } = require("./comment-anchor");
+const { captureAnchor, resolveAnchor, validateAnchor, commentTopic, normalized, lineAt, anchorHash, canonical, archivedNote } = require("./comment-anchor");
 const { AnchorHints, makeHint } = require("./anchor-hints");
 const { quoteMarkdown } = require("./excerpt");
 const { reactionSummary } = require("../orbit-core/comments/comment-reactions");
@@ -20,6 +20,7 @@ const selectors = () => require("./comment-selector");
 const readModel = () => require("./comment-read-model");
 const LOCATION_CACHE_PLUGIN = "orbit-comments", LOCATION_CACHE_NAME = "comment-locations", LOCATION_CACHE_VERSION = 1;
 const REMOVED_HINT_BACKOFF_MS = 60000, REMOVED_HINT_BACKOFF_MAX_MS = 3600000, REMOVED_HINT_MEMORY_MS = 3600000, QUERY_CACHE_ENTRIES = 16;
+const QUERY_FILTERS = Object.freeze(["path", "member", "text"]);
 const LOCATION_INTERNAL_FIELDS = new Set(["anchor", "key"]);
 const CACHED_LOCATION_STATUSES = new Set(["attached", "detached", "ambiguous"]), CACHED_OFFSET_MAX = 1048576;
 function cachedLocation(entry) {
@@ -652,6 +653,8 @@ class CommentsService {
     } catch { return null; }
   }
   query(filters = {}) {
+    const unknown = filters && typeof filters === "object" ? Object.keys(filters).filter(key => key !== "operation" && !QUERY_FILTERS.includes(key)) : [];
+    if (unknown.length) throw this.coded(`comment.query does not take ${unknown.join(", ")}. It takes ${QUERY_FILTERS.join(", ")}.`, "INVALID_ARGUMENT");
     const api = this.plugin.api;
     if (!api || this.disposed) return [];
     let epoch = null, request = null;
@@ -697,7 +700,7 @@ class CommentsService {
     if (!root) return Boolean(this.topicHidden("document", id));
     if (!anchor?.path || this.locate(id, anchor).status !== "detached") return false;
     const bound = this.bindings.get(id)?.file, moved = this.movedPath(anchor.path);
-    return archivedPath(anchor.path, this.app) || Boolean(moved && archivedPath(moved, this.app)) || Boolean(bound && archivedPath(bound.path, this.app)) || Boolean(this.workspace.movedToArchive?.(anchor.path))
+    return archivedNote(anchor.path, this.app) || Boolean(moved && archivedNote(moved, this.app)) || Boolean(bound && archivedNote(bound.path, this.app)) || Boolean(this.workspace.movedToArchive?.(anchor.path))
       || ["archived", "deleted"].includes(this.lifecycleStatus(anchor.path)?.state) || Boolean(this.healthy() && this.documentDeleted(id, anchor));
   }
   revision(kind, id) {
@@ -1124,7 +1127,7 @@ class CommentsService {
   }
   async sourceOf(path) {
     if (typeof path !== "string" || !path) throw this.coded("Give the document's path.", "INVALID_ARGUMENT");
-    if (archivedPath(path, this.app)) throw this.coded("This document is archived; agents do not comment there.", "HIDDEN_PATH");
+    if (archivedNote(path, this.app)) throw this.coded("This document is archived; agents do not comment there.", "HIDDEN_PATH");
     const readDoc = async () => { const doc = this.workspace.documents.get(path); return doc && this.validDocument(doc) ? { doc, raw: await this.app.vault.read(doc.file) } : null; };
     let found = await readDoc();
     if (!found || digest(found.raw) !== found.doc.source.documentHash) { await this.workspace.scan(); found = await readDoc(); }

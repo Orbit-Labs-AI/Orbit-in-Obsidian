@@ -7,7 +7,7 @@
 
 **把链接单独粘贴成一行，Obsidian 就把它显示成一张卡片。**
 
-Orbit Cards（原名 Tweet Card，插件 ID 仍是 `orbit-tweet-card`）是一个 Obsidian 插件。它在实时预览和阅读视图中把链接显示为卡片：X（Twitter）帖子展示作者、正文、图片、视频、引用帖、链接预览、投票、X 文章和社区笔记；对你标记过的链接，还能显示 GitHub 的 Issue、PR、仓库和提交，以及其他网页。粘贴网址时会自动生成短链接。插件无外部依赖；源码是 `src/` 中的各个模块，由 `Obsidian/orbit-collab-core/build.mjs` 打包生成 `main.js`；`styles.css` 只含本插件自己的规则。它不带套件界面组件库的任何模块：组件库的动效数值存在时就沿用，不存在时用自己的默认值。它属于 Orbit 协作套件 [Orbit Collab](../orbit-collab-core/README.zh-CN.md)；也可以单独使用。
+Orbit Cards（原名 Tweet Card，插件 ID 仍是 `orbit-tweet-card`）是一个 Obsidian 插件。它在实时预览和阅读视图中把链接显示为卡片：X（Twitter）帖子展示作者、正文、图片、视频、引用帖、链接预览、投票、X 文章和社区笔记；对你标记过的链接，还能显示 GitHub 的 Issue、PR、仓库和提交，以及其他网页。粘贴网址时会自动生成短链接。插件无外部依赖；源码是 `src/` 中的各个模块，由 `Obsidian/orbit-collab-core/build.mjs` 打包生成 `main.js`；`styles.css` 只含本插件自己的规则。它不带套件界面组件库的任何模块：组件库的动效数值存在时就沿用，不存在时用自己的默认值。它属于 Orbit in Obsidian 团队协作版 [Orbit in Obsidian 团队协作版](../orbit-collab-core/README.zh-CN.md)；也可以单独使用。
 
 - [功能](#功能)
 - [环境要求](#环境要求)
@@ -43,7 +43,7 @@ Orbit Cards（原名 Tweet Card，插件 ID 仍是 `orbit-tweet-card`）是一�
 
 ## 安装
 
-在运行 Orbit 协作套件的团队仓库（例如 TeamHub）中，Orbit Cards 由套件安装：它随其他套件插件一起安装和更新（[构建、安装与分发](../orbit-collab-core/README.zh-CN.md#构建安装与分发)），Orbit Sync 把它的构建文件共享给每位成员。在其他仓库中，可以单独安装：
+在运行 Orbit in Obsidian 团队协作版的团队仓库（例如 TeamHub）中，Orbit Cards 由套件安装：它随其他套件插件一起安装和更新（[构建、安装与分发](../orbit-collab-core/README.zh-CN.md#构建安装与分发)），Orbit Sync 把它的构建文件共享给每位成员。在其他仓库中，可以单独安装：
 
 先构建 `main.js`（在代码仓库中运行 `node Obsidian/orbit-collab-core/build.mjs`），再把 `main.js`、`manifest.json` 和 `styles.css` 复制到 `<库>/.obsidian/plugins/orbit-tweet-card/`，或者用脚本完成：
 
@@ -107,7 +107,7 @@ node Obsidian/orbit-collab-core/build.mjs
 
 宽度、对齐、配色和密度设置会同时作用于所有卡片，包括悬停预览和白板中的卡片。需要超出滑块范围时，可以用 CSS 片段在卡片上设置变量，例如 `.tweet-card-host { --tweet-card-width: 600px; }`，或 `--tweet-card-media-height`；片段的优先级高于设置，单独调整过的卡片宽度又高于两者。
 
-**在 Orbit 协作套件中。** Orbit Cards 可以单独使用，其他 Orbit 插件运行时会自动适配：卡片和设置页的语言跟随 Orbit Identity（修改后立即生效；这里的语言设置会注明这一点并变为不可修改）；当 Orbit Sync 与团队共享本插件的设置时（例如在 TeamHub 中），这些设置就是团队设置。设置页说明由谁管理，并用 **团队** 标出每项设置；在成员的设备上不能在这里修改，新的团队设置无需重新加载插件即可立即生效。卡片缓存和网络请求开关始终留在各自的设备上。TeamHub 还让 **数字刷新间隔** 和 **本机保留的卡片数** 按设备保存。启用 Orbit Projects 时，GitHub 卡片由它提供（见下文）。团队启用编辑规则时，你无权编辑的笔记中的卡片不能切换或调整宽度，提示会写明负责人；规则仍在加载，或 Orbit Identity 还不认识你的 GitHub 账号时，会提示你稍后再试。Agent 可以通过套件的 Agent 桥接切换、调整和刷新卡片（`cards.switch`、`cards.resize`、`cards.refresh`；[Agent 接口](../orbit-collab-core/CONTRACT.md#agent-querywrite-interface)（英文））。
+**在 Orbit in Obsidian 团队协作版中。** Orbit Cards 可以单独使用，其他 Orbit 插件运行时会自动适配：卡片和设置页的语言跟随 Orbit Identity（修改后立即生效；这里的语言设置会注明这一点并变为不可修改）；当 Orbit Sync 与团队共享本插件的设置时（例如在 TeamHub 中），这些设置就是团队设置。设置页说明由谁管理，并用 **团队** 标出每项设置；在成员的设备上不能在这里修改，新的团队设置无需重新加载插件即可立即生效。卡片缓存和网络请求开关始终留在各自的设备上。TeamHub 还让 **数字刷新间隔** 和 **本机保留的卡片数** 按设备保存。启用 Orbit Projects 时，GitHub 卡片由它提供（见下文）。团队启用编辑规则时，你无权编辑的笔记中的卡片不能切换或调整宽度，提示会写明负责人；规则仍在加载，或 Orbit Identity 还不认识你的 GitHub 账号时，会提示你稍后再试。Agent 可以通过套件的 Agent 桥接切换、调整和刷新卡片（`cards.switch`、`cards.resize`、`cards.refresh`；[Agent 接口](../orbit-collab-core/CONTRACT.md#agent-querywrite-interface)（英文））。
 
 ## 数据与隐私
 
@@ -120,7 +120,7 @@ node Obsidian/orbit-collab-core/build.mjs
 
 ## 开发与测试
 
-Orbit Cards 在 `orbit-collab` 分支上开发，随 Orbit Collab 一起发布，标签为 `orbit-collab-v<套件版本>`，遵循套件的[开发规范（英文）](../orbit-collab-core/docs/development.md)和[发布流程（英文）](../../docs/releases.md)。源码在 `src/` 中：`plugin.js`（生命周期）、`settings.js`、`strings.js`、`links.js`（哪些行是卡片、切换）、`policy.js`（`fetchable`）、`fetch.js`、`store.js`（`CardStore`、`cache.json`）、`registry.js`、`providers/x.js`、`providers/github.js`、`providers/web.js`、`render.js`（也负责卡片宽度）、`live-preview.js`、`reading-view.js`、`paste.js`、`menu.js`（卡片菜单及其背后的修改）和 `controls.js`（菜单按钮、宽度手柄，以及每个窗口一组的事件监听）。`orbit-collab-core/build.mjs` 把它们打包成 `main.js`；不要直接修改 `main.js`。测试需要 Node.js 22.19 或更高版本，直接加载源码模块，使用合成的 fixture，从不访问网络：
+Orbit Cards 在 `orbit-collab` 分支上开发，随 Orbit in Obsidian 团队协作版一起发布，标签为 `orbit-collab-v<套件版本>`，遵循套件的[开发规范（英文）](../orbit-collab-core/docs/development.md)和[发布流程（英文）](../../docs/releases.md)。源码在 `src/` 中：`plugin.js`（生命周期）、`settings.js`、`strings.js`、`links.js`（哪些行是卡片、切换）、`policy.js`（`fetchable`）、`fetch.js`、`store.js`（`CardStore`、`cache.json`）、`registry.js`、`providers/x.js`、`providers/github.js`、`providers/web.js`、`render.js`（也负责卡片宽度）、`live-preview.js`、`reading-view.js`、`paste.js`、`menu.js`（卡片菜单及其背后的修改）和 `controls.js`（菜单按钮、宽度手柄，以及每个窗口一组的事件监听）。`orbit-collab-core/build.mjs` 把它们打包成 `main.js`；不要直接修改 `main.js`。测试需要 Node.js 22.19 或更高版本，直接加载源码模块，使用合成的 fixture，从不访问网络：
 
 ```sh
 cd Obsidian/tweet-card

@@ -36,15 +36,15 @@ commit or preserve your work before a switch, and commit only your own paths.
   small pull requests made of focused commits, merged with merge commits.
 - Use independent long-lived branches: `translator`,
   `pi-antigravity`, `pi-metrics`, `pi-notify`, `rich-markdown`,
-  `orbit-personal` (Orbit Personal, five plugins for one person's vault sharing
+  `orbit-personal` (Orbit in Obsidian Personal, five plugins for one person's vault sharing
   single-source `Obsidian/orbit-core/` via `scripts/sync-orbit-core.mjs` while
   keeping its own Personal storage/product contract) and
-  `orbit-collab` (the Orbit collaboration suite: shared `Obsidian/orbit-core`,
+  `orbit-collab` (the Team edition of Orbit in Obsidian: shared `Obsidian/orbit-core`,
   `Obsidian/orbit-collab-core` and ten plugins). Keep exactly these long-lived branches and
   delete a short-lived branch once it is merged into `main`. Commit focused
   improvements frequently; never mix unpublished
   changes from different tools. Only tested version-release PRs enter `main`.
-- Develop, debug, fix and upgrade the Orbit collaboration suite by
+- Develop, debug, fix and upgrade the Team edition of Orbit in Obsidian by
   [its development conventions](Obsidian/orbit-collab-core/docs/development.md):
   rounds with evidence first, contracts before parallel work, isolated end-to-end
   tests that never touch the team vault, installation into TeamHub, the
@@ -59,11 +59,11 @@ commit or preserve your work before a switch, and commit only your own paths.
   the middle or first number (`0.7.0`, `1.0.0`) without the user's explicit
   approval for the exact tool/version: those are periodic milestone releases,
   not the default for feature work. Do not manufacture approval comments.
-- The Orbit collaboration suite, Orbit Collab, has a suite version in
+- The Team edition of Orbit in Obsidian, Orbit in Obsidian Team, has a suite version in
   `Obsidian/orbit-collab-core/suite.json` and a version per plugin. Every suite
   release raises the suite version by one patch; a plugin rises only when the
   files it ships change. Identity carries the suite version. Follow
-  [Orbit Collab versions](docs/releases.md#orbit-collab-versions).
+  [Orbit in Obsidian Team versions](docs/releases.md#orbit-collab-versions).
 - Run `node --test scripts/release-policy.test.mjs` and validate the release
   against `origin/main` with `scripts/release-policy.mjs`. There is no CI
   (GitHub Actions is disabled), so record these results in the release PR.
@@ -82,14 +82,14 @@ commit or preserve your work before a switch, and commit only your own paths.
   `cd Pi/pi-metrics && npm test && npm run typecheck` (requires the Pi SDK and
   TypeScript compiler; terminal checks also need tmux on macOS/Linux. See its
   README for path overrides and explicit host-test skips).
-- For Orbit Personal: `cd Obsidian/orbit-personal && npm run check` (syntax, every
+- For Orbit in Obsidian Personal: `cd Obsidian/orbit-personal && npm run check` (syntax, every
   bundle, no process module, no banned wording; no Obsidian needed). Read
   [its design](Obsidian/orbit-personal/docs/design.md) before a change: one person,
-  no people fields, no `@`, one store folder. A fix that Orbit Personal and the
+  no people fields, no `@`, one store folder. A fix that Orbit in Obsidian Personal and the
   collaboration suite both need is made in both. Check a build only in an isolated
   Obsidian with a synthetic vault
   ([development guide](Obsidian/orbit-personal/docs/development.md)).
-- For the Orbit collaboration suite: `pnpm --dir Obsidian/orbit-collab-core test`
+- For the Team edition of Orbit in Obsidian: `pnpm --dir Obsidian/orbit-collab-core test`
   (includes `build.mjs --check`), `node --test Obsidian/orbit-notify/test/*.test.cjs`
   and the `npm test` of Orbit Sync (`Obsidian/orbit-sync`), Split Explorer (`Obsidian/split-explorer`), Diagrams
   (`Obsidian/diagrams`) and Orbit Cards (`Obsidian/tweet-card`); end-to-end scenarios run only in the isolated

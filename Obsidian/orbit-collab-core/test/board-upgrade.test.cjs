@@ -123,7 +123,7 @@ const Board = boardModule("plugin.js");
 const { hierarchy, fieldValue } = boardModule("ui.js");
 const { t: boardText } = boardSandbox.require(path.join(__dirname, "../../orbit-core/runtime/i18n.js"));
 Board.test = { OrbitBoardView: Board.OrbitBoardView, ...boardModule("task-modals.js"), hierarchy, fieldValue, t: boardText };
-const discussion = loadLocal(path.join(__dirname, "../../orbit-core/comments/discussion.js"), host);
+const discussion = loadLocal(path.join(__dirname, "../../orbit-comments/src/discussion.js"), host);
 const { discussionTopics } = require("../comments");
 Board.test.renderDiscussion = discussion.renderDiscussion;
 function task(title, status = "todo", extra = {}) {

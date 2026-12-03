@@ -583,7 +583,7 @@ class SyncEngine {
       } else if (reason !== "hot") this.stats.statusSkipped += 1;
       let pushes = 0, dirty = 0, pushed = false;
       let counts = await this.counts(repo);
-      let fetchNow = !counts.ahead || !this.lastTips.remote;
+      let fetchNow = !counts.ahead || !this.lastTips.remote || counts.behind > 0;
       if (fetchNow && this.remoteUnchanged(reason)) fetchNow = false;
       for (;;) {
         await this.checkPause();
