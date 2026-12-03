@@ -343,6 +343,7 @@ class MaintenanceModal extends ReportModal {
         if (choices) await this.run(async () => { await service.settle({ choices, dryRun: false }); this.show(await status(this.plugin)); });
       }, { primary: true });
       button(actions, t("Collect derived data"), () => this.run(async () => { await service.collect({ dryRun: false }); this.show(await status(this.plugin)); }), { quiet: true });
+      if (report.counts["orphan-provenance"] && this.plugin.isAdmin(this.plugin.getActor())) button(actions, t("Collect shared records (maintainers)"), () => this.run(async () => { await service.collect({ dryRun: false, shared: true }); this.show(await status(this.plugin)); }), { quiet: true });
     }).catch(error => { if (!this.closed) { holder.empty(); banner(holder, "warning", messageOf(error)); } });
   }
   load() { return this.run(async () => this.show(await status(this.plugin))); }

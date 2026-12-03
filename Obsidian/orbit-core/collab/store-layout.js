@@ -81,6 +81,7 @@ const PLACES = Object.freeze({
   explorer: ["explorer-history", "log/explorer"],
   boards: ["boards", "state/boards"],
   provenance: ["provenance", "log/provenance"],
+  provenancePacks: ["provenance/packs", "log/packs/provenance"],
   lifecycle: ["lifecycle", "log/lifecycle"],
 });
 

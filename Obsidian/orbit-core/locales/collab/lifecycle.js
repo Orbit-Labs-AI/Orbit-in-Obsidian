@@ -17,7 +17,8 @@ module.exports = {
   "{path} exists already.": "{path} 已存在。",
   "No archive or deletion of {path} can be restored.": "没有可恢复的 {path} 归档或删除。",
   "Restore {paths} from the trash or from Git first; Orbit then brings back what was archived with it.": "请先从回收站或 Git 恢复 {paths}；之后 Orbit 会恢复随它归档的内容。",
-  "lifecycle.collect takes dryRun (true or false).": "lifecycle.collect 只接受 dryRun（true 或 false）。",
+  "lifecycle.collect takes dryRun and shared (true or false).": "lifecycle.collect 只接受 dryRun 和 shared（true 或 false）。",
+  "Only a maintainer can collect shared records.": "只有维护者可以回收共享记录。",
   "Kept: only {person} may change it": "保留：只有 {person} 可以更改",
   "Written in this document; Keep turns it into a task first": "写在此文档中；选择保留会先把它转为任务",
   "Lives in this document and goes with it": "位于此文档中，随文档一起处理",
@@ -109,4 +110,5 @@ module.exports = {
   "{count} item(s) lose their last document": "{count} 个条目失去最后一篇文档",
   "{count} stay linked elsewhere": "{count} 个仍关联其他文档",
   "{count} attachment(s) used only here": "{count} 个附件只被这里使用",
+  "Collect shared records (maintainers)": "回收共享记录（维护者）",
 };
