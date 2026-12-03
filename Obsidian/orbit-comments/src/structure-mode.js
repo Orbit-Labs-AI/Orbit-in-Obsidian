@@ -183,16 +183,16 @@ class StructureMode {
     return { left, right, textLeft: box ? box.left : left, textRight: box ? box.right : right, top: frame.top, bottom: frame.bottom };
   }
   placeLabel(rect) {
-    const area = this.columnOf(), gap = 6;
+    const area = this.columnOf();
     const spot = compact => {
-      const tag = this.drawTag(compact), width = tag.offsetWidth, height = tag.offsetHeight;
+      const tag = this.drawTag(compact), width = tag.offsetWidth, height = tag.offsetHeight, gap = compact ? 2 : 6;
       const x = area.textLeft - area.left >= width + 2 * gap ? area.textLeft - gap - width : area.right - area.textRight >= width + 2 * gap ? area.textRight + gap : null;
       return x === null ? null : { x, height };
     };
     const place = spot(false) || spot(true);
     this.label.hidden = !place;
     if (!place) return;
-    const top = Math.max(Math.min(rect.top, rect.bottom - place.height), Math.min(area.top + gap, rect.bottom - place.height));
+    const top = Math.max(Math.min(rect.top, rect.bottom - place.height), Math.min(area.top + 6, rect.bottom - place.height));
     this.label.style.transform = `translate(${Math.round(place.x)}px, ${Math.round(top)}px)`;
   }
   hover(event) { const block = this.blockAtPoint(event.clientX, event.clientY); if (block && block !== this.current) this.choose(block); }
