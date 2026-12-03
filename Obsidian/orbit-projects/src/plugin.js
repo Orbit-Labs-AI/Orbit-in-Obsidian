@@ -1,6 +1,7 @@
 "use strict";
 const { Plugin, Notice, TFile, TFolder } = require("obsidian");
 const { t } = require("../../orbit-core/runtime/i18n");
+const requestErrors = () => require("../../orbit-core/runtime/request-errors");
 const { releaseKitStyles } = require("../../orbit-core/ui/kit-styles");
 const { createLogger } = require("../../orbit-core/runtime/diagnostics");
 const { startupScheduler } = require("../../orbit-core/runtime/startup");
@@ -429,7 +430,7 @@ class OrbitProjectsPlugin extends Plugin {
   project(id) { const project = this.projectsMap[id]; return project ? { id, ...project } : null; }
   projectOfRepo(repo) { const wanted = String(repo || "").toLowerCase(); return this.projects().find(item => item.repo.toLowerCase() === wanted) || null; }
   async setProjects(projects) {
-    if (!this.isMaintainer()) throw new Error(t("Only maintainers bind project folders."));
+    if (!this.isMaintainer()) throw requestErrors().requestRefusal(t("Only maintainers bind project folders."), "FORBIDDEN");
     const text = bindings.serialize({ projects }), path = this.bindingsPath(), vault = this.app.vault;
     const file = vault.getAbstractFileByPath(path);
     if (file instanceof TFile) { if (await vault.read(file) !== text) await vault.modify(file, text); }
@@ -669,11 +670,16 @@ class OrbitProjectsPlugin extends Plugin {
   }
 
   async agentRequest(input) {
-    if (!input || typeof input !== "object" || Array.isArray(input) || typeof input.operation !== "string") throw new Error("Provide a JSON request object with an operation.");
+    try { return await this.answerRequest(input); }
+    catch (error) { throw requestErrors().requestError(error); }
+  }
+
+  async answerRequest(input) {
+    if (!input || typeof input !== "object" || Array.isArray(input) || typeof input.operation !== "string") throw requestErrors().requestRefusal("Provide a JSON request object with an operation.", "INVALID_ARGUMENT");
     const allowed = { "projects.list": ["operation"], "projects.set": ["operation", "projects"], "projects.status": ["operation"] }[input.operation];
-    if (!allowed) throw new Error("Unknown Orbit Projects operation. Use projects.list, projects.set or projects.status.");
+    if (!allowed) throw requestErrors().requestRefusal("Unknown Orbit Projects operation. Use projects.list, projects.set or projects.status.", "UNKNOWN_OPERATION");
     const unknown = Object.keys(input).filter(key => !allowed.includes(key));
-    if (unknown.length) throw new Error(`Unknown ${input.operation} fields: ${unknown.join(", ")}.`);
+    if (unknown.length) throw requestErrors().requestRefusal(`Unknown ${input.operation} fields: ${unknown.join(", ")}.`, "INVALID_ARGUMENT");
     if (input.operation === "projects.list") return { projects: this.projects(), problem: this.bindingsProblem };
     if (input.operation === "projects.set") return { projects: await this.setProjects(input.projects) };
     const state = this.connection.state(), counts = {};
