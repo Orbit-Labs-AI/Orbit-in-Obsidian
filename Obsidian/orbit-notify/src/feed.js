@@ -36,6 +36,7 @@ class ActivityFeed {
   fresh(actor) { return { actor, arrived: new Map(), done: new Set(), eventsTo: "", backfill: null, window: null, held: new Set() }; }
   held(actor, path) { return this.memory.actor === actor && this.memory.held.has(path); }
   hasHeld(actor) { return this.memory.actor === actor && this.memory.held.size > 0; }
+  heldPaths(actor) { return this.memory.actor === actor ? [...this.memory.held] : []; }
   modules() { return { ...require("../../orbit-collab-core/git-history"), ...require("../../orbit-collab-core/activity") }; }
   root() { return this.app.vault.adapter?.getBasePath?.() || ""; }
   healthy(actor) {

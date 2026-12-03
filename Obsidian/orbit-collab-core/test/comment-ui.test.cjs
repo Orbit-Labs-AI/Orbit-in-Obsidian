@@ -41,7 +41,7 @@ test("native live preview awaits newest generation, contains late success/failur
 });
 
 for (const kind of ["task", "decision", "document"]) test(`${kind} discussion opens adjacent, previews every draft and has like AND dislike with own revisions`, async () => {
-  const f = fixture(kind), { renderDiscussion } = load("../../orbit-core/comments/discussion.js"), drafts = new Map(), renders = [], original = host.MarkdownRenderer.render;
+  const f = fixture(kind), { renderDiscussion } = load("../../orbit-comments/src/discussion.js"), drafts = new Map(), renders = [], original = host.MarkdownRenderer.render;
   host.MarkdownRenderer.render = async (app, text, target, source, owner) => { renders.push({ text, source, owner }); target.textContent = text; };
   try {
     const cleanup = renderDiscussion(f.card, { app: f.app, owner: f.owner, topicKind: kind, topicId: "topic", sourcePath: "Notes/topic.md", drafts, anchor: f.card });
@@ -58,7 +58,7 @@ for (const kind of ["task", "decision", "document"]) test(`${kind} discussion op
 });
 
 test("navigated panels release prior Component ownership instead of accumulating cleanup registrations", async () => {
-  const f = fixture(), { openDiscussion } = load("../../orbit-core/comments/discussion.js"), drafts = new Map();
+  const f = fixture(), { openDiscussion } = load("../../orbit-comments/src/discussion.js"), drafts = new Map();
   for (let i = 0; i < 8; i++) {
     openDiscussion({ app: f.app, owner: f.owner, topicKind: "task", topicId: "topic", anchor: f.card, drafts });
     assert.equal(f.owner.children.size, 1); assert.equal(f.owner.cleanups.length, 0);
@@ -68,7 +68,7 @@ test("navigated panels release prior Component ownership instead of accumulating
 });
 
 test("source rename updates native preview resolution without replacing the active draft control", async () => {
-  const f = fixture(), { renderDiscussion } = load("../../orbit-core/comments/discussion.js"), rendered = [], original = host.MarkdownRenderer.render;
+  const f = fixture(), { renderDiscussion } = load("../../orbit-comments/src/discussion.js"), rendered = [], original = host.MarkdownRenderer.render;
   const topic = f.api.get("task", "topic"); topic.source = { path: "Notes/old.md" };
   host.MarkdownRenderer.render = async (app, text, target, sourcePath) => { rendered.push({ text, sourcePath }); target.textContent = text; };
   try {

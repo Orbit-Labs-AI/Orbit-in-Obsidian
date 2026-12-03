@@ -2,6 +2,7 @@
 const { place, recordAt } = require("../../orbit-collab-core/store-layout");
 const { rowId } = require("../../orbit-collab-core/notifications");
 const model = () => require("../../orbit-core/collab/notices");
+const refusal = (message, code) => Object.assign(new Error(message), { code });
 
 const NOTICES_MAX_AGE_MS = 30000;
 const NOTICE_MONTHS = 4;
@@ -104,13 +105,14 @@ class Notices {
   }
   async postNotice({ to, title = "", body, paths, tasks, decisions, key, days, agent = null, byAgent = false }) {
     const api = this.provider(), actor = api?.getActor?.();
-    if (!actor || !this.current(actor, api)) throw new Error("No current Orbit identity: enable Orbit Identity and resolve its diagnostics before posting a notice.");
+    if (!actor || !this.current(actor, api)) throw refusal("No current Orbit identity: enable Orbit Identity and resolve its diagnostics before posting a notice.", "NOT_READY");
     for (const path of paths || []) {
       const file = this.app.vault.getAbstractFileByPath(path);
-      if (!file || file.extension !== "md" || file.path !== path || !this.allowed(path, api)) throw new Error(`Page is missing or outside the allowed scope: ${path}`);
+      if (!file || file.extension !== "md" || file.path !== path) throw refusal(`Page is missing or outside the allowed scope: ${path}`, "NOT_FOUND");
+      if (!this.allowed(path, api)) throw refusal(`Page is missing or outside the allowed scope: ${path}`, "HIDDEN_PATH");
     }
-    for (const id of tasks || []) if (!api.get("task", id)) throw new Error(`Task not found: ${id}`);
-    for (const id of decisions || []) if (!api.get("decision", id)) throw new Error(`Decision not found: ${id}`);
+    for (const id of tasks || []) if (!api.get("task", id)) throw refusal(`Task not found: ${id}`, "NOT_FOUND");
+    for (const id of decisions || []) if (!api.get("decision", id)) throw refusal(`Decision not found: ${id}`, "NOT_FOUND");
     const list = await this.notices({ force: true });
     if (key) {
       const same = list.find(({ record }) => record.by === actor && record.key === key);
@@ -128,10 +130,10 @@ class Notices {
   }
   async withdrawNotice(id) {
     const api = this.provider(), actor = api?.getActor?.();
-    if (!actor || !this.current(actor, api)) throw new Error("No current Orbit identity: enable Orbit Identity and resolve its diagnostics before withdrawing a notice.");
+    if (!actor || !this.current(actor, api)) throw refusal("No current Orbit identity: enable Orbit Identity and resolve its diagnostics before withdrawing a notice.", "NOT_READY");
     const item = (await this.notices({ force: true })).find(({ record }) => record.id === id);
-    if (!item) throw new Error("This notice is no longer on the message board.");
-    if (item.record.by !== actor) throw new Error("Only the member who sent a notice can withdraw it.");
+    if (!item) throw refusal("This notice is no longer on the message board.", "NOT_FOUND");
+    if (item.record.by !== actor) throw refusal("Only the member who sent a notice can withdraw it.", "FORBIDDEN");
     await this.app.vault.adapter.remove(item.path);
     this.invalidateNotices();
     this.changed();

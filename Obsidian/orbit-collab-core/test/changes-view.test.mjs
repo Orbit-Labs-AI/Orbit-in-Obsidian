@@ -410,6 +410,16 @@ describe("rules of the changes view", () => {
     assert.equal(Object.hasOwn(h.viewModule.ChangesView.prototype, "icon"), false);
   });
 
+  it("a change from a caller that spans several commits, as a row of one member's consecutive edits does, selects all of them", async () => {
+    const history = linearHistory({ editors: ["alice", "carol", "carol"] });
+    const h = harness({ files: ["Plan.md"], git: fakeGit(history) });
+    const caller = { path: "Plan.md", base: sha(1), head: sha(3), editor: "carol", at: new Date(Date.UTC(2026, 10, 1, 2)).toISOString() };
+    const view = await h.open({ path: "Plan.md", since: 0, change: caller });
+    assert.equal(view.range, "all");
+    assert.deepEqual(view.selected, [`${sha(2)}:${sha(3)}:Plan.md`, `${sha(1)}:${sha(2)}:Plan.md`]);
+    await view.onClose();
+  });
+
   it("a change from a caller is found by its newest commit and selected; one the history lacks is shown as it came", async () => {
     const history = linearHistory({ editors: ["alice", "carol", "alice"] });
     const h = harness({ files: ["Plan.md"], git: fakeGit(history) });

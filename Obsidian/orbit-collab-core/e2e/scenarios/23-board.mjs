@@ -1,5 +1,5 @@
 import { readdir } from 'node:fs/promises';
-import { syncNow, waitSynced, writeNote, sleep, diskPath, readDisk, clickElement } from '../lib.mjs';
+import { syncNow, waitSynced, writeNote, sleep, diskPath, readDisk, clickElement, commitOld } from '../lib.mjs';
 
 const NOTE = '产品与研发/看板测试/相关性.md', BOARDS = 'Collaboration/state/boards/default', ROSTER = '团队/看板测试名册.md';
 const DATA = '.obsidian/plugins/orbit-board/data.json';
@@ -93,24 +93,24 @@ export default {
     ctx.check('the Board opens on both devices', (await openBoard(maint)) && (await openBoard(bob)));
     const bobData = await readDisk(ctx.device('bob1'), DATA), maintData = await readDisk(ctx.device('maint'), DATA);
 
-    await writeNote(maint, NOTE, ['---', 'Author:', '  - bob', 'orbit_owner: bob', '---', '', '## 广播', '', '@all 请大家看一下这一段。', '',
-      '## 提及', '', '@bob 请处理这条提及。', '', '## 待办', '', '- [ ] @maint 完成这条待办', ''].join('\n'));
+    await commitOld(maint, ctx.device('maint'), { [NOTE]: ['---', 'Author:', '  - bob', 'orbit_owner: bob', '---', '', '## 广播', '', '@all 请大家看一下这一段。', '',
+      '## 提及', '', '@bob 请处理这条提及。', '', '## 待办', '', '- [ ] @maint 完成这条待办', ''].join('\n') }, 'board: a note with mentions, written before Orbit Notify\'s hold', 20 * 60000);
     await syncNow(maint); await syncNow(bob);
     const mentions = await until(async () => { const found = await listed(bob, 'mentions', ''); return found.some(row => row.text.includes('请处理这条提及')) ? found : null; });
     ctx.check('bob1 indexed the note', Boolean(mentions), mentions ? `${mentions.length} mentions` : 'not indexed');
     const mine = await listed(bob, 'mentions');
     ctx.check('Related to me on bob1 lists the mention of bob', mine.some(row => row.text.includes('请处理这条提及')));
-    ctx.check('Related to me on bob1 does not list the @all paragraph', !mine.some(row => row.text.includes('请大家看一下')));
+    ctx.check('Related to me on bob1 lists the @all paragraph too, as Orbit Notify counts it (Include @all is on by default since 0.1.0)', mine.some(row => row.text.includes('请大家看一下')));
     const broadcast = await bob.eval(() => {
       const view = window.app.workspace.getLeavesOfType('orbit-board')[0].view;
-      view.selectTab('mentions', '@me'); if (!view.includeBroadcast) view.broadcastPill.click();
-      return view.includeBroadcast === true;
+      view.selectTab('mentions', '@me'); if (view.includeBroadcast) view.broadcastPill.click();
+      return view.includeBroadcast === false;
     });
-    ctx.check('Include @all can be turned on (Mentions tab)', broadcast);
-    ctx.check('with Include @all, the @all paragraph is listed', (await listed(bob, 'mentions')).some(row => row.text.includes('请大家看一下')));
-    const stored = await bob.eval(() => window.app.loadLocalStorage('orbit-board-view:bob')?.tabs?.mentions?.broadcast === true);
+    ctx.check('Include @all can be turned off (Mentions tab)', broadcast);
+    ctx.check('without Include @all, the @all paragraph is not listed', !(await listed(bob, 'mentions')).some(row => row.text.includes('请大家看一下')));
+    const stored = await bob.eval(() => window.app.loadLocalStorage('orbit-board-view:bob')?.tabs?.mentions?.broadcast === false);
     ctx.check('Include @all is kept in this device\'s local storage for the account, and data.json is unchanged', stored && (await readDisk(ctx.device('bob1'), DATA)) === bobData, { stored });
-    await bob.eval(() => { const view = window.app.workspace.getLeavesOfType('orbit-board')[0].view; if (view.includeBroadcast) view.broadcastPill.click(); return true; });
+    await bob.eval(() => { const view = window.app.workspace.getLeavesOfType('orbit-board')[0].view; if (!view.includeBroadcast) view.broadcastPill.click(); return true; });
     const todo = (await listed(bob, 'tasks')).some(row => row.text.includes('完成这条待办'));
     ctx.check('an inline to-do assigned to maint in a note bob owns is not listed for bob', !todo);
     const mention = mentions.find(row => row.text.includes('请处理这条提及'));

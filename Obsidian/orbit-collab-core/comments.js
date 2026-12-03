@@ -20,6 +20,7 @@ const selectors = () => require("./comment-selector");
 const readModel = () => require("./comment-read-model");
 const LOCATION_CACHE_PLUGIN = "orbit-comments", LOCATION_CACHE_NAME = "comment-locations", LOCATION_CACHE_VERSION = 1;
 const REMOVED_HINT_BACKOFF_MS = 60000, REMOVED_HINT_BACKOFF_MAX_MS = 3600000, REMOVED_HINT_MEMORY_MS = 3600000, QUERY_CACHE_ENTRIES = 16;
+const QUERY_FILTERS = Object.freeze(["path", "member", "text"]);
 const LOCATION_INTERNAL_FIELDS = new Set(["anchor", "key"]);
 const CACHED_LOCATION_STATUSES = new Set(["attached", "detached", "ambiguous"]), CACHED_OFFSET_MAX = 1048576;
 function cachedLocation(entry) {
@@ -652,6 +653,8 @@ class CommentsService {
     } catch { return null; }
   }
   query(filters = {}) {
+    const unknown = filters && typeof filters === "object" ? Object.keys(filters).filter(key => key !== "operation" && !QUERY_FILTERS.includes(key)) : [];
+    if (unknown.length) throw this.coded(`comment.query does not take ${unknown.join(", ")}. It takes ${QUERY_FILTERS.join(", ")}.`, "INVALID_ARGUMENT");
     const api = this.plugin.api;
     if (!api || this.disposed) return [];
     let epoch = null, request = null;

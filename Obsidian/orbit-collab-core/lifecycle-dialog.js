@@ -195,24 +195,24 @@ function openImpactDialog(service, { action, paths, impact, to = "", mode = "imp
       box.dataset.section = "summary";
       box.setAttribute("aria-live", "polite");
       const line = kit.el(box, "div", "orbit-ui-meta");
-      const add = (text, tone, icon, field) => { const element = chip(line, { text, tone, icon, size: "s" }); element.dataset.summary = field; return element; };
+      const add = (text, tone, icon, field, title = "") => { const element = chip(line, { text, tone, icon, size: "s", ...(title ? { title } : {}) }); element.dataset.summary = field; return element; };
       if (settling) add(t("Nothing moves"), "gray", "info", "documents");
       else add(action === "delete" ? t("Delete {count} document(s)", { count: current.documents.length }) : t("Archive {count} document(s)", { count: current.documents.length }), action === "delete" ? "red" : "blue", action === "delete" ? "trash-2" : "archive", "documents");
       for (const value of ["keep", "archive", "delete"]) if (items[value]) add(t(value === "keep" ? "Keep {count}" : value === "archive" ? "Archive {count}" : "Delete {count}", { count: items[value] }), CHOICE_LOOK[value][1], CHOICE_LOOK[value][0], value);
       if (current.shared.length) add(t("{count} stay linked elsewhere, each one document fewer", { count: current.shared.length }), "gray", "link", "shared");
-      if (current.links.length) add(t("{count} link(s) show Archive", { count: current.links.length }), "gray", "link-2", "links");
+      if (current.links.length) add(action === "delete" ? t("{count} link(s) show Deleted", { count: current.links.length }) : t("{count} link(s) show Archive", { count: current.links.length }), action === "delete" ? "red" : "gray", "link-2", "links");
       const attachments = current.attachments.collected.length;
       if (attachments) add(t("Attachments: keep {keep} · archive {archive} · delete {delete}", files), "gray", "paperclip", "attachments");
-      add(t("Restorable"), "green", "rotate-ccw", "restore");
+      add(t("Restorable"), "green", "rotate-ccw", "restore", action === "delete" ? t("Bring the page back from the trash or from Git; Orbit then brings back what went with it.") : t("Restore it from the archive with Restore; Orbit brings back what went with it."));
       const details = box.createEl("details", { cls: "orbit-lifecycle-details" });
       details.createEl("summary", { cls: "orbit-ui-field-help", text: t("What will happen, in detail") });
       const detail = text => details.createDiv({ cls: "orbit-ui-field-help", text });
       if (settling) detail(t("Nothing moves: these documents were already archived or deleted elsewhere."));
       else detail(action === "delete" ? t("{count} document(s) go to the trash.", { count: current.documents.length }) : to ? t("{count} document(s) move to {path}.", { count: current.documents.length, path: to }) : t("{count} document(s) move into the archive.", { count: current.documents.length }));
       detail(t("Items: keep {keep}, archive {archive}, delete {delete}.", items));
-      if (current.shared.length) detail(t("{count} item(s) stay linked to other documents; their link to this one shows Archive.", { count: current.shared.length }));
+      if (current.shared.length) detail(action === "delete" ? t("{count} item(s) stay linked to other documents; their link to this one shows Deleted.", { count: current.shared.length }) : t("{count} item(s) stay linked to other documents; their link to this one shows Archive.", { count: current.shared.length }));
       if (attachments) detail(t("Attachments: keep {keep}, archive {archive}, delete {delete}.", files));
-      if (current.links.length) detail(t("{count} note(s) link here; their links show an Archive chip.", { count: current.links.length }));
+      if (current.links.length) detail(action === "delete" ? t("{count} note(s) link here; their links show a Deleted chip.", { count: current.links.length }) : t("{count} note(s) link here; their links show an Archive chip.", { count: current.links.length }));
       detail(t("Restoring the document brings back what this archives."));
       detail(t("History, logs and diagnostics keep their retention; nothing in them is deleted."));
     };
@@ -272,7 +272,7 @@ function openImpactDialog(service, { action, paths, impact, to = "", mode = "imp
           const count = kit.cell(row, "mod-chips mod-end");
           count.dataset.cell = "choice";
           chip(count, { text: t("{before} → {after} documents", { before: item.before, after: item.after }), tone: "gray", size: "s", icon: "link" });
-          metaLine(kit.cell(row, "mod-detail"), [t("Its link to this document shows Archive")]);
+          metaLine(kit.cell(row, "mod-detail"), [action === "delete" ? t("Its link to this document shows Deleted") : t("Its link to this document shows Archive")]);
         });
       }
       if (current.links.length) {
@@ -284,7 +284,7 @@ function openImpactDialog(service, { action, paths, impact, to = "", mode = "imp
           kit.cell(row, "mod-chips").dataset.cell = "people";
           const state = kit.cell(row, "mod-chips mod-end");
           state.dataset.cell = "choice";
-          chip(state, { text: t("Archive"), tone: "gray", size: "s" });
+          chip(state, action === "delete" ? { text: t("Deleted"), tone: "red", size: "s" } : { text: t("Archive"), tone: "gray", size: "s" });
           metaLine(kit.cell(row, "mod-detail"), [t("links {name}", { name: titleOf(link.to) })]);
         });
       }

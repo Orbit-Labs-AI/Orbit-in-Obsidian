@@ -7,42 +7,36 @@ const { moveNode, reveal } = require("./comment-panel");
 const { flashElement } = require("../collab/flash");
 const { recentDeletion, topicState, adminAccess, adminsOf } = require("./comment-topics");
 const { newId } = require("../runtime/ids");
-const { canEdit } = require("../collab/permissions");
 const { commentTopic } = require("../collab/comment-anchor");
 const { personColor } = require("../collab/person-style");
 const { t, language, configureI18n, registerCatalogs, languageResolver } = require("../runtime/i18n");
+const { serviceOf, allows, wordingOf, eventsOf, hostOf, catalogsOf, knownMessage } = require("./edition");
 const { boundDecision } = require("../collab/notification-links");
 const kit = require("../collab/ui-kit");
-const THREAD_CATALOGS = Object.freeze([
-  () => require("../locales/collab/board"), () => require("../locales/collab/discussion"), () => require("../locales/collab/comments"),
-  () => require("../locales/collab/store"), () => require("../locales/collab/common"),
-]);
-let catalogList = null;
-const threadCatalogs = () => (catalogList ||= THREAD_CATALOGS.map(load => load()));
 const loadingKit = () => require("../ui/loading");
 const agentTags = () => require("../collab/agent-tags");
 function attributionOf(api, record) {
   try { return api?.comments?.attribution?.(record) || null; } catch { return null; }
 }
-registerCatalogs([() => require("../locales/shared/loading"), ...THREAD_CATALOGS]);
+registerCatalogs(catalogsOf());
 
 const TOPIC_KINDS = { task: "task", mention: "task", request: "task", decision: "decision", document: "document" };
 const MAX_DEPTH = 2, REPLY_PEEK = 2;
 const FOLD_STYLES = ["summary", "link", "none"];
-const THREAD_EVENTS = Object.freeze(["orbit-collab:changed", "orbit-identity:changed", "orbit-workspace:changed", "orbit-comments:changed"]);
 const THREAD_REFRESH_DELAY_MS = 16, CLAMP_MEASURE_DELAY_MS = 30, FOCUS_FLASH_DELAY_MS = 60, SENT_POST_KEEP_MS = 15000;
 const UNAVAILABLE_MESSAGE = "This topic is unavailable, conflicted or read-only. Your draft is kept.";
 const IDENTITY_CHANGED_MESSAGE = "Identity or view changed. Your draft is kept; retry after review.";
 const conflicted = record => Object.keys(record?.conflicts || {}).length > 0;
 const revision = record => JSON.stringify(record?.heads || []);
-const known = message => threadCatalogs().some(catalog => Object.hasOwn(catalog, message));
+const known = message => knownMessage(message);
+const replyLine = name => t(wordingOf("replying-to"), { member: name, name });
 const createdAt = record => String(record?.history?.[0]?.at || "");
 const sameHeads = (a, b) => JSON.stringify([...(a || [])].sort()) === JSON.stringify([...(b || [])].sort());
 let languageConfigured = false;
 function prepareLanguage(app) {
   if (languageConfigured) return;
   languageConfigured = true;
-  configureI18n(languageResolver(app, { preferredBy: "orbit-identity" }));
+  configureI18n(languageResolver(app, { preferredBy: hostOf() }));
 }
 const listings = new WeakMap();
 function sharedListing(api) {
@@ -89,7 +83,7 @@ function threadHub(app) {
   const hub = {
     add(thread) {
       threads.add(thread);
-      if (threads.size === 1 && typeof app?.workspace?.on === "function") refs = THREAD_EVENTS.map(name => app.workspace.on(name, schedule));
+      if (threads.size === 1 && typeof app?.workspace?.on === "function") refs = eventsOf("thread").map(name => app.workspace.on(name, schedule));
     },
     delete(thread) {
       if (!threads.delete(thread) || threads.size) return;
@@ -218,7 +212,7 @@ function renderDiscussion(parent, options = {}) {
   let lastShown = new Map(), confirmBox = null, releaseConfirm = () => {}, focusAfter = null, clamps = [];
   const rowStates = new Map(), bodies = new Map(), rows = new Map(), articles = new Map(), undoButtons = new Map(), moreButtons = new Map();
   const provider = () => {
-    const api = app.plugins?.plugins?.["orbit-identity"]?.api;
+    const api = serviceOf(app);
     return api?.version === 1 ? api : null;
   };
   const root = node(parent, "section", "orbit-discussion");
@@ -320,7 +314,7 @@ function renderDiscussion(parent, options = {}) {
     if (topicKind === "document") return Boolean(api?.comments?.canWrite(topicKind, topicId));
     const target = api?.get(topicKind, topicId);
     const errors = typeof api?.errors === "function" ? api.errors() : [];
-    return Boolean(canEdit(target, api?.getActor()) && !target?.archived && !(topicKind === "decision" && target && boundDecision(app, target)) && !errors.length && !(api.workspace?.diagnostics || []).length);
+    return Boolean(allows("edit", target, api?.getActor()) && !target?.archived && !(topicKind === "decision" && target && boundDecision(app, target)) && !errors.length && !(api.workspace?.diagnostics || []).length);
   }
   function healthyLifecycle(api) {
     if (!api || isArchived(api)) return false;
@@ -547,7 +541,7 @@ function renderDiscussion(parent, options = {}) {
     };
     const save = () => { if (saveButton.disabled) return; void write(async (live, actor) => {
       const current = live.get("comment", record.id);
-      if (!current || current.values.owner !== actor) throw new Error("Only the comment owner can edit it.");
+      if (!current || current.values.owner !== actor) throw new Error(wordingOf("owner-only-edit"));
       if (revision(current) !== draft.editHeads) throw new Error("Comment changed. Keep your draft and reopen editing to review the latest version.");
       if (!supported || (conflictFields.length && !draft.resolve)) throw new Error("Confirm every comment conflict before saving.");
       const saved = draft.editText;
@@ -636,7 +630,7 @@ function renderDiscussion(parent, options = {}) {
   async function setDeleted(live, actor, id, deleted, topicHeads) {
     const current = live.get("comment", id);
     if (!current) throw new Error("This item no longer exists. Refresh to see the current list.");
-    if (current.values.owner !== actor && !adminAccess(live, actor).admin) throw new Error(deleted ? "Only the comment owner can delete it." : "Only the comment owner can edit it.");
+    if (current.values.owner !== actor && !adminAccess(live, actor).admin) throw new Error(deleted ? wordingOf("owner-only-delete") : wordingOf("owner-only-edit"));
     const options = { ...topicHeads, expectedHeads: current.heads };
     if (live.comments?.edit) await live.comments.edit(id, { deleted }, options);
     else await live.mutate("comment", id, { deleted }, options);
@@ -660,7 +654,7 @@ function renderDiscussion(parent, options = {}) {
       }
       const hidden = hiddenOf(live, record.id);
       if (!hidden) throw new Error("This deletion no longer exists. Refresh to see the current list.");
-      if (hidden.actor !== actor && !adminAccess(live, actor).admin) throw new Error("Only the member who deleted these items can restore them.");
+      if (hidden.actor !== actor && !adminAccess(live, actor).admin) throw new Error(wordingOf("deleter-only-restore"));
       if (typeof live.comments?.undo === "function") await live.comments.undo(record.id);
       else if (typeof live.restore === "function") await live.restore(hidden.receipt);
       else throw new Error("Update Orbit Identity to delete comments.");
@@ -669,7 +663,7 @@ function renderDiscussion(parent, options = {}) {
   function purgeComment(record, control) {
     void write(async (live, actor) => {
       const current = live.get("comment", record.id);
-      if (!current || (current.values.owner !== actor && !adminAccess(live, actor).admin)) throw new Error("Only the comment owner can delete it.");
+      if (!current || (current.values.owner !== actor && !adminAccess(live, actor).admin)) throw new Error(wordingOf("owner-only-delete"));
       if (revision(current) !== revision(record)) throw new Error("Comment changed. Review it before deleting.");
       if (typeof live.comments?.remove === "function") await live.comments.remove(current.id, { expectedHeads: current.heads });
       else if (typeof live.purge === "function") await live.purge("comment", current.id, { expectedHeads: current.heads });
@@ -696,7 +690,7 @@ function renderDiscussion(parent, options = {}) {
     const question = replies ? t(replies === 1 ? "Delete this comment and its reply?" : "Delete this comment and its {count} replies?", { count: replies }) : t("Delete this comment?");
     named(box, question);
     node(box, "p", "orbit-discussion-confirm-title").textContent = question;
-    node(box, "p", "orbit-discussion-confirm-text", replies ? "No member will see them any more. The record stays in Git, and an agent can restore it." : "No member will see it any more. The record stays in Git, and an agent can restore it.");
+    node(box, "p", "orbit-discussion-confirm-text", replies ? wordingOf("purge-many") : wordingOf("purge-one"));
     const buttons = node(box, "div", "orbit-discussion-submit");
     const keep = node(buttons, "button", "orbit-ui-btn mod-quiet mod-small orbit-discussion-confirm-cancel", "Cancel"); keep.type = "button";
     keep.addEventListener("click", () => closeConfirm(record.id));
@@ -1050,7 +1044,7 @@ function renderDiscussion(parent, options = {}) {
         if (live.comments) await live.comments.resolve(record.id, !resolved, resolveOptions);
         else await live.mutate("comment", record.id, { resolved: !resolved }, resolveOptions);
       }, record.id, { lifecycle: true, control: resolve }); });
-      if (admin) { resolve.classList.add("is-admin"); resolve.title = t("As an admin, you can resolve or reopen {member}'s thread.", { member: labelOf(members, login) }); }
+      if (admin) { resolve.classList.add("is-admin"); resolve.title = t(wordingOf("admin-resolve"), { member: labelOf(members, login), name: labelOf(members, login) }); }
       state.controls.push([resolve, !layout.lifecycleAllowed || conflicted(record)]);
     };
     if (row.own && tools) {
@@ -1253,7 +1247,7 @@ function renderDiscussion(parent, options = {}) {
     setText(status, statusText);
     const members = memberList(api), replyRecord = list.find(record => record.id === draft.parentId);
     context.hidden = !draft.parentId;
-    setText(contextText, draft.parentId ? t("Replying to {member}", { member: replyRecord ? labelOf(members, replyRecord.values.owner) : t("Unavailable comment") }) : "");
+    setText(contextText, draft.parentId ? replyLine(replyRecord ? labelOf(members, replyRecord.values.owner) : t("Unavailable comment")) : "");
     renderWriter(api);
     staleKind = writable ? staleState(api) : "";
     try { rowsBroken = renderRows(api, list, { writable, archived }); } catch { rowsBroken = true; }

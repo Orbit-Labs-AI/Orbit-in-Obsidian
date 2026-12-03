@@ -304,3 +304,11 @@ test("central Posts aggregates task, mention, decision, document and missing top
   assert.equal(discussionTopics(data, { member: "@me" }).length, 5);
   comments[3].values.deleted = true; assert.equal(discussionTopics(data, { text: "prose" }).length, 0);
 });
+
+test("comment.query refuses a parameter it does not take and names the ones it takes", () => {
+  const f = fixture();
+  assert.throws(() => f.comments.query({ qaUnknown: 1 }), error => error.code === "INVALID_ARGUMENT" && /qaUnknown/.test(error.message) && /path, member, text/.test(error.message));
+  assert.ok(Array.isArray(f.comments.query({ path: "Notes/a.md" })));
+  assert.ok(Array.isArray(f.comments.query({ operation: "comment.query", member: "", text: "" })));
+  f.comments.dispose();
+});

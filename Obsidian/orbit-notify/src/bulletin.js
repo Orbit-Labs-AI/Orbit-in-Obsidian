@@ -418,6 +418,7 @@ class BulletinView extends ItemView {
     else if (sample.area === feed.RELEASES) { title = t("Releases"); icon = "package"; }
     else { title = sample.area || t("Vault root"); icon = "folder"; }
     group.ui = kit.group(this.list, { key, title, icon, count: group.count, open: !this.folded(key), onToggle: open => this.toggled(group, open) });
+    group.ui.body.setAttribute("role", "list");
     return group.ui;
   }
   toggled(group, open) {
@@ -607,6 +608,8 @@ class BulletinView extends ItemView {
     }
     const folder = kit.cell(node, "mod-meta orbit-notify-feed-folder", feed.folderLabel(said.folder, unitsNow));
     if (said.folder) { folder.title = said.folder; folder.dataset.folder = said.folder; }
+    const words = [...sentence.children].filter(part => !part.classList.contains("orbit-notify-feed-toggle")).map(part => part.getAttribute("aria-label") || part.textContent.trim()).filter(Boolean).join(" ");
+    node.setAttribute("aria-label", [words, folder.textContent.trim()].filter(Boolean).join(" · "));
     const time = kit.cell(node, "mod-num orbit-notify-feed-time", kit.relativeTime(row.at));
     time.dataset.at = String(row.at); time.title = new Date(row.at).toLocaleString(language());
     const actions = [];

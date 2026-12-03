@@ -18,6 +18,22 @@ function labelsInput(modal) {
   return cell?.querySelector("input") || null;
 }
 
+test("Board's dialogs are announced as modal dialogs named by their title", async t => {
+  const f = await tasksFixture();
+  t.after(() => f.cleanup());
+  f.state.tasks = syntheticTasks(f, 2);
+  f.bumpRevision();
+  const details = openDetails(f, f.plugin.snapshot().tasks[0].id);
+  const editor = new f.taskModalsModule.TaskEditorModal(f.plugin, null, {});
+  editor.open();
+  for (const modal of [details, editor]) {
+    assert.equal(modal.modalEl.getAttribute("role"), "dialog");
+    assert.equal(modal.modalEl.getAttribute("aria-modal"), "true");
+    assert.equal(modal.modalEl.getAttribute("aria-labelledby"), modal.heading.id);
+    modal.close();
+  }
+});
+
 test("Opening task details reads each task of the list a bounded number of times, and an update with the same data reads none", async t => {
   const f = await tasksFixture();
   t.after(() => f.cleanup());
