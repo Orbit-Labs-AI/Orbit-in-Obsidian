@@ -445,3 +445,31 @@ test("on Related to me the Board layout keeps the chosen grouping, so the To do 
   assert.equal(groups[0], "@waiting", JSON.stringify(groups));
   assert.equal(f.view.board.querySelectorAll('.orbit-ui-group[data-group="@waiting"] .orbit-board-task-row').length, 30, "the waiting group draws its first page of 30");
 });
+
+test("Orbit Notify's changes redraw a Board tab only when what that tab draws from Notify changed, also after a change that turns back before the Board is idle (RC4 workspace: a redraw in an idle minute)", async t => {
+  const { f } = await realHistory(t, REAL_KEYS, { entries: { tasks: [{ id: "e1", keys: ["task:t-acceptance"], kind: "task", title: "t-acceptance", text: "", sender: "", at: 1 }, { id: "e2", keys: ["task:t-open"], kind: "task", title: "t-open", text: "", sender: "", at: 2 }] } });
+  f.view.selectTab("tasks", "@me");
+  f.flushRaf();
+  const win = f.view.contentEl.ownerDocument.defaultView;
+  if (win && typeof win.setTimeout !== "function") Object.assign(win, { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id) });
+  const api = f.app.plugins.plugins["orbit-notify"].api, first = api.sections();
+  let current = first;
+  api.sections = () => current;
+  const publish = keys => { current = { ...current, keys: { ...current.keys, ...keys } }; f.view.notifyCountsChanged(); };
+  f.view.notifyCountsChanged();
+  let draws = 0;
+  const body = f.view.renderBody.bind(f.view);
+  f.view.renderBody = (...args) => { draws++; return body(...args); };
+  const idle = () => new Promise(resolve => setTimeout(resolve, 2300));
+  api.heldPaths = () => ["Notes/Held.md"];
+  publish({ mentions: [...first.keys.mentions, "line:Notes/Other.md:3"] });
+  await idle();
+  assert.equal(draws, 0, "a change of another tab's set or of the held pages does not redraw the Tasks tab");
+  publish({ tasks: [...first.keys.tasks, "task:t-in-review"] });
+  publish({ tasks: first.keys.tasks });
+  await idle();
+  assert.equal(draws, 0, "a change that turns back before the Board is idle draws nothing");
+  publish({ tasks: [...first.keys.tasks, "task:t-in-review"] });
+  await idle();
+  assert.equal(draws, 1, "a real change of the Tasks set redraws once");
+});
