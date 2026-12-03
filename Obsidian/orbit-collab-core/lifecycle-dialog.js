@@ -98,7 +98,7 @@ function openImpactDialog(service, { action, paths, impact, to = "", mode = "imp
   return new Promise(resolve => {
     const finish = value => { if (settled) return; settled = true; clearTimeout(timer); resolve(value); };
     const subject = paths.length === 1 ? titleOf(paths[0]) : t("{count} documents", { count: current.documents.length });
-    if (settling && !current.items.length) { finish(null); return; }
+    if (settling && !current.items.length && !current.documents.length) { finish(null); return; }
     const choiceOf = item => item.fixed ? (item.locked ? "keep" : "archive") : choices.get(item.key) || item.choice;
     const attachmentChoiceOf = entry => choices.get("attachment:" + entry.key) || entry.choice;
     const replan = () => {

@@ -269,6 +269,9 @@ class LifecycleService {
     for (const path of paths) for (const target of Object.keys(resolved[path] || {})) out.add(target);
     return out;
   }
+  coldTopics() {
+    try { const listed = this.plugin.journal?.coldTopics?.({}); return Array.isArray(listed?.topics) ? listed.topics : []; } catch { return []; }
+  }
   follow(path) {
     try { const next = this.plugin.moves?.resolve?.(path); return typeof next === "string" && next ? next : path; } catch { return path; }
   }
@@ -355,7 +358,7 @@ class LifecycleService {
     try { boards = (await plugin.workspaceService?.boardLayout?.())?.nodes || []; } catch { boards = []; }
     const homes = this.placements();
     return {
-      actor, admin: Boolean(actor && plugin.isAdmin?.(actor)), files, links, native, journal, reviews, boards, anchors: await this.anchorTopics(),
+      actor, admin: Boolean(actor && plugin.isAdmin?.(actor)), files, links, native, journal, reviews, boards, anchors: await this.anchorTopics(), cold: this.coldTopics(),
       exists: path => this.exists(path), archived: path => archivedPath(path, app),
       resolve: path => this.follow(path), status: path => plugin.lifecycle?.status?.(path) || null,
       tombstone: path => facts.tombstones.get(pathKey(path)) || null,
@@ -395,6 +398,7 @@ class LifecycleService {
       const node = graph.nodes.get(key);
       return node ? node.title || node.id : key;
     };
+    const following = item => Boolean(item.of) || graph.nodes.get(item.key)?.detail?.packed === true;
     const dependents = new Map();
     for (const item of result.items) if (item.of) {
       const entry = dependents.get(item.of) || {};
@@ -413,8 +417,8 @@ class LifecycleService {
     };
     return {
       action: result.action, affected: result.affected, documents: result.documents, counts: result.counts,
-      items: result.items.filter(item => !item.of).map(row),
-      followers: result.items.filter(item => item.of).map(item => ({ key: item.key, kind: item.kind, id: item.id, of: item.of, category: item.category })),
+      items: result.items.filter(item => !following(item)).map(row),
+      followers: result.items.filter(following).map(item => ({ key: item.key, kind: item.kind, id: item.id, of: item.of, category: item.category })),
       shared: result.shared.map(item => ({ ...item, title: graph.nodes.get(item.key)?.title || "", owner: graph.nodes.get(item.key)?.owner || "", status: graph.nodes.get(item.key)?.status || "", people: [...(graph.nodes.get(item.key)?.people || [])] })),
       attachments: result.attachments, links: result.links,
     };
@@ -800,8 +804,10 @@ class LifecycleService {
   async settleImpact(choices = {}) {
     const explicit = this.choiceMap(choices);
     const { graph } = await this.graph(), facts = this.facts();
-    const leaks = scan(graph, { facts: { kept: facts.kept, archived: facts.archived } }).filter(finding => finding.type === "leak");
+    const found = scan(graph, { facts: { kept: facts.kept, archived: facts.archived } });
+    const leaks = found.filter(finding => finding.type === "leak");
     const gone = new Set(), items = [];
+    for (const finding of found) if (finding.type === "dangling" && finding.path && graph.nodes.get(finding.key)?.detail?.packed === true) gone.add(finding.path);
     const deadOf = key => {
       const node = graph.nodes.get(key), out = [];
       if (!node) return out;
@@ -833,14 +839,14 @@ class LifecycleService {
       try { const steps = this.plugin.moves?.history?.(path) || []; const first = steps[0]?.from; if (first && !archivedPath(first, this.app)) origin = first; } catch {}
       return { path: origin, to: origin === path ? "" : path, state: "archived" };
     });
-    return { action: "archive", mode: "settle", affected: items.length > 0, documents, counts,
+    return { action: "archive", mode: "settle", affected: items.length > 0 || documents.length > 0, documents, counts,
       items, followers: [], shared: [], attachments: { collected: [], shared: [] }, links: [], roots: [] };
   }
 
   async settle({ choices = {}, dryRun = true, agent = null } = {}) {
     if (typeof dryRun !== "boolean") throw new Error(t("dryRun is true or false."));
     const impact = await this.settleImpact(choices);
-    if (dryRun || !impact.items.length) return { dryRun, impact, operation: null };
+    if (dryRun || (!impact.items.length && !impact.documents.length)) return { dryRun, impact, operation: null };
     const actor = this.actor();
     if (!actor) throw new Error(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
     this.plugin.workspaceService.assertWrite();
@@ -876,7 +882,7 @@ class LifecycleService {
     const counts = {};
     for (const finding of findings) counts[finding.type] = (counts[finding.type] || 0) + 1;
     span?.end?.({ findings: findings.length, ...counts });
-    const describeKey = key => { const node = graph.nodes.get(key); return node ? { title: node.title, owner: node.owner, source: node.home?.path || "" } : {}; };
+    const describeKey = key => { const node = graph.nodes.get(key); return node ? { title: node.title, owner: node.owner, source: node.home?.path || "", ...(node.detail?.packed === true ? { packed: true } : {}) } : {}; };
     return { at: new Date(now).toISOString(), counts, findings: findings.map(finding => finding.key ? { ...finding, ...describeKey(finding.key) } : finding) };
   }
 
