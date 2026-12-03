@@ -14,7 +14,7 @@ const { appendTask, updatePersonalTask, parsePersonalTasks, staleParentLabel, sy
 const { t } = require("../orbit-core/runtime/i18n");
 const { canonicalAuthors, documentAuthors, documentOwner } = require("./document-metadata");
 const { HistoryStore, observedItem, involved, stable, changedPair, sameChange } = require("./history-store");
-const { ordered, ORDER, KINDS, LEGACY_KEYS, AGENT_ID, kindOf, serialize, plan } = require("./properties");
+const { ordered, ORDER, KINDS, LEGACY_KEYS, AGENT_ID, kindOf, serialize, plan, pageProperties } = require("./properties");
 const { parse: parseLayout, serialize: serializeLayout, fold: foldLayout, merge: mergeLayout, node: layoutNode, fileName, fileOwner, MAX_NODES } = require("./board-layout");
 const { deviceIdOf } = require("./account-state");
 const { relatedTo, convertedMentions, assignedDocuments } = require("./relevance");
@@ -270,6 +270,7 @@ function createdProperties(input, actor, authorship) {
   fm.Author = named ? canonicalAuthors(fm) : [authorship === "operator" ? actor : AGENT_ID];
   if (!own("Owner")) fm.Owner = owner || actor;
   for (const key of ["orbit_author", "orbit_owner"]) delete fm[key];
+  for (const [key, value] of Object.entries(pageProperties(fm.Owner))) if (!own(key)) fm[key] = value;
   return fm;
 }
 
@@ -1554,7 +1555,7 @@ class WorkspaceService {
   }
   taskContext(path, values) { return { path, parent: values.parentId ? this.parentLink(values.parentId) : null }; }
   personalDocument(member) {
-    const fm = { added: todayIso(), updated: todayIso(), Author: [], Owner: member };
+    const fm = { added: todayIso(), updated: todayIso(), ...pageProperties(member) };
     return `${serialize(fm)}\n${MANAGED_NOTICE}\n\n# ${t("Tasks and todos")}\n`;
   }
   async ensurePersonalTasks(member) {
@@ -2318,7 +2319,7 @@ class WorkspaceService {
     return { ok: true, reason: "", release: async () => { try { await sync.resume(); } catch (error) { this.plugin.logger?.warn?.("tasks.rollover-resume-failed", { error: error?.name || "Error" }); } } };
   }
   rolledDocument(member, path, eol) {
-    const fm = { added: todayIso(), updated: todayIso(), Author: [], Owner: member };
+    const fm = { added: todayIso(), updated: todayIso(), ...pageProperties(member) };
     return `${serialize(fm)}\n${MANAGED_NOTICE}\n\n# ${rolledTitle(path)}\n\n${emptyRegion("\n")}`.replace(/\r?\n/g, eol);
   }
   async moveTaskBlocks(actor, from, to, ids, action) {

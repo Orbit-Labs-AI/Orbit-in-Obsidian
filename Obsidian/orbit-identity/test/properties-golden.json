@@ -14,7 +14,12 @@
         "changed": false,
         "kind": "human",
         "changes": [],
-        "missing": [],
+        "missing": [
+          "Owner",
+          "Agent",
+          "Reviewer",
+          "Types"
+        ],
         "kept": [],
         "refused": ""
       }
@@ -31,7 +36,12 @@
         "changed": false,
         "kind": "human",
         "changes": [],
-        "missing": [],
+        "missing": [
+          "Owner",
+          "Agent",
+          "Reviewer",
+          "Types"
+        ],
         "kept": [],
         "refused": ""
       }
@@ -53,7 +63,12 @@
             "what": "order"
           }
         ],
-        "missing": [],
+        "missing": [
+          "Owner",
+          "Agent",
+          "Reviewer",
+          "Types"
+        ],
         "kept": [],
         "refused": ""
       }
@@ -87,7 +102,12 @@
             "what": "format"
           }
         ],
-        "missing": [],
+        "missing": [
+          "Owner",
+          "Agent",
+          "Reviewer",
+          "Types"
+        ],
         "kept": [],
         "refused": ""
       }
@@ -117,7 +137,12 @@
             "what": "legacy"
           }
         ],
-        "missing": [],
+        "missing": [
+          "Owner",
+          "Agent",
+          "Reviewer",
+          "Types"
+        ],
         "kept": [],
         "refused": ""
       }
@@ -143,7 +168,12 @@
             "what": "legacy"
           }
         ],
-        "missing": [],
+        "missing": [
+          "Owner",
+          "Agent",
+          "Reviewer",
+          "Types"
+        ],
         "kept": [],
         "refused": ""
       }
@@ -160,7 +190,12 @@
         "changed": false,
         "kind": "human",
         "changes": [],
-        "missing": [],
+        "missing": [
+          "Owner",
+          "Agent",
+          "Reviewer",
+          "Types"
+        ],
         "kept": [],
         "refused": ""
       }
@@ -182,7 +217,12 @@
             "what": "legacy"
           }
         ],
-        "missing": [],
+        "missing": [
+          "Owner",
+          "Agent",
+          "Reviewer",
+          "Types"
+        ],
         "kept": [],
         "refused": ""
       }
@@ -237,7 +277,12 @@
             "what": "order"
           }
         ],
-        "missing": [],
+        "missing": [
+          "Owner",
+          "Agent",
+          "Reviewer",
+          "Types"
+        ],
         "kept": [],
         "refused": ""
       }
@@ -254,7 +299,12 @@
         "changed": false,
         "kind": "human",
         "changes": [],
-        "missing": [],
+        "missing": [
+          "Owner",
+          "Agent",
+          "Reviewer",
+          "Types"
+        ],
         "kept": [
           "added"
         ],
@@ -282,7 +332,12 @@
             "what": "value"
           }
         ],
-        "missing": [],
+        "missing": [
+          "Owner",
+          "Agent",
+          "Reviewer",
+          "Types"
+        ],
         "kept": [],
         "refused": ""
       }
@@ -299,7 +354,12 @@
         "changed": false,
         "kind": "human",
         "changes": [],
-        "missing": [],
+        "missing": [
+          "Owner",
+          "Agent",
+          "Reviewer",
+          "Types"
+        ],
         "kept": [
           "Author"
         ],
@@ -335,7 +395,12 @@
             "what": "order"
           }
         ],
-        "missing": [],
+        "missing": [
+          "Owner",
+          "Agent",
+          "Reviewer",
+          "Types"
+        ],
         "kept": [],
         "refused": ""
       }
@@ -365,7 +430,12 @@
             "what": "order"
           }
         ],
-        "missing": [],
+        "missing": [
+          "Owner",
+          "Agent",
+          "Reviewer",
+          "Types"
+        ],
         "kept": [],
         "refused": ""
       }
@@ -403,7 +473,12 @@
             "what": "removed"
           }
         ],
-        "missing": [],
+        "missing": [
+          "Owner",
+          "Agent",
+          "Reviewer",
+          "Types"
+        ],
         "kept": [],
         "refused": ""
       }
@@ -467,7 +542,11 @@
             "what": "order"
           }
         ],
-        "missing": [],
+        "missing": [
+          "Owner",
+          "Reviewer",
+          "Types"
+        ],
         "kept": [],
         "refused": ""
       }
@@ -489,7 +568,12 @@
             "what": "legacy"
           }
         ],
-        "missing": [],
+        "missing": [
+          "Owner",
+          "Agent",
+          "Reviewer",
+          "Types"
+        ],
         "kept": [],
         "refused": ""
       }
@@ -515,7 +599,12 @@
             "what": "order"
           }
         ],
-        "missing": [],
+        "missing": [
+          "Owner",
+          "Agent",
+          "Reviewer",
+          "Types"
+        ],
         "kept": [],
         "refused": ""
       }
@@ -559,7 +648,12 @@
             "what": "blank"
           }
         ],
-        "missing": [],
+        "missing": [
+          "Owner",
+          "Agent",
+          "Reviewer",
+          "Types"
+        ],
         "kept": [],
         "refused": ""
       }
@@ -581,7 +675,12 @@
             "what": "order"
           }
         ],
-        "missing": [],
+        "missing": [
+          "Owner",
+          "Agent",
+          "Reviewer",
+          "Types"
+        ],
         "kept": [],
         "refused": ""
       }
@@ -598,7 +697,12 @@
         "changed": false,
         "kind": "human",
         "changes": [],
-        "missing": [],
+        "missing": [
+          "Owner",
+          "Agent",
+          "Reviewer",
+          "Types"
+        ],
         "kept": [],
         "refused": ""
       }
@@ -686,7 +790,11 @@
         "missing": [
           "added",
           "updated",
-          "Author"
+          "Author",
+          "Owner",
+          "Agent",
+          "Reviewer",
+          "Types"
         ],
         "kept": [],
         "refused": ""
@@ -709,7 +817,12 @@
             "what": "order"
           }
         ],
-        "missing": [],
+        "missing": [
+          "Owner",
+          "Agent",
+          "Reviewer",
+          "Types"
+        ],
         "kept": [],
         "refused": ""
       }
@@ -731,7 +844,12 @@
             "what": "format"
           }
         ],
-        "missing": [],
+        "missing": [
+          "Owner",
+          "Agent",
+          "Reviewer",
+          "Types"
+        ],
         "kept": [],
         "refused": ""
       }
@@ -757,7 +875,12 @@
             "what": "order"
           }
         ],
-        "missing": [],
+        "missing": [
+          "Owner",
+          "Agent",
+          "Reviewer",
+          "Types"
+        ],
         "kept": [],
         "refused": ""
       }
@@ -783,7 +906,12 @@
             "what": "format"
           }
         ],
-        "missing": [],
+        "missing": [
+          "Owner",
+          "Agent",
+          "Reviewer",
+          "Types"
+        ],
         "kept": [],
         "refused": ""
       }

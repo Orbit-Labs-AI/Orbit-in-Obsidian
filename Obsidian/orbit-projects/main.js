@@ -8168,8 +8168,8 @@ const LATEST_KEYS = Object.freeze(["updated"]);
 const HUMAN_OPTIONAL = Object.freeze(["created", "Owner", "Agent", "Reviewer", "Types", "orbit_kind", "orbit_permission", "orbit_editors", "orbit_assignees", "orbit_status", "orbit_priority", "orbit_due",
   "orbit_decision", "orbit_document_id", "orbit_notify_round", "orbit_notify_senders", "orbit_notify_rewrites", "workspace", "aliases", "tags", "cssclasses", "sources", "editor-width", "orbit_related", "orbit_published"]);
 const KINDS = Object.freeze({
-  human: { required: ["added", "updated", "Author"], optional: HUMAN_OPTIONAL },
-  "member-board": { required: ["added", "updated", "Author"], optional: ["Owner", "orbit_kind", "orbit_owner", "orbit_member", "orbit_folder_token"] },
+  human: { required: ["added", "updated", "Author", "Owner", "Agent", "Reviewer", "Types"], optional: HUMAN_OPTIONAL },
+  "member-board": { required: ["added", "updated", "Author", "Owner", "Agent", "Reviewer", "Types"], optional: ["orbit_kind", "orbit_owner", "orbit_member", "orbit_folder_token"] },
   "agent-file": { required: ["added", "updated"], optional: ["created", "sources", "status", "workspace", "name", "description"] },
 });
 const REVIEW_KEYS = Object.freeze(["origin", "status", "orbit_reviewers", "orbit_review", "orbit_review_round", "orbit_review_decision"]);
@@ -8310,6 +8310,16 @@ function migrateOwner(fm, changes, kept) {
   if (!has(fm, "Owner")) { fm.Owner = owner; changes.push("Owner"); }
   delete fm.orbit_owner; changes.push("orbit_owner");
 }
+function pageProperties(owner, { authors = [owner] } = {}) {
+  return { Author: [...authors], Owner: owner, Agent: [], Reviewer: [owner], Types: [] };
+}
+function completePage(fm, changes) {
+  for (const key of ["Author", "Agent", "Reviewer", "Types"]) if (!has(fm, key)) { fm[key] = []; changes.push(key); }
+  const owner = person(fm.Owner) || listOf(fm.Author).map(person).find(Boolean);
+  if (!has(fm, "Owner") && owner) { fm.Owner = owner; changes.push("Owner"); }
+  if (!listOf(fm.Author).some(value => login(value)) && person(fm.Owner)) { fm.Author = [person(fm.Owner)]; changes.push("Author"); }
+  if (!listOf(fm.Reviewer).some(value => person(value)) && person(fm.Owner)) { fm.Reviewer = [person(fm.Owner)]; changes.push("Reviewer"); }
+}
 function migrateBoard(fm, changes) {
   if (BOARD_KINDS.includes(fm.orbit_kind)) { delete fm.orbit_kind; changes.push("orbit_kind"); }
   for (const key of BOARD_KEYS) if (has(fm, key)) { delete fm[key]; changes.push(key); }
@@ -8334,10 +8344,11 @@ function migrate(frontmatter = {}, { kind = kindOf(frontmatter), location = null
   } else {
     if (has(fm, "orbit_author") && !has(fm, "Author") && !has(fm, "Owner") && !has(fm, "orbit_owner") && person(fm.orbit_author)) { fm.Owner = person(fm.orbit_author); changes.push("Owner"); }
     fold("Author", ["orbit_author", "author", "authors"], value => Boolean(login(value)), login);
-    if (final) { migrateOwner(fm, changes, kept); migrateBoard(fm, changes); }
+    if (final) { migrateOwner(fm, changes, kept); migrateBoard(fm, changes); drop("orbit_notify_round"); }
   }
   fold("Agent", ["agent", "agents"], value => typeof value === "string" && Boolean(value.trim()), value => agentLabel(value) || String(value).trim());
   migrateReview(fm, kind, changes, final);
+  if (final && kind !== "agent-file") completePage(fm, changes);
   for (const key of ["reviewed_by", "reviewed_at", "review_basis"]) drop(key);
   if (kind === "member-board") drop("origin");
   if (fm.status === "approved" && kind !== "agent-file") drop("status");
@@ -8669,7 +8680,7 @@ function plan(text, { section = null, location = null, path = "", patch = null, 
 }
 
 module.exports = { ORDER, TYPES, SET_KEYS, LATEST_KEYS, KINDS, LEGACY_KEYS, REVIEW_KEYS, AGENT_ID, PAGE_TYPES, ordered, reorder, kindOf, migrate, missing,
-  login, person, boardKindOf, agentLabel, pageType, normalizeValues, span, parse, serialize, plan, REFUSALS };
+  login, person, boardKindOf, agentLabel, pageType, pageProperties, normalizeValues, span, parse, serialize, plan, REFUSALS };
 
 },
 "orbit-core/collab/property-order.js": (module, exports) => {

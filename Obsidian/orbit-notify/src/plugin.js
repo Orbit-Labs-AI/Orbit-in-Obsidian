@@ -5,7 +5,7 @@ const { documentLifecycle, boundDecision } = require("../../orbit-collab-core/no
 const { NotificationDelivery, initialState, validRows, quote, plainTitle, rowId, KINDS } = require("../../orbit-collab-core/notifications");
 const { todoSection, activitySection } = require("../../orbit-collab-core/notify-sections");
 const { archivedPath, hiddenPath, protectedPath, safePath, mentionSpans, splitFrontmatter } = require("../../orbit-collab-core/markdown");
-const { mayResend, notifyRound, mentionText } = require("../../orbit-collab-core/activity");
+const { mayResend, mentionText } = require("../../orbit-collab-core/activity");
 const { configurePermissions } = require("../../orbit-collab-core/permissions");
 const { decisionState } = require("../../orbit-core/collab/decisions-tally");
 const { validLogin } = require("../../orbit-core/runtime/login");
@@ -20,7 +20,6 @@ const { releaseKitStyles } = require("../../orbit-core/ui/kit-styles");
 const { createLogger } = require("../../orbit-collab-core/diagnostics");
 const { useGitLogger, GitHistory, gitBinary } = require("../../orbit-collab-core/git-history");
 const { frameBatched } = require("../../orbit-collab-core/schedule");
-const { reorder } = require("../../orbit-collab-core/properties");
 const { ActivityFeed, FEED_BUSY_RETRY_MS } = require("./feed");
 const { VIEW, DEVICE, SHARE_MIN, SHARE_MAX, PANE_ID, SEEN_MAX, PANES, isAcceptance, SNAPSHOT_MAX, HASH, SETTINGS_URL, NEEDS, STEPS, FEED_STATUS, CANDIDATES, REFRESH_EVENTS, REDRAW_EVENTS, EPOCH_EVENTS, workspaceQuiet, node, glyph, memberList, basename, platform, record, snapshotOf, shareable, dueText } = require("./common");
 const { readGitHeadSignature } = require("./git-head");
@@ -899,11 +898,21 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (!mayResend(actor, properties || {}, await this.maintainerLogins())) {
       throw new Error("Only the page's owner and contributors, the team's maintainers and the members its orbit_notify_senders lists can send its mentions again.");
     }
-    if (!mentionSpans(body, api.getMembers()).length) throw new Error("This page mentions nobody.");
-    let round = 0;
-    await this.app.fileManager.processFrontMatter(file, front => { round = notifyRound(front) + 1; front.orbit_notify_round = round; reorder(front); });
-    if (notice) new Notice(t("This page's mentions go out again (round {round}) once Orbit Sync shares the change.", { round }));
-    return { path: file.path, round };
+    const spans = mentionSpans(body, api.getMembers());
+    if (!spans.length) throw new Error("This page mentions nobody.");
+    const record = await this.resendComment(api, file, spans, actor);
+    if (notice) new Notice(t("This page's mentions go out again as a comment on the page."));
+    return { path: file.path, commentId: record?.id || "" };
+  }
+  async resendComment(api, file, spans, actor) {
+    const comments = api.comments, doc = api.workspace?.documents?.get?.(file.path);
+    if (typeof comments?.capture !== "function" || typeof comments.add !== "function") throw new Error("Enable Orbit Identity, refresh identity and resolve diagnostics first.");
+    if (!doc?.source?.documentHash) throw new Error("Wait until Orbit has read this page, then try again.");
+    const anchor = await comments.capture({ path: file.path, expectedHash: doc.source.documentHash, from: 0, to: 0 });
+    const logins = [...new Set(spans.filter(span => !span.all && span.login && span.login !== actor).map(span => span.login))];
+    const names = spans.some(span => span.all) ? ["@所有人"] : logins.map(login => `@${login}`);
+    if (!names.length) throw new Error("This page mentions nobody.");
+    return comments.add({ topicKind: "document", text: `${names.join(" ")} ${t("Please read the mentions on this page again.")}`, anchor, expectedHeads: [] });
   }
   allowed(path, api = this.provider()) {
     try {

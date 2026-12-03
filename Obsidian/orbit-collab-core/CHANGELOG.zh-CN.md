@@ -36,9 +36,14 @@
 - **`document.create` 接受 `authorship`**：`agent`（默认）写 `Author: [agent]`；`operator` 写操作者，用于之后由人继续编辑的页面。
 - **一次性迁移。** `document.normalizeAll` 加 `final: true`（先试运行；在每台设备都运行本版本后由维护者执行一次）把 `orbit_owner` 改为 `Owner`，把 `orbit_reviewers` 改为 `Reviewer`，删除 `origin`、`status`、审阅字段和看板字段，把 `orbit/log` 和 `orbit/agent` 标签改为 `Types`，并按决策给每条审阅提示行加上钩子和颜色。在没有近期设备运行更早版本后，**维护**会列出存储各文件夹中自动生成的 README 供删除。
 
+- **属性面板中的人员。** `Author`、`Reviewer` 和 `Owner` 显示为成员头像并带选择器：`Author` 可选成员和 Agent 身份，`Reviewer` 只能选成员（也可用 `document.reviewers`），`Owner` 只能是一位成员，只有负责人或维护者可以更改。
+- **页面属性齐全。** 新建的人工区页面和成员看板页都带全七个属性：`Author` 和 `Owner`（创建者）、`Reviewer`（负责人）、`Agent: []` 和 `Types: []`；迁移也会这样补全。
+- **不再有 `orbit_notify_round`。** **重新发送本页提及**改为在页面上添加一条评论，再次提及本页的成员；迁移会删除这个属性。
+- **不再新增页面属性。** 插件若在属性模型中新增键，规则测试会失败。
+
 #### 兼容
 
-- 迁移之前，Identity、Board、Notify、Orbit Sync 的提交检查和 Split View 都同时读取两种写法，保留现有页面中的早先字段，并按早先方式处理早先版本审阅的页面（带 `orbit_reviewers` 的 `origin: agent` 页面），因此仍在 0.1.0-dev.16 的成员看到的审阅和看板与之前相同。`orbit_notify_round` 暂时仍是页面属性。
+- 迁移之前，Identity、Board、Notify、Orbit Sync 的提交检查和 Split View 都同时读取两种写法，保留现有页面中的早先字段，并按早先方式处理早先版本审阅的页面（带 `orbit_reviewers` 的 `origin: agent` 页面），因此仍在 0.1.0-dev.16 的成员看到的审阅和看板与之前相同。
 
 ### 开发版 0.1.0-dev.16
 

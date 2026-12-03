@@ -9,7 +9,7 @@ const { assertPhysicalPath, splitFrontmatter, hiddenPath } = require("./markdown
 const { place, inStore } = require("./store-layout");
 const { MANAGED_NOTICE } = require("./personal-tasks");
 const { documentPolicy } = require("./document-metadata");
-const { serialize } = require("./properties");
+const { serialize, pageProperties } = require("./properties");
 const { validateAlias } = require("./people");
 const { assertCanEdit } = require("./permissions");
 const { t } = require("../orbit-core/runtime/i18n");
@@ -362,7 +362,7 @@ class MemberFolders {
       const vault = this.app.vault.getName();
       const url = `obsidian://orbit-board?vault=${encodeURIComponent(vault)}&member=${encodeURIComponent(login)}&panel=tasks`;
       const now = new Date(), added = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-      const body = `${serialize({ added, updated: added, Author: [], Owner: login })}\n${MANAGED_NOTICE}\n\n# ${t("Personal board")}\n\n- [${t("Open personal tasks")}](${url})\n- [${t("Tasks and todos")}](${TASKS_LINK})\n`;
+      const body = `${serialize({ added, updated: added, ...pageProperties(login) })}\n${MANAGED_NOTICE}\n\n# ${t("Personal board")}\n\n- [${t("Open personal tasks")}](${url})\n- [${t("Tasks and todos")}](${TASKS_LINK})\n`;
       this.checkFile(actor, path); await this.app.vault.create(path, body);
     }
     this.plugin.workspaceService.personalPaths?.add(actual.tasksPath);

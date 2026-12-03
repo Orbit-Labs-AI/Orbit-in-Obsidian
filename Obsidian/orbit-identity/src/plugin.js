@@ -1491,7 +1491,7 @@ class OrbitIdentityPlugin extends Plugin {
       const isAgentSection = section === "agent" || section === null;
       const payload = isAgentSection
         ? { added, updated: added }
-        : { added, updated: added, Author: [actor], Owner: actor };
+        : { added, updated: added, ...properties.pageProperties(actor) };
       const contents = `${properties.serialize(payload)}\n`;
       return await vault.create(path, contents);
     } finally {

@@ -6,9 +6,9 @@ const { inStore } = require("./store-layout");
 const vaultPaths = require("./vault-paths");
 const { within, hiddenPath, archivedPath, protectedPath, mentionSpans, digest } = require("./markdown");
 const { documentAuthors, documentOwner, canonicalAuthors, documentPolicy, documentLogins } = require("./document-metadata");
-const { renderPerson, pickMembers, MentionSuggest, personColor, personTitle } = require("./people");
+const { renderPerson, pickMember, pickMembers, MentionSuggest, personColor, personTitle } = require("./people");
 const props = require("./properties");
-const { legacyReview, reviewState, recolor } = require("./review-state");
+const { legacyReview, reviewState, reviewersOf, recolor } = require("./review-state");
 const { todayIso: localDate } = require("../orbit-core/runtime/dates");
 const { MemberFolders, documentPermission } = require("./member-folders");
 const { canEdit, assertCanEdit } = require("./permissions");
@@ -58,6 +58,10 @@ function finalCallout(text, result, final) {
   const next = recolor(result.text, info.state, info.decisionId);
   if (next === result.text) return result;
   return { ...result, text: next, changed: next !== text, changes: [...result.changes, { key: null, what: "callout" }] };
+}
+function newPage(properties, actor) {
+  const page = props.pageProperties(actor);
+  return Object.fromEntries(Object.entries(page).filter(([key]) => key === "Author" || !has(properties, key) || (key === "Owner" && !hasOwner(properties))));
 }
 function ownerTarget(to, members) {
   const next = loginOf(to);
@@ -802,14 +806,14 @@ class IdentityExtension {
         if (!current()) return;
         const written = await tryEditorInject(properties => {
           if (hasAttribution(properties) || managedKind(properties, path)) return null;
-          return { Author: [actor], ...(hasOwner(properties) ? {} : { Owner: actor }), ...dates(properties) };
+          return { ...newPage(properties, actor), ...dates(properties) };
         }) || await (async () => {
           this.plugin.workspaceService.assertWrite();
           return this.rewrite(file, properties => {
             if (!current()) throw new Error(t("The created note or identity changed before attribution."));
             this.plugin.workspaceService.assertWrite();
             if (hasAttribution(properties) || managedKind(properties, path)) return null;
-            return { Author: [actor], ...(hasOwner(properties) ? {} : { Owner: actor }), ...dates(properties) };
+            return { ...newPage(properties, actor), ...dates(properties) };
           });
         })();
         if (written) await this.plugin.workspaceService.audit({ action: "new-note-attribution", actor, path, after: { Author: [...written.frontmatter.Author], Owner: documentOwner(written.frontmatter) } });
@@ -831,8 +835,8 @@ class IdentityExtension {
       const section = this.sectionOf(path);
       if (!section) return data;
       if (section === "agent") { intent.injected = { agent: true }; return `${props.serialize({ added: date, updated: date })}${data}`; }
-      intent.injected = { Author: [actor], Owner: actor };
-      return `${props.serialize({ added: date, updated: date, Author: [actor], Owner: actor })}${data}`;
+      intent.injected = props.pageProperties(actor);
+      return `${props.serialize({ added: date, updated: date, ...props.pageProperties(actor) })}${data}`;
     } catch { return data; }
   }
   creationTarget(path, actor) {
@@ -1092,7 +1096,7 @@ class IdentityExtension {
     const members = new Set(this.plugin.api.getMembers().map(member => member.id)), dropped = new Set(list(remove).map(loginOf));
     const wanted = (set !== undefined ? set : [...before, ...list(add)]).map(value => {
       const id = loginOf(value);
-      if (!validLogin(id) || (!before.includes(id) && !members.has(id))) throw new Error(t("Select a registered member."));
+      if (!validLogin(id) || (id !== props.AGENT_ID && !before.includes(id) && !members.has(id))) throw new Error(t("Select a registered member."));
       return id;
     });
     const authors = [...new Set(wanted)].filter(id => !dropped.has(id));
@@ -1271,7 +1275,6 @@ class IdentityExtension {
       }
       const path = view.file.path; const fm = this.app.metadataCache.getFileCache(view.file)?.frontmatter || {};
       const authors = documentAuthors(fm), members = this.plugin.api.getMembers();
-      const people = authors.map(login => ({ login, label: members.find(member => member.id === login)?.label }));
       const actor = this.plugin.getActor();
       const docPolicy = documentPolicy(fm, "team");
       const accessVerdict = this.plugin.access?.can?.("edit", path, {
@@ -1284,21 +1287,9 @@ class IdentityExtension {
       );
       const editable = !blockedByAccess && canEdit(docPolicy, actor);
       const failed = error => this.plugin.notifyError(error);
-      const chooseAuthors = editable ? () => pickMembers(this.app, authors, selected => this.setAuthors(path, { set: selected })) : undefined;
-      const revision = JSON.stringify([path, people, editable, language(), members.map(member => member.id)]);
-      const renderAuthors = parent => {
-        for (const person of people) {
-          const chip = parent.ownerDocument.createElement("span"); chip.className = "orbit-author-chip"; parent.appendChild(chip);
-          renderPerson(chip, person.login, { label: person.label, members });
-          if (!editable) continue;
-          const remove = parent.ownerDocument.createElement("button"); remove.type = "button"; remove.className = "orbit-author-remove"; remove.textContent = "×";
-          remove.title = t("Remove {name} from the document authors", { name: person.label || person.login }); remove.setAttribute("aria-label", remove.title);
-          remove.addEventListener("click", event => { event.preventDefault(); event.stopPropagation(); void this.setAuthors(path, { remove: [person.login] }).catch(failed); });
-          chip.appendChild(remove);
-        }
-        if (editable) renderPerson(parent, "", { onClick: chooseAuthors, emptyLabel: t("Choose document authors") });
-        else if (!people.length) parent.appendChild(parent.ownerDocument.createTextNode(t("No document authors")));
-      };
+      const fields = this.personFields(path, fm, { actor, editable, authors, members });
+      const revision = JSON.stringify([path, fields.map(field => [field.key, field.values, field.editable]), language(), members.map(member => member.id)]);
+      const renderAuthors = parent => this.renderPeople(parent, fields[0], members, failed);
       const root = view.containerEl;
       for (const target of [view.metadataEditor?.containerEl || root.querySelector(".metadata-container"), root.querySelector(".view-header-title-container")]) {
         if (!target || !this.observer || this.observed.has(target)) continue;
@@ -1306,21 +1297,22 @@ class IdentityExtension {
       }
       for (const wrap of root.querySelectorAll(".orbit-mention[data-orbit-login]")) this.renderMention(wrap, wrap.dataset.orbitLogin);
       for (const wrap of root.querySelectorAll(".orbit-mention[data-orbit-all]")) this.renderBroadcast(wrap);
-      const rows = root.querySelectorAll(has(fm, "Author") ? '.metadata-property[data-property-key="Author" i]' : '.metadata-property[data-property-key="orbit_author"]');
+      const placed = fields.flatMap(field => [...root.querySelectorAll(field.rows)].map(row => ({ row, field })));
       for (const row of root.querySelectorAll(".orbit-property-person")) {
-        if ([...rows].includes(row)) continue;
+        if (placed.some(item => item.row === row)) continue;
         row.classList.remove("orbit-property-person");
         row.querySelectorAll(".orbit-author-control").forEach(el => el.remove());
       }
       let found = false;
-      for (const row of rows) {
+      for (const { row, field } of placed) {
         const value = row.querySelector(".metadata-property-value"); if (!value) continue;
-        found = true; row.classList.add("orbit-property-person");
+        if (field.key === "Author") found = true;
+        row.classList.add("orbit-property-person");
         let control = value.querySelector(":scope > .orbit-author-control");
         if (!control) { control = value.ownerDocument.createElement("span"); control.className = "orbit-author-control"; value.appendChild(control); }
         if (control.dataset.member !== revision) {
           control.replaceChildren(); control.dataset.member = revision;
-          renderAuthors(control);
+          this.renderPeople(control, field, members, failed);
         }
       }
       const header = root.querySelector(".view-header-title-container"); if (!header) continue;
@@ -1332,6 +1324,59 @@ class IdentityExtension {
         renderAuthors(badge);
       }
     }
+  }
+  personFields(path, fm, { actor, editable, authors, members }) {
+    const owner = documentOwner(fm), admin = Boolean(this.plugin.isAdmin?.(actor));
+    const ownerEditable = editable !== false && Boolean(actor) && (admin || owner === actor || (!owner && authors.includes(actor)));
+    const reviewers = reviewersOf(fm), label = login => login === props.AGENT_ID ? t("Agent") : members.find(member => member.id === login)?.label;
+    const row = (...keys) => keys.map(key => `.metadata-property[data-property-key="${key}" i]`).join(", ");
+    return [
+      { key: "Author", rows: row(has(fm, "Author") ? "Author" : "orbit_author"), values: authors, label, editable, multi: true,
+        choose: () => pickMembers(this.app, authors, selected => this.setAuthors(path, { set: selected }), { extra: [{ id: props.AGENT_ID, label: t("Agent") }] }),
+        remove: login => this.setAuthors(path, { remove: [login] }), emptyLabel: t("Choose document authors"), none: t("No document authors"), removeLabel: "Remove {name} from the document authors" },
+      { key: "Reviewer", rows: row(has(fm, "Reviewer") || !has(fm, "orbit_reviewers") ? "Reviewer" : "orbit_reviewers"), values: reviewers, label, editable, multi: true,
+        choose: () => pickMembers(this.app, reviewers, selected => this.setReviewers(path, selected)),
+        remove: login => this.setReviewers(path, reviewers.filter(id => id !== login)), emptyLabel: t("Choose reviewers"), none: t("No reviewers"), removeLabel: "Remove {name} from the reviewers" },
+      { key: "Owner", rows: row(has(fm, "Owner") || !has(fm, "orbit_owner") ? "Owner" : "orbit_owner"), values: owner ? [owner] : [], label, editable: ownerEditable, multi: false,
+        choose: () => pickMember(this.app, login => this.setOwner(path, login)), remove: null, emptyLabel: t("Choose the owner"), none: t("No owner"), removeLabel: "" },
+    ];
+  }
+  renderPeople(parent, field, members, failed) {
+    for (const login of field.values) {
+      const chip = parent.ownerDocument.createElement("span"); chip.className = "orbit-author-chip"; parent.appendChild(chip);
+      renderPerson(chip, login, { label: field.label(login), members, ...(field.editable && !field.multi ? { onClick: field.choose } : {}) });
+      if (!field.editable || !field.remove) continue;
+      const remove = parent.ownerDocument.createElement("button"); remove.type = "button"; remove.className = "orbit-author-remove"; remove.textContent = "×";
+      remove.title = t(field.removeLabel, { name: field.label(login) || login }); remove.setAttribute("aria-label", remove.title);
+      remove.addEventListener("click", event => { event.preventDefault(); event.stopPropagation(); void field.remove(login).catch(failed); });
+      chip.appendChild(remove);
+    }
+    if (field.editable && (field.multi || !field.values.length)) renderPerson(parent, "", { onClick: field.choose, emptyLabel: field.emptyLabel });
+    else if (!field.values.length) parent.appendChild(parent.ownerDocument.createTextNode(field.none));
+  }
+  async setReviewers(path, set) {
+    this.plugin.validateNotePath(path); const file = this.app.vault.getAbstractFileByPath(path);
+    if (!file || file.extension !== "md") throw new Error(t("The selected Markdown note no longer exists."));
+    await this.plugin.access?.ready?.();
+    const actor = this.plugin.getActor(); if (!actor) throw new Error(t("Refresh your own Git identity first."));
+    this.plugin.workspaceService.assertWrite();
+    this.plugin.access?.assert?.("edit", path, { actor });
+    const members = new Set(this.plugin.api.getMembers().map(member => member.id));
+    const wanted = [...new Set((set || []).map(loginOf))];
+    if (wanted.some(id => !validLogin(id) || id === props.AGENT_ID || !members.has(id))) throw new Error(t("Select a registered member."));
+    await this.settleEditors(file);
+    const read = props.parse(await this.app.vault.read(file));
+    if (read.refused) throw refusal(path, read.refused);
+    assertCanEdit(documentPermission(read.frontmatter), actor);
+    if (JSON.stringify(reviewersOf(read.frontmatter)) === JSON.stringify(wanted)) return { path, reviewers: wanted };
+    await this.rewrite(file, fm => {
+      if (this.plugin.getActor() !== actor) throw new Error(t("The note or identity changed before updating the author."));
+      assertCanEdit(documentPermission(fm), actor);
+      const key = has(fm, "orbit_reviewers") && !has(fm, "Reviewer") ? "orbit_reviewers" : "Reviewer";
+      return { [key]: [...wanted], updated: localDate() };
+    });
+    this.queueDecorate();
+    return { path, reviewers: wanted };
   }
   renderMention(wrap, login) {
     const members = this.plugin.getMembers(), label = members.find(member => member.id === login)?.label;

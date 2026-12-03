@@ -1519,7 +1519,7 @@ class OrbitIdentityPlugin extends Plugin {
       const isAgentSection = section === "agent" || section === null;
       const payload = isAgentSection
         ? { added, updated: added }
-        : { added, updated: added, Author: [actor], Owner: actor };
+        : { added, updated: added, ...properties.pageProperties(actor) };
       const contents = `${properties.serialize(payload)}\n`;
       return await vault.create(path, contents);
     } finally {
@@ -4403,7 +4403,7 @@ class MemberPicker extends PickerModal {
 }
 function pickMember(app, choose, allowEmpty = false) { new MemberPicker(app, choose, allowEmpty).open(); }
 class MultiMemberPicker extends PickerModal {
-  constructor(app, initial, choose) { super(app, choose, t("Select members")); this.selected = new Set(initial); }
+  constructor(app, initial, choose, { extra = [] } = {}) { super(app, choose, t("Select members")); this.selected = new Set(initial); this.extra = extra; }
   build() {
     const footer = this.contentEl.createDiv({ cls: "orbit-ui-modal-footer" });
     this.count = footer.createSpan({ cls: "orbit-member-count", attr: { "aria-live": "polite" } });
@@ -4412,7 +4412,7 @@ class MultiMemberPicker extends PickerModal {
     this.applyButton = kit.button(footer, { label: t("Apply"), variant: "primary", onClick: () => this.enter() });
   }
   members() {
-    const members = membersOf(this.app), known = new Set(members.map(member => member.id));
+    const members = [...(this.extra || []), ...membersOf(this.app)], known = new Set(members.map(member => member.id));
     return [...members, ...[...this.selected].filter(id => !known.has(id)).map(id => ({ id, label: id, joined: false }))];
   }
   render() {
@@ -4435,7 +4435,7 @@ class MultiMemberPicker extends PickerModal {
   }
   enter() { void this.run([...this.selected], this.applyButton); }
 }
-function pickMembers(app, initial, choose) { new MultiMemberPicker(app, initial, choose).open(); }
+function pickMembers(app, initial, choose, options = {}) { new MultiMemberPicker(app, initial, choose, options).open(); }
 const BROADCAST = Object.freeze({ id: "", all: true });
 class MentionSuggest extends EditorSuggest {
   onTrigger(cursor, editor, file) {
@@ -10132,7 +10132,7 @@ const { assertPhysicalPath, splitFrontmatter, hiddenPath } = __orbitUse("orbit-c
 const { place, inStore } = __orbitUse("orbit-collab-core/store-layout.js");
 const { MANAGED_NOTICE } = __orbitUse("orbit-collab-core/personal-tasks.js");
 const { documentPolicy } = __orbitUse("orbit-collab-core/document-metadata.js");
-const { serialize } = __orbitUse("orbit-collab-core/properties.js");
+const { serialize, pageProperties } = __orbitUse("orbit-collab-core/properties.js");
 const { validateAlias } = __orbitUse("orbit-collab-core/people.js");
 const { assertCanEdit } = __orbitUse("orbit-collab-core/permissions.js");
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
@@ -10485,7 +10485,7 @@ class MemberFolders {
       const vault = this.app.vault.getName();
       const url = `obsidian://orbit-board?vault=${encodeURIComponent(vault)}&member=${encodeURIComponent(login)}&panel=tasks`;
       const now = new Date(), added = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-      const body = `${serialize({ added, updated: added, Author: [], Owner: login })}\n${MANAGED_NOTICE}\n\n# ${t("Personal board")}\n\n- [${t("Open personal tasks")}](${url})\n- [${t("Tasks and todos")}](${TASKS_LINK})\n`;
+      const body = `${serialize({ added, updated: added, ...pageProperties(login) })}\n${MANAGED_NOTICE}\n\n# ${t("Personal board")}\n\n- [${t("Open personal tasks")}](${url})\n- [${t("Tasks and todos")}](${TASKS_LINK})\n`;
       this.checkFile(actor, path); await this.app.vault.create(path, body);
     }
     this.plugin.workspaceService.personalPaths?.add(actual.tasksPath);
@@ -10572,8 +10572,8 @@ const LATEST_KEYS = Object.freeze(["updated"]);
 const HUMAN_OPTIONAL = Object.freeze(["created", "Owner", "Agent", "Reviewer", "Types", "orbit_kind", "orbit_permission", "orbit_editors", "orbit_assignees", "orbit_status", "orbit_priority", "orbit_due",
   "orbit_decision", "orbit_document_id", "orbit_notify_round", "orbit_notify_senders", "orbit_notify_rewrites", "workspace", "aliases", "tags", "cssclasses", "sources", "editor-width", "orbit_related", "orbit_published"]);
 const KINDS = Object.freeze({
-  human: { required: ["added", "updated", "Author"], optional: HUMAN_OPTIONAL },
-  "member-board": { required: ["added", "updated", "Author"], optional: ["Owner", "orbit_kind", "orbit_owner", "orbit_member", "orbit_folder_token"] },
+  human: { required: ["added", "updated", "Author", "Owner", "Agent", "Reviewer", "Types"], optional: HUMAN_OPTIONAL },
+  "member-board": { required: ["added", "updated", "Author", "Owner", "Agent", "Reviewer", "Types"], optional: ["orbit_kind", "orbit_owner", "orbit_member", "orbit_folder_token"] },
   "agent-file": { required: ["added", "updated"], optional: ["created", "sources", "status", "workspace", "name", "description"] },
 });
 const REVIEW_KEYS = Object.freeze(["origin", "status", "orbit_reviewers", "orbit_review", "orbit_review_round", "orbit_review_decision"]);
@@ -10714,6 +10714,16 @@ function migrateOwner(fm, changes, kept) {
   if (!has(fm, "Owner")) { fm.Owner = owner; changes.push("Owner"); }
   delete fm.orbit_owner; changes.push("orbit_owner");
 }
+function pageProperties(owner, { authors = [owner] } = {}) {
+  return { Author: [...authors], Owner: owner, Agent: [], Reviewer: [owner], Types: [] };
+}
+function completePage(fm, changes) {
+  for (const key of ["Author", "Agent", "Reviewer", "Types"]) if (!has(fm, key)) { fm[key] = []; changes.push(key); }
+  const owner = person(fm.Owner) || listOf(fm.Author).map(person).find(Boolean);
+  if (!has(fm, "Owner") && owner) { fm.Owner = owner; changes.push("Owner"); }
+  if (!listOf(fm.Author).some(value => login(value)) && person(fm.Owner)) { fm.Author = [person(fm.Owner)]; changes.push("Author"); }
+  if (!listOf(fm.Reviewer).some(value => person(value)) && person(fm.Owner)) { fm.Reviewer = [person(fm.Owner)]; changes.push("Reviewer"); }
+}
 function migrateBoard(fm, changes) {
   if (BOARD_KINDS.includes(fm.orbit_kind)) { delete fm.orbit_kind; changes.push("orbit_kind"); }
   for (const key of BOARD_KEYS) if (has(fm, key)) { delete fm[key]; changes.push(key); }
@@ -10738,10 +10748,11 @@ function migrate(frontmatter = {}, { kind = kindOf(frontmatter), location = null
   } else {
     if (has(fm, "orbit_author") && !has(fm, "Author") && !has(fm, "Owner") && !has(fm, "orbit_owner") && person(fm.orbit_author)) { fm.Owner = person(fm.orbit_author); changes.push("Owner"); }
     fold("Author", ["orbit_author", "author", "authors"], value => Boolean(login(value)), login);
-    if (final) { migrateOwner(fm, changes, kept); migrateBoard(fm, changes); }
+    if (final) { migrateOwner(fm, changes, kept); migrateBoard(fm, changes); drop("orbit_notify_round"); }
   }
   fold("Agent", ["agent", "agents"], value => typeof value === "string" && Boolean(value.trim()), value => agentLabel(value) || String(value).trim());
   migrateReview(fm, kind, changes, final);
+  if (final && kind !== "agent-file") completePage(fm, changes);
   for (const key of ["reviewed_by", "reviewed_at", "review_basis"]) drop(key);
   if (kind === "member-board") drop("origin");
   if (fm.status === "approved" && kind !== "agent-file") drop("status");
@@ -11073,7 +11084,7 @@ function plan(text, { section = null, location = null, path = "", patch = null, 
 }
 
 module.exports = { ORDER, TYPES, SET_KEYS, LATEST_KEYS, KINDS, LEGACY_KEYS, REVIEW_KEYS, AGENT_ID, PAGE_TYPES, ordered, reorder, kindOf, migrate, missing,
-  login, person, boardKindOf, agentLabel, pageType, normalizeValues, span, parse, serialize, plan, REFUSALS };
+  login, person, boardKindOf, agentLabel, pageType, pageProperties, normalizeValues, span, parse, serialize, plan, REFUSALS };
 
 },
 "orbit-core/collab/property-order.js": (module, exports) => {
@@ -18763,6 +18774,7 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
       return plugin.workspaceService.createDocument(args.path, args.content || "", { authorship: args.authorship ?? "agent" });
     case "document.author": return plugin.extension.setAuthor(args.path, args.member);
     case "document.owner": return plugin.extension.setOwner(args.path, args.to);
+    case "document.reviewers": return plugin.extension.setReviewers(args.path, args.set);
     case "document.authors": return plugin.extension.setAuthors(args.path, { add: args.add, remove: args.remove, set: args.set });
     case "document.normalize": return plugin.extension.normalizeDocument(args.path, { final: args.final === true });
     case "document.normalizeAll": return plugin.extension.normalizeAll({ dryRun: args.dryRun ?? true, final: args.final === true, folder: args.folder ?? "", limit: args.limit });
@@ -28242,7 +28254,9 @@ module.exports = Object.assign(
     "Fix this page's properties first.": "\u8bf7\u5148\u4fee\u590d\u8fd9\u4e2a\u9875\u9762\u7684\u5c5e\u6027\u3002",
     "Only the page's owner and contributors, the team's maintainers and the members its orbit_notify_senders lists can send its mentions again.": "\u53ea\u6709\u9875\u9762\u7684\u6240\u6709\u8005\u548c\u8d21\u732e\u8005\u3001\u56e2\u961f\u7ef4\u62a4\u8005\uff0c\u4ee5\u53ca\u9875\u9762 orbit_notify_senders \u5217\u51fa\u7684\u6210\u5458\u53ef\u4ee5\u91cd\u65b0\u53d1\u9001\u63d0\u53ca\u3002",
     "This page mentions nobody.": "\u8fd9\u4e2a\u9875\u9762\u6ca1\u6709\u63d0\u53ca\u4efb\u4f55\u4eba\u3002",
-    "This page's mentions go out again (round {round}) once Orbit Sync shares the change.": "Orbit Sync \u5171\u4eab\u8fd9\u6b21\u4fee\u6539\u540e\uff0c\u672c\u9875\u7684\u63d0\u53ca\u4f1a\u518d\u6b21\u53d1\u51fa\uff08\u7b2c {round} \u8f6e\uff09\u3002",
+    "This page's mentions go out again as a comment on the page.": "\u672c\u9875\u7684\u63d0\u53ca\u5df2\u901a\u8fc7\u9875\u9762\u4e0a\u7684\u4e00\u6761\u8bc4\u8bba\u518d\u6b21\u53d1\u51fa\u3002",
+    "Please read the mentions on this page again.": "\u8bf7\u518d\u770b\u4e00\u4e0b\u672c\u9875\u4e2d\u7684\u63d0\u53ca\u3002",
+    "Wait until Orbit has read this page, then try again.": "\u8bf7\u7b49 Orbit \u8bfb\u53d6\u672c\u9875\u540e\u518d\u8bd5\u3002",
     "Document deleted by {name}": "{name} \u5220\u9664\u4e86\u6b64\u6587\u6863",
     "Team activity": "\u56e2\u961f\u52a8\u6001",
     "Open team activity": "\u6253\u5f00\u56e2\u961f\u52a8\u6001",
@@ -28591,6 +28605,12 @@ module.exports = {
   "No document authors": "\u5c1a\u65e0\u6587\u6863\u4f5c\u8005",
   "Choose document authors": "\u9009\u62e9\u6587\u6863\u4f5c\u8005",
   "Remove {name} from the document authors": "\u4ece\u6587\u6863\u4f5c\u8005\u4e2d\u79fb\u9664 {name}",
+  "Choose reviewers": "\u9009\u62e9\u5ba1\u9605\u4eba",
+  "No reviewers": "\u5c1a\u65e0\u5ba1\u9605\u4eba",
+  "Remove {name} from the reviewers": "\u4ece\u5ba1\u9605\u4eba\u4e2d\u79fb\u9664 {name}",
+  "Choose the owner": "\u9009\u62e9\u8d1f\u8d23\u4eba",
+  "No owner": "\u5c1a\u65e0\u8d1f\u8d23\u4eba",
+  "Agent": "Agent",
   "Contributors must be a list of GitHub logins.": "\u4f5c\u8005\u5fc5\u987b\u662f GitHub \u8d26\u53f7\u5217\u8868\u3002",
   "Normalize document properties": "\u89c4\u8303\u6587\u6863\u5c5e\u6027",
   "Document properties normalized.": "\u6587\u6863\u5c5e\u6027\u5df2\u89c4\u8303\u3002",
@@ -29649,9 +29669,9 @@ const { inStore } = __orbitUse("orbit-collab-core/store-layout.js");
 const vaultPaths = __orbitUse("orbit-collab-core/vault-paths.js");
 const { within, hiddenPath, archivedPath, protectedPath, mentionSpans, digest } = __orbitUse("orbit-collab-core/markdown.js");
 const { documentAuthors, documentOwner, canonicalAuthors, documentPolicy, documentLogins } = __orbitUse("orbit-collab-core/document-metadata.js");
-const { renderPerson, pickMembers, MentionSuggest, personColor, personTitle } = __orbitUse("orbit-collab-core/people.js");
+const { renderPerson, pickMember, pickMembers, MentionSuggest, personColor, personTitle } = __orbitUse("orbit-collab-core/people.js");
 const props = __orbitUse("orbit-collab-core/properties.js");
-const { legacyReview, reviewState, recolor } = __orbitUse("orbit-collab-core/review-state.js");
+const { legacyReview, reviewState, reviewersOf, recolor } = __orbitUse("orbit-collab-core/review-state.js");
 const { todayIso: localDate } = __orbitUse("orbit-core/runtime/dates.js");
 const { MemberFolders, documentPermission } = __orbitUse("orbit-collab-core/member-folders.js");
 const { canEdit, assertCanEdit } = __orbitUse("orbit-collab-core/permissions.js");
@@ -29701,6 +29721,10 @@ function finalCallout(text, result, final) {
   const next = recolor(result.text, info.state, info.decisionId);
   if (next === result.text) return result;
   return { ...result, text: next, changed: next !== text, changes: [...result.changes, { key: null, what: "callout" }] };
+}
+function newPage(properties, actor) {
+  const page = props.pageProperties(actor);
+  return Object.fromEntries(Object.entries(page).filter(([key]) => key === "Author" || !has(properties, key) || (key === "Owner" && !hasOwner(properties))));
 }
 function ownerTarget(to, members) {
   const next = loginOf(to);
@@ -30445,14 +30469,14 @@ class IdentityExtension {
         if (!current()) return;
         const written = await tryEditorInject(properties => {
           if (hasAttribution(properties) || managedKind(properties, path)) return null;
-          return { Author: [actor], ...(hasOwner(properties) ? {} : { Owner: actor }), ...dates(properties) };
+          return { ...newPage(properties, actor), ...dates(properties) };
         }) || await (async () => {
           this.plugin.workspaceService.assertWrite();
           return this.rewrite(file, properties => {
             if (!current()) throw new Error(t("The created note or identity changed before attribution."));
             this.plugin.workspaceService.assertWrite();
             if (hasAttribution(properties) || managedKind(properties, path)) return null;
-            return { Author: [actor], ...(hasOwner(properties) ? {} : { Owner: actor }), ...dates(properties) };
+            return { ...newPage(properties, actor), ...dates(properties) };
           });
         })();
         if (written) await this.plugin.workspaceService.audit({ action: "new-note-attribution", actor, path, after: { Author: [...written.frontmatter.Author], Owner: documentOwner(written.frontmatter) } });
@@ -30474,8 +30498,8 @@ class IdentityExtension {
       const section = this.sectionOf(path);
       if (!section) return data;
       if (section === "agent") { intent.injected = { agent: true }; return `${props.serialize({ added: date, updated: date })}${data}`; }
-      intent.injected = { Author: [actor], Owner: actor };
-      return `${props.serialize({ added: date, updated: date, Author: [actor], Owner: actor })}${data}`;
+      intent.injected = props.pageProperties(actor);
+      return `${props.serialize({ added: date, updated: date, ...props.pageProperties(actor) })}${data}`;
     } catch { return data; }
   }
   creationTarget(path, actor) {
@@ -30735,7 +30759,7 @@ class IdentityExtension {
     const members = new Set(this.plugin.api.getMembers().map(member => member.id)), dropped = new Set(list(remove).map(loginOf));
     const wanted = (set !== undefined ? set : [...before, ...list(add)]).map(value => {
       const id = loginOf(value);
-      if (!validLogin(id) || (!before.includes(id) && !members.has(id))) throw new Error(t("Select a registered member."));
+      if (!validLogin(id) || (id !== props.AGENT_ID && !before.includes(id) && !members.has(id))) throw new Error(t("Select a registered member."));
       return id;
     });
     const authors = [...new Set(wanted)].filter(id => !dropped.has(id));
@@ -30914,7 +30938,6 @@ class IdentityExtension {
       }
       const path = view.file.path; const fm = this.app.metadataCache.getFileCache(view.file)?.frontmatter || {};
       const authors = documentAuthors(fm), members = this.plugin.api.getMembers();
-      const people = authors.map(login => ({ login, label: members.find(member => member.id === login)?.label }));
       const actor = this.plugin.getActor();
       const docPolicy = documentPolicy(fm, "team");
       const accessVerdict = this.plugin.access?.can?.("edit", path, {
@@ -30927,21 +30950,9 @@ class IdentityExtension {
       );
       const editable = !blockedByAccess && canEdit(docPolicy, actor);
       const failed = error => this.plugin.notifyError(error);
-      const chooseAuthors = editable ? () => pickMembers(this.app, authors, selected => this.setAuthors(path, { set: selected })) : undefined;
-      const revision = JSON.stringify([path, people, editable, language(), members.map(member => member.id)]);
-      const renderAuthors = parent => {
-        for (const person of people) {
-          const chip = parent.ownerDocument.createElement("span"); chip.className = "orbit-author-chip"; parent.appendChild(chip);
-          renderPerson(chip, person.login, { label: person.label, members });
-          if (!editable) continue;
-          const remove = parent.ownerDocument.createElement("button"); remove.type = "button"; remove.className = "orbit-author-remove"; remove.textContent = "\u00d7";
-          remove.title = t("Remove {name} from the document authors", { name: person.label || person.login }); remove.setAttribute("aria-label", remove.title);
-          remove.addEventListener("click", event => { event.preventDefault(); event.stopPropagation(); void this.setAuthors(path, { remove: [person.login] }).catch(failed); });
-          chip.appendChild(remove);
-        }
-        if (editable) renderPerson(parent, "", { onClick: chooseAuthors, emptyLabel: t("Choose document authors") });
-        else if (!people.length) parent.appendChild(parent.ownerDocument.createTextNode(t("No document authors")));
-      };
+      const fields = this.personFields(path, fm, { actor, editable, authors, members });
+      const revision = JSON.stringify([path, fields.map(field => [field.key, field.values, field.editable]), language(), members.map(member => member.id)]);
+      const renderAuthors = parent => this.renderPeople(parent, fields[0], members, failed);
       const root = view.containerEl;
       for (const target of [view.metadataEditor?.containerEl || root.querySelector(".metadata-container"), root.querySelector(".view-header-title-container")]) {
         if (!target || !this.observer || this.observed.has(target)) continue;
@@ -30949,21 +30960,22 @@ class IdentityExtension {
       }
       for (const wrap of root.querySelectorAll(".orbit-mention[data-orbit-login]")) this.renderMention(wrap, wrap.dataset.orbitLogin);
       for (const wrap of root.querySelectorAll(".orbit-mention[data-orbit-all]")) this.renderBroadcast(wrap);
-      const rows = root.querySelectorAll(has(fm, "Author") ? '.metadata-property[data-property-key="Author" i]' : '.metadata-property[data-property-key="orbit_author"]');
+      const placed = fields.flatMap(field => [...root.querySelectorAll(field.rows)].map(row => ({ row, field })));
       for (const row of root.querySelectorAll(".orbit-property-person")) {
-        if ([...rows].includes(row)) continue;
+        if (placed.some(item => item.row === row)) continue;
         row.classList.remove("orbit-property-person");
         row.querySelectorAll(".orbit-author-control").forEach(el => el.remove());
       }
       let found = false;
-      for (const row of rows) {
+      for (const { row, field } of placed) {
         const value = row.querySelector(".metadata-property-value"); if (!value) continue;
-        found = true; row.classList.add("orbit-property-person");
+        if (field.key === "Author") found = true;
+        row.classList.add("orbit-property-person");
         let control = value.querySelector(":scope > .orbit-author-control");
         if (!control) { control = value.ownerDocument.createElement("span"); control.className = "orbit-author-control"; value.appendChild(control); }
         if (control.dataset.member !== revision) {
           control.replaceChildren(); control.dataset.member = revision;
-          renderAuthors(control);
+          this.renderPeople(control, field, members, failed);
         }
       }
       const header = root.querySelector(".view-header-title-container"); if (!header) continue;
@@ -30975,6 +30987,59 @@ class IdentityExtension {
         renderAuthors(badge);
       }
     }
+  }
+  personFields(path, fm, { actor, editable, authors, members }) {
+    const owner = documentOwner(fm), admin = Boolean(this.plugin.isAdmin?.(actor));
+    const ownerEditable = editable !== false && Boolean(actor) && (admin || owner === actor || (!owner && authors.includes(actor)));
+    const reviewers = reviewersOf(fm), label = login => login === props.AGENT_ID ? t("Agent") : members.find(member => member.id === login)?.label;
+    const row = (...keys) => keys.map(key => `.metadata-property[data-property-key="${key}" i]`).join(", ");
+    return [
+      { key: "Author", rows: row(has(fm, "Author") ? "Author" : "orbit_author"), values: authors, label, editable, multi: true,
+        choose: () => pickMembers(this.app, authors, selected => this.setAuthors(path, { set: selected }), { extra: [{ id: props.AGENT_ID, label: t("Agent") }] }),
+        remove: login => this.setAuthors(path, { remove: [login] }), emptyLabel: t("Choose document authors"), none: t("No document authors"), removeLabel: "Remove {name} from the document authors" },
+      { key: "Reviewer", rows: row(has(fm, "Reviewer") || !has(fm, "orbit_reviewers") ? "Reviewer" : "orbit_reviewers"), values: reviewers, label, editable, multi: true,
+        choose: () => pickMembers(this.app, reviewers, selected => this.setReviewers(path, selected)),
+        remove: login => this.setReviewers(path, reviewers.filter(id => id !== login)), emptyLabel: t("Choose reviewers"), none: t("No reviewers"), removeLabel: "Remove {name} from the reviewers" },
+      { key: "Owner", rows: row(has(fm, "Owner") || !has(fm, "orbit_owner") ? "Owner" : "orbit_owner"), values: owner ? [owner] : [], label, editable: ownerEditable, multi: false,
+        choose: () => pickMember(this.app, login => this.setOwner(path, login)), remove: null, emptyLabel: t("Choose the owner"), none: t("No owner"), removeLabel: "" },
+    ];
+  }
+  renderPeople(parent, field, members, failed) {
+    for (const login of field.values) {
+      const chip = parent.ownerDocument.createElement("span"); chip.className = "orbit-author-chip"; parent.appendChild(chip);
+      renderPerson(chip, login, { label: field.label(login), members, ...(field.editable && !field.multi ? { onClick: field.choose } : {}) });
+      if (!field.editable || !field.remove) continue;
+      const remove = parent.ownerDocument.createElement("button"); remove.type = "button"; remove.className = "orbit-author-remove"; remove.textContent = "\u00d7";
+      remove.title = t(field.removeLabel, { name: field.label(login) || login }); remove.setAttribute("aria-label", remove.title);
+      remove.addEventListener("click", event => { event.preventDefault(); event.stopPropagation(); void field.remove(login).catch(failed); });
+      chip.appendChild(remove);
+    }
+    if (field.editable && (field.multi || !field.values.length)) renderPerson(parent, "", { onClick: field.choose, emptyLabel: field.emptyLabel });
+    else if (!field.values.length) parent.appendChild(parent.ownerDocument.createTextNode(field.none));
+  }
+  async setReviewers(path, set) {
+    this.plugin.validateNotePath(path); const file = this.app.vault.getAbstractFileByPath(path);
+    if (!file || file.extension !== "md") throw new Error(t("The selected Markdown note no longer exists."));
+    await this.plugin.access?.ready?.();
+    const actor = this.plugin.getActor(); if (!actor) throw new Error(t("Refresh your own Git identity first."));
+    this.plugin.workspaceService.assertWrite();
+    this.plugin.access?.assert?.("edit", path, { actor });
+    const members = new Set(this.plugin.api.getMembers().map(member => member.id));
+    const wanted = [...new Set((set || []).map(loginOf))];
+    if (wanted.some(id => !validLogin(id) || id === props.AGENT_ID || !members.has(id))) throw new Error(t("Select a registered member."));
+    await this.settleEditors(file);
+    const read = props.parse(await this.app.vault.read(file));
+    if (read.refused) throw refusal(path, read.refused);
+    assertCanEdit(documentPermission(read.frontmatter), actor);
+    if (JSON.stringify(reviewersOf(read.frontmatter)) === JSON.stringify(wanted)) return { path, reviewers: wanted };
+    await this.rewrite(file, fm => {
+      if (this.plugin.getActor() !== actor) throw new Error(t("The note or identity changed before updating the author."));
+      assertCanEdit(documentPermission(fm), actor);
+      const key = has(fm, "orbit_reviewers") && !has(fm, "Reviewer") ? "orbit_reviewers" : "Reviewer";
+      return { [key]: [...wanted], updated: localDate() };
+    });
+    this.queueDecorate();
+    return { path, reviewers: wanted };
   }
   renderMention(wrap, login) {
     const members = this.plugin.getMembers(), label = members.find(member => member.id === login)?.label;
@@ -31059,7 +31124,7 @@ const { appendTask, updatePersonalTask, parsePersonalTasks, staleParentLabel, sy
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 const { canonicalAuthors, documentAuthors, documentOwner } = __orbitUse("orbit-collab-core/document-metadata.js");
 const { HistoryStore, observedItem, involved, stable, changedPair, sameChange } = __orbitUse("orbit-collab-core/history-store.js");
-const { ordered, ORDER, KINDS, LEGACY_KEYS, AGENT_ID, kindOf, serialize, plan } = __orbitUse("orbit-collab-core/properties.js");
+const { ordered, ORDER, KINDS, LEGACY_KEYS, AGENT_ID, kindOf, serialize, plan, pageProperties } = __orbitUse("orbit-collab-core/properties.js");
 const { parse: parseLayout, serialize: serializeLayout, fold: foldLayout, merge: mergeLayout, node: layoutNode, fileName, fileOwner, MAX_NODES } = __orbitUse("orbit-collab-core/board-layout.js");
 const { deviceIdOf } = __orbitUse("orbit-collab-core/account-state.js");
 const { relatedTo, convertedMentions, assignedDocuments } = __orbitUse("orbit-collab-core/relevance.js");
@@ -31315,6 +31380,7 @@ function createdProperties(input, actor, authorship) {
   fm.Author = named ? canonicalAuthors(fm) : [authorship === "operator" ? actor : AGENT_ID];
   if (!own("Owner")) fm.Owner = owner || actor;
   for (const key of ["orbit_author", "orbit_owner"]) delete fm[key];
+  for (const [key, value] of Object.entries(pageProperties(fm.Owner))) if (!own(key)) fm[key] = value;
   return fm;
 }
 
@@ -32599,7 +32665,7 @@ class WorkspaceService {
   }
   taskContext(path, values) { return { path, parent: values.parentId ? this.parentLink(values.parentId) : null }; }
   personalDocument(member) {
-    const fm = { added: todayIso(), updated: todayIso(), Author: [], Owner: member };
+    const fm = { added: todayIso(), updated: todayIso(), ...pageProperties(member) };
     return `${serialize(fm)}\n${MANAGED_NOTICE}\n\n# ${t("Tasks and todos")}\n`;
   }
   async ensurePersonalTasks(member) {
@@ -33363,7 +33429,7 @@ class WorkspaceService {
     return { ok: true, reason: "", release: async () => { try { await sync.resume(); } catch (error) { this.plugin.logger?.warn?.("tasks.rollover-resume-failed", { error: error?.name || "Error" }); } } };
   }
   rolledDocument(member, path, eol) {
-    const fm = { added: todayIso(), updated: todayIso(), Author: [], Owner: member };
+    const fm = { added: todayIso(), updated: todayIso(), ...pageProperties(member) };
     return `${serialize(fm)}\n${MANAGED_NOTICE}\n\n# ${rolledTitle(path)}\n\n${emptyRegion("\n")}`.replace(/\r?\n/g, eol);
   }
   async moveTaskBlocks(actor, from, to, ids, action) {

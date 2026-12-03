@@ -130,6 +130,7 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
       return plugin.workspaceService.createDocument(args.path, args.content || "", { authorship: args.authorship ?? "agent" });
     case "document.author": return plugin.extension.setAuthor(args.path, args.member);
     case "document.owner": return plugin.extension.setOwner(args.path, args.to);
+    case "document.reviewers": return plugin.extension.setReviewers(args.path, args.set);
     case "document.authors": return plugin.extension.setAuthors(args.path, { add: args.add, remove: args.remove, set: args.set });
     case "document.normalize": return plugin.extension.normalizeDocument(args.path, { final: args.final === true });
     case "document.normalizeAll": return plugin.extension.normalizeAll({ dryRun: args.dryRun ?? true, final: args.final === true, folder: args.folder ?? "", limit: args.limit });

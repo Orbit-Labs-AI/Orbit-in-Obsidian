@@ -36,9 +36,14 @@ The page property model of 0.1.0 (2026-12-03). Suite build `0.0.9+2026.12.03-dev
 - **`document.create` takes `authorship`**: `agent` (default) writes `Author: [agent]`, `operator` writes the operator, for a page that people go on to edit.
 - **The one-time migration.** `document.normalizeAll` with `final: true` (dry run first, applied by a maintainer once every device runs this build) moves `orbit_owner` to `Owner` and `orbit_reviewers` to `Reviewer`, removes `origin`, `status`, the review keys and the board keys, turns the `orbit/log` and `orbit/agent` tags into `Types`, and colors each review line with its decision's hook. **Maintenance** lists the store folders' generated READMEs for removal once no recent device runs an earlier build.
 
+- **People in the Properties panel.** `Author`, `Reviewer` and `Owner` show as member circles with a picker: `Author` takes members and the Agent identity, `Reviewer` members (also `document.reviewers`), `Owner` exactly one member, changed only by its owner or a maintainer.
+- **Complete pages.** Every new Human page and member board page carries all seven properties: `Author` and `Owner` (the creator), `Reviewer` (the owner), `Agent: []` and `Types: []`; the migration fills the same.
+- **No more `orbit_notify_round`.** **Send this page's mentions again** adds a page comment that mentions the page's members again; the migration removes the property.
+- **No new page properties.** A rule test fails when a plugin adds a key to the property model.
+
 #### Compatibility
 
-- Until the migration, Identity, Board, Notify, Orbit Sync's guard and Split View read both forms, keep the earlier keys of existing pages as they are, and review a page that earlier builds review (`origin: agent` with `orbit_reviewers`) the earlier way, so members on 0.1.0-dev.16 see the same reviews and boards. `orbit_notify_round` stays a page property for now.
+- Until the migration, Identity, Board, Notify, Orbit Sync's guard and Split View read both forms, keep the earlier keys of existing pages as they are, and review a page that earlier builds review (`origin: agent` with `orbit_reviewers`) the earlier way, so members on 0.1.0-dev.16 see the same reviews and boards.
 
 ### Development build 0.1.0-dev.16
 

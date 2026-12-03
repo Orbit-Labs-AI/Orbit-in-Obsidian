@@ -8067,8 +8067,8 @@ const LATEST_KEYS = Object.freeze(["updated"]);
 const HUMAN_OPTIONAL = Object.freeze(["created", "Owner", "Agent", "Reviewer", "Types", "orbit_kind", "orbit_permission", "orbit_editors", "orbit_assignees", "orbit_status", "orbit_priority", "orbit_due",
   "orbit_decision", "orbit_document_id", "orbit_notify_round", "orbit_notify_senders", "orbit_notify_rewrites", "workspace", "aliases", "tags", "cssclasses", "sources", "editor-width", "orbit_related", "orbit_published"]);
 const KINDS = Object.freeze({
-  human: { required: ["added", "updated", "Author"], optional: HUMAN_OPTIONAL },
-  "member-board": { required: ["added", "updated", "Author"], optional: ["Owner", "orbit_kind", "orbit_owner", "orbit_member", "orbit_folder_token"] },
+  human: { required: ["added", "updated", "Author", "Owner", "Agent", "Reviewer", "Types"], optional: HUMAN_OPTIONAL },
+  "member-board": { required: ["added", "updated", "Author", "Owner", "Agent", "Reviewer", "Types"], optional: ["orbit_kind", "orbit_owner", "orbit_member", "orbit_folder_token"] },
   "agent-file": { required: ["added", "updated"], optional: ["created", "sources", "status", "workspace", "name", "description"] },
 });
 const REVIEW_KEYS = Object.freeze(["origin", "status", "orbit_reviewers", "orbit_review", "orbit_review_round", "orbit_review_decision"]);
@@ -8209,6 +8209,16 @@ function migrateOwner(fm, changes, kept) {
   if (!has(fm, "Owner")) { fm.Owner = owner; changes.push("Owner"); }
   delete fm.orbit_owner; changes.push("orbit_owner");
 }
+function pageProperties(owner, { authors = [owner] } = {}) {
+  return { Author: [...authors], Owner: owner, Agent: [], Reviewer: [owner], Types: [] };
+}
+function completePage(fm, changes) {
+  for (const key of ["Author", "Agent", "Reviewer", "Types"]) if (!has(fm, key)) { fm[key] = []; changes.push(key); }
+  const owner = person(fm.Owner) || listOf(fm.Author).map(person).find(Boolean);
+  if (!has(fm, "Owner") && owner) { fm.Owner = owner; changes.push("Owner"); }
+  if (!listOf(fm.Author).some(value => login(value)) && person(fm.Owner)) { fm.Author = [person(fm.Owner)]; changes.push("Author"); }
+  if (!listOf(fm.Reviewer).some(value => person(value)) && person(fm.Owner)) { fm.Reviewer = [person(fm.Owner)]; changes.push("Reviewer"); }
+}
 function migrateBoard(fm, changes) {
   if (BOARD_KINDS.includes(fm.orbit_kind)) { delete fm.orbit_kind; changes.push("orbit_kind"); }
   for (const key of BOARD_KEYS) if (has(fm, key)) { delete fm[key]; changes.push(key); }
@@ -8233,10 +8243,11 @@ function migrate(frontmatter = {}, { kind = kindOf(frontmatter), location = null
   } else {
     if (has(fm, "orbit_author") && !has(fm, "Author") && !has(fm, "Owner") && !has(fm, "orbit_owner") && person(fm.orbit_author)) { fm.Owner = person(fm.orbit_author); changes.push("Owner"); }
     fold("Author", ["orbit_author", "author", "authors"], value => Boolean(login(value)), login);
-    if (final) { migrateOwner(fm, changes, kept); migrateBoard(fm, changes); }
+    if (final) { migrateOwner(fm, changes, kept); migrateBoard(fm, changes); drop("orbit_notify_round"); }
   }
   fold("Agent", ["agent", "agents"], value => typeof value === "string" && Boolean(value.trim()), value => agentLabel(value) || String(value).trim());
   migrateReview(fm, kind, changes, final);
+  if (final && kind !== "agent-file") completePage(fm, changes);
   for (const key of ["reviewed_by", "reviewed_at", "review_basis"]) drop(key);
   if (kind === "member-board") drop("origin");
   if (fm.status === "approved" && kind !== "agent-file") drop("status");
@@ -8568,7 +8579,7 @@ function plan(text, { section = null, location = null, path = "", patch = null, 
 }
 
 module.exports = { ORDER, TYPES, SET_KEYS, LATEST_KEYS, KINDS, LEGACY_KEYS, REVIEW_KEYS, AGENT_ID, PAGE_TYPES, ordered, reorder, kindOf, migrate, missing,
-  login, person, boardKindOf, agentLabel, pageType, normalizeValues, span, parse, serialize, plan, REFUSALS };
+  login, person, boardKindOf, agentLabel, pageType, pageProperties, normalizeValues, span, parse, serialize, plan, REFUSALS };
 
 },
 "orbit-core/collab/property-order.js": (module, exports) => {
@@ -20537,7 +20548,9 @@ module.exports = Object.assign(
     "Fix this page's properties first.": "\u8bf7\u5148\u4fee\u590d\u8fd9\u4e2a\u9875\u9762\u7684\u5c5e\u6027\u3002",
     "Only the page's owner and contributors, the team's maintainers and the members its orbit_notify_senders lists can send its mentions again.": "\u53ea\u6709\u9875\u9762\u7684\u6240\u6709\u8005\u548c\u8d21\u732e\u8005\u3001\u56e2\u961f\u7ef4\u62a4\u8005\uff0c\u4ee5\u53ca\u9875\u9762 orbit_notify_senders \u5217\u51fa\u7684\u6210\u5458\u53ef\u4ee5\u91cd\u65b0\u53d1\u9001\u63d0\u53ca\u3002",
     "This page mentions nobody.": "\u8fd9\u4e2a\u9875\u9762\u6ca1\u6709\u63d0\u53ca\u4efb\u4f55\u4eba\u3002",
-    "This page's mentions go out again (round {round}) once Orbit Sync shares the change.": "Orbit Sync \u5171\u4eab\u8fd9\u6b21\u4fee\u6539\u540e\uff0c\u672c\u9875\u7684\u63d0\u53ca\u4f1a\u518d\u6b21\u53d1\u51fa\uff08\u7b2c {round} \u8f6e\uff09\u3002",
+    "This page's mentions go out again as a comment on the page.": "\u672c\u9875\u7684\u63d0\u53ca\u5df2\u901a\u8fc7\u9875\u9762\u4e0a\u7684\u4e00\u6761\u8bc4\u8bba\u518d\u6b21\u53d1\u51fa\u3002",
+    "Please read the mentions on this page again.": "\u8bf7\u518d\u770b\u4e00\u4e0b\u672c\u9875\u4e2d\u7684\u63d0\u53ca\u3002",
+    "Wait until Orbit has read this page, then try again.": "\u8bf7\u7b49 Orbit \u8bfb\u53d6\u672c\u9875\u540e\u518d\u8bd5\u3002",
     "Document deleted by {name}": "{name} \u5220\u9664\u4e86\u6b64\u6587\u6863",
     "Team activity": "\u56e2\u961f\u52a8\u6001",
     "Open team activity": "\u6253\u5f00\u56e2\u961f\u52a8\u6001",
@@ -20712,6 +20725,12 @@ module.exports = {
   "No document authors": "\u5c1a\u65e0\u6587\u6863\u4f5c\u8005",
   "Choose document authors": "\u9009\u62e9\u6587\u6863\u4f5c\u8005",
   "Remove {name} from the document authors": "\u4ece\u6587\u6863\u4f5c\u8005\u4e2d\u79fb\u9664 {name}",
+  "Choose reviewers": "\u9009\u62e9\u5ba1\u9605\u4eba",
+  "No reviewers": "\u5c1a\u65e0\u5ba1\u9605\u4eba",
+  "Remove {name} from the reviewers": "\u4ece\u5ba1\u9605\u4eba\u4e2d\u79fb\u9664 {name}",
+  "Choose the owner": "\u9009\u62e9\u8d1f\u8d23\u4eba",
+  "No owner": "\u5c1a\u65e0\u8d1f\u8d23\u4eba",
+  "Agent": "Agent",
   "Contributors must be a list of GitHub logins.": "\u4f5c\u8005\u5fc5\u987b\u662f GitHub \u8d26\u53f7\u5217\u8868\u3002",
   "Normalize document properties": "\u89c4\u8303\u6587\u6863\u5c5e\u6027",
   "Document properties normalized.": "\u6587\u6863\u5c5e\u6027\u5df2\u89c4\u8303\u3002",
