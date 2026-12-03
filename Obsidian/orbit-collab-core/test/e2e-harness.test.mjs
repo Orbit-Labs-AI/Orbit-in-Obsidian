@@ -17,7 +17,7 @@ import "../e2e/guide/vault.test.mjs";
 import { Aborted, createScope, assertActive, scopedSleep, whileActive } from "../e2e/scope.mjs";
 import {
   chooseScenarios, createInterruptHandler, exitCodeOf, loadScenarios, parseArguments, argumentProblems, pruneResults,
-  runScenario, runScenarios, scenarioProblems, settleAll, devicesOf,
+  runScenario, runScenarios, scenarioProblems, settleAll, devicesOf, launchesOf,
 } from "../e2e/runner.mjs";
 import { Cdp, cpuSecondsOf, createProcessSampler, mainProcessOf, ownsProcess, parseProcessTable, prepareAttachedTarget, recorderProblems } from "../e2e/host.mjs";
 import { createEnv, destroyEnv, isolationProblem, PREFIX, ROOT_MARKER } from "../e2e/env.mjs";
@@ -185,6 +185,15 @@ describe("e2e runner: choosing, loading and exiting", () => {
 
   it("orders the devices maint, bob1, bob2, then the others", () => {
     assert.deepEqual(devicesOf([{ devices: ["carol", "bob2"] }, { devices: ["bob1", "maint"] }]), ["maint", "bob1", "bob2", "carol"]);
+  });
+
+  it("an upgrade launch gives every scenario an environment of its own on the previous build; a compare launch runs both sides; a plain launch shares one", () => {
+    const upgrades = [{ name: "upgrade", fixture: "teamhub", upgrade: true, devices: ["maint", "bob1"] }, { name: "lifecycle-upgrade", fixture: "teamhub", upgrade: true, devices: ["maint", "bob1"] }];
+    const fromLaunches = launchesOf(upgrades, { from: "v1" });
+    assert.deepEqual(fromLaunches.map(launch => launch.scenarios.map(item => item.name)), [["upgrade"], ["lifecycle-upgrade"]]);
+    assert.ok(fromLaunches.every(launch => launch.side === null && launch.ref === null));
+    assert.deepEqual(launchesOf(upgrades).map(launch => launch.scenarios.map(item => item.name)), [["upgrade", "lifecycle-upgrade"]]);
+    assert.deepEqual(launchesOf([all[4]], { compare: "v1" }).map(launch => [launch.side, launch.ref, launch.scenarios.length]), [["before", "v1", 1], ["after", null, 1]]);
   });
 
   it("parses the options and refuses wrong ones", () => {

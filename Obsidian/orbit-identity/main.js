@@ -5830,10 +5830,12 @@ function segmented(parent, { options = [], value, onChange, iconsOnly = false, l
   const page = direction => {
     const view = root.clientWidth, left = Number(root.scrollLeft) || 0, limit = Math.max(0, root.scrollWidth - view);
     const boxes = [...items.values()].map(item => ({ start: item.offsetLeft, end: item.offsetLeft + item.offsetWidth })).filter(box => box.end > box.start);
-    const cut = direction > 0 ? boxes.find(box => box.end > left + view - SEGMENTED_STEP_PX + 1) : [...boxes].reverse().find(box => box.start < left + SEGMENTED_STEP_PX - 1);
-    let target = cut ? (direction > 0 ? cut.start - SEGMENTED_STEP_PX : cut.end + SEGMENTED_STEP_PX - view) : left + direction * view;
+    const middle = box => (box.start + box.end) / 2;
+    const cut = direction > 0 ? boxes.find(box => middle(box) > left + view - SEGMENTED_STEP_PX) : [...boxes].reverse().find(box => middle(box) < left + SEGMENTED_STEP_PX);
+    const most = left + direction * Math.max(SEGMENTED_STEP_PX * 2, view - SEGMENTED_STEP_PX * 2);
+    let target = cut ? (direction > 0 ? cut.start - SEGMENTED_STEP_PX : cut.end + SEGMENTED_STEP_PX - view) : most;
     target = Math.min(limit, Math.max(0, Math.round(target)));
-    if (target === left) target = Math.min(limit, Math.max(0, left + direction * Math.max(SEGMENTED_STEP_PX * 2, view - SEGMENTED_STEP_PX * 2)));
+    if (direction * (target - left) <= 0) target = Math.min(limit, Math.max(0, Math.round(most)));
     const still = Boolean(win.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
     if (typeof root.scrollTo === "function") root.scrollTo({ left: target, behavior: still ? "auto" : "smooth" });
     else root.scrollLeft = target;
@@ -15545,6 +15547,13 @@ function installIntercept(app, { intercept, disposed = () => false } = {}) {
       return outcome === "applied";
     });
   }
+  wrap("trashFile", (original, state) => async function trashFile(file, ...rest) {
+    const path = file?.path;
+    if (state.inert || disposed() || typeof path !== "string" || passing.has(path) || archivedPath(path, app)) return original.call(this, file, ...rest);
+    const outcome = await ask("delete", [file], { quiet: true });
+    if (outcome === "native") return through(path, () => original.call(this, file, ...rest));
+    return undefined;
+  });
   wrap("renameFile", (original, state) => async function renameFile(file, newPath, ...rest) {
     if (state.inert || disposed()) return original.call(this, file, newPath, ...rest);
     const from = file?.path;
@@ -16561,7 +16570,7 @@ class LifecycleService {
     return this.summaryValue;
   }
 
-  async intercept(action, files, { to = "" } = {}) {
+  async intercept(action, files, { to = "", quiet = false } = {}) {
     if (this.disposed || !this.actor() || this.plugin.storeMoving || this.applying) return "native";
     if (typeof this.plugin.startup?.reached === "function" && !this.plugin.startup.reached("identity:workspace")) return "native";
     const paths = files.map(file => file?.path).filter(path => typeof path === "string" && path && !hiddenPath(path) && !inStore(path));
@@ -16570,6 +16579,11 @@ class LifecycleService {
     try { impact = await this.impact({ action, paths }); }
     catch (error) { this.logger()?.warn?.("lifecycle.impact-failed", { action, documents: paths.length, error: error?.name || "Error" }); return "native"; }
     if (!impact.affected) return "native";
+    if (quiet) {
+      const kept = Object.fromEntries(impact.attachments.collected.map(entry => ["attachment:" + entry.key, "keep"]));
+      try { await this.apply({ action, paths, choices: kept, to }); this.logger()?.info?.("lifecycle.quiet", { action, documents: paths.length, items: impact.items.length }); return "applied"; }
+      catch (error) { this.logger()?.warn?.("lifecycle.quiet-failed", { action, documents: paths.length, error: error?.name || "Error" }); return "native"; }
+    }
     const { openImpactDialog } = __orbitUse("orbit-collab-core/lifecycle-dialog.js");
     const choices = await openImpactDialog(this, { action, paths, impact, to });
     if (!choices) return "cancelled";

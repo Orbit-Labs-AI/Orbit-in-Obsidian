@@ -68,6 +68,9 @@ export default {
     created.child = child.value?.id || '';
     ctx.check('task.create makes a subtask that links only 甲', child.ok && Boolean(created.child), child.ok ? created.child : child.error);
     await request(maint, { operation: 'workspace.scan' });
+    const earlier = new Set(((await operations(maint)).value || []).map(op => op.id));
+    const fresh = async host => ((await operations(host)).value || []).filter(op => !earlier.has(op.id));
+    ctx.note('operations from earlier scenarios in the store: ' + earlier.size);
 
     const impact = await until(async () => {
       const result = await request(maint, { operation: 'lifecycle.impact', paths: [A] });
@@ -80,7 +83,7 @@ export default {
     ctx.check('the mention written in 甲 goes with it and can be kept as a task', impact.value?.items?.some(entry => entry.kind === 'mention' && entry.reason === 'home' && entry.may?.rescue), impact.value?.items?.filter(entry => entry.kind === 'mention'));
     ctx.check('the attachment only 甲 uses is collected, the shared one only counted down', impact.value?.attachments?.collected?.map(entry => entry.path).join() === IMG_A && impact.value?.attachments?.shared?.some(entry => entry.path === IMG_SHARED && entry.after === 1), impact.value?.attachments);
     ctx.check('乙 links 甲 and is listed for the Archive chip, never as a pointer', impact.value?.links?.some(link => link.from === B && link.to === A), impact.value?.links);
-    ctx.check('the dry run wrote no operation', ((await operations(maint)).value || []).length === 0);
+    ctx.check('the dry run wrote no operation', (await fresh(maint)).length === 0, (await fresh(maint)).map(op => op.documents.map(doc => doc.path)));
 
     await ctx.step('the dialog opens from Obsidian\'s delete prompt and Cancel changes nothing', async () => {
       await maint.eval(path => { void window.app.fileManager.promptForDeletion(window.app.vault.getAbstractFileByPath(path)); }, A);
@@ -126,7 +129,7 @@ export default {
       await maint.cdp.send('Emulation.clearDeviceMetricsOverride').catch(() => {});
       await maint.key('Escape', 'Escape', 27);
       await until(async () => !(await dialogOpen(maint)), 10, 300);
-      ctx.check('Escape closes the dialog and 甲 is untouched with no operation written', !(await dialogOpen(maint)) && await exists(ctx.device('maint'), A) && ((await operations(maint)).value || []).length === 0);
+      ctx.check('Escape closes the dialog and 甲 is untouched with no operation written', !(await dialogOpen(maint)) && await exists(ctx.device('maint'), A) && (await fresh(maint)).length === 0);
     });
 
     await ctx.step('the command palette\'s Delete current file opens the same dialog', async () => {
@@ -166,7 +169,8 @@ export default {
       ctx.check('the row of the task that links only 甲 offers Keep', kept);
       await sleep(600);
       await maint.eval(() => document.querySelector('.modal.orbit-lifecycle-dialog button[data-action="apply"]')?.click());
-      const done = await until(async () => { const list = (await operations(maint)).value || []; return list.find(op => op.action === 'archive' && op.state !== 'planned') || null; }, 40, 1000);
+      const done = await until(async () => { const list = await fresh(maint); return list.find(op => op.action === 'archive' && op.state !== 'planned' && op.documents.some(doc => doc.path === A)) || null; }, 40, 1000);
+    ctx.check('the operation names only the page the person chose', Boolean(done) && done.documents.length === 1 && done.documents[0].path === A && (await fresh(maint)).filter(op => op.action !== 'restore').length === 1, (await fresh(maint)).map(op => [op.action, op.documents.map(doc => doc.path)]));
       ctx.check('one archive operation is applied', done?.state === 'applied', done ? { state: done.state, errors: done.errors, items: done.items.length } : 'none');
       const target = done?.documents?.[0]?.to || '';
       ctx.check('甲 moved into the archive batch folder, keeping its path', /\/\d{4}-\d{2}-\d{2}-/.test(target) && target.endsWith('/' + A) && await exists(ctx.device('maint'), target) && !(await exists(ctx.device('maint'), A)), target);
@@ -187,7 +191,7 @@ export default {
 
     await ctx.step('the operation reaches bob1 with one sync', async () => {
       await syncNow(maint); await syncNow(bob1);
-      const arrived = await until(async () => { const list = (await operations(bob1)).value || []; return list.some(op => op.action === 'archive' && op.state === 'applied') ? list : null; }, 30, 1000);
+      const arrived = await until(async () => { const list = (await operations(bob1)).value || []; return list.some(op => op.action === 'archive' && op.state === 'applied' && op.documents.some(doc => doc.path === A)) ? list : null; }, 30, 1000);
       ctx.check('bob1 reads the applied operation', Boolean(arrived), (await operations(bob1)).value?.length);
       const state = await bob1.eval(id => window.app.plugins.plugins['orbit-identity'].api.references.recordState('task', id)?.state || null, created.child);
       ctx.check('bob1 counts the subtask as archived by that operation', state === 'archived', state);
