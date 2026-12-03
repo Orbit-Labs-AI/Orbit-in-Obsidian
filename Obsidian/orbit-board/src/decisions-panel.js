@@ -11,6 +11,7 @@ const { element, titleCase, conflicted, friendly, renderMarkdown, renderConflict
 const { itemRow, kindIcon, threadLast, syncPanelGroups } = require("./rows");
 const { BoardModal, kitButton } = require("./modals");
 const { PRIORITY_TONES } = require("../../orbit-collab-core/pickers");
+const { decisionWaitsFor } = require("../../orbit-collab-core/relevance");
 const inlineMark = (parent, options) => kitControls().inlineMark(parent, options);
 
 const thawsByApi = new WeakMap();
@@ -158,14 +159,14 @@ function countsLine(value, result, limit = 3) {
   return counts.slice(0, limit).map(item => `${short(item.label)} ${item.count}`).join(" · ") + (counts.length > limit ? " …" : "");
 }
 
-function decisionWaits(record, actor, state, { team = null, members = [] } = {}) {
-  const value = record.values, vote = state?.vote;
-  if (!actor || !vote) return false;
-  if (vote.waiting && (team?.tieBreaker || value.owner) === actor) return true;
-  if (state.key !== "open" || value.owner !== actor || vote.deadline) return false;
-  const voted = new Set((vote.tally?.ballots || []).filter(item => !item.preEdit).map(item => item.actor));
-  const everyone = value.eligible?.length ? value.eligible : members.map(member => member?.id).filter(Boolean);
-  return everyone.length > 0 && everyone.every(login => voted.has(login));
+function decisionWaits(record, actor, state, { team = null, members = [], ballots = [], ballotsByDecision = null } = {}) {
+  if (!actor || !state || state.key === "conflict") return false;
+  const candidates = ballotsByDecision ? (ballotsByDecision.get(record.id) || []) : ballots;
+  return decisionWaitsFor(record, state.vote, actor, { team, memberIds: members.map(member => member?.id).filter(Boolean), ballot: actorBallot(candidates, record.id, actor) });
+}
+function actorBallot(candidates, decisionId, actor) {
+  for (const item of candidates) if (ballotBelongsToActor(item, decisionId, actor)) return item;
+  return null;
 }
 function ballotBelongsToActor(item, decisionId, actor) {
   if (!item || conflicted(item) || item.values?.withdrawn) return false;
@@ -184,7 +185,7 @@ function decisionRelated(record, actor, { ballots = [], ballotsByDecision = null
     if (ballotBelongsToActor(candidates[i], record.id, actor)) { voted = true; break; }
   }
   if (state.key === "draft") return own;
-  if (decisionWaits(record, actor, state, { team, members })) return true;
+  if (decisionWaits(record, actor, state, { team, members, ballots, ballotsByDecision })) return true;
   if (state.key === "open") return (!value.eligible?.length || value.eligible.includes(actor)) && !voted;
   return own || voted;
 }

@@ -1,6 +1,6 @@
 ---
 added: 2026-11-15
-updated: 2026-11-22
+updated: 2026-12-03
 origin: agent
 status: review
 ---
@@ -37,11 +37,15 @@ Before launching Obsidian, verify that your vault repository sets your GitHub us
 
 ### 3. Enable the Suite Plugins
 
+The one-step installer puts the ten plugins into a vault. On the release page of Orbit Collab, download `orbit-installer-macos-linux.zip` (macOS and Linux) or `orbit-installer-windows.zip` (Windows), unpack it, and double-click **Install-Orbit.command** (macOS) or **Install-Orbit.cmd** (Windows), or run `./install.sh` (Linux). The installer lists the vaults that Obsidian knows and asks which one to use, checks every download against the release's checksums before it writes anything, keeps the plugins' settings, needs no administrator rights, and leaves the vault as it was when a step fails. Close Obsidian first, or let the installer wait until you do. In a vault that Orbit Sync shares with a team the installer changes nothing, because the team's plugins arrive through Orbit Sync. Command-line options: `--vault`, `--version`, `--pre`, `--dry-run`, `--offline`, `--uninstall`, `--yes` and `--downgrade` (on Windows `-Vault`, `-Version`, `-Pre`, `-DryRun`, `-Offline`, `-Uninstall`, `-Yes`, `-Downgrade`); a private repository needs a GitHub token (`GITHUB_TOKEN` or `GH_TOKEN`) or a signed-in GitHub CLI. The installer adds the plugins to the vault's enabled community plugins; if community plugins are still off in this vault, turn them on in **Settings → Community plugins**.
+
 When the ten suite plugins are installed under `.obsidian/plugins/` and enabled in Obsidian's Community Plugins panel, the workspace organizes itself automatically:
 
 - **Left sidebar**: **Orbit Split View** arranges your top-level folders into upper reference panes, middle domain panes, and a dedicated Agent section at the bottom.
 - **Status bar & right sidebar**: **Orbit Sync** displays live branch sync status, while **Orbit Notify** provides your unified To-do and Activity inbox.
 - **Editor margin**: **Orbit Comments** adds the sticky-note discussion rail and Git change indicator alongside open Markdown pages.
+
+On the first start, **Getting started** introduces the suite and offers a tour of these controls (see [First Start: the Getting Started Guide and the Tour](identity-and-sync.md#first-start-the-getting-started-guide-and-the-tour)).
 
 ### 4. Connect Optional GitHub Access
 

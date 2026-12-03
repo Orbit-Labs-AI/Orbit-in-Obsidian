@@ -37,6 +37,47 @@ function mentionRelated(record, actor, { converted = null, assignedDocuments = n
 function relatedTo(record, actor, context = {}) {
   return isMention(record) ? mentionRelated(record, actor, context) : taskRelated(record, actor);
 }
+function decisionTodos(record, vote, actor, { team = null, memberIds = [], ballot = null } = {}) {
+  const todos = [], value = record?.values;
+  if (!actor || !value || hasConflicts(record) || record.archived) return todos;
+  if (value.status === "draft") {
+    if (value.owner === actor) todos.push({ category: "draft", key: ["draft"], due: "" });
+    return todos;
+  }
+  if (value.status !== "open" || !vote) return todos;
+  const breaker = team?.tieBreaker || value.owner, due = vote.deadline || "", eligible = !value.eligible?.length || value.eligible.includes(actor);
+  if (vote.phase === "ended") {
+    if (vote.waiting === "owner" && vote.result?.other) {
+      if (value.owner === actor) todos.push({ category: "decision-unanswered", key: ["other", due], variant: "other", due });
+    } else if (vote.waiting && breaker === actor) {
+      const tie = vote.waiting === "tiebreak";
+      todos.push({ category: tie ? "decision-tie" : "decision-unanswered", key: [tie ? "tie" : "unanswered", due], variant: tie ? "tie" : "unanswered", due });
+    } else if ((value.owner === actor || eligible) && !(vote.decidedBy === "tiebreak" && record.tiebreak?.actor === actor)) {
+      todos.push({ category: "decision-ended", key: ["ended", due], variant: "ended", due, news: true });
+    }
+    return todos;
+  }
+  if (!vote.counting && vote.extensions && vote.unanswered && breaker === actor) todos.push({ category: "decision-unanswered", key: ["extended", due], variant: "extended", due });
+  const ballots = Array.isArray(vote.tally?.ballots) ? vote.tally.ballots : [];
+  if (value.owner === actor && !due && vote.phase === "voting") {
+    const voted = new Set(ballots.filter(item => !item.preEdit).map(item => item.actor)), everyone = value.eligible?.length ? value.eligible : memberIds;
+    if (everyone.length && everyone.every(login => voted.has(login))) todos.push({ category: "decision-close", key: ["close", vote.tally?.editedAt || ""], variant: "close", due: "" });
+  }
+  if (!eligible) return todos;
+  if (!ballot || hasConflicts(ballot) || ballot.values?.withdrawn) {
+    todos.push({ category: "vote", key: ["vote"], variant: "vote", due });
+    return todos;
+  }
+  const lost = (vote.tally?.void || []).some(item => item.actor === actor);
+  if (lost || ballots.some(item => item.actor === actor && item.preEdit)) todos.push({ category: "decision-edited", key: ["edited", vote.tally?.editedAt], variant: lost ? "voided" : "edited", due });
+  return todos;
+}
+const decisionWaitsFor = (record, vote, actor, options = {}) => decisionTodos(record, vote, actor, options).some(todo => !todo.news);
+function taskPlace(record) {
+  if (record?.source?.path && !record.source.managed) return "source";
+  if (!record?.source?.path && record?.values?.note) return "note";
+  return "details";
+}
 
 function convertedMentions(records) {
   const ids = new Set();
@@ -54,4 +95,4 @@ function assignedDocuments(records, actor) {
   for (const record of records || []) if (record?.source?.structure === "document" && typeof record.source.path === "string" && assigneesOf(record).includes(actor)) paths.add(record.source.path);
   return paths;
 }
-module.exports = { MENTION_KINDS, isMention, assigneesOf, taskRelated, mentionRelated, relatedTo, convertedMentions, assignedDocuments };
+module.exports = { MENTION_KINDS, isMention, assigneesOf, taskRelated, mentionRelated, relatedTo, decisionTodos, decisionWaitsFor, taskPlace, convertedMentions, assignedDocuments };

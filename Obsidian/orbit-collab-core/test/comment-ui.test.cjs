@@ -4,9 +4,9 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const { loadLocal } = require("./load.cjs");
 const { documentFixture, Component, host, cm, workspaceFixture } = require("./comment-dom.cjs");
-const { stackedRanges, underlineStyle, exactSectionMap, attachedRanges } = require("../comment-ranges");
+const { stackedRanges, underlineStyle, exactSectionMap, attachedRanges } = require("../../orbit-core/comments/comment-ranges");
 const { personHue } = require("../person-style");
-const { SelectionToolbar } = require("../comment-selection");
+const { SelectionToolbar } = require("../../orbit-core/comments/comment-selection");
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const load = (file, options) => loadLocal(path.join(__dirname, file), host, options);
 const { liveMarkdown } = load("../comment-render.js");
@@ -41,7 +41,7 @@ test("native live preview awaits newest generation, contains late success/failur
 });
 
 for (const kind of ["task", "decision", "document"]) test(`${kind} discussion opens adjacent, previews every draft and has like AND dislike with own revisions`, async () => {
-  const f = fixture(kind), { renderDiscussion } = load("../discussion.js"), drafts = new Map(), renders = [], original = host.MarkdownRenderer.render;
+  const f = fixture(kind), { renderDiscussion } = load("../../orbit-core/comments/discussion.js"), drafts = new Map(), renders = [], original = host.MarkdownRenderer.render;
   host.MarkdownRenderer.render = async (app, text, target, source, owner) => { renders.push({ text, source, owner }); target.textContent = text; };
   try {
     const cleanup = renderDiscussion(f.card, { app: f.app, owner: f.owner, topicKind: kind, topicId: "topic", sourcePath: "Notes/topic.md", drafts, anchor: f.card });
@@ -58,7 +58,7 @@ for (const kind of ["task", "decision", "document"]) test(`${kind} discussion op
 });
 
 test("navigated panels release prior Component ownership instead of accumulating cleanup registrations", async () => {
-  const f = fixture(), { openDiscussion } = load("../discussion.js"), drafts = new Map();
+  const f = fixture(), { openDiscussion } = load("../../orbit-core/comments/discussion.js"), drafts = new Map();
   for (let i = 0; i < 8; i++) {
     openDiscussion({ app: f.app, owner: f.owner, topicKind: "task", topicId: "topic", anchor: f.card, drafts });
     assert.equal(f.owner.children.size, 1); assert.equal(f.owner.cleanups.length, 0);
@@ -68,7 +68,7 @@ test("navigated panels release prior Component ownership instead of accumulating
 });
 
 test("source rename updates native preview resolution without replacing the active draft control", async () => {
-  const f = fixture(), { renderDiscussion } = load("../discussion.js"), rendered = [], original = host.MarkdownRenderer.render;
+  const f = fixture(), { renderDiscussion } = load("../../orbit-core/comments/discussion.js"), rendered = [], original = host.MarkdownRenderer.render;
   const topic = f.api.get("task", "topic"); topic.source = { path: "Notes/old.md" };
   host.MarkdownRenderer.render = async (app, text, target, sourcePath) => { rendered.push({ text, sourcePath }); target.textContent = text; };
   try {
@@ -126,7 +126,7 @@ test("the selection toolbar stays busy until its capture settles, so pressing it
     toolbar(doc) { if (!this.toolbars.has(doc)) this.toolbars.set(doc, new SelectionToolbar(doc, f.owner)); return this.toolbars.get(doc); },
     run: action => new Promise(resolve => { settle = resolve; action(); }), captureOffsets: (...args) => captured.push(args) };
   f.api.comments.documents = () => [{ path: "a.md", documentHash: "hash" }]; f.api.comments.location = () => ({ status: "detached" }); f.app.workspace.getLeavesOfType = () => [{ view: source }];
-  const { createCommentsExtension } = load("../../orbit-comments/src/editor-extension.js", { overrides: cm });
+  const { createCommentsExtension } = load("../../orbit-core/comments/editor-extension.js", { overrides: cm });
   const extension = createCommentsExtension(plugin), dom = f.doc.createElement("div"); f.card.appendChild(dom);
   const view = { dom, hasFocus: true, state: { doc: { toString: () => raw }, selection: { ranges: [{}], main: { from: 2, to: 10, empty: false } } },
     coordsAtPos: pos => ({ left: 100 + pos, right: 101 + pos, top: 100, bottom: 120 }),
@@ -147,7 +147,7 @@ test("host CM extension handles selectionSet, Shift+arrows, exact offsets and di
     toolbar(doc) { if (!this.toolbars.has(doc)) this.toolbars.set(doc, new SelectionToolbar(doc, f.owner)); return this.toolbars.get(doc); },
     run: action => action(), captureOffsets: (...args) => captured.push(args) };
   f.api.comments.documents = () => [{ path: "a.md", documentHash: "hash" }]; f.api.comments.location = () => ({ status: "detached" }); f.app.workspace.getLeavesOfType = () => [{ view: source }];
-  const { createCommentsExtension } = load("../../orbit-comments/src/editor-extension.js", { overrides: cm });
+  const { createCommentsExtension } = load("../../orbit-core/comments/editor-extension.js", { overrides: cm });
   const extension = createCommentsExtension(plugin), dom = f.doc.createElement("div"); f.card.appendChild(dom);
   let writingMeasure = false;
   const view = { dom, hasFocus: true, state: { doc: { toString: () => raw }, selection: { ranges: [{}], main: { from: 2, to: 10, empty: false } } },
@@ -169,7 +169,7 @@ test("host CM extension handles selectionSet, Shift+arrows, exact offsets and di
 });
 
 test("Reading pointer/keyboard selection shows exact action or safe refusal and removes excluded overlays/listeners", async () => {
-  const f = fixture(), { trackReadingSelection } = load("../../orbit-comments/src/reading-selection.js"), textNode = f.doc.createElement("text");
+  const f = fixture(), { trackReadingSelection } = load("../../orbit-core/comments/reading-selection.js"), textNode = f.doc.createElement("text");
   textNode.textContent = "plain passage"; textNode.parentElement = f.card; f.card.appendChild(textNode);
   f.doc.createTreeWalker = () => { let next = true; return { nextNode: () => { if (!next) return null; next = false; return textNode; } }; };
   f.doc.createRange = () => ({ setStart() {}, setEnd() {}, getClientRects: () => [{ left: 100, right: 160, width: 60, top: 100, bottom: 120 }] });
@@ -186,7 +186,7 @@ test("Reading pointer/keyboard selection shows exact action or safe refusal and 
   assert.deepEqual(capture[0].slice(0, 4), ["a.md", snapshot, 1, 4]);
   await new Promise(resolve => setTimeout(resolve, 5));
   const lines = f.doc.body.querySelectorAll(".orbit-comment-reading-line"); assert.equal(lines.length, 2); assert.notEqual(lines[0].style.top, lines[1].style.top); assert.notEqual(lines[0].style.backgroundColor, lines[1].style.backgroundColor);
-  snapshot.text = info.text = "**plain passage**"; f.doc.emit("keyup", { key: "ArrowRight", shiftKey: true }); assert.equal(toolbar.snapshot.refused, true); toolbar.activate(); await tick(); assert.equal(errors.length, 1); assert.equal(capture.length, 1);
+  snapshot.text = info.text = "**plain passage**"; f.doc.emit("keyup", { key: "ArrowRight", shiftKey: true }); assert.equal(toolbar.snapshot.refused, false); toolbar.activate(); await tick(); assert.equal(errors.length, 0); assert.deepEqual(capture[1].slice(2, 4), [3, 6]);
   allowed = false; for (const refresh of plugin.readingRefresh) refresh(); await new Promise(resolve => setTimeout(resolve, 5)); assert.equal(toolbar.control.hidden, true); assert.equal(f.doc.body.querySelectorAll(".orbit-comment-reading-line").length, 0);
   f.owner.unload(); assert.equal(f.doc.listeners.get("selectionchange").size, 0); assert.equal(f.doc.listeners.get("keyup").size, 0); assert.equal(plugin.readingRefresh.size, 0);
 });
@@ -228,7 +228,7 @@ test("a selection toolbar registers its cleanup on the lifetime it is given, so 
 });
 
 test("a thematic break line carries no text into Reading-view offset maps, also when written with spaces", () => {
-  const { thematicBreak, formattedSectionMap } = require("../comment-ranges");
+  const { thematicBreak, formattedSectionMap } = require("../../orbit-core/comments/comment-ranges");
   for (const line of ["---", "***", "___", "- - -", " * * *", "_ _ _ _"]) assert.equal(thematicBreak(line), true, line);
   for (const line of ["--", "-\x01\x01", "- item", "* * x", "-*-"]) assert.equal(thematicBreak(line), false, line);
   const source = "Alpha beta\n- - -", map = formattedSectionMap(source, { text: source, lineStart: 0, lineEnd: 1 }, "Alpha beta");

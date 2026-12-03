@@ -1,7 +1,8 @@
 "use strict";
 const { createHash } = require("crypto");
-const { ORDER, LEGACY_KEYS, reorder } = require("../../orbit-core/collab/properties");
+const { ORDER, LEGACY_KEYS } = require("../../orbit-core/collab/properties");
 const { t, language } = require("../../orbit-core/runtime/i18n");
+const publications = () => require("./publications");
 
 const PROPERTY = "orbit_published";
 const BRANCH_PREFIX = "docs/";
@@ -207,7 +208,7 @@ function stripFrontMatter(yaml) {
   return { yaml: kept.join("\n").trim() ? kept.join("\n") : "", removed };
 }
 const FENCE_OPEN = /^\s{0,3}(`{3,}|~{3,})/;
-const COMMENT_MARK = "%%";
+const COMMENT_MARKS = Object.freeze([["%%", "%%"], ["<!--", "-->"]]);
 
 function closesFence(line, fence) {
   const marker = FENCE_OPEN.exec(line)?.[1];
@@ -215,22 +216,26 @@ function closesFence(line, fence) {
 }
 
 function commentFreeLine(line, startsInComment, report) {
-  let rest = line, kept = "", open = startsInComment;
+  let rest = line, kept = "", open = startsInComment || "";
   while (rest) {
     if (open) {
-      const close = rest.indexOf(COMMENT_MARK);
-      if (close === -1) return { kept, open: true };
-      rest = rest.slice(close + COMMENT_MARK.length);
-      open = false;
+      const close = rest.indexOf(open);
+      if (close === -1) return { kept, open };
+      rest = rest.slice(close + open.length);
+      open = "";
       continue;
     }
     const masked = maskCodeSpans(rest);
-    const start = masked.text.indexOf(COMMENT_MARK);
-    if (start === -1) return { kept: kept + rest, open: false };
+    let start = -1, mark = null;
+    for (const pair of COMMENT_MARKS) {
+      const at = masked.text.indexOf(pair[0]);
+      if (at !== -1 && (start === -1 || at < start)) { start = at; mark = pair; }
+    }
+    if (start === -1) return { kept: kept + rest, open: "" };
     report.comments++;
     kept += restoreCodeSpans(masked.text.slice(0, start), masked.spans, masked.marker);
-    rest = restoreCodeSpans(masked.text.slice(start + COMMENT_MARK.length), masked.spans, masked.marker);
-    open = true;
+    rest = restoreCodeSpans(masked.text.slice(start + mark[0].length), masked.spans, masked.marker);
+    open = mark[1];
   }
   return { kept, open };
 }
@@ -429,7 +434,12 @@ function pageLanguage(raw) {
   return han > words ? "zh-CN" : "en-US";
 }
 const defaultTarget = (docs, fileName, raw = "") => targetPath(`${docs ? String(docs).replace(/\/+$/, "") : `docs/human/${pageLanguage(raw)}`}/${String(fileName).replace(/\.md$/i, "")}.md`);
-const publishedValue = ({ repo, path, text, pr }) => `${repo}:${path}@${textHash(text)}#${pr}`;
+const publishedValue = ({ repo, path, hash, pr }) => `${repo}:${path}@${hash}#${pr}`;
+function carriesPublished(plugin, file, raw) {
+  if (Object.hasOwn(plugin.frontmatterOf(file) || {}, PROPERTY)) return true;
+  const front = parseFrontmatterBlock(String(raw || "").replace(/\r\n/g, "\n"));
+  return Boolean(front && /^orbit_published[ \t]*:/m.test(front.yaml));
+}
 function parsePublished(value) {
   const match = /^([A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}):(.+)@([0-9a-f]{12})#(\d+)$/.exec(String(value || ""));
   return match ? { repo: match[1], path: match[2], hash: match[3], pr: Number(match[4]) } : null;
@@ -490,7 +500,7 @@ async function publishOnce(plugin, file, path, pull, onStep) {
   const project = plugin.projectOf(file.path), repo = project.repo, client = await plugin.client();
   if (!client) throw new Error(t("Connect GitHub first."));
   const tell = text => { try { onStep?.(text); } catch { return; } };
-  const { text } = prepare(await plugin.app.vault.read(file));
+  const raw = await plugin.app.vault.read(file), { text } = prepare(raw);
   let step = t("the branch"), branch = pull?.head?.ref || "", createdBranch = "", pullCreated = false;
   const fail = error => { throw new Error(t("Publishing stopped at {step} on branch {branch}: {reason}", { step, branch: branch || "—", reason: error?.message || String(error) })); };
   try {
@@ -526,17 +536,15 @@ async function publishOnce(plugin, file, path, pull, onStep) {
       if (!Number.isInteger(number)) throw new Error(t("GitHub answered with an error."));
       pullCreated = true;
     }
-    step = t("the page property");
-    tell(t("Recording the publication on the page…"));
-    let value = publishedValue({ repo, path, text, pr: number });
-    await plugin.app.fileManager.processFrontMatter(file, frontmatter => { frontmatter[PROPERTY] = value; reorder(frontmatter); });
-    const { text: settledText } = prepare(await plugin.app.vault.read(file));
-    const settledValue = publishedValue({ repo, path, text: settledText, pr: number });
-    if (settledValue !== value) {
-      await plugin.app.fileManager.processFrontMatter(file, frontmatter => { frontmatter[PROPERTY] = settledValue; reorder(frontmatter); });
-      value = settledValue;
+    step = t("the publication record");
+    tell(t("Recording the publication…"));
+    let hash = textHash(text);
+    if (carriesPublished(plugin, file, raw)) {
+      await plugin.app.fileManager.processFrontMatter(file, frontmatter => { delete frontmatter[PROPERTY]; });
+      hash = textHash(prepare(await plugin.app.vault.read(file)).text);
     }
-    return { repo, path, branch, pr: number, url, value };
+    const { record } = await publications().recordPublication(plugin, { by: plugin.connection.state().login, page: file.path, repo, path, hash, pr: number });
+    return { repo, path, branch, pr: number, url, value: publishedValue(record), record };
   } catch (error) {
     if (createdBranch && !pullCreated) {
       try { await client.deleteRef(repo, createdBranch); } catch (cleanupError) { plugin.logger?.warn?.("projects.publish-cleanup-failed", { code: typeof cleanupError?.code === "string" ? cleanupError.code : cleanupError?.name || "error" }); }
@@ -545,8 +553,10 @@ async function publishOnce(plugin, file, path, pull, onStep) {
   }
 }
 
-function previousPublication(plugin, file, project) {
-  const published = parsePublished(plugin.frontmatterOf(file)?.[PROPERTY]);
+async function previousPublication(plugin, file, project) {
+  let record = null;
+  try { record = (await publications().latestPublications(plugin)).get(file.path) || null; } catch { record = null; }
+  const published = record ? publications().publicationInfo(record) : parsePublished(plugin.frontmatterOf(file)?.[PROPERTY]);
   return published && published.repo.toLowerCase() === String(project.repo).toLowerCase() ? published : null;
 }
 
@@ -563,7 +573,7 @@ async function openPublishDialog(plugin, file) {
   const kit = require("../../orbit-core/collab/ui-kit");
   const project = plugin.projectOf(file.path);
   const { removed } = prepare(raw);
-  const previous = previousPublication(plugin, file, project);
+  const previous = await previousPublication(plugin, file, project);
   let target = previous?.path || defaultTarget(project.docs, file.basename, raw) || "";
   let choice = "", pulls = null, loading = null, dropdown = null, retry = null;
 

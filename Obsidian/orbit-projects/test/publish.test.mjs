@@ -63,30 +63,21 @@ test("SLICE7-14: angle-bracket links, attachments, adjacent links, nested embeds
   assert.deepEqual(removed.attachments, ["Diagram (v2).png", "My Icon.png"]);
 });
 
-test("SLICE7-16: orbit_published hash is computed after processFrontMatter normalizes custom YAML properties", async () => {
-  const initialNote = [
-    "---",
-    "title: 'My Page'",
-    "tags: [alpha, beta]",
-    "---",
-    "",
-    "Hello world",
-  ].join("\n");
-
+function publishHarness(initialNote) {
   const app = createMockApp({ files: { "Docs/page.md": initialNote } });
   const file = app.vault.getAbstractFileByPath("Docs/page.md");
-
-  let pushedText = "";
+  const pushed = { text: "" }, frontmatterWrites = [];
+  const processFrontMatter = app.fileManager.processFrontMatter.bind(app.fileManager);
+  app.fileManager.processFrontMatter = async (target, fn) => { frontmatterWrites.push(target.path); return processFrontMatter(target, fn); };
   const mockClient = {
     repo: async () => ({ default_branch: "main" }),
     ref: async (repo, branch) => (branch === "main" ? "abc123" : null),
     createRef: async () => ({}),
     getContent: async () => null,
-    putContent: async (repo, p, body) => { pushedText = body.text; return {}; },
+    putContent: async (repo, p, body) => { pushed.text = body.text; return {}; },
     createPull: async () => ({ number: 42, html_url: "https://github.com/org/repo/pull/42" }),
     deleteRef: async () => null,
   };
-
   const plugin = {
     app,
     connection: { state: () => ({ login: "alice", connected: true }) },
@@ -96,25 +87,68 @@ test("SLICE7-16: orbit_published hash is computed after processFrontMatter norma
     connected: () => true,
     client: async () => mockClient,
   };
+  return { app, file, plugin, pushed, frontmatterWrites };
+}
+
+test("SLICE7-16: publishing records the hash of the page as it stands, and a page without orbit_published is not written", async () => {
+  const initialNote = [
+    "---",
+    "title: 'My Page'",
+    "tags: [alpha, beta]",
+    "---",
+    "",
+    "Hello world",
+  ].join("\n");
+  const { app, file, plugin, pushed, frontmatterWrites } = publishHarness(initialNote);
+
+  const result = await publish.publishPage(plugin, file, { target: "docs/human/en-US/page.md" });
+  const parsed = publish.parsePublished(result.value);
+
+  assert.ok(pushed.text.includes("Hello world"));
+  assert.equal(await app.vault.read(file), initialNote);
+  assert.deepEqual(frontmatterWrites, []);
+  assert.equal(parsed.pr, 42);
+  assert.equal(parsed.hash, publish.textHash(publish.prepare(initialNote).text));
+  assert.equal(parsed.hash, publish.textHash(pushed.text));
+  assert.equal(result.record.hash, parsed.hash);
+});
+
+test("SLICE7-16: publishing a page that carries orbit_published removes that property, and the hash is computed after processFrontMatter normalizes custom YAML properties", async () => {
+  const initialNote = [
+    "---",
+    "title: 'My Page'",
+    "tags: [alpha, beta]",
+    "orbit_published: org/repo:docs/old.md@0123456789ab#7",
+    "---",
+    "",
+    "Hello world",
+  ].join("\n");
+  const { app, file, plugin, frontmatterWrites } = publishHarness(initialNote);
 
   const result = await publish.publishPage(plugin, file, { target: "docs/human/en-US/page.md" });
   const settledDiskRaw = await app.vault.read(file);
-  const { text: settledPrepared } = publish.prepare(settledDiskRaw);
   const parsed = publish.parsePublished(result.value);
 
-  assert.ok(pushedText.includes("Hello world"));
+  assert.deepEqual([...new Set(frontmatterWrites)], ["Docs/page.md"]);
+  assert.ok(!settledDiskRaw.includes("orbit_published"), settledDiskRaw);
+  assert.match(settledDiskRaw, /title: /);
+  assert.match(settledDiskRaw, /alpha/);
+  assert.match(settledDiskRaw, /Hello world/);
   assert.equal(parsed.pr, 42);
-  assert.equal(parsed.hash, publish.textHash(settledPrepared));
+  assert.equal(parsed.hash, publish.textHash(publish.prepare(settledDiskRaw).text));
   assert.notEqual(parsed.hash, publish.textHash(publish.prepare(initialNote).text));
 });
 
 test("SLICE7-17: orphan remote branch created during publish is deleted when putContent or createPull fails, preserved once PR exists", async () => {
-  const makeHarness = ({ failPut = false, failPull = false, failFrontmatter = false } = {}) => {
+  const makeHarness = ({ failPut = false, failPull = false, failFrontmatter = false, failRecord = false, page = "Hello\n" } = {}) => {
     const deleted = [];
     const created = [];
-    const app = createMockApp({ files: { "Docs/note.md": "Hello\n" } });
+    const app = createMockApp({ files: { "Docs/note.md": page } });
     if (failFrontmatter) {
       app.fileManager.processFrontMatter = async () => { throw new Error("disk full"); };
+    }
+    if (failRecord) {
+      app.vault.adapter.write = async () => { throw new Error("disk full"); };
     }
     const file = app.vault.getAbstractFileByPath("Docs/note.md");
     const mockClient = {
@@ -148,10 +182,15 @@ test("SLICE7-17: orphan remote branch created during publish is deleted when put
   assert.equal(h2.created.length, 1);
   assert.deepEqual(h2.deleted, h2.created);
 
-  const h3 = makeHarness({ failFrontmatter: true });
+  const h3 = makeHarness({ failRecord: true });
   await assert.rejects(() => publish.publishPage(h3.plugin, h3.file, { target: "docs/note.md" }));
   assert.equal(h3.created.length, 1);
   assert.deepEqual(h3.deleted, []);
+
+  const h4 = makeHarness({ failFrontmatter: true, page: "---\norbit_published: org/repo:docs/note.md@0123456789ab#3\n---\nHello\n" });
+  await assert.rejects(() => publish.publishPage(h4.plugin, h4.file, { target: "docs/note.md" }));
+  assert.equal(h4.created.length, 1);
+  assert.deepEqual(h4.deleted, []);
 });
 
 test("B-projects-08: hidden and vault-bound text never leaves the vault: comments to the end of the page or around code, reference definitions, HTML sources and vault links", () => {
@@ -303,4 +342,12 @@ test("a refused page sends nothing to GitHub", async () => {
   const plugin = { app, connection: { state: () => ({ login: "alice" }) }, projectOf: () => ({ repo: "o/r", folder: "Docs" }), frontmatterOf: () => ({ status: "review" }), editRefusal: () => null, connected: () => true, client: async () => { clients++; return null; } };
   await assert.rejects(() => publish.publishPage(plugin, file, { target: "docs/r.md" }), /review/);
   assert.equal(clients, 0);
+});
+
+test("an HTML comment, which Obsidian hides like a %% comment, never reaches GitHub; one in code stays", () => {
+  const page = "Public text.\n\n<!-- internal: salary 123 -->\nNext <!-- inline note --> words\n`<!-- in code -->`\n\n```\n<!-- fenced -->\n```\n<!-- several\nlines -->tail\n\nLast <!-- never closed\nhidden to the end";
+  const { text, removed } = publish.prepare(page);
+  for (const hidden of ["salary", "inline note", "several", "lines -->", "never closed", "hidden to the end"]) assert.ok(!text.includes(hidden), hidden);
+  for (const kept of ["Public text.", "Next ", " words", "`<!-- in code -->`", "<!-- fenced -->", "tail", "Last"]) assert.ok(text.includes(kept), kept);
+  assert.equal(removed.comments, 4);
 });

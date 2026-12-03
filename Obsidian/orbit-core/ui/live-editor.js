@@ -61,6 +61,18 @@ function container(parent, options, kind) {
   if (options.minHeight) el.style.setProperty("--orbit-live-editor-min", options.minHeight);
   parent.appendChild(el); return el;
 }
+const FOCUSABLE = "a[href], button:not([disabled]), input:not([disabled]):not([type='hidden']), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1']), [contenteditable='true']";
+function moveFocus(from, backwards) {
+  const doc = from?.ownerDocument;
+  if (!doc) return false;
+  const scope = from.closest(".modal, .orbit-ui-overlay, .popover, .workspace-leaf-content") || doc.body;
+  const all = [...scope.querySelectorAll(FOCUSABLE)].filter(node => node === from || (node.getClientRects().length > 0 && !node.closest("[inert]") && !from.contains(node)));
+  const at = all.indexOf(from);
+  const next = all[at + (backwards ? -1 : 1)];
+  if (at < 0 || !next) return false;
+  next.focus();
+  return true;
+}
 function watchEscape(el) {
   let used = false;
   el.addEventListener("keydown", event => { if (event.key === "Escape") used = event.defaultPrevented; }, true);
@@ -111,6 +123,8 @@ function nativeEditor(app, parent, options, Base, comp) {
       extensions.push(Prec.highest(keymap.of([
         { key: "Mod-Enter", run: key(options.onSubmit), preventDefault: true, stopPropagation: true },
         { key: "Escape", run: key(options.onEscape, true), preventDefault: true, stopPropagation: true },
+        { key: "Tab", run: view => moveFocus(view.contentDOM, false), preventDefault: true },
+        { key: "Shift-Tab", run: view => moveFocus(view.contentDOM, true), preventDefault: true },
       ])));
       return extensions;
     }

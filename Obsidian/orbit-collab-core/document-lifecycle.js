@@ -16,6 +16,7 @@ const TRACKED_MEMO_MS = 600000;
 const DOCUMENT_ID_READ_MAX_BYTES = 65536;
 const RECORDS_SINCE = Date.parse("2026-10-28T00:00:00.000Z");
 const page = path => typeof path === "string" && /\.md$/i.test(path) && !hiddenPath(path) && !inStore(path);
+const nfc = path => (typeof path === "string" ? path.normalize("NFC") : path);
 
 const recordId = (commit, event, path) => stableId(JSON.stringify([commit, event, path]));
 function recordText(record) { return `${JSON.stringify(Object.fromEntries(KEYS.map(key => [key, record[key]])), null, 2)}\n`; }
@@ -111,7 +112,13 @@ class DocumentLifecycle {
   }
   retry() { if (this.blocked && !this.writing) void this.persist(); }
   layoutSwitched() { this.records.clear(); this.files.clear(); this.problems.clear(); this.written.clear(); this.scheduleRecords(0); }
-  exists(path) { try { return Boolean(this.app?.vault?.getAbstractFileByPath?.(path)); } catch { return false; } }
+  exists(path) {
+    try {
+      const vault = this.app?.vault;
+      if (typeof path !== "string" || !path) return false;
+      return Boolean(vault?.getAbstractFileByPath?.(path) || vault?.getAbstractFileByPath?.(path.normalize("NFC")) || vault?.getAbstractFileByPath?.(path.normalize("NFD")));
+    } catch { return false; }
+  }
   isArchived(path) { return archivedPath(path, this.app); }
 
   ingest(commits, { full = false, head = null, git = null, moves = null } = {}) {
@@ -131,9 +138,9 @@ class DocumentLifecycle {
   }
   indexEvents(events) {
     for (const event of events) {
-      const own = this.byPath.get(event.path);
-      if (own) own.push(event); else this.byPath.set(event.path, [event]);
-      if (event.to) { const into = this.arrivals.get(event.to); if (into) into.push(event); else this.arrivals.set(event.to, [event]); }
+      const key = nfc(event.path), own = this.byPath.get(key);
+      if (own) own.push(event); else this.byPath.set(key, [event]);
+      if (event.to) { const target = nfc(event.to), into = this.arrivals.get(target); if (into) into.push(event); else this.arrivals.set(target, [event]); }
       if (event.event !== "created") this.factCount++;
       if (event.event === "deleted") this.deletions.push(event);
     }
@@ -312,7 +319,7 @@ class DocumentLifecycle {
       return path && path !== except && this.exists(path) && !this.isArchived(path) ? path : "";
     } catch { return ""; }
   }
-  latest(path, after = 0) { const list = this.byPath.get(path) || []; for (let i = list.length - 1; i >= 0; i--) if (list[i].seq > after) return list[i]; return null; }
+  latest(path, after = 0) { const list = this.byPath.get(nfc(path)) || []; for (let i = list.length - 1; i >= 0; i--) if (list[i].seq > after) return list[i]; return null; }
   fate(path) {
     let current = path, after = 0;
     const seen = new Set();
@@ -333,7 +340,7 @@ class DocumentLifecycle {
     try {
       if (!from || this.disposed) return this.result("unknown", from, from);
       if (this.exists(from)) return this.result("live", from, from);
-      const lastMove = target => { const into = this.arrivals.get(target) || []; return into[into.length - 1] || null; };
+      const lastMove = target => { const into = this.arrivals.get(nfc(target)) || []; return into[into.length - 1] || null; };
       let resolved = null;
       try { resolved = this.moves?.resolve?.(from) ?? null; } catch { resolved = null; }
       if (resolved && resolved !== from) {
@@ -359,10 +366,10 @@ class DocumentLifecycle {
       const state = this.status(path);
       let current = ["moved", "archived", "deleted"].includes(state.state) ? state.path : path, before = Infinity;
       const out = [], seen = new Set();
-      for (let step = 0; step < MAX_STEPS && !seen.has(current); step++) {
-        seen.add(current);
-        const into = (this.arrivals.get(current) || []).filter(event => event.seq < before).at(-1) || null;
-        const own = (this.byPath.get(current) || []).filter(event => event.seq < before && event.seq > (into?.seq ?? 0));
+      for (let step = 0; step < MAX_STEPS && !seen.has(nfc(current)); step++) {
+        seen.add(nfc(current));
+        const into = (this.arrivals.get(nfc(current)) || []).filter(event => event.seq < before).at(-1) || null;
+        const own = (this.byPath.get(nfc(current)) || []).filter(event => event.seq < before && event.seq > (into?.seq ?? 0));
         out.push(...own.reverse());
         if (!into) break;
         out.push(into); before = into.seq; current = into.path;
@@ -377,7 +384,7 @@ class DocumentLifecycle {
         for (const [path, list] of this.byPath) if (list[list.length - 1]?.event === "deleted" && !this.exists(path) && this.status(path).state === "deleted") { deleted.add(path); queue.push(path); }
         for (let at = 0; at < queue.length && at < 100000; at++) {
           const target = queue[at];
-          for (const move of this.arrivals.get(target) || []) {
+          for (const move of this.arrivals.get(nfc(target)) || []) {
             if (deleted.has(move.path) || this.exists(move.path) || this.latest(move.path)?.seq !== move.seq) continue;
             if (this.status(move.path).state === "deleted") { deleted.add(move.path); queue.push(move.path); }
           }

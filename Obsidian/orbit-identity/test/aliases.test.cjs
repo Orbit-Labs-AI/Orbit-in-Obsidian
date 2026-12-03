@@ -202,7 +202,7 @@ test("default language is Simplified Chinese and saving English notifies consume
 });
 
 test("Identity catalogs cover all literal t calls and preserve interpolation variables", () => {
-  const catalogNames = ["common", "identity", "storage", "properties", "reviews", "notify", "changes", "store", "board-panels", "board-posts", "decisions", "discussion", "ui-dialogs"];
+  const catalogNames = ["common", "identity", "storage", "properties", "reviews", "notify", "changes", "store", "board-panels", "board-posts", "decisions", "discussion", "ui-dialogs", "lifecycle"];
   const catalogs = Object.assign({}, ...catalogNames.map(name => require(`../../orbit-core/locales/collab/${name}`)));
   Object.assign(catalogs, {
     "Access rules are still loading. Wait a moment and try again.": "ok",

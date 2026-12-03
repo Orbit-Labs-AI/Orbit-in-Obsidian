@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 const require = createRequire(import.meta.url);
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const srcDir = path.resolve(here, "../src");
+export const coreDir = path.resolve(here, "../../orbit-core/comments");
 const { loadLocal } = require("../../orbit-collab-core/test/load.cjs");
 const { documentFixture, Element, Component, host, cm, workspaceFixture } = require("../../orbit-collab-core/test/comment-dom.cjs");
 if (!("nodeType" in Element.prototype)) Object.defineProperty(Element.prototype, "nodeType", { value: 1 });
@@ -39,7 +40,7 @@ export function liveEditorStub() {
 
 export function loadMargin(extraOverrides = {}) {
   const live = liveEditorStub();
-  const margin = loadLocal(path.join(srcDir, "margin.js"), host, { overrides: { ...cm, "../../orbit-collab-core/live-editor": live.module, ...extraOverrides } });
+  const margin = loadLocal(path.join(coreDir, "margin.js"), host, { overrides: { ...cm, "../ui/live-editor": live.module, ...extraOverrides } });
   return { margin, live };
 }
 
@@ -123,6 +124,7 @@ export async function bootPlugin(Plugin, app) {
   plugin.manifest = { id: "orbit-comments", version: "0.0.0-test" };
   plugin.addCommand = () => {};
   plugin.registerEditorExtension = () => {};
+  plugin.registerView = () => {};
   plugin.registerMarkdownPostProcessor = callback => { plugin.processor = callback; };
   plugin.addSettingTab = () => {};
   plugin.loadData = async () => null;

@@ -110,8 +110,9 @@ describe("collab journal, store-layout, and vault-paths (V2-ARCH-02, V3-32, V3-3
     await adapter.mkdir("Collaboration/log/events");
     await adapter.mkdir("Collaboration/log/events/2026-11");
     await adapter.write(conflictPath, "<<<<<<< HEAD\n{}");
-    await assert.rejects(() => journal.load(), /Collaboration journal needs attention/);
-    assert.ok(journal.diagnostics.some(item => item.path === conflictPath));
+    await journal.load();
+    assert.deepEqual(journal.diagnostics, []);
+    assert.ok(journal.held().ignored.some(item => item.path === conflictPath));
   });
 
   it("samples unchanged cached files cleanly via stat in verify() and flags mismatched content (PERF-02)", async () => {
