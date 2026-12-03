@@ -482,15 +482,19 @@ class ReminderView extends ItemView {
   }
   rowAction(actor, api, error, callback) {
     return event => {
-      const control = event?.currentTarget?.nodeType === 1 ? event.currentTarget : null;
+      const control = event?.currentTarget?.nodeType === 1 ? event.currentTarget : null, row = control?.classList.contains("orbit-notify-row") ? control : null;
+      if (row?.orbitRunning) return row.orbitRunning;
       error.textContent = "";
-      return loading().runBusy(control, async () => {
+      const run = loading().runBusy(row ? null : control, async () => {
         if (!this.plugin.sameIdentity(actor, api)) throw new Error("Identity changed. Refresh before acting on notifications.");
         const result = await callback(control, event?.type ? event : null);
         if (typeof result?.note === "string" && this.alive) this.viewNote = result.note;
         this.plugin.changed();
         if (this.alive) void this.render(true);
       }).catch(failure => { if (this.alive) this.live(error, ".orbit-notify-row-error").textContent = t(failure?.message || "Orbit notifications are unavailable."); });
+      if (!row) return run;
+      row.orbitRunning = run;
+      return run.finally(() => { if (row.orbitRunning === run) row.orbitRunning = null; });
     };
   }
   live(element, selector) {
