@@ -60,6 +60,7 @@ const DRAG_END_EVENTS = ["dragend", "drop"];
 const COMMANDS = [["open-board", "Open board"], ["new-task", "New task"], ["refresh-board", "Refresh shared tasks"]];
 
 const DEFAULT_MEMBER = "@me";
+const NOTIFY_REFRESH_IDLE_MS = 1500, NOTIFY_REFRESH_SETTLE_MS = 600;
 const defaultFilters = () => ({ ...emptyFilters(), assignee: DEFAULT_MEMBER });
 const TAB_DATA = {
   tasks: ["provider", "taskRecords", "memberRecords", "decisionRecords", "commentRecords", "moves", "lifecycle", "identity", "layout", "boardLayout", "access"],
@@ -540,7 +541,16 @@ class OrbitBoardView extends ItemView {
     const snapshot = this.plugin.snapshot?.() || null, panes = { tasks: "tasks", decisions: "decisions", reviews: "reviews", mentions: "mentions", posts: "discussions" };
     const keys = snapshot ? Object.fromEntries(Object.entries(panes).map(([tab, section]) => [tab, [...(this.notifyKeys(section, snapshot) || [])]])) : null;
     const listing = JSON.stringify([[...this.heldMentionPaths()].sort(), this.reviewRequests?.("@me", "").map(row => [row.id, row.title, row.reason]), keys?.[this.mode] || null]);
-    if (listing !== this.notifyListingKey) { const was = this.notifyListingKey; this.notifyListingKey = listing; if (was !== undefined && Object.hasOwn(panes, this.mode)) this.renderData(true); }
+    if (listing !== this.notifyListingKey) { const was = this.notifyListingKey; this.notifyListingKey = listing; if (was !== undefined && Object.hasOwn(panes, this.mode)) this.refreshWhenIdle(); }
+  }
+
+  refreshWhenIdle() {
+    const { whenIdle } = require("../../orbit-core/runtime/frame"), win = this.contentEl.ownerDocument?.defaultView || globalThis;
+    win.clearTimeout(this.idleRefresh);
+    this.idleRefresh = win.setTimeout(() => {
+      this.idleRefresh = 0;
+      whenIdle(win, () => { if (this.board?.isConnected) this.refreshSafely(true); }, NOTIFY_REFRESH_IDLE_MS);
+    }, NOTIFY_REFRESH_SETTLE_MS);
   }
 
   heldMentionPaths() {
