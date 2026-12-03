@@ -674,11 +674,10 @@ class ChangesView extends ItemView {
   }
   paintFacts(change) {
     if (this.closed || !this.nodesEl) return;
-    const since = Boolean(this.sinceChange) && keyOf(change) === keyOf(this.sinceChange);
-    const row = this.rowOf(since ? "since" : keyOf(change));
-    if (!row) return;
-    const index = since ? -1 : this.changes.findIndex(item => keyOf(item) === keyOf(change));
-    if (since || index >= 0) this.fillNode(row, index);
+    const key = keyOf(change);
+    if (this.sinceChange && key === keyOf(this.sinceChange)) { const since = this.rowOf("since"); if (since) this.fillNode(since, -1); }
+    const index = this.changes.findIndex(item => keyOf(item) === key), row = index >= 0 ? this.rowOf(key) : null;
+    if (row) this.fillNode(row, index);
   }
   pick(key, extend = false) {
     const order = [...this.rail.querySelectorAll(".orbit-changes-node-row")].map(row => row.dataset.key).filter(item => item !== "since");
