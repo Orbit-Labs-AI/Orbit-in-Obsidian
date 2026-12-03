@@ -182,4 +182,11 @@ module.exports = {
   "{from} → {to}": "{from} → {to}",
   "Restore": "恢复",
   "The shared log holds records this device cannot read, so no whiteboard position is removed until it reads them all.": "共享日志中有此设备无法读取的记录，在全部可读之前不会删除任何白板位置。",
+  "Pages": "页面",
+  "Page": "页面",
+  "Back to {path}": "回到 {path}",
+  "now in {path}": "现在在 {path}",
+  "Comes back with its page": "随页面一起恢复",
+  "Restore {count} page(s) with what went with them": "恢复 {count} 篇页面及相关内容",
+  "Item": "条目",
 };

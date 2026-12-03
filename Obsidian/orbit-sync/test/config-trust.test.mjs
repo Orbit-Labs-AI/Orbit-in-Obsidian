@@ -653,3 +653,41 @@ test("REV-1: a maintainer device that cannot compute whether signatures are requ
     assert.match(config.problems.get("signing"), /could not tell whether the team requires signed maintainer commits \(history unreadable\)/);
   } finally { restore(); s.cleanup(); }
 });
+
+test("an unpinned device in the ambiguous state never trusts a maintainer change, also when a check that began under its earlier pin finishes after the pin is gone", async () => {
+  const { s, keyOf, line, commitAs, mergeFrom } = signingScratch();
+  const restore = installWindow();
+  try {
+    const maintKey = await keyOf("maint"), bobKey = await keyOf("bob");
+    const listed = await line("maint@users.noreply.github.com", maintKey), bobLine = await line("maint@users.noreply.github.com", bobKey);
+    const before = await commitAs({ [SYNC]: syncFile(["maint"]) });
+    const activation = await commitAs({ "Tools/obsidian/allowed_signers": listed }, { key: maintKey, message: "activate" });
+    await commitAs({ ".obsidian/app.json": "{\"a\":1}" }, { key: maintKey, message: "maintainer setting, signed" });
+    s.git(s.maint, "checkout", "-q", "-b", "side", before);
+    await commitAs({ "Tools/obsidian/allowed_signers": bobLine }, { author: FORGED_AUTHOR, message: "a second root" });
+    mergeFrom("side", "into-collab", listed);
+    const { git: real } = countingGit(s.maint, s.env);
+    let gate = null, waiting = 0;
+    const git = new Proxy(real, { get: (target, key) => (typeof target[key] !== "function" ? target[key] : async (...args) => { if (gate) { waiting += 1; await gate; } return target[key](...args); }) });
+    const store = new Map([["orbit-sync/signers-pin.json", JSON.stringify({ schema: 1, root: activation, commit: activation, fingerprints: [], how: "first-use", at: 1 })]]);
+    const engine = { git, locate: async () => {}, readJson: async rel => (store.has(rel) ? { value: JSON.parse(store.get(rel)) } : { missing: true }), writeJson: async (rel, value) => { store.set(rel, JSON.stringify(value)); } };
+    const { config } = configSyncFor(s.maint, { git, login: "bob", engine });
+    assert.equal((await config.authorship(".obsidian/app.json")).trusted, true, "pinned, the maintainer's signed setting counts");
+    trust.clearTrustCaches();
+    config.dropTrustAuthority();
+    let release = null;
+    gate = new Promise(resolve => { release = resolve; });
+    const earlier = config.authorship(".obsidian/app.json");
+    for (let tries = 0; !waiting && tries < 200; tries++) await new Promise(resolve => setTimeout(resolve, 5));
+    assert.ok(waiting > 0, "the earlier check waits inside Git");
+    await config.clearSignersPin();
+    config.dropTrustAuthority();
+    gate = null;
+    release();
+    await earlier;
+    assert.equal((await config.signersStatus()).state, "ambiguous", "without the pin the device sees two roots");
+    const after = await config.authorship(".obsidian/app.json");
+    assert.equal(after.trusted, false, "no verdict from before the pin was cleared counts");
+    assert.equal(after.sha, null);
+  } finally { restore(); s.cleanup(); }
+});

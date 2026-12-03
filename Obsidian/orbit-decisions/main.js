@@ -8268,18 +8268,18 @@ function replay(decision, ballots = []) {
     }
   }
   steps.sort((a, b) => String(a.at).localeCompare(String(b.at)));
-  let state = "pending", round = 1, start = "pending";
+  let state = "pending", round = 1, start = "pending", since = "";
   for (const step of steps) {
     if (step.kind === "ballot" && step.choice === "revise" && state !== "approved") state = "changes-requested";
     else if (step.kind === "closed") state = CLOSED_STATES[step.outcome] || state;
     else if (step.kind === "opened") {
-      if (state === "approved") { state = "pending"; round += 1; }
-      else if (state === "changes-requested") { state = "revised"; round += 1; }
+      if (state === "approved") { state = "pending"; round += 1; since = step.at; }
+      else if (state === "changes-requested") { state = "revised"; round += 1; since = step.at; }
       start = state;
     }
   }
   if (decision?.values?.status === "closed" && decision.values.outcome === "approve") state = "approved";
-  return { state, round, start };
+  return { state, round, start, since };
 }
 function roundAt(decision, ballots = [], at = Infinity) {
   const limit = typeof at === "number" ? at : Date.parse(at), early = event => !(Date.parse(event?.at) > limit);
@@ -8301,9 +8301,9 @@ function reviewState(frontmatter, { decision = null, ballots = [], callout = nul
     return { state, reviewers, decisionId, round, authors: documentAuthors(frontmatter) };
   }
   if (decision) {
-    const { state, round, start } = replay(decision, ballots);
-    if (held > 0) return { state: start, reviewers, decisionId: decision.id, round, authors: documentAuthors(frontmatter), incomplete: true, held };
-    return { state, reviewers, decisionId: decision.id, round, authors: documentAuthors(frontmatter) };
+    const { state, round, start, since } = replay(decision, ballots), begun = round > 1 && typeof since === "string" && since ? { since } : {};
+    if (held > 0) return { state: start, reviewers, decisionId: decision.id, round, ...begun, authors: documentAuthors(frontmatter), incomplete: true, held };
+    return { state, reviewers, decisionId: decision.id, round, ...begun, authors: documentAuthors(frontmatter) };
   }
   if (callout?.state) return { state: callout.state, reviewers, decisionId: callout.decisionId || "", round: 1, authors: documentAuthors(frontmatter) };
   return null;
@@ -14862,6 +14862,8 @@ const KEYED_LIST_EXIT_KEYFRAMES = Object.freeze([
 const KEYED_LIST_LEAVING_CLASS = "is-leaving";
 const KEYED_LIST_SLIDE_PX = 24;
 const KEYED_LIST_GLIDE_EASING = "cubic-bezier(.2, .8, .2, 1)";
+const KEYED_LIST_TALL_EASING = "cubic-bezier(.25, .5, .25, 1)";
+const KEYED_LIST_GLIDE_FRAME_MS = 1000 / 60, KEYED_LIST_GLIDE_STEP_PX = 40, KEYED_LIST_GLIDE_LONGEST_MS = 280, KEYED_LIST_GLIDE_SLOPE = 4.07;
 const KEYED_LIST_LEAVE_GRACE_MS = 120;
 const END_OF_LIST = Symbol("orbit.keyedList.end");
 
@@ -14956,6 +14958,13 @@ function fadeOutRow(node, done) {
 
 const KEYED_LIST_MOTION = Object.freeze({ leaveMs: KEYED_LIST_EXIT_MS, glideMs: KEYED_LIST_EXIT_MS, enterMs: KEYED_LIST_EXIT_MS, slide: KEYED_LIST_SLIDE_PX,
   ease: KEYED_LIST_GLIDE_EASING, exitEase: KEYED_LIST_EXIT_EASING });
+
+function glideTiming(distance) {
+  const span = Math.abs(Number(distance)) || 0, needed = Math.ceil(span * KEYED_LIST_GLIDE_SLOPE * KEYED_LIST_GLIDE_FRAME_MS / KEYED_LIST_GLIDE_STEP_PX);
+  if (needed <= KEYED_LIST_MOTION.glideMs) return { duration: KEYED_LIST_MOTION.glideMs, easing: KEYED_LIST_GLIDE_EASING };
+  if (needed <= KEYED_LIST_GLIDE_LONGEST_MS) return { duration: needed, easing: KEYED_LIST_GLIDE_EASING };
+  return { duration: KEYED_LIST_GLIDE_LONGEST_MS, easing: KEYED_LIST_TALL_EASING };
+}
 
 function windowOptions(more) {
   const options = more && typeof more === "object" ? more : {};
@@ -15091,39 +15100,42 @@ function keyedList(container, options = {}) {
 
   function glideFrom(before) {
     for (const node of before.keys()) glides.get(node)?.cancel();
-    const { glideMs, ease } = timings();
-    let moved = 0;
+    const moves = [];
     for (const [node, top] of before) {
       if (!node.isConnected || node.classList.contains(KEYED_LIST_LEAVING_CLASS) || typeof node.animate !== "function") continue;
       const delta = top - node.getBoundingClientRect().top;
-      if (Math.abs(delta) < 0.5) continue;
+      if (Math.abs(delta) >= 0.5) moves.push([node, delta]);
+    }
+    const { duration, easing } = glideTiming(Math.max(0, ...moves.map(([, delta]) => Math.abs(delta))));
+    let moved = 0;
+    for (const [node, delta] of moves) {
       let animation = null;
-      try { animation = node.animate([{ transform: `translateY(${delta}px)` }, { transform: "translateY(0)" }], { duration: glideMs, easing: ease }); } catch { continue; }
+      try { animation = node.animate([{ transform: `translateY(${delta}px)` }, { transform: "translateY(0)" }], { duration, easing }); } catch { continue; }
       glides.set(node, animation);
       moved += 1;
       const clear = () => { if (glides.get(node) === animation) glides.delete(node); };
       animation.onfinish = clear;
       animation.oncancel = clear;
     }
-    return moved;
+    return { moved, duration };
   }
 
-  function enter(entries, delayed) {
-    const { enterMs, glideMs, slide, ease } = timings();
+  function enter(entries, delay) {
+    const { enterMs, slide, ease } = timings();
     for (const entry of entries) {
       const node = entry.node;
       if (!node || !entry.attached || typeof node.animate !== "function") continue;
       try {
         node.animate([{ opacity: 0, transform: `translateX(${-slide}px)` }, { opacity: 1, transform: "translateX(0)" }],
-          { duration: enterMs, delay: delayed ? glideMs : 0, easing: ease, fill: "backwards" });
+          { duration: enterMs, delay, easing: ease, fill: "backwards" });
       } catch (error) { report(error); }
     }
   }
 
   function settle(before, arrivals) {
     if (disposed) return;
-    const moved = glideFrom(before);
-    enter(arrivals, moved > 0);
+    const { moved, duration } = glideFrom(before);
+    enter(arrivals, moved > 0 ? duration : 0);
   }
 
   function flushRemovals() {
@@ -15591,6 +15603,9 @@ module.exports = {
   KEYED_LIST_SLIDE_PX,
   KEYED_LIST_GLIDE_EASING,
   KEYED_LIST_MOTION,
+  KEYED_LIST_TALL_EASING,
+  KEYED_LIST_GLIDE_LONGEST_MS,
+  glideTiming,
   keyedList,
   fadeOutRow,
   placeRow,

@@ -59,6 +59,27 @@ function activitySection(row) {
   return ACTIVITY_BY_KIND.get(row?.kind) || "progress";
 }
 const legacyPaneOf = id => Object.keys(LEGACY_SECTIONS).find(old => LEGACY_SECTIONS[old] === id) || "";
+const topicKey = (kind, id) => `topic:${kind || "task"}:${id}`;
+function sectionKeyOf(row) {
+  if (row?.kind === "provided") return `request:${row.id}`;
+  if (row?.kind === "page") return `page:${row.targetId}`;
+  return `${row?.kind}:${row?.targetId || row?.id}`;
+}
+function activityKeysOf(row) {
+  const reminder = row?.reminder;
+  if (reminder) return [reminder.commentId ? topicKey(reminder.kind, reminder.targetId) : `task:${reminder.targetId}`];
+  if (row?.kind === "comment" && row.topicId) return [topicKey(row.topicKind, row.topicId)];
+  if (row?.kind === "mention") return [...new Set([row.path, row.origin].filter(Boolean))].map(path => `line:${path}:${row.line}`);
+  return [`row:${row?.id}`];
+}
+function mentionKeysOf(record) {
+  const keys = [`task:${record?.id}`], source = record?.source;
+  if (typeof source?.path === "string" && Number.isSafeInteger(source.line) && source.line >= 0) {
+    const end = Number.isSafeInteger(source.endLine) ? Math.min(Math.max(source.endLine, source.line), source.line + 50) : source.line;
+    for (let line = source.line; line <= end; line++) keys.push(`line:${source.path}:${line + 1}`);
+  }
+  return keys;
+}
 
 module.exports = { TODO_SECTIONS, ACTIVITY_SECTIONS, TODO_CATEGORIES, MENTION_CATEGORIES, DISCUSSION_CATEGORIES, NEWS_CATEGORIES, MENTION_REASONS, DISCUSSION_REASONS, ACTIVITY_KINDS,
-  SECTION_INFO, LEGACY_SECTIONS, BOARD_PANELS, todoSection, activitySection, legacyPaneOf };
+  SECTION_INFO, LEGACY_SECTIONS, BOARD_PANELS, todoSection, activitySection, legacyPaneOf, topicKey, sectionKeyOf, activityKeysOf, mentionKeysOf };
