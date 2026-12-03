@@ -9,9 +9,10 @@ import { textDoc, changeSet, apply } from "./helpers-editor.mjs";
 const require = createRequire(import.meta.url);
 const here = path.dirname(fileURLToPath(import.meta.url));
 const srcDir = path.resolve(here, "../src");
+const coreDir = path.resolve(srcDir, "../../orbit-core/comments");
 const { loadLocal } = require("../../orbit-collab-core/test/load.cjs");
 const { host, cm } = require("../../orbit-collab-core/test/comment-dom.cjs");
-const { mapRange } = loadLocal(path.join(srcDir, "editor-extension.js"), host, { overrides: cm });
+const { mapRange } = loadLocal(path.join(coreDir, "editor-extension.js"), host, { overrides: cm });
 
 function edit(text, changes) {
   return { before: textDoc(text), after: textDoc(apply(text, changes)), changes: changeSet(changes), text: apply(text, changes) };
@@ -40,7 +41,7 @@ test("A short phrase that was cut follows its paste to the copy beside its old c
   assert.equal(pasteStep.text.slice(pasted.from, pasted.to), "ab");
 });
 
-const { decorationsFollow } = loadLocal(path.join(srcDir, "editor-extension.js"), host, { overrides: cm });
+const { decorationsFollow } = loadLocal(path.join(coreDir, "editor-extension.js"), host, { overrides: cm });
 
 test("Typing at the start of a passage nested in another thread redraws the underlines instead of mapping them", () => {
   const text = "outer start inner words end of outer";
@@ -72,7 +73,7 @@ function viewOf(doc, selection = { from: 0, to: 0 }) {
 function editorInstance({ text, threads }) {
   const { countingCodeMirror, editorScene } = helpers;
   const fake = countingCodeMirror();
-  const { createCommentsExtension } = loadLocal(path.join(srcDir, "editor-extension.js"), host, { overrides: fake.modules });
+  const { createCommentsExtension } = loadLocal(path.join(coreDir, "editor-extension.js"), host, { overrides: fake.modules });
   const dom = { closest: () => null, ownerDocument: { activeElement: null } };
   const scene = editorScene({ text, threads, dom });
   const ext = createCommentsExtension(scene.plugin);

@@ -2,13 +2,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
 
-import { documentFixture, Component, host, cm, loadLocal, srcDir, tick, liveEditorStub, storageApp } from "./helpers-margin.mjs";
+import { documentFixture, Component, host, cm, loadLocal, srcDir, coreDir, tick, liveEditorStub, storageApp } from "./helpers-margin.mjs";
 
 function popoverScene({ root = null, postCapture = null } = {}) {
   const live = liveEditorStub();
   const threads = [];
   const discussionModule = { renderDiscussion: (slot, options) => { threads.push(options.topicId); return Object.assign(() => {}, { open() {} }); } };
-  const { CommentPopover } = loadLocal(path.join(srcDir, "popover.js"), host, { overrides: { ...cm, "../../orbit-collab-core/live-editor": live.module, "../../orbit-collab-core/discussion": discussionModule } });
+  const { CommentPopover } = loadLocal(path.join(coreDir, "popover.js"), host, { overrides: { ...cm, "../ui/live-editor": live.module, "./discussion": discussionModule } });
   const doc = documentFixture(), app = storageApp(doc);
   const records = new Map(root ? [[root.id, root]] : []);
   const api = {

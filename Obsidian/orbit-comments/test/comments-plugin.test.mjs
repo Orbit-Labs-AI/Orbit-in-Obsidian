@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { createRequire } from "node:module";
 
-import { documentFixture, tick, storageApp, identityStub, loadPlugin, bootPlugin, srcDir, loadLocal, host } from "./helpers-margin.mjs";
+import { documentFixture, tick, storageApp, identityStub, loadPlugin, bootPlugin, srcDir, coreDir, loadLocal, host } from "./helpers-margin.mjs";
 
 const require = createRequire(import.meta.url);
 const { startupScheduler } = require("../../orbit-core/runtime/startup");
@@ -328,7 +328,7 @@ test("Rendering many Reading sections of a note places its margin once per frame
 });
 
 test("Scrolling redraws the Reading bars only for scrollers that can hold commented sections", async () => {
-  const { ReadingMarks } = loadLocal(path.join(srcDir, "reading-selection.js"), host);
+  const { ReadingMarks } = loadLocal(path.join(coreDir, "reading-selection.js"), host);
   const doc = documentFixture();
   const plugin = { app: { workspace: { on: () => ({}), offref() {} } }, toolbar: () => ({ hide() {}, show() {}, control: {} }), provider: () => null, sourceSnapshots: new Map() };
   const marks = new ReadingMarks(plugin, doc);

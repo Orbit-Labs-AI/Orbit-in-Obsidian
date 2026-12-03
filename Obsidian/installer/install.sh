@@ -11,8 +11,10 @@ edition_plugins_team="orbit-identity orbit-board orbit-decisions orbit-comments 
 
 build_files=(main.js manifest.json styles.css)
 CHECKSUMS="SHA256SUMS"
-API_BASE="${ORBIT_INSTALL_API:-https://api.github.com}"
-WEB_BASE="${ORBIT_INSTALL_WEB:-https://github.com}"
+API_DEFAULT="https://api.github.com"
+WEB_DEFAULT="https://github.com"
+API_BASE="${ORBIT_INSTALL_API:-$API_DEFAULT}"
+WEB_BASE="${ORBIT_INSTALL_WEB:-$WEB_DEFAULT}"
 
 edition="$EDITION_DEFAULT"
 version="latest"
@@ -23,6 +25,8 @@ dry_run=0
 uninstall=0
 assume_yes=0
 prerelease=0
+team_vault=0
+downgrade=0
 installing=0
 work=""
 token=""
@@ -37,6 +41,7 @@ Install the Orbit plugins into an Obsidian vault.
 
 Usage: install.sh [--vault <folder>] [--version <version>|latest] [--pre]
                   [--edition team] [--offline <folder>] [--dry-run] [--uninstall] [--yes]
+                  [--downgrade] [--team-vault]
 
   --vault <folder>    the vault to install into; without it the vaults that
                       Obsidian knows are listed to choose from
@@ -49,9 +54,15 @@ Usage: install.sh [--vault <folder>] [--version <version>|latest] [--pre]
   --uninstall         remove the plugins' program files and disable them;
                       their settings (data.json) stay
   --yes               do not ask; fail instead of prompting
+  --downgrade         install the release even where it is older than the
+                      build the vault has; without it the installer stops
+  --team-vault        install into a vault that Orbit Sync shares with a team
+                      anyway; Orbit Sync then shares these builds and the
+                      plugin list with every member (for a maintainer who sets
+                      up the team's builds; members get them through Orbit Sync)
 
 A private repository needs a token: GITHUB_TOKEN or GH_TOKEN, or a signed-in
-GitHub CLI (gh auth login).
+GitHub CLI (gh auth login). The token goes only to api.github.com.
 USAGE
 }
 
@@ -78,6 +89,8 @@ while [[ $# -gt 0 ]]; do
     --dry-run) dry_run=1; shift ;;
     --uninstall) uninstall=1; shift ;;
     --yes|-y) assume_yes=1; shift ;;
+    --downgrade) downgrade=1; shift ;;
+    --team-vault) team_vault=1; shift ;;
     --help|-h) usage; exit 0 ;;
     *) usage >&2; die "unknown option $1" ;;
   esac
@@ -95,6 +108,13 @@ if [[ "$version" != "latest" && ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Z
   die "the version must look like 0.1.0 or 0.1.0-dev.18, or be latest."
 fi
 [[ "$API_BASE" == https://* && "$WEB_BASE" == https://* ]] || die "only HTTPS addresses are allowed."
+if [[ "$API_BASE" != "$API_DEFAULT" || "$WEB_BASE" != "$WEB_DEFAULT" ]]; then
+  warn "using the release addresses $API_BASE and $WEB_BASE (ORBIT_INSTALL_API, ORBIT_INSTALL_WEB)."
+fi
+
+work="$(mktemp -d "${TMPDIR:-/tmp}/orbit-install.XXXXXX")"
+chmod 700 "$work"
+backup="$work/backup"
 
 interactive=0
 if [[ $assume_yes -eq 0 ]] && { : </dev/tty; } 2>/dev/null; then interactive=1; fi
@@ -142,9 +162,19 @@ def load(path, fallback=None):
         return json.load(handle)
 
 def write_list(path, items):
-    staged = path + ".orbit-" + str(os.getpid())
-    with open(staged, "w", encoding="utf-8") as handle:
-        handle.write(json.dumps(items, indent=2, ensure_ascii=False) + "\n")
+    data = (json.dumps(items, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    for _ in range(20):
+        staged = os.path.join(os.path.dirname(path), ".orbit-list." + os.urandom(8).hex())
+        try:
+            handle = os.open(staged, flags, 0o644)
+        except FileExistsError:
+            continue
+        break
+    else:
+        raise SystemExit("cannot create a temporary file next to " + path)
+    with os.fdopen(handle, "wb") as stream:
+        stream.write(data)
     os.replace(staged, path)
 
 def plugin_list(path):
@@ -184,7 +214,17 @@ elif op == "release":
 elif op == "assets":
     release = load(args[0], {}) or {}
     for asset in release.get("assets") or []:
-        print(str(asset.get("id")) + "\t" + str(asset.get("name")))
+        if not isinstance(asset, dict):
+            continue
+        ident, name = asset.get("id"), asset.get("name")
+        if isinstance(ident, bool) or not isinstance(ident, (int, str)) or not re.fullmatch(r"[0-9]+", str(ident)):
+            continue
+        if not isinstance(name, str) or not re.fullmatch(r"[0-9A-Za-z.+_-]+", name):
+            continue
+        print(str(ident) + "\t" + name)
+elif op == "compare":
+    left, right = version_key(args[0]), version_key(args[1])
+    print("?" if left is None or right is None else (left > right) - (left < right))
 elif op == "manifest":
     value = load(args[0], {}) or {}
     print(str(value.get("id", "")) + "\t" + str(value.get("version", "")))
@@ -262,7 +302,13 @@ function run(argv) {
     }
     return best ? best.tag : "";
   }
-  if (op === "assets") return ((load(args[0], {}) || {}).assets || []).map(asset => asset.id + "\t" + asset.name).join("\n");
+  if (op === "assets") return ((load(args[0], {}) || {}).assets || [])
+    .filter(asset => asset && (typeof asset.id === "number" || typeof asset.id === "string") && /^[0-9]+$/.test(String(asset.id)) && typeof asset.name === "string" && /^[0-9A-Za-z.+_-]+$/.test(asset.name))
+    .map(asset => asset.id + "\t" + asset.name).join("\n");
+  if (op === "compare") {
+    const left = versionKey(args[0]), right = versionKey(args[1]);
+    return left && right ? String(Math.sign(compare(left, right))) : "?";
+  }
   if (op === "manifest") { const value = load(args[0], {}) || {}; return (value.id || "") + "\t" + (value.version || ""); }
   if (op === "check") { pluginList(args[0]); return ""; }
   if (op === "enable") {
@@ -281,8 +327,8 @@ JXA
 )
 
 json() {
-  if [[ "$json_engine" == "python3" ]]; then python3 -c "$PY_HELPER" "$@"
-  else osascript -l JavaScript -e "$JXA_HELPER" "$@"
+  if [[ "$json_engine" == "python3" ]]; then (cd -- "$work" && python3 -I -c "$PY_HELPER" "$@")
+  else (cd -- "$work" && osascript -l JavaScript -e "$JXA_HELPER" "$@")
   fi
 }
 
@@ -294,6 +340,10 @@ sha256_of() {
 }
 
 find_token() {
+  if [[ "$API_BASE" != "$API_DEFAULT" && "${ORBIT_INSTALL_SEND_TOKEN:-}" != "1" ]]; then
+    warn "no token is sent to $API_BASE: it is not api.github.com."
+    return
+  fi
   if [[ -n "${GITHUB_TOKEN:-}" ]]; then token="$GITHUB_TOKEN"; return; fi
   if [[ -n "${GH_TOKEN:-}" ]]; then token="$GH_TOKEN"; return; fi
   if command -v gh >/dev/null 2>&1; then token="$(gh auth token 2>/dev/null || true)"; fi
@@ -385,23 +435,62 @@ checked_file() {
   if [[ -e "$1" && ! -f "$1" ]]; then die "$1 is not a regular file. Nothing was changed."; fi
 }
 
+team_vault_reason() {
+  local spelling file
+  for spelling in Tools tools; do
+    for file in sync.json collaboration-plugins.json; do
+      if [[ -e "$vault/$spelling/obsidian/$file" || -L "$vault/$spelling/obsidian/$file" ]]; then printf '%s' "$spelling/obsidian/$file"; return 0; fi
+    done
+  done
+  if [[ -d "$vault/.git/orbit-sync" ]]; then printf '%s' ".git/orbit-sync"; return 0; fi
+  return 1
+}
+
+check_paths() {
+  checked_dir "$config_dir"
+  checked_dir "$plugins_dir"
+  checked_file "$enabled_file"
+  if [[ -f "$enabled_file" ]]; then json check "$enabled_file" >/dev/null || die "$enabled_file is not a list of plugin IDs; fix or remove it. Nothing was changed."; fi
+  local id name
+  for id in "${plugin_ids[@]}"; do
+    checked_dir "$plugins_dir/$id"
+    for name in "${build_files[@]}" data.json; do checked_file "$plugins_dir/$id/$name"; done
+  done
+}
+
+put_file() {
+  local source="$1" target="$2" folder tmp
+  folder="${target%/*}"
+  checked_dir "$folder"
+  checked_file "$target"
+  tmp="$(mktemp "$folder/.orbit-new.XXXXXX")" || die "cannot create a temporary file in $folder."
+  staged_files+=("$tmp")
+  cat -- "$source" > "$tmp"
+  chmod 644 "$tmp"
+  mv -f -- "$tmp" "$target"
+  [[ -f "$target" && ! -L "$target" ]] || die "$target is not a regular file after the copy; refusing it."
+}
+
 created=()
+staged_files=()
 config_created=0
 plugins_created=0
 restore() {
   warn "the installation failed; putting the vault back as it was."
-  local id name
+  local id name file
+  for file in "${staged_files[@]:-}"; do
+    if [[ -n "$file" ]]; then rm -f -- "$file"; fi
+  done
   for id in "${plugin_ids[@]}"; do
     for name in "${build_files[@]}"; do
-      rm -f -- "$plugins_dir/$id/.$name.orbit-new"
-      if [[ -f "$backup/$id/$name" ]]; then cp -p -- "$backup/$id/$name" "$plugins_dir/$id/$name" 2>/dev/null || true
+      if [[ -f "$backup/$id/$name" ]]; then rm -f -- "$plugins_dir/$id/$name"; cp -p -- "$backup/$id/$name" "$plugins_dir/$id/$name" 2>/dev/null || true
       elif [[ -d "$backup/$id" || " ${created[*]:-} " == *" $id "* ]]; then rm -f -- "$plugins_dir/$id/$name"; fi
     done
   done
   for id in "${created[@]:-}"; do
     if [[ -n "$id" ]]; then rmdir -- "$plugins_dir/$id" 2>/dev/null || true; fi
   done
-  if [[ -f "$backup/community-plugins.json" ]]; then cp -p -- "$backup/community-plugins.json" "$enabled_file"
+  if [[ -f "$backup/community-plugins.json" ]]; then rm -f -- "$enabled_file"; cp -p -- "$backup/community-plugins.json" "$enabled_file"
   elif [[ -f "$backup/.no-community-plugins" ]]; then rm -f -- "$enabled_file"; fi
   if [[ $plugins_created -eq 1 ]]; then rmdir -- "$plugins_dir" 2>/dev/null || true; fi
   if [[ $config_created -eq 1 ]]; then rmdir -- "$config_dir" 2>/dev/null || true; fi
@@ -414,17 +503,17 @@ choose_vault
 config_dir="$vault/.obsidian"
 plugins_dir="$config_dir/plugins"
 enabled_file="$config_dir/community-plugins.json"
-checked_dir "$config_dir"
-checked_dir "$plugins_dir"
-checked_file "$enabled_file"
-if [[ -f "$enabled_file" ]]; then json check "$enabled_file" >/dev/null || die "$enabled_file is not a list of plugin IDs; fix or remove it. Nothing was changed."; fi
-for id in "${plugin_ids[@]}"; do
-  checked_dir "$plugins_dir/$id"
-  for name in "${build_files[@]}" data.json; do checked_file "$plugins_dir/$id/$name"; done
-done
-work="$(mktemp -d "${TMPDIR:-/tmp}/orbit-install.XXXXXX")"
-chmod 700 "$work"
-backup="$work/backup"
+check_paths
+team_reason="$(team_vault_reason || true)"
+if [[ -n "$team_reason" ]]; then
+  if [[ $uninstall -eq 1 ]]; then
+    die "this is a team vault ($team_reason): Orbit Sync shares its plugins with the whole team, so the installer removes nothing here; a maintainer changes the team's plugins for everyone. Nothing was changed."
+  fi
+  if [[ $team_vault -eq 0 ]]; then
+    die "this is a team vault ($team_reason): Orbit Sync brings the team's plugins and keeps every device on the team's build. Nothing was changed. A maintainer who means to replace the team's builds here passes --team-vault."
+  fi
+  warn "team vault ($team_reason): installing because of --team-vault; Orbit Sync will share these builds and the plugin list with the team."
+fi
 
 if [[ $uninstall -eq 1 ]]; then
   say "$PRODUCT: removing the program files of its plugins from $vault"
@@ -436,6 +525,7 @@ if [[ $uninstall -eq 1 ]]; then
   done
   if [[ $dry_run -eq 1 ]]; then say "Dry run: nothing was changed."; exit 0; fi
   wait_for_obsidian
+  check_paths
   if [[ -f "$enabled_file" ]]; then json disable "$enabled_file" "${plugin_ids[@]}" >/dev/null; fi
   for id in "${plugin_ids[@]}"; do
     for name in "${build_files[@]}"; do rm -f -- "$plugins_dir/$id/$name"; done
@@ -517,18 +607,30 @@ for id in "${plugin_ids[@]}"; do
 done
 
 say "$PRODUCT ($tag) into $vault:"
+older=""
 for entry in "${plan[@]}"; do
   IFS=$'\t' read -r id plugin_version <<< "$entry"
   if [[ -f "$plugins_dir/$id/manifest.json" ]]; then
     old="$(json manifest "$plugins_dir/$id/manifest.json" 2>/dev/null || printf '\t?')"
-    say "  update  $id ${old#*$'\t'} -> $plugin_version"
+    old_version="${old#*$'\t'}"
+    if [[ "$(json compare "$plugin_version" "$old_version" 2>/dev/null || true)" == "-1" ]]; then
+      say "  downgrade $id $old_version -> $plugin_version"
+      older="$older${older:+, }$id $old_version -> $plugin_version"
+    else
+      say "  update  $id $old_version -> $plugin_version"
+    fi
   else
     say "  install $id $plugin_version"
   fi
 done
+say "Every archive matches $CHECKSUMS. The checksums come from the same release as the archives: they show that the downloads are complete and undamaged, not who published them."
+if [[ -n "$older" && $downgrade -eq 0 ]]; then
+  die "the release is older than what the vault has ($older). Pass --downgrade to install it anyway. Nothing was changed."
+fi
 if [[ $dry_run -eq 1 ]]; then say "Dry run: every archive was verified; nothing was changed."; exit 0; fi
 
 wait_for_obsidian
+check_paths
 
 mkdir -p "$backup"
 installing=1
@@ -545,10 +647,7 @@ for entry in "${plan[@]}"; do
   else
     mkdir -- "$plugins_dir/$id"; created+=("$id")
   fi
-  for name in "${build_files[@]}"; do
-    cp -- "$stage/$id/$name" "$plugins_dir/$id/.$name.orbit-new"
-    mv -f -- "$plugins_dir/$id/.$name.orbit-new" "$plugins_dir/$id/$name"
-  done
+  for name in "${build_files[@]}"; do put_file "$stage/$id/$name" "$plugins_dir/$id/$name"; done
 done
 enabled="$(json enable "$enabled_file" "${plugin_ids[@]}")"
 installing=0

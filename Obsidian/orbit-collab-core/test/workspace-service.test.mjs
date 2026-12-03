@@ -918,3 +918,13 @@ test("a flush whose plan a later scan replaced does nothing", async () => {
   assert.equal(f.writes.length, writes);
   f.service.dispose();
 });
+
+test("qa-18: a task field that fails validation is refused as INVALID_ARGUMENT, so the bridge reports the code its reference documents", async () => {
+  const f = workspaceFixture();
+  for (const values of [{ title: "x".repeat(301) }, { title: "two\nlines" }, { title: "Task", status: "someday" }, { title: "Task", due: "2026-13-40" }]) {
+    await assert.rejects(f.service.createTask(values), error => error.code === "INVALID_ARGUMENT", JSON.stringify(values).slice(0, 60));
+  }
+  const task = await f.service.createTask({ title: "Task one" });
+  assert.ok(task.id);
+  f.service.dispose();
+});

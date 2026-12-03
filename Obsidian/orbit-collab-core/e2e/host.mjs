@@ -205,7 +205,7 @@ export class Host {
     if (await portOpen(port)) throw new Error(`Port ${port} is already in use; refusing to start ${this.name}.`);
     if ((await profileProcesses(userdata)).length) throw new Error(`An instance with ${userdata} is already running.`);
     await mkdir(home, { recursive: true }); await mkdir(userdata, { recursive: true });
-    const args = [`--user-data-dir=${userdata}`, `--remote-debugging-port=${port}`, '--use-mock-keychain',
+    const args = ['-ApplePersistence', 'NO', '-ApplePersistenceIgnoreState', 'YES', `--user-data-dir=${userdata}`, `--remote-debugging-port=${port}`, '--use-mock-keychain',
       '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--disable-background-timer-throttling'];
     live.add(this);
     this.pid = 0;

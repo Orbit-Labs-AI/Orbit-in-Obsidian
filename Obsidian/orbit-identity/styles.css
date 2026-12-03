@@ -1,7 +1,7 @@
-.status-bar-item.orbit-document-priority { order: 50; }
-.status-bar-item.orbit-text-width { order: 60; }
-.status-bar-item.orbit-identity-status { order: 101; margin-inline-start: 8px; }
-.status-bar-item.orbit-identity-reminders { order: 102; }
+.status-bar-item.orbit-document-priority { order: 50; white-space: nowrap; }
+.status-bar-item.orbit-text-width { order: 60; white-space: nowrap; }
+.status-bar-item.orbit-identity-status { order: 101; margin-inline-start: 8px; white-space: nowrap; }
+.status-bar-item.orbit-identity-reminders { order: 102; white-space: nowrap; }
 body .status-bar-item.orbit-identity-reminders.orbit-identity-reminders[hidden] { display: none; }
 
 .orbit-identity-status {
