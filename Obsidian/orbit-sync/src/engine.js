@@ -175,23 +175,27 @@ function shortNameTwin(name, siblings) {
   return "";
 }
 function pathClashes(listed, changed, configDir = ".obsidian") {
-  const spellings = new Map(), children = new Map(), clashes = [];
+  const spellings = new Map(), children = new Map(), clashes = [], config = nameKey(configDir);
+  const guarded = key => key === config || key.startsWith(`${config}/`) || key === "tools/obsidian" || key.startsWith("tools/obsidian/");
   const note = (map, key, value) => { let set = map.get(key); if (!set) map.set(key, set = new Set()); set.add(value); };
   const walk = (path, visit) => {
     let exact = "", key = "";
     for (const segment of String(path).split("/")) {
-      const parent = exact;
+      const parent = exact, parentKey = key;
       exact = parent ? `${parent}/${segment}` : segment;
       key = key ? `${key}/${nameKey(segment)}` : nameKey(segment);
-      if (visit(parent, segment, exact, key) === false) return;
+      if (visit({ parent, parentKey, segment, exact, key }) === false) return;
     }
   };
-  for (const path of [configDir, ...listed, ...changed]) walk(path, (parent, segment, exact, key) => { note(spellings, key, exact); note(children, parent, segment); });
+  for (const path of [configDir, ...listed, ...changed]) walk(path, ({ parent, segment, exact, key }) => { note(spellings, key, exact); note(children, parent, segment); });
   for (const path of changed) {
-    walk(path, (parent, segment, exact, key) => {
-      const twin = [...spellings.get(key)].find(other => other !== exact) || shortNameTwin(segment, children.get(parent));
+    walk(path, ({ parent, parentKey, segment, exact, key }) => {
+      const spelled = [...spellings.get(key)].find(other => other !== exact) || "";
+      const short = shortNameTwin(segment, children.get(parent));
+      const shortKey = short ? (parentKey ? `${parentKey}/${nameKey(short)}` : nameKey(short)) : "";
+      const twin = spelled && (exact === path || guarded(key)) ? spelled : short && (guarded(key) || guarded(shortKey)) ? (parent ? `${parent}/${short}` : short) : "";
       if (!twin) return true;
-      clashes.push({ path, with: twin.includes("/") || !parent ? twin : `${parent}/${twin}` });
+      clashes.push({ path, with: twin });
       return false;
     });
   }

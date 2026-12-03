@@ -10,7 +10,8 @@ const clash = (listed, changed, configDir) => pathClashes(listed, changed, confi
 test("a pulled name that differs from another only in letter case is a clash, at any depth", () => {
   assert.deepEqual(clash([".obsidian/plugins/p/main.js", ".OBSIDIAN/plugins/p/main.js"], [".OBSIDIAN/plugins/p/main.js"]), [[".OBSIDIAN/plugins/p/main.js", ".obsidian"]]);
   assert.deepEqual(clash([".obsidian/plugins/p/main.js", ".obsidian/Plugins/p/main.js"], [".obsidian/Plugins/p/main.js"]), [[".obsidian/Plugins/p/main.js", ".obsidian/plugins"]]);
-  assert.deepEqual(clash(["Tools/obsidian/sync.json", "TOOLS/obsidian/sync.json"], ["TOOLS/obsidian/sync.json"]), [["TOOLS/obsidian/sync.json", "Tools"]]);
+  assert.deepEqual(clash(["Tools/obsidian/sync.json", "TOOLS/obsidian/sync.json"], ["TOOLS/obsidian/sync.json"]), [["TOOLS/obsidian/sync.json", "Tools/obsidian"]]);
+  assert.deepEqual(clash(["Tools/obsidian/sync.json", "TOOLS/obsidian/new.json"], ["TOOLS/obsidian/new.json"]), [["TOOLS/obsidian/new.json", "Tools/obsidian"]], "a new file in a second spelling of the team settings folder");
   assert.deepEqual(clash(["Notes/Plan.md", "Notes/plan.md"], ["Notes/plan.md"]), [["Notes/plan.md", "Notes/Plan.md"]]);
 });
 
@@ -28,6 +29,12 @@ test("names that Mac or Windows store as one through Unicode form, ignored chara
   assert.equal(clash([".obsidian/plugins/p/main.js", ".obsidian/plugins/p./main.js"], [".obsidian/plugins/p./main.js"]).length, 1, "a trailing dot that Windows drops");
   assert.deepEqual(clash([".obsidian/app.json", "OBSIDI~1/plugins/p/main.js"], ["OBSIDI~1/plugins/p/main.js"]), [["OBSIDI~1/plugins/p/main.js", ".obsidian"]], "the Windows short name of .obsidian");
   assert.deepEqual(clash([".obsidian/plugins/orbit-identity/main.js", ".obsidian/plugins/ORBIT-~1/main.js"], [".obsidian/plugins/ORBIT-~1/main.js"]), [[".obsidian/plugins/ORBIT-~1/main.js", ".obsidian/plugins/orbit-identity"]]);
+});
+
+test("outside the configuration and team settings folders only a second spelling of the same file is a clash, so a stray folder spelling does not stop the team", () => {
+  assert.deepEqual(clash(["Collaboration/state/a.json", "collaboration/old.json", "Collaboration/state/new.json"], ["Collaboration/state/new.json"]), []);
+  assert.deepEqual(clash(["Collaboration/catalog.json", "collaboration/catalog.json"], ["Collaboration/catalog.json"]), [["Collaboration/catalog.json", "collaboration/catalog.json"]]);
+  assert.deepEqual(clash(["Notes/PLAN~1.md", "Notes/Plan for the year.md"], ["Notes/PLAN~1.md"]), [], "short names are judged only where they reach a protected folder");
 });
 
 test("a rename that only changes letter case, a new file beside others and a deletion are no clash", () => {
