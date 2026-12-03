@@ -287,9 +287,13 @@ const viewOptions = {
       names: quarantined.map(path => friendly(String(path).split("/").at(-1).replace(/\.md$/i, ""))).join(language() === "en" ? ", " : "、") }) : "";
     if (quarantined.length) this.quarantineLine.title = quarantined.join("\n");
     const heldCount = this.heldCount(mode);
-    if (this.heldLine) {
+    const heldKey = heldCount ? `${mode}:${heldCount}:${language()}` : "";
+    if (this.heldLine && this.heldLineKey !== heldKey) {
+      this.heldLineKey = heldKey;
+      this.heldLine.replaceChildren();
       this.heldLine.hidden = !heldCount;
-      this.heldLine.textContent = heldCount ? t(mode === "decisions" ? "{count} decisions cannot be read on this device; they show again once they can be read." : "{count} tasks cannot be read on this device; they show again once they can be read.", { count: heldCount }) : "";
+      if (heldCount) require("../../orbit-core/ui/controls").banner(this.heldLine, { tone: "warning", live: true,
+        text: t(mode === "decisions" ? "{count} decisions cannot be read on this device; they show again once they can be read." : "{count} tasks cannot be read on this device; they show again once they can be read.", { count: heldCount }) });
     }
     if (this.diagnosticErrors !== snapshot.errors) {
       this.diagnosticErrors = snapshot.errors;

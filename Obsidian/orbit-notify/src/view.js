@@ -711,7 +711,8 @@ class ReminderView extends ItemView {
     const open = this.rowAction(actor, api, error, (_control, event) => plugin.openCommentThread(actor, row, api, event));
     const archive = this.rowAction(actor, api, error, () => plugin.markActivity(ids, true)), unread = this.rowAction(actor, api, error, () => plugin.markActivity(ids, false));
     const top = node(main, "div", undefined, "orbit-notify-card-top"); main.insertBefore(top, error);
-    const [chip, tone] = activityChip(row), pill = node(top, "span", t(chip), "orbit-ui-chip orbit-notify-kind"); pill.dataset.tone = tone;
+    const [chip, tone] = activityChip(row);
+    controls().chip(top, { text: t(chip), tone }).classList.add("orbit-notify-kind");
     const title = node(top, "span", (thread.document?.path || thread.path || row.path || "").split("/").at(-1).replace(/\.md$/i, "") || t("Untitled"), "orbit-notify-card-title"); this.label(item, title);
     if (thread.path) title.title = thread.path;
     if (thread.document && documentState().DOCUMENT_STATE_LOOKS[thread.document.state]) documentState().documentStateChip(top, thread.document);
