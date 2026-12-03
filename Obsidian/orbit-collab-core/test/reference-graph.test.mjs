@@ -74,12 +74,45 @@ describe("the reference graph", () => {
     assert.deepEqual(cycles.map(finding => finding.keys), [["task:a", "task:b"]]);
   });
 
-  it("keeps a chain node alive through an independent subtask", () => {
+  it("lets a family without pages of its own follow its last page: a parent and a typed subtask go with the only page of their family", () => {
     const records = [task("p", { chain: ["task:s1", "task:s2"] }), task("s1", { refs: ["A.md"] }), task("s2", { home: { path: "Tasks.md", subject: false } })];
     const graph = buildGraph({ documents: [doc("A.md"), doc("Tasks.md")], records });
     const result = plan(graph, { paths: ["A.md"] });
-    assert.deepEqual(result.items.map(item => item.key), ["task:s1"]);
-    assert.equal(evaluate(graph, { removed: new Set(["A.md"]) }).live.get("task:p"), "downstream");
+    assert.deepEqual(result.items.map(item => item.key).sort(), ["task:p", "task:s1", "task:s2"]);
+    assert.deepEqual(result.items.filter(item => item.reason === "chain").map(item => item.key).sort(), ["task:p", "task:s2"]);
+    assert.equal(evaluate(graph, { removed: new Set(["A.md"]) }).dead.get("task:p"), "chain");
+  });
+
+  it("archive chain: a parent whose only page goes takes its subtasks without pages, and none of them is shared", () => {
+    const records = [task("p", { refs: ["P.md"], chain: ["task:a", "task:b"] }), task("a"), task("b")];
+    const graph = buildGraph({ documents: [doc("P.md")], records });
+    const result = plan(graph, { paths: ["P.md"], action: "delete" });
+    assert.deepEqual(result.items.map(item => [item.key, item.reason]).sort(), [["task:a", "chain"], ["task:b", "chain"], ["task:p", "documents"]]);
+    assert.deepEqual(result.shared, []);
+    assert.equal(result.counts.chain.items, 2);
+    assert.deepEqual(byKey(result, "task:a").via, ["task:p"]);
+  });
+
+  it("archive chain: subtasks with pages and a parent without one; the parent stays while one subtask keeps a page", () => {
+    const records = [task("p", { chain: ["task:a", "task:b"] }), task("a", { refs: ["A.md"] }), task("b", { refs: ["B.md"] })];
+    const graph = buildGraph({ documents: [doc("A.md"), doc("B.md")], records });
+    assert.deepEqual(plan(graph, { paths: ["A.md"] }).items.map(item => item.key), ["task:a"]);
+    assert.deepEqual(plan(graph, { paths: ["A.md", "B.md"] }).items.map(item => item.key).sort(), ["task:a", "task:b", "task:p"]);
+  });
+
+  it("archive chain: a prerequisite chain and a ring of related tasks go with the one page they hang on", () => {
+    const chain = buildGraph({ documents: [doc("C.md")], records: [task("x", { chain: ["task:y"] }), task("y", { chain: ["task:z"] }), task("z", { refs: ["C.md"] })] });
+    assert.deepEqual(plan(chain, { paths: ["C.md"] }).items.map(item => item.key).sort(), ["task:x", "task:y", "task:z"]);
+    const ring = buildGraph({ documents: [doc("R.md")], records: [task("r1", { refs: ["R.md"], chain: ["task:r2"] }), task("r2", { chain: ["task:r3"] }), task("r3", { chain: ["task:r1"] })] });
+    assert.deepEqual(plan(ring, { paths: ["R.md"] }).items.map(item => item.key).sort(), ["task:r1", "task:r2", "task:r3"]);
+  });
+
+  it("archive chain: an item with two pages keeps the one that stays and is shared; a family with no page at all is left alone", () => {
+    const graph = buildGraph({ documents: [doc("A.md"), doc("B.md"), doc("Other.md")], records: [task("t", { refs: ["A.md", "B.md"], chain: ["task:u"] }), task("u"), task("free1", { chain: ["task:free2"] }), task("free2")] });
+    const result = plan(graph, { paths: ["A.md"] });
+    assert.deepEqual(result.items, []);
+    assert.deepEqual(result.shared.map(item => [item.key, item.before, item.after]), [["task:t", 2, 1]]);
+    assert.equal(evaluate(graph, { removed: new Set(["A.md", "B.md"]) }).live.get("task:free1"), "independent");
   });
 
   it("marks a decision with a home and a linked page as shared, and collects it with both", () => {
