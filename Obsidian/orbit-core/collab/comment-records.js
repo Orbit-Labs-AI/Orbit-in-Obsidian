@@ -2,7 +2,7 @@
 
 const KINDS = Object.freeze(["frontmatter", "heading", "paragraph", "list", "item", "code", "math", "table", "callout", "quote", "embed", "rule", "footnote", "html", "comment"]);
 const MAX_HEADINGS = 6, MAX_TITLE = 120, SIGNATURE_SIZE = 16;
-const QUOTE_MAX = 1000, END_TEXT = 48, MAX_OFFSET = 1048576, COMMENT_FORMAT = 2;
+const QUOTE_MAX = 1000, END_TEXT = 48, MAX_OFFSET = 1048576;
 const ORIGIN_STATES = Object.freeze(["range", "document", "detached"]);
 const MODES = Object.freeze(["text", "structure"]);
 const HASH = /^[0-9a-f]{64}$/, BLOB = /^[0-9a-f]{40}$/;
@@ -12,7 +12,7 @@ const END_KEYS = "block,context,inner,line,offset,quote";
 const END_BLOCK_KEYS = "headings,index,kind,ordinal";
 const STRUCTURE_KEYS = "count,head,headings,index,info,kind,level,lines,ordinal,signature,size,tail";
 const BLOCKS = new Set([...KINDS, "document"]);
-const FORMAT_FIELDS = Object.freeze(["authors", "agent", "origin", "range"]);
+const AUTHORSHIP_FIELDS = Object.freeze(["authors", "agent"]), PLACEMENT_FIELDS = Object.freeze(["origin", "range"]);
 
 const plain = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 const keysOf = value => Object.keys(value).sort().join(",");
@@ -48,8 +48,4 @@ function validateRange(value) {
   return value;
 }
 
-function commentFormatOf(values) {
-  return values && Array.isArray(values.authors) && values.authors.length ? COMMENT_FORMAT : 1;
-}
-
-module.exports = { KINDS, MAX_HEADINGS, MAX_TITLE, SIGNATURE_SIZE, QUOTE_MAX, END_TEXT, MAX_OFFSET, COMMENT_FORMAT, FORMAT_FIELDS, ORIGIN_STATES, MODES, validateOrigin, validateRange, commentFormatOf };
+module.exports = { KINDS, MAX_HEADINGS, MAX_TITLE, SIGNATURE_SIZE, QUOTE_MAX, END_TEXT, MAX_OFFSET, AUTHORSHIP_FIELDS, PLACEMENT_FIELDS, ORIGIN_STATES, MODES, validateOrigin, validateRange };

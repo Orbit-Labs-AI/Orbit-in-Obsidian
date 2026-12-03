@@ -199,7 +199,7 @@ function renderDiscussion(parent, options = {}) {
   if (!topicKind) throw new Error("Invalid discussion context.");
   prepareLanguage(app);
   const draftStore = drafts instanceof Map ? drafts : (fallbackDrafts.get(app) || (() => { const store = new Map(); if (app && typeof app === "object") fallbackDrafts.set(app, store); return store; })());
-  const peek = Number.isInteger(options.peek) && options.peek >= 0 ? options.peek : 1;
+  const peek = Number.isInteger(options.peek) && options.peek >= 0 ? options.peek : 1, pinRoot = options.pinRoot === true;
   const foldStyle = FOLD_STYLES.includes(options.foldStyle) ? options.foldStyle : "summary";
   const foldedByDefault = options.collapsed !== false;
   const key = `${topicKind}:${topicId}`;
@@ -832,6 +832,7 @@ function renderDiscussion(parent, options = {}) {
     const pinned = new Set([draft.parentId, draft.editId, draft.confirm?.id].filter(Boolean));
     const latest = new Set(live.map((entry, index) => [entry, index]).sort(([a, i], [b, j]) => createdAt(b.record).localeCompare(createdAt(a.record)) || j - i)
       .slice(0, peek).map(([entry]) => entry.record.id));
+    if (pinRoot) { const first = live.find(entry => entry.depth === 0); if (first) latest.add(first.record.id); }
     const foldable = foldStyle !== "none" && live.length > Math.max(peek, 1);
     const foldedNow = foldable && isFolded() && order.every(entry => !pinned.has(entry.record.id) || latest.has(entry.record.id));
     const hiddenReplies = new Set(), moreAfter = new Map();
