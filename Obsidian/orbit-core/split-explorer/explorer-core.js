@@ -2048,6 +2048,7 @@ class SplitExplorerCorePlugin extends Plugin {
           event.preventDefault();
           toggle();
         });
+        (this.markScopes ||= new Map()).set(view, require('./sections').markKeyScope(this.app, markEl));
       }
       let left = null;
       let prevBtn = null;
@@ -2238,6 +2239,8 @@ class SplitExplorerCorePlugin extends Plugin {
   }
 
   unwatchRowResize(view) {
+    this.markScopes?.get(view)?.();
+    this.markScopes?.delete(view);
     const observer = this.rowObservers?.get(view);
     if (observer) {
       observer.disconnect();

@@ -7,6 +7,7 @@ const { createLoadState, isSettledPhase } = require("../../orbit-core/ui/load-st
 const { loadSurface } = require("../../orbit-core/ui/loading");
 const { journalListing, decisionRecords } = require("../../orbit-core/collab/trajectory");
 const { boundDecision } = require("../../orbit-core/collab/notification-links");
+const { HELD_VOTE_TEXT } = require("../../orbit-core/collab/decisions-tally");
 const { voteResult, GRACE_MS } = require("./results");
 const { linksTo } = require("./editing");
 const { element, kitButton, setLabel, chip, uniqueId, clearMarkdown, renderMarkdown } = require("./ui");
@@ -246,6 +247,7 @@ class DecisionCardChild extends MarkdownRenderChild {
     if (tally && shown.status !== "draft") {
       const total = values.eligible?.length || 0;
       element(this.metaEl, "span", total ? t("{count} of {total} voted", { count: tally.voters, total }) : t("{count} voted", { count: tally.voters }));
+      if (tally.held > 0) element(this.metaEl, "span", t(HELD_VOTE_TEXT), "orbit-decisions-held-note");
     }
     if (shown.status === "closed" && shown.outcome) {
       const label = values.options?.find(item => item.id === shown.outcome)?.label || t(shown.outcome === "other" ? "Other" : "Unavailable outcome");

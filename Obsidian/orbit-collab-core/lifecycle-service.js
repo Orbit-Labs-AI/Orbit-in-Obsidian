@@ -19,9 +19,6 @@ const TOPIC_MAX_CHARS = 40;
 const LINK_CACHE_MAX = 5000;
 const STALE_PLANNED_MS = 7 * 86400000;
 const BACKGROUND_SCAN_MS = 86400000;
-const PROVENANCE_SCAN_MAX = 20000;
-const PROVENANCE_GRACE_MS = 86400000;
-const PROVENANCE_COLLECT_MS = 30 * 86400000;
 const TMP_STALE_MS = 86400000;
 const ACTIONS = Object.freeze(["archive", "delete"]);
 const UNDO_STEPS = Object.freeze(["flag", "field", "purge"]);
@@ -885,7 +882,6 @@ class LifecycleService {
     findings.push(...await this.forkedCopies());
     const held = this.heldCount();
     if (held) findings.push({ type: "held-records", count: held, written: "derived" });
-    findings.push(...await this.provenanceOrphans(now));
     const counts = {};
     for (const finding of findings) counts[finding.type] = (counts[finding.type] || 0) + 1;
     span?.end?.({ findings: findings.length, ...counts });
@@ -918,36 +914,9 @@ class LifecycleService {
     return out;
   }
 
-  async provenanceOrphans(now = Date.now()) {
-    const adapter = this.app.vault.adapter, root = place("provenance"), journal = this.plugin.journal, out = [];
-    if (!journal || typeof adapter?.list !== "function") return out;
-    try {
-      if (!await adapter.exists(root)) return out;
-      const files = [];
-      for (const folder of (await adapter.list(root)).folders) {
-        if (!monthFolder(nameOf(folder))) continue;
-        for (const path of (await adapter.list(folder)).files) if (/\.json$/.test(path)) files.push(path);
-        if (files.length >= PROVENANCE_SCAN_MAX) break;
-      }
-      const read = async path => {
-        try {
-          const value = JSON.parse(await adapter.read(path));
-          if (!value || typeof value.entity !== "string" || typeof value.entityId !== "string" || !(now - Date.parse(value.at) > PROVENANCE_GRACE_MS)) return;
-          if (journal.get?.(value.entity, value.entityId) || journal.isCold?.(value.entity, value.entityId) || journal.hidden?.(value.entity, value.entityId)) return;
-          out.push({ type: "orphan-provenance", path, kind: value.entity, id: value.entityId, at: value.at, written: "derived" });
-        } catch {}
-      };
-      for (let at = 0; at < files.length && at < PROVENANCE_SCAN_MAX; at += READ_BATCH) await Promise.all(files.slice(at, at + READ_BATCH).map(read));
-    } catch {}
-    return out;
-  }
-
-  async collect({ dryRun = true, shared = false } = {}) {
-    if (typeof dryRun !== "boolean" || typeof shared !== "boolean") throw new Error(t("lifecycle.collect takes dryRun and shared (true or false)."));
-    if (shared && !this.plugin.isAdmin?.(this.actor())) throw new Error(t("Only a maintainer can collect shared records."));
+  async collect({ dryRun = true } = {}) {
+    if (typeof dryRun !== "boolean") throw new Error(t("lifecycle.collect takes dryRun (true or false)."));
     const report = await this.scan();
-    const holding = this.heldCount() > 0;
-    const provenance = shared && !holding ? report.findings.filter(finding => finding.type === "orphan-provenance" && Date.now() - Date.parse(finding.at) > PROVENANCE_COLLECT_MS).map(finding => finding.path) : [];
     const disposable = report.findings.filter(finding => finding.written === "derived" && ["orphan", "dangling", "stale-operation"].includes(finding.type) && ["position"].includes(finding.kind || "") && !this.heldKey(finding.owner) && !this.heldKey(finding.target));
     const temporary = [];
     try {
@@ -958,20 +927,15 @@ class LifecycleService {
         if (Date.now() - (stat?.mtime || 0) > TMP_STALE_MS) temporary.push(path);
       }
     } catch {}
-    const plan = { positions: disposable.map(finding => finding.id), temporary, provenance, kept: report.findings.filter(finding => !disposable.includes(finding)).length - provenance.length };
+    const plan = { positions: disposable.map(finding => finding.id), temporary, kept: report.findings.filter(finding => !disposable.includes(finding)).length };
     if (dryRun) return { dryRun: true, ...plan, findings: report.counts };
-    let positions = 0, removed = 0, records = 0;
-    if (provenance.length) {
-      this.plugin.workspaceService.assertWrite();
-      const resume = await this.pauseSync();
-      try { for (const path of provenance) { try { await this.app.vault.adapter.remove(path); records++; } catch {} } } finally { await resume?.(); }
-    }
+    let positions = 0, removed = 0;
     if (plan.positions.length && typeof this.plugin.workspaceService?.setBoardLayout === "function") {
       try { const result = await this.plugin.workspaceService.setBoardLayout({ nodes: [] }); positions = result?.changed ? plan.positions.length : 0; } catch {}
     }
     for (const path of temporary) { try { await this.app.vault.adapter.remove(path); removed++; } catch {} }
-    this.logger()?.info?.("lifecycle.collect", { positions, temporary: removed, provenance: records, left: plan.kept });
-    return { dryRun: false, positions, temporary: removed, provenance: records, left: plan.kept };
+    this.logger()?.info?.("lifecycle.collect", { positions, temporary: removed, left: plan.kept });
+    return { dryRun: false, positions, temporary: removed, left: plan.kept };
   }
 
   async backgroundScan() {

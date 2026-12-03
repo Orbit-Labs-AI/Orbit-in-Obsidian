@@ -676,12 +676,14 @@ class OrbitProjectsPlugin extends Plugin {
 
   async answerRequest(input) {
     if (!input || typeof input !== "object" || Array.isArray(input) || typeof input.operation !== "string") throw requestErrors().requestRefusal("Provide a JSON request object with an operation.", "INVALID_ARGUMENT");
-    const allowed = { "projects.list": ["operation"], "projects.set": ["operation", "projects"], "projects.status": ["operation"] }[input.operation];
+    const { PROJECTS_REQUEST_FIELDS } = require("./request-fields");
+    const allowed = Object.hasOwn(PROJECTS_REQUEST_FIELDS, input.operation) ? PROJECTS_REQUEST_FIELDS[input.operation] : null;
     if (!allowed) throw requestErrors().requestRefusal("Unknown Orbit Projects operation. Use projects.list, projects.set or projects.status.", "UNKNOWN_OPERATION");
     const unknown = Object.keys(input).filter(key => !allowed.includes(key));
     if (unknown.length) throw requestErrors().requestRefusal(`Unknown ${input.operation} fields: ${unknown.join(", ")}.`, "INVALID_ARGUMENT");
     if (input.operation === "projects.list") return { projects: this.projects(), problem: this.bindingsProblem };
     if (input.operation === "projects.set") return { projects: await this.setProjects(input.projects) };
+    if (input.operation !== "projects.status") throw requestErrors().requestRefusal(`Unknown Orbit Projects operation: ${input.operation}`, "UNKNOWN_OPERATION");
     const state = this.connection.state(), counts = {};
     for (const project of this.projects()) {
       const count = kind => { const items = this.dataLayer?.list({ repo: project.repo, kind, state: "open" }).items; return Array.isArray(items) ? items.length : null; };

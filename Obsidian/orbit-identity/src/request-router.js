@@ -191,9 +191,16 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
       if (!sameHeads(plugin.api.get("task", args.id)?.heads, args.expectedHeads)) throw requestErrors().requestRefusal(t("The task changed since you read it. Query it again and decide on the new state."), "CONFLICT");
       return plugin.api.mutate("task", args.id, args.patch, { expectedHeads: args.expectedHeads });
     }
-    case "task.toggle":
+    case "task.toggle": {
       await assertTaskWriteAccess(plugin, args.id);
+      if (args.done !== undefined) {
+        if (typeof args.done !== "boolean") throw requestErrors().requestRefusal(t("done is true or false: the state the task should have."), "INVALID_ARGUMENT");
+        const task = plugin.api.get("task", args.id);
+        if (!task) throw requestErrors().requestRefusal(t("Task no longer exists; update cannot create it."), "NOT_FOUND");
+        if ((task.values?.status === "done") === args.done) return task;
+      }
       return plugin.workspaceService.toggleTask(args.id, args.expectedHeads);
+    }
     case "task.accept":
       await assertTaskWriteAccess(plugin, args.id);
       return plugin.workspaceService.promote(args.id, args.values);
@@ -203,7 +210,7 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
     case "history.query": return plugin.workspaceService.history(args.id, args.limit || 50);
     case "lifecycle.impact": return plugin.referencesService().impact({ action: args.action ?? "archive", paths: args.paths, choices: args.choices ?? {} });
     case "lifecycle.scan": return plugin.referencesService().scan();
-    case "lifecycle.collect": return plugin.referencesService().collect({ dryRun: args.dryRun ?? true, shared: args.shared ?? false });
+    case "lifecycle.collect": return plugin.referencesService().collect({ dryRun: args.dryRun ?? true });
     case "lifecycle.settle": return plugin.referencesService().settle({ choices: args.choices ?? {}, dryRun: args.dryRun ?? true, agent: args.agent ?? null });
     case "document.archive": return plugin.referencesService().apply({ action: "archive", paths: args.paths, choices: args.choices ?? {}, to: args.to ?? "", dryRun: args.dryRun ?? true, agent: args.agent ?? null });
     case "document.delete": return plugin.referencesService().apply({ action: "delete", paths: args.paths, choices: args.choices ?? {}, dryRun: args.dryRun ?? true, agent: args.agent ?? null });

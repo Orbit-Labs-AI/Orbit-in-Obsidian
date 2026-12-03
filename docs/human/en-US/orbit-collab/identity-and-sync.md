@@ -1,6 +1,6 @@
 ---
 added: 2026-11-15
-updated: 2026-11-22
+updated: 2026-12-03
 origin: agent
 status: review
 ---
@@ -35,6 +35,14 @@ Maintainers manage the active roster through **Orbit Identity** settings or the 
 For every Markdown note, **Orbit Identity** tracks both the original creator and subsequent contributors, normalizing YAML metadata cleanly when asked while distinguishing human-authored pages from agent-drafted pages (`origin: agent`).
 
 From development build 0.1.0-dev.17, a page shows seven properties only: `added`, `updated`, `Author` (everyone who created or edited it; `agent` marks a page an agent wrote for people), `Owner` (the one person in charge, handed on by the owner or a maintainer), `Agent` (the harness and model, such as `Pi · Opus 5.5`), `Reviewer` (people) and `Types` (`State`, `Changelog`, `Log`, `Research`, `Summary`). Review progress shows as the color of the callout at the top of the page (red waiting, yellow changes requested, blue revised, green approved); the plugins keep the rest of their state to themselves. Existing pages switch to this form when a maintainer runs the one-time migration.
+
+The people properties (`Author`, `Owner`, `Reviewer`) show members by name. Choose people with the mouse, or press Enter or Tab on the property's name to reach its people control by keyboard; after a choice the focus returns there, and the field changes in place without flashing, also while a sync brings someone else's change.
+
+### First Start: the Getting Started Guide and the Tour
+
+On a member's first start, **Orbit Identity** opens **Getting started** in the main window: what Orbit Collab is, the plugins that arrived, and a short list of first steps that tick themselves. A member who joins an existing team gets a short path (identity, sync, notifications, the tour, a first task); the person who sets up a vault without maintainers gets the setup path, where **Work alone for now** is a real choice and sharing the vault can wait. **Show me around** starts a tour that points at the real controls (the panes of Split View, the Board, notifications, comments and decisions); Enter goes on, Escape ends it, and the tour resumes where it stopped on this device.
+
+Closing the guide is remembered for your account, so it never comes back unasked; a guide that was never closed opens again at the next start. Open it again from the command palette (**Open the getting started guide**, **Show me around: a tour of the interface**) or from **Settings → Orbit Identity → New members**. While the guide is open, a waiting plugin update waits too; the guide says so, and the update installs once you close it.
 
 ## Folder Ownership and Access Rules
 

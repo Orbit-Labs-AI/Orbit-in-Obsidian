@@ -50,13 +50,13 @@ const OPERATION_FIELDS = Object.freeze({
   "history.compact": Object.freeze(["dryRun"]),
   "task.create": Object.freeze(["values"]),
   "task.update": Object.freeze(["id", "patch", "expectedHeads"]),
-  "task.toggle": Object.freeze(["id", "expectedHeads"]),
+  "task.toggle": Object.freeze(["id", "expectedHeads", "done"]),
   "task.accept": Object.freeze(["id", "values"]),
   "task.link": Object.freeze(["id", "taskId", "expectedHeads"]),
   "task.unlink": Object.freeze(["id", "taskId", "expectedHeads"]),
   "lifecycle.impact": Object.freeze(["action", "paths", "choices"]),
   "lifecycle.scan": Object.freeze([]),
-  "lifecycle.collect": Object.freeze(["dryRun", "shared"]),
+  "lifecycle.collect": Object.freeze(["dryRun"]),
   "lifecycle.settle": Object.freeze(["choices", "dryRun", "agent"]),
 });
 

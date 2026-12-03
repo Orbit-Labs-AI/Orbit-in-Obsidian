@@ -2,7 +2,6 @@
 
 const requestErrors = () => require("../../orbit-core/runtime/request-errors");
 
-const STATS_FIELDS = Object.freeze(["operation", "days", "refresh", "series", "keywords"]);
 const STATS_REQUEST_RANGES = Object.freeze([7, 30, 90, 365]);
 
 const unloadingError = () => Object.assign(new Error("Orbit Notify is unloading."), { code: "ORBIT_STATS_STOPPED" });
@@ -47,4 +46,4 @@ class Stats {
   }
 }
 
-module.exports = { Stats, STATS_FIELDS };
+module.exports = { Stats };
