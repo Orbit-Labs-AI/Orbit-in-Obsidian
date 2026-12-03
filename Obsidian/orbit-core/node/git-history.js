@@ -710,10 +710,10 @@ class GitHistory {
           if (index >= list.length) throw unexpected("cat-file");
           const spec = list[index];
           if (/ (?:missing|ambiguous)$/.test(header)) { results.set(spec, { missing: true }); index++; continue; }
-          const match = /^(?:[0-9a-f]{40}|[0-9a-f]{64}) (\S+) (\d+)$/.exec(header);
+          const match = /^([0-9a-f]{40}|[0-9a-f]{64}) (\S+) (\d+)$/.exec(header);
           if (!match) throw unexpected("cat-file");
-          const type = match[1], size = Number(match[2]);
-          if (check) { results.set(spec, type === "blob" ? { present: true, size } : { missing: true }); index++; continue; }
+          const type = match[2], size = Number(match[3]);
+          if (check) { results.set(spec, type === "blob" ? { present: true, size, id: match[1] } : { missing: true }); index++; continue; }
           body = { spec, type, size, remaining: size + 1, keep: type === "blob" && (size <= this.maxBlob || (head !== null && size > head)), parts: [], kept: 0 };
         }
       };

@@ -545,7 +545,7 @@ class TweetCardPlugin extends Plugin {
       throw agentError('Provide a JSON request object with an operation.', 'invalid');
     }
     const fields = Object.hasOwn(AGENT_FIELDS, input.operation) ? AGENT_FIELDS[input.operation] : null;
-    if (!fields) throw agentError('Unknown Orbit Cards operation. Use cards.switch, cards.resize or cards.refresh.', 'invalid');
+    if (!fields) throw agentError('Unknown Orbit Cards operation. Use cards.switch, cards.resize or cards.refresh.', 'UNKNOWN_OPERATION');
     const unknown = Object.keys(input).filter((key) => !fields.includes(key));
     if (unknown.length) throw agentError(`Unknown ${input.operation} fields: ${unknown.join(', ')}.`, 'invalid');
     if (typeof input.path !== 'string' || !/\.md$/i.test(input.path)) throw agentError('Give the path of a Markdown note in the vault.', 'invalid');
@@ -567,7 +567,7 @@ class TweetCardPlugin extends Plugin {
       }
       return { changed: await resizeNoteLine(this, input.path, input.line, input.width) };
     }
-    throw agentError('Unknown Orbit Cards operation.', 'invalid');
+    throw agentError('Unknown Orbit Cards operation.', 'UNKNOWN_OPERATION');
   }
 }
 

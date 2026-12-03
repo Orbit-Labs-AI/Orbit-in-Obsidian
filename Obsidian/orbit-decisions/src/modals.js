@@ -16,6 +16,8 @@ const { PRIORITY_ORDER, PRIORITY_LABELS, PRIORITY_TONES, PRIORITY_RANK, STATUS_L
 const { queued, provider, canPickMembers, requireIdentity } = require("./providers");
 const { taskChooser, checkTask } = require("./tasks");
 const { referenceId, decisionBlock, insertBlock } = require("./blocks");
+const { decisionDocuments } = require("./decision-documents");
+const { documentStateChip, documentStateKey } = require("../../orbit-core/collab/document-state");
 
 const PRESETS = {
   yesno: { labels: ["Yes", "No"], ids: ["yes", "no"] },
@@ -51,7 +53,7 @@ const DECISION_GROUPS = Object.freeze([
   Object.freeze({ key: "closed", label: "Closed", empty: "No closed decisions yet.", open: false }),
   Object.freeze({ key: "archived", label: "Archived", empty: "", open: false }),
 ]);
-const BROWSE_EVENTS = Object.freeze(["orbit-collab:changed", "orbit-identity:changed", "orbit-language:changed", "orbit-identity:lifecycle", "orbit-reviews:changed"]);
+const BROWSE_EVENTS = Object.freeze(["orbit-collab:changed", "orbit-identity:changed", "orbit-language:changed", "orbit-identity:lifecycle", "orbit-references:changed", "orbit-reviews:changed"]);
 const BROWSE_PEOPLE_SHOWN = 3;
 const MAX_TIMER_MS = 2147483647;
 const DEADLINE_SETTLE_MS = 25;
@@ -153,6 +155,8 @@ class OpenDecisionModal extends Modal {
     const older = olderDecisions(api);
     this.api = api;
     this.reviews = reviewsByDecision(this.app);
+    const documents = decisionDocuments(this.plugin);
+    this.documents = new Map(records.map(record => [record.id, documents.of(record, this.reviews?.get(record.id))]));
     this.members = membersKey(api);
     this.votes = new Map(records.filter(record => !record.archived).map(record => [record.id, voteState(api, record)]));
     this.countEl.textContent = api ? t("{count} decisions", { count: records.length }) : "";
@@ -183,7 +187,7 @@ class OpenDecisionModal extends Modal {
     const vote = this.votes.get(record.id), review = this.reviews?.get(record.id);
     return JSON.stringify([record.heads, hasConflicts(record), record.archived ? [record.archived.at || "", record.archived.derived || ""] : null,
       vote ? [vote.phase, vote.deadline, Boolean(vote.counting), vote.waiting || "", vote.outcome || "", vote.extensions || 0, vote.unanswered || "", Boolean(vote.result?.other), Boolean(vote.result?.empty)] : null,
-      review ? [review.state, review.round] : null, this.members, language()]);
+      review ? [review.state, review.round] : null, documentStateKey(this.documents?.get(record.id)), this.members, language()]);
   }
 
   createRow(list, record) {
@@ -210,6 +214,7 @@ class OpenDecisionModal extends Modal {
     const marks = kit.cell(row, "mod-chips orbit-decisions-row-marks");
     if (note) chip(marks, note.text, note.tone, "orbit-decisions-state-note");
     if (review) chip(marks, t("Page review"), "cyan", "orbit-decisions-review-chip");
+    documentStateChip(marks, this.documents?.get(record.id), { size: "m" });
     const priority = priorityOf(values);
     if (priority !== "none" && state.state !== "closed") chip(marks, t(PRIORITY_LABELS[priority]), PRIORITY_TONES[priority], "orbit-decisions-priority");
     const people = kit.cell(row, "mod-icon orbit-decisions-people");

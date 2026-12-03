@@ -11,6 +11,7 @@ const { queued, provider, followPage, followedLinks, canOpenTask, openLinkedTask
 const { checkTask } = require("../tasks");
 const { decisionChip } = require("../card");
 const kit = require("../../../orbit-core/collab/ui-kit");
+const { documentStates, documentStateChip, DOCUMENT_STATE_LOOKS } = require("../../../orbit-core/collab/document-state");
 
 class DecisionLinks {
   renderSuperseded(incoming) {
@@ -33,7 +34,7 @@ class DecisionLinks {
     return this.plugin.openDecision(id);
   }
 
-  linkRow(link, api, incoming = false, record = null) {
+  linkRow(link, api, incoming = false, record = null, states = null) {
     const app = this.plugin.app, row = { kind: link.kind, target: link.target, relation: link.relation, incoming };
     if (link.kind === "task") {
       const task = api?.get?.("task", link.target);
@@ -41,8 +42,9 @@ class DecisionLinks {
       if (task && canOpenTask(app, api, link.target)) row.open = () => openLinkedTask(app, api, link.target);
     } else if (link.kind === "page") {
       const target = row.target = followPage(api, link.target), file = app.vault?.getAbstractFileByPath?.(target), slash = target.lastIndexOf("/");
+      const known = states?.stateOf(target);
       Object.assign(row, { label: "Page", tone: LINK_TONES.page, title: target.slice(slash + 1).replace(/\.md$/i, ""), meta: slash > 0 ? target.slice(0, slash) : "",
-        missing: !(file instanceof TFile) });
+        missing: !(file instanceof TFile), document: DOCUMENT_STATE_LOOKS[known?.state] ? { state: known.state, path: known.path } : null });
       if (file instanceof TFile) row.open = async () => { await this.plugin.openPage(target); this.closeDialog?.(); };
     } else {
       const other = record || api?.get?.("decision", link.target);
@@ -55,7 +57,8 @@ class DecisionLinks {
 
   renderLinks(values, decision, api, incoming, writable) {
     const editable = writable && Boolean(this.format2) && Boolean(this.manages) && !this.archived && !this.review;
-    const rows = [...outgoingLinks(values).map(link => this.linkRow(link, api)),
+    const states = documentStates(this.plugin.app);
+    const rows = [...outgoingLinks(values).map(link => this.linkRow(link, api, false, null, states)),
       ...incoming.map(entry => this.linkRow({ kind: "decision", target: entry.record.id, relation: entry.relation }, api, true, entry.record))];
     const show = rows.length > 0 || editable;
     this.linksEl.hidden = !show;
@@ -82,6 +85,7 @@ class DecisionLinks {
       const title = element(line, "span", row.open ? undefined : row.title, `orbit-decisions-link-title${row.missing ? " is-missing" : ""}`);
       if (row.open) setLabel(kitButton(title, "", () => this.plugin.guard(row.open, this.linksStatus), { mods: ["link"] }), row.title);
       if (row.meta) element(line, "span", row.meta, "orbit-decisions-link-meta");
+      if (row.document) documentStateChip(line, row.document, { size: "m" });
       if (row.status) chip(line, row.status.text, row.status.tone, "orbit-decisions-link-status");
       if (editable && !row.incoming) {
         const remove = iconButton(line, "x", t("Remove {name}", { name: row.title }),

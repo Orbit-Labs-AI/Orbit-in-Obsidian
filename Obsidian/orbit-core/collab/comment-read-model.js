@@ -8,7 +8,8 @@ const { parseStructure, blockAt, headingsAt } = require("./structure");
 const THREAD_PAGE_MAX = 100, THREAD_PAGE_DEFAULT = 50;
 const STATES = Object.freeze(["open", "resolved", "all"]);
 const WRITERS = Object.freeze(["agent", "human", "any"]);
-const FILTER_KEYS = Object.freeze(["path", "state", "author", "writer", "since", "limit", "cursor"]);
+const DOCUMENTS = Object.freeze(["live", "archived", "deleted", "any"]);
+const FILTER_KEYS = Object.freeze(["path", "state", "author", "writer", "since", "limit", "cursor", "document"]);
 const LOGIN = /^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
 
 const conflicted = record => Object.keys(record?.conflicts || {}).length > 0;
@@ -19,18 +20,13 @@ function genesisOf(record) {
   return history.find(event => !event?.parents?.length) || history[0] || null;
 }
 
-function provenanceAt(provenanceOf, record, event) {
-  const value = event ? provenanceOf(event.id) : null;
-  return value && value.entity === "comment" && value.entityId === record.id && value.actor === event.actor && value.at === event.at ? value : null;
-}
-
 function agentOf(value) {
   const agent = value?.agent ? normalizeAgent(value.agent) : null;
   return agent ? { harness: agent.harness, model: agent.model } : null;
 }
 
-function originModel(record, genesis, value) {
-  const origin = record.values.origin || value?.origin;
+function originModel(record, genesis) {
+  const origin = record.values.origin;
   if (origin) {
     const placed = origin.state !== "document";
     return { at: genesis?.at || null, recorded: true, version: { hash: origin.version.hash, blob: origin.version.blob }, state: origin.state, quote: origin.quote, length: origin.length,
@@ -44,12 +40,12 @@ function originModel(record, genesis, value) {
   return { at: genesis?.at || null, recorded: false, version: null, state: null, quote: "", length: 0, startLine: null, endLine: null, headings: [], block: null };
 }
 
-function changesOf(record, provenanceOf) {
+function changesOf(record) {
   const out = [];
   for (const event of record.history || []) {
     if (!event?.parents?.length) continue;
-    const patch = event.patch || {}, value = provenanceAt(provenanceOf, record, event), agent = agentOf(value), authors = [...authorsOf(value?.authors, event.actor)];
-    const change = to => out.push({ at: event.at, by: event.actor, authors, to, agent });
+    const patch = event.patch || {}, authors = [...authorsOf(patch.authors, event.actor)], agent = patch.authors ? agentOf(patch) : null;
+    const change = to => out.push({ at: event.at, by: authors[authors.length - 1] || event.actor, authors, to, agent });
     if (Object.hasOwn(patch, "resolved")) change(patch.resolved ? "resolved" : "open");
     if (Object.hasOwn(patch, "deleted")) change(patch.deleted ? "deleted" : "restored");
     if (Object.hasOwn(patch, "text")) change("edited");
@@ -58,16 +54,16 @@ function changesOf(record, provenanceOf) {
   return out;
 }
 
-function commentModel(record, depth, { provenanceOf, reactionsOf }) {
-  const genesis = genesisOf(record), value = provenanceAt(provenanceOf, record, genesis);
+function commentModel(record, depth, { reactionsOf }) {
+  const genesis = genesisOf(record);
   const edits = (record.history || []).filter(event => event?.parents?.length && Object.hasOwn(event.patch || {}, "text"));
   const reactions = reactionsOf(record.id) || {};
   return {
-    id: record.id, parentId: record.values.parentId || null, depth, author: record.values.owner, authors: [...authorsOf(record.values.authors || value?.authors, record.values.owner)], agent: agentOf(record.values.authors ? record.values : value), format: Array.isArray(record.values.authors) ? 2 : 1,
+    id: record.id, parentId: record.values.parentId || null, depth, author: record.values.owner, authors: [...authorsOf(record.values.authors, record.values.owner)], agent: record.values.authors ? agentOf(record.values) : null,
     createdAt: genesis?.at || null, editedAt: edits.length ? edits[edits.length - 1].at : null,
     body: record.values.deleted || conflicted(record) ? "" : String(record.values.text || ""), deleted: Boolean(record.values.deleted), conflicted: conflicted(record),
     heads: [...(record.heads || [])], reactions: { like: reactions.like || 0, dislike: reactions.dislike || 0 },
-    origin: originModel(record, genesis, value), changes: changesOf(record, provenanceOf),
+    origin: originModel(record, genesis), changes: changesOf(record),
   };
 }
 
@@ -110,14 +106,15 @@ function anchorModel(root, location, text, mode, key) {
   };
 }
 
-function threadModel(root, replies, { path, location, text, textKey = "", mode = "text", provenanceOf = () => null, reactionsOf = () => null }) {
-  const options = { provenanceOf, reactionsOf };
+function threadModel(root, replies, { path, location, text, textKey = "", mode = "text", reactionsOf = () => null, document = null }) {
+  const options = { reactionsOf };
   const comments = [commentModel(root, 0, options), ...orderedReplies(root.id, replies).map(([record, depth]) => commentModel(record, depth, options))];
   const times = [root, ...replies].flatMap(record => (record.history || []).map(event => String(event?.at || ""))).filter(Boolean).sort();
   return {
     id: root.id, path, state: root.values.resolved ? "resolved" : "open", deleted: Boolean(root.values.deleted), conflicted: conflicted(root), heads: [...(root.heads || [])],
     createdAt: comments[0].createdAt, lastActivity: times.length ? times[times.length - 1] : comments[0].createdAt,
     anchor: anchorModel(root, location, text, mode, textKey), comments,
+    document: document ? { state: document.state, path: document.path || path, at: document.at || null, by: document.by || null, kept: Boolean(document.kept) } : { state: "unknown", path, at: null, by: null, kept: false },
   };
 }
 
@@ -125,10 +122,11 @@ function threadFilter(filters = {}) {
   if (!filters || typeof filters !== "object" || Array.isArray(filters)) throw coded("Give the filters as an object.", "INVALID_ARGUMENT");
   const unknown = Object.keys(filters).filter(key => !FILTER_KEYS.includes(key) && key !== "operation");
   if (unknown.length) throw coded(`comment.threads takes ${FILTER_KEYS.join(", ")}.`, "INVALID_ARGUMENT");
-  const spec = { path: "", state: "all", author: "", writer: "any", since: "", limit: THREAD_PAGE_DEFAULT, cursor: null };
+  const spec = { path: "", state: "all", author: "", writer: "any", since: "", limit: THREAD_PAGE_DEFAULT, cursor: null, document: "live" };
   if (filters.path !== undefined) { if (typeof filters.path !== "string" || !filters.path || filters.path.length > 1024) throw coded("path names one document of the vault.", "INVALID_ARGUMENT"); spec.path = filters.path; }
   if (filters.state !== undefined) { if (!STATES.includes(filters.state)) throw coded("state is open, resolved or all.", "INVALID_ARGUMENT"); spec.state = filters.state; }
   if (filters.author !== undefined) { if (typeof filters.author !== "string" || !LOGIN.test(filters.author)) throw coded("author is a member's login.", "INVALID_ARGUMENT"); spec.author = filters.author; }
+  if (filters.document !== undefined) { if (!DOCUMENTS.includes(filters.document)) throw coded("document is live, archived, deleted or any.", "INVALID_ARGUMENT"); spec.document = filters.document; }
   if (filters.writer !== undefined) { if (!WRITERS.includes(filters.writer)) throw coded("writer is agent, human or any.", "INVALID_ARGUMENT"); spec.writer = filters.writer; }
   if (filters.since !== undefined) { if (typeof filters.since !== "string" || !Number.isFinite(Date.parse(filters.since))) throw coded("since is an ISO time.", "INVALID_ARGUMENT"); spec.since = new Date(Date.parse(filters.since)).toISOString(); }
   if (filters.limit !== undefined) { if (!Number.isInteger(filters.limit) || filters.limit < 1 || filters.limit > THREAD_PAGE_MAX) throw coded(`limit is 1 to ${THREAD_PAGE_MAX}.`, "INVALID_ARGUMENT"); spec.limit = filters.limit; }
@@ -141,6 +139,9 @@ function threadFilter(filters = {}) {
 }
 
 function threadMatches(thread, spec) {
+  const page = thread.document?.state || "unknown";
+  if ((spec.document || "live") === "live" && !["live", "restored", "unknown"].includes(page) && !thread.document?.kept) return false;
+  if (["archived", "deleted"].includes(spec.document) && page !== spec.document) return false;
   if (spec.state !== "all" && thread.state !== spec.state) return false;
   if (spec.author && !thread.comments.some(comment => comment.authors.includes(spec.author))) return false;
   if (spec.writer === "agent" && !thread.comments.some(comment => agentAuthored(comment.authors))) return false;

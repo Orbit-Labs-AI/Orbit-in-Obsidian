@@ -2,6 +2,7 @@
 
 const { ItemView, MarkdownView, setIcon } = require("obsidian");
 const { t } = require("../../orbit-core/runtime/i18n");
+const { nextFrame } = require("../../orbit-core/runtime/frame");
 const kit = require("../../orbit-collab-core/ui-kit");
 const { chip } = require("../../orbit-core/ui/controls");
 const { leafVisible } = require("../../orbit-core/runtime/visibility");
@@ -14,6 +15,7 @@ const { BLOCK_LABELS } = require("./block-labels");
 const discussion = () => require("../../orbit-collab-core/discussion");
 const liveMarkdown = (...args) => require("../../orbit-collab-core/comment-render").liveMarkdown(...args);
 const agentTags = () => require("../../orbit-collab-core/agent-tags");
+const documentState = () => require("../../orbit-core/collab/document-state");
 const windowed = () => require("../../orbit-core/ui/windowed-list");
 
 function node(parent, tag, className, text) {
@@ -166,6 +168,13 @@ class CommentsSidebarView extends ItemView {
     this.more?.update?.(this.shown.length - Math.min(this.drawn, this.shown.length));
     this.markFocus();
   }
+  focusContent() {
+    const pick = () => this.list?.querySelector(".orbit-comments-card.is-active") || this.list?.querySelector(".orbit-comments-card") || this.searchBox?.input || null;
+    const focus = () => { const target = pick(); if (target && !this.contentEl.contains(this.contentEl.ownerDocument.activeElement)) target.focus({ preventScroll: false }); };
+    focus();
+    nextFrame(this.contentEl.ownerDocument.defaultView, () => { if (this.contentEl.isConnected) focus(); });
+    return Boolean(pick());
+  }
   focusThread(topicId, { scroll = true } = {}) {
     if (!topicId) return false;
     this.focusId = topicId;
@@ -186,23 +195,43 @@ class SidebarCard {
     el.className = "orbit-comments-card"; el.dataset.topicId = id; el.setAttribute("role", "listitem"); el.tabIndex = 0;
     this.top = node(el, "div", "orbit-comments-card-top");
     this.quote = node(el, "div", "orbit-comments-card-quote orbit-ui-markdown");
-    this.people = node(el, "div", "orbit-comments-card-people");
     this.thread = node(el, "div", "orbit-comments-card-thread");
     const actions = node(el, "div", "orbit-comments-card-actions");
+    this.resolveButton = kit.button(actions, { label: t("Mark as resolved"), icon: "check-circle-2", variant: "quiet", size: "small", onClick: () => this.toggleResolved() });
+    this.resolveButton.dataset.action = "resolve";
     this.reveal = kit.button(actions, { label: t("Show in the note"), icon: "locate", variant: "quiet", size: "small", onClick: () => this.open() });
     this.reveal.dataset.action = "reveal";
     el.addEventListener("click", event => { if (!interactive(event.target) && !event.defaultPrevented) this.open(); });
     el.addEventListener("keydown", event => { if (event.target === el && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); this.open(); } });
   }
   open() { this.view.focusId = this.id; this.view.markFocus(); void this.view.plugin.run(() => this.view.plugin.reveal({ topicId: this.id })); }
+  toggleResolved() {
+    const plugin = this.view.plugin, thread = this.thread_;
+    if (!thread) return;
+    void plugin.run(async () => {
+      const api = plugin.requireProvider(), record = api.get("comment", this.id);
+      if (!record) throw new Error(t("This item no longer exists. Refresh to see the current list."));
+      let revision = {};
+      try { revision = api.comments.revision("document", this.id); } catch { revision = {}; }
+      await api.comments.resolve(this.id, !record.values.resolved, { ...revision, expectedHeads: [...record.heads] });
+    });
+  }
   update(thread, api) {
-    const root = thread.comments[0], state = stateOf(thread), members = api?.getMembers?.() || [];
-    const key = JSON.stringify([state, thread.anchor.quote, thread.anchor.original, thread.anchor.headings, thread.anchor.startLine, thread.anchor.endLine, thread.anchor.fallback, root?.authors, root?.agent, root?.author, root?.createdAt, thread.anchor.mode]);
+    const root = thread.comments[0], state = stateOf(thread), members = api?.getMembers?.() || [], actor = api?.getActor?.() || "";
+    this.thread_ = thread;
+    const canResolve = Boolean(root && actor) && (root.author === actor || api?.isAdmin?.(actor) === true);
+    const resolved = thread.state === "resolved";
+    this.resolveButton.hidden = !canResolve || root?.conflicted;
+    const resolveLabel = this.resolveButton.querySelector(".orbit-ui-btn-label");
+    if (resolveLabel) resolveLabel.textContent = t(resolved ? "Reopen" : "Mark as resolved");
+    this.resolveButton.setAttribute("aria-label", t(resolved ? "Reopen" : "Mark as resolved"));
+    const key = JSON.stringify([state, thread.anchor.quote, thread.anchor.original, thread.anchor.headings, thread.anchor.startLine, thread.anchor.endLine, thread.anchor.fallback, root?.authors, root?.agent, root?.author, root?.createdAt, thread.anchor.mode, documentState().documentStateKey(thread.document || {})]);
     if (key !== this.key) {
       this.key = key;
       this.top.replaceChildren();
       const badge = chip(this.top, { text: t(STATE_LABELS[state]), tone: STATE_TONES[state], size: "s" });
       badge.dataset.state = state;
+      if (thread.document) documentState().documentStateChip(this.top, thread.document);
       const meta = node(this.top, "span", "orbit-comments-card-meta");
       const parts = [thread.anchor.mode === "document" ? t("Whole document") : thread.anchor.headings.join(" › "), lines(thread.anchor), thread.anchor.mode === "structure" && BLOCK_LABELS[thread.anchor.block] ? t(BLOCK_LABELS[thread.anchor.block]) : ""].filter(Boolean);
       meta.textContent = parts.join(" · ");
@@ -211,13 +240,10 @@ class SidebarCard {
       this.quote.hidden = !shown;
       this.quote.classList.toggle("is-original", !thread.anchor.quote && Boolean(thread.anchor.original));
       if (shown) { this.preview ||= liveMarkdown(this.view.app, this.view, this.quote, thread.path); void this.preview.update(shown); }
-      this.people.replaceChildren();
-      try { api?.renderPerson?.(this.people, root?.author || "", { members }); } catch {}
-      if (root?.agent) agentTags().renderAgentTags(this.people, { agent: root.agent, authors: root.authors, members });
-      else node(this.people, "span", "orbit-comments-card-author").textContent = discussion().labelOf(members, root?.author || "");
-      this.el.setAttribute("aria-label", [t(STATE_LABELS[state]), meta.textContent, shown ? shown.slice(0, 120) : ""].filter(Boolean).join(", "));
+      const who = root?.agent ? agentTags().agentTagsLabel(root.agent, root.authors) : discussion().labelOf(members, root?.author || "");
+      this.el.setAttribute("aria-label", [t(STATE_LABELS[state]), who, meta.textContent, shown ? shown.slice(0, 120) : ""].filter(Boolean).join(", "));
     }
-    if (!this.discussion) this.discussion = this.view.plugin.renderDiscussion(this.thread, { owner: this.view, topicKind: "document", topicId: this.id, sourcePath: thread.path, drafts: this.view.plugin.drafts, collapsed: true, peek: 2, foldStyle: "link" });
+    if (!this.discussion) this.discussion = this.view.plugin.renderDiscussion(this.thread, { owner: this.view, topicKind: "document", topicId: this.id, sourcePath: thread.path, drafts: this.view.plugin.drafts, initiallyOpen: true, collapsed: true, peek: 2, pinRoot: true, foldStyle: "link" });
   }
   dispose() {
     try { if (typeof this.discussion === "function") this.discussion(); else this.discussion?.dispose?.(); } catch {}

@@ -59,6 +59,7 @@ const { identityStamp } = require("./git-identity");
 const { parentFolders, readsLayout2, syncFileOf, isSyncFile, readTeamState, keptTieBreaker, readDevicesState, buildReadinessSummary, saveTeamPatch, buildReadiness, refreshAdminList, readSyncFileAdmins } = require("./team-admin");
 const { getStoreStatus, migrateStoreLayout, onLayoutSwitched, tidyLegacyStore, configureDiagnosticsSink, writeMissingPropertyTypes, writeStoreCatalog } = require("./store-ops");
 const { dispatchRequest } = require("./request-router");
+const requestErrors = () => require("../../orbit-core/runtime/request-errors");
 
 const POLL_MS = 60000, STORE_EVENT_DELAY_MS = 400, FRESH_MS = 2000;
 const COMPACT_DELAY_MS = 120000, COMPACT_RETRY_MS = 3600000, COMPACT_DAILY_MS = 86400000;
@@ -112,11 +113,11 @@ function relativeSegments(path, allowEmpty = false) {
   if (allowEmpty && path === "") return [];
   if (typeof path !== "string" || !path || path.length > 1024 || path !== path.trim()
     || /[\\:*?"<>|\u0000-\u001f\u007f]/.test(path)) {
-    throw new Error(t("Use a vault-relative path with ordinary folder and file names, separated by /."));
+    throw requestErrors().requestRefusal(t("Use a vault-relative path with ordinary folder and file names, separated by /."), "INVALID_ARGUMENT");
   }
   const segments = path.split("/");
   if (segments.some((part) => !part || part === "." || part === ".." || part !== part.trim() || part.endsWith("."))) {
-    throw new Error(t("Empty segments, traversal, and leading or trailing spaces or dots are not allowed."));
+    throw requestErrors().requestRefusal(t("Empty segments, traversal, and leading or trailing spaces or dots are not allowed."), "INVALID_ARGUMENT");
   }
   return segments;
 }
@@ -215,7 +216,6 @@ class OrbitIdentityPlugin extends Plugin {
       configDir: this.app.vault.configDir,
       logger: this.logger,
       team: () => this.team(),
-      comments: () => require("../../orbit-collab-core/comment-format").commentFormatOf(this),
       fileStat: path => this.app.vault.getAbstractFileByPath(path)?.stat,
       externalTask: id => this.workspaceService.get(id),
       externalDocument: (values, id) => { const service = liveComments(this); return (typeof service?.journalSource === "function" ? service.journalSource(values, id) : service?.sourceFor(values, id)) || null; },
@@ -762,7 +762,7 @@ class OrbitIdentityPlugin extends Plugin {
   }
 
   assertActive() {
-    if (this.disposed || !this.journal) throw new Error(t("Orbit Identity is unavailable. Enable the plugin and try again."));
+    if (this.disposed || !this.journal) throw requestErrors().requestRefusal(t("Orbit Identity is unavailable. Enable the plugin and try again."), "NOT_READY");
   }
 
   getActor() {
@@ -838,7 +838,6 @@ class OrbitIdentityPlugin extends Plugin {
         this.assertActive();
         if (readJournal) {
           await this.readTeam();
-          await require("../../orbit-collab-core/comment-format").readCommentFormat(this);
           await this.readDevices();
           this.assertActive();
           try {
@@ -1077,7 +1076,7 @@ class OrbitIdentityPlugin extends Plugin {
   }
   announceDevice() {
     const run = this.recordDevice();
-    void run.then(() => this.configureDiagnostics()).then(() => require("../../orbit-collab-core/comment-format").recordCapability(this)).catch(() => {});
+    void run.then(() => this.configureDiagnostics()).catch(() => {});
     return run;
   }
 
@@ -1386,8 +1385,9 @@ class OrbitIdentityPlugin extends Plugin {
     return labels.get(login);
   }
 
-  request(request) {
-    return dispatchRequest(this, request, { commentsProvider, liveComments, topicSpec });
+  async request(request) {
+    try { return await dispatchRequest(this, request, { commentsProvider, liveComments, topicSpec }); }
+    catch (error) { throw requestErrors().requestError(error); }
   }
 
   subscribe(listener) {
@@ -1537,20 +1537,20 @@ class OrbitIdentityPlugin extends Plugin {
   }
 
   validateNotePath(path, settings = this.settings, { physical = true } = {}) {
-    if (settings === this.settings && !this.settingsTrusted) throw new Error(t("Local exclusion settings could not be read. Repair and save preferences before file operations."));
+    if (settings === this.settings && !this.settingsTrusted) throw requestErrors().requestRefusal(t("Local exclusion settings could not be read. Repair and save preferences before file operations."), "NOT_READY");
     const segments = relativeSegments(path);
     if (!/\.md$/i.test(path) || segments.some((segment) => segment.startsWith(".") || PROTECTED_FOLDER.test(segment))) {
-      throw new Error(t("Choose a Markdown (.md) path outside hidden, private, and archive folders."));
+      throw requestErrors().requestRefusal(t("Choose a Markdown (.md) path outside hidden, private, and archive folders."), "HIDDEN_PATH");
     }
-    if (!safeNotePath(path)) throw new Error(t("The collaboration protocol does not allow this note path."));
+    if (!safeNotePath(path)) throw requestErrors().requestRefusal(t("The collaboration protocol does not allow this note path."), "HIDDEN_PATH");
     if (physical) assertPhysicalPath(this.app.vault.adapter.getBasePath?.(), path);
     const fold = text => String(text ?? "").normalize("NFC").replace(/\/+$/, "").toLowerCase();
     const lower = fold(path);
     if (settings.excludedFolders.some((folder) => { const f = fold(folder); return Boolean(f) && (lower === f || lower.startsWith(`${f}/`)); })) {
-      throw new Error(t("This path is excluded in Orbit Identity settings."));
+      throw requestErrors().requestRefusal(t("This path is excluded in Orbit Identity settings."), "HIDDEN_PATH");
     }
     if (typeof this.app.metadataCache?.isUserIgnored === "function" && this.app.metadataCache.isUserIgnored(path)) {
-      throw new Error(t("This path is excluded in Obsidian settings."));
+      throw requestErrors().requestRefusal(t("This path is excluded in Obsidian settings."), "HIDDEN_PATH");
     }
     return path;
   }
