@@ -203,7 +203,7 @@ function openImpactDialog(service, { action, paths, impact, to = "", mode = "imp
       if (current.links.length) add(action === "delete" ? t("{count} link(s) show Deleted", { count: current.links.length }) : t("{count} link(s) show Archive", { count: current.links.length }), action === "delete" ? "red" : "gray", "link-2", "links");
       const attachments = current.attachments.collected.length;
       if (attachments) add(t("Attachments: keep {keep} · archive {archive} · delete {delete}", files), "gray", "paperclip", "attachments");
-      add(t("Restorable"), "green", "rotate-ccw", "restore", action === "delete" ? t("Bring the page back from the trash or from Git; Orbit then brings back what went with it.") : t("Restore it from the archive with Restore; Orbit brings back what went with it."));
+      add(t("Restorable"), "green", "rotate-ccw", "restore", action === "delete" ? t("To restore, bring the page back from Obsidian's trash (.trash) or the system trash, or with Git; Orbit then brings back what went with it.") : t("To restore, choose Restore with what went with it… in the archived page's menu, or run the command Restore this archived document; Orbit brings back what went with it."));
       const details = box.createEl("details", { cls: "orbit-lifecycle-details" });
       details.createEl("summary", { cls: "orbit-ui-field-help", text: t("What will happen, in detail") });
       const detail = text => details.createDiv({ cls: "orbit-ui-field-help", text });
@@ -213,7 +213,7 @@ function openImpactDialog(service, { action, paths, impact, to = "", mode = "imp
       if (current.shared.length) detail(action === "delete" ? t("{count} item(s) stay linked to other documents; their link to this one shows Deleted.", { count: current.shared.length }) : t("{count} item(s) stay linked to other documents; their link to this one shows Archive.", { count: current.shared.length }));
       if (attachments) detail(t("Attachments: keep {keep}, archive {archive}, delete {delete}.", files));
       if (current.links.length) detail(action === "delete" ? t("{count} note(s) link here; their links show a Deleted chip.", { count: current.links.length }) : t("{count} note(s) link here; their links show an Archive chip.", { count: current.links.length }));
-      detail(t("Restoring the document brings back what this archives."));
+      detail(action === "delete" ? t("To restore, bring the page back from Obsidian's trash (.trash) or the system trash, or with Git; Orbit then brings back what went with it.") : t("To restore, choose Restore with what went with it… in the archived page's menu, or run the command Restore this archived document; Orbit brings back what went with it."));
       detail(t("History, logs and diagnostics keep their retention; nothing in them is deleted."));
     };
     function fit() {
@@ -345,4 +345,45 @@ function openImpactDialog(service, { action, paths, impact, to = "", mode = "imp
   });
 }
 
-module.exports = { openImpactDialog, reasonText, choicesFor, CATEGORY_ORDER };
+const KIND_COUNT = Object.freeze({ task: "{count} task(s)", decision: "{count} decision(s)", comment: "{count} comment thread(s)", mention: "{count} mention(s)", review: "{count} review(s)" });
+
+function openRestoreDialog(service, { path, plan }) {
+  return new Promise(resolve => {
+    let settled = false;
+    const finish = value => { if (!settled) { settled = true; resolve(value); } };
+    const ops = service.operations().filter(op => (plan?.operations || []).includes(op.id));
+    const byKind = {};
+    for (const op of ops) for (const item of op.items) if (item.choice === "archive" || item.choice === "delete") byKind[item.kind] = (byKind[item.kind] || 0) + 1;
+    const attachments = ops.reduce((sum, op) => sum + op.attachments.filter(entry => entry.done && entry.choice === "archive" && entry.to).length, 0);
+    const moves = Array.isArray(plan?.moves) ? plan.moves : [];
+    const modal = new ImpactModal(service.app, {
+      title: t("Restore {name}", { name: titleOf(path) || path }),
+      onClose: () => finish(false),
+      onOpen: shell => {
+        shell.modalEl.dataset.dialog = "restore";
+        const content = shell.contentEl;
+        const box = content.createDiv({ cls: "orbit-ui-modal-hero" });
+        box.dataset.section = "summary";
+        const line = kit.el(box, "div", "orbit-ui-meta");
+        chip(line, { text: t("{count} page(s) come back", { count: moves.length }), tone: "green", icon: "archive-restore", size: "s" });
+        for (const [kind, count] of Object.entries(byKind)) chip(line, { text: t(KIND_COUNT[kind] || "{count} item(s)", { count }), tone: "gray", size: "s" });
+        if (attachments) chip(line, { text: t("{count} attachment(s)", { count: attachments }), tone: "gray", icon: "paperclip", size: "s" });
+        const list = content.createDiv({ cls: "orbit-ui-modal-section" });
+        for (const move of moves.slice(0, 20)) list.createDiv({ cls: "orbit-ui-field-help", text: t("{from} → {to}", { from: move.from, to: move.to }) });
+        const footer = content.createDiv({ cls: "orbit-ui-modal-footer" });
+        footer.createDiv({ cls: "orbit-ui-spacer" });
+        const cancel = kit.button(footer, { label: t("Cancel"), variant: "quiet", onClick: () => shell.close() });
+        cancel.dataset.action = "cancel";
+        const apply = kit.button(footer, { label: t("Restore"), icon: "archive-restore", variant: "primary" });
+        apply.dataset.action = "apply";
+        const confirm = () => { finish(true); shell.close(); };
+        apply.addEventListener("click", confirm);
+        content.addEventListener("keydown", event => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.isComposing) { event.preventDefault(); confirm(); } });
+        void Promise.resolve().then(() => apply.focus());
+      },
+    });
+    modal.open();
+  });
+}
+
+module.exports = { openImpactDialog, openRestoreDialog, reasonText, choicesFor, CATEGORY_ORDER };

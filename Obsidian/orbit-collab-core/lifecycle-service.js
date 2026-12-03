@@ -758,11 +758,21 @@ class LifecycleService {
     return written;
   }
 
+  restoreMatcher(path) {
+    return doc => doc.path === path || doc.to === path || storeWithin(path, doc.to) || storeWithin(doc.path, path) || Boolean(doc.to && storeWithin(doc.to, path)) || Boolean(doc.to && this.follow(doc.to) === path);
+  }
+
+  restorable(path) {
+    if (typeof path !== "string" || !path || !archivedPath(path, this.app)) return false;
+    const facts = this.facts(), matches = this.restoreMatcher(path);
+    return this.operations().some(op => op.action === "archive" && !facts.reverted.has(op.id) && op.state !== "rolled-back" && op.documents.some(matches));
+  }
+
   async restore({ path = "", operation = "", dryRun = false } = {}) {
     const actor = this.actor();
     if (!actor) throw new Error(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
     const facts = this.facts(), list = this.operations().filter(op => op.action !== "restore" && !facts.reverted.has(op.id) && op.state !== "rolled-back");
-    const matches = doc => doc.path === path || doc.to === path || storeWithin(path, doc.to) || storeWithin(doc.path, path) || (doc.to && this.follow(doc.to) === path);
+    const matches = this.restoreMatcher(path);
     const wanted = operation ? list.filter(op => op.id === operation) : list.filter(op => op.documents.some(matches));
     if (!wanted.length) throw new Error(t("No archive or deletion of {path} can be restored.", { path: operation || path }));
     const moves = [], scope = new Map();
