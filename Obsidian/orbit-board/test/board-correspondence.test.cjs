@@ -221,8 +221,11 @@ test("a decision with a ballot this device cannot read says that its result wait
   f.view.selectTab("tasks", "");
   f.flushRaf();
   f.bumpRevision(() => {});
-  assert.equal(f.view.heldLine.hidden, false, "the Tasks tab says that a task cannot be read on this device");
+  assert.ok(f.view.heldLine?.isConnected, "the Tasks tab says that a task cannot be read on this device");
   assert.match(f.view.heldLine.textContent, /1/);
+  f.identityApi.held = () => ({ records: [] });
+  f.bumpRevision(() => {});
+  assert.equal(f.view.heldLine, null, "the line leaves once everything can be read");
 });
 
 test("a review whose verdict this device cannot read says that the review waits for it", async t => {

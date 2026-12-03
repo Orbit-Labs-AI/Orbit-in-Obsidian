@@ -153,8 +153,6 @@ class OrbitBoardView extends ItemView {
     this.banner.dataset.tone = "warning"; this.banner.setAttribute("role", "status");
     this.quarantineLine = element(root, "div", "orbit-board-quarantine orbit-ui-banner");
     this.quarantineLine.dataset.tone = "warning"; this.quarantineLine.setAttribute("role", "status"); this.quarantineLine.hidden = true;
-    this.heldLine = element(root, "div", "orbit-board-held");
-    this.heldLine.hidden = true;
     this.diagnostics = element(root, "details", "orbit-board-diagnostics");
     element(this.diagnostics, "summary", "", "Diagnostics · originals are never changed by the board");
     this.diagnosticBody = element(this.diagnostics, "pre", "orbit-board-plain");

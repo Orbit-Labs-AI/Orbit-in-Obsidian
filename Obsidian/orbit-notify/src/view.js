@@ -1011,7 +1011,6 @@ class ReminderView extends ItemView {
     if (!reminder) this.context(meta, facts.context);
     if (row.count > 1 && row.kind !== "summary") node(meta, "span", t("+{count} more", { count: row.count - 1 }), "orbit-notify-more");
     if (gone) node(meta, "span", t("Content deleted"), "orbit-notify-gone");
-    else if (target.kind === "page" && target.unavailable && !target.state && target.path) node(meta, "span", t("Page no longer available"), "orbit-notify-gone");
     if (row.delivery === "failed") node(meta, "span", t("Banner not delivered"), "orbit-notify-warning");
     const slot = node(main, "div", undefined, "orbit-notify-excerpt-slot"); main.insertBefore(slot, error);
     const bar = node(main, "div", undefined, "orbit-notify-todo-actions"); main.insertBefore(bar, error);
@@ -1081,7 +1080,10 @@ class ReminderView extends ItemView {
     if (row.reminder) return plainTitle(facts.item || row.reminder.title || "", 120) || t("Untitled");
     if (row.kind === "notice") return activityText(row, "");
     if (target.held) return heldText(target.kind, target.held);
-    if (target.unavailable && !target.gone && target.kind === "page" && (target.state?.path || target.path)) return plainTitle(String(target.state?.path || target.path).split("/").at(-1).replace(/\.md$/i, ""), 120) || t("Page no longer available");
+    if (target.unavailable && !target.gone && target.kind === "page" && (target.state?.path || target.path)) {
+      const name = plainTitle(String(target.state?.path || target.path).split("/").at(-1).replace(/\.md$/i, ""), 120);
+      return !name ? t("Page no longer available") : target.state ? name : `${name} · ${t("Page no longer available")}`;
+    }
     if (target.unavailable && !target.gone) return t(target.kind === "task" ? "Task no longer available" : target.kind === "decision" ? "Decision no longer available" : "Page no longer available");
     const name = plainTitle(facts.note || facts.item || facts.title || "", 120);
     return (facts.section ? `${name} › ${facts.section}` : name) || t("Untitled");

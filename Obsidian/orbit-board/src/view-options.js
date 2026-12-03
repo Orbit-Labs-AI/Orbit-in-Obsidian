@@ -288,12 +288,17 @@ const viewOptions = {
     if (quarantined.length) this.quarantineLine.title = quarantined.join("\n");
     const heldCount = this.heldCount(mode);
     const heldKey = heldCount ? `${mode}:${heldCount}:${language()}` : "";
-    if (this.heldLine && this.heldLineKey !== heldKey) {
+    if ((this.heldLineKey || "") !== heldKey) {
       this.heldLineKey = heldKey;
-      this.heldLine.replaceChildren();
-      this.heldLine.hidden = !heldCount;
-      if (heldCount) require("../../orbit-core/ui/controls").banner(this.heldLine, { tone: "warning", live: true,
-        text: t(mode === "decisions" ? "{count} decisions cannot be read on this device; they show again once they can be read." : "{count} tasks cannot be read on this device; they show again once they can be read.", { count: heldCount }) });
+      this.heldLine?.remove();
+      this.heldLine = null;
+      if (heldCount && this.quarantineLine?.parentNode) {
+        this.heldLine = this.quarantineLine.ownerDocument.createElement("div");
+        this.heldLine.className = "orbit-board-held";
+        this.quarantineLine.after(this.heldLine);
+        require("../../orbit-core/ui/controls").banner(this.heldLine, { tone: "warning", live: true,
+          text: t(mode === "decisions" ? "{count} decisions cannot be read on this device; they show again once they can be read." : "{count} tasks cannot be read on this device; they show again once they can be read.", { count: heldCount }) });
+      }
     }
     if (this.diagnosticErrors !== snapshot.errors) {
       this.diagnosticErrors = snapshot.errors;
