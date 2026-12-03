@@ -41,6 +41,7 @@ const LOADED_AT = Symbol.for("orbit-sync.loaded-at");
 const loadedAt = () => (globalThis[LOADED_AT] ||= new Map());
 
 const TRUST_AUTHORITY_NAMES = new Set(["sync.json", "allowed_signers"]);
+const SIGNED_TEAM_FILES = new Set(["sync.json", "allowed_signers", "collaboration-plugins.json", "team-plugins.json"]);
 const MANIFEST_NAMES = new Set(["collaboration-plugins.json", "team-plugins.json"]);
 const STARTUP_VIEWS_FALLBACK_MS = 1500;
 const HOOK_ROSTER_WAIT_MS = 120000;
@@ -239,6 +240,18 @@ class ConfigSync {
     return Array.isArray(members) ? members : [];
   }
   deviceTrusted() { return !!this.login && this.trustedMaintainers().includes(String(this.login).toLowerCase()); }
+  signedOnly(path) { return Boolean(policy.classify(path, this.configDir)) || this.isTrustAuthorityPath(path, SIGNED_TEAM_FILES); }
+  async signingRequired() {
+    if (!this.git || !this.deviceTrusted()) return false;
+    try {
+      const shared = await this.syncTrustHead(null);
+      const authority = await this.trustAuthority(shared);
+      if (authority?.error) return false;
+      const signers = await trust.loadSigners(this.git, authority, this.members(), { ...this.trustOptions(), context: shared });
+      if (signers?.ignored?.length) this.warnOnce("trust.signers-ignored", { path: signers.path || this.teamPath("allowed_signers"), count: signers.ignored.length });
+      return Boolean(signers?.active && !signers.compromised);
+    } catch { return false; }
+  }
 
   isTrustAuthorityPath(path, names = TRUST_AUTHORITY_NAMES) {
     if (typeof path !== "string" || !path) return false;
@@ -936,6 +949,15 @@ class ConfigSync {
     if (maintainer && this.ready && result.stage.some(path => policy.samePath(path, policy.SYNC_FILE))) {
       void this.serial(async () => { await this.readSync(); this.resolveRole(); this.attempts.clear(); if (this.sync) await this.applyAll({ startup: false }); });
     }
+    const signing = options?.signing;
+    if (maintainer && signing?.required && !signing.usable) {
+      const unsigned = result.stage.filter(path => this.signedOnly(path));
+      result.stage = result.stage.filter(path => !unsigned.includes(path));
+      result.held.push(...unsigned);
+      if (unsigned.length) this.problems.set("signing", signing.failure
+        ? t("Git could not sign on this device ({error}), so changes to the team settings and plugins stay here until it can.", { error: signing.failure })
+        : t("The team requires signed maintainer commits and Git on this device has no SSH signing key, so changes to the team settings and plugins stay here until one is configured."));
+    } else if (!signing?.required || signing.usable) this.problems.delete("signing");
     for (const path of result.held) {
       if (policy.classify(path, this.configDir)?.kind === "managed") this.problems.set(`held-${path}`, t("{path} stays on this device: only {maintainers} change the team settings.", { path, maintainers: this.maintainersLabel() || t("the maintainers") }));
     }

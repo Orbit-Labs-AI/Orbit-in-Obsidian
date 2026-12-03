@@ -8,7 +8,7 @@ const { itemRow, kindIcon, timeCell, syncPanelGroups } = require("./rows");
 const { plainLine } = require("./posts-panel");
 const { BoardModal, kitButton, kitField } = require("./modals");
 
-const noticeTags = () => require("../../orbit-core/collab/notice-tags");
+const agentTags = () => require("../../orbit-core/collab/agent-tags");
 const noticeModel = () => require("../../orbit-core/collab/notices");
 const inlineMark = (parent, options) => require("../../orbit-core/ui/controls").inlineMark(parent, options);
 const NOTICE_GROUPS = Object.freeze([
@@ -72,7 +72,7 @@ const noticesPanel = {
         rowKey: item => `notice:${item.id}`,
         rowSig: item => JSON.stringify([item.id, item.read, item.record.title || "", item.record.body, item.record.to, item.record.authors, item.record.agent || null,
           item.record.to.map(label), label(item.record.by), compact, lang]),
-        renderRow: (body, item) => this.renderNoticeRow(body, item, { icon, tone, actor, label }),
+        renderRow: (body, item) => this.renderNoticeRow(body, item, { icon, tone, actor, label, members: snapshot.members }),
       }];
     });
     syncPanelGroups(this, { ...list, groups, empty: { icon: "messages-square", text: t(this.state.filters.query.trim() || (this.state.filters.assignee && this.state.filters.assignee !== "@me")
@@ -80,7 +80,7 @@ const noticesPanel = {
     this.revealNotice();
   },
 
-  renderNoticeRow(body, item, { icon, tone, actor, label }) {
+  renderNoticeRow(body, item, { icon, tone, actor, label, members }) {
     const app = this.app || this.plugin.app, api = notifyApi(app), record = item.record, key = `notice:${item.id}`;
     const node = itemRow(body, { focusKey: key, className: `orbit-board-notice${item.read ? "" : " is-unread"}`, onOpen: () => this.readNotice(item, true) });
     node.dataset.notice = item.id;
@@ -104,7 +104,7 @@ const noticesPanel = {
     more.dataset.focusKey = `${key}-more`; more.dataset.action = "more"; more.setAttribute("aria-haspopup", "menu");
     node.addEventListener("contextmenu", event => { event.preventDefault(); openMenu(this.plugin, this.noticeMenu(item), event, node, this); });
     const meta = kit.el(kit.cell(node, "mod-detail orbit-board-cell is-meta"), "span", "orbit-ui-meta");
-    if (!noticeTags().agentTags(meta, record)) {
+    if (!agentTags().renderAgentTags(meta, { agent: record.agent, authors: record.authors, members })) {
       const from = kit.el(meta, "span", "orbit-board-notice-from", label(record.by));
       from.setAttribute("aria-label", t("{field}: {value}", { field: t("From"), value: label(record.by) }));
     }

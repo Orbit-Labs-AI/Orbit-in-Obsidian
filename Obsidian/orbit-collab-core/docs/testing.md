@@ -17,6 +17,8 @@ Obsidian. Every run builds its own environment in the system temp folder and rem
 - Debug ports 9350–9359 must be free. Device *i* uses port 9350 + *i*, and the harness refuses to start on a busy port.
   `ORBIT_E2E_PORT_BASE=<port>` (1024 to 65520) moves the block of ten ports, so two runs in separate environments, or a
   run and the [guide's screenshots](#screenshots-for-the-members-guide), can work at the same time.
+- A run shows no window and takes no focus ([how the hosts are isolated](#how-the-hosts-are-isolated)).
+  `ORBIT_E2E_VISIBLE=1` leaves the windows on screen for a person who wants to watch.
 
 ## Running
 
@@ -176,8 +178,7 @@ server: it replaces Orbit Projects' API with a stub that answers from "its cache
 
 ## How the hosts are isolated
 
-`e2e/host.mjs` starts one Obsidian per device with `open -n -g`, so the window stays in the background and does not
-take focus. Each instance gets:
+`e2e/host.mjs` starts one Obsidian per device with `open -n -g -j`. Each instance gets:
 
 - the device's HOME, which keeps it off `~/.obsidian-cli.sock` and the user's settings;
 - `--user-data-dir=<device>/userdata`, `--use-mock-keychain` (no keychain prompt) and its own
@@ -187,6 +188,20 @@ The harness opens the vault from the starter window with `ipcRenderer.sendSync('
 you trust the author of this vault?" dialog. It then enables the plugins and drives the vault window through CDP:
 `Runtime.evaluate` with `awaitPromise`, `Input.insertText` for typing, and `Page.captureScreenshot`. Focus emulation
 keeps editors working while the window is in the background.
+
+A test host shows no window and never becomes the active application. Launching in the background is not enough:
+Obsidian shows each window itself, and showing a window activates the application, which took the keyboard focus from
+the application the user was working in. So, before the first window is shown, the harness installs a small script in
+the host's main process (through `@electron/remote` and `vm.runInThisContext`). The script sets the opacity of every
+window to 0, makes the windows ignore the mouse, hides the application, makes `BrowserWindow.show()` show without
+activating and `focus()` do nothing, and treats every window that the instance creates later (the vault window,
+Settings, pop-out windows) the same way. It leaves the activation policy alone on purpose: macOS force-quits an
+application that is neither regular nor allowed in the background after about 30 seconds (Background Task
+Management), which ended the hosts of two earlier versions of this script. The page does not notice any of it:
+`document.visibilityState` stays `visible`, `document.hasFocus()` stays true, frames run at the display's rate,
+transitions and observers fire, timers are not throttled, and `Page.captureScreenshot` returns the full picture, so
+the scenarios that take screenshots run hidden as well. With `ORBIT_E2E_VISIBLE=1` the windows stay on screen, and a
+host takes the focus whenever one of its windows opens.
 
 Obsidian 1.15 opens its Settings in a separate window when community plugins are turned on. While that window is open
 it is the active window, and every dialog and menu opens there instead of in the vault window, which is why dialogs
@@ -246,9 +261,17 @@ The teardown result of each device is in `results.json`.
 | `startup` | teamhub, perf | maint, bob1 | Measures starts, view opening and switching, typing, propagation between devices in three states of the receiving device, and an idle minute on this build, or on both builds of `--compare`, and checks them against `e2e/perf-budget.json` ([below](#the-startup-scenario)). While no open note holds a `mermaid` or `orbit-folders` block, Obsidian has not loaded Pele. |
 | `stats` | teamhub | maint | The statistics dashboard shows no tile spinner after Orbit Sync, Orbit Projects or Identity reload, reaches one end state after quick range clicks, ends a load that never answers with **Retry**, and keeps the heatmap's data through a resize. |
 | `host-probes` | teamhub | maint | Observations for plugin owners, not claims about the suite: how Reading view renders a fence indented 6 spaces under a task item, and whether a detached `<img>` starts loading. |
+| `qa-reported` | teamhub | maint, bob1 | The defects the maintainer reported in the 0.1.0 round, as checks that fail until their owners fix them (qa-1 to qa-4): with real mouse input through CDP, folding Split View's Agent section keeps the upper/middle boundary within 1 px, unfolding restores its length, a drag of the other boundary while it is folded keeps its length, and the team layout file carries no section dimensions; a requestAnimationFrame recorder finds no frame in which the Author row lacks its people control while the member picker adds a member, Add property suggests `Author`, and the focus stays in the Author row after adding it by keyboard; a note created with `createNewMarkdownFile` while the Agent pane was the last active explorer keeps exactly the seven properties; and a Human page, `AGENTS.md` and an Agent-area page show a history button and a comments button at rest in Live Preview and Reading view. |
+| `qa-board-notify` | teamhub | maint, bob1 | maint seeds a page mention (a commit ten minutes old), a task, a vote with its @ line and a comment that mentions bob, plus a page with only a mention; on bob1 the Board's tabs and Notify's lists classify and count them alike (the vote's @ line is not a second mention, a comment mention sits in one category, a held mention is on both or neither) and Notify's to-dos equal the Board's tasks, reviews and decisions. A frame recorder keyed by `data-key` follows one arrival (a comment and a task in one pull: no row re-created, none drawn twice, no jump over 8 px) and one archive by a real click (the row starts to leave within 100 ms, no jump over 8 px). |
+| `qa-lifecycle` | teamhub | maint, bob1 | Three pages, each with a task (`note`, `links`), a vote and a document comment: after a rename Obsidian's links, the task and the vote follow, and the comment's anchor, `comment.query`, the Board and Notify name only the new path; after a move into `Archive/` the task, the thread, the Board and the vote carry the archived state and a link to the page shows a marker; after a delete the vote records `documentDeleted`, and the task, the comment and Notify keep no live reference. |
+| `qa-bridge` | teamhub | maint, bob1 | The agent CLI (`node agent.mjs --vault --path --input`) against the test instances. Each instance's own CLI switch is turned on (`ipcRenderer.sendSync('cli', true)`, restored afterwards), and the `obsidian` CLI run with the device's HOME must name the device's own vault, or the scenario is `BLOCKED`. Checks the documented invocation, envelope and identity fields, the documented parameters of seven common operations, refusals of paths outside the vault, in `Archive/`, `私有/` and protected folders, of maintainer-only operations for a member, of ranges and lengths, and a code on every refusal. Needs the `obsidian` binary of `/Applications/Obsidian.app` on `PATH`. |
+| `qa-accessibility` | teamhub | maint | Real key events through CDP, roles and names from `Accessibility.getPartialAXTree`: the New task dialog is a modal dialog with its title, and Tab from its title reaches Create without writing tab characters into the description; the keyboard reaches the Author row's choose button and opens the member picker, whose remove button is at least 24 px; the Board's More menu takes the focus and gives it back on Escape; every button of the Board, the inbox and team activity has a name; team activity's focusable rows have a role and a name; nothing moves under `prefers-reduced-motion`. |
+| `qa-visual` | teamhub | maint | The Board's five tabs, team activity, Orbit Projects, the inbox's activity and to-do, Browse decisions, Orbit Sync's status and the owners dialog in the light and the dark theme at 640 and 1,240 px with both sidebars folded: 48 screenshots, and for each nothing sticking out sideways outside scroll containers, no two visible (hit-tested) controls overlapping and no interface text left in English. |
+| `qa-sync-case` | teamhub | maint | A scratch clone adds `ReadMe.md` beside `README.md` with `git update-index` and pushes: maint keeps `README.md`'s bytes, Orbit Sync stops with a status (and an accessible name) that names both spellings, the device syncs again by itself once the second spelling is removed upstream, and `README.md` ends with its original bytes. |
 
 Scenarios of one run share one environment and run in order, so later ones see the earlier ones' commits. Each scenario
-uses its own notes.
+uses its own notes. The `qa-*` scenarios (files 80-86) document defects found in the 0.1.0 round: a failing check whose
+label starts with `qa-<n>` names an open defect, not a broken harness, and passes once its owner's fix lands.
 
 ### The startup scenario
 

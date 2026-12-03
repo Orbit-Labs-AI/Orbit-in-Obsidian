@@ -34,6 +34,7 @@ registerCatalogs([
   () => require("../../orbit-core/locales/collab/decisions"),
   () => require("../../orbit-core/locales/collab/discussion"),
   () => require("../../orbit-core/locales/collab/ui-dialogs"),
+  () => require("../../orbit-core/locales/collab/lifecycle"),
   () => require("../../orbit-core/locales/shared/loading"),
   () => require("../../orbit-core/locales/shared/controls"),
 ]);
@@ -214,6 +215,7 @@ class OrbitIdentityPlugin extends Plugin {
       configDir: this.app.vault.configDir,
       logger: this.logger,
       team: () => this.team(),
+      comments: () => require("../../orbit-collab-core/comment-format").commentFormatOf(this),
       fileStat: path => this.app.vault.getAbstractFileByPath(path)?.stat,
       externalTask: id => this.workspaceService.get(id),
       externalDocument: (values, id) => { const service = liveComments(this); return (typeof service?.journalSource === "function" ? service.journalSource(values, id) : service?.sourceFor(values, id)) || null; },
@@ -271,6 +273,7 @@ class OrbitIdentityPlugin extends Plugin {
       archive: (kind, id, options) => this.flagRecord("archive", kind, id, options),
       unarchive: (kind, id) => this.flagRecord("unarchive", kind, id),
       errors: () => { this.assertActive(); return this.journal.errors(); },
+      held: (kind, id) => { this.assertActive(); return kind === undefined ? this.journal.held() : this.journal.heldRecord(kind, id); },
       isCold: (kind, id) => { this.assertActive(); return this.journal.isCold(kind, id); },
       coldTopics: spec => { this.assertActive(); return this.journal.coldTopics(spec); },
       thaw: spec => this.thaw(spec),
@@ -292,6 +295,19 @@ class OrbitIdentityPlugin extends Plugin {
         history: path => this.lifecycleCall(() => this.lifecycle.history(path), []), deletedPaths: () => this.lifecycleCall(() => this.lifecycle.deletedPaths(), []) }),
       properties: Object.freeze({ ...properties, version: 1, order: properties.ORDER,
         plan: (text, options = {}) => this.extension.planText(typeof text === "string" ? text : "", options?.path) }),
+      references: Object.freeze({ version: 1,
+        linkState: (target, source) => this.referencesService()?.linkState(target, source) || "live",
+        recordState: (kind, id) => this.referencesService()?.recordState(kind, id) || null,
+        impact: input => this.referencesService().impact(input || {}),
+        scan: () => this.referencesService().scan(),
+        collect: input => this.referencesService().collect(input || {}),
+        settle: input => this.referencesService().settle(input || {}),
+        archive: input => this.referencesService().apply({ ...(input || {}), action: "archive" }),
+        delete: input => this.referencesService().apply({ ...(input || {}), action: "delete" }),
+        restore: input => this.referencesService().restore(input || {}),
+        operations: () => this.referencesService()?.operations() || [],
+        register: provider => this.referencesService().registry.register(provider),
+        declarations: () => this.referencesService()?.registry.declarations() || [] }),
     };
     Object.defineProperty(api, "comments", { enumerable: true, get: () => this.disposed ? null : liveComments(this) });
     const reviews = Object.freeze({ version: 1, list: () => this.reviewService.list(), get: path => this.reviewService.get(path),
@@ -316,6 +332,7 @@ class OrbitIdentityPlugin extends Plugin {
         properties: this.api.properties,
         documentLifecycle: this.api.documentLifecycle,
         moves: this.api.moves,
+        references: this.api.references,
       },
     });
 
@@ -374,6 +391,7 @@ class OrbitIdentityPlugin extends Plugin {
     this.register(this.bus.subscribe(["git.head"], detail => this.headMoved(detail)));
     void Promise.resolve(this.workspaceService.whenPublished()).then(() => this.signalMilestone("identity:workspace"));
     this.startDocumentUi();
+    this.startReferences();
     this.textWidth?.start();
     const layoutChecked = watchLayout(this, layout => this.layoutSwitched(layout))();
     this.startJournalPoll();
@@ -396,6 +414,68 @@ class OrbitIdentityPlugin extends Plugin {
   async withGitSlot(work) {
     const release = await this.startup.gitSlot({ signal: this.lifetime.signal });
     try { return await work(); } finally { release(); }
+  }
+
+  referencesService() {
+    if (this.disposed) return null;
+    if (!this.references) {
+      const { LifecycleService } = require("../../orbit-collab-core/lifecycle-service");
+      this.references = new LifecycleService(this);
+    }
+    return this.references;
+  }
+
+  startReferences() {
+    if (this.referencesStarted || this.disposed) return;
+    this.referencesStarted = true;
+    const stateOf = (target, source) => this.referencesService()?.linkState(target, source) || "live";
+    this.registerMarkdownPostProcessor((element, context) => {
+      if (this.disposed || !element?.querySelector?.("a.internal-link, .internal-embed")) return;
+      require("../../orbit-collab-core/link-status").decorateRendered(element, context?.sourcePath || "", stateOf);
+    });
+    this.linkExtensions = [];
+    if (typeof this.registerEditorExtension === "function") this.registerEditorExtension(this.linkExtensions);
+    this.registerEvent(this.app.workspace.on("orbit-references:changed", () => {
+      if (this.disposed) return;
+      require("../../orbit-collab-core/link-status").refreshRendered(this.app, stateOf);
+      this.liveLinks?.refresh();
+    }));
+    this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => this.lifecycleMenu(menu, [file])));
+    this.registerEvent(this.app.workspace.on("files-menu", (menu, files) => this.lifecycleMenu(menu, files)));
+    const signal = this.lifetime.signal;
+    void this.startup.schedule(() => {
+      if (this.disposed || this.lifecycleIntercept) return;
+      this.lifecycleIntercept = require("../../orbit-collab-core/lifecycle-intercept").installIntercept(this.app, {
+        intercept: (action, files, options) => this.referencesService()?.intercept(action, files, options) ?? Promise.resolve("native"),
+        disposed: () => this.disposed,
+      });
+    }, { priority: "user", after: ["identity:actor"], label: "identity:lifecycle-intercept", signal }).catch(() => {});
+    void this.startup.schedule(async () => {
+      const service = this.referencesService();
+      if (!service) return;
+      await service.start();
+      const live = require("../../orbit-collab-core/link-status").liveLinkExtension({ stateOf });
+      if (live && !this.disposed) { this.liveLinks = live; this.linkExtensions.push(live.extension); this.app.workspace.updateOptions?.(); }
+      this.app.workspace.trigger("orbit-references:changed", {});
+      if (!this.disposed) void service.backgroundScan().catch(error => this.logger?.warn?.("lifecycle.background-scan-failed", { error: error?.name || "Error" }));
+    }, { priority: "idle", after: ["identity:journal", "identity:workspace"], label: "identity:lifecycle-operations", signal }).catch(error => this.logger?.warn?.("lifecycle.start-failed", { error: error?.name || "Error" }));
+  }
+
+  lifecycleMenu(menu, files) {
+    const { archivedPath, hiddenPath } = require("../../orbit-collab-core/markdown");
+    const list = (Array.isArray(files) ? files : []).filter(file => typeof file?.path === "string" && file.path && !archivedPath(file.path, this.app) && !hiddenPath(file.path) && !inStore(file.path));
+    if (!list.length || list.length !== (Array.isArray(files) ? files.length : 0) || this.disposed || !this.getActor()) return;
+    menu.addItem(item => item.setTitle(list.length === 1 ? t("Archive with what belongs to it…") : t("Archive {count} items with what belongs to them…", { count: list.length }))
+      .setIcon("archive").onClick(() => { void this.archiveFromMenu(list); }));
+  }
+
+  async archiveFromMenu(files) {
+    const service = this.referencesService();
+    if (!service) return;
+    try {
+      const outcome = await service.intercept("archive", files);
+      if (outcome === "native") await service.apply({ action: "archive", paths: files.map(file => file.path) });
+    } catch (error) { new Notice(messageOf(error)); }
   }
 
   signalMilestone(name) {
@@ -612,6 +692,12 @@ class OrbitIdentityPlugin extends Plugin {
     } });
     this.addCommand({ id: "normalize-all-document-properties", name: t("Normalize all document properties"), callback: () => { if (!this.disposed && this.extension) new (require("./maintenance").NormalizeReportModal)(this).open(); } });
     this.addCommand({ id: "rebuild-caches", name: t("Rebuild caches and clean up"), callback: () => { if (!this.disposed && this.journal) new (require("./maintenance").MaintenanceModal)(this).open(); } });
+    this.addCommand({ id: "archive-document", name: t("Archive this document with what belongs to it"), checkCallback: checking => {
+      const file = this.activeMarkdownFile();
+      if (!file || this.disposed || !this.journal || require("../../orbit-collab-core/markdown").archivedPath(file.path, this.app)) return false;
+      if (!checking) void this.archiveFromMenu([file]);
+      return true;
+    } });
     this.addCommand({ id: "normalize-document-properties", name: t("Normalize document properties"), checkCallback: (checking) => {
       const file = this.activeMarkdownFile();
       if (!this.policyTarget(file) || !this.extension) return false;
@@ -751,6 +837,7 @@ class OrbitIdentityPlugin extends Plugin {
         this.assertActive();
         if (readJournal) {
           await this.readTeam();
+          await require("../../orbit-collab-core/comment-format").readCommentFormat(this);
           await this.readDevices();
           this.assertActive();
           try {
@@ -989,7 +1076,7 @@ class OrbitIdentityPlugin extends Plugin {
   }
   announceDevice() {
     const run = this.recordDevice();
-    void run.then(() => this.configureDiagnostics()).catch(() => {});
+    void run.then(() => this.configureDiagnostics()).then(() => require("../../orbit-collab-core/comment-format").recordCapability(this)).catch(() => {});
     return run;
   }
 
@@ -1273,11 +1360,11 @@ class OrbitIdentityPlugin extends Plugin {
   }
 
   memberList() {
-    const roster = this.workspaceService?.roster, revision = typeof this.journal.revision === "function" ? this.journal.revision() : null;
+    const roster = this.workspaceService?.roster, journal = this.journal, revision = typeof journal?.revision === "function" ? journal.revision() : null;
     const memo = this.membersMemo;
     if (memo && revision !== null && memo.revision === revision && memo.roster === roster) return memo.list;
     const members = new Map((roster || []).map(member => [member.id, { ...member, joined: false }]));
-    for (const record of this.journal.list("member").filter(record => !hasConflicts(record))) {
+    for (const record of (typeof journal?.list === "function" ? journal.list("member") : []).filter(record => !hasConflicts(record))) {
       members.set(record.id, { ...members.get(record.id), id: record.id, label: record.values.label, aliases: [...(record.values.aliases || [])], joined: true });
     }
     const list = Object.freeze([...members.values()].sort((a, b) => a.id.localeCompare(b.id)).map(member => Object.freeze(member)));
@@ -1335,6 +1422,7 @@ class OrbitIdentityPlugin extends Plugin {
 
   journalChanged(detail) {
     if (this.disposed) return;
+    this.noteHeld();
     const keys = Array.isArray(detail?.keys) ? Object.freeze([...detail.keys]) : null;
     const places = Array.isArray(detail?.places) ? Object.freeze([...detail.places]) : null;
     this.changed();
@@ -1344,6 +1432,17 @@ class OrbitIdentityPlugin extends Plugin {
 
   problems() {
     return [...new Set([this.identityError, this.journalError, this.settingsError, this.folderError, this.backgroundError, ...Object.values(this.issues || {})].filter(Boolean))];
+  }
+
+  noteHeld() {
+    let held = null;
+    try { held = this.journal?.held?.() || null; } catch { held = null; }
+    const records = held?.records?.length || 0, files = held?.files?.length || 0;
+    const message = records || files ? t("{records} record(s) and {files} file(s) of the shared log cannot be read on this device and are set aside; see Rebuild caches and clean up.", { records, files }) : "";
+    if (message === this.heldNotice) return;
+    this.heldNotice = message;
+    if (message) this.logger?.info?.("journal.held-summary", { records, files, ignored: held?.ignored?.length || 0 });
+    this.setIssue("journal-held", message && this.isAdmin(this.getActor()) ? new Error(message) : null);
   }
 
   renderStatus() {
@@ -1613,6 +1712,10 @@ class OrbitIdentityPlugin extends Plugin {
     this.unloadStep("access", () => this.access?.dispose());
     this.unloadStep("guide", () => this.guide?.dispose());
     this.unloadStep("journal", () => { void this.journal?.dispose?.()?.catch?.(() => {}); });
+    this.unloadStep("intercept", () => this.lifecycleIntercept?.());
+    this.lifecycleIntercept = null;
+    this.unloadStep("references", () => this.references?.dispose());
+    this.references = null; this.liveLinks = null;
     this.unloadStep("lifecycle", () => this.lifecycle?.dispose());
     this.unloadStep("moves", () => this.moves?.dispose());
     this.unloadStep("snapshot", () => this.statusSnapshot?.dispose());

@@ -350,6 +350,7 @@ test("PERF-03: orbit-comments uses runtime/i18n only, normalizes locales and cov
   };
   instance.addCommand = () => {};
   instance.registerEditorExtension = () => {};
+  instance.registerView = () => {};
   instance.registerMarkdownPostProcessor = () => {};
   instance.addSettingTab = () => {};
   await instance.onload();

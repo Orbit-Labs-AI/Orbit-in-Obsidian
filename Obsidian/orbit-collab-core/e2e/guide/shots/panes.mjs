@@ -2,7 +2,7 @@ import { waitFor, layout } from '../ui.mjs';
 
 const S = {
   row: name => ({ fn: `$ => $.pane(${JSON.stringify(name)})?.querySelector('.split-explorer-row')`, describe: `the row of the ${name} pane` }),
-  agentMark: '.split-explorer-pane-mark',
+  agentMark: '.split-explorer-pane-mark[data-section="agent"]',
   sidebar: $ => { const side = $.q('.workspace-split.mod-left-split'), foot = side && $.q('.workspace-sidedock-vault-profile', side), top = $.pane('upper')?.querySelector('.split-explorer-row');
     const r = side.getBoundingClientRect(), y = (top ? top.getBoundingClientRect().y : r.y) - 6; return { x: r.x, y, width: r.width + 44, height: (foot ? foot.getBoundingClientRect().y : r.bottom) - y }; },
   middle: $ => $.pane('middle'),

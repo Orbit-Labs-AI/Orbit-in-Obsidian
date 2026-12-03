@@ -33,7 +33,53 @@ const PLACE_INFO = Object.freeze({
   catalog: ["json", CATALOG_SCHEMA, "Identity on the maintainers' devices, when it differs", "rewritten when the catalog changes", "This map of the store."],
   explorer: ["jsonl", 1, "Orbit Split View on each device, appended", "one file per device and month", "Orbit Split View's change history <YYYY-MM>/<device>.jsonl: one JSON object per line for a change of the shared sections, order or rules."],
   boards: ["jsonl", 1, "Board on each device, its own file", "rewritten by the device that owns it", "Whiteboard positions default/<login>--<device>.jsonl: one JSON Lines file per device; a device rewrites only its own."],
+  provenance: ["json", 1, "the device that writes the journal event it describes (Comments; any plugin through the journal's provenance option)", "packed with its event: when the journal packs settled topics into a pack, the records of those events move into the provenance pack of the same ID and the loose files are removed; a record whose event no longer exists is ignored by readers and may be collected", "Provenance records <event-id>.json in month folders: who wrote an event through an agent ({harness, model}) and, for comments, the version and passage the comment was written against (origin) and the extended anchor (range)."],
+  provenancePacks: ["json", 1, "Identity (journal packing), one file per journal pack", "kept while the journal pack of the same ID or any of its events is kept", "Provenance packs <pack-id>.json: {schema, pack, records} with the provenance records of the events packed in the journal pack of the same ID."],
+  lifecycle: ["json", 1, "Identity (document lifecycle operations), the device that ran the operation", "kept", "Content-free lifecycle operations <uuid>.json in month folders: an archive, delete or restore of documents with the choice for every affected item and attachment, written before the operation changes anything and completed after it (Document references and lifecycle operations)."],
+  staging: ["tmp", 0, "Identity's journal, the device that writes", "renamed into its place at once; a leftover of an interrupted write is removed after a day by the journal's packing pass", "Temporary files <kind>-<uuid>.json.tmp of journal writes (events, admin receipts, flags, provenance) before they are renamed into place, so an interrupted write never leaves a partial record where builds read."],
+  commentFormat: ["json", 1, "a maintainer, through Orbit Comments' settings or comment.format.set", "kept", "The team's comment format: {schema, format, formatBy, formatAt, changedBy, changedAt}; format 2 writes authors, agent, origin and range in comment records."],
+  capabilities: ["json", 1, "Identity, one file per device", "rewritten when the device's build changes", "Device capability records <login>--<device>.json: {schema, login, device, build, commentFormat, at}, the comment format the device's build reads."],
 });
+const LIFECYCLE = Object.freeze({
+  readme: ["Identity", "nothing", "generated text, unchanged", "never archived", "unchanged", "written again when missing"],
+  scope: ["Board settings", "watched and excluded folder paths", "kept as written; a renamed folder needs a new scope", "unchanged", "unchanged", "the default scope applies"],
+  team: ["Identity's admins", "nothing", "unchanged", "unchanged", "unchanged", "defaults apply"],
+  members: ["Identity, derived", "logins", "unchanged", "unchanged", "unchanged", "derived again from the roster"],
+  memberFolders: ["Identity, one file per login", "member and weekly folder paths", "a managed folder move updates the map; the pending operation records it", "unchanged", "unchanged", "the map is written again at the next start"],
+  tasks: ["Board and agents", "related notes, parent, blocking and related tasks, decisions", "the task note moves; its links follow Path moves when read", "the impact dialog sets orbit_archived when a task note loses its last note", "the operation that archived it removes the flag", "never deleted by the lifecycle"],
+  tasksBase: ["builds before 0.1.0-dev.8", "the tasks folder", "unchanged", "unchanged", "unchanged", "no longer written"],
+  decisions: ["Decisions", "its decision", "kept with its decision", "follows its decision", "follows its decision", "trashed with a deleted decision and recreated by a restore"],
+  canvases: ["Board", "tasks and notes as file nodes", "Obsidian updates file nodes", "a snapshot is an attachment of no note: the collection scan lists it", "unchanged", "unchanged"],
+  releases: ["a maintainer", "nothing", "unchanged", "unchanged", "unchanged", "unchanged"],
+  events: ["every plugin through the journal", "tasks, decisions, comments, ballots, reactions, documents by path and ID", "records keep their paths; readers follow Path moves and orbit_document_id", "records of archived documents are archived by flag, by derivation or by a lifecycle fact; events are never rewritten", "flags and facts of the operation are undone", "purge receipts hide; events stay"],
+  history: ["Identity", "item IDs and source snapshots", "append-only", "a moved-to-archive observation", "a restored source becomes live again", "a source-deleted observation"],
+  packs: ["Identity", "settled journal topics", "unchanged", "unchanged", "unchanged", "unchanged"],
+  historyPacks: ["Identity", "settled history records", "unchanged", "unchanged", "unchanged", "unchanged"],
+  purged: ["Identity", "comments, decisions and what belongs to them", "unchanged", "unchanged", "a restore removes the receipt", "the receipt is the deletion"],
+  flags: ["Identity", "one record", "unchanged", "an archive writes a flag", "an unarchive removes the record's flags", "unchanged"],
+  admin: ["Identity", "journal events", "unchanged", "unchanged", "unchanged", "unchanged"],
+  documents: ["Identity (document lifecycle)", "deleted pages and the page that holds their orbit_document_id", "immutable facts", "derived from Git", "derived from Git", "derived from Git"],
+  accounts: ["each device of the account", "item and row IDs", "rows follow their items", "marks of gone items expire with their namespace", "marks come back with their items", "marks expire after 30-180 days"],
+  devices: ["Identity, one file per device", "the device and its login", "unchanged", "unchanged", "unchanged", "removed by the maintainers' clean-up after 180 days of silence"],
+  anchors: ["Comments, one file per device and topic", "one comment thread", "the thread's anchor follows its page", "removed by Comments' rules once the thread ends", "kept while the thread is archived", "removed by Comments' rules"],
+  index: ["builds before 0.1.0", "item snapshots", "unchanged", "unchanged", "unchanged", "removed by the maintainers' clean-up"],
+  conflicts: ["Orbit Sync", "the note both members changed", "kept with the old path", "unchanged", "unchanged", "removed by resolving"],
+  reports: ["agents", "anything", "unchanged", "unchanged", "unchanged", "unchanged"],
+  diagnostics: ["Identity on each device", "paths and counts only", "unchanged", "unchanged", "unchanged", "the device removes months that ended more than three months ago"],
+  catalog: ["Identity on the maintainers' devices", "the store's places", "derived", "derived", "derived", "written again when missing"],
+  explorer: ["Orbit Split View on each device", "shared section paths", "rename entries record the move", "unchanged", "unchanged", "one file per device and month"],
+  boards: ["Board on each device", "task IDs", "IDs do not change", "positions of tasks that no longer exist leave at the device's next write", "kept while the task is archived", "as archive"],
+  provenance: ["the device that wrote the journal event", "one journal event by its ID, entity and record", "follows its event, which keeps its IDs", "follows its record: an archived record keeps its provenance", "follows its record", "stays with its hidden event while a deletion receipt holds it; once its record is gone for 30 days a maintainer's collection removes it"],
+  provenancePacks: ["Identity (journal packing)", "the events of one journal pack by their IDs", "follows its events", "follows its events", "follows its events", "kept while any of its events is kept; the collection scan never removes a pack by itself"],
+  lifecycle: ["Identity, the device that ran the operation", "documents by path and orbit_document_id, items by kind and ID, attachments by path", "an operation keeps the paths of its time; documents are followed through Path moves", "an archive operation records the choices and is the document's archive mark", "a restore operation names the operations it undoes; an operation whose documents are all live again no longer applies", "a delete operation is the document's tombstone until Git records the deletion"],
+  notices: ["Notify on the sender's device (the message board, notify.notice, notify.review)", "documents by path, tasks and decisions by ID, as the sender named them", "kept as written: a notice keeps the paths of its time", "unchanged: a notice that names an archived document stays until it expires", "unchanged", "the sender's devices remove a notice 30 days after it expired and Withdraw removes it at once; a deleted document leaves the notice as written"],
+  staging: ["Identity's journal, the device that writes", "one journal write (an event, an admin receipt, a flag or a provenance record) under its temporary name", "none: the file is renamed into its place at once", "never archived", "unchanged", "a leftover of an interrupted write is removed after a day by the journal's packing pass"],
+  commentFormat: ["a maintainer, through Orbit Comments' settings or comment.format.set", "nothing", "unchanged", "never archived", "unchanged", "kept; without it the team writes comment format 1"],
+  capabilities: ["Identity, one file per device", "the device and its login", "unchanged", "unchanged", "unchanged", "rewritten when the device's build changes; the readiness view reads it only beside its device record"],
+});
+const LIFECYCLE_KEYS = Object.freeze(["owner", "references", "rename", "archive", "restore", "delete"]);
+const LOCAL_LIFECYCLE = Object.freeze(["this device", "paths and IDs of the vault", "rebuilt from the vault, Git or the store", "rebuilt", "rebuilt", "rebuilt when missing or damaged"]);
+const lifecycleOf = entry => Object.fromEntries(LIFECYCLE_KEYS.map((key, index) => [key, entry[index]]));
 const LOCAL = Object.freeze([
   { path: "<config>/plugins/orbit-identity/index/<login>.json", format: "json", schema: 1, holds: "This device's index snapshot (history baseline) of an observer, from 0.1.0: {schema, observer, observedAt, items}." },
   { path: "<config>/plugins/orbit-identity/history-entries.json", format: "json", schema: 1, holds: "This device's cache of history record entries, from 0.1.0: {schema, entries: {<file>: [id, at, action, items, taskId, observedBy]}}; rebuilt from the files when missing." },
@@ -45,10 +91,10 @@ const LOCAL = Object.freeze([
 function catalogOf(layout) {
   const places = Object.keys(PLACES).map(key => {
     const [format, schema, writer, retention, holds] = PLACE_INFO[key] || ["json", 0, "", "", ""];
-    return { key, path: `${canonicalRoot(layout)}/${PLACES[key][layout - 1]}`, format, schema, writer, retention, shared: true, holds };
+    return { key, path: `${canonicalRoot(layout)}/${PLACES[key][layout - 1]}`, format, schema, writer, retention, shared: true, holds, lifecycle: LIFECYCLE[key] ? lifecycleOf(LIFECYCLE[key]) : null };
   });
-  return { schema: CATALOG_SCHEMA, layout, root: canonicalRoot(layout), places, local: LOCAL.map(entry => ({ ...entry, shared: false })) };
+  return { schema: CATALOG_SCHEMA, layout, root: canonicalRoot(layout), places, local: LOCAL.map(entry => ({ ...entry, shared: false, lifecycle: lifecycleOf(LOCAL_LIFECYCLE) })) };
 }
 const catalogText = layout => `${JSON.stringify(catalogOf(layout), null, 2)}\n`;
 
-module.exports = { catalogOf, catalogText };
+module.exports = { catalogOf, catalogText, LIFECYCLE_KEYS };

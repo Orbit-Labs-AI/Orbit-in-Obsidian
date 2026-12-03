@@ -633,6 +633,15 @@ test("Identity's journal writes read nothing first while the journal is healthy,
   assert.equal(writes, 1);
 });
 
+test("the member list is empty, not an error, while Identity has no journal yet, as when it is turned on again with a note open", async t => {
+  const host = await createIdentityHost({ files: LAYOUT_2 });
+  t.after(() => host.plugin.unload());
+  assert.equal(host.plugin.journal, undefined);
+  assert.deepEqual(host.plugin.memberList(), []);
+  assert.deepEqual(host.plugin.getMembers(), []);
+  assert.equal(host.plugin.membersMemo ?? null, null, "nothing is remembered before the journal exists");
+});
+
 test("the member list's revision rises when the roster or a member card changes, and orbit-identity:changed fires once for it", async t => {
   const host = await ready({ files: LAYOUT_2 });
   t.after(() => host.plugin.unload());

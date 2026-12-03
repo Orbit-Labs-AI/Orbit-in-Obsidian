@@ -15,7 +15,7 @@ const loadState = () => require("../../orbit-core/ui/load-state");
 const loading = () => require("../../orbit-core/ui/loading");
 const keyed = () => require("../../orbit-core/ui/keyed-list");
 const snapshots = () => require("../../orbit-core/storage/view-snapshot");
-const noticeTags = () => require("../../orbit-core/collab/notice-tags");
+const agentTags = () => require("../../orbit-core/collab/agent-tags");
 const controls = () => require("../../orbit-core/ui/controls");
 registerCatalogs([() => require("../../orbit-core/locales/shared/controls"), () => require("../../orbit-core/locales/shared/overlay")]);
 const { VIEW, HOUR, DAY, NAME, ITEM, SHARE_MIN, PANE_MIN, PANE_STEP, PANES, SETTINGS_URL, NEEDS, STEPS, FEED_STATUS, EPOCH_EVENTS, workspaceQuiet, node, glyph, memberList, platform, record, reviewUi, dueText } = require("./common");
@@ -916,7 +916,7 @@ class ReminderView extends ItemView {
     if (target.path) title.title = target.path;
     const meta = node(main, "div", undefined, "orbit-ui-meta orbit-notify-meta"); main.insertBefore(meta, error);
     const report = row.kind === "agent" ? plugin.noticeOfAgentRow(actor, row) : null;
-    if (report) noticeTags().agentTags(meta, report);
+    if (report) agentTags().renderAgentTags(meta, { agent: report.agent, authors: report.authors, members: data.roster });
     if (row.kind !== "notice") {
       const phrase = node(meta, "span", undefined, "orbit-notify-phrase");
       if (reminder) headline(phrase, reminderText(reminder, NAME, "", facts), displayName(reminder.sender || facts.sender, data.roster, reminder.agent === true), "");
@@ -978,7 +978,7 @@ class ReminderView extends ItemView {
     controls().chip(top, { text: t(everyone ? "Announcement" : "Message"), tone: everyone ? "accent" : "blue" }).classList.add("orbit-notify-kind");
     const title = node(top, "span", notice ? notice.title || plainTitle(notice.body, 120) : t("Notice"), "orbit-notify-card-title"); this.label(item, title);
     const meta = node(main, "div", undefined, "orbit-ui-meta orbit-notify-meta"); main.insertBefore(meta, error);
-    if (!(notice && noticeTags().agentTags(meta, notice))) node(meta, "strong", displayName(row.sender, data.roster), "orbit-notify-actor");
+    if (!(notice && agentTags().renderAgentTags(meta, { agent: notice.agent, authors: notice.authors, members: data.roster }))) node(meta, "strong", displayName(row.sender, data.roster), "orbit-notify-actor");
     const others = notice ? notice.to.filter(login => login !== actor).length : 0;
     node(meta, "span", everyone ? t("To everyone") : others ? t("To you and {count} others", { count: others }) : t("To you"), "orbit-notify-phrase");
     this.time(meta, row.at);

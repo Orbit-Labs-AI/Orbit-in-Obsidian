@@ -123,6 +123,7 @@ export async function bootPlugin(Plugin, app) {
   plugin.manifest = { id: "orbit-comments", version: "0.0.0-test" };
   plugin.addCommand = () => {};
   plugin.registerEditorExtension = () => {};
+  plugin.registerView = () => {};
   plugin.registerMarkdownPostProcessor = callback => { plugin.processor = callback; };
   plugin.addSettingTab = () => {};
   plugin.loadData = async () => null;

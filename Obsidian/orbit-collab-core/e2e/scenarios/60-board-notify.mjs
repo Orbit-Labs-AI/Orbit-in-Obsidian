@@ -32,6 +32,21 @@ const closeDialogs = async host => {
   return host.eval(() => document.querySelectorAll('.modal-container').length);
 };
 const request = (host, body) => pluginRequest(host, 'orbit-identity', body);
+const tagFit = host => host.eval(() => [...document.querySelectorAll('.orbit-board-notice .orbit-ui-agent-tags, .orbit-notify-row .orbit-ui-agent-tags')].filter(group => group.getClientRects().length).map(group => {
+  const row = group.closest('.orbit-board-notice, .orbit-notify-row'), box = row.getBoundingClientRect(), chips = [...group.querySelectorAll('.orbit-ui-chip')].map(chip => chip.getBoundingClientRect());
+  const gap = parseFloat(getComputedStyle(group).columnGap) || 0, needed = chips.reduce((sum, rect) => sum + rect.width, 0) + gap * Math.max(0, chips.length - 1);
+  return { where: row.classList.contains('orbit-board-notice') ? 'board' : 'notify', row: Math.round(box.width), room: Math.round(group.parentElement.getBoundingClientRect().width), needed: Math.round(needed),
+    lines: new Set(chips.map(rect => Math.round(rect.top))).size, inside: chips.every(rect => rect.left >= box.left - 1 && rect.right <= box.right + 1),
+    overlap: chips.some((a, i) => chips.some((b, j) => i < j && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1)) };
+}));
+const narrowView = (host, type, width) => host.eval((type, width) => {
+  const view = window.app.workspace.getLeavesOfType(type)[0]?.view;
+  if (!view) return false;
+  view.containerEl.style.maxWidth = width ? `${width}px` : '';
+  return true;
+}, type, width);
+const narrowBoard = (host, width) => narrowView(host, 'orbit-board', width);
+const narrowInbox = (host, width) => narrowView(host, 'orbit-notify-inbox', width);
 const todoRows = (host, pane) => host.eval(pane => [...document.querySelectorAll(`.orbit-notify-pane[data-pane="${pane}"] .orbit-notify-row`)].map(row => ({ id: row.dataset.id, text: row.textContent, leaving: row.classList.contains('is-leaving') })), pane);
 
 export default {
@@ -64,12 +79,24 @@ export default {
     await closeDialogs(bob);
     await selectTab(bob, 'notices'); await afterFrames(bob, 3);
     const board = await bob.eval(() => [...document.querySelectorAll('.orbit-board-notice')].map(row => ({ id: row.dataset.notice, group: row.closest('.orbit-ui-group')?.dataset.group || '', unread: row.classList.contains('is-unread'),
-      tags: [...row.querySelectorAll('.orbit-agent-tags .orbit-ui-chip')].map(chip => chip.textContent) })));
+      tags: [...row.querySelectorAll('.orbit-ui-agent-tags .orbit-ui-chip')].map(chip => chip.textContent) })));
     ctx.check('the message board shows the announcement and the agent\'s message, the latter under its three tags', board.some(row => row.group === 'everyone') && board.some(row => row.group === 'direct' && JSON.stringify(row.tags) === JSON.stringify(['@Claude Code/Opus 5.5', '@Agent', '@maint'])), JSON.stringify(board));
+    ctx.defer(() => narrowBoard(bob, 0));
+    await narrowBoard(bob, 260); await afterFrames(bob, 4);
+    const narrow = (await tagFit(bob)).filter(item => item.where === 'board');
+    await ctx.shot(bob, 'message-board-narrow');
+    await narrowBoard(bob, 0); await afterFrames(bob, 2);
+    ctx.check('in a narrow Board the three tags wrap inside their row instead of overflowing it', narrow.length > 0 && narrow.every(item => item.inside && !item.overlap && (item.needed <= item.room || item.lines > 1)), JSON.stringify(narrow));
     await bob.eval(() => { window.app.workspace.getLeavesOfType('orbit-notify-inbox')[0]?.view?.select('activity'); return true; });
     const excerpt = await pollUntil(() => bob.eval(() => [...document.querySelectorAll('.orbit-notify-row[data-kind="message"] .orbit-notify-excerpt')].map(node => node.textContent).join(' | ') || null), { tries: 10, waitMs: 500 });
     if (!excerpt) ctx.note(`notice row: ${await bob.eval(() => { const row = document.querySelector('.orbit-notify-row[data-kind="message"]'); const view = window.app.workspace.getLeavesOfType('orbit-notify-inbox')[0]?.view; return JSON.stringify({ tab: view?.plugin?.tab?.(), html: row?.outerHTML.slice(0, 400) || '', drawn: [...(view?.panes?.get('notices')?.drawn?.values() || [])].map(item => ({ near: item.near, fill: Boolean(item.fill), slot: Boolean(item.slot?.isConnected) })) }); })}`);
     ctx.check('a notice row in Notify shows the notice\'s text', typeof excerpt === 'string' && excerpt.includes('构建已完成'), String(excerpt));
+    ctx.defer(() => narrowInbox(bob, 0));
+    await narrowInbox(bob, 220); await afterFrames(bob, 4);
+    const inboxFit = (await tagFit(bob)).filter(item => item.where === 'notify');
+    await ctx.shot(bob, 'inbox-narrow');
+    await narrowInbox(bob, 0); await afterFrames(bob, 2);
+    ctx.check('in a narrow inbox the agent\'s tags wrap inside the notice row instead of overflowing it', inboxFit.length > 0 && inboxFit.every(item => item.inside && !item.overlap && (item.needed <= item.room || item.lines > 1)), JSON.stringify(inboxFit));
     for (const dark of [false, true]) { await theme(bob, dark); await afterFrames(bob, 3); await ctx.shot(bob, `message-board-${dark ? 'dark' : 'light'}`); }
     await theme(bob, false);
     const ax = await bob.eval(() => {
