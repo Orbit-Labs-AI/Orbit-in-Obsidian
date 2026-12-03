@@ -198,15 +198,19 @@ describe("held records are decided from the same load", () => {
     assert.ok(fresh.heldRecord(own[0], own[1]), "the owner's own unreadable change holds the task on both");
   });
 
-  it("a failing event that is the only trace of its record is listed and holds nothing", async () => {
+  it("a failing creation that is the only trace of its record holds that new record as needing a newer build; a lone failing change holds nothing", async () => {
     const vault = memoryVault(), alice = journalOn(vault, "alice");
     await alice.refresh();
-    const ghost = newId();
-    const event = { schema: 1, id: newId(), entity: "task", entityId: ghost, actor: "alice", at: new Date().toISOString(), parents: [], patch: { ...task(), futureField: true } };
+    const ghost = newId(), stray = newId();
+    const event = { schema: 1, id: newId(), entity: "task", entityId: ghost, actor: "alice", at: new Date().toISOString(), parents: [], patch: { ...task(), owner: "alice", futureField: true } };
+    const change = { schema: 1, id: newId(), entity: "task", entityId: stray, actor: "alice", at: new Date().toISOString(), parents: [newId()], patch: { title: "x", futureField: true } };
     vault.put(eventFile(event), eventText(event));
+    vault.put(eventFile(change), eventText(change));
     await alice.refresh();
     assert.ok(alice.held().files.some(entry => entry.path === eventFile(event)));
-    assert.equal(alice.heldRecord("task", ghost), null);
+    assert.equal(alice.heldRecord("task", ghost)?.hold, "newer");
+    assert.ok(alice.held().files.some(entry => entry.path === eventFile(change)));
+    assert.equal(alice.heldRecord("task", stray), null);
   });
 });
 
