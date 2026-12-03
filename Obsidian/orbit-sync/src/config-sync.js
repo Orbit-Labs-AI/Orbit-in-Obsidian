@@ -248,6 +248,7 @@ class ConfigSync {
       const authority = await this.trustAuthority(shared);
       if (authority?.error) return false;
       const signers = await trust.loadSigners(this.git, authority, this.members(), { ...this.trustOptions(), context: shared });
+      if (signers?.ignored?.length) this.warnOnce("trust.signers-ignored", { path: signers.path || this.teamPath("allowed_signers"), count: signers.ignored.length });
       return Boolean(signers?.active && !signers.compromised);
     } catch { return false; }
   }

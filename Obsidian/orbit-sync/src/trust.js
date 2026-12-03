@@ -709,51 +709,40 @@ async function loadSigners(git, maintainers, members = [], options = {}) {
     return cached;
   }
   const headTree = headState ? await loadHeadTree(git, headState) : null;
-  let result = { active: false, compromised: false, text: "", path: null, since: null };
+  let graph = null;
+  try { graph = headState ? await loadHistoryGraph(git, headState, prefixDirsForOptions(options)) : null; } catch { graph = null; }
+  let result = { active: false, compromised: false, text: "", path: null, since: null, ignored: [] };
   for (const path of candidates) {
     let commits;
     try { commits = await historyForPath(git, path, members, headState, options); } catch { commits = []; }
     if (!commits.length) continue;
-    const { ids, passThrough, mergeAuthored } = await classifyMergesAndBlobs(git, path, commits, headTree?.get(path));
-    const oldestFirst = commits.filter(item => !passThrough.has(item.sha)).reverse();
-    let trustedText = "", compromised = false, everActive = false, tailUntrusted = false, since = null;
-    const trustedCommits = [];
-    for (const commit of oldestFirst) {
+    if (!graph) { result = { active: true, compromised: true, text: "", path, since: null, ignored: [] }; break; }
+    const { passThrough, mergeAuthored } = await classifyMergesAndBlobs(git, path, commits, headTree?.get(path));
+    const rank = new Map(graph.order.map((sha, index) => [sha, index]));
+    const ordered = commits.filter(item => !passThrough.has(item.sha) && rank.has(item.sha.toLowerCase()))
+      .sort((a, b) => rank.get(a.sha.toLowerCase()) - rank.get(b.sha.toLowerCase()));
+    const versions = [], ignored = [];
+    let since = null, unreadable = false;
+    for (const commit of ordered) {
+      const sha = commit.sha.toLowerCase(), ancestors = ancestorsOf(graph, sha);
+      const inForce = [...versions].reverse().find(version => version.sha !== sha && ancestors.has(version.sha))?.text || "";
       const trustedAuthor = authority.allows(commit) && ((commit.parents?.length || 0) <= 1 || mergeAuthored.has(commit.sha));
-      if (!trustedAuthor) {
-        if (everActive) { compromised = true; break; }
-        tailUntrusted = true;
+      if (!trustedAuthor || (inForce && !await verifyCommitSignature(git, commit.sha, { active: true, compromised: false, text: inForce }, null, null, commit))) {
+        ignored.push(commit.sha);
         continue;
       }
-      if (trustedText) {
-        const sigOk = await verifyCommitSignature(git, commit.sha, { active: true, compromised: false, text: trustedText }, null, null, commit);
-        if (!sigOk) { compromised = true; break; }
-      }
-      let nextText = "";
+      let text = "";
       try {
         const shown = await git.run(["show", `${commit.sha}:${path}`], { ok: [0, 128] });
-        if (shown.code === 0) nextText = activeSignersText(shown.stdout.toString("utf8"));
-      } catch { compromised = true; break; }
-      trustedCommits.push({ sha: commit.sha, blobId: ids.get(`${commit.sha}:${path}`), text: nextText });
-      trustedText = nextText;
-      tailUntrusted = false;
-      if (nextText && !everActive) since = commit.sha;
-      if (nextText) everActive = true;
+        if (shown.code === 0) text = activeSignersText(shown.stdout.toString("utf8"));
+      } catch { unreadable = true; break; }
+      versions.push({ sha, text });
+      if (text && !since) since = commit.sha;
     }
-    if (everActive && !compromised && !tailUntrusted) {
-      const headId = ids.get(`HEAD:${path}`);
-      const matchingTrusted = headId ? trustedCommits.filter(item => item.blobId === headId) : [];
-      const differingTrusted = headId ? trustedCommits.filter(item => item.blobId !== headId) : trustedCommits;
-      let rollback = !matchingTrusted.length;
-      if (!rollback) {
-        try { rollback = await hasUnsupersededBlob(git, differingTrusted.map(item => item.sha), matchingTrusted.map(item => item.sha)); }
-        catch { rollback = true; }
-      }
-      if (rollback) compromised = true;
-      else trustedText = matchingTrusted[matchingTrusted.length - 1]?.text || "";
-    }
-    if (compromised || tailUntrusted) { result = { active: true, compromised: true, text: "", path, since }; break; }
-    if (trustedText) { result = { active: true, compromised: false, text: trustedText, path, since }; break; }
+    if (unreadable) { result = { active: true, compromised: true, text: "", path, since, ignored }; break; }
+    const text = versions.length ? versions[versions.length - 1].text : "";
+    if (text) { result = { active: true, compromised: false, text, path, since, ignored }; break; }
+    if (ignored.length && !result.ignored.length) result = { ...result, ignored };
   }
   signersHashOf(result);
   headState?.signersCache.set(cacheKey, result);
