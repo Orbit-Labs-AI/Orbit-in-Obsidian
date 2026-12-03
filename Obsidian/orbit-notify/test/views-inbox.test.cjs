@@ -52,6 +52,157 @@ test("while Identity starts the inbox shows its loading state instead of an erro
   } finally { env.done(); }
 });
 
+test("a comment row shows who wrote what on which passage, from the comments read model, in its first drawing, follows changes and replies in the row", async () => {
+  const env = await viewsEnv();
+  try {
+    const api = identityApi();
+    api.comments = { revision: (kind, id) => (kind === "document" && id === "root-1" ? { expectedTopicHeads: ["h-root"], expectedSourceHash: "hash-1" } : {}) };
+    const row = { id: hex(7), group: "thread:root-1", kind: "comment", reason: "comment-mention", sender: "alice", senders: ["alice"], path: "Notes/Plan.md", line: 3,
+      commentId: "comment-2", topicKind: "document", topicId: "root-1", at: Date.now() - 60000, count: 1, read: false };
+    const plugin = inboxPlugin(env, { api, inbox: [row] });
+    let revision = 1;
+    const added = [];
+    const thread = { id: "root-1", path: "Notes/Plan.md", state: "open", deleted: false, heads: ["h-root"], anchor: { quote: "the plan for next week", original: "", headings: ["Plan", "Next week"], startLine: 12 },
+      comments: [{ id: "root-1", author: "alice", authors: ["alice"], agent: null, body: "Is this right?", createdAt: new Date(Date.now() - 120000).toISOString(), deleted: false, heads: ["h-root"] },
+        { id: "comment-2", author: "bob", authors: ["agent", "bob"], agent: { harness: "Claude Code", model: "Opus 5.5" }, body: "@reader please check the **numbers**.", createdAt: new Date(Date.now() - 60000).toISOString(), deleted: false, heads: ["h-2"] }] };
+    env.host.app.plugins.plugins["orbit-comments"] = { api: { version: 1, thread: async id => (id === "root-1" ? structuredClone(thread) : null), threadsRevision: () => String(revision), add: async request => { added.push(request); return { ok: true }; } } };
+    const view = openView(env, env.ReminderView, plugin);
+    const builds = countBuilds(view);
+    await view.onOpen();
+    await env.advance(2000);
+    const card = view.contentEl.querySelector(".orbit-notify-row.is-comment");
+    assert.ok(card, "the comment row is drawn as a card");
+    assert.equal(builds.activity, 1, "the first drawing is already the card; the row is not drawn again when the thread arrives");
+    assert.deepEqual([...card.querySelectorAll(".orbit-ui-agent-tags .orbit-ui-chip")].map(chip => chip.textContent), ["@Claude Code/Opus 5.5", "@Agent", "@bob"]);
+    const glue = card.querySelector(".orbit-ui-agent-tags > .orbit-notify-glue");
+    assert.ok(glue, "the last tag and the time are one unit inside the tags");
+    assert.deepEqual([...glue.children].map(child => child.classList.contains("orbit-notify-time") ? "time" : child.textContent), ["@bob", "time"], "so the dot between them can never end or start a line");
+    assert.match(card.querySelector(".orbit-notify-comment-text").textContent, /please check the numbers/);
+    assert.equal(card.querySelector(".orbit-notify-comment-quote").textContent, "the plan for next week");
+    assert.match(card.querySelector(".orbit-notify-comment-place").textContent, /Plan › Next week/);
+    thread.comments[1].body = "@reader please check the totals.";
+    revision++;
+    env.host.app.workspace.trigger("orbit-comments:changed");
+    await env.advance(2000);
+    assert.match(view.contentEl.querySelector(".orbit-notify-row.is-comment .orbit-notify-comment-text").textContent, /check the totals/, "an edit from another device shows without a manual refresh");
+    const live = view.contentEl.querySelector(".orbit-notify-row.is-comment");
+    live.querySelector('[data-action="reply"]').click();
+    const field = live.querySelector(".orbit-notify-composer textarea");
+    assert.ok(field, "Reply opens a composer in the row");
+    field.value = "Checked, they add up.";
+    live.querySelector('[data-action="send"]').click();
+    await env.advance(500);
+    assert.deepEqual(added, [{ topicKind: "document", topicId: "root-1", parentId: "comment-2", text: "Checked, they add up.", expectedTopicHeads: ["h-root"], expectedParentHeads: ["h-2"], expectedSourceHash: "hash-1" }]);
+    await view.onClose();
+  } finally { env.done(); }
+});
+
+test("a row of an archived page keeps the page's last name as its title and shows the shared Archive chip; a held task's to-do stays open as a placeholder", async () => {
+  const env = await viewsEnv();
+  try {
+    const api = identityApi();
+    api.references = { version: 1, linkState: () => "archived", recordState: () => null, operations: () => [] };
+    api.held = (kind, id) => (kind === "task" && id === "t9" ? { key: "task:t9", kind, id, hold: "newer", reason: "" } : null);
+    const plugin = inboxPlugin(env, { api, inbox: [activityRow(1, { path: "Notes/Launch plan.md" })] });
+    const view = openView(env, env.ReminderView, plugin);
+    await view.onOpen();
+    await env.advance(2000);
+    const row = view.contentEl.querySelector(".orbit-notify-row:not(.is-snapshot)");
+    assert.equal(row.querySelector(".orbit-notify-card-title").textContent, "Launch plan", "not just 'Page no longer available'");
+    assert.equal(row.querySelector(".orbit-document-state")?.dataset.documentState, "archived");
+    const listed = await plugin.listRequest();
+    assert.equal(listed.activity.find(item => item.path === "Notes/Launch plan.md")?.state, "archived", "notify.list marks the row with its page's state");
+    assert.equal(plugin.endState({ kind: "task", targetId: "t9" }, api, api.getActor()), "held");
+    assert.equal(plugin.endState({ kind: "task", targetId: "t8" }, api, api.getActor()), "removed");
+    assert.equal(plugin.gone(api, "task", "t9", true, "missing-event"), false, "a held item is never reported as deleted");
+    assert.deepEqual(plugin.target({ kind: "assignment", topicKind: "task", topicId: "t9" }, api).held, "newer");
+    await view.onClose();
+  } finally { env.done(); }
+});
+
+test("a comment card of a page that was archived shows the shared Archive chip", async () => {
+  const env = await viewsEnv();
+  try {
+    const api = identityApi();
+    const row = { id: hex(9), group: "thread:root-9", kind: "comment", reason: "comment-mention", sender: "alice", senders: ["alice"], path: "Notes/Plan.md", line: 3,
+      commentId: "root-9", topicKind: "document", topicId: "root-9", at: Date.now() - 60000, count: 1, read: false };
+    const plugin = inboxPlugin(env, { api, inbox: [row] });
+    const thread = { id: "root-9", path: "Archive/Notes/Plan.md", state: "open", deleted: false, heads: ["h"], anchor: { quote: "x", headings: [], startLine: 2 },
+      document: { state: "archived", path: "Archive/Notes/Plan.md", at: new Date().toISOString(), by: "maint", kept: false },
+      comments: [{ id: "root-9", author: "alice", authors: ["alice"], agent: null, body: "Look here", createdAt: new Date().toISOString(), deleted: false, heads: ["h"] }] };
+    env.host.app.plugins.plugins["orbit-comments"] = { api: { version: 1, thread: async () => thread, threadsRevision: () => "1", add: async () => ({}) } };
+    const view = openView(env, env.ReminderView, plugin);
+    await view.onOpen();
+    await env.advance(2000);
+    const card = view.contentEl.querySelector(".orbit-notify-row.is-comment");
+    assert.ok(card);
+    assert.equal(card.querySelector(".orbit-document-state")?.dataset.documentState, "archived");
+    assert.equal(card.querySelector(".orbit-notify-card-title").textContent, "Plan");
+    await view.onClose();
+  } finally { env.done(); }
+});
+
+test("a focused Activity row keeps the focus when a newer edit joins it and the row's lead changes", async t => {
+  const env = await viewsEnv();
+  try {
+    const api = identityApi();
+    const older = activityRow(1, { path: "Notes/Plan.md", sender: "alice" }), other = activityRow(2, { path: "Notes/Other.md", sender: "carol" });
+    const plugin = inboxPlugin(env, { api, inbox: [older, other] });
+    const view = openView(env, env.ReminderView, plugin);
+    await view.onOpen();
+    await env.advance(2000);
+    const rowOf = name => [...view.contentEl.querySelectorAll(".orbit-notify-row:not(.is-snapshot)")].find(row => row.querySelector(".orbit-notify-card-title")?.textContent.includes(name));
+    const before = rowOf("Plan");
+    assert.ok(before, "the Plan row is drawn");
+    const proto = Object.getPrototypeOf(before), rects = Object.getOwnPropertyDescriptor(proto, "getClientRects");
+    proto.getClientRects = function () { return this.isConnected ? [{ width: 1, height: 1 }] : []; };
+    t.after(() => { if (rects) Object.defineProperty(proto, "getClientRects", rects); else delete proto.getClientRects; });
+    before.focus();
+    assert.equal(env.host.document.activeElement, before, "the row takes the focus");
+    const key = before.dataset.key, id = before.dataset.id;
+    const { read: _read, ...newer } = { ...activityRow(3, { path: "Notes/Plan.md", sender: "alice" }), at: older.at + 30000 };
+    await plugin.delivery.ingest(api.getActor(), { rows: [newer], quiet: true }, api);
+    plugin.changed();
+    await env.advance(2000);
+    const after = view.contentEl.querySelector(`.orbit-notify-row[data-key="${key}"]`);
+    assert.ok(after, "the row keeps its key");
+    assert.notEqual(after.dataset.id, id, "the newer edit leads the row now");
+    assert.equal(env.host.document.activeElement?.dataset?.key, key, "the focus stays on the same row, not on its neighbour");
+    await view.onClose();
+  } finally { env.done(); }
+});
+
+test("a comment mention that arrives as a reminder is a card from its first drawing, and the feed row that follows updates that card in place", async () => {
+  const env = await viewsEnv();
+  try {
+    const api = identityApi(), actor = api.getActor();
+    const reminder = { id: hex(30), kind: "document", targetId: "root-1", commentId: "comment-2", category: "comment-mention", sender: "alice", title: "Plan", sourcePath: "Notes/Plan.md", reason: "Mentioned in a comment" };
+    const plugin = inboxPlugin(env, { api, reminders: [reminder] });
+    plugin.feed = { status: { state: "unavailable", actor, at: Date.now(), reason: "" }, healthy: () => false, held: () => false };
+    const thread = { id: "root-1", path: "Notes/Plan.md", state: "open", deleted: false, heads: ["h-root"], anchor: { quote: "the plan", headings: ["Plan"], startLine: 4 },
+      comments: [{ id: "root-1", author: "carol", authors: ["carol"], agent: null, body: "Draft", createdAt: new Date(Date.now() - 120000).toISOString(), deleted: false, heads: ["h-root"] },
+        { id: "comment-2", author: "alice", authors: ["alice"], agent: null, body: "@reader have a look", createdAt: new Date(Date.now() - 60000).toISOString(), deleted: false, heads: ["h-2"] }] };
+    env.host.app.plugins.plugins["orbit-comments"] = { api: { version: 1, thread: async id => (id === "root-1" ? structuredClone(thread) : null), threadsRevision: () => "1", add: async () => ({}) } };
+    const view = openView(env, env.ReminderView, plugin);
+    await view.onOpen();
+    await env.advance(2000);
+    const first = view.contentEl.querySelector(".orbit-notify-row.is-comment:not(.is-snapshot)");
+    assert.ok(first, "the reminder is drawn as the comment's card");
+    assert.equal(first.dataset.comment, "comment-2");
+    plugin.feed.status = { state: "ok", actor, at: Date.now(), reason: "" };
+    plugin.feed.healthy = () => true;
+    await plugin.delivery.ingest(actor, { rows: [{ id: hex(31), group: "thread:document:root-1", kind: "comment", reason: "comment-mention", sender: "alice", senders: ["alice"], path: "Notes/Plan.md", line: 4,
+      commentId: "comment-2", topicKind: "document", topicId: "root-1", at: Date.now() - 60000, count: 1 }], quiet: true }, api);
+    plugin.changed();
+    await env.advance(2000);
+    const cards = [...view.contentEl.querySelectorAll(".orbit-notify-row.is-comment:not(.is-snapshot)")];
+    assert.equal(cards.length, 1, "one card for the comment");
+    assert.equal(cards[0], first, "the feed row updates the same card in place, so the row is not drawn again");
+    assert.equal(cards[0].dataset.id, hex(31));
+    await view.onClose();
+  } finally { env.done(); }
+});
+
 test("an Identity that stays unavailable past the start shows the error state", async () => {
   const env = await viewsEnv();
   try {
@@ -118,7 +269,7 @@ test("another identity's stored inbox never paints", async () => {
   } finally { env.done(); }
 });
 
-test("an epoch in which no shown row changed builds no row, and a change to one row's facts rebuilds that row only", async () => {
+test("an epoch in which no shown row changed builds no row, and a change to one row's facts rebuilds that row only, in place", async () => {
   const env = await viewsEnv();
   try {
     const inbox = Array.from({ length: 12 }, (_, index) => activityRow(index + 1));
@@ -140,7 +291,8 @@ test("an epoch in which no shown row changed builds no row, and a change to one 
     await view.render(true);
     await env.settle();
     assert.equal(builds.activity, 1);
-    assert.deepEqual([...rowsOf(view)].filter(row => !before.includes(row)).map(row => row.dataset.id), [inbox[4].id]);
+    assert.deepEqual([...rowsOf(view)], before, "every row keeps its element; the changed one is updated in place, not re-created");
+    assert.deepEqual(before.filter(row => row.textContent.includes("Renamed")).map(row => row.dataset.id), [inbox[4].id]);
     await view.onClose();
   } finally { env.done(); }
 });

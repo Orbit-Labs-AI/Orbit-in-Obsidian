@@ -3,13 +3,13 @@ added: 2026-11-15
 updated: 2026-12-03
 ---
 
-# Orbit Collab Agent Bridge Reference
+# Orbit in Obsidian Team Agent Bridge Reference
 
-Domain: Orbit Collab. Type: Reference.
+Domain: Orbit in Obsidian Team. Type: Reference.
 
 ## 1. CLI Invocation and Transport Architecture
 
-Agents interact with a running Orbit Collab vault through `Obsidian/orbit-collab-core/agent.mjs` (a re-export of `Obsidian/orbit-core/node/agent.mjs`). Direct edits to `Collaboration/` JSON or JSONL files are forbidden while Obsidian is running; agents MUST route structured reads and mutations through this bridge.
+Agents interact with a running Orbit in Obsidian Team vault through `Obsidian/orbit-collab-core/agent.mjs` (a re-export of `Obsidian/orbit-core/node/agent.mjs`). Direct edits to `Collaboration/` JSON or JSONL files are forbidden while Obsidian is running; agents MUST route structured reads and mutations through this bridge.
 
 ### 1.1 Command Syntax
 
@@ -43,10 +43,10 @@ Obsidian's `obsidian eval` IPC channel truncates or corrupts inline string paylo
 
 | Code | Meaning |
 | --- | --- |
-| `INVALID_ARGUMENT` | A parameter is missing, unknown or invalid. Fix the request; do not send it unchanged again. |
+| `INVALID_ARGUMENT` | A parameter is missing, unknown or invalid, a path among them that climbs out of the vault or starts at its root. Fix the request; do not send it unchanged again. |
 | `UNKNOWN_OPERATION` | No plugin of this build answers the operation. |
-| `FORBIDDEN` | The operator may not do this: the edit rules, the page's or folder's owners, the maintainers or the tie-breaker decide. |
-| `HIDDEN_PATH` | The path lies outside what agents may use: hidden, archived, private, protected or outside the vault. |
+| `FORBIDDEN` | The operator may not do this: the edit rules, a protected page, the page's or folder's owners, the maintainers or the tie-breaker decide. |
+| `HIDDEN_PATH` | The path lies where agents do not work: a hidden, archived or private folder, or a path that the settings or the protocol exclude. |
 | `NOT_FOUND` | The item does not exist, or no longer exists. |
 | `CONFLICT` | The item changed during the request, or its state does not allow the action now. Read it again, then decide. |
 | `NOT_READY` | The vault or the plugin is not ready: the identity, the store, the shared log or the rules are loading or need repair. |
@@ -130,6 +130,7 @@ Notes that hold for many operations:
 | `journal.thaw` | `keys`, `kind`, `path`, `review`, `hidden` | The same selectors, one required; loads those topics for this session and returns how many ([thawing](../../../Obsidian/orbit-collab-core/CONTRACT.md#storage-tiers-and-capacity)) |
 | `lifecycle.collect` | `dryRun` | 0.1.0. `dryRun` (default `true`). Removes only derived and disposable data: this device's whiteboard positions of tasks that no longer exist and operation `.tmp` files older than a day; `{dryRun, positions, temporary, left}` (dry run: the lists and `findings`) |
 | `lifecycle.impact` | `action`, `paths`, `choices` | 0.1.0. `action` (`archive`, the default, or `delete`), `paths` (files or folders), optional `choices` `{<item key>: "keep" \| "archive" \| "delete"}` (an attachment's key is `attachment:<path>`). Changes nothing. `{action, affected, documents, counts, items: [{key, kind, id, category, reason, choice, fixed, locked, incharge, kept, before, after, via, title, owner, people, status, source, may, dependents}], followers, shared, attachments: {collected, shared}, links, roots}` ([document references](../../../Obsidian/orbit-collab-core/CONTRACT.md#document-references-and-lifecycle-operations)) |
+| `lifecycle.retry` | none | 0.1.0. `operation` (ID). Runs again the steps of an archive or a deletion that ended `partial`, for the member who ran it or a maintainer; returns the operation. A partial operation stays visible as an Identity status issue and in **Rebuild caches and clean up** (**Try again**) until it applies; the dialog's notice says so and stays until it is clicked. |
 | `lifecycle.scan` | none | 0.1.0. No inputs. `{at, counts, findings: [{type, key?, kind?, id?, path?, owner?, written}]}`: dangling pointers, orphans, cycles, leaks, unused attachments and stuck operations |
 | `lifecycle.settle` | `choices`, `dryRun`, `agent` | 0.1.0. Optional `choices` (`keep` or `archive` per item key), `agent`, `dryRun` (default `true`). The items whose documents were archived or deleted outside the impact dialog (another device, Git, an agent's script) and that nothing keeps: the dry run answers `{dryRun, impact}` in the shape of `lifecycle.impact`; applying writes one `archive` operation over the documents that are gone (`to` empty) with the choices: `{dryRun: false, impact, operation}` |
 | `maintenance.clean` | `dryRun`, `shared` | 0.1.0-dev.5. `dryRun` (default `true`), `shared` (default `false`). Without `shared`: deletes this device's leftovers and rebuilds its caches; returns `{ dryRun, shared, removed, failed, rebuilt }`. With `shared` (maintainers): removes the shared items with Orbit Sync paused, so the team receives one commit |
@@ -178,7 +179,7 @@ Notes that hold for many operations:
 | Operation | Parameters | Answer and rules |
 | --- | --- | --- |
 | `notify.archive` | `ids` | `ids` (1–500 to-do or Activity IDs); archives open to-dos or restores archived ones for the account, and marks Activity rows read (archive) or unread (restore). Returns `{updated}`. Unknown fields are refused |
-| `notify.list` | none | No inputs. Returns `{actor, feed: {state, reason, at, cursor}, activity, todo}`: inbox rows with their read and delivery status, and the To-do list (unacknowledged reminders; never mention reminders) with each row's delivery status and the account's `read` mark, without titles or summaries. Every row carries its `section` ([To-do and Activity sections](../../../Obsidian/orbit-collab-core/CONTRACT.md#to-do-and-activity-sections)); Activity also lists the mention and news reminders it shows (with `category`, `targetId`, `sourcePath`, `commentId` when present, and `group: "reminder:<id>"`). Activity rows of moved pages carry the current `path` and the stored one in `origin`. |
+| `notify.list` | none | No inputs. Returns `{actor, feed: {state, reason, at, cursor}, activity, todo}`: inbox rows with their read and delivery status, and the To-do list (unacknowledged reminders; never mention reminders) with each row's delivery status and the account's `read` mark, without titles or summaries. Every row carries its `section` ([To-do and Activity sections](../../../Obsidian/orbit-collab-core/CONTRACT.md#to-do-and-activity-sections)); Activity also lists the mention and news reminders it shows (with `category`, `targetId`, `sourcePath`, `commentId` when present, and `group: "reminder:<id>"`). Activity rows of moved pages carry the current `path` and the stored one in `origin`. From 0.1.0 a row whose page was archived, deleted or restored carries `state` (`archived`, `deleted` or `restored`, the shared document state; for a comment row its thread's document state) and, when the page lives elsewhere now, `statePath`. |
 | `notify.notice` | `agent`, `body`, `to`, `title`, `paths`, `decisions`, `tasks`, `key`, `days` | 0.1.0. An agent posts a [notice](../../../Obsidian/orbit-collab-core/CONTRACT.md#notices-and-the-message-board) on the operator's behalf: `agent` (required, `{harness, model}`: two labels of 1–40 characters without line breaks or `@`), `body` (required, 1–2,000 characters), optional `to` (`"*"` for everyone or 1–50 member logins of the roster; default the operator), `title` (one line, at most 120), `paths`, `tasks`, `decisions` (as `notify.review`), `key` (a second call with the same key returns the first notice) and `days` (1–90, default 30). The record's authors are `["agent", <operator>]`; the caller never chooses the member. Returns `{notice, status: "posted" | "duplicate"}`, or the `notify.review` result when the operator is a recipient. |
 | `notify.read` | `ids`, `read` | `ids` (1–500 activity row or to-do IDs), optional `read` (default `true`); account marks, every device of the account. Returns `{updated}` |
 | `notify.resend` | `path` | `path`: a Markdown page that Identity's scope allows. Raises the page's `orbit_notify_round` by one when the current member may [re-send](../../../Obsidian/orbit-collab-core/CONTRACT.md#re-sending-mentions) its mentions and the page mentions someone, and, from 0.1.0-dev.6, Identity's `api.access.can("edit", path)` does not refuse the member with `enforced: true`. Returns `{path, round}`; the page's mentions go out again once Orbit Sync shares the change |

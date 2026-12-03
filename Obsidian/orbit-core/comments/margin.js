@@ -1,15 +1,16 @@
 "use strict";
 const { Component, setIcon } = require("obsidian");
-const { personColor } = require("../../orbit-collab-core/person-style");
-const { t, language } = require("../../orbit-core/runtime/i18n");
-const kit = require("../../orbit-collab-core/ui-kit");
-const { lineAt } = require("../../orbit-collab-core/comment-anchor");
-const { nextFrame } = require("../../orbit-core/runtime/frame");
+const { wordingOf, edition } = require("./edition");
+const { personColor } = require("../collab/person-style");
+const { t, language } = require("../runtime/i18n");
+const kit = require("../collab/ui-kit");
+const { lineAt } = require("../collab/comment-anchor");
+const { nextFrame } = require("../runtime/frame");
 
-const discussion = () => require("../../orbit-collab-core/discussion");
-const liveMarkdown = (...args) => require("../../orbit-collab-core/comment-render").liveMarkdown(...args);
-const busy = () => require("../../orbit-core/ui/loading");
-const agentTags = () => require("../../orbit-collab-core/agent-tags");
+const discussion = () => require("./discussion");
+const liveMarkdown = (...args) => require("../collab/comment-render").liveMarkdown(...args);
+const busy = () => require("../ui/loading");
+const agentTags = () => require("../collab/agent-tags");
 function node(parent, tag, className, text) {
   const el = parent.ownerDocument.createElement(tag);
   if (className) el.className = className;
@@ -231,7 +232,7 @@ class NoteCard {
 
 class DraftCard {
   constructor(rail, capture) {
-    const { createLiveEditor, SUBMIT_SHORTCUT } = require("../../orbit-collab-core/live-editor");
+    const { createLiveEditor, SUBMIT_SHORTCUT } = require("../ui/live-editor");
     this.rail = rail; this.capture = capture; this.id = DRAFT; this.document = capture.anchor.kind === "document"; this.created = ""; this.wantsFocus = true;
     this.settling = null;
     const path = capture.anchor.path, kept = (rail.plugin.composeDrafts ||= new Map());
@@ -327,10 +328,11 @@ class MarginRail {
     this.filter.el.classList.add("orbit-comments-margin-filter"); this.filter.el.dataset.group = "resolved";
     const tools = node(header, "div", "orbit-comments-margin-tools");
     this.add = iconButton(tools, "message-square-plus", "Comment on the selection or the whole document", () => { void plugin.run(() => adapter.captureNew()); });
-    this.board = iconButton(tools, "kanban-square", "Show all comments on the Board", () => { void plugin.run(() => plugin.openBoard(this.path)); });
+    this.board = iconButton(tools, "kanban-square", "Show all comments on the Board", () => { void plugin.run(() => plugin.openBoard(this.notePath)); });
     this.changesTool = iconButton(tools, "history", "Edit history of this note", () => this.openChanges(), "orbit-comments-changes-tool");
     node(this.changesTool, "span", "orbit-comments-changes-dot").setAttribute("aria-hidden", "true");
-    this.sidebarTool = iconButton(tools, "panel-right", "Show comments in the sidebar", () => { void plugin.run(() => plugin.showSidebar({ path: this.path, focus: true })); }, "orbit-comments-sidebar-tool");
+    if (this.plugin?.historyShown === false) this.changesTool.hidden = true;
+    this.sidebarTool = iconButton(tools, "panel-right", "Show comments in the sidebar", () => { void plugin.run(() => plugin.showSidebar({ path: this.notePath, focus: true })); }, "orbit-comments-sidebar-tool");
     this.structureTool = iconButton(tools, "box-select", "Comment on a structure", () => { const view = this.adapter.source?.(); void plugin.run(() => plugin.startStructureMode(view)); }, "orbit-comments-structure-tool");
     this.changesTool.dataset.action = "history"; this.sidebarTool.dataset.action = "sidebar"; this.structureTool.dataset.action = "structure";
     this.attention = kit.button(header, { label: t("{count} need attention", { count: 0 }), icon: "triangle-alert", variant: "quiet", size: "small", onClick: () => this.showLost() });
@@ -339,7 +341,7 @@ class MarginRail {
     this.chip.setAttribute("aria-label", t("Show comments ({count})", { count: 0 }));
     setIcon(node(this.chip, "span", "orbit-comments-margin-chip-icon"), "message-square"); this.chipCount = node(this.chip, "span", "");
     this.chip.addEventListener("click", event => {
-      if (this.mode === "compact" || this.commentable === false) { void plugin.run(() => plugin.showSidebar?.({ path: this.path, focus: event.detail === 0 })); return; }
+      if (this.mode === "compact" || this.commentable === false) { void plugin.run(() => plugin.showSidebar?.({ path: this.notePath, focus: event.detail === 0 })); return; }
       if (this.unfold() && event.detail === 0) this.focusInside();
     });
     this.changes = node(cap, "button", "orbit-comments-margin-changes"); this.changes.type = "button"; this.changes.hidden = true; this.changes.dataset.action = "history";
@@ -443,6 +445,7 @@ class MarginRail {
       relabel(this.add, this.commentable === false ? "Comments are not available for this note: it is outside the shared workspace." : "Comment on the selection or the whole document");
       this.board.disabled = !boardReady; writeAttribute(this.board, "aria-disabled", String(!boardReady));
       relabel(this.board, boardReady ? "Show all comments on the Board" : "Enable Orbit Board to see all comments.");
+      this.board.hidden = edition()?.board === false;
       writeAttribute(this.el, "aria-label", t("Comments"));
       writeText(this.chipCount, open ? String(open) : "");
       this.chip.dataset.tone = attention ? "orange" : open ? "accent" : "gray"; writeAttribute(this.chip, "aria-label", t("Show comments ({count})", { count: open }));
@@ -474,11 +477,12 @@ class MarginRail {
     const info = path ? this.plugin.changesOf?.(path) : null, count = info?.others?.length || 0, since = count ? this.plugin.changesSince?.(path) ?? 0 : 0;
     const unseen = count > 0 && info.others.some(change => Date.parse(change.at) > since);
     this.changeCount = count; this.changesUnseen = unseen;
-    const text = unseen ? t("Edit history of this note (new changes by other members)") : t("Edit history of this note");
+    const text = unseen ? t(wordingOf("history-unseen", this.plugin?.adapter || undefined)) : t("Edit history of this note");
     for (const button of [this.changes, this.changesTool]) { button.setAttribute("aria-label", text); button.classList.toggle("has-unseen", unseen); }
-    this.changesTool.hidden = false;
+    this.changesTool.hidden = this.plugin?.historyShown === false;
   }
-  openChanges() { if (this.path) void this.plugin.run(() => this.plugin.openNoteChanges(this.path)); }
+  get notePath() { return this.path || this.adapter?.path?.() || ""; }
+  openChanges() { const path = this.notePath; if (path) void this.plugin.run(() => this.plugin.openNoteChanges(path)); }
   place() {
     if (!this.alive) return;
     const { scroller } = this.adapter;

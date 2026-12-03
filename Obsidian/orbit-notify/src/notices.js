@@ -2,6 +2,7 @@
 const { place, recordAt } = require("../../orbit-collab-core/store-layout");
 const { rowId } = require("../../orbit-collab-core/notifications");
 const model = () => require("../../orbit-core/collab/notices");
+const refusal = (message, code) => Object.assign(new Error(message), { code });
 
 const NOTICES_MAX_AGE_MS = 30000;
 const NOTICE_MONTHS = 4;
@@ -16,14 +17,19 @@ const noticeIdOf = row => (typeof row?.group === "string" && row.group.startsWit
 class Notices {
   invalidateNotices() { if (this.noticesMemo) this.noticesMemo = { ...this.noticesMemo, at: 0 }; }
   notices({ force = false } = {}) {
-    if (force) this.noticesMemo = null;
+    if (force) this.invalidateNotices();
     return (this.noticesRun ||= this.readNotices().finally(() => { this.noticesRun = null; }));
   }
   async readNotices() {
     const now = Date.now(), memo = this.noticesMemo;
     if (memo && now - memo.at < NOTICES_MAX_AGE_MS) return memo.list;
     const adapter = this.app?.vault?.adapter, folder = place("notices"), cache = (this.noticeCache ||= new Map());
-    const remember = list => { this.noticesMemo = { at: now, list, index: new Map(list.map(item => [item.record.id, item])) }; return list; };
+    const remember = list => {
+      const before = this.noticesMemo?.list;
+      this.noticesMemo = { at: now, list, index: new Map(list.map(item => [item.record.id, item])) };
+      if (!before || before.length !== list.length || before.some((item, index) => item.record !== list[index].record || item.path !== list[index].path)) this.changed();
+      return list;
+    };
     try { if (!adapter?.exists || !await adapter.exists(folder)) return remember([]); } catch { return this.noticesMemo?.list || []; }
     const cutoff = monthKey(now - (NOTICE_MONTHS - 1) * 31 * 86400000), files = [];
     try {
@@ -104,13 +110,14 @@ class Notices {
   }
   async postNotice({ to, title = "", body, paths, tasks, decisions, key, days, agent = null, byAgent = false }) {
     const api = this.provider(), actor = api?.getActor?.();
-    if (!actor || !this.current(actor, api)) throw new Error("No current Orbit identity: enable Orbit Identity and resolve its diagnostics before posting a notice.");
+    if (!actor || !this.current(actor, api)) throw refusal("No current Orbit identity: enable Orbit Identity and resolve its diagnostics before posting a notice.", "NOT_READY");
     for (const path of paths || []) {
       const file = this.app.vault.getAbstractFileByPath(path);
-      if (!file || file.extension !== "md" || file.path !== path || !this.allowed(path, api)) throw new Error(`Page is missing or outside the allowed scope: ${path}`);
+      if (!file || file.extension !== "md" || file.path !== path) throw refusal(`Page is missing or outside the allowed scope: ${path}`, "NOT_FOUND");
+      if (!this.allowed(path, api)) throw refusal(`Page is missing or outside the allowed scope: ${path}`, "HIDDEN_PATH");
     }
-    for (const id of tasks || []) if (!api.get("task", id)) throw new Error(`Task not found: ${id}`);
-    for (const id of decisions || []) if (!api.get("decision", id)) throw new Error(`Decision not found: ${id}`);
+    for (const id of tasks || []) if (!api.get("task", id)) throw refusal(`Task not found: ${id}`, "NOT_FOUND");
+    for (const id of decisions || []) if (!api.get("decision", id)) throw refusal(`Decision not found: ${id}`, "NOT_FOUND");
     const list = await this.notices({ force: true });
     if (key) {
       const same = list.find(({ record }) => record.by === actor && record.key === key);
@@ -128,22 +135,20 @@ class Notices {
   }
   async withdrawNotice(id) {
     const api = this.provider(), actor = api?.getActor?.();
-    if (!actor || !this.current(actor, api)) throw new Error("No current Orbit identity: enable Orbit Identity and resolve its diagnostics before withdrawing a notice.");
+    if (!actor || !this.current(actor, api)) throw refusal("No current Orbit identity: enable Orbit Identity and resolve its diagnostics before withdrawing a notice.", "NOT_READY");
     const item = (await this.notices({ force: true })).find(({ record }) => record.id === id);
-    if (!item) throw new Error("This notice is no longer on the message board.");
-    if (item.record.by !== actor) throw new Error("Only the member who sent a notice can withdraw it.");
+    if (!item) throw refusal("This notice is no longer on the message board.", "NOT_FOUND");
+    if (item.record.by !== actor) throw refusal("Only the member who sent a notice can withdraw it.", "FORBIDDEN");
     await this.app.vault.adapter.remove(item.path);
-    this.invalidateNotices();
+    const memo = this.noticesMemo;
+    if (memo) { const list = memo.list.filter(entry => entry.record.id !== id); this.noticesMemo = { at: 0, list, index: new Map(list.map(entry => [entry.record.id, entry])) }; }
     this.changed();
     void this.refresh().catch(() => {});
     return { withdrawn: id };
   }
   noticeBoard(actor = this.provider()?.getActor?.()) {
     if (!actor) return null;
-    if ((!this.noticesMemo || Date.now() - this.noticesMemo.at >= NOTICES_MAX_AGE_MS) && !this.noticesRun) {
-      const before = (this.noticesMemo?.list || []).map(item => item.path).join("\n");
-      void this.notices().then(list => { if (list.map(item => item.path).join("\n") !== before) this.changed(); }, () => {});
-    }
+    if ((!this.noticesMemo || Date.now() - this.noticesMemo.at >= NOTICES_MAX_AGE_MS) && !this.noticesRun) void this.notices().catch(() => {});
     const list = this.noticesMemo?.list || [], now = Date.now(), { addressedTo, sentBy, shownUntil, forEveryone, fromAgent } = model();
     const store = this.store(actor);
     const items = list.filter(({ record }) => shownUntil(record) > now && (addressedTo(record, actor) || sentBy(record, actor))).map(({ path, record }) => {

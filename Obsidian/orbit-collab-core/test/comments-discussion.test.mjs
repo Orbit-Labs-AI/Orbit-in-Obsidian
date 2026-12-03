@@ -20,10 +20,10 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
 const load = (rel, options) => loadLocal(path.join(__dirname, rel), host, options);
 
 const { captureAnchor, resolveAnchor } = require(CORE_ANCHOR_PATH);
-const { formattedSectionMap, exactSectionMap } = require("../comment-ranges");
+const { formattedSectionMap, exactSectionMap } = require("../../orbit-core/comments/comment-ranges");
 const { AnchorHints } = require("../anchor-hints");
-const { discussionTopics } = require("../comment-topics");
-const { SelectionToolbar } = require("../comment-selection");
+const { discussionTopics } = require("../../orbit-core/comments/comment-topics");
+const { SelectionToolbar } = require("../../orbit-core/comments/comment-selection");
 const { configureI18n } = require("../i18n");
 
 function makeDiscussionFixture({ docStatus = "attached", docAvailable = true, owner = "alice", actor = "alice", isAdmin = false, healthy = true } = {}) {
@@ -98,7 +98,7 @@ describe("Orbit Comments & Discussion regression suite", () => {
   });
 
   test("V2-COMP-02: degrades cleanly without orbit-identity and orbit-board (UI locale fallback, disabled board controls, zero crashes)", async () => {
-    const { renderDiscussion } = load("../discussion.js");
+    const { renderDiscussion } = load("../../orbit-core/comments/discussion.js");
     const doc = documentFixture();
     const prevStorage = globalThis.localStorage;
     globalThis.localStorage = { getItem: k => k === "language" ? "en" : null };
@@ -113,7 +113,7 @@ describe("Orbit Comments & Discussion regression suite", () => {
       const prevStorageVal = globalThis.localStorage;
       assert.equal(prevStorageVal.getItem("language"), "en");
       const OrbitCommentsPlugin = load("../../orbit-comments/src/plugin.js");
-      const { MarginRail } = load("../../orbit-comments/src/margin.js");
+      const { MarginRail } = load("../../orbit-core/comments/margin.js");
       const plugin = Object.assign(Object.create(OrbitCommentsPlugin.prototype), new Component());
       plugin.app = {
         plugins: { plugins: {} },
@@ -251,7 +251,7 @@ describe("Orbit Comments & Discussion regression suite", () => {
     assert.deepEqual(ops, ["read:offsetWidth", "read:offsetHeight"]);
     owner.unload();
 
-    const { createCommentsExtension } = load("../../orbit-comments/src/editor-extension.js", { overrides: cm });
+    const { createCommentsExtension } = load("../../orbit-core/comments/editor-extension.js", { overrides: cm });
     const plugin = {
       app: { workspace: workspaceFixture(doc) },
       sourceSnapshots: new Map([["a.md", { file: { path: "a.md" }, text: "Hello highlighted world!", hash: "hash" }]]),
@@ -316,7 +316,7 @@ describe("Orbit Comments & Discussion regression suite", () => {
     assert.equal(measureCalls, 1);
     inst.destroy();
 
-    const { MarginRail } = load("../../orbit-comments/src/margin.js");
+    const { MarginRail } = load("../../orbit-core/comments/margin.js");
     const scroller = doc.createElement("div"); scroller.clientWidth = 900; scroller.clientHeight = 700; scroller.scrollTop = 0; scroller.scrollLeft = 0;
     scroller.getBoundingClientRect = () => ({ left: 0, top: 0, right: 900, bottom: 700, width: 900, height: 700 });
     doc.body.appendChild(scroller);
@@ -340,7 +340,7 @@ describe("Orbit Comments & Discussion regression suite", () => {
     rail.destroy();
 
     plugin.provider = () => ({ comments: { healthy: () => true, documents: () => [{ path: "a.md", documentHash: "hash" }], location: () => ({ status: "attached", path: "a.md", documentHash: "hash", from: 6, to: 17, exact: true }) }, list: () => [{ id: "t1", values: { documentId: "t1", owner: "alice" }, conflicts: {} }] });
-    const { ReadingMarks } = load("../../orbit-comments/src/reading-selection.js");
+    const { ReadingMarks } = load("../../orbit-core/comments/reading-selection.js");
     const marks = new ReadingMarks(plugin, doc);
     const pEl = doc.createElement("p"); const tn = doc.createElement("text"); tn.textContent = "Hello highlighted world!"; tn.parentElement = pEl; pEl.appendChild(tn); doc.body.appendChild(pEl);
     doc.createTreeWalker = () => { let done = false; return { nextNode: () => { if (done) return null; done = true; return tn; } }; };
@@ -376,7 +376,7 @@ describe("Orbit Comments & Discussion regression suite", () => {
     }
     host.Menu = MockMenu;
     try {
-      const { renderDiscussion } = load("../discussion.js");
+      const { renderDiscussion } = load("../../orbit-comments/src/discussion.js");
       for (const scenario of [
         { name: "deleted note", docStatus: "detached", docAvailable: true },
         { name: "unbound note", docStatus: "detached", docAvailable: false },
@@ -440,7 +440,7 @@ describe("Orbit Comments & Discussion regression suite", () => {
     }
     host.Menu = MockMenu;
     try {
-      const { renderDiscussion } = load("../discussion.js");
+      const { renderDiscussion } = load("../../orbit-comments/src/discussion.js");
       const f = makeDiscussionFixture({ docAvailable: true, actor: "admin", owner: "alice", isAdmin: true });
       f.records.splice(0, f.records.length, { id: "r1", values: { owner: "bob", documentId: "doc-purged", parentId: "doc-purged", text: "Offline reply" }, heads: ["hr1"], conflicts: {} });
       f.api.get = (_k, id) => f.records.find(r => r.id === id) || null;
@@ -485,7 +485,7 @@ describe("Orbit Comments & Discussion regression suite", () => {
 
     const doc = documentFixture();
     const owner = new Component(); owner.load();
-    const { ReadingMarks, readingThreadsAt, sectionTop } = load("../../orbit-comments/src/reading-selection.js");
+    const { ReadingMarks, readingThreadsAt, sectionTop } = load("../../orbit-core/comments/reading-selection.js");
     const snapshot = { file: { path: "a.md" }, text: src, hash: "hash" };
     const plugin = {
       app: { workspace: workspaceFixture(doc) },
@@ -531,7 +531,7 @@ describe("Orbit Comments & Discussion regression suite", () => {
   });
 
   test("S6-08: tracks two-step Mod+X -> Mod+V across transactions and anchors <12-char Chinese phrases through moves and minor edits", () => {
-    const { mapRange } = load("../../orbit-comments/src/editor-extension.js", { overrides: cm });
+    const { mapRange } = load("../../orbit-core/comments/editor-extension.js", { overrides: cm });
     const doc0 = "Intro paragraph before target phrase in first section. Duplicate: target phrase later.";
     const cutFrom = doc0.indexOf("target phrase"), cutTo = cutFrom + "target phrase".length;
     const doc1 = doc0.slice(0, cutFrom) + doc0.slice(cutTo);
@@ -635,7 +635,7 @@ describe("Orbit Comments & Discussion regression suite", () => {
     assert.notEqual(keyA, keyB);
     assert.notEqual(keyA, keyDoc);
 
-    const { renderDiscussion } = load("../discussion.js");
+    const { renderDiscussion } = load("../../orbit-comments/src/discussion.js");
     const f = makeDiscussionFixture({ actor: "alice", owner: "alice" });
     f.records.push({ id: "own-2", values: { owner: "alice", documentId: "topic-1", parentId: "topic-1", text: "Second comment" }, heads: ["h3"], conflicts: {} });
     const drafts = new Map();
@@ -684,7 +684,7 @@ describe("Orbit Comments & Discussion regression suite", () => {
         return editor;
       },
     };
-    const { renderDiscussion } = load("../discussion.js", { overrides: { "./live-editor": spyLiveEditor } });
+    const { renderDiscussion } = load("../../orbit-comments/src/discussion.js", { overrides: { "../ui/live-editor": spyLiveEditor } });
     const f = makeDiscussionFixture({ actor: "alice", owner: "alice" });
     const cleanup = renderDiscussion(f.hostEl, {
       app: f.app, owner: f.ownerComp, topicKind: "document", topicId: "topic-1",

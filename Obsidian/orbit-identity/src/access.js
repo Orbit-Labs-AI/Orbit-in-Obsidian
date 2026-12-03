@@ -12,7 +12,7 @@ const { t } = require("../../orbit-core/runtime/i18n");
 const requestErrors = () => require("../../orbit-core/runtime/request-errors");
 const { getLiveEditorFacet } = require("../../orbit-core/ui/live-editor");
 const kit = require("../../orbit-collab-core/ui-kit");
-const { button } = require("./ui");
+const { button, PERMISSION_LABELS } = require("./ui");
 
 const RELOAD_MS = 300, SESSION_GAP_MS = 30 * 60000, PAGE = 20, MAX_HISTORY_ACCESS = 40;
 const REFUSAL_CODES = Object.freeze({ loading: "NOT_READY", unknown: "NOT_READY", protected: "FORBIDDEN", document: "FORBIDDEN", manage: "FORBIDDEN" });
@@ -500,7 +500,7 @@ class AccessModal extends Modal {
       if (doc) {
         const policy = this.contentEl.createDiv({ cls: "orbit-ui-modal-section" });
         policy.createEl("h3", { cls: "orbit-ui-modal-section-title", text: t("This note's own policy") });
-        policy.createDiv({ cls: "orbit-ui-meta", text: t("Owner: {owner} · Permission: {permission}", { owner: doc.owner ? `@${label(doc.owner)}` : "—", permission: doc.permission }) });
+        policy.createDiv({ cls: "orbit-ui-meta", text: t("Owner: {owner} · Permission: {permission}", { owner: doc.owner ? `@${label(doc.owner)}` : "—", permission: t(PERMISSION_LABELS[doc.permission] || PERMISSION_LABELS.team) }) });
         const file = this.app.vault.getAbstractFileByPath(this.key);
         if (file) button(policy, t("Set priority and permission"), () => { this.close(); this.plugin.openDocumentPolicy(file); }, { hook: "policy" });
       }

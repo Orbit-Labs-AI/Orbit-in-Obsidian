@@ -58,7 +58,7 @@ function setup({ source = null, lanes = undefined } = {}) {
     for (let round = 0; round < 4; round++) { await settle(); env.tick(500); }
     return view;
   }
-  return { env, app, open, processCalls, notices };
+  return { env, app, open, processCalls, notices, settle };
 }
 
 function stubSource(changes, texts, { state = null, notes = [] } = {}) {
@@ -108,6 +108,34 @@ describe("the changes view with a history source of the edition", () => {
     assert.equal(stub.calls.disposed, 1);
   });
 
+  it("paints the counts of a change that is also the only change since the last look into both rows", async () => {
+    const changes = [{ path: NOTE, oldPath: NOTE, base: "git:a", head: "working:5", editor: "working", at: "2026-12-02T10:00:00.000Z", firstAt: "2026-12-02T10:00:00.000Z", commits: 0 }];
+    const stub = stubSource(changes, { "working:5": { before: "one\n", after: "one\ntwo\n" } });
+    const { open } = setup({ source: stub.source, lanes: LANES });
+    const view = await open();
+    const rows = [...view.rail.querySelectorAll(".orbit-changes-node-row")];
+    assert.deepEqual(rows.map(row => row.dataset.key === "since" ? "since" : "change"), ["since", "change"]);
+    for (const row of rows) assert.ok(row.querySelector(".orbit-changes-stats .is-added")?.textContent === "+1", `${row.dataset.key} shows its counts`);
+    await view.onClose();
+  });
+
+  it("asks the source, never Git, for the versions that comments were written on", async () => {
+    const changes = [{ path: NOTE, oldPath: NOTE, base: "", head: "git:a", editor: "git", at: "2026-12-01T10:00:00.000Z", firstAt: "2026-12-01T10:00:00.000Z", commits: 1 }];
+    const stub = stubSource(changes, { "git:a": { before: "", after: "one\n" } });
+    const asked = [];
+    stub.source.threads = async () => [{ id: "t1", comments: [{ id: "c1", body: "Why?", createdAt: "2026-12-01T11:00:00.000Z", origin: { recorded: true, at: "2026-12-01T11:00:00.000Z", version: { hash: "h", blob: "b1" } } }] }];
+    const open = stub.source.open;
+    stub.source.open = async (...args) => { const session = await open(...args); session.versions = async ordered => { asked.push(ordered.length); return new Map([["b1", ordered[0]]]); }; return session; };
+    const { open: openView, processCalls, env } = setup({ source: stub.source, lanes: LANES });
+    const view = await openView();
+    await new Promise(resolve => setTimeout(resolve, 250));
+    for (let round = 0; round < 4; round++) { await settle(); env.tick(300); }
+    assert.deepEqual(processCalls, []);
+    assert.ok(asked.length >= 1);
+    assert.equal([...view.versionComments.values()].flat().length, 1);
+    await view.onClose();
+  });
+
   it("shows the source's own empty state and its notes", async () => {
     const stub = stubSource([], {}, { state: { git: "no-repository" } });
     const { open } = setup({ source: stub.source, lanes: LANES });
@@ -132,7 +160,7 @@ describe("the changes view with a history source of the edition", () => {
 
   it("asks the source whether a change is valid and reads it through the source to highlight it", async () => {
     const { open, app } = setup({ source: stubSource([], {}).source, lanes: LANES });
-    await open();
+    const view = await open();
     const changes = loadOrbitModule("collab/changes.js", { obsidian: { Notice: class {} }, modules: { "node:child_process": {}, "node:fs": require("node:fs"), "node:path": require("node:path"), "node:string_decoder": require("node:string_decoder"), "node:crypto": require("node:crypto") } });
     const reads = [];
     const read = async change => { reads.push(change.head); return { before: "a\n", after: "a\nb\n" }; };
@@ -141,5 +169,6 @@ describe("the changes view with a history source of the edition", () => {
     assert.deepEqual(reads, []);
     await changes.revealChange(app, change, { path: NOTE, valid: () => true, read });
     assert.deepEqual(reads, ["sync:2"]);
+    await view.onClose();
   });
 });

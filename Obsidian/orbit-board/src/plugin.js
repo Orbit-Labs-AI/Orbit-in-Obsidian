@@ -123,7 +123,7 @@ class OrbitBoardView extends ItemView {
 
   get layout() { return this.opt("layout", "tasks"); }
   set layout(value) { this.setOpt("layout", value, "tasks"); }
-  get includeBroadcast() { return this.opt("broadcast", "mentions") === true; }
+  get includeBroadcast() { return this.opt("broadcast", "mentions") !== false; }
   set includeBroadcast(value) { this.setOpt("broadcast", Boolean(value), "mentions"); }
 
   getViewType() { return VIEW_TYPE; }
@@ -363,10 +363,11 @@ class OrbitBoardView extends ItemView {
     const sortBy = mode === "tasks" ? this.state.sortBy : "rank";
     const dir = mode === "tasks" ? this.direction() : "";
     const broadcast = this.includeBroadcast === true;
+    const held = mentionMode && member === "@me" ? this.heldMentionPaths() : null;
     const idx = sortBy !== "updated" ? taskIndexOf(snapshot.tasks) : null;
     let cacheKey = "";
     if (idx) {
-      cacheKey = JSON.stringify([mode, member, display, sorted, snapshot.actor || "", broadcast, hideDone, hideCanceled, sortBy, dir, sortBy === "title" ? language() : "", filters, query]);
+      cacheKey = JSON.stringify([mode, member, display, sorted, snapshot.actor || "", broadcast, hideDone, hideCanceled, sortBy, dir, sortBy === "title" ? language() : "", filters, query, held ? [...held].sort() : null]);
       const cached = idx.visibleCache.get(cacheKey);
       if (cached) return cached.slice();
     }
@@ -378,7 +379,7 @@ class OrbitBoardView extends ItemView {
     for (let i = 0; i < list.length; i++) {
       const task = list[i];
       const isMent = task.nativeKind === "mention" || task.nativeKind === "request";
-      if (mentionMode ? (!isMent || context.converted.has(task.id)) : isMent) continue;
+      if (mentionMode ? (!isMent || context.converted.has(task.id) || held?.has(task.source?.path)) : isMent) continue;
       if (!task.values.archived && ((hideDone && task.values.status === "done") || (hideCanceled && task.values.status === "canceled"))) continue;
       if (!matchFn(task)) continue;
       if (mentionMode && query && !mentionText(task).includes(query)) continue;
@@ -432,7 +433,7 @@ class OrbitBoardView extends ItemView {
 
   notifyCount(tab, snapshot) {
     const { BOARD_PANELS, TODO_SECTIONS } = notifySections(), section = BOARD_PANELS[tab];
-    if (!section || this.tabMember(tab) !== DEFAULT_MEMBER || this.state.filters.query.trim() || this.activeFilters(tab) > 0) return null;
+    if (!section || this.tabMember(tab) !== DEFAULT_MEMBER || this.state.filters.query.trim() || this.activeFilters(tab) > 0 || (tab === "mentions" && !this.includeBroadcast)) return null;
     const api = this.app?.plugins?.plugins?.["orbit-notify"]?.api;
     let counts = null;
     try { counts = api?.version === 1 && typeof api.sections === "function" ? api.sections() : null; } catch { counts = null; }
@@ -488,6 +489,15 @@ class OrbitBoardView extends ItemView {
   notifyCountsChanged() {
     if (!this.tabsControl || !this.countKeys) return;
     this.scheduleCounts();
+    const listing = JSON.stringify([[...this.heldMentionPaths()].sort(), this.reviewRequests?.("@me", "").map(row => [row.id, row.title, row.reason])]);
+    if (listing !== this.notifyListingKey) { const was = this.notifyListingKey; this.notifyListingKey = listing; if (was !== undefined && ["mentions", "reviews"].includes(this.mode)) this.renderData(true); }
+  }
+
+  heldMentionPaths() {
+    const api = this.app?.plugins?.plugins?.["orbit-notify"]?.api;
+    let paths = [];
+    try { paths = api?.version === 1 && typeof api.heldPaths === "function" ? api.heldPaths() : []; } catch { paths = []; }
+    return new Set(Array.isArray(paths) ? paths.filter(path => typeof path === "string") : []);
   }
 
   scheduleCounts() {
@@ -508,7 +518,8 @@ class OrbitBoardView extends ItemView {
   decisionContext(snapshot) {
     const now = Date.now(), team = this.decisionTeam();
     const ballotKey = this.plugin.journalKindKey?.("ballot") ?? null;
-    const dataKey = JSON.stringify([ballotKey, this.plugin.serials?.reviews ?? null, team?.decisionFormat || 1, team?.tieBreaker || ""]);
+    const held = decisionsModule().heldBallotsFor(this.app || this.plugin.app);
+    const dataKey = JSON.stringify([ballotKey, this.plugin.serials?.reviews ?? null, team?.decisionFormat || 1, team?.tieBreaker || "", held.key]);
     const cached = this.decisionCache;
     if (cached && cached.decisionsRef === snapshot.decisions && cached.membersRef === snapshot.members && cached.dataKey === dataKey && ballotKey !== null && now < cached.validUntil) return cached;
     let ballots = [];
@@ -524,7 +535,7 @@ class OrbitBoardView extends ItemView {
     }
     const { decisionState } = decisionsModule();
     const name = login => this.memberLabel?.(login) || `@${login}`;
-    const states = new Map(snapshot.decisions.map(record => [record.id, decisionState(record, ballots, { team, now, name })]));
+    const states = new Map(snapshot.decisions.map(record => [record.id, decisionState(record, ballots, { team, now, name, heldBallots: held.of })]));
     const wakes = [...states.values()].map(VOTE_WAKE).filter(time => time > now);
     const validUntil = wakes.length ? Math.min(...wakes) : Infinity;
     this.decisionEpoch = (this.decisionEpoch || 0) + 1;
@@ -866,6 +877,7 @@ class OrbitBoardPlugin extends Plugin {
     }));
     this.registerEvent(workspace.on("orbit-moves:changed", () => this.changed("moves")));
     this.registerEvent(workspace.on("orbit-identity:lifecycle", () => this.changed("lifecycle")));
+    this.registerEvent(workspace.on("orbit-references:changed", () => this.changed("lifecycle")));
     this.registerEvent(workspace.on("orbit-reviews:changed", () => this.changed("reviews")));
     this.registerEvent(workspace.on("orbit-board-layout:changed", () => this.changed("boardLayout")));
     this.registerEvent(workspace.on("orbit-language:changed", () => this.languageChanged()));
@@ -1111,7 +1123,7 @@ class OrbitBoardPlugin extends Plugin {
     try {
       const provider = providerId(api), loading = this.isLoading(api);
       const actor = api.getActor(), journal = api.errors(), blocked = workspaceBlocks(api);
-      const tasks = this.taskPart(api, provider);
+      const tasks = this.taskPart(api, provider), taskList = this.lifecycleTasks(tasks.value);
       const decisions = this.journalPart(api, provider, "decisionRecords", "decision", [this.serials.lifecycle], () => this.liveDecisions(api.list("decision")));
       const comments = this.journalPart(api, provider, "commentRecords", "comment", [], () => api.list("comment"));
       const views = this.journalPart(api, provider, "viewRecords", "view", [], () => api.list("view"));
@@ -1121,9 +1133,9 @@ class OrbitBoardPlugin extends Plugin {
       const canWrite = !loading && Boolean(actor) && journal.length === 0 && !blocked;
       const reason = loading ? "" : journal.length || blocked ? "Journal diagnostics block all writes. Fix the original sync/corruption issue without deleting history, then Refresh. See diagnostics below."
         : !actor ? "Read-only: configure a GitHub noreply Git identity for this vault, refresh it in Orbit Identity, then Refresh this board." : "";
-      const identity = JSON.stringify([provider, tasks.gen, decisions.gen, comments.gen, views.gen, members.gen, loading, actor, canWrite, reason, errors, quarantinedPaths]);
-      if (this.assembled?.identity === identity) return this.assembled.value;
-      const value = { available: true, loading, actor, canWrite, quarantined: quarantinedPaths, tasks: tasks.value, members: members.value, views: views.value,
+      const identity = JSON.stringify([provider, tasks.gen, this.serials.lifecycle, decisions.gen, comments.gen, views.gen, members.gen, loading, actor, canWrite, reason, errors, quarantinedPaths]);
+      if (this.assembled?.identity === identity && this.assembled.value.tasks === taskList) return this.assembled.value;
+      const value = { available: true, loading, actor, canWrite, quarantined: quarantinedPaths, tasks: taskList, members: members.value, views: views.value,
         decisions: decisions.value, comments: comments.value, errors, reason };
       this.assembled = { identity, value };
       return value;
@@ -1144,6 +1156,30 @@ class OrbitBoardPlugin extends Plugin {
     const value = touched ? readModel().applyTaskDelta(previous.value, touched, read) : followTasks(api, api.list("task"));
     const recordsRevision = model.workspaceBuilt(provider, workspace);
     return model.store("taskRecords", key, value, { provider, journalKey, moves, recordsRevision });
+  }
+
+  lifecycleTasks(list) {
+    let references = null;
+    try { references = this.app.plugins?.plugins?.["orbit-identity"]?.api?.references || null; } catch { references = null; }
+    if (references?.version !== 1 || typeof references.recordState !== "function" || !Array.isArray(list)) return list;
+    const memo = this.lifecycleTaskMemo, serial = this.serials.lifecycle;
+    if (memo && memo.list === list && memo.serial === serial && memo.references === references) return memo.value;
+    let changed = false;
+    const out = [];
+    for (const task of list) {
+      let fact = null;
+      try { fact = references.recordState("task", task.id); } catch { fact = null; }
+      if (fact?.state === "deleted") { changed = true; continue; }
+      if (fact?.state === "archived") {
+        changed = true;
+        out.push({ ...task, values: { ...task.values, archived: true }, lifecycle: Object.freeze({ state: "archived", at: typeof fact.at === "string" ? fact.at : "", by: typeof fact.actor === "string" ? fact.actor : "" }) });
+        continue;
+      }
+      out.push(task);
+    }
+    const value = changed ? out : list;
+    this.lifecycleTaskMemo = { list, serial, references, value };
+    return value;
   }
 
   journalPart(api, provider, name, kind, extra, build) {

@@ -47,14 +47,14 @@ function fixture(t) {
 test('extracted wechat-gateway tool is no longer registered in Orbit Tools', () => {
   assert.equal(TOOLS['wechat-gateway'], undefined);
 });
-test('Orbit Collab releases exactly the plugin folders of orbit-collab-core/plugins.mjs', () => {
+test('Orbit in Obsidian Team releases exactly the plugin folders of orbit-collab-core/plugins.mjs', () => {
   assert.deepEqual(Object.keys(TOOLS['orbit-collab'].plugins).sort(), PLUGIN_FOLDER_NAMES.map(folder => `Obsidian/${folder}`).sort());
 });
-test('Tweet Card is released with Orbit Collab from its 0.0.4 baseline, not on its own branch', () => {
+test('Tweet Card is released with Orbit in Obsidian Team from its 0.0.4 baseline, not on its own branch', () => {
   assert.equal(TOOLS['tweet-card'], undefined);
   assert.equal(TOOLS['orbit-collab'].plugins['Obsidian/tweet-card'], '0.0.4');
 });
-test('Orbit Collab has a suite version over plugin versions; Split Explorer continues from its 0.0.4 baseline', t => {
+test('Orbit in Obsidian Team has a suite version over plugin versions; Split Explorer continues from its 0.0.4 baseline', t => {
   assert.equal(TOOLS['split-explorer'], undefined);
   assert.equal(TOOLS['orbit-collab'].plugins['Obsidian/split-explorer'], '0.0.4');
   const f = fixture(t);
@@ -69,7 +69,7 @@ test('Orbit Collab has a suite version over plugin versions; Split Explorer cont
   const suite = version => {
     f.tool('orbit-collab', version);
     const plugins = Object.fromEntries(Object.entries(versions).map(([directory, value]) => [id(directory), value]));
-    f.write('Obsidian/orbit-collab-core/suite.json', JSON.stringify({ name: 'Orbit Collab', version, date: '2026-10-09', plugins }));
+    f.write('Obsidian/orbit-collab-core/suite.json', JSON.stringify({ name: 'Orbit in Obsidian Team', version, date: '2026-10-09', plugins }));
   };
   for (const [directory, version] of Object.entries(versions)) plugin(directory, version, '2026.10.01');
   suite('0.0.2');
@@ -81,6 +81,7 @@ test('Orbit Collab has a suite version over plugin versions; Split Explorer cont
   }
   suite('0.0.3');
   f.write('Obsidian/install.sh', '#!/bin/sh\n');
+  for (const name of ['install.sh', 'install.ps1', 'Install-Orbit.command', 'Install-Orbit.cmd', 'editions.mjs', 'package-release.mjs']) f.write(`Obsidian/installer/${name}`, 'x\n');
   f.commit();
   const result = f.check({ base: released, branch: 'orbit-collab', tag: 'orbit-collab-v0.0.3' });
   assert.equal(result.tool, 'orbit-collab');
@@ -100,10 +101,15 @@ test('Orbit Collab has a suite version over plugin versions; Split Explorer cont
   f.write('Obsidian/split-explorer/manifest.json', JSON.stringify({ id: 'orbit-split-explorer', version: '0.0.6' })); f.commit();
   assert.throws(() => f.check({ base: released, branch: 'orbit-collab' }), /manifest.json must match/);
 });
-test('the Team edition owns the vault installer Obsidian/install.sh, which no other tool may release', t => {
+test('the Team edition owns the vault installers, Obsidian/install.sh and Obsidian/installer/, which no other tool may release', t => {
   assert.deepEqual(TOOLS['orbit-collab'].paths, ['Obsidian/install.sh']);
-  const f = fixture(t); f.tool('orbit-personal', '0.0.1'); f.write('Obsidian/install.sh', '#!/bin/sh\n'); f.commit();
-  assert.throws(() => f.check({ branch: 'orbit-personal' }), /exactly one tool/);
+  assert.deepEqual(TOOLS['orbit-collab'].folders, ['Obsidian/installer']);
+  for (const file of ['Obsidian/install.sh', 'Obsidian/installer/install.ps1', 'Obsidian/installer/editions.mjs']) {
+    const f = fixture(t); f.tool('orbit-personal', '0.0.1'); f.write(file, 'x\n'); f.commit();
+    assert.throws(() => f.check({ branch: 'orbit-personal' }), /exactly one tool/, file);
+  }
+  const f = fixture(t); f.write('Obsidian/installerx/tool.mjs', 'export {};\n'); f.tool('orbit-personal', '0.0.1'); f.commit();
+  assert.throws(() => f.check({ branch: 'orbit-personal' }), /Unregistered/);
 });
 test('initial Pi Metrics release uses its own branch and zero baseline', t => {
   const f = fixture(t); f.tool('pi-metrics', '0.0.1'); f.commit();
@@ -217,7 +223,7 @@ test('Obsidian/orbit-core/ is shared across orbit-personal and orbit-collab but 
   const suite = version => {
     fCollab.tool('orbit-collab', version);
     const plugins = Object.fromEntries(Object.entries(versions).map(([directory, value]) => [id(directory), value]));
-    fCollab.write('Obsidian/orbit-collab-core/suite.json', JSON.stringify({ name: 'Orbit Collab', version, date: '2026-10-09', plugins }));
+    fCollab.write('Obsidian/orbit-collab-core/suite.json', JSON.stringify({ name: 'Orbit in Obsidian Team', version, date: '2026-10-09', plugins }));
   };
   for (const [directory, version] of Object.entries(versions)) plugin(directory, version, '2026.10.01');
   suite('0.0.2');

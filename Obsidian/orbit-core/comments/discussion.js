@@ -1,48 +1,42 @@
 "use strict";
 
 const { Component, setIcon, Menu, Scope } = require("obsidian");
-const { liveMarkdown } = require("./comment-render");
-const { createLiveEditor, SUBMIT_SHORTCUT } = require("./live-editor");
+const { liveMarkdown } = require("../collab/comment-render");
+const { createLiveEditor, SUBMIT_SHORTCUT } = require("../ui/live-editor");
 const { moveNode, reveal } = require("./comment-panel");
-const { flashElement } = require("../orbit-core/collab/flash");
+const { flashElement } = require("../collab/flash");
 const { recentDeletion, topicState, adminAccess, adminsOf } = require("./comment-topics");
-const { newId } = require("../orbit-core/runtime/ids");
-const { canEdit } = require("./permissions");
-const { commentTopic } = require("./comment-anchor");
-const { personColor } = require("./person-style");
-const { t, language, configureI18n, registerCatalogs, languageResolver } = require("../orbit-core/runtime/i18n");
-const { boundDecision } = require("../orbit-core/collab/notification-links");
-const kit = require("./ui-kit");
-const THREAD_CATALOGS = Object.freeze([
-  () => require("../orbit-core/locales/collab/board"), () => require("../orbit-core/locales/collab/discussion"), () => require("../orbit-core/locales/collab/comments"),
-  () => require("../orbit-core/locales/collab/store"), () => require("../orbit-core/locales/collab/common"),
-]);
-let catalogList = null;
-const threadCatalogs = () => (catalogList ||= THREAD_CATALOGS.map(load => load()));
-const loadingKit = () => require("../orbit-core/ui/loading");
-const agentTags = () => require("./agent-tags");
+const { newId } = require("../runtime/ids");
+const { commentTopic } = require("../collab/comment-anchor");
+const { personColor } = require("../collab/person-style");
+const { t, language, configureI18n, registerCatalogs, languageResolver } = require("../runtime/i18n");
+const { serviceOf, allows, wordingOf, eventsOf, hostOf, catalogsOf, knownMessage, edition } = require("./edition");
+const { boundDecision } = require("../collab/notification-links");
+const kit = require("../collab/ui-kit");
+const loadingKit = () => require("../ui/loading");
+const agentTags = () => require("../collab/agent-tags");
 function attributionOf(api, record) {
   try { return api?.comments?.attribution?.(record) || null; } catch { return null; }
 }
-registerCatalogs([() => require("../orbit-core/locales/shared/loading"), ...THREAD_CATALOGS]);
+registerCatalogs(catalogsOf());
 
 const TOPIC_KINDS = { task: "task", mention: "task", request: "task", decision: "decision", document: "document" };
 const MAX_DEPTH = 2, REPLY_PEEK = 2;
 const FOLD_STYLES = ["summary", "link", "none"];
-const THREAD_EVENTS = Object.freeze(["orbit-collab:changed", "orbit-identity:changed", "orbit-workspace:changed", "orbit-comments:changed"]);
 const THREAD_REFRESH_DELAY_MS = 16, CLAMP_MEASURE_DELAY_MS = 30, FOCUS_FLASH_DELAY_MS = 60, SENT_POST_KEEP_MS = 15000;
 const UNAVAILABLE_MESSAGE = "This topic is unavailable, conflicted or read-only. Your draft is kept.";
 const IDENTITY_CHANGED_MESSAGE = "Identity or view changed. Your draft is kept; retry after review.";
 const conflicted = record => Object.keys(record?.conflicts || {}).length > 0;
 const revision = record => JSON.stringify(record?.heads || []);
-const known = message => threadCatalogs().some(catalog => Object.hasOwn(catalog, message));
+const known = message => knownMessage(message);
+const replyLine = name => t(wordingOf("replying-to"), { member: name, name });
 const createdAt = record => String(record?.history?.[0]?.at || "");
 const sameHeads = (a, b) => JSON.stringify([...(a || [])].sort()) === JSON.stringify([...(b || [])].sort());
 let languageConfigured = false;
 function prepareLanguage(app) {
   if (languageConfigured) return;
   languageConfigured = true;
-  configureI18n(languageResolver(app, { preferredBy: "orbit-identity" }));
+  configureI18n(languageResolver(app, { preferredBy: hostOf() }));
 }
 const listings = new WeakMap();
 function sharedListing(api) {
@@ -82,14 +76,14 @@ function threadHub(app) {
   const flush = () => {
     timer = null;
     for (const thread of [...threads]) {
-      try { thread.refresh(); } catch (error) { require("../orbit-core/runtime/frame").reportUncaught(thread.root?.ownerDocument?.defaultView, error, "discussion.refresh-failed"); }
+      try { thread.refresh(); } catch (error) { require("../runtime/frame").reportUncaught(thread.root?.ownerDocument?.defaultView, error, "discussion.refresh-failed"); }
     }
   };
   const schedule = () => { if (timer === null && threads.size) timer = setTimeout(flush, THREAD_REFRESH_DELAY_MS); };
   const hub = {
     add(thread) {
       threads.add(thread);
-      if (threads.size === 1 && typeof app?.workspace?.on === "function") refs = THREAD_EVENTS.map(name => app.workspace.on(name, schedule));
+      if (threads.size === 1 && typeof app?.workspace?.on === "function") refs = eventsOf("thread").map(name => app.workspace.on(name, schedule));
     },
     delete(thread) {
       if (!threads.delete(thread) || threads.size) return;
@@ -180,6 +174,8 @@ function excerpt(text, limit = 140) {
 const memberList = api => { try { return api?.getMembers?.() || []; } catch { return []; } };
 const labelOf = (members, login) => members.find(member => member?.id === login)?.label || (login ? `@${login}` : t("Unknown"));
 const hiddenOf = (api, id) => { try { return api?.hidden?.("comment", id) || null; } catch { return null; } };
+const heldOf = (api, id) => { try { return api?.held?.("comment", id) || null; } catch { return null; } };
+const heldStub = (entry, rootId) => ({ id: entry.id, values: { owner: "", parentId: entry.parentId || rootId, deleted: false, text: "" }, heads: [], conflicts: {}, history: [{ at: entry.at || "" }], held: { hold: entry.hold, reason: entry.reason } });
 const fallbackDrafts = new WeakMap();
 function relativeTime(at, now = Date.now()) {
   const time = Date.parse(at || "");
@@ -216,7 +212,7 @@ function renderDiscussion(parent, options = {}) {
   let lastShown = new Map(), confirmBox = null, releaseConfirm = () => {}, focusAfter = null, clamps = [];
   const rowStates = new Map(), bodies = new Map(), rows = new Map(), articles = new Map(), undoButtons = new Map(), moreButtons = new Map();
   const provider = () => {
-    const api = app.plugins?.plugins?.["orbit-identity"]?.api;
+    const api = serviceOf(app);
     return api?.version === 1 ? api : null;
   };
   const root = node(parent, "section", "orbit-discussion");
@@ -318,7 +314,7 @@ function renderDiscussion(parent, options = {}) {
     if (topicKind === "document") return Boolean(api?.comments?.canWrite(topicKind, topicId));
     const target = api?.get(topicKind, topicId);
     const errors = typeof api?.errors === "function" ? api.errors() : [];
-    return Boolean(canEdit(target, api?.getActor()) && !target?.archived && !(topicKind === "decision" && target && boundDecision(app, target)) && !errors.length && !(api.workspace?.diagnostics || []).length);
+    return Boolean(allows("edit", target, api?.getActor()) && !target?.archived && !(topicKind === "decision" && target && boundDecision(app, target)) && !errors.length && !(api.workspace?.diagnostics || []).length);
   }
   function healthyLifecycle(api) {
     if (!api || isArchived(api)) return false;
@@ -483,7 +479,7 @@ function renderDiscussion(parent, options = {}) {
       if (landed) {
         entry.recordId = landed;
         const shown = bodies.get(`pending:${entry.token}`);
-        if (shown && shown.text === entry.text && !bodies.has(landed)) { bodies.delete(`pending:${entry.token}`); bodies.set(landed, shown); }
+        if (shown && shown.text === entry.text && !bodies.has(landed)) { bodies.delete(`pending:${entry.token}`); shown.id = landed; bodies.set(landed, shown); }
         return false;
       }
       return !(entry.state === "sent" && now - (entry.sentAt || 0) > SENT_POST_KEEP_MS);
@@ -545,7 +541,7 @@ function renderDiscussion(parent, options = {}) {
     };
     const save = () => { if (saveButton.disabled) return; void write(async (live, actor) => {
       const current = live.get("comment", record.id);
-      if (!current || current.values.owner !== actor) throw new Error("Only the comment owner can edit it.");
+      if (!current || current.values.owner !== actor) throw new Error(wordingOf("owner-only-edit"));
       if (revision(current) !== draft.editHeads) throw new Error("Comment changed. Keep your draft and reopen editing to review the latest version.");
       if (!supported || (conflictFields.length && !draft.resolve)) throw new Error("Confirm every comment conflict before saving.");
       const saved = draft.editText;
@@ -634,7 +630,7 @@ function renderDiscussion(parent, options = {}) {
   async function setDeleted(live, actor, id, deleted, topicHeads) {
     const current = live.get("comment", id);
     if (!current) throw new Error("This item no longer exists. Refresh to see the current list.");
-    if (current.values.owner !== actor && !adminAccess(live, actor).admin) throw new Error(deleted ? "Only the comment owner can delete it." : "Only the comment owner can edit it.");
+    if (current.values.owner !== actor && !adminAccess(live, actor).admin) throw new Error(deleted ? wordingOf("owner-only-delete") : wordingOf("owner-only-edit"));
     const options = { ...topicHeads, expectedHeads: current.heads };
     if (live.comments?.edit) await live.comments.edit(id, { deleted }, options);
     else await live.mutate("comment", id, { deleted }, options);
@@ -658,7 +654,7 @@ function renderDiscussion(parent, options = {}) {
       }
       const hidden = hiddenOf(live, record.id);
       if (!hidden) throw new Error("This deletion no longer exists. Refresh to see the current list.");
-      if (hidden.actor !== actor && !adminAccess(live, actor).admin) throw new Error("Only the member who deleted these items can restore them.");
+      if (hidden.actor !== actor && !adminAccess(live, actor).admin) throw new Error(wordingOf("deleter-only-restore"));
       if (typeof live.comments?.undo === "function") await live.comments.undo(record.id);
       else if (typeof live.restore === "function") await live.restore(hidden.receipt);
       else throw new Error("Update Orbit Identity to delete comments.");
@@ -667,7 +663,7 @@ function renderDiscussion(parent, options = {}) {
   function purgeComment(record, control) {
     void write(async (live, actor) => {
       const current = live.get("comment", record.id);
-      if (!current || (current.values.owner !== actor && !adminAccess(live, actor).admin)) throw new Error("Only the comment owner can delete it.");
+      if (!current || (current.values.owner !== actor && !adminAccess(live, actor).admin)) throw new Error(wordingOf("owner-only-delete"));
       if (revision(current) !== revision(record)) throw new Error("Comment changed. Review it before deleting.");
       if (typeof live.comments?.remove === "function") await live.comments.remove(current.id, { expectedHeads: current.heads });
       else if (typeof live.purge === "function") await live.purge("comment", current.id, { expectedHeads: current.heads });
@@ -694,7 +690,7 @@ function renderDiscussion(parent, options = {}) {
     const question = replies ? t(replies === 1 ? "Delete this comment and its reply?" : "Delete this comment and its {count} replies?", { count: replies }) : t("Delete this comment?");
     named(box, question);
     node(box, "p", "orbit-discussion-confirm-title").textContent = question;
-    node(box, "p", "orbit-discussion-confirm-text", replies ? "No member will see them any more. The record stays in Git, and an agent can restore it." : "No member will see it any more. The record stays in Git, and an agent can restore it.");
+    node(box, "p", "orbit-discussion-confirm-text", replies ? wordingOf("purge-many") : wordingOf("purge-one"));
     const buttons = node(box, "div", "orbit-discussion-submit");
     const keep = node(buttons, "button", "orbit-ui-btn mod-quiet mod-small orbit-discussion-confirm-cancel", "Cancel"); keep.type = "button";
     keep.addEventListener("click", () => closeConfirm(record.id));
@@ -783,13 +779,22 @@ function renderDiscussion(parent, options = {}) {
     }));
   }
 
+  function heldEntries(api) { try { return api?.comments?.heldIn?.(topicKind, topicId) || []; } catch { return []; } }
   function threadLayout(api, list, base) {
     const { undo, ghosts } = pendingUndo(api, list);
     const all = [...list, ...ghosts, ...pendingRecords(base.actor)], byId = new Map(all.map(record => [record.id, record]));
+    for (const entry of heldEntries(api)) {
+      if (byId.has(entry.id)) continue;
+      const stub = heldStub(entry, topicKind === "document" && entry.id !== topicId ? topicId : "");
+      byId.set(entry.id, stub); all.push(stub);
+    }
     for (const record of [...all]) {
       const parentId = record.values.parentId;
-      if (!parentId || byId.has(parentId) || conflicted(record) || !hiddenOf(api, parentId)) continue;
-      const stub = { id: parentId, values: { owner: "", parentId: "", deleted: true }, heads: [], conflicts: {}, history: [{ at: createdAt(record) }], receiptHidden: true };
+      if (!parentId || byId.has(parentId) || conflicted(record)) continue;
+      const held = heldOf(api, parentId);
+      if (!held && !hiddenOf(api, parentId)) continue;
+      const stub = held ? heldStub({ id: parentId, hold: held.hold, reason: held.reason, at: createdAt(record) }, "")
+        : { id: parentId, values: { owner: "", parentId: "", deleted: true }, heads: [], conflicts: {}, history: [{ at: createdAt(record) }], receiptHidden: true };
       byId.set(parentId, stub); all.push(stub);
     }
     all.sort((a, b) => createdAt(a).localeCompare(createdAt(b)));
@@ -799,14 +804,14 @@ function renderDiscussion(parent, options = {}) {
       if (!children.has(parentId)) children.set(parentId, []);
       children.get(parentId).push(record);
     }
-    const kindOf = record => record.pending ? "pending" : undo.has(record.id) ? "undo" : record.receiptHidden ? "hidden" : record.values.deleted ? "deleted" : "live";
+    const kindOf = record => record.held ? "held" : record.pending ? "pending" : undo.has(record.id) ? "undo" : record.receiptHidden ? "hidden" : record.values.deleted ? "deleted" : "live";
     const visible = new Set(), visited = new Set();
     for (const first of all) {
       const stack = [[first, false]];
       while (stack.length) {
         const [record, exit] = stack.pop();
         if (exit) {
-          if (["live", "undo", "pending"].includes(kindOf(record)) || (children.get(record.id) || []).some(child => visible.has(child.id))) visible.add(record.id);
+          if (["live", "undo", "pending", "held"].includes(kindOf(record)) || (children.get(record.id) || []).some(child => visible.has(child.id))) visible.add(record.id);
           continue;
         }
         if (visited.has(record.id)) continue;
@@ -828,13 +833,15 @@ function renderDiscussion(parent, options = {}) {
     };
     walk(children.get("") || []);
     for (const record of all) if (!seen.has(record.id)) walk([record]);
-    const live = order.filter(entry => entry.kind === "live");
+    const live = order.filter(entry => entry.kind === "live" || entry.kind === "held");
     const pinned = new Set([draft.parentId, draft.editId, draft.confirm?.id].filter(Boolean));
     const latest = new Set(live.map((entry, index) => [entry, index]).sort(([a, i], [b, j]) => createdAt(b.record).localeCompare(createdAt(a.record)) || j - i)
       .slice(0, peek).map(([entry]) => entry.record.id));
     if (pinRoot) { const first = live.find(entry => entry.depth === 0); if (first) latest.add(first.record.id); }
     const foldable = foldStyle !== "none" && live.length > Math.max(peek, 1);
     const foldedNow = foldable && isFolded() && order.every(entry => !pinned.has(entry.record.id) || latest.has(entry.record.id));
+    const rootId = live.find(entry => entry.depth === 0)?.record.id || "";
+    const earlier = pinRoot && foldedNow ? live.filter(entry => !latest.has(entry.record.id)).length : 0;
     const hiddenReplies = new Set(), moreAfter = new Map();
     for (let i = 0; i < order.length;) {
       let j = i + 1;
@@ -868,7 +875,7 @@ function renderDiscussion(parent, options = {}) {
     };
     const docRoot = topicKind === "document" ? byId.get(topicId) || api?.get?.("comment", topicId) : null;
     const lifecycleAllowed = base.writable || (topicKind === "document" && base.canHealthy && Boolean(docRoot) && !docRoot.receiptHidden && (docRoot.values?.owner === base.actor || base.access.admin));
-    return { order, live, latest, foldable, foldedNow, hiddenReplies, moreAfter, undo, liveReplies, detached, originOf, lifecycleAllowed, kindOf };
+    return { order, live, latest, foldable, foldedNow, earlier, rootId, hiddenReplies, moreAfter, undo, liveReplies, detached, originOf, lifecycleAllowed, kindOf };
   }
 
   function rowItem(entry, layout, base) {
@@ -879,7 +886,8 @@ function renderDiscussion(parent, options = {}) {
     const row = { entry, hidden, own, manage, purgeAllowed, peeked: layout.foldedNow && !hidden };
     const shared = [kind, depth, hidden, row.peeked, rowError?.id === id ? rowError.message : "", Boolean(record.values.parentId), Boolean(record.values.resolved), base.providerId, base.language];
     let detail;
-    if (kind === "pending") detail = [record.pending.state, record.pending.message, record.values.text, labelOf(base.members, login), parentRecord ? [layout.kindOf(parentRecord), parentRecord.values.owner] : null];
+    if (kind === "held") detail = [record.held.hold, record.held.reason, createdAt(record)];
+    else if (kind === "pending") detail = [record.pending.state, record.pending.message, record.values.text, labelOf(base.members, login), parentRecord ? [layout.kindOf(parentRecord), parentRecord.values.owner] : null];
     else if (kind !== "live") {
       const confirming = draft.confirm?.id === id && manage && !base.readOnly;
       detail = [layout.undo.get(id)?.mode || "", manage, base.readOnly, layout.lifecycleAllowed, purgeAllowed, conflicted(record), confirming, confirming ? layout.liveReplies(record) : 0];
@@ -942,7 +950,13 @@ function renderDiscussion(parent, options = {}) {
     const avatar = node(el, "div", "orbit-discussion-avatar");
     const main = state.main = node(el, "div", "orbit-discussion-main");
     const login = record.values.owner;
-    if (kind === "pending") {
+    if (kind === "held") {
+      node(avatar, "span", "orbit-discussion-ghost").setAttribute("aria-hidden", "true");
+      const line = node(main, "div", "orbit-discussion-meta orbit-discussion-deleted orbit-discussion-held");
+      node(line, "span", "orbit-discussion-deleted-text", "This comment cannot be read on this device.");
+      node(line, "span", "orbit-discussion-held-reason", record.held.hold === "newer" ? "Written by a newer build." : "Its file needs repair.");
+      el.classList.add("is-held"); el.dataset.held = record.held.hold === "newer" ? "newer" : "repair";
+    } else if (kind === "pending") {
       buildPendingRow(state, entry, avatar, base, layout);
     } else if (kind !== "live") {
       node(avatar, "span", "orbit-discussion-ghost").setAttribute("aria-hidden", "true");
@@ -959,7 +973,7 @@ function renderDiscussion(parent, options = {}) {
         const tools = node(el, "div", "orbit-discussion-actions");
         const more = action(tools, "more-horizontal", "More actions", () => openMenu(more, [
           { title: "Restore", icon: "rotate-ccw", disabled: busy || !layout.lifecycleAllowed || conflicted(record), action: () => restoreComment(record, "soft") },
-          { title: "Delete permanently", icon: "trash-2", warning: true, disabled: busy || !row.purgeAllowed, action: () => openConfirm(record) },
+          ...(edition()?.purge === false ? [] : [{ title: "Delete permanently", icon: "trash-2", warning: true, disabled: busy || !row.purgeAllowed, action: () => openConfirm(record) }]),
         ]));
         more.setAttribute("aria-haspopup", "menu"); state.more = more;
       }
@@ -976,7 +990,7 @@ function renderDiscussion(parent, options = {}) {
     try { base.api?.renderPerson?.(avatar, login, { members: base.members }); } catch {}
     const meta = node(main, "div", "orbit-discussion-meta");
     node(meta, "span", "orbit-discussion-author-name").textContent = labelOf(base.members, login);
-    if (depth > 0 && parentRecord) node(meta, "span", "orbit-discussion-reply-to").textContent = `↳ ${layout.kindOf(parentRecord) === "live" ? labelOf(base.members, parentRecord.values.owner) : t("Deleted comment")}`;
+    if (depth > 0 && parentRecord) node(meta, "span", "orbit-discussion-reply-to").textContent = `↳ ${layout.kindOf(parentRecord) === "live" ? labelOf(base.members, parentRecord.values.owner) : t(layout.kindOf(parentRecord) === "held" ? "Unreadable comment" : "Deleted comment")}`;
     const shown = bodyFor(record.id, record.values.text);
     main.appendChild(shown.el); main.appendChild(shown.more);
     showBody(shown); state.body = shown;
@@ -993,7 +1007,7 @@ function renderDiscussion(parent, options = {}) {
     const meta = node(main, "div", "orbit-discussion-meta");
     if (row.attribution) agentTags().renderAgentTags(meta, { agent: row.attribution.agent, authors: row.attribution.authors, members, className: "orbit-discussion-agent" });
     else node(meta, "span", "orbit-discussion-author-name").textContent = labelOf(members, login);
-    if (depth > 0 && parentRecord) node(meta, "span", "orbit-discussion-reply-to").textContent = `↳ ${layout.kindOf(parentRecord) === "live" ? labelOf(members, parentRecord.values.owner) : t("Deleted comment")}`;
+    if (depth > 0 && parentRecord) node(meta, "span", "orbit-discussion-reply-to").textContent = `↳ ${layout.kindOf(parentRecord) === "live" ? labelOf(members, parentRecord.values.owner) : t(layout.kindOf(parentRecord) === "held" ? "Unreadable comment" : "Deleted comment")}`;
     const at = createdAt(record);
     if (at && Number.isFinite(Date.parse(at))) {
       const time = node(meta, "time", "orbit-discussion-time"); time.dateTime = at;
@@ -1019,7 +1033,7 @@ function renderDiscussion(parent, options = {}) {
     const deleteEntries = () => {
       const list = [];
       if (!row.cut) list.push({ title: "Delete", icon: "trash", disabled: busy || !layout.lifecycleAllowed || conflicted(record), action: () => softDelete(record, base.topicHeads) });
-      if (!record.values.parentId || row.replies || row.cut || !base.writable) list.push({ title: "Delete permanently", icon: "trash-2", warning: true, disabled: busy || !row.purgeAllowed, action: () => openConfirm(record) });
+      if (edition()?.purge !== false && (!record.values.parentId || row.replies || row.cut || !base.writable)) list.push({ title: "Delete permanently", icon: "trash-2", warning: true, disabled: busy || !row.purgeAllowed, action: () => openConfirm(record) });
       return list;
     };
     const resolveControl = admin => {
@@ -1030,7 +1044,7 @@ function renderDiscussion(parent, options = {}) {
         if (live.comments) await live.comments.resolve(record.id, !resolved, resolveOptions);
         else await live.mutate("comment", record.id, { resolved: !resolved }, resolveOptions);
       }, record.id, { lifecycle: true, control: resolve }); });
-      if (admin) { resolve.classList.add("is-admin"); resolve.title = t("As an admin, you can resolve or reopen {member}'s thread.", { member: labelOf(members, login) }); }
+      if (admin) { resolve.classList.add("is-admin"); resolve.title = t(wordingOf("admin-resolve"), { member: labelOf(members, login), name: labelOf(members, login) }); }
       state.controls.push([resolve, !layout.lifecycleAllowed || conflicted(record)]);
     };
     if (row.own && tools) {
@@ -1057,6 +1071,16 @@ function renderDiscussion(parent, options = {}) {
       menu(deleteEntries);
       if (draft.confirm?.id === record.id) confirmPanel(state, record, row.replies);
     }
+  }
+  function earlierItem(count, rootId) {
+    return { key: "earlier", sig: JSON.stringify([count, language()]), build: () => {
+      const line = kit.button(doc.createElement("div"), { label: t("Earlier replies: {count}", { count }), icon: "chevrons-up-down", variant: "quiet", size: "small",
+        onClick: () => { draft.folded = false; draft.replies = [...new Set([...(draft.replies || []), rootId])]; refresh(); } });
+      line.classList.add("orbit-discussion-earlier");
+      line.setAttribute("aria-expanded", "false");
+      line.remove();
+      return { id: "earlier", el: line, main: null, controls: [], time: null, body: null, edit: null, confirm: null, undo: null, more: null };
+    } };
   }
   function moreRepliesItem(info) {
     return { key: `more:${info.root}`, sig: JSON.stringify([info.count, language()]), build: () => {
@@ -1121,13 +1145,14 @@ function renderDiscussion(parent, options = {}) {
       topicKey: topicKind === "document" ? topicHeads.expectedTopicHeads || [] : topicHeads };
     settlePosts(list);
     const layout = threadLayout(api, list, base);
-    fold.hidden = !layout.foldable;
+    fold.hidden = !layout.foldable || (pinRoot && layout.foldedNow);
     root.classList.toggle("is-folded", layout.foldedNow);
     if (layout.foldable) renderFold(layout.foldedNow, layout.live, api, members);
     else foldKey = "";
     const items = [];
     for (const entry of layout.order) {
       items.push(rowItem(entry, layout, base));
+      if (layout.earlier > 0 && entry.record.id === layout.rootId) items.push(earlierItem(layout.earlier, layout.rootId));
       if (!layout.foldedNow && layout.moreAfter.has(entry.record.id)) items.push(moreRepliesItem(layout.moreAfter.get(entry.record.id)));
     }
     const { broken, built } = reconcile(items);
@@ -1173,6 +1198,7 @@ function renderDiscussion(parent, options = {}) {
   function refreshToggle(api, list) {
     let total = 0;
     try { total = list ? list.filter(record => !record.values.deleted).length : topicCount(api, topicKind, topicId); } catch { total = 0; }
+    if (list) { const ids = new Set(list.map(record => record.id)); total += heldEntries(api).filter(entry => !ids.has(entry.id)).length; }
     total += pendingPosts().filter(entry => entry.state === "pending" && !entry.recordId).length;
     count = total;
     if (toggle.getAttribute("aria-expanded") !== String(expanded)) toggle.setAttribute("aria-expanded", String(expanded));
@@ -1221,7 +1247,7 @@ function renderDiscussion(parent, options = {}) {
     setText(status, statusText);
     const members = memberList(api), replyRecord = list.find(record => record.id === draft.parentId);
     context.hidden = !draft.parentId;
-    setText(contextText, draft.parentId ? t("Replying to {member}", { member: replyRecord ? labelOf(members, replyRecord.values.owner) : t("Unavailable comment") }) : "");
+    setText(contextText, draft.parentId ? replyLine(replyRecord ? labelOf(members, replyRecord.values.owner) : t("Unavailable comment")) : "");
     renderWriter(api);
     staleKind = writable ? staleState(api) : "";
     try { rowsBroken = renderRows(api, list, { writable, archived }); } catch { rowsBroken = true; }

@@ -65,5 +65,13 @@ module.exports = {
   "{count}/{max} characters": "{count}/{max} 字",
   "Choose at least one member.": "请至少选择一位成员。",
   "Only the member who sent a notice can withdraw it.": "只有发出通知的成员才能撤回。",
-  "This notice is no longer on the message board.": "这条通知已不在留言板上。"
+  "This notice is no longer on the message board.": "这条通知已不在留言板上。",
+  "Pull requests waiting for your review": "等你审阅的拉取请求",
+  "Open pull request": "打开拉取请求",
+  "Pull request": "拉取请求",
+  "This review request is no longer waiting for you.": "这个审阅请求已不再等你处理。",
+  "One verdict cannot be read on this device; the review waits for it.": "有一条审阅意见在此设备上无法读取；审阅会等待它。",
+  "One vote cannot be read on this device; the result waits for it.": "有一张选票在此设备上无法读取；结果会等待它。",
+  "{count} tasks cannot be read on this device; they show again once they can be read.": "有 {count} 个任务在此设备上无法读取；可以读取后会重新显示。",
+  "{count} decisions cannot be read on this device; they show again once they can be read.": "有 {count} 个决策在此设备上无法读取；可以读取后会重新显示。"
 };

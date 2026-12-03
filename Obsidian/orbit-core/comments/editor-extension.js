@@ -1,10 +1,10 @@
 "use strict";
-const { normalized, commonPrefix, commonSuffix } = require("../../orbit-collab-core/comment-anchor");
-const { stackedRanges, documentAnchors, threadOwners, underlineStyle, documentOf } = require("../../orbit-collab-core/comment-ranges");
-const { personColor } = require("../../orbit-collab-core/person-style");
-const { getLiveEditorFacet } = require("../../orbit-core/ui/live-editor");
+const { normalized, commonPrefix, commonSuffix } = require("../collab/comment-anchor");
+const { stackedRanges, documentAnchors, threadOwners, underlineStyle, documentOf } = require("./comment-ranges");
+const { personColor } = require("../collab/person-style");
+const { getLiveEditorFacet } = require("../ui/live-editor");
 const { editorRail, pickThread } = require("./margin");
-const { hiddenPath } = require("../../orbit-collab-core/markdown");
+const { hiddenIn } = require("./edition");
 
 function isLiveEditorView(view) {
   try {
@@ -186,7 +186,7 @@ function createCommentsExtension(plugin) {
       const source = plugin.app.workspace.getLeavesOfType("markdown").map(leaf => leaf.view).find(source => source.contentEl?.contains(this.view.dom));
       const path = source?.file?.path, api = plugin.provider();
       if (source && this.ctx?.source === source && this.ctx.file === source.file && this.unhealthy(api)) return this.ctx;
-      if (!source || !source.file || typeof path !== "string" || !path.endsWith(".md") || hiddenPath(path)) return null;
+      if (!source || !source.file || typeof path !== "string" || !path.endsWith(".md") || hiddenIn(path, plugin.adapter || undefined)) return null;
       const main = source.editor?.cm ? source.editor.cm === this.view : !this.view.dom.closest?.(".markdown-embed, .hover-popover, .canvas-node");
       return { source, path, api, file: source.file, main, commentable: Boolean(documentOf(api?.comments, path)) };
     }

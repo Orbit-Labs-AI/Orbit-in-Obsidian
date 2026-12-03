@@ -5,24 +5,6 @@
     ]
   },
   "hand-made-button": {
-    "orbit-collab-core/comment-selection.js": [
-      "createElement(\"button\")",
-      "createElement(\"button\")"
-    ],
-    "orbit-collab-core/discussion.js": [
-      "node(…, \"button\")",
-      "node(…, \"button\")",
-      "node(…, \"button\")",
-      "node(…, \"button\")",
-      "node(…, \"button\")",
-      "node(…, \"button\")",
-      "node(…, \"button\")",
-      "node(…, \"button\")",
-      "node(…, \"button\")",
-      "node(…, \"button\")",
-      "node(…, \"button\")",
-      "node(…, \"button\")"
-    ],
     "orbit-collab-core/identity-extension.js": [
       "createElement(\"button\")",
       "createElement(\"button\")",
@@ -34,31 +16,8 @@
     ]
   },
   "kit-control-class": {
-    "orbit-collab-core/comment-selection.js": [
-      "orbit-ui-btn",
-      "orbit-ui-btn",
-      "orbit-ui-btn-label",
-      "orbit-ui-btn-label"
-    ],
     "orbit-collab-core/delete-button.js": [
       "orbit-ui-btn-label"
-    ],
-    "orbit-collab-core/discussion.js": [
-      "orbit-ui-btn",
-      "orbit-ui-btn",
-      "orbit-ui-btn",
-      "orbit-ui-btn",
-      "orbit-ui-btn",
-      "orbit-ui-btn",
-      "orbit-ui-btn",
-      "orbit-ui-btn",
-      "orbit-ui-btn",
-      "orbit-ui-btn",
-      "orbit-ui-btn",
-      "orbit-ui-btn-label",
-      "orbit-ui-btn-label",
-      "orbit-ui-chip",
-      "orbit-ui-icon-btn"
     ],
     "orbit-collab-core/reminders.js": [
       "orbit-ui-toolbar"

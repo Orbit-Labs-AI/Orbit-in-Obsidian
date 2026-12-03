@@ -1,5 +1,5 @@
 "use strict";
-const { personColor } = require("./person-style");
+const { personColor } = require("../collab/person-style");
 function stackedRanges(ranges, length) {
   const valid = ranges.filter(r => Number.isInteger(r.from) && Number.isInteger(r.to) && r.from >= 0 && r.to > r.from && r.to <= length && r.owner && r.id);
   if (!valid.length) return [];

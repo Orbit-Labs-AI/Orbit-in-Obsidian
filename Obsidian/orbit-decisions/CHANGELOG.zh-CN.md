@@ -2,7 +2,7 @@
 
 [English](CHANGELOG.md) | 简体中文
 
-Orbit Decisions 随协作套件一起发布。每项改动只记录一次，记在[套件更新日志](../orbit-collab-core/CHANGELOG.zh-CN.md)中，并以粗体标出插件名称；本文件只列出这个插件自己的版本。
+Orbit Decisions 随团队协作版一起发布。每项改动只记录一次，记在[套件更新日志](../orbit-collab-core/CHANGELOG.zh-CN.md)中，并以粗体标出插件名称；本文件只列出这个插件自己的版本。
 
 更早的版本：[0.0.9 及以前](CHANGELOG-0.0.zh-CN.md)。
 

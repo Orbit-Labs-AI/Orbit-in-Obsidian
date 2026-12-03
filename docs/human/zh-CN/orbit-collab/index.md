@@ -5,20 +5,20 @@ origin: agent
 status: review
 ---
 
-# Orbit Collab 套件总览与快速上手
+# Orbit in Obsidian 团队协作版套件总览与快速上手
 
 [English](../../en-US/orbit-collab/index.md) | 简体中文 · [智能体规范（英文）](../../../agent/orbit-collab/README.md)
 
 > [!CAUTION]
 > 本文由 Agent 根据已核实的 Orbit Collab 0.1.0-dev.9 源码整理撰写，已按 0.1.0-dev.12 更新，待人工审阅确认。
 
-**Orbit Collab**（`0.1.0-dev.12`）是一套专为桌面端 Obsidian 打造的十合一团队协作插件套件，服务于人类成员与 AI Agent 共同维护的 Git 知识库。所有文稿均以纯文本 Markdown 保存在本地磁盘，所有协作记录均沉淀在透明可追溯的 Git 历史中；从页边批注、任务看板到 GitHub 拉取请求联动，全部原生运行于 Obsidian 内，无需依赖封闭的云端数据库。
+**Orbit in Obsidian 团队协作版**（`0.1.0-dev.12`）是一套专为桌面端 Obsidian 打造的十合一团队协作插件套件，服务于人类成员与 AI Agent 共同维护的 Git 知识库。所有文稿均以纯文本 Markdown 保存在本地磁盘，所有协作记录均沉淀在透明可追溯的 Git 历史中；从页边批注、任务看板到 GitHub 拉取请求联动，全部原生运行于 Obsidian 内，无需依赖封闭的云端数据库。
 
-## 为什么需要 Orbit Collab
+## 为什么需要 Orbit in Obsidian 团队协作版
 
 传统云文档便于多人批注与跟进待办，却将数据锁定在专有服务端，不仅在大规模知识库中响应迟缓，也让本地 AI 编程助手难以直接读写上下文。纯 Git 搭配原生 Obsidian 虽然兼顾了本地速度与文件自主权，但一旦遇到多人同时改写同一段落、移动目录或发起结构化审阅与投票，裸用 Git 便会频繁陷入冲突与沟通断层。
 
-Orbit Collab 在不引入中心化服务器的前提下弥合了这一鸿沟：
+Orbit in Obsidian 团队协作版在不引入中心化服务器的前提下弥合了这一鸿沟：
 
 - **本地优先的响应速度与自动 Git 收敛**：笔记直接从本地磁盘秒开；后台由 **Orbit Sync** 自动完成正文词级三路合并、YAML 属性与 JSON 记录结构化归并，并在不打断撤销栈的前提下无感更新已打开的编辑器标签页。
 - **人类文稿与 Agent 空间清晰分区**：**Orbit Split View** 在左侧导航栏将人工业务目录与英文 Agent 规范和记忆目录分层展示，配合 **Orbit Identity** 精准记录创作者归属、审阅轮次与目录写入权限。
@@ -29,7 +29,7 @@ Orbit Collab 在不引入中心化服务器的前提下弥合了这一鸿沟：
 
 ### 1. 检查本地运行环境
 
-Orbit Collab 运行于 macOS、Linux 或 Windows 上的 **Obsidian 桌面端**（`1.5.0` 及以上版本；**Diagrams** 与 **Orbit Split View** 需要 `1.14.0` 及以上），并依赖系统已安装的 **Git** 命令行工具。请先克隆团队知识库仓库，并切换至共享协作分支（标准 Orbit 知识库中为 `collab` 分支）。
+Orbit in Obsidian 团队协作版运行于 macOS、Linux 或 Windows 上的 **Obsidian 桌面端**（`1.5.0` 及以上版本；**Diagrams** 与 **Orbit Split View** 需要 `1.14.0` 及以上），并依赖系统已安装的 **Git** 命令行工具。请先克隆团队知识库仓库，并切换至共享协作分支（标准 Orbit 知识库中为 `collab` 分支）。
 
 ### 2. 配置 Git 成员身份
 
@@ -37,7 +37,7 @@ Orbit Collab 运行于 macOS、Linux 或 Windows 上的 **Obsidian 桌面端**�
 
 ### 3. 启用套件插件
 
-一步安装程序会把十个插件装进笔记库。在 Orbit Collab 的发布页下载 `orbit-installer-macos-linux.zip`（macOS 和 Linux）或 `orbit-installer-windows.zip`（Windows），解压后双击 **Install-Orbit.command**（macOS）或 **Install-Orbit.cmd**（Windows），在 Linux 上运行 `./install.sh`。安装程序会列出 Obsidian 已知的笔记库并询问装到哪一个；写入任何文件之前，先用发布版的校验和核对每个下载的文件；保留插件原有的设置，不需要管理员权限，任何一步失败时都会让笔记库保持原样。请先退出 Obsidian，或让安装程序等到你退出。命令行选项：`--vault`、`--version`、`--pre`、`--dry-run`、`--offline`、`--uninstall` 和 `--yes`（Windows 上为 `-Vault`、`-Version`、`-Pre`、`-DryRun`、`-Offline`、`-Uninstall`、`-Yes`）；私有仓库需要 GitHub 令牌（`GITHUB_TOKEN` 或 `GH_TOKEN`）或已登录的 GitHub CLI。安装程序会把这些插件加入笔记库已启用的第三方插件；如果该笔记库还没有开启第三方插件，请在 **设置 → 第三方插件** 中开启。
+一步安装程序会把十个插件装进笔记库。在 Orbit in Obsidian 团队协作版的发布页下载 `orbit-installer-macos-linux.zip`（macOS 和 Linux）或 `orbit-installer-windows.zip`（Windows），解压后双击 **Install-Orbit.command**（macOS）或 **Install-Orbit.cmd**（Windows），在 Linux 上运行 `./install.sh`。安装程序会列出 Obsidian 已知的笔记库并询问装到哪一个；写入任何文件之前，先用发布版的校验和核对每个下载的文件；保留插件原有的设置，不需要管理员权限，任何一步失败时都会让笔记库保持原样。请先退出 Obsidian，或让安装程序等到你退出。在 Orbit Sync 与团队共享的笔记库中，安装程序什么也不改，因为团队的插件由 Orbit Sync 带来。命令行选项：`--vault`、`--version`、`--pre`、`--dry-run`、`--offline`、`--uninstall`、`--yes` 和 `--downgrade`（Windows 上为 `-Vault`、`-Version`、`-Pre`、`-DryRun`、`-Offline`、`-Uninstall`、`-Yes`、`-Downgrade`）；私有仓库需要 GitHub 令牌（`GITHUB_TOKEN` 或 `GH_TOKEN`）或已登录的 GitHub CLI。安装程序会把这些插件加入笔记库已启用的第三方插件；如果该笔记库还没有开启第三方插件，请在 **设置 → 第三方插件** 中开启。
 
 当十款插件安装至 `.obsidian/plugins/` 并在 Obsidian“第三方插件”面板启用后，工作区会自动就绪：
 
@@ -77,4 +77,4 @@ Orbit Collab 运行于 macOS、Linux 或 Windows 上的 **Obsidian 桌面端**�
 - **高效使用三栏目录、绘制跨平台图表或插入链接卡片**：阅读 [三栏导航、图表与智能卡片](navigation-and-content.md)。
 - **在多视图看板管理任务、发起页边审阅、组织投票或查看统计**：阅读 [任务看板、页边批注、决策与通知](collaboration-workflows.md)。
 - **绑定知识库目录与代码仓库、查阅拉取请求或外发规格文档**：阅读 [项目工作区与 GitHub 协作指南](projects-and-github.md)。
-- **通过命令行调用协作桥接或参与插件源码开发**：前往英文版 [Orbit Collab Agent 规范目录](../../../agent/orbit-collab/README.md)。
+- **通过命令行调用协作桥接或参与插件源码开发**：前往英文版 [Orbit in Obsidian 团队协作版 Agent 规范目录](../../../agent/orbit-collab/README.md)。

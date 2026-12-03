@@ -12,7 +12,7 @@ English | [简体中文](../../zh-CN/orbit-collab/identity-and-sync.md) · [Arch
 > [!CAUTION]
 > This guide was drafted by an agent from the verified Orbit Collab 0.1.0-dev.9 source code, updated for 0.1.0-dev.12, and is open for team review.
 
-**Orbit Identity** and **Orbit Sync** form the foundation of an Orbit Collab vault. Together they answer two questions every team faces on day one: *who is making this change, and how do everyone's edits converge safely in Git without interrupting active writing?*
+**Orbit Identity** and **Orbit Sync** form the foundation of an Orbit in Obsidian Team vault. Together they answer two questions every team faces on day one: *who is making this change, and how do everyone's edits converge safely in Git without interrupting active writing?*
 
 ## How Orbit Identity Recognizes Team Members
 
@@ -40,7 +40,7 @@ The people properties (`Author`, `Owner`, `Reviewer`) show members by name. Choo
 
 ### First Start: the Getting Started Guide and the Tour
 
-On a member's first start, **Orbit Identity** opens **Getting started** in the main window: what Orbit Collab is, the plugins that arrived, and a short list of first steps that tick themselves. A member who joins an existing team gets a short path (identity, sync, notifications, the tour, a first task); the person who sets up a vault without maintainers gets the setup path, where **Work alone for now** is a real choice and sharing the vault can wait. **Show me around** starts a tour that points at the real controls (the panes of Split View, the Board, notifications, comments and decisions); Enter goes on, Escape ends it, and the tour resumes where it stopped on this device.
+On a member's first start, **Orbit Identity** opens **Getting started** in the main window: what Orbit in Obsidian Team is, the plugins that arrived, and a short list of first steps that tick themselves. A member who joins an existing team gets a short path (identity, sync, notifications, the tour, a first task); the person who sets up a vault without maintainers gets the setup path, where **Work alone for now** is a real choice and sharing the vault can wait. **Show me around** starts a tour that points at the real controls (the panes of Split View, the Board, notifications, comments and decisions); Enter goes on, Escape ends it, and the tour resumes where it stopped on this device.
 
 Closing the guide is remembered for your account, so it never comes back unasked; a guide that was never closed opens again at the next start. Open it again from the command palette (**Open the getting started guide**, **Show me around: a tour of the interface**) or from **Settings → Orbit Identity → New members**. While the guide is open, a waiting plugin update waits too; the guide says so, and the update installs once you close it.
 
@@ -55,7 +55,7 @@ Large team vaults stay orderly when critical folders have clear stewards. Throug
 
 ### Commit-Time Access Holds Instead of Data Loss
 
-What happens if you accidentally edit a read-only guide in Obsidian—or an external script modifies a protected file on disk? Orbit Collab never silently deletes your local work, nor does it let an unauthorized commit break the shared remote push.
+What happens if you accidentally edit a read-only guide in Obsidian—or an external script modifies a protected file on disk? Orbit in Obsidian Team never silently deletes your local work, nor does it let an unauthorized commit break the shared remote push.
 
 Instead, **Orbit Sync** places a **commit-time access hold** on the affected path:
 
@@ -93,7 +93,7 @@ When a note you currently have open receives remote updates during a background 
 
 ### Signed maintainer commits
 
-From Orbit Collab 0.1.0, once the team keeps `Tools/obsidian/allowed_signers`, every device counts a maintainer's commit of team settings, plugin builds, the plugin manifests, `sync.json` or the signers file itself only when it carries an SSH signature made with that maintainer's own key. **Orbit Sync** on a maintainer's device signs its own commits; members need no key. A change in a maintainer's name that is unsigned, or signed with someone else's key, is ignored on every device, and a forged change of the signers file changes nothing.
+From Orbit in Obsidian Team 0.1.0, once the team keeps `Tools/obsidian/allowed_signers`, every device counts a maintainer's commit of team settings, plugin builds, the plugin manifests, `sync.json` or the signers file itself only when it carries an SSH signature made with that maintainer's own key. **Orbit Sync** on a maintainer's device signs its own commits; members need no key. A change in a maintainer's name that is unsigned, or signed with someone else's key, is ignored on every device, and a forged change of the signers file changes nothing.
 
 Each device also remembers which signers file it trusts: the first one it sees, the maintainer's own on the maintainer's device, or the one whose key fingerprint its member entered. From then on it follows only changes that a key of that file signs. A second signers file that someone commits on a side branch, or at the same moment as the maintainer, takes over nothing; a device that sees two before it has chosen asks its member instead of guessing.
 

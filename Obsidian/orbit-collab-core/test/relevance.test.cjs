@@ -42,6 +42,17 @@ test("a formal task is related to its assignees, and to its owner while it waits
   assert.equal(relevance.taskRelated({ id: "i", nativeKind: "todo", values: {}, assignees: ["alice"] }, "alice"), true);
 });
 
+test("a vote's own @ line belongs to the vote: it is no mention of the people it names, while other mentions on the page are", () => {
+  const voteLine = mention("v1", {}, { ownMentions: ["alice"], source: { path: "Notes/a.md", text: "@alice\n```orbit-decision\n{\"id\":\"d1\"}\n```" } });
+  const quoted = mention("v2", {}, { ownMentions: ["alice"], source: { path: "Notes/a.md", text: "> @alice\n> ~~~~ orbit-decision\n> {\"id\":\"d2\"}\n> ~~~~" } });
+  const plain = mention("p1", {}, { ownMentions: ["alice"], source: { path: "Notes/a.md", text: "@alice see the plan below" } });
+  const other = mention("p2", {}, { ownMentions: ["alice"], source: { path: "Notes/a.md", text: "@alice\n```orbit-decision-old\n{}\n```" } });
+  assert.equal(relevance.mentionRelated(voteLine, "alice"), false);
+  assert.equal(relevance.mentionRelated(quoted, "alice"), false);
+  assert.equal(relevance.mentionRelated(plain, "alice"), true);
+  assert.equal(relevance.mentionRelated(other, "alice"), true);
+});
+
 test("a mention is related to the people its own lines name, unless it became a task or repeats an assignment of its document", () => {
   const named = mention("m1", {}, { ownMentions: ["alice"], assignees: ["alice", "bob"] });
   assert.equal(relevance.mentionRelated(named, "alice"), true);

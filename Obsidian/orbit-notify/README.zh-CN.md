@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文 · [产品指南](../../docs/human/zh-CN/orbit-collab/collaboration-workflows.md) · [智能体规范（英文）](../../docs/agent/orbit-collab/README.md)
 
-为 Orbit 协作套件提供 macOS/Windows 原生系统通知横幅和右侧栏通知收件箱。Orbit Notify 读取仓库的 Git 历史，告诉你其他成员做了哪些与你有关的事，并在同一收件箱中投递 Identity 的提醒和 Agent 审阅请求。**0.0.8，随 Orbit 协作套件 0.0.9 发布（并在面向 0.1.0 的 0.1.0-dev.10 开发构建中持续更新）。** 这是 [pi-notify](../../Pi/pi-notify/README.zh-CN.md) 的 Obsidian 适配器，复用其原生通知实现，不是额外的 Python 安装或 Shell 桥接。规则的设计说明见[通知设计（英文）](../../docs/orbit-notifications-design.md)，规范见 [CONTRACT.md（英文）](../orbit-collab-core/CONTRACT.md#notifications-and-git-activity)。
+为 Orbit in Obsidian 团队协作版提供 macOS/Windows 原生系统通知横幅和右侧栏通知收件箱。Orbit Notify 读取仓库的 Git 历史，告诉你其他成员做了哪些与你有关的事，并在同一收件箱中投递 Identity 的提醒和 Agent 审阅请求。**0.0.8，随 Orbit 协作套件 0.0.9 发布（并在面向 0.1.0 的 0.1.0-dev.10 开发构建中持续更新）。** 这是 [pi-notify](../../Pi/pi-notify/README.zh-CN.md) 的 Obsidian 适配器，复用其原生通知实现，不是额外的 Python 安装或 Shell 桥接。规则的设计说明见[通知设计（英文）](../../docs/orbit-notifications-design.md)，规范见 [CONTRACT.md（英文）](../orbit-collab-core/CONTRACT.md#notifications-and-git-activity)。
 
 ## 行为与要求
 
@@ -163,7 +163,7 @@ Agent 为他人审阅撰写的页面，在 front matter 中带有 `origin: agent
 
 ## 已删除的文档
 
-从 Orbit Collab 0.1.0 起，页面处于删除状态期间（Orbit Identity 的文档生命周期），与它相关的每条动态（编辑、提及、页面指派、页面讨论中的评论、它的审阅通知、属于它的决策的动态）都会按推导归档：标为已读、不计入未读数、显示「{name} 删除了此文档」，也不会发出横幅。它的待办会像主体已消失的待办一样离开，但保留各自的标记，所以页面恢复后动态和待办都会原样回来。不写入任何新记录，也不改动其他成员的状态。被移动的页面照常跟随。规则见 [CONTRACT.md](../orbit-collab-core/CONTRACT.md#to-do-and-activity-sections)。
+从 Orbit in Obsidian 团队协作版 0.1.0 起，页面处于删除状态期间（Orbit Identity 的文档生命周期），与它相关的每条动态（编辑、提及、页面指派、页面讨论中的评论、它的审阅通知、属于它的决策的动态）都会按推导归档：标为已读、不计入未读数、显示「{name} 删除了此文档」，也不会发出横幅。它的待办会像主体已消失的待办一样离开，但保留各自的标记，所以页面恢复后动态和待办都会原样回来。不写入任何新记录，也不改动其他成员的状态。被移动的页面照常跟随。规则见 [CONTRACT.md](../orbit-collab-core/CONTRACT.md#to-do-and-activity-sections)。
 
 ## API 与存储
 

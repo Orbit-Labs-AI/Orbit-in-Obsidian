@@ -123,7 +123,7 @@ const Board = boardModule("plugin.js");
 const { hierarchy, fieldValue } = boardModule("ui.js");
 const { t: boardText } = boardSandbox.require(path.join(__dirname, "../../orbit-core/runtime/i18n.js"));
 Board.test = { OrbitBoardView: Board.OrbitBoardView, ...boardModule("task-modals.js"), hierarchy, fieldValue, t: boardText };
-const discussion = loadLocal(path.join(__dirname, "../discussion.js"), host);
+const discussion = loadLocal(path.join(__dirname, "../../orbit-comments/src/discussion.js"), host);
 const { discussionTopics } = require("../comments");
 Board.test.renderDiscussion = discussion.renderDiscussion;
 function task(title, status = "todo", extra = {}) {
@@ -542,7 +542,7 @@ test("static Board and discussion interface strings have Chinese catalog entries
   const discussionCatalogs = [...legacyCatalogs, coreCollab("discussion"), coreCollab("common")];
   const missing = new Set();
   const boardSources = fs.readdirSync(path.join(__dirname, "../../orbit-board/src")).filter(name => name.endsWith(".js") && name !== "catalog.js").map(name => `../../orbit-board/src/${name}`);
-  for (const [file, catalogs] of [...boardSources.map(file => [file, boardCatalogs]), ["../discussion.js", discussionCatalogs]]) {
+  for (const [file, catalogs] of [...boardSources.map(file => [file, boardCatalogs]), ["../../orbit-core/comments/discussion.js", discussionCatalogs]]) {
     const source = fs.readFileSync(path.join(__dirname, file), "utf8");
     for (const match of source.matchAll(/"((?:\\.|[^"\\])*)"/g)) {
       const text = match[1];

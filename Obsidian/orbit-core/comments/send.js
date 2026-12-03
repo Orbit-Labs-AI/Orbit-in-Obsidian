@@ -1,8 +1,8 @@
 "use strict";
-const { t } = require("../../orbit-core/runtime/i18n");
+const { t } = require("../runtime/i18n");
 
-const { LOAD_TIMEOUT_CODE: SEND_TIMEOUT_CODE } = require("../../orbit-core/ui/load-state");
-const loading = () => require("../../orbit-core/ui/loading");
+const { LOAD_TIMEOUT_CODE: SEND_TIMEOUT_CODE } = require("../ui/load-state");
+const loading = () => require("../ui/loading");
 const messageOf = error => (error instanceof Error ? error.message : "");
 
 function createSender({ text, write, written = () => {}, shown, posted, failed, sentNode, live }) {

@@ -42,7 +42,7 @@ class IdentitySettingsTab extends PluginSettingTab {
     button(identity.controlEl, t("Identity and members"), () => this.plugin.openOverview());
     const alias = new Setting(container).setName(t("My alias")).setDesc(t("The name teammates see and @-mention. Changing it keeps your Git login and earlier mentions."));
     button(alias.controlEl, t("Edit my alias"), () => this.plugin.openMemberCard());
-    new Setting(container).setName(t("Language")).setDesc(t("Language of the Orbit collaboration plugins and Orbit Split View. Member aliases and note content are not translated."))
+    new Setting(container).setName(t("Language")).setDesc(t("Language of the Orbit in Obsidian Team plugins and Orbit Split View. Member aliases and note content are not translated."))
       .addDropdown(control => lock("language", control.addOption("zh-CN", t("Simplified Chinese")).addOption("en", t("English")).setValue(draft.language).onChange(value => { draft.language = value; edited(); })));
 
     heading(t("New notes"));

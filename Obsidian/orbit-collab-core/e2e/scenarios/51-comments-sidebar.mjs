@@ -35,7 +35,8 @@ function cardState(id) {
   const rows = [...card.querySelectorAll('.orbit-discussion-comment')].filter(visible);
   return { rows: rows.length, bodies: rows.map(row => (row.querySelector('.orbit-discussion-text') || row.querySelector('.orbit-discussion-body'))?.textContent?.trim().slice(0, 40) || ''),
     tags: [...card.querySelectorAll('.orbit-ui-agent-tags')].filter(visible).length, start: [...card.querySelectorAll('.orbit-discussion-start')].some(visible), buttons: [...card.querySelectorAll('.orbit-comments-card-actions button')].filter(visible).map(button => button.dataset.action),
-    fold: [...card.querySelectorAll('.orbit-discussion-fold')].filter(visible).map(fold => fold.textContent.trim()).join(' '), quote: card.querySelector('.orbit-comments-card-quote')?.textContent?.trim().slice(0, 40) || '' };
+    fold: [...card.querySelectorAll('.orbit-discussion-fold')].filter(visible).map(fold => fold.textContent.trim()).join(' '),
+    earlier: (() => { const line = [...card.querySelectorAll('.orbit-discussion-earlier')].find(visible), rowsShown = [...card.querySelectorAll('.orbit-discussion-comment')].filter(visible); return line ? { text: line.textContent.trim(), afterFirst: line.previousElementSibling === rowsShown[0] } : null; })(), quote: card.querySelector('.orbit-comments-card-quote')?.textContent?.trim().slice(0, 40) || '' };
 }
 
 function focusState() {
@@ -119,9 +120,9 @@ export default {
     ctx.check('the Comments sidebar opens in the right sidebar and lists the note\'s threads as cards', Boolean(listed) && listed.shown && listed.path === NOTE, listed || await maint.eval(sidebarState));
     ctx.check('while the sidebar is shown the margin beside the note is handed off', Boolean(listed?.handedOff), listed);
     const card = await pollUntil(async () => { const state = await maint.eval(cardState, agentThread?.id || ''); return state && state.rows >= 3 ? state : null; }, { tries: 10, waitMs: 700 });
-    ctx.check('at rest a card shows who wrote the thread with the agent tags, the first comment, the two newest replies with the rest behind a link, the quoted passage, and visible Reply, Resolve and Show in the note',
+    ctx.check('at rest a card shows who wrote the thread with the agent tags, the first comment, one line with the count of the earlier replies it folds, then the two newest replies, the quoted passage, and visible Reply, Resolve and Show in the note',
       Boolean(card) && card.tags >= 1 && card.bodies[0].includes('关于：第一段') && card.bodies.some(body => body.includes('第三条回复')) && card.bodies.some(body => body.includes('第二条回复')) && !card.bodies.some(body => body.includes('第一条回复'))
-      && /4/.test(card.fold) && card.quote.includes('第一段评论对象') && ['resolve', 'reveal'].every(action => card.buttons.includes(action)) && card.start, card || await maint.eval(cardState, agentThread?.id || ''));
+      && card.fold === '' && Boolean(card.earlier) && /1/.test(card.earlier.text) && card.earlier.afterFirst && card.quote.includes('第一段评论对象') && ['resolve', 'reveal'].every(action => card.buttons.includes(action)) && card.start, card || await maint.eval(cardState, agentThread?.id || ''));
     await ctx.shot(maint, 'comments-sidebar-light');
     await maint.eval(() => { document.body.classList.replace('theme-light', 'theme-dark') || document.body.classList.add('theme-dark'); return true; }); await sleep(300);
     await ctx.shot(maint, 'comments-sidebar-dark');
@@ -171,6 +172,8 @@ export default {
     if (onReply) { await press('Enter', 'Enter', 13); await sleep(500); }
     const composing = await maint.eval(focusState);
     if (composing.editor) { await maint.type('键盘写下的回复。'); await press('Enter', 'Enter', 13, 4); await sleep(1200); }
+    const shownReply = composing.editor ? await pollUntil(async () => { const state = await maint.eval(cardState, id); return state && state.bodies.some(body => body.includes('键盘写下的回复')) ? state : null; }, { tries: 6, waitMs: 500 }) : null;
+    ctx.check('a reply sent from the sidebar shows its text in its new row, without a redraw from outside (seam S12)', Boolean(shownReply), shownReply || await maint.eval(cardState, id));
     const typed = await request(maint, { operation: 'comment.thread', id });
     const onResolve = await tabTo(where => where.action === 'resolve' && where.card === id);
     if (onResolve) { await press('Enter', 'Enter', 13); await sleep(1200); }

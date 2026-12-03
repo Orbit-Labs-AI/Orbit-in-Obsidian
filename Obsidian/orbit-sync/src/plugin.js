@@ -1133,7 +1133,9 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     if (!this.statusEl) return;
     const info = this.statusInfo(), [icon] = STATE[info.state] || STATE.idle;
     const full = this.statusText(info);
-    const label = info.state === "synced" && !info.conflicts && !info.skipped?.length && !info.heldAccess?.length && !info.waitingMerge?.length ? clock(info.at) : full;
+    const attention = (info.conflicts || 0) + (info.skipped?.length || 0) + (info.heldTotal || info.heldAccess?.length || 0) + (info.waitingMerge?.length || 0) + (info.crossed?.length || 0) + (info.heldDeletes?.count || 0);
+    const short = info.state === "synced" ? clock(info.at) : t((STATE[info.state] || STATE.idle)[1], { time: info.at ? clock(info.at) : "" });
+    const label = attention ? `${short} · ${attention}` : short;
     const warning = ["auth", "unavailable", "blocked", "error", "unsupported"].includes(info.state) || Boolean(info.conflicts) || Boolean(info.heldDeletes?.count) || Boolean(info.heldAccess?.length) || Boolean(info.waitingMerge?.length);
     const view = JSON.stringify([info.state, info.conflicts ? 1 : 0, label, full, warning]);
     if (view !== this.statusView) {

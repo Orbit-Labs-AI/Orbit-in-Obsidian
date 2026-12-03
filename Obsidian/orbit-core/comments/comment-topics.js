@@ -1,8 +1,8 @@
 "use strict";
 
-const { validLogin } = require("../orbit-core/runtime/login");
-const { mentions } = require("./markdown");
-const { commentTopic } = require("./comment-anchor");
+const { validLogin } = require("../runtime/login");
+const { mentions } = require("../collab/mentions");
+const { commentTopic } = require("../collab/comment-anchor");
 
 const conflict = record => Object.keys(record?.conflicts || {}).length > 0;
 const createdAt = record => record?.history?.[0]?.at || "";
