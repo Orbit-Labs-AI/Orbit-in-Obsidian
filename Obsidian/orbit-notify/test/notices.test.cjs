@@ -216,6 +216,38 @@ test("each section publishes, with its number, the keys of what it holds, so Boa
   assert.deepEqual(counts.rows.discussions, { "topic:document:root-1": ["c1"], "topic:task:t9": ["c2"] });
 });
 
+test("each section publishes one entry for every row it counts, with its keys, title and sentence, so Board can draw a card for a row it has no item of its own for", () => {
+  const vault = memoryVault(), alice = device("alice", vault);
+  const todo = [
+    { id: "a1", kind: "task", targetId: "t1", category: "assignment", reason: "Assigned to you", title: "Plan the release", sender: "bob" },
+    { id: "a2", kind: "task", targetId: "t1", category: "document-review", reason: "Document review pending", title: "Plan the release" },
+    { id: "a3", kind: "decision", targetId: "d1", category: "vote", reason: "Waiting for your vote", title: "Which name?" },
+  ];
+  const entry = (row, read = false) => ({ ...row, read, rows: [{ ...row, read }] });
+  const activity = [
+    entry({ id: "m1", kind: "mention", reason: "mention", path: "Notes/Now.md", line: 4, sender: "bob", at: 1764700000000 }),
+    entry({ id: "r2", kind: "mention", reason: "decision-request", category: "decision-request-candidate", at: 1764700001000, reminder: { id: "r2", kind: "task", targetId: "req-1", category: "decision-request-candidate", reason: "Decision requested", title: "Pick a vendor", sender: "carol" } }),
+    entry({ id: "c3", kind: "comment", reason: "comment-mention", category: "comment-mention", at: 1764700002000, reminder: { id: "c3", kind: "document", targetId: "root-3", commentId: "c-3", category: "comment-mention", reason: "Mentioned in a comment", title: "Spec", sender: "carol" } }),
+    entry({ id: "m3", kind: "mention", reason: "mention", path: "Notes/Read.md", line: 9 }, true),
+  ];
+  alice.plugin.publishSections("alice", todo, activity, alice.api);
+  const counts = alice.plugin.sections();
+  for (const [side, section] of [["todo", "tasks"], ["todo", "decisions"], ["activity", "mentions"], ["activity", "discussions"]]) assert.equal(counts.entries[section].length, counts[side][section], section);
+  assert.deepEqual(counts.entries.tasks.map(item => [item.id, item.keys, item.title]), [["a1", ["task:t1"], "Plan the release"], ["a2", ["task:t1"], "Plan the release"]], "two to-dos of one task are two entries");
+  assert.deepEqual(counts.entries.mentions.map(item => [item.id, item.keys]), [["m1", ["line:Notes/Now.md:4"]], ["r2", ["task:req-1"]]], "a page mention by its line, a decision request by its record");
+  assert.deepEqual(counts.entries.discussions.map(item => [item.id, item.keys]), [["c3", ["topic:document:root-3"]]], "a mention in a comment is an entry of Discussions under its thread's key");
+  assert.ok([...counts.entries.mentions, ...counts.entries.discussions].every(item => typeof item.text === "string" && item.text.length > 0), JSON.stringify(counts.entries));
+  assert.equal(counts.entries.mentions[1].sender, "carol");
+  assert.equal(typeof alice.plugin.api?.openItem === "function" || typeof alice.plugin.openTarget === "function", true);
+});
+
+test("the message board lists a Notices row whose notice record has not loaded yet, so its number never counts a row it does not list", () => {
+  const vault = memoryVault(), alice = device("alice", vault);
+  const item = alice.plugin.noticeItemOf({ id: "n".repeat(64), kind: "message", reason: "notice", title: "Lunch at noon", sender: "bob", at: 1764700000000, read: false });
+  assert.ok(item, "a message row becomes an item of its own");
+  assert.deepEqual([item.kind, item.row, item.title, item.read], ["message", "n".repeat(64), "Lunch at noon", false]);
+});
+
 test("a new review round is a new to-do: an archived earlier round, even under the page's earlier path, does not archive it; the same round archived there does", () => {
   const vault = memoryVault(), alice = device("alice", vault);
   const { digest } = loader.createSandbox(HOST).require(core("markdown.js"));

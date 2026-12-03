@@ -61,6 +61,7 @@ const COMMANDS = [["open-board", "Open board"], ["new-task", "New task"], ["refr
 
 const DEFAULT_MEMBER = "@me";
 const NOTIFY_REFRESH_IDLE_MS = 1500, NOTIFY_REFRESH_SETTLE_MS = 600;
+const NOTIFY_PANES = Object.freeze({ tasks: "tasks", decisions: "decisions", reviews: "reviews", mentions: "mentions", posts: "discussions" });
 const defaultFilters = () => ({ ...emptyFilters(), assignee: DEFAULT_MEMBER });
 const TAB_DATA = {
   tasks: ["provider", "taskRecords", "memberRecords", "decisionRecords", "commentRecords", "moves", "lifecycle", "identity", "layout", "boardLayout", "access"],
@@ -535,13 +536,23 @@ class OrbitBoardView extends ItemView {
     (this.countKeys ||= new Map()).set(tab, key);
   }
 
+  notifyListing(tab, snapshot) {
+    const section = NOTIFY_PANES[tab];
+    if (!section || !snapshot) return "";
+    const api = this.app?.plugins?.plugins?.["orbit-notify"]?.api;
+    let counts = null;
+    try { counts = api?.version === 1 && typeof api.sections === "function" ? api.sections() : null; } catch { counts = null; }
+    const mine = counts && counts.actor === snapshot.actor ? counts : null, entries = mine?.entries?.[section], member = this.tabMember(tab);
+    if (member !== "@me") return JSON.stringify([tab, member]);
+    return JSON.stringify([tab, member, mine?.keys?.[section] || null, Array.isArray(entries) ? entries.map(entry => [entry.id, entry.keys, entry.title, entry.text, entry.sender, entry.at]) : null,
+      tab === "mentions" ? [...this.heldMentionPaths()].sort() : null, tab === "reviews" ? (this.reviewRequests?.("@me", "") || []).map(row => [row.id, row.title, row.reason]) : null]);
+  }
+
   notifyCountsChanged() {
     if (!this.tabsControl || !this.countKeys) return;
     this.scheduleCounts();
-    const snapshot = this.plugin.snapshot?.() || null, panes = { tasks: "tasks", decisions: "decisions", reviews: "reviews", mentions: "mentions", posts: "discussions" };
-    const keys = snapshot ? Object.fromEntries(Object.entries(panes).map(([tab, section]) => [tab, [...(this.notifyKeys(section, snapshot) || [])]])) : null;
-    const listing = JSON.stringify([[...this.heldMentionPaths()].sort(), this.reviewRequests?.("@me", "").map(row => [row.id, row.title, row.reason]), keys?.[this.mode] || null]);
-    if (listing !== this.notifyListingKey) { const was = this.notifyListingKey; this.notifyListingKey = listing; if (was !== undefined && Object.hasOwn(panes, this.mode)) this.refreshWhenIdle(); }
+    if (this.drawnListing === undefined || !Object.hasOwn(NOTIFY_PANES, this.mode)) return;
+    if (this.notifyListing(this.mode, this.plugin.snapshot?.() || null) !== this.drawnListing) this.refreshWhenIdle();
   }
 
   refreshWhenIdle() {
@@ -549,7 +560,7 @@ class OrbitBoardView extends ItemView {
     win.clearTimeout(this.idleRefresh);
     this.idleRefresh = win.setTimeout(() => {
       this.idleRefresh = 0;
-      whenIdle(win, () => { if (this.board?.isConnected) this.refreshSafely(true); }, NOTIFY_REFRESH_IDLE_MS);
+      whenIdle(win, () => { if (this.board?.isConnected && this.notifyListing(this.mode, this.plugin.snapshot?.() || null) !== this.drawnListing) this.refreshSafely(true); }, NOTIFY_REFRESH_IDLE_MS);
     }, NOTIFY_REFRESH_SETTLE_MS);
   }
 
@@ -742,6 +753,7 @@ class OrbitBoardView extends ItemView {
   }
 
   renderBody(snapshot, tasks) {
+    this.drawnListing = this.notifyListing(this.mode, snapshot);
     const mode = this.mode, board = this.board;
     const inside = (node, root) => { for (let p = node; p; p = p.parentNode) if (p === root) return true; return false; };
     if (snapshot.loading) return this.renderLoading(board);

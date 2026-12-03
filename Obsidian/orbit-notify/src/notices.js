@@ -177,10 +177,9 @@ class Notices {
     return { actor, items };
   }
   noticeItemOf(row) {
-    const kind = row.kind === "release" ? "release" : row.kind === "notice" ? "orbit" : row.kind === "agent" ? "report" : "";
-    if (!kind) return null;
+    const kind = row.kind === "release" ? "release" : row.kind === "notice" ? "orbit" : row.kind === "agent" ? "report" : "message";
     const release = kind === "release" ? this.releaseOf?.(row.path) || null : null;
-    const title = kind === "release" ? release?.title || "" : kind === "orbit" ? activityText(row, "") : row.summary || "";
+    const title = kind === "release" ? release?.title || "" : kind === "orbit" ? activityText(row, "") : row.summary || row.title || "";
     return { id: `${kind}:${row.id}`, kind, row: row.id, path: row.path || "", record: null, title, body: release?.summary || "", by: kind === "orbit" ? "" : row.sender || "", at: row.at,
       paths: [...(row.paths || [])], mine: kind === "report", everyone: kind === "release", agent: kind === "report", read: row.read === true, open: kind !== "orbit", expires: 0 };
   }
