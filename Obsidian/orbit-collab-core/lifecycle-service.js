@@ -998,7 +998,7 @@ class LifecycleService {
     return this.summaryValue;
   }
 
-  async intercept(action, files, { to = "" } = {}) {
+  async intercept(action, files, { to = "", quiet = false } = {}) {
     if (this.disposed || !this.actor() || this.plugin.storeMoving || this.applying) return "native";
     if (typeof this.plugin.startup?.reached === "function" && !this.plugin.startup.reached("identity:workspace")) return "native";
     const paths = files.map(file => file?.path).filter(path => typeof path === "string" && path && !hiddenPath(path) && !inStore(path));
@@ -1007,6 +1007,11 @@ class LifecycleService {
     try { impact = await this.impact({ action, paths }); }
     catch (error) { this.logger()?.warn?.("lifecycle.impact-failed", { action, documents: paths.length, error: error?.name || "Error" }); return "native"; }
     if (!impact.affected) return "native";
+    if (quiet) {
+      const kept = Object.fromEntries(impact.attachments.collected.map(entry => ["attachment:" + entry.key, "keep"]));
+      try { await this.apply({ action, paths, choices: kept, to }); this.logger()?.info?.("lifecycle.quiet", { action, documents: paths.length, items: impact.items.length }); return "applied"; }
+      catch (error) { this.logger()?.warn?.("lifecycle.quiet-failed", { action, documents: paths.length, error: error?.name || "Error" }); return "native"; }
+    }
     const { openImpactDialog } = require("./lifecycle-dialog");
     const choices = await openImpactDialog(this, { action, paths, impact, to });
     if (!choices) return "cancelled";
