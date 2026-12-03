@@ -145,7 +145,7 @@ registerCatalogs([
   LOCAL_CATALOG,
 ]);
 const SNAPSHOT_MS = 30000;
-const THREAD_CACHE_MAX = 200, THREAD_WARM_MAX = 40, THREAD_WARM_MS = 300, DOCUMENT_STATES_MS = 5000;
+const THREAD_CACHE_MAX = 200, THREAD_WARM_MAX = 40, THREAD_WARM_MS = 300, DOCUMENT_STATES_MS = 60000;
 const documentState = () => require("../../orbit-core/collab/document-state");
 const NOTICE_REFERENCES = Object.freeze({ kind: "notice", category: "notifications", written: "person", follows: Object.freeze({
   rename: "A notice keeps the pages, tasks and decisions it was sent with; Notify and Board open each page at its current path.",
@@ -1066,7 +1066,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     try { const entry = api.held(kind, id); return entry ? (entry.hold === "newer" ? "newer" : "held") : ""; } catch { return ""; }
   }
   documentStatesNow() {
-    const now = Date.now(), key = `${this.epoch}:${this.markRevision || 0}`, memo = this.documentStatesMemo;
+    const now = Date.now(), key = String(this.epoch), memo = this.documentStatesMemo;
     if (memo?.key === key && now - memo.at < DOCUMENT_STATES_MS) return memo.states;
     let states = null;
     try { states = documentState().documentStates(this.app, { now }); } catch { states = null; }
