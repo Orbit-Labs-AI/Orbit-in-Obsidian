@@ -489,6 +489,19 @@ class LifecycleService {
     return map;
   }
 
+  besideArchived(rootPath, explicit) {
+    const mirrored = explicit.endsWith("/" + rootPath), base = mirrored ? explicit.slice(0, explicit.length - rootPath.length - 1) : parentOf(explicit);
+    return path => (base ? base + "/" : "") + (mirrored ? path : nameOf(path));
+  }
+
+  freePath(path, taken = new Set()) {
+    const dot = path.lastIndexOf("."), slash = path.lastIndexOf("/"), stem = dot > slash ? path.slice(0, dot) : path, ext = dot > slash ? path.slice(dot) : "";
+    let candidate = path;
+    for (let n = 2; (this.exists(candidate) || taken.has(candidate)) && n < 100; n++) candidate = stem + " " + n + ext;
+    taken.add(candidate);
+    return candidate;
+  }
+
   archiveDestination(roots, explicit = "") {
     if (explicit) return () => explicit;
     const top = resolveTop(rootNames(this.app), "archive");
@@ -525,8 +538,10 @@ class LifecycleService {
       return { kind: item.kind, id: item.id, choice, step: this.stepOf({ ...item, detailStep: node?.detail?.step }, choice), done: false, ref: "" };
     });
     const documents = targets.roots.map(root => ({ path: root.path, to: destination ? destination(root.path) : "", documentId: this.documentIdAt(root.path) }));
-    const attachmentBase = destination || this.archiveDestination(targets.roots, "");
-    const attachments = impact.attachments.collected.map(entry => ({ path: entry.path, to: entry.choice === "archive" && attachmentBase ? attachmentBase(entry.path) : "", choice: entry.choice, done: false }));
+    const explicit = action === "archive" && targets.roots.length === 1 && typeof to === "string" && to ? to : "";
+    const attachmentBase = explicit ? this.besideArchived(targets.roots[0].path, explicit) : destination || this.archiveDestination(targets.roots, "");
+    const taken = new Set();
+    const attachments = impact.attachments.collected.map(entry => ({ path: entry.path, to: entry.choice === "archive" && attachmentBase ? this.freePath(attachmentBase(entry.path), taken) : "", choice: entry.choice, done: false }));
     const named = new Set(items.map(item => item.kind + ":" + item.id));
     const supersedes = this.operations().filter(op => ops.STATES.includes(op.state) && op.state !== "rolled-back" && op.items.some(item => named.has(item.kind + ":" + item.id))).map(op => op.id);
     const op = ops.createOperation({ id: newId(), action, actor, device: this.device(), at: new Date().toISOString(), documents, items, attachments, supersedes, agent });
@@ -758,11 +773,21 @@ class LifecycleService {
     return written;
   }
 
+  restoreMatcher(path) {
+    return doc => doc.path === path || doc.to === path || storeWithin(path, doc.to) || storeWithin(doc.path, path) || Boolean(doc.to && storeWithin(doc.to, path)) || Boolean(doc.to && this.follow(doc.to) === path);
+  }
+
+  restorable(path) {
+    if (typeof path !== "string" || !path || !archivedPath(path, this.app)) return false;
+    const facts = this.facts(), matches = this.restoreMatcher(path);
+    return this.operations().some(op => op.action === "archive" && !facts.reverted.has(op.id) && op.state !== "rolled-back" && op.documents.some(matches));
+  }
+
   async restore({ path = "", operation = "", dryRun = false } = {}) {
     const actor = this.actor();
     if (!actor) throw new Error(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
     const facts = this.facts(), list = this.operations().filter(op => op.action !== "restore" && !facts.reverted.has(op.id) && op.state !== "rolled-back");
-    const matches = doc => doc.path === path || doc.to === path || storeWithin(path, doc.to) || storeWithin(doc.path, path) || (doc.to && this.follow(doc.to) === path);
+    const matches = this.restoreMatcher(path);
     const wanted = operation ? list.filter(op => op.id === operation) : list.filter(op => op.documents.some(matches));
     if (!wanted.length) throw new Error(t("No archive or deletion of {path} can be restored.", { path: operation || path }));
     const moves = [], scope = new Map();
@@ -957,7 +982,9 @@ class LifecycleService {
   async collect({ dryRun = true } = {}) {
     if (typeof dryRun !== "boolean") throw new Error(t("lifecycle.collect takes dryRun (true or false)."));
     const report = await this.scan();
-    const disposable = report.findings.filter(finding => finding.written === "derived" && ["orphan", "dangling", "stale-operation"].includes(finding.type) && ["position"].includes(finding.kind || "") && !this.heldKey(finding.owner) && !this.heldKey(finding.target));
+    const holding = this.plugin.workspaceService?.journalHolds?.() === true;
+    const archivedTask = key => { const id = typeof key === "string" && key.startsWith("task:") ? key.slice(5) : ""; return Boolean(id) && (this.plugin.workspaceService?.archivedIds?.has?.(id) === true || this.recordState("task", id)?.state === "archived"); };
+    const disposable = report.findings.filter(finding => finding.written === "derived" && ["orphan", "dangling", "stale-operation"].includes(finding.type) && ["position"].includes(finding.kind || "") && !this.heldKey(finding.owner) && !this.heldKey(finding.target) && !archivedTask(finding.owner));
     const temporary = [];
     try {
       const root = place("lifecycle"), adapter = this.app.vault.adapter;
@@ -967,10 +994,10 @@ class LifecycleService {
         if (Date.now() - (stat?.mtime || 0) > TMP_STALE_MS) temporary.push(path);
       }
     } catch {}
-    const plan = { positions: disposable.map(finding => finding.id), temporary, kept: report.findings.filter(finding => !disposable.includes(finding)).length };
+    const plan = { positions: disposable.map(finding => finding.id), temporary, kept: report.findings.filter(finding => !disposable.includes(finding)).length, ...(holding && disposable.length ? { positionsKept: t("The shared log holds records this device cannot read, so no whiteboard position is removed until it reads them all.") } : {}) };
     if (dryRun) return { dryRun: true, ...plan, findings: report.counts };
     let positions = 0, removed = 0;
-    if (plan.positions.length && typeof this.plugin.workspaceService?.setBoardLayout === "function") {
+    if (plan.positions.length && !holding && typeof this.plugin.workspaceService?.setBoardLayout === "function") {
       try { const result = await this.plugin.workspaceService.setBoardLayout({ nodes: [] }); positions = result?.changed ? plan.positions.length : 0; } catch {}
     }
     for (const path of temporary) { try { await this.app.vault.adapter.remove(path); removed++; } catch {} }

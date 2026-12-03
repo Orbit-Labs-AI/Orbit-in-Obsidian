@@ -1,8 +1,9 @@
-import { clickPoint, sleep, syncNow, waitSynced, commitOld, readNote, notifyRefresh } from '../lib.mjs';
+import { clickPoint, sleep, syncNow, waitSynced, commitOld, readNote, notifyRefresh, writeNote } from '../lib.mjs';
 
 const STAMP = Date.now().toString(36);
 const PAGE = '产品与研发/协作测试/qa-看板与通知-' + STAMP + '.md';
 const MENTION_ONLY = '产品与研发/协作测试/qa-只有提及-' + STAMP + '.md';
+const RELEASE_TOOL = 'qa-' + STAMP, RELEASE_NOTES = '产品与研发/协作测试/qa-版本说明-' + STAMP + '.md', RELEASE_TITLE = 'QA 版本 ' + STAMP;
 const BODY = '---\nadded: 2026-12-01\nupdated: 2026-12-01\nAuthor:\n  - maint\nOwner: maint\nAgent: []\nReviewer: []\nTypes:\n  - 文档\n---\n\n# 看板与通知\n\n@bob 请看一下这一段。\n\n第二段用于评论。\n';
 const request = (host, plugin, body) => host.eval(async (plugin, body) => {
   try { return { ok: true, value: await window.app.plugins.plugins[plugin].api.request(body) }; }
@@ -76,11 +77,14 @@ export default {
       const comment = anchor.ok ? await request(maint, 'orbit-identity', { operation: 'comment.add', topicKind: 'document', text: '@bob 这里需要你确认。', anchor: anchor.value, expectedSourceHash: hash }) : anchor;
       ctx.check('comment.add writes a document comment that mentions bob', comment.ok, comment.ok ? comment.value.id : comment.error);
       await commitOld(maint, ctx.device('maint'), { [MENTION_ONLY]: BODY.replace('# 看板与通知', '# 只有提及').replace('\n\n第二段用于评论。\n', '\n') }, 'docs: qa mention only', 10 * 60000);
+      await writeNote(maint, RELEASE_NOTES, '# ' + RELEASE_TITLE + '\n\n- 留言板与通知列出同一行。\n');
+      await writeNote(maint, 'Collaboration/records/releases/' + RELEASE_TOOL + '-v0.0.1.json', JSON.stringify({ schema: 1, tool: RELEASE_TOOL, version: '0.0.1', build: '0.0.1+2026.12.04', plugins: {}, at: new Date().toISOString(), by: 'maint',
+        title: RELEASE_TITLE, summary: 'QA 用的版本记录：留言板与通知列出同一行。', notes: RELEASE_NOTES, guide: '' }, null, 2) + '\n');
       await sleep(1500); await syncNow(maint); await syncNow(bob1); await sleep(3000); await syncNow(bob1); await notifyRefresh(bob1);
     });
 
     await ctx.step('qa-5: Board and Notify classify and count the same items alike', async () => {
-      await bob1.eval(async () => { if (!window.app.workspace.getLeavesOfType('orbit-board').length) window.app.commands.executeCommandById('orbit-board:open-board'); await window.app.plugins.plugins['orbit-notify'].api.open(); await new Promise(resolve => setTimeout(resolve, 2000)); return true; });
+      await bob1.eval(async () => { if (!window.app.workspace.getLeavesOfType('orbit-board').length) window.app.commands.executeCommandById('orbit-board:open-board'); else await window.app.workspace.revealLeaf(window.app.workspace.getLeavesOfType('orbit-board')[0]); await window.app.plugins.plugins['orbit-notify'].api.open(); await new Promise(resolve => setTimeout(resolve, 2000)); return true; });
       const board = await bob1.eval(async page => {
         const root = window.app.workspace.getLeavesOfType('orbit-board')[0].view.containerEl;
         const counts = Object.fromEntries([...root.querySelectorAll('[data-tab]')].map(tab => [tab.dataset.tab, Number((tab.textContent.match(/\d+/) || ['0'])[0])]));
@@ -89,7 +93,7 @@ export default {
           root.querySelector('[data-tab="' + tab + '"]')?.click(); await new Promise(resolve => setTimeout(resolve, 1200));
           for (const toggle of root.querySelectorAll('.orbit-ui-group-toggle[aria-expanded="false"]')) toggle.click();
           await new Promise(resolve => setTimeout(resolve, 600));
-          lists[tab] = [...root.querySelectorAll('.orbit-ui-group')].filter(group => group.textContent.includes(page.split('/').pop().replace(/\.md$/, ''))).map(group => group.textContent.replace(/\s+/g, ' ').trim());
+          lists[tab] = [...root.querySelectorAll('.orbit-ui-group')].filter(group => group.dataset.group === '@waiting' || group.textContent.includes(page.split('/').pop().replace(/\.md$/, ''))).map(group => group.textContent.replace(/\s+/g, ' ').trim());
         }
         return { counts, lists };
       }, PAGE);
@@ -110,8 +114,29 @@ export default {
       }, MENTION_ONLY);
       const onlyNotify = notify.ok && [...(notify.value.activity || [])].some(item => item.path === MENTION_ONLY);
       ctx.check('qa-5: a mention in a page changed 10 minutes ago is listed by the Board and by Notify alike', onlyBoard === onlyNotify, { board: onlyBoard, notify: onlyNotify, note: 'Notify holds a change that is not older than STALE_MS for GROUP_GAP_MS after it arrived; the Board does not' });
-      const todo = notify.ok ? (notify.value.todo || []).length : -1;
+      const todo = notify.ok ? (notify.value.todo || []).filter(row => !row.archived).length : -1;
       ctx.check('the to-do side agrees: Board tasks + reviews + decisions = Notify to-dos', notify.ok && (board.counts.tasks || 0) + (board.counts.reviews || 0) + (board.counts.decisions || 0) === todo, { board: board.counts, todo });
+      let releaseRow = null;
+      for (let attempt = 0; attempt < 20 && !releaseRow; attempt++) {
+        releaseRow = await bob1.eval(async tool => {
+          const plugin = window.app.plugins.plugins['orbit-notify'];
+          try { await plugin.refresh({ force: true }); } catch {}
+          return (await plugin.api.request({ operation: 'notify.list' })).activity.find(row => row.kind === 'release' && String(row.path || '').includes(tool + '-v')) || null;
+        }, RELEASE_TOOL);
+        if (!releaseRow) await sleep(1500);
+      }
+      const onBoard = await bob1.eval(async title => {
+        const leaf = window.app.workspace.getLeavesOfType('orbit-board')[0];
+        await window.app.workspace.revealLeaf(leaf);
+        const root = leaf.view.containerEl, tab = root.querySelector('[data-tab="notices"]');
+        tab?.click(); await new Promise(resolve => setTimeout(resolve, 1500));
+        const rows = [...root.querySelectorAll('.orbit-board-notice')].filter(row => row.textContent.includes(title)).map(row => ({ group: row.closest('.orbit-ui-group')?.dataset.group || '', unread: row.classList.contains('is-unread'), open: Boolean(row.querySelector('[data-action="open"]')) }));
+        const listed = (await window.app.plugins.plugins['orbit-notify'].api.request({ operation: 'notify.list' })).activity.filter(row => row.section === 'notices');
+        return { rows, count: Number((tab?.textContent.match(/\d+/) || ['0'])[0]), unread: listed.filter(row => !row.read).length };
+      }, RELEASE_TITLE);
+      ctx.check('qa-5: a release that maint published is one row in Notify\'s Notices and one row under the message board\'s Announcements, with Open, and the 留言板 number counts the unread rows it lists',
+        releaseRow?.section === 'notices' && onBoard.rows.length === 1 && onBoard.rows[0].group === 'everyone' && onBoard.rows[0].open && onBoard.rows[0].unread === !releaseRow.read && onBoard.count === onBoard.unread,
+        { release: releaseRow && { section: releaseRow.section, read: releaseRow.read }, board: onBoard });
       await ctx.shot(bob1, 'board-and-inbox');
     });
 
@@ -185,13 +210,15 @@ export default {
       ctx.check('qa-26: the withdrawn notice leaves bob\'s open inbox without reopening it (within 5 s)', Array.isArray(left) && left.length === 0, left);
       const board = await bob1.eval(async () => {
         if (!window.app.workspace.getLeavesOfType('orbit-board').length) { window.app.commands.executeCommandById('orbit-board:open-board'); await new Promise(resolve => setTimeout(resolve, 2500)); }
-        const root = window.app.workspace.getLeavesOfType('orbit-board')[0].view.containerEl;
+        const leaf = window.app.workspace.getLeavesOfType('orbit-board')[0];
+        await window.app.workspace.revealLeaf(leaf); await new Promise(resolve => setTimeout(resolve, 800));
+        const root = leaf.view.containerEl;
         const tab = root.querySelector('[data-tab="notices"]');
         if (!tab) return null;
         tab.click(); await new Promise(resolve => setTimeout(resolve, 1500));
         const count = Number((tab.textContent.match(/\d+/) || ['0'])[0]);
-        const model = (await window.app.plugins.plugins['orbit-notify'].api.request({ operation: 'notify.list' })).activity.filter(row => row.section === 'notices').length;
-        return { count, model };
+        const listed = (await window.app.plugins.plugins['orbit-notify'].api.request({ operation: 'notify.list' })).activity.filter(row => row.section === 'notices');
+        return { count, model: listed.filter(row => !row.read).length, rows: listed.map(row => [row.kind, row.read ? 'read' : 'unread', row.reason]) };
       });
       ctx.check('qa-26: the Board\'s 留言板 count equals the notices Notify lists', Boolean(board) && board.count === board.model, board);
     });
