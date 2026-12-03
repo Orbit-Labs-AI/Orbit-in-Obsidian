@@ -53,6 +53,8 @@ body .orbit-comments-margin.orbit-comments-margin [hidden][hidden] { display: no
 .orbit-comments-margin-host { position: relative; }
 .orbit-comments-sent { color: var(--text-normal); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
 .orbit-comments-sent :is(p, ul, ol, blockquote, pre, table) { margin-block: 0 .3em; }
+.markdown-source-view.mod-cm6.orbit-comments-gutter .cm-scroller .cm-sizer,
+.markdown-reading-view .markdown-preview-view.orbit-comments-gutter .markdown-preview-sizer { padding-inline-end: var(--orbit-comments-gutter, 0px); }
 .markdown-source-view.mod-cm6.orbit-comments-reserve .cm-scroller .cm-sizer,
 .markdown-reading-view .markdown-preview-view.orbit-comments-reserve .markdown-preview-sizer { margin-inline-end: var(--orbit-comments-reserve, 312px); }
 .markdown-source-view.mod-cm6.orbit-comments-glide .cm-scroller .cm-sizer,
@@ -153,7 +155,6 @@ body .orbit-comments-margin button.orbit-comments-margin-changes {
   border: 0; border-radius: 12px; background: linear-gradient(var(--orbit-comments-tint), var(--orbit-comments-tint)), var(--background-primary); box-shadow: none;
   color: var(--text-muted); pointer-events: auto; cursor: pointer;
 }
-body .orbit-comments-margin button.orbit-comments-margin-changes.is-beside { inset-inline-end: 28px; }
 body .orbit-comments-margin button.orbit-comments-margin-changes:hover { --orbit-comments-tint: hsla(var(--interactive-accent-hsl), .22); color: var(--text-accent); }
 body .orbit-comments-margin button.orbit-comments-margin-changes.has-unseen { color: var(--text-accent); }
 .orbit-comments-margin-changes-icon { display: inline-flex; }
