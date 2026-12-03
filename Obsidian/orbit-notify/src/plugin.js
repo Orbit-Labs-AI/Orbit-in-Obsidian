@@ -1293,7 +1293,9 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const list = this.checkIds(ids);
     if (typeof read !== "boolean") throw new Error("read must be true or false.");
     const { actor, api, rows: reminders } = await this.snapshot(), activity = this.activityMap(actor, api, reminders);
-    const rows = list.filter(id => activity.has(id) && activity.get(id).read !== read), todos = list.filter(id => !activity.has(id) && this.todoRead(id, actor) !== read);
+    const notices = new Map((this.noticeBoard(actor)?.items || []).filter(item => item.row).map(item => [item.row, item]));
+    const rows = list.filter(id => (activity.has(id) ? activity.get(id).read !== read : notices.has(id) && notices.get(id).read !== read));
+    const todos = list.filter(id => !activity.has(id) && !notices.has(id) && this.todoRead(id, actor) !== read);
     if (rows.length) this.markActivity(rows, read, actor);
     if (todos.length) this.markTodos(todos, read, { actor });
     return { updated: rows.length + todos.length };

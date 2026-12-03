@@ -302,4 +302,4 @@ const postsPanel = {
   },
 };
 
-module.exports = { postsPanel, revealThread, withoutDeletedPages, postRelated };
+module.exports = { postsPanel, revealThread, withoutDeletedPages, postRelated, plainLine };

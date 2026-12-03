@@ -95,6 +95,19 @@ test("a withdrawn notice leaves the recipients' Activity and the message board; 
   assert.equal(alice.plugin.noticeBoard("alice").items.length, 0);
 });
 
+test("a notice read on the message board before its row reached the inbox stays read when the row arrives", async () => {
+  const vault = memoryVault(), bob = device("bob", vault), alice = device("alice", vault);
+  await bob.plugin.postNotice({ to: ["alice"], body: "Please look at the plan." });
+  await alice.plugin.notices({ force: true });
+  alice.plugin.snapshot = async () => ({ actor: "alice", api: alice.api, rows: [] });
+  const [item] = alice.plugin.noticeBoard("alice").items;
+  assert.equal(item.read, false);
+  assert.deepEqual(await alice.plugin.markReadIds([item.row], true), { updated: 1 });
+  assert.equal(alice.plugin.noticeBoard("alice").items[0].read, true);
+  await alice.plugin.ingestNotices("alice", alice.api, { force: true });
+  assert.equal(alice.plugin.activity("alice").find(row => row.id === item.row)?.read, true);
+});
+
 test("the plugin's notice methods are the module's, loaded on first use so the bundle does not evaluate them at start", () => {
   const sandbox = loader.createSandbox(HOST), Notify = sandbox.require(src("plugin.js")), { NOTICE_METHODS } = sandbox.require(src("notices.js"));
   for (const name of NOTICE_METHODS) assert.equal(typeof Notify.prototype[name], "function", name);

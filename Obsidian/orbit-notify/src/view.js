@@ -486,8 +486,9 @@ class ReminderView extends ItemView {
       this.resetPanes(); list.replaceChildren(); this.shownApi = data.api; list.dataset.tab = "";
     }
     const tabChanged = list.dataset.tab !== data.tab;
-    let tabEntry = this.tabBoxes.get(data.tab);
+    let tabEntry = this.tabBoxes.get(data.tab), built = false;
     if (!tabEntry || !tabEntry.box) {
+      built = true;
       if (this.box?.isConnected) {
         for (const p of this.panes.values()) p.savedScrollTop = p.body.scrollTop;
         this.box.remove();
@@ -516,7 +517,7 @@ class ReminderView extends ItemView {
       list.dataset.tab = data.tab;
     }
     const active = doc.activeElement, focus = list.contains(active) ? this.focusPoint(list, active) : null;
-    const places = this.places(list), top = list.scrollTop, groups = this.groups(data);
+    const places = built ? new Map() : this.places(list), top = list.scrollTop, groups = this.groups(data);
     const plan = [...groups].map(([id, rows]) => [id, rows, rows.length > 0 && this.plugin.paneOpen(data.tab, id, id === PANES[data.tab].last)]);
     const firstPaint = Math.max(1, Math.ceil(INBOX_FIRST_PAINT_ROWS / Math.max(1, plan.filter(([, , open]) => open).length)));
     let opened = 0;
@@ -539,7 +540,7 @@ class ReminderView extends ItemView {
     if (focus) this.refocus(list, focus);
     this.times(list); this.tick();
     this.sweep();
-    for (const pane of this.panes.values()) for (const item of pane.drawn.values()) if (item.near) this.fill(item);
+    for (const pane of this.panes.values()) for (const item of pane.drawn.values()) if (item.near || item.local) this.fill(item);
     this.writeSnapshot(data);
   }
   writeSnapshot(data) {
@@ -714,7 +715,7 @@ class ReminderView extends ItemView {
     try { built = data.tab === "todo" ? this.todoRow(item.row, data, item.facts) : this.activityRow(item.row, data, item.facts); }
     finally { this.building = null; }
     const menus = building.get(item.id) || [], previous = pane.drawn.get(item.id);
-    const record = { id: item.id, key: item.sig, node: built.node, slot: built.node.querySelector(".orbit-notify-excerpt-slot"), fill: built.fill, menus, near: Boolean(previous?.near) };
+    const record = { id: item.id, key: item.sig, node: built.node, slot: built.node.querySelector(".orbit-notify-excerpt-slot"), fill: built.fill, menus, near: Boolean(previous?.near), local: item.row?.kind === "message" };
     this.records.set(built.node, record);
     if (record.slot) { this.slots.set(record.slot, record); this.cached(record.slot, item.id); pane.near?.observe(record.slot); }
     pane.drawn.set(item.id, record);
@@ -749,7 +750,7 @@ class ReminderView extends ItemView {
   places(list) {
     const map = new Map();
     for (const pane of list.querySelectorAll(".orbit-ui-pane[data-pane]")) {
-      const body = pane.querySelector(".orbit-ui-pane-body");
+      const body = pane.classList.contains("is-folded") ? null : pane.querySelector(".orbit-ui-pane-body");
       if (!body?.scrollTop) continue;
       const edge = body.getBoundingClientRect().top;
       const row = [...body.querySelectorAll(".orbit-notify-row")].find(item => !item.classList.contains("is-leaving") && item.getBoundingClientRect().bottom > edge + 1);

@@ -5,6 +5,7 @@ const { t, language } = require("../../orbit-core/runtime/i18n");
 const { flashElement } = require("../../orbit-core/collab/flash");
 const { element, input, openMenu } = require("./ui");
 const { itemRow, kindIcon, timeCell, syncPanelGroups } = require("./rows");
+const { plainLine } = require("./posts-panel");
 const { BoardModal, kitButton, kitField } = require("./modals");
 
 const noticeTags = () => require("../../orbit-core/collab/notice-tags");
@@ -16,7 +17,6 @@ const NOTICE_GROUPS = Object.freeze([
   ["sent", "send", "gray", "Sent"],
 ]);
 const NOTIFY_MISSING = "Enable Orbit Notify to read and post notices.";
-const plainLine = text => String(text || "").replace(/\s+/g, " ").trim();
 
 function notifyApi(app) {
   const api = app?.plugins?.plugins?.["orbit-notify"]?.api;
@@ -89,8 +89,6 @@ const noticesPanel = {
     kit.el(title, "span", "orbit-board-title", record.title || plainLine(record.body).slice(0, 120));
     const marks = kit.el(title, "span", "orbit-board-marks");
     if (!item.read) inlineMark(marks, { text: t("Unread"), tone: "accent" });
-    if (!noticeTags().agentTags(marks, record)) inlineMark(marks, { icon: "user", text: label(record.by), label: t("{field}: {value}", { field: t("From"), value: label(record.by) }) });
-    inlineMark(marks, { text: recipientsText(record, actor, label) });
     timeCell(node, record.at);
     const actions = kit.cell(node, "mod-actions orbit-board-cell is-actions orbit-board-hover-actions");
     if (item.row) {
@@ -105,6 +103,12 @@ const noticesPanel = {
     const more = kit.iconButton(actions, { icon: "more-horizontal", label: t("More actions"), size: "small", onClick: event => openMenu(this.plugin, this.noticeMenu(item), event, more, this) });
     more.dataset.focusKey = `${key}-more`; more.dataset.action = "more"; more.setAttribute("aria-haspopup", "menu");
     node.addEventListener("contextmenu", event => { event.preventDefault(); openMenu(this.plugin, this.noticeMenu(item), event, node, this); });
+    const meta = kit.el(kit.cell(node, "mod-detail orbit-board-cell is-meta"), "span", "orbit-ui-meta");
+    if (!noticeTags().agentTags(meta, record)) {
+      const from = kit.el(meta, "span", "orbit-board-notice-from", label(record.by));
+      from.setAttribute("aria-label", t("{field}: {value}", { field: t("From"), value: label(record.by) }));
+    }
+    kit.el(meta, "span", "orbit-board-notice-to", recipientsText(record, actor, label));
     const line = kit.cell(node, "mod-detail orbit-board-cell is-latest");
     line.textContent = plainLine(record.body);
     line.title = record.body;

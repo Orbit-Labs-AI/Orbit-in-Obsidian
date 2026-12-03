@@ -14,7 +14,7 @@ const monthKey = time => { const date = new Date(time); return `${date.getUTCFul
 const noticeIdOf = row => (typeof row?.group === "string" && row.group.startsWith(NOTICE_GROUP) ? row.group.slice(NOTICE_GROUP.length) : "");
 
 class Notices {
-  invalidateNotices() { this.noticesMemo = null; }
+  invalidateNotices() { if (this.noticesMemo) this.noticesMemo = { ...this.noticesMemo, at: 0 }; }
   notices({ force = false } = {}) {
     if (force) this.noticesMemo = null;
     return (this.noticesRun ||= this.readNotices().finally(() => { this.noticesRun = null; }));
@@ -139,8 +139,12 @@ class Notices {
     return { withdrawn: id };
   }
   noticeBoard(actor = this.provider()?.getActor?.()) {
-    const list = this.noticesMemo?.list || [], now = Date.now(), { addressedTo, sentBy, shownUntil, forEveryone, fromAgent } = model();
     if (!actor) return null;
+    if ((!this.noticesMemo || Date.now() - this.noticesMemo.at >= NOTICES_MAX_AGE_MS) && !this.noticesRun) {
+      const before = (this.noticesMemo?.list || []).map(item => item.path).join("\n");
+      void this.notices().then(list => { if (list.map(item => item.path).join("\n") !== before) this.changed(); }, () => {});
+    }
+    const list = this.noticesMemo?.list || [], now = Date.now(), { addressedTo, sentBy, shownUntil, forEveryone, fromAgent } = model();
     const store = this.store(actor);
     const items = list.filter(({ record }) => shownUntil(record) > now && (addressedTo(record, actor) || sentBy(record, actor))).map(({ path, record }) => {
       const row = this.noticeRowOf(actor, path, record), mine = sentBy(record, actor);

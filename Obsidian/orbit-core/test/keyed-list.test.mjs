@@ -797,6 +797,23 @@ describe("keyedList motion", () => {
     assert.deepEqual(animations.filter(animation => kindOf(animation) === "glide"), []);
   });
 
+  it("rows the list knew but had not drawn yet are no arrivals: drawing them later reads no layout and moves or slides in nothing", async () => {
+    const env = renderEnv();
+    const { list, animations } = motionFixture(env);
+    await finish(env, list.set(items(2)));
+    const data = items(KEYED_LIST_FIRST_PAINT_ROWS + 6);
+    list.set(data);
+    await Promise.resolve();
+    assert.equal(list.nodeOf(data.at(-1).id), null, "the rows past the first paint wait for a later slice");
+    const seen = animations.length;
+    env.resetCounts();
+    list.set([...data]);
+    await Promise.resolve();
+    assert.ok(list.nodeOf(data.at(-1).id), "the next set() draws them");
+    assert.equal(env.counts.layoutReads, 0);
+    assert.deepEqual(animations.slice(seen).map(kindOf), []);
+  });
+
   it("rows put away in quick succession each fade, and the rows that remain glide once for the frame in which they went", async () => {
     const env = renderEnv();
     const { list, of } = motionFixture(env);

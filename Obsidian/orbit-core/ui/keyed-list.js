@@ -543,10 +543,10 @@ function keyedList(container, options = {}) {
     }
     let before = null, arrivals = [];
     if (shownBefore.length && moving()) {
-      const known = new Set(shownBefore), staying = new Set(next.map(entry => entry.key));
+      const known = new Set(order.map(entry => entry.key)), drawn = new Set(shownBefore), staying = new Set(next.map(entry => entry.key));
       const shownLimit = Math.min(next.length, windowed ? Math.max(windowed.page, target) : Infinity);
       arrivals = next.slice(0, shownLimit).filter(entry => !known.has(entry.key));
-      const kept = shownBefore.filter(key => staying.has(key)), now = next.filter(entry => known.has(entry.key)).map(entry => entry.key);
+      const kept = shownBefore.filter(key => staying.has(key)), now = next.filter(entry => drawn.has(entry.key)).map(entry => entry.key);
       if (arrivals.length || JSON.stringify(kept) !== JSON.stringify(now)) before = measure(watched());
     }
     for (const entry of order) {
