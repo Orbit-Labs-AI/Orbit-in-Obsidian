@@ -548,6 +548,8 @@ describe("plugin stylesheets, kit text and generated outputs", () => {
     const root = await temporaryTree({
       "Pi/pi-notify/shared/notification.js": "\"use strict\";\n// how it works\nmodule.exports = 1;\n",
       "Obsidian/orbit-collab-core/core.js": "module.exports = {};\n",
+      "Obsidian/orbit-core/comments/styles.css": ".a { color: red; }\n",
+      "Obsidian/orbit-comments/manifest.json": "{}\n",
     });
     try {
       const obsidianRoot = path.join(root, "Obsidian");
@@ -558,7 +560,11 @@ describe("plugin stylesheets, kit text and generated outputs", () => {
         await readFile(path.join(obsidianRoot, "orbit-collab-core/native-notification.js"), "utf8"),
         "// Generated from Pi/pi-notify/shared/notification.js. Do not edit.\n\"use strict\";\nmodule.exports = 1;\n",
       );
-      assert.deepEqual(generatedFiles(obsidianRoot), ["orbit-collab-core/native-notification.js"]);
+      assert.equal(
+        await readFile(path.join(obsidianRoot, "orbit-comments/styles.css"), "utf8"),
+        "/* Generated from Obsidian/orbit-core/comments/styles.css. Do not edit. */\n.a { color: red; }\n",
+      );
+      assert.deepEqual(generatedFiles(obsidianRoot), ["orbit-collab-core/native-notification.js", "orbit-comments/styles.css"]);
       await writeFile(path.join(root, "Pi/pi-notify/shared/notification.js"), "\"use strict\";\nmodule.exports = 2;\n");
       await assert.rejects(build(["--check"]), /^Error: Stale generated mirror: orbit-collab-core\/native-notification\.js$/);
       await assert.rejects(build(["--out", path.join(root, "dist")]), /Stale generated mirror: orbit-collab-core\/native-notification\.js; run node build\.mjs first/);

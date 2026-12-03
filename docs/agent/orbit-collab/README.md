@@ -3,13 +3,13 @@ added: 2026-11-15
 updated: 2026-11-22
 ---
 
-# Orbit Collab Agent Specifications
+# Orbit in Obsidian Team Agent Specifications
 
-Domain: Orbit Collab. Type: Index.
+Domain: Orbit in Obsidian Team. Type: Index.
 
 ## 1. Purpose
 
-This folder defines the architecture boundaries, runtime contracts, local CLI bridge operations, and documentation synchronization rules for the **Orbit Collab** Obsidian suite (`0.1.0-dev.12`) on the `orbit-collab` branch.
+This folder defines the architecture boundaries, runtime contracts, local CLI bridge operations, and documentation synchronization rules for the **Orbit in Obsidian Team** Obsidian suite (`0.1.0-dev.12`) on the `orbit-collab` branch.
 
 ## 2. Specification Map
 

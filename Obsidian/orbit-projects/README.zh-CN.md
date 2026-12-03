@@ -127,7 +127,7 @@ Orbit Projects 是套件中唯一以成员账号与 GitHub 通信的插件。**�
 
 ## 开发与测试
 
-Orbit Projects 在 `orbit-collab` 分支上开发，随 Orbit Collab 发布，遵循套件的[开发规范（英文）](../orbit-collab-core/docs/development.md)。源码在 `src/` 中（数据层在 `src/data/`），由 `node Obsidian/orbit-collab-core/build.mjs` 打包成 `main.js`。需要 Node.js 22.19 或更新版本运行检查：
+Orbit Projects 在 `orbit-collab` 分支上开发，随 Orbit in Obsidian 团队协作版发布，遵循套件的[开发规范（英文）](../orbit-collab-core/docs/development.md)。源码在 `src/` 中（数据层在 `src/data/`），由 `node Obsidian/orbit-collab-core/build.mjs` 打包成 `main.js`。需要 Node.js 22.19 或更新版本运行检查：
 
 ```sh
 cd Obsidian/orbit-projects

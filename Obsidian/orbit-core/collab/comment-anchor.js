@@ -1,7 +1,8 @@
 "use strict";
 
 const { digest } = require("../markdown/markdown");
-const { safePath } = require("../storage/vault-paths");
+const { safePath, excludedFolderPath, archivedPath } = require("../storage/vault-paths");
+const editionRules = () => require("../comments/edition");
 const { UUID_RE: UUID } = require("../runtime/ids");
 const HASH = /^[0-9a-f]{64}$/;
 const normalized = text => (text.indexOf("\r") === -1 && text.charCodeAt(0) !== 0xfeff
@@ -24,11 +25,21 @@ function getValidatedMeta(anchor) {
   return null;
 }
 
+function excludedNote(path) {
+  const { edition, excludedIn } = editionRules(), installed = edition();
+  return installed ? excludedIn(path, installed) : excludedFolderPath(path);
+}
+function archivedNote(path, app = null) {
+  const { edition, archivedIn } = editionRules(), installed = edition();
+  return installed ? archivedIn(path, app, installed) : archivedPath(path, app);
+}
+function commentPath(path) { return safePath(path, "md", { excluded: excludedNote }); }
+
 function validateAnchor(anchor) {
   if (getValidatedMeta(anchor)) return anchor;
   if (!anchor || typeof anchor !== "object" || Array.isArray(anchor)
     || Object.keys(anchor).sort().join(",") !== "documentHash,documentKey,from,kind,path,prefix,quote,suffix,textHash,to"
-    || !safePath(anchor.path) || !HASH.test(anchor.documentHash) || !HASH.test(anchor.textHash)
+    || !commentPath(anchor.path) || !HASH.test(anchor.documentHash) || !HASH.test(anchor.textHash)
     || !(anchor.documentKey === "" || UUID.test(anchor.documentKey)) || !["document", "range"].includes(anchor.kind)
     || !Number.isInteger(anchor.from) || !Number.isInteger(anchor.to) || anchor.from < 0 || anchor.to < anchor.from || anchor.to > 1048576
     || ["quote", "prefix", "suffix"].some(key => typeof anchor[key] !== "string" || anchor[key].includes("\0"))
@@ -500,4 +511,4 @@ function resolveAnchor(anchor, raw, hints = [], { strict = false, documentHash =
 function commentTopic(values) {
   return values.documentId ? { kind: "document", id: values.documentId } : values.decisionId ? { kind: "decision", id: values.decisionId } : { kind: "task", id: values.taskId };
 }
-module.exports = { DOC_CACHE_MAX_CHARS, captureAnchor, resolveAnchor, validateAnchor, normalized, commentTopic, lineAt, anchorHash, canonical, commonPrefix, commonSuffix };
+module.exports = { DOC_CACHE_MAX_CHARS, captureAnchor, resolveAnchor, validateAnchor, commentPath, excludedNote, archivedNote, normalized, commentTopic, lineAt, anchorHash, canonical, commonPrefix, commonSuffix };

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 
 import { COLLAB_PLUGINS, checkSites, javaScriptOf, listFiles, requiresOf, resolveSpecifier, rootOf } from "./helpers/source-walk.mjs";
 
-const CORE_BOUNDARY_RULE = "Core modules never require a plugin folder, and orbit-core outside collab/ and locales/collab/ never requires orbit-collab-core or Orbit Personal: Orbit Personal ships the rest of orbit-core.";
+const CORE_BOUNDARY_RULE = "Core modules never require a plugin folder, and orbit-core outside collab/ and locales/collab/ never requires orbit-collab-core or Orbit in Obsidian Personal: Orbit in Obsidian Personal ships the rest of orbit-core.";
 const PLUGIN_BOUNDARY_RULE = "No plugin requires another plugin's files: what two plugins share lives in orbit-core or orbit-collab-core.";
 const MODULE_EXTENSIONS = Object.freeze([".js", ".mjs", ".cjs"]);
 const SKIPPED = new Set(["node_modules", "test", "e2e", "docs", "coverage", "dist"]);

@@ -2,7 +2,7 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
-Orbit Split View (Split Explorer before 0.1.0) is released with the collaboration suite. Each change is recorded once, in the [suite changelog](../orbit-collab-core/CHANGELOG.md), under the plugin's name in bold; this file names the plugin's own versions.
+Orbit Split View (Split Explorer before 0.1.0) is released with the Team edition. Each change is recorded once, in the [suite changelog](../orbit-collab-core/CHANGELOG.md), under the plugin's name in bold; this file names the plugin's own versions.
 
 Earlier versions: [up to 0.0.7](CHANGELOG-0.0.md).
 

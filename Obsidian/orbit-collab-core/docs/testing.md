@@ -1,4 +1,4 @@
-# Testing the Orbit collaboration suite
+# Testing the Team edition of Orbit in Obsidian
 
 The suite has two kinds of checks: the offline Node suites (fast, no Obsidian) and the isolated end-to-end harness in
 `e2e/`, which runs the real plugins in real Obsidian instances that sync through Git. This page covers the harness;

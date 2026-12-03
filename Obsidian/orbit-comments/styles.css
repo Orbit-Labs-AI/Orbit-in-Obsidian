@@ -1,3 +1,4 @@
+/* Generated from Obsidian/orbit-core/comments/styles.css. Do not edit. */
 body button.orbit-ui-btn.orbit-comment-selection { max-width: min(280px, calc(100vw - 16px)); box-shadow: var(--shadow-s); }
 .orbit-comment-selection-icon { display: inline-flex; }
 body button.orbit-ui-btn.orbit-comment-selection[hidden][hidden] { display: none; }

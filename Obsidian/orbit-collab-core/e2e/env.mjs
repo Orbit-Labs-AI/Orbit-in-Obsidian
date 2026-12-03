@@ -122,7 +122,7 @@ const ignoreLines = plugins => [
 function fixtureFiles(syncJson, plugins) {
   const fm = (lines, body) => `---\n${lines.join('\n')}\n---\n\n${body}`;
   const files = {
-    'README.md': '# Orbit E2E vault\n\nA synthetic vault for the Orbit collaboration suite end-to-end harness. Nothing here is real team data.\n',
+    'README.md': '# Orbit E2E vault\n\nA synthetic vault for the Team edition of Orbit in Obsidian end-to-end harness. Nothing here is real team data.\n',
     '.gitattributes': '* text=auto eol=lf\n.split-explorer merge=union\n',
     '.split-explorer': '# Agent rules for this vault (synthetic)\n/Agent\n/tools\n',
     '.agents/skills/demo/SKILL.md': '# Demo skill\n\nA hidden folder that Split Explorer lists only while Show hidden items is on.\n',

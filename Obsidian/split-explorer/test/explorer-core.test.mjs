@@ -842,7 +842,7 @@ test("a local rename right after a sync cycle moves its rules and is recorded; o
   }
 });
 
-test("with Orbit Collab's suite attached, a rename right after a sync cycle that pulled nothing still moves its rules", () => {
+test("with Orbit in Obsidian Team's suite attached, a rename right after a sync cycle that pulled nothing still moves its rules", () => {
   const { SplitExplorerPlugin } = loadBundle();
   const tree = vaultTree(["Specs/", "Specs/doc.md"]);
   const fixture = sidebarFixture({ tree });

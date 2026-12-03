@@ -23,7 +23,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 "use strict";
-const __ORBIT_SUITE_BUILD__ = "0.0.9+2026.12.03-dev.17";
+const __ORBIT_SUITE_BUILD__ = "0.0.9+2026.12.04-dev.18";
 const __orbitModules = {
 "tweet-card/src/plugin.js": (module, exports) => {
 'use strict';
@@ -57,11 +57,6 @@ const OFFLINE_KEY = 'orbit-tweet-card-offline';
 const REPORTABLE_FETCH_ERROR = /^(timeout|rate-limited|projects-miss|(syndication )?HTTP \d+)$/;
 const RETRYABLE_STATES = new Set(['error', 'refused']);
 const COMMAND_LABELS = Object.freeze([['refresh-cards', 'refresh'], ['toggle-line-card', 'toggleLine'], ['line-card-menu', 'lineMenu']]);
-const AGENT_FIELDS = Object.freeze({
-  'cards.switch': ['operation', 'path', 'line', 'card'],
-  'cards.resize': ['operation', 'path', 'line', 'width'],
-  'cards.refresh': ['operation', 'path'],
-});
 
 function diagnose(plugin, level, event, ms, data) {
   const sink = plugin?.app?.orbitDiagnostics;
@@ -572,8 +567,9 @@ class TweetCardPlugin extends Plugin {
     if (!input || typeof input !== 'object' || Array.isArray(input) || typeof input.operation !== 'string') {
       throw agentError('Provide a JSON request object with an operation.', 'invalid');
     }
-    const fields = Object.hasOwn(AGENT_FIELDS, input.operation) ? AGENT_FIELDS[input.operation] : null;
-    if (!fields) throw agentError('Unknown Orbit Cards operation. Use cards.switch, cards.resize or cards.refresh.', 'invalid');
+    const { CARDS_REQUEST_FIELDS } = __orbitUse("tweet-card/src/request-fields.js");
+    const fields = Object.hasOwn(CARDS_REQUEST_FIELDS, input.operation) ? CARDS_REQUEST_FIELDS[input.operation] : null;
+    if (!fields) throw agentError('Unknown Orbit Cards operation. Use cards.switch, cards.resize or cards.refresh.', 'UNKNOWN_OPERATION');
     const unknown = Object.keys(input).filter((key) => !fields.includes(key));
     if (unknown.length) throw agentError(`Unknown ${input.operation} fields: ${unknown.join(', ')}.`, 'invalid');
     if (typeof input.path !== 'string' || !/\.md$/i.test(input.path)) throw agentError('Give the path of a Markdown note in the vault.', 'invalid');
@@ -595,11 +591,25 @@ class TweetCardPlugin extends Plugin {
       }
       return { changed: await resizeNoteLine(this, input.path, input.line, input.width) };
     }
-    throw agentError('Unknown Orbit Cards operation.', 'invalid');
+    throw agentError('Unknown Orbit Cards operation.', 'UNKNOWN_OPERATION');
   }
 }
 
 module.exports = TweetCardPlugin;
+
+},
+"tweet-card/src/request-fields.js": (module, exports) => {
+'use strict';
+
+const field = (list) => Object.freeze(['operation', ...list]);
+
+const CARDS_REQUEST_FIELDS = Object.freeze({
+  'cards.switch': field(['path', 'line', 'card']),
+  'cards.resize': field(['path', 'line', 'width']),
+  'cards.refresh': field(['path']),
+});
+
+module.exports = { CARDS_REQUEST_FIELDS };
 
 },
 "tweet-card/src/controls.js": (module, exports) => {

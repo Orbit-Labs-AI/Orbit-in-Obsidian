@@ -127,7 +127,7 @@ Agent requests: `projects.list`, `projects.set` (`{ projects }`, maintainers) an
 
 ## Development and tests
 
-Orbit Projects is developed on the `orbit-collab` branch and released with Orbit Collab, following the suite's [development conventions](../orbit-collab-core/docs/development.md). Its sources are in `src/` (the data layer in `src/data/`), which `node Obsidian/orbit-collab-core/build.mjs` bundles into `main.js`. Node.js 22.19 or newer runs the checks:
+Orbit Projects is developed on the `orbit-collab` branch and released with Orbit in Obsidian Team, following the suite's [development conventions](../orbit-collab-core/docs/development.md). Its sources are in `src/` (the data layer in `src/data/`), which `node Obsidian/orbit-collab-core/build.mjs` bundles into `main.js`. Node.js 22.19 or newer runs the checks:
 
 ```sh
 cd Obsidian/orbit-projects
