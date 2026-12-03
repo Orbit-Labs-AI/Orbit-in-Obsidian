@@ -28,7 +28,7 @@ const nativeTask = (id, extra = {}) => ({ id, kind: "task", nativeKind: "task", 
 describe("reference providers", () => {
   it("declare how every built-in kind follows a rename, an archive, a restore and a delete", () => {
     const registry = createRegistry(builtInProviders());
-    assert.deepEqual(registry.kinds(), ["task", "mention", "decision", "review", "comment", "ballot", "reaction", "position", "anchor", "todo", "reminder"]);
+    assert.deepEqual(registry.kinds(), ["task", "mention", "decision", "review", "comment", "ballot", "reaction", "position", "anchor", "todo", "reminder", "packed"]);
     for (const declaration of registry.declarations()) for (const key of ["rename", "archive", "restore", "delete"]) assert.ok(declaration.follows[key], declaration.kind + " " + key);
     assert.throws(() => registry.register({ ...builtInProviders()[0] }), /exists already/);
     assert.throws(() => validProvider({ kind: "x", category: "tasks", written: "person", follows: {}, list: () => [] }), /follows a rename/);
@@ -91,5 +91,17 @@ describe("reference providers", () => {
     assert.deepEqual(result.attachments.collected.map(item => item.path), ["img/a.png"]);
     assert.deepEqual(result.attachments.shared.map(item => item.path), ["img/b.png"]);
     assert.deepEqual(result.links, [{ from: "B.md", to: "A.md" }]);
+  });
+
+  it("let the scan see a packed thread: its page gone is a dangling pointer, a moved page is followed and an archived page takes it along", () => {
+    const cold = [{ kind: "thread", id: UUID(40), path: "Notes/Gone.md", records: [] }, { kind: "thread", id: UUID(41), path: "Notes/Old.md", records: [] }, { kind: "thread", id: UUID(42), path: "Notes/Kept.md", records: [] }, { kind: "decision", id: UUID(43), status: "closed", records: [] }];
+    const ctx = { ...context({ files: ["Notes/New.md"], moved: { "Notes/Old.md": "Notes/New.md" }, statuses: { "Notes/Kept.md": { state: "archived" } } }), cold };
+    const graph = graphOf(ctx, createRegistry(builtInProviders()));
+    const packed = [...graph.nodes.values()].filter(node => node.detail?.packed);
+    assert.deepEqual(packed.map(node => node.id).sort(), [UUID(40), UUID(41), UUID(42)]);
+    const findings = scan(graph).filter(finding => finding.type === "dangling");
+    assert.deepEqual(findings.map(finding => [finding.id, finding.path]), [[UUID(40), "Notes/Gone.md"]]);
+    const impact = plan(graph, { action: "archive", paths: ["Notes/New.md"] });
+    assert.deepEqual(impact.items.map(item => [item.id, item.category]), [[UUID(41), "background"]]);
   });
 });

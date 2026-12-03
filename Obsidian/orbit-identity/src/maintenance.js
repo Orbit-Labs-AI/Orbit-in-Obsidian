@@ -314,7 +314,7 @@ const FINDING_TEXT = Object.freeze({
   dangling: "Records that point to a document gone without a trace", "dangling-record": "Records that point to a record that no longer exists",
   orphan: "Records whose owner is gone", "orphan-attachment": "Attachments that no note or canvas uses", cycle: "Chains of tasks that lead to no live document",
   leak: "Items whose documents were archived or deleted elsewhere", "stale-operation": "Operations left planned for more than 7 days",
-  "partial-operation": "Operations that ended with problems", "unreadable-operation": "Operation records that could not be read",
+  "partial-operation": "Operations that ended with problems", forked: "Archived copies of pages that live on under another name", "held-records": "Records this device cannot read; what they point to is unknown, so nothing is collected for them", "unreadable-operation": "Operation records that could not be read",
   "orphan-provenance": "Provenance records whose journal record is gone",
 });
 
@@ -331,12 +331,19 @@ class MaintenanceModal extends ReportModal {
     const newer = held.records.some(entry => entry.hold === "newer") || held.files.some(entry => entry.kind === "newer");
     section.createDiv({ cls: "orbit-ui-field-help", text: t("{records} record(s) set aside, {files} file(s) that cannot be read, {ignored} stray file(s) or folder(s) ignored. Everything else keeps working.", { records: held.records.length, files: held.files.length, ignored: held.ignored.length }) });
     section.createDiv({ cls: "orbit-ui-field-help", text: newer ? t("Some of them were written by a newer Orbit build: update Orbit on this device to read them.") : t("A maintainer can repair or remove the listed files with Git; the records come back by themselves.") });
-    const entries = [
-      ...held.records.map(entry => [t("Record {key}", { key: entry.key }), t(entry.reason)]),
-      ...held.files.map(entry => [entry.path, t(entry.reason)]),
-      ...held.ignored.map(entry => [entry.path, t("Ignored: {reason}", { reason: t(entry.reason) })]),
-    ];
-    this.ends.push(windowed(section, entries, (parent, [title, meta]) => row(parent, title, meta), this.modalEl));
+    const holder = section.createDiv();
+    const draw = (by = {}) => {
+      const who = path => by[path] ? " · " + t("added by {who}", { who: by[path] }) : "";
+      const entries = [
+        ...held.records.map(entry => [t("Record {key}", { key: entry.key }), t(entry.reason)]),
+        ...held.files.map(entry => [entry.path, t(entry.reason) + who(entry.path)]),
+        ...held.ignored.map(entry => [entry.path, t("Ignored: {reason}", { reason: t(entry.reason) }) + who(entry.path)]),
+      ];
+      holder.empty();
+      this.ends.push(windowed(holder, entries, (parent, [title, meta]) => row(parent, title, meta), this.modalEl));
+    };
+    draw();
+    void this.plugin.journal.addedBy?.([...held.files, ...held.ignored].map(entry => entry.path))?.then(by => { if (!this.closed) draw(by); }).catch(() => {});
   }
   lifecycleSection() {
     const service = this.plugin.referencesService?.();

@@ -22,6 +22,7 @@ const plain = value => Boolean(value) && typeof value === "object" && !Array.isA
 const pathText = value => typeof value === "string" && value.length > 0 && value.length <= 1024 && !CONTROL.test(value) && !value.startsWith("/") && !value.split("/").includes("..");
 const shortText = (value, max) => typeof value === "string" && value.length <= max && !CONTROL.test(value);
 const itemKey = item => item.kind + ":" + item.id;
+const nfc = path => String(path).normalize("NFC");
 
 function fail(reason) { throw new Error(reason); }
 
@@ -126,16 +127,32 @@ function newer(a, b) {
   return a.at > b.at || (a.at === b.at && a.id > b.id);
 }
 
-function resolveFacts(ops, { docLive = () => false, device = "" } = {}) {
+function resolveFacts(ops, { docLive = () => false, docBack = null, device = "" } = {}) {
   const valid = (Array.isArray(ops) ? ops : []).filter(op => op && inForce(op, device));
-  const reverted = new Set();
-  for (const op of valid) if (op.action === "restore") for (const id of op.restores) reverted.add(id);
-  for (const op of valid) if (op.action !== "restore" && op.documents.every(doc => docLive(doc.path))) reverted.add(op.id);
+  const isBack = typeof docBack === "function" ? docBack : doc => docLive(doc.path);
+  const recorded = new Map(), revived = new Map();
+  for (const op of valid) if (op.action === "restore") for (const id of op.restores) {
+    const docs = recorded.get(id) || new Set();
+    for (const doc of op.documents) docs.add(nfc(doc.path));
+    recorded.set(id, docs);
+    const items = revived.get(id) || new Set();
+    for (const item of op.items) items.add(itemKey(item));
+    revived.set(id, items);
+  }
+  const reverted = new Set(), returned = new Map();
+  for (const op of valid) {
+    if (op.action === "restore") continue;
+    const docs = recorded.get(op.id) || new Set();
+    const home = op.documents.filter(doc => docs.has(nfc(doc.path)) || isBack(doc, op));
+    if (home.length === op.documents.length) reverted.add(op.id);
+    else if (home.length) returned.set(op.id, Object.freeze(home.map(doc => doc.path)));
+  }
   const byItem = new Map();
   for (const op of valid) {
     if (op.action === "restore" || reverted.has(op.id)) continue;
+    const back = revived.get(op.id);
     for (const item of op.items) {
-      if (item.choice === "left" || item.choice === "restore") continue;
+      if (item.choice === "left" || item.choice === "restore" || back?.has(itemKey(item))) continue;
       const key = itemKey(item), list = byItem.get(key);
       if (list) list.push({ op, item }); else byItem.set(key, [{ op, item }]);
     }
@@ -159,13 +176,13 @@ function resolveFacts(ops, { docLive = () => false, device = "" } = {}) {
   for (const op of valid) {
     if (op.action === "restore" || reverted.has(op.id)) continue;
     for (const doc of op.documents) {
-      if (docLive(doc.path)) continue;
-      const key = doc.path.normalize("NFC"), previous = tombstones.get(key);
+      if (docLive(doc.path) || recorded.get(op.id)?.has(nfc(doc.path))) continue;
+      const key = nfc(doc.path), previous = tombstones.get(key);
       if (previous && !newer(op, { at: previous.at, id: previous.op })) continue;
       tombstones.set(key, Object.freeze({ action: op.action, op: op.id, at: op.at, actor: op.actor, to: doc.to }));
     }
   }
-  return { kept, archived, states, tombstones, reverted };
+  return { kept, archived, states, tombstones, reverted, returned, recorded, revived };
 }
 
 function undoDue(op, { actor = "", admin = false, now = Date.now(), firstSeen = 0, takeoverMs = UNDO_TAKEOVER_MS } = {}) {

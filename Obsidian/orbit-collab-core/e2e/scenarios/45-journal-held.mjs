@@ -57,6 +57,18 @@ export default {
     ctx.check('bob1 sets aside the same files and record after one sync', bobHeld && JSON.stringify(bobHeld.records.map(entry => entry.key)) === JSON.stringify(held.records.map(entry => entry.key)) && JSON.stringify(bobHeld.files.map(entry => entry.path)) === JSON.stringify(held.files.map(entry => entry.path)), { maint: held?.files?.map(entry => entry.path), bob1: bobHeld?.files?.map(entry => entry.path) });
     const task = await request(bob1, { operation: 'task.create', values: { title: '共享日志 bob 仍可写' } });
     ctx.check('bob1 can still create a task', task.ok, task.ok ? 'created' : task.error);
+    const forgedId = await maint.eval(() => crypto.randomUUID());
+    const forged = { schema: 1, id: forgedId, entity: 'ballot', entityId: id + '--bob', actor: 'mallory', at: new Date().toISOString(), parents: [], patch: { decisionId: id, choices: ['a'], otherText: '', withdrawn: false, futureField: true } };
+    planted.push(folder + '/' + forgedId + '.json');
+    await writeFile(diskPath(device, planted.at(-1)), JSON.stringify(forged, null, 2) + '\n');
+    await maint.eval(() => window.app.plugins.plugins['orbit-identity'].journal.refresh().catch(() => null));
+    const set = await until(async () => { const result = await request(maint, { operation: 'journal.held' }); return result.ok && result.value.ignored.some(entry => entry.path === planted.at(-1)) ? result.value : null; }, 20, 1000);
+    ctx.check('a broken ballot written in another member\'s name holds nothing: it is set aside and listed', Boolean(set) && !set.records.some(entry => entry.key === 'ballot/' + id + '--bob'), set ? set.ignored.map(entry => entry.reason) : null);
+    await syncNow(maint);
+    const named = await until(async () => { const result = await request(maint, { operation: 'journal.held' }); return result.ok && [...result.value.files, ...result.value.ignored].some(entry => entry.addedBy) ? result.value : null; }, 20, 1000);
+    ctx.check('the list names who added each file (the Git author of the commit that added it)', Boolean(named), named ? [...named.files, ...named.ignored].map(entry => entry.path.split('/').pop() + ': ' + entry.addedBy) : null);
+    const scan = await request(maint, { operation: 'lifecycle.scan' });
+    ctx.check('the lifecycle scan says that records are set aside, so it collects nothing for them', scan.ok && scan.value.counts['held-records'] === 1, scan.ok ? scan.value.counts : scan.error);
     await maint.eval(() => { window.app.setting?.close?.(); window.app.commands.executeCommandById('orbit-identity:rebuild-caches'); });
     const section = await until(() => maint.eval(() => { const node = document.querySelector('.modal [data-section="journal"]'); return node ? node.textContent : null; }), 20, 500);
     ctx.check('Rebuild caches and clean up counts what is set aside and says what to do', Boolean(section) && /更新|Update/.test(section), section?.slice(0, 200));

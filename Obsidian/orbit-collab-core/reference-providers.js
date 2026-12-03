@@ -333,8 +333,31 @@ const reminders = {
   },
 };
 
+const packed = {
+  kind: "packed", category: "background", written: "person",
+  follows: {
+    rename: "A packed thread names its page by path; Path moves resolve it.",
+    archive: "Packed records go with their page; the pack is never rewritten.",
+    restore: "Bringing the page back brings its packed records back.",
+    delete: "Packed records of a deleted page stay in their pack until the journal's retention drops the pack.",
+  },
+  list(context) {
+    const out = [], seen = new Set(list(context.journal?.comment).map(record => record.id));
+    for (const topic of list(context.cold)) {
+      if (topic?.kind !== "thread" || !text(topic.path) || !text(topic.id) || seen.has(topic.id)) continue;
+      seen.add(topic.id);
+      out.push({
+        kind: "comment", id: topic.id, category: "background", title: "", owner: "", people: [], state: "active", status: "", written: "person",
+        home: { path: follow(context, text(topic.path)), subject: true }, refs: [], chain: [], of: "",
+        may: { keep: false, archive: true, delete: false, rescue: false }, incharge: "", detail: { step: "none", packed: true },
+      });
+    }
+    return out;
+  },
+};
+
 function builtInProviders() {
-  return [nativeTasks, mentions, decisions, reviews, comments, ballots, reactions, positions, anchors, todos, reminders];
+  return [nativeTasks, mentions, decisions, reviews, comments, ballots, reactions, positions, anchors, todos, reminders, packed];
 }
 
 function documentState(context, path) {

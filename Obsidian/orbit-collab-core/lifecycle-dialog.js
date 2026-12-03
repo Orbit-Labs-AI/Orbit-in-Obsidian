@@ -7,7 +7,7 @@ const { chip } = require("../orbit-core/ui/controls");
 const { sentinel, nextCount } = require("./windowed-list");
 
 const REPLAN_DELAY_MS = 120;
-const ROW_COLUMNS = "auto minmax(0, 1fr) auto auto";
+const ROW_COLUMNS = "auto minmax(0, 1fr) var(--orbit-lifecycle-people, auto) var(--orbit-lifecycle-choice, auto)";
 const CATEGORY_ORDER = Object.freeze(["tasks", "chain", "decisions", "reviews", "comments", "mentions", "notifications", "reminders", "attachments", "background"]);
 const CATEGORY_TEXT = Object.freeze({
   tasks: "Tasks", chain: "Follows the items below it", decisions: "Decisions", reviews: "Reviews", comments: "Comment threads",
@@ -98,7 +98,7 @@ function openImpactDialog(service, { action, paths, impact, to = "", mode = "imp
   return new Promise(resolve => {
     const finish = value => { if (settled) return; settled = true; clearTimeout(timer); resolve(value); };
     const subject = paths.length === 1 ? titleOf(paths[0]) : t("{count} documents", { count: current.documents.length });
-    if (settling && !current.items.length) { finish(null); return; }
+    if (settling && !current.items.length && !current.documents.length) { finish(null); return; }
     const choiceOf = item => item.fixed ? (item.locked ? "keep" : "archive") : choices.get(item.key) || item.choice;
     const attachmentChoiceOf = entry => choices.get("attachment:" + entry.key) || entry.choice;
     const replan = () => {
@@ -119,7 +119,7 @@ function openImpactDialog(service, { action, paths, impact, to = "", mode = "imp
     const windowedRows = (body, list, drawRow) => {
       const rowsEl = kit.rows(body, { cols: ROW_COLUMNS, long: list.length > 30 });
       let drawn = 0;
-      const end = sentinel(body, { root: modal.contentEl, more: () => { const next = nextCount(drawn, list.length); for (; drawn < next; drawn++) drawRow(rowsEl, list[drawn]); end.update(list.length - drawn); }, label: left => t("Show {count} more", { count: left }) });
+      const end = sentinel(body, { root: modal.contentEl, more: () => { const next = nextCount(drawn, list.length); for (; drawn < next; drawn++) drawRow(rowsEl, list[drawn]); end.update(list.length - drawn); fit(); }, label: left => t("Show {count} more", { count: left }) });
       const first = nextCount(0, list.length);
       for (; drawn < first; drawn++) drawRow(rowsEl, list[drawn]);
       end.update(list.length - drawn);
@@ -127,6 +127,7 @@ function openImpactDialog(service, { action, paths, impact, to = "", mode = "imp
     };
     const peopleCell = (row, logins) => {
       const people = kit.cell(row, "mod-chips");
+      people.dataset.cell = "people";
       for (const login of logins.slice(0, 3)) {
         try { service.plugin.api?.renderPerson?.(people, login, { size: "s" }); } catch { kit.el(people, "span", "", "@" + login); }
       }
@@ -145,7 +146,8 @@ function openImpactDialog(service, { action, paths, impact, to = "", mode = "imp
       stateMark(kit.cell(row, "mod-icon"), item);
       kit.cell(row, "mod-title", item.title || item.id);
       peopleCell(row, item.people?.length ? item.people : item.owner ? [item.owner] : []);
-      const actions = kit.cell(row, "mod-chips");
+      const actions = kit.cell(row, "mod-chips mod-end");
+      actions.dataset.cell = "choice";
       metaLine(kit.cell(row, "mod-detail"), [reasonText(item), item.source && item.reason !== "home" ? titleOf(item.source) : "", dependentsText(item.dependents)]);
       const options = choicesFor(action, item);
       if (item.fixed || options.length < 2) {
@@ -160,8 +162,9 @@ function openImpactDialog(service, { action, paths, impact, to = "", mode = "imp
       row.dataset.key = "attachment:" + entry.key;
       chip(kit.cell(row, "mod-icon"), { text: t("Attachment"), tone: "gray", size: "s", icon: "paperclip" });
       kit.cell(row, "mod-title", nameOf(entry.path));
-      kit.cell(row, "mod-chips");
-      const choiceCell = kit.cell(row, "mod-chips");
+      kit.cell(row, "mod-chips").dataset.cell = "people";
+      const choiceCell = kit.cell(row, "mod-chips mod-end");
+      choiceCell.dataset.cell = "choice";
       metaLine(kit.cell(row, "mod-detail"), [entry.path, t("Used only by {names}", { names: entry.users.map(titleOf).join(t(", ")) })]);
       const options = action === "delete" ? ["keep", "archive", "delete"] : ["keep", "archive"];
       choiceControl(choiceCell, options, attachmentChoiceOf(entry), t("Choice for {title}", { title: nameOf(entry.path) }), "attachment:" + entry.key, next => setChoice("attachment:" + entry.key, next));
@@ -213,6 +216,16 @@ function openImpactDialog(service, { action, paths, impact, to = "", mode = "imp
       detail(t("Restoring the document brings back what this archives."));
       detail(t("History, logs and diagnostics keep their retention; nothing in them is deleted."));
     };
+    function fit() {
+      const root = modal?.contentEl;
+      if (!root) return;
+      root.style.removeProperty("--orbit-lifecycle-people");
+      root.style.removeProperty("--orbit-lifecycle-choice");
+      const widest = selector => Math.ceil(Math.max(0, ...[...root.querySelectorAll(selector)].map(node => node.getBoundingClientRect().width)));
+      const people = widest('[data-cell="people"]'), choice = widest('[data-cell="choice"]');
+      if (people) root.style.setProperty("--orbit-lifecycle-people", people + "px");
+      if (choice) root.style.setProperty("--orbit-lifecycle-choice", choice + "px");
+    }
     function draw() {
       if (!parts) return;
       const { head, body } = parts;
@@ -256,7 +269,9 @@ function openImpactDialog(service, { action, paths, impact, to = "", mode = "imp
           stateMark(kit.cell(row, "mod-icon"), { ...item, status: item.status || "" });
           kit.cell(row, "mod-title", item.title || item.id);
           peopleCell(row, item.people?.length ? item.people : item.owner ? [item.owner] : []);
-          chip(kit.cell(row, "mod-chips"), { text: t("{before} → {after} documents", { before: item.before, after: item.after }), tone: "gray", size: "s", icon: "link" });
+          const count = kit.cell(row, "mod-chips mod-end");
+          count.dataset.cell = "choice";
+          chip(count, { text: t("{before} → {after} documents", { before: item.before, after: item.after }), tone: "gray", size: "s", icon: "link" });
           metaLine(kit.cell(row, "mod-detail"), [t("Its link to this document shows Archive")]);
         });
       }
@@ -266,8 +281,10 @@ function openImpactDialog(service, { action, paths, impact, to = "", mode = "imp
           const row = kit.row(rowsEl);
           chip(kit.cell(row, "mod-icon"), { text: t("Note"), tone: "gray", size: "s", icon: "file-text" });
           kit.cell(row, "mod-title", titleOf(link.from));
-          kit.cell(row, "mod-chips");
-          chip(kit.cell(row, "mod-chips"), { text: t("Archive"), tone: "gray", size: "s" });
+          kit.cell(row, "mod-chips").dataset.cell = "people";
+          const state = kit.cell(row, "mod-chips mod-end");
+          state.dataset.cell = "choice";
+          chip(state, { text: t("Archive"), tone: "gray", size: "s" });
           metaLine(kit.cell(row, "mod-detail"), [t("links {name}", { name: titleOf(link.to) })]);
         });
       }
@@ -276,6 +293,7 @@ function openImpactDialog(service, { action, paths, impact, to = "", mode = "imp
         const background = groupWith(body, "background", t(CATEGORY_TEXT.background), [], { count: backgroundCount, open: false });
         background.body.createEl("p", { cls: "orbit-ui-meta", text: t("History, logs and diagnostics keep their retention; nothing in them is deleted.") });
       }
+      fit();
       if (focusKey) {
         const selector = focusKey.group ? "[data-group=\"" + focusKey.group + "\"]" : "[data-key=\"" + focusKey.key + "\"]";
         const holder = modal.contentEl.querySelector(selector);
