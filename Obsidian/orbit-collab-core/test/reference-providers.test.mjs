@@ -104,4 +104,12 @@ describe("reference providers", () => {
     const impact = plan(graph, { action: "archive", paths: ["Notes/New.md"] });
     assert.deepEqual(impact.items.map(item => [item.id, item.category]), [[UUID(41), "background"]]);
   });
+
+  it("names a mention by its excerpt with the people it mentions, and a comment by its text and the passage it is anchored to", () => {
+    const mention = { id: UUID(60), kind: "task", nativeKind: "mention", assignees: ["bob"], values: { title: "第一段， 请看。", owner: "alice", status: "todo" }, source: { path: "Notes/A.md" } };
+    const comment = { id: UUID(61), values: { text: "@bob **影响**评论", documentId: UUID(61), anchor: { path: "Notes/A.md", quote: "评论锚点段落。" }, owner: "alice", parentId: "", taskId: "", decisionId: "", resolved: false }, heads: [] };
+    const graph = graphOf(context({ files: ["Notes/A.md"], native: [mention], journal: { comment: [comment] } }), createRegistry(builtInProviders()));
+    assert.equal(graph.nodes.get("mention:" + UUID(60)).title, "@bob 第一段， 请看。");
+    assert.equal(graph.nodes.get("comment:" + UUID(61)).title, "@bob 影响评论 · 「评论锚点段落。」");
+  });
 });

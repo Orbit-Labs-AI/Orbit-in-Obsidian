@@ -120,27 +120,34 @@ function expandPaths(graph, paths) {
 
 function evaluate(graph, { removed = new Set(), pins = new Set(), archived = new Set() } = {}) {
   const docLive = key => !removed.has(key) && graph.docs.get(key)?.state === "live";
-  const live = new Map(), dead = new Map(), pending = [];
-  const candidates = new Set();
+  const live = new Map(), dead = new Map(), free = new Set();
+  const linked = key => [...(graph.downstream.get(key) || []), ...(graph.upstream.get(key) || [])].filter(next => graph.nodes.has(next) && !graph.nodes.get(next).of);
   for (const node of graph.nodes.values()) {
     if (node.state !== "active" || archived.has(node.key)) { dead.set(node.key, "inactive"); continue; }
     if (node.home && !docLive(node.home.key)) { dead.set(node.key, "home"); continue; }
     if (node.of) continue;
-    if (node.pinned || pins.has(node.key)) { live.set(node.key, "pinned"); pending.push(node.key); continue; }
+    if (node.pinned || pins.has(node.key)) { live.set(node.key, "pinned"); continue; }
     const pointers = pointersOf(node);
-    if (pointers.some(docLive)) { live.set(node.key, "document"); pending.push(node.key); continue; }
-    if (!pointers.length && !node.chain.length) { live.set(node.key, "independent"); pending.push(node.key); continue; }
-    candidates.add(node.key);
+    if (pointers.length) { if (pointers.some(docLive)) live.set(node.key, "document"); else dead.set(node.key, "documents"); continue; }
+    if (!linked(node.key).length) { live.set(node.key, "independent"); continue; }
+    free.add(node.key);
   }
-  for (let at = 0; at < pending.length; at++) {
-    for (const up of graph.upstream.get(pending[at]) || []) {
-      if (!candidates.has(up)) continue;
-      candidates.delete(up);
-      live.set(up, "downstream");
-      pending.push(up);
+  const done = new Set();
+  for (const start of free) {
+    if (done.has(start)) continue;
+    const family = [], anchors = new Set(), queue = [start];
+    done.add(start);
+    while (queue.length) {
+      const key = queue.pop();
+      family.push(key);
+      for (const next of linked(key)) {
+        if (free.has(next)) { if (!done.has(next)) { done.add(next); queue.push(next); } }
+        else anchors.add(next);
+      }
     }
+    const reason = !anchors.size ? "independent" : [...anchors].some(key => live.has(key)) ? "downstream" : "";
+    for (const key of family) if (reason) live.set(key, reason); else dead.set(key, "chain");
   }
-  for (const key of candidates) dead.set(key, pointersOf(graph.nodes.get(key)).length ? "documents" : "chain");
   const owners = [...graph.nodes.values()].filter(node => !node.of).map(node => node.key);
   const seen = new Set();
   for (let at = 0; at < owners.length; at++) {
@@ -165,7 +172,7 @@ function attachmentUsers(graph, key, docLive) {
 
 function followers(graph, key, collected) {
   const out = [];
-  for (const next of graph.downstream.get(key) || []) if (collected.has(next)) out.push(next);
+  for (const next of [...(graph.downstream.get(key) || []), ...(graph.upstream.get(key) || [])]) if (collected.has(next) && !out.includes(next)) out.push(next);
   return out;
 }
 
@@ -208,7 +215,7 @@ function plan(graph, { action = "archive", paths = [], choices = new Map(), fact
     if (lost.has(key)) continue;
     const node = graph.nodes.get(key);
     const touched = pointersOf(node).filter(ref => removed.has(ref) && before.docLive(ref));
-    if (!touched.length) continue;
+    if (!touched.length || !baseline.livePointers(node)) continue;
     shared.push(Object.freeze({ key, kind: node.kind, id: node.id, category: node.category, before: before.livePointers(node), after: baseline.livePointers(node), documents: touched.map(ref => graph.docs.get(ref)?.path || ref) }));
   }
   const attachments = { collected: [], shared: [] };
