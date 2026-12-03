@@ -83,13 +83,14 @@ const PLACES = Object.freeze({
   boards: ["boards", "state/boards"],
   provenance: ["provenance", "log/provenance"],
   provenancePacks: ["provenance/packs", "log/packs/provenance"],
+  lifecycle: ["lifecycle", "log/lifecycle"],
   staging: ["staging", "log/staging"],
   commentFormat: ["comment-format.json", "team/comments.json"],
   capabilities: ["capabilities", "state/capabilities"],
 });
 
 const GROUPS = Object.freeze(["team", "records", "log", "state", "reports"]);
-const MONTHLY = Object.freeze(["events", "history", "admin", "documents", "provenance", "notices"]);
+const MONTHLY = Object.freeze(["events", "history", "admin", "documents", "provenance", "lifecycle", "notices"]);
 
 function within(path, folder) {
   if (typeof path !== "string" || typeof folder !== "string") return false;

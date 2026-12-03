@@ -199,6 +199,7 @@ Routed to `orbit-identity`.
 | `journal.receipts` | `{ path?, actor?, limit? }` | `{ receipts: [...] }` | Lists local/shared recovery snapshots recorded before edits, merges, or normalizations. |
 | `journal.restore` | `{ receiptId, targetPath? }` | `{ restored: true, path, sha256 }` | Restores a file from `receiptId` after checking `editRefusal` and recording a pre-restore receipt. |
 | `journal.capacity` | `{}` | `{ hotBytes, coldBytes, receiptCount, budgetBytes }` | Reports hot event/history footprint and packed archive size under `Collaboration/log/`. |
+| `journal.held` | `{}` | `{ files, records, ignored }` | 0.1.0: the event files, records and stray names this device set aside instead of stopping the journal (paths, IDs and reasons only). A held record is out of every list and refuses writes; a record "needs a newer build" when a newer Orbit wrote it. |
 | `journal.cold` | `{ limit? }` | `{ archives: [...] }` | Lists compacted cold journal bundles. |
 | `journal.thaw` | `{ archiveId, receiptId? }` | `{ entries: [...] }` | Inspects receipts inside a cold archive without overwriting live vault notes. |
 | `journal.compact` | `{ dryRun?: boolean }` | `{ moved, bytesSaved, dryRun }` | Moves aged hot journal blobs into deduplicated cold archives (`dryRun` defaults to `true`). |
@@ -223,3 +224,17 @@ Refusals carry `error.code`: `invalid` (a missing, malformed or unknown field, o
 ```json
 {"operation":"cards.switch","path":"Notes/Reading list.md","line":12,"card":true}
 ```
+
+## 13. Document Lifecycle Operations
+
+Routed to `orbit-identity` (0.1.0). Every write accepts per-item `choices` (`{ "<kind>:<id>": "keep" | "archive" | "delete", "attachment:<path>": … }`) and defaults to a dry run that returns the full impact. Operations that an agent applies carry `agent: { harness, model }` (contract C1) in the operation record. Records hold paths, IDs, logins and times only ([CONTRACT: Document references and lifecycle operations](../../../Obsidian/orbit-collab-core/CONTRACT.md#document-references-and-lifecycle-operations)).
+
+| Operation | Parameters | Result Summary | Notes |
+| --- | --- | --- | --- |
+| `lifecycle.impact` | `{ action?: "archive" \| "delete", paths, choices? }` | `{ affected, documents, counts, items, followers, shared, attachments, links }` | What archiving or deleting the files or folders takes with it; changes nothing. |
+| `lifecycle.scan` | `{}` | `{ at, counts, findings }` | Dangling pointers, orphans, cycles, leaks, unused attachments and stuck operations. |
+| `lifecycle.settle` | `{ choices?, agent?, dryRun?: boolean }` | `{ dryRun, impact, operation }` | Items whose documents were archived or deleted elsewhere; applying records one operation (`dryRun` defaults to `true`). |
+| `lifecycle.collect` | `{ dryRun?: boolean, shared?: boolean }` | `{ dryRun, positions, temporary, provenance, left }` | Removes only derived and disposable data (`dryRun` defaults to `true`); `shared` (maintainers) also removes provenance records whose journal record has been gone for 30 days, in one commit. |
+| `document.archive` | `{ paths, choices?, to?, agent?, dryRun?: boolean }` | `{ dryRun, operation, impact }` | Archives into `Archive/<date>-<topic>/<path>` (or `to` for one path); Orbit Sync is paused so the team receives one commit. |
+| `document.delete` | `{ paths, choices?, agent?, dryRun?: boolean }` | `{ dryRun, operation, impact }` | Trashes the documents; `delete` choices purge decisions and threads with receipts (owner or admin). |
+| `document.restore` | `{ path? , operation?, dryRun?: boolean }` | `{ dryRun, operations, moves, missing }` | Moves archived documents back and undoes the operation's flags, fields and receipts; a deleted document must come back from the trash or Git first. |

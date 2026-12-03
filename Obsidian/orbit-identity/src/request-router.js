@@ -95,6 +95,7 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
       return plugin.journal.receiptList();
     case "journal.restore": return plugin.restore(args.receipt);
     case "journal.capacity": return plugin.journal.capacity();
+    case "journal.held": return plugin.journal.held();
     case "journal.cold": return plugin.journal.coldTopics(topicSpec(args));
     case "journal.thaw": return plugin.thaw(topicSpec(args));
     case "journal.compact": return plugin.compact();
@@ -189,6 +190,13 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
       await assertTaskWriteAccess(plugin, args.id);
       return plugin.workspaceService.linkMention(args.id, args.taskId, args.expectedHeads, operation === "task.link");
     case "history.query": return plugin.workspaceService.history(args.id, args.limit || 50);
+    case "lifecycle.impact": return plugin.referencesService().impact({ action: args.action ?? "archive", paths: args.paths, choices: args.choices ?? {} });
+    case "lifecycle.scan": return plugin.referencesService().scan();
+    case "lifecycle.collect": return plugin.referencesService().collect({ dryRun: args.dryRun ?? true, shared: args.shared ?? false });
+    case "lifecycle.settle": return plugin.referencesService().settle({ choices: args.choices ?? {}, dryRun: args.dryRun ?? true, agent: args.agent ?? null });
+    case "document.archive": return plugin.referencesService().apply({ action: "archive", paths: args.paths, choices: args.choices ?? {}, to: args.to ?? "", dryRun: args.dryRun ?? true, agent: args.agent ?? null });
+    case "document.delete": return plugin.referencesService().apply({ action: "delete", paths: args.paths, choices: args.choices ?? {}, dryRun: args.dryRun ?? true, agent: args.agent ?? null });
+    case "document.restore": return plugin.referencesService().restore({ path: args.path ?? "", operation: args.operation ?? "", dryRun: args.dryRun ?? true });
     default: throw codedError(t("Unknown Identity request operation."), UNKNOWN_OPERATION_CODE);
   }
 }

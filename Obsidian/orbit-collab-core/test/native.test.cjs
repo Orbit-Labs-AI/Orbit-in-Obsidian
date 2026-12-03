@@ -156,7 +156,10 @@ test("legacy journal mirroring is lossless and de-duplicates identical events", 
   const legacy = p.replace(core.ROOT, core.LEGACY_ROOT); f.put(legacy, f.files.get(p)); await f.app.vault.adapter.mkdir(core.LEGACY_ROOT);
   await f.service.mirrorLegacy(); assert.equal(f.files.get(legacy), f.files.get(p)); assert.equal(f.plugin.journal.get("member", "alice").history.length, 1);
   f.put(legacy, f.files.get(p).replace('"Alice"', '"Different"'));
-  await assert.rejects(f.plugin.journal.refresh(), /copies disagree/);
+  await f.plugin.journal.refresh();
+  assert.equal(f.plugin.journal.get("member", "alice"), null);
+  assert.equal(f.plugin.journal.heldRecord("member", "alice").hold, "duplicate");
+  assert.deepEqual(f.plugin.journal.errors(), []);
 });
 test("automatic attribution requires captured local creation intent, not an untracked file alone", async () => {
   let gitReads = 0;
