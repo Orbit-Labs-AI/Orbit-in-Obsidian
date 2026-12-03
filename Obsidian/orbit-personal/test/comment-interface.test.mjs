@@ -92,6 +92,24 @@ describe("the comment interface of Orbit in Obsidian Personal (the core's commen
     assert.deepEqual(store.get(reply.id).values.authors, ["me"]);
   });
 
+  it("finds a thread again when its note comes back: a created file on a thread's path refreshes the places", async () => {
+    const { app, plugin, ui } = await setup();
+    const thread = await plugin.commentService.request("comment.post", { path: NOTE, selector: { quote: "First paragraph about the budget." }, text: "Final?", agent: AGENT });
+    await ui.refresh();
+    assert.equal(ui.location(thread.id).status, "attached");
+    await app.vault.delete(app.vault.getAbstractFileByPath(NOTE));
+    await ui.refresh();
+    assert.equal(ui.location(thread.id).status, "deleted");
+    assert.deepEqual(ui.topicsOn(NOTE), []);
+    app.put(NOTE, TEXT);
+    assert.equal(ui.created("Notes/Other.md"), false, "a note without threads changes nothing");
+    assert.equal(ui.created(NOTE), true);
+    await ui.refresh();
+    assert.equal(ui.location(thread.id).status, "attached");
+    assert.deepEqual(ui.topicsOn(NOTE), [thread.id]);
+    ui.dispose();
+  });
+
   it("gives the core a Personal adapter: no people texts, no Board, the history page, settings under one key, hidden paths", async () => {
     const { plugin } = await setup();
     const saved = [];

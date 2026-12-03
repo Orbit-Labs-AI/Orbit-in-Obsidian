@@ -153,6 +153,31 @@ describe("comments in Orbit in Obsidian Personal: the store", () => {
     } finally { release(); }
   });
 
+  it("keeps the threads of a note deleted and brought back, at its path or, after an archive move, at the path it had before, and finds them by an earlier path", async () => {
+    const { app, plugin, service } = setup();
+    const release = useEdition(personalAdapter(plugin));
+    try {
+      await service.start();
+      const thread = await service.request("comment.post", { path: NOTE, selector: { quote: "budget" }, text: "Final?", agent: AGENT });
+      const text = app.files.get(NOTE);
+      await app.vault.delete(app.vault.getAbstractFileByPath(NOTE));
+      assert.equal((await service.thread(thread.id)).document.state, "deleted");
+      app.put(NOTE, text);
+      const back = await service.thread(thread.id);
+      assert.deepEqual([back.path, back.document.state, back.anchor.status], [NOTE, "live", "attached"], "brought back at its path, from the trash, by Git or by Sync");
+      app.put("Archive/Plan.md", text); await app.vault.delete(app.vault.getAbstractFileByPath(NOTE));
+      assert.equal(await service.moved({ path: "Archive/Plan.md" }, NOTE), 1);
+      const byEarlier = await service.request("comment.threads", { path: NOTE });
+      assert.deepEqual(byEarlier.threads.map(item => [item.id, item.path]), [[thread.id, "Archive/Plan.md"]], "a path filter that names an earlier path finds the thread at its current path");
+      await app.vault.delete(app.vault.getAbstractFileByPath("Archive/Plan.md")); app.put(NOTE, text);
+      const restored = await service.thread(thread.id);
+      assert.deepEqual([restored.path, restored.document.state, restored.anchor.status], [NOTE, "live", "attached"], "a restore by Git or Sync that brings the page back to its earlier path, without a rename here, finds it there");
+      const byArchive = await service.request("comment.threads", { path: "Archive/Plan.md" });
+      assert.deepEqual(byArchive.threads.map(item => [item.id, item.path]), [[thread.id, NOTE]]);
+      assert.equal((await service.pathThreads(NOTE)).length, 1);
+    } finally { release(); }
+  });
+
   it("converges when two devices write at once and exchange their files in either order", async () => {
     const one = setup(), two = setup();
     await one.service.start();

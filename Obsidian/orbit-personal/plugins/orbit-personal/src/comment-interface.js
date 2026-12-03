@@ -46,6 +46,7 @@ class CommentInterface {
     plugin.registerEvent(vault.on("modify", file => this.touched(file?.path)));
     plugin.registerEvent(vault.on("rename", (file, oldPath) => { if (this.documents.delete(oldPath)) this.bump(); this.touched(file?.path); this.schedule(); }));
     plugin.registerEvent(vault.on("delete", file => { if (this.documents.delete(file?.path)) this.bump(); this.schedule(); }));
+    plugin.registerEvent(vault.on("create", file => this.created(file?.path)));
     plugin.registerEvent(workspace.on("file-open", file => { if (file?.path) void this.readDocument(file.path); }));
     this.unsubscribe = this.service.subscribe(detail => { if (!detail?.locations) this.schedule(0); });
     for (const leaf of workspace.getLeavesOfType?.("markdown") || []) { const path = leaf.view?.file?.path; if (path) void this.readDocument(path); }
@@ -57,6 +58,12 @@ class CommentInterface {
     if (this.disposed) return;
     clearTimeout(this.timer);
     this.timer = setTimeout(() => { this.timer = null; void this.refresh().catch(error => this.plugin.logger?.warn?.("comments.locations-failed", { error: error?.name || "Error" })); }, delay);
+  }
+  created(path) {
+    if (!commentable(path) || !this.service?.roots().some(root => this.service.onPath(root, path))) return false;
+    void this.readDocument(path);
+    this.schedule(0);
+    return true;
   }
   touched(path) {
     if (!commentable(path)) return;

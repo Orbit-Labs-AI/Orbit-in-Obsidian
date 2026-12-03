@@ -42,7 +42,21 @@ class CommentService {
   roots() { return this.store.list().filter(record => record.values.documentId === record.id && !record.values.parentId); }
   repliesOf(rootId) { return this.store.list().filter(record => record.values.documentId === rootId && record.id !== rootId); }
   rootOf(id) { const root = this.store.get(id); return root && root.values.documentId === id && !root.values.parentId ? root : null; }
-  pathOf(root) { return root?.values?.anchor?.path || ""; }
+  pathOf(root) {
+    const current = root?.values?.anchor?.path || "";
+    if (!current || this.page(current)) return current;
+    for (const earlier of this.earlierPaths(root)) if (this.page(earlier)) return earlier;
+    return current;
+  }
+  earlierPaths(root) {
+    const current = root?.values?.anchor?.path || "", out = [];
+    for (const event of [...(root?.history || [])].reverse()) {
+      const path = event?.patch?.anchor?.path;
+      if (typeof path === "string" && path && path !== current && !out.includes(path)) out.push(path);
+    }
+    return out;
+  }
+  onPath(root, path) { return this.pathOf(root) === path || (root?.values?.anchor?.path || "") === path || this.earlierPaths(root).includes(path); }
   page(path) {
     const file = typeof path === "string" && path ? this.app.vault.getAbstractFileByPath(path) : null;
     return file instanceof TFile && file.extension === "md" && !inStore(file.path) ? file : null;
@@ -86,7 +100,7 @@ class CommentService {
     if (filters && typeof filters === "object" && Object.hasOwn(filters, "author")) throw coded("Orbit in Obsidian Personal has one person: filter with writer (agent or human) instead of author.", "INVALID_ARGUMENT");
     const spec = threadFilter(filters);
     if (!this.healthy()) throw coded("Comments are not ready. Try again once the vault has loaded.", "NOT_READY");
-    const roots = this.roots().filter(root => !spec.path || this.pathOf(root) === spec.path);
+    const roots = this.roots().filter(root => !spec.path || this.onPath(root, spec.path));
     const models = (await this.models(roots)).filter(thread => threadMatches(thread, spec)).sort(byActivity);
     const page = models.filter(thread => afterCursor(thread, spec.cursor)).slice(0, spec.limit), last = page[page.length - 1];
     return { threads: page, next: last && models.indexOf(last) < models.length - 1 ? cursorOf(last) : null, total: models.length, revision: this.threadsRevision() };
