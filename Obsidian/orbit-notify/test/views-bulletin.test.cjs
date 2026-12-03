@@ -34,6 +34,28 @@ function boardPlugin(env, { git = {}, store = memoryStore(), data } = {}) {
   return { plugin, calls, store };
 }
 
+test("every team activity row is an item of a list named by what it says, and the rows that open take the focus", async () => {
+  const env = await viewsEnv();
+  try {
+    const { plugin } = boardPlugin(env, { git: { markdownLog: async () => ({ commits: commitsOf(3), more: false }) } });
+    const view = openView(env, env.BulletinView, plugin);
+    view.range = "week";
+    await view.onOpen();
+    await env.settle();
+    const rows = [...view.body.querySelectorAll(".orbit-notify-feed-row")];
+    assert.ok(rows.length > 0);
+    for (const row of rows) {
+      assert.equal(row.getAttribute("role"), "listitem");
+      assert.equal(row.parentNode.getAttribute("role"), "list");
+      const name = row.getAttribute("aria-label") || "";
+      assert.ok(name.includes(row.querySelector(".orbit-notify-feed-actor").textContent), name);
+      assert.ok(name.includes(row.querySelector(".orbit-notify-feed-item").textContent), name);
+      if (row.classList.contains("is-action")) assert.equal(row.tabIndex, 0);
+    }
+    await view.onClose();
+  } finally { env.done(); }
+});
+
 test("the team activity tab's onOpen returns before the Git log is read, and shows a skeleton meanwhile", async () => {
   const env = await viewsEnv();
   try {
