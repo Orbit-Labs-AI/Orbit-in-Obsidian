@@ -213,13 +213,13 @@ class SidebarCard {
   update(thread, api) {
     const root = thread.comments[0], state = stateOf(thread), members = api?.getMembers?.() || [], actor = api?.getActor?.() || "";
     this.thread_ = thread;
-    const canResolve = Boolean(root) && (root.author === actor || Boolean(api?.isAdmin?.(actor)));
+    const canResolve = Boolean(root && actor) && (root.author === actor || api?.isAdmin?.(actor) === true);
     const resolved = thread.state === "resolved";
     this.resolveButton.hidden = !canResolve || root?.conflicted;
     const resolveLabel = this.resolveButton.querySelector(".orbit-ui-btn-label");
     if (resolveLabel) resolveLabel.textContent = t(resolved ? "Reopen" : "Mark as resolved");
     this.resolveButton.setAttribute("aria-label", t(resolved ? "Reopen" : "Mark as resolved"));
-    this.replyButton.hidden = resolved || thread.anchor.status === "deleted";
+    this.replyButton.hidden = resolved || thread.deleted;
     const key = JSON.stringify([state, thread.anchor.quote, thread.anchor.original, thread.anchor.headings, thread.anchor.startLine, thread.anchor.endLine, thread.anchor.fallback, root?.authors, root?.agent, root?.author, root?.createdAt, thread.anchor.mode]);
     if (key !== this.key) {
       this.key = key;
@@ -237,7 +237,7 @@ class SidebarCard {
       const who = root?.agent ? agentTags().agentTagsLabel(root.agent, root.authors) : discussion().labelOf(members, root?.author || "");
       this.el.setAttribute("aria-label", [t(STATE_LABELS[state]), who, meta.textContent, shown ? shown.slice(0, 120) : ""].filter(Boolean).join(", "));
     }
-    if (!this.discussion) this.discussion = this.view.plugin.renderDiscussion(this.thread, { owner: this.view, topicKind: "document", topicId: this.id, sourcePath: thread.path, drafts: this.view.plugin.drafts, initiallyOpen: true, collapsed: false, peek: 3, pinRoot: true, foldStyle: "link" });
+    if (!this.discussion) this.discussion = this.view.plugin.renderDiscussion(this.thread, { owner: this.view, topicKind: "document", topicId: this.id, sourcePath: thread.path, drafts: this.view.plugin.drafts, initiallyOpen: true, collapsed: true, peek: 2, pinRoot: true, foldStyle: "link" });
   }
   dispose() {
     try { if (typeof this.discussion === "function") this.discussion(); else this.discussion?.dispose?.(); } catch {}
