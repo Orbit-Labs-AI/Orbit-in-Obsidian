@@ -152,26 +152,33 @@ test("unknown fields/prototype keys, invalid shapes and anonymous writes fail cl
   for (const patch of [task({ status: "arbitrary" }), task({ rank: Infinity }), task({ due: "2026-02-31" }), task({ extra: true }), task({ owner: "bob" }), JSON.parse('{"__proto__":{}}')]) await assert.rejects(a.journal.mutate("task", id, patch));
   a.as(null); await assert.rejects(a.journal.mutate("task", id, task()), /identity/); assert.equal(a.adapter.files.size, 0);
 });
-test("corrupt and Git conflict files block writes, preserve originals and last good snapshot", async () => {
+test("a corrupt or Git conflict event file is held and listed, every other record stays writable, and its original is preserved", async () => {
   const a = setup(); const id = newId(); await a.journal.mutate("task", id, task());
   const bad = `${ROOT}/${newId()}.json`; a.adapter.files.set(bad, '<<<<<<< HEAD\n{}\n=======\n');
-  await assert.rejects(a.journal.refresh(), /attention/); assert.equal(a.journal.errors().length, 1);
+  await a.journal.refresh(); assert.deepEqual(a.journal.errors(), []);
+  assert.deepEqual(a.journal.held().files.map(entry => [entry.path, entry.kind]), [[bad, "invalid"]]);
   assert.equal(a.journal.get("task", id).values.title, "Ship feature");
-  await assert.rejects(a.journal.mutate("task", id, { status: "done" })); assert.equal(a.adapter.files.get(bad), '<<<<<<< HEAD\n{}\n=======\n');
-  a.adapter.files.delete(bad); await a.journal.refresh(); assert.deepEqual(a.journal.errors(), []);
+  await a.journal.mutate("task", id, { status: "done" }); assert.equal(a.journal.get("task", id).values.status, "done");
+  assert.equal(a.adapter.files.get(bad), '<<<<<<< HEAD\n{}\n=======\n');
+  a.adapter.files.delete(bad); await a.journal.refresh(); assert.deepEqual(a.journal.held().files, []);
 });
-test("missing parents, changed owners and unsupported schema cannot become valid history", async () => {
-  for (const mutate of [event => { event.parents = [newId()]; }, event => { event.schema = 99; }, event => { event.patch.owner = "bob"; }]) {
-    const a = setup(); const id = newId(); await a.journal.mutate("task", id, task());
-    const [p, event] = eventFor(a.adapter, () => true); mutate(event); a.adapter.files.set(p, JSON.stringify(event));
-    await assert.rejects(a.journal.refresh()); assert.notEqual(a.journal.errors().length, 0);
+test("missing parents, changed owners and unsupported schema cannot become valid history: the record is held and refuses writes, the store stays readable", async () => {
+  for (const [mutate, hold] of [[event => { event.parents = [newId()]; }, "projection"], [event => { event.schema = 99; }, "newer"], [event => { event.patch.owner = "bob"; }, "projection"]]) {
+    const a = setup(); const id = newId(), other = newId(); await a.journal.mutate("task", id, task()); await a.journal.mutate("task", other, task());
+    const [p, event] = eventFor(a.adapter, value => value.entityId === id); mutate(event); a.adapter.files.set(p, JSON.stringify(event));
+    await a.journal.refresh(); assert.deepEqual(a.journal.errors(), []);
+    assert.equal(a.journal.get("task", id), null); assert.equal(a.journal.heldRecord("task", id).hold, hold);
+    await assert.rejects(a.journal.mutate("task", id, { status: "done" }), /cannot be changed on this device/);
+    await a.journal.mutate("task", other, { status: "done" }); assert.equal(a.journal.get("task", other).values.status, "done");
   }
 });
 test("tampered foreign-owner ballot events are rejected on replay", async () => {
   const a = setup(); const id = newId(); await a.journal.mutate("decision", id, decision()); await a.journal.mutate("ballot", `${id}--alice`, ballot(id));
   await a.journal.mutate("ballot", `${id}--alice`, ballot(id, { choices: ["b"] }));
   const [p, event] = eventFor(a.adapter, event => event.entity === "ballot" && event.parents.length);
-  event.actor = "bob"; a.adapter.files.set(p, JSON.stringify(event)); await assert.rejects(a.journal.refresh(), /owner/);
+  event.actor = "bob"; a.adapter.files.set(p, JSON.stringify(event)); await a.journal.refresh();
+  assert.equal(a.journal.get("ballot", `${id}--alice`), null); assert.match(a.journal.heldRecord("ballot", `${id}--alice`).reason, /owner/);
+  assert.ok(a.journal.get("decision", id));
 });
 test("fresh replicas reconstruct identical data with no local settings", async () => {
   const a = setup(); const id = newId(); await a.journal.mutate("task", id, task()); await a.journal.mutate("task", id, { assignee: "bob" });

@@ -163,8 +163,9 @@ test("a sync-conflict to-do shows Orbit Sync's card alone, without Notify's own 
   } finally { env.done(); }
 });
 
-test("a row that is read leaves its pane at once: the list updates without waiting, and the leaving row fades without reading layout", async () => {
+test("a row that is read starts leaving its pane at once, fades in its place without reading layout, and arrives in Read after its rows were measured once", async () => {
   const env = await viewsEnv();
+  let restoreAnimate = () => {};
   try {
     const inbox = [activityRow(1), activityRow(2), activityRow(3, { read: true })];
     const plugin = inboxPlugin(env, { inbox });
@@ -174,15 +175,24 @@ test("a row that is read leaves its pane at once: the list updates without waiti
     await env.settle();
     const leaving = view.contentEl.querySelector(`.orbit-notify-row[data-id="${inbox[1].id}"]`);
     const section = leaving.dataset.section;
-    let rowReads = 0;
+    const reads = new Map(), exits = [];
     for (const row of view.contentEl.querySelectorAll(".orbit-notify-row")) {
-      for (const name of ["offsetHeight", "offsetTop", "clientHeight", "scrollHeight"]) Object.defineProperty(row, name, { configurable: true, get() { rowReads++; return 0; } });
-      row.getClientRects = () => { rowReads++; return []; };
-      row.getBoundingClientRect = () => { rowReads++; return { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 }; };
+      const count = () => reads.set(row.dataset.id, (reads.get(row.dataset.id) || 0) + 1);
+      for (const name of ["offsetHeight", "offsetTop", "clientHeight", "scrollHeight"]) Object.defineProperty(row, name, { configurable: true, get() { count(); return 0; } });
+      row.getClientRects = () => { count(); return []; };
+      row.getBoundingClientRect = () => { count(); return { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 }; };
     }
+    const proto = Object.getPrototypeOf(leaving), had = Object.hasOwn(proto, "animate");
+    proto.animate = function animate(keyframes, options) { const animation = { keyframes, options, cancel() {} }; if (this.dataset?.id === inbox[1].id && keyframes[0]?.opacity === 1) exits.push(animation); return animation; };
+    restoreAnimate = () => { if (!had) delete proto.animate; };
     plugin.markActivity([inbox[1].id], true);
     await view.render(true);
-    assert.equal(rowReads, 0);
+    assert.equal(reads.get(inbox[1].id) || 0, 0, "the leaving row is never measured");
+    assert.equal(reads.get(inbox[0].id) || 0, 0, "the rows of the pane it leaves are not measured while it fades");
+    assert.equal(reads.get(inbox[2].id), 2, "the Read pane's row is measured once before and once after the arrival, for its glide");
+    assert.deepEqual(exits.map(animation => animation.keyframes.map(frame => [frame.opacity, frame.transform])), [[[1, "translateX(0)"], [0, "translateX(24px)"]]]);
+    assert.equal(leaving.isConnected, true, "it stays in its place while it fades");
+    exits[0].onfinish();
     const moved = view.contentEl.querySelector(`.orbit-notify-pane[data-pane="read"] .orbit-notify-row[data-id="${inbox[1].id}"]`);
     assert.ok(moved);
     assert.ok(leaving.classList.contains("is-leaving"));
@@ -190,6 +200,31 @@ test("a row that is read leaves its pane at once: the list updates without waiti
     await env.advance(150);
     assert.equal(leaving.isConnected, false);
     assert.equal(view.contentEl.querySelector(`.orbit-notify-pane[data-pane="${section}"] .orbit-notify-row[data-id="${inbox[1].id}"]`), null);
+    await view.onClose();
+  } finally { restoreAnimate(); env.done(); }
+});
+
+test("a row that gains a newer change of the same person keeps its place: no row leaves and none arrives", async () => {
+  const env = await viewsEnv();
+  try {
+    const page = "Notes/Plan.md";
+    const inbox = [activityRow(2, { path: page }), activityRow(3, { path: page })];
+    for (const row of inbox) row.group = `doc:${page}:alice`;
+    const plugin = inboxPlugin(env, { inbox });
+    const view = openView(env, env.ReminderView, plugin);
+    await view.onOpen();
+    await env.settle();
+    const pane = () => view.contentEl.querySelector('.orbit-notify-pane[data-pane="edits"]');
+    const before = pane().querySelectorAll(".orbit-notify-row");
+    assert.equal(before.length, 1, "the two edits are one row");
+    const key = before[0].dataset.key;
+    inbox.unshift({ ...activityRow(1, { path: page }), group: `doc:${page}:alice` });
+    plugin.changed();
+    await view.render(true);
+    const after = pane().querySelectorAll(".orbit-notify-row");
+    assert.equal(after.length, 1);
+    assert.equal(after[0].dataset.key, key, "the row keeps its key while its newest change moves on");
+    assert.equal(view.contentEl.querySelectorAll(".orbit-notify-row.is-leaving").length, 0);
     await view.onClose();
   } finally { env.done(); }
 });

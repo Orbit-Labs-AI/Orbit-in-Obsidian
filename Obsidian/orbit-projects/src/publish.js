@@ -207,7 +207,7 @@ function stripFrontMatter(yaml) {
   return { yaml: kept.join("\n").trim() ? kept.join("\n") : "", removed };
 }
 const FENCE_OPEN = /^\s{0,3}(`{3,}|~{3,})/;
-const COMMENT_MARK = "%%";
+const COMMENT_MARKS = Object.freeze([["%%", "%%"], ["<!--", "-->"]]);
 
 function closesFence(line, fence) {
   const marker = FENCE_OPEN.exec(line)?.[1];
@@ -215,22 +215,26 @@ function closesFence(line, fence) {
 }
 
 function commentFreeLine(line, startsInComment, report) {
-  let rest = line, kept = "", open = startsInComment;
+  let rest = line, kept = "", open = startsInComment || "";
   while (rest) {
     if (open) {
-      const close = rest.indexOf(COMMENT_MARK);
-      if (close === -1) return { kept, open: true };
-      rest = rest.slice(close + COMMENT_MARK.length);
-      open = false;
+      const close = rest.indexOf(open);
+      if (close === -1) return { kept, open };
+      rest = rest.slice(close + open.length);
+      open = "";
       continue;
     }
     const masked = maskCodeSpans(rest);
-    const start = masked.text.indexOf(COMMENT_MARK);
-    if (start === -1) return { kept: kept + rest, open: false };
+    let start = -1, mark = null;
+    for (const pair of COMMENT_MARKS) {
+      const at = masked.text.indexOf(pair[0]);
+      if (at !== -1 && (start === -1 || at < start)) { start = at; mark = pair; }
+    }
+    if (start === -1) return { kept: kept + rest, open: "" };
     report.comments++;
     kept += restoreCodeSpans(masked.text.slice(0, start), masked.spans, masked.marker);
-    rest = restoreCodeSpans(masked.text.slice(start + COMMENT_MARK.length), masked.spans, masked.marker);
-    open = true;
+    rest = restoreCodeSpans(masked.text.slice(start + mark[0].length), masked.spans, masked.marker);
+    open = mark[1];
   }
   return { kept, open };
 }

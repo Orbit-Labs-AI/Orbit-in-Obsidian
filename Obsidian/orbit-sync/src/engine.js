@@ -8,7 +8,7 @@ const { chunksOf } = require("./engine-access");
 const { mergeFile, copyPath, extension } = require("./merge");
 const layoutModule = require("../../orbit-collab-core/store-layout");
 const { storePath, place, inLayout, currentLayout } = layoutModule;
-const { AGENT_FOLDERS, agentFolderOf } = require("../../orbit-collab-core/vault-paths");
+const { AGENT_FOLDERS, TEAM_CONFIG, agentFolderOf } = require("../../orbit-collab-core/vault-paths");
 const { loginOf } = require("./login");
 const { pathKey } = require("./private-sort");
 const { ProtectPart } = require("./engine-protect");
@@ -151,6 +151,60 @@ function collapseSkipped(items) {
   }
   return out;
 }
+const IGNORED_IN_NAMES = /[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/gu;
+const SHORT_NAME = /^([^~.\s]{1,6})~\d{1,6}(?:\.[^.]{0,3})?$/u;
+const SIGNING_ERROR = /failed to write commit object|gpg failed to sign|Couldn't load public key|ssh-keygen|signing failed|signingkey|defaultKeyCommand|Load key|incorrect passphrase|agent refused operation/i;
+const SIGNING_RETRY_MS = 60000;
+const SIGNING_HELD = "signing is unavailable on this device, so this maintainer change stays here until Git can sign it";
+const ATTRIBUTE_REWRITE = "a .gitattributes file in the repository would change this binary file; it stays on this device until .gitattributes is fixed";
+const REWRITE_ATTRIBUTES = ["text", "eol", "crlf", "working-tree-encoding", "ident"];
+const BINARY_EXTENSIONS = new Set(["pdf", "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "heic", "tif", "tiff", "zip", "gz", "7z", "rar", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "key", "pages", "numbers", "epub", "mp3", "m4a", "wav", "ogg", "mp4", "mov", "webm", "psd", "ai", "sketch", "fig", "ttf", "otf", "woff", "woff2"]);
+const setValue = value => value !== undefined && value !== "unspecified" && value !== "unset";
+function rewritesBinary(attributes) {
+  if (setValue(attributes["working-tree-encoding"]) || attributes.ident === "set" || attributes.text === "set") return true;
+  if (attributes.text !== undefined && attributes.text !== "unspecified") return false;
+  return ["lf", "crlf"].includes(attributes.eol) || ["set", "input"].includes(attributes.crlf);
+}
+const NAME_CLASH = "A pulled change has a file or folder whose name differs from another only in letter case or form, which Mac and Windows keep as one; nothing was pulled. Remove one of the two names with Git, then sync again.";
+const nameKey = name => String(name).normalize("NFC").replace(IGNORED_IN_NAMES, "").toLowerCase().replace(/[. ]+$/u, "");
+function shortNameTwin(name, siblings) {
+  const match = SHORT_NAME.exec(name);
+  if (!match) return "";
+  const head = match[1].toLowerCase().slice(0, 2);
+  for (const other of siblings || []) {
+    const stem = nameKey(other).replace(/^\.+/u, "").replace(/[\s.+,;=[\]]/gu, "");
+    if (other !== name && stem.length > 2 && stem.slice(0, 2) === head) return other;
+  }
+  return "";
+}
+function pathClashes(listed, changed, configDir = ".obsidian") {
+  const spellings = new Map(), children = new Map(), clashes = [], config = nameKey(configDir), team = `${nameKey(AGENT_FOLDERS.tools[0])}/${nameKey(TEAM_CONFIG)}`;
+  const guarded = key => [config, team].some(folder => key === folder || key.startsWith(`${folder}/`));
+  const note = (map, key, value) => { let set = map.get(key); if (!set) map.set(key, set = new Set()); set.add(value); };
+  const walk = (path, visit) => {
+    let exact = "", key = "";
+    for (const segment of String(path).split("/")) {
+      const parent = exact, parentKey = key;
+      exact = parent ? `${parent}/${segment}` : segment;
+      key = key ? `${key}/${nameKey(segment)}` : nameKey(segment);
+      if (visit({ parent, parentKey, segment, exact, key }) === false) return;
+    }
+  };
+  for (const path of [configDir, ...listed, ...changed]) walk(path, ({ parent, segment, exact, key }) => { note(spellings, key, exact); note(children, parent, segment); });
+  for (const path of changed) {
+    walk(path, ({ parent, parentKey, segment, exact, key }) => {
+      const spelled = [...spellings.get(key)].find(other => other !== exact) || "";
+      const short = shortNameTwin(segment, children.get(parent));
+      const shortKey = short ? (parentKey ? `${parentKey}/${nameKey(short)}` : nameKey(short)) : "";
+      const twin = spelled && (exact === path || guarded(key)) ? spelled : short && (guarded(key) || guarded(shortKey)) ? (parent ? `${parent}/${short}` : short) : "";
+      if (!twin) return true;
+      clashes.push({ path, with: twin });
+      return false;
+    });
+  }
+  return clashes;
+}
+
 class SyncStop extends Error {
   constructor(state, message, detail = "") { super(message); this.state = state; this.detail = detail; }
 }
@@ -984,6 +1038,7 @@ class SyncEngine {
         else candidates.set(path, { path, x: item.x, y: item.y, status: item.x + item.y, untracked: item.x === "?" });
       }
     }
+    for (const path of await this.attributeRewrites(candidates, tracked)) { candidates.delete(path); skipped.push({ path, reason: ATTRIBUTE_REWRITE }); }
     if (this.localRolledBack.size && candidates.size) {
       const checkPaths = [...this.localRolledBack.keys()].filter(path => candidates.has(path));
       if (checkPaths.length) {
@@ -1003,12 +1058,21 @@ class SyncEngine {
     }
     this.set({ skipped: collapseSkipped(skipped) });
     const list = [...candidates.values()];
-    const filtered = this.hooks.filterCommit ? await this.hooks.filterCommit(list) : { stage: list.map(item => item.path), revert: [] };
+    const signing = await this.signingMode();
+    const filtered = this.hooks.filterCommit ? await this.hooks.filterCommit(list, { signing: { required: signing.required, usable: signing.usable, failure: signing.failure } }) : { stage: list.map(item => item.path), revert: [] };
     const named = items => (items || []).map(item => (typeof item === "string" ? item : item?.path)).filter(path => candidates.has(path));
     const reverting = named(filtered?.revert), revert = reverting.filter(path => tracked.has(path)), unstage = reverting.filter(path => !tracked.has(path));
     if (revert.length) { this.markSelfWrite(revert, 2000); await this.git.chunked(["checkout", "HEAD"], revert); await this.hooks.afterRevert?.(revert); }
     if (unstage.length) await this.git.chunked(["rm", "--cached", "-q", "--ignore-unmatch"], unstage);
     let stage = named(filtered?.stage).filter(path => !reverting.includes(path));
+    if (signing.required && !signing.usable) {
+      const unsigned = stage.filter(path => this.hooks.signedOnly?.(path) === true);
+      if (unsigned.length) {
+        stage = stage.filter(path => !unsigned.includes(path));
+        for (const path of unsigned) skipped.push({ path, reason: SIGNING_HELD });
+        this.set({ skipped: collapseSkipped(skipped) });
+      }
+    }
     stage = await this.holdDeletions(stage, candidates, tracked, raw);
     stage = await this.accessStep(stage, candidates, tracked, entries);
     let deferred = new Set();
@@ -1033,11 +1097,15 @@ class SyncEngine {
     const forced = stage.filter(path => caseVariant.has(path)), plain = stage.filter(path => !caseVariant.has(path));
     if (forced.length) await this.git.run(["update-index", "--force-remove", "-z", "--stdin"], { input: Buffer.from(forced.map(path => `${path}\0`).join(""), "utf8") });
     if (plain.length) await this.git.run(["update-index", "--add", "--remove", "-z", "--stdin"], { input: Buffer.from(plain.map(path => `${path}\0`).join(""), "utf8") });
-    const own = nameStatus(await this.git.fields(["diff", "--cached", "--name-status", "-z"])), staged = own.named, headBefore = this.lastTips.head;
+    let own = nameStatus(await this.git.fields(["diff", "--cached", "--name-status", "-z"])), staged = own.named;
+    const headBefore = this.lastTips.head;
     if (!staged.length) return 0;
-    let trailer = "";
-    try { trailer = String((await this.hooks.commitTrailer?.(staged)) || "").trim(); } catch { trailer = ""; }
-    const message = ["-m", commitTitle(new Date(this.clock.now()), staged.length), ...(trailer ? ["-m", trailer] : [])];
+    const messageFor = async paths => {
+      let trailer = "";
+      try { trailer = String((await this.hooks.commitTrailer?.(paths)) || "").trim(); } catch { trailer = ""; }
+      return ["-m", commitTitle(new Date(this.clock.now()), paths.length), ...(trailer ? ["-m", trailer] : [])];
+    };
+    const signFlag = signing.sign ? ["-S"] : signing.wanted && signing.ssh && !signing.usable ? ["--no-gpg-sign"] : [];
     const token = randomBytes(32).toString("hex");
     const tokenFile = this.gitDir ? this.gitFile(COMMIT_TOKEN_REL.split("/").join(nodePath.sep)) : "";
     let result;
@@ -1046,7 +1114,21 @@ class SyncEngine {
         await this.fs.mkdir(nodePath.dirname(tokenFile), { recursive: true });
         await this.fs.writeFile(tokenFile, `${token}\n`, { mode: 0o600 });
       }
-      result = await this.git.run(["commit", "-q", ...message], { ok: [0, 1], env: { ORBIT_SYNC_COMMIT_TOKEN: token } });
+      const commit = async (flags, paths) => this.git.run(["commit", "-q", ...flags, ...await messageFor(paths)], { ok: [0, 1], env: { ORBIT_SYNC_COMMIT_TOKEN: token } });
+      try { result = await commit(signFlag, staged); }
+      catch (error) {
+        if (signFlag[0] !== "-S" || !SIGNING_ERROR.test(`${error?.stderr || ""}\n${error?.message || ""}`)) throw error;
+        this.noteSigningFailure(error);
+        const unsigned = staged.filter(path => this.hooks.signedOnly?.(path) === true);
+        if (unsigned.length) {
+          await this.git.chunked(["reset", "-q"], unsigned);
+          for (const path of unsigned) { this.held.add(path); skipped.push({ path, reason: SIGNING_HELD }); }
+          this.set({ skipped: collapseSkipped(skipped) });
+        }
+        own = nameStatus(await this.git.fields(["diff", "--cached", "--name-status", "-z"])); staged = own.named;
+        if (!staged.length) return 0;
+        result = await commit(["--no-gpg-sign"], staged);
+      }
     } finally {
       if (tokenFile) await this.fs.unlink(tokenFile).catch(() => {});
     }
@@ -1060,6 +1142,50 @@ class SyncEngine {
     try { this.hooks.afterCommit?.(staged, { before: headBefore, after: headAfter, added: own.added, modified: own.modified, deleted: own.deleted, at: this.clock.now() }); } catch {}
     this.stats.commits += 1; this.stats.files += staged.length; this.activity();
     return staged.length;
+  }
+  async signingMode() {
+    const config = {};
+    try {
+      const raw = await this.git.text(["config", "--get-regexp", "^(gpg[.]format|user[.]signingkey|gpg[.]ssh[.]defaultkeycommand|commit[.]gpgsign)$"], { ok: [0, 1] });
+      for (const line of raw.split("\n")) { const at = line.indexOf(" "); if (at > 0) config[line.slice(0, at).toLowerCase()] = line.slice(at + 1).trim(); }
+    } catch { return { required: false, ssh: false, wanted: false, usable: false, sign: false, failure: "" }; }
+    let required = false;
+    try { required = (await this.hooks.signingRequired?.()) === true; } catch { required = false; }
+    const ssh = String(config["gpg.format"] || "").toLowerCase() === "ssh" && Boolean(config["user.signingkey"] || config["gpg.ssh.defaultkeycommand"]);
+    const wanted = String(config["commit.gpgsign"] || "").toLowerCase() === "true";
+    const failing = Boolean(this.signingFailure) && this.clock.now() - this.signingFailure.at < SIGNING_RETRY_MS;
+    return { required, ssh, wanted, usable: ssh && !failing, sign: ssh && !failing && (required || wanted), failure: failing ? this.signingFailure.message : "" };
+  }
+  noteSigningFailure(error) {
+    const message = scrubCredentials(String(error?.stderr || error?.message || error || "")).split("\n").map(line => line.trim()).filter(Boolean).slice(0, 3).join(" ").slice(0, 300);
+    this.signingFailure = { at: this.clock.now(), message };
+    try { this.log?.warn?.("sync.signing-unavailable", { error: message }); } catch {}
+  }
+  async attributeRewrites(candidates, tracked) {
+    if (!candidates.size || ![...tracked].some(path => path === ".gitattributes" || path.endsWith("/.gitattributes"))) return [];
+    const binary = [];
+    for (const item of candidates.values()) {
+      if (item.y === "D" || (item.x === "D" && item.y === " ")) continue;
+      if (BINARY_EXTENSIONS.has(extension(item.path)) || await this.startsBinary(item.path)) binary.push(item.path);
+    }
+    if (!binary.length) return [];
+    const fields = await this.git.fields(["check-attr", "-z", "--stdin", ...REWRITE_ATTRIBUTES], { input: Buffer.from(binary.map(path => `${path}\0`).join(""), "utf8") });
+    const found = new Map();
+    for (let index = 0; index + 2 < fields.length; index += 3) {
+      const [path, name, value] = fields.slice(index, index + 3);
+      if (!found.has(path)) found.set(path, {});
+      found.get(path)[name] = value;
+    }
+    const held = binary.filter(path => rewritesBinary(found.get(path) || {}));
+    if (held.length) { try { this.log?.warn?.("sync.attributes-rewrite-held", { count: held.length, paths: held.slice(0, 20) }); } catch {} }
+    return held;
+  }
+  async startsBinary(path) {
+    try {
+      const handle = await this.fs.open(this.workFile(path), "r");
+      try { const head = Buffer.alloc(8000), { bytesRead } = await handle.read(head, 0, head.length, 0); return head.subarray(0, bytesRead).includes(0); }
+      finally { await handle.close(); }
+    } catch { return false; }
   }
   async trackedFiles(repo) {
     const head = repo ? (await this.tips(repo)).head : "";
@@ -1185,7 +1311,7 @@ class SyncEngine {
 
   async integrate(repo, ahead) {
     const before = this.lastTips.head || await this.git.trimmed(["rev-parse", "HEAD"]);
-    let target = repo.tracking;
+    let target = this.lastTips.remote || repo.tracking;
     if (ahead) { target = await this.step("merge", () => this.mergeInMemory(repo, before), () => this.mergeTiming); this.stats.merges += 1; }
     const targetCommit = ahead ? target : this.lastTips.remote || target;
     await this.checkPause();
@@ -1193,6 +1319,12 @@ class SyncEngine {
     let delta = null;
     const pullDelta = () => (delta ||= this.git.fields(["diff", "--name-status", "--no-renames", "-z", before, target]).then(nameStatus));
     const list = async () => (await pullDelta()).paths;
+    const incoming = await pullDelta();
+    const clashes = await this.pullClashes(repo, incoming);
+    if (clashes.length) {
+      try { this.log?.warn?.("sync.pull-name-clash", { count: clashes.length, paths: clashes.slice(0, 20).map(item => item.path) }); } catch {}
+      throw new SyncStop("blocked", NAME_CLASH, clashes.slice(0, 20).map(item => `${item.path} ↔ ${item.with}`).join("\n"));
+    }
     const session = await this.openEditors(before, target, async () => { const paths = await list(); return [...paths, ...this.heldMoveTargets(new Set(paths))]; });
     const composing = this.composeWait(session);
     if (composing) {
@@ -1238,6 +1370,18 @@ class SyncEngine {
       this.announce("pulled", { before, after, target: targetCommit, added: pull.added, modified: pull.modified, deleted: pull.deleted, changed, failed: false, at: this.clock.now() });
     }
     return changed;
+  }
+  async pullClashes(repo, incoming) {
+    const changed = [...incoming.added, ...incoming.modified];
+    if (!changed.length) return [];
+    const { tracked } = await this.trackedFiles(repo);
+    const gone = new Set(incoming.deleted), tops = new Set(changed.map(path => nameKey(path.split("/")[0]))), listed = new Set();
+    for (const path of tracked) {
+      if (gone.has(path)) continue;
+      const slash = path.indexOf("/");
+      listed.add(slash < 0 || tops.has(nameKey(path.slice(0, slash))) ? path : path.slice(0, slash));
+    }
+    return pathClashes([...listed], changed, this.settings.configDir || ".obsidian");
   }
   async verifyPulledObsidian(changed, before) {
     const paths = changed.filter(path => /^\.obsidian\//i.test(path));
@@ -1503,7 +1647,12 @@ class SyncEngine {
       await this.verifyMerge({ merged, before, theirs, mergeBase, touched, diffs });
       lap("verify");
       const message = `Merge remote-tracking branch '${repo.remote}/${repo.remoteBranch}' into ${repo.branch}`;
-      return await this.git.trimmed(["commit-tree", merged, "-p", before, "-p", theirs, "-m", message]);
+      const parts = [merged, "-p", before, "-p", theirs, "-m", message];
+      if ((await this.signingMode()).sign) {
+        try { return await this.git.trimmed(["commit-tree", "-S", ...parts]); }
+        catch (error) { if (!SIGNING_ERROR.test(`${error?.stderr || ""}\n${error?.message || ""}`)) throw error; this.noteSigningFailure(error); }
+      }
+      return await this.git.trimmed(["commit-tree", ...parts]);
     } finally { await this.fs.unlink(index).catch(() => {}); }
   }
   async verifyMerge({ merged, before, theirs, mergeBase, touched, diffs = {} }) {
@@ -1668,7 +1817,7 @@ for (const part of [ProtectPart, PrivatePart, LocalPart, AccessPart]) {
   for (const name of Object.getOwnPropertyNames(part.prototype)) if (name !== "constructor") Object.defineProperty(SyncEngine.prototype, name, Object.getOwnPropertyDescriptor(part.prototype, name));
 }
 
-module.exports = { deviceFile, lazyPath, scrubText, scrubCredentials, SyncEngine, SyncStop, commitTitle, invalidName, parseStatus, overwrittenPaths, collapseSkipped, loginOf, versionAtLeast, PAUSE, HOT_MS, DERIVED, MASS_DELETE, unsharedName,
+module.exports = { pathClashes, deviceFile, lazyPath, scrubText, scrubCredentials, SyncEngine, SyncStop, commitTitle, invalidName, parseStatus, overwrittenPaths, collapseSkipped, loginOf, versionAtLeast, PAUSE, HOT_MS, DERIVED, MASS_DELETE, unsharedName,
   nameStatus, recordPath, storeStateWaitMs, RECORD_COMMIT_WINDOW_MS, FAST_COMMITS_PER_SPAN, FAST_COMMIT_SPAN_MS, ACCOUNT_STATE_MAX_WAIT_MS, DIAGNOSTICS_MAX_WAIT_MS,
   TEAM_ACTIVE_POLL_MS, TEAM_ACTIVE_WINDOW_MS, AFTER_PULL_CHECK_MS, OFFLINE_ACTIVE_MAX_RETRY_MS, OFFLINE_EDIT_RETRY_MS, NETWORK_TIMEOUT_MS, LOW_SPEED_LIMIT_BYTES_PER_SECOND, LOW_SPEED_TIME_SECONDS,
   DELIVERY_PATHS_MAX, PHASE_SLEEP_GAP_MS, BLOB_READ_BATCH_BYTES };

@@ -7,6 +7,13 @@ module.exports = Object.assign(
     "Mentions & requests": "提及",
     "Decisions": "决策",
     "Posts": "讨论",
+    "Discussions": "讨论",
+    "Message board": "留言板",
+    "Announcement": "公告",
+    "Message": "留言",
+    "To everyone": "发给所有人",
+    "To you": "发给你",
+    "To you and {count} others": "发给你和另外 {count} 人",
     "Mentions": "提及",
     "Mention": "提及",
     "Request": "请求",
@@ -100,6 +107,11 @@ module.exports = Object.assign(
     "You do not have permission to edit this item.": "你没有此条目的编辑权限。",
     "Only the owner can change permissions.": "只有所有者可以修改权限。",
     "Enable Orbit Decisions to open this decision.": "请启用 Orbit Decisions 以打开这项决策。",
-    "This item changed during your action. Review it before deleting.": "操作期间该内容已有改动。请先查看最新内容再删除。"
+    "This item changed during your action. Review it before deleting.": "操作期间该内容已有改动。请先查看最新内容再删除。",
+    "Written by the agent {agent} for @{login}": "由智能体 {agent} 代 @{login} 撰写",
+    "Written by the agent {agent}": "由智能体 {agent} 撰写",
+    "Written by an agent for @{login}": "Agent 代 @{login} 撰写",
+    "Written by an agent": "Agent 撰写",
+    "Update Orbit Comments to use this request.": "请先更新 Orbit Comments，再使用此请求。"
   },
 );

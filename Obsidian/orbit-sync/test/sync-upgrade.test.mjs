@@ -282,8 +282,10 @@ test("V3-01: loadSigners rejects non-maintainer committed allowed_signers even w
     s.git(s.bob, "commit", "-q", "-m", "bob plants signers", "--author", "bob <bob@users.noreply.github.com>");
     const git = createGit({ execFile, cwd: s.bob, binary: "git", env: s.env });
     const signers = await trust.loadSigners(git, ["maint"], [], { signersPaths: ["Tools/obsidian/allowed_signers"] });
-    assert.equal(signers.compromised, true, "non-maintainer HEAD:allowed_signers is marked compromised");
+    assert.equal(signers.active, false, "a signers file that no maintainer wrote does not turn signing on");
+    assert.equal(signers.compromised, false, "and does not stop the team's trusted updates either");
     assert.equal(signers.text, "", "non-maintainer keys are never returned as trusted");
+    assert.equal(signers.ignored.length, 1, "the planted version is reported as ignored");
   } finally {
     s.cleanup();
   }
@@ -1539,7 +1541,8 @@ test("DEV8-FIX-01: loadSigners keeps pass-through pull merges trusted and reject
     s.git(s.bob, "merge", "-q", "-s", "ours", "--no-edit", "collab");
     const rbSigners = await trust.loadSigners(bobGit, ["maint"], [], opts);
     assert.equal(rbSigners.active, true);
-    assert.equal(rbSigners.compromised, true, "-s ours rollback of allowed_signers marks signers compromised");
+    assert.equal(rbSigners.compromised, false, "a rollback is no signed version, so it changes nothing");
+    assert.equal(rbSigners.text, signers2, "the latest signed version stays in force: a key can never come back or go away through a merge");
   } finally {
     s.cleanup();
   }

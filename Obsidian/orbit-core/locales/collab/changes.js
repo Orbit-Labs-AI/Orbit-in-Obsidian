@@ -44,5 +44,9 @@ module.exports = {
   "No difference: the text is as it was before this change.": "没有差异：内容已与修改前相同。",
   "Only properties changed; the text is the same.": "只改了属性，正文没有改动。",
   "No changes by the chosen members here.": "所选成员在这里没有改动。",
-  "Nothing to highlight: these changes are no longer in the note, or only properties changed.": "没有可高亮的段落：这些改动已不在笔记中，或只改了属性。"
+  "Nothing to highlight: these changes are no longer in the note, or only properties changed.": "没有可高亮的段落：这些改动已不在笔记中，或只改了属性。",
+  "{count} comments were written on this version": "在此版本上写下了 {count} 条评论",
+  "Comments written on this version": "在此版本上写下的评论",
+  "Comments written on this version ({count})": "在此版本上写下的评论（{count}）",
+  "Open the thread": "打开讨论"
 };

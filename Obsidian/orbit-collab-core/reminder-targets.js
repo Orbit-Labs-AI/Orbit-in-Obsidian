@@ -4,6 +4,8 @@ const { archivedPath, protectedPath } = require("./markdown");
 const { t } = require("../orbit-core/runtime/i18n");
 const { CALLOUT: REVIEW_CALLOUT } = require("./review-state");
 const { revealInNote, lineKey, blockKey } = require("./reveal");
+const { place } = require("./store-layout");
+const taskPlace = record => require("./relevance").taskPlace(record);
 
 const CANDIDATE_CATEGORIES = new Set(["mention-candidate", "decision-request-candidate"]);
 const pluginApi = (app, id) => { const api = app.plugins?.plugins?.[id]?.api; return api?.version === 1 ? api : null; };
@@ -38,6 +40,26 @@ async function revealThread(app, { topicId, commentId = "", comments = null, pat
   if (location?.status === "attached" && location.to > location.from) return revealInNote(app, { path: at, from: location.from, to: location.to, line: location.line }, options);
   return revealInNote(app, { path: at, line: Number.isInteger(location?.line) ? location.line : line }, options);
 }
+async function openTaskPlace(app, record, options) {
+  const where = taskPlace(record);
+  if (where === "source") return revealSource(app, record.source, options);
+  if (where === "note") return revealInNote(app, { path: record.values.note }, options);
+  return openDetails(app, "orbit-board", record.id, undefined);
+}
+async function openDecisionPlace(app, id, { get = () => null } = {}, options = undefined) {
+  const decisions = pluginApi(app, "orbit-decisions");
+  let found = null;
+  try { found = typeof decisions?.locate === "function" ? await decisions.locate(id) : null; } catch { found = null; }
+  if (!found) {
+    const path = `${place("decisions")}/${id}.md`;
+    if (app.vault?.getAbstractFileByPath?.(path)) found = { path, line: 0 };
+  }
+  if (found?.path && app.vault?.getAbstractFileByPath?.(found.path)) return revealInNote(app, { path: found.path, line: Number.isInteger(found.line) && found.line > 0 ? found.line : undefined }, options);
+  let decision = null, task = null;
+  try { decision = get("decision", id); task = decision?.values?.taskId ? get("task", decision.values.taskId) : null; } catch { task = null; }
+  if (task && taskPlace(task) !== "details") return openTaskPlace(app, task, options);
+  return openDetails(app, "orbit-decisions", id, undefined);
+}
 function resolveMovedPage(app, path, moves) {
   if (typeof path !== "string" || !path) return "";
   let current = path;
@@ -55,7 +77,7 @@ async function openReminderTarget(app, row, { get = () => null, comments = null,
     return revealPage(app, target, reveal);
   }
   if (row.kind === "document") return revealThread(app, { topicId: row.targetId, commentId: row.commentId || "", comments, path: row.sourcePath || "" }, reveal);
-  if (row.kind === "decision") return openDetails(app, "orbit-decisions", row.targetId, extra);
+  if (row.kind === "decision") return extra ? openDetails(app, "orbit-decisions", row.targetId, extra) : openDecisionPlace(app, row.targetId, { get }, reveal);
   if (row.kind === "task") {
     let record = null; try { record = get("task", row.targetId); } catch { record = null; }
     if (CANDIDATE_CATEGORIES.has(row.category)) {
@@ -63,9 +85,10 @@ async function openReminderTarget(app, row, { get = () => null, comments = null,
       return revealSource(app, record.source, reveal);
     }
     if (row.category === "document-review" && record?.source?.path) return revealPage(app, record.source.path, reveal);
+    if (!extra && record) return openTaskPlace(app, record, reveal);
     return openDetails(app, "orbit-board", row.targetId, extra);
   }
   throw new Error(t("Enable the matching collaboration plugin to open this reminder."));
 }
 
-module.exports = { CANDIDATE_CATEGORIES, openReminderTarget, revealPage, revealSource, revealThread, resolveMovedPage };
+module.exports = { CANDIDATE_CATEGORIES, openReminderTarget, revealPage, revealSource, revealThread, resolveMovedPage, taskPlace, openTaskPlace, openDecisionPlace };

@@ -35,7 +35,13 @@ function domRange(doc, nodes, from, to) {
   }
   return start && end ? range : null;
 }
-const mappings = new WeakMap();
+const mappings = new WeakMap(), EDGE_PROBE = 24;
+function sectionBounds(snapshot, info) {
+  const starts = lineStarts(snapshot.text), last = starts.length - 1;
+  const from = starts[Math.max(0, Math.min(info.lineStart, last))];
+  const end = info.lineEnd + 1 <= last ? starts[info.lineEnd + 1] - 1 : snapshot.text.length;
+  return { from, to: Math.max(from, end) };
+}
 function sectionMap(entry, snapshot, fresh = false) {
   const cached = mappings.get(entry), same = cached && cached.snapshot === snapshot && cached.text === snapshot.text && cached.source === entry.info.text;
   if (same && !fresh && cached.nodes.every(node => node.isConnected !== false)) return cached;
@@ -76,6 +82,21 @@ class ReadingMarks {
     for (const entry of this.entries) if (entry.el.contains(selection.anchorNode) && entry.el.contains(selection.focusNode)) return entry;
     return null;
   }
+  entryOf(node) {
+    for (const entry of this.entries) if (entry.el.contains(node)) return entry;
+    return null;
+  }
+  edge(entry, ctx, container, offset, side) {
+    const at = offsetOf(ctx.nodes, container, offset);
+    if (at !== null && ctx.mapping) return { at: at + ctx.mapping.from, exact: true };
+    const bounds = sectionBounds(ctx.snapshot, entry.info), source = ctx.snapshot.text.slice(bounds.from, bounds.to);
+    if (at !== null) {
+      const probe = side === "start" ? ctx.rendered.slice(at, at + EDGE_PROBE) : ctx.rendered.slice(Math.max(0, at - EDGE_PROBE), at);
+      const hit = probe.trim().length >= 2 ? source.indexOf(probe) : -1;
+      if (hit !== -1 && source.indexOf(probe, hit + 1) === -1) return { at: bounds.from + hit + (side === "start" ? 0 : probe.length), exact: false };
+    }
+    return { at: side === "start" ? bounds.from : bounds.to, exact: false };
+  }
   context(entry, fresh = false) {
     const api = this.plugin.provider(), snapshot = this.plugin.sourceSnapshots.get(entry.path);
     if (!this.alive || !entry.el.isConnected || !snapshot || (entry.file && snapshot.file !== entry.file) || documentOf(api?.comments, entry.path)?.documentHash !== snapshot.hash) return null;
@@ -83,19 +104,21 @@ class ReadingMarks {
   }
   select() {
     const doc = this.doc, toolbar = this.toolbar, source = this.source, selection = doc.getSelection?.();
-    const entry = selection?.rangeCount && !selection.isCollapsed ? this.entryAt(selection) : null;
-    if (!entry) { if (doc.activeElement !== toolbar.control || toolbar.snapshot?.source !== source) toolbar.hide(source); return; }
-    const range = selection.getRangeAt(0).cloneRange(), ctx = this.context(entry, true);
-    if (!ctx) { toolbar.hide(source); return; }
-    const from = offsetOf(ctx.nodes, range.startContainer, range.startOffset), to = offsetOf(ctx.nodes, range.endContainer, range.endOffset);
-    const valid = selection.rangeCount === 1 && ctx.mapping && from !== null && to !== null && to > from;
-    const anchor = () => this.alive && entry.el.isConnected ? range.getBoundingClientRect() : null;
+    const range = selection?.rangeCount && !selection.isCollapsed ? selection.getRangeAt(0).cloneRange() : null;
+    const first = range ? this.entryOf(range.startContainer) : null, last = range ? this.entryOf(range.endContainer) : null;
+    const together = Boolean(first && last) && first.path === last.path && first.el.closest?.(".markdown-preview-view") === last.el.closest?.(".markdown-preview-view");
+    if (!together) { if (doc.activeElement !== toolbar.control || toolbar.snapshot?.source !== source) toolbar.hide(source); return; }
+    const startCtx = this.context(first, true), endCtx = last === first ? startCtx : this.context(last, true);
+    if (!startCtx || !endCtx || startCtx.snapshot !== endCtx.snapshot) { toolbar.hide(source); return; }
+    const start = this.edge(first, startCtx, range.startContainer, range.startOffset, "start"), end = this.edge(last, endCtx, range.endContainer, range.endOffset, "end");
+    const valid = selection.rangeCount === 1 && end.at > start.at && Boolean(startCtx.snapshot.text.slice(start.at, end.at).trim());
+    const anchor = () => this.alive && first.el.isConnected ? range.getBoundingClientRect() : null;
     anchor.ownerDocument = doc;
-    toolbar.show({ source, path: entry.path, anchor, refused: !valid, activate: () => this.plugin.run(async () => {
-      if (!valid) throw new Error(t("This rendered selection cannot be mapped exactly. Select it in source mode instead."));
-      const current = this.context(entry, true);
-      if (!current || current.snapshot !== ctx.snapshot || !current.mapping) throw new Error(t("Source or identity changed. Capture the passage again."));
-      await this.plugin.captureReading(entry.path, ctx.snapshot, from + ctx.mapping.from, to + ctx.mapping.from, anchor, entry.el);
+    toolbar.show({ source, path: first.path, anchor, refused: !valid, activate: () => this.plugin.run(async () => {
+      if (!valid) throw new Error(t("Select text inside the note to comment on it."));
+      const current = this.context(first, true);
+      if (!current || current.snapshot !== startCtx.snapshot) throw new Error(t("Source or identity changed. Capture the passage again."));
+      await this.plugin.captureReading(first.path, startCtx.snapshot, start.at, end.at, anchor, first.el);
     }) });
   }
   setDrawing(on) {

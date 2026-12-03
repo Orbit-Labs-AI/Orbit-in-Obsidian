@@ -304,3 +304,11 @@ test("a refused page sends nothing to GitHub", async () => {
   await assert.rejects(() => publish.publishPage(plugin, file, { target: "docs/r.md" }), /review/);
   assert.equal(clients, 0);
 });
+
+test("an HTML comment, which Obsidian hides like a %% comment, never reaches GitHub; one in code stays", () => {
+  const page = "Public text.\n\n<!-- internal: salary 123 -->\nNext <!-- inline note --> words\n`<!-- in code -->`\n\n```\n<!-- fenced -->\n```\n<!-- several\nlines -->tail\n\nLast <!-- never closed\nhidden to the end";
+  const { text, removed } = publish.prepare(page);
+  for (const hidden of ["salary", "inline note", "several", "lines -->", "never closed", "hidden to the end"]) assert.ok(!text.includes(hidden), hidden);
+  for (const kept of ["Public text.", "Next ", " words", "`<!-- in code -->`", "<!-- fenced -->", "tail", "Last"]) assert.ok(text.includes(kept), kept);
+  assert.equal(removed.comments, 4);
+});

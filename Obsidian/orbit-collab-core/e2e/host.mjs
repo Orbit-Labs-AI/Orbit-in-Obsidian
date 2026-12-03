@@ -6,6 +6,10 @@ import { promisify } from 'node:util';
 import { assertActive, whileActive, scopedSleep as sleep } from './scope.mjs';
 
 export const OBSIDIAN_APP = process.env.ORBIT_E2E_OBSIDIAN_APP || '/Applications/Obsidian.app';
+export const VISIBLE = process.env.ORBIT_E2E_VISIBLE === '1';
+export const VEIL_WAIT_MS = 4000;
+export const VEIL_POLL_MS = 40;
+const HIDDEN = VISIBLE ? [] : ['-j'];
 const BINARY = process.platform === 'darwin' ? path.join(OBSIDIAN_APP, 'Contents/MacOS/Obsidian') : (process.env.ORBIT_E2E_OBSIDIAN_BIN || 'obsidian');
 export const PROCESS_POLL_MS = 250;
 export const LAUNCH_WAIT_MS = 30000;
@@ -25,6 +29,23 @@ const PROCESS_ROW = /^(\d+)\s+(\d+)\s+(\S+)\s+(\d+)\s+(.*)$/;
 const OVERLAYS = '.modal-container, .menu, .suggestion-container, .orbit-ui-popover, .orbit-ui-overlay';
 const KIT_OVERLAYS_KEY = 'orbit.overlays.v1';
 const runAsync = promisify(execFile);
+
+const VEIL_MAIN = `(() => {
+  if (globalThis.__orbitE2eVeil) return true;
+  const { app, BrowserWindow } = process.mainModule.require('electron');
+  const hide = () => { try { if (!app.isHidden()) app.hide(); } catch {} };
+  const veil = win => { try { win.setOpacity(0); win.setIgnoreMouseEvents(true); win.on('show', hide); } catch {} };
+  BrowserWindow.prototype.show = BrowserWindow.prototype.showInactive;
+  BrowserWindow.prototype.focus = function () {};
+  app.focus = () => {};
+  app.show = () => {};
+  for (const win of BrowserWindow.getAllWindows()) veil(win);
+  app.on('browser-window-created', (event, win) => veil(win));
+  hide();
+  globalThis.__orbitE2eVeil = true;
+  return true;
+})()`;
+const VEIL = `(() => { try { return window.require('@electron/remote').require('vm').runInThisContext(${JSON.stringify(VEIL_MAIN)}) === true; } catch { return false; } })()`;
 
 const STUB = `(() => {
   if (window.__e2eStub) return;
@@ -190,7 +211,7 @@ export class Host {
     this.pid = 0;
     this.lastLaunch = { launchedAt: Date.now(), earlyAttach, late: null };
     if (process.platform === 'darwin') {
-      execFileSync('open', ['-n', '-g', '-a', OBSIDIAN_APP, '--env', `HOME=${home}`, '--env', 'ORBIT_PROJECTS_ALLOW_HTTP=1', '--env', 'ORBIT_E2E_ALLOW_HTTP=1', '--stdout', log, '--stderr', log, '--args', ...args]);
+      execFileSync('open', ['-n', '-g', ...HIDDEN, '-a', OBSIDIAN_APP, '--env', `HOME=${home}`, '--env', 'ORBIT_PROJECTS_ALLOW_HTTP=1', '--env', 'ORBIT_E2E_ALLOW_HTTP=1', '--stdout', log, '--stderr', log, '--args', ...args]);
     } else {
       const out = await openFile(log, 'a');
       const child = spawn(BINARY, args, { env: { ...process.env, HOME: home, USERPROFILE: home, ORBIT_PROJECTS_ALLOW_HTTP: '1', ORBIT_E2E_ALLOW_HTTP: '1' }, detached: true, stdio: ['ignore', out.fd, out.fd] });
@@ -203,7 +224,21 @@ export class Host {
     if (!this.pid) throw new Error(`${this.name}: Obsidian did not start within ${LAUNCH_WAIT_MS} ms (see ${log}).`);
     const version = await this.devtoolsVersion();
     if (earlyAttach) this.early = await this.attachEarly(version.webSocketDebuggerUrl);
-    this.log(`${this.name}: Obsidian pid ${this.pid} on port ${port}${earlyAttach ? ' (attached before its first window)' : ''}`);
+    const veiled = VISIBLE ? null : await this.veilFirstWindow();
+    this.log(`${this.name}: Obsidian pid ${this.pid} on port ${port}${earlyAttach ? ' (attached before its first window)' : ''}${VISIBLE ? ' (windows visible)' : veiled ? '' : ' (its first window could not be hidden)'}`);
+  }
+  async veilFirstWindow() {
+    for (const end = Date.now() + VEIL_WAIT_MS; Date.now() < end;) {
+      const target = (await this.targets().catch(() => [])).find(item => item.type === 'page');
+      const cdp = target ? await Cdp.connect(target.webSocketDebuggerUrl).catch(() => null) : null;
+      if (cdp) {
+        try { if ((await cdp.send('Runtime.evaluate', { expression: VEIL, returnByValue: true }, VEIL_WAIT_MS)).result?.value === true) return true; }
+        catch {}
+        finally { cdp.close(); }
+      }
+      await sleep(VEIL_POLL_MS);
+    }
+    return false;
   }
   async devtoolsVersion() {
     const { port } = this.device;
