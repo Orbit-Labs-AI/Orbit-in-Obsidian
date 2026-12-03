@@ -181,6 +181,50 @@ export default {
       ctx.check('every people control is a button with a name', tree.length >= 3 && tree.every(Boolean), tree);
     });
 
+    await ctx.step('keyboard only, from the row', async () => {
+      const KEYS = `${FOLDER}/只用键盘.md`;
+      const authorsIn = text => (/^Author:\n((?:[ \t]+- .*\n)*)/m.exec(text || '')?.[1] || '').split('\n').map(line => line.replace(/^[ \t]+- /, '').trim()).filter(Boolean);
+      await create(maint, KEYS, page('maint'));
+      await open(maint, KEYS);
+      await sleep(1500);
+      ctx.require(!(await watch(maint, KEYS)).error, 'no Properties panel for the keyboard page');
+      const start = await maint.eval(() => { const row = [...document.querySelectorAll('.workspace-leaf.mod-active .metadata-property')].find(item => (item.dataset.propertyKey || '').toLowerCase() === 'updated'); row?.focus(); return document.activeElement === row; });
+      ctx.require(start, 'the updated row does not take the focus');
+      await key(maint, 'Tab', 'Tab', 9);
+      await sleep(150);
+      const onRow = await maint.eval(() => (document.activeElement?.dataset?.propertyKey || '').toLowerCase());
+      ctx.check('Tab from the row above lands on the Author row', onRow === 'author', onRow);
+      await key(maint, 'Enter', 'Enter', 13);
+      await sleep(150);
+      const entered = await focusIn(maint, 'author');
+      ctx.check('Enter on the Author row puts the focus on its choose button', entered.inControl && /选择文档作者|Choose document authors/.test(entered.label || ''), entered);
+      await key(maint, 'Enter', 'Enter', 13);
+      await sleep(400);
+      ctx.check('Enter on the choose button opens the member picker', await pickerOpen(maint));
+      await maint.cdp.send('Input.insertText', { text: 'bob' });
+      await sleep(250);
+      await key(maint, 'ArrowDown', 'ArrowDown', 40);
+      await key(maint, ' ', 'Space', 32);
+      await key(maint, 'Enter', 'Enter', 13);
+      steady(ctx, 'maint adds bob to Author with the keyboard only', await settle(maint));
+      const afterAdd = await focusIn(maint, 'author');
+      ctx.check('the picker closes, bob is an author and the focus is back in the Author field', !(await pickerOpen(maint)) && authorsIn(await read(maint, KEYS)).includes('bob') && afterAdd.inControl && afterAdd.key?.toLowerCase() === 'author', afterAdd);
+      await key(maint, 'Tab', 'Tab', 9, 8);
+      await sleep(150);
+      const onRemove = await maint.eval(() => { const node = document.activeElement, box = node?.getBoundingClientRect(), style = node ? getComputedStyle(node) : null; return { label: node?.getAttribute('aria-label') ?? null, width: Math.round(box?.width || 0), height: Math.round(box?.height || 0), visible: Boolean(style && style.opacity !== '0' && style.visibility !== 'hidden') }; });
+      ctx.check('Shift+Tab reaches the remove button of the last person, a visible target of at least 24 x 24 px', /bob/.test(onRemove.label || '') && onRemove.width >= 24 && onRemove.height >= 24 && onRemove.visible, onRemove);
+      await watch(maint, KEYS);
+      await key(maint, 'Enter', 'Enter', 13);
+      steady(ctx, 'maint removes bob from Author with the keyboard only', await settle(maint));
+      const afterRemove = await focusIn(maint, 'author');
+      const authors = authorsIn(await read(maint, KEYS));
+      ctx.check('bob is no longer an author and the focus stays in the Author field', !authors.includes('bob') && authors.includes('maint') && afterRemove.inControl && afterRemove.key?.toLowerCase() === 'author', { authors, afterRemove });
+      await key(maint, 'Tab', 'Tab', 9);
+      await sleep(150);
+      const left = await maint.eval(() => ({ key: (document.activeElement?.closest?.('.metadata-property')?.dataset?.propertyKey || '').toLowerCase(), inControl: Boolean(document.activeElement?.closest?.('.orbit-author-control')) }));
+      ctx.check('Tab from the last button leaves the field for the next property', Boolean(left.key) && left.key !== 'author' && !left.inControl, left);
+    });
+
     await ctx.step('new page', async () => {
       const made = await bob.eval(async folder => {
         const vault = window.app.vault;
