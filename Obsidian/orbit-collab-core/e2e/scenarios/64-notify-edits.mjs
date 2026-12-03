@@ -40,10 +40,11 @@ export default {
     await ctx.shot(bob, 'edits-one-row');
     await bob.eval(id => { const row = document.querySelector(`.orbit-notify-pane[data-pane="edits"] .orbit-notify-row[data-id="${id}"]`); row?.scrollIntoView({ block: 'center' }); row?.focus(); return document.activeElement === row; }, rows[0]?.id);
     await bob.key('Enter', 'Enter', 13);
-    const opened = await pollUntil(() => bob.eval(() => {
-      const view = window.app.workspace.getLeavesOfType('orbit-changes')[0]?.view;
-      return view?.selected?.length ? { path: view.path, selected: [...view.selected] } : null;
-    }), { tries: 30, waitMs: 500 });
+    const opened = await pollUntil(() => bob.eval(page => {
+      const views = window.app.workspace.getLeavesOfType('orbit-changes').map(leaf => leaf.view).filter(Boolean);
+      const view = views.find(item => item.path === page) || window.app.workspace.activeLeaf?.view;
+      return view?.getViewType?.() === 'orbit-changes' && view.selected?.length ? { path: view.path, selected: [...view.selected] } : null;
+    }, PAGE), { tries: 30, waitMs: 500 });
     if (!opened) ctx.note(`changes view: ${await bob.eval(() => JSON.stringify(window.app.workspace.getLeavesOfType('orbit-changes').map(leaf => ({ path: leaf.view?.path, selected: leaf.view?.selected, all: leaf.view?.all?.length ?? null, wanted: leaf.view?.wanted ? leaf.view.wanted.head : null, state: leaf.getViewState().state }))))} · active ${await bob.eval(() => window.app.workspace.activeLeaf?.view?.getViewType?.() || '')}`);
     const links = new Map((opened?.selected || []).map(key => key.split(':')).filter(parts => parts[2] === PAGE).map(([from, to]) => [to, from]));
     let reached = last;

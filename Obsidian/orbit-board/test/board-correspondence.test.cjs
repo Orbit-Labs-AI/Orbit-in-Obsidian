@@ -187,3 +187,55 @@ test("the message board's number on Related to me counts its unread notices, and
   f.view.drawStaleCounts();
   assert.equal(countOf(f, "notices"), "3");
 });
+
+test("a task that a lifecycle operation archived lists under Archived with its page's state chip; a task deleted with its page leaves the Board; a kept task stays open (qa-20)", async t => {
+  const f = await tasksFixture(t);
+  const facts = { t1: { state: "archived", ops: ["op-1"], at: "2026-12-03T10:00:00.000Z", actor: "maint" }, t2: { state: "deleted", ops: ["op-2"], at: "2026-12-03T10:00:00.000Z", actor: "maint" },
+    t3: { state: "kept", ops: [], at: "2026-12-03T10:00:00.000Z", actor: "maint" } };
+  f.identityApi.references = { version: 1, recordState: (kind, id) => (kind === "task" ? facts[id] || null : null), linkState: () => "live" };
+  f.app.workspace.trigger("orbit-references:changed", {});
+  const tasks = f.plugin.snapshot().tasks;
+  assert.deepEqual(tasks.map(task => [task.id, Boolean(task.values.archived)]).sort(), [["t1", true], ["t3", false]]);
+  assert.equal(tasks.find(task => task.id === "t1").lifecycle.state, "archived");
+  f.view.drawStaleCounts();
+  assert.equal(countOf(f, "tasks"), "1", "the number counts the open task only");
+  facts.t1 = null;
+  f.app.workspace.trigger("orbit-references:changed", {});
+  const back = f.plugin.snapshot().tasks.find(task => task.id === "t1");
+  assert.ok(!back.values.archived && !back.lifecycle, "a restore brings the task back to its open list");
+});
+
+test("a decision with a ballot this device cannot read says that its result waits for it, and Board shows how many tasks and decisions it cannot read (lifecycle-1, lifecycle-2)", async t => {
+  const f = await createBoardFixture();
+  t.after(() => f.cleanup());
+  const decision = f.makeRecord("decision", "d1", { title: "Pick a name", status: "open", options: [{ id: "a", label: "A" }, { id: "b", label: "B" }], owner: "alice", mode: "single", quorum: 1, eligible: [], allowOther: false });
+  const ballots = [f.makeRecord("ballot", "d1--alice", { decisionId: "d1", choices: ["a"], owner: "alice" })];
+  const held = { records: [{ key: "ballot:d1--bob", kind: "ballot", id: "d1--bob", hold: "newer", reason: "" }, { key: "task:t9", kind: "task", id: "t9", hold: "held", reason: "" }] };
+  const plain = f.decisionsModule.decisionState(decision, ballots, {});
+  assert.ok(!/cannot be read|无法读取/.test(plain.note?.text || ""), "without held ballots there is no such note");
+  const waiting = f.decisionsModule.decisionState(decision, ballots, { heldBallots: id => (id === "d1" ? 1 : 0) });
+  assert.match(waiting.note?.text || "", /cannot be read|无法读取/);
+  assert.ok(waiting.vote?.tally?.held > 0 || waiting.vote?.result?.incomplete === true, "the tally knows a ballot is held");
+  f.identityApi.held = () => held;
+  assert.equal(f.decisionsModule.heldBallotsFor(f.app).of("d1"), 1);
+  f.view.selectTab("tasks", "");
+  f.flushRaf();
+  f.bumpRevision(() => {});
+  assert.ok(f.view.heldLine?.isConnected, "the Tasks tab says that a task cannot be read on this device");
+  assert.match(f.view.heldLine.textContent, /1/);
+  f.identityApi.held = () => ({ records: [] });
+  f.bumpRevision(() => {});
+  assert.equal(f.view.heldLine, null, "the line leaves once everything can be read");
+});
+
+test("a review whose verdict this device cannot read says that the review waits for it", async t => {
+  const f = await createBoardFixture();
+  t.after(() => f.cleanup());
+  const me = f.plugin.snapshot().actor;
+  f.identityApi.reviews = { version: 1, get: () => null, list: () => [{ path: "Notes/Plan.md", title: "Plan", state: "pending", round: 1, updated: "2026-12-03T10:00:00.000Z", next: [], reviewers: [me], authors: ["bob"], incomplete: true, held: ["bob"] }] };
+  f.view.selectTab("reviews", "");
+  f.flushRaf();
+  const row = f.view.board.querySelector(".orbit-board-review");
+  assert.ok(row, "the review is listed");
+  assert.match(row.textContent, /cannot be read|无法读取/);
+});

@@ -27,6 +27,7 @@ const {
 const { BoardModal, kitButton, kitField } = require("./modals");
 const { breadcrumb, fileName } = require("./mentions-panel");
 const { deletedDocument } = require("../../orbit-core/collab/notification-links");
+const documentState = () => require("../../orbit-core/collab/document-state");
 const { coldRecord, retryCold, linkedDecisions, decisionState } = require("./decisions-panel");
 const { renderActivity } = require("./task-activity");
 
@@ -117,11 +118,12 @@ function taskListRow(record, id, open) {
     unavailable: !record, onOpen: open, hint: open ? t("Open details") : "" };
 }
 
-function documentRow(path, open, gone = null) {
-  const folder = String(path).split("/").slice(0, -1).join("/");
-  if (gone) return { id: path, icon: "file-x", title: noteName(path), meta: folder ? friendly(folder) : "", chip: { text: t("Deleted"), tone: "gray" }, unavailable: true,
-    hint: t("{path} was deleted", { path: friendly(String(path).replace(/\.md$/i, "")) }) };
-  return { id: path, icon: "file-text", title: noteName(path), meta: folder ? friendly(folder) : "", hint: friendly(String(path).replace(/\.md$/i, "")), onOpen: open, openLabel: "Open linked note" };
+function documentRow(path, open, info = null) {
+  const folder = String(path).split("/").slice(0, -1).join("/"), { DOCUMENT_STATE_LOOKS, documentStateLabel } = documentState(), look = DOCUMENT_STATE_LOOKS[info?.state];
+  if (info?.state === "deleted") return { id: path, icon: look.icon, title: noteName(path), meta: folder ? friendly(folder) : "", chip: { text: t(look.text), tone: look.tone }, unavailable: true,
+    hint: documentStateLabel(info) };
+  const row = { id: path, icon: look ? look.icon : "file-text", title: noteName(path), meta: folder ? friendly(folder) : "", hint: friendly(String(path).replace(/\.md$/i, "")), onOpen: open, openLabel: "Open linked note" };
+  return look ? { ...row, chip: { text: t(look.text), tone: look.tone }, hint: documentStateLabel(info) } : row;
 }
 
 function clampMarkdown(app, parent, text, sourcePath, owner, state, className) {
@@ -466,7 +468,8 @@ class TaskEditorModal extends BoardModal {
     if (!box) return;
     box.replaceChildren();
     const single = this.singleDoc, max = single ? 1 : MAX_LINKS;
-    sortableList(this.plugin, box, { rows: this.links.map(path => documentRow(path, () => openNoteTab(this.plugin, path), deletedDocument(this.app, path))), focusKey: "editor-doc", removeLabel: "Unlink document",
+    const states = documentState().documentStates(this.app);
+    sortableList(this.plugin, box, { rows: this.links.map(path => { const info = states.stateOf(path); return documentRow(path, () => openNoteTab(this.plugin, info.state === "archived" && info.path ? info.path : path), info); }), focusKey: "editor-doc", removeLabel: "Unlink document",
       run: (label, action, control) => this.attempt(label, action, control),
       onMove: this.locked || single ? null : order => { this.links = order; this.touch("note"); this.renderDocs(); },
       onRemove: this.locked ? null : path => { this.links = this.links.filter(link => link !== path); this.touch("note"); this.renderDocs(); } });
@@ -973,7 +976,8 @@ class TaskDetailModal extends BoardModal {
     const stateOf = task => task ? [task.id, task.heads, task.values?.title, task.values?.status, task.values?.archived, assigneesOf(task), Object.keys(task.conflicts || {}),
       task.source?.path || "", Boolean(task.source?.managed), Boolean(task.source?.documentTask), isQuarantinedTask(snapshot, task), refusalOf(task)] : null;
     const labelOf = login => snapshot.members?.find(member => member.id === login)?.values?.label || login;
-    const gone = path => (path ? Boolean(deletedDocument(this.app, path)) : false);
+    const gone = path => (path ? Boolean(deletedDocument(this.app, path)) : false), states = documentState().documentStates(this.app);
+    const stateKey = path => (path ? documentState().documentStateKey(states.stateOf(path)) : "");
     const progress = subtaskProgress(record, snapshot.tasks, relations.index);
     const children = relations.children.get(record.id) || [], blocking = relations.blocking.get(record.id) || [];
     const related = relatedTasks(snapshot, record, relations.index);
@@ -986,7 +990,7 @@ class TaskDetailModal extends BoardModal {
         this.renderHero(...args);
       }],
       ["summary", signature([]), () => { this.summary.replaceChildren(); this.sectionOwner("summary"); this.renderBody(...args); }],
-      ["documents", signature(documentLinks(record).map(path => [path, gone(path)])), () => { this.documents.replaceChildren(); this.renderDocuments(...args); }],
+      ["documents", signature(documentLinks(record).map(path => [path, gone(path), stateKey(path)])), () => { this.documents.replaceChildren(); this.renderDocuments(...args); }],
       ["subtasks", signature([progress, children.map(stateOf), children.map(task => [rank(task), task.values?.parentId])]), () => {
         this.subtasks.replaceChildren(); this.sectionOwner("subtasks"); this.renderSubtasks(...args);
       }],
@@ -1075,7 +1079,7 @@ class TaskDetailModal extends BoardModal {
     }
     sortableList(this.plugin, section, { focusKey: "doc", empty: t("No related documents yet."), removeLabel: "Unlink document",
       run: (label, action, control) => this.attempt(label, action, control),
-      rows: links.map(path => documentRow(path, async () => { await this.plugin.openNote(path); this.close(); }, deletedDocument(this.app, path))),
+      rows: links.map(path => { const info = documentState().documentStates(this.app).stateOf(path); return documentRow(path, async () => { await this.plugin.openNote(info.state === "archived" && info.path ? info.path : path); this.close(); }, info); }),
       onMove: editable && personal ? order => this.saveField("links", order, null, record, "Change order") : null,
       onRemove: editable ? path => { this.pendingFocus = "documents-add"; this.saveField(personal ? "links" : "note", personal ? links.filter(link => link !== path) : "", null, record); } : null });
   }
