@@ -360,8 +360,7 @@ class Lists {
       const resolvedItem = livePage && livePage !== item.targetId ? { ...item, origin: item.origin || item.targetId, targetId: livePage, sourcePath: livePage, title: livePage.split("/").at(-1).replace(/\.md$/i, "") } : item;
       kept.push(item);
       if (resolvedItem.acknowledged) done.push({ ...resolvedItem, archivedAt: archivedAt ?? seen, ended });
-      else if (archivedAt !== undefined) done.push({ ...resolvedItem, archivedAt, ended });
-      else done.push({ ...resolvedItem, archivedAt: seen, ended, settled: true });
+      else done.push({ ...resolvedItem, archivedAt: archivedAt ?? seen, ended, settled: true });
     }
     if (kept.length > SNAPSHOT_MAX) for (const item of kept.sort((a, b) => b.at - a.at).slice(SNAPSHOT_MAX)) writes[`s:${item.id}`] = null;
     if (keep && Object.keys(writes).length) { try { store.setMany(writes); } catch (error) { console.error("Orbit Notify", error); } }

@@ -151,6 +151,8 @@ export default {
     await afterFrames(bob, 4);
     const archived = await todoRows(bob, 'archived');
     ctx.check('the settled task waits under Archived with its end state', archived.some(row => row.text.includes(TASK)), JSON.stringify(archived).slice(0, 300));
+    const restorable = await bob.eval(() => [...document.querySelectorAll('.orbit-notify-pane[data-pane="archived"] .orbit-notify-row')].map(row => ({ text: row.textContent.slice(0, 40), restore: Boolean(row.querySelector('[data-action="restore"]')) })));
+    ctx.check('the vote that bob answered from its to-do ends like the settled task, without Restore, since nothing waits any more', restorable.some(row => row.text.includes(VOTE)) && restorable.filter(row => row.text.includes(VOTE) || row.text.includes(TASK)).every(row => !row.restore), JSON.stringify(restorable));
     for (const dark of [false, true]) { await theme(bob, dark); await afterFrames(bob, 3); await ctx.shot(bob, `inbox-todo-${dark ? 'dark' : 'light'}`); }
     await theme(bob, false);
     const withdrawn = await maint.eval(async id => window.app.plugins.plugins['orbit-notify'].api.withdrawNotice(id).then(() => true, error => String(error?.message || error)), announcement);
