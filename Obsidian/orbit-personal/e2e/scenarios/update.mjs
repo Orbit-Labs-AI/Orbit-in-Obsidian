@@ -30,7 +30,7 @@ export async function prepare(env, build) {
   const old = oldRelease();
   const vault = path.join(env, 'update', 'Update Vault');
   await mkdir(path.join(vault, '.obsidian'), { recursive: true });
-  await writeFile(path.join(vault, '.obsidian', 'app.json'), `${JSON.stringify({ trashOption: 'local', promptDelete: false }, null, 2)}\n`);
+  await writeFile(path.join(vault, '.obsidian', 'app.json'), `${JSON.stringify({ trashOption: 'local', promptDelete: false, nativeMenus: false }, null, 2)}\n`);
   await writeNotes(vault, { 'Notes/Plan.md': '# Plan\n\nFirst paragraph about the budget.\n\nSecond paragraph about the timeline.\n', 'Notes/Draft.md': '# Draft\n\nA page an agent wrote.\n', 'Notes/Errands.md': '# Errands\n\n- [ ] Call the bank\n- [x] Post the letter\n', 'Inbox/Idea.md': '# Idea\n\nSomething to keep.\n' });
   const installed = install(path.join(old, 'install.mjs'), vault);
   return { vault, build, old, installed };

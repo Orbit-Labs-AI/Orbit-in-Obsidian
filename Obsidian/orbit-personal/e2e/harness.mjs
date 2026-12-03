@@ -47,7 +47,7 @@ export async function installBuild(vault, build, plugins = PLUGINS, { guide = fa
   await writeFile(path.join(config, 'community-plugins.json'), `${JSON.stringify(plugins, null, 2)}\n`);
   const appFile = path.join(config, 'app.json');
   const app = existsSync(appFile) ? JSON.parse(await readFile(appFile, 'utf8')) : {};
-  await writeFile(appFile, `${JSON.stringify({ ...app, trashOption: 'local' }, null, 2)}\n`);
+  await writeFile(appFile, `${JSON.stringify({ ...app, trashOption: 'local', nativeMenus: false }, null, 2)}\n`);
   if (guide || !plugins.includes('orbit-personal')) return;
   const dataFile = path.join(config, 'plugins', 'orbit-personal', 'data.json');
   const data = existsSync(dataFile) ? JSON.parse(await readFile(dataFile, 'utf8')) : {};
