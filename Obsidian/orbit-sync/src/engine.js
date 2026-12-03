@@ -1223,7 +1223,7 @@ class SyncEngine {
 
   async integrate(repo, ahead) {
     const before = this.lastTips.head || await this.git.trimmed(["rev-parse", "HEAD"]);
-    let target = repo.tracking;
+    let target = this.lastTips.remote || repo.tracking;
     if (ahead) { target = await this.step("merge", () => this.mergeInMemory(repo, before), () => this.mergeTiming); this.stats.merges += 1; }
     const targetCommit = ahead ? target : this.lastTips.remote || target;
     await this.checkPause();
