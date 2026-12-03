@@ -89,6 +89,7 @@ const COMMANDS = [["open-board", "Open board"], ["new-task", "New task"], ["refr
 
 const DEFAULT_MEMBER = "@me";
 const NOTIFY_REFRESH_IDLE_MS = 1500, NOTIFY_REFRESH_SETTLE_MS = 600;
+const NOTIFY_PANES = Object.freeze({ tasks: "tasks", decisions: "decisions", reviews: "reviews", mentions: "mentions", posts: "discussions" });
 const defaultFilters = () => ({ ...emptyFilters(), assignee: DEFAULT_MEMBER });
 const TAB_DATA = {
   tasks: ["provider", "taskRecords", "memberRecords", "decisionRecords", "commentRecords", "moves", "lifecycle", "identity", "layout", "boardLayout", "access"],
@@ -563,13 +564,23 @@ class OrbitBoardView extends ItemView {
     (this.countKeys ||= new Map()).set(tab, key);
   }
 
+  notifyListing(tab, snapshot) {
+    const section = NOTIFY_PANES[tab];
+    if (!section || !snapshot) return "";
+    const api = this.app?.plugins?.plugins?.["orbit-notify"]?.api;
+    let counts = null;
+    try { counts = api?.version === 1 && typeof api.sections === "function" ? api.sections() : null; } catch { counts = null; }
+    const mine = counts && counts.actor === snapshot.actor ? counts : null, entries = mine?.entries?.[section], member = this.tabMember(tab);
+    if (member !== "@me") return JSON.stringify([tab, member]);
+    return JSON.stringify([tab, member, mine?.keys?.[section] || null, Array.isArray(entries) ? entries.map(entry => [entry.id, entry.keys, entry.title, entry.text, entry.sender, entry.at]) : null,
+      tab === "mentions" ? [...this.heldMentionPaths()].sort() : null, tab === "reviews" ? (this.reviewRequests?.("@me", "") || []).map(row => [row.id, row.title, row.reason]) : null]);
+  }
+
   notifyCountsChanged() {
     if (!this.tabsControl || !this.countKeys) return;
     this.scheduleCounts();
-    const snapshot = this.plugin.snapshot?.() || null, panes = { tasks: "tasks", decisions: "decisions", reviews: "reviews", mentions: "mentions", posts: "discussions" };
-    const keys = snapshot ? Object.fromEntries(Object.entries(panes).map(([tab, section]) => [tab, [...(this.notifyKeys(section, snapshot) || [])]])) : null;
-    const listing = JSON.stringify([[...this.heldMentionPaths()].sort(), this.reviewRequests?.("@me", "").map(row => [row.id, row.title, row.reason]), keys?.[this.mode] || null]);
-    if (listing !== this.notifyListingKey) { const was = this.notifyListingKey; this.notifyListingKey = listing; if (was !== undefined && Object.hasOwn(panes, this.mode)) this.refreshWhenIdle(); }
+    if (this.drawnListing === undefined || !Object.hasOwn(NOTIFY_PANES, this.mode)) return;
+    if (this.notifyListing(this.mode, this.plugin.snapshot?.() || null) !== this.drawnListing) this.refreshWhenIdle();
   }
 
   refreshWhenIdle() {
@@ -577,7 +588,7 @@ class OrbitBoardView extends ItemView {
     win.clearTimeout(this.idleRefresh);
     this.idleRefresh = win.setTimeout(() => {
       this.idleRefresh = 0;
-      whenIdle(win, () => { if (this.board?.isConnected) this.refreshSafely(true); }, NOTIFY_REFRESH_IDLE_MS);
+      whenIdle(win, () => { if (this.board?.isConnected && this.notifyListing(this.mode, this.plugin.snapshot?.() || null) !== this.drawnListing) this.refreshSafely(true); }, NOTIFY_REFRESH_IDLE_MS);
     }, NOTIFY_REFRESH_SETTLE_MS);
   }
 
@@ -770,6 +781,7 @@ class OrbitBoardView extends ItemView {
   }
 
   renderBody(snapshot, tasks) {
+    this.drawnListing = this.notifyListing(this.mode, snapshot);
     const mode = this.mode, board = this.board;
     const inside = (node, root) => { for (let p = node; p; p = p.parentNode) if (p === root) return true; return false; };
     if (snapshot.loading) return this.renderLoading(board);
@@ -6510,7 +6522,7 @@ const reviewsPanel = {
       return JSON.stringify([row.path, row.state, row.title, row.round, row.updated, row.next, Boolean(row.incomplete), row.reviewers, (row.reviewers || []).map(id => memberLabels.get(id) || ""),
         row.decisionId, comments.get(row.path) || 0, note?.text || "", note?.tone || "", compact, lang]);
     };
-    const groupSpecs = waitingKeys ? this.waitingReviewGroups(shown, requests, waitingKeys, { order, pageSig, comments, listDoc, compact, lang }) : GROUPS.flatMap(([state, icon, tone]) => {
+    const groupSpecs = waitingKeys ? this.waitingReviewGroups(shown, requests, waitingKeys, { order, pageSig, comments, listDoc, compact, lang, snapshot }) : GROUPS.flatMap(([state, icon, tone]) => {
       let items = shown.filter(row => row.state === state), older = 0;
       if (state === "approved") {
         const recent = items.filter(row => now - row.updated <= RECENT || row.path === focus);
@@ -6566,10 +6578,13 @@ const reviewsPanel = {
     this.revealReview();
   },
 
-  waitingReviewGroups(shown, requests, waitingKeys, { order, pageSig, comments, listDoc, compact, lang }) {
+  waitingReviewGroups(shown, requests, waitingKeys, { order, pageSig, comments, listDoc, compact, lang, snapshot }) {
     const waits = row => waitingKeys.has(`page:${row.path}`);
-    const items = [...shown.filter(waits).sort(order).map(page => ({ page })), ...requests.filter(row => waitingKeys.has(`request:${row.id}`)).map(request => ({ request }))];
-    const others = shown.filter(row => !waits(row)).sort(order), [, requestIcon, requestTone] = REQUEST_GROUP, toneOf = row => GROUPS.find(([state]) => state === row.state) || GROUPS[0];
+    const { notifyEntries, joinWaiting, withEntries } = __orbitUse("orbit-board/src/waiting.js"), entries = notifyEntries(this, "reviews", snapshot);
+    let items = [...shown.filter(waits).sort(order).map(page => ({ page })), ...requests.filter(row => waitingKeys.has(`request:${row.id}`)).map(request => ({ request }))], extra = [];
+    if (entries) { const joined = joinWaiting(entries, items, item => [item.page ? `page:${item.page.path}` : `request:${item.request.id}`]); items = joined.items; extra = joined.entries; }
+    const waitingPages = new Set(items.filter(item => item.page).map(item => item.page));
+    const others = shown.filter(row => !waitingPages.has(row)).sort(order), [, requestIcon, requestTone] = REQUEST_GROUP, toneOf = row => GROUPS.find(([state]) => state === row.state) || GROUPS[0];
     const rowOf = item => ({
       rowKey: entry => (entry.page ? `review:${entry.page.path}` : `request:${entry.request.id}`),
       rowSig: entry => (entry.page ? pageSig(entry.page) : JSON.stringify([entry.request.id, entry.request.title, entry.request.reason, entry.request.sender, compact, lang])),
@@ -6580,11 +6595,11 @@ const reviewsPanel = {
       },
       ...item,
     });
-    return [rowOf({
+    return [withEntries(rowOf({
       key: "reviews:@waiting", pageKey: "reviews:@waiting", datasetGroup: "@waiting", title: t("Waiting for me"), tip: t(__orbitUse("orbit-collab-core/notify-sections.js").SECTION_INFO.reviews.describe),
       get icon() { return kindIcon(listDoc.createElement("span"), "inbox", "", "accent"); }, iconKey: "review:inbox:accent", count: items.length, folded: false, items: () => items,
       tail: items.length ? null : body => kit.el(body, "p", "orbit-board-group-note", t("Nothing waits for you here.")), tailSig: items.length ? "" : `nothing:${lang}`,
-    }), ...(others.length ? [rowOf({
+    }), extra, this), ...(others.length ? [rowOf({
       key: "reviews:@others", pageKey: "reviews:@others", datasetGroup: "@others", title: t("Other reviews involving you"),
       get icon() { return kindIcon(listDoc.createElement("span"), "file-check-2", "", "gray"); }, iconKey: "review:file-check-2:gray", count: others.length, folded: true,
       items: () => others.map(page => ({ page })),
@@ -6826,6 +6841,77 @@ function mentionKeysOf(record) {
 
 module.exports = { TODO_SECTIONS, ACTIVITY_SECTIONS, TODO_CATEGORIES, MENTION_CATEGORIES, DISCUSSION_CATEGORIES, NEWS_CATEGORIES, MENTION_REASONS, DISCUSSION_REASONS, ACTIVITY_KINDS,
   SECTION_INFO, LEGACY_SECTIONS, BOARD_PANELS, todoSection, activitySection, legacyPaneOf, topicKey, sectionKeyOf, activityKeysOf, mentionKeysOf };
+
+},
+"orbit-board/src/waiting.js": (module, exports) => {
+"use strict";
+
+const kit = __orbitUse("orbit-collab-core/ui-kit.js");
+const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
+const { itemRow, kindIcon, timeCell } = __orbitUse("orbit-board/src/rows.js");
+
+const ENTRY_ICONS = Object.freeze({ task: "list-checks", decision: "vote", page: "eye", document: "file-text", provided: "git-pull-request", mention: "at-sign", comment: "message-square", edit: "pencil-line" });
+
+function notifyEntries(view, section, snapshot) {
+  const api = (view.app || view.plugin?.app)?.plugins?.plugins?.["orbit-notify"]?.api;
+  let counts = null;
+  try { counts = api?.version === 1 && typeof api.sections === "function" ? api.sections() : null; } catch { counts = null; }
+  const list = counts && counts.actor === snapshot?.actor ? counts.entries?.[section] : null;
+  return Array.isArray(list) ? list : null;
+}
+
+function joinWaiting(entries, items, keysOf) {
+  const byKey = new Map();
+  for (const item of items) for (const key of keysOf(item)) { const list = byKey.get(key); if (list) list.push(item); else byKey.set(key, [item]); }
+  const used = new Set(), rest = [];
+  for (const entry of entries) {
+    let found = null;
+    for (const key of entry.keys || []) { found = (byKey.get(key) || []).find(item => !used.has(item)) || null; if (found) break; }
+    if (found) used.add(found); else rest.push(entry);
+  }
+  return { items: items.filter(item => used.has(item)), entries: rest.sort((a, b) => (b.at || 0) - (a.at || 0) || String(a.id).localeCompare(String(b.id))) };
+}
+
+const entryKey = entry => `notify:${entry.id}`;
+const entrySig = entry => JSON.stringify([entry.id, entry.kind, entry.title, entry.text, entry.sender, entry.at, language()]);
+
+function openEntry(view, entry) {
+  const app = view.app || view.plugin.app;
+  void view.plugin.run("Open item", () => { const api = app?.plugins?.plugins?.["orbit-notify"]?.api; return typeof api?.openItem === "function" ? api.openItem(entry.id) : api?.open?.(); }, null, view);
+}
+
+function fillEntryRow(view, node, entry) {
+  const key = entryKey(entry);
+  node.replaceChildren();
+  node.dataset.entry = entry.id;
+  node.dataset.sig = entrySig(entry);
+  kindIcon(kit.cell(node, "mod-icon orbit-board-cell is-kind"), ENTRY_ICONS[entry.kind] || "bell", t("Orbit notifications"), "accent");
+  const title = kit.cell(node, "mod-title orbit-board-cell is-title");
+  kit.el(title, "span", "orbit-board-title", entry.title || t("Untitled"));
+  if (entry.text) kit.el(title, "span", "orbit-board-entry-text", entry.text);
+  timeCell(node, entry.at);
+  const actions = kit.cell(node, "mod-actions orbit-board-cell is-actions orbit-board-hover-actions");
+  const button = kit.iconButton(actions, { icon: "external-link", label: t("Open item"), size: "small", onClick: () => openEntry(view, entry) });
+  button.dataset.focusKey = `${key}-open`; button.dataset.action = "open";
+  return node;
+}
+
+function renderEntryRow(view, body, entry) {
+  const node = itemRow(body, { focusKey: entryKey(entry), className: "orbit-board-entry", onOpen: () => openEntry(view, entry) });
+  return fillEntryRow(view, node, entry);
+}
+
+function withEntries(spec, entries, view) {
+  if (!entries.length) return spec;
+  const items = spec.items, rowKey = spec.rowKey, rowSig = spec.rowSig, renderRow = spec.renderRow;
+  return { ...spec, count: (spec.count || 0) + entries.length, tail: null, tailSig: "",
+    items: () => [...items(), ...entries.map(entry => ({ entry }))],
+    rowKey: item => (item.entry ? entryKey(item.entry) : rowKey(item)),
+    rowSig: item => (item.entry ? entrySig(item.entry) : rowSig(item)),
+    renderRow: (body, item, ...rest) => (item.entry ? renderEntryRow(view, body, item.entry) : renderRow(body, item, ...rest)) };
+}
+
+module.exports = { notifyEntries, joinWaiting, withEntries, renderEntryRow, fillEntryRow, entryKey, entrySig };
 
 },
 "orbit-board/src/rows.js": (module, exports) => {
@@ -17512,8 +17598,10 @@ const postsPanel = {
     const app = this.app || this.plugin.app, isAdmin = adminState(app).admin;
     const canResolve = typeof service?.resolve === "function";
     const memberLabels = new Map((snapshot.members || []).map(m => [m.id, m.values?.label || ""]));
-    const groups = new Map(), waitingTopics = unread ? shown.filter(topic => unread.has(topicKey(topic))) : [];
-    const browsing = unread ? shown.filter(topic => !unread.has(topicKey(topic))) : shown;
+    const groups = new Map(), entries = unread ? __orbitUse("orbit-board/src/waiting.js").notifyEntries(this, "discussions", snapshot) : null;
+    let waitingTopics = unread ? shown.filter(topic => unread.has(topicKey(topic))) : [], extra = [];
+    if (entries) { const joined = __orbitUse("orbit-board/src/waiting.js").joinWaiting(entries, waitingTopics, topic => [topicKey(topic)]); waitingTopics = joined.items; extra = joined.entries; }
+    const browsing = unread ? shown.filter(topic => !waitingTopics.includes(topic)) : shown;
     if (browsing.length) {
       for (const topic of browsing) {
         const path = documentOf(topic), key = path ? `doc:${path}` : `kind:${topic.section}`;
@@ -17561,7 +17649,7 @@ const postsPanel = {
         renderRow: (body, { topic, place }) => this.renderPostTopic(body, topic, snapshot, comments, place),
       };
     });
-    if (unread) groupSpecs.unshift({
+    if (unread) groupSpecs.unshift(__orbitUse("orbit-board/src/waiting.js").withEntries({
       key: "posts:@waiting", pageKey: "posts:@waiting", datasetGroup: "@waiting", title: t("Waiting for me"), tip: t(__orbitUse("orbit-collab-core/notify-sections.js").SECTION_INFO.discussions.describe),
       icon: "inbox", iconKey: "post:inbox", count: waitingTopics.length, folded: false,
       items: () => waitingTopics.map(topic => ({ topic, place: placeOf(topic) })).sort((a, b) => newest(a.topic.last, b.topic.last)),
@@ -17569,7 +17657,7 @@ const postsPanel = {
       rowSig: ({ topic, place }) => JSON.stringify([topic.topicKind, topic.id, topic.title, topic.last, topic.ghost, resolvedOf(topic), place.lost, true, (topic.comments || []).map(c => [c.id, c.heads, c.values?.deleted, c.values?.resolved]), snapshot.actor, compact, lang]),
       renderRow: (body, { topic, place }) => this.renderPostTopic(body, topic, snapshot, comments, place),
       tail: waitingTopics.length ? null : body => kit.el(body, "p", "orbit-board-group-note", t("Nothing waits for you here.")), tailSig: waitingTopics.length ? "" : `nothing:${lang}`,
-    });
+    }, extra, this));
     syncPanelGroups(this, {
       ...list,
       groups: groupSpecs,
@@ -17928,8 +18016,11 @@ const decisionsPanel = {
     const next = Math.min(...[...this.decisionStates.values()].map(wakeAt).filter(time => time > now));
     if (Number.isFinite(next)) this.decisionTimer = setTimeout(() => { this.decisionCache = null; this.refreshSafely?.(true); }, Math.min(next - now + 50, 2147483647));
     const waitingKeys = this.state.filters.assignee === "@me" ? this.notifyKeys?.("decisions", snapshot) || null : null, waits = record => Boolean(waitingKeys?.has(`decision:${record.id}`));
+    const { notifyEntries, joinWaiting, withEntries } = __orbitUse("orbit-board/src/waiting.js"), decisionEntries = waitingKeys ? notifyEntries(this, "decisions", snapshot) : null;
+    let waitingRecords = records.filter(waits), extraEntries = [];
+    if (decisionEntries) { const joined = joinWaiting(decisionEntries, waitingRecords, record => [`decision:${record.id}`]); waitingRecords = joined.items; extraEntries = joined.entries; }
     const groups = waitingKeys ? [
-      ["@waiting", "Waiting for me", records.filter(waits), "inbox"],
+      ["@waiting", "Waiting for me", waitingRecords, "inbox"],
       ["active", "Open and answered", live.filter(record => !waits(record) && !done(record)), "vote"],
       ["closed", "Closed", live.filter(record => !waits(record) && done(record)), "circle-check"],
       ["archived", "Archived", archived.filter(record => !waits(record)), "archive"],
@@ -17944,7 +18035,7 @@ const decisionsPanel = {
     const canArchive = typeof this.plugin.provider()?.archive === "function", isAdmin = adminState(app).admin;
     const memberLabels = new Map((snapshot.members || []).map(m => [m.id, m.values?.label || ""]));
     const olderCount = narrowed ? 0 : older;
-    const groupSpecs = !records.length && !older && !waitingKeys ? [] : groups.flatMap(([id, label, items, icon]) => {
+    const built = !records.length && !older && !waitingKeys ? [] : groups.flatMap(([id, label, items, icon]) => {
       const showOlder = id === "closed" && older, nothing = id === "@waiting" && !items.length;
       if (!items.length && !showOlder && !nothing) return [];
       const order = id === "archived" ? (a, b) => String(b.archived?.at || "").localeCompare(String(a.archived?.at || "")) || byTitle(a, b)
@@ -17983,6 +18074,7 @@ const decisionsPanel = {
         tailSig: nothing ? JSON.stringify(["nothing", lang]) : showOlder ? JSON.stringify([olderCount, narrowed, lang]) : "",
       }];
     });
+    const groupSpecs = built.map(spec => (spec.datasetGroup === "@waiting" ? withEntries(spec, extraEntries, this) : spec));
     syncPanelGroups(this, {
       mode: "decisions", cols: "20px minmax(0, 1fr) 188px 52px 64px", compact, className: "is-decisions",
       groups: groupSpecs,
@@ -22272,7 +22364,7 @@ const mentionsPanel = {
     };
     const renderRow = (body, { record, depth }) => this.renderMentionRow(body, record, snapshot, Math.min(MAX_DEPTH, record.source?.depth ?? depth), timeOf(record.id), docTaskCounts, sharedLinkRefusal, accessOf(record));
     this.mentionPaged = Boolean(keys);
-    const groupSpecs = keys ? this.waitingMentionGroups(tasks, { rowSig, renderRow, lang }) : !tasks.length ? [] : ordered.map(({ path, records }) => {
+    const groupSpecs = keys ? this.waitingMentionGroups(tasks, { rowSig, renderRow, lang, snapshot }) : !tasks.length ? [] : ordered.map(({ path, records }) => {
       const first = records[0], folder = path.split("/").slice(0, -1).join("/");
       const editable = first.source && !first.source.managed && canUpdateDoc;
       return {
@@ -22305,13 +22397,19 @@ const mentionsPanel = {
     });
   },
 
-  waitingMentionGroups(tasks, { rowSig, renderRow, lang }) {
+  waitingMentionGroups(tasks, { rowSig, renderRow, lang, snapshot }) {
     const flat = records => [...records].sort((a, b) => String(a.source?.path || "").localeCompare(String(b.source?.path || "")) || (a.source?.line || 0) - (b.source?.line || 0)).map(record => ({ record, depth: 0 }));
-    const waiting = tasks.filter(record => this.mentionsUnread.has(record.id)), rest = tasks.filter(record => !this.mentionsUnread.has(record.id));
+    const { notifyEntries, joinWaiting, withEntries } = __orbitUse("orbit-board/src/waiting.js"), entries = notifyEntries(this, "mentions", snapshot);
+    let waiting = tasks.filter(record => this.mentionsUnread.has(record.id)), extra = [];
+    if (entries) {
+      const joined = joinWaiting(entries, waiting, record => __orbitUse("orbit-collab-core/notify-sections.js").mentionKeysOf(record));
+      waiting = joined.items; extra = joined.entries; this.mentionsUnread = new Set(waiting.map(record => record.id));
+    }
+    const rest = tasks.filter(record => !this.mentionsUnread.has(record.id));
     const spec = (key, title, icon, records, extra) => ({ key: `mentions:${key}`, pageKey: `mentions:${key}`, datasetGroup: key, title: t(title), icon, iconKey: icon, count: records.length,
       items: () => flat(records), rowKey: ({ record }) => record.id, rowSig, renderRow, ...extra });
-    return [spec("@waiting", "Waiting for me", "inbox", waiting, { folded: false, tip: t(__orbitUse("orbit-collab-core/notify-sections.js").SECTION_INFO.mentions.describe),
-      tail: waiting.length ? null : body => kit.el(body, "p", "orbit-board-group-note", t("Nothing waits for you here.")), tailSig: waiting.length ? "" : `nothing:${lang}` }),
+    return [withEntries(spec("@waiting", "Waiting for me", "inbox", waiting, { folded: false, tip: t(__orbitUse("orbit-collab-core/notify-sections.js").SECTION_INFO.mentions.describe),
+      tail: waiting.length ? null : body => kit.el(body, "p", "orbit-board-group-note", t("Nothing waits for you here.")), tailSig: waiting.length ? "" : `nothing:${lang}` }), extra, this),
     ...(rest.length ? [spec("@history", "Mentions not yet turned into tasks", "at-sign", rest, { folded: true })] : [])];
   },
 
@@ -25362,6 +25460,7 @@ const { taskPlace } = __orbitUse("orbit-collab-core/relevance.js");
 const { NATURAL } = __orbitUse("orbit-board/src/view-options.js");
 
 const sectionInfo = () => __orbitUse("orbit-collab-core/notify-sections.js").SECTION_INFO;
+const waitingModule = () => __orbitUse("orbit-board/src/waiting.js");
 const WAITING_TASK_GROUPS = Object.freeze([["@waiting", "Waiting for me", "inbox"], ["@others", "In progress or waiting for others", "loader"], ["@done", "Done", "circle-check"], ["@archived", "Archived", "archive"]]);
 const INTERACTIVE = "a, button, input, select, textarea, label, summary, .orbit-board-discussion-slot, .internal-link, .external-link, .tag, .orbit-person";
 const INTO = 0.5;
@@ -25539,22 +25638,23 @@ const tasksPanel = {
   renderTasks(tasks, snapshot) {
     const layout = this.layout;
     if (layout === "whiteboard") { this.renderWhiteboard(tasks, snapshot); return; }
-    const groups = this.taskGroups(tasks, snapshot, layout === "table");
+    const groups = this.taskGroups(tasks, snapshot, layout === "table", layout === "list");
     if (layout === "board") this.renderLanes(groups, snapshot);
     else this.renderTaskRows(groups, snapshot, layout);
   },
 
-  taskGroups(tasks, snapshot, flat = false) {
+  taskGroups(tasks, snapshot, flat = false, related = true) {
     const field = flat ? "none" : this.state.groupBy, members = new Set(memberEntries(snapshot).map(([id]) => id));
     const idx = taskIndexOf(snapshot.tasks);
     const all = idx ? idx.byId : new Map(snapshot.tasks.map(record => [record.id, record]));
     const layer = this.editLayer;
     const shown = layer ? tasks.map(record => layer.apply(record.id, record)) : tasks;
     pruneEditMirror(this);
-    const waiting = !flat && this.state.filters.assignee === "@me" ? this.notifyKeys?.("tasks", snapshot) || null : null;
-    const entries = waiting ? WAITING_TASK_GROUPS : flat ? [["", "", null]] : this.groupEntries(snapshot, true, shown);
+    const waiting = related && !flat && this.state.filters.assignee === "@me" ? this.notifyKeys?.("tasks", snapshot) || null : null;
+    const entries = waiting ? waitingModule().notifyEntries(this, "tasks", snapshot) : null;
+    const groupEntries = waiting ? WAITING_TASK_GROUPS : flat ? [["", "", null]] : this.groupEntries(snapshot, true, shown);
     const buckets = new Map();
-    for (let i = 0; i < entries.length; i++) buckets.set(entries[i][0], []);
+    for (let i = 0; i < groupEntries.length; i++) buckets.set(groupEntries[i][0], []);
     for (let i = 0; i < shown.length; i++) {
       const task = shown[i];
       if (waiting) {
@@ -25583,7 +25683,14 @@ const tasksPanel = {
         buckets.get(task.values[field] || "")?.push(task);
       }
     }
-    return entries.map(([key, label, icon]) => {
+    let extra = [];
+    if (entries) {
+      const joined = waitingModule().joinWaiting(entries, buckets.get("@waiting"), task => [`task:${task.id}`]);
+      buckets.get("@others").push(...buckets.get("@waiting").filter(task => !joined.items.includes(task)));
+      buckets.set("@waiting", joined.items);
+      extra = joined.entries;
+    }
+    return groupEntries.map(([key, label, icon]) => {
       const other = !flat && field === "assignee" && key === OTHER_ASSIGNEES;
       const records = buckets.get(key) || [];
       const ids = new Set(), childCount = new Map(), siblings = new Map();
@@ -25606,8 +25713,11 @@ const tasksPanel = {
           parent: !depth && record.values.parentId && record.values.parentId !== record.id ? all.get(record.values.parentId) || null : null });
         if (folded) hiddenBelow = depth;
       }
-      if (waiting) return { key, name: t(label), icon, other: true, fixed: true, history: key === "@done" || key === "@archived", items, count: records.length,
-        note: key === "@waiting" && !records.length ? t("Nothing waits for you here.") : "", tip: key === "@waiting" ? t(sectionInfo().tasks.describe) : "" };
+      if (waiting) {
+        const notes = key === "@waiting" ? extra.map(entry => ({ record: { id: waitingModule().entryKey(entry), values: {}, heads: [] }, entry, depth: 0, children: 0, folded: false, groupKey: key, siblings: [], parent: null })) : [];
+        return { key, name: t(label), icon, other: true, fixed: true, history: key === "@done" || key === "@archived", items: [...items, ...notes], count: records.length + notes.length,
+          note: key === "@waiting" && !records.length && !notes.length ? t("Nothing waits for you here.") : "", tip: key === "@waiting" ? t(sectionInfo().tasks.describe) : "" };
+      }
       return { key, name: flat ? "" : this.groupName(key, label), icon, other, items, count: records.length };
     });
   },
@@ -25779,6 +25889,7 @@ const tasksPanel = {
   },
 
   rowSignature(item, ctx) {
+    if (item.entry) { item.model = null; return waitingModule().entrySig(item.entry); }
     item.model = this.rowModel(item, ctx);
     return JSON.stringify(item.model);
   },
@@ -25839,6 +25950,7 @@ const tasksPanel = {
   },
 
   makeTaskRow(body, item, ctx) {
+    if (item.entry) { const node = waitingModule().renderEntryRow(this, body, item.entry); node.orbitItem = item; return node; }
     const row = kit.el(body, "div", "orbit-ui-row is-action orbit-board-row orbit-board-task-row");
     row.setAttribute("role", ctx.layout === "table" ? "row" : "listitem"); row.tabIndex = 0;
     row.dataset.action = "open-task";
@@ -25876,6 +25988,7 @@ const tasksPanel = {
   },
 
   fillTaskRow(row, item, ctx) {
+    if (item.entry) { waitingModule().fillEntryRow(this, row, item.entry); row.orbitItem = item; return; }
     keepFocus(row, () => this.drawTaskRow(row, item, ctx));
   },
 
@@ -28504,6 +28617,9 @@ module.exports = {
 module.exports = {
   "Dismiss": "\u5173\u95ed\u63d0\u793a",
   "Related to me": "\u4e0e\u6211\u76f8\u5173",
+  "Orbit notifications": "Orbit \u901a\u77e5",
+  "Open item": "\u6253\u5f00\u6761\u76ee",
+  "Untitled": "\u672a\u547d\u540d",
   "This board link names an unknown list.": "\u6b64\u770b\u677f\u94fe\u63a5\u6307\u5b9a\u4e86\u4e0d\u5b58\u5728\u7684\u5217\u8868\u3002",
   "Section": "\u7ae0\u8282",
   "List": "\u5217\u8868",

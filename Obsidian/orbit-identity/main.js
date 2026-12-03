@@ -23776,7 +23776,7 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
     case "lifecycle.impact": return plugin.referencesService().impact({ action: args.action ?? "archive", paths: args.paths, choices: args.choices ?? {} });
     case "lifecycle.scan": return plugin.referencesService().scan();
     case "lifecycle.collect": return plugin.referencesService().collect({ dryRun: args.dryRun ?? true });
-    case "lifecycle.retry": return plugin.referencesService().retry(args.operation);
+    case "lifecycle.retry": return plugin.referencesService().retry(args.operationId);
     case "lifecycle.settle": return plugin.referencesService().settle({ choices: args.choices ?? {}, dryRun: args.dryRun ?? true, agent: args.agent ?? null });
     case "document.archive": return plugin.referencesService().apply({ action: "archive", paths: args.paths, choices: args.choices ?? {}, to: args.to ?? "", dryRun: args.dryRun ?? true, agent: args.agent ?? null });
     case "document.delete": return plugin.referencesService().apply({ action: "delete", paths: args.paths, choices: args.choices ?? {}, dryRun: args.dryRun ?? true, agent: args.agent ?? null });
@@ -23848,7 +23848,7 @@ const OPERATION_FIELDS = Object.freeze({
   "lifecycle.impact": Object.freeze(["action", "paths", "choices"]),
   "lifecycle.scan": Object.freeze([]),
   "lifecycle.collect": Object.freeze(["dryRun"]),
-  "lifecycle.retry": Object.freeze(["operation"]),
+  "lifecycle.retry": Object.freeze(["operationId"]),
   "lifecycle.settle": Object.freeze(["choices", "dryRun", "agent"]),
 });
 
@@ -24043,7 +24043,7 @@ function computeReminders({ actor, tasks = [], decisions = [], ballots = [], com
     if (candidate ? !mentionRelated(record, actor, { converted, assignedDocuments: record.source?.structure === "document" ? null : assignedDocuments }) : !taskRelated(record, actor)) continue;
     const submitted = !candidate && record.values.status === "in-review" && typeof owner === "string" && owner !== "";
     let starts = null;
-    const since = category => { if (candidate) return {}; starts ||= restarts().taskStartsOf(record, actor, history(record.id)); return restarts().sinceField(restarts().taskSince(starts, category)); };
+    const since = category => { if (candidate) return {}; starts ||= restarts().taskStartsOf(record, actor, Array.isArray(record.history) && record.history.length ? null : history(record.id)); return restarts().sinceField(restarts().taskSince(starts, category)); };
     if (submitted && owner === actor) add("task", record, ACCEPTANCE, [record.id, "acceptance"], "assignment", undefined, since("assignment"));
     if (!candidate && !assigned.includes(actor)) continue;
     if (record.source?.structure === "document" && record.values.documentReview && !reviewed.has(record.source.path)) add("task", record, "Document review pending", [record.id, "document-review"], "document-review", undefined, since("document-review"));
@@ -32401,6 +32401,9 @@ module.exports = {
 module.exports = {
   "Dismiss": "\u5173\u95ed\u63d0\u793a",
   "Related to me": "\u4e0e\u6211\u76f8\u5173",
+  "Orbit notifications": "Orbit \u901a\u77e5",
+  "Open item": "\u6253\u5f00\u6761\u76ee",
+  "Untitled": "\u672a\u547d\u540d",
   "This board link names an unknown list.": "\u6b64\u770b\u677f\u94fe\u63a5\u6307\u5b9a\u4e86\u4e0d\u5b58\u5728\u7684\u5217\u8868\u3002",
   "Section": "\u7ae0\u8282",
   "List": "\u5217\u8868",
