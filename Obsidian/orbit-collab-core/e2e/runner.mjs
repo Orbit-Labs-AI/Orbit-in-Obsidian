@@ -128,6 +128,12 @@ export function devicesOf(chosen) {
   return [...new Set(chosen.flatMap(scenario => scenario.devices))].sort((a, b) => rank(a) - rank(b));
 }
 
+export function launchesOf(chosen, { from = null, compare = null } = {}) {
+  if (compare) return [{ side: 'before', ref: compare, scenarios: chosen }, { side: 'after', ref: null, scenarios: chosen }];
+  if (from) return chosen.map(scenario => ({ side: null, ref: null, scenarios: [scenario] }));
+  return [{ side: null, ref: null, scenarios: chosen }];
+}
+
 export function exitCodeOf({ statuses = [], teardownVerified = true, harnessError = false, signal = null } = {}) {
   if (signal) return 128 + (SIGNAL_NUMBERS[signal] || 0);
   if (harnessError || !teardownVerified || statuses.includes('FAIL')) return EXIT_FAILED;

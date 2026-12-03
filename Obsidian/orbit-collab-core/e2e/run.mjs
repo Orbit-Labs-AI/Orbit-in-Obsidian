@@ -8,7 +8,7 @@ import { Host, onInterrupt, emergencyKill } from './host.mjs';
 import { syncNow, waitSynced, buildOf, DIAGNOSTICS_RING_FALLBACK } from './lib.mjs';
 import {
   USAGE, EXIT_USAGE, DEVICE_LOGINS, parseArguments, argumentProblems, loadScenarios, chooseScenarios, environmentOf, devicesOf,
-  exitCodeOf, settleAll, createInterruptHandler, pruneResults, runScenarios,
+  exitCodeOf, settleAll, createInterruptHandler, pruneResults, runScenarios, launchesOf,
 } from './runner.mjs';
 import { createPerfRecorder, comparePerf, perfTable, machineInfo, PERF_CAVEATS } from './perf.mjs';
 import { PROBE_SCRIPT } from './probe.mjs';
@@ -93,7 +93,7 @@ async function recordStart(host, side, tag) {
   say(`${tag}${host.name}: start — Notify ${start.notify}; guide ${JSON.stringify(start.guide)}; ${start.records.length} warnings or errors in ${start.ring} records${full}`);
 }
 
-async function runSide({ side, ref }) {
+async function runSide({ side, ref, scenarios }) {
   const tag = side ? `${side}: ` : '', label = side || 'after';
   const sideReport = { ref: ref || null, env: null, setup: {}, teardown: [] };
   if (side) report.sides[side] = sideReport;
@@ -101,7 +101,7 @@ async function runSide({ side, ref }) {
   const hosts = {};
   let env = null;
   try {
-    env = await createEnv({ devices: devices.map(name => ({ name, login: DEVICE_LOGINS[name] || name })), syncJsonFile: options.syncJson, fixture: options.fixture, from: options.from, buildRef: ref });
+    env = await createEnv({ devices: devicesOf(scenarios).map(name => ({ name, login: DEVICE_LOGINS[name] || name })), syncJsonFile: options.syncJson, fixture: options.fixture, from: options.from, buildRef: ref });
     sideReport.env = env.root;
     if (!side) report.env = env.root;
     const started = env.from ? `, starting on ${env.from}` : env.buildRef ? `, the build of ${env.buildRef}` : '';
@@ -113,7 +113,7 @@ async function runSide({ side, ref }) {
     const baselines = {};
     for (const host of Object.values(hosts)) baselines[host.name] = await host.captureBaseline();
     const recorder = perfRun ? createPerfRecorder({ side: label }) : null;
-    const { entries, notRun } = await runScenarios(chosen, {
+    const { entries, notRun } = await runScenarios(scenarios, {
       hosts, say, runSignal: runAbort.signal,
       reset: host => host.restoreBaseline(baselines[host.name]),
       context: { env, results, setup: sideReport.setup, side: label, perf: recorder },
@@ -140,10 +140,9 @@ async function runSide({ side, ref }) {
   }
 }
 
-const sides = options.compare ? [{ side: 'before', ref: options.compare }, { side: 'after', ref: null }] : [{ side: null, ref: null }];
-for (const side of sides) {
+for (const launch of launchesOf(chosen, options)) {
   if (runAbort.signal.aborted) break;
-  await runSide(side);
+  await runSide(launch);
 }
 
 if (perfRun) {

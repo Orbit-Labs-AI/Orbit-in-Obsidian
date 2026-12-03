@@ -1,5 +1,5 @@
 import { utimes, mkdir, writeFile } from 'node:fs/promises';
-import { syncNow, waitSynced, writeNote, readDisk, exists, diskPath, git, sleep, openAndPlaceCursor, clickElement } from '../lib.mjs';
+import { syncNow, waitSynced, writeNote, readDisk, exists, diskPath, git, sleep, clickElement } from '../lib.mjs';
 
 const FOLDER = '产品与研发/示例项目/', NOTE = '产品与研发/示例项目/属性示例.md', LOCKED = '产品与研发/示例项目/项目说明.md';
 const BODY = '\n## 说明\n\n正文在规范属性前后保持一字不差。\n\n- 第一条\n- 第二条\n';
@@ -82,10 +82,26 @@ export default {
     const soft = await editorState(bob1, LOCKED);
     ctx.check('with enforce off the bar shows on bob1', soft?.bar === true, soft);
     ctx.check('with enforce off the editor on bob1 is writable', soft?.readOnly === false, soft);
-    await openAndPlaceCursor(bob1, LOCKED, '验证通知');
-    const typed = await bob1.eval(() => { const editor = window.app.workspace.activeEditor?.editor; if (!editor) return false; editor.replaceSelection('\n- bob 补充的一条'); return editor.getValue().includes('bob 补充的一条'); });
-    ctx.check('bob can still type in the note', typed);
-    await sleep(2500); await syncNow(bob1); await syncNow(maint);
+    const typed = await bob1.eval(async locked => {
+      const file = window.app.vault.getAbstractFileByPath(locked);
+      if (!file) return { error: 'no file' };
+      const leaf = window.app.workspace.getLeaf('tab');
+      await leaf.openFile(file, { active: true, state: { mode: 'source' } });
+      await new Promise(resolve => setTimeout(resolve, 400));
+      const view = leaf.view, editor = view?.editor, mode = view?.getMode?.() ?? null;
+      if (!editor || mode !== 'source') return { error: 'no source editor', mode };
+      const lines = editor.getValue().split('\n'), at = lines.findIndex(line => line.includes('验证通知')), line = at >= 0 ? at : lines.length - 1;
+      editor.focus(); editor.setCursor({ line, ch: editor.getLine(line).length });
+      editor.replaceSelection('\n- bob 补充的一条');
+      await view.save?.();
+      return { ok: editor.getValue().includes('bob 补充的一条'), mode };
+    }, LOCKED);
+    ctx.check('bob can still type in the note', typed?.ok === true, typed);
+    const bobDevice = ctx.device('bob1');
+    const saved = await until(async () => ((await readDisk(bobDevice, LOCKED)) || '').includes('bob 补充的一条') || null, 20, 500);
+    ctx.check('bob\'s line reaches the note on bob1\'s disk', Boolean(saved));
+    const committed = await until(async () => { await syncNow(bob1); const line = (await git(bobDevice, ['log', '-1', '--format=%ae', '--', LOCKED])).trim(); return line.startsWith('bob@') || line.includes('+bob@') ? line : null; }, 10, 1000);
+    ctx.check('Orbit Sync on bob1 commits bob\'s change of the note', Boolean(committed), committed || await bob1.eval(() => window.app.plugins.plugins['orbit-sync']?.api?.status?.() ?? null));
     const enforced = await maint.eval(async () => { await window.app.plugins.plugins['orbit-identity'].api.access.setEnforce(true); return window.app.plugins.plugins['orbit-identity'].api.access.enforce(); });
     ctx.check('maint turns enforce on', enforced === true);
     await syncNow(maint);
@@ -94,7 +110,9 @@ export default {
     ctx.check('the bar still shows on bob1', locked?.bar === true, locked);
     const own = await editorState(maint, LOCKED);
     ctx.check('the same note is writable on maint', own?.readOnly === false && own.bar === false, own);
-    const history = await maint.eval(async folder => { const page = await window.app.plugins.plugins['orbit-identity'].api.access.history(folder); return page.sessions.map(session => ({ login: session.login, access: session.access, notes: session.notes.map(note => note.path) })); }, FOLDER);
+    const readHistory = () => maint.eval(async folder => { const page = await window.app.plugins.plugins['orbit-identity'].api.access.history(folder); return page.sessions.map(session => ({ login: session.login, access: session.access, notes: session.notes.map(note => note.path) })); }, FOLDER);
+    let history = await readHistory();
+    for (let round = 0; round < 10 && !history.some(session => session.login === 'bob' && session.notes.includes(LOCKED)); round += 1) { await syncNow(bob1); await syncNow(maint); await sleep(1000); history = await readHistory(); }
     ctx.check('the folder\'s history lists maint\'s editing sessions', history.some(session => session.login === 'maint' && !session.access), history.slice(0, 6));
     ctx.check('the folder\'s history lists bob\'s editing session', history.some(session => session.login === 'bob' && session.notes.includes(LOCKED)), history.slice(0, 6));
     ctx.check('the rule change shows as a permission change', history.some(session => session.access), history.slice(0, 6));

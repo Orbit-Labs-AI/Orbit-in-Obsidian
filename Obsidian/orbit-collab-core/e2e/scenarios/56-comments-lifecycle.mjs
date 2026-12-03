@@ -46,7 +46,7 @@ export default {
       return a && b && a.path === RENAMED && b.path === RENAMED ? { a, b } : null;
     }, { tries: 15, waitMs: 1500 });
     const oldPath = { maint: await find(maint, id, { path: NOTE }), bob: await find(bob, id, { path: NOTE }) };
-    ctx.check('after a rename the thread is listed under the new path on both devices and no longer under the old one', Boolean(renamed) && renamed.a.document.state === 'live' && renamed.b.document.state === 'live' && !oldPath.maint && !oldPath.bob, { renamed, oldPath });
+    ctx.check('after a rename the thread is listed under the new path on both devices, and a query by the old path finds it through the move at the new path', Boolean(renamed) && renamed.a.document.state === 'live' && renamed.b.document.state === 'live' && oldPath.maint?.path === RENAMED && oldPath.bob?.path === RENAMED, { renamed, oldPath });
     const margin = await marginHas(bob, RENAMED, id);
     ctx.check('the other device opens the renamed page and its margin shows the thread', margin.shown === true, margin);
 
