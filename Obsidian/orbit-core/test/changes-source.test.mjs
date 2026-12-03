@@ -108,6 +108,17 @@ describe("the changes view with a history source of the edition", () => {
     assert.equal(stub.calls.disposed, 1);
   });
 
+  it("paints the counts of a change that is also the only change since the last look into both rows", async () => {
+    const changes = [{ path: NOTE, oldPath: NOTE, base: "git:a", head: "working:5", editor: "working", at: "2026-12-02T10:00:00.000Z", firstAt: "2026-12-02T10:00:00.000Z", commits: 0 }];
+    const stub = stubSource(changes, { "working:5": { before: "one\n", after: "one\ntwo\n" } });
+    const { open } = setup({ source: stub.source, lanes: LANES });
+    const view = await open();
+    const rows = [...view.rail.querySelectorAll(".orbit-changes-node-row")];
+    assert.deepEqual(rows.map(row => row.dataset.key === "since" ? "since" : "change"), ["since", "change"]);
+    for (const row of rows) assert.ok(row.querySelector(".orbit-changes-stats .is-added")?.textContent === "+1", `${row.dataset.key} shows its counts`);
+    await view.onClose();
+  });
+
   it("shows the source's own empty state and its notes", async () => {
     const stub = stubSource([], {}, { state: { git: "no-repository" } });
     const { open } = setup({ source: stub.source, lanes: LANES });
