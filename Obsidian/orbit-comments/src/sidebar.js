@@ -186,17 +186,40 @@ class SidebarCard {
     el.className = "orbit-comments-card"; el.dataset.topicId = id; el.setAttribute("role", "listitem"); el.tabIndex = 0;
     this.top = node(el, "div", "orbit-comments-card-top");
     this.quote = node(el, "div", "orbit-comments-card-quote orbit-ui-markdown");
-    this.people = node(el, "div", "orbit-comments-card-people");
     this.thread = node(el, "div", "orbit-comments-card-thread");
     const actions = node(el, "div", "orbit-comments-card-actions");
+    this.replyButton = kit.button(actions, { label: t("Reply"), icon: "reply", variant: "quiet", size: "small", onClick: () => this.reply() });
+    this.replyButton.dataset.action = "reply-thread";
+    this.resolveButton = kit.button(actions, { label: t("Mark as resolved"), icon: "check-circle-2", variant: "quiet", size: "small", onClick: () => this.toggleResolved() });
+    this.resolveButton.dataset.action = "resolve";
     this.reveal = kit.button(actions, { label: t("Show in the note"), icon: "locate", variant: "quiet", size: "small", onClick: () => this.open() });
     this.reveal.dataset.action = "reveal";
     el.addEventListener("click", event => { if (!interactive(event.target) && !event.defaultPrevented) this.open(); });
     el.addEventListener("keydown", event => { if (event.target === el && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); this.open(); } });
   }
   open() { this.view.focusId = this.id; this.view.markFocus(); void this.view.plugin.run(() => this.view.plugin.reveal({ topicId: this.id })); }
+  reply() { this.discussion?.reply?.(this.id); }
+  toggleResolved() {
+    const plugin = this.view.plugin, thread = this.thread_;
+    if (!thread) return;
+    void plugin.run(async () => {
+      const api = plugin.requireProvider(), record = api.get("comment", this.id);
+      if (!record) throw new Error(t("This item no longer exists. Refresh to see the current list."));
+      let revision = {};
+      try { revision = api.comments.revision("document", this.id); } catch { revision = {}; }
+      await api.comments.resolve(this.id, !record.values.resolved, { ...revision, expectedHeads: [...record.heads] });
+    });
+  }
   update(thread, api) {
-    const root = thread.comments[0], state = stateOf(thread), members = api?.getMembers?.() || [];
+    const root = thread.comments[0], state = stateOf(thread), members = api?.getMembers?.() || [], actor = api?.getActor?.() || "";
+    this.thread_ = thread;
+    const canResolve = Boolean(root) && (root.author === actor || Boolean(api?.isAdmin?.(actor)));
+    const resolved = thread.state === "resolved";
+    this.resolveButton.hidden = !canResolve || root?.conflicted;
+    const resolveLabel = this.resolveButton.querySelector(".orbit-ui-btn-label");
+    if (resolveLabel) resolveLabel.textContent = t(resolved ? "Reopen" : "Mark as resolved");
+    this.resolveButton.setAttribute("aria-label", t(resolved ? "Reopen" : "Mark as resolved"));
+    this.replyButton.hidden = resolved || thread.anchor.status === "deleted";
     const key = JSON.stringify([state, thread.anchor.quote, thread.anchor.original, thread.anchor.headings, thread.anchor.startLine, thread.anchor.endLine, thread.anchor.fallback, root?.authors, root?.agent, root?.author, root?.createdAt, thread.anchor.mode]);
     if (key !== this.key) {
       this.key = key;
@@ -211,13 +234,10 @@ class SidebarCard {
       this.quote.hidden = !shown;
       this.quote.classList.toggle("is-original", !thread.anchor.quote && Boolean(thread.anchor.original));
       if (shown) { this.preview ||= liveMarkdown(this.view.app, this.view, this.quote, thread.path); void this.preview.update(shown); }
-      this.people.replaceChildren();
-      try { api?.renderPerson?.(this.people, root?.author || "", { members }); } catch {}
-      if (root?.agent) agentTags().renderAgentTags(this.people, { agent: root.agent, authors: root.authors, members });
-      else node(this.people, "span", "orbit-comments-card-author").textContent = discussion().labelOf(members, root?.author || "");
-      this.el.setAttribute("aria-label", [t(STATE_LABELS[state]), meta.textContent, shown ? shown.slice(0, 120) : ""].filter(Boolean).join(", "));
+      const who = root?.agent ? agentTags().agentTagsLabel(root.agent, root.authors) : discussion().labelOf(members, root?.author || "");
+      this.el.setAttribute("aria-label", [t(STATE_LABELS[state]), who, meta.textContent, shown ? shown.slice(0, 120) : ""].filter(Boolean).join(", "));
     }
-    if (!this.discussion) this.discussion = this.view.plugin.renderDiscussion(this.thread, { owner: this.view, topicKind: "document", topicId: this.id, sourcePath: thread.path, drafts: this.view.plugin.drafts, collapsed: true, peek: 2, foldStyle: "link" });
+    if (!this.discussion) this.discussion = this.view.plugin.renderDiscussion(this.thread, { owner: this.view, topicKind: "document", topicId: this.id, sourcePath: thread.path, drafts: this.view.plugin.drafts, initiallyOpen: true, collapsed: false, peek: 3, pinRoot: true, foldStyle: "link" });
   }
   dispose() {
     try { if (typeof this.discussion === "function") this.discussion(); else this.discussion?.dispose?.(); } catch {}

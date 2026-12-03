@@ -314,7 +314,9 @@ body .orbit-discussion button.orbit-ui-btn.orbit-discussion-start:hover .orbit-d
 .orbit-comments-card-quote :is(img, video, svg) { max-width: 100%; max-height: 120px; }
 .orbit-comments-card-quote > :first-child { margin-top: 0; }
 .orbit-comments-card-author { font-size: var(--font-ui-small); font-weight: var(--orbit-ui-weight-strong, 600); }
-.orbit-comments-card-actions { display: flex; justify-content: flex-end; }
+.orbit-comments-card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--orbit-ui-space-2, 4px); }
+.orbit-comments-card-thread .orbit-discussion { margin: 0; }
+.orbit-comments-card-thread .orbit-discussion-composer { margin-block-start: var(--orbit-ui-space-3, 6px); }
 @media (prefers-reduced-motion: reduce) { .orbit-comments-card { transition: none; } }
 .orbit-comments-structure-box { position: fixed; inset-block-start: 0; inset-inline-start: 0; z-index: var(--layer-popover, 30); box-sizing: border-box; border: 2px solid var(--interactive-accent); border-radius: var(--orbit-ui-radius-m, 8px); background: hsla(var(--interactive-accent-hsl), .06); pointer-events: none; transition: transform var(--orbit-ui-fast, 100ms) ease; }
 .orbit-comments-structure-box[hidden] { display: none; }
