@@ -76,6 +76,8 @@ A selection may run across paragraphs, headings, lists, code blocks, tables, ima
 
 ### Settings
 
+**Comment format** (maintainers): until the team turns on comment format 2, the authors and agents of comments are kept beside the records, so members on older builds keep working. The section lists each member's devices and whether their build reads format 2; **Turn on comment format 2** writes the authors list (for example `["agent", "alice"]`) and the agent into every new comment and reply from then on, and asks again while a recently seen device has not updated. It cannot be turned off; older comments keep their format.
+
 **Settings → Orbit Comments**, stored in `<config>/plugins/orbit-comments/data.json`. Changes apply at once. Where [Orbit Sync](../orbit-sync/README.md) shares this plugin's settings as team settings, the maintainers' values reach every member and apply live, without reloading the plugin (`onExternalSettingsChange`); on a member's device the settings tab says **Team settings · managed by @…** and the controls are disabled (keys the team policy keeps local stay editable). Without Orbit Sync the settings stay on this device; do not share the file any other way.
 
 | Setting | Default | Behavior |

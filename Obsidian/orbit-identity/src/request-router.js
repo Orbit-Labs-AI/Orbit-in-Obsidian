@@ -73,6 +73,8 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
     case "comment.post": return commentsWith(commentsProvider, plugin, "post").post(args);
     case "comment.reply": return commentsWith(commentsProvider, plugin, "reply").reply(args);
     case "comment.state": return commentsWith(commentsProvider, plugin, "setState").setState(args);
+    case "comment.format.get": return require("../../orbit-collab-core/comment-format").commentFormatInfo(plugin);
+    case "comment.format.set": return require("../../orbit-collab-core/comment-format").setCommentFormat(plugin, args);
     case "reminders.list": {
       await remindersStarted(plugin);
       const accept = new Set(Array.isArray(args.accept) ? args.accept.filter(item => typeof item === "string") : []);

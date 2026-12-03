@@ -39,8 +39,10 @@ const {
 
 const JOURNAL_OPTIONS = Object.freeze([
   "adapter", "actor", "onChange", "externalTask", "externalDocument", "fileStat", "limits", "checkIgnore", "team", "isAdmin",
-  "logger", "configDir", "storeEvents", "nextFrame",
+  "logger", "configDir", "storeEvents", "nextFrame", "comments",
 ]);
+const commentRecords = () => require("./comment-records");
+const COMMENT_FORMAT_OFF = "Comment format 2 is off for the team. A maintainer turns it on in Orbit Comments' settings.";
 const JOURNAL_FILE = /^[0-9a-f-]{36}\.json$/;
 const PACK_FILE = /^[0-9a-f-]{36}(?:\.index)?\.json$/;
 const PACK_TEMPORARY = /^[0-9a-f-]{36}(?:\.index)?\.json\.tmp$/;
@@ -98,6 +100,7 @@ class Journal {
     this.nextWarm = null; this.warmBatches = new Map(); this.warmFailures = new Map(); this.overlays = new WeakMap(); this.signatureParts = null;
     this.adminReceipts = new Map();
     this.team = typeof team === "function" ? team : () => null;
+    this.comments = typeof options.comments === "function" ? options.comments : () => null;
     this.onChange = onChange;
     this.externalTask = externalTask;
     this.externalDocument = externalDocument;
@@ -176,6 +179,7 @@ class Journal {
     return this.receiptIndex.map.get(key) || NONE;
   }
   teamSettings() { try { return teamOf(this.team()); } catch { return teamOf(null); } }
+  commentFormat() { try { return this.comments()?.format === commentRecords().COMMENT_FORMAT ? commentRecords().COMMENT_FORMAT : 1; } catch { return 1; } }
   notices() { return clone([...this.notes, ...this.passNotes]); }
   list(kind) {
     if (this.byKind?.source !== this.records) {
@@ -1209,6 +1213,7 @@ class Journal {
     if (kind === "decision") patch = this.decisionPatch(patch, previous);
     ensure(Object.keys(patch).length > 0, "Supply changed fields only; owner is managed by identity.");
     if (kind === "reaction") ensure(Array.isArray(expectedHeads), "Provide expectedHeads for your reaction.");
+    if (kind === "comment") ensure(!commentRecords().FORMAT_FIELDS.some((field) => has(patch, field)) || this.commentFormat() >= commentRecords().COMMENT_FORMAT, COMMENT_FORMAT_OFF);
     if (expectedHeads !== undefined) {
       ensure(Array.isArray(expectedHeads) && stable([...expectedHeads].sort()) === stable(previous?.heads || []), "This record changed during your action. Refresh and review before saving; your draft is not discarded.");
     }

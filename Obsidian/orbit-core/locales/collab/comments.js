@@ -124,5 +124,21 @@ module.exports = {
   "Select a structure to comment on. Arrow keys move between structures, Shift with an arrow takes the next one too, Enter comments, Escape leaves.": "选择要评论的结构。方向键在结构之间移动，按住 Shift 再按方向键可同时选中相邻结构，Enter 评论，Esc 退出。",
   "{count} structures": "{count} 个结构",
   "This note has no structure to comment on yet.": "这篇笔记还没有可以评论的结构。",
-  "Open a Markdown note first.": "请先打开一篇 Markdown 笔记。"
+  "Open a Markdown note first.": "请先打开一篇 Markdown 笔记。",
+  "Comment format": "评论格式",
+  "Authors in comment records": "评论记录中的作者",
+  "The comment format could not be read.": "无法读取评论格式。",
+  "The comment format could not be changed.": "无法更改评论格式。",
+  "Comment format 2 is on for the team since {date}, turned on by @{login}: comments and replies carry their authors and agent in the record.": "团队自 {date} 起使用评论格式 2，由 @{login} 开启：评论和回复在记录中写明作者和智能体。",
+  "Comment format 1: the authors and agents of comments are kept beside the records, so devices on builds before this one keep working. A maintainer turns on format 2 once every device reads it.": "评论格式 1：评论的作者和智能体保存在记录旁边，因此运行更早版本的设备照常工作。等所有设备都能读取格式 2 后，由维护者开启格式 2。",
+  "not seen for 60 days": "60 天内未出现",
+  "no device record": "没有设备记录",
+  "Turn on anyway": "仍要开启",
+  "Turn on comment format 2": "开启评论格式 2",
+  "{count} device(s) seen in the last 60 days still run a build that cannot read comment format 2; they would stop reading comments written after the switch until they update.": "最近 60 天内出现过的 {count} 台设备运行的版本还不能读取评论格式 2；在它们更新之前，将无法读取开启后写下的评论。",
+  "Turn comment format 2 on with format: 2 and, after reviewing the readiness, force: true.": "请用 format: 2 开启评论格式 2；查看就绪情况后，可加上 force: true。",
+  "Only a maintainer can switch the comment format for the team.": "只有维护者可以为团队切换评论格式。",
+  "Fix the collaboration journal's diagnostics before switching the comment format.": "请先修复协作日志的诊断问题，再切换评论格式。",
+  "Not every device seen in the last 60 days runs a build that reads comment format 2 yet: {devices}. Wait until they update, or confirm with force: true.": "最近 60 天内出现过的设备并非都已运行能读取评论格式 2 的版本：{devices}。请等它们更新，或用 force: true 确认。",
+  "Your Git identity changed. Review it and try again.": "你的 Git 身份已改变。请检查后重试。"
 };

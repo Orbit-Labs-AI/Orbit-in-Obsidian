@@ -76,6 +76,8 @@ bash Obsidian/orbit-comments/install.sh /absolute/path/to/test-vault .custom-obs
 
 ### 设置
 
+**评论格式**（维护者）：在团队开启评论格式 2 之前，评论的作者和智能体保存在记录旁边，因此运行较早版本的成员照常工作。该部分列出每位成员的设备以及其版本能否读取格式 2；**开启评论格式 2** 之后，每条新评论和回复都在记录中写入作者列表（例如 `["agent", "alice"]`）和智能体；如果最近出现过的设备还没有更新，会再确认一次。开启后不能关闭；已有评论保持原来的格式。
+
 在 **Settings → Orbit Comments**（设置 → Orbit Comments）中调整，保存在 `<config>/plugins/orbit-comments/data.json`。修改立即生效。[Orbit Sync](../orbit-sync/README.zh-CN.md) 把本插件的设置作为团队设置共享时，维护者的设置值会同步给每位成员并即时生效，无需重新载入插件（`onExternalSettingsChange`）；在成员设备上，设置页显示**团队设置 · 由 @… 统一管理**（Team settings · managed by @…），相关控件不可修改（团队策略保留在本机的键仍可修改）。没有 Orbit Sync 时，设置只保存在本设备；不要通过其他方式共享该文件。
 
 | 设置 | 默认值 | 行为 |

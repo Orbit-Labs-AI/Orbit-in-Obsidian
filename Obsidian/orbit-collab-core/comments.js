@@ -458,6 +458,8 @@ class CommentsService {
   extensionOf(root) {
     const anchor = root?.values?.anchor;
     if (!anchor || anchor.kind !== "range" || !Array.isArray(root.history)) return null;
+    const native = root.values.range;
+    if (native && native.anchor === anchorIdentity(anchor)) return { key: `native:${native.anchor}`, range: native };
     for (let index = root.history.length - 1; index >= 0; index--) {
       const event = root.history[index];
       if (!event?.patch || !Object.hasOwn(event.patch, "anchor")) continue;
@@ -497,11 +499,23 @@ class CommentsService {
     origins().validateRange(candidate);
     return candidate.anchor === anchorHash(anchor) && candidate.start.offset === anchor.from ? candidate : null;
   }
+  formatTwo() { try { return this.journal.commentFormat?.() === 2; } catch { return false; } }
   provenanceOf(values, previous, patch, raw, doc, options) {
     const agent = options.agent === undefined || options.agent === null ? null : agentIdentity().validateAgent(options.agent);
     const origin = !previous && values.documentId && raw !== null ? this.originAt(values, raw, doc, options) : null;
     const range = patch.anchor ? this.rangeFor(patch.anchor, options) : null;
-    const build = agent || origin || range ? provenanceModule().provenanceFor({ agent, origin, range }) : null;
+    const native = this.formatTwo() && (!previous || Array.isArray(previous.values?.authors));
+    if (native) {
+      if (!previous) {
+        patch.authors = [...agentIdentity().authorsFor(this.plugin.getActor(), agent)];
+        if (agent) patch.agent = { harness: agent.harness, model: agent.model };
+        if (origin) patch.origin = origin;
+      }
+      if (range && values.documentId && !values.parentId) patch.range = range;
+      for (const field of ["authors", "agent", "origin", "range"]) if (Object.hasOwn(patch, field)) values[field] = patch[field];
+    }
+    const sidecar = native ? { agent: previous ? agent : null, origin: null, range: null } : { agent, origin, range };
+    const build = sidecar.agent || sidecar.origin || sidecar.range ? provenanceModule().provenanceFor(sidecar) : null;
     if (!build) return null;
     return event => { const value = build(event); this.pendingProvenance.set(event.id, value); return value; };
   }
@@ -865,8 +879,9 @@ class CommentsService {
       if (topic.source) await this.workspace.verifyCandidate(topic, actor);
     };
     await beforeWrite();
-    const provenance = this.provenanceOf({}, null, {}, null, null, options);
-    return this.settleProvenance(await this.plugin.mutate("comment", id, { taskId: topicKind === "task" ? topicId : "", decisionId: topicKind === "decision" ? topicId : "", parentId, text, deleted: false }, { expectedHeads: [], beforeWrite, ...(provenance ? { provenance } : {}) }));
+    const patch = { taskId: topicKind === "task" ? topicId : "", decisionId: topicKind === "decision" ? topicId : "", parentId, text, deleted: false };
+    const provenance = this.provenanceOf({}, null, patch, null, null, options);
+    return this.settleProvenance(await this.plugin.mutate("comment", id, patch, { expectedHeads: [], beforeWrite, ...(provenance ? { provenance } : {}) }));
   }
   async edit(id, patch, options) {
     if (!patch || Object.keys(patch).some(key => !["text", "deleted"].includes(key))) throw new Error("Comment edits support text and deleted only.");
@@ -1043,6 +1058,8 @@ class CommentsService {
     if (chosen.length) throw this.coded(`The operator is the member of this device; remove ${chosen.join(", ")} from the request.`, "INVALID_ARGUMENT");
   }
   attribution(record) {
+    const native = record?.values;
+    if (Array.isArray(native?.authors) && native.authors.length) return native.agent ? { authors: native.authors, agent: native.agent } : null;
     const history = Array.isArray(record?.history) ? record.history : [], genesis = history.find(event => !event?.parents?.length) || history[0];
     if (!genesis?.id || !genesis.at || this.disposed) return null;
     if (!this.provenance.known(genesis.id)) {

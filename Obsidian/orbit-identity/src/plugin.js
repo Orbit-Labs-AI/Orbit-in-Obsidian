@@ -214,6 +214,7 @@ class OrbitIdentityPlugin extends Plugin {
       configDir: this.app.vault.configDir,
       logger: this.logger,
       team: () => this.team(),
+      comments: () => require("../../orbit-collab-core/comment-format").commentFormatOf(this),
       fileStat: path => this.app.vault.getAbstractFileByPath(path)?.stat,
       externalTask: id => this.workspaceService.get(id),
       externalDocument: (values, id) => { const service = liveComments(this); return (typeof service?.journalSource === "function" ? service.journalSource(values, id) : service?.sourceFor(values, id)) || null; },
@@ -751,6 +752,7 @@ class OrbitIdentityPlugin extends Plugin {
         this.assertActive();
         if (readJournal) {
           await this.readTeam();
+          await require("../../orbit-collab-core/comment-format").readCommentFormat(this);
           await this.readDevices();
           this.assertActive();
           try {
@@ -989,7 +991,7 @@ class OrbitIdentityPlugin extends Plugin {
   }
   announceDevice() {
     const run = this.recordDevice();
-    void run.then(() => this.configureDiagnostics()).catch(() => {});
+    void run.then(() => this.configureDiagnostics()).then(() => require("../../orbit-collab-core/comment-format").recordCapability(this)).catch(() => {});
     return run;
   }
 

@@ -241,3 +241,78 @@ test("AUD-08: an event write that fails halfway leaves no partial event, provena
   assert.deepEqual(fresh.journal.errors(), []);
   assert.equal(fresh.journal.list("comment").length, 1);
 });
+
+const { readCommentFormat, setCommentFormat, recordCapability, commentFormatInfo } = require("../comment-format");
+const { place } = require("../store-layout");
+
+function switchable(node, vault, { admin = true, devices = [] } = {}) {
+  node.plugin.isAdmin = login => admin && login === node.plugin.getActor();
+  node.plugin.deviceId = () => "11111111-2222-4333-8444-555555555555";
+  node.plugin.suiteBuild = () => "0.1.0+2026.12.03-dev.18";
+  node.plugin.ensureFolders = async folders => { for (const folder of folders) vault.folders.add(folder); };
+  node.plugin.devices = new Map(devices.map(record => [record.device, { record }]));
+  node.plugin.readDevices = async () => {};
+  node.journal.comments = () => node.plugin.commentFormatState?.settings || null;
+}
+
+test("comment format 2: off by default, refused while a recent device runs an older build, turned on with force, and comments then carry authors and agent in the record", async () => {
+  const vault = sharedVault({ "Notes/plan.md": PLAN }), alice = device(vault);
+  const old = { schema: 1, login: "bob", device: "99999999-2222-4333-8444-555555555555", build: "0.1.0+2026.12.01-dev.17", decisionFormat: 2, at: new Date().toISOString() };
+  const mine = { schema: 1, login: "alice", device: "11111111-2222-4333-8444-555555555555", build: "0.1.0+2026.12.03-dev.18", decisionFormat: 2, at: new Date().toISOString() };
+  switchable(alice, vault, { devices: [old, mine] });
+  await alice.workspace.scan();
+  assert.equal((await readCommentFormat(alice.plugin)).format, 1);
+  const before = await alice.comments.post({ path: "Notes/plan.md", selector: { quote: "We ship on Friday." }, text: "format one", agent: AGENT });
+  assert.equal(alice.journal.get("comment", before.id).values.authors, undefined);
+  assert.deepEqual(before.comments[0].authors, ["agent", "alice"]);
+  await recordCapability(alice.plugin);
+  const info = await commentFormatInfo(alice.plugin);
+  assert.deepEqual(info.blocking.map(item => item.login), ["bob"]);
+  await assert.rejects(setCommentFormat(alice.plugin, { format: 2 }), error => error.code === "CONFLICT" && /@bob/.test(error.message));
+  switchable(alice, vault, { admin: false, devices: [old, mine] });
+  await assert.rejects(setCommentFormat(alice.plugin, { format: 2, force: true }), { code: "FORBIDDEN" });
+  switchable(alice, vault, { devices: [old, mine] });
+  const on = await setCommentFormat(alice.plugin, { format: 2, force: true });
+  assert.deepEqual([on.format, on.formatBy], [2, "alice"]);
+  assert.ok(vault.files.has(place("commentFormat")));
+  const after = await alice.comments.post({ path: "Notes/plan.md", selector: { quote: "The build may slip." }, text: "format two", agent: AGENT });
+  const record = alice.journal.get("comment", after.id);
+  assert.deepEqual([record.values.authors, record.values.agent], [["agent", "alice"], AGENT]);
+  assert.equal(record.values.origin.quote, "The build may slip.");
+  assert.equal(record.values.range.mode, "text");
+  const genesis = record.history[0];
+  assert.equal(vault.files.has(require("../provenance").provenancePath(genesis.id, genesis.at)), false);
+  const replied = await alice.comments.reply({ threadId: before.id, text: "reply after the switch", agent: AGENT, expectedHeads: before.heads });
+  assert.deepEqual(replied.comments.find(comment => comment.depth === 1).authors, ["agent", "alice"]);
+  assert.equal(replied.comments[0].format, 1);
+  const resolved = await alice.comments.setState({ id: before.id, resolved: true, expectedHeads: replied.heads, agent: AGENT });
+  assert.equal(alice.journal.get("comment", before.id).values.authors, undefined);
+  assert.equal(resolved.comments[0].changes.at(-1).agent.model, AGENT.model);
+  const fresh = device(vault);
+  switchable(fresh, vault, { devices: [old, mine] });
+  await readCommentFormat(fresh.plugin);
+  await fresh.workspace.scan(); await fresh.journal.refresh();
+  const mixed = await fresh.comments.threads({ path: "Notes/plan.md" });
+  assert.deepEqual(mixed.threads.map(thread => thread.comments[0].format).sort(), [1, 2]);
+  assert.ok(mixed.threads.every(thread => thread.comments[0].authors.join(",") === "agent,alice" && thread.comments[0].agent?.model === AGENT.model));
+  await fresh.comments.setState({ id: after.id, resolved: true, expectedHeads: mixed.threads.find(thread => thread.id === after.id).heads, agent: AGENT });
+  await fresh.journal.compact({ force: true, now: Date.now() + 400 * 864e5 });
+  const reread = device(vault);
+  switchable(reread, vault, { devices: [old, mine] });
+  await reread.workspace.scan(); await reread.journal.refresh();
+  const packed = await reread.comments.threads({ path: "Notes/plan.md", state: "all" });
+  const two = packed.threads.find(thread => thread.id === after.id);
+  assert.deepEqual([two.comments[0].format, two.comments[0].authors, two.comments[0].origin.quote], [2, ["agent", "alice"], "The build may slip."]);
+});
+
+test("format 2 fields are refused while the switch is off and an inconsistent author list is never accepted", async () => {
+  const vault = sharedVault({ "Notes/plan.md": PLAN }), alice = device(vault);
+  await alice.workspace.scan();
+  const anchor = await alice.comments.capture({ path: "Notes/plan.md", expectedHash: md.digest(PLAN), from: PLAN.indexOf("We ship"), to: PLAN.indexOf("We ship") + 18 });
+  const id = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+  const values = { taskId: "", decisionId: "", documentId: id, parentId: "", anchor, text: "x", deleted: false, resolved: false };
+  await assert.rejects(alice.journal.mutate("comment", id, { ...values, authors: ["alice"] }, { expectedHeads: [] }), /Comment format 2 is off/);
+  alice.journal.comments = () => ({ format: 2 });
+  await assert.rejects(alice.journal.mutate("comment", id, { ...values, authors: ["agent", "bob"], agent: AGENT }, { expectedHeads: [] }), /authors/);
+  await assert.rejects(alice.journal.mutate("comment", id, { ...values, agent: AGENT }, { expectedHeads: [] }), /authors/);
+});

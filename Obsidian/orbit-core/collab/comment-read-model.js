@@ -30,7 +30,7 @@ function agentOf(value) {
 }
 
 function originModel(record, genesis, value) {
-  const origin = value?.origin;
+  const origin = record.values.origin || value?.origin;
   if (origin) {
     const placed = origin.state !== "document";
     return { at: genesis?.at || null, recorded: true, version: { hash: origin.version.hash, blob: origin.version.blob }, state: origin.state, quote: origin.quote, length: origin.length,
@@ -63,7 +63,7 @@ function commentModel(record, depth, { provenanceOf, reactionsOf }) {
   const edits = (record.history || []).filter(event => event?.parents?.length && Object.hasOwn(event.patch || {}, "text"));
   const reactions = reactionsOf(record.id) || {};
   return {
-    id: record.id, parentId: record.values.parentId || null, depth, author: record.values.owner, authors: [...authorsOf(value?.authors, record.values.owner)], agent: agentOf(value),
+    id: record.id, parentId: record.values.parentId || null, depth, author: record.values.owner, authors: [...authorsOf(record.values.authors || value?.authors, record.values.owner)], agent: agentOf(record.values.authors ? record.values : value), format: Array.isArray(record.values.authors) ? 2 : 1,
     createdAt: genesis?.at || null, editedAt: edits.length ? edits[edits.length - 1].at : null,
     body: record.values.deleted || conflicted(record) ? "" : String(record.values.text || ""), deleted: Boolean(record.values.deleted), conflicted: conflicted(record),
     heads: [...(record.heads || [])], reactions: { like: reactions.like || 0, dislike: reactions.dislike || 0 },

@@ -83,6 +83,8 @@ const PLACES = Object.freeze({
   provenance: ["provenance", "log/provenance"],
   provenancePacks: ["provenance/packs", "log/packs/provenance"],
   staging: ["staging", "log/staging"],
+  commentFormat: ["comment-format.json", "team/comments.json"],
+  capabilities: ["capabilities", "state/capabilities"],
 });
 
 const GROUPS = Object.freeze(["team", "records", "log", "state", "reports"]);
