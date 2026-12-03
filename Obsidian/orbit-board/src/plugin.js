@@ -11,6 +11,15 @@ const { frameBatched } = require("../../orbit-collab-core/schedule");
 const { PRIORITIES } = require("../../orbit-core/collab/core-constants");
 const { validLogin } = require("../../orbit-core/runtime/login");
 const { safeNotePath } = require("../../orbit-core/storage/vault-paths");
+const notifySections = () => require("../../orbit-collab-core/notify-sections");
+const SECTION_TIPS = Object.freeze({
+  tasks: "{count} task to-dos wait for you in Orbit Notify",
+  decisions: "{count} decision to-dos wait for you in Orbit Notify",
+  reviews: "{count} review to-dos wait for you in Orbit Notify",
+  mentions: "{count} unread mentions in Orbit Notify",
+  discussions: "{count} unread discussion updates in Orbit Notify",
+  notices: "{count} unread notices in Orbit Notify",
+});
 registerCatalogs([
   () => require("../../orbit-core/locales/collab/board"),
   () => require("../../orbit-core/locales/collab/board-tasks"),
@@ -58,6 +67,7 @@ const TAB_DATA = {
   reviews: ["provider", "reviews", "comments", "identity", "layout"],
   decisions: ["provider", "decisionRecords", "ballotRecords", "memberRecords", "lifecycle", "reviews", "identity", "layout"],
   posts: ["provider", "comments", "journal", "workspace", "moves", "lifecycle", "identity", "layout"],
+  notices: ["provider", "identity", "notices"],
 };
 const VOTE_WAKE = record => {
   if (record?.key !== "open" || !record.vote?.deadline) return NaN;
@@ -78,7 +88,7 @@ function installPanels() {
   Object.assign(OrbitBoardView.prototype,
     require("./view-options").viewOptions, require("./tasks-panel").tasksPanel, require("./mentions-panel").mentionsPanel,
     require("./reviews-panel").reviewsPanel, decisionsModule().decisionsPanel, require("./posts-panel").postsPanel,
-    require("./whiteboard-panel").whiteboardPanel);
+    require("./notices-panel").noticesPanel, require("./whiteboard-panel").whiteboardPanel);
 }
 
 function teamSettings(app, id) {
@@ -420,6 +430,17 @@ class OrbitBoardView extends ItemView {
     if (stale.some(tab => tab !== this.mode)) this.scheduleCounts();
   }
 
+  notifyCount(tab, snapshot) {
+    const { BOARD_PANELS, TODO_SECTIONS } = notifySections(), section = BOARD_PANELS[tab];
+    if (!section || this.tabMember(tab) !== DEFAULT_MEMBER || this.state.filters.query.trim() || this.activeFilters(tab) > 0) return null;
+    const api = this.app?.plugins?.plugins?.["orbit-notify"]?.api;
+    let counts = null;
+    try { counts = api?.version === 1 && typeof api.sections === "function" ? api.sections() : null; } catch { counts = null; }
+    if (!counts || counts.actor !== snapshot.actor) return null;
+    const value = TODO_SECTIONS.includes(section) ? counts.todo?.[section] : counts.activity?.[section];
+    return Number.isSafeInteger(value) && value >= 0 ? { value, section } : null;
+  }
+
   countKey(tab, snapshot, revisions) {
     const filters = tab === "posts" ? this.filtersOf("posts") : this.filtersOf(tab);
     const options = tab === "tasks" ? [Boolean(this.opt("showDone", "tasks")), Boolean(this.opt("showCanceled", "tasks"))]
@@ -428,7 +449,8 @@ class OrbitBoardView extends ItemView {
       : tab === "decisions" ? this.decisionContext(snapshot).epoch
       : null;
     const sources = revisions ? (TAB_DATA[tab] || []).map(name => revisions[name]) : (this.countSerial = (this.countSerial || 0) + 1);
-    return JSON.stringify([this.tabMember(tab), filters, options, this.state.filters.query, this.state.filters.cycle, snapshot.actor, sources]);
+    const notified = this.notifyCount(tab, snapshot);
+    return JSON.stringify([this.tabMember(tab), filters, options, this.state.filters.query, this.state.filters.cycle, snapshot.actor, sources, notified]);
   }
 
   drawCount(tab, snapshot, revisions) {
@@ -438,6 +460,7 @@ class OrbitBoardView extends ItemView {
       tasks: () => this.visibleTasks(snapshot, "tasks", this.tabMember("tasks"), { sorted: false }).filter(task => !["done", "canceled"].includes(task.values.status) && !task.values.archived).length,
       mentions: () => this.visibleTasks(snapshot, "mentions", this.tabMember("mentions"), { sorted: false }).length,
       reviews: () => this.reviewCount(snapshot),
+      notices: () => this.noticeCount(snapshot),
       decisions: () => {
         const { decisionWaits } = decisionsModule();
         const member = this.tabMember("decisions"), context = this.decisionContext(snapshot);
@@ -447,13 +470,24 @@ class OrbitBoardView extends ItemView {
           return ["draft", "open"].includes(state.key) || (member === "@me" && decisionWaits(record, snapshot.actor, state, context));
         }).length;
       },
-      posts: () => this.postTopics(snapshot, this.tabMember("posts"), this.state.filters.query).filter(topic => topic.comments?.some(comment => !comment.values.deleted)).length,
+      posts: () => this.visiblePosts(this.postTopics(snapshot, this.tabMember("posts"), this.state.filters.query)).filter(topic => topic.comments?.some(comment => !comment.values.deleted)).length,
     };
+    const notified = this.notifyCount(tab, snapshot);
     let count = 0;
-    try { count = counts[tab]?.() || 0; }
+    try { count = notified ? notified.value : counts[tab]?.() || 0; }
     catch (error) { count = 0; this.plugin.reportOnce?.("board.count-failed", error, { tab }); }
     this.tabsControl.setCount(tab, count ? String(count) : "");
+    const element = this.tabs?.get(tab);
+    if (element) {
+      const tip = notified ? t(SECTION_TIPS[notified.section] || "", { count }) : "";
+      if (tip) element.title = tip; else element.removeAttribute("title");
+    }
     (this.countKeys ||= new Map()).set(tab, key);
+  }
+
+  notifyCountsChanged() {
+    if (!this.tabsControl || !this.countKeys) return;
+    this.scheduleCounts();
   }
 
   scheduleCounts() {
@@ -652,7 +686,7 @@ class OrbitBoardView extends ItemView {
       (mode === "tasks" && ["list", "table"].includes(this.layout) && Boolean(this.taskList?.root?.isConnected)) ||
       (mode === "tasks" && this.layout === "whiteboard" && Boolean(this.wb?.viewport?.isConnected)) ||
       (mode === "tasks" && this.layout === "board" && Boolean(this.boardLanes?.el?.isConnected && this.boardLanes.field === this.state.groupBy)) ||
-      (["mentions", "reviews", "decisions", "posts"].includes(mode) && Boolean(this.panelList?.el?.isConnected && this.panelList.mode === mode))
+      (["mentions", "reviews", "decisions", "posts", "notices"].includes(mode) && Boolean(this.panelList?.el?.isConnected && this.panelList.mode === mode))
     );
     const retainedFocus = activeInBoard && [...this.discussions.values()].some(entry => inside(active, entry.host)) ? active : null;
     const selection = retainedFocus?.tagName === "TEXTAREA" ? [retainedFocus.selectionStart, retainedFocus.selectionEnd, retainedFocus.selectionDirection] : null;
@@ -698,6 +732,7 @@ class OrbitBoardView extends ItemView {
     else if (mode === "reviews") this.renderReviews(snapshot);
     else if (mode === "mentions") this.renderMentions(tasks, snapshot);
     else if (mode === "posts") this.renderPosts(snapshot);
+    else if (mode === "notices") this.renderNotices(snapshot);
     else this.renderTasks(tasks, snapshot);
     finish();
     if (focusedKey && !retainedFocus && !this.board.contains(document.activeElement)) {
@@ -776,7 +811,7 @@ class OrbitBoardPlugin extends Plugin {
     this.readyWaiters = new Set();
     this.reported = new Set();
     this.releaseDrag();
-    this.serials = { workspace: 0, journal: 0, identity: 0, comments: 0, moves: 0, lifecycle: 0, reviews: 0, layout: 0, boardLayout: 0, access: 0 };
+    this.serials = { workspace: 0, journal: 0, identity: 0, comments: 0, moves: 0, lifecycle: 0, reviews: 0, layout: 0, boardLayout: 0, access: 0, notices: 0 };
     this.data = null;
     this.registerView(VIEW_TYPE, leaf => new OrbitBoardView(leaf, this));
     this.registerChangeEvents();
@@ -823,7 +858,11 @@ class OrbitBoardPlugin extends Plugin {
     this.registerEvent(workspace.on("orbit-workspace:changed", detail => this.workspaceChanged(detail)));
     this.registerEvent(workspace.on("orbit-comments:changed", () => this.changed("comments")));
     this.registerEvent(workspace.on("orbit-notify:changed", () => {
-      for (const view of this.boardViews()) view.mentionTimesChanged?.();
+      this.serials.notices++;
+      for (const view of this.boardViews()) { view.mentionTimesChanged?.(); if (view.mode === "notices") view.refreshSafely?.(); }
+    }));
+    this.registerEvent(workspace.on("orbit-notify:counts", () => {
+      for (const view of this.boardViews()) view.notifyCountsChanged?.();
     }));
     this.registerEvent(workspace.on("orbit-moves:changed", () => this.changed("moves")));
     this.registerEvent(workspace.on("orbit-identity:lifecycle", () => this.changed("lifecycle")));
@@ -886,6 +925,7 @@ class OrbitBoardPlugin extends Plugin {
         if (view) { view.setSearch(text); view.selectTab("posts", member ?? (text ? "" : undefined)); }
       },
       openReviews: path => this.openReviews(path),
+      openNotices: id => this.run("Open message board", () => this.openNotices(id)),
       personalLink: member => this.personalLink(member),
       query: filters => this.provider()?.workspace?.query(filters) || [],
       createTask: values => {
@@ -1335,6 +1375,14 @@ class OrbitBoardPlugin extends Plugin {
     if (signature) this.reviewSignatures.set(path, signature); else this.reviewSignatures.delete(path);
     clearTimeout(this.reviewTimer);
     this.reviewTimer = setTimeout(() => { if (this.active) this.changed("reviews"); }, 200);
+  }
+
+  async openNotices(id = "") {
+    const view = await this.openBoard();
+    if (!view) return null;
+    view.focusNotice = typeof id === "string" ? id : "";
+    view.selectTab("notices", view.targetMember("notices"));
+    return view;
   }
 
   async openForMember(member, panel = "tasks") {

@@ -64,7 +64,7 @@ test("a provider's activity rows join Activity under opaque IDs, are read and ar
   assert.deepEqual(opened, [MERGED.id]);
   const listed = await plugin.listRequest();
   const shown = listed.activity.find(item => item.id === entry.id);
-  assert.equal(shown.section, "updates");
+  assert.equal(shown.section, "progress");
   assert.equal(Object.hasOwn(shown, "title"), false, "notify.list carries no titles");
 });
 

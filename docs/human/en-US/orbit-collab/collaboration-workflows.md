@@ -93,6 +93,25 @@ Team vaults generate plenty of background Git commits, yet only a handful requir
 
 At start the inbox shows your last notifications at once and updates them in the background; after a pull it follows within about 0.15 seconds. Each section opens with 30 rows and loads older ones when you scroll to its end.
 
+From 0.1.0 each section of the inbox matches one panel of **Orbit Board** and shows the same objects, so the two never disagree:
+
+| Board panel | To-do | Activity |
+| --- | --- | --- |
+| Tasks | **Tasks** (assignments, deadlines, acceptance, document reviews) | **Progress** (work assigned to you, tasks completed) |
+| Decisions | **Decisions** (votes, drafts, ties, votes to end) | **Progress** (decision results, votes that ended) |
+| Reviews | **Reviews** | |
+| Mentions & requests | | **Mentions** |
+| Discussions | | **Discussions** (comments and replies, comments that mention you included) |
+| Message board | | **Notices** |
+| | **Conflicts & upgrades** (Orbit Sync conflicts you must resolve, the Orbit update to install on this device) | **Edits** |
+
+- On **Related to me**, a Board tab shows the number its Notify section shows: open to-dos for Tasks, Decisions and Reviews, unread items for Mentions, Discussions and the message board; point at the number to see what it counts.
+- A to-do whose work was finished elsewhere (completed, voted, approved, reassigned, submitted for acceptance) settles by itself: it moves to **Archived** with its state and no longer counts. Archiving a to-do only puts the notification away; it never changes the task or the vote.
+- A task or a decision opens where Board opens it: a task kept in a note at its line, a decision at its block in its note; a task Orbit keeps in a member's task document, and every comment, open their details.
+- **Edits**: consecutive edits by one member to one page are one row; clicking it opens the page's edit history at that change, and **Open page** in its menu shows the change in the note.
+- **Notices and the message board**: Board's **Message board** tab lists announcements to everyone, messages to you and what you or your agents sent; **New notice** sends one to everyone or to chosen members, **Withdraw** takes yours back. A notice reaches each recipient's **Notices** section with a banner, an agent's notice under three tags (**@harness/model**, **@Agent**, **@member**), and is kept for 30 days. Read on one device, it is read on every device of your account.
+- Rows move calmly: a row you archive slides aside and fades in its place before the rows below close the gap, and a new row waits for its gap to open before it slides in. With reduced motion nothing moves.
+
 ### Six-Dimension Calibrated Activity Dashboard
 
 Opening the full **Orbit Notify** analytics tab reveals team rhythm, top active subjects, collaboration link graphs, and a calibrated **six-dimension activity score** over 7, 30, 90, or 365 days. To encourage healthy sustainable work rather than raw line-count gaming, the score applies diminishing-return square-root curves and daily caps across six balanced dimensions. After a commit only the days it touched are counted again, and a refresh keeps the numbers on screen with a thin progress line:
