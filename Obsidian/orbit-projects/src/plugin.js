@@ -683,6 +683,7 @@ class OrbitProjectsPlugin extends Plugin {
     if (unknown.length) throw requestErrors().requestRefusal(`Unknown ${input.operation} fields: ${unknown.join(", ")}.`, "INVALID_ARGUMENT");
     if (input.operation === "projects.list") return { projects: this.projects(), problem: this.bindingsProblem };
     if (input.operation === "projects.set") return { projects: await this.setProjects(input.projects) };
+    if (input.operation !== "projects.status") throw requestErrors().requestRefusal(`Unknown Orbit Projects operation: ${input.operation}`, "UNKNOWN_OPERATION");
     const state = this.connection.state(), counts = {};
     for (const project of this.projects()) {
       const count = kind => { const items = this.dataLayer?.list({ repo: project.repo, kind, state: "open" }).items; return Array.isArray(items) ? items.length : null; };

@@ -1850,6 +1850,17 @@ Identity requests:
 | `access.remove` | 0.1.0-dev.5. `path`; maintainers only; returns the rules |
 | `board.layout.get` | 0.1.0-dev.5. The whiteboard's positions, `{ nodes: [{ id, x, y, at }] }` (Workspace's `boardLayout()`, [whiteboard positions](#whiteboard-positions)); refused with "Update Orbit Identity to save the whiteboard layout." when the workspace module lacks it |
 | `board.layout.set` | 0.1.0-dev.5. `nodes`; Workspace's `setBoardLayout({ nodes })`, which fires `orbit-board-layout:changed`; refused the same way |
+| `store.status` | No inputs. Returns `{layout, ready, waiting, legacy, members: [{login, ready, builds}], unfinished, tieBreaker, moving, progress, movedBy, movedAt, last, error, waitingDevices}` ([store layouts](#store-layouts)) |
+| `store.migrate` | Optional `force` (`true` or `false`). Moves the store to layout 2: only the tie-breaker, never while the journal has diagnostics, without a tie-breaker or without known members, and, unless `force: true`, never while members wait; needs Orbit Sync and returns `store.status`. A move that stopped half way can always be finished ([store layouts](#store-layouts)) |
+| `comment.query` | Optional `path`, `member`, `text`: the comment topics (tasks, decisions and document threads) with their comments, as Board's Posts list them. Requires Orbit Comments ("Enable Orbit Comments to use comments.") |
+| `comment.capture` | `path`, `expectedHash` (the page's current SHA-256), `from` and `to` (character offsets; `0` and `0` for the whole page) and optional `mode` (`text` or `structure`): turns a selection into an anchor for `comment.add` and returns it |
+| `comment.add` | `topicKind` (`task`, `decision` or `document`), `topicId` (omit it for a new document thread), `text`, optional `parentId`, the `anchor` from `comment.capture` for a new document thread, the revisions `expectedSourceHash`, `expectedTopicHeads`, `expectedParentHeads`, and optional `agent` (`{harness, model}`, contract C1). Returns the new comment |
+| `comment.edit` | `id`, `patch` (`text`, or `deleted` for its owner or an admin), `expectedHeads` and the topic and source revisions, optional `agent` |
+| `comment.resolve` | `id`, `resolved` (`true` or `false`), `expectedHeads` and the topic and source revisions, optional `agent` |
+| `comment.reattach` | `id`, `anchor` (from `comment.capture`) and the revisions: moves a detached document thread to a new anchor |
+| `comment.open` | `id`, optional `source` (`true` opens the source note) and `anchor`: opens the comment's topic in Obsidian |
+| `comment.react` | `id`, `value`, the own reaction's `expectedHeads`, `expectedCommentHeads`, the topic and source revisions, optional `resolve: true` |
+| `comment.reactions` | `id`: the reaction summary of the comment `{counts, mine}` |
 
 Example request files:
 
@@ -1922,6 +1933,17 @@ Refusals carry `error.code`: `invalid` (a missing or malformed field, an unknown
 ```json
 {"operation":"cards.resize","path":"Notes/Reading list.md","line":12,"width":480}
 ```
+
+
+Orbit Projects requests (0.1.0-dev.5) are routed to `app.plugins.plugins["orbit-projects"].api.request` ([Orbit Projects](#orbit-projects-in-the-suite)):
+
+| Operation | Inputs / result |
+| --- | --- |
+| `projects.list` | No inputs. Returns `{ projects, problem }`: the bound project folders and a problem of the bindings file, if any |
+| `projects.set` | `projects` (the whole bindings map, maintainers only). Returns `{ projects }` |
+| `projects.status` | No inputs. Returns `{ source, resolvedSource, connected, login, apiBase, cache: { account, offline, graphql, rate }, counts: { <id>: { pulls, issues } } }`; `counts` come from the stored open lists, `null` when none is stored |
+
+**Refusals and parameters (0.1.0).** Every refusal of a request carries a stable `error.code`: `INVALID_ARGUMENT`, `UNKNOWN_OPERATION`, `FORBIDDEN`, `HIDDEN_PATH`, `NOT_FOUND`, `CONFLICT`, `NOT_READY`, `PLUGIN_DISABLED`, `TRANSPORT_ERROR` (the bridge's own) or `FAILED` (`orbit-core/runtime/request-errors.js`, which also maps the plugins' earlier codes); a plugin's own code stays beside it as `error.detail` (Decisions' `not-owner`, Cards' `not-found`, Identity's `ORBIT_REQUEST_UNKNOWN_OPERATION`), and the bridge prints `[CODE/detail]`. Each router declares the parameters of its operations (`orbit-identity/src/operations.js`, and `request-fields.js` beside Notify, Sync, Projects, Cards and Decisions) and refuses any other parameter with `INVALID_ARGUMENT`, naming the accepted ones; `comment.*` operations are checked by Orbit Comments itself. The agent bridge reference is generated from these declarations and the tables of this section.
 
 **Agent page reviews.** A page that an agent writes for a person's review carries `origin: agent`, `status: review` and `orbit_reviewers: [<login>]` in its front matter; Identity's review service then keeps its state, banner and review decision ([agent page reviews](#agent-page-reviews)). Each named reviewer gets a `page-review` reminder while the page waits for review, and a `page-rereview` reminder for each revised round; its authors get a `page-revise` reminder while changes are requested ([rules](#local-reminder-service)). Each reminder disappears when the review moves on, and the page's review decision raises none of its own. An agent session that finished such a page calls `notify.review` for it right away: within the 2-minute page grace its operator gets one banner, not two. After revising a page with changes requested, the session reports it with `review.revised`; agents never approve or request changes. Use a stable `key` per piece of work, so a retry after an uncertain response returns `duplicate` instead of a second row.
 
