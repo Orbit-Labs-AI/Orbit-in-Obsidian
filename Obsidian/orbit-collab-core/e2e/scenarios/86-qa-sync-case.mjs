@@ -54,7 +54,7 @@ export default {
     ctx.check('qa-sync: README.md on disk keeps its bytes after the pull', digest(after) === digest(before), { before: digest(before), after: digest(after), afterStart: (after || '').slice(0, 60) });
     const said = JSON.stringify([settled?.message, settled?.detail, bar]);
     ctx.check('qa-sync: Orbit Sync stops and its status names both spellings', settled?.state !== 'synced' && said.includes(VARIANT) && /README\.md/.test(said), { state: settled?.state, message: settled?.message, detail: settled?.detail, bar, first: status?.state });
-    ctx.check('qa-sync: the status bar item tells a screen reader why nothing syncs', Boolean(bar?.label) && bar.label !== bar.text && settled?.state !== 'synced', bar);
+    ctx.check('qa-sync: the status bar item tells a screen reader why nothing syncs', settled?.state !== 'synced' && /大小写|letter case|ReadMe\.md/i.test(bar?.label || ''), bar);
     await ctx.step('the second spelling is removed with Git, and the device syncs again by itself', async () => {
       const clone = await scratch(ctx, 'remove');
       await clone.run(['rm', '-q', '--cached', '--', VARIANT]);
@@ -62,7 +62,8 @@ export default {
       await clone.run(['push', '-q', 'origin', 'collab']);
       const back = await maint.waitFor(() => { const status = window.app.plugins.plugins['orbit-sync'].api.status(); return status.state === 'synced' ? status : null; }, [], { timeout: 120000, interval: 3000, label: 'synced again' }).then(value => value, () => null);
       const finalText = await readDisk(device, ORIGINAL);
-      ctx.check('Orbit Sync is synced again by itself within two minutes after the fix arrives', Boolean(back), back ? back.state : 'not synced');
+      const stuck = back ? null : await maint.eval(() => { const status = window.app.plugins.plugins['orbit-sync'].api.status(); return { state: status.state, message: status.message, detail: status.detail, reason: status.reason, paused: status.paused, lastCycle: status.lastCycle, next: status.next }; });
+      ctx.check('qa-27: Orbit Sync is synced again by itself within two minutes after the fix arrives', Boolean(back), back ? back.state : stuck);
       ctx.check('qa-sync: README.md ends with its original bytes', digest(finalText) === digest(before), { before: digest(before), after: digest(finalText) });
     });
   },

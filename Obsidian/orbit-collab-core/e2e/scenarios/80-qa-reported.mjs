@@ -117,11 +117,17 @@ export default {
       ctx.check('qa-1: a drag of the other boundary while the Agent section is folded does not cost it its length', !afterDrag.folded && afterDrag.groups[agent].height >= agentHeight - 2,
         { lengthBefore: agentHeight, lengthAfter: afterDrag.groups[agent].height, dimensions: afterDrag.groups.map(group => group.dimension) });
       await maint.eval(() => window.app.workspace.requestSaveLayout?.run?.() ?? true);
-      await sleep(1200); await syncNow(maint);
-      const layout = await readDisk(ctx.device('maint'), 'Tools/obsidian/layout.json');
+      await sleep(1200);
+      const layoutFile = await maint.eval(async () => {
+        const sync = window.app.plugins.plugins['orbit-sync']?.layoutSync;
+        if (typeof sync?.captureTeam === 'function') { try { await sync.captureTeam(window.app.workspace.getLayout()); } catch {} }
+        return sync?.layoutPath?.() || 'Tools/obsidian/layout.json';
+      });
+      await syncNow(maint);
+      const layout = await readDisk(ctx.device('maint'), layoutFile);
       let leftDimensions = null;
       try { leftDimensions = (JSON.parse(layout).left?.children || []).map(child => child.dimension ?? null); } catch { leftDimensions = null; }
-      ctx.check('qa-1: the team layout carries no section lengths of the maintainer\'s device', Array.isArray(leftDimensions) && leftDimensions.every(value => value === null), { leftDimensions });
+      ctx.check('qa-1: the team layout carries no section lengths of the maintainer\'s device', Array.isArray(leftDimensions) && leftDimensions.every(value => value === null), { file: layoutFile, written: layout !== null, leftDimensions });
     });
 
     await ctx.step('qa-2: identity fields change without a flash of plain pills, and keyboard focus stays on a control', async () => {
