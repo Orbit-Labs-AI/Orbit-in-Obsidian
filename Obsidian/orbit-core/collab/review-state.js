@@ -57,18 +57,18 @@ function replay(decision, ballots = []) {
     }
   }
   steps.sort((a, b) => String(a.at).localeCompare(String(b.at)));
-  let state = "pending", round = 1, start = "pending";
+  let state = "pending", round = 1, start = "pending", since = "";
   for (const step of steps) {
     if (step.kind === "ballot" && step.choice === "revise" && state !== "approved") state = "changes-requested";
     else if (step.kind === "closed") state = CLOSED_STATES[step.outcome] || state;
     else if (step.kind === "opened") {
-      if (state === "approved") { state = "pending"; round += 1; }
-      else if (state === "changes-requested") { state = "revised"; round += 1; }
+      if (state === "approved") { state = "pending"; round += 1; since = step.at; }
+      else if (state === "changes-requested") { state = "revised"; round += 1; since = step.at; }
       start = state;
     }
   }
   if (decision?.values?.status === "closed" && decision.values.outcome === "approve") state = "approved";
-  return { state, round, start };
+  return { state, round, start, since };
 }
 function roundAt(decision, ballots = [], at = Infinity) {
   const limit = typeof at === "number" ? at : Date.parse(at), early = event => !(Date.parse(event?.at) > limit);
@@ -90,9 +90,9 @@ function reviewState(frontmatter, { decision = null, ballots = [], callout = nul
     return { state, reviewers, decisionId, round, authors: documentAuthors(frontmatter) };
   }
   if (decision) {
-    const { state, round, start } = replay(decision, ballots);
-    if (held > 0) return { state: start, reviewers, decisionId: decision.id, round, authors: documentAuthors(frontmatter), incomplete: true, held };
-    return { state, reviewers, decisionId: decision.id, round, authors: documentAuthors(frontmatter) };
+    const { state, round, start, since } = replay(decision, ballots), begun = round > 1 && typeof since === "string" && since ? { since } : {};
+    if (held > 0) return { state: start, reviewers, decisionId: decision.id, round, ...begun, authors: documentAuthors(frontmatter), incomplete: true, held };
+    return { state, reviewers, decisionId: decision.id, round, ...begun, authors: documentAuthors(frontmatter) };
   }
   if (callout?.state) return { state: callout.state, reviewers, decisionId: callout.decisionId || "", round: 1, authors: documentAuthors(frontmatter) };
   return null;

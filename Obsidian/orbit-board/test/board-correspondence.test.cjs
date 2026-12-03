@@ -252,3 +252,144 @@ test("a review whose verdict this device cannot read says that the review waits 
   assert.ok(row, "the review is listed");
   assert.match(row.textContent, /cannot be read|无法读取/);
 });
+
+test("qa-26: on Related to me the message board's number counts the unread notices it lists under Announcements and Messages to me, never one under Sent, and is Notify's Notices number when Notify gives one", async t => {
+  const f = await tasksFixture(t);
+  const agent = { harness: "Claude Code", model: "Opus 5.5" };
+  const notice = (id, by, to, { read = false, row = `row-${id}`, byAgent = false } = {}) => ({ id, row, path: `Collaboration/notices/2026-12/${id}.json`, mine: by === "alice", everyone: to[0] === "*", agent: byAgent, read, expires: Date.now() + 86400000,
+    record: { schema: 1, id, at: new Date(Date.now() - 60000).toISOString(), by, authors: byAgent ? ["agent", by] : [by], agent: byAgent ? agent : null, to, title: `Notice ${id}`, body: `About ${id}.`, paths: [], tasks: [], decisions: [] } });
+  const items = [notice("n1", "bob", ["*"]), notice("n2", "bob", ["alice"], { read: true }), notice("n3", "alice", ["alice"], { byAgent: true }),
+    notice("n4", "alice", ["*"], { row: "" }), notice("n5", "alice", ["*"], { row: "", read: true, byAgent: true })];
+  let shown = null;
+  f.app.plugins.plugins["orbit-notify"] = { api: { version: 1, sections: () => shown, notices: () => ({ actor: "alice", items }), postNotice: async () => ({}), markRead: async () => ({ updated: 0 }) } };
+  f.view.selectTab("notices", "@me");
+  f.view.drawStaleCounts();
+  const unreadListed = [...f.view.board.querySelectorAll(".orbit-board-notice.is-unread")].filter(row => row.closest(".orbit-ui-group")?.dataset.group !== "sent").map(row => row.dataset.notice).sort();
+  assert.deepEqual(unreadListed, ["n1", "n3"]);
+  assert.equal(countOf(f, "notices"), "2", "a notice without a Notify row is the member's own, listed under Sent, and never counted");
+  shown = sections({}, { notices: 2 });
+  f.app.workspace.trigger("orbit-notify:counts", shown);
+  f.view.drawStaleCounts();
+  assert.equal(countOf(f, "notices"), "2");
+  assert.match(f.view.tabs.get("notices").title, /2/);
+});
+
+test("qa-26: the message board lists Notify's other Notices rows, a release under Announcements, Orbit's own notice under From Orbit and an earlier agent report under Messages to me, opens them through Notify and counts them as it counts notices", async t => {
+  const f = await tasksFixture(t);
+  const opened = [], at = Date.now();
+  const item = (kind, row, fields) => ({ id: `${kind}:${row}`, kind, row, path: "", record: null, body: "", by: "", paths: [], mine: false, everyone: false, agent: false, read: false, open: kind !== "orbit", expires: 0, ...fields });
+  const items = [item("release", "r1", { title: "Orbit 0.1.0", body: "The message board and Notices agree.", by: "bob", at: at - 60000, everyone: true }),
+    item("orbit", "r2", { title: "Orbit could not read the team's history.", at: at - 120000 }),
+    item("report", "r3", { title: "Finished the plan; please review.", by: "alice", at: at - 180000, paths: ["Notes/Plan.md"], mine: true, agent: true, read: true })];
+  f.app.plugins.plugins["orbit-notify"] = { api: { version: 1, sections: () => null, notices: () => ({ actor: "alice", items }), postNotice: async () => ({}), markRead: async () => ({ updated: 0 }),
+    openActivity: async id => { opened.push(id); return null; } } };
+  f.view.selectTab("notices", "@me");
+  f.view.drawStaleCounts();
+  const rows = [...f.view.board.querySelectorAll(".orbit-board-notice")].map(row => [row.closest(".orbit-ui-group")?.dataset.group || "", row.dataset.notice, row.classList.contains("is-unread")]);
+  assert.deepEqual(rows.sort(), [["direct", "report:r3", false], ["everyone", "release:r1", true], ["orbit", "orbit:r2", true]]);
+  assert.equal(countOf(f, "notices"), "2", "the number counts the unread rows it lists");
+  f.view.board.querySelector('.orbit-board-notice[data-notice="release:r1"] [data-action="open"]').click();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(opened, ["r1"], "Open runs the Notify row's own open");
+  assert.equal(f.view.board.querySelector('.orbit-board-notice[data-notice="orbit:r2"] [data-action="open"]'), null, "Orbit's own notice has no Open, as in Notify");
+});
+
+
+async function realHistory(t, keys) {
+  const f = await createBoardFixture();
+  t.after(() => f.cleanup());
+  const me = f.plugin.snapshot().actor;
+  const task = (id, values) => f.makeRecord("task", id, { title: id, status: "todo", priority: "none", ...values });
+  const mention = (id, path, line) => ({ ...f.makeRecord("task", id, { title: `@${me} ${id}`, assignee: me }, { nativeKind: "mention", source: { path, text: `@${me} ${id}`, line } }), ownMentions: [me], assignees: [me] });
+  f.bumpRevision(state => {
+    state.tasks = [task("t-open", { owner: "bob", assignee: me, status: "in-progress" }), task("t-archived-todo", { owner: "bob", assignee: me }), task("t-acceptance", { owner: me, assignee: "bob", status: "in-review" }),
+      task("t-in-review", { owner: "bob", assignee: me, status: "in-review" }), task("t-done-1", { owner: me, assignee: me, status: "done" }), task("t-done-2", { owner: me, assignee: me, status: "done" }),
+      mention("m-old", "Notes/Old.md", 3), mention("m-reminder", "Notes/Plan.md", 7), mention("m-feed", "Notes/Feed.md", 4)];
+  });
+  const page = (path, extra = {}) => ({ path, title: path, state: "pending", round: 1, updated: "2026-12-03T10:00:00.000Z", next: [], reviewers: [me], authors: ["bob"], ...extra });
+  f.identityApi.reviews = { version: 1, get: () => null, list: () => [page("Notes/One.md", { round: 2, requester: me }), page("Notes/Two.md"), page("Agent/Three.md")] };
+  const comment = (id, taskId, resolved) => ({ id, heads: [`h${id}`], conflicts: {}, values: { owner: me, text: "Note", taskId, resolved }, history: [{ at: "2026-11-20T10:00:00.000Z", actor: me }] });
+  f.identityApi.comments.topics = () => [
+    { topicKind: "task", kind: "task", id: "t-open", title: "Read thread", record: task("t-open", {}), comments: [comment("c1", "t-open", false)], roots: [{ id: "c1", owner: me, resolved: false }], resolved: false },
+    { topicKind: "task", kind: "task", id: "t-acceptance", title: "Resolved thread with a new reply", record: task("t-acceptance", {}), comments: [comment("c2", "t-acceptance", true)], roots: [{ id: "c2", owner: me, resolved: true }], resolved: true },
+  ];
+  const requests = [{ id: "r".repeat(64), title: "acme/widgets #3 Add the protocol page", reason: "@maint asks for your review.", sender: "maint" }];
+  const counts = { ...sections({ tasks: keys.tasks.length, decisions: keys.decisions.length, reviews: keys.reviews.length }, { mentions: 2, discussions: 1 }), keys,
+    rows: { mentions: { "line:Notes/Feed.md:5": ["feed-row"], "task:m-reminder": ["reminder-row"] }, discussions: { "topic:task:t-acceptance": ["c-row-1", "c-row-2"] } } };
+  const marked = [];
+  f.app.plugins.plugins["orbit-notify"] = { api: { version: 1, sections: () => counts, reviewRequests: () => requests, heldPaths: () => [], openReviewRequest: async () => {}, markRead: async (ids, read) => { marked.push([ids, read]); return { updated: ids.length }; } } };
+  for (const tab of ["tasks", "decisions", "reviews", "mentions", "posts"]) f.view.memberByTab.set(tab, "@me");
+  return { f, me, requests, marked };
+}
+const REAL_KEYS = { tasks: ["task:t-acceptance", "task:t-open"], decisions: [], reviews: ["page:Agent/Three.md", "page:Notes/One.md", `request:${"r".repeat(64)}`],
+  mentions: ["line:Notes/Feed.md:5", "task:m-reminder"], discussions: ["topic:task:t-acceptance"] };
+function groupsOn(f, tab, idOf) {
+  f.view.selectTab(tab, "@me");
+  for (const node of f.view.board.querySelectorAll('.orbit-ui-group-toggle[aria-expanded="false"]')) node.click();
+  f.bumpRevision(state => { state.tasks = state.tasks.map(item => ({ ...item, heads: [`${item.heads[0]}+`] })); });
+  f.flushRaf();
+  const out = {};
+  for (const group of f.view.board.querySelectorAll(".orbit-ui-group")) {
+    const key = group.dataset.group || "";
+    out[key] = { count: group.querySelector(".orbit-ui-count")?.textContent || "", rows: [...group.querySelectorAll(idOf.selector)].map(idOf.id).sort(), note: group.querySelector(".orbit-board-group-note")?.textContent || "" };
+  }
+  return out;
+}
+
+test("Tasks on Related to me: a waiting group at the top that is exactly Notify's Tasks set, the rest in progress or waiting for others, done folded below (real history)", async t => {
+  const { f } = await realHistory(t, REAL_KEYS);
+  f.view.setOpt("showDone", true, "tasks");
+  const groups = groupsOn(f, "tasks", { selector: ".orbit-board-task-row", id: row => row.orbitItem?.record?.id || "" });
+  assert.deepEqual(groups["@waiting"].rows, ["t-acceptance", "t-open"], "the to-do waiting for acceptance and the assignment Notify counts");
+  assert.deepEqual(groups["@others"].rows, ["t-archived-todo", "t-in-review"], "an archived to-do and a task waiting for someone else's acceptance never look as if they waited");
+  assert.equal(groups["@done"].count, "2");
+  f.view.drawStaleCounts();
+  assert.equal(countOf(f, "tasks"), "2", "the tab's number is the size of the waiting group");
+});
+
+test("Reviews on Related to me: the waiting group holds the pages and the pull-request review requests that Notify counts; a page Notify does not count is folded under Other reviews (real history)", async t => {
+  const { f } = await realHistory(t, REAL_KEYS);
+  const groups = groupsOn(f, "reviews", { selector: ".orbit-board-review", id: row => row.dataset.path || `request:${row.dataset.request}` });
+  assert.deepEqual(groups["@waiting"].rows, ["Agent/Three.md", "Notes/One.md", `request:${"r".repeat(64)}`]);
+  assert.deepEqual(groups["@others"].rows, ["Notes/Two.md"]);
+  f.view.drawStaleCounts();
+  assert.equal(countOf(f, "reviews"), "3");
+});
+
+test("Decisions on Related to me: an empty waiting group says so in one line, and the member's answered votes are listed as Open and answered (real history)", async t => {
+  const { f, me } = await realHistory(t, REAL_KEYS);
+  f.bumpRevision(state => { state.decisions = [f.makeRecord("decision", "d-answered", { title: "Answered vote", status: "open", owner: me, eligible: [me, "bob"], options: [{ id: "a", label: "A" }] })]; });
+  const groups = groupsOn(f, "decisions", { selector: ".orbit-board-decision", id: row => String(row.dataset.focusKey || "").replace(/-card$/, "") });
+  assert.deepEqual(groups["@waiting"].rows, []);
+  assert.match(groups["@waiting"].note, /Nothing waits for you here/);
+  assert.ok(Object.values(groups).some(group => group.rows.includes("d-answered")), JSON.stringify(groups));
+  f.view.drawStaleCounts();
+  assert.equal(countOf(f, "decisions"), "");
+});
+
+test("Mentions on Related to me: the waiting group holds the mentions Notify counts unread, with the Board's actions; older candidates are folded under Mentions not yet turned into tasks (real history)", async t => {
+  const { f, me, marked } = await realHistory(t, REAL_KEYS);
+  const groups = groupsOn(f, "mentions", { selector: ".orbit-board-mention", id: row => String(row.dataset.focusKey || "").replace(/-row$/, "") });
+  assert.deepEqual(groups["@waiting"].rows, ["m-feed", "m-reminder"]);
+  assert.deepEqual(groups["@history"].rows, ["m-old"]);
+  assert.equal(f.view.board.querySelectorAll('[data-group="@history"] .orbit-board-mention.is-unread').length, 0, "drawn as handled");
+  f.view.drawStaleCounts();
+  assert.equal(countOf(f, "mentions"), "2");
+  f.view.markMentionRead("m-feed");
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(marked, [[["feed-row"], true]], "handling a waiting mention on the Board marks Notify's row read");
+  assert.ok(me);
+});
+
+test("Discussions on Related to me: a resolved thread with unread comments that Notify counts is in the waiting group, and opening it marks Notify's rows read (real history)", async t => {
+  const { f, marked } = await realHistory(t, REAL_KEYS);
+  const groups = groupsOn(f, "posts", { selector: ".orbit-board-post", id: row => String(row.dataset.focusKey || "").replace(/-open$/, "") });
+  assert.deepEqual(groups["@waiting"].rows, ["task:t-acceptance"]);
+  assert.ok(!Object.entries(groups).some(([key, group]) => key !== "@waiting" && group.rows.includes("task:t-acceptance")));
+  assert.ok(Object.entries(groups).some(([key, group]) => key !== "@waiting" && group.rows.includes("task:t-open")), "a read thread is listed below for browsing");
+  f.view.drawStaleCounts();
+  assert.equal(countOf(f, "posts"), "1");
+  f.view.board.querySelector('[data-group="@waiting"] .orbit-board-post').click();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(marked, [[["c-row-1", "c-row-2"], true]]);
+});

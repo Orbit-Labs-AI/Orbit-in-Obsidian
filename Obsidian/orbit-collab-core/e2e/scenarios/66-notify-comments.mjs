@@ -34,8 +34,12 @@ export default {
     }, NOTE), { tries: 20, waitMs: 500 });
     ctx.check('a click on the card opens the note at the thread, with the comments on it', Boolean(opened) && opened.sidebar >= 1, opened);
     await bob.eval(async () => { const plugin = window.app.plugins.plugins['orbit-notify']; plugin.setPaneOpen('activity', 'read', true); plugin.changed(); return true; });
-    const readCard = await pollUntil(() => card(bob, '请核对这些数字'), { tries: 20, waitMs: 500 });
-    ctx.check('the opened card is read and stays drawn under Read, still with Reply', Boolean(readCard?.reply), readCard);
+    const readCard = await pollUntil(async () => {
+      const drawn = await card(bob, '请核对这些数字');
+      const read = drawn && await bob.eval(async id => (await window.app.plugins.plugins['orbit-notify'].api.request({ operation: 'notify.list' })).activity.find(row => row.id === id)?.read === true, drawn.id);
+      return read ? { ...drawn, read } : null;
+    }, { tries: 20, waitMs: 500 });
+    ctx.check('the opened card is read, and its card still offers Reply', Boolean(readCard?.reply && readCard.read), readCard);
     const replyId = readCard?.id || shown?.id;
     await bob.eval(id => { document.querySelector(`.orbit-notify-row[data-id="${id}"]:not(.is-leaving):not(.is-snapshot) [data-action="reply"]`)?.click(); return true; }, replyId);
     const composing = await pollUntil(() => bob.eval(id => Boolean(document.querySelector(`.orbit-notify-row[data-id="${id}"]:not(.is-leaving):not(.is-snapshot) .orbit-notify-composer textarea`)), replyId), { tries: 20, waitMs: 250 });

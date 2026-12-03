@@ -55,6 +55,21 @@ export default {
     const said = JSON.stringify([settled?.message, settled?.detail, bar]);
     ctx.check('qa-sync: Orbit Sync stops and its status names both spellings', settled?.state !== 'synced' && said.includes(VARIANT) && /README\.md/.test(said), { state: settled?.state, message: settled?.message, detail: settled?.detail, bar, first: status?.state });
     ctx.check('qa-sync: the status bar item tells a screen reader why nothing syncs', settled?.state !== 'synced' && /大小写|letter case|ReadMe\.md/i.test(bar?.label || ''), bar);
+    const named = await maint.eval(async () => {
+      const plugin = window.app.plugins.plugins['orbit-sync'];
+      plugin.openPanel();
+      await new Promise(resolve => setTimeout(resolve, 400));
+      const panel = [...document.querySelectorAll('.modal.orbit-sync-panel')].pop();
+      const text = panel ? panel.textContent : '';
+      panel?.parentElement?.querySelector('.modal-close-button')?.click();
+      document.querySelectorAll('.modal.orbit-sync-panel .modal-close-button').forEach(button => button.click());
+      const status = await plugin.api.request({ operation: 'sync.status' });
+      return { text, clashes: status.nameClashes || [] };
+    });
+    const both = text => typeof text === 'string' && text.includes(VARIANT) && text.includes(ORIGINAL);
+    ctx.check('qa-33: the status bar item stays one short line and its label and tooltip name both spellings', both(bar?.label) && !both(bar?.text), bar);
+    ctx.check('qa-33: the sync status view lists both names', both(named.text), named.text.slice(0, 600));
+    ctx.check('qa-33: sync.status lists both names', both(JSON.stringify(named.clashes)), named.clashes);
     await ctx.step('the second spelling is removed with Git, and the device syncs again by itself', async () => {
       const clone = await scratch(ctx, 'remove');
       await clone.run(['rm', '-q', '--cached', '--', VARIANT]);

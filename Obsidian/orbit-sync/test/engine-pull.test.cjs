@@ -278,3 +278,31 @@ test("qa-27: a device that holds local commits fetches again after a pull refuse
     assert.equal(s.git(s.maint, "ls-tree", "--name-only", "HEAD", "ReadMe.md").trim(), "", "the second spelling never reached the device's tree");
   } finally { s.cleanup(); }
 });
+
+test("qa-33: a pull refused for two spellings keeps both names in the status and the diagnostics, says what to do, and drops them once it syncs again", async () => {
+  const s = scratchRepos();
+  try {
+    const events = [];
+    const maint = engineFor(s, s.maint, { settings: { log: { warn: (event, data) => events.push([event, data]), info() {}, error() {}, perf() {} } } });
+    await maint.cycle("manual");
+    s.git(s.bob, "pull", "-q", "--ff-only", "origin", "collab");
+    fs.writeFileSync(path.join(s.root, "twin.txt"), "twin\n");
+    const blob = s.git(s.bob, "hash-object", "-w", path.join(s.root, "twin.txt")).trim();
+    s.git(s.bob, "update-index", "--add", "--cacheinfo", `100644,${blob},ReadMe.md`);
+    s.git(s.bob, "commit", "-q", "-m", "second spelling");
+    s.git(s.bob, "push", "-q", "origin", "collab");
+    await maint.cycle("timer");
+    const stopped = maint.status();
+    assert.equal(stopped.state, "blocked");
+    assert.deepEqual(stopped.nameClashes, [{ path: "ReadMe.md", with: "README.md" }], "both names, for the status bar, the status view and sync.status");
+    assert.match(stopped.message, /A maintainer removes one of the two names with Git; this device then syncs again by itself/);
+    const logged = events.find(([event]) => event === "sync.pull-name-clash");
+    assert.deepEqual([...(logged?.[1].paths || [])].sort(), ["README.md", "ReadMe.md"], "the diagnostics carry both names and nothing but paths");
+    s.git(s.bob, "rm", "-q", "--cached", "ReadMe.md");
+    s.git(s.bob, "commit", "-q", "-m", "drop the second spelling");
+    s.git(s.bob, "push", "-q", "origin", "collab");
+    await maint.cycle("timer");
+    assert.equal(maint.status().state, "synced");
+    assert.deepEqual(maint.status().nameClashes, [], "the names leave the status with the stop");
+  } finally { s.cleanup(); }
+});

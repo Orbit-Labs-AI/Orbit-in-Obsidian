@@ -69,6 +69,12 @@ export default {
     ctx.check('the list names who added each file (the Git author of the commit that added it)', Boolean(named), named ? [...named.files, ...named.ignored].map(entry => entry.path.split('/').pop() + ': ' + entry.addedBy) : null);
     const scan = await request(maint, { operation: 'lifecycle.scan' });
     ctx.check('the lifecycle scan says that records are set aside, so it collects nothing for them', scan.ok && scan.value.counts['held-records'] === 1, scan.ok ? scan.value.counts : scan.error);
+    const ghost = await maint.eval(() => crypto.randomUUID());
+    await maint.eval(async id => { await window.app.plugins.plugins['orbit-identity'].workspaceService.setBoardLayout({ nodes: [{ id, x: 1, y: 1, at: new Date().toISOString() }] }); return true; }, ghost);
+    const dry = await request(maint, { operation: 'lifecycle.collect' });
+    const wet = await request(maint, { operation: 'lifecycle.collect', dryRun: false });
+    const kept = await maint.eval(async id => (await window.app.plugins.plugins['orbit-identity'].workspaceService.boardLayout()).nodes.some(node => node.id === id), ghost);
+    ctx.check('while records are held, collect removes no whiteboard position (the daily background collect makes the same call) and says why', dry.ok && wet.ok && wet.value.positions === 0 && kept && (!dry.value.positions.length || typeof dry.value.positionsKept === 'string'), { dry: dry.ok ? { positions: dry.value.positions.length, kept: dry.value.positionsKept || '' } : dry.error, wet: wet.ok ? wet.value : wet.error, kept });
     await maint.eval(() => { window.app.setting?.close?.(); window.app.commands.executeCommandById('orbit-identity:rebuild-caches'); });
     const section = await until(() => maint.eval(() => { const node = document.querySelector('.modal [data-section="journal"]'); return node ? node.textContent : null; }), 20, 500);
     ctx.check('Rebuild caches and clean up counts what is set aside and says what to do', Boolean(section) && /更新|Update/.test(section), section?.slice(0, 200));

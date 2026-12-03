@@ -465,12 +465,34 @@ class OrbitIdentityPlugin extends Plugin {
 
   lifecycleMenu(menu, files) {
     const { archivedPath, hiddenPath } = require("../../orbit-collab-core/markdown");
+    const single = Array.isArray(files) && files.length === 1 ? files[0] : null;
+    if (single && typeof single.path === "string" && archivedPath(single.path, this.app) && !this.disposed && this.getActor()) {
+      let restorable = false;
+      try { restorable = this.referencesService()?.restorable?.(single.path) === true; } catch { restorable = false; }
+      if (restorable) menu.addItem(item => { item.setTitle(t("Restore with what went with it…")).setIcon("archive-restore").onClick(() => { void this.restoreFromMenu(single); }); item.setSection?.("action"); });
+      return;
+    }
     const list = (Array.isArray(files) ? files : []).filter(file => typeof file?.path === "string" && file.path && !archivedPath(file.path, this.app) && !hiddenPath(file.path) && !inStore(file.path));
     if (!list.length || list.length !== (Array.isArray(files) ? files.length : 0) || this.disposed || !this.getActor()) return;
-    menu.addItem(item => item.setTitle(list.length === 1 ? t("Archive with what belongs to it…") : t("Archive {count} items with what belongs to them…", { count: list.length }))
-      .setIcon("archive").onClick(() => { void this.archiveFromMenu(list); }));
+    menu.addItem(item => {
+      item.setTitle(list.length === 1 ? t("Archive with what belongs to it…") : t("Archive {count} items with what belongs to them…", { count: list.length }))
+        .setIcon("archive").onClick(() => { void this.archiveFromMenu(list); });
+      item.setSection?.("action");
+    });
   }
 
+  async restoreFromMenu(file) {
+    const { Notice } = require("obsidian");
+    const service = this.referencesService();
+    let plan = null;
+    try { plan = await service.restore({ path: file.path, dryRun: true }); } catch (error) { new Notice(String(error?.message || error)); return; }
+    const { openRestoreDialog } = require("../../orbit-collab-core/lifecycle-dialog");
+    if (!await openRestoreDialog(service, { path: file.path, plan })) return;
+    try {
+      await service.restore({ path: file.path, dryRun: false });
+      new Notice(t("Restored {name} with what went with it.", { name: file.name || file.path }));
+    } catch (error) { new Notice(String(error?.message || error)); }
+  }
   async archiveFromMenu(files) {
     const service = this.referencesService();
     if (!service) return;
@@ -699,6 +721,14 @@ class OrbitIdentityPlugin extends Plugin {
       const file = this.activeMarkdownFile();
       if (!file || this.disposed || !this.journal || require("../../orbit-collab-core/markdown").archivedPath(file.path, this.app)) return false;
       if (!checking) void this.archiveFromMenu([file]);
+      return true;
+    } });
+    this.addCommand({ id: "restore-document", name: t("Restore this archived document with what went with it"), checkCallback: checking => {
+      const file = this.activeMarkdownFile();
+      let restorable = false;
+      try { restorable = Boolean(file) && !this.disposed && Boolean(this.journal) && this.referencesService()?.restorable?.(file.path) === true; } catch { restorable = false; }
+      if (!restorable) return false;
+      if (!checking) void this.restoreFromMenu(file);
       return true;
     } });
     this.addCommand({ id: "normalize-document-properties", name: t("Normalize document properties"), checkCallback: (checking) => {

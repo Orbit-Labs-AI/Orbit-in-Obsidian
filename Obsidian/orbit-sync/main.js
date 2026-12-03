@@ -161,6 +161,10 @@ function busyAction(control, action) {
   return runBusy(control, () => action(), { deadlineMs: ACTION_DEADLINE_MS });
 }
 
+function clashNames(clashes) {
+  const shown = clashes.slice(0, 3).map(item => `${item.with} \u2194 ${item.path}`).join(", ");
+  return clashes.length > 3 ? `${shown}, \u2026` : shown;
+}
 function panelSection(parent, label, count) {
   const box = kit.el(parent, "section", "orbit-sync-panel-section");
   const head = kit.el(box, "h3", "orbit-sync-panel-section-title", label);
@@ -272,6 +276,7 @@ class SyncPanel extends Modal {
     if (plugin.layoutSync?.pendingTabs) parts.push({ key: "tabs", sig: [plugin.layoutSync.pendingTabs.at], draw: box => this.drawTabs(box) });
     const config = info.config;
     if (config && (config.problems?.length || config.pending?.length)) parts.push({ key: "config", sig: [config.message, config.problems, config.pending], draw: box => this.drawConfig(box, config) });
+    if (info.state === "blocked" && info.nameClashes?.length) parts.push({ key: "clashes", sig: info.nameClashes, draw: box => this.drawClashes(box, info.nameClashes) });
     if (info.detail) parts.push({ key: "detail", sig: [info.detail], draw: box => this.drawDetail(box, info.detail) });
     parts.push({ key: "error", sig: [], draw: box => { this.errorEl = kit.el(box, "p", "orbit-sync-error"); this.errorEl.setAttribute("role", "alert"); } });
     parts.push({ key: "footer", sig: [Boolean(info.staleLock), Boolean(info.paused), ["syncing", "busy", "off", "unsupported"].includes(info.state)], draw: box => this.drawFooter(box, info) });
@@ -353,6 +358,12 @@ class SyncPanel extends Modal {
     if (config.message) kit.el(section, "p", "orbit-ui-meta", t(config.message));
     const list = kit.el(section, "ul", "orbit-sync-list");
     for (const item of [...(config.problems || []), ...(config.pending || [])]) kit.el(list, "li", "", typeof item === "string" ? t(item) : t(item?.message || String(item)));
+  }
+  drawClashes(box, clashes) {
+    const section = panelSection(box, t("Two names for one file"), clashes.length);
+    const list = kit.el(section, "ul", "orbit-sync-list");
+    for (const item of clashes) kit.el(list, "li", "", `${item.with} \u2194 ${item.path}`);
+    kit.el(section, "p", "orbit-ui-meta", t("A maintainer removes one of the two names with Git; this device then syncs again by itself."));
   }
   drawDetail(box, detail) {
     const details = kit.el(box, "details", "orbit-sync-panel-detail");
@@ -1142,6 +1153,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     let text = t(label, { time: info.at ? clock(info.at) : "" });
     if (info.state === "offline" && info.unpushed) text = t("Offline \u00b7 {count} unpushed", { count: info.unpushed });
     if (["blocked", "unsupported", "error", "auth"].includes(info.state) && info.message && info.message !== "Sync failed") text = t(info.message);
+    if (info.state === "blocked" && info.nameClashes?.length) text = t("Sync stopped: {names} differ only in letter case or form. A maintainer removes one of the two names with Git; this device then syncs again by itself.", { names: clashNames(info.nameClashes) });
     if (info.state === "waiting" && info.message && info.message !== "Waiting for another Git process") text = t(info.message);
     if (info.heldDeletes?.count) text += ` \u00b7 ${t("{count} deletions waiting", { count: info.heldDeletes.count })}`;
     const held = info.heldAccess || [], total = info.heldTotal || held.length;
@@ -9494,7 +9506,7 @@ function rewritesBinary(attributes) {
   if (attributes.text !== undefined && attributes.text !== "unspecified") return false;
   return ["lf", "crlf"].includes(attributes.eol) || ["set", "input"].includes(attributes.crlf);
 }
-const NAME_CLASH = "A pulled change has a file or folder whose name differs from another only in letter case or form, which Mac and Windows keep as one; nothing was pulled. Remove one of the two names with Git, then sync again.";
+const NAME_CLASH = "A pulled change has two names that differ only in letter case or form, which Mac and Windows keep as one, so nothing was pulled. A maintainer removes one of the two names with Git; this device then syncs again by itself.";
 const nameKey = name => String(name).normalize("NFC").replace(IGNORED_IN_NAMES, "").toLowerCase().replace(/[. ]+$/u, "");
 function shortNameTwin(name, siblings) {
   const match = SHORT_NAME.exec(name);
@@ -9574,10 +9586,11 @@ class SyncEngine {
     return { ...this.state, skipped: [...this.state.skipped], setAside: [...this.state.setAside], heldAccess: this.state.heldAccess.map(item => ({ ...item, owners: [...item.owners] })),
       accessNotes: (this.state.accessNotes || []).map(item => ({ ...item })), accessError: this.state.accessError ? { ...this.state.accessError } : null,
       waitingMerge: (this.state.waitingMerge || []).map(item => ({ ...item })),
-      crossed: this.state.crossed.map(item => ({ ...item })), running: Boolean(this.running) };
+      crossed: this.state.crossed.map(item => ({ ...item })), nameClashes: (this.state.nameClashes || []).map(item => ({ ...item })), running: Boolean(this.running) };
   }
   set(patch) {
     if (typeof patch.detail === "string" && patch.detail) patch = { ...patch, detail: scrubCredentials(patch.detail) };
+    if (patch.state && patch.state !== "blocked" && patch.state !== "syncing" && patch.nameClashes === undefined && this.state.nameClashes?.length) patch = { ...patch, nameClashes: [] };
     if (Object.keys(patch).every(key => Object.is(this.state[key], patch[key]) || (Array.isArray(patch[key]) && !patch[key].length && Array.isArray(this.state[key]) && !this.state[key].length))) return;
     Object.assign(this.state, patch);
     try { this.hooks.onStatus?.(this.status()); } catch {}
@@ -9987,7 +10000,7 @@ class SyncEngine {
   async fail(error) {
     if (error?.wait) { this.set({ state: "waiting", message: error.message, detail: error.detail || "" }); return WAIT_RETRY; }
     if (error instanceof SyncStop) {
-      this.set({ state: error.state, message: error.message, detail: error.detail });
+      this.set({ state: error.state, message: error.message, detail: error.detail, nameClashes: error.clashes || [] });
       if (error.state !== "paused") this.record("sync.stopped", { state: error.state, message: error.message, phase: this.phase });
       return error.state === "paused" ? this.pauseDelay() : ERROR_RETRY;
     }
@@ -10655,8 +10668,9 @@ class SyncEngine {
     const incoming = await pullDelta();
     const clashes = await this.pullClashes(repo, incoming);
     if (clashes.length) {
-      try { this.log?.warn?.("sync.pull-name-clash", { count: clashes.length, paths: clashes.slice(0, 20).map(item => item.path) }); } catch {}
-      throw new SyncStop("blocked", NAME_CLASH, clashes.slice(0, 20).map(item => `${item.path} \u2194 ${item.with}`).join("\n"));
+      const named = clashes.slice(0, 20).map(item => ({ path: item.path, with: item.with }));
+      try { this.log?.warn?.("sync.pull-name-clash", { count: clashes.length, paths: named.flatMap(item => [item.path, item.with]) }); } catch {}
+      throw Object.assign(new SyncStop("blocked", NAME_CLASH, named.map(item => `${item.path} \u2194 ${item.with}`).join("\n")), { clashes: named });
     }
     const session = await this.openEditors(before, target, async () => { const paths = await list(); return [...paths, ...this.heldMoveTargets(new Set(paths))]; });
     const composing = this.composeWait(session);
@@ -15512,18 +15526,18 @@ function replay(decision, ballots = []) {
     }
   }
   steps.sort((a, b) => String(a.at).localeCompare(String(b.at)));
-  let state = "pending", round = 1, start = "pending";
+  let state = "pending", round = 1, start = "pending", since = "";
   for (const step of steps) {
     if (step.kind === "ballot" && step.choice === "revise" && state !== "approved") state = "changes-requested";
     else if (step.kind === "closed") state = CLOSED_STATES[step.outcome] || state;
     else if (step.kind === "opened") {
-      if (state === "approved") { state = "pending"; round += 1; }
-      else if (state === "changes-requested") { state = "revised"; round += 1; }
+      if (state === "approved") { state = "pending"; round += 1; since = step.at; }
+      else if (state === "changes-requested") { state = "revised"; round += 1; since = step.at; }
       start = state;
     }
   }
   if (decision?.values?.status === "closed" && decision.values.outcome === "approve") state = "approved";
-  return { state, round, start };
+  return { state, round, start, since };
 }
 function roundAt(decision, ballots = [], at = Infinity) {
   const limit = typeof at === "number" ? at : Date.parse(at), early = event => !(Date.parse(event?.at) > limit);
@@ -15545,9 +15559,9 @@ function reviewState(frontmatter, { decision = null, ballots = [], callout = nul
     return { state, reviewers, decisionId, round, authors: documentAuthors(frontmatter) };
   }
   if (decision) {
-    const { state, round, start } = replay(decision, ballots);
-    if (held > 0) return { state: start, reviewers, decisionId: decision.id, round, authors: documentAuthors(frontmatter), incomplete: true, held };
-    return { state, reviewers, decisionId: decision.id, round, authors: documentAuthors(frontmatter) };
+    const { state, round, start, since } = replay(decision, ballots), begun = round > 1 && typeof since === "string" && since ? { since } : {};
+    if (held > 0) return { state: start, reviewers, decisionId: decision.id, round, ...begun, authors: documentAuthors(frontmatter), incomplete: true, held };
+    return { state, reviewers, decisionId: decision.id, round, ...begun, authors: documentAuthors(frontmatter) };
   }
   if (callout?.state) return { state: callout.state, reviewers, decisionId: callout.decisionId || "", round: 1, authors: documentAuthors(frontmatter) };
   return null;
@@ -20100,6 +20114,7 @@ class ConfigSync {
     this.warned = new Set();
     this.signersPin = null;
     this.signersView = null;
+    this.trustEpoch = 0;
   }
   get log() { return this.plugin.log || null; }
   get lastInput() { const at = Number(this.plugin?.lastInput); return Number.isFinite(at) ? at : 0; }
@@ -20343,6 +20358,7 @@ class ConfigSync {
   }
   async clearSignersPin() {
     this.signersPin = null;
+    this.trustEpoch += 1;
     const engine = this.plugin.engine;
     try { if (typeof engine?.writeJson === "function") { await engine.locate?.(); await engine.writeJson(SIGNERS_PIN, { schema: 1, root: "", commit: "", fingerprints: [], how: "cleared", at: Date.now() }); } } catch {}
   }
@@ -20370,12 +20386,13 @@ class ConfigSync {
   evictTrust(paths) {
     const named = paths.filter(path => typeof path === "string" && path);
     if (!named.length) return false;
-    if (named.some(path => this.isTrustAuthorityPath(path))) { memoStore.evictAuthority(this.memo); this.authorityMemo = null; return true; }
+    if (named.some(path => this.isTrustAuthorityPath(path))) { memoStore.evictAuthority(this.memo); this.authorityMemo = null; this.trustEpoch += 1; return true; }
     let evicted = memoStore.evictPaths(this.memo, named);
     if (this.memo.manifests && named.some(path => this.isTrustAuthorityPath(path, MANIFEST_NAMES))) { this.memo.manifests = null; evicted = true; }
     return evicted;
   }
   dropTrustAuthority() {
+    this.trustEpoch += 1;
     memoStore.evictAuthority(this.memo);
     this.authorityMemo = null;
     this.trustContext = null;
@@ -20383,6 +20400,7 @@ class ConfigSync {
   }
   invalidateTrust(paths) {
     this.trustContext = null;
+    this.trustEpoch += 1;
     if (!Array.isArray(paths)) { this.dropTrustAuthority(); return; }
     if (this.evictTrust(paths)) this.noteTrustMemo();
   }
@@ -20460,7 +20478,7 @@ class ConfigSync {
   async trustAuthority(context = null) {
     await this.ensureState();
     const shared = context || await this.syncTrustHead(null);
-    const head = this.trustHeadOid, roster = this.memo.roster;
+    const head = this.trustHeadOid, roster = this.memo.roster, epoch = this.trustEpoch;
     if (this.authorityMemo && this.authorityMemo.head === head && this.authorityMemo.roster === roster) return this.authorityMemo.value;
     const chain = await trust.maintainerAuthority(this.git, {
       ...this.trustOptions(),
@@ -20474,6 +20492,7 @@ class ConfigSync {
     if (shared?.signers) await this.noteSigners(shared.signers);
     if (chain.ambiguous) this.warnOnce("trust.genesis-ambiguous", { path: this.teamPath("sync.json") });
     const value = chain.versions.length ? chain : trust.authorityOf(this.trustedMaintainers());
+    if (epoch !== this.trustEpoch) return value;
     this.authorityMemo = { head, roster, value };
     if (value === chain) this.adoptMaintainers(chain.maintainers);
     return value;
@@ -20490,14 +20509,15 @@ class ConfigSync {
     }
   }
 
-  async authorship(path, context = null) {
+  async authorship(path, context = null, again = false) {
     if (!this.git) return { trusted: false, login: "", sha: null, noGit: true };
     const shared = await this.syncTrustHead(context);
     if (this.trustCache.has(path)) return this.trustCache.get(path);
-    const head = this.trustHeadOid;
+    const head = this.trustHeadOid, epoch = this.trustEpoch;
     const authority = await this.trustAuthority(shared);
     if (authority.error) throw new Error(authority.cause || "Git could not read the history of the team settings");
     const result = await trust.authorship(this.git, path, authority, this.members(), null, { ...this.trustOptions(), context: shared || context });
+    if (epoch !== this.trustEpoch) return again ? { trusted: false, login: result.login || "", sha: null, superseded: true } : this.authorship(path, null, true);
     if (this.trustHeadOid === head) { this.trustCache.set(path, result); this.noteTrustMemo(); }
     return result;
   }
@@ -20539,12 +20559,13 @@ class ConfigSync {
     else if (this.memo.disk.delete(path)) this.noteTrustMemo();
     return digest;
   }
-  async trustManifests(context) {
+  async trustManifests(context, again = false) {
     if (this.memo.manifests) return this.memo.manifests;
-    const head = this.trustHeadOid;
+    const head = this.trustHeadOid, epoch = this.trustEpoch;
     const authority = await this.trustAuthority(context);
     if (authority.error) return { byPlugin: new Map(), loaded: [], skipped: [], error: "unreadable", login: "" };
     const result = await trust.loadManifests(this.git, authority, this.members(), { ...this.trustOptions(), context });
+    if (epoch !== this.trustEpoch) return again ? { byPlugin: new Map(), loaded: [], skipped: [], error: "unreadable", login: "" } : this.trustManifests(await this.syncTrustHead(null), true);
     if (!result.error && this.trustHeadOid === head) { this.memo.manifests = result; this.noteTrustMemo(); }
     this.reportManifests(result);
     return result;
@@ -25543,7 +25564,10 @@ module.exports = {
   "The remote history was rewritten. Orbit Sync does not merge the old history back; ask a maintainer how to move this device to the new history.": "\u8fdc\u7a0b\u7684\u5386\u53f2\u88ab\u6539\u5199\u4e86\u3002Orbit \u540c\u6b65\u4e0d\u4f1a\u628a\u65e7\u7684\u5386\u53f2\u5408\u5e76\u56de\u53bb\uff1b\u8bf7\u8054\u7cfb\u7ef4\u62a4\u8005\uff0c\u628a\u8fd9\u53f0\u8bbe\u5907\u5207\u6362\u5230\u65b0\u7684\u5386\u53f2\u3002",
   "The branch's upstream changed. Orbit Sync syncs only with the upstream it started with on this device; set it back, or clear the synced branch in the settings to accept the new one.": "\u5206\u652f\u7684\u4e0a\u6e38\u53d8\u4e86\u3002Orbit \u540c\u6b65\u5728\u8fd9\u53f0\u8bbe\u5907\u4e0a\u53ea\u548c\u6700\u521d\u7684\u4e0a\u6e38\u540c\u6b65\uff1b\u8bf7\u6539\u56de\u53bb\uff0c\u6216\u5728\u8bbe\u7f6e\u4e2d\u6e05\u7a7a\u300c\u540c\u6b65\u7684\u5206\u652f\u300d\u4ee5\u63a5\u53d7\u65b0\u7684\u4e0a\u6e38\u3002",
   "Git's index has unmerged files (for example after git stash pop). Resolve them with Git, then sync again.": "Git \u7684\u6682\u5b58\u533a\u91cc\u6709\u672a\u5408\u5e76\u7684\u6587\u4ef6\uff08\u4f8b\u5982\u6267\u884c\u8fc7 git stash pop\uff09\u3002\u8bf7\u5148\u7528 Git \u5904\u7406\uff0c\u518d\u540c\u6b65\u3002",
-  "A pulled change has a file or folder whose name differs from another only in letter case or form, which Mac and Windows keep as one; nothing was pulled. Remove one of the two names with Git, then sync again.": "\u62c9\u53d6\u7684\u66f4\u6539\u91cc\u6709\u4e00\u4e2a\u6587\u4ef6\u6216\u6587\u4ef6\u5939\u7684\u540d\u5b57\u4e0e\u53e6\u4e00\u4e2a\u53ea\u5dee\u5927\u5c0f\u5199\u6216\u5199\u6cd5\uff0cMac \u548c Windows \u4f1a\u628a\u5b83\u4eec\u5f53\u6210\u540c\u4e00\u4e2a\uff1b\u8fd9\u6b21\u4ec0\u4e48\u90fd\u6ca1\u6709\u62c9\u53d6\u3002\u8bf7\u7528 Git \u5220\u9664\u5176\u4e2d\u4e00\u4e2a\u540d\u5b57\uff0c\u7136\u540e\u518d\u540c\u6b65\u3002",
+  "A pulled change has two names that differ only in letter case or form, which Mac and Windows keep as one, so nothing was pulled. A maintainer removes one of the two names with Git; this device then syncs again by itself.": "\u62c9\u53d6\u7684\u66f4\u6539\u91cc\u6709\u4e24\u4e2a\u53ea\u5dee\u5927\u5c0f\u5199\u6216\u5199\u6cd5\u7684\u540d\u5b57\uff0cMac \u548c Windows \u4f1a\u628a\u5b83\u4eec\u5f53\u6210\u540c\u4e00\u4e2a\u6587\u4ef6\uff0c\u6240\u4ee5\u8fd9\u6b21\u4ec0\u4e48\u90fd\u6ca1\u6709\u62c9\u53d6\u3002\u8bf7\u7ef4\u62a4\u8005\u7528 Git \u5220\u9664\u5176\u4e2d\u4e00\u4e2a\u540d\u5b57\uff1b\u4e4b\u540e\u8fd9\u53f0\u8bbe\u5907\u4f1a\u81ea\u884c\u6062\u590d\u540c\u6b65\u3002",
+  "Sync stopped: {names} differ only in letter case or form. A maintainer removes one of the two names with Git; this device then syncs again by itself.": "\u540c\u6b65\u5df2\u505c\u6b62\uff1a{names} \u53ea\u5dee\u5927\u5c0f\u5199\u6216\u5199\u6cd5\u3002\u8bf7\u7ef4\u62a4\u8005\u7528 Git \u5220\u9664\u5176\u4e2d\u4e00\u4e2a\u540d\u5b57\uff1b\u4e4b\u540e\u8fd9\u53f0\u8bbe\u5907\u4f1a\u81ea\u884c\u6062\u590d\u540c\u6b65\u3002",
+  "Two names for one file": "\u540c\u4e00\u4e2a\u6587\u4ef6\u7684\u4e24\u4e2a\u540d\u5b57",
+  "A maintainer removes one of the two names with Git; this device then syncs again by itself.": "\u8bf7\u7ef4\u62a4\u8005\u7528 Git \u5220\u9664\u5176\u4e2d\u4e00\u4e2a\u540d\u5b57\uff1b\u4e4b\u540e\u8fd9\u53f0\u8bbe\u5907\u4f1a\u81ea\u884c\u6062\u590d\u540c\u6b65\u3002",
   "The Git server's SSH host key could not be verified": "\u65e0\u6cd5\u9a8c\u8bc1 Git \u670d\u52a1\u5668\u7684 SSH \u4e3b\u673a\u5bc6\u94a5",
   "A Git command took too long and was stopped": "\u4e00\u4e2a Git \u547d\u4ee4\u8fd0\u884c\u592a\u4e45\uff0c\u5df2\u88ab\u505c\u6b62",
   "A Git process is still running in this vault; the lock was not removed.": "\u8fd9\u4e2a\u5e93\u91cc\u8fd8\u6709 Git \u8fdb\u7a0b\u5728\u8fd0\u884c\uff0c\u6ca1\u6709\u5220\u9664\u9501\u6587\u4ef6\u3002",
