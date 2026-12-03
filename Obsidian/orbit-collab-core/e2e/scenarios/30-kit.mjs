@@ -123,6 +123,7 @@ function gallery() {
     .orbit-kit-gallery .kg-label { flex: 0 0 72px; color: var(--text-faint); font-size: 12px; }
     .orbit-kit-gallery .kg-pane { min-width: 0; margin: 8px 0; padding: 0 10px 8px; border: 1px solid var(--background-modifier-border); border-radius: 10px; }
     .orbit-kit-gallery .kg-pane.mod-side { width: 360px; max-width: 100%; box-sizing: border-box; background: var(--background-secondary); }
+    .orbit-kit-gallery .kg-pane.kg-strip { width: 240px; }
     .orbit-kit-gallery .kg-note { color: var(--text-faint); font-size: 12px; }
     .orbit-kit-gallery .kg-sentence { max-width: 340px; margin: 0; font-size: 14px; line-height: 1.6; }
     .orbit-kit-gallery .kg-meta-narrow { width: 200px; }
@@ -270,6 +271,12 @@ function gallery() {
   h('窄工具栏 · Narrow toolbar (360 px)');
   const side = kit.el(g, 'div', 'kg-pane mod-side');
   ids.narrow = build(side, '团队动态').bar;
+
+  h('窄标签条 · Tab strip in a narrow toolbar (240 px)');
+  const stripBar = kit.toolbar(kit.el(g, 'div', 'kg-pane mod-side kg-strip'));
+  ids.strip = kit.segmented(stripBar.start, { label: '列表', value: 'tasks', options: [...TABS, { id: 'notices', label: '留言板', count: 2 }] });
+  kit.button(stripBar.end, { label: '新建', icon: 'plus', variant: 'primary' });
+  stripBar.fit();
 
   h('搜索、筛选标签与开关 · Search, filter chips, switches');
   const searchRow = line(g, 'Search');
@@ -1134,6 +1141,34 @@ export default {
     await ctx.shot(host, 'more-menu');
     await host.key('Escape', 'Escape', 27);
     await sleep(200);
+
+    const strip = () => host.eval(() => {
+      const control = window.__orbitKit.ids.strip.el, box = control.getBoundingClientRect();
+      const tabs = [...control.querySelectorAll(':scope > button')].map(tab => { const rect = tab.getBoundingClientRect();
+        return { id: tab.dataset.id, inView: rect.left >= box.left - 1 && rect.right <= box.right + 1, checked: tab.getAttribute('aria-checked') === 'true', count: tab.querySelector('.orbit-ui-count')?.textContent || '' }; });
+      return { overflowing: control.classList.contains('is-overflowing'), start: control.classList.contains('can-scroll-start'), end: control.classList.contains('can-scroll-end'), scroll: Math.round(control.scrollLeft), width: Math.round(box.width), tabs };
+    });
+    await host.eval(() => window.__orbitKit.ids.strip.el.scrollIntoView({ block: 'center' }));
+    await sleep(300);
+    const stripStart = await strip();
+    ctx.check('six tabs in a 240 px toolbar scroll instead of being cut off: the strip overflows, shows its end step, keeps the chosen tab in view and every count',
+      stripStart.overflowing && stripStart.end && !stripStart.start && stripStart.tabs.length === 6 && stripStart.tabs.find(tab => tab.checked)?.inView && stripStart.tabs.filter(tab => tab.count).length === 4, stripStart);
+    await zoom(ctx, host, 'tab-strip-start-2x', '.kg-strip');
+    const stepClick = await click(host, '.kg-strip .orbit-ui-segmented-step.mod-end');
+    await sleep(500);
+    const stripScrolled = await strip();
+    ctx.check('its end step scrolls the strip by pointer and shows tabs that were hidden', stripScrolled.scroll > stripStart.scroll && stripScrolled.start
+      && stripScrolled.tabs.some(tab => tab.inView && !stripStart.tabs.find(old => old.id === tab.id)?.inView), { stripScrolled, click: stepClick });
+    await host.eval(() => window.__orbitKit.ids.strip.el.querySelector('button[aria-checked="true"]').focus());
+    const walked = [];
+    for (let index = 0; index < 6; index++) {
+      await sleep(200);
+      const now = await strip(), chosen = now.tabs.find(tab => tab.checked);
+      walked.push({ id: chosen?.id, inView: Boolean(chosen?.inView) });
+      if (index < 5) await host.key('ArrowRight', 'ArrowRight', 39);
+    }
+    ctx.check('by keyboard every tab is reached, and each chosen tab scrolls into view', new Set(walked.map(step => step.id)).size === 6 && walked.every(step => step.inView), walked);
+    await zoom(ctx, host, 'tab-strip-end-2x', '.kg-strip');
 
     const groupClick = await click(host, '.orbit-kit-gallery .orbit-ui-group[data-key="in-progress"] .orbit-ui-group-toggle');
     await sleep(400);

@@ -117,12 +117,31 @@ body .orbit-ui-chip svg { width: 12px; height: 12px; }
 .orbit-ui-count:empty { display: none; }
 
 .orbit-ui-segmented {
-  position: relative; isolation: isolate; display: inline-flex; flex: none; align-items: center; gap: 2px; padding: 2px;
+  position: relative; isolation: isolate; display: inline-flex; flex: none; align-items: center; gap: 2px; max-width: 100%; padding: 2px;
   border-radius: calc(var(--orbit-ui-radius-s) + 2px); background: var(--orbit-ui-well);
 }
+.orbit-ui-toolbar-start > .orbit-ui-segmented { flex: 0 1 auto; min-width: 0; }
+.orbit-ui-segmented.is-overflowing { overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: none; }
+.orbit-ui-segmented.is-overflowing::-webkit-scrollbar { display: none; }
+.orbit-ui-segmented-step { display: none; }
+.orbit-ui-segmented.is-overflowing > .orbit-ui-segmented-step {
+  position: sticky; z-index: 2; display: inline-flex; flex: none; align-self: stretch; align-items: center; justify-content: center; width: 20px;
+  color: var(--text-muted); cursor: pointer; opacity: 0; pointer-events: none; transition: opacity var(--orbit-ui-fast) var(--orbit-ui-ease);
+}
+.orbit-ui-segmented.is-overflowing > .orbit-ui-segmented-step { background: linear-gradient(var(--orbit-ui-well), var(--orbit-ui-well)), var(--orbit-ui-step-backdrop, var(--background-primary)); }
+.orbit-ui-segmented.is-overflowing > .orbit-ui-segmented-step.mod-start { inset-inline-start: -2px; margin-inline-end: -22px; }
+.orbit-ui-segmented.is-overflowing > .orbit-ui-segmented-step.mod-end { inset-inline-end: -2px; margin-inline-start: -22px; }
+.orbit-ui-segmented-step::before { content: ""; position: absolute; top: 0; bottom: 0; width: 12px; pointer-events: none; }
+.orbit-ui-segmented-step.mod-start::before { inset-inline-start: 100%; background: linear-gradient(to right, var(--orbit-ui-well), transparent), linear-gradient(to right, var(--orbit-ui-step-backdrop, var(--background-primary)), transparent); }
+.orbit-ui-segmented-step.mod-end::before { inset-inline-end: 100%; background: linear-gradient(to left, var(--orbit-ui-well), transparent), linear-gradient(to left, var(--orbit-ui-step-backdrop, var(--background-primary)), transparent); }
+.orbit-ui-segmented.can-scroll-start > .orbit-ui-segmented-step.mod-start, .orbit-ui-segmented.can-scroll-end > .orbit-ui-segmented-step.mod-end { opacity: 1; pointer-events: auto; }
+.orbit-ui-segmented-step:hover { color: var(--text-normal); }
+.orbit-ui-segmented-step svg { width: 14px; height: 14px; }
+body .orbit-ui-segmented.is-overflowing > button:focus-visible { outline-offset: -2px; }
+@media (prefers-reduced-motion: reduce) { .orbit-ui-segmented-step { transition: none; } }
 body .orbit-ui-segmented > button {
   position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  height: calc(var(--orbit-ui-control) - 4px); min-width: 0; padding: 0 10px; margin: 0;
+  flex: none; height: calc(var(--orbit-ui-control) - 4px); min-width: 0; padding: 0 10px; margin: 0;
   border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;
   color: var(--text-muted); font: 500 13px / 1 var(--font-interface); white-space: nowrap; cursor: pointer;
   transition: color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease;
@@ -466,4 +485,4 @@ body :is(button.orbit-ui-btn, button.orbit-ui-icon-btn, .orbit-ui-btn-badge, .or
   .orbit-ui-cell.mod-icon, .orbit-ui-cell.mod-actions, .orbit-ui-cell.mod-chips, .orbit-ui-group, .orbit-ui-group-header, button.orbit-ui-group-toggle,
   .orbit-ui-group-chevron, .orbit-ui-group-icon, .orbit-ui-group-actions, .orbit-ui-group-body, .orbit-ui-thead, .orbit-ui-th, .orbit-ui-status,
   .orbit-ui-priority, .orbit-ui-avatars, .orbit-ui-spinner, .orbit-ui-avatar-filter, .orbit-ui-link, .orbit-ui-panes, .orbit-ui-pane,
-  .orbit-ui-pane-header)[hidden] { display: none; }
+  .orbit-ui-pane-header, .orbit-ui-segmented-step)[hidden] { display: none; }
