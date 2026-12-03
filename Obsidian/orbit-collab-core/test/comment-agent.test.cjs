@@ -205,3 +205,14 @@ test("provenance packs with the journal: three hundred threads go from one file 
   assert.equal(seen.total, 300);
   assert.ok(seen.threads.every(thread => thread.comments[0].authors.join(",") === "agent,alice" && thread.comments[0].origin.recorded && thread.comments[0].changes.some(change => change.to === "resolved" && change.agent?.model === AGENT.model)));
 });
+
+test("an agent writes with its operator's rights and never more: a page the operator may not edit refuses the comment", async () => {
+  const locked = "---\nOwner: alice\norbit_permission: owner\n---\n# Locked\nOnly alice edits this page.\n";
+  const vault = sharedVault({ "Notes/locked.md": locked }), alice = device(vault), bob = device(vault, { actor: "bob" });
+  await alice.workspace.scan(); await bob.workspace.scan();
+  await assert.rejects(bob.comments.post({ path: "Notes/locked.md", selector: { quote: "Only alice edits this page." }, text: "x", agent: AGENT }), /edit|permission|owner/i);
+  const own = await alice.comments.post({ path: "Notes/locked.md", selector: { quote: "Only alice edits this page." }, text: "mine", agent: AGENT });
+  assert.equal(own.comments[0].author, "alice");
+  await bob.journal.refresh();
+  await assert.rejects(bob.comments.reply({ threadId: own.id, text: "x", agent: AGENT, expectedHeads: own.heads }), /edit|permission|owner/i);
+});
