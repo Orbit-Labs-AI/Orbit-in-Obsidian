@@ -287,7 +287,10 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       markRead: (ids, read = true) => this.markReadIds(ids, read), archive: ids => this.archiveIds(ids), restore: ids => this.restoreIds(ids),
       actions: id => this.menuActions(id), runAction: (id, action) => this.runMenuAction(id, action),
       mentionTimes: ids => this.mentionTimes(ids),
+      heldPaths: () => { const actor = this.provider()?.getActor?.(); return actor && this.feed ? this.feed.heldPaths(actor) : []; },
       sections: () => this.sections(),
+      reviewRequests: () => this.sections()?.reviewRequests || [],
+      openReviewRequest: id => this.openReviewRequest(id),
       notices: () => this.noticeBoard(),
       postNotice: input => this.postNotice({ to: input?.to, title: input?.title, body: input?.body, paths: input?.paths, days: input?.days }),
       withdrawNotice: id => this.withdrawNotice(id),
@@ -767,7 +770,9 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const todoCounts = Object.fromEntries(TODO_SECTIONS.map(id => [id, 0])), activityCounts = Object.fromEntries(ACTIVITY_SECTIONS.map(id => [id, 0]));
     for (const row of todo) todoCounts[todoSection(row) || "tasks"] += 1;
     for (const entry of activity) if (!entry.read) activityCounts[activitySection(entry)] += 1;
-    const next = Object.freeze({ actor, todo: Object.freeze(todoCounts), activity: Object.freeze(activityCounts) });
+    const requests = Object.freeze(todo.filter(row => row.kind === PROVIDED_KIND && row.category === "review-request")
+      .map(row => Object.freeze({ id: row.id, title: row.title || "", reason: row.reason || "", sender: row.sender || "" })));
+    const next = Object.freeze({ actor, todo: Object.freeze(todoCounts), activity: Object.freeze(activityCounts), reviewRequests: requests });
     if (JSON.stringify(next) === JSON.stringify(this.sectionCounts || null)) return;
     this.sectionCounts = next;
     if (this.active) this.app.workspace.trigger("orbit-notify:counts", next);
@@ -775,6 +780,12 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   sections() {
     const actor = this.provider()?.getActor?.();
     return actor && this.sectionCounts?.actor === actor ? this.sectionCounts : null;
+  }
+  async openReviewRequest(id) {
+    const { api, actor, rows } = await this.snapshot();
+    const entry = rows.find(row => row.id === id && row.kind === PROVIDED_KIND && row.category === "review-request");
+    if (!entry) throw new Error("This review request is no longer waiting for you.");
+    return this.openProvided(actor, entry, api);
   }
   async refresh({ force = false, feed = true, releases = force } = {}) {
     if (!this.delivery) throw new Error(this.lastError || "Notification receipts are unavailable.");

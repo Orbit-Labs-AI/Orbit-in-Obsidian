@@ -33,7 +33,7 @@ const FILTER_DEFS = { status: ["Status", "circle-dashed"], priority: ["Priority"
   project: ["Project", "folder"], due: ["Due date", "calendar"], cycle: ["Cycle", "repeat"], kind: ["Discussion kind", "messages-square"], here: ["This note", "file-text"] };
 const DEFAULTS = {
   tasks: { layout: "list", groupBy: "status", sort: "created", dir: "", fields: DEFAULT_FIELDS, density: "comfortable", showDone: true, showCanceled: false },
-  mentions: { sort: "activity", density: "comfortable", broadcast: false },
+  mentions: { sort: "activity", density: "comfortable", broadcast: true },
   reviews: { sort: "updated", density: "comfortable" },
   decisions: { sort: "priority", density: "comfortable" },
   posts: { sort: "activity", density: "comfortable", state: "unresolved" },
@@ -468,7 +468,7 @@ const viewOptions = {
     const kinds = this.filtersOf("posts").kind || [], showCanceled = this.opt("showCanceled", "tasks");
     return { layout: this.layout, groupBy: this.state.groupBy, sorts: Object.fromEntries(Object.keys(SORTS).map(tab => [tab, this.opt("sort", tab)])),
       ...(this.opt("dir", "tasks") ? { directions: { tasks: this.opt("dir", "tasks") } } : {}), fields: [...this.opt("fields", "tasks")], density: this.opt("density", "tasks"),
-      showDone: this.opt("showDone", "tasks"), showCanceled, showSecondary: showCanceled, compactMentions: true, includeBroadcast: this.opt("broadcast", "mentions") === true,
+      showDone: this.opt("showDone", "tasks"), showCanceled, showSecondary: showCanceled, compactMentions: true, includeBroadcast: this.includeBroadcast,
       archivedOpen: !this.isFolded(ARCHIVED_GROUP, "decisions", true), postsKind: kinds.length === 1 ? kinds[0] : "all", postsStatus: this.opt("state", "posts"),
       projectRoot: this.plugin.prefs?.projectRoot };
   },

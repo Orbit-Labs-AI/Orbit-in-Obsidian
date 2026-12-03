@@ -294,6 +294,7 @@ module.exports = Object.assign(
     "Removed “{text}”": "删除「{text}」",
     "Assignee: {name}": "负责人：{name}",
     "{owners} in charge of this page: only they can send its mentions again.": "此页面由 {owners} 负责，只有他们可以重新发送提及。",
-    "You may not edit this page, so you cannot send its mentions again.": "你没有这个页面的编辑权限，不能重新发送提及。"
+    "You may not edit this page, so you cannot send its mentions again.": "你没有这个页面的编辑权限，不能重新发送提及。",
+    "This review request is no longer waiting for you.": "这个审阅请求已不再等你处理。"
   },
 );

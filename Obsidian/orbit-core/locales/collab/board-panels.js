@@ -65,5 +65,9 @@ module.exports = {
   "{count}/{max} characters": "{count}/{max} 字",
   "Choose at least one member.": "请至少选择一位成员。",
   "Only the member who sent a notice can withdraw it.": "只有发出通知的成员才能撤回。",
-  "This notice is no longer on the message board.": "这条通知已不在留言板上。"
+  "This notice is no longer on the message board.": "这条通知已不在留言板上。",
+  "Pull requests waiting for your review": "等你审阅的拉取请求",
+  "Open pull request": "打开拉取请求",
+  "Pull request": "拉取请求",
+  "This review request is no longer waiting for you.": "这个审阅请求已不再等你处理。"
 };
