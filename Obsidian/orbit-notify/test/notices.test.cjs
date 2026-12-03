@@ -112,3 +112,13 @@ test("the plugin's notice methods are the module's, loaded on first use so the b
   const sandbox = loader.createSandbox(HOST), Notify = sandbox.require(src("plugin.js")), { NOTICE_METHODS } = sandbox.require(src("notices.js"));
   for (const name of NOTICE_METHODS) assert.equal(typeof Notify.prototype[name], "function", name);
 });
+
+test("qa-18: the refusals of notices carry the codes that the bridge reference documents", async () => {
+  const vault = memoryVault(), bob = device("bob", vault), alice = device("alice", vault);
+  const agent = { harness: "Claude Code", model: "Opus 5.5" };
+  await assert.rejects(() => bob.plugin.request({ operation: "notify.notice", agent, body: "" }), error => error.code === "INVALID_ARGUMENT");
+  const { notice } = await bob.plugin.postNotice({ to: ["*"], body: "Office closed on Friday." });
+  await assert.rejects(() => alice.plugin.request({ operation: "notify.withdraw", notice: notice.id }), error => error.code === "FORBIDDEN");
+  await assert.rejects(() => alice.plugin.request({ operation: "notify.withdraw", notice: "0b6f3c1e-8f2a-4c3d-9e4f-5a6b7c8d9e0f" }), error => error.code === "NOT_FOUND");
+  await bob.plugin.withdrawNotice(notice.id);
+});

@@ -319,6 +319,149 @@ describe("kit segmented control: the thumb is measured in the read phase", () =>
     assert.match(css, /@container orbit-ui-toolbar \(max-width: 440px\) \{\s*body \.orbit-ui-segmented\.mod-collapse > button > \.orbit-ui-segmented-label \{[^}]*clip-path: inset\(50%\)/);
   });
 
+  it("a strip wider than its room scrolls, shows a step on each side it can go, and keeps the chosen option and its count in view", () => {
+    const environment = setup();
+    const control = environment.kit.segmented(environment.element("div"), { value: "a", options: ["a", "b", "c", "d"].map((id, index) => ({ id, label: id.toUpperCase(), count: index + 1 })) });
+    const buttons = [...control.el.children];
+    buttons.forEach((button, index) => { button.rect = { left: 2 + index * 60, top: 0, width: 58, height: 24 }; sized(button, 58, 24); });
+    sized(control.el, 130, 28);
+    control.el.contentWidth = 244;
+    environment.flushFrames();
+    assert.ok(control.el.classList.contains("is-overflowing"));
+    const steps = control.el.querySelectorAll(".orbit-ui-segmented-step");
+    assert.deepEqual(steps.map(step => [step.className, step.getAttribute("aria-hidden")]), [["orbit-ui-segmented-step mod-start", "true"], ["orbit-ui-segmented-step mod-end", "true"]]);
+    assert.equal(control.el.firstChild, steps[0]);
+    assert.deepEqual([control.el.classList.contains("can-scroll-start"), control.el.classList.contains("can-scroll-end")], [false, true]);
+    const reads = environment.counts.layoutReads;
+    control.set("d");
+    assert.equal(environment.counts.layoutReads, reads, "choosing reads no layout");
+    environment.flushFrames();
+    assert.equal(control.el.scrollLeft, 114);
+    assert.deepEqual([control.el.classList.contains("can-scroll-start"), control.el.classList.contains("can-scroll-end")], [true, false]);
+    assert.deepEqual(buttons.map(button => button.querySelector(".orbit-ui-count")?.textContent), ["1", "2", "3", "4"]);
+    control.set("a");
+    environment.flushFrames();
+    assert.equal(control.el.scrollLeft, 0);
+  });
+
+  it("the steps of an overflowing strip are painted over the first opaque background around it, so the tabs beneath do not show through", () => {
+    const environment = setup();
+    const host = environment.element("div");
+    environment.win.getComputedStyle = node => ({ gap: "", columnGap: "", getPropertyValue: () => "", backgroundColor: node === host ? "rgb(250, 250, 250)" : "rgba(0, 0, 0, 0.05)" });
+    const control = environment.kit.segmented(environment.element("div", { parent: host }), { value: "a", options: ["a", "b", "c"].map(id => ({ id, label: id })) });
+    sized(control.el, 130, 28);
+    control.el.contentWidth = 244;
+    environment.flushFrames();
+    assert.equal(control.el.style.getPropertyValue("--orbit-ui-step-backdrop"), "rgb(250, 250, 250)");
+  });
+
+  it("a tab that takes the focus is scrolled into view", () => {
+    const environment = setup();
+    const control = environment.kit.segmented(environment.element("div"), { value: "a", options: ["a", "b", "c", "d"].map(id => ({ id, label: id })) });
+    const buttons = [...control.el.children];
+    buttons.forEach((button, index) => { button.rect = { left: 2 + index * 60, top: 0, width: 58, height: 24 }; sized(button, 58, 24); });
+    sized(control.el, 130, 28);
+    control.el.contentWidth = 244;
+    environment.flushFrames();
+    control.el.scrollLeft = 114;
+    environment.event(buttons[0], "focusin");
+    environment.flushFrames();
+    assert.equal(control.el.scrollLeft, 0);
+    environment.event(buttons[3], "focusin");
+    environment.flushFrames();
+    assert.equal(control.el.scrollLeft, 114);
+  });
+
+  it("a step scrolls by most of the strip without taking the focus, and the wheel scrolls the strip sideways", () => {
+    const environment = setup();
+    const control = environment.kit.segmented(environment.element("div"), { value: "a", options: ["a", "b", "c", "d"].map(id => ({ id, label: id })) });
+    sized(control.el, 130, 28);
+    control.el.contentWidth = 244;
+    environment.flushFrames();
+    const end = control.el.querySelector(".orbit-ui-segmented-step.mod-end");
+    assert.equal(environment.press(end).defaultPrevented, true);
+    end.click();
+    assert.equal(control.el.scrollLeft, 90);
+    environment.event(control.el, "scroll");
+    environment.flushFrames();
+    assert.ok(control.el.classList.contains("can-scroll-start"));
+    const wheel = environment.event(control.el, "wheel", { deltaY: 20, deltaX: 0 });
+    assert.equal(wheel.defaultPrevented, true);
+    assert.equal(control.el.scrollLeft, 110);
+    assert.equal(environment.event(control.el, "wheel", { deltaY: 0, deltaX: 20 }).defaultPrevented, false);
+  });
+
+  it("a step pages by whole options: the option cut at the end comes fully into view after the start step, and back", () => {
+    const environment = setup();
+    const control = environment.kit.segmented(environment.element("div"), { value: "a", options: ["a", "b", "c", "d"].map(id => ({ id, label: id })) });
+    const buttons = [...control.el.children];
+    buttons.forEach((button, index) => { button.rect = { left: 2 + index * 60, top: 0, width: 58, height: 24 }; sized(button, 58, 24); });
+    sized(control.el, 130, 28);
+    control.el.contentWidth = 244;
+    environment.flushFrames();
+    control.el.querySelector(".orbit-ui-segmented-step.mod-end").click();
+    assert.equal(control.el.scrollLeft, 42, "b, cut at the end, now starts right after the start step");
+    control.el.querySelector(".orbit-ui-segmented-step.mod-end").click();
+    assert.equal(control.el.scrollLeft, 102, "c next, its last pixel is the strip's end");
+    control.el.querySelector(".orbit-ui-segmented-step.mod-start").click();
+    assert.equal(control.el.scrollLeft, 10, "back: b, hidden under the start step, now ends right before the end step");
+  });
+
+  it("a strip that fits shows no steps and does not take the wheel", () => {
+    const environment = setup();
+    const control = environment.kit.segmented(environment.element("div"), { value: "a", options: [{ id: "a", label: "A" }, { id: "b", label: "B" }] });
+    sized(control.el, 300, 28);
+    control.el.contentWidth = 244;
+    environment.flushFrames();
+    assert.equal(control.el.classList.contains("is-overflowing"), false);
+    assert.equal(control.el.querySelectorAll(".orbit-ui-segmented-step").length, 0);
+    assert.equal(environment.event(control.el, "wheel", { deltaY: 20 }).defaultPrevented, false);
+  });
+
+  it("in a toolbar the controls that fold go into More before the tab strip at the start scrolls", () => {
+    const environment = setup();
+    const { kit } = environment;
+    const bar = kit.toolbar(environment.element("div"));
+    sized(bar.el, 300, 36);
+    const tabs = kit.segmented(bar.start, { label: "Lists", value: "a", options: ["a", "b", "c"].map(id => ({ id, label: id })) });
+    sized(tabs.el, 150, 28);
+    tabs.el.contentWidth = 260;
+    tabs.el.classList.add("is-overflowing");
+    const filter = sized(kit.iconButton(bar.end, { icon: "list-filter", label: "Filter" }), 60);
+    filter.dataset.fold = "1";
+    bar.fit();
+    environment.flushFrames();
+    assert.deepEqual(folded(bar), [filter]);
+    const css = fs.readFileSync(path.join(ORBIT_CORE_ROOT, "styles/panel.css"), "utf8");
+    assert.match(css, /\.orbit-ui-toolbar-start > \.orbit-ui-segmented \{ flex: 0 1 auto; min-width: 0; \}/);
+    assert.match(css, /\.orbit-ui-segmented\.is-overflowing \{ overflow-x: auto;/);
+  });
+
+  it("a control marked data-fold-last folds only when the tab strip at the start could not even show its chosen tab between its steps", () => {
+    const environment = setup();
+    const { kit } = environment;
+    const build = room => {
+      const bar = kit.toolbar(environment.element("div"));
+      sized(bar.el, room, 36);
+      const tabs = kit.segmented(bar.start, { label: "Lists", value: "a", options: ["a", "b", "c", "d"].map(id => ({ id, label: id })) });
+      for (const button of tabs.el.children) sized(button, 58, 24);
+      sized(tabs.el, 150, 28);
+      tabs.el.contentWidth = 260;
+      tabs.el.classList.add("is-overflowing");
+      const filter = sized(kit.iconButton(bar.end, { icon: "list-filter", label: "Filter" }), 60);
+      filter.dataset.fold = "1";
+      const primary = sized(kit.button(bar.end, { label: "New", variant: "primary" }), 100);
+      primary.dataset.fold = "4"; primary.dataset.foldLast = "";
+      bar.fit();
+      environment.flushFrames();
+      return { bar, filter, primary };
+    };
+    const roomy = build(330);
+    assert.deepEqual(folded(roomy.bar), [roomy.filter]);
+    const tight = build(200);
+    assert.deepEqual(folded(tight.bar), [tight.filter, tight.primary]);
+  });
+
   it("destroy() cancels a pending placement and releases the observer", () => {
     const environment = setup();
     const observers = environment.counters.observers;

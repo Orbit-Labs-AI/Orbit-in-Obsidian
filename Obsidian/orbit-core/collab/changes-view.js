@@ -368,6 +368,13 @@ class ChangesView extends ItemView {
     const wanted = this.wanted, same = change => change.head === wanted?.head;
     this.wanted = null;
     let pick = wanted ? all.find(change => same(change) && change.base === wanted.base) || all.find(same) : null;
+    let run = null;
+    if (wanted && pick && pick.base !== wanted.base) {
+      const byHead = new Map(all.filter(change => !change.extra).map(change => [change.head, change]));
+      run = [pick];
+      for (let next = byHead.get(pick.base); next && !run.includes(next); next = byHead.get(next.base)) { run.push(next); if (next.base === wanted.base) break; }
+      if (run.at(-1).base !== wanted.base) run = null;
+    }
     if (wanted && !pick) { pick = { ...wanted, oldPath: wanted.oldPath ?? wanted.path, firstAt: wanted.firstAt || wanted.at, extra: true }; all = [...all, pick].sort((a, b) => timeOf(b.at) - timeOf(a.at)); }
     const unchanged = value.keep && !pick && this.all && value.head === this.head && all.map(keyOf).join("\n") === this.all.map(keyOf).join("\n");
     this.full = value.full; this.historyLimit = value.limit;
@@ -380,7 +387,7 @@ class ChangesView extends ItemView {
       this.sinceChange = oldest && newest ? { path: newest.path, oldPath: oldest.oldPath ?? oldest.path, base: oldest.base, head: SHA.test(this.head) ? this.head : newest.head, editor: "", at: newest.at, firstAt: oldest.firstAt || oldest.at } : null;
       this.sinceSteps = oldest ? all.filter(change => !change.extra && timeOf(change.at) >= timeOf(oldest.at)) : [];
       const keys = new Set(all.map(keyOf)), valid = key => (key === "since" ? Boolean(this.sinceChange) : keys.has(key));
-      if (pick) { this.range = "all"; this.selected = [keyOf(pick)]; this.anchor = this.selected[0]; }
+      if (pick) { this.range = "all"; this.selected = (run || [pick]).map(keyOf); this.anchor = this.selected[0]; }
       else if (!value.keep || !this.selected.length || !this.selected.every(valid)) {
         const other = all.find(change => change.editor !== actor) || all[0];
         this.range = this.sinceChange ? "since" : "all";
@@ -557,6 +564,12 @@ class ChangesView extends ItemView {
   async versionBlobs(ordered) {
     const key = ordered.map(change => `${change.head}:${change.path}`).join("\n");
     if (this.blobVersions?.key === key) return this.blobVersions.map;
+    if (this.source) {
+      let mapped = null;
+      try { const session = await this.sourceSession(); mapped = typeof session.versions === "function" ? await session.versions(ordered) : null; } catch { mapped = null; }
+      if (mapped instanceof Map) this.blobVersions = { key, map: mapped };
+      return mapped instanceof Map ? mapped : null;
+    }
     let found = null;
     try {
       const git = await this.reader(), specs = ordered.filter(change => SHA.test(change.head) && change.path).map(change => [`${change.head}:${change.path}`, change]);

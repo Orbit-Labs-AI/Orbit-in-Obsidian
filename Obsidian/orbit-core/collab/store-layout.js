@@ -62,6 +62,7 @@ const PLACES = Object.freeze({
   decisions: ["decisions", "records/decisions"],
   canvases: ["canvases", "records/canvases"],
   releases: ["releases", "records/releases"],
+  publications: ["publications", "records/publications"],
   notices: ["notices", "records/notices"],
   events: ["events", "log/events"],
   history: ["history", "log/history"],
