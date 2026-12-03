@@ -346,18 +346,36 @@ function openImpactDialog(service, { action, paths, impact, to = "", mode = "imp
 }
 
 const KIND_COUNT = Object.freeze({ task: "{count} task(s)", decision: "{count} decision(s)", comment: "{count} comment thread(s)", mention: "{count} mention(s)", review: "{count} review(s)" });
+const KIND_CATEGORY = Object.freeze({ task: "tasks", decision: "decisions", comment: "comments", mention: "mentions", review: "reviews" });
+const plainExcerpt = (value, max = 80) => {
+  const plain = String(value || "").replace(/!?\[\[([^\]|]*)\|?([^\]]*)\]\]/g, (_, target, label) => label || target).replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[`*_~>#]+/g, "").replace(/\s+/g, " ").trim();
+  return plain.length > max ? plain.slice(0, max - 1) + "…" : plain;
+};
+
+function restoredItem(service, item) {
+  let record = null;
+  try { record = ["task", "decision", "comment"].includes(item.kind) ? service.plugin.api?.get?.(item.kind, item.id) : service.plugin.workspaceService?.get?.(item.id); } catch { record = null; }
+  const values = record?.values || {};
+  const title = item.kind === "comment" ? plainExcerpt(values.text) : plainExcerpt(values.title);
+  return { kind: item.kind, id: item.id, title: title || t(CATEGORY_TEXT[KIND_CATEGORY[item.kind]] || "Item"), status: item.kind === "task" ? values.status || "todo" : values.status || (item.kind === "comment" ? (values.resolved ? "resolved" : "open") : ""), owner: values.owner || "" };
+}
 
 function openRestoreDialog(service, { path, plan }) {
   return new Promise(resolve => {
     let settled = false;
     const finish = value => { if (!settled) { settled = true; resolve(value); } };
     const ops = service.operations().filter(op => (plan?.operations || []).includes(op.id));
-    const byKind = {};
-    for (const op of ops) for (const item of op.items) if (item.choice === "archive" || item.choice === "delete") byKind[item.kind] = (byKind[item.kind] || 0) + 1;
-    const attachments = ops.reduce((sum, op) => sum + op.attachments.filter(entry => entry.done && entry.choice === "archive" && entry.to).length, 0);
     const moves = Array.isArray(plan?.moves) ? plan.moves : [];
+    const byKind = new Map();
+    for (const op of ops) for (const item of op.items) {
+      if (item.choice !== "archive" && item.choice !== "delete") continue;
+      const list = byKind.get(item.kind) || [];
+      if (!list.some(entry => entry.id === item.id)) list.push(restoredItem(service, item));
+      byKind.set(item.kind, list);
+    }
+    const attachments = ops.flatMap(op => op.attachments.filter(entry => entry.done && entry.choice === "archive" && entry.to));
     const modal = new ImpactModal(service.app, {
-      title: t("Restore {name}", { name: titleOf(path) || path }),
+      title: t("Restore {name}", { name: titleOf(path) || nameOf(path) || path }),
       onClose: () => finish(false),
       onOpen: shell => {
         shell.modalEl.dataset.dialog = "restore";
@@ -366,15 +384,40 @@ function openRestoreDialog(service, { path, plan }) {
         box.dataset.section = "summary";
         const line = kit.el(box, "div", "orbit-ui-meta");
         chip(line, { text: t("{count} page(s) come back", { count: moves.length }), tone: "green", icon: "archive-restore", size: "s" });
-        for (const [kind, count] of Object.entries(byKind)) chip(line, { text: t(KIND_COUNT[kind] || "{count} item(s)", { count }), tone: "gray", size: "s" });
-        if (attachments) chip(line, { text: t("{count} attachment(s)", { count: attachments }), tone: "gray", icon: "paperclip", size: "s" });
-        const list = content.createDiv({ cls: "orbit-ui-modal-section" });
-        for (const move of moves.slice(0, 20)) list.createDiv({ cls: "orbit-ui-field-help", text: t("{from} → {to}", { from: move.from, to: move.to }) });
+        for (const [kind, list] of byKind) chip(line, { text: t(KIND_COUNT[kind] || "{count} item(s)", { count: list.length }), tone: "gray", icon: CATEGORY_ICON[KIND_CATEGORY[kind]] || "circle", size: "s" });
+        if (attachments.length) chip(line, { text: t("{count} attachment(s)", { count: attachments.length }), tone: "gray", icon: "paperclip", size: "s" });
+        const body = content.createDiv({ cls: "orbit-lifecycle-body" });
+        const group = (key, title, icon, count) => { const made = kit.group(body, { key, title, icon, count, open: true }); made.el.classList.add("mod-sticky"); return kit.rows(made.body, { cols: "auto minmax(0, 1fr)", long: count > 30 }); };
+        const row = (rowsEl, mark, title, meta) => {
+          const node = kit.row(rowsEl);
+          mark(kit.cell(node, "mod-icon"));
+          const name = kit.cell(node, "mod-title", title);
+          name.setAttribute("title", title);
+          const detail = kit.cell(node, "mod-detail");
+          metaLine(detail, meta);
+          detail.setAttribute("title", meta.filter(Boolean).join(" · "));
+          return node;
+        };
+        if (moves.length) {
+          const rowsEl = group("pages", t("Pages"), "file-text", moves.length);
+          for (const move of moves) row(rowsEl, cell => chip(cell, { text: t("Page"), tone: "green", icon: "file-text", size: "s" }), titleOf(move.to) || nameOf(move.to), [t("Back to {path}", { path: move.to }), t("now in {path}", { path: move.from })]);
+        }
+        for (const category of CATEGORY_ORDER) {
+          const kind = Object.keys(KIND_CATEGORY).find(entry => KIND_CATEGORY[entry] === category);
+          const list = kind ? byKind.get(kind) : null;
+          if (!list?.length) continue;
+          const rowsEl = group(category, t(CATEGORY_TEXT[category]), CATEGORY_ICON[category] || "circle", list.length);
+          for (const item of list) row(rowsEl, cell => stateMark(cell, { ...item, category }), item.title, [item.owner ? "@" + item.owner : "", t("Comes back with its page")]);
+        }
+        if (attachments.length) {
+          const rowsEl = group("attachments", t(CATEGORY_TEXT.attachments), "paperclip", attachments.length);
+          for (const entry of attachments) row(rowsEl, cell => chip(cell, { text: t("Attachment"), tone: "gray", icon: "paperclip", size: "s" }), nameOf(entry.path), [t("Back to {path}", { path: entry.path }), t("now in {path}", { path: entry.to })]);
+        }
         const footer = content.createDiv({ cls: "orbit-ui-modal-footer" });
         footer.createDiv({ cls: "orbit-ui-spacer" });
         const cancel = kit.button(footer, { label: t("Cancel"), variant: "quiet", onClick: () => shell.close() });
         cancel.dataset.action = "cancel";
-        const apply = kit.button(footer, { label: t("Restore"), icon: "archive-restore", variant: "primary" });
+        const apply = kit.button(footer, { label: t("Restore {count} page(s) with what went with them", { count: moves.length }), icon: "archive-restore", variant: "primary" });
         apply.dataset.action = "apply";
         const confirm = () => { finish(true); shell.close(); };
         apply.addEventListener("click", confirm);

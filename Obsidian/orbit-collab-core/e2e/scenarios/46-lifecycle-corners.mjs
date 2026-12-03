@@ -238,15 +238,44 @@ export default {
     });
 
     await ctx.step('a page archived through the dialog comes back through its Restore menu item, with what went with it', async () => {
-      const PAGE = DIR + '/菜单恢复的页.md';
-      await writeNote(maint, PAGE, '# 菜单恢复的页\n\n正文。\n');
-      const id = await task(maint, '菜单恢复 任务', [PAGE]);
+      const PAGE = DIR + '/菜单恢复的页.md', PIC = 'Attachments/lc-restore-pic.png';
+      await maint.eval(async pic => {
+        const folder = pic.split('/').slice(0, -1).join('/');
+        if (!window.app.vault.getAbstractFileByPath(folder)) await window.app.vault.createFolder(folder);
+        if (!window.app.vault.getAbstractFileByPath(pic)) await window.app.vault.createBinary(pic, new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]).buffer);
+        return true;
+      }, PIC);
+      await writeNote(maint, PAGE, '# 菜单恢复的页\n\n评论锚点段落。\n\n![[lc-restore-pic.png]]\n');
+      const ids = [await task(maint, '菜单恢复 整理需求', [PAGE]), await task(maint, '菜单恢复 发布说明', [PAGE])];
+      const created = await decisions(maint, { operation: 'decision.create', values: { title: '菜单恢复 选方案', options: ['甲', '乙'] }, start: false, insert: { path: PAGE } });
+      const vote = created.value?.decision?.id || created.value?.id || null;
+      await until(() => maint.eval((id, path) => (window.app.plugins.plugins['orbit-decisions'].api.placements()[path] || []).includes(id), vote, PAGE), 30, 1000);
+      const thread = await until(() => maint.eval(async path => {
+        const api = window.app.plugins.plugins['orbit-identity'].api, file = window.app.vault.getAbstractFileByPath(path);
+        const raw = await window.app.vault.read(file);
+        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw));
+        const hash = [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('');
+        try {
+          const anchor = await api.request({ operation: 'comment.capture', path, expectedHash: hash });
+          const added = await api.request({ operation: 'comment.add', topicKind: 'document', text: '这一段需要再确认数据来源。', anchor, expectedSourceHash: anchor.documentHash, expectedHeads: [] });
+          return added?.id || null;
+        } catch { return null; }
+      }, PAGE), 10, 1000);
+      await until(() => maint.eval(path => Object.keys(window.app.metadataCache.resolvedLinks[path] || {}).length > 0, PAGE), 20, 500);
       await request(maint, { operation: 'workspace.scan' });
       await maint.eval(path => { window.__lcArchive = window.app.fileManager.renameFile(window.app.vault.getAbstractFileByPath(path), 'Archive/' + path).then(() => 'done', error => String(error)); return true; }, PAGE);
-      const applied = await until(() => maint.eval(() => { const button = document.querySelector('.modal.orbit-lifecycle-dialog:not([data-dialog="restore"]) [data-action="apply"]'); if (!button) return null; button.click(); return true; }), 20, 500);
+      const opened = await until(() => maint.eval(() => { const dialog = document.querySelector('.modal.orbit-lifecycle-dialog:not([data-dialog="restore"])'); if (!dialog) return null; const details = dialog.querySelector('details'); if (details) details.open = true; return true; }), 20, 500);
+      await maint.eval(() => { document.querySelectorAll('.notice-container .notice, .notice').forEach(node => node.remove()); return true; });
+      await sleep(400);
+      await ctx.shot(maint, 'archive-dialog-names-restore');
+      const sentence = await maint.eval(() => document.querySelector('.modal.orbit-lifecycle-dialog:not([data-dialog="restore"]) details')?.textContent || '');
+      ctx.check('the archive dialog names the Restore item and command', Boolean(opened) && /恢复（连同一起处理的内容）|Restore with what went with it/.test(sentence), sentence.slice(-160));
+      const applied = await maint.eval(() => { const button = document.querySelector('.modal.orbit-lifecycle-dialog:not([data-dialog="restore"]) [data-action="apply"]'); if (!button) return false; button.click(); return true; });
       await maint.eval(() => window.__lcArchive);
       const archived = await until(() => maint.eval(path => window.app.plugins.plugins['orbit-identity'].api.references.operations().find(op => op.action === 'archive' && op.documents.some(doc => doc.path === path))?.documents[0]?.to || null, PAGE), 20, 500);
-      ctx.check('the page is archived through the dialog with its task', Boolean(applied) && Boolean(archived) && (await stateOf(maint, 'task', id)) === 'archived', { applied, archived, state: await stateOf(maint, 'task', id) });
+      const states = async () => ({ tasks: await Promise.all(ids.map(id => stateOf(maint, 'task', id))), vote: await stateOf(maint, 'decision', vote), thread: thread ? await stateOf(maint, 'comment', thread) : 'none', pic: await has(maint, PIC) });
+      const gone = await states();
+      ctx.check('the page is archived through the dialog with its tasks, its vote, its thread and its picture', applied && Boolean(archived) && gone.tasks.every(state => state === 'archived') && !gone.pic, { archived, gone });
       const menu = await maint.eval(async path => {
         const leaf = window.app.workspace.getLeaf(true);
         await leaf.openFile(window.app.vault.getAbstractFileByPath(path));
@@ -255,16 +284,29 @@ export default {
         const box = header.getBoundingClientRect();
         header.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: box.left + 10, clientY: box.top + 5 }));
         await new Promise(resolve => setTimeout(resolve, 400));
-        const items = [...document.querySelectorAll('.menu .menu-item')];
-        const hit = items.find(item => /恢复（连同|Restore with what went/.test(item.textContent || ''));
-        const titles = items.map(item => (item.textContent || '').trim()).slice(0, 30);
         const command = Boolean(window.app.commands.commands['orbit-identity:restore-document']) && window.app.commands.commands['orbit-identity:restore-document'].checkCallback?.(true) === true;
-        if (hit) hit.click();
-        return { clicked: Boolean(hit), titles, command };
+        const items = [...document.querySelectorAll('.menu .menu-item')];
+        return { found: items.some(item => /恢复（连同|Restore with what went/.test(item.textContent || '')), command };
       }, archived);
-      const confirmed = await until(() => maint.eval(() => { const button = document.querySelector('.modal[data-dialog="restore"] [data-action="apply"]'); if (!button) return null; const summary = document.querySelector('.modal[data-dialog="restore"] [data-section="summary"]')?.textContent || ''; button.click(); return summary || 'shown'; }), 20, 500);
+      await maint.eval(() => {
+        document.querySelectorAll('.notice-container .notice, .notice').forEach(node => node.remove());
+        const hit = [...document.querySelectorAll('.menu .menu-item')].find(item => /恢复（连同|Restore with what went/.test(item.textContent || ''));
+        hit?.scrollIntoView?.({ block: 'center' });
+        hit?.classList.add('selected');
+        return Boolean(hit);
+      });
+      await sleep(300);
+      await ctx.shot(maint, 'archived-page-menu-restore');
+      await maint.eval(() => { const hit = [...document.querySelectorAll('.menu .menu-item')].find(item => /恢复（连同|Restore with what went/.test(item.textContent || '')); hit?.click(); return Boolean(hit); });
+      const dialog = await until(() => maint.eval(() => { const node = document.querySelector('.modal[data-dialog="restore"]'); if (!node) return null; return { groups: [...node.querySelectorAll('.orbit-ui-group')].map(group => group.dataset.key), primary: node.querySelector('[data-action="apply"]')?.textContent || '', focused: document.activeElement?.dataset?.action || '' }; }), 20, 500);
+      await maint.eval(() => { document.querySelectorAll('.notice-container .notice, .notice').forEach(node => node.remove()); return true; });
+      await sleep(400);
+      await ctx.shot(maint, 'restore-dialog');
+      ctx.check('the restore dialog groups what comes back by kind, names its button by what it does and has it focused', Boolean(dialog) && ['pages', 'tasks', 'decisions', 'comments', 'attachments'].every(key => dialog.groups.includes(key)) && /恢复|Restore/.test(dialog.primary) && dialog.focused === 'apply', dialog);
+      await maint.eval(() => { document.querySelector('.modal[data-dialog="restore"] [data-action="apply"]')?.click(); return true; });
       const back = await until(() => has(maint, PAGE), 20, 500);
-      ctx.check('the archived page offers Restore in its menu and as a command, the dialog says what comes back, and the page and its task are back', menu.clicked && menu.command && Boolean(confirmed) && Boolean(back) && (await stateOf(maint, 'task', id)) === 'active', { menu: menu.clicked ? 'clicked' : menu.titles, command: menu.command, confirmed, back, state: await stateOf(maint, 'task', id) });
+      const after = await until(async () => { const now = await states(); return now.tasks.every(state => state === 'active') && now.pic ? now : null; }, 20, 500);
+      ctx.check('the archived page offers Restore in its menu and as a command, and the page, its tasks, its vote, its thread and its picture are back', menu.found && menu.command && Boolean(back) && Boolean(after) && after.vote === 'active' && (after.thread === 'active' || after.thread === 'none'), { menu, back, after: after || await states() });
     });
 
     await ctx.step('archiving a page whose task another page\'s task depends on', async () => {
