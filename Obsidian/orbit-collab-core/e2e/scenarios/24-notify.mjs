@@ -209,6 +209,7 @@ export default {
     }, edit.id);
     const tabsAfter = await mainTabs(bob1);
     ctx.check('with openIn "tab" a row\'s Open page opens the page in a second tab next to its edit history', !second.error && tabsAfter.length === tabsBefore.length + 1 && tabsAfter.filter(path => path === RENAMED).length >= 2, { second, before: tabsBefore, after: tabsAfter });
+    await bob1.eval(() => { const plugin = window.app.plugins.plugins['orbit-notify']; plugin.setPaneOpen('activity', 'read', false); plugin.changed(); return true; });
 
     const visited = await bob1.eval(async () => { try { await window.app.plugins.plugins['orbit-notify'].markVisit(); return true; } catch (error) { return String(error?.message || error); } });
     ctx.require(visited === true, `bob1 could not record a visit: ${visited}`);
