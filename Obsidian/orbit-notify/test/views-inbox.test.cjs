@@ -52,6 +52,40 @@ test("while Identity starts the inbox shows its loading state instead of an erro
   } finally { env.done(); }
 });
 
+test("a comment row shows who wrote what on which passage, from the comments read model, and replies in the row", async () => {
+  const env = await viewsEnv();
+  try {
+    const api = identityApi();
+    const row = { id: hex(7), group: "thread:root-1", kind: "comment", reason: "comment-mention", sender: "alice", senders: ["alice"], path: "Notes/Plan.md", line: 3,
+      commentId: "comment-2", topicKind: "document", topicId: "root-1", at: Date.now() - 60000, count: 1, read: false };
+    const plugin = inboxPlugin(env, { api, inbox: [row] });
+    let revision = 1;
+    const added = [];
+    const thread = { id: "root-1", path: "Notes/Plan.md", state: "open", deleted: false, anchor: { quote: "the plan for next week", original: "", headings: ["Plan", "Next week"], startLine: 12 },
+      comments: [{ id: "root-1", author: "alice", authors: ["alice"], agent: null, body: "Is this right?", createdAt: new Date(Date.now() - 120000).toISOString(), deleted: false },
+        { id: "comment-2", author: "bob", authors: ["agent", "bob"], agent: { harness: "Claude Code", model: "Opus 5.5" }, body: "@reader please check the **numbers**.", createdAt: new Date(Date.now() - 60000).toISOString(), deleted: false }] };
+    env.host.app.plugins.plugins["orbit-comments"] = { api: { version: 1, thread: async id => (id === "root-1" ? thread : null), threadsRevision: () => String(revision), add: async request => { added.push(request); return { ok: true }; } } };
+    const view = openView(env, env.ReminderView, plugin);
+    await view.onOpen();
+    await env.advance(2000);
+    await env.advance(2000);
+    const card = view.contentEl.querySelector('.orbit-notify-row.is-comment');
+    assert.ok(card, "the comment row is drawn as a card");
+    assert.deepEqual([...card.querySelectorAll(".orbit-ui-agent-tags .orbit-ui-chip")].map(chip => chip.textContent), ["@Claude Code/Opus 5.5", "@Agent", "@bob"]);
+    assert.match(card.querySelector(".orbit-notify-comment-text").textContent, /please check the numbers/);
+    assert.equal(card.querySelector(".orbit-notify-comment-quote").textContent, "the plan for next week");
+    assert.match(card.querySelector(".orbit-notify-comment-place").textContent, /Plan › Next week/);
+    card.querySelector('[data-action="reply"]').click();
+    const field = card.querySelector(".orbit-notify-composer textarea");
+    assert.ok(field, "Reply opens a composer in the row");
+    field.value = "Checked, they add up.";
+    card.querySelector('[data-action="send"]').click();
+    await env.advance(500);
+    assert.deepEqual(added, [{ topicKind: "document", topicId: "root-1", parentId: "comment-2", text: "Checked, they add up.", expectedTopicHeads: [], expectedParentHeads: [] }]);
+    await view.onClose();
+  } finally { env.done(); }
+});
+
 test("an Identity that stays unavailable past the start shows the error state", async () => {
   const env = await viewsEnv();
   try {

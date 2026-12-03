@@ -686,8 +686,78 @@ class ReminderView extends ItemView {
     if (data.tab === "todo") return this.plugin.facts(row, false, data.api);
     return row.reminder ? this.plugin.facts(row.reminder, false, data.api) : this.plugin.facts(row, true, data.api);
   }
+  commentThreadOf(row) {
+    if (row.kind !== "comment" || row.topicKind !== "document" || !row.topicId || !row.commentId) return null;
+    const thread = this.plugin.commentThread(row.topicId);
+    return thread && !thread.deleted && thread.comments.some(item => item.id === row.commentId && !item.deleted) ? thread : null;
+  }
+  commentCard(row, data, thread) {
+    const { actor, api } = data, plugin = this.plugin, ids = (row.rows || [row]).map(item => item.id);
+    const comment = thread.comments.find(item => item.id === row.commentId), anchor = thread.anchor || {};
+    const { item, lead, main } = this.row(row.id, `is-card is-comment ${row.read ? "is-read" : "is-unread"}`, row.read ? "read" : activitySection(row));
+    item.dataset.kind = activityKind(row); item.dataset.thread = thread.id; item.dataset.comment = comment.id;
+    if (!row.read) { const dot = node(lead, "span", undefined, "orbit-ui-dot orbit-notify-dot"); dot.setAttribute("aria-label", t("Unread")); dot.setAttribute("role", "img"); }
+    lead.classList.add("is-slim");
+    const error = node(main, "p", undefined, "orbit-notify-row-error"); error.setAttribute("role", "alert");
+    const open = this.rowAction(actor, api, error, (_control, event) => plugin.openCommentThread(actor, row, api, event));
+    const archive = this.rowAction(actor, api, error, () => plugin.markActivity(ids, true)), unread = this.rowAction(actor, api, error, () => plugin.markActivity(ids, false));
+    const top = node(main, "div", undefined, "orbit-notify-card-top"); main.insertBefore(top, error);
+    const [chip, tone] = activityChip(row), pill = node(top, "span", t(chip), "orbit-ui-chip orbit-notify-kind"); pill.dataset.tone = tone;
+    const title = node(top, "span", (thread.path || row.path || "").split("/").at(-1).replace(/\.md$/i, "") || t("Untitled"), "orbit-notify-card-title"); this.label(item, title);
+    if (thread.path) title.title = thread.path;
+    const meta = node(main, "div", undefined, "orbit-ui-meta orbit-notify-meta"); main.insertBefore(meta, error);
+    if (!agentTags().renderAgentTags(meta, { agent: comment.agent, authors: comment.authors, members: data.roster })) node(meta, "strong", displayName(comment.author, data.roster), "orbit-notify-actor");
+    this.time(meta, Date.parse(comment.createdAt || "") || row.at);
+    const text = node(main, "p", plainText(comment.body, 600), "orbit-notify-comment-text"); main.insertBefore(text, error);
+    const passage = anchor.quote || anchor.original || "";
+    if (passage) { const quote = node(main, "blockquote", plainText(passage, 300), "orbit-notify-excerpt orbit-notify-comment-quote"); main.insertBefore(quote, error); }
+    const headings = (anchor.headings || []).map(entry => (typeof entry === "string" ? entry : entry?.text || "")).filter(Boolean);
+    const place = [headings.join(" › "), Number.isInteger(anchor.startLine) ? t("Line {line}", { line: anchor.startLine }) : ""].filter(Boolean).join(" · ");
+    if (place) { const where = node(main, "div", place, "orbit-ui-meta orbit-notify-comment-place"); main.insertBefore(where, error); }
+    const bar = node(main, "div", undefined, "orbit-notify-todo-actions"); main.insertBefore(bar, error);
+    textButton(bar, "Reply", () => this.openComposer(row, data, main, error, comment), "mod-primary").dataset.action = "reply";
+    if (!row.read) textButton(bar, "Archive", archive).dataset.action = "archive";
+    this.overflow(main, [["Open", "arrow-up-right", () => open({}), "open"], row.read ? ["Mark as unread", "circle-dot", () => unread({}), "unread"] : ["Archive", "archive", () => archive({}), "archive"]], error);
+    item.classList.add("has-overflow");
+    this.clickable(item, open);
+    if (plugin.replyDrafts?.has(row.id)) this.openComposer(row, data, main, error, comment, { focus: false });
+    return { node: item, fill: null };
+  }
+  openComposer(row, data, main, error, comment, { focus = true } = {}) {
+    const plugin = this.plugin, drafts = (plugin.replyDrafts ||= new Map());
+    let box = main.querySelector(".orbit-notify-composer");
+    if (!box) {
+      box = node(main, "div", undefined, "orbit-notify-composer"); main.insertBefore(box, error);
+      const field = node(box, "textarea", undefined, "orbit-notify-composer-input");
+      field.rows = 2; field.value = drafts.get(row.id) || "";
+      field.placeholder = t("Reply to {name}", { name: displayName(comment.author, data.roster) }); field.setAttribute("aria-label", t("Reply"));
+      const close = () => { drafts.delete(row.id); box.remove(); };
+      const send = this.rowAction(data.actor, data.api, error, async () => {
+        const text = field.value.trim();
+        if (!text) return;
+        await plugin.replyToComment(row, text);
+        close();
+      });
+      field.addEventListener("input", () => drafts.set(row.id, field.value));
+      field.addEventListener("keydown", event => {
+        if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); event.stopPropagation(); send({}); }
+        else if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(); }
+      });
+      const actions = node(box, "div", undefined, "orbit-notify-todo-actions");
+      textButton(actions, "Send", send, "mod-primary").dataset.action = "send";
+      textButton(actions, "Cancel", close).dataset.action = "cancel";
+      drafts.set(row.id, field.value);
+    }
+    if (focus) box.querySelector("textarea")?.focus();
+  }
   activitySignature(row, data, facts) {
     const { rows, reminder, ...fields } = row, plugin = this.plugin;
+    const thread = this.commentThreadOf(row);
+    if (thread) {
+      const comment = thread.comments.find(item => item.id === row.commentId), anchor = thread.anchor || {};
+      return JSON.stringify(["c", language(), data.dayStamp, row.id, Boolean(row.read), (rows || []).map(item => item.id), thread.path, comment.body, comment.author, comment.authors, comment.agent, comment.createdAt,
+        anchor.quote || anchor.original || "", anchor.headings || [], anchor.startLine ?? null, displayName(comment.author, data.roster)]);
+    }
     const sender = reminder ? displayName(reminder.sender || facts.sender, data.roster, reminder.agent === true) : displayName(row.sender, data.roster, row.agent === true && row.kind !== "agent");
     const head = reminder ? "" : rows ? plugin.headRow(row)?.id || "" : row.id;
     const notice = row.kind === "agent" ? plugin.noticeOfAgentRow(data.actor, row)?.id || "" : row.kind === "message" ? plugin.noticeOf(row)?.record.id || "" : "";
@@ -897,6 +967,8 @@ class ReminderView extends ItemView {
   activityRow(row, data, facts = this.factsOf(row, { ...data, tab: "activity" })) {
     if (row.kind === PROVIDED_KIND) return this.providedRow(row, data);
     if (row.kind === "message") return this.messageRow(row, data);
+    const thread = this.commentThreadOf(row);
+    if (thread) return this.commentCard(row, data, thread);
     const { actor, api } = data, plugin = this.plugin, reminder = row.reminder || null, ids = (row.rows || [row]).map(item => item.id);
     const target = facts.target || { kind: reminder?.kind || "none" }, gone = Boolean(target.gone);
     const { item, lead, main } = this.row(row.id, `is-card ${row.read ? "is-read" : "is-unread"}${gone ? " is-gone" : ""}`, row.read ? "read" : activitySection(row));

@@ -781,6 +781,45 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const actor = this.provider()?.getActor?.();
     return actor && this.sectionCounts?.actor === actor ? this.sectionCounts : null;
   }
+  commentsPluginApi() {
+    const api = this.app.plugins?.plugins?.["orbit-comments"]?.api;
+    return api?.version === 1 && typeof api.thread === "function" ? api : null;
+  }
+  commentThread(id) {
+    const api = this.commentsPluginApi();
+    if (!api || typeof id !== "string" || !id) return null;
+    let revision = "";
+    try { revision = String(api.threadsRevision?.() ?? ""); } catch { revision = ""; }
+    const cache = (this.threadCache ||= { models: new Map(), pending: new Set() });
+    const entry = cache.models.get(id);
+    if ((!entry || entry.revision !== revision) && !cache.pending.has(id)) {
+      cache.pending.add(id);
+      void Promise.resolve().then(() => api.thread(id)).then(model => model, () => null).then(model => {
+        cache.pending.delete(id);
+        const before = cache.models.get(id)?.model;
+        cache.models.set(id, { revision, model });
+        if (cache.models.size > 200) cache.models.delete(cache.models.keys().next().value);
+        if (JSON.stringify(before ?? null) !== JSON.stringify(model ?? null)) this.changed();
+      });
+    }
+    return entry?.model || null;
+  }
+  async replyToComment(row, text) {
+    const api = this.commentsPluginApi();
+    if (!api || typeof api.add !== "function") throw new Error("Enable Orbit Comments to reply.");
+    const thread = this.threadCache?.models.get(row.topicId)?.model || await api.thread(row.topicId), comment = thread?.comments.find(item => item.id === row.commentId);
+    const result = await api.add({ topicKind: "document", topicId: row.topicId, parentId: row.commentId, text, expectedTopicHeads: [...(thread?.heads || [])], expectedParentHeads: [...(comment?.heads || [])] });
+    this.markActivity((row.rows || [row]).map(item => item.id), true);
+    return result;
+  }
+  async openCommentThread(actor, row, api, event = null) {
+    const comments = this.commentsPluginApi();
+    if (typeof comments?.open !== "function") return this.openActivity(actor, row, api, event);
+    try { this.app.commands?.executeCommandById?.("orbit-comments:show-sidebar"); } catch {}
+    const result = await comments.open({ topicId: row.topicId, commentId: row.commentId });
+    this.markActivity((row.rows || [row]).map(item => item.id), true);
+    return result;
+  }
   async openReviewRequest(id) {
     const { api, actor, rows } = await this.snapshot();
     const entry = rows.find(row => row.id === id && row.kind === PROVIDED_KIND && row.category === "review-request");
