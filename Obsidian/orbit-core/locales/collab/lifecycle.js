@@ -181,4 +181,5 @@ module.exports = {
   "{count} attachment(s)": "{count} 个附件",
   "{from} → {to}": "{from} → {to}",
   "Restore": "恢复",
+  "The shared log holds records this device cannot read, so no whiteboard position is removed until it reads them all.": "共享日志中有此设备无法读取的记录，在全部可读之前不会删除任何白板位置。",
 };

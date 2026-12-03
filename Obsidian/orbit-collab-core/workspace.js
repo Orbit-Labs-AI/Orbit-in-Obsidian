@@ -2415,6 +2415,12 @@ class WorkspaceService {
     for (const file of [...cache.keys()]) if (!listed.has(file)) cache.delete(file);
     return foldLayout(lists, { now: Date.now() });
   }
+  journalHolds() {
+    try {
+      const journal = this.plugin.journal, state = journal?.held?.();
+      return Boolean(state && (state.records?.length || state.files?.length)) || Boolean(journal?.errors?.()?.length);
+    } catch { return true; }
+  }
   setBoardLayout({ nodes } = {}) {
     const run = (this.boardQueue || Promise.resolve()).then(async () => {
       this.assertWrite(); await this.indexReady(); const actor = this.actor;
@@ -2426,8 +2432,8 @@ class WorkspaceService {
       const before = await adapter.exists(path) ? await adapter.read(path) : "";
       const peers = await this.foldBoardFiles();
       const preserved = this.quarantinedPersistedIds();
-      const complete = Boolean(this.stateKey) && !this.diagnostics.length && !this.hasQuarantinedTaskSource();
-      const exists = id => !complete || this.records.has(id) || preserved.has(id) || Boolean(this.plugin.journal.get("task", id));
+      const complete = Boolean(this.stateKey) && !this.diagnostics.length && !this.hasQuarantinedTaskSource() && !this.journalHolds();
+      const exists = id => !complete || this.records.has(id) || preserved.has(id) || this.archivedIds?.has(id) || Boolean(this.plugin.journal.get("task", id)) || Boolean(this.plugin.journal.heldRecord?.("task", id));
       const text = serializeLayout(mergeLayout(parseLayout(before), nodes, exists, { peers }));
       this.assertActor(actor);
       if (text !== before) {

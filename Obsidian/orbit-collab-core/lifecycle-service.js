@@ -967,7 +967,9 @@ class LifecycleService {
   async collect({ dryRun = true } = {}) {
     if (typeof dryRun !== "boolean") throw new Error(t("lifecycle.collect takes dryRun (true or false)."));
     const report = await this.scan();
-    const disposable = report.findings.filter(finding => finding.written === "derived" && ["orphan", "dangling", "stale-operation"].includes(finding.type) && ["position"].includes(finding.kind || "") && !this.heldKey(finding.owner) && !this.heldKey(finding.target));
+    const holding = this.plugin.workspaceService?.journalHolds?.() === true;
+    const archivedTask = key => { const id = typeof key === "string" && key.startsWith("task:") ? key.slice(5) : ""; return Boolean(id) && (this.plugin.workspaceService?.archivedIds?.has?.(id) === true || this.recordState("task", id)?.state === "archived"); };
+    const disposable = report.findings.filter(finding => finding.written === "derived" && ["orphan", "dangling", "stale-operation"].includes(finding.type) && ["position"].includes(finding.kind || "") && !this.heldKey(finding.owner) && !this.heldKey(finding.target) && !archivedTask(finding.owner));
     const temporary = [];
     try {
       const root = place("lifecycle"), adapter = this.app.vault.adapter;
@@ -977,10 +979,10 @@ class LifecycleService {
         if (Date.now() - (stat?.mtime || 0) > TMP_STALE_MS) temporary.push(path);
       }
     } catch {}
-    const plan = { positions: disposable.map(finding => finding.id), temporary, kept: report.findings.filter(finding => !disposable.includes(finding)).length };
+    const plan = { positions: disposable.map(finding => finding.id), temporary, kept: report.findings.filter(finding => !disposable.includes(finding)).length, ...(holding && disposable.length ? { positionsKept: t("The shared log holds records this device cannot read, so no whiteboard position is removed until it reads them all.") } : {}) };
     if (dryRun) return { dryRun: true, ...plan, findings: report.counts };
     let positions = 0, removed = 0;
-    if (plan.positions.length && typeof this.plugin.workspaceService?.setBoardLayout === "function") {
+    if (plan.positions.length && !holding && typeof this.plugin.workspaceService?.setBoardLayout === "function") {
       try { const result = await this.plugin.workspaceService.setBoardLayout({ nodes: [] }); positions = result?.changed ? plan.positions.length : 0; } catch {}
     }
     for (const path of temporary) { try { await this.app.vault.adapter.remove(path); removed++; } catch {} }

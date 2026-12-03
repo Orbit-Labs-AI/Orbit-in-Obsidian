@@ -928,3 +928,22 @@ test("qa-18: a task field that fails validation is refused as INVALID_ARGUMENT, 
   assert.ok(task.id);
   f.service.dispose();
 });
+
+test("the whiteboard drops a position only for a task known to be gone on this device: never while the journal holds anything, never for a held or an archived task", async () => {
+  const f = workspaceFixture({ "Notes/a.md": "- [ ] Alpha @alice\n" });
+  const deleted = core.newId(), archived = core.newId(), held = core.newId(), at = "2026-11-21T10:00:00.000Z";
+  await f.service.setBoardLayout({ nodes: [deleted, archived, held].map((id, index) => ({ id, x: index, y: index, at })) });
+  await f.service.scan();
+  f.service.archivedIds.add(archived);
+  const journal = f.service.plugin.journal, ownHeld = journal.held.bind(journal), ownRecord = journal.heldRecord.bind(journal);
+  const heldEntry = { key: "task/" + held, kind: "task", id: held, hold: "newer", reason: "A newer Orbit build wrote this change." };
+  journal.heldRecord = (kind, id) => kind === "task" && id === held ? heldEntry : ownRecord(kind, id);
+  journal.held = () => ({ records: [heldEntry], files: [], ignored: [] });
+  await f.service.setBoardLayout({ nodes: [] });
+  const ids = async () => (await f.service.boardLayout()).nodes.map(node => node.id).sort();
+  assert.deepEqual(await ids(), [archived, deleted, held].sort(), "while the journal holds a record no position goes");
+  journal.held = ownHeld;
+  await f.service.setBoardLayout({ nodes: [] });
+  assert.deepEqual(await ids(), [archived, held].sort(), "the deleted task's position goes; the held and the archived task keep theirs");
+  f.service.dispose();
+});
