@@ -3,11 +3,10 @@
 const { CommentsCorePlugin } = require("../../../../orbit-core/comments/plugin-core");
 const { discussionTopics } = require("../../../../orbit-core/comments/comment-topics");
 const { digest } = require("../../../../orbit-core/markdown/markdown");
-const { captureAnchor, validateAnchor, normalized } = require("../../../../orbit-core/collab/comment-anchor");
+const { captureAnchor, validateAnchor, normalized, commentPath } = require("../../../../orbit-core/collab/comment-anchor");
 const { captureOrigin, captureRange, legacyEnd } = require("../../../../orbit-core/collab/comment-origin");
-const { safePath } = require("../../../../orbit-core/storage/vault-paths");
 const { t } = require("../../../../orbit-core/runtime/i18n");
-const { inStore } = require("../../../core/store-layout");
+const { inStore, ROOT } = require("../../../core/store-layout");
 const { newId } = require("../../../core/constants");
 const { PERSON, coded } = require("./comment-store");
 
@@ -15,7 +14,7 @@ const EVENT = "orbit-personal:comments";
 const TEXT_FIELDS = Object.freeze(["text", "deleted"]);
 const sameHeads = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && [...a].sort().join("\0") === [...b].sort().join("\0");
 const conflictsOf = record => Object.keys(record?.conflicts || {});
-const commentable = path => typeof path === "string" && safePath(path) && !inStore(path);
+const commentable = path => typeof path === "string" && commentPath(path) && !inStore(path);
 const captureKey = anchor => anchor && typeof anchor === "object" ? [anchor.path, anchor.kind, anchor.from, anchor.to, anchor.textHash, anchor.documentHash].join("|") : "";
 
 class CommentInterface {
@@ -233,7 +232,7 @@ function personalAdapter(plugin) {
     text: key => key === "replying-to" ? "" : undefined,
     get catalogs() { return [require("../../../../orbit-core/locales/personal/comments-ui")]; },
     events: Object.freeze({ thread: Object.freeze([EVENT]), sidebar: Object.freeze([EVENT]), posted: Object.freeze([EVENT]), service: Object.freeze([EVENT]), legacy: Object.freeze([EVENT]) }),
-    archived: () => false,
+    store: ROOT,
     hidden: path => !commentable(path),
     loadSettings: () => ({ ...(plugin.settings?.comments || {}) }),
     saveSettings: values => plugin.updateSettings({ comments: values }),
@@ -243,7 +242,7 @@ function personalAdapter(plugin) {
 }
 
 class PersonalComments extends CommentsCorePlugin {
-  constructor(plugin) { super(plugin.app, plugin.manifest); this.host = plugin; this.adapter = personalAdapter(plugin); }
+  constructor(plugin) { super(plugin.app, plugin.manifest); this.host = plugin; this.adapter = plugin.commentsAdapter || personalAdapter(plugin); }
 }
 
 module.exports = { CommentInterface, PersonalComments, personalAdapter, commentable };

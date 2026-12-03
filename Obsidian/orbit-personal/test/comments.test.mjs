@@ -6,6 +6,8 @@ import { memoryApp, recordPlugin } from "./helpers/memory-vault.mjs";
 const require = requireWithObsidian(import.meta.url);
 const { CommentService } = require("../plugins/orbit-personal/src/comment-service.js");
 const { CommentStore, fold, validateEvent } = require("../plugins/orbit-personal/src/comment-store.js");
+const { personalAdapter } = require("../plugins/orbit-personal/src/comment-interface.js");
+const { useEdition } = require("../../orbit-core/comments/edition");
 
 const AGENT = Object.freeze({ harness: "Claude Code", model: "Opus 5.5" });
 const NOTE = "Notes/Plan.md";
@@ -124,23 +126,31 @@ describe("comments in Orbit Personal: the agent interface", () => {
 });
 
 describe("comments in Orbit Personal: the store", () => {
-  it("follows a renamed note and keeps the threads of a note that is gone", async () => {
-    const { app, service } = setup();
-    await service.start();
-    const thread = await service.request("comment.post", { path: NOTE, selector: { quote: "budget" }, text: "?", agent: AGENT });
-    app.put("Done/Plan.md", app.files.get(NOTE)); await app.vault.delete(app.vault.getAbstractFileByPath(NOTE));
-    assert.equal(await service.moved({ path: "Done/Plan.md" }, NOTE), 1);
-    const after = await service.thread(thread.id);
-    assert.equal(after.path, "Done/Plan.md");
-    assert.equal(after.anchor.status, "attached");
-    assert.deepEqual(after.comments[0].changes.map(change => change.to), ["reanchored"]);
-    app.put("Archive/Plan.md", app.files.get("Done/Plan.md")); await app.vault.delete(app.vault.getAbstractFileByPath("Done/Plan.md"));
-    assert.equal(await service.moved({ path: "Archive/Plan.md" }, "Done/Plan.md"), 0);
-    const gone = await service.thread(thread.id);
-    assert.equal(gone.path, "Done/Plan.md");
-    assert.equal(gone.document.state, "deleted");
-    assert.equal(gone.anchor.detached, true);
-    assert.equal(await codeOf(service.request("comment.post", { path: "Archive/Plan.md", selector: { quote: "budget" }, text: "x", agent: AGENT })), "HIDDEN_PATH");
+  it("follows a renamed note, also into an Archive folder, and keeps the threads of a note that is gone; only Orbit's own folder takes no comments", async () => {
+    const { app, plugin, service } = setup();
+    const release = useEdition(personalAdapter(plugin));
+    try {
+      await service.start();
+      const thread = await service.request("comment.post", { path: NOTE, selector: { quote: "budget" }, text: "?", agent: AGENT });
+      app.put("Done/Plan.md", app.files.get(NOTE)); await app.vault.delete(app.vault.getAbstractFileByPath(NOTE));
+      assert.equal(await service.moved({ path: "Done/Plan.md" }, NOTE), 1);
+      const after = await service.thread(thread.id);
+      assert.equal(after.path, "Done/Plan.md");
+      assert.equal(after.anchor.status, "attached");
+      assert.deepEqual(after.comments[0].changes.map(change => change.to), ["reanchored"]);
+      app.put("Archive/Plan.md", app.files.get("Done/Plan.md")); await app.vault.delete(app.vault.getAbstractFileByPath("Done/Plan.md"));
+      assert.equal(await service.moved({ path: "Archive/Plan.md" }, "Done/Plan.md"), 1, "a personal Archive folder takes comments");
+      assert.equal((await service.thread(thread.id)).path, "Archive/Plan.md");
+      const archived = await service.request("comment.post", { path: "Archive/Plan.md", selector: { quote: "timeline" }, text: "Still relevant?", agent: AGENT });
+      assert.equal(archived.anchor.status, "attached");
+      app.put("Orbit/Plan.md", app.files.get("Archive/Plan.md")); await app.vault.delete(app.vault.getAbstractFileByPath("Archive/Plan.md"));
+      assert.equal(await service.moved({ path: "Orbit/Plan.md" }, "Archive/Plan.md"), 0, "Orbit's own folder takes no comments");
+      const gone = await service.thread(thread.id);
+      assert.equal(gone.path, "Archive/Plan.md");
+      assert.equal(gone.document.state, "deleted");
+      assert.equal(gone.anchor.detached, true);
+      assert.notEqual(await codeOf(service.request("comment.post", { path: "Orbit/Plan.md", selector: { quote: "budget" }, text: "x", agent: AGENT })), "resolved");
+    } finally { release(); }
   });
 
   it("converges when two devices write at once and exchange their files in either order", async () => {

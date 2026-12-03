@@ -109,7 +109,7 @@ class CommentService {
     if (typeof text !== "string" || !text.trim()) throw coded("Write the comment's text.", "INVALID_ARGUMENT");
     let anchor;
     try { anchor = captureAnchor(path, raw, { from, to }); }
-    catch (error) { throw coded("Notes in an archive or private folder take no comments.", "HIDDEN_PATH"); }
+    catch (error) { throw coded("Orbit's own files under Orbit/ take no comments.", "HIDDEN_PATH"); }
     const id = newId();
     const origin = captureOrigin(raw, anchor.kind === "range" ? { state: "range", from, to } : { state: "document" });
     const range = anchor.kind === "range" ? captureRange(raw, anchor, { from, to, mode }) : null;

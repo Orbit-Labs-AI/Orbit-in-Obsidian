@@ -19,7 +19,8 @@ const changes = require("../../../../orbit-core/collab/changes");
 const { historyCapability } = require("./history-source");
 const { CommentService } = require("./comment-service");
 const { GuideService, GUIDE_VALUES } = require("./guide");
-const { CommentInterface, PersonalComments } = require("./comment-interface");
+const { CommentInterface, PersonalComments, personalAdapter } = require("./comment-interface");
+const { useEdition } = require("../../../../orbit-core/comments/edition");
 const maintenance = () => require("./maintenance");
 
 registerCatalogs([
@@ -91,6 +92,8 @@ class OrbitPersonalPlugin extends Plugin {
     this.configureDiagnostics();
 
     this.workspaceService = new WorkspaceService(this);
+    this.commentsAdapter = personalAdapter(this);
+    this.releaseEdition = useEdition(this.commentsAdapter);
     this.commentService = new CommentService(this);
     this.commentInterface = new CommentInterface(this);
     this.reminderService = new ReminderService(this);
@@ -530,6 +533,7 @@ class OrbitPersonalPlugin extends Plugin {
     this.reviewService?.dispose?.();
     this.commentInterface?.dispose();
     this.commentService?.dispose();
+    this.releaseEdition?.();
     this.guide?.dispose();
     for (const dialog of [...this.dialogs]) dialog.close();
     this.listeners.clear();

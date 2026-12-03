@@ -6,6 +6,7 @@ import { memoryApp, recordPlugin } from "./helpers/memory-vault.mjs";
 const require = requireWithObsidian(import.meta.url);
 const { CommentService } = require("../plugins/orbit-personal/src/comment-service.js");
 const { CommentInterface, personalAdapter } = require("../plugins/orbit-personal/src/comment-interface.js");
+const { useEdition } = require("../../orbit-core/comments/edition");
 const { digest } = require("../../orbit-core/markdown/markdown");
 const { normalized } = require("../../orbit-core/collab/comment-anchor");
 
@@ -108,9 +109,15 @@ describe("the comment interface of Orbit Personal (the core's comment API)", () 
     assert.deepEqual(adapter.loadSettings(), { margin: true });
     await adapter.saveSettings({ margin: false, marginWidth: 320 });
     assert.deepEqual(saved, [{ comments: { margin: false, marginWidth: 320 } }]);
-    assert.equal(adapter.hidden("Archive/Old.md"), true);
-    assert.equal(adapter.hidden("Orbit/任务.md"), true);
-    assert.equal(adapter.hidden(NOTE), false);
+    assert.equal(adapter.store, "Orbit");
+    assert.equal("archived" in adapter || "excluded" in adapter, false, "the edition leaves the folder rules to the store folder");
+    const release = useEdition(adapter);
+    try {
+      assert.equal(adapter.hidden("Archive/Old.md"), false, "a personal Archive folder takes comments");
+      assert.equal(adapter.hidden("Private/Diary.md"), false);
+      assert.equal(adapter.hidden("Orbit/任务.md"), true);
+      assert.equal(adapter.hidden(NOTE), false);
+    } finally { release(); }
     const api = adapter.service();
     assert.equal(api.version, 1);
     assert.equal(api.comments.version, 1);
