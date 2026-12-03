@@ -147,7 +147,7 @@ export default {
     const more = await until(async () => { const count = await lane(); return count > 30 ? count : null; }, 10, 1000);
     ctx.check('scrolling the end marker into view draws more cards', Boolean(more), more ?? await lane());
     await ctx.shot(bob, 'paged-lane');
-    const listRows = () => bob.eval(() => window.app.workspace.getLeavesOfType('orbit-board')[0].view.board.querySelectorAll('.orbit-ui-group[data-key="todo"] .orbit-board-task-row').length);
+    const listRows = () => bob.eval(() => window.app.workspace.getLeavesOfType('orbit-board')[0].view.board.querySelectorAll('.orbit-ui-group[data-group="@waiting"] .orbit-board-task-row').length);
     await call(bob, 'setLayout', 'list');
     await bob.eval(async () => {
       for (const leaf of window.app.workspace.getLeavesOfType('orbit-board')) leaf.detach();
@@ -158,9 +158,9 @@ export default {
     await until(async () => (await listRows()) >= 30 || null, 10, 800);
     await sleep(1500);
     const firstPage = await listRows();
-    await bob.eval(() => { window.app.workspace.getLeavesOfType('orbit-board')[0].view.board.querySelector('.orbit-ui-group[data-key="todo"] .orbit-ui-sentinel')?.scrollIntoView({ block: 'end' }); return true; });
+    await bob.eval(() => { window.app.workspace.getLeavesOfType('orbit-board')[0].view.board.querySelector('.orbit-ui-group[data-group="@waiting"] .orbit-ui-sentinel')?.scrollIntoView({ block: 'end' }); return true; });
     const nextPage = await until(async () => { const count = await listRows(); return count > firstPage ? count : null; }, 10, 800);
-    ctx.check('the list draws its To do group in pages of 30 and the rest once its end is in view', firstPage >= 30 && firstPage % 30 === 0 && firstPage < 71 && nextPage > firstPage, { firstPage, nextPage });
+    ctx.check('on Related to me the list draws its first group, Waiting for me, in pages of 30 and the rest once its end is in view', firstPage >= 30 && firstPage % 30 === 0 && firstPage < 71 && nextPage > firstPage, { firstPage, nextPage });
 
     const parent = await request(maint, { operation: 'task.create', values: { title: '关系父任务', assignees: ['maint'] } });
     const related = await request(maint, { operation: 'task.create', values: { title: '关系关联任务', assignees: ['maint'] } });

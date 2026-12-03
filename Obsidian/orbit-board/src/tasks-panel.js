@@ -197,19 +197,19 @@ const tasksPanel = {
   renderTasks(tasks, snapshot) {
     const layout = this.layout;
     if (layout === "whiteboard") { this.renderWhiteboard(tasks, snapshot); return; }
-    const groups = this.taskGroups(tasks, snapshot, layout === "table");
+    const groups = this.taskGroups(tasks, snapshot, layout === "table", layout === "list");
     if (layout === "board") this.renderLanes(groups, snapshot);
     else this.renderTaskRows(groups, snapshot, layout);
   },
 
-  taskGroups(tasks, snapshot, flat = false) {
+  taskGroups(tasks, snapshot, flat = false, related = true) {
     const field = flat ? "none" : this.state.groupBy, members = new Set(memberEntries(snapshot).map(([id]) => id));
     const idx = taskIndexOf(snapshot.tasks);
     const all = idx ? idx.byId : new Map(snapshot.tasks.map(record => [record.id, record]));
     const layer = this.editLayer;
     const shown = layer ? tasks.map(record => layer.apply(record.id, record)) : tasks;
     pruneEditMirror(this);
-    const waiting = !flat && this.state.filters.assignee === "@me" ? this.notifyKeys?.("tasks", snapshot) || null : null;
+    const waiting = related && !flat && this.state.filters.assignee === "@me" ? this.notifyKeys?.("tasks", snapshot) || null : null;
     const entries = waiting ? waitingModule().notifyEntries(this, "tasks", snapshot) : null;
     const groupEntries = waiting ? WAITING_TASK_GROUPS : flat ? [["", "", null]] : this.groupEntries(snapshot, true, shown);
     const buckets = new Map();

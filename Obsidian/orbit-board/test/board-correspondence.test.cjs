@@ -426,3 +426,22 @@ test("on Related to me every waiting group draws one card for each row of Notify
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.deepEqual(opened, ["e11"], "a card drawn from Notify's row opens that row through Notify");
 });
+
+test("on Related to me the Board layout keeps the chosen grouping, so the To do column is there and draws its cards in pages of 30; the list opens with Waiting for me (RC4 board scenario)", async t => {
+  const many = Array.from({ length: 40 }, (_, index) => `task:p-${index}`);
+  const { f, me } = await realHistory(t, { ...REAL_KEYS, tasks: [...REAL_KEYS.tasks, ...many] });
+  f.bumpRevision(state => { state.tasks = [...state.tasks, ...Array.from({ length: 40 }, (_, index) => f.makeRecord("task", `p-${index}`, { title: `Paged ${index}`, status: "todo", priority: "none", owner: "bob", assignee: me }))]; });
+  f.view.selectTab("tasks", "@me");
+  f.view.setGroup("status");
+  f.view.setLayout("board");
+  const settle = async () => { for (let round = 0; round < 30; round++) { f.flushRaf(); await new Promise(resolve => setTimeout(resolve, 0)); } };
+  await settle();
+  const lanes = [...f.view.board.querySelectorAll(".orbit-board-lane")].map(lane => lane.dataset.group);
+  assert.ok(lanes.includes("todo") && !lanes.some(key => key.startsWith("@")), JSON.stringify(lanes));
+  assert.equal(f.view.board.querySelectorAll('.orbit-board-lane[data-group="todo"] .orbit-board-lane-body .orbit-board-card').length, 30, "the To do column draws its first page");
+  f.view.setLayout("list");
+  await settle();
+  const groups = [...f.view.board.querySelectorAll(".orbit-ui-group")].map(group => group.dataset.group);
+  assert.equal(groups[0], "@waiting", JSON.stringify(groups));
+  assert.equal(f.view.board.querySelectorAll('.orbit-ui-group[data-group="@waiting"] .orbit-board-task-row').length, 30, "the waiting group draws its first page of 30");
+});
