@@ -479,7 +479,7 @@ function renderDiscussion(parent, options = {}) {
       if (landed) {
         entry.recordId = landed;
         const shown = bodies.get(`pending:${entry.token}`);
-        if (shown && shown.text === entry.text && !bodies.has(landed)) { bodies.delete(`pending:${entry.token}`); bodies.set(landed, shown); }
+        if (shown && shown.text === entry.text && !bodies.has(landed)) { bodies.delete(`pending:${entry.token}`); shown.id = landed; bodies.set(landed, shown); }
         return false;
       }
       return !(entry.state === "sent" && now - (entry.sentAt || 0) > SENT_POST_KEEP_MS);
