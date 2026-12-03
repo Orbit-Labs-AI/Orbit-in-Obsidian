@@ -7,6 +7,7 @@ const { resolveSelector } = require("../../../../orbit-core/collab/comment-selec
 const { threadModel, threadFilter, threadMatches, byActivity, afterCursor, cursorOf } = require("../../../../orbit-core/collab/comment-read-model");
 const { authorsFor, validateAgent } = require("../../../../orbit-core/collab/agent-identity");
 const { inStore } = require("../../../core/store-layout");
+const { revealInNote } = require("../../../core/reveal");
 const { newId } = require("../../../core/constants");
 const { CommentStore, PERSON, coded } = require("./comment-store");
 
@@ -204,10 +205,10 @@ class CommentService {
     if (!root) throw coded("No thread has this ID.", "NOT_FOUND");
     const file = this.page(this.pathOf(root));
     if (!file) throw coded("The thread's note is gone.", "NOT_FOUND");
-    const leaf = this.app.workspace.getLeaf(false);
-    await leaf.openFile(file, { active: true });
-    const raw = await this.app.vault.cachedRead(file), { location } = this.locate(root, raw), view = leaf.view instanceof MarkdownView ? leaf.view : null;
-    if (view?.editor && location.status === "attached" && location.to > location.from) {
+    const raw = await this.app.vault.cachedRead(file), { location } = this.locate(root, raw), attached = location.status === "attached" && location.to > location.from;
+    const opened = await revealInNote(this.app, { path: file.path, line: attached ? location.line : 0, flash: false }, { focus: true });
+    const view = opened?.leaf?.view instanceof MarkdownView ? opened.leaf.view : this.app.workspace.getActiveViewOfType(MarkdownView);
+    if (attached && view?.editor && view.file?.path === file.path) {
       const editor = view.editor, from = editor.offsetToPos(location.from), to = editor.offsetToPos(location.to);
       editor.setSelection(from, to); editor.scrollIntoView({ from, to }, true);
     }

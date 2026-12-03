@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { buildInto, newEnvironment, removeEnvironment, Run, writeResults } from './harness.mjs';
 
-const SCENARIOS = Object.freeze({ history: () => import('./scenarios/history.mjs') });
+const SCENARIOS = Object.freeze({ history: () => import('./scenarios/history.mjs'), comments: () => import('./scenarios/comments.mjs') });
 
 async function main() {
   const names = process.argv.slice(2).filter(arg => !arg.startsWith('--'));

@@ -631,7 +631,8 @@ class NotifyView extends ItemView {
     if (row.quote) { const quote = node(main, "blockquote", plainTitle(row.quote, 300), "orbit-notify-comment-quote"); main.insertBefore(quote, error); }
     const meta = node(main, "div", undefined, "orbit-ui-meta orbit-notify-meta"); main.insertBefore(meta, error);
     this.time(meta, row.at);
-    const where = [basename(row.path), ...(row.headings || []).slice(-1)].filter(Boolean).join(" › ");
+    const title = basename(row.path).replace(/\.md$/i, ""), heading = (row.headings || []).at(-1) || "";
+    const where = heading && heading !== title ? `${title} › ${heading}` : title;
     const place = node(meta, "span", row.startLine ? t("{place}, line {line}", { place: where, line: row.startLine }) : where, "orbit-notify-comment-place");
     place.title = row.path;
     if (row.gone) node(meta, "span", t("Page no longer available"), "orbit-notify-gone");

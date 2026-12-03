@@ -77,6 +77,12 @@ export async function launch(dev, { shots, log = message => console.log(message)
   await mkdir(path.dirname(dev.log), { recursive: true });
   const host = new Host(dev, { shots, log });
   await host.launch();
+  for (let attempt = 0; attempt < 240; attempt++) {
+    let pages = [];
+    try { pages = (await host.targets()).filter(target => target.type === 'page'); } catch { pages = []; }
+    if (pages.length) break;
+    await sleep(250);
+  }
   await host.openVault();
   const enabled = await host.enablePlugins(PLUGINS);
   if (enabled.missing.length || Object.keys(enabled.errors).length) throw new Error(`${dev.name}: plugins did not load: ${JSON.stringify(enabled)}`);
