@@ -106,6 +106,39 @@ export default {
     await sleep(300);
     await ctx.shot(bob1, 'comments-agents-margin-dark');
     await bob1.eval(() => { document.body.classList.replace('theme-dark', 'theme-light'); return true; });
+    const HELD_NOTE = '产品与研发/评论测试/无法读取的回复.md';
+    await writeNote(maint, HELD_NOTE, ['# 无法读取', '这一段有一条读不到的回复。', ''].join('\n'));
+    await maint.eval(async () => { await window.app.plugins.plugins['orbit-identity'].api.request({ operation: 'workspace.scan' }); return true; });
+    const openThread = await pollUntil(async () => { const made = await request(maint, { operation: 'comment.post', path: HELD_NOTE, selector: { quote: '这一段有一条读不到的回复。' }, text: '这一段要再看。', agent: AGENT }); return made.ok ? made : null; }, { tries: 10, waitMs: 800 });
+    ctx.require(Boolean(openThread), 'the thread for the unreadable reply could not be written');
+    const heldThread = openThread.value;
+    const heldId = crypto.randomUUID(), heldAt = new Date().toISOString();
+    const planted = await maint.eval(async (threadId, heldId, heldAt) => {
+      const event = { schema: 1, id: crypto.randomUUID(), entity: 'comment', entityId: heldId, actor: 'maint', at: heldAt, parents: [],
+        patch: { owner: 'maint', taskId: '', decisionId: '', documentId: threadId, parentId: threadId, text: '由更新的版本写下的回复。', deleted: false, mood: 'a field of a newer build' } };
+      const folder = `Collaboration/log/events/${heldAt.slice(0, 7)}`, adapter = window.app.vault.adapter;
+      if (!await adapter.exists(folder)) await adapter.mkdir(folder);
+      await adapter.write(`${folder}/${event.id}.json`, JSON.stringify(event, null, 2));
+      await window.app.plugins.plugins['orbit-identity'].api.refresh?.();
+      return true;
+    }, heldThread?.id, heldId, heldAt);
+    const heldSeen = await pollUntil(async () => {
+      const answer = await request(maint, { operation: 'comment.thread', id: heldThread?.id });
+      const entry = answer.ok ? answer.value.comments.find(comment => comment.id === heldId) : null;
+      return entry?.held ? { entry, count: answer.value.comments.length } : null;
+    }, { tries: 15, waitMs: 800 });
+    ctx.check('a reply this device cannot read stays in its thread: comment.thread lists it as held by a newer build, without text', planted && Boolean(heldSeen) && heldSeen.entry.held.state === 'newer' && heldSeen.entry.body === '' && heldSeen.entry.depth === 1, heldSeen || await request(maint, { operation: 'comment.thread', id: heldThread?.id }));
+    const placeholder = await maint.eval(async (path, threadId) => {
+      const plugin = window.app.plugins.plugins['orbit-comments'];
+      await plugin.showSidebar({ path, focus: false });
+      for (let i = 0; i < 30; i++) {
+        const card = document.querySelector(`.orbit-comments-card[data-topic-id="${threadId}"]`), row = card?.querySelector('.is-held');
+        if (row) return { text: row.textContent, actions: row.querySelectorAll('.orbit-discussion-actions button').length, reply: Boolean(card.querySelector('.orbit-discussion-start')) };
+        await new Promise(resolve => setTimeout(resolve, 200));
+      }
+      return null;
+    }, HELD_NOTE, heldThread?.id);
+    ctx.check('the sidebar card shows the unreadable reply as a placeholder without content or actions of its own, and the thread keeps Reply', Boolean(placeholder) && /无法读取|cannot be read/.test(placeholder.text) && !placeholder.text.includes('由更新的版本写下的回复') && placeholder.actions === 0 && placeholder.reply, placeholder);
     const errors = await ctx.consoleErrors(maint, /orbit-comments|comment/i);
     ctx.check('no console error from comments on the writing device', errors.length === 0, errors.slice(0, 3));
   },

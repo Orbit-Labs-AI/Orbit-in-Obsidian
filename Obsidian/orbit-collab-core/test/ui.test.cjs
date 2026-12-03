@@ -94,7 +94,7 @@ const decisionsSandbox = createSandbox(host);
 decisionsSandbox.require(path.join(obsidianRoot, "orbit-decisions/src/plugin.js"));
 decisionsSandbox.require(path.join(obsidianRoot, "orbit-core/runtime/i18n.js")).configureI18n(() => "en");
 const Decisions = Object.assign({}, ...["dialog/shell.js", "modals.js", "tasks.js"].map(rel => decisionsSandbox.require(path.join(obsidianRoot, "orbit-decisions/src", rel))));
-const discussion = loadLocal(path.join(__dirname, "../discussion.js"), host);
+const discussion = loadLocal(path.join(__dirname, "../../orbit-core/comments/discussion.js"), host);
 const commentsPlugin = () => ({ api: { version: 1, renderDiscussion: discussion.renderDiscussion, openDiscussion: discussion.openDiscussion, topics: () => [] } });
 function renderPerson(parent, login, options = {}) {
   const circle = parent.ownerDocument.createElement(options.onClick ? "button" : "span");

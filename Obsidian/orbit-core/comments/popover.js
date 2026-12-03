@@ -1,8 +1,8 @@
 "use strict";
 const { Component } = require("obsidian");
-const { floating } = require("../../orbit-core/ui/overlay");
-const { t } = require("../../orbit-core/runtime/i18n");
-const kit = require("../../orbit-collab-core/ui-kit");
+const { floating } = require("../ui/overlay");
+const { t } = require("../runtime/i18n");
+const kit = require("../collab/ui-kit");
 const { createSender } = require("./send");
 
 const POPOVER_WIDTH_PX = 360;
@@ -10,8 +10,8 @@ const POPOVER_SETTLE_MS = 15000;
 const POPOVER_FALLBACK_INSET_PX = 8;
 const POPOVER_FALLBACK_TOP_PX = 48;
 const POST_ERRORS = ["Identity or view changed. Recapture the passage; your text is kept.", "Enter a comment first."];
-const loading = () => require("../../orbit-core/ui/loading");
-const liveMarkdown = (...args) => require("../../orbit-collab-core/comment-render").liveMarkdown(...args);
+const loading = () => require("../ui/loading");
+const liveMarkdown = (...args) => require("../collab/comment-render").liveMarkdown(...args);
 
 function node(parent, tag, className, text) {
   const el = parent.ownerDocument.createElement(tag);
@@ -69,7 +69,7 @@ class CommentPopover {
   }
   compose(capture, anchor) {
     const plugin = this.plugin, path = capture.anchor.path, kept = (plugin.composeDrafts ||= new Map()), whole = capture.anchor.kind === "document";
-    const { createLiveEditor, SUBMIT_SHORTCUT } = require("../../orbit-collab-core/live-editor");
+    const { createLiveEditor, SUBMIT_SHORTCUT } = require("../ui/live-editor");
     const key = typeof plugin.composeDraftKey === "function" ? plugin.composeDraftKey(capture.anchor) : path;
     const current = this.frame(anchor, "New comment", { capture }, { titled: true });
     const { content, owner } = current;
@@ -137,7 +137,7 @@ class CommentPopover {
       this.refreshRange();
     }
     const slot = node(content, "div", "orbit-comments-popover-thread");
-    current.discussion = plugin.track(require("../../orbit-collab-core/discussion").renderDiscussion(slot, { app: plugin.app, owner, topicKind: "document", topicId, sourcePath: path, drafts: plugin.drafts,
+    current.discussion = plugin.track(require("./discussion").renderDiscussion(slot, { app: plugin.app, owner, topicKind: "document", topicId, sourcePath: path, drafts: plugin.drafts,
       initiallyOpen: true, collapsed: false, foldStyle: "none" }));
     current.discussion.open({ focus: false, scroll: false });
     current.content.focus?.({ preventScroll: true });

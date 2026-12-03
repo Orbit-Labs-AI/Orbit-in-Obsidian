@@ -11,9 +11,9 @@ const COLLAB_CORE = path.resolve(__dirname, "..");
 const BARREL_FILES = Object.freeze([path.join(COLLAB_CORE, "core.js"), path.join(COLLAB_CORE, "i18n.js")]);
 const LEAF_MODULES = Object.freeze([
   "changes.js",
-  "comment-panel.js",
-  "comment-selection.js",
-  "discussion.js",
+  "../orbit-core/comments/comment-panel.js",
+  "../orbit-core/comments/comment-selection.js",
+  "../orbit-core/comments/discussion.js",
   "history-compact.js",
   "history-store.js",
   "member-folders.js",
