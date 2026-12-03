@@ -150,6 +150,44 @@ test("qa-26: the message board and Notify's Notices hold the same notices for a 
   assert.equal(bob.plugin.sections().activity.notices, 3, "Notify counts each unread notice of that set once: two reports about one page are two notices, as on the message board");
 });
 
+test("qa-26: a release, Orbit's own notice and a report recorded before the message board are on the message board as in Notices and count alike; a report that notify.review writes now has its notice", async () => {
+  const vault = memoryVault(), bob = device("bob", vault);
+  vault.getAbstractFileByPath = target => (target === "Notes/Plan.md" ? { path: target, extension: "md" } : null);
+  const sandbox = loader.createSandbox(HOST), { activitySection } = sandbox.require(core("notify-sections.js")), { rowId } = sandbox.require(core("notifications.js"));
+  const at = Date.now() - 3600000, paths = ["Notes/Plan.md"], summary = "Finished the plan; please review.";
+  const legacy = { id: rowId("bob", "agent", JSON.stringify([paths, [], [], summary])), group: `agent:page:${paths[0]}`, kind: "agent", reason: "agent-finished", sender: "bob", senders: ["bob"],
+    path: paths[0], paths, decisions: [], tasks: [], summary, agent: true, request: true, at, count: 1 };
+  const releasePath = "Agent/collaboration/releases/orbit-collab-v0.1.0.json";
+  bob.plugin.releaseCache = new Map([[releasePath, { stamp: "1:1", text: "", record: { schema: 1, tool: "orbit-collab", version: "0.1.0", build: "0.1.0+2026.12.04", plugins: {}, at: new Date(at).toISOString(), by: "alice",
+    title: "Orbit 0.1.0", summary: "The message board and Notices agree.", notes: "", guide: "" } }]]);
+  const release = { id: rowId("bob", "release", "orbit-collab", "0.1.0"), group: "release:orbit-collab:0.1.0", kind: "release", reason: "release-published", sender: "alice", senders: ["alice"], path: releasePath, line: 0, at, count: 1 };
+  const orbit = { id: rowId("bob", "feed-unavailable", at), kind: "notice", reason: "feed-unavailable", at };
+  await bob.plugin.delivery.ingest("bob", { rows: [legacy, release] }, bob.api);
+  await bob.plugin.delivery.ingest("bob", { notices: [orbit] }, bob.api);
+  const review = await bob.plugin.request({ operation: "notify.review", summary: "Wrote the totals.", paths });
+  await bob.plugin.notices({ force: true });
+  bob.plugin.snapshot = async () => ({ actor: "bob", api: bob.api, rows: [] });
+  const both = () => {
+    const notices = bob.plugin.activity("bob").filter(row => activitySection(row) === "notices"), listed = bob.plugin.noticeBoard("bob").items.filter(item => item.row);
+    bob.plugin.publishSections("bob", [], bob.plugin.activityEntries("bob", bob.api, []));
+    return { notify: notices.map(row => row.id).sort(), board: listed.map(item => item.row).sort(), kinds: listed.map(item => item.kind).sort(), counted: bob.plugin.sections().activity.notices, unread: listed.filter(item => !item.read).length };
+  };
+  let now = both();
+  assert.deepEqual(now.board, now.notify, "the message board lists every row of Notices, and nothing else");
+  assert.deepEqual(now.kinds, ["notice", "orbit", "release", "report"]);
+  assert.deepEqual([now.counted, now.unread], [4, 4]);
+  assert.equal(bob.plugin.activity("bob").find(row => row.id === review.id)?.group, `agent:notice:${review.notice}`, "notify.review writes a report with a notice behind it, and the report's row names that notice");
+  await bob.plugin.withdrawNotice(review.notice);
+  now = both();
+  assert.ok(!now.notify.includes(review.id) && !now.board.includes(review.id), "a report whose notice is withdrawn leaves both");
+  assert.ok(now.notify.includes(legacy.id) && now.board.includes(legacy.id), "a report that never had a notice stays on both, unread");
+  assert.deepEqual([now.counted, now.unread], [3, 3]);
+  assert.deepEqual(await bob.plugin.markReadIds([legacy.id], true), { updated: 1 });
+  now = both();
+  assert.ok(now.notify.includes(legacy.id) && now.board.includes(legacy.id), "read, it stays listed on both and counts on neither");
+  assert.deepEqual([now.counted, now.unread], [2, 2]);
+});
+
 test("a notice read on the message board before its row reached the inbox stays read when the row arrives", async () => {
   const vault = memoryVault(), bob = device("bob", vault), alice = device("alice", vault);
   await bob.plugin.postNotice({ to: ["alice"], body: "Please look at the plan." });

@@ -1,6 +1,7 @@
 "use strict";
 const { place, recordAt } = require("../../orbit-collab-core/store-layout");
-const { rowId } = require("../../orbit-collab-core/notifications");
+const { rowId, activityText } = require("../../orbit-collab-core/notifications");
+const { activitySection } = require("../../orbit-collab-core/notify-sections");
 const model = () => require("../../orbit-core/collab/notices");
 const refusal = (message, code) => Object.assign(new Error(message), { code });
 
@@ -11,6 +12,7 @@ const NOTICE_FRESH_MS = 7 * 86400000;
 const NOTICE_PRUNE_EVERY_MS = 86400000;
 const MONTH_FOLDER = /^\d{4}-\d{2}$/;
 const NOTICE_GROUP = "message:";
+const AGENT_NOTICE_GROUP = "agent:notice:";
 const monthKey = time => { const date = new Date(time); return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`; };
 const noticeIdOf = row => (typeof row?.group === "string" && row.group.startsWith(NOTICE_GROUP) ? row.group.slice(NOTICE_GROUP.length) : "");
 
@@ -72,7 +74,7 @@ class Notices {
     const at = Date.parse(record.at);
     if (sentBy(record, actor)) {
       const id = rowId(actor, "agent", record.key || record.id), paths = record.paths || [];
-      return { id, group: paths.length ? `agent:page:${paths[0]}` : `agent:${id}`, kind: "agent", reason: "agent-finished", sender: actor, senders: [actor], path: paths[0] || "",
+      return { id, group: `${AGENT_NOTICE_GROUP}${record.id}`, kind: "agent", reason: "agent-finished", sender: actor, senders: [actor], path: paths[0] || "",
         paths: [...paths], decisions: [...(record.decisions || [])], tasks: [...(record.tasks || [])], summary: (record.title || record.body).replace(/\s+/g, " ").slice(0, 200), agent: true, request: true, at, count: 1 };
     }
     return { id: rowId(actor, "message", record.id), group: `${NOTICE_GROUP}${record.id}`, kind: "message", reason: forEveryone(record) ? "notice-everyone" : "notice-you",
@@ -99,7 +101,8 @@ class Notices {
   noticeShown(row, now = Date.now(), actor = row?.sender) {
     if ((row?.kind !== "message" && row?.kind !== "agent") || !this.noticesMemo) return true;
     const record = row.kind === "message" ? this.noticeOf(row)?.record : this.noticeOfAgentRow(actor, row);
-    return Boolean(record) && model().shownUntil(record) > now;
+    if (!record) return row.kind === "agent" && !String(row.group || "").startsWith(AGENT_NOTICE_GROUP);
+    return model().shownUntil(record) > now;
   }
   async ingestNotices(actor, api, { force = false } = {}) {
     if (!this.delivery) return;
@@ -163,9 +166,23 @@ class Notices {
     const items = list.filter(({ record }) => shownUntil(record) > now && (addressedTo(record, actor) || sentBy(record, actor))).map(({ path, record }) => {
       const row = this.noticeRowOf(actor, path, record), mine = sentBy(record, actor);
       const read = row ? this.activityRead({ id: row.id, at: row.at }, store) : true;
-      return { id: record.id, row: row?.id || "", path, record, mine, everyone: forEveryone(record), agent: fromAgent(record), read, expires: shownUntil(record) };
+      return { id: record.id, kind: "notice", row: row?.id || "", path, record, mine, everyone: forEveryone(record), agent: fromAgent(record), read, expires: shownUntil(record) };
     });
+    const listed = new Set(items.map(item => item.row).filter(Boolean));
+    for (const row of this.delivery ? this.activity(actor) : []) {
+      if (listed.has(row.id) || activitySection(row) !== "notices") continue;
+      const item = this.noticeItemOf(row);
+      if (item) items.push(item);
+    }
     return { actor, items };
+  }
+  noticeItemOf(row) {
+    const kind = row.kind === "release" ? "release" : row.kind === "notice" ? "orbit" : row.kind === "agent" ? "report" : "";
+    if (!kind) return null;
+    const release = kind === "release" ? this.releaseOf?.(row.path) || null : null;
+    const title = kind === "release" ? release?.title || "" : kind === "orbit" ? activityText(row, "") : row.summary || "";
+    return { id: `${kind}:${row.id}`, kind, row: row.id, path: row.path || "", record: null, title, body: release?.summary || "", by: kind === "orbit" ? "" : row.sender || "", at: row.at,
+      paths: [...(row.paths || [])], mine: kind === "report", everyone: kind === "release", agent: kind === "report", read: row.read === true, open: kind !== "orbit", expires: 0 };
   }
 }
 

@@ -137,6 +137,26 @@ test("Reply opens its composer while the card's own click is still opening the t
   } finally { env.done(); }
 });
 
+test("a pane whose last row is archived folds only after that row has left, so the panes below glide instead of jumping (qa-6)", async () => {
+  const env = await viewsEnv();
+  try {
+    const plugin = inboxPlugin(env, { inbox: [activityRow(1, { kind: "mention" }), activityRow(2)] });
+    const view = openView(env, env.ReminderView, plugin);
+    await view.onOpen();
+    await env.advance(2000);
+    const pane = id => view.contentEl.querySelector(`.orbit-notify-pane[data-pane="${id}"]`);
+    assert.equal(pane("mentions")?.classList.contains("is-folded"), false);
+    pane("mentions").querySelector('[data-action="archive"]').click();
+    await env.drain();
+    assert.equal(pane("mentions").classList.contains("is-folded"), false, "the emptied pane stays open while its last row leaves");
+    assert.equal(pane("mentions").querySelector(".orbit-ui-count")?.textContent, "0");
+    await env.advance(1000);
+    assert.equal(pane("mentions").classList.contains("is-folded"), true, "and folds once the row has left");
+    assert.equal(pane("edits").classList.contains("is-folded"), false);
+    await view.onClose();
+  } finally { env.done(); }
+});
+
 test("a row of an archived page keeps the page's last name as its title and shows the shared Archive chip; a held task's to-do stays open as a placeholder", async () => {
   const env = await viewsEnv();
   try {
