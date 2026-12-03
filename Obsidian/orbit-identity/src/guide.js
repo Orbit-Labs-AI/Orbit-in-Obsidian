@@ -240,8 +240,8 @@ class GuideModal extends Modal {
       }
     }
     if (waiting) {
-      const banner = this.contentEl.createDiv({ cls: "orbit-ui-banner orbit-guide-update", attr: { "data-tone": "info", role: "status" } });
-      banner.createSpan({ text: t("An update of the plugins is waiting; it installs as soon as you close this guide.") });
+      const { banner } = require("../../orbit-core/ui/controls");
+      banner(this.contentEl, { tone: "info", live: true, text: t("An update of the plugins is waiting; it installs as soon as you close this guide.") }).el.classList.add("orbit-guide-update");
     }
     const heading = this.contentEl.createDiv({ cls: "orbit-guide-heading", text: t("Your first steps") });
     heading.id = `orbit-guide-steps-${this.plugin.manifest?.id || "identity"}`;
