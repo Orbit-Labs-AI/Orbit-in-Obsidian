@@ -18,6 +18,8 @@ const documentState = () => require("../../orbit-core/collab/document-state");
 const { taskPlace } = require("../../orbit-collab-core/relevance");
 const { NATURAL } = require("./view-options");
 
+const sectionInfo = () => require("../../orbit-collab-core/notify-sections").SECTION_INFO;
+const WAITING_TASK_GROUPS = Object.freeze([["@waiting", "Waiting for me", "inbox"], ["@others", "In progress or waiting for others", "loader"], ["@done", "Done", "circle-check"], ["@archived", "Archived", "archive"]]);
 const INTERACTIVE = "a, button, input, select, textarea, label, summary, .orbit-board-discussion-slot, .internal-link, .external-link, .tag, .orbit-person";
 const INTO = 0.5;
 const INLINE_PARENT = "This todo line takes its parent from its list indentation in the note. Indent it there, or convert it to a task first.";
@@ -206,12 +208,15 @@ const tasksPanel = {
     const layer = this.editLayer;
     const shown = layer ? tasks.map(record => layer.apply(record.id, record)) : tasks;
     pruneEditMirror(this);
-    const entries = flat ? [["", "", null]] : this.groupEntries(snapshot, true, shown);
+    const waiting = !flat && this.state.filters.assignee === "@me" ? this.notifyKeys?.("tasks", snapshot) || null : null;
+    const entries = waiting ? WAITING_TASK_GROUPS : flat ? [["", "", null]] : this.groupEntries(snapshot, true, shown);
     const buckets = new Map();
     for (let i = 0; i < entries.length; i++) buckets.set(entries[i][0], []);
     for (let i = 0; i < shown.length; i++) {
       const task = shown[i];
-      if (flat || field === "none") {
+      if (waiting) {
+        buckets.get(waiting.has(`task:${task.id}`) ? "@waiting" : task.values.archived ? "@archived" : ["done", "canceled"].includes(task.values.status) ? "@done" : "@others").push(task);
+      } else if (flat || field === "none") {
         buckets.get("")?.push(task);
       } else if (field === "status") {
         const k = task.values.archived ? "archived" : (task.values.status || "");
@@ -258,6 +263,8 @@ const tasksPanel = {
           parent: !depth && record.values.parentId && record.values.parentId !== record.id ? all.get(record.values.parentId) || null : null });
         if (folded) hiddenBelow = depth;
       }
+      if (waiting) return { key, name: t(label), icon, other: true, fixed: true, history: key === "@done" || key === "@archived", items, count: records.length,
+        note: key === "@waiting" && !records.length ? t("Nothing waits for you here.") : "", tip: key === "@waiting" ? t(sectionInfo().tasks.describe) : "" };
       return { key, name: flat ? "" : this.groupName(key, label), icon, other, items, count: records.length };
     });
   },
@@ -313,7 +320,7 @@ const tasksPanel = {
     const list = this.taskList = this.taskListOf(listKey, columns, layout);
     if (table) this.tableHead(list, columns);
     const ctx = this.renderContext(snapshot, { list, columns, layout });
-    const shown = groups.filter(group => group.items.length);
+    const shown = groups.filter(group => group.items.length || group.note);
     const wanted = new Set(shown.map(group => group.key));
     for (const [key, entry] of list.groups) if (!wanted.has(key)) { entry.end.disconnect(); entry.list.dispose(); entry.el.remove(); list.groups.delete(key); }
     let anchor = list.head ? list.head.nextSibling : list.root.firstChild, budget = TASK_VIEW_FIRST_PAINT_ROWS;
@@ -322,15 +329,21 @@ const tasksPanel = {
       entry.group = group;
       entry.ctx = ctx;
       if (entry.header) {
-        const folded = this.isFolded(`${this.state.groupBy}:${group.key}`, "tasks");
+        const folded = this.isFolded(`${this.state.groupBy}:${group.key}`, "tasks", Boolean(group.history));
         if (entry.folded !== folded) { entry.folded = folded; entry.handle.setOpen(!folded); }
         entry.handle.setCount(group.count);
         const title = entry.header.querySelector(".orbit-ui-group-title");
         if (title && title.textContent !== group.name) title.textContent = group.name;
+        if (group.tip) entry.header.title = group.tip; else entry.header.removeAttribute("title");
       }
       if (entry.el !== anchor) list.root.insertBefore(entry.el, anchor || null);
       anchor = entry.el.nextSibling;
       if (!entry.folded) budget -= this.fillGroup(entry, ctx, Math.max(0, budget));
+      if (group.note || entry.note) {
+        entry.note ||= kit.el(entry.body, "p", "orbit-board-group-note");
+        entry.note.textContent = group.note || "";
+        entry.note.hidden = !group.note;
+      }
     }
     this.emptyGroups(list, groups, ctx);
     if (!shown.length && !list.empty) list.empty = kit.empty(list.root, { icon: "list-checks", text: t("No tasks match these filters. Clear the search or choose All.") });
@@ -360,7 +373,7 @@ const tasksPanel = {
   },
 
   taskGroup(list, group, ctx) {
-    const doc = this.contentEl.ownerDocument, field = this.state.groupBy, plainGroup = ctx.layout === "table" || field === "none";
+    const doc = this.contentEl.ownerDocument, field = this.state.groupBy, plainGroup = ctx.layout === "table" || (field === "none" && !group.fixed);
     const foldKey = `${field}:${group.key}`, entry = { key: group.key, drawn: Math.max(PAGE, this.pages.get(`tasks:${foldKey}`) || 0), folded: false, ctx };
     if (plainGroup) {
       entry.el = entry.body = kit.el(list.root, "div", "orbit-board-group-rows");
@@ -369,7 +382,7 @@ const tasksPanel = {
       let icon = groupIcon(group.icon, doc);
       if (!icon && field === "assignee" && group.key) icon = this.plugin.provider()?.renderPerson?.(holder(doc), group.key) || "user";
       const label = t("Add task to {label}", { label: group.name });
-      entry.folded = this.isFolded(foldKey, "tasks");
+      entry.folded = this.isFolded(foldKey, "tasks", Boolean(group.history));
       entry.handle = kit.group(list.root, { key: group.key, title: group.name, icon, count: group.count, open: !entry.folded,
         actions: group.other || group.key === "archived" || !ctx.writable ? [] : [{ icon: "plus", label, onClick: () => this.openEditor(null, this.groupDefaults(group.key)) }],
         onToggle: open => { entry.folded = !open; this.setFolded(foldKey, !open, "tasks"); if (open) this.fillGroup(entry, entry.ctx); } });

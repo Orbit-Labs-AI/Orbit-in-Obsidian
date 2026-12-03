@@ -88,6 +88,17 @@ test("consecutive edits by one person to one page are one row in Edits, however 
   assert.equal(near.length, 1, "within the fold window edits fold as before");
 });
 
+test("comments in three threads of one page by one member are three Discussions entries, as Board lists three threads; replies in one thread still fold", () => {
+  const { cluster } = loader.createSandbox(HOST).require(core("notifications.js"));
+  const day = Date.UTC(2026, 11, 1, 8);
+  const comment = (key, topicId, at) => ({ id: id(key), group: "thread:document:Notes/Plan.md:alice", kind: "comment", reason: "commented-your-text", sender: "alice", senders: ["alice"], path: "Notes/Plan.md", line: 3,
+    commentId: `c-${key}`, topicKind: "document", topicId, at, count: 1, read: false });
+  const threads = cluster([comment("x1", "root-1", day), comment("x2", "root-2", day + 60000), comment("x3", "root-3", day + 120000)]);
+  assert.deepEqual(threads.map(entry => entry.topicId).sort(), ["root-1", "root-2", "root-3"]);
+  const replies = cluster([comment("y1", "root-1", day), comment("y2", "root-1", day + 60000)]);
+  assert.equal(replies.length, 1, "two comments in one thread within the fold window stay one entry");
+});
+
 test("a collapsed edit row opens the page's edit history from its first change to its last", () => {
   const sandbox = loader.createSandbox(HOST), Notify = sandbox.require(src("plugin.js"));
   const plugin = new Notify(), day = Date.UTC(2026, 11, 1, 8);

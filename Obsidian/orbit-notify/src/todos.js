@@ -273,7 +273,6 @@ class Lists {
       if (typeof from !== "string" || !from || from === row.targetId || seen.has(from)) continue;
       seen.add(from);
       out.push(digest(JSON.stringify([actor, tag, from, ...round])));
-      if (tag === "page" && round.length) out.push(digest(JSON.stringify([actor, tag, from])));
     }
     return out;
   }
