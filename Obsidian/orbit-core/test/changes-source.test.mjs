@@ -143,7 +143,7 @@ describe("the changes view with a history source of the edition", () => {
 
   it("asks the source whether a change is valid and reads it through the source to highlight it", async () => {
     const { open, app } = setup({ source: stubSource([], {}).source, lanes: LANES });
-    await open();
+    const view = await open();
     const changes = loadOrbitModule("collab/changes.js", { obsidian: { Notice: class {} }, modules: { "node:child_process": {}, "node:fs": require("node:fs"), "node:path": require("node:path"), "node:string_decoder": require("node:string_decoder"), "node:crypto": require("node:crypto") } });
     const reads = [];
     const read = async change => { reads.push(change.head); return { before: "a\n", after: "a\nb\n" }; };
@@ -152,5 +152,6 @@ describe("the changes view with a history source of the edition", () => {
     assert.deepEqual(reads, []);
     await changes.revealChange(app, change, { path: NOTE, valid: () => true, read });
     assert.deepEqual(reads, ["sync:2"]);
+    await view.onClose();
   });
 });
