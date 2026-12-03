@@ -247,10 +247,37 @@ export default {
 
     await ctx.step('two devices, picker open during a pull', async () => {
       await create(maint, SHARED, page('maint'));
-      await syncNow(maint); await syncNow(bob);
-      await open(bob, SHARED); await open(maint, SHARED);
-      await sleep(1500);
-      ctx.require(!(await watch(bob, SHARED)).error && !(await watch(maint, SHARED)).error, 'no Properties panel on the shared page');
+      await syncNow(maint);
+      let arrived = false;
+      for (let round = 0; round < 10 && !arrived; round += 1) {
+        await syncNow(bob);
+        arrived = await bob.eval(path => Boolean(window.app.vault.getAbstractFileByPath(path)), SHARED);
+        if (!arrived) await sleep(1000);
+      }
+      ctx.require(arrived, 'the shared page did not reach bob1 within ten sync rounds');
+      const panelOn = async host => {
+        await host.eval(async SHARED => {
+          const path = SHARED;
+          const leaf = window.app.workspace.getLeaf('tab');
+          await leaf.openFile(window.app.vault.getAbstractFileByPath(path), { active: true, state: { mode: 'source', source: false } });
+          window.app.workspace.setActiveLeaf(leaf, { focus: true });
+          return true;
+        }, SHARED);
+        for (let wait = 0; wait < 40; wait += 1) {
+          const ready = await host.eval(path => {
+            const container = window.app.workspace.getLeavesOfType('markdown').find(item => item.view?.file?.path === path)?.view?.containerEl?.querySelector('.metadata-container');
+            const rows = container ? [...container.querySelectorAll('.metadata-property')].filter(row => /^(author|owner|reviewer)$/i.test(row.dataset.propertyKey || '')) : [];
+            return rows.length >= 3 && rows.every(row => row.querySelector('.metadata-property-value > .orbit-author-control'));
+          }, SHARED);
+          if (ready) break;
+          await sleep(250);
+        }
+        await sleep(1000);
+        if (!(await watch(host, SHARED)).error) return true;
+        return host.eval(path => ({ file: Boolean(window.app.vault.getAbstractFileByPath(path)), leaves: window.app.workspace.getLeavesOfType('markdown').filter(item => item.view?.file?.path === path).map(leaf => ({ mode: leaf.view.getMode?.(), panel: Boolean(leaf.view.containerEl.querySelector('.metadata-container')) })), props: window.app.vault.getConfig?.('propertiesInDocument') ?? null }), SHARED);
+      };
+      const panelBob = await panelOn(bob), panelMaint = await panelOn(maint);
+      ctx.require(panelBob === true && panelMaint === true, 'no Properties panel on the shared page: ' + JSON.stringify({ bob: panelBob, maint: panelMaint }));
       const opened = await clickElement(bob, '.workspace-leaf.mod-active .metadata-property[data-property-key="Author" i] .orbit-author-control button.orbit-person:last-of-type');
       await sleep(400);
       const maintPick = await pickByMouse(maint, 'Reviewer', 'bob', true);
