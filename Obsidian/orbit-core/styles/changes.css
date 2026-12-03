@@ -90,4 +90,4 @@ body button.orbit-changes-fold > svg { flex: none; width: 14px; height: 14px; }
 @media (prefers-reduced-motion: reduce) { .orbit-changes-node, body button.orbit-changes-fold { transition: none; } }
 body :is(.orbit-changes-view.view-content, .orbit-changes-body, .orbit-changes-nodes > .orbit-ui-row > .mod-detail, .orbit-changes-since-icon, .orbit-changes-stats,
   .orbit-changes-caption-who, .orbit-changes-props, .orbit-changes-context, .orbit-changes-line, .orbit-changes-half, .orbit-changes-pair,
-  button.orbit-changes-fold)[hidden] { display: none; }
+  button.orbit-changes-fold, .orbit-changes-notes)[hidden] { display: none; }

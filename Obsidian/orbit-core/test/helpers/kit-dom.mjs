@@ -202,6 +202,7 @@ export function createEnvironment({ width = 1024, height = 768, reducedMotion = 
     }
     appendChild(child) { return this.insertBefore(child, null); }
     append(...nodes) { for (const node of nodes) this.appendChild(typeof node === "string" ? doc.createTextNode(node) : node); }
+    prepend(...nodes) { const first = this.childNodes[0] || null; for (const node of nodes) this.insertBefore(typeof node === "string" ? doc.createTextNode(node) : node, first); }
     removeChild(child) {
       const index = this.childNodes.indexOf(child);
       if (index >= 0) this.childNodes.splice(index, 1);

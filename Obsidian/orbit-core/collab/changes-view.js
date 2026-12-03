@@ -557,6 +557,12 @@ class ChangesView extends ItemView {
   async versionBlobs(ordered) {
     const key = ordered.map(change => `${change.head}:${change.path}`).join("\n");
     if (this.blobVersions?.key === key) return this.blobVersions.map;
+    if (this.source) {
+      let mapped = null;
+      try { const session = await this.sourceSession(); mapped = typeof session.versions === "function" ? await session.versions(ordered) : null; } catch { mapped = null; }
+      if (mapped instanceof Map) this.blobVersions = { key, map: mapped };
+      return mapped instanceof Map ? mapped : null;
+    }
     let found = null;
     try {
       const git = await this.reader(), specs = ordered.filter(change => SHA.test(change.head) && change.path).map(change => [`${change.head}:${change.path}`, change]);
