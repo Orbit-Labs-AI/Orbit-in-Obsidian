@@ -154,6 +154,7 @@ module.exports = {
   "{count} credential files (.env, keys) that Git ignores stay where they are; move them out of the vault.": "{count} 个被 Git 忽略的凭证文件（.env、密钥）留在原处，请把它们移出这个库",
   "inside the private folder": "位于私有文件夹中，不会同步",
   "symbolic link": "符号链接，不会同步",
+  "a .gitattributes file in the repository would change this binary file; it stays on this device until .gitattributes is fixed": "仓库里的 .gitattributes 会改动这个二进制文件；在修好 .gitattributes 之前，它只留在这台设备上",
   "{path} ({count} files)": "{path}（{count} 个文件）",
   "The remote history was rewritten. Orbit Sync does not merge the old history back; ask a maintainer how to move this device to the new history.": "远程的历史被改写了。Orbit 同步不会把旧的历史合并回去；请联系维护者，把这台设备切换到新的历史。",
   "The branch's upstream changed. Orbit Sync syncs only with the upstream it started with on this device; set it back, or clear the synced branch in the settings to accept the new one.": "分支的上游变了。Orbit 同步在这台设备上只和最初的上游同步；请改回去，或在设置中清空「同步的分支」以接受新的上游。",

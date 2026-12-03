@@ -153,6 +153,15 @@ function collapseSkipped(items) {
 }
 const IGNORED_IN_NAMES = /[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/gu;
 const SHORT_NAME = /^([^~.\s]{1,6})~\d{1,6}(?:\.[^.]{0,3})?$/u;
+const ATTRIBUTE_REWRITE = "a .gitattributes file in the repository would change this binary file; it stays on this device until .gitattributes is fixed";
+const REWRITE_ATTRIBUTES = ["text", "eol", "crlf", "working-tree-encoding", "ident"];
+const BINARY_EXTENSIONS = new Set(["pdf", "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "heic", "tif", "tiff", "zip", "gz", "7z", "rar", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "key", "pages", "numbers", "epub", "mp3", "m4a", "wav", "ogg", "mp4", "mov", "webm", "psd", "ai", "sketch", "fig", "ttf", "otf", "woff", "woff2"]);
+const setValue = value => value !== undefined && value !== "unspecified" && value !== "unset";
+function rewritesBinary(attributes) {
+  if (setValue(attributes["working-tree-encoding"]) || attributes.ident === "set" || attributes.text === "set") return true;
+  if (attributes.text !== undefined && attributes.text !== "unspecified") return false;
+  return ["lf", "crlf"].includes(attributes.eol) || ["set", "input"].includes(attributes.crlf);
+}
 const NAME_CLASH = "A pulled change has a file or folder whose name differs from another only in letter case or form, which Mac and Windows keep as one; nothing was pulled. Remove one of the two names with Git, then sync again.";
 const nameKey = name => String(name).normalize("NFC").replace(IGNORED_IN_NAMES, "").toLowerCase().replace(/[. ]+$/u, "");
 function shortNameTwin(name, siblings) {
@@ -1022,6 +1031,7 @@ class SyncEngine {
         else candidates.set(path, { path, x: item.x, y: item.y, status: item.x + item.y, untracked: item.x === "?" });
       }
     }
+    for (const path of await this.attributeRewrites(candidates, tracked)) { candidates.delete(path); skipped.push({ path, reason: ATTRIBUTE_REWRITE }); }
     if (this.localRolledBack.size && candidates.size) {
       const checkPaths = [...this.localRolledBack.keys()].filter(path => candidates.has(path));
       if (checkPaths.length) {
@@ -1098,6 +1108,32 @@ class SyncEngine {
     try { this.hooks.afterCommit?.(staged, { before: headBefore, after: headAfter, added: own.added, modified: own.modified, deleted: own.deleted, at: this.clock.now() }); } catch {}
     this.stats.commits += 1; this.stats.files += staged.length; this.activity();
     return staged.length;
+  }
+  async attributeRewrites(candidates, tracked) {
+    if (!candidates.size || ![...tracked].some(path => path === ".gitattributes" || path.endsWith("/.gitattributes"))) return [];
+    const binary = [];
+    for (const item of candidates.values()) {
+      if (item.y === "D" || (item.x === "D" && item.y === " ")) continue;
+      if (BINARY_EXTENSIONS.has(extension(item.path)) || await this.startsBinary(item.path)) binary.push(item.path);
+    }
+    if (!binary.length) return [];
+    const fields = await this.git.fields(["check-attr", "-z", "--stdin", ...REWRITE_ATTRIBUTES], { input: Buffer.from(binary.map(path => `${path}\0`).join(""), "utf8") });
+    const found = new Map();
+    for (let index = 0; index + 2 < fields.length; index += 3) {
+      const [path, name, value] = fields.slice(index, index + 3);
+      if (!found.has(path)) found.set(path, {});
+      found.get(path)[name] = value;
+    }
+    const held = binary.filter(path => rewritesBinary(found.get(path) || {}));
+    if (held.length) { try { this.log?.warn?.("sync.attributes-rewrite-held", { count: held.length, paths: held.slice(0, 20) }); } catch {} }
+    return held;
+  }
+  async startsBinary(path) {
+    try {
+      const handle = await this.fs.open(this.workFile(path), "r");
+      try { const head = Buffer.alloc(8000), { bytesRead } = await handle.read(head, 0, head.length, 0); return head.subarray(0, bytesRead).includes(0); }
+      finally { await handle.close(); }
+    } catch { return false; }
   }
   async trackedFiles(repo) {
     const head = repo ? (await this.tips(repo)).head : "";
