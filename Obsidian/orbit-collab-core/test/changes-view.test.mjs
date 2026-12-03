@@ -132,6 +132,9 @@ function harness({ files = [], moves = {}, actor = "bob", git = null } = {}) {
   }
   class Notice { constructor(text) { notices.push(text); } }
   const obsidian = { ItemView, Notice, parseYaml: () => ({}) };
+  const { registerCapabilities } = loadOrbitModule("runtime/capabilities.js", { obsidian, modules: NODE_MODULES });
+  const { peopleLanes } = loadOrbitModule("collab/changes-people.js", { obsidian, modules: NODE_MODULES });
+  registerCapabilities(app, { mode: "collab", providerId: "orbit-identity", capabilities: { changes: { lanes: peopleLanes(app) } } });
   const viewModule = loadOrbitModule("collab/changes-view.js", { obsidian, modules: NODE_MODULES });
   const changes = loadOrbitModule("collab/changes.js", { obsidian, modules: NODE_MODULES });
 
