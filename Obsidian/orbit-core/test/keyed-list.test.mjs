@@ -6,7 +6,8 @@ import { createRequire } from "node:module";
 import { renderEnv } from "./helpers/render-dom.mjs";
 
 const require = createRequire(import.meta.url);
-const { keyedList, fadeOutRow, KEYED_LIST_FIRST_PAINT_ROWS, KEYED_LIST_SLICE_MS, KEYED_LIST_KEEP_ROWS, KEYED_LIST_EXIT_MS, KEYED_LIST_EXIT_KEYFRAMES, KEYED_LIST_MOTION, KEYED_LIST_EXIT_EASING, KEYED_LIST_GLIDE_EASING } = require("../ui/keyed-list.js");
+const { keyedList, fadeOutRow, KEYED_LIST_FIRST_PAINT_ROWS, KEYED_LIST_SLICE_MS, KEYED_LIST_KEEP_ROWS, KEYED_LIST_EXIT_MS, KEYED_LIST_EXIT_KEYFRAMES, KEYED_LIST_MOTION, KEYED_LIST_EXIT_EASING, KEYED_LIST_GLIDE_EASING,
+  KEYED_LIST_TALL_EASING, KEYED_LIST_GLIDE_LONGEST_MS, glideTiming } = require("../ui/keyed-list.js");
 const { resetCatalogs } = require("../runtime/i18n.js");
 const keyedListCatalog = require("../locales/shared/keyed-list.js");
 
@@ -826,6 +827,48 @@ describe("keyedList motion", () => {
     env.frame();
     assert.deepEqual(of("item-3", "glide").map(animation => animation.keyframes[0]), [{ transform: "translateY(80px)" }]);
     assert.deepEqual(of("item-4", "glide").map(animation => animation.keyframes[0]), [{ transform: "translateY(80px)" }]);
+  });
+
+  it("a glide lasts as many frames as its distance needs: at 60 Hz no frame moves a row more than 40 px up to 240 px, it ends within 280 ms, and a short glide keeps the fast token", () => {
+    const FRAME = 1000 / 60;
+    const bezier = text => {
+      const [x1, y1, x2, y2] = /cubic-bezier\(([^)]+)\)/.exec(text)[1].split(",").map(Number);
+      const along = (a, b, t) => 3 * a * (1 - t) * (1 - t) * t + 3 * b * (1 - t) * t * t + t * t * t;
+      return x => {
+        if (x <= 0) return 0;
+        if (x >= 1) return 1;
+        let low = 0, high = 1;
+        for (let step = 0; step < 40; step++) { const mid = (low + high) / 2; if (along(x1, x2, mid) < x) low = mid; else high = mid; }
+        return along(y1, y2, (low + high) / 2);
+      };
+    };
+    for (let distance = 1; distance <= 240; distance++) {
+      const { duration, easing } = glideTiming(distance), curve = bezier(easing);
+      assert.ok(duration <= KEYED_LIST_GLIDE_LONGEST_MS, `${distance} px lasts ${duration} ms`);
+      let worst = 0;
+      for (let phase = 0; phase < FRAME; phase += FRAME / 8) {
+        let previous = 0;
+        for (let time = phase; time <= duration + FRAME; time += FRAME) { const at = distance * curve(Math.min(1, time / duration)); worst = Math.max(worst, at - previous); previous = at; }
+      }
+      assert.ok(worst <= 40, `${distance} px moves ${worst.toFixed(1)} px in one frame`);
+    }
+    assert.deepEqual(glideTiming(40), { duration: KEYED_LIST_MOTION.glideMs, easing: KEYED_LIST_GLIDE_EASING });
+    assert.ok(glideTiming(117).duration > KEYED_LIST_MOTION.glideMs, "a 117 px comment card glides longer than the fast token");
+    assert.deepEqual(glideTiming(1200), { duration: KEYED_LIST_GLIDE_LONGEST_MS, easing: KEYED_LIST_TALL_EASING });
+  });
+
+  it("rows that glide farther glide longer, together: two rows put away close an 80 px gap more slowly than one", async () => {
+    const env = renderEnv();
+    const { list, of } = motionFixture(env);
+    const data = items(5);
+    await finish(env, list.set(data));
+    list.set(data.filter(item => !["item-1", "item-2"].includes(item.id)));
+    of("item-1", "leave")[0].finish();
+    of("item-2", "leave")[0].finish();
+    env.frame();
+    const expected = glideTiming(80);
+    for (const key of ["item-3", "item-4"]) assert.deepEqual([of(key, "glide")[0].options.duration, of(key, "glide")[0].options.easing], [expected.duration, expected.easing], key);
+    assert.ok(expected.duration > KEYED_LIST_MOTION.glideMs);
   });
 
   it("thirty rows put away at once leave together and the rest glide in one batch", async () => {
