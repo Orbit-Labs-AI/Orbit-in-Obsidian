@@ -5,6 +5,7 @@ body button.orbit-ui-btn.orbit-comment-selection[hidden][hidden] { display: none
 .cm-content .orbit-comment-underline.is-hovered { border-radius: 2px; background-color: rgba(var(--color-yellow-rgb), .28); }
 .orbit-comment-reading-marks { pointer-events: none; position: fixed; inset: 0; z-index: 2; overflow: hidden; }
 .orbit-comment-reading-line { position: fixed; height: 2px; pointer-events: none; }
+.orbit-comment-reading-line.is-block { border-radius: 2px; }
 .orbit-comment-reading-line.is-hovered { height: 3px; box-shadow: 0 0 0 1px rgba(var(--color-yellow-rgb), .6); }
 @keyframes orbit-comment-flash { 0%, 40% { background-color: rgba(var(--color-yellow-rgb), .55); } 100% { background-color: rgba(var(--color-yellow-rgb), 0); } }
 @keyframes orbit-comment-flash-line { 0%, 40% { box-shadow: 0 0 0 3px rgba(var(--color-yellow-rgb), .65); } 100% { box-shadow: 0 0 0 0 rgba(var(--color-yellow-rgb), 0); } }

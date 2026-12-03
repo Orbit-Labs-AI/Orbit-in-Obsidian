@@ -7,6 +7,7 @@ const { BLOCK_LABELS, BLOCK_ICONS } = require("./block-labels");
 const { chip } = require("../../orbit-core/ui/controls");
 
 const structures = () => require("../../orbit-collab-core/structure");
+const readingMarks = () => require("./reading-selection");
 const BOM = String.fromCharCode(0xfeff);
 const KEYS = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Enter", "Escape", "Home", "End"]);
 
@@ -88,9 +89,25 @@ class StructureMode {
       const index = peers.indexOf(block) + (block.kind === "list" ? 1 : 0);
       if (nodes[index]) targets = [nodes[index]];
     }
-    const rects = targets.map(el => el.getBoundingClientRect()).filter(rect => rect.width || rect.height);
+    const inner = entries.length === 1 && targets[0] === entries[0].el ? this.innerRects(entries[0], extent) : null;
+    const rects = (inner || targets.map(el => el.getBoundingClientRect())).filter(rect => rect.width || rect.height);
     if (!rects.length) return null;
     return { left: Math.min(...rects.map(rect => rect.left)), right: Math.max(...rects.map(rect => rect.right)), top: Math.min(...rects.map(rect => rect.top)), bottom: Math.max(...rects.map(rect => rect.bottom)) };
+  }
+  innerRects(entry, extent) {
+    const snapshot = this.snapshot;
+    if (!snapshot) return null;
+    try {
+      const { sectionMap, sectionBounds, domRange } = readingMarks(), bounds = sectionBounds(snapshot, entry.info);
+      if (extent.from <= bounds.from && extent.to >= bounds.to) return null;
+      const ctx = sectionMap(entry, snapshot), mapping = ctx.renderMapping || ctx.mapping;
+      if (!mapping) return null;
+      const from = Math.max(extent.from, bounds.from), to = Math.min(extent.to, bounds.to);
+      const mapped = typeof mapping.range === "function" ? mapping.range(from, to) : { from: Math.max(0, from - mapping.from), to: Math.min(mapping.length, to - mapping.from) };
+      const range = mapped && mapped.to > mapped.from ? domRange(this.doc, ctx.nodes, mapped.from, mapped.to) : null;
+      const rects = range ? [...range.getClientRects()].filter(rect => rect.width > 0 && rect.height > 0) : [];
+      return rects.length ? rects : null;
+    } catch { return null; }
   }
   blockAtPoint(x, y) {
     if (!this.reading) {

@@ -17,7 +17,7 @@ function sameNodes(first, second) { return first.length === second.length && fir
 function textNodes(container) {
   const doc = container.ownerDocument, walker = doc.createTreeWalker(container, 4), nodes = [];
   let node;
-  while ((node = walker.nextNode())) if (!node.parentElement?.closest("button, .orbit-comment-panel, .orbit-discussion, .orbit-live-editor, .orbit-comment-selection, .orbit-comment-reading-marks")) nodes.push(node);
+  while ((node = walker.nextNode())) if (!node.parentElement?.closest("button, .orbit-comment-panel, .orbit-discussion, .orbit-live-editor, .orbit-comment-selection, .orbit-comment-reading-marks, mjx-assistive-mml")) nodes.push(node);
   return nodes;
 }
 function offsetOf(nodes, node, offset) {
@@ -36,6 +36,14 @@ function domRange(doc, nodes, from, to) {
   return start && end ? range : null;
 }
 const mappings = new WeakMap(), EDGE_PROBE = 24;
+const BLOCK_CONTENT = "pre, .math-block, .internal-embed, .image-embed, .media-embed, img, video, audio, iframe";
+const MARKUP = /[\s#>*_`~=+|$!\[\]()-]/g;
+function blockContent(el, rendered) {
+  const lead = el.children?.length === 1 ? el.firstElementChild : null;
+  if (lead?.matches?.("pre, .math-block, .math")) return lead;
+  const found = el.querySelector?.(BLOCK_CONTENT);
+  return found && !String(rendered || "").trim() ? found : null;
+}
 function sectionBounds(snapshot, info) {
   const starts = lineStarts(snapshot.text), last = starts.length - 1;
   const from = starts[Math.max(0, Math.min(info.lineStart, last))];
@@ -143,27 +151,36 @@ class ReadingMarks {
     if (this.overlay) this.overlay.hidden = Boolean(plugin.pauseMarks);
     if (plugin.pauseMarks) return;
     const byPath = new Map(), lines = [], occupied = [], height = this.win?.innerHeight || 0;
+    const bar = (rect, mark) => {
+      if (rect.bottom < 0 || rect.top > height) return;
+      lines.push({ topicId: mark.topicId, left: rect.left - 8 - mark.lane * 5, top: rect.top, width: 3, height: rect.height, hue: mark.hue, block: true });
+    };
     for (const entry of this.entries) {
       if (!byPath.has(entry.path)) byPath.set(entry.path, this.segmentsOf(api, entry.path));
       const segments = byPath.get(entry.path);
       if (!segments.length || !entry.el.isConnected) continue;
       const box = entry.el.getBoundingClientRect?.();
       if (box && (((box.width ?? box.right - box.left) <= 0 && (box.height ?? box.bottom - box.top) <= 0) || box.bottom < 0 || box.top > height)) continue;
-      const ctx = this.context(entry), mapping = ctx?.renderMapping || ctx?.mapping;
-      if (!mapping) continue;
+      const ctx = this.context(entry);
+      if (!ctx) continue;
+      const mapping = ctx.renderMapping || ctx.mapping, bounds = sectionBounds(ctx.snapshot, entry.info), whole = blockContent(entry.el, ctx.rendered);
       for (const segment of segments) {
+        const start = Math.max(segment.from, bounds.from), end = Math.min(segment.to, bounds.to);
+        if (end <= start || !ctx.snapshot.text.slice(start, end).replace(MARKUP, "")) continue;
+        const blockMark = () => { const rect = (whole || entry.el).getBoundingClientRect?.(); if (rect && rect.height > 0) for (const mark of segment.marks) bar(rect, mark); };
+        if (whole || !mapping) { blockMark(); continue; }
         let from, to;
         if (typeof mapping.range === "function") {
-          const mapped = mapping.range(segment.from, segment.to);
-          if (!mapped) continue;
-          from = mapped.from; to = mapped.to;
+          const mapped = mapping.range(start, end);
+          if (mapped) { from = mapped.from; to = mapped.to; }
         } else {
-          from = Math.max(0, segment.from - mapping.from); to = Math.min(mapping.length, segment.to - mapping.from);
+          from = Math.max(0, start - mapping.from); to = Math.min(mapping.length, end - mapping.from);
         }
-        if (to <= from) continue;
-        const range = domRange(this.doc, ctx.nodes, from, to); if (!range) continue;
-        for (const rect of range.getClientRects()) for (const mark of segment.marks) {
-          if (!rect.width || rect.bottom < 0 || rect.top > height) continue;
+        const range = Number.isInteger(from) && to > from ? domRange(this.doc, ctx.nodes, from, to) : null;
+        const rects = range ? [...range.getClientRects()].filter(rect => rect.width > 0) : [];
+        if (!rects.length) { blockMark(); continue; }
+        for (const rect of rects) for (const mark of segment.marks) {
+          if (rect.bottom < 0 || rect.top > height) continue;
           let top = rect.bottom + mark.lane * 3;
           while (occupied.some(r => Math.abs(r.top - top) < 3 && r.left < rect.right && r.right > rect.left)) top += 3;
           occupied.push({ left: rect.left, right: rect.right, top });
@@ -181,7 +198,8 @@ class ReadingMarks {
       if (line.parentNode !== this.overlay) this.overlay.appendChild(line);
       line.dataset.orbitTopics = spec.topicId;
       line.classList.toggle("is-flash", flashingId === spec.topicId);
-      Object.assign(line.style, { left: `${spec.left}px`, top: `${spec.top}px`, width: `${spec.width}px`, backgroundColor: `hsl(${spec.hue} 65% 50%)` });
+      line.classList.toggle("is-block", Boolean(spec.block));
+      Object.assign(line.style, { left: `${spec.left}px`, top: `${spec.top}px`, width: `${spec.width}px`, height: spec.block ? `${spec.height}px` : "", backgroundColor: `hsl(${spec.hue} 65% 50%)` });
     }
     for (let i = lines.length; i < this.pool.length; i++) {
       if (this.pool[i].parentNode) this.pool[i].remove();
@@ -264,4 +282,4 @@ function sectionTop(container, info, snapshot, from) {
   const rect = domRange(container.ownerDocument, cached.nodes, pos, pos + 1)?.getClientRects?.()[0];
   return rect && Number.isFinite(rect.top) ? rect.top : null;
 }
-module.exports = { ReadingMarks, trackReadingSelection, readingThreadsAt, sectionTop };
+module.exports = { ReadingMarks, trackReadingSelection, readingThreadsAt, sectionTop, sectionMap, sectionBounds, domRange };
