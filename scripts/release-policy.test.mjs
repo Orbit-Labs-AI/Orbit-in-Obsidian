@@ -81,6 +81,7 @@ test('Orbit Collab has a suite version over plugin versions; Split Explorer cont
   }
   suite('0.0.3');
   f.write('Obsidian/install.sh', '#!/bin/sh\n');
+  for (const name of ['install.sh', 'install.ps1', 'Install-Orbit.command', 'Install-Orbit.cmd', 'editions.mjs', 'package-release.mjs']) f.write(`Obsidian/installer/${name}`, 'x\n');
   f.commit();
   const result = f.check({ base: released, branch: 'orbit-collab', tag: 'orbit-collab-v0.0.3' });
   assert.equal(result.tool, 'orbit-collab');
@@ -100,10 +101,15 @@ test('Orbit Collab has a suite version over plugin versions; Split Explorer cont
   f.write('Obsidian/split-explorer/manifest.json', JSON.stringify({ id: 'orbit-split-explorer', version: '0.0.6' })); f.commit();
   assert.throws(() => f.check({ base: released, branch: 'orbit-collab' }), /manifest.json must match/);
 });
-test('the Team edition owns the vault installer Obsidian/install.sh, which no other tool may release', t => {
+test('the Team edition owns the vault installers, Obsidian/install.sh and Obsidian/installer/, which no other tool may release', t => {
   assert.deepEqual(TOOLS['orbit-collab'].paths, ['Obsidian/install.sh']);
-  const f = fixture(t); f.tool('orbit-personal', '0.0.1'); f.write('Obsidian/install.sh', '#!/bin/sh\n'); f.commit();
-  assert.throws(() => f.check({ branch: 'orbit-personal' }), /exactly one tool/);
+  assert.deepEqual(TOOLS['orbit-collab'].folders, ['Obsidian/installer']);
+  for (const file of ['Obsidian/install.sh', 'Obsidian/installer/install.ps1', 'Obsidian/installer/editions.mjs']) {
+    const f = fixture(t); f.tool('orbit-personal', '0.0.1'); f.write(file, 'x\n'); f.commit();
+    assert.throws(() => f.check({ branch: 'orbit-personal' }), /exactly one tool/, file);
+  }
+  const f = fixture(t); f.write('Obsidian/installerx/tool.mjs', 'export {};\n'); f.tool('orbit-personal', '0.0.1'); f.commit();
+  assert.throws(() => f.check({ branch: 'orbit-personal' }), /Unregistered/);
 });
 test('initial Pi Metrics release uses its own branch and zero baseline', t => {
   const f = fixture(t); f.tool('pi-metrics', '0.0.1'); f.commit();
