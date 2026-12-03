@@ -23,7 +23,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 "use strict";
-const __ORBIT_SUITE_BUILD__ = "0.0.9+2026.12.03-dev.16";
+const __ORBIT_SUITE_BUILD__ = "0.0.9+2026.12.03-dev.17";
 const __orbitModules = {
 "split-explorer/src/plugin.js": (module, exports) => {
 'use strict';
@@ -2518,6 +2518,8 @@ const STRINGS = {
       kind: (kind, rule, where, line) => `It is ${kind === 'audit' ? 'an agent doc' : 'a log'}, listed only in that view: the line ${rule} in ${where}, line ${line}.`,
       kindFolder: (kind, folder, rule, where, line) => `It is ${kind === 'audit' ? 'an agent doc' : 'a log'}, like its folder ${folder}: the line ${rule} in ${where}, line ${line}.`,
       kindTag: (kind, tag) => `It is ${kind === 'audit' ? 'an agent doc' : 'a log'}, listed only in that view: its front matter has the tag ${tag}.`,
+      kindType: (kind, type) => `It is ${kind === 'audit' ? 'an agent doc' : 'a log'}, listed only in that view: its Types property says ${type}.`,
+      ordinaryType: (type) => `It is an ordinary item: its Types property says ${type}, so it stays in the main view.`,
       ordinary: (rule, where, line) => `It is an ordinary item: the line ${rule} in ${where}, line ${line}.`,
       ordinaryFolder: (folder, rule, where, line) => `It is an ordinary item, like its folder ${folder}: the line ${rule} in ${where}, line ${line}.`,
       kindOnly: 'It holds only logs or agent docs, so it is listed only in their views.',
@@ -2806,6 +2808,8 @@ const STRINGS = {
       kind: (kind, rule, where, line) => `\u5b83\u662f${kind === 'audit' ? ' Agent \u6587\u6863' : '\u65e5\u5fd7'}\uff0c\u53ea\u5728\u5bf9\u5e94\u89c6\u56fe\u4e2d\u5217\u51fa\uff1a${where}\u7b2c ${line} \u884c\u7684 ${rule}\u3002`,
       kindFolder: (kind, folder, rule, where, line) => `\u5b83\u662f${kind === 'audit' ? ' Agent \u6587\u6863' : '\u65e5\u5fd7'}\uff0c\u8ddf\u968f\u6240\u5728\u6587\u4ef6\u5939 ${folder}\uff1a${where}\u7b2c ${line} \u884c\u7684 ${rule}\u3002`,
       kindTag: (kind, tag) => `\u5b83\u662f${kind === 'audit' ? ' Agent \u6587\u6863' : '\u65e5\u5fd7'}\uff0c\u53ea\u5728\u5bf9\u5e94\u89c6\u56fe\u4e2d\u5217\u51fa\uff1a\u7b14\u8bb0\u5c5e\u6027\u4e2d\u6709\u6807\u7b7e ${tag}\u3002`,
+      kindType: (kind, type) => `\u5b83\u662f${kind === 'audit' ? ' Agent \u6587\u6863' : '\u65e5\u5fd7'}\uff0c\u53ea\u5728\u5bf9\u5e94\u89c6\u56fe\u4e2d\u5217\u51fa\uff1a\u7b14\u8bb0\u5c5e\u6027 Types \u4e3a ${type}\u3002`,
+      ordinaryType: (type) => `\u5b83\u662f\u666e\u901a\u9879\u76ee\uff1a\u7b14\u8bb0\u5c5e\u6027 Types \u4e3a ${type}\uff0c\u6240\u4ee5\u7559\u5728\u4e3b\u89c6\u56fe\u4e2d\u3002`,
       ordinary: (rule, where, line) => `\u5b83\u662f\u666e\u901a\u9879\u76ee\uff1a${where}\u7b2c ${line} \u884c\u7684 ${rule}\u3002`,
       ordinaryFolder: (folder, rule, where, line) => `\u5b83\u662f\u666e\u901a\u9879\u76ee\uff0c\u8ddf\u968f\u6240\u5728\u6587\u4ef6\u5939 ${folder}\uff1a${where}\u7b2c ${line} \u884c\u7684 ${rule}\u3002`,
       kindOnly: '\u5b83\u53ea\u5305\u542b\u65e5\u5fd7\u6216 Agent \u6587\u6863\uff0c\u6240\u4ee5\u53ea\u5728\u5bf9\u5e94\u89c6\u56fe\u4e2d\u5217\u51fa\u3002',
@@ -3194,6 +3198,9 @@ const SPLIT_OFF_KEY = 'split-explorer-split-off';
 const LAYOUTS = Object.freeze(['panes', 'lists']);
 const UNIFIED_KEY = 'split-explorer-unified';
 const TAG_KINDS = Object.freeze([['orbit/log', 'record'], ['orbit/agent', 'audit']]);
+const TYPE_KINDS = Object.freeze([['Log', 'record'], ['Changelog', 'record'], ['Research', 'audit'], ['Summary', 'audit'],
+  ...['Guide', 'Plan', 'Design', 'Meeting', 'Report', 'Content', 'Board', 'Note', 'State'].map((type) => [type, 'none'])]);
+const DEFAULT_TYPES = Object.freeze({ record: 'Log', audit: 'Research' });
 const RELIST_MS = 120;
 const HOVER_OPEN_MS = 700;
 const YIELD_MS = 12;
@@ -3293,6 +3300,8 @@ module.exports = {
   LAYOUTS,
   UNIFIED_KEY,
   TAG_KINDS,
+  TYPE_KINDS,
+  DEFAULT_TYPES,
   RELIST_MS,
   HOVER_OPEN_MS,
   YIELD_MS,
@@ -3363,12 +3372,12 @@ function reviewWait(reviews, path, login) {
 }
 
 function namesReviewers(frontmatter) {
-  return Boolean(frontmatter) && typeof frontmatter === 'object' && Object.hasOwn(frontmatter, 'orbit_reviewers');
+  return Boolean(frontmatter) && typeof frontmatter === 'object' && (Object.hasOwn(frontmatter, 'orbit_reviewers') || Object.hasOwn(frontmatter, 'Reviewer'));
 }
 
 function reviewKey(frontmatter) {
-  const { origin, status, orbit_reviewers, orbit_review, orbit_review_round, Author, orbit_author } = frontmatter ?? {};
-  return JSON.stringify([origin, status, orbit_reviewers, orbit_review, orbit_review_round, Author, orbit_author]);
+  const { origin, status, orbit_reviewers, orbit_review, orbit_review_round, Reviewer, Author, orbit_author } = frontmatter ?? {};
+  return JSON.stringify([origin, status, orbit_reviewers, orbit_review, orbit_review_round, Reviewer, Author, orbit_author]);
 }
 
 class ReviewController {
@@ -5018,19 +5027,20 @@ module.exports = {
 'use strict';
 
 const { TFile, TFolder } = require('obsidian');
-const { AGENT, HUMAN, SECTIONS, BIT, TAG_KINDS } = __orbitUse("orbit-core/split-explorer/constants.js");
+const { AGENT, HUMAN, SECTIONS, BIT, TAG_KINDS, TYPE_KINDS, DEFAULT_TYPES } = __orbitUse("orbit-core/split-explorer/constants.js");
 const { parseRules, parseKindRules, ruleMatch, ruleSection, ruleKind, dateKey } = __orbitUse("orbit-core/split-explorer/rules.js");
 
 const CORE_PROPERTY_ORDER = Object.freeze([
   'added',
   'updated',
   'created',
-  'origin',
-  'status',
-  'orbit_review',
-  'orbit_reviewed',
+  'Author',
+  'Owner',
+  'Agent',
+  'Reviewer',
+  'Types',
   'orbit_kind',
-  'orbit_period',
+  'status',
   'workspace',
   'aliases',
   'tags',
@@ -5130,8 +5140,38 @@ function kindOfTag(value) {
   return null;
 }
 
+function listValues(raw) {
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw === 'string') return raw.split(/[,\s]+/).filter(Boolean);
+  return raw == null ? [] : [raw];
+}
+
+function pageType(value) {
+  const name = typeof value === 'string' ? value.trim().replace(/^#+/, '').toLowerCase() : '';
+  return TYPE_KINDS.find(([type]) => type.toLowerCase() === name) || null;
+}
+
+function typesKey(frontmatter) {
+  return Object.keys(frontmatter).find((name) => name.toLowerCase() === 'types');
+}
+
+function typeOf(frontmatter) {
+  if (!frontmatter || typeof frontmatter !== 'object') return null;
+  const key = typesKey(frontmatter);
+  if (!key) return null;
+  let state = null;
+  for (const value of listValues(frontmatter[key])) {
+    const found = pageType(value);
+    if (found && found[1] !== 'none') return { kind: found[1], type: found[0] };
+    if (found) state = { kind: 'none', type: found[0] };
+  }
+  return state;
+}
+
 function tagKindOf(frontmatter) {
   if (!frontmatter || typeof frontmatter !== 'object') return null;
+  const typed = typeOf(frontmatter);
+  if (typed) return typed.kind;
   let raw = Object.hasOwn(frontmatter, 'tags') ? frontmatter.tags : undefined;
   if (raw === undefined) raw = Object.hasOwn(frontmatter, 'tag') ? frontmatter.tag : undefined;
   if (raw === undefined) raw = propertyValue(frontmatter, 'tags') ?? propertyValue(frontmatter, 'tag');
@@ -5154,16 +5194,26 @@ function tagKindOf(frontmatter) {
   return null;
 }
 
-function setKindTag(frontmatter, kind, set, order = null) {
+function dropKindTags(frontmatter, order) {
   const keys = Object.keys(frontmatter);
-  const key = keys.find((name) => name.toLowerCase() === 'tags') ?? keys.find((name) => name.toLowerCase() === 'tag') ?? 'tags';
-  const raw = frontmatter[key];
-  const list = Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(/[,\s]+/).filter(Boolean) : raw == null ? [] : [raw];
+  const key = keys.find((name) => name.toLowerCase() === 'tags') ?? keys.find((name) => name.toLowerCase() === 'tag');
+  if (!key) return;
+  const list = listValues(frontmatter[key]), kept = list.filter((value) => !kindOfTag(value));
+  if (kept.length === list.length) return;
+  if (kept.length) placeProperty(frontmatter, key, kept, order);
+  else delete frontmatter[key];
+}
+
+function setKindTag(frontmatter, kind, set, order = null) {
+  dropKindTags(frontmatter, order);
+  const key = typesKey(frontmatter) ?? 'Types';
+  const list = listValues(frontmatter[key]);
   const kept = list.filter((value) => {
-    const own = kindOfTag(value);
-    return !own || (set ? own === kind : own !== kind);
+    const own = pageType(value)?.[1];
+    if (!own) return true;
+    return set ? own === kind : own !== kind;
   });
-  if (set && !kept.some((value) => kindOfTag(value) === kind)) kept.push(TAG_KINDS.find(([, each]) => each === kind)[0]);
+  if (set && !kept.some((value) => pageType(value)?.[1] === kind)) kept.push(DEFAULT_TYPES[kind]);
   if (kept.length) placeProperty(frontmatter, key, kept, order);
   else delete frontmatter[key];
   return frontmatter;
@@ -5191,7 +5241,7 @@ function toSection(value) {
 }
 
 class Classifier {
-  constructor({ readProperty, isDisplayable, hiddenDefault = () => null, readTagKind = () => null, isStoreRoot = () => false }) {
+  constructor({ readProperty, isDisplayable, hiddenDefault = () => null, readTagKind = () => null, readType = () => null, isStoreRoot = () => false }) {
     this._epoch = 1;
     this._slots = new WeakMap();
     this._listingClock = 0;
@@ -5199,6 +5249,7 @@ class Classifier {
     this._listingStamps = new WeakMap();
     this.readProperty = readProperty;
     this.readTagKind = readTagKind;
+    this.readType = (file) => { try { return readType(file) ?? null; } catch { return null; } };
     this.tagKinds = new WeakMap();
     this.isDisplayable = isDisplayable;
     this.hiddenDefault = hiddenDefault;
@@ -5382,7 +5433,8 @@ class Classifier {
     let kind = slot.kind;
     if (kind === undefined) {
       const tagged = desc.isNote ? this.tagKindOf(item) : null;
-      if (tagged) kind = tagged;
+      if (tagged === 'none') kind = null;
+      else if (tagged) kind = tagged;
       else {
         const own = ruleKind(this.kinds, desc);
         kind = own === undefined ? this.kindOf(item.parent) : own;
@@ -5395,7 +5447,7 @@ class Classifier {
   tagKindOf(file) {
     let kind = null;
     try { kind = this.readTagKind(file) ?? null; } catch { kind = null; }
-    if (kind !== 'record' && kind !== 'audit') kind = null;
+    if (kind !== 'record' && kind !== 'audit' && kind !== 'none') kind = null;
     this.tagKinds.set(file, kind);
     return kind;
   }
@@ -5438,9 +5490,17 @@ class Classifier {
     return this.sectionOf(item) === section && (this.kindOf(item) ?? null) === (mode ?? null);
   }
 
+  propertyReason(item, kind) {
+    const tagged = this.tagKinds.get(item);
+    if (tagged === 'none') return { kind: null, type: this.readType(item)?.type || 'State' };
+    if (!kind || tagged !== kind) return null;
+    const typed = this.readType(item);
+    return typed ? { kind, type: typed.type } : { kind, tag: TAG_KINDS.find(([, each]) => each === kind)[0] };
+  }
+
   explainKind(item) {
-    const kind = this.kindOf(item);
-    if (isNote(item) && kind && this.tagKinds.get(item) === kind) return { kind, tag: TAG_KINDS.find(([, each]) => each === kind)[0] };
+    const kind = this.kindOf(item), own = isNote(item) ? this.propertyReason(item, kind) : null;
+    if (own) return own;
     for (let level = item; level && !isRoot(level); level = level.parent) {
       const rule = ruleMatch(this.kinds, describeFast(level));
       if (rule) return { kind, rule, folder: level === item ? null : level.path };
@@ -5463,6 +5523,7 @@ module.exports = {
   placeProperty,
   kindOfTag,
   tagKindOf,
+  typeOf,
   setKindTag,
   treeOrder,
   toSection,
@@ -6587,6 +6648,8 @@ function stripBlockquotePrefix(line) {
   return { depth, text: line.slice(m[0].length) };
 }
 
+const MANAGED_PAGE = /^(?:<!-- orbit-tasks:begin -->|> \[!info\] \u7531 Orbit \u81ea\u52a8\u7ef4\u62a4\uff0c\u8bf7\u5728\u770b\u677f\u4e2d\u7f16\u8f91\u4efb\u52a1\u3002)\r?$/m;
+
 function relinkMoved(text, from, to, { exists, moved = (path) => path }) {
   const oldDir = parentOf(from), newDir = parentOf(to);
   if (oldDir === newDir || typeof text !== 'string') return text;
@@ -6615,6 +6678,7 @@ function relinkMoved(text, from, to, { exists, moved = (path) => path }) {
     const end = lines.findIndex((line, index) => index > 0 && /^(---|\.\.\.)\s*$/.test(trimCr(line)));
     if (end > 0 && lines.slice(1, end).some((line) => /^orbit_kind:\s*["']?(?:tasks|personal-(?:tasks|board))["']?\s*$/.test(trimCr(line)))) return text;
   }
+  if (MANAGED_PAGE.test(text)) return text;
   let fence = null, fenceQuoteDepth = 0, front = trimCr(lines[0]) === '---', math = false, inRemark = false, indented = false, blank = true;
   for (let index = 0; index < lines.length; index++) {
     const rawLine = lines[index];
@@ -8493,7 +8557,7 @@ module.exports = {
 
 const ORDER = Object.freeze([
   "added", "updated", "created",
-  "Author", "Agent",
+  "Author", "Owner", "Agent", "Reviewer", "Types",
   "origin", "status",
   "orbit_reviewers", "orbit_review", "orbit_review_round", "orbit_review_decision",
   "orbit_kind", "orbit_owner", "orbit_member", "orbit_folder_token",
@@ -10148,6 +10212,7 @@ const {
   propertyValue,
   setKindTag,
   tagKindOf,
+  typeOf,
   toSection,
 } = __orbitUse("orbit-core/split-explorer/classifier.js");
 const {
@@ -10357,6 +10422,7 @@ class SplitExplorerCorePlugin extends Plugin {
         && (this.app.viewRegistry.isExtensionRegistered(file.extension) || Boolean(this.app.vault.getConfig('showUnsupportedFiles'))),
       hiddenDefault: (item) => this.hiddenDefaultSection(item.path),
       readTagKind: (file) => tagKindOf(this.app.metadataCache.getFileCache(file)?.frontmatter),
+      readType: (file) => typeOf(this.app.metadataCache.getFileCache(file)?.frontmatter),
       isStoreRoot: (path) => {
         if (this.suite?.isStoreRoot) return Boolean(this.suite.isStoreRoot(path));
         const hs = this.historyStore;
@@ -15943,6 +16009,7 @@ class SplitExplorerSettingTab extends PluginSettingTab {
     const reason = this.plugin.classifier.explainKind(item);
     if (reason.only) return t.explain.kindOnly;
     if (reason.tag) return t.explain.kindTag(reason.kind, reason.tag);
+    if (reason.type) return reason.kind ? t.explain.kindType(reason.kind, reason.type) : t.explain.ordinaryType(reason.type);
     if (!reason.rule) return null;
     const { text, line } = reason.rule;
     if (reason.kind) return reason.folder ? t.explain.kindFolder(reason.kind, reason.folder, text, where(reason.rule), line) : t.explain.kind(reason.kind, text, where(reason.rule), line);

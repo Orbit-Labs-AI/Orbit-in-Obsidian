@@ -236,7 +236,7 @@ test("folder setup creates owned alias paths and agent board, never a task docum
   assert.equal(f.files.has(paths.tasksPath), false);
   assert.ok(f.plugin.workspaceService.personalPaths.has(paths.tasksPath));
   const board = f.files.get(paths.boardPath).raw;
-  assert.match(board, /orbit_kind: personal-board/); assert.doesNotMatch(board, /origin: agent/); assert.ok(board.includes(`obsidian://orbit-board?vault=${encodeURIComponent(f.app.vault.getName())}&member=alice&panel=tasks`));
+  assert.match(board, /\nOwner: alice\n/); assert.doesNotMatch(board, /orbit_kind|orbit_member|orbit_folder_token/); assert.doesNotMatch(board, /origin: agent/); assert.ok(board.includes(`obsidian://orbit-board?vault=${encodeURIComponent(f.app.vault.getName())}&member=alice&panel=tasks`));
   assert.ok(f.files.has(`${MAP_ROOT}/alice.json`));
   const before = f.writes.length; assert.deepEqual(await new MemberFolders(f.plugin).ensure("alice"), paths); assert.equal(f.writes.length, before);
 });
@@ -344,7 +344,7 @@ test("author edits follow the document policy (team by default) and recheck perm
   await assert.rejects(extension.setAuthor(file.path, "alice"), /permission/);
   file.raw = "---\norbit_author: bob\norbit_permission: team\n---\n";
   f.state.beforeProcess = null; await extension.setAuthor(file.path, "alice");
-  assert.match(file.raw, /\nAuthor:\n  - bob\n  - alice\norbit_owner: bob\norbit_permission: team\n---\n$/);
+  assert.match(file.raw, /\nAuthor:\n  - bob\n  - alice\nOwner: bob\norbit_permission: team\n---\n$/);
   assert.doesNotMatch(file.raw, /orbit_author/);
 });
 

@@ -395,12 +395,14 @@ test("sending a page's mentions again reads the access verdict as every writer d
   const Notify = loadNotify(), file = new TFile("Notes/Plan.md");
   const attempt = async access => {
     const plugin = new Notify();
-    let wrote = 0;
-    const api = { version: 1, getActor: () => "bob", getMembers: () => [{ id: "bob", label: "Bob" }, { id: "carol", label: "Carol" }], access };
+    let wrote = 0, text = "", front = 0;
+    const comments = { capture: async ({ from, to }) => ({ kind: from === to ? "document" : "range" }), add: async args => { wrote++; text = args.text; return { id: "c1" }; } };
+    const api = { version: 1, getActor: () => "bob", getMembers: () => [{ id: "bob", label: "Bob" }, { id: "carol", label: "Carol" }], access, comments,
+      workspace: { documents: { get: () => ({ source: { documentHash: "h" } }) } } };
     Object.assign(plugin, { active: true, provider: () => api, current: () => true, allowed: () => true, maintainerLogins: async () => [],
-      app: { vault: { getAbstractFileByPath: () => file, read: async () => "---\norbit_owner: bob\n---\n@carol" }, fileManager: { processFrontMatter: async () => { wrote++; } } } });
-    try { await plugin.resendMentions("Notes/Plan.md", { notice: false }); return { wrote }; }
-    catch (error) { return { wrote, error: error.message }; }
+      app: { vault: { getAbstractFileByPath: () => file, read: async () => "---\nOwner: bob\n---\n@carol" }, fileManager: { processFrontMatter: async () => { front++; } } } });
+    try { const result = await plugin.resendMentions("Notes/Plan.md", { notice: false }); return { wrote, text, front, result }; }
+    catch (error) { return { wrote, text, front, error: error.message }; }
   };
   const silent = await attempt({ can: () => { throw new Error("rules unreadable"); }, enforce: () => true, rules: () => ({}) });
   assert.equal(silent.wrote, 0);
@@ -414,6 +416,9 @@ test("sending a page's mentions again reads the access verdict as every writer d
   const reminded = await attempt({ can: () => ({ ok: false, reason: "folder", owners: ["carol"], enforced: false }), enforce: () => false, rules: () => ({}) });
   assert.equal(reminded.error, undefined);
   assert.equal(reminded.wrote, 1);
+  assert.equal(reminded.front, 0, "re-sending writes no page property");
+  assert.match(reminded.text, /^@carol /);
+  assert.deepEqual(reminded.result, { path: "Notes/Plan.md", commentId: "c1" });
 });
 
 test("the delivery lets a banner click through while Identity reports diagnostics for the same actor and API, as navigation does, and stops it for another actor", () => {

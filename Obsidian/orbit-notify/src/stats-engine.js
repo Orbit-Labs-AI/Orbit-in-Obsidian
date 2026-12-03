@@ -7,6 +7,8 @@ const { inStore } = require("../../orbit-collab-core/store-layout");
 const { agentFolderOf, spellAs, rootNames } = require("../../orbit-collab-core/vault-paths");
 const { personColor } = require("../../orbit-collab-core/person-style");
 const { reviewPagePath } = require("../../orbit-collab-core/notifications");
+const { agentAuthored } = require("../../orbit-collab-core/document-metadata");
+const { boardKindOf } = require("../../orbit-collab-core/properties");
 const { decisionState } = require("../../orbit-core/collab/decisions-tally");
 const { validLogin } = require("../../orbit-core/runtime/login");
 const { LOOKBACK_MS, skipPage, skipFile, frontMatterInfo, copiesOf, dayBuilder, recordFacts } = require("./stats-records");
@@ -308,7 +310,7 @@ class StatsEngine {
     return Boolean(entry && record && record.key === entry.key);
   }
 
-  context(ready, generation, days, today) {
+  context(ready, days, today) {
     const { api, identity } = ready;
     const members = this.members(api);
     const rosterKey = rosterSignature(members);
@@ -373,7 +375,7 @@ class StatsEngine {
       }
       const stale = indexed ? [...range, ...baseline].filter(day => refresh || !this.fresh(generation, day)) : [];
       outcome.stale = stale.length;
-      const context = this.context(ready, generation, days, today);
+      const context = this.context(ready, days, today);
       if (!refresh && indexed && !stale.length) {
         const hit = this.memo.get(days);
         if (hit && hit.key === this.memoKey(context, generation)) {
@@ -631,9 +633,10 @@ class StatsEngine {
     for (const list of changes.values()) list.sort((a, b) => a[0] - b[0]);
     const from = known ? dayStart(known) : Infinity;
     return (path, at) => {
-      if (!(at >= from)) return 0;
+      const list = changes.get(marks.place(path));
+      if (!(at >= from) || !list) return 0;
       let round = 1;
-      for (const [time, value] of changes.get(marks.place(path)) || []) { if (time > at) break; round = value; }
+      for (const [time, value] of list) { if (time > at) break; round = value; }
       return round;
     };
   }
@@ -710,8 +713,8 @@ class StatsEngine {
       return spellAs(typeof found === "string" && found ? found : path, names);
     };
     return {
-      agentPage: path => agentFolderOf(path) !== null || front(path)?.origin === "agent",
-      kept: path => ["personal-tasks", "personal-board"].includes(front(path)?.orbit_kind),
+      agentPage: path => agentFolderOf(path) !== null || agentAuthored(front(path)),
+      kept: path => Boolean(boardKindOf(path, front(path))),
       place,
     };
   }

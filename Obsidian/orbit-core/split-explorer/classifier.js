@@ -1,19 +1,20 @@
 'use strict';
 
 const { TFile, TFolder } = require('obsidian');
-const { AGENT, HUMAN, SECTIONS, BIT, TAG_KINDS } = require('./constants');
+const { AGENT, HUMAN, SECTIONS, BIT, TAG_KINDS, TYPE_KINDS, DEFAULT_TYPES } = require('./constants');
 const { parseRules, parseKindRules, ruleMatch, ruleSection, ruleKind, dateKey } = require('./rules');
 
 const CORE_PROPERTY_ORDER = Object.freeze([
   'added',
   'updated',
   'created',
-  'origin',
-  'status',
-  'orbit_review',
-  'orbit_reviewed',
+  'Author',
+  'Owner',
+  'Agent',
+  'Reviewer',
+  'Types',
   'orbit_kind',
-  'orbit_period',
+  'status',
   'workspace',
   'aliases',
   'tags',
@@ -113,8 +114,38 @@ function kindOfTag(value) {
   return null;
 }
 
+function listValues(raw) {
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw === 'string') return raw.split(/[,\s]+/).filter(Boolean);
+  return raw == null ? [] : [raw];
+}
+
+function pageType(value) {
+  const name = typeof value === 'string' ? value.trim().replace(/^#+/, '').toLowerCase() : '';
+  return TYPE_KINDS.find(([type]) => type.toLowerCase() === name) || null;
+}
+
+function typesKey(frontmatter) {
+  return Object.keys(frontmatter).find((name) => name.toLowerCase() === 'types');
+}
+
+function typeOf(frontmatter) {
+  if (!frontmatter || typeof frontmatter !== 'object') return null;
+  const key = typesKey(frontmatter);
+  if (!key) return null;
+  let state = null;
+  for (const value of listValues(frontmatter[key])) {
+    const found = pageType(value);
+    if (found && found[1] !== 'none') return { kind: found[1], type: found[0] };
+    if (found) state = { kind: 'none', type: found[0] };
+  }
+  return state;
+}
+
 function tagKindOf(frontmatter) {
   if (!frontmatter || typeof frontmatter !== 'object') return null;
+  const typed = typeOf(frontmatter);
+  if (typed) return typed.kind;
   let raw = Object.hasOwn(frontmatter, 'tags') ? frontmatter.tags : undefined;
   if (raw === undefined) raw = Object.hasOwn(frontmatter, 'tag') ? frontmatter.tag : undefined;
   if (raw === undefined) raw = propertyValue(frontmatter, 'tags') ?? propertyValue(frontmatter, 'tag');
@@ -137,16 +168,26 @@ function tagKindOf(frontmatter) {
   return null;
 }
 
-function setKindTag(frontmatter, kind, set, order = null) {
+function dropKindTags(frontmatter, order) {
   const keys = Object.keys(frontmatter);
-  const key = keys.find((name) => name.toLowerCase() === 'tags') ?? keys.find((name) => name.toLowerCase() === 'tag') ?? 'tags';
-  const raw = frontmatter[key];
-  const list = Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(/[,\s]+/).filter(Boolean) : raw == null ? [] : [raw];
+  const key = keys.find((name) => name.toLowerCase() === 'tags') ?? keys.find((name) => name.toLowerCase() === 'tag');
+  if (!key) return;
+  const list = listValues(frontmatter[key]), kept = list.filter((value) => !kindOfTag(value));
+  if (kept.length === list.length) return;
+  if (kept.length) placeProperty(frontmatter, key, kept, order);
+  else delete frontmatter[key];
+}
+
+function setKindTag(frontmatter, kind, set, order = null) {
+  dropKindTags(frontmatter, order);
+  const key = typesKey(frontmatter) ?? 'Types';
+  const list = listValues(frontmatter[key]);
   const kept = list.filter((value) => {
-    const own = kindOfTag(value);
-    return !own || (set ? own === kind : own !== kind);
+    const own = pageType(value)?.[1];
+    if (!own) return true;
+    return set ? own === kind : own !== kind;
   });
-  if (set && !kept.some((value) => kindOfTag(value) === kind)) kept.push(TAG_KINDS.find(([, each]) => each === kind)[0]);
+  if (set && !kept.some((value) => pageType(value)?.[1] === kind)) kept.push(DEFAULT_TYPES[kind]);
   if (kept.length) placeProperty(frontmatter, key, kept, order);
   else delete frontmatter[key];
   return frontmatter;
@@ -174,7 +215,7 @@ function toSection(value) {
 }
 
 class Classifier {
-  constructor({ readProperty, isDisplayable, hiddenDefault = () => null, readTagKind = () => null, isStoreRoot = () => false }) {
+  constructor({ readProperty, isDisplayable, hiddenDefault = () => null, readTagKind = () => null, readType = () => null, isStoreRoot = () => false }) {
     this._epoch = 1;
     this._slots = new WeakMap();
     this._listingClock = 0;
@@ -182,6 +223,7 @@ class Classifier {
     this._listingStamps = new WeakMap();
     this.readProperty = readProperty;
     this.readTagKind = readTagKind;
+    this.readType = (file) => { try { return readType(file) ?? null; } catch { return null; } };
     this.tagKinds = new WeakMap();
     this.isDisplayable = isDisplayable;
     this.hiddenDefault = hiddenDefault;
@@ -365,7 +407,8 @@ class Classifier {
     let kind = slot.kind;
     if (kind === undefined) {
       const tagged = desc.isNote ? this.tagKindOf(item) : null;
-      if (tagged) kind = tagged;
+      if (tagged === 'none') kind = null;
+      else if (tagged) kind = tagged;
       else {
         const own = ruleKind(this.kinds, desc);
         kind = own === undefined ? this.kindOf(item.parent) : own;
@@ -378,7 +421,7 @@ class Classifier {
   tagKindOf(file) {
     let kind = null;
     try { kind = this.readTagKind(file) ?? null; } catch { kind = null; }
-    if (kind !== 'record' && kind !== 'audit') kind = null;
+    if (kind !== 'record' && kind !== 'audit' && kind !== 'none') kind = null;
     this.tagKinds.set(file, kind);
     return kind;
   }
@@ -421,9 +464,17 @@ class Classifier {
     return this.sectionOf(item) === section && (this.kindOf(item) ?? null) === (mode ?? null);
   }
 
+  propertyReason(item, kind) {
+    const tagged = this.tagKinds.get(item);
+    if (tagged === 'none') return { kind: null, type: this.readType(item)?.type || 'State' };
+    if (!kind || tagged !== kind) return null;
+    const typed = this.readType(item);
+    return typed ? { kind, type: typed.type } : { kind, tag: TAG_KINDS.find(([, each]) => each === kind)[0] };
+  }
+
   explainKind(item) {
-    const kind = this.kindOf(item);
-    if (isNote(item) && kind && this.tagKinds.get(item) === kind) return { kind, tag: TAG_KINDS.find(([, each]) => each === kind)[0] };
+    const kind = this.kindOf(item), own = isNote(item) ? this.propertyReason(item, kind) : null;
+    if (own) return own;
     for (let level = item; level && !isRoot(level); level = level.parent) {
       const rule = ruleMatch(this.kinds, describeFast(level));
       if (rule) return { kind, rule, folder: level === item ? null : level.path };
@@ -446,6 +497,7 @@ module.exports = {
   placeProperty,
   kindOfTag,
   tagKindOf,
+  typeOf,
   setKindTag,
   treeOrder,
   toSection,

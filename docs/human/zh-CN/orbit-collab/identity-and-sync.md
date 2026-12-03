@@ -34,6 +34,8 @@ Orbit Identity 无需额外部署账号服务器、输入密码或跳转浏览�
 
 对于知识库内的每一篇 Markdown 文稿，**Orbit Identity** 均会记录初始创作者与后续贡献者，支持按需规范化头部属性字段，并自动区分人工原创页面与 Agent 起草页面（标记为 `origin: agent`）。
 
+从开发版 0.1.0-dev.17 起，页面只显示七个属性：`added`、`updated`、`Author`（创建或编辑过页面的所有人；`agent` 表示 Agent 写给人看的页面）、`Owner`（唯一的负责人，由负责人或维护者转交）、`Agent`（Harness 和模型，例如 `Pi · Opus 5.5`）、`Reviewer`（人）和 `Types`（`State`、`Changelog`、`Log`、`Research`、`Summary`）。审阅进度体现为页面顶部提示框的颜色（红色等待审阅，黄色要求修改，蓝色已修改，绿色已通过）；其余状态由插件自己保存。维护者执行一次性迁移后，现有页面才会换成这种写法。
+
 ## 目录归属与写入权限规则
 
 ### 按路径前缀划分的负责人机制

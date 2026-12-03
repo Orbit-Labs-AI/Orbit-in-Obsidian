@@ -137,7 +137,7 @@ class MemberPicker extends PickerModal {
 }
 function pickMember(app, choose, allowEmpty = false) { new MemberPicker(app, choose, allowEmpty).open(); }
 class MultiMemberPicker extends PickerModal {
-  constructor(app, initial, choose) { super(app, choose, t("Select members")); this.selected = new Set(initial); }
+  constructor(app, initial, choose, { extra = [] } = {}) { super(app, choose, t("Select members")); this.selected = new Set(initial); this.extra = extra; }
   build() {
     const footer = this.contentEl.createDiv({ cls: "orbit-ui-modal-footer" });
     this.count = footer.createSpan({ cls: "orbit-member-count", attr: { "aria-live": "polite" } });
@@ -146,7 +146,7 @@ class MultiMemberPicker extends PickerModal {
     this.applyButton = kit.button(footer, { label: t("Apply"), variant: "primary", onClick: () => this.enter() });
   }
   members() {
-    const members = membersOf(this.app), known = new Set(members.map(member => member.id));
+    const members = [...(this.extra || []), ...membersOf(this.app)], known = new Set(members.map(member => member.id));
     return [...members, ...[...this.selected].filter(id => !known.has(id)).map(id => ({ id, label: id, joined: false }))];
   }
   render() {
@@ -169,7 +169,7 @@ class MultiMemberPicker extends PickerModal {
   }
   enter() { void this.run([...this.selected], this.applyButton); }
 }
-function pickMembers(app, initial, choose) { new MultiMemberPicker(app, initial, choose).open(); }
+function pickMembers(app, initial, choose, options = {}) { new MultiMemberPicker(app, initial, choose, options).open(); }
 const BROADCAST = Object.freeze({ id: "", all: true });
 class MentionSuggest extends EditorSuggest {
   onTrigger(cursor, editor, file) {

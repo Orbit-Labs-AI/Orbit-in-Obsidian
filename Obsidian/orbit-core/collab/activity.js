@@ -4,7 +4,8 @@ const { validLogin } = require("../runtime/login");
 const { validateFields, adminReceiptEnvelope, LEGACY_ROOT, RECHECK_FIELDS, UUID, iso, validId, isReviewDecision } = require("./core-constants");
 const { storePath, recordPath, recordAt, inStore, ROOT, PLACES, canonicalPath, spelledLike } = require("./store-layout");
 const { digest, safePath, protectedPath, mentionSpans, resolveAssignments, splitFrontmatter } = require("./markdown");
-const { documentAuthors, documentOwner } = require("./document-metadata");
+const { documentAuthors, documentOwner, agentAuthored } = require("./document-metadata");
+const { boardKindOf } = require("./properties");
 const { notifyRound, mayResend } = require("./resend");
 const { resolveAnchor, commentTopic, normalized } = require("./comment-anchor");
 const { isPersonalTaskPath, parsePersonalTasks, MEMBER_FILE } = require("./personal-tasks");
@@ -31,7 +32,6 @@ const eventHome = (path, event) => layout2Event(path) ? spelledLike(path, record
 const filedAsEvent = (path, event) => (layout2Event(path) ? path.slice(path.lastIndexOf("/") + 1) === `${event.id}.json` : path === eventHome(path, event));
 const receiptHome = (path, event) => layout2Event(path) ? spelledLike(path, recordPath(2, "admin", event.id, event.at)) : `${storePath(1, "admin")}/${event.id}.json`;
 const BOARD = MEMBER_FILE("个人看板\\.md");
-const MANAGED = new Set(["personal-tasks", "personal-board"]);
 const DECISION_TAG = /(?:^|\s)#(?:decision|decision-needed|决策|待决策)(?![\w/-])/;
 const MARKERS = /(?:^|\s)\^orbit-[A-Za-z0-9-]+(?=\s*$)|<!--\s*orbit-(?:status:[a-z-]+|(?:container-)?id:[0-9a-f-]{36})\s*-->/g;
 const FRONTMATTER = /^(?:\uFEFF)?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
@@ -433,13 +433,14 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     const path = change.path, texts = versions(change, blobs);
     if (!texts) return;
     const before = texts.old !== null ? parsePage(texts.old) : null, after = texts.next !== null ? parsePage(texts.next) : null;
-    if ((!before && !after) || [before, after].some(item => item && MANAGED.has(item.properties.orbit_kind))) {
-      if ([before, after].some(item => item?.properties.orbit_kind === "personal-tasks")) taskTexts.push({ change, who, ...texts });
+    const board = [before, after].map(item => item && boardKindOf(path, item.properties));
+    if ((!before && !after) || board.some(Boolean)) {
+      if (board.includes("personal-tasks")) taskTexts.push({ change, who, ...texts });
       return;
     }
     const readerTouched = who.some(entry => entry.login === actor), authors = new Set(who.map(entry => entry.login || `email:${entry.email}`));
     const sole = authors.size === 1 && !readerTouched ? { login: who[0].login, email: who[0].email } : null;
-    const agent = (after || before).properties.origin === "agent", fileLine = (item, index) => item.offset + index + 1;
+    const agent = agentAuthored((after || before).properties), fileLine = (item, index) => item.offset + index + 1;
     const all = before && after ? diffKeys(before.keys, after.keys) : [{ a0: 0, a1: before ? before.lines.length : 0, b0: 0, b1: after ? after.lines.length : 0 }];
     const plainKeys = item => (item?.keys || []).map(linkless);
     const oldPlain = plainKeys(before), newPlain = plainKeys(after);

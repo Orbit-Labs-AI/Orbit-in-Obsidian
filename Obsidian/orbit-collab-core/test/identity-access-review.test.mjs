@@ -884,7 +884,8 @@ test("V2-ARCH-02, V2-COMP-03, PERF-02, S4-08: plugin capabilities, sync takeover
       const createdHumanFile = await p2.createAttributedNote("Notes/human-note.md", "alice");
       const humanFm = props.parse(app2.files.get(createdHumanFile.path)).frontmatter;
       assert.deepEqual(humanFm.Author, ["alice"]);
-      assert.equal(humanFm.orbit_owner, "alice");
+      assert.equal(humanFm.Owner, "alice");
+      assert.equal(Object.hasOwn(humanFm, "orbit_owner"), false);
 
       const origWs = p2.workspaceService;
       p2.workspaceService = {
@@ -1656,7 +1657,7 @@ test("V3-29 (#93.11): createAttributedNote waits for Split Explorer readiness an
   await plugin.createAttributedNote("Notes/human-report.md", "alice");
   const fmHuman = props.parse(app.files.get("Notes/human-report.md")).frontmatter;
   assert.deepEqual(fmHuman.Author, ["alice"]);
-  assert.equal(fmHuman.orbit_owner, "alice");
+  assert.equal(fmHuman.Owner, "alice");
 
   splitPlugin._loaded = false;
   plugin.splitExplorerReadyTimeoutMs = 45;
@@ -1741,7 +1742,7 @@ test("PERF-14 regression: withCreationProperties injects frontmatter synchronous
   assert.ok(execCalls.some(args => args.includes("--error-unmatch") && args.at(-1) === "Notes/fresh-card.md"));
   const fmNew = props.parse(await app.vault.read(created)).frontmatter;
   assert.deepEqual(fmNew.Author, ["alice"]);
-  assert.equal(fmNew.orbit_owner, "alice");
+  assert.equal(fmNew.Owner, "alice");
   assert.ok(fmNew.added);
 
   const untouched = await ext.withCreationProperties("Notes/tracked.md", "正文\n", { actor: "alice" });

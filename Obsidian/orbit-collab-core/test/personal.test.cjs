@@ -43,7 +43,7 @@ test("new tasks share a dedicated canonical member file, not one note per task o
   assert.equal(f.service.get(one.id).values.permission, "team"); assert.equal(f.service.get(one.id).values.priority, "urgent");
   assert.deepEqual(f.service.get(one.id).assignees, ["bob", "alice"]);
   const properties = md.splitFrontmatter(f.files.get(one.source.path), parseYaml).properties;
-  assert.equal(properties.orbit_kind, "personal-tasks"); assert.equal(properties.origin, undefined);
+  assert.equal(properties.Owner, "bob"); assert.equal(properties.orbit_kind, undefined); assert.equal(properties.orbit_member, undefined); assert.equal(properties.origin, undefined);
   assert.equal([...f.files.keys()].filter(p => /Agent\/collaboration\/tasks\/[0-9a-f-]+\.md$/.test(p)).length, 0);
   const owned = await f.service.createTask({ title: "Unassigned" }); assert.equal(owned.source.path, memberPath("alice"));
 });

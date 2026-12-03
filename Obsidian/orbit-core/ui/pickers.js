@@ -16,6 +16,7 @@ const SUGGESTION_MAX_WIDTH_PX = 360;
 const STATUS_LABELS = { backlog: "Backlog", todo: "Todo", "in-progress": "In progress", "in-review": "In review", done: "Done", canceled: "Canceled", archived: "Archived" };
 const MAX_ROWS = 150;
 const ORBIT_KINDS = ["personal-tasks", "personal-board"];
+const BOARD_PAGE = /^(?:[^/]+\/)*[^/]+ \(@[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?\)\/(?:任务与待办|个人看板|已完成任务 \d{4} Q[1-4])\.md$/i;
 
 function node(parent, tag, className = "", text) {
   const el = parent.ownerDocument.createElement(tag);
@@ -217,7 +218,7 @@ function isStorePath(app, path) {
   return within(path, "Orbit") || within(path, ".orbit");
 }
 function linkableNotes(app) {
-  const orbitData = file => isStorePath(app, file.path) || ORBIT_KINDS.includes(app.metadataCache?.getFileCache?.(file)?.frontmatter?.orbit_kind);
+  const orbitData = file => isStorePath(app, file.path) || BOARD_PAGE.test(file.path) || ORBIT_KINDS.includes(app.metadataCache?.getFileCache?.(file)?.frontmatter?.orbit_kind);
   return (app.vault?.getMarkdownFiles?.() || []).filter(file => safeNotePath(file.path) && !archivedPath(file.path, app) && !orbitData(file));
 }
 function pickNotes(app, { exclude = [], selected = [], max, note, title, onApply } = {}) {

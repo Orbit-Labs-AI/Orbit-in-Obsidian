@@ -377,7 +377,7 @@ test("safe attributed creation is one create with no note reads, rewrites or jou
   assert.equal(file.path, "Notes/New note.md");
   const now = new Date();
   const added = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-  assert.equal(state.created[0].contents, `---\nadded: ${added}\nupdated: ${added}\nAuthor:\n  - octocat\norbit_owner: octocat\n---\n\n`);
+  assert.equal(state.created[0].contents, `---\nadded: ${added}\nupdated: ${added}\nAuthor:\n  - octocat\nOwner: octocat\nAgent: []\nReviewer:\n  - octocat\nTypes: []\n---\n\n`);
   assert.equal(state.reads, 0);
   assert.equal(state.writes.length, 0);
   await assert.rejects(plugin.createAttributedNote("Notes/New note.md", "octocat"), /already exists/);

@@ -168,7 +168,7 @@ test("automatic attribution requires captured local creation intent, not an untr
   await extension.attribute(f.objects.get("Notes/imported.md")); assert.equal(gitReads, 0); assert.equal(f.files.get("Notes/imported.md"), "Imported prose");
   extension.localCreates.set("Notes/new.md", { actor: "alice", file: f.objects.get("Notes/new.md") }); await extension.attribute(f.objects.get("Notes/new.md"));
   const properties = require("../properties").parse(f.files.get("Notes/new.md")).frontmatter;
-  assert.deepEqual(properties.Author, ["alice"]); assert.equal(properties.orbit_owner, "alice");
+  assert.deepEqual(properties.Author, ["alice"]); assert.equal(properties.Owner, "alice"); assert.equal(properties.orbit_owner, undefined);
   assert.equal(properties.orbit_author, undefined); assert.equal(properties.tags, undefined); assert.equal(gitReads, 1);
 });
 test("draft decisions cannot accept ballots and only the owner opens voting", async () => {

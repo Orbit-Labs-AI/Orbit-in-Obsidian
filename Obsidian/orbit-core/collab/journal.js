@@ -1692,7 +1692,7 @@ class Journal {
       let owner, since = last, threshold = settle.topics, entry;
       if (topic.kind === "hidden") {
         const receipt = this.receipts.get(topic.id);
-        if (!receipt || records.some((record) => record.kind === "decision" && settled(record) === null)) continue;
+        if (!receipt) continue;
         owner = receipt.actor; since = receipt.at; threshold = settle.hidden;
         entry = { kind: "hidden", id: topic.id, last, records: [] };
       } else {

@@ -146,7 +146,7 @@ function taskBlockHead(fm, blockText) {
   const header = JSON.stringify({
     orbit_editors: loginList(fm?.orbit_editors),
     orbit_kind: fm?.orbit_kind || "",
-    orbit_owner: fm?.orbit_owner ?? null,
+    orbit_owner: fm?.Owner ?? fm?.orbit_owner ?? null,
     orbit_permission: fm?.orbit_permission || "team",
   });
   return digest(`${header}\0${stripCommentProjection(blockText)}`);

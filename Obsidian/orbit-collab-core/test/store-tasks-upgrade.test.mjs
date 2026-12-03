@@ -378,7 +378,8 @@ test("V2-ARCH-08: journal compacts historical prior-month settled topics across 
   const octoberSettledAt = "2026-10-06T10:00:00.000Z";
   const novemberNow = Date.parse("2026-11-14T12:00:00.000Z");
 
-  assert.deepEqual(settleTimes(100, 50000), { days: 14, hiddenDays: 7, topics: 14 * DAY_MS, hidden: 7 * DAY_MS });
+  assert.deepEqual(settleTimes(100, 50000), { days: 7, hiddenDays: 3, topics: 7 * DAY_MS, hidden: 3 * DAY_MS });
+  assert.deepEqual(settleTimes(30000, 50000), { days: 3, hiddenDays: 1, topics: 3 * DAY_MS, hidden: 1 * DAY_MS });
 
   const octEvents = {};
   const addOctEvent = (ev) => {

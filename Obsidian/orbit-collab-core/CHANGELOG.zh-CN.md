@@ -4,7 +4,7 @@
 
 ## Unreleased
 
-面向 Orbit Collab 0.1.0（尚未发布；以下改动属于它的开发版，最新为 0.1.0-dev.16）。管理员无需等待成员更新即可使用全部管理权限；Orbit Identity 增加正文宽度滑块。开发版 0.1.0-dev.4 增加智能体可读的诊断记录和存储目录，空闲时做更少的工作，并保护只由维护者修改的文件夹。开发版 0.1.0-dev.5 新增 Orbit Projects（把项目文件夹绑定到 GitHub 仓库），把 Tweet Card 改名为 Orbit Cards 并纳入套件构建，并带来文件夹负责人与权限、新手指南、团队动态、任务关系与白板、无法索引的笔记单独搁置，以及每次同步、扫描和重绘更少的工作。开发版 0.1.0-dev.6 带来套件控件共用的界面组件库、带列表、表格、看板和白板布局并可就地编辑的紧凑看板、一句话说清发生了什么的团队动态流、在标签页中查看笔记的改动、Orbit Sync 在成员设备提交时执行的编辑规则、像图片一样调整宽度的卡片，以及列出等你审阅的页面的“待审阅”列表。开发版 0.1.0-dev.7 为团队动态加入统计面板：依据 Git 历史和 Identity 的记录，按成员和整个仓库逐日计算的数字、公开透明的活跃度评分、一年的热力图、趋势、成员排行和协作关系图等，放在每位成员可以自行排列的组件面板上，并为智能体提供请求 `notify.stats`；界面组件库加入小组件和图表。开发版 0.1.0-dev.8 在协作与个人套件之间抽取共享基础层 `Obsidian/orbit-core/` 与三模式 `app.orbit` 能力注册表，完善基于全 DAG 历史、SSH 签名与清单 SHA-256 校验的本地 `.obsidian/` 回滚及安全 Markdown / SSRF 防护，将日常 `perf` 日志分流至本地 `.git/orbit-sync/diagnostics/`，彻底退役 `tasks.base` 与 `bases-view.js`，并为全部十个插件带来独立运行隔离与性能/渲染修复。开发版 0.1.0-dev.9 围绕成员各自的 Git 同步身份重构升级 Orbit Projects（支持 `source: "auto"` 一键关联、文件夹绑定弹窗以及 GitHub REST `User-Agent` 与 403 细分诊断），移除分栏视图失效的内联筛选按钮，完成全套件 4.8 倍至 348 倍热路径性能提速（稳态同步 Git 子进程降至零），修复 Obsidian 1.15 Pele 包装、待审阅单文件刷新与启动竞态等缺陷，并在 `docs/` 下建立中英文双语产品与智能体文档库。开发版 0.1.0-dev.10 把分栏视图的文件浏览核心、统计面板、任务关系图以及界面组件库的图表和小组件只在 `Obsidian/orbit-core/` 中保留一份，与 Orbit Personal 逐字节共用，只重新构建 Identity、Board、Notify 和分栏视图，并让分栏视图在移动笔记后修复链接时正确读取使用 CRLF 换行符的笔记。开发版 0.1.0-dev.11 只重新构建 Identity：设备在库实际使用的存储中记录自己的构建，存储布局切换后也会重新记录。开发版 0.1.0-dev.12（Feature 16）让每个加载提示都会结束、每个视图先显示再读取，插件加载时只做注册，记录写入约 0.4 秒后就提交，团队设置的信任按每个提交当时有效的维护者判断且从不删除文件或关闭插件，重绘 Orbit Projects 并把审阅请求送进 Orbit 通知、加入一步操作，并为套件带来每个文档一份的组件库样式表、变更总线和启动调度器。开发版 0.1.0-dev.13 让成员任务列表和个人看板改用相对链接，并支持维护者自动修复移动后的成员文件夹记录。开发版 0.1.0-dev.14 用选择器优先级替换全部插件样式表中的 `!important`（Diagrams 的 `decorate` 清除 Pele 缩放按钮行内样式），为每处 `-webkit-line-clamp` 补齐标准 `line-clamp`，并消除 Diagrams、Cards 和 Identity 中的动态 `RegExp` 与动态属性遍历告警。开发版 0.1.0-dev.15 在代码中修复 pi-lens 扫描剩余的审计告警，并把已核查的豁免改用 opengrep 规则 ID；成员看不到变化。开发版 0.1.0-dev.16 把 Orbit Cards 被拒绝的网页请求记为信息而不是警告，并把已发布的 `main` 合入构建。
+面向 Orbit Collab 0.1.0（尚未发布；以下改动属于它的开发版，最新为 0.1.0-dev.17）。管理员无需等待成员更新即可使用全部管理权限；Orbit Identity 增加正文宽度滑块。开发版 0.1.0-dev.4 增加智能体可读的诊断记录和存储目录，空闲时做更少的工作，并保护只由维护者修改的文件夹。开发版 0.1.0-dev.5 新增 Orbit Projects（把项目文件夹绑定到 GitHub 仓库），把 Tweet Card 改名为 Orbit Cards 并纳入套件构建，并带来文件夹负责人与权限、新手指南、团队动态、任务关系与白板、无法索引的笔记单独搁置，以及每次同步、扫描和重绘更少的工作。开发版 0.1.0-dev.6 带来套件控件共用的界面组件库、带列表、表格、看板和白板布局并可就地编辑的紧凑看板、一句话说清发生了什么的团队动态流、在标签页中查看笔记的改动、Orbit Sync 在成员设备提交时执行的编辑规则、像图片一样调整宽度的卡片，以及列出等你审阅的页面的“待审阅”列表。开发版 0.1.0-dev.7 为团队动态加入统计面板：依据 Git 历史和 Identity 的记录，按成员和整个仓库逐日计算的数字、公开透明的活跃度评分、一年的热力图、趋势、成员排行和协作关系图等，放在每位成员可以自行排列的组件面板上，并为智能体提供请求 `notify.stats`；界面组件库加入小组件和图表。开发版 0.1.0-dev.8 在协作与个人套件之间抽取共享基础层 `Obsidian/orbit-core/` 与三模式 `app.orbit` 能力注册表，完善基于全 DAG 历史、SSH 签名与清单 SHA-256 校验的本地 `.obsidian/` 回滚及安全 Markdown / SSRF 防护，将日常 `perf` 日志分流至本地 `.git/orbit-sync/diagnostics/`，彻底退役 `tasks.base` 与 `bases-view.js`，并为全部十个插件带来独立运行隔离与性能/渲染修复。开发版 0.1.0-dev.9 围绕成员各自的 Git 同步身份重构升级 Orbit Projects（支持 `source: "auto"` 一键关联、文件夹绑定弹窗以及 GitHub REST `User-Agent` 与 403 细分诊断），移除分栏视图失效的内联筛选按钮，完成全套件 4.8 倍至 348 倍热路径性能提速（稳态同步 Git 子进程降至零），修复 Obsidian 1.15 Pele 包装、待审阅单文件刷新与启动竞态等缺陷，并在 `docs/` 下建立中英文双语产品与智能体文档库。开发版 0.1.0-dev.10 把分栏视图的文件浏览核心、统计面板、任务关系图以及界面组件库的图表和小组件只在 `Obsidian/orbit-core/` 中保留一份，与 Orbit Personal 逐字节共用，只重新构建 Identity、Board、Notify 和分栏视图，并让分栏视图在移动笔记后修复链接时正确读取使用 CRLF 换行符的笔记。开发版 0.1.0-dev.11 只重新构建 Identity：设备在库实际使用的存储中记录自己的构建，存储布局切换后也会重新记录。开发版 0.1.0-dev.12（Feature 16）让每个加载提示都会结束、每个视图先显示再读取，插件加载时只做注册，记录写入约 0.4 秒后就提交，团队设置的信任按每个提交当时有效的维护者判断且从不删除文件或关闭插件，重绘 Orbit Projects 并把审阅请求送进 Orbit 通知、加入一步操作，并为套件带来每个文档一份的组件库样式表、变更总线和启动调度器。开发版 0.1.0-dev.13 让成员任务列表和个人看板改用相对链接，并支持维护者自动修复移动后的成员文件夹记录。开发版 0.1.0-dev.14 用选择器优先级替换全部插件样式表中的 `!important`（Diagrams 的 `decorate` 清除 Pele 缩放按钮行内样式），为每处 `-webkit-line-clamp` 补齐标准 `line-clamp`，并消除 Diagrams、Cards 和 Identity 中的动态 `RegExp` 与动态属性遍历告警。开发版 0.1.0-dev.15 在代码中修复 pi-lens 扫描剩余的审计告警，并把已核查的豁免改用 opengrep 规则 ID；成员看不到变化。开发版 0.1.0-dev.16 把 Orbit Cards 被拒绝的网页请求记为信息而不是警告，并把已发布的 `main` 合入构建。
 
 ### 已发布开发构建的来源
 
@@ -18,6 +18,32 @@
 - [0.1.0-dev.8 — 2026-11-14](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.1.0-dev.8)，标签提交 `34591a5b04deae5f3efdc1686e6678d5f7a1a8e1`。
 - [0.1.0-dev.7 — 2026-11-14](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.1.0-dev.7)，标签提交 `de4b279e924bb4e084e61903cf16ccf938dedd04`。
 - [0.1.0-dev.6 — 2026-11-11](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.1.0-dev.6)，标签提交 `7f999be5cc8cf3a64783e6848a74156ba2ca2475`。
+
+### 开发版 0.1.0-dev.17
+
+0.1.0 的页面属性模型（2026-12-03）。套件构建 `0.0.9+2026.12.03-dev.17`（Identity 的 `BUILD` 为 `2026.12.03-dev.17`）；插件版本号保持 0.0.9 时的版本。在维护者对库做一次迁移之前，早先版本写下的页面在早先版本中照常可用。
+
+#### 变更
+
+- **人工区页面只有七个属性。** `added`、`updated`、`Author`、`Owner`、`Agent`、`Reviewer` 和 `Types`。`Author` 列出创建或编辑过页面的人；Agent 写给人看的页面统一用 `agent` 这一个身份。`Owner` 是唯一的负责人：创建者；由 Agent 创建时是操作者。`Agent` 写作 `<Harness> · <Model>`，例如 `Pi · Opus 5.5`（早先的 `claude-code:claude-opus-5-5` 会变成 `Claude Code · Opus 5.5`）。`Reviewer` 只写人。`Types` 在主视图的页面取 `Guide`、`Plan`、`Design`、`Meeting`、`Report`、`Content`、`Board`、`Note` 之一，日志里取 `Changelog` 或 `Log`，Agent 文档里取 `Research` 或 `Summary`。
+- **页面属性里不再放插件状态。** 审阅的状态、轮次和决策保存在审阅决策中，并体现在页面第一行：`> [!<类型>|orbit-review-<决策 ID>] Agent 撰写 · …`，类型随状态变化（等待审阅为红色，要求修改为黄色，已修改为蓝色，已通过为绿色）。看板页面按路径识别，不再需要 `orbit_kind`、`orbit_member` 或 `orbit_folder_token`。新页面写 `Owner`，不再写 `orbit_owner`；新的任务页和看板页只有 `added`、`updated`、`Author: []` 和 `Owner`。
+- **Orbit Split View 读取 `Types`。** `Log` 和 `Changelog` 让页面进入「日志」视图，`Research` 和 `Summary` 进入「Agent 文档」视图；其他类型让页面留在主视图，即使它在这类文件夹里。把页面标为日志或 Agent 文档会写入 `Types`；迁移之前，`orbit/log` 和 `orbit/agent` 标签仍然有效。
+- **生成的文件更少。** 存储只在根目录写 README。已了结的历史更早打包：已关闭的决策和已解决的讨论 7 天后（容量紧张时 3 天），已删除的记录 3 天后（1 天），即使其中的决策尚未关闭；Identity 除启动后外每天也会压缩一次。
+
+#### 新增
+
+- **`document.owner`** 把页面转交给另一位成员：负责人可以转交，维护者随时可以。
+- **`document.create` 接受 `authorship`**：`agent`（默认）写 `Author: [agent]`；`operator` 写操作者，用于之后由人继续编辑的页面。
+- **一次性迁移。** `document.normalizeAll` 加 `final: true`（先试运行；在每台设备都运行本版本后由维护者执行一次）把 `orbit_owner` 改为 `Owner`，把 `orbit_reviewers` 改为 `Reviewer`，删除 `origin`、`status`、审阅字段和看板字段，把 `orbit/log` 和 `orbit/agent` 标签改为 `Types`，并按决策给每条审阅提示行加上钩子和颜色。在没有近期设备运行更早版本后，**维护**会列出存储各文件夹中自动生成的 README 供删除。
+
+- **属性面板中的人员。** `Author`、`Reviewer` 和 `Owner` 显示为成员头像并带选择器：`Author` 可选成员和 Agent 身份，`Reviewer` 只能选成员（也可用 `document.reviewers`），`Owner` 只能是一位成员，只有负责人或维护者可以更改。
+- **页面属性齐全。** 新建的人工区页面和成员看板页都带全七个属性：`Author` 和 `Owner`（创建者）、`Reviewer`（负责人）、`Agent: []` 和 `Types: []`；迁移也会这样补全。
+- **不再有 `orbit_notify_round`。** **重新发送本页提及**改为在页面上添加一条评论，再次提及本页的成员；迁移会删除这个属性。
+- **不再新增页面属性。** 插件若在属性模型中新增键，规则测试会失败。
+
+#### 兼容
+
+- 迁移之前，Identity、Board、Notify、Orbit Sync 的提交检查和 Split View 都同时读取两种写法，保留现有页面中的早先字段，并按早先方式处理早先版本审阅的页面（带 `orbit_reviewers` 的 `origin: agent` 页面），因此仍在 0.1.0-dev.16 的成员看到的审阅和看板与之前相同。
 
 ### 开发版 0.1.0-dev.16
 

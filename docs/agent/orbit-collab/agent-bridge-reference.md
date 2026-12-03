@@ -93,12 +93,13 @@ Routed to `orbit-identity`.
 
 | Operation | Parameters | Result Summary | Notes |
 | --- | --- | --- | --- |
-| `document.create` | `{ path, content, frontmatter?, overwrite?: boolean }` | `{ path, created: true, sha256 }` | Checks `editRefusal`, normalizes frontmatter (`added`, `origin: agent` when applicable), and writes atomically with journal receipt. |
+| `document.create` | `{ path, content, frontmatter?, overwrite?: boolean, authorship?: "agent" \| "operator" }` | `{ path, created: true, sha256 }` | Checks `editRefusal`, normalizes frontmatter, and writes atomically with journal receipt. From 0.1.0-dev.17 a page without legacy review keys gets `Author: [agent]` (`authorship: "agent"`, the default, for a page people read) or `[<operator>]` (`"operator"`, for a page people go on to edit) and `Owner: <operator>`; content with `origin` or `orbit_reviewers` is written the earlier way (`origin: agent` when absent). |
 | `document.update` | `{ path, content, expectedSha256? }` | `{ path, updated: true, sha256 }` | Atomic checked update; rejects with `CONFLICT` if `expectedSha256` differs. |
 | `document.author` | `{ path }` | `{ path, creator, contributors, origin }` | Resolves primary author and contributors from frontmatter and Git/journal history. |
 | `document.authors` | `{ prefix?: string, paths?: string[] }` | `{ items: [{ path, creator, origin }] }` | Batch author lookup skipping `私有/` and `Archive/`. |
-| `document.normalize` | `{ path, dryRun?: boolean }` | `{ path, changed, diff? }` | Normalizes YAML frontmatter key order and date fields. |
-| `document.normalizeAll` | `{ prefix?: string, dryRun?: boolean }` | `{ scanned, changed, paths }` | Maintainer batch frontmatter normalization; `dryRun` defaults to `true`. |
+| `document.owner` | `{ path, to }` | `{ path, owner }` | 0.1.0-dev.17. Hands the page to the registered member `to`, writing `Owner`; only the page's owner (on a page without an owner, one of its authors) or a maintainer may. |
+| `document.normalize` | `{ path, dryRun?: boolean, final?: boolean }` | `{ path, changed, diff? }` | Normalizes YAML frontmatter key order and date fields; `final: true` (0.1.0-dev.17) applies the one-time migration to the seven-property model for this page. |
+| `document.normalizeAll` | `{ prefix?: string, dryRun?: boolean, final?: boolean }` | `{ scanned, changed, paths }` | Maintainer batch frontmatter normalization; `dryRun` defaults to `true`. `final: true` (0.1.0-dev.17) is the one-time migration: `orbit_owner` → `Owner`, `orbit_reviewers` → `Reviewer`, review and board keys and `origin`/`status` removed, `orbit/log`/`orbit/agent` tags → `Types`, review lines colored with their decision hook. Apply it only when every device runs 0.1.0-dev.17 or later. |
 | `workspace.query` | `{ prefix?, tag?, origin?, status?, reviewState?, limit? }` | `{ files: [...], total }` | Queries indexed vault metadata without scanning `Archive/` or `私有/`. |
 | `workspace.scan` | `{ prefix?, query?, includeHeadings?: boolean, limit? }` | `{ matches: [...] }` | Structured heading/text scan across permitted vault notes. |
 | `workspace.canvas` | `{ path, op?: "get" \| "set", nodes?, edges? }` | `{ path, nodes, edges }` | Reads or updates Obsidian `.canvas` JSON safely. |

@@ -64,7 +64,7 @@ const reviewsPanel = {
     const order = this.sortFor?.("reviews") === "title" ? (a, b) => names.compare(a.title, b.title) || b.updated - a.updated
       : (a, b) => b.updated - a.updated || a.path.localeCompare(b.path);
     if (!shown.length) {
-      fail("file-check-2", t(filtered ? "No reviews match these filters." : "No pages are waiting for review. Agent pages that name reviewers in orbit_reviewers appear here."));
+      fail("file-check-2", t(filtered ? "No reviews match these filters." : "No pages are waiting for review. Pages that name reviewers in Reviewer appear here."));
       return;
     }
     const comments = this.reviewComments(app), listDoc = this.board.ownerDocument;

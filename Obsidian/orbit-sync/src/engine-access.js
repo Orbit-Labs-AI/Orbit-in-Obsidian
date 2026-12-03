@@ -155,7 +155,7 @@ class AccessPart {
     const board = team.memberRoot ? boardPage(path, team.memberRoot) : null;
     if (board && memberFolderOk(board, team.members)) {
       if (action === "create" && actor && board.login === actor) return { held: false };
-      if (action === "edit" && before && noteKind(before) === boardKind(board.page)) return { held: false };
+      if (action === "edit" && before && noteKind(before, board.page) === boardKind(board.page)) return { held: false };
     }
     const doc = before && actor && /\.md$/i.test(path) ? notePolicy(before) : null;
     if (doc && access.can(context, actor, action, path, { doc }).ok) return { held: false };

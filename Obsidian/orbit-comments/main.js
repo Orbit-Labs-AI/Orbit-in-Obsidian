@@ -23,7 +23,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 "use strict";
-const __ORBIT_SUITE_BUILD__ = "0.0.9+2026.12.03-dev.16";
+const __ORBIT_SUITE_BUILD__ = "0.0.9+2026.12.03-dev.17";
 const __orbitModules = {
 "orbit-comments/src/plugin.js": (module, exports) => {
 "use strict";
@@ -10318,7 +10318,7 @@ function taskBlockHead(fm, blockText) {
   const header = JSON.stringify({
     orbit_editors: loginList(fm?.orbit_editors),
     orbit_kind: fm?.orbit_kind || "",
-    orbit_owner: fm?.orbit_owner ?? null,
+    orbit_owner: fm?.Owner ?? fm?.orbit_owner ?? null,
     orbit_permission: fm?.orbit_permission || "team",
   });
   return digest(`${header}\0${stripCommentProjection(blockText)}`);
@@ -11791,8 +11791,8 @@ function normalizedLogin(value) {
   return LOGIN.test(login) ? login : null;
 }
 function authorValues(fm) {
-  const value = has(fm, "Author") ? fm.Author : typeof fm?.orbit_author === "string" ? fm.orbit_author : [];
-  return Array.isArray(value) ? value : [value];
+  if (has(fm, "Author")) return Array.isArray(fm.Author) ? fm.Author : [fm.Author];
+  return typeof fm?.orbit_author === "string" ? [fm.orbit_author] : [];
 }
 function documentAuthors(fm = {}) {
   return [...new Set(authorValues(fm).map(normalizedLogin).filter(Boolean))];
@@ -11806,14 +11806,19 @@ function canonicalAuthors(fm = {}) {
   return [...new Set(values.map(normalizedLogin))];
 }
 function documentOwner(fm = {}) {
-  if (has(fm, "orbit_owner")) return normalizedLogin(fm.orbit_owner);
+  const key = ["Owner", "orbit_owner"].find(name => has(fm, name));
+  if (key) { const owner = normalizedLogin(fm[key]); return owner === "agent" ? null : owner; }
   if (has(fm, "Author")) return null;
   return normalizedLogin(fm?.orbit_author);
 }
-function documentLogins(value) {
-  const values = Array.isArray(value) ? value : typeof value === "string" ? value.split(/[\s,]+/) : [];
-  return [...new Set(values.map(normalizedLogin).filter(Boolean))];
+function loginValues(value) {
+  if (Array.isArray(value)) return value;
+  return typeof value === "string" ? value.split(/[\s,]+/) : [];
 }
+function documentLogins(value) {
+  return [...new Set(loginValues(value).map(normalizedLogin).filter(Boolean))];
+}
+function agentAuthored(fm = {}) { return fm?.origin === "agent" || documentAuthors(fm || {}).includes("agent"); }
 function documentPriority(fm = {}) { return normalizePriority(fm?.orbit_priority); }
 function documentPolicy(fm = {}, fallback = "team") {
   fm = fm || {};
@@ -11821,7 +11826,7 @@ function documentPolicy(fm = {}, fallback = "team") {
     assignees: documentLogins(fm.orbit_assignees) };
 }
 
-module.exports = { documentAuthors, documentOwner, canonicalAuthors, documentLogins, documentPriority, documentPolicy };
+module.exports = { documentAuthors, documentOwner, canonicalAuthors, documentLogins, documentPriority, documentPolicy, agentAuthored };
 
 },
 "orbit-core/collab/personal-tasks.js": (module, exports) => {
@@ -25493,6 +25498,9 @@ const { span } = __orbitUse("orbit-core/collab/properties.js");
 const STATES = Object.freeze(["pending", "changes-requested", "revised", "approved"]);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const MARKER = "> [!danger] Agent \u64b0\u5199";
+const CALLOUT = /^> \[!(danger|warning|info|success)(?:\|orbit-review-([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}))?\][ \t]*Agent \u64b0\u5199/;
+const CALLOUT_TYPES = Object.freeze({ pending: "danger", "changes-requested": "warning", revised: "info", approved: "success" });
+const TYPE_STATES = Object.freeze({ danger: "pending", warning: "changes-requested", info: "revised", success: "approved" });
 const BANNERS = Object.freeze({
   pending: who => `\u5f85 ${who} \u5ba1\u9605`, "changes-requested": who => `${who} \u8981\u6c42\u4fee\u6539`,
   revised: who => `\u5df2\u4fee\u6539\uff0c\u5f85 ${who} \u590d\u5ba1`, approved: who => `${who} \u5df2\u5ba1\u9605\u901a\u8fc7`,
@@ -25501,18 +25509,82 @@ const OPTIONS = Object.freeze([{ id: "approve", label: "\u901a\u8fc7" }, { id: "
 const MOVES = Object.freeze({ pending: ["approved", "changes-requested"], revised: ["approved", "changes-requested"],
   "changes-requested": ["revised", "approved"], approved: ["pending"] });
 const VERDICTS = ["approved", "changes-requested", "pending"];
+const CLOSED_STATES = Object.freeze({ approve: "approved", revise: "changes-requested" });
 
-function reviewState(frontmatter) {
-  if (!frontmatter || frontmatter.origin !== "agent" || !Object.hasOwn(frontmatter, "orbit_reviewers")) return null;
-  const reviewers = loginList(frontmatter.orbit_reviewers);
+function legacyReview(frontmatter) {
+  return Boolean(frontmatter) && frontmatter.origin === "agent" && Object.hasOwn(frontmatter, "orbit_reviewers");
+}
+function reviewersOf(frontmatter) {
+  if (!frontmatter) return [];
+  const own = Object.hasOwn(frontmatter, "Reviewer") ? loginList(frontmatter.Reviewer) : [];
+  return (own.length ? own : loginList(frontmatter.orbit_reviewers)).filter(login => login !== "agent");
+}
+function bodyStart(raw) {
+  const front = span(raw);
+  const eol = front?.eol || (raw.includes("\r\n") ? "\r\n" : "\n");
+  const afterClose = front ? (raw.slice(front.to).match(/^\r?\n/)?.[0]?.length || 0) : 0;
+  return { front, eol, afterClose, start: front ? front.to + afterClose : 0 };
+}
+function readCallout(raw) {
+  if (typeof raw !== "string") return null;
+  const { start } = bodyStart(raw), body = raw.slice(start), lead = /^(?:[ \t]*\r?\n)*/.exec(body)[0], rest = body.slice(lead.length);
+  const end = rest.search(/\r?\n/), first = end < 0 ? rest : rest.slice(0, end);
+  const match = CALLOUT.exec(first);
+  return match ? { type: match[1], state: TYPE_STATES[match[1]], decisionId: match[2] || "", line: first } : null;
+}
+function replay(decision, ballots = []) {
+  const steps = [];
+  for (const event of decision?.history || []) {
+    const patch = event.patch || {};
+    if (!event.parents?.length) steps.push({ at: event.at, kind: "created" });
+    else if (patch.status === "closed") steps.push({ at: event.at, kind: "closed", outcome: patch.outcome || "" });
+    else if (patch.status === "open") steps.push({ at: event.at, kind: "opened" });
+  }
+  for (const ballot of ballots) {
+    for (const event of ballot.history || []) {
+      if (!Object.hasOwn(event.patch || {}, "choices")) continue;
+      const choice = (event.patch.choices || [])[0] || "";
+      if (choice) steps.push({ at: event.at, kind: "ballot", choice });
+    }
+  }
+  steps.sort((a, b) => String(a.at).localeCompare(String(b.at)));
+  let state = "pending", round = 1;
+  for (const step of steps) {
+    if (step.kind === "ballot" && step.choice === "revise" && state !== "approved") state = "changes-requested";
+    else if (step.kind === "closed") state = CLOSED_STATES[step.outcome] || state;
+    else if (step.kind === "opened") {
+      if (state === "approved") { state = "pending"; round += 1; }
+      else if (state === "changes-requested") { state = "revised"; round += 1; }
+    }
+  }
+  if (decision?.values?.status === "closed" && decision.values.outcome === "approve") state = "approved";
+  return { state, round };
+}
+function roundAt(decision, ballots = [], at = Infinity) {
+  const limit = typeof at === "number" ? at : Date.parse(at), early = event => !(Date.parse(event?.at) > limit);
+  return replay({ ...decision, values: {}, history: (decision?.history || []).filter(early) },
+    (ballots || []).map(ballot => ({ ...ballot, history: (ballot?.history || []).filter(early) }))).round;
+}
+function reviewState(frontmatter, { decision = null, ballots = [], callout = null } = {}) {
+  if (!frontmatter) return null;
+  const reviewers = reviewersOf(frontmatter);
   if (!reviewers.length) return null;
-  const declared = STATES.includes(frontmatter.orbit_review) ? frontmatter.orbit_review : "";
-  const open = frontmatter.status === "review";
-  const state = open ? (declared && declared !== "approved" ? declared : "pending") : declared ? "approved" : "";
-  if (!state) return null;
-  const decisionId = typeof frontmatter.orbit_review_decision === "string" && UUID.test(frontmatter.orbit_review_decision) ? frontmatter.orbit_review_decision : "";
-  const round = Number.isSafeInteger(frontmatter.orbit_review_round) && frontmatter.orbit_review_round > 0 ? frontmatter.orbit_review_round : 1;
-  return { state, reviewers, decisionId, round, authors: documentAuthors(frontmatter) };
+  if (legacyReview(frontmatter)) {
+    const declared = STATES.includes(frontmatter.orbit_review) ? frontmatter.orbit_review : "";
+    const open = frontmatter.status === "review";
+    if (!open && !declared) return null;
+    let state = "approved";
+    if (open) state = declared && declared !== "approved" ? declared : "pending";
+    const decisionId = typeof frontmatter.orbit_review_decision === "string" && UUID.test(frontmatter.orbit_review_decision) ? frontmatter.orbit_review_decision : "";
+    const round = Number.isSafeInteger(frontmatter.orbit_review_round) && frontmatter.orbit_review_round > 0 ? frontmatter.orbit_review_round : 1;
+    return { state, reviewers, decisionId, round, authors: documentAuthors(frontmatter) };
+  }
+  if (decision) {
+    const { state, round } = replay(decision, ballots);
+    return { state, reviewers, decisionId: decision.id, round, authors: documentAuthors(frontmatter) };
+  }
+  if (callout?.state) return { state: callout.state, reviewers, decisionId: callout.decisionId || "", round: 1, authors: documentAuthors(frontmatter) };
+  return null;
 }
 function reviewRequester(info, decision, ballot) {
   if (!info || !decision?.values || decision.archived || Object.keys(decision.conflicts || {}).length) return "";
@@ -25541,23 +25613,33 @@ function canStepReview(info, to, actor, { requester = "", canEditPage = false } 
   }
   return info.reviewers.includes(actor);
 }
-function bannerLine(state, reviewers, actor = "") {
+function bannerLine(state, reviewers, actor = "", decisionId = "", { legacy = false } = {}) {
   const who = ["pending", "revised"].includes(state) || !actor ? reviewers.join("\u3001") : actor;
-  return `${MARKER} \u00b7 ${BANNERS[state](who)}`;
+  if (legacy) return `${MARKER} \u00b7 ${BANNERS[state](who)}`;
+  const hook = UUID.test(decisionId || "") ? `|orbit-review-${decisionId}` : "";
+  return `> [!${CALLOUT_TYPES[state] || "danger"}${hook}] Agent \u64b0\u5199 \u00b7 ${BANNERS[state](who)}`;
+}
+function legacyPatch(state, round, decisionId) {
+  return { orbit_review: state, ...(state === "revised" || state === "pending" ? { orbit_review_round: round + 1 } : {}),
+    ...(UUID.test(decisionId || "") ? { orbit_review_decision: decisionId } : {}), status: state === "approved" ? undefined : "review" };
+}
+function recolor(raw, state, decisionId) {
+  const callout = readCallout(raw);
+  if (!callout || !CALLOUT_TYPES[state]) return raw;
+  const hook = UUID.test(decisionId || "") ? `|orbit-review-${decisionId}` : "";
+  return withBanner(raw, callout.line.replace(/^> \[![^\]]*\]/, `> [!${CALLOUT_TYPES[state]}${hook}]`));
 }
 function withBanner(raw, line) {
-  const front = span(raw);
-  const eol = front?.eol || (raw.includes("\r\n") ? "\r\n" : "\n");
-  const afterClose = front ? (raw.slice(front.to).match(/^\r?\n/)?.[0]?.length || 0) : 0;
-  const start = front ? front.to + afterClose : 0;
+  const { front, eol, afterClose, start } = bodyStart(raw);
   const body = raw.slice(start), lead = /^(?:[ \t]*\r?\n)*/.exec(body)[0], rest = body.slice(lead.length);
   const end = rest.search(/\r?\n/), first = end < 0 ? rest : rest.slice(0, end);
-  if (first.startsWith(MARKER)) return raw.slice(0, start) + lead + line + rest.slice(first.length);
+  if (CALLOUT.test(first)) return raw.slice(0, start) + lead + line + rest.slice(first.length);
   const gap = front && afterClose === 0 ? eol + eol : (lead || eol);
   return `${raw.slice(0, start)}${gap}${line}${eol}${eol}${rest}`;
 }
 
-module.exports = { reviewState, reviewRequester, waitsFor, canStepReview, bannerLine, withBanner, STATES, MOVES, VERDICTS, MARKER, OPTIONS };
+module.exports = { reviewState, reviewersOf, legacyReview, readCallout, replay, roundAt, reviewRequester, waitsFor, canStepReview, bannerLine, withBanner, legacyPatch, recolor,
+  STATES, MOVES, VERDICTS, MARKER, CALLOUT, CALLOUT_TYPES, OPTIONS };
 
 },
 "orbit-core/collab/review-waits.js": (module, exports) => {
@@ -25576,25 +25658,33 @@ module.exports = { waitsFor };
 "use strict";
 
 const { ORDER } = __orbitUse("orbit-core/collab/property-order.js");
+const AGENT_ID = "agent";
+const PAGE_TYPES = Object.freeze(["Guide", "Plan", "Design", "Meeting", "Report", "Content", "Board", "Note", "Changelog", "Log", "Research", "Summary"]);
 const TYPES = Object.freeze({
-  added: "date", updated: "date", created: "date", author: "multitext", agent: "multitext", origin: "text", status: "text",
-  orbit_reviewers: "multitext", orbit_review: "text", orbit_review_round: "number", orbit_review_decision: "text",
-  orbit_kind: "text", orbit_owner: "text", orbit_member: "text", orbit_folder_token: "text",
-  orbit_permission: "text", orbit_editors: "multitext", orbit_assignees: "multitext", orbit_status: "text", orbit_priority: "text",
+  added: "date", updated: "date", created: "date", author: "multitext", owner: "text", agent: "multitext", reviewer: "multitext", types: "multitext",
+  origin: "text", orbit_reviewers: "multitext", orbit_review: "text", orbit_review_round: "number", orbit_review_decision: "text",
+  orbit_owner: "text", orbit_member: "text", orbit_folder_token: "text",
+  orbit_kind: "text", orbit_permission: "text", orbit_editors: "multitext", orbit_assignees: "multitext", orbit_status: "text", orbit_priority: "text",
   orbit_due: "date", orbit_decision: "text", orbit_document_id: "text",
-  orbit_notify_round: "number", orbit_notify_senders: "multitext", orbit_notify_rewrites: "checkbox", workspace: "text",
+  orbit_notify_round: "number", orbit_notify_senders: "multitext", orbit_notify_rewrites: "checkbox", status: "text", workspace: "text",
   aliases: "aliases", tags: "tags", cssclasses: "multitext", sources: "multitext",
   "editor-width": "number", orbit_related: "multitext", orbit_published: "text",
 });
-const SET_KEYS = Object.freeze(["Author", "Agent", "orbit_reviewers", "orbit_assignees", "orbit_editors", "orbit_notify_senders", "aliases", "tags", "cssclasses", "sources", "orbit_related"]);
+const SET_KEYS = Object.freeze(["Author", "Agent", "Reviewer", "Types", "orbit_reviewers", "orbit_assignees", "orbit_editors", "orbit_notify_senders", "aliases", "tags", "cssclasses", "sources", "orbit_related"]);
 const LATEST_KEYS = Object.freeze(["updated"]);
+const HUMAN_OPTIONAL = Object.freeze(["created", "Owner", "Agent", "Reviewer", "Types", "orbit_kind", "orbit_permission", "orbit_editors", "orbit_assignees", "orbit_status", "orbit_priority", "orbit_due",
+  "orbit_decision", "orbit_document_id", "orbit_notify_round", "orbit_notify_senders", "orbit_notify_rewrites", "workspace", "aliases", "tags", "cssclasses", "sources", "editor-width", "orbit_related", "orbit_published"]);
 const KINDS = Object.freeze({
-  human: { required: ["added", "updated", "Author"], optional: ["created", "orbit_owner", "Agent", "orbit_permission", "orbit_editors", "orbit_assignees", "orbit_status", "orbit_priority", "orbit_due", "orbit_decision", "orbit_document_id", "orbit_notify_round", "orbit_notify_senders", "orbit_notify_rewrites", "workspace", "aliases", "tags", "cssclasses", "editor-width", "orbit_related", "orbit_published"] },
-  "agent-page": { required: ["added", "updated", "Author", "Agent", "origin", "orbit_reviewers"], optional: ["created", "status", "orbit_review", "orbit_review_round", "orbit_review_decision", "orbit_owner", "orbit_document_id", "orbit_notify_round", "orbit_notify_senders", "orbit_notify_rewrites", "workspace", "aliases", "tags", "cssclasses", "sources", "editor-width", "orbit_published"] },
-  "member-board": { required: ["added", "updated", "Author", "orbit_kind", "orbit_owner", "orbit_member"], optional: ["orbit_folder_token"] },
+  human: { required: ["added", "updated", "Author", "Owner", "Agent", "Reviewer", "Types"], optional: HUMAN_OPTIONAL },
+  "member-board": { required: ["added", "updated", "Author", "Owner", "Agent", "Reviewer", "Types"], optional: ["orbit_kind", "orbit_owner", "orbit_member", "orbit_folder_token"] },
   "agent-file": { required: ["added", "updated"], optional: ["created", "sources", "status", "workspace", "name", "description"] },
 });
-const LEGACY_KEYS = Object.freeze(["orbit_author", "author", "authors", "agent", "agents", "reviewed_by", "reviewed_at", "review_basis"]);
+const REVIEW_KEYS = Object.freeze(["origin", "status", "orbit_reviewers", "orbit_review", "orbit_review_round", "orbit_review_decision"]);
+const BOARD_KEYS = Object.freeze(["orbit_member", "orbit_folder_token"]);
+const BOARD_KINDS = Object.freeze(["personal-tasks", "personal-board"]);
+const LEGACY_KEYS = Object.freeze(["orbit_author", "author", "authors", "agent", "agents", "reviewed_by", "reviewed_at", "review_basis",
+  "orbit_owner", ...REVIEW_KEYS, ...BOARD_KEYS]);
+const COMPAT_PATCH_KEYS = new Set([...REVIEW_KEYS, "orbit_owner"]);
 const ORDER_RANK = new Map(ORDER.map((key, index) => [key, index]));
 const ORDER_SET = new Set(ORDER);
 const SET_KEY_SET = new Set(SET_KEYS);
@@ -25605,18 +25695,57 @@ const PARSE_LRU_MAX_CHARS = 1024 * 1024;
 const PARSE_LRU = new Map();
 let parseLruChars = 0;
 const DATE_KEYS = new Set(["added", "updated", "created", "orbit_due"]);
-const LOGIN_LISTS = new Set(["Author", "orbit_reviewers", "orbit_editors", "orbit_assignees", "orbit_notify_senders"]);
-const LOGIN_VALUES = new Set(["orbit_owner", "orbit_member"]);
+const LOGIN_LISTS = new Set(["Author", "Reviewer", "orbit_reviewers", "orbit_editors", "orbit_assignees", "orbit_notify_senders"]);
+const LOGIN_VALUES = new Set(["Owner", "orbit_owner", "orbit_member"]);
 const NUMBER_KEYS = new Set(["orbit_review_round", "orbit_notify_round", "editor-width"]);
 const BOOLEAN_KEYS = new Set(["orbit_notify_rewrites"]);
 const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
 const MAX_LINES = 2000;
+const BOARD_FILE = /^(?:[^/]+\/)*[^/]+ \(@[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?\)\/(?:(\u4efb\u52a1\u4e0e\u5f85\u529e|\u5df2\u5b8c\u6210\u4efb\u52a1 \d{4} Q[1-4])|(\u4e2a\u4eba\u770b\u677f))\.md$/i;
+const HARNESSES = Object.freeze({ "claude-code": "Claude Code", "claude code": "Claude Code", claudecode: "Claude Code", pi: "Pi", codex: "Codex", dsh: "DSH",
+  antigravity: "Antigravity", agy: "Antigravity", gemini: "Gemini CLI", cursor: "Cursor", opencode: "OpenCode" });
+const MODEL_NAMES = Object.freeze([
+  [/^claude-(opus|sonnet|haiku|fable)-(\d+)[-.](\d+)$/i, match => `${match[1][0].toUpperCase()}${match[1].slice(1).toLowerCase()} ${match[2]}.${match[3]}`],
+  [/^gemini-\d+(?:\.\d+)?-([a-z]+)$/i, match => `${match[1][0].toUpperCase()}${match[1].slice(1).toLowerCase()}`],
+  [/^deepseek-v?(\d+(?:\.\d+)?)-flash$/i, match => `DeepSeek V${match[1]} Flash`],
+  [/^deepseek-flash$/i, () => "DeepSeek Flash"],
+  [/^gpt-(\d+(?:\.\d+)?)$/i, match => `GPT-${match[1]}`],
+  [/^orchestrator$/i, () => ""],
+]);
 const has = (object, key) => object != null && Object.prototype.hasOwnProperty.call(object, key);
 const listOf = value => Array.isArray(value) ? value : value === undefined || value === null || value === "" ? [] : [value];
 function login(value) {
   if (typeof value !== "string") return null;
   const id = value.trim().replace(/^@/, "").toLowerCase();
   return LOGIN.test(id) ? id : null;
+}
+function person(value) {
+  const id = login(value);
+  return id && id !== AGENT_ID ? id : null;
+}
+function boardKindOf(path, frontmatter = null) {
+  if (BOARD_KINDS.includes(frontmatter?.orbit_kind)) return frontmatter.orbit_kind;
+  const match = typeof path === "string" ? BOARD_FILE.exec(path) : null;
+  if (!match) return null;
+  return match[2] ? "personal-board" : "personal-tasks";
+}
+function agentLabel(value) {
+  if (typeof value !== "string") return null;
+  const text = value.trim().replace(/\s+/g, " ");
+  if (!text) return null;
+  if (text.includes(" \u00b7 ")) return text.split(" \u00b7 ").map(part => part.trim()).filter(Boolean).join(" \u00b7 ");
+  const colon = text.indexOf(":");
+  const harnessText = colon < 0 ? text : text.slice(0, colon).trim(), modelText = colon < 0 ? "" : text.slice(colon + 1).trim();
+  const harness = HARNESSES[harnessText.toLowerCase()] || harnessText;
+  if (!modelText) return harness;
+  const named = MODEL_NAMES.find(([pattern]) => pattern.test(modelText));
+  const model = named ? named[1](named[0].exec(modelText)) : modelText;
+  return model ? `${harness} \u00b7 ${model}` : harness;
+}
+function pageType(value) {
+  if (typeof value !== "string") return null;
+  const text = value.trim().replace(/^#/, "").toLowerCase();
+  return PAGE_TYPES.find(type => type.toLowerCase() === text) || null;
 }
 const rank = key => { const index = ORDER_RANK.get(key); return index === undefined ? ORDER.length : index; };
 function ordered(frontmatter) {
@@ -25634,42 +25763,105 @@ function reorder(frontmatter) {
   for (const key of after) frontmatter[key] = next[key];
   return true;
 }
-function kindOf(frontmatter = {}, { section = null } = {}) {
-  if (["personal-tasks", "personal-board"].includes(frontmatter?.orbit_kind)) return "member-board";
+function kindOf(frontmatter = {}, { section = null, path = "" } = {}) {
+  if (boardKindOf(path, frontmatter)) return "member-board";
   if (section === "agent") return "agent-file";
-  if (frontmatter?.origin === "agent") return "agent-page";
   return "human";
 }
-function migrate(frontmatter = {}, { kind = kindOf(frontmatter), location = null } = {}) {
+function dropPeopleTags(fm, changes) {
+  if (!has(fm, "tags")) return;
+  const tags = listOf(fm.tags), rest = tags.filter(tag => !(typeof tag === "string" && /^#?people\//.test(tag.trim())));
+  if (rest.length === tags.length) return;
+  if (rest.length) fm.tags = rest; else delete fm.tags;
+  changes.push("tags");
+}
+function migrateTags(fm, changes) {
+  if (!has(fm, "tags")) return;
+  const tags = listOf(fm.tags), types = [], rest = [];
+  for (const tag of tags) {
+    const text = typeof tag === "string" ? tag.trim().replace(/^#/, "").toLowerCase() : "";
+    if (text === "orbit/log" || text.startsWith("orbit/log/")) types.push("Log");
+    else if (text === "orbit/agent" || text.startsWith("orbit/agent/")) types.push("Research");
+    else if (!/^people\//.test(text)) rest.push(tag);
+  }
+  if (rest.length === tags.length) return;
+  if (rest.length) fm.tags = rest; else delete fm.tags;
+  changes.push("tags");
+  if (types.length) {
+    const existing = listOf(fm.Types).map(pageType).filter(Boolean);
+    const merged = [...new Set([...existing, ...(existing.some(type => ["Log", "Changelog", "State"].includes(type)) ? types.filter(type => type !== "Log") : types)])];
+    fm.Types = merged; changes.push("Types");
+  }
+}
+function migrateReview(fm, kind, changes, final) {
+  if (!final) return;
+  if (kind === "agent-file") {
+    for (const key of REVIEW_KEYS) if (key !== "status" && has(fm, key)) { delete fm[key]; changes.push(key); }
+    return;
+  }
+  if (has(fm, "orbit_reviewers")) {
+    const reviewers = listOf(fm.orbit_reviewers).map(person).filter(Boolean), existing = listOf(fm.Reviewer).map(person).filter(Boolean);
+    const merged = [...new Set([...existing, ...reviewers])];
+    if (merged.length && JSON.stringify(merged) !== JSON.stringify(listOf(fm.Reviewer))) { fm.Reviewer = merged; changes.push("Reviewer"); }
+  }
+  if (fm.origin === "agent") {
+    const authors = listOf(fm.Author);
+    if (!authors.length) { fm.Author = [AGENT_ID]; changes.push("Author"); }
+  }
+  for (const key of REVIEW_KEYS) if (has(fm, key)) { delete fm[key]; changes.push(key); }
+}
+function migrateOwner(fm, changes, kept) {
+  if (!has(fm, "orbit_owner")) return;
+  const owner = person(fm.orbit_owner);
+  if (!owner) { kept.push("orbit_owner"); return; }
+  if (!has(fm, "Owner")) { fm.Owner = owner; changes.push("Owner"); }
+  delete fm.orbit_owner; changes.push("orbit_owner");
+}
+function pageProperties(owner, { authors = [owner] } = {}) {
+  return { Author: [...authors], Owner: owner, Agent: [], Reviewer: [owner], Types: [] };
+}
+function completePage(fm, changes) {
+  for (const key of ["Author", "Agent", "Reviewer", "Types"]) if (!has(fm, key)) { fm[key] = []; changes.push(key); }
+  const owner = person(fm.Owner) || listOf(fm.Author).map(person).find(Boolean);
+  if (!has(fm, "Owner") && owner) { fm.Owner = owner; changes.push("Owner"); }
+  if (!listOf(fm.Author).some(value => login(value)) && person(fm.Owner)) { fm.Author = [person(fm.Owner)]; changes.push("Author"); }
+  if (!listOf(fm.Reviewer).some(value => person(value)) && person(fm.Owner)) { fm.Reviewer = [person(fm.Owner)]; changes.push("Reviewer"); }
+}
+function migrateBoard(fm, changes) {
+  if (BOARD_KINDS.includes(fm.orbit_kind)) { delete fm.orbit_kind; changes.push("orbit_kind"); }
+  for (const key of BOARD_KEYS) if (has(fm, key)) { delete fm[key]; changes.push(key); }
+}
+function migrate(frontmatter = {}, { kind = kindOf(frontmatter), location = null, final = false } = {}) {
   const fm = { ...frontmatter }, changes = [], kept = [];
   const drop = key => { if (has(fm, key)) { delete fm[key]; changes.push(key); } };
-  const fold = (target, sources, valid) => {
+  const fold = (target, sources, valid, canonical) => {
     const present = sources.filter(key => has(fm, key));
     if (!present.length) return;
     const values = present.flatMap(key => listOf(fm[key]));
     if (values.some(value => !valid(value))) { kept.push(...present); return; }
     const existing = has(fm, target) ? listOf(fm[target]) : null;
-    const base = target === "Author" && existing?.every(value => login(value)) ? existing.map(login) : existing || [];
-    const merged = [...new Set([...base, ...values.map(value => target === "Author" ? login(value) : String(value).trim())])];
+    const base = existing && existing.every(value => canonical(value)) ? existing.map(canonical) : existing || [];
+    const merged = [...new Set([...base, ...values.map(canonical)])];
     if (!existing || JSON.stringify(merged) !== JSON.stringify(existing)) { fm[target] = merged; changes.push(target); }
     for (const key of present) drop(key);
   };
   if (kind === "agent-file") {
-    for (const key of ["orbit_author", "author", "authors"]) drop(key);
-    for (const key of ["Author", "orbit_owner"]) if (has(fm, key) && !listOf(fm[key]).length) drop(key);
+    for (const key of ["orbit_author", "author", "authors", "orbit_owner", ...BOARD_KEYS]) drop(key);
+    for (const key of ["Author", "Owner"]) if (has(fm, key) && !listOf(fm[key]).length) drop(key);
   } else {
-    if (has(fm, "orbit_author") && !has(fm, "Author") && !has(fm, "orbit_owner") && login(fm.orbit_author)) { fm.orbit_owner = login(fm.orbit_author); changes.push("orbit_owner"); }
-    fold("Author", ["orbit_author", "author", "authors"], value => Boolean(login(value)));
+    if (has(fm, "orbit_author") && !has(fm, "Author") && !has(fm, "Owner") && !has(fm, "orbit_owner") && person(fm.orbit_author)) { fm.Owner = person(fm.orbit_author); changes.push("Owner"); }
+    fold("Author", ["orbit_author", "author", "authors"], value => Boolean(login(value)), login);
+    if (final) { migrateOwner(fm, changes, kept); migrateBoard(fm, changes); drop("orbit_notify_round"); }
   }
-  fold("Agent", ["agent", "agents"], value => typeof value === "string" && Boolean(value.trim()));
+  fold("Agent", ["agent", "agents"], value => typeof value === "string" && Boolean(value.trim()), value => agentLabel(value) || String(value).trim());
+  migrateReview(fm, kind, changes, final);
+  if (final && kind !== "agent-file") completePage(fm, changes);
   for (const key of ["reviewed_by", "reviewed_at", "review_basis"]) drop(key);
   if (kind === "member-board") drop("origin");
-  if (has(fm, "status") && fm.status === "approved" && kind !== "agent-file") drop("status");
+  if (fm.status === "approved" && kind !== "agent-file") drop("status");
   if (location && has(fm, "workspace") && fm.workspace === location) drop("workspace");
-  if (has(fm, "tags")) {
-    const tags = listOf(fm.tags), rest = tags.filter(tag => !(typeof tag === "string" && /^#?people\//.test(tag.trim())));
-    if (rest.length !== tags.length) { if (rest.length) fm.tags = rest; else delete fm.tags; changes.push("tags"); }
-  }
+  if (final) migrateTags(fm, changes);
+  else dropPeopleTags(fm, changes);
   return { frontmatter: fm, changes: [...new Set(changes)], kept: [...new Set(kept)] };
 }
 function missing(frontmatter = {}, kind = kindOf(frontmatter)) {
@@ -25691,12 +25883,25 @@ function dateValue(value) {
 }
 function loginListValue(value, key) {
   const items = typeof value === "string" ? value.split(/[\s,]+/).filter(Boolean) : listOf(value);
-  const ids = items.map(item => key === "orbit_notify_senders" && typeof item === "string" && item.trim().replace(/^@/, "").toLowerCase() === "all" ? "all" : login(item));
+  const everyone = item => key === "orbit_notify_senders" && typeof item === "string" && item.trim().replace(/^@/, "").toLowerCase() === "all";
+  const one = item => {
+    if (everyone(item)) return "all";
+    return key === "Author" ? login(item) : person(item);
+  };
+  const ids = items.map(one);
   return ids.every(Boolean) ? [...new Set(ids)] : undefined;
 }
 function textListValue(value, key) {
   const items = key === "tags" && typeof value === "string" ? value.split(/[\s,]+/).filter(Boolean) : listOf(value);
   if (items.some(item => typeof item !== "string" || !item.trim())) return undefined;
+  if (key === "Types") {
+    const types = items.map(pageType);
+    return types.every(Boolean) ? [...new Set(types)].sort((a, b) => PAGE_TYPES.indexOf(a) - PAGE_TYPES.indexOf(b)) : undefined;
+  }
+  if (key === "Agent") {
+    const labels = [...new Set(items.map(item => agentLabel(item)).filter(Boolean))];
+    return labels.filter(label => label.includes(" \u00b7 ") || !labels.some(other => other.startsWith(`${label} \u00b7 `)));
+  }
   if (key !== "tags") return items;
   const tags = items.map(item => item.trim().replace(/^#/, ""));
   return tags.every(Boolean) ? tags : undefined;
@@ -25706,7 +25911,7 @@ function canonicalValue(key, value) {
   if (DATE_KEYS.has(key)) return dateValue(value);
   if (LOGIN_LISTS.has(key)) return loginListValue(value, key);
   if (SET_KEY_SET.has(key)) return textListValue(value, key);
-  if (LOGIN_VALUES.has(key)) return typeof value === "string" ? login(value) || undefined : undefined;
+  if (LOGIN_VALUES.has(key)) return typeof value === "string" ? person(value) || undefined : undefined;
   if (NUMBER_KEYS.has(key)) {
     const number = typeof value === "string" && /^-?\d+$/.test(value.trim()) ? Number(value.trim()) : value;
     return Number.isSafeInteger(number) ? number : undefined;
@@ -25934,7 +26139,8 @@ const REFUSALS = Object.freeze({ duplicate: "a property appears twice", comment:
   syntax: "a line that is not a property", value: "a value Orbit cannot read", drawing: "a drawing keeps its own properties",
   long: "properties too long to read" });
 const drawing = (path, keys) => /\.excalidraw\.md$/i.test(path || "") || keys.includes("excalidraw-plugin");
-function plan(text, { section = null, location = null, path = "", patch = null, fill = false } = {}) {
+const patchable = key => ORDER.includes(key) || COMPAT_PATCH_KEYS.has(key);
+function plan(text, { section = null, location = null, path = "", patch = null, fill = false, final = false } = {}) {
   const source = typeof text === "string" ? text : "";
   const read = parse(source), block = read.span;
   const result = { path, kind: null, changed: false, text: source, to: 0, insert: "", frontmatter: read.frontmatter, changes: [], missing: [], kept: [], refused: read.refused };
@@ -25943,27 +26149,24 @@ function plan(text, { section = null, location = null, path = "", patch = null, 
   if (drawing(path, keys)) { result.refused = "drawing"; return result; }
   const unread = new Set(read.entries.filter(entry => !entry.known).map(entry => entry.key));
   if (patch && Object.keys(patch).some(key => unread.has(key))) { result.refused = "value"; return result; }
-  const migrated = migrate(read.frontmatter, { kind: kindOf(read.frontmatter, { section }), location });
+  const migrated = migrate(read.frontmatter, { kind: kindOf(read.frontmatter, { section, path }), location, final });
   const fm = migrated.frontmatter, changes = migrated.changes.map(key => ({ key, what: "legacy" }));
   for (const key of Object.keys(patch || {})) {
-    if (!ORDER.includes(key)) throw new Error(`Only standard properties can be patched: ${key}`);
+    if (!patchable(key)) throw new Error(`Only standard properties can be patched: ${key}`);
     const before = JSON.stringify(fm[key]);
     if (patch[key] === undefined) delete fm[key]; else fm[key] = patch[key];
     if (JSON.stringify(fm[key]) !== before && !changes.some(item => item.key === key)) changes.push({ key, what: "patch" });
   }
-  const kind = kindOf(fm, { section });
-  if (fill) {
-    if (!has(fm, "updated") && dateValue(fm.added)) { fm.updated = dateValue(fm.added); changes.push({ key: "updated", what: "fill" }); }
-    if (kind === "agent-page" && !has(fm, "Author")) { fm.Author = []; changes.push({ key: "Author", what: "fill" }); }
-  }
+  const kind = kindOf(fm, { section, path });
+  if (fill && !has(fm, "updated") && dateValue(fm.added)) { fm.updated = dateValue(fm.added); changes.push({ key: "updated", what: "fill" }); }
   const values = normalizeValues(fm, { kind }), next = values.frontmatter, kept = new Set(values.kept);
   for (const change of values.changes) if (!changes.some(item => item.key === change.key)) changes.push(change);
-  const original = new Map(read.entries.map(entry => [entry.key, entry]));
+  const original = new Map(read.entries.map(entry => [entry.key, entry])), patchedKeys = new Set(changes.filter(item => item.what === "patch").map(item => item.key));
   const names = Object.keys(ordered(Object.fromEntries([...Object.keys(next), ...[...unread].filter(key => !has(next, key))].map(key => [key, true]))));
   const lines = [];
   for (const key of names) {
     const entry = original.get(key), keptAsRead = kept.has(key) && JSON.stringify(next[key]) === JSON.stringify(read.frontmatter[key]);
-    const own = Boolean(entry) && (!ORDER.includes(key) || unread.has(key) || keptAsRead);
+    const own = Boolean(entry) && !patchedKeys.has(key) && (!ORDER.includes(key) || unread.has(key) || keptAsRead);
     const written = own ? entry.lines : entryLines(key, next[key]);
     if (entry && !own && !changes.some(item => item.key === key) && written.join("\n") !== entry.lines.join("\n")) changes.push({ key, what: "format" });
     if (ORDER.includes(key) && (kept.has(key) || unread.has(key))) result.kept.push(key);
@@ -25983,8 +26186,8 @@ function plan(text, { section = null, location = null, path = "", patch = null, 
   return result;
 }
 
-module.exports = { ORDER, TYPES, SET_KEYS, LATEST_KEYS, KINDS, LEGACY_KEYS, ordered, reorder, kindOf, migrate, missing, login,
-  normalizeValues, span, parse, serialize, plan, REFUSALS };
+module.exports = { ORDER, TYPES, SET_KEYS, LATEST_KEYS, KINDS, LEGACY_KEYS, REVIEW_KEYS, AGENT_ID, PAGE_TYPES, ordered, reorder, kindOf, migrate, missing,
+  login, person, boardKindOf, agentLabel, pageType, pageProperties, normalizeValues, span, parse, serialize, plan, REFUSALS };
 
 },
 "orbit-core/collab/property-order.js": (module, exports) => {
@@ -25992,7 +26195,7 @@ module.exports = { ORDER, TYPES, SET_KEYS, LATEST_KEYS, KINDS, LEGACY_KEYS, orde
 
 const ORDER = Object.freeze([
   "added", "updated", "created",
-  "Author", "Agent",
+  "Author", "Owner", "Agent", "Reviewer", "Types",
   "origin", "status",
   "orbit_reviewers", "orbit_review", "orbit_review_round", "orbit_review_decision",
   "orbit_kind", "orbit_owner", "orbit_member", "orbit_folder_token",

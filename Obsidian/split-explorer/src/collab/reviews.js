@@ -53,12 +53,12 @@ function reviewWait(reviews, path, login) {
 }
 
 function namesReviewers(frontmatter) {
-  return Boolean(frontmatter) && typeof frontmatter === 'object' && Object.hasOwn(frontmatter, 'orbit_reviewers');
+  return Boolean(frontmatter) && typeof frontmatter === 'object' && (Object.hasOwn(frontmatter, 'orbit_reviewers') || Object.hasOwn(frontmatter, 'Reviewer'));
 }
 
 function reviewKey(frontmatter) {
-  const { origin, status, orbit_reviewers, orbit_review, orbit_review_round, Author, orbit_author } = frontmatter ?? {};
-  return JSON.stringify([origin, status, orbit_reviewers, orbit_review, orbit_review_round, Author, orbit_author]);
+  const { origin, status, orbit_reviewers, orbit_review, orbit_review_round, Reviewer, Author, orbit_author } = frontmatter ?? {};
+  return JSON.stringify([origin, status, orbit_reviewers, orbit_review, orbit_review_round, Reviewer, Author, orbit_author]);
 }
 
 class ReviewController {

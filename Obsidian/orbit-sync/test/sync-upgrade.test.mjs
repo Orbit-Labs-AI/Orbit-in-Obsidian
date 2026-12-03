@@ -1060,7 +1060,7 @@ test("V3-13 (#74): access-guard allows reviewer ensureDecision with non-empty Au
   ].join("\n");
   const reopenedByCarol = reviewStateMod.withBanner(
     props.plan(approvedWithAuthor, { patch: { orbit_review: "pending", orbit_review_round: 2, status: "review" } }).text,
-    reviewStateMod.bannerLine("pending", ["alice"], "carol"),
+    reviewStateMod.bannerLine("pending", ["alice"], "carol", "", { legacy: true }),
   );
   assert.equal(guard.reviewMove(approvedWithAuthor, reopenedByCarol, { actor: "carol", decisionOf, path: pagePath }), "pending");
   assert.deepEqual(guard.judgeChange({ path: pagePath, actor: "carol", before: approvedWithAuthor, after: reopenedByCarol, decisionOf, members }), { exempt: true, mixed: false, kinds: ["review"] });
@@ -1071,7 +1071,7 @@ test("V3-13 (#74): access-guard allows reviewer ensureDecision with non-empty Au
   const approvedNoAuthor = approvedWithAuthor.replace("Author:\n  - maint\n  - carol", "Author: []");
   const reopenedNoAuthor = reviewStateMod.withBanner(
     props.plan(approvedNoAuthor, { patch: { orbit_review: "pending", orbit_review_round: 2, status: "review" } }).text,
-    reviewStateMod.bannerLine("pending", ["alice"], "carol"),
+    reviewStateMod.bannerLine("pending", ["alice"], "carol", "", { legacy: true }),
   );
   assert.equal(guard.reviewMove(approvedNoAuthor, reopenedNoAuthor, { actor: "carol", requester: "carol", decisionOf, path: pagePath }), "pending");
   assert.equal(guard.reviewMove(approvedNoAuthor, reopenedNoAuthor, { actor: "bob", requester: "carol", decisionOf, path: pagePath }), "");

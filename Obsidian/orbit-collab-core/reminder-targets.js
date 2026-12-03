@@ -2,7 +2,7 @@
 
 const { archivedPath, protectedPath } = require("./markdown");
 const { t } = require("../orbit-core/runtime/i18n");
-const { MARKER: REVIEW_MARKER } = require("./review-state");
+const { CALLOUT: REVIEW_CALLOUT } = require("./review-state");
 const { revealInNote, lineKey, blockKey } = require("./reveal");
 
 const CANDIDATE_CATEGORIES = new Set(["mention-candidate", "decision-request-candidate"]);
@@ -16,7 +16,7 @@ async function openDetails(app, id, targetId, options) {
 async function revealPage(app, path, options) {
   const file = app.vault.getAbstractFileByPath(path);
   let line;
-  try { const lines = file ? (await app.vault.cachedRead(file)).replace(/\r\n?/g, "\n").split("\n") : []; const index = lines.findIndex(text => text.startsWith(REVIEW_MARKER)); if (index >= 0) line = index; }
+  try { const lines = file ? (await app.vault.cachedRead(file)).replace(/\r\n?/g, "\n").split("\n") : []; const index = lines.findIndex(text => REVIEW_CALLOUT.test(text)); if (index >= 0) line = index; }
   catch { line = undefined; }
   return revealInNote(app, { path, line }, options);
 }

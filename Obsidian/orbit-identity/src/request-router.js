@@ -127,11 +127,13 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
     case "workspace.canvas": return plugin.workspaceService.exportCanvas(args.ids, { title: args.title });
     case "document.create":
       await assertWriteAccess(plugin, "create", args.path, null);
-      return plugin.workspaceService.createDocument(args.path, args.content || "");
+      return plugin.workspaceService.createDocument(args.path, args.content || "", { authorship: args.authorship ?? "agent" });
     case "document.author": return plugin.extension.setAuthor(args.path, args.member);
+    case "document.owner": return plugin.extension.setOwner(args.path, args.to);
+    case "document.reviewers": return plugin.extension.setReviewers(args.path, args.set);
     case "document.authors": return plugin.extension.setAuthors(args.path, { add: args.add, remove: args.remove, set: args.set });
-    case "document.normalize": return plugin.extension.normalizeDocument(args.path);
-    case "document.normalizeAll": return plugin.extension.normalizeAll({ dryRun: args.dryRun ?? true, folder: args.folder ?? "", limit: args.limit });
+    case "document.normalize": return plugin.extension.normalizeDocument(args.path, { final: args.final === true });
+    case "document.normalizeAll": return plugin.extension.normalizeAll({ dryRun: args.dryRun ?? true, final: args.final === true, folder: args.folder ?? "", limit: args.limit });
     case "maintenance.status": return require("./maintenance").status(plugin);
     case "maintenance.clean": return require("./maintenance").clean(plugin, { dryRun: args.dryRun ?? true, shared: args.shared ?? false });
     case "access.get": case "access.check": case "access.set": case "access.remove": return plugin.access.request(operation, args);

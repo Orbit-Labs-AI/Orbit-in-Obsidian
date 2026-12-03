@@ -6,7 +6,7 @@ const { safeNotePath } = require("../orbit-core/storage/vault-paths");
 const { STATUSES, PRIORITIES, LEGACY_ROOT, eventPath } = require("../orbit-core/collab/core-constants");
 const { place, storeRoot, currentLayout, recordAt, inStore } = require("./store-layout");
 const { agentFolderOf } = require("./vault-paths");
-const { storeReadme, packsReadme, readmeFolders } = require("./store-pages");
+const { storeReadme, readmeFolders } = require("./store-pages");
 const { DEFAULT_SCOPE, digest, stableId, safePath, archivedPath, hiddenPath, assertPhysicalPath, within, inScope, validateScope, loginList, splitFrontmatter, scanMarkdown, patchBlock, linkChildren, hasConflictMarkers } = require("./markdown");
 const { canvasData, MAX_CANVAS_ITEMS } = require("./canvas");
 const { assertCanEdit, canEdit } = require("./permissions");
@@ -14,7 +14,7 @@ const { appendTask, updatePersonalTask, parsePersonalTasks, staleParentLabel, sy
 const { t } = require("../orbit-core/runtime/i18n");
 const { canonicalAuthors, documentAuthors, documentOwner } = require("./document-metadata");
 const { HistoryStore, observedItem, involved, stable, changedPair, sameChange } = require("./history-store");
-const { ordered, ORDER, KINDS, LEGACY_KEYS, kindOf, serialize, plan } = require("./properties");
+const { ordered, ORDER, KINDS, LEGACY_KEYS, AGENT_ID, kindOf, serialize, plan, pageProperties } = require("./properties");
 const { parse: parseLayout, serialize: serializeLayout, fold: foldLayout, merge: mergeLayout, node: layoutNode, fileName, fileOwner, MAX_NODES } = require("./board-layout");
 const { deviceIdOf } = require("./account-state");
 const { relatedTo, convertedMentions, assignedDocuments } = require("./relevance");
@@ -257,6 +257,23 @@ function editProperties(parsed, block, changes, eol) {
   for (const key of new Set([...Object.keys(wanted), ...Object.keys(checked || {})])) if (JSON.stringify(wanted[key]) !== JSON.stringify(checked?.[key])) throw new Error("Cannot safely patch this frontmatter; edit the source instead.");
   return `${block.open}${yaml}${block.yaml || !yaml || /^\r?\n/.test(block.tail) ? "" : eol}${block.tail}${parsed.body}`;
 }
+function createdProperties(input, actor, authorship) {
+  const fm = { ...input }, own = key => Object.prototype.hasOwnProperty.call(fm, key);
+  const owner = documentOwner(fm), named = own("Author") || own("orbit_author");
+  if (own("origin") || own("orbit_reviewers")) {
+    fm.Author = named ? canonicalAuthors(fm) : [];
+    if (owner && !own("orbit_owner") && !own("Owner")) fm.orbit_owner = owner;
+    delete fm.orbit_author;
+    if (!fm.origin) fm.origin = "agent";
+    return fm;
+  }
+  fm.Author = named ? canonicalAuthors(fm) : [authorship === "operator" ? actor : AGENT_ID];
+  if (!own("Owner")) fm.Owner = owner || actor;
+  for (const key of ["orbit_author", "orbit_owner"]) delete fm[key];
+  for (const [key, value] of Object.entries(pageProperties(fm.Owner))) if (!own(key)) fm[key] = value;
+  return fm;
+}
+
 class WorkspaceService {
   constructor(plugin) {
     this.version = 1; this.plugin = plugin; this.app = plugin.app; this.scope = clone(DEFAULT_SCOPE); this.records = new Map(); this.files = new Map(); this.documents = new Map(); this.roster = [];
@@ -792,8 +809,8 @@ class WorkspaceService {
     for (const folder of readmeFolders(layout)) {
       await this.ensureFolder(folder);
       const path = `${folder}/README.md`;
-      if (!await this.app.vault.adapter.exists(path)) {
-        await this.app.vault.create(path, `${serialize({ added: todayIso(), updated: todayIso(), workspace: "agent" })}\n${storeReadme(layout, root, folder)}`);
+      if (folder === root && !await this.app.vault.adapter.exists(path)) {
+        await this.app.vault.create(path, `${serialize({ added: todayIso(), updated: todayIso() })}\n${storeReadme(layout, root, folder)}`);
       }
     }
     this.storeReadyFor = ready;
@@ -1471,8 +1488,7 @@ class WorkspaceService {
     return { ...result, sync: state };
   }
   async ensurePackFolder() {
-    await this.ensureFolder(place("historyPacks")); const path = `${place("historyPacks")}/README.md`;
-    if (!await this.app.vault.adapter.exists(path)) await this.app.vault.create(path, `${serialize({ added: todayIso(), updated: todayIso(), workspace: "agent" })}\n${packsReadme(currentLayout())}`);
+    await this.ensureFolder(place("historyPacks"));
   }
   validateRelations(id, values, previous = null) {
     const before = previous || {}, ids = value => Array.isArray(value) ? value.filter(other => typeof other === "string" && other) : [];
@@ -1539,7 +1555,7 @@ class WorkspaceService {
   }
   taskContext(path, values) { return { path, parent: values.parentId ? this.parentLink(values.parentId) : null }; }
   personalDocument(member) {
-    const fm = { added: todayIso(), updated: todayIso(), Author: [], orbit_kind: "personal-tasks", orbit_owner: member, orbit_member: member };
+    const fm = { added: todayIso(), updated: todayIso(), ...pageProperties(member) };
     return `${serialize(fm)}\n${MANAGED_NOTICE}\n\n# ${t("Tasks and todos")}\n`;
   }
   async ensurePersonalTasks(member) {
@@ -2052,14 +2068,14 @@ class WorkspaceService {
       if (wrote) await this.scan();
     }).then(() => this.tidyTaskFiles());
   }
-  quarantinedDuplicatePages(actor, live) {
+  quarantinedDuplicatePages(live) {
     const folder = live.slice(0, live.lastIndexOf("/") + 1);
     return [...this.quarantine.entries()]
       .filter(([p, q]) => q.stage === "duplicate-id" && isRolledTaskPath(p) && p.startsWith(folder) && !p.slice(folder.length).includes("/"))
       .map(([p]) => p);
   }
   async healRolledDuplicates(actor, live) {
-    const pages = this.quarantinedDuplicatePages(actor, live);
+    const pages = this.quarantinedDuplicatePages(live);
     if (!pages.length) return 0;
     await this.readyAccess();
     const vault = this.app.vault, liveFile = vault.getAbstractFileByPath(live);
@@ -2113,7 +2129,7 @@ class WorkspaceService {
         const live = this.ownTaskFile(actor);
         if (!live) { result.skipped = "no-task-file"; return result; }
         const back = this.returnPlan(actor, live);
-        const dupPages = this.quarantinedDuplicatePages(actor, live);
+        const dupPages = this.quarantinedDuplicatePages(live);
         const due = !back.size ? await this.rollDue(actor, live, now) : false;
         if (!back.size && !due && !dupPages.length) { result.skipped = "nothing-due"; return result; }
         if (!back.size && !dupPages.length && !(await this.rollPlan(actor, live, now)).size) { await this.markRolled(actor, now); result.skipped = "nothing-eligible"; return result; }
@@ -2303,7 +2319,7 @@ class WorkspaceService {
     return { ok: true, reason: "", release: async () => { try { await sync.resume(); } catch (error) { this.plugin.logger?.warn?.("tasks.rollover-resume-failed", { error: error?.name || "Error" }); } } };
   }
   rolledDocument(member, path, eol) {
-    const fm = { added: todayIso(), updated: todayIso(), Author: [], orbit_kind: "personal-tasks", orbit_owner: member, orbit_member: member };
+    const fm = { added: todayIso(), updated: todayIso(), ...pageProperties(member) };
     return `${serialize(fm)}\n${MANAGED_NOTICE}\n\n# ${rolledTitle(path)}\n\n${emptyRegion("\n")}`.replace(/\r?\n/g, eol);
   }
   async moveTaskBlocks(actor, from, to, ids, action) {
@@ -2441,7 +2457,8 @@ class WorkspaceService {
     if (!(file instanceof TFile) || !this.allowedSource(file.path)) throw new Error("Source is outside the watched scope.");
     await this.app.workspace.getLeaf(false).openFile(file, { eState: { line: record.source.line } });
   }
-  async createDocument(path, content = "") {
+  async createDocument(path, content = "", { authorship = "agent" } = {}) {
+    if (!["agent", "operator"].includes(authorship)) throw new Error("authorship is agent or operator.");
     this.assertWrite(); const actor = this.actor; await this.readyAccess();
     this.plugin.validateNotePath(path);
     this.assertAccess("create", path, { actor });
@@ -2453,16 +2470,12 @@ class WorkspaceService {
     let section = null;
     if (inStore(path) || agentFolderOf(path) !== null || fm.workspace === "agent") section = "agent";
     else { try { section = this.plugin.extension?.sectionOf?.(path) ?? null; } catch { section = null; } }
-    const kind = kindOf(fm, { section });
+    const kind = kindOf(fm, { section, path });
     if (kind === "agent-file") {
       const own = new Set([...KINDS["agent-file"].required, ...KINDS["agent-file"].optional]), model = new Set([...ORDER, ...LEGACY_KEYS]);
       fm = Object.fromEntries(Object.entries(fm).filter(([key]) => own.has(key) || !model.has(key)));
     } else if (kind !== "member-board") {
-      const legacyOwner = documentOwner(fm);
-      fm.Author = Object.prototype.hasOwnProperty.call(fm, "Author") || Object.prototype.hasOwnProperty.call(fm, "orbit_author") ? canonicalAuthors(fm) : [];
-      if (legacyOwner && !Object.prototype.hasOwnProperty.call(fm, "orbit_owner")) fm.orbit_owner = legacyOwner;
-      delete fm.orbit_author;
-      if (!fm.origin) fm.origin = "agent";
+      fm = createdProperties(fm, actor, authorship);
     }
     if (!fm.added) fm.added = todayIso();
     if (!fm.updated) fm.updated = fm.added;
