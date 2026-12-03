@@ -57,7 +57,7 @@ const OPERATION_FIELDS = Object.freeze({
   "lifecycle.impact": Object.freeze(["action", "paths", "choices"]),
   "lifecycle.scan": Object.freeze([]),
   "lifecycle.collect": Object.freeze(["dryRun"]),
-  "lifecycle.retry": Object.freeze(["operation"]),
+  "lifecycle.retry": Object.freeze(["operationId"]),
   "lifecycle.settle": Object.freeze(["choices", "dryRun", "agent"]),
 });
 
