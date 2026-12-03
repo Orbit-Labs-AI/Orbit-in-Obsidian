@@ -67,6 +67,13 @@ export default {
       return a && b && ['restored', 'live'].includes(a.document.state) && ['restored', 'live'].includes(b.document.state) ? { a, b } : null;
     }, { tries: 15, waitMs: 1500 });
     ctx.check('after a restore the thread is back on both devices, at its page, in the default list', Boolean(back), back || { maint: await find(maint, id, { document: 'any' }), bob: await find(bob, id, { document: 'any' }) });
+    const reattached = await pollUntil(async () => {
+      await both(maint, bob);
+      const b = await find(bob, id, { path: RENAMED });
+      const writable = await bob.eval(id => Boolean(window.app.plugins.plugins['orbit-identity']?.api?.comments?.canWrite?.('document', id)), id);
+      return b && ['attached', 'moved'].includes(b.status) && writable ? { status: b.status, writable } : null;
+    }, { tries: 10, waitMs: 1500 });
+    ctx.check('after a restore the other device attaches the thread again and its member can reply', Boolean(reattached), reattached || { bob: await find(bob, id, { document: 'any' }) });
     await bob.eval(async path => { const leaf = window.app.workspace.getLeaf('tab'); await leaf.openFile(window.app.vault.getAbstractFileByPath(path), { active: true, state: { mode: 'source' } }); return true; }, RENAMED);
     await runCommand(bob, 'orbit-comments:show-sidebar'); await sleep(1200);
     const chip = await bob.eval(id => {

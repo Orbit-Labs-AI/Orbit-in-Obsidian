@@ -299,7 +299,9 @@ class CommentsService {
       if (doc && this.validDocument(doc)) return { status: "located", doc };
       const moved = binding.path ? this.movedPath(binding.path) : null, next = moved && moved !== binding.path ? this.workspace.documents.get(moved) : null;
       if (next && this.validDocument(next)) { this.bindings.set(id, { signature, file: next.file, path: next.source.path }); return { status: "located", doc: next }; }
-      return { status: "detached" };
+      if (this.app.vault.getAbstractFileByPath(binding.file?.path) === binding.file) return { status: "detached" };
+      this.bindings.delete(id);
+      return this.locate(id, anchor, docLookup);
     } else {
       const moved = this.workspace.documents.has(anchor.path) ? null : this.movedPath(anchor.path);
       const doc = this.workspace.documents.get(anchor.path) || (moved ? this.workspace.documents.get(moved) : null);
