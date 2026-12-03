@@ -151,3 +151,60 @@ describe("held records: who may hold one, and what is decided over it", () => {
     assert.equal(alice.held().files.length, 0);
   });
 });
+
+describe("held records are decided from the same load", () => {
+  async function store() {
+    const vault = memoryVault(), alice = journalOn(vault, "alice"), bob = journalOn(vault, "bob");
+    await alice.refresh();
+    const taskId = newId(), ownTask = newId(), decisionId = newId(), commentId = newId(), reactionId = commentId + "--bob";
+    await alice.mutate("task", taskId, task());
+    await bob.refresh();
+    await bob.mutate("task", ownTask, task({ title: "Bob's own", permission: "owner" }));
+    await bob.mutate("decision", decisionId, decision({ permission: "owner" }));
+    await bob.mutate("comment", commentId, { taskId, text: "I object", deleted: false, decisionId: "", parentId: "", documentId: "", anchor: null, resolved: false });
+    await bob.mutate("reaction", reactionId, { commentId, value: "like" }, { expectedHeads: [] });
+    const victims = [["task", ownTask], ["decision", decisionId], ["comment", commentId], ["reaction", reactionId]];
+    const forge = () => victims.map(([kind, id]) => { const [base] = eventsOf(vault, kind, id); return plant(vault, base, broken(base, "mallory")); });
+    return { vault, victims, forge };
+  }
+
+  it("a fresh journal over a store that already holds forged files keeps bob's owned task, decision, comment and reaction", async () => {
+    const { vault, victims, forge } = await store();
+    const forged = forge();
+    const fresh = journalOn(vault, "carol");
+    await fresh.refresh();
+    for (const [kind, id] of victims) {
+      assert.ok(fresh.get(kind, id), kind + " is listed");
+      assert.equal(fresh.heldRecord(kind, id), null, kind + " is not held");
+    }
+    const held = fresh.held();
+    for (const path of forged) assert.ok(held.ignored.some(entry => entry.path === path && /in the name of someone/.test(entry.reason)), path);
+    assert.deepEqual(held.records, []);
+  });
+
+  it("a warm journal and a fresh journal over the same files report the same held state", async () => {
+    const { vault, victims, forge } = await store();
+    const warm = journalOn(vault, "alice");
+    await warm.refresh();
+    forge();
+    const [own] = victims;
+    const [base] = eventsOf(vault, own[0], own[1]);
+    plant(vault, base, broken(base, "bob"));
+    await warm.refresh();
+    const fresh = journalOn(vault, "carol");
+    await fresh.refresh();
+    assert.deepEqual(fresh.held(), warm.held());
+    assert.ok(fresh.heldRecord(own[0], own[1]), "the owner's own unreadable change holds the task on both");
+  });
+
+  it("a failing event that is the only trace of its record is listed and holds nothing", async () => {
+    const vault = memoryVault(), alice = journalOn(vault, "alice");
+    await alice.refresh();
+    const ghost = newId();
+    const event = { schema: 1, id: newId(), entity: "task", entityId: ghost, actor: "alice", at: new Date().toISOString(), parents: [], patch: { ...task(), futureField: true } };
+    vault.put(eventFile(event), eventText(event));
+    await alice.refresh();
+    assert.ok(alice.held().files.some(entry => entry.path === eventFile(event)));
+    assert.equal(alice.heldRecord("task", ghost), null);
+  });
+});
