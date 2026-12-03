@@ -43,7 +43,7 @@ export default {
     await waitSynced(maint); await waitSynced(bob1);
     const api = await maint.eval(() => ({ references: window.app.plugins.plugins['orbit-identity']?.api?.references?.version ?? null, prompt: typeof window.app.fileManager.promptForDeletion }));
     ctx.require(api.references === 1, 'Identity offers api.references (' + JSON.stringify(api) + ')');
-    ctx.note('fileManager.promptForDeletion is ' + api.prompt);
+    ctx.note('fileManager.promptForDeletion is ' + api.prompt + '; deletion functions: ' + JSON.stringify(await maint.eval(() => { const names = new Set(); for (let proto = window.app.fileManager; proto && proto !== Object.prototype; proto = Object.getPrototypeOf(proto)) for (const name of Object.getOwnPropertyNames(proto)) if (/delet|trash/i.test(name)) names.add(name); return [...names]; })));
 
     await ctx.step('seed notes, attachments and tasks', async () => {
       const device = ctx.device('maint');
