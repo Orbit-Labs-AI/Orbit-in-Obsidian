@@ -391,6 +391,22 @@ describe("kit segmented control: the thumb is measured in the read phase", () =>
     assert.equal(environment.event(control.el, "wheel", { deltaY: 0, deltaX: 20 }).defaultPrevented, false);
   });
 
+  it("a step pages by whole options: the option cut at the end comes fully into view after the start step, and back", () => {
+    const environment = setup();
+    const control = environment.kit.segmented(environment.element("div"), { value: "a", options: ["a", "b", "c", "d"].map(id => ({ id, label: id })) });
+    const buttons = [...control.el.children];
+    buttons.forEach((button, index) => { button.rect = { left: 2 + index * 60, top: 0, width: 58, height: 24 }; sized(button, 58, 24); });
+    sized(control.el, 130, 28);
+    control.el.contentWidth = 244;
+    environment.flushFrames();
+    control.el.querySelector(".orbit-ui-segmented-step.mod-end").click();
+    assert.equal(control.el.scrollLeft, 42, "b, cut at the end, now starts right after the start step");
+    control.el.querySelector(".orbit-ui-segmented-step.mod-end").click();
+    assert.equal(control.el.scrollLeft, 102, "c next, its last pixel is the strip's end");
+    control.el.querySelector(".orbit-ui-segmented-step.mod-start").click();
+    assert.equal(control.el.scrollLeft, 10, "back: b, hidden under the start step, now ends right before the end step");
+  });
+
   it("a strip that fits shows no steps and does not take the wheel", () => {
     const environment = setup();
     const control = environment.kit.segmented(environment.element("div"), { value: "a", options: [{ id: "a", label: "A" }, { id: "b", label: "B" }] });

@@ -196,10 +196,15 @@ function segmented(parent, { options = [], value, onChange, iconsOnly = false, l
     root.removeEventListener("focusin", onFocus);
   };
   const page = direction => {
-    const distance = Math.max(SEGMENTED_STEP_PX * 2, root.clientWidth - SEGMENTED_STEP_PX * 2) * direction;
+    const view = root.clientWidth, left = Number(root.scrollLeft) || 0, limit = Math.max(0, root.scrollWidth - view);
+    const boxes = [...items.values()].map(item => ({ start: item.offsetLeft, end: item.offsetLeft + item.offsetWidth })).filter(box => box.end > box.start);
+    const cut = direction > 0 ? boxes.find(box => box.end > left + view - SEGMENTED_STEP_PX + 1) : [...boxes].reverse().find(box => box.start < left + SEGMENTED_STEP_PX - 1);
+    let target = cut ? (direction > 0 ? cut.start - SEGMENTED_STEP_PX : cut.end + SEGMENTED_STEP_PX - view) : left + direction * view;
+    target = Math.min(limit, Math.max(0, Math.round(target)));
+    if (target === left) target = Math.min(limit, Math.max(0, left + direction * Math.max(SEGMENTED_STEP_PX * 2, view - SEGMENTED_STEP_PX * 2)));
     const still = Boolean(win.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
-    if (typeof root.scrollBy === "function") root.scrollBy({ left: distance, behavior: still ? "auto" : "smooth" });
-    else root.scrollLeft = (Number(root.scrollLeft) || 0) + distance;
+    if (typeof root.scrollTo === "function") root.scrollTo({ left: target, behavior: still ? "auto" : "smooth" });
+    else root.scrollLeft = target;
   };
   const step = (side, icon) => {
     const node = el(root, "span", `orbit-ui-segmented-step mod-${side}`);
