@@ -10,7 +10,7 @@ const { newId } = require("../runtime/ids");
 const { commentTopic } = require("../collab/comment-anchor");
 const { personColor } = require("../collab/person-style");
 const { t, language, configureI18n, registerCatalogs, languageResolver } = require("../runtime/i18n");
-const { serviceOf, allows, wordingOf, eventsOf, hostOf, catalogsOf, knownMessage, edition } = require("./edition");
+const { serviceOf, allows, wordingOf, eventsOf, hostOf, catalogsOf, knownMessage } = require("./edition");
 const { boundDecision } = require("../collab/notification-links");
 const kit = require("../collab/ui-kit");
 const loadingKit = () => require("../ui/loading");
@@ -479,7 +479,7 @@ function renderDiscussion(parent, options = {}) {
       if (landed) {
         entry.recordId = landed;
         const shown = bodies.get(`pending:${entry.token}`);
-        if (shown && shown.text === entry.text && !bodies.has(landed)) { bodies.delete(`pending:${entry.token}`); shown.id = landed; bodies.set(landed, shown); }
+        if (shown && shown.text === entry.text && !bodies.has(landed)) { bodies.delete(`pending:${entry.token}`); bodies.set(landed, shown); }
         return false;
       }
       return !(entry.state === "sent" && now - (entry.sentAt || 0) > SENT_POST_KEEP_MS);
@@ -973,7 +973,7 @@ function renderDiscussion(parent, options = {}) {
         const tools = node(el, "div", "orbit-discussion-actions");
         const more = action(tools, "more-horizontal", "More actions", () => openMenu(more, [
           { title: "Restore", icon: "rotate-ccw", disabled: busy || !layout.lifecycleAllowed || conflicted(record), action: () => restoreComment(record, "soft") },
-          ...(edition()?.purge === false ? [] : [{ title: "Delete permanently", icon: "trash-2", warning: true, disabled: busy || !row.purgeAllowed, action: () => openConfirm(record) }]),
+          { title: "Delete permanently", icon: "trash-2", warning: true, disabled: busy || !row.purgeAllowed, action: () => openConfirm(record) },
         ]));
         more.setAttribute("aria-haspopup", "menu"); state.more = more;
       }
@@ -1033,7 +1033,7 @@ function renderDiscussion(parent, options = {}) {
     const deleteEntries = () => {
       const list = [];
       if (!row.cut) list.push({ title: "Delete", icon: "trash", disabled: busy || !layout.lifecycleAllowed || conflicted(record), action: () => softDelete(record, base.topicHeads) });
-      if (edition()?.purge !== false && (!record.values.parentId || row.replies || row.cut || !base.writable)) list.push({ title: "Delete permanently", icon: "trash-2", warning: true, disabled: busy || !row.purgeAllowed, action: () => openConfirm(record) });
+      if (!record.values.parentId || row.replies || row.cut || !base.writable) list.push({ title: "Delete permanently", icon: "trash-2", warning: true, disabled: busy || !row.purgeAllowed, action: () => openConfirm(record) });
       return list;
     };
     const resolveControl = admin => {
