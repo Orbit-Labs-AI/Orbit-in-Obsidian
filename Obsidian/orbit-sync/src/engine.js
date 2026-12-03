@@ -8,7 +8,7 @@ const { chunksOf } = require("./engine-access");
 const { mergeFile, copyPath, extension } = require("./merge");
 const layoutModule = require("../../orbit-collab-core/store-layout");
 const { storePath, place, inLayout, currentLayout } = layoutModule;
-const { AGENT_FOLDERS, agentFolderOf } = require("../../orbit-collab-core/vault-paths");
+const { AGENT_FOLDERS, TEAM_CONFIG, agentFolderOf } = require("../../orbit-collab-core/vault-paths");
 const { loginOf } = require("./login");
 const { pathKey } = require("./private-sort");
 const { ProtectPart } = require("./engine-protect");
@@ -175,8 +175,8 @@ function shortNameTwin(name, siblings) {
   return "";
 }
 function pathClashes(listed, changed, configDir = ".obsidian") {
-  const spellings = new Map(), children = new Map(), clashes = [], config = nameKey(configDir);
-  const guarded = key => key === config || key.startsWith(`${config}/`) || key === "tools/obsidian" || key.startsWith("tools/obsidian/");
+  const spellings = new Map(), children = new Map(), clashes = [], config = nameKey(configDir), team = `${nameKey(AGENT_FOLDERS.tools[0])}/${nameKey(TEAM_CONFIG)}`;
+  const guarded = key => [config, team].some(folder => key === folder || key.startsWith(`${folder}/`));
   const note = (map, key, value) => { let set = map.get(key); if (!set) map.set(key, set = new Set()); set.add(value); };
   const walk = (path, visit) => {
     let exact = "", key = "";
