@@ -149,4 +149,6 @@ module.exports = {
   "Restorable": "可恢复",
   "What will happen, in detail": "详细说明",
   "Its link to this document shows Archive": "它与此文档的关联标记为「归档」",
+  "{path} is taken by another document. Rename or move that one first, then restore.": "「{path}」已被另一篇文档占用。请先重命名或移走那一篇，再恢复。",
+  "Archived copies of pages that live on under another name": "页面在别处改名后仍在使用，归档里的副本",
 };
