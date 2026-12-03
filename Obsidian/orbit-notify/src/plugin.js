@@ -13,7 +13,8 @@ const { inStore, place, placeOf, recordFile, followLayout } = require("../../orb
 const { teamConfigPath, rootNames } = require("../../orbit-collab-core/vault-paths");
 const { AccountState, deviceIdOf, reloadAccountStates } = require("../../orbit-collab-core/account-state");
 const { isPersonalTaskPath, parsePersonalTasks } = require("../../orbit-collab-core/personal-tasks");
-const { reviewState } = require("../../orbit-collab-core/review-state");
+const { reviewState, reviewersOf } = require("../../orbit-collab-core/review-state");
+const { boardKindOf } = require("../../orbit-collab-core/properties");
 const { t, language, configureI18n, registerCatalogs, languageResolver } = require("../../orbit-core/runtime/i18n");
 const { releaseKitStyles } = require("../../orbit-core/ui/kit-styles");
 const { createLogger } = require("../../orbit-collab-core/diagnostics");
@@ -361,7 +362,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     this.registerEvent(workspace.on("orbit-sync:team-settings", () => this.settingsTab?.refreshTeam?.()));
     this.registerEvent(this.app.metadataCache.on("changed", (file, _data, cache) => {
       if (typeof file?.path !== "string" || protectedPath(file.path) || archivedPath(file.path, this.app) || !cache?.frontmatter) return;
-      if (Object.hasOwn(cache.frontmatter, "origin") || Object.hasOwn(cache.frontmatter, "orbit_kind")) this.statsVersion = (this.statsVersion || 0) + 1;
+      if (["origin", "orbit_kind", "Author"].some(key => Object.hasOwn(cache.frontmatter, key))) this.statsVersion = (this.statsVersion || 0) + 1;
       if (this.reviewFieldsMoved(file.path, cache.frontmatter)) { this.epoch++; this.schedule(); }
     }));
   }
@@ -375,7 +376,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   reviewFieldsMoved(path, frontmatter) {
     const seen = (this.reviewDigests ||= new Map());
-    const now = Object.hasOwn(frontmatter, "orbit_reviewers") ? JSON.stringify(reviewState(frontmatter)) : "";
+    const now = Object.hasOwn(frontmatter, "orbit_reviewers") || Object.hasOwn(frontmatter, "Reviewer") ? JSON.stringify(reviewersOf(frontmatter)) + JSON.stringify(reviewState(frontmatter) || {}) : "";
     const before = seen.get(path) ?? "";
     if (now) seen.set(path, now); else seen.delete(path);
     return now !== before;
@@ -864,7 +865,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   analyzed(path) {
     if (!path || inStore(path) || isPersonalTaskPath(path)) return false;
-    try { const file = this.app.vault.getAbstractFileByPath(path); return !["personal-tasks", "personal-board"].includes(file && this.app.metadataCache.getFileCache(file)?.frontmatter?.orbit_kind); }
+    try { const file = this.app.vault.getAbstractFileByPath(path); return !boardKindOf(path, file && this.app.metadataCache.getFileCache(file)?.frontmatter); }
     catch { return false; }
   }
   syncConfigPath() { try { return teamConfigPath(rootNames(this.app), "sync.json"); } catch { return ""; } }

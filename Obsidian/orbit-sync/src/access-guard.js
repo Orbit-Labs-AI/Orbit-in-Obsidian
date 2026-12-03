@@ -5,7 +5,8 @@ const { diffKeys } = require("../../orbit-collab-core/diff");
 const { inStore } = require("../../orbit-collab-core/store-layout");
 const { documentOwner, documentLogins } = require("../../orbit-collab-core/document-metadata");
 const reviewStateMod = require("../../orbit-collab-core/review-state");
-const { reviewState, bannerLine, withBanner, MOVES, VERDICTS } = reviewStateMod;
+const { reviewState, bannerLine, withBanner, legacyReview, legacyPatch, readCallout, MOVES, VERDICTS } = reviewStateMod;
+const MANAGED_NOTICE = "> [!info] 由 Orbit 自动维护，请在看板中编辑任务。";
 const canStep = (info, to, actor, asked) => reviewStateMod.canStepReview(info, to, actor, { requester: asked });
 const { mayResend } = require("../../orbit-core/collab/resend");
 const { REVIEW_OPTION_IDS } = require("../../orbit-core/collab/core-constants");
@@ -83,11 +84,13 @@ function notePolicy(text) {
   return { owner: documentOwner(fm) || "", permission: typeof fm.orbit_permission === "string" && fm.orbit_permission ? fm.orbit_permission : "team",
     editors: documentLogins(fm.orbit_editors), assignees: documentLogins(fm.orbit_assignees) };
 }
-function noteKind(text) {
+function noteKind(text, page = "") {
   const value = textOf(text);
   if (value === null) return "";
   const read = parsed(value);
-  return !read.span || read.refused || typeof read.frontmatter.orbit_kind !== "string" ? "" : read.frontmatter.orbit_kind;
+  if (!read.span || read.refused) return "";
+  if (Object.hasOwn(read.frontmatter, "orbit_kind")) return typeof read.frontmatter.orbit_kind === "string" ? read.frontmatter.orbit_kind : "";
+  return page && value.includes(MANAGED_NOTICE) ? boardKind(page) : "";
 }
 
 const rawBytes = value => (Buffer.isBuffer(value) ? value : Buffer.from(String(value), "utf8"));
@@ -101,31 +104,62 @@ function keyExempt(key, before, after, { actor = "", frontmatter = null, maintai
   return mayResend(actor, frontmatter && typeof frontmatter === "object" ? frontmatter : {}, maintainers);
 }
 
-function reviewMove(before, after, { actor, requester = "", decisionOf = null, path = "" }) {
-  if (!actor) return "";
+function askDecision(decisionOf, id) {
+  try { return typeof id === "string" && UUID.test(id) ? decisionOf?.(id) || null : null; } catch { return null; }
+}
+function askedRequester(requester, info) {
+  try { return typeof requester === "function" ? String(requester(info) || "") : String(requester || ""); } catch { return ""; }
+}
+function sameAs(after) {
+  const target = frontOf(after);
+  return text => { const made = frontOf(text); return !made.refused && sameValues(made.values, target.values) && made.body === target.body; };
+}
+function writtenMove(before, legacy, info, { state, actor, id, patch }) {
+  const planned = props.plan(before, legacy ? { patch } : {});
+  return planned.refused ? null : withBanner(planned.text, bannerLine(state, info.reviewers, actor, legacy ? "" : id, { legacy }));
+}
+function attachedDecision(before, legacy, info, id) {
+  const planned = props.plan(before, legacy ? { patch: { orbit_review_decision: id } } : {});
+  if (planned.refused) return null;
+  return legacy ? planned.text : withBanner(planned.text, bannerLine(info.state, info.reviewers, "", id));
+}
+function reviewContext(before, after, decisionOf, path) {
   const old = parsed(before), next = parsed(after);
-  if (!old.span || old.refused || !next.span || next.refused) return "";
-  const info = reviewState(old.frontmatter);
-  if (!info) return "";
-  const ask = id => { try { return typeof id === "string" && UUID.test(id) ? decisionOf?.(id) || null : null; } catch { return null; } };
-  const newDecision = id => replaceable(info.decisionId, ask) && pageDecision(ask(id), path);
-  const nextDecision = next.frontmatter.orbit_review_decision, target = frontOf(after);
-  const same = text => { const made = frontOf(text); return !made.refused && sameValues(made.values, target.values) && made.body === target.body; };
-  let asked = "";
-  try { asked = typeof requester === "function" ? String(requester(info) || "") : String(requester || ""); } catch { asked = ""; }
+  if (!old.span || old.refused || !next.span || next.refused) return null;
+  const legacy = legacyReview(old.frontmatter), info = reviewState(old.frontmatter, { callout: readCallout(before) });
+  if (!info) return null;
+  const ask = id => askDecision(decisionOf, id);
+  return {
+    info, ask, same: sameAs(after),
+    newDecision: id => replaceable(info.decisionId, ask) && pageDecision(ask(id), path),
+    nextDecision: (legacy ? next.frontmatter.orbit_review_decision : readCallout(after)?.decisionId) || undefined,
+    written: move => writtenMove(before, legacy, info, move),
+    attached: id => attachedDecision(before, legacy, info, id),
+  };
+}
+function stepMove(context, actor, asked) {
+  const { info, nextDecision } = context;
   for (const to of MOVES[info.state] || []) {
     if (!canStep(info, to, actor, asked)) continue;
-    const patch = { orbit_review: to, ...(to === "revised" || to === "pending" ? { orbit_review_round: info.round + 1 } : {}), status: to === "approved" ? undefined : "review" };
-    if (VERDICTS.includes(to) && nextDecision !== (info.decisionId || undefined)) { if (!newDecision(nextDecision)) continue; patch.orbit_review_decision = nextDecision; }
-    const planned = props.plan(before, { patch });
-    if (planned.refused) continue;
-    if (same(withBanner(planned.text, bannerLine(to, info.reviewers, actor)))) return to;
-  }
-  if (nextDecision !== (info.decisionId || undefined) && newDecision(nextDecision) && (info.authors.includes(actor) || ((!info.authors.length || info.reviewers.includes(actor)) && ask(nextDecision)?.owner === actor))) {
-    const planned = props.plan(before, { patch: { orbit_review_decision: nextDecision } });
-    if (!planned.refused && same(planned.text)) return "request";
+    let id = info.decisionId || undefined;
+    if (VERDICTS.includes(to) && nextDecision !== id) { if (!context.newDecision(nextDecision)) continue; id = nextDecision; }
+    const text = context.written({ state: to, actor, id, patch: legacyPatch(to, info.round, id) });
+    if (text !== null && context.same(text)) return to;
   }
   return "";
+}
+function requestMove(context, actor) {
+  const { info, nextDecision } = context;
+  if (nextDecision === (info.decisionId || undefined) || !context.newDecision(nextDecision)) return "";
+  const allowed = info.authors.includes(actor) || ((!info.authors.length || info.reviewers.includes(actor)) && context.ask(nextDecision)?.owner === actor);
+  const text = allowed ? context.attached(nextDecision) : null;
+  return text !== null && context.same(text) ? "request" : "";
+}
+function reviewMove(before, after, { actor, requester = "", decisionOf = null, path = "" }) {
+  if (!actor) return "";
+  const context = reviewContext(before, after, decisionOf, path);
+  if (!context) return "";
+  return stepMove(context, actor, askedRequester(requester, context.info)) || requestMove(context, actor);
 }
 
 function pageDecision(decision, path) {

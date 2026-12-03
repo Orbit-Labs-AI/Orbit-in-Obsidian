@@ -1327,7 +1327,10 @@ class OrbitBoardPlugin extends Plugin {
   reviewPageChanged(path, frontmatter) {
     if (!path) return;
     let signature = "";
-    try { signature = frontmatter ? JSON.stringify(require("../../orbit-collab-core/review-state").reviewState(frontmatter) || "") : ""; } catch { signature = ""; }
+    try {
+      const { reviewState, reviewersOf } = require("../../orbit-collab-core/review-state"), reviewers = frontmatter ? reviewersOf(frontmatter) : [];
+      signature = reviewers.length ? JSON.stringify([reviewers, reviewState(frontmatter) || ""]) : "";
+    } catch { signature = ""; }
     if ((this.reviewSignatures.get(path) || "") === signature || (!signature && !this.reviewSignatures.has(path))) return;
     if (signature) this.reviewSignatures.set(path, signature); else this.reviewSignatures.delete(path);
     clearTimeout(this.reviewTimer);

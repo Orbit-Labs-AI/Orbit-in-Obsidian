@@ -19,6 +19,27 @@ The existing dev.6–dev.10, dev.12, dev.15 and dev.16 entries below correspond 
 - [0.1.0-dev.7 — 2026-11-14](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.1.0-dev.7), tag commit `de4b279e924bb4e084e61903cf16ccf938dedd04`.
 - [0.1.0-dev.6 — 2026-11-11](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.1.0-dev.6), tag commit `7f999be5cc8cf3a64783e6848a74156ba2ca2475`.
 
+### Development build 0.1.0-dev.17 (in development, not published)
+
+The page property model of 0.1.0 (2026-12-03). Suite build `0.0.9+2026.12.03-dev.17` (Identity's `BUILD` is `2026.12.03-dev.17`); plugin versions stay those of 0.0.9. Until a maintainer migrates the vault once, every page that earlier builds wrote keeps working for them.
+
+#### Changed
+
+- **Seven properties on a Human page.** `added`, `updated`, `Author`, `Owner`, `Agent`, `Reviewer` and `Types`. `Author` lists whoever created or edited the page; `agent` is the one identity of agent-written pages for people. `Owner` is the one person in charge: the creator, or the operator when an agent creates the page. `Agent` reads `<Harness> · <Model>`, such as `Pi · Opus 5.5` (earlier values like `claude-code:claude-opus-5-5` become `Claude Code · Opus 5.5`). `Reviewer` names people only. `Types` is `State`, `Changelog`, `Log`, `Research` or `Summary`.
+- **No plugin state in a page's properties.** A review's state, round and decision live in its review decision and in the first line of the page: `> [!<type>|orbit-review-<decision id>] Agent 撰写 · …`, whose type follows the state (red while it waits, yellow when changes are requested, blue when revised, green when approved). Board pages are recognized by their path, without `orbit_kind`, `orbit_member` or `orbit_folder_token`. New pages get `Owner` instead of `orbit_owner`; new task and board pages carry `added`, `updated`, `Author: []` and `Owner` only.
+- **Orbit Split View reads `Types`.** `Log` and `Changelog` place a page in the 日志 view, `Research` and `Summary` in the Agent 文档 view; `State` keeps a page in the main view even inside such a folder. Marking a page as a log or an agent doc writes `Types`; the `orbit/log` and `orbit/agent` tags still count until the migration.
+- **Fewer generated files.** The store writes a README only in its root. Settled history moves into packs sooner: closed decisions and resolved threads after 7 days (3 under pressure), deleted records after 3 days (1) even when their decision was still open, and Identity compacts once a day as well as after start.
+
+#### Added
+
+- **`document.owner`** hands a page to another member: its owner may, a maintainer always may.
+- **`document.create` takes `authorship`**: `agent` (default) writes `Author: [agent]`, `operator` writes the operator, for a page that people go on to edit.
+- **The one-time migration.** `document.normalizeAll` with `final: true` (dry run first, applied by a maintainer once every device runs this build) moves `orbit_owner` to `Owner` and `orbit_reviewers` to `Reviewer`, removes `origin`, `status`, the review keys and the board keys, turns the `orbit/log` and `orbit/agent` tags into `Types`, and colors each review line with its decision's hook. **Maintenance** lists the store folders' generated READMEs for removal once no recent device runs an earlier build.
+
+#### Compatibility
+
+- Until the migration, Identity, Board, Notify, Orbit Sync's guard and Split View read both forms, keep the earlier keys of existing pages as they are, and review a page that earlier builds review (`origin: agent` with `orbit_reviewers`) the earlier way, so members on 0.1.0-dev.16 see the same reviews and boards. `orbit_notify_round` stays a page property for now.
+
 ### Development build 0.1.0-dev.16
 
 Diagnostics follow-up (2026-12-03). Suite build `0.0.9+2026.12.03-dev.16` (Identity's `BUILD` is `2026.12.03-dev.16`); every plugin is rebuilt with the new stamp, and plugin versions stay those of 0.0.9. Members see no change.

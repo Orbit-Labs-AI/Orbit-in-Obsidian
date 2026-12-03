@@ -136,6 +136,7 @@ const {
   propertyValue,
   setKindTag,
   tagKindOf,
+  typeOf,
   toSection,
 } = require('./classifier');
 const {
@@ -345,6 +346,7 @@ class SplitExplorerCorePlugin extends Plugin {
         && (this.app.viewRegistry.isExtensionRegistered(file.extension) || Boolean(this.app.vault.getConfig('showUnsupportedFiles'))),
       hiddenDefault: (item) => this.hiddenDefaultSection(item.path),
       readTagKind: (file) => tagKindOf(this.app.metadataCache.getFileCache(file)?.frontmatter),
+      readType: (file) => typeOf(this.app.metadataCache.getFileCache(file)?.frontmatter),
       isStoreRoot: (path) => {
         if (this.suite?.isStoreRoot) return Boolean(this.suite.isStoreRoot(path));
         const hs = this.historyStore;

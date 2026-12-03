@@ -51,7 +51,7 @@ function computeReminders({ actor, tasks = [], decisions = [], ballots = [], com
   }
   const memberIds = members.map(member => member?.id).filter(Boolean);
   const rows = [], assignedDocuments = assignedDocumentsOf(tasks, actor);
-  const reviews = pages.filter(page => typeof page?.path === "string").map(page => ({ page, info: reviewState(page.frontmatter) })).filter(({ info }) => info);
+  const reviews = pages.filter(page => typeof page?.path === "string").map(page => ({ page, info: page.info || reviewState(page.frontmatter) })).filter(({ info }) => info);
   const reviewed = new Set(reviews.filter(({ info }) => info.reviewers.includes(actor)).map(({ page }) => page.path));
   const converted = new Set([...convertedMentions(tasks), ...decisions.map(r => r.values?.taskId).filter(Boolean)]);
   const reviewDecisions = new Set(reviews.map(({ info }) => info.decisionId).filter(Boolean));
@@ -146,9 +146,10 @@ const ONBOARDING_KEY = "onboarding.v1";
 const SERVICE_EVENTS = Object.freeze(["orbit-workspace:changed", "orbit-collab:changed", "orbit-identity:changed", "orbit-comments:changed", "orbit-identity:lifecycle"]);
 const INPUT_EVENTS = Object.freeze(["orbit-moves:changed", "orbit-reviews:changed"]);
 const VAULT_EVENTS = Object.freeze(["create", "delete", "rename"]);
-const REVIEW_KEYS = Object.freeze(["origin", "status", "orbit_reviewers", "orbit_review", "orbit_review_round", "orbit_review_decision", "Author", "orbit_author"]);
+const REVIEW_KEYS = Object.freeze(["origin", "status", "orbit_reviewers", "orbit_review", "orbit_review_round", "orbit_review_decision", "Reviewer", "Author", "orbit_author"]);
 
 const messageOf = error => error?.message || String(error);
+const openLegacyReview = frontmatter => frontmatter?.origin === "agent" && frontmatter.status === "review" && Object.hasOwn(frontmatter, "orbit_reviewers");
 const unrefTimer = timer => { timer?.unref?.(); return timer; };
 function settledWithin(promise, limitMs) {
   let timer = null;
@@ -201,7 +202,7 @@ class ReminderService {
     for (const event of VAULT_EVENTS) listen(this.app.vault, event, () => this.inputsChanged());
     listen(this.app.workspace, "orbit-notify:changed", () => { this.syncVisibility(); this.schedule(); });
     listen(this.app.metadataCache, "changed", (file, _data, cache) => {
-      if (this.reviewPaths.has(file?.path) || (cache?.frontmatter && Object.hasOwn(cache.frontmatter, "orbit_reviewers"))) this.schedule();
+      if (this.reviewPaths.has(file?.path) || (cache?.frontmatter && (Object.hasOwn(cache.frontmatter, "orbit_reviewers") || Object.hasOwn(cache.frontmatter, "Reviewer")))) this.schedule();
     });
     this.status = this.plugin.addStatusBarItem();
     this.status.addClass?.("orbit-identity-reminders"); this.syncVisibility();
@@ -289,16 +290,26 @@ class ReminderService {
     return computeReminders({ actor: api.getActor(), tasks, decisions: api.list("decision"), ballots: api.list("ballot"), comments: api.list("comment"), members: api.getMembers(), documentTopic, pages,
       team: api.team?.() || {}, bound, now: new Date(now) });
   }
+  reviewRows(review) {
+    const workspace = this.plugin.workspaceService;
+    return review.list().filter(row => row.state !== "approved" && workspace.allowedSource(row.path) && !archivedPath(row.path, this.app))
+      .map(row => ({ path: row.path, info: row, frontmatter: {} })).sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  }
   reviewPages() {
-    const workspace = this.plugin.workspaceService, cache = this.app.metadataCache, review = this.plugin.reviewService, pages = [];
+    const review = this.plugin.reviewService;
+    if (typeof review?.list === "function" && typeof review.describe === "function") return this.reviewRows(review);
+    return this.legacyReviewPages(review);
+  }
+  legacyReviewPages(review) {
+    const workspace = this.plugin.workspaceService, cache = this.app.metadataCache, pages = [];
     const frontmatterOf = file => (typeof review?.frontmatterOf === "function" ? review.frontmatterOf(file) : cache?.getFileCache?.(file)?.frontmatter);
     const documents = typeof review?.pageFiles === "function" && typeof workspace.documents?.get === "function"
       ? review.pageFiles().map(file => workspace.documents.get(file.path)).filter(Boolean)
       : workspace.documents?.values?.() || [];
+    const listed = (path, file) => this.app.vault.getAbstractFileByPath(path) === file && workspace.allowedSource(path) && !archivedPath(path, this.app);
     for (const doc of documents) {
       const path = doc?.source?.path, file = doc?.file, frontmatter = file && file.path === path ? frontmatterOf(file) : null;
-      if (frontmatter?.origin !== "agent" || frontmatter.status !== "review" || !Object.hasOwn(frontmatter, "orbit_reviewers")) continue;
-      if (this.app.vault.getAbstractFileByPath(path) !== file || !workspace.allowedSource(path) || archivedPath(path, this.app)) continue;
+      if (!openLegacyReview(frontmatter) || !listed(path, file)) continue;
       pages.push({ path, frontmatter: Object.fromEntries(REVIEW_KEYS.filter(key => Object.hasOwn(frontmatter, key)).map(key => [key, frontmatter[key]])) });
     }
     return pages.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));

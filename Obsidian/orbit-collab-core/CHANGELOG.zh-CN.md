@@ -19,6 +19,27 @@
 - [0.1.0-dev.7 — 2026-11-14](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.1.0-dev.7)，标签提交 `de4b279e924bb4e084e61903cf16ccf938dedd04`。
 - [0.1.0-dev.6 — 2026-11-11](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.1.0-dev.6)，标签提交 `7f999be5cc8cf3a64783e6848a74156ba2ca2475`。
 
+### 开发版 0.1.0-dev.17（开发中，未发布）
+
+0.1.0 的页面属性模型（2026-12-03）。套件构建 `0.0.9+2026.12.03-dev.17`（Identity 的 `BUILD` 为 `2026.12.03-dev.17`）；插件版本号保持 0.0.9 时的版本。在维护者对库做一次迁移之前，早先版本写下的页面在早先版本中照常可用。
+
+#### 变更
+
+- **人工区页面只有七个属性。** `added`、`updated`、`Author`、`Owner`、`Agent`、`Reviewer` 和 `Types`。`Author` 列出创建或编辑过页面的人；Agent 写给人看的页面统一用 `agent` 这一个身份。`Owner` 是唯一的负责人：创建者；由 Agent 创建时是操作者。`Agent` 写作 `<Harness> · <Model>`，例如 `Pi · Opus 5.5`（早先的 `claude-code:claude-opus-5-5` 会变成 `Claude Code · Opus 5.5`）。`Reviewer` 只写人。`Types` 取 `State`、`Changelog`、`Log`、`Research` 或 `Summary`。
+- **页面属性里不再放插件状态。** 审阅的状态、轮次和决策保存在审阅决策中，并体现在页面第一行：`> [!<类型>|orbit-review-<决策 ID>] Agent 撰写 · …`，类型随状态变化（等待审阅为红色，要求修改为黄色，已修改为蓝色，已通过为绿色）。看板页面按路径识别，不再需要 `orbit_kind`、`orbit_member` 或 `orbit_folder_token`。新页面写 `Owner`，不再写 `orbit_owner`；新的任务页和看板页只有 `added`、`updated`、`Author: []` 和 `Owner`。
+- **Orbit Split View 读取 `Types`。** `Log` 和 `Changelog` 让页面进入「日志」视图，`Research` 和 `Summary` 进入「Agent 文档」视图；`State` 让页面留在主视图，即使它在这类文件夹里。把页面标为日志或 Agent 文档会写入 `Types`；迁移之前，`orbit/log` 和 `orbit/agent` 标签仍然有效。
+- **生成的文件更少。** 存储只在根目录写 README。已了结的历史更早打包：已关闭的决策和已解决的讨论 7 天后（容量紧张时 3 天），已删除的记录 3 天后（1 天），即使其中的决策尚未关闭；Identity 除启动后外每天也会压缩一次。
+
+#### 新增
+
+- **`document.owner`** 把页面转交给另一位成员：负责人可以转交，维护者随时可以。
+- **`document.create` 接受 `authorship`**：`agent`（默认）写 `Author: [agent]`；`operator` 写操作者，用于之后由人继续编辑的页面。
+- **一次性迁移。** `document.normalizeAll` 加 `final: true`（先试运行；在每台设备都运行本版本后由维护者执行一次）把 `orbit_owner` 改为 `Owner`，把 `orbit_reviewers` 改为 `Reviewer`，删除 `origin`、`status`、审阅字段和看板字段，把 `orbit/log` 和 `orbit/agent` 标签改为 `Types`，并按决策给每条审阅提示行加上钩子和颜色。在没有近期设备运行更早版本后，**维护**会列出存储各文件夹中自动生成的 README 供删除。
+
+#### 兼容
+
+- 迁移之前，Identity、Board、Notify、Orbit Sync 的提交检查和 Split View 都同时读取两种写法，保留现有页面中的早先字段，并按早先方式处理早先版本审阅的页面（带 `orbit_reviewers` 的 `origin: agent` 页面），因此仍在 0.1.0-dev.16 的成员看到的审阅和看板与之前相同。`orbit_notify_round` 暂时仍是页面属性。
+
 ### 开发版 0.1.0-dev.16
 
 诊断跟进（2026-12-03）。套件构建 `0.0.9+2026.12.03-dev.16`（Identity 的 `BUILD` 为 `2026.12.03-dev.16`）；每个插件都以新的标识重新构建，插件版本号保持 0.0.9 时的版本。成员看不到变化。

@@ -5,6 +5,7 @@ const { displayName, plainText, plainTitle, reviewPagePath, documentLifecycle } 
 const { archivedPath, protectedPath, safePath, hiddenPath } = require("../../orbit-collab-core/markdown");
 const { inStore } = require("../../orbit-collab-core/store-layout");
 const { isPersonalTaskPath } = require("../../orbit-collab-core/personal-tasks");
+const { boardKindOf } = require("../../orbit-collab-core/properties");
 const { sameText } = require("../../orbit-collab-core/activity");
 const { decisionState } = require("../../orbit-core/collab/decisions-tally");
 const { validLogin } = require("../../orbit-core/runtime/login");
@@ -158,7 +159,7 @@ class BulletinView extends ItemView {
     this.body = kit.el(root, "div", "orbit-notify-bulletin-body");
     this.statsHost = kit.el(root, "div", "orbit-notify-bulletin-stats");
     this.body.hidden = this.mode === "stats"; this.statsHost.hidden = this.mode !== "stats";
-    this.surface = loading().loadSurface(this.body, { skeleton: { shape: "rows", count: BULLETIN_SKELETON_ROWS, avatar: true }, render: (host, loaded) => this.drawRead(loaded),
+    this.surface = loading().loadSurface(this.body, { skeleton: { shape: "rows", count: BULLETIN_SKELETON_ROWS, avatar: true }, render: (_host, loaded) => this.drawRead(loaded),
       label: t("Loading team activity…"), retry: () => this.read() });
     this.feedHost = this.surface.content;
     this.loads = loadState().createLoadState({ value, onChange: snapshot => this.surface?.update(snapshot) });
@@ -609,7 +610,7 @@ class BulletinView extends ItemView {
     const time = kit.cell(node, "mod-num orbit-notify-feed-time", kit.relativeTime(row.at));
     time.dataset.at = String(row.at); time.title = new Date(row.at).toLocaleString(language());
     const actions = [];
-    if (said.changes) actions.push(["git-compare", "View changes", "changes", (event, button) => this.act(() => this.plugin.openBulletinChanges(row, this.data?.since), button)]);
+    if (said.changes) actions.push(["git-compare", "View changes", "changes", (_event, button) => this.act(() => this.plugin.openBulletinChanges(row, this.data?.since), button)]);
     if (said.open === true) actions.push(["arrow-up-right", "Open", "open", (event, button) => this.activate(row, event, button)]);
     if (actions.length) {
       const bar = kit.cell(node, "mod-actions orbit-notify-feed-actions");
@@ -624,7 +625,10 @@ class BulletinView extends ItemView {
     return node;
   }
   agentPage(path) {
-    try { const file = this.app.vault.getAbstractFileByPath(path); return Boolean(file && this.app.metadataCache.getFileCache(file)?.frontmatter?.origin === "agent"); } catch { return false; }
+    try {
+      const file = this.app.vault.getAbstractFileByPath(path), { agentAuthored } = require("../../orbit-collab-core/document-metadata");
+      return Boolean(file && agentAuthored(this.app.metadataCache.getFileCache(file)?.frontmatter));
+    } catch { return false; }
   }
   toggle(row, node) {
     const open = !this.expanded.has(row.key);
@@ -802,7 +806,7 @@ class Bulletin {
       catch { return false; }
     };
     const plain = path => typeof path === "string" && safePath(path, "") && !hiddenPath(path) && !protectedPath(path) && !archivedPath(path, this.app) && !inStore(path) && !isPersonalTaskPath(path);
-    const kept = path => { try { const file = vault.getAbstractFileByPath(path); return ["personal-tasks", "personal-board"].includes(file && this.app.metadataCache.getFileCache(file)?.frontmatter?.orbit_kind); } catch { return false; } };
+    const kept = path => { try { const file = vault.getAbstractFileByPath(path); return Boolean(boardKindOf(path, file && this.app.metadataCache.getFileCache(file)?.frontmatter)); } catch { return false; } };
     const shown = (path, gone = false) => plain(path) && (gone || (this.allowed(path, api) && !kept(path)));
     const pages = feed.placeRows(feed.pageRows(commits), { exists, resolve, fate, arrived, shown });
     const attachments = feed.attachmentRows(files, { exists, resolve, shown: path => plain(path) && !ORBIT_FILES.has(path.split("/").at(-1)), since: base ? 0 : since });

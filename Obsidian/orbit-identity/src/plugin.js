@@ -60,13 +60,13 @@ const { getStoreStatus, migrateStoreLayout, onLayoutSwitched, tidyLegacyStore, c
 const { dispatchRequest } = require("./request-router");
 
 const POLL_MS = 60000, STORE_EVENT_DELAY_MS = 400, FRESH_MS = 2000;
-const COMPACT_DELAY_MS = 120000, COMPACT_RETRY_MS = 3600000;
+const COMPACT_DELAY_MS = 120000, COMPACT_RETRY_MS = 3600000, COMPACT_DAILY_MS = 86400000;
 const CAPACITY_WARNINGS = Object.freeze({
   near: "The shared log is filling up: {active} of {limit} active entries. Resolve finished threads and close old decisions; Orbit then moves settled history into packs.",
   full: "The shared log has reached 50,000 active entries. Resolve finished threads, close old decisions, or delete what you no longer need; Orbit then moves settled history into packs. If this keeps happening, look for a tool writing in a loop.",
   files: "The journal folder holds more than 100,000 files. Orbit keeps working, but loading slows down; resolve finished threads and close old decisions so settled history can move into packs.",
 });
-const BUILD = "2026.12.03-dev.16";
+const BUILD = "2026.12.03-dev.17";
 const DEVICE_KEY = "orbit-identity-device";
 const DEVICE_RETRY_MS = 300000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -625,7 +625,7 @@ class OrbitIdentityPlugin extends Plugin {
   }
 
   startDocumentUi() {
-    this.registerEvent(this.app.workspace.on("editor-menu", (menu, editor, info) => {
+    this.registerEvent(this.app.workspace.on("editor-menu", (menu, _editor, info) => {
       const file = info?.file;
       if (this.policyTarget(file)) menu.addItem((item) => item.setTitle(t("Set priority and permission")).setIcon("flag").onClick(() => this.openDocumentPolicy(file)));
     }));
@@ -856,10 +856,14 @@ class OrbitIdentityPlugin extends Plugin {
     if (typeof this.journal.capacity !== "function") return;
     const capacity = this.journal.capacity(), now = Date.now(), count = value => value.toLocaleString(this.settings.language);
     this.setIssue("capacity", capacity.warning ? new Error(t(CAPACITY_WARNINGS[capacity.warning], { active: count(capacity.active), limit: count(capacity.limit) })) : null);
+    if (this.compactionDue(capacity, now) && !this.compacting) void this.compact().catch(() => {});
+  }
+
+  compactionDue(capacity, now) {
     if (this.compactAt === undefined) this.compactAt = now + COMPACT_DELAY_MS;
-    const due = this.lastCompaction === undefined ? now >= this.compactAt
-      : (this.compactionFailed || capacity.active >= capacity.limit * 0.8) && now - this.lastCompaction >= COMPACT_RETRY_MS;
-    if (due && !this.compacting) void this.compact().catch(() => {});
+    if (this.lastCompaction === undefined) return now >= this.compactAt;
+    const since = now - this.lastCompaction, pressed = this.compactionFailed || capacity.active >= capacity.limit * 0.8;
+    return (pressed && since >= COMPACT_RETRY_MS) || since >= COMPACT_DAILY_MS;
   }
 
   async compact() {
@@ -1487,7 +1491,7 @@ class OrbitIdentityPlugin extends Plugin {
       const isAgentSection = section === "agent" || section === null;
       const payload = isAgentSection
         ? { added, updated: added }
-        : { added, updated: added, Author: [actor], orbit_owner: actor };
+        : { added, updated: added, Author: [actor], Owner: actor };
       const contents = `${properties.serialize(payload)}\n`;
       return await vault.create(path, contents);
     } finally {
@@ -1548,7 +1552,8 @@ class OrbitIdentityPlugin extends Plugin {
     for (const file of this.app.vault.getMarkdownFiles?.() || []) {
       if (file.name !== "任务与待办.md") continue;
       const fm = this.app.metadataCache?.getFileCache?.(file)?.frontmatter;
-      if (fm?.orbit_kind === "personal-tasks" && fm.orbit_member === login) return file;
+      if (Object.hasOwn(fm || {}, "orbit_member") ? fm.orbit_kind === "personal-tasks" && fm.orbit_member === login
+        : file.parent?.name?.toLowerCase().endsWith(`(@${login})`)) return file;
     }
     return null;
   }

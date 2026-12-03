@@ -319,6 +319,8 @@ function stripBlockquotePrefix(line) {
   return { depth, text: line.slice(m[0].length) };
 }
 
+const MANAGED_PAGE = /^(?:<!-- orbit-tasks:begin -->|> \[!info\] 由 Orbit 自动维护，请在看板中编辑任务。)\r?$/m;
+
 function relinkMoved(text, from, to, { exists, moved = (path) => path }) {
   const oldDir = parentOf(from), newDir = parentOf(to);
   if (oldDir === newDir || typeof text !== 'string') return text;
@@ -347,6 +349,7 @@ function relinkMoved(text, from, to, { exists, moved = (path) => path }) {
     const end = lines.findIndex((line, index) => index > 0 && /^(---|\.\.\.)\s*$/.test(trimCr(line)));
     if (end > 0 && lines.slice(1, end).some((line) => /^orbit_kind:\s*["']?(?:tasks|personal-(?:tasks|board))["']?\s*$/.test(trimCr(line)))) return text;
   }
+  if (MANAGED_PAGE.test(text)) return text;
   let fence = null, fenceQuoteDepth = 0, front = trimCr(lines[0]) === '---', math = false, inRemark = false, indented = false, blank = true;
   for (let index = 0; index < lines.length; index++) {
     const rawLine = lines[index];

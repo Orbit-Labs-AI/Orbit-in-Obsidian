@@ -8,6 +8,7 @@ const { within, hiddenPath, archivedPath, protectedPath, mentionSpans, digest } 
 const { documentAuthors, documentOwner, canonicalAuthors, documentPolicy, documentLogins } = require("./document-metadata");
 const { renderPerson, pickMembers, MentionSuggest, personColor, personTitle } = require("./people");
 const props = require("./properties");
+const { legacyReview, reviewState, recolor } = require("./review-state");
 const { todayIso: localDate } = require("../orbit-core/runtime/dates");
 const { MemberFolders, documentPermission } = require("./member-folders");
 const { canEdit, assertCanEdit } = require("./permissions");
@@ -22,8 +23,9 @@ const SPLIT_VIEW_LOAD_WAIT_MS = 30000;
 
 const has = (fm, key) => Object.prototype.hasOwnProperty.call(fm, key);
 const hasAttribution = fm => ["Author", "orbit_author", "author", "authors"].some(key => has(fm, key));
-const managedKind = fm => ["personal-tasks", "personal-board"].includes(fm?.orbit_kind);
-const authorRevision = fm => JSON.stringify(["Author", "orbit_author", "author", "authors", "orbit_owner"].map(key => [key, has(fm, key), fm[key]]));
+const managedKind = (fm, path = "") => Boolean(props.boardKindOf(path, fm));
+const hasOwner = fm => has(fm, "Owner") || has(fm, "orbit_owner");
+const authorRevision = fm => JSON.stringify(["Author", "orbit_author", "author", "authors", "Owner", "orbit_owner"].map(key => [key, has(fm, key), fm[key]]));
 const drawing = (path, fm) => /\.excalidraw\.md$/i.test(path || "") || (fm != null && has(fm, "excalidraw-plugin"));
 const dateText = value => value instanceof Date && !Number.isNaN(value.getTime()) ? value.toISOString().slice(0, 10) : String(value ?? "");
 const loginOf = value => typeof value === "string" ? value.trim().replace(/^@/, "").toLowerCase() : "";
@@ -44,15 +46,37 @@ function authorsUnreadable(fm) {
   if (!has(fm, "Author") && ["author", "authors"].some(key => has(fm, key))) return true;
   try { canonicalAuthors(fm); return false; } catch { return true; }
 }
-function contributedProperties(fm, actor, today, { people = true } = {}) {
-  if (!fm || typeof fm !== "object" || Array.isArray(fm) || managedKind(fm) || drawing("", fm)) return null;
+function assertNormalizeArgs({ dryRun, final, folder, limit }) {
+  const flags = [dryRun, final].every(value => typeof value === "boolean");
+  if (flags && typeof folder === "string" && (limit === undefined || (Number.isInteger(limit) && limit > 0))) return;
+  throw new Error(t("document.normalizeAll takes dryRun (true or false), final (true or false), folder (a vault folder) and limit (a positive whole number)."));
+}
+function finalCallout(text, result, final) {
+  if (!final || result.refused) return result;
+  const fm = props.parse(text).frontmatter, info = legacyReview(fm) ? reviewState(fm) : null;
+  if (!info) return result;
+  const next = recolor(result.text, info.state, info.decisionId);
+  if (next === result.text) return result;
+  return { ...result, text: next, changed: next !== text, changes: [...result.changes, { key: null, what: "callout" }] };
+}
+function ownerTarget(to, members) {
+  const next = loginOf(to);
+  if (!validLogin(next) || next === props.AGENT_ID || !members.some(member => member.id === next)) throw new Error(t("Select a registered member."));
+  return next;
+}
+function assertOwnerChange(fm, owner, actor, admin) {
+  if (admin || owner === actor || (!owner && canonicalAuthors(fm).includes(actor))) return;
+  throw new Error(t("Only the page's owner or a maintainer can hand the page to another member."));
+}
+function contributedProperties(fm, actor, today, { people = true, path = "" } = {}) {
+  if (!fm || typeof fm !== "object" || Array.isArray(fm) || managedKind(fm, path) || drawing(path, fm)) return null;
   const next = { ...fm }; let changed = false;
   if (people && !authorsUnreadable(fm)) {
     const authors = canonicalAuthors(fm);
     if (!authors.includes(actor)) {
       next.Author = [...authors, actor]; changed = true;
       const owner = documentOwner(fm);
-      if (!has(fm, "orbit_owner") && owner) next.orbit_owner = owner;
+      if (!hasOwner(fm) && owner) next.Owner = owner;
     }
   }
   if (dateText(fm.updated) !== today) { next.updated = today; changed = true; }
@@ -76,12 +100,12 @@ function revertedFrontmatter(fm, end, applied, actor, nextChar = "") {
     if (has(before, "updated")) next.updated = dateText(before.updated); else delete next.updated;
     touched = true;
   }
-  for (const key of ["added", "orbit_owner"]) {
+  for (const key of ["added", "Owner"]) {
     if (!has(before, key) && has(wrote, key) && has(next, key) && dateText(next[key]) === dateText(wrote[key])) { delete next[key]; touched = true; }
   }
   if (!touched) return null;
   if (!Object.keys(next).length && !applied.front) return { to: end + (nextChar === "\n" ? 1 : 0), insert: "" };
-  return { patch: Object.fromEntries(["Author", "updated", "added", "orbit_owner"].filter(key => has(fm, key) || has(next, key))
+  return { patch: Object.fromEntries(["Author", "updated", "added", "Owner"].filter(key => has(fm, key) || has(next, key))
     .map(key => [key, has(next, key) ? next[key] : undefined])) };
 }
 function frontmatterEnd(doc) {
@@ -752,7 +776,7 @@ class IdentityExtension {
         if (!cm || !Transaction) return null;
         const liveText = cm.state.doc.toString();
         const liveRead = props.parse(liveText);
-        if (liveRead.refused || managedKind(liveRead.frontmatter) || drawing(path, liveRead.frontmatter)) return null;
+        if (liveRead.refused || managedKind(liveRead.frontmatter, path) || drawing(path, liveRead.frontmatter)) return null;
         const patch = patchFn(liveRead.frontmatter);
         if (!patch) return null;
         const result = props.plan(liveText, { section, location: this.locationOf(path), path, patch });
@@ -764,31 +788,31 @@ class IdentityExtension {
         return result;
       };
       if (agent) {
-        if (!managedKind(fm) && !drawing(path, fm) && (!has(fm, "added") || !has(fm, "updated")) && current()) {
-          const live = await tryEditorInject(properties => managedKind(properties) ? null : dates(properties));
+        if (!managedKind(fm, path) && !drawing(path, fm) && (!has(fm, "added") || !has(fm, "updated")) && current()) {
+          const live = await tryEditorInject(properties => managedKind(properties, path) ? null : dates(properties));
           if (!live) {
             this.plugin.workspaceService.assertWrite();
             await this.rewrite(file, properties => {
               if (!current()) throw new Error(t("The created note or identity changed before attribution."));
-              return managedKind(properties) ? null : dates(properties);
+              return managedKind(properties, path) ? null : dates(properties);
             });
           }
         }
-      } else if (!hasAttribution(fm) && !managedKind(fm) && !drawing(path, fm)) {
+      } else if (!hasAttribution(fm) && !managedKind(fm, path) && !drawing(path, fm)) {
         if (!current()) return;
         const written = await tryEditorInject(properties => {
-          if (hasAttribution(properties) || managedKind(properties)) return null;
-          return { Author: [actor], ...(has(properties, "orbit_owner") ? {} : { orbit_owner: actor }), ...dates(properties) };
+          if (hasAttribution(properties) || managedKind(properties, path)) return null;
+          return { Author: [actor], ...(hasOwner(properties) ? {} : { Owner: actor }), ...dates(properties) };
         }) || await (async () => {
           this.plugin.workspaceService.assertWrite();
           return this.rewrite(file, properties => {
             if (!current()) throw new Error(t("The created note or identity changed before attribution."));
             this.plugin.workspaceService.assertWrite();
-            if (hasAttribution(properties) || managedKind(properties)) return null;
-            return { Author: [actor], ...(has(properties, "orbit_owner") ? {} : { orbit_owner: actor }), ...dates(properties) };
+            if (hasAttribution(properties) || managedKind(properties, path)) return null;
+            return { Author: [actor], ...(hasOwner(properties) ? {} : { Owner: actor }), ...dates(properties) };
           });
         })();
-        if (written) await this.plugin.workspaceService.audit({ action: "new-note-attribution", actor, path, after: { Author: [...written.frontmatter.Author], orbit_owner: documentOwner(written.frontmatter) } });
+        if (written) await this.plugin.workspaceService.audit({ action: "new-note-attribution", actor, path, after: { Author: [...written.frontmatter.Author], Owner: documentOwner(written.frontmatter) } });
       }
     } finally { if (!retry && this.localCreates.get(path) === intent) this.clearIntent(path); }
   }
@@ -807,8 +831,8 @@ class IdentityExtension {
       const section = this.sectionOf(path);
       if (!section) return data;
       if (section === "agent") { intent.injected = { agent: true }; return `${props.serialize({ added: date, updated: date })}${data}`; }
-      intent.injected = { Author: [actor], orbit_owner: actor };
-      return `${props.serialize({ added: date, updated: date, Author: [actor], orbit_owner: actor })}${data}`;
+      intent.injected = { Author: [actor], Owner: actor };
+      return `${props.serialize({ added: date, updated: date, Author: [actor], Owner: actor })}${data}`;
     } catch { return data; }
   }
   creationTarget(path, actor) {
@@ -837,7 +861,7 @@ class IdentityExtension {
   async restoreCreation(file, intent) {
     const actor = intent.actor, agent = Boolean(intent.injected?.agent), path = file.path;
     const current = () => !this.disposed && this.plugin.getActor() === actor && file.path === path && this.app.vault.getAbstractFileByPath(path) === file && this.allowed(path);
-    const lost = fm => !managedKind(fm) && (!has(fm, "added") || !has(fm, "updated") || (!agent && !hasAttribution(fm)));
+    const lost = fm => !managedKind(fm, path) && (!has(fm, "added") || !has(fm, "updated") || (!agent && !hasAttribution(fm)));
     if (!current()) return;
     const read = props.parse(await this.app.vault.read(file));
     if (read.refused || !lost(read.frontmatter) || !current()) return;
@@ -845,7 +869,7 @@ class IdentityExtension {
     await this.rewrite(file, properties => {
       if (!current() || !lost(properties)) return null;
       const date = localDate(), patch = {};
-      if (!agent && !hasAttribution(properties)) { patch.Author = [actor]; if (!has(properties, "orbit_owner")) patch.orbit_owner = actor; }
+      if (!agent && !hasAttribution(properties)) { patch.Author = [actor]; if (!hasOwner(properties)) patch.Owner = actor; }
       if (!has(properties, "added")) patch.added = date;
       if (!has(properties, "updated")) patch.updated = date;
       return patch;
@@ -945,7 +969,7 @@ class IdentityExtension {
     if (!mode || (episode.applied && episode.applied.actor !== actor)) { this.episodes.delete(file); return; }
     if (this.editingProperties(file)) { if (attempt < 60) this.queueContribution(file, 2000, attempt + 1); else finish(); return; }
     const today = localDate(), view = this.editorFor(file), cm = view?.editor?.cm;
-    const options = { people: mode === "people" }, path = file.path, section = this.sectionOf(path), location = this.locationOf(path);
+    const path = file.path, options = { people: mode === "people", path }, section = this.sectionOf(path), location = this.locationOf(path);
     let problem = null;
     const canonical = (text, patch) => {
       const result = props.plan(text, { section, location, path, patch });
@@ -970,7 +994,7 @@ class IdentityExtension {
       if (options.people && authorsUnreadable(fm)) problem = new Error(t("Orbit set today's date in {path} but did not add you to its Author property: that property holds something other than GitHub logins. Fix it by hand.", { path }));
       const next = contributedProperties(fm, actor, today, options);
       if (!next) return null;
-      const patch = Object.fromEntries(["Author", "updated", "orbit_owner"].filter(key => has(next, key) && JSON.stringify(next[key]) !== JSON.stringify(fm[key])).map(key => [key, next[key]]));
+      const patch = Object.fromEntries(["Author", "updated", "Owner"].filter(key => has(next, key) && JSON.stringify(next[key]) !== JSON.stringify(fm[key])).map(key => [key, next[key]]));
       const result = canonical(text, patch);
       return result && { to: result.to, insert: result.insert, next: result.frontmatter, front: text.slice(0, end), before: fm };
     };
@@ -1084,17 +1108,39 @@ class IdentityExtension {
       }
     };
     current(); assertCanEdit(documentPermission(properties), actor);
-    const intent = await this.plugin.workspaceService.audit({ action: "author-change-intent", actor, path, before: { Author: before, orbit_owner: owner }, after: { Author: authors, orbit_owner: owner } });
+    const intent = await this.plugin.workspaceService.audit({ action: "author-change-intent", actor, path, before: { Author: before, Owner: owner }, after: { Author: authors, Owner: owner } });
     await this.rewrite(file, fm => {
       current(fm); assertCanEdit(documentPermission(fm), actor);
       if (authorRevision(fm) !== revision) throw new Error(t("Author changed while choosing; review the property again."));
-      return { Author: [...authors], ...(!has(fm, "orbit_owner") && owner ? { orbit_owner: owner } : {}), updated: localDate() };
+      return { Author: [...authors], ...(!hasOwner(fm) && owner ? { Owner: owner } : {}), updated: localDate() };
     });
     await this.plugin.workspaceService.audit({ action: "author-change-completed", actor, path, intent });
     this.queueDecorate();
     return { path, authors };
   }
-  async normalizeDocument(path) {
+  async setOwner(path, to) {
+    this.plugin.validateNotePath(path); const file = this.app.vault.getAbstractFileByPath(path);
+    if (!file || file.extension !== "md") throw new Error(t("The selected Markdown note no longer exists."));
+    await this.plugin.access?.ready?.();
+    const actor = this.plugin.getActor(); if (!actor) throw new Error(t("Refresh your own Git identity first."));
+    this.plugin.workspaceService.assertWrite();
+    const next = ownerTarget(to, this.plugin.api.getMembers());
+    await this.settleEditors(file);
+    const read = props.parse(await this.app.vault.read(file));
+    if (read.refused) throw refusal(path, read.refused);
+    const owner = documentOwner(read.frontmatter);
+    assertOwnerChange(read.frontmatter, owner, actor, Boolean(this.plugin.isAdmin?.(actor)));
+    if (owner === next) return { path, owner };
+    const intent = await this.plugin.workspaceService.audit({ action: "owner-change-intent", actor, path, before: { Owner: owner || "" }, after: { Owner: next } });
+    await this.rewrite(file, fm => {
+      if (this.plugin.getActor() !== actor || documentOwner(fm) !== owner) throw new Error(t("The owner changed while choosing; review the property again."));
+      return { Owner: next, updated: localDate() };
+    });
+    await this.plugin.workspaceService.audit({ action: "owner-change-completed", actor, path, intent });
+    this.queueDecorate();
+    return { path, owner: next };
+  }
+  async normalizeDocument(path, { final = false } = {}) {
     this.plugin.validateNotePath(path); const file = this.app.vault.getAbstractFileByPath(path);
     if (!file || file.extension !== "md") throw new Error(t("The selected Markdown note no longer exists."));
     await this.plugin.access?.ready?.();
@@ -1106,9 +1152,9 @@ class IdentityExtension {
     const section = this.sectionOf(path);
     if (!section) throw new Error(t("Orbit Split View is still loading. Try again in a moment."));
     await this.settleEditors(file);
-    const options = { section, location: this.locationOf(path), path, fill: true };
+    const options = { section, location: this.locationOf(path), path, fill: true, final: final === true };
     const text = await this.app.vault.read(file);
-    let result = props.plan(text, options);
+    let result = finalCallout(text, props.plan(text, options), options.final);
     if (result.refused === "drawing") return skipped;
     if (result.refused) throw refusal(path, result.refused);
     if (result.changed) {
@@ -1117,7 +1163,7 @@ class IdentityExtension {
       this.plugin.access?.assert?.("edit", path, { actor, doc: accessDocOf(fm) });
       await this.app.vault.process(file, data => {
         if (this.app.vault.getAbstractFileByPath(path) !== file || this.plugin.getActor() !== actor) throw new Error(t("The note or identity changed before updating the author."));
-        result = props.plan(data, options);
+        result = finalCallout(data, props.plan(data, options), options.final);
         if (result.refused) throw refusal(path, result.refused);
         const liveFm = props.parse(data).frontmatter;
         assertCanEdit(documentPolicy(liveFm), actor);
@@ -1131,17 +1177,15 @@ class IdentityExtension {
     return typeof path === "string" && /\.md$/i.test(path) && this.allowed(path) && !archivedPath(path, this.app) && !protectedPath(path)
       && !this.templatePath(path) && !drawing(path);
   }
-  planText(text, path) {
+  planText(text, path, { final = false } = {}) {
     const none = { path, kind: null, changed: false, text, to: 0, insert: "", frontmatter: {}, changes: [], missing: [], kept: [] };
     if (this.disposed || !this.normalizable(path)) return { ...none, refused: "scope" };
     const section = this.sectionOf(path);
     if (!section) return { ...none, refused: "loading" };
-    return props.plan(text, { section, location: this.locationOf(path), path });
+    return finalCallout(text, props.plan(text, { section, location: this.locationOf(path), path, final }), final);
   }
-  async normalizeAll({ dryRun = true, folder = "", limit, expected = null } = {}) {
-    if (typeof dryRun !== "boolean" || typeof folder !== "string" || (limit !== undefined && !(Number.isInteger(limit) && limit > 0))) {
-      throw new Error(t("document.normalizeAll takes dryRun (true or false), folder (a vault folder) and limit (a positive whole number)."));
-    }
+  async normalizeAll({ dryRun = true, folder = "", limit, expected = null, final = false } = {}) {
+    assertNormalizeArgs({ dryRun, final, folder, limit });
     await this.plugin.access?.ready?.();
     const actor = this.plugin.getActor();
     if (!actor) throw new Error(t("Refresh your own Git identity first."));
@@ -1173,7 +1217,7 @@ class IdentityExtension {
       for (const [index, file] of files.entries()) {
         if (index && index % 20 === 0) await new Promise(resolve => setTimeout(resolve, 0));
         if (this.disposed) throw new Error(t("Orbit Identity is unavailable. Enable the plugin and try again."));
-        const text = await this.app.vault.read(file), result = this.planText(text, file.path);
+        const text = await this.app.vault.read(file), result = this.planText(text, file.path, { final });
         if (result.refused === "drawing" || result.refused === "scope") continue;
         if (result.refused === "loading") throw new Error(t("Orbit Split View is still loading. Try again in a moment."));
         const row = { path: file.path, kind: result.kind, changes: result.changes, missing: result.missing, kept: result.kept, refused: result.refused, hash: digest(text) };
@@ -1189,7 +1233,7 @@ class IdentityExtension {
           else {
             let written = false;
             await this.app.vault.process(file, data => {
-              const again = this.planText(data, file.path);
+              const again = this.planText(data, file.path, { final });
               if (data !== text || again.refused || !again.changed) return data;
               written = true;
               return again.text;
@@ -1199,9 +1243,9 @@ class IdentityExtension {
         }
         if (result.changed || result.refused || result.missing.length || result.kept.length) rows.push(row);
       }
-      if (!dryRun && totals.written) await this.plugin.workspaceService.audit({ action: "properties-normalized", actor, folder: base, files: totals.files, written: totals.written });
+      if (!dryRun && totals.written) await this.plugin.workspaceService.audit({ action: "properties-normalized", actor, folder: base, files: totals.files, written: totals.written, final });
       span?.end?.({ files: totals.files, changed: totals.changed, written: totals.written, refused: totals.refused });
-      return { dryRun, folder: base, totals, rows };
+      return { dryRun, final, folder: base, totals, rows };
     } catch (error) {
       this.plugin.logger?.error?.("properties.normalize-all-failed", error, { dryRun, files: totals.files, written: totals.written });
       throw error;

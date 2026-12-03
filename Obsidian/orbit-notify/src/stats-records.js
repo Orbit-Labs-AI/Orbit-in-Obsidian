@@ -10,7 +10,8 @@ const {
 const { inStore } = require("../../orbit-collab-core/store-layout");
 const { isPersonalTaskPath, MEMBER_FILE } = require("../../orbit-collab-core/personal-tasks");
 const { agentFolderOf } = require("../../orbit-collab-core/vault-paths");
-const { reviewRequester } = require("../../orbit-collab-core/review-state");
+const { reviewRequester, roundAt } = require("../../orbit-collab-core/review-state");
+const { agentAuthored } = require("../../orbit-collab-core/document-metadata");
 const { mentionTokens } = require("../../orbit-core/collab/mentions");
 const { validLogin } = require("../../orbit-core/runtime/login");
 
@@ -70,7 +71,7 @@ const TERMS_RANGE = 60;
 const YAML = /^(?:---|\.\.\.|[\p{L}\p{N}_"'][^:]{0,80}:(?:[ \t].*)?|[ \t]+-(?:[ \t].*)?|[ \t]+\S.*)$/u;
 const PLAIN_KEY = /^[A-Za-z0-9_][\w.-]*:(?:[ \t].*)?$/;
 const ROUND = /^orbit_review_round:[ \t]*["']?(\d{1,4})["']?[ \t]*$/;
-const ORIGIN_AGENT = /^[ \t]*origin:[ \t]*["']?agent["']?[ \t]*(?:#.*)?$/i;
+const ORIGIN_AGENT = /^[ \t]*(?:origin:[ \t]*["']?agent["']?|Author:[ \t]*\[(?:[^\]]*,)?[ \t]*["']?agent["']?[ \t]*(?:,[^\]]*)?\]|-[ \t]+["']?agent["']?)[ \t]*(?:#.*)?$/i;
 const BOARD_PAGE = MEMBER_FILE("个人看板\\.md");
 const ORBIT_FILES = new Set(["orbit-member-folder.json"]);
 const DAY_KEY = /^\d{4}-\d{2}-\d{2}$/;
@@ -112,7 +113,7 @@ function frontMatterInfo(text) {
   const parsed = splitFrontmatter(text);
   const end = !parsed.hasFrontmatter ? 0 : parsed.prefix.endsWith("\n") ? parsed.offset : parsed.offset + 1;
   const rawOrigin = parsed.properties?.origin;
-  const origin = typeof rawOrigin === "string" ? rawOrigin.trim().toLowerCase() : "";
+  const origin = agentAuthored(parsed.properties || {}) ? "agent" : typeof rawOrigin === "string" ? rawOrigin.trim().toLowerCase() : "";
   return { end, origin };
 }
 
@@ -518,6 +519,7 @@ function recordFacts({ comments = [], decisions = [], ballots = [], tasks = [] }
   for (const ballot of ballots || []) if (ballot && !ballotsById.has(ballot.id)) ballotsById.set(ballot.id, ballot);
   const ballotOf = (decision, login) => ballotsById.get(`${decision.id}--${login}`) || null;
   const eligible = values => (Array.isArray(values.eligible) && values.eligible.length ? values.eligible : roster);
+  const replayedRound = (decision, at) => roundAt(decision, (ballots || []).filter(item => item?.values?.decisionId === decision.id), at);
   const reviewersOf = (decision, page) => { const info = review(page); return info && Array.isArray(info.reviewers) ? info : { reviewers: Array.isArray(decision.values?.eligible) ? decision.values.eligible : [] }; };
   for (const decision of decisions || []) {
     if (!clean(decision)) continue;
@@ -543,7 +545,7 @@ function recordFacts({ comments = [], decisions = [], ballots = [], tasks = [] }
       const requester = reviewRequester(reviewersOf(decision, page), decision, ballotOf(decision, owner)), verdicts = [];
       for (const event of ballot.history || []) {
         const choice = Array.isArray(event?.patch?.choices) ? event.patch.choices[0] : "", at = when(event?.at);
-        if ((choice === "approve" || choice === "revise") && at) verdicts.push({ event, choice, at, round: num(roundOf(page, at)) });
+        if ((choice === "approve" || choice === "revise") && at) verdicts.push({ event, choice, at, round: num(roundOf(page, at)) || replayedRound(decision, at) });
       }
       verdicts.sort((a, b) => a.at - b.at);
       const known = verdicts.every(item => item.round > 0), kept = new Map();

@@ -34,6 +34,8 @@ Maintainers manage the active roster through **Orbit Identity** settings or the 
 
 For every Markdown note, **Orbit Identity** tracks both the original creator and subsequent contributors, normalizing YAML metadata cleanly when asked while distinguishing human-authored pages from agent-drafted pages (`origin: agent`).
 
+From development build 0.1.0-dev.17, a page shows seven properties only: `added`, `updated`, `Author` (everyone who created or edited it; `agent` marks a page an agent wrote for people), `Owner` (the one person in charge, handed on by the owner or a maintainer), `Agent` (the harness and model, such as `Pi · Opus 5.5`), `Reviewer` (people) and `Types` (`State`, `Changelog`, `Log`, `Research`, `Summary`). Review progress shows as the color of the callout at the top of the page (red waiting, yellow changes requested, blue revised, green approved); the plugins keep the rest of their state to themselves. Existing pages switch to this form when a maintainer runs the one-time migration.
+
 ## Folder Ownership and Access Rules
 
 ### Path-Prefix Ownership Policies

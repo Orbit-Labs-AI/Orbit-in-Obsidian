@@ -445,10 +445,10 @@
         "location": "human"
       },
       "input": "---\nadded: 2026-11-10\nupdated: 2026-11-10\nAuthor: []\norigin: agent\nAgent: claude:opus-5.5\nstatus: review\norbit_reviewers: alice bob\norbit_review: pending\norbit_review_round: \"2\"\n---\n> [!danger] Agent 撰写 · 待 alice、bob 审阅\n",
-      "output": "---\nadded: 2026-11-10\nupdated: 2026-11-10\nAuthor: []\nAgent:\n  - claude:opus-5.5\norigin: agent\nstatus: review\norbit_reviewers:\n  - alice\n  - bob\norbit_review: pending\norbit_review_round: 2\n---\n> [!danger] Agent 撰写 · 待 alice、bob 审阅\n",
+      "output": "---\nadded: 2026-11-10\nupdated: 2026-11-10\nAuthor: []\nAgent:\n  - claude · opus-5.5\norigin: agent\nstatus: review\norbit_reviewers:\n  - alice\n  - bob\norbit_review: pending\norbit_review_round: 2\n---\n> [!danger] Agent 撰写 · 待 alice、bob 审阅\n",
       "report": {
         "changed": true,
-        "kind": "agent-page",
+        "kind": "human",
         "changes": [
           {
             "key": "Agent",

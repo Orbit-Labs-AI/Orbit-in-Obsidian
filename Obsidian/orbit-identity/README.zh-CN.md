@@ -121,6 +121,8 @@ Agent `document.create` 接受 `content` 中的 frontmatter，保留明确的规
 
 Identity 的每个写入者（新笔记、贡献、作者变更、审阅、成员看板）都把属性块写成同一种规范形式，也就是 Obsidian 属性面板自己的写法，所以之后在面板里编辑不会改动格式：标准属性按[统一顺序](../orbit-collab-core/properties.js)排列（`created` 紧跟在 `updated` 之后），其他属性按原样放在后面；列表写成块列表（空列表写 `[]`）；日期写成 `YYYY-MM-DD`；账号小写、不带 `@`；值只在 YAML 需要时加引号；空的可选属性移除；只是重复笔记所在位置分区的 `workspace` 移除；保留文件的换行符，属性下方的正文绝不改动。同一属性出现两次或标准属性带注释的笔记保持原样并报告。在维护者的设备上，Identity 会把属性模型中 `.obsidian/types.json` 缺少的类型补上，不改动已有的类型。
 
+从 0.1.0-dev.17（开发中）起，人工区页面带七个属性：`added`、`updated`、`Author`（创建或编辑过页面的人；Agent 写给人看的页面统一用 `agent` 这一个身份）、`Owner`（唯一的负责人；负责人或维护者可用请求 `document.owner` 转交）、`Agent`（`<Harness> · <Model>`，例如 `Pi · Opus 5.5`）、`Reviewer`（人）和 `Types`（`State`、`Changelog`、`Log`、`Research`、`Summary`）。插件把自己的状态放在别处：审阅在其决策和页面首行带颜色的提示框中，看板页面按路径识别。早先版本写下的页面保留原有字段，直到维护者执行一次性迁移 `document.normalizeAll`（`final: true`）（[属性模型 0.1.0-dev.17（英文）](../orbit-collab-core/CONTRACT.md#property-model-010-dev17)）。
+
 ## 负责人与权限
 
 维护者在 `<Tools>/obsidian/access.json` 中指定谁负责哪些文件夹（负责人；编辑者：所有成员、仅负责人或指定成员；以及职责），通过 **负责人与权限** 对话框或请求 `access.set`、`access.remove` 修改；其他人无法修改这个文件。成员没有编辑权限的笔记，正文上方会显示一条提示「由 … 负责 · 你没有编辑权限」和 **申请编辑**，后者会为第一位负责人新建一个看板任务。规则未启用时（默认），提示后附「当前仅提示」，不锁定任何内容；维护者在设置中打开 **启用规则** 后，这些笔记以只读方式打开（属性和标题也不能修改），Orbit Split View 也会拒绝在那里新建、移动、重命名或删除。对话框的 **历史** 标签把文件夹下的 Git 历史按成员归为编辑会话，显示增删行数和 **查看改动**。实时块 ` ```orbit-access ` 列出规则（可限定某个路径之下），用于团队的分工页面。这是协作约束，不是保密：每位成员的设备上都有完整的库，需要保密的内容放在私有文件夹。不隐藏任何内容。从 0.1.0-dev.6 起，规则启用时 Orbit Sync 还会把规则不允许的修改留在成员的设备上、不同步出去，这类页面也不能发布到仓库（[提交时执行编辑规则（英文）](../orbit-collab-core/CONTRACT.md#edit-rules-at-commit-time)）。智能体使用 `access.get` 和 `access.check`（`action`、`path`，可选 `actor` 和 `to`）。
@@ -206,7 +208,7 @@ JSON 请求 **`reminders.list`** 和 **`reminders.ack`** 访问同一个收件�
 
 ## Agent 页面审阅
 
-Agent 撰写、等待审阅的页面在 front matter 中带有 `origin: agent` 和 `orbit_reviewers: [<login>]`。Identity 的审阅服务把页面的审阅状态保存在其 front matter 和正文首行的红色横幅 `> [!danger] Agent 撰写 · …` 中，人和 Agent 读到的是同一个信号。横幅和决策中的文字固定为中文，与界面语言无关。
+Agent 撰写、等待审阅的页面在 front matter 中带有 `origin: agent` 和 `orbit_reviewers: [<login>]`（从 0.1.0-dev.17 起，迁移之后为 `Author: [agent]` 和 `Reviewer: [<login>]`，状态保存在审阅决策中，并体现为提示框的颜色和钩子 `> [!<类型>|orbit-review-<决策 ID>]`）。Identity 的审阅服务把页面的审阅状态保存在其 front matter 和正文首行的红色横幅 `> [!danger] Agent 撰写 · …` 中，人和 Agent 读到的是同一个信号。横幅和决策中的文字固定为中文，与界面语言无关。
 
 | 状态 | front matter | “Agent 撰写 · ”之后的横幅文字 | 下一步 |
 | --- | --- | --- | --- |

@@ -14,6 +14,11 @@ const { validateAlias } = require("./people");
 const { assertCanEdit } = require("./permissions");
 const { t } = require("../orbit-core/runtime/i18n");
 
+function managedBoard(fm, text, token, login) {
+  if (Object.hasOwn(fm || {}, "orbit_folder_token") || Object.hasOwn(fm || {}, "orbit_member")) return fm.orbit_folder_token === token && fm.orbit_member === login;
+  return typeof text === "string" && text.includes(MANAGED_NOTICE);
+}
+
 const ROOTS = Object.freeze({ member: "团队/成员与分工", weekly: "团队/进展汇报/周报" });
 const DEFAULT_LAYOUT = Object.freeze({ memberRoot: ROOTS.member, weeklyFolder: `${ROOTS.weekly}/{name}` });
 const KINDS = Object.freeze(["member", "weekly"]);
@@ -351,13 +356,13 @@ class MemberFolders {
     const board = await this.lookup(path);
     if (board) {
       const text = await this.app.vault.read(board), fm = splitFrontmatter(text, parseYaml).properties;
-      if (fm.orbit_folder_token !== state.map.token || fm.orbit_member !== login) throw new Error(t("The personal board path contains an unmanaged document. Nothing was overwritten: {path}", { path }));
+      if (!managedBoard(fm, text, state.map.token, login)) throw new Error(t("The personal board path contains an unmanaged document. Nothing was overwritten: {path}", { path }));
       await this.upgradeBoardLink(actor, board, text);
     } else {
       const vault = this.app.vault.getName();
       const url = `obsidian://orbit-board?vault=${encodeURIComponent(vault)}&member=${encodeURIComponent(login)}&panel=tasks`;
       const now = new Date(), added = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-      const body = `${serialize({ added, updated: added, Author: [], orbit_kind: "personal-board", orbit_owner: login, orbit_member: login, orbit_folder_token: state.map.token })}\n${MANAGED_NOTICE}\n\n# ${t("Personal board")}\n\n- [${t("Open personal tasks")}](${url})\n- [${t("Tasks and todos")}](${TASKS_LINK})\n`;
+      const body = `${serialize({ added, updated: added, Author: [], Owner: login })}\n${MANAGED_NOTICE}\n\n# ${t("Personal board")}\n\n- [${t("Open personal tasks")}](${url})\n- [${t("Tasks and todos")}](${TASKS_LINK})\n`;
       this.checkFile(actor, path); await this.app.vault.create(path, body);
     }
     this.plugin.workspaceService.personalPaths?.add(actual.tasksPath);
@@ -381,7 +386,7 @@ class MemberFolders {
     const board = folder.path && !folder.pending ? this.app.vault.getAbstractFileByPath(`${folder.path}/${BOARD_NAME}`) : null;
     if (!board || Array.isArray(board.children)) return false;
     const text = await this.app.vault.read(board), fm = splitFrontmatter(text, parseYaml).properties;
-    const managed = fm.orbit_kind === "personal-board" && fm.orbit_folder_token === map.token && fm.orbit_member === login;
+    const managed = managedBoard(fm, text, map.token, login);
     return managed && this.upgradeBoardLink(actor, board, text);
   }
   async relocateMember(actor, login) {

@@ -1,6 +1,7 @@
 "use strict";
 const { Modal } = require("obsidian");
 const { place, rootOf, currentLayout } = require("../../orbit-collab-core/store-layout");
+const { generatedPage } = require("../../orbit-collab-core/store-pages");
 const { walk } = require("../../orbit-collab-core/store-move");
 const { forgetPhysicalPaths } = require("../../orbit-collab-core/markdown");
 const { t } = require("../../orbit-core/runtime/i18n");
@@ -69,6 +70,7 @@ async function deviceItems(plugin) {
 }
 
 const INDEX_MIN_BUILD = "0.0.9+2026.11.06-dev.1";
+const README_MIN_BUILD = "0.0.9+2026.12.03-dev.17";
 const SYNC_PAUSE_TIMEOUT_MS = 30000;
 const CLEAN_OP_TIMEOUT_MS = 15000;
 
@@ -80,6 +82,21 @@ function withTimeout(promise, ms, label) {
       timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms} ms.`)), ms);
     }),
   ]).finally(() => { if (timer !== null) clearTimeout(timer); });
+}
+
+async function readmeItems(plugin, records, now) {
+  const adapter = plugin.app.vault.adapter, layout = currentLayout(), root = rootOf(layout), found = [];
+  let store = { files: [] };
+  try { store = await walk(adapter, root); } catch { store = { files: [] }; }
+  for (const path of store.files.filter(file => nameOf(file) === "README.md" && file !== `${root}/README.md`)) {
+    let text = null;
+    try { text = await adapter.read(path); } catch { text = null; }
+    if (generatedPage(layout, path, text)) found.push(path);
+  }
+  if (!found.length) return [];
+  const old = records.filter(record => now - Date.parse(record.at) <= 30 * DAY && compareBuild(record.build, README_MIN_BUILD) < 0);
+  if (old.length) return [{ action: "wait", what: "store-readme", count: found.length, devices: old.map(record => `${record.login} (${record.device.slice(0, 8)}, ${record.build})`) }];
+  return found.map(path => ({ action: "delete", what: "store-readme", path, shared: true }));
 }
 
 async function sharedItems(plugin) {
@@ -107,6 +124,7 @@ async function sharedItems(plugin) {
     for (const path of paths) { const stat = await statOf(adapter, path); if (!stat || now - stat.mtime <= SILENT_DAYS * DAY) { silent = false; break; } }
     if (silent) for (const path of paths) items.push({ action: "delete", what: "silent-device", path, device: device.slice(0, 8), shared: true });
   }
+  items.push(...await readmeItems(plugin, records, now));
   const lifecycle = plugin.lifecycle;
   for (const path of lifecycle?.listDeletedRecordPaths?.() || []) {
     items.push({ action: "delete", what: "dead-deleted-record", path, shared: true, kind: "deleted-record" });
@@ -204,10 +222,14 @@ const WHAT = Object.freeze({
   "journal-cache": "Journal cache", "history-cache": "Task history cache", "path-checks": "Path checks", lifecycle: "Document lifecycle index",
   catalog: "Store catalog", trash: "Obsidian's trash ({count} items)", "dead-index": "Index snapshot that no build reads any more",
   "silent-device": "File of a device silent for 180 days ({device})", "dead-index-folder": "The index folder, which no build uses any more",
-  "dead-deleted-record": "Retired deleted-document log record",
+  "dead-deleted-record": "Retired deleted-document log record", "store-readme": "Generated README of a store folder",
+});
+const WAITS = Object.freeze({
+  "dead-index": "{count} index snapshot(s) stay until these devices run this build: {devices}",
+  "store-readme": "{count} generated README file(s) stay until these devices run this build: {devices}",
 });
 const CHANGE = Object.freeze({ legacy: "legacy key", value: "changed value", removed: "empty, removed", format: "property format", patch: "changed value", fill: "filled",
-  order: "property order", bom: "byte order mark", blank: "blank lines" });
+  order: "property order", bom: "byte order mark", blank: "blank lines", callout: "review callout" });
 
 const footerOf = parent => parent.createDiv({ cls: "orbit-ui-modal-footer" });
 function windowed(parent, rows, draw, root) {
@@ -311,7 +333,7 @@ class MaintenanceModal extends ReportModal {
     if (state.admin) {
       const shared = this.section(t("Shared files (maintainers)"));
       const waits = state.shared.filter(item => item.action === "wait"), removals = state.shared.filter(item => item.action === "delete");
-      for (const item of waits) banner(shared, "info", t("{count} index snapshot(s) stay until these devices run this build: {devices}", { count: item.count, devices: item.devices.join(", ") }));
+      for (const item of waits) banner(shared, "info", t(WAITS[item.what] || WAITS["dead-index"], { count: item.count, devices: item.devices.join(", ") }));
       if (!removals.length && !waits.length) shared.createDiv({ cls: "orbit-ui-empty", text: t("Nothing to remove.") });
       this.ends.push(windowed(shared, removals, (parent, item) => row(parent, describe(item), item.path)));
       if (removals.length) button(shared.createDiv({ cls: "orbit-ui-list-actions" }), t("Remove {count} shared file(s) in one commit", { count: removals.length }),
