@@ -1,4 +1,4 @@
-import { clickElement, commitOld, exists, notifyList, notifyRefresh, readDisk, sleep, syncNow, waitSynced, waitForPanes } from '../lib.mjs';
+import { commitOld, exists, notifyList, notifyRefresh, readDisk, sleep, syncNow, waitSynced, waitForPanes } from '../lib.mjs';
 
 const UPPER = 'file-explorer', MIDDLE = 'split-explorer-middle', AGENT = 'split-explorer-agent';
 const RENAMED_RULE = Object.freeze({ from: '产品与研发/改名规则测试', to: '产品与研发/改名规则测试（新）' });
@@ -379,24 +379,20 @@ export default {
       await window.app.fileManager.processFrontMatter(file, fm => { Object.assign(fm, change); });
       return { ok: true };
     }, path, change);
-    const move = async (from, to) => {
-      await bob.eval((from, to) => {
-        window.__splitViewMove = (async () => {
-          const dir = to.split('/').slice(0, -1).join('/');
-          if (dir && !window.app.vault.getAbstractFileByPath(dir)) await window.app.vault.createFolder(dir);
-          await window.app.fileManager.renameFile(window.app.vault.getAbstractFileByPath(from), to);
-          return { ok: true };
-        })().catch(error => ({ ok: false, error: String(error?.message || error) }));
-        return true;
-      }, from, to);
-      const pending = () => bob.eval(() => Promise.race([window.__splitViewMove, new Promise(resolve => setTimeout(() => resolve(null), 50))]));
-      for (let attempt = 0; attempt < 10; attempt++) {
-        if (await pending()) break;
-        if (await clickElement(bob, '.modal.orbit-lifecycle-dialog button[data-action="apply"]')) break;
-        await sleep(500);
+    const move = (from, to) => bob.eval(async (from, to) => {
+      const dir = to.split('/').slice(0, -1).join('/');
+      if (dir && !window.app.vault.getAbstractFileByPath(dir)) await window.app.vault.createFolder(dir);
+      const renamed = window.app.fileManager.renameFile(window.app.vault.getAbstractFileByPath(from), to);
+      if (to.startsWith('Archive/')) {
+        for (let waited = 0; waited < 5000; waited += 100) {
+          const apply = document.querySelector('.orbit-lifecycle-dialog [data-action="apply"]');
+          if (apply) { apply.click(); break; }
+          await new Promise(resolve => setTimeout(resolve, 100));
+        }
       }
-      return bob.eval(() => Promise.race([window.__splitViewMove, new Promise(resolve => setTimeout(() => resolve({ ok: false, error: 'the move did not end within 20 s' }), 20000))]));
-    };
+      await renamed;
+      return { ok: true };
+    }, from, to);
     await follow('bob requests changes: the page waits for its author maint and leaves bob\'s badge and list', () => reviewStep(bob, REVIEW.round, 'changes-requested', 'pending'), s => !sees(s, 'middle', REVIEW.round));
     await follow('bob approves a page: it waits for nobody', () => reviewStep(bob, BULK[0], 'approved', 'pending'), s => !sees(s, 'middle', BULK[0]));
     await follow('reviewers are added: alice to a page bob reviews (no change for bob), bob to maint\'s page (it waits for bob now)', async () => {

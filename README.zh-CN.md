@@ -122,7 +122,7 @@ pnpm --dir Obsidian/orbit-collab-core test
 
 测试命令先确认已提交的插件包与源码一致，再一次运行两个核心和全部十个插件的离线测试（[开发约定（英文）](Obsidian/orbit-collab-core/docs/development.md#testing-rules)）。
 
-只对已授权的笔记库运行各插件安装器。GitHub Release 附带每个插件的 `main.js`、`manifest.json` 和 `styles.css`；未上架 Community Plugins。
+只对已授权的笔记库运行安装程序。从 0.1.0 起，发布版附带一步安装程序：在发布页下载 `orbit-installer-macos-linux.zip` 或 `orbit-installer-windows.zip`，解压后打开 **Install-Orbit.command**（macOS）、**Install-Orbit.cmd**（Windows）或 `install.sh`（Linux）。它从 Obsidian 已知的笔记库中选择目标，写入之前用发布版的 `SHA256SUMS` 核对每个下载的文件，保留各插件的 `data.json`，不需要管理员权限，任何一步失败都会把笔记库恢复原样（[详情](Obsidian/orbit-collab-core/README.zh-CN.md#构建安装与分发)）。发布版还以 `<插件 ID>-<版本>.zip` 附带每个插件的构建文件；未上架 Community Plugins。
 
 ### Orbit Personal
 

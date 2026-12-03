@@ -224,13 +224,13 @@ function shown(el) {
   try { return Boolean(el?.isConnected) && (el.getClientRects?.().length ?? 0) > 0; } catch { return false; }
 }
 
-function keyScope(app, el) {
+function keyScope(app, el, keys = SEPARATOR_KEYS) {
   let Scope = null;
   try { ({ Scope } = require('obsidian')); } catch { Scope = null; }
   const keymap = app?.keymap;
   if (typeof Scope !== 'function' || typeof keymap?.pushScope !== 'function' || !app.scope) return () => {};
   const scope = new Scope(app.scope);
-  for (const [modifiers, key] of SEPARATOR_KEYS) scope.register(modifiers, key, () => true);
+  for (const [modifiers, key] of keys) scope.register(modifiers, key, () => true);
   let pushed = false;
   const push = () => {
     if (pushed) return;
@@ -248,6 +248,12 @@ function keyScope(app, el) {
     el.removeEventListener('focusin', push);
     el.removeEventListener('focusout', pop);
   };
+}
+
+const MARK_KEYS = Object.freeze([[[], 'Enter'], [[], ' ']]);
+
+function markKeyScope(app, el) {
+  return keyScope(app, el, MARK_KEYS);
 }
 
 class SectionLayout {
@@ -732,6 +738,7 @@ module.exports = {
   KEY_STEP_PX,
   KEY_PAGE_PX,
   SectionLayout,
+  markKeyScope,
   receiverOf,
   visibleSizes,
   receiverGrows,
