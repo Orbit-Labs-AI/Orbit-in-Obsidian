@@ -45,6 +45,9 @@ export async function installBuild(vault, build, plugins = PLUGINS) {
   await mkdir(path.join(config, 'plugins'), { recursive: true });
   for (const id of plugins) await cp(path.join(build, id), path.join(config, 'plugins', id), { recursive: true });
   await writeFile(path.join(config, 'community-plugins.json'), `${JSON.stringify(plugins, null, 2)}\n`);
+  const appFile = path.join(config, 'app.json');
+  const app = existsSync(appFile) ? JSON.parse(await readFile(appFile, 'utf8')) : {};
+  await writeFile(appFile, `${JSON.stringify({ ...app, trashOption: 'local' }, null, 2)}\n`);
 }
 
 export async function writeNotes(vault, notes) {
@@ -77,12 +80,6 @@ export async function launch(dev, { shots, log = message => console.log(message)
   await mkdir(path.dirname(dev.log), { recursive: true });
   const host = new Host(dev, { shots, log });
   await host.launch();
-  for (let attempt = 0; attempt < 240; attempt++) {
-    let pages = [];
-    try { pages = (await host.targets()).filter(target => target.type === 'page'); } catch { pages = []; }
-    if (pages.length) break;
-    await sleep(250);
-  }
   await host.openVault();
   const enabled = await host.enablePlugins(PLUGINS);
   if (enabled.missing.length || Object.keys(enabled.errors).length) throw new Error(`${dev.name}: plugins did not load: ${JSON.stringify(enabled)}`);
