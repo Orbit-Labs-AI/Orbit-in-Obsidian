@@ -462,11 +462,21 @@ class LifecycleService {
     return inner ? inner.bind(fm) : typeof fm?.[name] === "function" ? fm[name].bind(fm) : null;
   }
 
+  async folderFor(path) {
+    const adapter = this.app.vault.adapter;
+    let prefix = "";
+    for (const part of parentOf(path).split("/").filter(Boolean)) {
+      prefix = prefix ? prefix + "/" + part : part;
+      if (await adapter.exists(prefix)) continue;
+      try { await this.app.vault.createFolder(prefix); } catch (error) { if (!await adapter.exists(prefix)) throw error; }
+    }
+  }
+
   async move(path, to) {
     const file = this.fileAt(path);
     if (!file) return this.exists(to) ? "done" : "missing";
     if (this.exists(to)) throw new Error(t("{path} exists already.", { path: to }));
-    await this.plugin.workspaceService.ensureFolder(parentOf(to));
+    await this.folderFor(to);
     const rename = this.original("renameFile");
     if (rename) await rename(file, to); else await this.app.vault.rename(file, to);
     return "done";
@@ -509,37 +519,49 @@ class LifecycleService {
     return { ...item, done: true };
   }
 
+  async runItems(items, errors, wanted) {
+    const out = [];
+    for (const item of items) {
+      if (item.done || !wanted(item)) { out.push(item); continue; }
+      try { out.push(await this.runItem(item)); }
+      catch (error) { out.push(item); errors.push({ target: item.kind + ":" + item.id, error: messageOf(error) }); }
+    }
+    return out;
+  }
+
+  documentDone(op, doc) {
+    if (op.action === "archive" && !doc.to) return !this.docLive(doc.path);
+    return op.action === "archive" ? !this.exists(doc.path) && this.exists(doc.to) : !this.exists(doc.path);
+  }
+
   async run(op) {
     const errors = [...op.errors];
     const resume = await this.pauseSync();
     let current = op;
     try {
-      const items = [];
-      for (const item of current.items) {
-        if (item.done) { items.push(item); continue; }
-        try { items.push(await this.runItem(item)); }
-        catch (error) { items.push(item); errors.push({ target: item.kind + ":" + item.id, error: messageOf(error) }); }
-      }
-      const attachments = [], documents = current.documents;
-      if (current.action === "archive") {
-        for (const doc of documents) {
-          try { await this.move(doc.path, doc.to); } catch (error) { errors.push({ target: doc.path, error: messageOf(error) }); }
-        }
-      }
-      for (const entry of current.attachments) {
-        if (entry.done || entry.choice === "keep") { attachments.push({ ...entry, done: true }); continue; }
+      let items = await this.runItems(current.items, errors, item => item.step === "promote");
+      let moved = true;
+      for (const doc of current.documents) {
+        if (this.documentDone(current, doc)) continue;
         try {
-          if (entry.choice === "archive") await this.move(entry.path, entry.to);
-          else await this.trash(entry.path);
-          attachments.push({ ...entry, done: true });
-        } catch (error) { attachments.push(entry); errors.push({ target: entry.path, error: messageOf(error) }); }
+          if (current.action === "archive" && !doc.to) throw new Error(t("{path} is live again.", { path: doc.path }));
+          if (current.action === "archive") await this.move(doc.path, doc.to);
+          else await this.trash(doc.path);
+        } catch (error) { moved = false; errors.push({ target: doc.path, error: messageOf(error) }); }
       }
-      if (current.action === "delete") {
-        for (const doc of documents) {
-          try { await this.trash(doc.path); } catch (error) { errors.push({ target: doc.path, error: messageOf(error) }); }
+      const attachments = [];
+      if (moved) {
+        items = await this.runItems(items, errors, item => item.step !== "promote");
+        for (const entry of current.attachments) {
+          if (entry.done || entry.choice === "keep") { attachments.push({ ...entry, done: true }); continue; }
+          try {
+            if (entry.choice === "archive") await this.move(entry.path, entry.to);
+            else await this.trash(entry.path);
+            attachments.push({ ...entry, done: true });
+          } catch (error) { attachments.push(entry); errors.push({ target: entry.path, error: messageOf(error) }); }
         }
-      }
-      const pending = items.some(item => !item.done) || attachments.some(entry => !entry.done) || documents.some(doc => current.action === "archive" ? this.exists(doc.path) && !this.exists(doc.to) : this.exists(doc.path));
+      } else attachments.push(...current.attachments);
+      const pending = !moved || items.some(item => !item.done) || attachments.some(entry => !entry.done) || current.documents.some(doc => !this.documentDone(current, doc));
       current = ops.validOperation({ ...current, items, attachments });
       current = ops.withState(current, pending || errors.length > op.errors.length ? "partial" : "applied", errors);
       await this.writeOp(current);
@@ -664,6 +686,60 @@ class LifecycleService {
     return state;
   }
 
+  async settleImpact(choices = {}) {
+    const explicit = this.choiceMap(choices);
+    const { graph } = await this.graph(), facts = this.facts();
+    const leaks = scan(graph, { facts: { kept: facts.kept, archived: facts.archived } }).filter(finding => finding.type === "leak");
+    const gone = new Set(), items = [];
+    const deadOf = key => {
+      const node = graph.nodes.get(key), out = [];
+      if (!node) return out;
+      for (const ref of [...(node.home?.subject ? [node.home.key] : []), ...node.refs]) { const doc = graph.docs.get(ref); if (doc && doc.state !== "live") out.push(doc.path); }
+      return out;
+    };
+    for (const finding of leaks) {
+      const node = graph.nodes.get(finding.key);
+      if (!node) continue;
+      const seen = new Set([finding.key]), queue = [finding.key], docs = [];
+      while (queue.length && docs.length < 20) {
+        const key = queue.shift();
+        docs.push(...deadOf(key));
+        for (const next of graph.downstream.get(key) || []) if (!seen.has(next)) { seen.add(next); queue.push(next); }
+      }
+      if (!docs.length) continue;
+      for (const path of docs) gone.add(path);
+      const locked = !node.may.archive, value = explicit.get(finding.key);
+      const choice = locked ? "keep" : value === "keep" || value === "archive" ? value : "archive";
+      items.push({ key: finding.key, kind: node.kind, id: node.id, category: finding.reason === "chain" ? "chain" : node.category, reason: finding.reason, of: "",
+        before: 0, after: 0, via: [], documents: [...new Set(docs)], choice, kept: choice === "keep", fixed: locked, locked, incharge: locked ? node.incharge || node.owner : "",
+        title: node.title, owner: node.owner, people: [...node.people], status: node.status, source: node.home?.path || "", written: node.written, may: { ...node.may, delete: false }, dependents: {}, detailStep: node.detail?.step || "" });
+    }
+    const counts = {};
+    for (const item of items) { counts[item.category] ||= { items: 0, keep: 0, archive: 0, delete: 0 }; counts[item.category].items++; counts[item.category][item.choice]++; }
+    return { action: "archive", mode: "settle", affected: items.length > 0, documents: [...gone].map(path => ({ path, state: this.exists(path) ? "archived" : "deleted" })), counts,
+      items, followers: [], shared: [], attachments: { collected: [], shared: [] }, links: [], roots: [] };
+  }
+
+  async settle({ choices = {}, dryRun = true, agent = null } = {}) {
+    if (typeof dryRun !== "boolean") throw new Error(t("dryRun is true or false."));
+    const impact = await this.settleImpact(choices);
+    if (dryRun || !impact.items.length) return { dryRun, impact, operation: null };
+    const actor = this.actor();
+    if (!actor) throw new Error(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
+    this.plugin.workspaceService.assertWrite();
+    const items = impact.items.map(item => {
+      const choice = item.locked ? "left" : item.choice;
+      return { kind: item.kind, id: item.id, choice, step: this.stepOf(item, choice), done: false, ref: "" };
+    });
+    const named = new Set(items.map(item => item.kind + ":" + item.id));
+    const supersedes = this.operations().filter(op => op.state !== "rolled-back" && op.items.some(item => named.has(item.kind + ":" + item.id))).map(op => op.id);
+    const op = ops.createOperation({ id: newId(), action: "archive", actor, device: this.device(), at: new Date().toISOString(),
+      documents: impact.documents.slice(0, 5000).map(doc => ({ path: doc.path, to: "" })), items, supersedes, agent });
+    if (this.applying) throw new Error(t("Orbit is already archiving or deleting documents. Please wait."));
+    this.applying = (async () => { await this.writeOp(op); return this.run(op); })();
+    try { return { dryRun: false, impact, operation: await this.applying }; } finally { this.applying = null; }
+  }
+
   recordState(kind, id) {
     return this.facts().states.get(kind + ":" + id) || null;
   }
@@ -730,7 +806,10 @@ class LifecycleService {
     const choices = await openImpactDialog(this, { action, paths, impact, to });
     if (!choices) return "cancelled";
     try {
-      await this.apply({ action, paths, choices, to });
+      const result = await this.apply({ action, paths, choices, to });
+      if (result.operation?.state === "partial") {
+        try { const { Notice } = require("obsidian"); new Notice(t("Done with problems: {errors}", { errors: result.operation.errors.slice(0, 3).map(entry => entry.target + ": " + entry.error).join("; ") })); } catch {}
+      }
       return "applied";
     } catch (error) {
       this.logger()?.warn?.("lifecycle.apply-failed", { action, documents: paths.length, error: error?.name || "Error" });

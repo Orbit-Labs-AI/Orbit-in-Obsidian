@@ -58,7 +58,10 @@ class ImpactModal extends Modal {
   onOpen() {
     this.modalEl.addClass("orbit-ui-modal", "orbit-identity-dialog", "orbit-lifecycle-dialog");
     this.titleEl.setText(this.heading);
+    if (!this.titleEl.id) this.titleEl.id = "orbit-lifecycle-title-" + Math.random().toString(36).slice(2, 10);
+    this.modalEl.setAttribute("role", "dialog");
     this.modalEl.setAttribute("aria-modal", "true");
+    this.modalEl.setAttribute("aria-labelledby", this.titleEl.id);
     this.opened(this);
   }
   onClose() {
@@ -68,7 +71,8 @@ class ImpactModal extends Modal {
   }
 }
 
-function openImpactDialog(service, { action, paths, impact, to = "" }) {
+function openImpactDialog(service, { action, paths, impact, to = "", mode = "impact" }) {
+  const settling = mode === "settle";
   const app = service.app;
   const choices = new Map();
   for (const item of impact.items) if (!item.fixed) choices.set(item.key, item.choice);
@@ -77,10 +81,12 @@ function openImpactDialog(service, { action, paths, impact, to = "" }) {
   return new Promise(resolve => {
     const finish = value => { if (settled) return; settled = true; clearTimeout(timer); resolve(value); };
     const subject = paths.length === 1 ? titleOf(paths[0]) : t("{count} documents", { count: current.documents.length });
+    if (settling && !current.items.length) { finish(null); return; }
     const replan = () => {
       clearTimeout(timer);
       timer = setTimeout(() => {
-        replanning = service.impact({ action, paths, choices: new Map(choices) }).then(next => { current = next; draw(); }).catch(() => {}).finally(() => { replanning = null; });
+        const next = settling ? service.settleImpact(new Map(choices)) : service.impact({ action, paths, choices: new Map(choices) });
+        replanning = next.then(value => { current = value; draw(); }).catch(() => {}).finally(() => { replanning = null; });
       }, REPLAN_DELAY_MS);
     };
     const setChoice = (key, value) => { choices.set(key, value); replan(); };
@@ -155,7 +161,8 @@ function openImpactDialog(service, { action, paths, impact, to = "" }) {
       box.createEl("h3", { cls: "orbit-ui-modal-section-title", text: t("What will happen") });
       box.setAttribute("aria-live", "polite");
       const line = value => box.createEl("p", { text: value });
-      line(action === "delete" ? t("{count} document(s) go to the trash.", { count: current.documents.length }) : to ? t("{count} document(s) move to {path}.", { count: current.documents.length, path: to }) : t("{count} document(s) move into the archive.", { count: current.documents.length }));
+      if (settling) line(t("Nothing moves: these documents were already archived or deleted elsewhere."));
+      else line(action === "delete" ? t("{count} document(s) go to the trash.", { count: current.documents.length }) : to ? t("{count} document(s) move to {path}.", { count: current.documents.length, path: to }) : t("{count} document(s) move into the archive.", { count: current.documents.length }));
       line(t("Items: keep {keep}, archive {archive}, delete {delete}.", counts));
       if (current.shared.length) line(t("{count} item(s) stay linked to other documents; their link to this one shows Archive.", { count: current.shared.length }));
       if (current.attachments.collected.length) line(t("Attachments: keep {keep}, archive {archive}, delete {delete}.", files));
@@ -172,6 +179,7 @@ function openImpactDialog(service, { action, paths, impact, to = "" }) {
       const focusId = active?.dataset?.id || active?.dataset?.action || "";
       for (const end of modal.ends.splice(0)) end.disconnect();
       body.empty();
+      summary(body);
       const byCategory = new Map();
       for (const item of current.items) {
         const list = byCategory.get(item.category);
@@ -217,18 +225,17 @@ function openImpactDialog(service, { action, paths, impact, to = "" }) {
           metaLine(kit.cell(row, "mod-detail"), [t("links {name}", { name: titleOf(link.to) })]);
         });
       }
-      const background = kit.group(body, { key: "background", title: t(CATEGORY_TEXT.background), icon: "history", count: current.followers.filter(entry => entry.category === "background").length, open: false });
+      const background = kit.group(body, { key: "background", title: t(CATEGORY_TEXT.background), icon: "history", count: current.followers.filter(entry => entry.category === "background").length || undefined, open: false });
       background.body.createEl("p", { cls: "orbit-ui-meta", text: t("History, logs and diagnostics keep their retention; nothing in them is deleted.") });
-      summary(body);
       if (focusKey) {
         const holder = [...body.querySelectorAll("[data-key]")].find(node => node.dataset.key === focusKey);
         const target = holder?.querySelector?.(focusId ? "[data-id=\"" + focusId + "\"]" : "button") || holder?.querySelector?.("button");
         target?.focus?.({ preventScroll: true });
       }
     }
-    const primaryLabel = action === "delete" ? t("Delete") : t("Archive");
+    const primaryLabel = settling ? t("Apply") : action === "delete" ? t("Delete") : t("Archive");
     modal = new ImpactModal(app, {
-      title: action === "delete" ? t("Delete {name}", { name: subject }) : t("Archive {name}", { name: subject }),
+      title: settling ? t("Items whose documents are gone") : action === "delete" ? t("Delete {name}", { name: subject }) : t("Archive {name}", { name: subject }),
       onClose: () => finish(null),
       onOpen: shell => {
         const content = shell.contentEl;

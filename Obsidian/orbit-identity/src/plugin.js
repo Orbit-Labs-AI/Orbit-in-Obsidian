@@ -299,6 +299,7 @@ class OrbitIdentityPlugin extends Plugin {
         impact: input => this.referencesService().impact(input || {}),
         scan: () => this.referencesService().scan(),
         collect: input => this.referencesService().collect(input || {}),
+        settle: input => this.referencesService().settle(input || {}),
         archive: input => this.referencesService().apply({ ...(input || {}), action: "archive" }),
         delete: input => this.referencesService().apply({ ...(input || {}), action: "delete" }),
         restore: input => this.referencesService().restore(input || {}),
