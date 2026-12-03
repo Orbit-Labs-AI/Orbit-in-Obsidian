@@ -60,7 +60,7 @@ Each area file in `shots/` exports a list of shots, in page order (`shots/index.
   id: 'task-new', title: '新建任务和关系', device: 'bob1',
   prepare: async ctx => { /* open what the picture shows, as a member would */ },
   cleanup: async ctx => { /* optional: put back what prepare changed */ },
-  steps: [ { target: S.title, text: '写任务标题，下面可以写说明。' }, … ],   // two to five
+  steps: [ { target: S.title, text: '写任务标题，下面可以写说明。' }, … ],   // two to six
   clip: S.dialog,                                                          // the region of the picture
   alone: true,                                                             // optional: a dialog by itself
   hide: ['.status-bar'],                                                   // optional: taken out while capturing

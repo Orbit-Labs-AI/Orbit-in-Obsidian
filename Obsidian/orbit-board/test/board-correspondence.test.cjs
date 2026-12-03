@@ -101,6 +101,19 @@ test("Reviews lists the pull requests that Orbit Notify counts in its Reviews se
   assert.equal(f.view.board.querySelectorAll(".orbit-board-review.is-request").length, 0, "another scope lists only page reviews");
 });
 
+test("Board's Reviews number is its waiting pages plus the pull requests waiting for you, and reviewPages gives the pages alone, as Split View's 待审阅 counts pages", async t => {
+  const f = await createBoardFixture();
+  t.after(() => f.cleanup());
+  const me = f.plugin.snapshot().actor;
+  const page = (path, extra = {}) => ({ path, title: path.split("/").pop().replace(/\.md$/, ""), state: "pending", round: 1, updated: "2026-12-03T10:00:00.000Z", next: [], reviewers: [me], authors: ["carol"], ...extra });
+  f.identityApi.reviews = { version: 1, get: () => null, list: () => [page("Notes/One.md"), page("Notes/Two.md"), page("Agent/Doc.md"), page("Notes/Done.md", { state: "approved" })] };
+  const requests = [{ id: "b".repeat(64), title: "acme/widgets #13 Bump", reason: "@carol asks for your review.", sender: "carol" }];
+  f.app.plugins.plugins["orbit-notify"] = { api: { version: 1, sections: () => null, reviewRequests: () => requests, openReviewRequest: async () => {} } };
+  const snapshot = f.plugin.snapshot();
+  assert.equal(f.view.reviewPages(snapshot), 3, "the pages that wait for me, the Agent area's included");
+  assert.equal(f.view.reviewCount(snapshot), 4, "the tab's number adds the pull request it lists");
+});
+
 test("another member, All, a search or a filter shows the tab's own listing count, never Notify's", async t => {
   const f = await tasksFixture(t);
   f.app.plugins.plugins["orbit-notify"] = { api: { version: 1, sections: () => sections({ tasks: 1 }) } };

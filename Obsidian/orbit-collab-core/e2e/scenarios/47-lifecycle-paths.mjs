@@ -28,8 +28,18 @@ const calls = host => host.eval(() => (window.__orbitCalls || []).splice(0));
 
 const menuClick = (host, path, pattern) => host.eval(async (path, types, source) => {
   const ws = window.app.workspace, views = types.map(type => ws.getLeavesOfType(type)[0]?.view).filter(Boolean);
-  const view = views.find(entry => entry.containerEl.querySelector('[data-path="' + CSS.escape(path) + '"]'));
-  const row = view?.containerEl.querySelector('[data-path="' + CSS.escape(path) + '"]');
+  const parts = path.split('/');
+  for (const entry of views) for (let i = 1; i < parts.length; i++) entry.fileItems?.[parts.slice(0, i).join('/')]?.setCollapsed?.(false);
+  await new Promise(resolve => setTimeout(resolve, 300));
+  let view = null, row = null;
+  for (const entry of views) {
+    try { window.app.workspace.leftSplit?.expand?.(); await window.app.workspace.revealLeaf?.(entry.leaf); } catch {}
+    try { entry.revealInFolder?.(window.app.vault.getAbstractFileByPath(path)); } catch {}
+    await new Promise(resolve => setTimeout(resolve, 300));
+    const own = entry.fileItems?.[path]?.selfEl;
+    const el = own && own.isConnected ? own : [...document.querySelectorAll('[data-path="' + CSS.escape(path) + '"]')].find(node => node.getClientRects().length > 0) || null;
+    if (el) { view = entry; row = el; break; }
+  }
   if (!row) return { error: 'no row for ' + path };
   const box = row.getBoundingClientRect();
   row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: box.left + 20, clientY: box.top + box.height / 2 }));
@@ -89,10 +99,18 @@ async function drag(host, from, onto) {
     const expand = (view, path) => { const parts = path.split('/'); for (let i = 1; i <= parts.length; i++) view.fileItems?.[parts.slice(0, i).join('/')]?.setCollapsed?.(false); };
     for (const view of views) expand(view, from.split('/').slice(0, -1).join('/'));
     await new Promise(resolve => setTimeout(resolve, 400));
-    const row = (view, path) => view.containerEl.querySelector('[data-path="' + CSS.escape(path) + '"]');
-    const sourceView = views.find(view => row(view, from)), targetView = views.find(view => row(view, onto));
-    const source = sourceView && row(sourceView, from), target = targetView && row(targetView, onto);
-    if (!source || !target) return { error: 'rows: source ' + Boolean(source) + ', target ' + Boolean(target) };
+    const rowIn = async (view, path) => {
+      try { window.app.workspace.leftSplit?.expand?.(); await window.app.workspace.revealLeaf?.(view.leaf); } catch {}
+      try { view.revealInFolder?.(window.app.vault.getAbstractFileByPath(path)); } catch {}
+      await new Promise(resolve => setTimeout(resolve, 300));
+      const item = view.fileItems?.[path], own = item?.selfEl;
+      const el = own && own.isConnected ? own : [...document.querySelectorAll('[data-path="' + CSS.escape(path) + '"]')].find(node => node.getClientRects().length > 0) || null;
+      return el;
+    };
+    const find = async path => { for (const view of views) { const el = await rowIn(view, path); if (el) return { view, el }; } return null; };
+    const sourceHit = await find(from), targetHit = await find(onto);
+    const sourceView = sourceHit?.view, targetView = targetHit?.view, source = sourceHit?.el, target = targetHit?.el;
+    if (!source || !target) return { error: 'rows: source ' + Boolean(source) + ', target ' + Boolean(target), views: views.map(view => [view.getViewType(), Boolean(view.fileItems?.[from]), Boolean(view.fileItems?.[onto]), Object.keys(view.fileItems || {}).length]), leaves: ws.getLeavesOfType('file-explorer').length, modals: document.querySelectorAll('.modal-container').length, file: Boolean(window.app.vault.getAbstractFileByPath(from)) };
     const data = new DataTransfer(), opts = { bubbles: true, cancelable: true, dataTransfer: data };
     const at = el => { const r = el.getBoundingClientRect(); return { clientX: r.left + 20, clientY: r.top + r.height / 2 }; };
     source.dispatchEvent(new DragEvent('dragstart', { ...opts, ...at(source) }));

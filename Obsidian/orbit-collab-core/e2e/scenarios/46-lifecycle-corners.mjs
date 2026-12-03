@@ -228,6 +228,15 @@ export default {
       ctx.check('the operation is applied, not partial, and the picture moved into the archive', gone.ok && op.state === 'applied' && entry?.done === true && entry.to.startsWith('Archive/') && await has(maint, entry.to) && !(await has(maint, PIC)), gone.ok ? { state: op.state, entry, errors: op.errors } : gone.error);
     });
 
+    await ctx.step('a page deleted from code with fileManager.trashFile is recorded without a dialog', async () => {
+      const PAGE = DIR + '/代码删除的页.md';
+      await writeNote(maint, PAGE, '# 代码删除的页\n\n正文。\n');
+      const id = await task(maint, '代码删除 任务', [PAGE]);
+      const done = await maint.eval(async path => { await window.app.fileManager.trashFile(window.app.vault.getAbstractFileByPath(path)); return { gone: !window.app.vault.getAbstractFileByPath(path), dialog: Boolean(document.querySelector('.modal.orbit-lifecycle-dialog')) }; }, PAGE);
+      const op = await maint.eval(path => window.app.plugins.plugins['orbit-identity'].api.references.operations().find(entry => entry.action === 'delete' && entry.documents.some(doc => doc.path === path)) || null, PAGE);
+      ctx.check('the page is gone at once, no dialog waits, one deletion operation records it and its task went with it', done.gone && !done.dialog && op?.state === 'applied' && (await stateOf(maint, 'task', id)) !== 'active', { done, op: op && { state: op.state, items: op.items.length }, state: await stateOf(maint, 'task', id) });
+    });
+
     await ctx.step('archiving a page whose task another page\'s task depends on', async () => {
       const blocker = await task(maint, '被依赖 任务', [N9]);
       const waiting = await task(maint, '依赖方 任务', [M9], { blockedBy: [blocker] });
