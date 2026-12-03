@@ -215,6 +215,7 @@ class OrbitIdentityPlugin extends Plugin {
       configDir: this.app.vault.configDir,
       logger: this.logger,
       team: () => this.team(),
+      comments: () => require("../../orbit-collab-core/comment-format").commentFormatOf(this),
       fileStat: path => this.app.vault.getAbstractFileByPath(path)?.stat,
       externalTask: id => this.workspaceService.get(id),
       externalDocument: (values, id) => { const service = liveComments(this); return (typeof service?.journalSource === "function" ? service.journalSource(values, id) : service?.sourceFor(values, id)) || null; },
@@ -836,6 +837,7 @@ class OrbitIdentityPlugin extends Plugin {
         this.assertActive();
         if (readJournal) {
           await this.readTeam();
+          await require("../../orbit-collab-core/comment-format").readCommentFormat(this);
           await this.readDevices();
           this.assertActive();
           try {
@@ -1074,7 +1076,7 @@ class OrbitIdentityPlugin extends Plugin {
   }
   announceDevice() {
     const run = this.recordDevice();
-    void run.then(() => this.configureDiagnostics()).catch(() => {});
+    void run.then(() => this.configureDiagnostics()).then(() => require("../../orbit-collab-core/comment-format").recordCapability(this)).catch(() => {});
     return run;
   }
 
@@ -1358,11 +1360,11 @@ class OrbitIdentityPlugin extends Plugin {
   }
 
   memberList() {
-    const roster = this.workspaceService?.roster, revision = typeof this.journal.revision === "function" ? this.journal.revision() : null;
+    const roster = this.workspaceService?.roster, journal = this.journal, revision = typeof journal?.revision === "function" ? journal.revision() : null;
     const memo = this.membersMemo;
     if (memo && revision !== null && memo.revision === revision && memo.roster === roster) return memo.list;
     const members = new Map((roster || []).map(member => [member.id, { ...member, joined: false }]));
-    for (const record of this.journal.list("member").filter(record => !hasConflicts(record))) {
+    for (const record of (typeof journal?.list === "function" ? journal.list("member") : []).filter(record => !hasConflicts(record))) {
       members.set(record.id, { ...members.get(record.id), id: record.id, label: record.values.label, aliases: [...(record.values.aliases || [])], joined: true });
     }
     const list = Object.freeze([...members.values()].sort((a, b) => a.id.localeCompare(b.id)).map(member => Object.freeze(member)));

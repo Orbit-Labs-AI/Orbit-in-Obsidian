@@ -63,7 +63,7 @@ function documentAnchors(api, path, rawHash) {
     if (location.status === "pending") return [{ topicId, status: "pending", from: null, to: null, exact: false, deleted: false, resolved, owners }];
     if (location.documentHash !== rawHash) return [];
     if (location.status === "attached" && Number.isInteger(location.from) && (location.to > location.from || location.deleted)) {
-      return [{ topicId, status: "attached", from: location.from, to: location.to, exact: location.exact !== false, deleted: Boolean(location.deleted), resolved, owners }];
+      return [{ topicId, status: "attached", from: location.from, to: location.to, exact: location.exact !== false, deleted: Boolean(location.deleted), resolved, owners, structure: location.mode === "structure" }];
     }
     return ["ambiguous", "detached"].includes(location.status) ? [{ topicId, status: location.status, from: null, to: null, exact: false, deleted: false, resolved, owners }] : [];
   });

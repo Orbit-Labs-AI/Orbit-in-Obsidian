@@ -400,31 +400,38 @@ test("SLICE7-04: runBounded caps concurrent bulk writes cleanly", async () => {
   assert.ok(peak <= 8 && peak > 1, `expected concurrency <= 8, saw ${peak}`);
 });
 
-test("SLICE7-05: applyAgentFold strips folded classes and CSS vars when Agent leaf moves out of folded group", () => {
+test("SLICE7-05: a folded Agent pane loses its folded classes and CSS variables once its leaf moves out of its group", () => {
   const { SplitExplorerPlugin } = loadPlugin(["SplitExplorerPlugin"]);
   const groupEl = makeEl("div", ["workspace-tabs"]);
   const view = {};
-  const agentLeaf = {
-    view,
-    parent: { containerEl: groupEl, children: [{ view }], dimension: 25 },
-  };
+  const split = { children: [] };
+  const upperLeaf = { view: {} };
+  const upper = { containerEl: makeEl("div", ["workspace-tabs"]), children: [upperLeaf], dimension: 75, parent: split };
+  upperLeaf.parent = upper;
+  const agentLeaf = { view, parent: { containerEl: groupEl, children: [], dimension: 25, parent: split } };
+  agentLeaf.parent.children.push(agentLeaf);
+  split.children.push(upper, agentLeaf.parent);
+  const leaves = { "file-explorer": [upperLeaf], "split-explorer-agent": [agentLeaf] };
   const plugin = new SplitExplorerPlugin();
   plugin.app = {
     loadLocalStorage: () => null,
     saveLocalStorage: () => {},
-    workspace: { getLeavesOfType: (type) => (type === "split-explorer-agent" ? [agentLeaf] : []) },
+    workspace: { getLeavesOfType: (type) => leaves[type] ?? [] },
   };
   plugin.settings = plugin.sanitize({ layout: "panes" });
   plugin.splitActive = true;
   plugin.agentFolded = true;
   plugin.agentViews = new WeakSet([view]);
-  plugin.applyAgentFold();
+  plugin.applySections();
   assert.ok(groupEl.hasClass("split-explorer-pane-folded"));
 
-  agentLeaf.parent = { containerEl: makeEl("div"), children: [agentLeaf, { view: {} }] };
-  plugin.applyAgentFold();
+  const shared = { containerEl: makeEl("div"), children: [agentLeaf, { view: {} }], dimension: 25, parent: split };
+  split.children[1] = shared;
+  agentLeaf.parent = shared;
+  plugin.applySections();
   assert.equal(groupEl.hasClass("split-explorer-pane-folded"), false);
   assert.equal(groupEl.style.getPropertyValue("--split-explorer-folded-height"), "");
+  assert.equal(shared.containerEl.hasClass("split-explorer-pane-folded"), false, "a pane that shares its tab group does not fold");
 });
 
 test("DEV9-FIX-01: inline filter button and bar are removed, watchTreeSearch passes predicates/null untouched, and listed() never leaks records under active search filter", () => {

@@ -9,6 +9,7 @@ const { nextFrame } = require("../../orbit-core/runtime/frame");
 const discussion = () => require("../../orbit-collab-core/discussion");
 const liveMarkdown = (...args) => require("../../orbit-collab-core/comment-render").liveMarkdown(...args);
 const busy = () => require("../../orbit-core/ui/loading");
+const agentTags = () => require("../../orbit-collab-core/agent-tags");
 function node(parent, tag, className, text) {
   const el = parent.ownerDocument.createElement(tag);
   if (className) el.className = className;
@@ -153,15 +154,19 @@ class NoteCard {
     if (this.ghost || this.failure) this.ensureUndo();
     if (this.language !== lang) { this.language = lang; this.passageSignature = ""; this.timeKey = ""; if (this.undoButton) { writeText(this.undoText, t("Deleted")); setLabel(this.undoButton, t("Undo")); } }
     if (this.undoError) { writeText(this.undoError, this.failure || ""); this.undoError.hidden = !this.failure; }
-    if (this.login !== login || this.label !== label) {
-      this.login = login; this.label = label; this.author.replaceChildren();
+    let attribution = null;
+    if (!deleted) { try { attribution = api.comments.attribution?.(headline) || null; } catch { attribution = null; } }
+    const credit = attribution ? `${attribution.agent.harness}/${attribution.agent.model}|${attribution.authors.join(",")}` : "";
+    if (this.login !== login || this.label !== label || this.credit !== credit) {
+      this.login = login; this.label = label; this.credit = credit; this.author.replaceChildren();
       if (deleted) {
         node(this.author, "span", "orbit-comments-note-ghost").setAttribute("aria-hidden", "true");
         node(this.author, "span", "orbit-comments-note-name is-deleted").textContent = label;
         this.el.style.removeProperty?.("--orbit-person-hue");
       } else {
         try { api.renderPerson?.(this.author, login, { members }); } catch { this.author.replaceChildren(); }
-        node(this.author, "span", "orbit-comments-note-name").textContent = label;
+        if (attribution) agentTags().renderAgentTags(this.author, { agent: attribution.agent, authors: attribution.authors, members, className: "orbit-comments-note-agent" });
+        else node(this.author, "span", "orbit-comments-note-name").textContent = label;
         this.el.style.setProperty("--orbit-person-hue", String(personColor(login, members)));
       }
     }
@@ -304,11 +309,11 @@ class MarginRail {
     this.activeId = ""; this.pendingActive = ""; this.mode = ""; this.modeKey = ""; this.path = ""; this.draft = null; this.frame = null; this.syncFrame = null; this.labels = "";
     this.unfolded = false; this.cursorTopic = ""; this.openCount = 0; this.timers = { hot: null, fold: null, bar: null, scroll: null, cursor: null }; this.pointerFrame = null; this.listeners = [];
     this.pointer = { x: -1, y: -1, buttons: 0, inside: false, moved: false }; this.scrolledAt = 0; this.scrollTop = 0; this.geometry = null;
-    this.pendingGlide = null; this.glide = null; this.afterGlide = null;
+    this.pendingGlide = null; this.glide = null; this.afterGlide = null; this.handedOff = Boolean(plugin.sidebarVisible); this.reopenAfterHandOff = false;
     const scroller = adapter.scroller; this.doc = scroller.ownerDocument; this.win = this.doc.defaultView;
     this.owner = new Component();
     if (typeof plugin.addChild === "function") plugin.addChild(this.owner); else this.owner.load();
-    const el = this.el = node(scroller, "div", `orbit-comments-margin is-${adapter.kind}`);
+    const el = this.el = node(scroller, "div", `orbit-comments-margin is-${adapter.kind}${this.handedOff ? " is-handed-off" : ""}`);
     el.setAttribute("role", "complementary"); el.setAttribute("aria-label", t("Comments"));
     for (const type of ["mousedown", "pointerdown", "keydown"]) el.addEventListener(type, event => event.stopPropagation());
     el.addEventListener("keydown", event => { if (event.key === "Escape" && !event.defaultPrevented && this.fold({ focusText: true })) event.preventDefault(); });
@@ -323,16 +328,22 @@ class MarginRail {
     const tools = node(header, "div", "orbit-comments-margin-tools");
     this.add = iconButton(tools, "message-square-plus", "Comment on the selection or the whole document", () => { void plugin.run(() => adapter.captureNew()); });
     this.board = iconButton(tools, "kanban-square", "Show all comments on the Board", () => { void plugin.run(() => plugin.openBoard(this.path)); });
-    this.changesTool = iconButton(tools, "git-compare", "Show changes by other members", () => this.openChanges(), "orbit-comments-changes-tool");
-    this.changesTool.hidden = true; node(this.changesTool, "span", "orbit-comments-changes-dot").setAttribute("aria-hidden", "true");
+    this.changesTool = iconButton(tools, "history", "Edit history of this note", () => this.openChanges(), "orbit-comments-changes-tool");
+    node(this.changesTool, "span", "orbit-comments-changes-dot").setAttribute("aria-hidden", "true");
+    this.sidebarTool = iconButton(tools, "panel-right", "Show comments in the sidebar", () => { void plugin.run(() => plugin.showSidebar({ path: this.path, focus: true })); }, "orbit-comments-sidebar-tool");
+    this.structureTool = iconButton(tools, "box-select", "Comment on a structure", () => { const view = this.adapter.source?.(); void plugin.run(() => plugin.startStructureMode(view)); }, "orbit-comments-structure-tool");
+    this.changesTool.dataset.action = "history"; this.sidebarTool.dataset.action = "sidebar"; this.structureTool.dataset.action = "structure";
     this.attention = kit.button(header, { label: t("{count} need attention", { count: 0 }), icon: "triangle-alert", variant: "quiet", size: "small", onClick: () => this.showLost() });
     this.attention.classList.add("orbit-comments-margin-attention"); this.attention.hidden = true;
-    this.chip = node(cap, "button", "orbit-ui-chip orbit-comments-margin-chip"); this.chip.type = "button"; this.chip.hidden = true; this.chip.setAttribute("aria-expanded", "false");
+    this.chip = node(cap, "button", "orbit-ui-chip orbit-comments-margin-chip"); this.chip.type = "button"; this.chip.hidden = true; this.chip.setAttribute("aria-expanded", "false"); this.chip.dataset.action = "comments";
     this.chip.setAttribute("aria-label", t("Show comments ({count})", { count: 0 }));
     setIcon(node(this.chip, "span", "orbit-comments-margin-chip-icon"), "message-square"); this.chipCount = node(this.chip, "span", "");
-    this.chip.addEventListener("click", event => { if (this.unfold() && event.detail === 0) this.focusInside(); });
-    this.changes = node(cap, "button", "orbit-comments-margin-changes"); this.changes.type = "button"; this.changes.hidden = true;
-    setIcon(node(this.changes, "span", "orbit-comments-margin-changes-icon"), "git-compare");
+    this.chip.addEventListener("click", event => {
+      if (this.mode === "compact" || this.commentable === false) { void plugin.run(() => plugin.showSidebar?.({ path: this.path, focus: event.detail === 0 })); return; }
+      if (this.unfold() && event.detail === 0) this.focusInside();
+    });
+    this.changes = node(cap, "button", "orbit-comments-margin-changes"); this.changes.type = "button"; this.changes.hidden = true; this.changes.dataset.action = "history";
+    setIcon(node(this.changes, "span", "orbit-comments-margin-changes-icon"), "history");
     node(this.changes, "span", "orbit-comments-changes-dot").setAttribute("aria-hidden", "true");
     this.changes.addEventListener("click", event => { event.preventDefault(); event.stopPropagation(); this.openChanges(); });
     this.changeCount = 0; this.changesUnseen = false;
@@ -383,7 +394,9 @@ class MarginRail {
   }
   sync() {
     if (!this.alive) return;
-    const plugin = this.plugin, api = plugin.provider(), path = this.path = this.adapter.path(), showResolved = Boolean(plugin.settings?.showResolved);
+    const plugin = this.plugin, path = this.path = this.adapter.path(), showResolved = Boolean(plugin.settings?.showResolved);
+    const commentable = typeof this.adapter.commentable === "function" ? this.adapter.commentable() : true, api = commentable ? plugin.provider() : null;
+    this.commentable = commentable;
     if (this.draft && !this.draftBelongs(path)) this.cancelDraft(false);
     let topics = [];
     try { topics = api && path ? api.comments.query({ path }).filter(topic => topic.kind === "document") : []; } catch { topics = []; }
@@ -420,19 +433,19 @@ class MarginRail {
     this.plugin.railChanged?.();
   }
   syncHeader({ open, attention, boardReady, ready, showResolved }) {
-    const lang = language(), labels = `${lang}|${open}|${attention}|${boardReady}|${ready}`;
+    const lang = language(), labels = `${lang}|${open}|${attention}|${boardReady}|${ready}|${this.commentable !== false}`;
     if (labels !== this.labels) {
       this.labels = labels;
       writeText(this.titleText, t("Comments")); writeText(this.count, String(open)); this.count.hidden = !open;
       this.attention.hidden = !attention; setLabel(this.attention, t("{count} need attention", { count: attention }));
       for (const item of this.filter.el.querySelectorAll("button[data-id]")) { const label = item.querySelector(".orbit-ui-segmented-label"); if (label) writeText(label, t(item.dataset.id === "all" ? "All" : "Unresolved")); }
       writeAttribute(this.filter.el, "aria-label", t("Filter")); this.add.disabled = !ready;
-      relabel(this.add, "Comment on the selection or the whole document");
+      relabel(this.add, this.commentable === false ? "Comments are not available for this note: it is outside the shared workspace." : "Comment on the selection or the whole document");
       this.board.disabled = !boardReady; writeAttribute(this.board, "aria-disabled", String(!boardReady));
       relabel(this.board, boardReady ? "Show all comments on the Board" : "Enable Orbit Board to see all comments.");
       writeAttribute(this.el, "aria-label", t("Comments"));
       writeText(this.chipCount, open ? String(open) : "");
-      this.chip.dataset.tone = attention ? "orange" : "accent"; writeAttribute(this.chip, "aria-label", t("Show comments ({count})", { count: open }));
+      this.chip.dataset.tone = attention ? "orange" : open ? "accent" : "gray"; writeAttribute(this.chip, "aria-label", t("Show comments ({count})", { count: open }));
     }
     const filter = showResolved ? "all" : "unresolved";
     if (this.filterValue !== filter) { this.filterValue = filter; this.filter.set(filter); }
@@ -461,9 +474,9 @@ class MarginRail {
     const info = path ? this.plugin.changesOf?.(path) : null, count = info?.others?.length || 0, since = count ? this.plugin.changesSince?.(path) ?? 0 : 0;
     const unseen = count > 0 && info.others.some(change => Date.parse(change.at) > since);
     this.changeCount = count; this.changesUnseen = unseen;
-    const text = unseen ? t("Show changes by other members (new changes)") : t("Show changes by other members");
+    const text = unseen ? t("Edit history of this note (new changes by other members)") : t("Edit history of this note");
     for (const button of [this.changes, this.changesTool]) { button.setAttribute("aria-label", text); button.classList.toggle("has-unseen", unseen); }
-    this.changesTool.hidden = !count;
+    this.changesTool.hidden = false;
   }
   openChanges() { if (this.path) void this.plugin.run(() => this.plugin.openNoteChanges(this.path)); }
   place() {
@@ -590,6 +603,7 @@ class MarginRail {
   }
   reserve(on, width = 0) {
     const root = this.adapter.root; if (!root) return;
+    on = on && !(this.handedOff && !this.foldable);
     const glide = on && this.foldable;
     root.classList.toggle("orbit-comments-reserve", on && !glide);
     root.classList.toggle("orbit-comments-glide", glide);
@@ -599,7 +613,7 @@ class MarginRail {
   }
   glideTo(value) {
     const root = this.adapter.root; if (!root) return;
-    root.style.setProperty("--orbit-comments-glide", String(value));
+    root.style.setProperty("--orbit-comments-glide", String(this.handedOff ? 0 : value));
   }
   startGlide(open, mark) {
     this.glideTo(open ? 1 : 0);
@@ -633,8 +647,8 @@ class MarginRail {
     const foldable = this.foldable && this.shown, folded = foldable && !this.unfolded;
     this.el.classList.toggle("is-foldable", foldable); this.el.classList.toggle("is-folded", folded);
     writeAttribute(this.chip, "aria-expanded", String(foldable && !folded));
-    this.chip.hidden = !folded || !this.hasContent;
-    this.changes.hidden = !this.changeCount || !this.markersShown;
+    this.chip.hidden = !this.markersShown;
+    this.changes.hidden = !this.markersShown;
     if (!this.barAvailable) this.setHeader(false);
     const buttons = this.foldable && this.markersShown;
     for (const card of this.cards.values()) { if (buttons) card.el.setAttribute("role", "button"); else card.el.removeAttribute("role"); }
@@ -650,7 +664,20 @@ class MarginRail {
     this.applyState(); this.place();
     if (open) this.track();
   }
-  unfold() { if (!this.alive || !this.shown || !this.foldable) return false; this.setOpen(true); return true; }
+  unfold() { if (!this.alive || !this.shown || !this.foldable || this.handedOff) return false; this.setOpen(true); return true; }
+  setHandedOff(on) {
+    on = Boolean(on);
+    if (!this.alive || this.handedOff === on) return;
+    if (on) {
+      this.reopenAfterHandOff = this.unfolded || Boolean(this.draft);
+      if (this.unfolded) { this.unfolded = false; this.clear("hot"); this.clear("fold"); this.setHeader(false); for (const card of this.cards.values()) { card.expand(false); card.el.classList.remove("is-active"); } this.activeId = ""; }
+    }
+    this.handedOff = on;
+    this.el.classList.toggle("is-handed-off", on);
+    if (this.mode === "reserve") this.reserve(true, this.plugin.settings?.marginWidth || 280);
+    if (!on && this.reopenAfterHandOff && this.foldable && this.shown) { this.reopenAfterHandOff = false; this.unfolded = true; this.reserve(this.mode === "reserve", this.plugin.settings?.marginWidth || 280); }
+    this.applyState(); this.place();
+  }
   fold({ focusText = false } = {}) {
     if (!this.alive || !this.shown || !this.foldable || !this.unfolded || this.holds({ keyboard: true })) return false;
     const inside = this.el.contains(this.doc.activeElement);
@@ -682,6 +709,12 @@ class MarginRail {
     return Boolean(this.list.matches?.(":hover"));
   }
   cursorAt(id) {
+    if (this.alive && this.handedOff) {
+      const topic = String(id || "");
+      if (topic && topic !== this.cursorTopic) this.plugin.sidebarFocus?.(this.path, topic);
+      this.cursorTopic = topic;
+      return;
+    }
     id = this.alive && this.foldable ? String(id || "") : "";
     if (id === this.cursorTopic) return;
     this.cursorTopic = id;
@@ -758,6 +791,7 @@ class MarginRail {
     this.timers.scroll = null; this.el.classList.remove("is-scrolling");
   }
   activate(id, { focus = false, keep = null } = {}) {
+    if (this.handedOff) return Boolean(this.plugin.sidebarFocus?.(this.path, id));
     const card = this.cards.get(id);
     if (!this.shown || !card || card.el.hidden && !this.items.some(item => item.id === id)) return false;
     if (this.isFolded) this.setOpen(true, { keep: keep || { topic: id } });
@@ -865,7 +899,7 @@ function editorRail(plugin, cm) {
   const view = cm.view;
   return new MarginRail(plugin, {
     kind: "editor", scroller: view.scrollDOM, root: view.dom.closest?.(".markdown-source-view") || null,
-    path: () => cm.ctx?.path || "", source: () => cm.ctx?.source || null,
+    path: () => cm.ctx?.path || "", source: () => cm.ctx?.source || null, commentable: () => Boolean(cm.ctx?.commentable),
     content: () => view.contentDOM, extent: () => view.contentDOM.closest?.(".cm-sizer") || view.contentDOM,
     scale: () => [view.scaleX || 1, view.scaleY || 1],
     ref: topic => {
@@ -951,7 +985,7 @@ function readingRail(plugin, markdownView, scroller) {
       try { markdownView.previewMode?.rerender?.(true); } catch {}
     },
     teardown: () => { if (!positioned) scroller.classList.remove("orbit-comments-margin-host"); },
-    path: () => markdownView.file?.path || "", source: () => markdownView,
+    path: () => markdownView.file?.path || "", source: () => markdownView, commentable: () => Boolean(plugin.readingAllowed?.has(markdownView.file?.path)),
     content: sizer, extent: sizer, scale: () => [1, 1],
     ref: (topic, rail) => {
       const attached = topic.source?.status === "attached", line = attached ? topic.source.line : rail.lines.get(topic.id) ?? topic.source?.lastLine;

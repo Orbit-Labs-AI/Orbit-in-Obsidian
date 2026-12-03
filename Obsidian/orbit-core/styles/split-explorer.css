@@ -471,6 +471,17 @@
   display: none;
 }
 
+.split-explorer-pane-receiver {
+  flex-grow: var(--split-explorer-receiver-grow, 1) !important;
+}
+
+.workspace-leaf-resize-handle[data-action="resize-sections"]:focus-visible {
+  outline: none;
+  background-color: var(--orbit-ui-focus-color);
+  border-color: var(--orbit-ui-focus-color);
+  box-shadow: var(--orbit-ui-focus-ring);
+}
+
 .split-explorer-pane-mark.is-active {
   background-color: var(--background-modifier-active-hover);
   color: var(--icon-color-active, var(--text-accent));

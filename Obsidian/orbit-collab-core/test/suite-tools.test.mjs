@@ -177,8 +177,9 @@ test("--enable adds the installed plugins to community-plugins.json, keeps the o
   }
 });
 
-test("the comment tool and the suite runner cover every plugin folder of plugins.mjs and the two core folders, and nothing else", () => {
+test("the comment tool and the suite runner cover every plugin folder of plugins.mjs and the two core folders, and nothing else; the comment tool also covers the installers", () => {
   const folders = ["orbit-core", "orbit-collab-core", ...Object.values(PLUGIN_FOLDERS)].sort();
-  assert.deepEqual(SUITE_ROOTS.collab.filter(root => root !== "install.sh").sort(), folders);
+  assert.deepEqual(SUITE_ROOTS.collab.filter(root => root !== "install.sh" && root !== "installer").sort(), folders);
+  assert.ok(SUITE_ROOTS.collab.includes("install.sh") && SUITE_ROOTS.collab.includes("installer"));
   assert.deepEqual([...SUITE_FOLDERS].sort(), folders);
 });

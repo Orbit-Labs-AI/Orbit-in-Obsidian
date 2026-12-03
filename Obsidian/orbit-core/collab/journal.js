@@ -8,7 +8,7 @@ const { loginFromEmail } = require("../runtime/login");
 const { frameBatched } = require("../runtime/schedule");
 const { assertPhysicalPath } = require("../storage/vault-paths");
 const { monthFolder } = require("../storage/store-layout");
-const { currentLayout, within, recordAt, recordName } = require("./store-layout");
+const { currentLayout, within, recordAt, recordName, place } = require("./store-layout");
 const coreConst = require("./core-constants");
 const { assertCanEdit } = require("./permissions");
 const tallyMod = require("./decisions-tally");
@@ -39,8 +39,10 @@ const {
 
 const JOURNAL_OPTIONS = Object.freeze([
   "adapter", "actor", "onChange", "externalTask", "externalDocument", "fileStat", "limits", "checkIgnore", "team", "isAdmin",
-  "logger", "configDir", "storeEvents", "nextFrame",
+  "logger", "configDir", "storeEvents", "nextFrame", "comments",
 ]);
+const commentRecords = () => require("./comment-records");
+const COMMENT_FORMAT_OFF = "Comment format 2 is off for the team. A maintainer turns it on in Orbit Comments' settings.";
 const JOURNAL_FILE = /^[0-9a-f-]{36}\.json$/;
 const PACK_FILE = /^[0-9a-f-]{36}(?:\.index)?\.json$/;
 const PACK_TEMPORARY = /^[0-9a-f-]{36}(?:\.index)?\.json\.tmp$/;
@@ -133,6 +135,7 @@ class Journal {
     this.nextWarm = null; this.warmBatches = new Map(); this.warmFailures = new Map(); this.overlays = new WeakMap(); this.signatureParts = null;
     this.adminReceipts = new Map();
     this.team = typeof team === "function" ? team : () => null;
+    this.comments = typeof options.comments === "function" ? options.comments : () => null;
     this.onChange = onChange;
     this.externalTask = externalTask;
     this.externalDocument = externalDocument;
@@ -218,6 +221,7 @@ class Journal {
     return this.receiptIndex.map.get(key) || NONE;
   }
   teamSettings() { try { return teamOf(this.team()); } catch { return teamOf(null); } }
+  commentFormat() { try { return this.comments()?.format === commentRecords().COMMENT_FORMAT ? commentRecords().COMMENT_FORMAT : 1; } catch { return 1; } }
   notices() { return clone([...this.notes, ...this.passNotes]); }
   list(kind) {
     if (this.byKind?.source !== this.records) {
@@ -1370,7 +1374,7 @@ class Journal {
       return this.commitRecords([this.planRecord(kind, id, patch, options)], options);
     });
   }
-  planRecord(kind, id, patch, { resolve = false, expectedHeads, notBefore } = {}, after = null) {
+  planRecord(kind, id, patch, { resolve = false, expectedHeads, notBefore, provenance } = {}, after = null) {
     const actor = this.actor();
     ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
     ensure(has(FIELDS, kind) && validId(kind, id), "Invalid record kind or ID.");
@@ -1382,6 +1386,7 @@ class Journal {
     if (kind === "decision") patch = this.decisionPatch(patch, previous);
     ensure(Object.keys(patch).length > 0, "Supply changed fields only; owner is managed by identity.");
     if (kind === "reaction") ensure(Array.isArray(expectedHeads), "Provide expectedHeads for your reaction.");
+    if (kind === "comment") ensure(!commentRecords().FORMAT_FIELDS.some((field) => has(patch, field)) || this.commentFormat() >= commentRecords().COMMENT_FORMAT, COMMENT_FORMAT_OFF);
     if (expectedHeads !== undefined) {
       ensure(Array.isArray(expectedHeads) && stable([...expectedHeads].sort()) === stable(previous?.heads || []), "This record changed during your action. Refresh and review before saving; your draft is not discarded.");
     }
@@ -1509,6 +1514,7 @@ class Journal {
     envelope(event);
     const receipt = onBehalf ? { schema: VERSION, event: event.id, entity: kind, entityId: id, admin: actor, owner: event.actor, at } : null;
     if (receipt) adminReceiptEnvelope(receipt);
+    const companion = typeof provenance === "function" ? this.provenanceOf(provenance(event), event) : null;
     const body = `${JSON.stringify(event, null, 2)}\n`;
     ensure(Buffer.byteLength(body, "utf8") <= MAX_BYTES, "Event is too large.");
     const projected = project(kind, id, [...(previous?.history || []), event]);
@@ -1517,7 +1523,13 @@ class Journal {
       if (!afterBeforeWrite && previous && kind === "task" && !admin) assertCanEdit({ ...previous, conflicts: resolve ? {} : previous.conflicts }, actor, patch);
       checkComment(); checkReaction();
     };
-    return { kind, id, values, event, receipt, extFlag, body, projected, recheck };
+    return { kind, id, values, event, receipt, extFlag, companion, body, projected, recheck };
+  }
+  provenanceOf(record, event) {
+    ensure(plain(record) && record.event === event.id && record.entity === event.entity && record.entityId === event.entityId && record.actor === event.actor && record.at === event.at, "Invalid provenance record.");
+    const body = `${JSON.stringify(record, null, 2)}\n`;
+    ensure(Buffer.byteLength(body, "utf8") <= MAX_BYTES, "Provenance record is too large.");
+    return { path: recordAt("provenance", event.id, event.at), body };
   }
   async commitRecords(plans, { beforeWrite, onPending } = {}) {
     const base = this.adapter.getBasePath?.(), last = plans[plans.length - 1];
@@ -1536,32 +1548,36 @@ class Journal {
     await beforeWrite?.();
     for (const plan of plans) plan.recheck(true);
     const written = await this.unpack([...new Set(plans.flatMap((plan) => touchKeys(plan.kind, plan.id, plan.values)))]);
-    for (const plan of plans) written.push(...await this.writePlan(plan, base));
+    for (const plan of plans) written.push(...await this.writePlan(plan));
     return this.settleWrite(written, () => this.get(last.kind, last.id), pending);
   }
-  async writePlan({ event, receipt, extFlag, path, body }, base) {
+  async writePlan({ event, receipt, extFlag, companion, path, body }) {
     const written = [];
-    if (receipt) {
-      const receiptPath = recordAt("admin", event.id, event.at);
-      await this.ensureFolder(parentOf(receiptPath));
-      assertPhysicalPath(base, receiptPath);
-      ensure(!await this.adapter.exists(receiptPath), UUID_COLLISION);
-      await this.adapter.write(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`);
-      written.push(receiptPath);
-    }
-    if (extFlag) {
-      const extPath = `${FLAGS_OF()}/${extFlag.id}.json`;
-      await this.ensureFolder(FLAGS_OF());
-      assertPhysicalPath(base, extPath);
-      ensure(!await this.adapter.exists(extPath), UUID_COLLISION);
-      try { await this.adapter.write(extPath, `${JSON.stringify(extFlag, null, 2)}\n`); }
-      catch (error) { await this.removeQuietly(written); throw error; }
-      written.push(extPath);
-    }
-    try { await this.adapter.write(path, body); }
-    catch (error) { await this.removeQuietly(written); throw error; }
-    written.push(path);
+    try {
+      if (companion) await this.stageWrite("provenance", companion.path, companion.body, written);
+      if (receipt) await this.stageWrite("receipt", recordAt("admin", event.id, event.at), `${JSON.stringify(receipt, null, 2)}\n`, written);
+      if (extFlag) await this.stageWrite("flag", `${FLAGS_OF()}/${extFlag.id}.json`, `${JSON.stringify(extFlag, null, 2)}\n`, written);
+      await this.stageWrite("event", path, body, written);
+    } catch (error) { await this.removeQuietly(written); throw error; }
     return written;
+  }
+  async stageWrite(kind, path, body, written) {
+    const base = this.adapter.getBasePath?.();
+    await this.ensureFolder(parentOf(path));
+    assertPhysicalPath(base, path);
+    ensure(!await this.adapter.exists(path), UUID_COLLISION);
+    if (typeof this.adapter.rename !== "function") {
+      try { await this.adapter.write(path, body); }
+      catch (error) { await this.removeQuietly([path]); throw error; }
+      written.push(path);
+      return;
+    }
+    const folder = place("staging"), temporary = `${folder}/${kind}-${path.slice(path.lastIndexOf("/") + 1)}.tmp`;
+    await this.ensureFolder(folder);
+    assertPhysicalPath(base, temporary);
+    try { await this.adapter.write(temporary, body); await this.adapter.rename(temporary, path); }
+    catch (error) { await this.removeQuietly([temporary]); throw error; }
+    written.push(path);
   }
   async removeQuietly(files) {
     for (const path of files) { try { await this.adapter.remove?.(path); } catch {} }
@@ -1973,9 +1989,19 @@ class Journal {
     return { id, events: body.events, files: [bodyPath, indexPath] };
   }
   async removeTemporary(now) {
-    if (!await this.adapter.exists(PACKS_OF())) return 0;
-    const base = this.adapter.getBasePath?.();
+    const base = this.adapter.getBasePath?.(), staging = place("staging");
     let removed = 0;
+    if (await this.adapter.exists(staging)) {
+      for (const path of (await this.adapter.list(staging)).files) {
+        if (!/^(?:event|receipt|flag|provenance)-[0-9a-f-]{36}\.json\.tmp$/.test(path.slice(staging.length + 1))) continue;
+        const info = await this.statOf(path);
+        if (!info || !(now - info.mtime > DAY)) continue;
+        assertPhysicalPath(base, path);
+        await this.adapter.remove(path);
+        removed++;
+      }
+    }
+    if (!await this.adapter.exists(PACKS_OF())) return removed;
     for (const path of (await this.adapter.list(PACKS_OF())).files) {
       if (!/^[0-9a-f-]{36}(?:\.index)?\.json\.tmp$/.test(path.slice(PACKS_OF().length + 1))) continue;
       const info = await this.statOf(path);
@@ -2032,9 +2058,35 @@ class Journal {
     if (written) await this.load();
     return written;
   }
+  async packProvenance(written, summary) {
+    const base = this.adapter.getBasePath?.(), folder = place("provenancePacks");
+    for (const pack of written) {
+      const records = [], loose = [];
+      for (const event of pack.events) {
+        const path = recordAt("provenance", event.id, event.at);
+        let value = null;
+        try { if (await this.adapter.exists(path)) value = JSON.parse(await this.adapter.read(path)); } catch { value = null; }
+        if (!plain(value) || value.event !== event.id || value.entity !== event.entity || value.entityId !== event.entityId || value.actor !== event.actor || value.at !== event.at) continue;
+        records.push(value); loose.push(path);
+      }
+      if (!records.length) continue;
+      const path = `${folder}/${pack.id}.json`, body = `${JSON.stringify({ schema: VERSION, pack: pack.id, records })}\n`;
+      let ignored = false;
+      try { ignored = (await this.checkIgnore([path])) === true; } catch { ignored = false; }
+      if (ignored) continue;
+      await this.ensureFolder(folder);
+      assertPhysicalPath(base, path);
+      ensure(!await this.adapter.exists(path), UUID_COLLISION);
+      if (typeof this.adapter.rename === "function") { await this.adapter.write(`${path}.tmp`, body); await this.adapter.rename(`${path}.tmp`, path); }
+      else await this.adapter.write(path, body);
+      ensure(stable(JSON.parse(await this.adapter.read(path)).records) === stable(records), "The written provenance pack differs from its records; nothing was removed.");
+      for (const file of loose) { assertPhysicalPath(base, file); await this.adapter.remove(file); }
+      summary.provenance += loose.length;
+    }
+  }
   compact({ now = Date.now(), force = false } = {}) {
     return this.serialize(async () => {
-      const summary = { packs: [], topics: 0, events: 0, removed: 0, repaired: 0, healed: 0, temporary: 0 };
+      const summary = { packs: [], topics: 0, events: 0, removed: 0, repaired: 0, healed: 0, temporary: 0, provenance: 0 };
       try { await this.load(); } catch { return { ...summary, reason: "diagnostics" }; }
       const actor = this.actor();
       if (!validLogin(actor)) return { ...summary, reason: "identity" };
@@ -2055,6 +2107,7 @@ class Journal {
         this.passNotes = ignored ? [{ path: `${PACKS_OF()}/`, message: PACKS_IGNORED() }] : [];
         if (ignored) return { ...summary, reason: "ignored" };
         await this.removeLoose([...written.flatMap((pack) => pack.events), ...plan.packed], summary);
+        try { await this.packProvenance(written, summary); } catch (error) { this.logger?.warn?.("journal.provenance-pack-failed", { error: error?.message || "Error" }); }
         summary.topics = plan.topics;
         return summary;
       } finally {

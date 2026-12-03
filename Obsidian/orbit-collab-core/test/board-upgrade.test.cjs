@@ -188,7 +188,7 @@ test("the task list groups by status as Display says, rows edit in place and the
   assert.deepEqual(groups(), ["backlog", "todo", "done"]);
   f.view.setOpt("showCanceled", true, "tasks"); f.view.setOpt("showDone", false, "tasks"); f.view.renderData();
   assert.deepEqual(groups(), ["backlog", "todo", "canceled"]);
-  assert.deepEqual([...f.view.tabs.keys()], ["tasks", "mentions", "reviews", "decisions", "posts"]);
+  assert.deepEqual([...f.view.tabs.keys()], ["tasks", "mentions", "reviews", "decisions", "posts", "notices"]);
   const row = f.view.board.querySelectorAll(".orbit-board-task-row").find(node => node.dataset.taskId === f.data.task[0].id);
   assert.equal(row.querySelectorAll(".orbit-board-title")[0].textContent, "Plan $x^2$");
   for (const name of ["more-horizontal", "message-square"]) assert.ok(icon(row, name), name);
@@ -511,7 +511,7 @@ test("Comments registers real entry points and source bubbles clean up on exclus
   plugin.addCommand = command => commands.push(command); plugin.registerMarkdownPostProcessor = callback => { plugin.processor = callback; };
   require("../../orbit-core/runtime/startup").startupScheduler(f.app).signal("identity:journal");
   await plugin.onload(); await new Promise(resolve => setTimeout(resolve, 5));
-  assert.deepEqual(commands.map(command => command.id), ["comment-document", "comment-selection", "toggle-margin"]);
+  assert.deepEqual(commands.map(command => command.id), ["comment-document", "comment-selection", "show-sidebar", "comment-structure", "toggle-margin"]);
   assert.equal(plugin.api.version, 1); assert.equal(markdownView.contentEl.querySelectorAll(".orbit-comments-bubble").length, 1);
   assert.ok(plugin.editorExtension); assert.deepEqual(commands[1].hotkeys, [{ modifiers: ["Mod", "Shift"], key: "m" }]);
   plugin.updateBubbles(); assert.equal(markdownView.contentEl.querySelectorAll(".orbit-comments-bubble").length, 1);

@@ -13,7 +13,7 @@ const { isReviewDecision, VOTE_GRACE_MS } = require("../orbit-core/collab/core-c
 const { dateText, ACCEPTANCE } = require("./notifications");
 const { documentLifecycle, boundDecision, deletedThread } = require("../orbit-core/collab/notification-links");
 const { AccountState } = require("./account-state");
-const { taskRelated, mentionRelated, convertedMentions, assignedDocuments: assignedDocumentsOf } = require("./relevance");
+const { taskRelated, mentionRelated, convertedMentions, decisionTodos, assignedDocuments: assignedDocumentsOf } = require("./relevance");
 const targets = () => require("./reminder-targets");
 const RECEIPT = Object.freeze({ shown: "reminder.shown:", acknowledged: "reminder.ack:" });
 const TOUCH_AFTER = 60 * DAY, MIGRATE_MAX = 5000, LEGACY_DAYS = 90;
@@ -27,6 +27,20 @@ const ENDED = "Voting has ended: open it to see the result";
 const OTHER = "Other leads at the deadline: decide the outcome";
 const EDITED = "Edited after your vote: review it and vote again", VOIDED = "Your vote no longer counts after an edit: vote again";
 
+function decisionReason(todo, state, team, value) {
+  switch (todo.variant) {
+    case "other": return OTHER;
+    case "tie": return team.decisionFormat === 2 || (team.tieBreaker || value.owner) === value.owner ? TIE : TIE_LATER;
+    case "unanswered": return UNANSWERED[state.result.empty ? "empty" : "quorum"];
+    case "ended": return ENDED;
+    case "extended": return EXTENDED[state.unanswered];
+    case "close": return ALL_VOTED;
+    case "vote": return "Your vote is requested";
+    case "voided": return VOIDED;
+    case "edited": return EDITED;
+    default: return "Draft decision needs owner action";
+  }
+}
 function notReadyError() { return Object.assign(new Error(t("Local reminders are not ready.")), { notReady: true }); }
 
 function computeReminders({ actor, tasks = [], decisions = [], ballots = [], comments = [], members = [], documentTopic = () => null, pages = [], team = {}, bound = () => null, now = new Date() }) {
@@ -78,37 +92,13 @@ function computeReminders({ actor, tasks = [], decisions = [], ballots = [], com
   }
   for (const record of decisions) {
     if (!clean(record) || record.archived || reviewDecision(record) || bound(record)) continue;
-    const value = record.values;
-    if (value.status === "draft" && value.owner === actor) add("decision", record, "Draft decision needs owner action", [record.id, "draft"], "draft");
-    if (value.status !== "open") continue;
-    const decisionBallots = ballotsByDecision.get(record.id) || [];
-    const state = decisionState(record, decisionBallots, { team, now }), breaker = team.tieBreaker || value.owner, due = state.deadline;
-    changesAt(Date.parse(due || "") + (state.counting ? VOTE_GRACE_MS : 0));
-    const eligible = !value.eligible?.length || value.eligible.includes(actor);
-    if (state.phase === "ended") {
-      if (state.waiting === "owner" && state.result?.other) {
-        if (value.owner === actor) add("decision", record, OTHER, [record.id, "other", due], "decision-unanswered", value.title, { due });
-      } else if (state.waiting && breaker === actor) {
-        const tie = state.waiting === "tiebreak";
-        add("decision", record, tie ? (team.decisionFormat === 2 || breaker === value.owner ? TIE : TIE_LATER) : UNANSWERED[state.result.empty ? "empty" : "quorum"],
-          [record.id, tie ? "tie" : "unanswered", due], tie ? "decision-tie" : "decision-unanswered", value.title, { due });
-      } else if ((value.owner === actor || eligible) && !(state.decidedBy === "tiebreak" && record.tiebreak?.actor === actor)) {
-        add("decision", record, ENDED, [record.id, "ended", due], "decision-ended", value.title, { due });
-      }
-      continue;
+    const value = record.values, state = value.status === "open" ? decisionState(record, ballotsByDecision.get(record.id) || [], { team, now }) : null;
+    if (state) changesAt(Date.parse(state.deadline || "") + (state.counting ? VOTE_GRACE_MS : 0));
+    for (const todo of decisionTodos(record, state, actor, { team, memberIds, ballot: ballotsById.get(`${record.id}--${actor}`) || null })) {
+      const reason = decisionReason(todo, state, team, value);
+      add("decision", record, reason, [record.id, ...todo.key], todo.category, value.title, todo.category === "draft" || todo.category === "decision-close" ? {}
+        : { due: todo.due, ...(todo.category === "decision-edited" && value.owner !== actor ? { sender: value.owner } : {}) });
     }
-    if (!state.counting && state.extensions && state.unanswered && breaker === actor) add("decision", record, EXTENDED[state.unanswered], [record.id, "extended", due], "decision-unanswered", value.title, { due });
-    if (value.owner === actor && !due && state.phase === "voting") {
-      const voted = new Set(state.tally.ballots.filter(item => !item.preEdit).map(item => item.actor));
-      const everyone = value.eligible?.length ? value.eligible : memberIds;
-      if (everyone.length && everyone.every(login => voted.has(login))) add("decision", record, ALL_VOTED, [record.id, "close", state.tally.editedAt || ""], "decision-close", value.title);
-    }
-    if (!eligible) continue;
-    const ballot = ballotsById.get(`${record.id}--${actor}`);
-    if (!clean(ballot) || ballot.values.withdrawn) { add("decision", record, "Your vote is requested", [record.id, "vote"], "vote", value.title, { due }); continue; }
-    const tally = state.tally, lost = tally.void.some(item => item.actor === actor);
-    if (lost || tally.ballots.some(item => item.actor === actor && item.preEdit)) add("decision", record, lost ? VOIDED : EDITED, [record.id, "edited", tally.editedAt], "decision-edited", value.title,
-      { due, ...(value.owner !== actor ? { sender: value.owner } : {}) });
   }
   for (const record of comments) {
     const text = record?.values?.text || "";

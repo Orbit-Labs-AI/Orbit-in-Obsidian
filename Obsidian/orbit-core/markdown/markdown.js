@@ -741,7 +741,7 @@ function patchBlock(raw, record, patch = {}) {
 
   const blockLines = actual.split("\n");
   const primaryIndex = Math.max(0, Math.min(blockLines.length - 1, (source.primaryLine ?? source.line) - source.line));
-  const checkbox = /^((?:\s*> ?)*\s*(?:[-*+]|\d+[.)])\s+)\[[^\]]\]/;
+  const checkbox = /^((?:\s*>)*\s*(?:[-*+]|\d+[.)])\s+)\[[^\]]\]/;
   const isCheckboxLine = checkbox.test(blockLines[primaryIndex]);
 
   if (patch.title !== undefined || patch.status !== undefined) {
@@ -754,7 +754,7 @@ function patchBlock(raw, record, patch = {}) {
       throw new Error("Task titles must be one nonempty line.");
     }
     if (patch.title !== undefined && patch.title.trim() !== String(record.values?.title ?? "").trim()) {
-      const marker = /^((?:\s*> ?)*\s*(?:[-*+]|\d+[.)])\s+\[[^\]]\]\s+)/.exec(block)?.[1] || "";
+      const marker = /^((?:\s*>)*\s*(?:[-*+]|\d+[.)])\s+\[[^\]]\]\s+)/.exec(block)?.[1] || "";
       const anchor = /\s+\^[\w-]+\s*$/.exec(block)?.[0] || "";
       const annotations = [...block.matchAll(/\s*<!--[\s\S]*?-->/g)];
       const visibleRaw = block
@@ -803,7 +803,7 @@ function patchBlock(raw, record, patch = {}) {
     const existingStandalone = /^\s*\^([\w-]+)\s*$/.exec(trailing);
     if (!existingStandalone && !hasOwnIdAnchor) {
       const listLead = (source.structure === "list" || isCheckboxLine)
-        ? /^((?:\s{0,3}> ?)*)(\s*(?:[-*+]|\d+[.)])\s+)/.exec(blockLines[0] || "")
+        ? /^(?=((?:\s{0,3}> ?)*))\1(\s*(?:[-*+]|\d+[.)])\s+)/.exec(blockLines[0] || "")
         : null;
       const prefix = listLead
         ? `${listLead[1]}${" ".repeat(listLead[2].replace(/\t/g, "    ").length)}`
