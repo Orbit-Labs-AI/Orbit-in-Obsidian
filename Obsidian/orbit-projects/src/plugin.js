@@ -676,7 +676,8 @@ class OrbitProjectsPlugin extends Plugin {
 
   async answerRequest(input) {
     if (!input || typeof input !== "object" || Array.isArray(input) || typeof input.operation !== "string") throw requestErrors().requestRefusal("Provide a JSON request object with an operation.", "INVALID_ARGUMENT");
-    const allowed = { "projects.list": ["operation"], "projects.set": ["operation", "projects"], "projects.status": ["operation"] }[input.operation];
+    const { PROJECTS_REQUEST_FIELDS } = require("./request-fields");
+    const allowed = Object.hasOwn(PROJECTS_REQUEST_FIELDS, input.operation) ? PROJECTS_REQUEST_FIELDS[input.operation] : null;
     if (!allowed) throw requestErrors().requestRefusal("Unknown Orbit Projects operation. Use projects.list, projects.set or projects.status.", "UNKNOWN_OPERATION");
     const unknown = Object.keys(input).filter(key => !allowed.includes(key));
     if (unknown.length) throw requestErrors().requestRefusal(`Unknown ${input.operation} fields: ${unknown.join(", ")}.`, "INVALID_ARGUMENT");

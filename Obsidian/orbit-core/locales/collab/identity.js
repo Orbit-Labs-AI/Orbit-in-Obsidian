@@ -79,6 +79,7 @@ module.exports = {
   "The task changed since you read it. Query it again and decide on the new state.": "读取后任务已有改动。请重新查询，再按新状态决定。",
   "{operation} does not take {fields}. It takes {accepted}.": "{operation} 不接受 {fields}，只接受 {accepted}。",
   "{operation} takes no parameters; remove {fields}.": "{operation} 不接受任何参数，请去掉 {fields}。",
+  "done is true or false: the state the task should have.": "done 只能是 true 或 false，表示任务应有的完成状态。",
   "Query the task, then provide expectedHeads for a guarded update.": "请先查询任务，再提供 expectedHeads 进行受保护的更新。",
   "Unknown Identity request operation.": "未知的 Identity 请求操作。",
   "Orbit · Needs attention": "Orbit · 需要处理",

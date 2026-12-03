@@ -3,11 +3,7 @@ const { Plugin, PluginSettingTab, Setting, Modal, MarkdownView, Platform, Notice
 const { t, language, configureI18n, registerCatalogs, languageResolver } = require("../../orbit-core/runtime/i18n");
 const { releaseKitStyles } = require("../../orbit-core/ui/kit-styles");
 const requestErrors = () => require("../../orbit-core/runtime/request-errors");
-
-const SYNC_REQUEST_FIELDS = Object.freeze({
-  "sync.status": Object.freeze([]), "sync.pause": Object.freeze(["minutes"]), "sync.resume": Object.freeze([]), "sync.now": Object.freeze([]),
-  "sync.cleanup": Object.freeze(["dryRun"]), "sync.deletions": Object.freeze(["action"]), "sync.access": Object.freeze(["action", "path", "paths"]),
-});
+const requestFields = () => require("./request-fields");
 
 registerCatalogs([
   () => require("../../orbit-core/locales/collab/sync"),
@@ -1340,9 +1336,10 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   }
   async answerRequest(input) {
     if (!input || typeof input !== "object" || Array.isArray(input) || typeof input.operation !== "string") throw requestErrors().requestRefusal("Provide a JSON request object with an operation.", "INVALID_ARGUMENT");
+    const { SYNC_REQUEST_FIELDS } = requestFields();
     const fields = Object.hasOwn(SYNC_REQUEST_FIELDS, input.operation) ? SYNC_REQUEST_FIELDS[input.operation] : null;
     if (!fields) throw requestErrors().requestRefusal(`Unknown operation ${input.operation}. Use ${Object.keys(SYNC_REQUEST_FIELDS).join(", ")}.`, "UNKNOWN_OPERATION");
-    const unknown = Object.keys(input).filter(key => key !== "operation" && !fields.includes(key));
+    const unknown = Object.keys(input).filter(key => !fields.includes(key));
     if (unknown.length) throw requestErrors().requestRefusal(`Unknown ${input.operation} fields: ${unknown.join(", ")}.`, "INVALID_ARGUMENT");
     const strip = ({ config, ...info }) => ({ ...info, config: config ? { state: config.state, message: config.message } : null });
     switch (input.operation) {

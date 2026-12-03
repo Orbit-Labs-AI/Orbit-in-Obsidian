@@ -160,7 +160,11 @@ class DecisionRequests {
 
   async handle(request) {
     if (!this.active || !request || typeof request !== "object") throw coded("invalid", "Provide a JSON request to an enabled Decisions plugin.");
-    const operation = request.operation;
+    const operation = request.operation, { DECISIONS_REQUEST_FIELDS } = require("./request-fields");
+    const fields = Object.hasOwn(DECISIONS_REQUEST_FIELDS, operation) ? DECISIONS_REQUEST_FIELDS[operation] : null;
+    if (!fields) throw Object.assign(new Error("Unknown Decisions request operation."), { code: "UNKNOWN_OPERATION" });
+    const unknown = Object.keys(request).filter(key => !fields.includes(key));
+    if (unknown.length) throw coded("invalid", "Unknown {operation} fields: {fields}. It takes {accepted}.", { operation, fields: unknown.join(", "), accepted: fields.filter(key => key !== "operation").join(", ") || "no parameters" });
     if (operation === "decision.query") {
       const api = provider(this.app);
       if (!api) throw Object.assign(new Error("Enable Orbit Identity with API v1, then refresh this decision."), { code: "NOT_READY" });
