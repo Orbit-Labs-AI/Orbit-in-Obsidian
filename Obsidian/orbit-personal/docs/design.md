@@ -9,7 +9,7 @@ Orbit Personal serves one person in their own vault. Every task, every review an
 - **No people.** No account, login, member, author, assignee, owner, creator, editor, reviewer list, permission, admin or maintainer: not in the interface, not in a file the plugins write, not in a request an agent sends.
 - **No `@`.** An `@name` in a note is plain text. Nothing parses, highlights, completes or stores mentions.
 - **No team features.** No decisions or votes, no comments or discussion threads, no posts, no team settings, no device readiness, no folder owners, no member folders, no releases, no sync engine, no Git.
-- **No team wording.** No interface text, generated file or command says team, collaboration, member, assignee, owner, author, mention, permission, decision, vote or comment (Chinese: 团队, 协作, 成员, 负责人, 所有者, 作者, 提及, 权限, 决策, 投票, 评论, 讨论, 分配, 与我相关).
+- **No team wording.** No interface text, generated file or command says team, collaboration, member, assignee, owner, author, mention, permission, decision or vote (Chinese: 团队, 协作, 成员, 负责人, 所有者, 作者, 提及, 权限, 决策, 投票, 讨论, 分配, 与我相关). The one exception is the word comment (评论), which the comments on the person's own notes need (from 0.1.0); 讨论 stays banned.
 
 The code keeps no identity at all, not even a fixed one: there is no "current user" value to pass around, to write or to show.
 

@@ -12,7 +12,7 @@ import {
 import { generatedMirrorText, rerunWithAcorn } from '../orbit-core/build/comments.mjs';
 import { suiteMirrors } from '../orbit-core/build/outputs.mjs';
 
-export const BANNED = /\b(?:teams?|teammates?|collaborat\w*|members?|assignees?|assigned|owners?|authors?|mentions?|mentioned|permissions?|decisions?|votes?|voting|comments?|maintainers?|admins?)\b|团队|协作|成员|负责人|所有者|作者|提及|权限|决策|投票|评论|讨论|分配|与我相关|维护者|管理员/i;
+export const BANNED = /\b(?:teams?|teammates?|collaborat\w*|members?|assignees?|assigned|owners?|authors?|mentions?|mentioned|permissions?|decisions?|votes?|voting|maintainers?|admins?)\b|团队|协作|成员|负责人|所有者|作者|提及|权限|决策|投票|讨论|分配|与我相关|维护者|管理员/i;
 
 export const PLUGINS = Object.freeze([
   { id: 'orbit-personal', entry: 'src/plugin.js' },
