@@ -37,6 +37,53 @@ Version 0.1.0 is in development: these are the changes since 0.0.9 (2026-10-29),
 
 The changes of the current round are collected here while the build is prepared; when the next round starts, they move into the sections below.
 
+#### Major changes
+
+- **Suite**: Archiving or deleting a document shows everything that belongs to it (tasks, chains of tasks, decisions, reviews, comment threads, mentions, notifications and attachments), each with **Keep**, **Archive** or **Delete**, per group and for everything, and asks nothing when nothing is affected (dev.18).
+- **Orbit Comments**: The Comments sidebar lists the note's threads as cards with filters and search and takes over from the margin while it is open (dev.18).
+- **Orbit Comments**: Agents read every comment of a note and write, answer and resolve comments for their operator, and their comments carry the tags @harness/model, @Agent and @operator (dev.18).
+
+#### New features
+
+- **Suite**: Links and embeds to an archived note show an Archive chip, and links to a deleted note a Deleted chip, in Reading view and Live Preview (dev.18).
+- **Suite**: Restoring an archived or deleted document brings back what was archived with it (dev.18).
+- **Suite**: The file menu and the command palette archive a document or a folder, with what belongs to it, into a dated archive folder (dev.18).
+- **Orbit Identity**: **Rebuild caches and clean up** has a **Document lifecycle** section that lists what lost its documents elsewhere, for a decision, and other findings (dev.18).
+- **Orbit Comments**: Every page shows an edit history button and a comments button at its right edge, also without comments, without other members' changes, in the Agent area and outside the shared workspace (dev.18).
+- **Orbit Comments**: **Comment on a structure** (Mod+Shift+K) picks a paragraph, list, item, code block, table, callout, formula, image or section by pointer or arrow keys (dev.18).
+- **Orbit Comments**: The edit history shows the comments written on each version (dev.18).
+- **Orbit Split View**: Every pane can be folded from the mark at the start of its row or with a command (dev.18).
+
+#### Improvements
+
+- **Suite**: Archiving a folder of hundreds of notes opens one dialog and reaches the team as one commit (dev.18).
+- **Suite**: Items that stay linked to other documents keep working and only lose the link to the archived one (dev.18).
+- **Suite**: Items you may not change stay as they are and name the person in charge (dev.18).
+- **Suite**: When two devices archive the same document with different choices, every device ends with the item kept (dev.18).
+- **Orbit Comments**: Selections across paragraphs, headings, lists, code, tables, images and formulas can be commented in Live Preview and Reading view and may be longer than 4,000 characters (dev.18).
+- **Orbit Comments**: A comment on a structure stays with it through heavy edits and moves (dev.18).
+- **Orbit Comments**: A comment whose passage is gone stays visible at the nearest structure or section with the text it was written on (dev.18).
+- **Orbit Comments**: Every comment and reply remembers the version and passage it was written against (dev.18).
+- **Orbit Split View**: The dividers between the panes can be focused and moved with the arrow keys, and screen readers hear the new heights (dev.18).
+
+#### Fixes
+
+- **Suite**: References to notes whose names are stored in another Unicode form follow renames and deletions (dev.18).
+- **Suite**: A review decision is recognised with its page when the page is archived (dev.18).
+- **Orbit Identity**: Turning Orbit Identity on again while a note is open no longer raises an error, and @-mentions in the editor are decorated from the start (dev.18).
+- **Orbit Identity**: Adding or changing `Author`, `Owner` or `Reviewer` no longer makes the field flash, and the members show at once without a frame of Obsidian's plain list (dev.18).
+- **Orbit Identity**: After choosing members by keyboard, or after adding an identity property with **Add property**, the focus stays on the field (dev.18).
+- **Orbit Identity**: **Add property** suggests `Author`, `Owner`, `Agent`, `Reviewer` and `Types` in their own spelling instead of `author` and `owner` (dev.18).
+- **Orbit Comments**: Reading view no longer refuses selections in formatted text, and the Comments bubble no longer covers the title next to the margin's buttons (dev.18).
+- **Orbit Sync**: A sync no longer pulls a change in which a file or folder name differs from another only in letter case or spelling, which on Mac and Windows could replace the team's plugins, settings or protected pages unchecked; it stops and names both until a maintainer removes one with Git (dev.18).
+- **Orbit Sync**: Once the team keeps signing keys in `Tools/obsidian/allowed_signers`, a change counts as a maintainer's only when it is signed with that maintainer's own key (dev.18).
+- **Orbit Sync**: A pull brings in exactly the changes that Orbit Sync checked, also when another Git tool fetches at the same moment (dev.18).
+- **Orbit Sync**: Pictures, PDFs and other binary files are no longer damaged when `.gitattributes` treats them as text: such a file stays on the device, with the reason in the sync status, and goes out unchanged once `.gitattributes` is fixed (dev.18).
+- **Orbit Sync**: The team layout no longer resizes the tab groups in members' sidebars: each device keeps its own sizes, and the team layout brings only the structure (dev.18).
+- **Orbit Split View**: Split View keeps the height you give each pane on this device and account after a reload, a restart, folding, a team layout from Orbit Sync and a change of window size (dev.18).
+- **Orbit Split View**: Folding a pane no longer moves the other panes: the pane below (or above) takes its space and gives it back when you unfold it (dev.18).
+- **Orbit Split View**: A note created with the New note command or by another plugin stays in its folder's section and keeps its seven properties, even right after you worked in the Agent pane (dev.18).
+
 #### Process
 
 - **Suite**: The changelogs are reorganized into one changelog per edition, newest first and with the same structure in English and Chinese: the 0.1.0 line is one entry grouped by what members see, with the development build that brought each change, versions 0.0.1 to 0.0.9 move to `CHANGELOG-0.0.md`, and each plugin's changelog names its own versions and points to the suite's (dev.18).
@@ -44,6 +91,14 @@ The changes of the current round are collected here while the build is prepared;
 #### For developers and agents
 
 - **Suite**: `docs/releases.md` describes the changelog structure: an edition records each change once in its suite changelog, a finished version line moves to `CHANGELOG-<line>.md`, a plugin's dated section points to the suite release that carries it, and the newest build keeps its own section until the next round starts (dev.18).
+- **Suite**: The release policy assigns the vault installer `Obsidian/install.sh` to the Team edition, so a suite release that changes it is no longer refused as an unregistered path (dev.18).
+- **Suite**: New bridge operations `lifecycle.impact`, `lifecycle.scan`, `lifecycle.settle`, `lifecycle.collect`, `document.archive`, `document.delete` and `document.restore`, each with a dry run and per-item choices (dev.18).
+- **Suite**: `api.references` offers link and item states, the impact, the scan and a registry of reference providers for new record kinds (dev.18).
+- **Suite**: Every store place declares its lifecycle in the store catalog, and a rule test enforces it (dev.18).
+- **Suite**: The agent bridge reference describes the real command line (`--vault`, `--path`, `--input` with a request file), the bare result on stdout, the one-line error on stderr and the plugins' own error codes (dev.18).
+- **Orbit Comments**: New bridge operations `comment.threads`, `comment.thread`, `comment.select`, `comment.post`, `comment.reply` and `comment.state`; `comment.add`, `comment.edit` and `comment.resolve` accept `agent`, and selectors refuse ambiguity with candidates (dev.18).
+- **Orbit Comments**: Agent attribution, several authors, origins and extended anchors live in provenance records that earlier builds ignore and that pack with the journal (dev.18).
+- **Orbit Sync**: Each line of `Tools/obsidian/allowed_signers` names its maintainer by GitHub login, commit address or GitHub noreply address, and the diagnostics events `sync.pull-name-clash` and `sync.attributes-rewrite-held` name the paths involved (dev.18).
 
 ### Major changes
 
