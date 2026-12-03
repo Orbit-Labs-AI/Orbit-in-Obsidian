@@ -49,7 +49,21 @@ export default {
       const rows = await maint.eval(() => [...document.querySelectorAll('.modal.orbit-lifecycle-dialog .orbit-ui-group')].map(group => ({ key: group.dataset.key, rows: group.querySelectorAll('.orbit-ui-row').length, more: Boolean(group.querySelector('.orbit-ui-sentinel:not([hidden])')) })));
       const mentions = rows.find(group => group.key === 'mentions');
       ctx.check('the 300 mentions are drawn 30 at a time behind an end marker', mentions && mentions.rows <= 60 && mentions.more, rows);
-      await ctx.shot(maint, 'lifecycle-bulk-dialog');
+      for (const theme of ['obsidian', 'moonstone']) {
+        await maint.eval(theme => { document.body.classList.toggle('theme-dark', theme === 'obsidian'); document.body.classList.toggle('theme-light', theme !== 'obsidian'); }, theme);
+        await sleep(400);
+        await ctx.shot(maint, 'lifecycle-bulk-dialog-' + (theme === 'obsidian' ? 'dark' : 'light'));
+      }
+      const scrolled = await maint.eval(async () => {
+        const content = document.querySelector('.modal.orbit-lifecycle-dialog .modal-content');
+        const group = document.querySelector('.modal.orbit-lifecycle-dialog .orbit-ui-group[data-key="mentions"]');
+        content.scrollTop = group.offsetTop + 400;
+        await new Promise(resolve => setTimeout(resolve, 300));
+        const header = group.querySelector('.orbit-ui-group-header').getBoundingClientRect(), box = content.getBoundingClientRect();
+        return { headerTop: Math.round(header.top), contentTop: Math.round(box.top) };
+      });
+      ctx.check('while the 300 mentions scroll, their group header stays at the top of the dialog', Math.abs(scrolled.headerTop - scrolled.contentTop) <= 2, scrolled);
+      await ctx.shot(maint, 'lifecycle-bulk-dialog-scrolled');
       await maint.key('Escape', 'Escape', 27);
       await sleep(400);
       const applied = await timed(() => request(maint, { operation: 'document.archive', paths: [BULK], dryRun: false }));

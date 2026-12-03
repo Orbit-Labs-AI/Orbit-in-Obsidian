@@ -356,7 +356,7 @@ class LifecycleService {
       action: result.action, affected: result.affected, documents: result.documents, counts: result.counts,
       items: result.items.filter(item => !item.of).map(row),
       followers: result.items.filter(item => item.of).map(item => ({ key: item.key, kind: item.kind, id: item.id, of: item.of, category: item.category })),
-      shared: result.shared.map(item => ({ ...item, title: graph.nodes.get(item.key)?.title || "", owner: graph.nodes.get(item.key)?.owner || "" })),
+      shared: result.shared.map(item => ({ ...item, title: graph.nodes.get(item.key)?.title || "", owner: graph.nodes.get(item.key)?.owner || "", status: graph.nodes.get(item.key)?.status || "", people: [...(graph.nodes.get(item.key)?.people || [])] })),
       attachments: result.attachments, links: result.links,
     };
   }

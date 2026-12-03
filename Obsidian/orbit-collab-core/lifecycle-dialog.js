@@ -3,7 +3,7 @@
 const { Modal } = require("obsidian");
 const { t } = require("../orbit-core/runtime/i18n");
 const kit = require("./ui-kit");
-const { chip, kind: kindMark } = require("../orbit-core/ui/controls");
+const { chip } = require("../orbit-core/ui/controls");
 const { sentinel, nextCount } = require("./windowed-list");
 
 const REPLAN_DELAY_MS = 120;
@@ -13,13 +13,20 @@ const CATEGORY_TEXT = Object.freeze({
   tasks: "Tasks", chain: "Follows the items below it", decisions: "Decisions", reviews: "Reviews", comments: "Comment threads",
   mentions: "Mentions", notifications: "Notifications and to-dos", reminders: "Reminders", attachments: "Attachments", background: "History and background records",
 });
-const KIND_LOOK = Object.freeze({
-  task: ["square-check", "blue"], decision: ["vote", "violet"], review: ["eye", "orange"], comment: ["message-square", "teal"],
-  mention: ["at-sign", "pink"], todo: ["bell", "yellow"], reminder: ["alarm-clock", "yellow"], attachment: ["paperclip", "gray"],
-  position: ["layout-dashboard", "gray"], anchor: ["anchor", "gray"], ballot: ["check", "gray"], reaction: ["thumbs-up", "gray"],
+const CATEGORY_ICON = Object.freeze({
+  tasks: "square-check", chain: "git-branch", decisions: "vote", reviews: "eye", comments: "message-square", mentions: "at-sign",
+  notifications: "bell", reminders: "alarm-clock", attachments: "paperclip", background: "history", shared: "link", links: "link-2",
 });
 const CHOICE_TEXT = Object.freeze({ keep: "Keep", archive: "Archive", delete: "Delete" });
+const CHOICE_LOOK = Object.freeze({ keep: ["shield-check", "green"], archive: ["archive", "blue"], delete: ["trash-2", "red"] });
 const DEPENDENT_TEXT = Object.freeze({ comment: "{count} replies", ballot: "{count} ballots", reaction: "{count} reactions", todo: "{count} to-dos", reminder: "{count} reminders", position: "{count} whiteboard positions", anchor: "{count} anchor hints" });
+const TASK_STATUS = Object.freeze({ backlog: "Backlog", todo: "To do", "in-progress": "In progress", "in-review": "In review", done: "Done", canceled: "Canceled" });
+const RECORD_STATE = Object.freeze({
+  decision: { draft: ["Draft", "gray"], open: ["Voting", "yellow"], closed: ["Closed", "gray"] },
+  review: { requested: ["Waiting for review", "yellow"], "changes-requested": ["Changes requested", "orange"], approved: ["Approved", "green"], revised: ["Revised", "blue"], pending: ["Waiting for review", "yellow"] },
+  comment: { open: ["Open thread", "teal"], resolved: ["Resolved", "gray"] },
+  mention: { "": ["Mention", "pink"] },
+});
 
 const nameOf = path => String(path || "").split("/").at(-1) || "";
 const titleOf = path => nameOf(path).replace(/\.md$/i, "");
@@ -44,6 +51,16 @@ function choicesFor(action, item) {
   return out;
 }
 
+function stateMark(parent, item) {
+  if (item.kind === "task") {
+    const status = TASK_STATUS[item.status] ? item.status : "todo";
+    return kit.statusIcon(parent, status, { label: t(TASK_STATUS[status]) });
+  }
+  const states = RECORD_STATE[item.kind];
+  const [text, tone] = states?.[item.status] || states?.[""] || [CATEGORY_TEXT[item.category] || item.kind, "gray"];
+  return chip(parent, { text: t(text), tone, size: "s" });
+}
+
 function metaLine(parent, parts) {
   const line = kit.el(parent, "div", "orbit-ui-meta");
   for (const part of parts) if (part) kit.el(line, "span", "", part);
@@ -56,7 +73,7 @@ class ImpactModal extends Modal {
     this.heading = title; this.opened = onOpen; this.closedBy = onClose; this.ends = [];
   }
   onOpen() {
-    this.modalEl.addClass("orbit-ui-modal", "orbit-identity-dialog", "orbit-lifecycle-dialog");
+    this.modalEl.addClass("orbit-ui-modal", "orbit-identity-dialog", "orbit-lifecycle-dialog", "mod-wide");
     this.titleEl.setText(this.heading);
     if (!this.titleEl.id) this.titleEl.id = "orbit-lifecycle-title-" + Math.random().toString(36).slice(2, 10);
     this.modalEl.setAttribute("role", "dialog");
@@ -82,6 +99,8 @@ function openImpactDialog(service, { action, paths, impact, to = "", mode = "imp
     const finish = value => { if (settled) return; settled = true; clearTimeout(timer); resolve(value); };
     const subject = paths.length === 1 ? titleOf(paths[0]) : t("{count} documents", { count: current.documents.length });
     if (settling && !current.items.length) { finish(null); return; }
+    const choiceOf = item => item.fixed ? (item.locked ? "keep" : "archive") : choices.get(item.key) || item.choice;
+    const attachmentChoiceOf = entry => choices.get("attachment:" + entry.key) || entry.choice;
     const replan = () => {
       clearTimeout(timer);
       timer = setTimeout(() => {
@@ -90,52 +109,6 @@ function openImpactDialog(service, { action, paths, impact, to = "", mode = "imp
       }, REPLAN_DELAY_MS);
     };
     const setChoice = (key, value) => { choices.set(key, value); replan(); };
-    const windowedRows = (body, list, drawRow) => {
-      const rowsEl = kit.rows(body, { cols: ROW_COLUMNS, long: list.length > 30 });
-      let drawn = 0;
-      const end = sentinel(body, { root: modal.modalEl, more: () => { const next = nextCount(drawn, list.length); for (; drawn < next; drawn++) drawRow(rowsEl, list[drawn]); end.update(list.length - drawn); }, label: left => t("Show {count} more", { count: left }) });
-      const first = nextCount(0, list.length);
-      for (; drawn < first; drawn++) drawRow(rowsEl, list[drawn]);
-      end.update(list.length - drawn);
-      modal.ends.push(end);
-    };
-    const markCell = (row, look, label) => kindMark(kit.cell(row, "mod-icon"), { icon: look[0], tone: look[1], label });
-    const itemRow = (rowsEl, item) => {
-      const row = kit.row(rowsEl);
-      row.dataset.key = item.key;
-      markCell(row, KIND_LOOK[item.kind] || ["circle", "gray"], t(CATEGORY_TEXT[item.category] || item.kind));
-      kit.cell(row, "mod-title", item.title || item.id);
-      const people = kit.cell(row, "mod-chips");
-      for (const login of (item.people || []).slice(0, 3)) {
-        try { service.plugin.api?.renderPerson?.(people, login, { size: "s" }); } catch { kit.el(people, "span", "", "@" + login); }
-      }
-      const actions = kit.cell(row, "mod-chips");
-      metaLine(kit.cell(row, "mod-detail"), [reasonText(item), item.source && item.reason !== "home" ? titleOf(item.source) : "", item.owner ? "@" + item.owner : "", dependentsText(item.dependents)]);
-      const options = choicesFor(action, item);
-      if (item.fixed || options.length < 2) {
-        chip(actions, { text: item.locked ? t("Kept") : item.reason === "home" ? t("Goes with the document") : t(CHOICE_TEXT[item.choice] || "Archive"), tone: item.locked ? "gray" : "blue", size: "s", title: reasonText(item) });
-        return;
-      }
-      const value = item.kept && !choices.has(item.key) ? "keep" : choices.get(item.key) || item.choice;
-      const control = kit.segmented(actions, { options: options.map(id => ({ id, label: t(CHOICE_TEXT[id]) })), value,
-        label: t("Choice for {title}", { title: item.title || item.id }), onChange: next => setChoice(item.key, next) });
-      control.el.dataset.field = "choice";
-      control.el.dataset.key = item.key;
-    };
-    const attachmentRow = (rowsEl, entry) => {
-      const row = kit.row(rowsEl);
-      row.dataset.key = "attachment:" + entry.key;
-      markCell(row, KIND_LOOK.attachment, t("Attachment"));
-      kit.cell(row, "mod-title", nameOf(entry.path));
-      kit.cell(row, "mod-chips");
-      const choiceCell = kit.cell(row, "mod-chips");
-      metaLine(kit.cell(row, "mod-detail"), [entry.path, t("Used only by {names}", { names: entry.users.map(titleOf).join(t(", ")) })]);
-      const options = action === "delete" ? ["keep", "archive", "delete"] : ["keep", "archive"];
-      const control = kit.segmented(choiceCell, { options: options.map(id => ({ id, label: t(CHOICE_TEXT[id]) })), value: choices.get("attachment:" + entry.key) || entry.choice,
-        label: t("Choice for {title}", { title: nameOf(entry.path) }), onChange: next => setChoice("attachment:" + entry.key, next) });
-      control.el.dataset.field = "choice";
-      control.el.dataset.key = "attachment:" + entry.key;
-    };
     const setAll = (list, value, isAttachment) => {
       for (const entry of list) {
         if (isAttachment) { if (value !== "delete" || action === "delete") choices.set("attachment:" + entry.key, value); continue; }
@@ -143,49 +116,114 @@ function openImpactDialog(service, { action, paths, impact, to = "", mode = "imp
       }
       draw(); replan();
     };
-    const groupActions = (list, isAttachment) => {
-      const out = [{ icon: "shield-check", label: t("Keep all"), onClick: () => setAll(list, "keep", isAttachment) }, { icon: "archive", label: t("Archive all"), onClick: () => setAll(list, "archive", isAttachment) }];
-      if (action === "delete") out.push({ icon: "trash-2", label: t("Delete all"), onClick: () => setAll(list, "delete", isAttachment) });
-      return out;
+    const windowedRows = (body, list, drawRow) => {
+      const rowsEl = kit.rows(body, { cols: ROW_COLUMNS, long: list.length > 30 });
+      let drawn = 0;
+      const end = sentinel(body, { root: modal.contentEl, more: () => { const next = nextCount(drawn, list.length); for (; drawn < next; drawn++) drawRow(rowsEl, list[drawn]); end.update(list.length - drawn); }, label: left => t("Show {count} more", { count: left }) });
+      const first = nextCount(0, list.length);
+      for (; drawn < first; drawn++) drawRow(rowsEl, list[drawn]);
+      end.update(list.length - drawn);
+      modal.ends.push(end);
     };
-    const summary = parent => {
-      const counts = { keep: 0, archive: 0, delete: 0 };
-      for (const item of current.items) {
-        const value = item.fixed ? (item.locked ? "keep" : "archive") : choices.get(item.key) || item.choice;
-        counts[value] = (counts[value] || 0) + 1;
+    const peopleCell = (row, logins) => {
+      const people = kit.cell(row, "mod-chips");
+      for (const login of logins.slice(0, 3)) {
+        try { service.plugin.api?.renderPerson?.(people, login, { size: "s" }); } catch { kit.el(people, "span", "", "@" + login); }
       }
-      const files = { keep: 0, archive: 0, delete: 0 };
-      for (const entry of current.attachments.collected) files[choices.get("attachment:" + entry.key) || entry.choice]++;
-      const box = parent.createDiv({ cls: "orbit-ui-modal-section" });
+      if (logins.length > 3) kit.el(people, "span", "orbit-ui-meta", "+" + (logins.length - 3));
+      return people;
+    };
+    const choiceControl = (cell, options, value, label, key, onChange) => {
+      const control = kit.segmented(cell, { options: options.map(id => ({ id, label: t(CHOICE_TEXT[id]) })), value, label, onChange });
+      control.el.dataset.field = "choice";
+      control.el.dataset.key = key;
+      return control;
+    };
+    const itemRow = (rowsEl, item) => {
+      const row = kit.row(rowsEl);
+      row.dataset.key = item.key;
+      stateMark(kit.cell(row, "mod-icon"), item);
+      kit.cell(row, "mod-title", item.title || item.id);
+      peopleCell(row, item.people?.length ? item.people : item.owner ? [item.owner] : []);
+      const actions = kit.cell(row, "mod-chips");
+      metaLine(kit.cell(row, "mod-detail"), [reasonText(item), item.source && item.reason !== "home" ? titleOf(item.source) : "", dependentsText(item.dependents)]);
+      const options = choicesFor(action, item);
+      if (item.fixed || options.length < 2) {
+        chip(actions, { text: item.locked ? t("Kept") : item.reason === "home" ? t("Goes with the document") : t(CHOICE_TEXT[item.choice] || "Archive"), tone: item.locked ? "gray" : "blue", size: "s", title: reasonText(item) });
+        return;
+      }
+      const value = item.kept && !choices.has(item.key) ? "keep" : choiceOf(item);
+      choiceControl(actions, options, value, t("Choice for {title}", { title: item.title || item.id }), item.key, next => setChoice(item.key, next));
+    };
+    const attachmentRow = (rowsEl, entry) => {
+      const row = kit.row(rowsEl);
+      row.dataset.key = "attachment:" + entry.key;
+      chip(kit.cell(row, "mod-icon"), { text: t("Attachment"), tone: "gray", size: "s", icon: "paperclip" });
+      kit.cell(row, "mod-title", nameOf(entry.path));
+      kit.cell(row, "mod-chips");
+      const choiceCell = kit.cell(row, "mod-chips");
+      metaLine(kit.cell(row, "mod-detail"), [entry.path, t("Used only by {names}", { names: entry.users.map(titleOf).join(t(", ")) })]);
+      const options = action === "delete" ? ["keep", "archive", "delete"] : ["keep", "archive"];
+      choiceControl(choiceCell, options, attachmentChoiceOf(entry), t("Choice for {title}", { title: nameOf(entry.path) }), "attachment:" + entry.key, next => setChoice("attachment:" + entry.key, next));
+    };
+    const groupWith = (body, key, title, list, { isAttachment = false, open = true, count = list.length } = {}) => {
+      const group = kit.group(body, { key, title, icon: CATEGORY_ICON[key] || "circle", count, open });
+      group.el.classList.add("mod-sticky");
+      const choosable = isAttachment ? list : list.filter(item => !item.fixed && choicesFor(action, item).length > 1);
+      if (!choosable.length) return group;
+      const offered = isAttachment ? (action === "delete" ? ["keep", "archive", "delete"] : ["keep", "archive"])
+        : ["keep", "archive", "delete"].filter(value => choosable.some(item => choicesFor(action, item).includes(value)));
+      const values = new Set(choosable.map(item => isAttachment ? attachmentChoiceOf(item) : choiceOf(item)));
+      const control = kit.segmented(group.header, { options: offered.map(id => ({ id, label: t(CHOICE_TEXT[id]) })), value: values.size === 1 ? [...values][0] : undefined,
+        label: t("Choice for every item in {group}", { group: title }), onChange: value => setAll(choosable, value, isAttachment) });
+      control.el.dataset.field = "group-choice";
+      control.el.dataset.group = key;
+      return group;
+    };
+    const counts = () => {
+      const items = { keep: 0, archive: 0, delete: 0 }, files = { keep: 0, archive: 0, delete: 0 };
+      for (const item of current.items) items[choiceOf(item)]++;
+      for (const entry of current.attachments.collected) files[attachmentChoiceOf(entry)]++;
+      return { items, files };
+    };
+    const summary = (parent) => {
+      const { items, files } = counts();
+      const box = parent.createDiv({ cls: "orbit-ui-modal-hero" });
       box.dataset.section = "summary";
-      box.createEl("h3", { cls: "orbit-ui-modal-section-title", text: t("What will happen") });
       box.setAttribute("aria-live", "polite");
-      const line = value => box.createDiv({ cls: "orbit-ui-meta", text: value });
-      if (settling) line(t("Nothing moves: these documents were already archived or deleted elsewhere."));
-      else line(action === "delete" ? t("{count} document(s) go to the trash.", { count: current.documents.length }) : to ? t("{count} document(s) move to {path}.", { count: current.documents.length, path: to }) : t("{count} document(s) move into the archive.", { count: current.documents.length }));
-      line(t("Items: keep {keep}, archive {archive}, delete {delete}.", counts));
-      if (current.shared.length) line(t("{count} item(s) stay linked to other documents; their link to this one shows Archive.", { count: current.shared.length }));
-      if (current.attachments.collected.length) line(t("Attachments: keep {keep}, archive {archive}, delete {delete}.", files));
-      if (current.links.length) line(t("{count} note(s) link here; their links show an Archive chip.", { count: current.links.length }));
-      line(t("Restoring the document brings back what this archives."));
+      const line = kit.el(box, "div", "orbit-ui-meta");
+      const add = (text, tone, icon, field) => { const element = chip(line, { text, tone, icon, size: "s" }); element.dataset.summary = field; return element; };
+      if (settling) add(t("Nothing moves"), "gray", "info", "documents");
+      else add(action === "delete" ? t("Delete {count} document(s)", { count: current.documents.length }) : t("Archive {count} document(s)", { count: current.documents.length }), action === "delete" ? "red" : "blue", action === "delete" ? "trash-2" : "archive", "documents");
+      for (const value of ["keep", "archive", "delete"]) if (items[value]) add(t(value === "keep" ? "Keep {count}" : value === "archive" ? "Archive {count}" : "Delete {count}", { count: items[value] }), CHOICE_LOOK[value][1], CHOICE_LOOK[value][0], value);
+      if (current.shared.length) add(t("{count} stay linked elsewhere, each one document fewer", { count: current.shared.length }), "gray", "link", "shared");
+      if (current.links.length) add(t("{count} link(s) show Archive", { count: current.links.length }), "gray", "link-2", "links");
+      const attachments = current.attachments.collected.length;
+      if (attachments) add(t("Attachments: keep {keep} · archive {archive} · delete {delete}", files), "gray", "paperclip", "attachments");
+      add(t("Restorable"), "green", "rotate-ccw", "restore");
+      const details = box.createEl("details", { cls: "orbit-lifecycle-details" });
+      details.createEl("summary", { cls: "orbit-ui-field-help", text: t("What will happen, in detail") });
+      const detail = text => details.createDiv({ cls: "orbit-ui-field-help", text });
+      if (settling) detail(t("Nothing moves: these documents were already archived or deleted elsewhere."));
+      else detail(action === "delete" ? t("{count} document(s) go to the trash.", { count: current.documents.length }) : to ? t("{count} document(s) move to {path}.", { count: current.documents.length, path: to }) : t("{count} document(s) move into the archive.", { count: current.documents.length }));
+      detail(t("Items: keep {keep}, archive {archive}, delete {delete}.", items));
+      if (current.shared.length) detail(t("{count} item(s) stay linked to other documents; their link to this one shows Archive.", { count: current.shared.length }));
+      if (attachments) detail(t("Attachments: keep {keep}, archive {archive}, delete {delete}.", files));
+      if (current.links.length) detail(t("{count} note(s) link here; their links show an Archive chip.", { count: current.links.length }));
+      detail(t("Restoring the document brings back what this archives."));
+      detail(t("History, logs and diagnostics keep their retention; nothing in them is deleted."));
     };
     function draw() {
       if (!parts) return;
-      const { hero, body } = parts;
-      hero.replaceChildren();
-      const heroParts = [
-        t("{count} document(s)", { count: current.documents.length }),
-        current.items.length ? t("{count} item(s) lose their last document", { count: current.items.length }) : "",
-        current.shared.length ? t("{count} stay linked elsewhere", { count: current.shared.length }) : "",
-        current.attachments.collected.length ? t("{count} attachment(s) used only here", { count: current.attachments.collected.length }) : "",
-      ].filter(Boolean);
-      for (const part of heroParts) hero.createSpan({ text: part });
-      const active = body.ownerDocument.activeElement;
-      const focusKey = body.contains(active) ? active.closest?.("[data-key]")?.dataset.key || "" : "";
-      const focusId = active?.dataset?.id || active?.dataset?.action || "";
+      const { head, body } = parts;
+      const active = modal.contentEl.ownerDocument.activeElement;
+      const focusKey = modal.contentEl.contains(active) ? active.closest?.("[data-key], [data-group]")?.dataset : null;
+      const focusId = active?.dataset?.id || "";
+      const open = parts.head.querySelector("details")?.open === true;
       for (const end of modal.ends.splice(0)) end.disconnect();
-      body.empty();
-      summary(body);
+      head.empty(); body.empty();
+      summary(head);
+      if (open) head.querySelector("details").open = true;
       const byCategory = new Map();
       for (const item of current.items) {
         const list = byCategory.get(item.category);
@@ -194,47 +232,53 @@ function openImpactDialog(service, { action, paths, impact, to = "", mode = "imp
       for (const category of CATEGORY_ORDER) {
         if (category === "attachments") {
           if (!current.attachments.collected.length) continue;
-          const group = kit.group(body, { key: "attachments", title: t(CATEGORY_TEXT.attachments), icon: "paperclip", count: current.attachments.collected.length, actions: groupActions(current.attachments.collected, true) });
+          const group = groupWith(body, "attachments", t(CATEGORY_TEXT.attachments), current.attachments.collected, { isAttachment: true });
           windowedRows(group.body, current.attachments.collected, attachmentRow);
           continue;
         }
+        if (category === "notifications") {
+          const notices = current.followers.filter(entry => entry.kind === "todo" || entry.kind === "reminder");
+          if (notices.length) {
+            const group = groupWith(body, "notifications", t(CATEGORY_TEXT.notifications), [], { count: notices.length, open: false });
+            group.body.createEl("p", { cls: "orbit-ui-meta", text: t("To-dos and reminders end with their items; a kept item keeps them.") });
+          }
+        }
         const list = byCategory.get(category);
         if (!list?.length) continue;
-        const group = kit.group(body, { key: category, title: t(CATEGORY_TEXT[category]), icon: (KIND_LOOK[list[0].kind] || ["circle"])[0], count: list.length, actions: list.some(item => !item.fixed) ? groupActions(list, false) : [] });
+        const group = groupWith(body, category, t(CATEGORY_TEXT[category]), list);
         windowedRows(group.body, list, itemRow);
       }
-      const notices = current.followers.filter(entry => entry.kind === "todo" || entry.kind === "reminder");
-      if (notices.length) {
-        const group = kit.group(body, { key: "notifications", title: t(CATEGORY_TEXT.notifications), icon: "bell", count: notices.length, open: false });
-        group.body.createEl("p", { cls: "orbit-ui-meta", text: t("To-dos and reminders end with their items; a kept item keeps them.") });
-      }
       if (current.shared.length) {
-        const group = kit.group(body, { key: "shared", title: t("Still linked to other documents"), icon: "link", count: current.shared.length, open: false });
+        const group = groupWith(body, "shared", t("Still linked to other documents"), [], { count: current.shared.length });
         windowedRows(group.body, current.shared, (rowsEl, item) => {
           const row = kit.row(rowsEl);
           row.dataset.key = item.key;
-          markCell(row, KIND_LOOK[item.kind] || ["circle", "gray"], t(CATEGORY_TEXT[item.category] || item.kind));
+          stateMark(kit.cell(row, "mod-icon"), { ...item, status: item.status || "" });
           kit.cell(row, "mod-title", item.title || item.id);
-          kit.cell(row, "mod-chips");
-          chip(kit.cell(row, "mod-chips"), { text: t("Marked Archive"), tone: "gray", size: "s" });
-          metaLine(kit.cell(row, "mod-detail"), [t("{before} → {after} documents", { before: item.before, after: item.after }), item.owner ? "@" + item.owner : ""]);
+          peopleCell(row, item.people?.length ? item.people : item.owner ? [item.owner] : []);
+          chip(kit.cell(row, "mod-chips"), { text: t("{before} → {after} documents", { before: item.before, after: item.after }), tone: "gray", size: "s", icon: "link" });
+          metaLine(kit.cell(row, "mod-detail"), [t("Its link to this document shows Archive")]);
         });
       }
       if (current.links.length) {
-        const group = kit.group(body, { key: "links", title: t("Links from other notes"), icon: "link-2", count: current.links.length, open: false });
+        const group = groupWith(body, "links", t("Links from other notes"), [], { count: current.links.length, open: false });
         windowedRows(group.body, current.links, (rowsEl, link) => {
           const row = kit.row(rowsEl);
-          markCell(row, ["file-text", "gray"], t("Note"));
+          chip(kit.cell(row, "mod-icon"), { text: t("Note"), tone: "gray", size: "s", icon: "file-text" });
           kit.cell(row, "mod-title", titleOf(link.from));
           kit.cell(row, "mod-chips");
           chip(kit.cell(row, "mod-chips"), { text: t("Archive"), tone: "gray", size: "s" });
           metaLine(kit.cell(row, "mod-detail"), [t("links {name}", { name: titleOf(link.to) })]);
         });
       }
-      const background = kit.group(body, { key: "background", title: t(CATEGORY_TEXT.background), icon: "history", count: current.followers.filter(entry => entry.category === "background").length || undefined, open: false });
-      background.body.createEl("p", { cls: "orbit-ui-meta", text: t("History, logs and diagnostics keep their retention; nothing in them is deleted.") });
+      const backgroundCount = current.followers.filter(entry => entry.category === "background").length;
+      if (backgroundCount) {
+        const background = groupWith(body, "background", t(CATEGORY_TEXT.background), [], { count: backgroundCount, open: false });
+        background.body.createEl("p", { cls: "orbit-ui-meta", text: t("History, logs and diagnostics keep their retention; nothing in them is deleted.") });
+      }
       if (focusKey) {
-        const holder = [...body.querySelectorAll("[data-key]")].find(node => node.dataset.key === focusKey);
+        const selector = focusKey.group ? "[data-group=\"" + focusKey.group + "\"]" : "[data-key=\"" + focusKey.key + "\"]";
+        const holder = modal.contentEl.querySelector(selector);
         const target = holder?.querySelector?.(focusId ? "[data-id=\"" + focusId + "\"]" : "button") || holder?.querySelector?.("button");
         target?.focus?.({ preventScroll: true });
       }
@@ -245,8 +289,7 @@ function openImpactDialog(service, { action, paths, impact, to = "", mode = "imp
       onClose: () => finish(null),
       onOpen: shell => {
         const content = shell.contentEl;
-        const heroBox = content.createDiv({ cls: "orbit-ui-modal-hero" });
-        const hero = heroBox.createDiv({ cls: "orbit-ui-meta" });
+        const head = content.createDiv({ cls: "orbit-lifecycle-head" });
         const body = content.createDiv({ cls: "orbit-lifecycle-body" });
         const footer = content.createDiv({ cls: "orbit-ui-modal-footer" });
         const add = (value, label, icon) => {
@@ -275,7 +318,7 @@ function openImpactDialog(service, { action, paths, impact, to = "", mode = "imp
         content.addEventListener("keydown", event => {
           if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.isComposing) { event.preventDefault(); void confirm(); }
         });
-        parts = { hero, body };
+        parts = { head, body };
         draw();
         void Promise.resolve().then(() => primary.focus());
       },

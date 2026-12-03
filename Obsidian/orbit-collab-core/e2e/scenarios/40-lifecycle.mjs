@@ -95,17 +95,27 @@ export default {
           native: document.querySelectorAll('.modal-container .modal:not(.orbit-lifecycle-dialog)').length,
         };
       });
-      ctx.check('the dialog groups tasks, chain items, mentions and attachments, with keyboard radio groups and the footer actions', ['tasks', 'chain', 'mentions', 'attachments'].every(key => look.groups.includes(key)) && look.radios.length > 0 && look.radios.every(Boolean) && ['cancel', 'apply'].every(key => look.buttons.includes(key)) && look.native === 0, look);
+      ctx.check('the dialog groups tasks, chain items, mentions, attachments and the items still linked elsewhere, with keyboard radio groups and the footer actions', ['tasks', 'chain', 'mentions', 'attachments', 'shared'].every(key => look.groups.includes(key)) && look.radios.length > 0 && look.radios.every(Boolean) && ['cancel', 'apply'].every(key => look.buttons.includes(key)) && look.native === 0, look);
       const tree = await maint.cdp.send('Accessibility.getFullAXTree', {}).catch(error => ({ error: String(error) }));
       const nodes = tree?.nodes || [];
       const dialogs = nodes.filter(node => node.role?.value === 'dialog').map(node => node.name?.value || '');
       const radios = nodes.filter(node => node.role?.value === 'radio').length;
       ctx.check('the accessibility tree names the dialog and exposes the choices as radios', dialogs.some(Boolean) && radios >= 2, { dialogs, radios, error: tree?.error });
-      for (const theme of ['obsidian', 'moonstone']) {
-        await maint.eval(theme => { document.body.classList.toggle('theme-dark', theme === 'obsidian'); document.body.classList.toggle('theme-light', theme !== 'obsidian'); }, theme);
-        await sleep(400);
-        await ctx.shot(maint, 'lifecycle-dialog-' + (theme === 'obsidian' ? 'dark' : 'light'));
+      const header = await maint.eval(() => [...document.querySelectorAll('.modal.orbit-lifecycle-dialog .orbit-ui-group')].map(group => ({ key: group.dataset.key, choice: Boolean(group.querySelector(':scope > .orbit-ui-group-header [data-field="group-choice"]')), sticky: getComputedStyle(group.querySelector('.orbit-ui-group-header')).position })));
+      ctx.check('every group with choices carries a visible keep, archive or delete control in its header, and headers stay in view while a group scrolls', header.filter(group => ['tasks', 'chain', 'mentions', 'attachments'].includes(group.key)).every(group => group.choice) && header.every(group => group.sticky === 'sticky'), header);
+      const summary = await maint.eval(() => [...document.querySelectorAll('.modal.orbit-lifecycle-dialog [data-section="summary"] [data-summary]')].map(node => node.dataset.summary + ':' + node.textContent));
+      ctx.check('a compact summary at the top names the action, the counts by choice, the shared items and restore', ['documents', 'archive', 'shared', 'restore'].every(field => summary.some(entry => entry.startsWith(field + ':'))), summary);
+      const anatomy = await maint.eval(() => { const row = document.querySelector('.modal.orbit-lifecycle-dialog .orbit-ui-group[data-key="tasks"] .orbit-ui-row'); return row ? { state: Boolean(row.querySelector('.orbit-ui-status, .orbit-ui-chip')), people: row.querySelectorAll('.orbit-person, .orbit-ui-avatar, [class*="person"]').length, meta: Boolean(row.querySelector('.orbit-ui-meta')), choice: Boolean(row.querySelector('[data-field="choice"]')) } : null; });
+      ctx.check('a task row shows its state, title, one meta line, its people and the choice', anatomy && anatomy.state && anatomy.meta && anatomy.choice && anatomy.people > 0, anatomy);
+      for (const [width, size] of [[1400, 'wide'], [760, 'small']]) {
+        await maint.cdp.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false }).catch(() => {});
+        for (const theme of ['obsidian', 'moonstone']) {
+          await maint.eval(theme => { document.body.classList.toggle('theme-dark', theme === 'obsidian'); document.body.classList.toggle('theme-light', theme !== 'obsidian'); }, theme);
+          await sleep(400);
+          await ctx.shot(maint, 'lifecycle-dialog-' + size + '-' + (theme === 'obsidian' ? 'dark' : 'light'));
+        }
       }
+      await maint.cdp.send('Emulation.clearDeviceMetricsOverride').catch(() => {});
       await maint.key('Escape', 'Escape', 27);
       await until(async () => !(await dialogOpen(maint)), 10, 300);
       ctx.check('Escape closes the dialog and 甲 is untouched with no operation written', !(await dialogOpen(maint)) && await exists(ctx.device('maint'), A) && ((await operations(maint)).value || []).length === 0);

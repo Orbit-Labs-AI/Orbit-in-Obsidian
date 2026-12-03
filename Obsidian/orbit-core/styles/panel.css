@@ -342,6 +342,8 @@ body .orbit-ui-group-chevron svg, body .orbit-ui-group-icon svg { width: 14px; h
 .orbit-ui-group-header:is(:hover, :focus-within) > .orbit-ui-group-actions { opacity: 1; }
 @media (hover: none) { .orbit-ui-group-actions { opacity: 1; } }
 .orbit-ui-group-body { display: grid; grid-template-rows: 1fr; }
+.orbit-ui-group.mod-sticky > .orbit-ui-group-header { position: sticky; top: -14px; z-index: 1; background: var(--orbit-ui-surface); }
+.orbit-ui-group-header > .orbit-ui-segmented { flex: none; margin-inline-start: auto; }
 .orbit-ui-group:not(.is-open) > .orbit-ui-group-body { grid-template-rows: 0fr; visibility: hidden; }
 .orbit-ui-group-inner { min-height: 0; overflow: clip; transition: opacity var(--orbit-ui-fast) var(--orbit-ui-ease), transform var(--orbit-ui-fast) var(--orbit-ui-ease); }
 .orbit-ui-group:not(.is-open) > .orbit-ui-group-body > .orbit-ui-group-inner { opacity: 0; transform: translateY(-4px); content-visibility: hidden; }
