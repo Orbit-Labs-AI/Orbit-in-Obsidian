@@ -315,7 +315,6 @@ const FINDING_TEXT = Object.freeze({
   orphan: "Records whose owner is gone", "orphan-attachment": "Attachments that no note or canvas uses", cycle: "Chains of tasks that lead to no live document",
   leak: "Items whose documents were archived or deleted elsewhere", "stale-operation": "Operations left planned for more than 7 days",
   "partial-operation": "Operations that ended with problems", forked: "Archived copies of pages that live on under another name", "held-records": "Records this device cannot read; what they point to is unknown, so nothing is collected for them", "unreadable-operation": "Operation records that could not be read",
-  "orphan-provenance": "Provenance records whose journal record is gone",
 });
 
 class MaintenanceModal extends ReportModal {
@@ -368,7 +367,6 @@ class MaintenanceModal extends ReportModal {
         if (choices) await this.run(async () => { await service.settle({ choices, dryRun: false }); this.show(await status(this.plugin)); });
       }, { primary: true });
       button(actions, t("Collect derived data"), () => this.run(async () => { await service.collect({ dryRun: false }); this.show(await status(this.plugin)); }), { quiet: true });
-      if (report.counts["orphan-provenance"] && this.plugin.isAdmin(this.plugin.getActor())) button(actions, t("Collect shared records (maintainers)"), () => this.run(async () => { await service.collect({ dryRun: false, shared: true }); this.show(await status(this.plugin)); }), { quiet: true });
     }).catch(error => { if (!this.closed) { holder.empty(); banner(holder, "warning", messageOf(error)); } });
   }
   load() { return this.run(async () => this.show(await status(this.plugin))); }
