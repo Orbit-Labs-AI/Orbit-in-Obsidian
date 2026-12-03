@@ -15,7 +15,7 @@ const { placeBlock } = require("../../orbit-core/collab/placement");
 const { DEFINITION, RELATIONS, MAX_LINKS, OPTION_ID, assignOptionIds, definitionChanges, editEffects, applyLinkChanges, linkPatch, linksTo } = require("./editing");
 const { errorMessage, coded, agentError } = require("./errors");
 const requestErrors = () => require("../../orbit-core/runtime/request-errors");
-const { PRIORITIES, priorityOf, hasConflicts, teamOf, EDITING_OFF, checkQuorum, deadlineIso, voteState, coldDecision, olderDecisions, pageDeleted, deletedPage, sameHeads } = require("./vote-view");
+const { PRIORITIES, priorityOf, hasConflicts, teamOf, EDITING_OFF, checkQuorum, deadlineIso, voteState, heldBallotsFor, coldDecision, olderDecisions, pageDeleted, deletedPage, sameHeads } = require("./vote-view");
 const { provider, followPage, followedLinks, withMovedLinks, requireIdentity, refreshedIdentity } = require("./providers");
 const { checkTask } = require("./tasks");
 const { decisionBlock, editRefusal } = require("./blocks");
@@ -318,7 +318,7 @@ class DecisionRequests {
     if (Object.hasOwn(patch, "quorum") || Object.hasOwn(patch, "eligible")) checkQuorum(api, patch.quorum ?? decision.values.quorum, patch.eligible ?? decision.values.eligible);
     const reference = (await this.locate(id))?.path || "";
     if (!Object.keys(patch).length) return { decision: this.describeDecision(api, decision, { reference }), changed: [], recheck: false, voided: [] };
-    const effects = definition.length ? editEffects(decision, decisionRecords(api, "ballot", decision.id), patch, Date.now(), { format: teamOf(api).decisionFormat }) : { recheck: false, voided: [] };
+    const effects = definition.length ? editEffects(decision, decisionRecords(api, "ballot", decision.id), patch, Date.now(), { format: teamOf(api).decisionFormat, held: heldBallotsFor(api)(decision.id) }) : { recheck: false, voided: [] };
     const record = await this.enqueue(() => api.mutate("decision", id, withMovedLinks(api, decision.values, patch), { expectedHeads: decision.heads }));
     return { decision: this.describeDecision(api, record, { reference }), changed: Object.keys(patch).map(field => field === "rationale" ? "context" : field),
       recheck: effects.recheck, voided: effects.voided.map(({ actor: voter, choices, reason }) => ({ actor: voter, choices, reason })) };

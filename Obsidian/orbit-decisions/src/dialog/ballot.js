@@ -8,7 +8,7 @@ const { historicLabel } = require("../editing");
 const { isReviewDecision } = require("../../../orbit-core/collab/core-constants");
 const { element, button, kitButton, setLabel, chip, checkbox, liveField, lazyField, fieldBlock, uniqueId, feedbackLine, report, personName, person, membersKey, clearMarkdown, renderMarkdown } = require("../ui");
 const { decisionState } = require("../../../orbit-core/collab/decisions-tally");
-const { hasConflicts, revision, teamOf, voteState, VOID_REASONS, plainLabel, showConflicts } = require("../vote-view");
+const { hasConflicts, revision, teamOf, voteState, heldBallotsFor, VOID_REASONS, plainLabel, showConflicts } = require("../vote-view");
 const { provider, requireIdentity } = require("../providers");
 
 const BALLOT_FIELDS = new Set(["decisionId", "choices", "otherText", "withdrawn"]);
@@ -19,7 +19,7 @@ class DecisionBallot {
     const pending = this.pendingBallot;
     if (!pending || pending.decisionId !== decision?.id) return voteState(api, decision);
     const ballots = decisionRecords(api, "ballot", decision.id).filter(ballot => ballot.id !== pending.record.id);
-    try { return decisionState(decision, [...ballots, pending.record], { team: teamOf(api), now: Date.now() }); } catch { return voteState(api, decision); }
+    try { return decisionState(decision, [...ballots, pending.record], { team: teamOf(api), now: Date.now(), heldBallots: heldBallotsFor(api) }); } catch { return voteState(api, decision); }
   }
 
   renderTally(values, tally, unavailable, api) {

@@ -2,7 +2,7 @@
 
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const { VOTE_GRACE_MS, PRIORITIES, EDITING_OFF } = require("../../orbit-core/collab/core-constants");
-const { decisionState } = require("../../orbit-core/collab/decisions-tally");
+const { decisionState, heldBallotsOf } = require("../../orbit-core/collab/decisions-tally");
 const { relativeTime, journalListing, decisionRecords, reviewsByDecision } = require("../../orbit-core/collab/trajectory");
 const { tieBreakerOf, reviewShape } = require("./results");
 const { boundDecision, documentArchived } = require("../../orbit-core/collab/notification-links");
@@ -81,9 +81,14 @@ function dateLabel(value, withTime = true) {
   catch { return date.toLocaleString(); }
 }
 
+function heldBallotsFor(api) {
+  let held = null;
+  try { held = typeof api?.held === "function" ? api.held() : null; } catch { held = null; }
+  return id => heldBallotsOf(held, id);
+}
 function voteState(api, record, now = Date.now()) {
   if (!record) return null;
-  try { return decisionState(record, decisionRecords(api, "ballot", record.id), { team: teamOf(api), now }); } catch { return null; }
+  try { return decisionState(record, decisionRecords(api, "ballot", record.id), { team: teamOf(api), now, heldBallots: heldBallotsFor(api) }); } catch { return null; }
 }
 function stateLabel(state, { stale = false } = {}) {
   if (stale || !state) return { state: "unavailable", label: "Unavailable", tone: "gray" };
@@ -201,4 +206,4 @@ function showConflicts(container, record, api = null) {
 
 const sameHeads = (left, right) => Array.isArray(left) && Array.isArray(right) && JSON.stringify([...left].sort()) === JSON.stringify([...right].sort());
 
-module.exports = { PRIORITIES, PRIORITY_ORDER, PRIORITY_LABELS, PRIORITY_TONES, PRIORITY_RANK, STATUS_LABELS, PERMISSION_LABELS, priorityOf, hasConflicts, revision, teamOf, EDITING_OFF, checkQuorum, VOID_REASONS, VOID_EFFECTS, LINK_LABELS, REVERSE_LABELS, LINK_TONES, PICK_TITLES, REPAIR_LABELS, safeList, deadlineIso, localTime, dateLabel, voteState, stateLabel, stateNote, shownValues, purgedDecision, coldDecision, olderDecisions, optionLabel, resultCounts, countsLine, plainLabel, cascadeCounts, armedText, archivedText, effective, pageDeleted, isReviewDecision, deletedPage, showConflicts, sameHeads };
+module.exports = { heldBallotsFor, PRIORITIES, PRIORITY_ORDER, PRIORITY_LABELS, PRIORITY_TONES, PRIORITY_RANK, STATUS_LABELS, PERMISSION_LABELS, priorityOf, hasConflicts, revision, teamOf, EDITING_OFF, checkQuorum, VOID_REASONS, VOID_EFFECTS, LINK_LABELS, REVERSE_LABELS, LINK_TONES, PICK_TITLES, REPAIR_LABELS, safeList, deadlineIso, localTime, dateLabel, voteState, stateLabel, stateNote, shownValues, purgedDecision, coldDecision, olderDecisions, optionLabel, resultCounts, countsLine, plainLabel, cascadeCounts, armedText, archivedText, effective, pageDeleted, isReviewDecision, deletedPage, showConflicts, sameHeads };
