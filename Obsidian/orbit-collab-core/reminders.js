@@ -14,7 +14,7 @@ const { dateText, ACCEPTANCE } = require("./notifications");
 const { documentLifecycle, boundDecision, deletedThread } = require("../orbit-core/collab/notification-links");
 const { AccountState } = require("./account-state");
 const { taskRelated, mentionRelated, convertedMentions, decisionTodos, assignedDocuments: assignedDocumentsOf } = require("./relevance");
-const { decisionStart, taskStartsOf, taskSince, decisionSince, sinceField } = require("./restarts");
+const restarts = () => require("./restarts");
 const targets = () => require("./reminder-targets");
 const RECEIPT = Object.freeze({ shown: "reminder.shown:", acknowledged: "reminder.ack:" });
 const TOUCH_AFTER = 60 * DAY, MIGRATE_MAX = 5000, LEGACY_DAYS = 90;
@@ -82,7 +82,7 @@ function computeReminders({ actor, tasks = [], decisions = [], ballots = [], com
     if (candidate ? !mentionRelated(record, actor, { converted, assignedDocuments: record.source?.structure === "document" ? null : assignedDocuments }) : !taskRelated(record, actor)) continue;
     const submitted = !candidate && record.values.status === "in-review" && typeof owner === "string" && owner !== "";
     let starts = null;
-    const since = category => { if (candidate) return {}; starts ||= taskStartsOf(record, actor, history(record.id)); return sinceField(taskSince(starts, category)); };
+    const since = category => { if (candidate) return {}; starts ||= restarts().taskStartsOf(record, actor, history(record.id)); return restarts().sinceField(restarts().taskSince(starts, category)); };
     if (submitted && owner === actor) add("task", record, ACCEPTANCE, [record.id, "acceptance"], "assignment", undefined, since("assignment"));
     if (!candidate && !assigned.includes(actor)) continue;
     if (record.source?.structure === "document" && record.values.documentReview && !reviewed.has(record.source.path)) add("task", record, "Document review pending", [record.id, "document-review"], "document-review", undefined, since("document-review"));
@@ -97,9 +97,9 @@ function computeReminders({ actor, tasks = [], decisions = [], ballots = [], com
     if (!clean(record) || record.archived || reviewDecision(record) || bound(record)) continue;
     const value = record.values, state = value.status === "open" ? decisionState(record, ballotsByDecision.get(record.id) || [], { team, now }) : null;
     if (state) changesAt(Date.parse(state.deadline || "") + (state.counting ? VOTE_GRACE_MS : 0));
-    const start = decisionStart(record);
+    const start = restarts().decisionStart(record);
     for (const todo of decisionTodos(record, state, actor, { team, memberIds, ballot: ballotsById.get(`${record.id}--${actor}`) || null })) {
-      const reason = decisionReason(todo, state, team, value), since = sinceField(decisionSince(start, todo.category, state?.tally?.editedAt));
+      const reason = decisionReason(todo, state, team, value), since = restarts().sinceField(restarts().decisionSince(start, todo.category, state?.tally?.editedAt));
       add("decision", record, reason, [record.id, ...todo.key], todo.category, value.title, todo.category === "draft" || todo.category === "decision-close" ? since
         : { due: todo.due, ...(todo.category === "decision-edited" && value.owner !== actor ? { sender: value.owner } : {}), ...since });
     }
