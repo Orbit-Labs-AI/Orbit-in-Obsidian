@@ -137,6 +137,10 @@ The dialog lists the affected items by kind: tasks, the tasks that follow their 
 
 A link or an embed whose note was archived shows a small **Archive** chip after it, in reading view and in live preview; a link to a note that was deleted shows **Deleted**. The chip is drawn, never written into the note, and disappears when the note comes back.
 
+### The State of an Item's Page
+
+An item whose page was archived, deleted or brought back shows the same chips where it is listed: **Archive**, **Deleted**, and for seven days after the page came back **Restored**. **Orbit Decisions** shows the state of a decision's page in Browse decisions and beside the decision's state in its dialog, and the state of each page a decision links to in its Links. Hover over a chip to see the page's path.
+
 ### Restoring
 
 Moving a document back out of the archive, restoring it from the trash or reverting its deletion with Git brings back what was archived with it: items archived by that operation are active again and their links lose the chip. The file menu's **Archive with what belongs to it…** and the command **Archive this document with what belongs to it** archive into `Archive/<date>-<topic>/` with the original path kept.
