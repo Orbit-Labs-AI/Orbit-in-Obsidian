@@ -1,53 +1,94 @@
 # Comments core (orbit-core/comments)
 
-The comment interface of the Orbit editions: the margin with the two page buttons, the editor and Reading view marks, structure mode, the Comments sidebar, the popover composer, the shared thread view (discussion) and their helpers. It lives here once; each edition gives it an adapter. Nothing in this folder requires the journal, Identity, the permission rules, the workspace service, Orbit Sync or a Team catalog, and none of its texts names people or roles: those come through the adapter.
+The comment interface of the Orbit editions: the margin with the two page buttons, the editor and Reading view marks, structure mode, the Comments sidebar, the popover composer, the shared thread view (discussion), the plugin class and their helpers. It lives here once; each edition gives it an adapter. Nothing in this folder requires the journal, Identity, the permission rules, the workspace service, Orbit Sync, the Git history, the store layout, a catalog or a plugin's files; no code here names an edition's plugin, its events or its startup phases; and no text here names people or roles. orbit-collab-core/test/rule-comments-core.test.mjs checks all three.
 
 ## The plugin
 
-`CommentsCorePlugin` (plugin-core.js) extends Obsidian's `Plugin`. An edition's plugin class extends it and sets `this.adapter` in its constructor, before `onload`:
+`CommentsCorePlugin` (plugin-core.js) extends Obsidian's `Plugin`. An edition's class extends it and provides `this.adapter` (an own property set in the constructor, or a getter) before `onload`; `onload` installs it (`useEdition`) and `onunload` releases it.
 
 ```js
-class OrbitCommentsPlugin extends CommentsCorePlugin {
-  constructor(app, manifest) { super(app, manifest); this.adapter = teamAdapter(this); }
+class OrbitPersonalPlugin extends CommentsCorePlugin {
+  constructor(app, manifest) { super(app, manifest); this.adapter = personalAdapter(this); }
+  async onload() { await openStore(this); await super.onload(); }
+  onunload() { super.onunload(); closeStore(this); }
 }
 ```
 
+The Team edition is orbit-comments/src/plugin.js: `OrbitCommentsPlugin` gives `TEAM_ADAPTER` (team-adapter.js) through a getter and overrides some hooks with the Team's own code instead of giving adapter members: `startEdition`, `stopEdition`, `useLanguage`, `ensureProvider`, `addSettingsTab`, `followStore`, `discussionModule`, `historyShown`, `watchChanges`, `headMoved`, `changesOf`, `changesSince`, `openNoteChanges`, `endVisits`, `stopHistory`. The core's own versions of these hooks call the adapter members below, or do nothing.
+
+## The installed edition (edition.js)
+
+Modules without a plugin at hand (the thread view, the sidebar, the popover, the editor marks) read the installed adapter: `useEdition(adapter)` returns a release; `serviceOf(app)`, `allows(action, record, actor)`, `wordingOf(key)`, `eventsOf(view)`, `hostOf()`, `catalogsOf()`, `knownMessage(message)`, `archivedIn(path, app)` and `hiddenIn(path)` answer from it, with neutral defaults when none is installed. Code that uses a module without the plugin installs the edition itself, as the Team's orbit-comments/src/discussion.js does for the thread view.
+
 ## The adapter
 
-| Member | Required | Arguments | Returns | Team edition | Personal edition |
-| --- | --- | --- | --- | --- | --- |
-| `edition` | yes | | `"team"` or `"personal"` | `"team"` | `"personal"` |
-| `service()` | yes | | the comment API below, or `null` while it is not ready | Identity's `api` (with `api.comments`, the CommentsService registered by the plugin) | the Personal comment API |
-| `start(plugin)` | no | the core plugin | nothing; called in `onload` before the views register | registers the CommentsService with Identity (`registerCommentsProvider`) and listens to Identity's events | opens the Personal store |
-| `stop(plugin)` | no | | nothing; called in `onunload` | unregisters the provider | closes the store |
-| `can(action, record, actor)` | yes | `action`: `edit` (write in a topic), `comment` (comment on a page), `manage` (resolve, reopen, delete another's comment); `record`: a task, decision, page or comment record; `actor`: a login or `""` | boolean | the permission rules (`canEdit`, admins) | `true` |
-| `text(key, vars)` | yes | a key of the table below, placeholder values | the text to show, translated | the Team wording | the Personal wording |
-| `registerCatalogs()` | no | | nothing; called once at load | registers `locales/collab/*` | registers `locales/personal/*` |
-| `openHistory(path, options)` | no | a note path, `{since}` | a promise; the history button is hidden when absent | opens the changes view with the Team history | opens the Personal history page |
-| `documentState(path)` | no | a note path | `{state: "live" \| "restored" \| "archived" \| "deleted" \| "unknown", path, at?, by?}` | `document-state.js` over `api.references` | `{state: "live", path}` |
-| `events` | no | | event names after which every view refreshes, e.g. `["orbit-identity:changed", "orbit-collab:changed"]` | Identity's and the journal's events | the Personal store's event |
-| `log()` | no | | a diagnostics logger `{info, warn, error, span}` (never note text) | Identity's diagnostics | a console-free no-op or Personal's log |
+| Member | Required | Shape | Team edition | Personal edition |
+| --- | --- | --- | --- | --- |
+| `edition` | yes | `"team"` or `"personal"` | `"team"` | `"personal"` |
+| `service(app)` | yes | the comment API below, or `null` while it is not ready | Identity's `api` (version 1) | the Personal comment API |
+| `can(action, record, actor)` | yes | boolean; `action` is `"edit"` (write in a task's or decision's thread) | `canEdit` with the admins | `true` |
+| `text(key)` | yes | the English source text of a key of the table below (a key of the edition's catalogs, placeholders `{member}` and `{name}`), or `""` to show nothing; the core translates it | the Team wording | `""` for the texts about people |
+| `catalogs` | no | catalogs or loaders; registered when the thread view loads; a failure's own message is shown only when one of them has it | shared/loading and collab/board, discussion, comments, store, common (orbit-core/collab/thread-catalogs.js) | locales/personal |
+| `events` | no | `{thread, sidebar, posted, service, legacy}`: workspace events after which the threads, the sidebar and a posted popover refresh; `service`: events after which the plugin connects again; `legacy`: events without the change bus's payload that refresh the page buttons | Identity's, the journal's and the workspace's events | the store's event |
+| `host` | no | the plugin whose `settings.language` the interface follows and whose settings change redraws the page buttons | `"orbit-identity"` | `""` (Obsidian's language) |
+| `after` | no | startup phases the views wait for | `["identity:journal"]` | the store's phase |
+| `warming(app)` | no | true while the host signals its own startup | Identity's `api.warming` | absent |
+| `touches(detail)` | no | false when a `store.records` change cannot touch comments | the store layout's record keys and places | absent |
+| `carriesPayload(event, detail)` | no | true when a legacy event carries the bus's payload | the journal's and workspace's fields | absent |
+| `archived(path, app)`, `hidden(path)` | no | an archived or hidden note gets no margin, marks or page buttons | the store layout's rules | absent (`false`) |
+| `start(plugin)`, `stop(plugin)` | no | at the start of `onload`, in `onunload` | (hooks) | open and close the store |
+| `connect(plugin)` | no | registers the comment service with its host; sets `plugin.service` and `plugin.unregister` | (hook `ensureProvider`) | absent |
+| `settingsTab(plugin)` | no | a settings tab or `null` | (hook) | absent |
+| `follow(plugin)` | no | follows the store layout; a promise | (hook) | absent |
+| `loadSettings()`, `saveSettings(values)` | no | the margin settings `{margin, marginAutoFold, marginWidth}`; without them the plugin's own `data.json` | `data.json` | under one key of Personal's data |
+| `deviceKey` | no | the local-storage key of "show resolved" (`:<login>` is appended) | `"orbit-comments-show-resolved"` | its own key |
+| `openHistory(path)`, `changesOf(path)`, `changesSince(path)` | no | the history button shows only with `openHistory`; `changesOf` answers `{all, others}`, `changesSince` a time in ms | (hooks: the Git history) | its history page |
 
-### Texts that name people or roles (`text(key, vars)`)
+### Texts that name people or roles (`text(key)`)
 
-`admin-resolve` ({member}: who wrote the thread), `owner-only-edit`, `owner-only-delete`, `owner-only-resolve`, `deleter-only-restore`, `member-label` ({login}), `no-members`. The adapter returns the edition's wording (Team: "As an admin, you can resolve or reopen {member}'s thread."; Personal: the single user's wording or `""` to hide the line).
-
-## The comment API (`adapter.service()`)
-
-The Team edition passes Identity's API unchanged; Personal implements the same members. Members marked optional may be absent; the interface then hides what needs them.
-
-| Member | Required | What the interface uses it for |
+| Key | Team | Core default |
 | --- | --- | --- |
-| `version` (1), `getActor()` | yes | the operator's login (Personal: its one fixed login) |
-| `get(kind, id)`, `list(kind)` | yes | comment, task and decision records (`{id, values, heads, conflicts, history}`) |
-| `mutate(kind, id, patch, options)` | yes | comments on tasks and decisions; `options.agent` for agent content |
-| `comments` | yes | the comments service: `healthy()`, `document(path)`, `location(id)`, `locationsVersion`, `topicsOn(path)`, `capture({path, expectedHash, from, to, mode})`, `add(...)`, `edit(...)`, `resolve(...)`, `remove(...)`, `undo(...)`, `react(...)`, `reactions(id)`, `revision(kind, id)`, `canWrite(kind, id)`, `canHint`, `changeRange(...)`, `query(...)`, `refresh()`, `threads(filters)`, `thread(id)`, `pathThreads(path, {thaw})`, `threadsRevision()`, `attribution(record)`, `heldIn(kind, id)` (read model: Obsidian/orbit-collab-core/CONTRACT.md "Comment authorship and agents (0.1.0)") |
-| `getMembers()`, `renderPerson(el, login, {members})`, `isAdmin(login)`, `admins()` | no | avatars, names and the admin's actions (Personal: absent) |
-| `hidden(kind, id)`, `held(kind, id)`, `purge(...)`, `restore(...)` | no | deletion placeholders, unreadable comments, permanent deletion and undo |
-| `thaw(spec)`, `coldTopics(spec)` | no | older resolved threads packed away |
-| `journalRevision()`, `refresh()`, `errors()`, `warming` | no | cache keys and readiness |
-| `moves` (`resolve(path)`), `workspace` | no | a note's earlier paths; the document index |
+| `owner-only-edit` | Only the comment owner can edit it. | This comment cannot be edited here. |
+| `owner-only-delete` | Only the comment owner can delete it. | This comment cannot be deleted here. |
+| `deleter-only-restore` | Only the member who deleted these items can restore them. | These items cannot be restored here. |
+| `purge-one`, `purge-many` | No member will see it (them) any more. The record stays in Git, and an agent can restore it. | It (They) will not be shown any more. |
+| `admin-resolve` | As an admin, you can resolve or reopen {member}'s thread. | none |
+| `replying-to` | Replying to {member} | ↳ {name} |
+| `history-unseen` | Edit history of this note (new changes by other members) | Edit history of this note (new changes) |
+| `service-missing` | Enable matching Orbit Identity before using document comments. | Comments are not available yet. |
+| `attention` | Comments need attention. Refresh Identity and review diagnostics. | Comments need attention. Review the diagnostics. |
+| `range-denied` | Only members who may edit the document can change a comment's range. | The range of this comment cannot be changed here. |
+
+The refusals (`owner-only-*`, `deleter-only-restore`, `range-denied`, `service-missing`) are thrown as messages and translated where they are shown, which is why `text` returns the source text. An edition that gives `text` needs the core defaults only for the keys it leaves out; its catalogs translate what it returns.
+
+## The comment API (`adapter.service(app)`)
+
+The Team edition passes Identity's API unchanged; Personal implements the same members. Optional members may be absent; the interface then hides what needs them.
+
+| Member | Required | Shape |
+| --- | --- | --- |
+| `version` | yes | `1` |
+| `getActor()` | yes | the operator's login (Personal: its one fixed login) |
+| `get(kind, id)`, `list(kind)` | yes for `"comment"` | records `{id, values, heads, conflicts, history}`; tasks and decisions are optional |
+| `mutate(kind, id, patch, options)` | no | comments on tasks and decisions; `options.agent` for agent content |
+| `comments.healthy()` | yes | boolean |
+| `comments.document(path)` | yes | the indexed note `{path, documentHash, ...}` or `null` |
+| `comments.location(id)` | yes | `{status: "attached" \| "pending" \| "detached" \| ..., path, from, to, exact, deleted}` of a thread |
+| `comments.locationsVersion` | yes | a number that changes whenever a location changes |
+| `comments.topicsOn(path)` | yes | the ids of the threads anchored in a note |
+| `comments.capture({path, expectedHash, from, to, mode})` | yes | a promise of the anchor that `add` takes |
+| `comments.add({topicKind, topicId, text, parentId, anchor, ...options})` | yes | a promise of `{id}`; a new thread or a reply |
+| `comments.edit(id, patch, options)`, `comments.resolve(id, resolved, options)`, `comments.remove(id, options)` | yes | promises; `options.expectedHeads`, refusals with codes such as `CONFLICT` and `NOT_FOUND` |
+| `comments.revision(kind, id)` | yes | `{expectedTopicHeads, expectedSourceHash?}` for a write |
+| `comments.canWrite(kind, id)` | yes | boolean |
+| `comments.refresh({scan})` | yes | a promise |
+| `comments.threads(filters)`, `comments.thread(id)`, `comments.pathThreads(path, {thaw})`, `comments.threadsRevision()` | yes | the read model (CONTRACT.md "Comment authorship and agents (0.1.0)") |
+| `comments.attribution(record)` | yes | who wrote a comment, person or agent |
+| `comments.react`, `reactions`, `undo`, `changeRange`, `canChangeRange`, `canHint`, `query`, `displayQuote`, `reattach`, `heldIn` | no | reactions, undo, a range changed by hand, the Board's list, the quoted passage, held comments |
+| `hidden`, `held`, `purge`, `restore`, `thaw`, `coldTopics` | no | deletion placeholders, unreadable comments, permanent deletion, packed threads |
+| `moves`, `workspace`, `journalRevision`, `errors`, `warming` | no | a note's earlier paths, the document index, cache keys and readiness |
+| `getMembers`, `renderPerson`, `isAdmin`, `admins` | no | avatars, names and the admin's actions (Personal: absent) |
 
 ## Settings, drafts and device state
 
-The core keeps the margin settings in the plugin's own `data.json` (`loadData`/`saveData`) and drafts in Obsidian's local storage per vault and login; nothing of it goes through the adapter.
+The core keeps the margin settings through `readSettings`/`writeSettings` (the adapter's `loadSettings`/`saveSettings`, else the plugin's own `data.json`), "show resolved" in local storage under `deviceKey`, and drafts in local storage per vault and login.

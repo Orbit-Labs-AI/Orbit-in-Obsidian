@@ -1,6 +1,7 @@
 "use strict";
 
 const { ItemView, MarkdownView, setIcon } = require("obsidian");
+const { eventsOf } = require("./edition");
 const { t } = require("../runtime/i18n");
 const { nextFrame } = require("../runtime/frame");
 const kit = require("../collab/ui-kit");
@@ -76,7 +77,7 @@ class CommentsSidebarView extends ItemView {
     this.status = node(root, "p", "orbit-comments-sidebar-status"); this.status.setAttribute("role", "status");
     this.list = node(root, "div", "orbit-comments-sidebar-list"); this.list.setAttribute("role", "list"); this.list.setAttribute("aria-label", t("Comments"));
     this.more = windowed().sentinel(root, { root: this.contentEl, more: () => this.drawMore(), label: count => t("Show {count} more", { count }) });
-    for (const name of ["orbit-comments:changed", "orbit-collab:changed", "orbit-identity:changed"]) this.registerEvent(this.app.workspace.on(name, () => this.schedule()));
+    for (const name of eventsOf("sidebar", this.plugin?.adapter || undefined)) this.registerEvent(this.app.workspace.on(name, () => this.schedule()));
     this.registerEvent(this.app.workspace.on("active-leaf-change", leaf => this.follow(leaf)));
     this.registerEvent(this.app.workspace.on("file-open", () => this.follow()));
     this.registerEvent(this.app.workspace.on("layout-change", () => this.plugin.sidebarVisibility?.()));
