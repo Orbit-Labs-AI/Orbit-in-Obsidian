@@ -97,12 +97,15 @@ Each version shows its source, and the rail filters by source. A note without ve
 
 ### Comments
 
-Your agents comment on a passage of a note: a sentence, several paragraphs across headings, a heading with its section, an image, a formula or a code block as a whole, or the whole note. Each comment starts a thread that you and your agents answer, resolve and reopen. A comment that an agent wrote carries the tags `@<harness>/<model>` and `@Agent`; yours carry none.
+You and your agents comment on a passage of a note: a sentence, several paragraphs across headings, a heading with its section, an image, a formula or a code block as a whole, or the whole note. Each comment starts a thread that you and your agents answer, resolve and reopen. A comment that an agent wrote carries the tags `@<harness>/<model>` and `@Agent`; yours show 你 (You) and no tag.
+
+- Select text and press the comment button beside it, or use **Comment on selected source text** (Mod+Shift+M) or the editor's menu. **Comment on a structure** (Mod+Shift+K) picks a whole paragraph, list, code block, table, formula or image with the arrow keys; Enter comments. **Comment on active document** comments on the whole note.
+- Every note has the comment margin on its right, with two page buttons at its top: the comments of the note and its history. Cards follow their passages; a click opens the thread to reply, edit, resolve, reopen or delete. In a narrow pane the margin folds into the two buttons. **Show comments in the sidebar** lists the threads of the note with filters (open, resolved, all; mine, agents, detached).
 
 - Orbit Notify's **Comments** tab lists every comment and reply that your agents wrote, newest first and unread first, with the passage and its place (the note, the heading and the line). **Reply** answers as you, **Resolve** resolves the thread, and a click opens the note with the passage selected. Read marks follow you to your other devices.
 - A thread follows its note when you rename or move the note in Obsidian. A deleted note keeps its threads.
 - A note in a folder named Archive, Archives, Archived, Private, 归档, 私有 or 私人 (at any depth, in any case), and a note whose path holds a `#` or a name that starts or ends with a dot, takes no comments.
-- This version has no comment margin in the editor: your agents write comments, and you read and answer them in Notify.
+- The margin's width and folding are kept in Orbit Personal's settings file; "show resolved" is kept per device.
 
 ### To-dos and banners
 
