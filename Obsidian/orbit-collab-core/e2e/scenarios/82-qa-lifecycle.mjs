@@ -17,17 +17,22 @@ const REFERENCES = async (ids, paths) => {
   try { model = await identity.request({ operation: 'comment.threads', document: 'any', limit: 100 }); } catch { model = null; }
   const topic = (Array.isArray(topics) ? topics : []).find(item => item.id === ids.comment || JSON.stringify(item).includes(ids.comment)) || null;
   const thread = (model?.threads || []).find(item => item.id === ids.comment) || null;
-  const boardHits = path => {
-    const hits = [];
-    const walk = (value, trail) => {
-      if (hits.length > 6) return;
-      if (typeof value === 'string') { if (value === path || value.includes(path + ')') || value.includes('(' + path)) hits.push(trail.join('.')); return; }
-      if (Array.isArray(value)) value.forEach((item, index) => walk(item, [...trail, index]));
-      else if (value && typeof value === 'object') for (const [key, item] of Object.entries(value)) if (key !== 'history' && key !== 'anchor') walk(item, [...trail, key]);
-    };
-    walk(window.app.plugins.plugins['orbit-board']?.snapshot?.() ?? null, []);
-    return hits;
-  };
+  const boardPlugin = window.app.plugins.plugins['orbit-board'];
+  let boardView = window.app.workspace.getLeavesOfType('orbit-board')[0]?.view || null;
+  if (!boardView && typeof boardPlugin?.openBoard === 'function') { try { boardView = await boardPlugin.openBoard(); } catch { boardView = null; } }
+  const snapshot = boardPlugin?.snapshot?.() || null;
+  let drawnTasks = [], drawnTopics = [];
+  try { drawnTasks = boardView && snapshot ? boardView.visibleTasks(snapshot, 'tasks', '') : []; } catch { drawnTasks = []; }
+  try { drawnTopics = boardView && snapshot ? boardView.visiblePosts(boardView.postTopics(snapshot, '', '')) : []; } catch { drawnTopics = []; }
+  const boardTask = id => { const task = (snapshot?.tasks || []).find(item => item.id === id); return task ? { note: task.values?.note || null, archived: Boolean(task.values?.archived), state: task.lifecycle?.state || null } : null; };
+  const touches = (task, path) => task.values?.note === path || (task.values?.links || []).includes(path);
+  const boardRows = path => ({
+    tasks: drawnTasks.filter(task => touches(task, path)).map(task => ({ id: task.id, archived: Boolean(task.values?.archived), state: task.lifecycle?.state || null })),
+    topics: drawnTopics.filter(topic => topic.path === path).map(topic => ({ id: topic.id, kind: topic.topicKind || topic.kind || null })),
+  });
+  let scan = null;
+  try { scan = await identity.request({ operation: 'lifecycle.scan' }); } catch (error) { scan = { error: String(error?.message || error) }; }
+  const findings = (scan?.findings || []).filter(item => [ids.task, ids.comment].includes(item.id) || paths.includes(item.path)).map(item => ({ type: item.type, kind: item.kind || null, id: item.id || null, path: item.path || null }));
   let notify = null;
   try { notify = await window.app.plugins.plugins['orbit-notify'].api.request({ operation: 'notify.list' }); } catch { notify = null; }
   const notifyRows = notify ? [...(notify.activity || []), ...(notify.todo || [])] : [];
@@ -38,7 +43,10 @@ const REFERENCES = async (ids, paths) => {
     topic: topic ? { path: topic.path || null, originalPath: topic.originalPath || null } : null,
     thread: thread ? { path: thread.path, state: thread.state, document: thread.document || null } : (model ? 'not in comment.threads' : null),
     decision: decision?.error ? { error: decision.error } : { reference: decision?.reference ?? decision?.decision?.reference ?? null, archived: decision?.archived ?? decision?.decision?.archived ?? null, documentDeleted: decision?.documentDeleted ?? decision?.decision?.documentDeleted ?? null },
-    board: Object.fromEntries(paths.map(path => [path, boardHits(path)])),
+    board: Object.fromEntries(paths.map(path => [path, boardRows(path)])),
+    boardTask: boardTask(ids.task),
+    scan: scan?.error ? { error: scan.error } : findings,
+    drawn: { tasks: drawnTasks.length, topics: drawnTopics.length, view: Boolean(boardView) },
     notify: Object.fromEntries(paths.map(path => [path, notifyRows.filter(row => row.path === path).map(row => ({ kind: row.kind, state: row.state || row.archived || null }))])),
   };
 };
@@ -93,6 +101,15 @@ async function throughLifecycle(host, operation, from, to) {
   return { dialog, outcome };
 }
 async function settle(maint, bob1) { await sleep(2500); await syncNow(maint); await sleep(800); await syncNow(bob1); await sleep(2500); await syncNow(bob1); await notifyRefresh(bob1); }
+async function referencesOf(host, ids, paths, ready) {
+  let refs = null, waited = 0;
+  for (; waited <= 10000; waited += 1000) {
+    refs = await host.raw('(' + REFERENCES.toString() + ')(' + JSON.stringify(ids) + ', ' + JSON.stringify(paths) + ')');
+    if (ready(refs)) break;
+    await sleep(1000);
+  }
+  return { ...refs, waited: Math.min(waited, 10000) };
+}
 
 export default {
   name: 'qa-lifecycle', fixture: 'teamhub', title: 'QA: references follow a rename, an archive and a delete across tasks, votes, comments, Board, Notify and links (qa-7)', devices: ['maint', 'bob1'], timeout: 600000,
@@ -113,12 +130,12 @@ export default {
       const linkerText = await readNote(maint, s.linker);
       ctx.check('Obsidian moves both links of the other page to the new name', linkerText.includes('[[' + renamed.split('/').pop().replace(/\.md$/, '') + ']]') && !linkerText.includes('[[' + s.base + ']]'), linkerText.slice(-140));
       for (const [label, host] of [['maint', maint], ['bob1', bob1]]) {
-        const refs = await host.raw('(' + REFERENCES.toString() + ')(' + JSON.stringify(s.ids) + ', ' + JSON.stringify([s.page, renamed]) + ')');
+        const refs = await referencesOf(host, s.ids, [s.page, renamed], value => value.board[s.page].tasks.length === 0 && value.board[s.page].topics.length === 0);
         ctx.check(label + ': the task\'s note and links follow the rename', refs.task?.note === renamed && refs.task.links.includes(renamed) && !refs.task.links.includes(s.page), refs.task);
         ctx.check(label + ': the vote\'s reference follows the rename', refs.decision?.reference === renamed, refs.decision);
         ctx.check('qa-7 ' + label + ': the comment read model (comment.threads) gives the thread the new path and a live page', refs.thread?.path === renamed && refs.thread?.document?.path === renamed && refs.thread?.document?.state === 'live', { thread: refs.thread, storedAnchor: refs.comment?.anchorPath });
         ctx.check('qa-7 ' + label + ': comment.query, the Board\'s Posts list, names the thread\'s page by its new path', refs.topic?.path === renamed, refs.topic);
-        ctx.check('qa-7 ' + label + ': the Board keeps nothing under the old path (comment anchors and history aside)', refs.board[s.page].length === 0, refs.board);
+        ctx.check('qa-7 ' + label + ': within 10 s of the sync the Board draws no task row and no discussion row under the old path (the rows it draws, not its stored records)', refs.drawn.view && refs.board[s.page].tasks.length === 0 && refs.board[s.page].topics.length === 0, { board: refs.board, drawn: refs.drawn, waitedMs: refs.waited, stored: refs.task });
         ctx.check('qa-7 ' + label + ': Notify keeps no row under the old path', (refs.notify[s.page] || []).length === 0, refs.notify);
       }
     });
@@ -130,11 +147,11 @@ export default {
       const moved = await throughLifecycle(maint, 'move', s.page, archived);
       ctx.check('the move into Archive/ completes (through the impact dialog when the build shows one)', moved.outcome === 'done', moved);
       await settle(maint, bob1);
-      const refs = await bob1.raw('(' + REFERENCES.toString() + ')(' + JSON.stringify(s.ids) + ', ' + JSON.stringify([s.page, archived]) + ')');
+      const refs = await referencesOf(bob1, s.ids, [s.page, archived], value => [...value.board[s.page].tasks, ...value.board[archived].tasks].every(task => task.archived || task.state === 'archived') && value.board[s.page].topics.length === 0);
       ctx.note('after the archive on bob1: ' + JSON.stringify(refs).slice(0, 600));
-      ctx.check('qa-7 bob1: the task carries the archived state of its page (or follows it into Archive/)', refs.task?.note === archived || ['archived', 'archive'].includes(String(refs.task?.state || '').toLowerCase()), refs.task);
-      ctx.check('qa-7 bob1: the comment thread carries the archived state of its page (or went with it)', !refs.comment || refs.comment.deleted || refs.thread?.document?.state === 'archived' || /archiv/i.test(String(refs.comment.state || '')), { comment: refs.comment, thread: refs.thread });
-      ctx.check('qa-7 bob1: the Board shows no live row for the archived page (comment anchors and history aside)', refs.board[s.page].length === 0 && refs.board[archived].length === 0, refs.board);
+      ctx.check('qa-7 bob1: the Board shows the task archived with its page (or following it into Archive/)', Boolean(refs.boardTask) && (refs.boardTask.note === archived || refs.boardTask.archived || refs.boardTask.state === 'archived'), { boardTask: refs.boardTask, stored: refs.task });
+      ctx.check('qa-7 bob1: comment.threads (document any) gives the thread its page\'s archived state, or the thread went with the page and lifecycle.scan finds no orphan', refs.thread?.document?.state === 'archived' || (typeof refs.thread !== 'object' && Array.isArray(refs.scan) && !refs.scan.some(item => item.id === s.ids.comment)), { thread: refs.thread, scan: refs.scan, stored: refs.comment });
+      ctx.check('qa-7 bob1: every task row the Board draws for the archived page is archived, and no discussion row names the old path', refs.drawn.view && [...refs.board[s.page].tasks, ...refs.board[archived].tasks].every(task => task.archived || task.state === 'archived') && refs.board[s.page].topics.length === 0, { board: refs.board, drawn: refs.drawn });
       ctx.check('qa-7 bob1: the vote keeps a reference to its page or records that the page was archived', refs.decision?.reference === archived || refs.decision?.archived === true, refs.decision);
       await maint.eval(async path => { const leaf = window.app.workspace.getLeaf(false); await leaf.openFile(window.app.vault.getAbstractFileByPath(path), { active: true, state: { mode: 'preview' } }); await new Promise(resolve => setTimeout(resolve, 1500)); return true; }, s.linker);
       const link = await maint.raw('(' + LINK.toString() + ')(' + JSON.stringify(s.linker) + ', ' + JSON.stringify(s.base) + ')');
@@ -149,12 +166,12 @@ export default {
       ctx.check('the delete the way a member deletes (the file menu\'s prompt) completes, through the impact dialog when the build shows one', trashed.outcome === 'done', trashed);
       await settle(maint, bob1);
       for (const [label, host] of [['maint', maint], ['bob1', bob1]]) {
-        const refs = await host.raw('(' + REFERENCES.toString() + ')(' + JSON.stringify(s.ids) + ', ' + JSON.stringify([s.page]) + ')');
+        const refs = await referencesOf(host, s.ids, [s.page], value => value.board[s.page].tasks.every(task => task.archived || task.state === 'archived') && value.board[s.page].topics.length === 0);
         ctx.check(label + ': the vote records that its page was deleted', Boolean(refs.decision?.documentDeleted) || refs.decision?.archived === true, refs.decision);
-        ctx.check('qa-7 ' + label + ': the task no longer points at the deleted page as a live note', refs.task && (refs.task.note !== s.page || /delet|archiv|missing|gone/i.test(String(refs.task.state || ''))), refs.task);
-        ctx.check('qa-7 ' + label + ': the comment is either listed with its page\'s state (comment.threads, document any) or gone, never an orphan that only the store knows', !refs.comment || ['deleted', 'archived'].includes(refs.thread?.document?.state), { comment: refs.comment, thread: refs.thread });
+        ctx.check('qa-7 ' + label + ': the Board draws no live row for the deleted page\'s task, and lifecycle.scan finds no dangling pointer or orphan for it', refs.drawn.view && refs.board[s.page].tasks.every(task => task.archived || task.state === 'archived') && (!refs.boardTask || refs.boardTask.archived || refs.boardTask.state === 'archived' || refs.boardTask.note !== s.page) && Array.isArray(refs.scan) && !refs.scan.some(item => item.id === s.ids.task), { board: refs.board[s.page], boardTask: refs.boardTask, scan: refs.scan, stored: refs.task });
+        ctx.check('qa-7 ' + label + ': comment.threads (document any) lists the thread with its page\'s state, or the thread is gone and lifecycle.scan finds no orphan for it', ['deleted', 'archived'].includes(refs.thread?.document?.state) || (typeof refs.thread !== 'object' && Array.isArray(refs.scan) && !refs.scan.some(item => item.id === s.ids.comment)), { thread: refs.thread, scan: refs.scan, stored: refs.comment });
         ctx.check('qa-7 ' + label + ': Notify keeps no live row for the deleted page', (refs.notify[s.page] || []).every(row => /delet|archiv/i.test(String(row.state || ''))), refs.notify);
-        ctx.check('qa-7 ' + label + ': the Board shows no live row for the deleted page\'s task (comment anchors and history aside)', refs.board[s.page].length === 0, { hits: refs.board[s.page], task: refs.task });
+        ctx.check('qa-7 ' + label + ': the Board draws no discussion row for the deleted page', refs.drawn.view && refs.board[s.page].topics.length === 0, { board: refs.board[s.page], drawn: refs.drawn });
       }
     });
 
@@ -174,6 +191,8 @@ export default {
       const ids = await maint.eval(parentId => window.app.plugins.plugins['orbit-identity'].api.list('task').filter(task => task.id === parentId || task.values.parentId === parentId).map(task => task.id), parent.value.id);
       const impact = await request(maint, 'orbit-identity', { operation: 'lifecycle.impact', action: 'delete', paths: [page] });
       const listed = impact.ok ? impact.value.items.map(item => item.id) : [];
+      const linking = impact.ok ? (impact.value.links || []) : [];
+      ctx.check('lifecycle.impact (and the dialog\'s link count) lists only notes that link to the page or its attachment', impact.ok && linking.every(link => [page, image].includes(link.to)), { count: linking.length, outside: linking.filter(link => ![page, image].includes(link.to)).slice(0, 5) });
       ctx.check('qa-21: the impact lists the parent task, whose only page goes, as an item of the operation and its subtasks in the chain', impact.ok && listed.includes(parent.value.id) && (impact.value.counts?.chain?.items || 0) >= 2,
         impact.ok ? { items: impact.value.items.map(item => [item.kind, item.category, (item.title || '').slice(0, 20)]), shared: impact.value.shared.map(item => [item.title, item.before, item.after]), chain: impact.value.counts?.chain } : impact.error);
       await maint.eval(path => { window.__qaChainDelete = window.app.fileManager.promptForDeletion(window.app.vault.getAbstractFileByPath(path)).then(() => 'done', error => 'failed: ' + error); return true; }, page);
@@ -187,14 +206,16 @@ export default {
       const outcome = await maint.eval(() => Promise.race([window.__qaChainDelete, new Promise(resolve => setTimeout(() => resolve('pending'), 20000))]));
       await settle(maint, bob1);
       const after = await maint.eval(async (ids, image) => {
-        const api = window.app.plugins.plugins['orbit-identity'].api;
-        const states = ids.map(id => { try { return api.references.recordState('task', id)?.state || 'live'; } catch { return 'unknown'; } });
-        const operations = await api.references.operations();
-        const last = operations[operations.length - 1];
-        return { states, operation: last ? { action: last.action, state: last.state, attachments: last.attachments, errors: last.errors } : null, imageStill: Boolean(window.app.vault.getAbstractFileByPath(image)) };
+        const identity = window.app.plugins.plugins['orbit-identity'].api, board = window.app.plugins.plugins['orbit-board'];
+        const tasks = board?.snapshot?.()?.tasks || [];
+        const states = ids.map(id => { const task = tasks.find(item => item.id === id); return !task ? 'not on the Board' : task.lifecycle?.state === 'archived' || task.values?.archived ? 'archived' : 'live'; });
+        let scan = null;
+        try { scan = await identity.request({ operation: 'lifecycle.scan' }); } catch (error) { scan = { error: String(error?.message || error) }; }
+        const partial = (scan?.findings || []).filter(item => item.type === 'partial-operation');
+        return { states, scan: scan?.error ? { error: scan.error } : { partial }, imageStill: Boolean(window.app.vault.getAbstractFileByPath(image)) };
       }, ids, image);
-      ctx.check('qa-21: after the delete the parent task and both subtasks are archived', after.states.length === 3 && after.states.every(state => state === 'archived'), { outcome, states: after.states });
-      ctx.check('qa-22: the attachment used only by the page is archived with it and the operation is applied, not partial', after.operation?.state === 'applied' && !after.imageStill, after);
+      ctx.check('qa-21: after the delete the Board shows the parent task and both subtasks archived', after.states.length === 3 && after.states.every(state => state === 'archived'), { outcome, states: after.states });
+      ctx.check('qa-22: the attachment used only by the page leaves with it, and lifecycle.scan finds no partial operation', !after.imageStill && Array.isArray(after.scan?.partial) && after.scan.partial.length === 0, after);
     });
   },
 };

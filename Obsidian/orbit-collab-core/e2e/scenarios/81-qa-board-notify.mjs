@@ -16,11 +16,11 @@ const RECORDER = () => {
   const tick = () => {
     if (record.stop) return;
     const rows = [...root.querySelectorAll('[data-kind]')].filter(node => node.getClientRects().length);
-    record.frames.push([Math.round(performance.now() - record.startedAt), rows.map(node => { const box = node.getBoundingClientRect(); return [idOf(node), node.dataset.key || node.dataset.id || node.textContent.replace(/\s+/g, ' ').trim().slice(0, 40), Math.round(box.top), Number(getComputedStyle(node).opacity), node.textContent.replace(/\s+/g, ' ').trim().replace(/\d+ ?(秒|分钟|小时|天)前|刚刚/g, '').slice(0, 120)]; })]);
+    record.frames.push([Math.round(performance.now() - record.startedAt), rows.map(node => { const box = node.getBoundingClientRect(); return [idOf(node), node.dataset.key || node.dataset.id || node.textContent.replace(/\s+/g, ' ').trim().slice(0, 40), Math.round(box.top), Number(getComputedStyle(node).opacity), node.textContent.replace(/\s+/g, ' ').trim().replace(/\d+ ?(秒|分钟|小时|天)前|刚刚/g, '').slice(0, 120), node.closest('[data-pane]')?.dataset.pane || '']; })]);
     requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
-  root.addEventListener('click', () => { if (record.clickAt === undefined) record.clickAt = Math.round(performance.now() - record.startedAt); }, { capture: true });
+  root.addEventListener('click', event => { if (record.clickAt !== undefined) return; record.clickAt = Math.round(performance.now() - record.startedAt); const row = event.target.closest?.('[data-kind]'); record.clickHit = { button: (event.target.closest?.('button')?.textContent || '').trim().slice(0, 20), key: row ? row.dataset.key || row.dataset.id || null : null }; }, { capture: true });
   return true;
 };
 const STOP = () => { const record = window.__qaRows; record.stop = true; return record.frames; };
@@ -54,6 +54,13 @@ export default {
   async run(ctx) {
     const { maint, bob1 } = ctx.hosts;
     await waitSynced(maint); await waitSynced(bob1);
+    for (const host of [maint, bob1]) {
+      const closed = await host.eval(async () => {
+        for (let round = 0; round < 5 && document.querySelector('.modal.orbit-guide'); round++) { document.querySelector('.modal.orbit-guide [data-action="close"]')?.click(); await new Promise(resolve => setTimeout(resolve, 300)); }
+        return !document.querySelector('.modal.orbit-guide');
+      });
+      ctx.require(closed, 'the newcomer guide that opens for a new member is closed with 关闭指南 before the inbox is used');
+    }
     await ctx.step('maint seeds a mention, a task, a vote and a comment for bob', async () => {
       await commitOld(maint, ctx.device('maint'), { [PAGE]: BODY }, 'docs: qa board and notify seed', 10 * 60000);
       await syncNow(maint);
@@ -122,8 +129,10 @@ export default {
       await sleep(8000);
       const arrival = await bob1.eval(STOP);
       const arrived = motion(arrival, pulledAt);
-      const changed = arrival.filter(([at]) => at >= pulledAt).some(([, rows], index, all) => index > 0 && JSON.stringify(rows.map(row => row[0])) !== JSON.stringify(all[index - 1][1].map(row => row[0])));
-      ctx.check('a new row arrived in the open inbox after the pull', changed, { frames: arrival.length });
+      const afterPull = arrival.filter(([at]) => at >= pulledAt), shown = rows => new Map(rows.map(([, key, , , content]) => [key, content]));
+      const before = shown(afterPull[0]?.[1] || []), arrivedFrame = afterPull.find(([, rows]) => { const now = shown(rows); return [...now].some(([key, content]) => before.get(key) !== content); });
+      const arrivedRows = arrivedFrame ? [...shown(arrivedFrame[1])].filter(([key, content]) => before.get(key) !== content).map(([key]) => (before.has(key) ? 'updated ' : 'new ') + key) : [];
+      ctx.check('an arrival after the pull shows in the open inbox, as a new row or as a row updated in place', Boolean(arrivedFrame), { frames: arrival.length, at: arrivedFrame ? arrivedFrame[0] - pulledAt : null, rows: arrivedRows.slice(0, 4) });
       ctx.check('qa-6: an arrival re-creates no row whose content did not change, and fades no such row in again', arrived.recreated.length === 0 && arrived.fadedAgain.length === 0, arrived);
       ctx.check('qa-6: an arrival never draws one item twice in a frame', arrived.doubledFrames === 0, arrived);
       ctx.check('qa-6: no row jumps more than 40 px in one frame when a row arrives (a glide of a 97 px row passes even with a dropped frame; the jump this guards against is a whole row)', arrived.jump <= 40, arrived);
@@ -131,12 +140,26 @@ export default {
       await bob1.raw('(' + RECORDER.toString() + ')()');
       const button = await bob1.eval(() => { const root = window.app.workspace.getLeavesOfType('orbit-notify-inbox')[0].view.containerEl; const row = [...root.querySelectorAll('[data-kind]')].find(node => node.getClientRects().length); const archive = [...(row?.querySelectorAll('button') || [])].find(node => /归档/.test(node.textContent)); if (!archive) return null; archive.scrollIntoView({ block: 'nearest' }); const box = archive.getBoundingClientRect(); return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2), key: row.dataset.key || row.dataset.id }; });
       ctx.require(Boolean(button), 'the first activity row offers 归档');
-      await sleep(300);
-      await clickPoint(bob1, button, { holdMs: 80 });
+      let aim = null;
+      for (let attempt = 0; attempt < 15 && !aim?.hit; attempt++) {
+        await sleep(200);
+        aim = await bob1.eval(key => {
+          const root = window.app.workspace.getLeavesOfType('orbit-notify-inbox')[0].view.containerEl;
+          const row = [...root.querySelectorAll('[data-kind]')].find(node => (node.dataset.key || node.dataset.id) === key && node.getClientRects().length);
+          const archive = [...(row?.querySelectorAll('button') || [])].find(node => /归档/.test(node.textContent));
+          if (!archive) return { hit: false, reason: 'no 归档 button in the row' };
+          const box = archive.getBoundingClientRect(), x = Math.round(box.left + box.width / 2), y = Math.round(box.top + box.height / 2), at = document.elementFromPoint(x, y);
+          return { x, y, hit: at?.closest('button') === archive, at: at ? at.tagName + '.' + String(at.className).slice(0, 40) : null };
+        }, button.key);
+      }
+      ctx.require(Boolean(aim?.hit), 'the row\'s 归档 button is the element under the pointer before the click (' + JSON.stringify(aim) + ')');
+      await clickPoint(bob1, aim, { holdMs: 80 });
       await sleep(2500);
-      const clickAt = await bob1.eval(() => window.__qaRows.clickAt ?? null);
+      const clickAt = await bob1.eval(() => window.__qaRows.clickAt ?? null), clickHit = await bob1.eval(() => window.__qaRows.clickHit ?? null);
       const leaving = await bob1.eval(STOP);
-      const firstChange = leaving.find(([at, rows]) => at > clickAt && !rows.some(([, key, , opacity]) => key === button.key && opacity >= 0.99));
+      ctx.check('the real click landed on the 归档 button of the row it measures', Boolean(clickHit) && /归档/.test(clickHit.button) && clickHit.key === button.key, { clickHit, row: button.key });
+      const paneAtClick = ((leaving.find(([at]) => at >= clickAt) || [0, []])[1].find(row => row[1] === button.key) || [])[5];
+      const firstChange = leaving.find(([at, rows]) => at > clickAt && !rows.some(([, key, , opacity, , pane]) => key === button.key && opacity >= 0.99 && pane === paneAtClick));
       const left = motion(leaving, clickAt);
       ctx.check('qa-6: the archived row starts to leave within 100 ms of the click', clickAt !== null && Boolean(firstChange) && firstChange[0] - clickAt <= 100, { clickAt, firstChangeAt: firstChange?.[0] ?? null, measuredFrom: 'the click event' });
       ctx.check('qa-6: no row jumps more than 40 px in one frame when a row is archived (a glide of a 97 px row passes even with a dropped frame; the jump this guards against is a whole row)', left.jump <= 40, left);
