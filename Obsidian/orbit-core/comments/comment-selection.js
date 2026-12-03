@@ -1,7 +1,7 @@
 "use strict";
 const { rectOf } = require("./comment-panel");
-const { t } = require("../orbit-core/runtime/i18n");
-const nextFrame = (win, run) => require("../orbit-core/runtime/frame").nextFrame(win, run);
+const { t } = require("../runtime/i18n");
+const nextFrame = (win, run) => require("../runtime/frame").nextFrame(win, run);
 function icon(el, name) { try { require("obsidian").setIcon?.(el, name); } catch {} }
 class SelectionToolbar {
   constructor(doc, owner, { lifetime = owner } = {}) {
@@ -87,7 +87,7 @@ class SelectionToolbar {
   activate() {
     const snapshot = this.snapshot;
     if (!snapshot || this.disposed) return;
-    void require("../orbit-core/ui/loading").runBusy(this.control, () => snapshot.activate()).catch(() => {});
+    void require("../ui/loading").runBusy(this.control, () => snapshot.activate()).catch(() => {});
   }
   hide(source) {
     if (source && this.snapshot?.source !== source) return;

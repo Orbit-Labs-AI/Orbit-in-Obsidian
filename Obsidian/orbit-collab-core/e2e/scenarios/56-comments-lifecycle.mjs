@@ -57,7 +57,7 @@ export default {
       const [a, b] = [await find(maint, id), await find(bob, id)], [x, y] = [await find(maint, id, { document: 'any' }), await find(bob, id, { document: 'any' })];
       return !a && !b && x?.document.state === 'archived' && y?.document.state === 'archived' ? { maint: x, bob: y } : null;
     }, { tries: 15, waitMs: 1500 });
-    ctx.check('an archived page\'s thread leaves the default list on both devices and is listed with document any as archived, at its archive path', Boolean(gone) && gone.maint.document.path !== RENAMED, gone || { maint: await find(maint, id, { document: 'any' }), bob: await find(bob, id, { document: 'any' }) });
+    ctx.check('an archived page\'s thread leaves the default list on both devices and is listed with document any as archived, at its archive path, on the archiving device too', Boolean(gone) && gone.maint.document.path !== RENAMED && gone.maint.path === gone.maint.document.path && gone.bob.path === gone.bob.document.path, gone || { maint: await find(maint, id, { document: 'any' }), bob: await find(bob, id, { document: 'any' }) });
 
     const restored = await request(maint, { operation: 'document.restore', path: RENAMED, dryRun: false });
     ctx.check('the page is restored through the lifecycle operation', restored.ok, restored.ok ? 'restored' : restored);

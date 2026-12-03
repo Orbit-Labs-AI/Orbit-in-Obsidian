@@ -43,10 +43,10 @@ Obsidian's `obsidian eval` IPC channel truncates or corrupts inline string paylo
 
 | Code | Meaning |
 | --- | --- |
-| `INVALID_ARGUMENT` | A parameter is missing, unknown or invalid. Fix the request; do not send it unchanged again. |
+| `INVALID_ARGUMENT` | A parameter is missing, unknown or invalid, a path among them that climbs out of the vault or starts at its root. Fix the request; do not send it unchanged again. |
 | `UNKNOWN_OPERATION` | No plugin of this build answers the operation. |
-| `FORBIDDEN` | The operator may not do this: the edit rules, the page's or folder's owners, the maintainers or the tie-breaker decide. |
-| `HIDDEN_PATH` | The path lies outside what agents may use: hidden, archived, private, protected or outside the vault. |
+| `FORBIDDEN` | The operator may not do this: the edit rules, a protected page, the page's or folder's owners, the maintainers or the tie-breaker decide. |
+| `HIDDEN_PATH` | The path lies where agents do not work: a hidden, archived or private folder, or a path that the settings or the protocol exclude. |
 | `NOT_FOUND` | The item does not exist, or no longer exists. |
 | `CONFLICT` | The item changed during the request, or its state does not allow the action now. Read it again, then decide. |
 | `NOT_READY` | The vault or the plugin is not ready: the identity, the store, the shared log or the rules are loading or need repair. |
@@ -197,6 +197,7 @@ Notes that hold for many operations:
 | `sync.now` | none | Runs a cycle now |
 | `sync.pause` | `minutes` | Optional `minutes` (default 60, 0 = until resumed, at most 10,080); returns after a running cycle stopped, so the caller then has the repository to itself |
 | `sync.resume` | none | Ends the pause; a cycle runs only while Orbit Sync syncs this device |
+| `sync.signers` | `action`, `commit`, `fingerprint`, `fingerprints` | 0.1.0. `action`: `"status"` (default) → `{state, active, path, fingerprints, pin, candidates, ignored, error?}`: `state` `inactive`, `pinned`, `ambiguous`, `unmatched`, `missing` or `unreadable`; `pin` `{root, commit, fingerprints, how, at}`, `{unreadable: true}` or `null`; `candidates` (at most 12) `[{commit, author, login, date, fingerprints}]`, the roots to choose from, else the versions this device ignored; `ignored` a count. `"pin"` with `fingerprint` or `fingerprints` (`SHA256:…`) pins keys in advance, with `commit` (7 to 40 hex digits) confirms a version of `allowed_signers`; a commit that is no version is refused and the earlier pin stays; returns the status ([roles and trust](../../../Obsidian/orbit-collab-core/CONTRACT.md#team-settings)) |
 | `sync.status` | none | `status()`, with `conflicts` as the full summary list and `config` reduced to `{state, message}` |
 
 ### Orbit Projects (`orbit-projects`)

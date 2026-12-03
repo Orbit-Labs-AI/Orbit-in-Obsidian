@@ -191,11 +191,17 @@ export default {
       ctx.check('publishing puts the file without the suite\'s front matter', Boolean(content && content.text.includes('## 背景') && !/orbit_owner|Author|^---/m.test(content.text)), content?.text?.slice(0, 200));
       const pull = mock.state.items.find(item => item.head?.ref === branch);
       ctx.check('publishing opens the pull request', Boolean(pull && pull.number === published.pr && pull.base?.ref === 'main'), pull ? { number: pull.number, base: pull.base } : null);
-      let property = null;
-      for (let i = 0; i < 10 && !property; i++) { await sleep(500); property = await bob.eval(page => { const file = window.app.vault.getAbstractFileByPath(page); return window.app.metadataCache.getFileCache(file)?.frontmatter?.orbit_published || null; }, PAGE); }
-      ctx.check('the page carries orbit_published', new RegExp(`^acme/widgets:docs/项目说明\\.md@[0-9a-f]{12}#${published?.pr}$`).test(property || ''), property);
+      const recordPath = published?.record?.id ? `Collaboration/records/publications/${published.record.id}.json` : '';
+      let publication = null;
+      try { publication = recordPath ? JSON.parse(await readDisk(bobDevice, recordPath) || 'null') : null; } catch { publication = null; }
+      ctx.check('publishing records the page, the repository path, the pull request and the hash in the store', Boolean(publication && publication.page === PAGE && publication.repo === 'acme/widgets'
+        && publication.path === 'docs/项目说明.md' && publication.pr === published.pr && /^[0-9a-f]{12}$/.test(publication.hash) && JSON.stringify(publication) === JSON.stringify(published.record)), publication);
+      await sleep(1000);
+      const property = await bob.eval(page => { const file = window.app.vault.getAbstractFileByPath(page); return window.app.metadataCache.getFileCache(file)?.frontmatter?.orbit_published ?? null; }, PAGE);
+      ctx.check('publishing writes no orbit_published into the page', property === null, property);
 
       await syncNow(bob); await syncNow(maint); await syncNow(bob);
+      if (recordPath) ctx.check('the publication record reaches maint with the sync', Boolean(await readDisk(maintDevice, recordPath)), recordPath);
       for (const [name, device] of [['bob1', bobDevice], ['maint', maintDevice]]) {
         const after = await vaultFiles(device), known = before[name === 'bob1' ? 'bob' : 'maint'];
         const added = [...after.keys()].filter(rel => !known.has(rel) && !rel.startsWith('Collaboration/') && !rel.startsWith('Tools/obsidian/'));

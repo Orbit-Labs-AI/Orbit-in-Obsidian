@@ -13,7 +13,7 @@ const taskGraph = require("../task-graph");
 const relevance = require("../relevance");
 const personalTasks = require("../../orbit-core/collab/personal-tasks");
 const commentAnchor = require("../../orbit-core/collab/comment-anchor");
-const { stackedRanges, formattedSectionMap, lineStarts } = require("../comment-ranges");
+const { stackedRanges, formattedSectionMap, lineStarts } = require("../../orbit-core/comments/comment-ranges");
 const { CommentsService } = require("../comments");
 const { lineDiff, wordRanges } = require("../../orbit-core/ui/diff");
 const { diffModel } = require("../../orbit-core/collab/changes");
@@ -417,7 +417,7 @@ describe("0.1.0-dev.9 Collab UI bug fixes and cache invalidation", () => {
     const doc = documentFixture();
     const owner = new Component();
     owner.load();
-    const marginMod = loadLocal(path.resolve(__dirname, "../../orbit-comments/src/margin.js"), host, { overrides: cm });
+    const marginMod = loadLocal(path.resolve(__dirname, "../../orbit-core/comments/margin.js"), host, { overrides: cm });
     const scroller = doc.createElement("div");
     scroller.style.removeProperty ||= key => { delete scroller.style[key]; };
     doc.body.appendChild(scroller);
