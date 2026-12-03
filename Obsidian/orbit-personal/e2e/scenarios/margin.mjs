@@ -9,7 +9,7 @@ const TEXT = '# Plan\n\nFirst paragraph about the budget.\n\nSecond paragraph ab
 export async function prepare(env, build) {
   const vault = path.join(env, 'margin', 'Comments Margin');
   await mkdir(vault, { recursive: true });
-  await writeNotes(vault, { [NOTE]: TEXT });
+  await writeNotes(vault, { [NOTE]: TEXT, 'Archive/Old.md': '# Old\n\nAn archived page about last year.\n' });
   await installBuild(vault, build);
   return { vault };
 }
@@ -88,6 +88,11 @@ export async function run(env, built, run, results) {
     const history = await host.waitFor(() => window.app.workspace.getLeavesOfType('orbit-changes').length > 0, [], { timeout: 15000, label: 'the history page' }).then(() => true, error => error.message);
     run.check("The margin's history button opens the note's history", history === true, history);
 
+    await host.eval(async () => { await window.app.workspace.getLeaf(false).openFile(window.app.vault.getAbstractFileByPath('Archive/Old.md')); return true; });
+    const archivedMargin = await host.waitFor(() => Boolean([...document.querySelectorAll('.orbit-comments-margin')].find(item => item.offsetParent)), [], { timeout: 15000, label: 'the margin of an archived note' }).then(() => true, error => error.message);
+    const archivedPost = await host.eval(async agent => { try { const thread = await window.app.plugins.plugins['orbit-personal'].api.request({ operation: 'comment.post', path: 'Archive/Old.md', selector: { quote: 'An archived page about last year.' }, text: 'Keep this?', agent }); return { ok: true, status: thread.anchor.status, path: thread.path }; } catch (error) { return { ok: false, code: error.code || '', message: error.message }; } }, AGENT);
+    const archivedCard = await host.waitFor(() => [...document.querySelectorAll('.orbit-comments-note')].some(note => note.textContent.includes('Keep this?')), [], { timeout: 15000, label: "the archived note's card" }).then(() => true, error => error.message);
+    run.check('A note under Archive/ takes comments in one person\'s vault: its margin, an agent\'s comment and its card', archivedMargin === true && archivedPost.ok && archivedPost.status === 'attached' && archivedPost.path === 'Archive/Old.md' && archivedCard === true, { archivedMargin, archivedPost, archivedCard });
     const errors = hosts.flatMap(item => item.consoleErrors.map(text => `${item.name}: ${text}`)).filter(text => /orbit|comment/i.test(text));
     run.check('No console error of Orbit during the scenario', errors.length === 0, errors.slice(0, 5));
   } finally {
