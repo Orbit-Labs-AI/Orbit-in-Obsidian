@@ -29,6 +29,7 @@ export const SUITE_ROOTS = Object.freeze({
     "split-explorer",
     "diagrams",
     "install.sh",
+    "installer",
   ]),
   personal: Object.freeze(["orbit-personal", "orbit-core"]),
 });

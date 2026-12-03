@@ -30,6 +30,7 @@ module.exports = {
   "Outcome": "结果",
   "Unavailable outcome": "未知选项",
   "Tally unavailable": "无法计票",
+  "One vote cannot be read on this device; the result waits for it.": "有一张选票在此设备上无法读取；结果会等待它。",
   "{count} voted": "{count} 人已投票",
   "{count} of {total} voted": "{count}/{total} 人已投票",
   "Met": "已达到",
@@ -406,5 +407,7 @@ module.exports = {
   "Other leads, and its answers differ. Choose the result among the options: {options}.": "「其他」领先，但各人的回答不同。请从以下选项中选择结果：{options}。",
   "Choose one of the options: {options}.": "请选择其中一个选项：{options}。",
   "Still saving…": "仍在保存…",
-  "Nothing changed.": "没有任何更改。"
+  "Nothing changed.": "没有任何更改。",
+  "A newer Orbit build changed this decision. Update Orbit to show it.": "更新版本的 Orbit 修改了此决策。请更新 Orbit 后查看。",
+  "This decision cannot be read on this device. A maintainer can find it in Rebuild caches and clean up.": "此决策无法在此设备上读取。维护者可在「重建缓存并清理」中找到它。"
 };

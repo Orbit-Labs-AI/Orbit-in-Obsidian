@@ -46,6 +46,12 @@ Feedback belongs next to the exact sentence under discussion, not buried in a ch
 - **Resilient quote + context anchoring**: Threads bind to both the quoted phrase and surrounding document context. As teammates edit nearby paragraphs, anchors track the sentence automatically; if the original passage is deleted completely, the thread marks itself orphaned and can be reattached to a new selection in one click.
 - **Instant sending and kept drafts**: A sent comment shows in place at once, marked as saving. If saving fails, the text returns to the editor with the reason, or the comment offers **Retry** and **Edit**. Unsent comments and replies survive a plugin update, kept on this device for your account, and the margin's **Unresolved / All** choice is kept per account.
 
+### Comments Sidebar, Structures, Agents and Version History
+
+Every page shows an **Edit history** and a **Comments** button at its right edge. **Show comments in the sidebar** lists the note's threads as cards in the right sidebar, with filters for open, resolved, your own, agent and detached threads; while it is open, the margin beside the note steps aside. Selections may cross paragraphs, headings, lists, code, tables, images and formulas, in both views, and **Comment on a structure** (Mod+Shift+K) picks a whole block by pointer or arrow keys; such a comment follows its block through heavy edits. Agents comment through the bridge with their operator's rights; their comments carry three tags, @Harness/Model, @Agent and @operator. Every comment remembers the version and passage it was written on, so the edit history shows which comments were written on which version, and a thread whose passage disappears stays visible at the nearest surviving structure or section.
+
+**Agent comments and updating every device.** Comments written by an agent belong to both the agent and its operator, and every comment, reply and state change stores its authors (for example agent and alice) in the record itself, from the moment 0.1.0-dev.18 is installed; nothing needs to be turned on. A device that still runs an earlier build stops reading the collaboration journal when the first such record arrives (it reports an unknown record field) and reads everything again once it updates, so update every device to 0.1.0-dev.18 or later.
+
 ### Page Review Requests and Revision Rounds
 
 When an agent drafts a new guide (`status: review`) or a teammate finishes a specification, **Orbit Comments** tracks formal page review cycles:
@@ -87,6 +93,25 @@ Team vaults generate plenty of background Git commits, yet only a handful requir
 
 At start the inbox shows your last notifications at once and updates them in the background; after a pull it follows within about 0.15 seconds. Each section opens with 30 rows and loads older ones when you scroll to its end.
 
+From 0.1.0 each section of the inbox matches one panel of **Orbit Board** and shows the same objects, so the two never disagree:
+
+| Board panel | To-do | Activity |
+| --- | --- | --- |
+| Tasks | **Tasks** (assignments, deadlines, acceptance, document reviews) | **Progress** (work assigned to you, tasks completed) |
+| Decisions | **Decisions** (votes, drafts, ties, votes to end) | **Progress** (decision results, votes that ended) |
+| Reviews | **Reviews** | |
+| Mentions & requests | | **Mentions** |
+| Discussions | | **Discussions** (comments and replies, comments that mention you included) |
+| Message board | | **Notices** |
+| | **Conflicts & upgrades** (Orbit Sync conflicts you must resolve, the Orbit update to install on this device) | **Edits** |
+
+- On **Related to me**, a Board tab shows the number its Notify section shows: open to-dos for Tasks, Decisions and Reviews, unread items for Mentions, Discussions and the message board; point at the number to see what it counts.
+- A to-do whose work was finished elsewhere (completed, voted, approved, reassigned, submitted for acceptance) settles by itself: it moves to **Archived** with its state and no longer counts. Archiving a to-do only puts the notification away; it never changes the task or the vote.
+- A task or a decision opens where Board opens it: a task kept in a note at its line, a decision at its block in its note; a task Orbit keeps in a member's task document, and every comment, open their details.
+- **Edits**: consecutive edits by one member to one page are one row; clicking it opens the page's edit history at that change, and **Open page** in its menu shows the change in the note.
+- **Notices and the message board**: Board's **Message board** tab lists announcements to everyone, messages to you and what you or your agents sent; **New notice** sends one to everyone or to chosen members, **Withdraw** takes yours back. A notice reaches each recipient's **Notices** section with a banner, an agent's notice under three tags (**@harness/model**, **@Agent**, **@member**; a review request from an agent that did not name its model shows the last two), and is kept for 30 days. Read on one device, it is read on every device of your account.
+- Rows move calmly: a row you archive slides aside and fades in its place before the rows below close the gap, and a new row waits for its gap to open before it slides in. With reduced motion nothing moves.
+
 ### Six-Dimension Calibrated Activity Dashboard
 
 Opening the full **Orbit Notify** analytics tab reveals team rhythm, top active subjects, collaboration link graphs, and a calibrated **six-dimension activity score** over 7, 30, 90, or 365 days. To encourage healthy sustainable work rather than raw line-count gaming, the score applies diminishing-return square-root curves and daily caps across six balanced dimensions. After a commit only the days it touched are counted again, and a refresh keeps the numbers on screen with a thin progress line:
@@ -99,3 +124,27 @@ Opening the full **Orbit Notify** analytics tab reveals team rhythm, top active 
 | **Decisions & reviews** | 15 | 12 units | 6 units | Page reviews (`1.5`), decisions started (`1.5`), votes cast (`1.0`), decisions closed (`0.5`), and review requests (`0.5`). |
 | **Tasks** | 15 | 8 units | 10 units | Completed tasks (`1.0`), tasks created (`0.5`), and assignments coordinated (`0.25`). |
 | **Rhythm** | 15 | 5 days | — | Distinct active days across the window. |
+
+## Archiving and Deleting Documents
+
+### What Belongs to a Document
+
+Tasks, decisions, reviews, comment threads, mentions and attachments refer to the documents they are about. Before a document or a folder goes to the archive or the trash, **Orbit Identity** looks at everything that refers to it. When something would lose its last live document, when a chain of tasks would be left with nothing below it, or when an attachment would lose the last note that uses it, the **impact dialog** opens instead of Obsidian's own prompt. When nothing is affected, Obsidian's own delete or move runs as before, so you never confirm twice.
+
+The dialog lists the affected items by kind: tasks, the tasks that follow their subtasks, decisions, reviews, comment threads, mentions, notifications and to-dos, reminders and attachments. Every row shows the item, why it is affected, its owner or assignees and a choice: **Keep** or **Archive**, and **Delete** where you delete and the item may be deleted. Each group and the footer have **Keep all**, **Archive all** and **Delete all**. Items that stay linked to other documents are listed apart: they are only marked, and their count of live documents goes down by one. Items you may not change are kept and name the person in charge. An open mention that you keep becomes a task first. A summary at the top says what will happen. **Cancel** changes nothing.
+
+### Archive Chips on Links
+
+A link or an embed whose note was archived shows a small **Archive** chip after it, in reading view and in live preview; a link to a note that was deleted shows **Deleted**. The chip is drawn, never written into the note, and disappears when the note comes back.
+
+### The State of an Item's Page
+
+An item whose page was archived, deleted or brought back shows the same chips where it is listed: **Archive**, **Deleted**, and for seven days after the page came back **Restored**. **Orbit Decisions** shows the state of a decision's page in Browse decisions and beside the decision's state in its dialog, and the state of each page a decision links to in its Links. Hover over a chip to see the page's path.
+
+### Restoring
+
+Moving a document back out of the archive, restoring it from the trash or reverting its deletion with Git brings back what was archived with it: items archived by that operation are active again and their links lose the chip. The file menu's **Archive with what belongs to it…** and the command **Archive this document with what belongs to it** archive into `Archive/<date>-<topic>/` with the original path kept.
+
+### Changes Made Elsewhere
+
+When another device, Git or an agent's script archived or deleted documents, the items that lost them wait for a decision instead of being archived silently. **Rebuild caches and clean up** shows them in its **Document lifecycle** section with **Review**, which opens the same rows and choices, and lists the scan's other findings. Orbit collects by itself only derived data, never what a person wrote.

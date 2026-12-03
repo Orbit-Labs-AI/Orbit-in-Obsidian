@@ -199,3 +199,55 @@ test("a pull listener that throws never stops the cycle, and its first failure a
     assert.deepEqual(warnings, [["sync.hook-failed", "pulling"], ["sync.hook-failed", "pulled"]]);
   } finally { s.cleanup(); }
 });
+
+test("a pull moves the branch only to the remote commit it checked, even when another tool fetches before Git moves it", async () => {
+  const s = scratchRepos();
+  try {
+    const { execFileSync } = require("node:child_process");
+    let raced = false;
+    const racing = (binary, args, ...rest) => {
+      if (!raced && args.includes("merge") && args.includes("--ff-only")) {
+        raced = true;
+        s.commitAs(s.bob, "lands during the pull", { "notes/late.md": "late\n" });
+        execFileSync("git", ["fetch", "-q", "origin"], { cwd: s.maint, env: s.env, stdio: "pipe" });
+      }
+      return execFile(binary, args, ...rest);
+    };
+    const pulled = [];
+    const maint = engineFor(s, s.maint, { git: createGit({ execFile: racing, cwd: s.maint, binary: "git", env: s.env }), hooks: { pulled: detail => pulled.push(detail) } });
+    await maint.cycle("manual");
+    s.commitAs(s.bob, "first", { "notes/first.md": "first\n" });
+    await maint.cycle("timer");
+    await maint.cycle("manual");
+    assert.equal(raced, true);
+    assert.ok(pulled.length >= 2, "the late commit arrives in a pull of its own");
+    for (const detail of pulled) {
+      const moved = s.git(s.maint, "diff", "--name-only", "--no-renames", detail.before, detail.after).split("\n").filter(Boolean).sort();
+      assert.deepEqual([...detail.changed].sort(), moved, "every path the pull moved was announced and verified");
+    }
+    assert.equal(s.head(s.maint), s.git(s.remote, "rev-parse", "collab").trim());
+  } finally { s.cleanup(); }
+});
+
+test("REV-1: a second forged change of a file that this maintainer device rolled back is pulled without a copy, and the device keeps the trusted version", async () => {
+  const s = scratchRepos();
+  try {
+    const BUILD = ".obsidian/plugins/demo/main.js", TRUSTED = "trusted\n";
+    s.commitAs(s.maint, "trusted build", { [BUILD]: TRUSTED });
+    const restore = () => fs.writeFileSync(path.join(s.maint, ...BUILD.split("/")), TRUSTED);
+    const maint = engineFor(s, s.maint, { hooks: {
+      verifyObsidian: ({ changed }) => { if (!changed.includes(BUILD)) return { rolledBack: [] }; restore(); return { rolledBack: [BUILD] }; },
+      afterRevert: paths => { if (paths.includes(BUILD)) restore(); },
+    } });
+    await maint.cycle("manual");
+    s.commitAs(s.bob, "forged build", { [BUILD]: "forged one\n" });
+    await maint.cycle("timer");
+    assert.equal(s.read(s.maint, BUILD), TRUSTED, "the first forged build is rolled back");
+    s.commitAs(s.bob, "forged build again", { [BUILD]: "forged two\n" });
+    await maint.cycle("timer");
+    assert.notEqual(maint.status().state, "error", maint.status().detail);
+    assert.equal(s.head(s.maint), s.git(s.remote, "rev-parse", "collab").trim(), "the device pulled past the second forged change");
+    assert.equal(s.read(s.maint, BUILD), TRUSTED, "and still runs the trusted version");
+    assert.deepEqual(fs.readdirSync(path.join(s.maint, ".obsidian/plugins/demo")).sort(), ["main.js"], "no conflict copy of a build it can restore from Git");
+  } finally { s.cleanup(); }
+});

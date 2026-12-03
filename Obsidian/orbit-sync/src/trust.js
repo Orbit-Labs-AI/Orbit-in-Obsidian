@@ -21,6 +21,11 @@ const HEAD_STATE_LRU_MAX = 2;
 const SIGNATURE_LRU = new Map();
 const HEAD_STATE_LRU = new Map();
 const MISSING_BLOB = "missing";
+const SIGNERS_VERSION_MAX_BYTES = 65536;
+const SIGNERS_VERSIONS_MAX_BYTES = 16 * 1048576;
+const SIGNERS_CANDIDATES_MAX = 12;
+const FINGERPRINT_RE = /^SHA256:[A-Za-z0-9+/]{43}$/;
+const SIGNER_KEY_RE = /(?:^|\s)((?:sk-)?(?:ssh-[a-z0-9]+|ecdsa-sha2-[a-z0-9]+)(?:@openssh\.com)?)\s+(AAAA[A-Za-z0-9+/]+={0,3})(?=\s|$)/;
 
 function listAuthority(maintainers) {
   const list = (Array.isArray(maintainers) ? maintainers : []).filter(login => typeof login === "string" && login).map(login => login.toLowerCase());
@@ -40,7 +45,21 @@ function authorityOf(maintainers) {
 
 function commitOf(sha, parentsText, email, name, members) {
   const parents = parentsText ? parentsText.split(" ").filter(Boolean) : [];
-  return { sha, parents, login: loginOf(email, name, members, { strict: true }), mapped: !NOREPLY.test(String(email || "").trim()) };
+  return { sha, parents, email: String(email || "").trim(), login: loginOf(email, name, members, { strict: true }), mapped: !NOREPLY.test(String(email || "").trim()) };
+}
+
+const GOOD_SIGNATURE = /^Good "git" signature for (.+) with \S+ key \S+$/;
+
+function signaturePrincipals(output) {
+  return String(output || "").split(/\r?\n/).map(line => GOOD_SIGNATURE.exec(line.trim())?.[1] ?? null).filter(principal => principal !== null);
+}
+
+function principalBinds(principal, author) {
+  if (typeof principal !== "string" || !principal || !author) return false;
+  const email = String(author.email || "").trim().toLowerCase();
+  const login = String(author.login || "").trim().toLowerCase();
+  return principal.split(",").map(item => item.trim().toLowerCase()).filter(Boolean)
+    .some(item => Boolean(email && item === email) || Boolean(login && (item === login || loginOf(item, "", [], { strict: true }) === login)));
 }
 
 function rosterUsed(...lists) {
@@ -453,7 +472,7 @@ async function maintainerChain(git, options = {}) {
   if (!headState) return emptyChain("no-head");
   if (!syncPaths.length) return emptyChain("no-path");
   const key = [syncPaths.join("\0"), members.length ? JSON.stringify(members) : "", anchor ? anchor.join(",") : "-",
-    signers ? `${signers.compromised ? 1 : 0}:${signers.since || ""}:${signersHashOf(signers)}` : ""].join("\x1f");
+    signers ? `${signers.compromised ? 1 : 0}:${(signers.roots || []).join(",")}:${signersHashOf(signers)}` : ""].join("\x1f");
   if (!headState.chains.has(key)) {
     const pending = buildMaintainerChain(git, headState, { ...options, syncPaths, members, anchor, signers, context })
       .catch(error => emptyChain("unreadable", error));
@@ -487,17 +506,17 @@ async function buildMaintainerChain(git, headState, options) {
     const parents = graph.parents.get(sha) || [];
     syncBefore.set(sha, parents.some(parent => syncBefore.get(parent) || touching.has(parent)));
   }
-  const geneses = graph.order.filter(sha => {
-    const raw = touching.get(sha);
-    return raw && !isMerge(raw) && !syncBefore.get(sha) && blobAt(sha).startsWith("blob:");
-  });
-  const beforeActivation = signers?.since ? ancestorsOf(graph, signers.since.toLowerCase()) : new Set();
+  const beforeActivation = signers ? exemptOf(graph, signers.roots) : new Set();
   const needsSignature = sha => Boolean(signers) && !beforeActivation.has(sha);
   const signatureShas = [...touching.keys()].filter(needsSignature);
   const signatures = signatureShas.length && signers && !signers.compromised && signers.text
-    ? await verifyCommitSignaturesBatch(git, signatureShas, signers, context)
+    ? await verifyCommitSignaturesBatch(git, signatureShas, signers, context, sha => { const raw = touching.get(sha); return raw ? { email: raw.email, login: loginAt(raw) } : null; })
     : new Map();
   const signed = sha => !needsSignature(sha) || signatures.get(sha) === true;
+  const geneses = graph.order.filter(sha => {
+    const raw = touching.get(sha);
+    return raw && !isMerge(raw) && !syncBefore.get(sha) && blobAt(sha).startsWith("blob:") && signed(sha);
+  });
   const decisive = new Set(geneses.length === 1 ? geneses : geneses.filter(sha => anchor?.includes(loginAt(touching.get(sha)))));
   const oidOf = raw => { const id = blobAt(raw.sha); return id.startsWith("blob:") ? id.slice(5).toLowerCase() : ""; };
   const parse = text => { const list = parseList(text); return Array.isArray(list) ? list.map(login => String(login).toLowerCase()) : null; };
@@ -599,9 +618,7 @@ async function withSignersFile(signers, fn) {
   }
 }
 
-async function verifyCommitSignature(git, sha, signers, context = null, signersFile = null) {
-  if (!signers?.active) return true;
-  if (signers.compromised || !signers.text) return false;
+async function signaturePrincipal(git, sha, signers, context = null, signersFile = null) {
   const sHash = signersHashOf(signers);
   const lruKey = sHash && OID_RE.test(sha) ? `${sHash}\0${sha.toLowerCase()}` : "";
   if (lruKey) {
@@ -615,16 +632,61 @@ async function verifyCommitSignature(git, sha, signers, context = null, signersF
   const verifyWith = async file => {
     try {
       const res = await git.run(["-c", "gpg.format=ssh", "-c", `gpg.ssh.allowedSignersFile=${file}`, "verify-commit", sha], { ok: [0, 1] });
-      return res.code === 0 && /Good "git" signature/i.test(`${res.stderr || ""}\n${res.stdout || ""}`);
-    } catch { return false; }
+      return res.code === 0 ? signaturePrincipals(`${res.stderr || ""}\n${res.stdout || ""}`)[0] ?? null : null;
+    } catch { return null; }
   };
-  const ok = signersFile ? await verifyWith(signersFile) : await withSignersFile(signers, verifyWith);
-  if (lruKey) lruSet(SIGNATURE_LRU, lruKey, ok, SIGNATURE_LRU_MAX);
-  context?.signatures?.set(sha, ok);
-  return ok;
+  const principal = signersFile ? await verifyWith(signersFile) : await withSignersFile(signers, verifyWith);
+  if (lruKey) lruSet(SIGNATURE_LRU, lruKey, principal, SIGNATURE_LRU_MAX);
+  context?.signatures?.set(sha, principal);
+  return principal;
 }
 
-async function verifyCommitSignaturesBatch(git, shas, signers, context = null) {
+async function verifyCommitSignature(git, sha, signers, context = null, signersFile = null, author = null) {
+  if (!signers?.active) return true;
+  if (signers.compromised || !signers.text) return false;
+  return principalBinds(await signaturePrincipal(git, sha, signers, context, signersFile), author);
+}
+
+async function signaturePrincipalsBatch(git, shas, signers, context = null) {
+  const principals = new Map();
+  const sHash = signersHashOf(signers);
+  const uncached = [];
+  for (const sha of new Set(shas)) {
+    const lruKey = sHash && OID_RE.test(sha) ? `${sHash}\0${sha.toLowerCase()}` : "";
+    const hit = lruKey ? lruGet(SIGNATURE_LRU, lruKey) : undefined;
+    if (hit !== undefined) {
+      principals.set(sha, hit);
+      context?.signatures?.set(sha, hit);
+    } else if (context?.signatures?.has(sha)) {
+      principals.set(sha, context.signatures.get(sha));
+    } else {
+      uncached.push(sha);
+    }
+  }
+  if (!uncached.length) return principals;
+  await withSignersFile(signers, async file => {
+    if (uncached.length > 1) {
+      try {
+        const res = await git.run(["-c", "gpg.format=ssh", "-c", `gpg.ssh.allowedSignersFile=${file}`, "verify-commit", ...uncached], { ok: [0, 1] });
+        const found = res.code === 0 ? signaturePrincipals(`${res.stderr || ""}\n${res.stdout || ""}`) : [];
+        if (found.length === uncached.length) {
+          uncached.forEach((sha, index) => {
+            const lruKey = sHash && OID_RE.test(sha) ? `${sHash}\0${sha.toLowerCase()}` : "";
+            if (lruKey) lruSet(SIGNATURE_LRU, lruKey, found[index], SIGNATURE_LRU_MAX);
+            context?.signatures?.set(sha, found[index]);
+            principals.set(sha, found[index]);
+          });
+          return;
+        }
+      } catch {
+      }
+    }
+    for (const sha of uncached) principals.set(sha, await signaturePrincipal(git, sha, signers, context, file));
+  });
+  return principals;
+}
+
+async function verifyCommitSignaturesBatch(git, shas, signers, context = null, authorOf = () => null) {
   const results = new Map();
   if (!signers?.active) {
     for (const sha of shas) results.set(sha, true);
@@ -634,113 +696,198 @@ async function verifyCommitSignaturesBatch(git, shas, signers, context = null) {
     for (const sha of shas) results.set(sha, false);
     return results;
   }
-  const sHash = signersHashOf(signers);
-  const uncached = [];
-  const seen = new Set();
-  for (const sha of shas) {
-    if (seen.has(sha)) continue;
-    seen.add(sha);
-    const lruKey = sHash && OID_RE.test(sha) ? `${sHash}\0${sha.toLowerCase()}` : "";
-    if (lruKey) {
-      const hit = lruGet(SIGNATURE_LRU, lruKey);
-      if (hit !== undefined) {
-        results.set(sha, hit);
-        context?.signatures?.set(sha, hit);
-        continue;
-      }
-    }
-    if (context?.signatures?.has(sha)) {
-      results.set(sha, context.signatures.get(sha));
-      continue;
-    }
-    uncached.push(sha);
-  }
-  if (!uncached.length) return results;
-
-  await withSignersFile(signers, async file => {
-    if (uncached.length > 1) {
-      try {
-        const res = await git.run(["-c", "gpg.format=ssh", "-c", `gpg.ssh.allowedSignersFile=${file}`, "verify-commit", ...uncached], { ok: [0, 1] });
-        const combined = `${res.stderr || ""}\n${res.stdout || ""}`;
-        const goodCount = (combined.match(/Good "git" signature/gi) || []).length;
-        if (res.code === 0 && goodCount >= uncached.length) {
-          for (const sha of uncached) {
-            const lruKey = sHash && OID_RE.test(sha) ? `${sHash}\0${sha.toLowerCase()}` : "";
-            if (lruKey) lruSet(SIGNATURE_LRU, lruKey, true, SIGNATURE_LRU_MAX);
-            context?.signatures?.set(sha, true);
-            results.set(sha, true);
-          }
-          return;
-        }
-      } catch {
-      }
-    }
-    for (const sha of uncached) {
-      const ok = await verifyCommitSignature(git, sha, signers, context, file);
-      results.set(sha, ok);
-    }
-  });
+  const principals = await signaturePrincipalsBatch(git, shas, signers, context);
+  for (const sha of shas) results.set(sha, principalBinds(principals.get(sha) ?? null, authorOf(sha)));
   return results;
+}
+
+function keyFingerprint(blob) {
+  return `SHA256:${crypto.createHash("sha256").update(Buffer.from(blob, "base64")).digest("base64").replace(/=+$/, "")}`;
+}
+
+function signerKeys(text) {
+  const keys = [];
+  for (const line of activeSignersText(text).split("\n")) {
+    const match = SIGNER_KEY_RE.exec(line);
+    if (match) keys.push({ line: `${line}\n`, fingerprint: keyFingerprint(match[2]) });
+  }
+  return keys;
+}
+
+function signerFingerprints(text) {
+  return [...new Set(signerKeys(text).map(key => key.fingerprint))].sort();
+}
+
+function normalizeFingerprint(value) {
+  const bare = String(value || "").trim().replace(/^sha256:/i, "");
+  return FINGERPRINT_RE.test(`SHA256:${bare}`) ? `SHA256:${bare}` : "";
+}
+
+function normalizePin(pin) {
+  if (!pin || typeof pin !== "object" || Array.isArray(pin)) return null;
+  if (pin.unreadable === true) return Object.freeze({ root: "", commit: "", fingerprints: Object.freeze([]), unreadable: true });
+  const commit = OID_RE.test(String(pin.commit || "")) ? String(pin.commit).toLowerCase() : "";
+  const root = commit && OID_RE.test(String(pin.root || "")) ? String(pin.root).toLowerCase() : commit;
+  const fingerprints = [...new Set((Array.isArray(pin.fingerprints) ? pin.fingerprints : []).map(normalizeFingerprint).filter(Boolean))].sort();
+  if (!commit && !fingerprints.length) return null;
+  return Object.freeze({ root, commit, fingerprints: Object.freeze(fingerprints), unreadable: false });
+}
+
+function pinKeyOf(pin) {
+  return pin ? `${pin.unreadable ? "!" : ""}${pin.root}:${pin.commit}:${pin.fingerprints.join(",")}` : "-";
+}
+
+function exemptOf(graph, roots) {
+  const present = (Array.isArray(roots) ? roots : []).map(root => String(root).toLowerCase()).filter(root => graph?.parents.has(root));
+  if (!present.length) return new Set();
+  const [first, ...rest] = present.map(root => ancestorsOf(graph, root));
+  return new Set([...first].filter(sha => rest.every(set => set.has(sha))));
+}
+
+function signersResult(fields = {}) {
+  return { active: false, compromised: false, ambiguous: false, state: "inactive", text: "", path: null, since: null, roots: [], ignored: [], pin: null, how: "", fingerprints: [], candidates: [], basis: "-", ...fields };
+}
+
+async function signerVersionTexts(git, path, ordered) {
+  const specs = ordered.map(commit => `${commit.sha}:${path}`);
+  const ids = await resolveBlobIds(git, specs);
+  const oidOf = commit => { const id = ids.get(`${commit.sha}:${path}`) || MISSING_BLOB; return id.startsWith("blob:") ? id.slice(5).toLowerCase() : ""; };
+  const sizes = await blobSizes(git, ordered.map(oidOf).filter(Boolean));
+  const wanted = new Set();
+  let total = 0;
+  for (const commit of ordered) {
+    const oid = oidOf(commit), size = sizes.get(oid);
+    if (!oid || wanted.has(oid) || size === undefined || size > SIGNERS_VERSION_MAX_BYTES || total + size > SIGNERS_VERSIONS_MAX_BYTES) continue;
+    total += size;
+    wanted.add(oid);
+  }
+  const blobs = await readBlobTexts(git, [...wanted]);
+  const texts = new Map();
+  for (const commit of ordered) {
+    const id = ids.get(`${commit.sha}:${path}`) || MISSING_BLOB, oid = oidOf(commit);
+    if (id === MISSING_BLOB) texts.set(commit.sha, "");
+    else if (oid && blobs.has(oid)) texts.set(commit.sha, activeSignersText(blobs.get(oid)));
+  }
+  return texts;
+}
+
+async function judgeSigners(git, graph, path, commits, headTreeEntry, { authority, pin, undecided }) {
+  const { passThrough, mergeAuthored } = await classifyMergesAndBlobs(git, path, commits, headTreeEntry);
+  const rank = new Map(graph.order.map((sha, index) => [sha, index]));
+  const ordered = commits.filter(commit => !passThrough.has(commit.sha)).map(commit => ({ ...commit, sha: commit.sha.toLowerCase() }))
+    .filter(commit => rank.has(commit.sha)).sort((a, b) => rank.get(a.sha) - rank.get(b.sha));
+  const texts = await signerVersionTexts(git, path, ordered);
+  const textOf = commit => (texts.has(commit.sha) ? texts.get(commit.sha) : null);
+  const ancestry = new Map();
+  const below = (sha, other) => {
+    if (sha === other) return false;
+    if (!ancestry.has(sha)) ancestry.set(sha, ancestorsOf(graph, sha));
+    return ancestry.get(sha).has(other);
+  };
+  const mergeOk = commit => (commit.parents?.length || 0) <= 1 || mergeAuthored.has(commit.sha);
+  const signedWith = async (commit, text) => Boolean(text) && verifyCommitSignature(git, commit.sha, { active: true, compromised: false, text }, null, null, commit);
+  const minimal = list => list.filter(commit => !list.some(other => below(commit.sha, other.sha)));
+  const keyed = ordered.filter(commit => textOf(commit));
+  const trustedRoots = minimal(keyed.filter(commit => mergeOk(commit) && authority.allows(commit)));
+  let start = null, how = "", state = "", choices = [];
+  if (pin?.unreadable) {
+    state = "missing";
+  } else if (pin?.commit) {
+    start = ordered.find(commit => commit.sha === pin.commit && textOf(commit) !== null) || null;
+    if (start) how = "pinned"; else state = "missing";
+  } else if (pin?.fingerprints.length) {
+    const listing = keyed.filter(commit => { const listed = signerFingerprints(textOf(commit)); return pin.fingerprints.every(fingerprint => listed.includes(fingerprint)); });
+    const proven = [];
+    for (const commit of listing) {
+      const own = signerKeys(textOf(commit)).filter(key => pin.fingerprints.includes(key.fingerprint)).map(key => key.line).join("");
+      if (mergeOk(commit) && await signedWith(commit, own)) proven.push(commit);
+    }
+    const picked = minimal(proven.length ? proven : listing);
+    if (picked.length === 1) { start = picked[0]; how = "advance"; }
+    else if (keyed.length) { state = picked.length ? "ambiguous" : "unmatched"; choices = picked.length ? picked : minimal(keyed); }
+  } else if (trustedRoots.length === 1 && !undecided) {
+    start = trustedRoots[0];
+    how = "first-use";
+  } else if (trustedRoots.length > 1 || (undecided && keyed.length)) {
+    state = "ambiguous";
+    choices = trustedRoots.length ? trustedRoots : minimal(keyed);
+  }
+  if (!start) {
+    const found = Boolean(state);
+    return { found, state: state || "inactive", ordered, keyed, textOf, choices, steps: [], ignored: found ? [] : ordered.filter(commit => textOf(commit)).map(commit => commit.sha), roots: choices.map(commit => commit.sha) };
+  }
+  const steps = [start];
+  let tip = start, keys = textOf(start);
+  for (const commit of ordered.slice(ordered.indexOf(start) + 1)) {
+    if (!below(commit.sha, tip.sha) || textOf(commit) === null || !mergeOk(commit) || !await signedWith(commit, keys)) continue;
+    steps.push(commit);
+    tip = commit;
+    if (textOf(commit)) keys = textOf(commit);
+  }
+  const chained = new Set(steps.map(commit => commit.sha));
+  const ignored = ordered.filter(commit => !chained.has(commit.sha) && !below(start.sha, commit.sha));
+  const root = how === "pinned" && pin.root && (pin.root === start.sha || below(start.sha, pin.root)) ? pin.root : start.sha;
+  return { found: true, state: "pinned", how, ordered, keyed, textOf, start, tip, steps, root, roots: [root], ignored: ignored.map(commit => commit.sha), offer: ignored.filter(commit => textOf(commit)) };
+}
+
+async function describeSignerCommits(git, commits, textOf) {
+  const list = commits.slice(0, SIGNERS_CANDIDATES_MAX);
+  if (!list.length) return [];
+  const details = new Map();
+  try {
+    const out = await git.text(["log", "--no-walk=unsorted", "--format=%H%x00%an%x00%aI", ...list.map(commit => commit.sha)], { ok: [0] });
+    for (const line of out.split("\n")) {
+      const [sha, name, date] = line.split("\0");
+      if (sha && OID_RE.test(sha.trim())) details.set(sha.trim().toLowerCase(), { name: name || "", date: date || "" });
+    }
+  } catch {}
+  return list.map(commit => ({ commit: commit.sha, author: details.get(commit.sha)?.name || commit.login || "", login: commit.login || "", date: details.get(commit.sha)?.date || "", fingerprints: signerFingerprints(textOf(commit) || "") }));
 }
 
 async function loadSigners(git, maintainers, members = [], options = {}) {
   const context = options.context;
   if (context?.signers !== undefined) return context.signers;
   const authority = authorityOf(maintainers);
+  const pin = normalizePin(options.pin);
+  const undecided = Boolean(maintainers?.ambiguous);
   const candidates = dedupeCasePaths([...(options.signersPaths || []), ...DEFAULT_SIGNERS_PATHS]);
   const headState = await resolveHeadState(git, context);
-  const cacheKey = `${authorityKeyOf(authority, members)}\0${candidates.join("\0")}`;
+  const cacheKey = `${authorityKeyOf(authority, members)}\0${undecided ? 1 : 0}\0${pinKeyOf(pin)}\0${candidates.join("\0")}`;
   if (headState?.signersCache.has(cacheKey)) {
     const cached = headState.signersCache.get(cacheKey);
     if (context) context.signers = cached;
     return cached;
   }
   const headTree = headState ? await loadHeadTree(git, headState) : null;
-  let result = { active: false, compromised: false, text: "", path: null, since: null };
+  let graph = null;
+  try { graph = headState ? await loadHistoryGraph(git, headState, prefixDirsForOptions(options)) : null; } catch { graph = null; }
+  const basis = pinKeyOf(pin);
+  let result = signersResult({ basis, pin: pin && !pin.unreadable && !pin.commit ? { root: "", commit: "", fingerprints: [...pin.fingerprints] } : null });
   for (const path of candidates) {
     let commits;
     try { commits = await historyForPath(git, path, members, headState, options); } catch { commits = []; }
     if (!commits.length) continue;
-    const { ids, passThrough, mergeAuthored } = await classifyMergesAndBlobs(git, path, commits, headTree?.get(path));
-    const oldestFirst = commits.filter(item => !passThrough.has(item.sha)).reverse();
-    let trustedText = "", compromised = false, everActive = false, tailUntrusted = false, since = null;
-    const trustedCommits = [];
-    for (const commit of oldestFirst) {
-      const trustedAuthor = authority.allows(commit) && ((commit.parents?.length || 0) <= 1 || mergeAuthored.has(commit.sha));
-      if (!trustedAuthor) {
-        if (everActive) { compromised = true; break; }
-        tailUntrusted = true;
-        continue;
-      }
-      if (trustedText) {
-        const sigOk = await verifyCommitSignature(git, commit.sha, { active: true, compromised: false, text: trustedText }, null);
-        if (!sigOk) { compromised = true; break; }
-      }
-      let nextText = "";
-      try {
-        const shown = await git.run(["show", `${commit.sha}:${path}`], { ok: [0, 128] });
-        if (shown.code === 0) nextText = activeSignersText(shown.stdout.toString("utf8"));
-      } catch { compromised = true; break; }
-      trustedCommits.push({ sha: commit.sha, blobId: ids.get(`${commit.sha}:${path}`), text: nextText });
-      trustedText = nextText;
-      tailUntrusted = false;
-      if (nextText && !everActive) since = commit.sha;
-      if (nextText) everActive = true;
+    if (!graph) { result = signersResult({ basis, active: true, compromised: true, state: "unreadable", path }); break; }
+    let judged;
+    try { judged = await judgeSigners(git, graph, path, commits, headTree?.get(path), { authority, pin, undecided }); }
+    catch { result = signersResult({ basis, active: true, compromised: true, state: "unreadable", path }); break; }
+    if (judged.state === "pinned") {
+      const text = judged.textOf(judged.tip) || "";
+      result = signersResult({
+        basis, active: Boolean(text), state: "pinned", how: judged.how, text, path, since: judged.root, roots: judged.roots, ignored: judged.ignored,
+        pin: { root: judged.root, commit: judged.tip.sha, fingerprints: signerFingerprints(text) }, fingerprints: signerFingerprints(text),
+        candidates: await describeSignerCommits(git, judged.offer, judged.textOf),
+      });
+      break;
     }
-    if (everActive && !compromised && !tailUntrusted) {
-      const headId = ids.get(`HEAD:${path}`);
-      const matchingTrusted = headId ? trustedCommits.filter(item => item.blobId === headId) : [];
-      const differingTrusted = headId ? trustedCommits.filter(item => item.blobId !== headId) : trustedCommits;
-      let rollback = !matchingTrusted.length;
-      if (!rollback) {
-        try { rollback = await hasUnsupersededBlob(git, differingTrusted.map(item => item.sha), matchingTrusted.map(item => item.sha)); }
-        catch { rollback = true; }
-      }
-      if (rollback) compromised = true;
-      else trustedText = matchingTrusted[matchingTrusted.length - 1]?.text || "";
+    if (judged.found) {
+      result = signersResult({
+        basis, active: true, ambiguous: true, state: judged.state, path, roots: judged.roots, pin: result.pin,
+        candidates: await describeSignerCommits(git, judged.choices, judged.textOf),
+      });
+      break;
     }
-    if (compromised || tailUntrusted) { result = { active: true, compromised: true, text: "", path, since }; break; }
-    if (trustedText) { result = { active: true, compromised: false, text: trustedText, path, since }; break; }
+    if (judged.ignored.length && !result.ignored.length) result = { ...result, ignored: judged.ignored, path };
   }
   signersHashOf(result);
   headState?.signersCache.set(cacheKey, result);
@@ -748,7 +895,7 @@ async function loadSigners(git, maintainers, members = [], options = {}) {
   return result;
 }
 
-async function checkCommitsTrust(git, path, maintainers, members, commits, signers, context = null, headTreeEntry = null) {
+async function checkCommitsTrust(git, path, maintainers, members, commits, signers, context = null, headTreeEntry = null, exempt = null) {
   if (!commits.length) return { trusted: true, login: "", sha: null, untracked: true };
   const authority = authorityOf(maintainers);
   const settle = (result, ...lists) => (rosterUsed(commits, ...lists) ? { ...result, roster: true } : result);
@@ -759,8 +906,11 @@ async function checkCommitsTrust(git, path, maintainers, members, commits, signe
     if (signers.compromised || !signers.text) {
       own = [];
     } else {
-      const verifiedMap = await verifyCommitSignaturesBatch(git, candidates.map(item => item.sha), signers, context);
-      own = candidates.filter(item => verifiedMap.get(item.sha) === true);
+      const before = item => Boolean(exempt?.has(item.sha.toLowerCase()));
+      const due = candidates.filter(item => !before(item));
+      const bySha = new Map(due.map(item => [item.sha, item]));
+      const verifiedMap = due.length ? await verifyCommitSignaturesBatch(git, due.map(item => item.sha), signers, context, sha => bySha.get(sha) || null) : new Map();
+      own = candidates.filter(item => before(item) || verifiedMap.get(item.sha) === true);
     }
   }
   const ownSet = new Set(own.map(item => item.sha));
@@ -801,6 +951,15 @@ async function checkCommitsTrust(git, path, maintainers, members, commits, signe
   return settle({ trusted: true, login: matchingOwn[0].login, sha: matchingOwn[0].sha }, looseRaw);
 }
 
+async function signedSinceExempt(git, signers, context, options = {}) {
+  if (!signers?.active || signers.compromised || !signers.roots?.length) return null;
+  try {
+    const headState = await resolveHeadState(git, context);
+    const graph = headState ? await loadHistoryGraph(git, headState, prefixDirsForOptions(options)) : null;
+    return graph ? exemptOf(graph, signers.roots) : null;
+  } catch { return null; }
+}
+
 async function authorship(git, path, maintainers, members = [], list = null, options = {}) {
   if (!git) return { trusted: false, login: "", sha: null, noGit: true };
   const context = options.context || { signatures: new Map() };
@@ -818,7 +977,7 @@ async function authorship(git, path, maintainers, members = [], list = null, opt
     if (cacheKey) headState.authorshipCache.set(cacheKey, untrackedRes);
     return untrackedRes;
   }
-  const res = await checkCommitsTrust(git, path, maintainers, members, commits, signers, context, headTree?.get(path));
+  const res = await checkCommitsTrust(git, path, maintainers, members, commits, signers, context, headTree?.get(path), await signedSinceExempt(git, signers, context, options));
   if (cacheKey) headState.authorshipCache.set(cacheKey, res);
   return res;
 }
@@ -1044,6 +1203,13 @@ module.exports = {
   authorityOf,
   loadSigners,
   verifyCommitSignature,
+  signedSinceExempt,
+  normalizePin,
+  pinKeyOf,
+  normalizeFingerprint,
+  signerFingerprints,
+  principalBinds,
+  signaturePrincipals,
   mergeCommitsAuthored,
   maintainerChain,
   maintainerAuthority,

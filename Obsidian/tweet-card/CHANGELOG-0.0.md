@@ -1,0 +1,78 @@
+# Changelog: Orbit Cards up to 0.0.5
+
+English | [简体中文](CHANGELOG-0.0.zh-CN.md)
+
+The releases of Orbit Cards (Tweet Card up to 0.0.5) up to 0.0.5, the last one with the suite's 0.0 line, with their notes as they were written at the time. Later versions: [CHANGELOG.md](CHANGELOG.md).
+
+## 0.0.5 — 2026-10-29
+
+Tweet Card joins the Orbit collaboration suite.
+
+- **Part of Orbit Collab.** Tweet Card is part of the Orbit collaboration suite, Orbit Collab, from suite 0.0.6 on, and is installed and updated with it; it still works on its own.
+- **Suite language.** While Orbit Identity runs, cards and settings use the suite's language and change live; the language setting here then says so and is disabled.
+- **Team settings.** Where Orbit Sync shares this plugin's settings with the team, the settings page says who manages them and marks each team setting with **Team**. On a member's device those settings cannot be changed there, and new team values apply at once without reloading the plugin. The post cache always stays on each device.
+
+## 0.0.4 — 2026-10-22
+
+Cards stay out of archived notes, and new installs use Simplified Chinese.
+
+### Added
+
+- **Skip archived notes**, a new switch that is on by default. Notes in a folder named `Archive` (at any depth, in any letter case) or in Obsidian's **Files and links → Excluded files** get no cards and send no network requests, in Live Preview and Reading view; their post links stay ordinary links.
+
+### Changed
+
+- **Simplified Chinese by default.** New installs and **Reset settings** show the cards and the settings page in Simplified Chinese. English and Follow Obsidian remain available. Existing explicit language choices and cached posts are preserved.
+
+## 0.0.3 — 2026-10-14
+
+A cleanup release: the same cards from simpler code, and letter avatars get the accent background they were designed with.
+
+### Changed
+
+- Cleaned up the plugin's code. Optional values are read with optional chaining; x.com links, verified badges and X's visibility envelope each come from one helper; post text and Community Notes are split into links by the same function; and the descriptions of the four sliders take their "Default" values from the settings' defaults. Leftovers are gone: an unused `data-count` attribute, an event override that repeated CodeMirror's default, an unused parameter, a fallback that could never run, and six CSS declarations that repeated or always lost to other rules. Cards, settings and the post cache work as before.
+
+### Fixed
+
+- **Letter avatars get their accent background.** When a post has no profile picture (the settings preview, or a card loaded through the oEmbed fallback), its initial now sits on the theme's accent colour, as the stylesheet has intended since 0.0.1. A more specific rule had kept the plain placeholder background, which in light themes could leave the letter hard to see.
+
+## 0.0.2 — 2026-10-09
+
+Images are never cropped, more kinds of posts display properly, and a settings page lets you shape the cards.
+
+### Changed
+
+- **Photos, videos and GIFs are shown whole.** Each keeps its own proportions. Two to four items share rows of equal height, arranged to suit their shapes, and anything taller than the media height limit (440 px by default) is scaled down as a whole instead of being cropped. In 0.0.1 a single item was cut to 16:9 or 1:1 and grids to 16:9.
+- Link previews and article covers keep their proportions.
+- The cache format changed, so posts cached by 0.0.1 are downloaded again once.
+
+### Added
+
+- **X Articles** show their cover, title and opening lines, linked to the article.
+- **Community Notes** appear under the post and under quoted posts, with their links.
+- **Edited posts** are marked next to the date; an outdated version links to the newest one.
+- **Unavailable quoted posts** show a notice instead of disappearing.
+- Video link previews show a play badge, and poll choices show their images when they have them.
+- **A settings page with a live preview card:**
+  - *Display:* cards in Live Preview, cards in Reading view, cards for named links `[text](post link)`, card width, media height limit, alignment, colours (follow the theme, always light or always dark), density, language and date format.
+  - *Content:* photos and videos, playing videos in the card, blurring sensitive media, quoted posts, link previews with polls and articles, Community Notes, reply context, and reply and like counts. When a preview, article or quoted post is turned off, its link stays in the text.
+  - *Data:* how often counts refresh, how many posts the device keeps, clearing the cache, and resetting every setting.
+  - Size, alignment, colour and density apply to every card at once, including hover previews and canvases; a CSS snippet that sets `--tweet-card-width` or `--tweet-card-media-height` on `.tweet-card-host` takes precedence.
+
+## 0.0.1 — 2026-10-09
+
+The first version: links to X posts become cards in Obsidian.
+
+### Added
+
+- **Cards for post links that stand alone on a line**, in Live Preview and Reading view, including inside list items, tasks and quotes. Inline links, links with their own text, and links in code, math or comments stay ordinary links.
+- **Editing in Live Preview.** The card appears as soon as a link is pasted; the link text shows while the cursor is on the line, and clicking an empty part of the card moves the cursor there.
+- **Post content:** author and verified badge, text with links, mentions, hashtags and cashtags, photos, videos and GIFs that play inside the card, quoted posts, link previews, polls, "Replying to" and **Show more** for long posts.
+- **Failure states:** a notice for deleted or private posts and **Retry** for posts that fail to load.
+- **Data from X without an account:** the public syndication endpoint, with X's oEmbed as a text-only fallback; a per-device cache of up to 300 posts in `data.json`.
+- **Command and settings:** *Refresh tweet cards in this note*; *Cards in Live Preview*; clearing the cache.
+- English and Simplified Chinese interface, following Obsidian's language.
+
+### Notes
+
+- This version was first copied into the Orbit Labs team vault under the provisional label 1.0.0. It is renumbered 0.0.1 because versions start at 0.0.1 and milestone numbers need the maintainer's approval. The code is unchanged.

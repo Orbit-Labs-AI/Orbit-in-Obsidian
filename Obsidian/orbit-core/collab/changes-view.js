@@ -5,13 +5,15 @@ const changes = require("./changes");
 const kit = require("./ui-kit");
 const { lineDiff, hunkWords } = require("../ui/diff");
 const { GitHistory, gitBinary, watchHead } = require("../node/git-history");
-const { personColor } = require("./person-style");
 const { sentinel, nextCount } = require("../ui/windowed-list");
 const { ensureKitStyles } = require("../ui/kit-styles");
 const { createLoadState } = require("../ui/load-state");
 const { loadSurface, runBusy } = require("../ui/loading");
 const { sliceWork } = require("../runtime/frame");
 const { t, language } = require("../runtime/i18n");
+const { getCapability } = require("../runtime/capabilities");
+const { personColor } = require("./person-style");
+const VERSION_COMMENTS_WAIT_MS = 150, VERSION_COMMENT_TEXT = 240, VERSION_COMMENT_QUOTE = 300;
 
 const {
   VIEW_TYPE, NOTE_CHANGES_LIMIT, VIEW_HISTORY_LIMIT, readHistory, readTexts, readChange, revealChange, startupTurn, followPath, report,
@@ -40,8 +42,14 @@ const UNKNOWN_EDITOR = "\u0000unknown";
 const SVG_NS = "http://www.w3.org/2000/svg";
 
 const separator = () => (language() === "en" ? ", " : "、");
-const membersOf = app => { try { return identityApi(app)?.getMembers?.() || []; } catch { return []; } };
-const nameOf = (members, login) => (login ? members.find(member => member?.id === login)?.label || login : t("Unknown"));
+const changesCapability = app => { try { const value = getCapability(app, "changes"); return value && typeof value === "object" ? value : null; } catch { return null; } };
+const PLAIN_LANES = Object.freeze({
+  title: () => "",
+  name: editor => editor || t("Unknown"),
+  only: name => t("Only changes by {name}", { name }),
+  render: (parent, editor) => kit.el(parent, "span", "orbit-person orbit-changes-unknown", editor ? editor.slice(0, 2).toUpperCase() : "?"),
+  author() {},
+});
 const displayOf = app => { try { const value = app.loadLocalStorage?.(DISPLAY_KEY); return { props: value?.props === true, split: value?.split === true }; } catch { return { props: false, split: false }; } };
 const specOf = (commit, path) => `${commit}:${path}`;
 const baseSpecOf = change => (change.base && (change.oldPath ?? change.path) ? specOf(change.base, change.oldPath ?? change.path) : "EMPTY");
@@ -65,18 +73,6 @@ function exactTime(at) {
   const time = timeOf(at);
   if (!time) return "";
   try { return new Date(time).toLocaleString(language() === "en" ? "en-US" : "zh-CN", { dateStyle: "medium", timeStyle: "short" }); } catch { return new Date(time).toLocaleString(); }
-}
-
-function person(app, parent, login, options = {}) {
-  const unknown = login ? {} : { emptyLabel: t("Unknown"), emptyInitials: "?" };
-  try { const node = identityApi(app)?.renderPerson?.(parent, login, { ...options, ...unknown }); if (node) return node; } catch {}
-  const initials = login ? login.slice(0, 2).toUpperCase() : "?";
-  const node = options.onClick
-    ? kit.button(parent, { label: initials, variant: "quiet", onClick: event => { event.preventDefault(); event.stopPropagation(); options.onClick(login); } })
-    : kit.el(parent, "span", "", initials);
-  node.classList.add("orbit-person", "orbit-changes-unknown");
-  if (login) node.style.setProperty("--orbit-person-hue", String(personColor(login)));
-  return node;
 }
 
 function stats(parent, size) {
@@ -144,6 +140,7 @@ class ChangesView extends ItemView {
     this.rowSignatures = new WeakMap();
     this.changes = []; this.offset = 0; this.drawn = 0; this.layout = null; this.nodesEl = null; this.graph = null; this.more = null;
     this.headTimer = null; this.stopHead = null; this.stopBus = null; this.git = null; this.lazy = new Map(); this.old = null;
+    this.source = null; this.session = null; this.lanes = PLAIN_LANES; this.historyState = null; this.historyNotes = []; this.notesEl = null;
   }
   getViewType() { return VIEW_TYPE; }
   getIcon() { return "git-compare"; }
@@ -171,11 +168,14 @@ class ChangesView extends ItemView {
     root.style.setProperty("--orbit-changes-line", `${CHANGES_DIFF_LINE_PX}px`);
     this.bar = kit.toolbar(kit.el(root, "div", "orbit-changes-head"));
     this.heading = this.bar.title("", { className: "orbit-changes-title" });
+    const capability = changesCapability(this.app);
+    this.source = typeof capability?.open === "function" ? capability : null;
+    this.lanes = capability?.lanes || PLAIN_LANES;
     const editorOf = key => (key === UNKNOWN_EDITOR ? "" : key), filterKeyOf = editor => (editor ? editor : UNKNOWN_EDITOR);
     this.peopleIds = filterKeyOf;
-    this.peopleFilter = kit.avatarFilter(this.bar.end, { title: t("Members"), max: 6,
-      renderPerson: (parent, key, options) => person(this.app, parent, editorOf(key), { members: membersOf(this.app), ...options }),
-      name: key => nameOf(membersOf(this.app), editorOf(key)), label: key => t("Only changes by {name}", { name: nameOf(membersOf(this.app), editorOf(key)) }),
+    this.peopleFilter = kit.avatarFilter(this.bar.end, { title: this.lanes.title(), max: 6,
+      renderPerson: (parent, key, options) => this.lanes.render(parent, editorOf(key), options),
+      name: key => this.lanes.name(editorOf(key)), label: key => this.lanes.only(this.lanes.name(editorOf(key))),
       onChange: chosen => { this.filter = new Set(chosen.map(editorOf)); this.applyFilter(); this.bar.fit(); } });
     this.people = this.peopleFilter.el; this.people.classList.add("orbit-changes-people");
     this.rangeControl = kit.segmented(this.bar.end, { label: t("Range"), value: this.range, onChange: id => this.setRange(id),
@@ -220,21 +220,26 @@ class ChangesView extends ItemView {
       }
     };
     this.registerEvent(this.app.workspace.on("orbit-moves:changed", followMoved));
+    this.registerEvent(this.app.workspace.on("orbit-comments:changed", () => this.queueComments()));
     this.registerEvent(this.app.workspace.on("orbit-identity:loaded", followMoved));
-    try { this.stopBus = require("../runtime/change-bus").changeBus(this.app).subscribe(["git.head"], detail => this.headChanged(detail)); }
-    catch (error) { this.stopBus = null; report(this.app, "info", "changes.bus-unavailable", { data: { error: error?.name || "Error" } }); }
+    if (!this.source) {
+      try { this.stopBus = require("../runtime/change-bus").changeBus(this.app).subscribe(["git.head"], detail => this.headChanged(detail)); }
+      catch (error) { this.stopBus = null; report(this.app, "info", "changes.bus-unavailable", { data: { error: error?.name || "Error" } }); }
+    }
     this.renderTitle();
   }
   async onClose() {
     this.closed = true;
     clearTimeout(this.headTimer); this.headTimer = null;
+    clearTimeout(this.commentsTimer); this.commentsTimer = null; this.versionComments = null; this.blobVersions = null;
     for (const stop of [this.stopHead, this.stopBus]) { try { stop?.(); } catch (error) { report(this.app, "info", "changes.stop-failed", { data: { error: error?.name || "Error" } }); } }
     this.stopHead = null; this.stopBus = null;
     this.historyLoad?.destroy(); this.diffLoad?.destroy();
     this.railSurface?.destroy(); this.diffSurface?.destroy();
     this.observer?.disconnect(); this.resizer?.disconnect(); this.more?.disconnect(); this.more = null;
     try { this.git?.dispose(); } catch (error) { report(this.app, "info", "changes.dispose-failed", { data: { error: error?.name || "Error" } }); }
-    this.git = null; this.model = null; this.texts.clear(); this.textCacheBytes = 0; this.facts.clear(); this.factsPending.clear(); this.lazy = new Map();
+    try { this.session?.dispose?.(); } catch (error) { report(this.app, "info", "changes.dispose-failed", { data: { error: error?.name || "Error" } }); }
+    this.git = null; this.session = null; this.notesEl = null; this.model = null; this.texts.clear(); this.textCacheBytes = 0; this.facts.clear(); this.factsPending.clear(); this.lazy = new Map();
     this.contentEl.replaceChildren();
   }
   onResize() {
@@ -262,6 +267,32 @@ class ChangesView extends ItemView {
     try { this.stopHead = watchHead({ root, onChange: () => this.queueHeadCheck() }); } catch { this.stopHead = null; }
     return git;
   }
+  async sourceSession() {
+    if (this.session) return this.session;
+    const session = await this.source.open(this.app, { onChange: () => this.sourceChanged() });
+    if (this.closed || this.session) {
+      try { session?.dispose?.(); } catch (error) { report(this.app, "info", "changes.dispose-failed", { data: { error: error?.name || "Error" } }); }
+      if (this.session) return this.session;
+      throw new Error(t("This change is unavailable."));
+    }
+    return (this.session = session);
+  }
+  sourceChanged() {
+    if (this.closed || !this.all) return;
+    clearTimeout(this.headTimer);
+    this.headTimer = setTimeout(() => { this.headTimer = null; void this.read({ keep: true }); }, CHANGES_HEAD_SETTLE_MS);
+  }
+  async textReader() {
+    if (this.source) { const session = await this.sourceSession(); return changes => session.texts(changes); }
+    const git = await this.reader();
+    return changes => startupTurn(this.app, () => readTexts(git, changes));
+  }
+  async changeReader() {
+    if (this.source) { const session = await this.sourceSession(); return change => session.read(change); }
+    const git = await this.reader();
+    return change => startupTurn(this.app, () => readChange(this.app, change, { git }));
+  }
+  failedText() { return this.source?.failed?.() || t("Git could not read this note's history."); }
   queueHeadCheck() {
     if (this.closed) return;
     clearTimeout(this.headTimer);
@@ -310,6 +341,12 @@ class ChangesView extends ItemView {
   async loadHistory({ path, limit, keep, signal }) {
     const started = Date.now();
     try {
+      if (this.source) {
+        const session = await this.sourceSession();
+        const found = await session.history(path, { limit, signal });
+        if (!signal.aborted) report(this.app, "perf", "changes.read", { ms: Date.now() - started, data: { changes: found.changes.length, limit } });
+        return { path, all: found.changes, full: Boolean(found.full), limit, head: String(found.revision || ""), keep, state: found.state ?? null, notes: Array.isArray(found.notes) ? found.notes : [] };
+      }
       const git = await this.reader();
       const [found, head] = await Promise.all([readHistory(this.app, path, { limit, git }), git.head()]);
       if (!signal.aborted) report(this.app, "perf", "changes.read", { ms: Date.now() - started, data: { changes: found.changes.length, limit } });
@@ -317,7 +354,7 @@ class ChangesView extends ItemView {
     } catch (error) {
       if (signal.aborted) throw error;
       report(this.app, "warn", "changes.read-failed", { data: { error: error?.name || "Error" } });
-      throw shownError(error, t("Git could not read this note's history."));
+      throw shownError(error, this.failedText());
     }
   }
   historyChanged(snapshot) {
@@ -326,7 +363,7 @@ class ChangesView extends ItemView {
   }
   applyHistory(value) {
     if (value === this.appliedHistory || value.path !== this.path) return;
-    this.appliedHistory = value;
+    this.appliedHistory = value; this.historyState = value.state ?? null; this.historyNotes = value.notes || [];
     let all = value.all;
     const wanted = this.wanted, same = change => change.head === wanted?.head;
     this.wanted = null;
@@ -352,6 +389,7 @@ class ChangesView extends ItemView {
       }
       this.renderTitle(); this.renderPeople();
       if (!value.keep || before !== this.selectionKey() || !this.model) this.renderSelection();
+      this.queueComments();
     }
     if (value.full && value.limit < VIEW_HISTORY_LIMIT) void Promise.resolve().then(() => this.extendHistory(value));
   }
@@ -394,7 +432,7 @@ class ChangesView extends ItemView {
     for (const login of [...this.filter]) if (!editors.includes(login)) this.filter.delete(login);
     this.peopleFilter.update(editors.map(this.peopleIds));
     this.peopleFilter.set([...this.filter].map(this.peopleIds));
-    this.people.hidden = editors.length < 2;
+    this.people.hidden = editors.length < 2 || !this.lanes.title();
     this.bar.fit();
   }
   dimmed(key, editor) { return this.filter.size > 0 && key !== "since" && !this.filter.has(editor); }
@@ -433,6 +471,14 @@ class ChangesView extends ItemView {
     this.nodesEl.style.setProperty("--orbit-changes-graph", `${width}px`);
     this.graph.setAttribute("width", String(width));
     this.syncRows(Math.max(this.drawn, nextCount(0, this.changes.length)));
+    this.renderNotes(host);
+  }
+  renderNotes(host) {
+    if (!this.historyNotes.length) { this.notesEl?.remove(); this.notesEl = null; return; }
+    if (!this.notesEl || this.notesEl.parentNode !== host) this.notesEl = kit.el(host, "div", "orbit-changes-notes");
+    else host.appendChild(this.notesEl);
+    this.notesEl.replaceChildren();
+    for (const note of this.historyNotes) kit.el(this.notesEl, "p", "orbit-ui-meta orbit-changes-note", String(note));
   }
   drawMore() {
     if (!this.nodesEl || this.closed) return;
@@ -470,13 +516,81 @@ class ChangesView extends ItemView {
     return row;
   }
   nodeSignature(index) {
-    const members = membersOf(this.app), since = index < 0, change = since ? this.sinceChange : this.changes[index], facts = this.facts.get(keyOf(change));
+    const lanes = this.lanes, since = index < 0, change = since ? this.sinceChange : this.changes[index], facts = this.facts.get(keyOf(change));
     const shown = facts ? [facts.added, facts.removed, summaryText(facts.summary)] : [];
-    if (since) return JSON.stringify(["since", keyOf(change), ...shown, this.unseen.map(item => [item.editor || "", nameOf(members, item.editor || "")])]);
-    return JSON.stringify([keyOf(change), ...shown, nameOf(members, change.editor || ""), kit.relativeTime(timeOf(change.at))]);
+    if (since) return JSON.stringify(["since", keyOf(change), ...shown, this.unseen.map(item => [item.editor || "", lanes.name(item.editor || "")])]);
+    return JSON.stringify([keyOf(change), ...shown, lanes.name(change.editor || ""), kit.relativeTime(timeOf(change.at)), this.versionComments?.get(keyOf(change))?.length || 0, language()]);
+  }
+  queueComments() {
+    if (this.closed) return;
+    clearTimeout(this.commentsTimer);
+    this.commentsTimer = setTimeout(() => { this.commentsTimer = null; void this.loadComments(); }, VERSION_COMMENTS_WAIT_MS);
+  }
+  async loadComments() {
+    const path = this.path, comments = this.source ? null : identityApi(this.app)?.comments;
+    let threads = [];
+    if (path && typeof this.source?.threads === "function") { try { threads = await this.source.threads(this.app, path); } catch { threads = []; } }
+    else if (path && typeof comments?.pathThreads === "function") { try { threads = await comments.pathThreads(path); } catch { threads = []; } }
+    if (this.closed || path !== this.path) return;
+    const ordered = (this.all || []).filter(change => !change.extra).sort((a, b) => timeOf(a.at) - timeOf(b.at)), byKey = new Map();
+    const recorded = threads.some(thread => (thread.comments || []).some(comment => comment.origin?.recorded && comment.origin.version?.blob));
+    const versions = recorded ? await this.versionBlobs(ordered) : null;
+    if (this.closed || path !== this.path) return;
+    for (const thread of threads) for (const comment of thread.comments || []) {
+      const at = Date.parse(comment.origin?.at || comment.createdAt || "");
+      if (!Number.isFinite(at) || comment.deleted) continue;
+      const blob = comment.origin?.recorded ? comment.origin.version?.blob || "" : "";
+      let owner = null;
+      if (blob && versions) owner = versions.get(blob) || ordered.find(change => timeOf(change.at) >= at) || null;
+      else for (const change of ordered) { if (timeOf(change.at) <= at) owner = change; else break; }
+      if (!owner) continue;
+      const key = keyOf(owner);
+      if (!byKey.has(key)) byKey.set(key, []);
+      byKey.get(key).push({ thread, comment });
+    }
+    const signature = JSON.stringify([...byKey].map(([key, list]) => [key, list.map(item => [item.comment.id, item.comment.body, item.comment.agent?.model || ""])]));
+    if (signature === this.commentsSignature) return;
+    this.commentsSignature = signature; this.versionComments = byKey;
+    if (this.nodesEl) this.syncRows(this.drawn);
+    if (this.model) this.renderDiff();
+  }
+  async versionBlobs(ordered) {
+    const key = ordered.map(change => `${change.head}:${change.path}`).join("\n");
+    if (this.blobVersions?.key === key) return this.blobVersions.map;
+    let found = null;
+    try {
+      const git = await this.reader(), specs = ordered.filter(change => SHA.test(change.head) && change.path).map(change => [`${change.head}:${change.path}`, change]);
+      const results = await git.blobs(specs.map(([spec]) => spec), { check: true });
+      found = new Map();
+      for (const [spec, change] of specs) { const id = results.get(spec)?.id; if (id && !found.has(id)) found.set(id, change); }
+    } catch { found = null; }
+    if (found) this.blobVersions = { key, map: found };
+    return found;
+  }
+  versionNotes(host) {
+    const key = this.selected.length === 1 ? this.selected[0] : "", list = key ? this.versionComments?.get(key) || [] : [];
+    if (!list.length) return;
+    const box = kit.el(host, "section", "orbit-changes-comments");
+    box.setAttribute("aria-label", t("Comments written on this version"));
+    kit.el(box, "h4", "orbit-changes-comments-title", t("Comments written on this version ({count})", { count: list.length }));
+    for (const { thread, comment } of list) {
+      const item = kit.el(box, "article", "orbit-changes-comment"), head = kit.el(item, "div", "orbit-changes-comment-head");
+      this.lanes.author(head, comment);
+      kit.el(head, "span", "orbit-changes-comment-time", kit.relativeTime(Date.parse(comment.createdAt))).title = exactTime(comment.createdAt);
+      const body = String(comment.body || "");
+      kit.el(item, "p", "orbit-changes-comment-body", body.length > VERSION_COMMENT_TEXT ? `${body.slice(0, VERSION_COMMENT_TEXT)}…` : body);
+      const quote = String(comment.origin?.quote || "");
+      if (quote) kit.el(item, "blockquote", "orbit-changes-comment-quote", quote.length > VERSION_COMMENT_QUOTE ? `${quote.slice(0, VERSION_COMMENT_QUOTE)}…` : quote);
+      const open = kit.button(item, { label: t("Open the thread"), icon: "message-square", variant: "link", size: "small", onClick: () => {
+        const api = this.app.plugins?.plugins?.["orbit-comments"]?.api, unavailable = error => new Notice(shownError(error, t("This change is unavailable.")));
+        if (typeof this.source?.reveal === "function") void Promise.resolve(this.source.reveal(this.app, { topicId: thread.id, commentId: comment.id })).catch(unavailable);
+        else if (typeof api?.reveal === "function") void Promise.resolve(api.reveal({ topicId: thread.id, commentId: comment.id })).catch(unavailable);
+      } });
+      open.dataset.action = "open-thread";
+    }
   }
   fillNode(row, index) {
-    const members = membersOf(this.app), since = index < 0, change = since ? this.sinceChange : this.changes[index];
+    const lanes = this.lanes, since = index < 0, change = since ? this.sinceChange : this.changes[index];
     const key = since ? "since" : keyOf(change), editor = since ? "" : change.editor || "", facts = this.facts.get(keyOf(change));
     Object.assign(row.dataset, { key, change: since ? "since" : change.head, editor, lane: String(since ? 0 : this.layout.lane[index]) });
     if (!since) { row.classList.toggle("is-unseen", this.isUnseen(change)); row.classList.toggle("is-dimmed", this.dimmed(key, editor)); }
@@ -491,23 +605,31 @@ class ChangesView extends ItemView {
       kit.cell(row, "mod-meta");
       stats(kit.cell(row, "mod-num"), facts);
       const detail = kit.cell(row, "mod-detail"), editors = [...new Set(this.unseen.map(item => item.editor || ""))];
-      kit.avatarStack(detail, editors, { renderPerson: (parent, login) => person(this.app, parent, login, { members }) });
-      kit.el(detail, "span", "orbit-changes-detail-text", `${t("{count} changes", { count: this.unseen.length })} · ${editors.map(login => nameOf(members, login)).join(separator())}`);
+      kit.avatarStack(detail, editors, { renderPerson: (parent, login) => lanes.render(parent, login, {}) });
+      kit.el(detail, "span", "orbit-changes-detail-text", `${t("{count} changes", { count: this.unseen.length })} · ${editors.map(login => lanes.name(login)).join(separator())}`);
       return row;
     }
-    person(this.app, lead, editor, { members });
-    kit.cell(row, "mod-title", nameOf(members, editor));
+    lanes.render(lead, editor, {});
+    kit.cell(row, "mod-title", lanes.name(editor));
     kit.cell(row, "mod-meta", kit.relativeTime(timeOf(change.at))).title = exactTime(change.at);
     stats(kit.cell(row, "mod-num"), facts);
     const detail = kit.cell(row, "mod-detail", facts ? summaryText(facts.summary) : "");
     detail.title = detail.textContent;
+    const notes = this.versionComments?.get(key)?.length || 0;
+    if (notes) {
+      const mark = kit.el(detail, "span", "orbit-changes-comment-mark"), label = t("{count} comments were written on this version", { count: notes });
+      mark.appendChild(this.glyph("message-square")); kit.el(mark, "span", "", String(notes));
+      mark.setAttribute("role", "img"); mark.setAttribute("aria-label", label); mark.title = label;
+      detail.prepend(mark);
+    }
     return row;
   }
   drawGraph() {
     if (!this.graph || !this.layout) return;
     const { lane, edges } = this.layout, offset = this.offset, graph = this.graph, width = Number(graph.getAttribute("width")), height = (this.drawn + offset) * CHANGES_RAIL_ROW_PX;
     const x = index => CHANGES_GRAPH_PAD_PX + (index < 0 ? 0 : lane[index]) * CHANGES_LANE_GAP_PX, y = index => (index < 0 ? 0 : index + offset) * CHANGES_RAIL_ROW_PX + CHANGES_RAIL_ROW_PX / 2;
-    const tint = (node, login) => { if (login) node.style.setProperty("--orbit-person-hue", String(personColor(login))); else node.classList.add("is-unknown"); return node; };
+    const hueOf = typeof this.lanes.hue === "function" ? this.lanes.hue : personColor;
+    const tint = (node, login) => { if (login) node.style.setProperty("--orbit-person-hue", String(hueOf(login))); else node.classList.add("is-unknown"); return node; };
     graph.replaceChildren(); graph.setAttribute("height", String(height)); graph.setAttribute("viewBox", `0 0 ${width} ${height}`);
     for (const edge of edges) {
       if (edge.to >= this.drawn || (edge.to < 0 && !offset)) continue;
@@ -534,8 +656,8 @@ class ChangesView extends ItemView {
     for (const change of wanted) this.factsPending.add(keyOf(change));
     let texts;
     try {
-      const git = await this.reader();
-      texts = await startupTurn(this.app, () => readTexts(git, wanted));
+      const read = await this.textReader();
+      texts = await read(wanted);
     } catch (error) {
       for (const change of wanted) this.factsPending.delete(keyOf(change));
       report(this.app, "info", "changes.facts-failed", { data: { error: error?.name || "Error" } });
@@ -607,20 +729,20 @@ class ChangesView extends ItemView {
   async loadModel(chosen, { signal, progress }) {
     const started = Date.now();
     try {
-      const git = await this.reader(), editors = new Set(chosen.steps.map(step => step.editor || ""));
+      const readMany = await this.textReader(), readOne = await this.changeReader(), editors = new Set(chosen.steps.map(step => step.editor || ""));
       const needed = uniqueChanges([chosen.change, ...(editors.size > 1 ? chosen.steps : [])]), local = new Map();
       for (const change of needed) { const kept = this.texts.get(keyOf(change)); if (kept) local.set(keyOf(change), kept); }
       const missing = needed.filter(change => !local.has(keyOf(change)));
       for (let index = 0; index < missing.length; index += CHANGES_TEXT_BATCH) {
         if (signal.aborted || this.closed) return null;
         const batch = missing.slice(index, index + CHANGES_TEXT_BATCH);
-        for (const [change, pair] of await startupTurn(this.app, () => readTexts(git, batch))) { local.set(keyOf(change), pair); this.keepText(keyOf(change), pair); }
+        for (const [change, pair] of await readMany(batch)) { local.set(keyOf(change), pair); this.keepText(keyOf(change), pair); }
         if (missing.length > CHANGES_TEXT_BATCH) progress({ done: Math.min(index + CHANGES_TEXT_BATCH, missing.length), total: missing.length });
       }
       if (signal.aborted || this.closed) return null;
       let texts = local.get(keyOf(chosen.change));
       if (!texts) {
-        const single = await startupTurn(this.app, () => readChange(this.app, chosen.change, { git }));
+        const single = await readOne(chosen.change);
         texts = { before: single.before, after: single.after ?? "" };
         local.set(keyOf(chosen.change), texts); this.keepText(keyOf(chosen.change), texts);
       }
@@ -632,7 +754,7 @@ class ChangesView extends ItemView {
     } catch (error) {
       if (signal.aborted) throw error;
       report(this.app, "warn", "changes.diff-failed", { data: { error: error?.name || "Error" } });
-      throw shownError(error, t("Git could not read this note's history."));
+      throw shownError(error, this.failedText());
     }
   }
   async lineOwnersOf(steps, local, signal) {
@@ -652,7 +774,9 @@ class ChangesView extends ItemView {
     return cached;
   }
   renderPaneEmpty(host) {
-    if (this.all && !this.all.length) kit.empty(host, { icon: "git-compare", text: t("No changes to this note yet.") });
+    if (!this.all || this.all.length) return;
+    if (typeof this.source?.empty === "function") this.source.empty(host, this.historyState);
+    else kit.empty(host, { icon: "git-compare", text: t("No changes to this note yet.") });
   }
   renderDiff({ host = this.diffSurface?.content, model = this.model, top = false } = {}) {
     if (!host || !model || this.closed) return;
@@ -661,6 +785,7 @@ class ChangesView extends ItemView {
     this.observer.disconnect(); this.lazy = new Map();
     host.replaceChildren(); this.pane.classList.toggle("is-split", this.split);
     this.caption(host);
+    this.versionNotes(host);
     const hunks = this.filter.size ? diff.hunks.filter(h => this.ownersOf(h).some(login => this.filter.has(login))) : diff.hunks;
     let props = this.display.props;
     if (!props) {
@@ -673,7 +798,7 @@ class ChangesView extends ItemView {
     const shown = diffModel(diff, { hunks, props });
     this.old = shown.old;
     if (!diff.hunks.length) kit.empty(host, { icon: "git-compare", text: t("No difference: the text is as it was before this change.") });
-    else if (!shown.segments.length) kit.empty(host, this.filter.size && !hunks.length ? { icon: "users", text: t("No changes by the chosen members here.") } : { icon: "file-text", text: t("Only properties changed; the text is the same.") });
+    else if (!shown.segments.length) kit.empty(host, this.filter.size && !hunks.length ? this.lanes.none() : { icon: "file-text", text: t("Only properties changed; the text is the same.") });
     let rows = 0;
     for (const segment of shown.segments) {
       if (segment.type === "fold") { this.fold(host, segment); continue; }
@@ -698,13 +823,13 @@ class ChangesView extends ItemView {
     }
   }
   caption(host) {
-    const { chosen, size } = this.model, members = membersOf(this.app), line = kit.el(host, "div", "orbit-ui-meta orbit-changes-caption");
+    const { chosen, size } = this.model, lanes = this.lanes, line = kit.el(host, "div", "orbit-ui-meta orbit-changes-caption");
     if (chosen.since) kit.el(line, "span", "orbit-changes-caption-title", t("Changes since you last looked"));
     else if (chosen.steps.length === 1) {
       const who = kit.el(line, "span", "orbit-ui-meta-plain orbit-changes-caption-who");
-      person(this.app, who, chosen.change.editor || "", { members });
-      kit.el(who, "span", "orbit-changes-caption-title", nameOf(members, chosen.change.editor || ""));
-    } else kit.el(line, "span", "orbit-changes-caption-title", [...new Set(chosen.steps.map(step => nameOf(members, step.editor || "")))].join(separator()));
+      lanes.render(who, chosen.change.editor || "", {});
+      kit.el(who, "span", "orbit-changes-caption-title", lanes.name(chosen.change.editor || ""));
+    } else kit.el(line, "span", "orbit-changes-caption-title", [...new Set(chosen.steps.map(step => lanes.name(step.editor || "")))].join(separator()));
     const count = chosen.since ? this.unseen.length : chosen.steps.length, first = chosen.steps.at(-1), last = chosen.steps[0];
     if (count > 1) kit.el(line, "span", "", t("{count} changes", { count }));
     const time = kit.el(line, "time", "", count > 1 && first !== last ? `${kit.relativeTime(timeOf(first.firstAt || first.at))} – ${kit.relativeTime(timeOf(last.at))}` : kit.relativeTime(timeOf(chosen.change.at)));
@@ -725,11 +850,11 @@ class ChangesView extends ItemView {
     }
   }
   fillBlock(box, segment) {
-    const { diff } = this.model, members = membersOf(this.app), head = kit.el(box, "div", "orbit-changes-context"), trail = segment.trail;
+    const { diff } = this.model, lanes = this.lanes, head = kit.el(box, "div", "orbit-changes-context"), trail = segment.trail;
     head.appendChild(this.glyph("hash"));
     kit.el(head, "span", "orbit-changes-trail", trail.length ? `${trail.length > 2 ? "… › " : ""}${trail.slice(-2).join(" › ")}` : titleOf(this.path));
     const owners = [...new Set(segment.hunks.flatMap(h => this.ownersOf(h)))];
-    if (this.model.owners.only === undefined && owners.length) kit.avatarStack(head, owners, { renderPerson: (parent, login) => person(this.app, parent, login, { members }) });
+    if (this.model.owners.only === undefined && owners.length) kit.avatarStack(head, owners, { renderPerson: (parent, login) => lanes.render(parent, login, {}) });
     const added = new Map(), removed = new Map();
     for (const h of segment.hunks) for (const pair of hunkWords(diff, h) || []) { added.set(pair.b, pair.added); removed.set(pair.a, pair.removed); }
     for (const row of segment.rows) {
@@ -788,7 +913,8 @@ class ChangesView extends ItemView {
     const chosen = this.selection();
     if (!chosen) return false;
     let ok = false;
-    try { ok = await runBusy(this.highlightButton, () => revealChange(this.app, chosen.change, { path: this.path, git: this.git || null })); }
+    const read = this.source ? { read: change => this.sourceSession().then(session => session.read(change)), valid: change => this.source.valid(change) } : {};
+    try { ok = await runBusy(this.highlightButton, () => revealChange(this.app, chosen.change, { path: this.path, git: this.git || null, ...read })); }
     catch (error) { report(this.app, "info", "changes.highlight-failed", { data: { error: error?.name || "Error" } }); ok = false; }
     if (!ok && !this.closed) new Notice(t("Nothing to highlight: these changes are no longer in the note, or only properties changed."));
     return ok;

@@ -633,6 +633,15 @@ test("Identity's journal writes read nothing first while the journal is healthy,
   assert.equal(writes, 1);
 });
 
+test("the member list is empty, not an error, while Identity has no journal yet, as when it is turned on again with a note open", async t => {
+  const host = await createIdentityHost({ files: LAYOUT_2 });
+  t.after(() => host.plugin.unload());
+  assert.equal(host.plugin.journal, undefined);
+  assert.deepEqual(host.plugin.memberList(), []);
+  assert.deepEqual(host.plugin.getMembers(), []);
+  assert.equal(host.plugin.membersMemo ?? null, null, "nothing is remembered before the journal exists");
+});
+
 test("the member list's revision rises when the roster or a member card changes, and orbit-identity:changed fires once for it", async t => {
   const host = await ready({ files: LAYOUT_2 });
   t.after(() => host.plugin.unload());
@@ -691,17 +700,26 @@ test("a created, deleted or renamed file forgets only its own physical path chec
   assert.equal(registry.checks.size, 0);
 });
 
-test("the request router answers an unknown operation and a missing whiteboard layout with error codes, and counts scanned items without copying them", async t => {
+test("the request router answers an unknown operation and a missing whiteboard layout with stable error codes beside the earlier ones, and counts scanned items without copying them", async t => {
   const host = await ready({ files: LAYOUT_2 });
   t.after(() => host.plugin.unload());
-  await assert.rejects(host.plugin.request({ operation: "nope" }), error => error.code === "ORBIT_REQUEST_UNKNOWN_OPERATION");
-  await assert.rejects(host.plugin.request({ operation: "board.layout.get" }), error => error.code === "ORBIT_BOARD_LAYOUT_UNSUPPORTED");
+  await assert.rejects(host.plugin.request({ operation: "nope" }), error => error.code === "UNKNOWN_OPERATION" && error.detail === "ORBIT_REQUEST_UNKNOWN_OPERATION");
+  await assert.rejects(host.plugin.request({ operation: "board.layout.get" }), error => error.code === "PLUGIN_DISABLED" && error.detail === "ORBIT_BOARD_LAYOUT_UNSUPPORTED");
   host.state.workspace.records.set("t1", { id: "t1" });
   host.state.workspace.list = () => { throw new Error("the scan answer copies the records"); };
   host.state.workspace.persistenceIssue = "disk full";
   const scanned = await host.plugin.request({ operation: "workspace.scan" });
   assert.equal(scanned.items, 1);
   assert.equal(scanned.persistence, "disk full");
+});
+
+test("the request router refuses a parameter its operation does not take, naming the ones it takes, instead of ignoring it", async t => {
+  const host = await ready({ files: LAYOUT_2 });
+  t.after(() => host.plugin.unload());
+  await assert.rejects(host.plugin.request({ operation: "history.query", entityId: "t1", limit: 2 }), error => error.code === "INVALID_ARGUMENT" && /entityId/.test(error.message) && /id, limit/.test(error.message));
+  await assert.rejects(host.plugin.request({ operation: "workspace.scan", path: "a.md" }), error => error.code === "INVALID_ARGUMENT" && /path/.test(error.message));
+  await assert.rejects(host.plugin.request([]), error => error.code === "INVALID_ARGUMENT");
+  await assert.rejects(host.plugin.request({ operation: "history.compact" }), error => error.code === "FORBIDDEN");
 });
 
 test("diagnostics.stats names this device's diagnostics file inside the store's diagnostics place", async t => {

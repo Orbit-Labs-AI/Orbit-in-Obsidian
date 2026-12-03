@@ -1,7 +1,7 @@
 "use strict";
 
 const { Plugin, MarkdownView, MarkdownRenderChild, Notice, Component } = require("obsidian");
-const { digest, archivedPath } = require("../../orbit-collab-core/markdown");
+const { digest, archivedPath, hiddenPath } = require("../../orbit-collab-core/markdown");
 const { normalized } = require("../../orbit-collab-core/comment-anchor");
 const { documentOf } = require("../../orbit-collab-core/comment-ranges");
 const { CommentsService } = require("../../orbit-collab-core/comments");
@@ -111,6 +111,8 @@ const COMMENT_CATALOGS = Object.freeze([
 ]);
 registerCatalogs(COMMENT_CATALOGS);
 const RETIRED_VIEW = "orbit-comments";
+const SIDEBAR_VIEW = "orbit-comments-sidebar";
+const sidebar = () => require("./sidebar");
 const CHANGED = "Source or identity changed. Capture the passage again.";
 const FLASH_MS = 1700, SETTLE_MS = 1500, FLASH_SETTLE_MS = 16;
 const CHANGES_DELAY = 3000;
@@ -192,6 +194,9 @@ class OrbitCommentsPlugin extends Plugin {
       const doc = this.activeMarkdown()?.contentEl?.ownerDocument, toolbar = this.toolbars.get(doc);
       if (toolbar?.snapshot) toolbar.activate(); else void this.run(() => this.captureActive(true));
     } });
+    this.registerView(SIDEBAR_VIEW, leaf => new (sidebar().CommentsSidebarView)(leaf, this));
+    this.addCommand({ id: "show-sidebar", name: t("Show comments in the sidebar"), callback: () => { void this.run(() => this.showSidebar({ focus: true })); } });
+    this.addCommand({ id: "comment-structure", name: t("Comment on a structure"), hotkeys: [{ modifiers: ["Mod", "Shift"], key: "k" }], callback: () => { void this.run(() => this.startStructureMode()); } });
     this.addCommand({ id: "toggle-margin", name: t("Show comments in the margin"), callback: () => {
       const view = this.activeMarkdown(), rail = view && this.railOf(view);
       if (rail) rail.toggle(); else if (!this.settings.margin) new Notice(t("Comments in the margin are turned off in the Orbit Comments settings."));
@@ -224,7 +229,9 @@ class OrbitCommentsPlugin extends Plugin {
       canChangeRange: id => { try { return Boolean(this.provider()?.comments?.canChangeRange?.(id)); } catch { return false; } },
       startRangeChange: id => this.startRangeChange(id),
       react: (id, value, options) => comments().react(id, value, options),
-      reactions: id => comments().reactions(id) });
+      reactions: id => comments().reactions(id),
+      threads: filters => comments().threads(filters), thread: id => comments().thread(id),
+      threadsRevision: () => comments().threadsRevision() });
     this.ensureProvider();
     const signal = this.startupAbort.signal;
     void this.startup.schedule(() => this.startViews(), { priority: "visible", after: ["identity:journal"], label: "orbit-comments:views", waitMs: VIEWS_START_WAIT_MS, signal }).catch(() => {});
@@ -580,6 +587,7 @@ class OrbitCommentsPlugin extends Plugin {
     const rail = await this.railFor(path);
     if (!this.active) return;
     if (flash) this.flashThread(topicId);
+    if (this.sidebarVisible && this.sidebarFocus(path, topicId)) return;
     if (rail?.shown && rail.cards.has(topicId) && rail.activate(topicId)) {
       if (commentId) setTimeout(() => { const card = rail.cards.get(topicId); if (card?.expanded) this.flashComment(card.thread, commentId, card.discussion); }, 260);
       return;
@@ -727,10 +735,47 @@ class OrbitCommentsPlugin extends Plugin {
       return this.reveal({ topicId: reattach.id });
     }
     for (const rail of this.rails || []) {
-      if (!rail.shown || rail.adapter.kind !== kind || !(element ? rail.contains(element) : rail.adapter.source() === view)) continue;
+      if (!rail.shown || rail.handedOff || rail.adapter.kind !== kind || !(element ? rail.contains(element) : rail.adapter.source() === view)) continue;
       if (rail.compose({ anchor, api, actor, file }, ref)) return rail;
     }
     return this.popover.compose({ anchor, api, actor, file }, geometry || element || view?.contentEl || null);
+  }
+  startStructureMode(view = this.activeMarkdown()) {
+    if (!view?.file) throw new Error("Open a Markdown note first.");
+    this.structureMode?.exit();
+    const { StructureMode } = require("./structure-mode");
+    this.structureMode = new StructureMode(this, view, { onExit: mode => { if (this.structureMode === mode) this.structureMode = null; } });
+    return this.structureMode;
+  }
+  sidebarView() {
+    for (const leaf of this.app.workspace.getLeavesOfType?.(SIDEBAR_VIEW) || []) if (leaf.view?.getViewType?.() === SIDEBAR_VIEW && typeof leaf.view.isShown === "function") return leaf.view;
+    return null;
+  }
+  async showSidebar({ path = "", focus = false, topicId = "" } = {}) {
+    const workspace = this.app.workspace;
+    let leaf = workspace.getLeavesOfType?.(SIDEBAR_VIEW)?.[0] || null;
+    if (!leaf) { leaf = workspace.getRightLeaf?.(false); if (!leaf) throw new Error("The right sidebar is unavailable."); await leaf.setViewState({ type: SIDEBAR_VIEW, active: focus }); }
+    if (workspace.rightSplit?.collapsed) workspace.rightSplit.expand?.();
+    await workspace.revealLeaf?.(leaf);
+    const view = leaf.view;
+    if (path) view?.setPath?.(path);
+    if (topicId) view?.focusThread?.(topicId);
+    if (focus) { workspace.setActiveLeaf?.(leaf, { focus: true }); view?.focusContent?.(); }
+    this.sidebarVisibility();
+    return view;
+  }
+  sidebarVisibility(closing = null) {
+    let visible = false;
+    for (const leaf of this.app.workspace?.getLeavesOfType?.(SIDEBAR_VIEW) || []) if (leaf.view !== closing && typeof leaf.view?.isShown === "function" && leaf.view.isShown()) visible = true;
+    if (visible === Boolean(this.sidebarVisible)) return visible;
+    this.sidebarVisible = visible;
+    for (const rail of this.rails || []) if (rail.alive) rail.setHandedOff(visible);
+    return visible;
+  }
+  sidebarFocus(path, topicId) {
+    const view = this.sidebarView();
+    if (!view || !topicId || (path && view.path && view.path !== path)) return false;
+    return view.focusThread(topicId);
   }
   retireSidebar() {
     try { this.app.workspace.detachLeavesOfType?.(RETIRED_VIEW); } catch {}
@@ -751,7 +796,7 @@ class OrbitCommentsPlugin extends Plugin {
     const normalizedOffset = offset => normalized(raw.slice(0, offset)).length;
     return this.captureOffsets(view, raw, normalizedOffset(from), normalizedOffset(to), rect);
   }
-  async captureOffsets(view, raw, from, to, geometry, expected = { file: view.file, path: view.file?.path }) {
+  async captureOffsets(view, raw, from, to, geometry, expected = { file: view.file, path: view.file?.path }, mode = "text") {
     const editor = view.editor, { file, path } = expected, api = this.requireProvider(), actor = api.getActor();
     const same = () => Boolean(file) && view.file === file && file.path === path && this.app.vault.getAbstractFileByPath(path) === file;
     const current = () => same() && editor?.getValue?.() === raw && this.provider() === api && api.getActor() === actor && this.active;
@@ -768,7 +813,7 @@ class OrbitCommentsPlugin extends Plugin {
       if (normalized(saved) !== normalized(raw)) throw new Error("Save the source before capturing a comment.");
     }
     if (!documentOf(api.comments, path)) throw new Error("Save and reindex the document before capturing a comment.");
-    const anchor = await api.comments.capture({ path, expectedHash: digest(saved), from, to });
+    const anchor = await api.comments.capture({ path, expectedHash: digest(saved), from, to, mode });
     if (!current()) throw new Error(CHANGED);
     await this.stageCapture(anchor, api, actor, { view, kind: "editor", ref: from + (raw.startsWith("\uFEFF") ? 1 : 0), geometry });
   }
@@ -784,9 +829,9 @@ class OrbitCommentsPlugin extends Plugin {
     if (this.provider() !== api || api.getActor() !== actor || view.file !== file || file.path !== path || this.app.vault.getAbstractFileByPath(path) !== file) throw new Error(CHANGED);
     await this.stageCapture(anchor, api, actor, { view, kind: "reading", geometry: view.contentEl });
   }
-  async captureReading(path, snapshot, from, to, geometry, container = null) {
+  async captureReading(path, snapshot, from, to, geometry, container = null, mode = "text") {
     const api = this.requireProvider(), actor = api.getActor();
-    const anchor = await api.comments.capture({ path, expectedHash: snapshot.hash, from, to });
+    const anchor = await api.comments.capture({ path, expectedHash: snapshot.hash, from, to, mode });
     if (this.provider() !== api || api.getActor() !== actor || this.app.vault.getAbstractFileByPath(path) !== snapshot.file) throw new Error(CHANGED);
     await this.stageCapture(anchor, api, actor, { kind: "reading", element: container, ref: container ? { element: container } : null, geometry });
   }
@@ -840,7 +885,7 @@ class OrbitCommentsPlugin extends Plugin {
     const wanted = new Set();
     if (this.active && this.settings.margin) for (const { view } of this.app.workspace.getLeavesOfType("markdown")) {
       const path = view?.file?.path;
-      if (view?.getMode?.() !== "preview" || !(allowed.has(path) || this.changesOf(path)?.others?.length)) continue;
+      if (view?.getMode?.() !== "preview" || typeof path !== "string" || !path.endsWith(".md") || hiddenPath(path)) continue;
       const scroller = this.scrollerOf(view);
       if (!scroller) continue;
       wanted.add(view);
@@ -989,7 +1034,7 @@ class OrbitCommentsPlugin extends Plugin {
     }
   }
   syncBubble(view, entry, api = this.provider()) {
-    entry.button.hidden = this.railShown(view);
+    entry.button.hidden = Boolean(this.railOf(view)?.alive) || this.railShown(view);
     if (entry.button.hidden || entry.counted || !api?.comments) return;
     let count = 0;
     try { count = api.comments.query({ path: entry.path }).filter(topic => topic.kind === "document" && !topic.resolved).length; } catch { return; }

@@ -26,13 +26,39 @@ test("a pull request that asks the member for a review, provided by Orbit Projec
   assert.equal(sections.todoSection({ kind: "provided", category: "something-new" }), "tasks");
 });
 
-test("rows without a known category fall back by kind, and a comment mention of an older Identity is a mention", () => {
+test("rows without a known category fall back by kind, and a comment mention of an older Identity is news, never a to-do", () => {
   assert.equal(sections.todoSection({ kind: "decision" }), "decisions");
   assert.equal(sections.todoSection({ kind: "page" }), "reviews");
   assert.equal(sections.todoSection({ kind: "task" }), "tasks");
   assert.equal(sections.todoSection({ kind: "task", sender: "bob", commentId: "c1" }), "");
-  assert.equal(sections.activitySection({ kind: "comment", reason: "comment-mention" }), "mentions");
-  assert.equal(sections.activitySection({ kind: "comment" }), "comments");
-  assert.equal(sections.activitySection({ category: "decision-ended" }), "updates");
-  assert.equal(sections.activitySection({ kind: "unknown" }), "updates");
+  assert.equal(sections.activitySection({ kind: "task", sender: "bob", commentId: "c1" }), "discussions");
+  assert.equal(sections.activitySection({ category: "decision-ended" }), "progress");
+  assert.equal(sections.activitySection({ kind: "unknown" }), "progress");
+});
+
+test("each Activity section shows one kind of object, the same one Board's matching panel lists", () => {
+  assert.equal(sections.activitySection({ kind: "mention", reason: "mention" }), "mentions");
+  assert.equal(sections.activitySection({ kind: "mention", reason: "mention-all" }), "mentions");
+  assert.equal(sections.activitySection({ kind: "mention", reason: "decision-request" }), "mentions");
+  assert.equal(sections.activitySection({ category: "mention-candidate" }), "mentions");
+  assert.equal(sections.activitySection({ category: "decision-request-candidate" }), "mentions");
+  assert.equal(sections.activitySection({ kind: "comment", reason: "comment-mention" }), "discussions");
+  assert.equal(sections.activitySection({ kind: "comment", reason: "comment-mention-all" }), "discussions");
+  assert.equal(sections.activitySection({ kind: "comment", reason: "replied-to-you" }), "discussions");
+  assert.equal(sections.activitySection({ category: "comment-mention" }), "discussions");
+  for (const kind of ["assignment", "task", "decision"]) assert.equal(sections.activitySection({ kind }), "progress", kind);
+  for (const kind of ["edit", "summary"]) assert.equal(sections.activitySection({ kind }), "edits", kind);
+  for (const kind of ["message", "agent", "release", "notice"]) assert.equal(sections.activitySection({ kind }), "notices", kind);
+  assert.deepEqual({ ...sections.BOARD_PANELS }, { tasks: "tasks", decisions: "decisions", reviews: "reviews", mentions: "mentions", posts: "discussions", notices: "notices" });
+  for (const id of [...sections.TODO_SECTIONS, ...sections.ACTIVITY_SECTIONS]) assert.ok(sections.SECTION_INFO[id]?.label && sections.SECTION_INFO[id].describe, id);
+});
+
+test("a document review is a task to-do, as Board lists the document task under Tasks", () => {
+  assert.equal(sections.todoSection({ kind: "task", category: "document-review" }), "tasks");
+});
+
+test("the panes renamed in 0.1.0 keep the folds and heights this device saved under their earlier names", () => {
+  assert.equal(sections.legacyPaneOf("discussions"), "comments");
+  assert.equal(sections.legacyPaneOf("progress"), "updates");
+  assert.equal(sections.legacyPaneOf("notices"), "");
 });

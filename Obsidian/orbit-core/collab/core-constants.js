@@ -6,6 +6,8 @@ const { place, recordAt, monthFolder } = require("./store-layout");
 const { PERMISSIONS, assertCanEdit, canEdit } = require("./permissions");
 const { validateAnchor } = require("./comment-anchor");
 const { OPTIONS: REVIEW_OPTIONS } = require("./review-state");
+const agentIdentity = () => require("./agent-identity");
+const commentRecords = () => require("./comment-records");
 
 const ROOT_OF = () => place("events");
 const LEGACY_ROOT = ".orbit-collab/events";
@@ -54,7 +56,7 @@ const FIELDS = {
   decision: ["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt", "status", "outcome", "rationale", "taskId", "priority", "permission", "editors", "links"],
   ballot: ["decisionId", "choices", "otherText", "withdrawn"],
   reaction: ["commentId", "value"],
-  comment: ["taskId", "text", "deleted", "decisionId", "parentId", "documentId", "anchor", "resolved"],
+  comment: ["taskId", "text", "deleted", "decisionId", "parentId", "documentId", "anchor", "resolved", "authors", "agent", "origin", "range"],
   view: ["name", "filters", "groupBy", "sortBy"],
 };
 
@@ -70,7 +72,9 @@ const RECHECK_FIELDS = Object.freeze(["title", "options", "mode", "allowOther"])
 const TALLY_FIELDS = Object.freeze(["options", "mode", "allowOther", "eligible", "quorum", "closesAt"]);
 const EXTENSION_DAYS = 3;
 const MAX_EXTENSIONS = 3, VOTE_GRACE_MS = 2 * 60 * 1000;
-const frozenFields = kind => kind === "ballot" ? ["decisionId"] : kind === "reaction" ? ["commentId"] : kind === "comment" ? ["taskId", "decisionId", "documentId", "parentId"] : [];
+const frozenFields = kind => kind === "ballot" ? ["decisionId"] : kind === "reaction" ? ["commentId"] : kind === "comment" ? ["taskId", "decisionId", "documentId", "parentId", "origin"] : [];
+const authorshipFields = kind => kind === "comment" ? commentRecords().AUTHORSHIP_FIELDS : [];
+const sameList = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, index) => item === b[index]);
 const OPTION_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const LINK_RELATIONS = Object.freeze({ task: ["link"], page: ["link"], decision: ["supersedes", "follows", "related"] });
 const MAX_LINKS = 50;
@@ -92,7 +96,7 @@ const VERIFY_SAMPLE_FILES = 8, VERIFY_SAMPLE_EVERY = 8;
 async function inBatches(items, size, work) { for (let at = 0; at < items.length; at += size) await Promise.all(items.slice(at, at + size).map(work)); }
 const plain = (value) => value !== null && typeof value === "object" && !Array.isArray(value)
   && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
-function ensure(condition, message) { if (!condition) throw new Error(message); }
+function ensure(condition, message) { if (!condition) throw Object.assign(new Error(message), { code: "INVALID_ARGUMENT" }); }
 
 function text(value, max, name, nonempty = false) {
   ensure(typeof value === "string" && value.length <= max && !value.includes("\0") && (!nonempty || value.trim().length > 0), `Invalid ${name}.`);
@@ -134,7 +138,7 @@ function validId(kind, id) {
 function validateFields(kind, values, full = false) {
   ensure(has(FIELDS, kind) && plain(values), "Unknown record kind or invalid fields.");
   ensure(Object.keys(values).every((key) => key === "owner" || FIELDS[kind].includes(key)), "Unknown record field. Update the plugin instead of dropping data.");
-  if (full) ensure(["owner", ...FIELDS[kind].filter(key => !has(OPTIONAL[kind] || {}, key))].every((key) => has(values, key)), `Incomplete ${kind} record.`);
+  if (full) ensure(["owner", ...FIELDS[kind].filter(key => !has(OPTIONAL[kind] || {}, key) && !(kind === "comment" && [...commentRecords().AUTHORSHIP_FIELDS, ...commentRecords().PLACEMENT_FIELDS].includes(key)))].every((key) => has(values, key)), `Incomplete ${kind} record.`);
   for (const [key, value] of Object.entries(values)) {
     if (key === "owner") ensure(validLogin(value), "Invalid owner.");
     else if (["label", "name", "title"].includes(key)) text(value, key === "title" ? RECORD_TITLE_MAX_CHARS : 120, key, true);
@@ -151,6 +155,10 @@ function validateFields(kind, values, full = false) {
     else if (key === "due") ensure(value === "" || date(value), "Invalid due date.");
     else if (key === "note") ensure(value === "" || safeNotePath(value), "Unsafe linked note path.");
     else if (key === "anchor") { if (value !== null) validateAnchor(value); }
+    else if (key === "authors") ensure(sameList(agentIdentity().normalizeAuthors(value), value), "Invalid comment authors.");
+    else if (key === "agent") { const agent = agentIdentity().normalizeAgent(value); ensure(Boolean(agent) && Object.keys(value).length === 2 && agent.harness === value.harness && agent.model === value.model, "Invalid comment agent."); }
+    else if (key === "origin") commentRecords().validateOrigin(value);
+    else if (key === "range") commentRecords().validateRange(value);
     else if (key === "commentId") ensure(typeof value === "string" && UUID.test(value), "Invalid commentId.");
     else if (key === "value") ensure(["like", "dislike", "neutral"].includes(value), "Invalid reaction value.");
     else if (["taskId", "decisionId", "documentId"].includes(key)) ensure((value === "" && kind !== "ballot") || (typeof value === "string" && UUID.test(value)), `Invalid ${key}.`);
@@ -180,10 +188,17 @@ function validateFields(kind, values, full = false) {
     }
   }
   if (kind === "decision" && full) ensure(!values.outcome || values.options.some((item) => item.id === values.outcome) || (values.allowOther && values.outcome === "other"), "Outcome is not an option.");
+  if (kind === "comment") {
+    ensure(!has(values, "agent") || has(values, "authors"), "An agent's comment names its authors.");
+    const writer = has(values, "authors") ? values.authors[values.authors.length - 1] : "";
+    if (has(values, "authors")) ensure(writer !== agentIdentity().AGENT_AUTHOR && sameList(values.authors, agentIdentity().authorsFor(writer, has(values, "agent") ? values.agent : null)), "Authors are the writer, with the agent first for agent content.");
+  }
   if (kind === "comment" && full) {
     ensure([values.taskId, values.decisionId, values.documentId].filter(Boolean).length === 1, "A comment must belong to exactly one task, decision or document.");
     ensure(!values.parentId || (!values.anchor && !values.resolved), "Only a root comment can have an anchor or resolved state.");
     ensure(values.documentId && !values.parentId ? Boolean(values.anchor) : !values.anchor, "Only a document root must have an anchor.");
+    if (has(values, "authors")) ensure(values.authors[values.authors.length - 1] === values.owner, "A comment's authors end with its writer.");
+    ensure(!has(values, "range") || (values.documentId && !values.parentId && values.anchor?.kind === "range"), "Only a document root with a range anchor has a range.");
   }
 }
 
@@ -298,7 +313,7 @@ function project(kind, id, events) {
           : { values: {}, conflicts: {} };
         ensure(canTransitionReviewDecision(ancestorValues, event.actor, event.patch, ancestorConflicts), `Only the owner may write ${kind} history.`);
       } else {
-        ensure(event.actor === owner || (admin && (kind !== "comment" || Object.keys(event.patch).every((field) => field === "resolved"))), `Only the owner may write ${kind} history.`);
+        ensure(event.actor === owner || (admin && (kind !== "comment" || Object.keys(event.patch).every((field) => field === "resolved" || authorshipFields(kind).includes(field)))), `Only the owner may write ${kind} history.`);
       }
     }
     if (kind === "member") ensure(id === event.actor, "Member identity mismatch.");
@@ -362,7 +377,7 @@ function reduceSnapshot(kind, ordered, children, include) {
   const values = {};
   const conflicts = {};
   for (const field of ["owner", ...FIELDS[kind]]) {
-    const latest = ordered.filter((event) => has(event.patch, field) && !below.get(event.id).has(field));
+    const latest = authorshipFields(kind).includes(field) ? ordered.filter((event) => !event.parents.length && has(event.patch, field)) : ordered.filter((event) => has(event.patch, field) && !below.get(event.id).has(field));
     const distinct = new Set(latest.map((event) => stable(event.patch[field])));
     if (distinct.size === 1) values[field] = clone(latest[0].patch[field]);
     else if (distinct.size > 1) conflicts[field] = latest.sort((a, b) => a.id.localeCompare(b.id)).map((event) => ({ value: clone(event.patch[field]), event: event.id, actor: event.actor, at: event.at }));

@@ -122,7 +122,7 @@ pnpm --dir Obsidian/orbit-collab-core test
 
 The test command checks that the committed bundles match their sources and runs the offline suites of both cores and all ten plugins in one run ([development conventions](Obsidian/orbit-collab-core/docs/development.md#testing-rules)).
 
-Use each plugin's installer only for an authorized vault. The GitHub Release carries each plugin's `main.js`, `manifest.json` and `styles.css`; there is no Community Plugins listing.
+Use the installers only for an authorized vault. From 0.1.0 a release carries one-step installers: download `orbit-installer-macos-linux.zip` or `orbit-installer-windows.zip` from the release page, unpack it and open **Install-Orbit.command** (macOS), **Install-Orbit.cmd** (Windows) or `install.sh` (Linux). It chooses the vault from those that Obsidian knows, verifies every download against the release's `SHA256SUMS` before it writes, keeps each plugin's `data.json`, needs no administrator rights and restores the vault when a step fails ([details](Obsidian/orbit-collab-core/README.md#build-install-and-distribution)). The release also carries each plugin's built files as `<plugin id>-<version>.zip`; there is no Community Plugins listing.
 
 ### Orbit Personal
 

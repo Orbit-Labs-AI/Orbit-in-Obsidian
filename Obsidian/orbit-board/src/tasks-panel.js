@@ -14,6 +14,7 @@ const {
 } = require("./ui");
 const { warmRecord, linkedDecisions } = require("./decisions-panel");
 const { deletedDocument } = require("../../orbit-core/collab/notification-links");
+const { taskPlace } = require("../../orbit-collab-core/relevance");
 const { NATURAL } = require("./view-options");
 
 const INTERACTIVE = "a, button, input, select, textarea, label, summary, .orbit-board-discussion-slot, .internal-link, .external-link, .tag, .orbit-person";
@@ -1098,7 +1099,7 @@ const tasksPanel = {
   },
 
   openCard(task) {
-    return taskLocation(task) && !task.source?.managed ? openTaskLocation(this.plugin, task) : this.plugin.openTask(task.id);
+    return taskPlace(task) !== "details" ? openTaskLocation(this.plugin, task) : this.plugin.openTask(task.id);
   },
 
   useManualOrder(message, render = false) {

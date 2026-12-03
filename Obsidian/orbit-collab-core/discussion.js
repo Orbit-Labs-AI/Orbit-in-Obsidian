@@ -20,6 +20,10 @@ const THREAD_CATALOGS = Object.freeze([
 let catalogList = null;
 const threadCatalogs = () => (catalogList ||= THREAD_CATALOGS.map(load => load()));
 const loadingKit = () => require("../orbit-core/ui/loading");
+const agentTags = () => require("./agent-tags");
+function attributionOf(api, record) {
+  try { return api?.comments?.attribution?.(record) || null; } catch { return null; }
+}
 registerCatalogs([() => require("../orbit-core/locales/shared/loading"), ...THREAD_CATALOGS]);
 
 const TOPIC_KINDS = { task: "task", mention: "task", request: "task", decision: "decision", document: "document" };
@@ -195,7 +199,7 @@ function renderDiscussion(parent, options = {}) {
   if (!topicKind) throw new Error("Invalid discussion context.");
   prepareLanguage(app);
   const draftStore = drafts instanceof Map ? drafts : (fallbackDrafts.get(app) || (() => { const store = new Map(); if (app && typeof app === "object") fallbackDrafts.set(app, store); return store; })());
-  const peek = Number.isInteger(options.peek) && options.peek >= 0 ? options.peek : 1;
+  const peek = Number.isInteger(options.peek) && options.peek >= 0 ? options.peek : 1, pinRoot = options.pinRoot === true;
   const foldStyle = FOLD_STYLES.includes(options.foldStyle) ? options.foldStyle : "summary";
   const foldedByDefault = options.collapsed !== false;
   const key = `${topicKind}:${topicId}`;
@@ -828,6 +832,7 @@ function renderDiscussion(parent, options = {}) {
     const pinned = new Set([draft.parentId, draft.editId, draft.confirm?.id].filter(Boolean));
     const latest = new Set(live.map((entry, index) => [entry, index]).sort(([a, i], [b, j]) => createdAt(b.record).localeCompare(createdAt(a.record)) || j - i)
       .slice(0, peek).map(([entry]) => entry.record.id));
+    if (pinRoot) { const first = live.find(entry => entry.depth === 0); if (first) latest.add(first.record.id); }
     const foldable = foldStyle !== "none" && live.length > Math.max(peek, 1);
     const foldedNow = foldable && isFolded() && order.every(entry => !pinned.has(entry.record.id) || latest.has(entry.record.id));
     const hiddenReplies = new Set(), moreAfter = new Map();
@@ -880,13 +885,14 @@ function renderDiscussion(parent, options = {}) {
       detail = [layout.undo.get(id)?.mode || "", manage, base.readOnly, layout.lifecycleAllowed, purgeAllowed, conflicted(record), confirming, confirming ? layout.liveReplies(record) : 0];
     } else {
       const editing = own && !base.readOnly && draft.editId === id, cut = layout.detached(record), origin = layout.originOf(record);
-      row.editing = editing; row.cut = cut; row.origin = origin;
+      const attribution = attributionOf(base.api, record);
+      row.editing = editing; row.cut = cut; row.origin = origin; row.attribution = attribution;
       row.replies = (own || manage) ? layout.liveReplies(record) : 0;
       detail = [record.heads, Object.keys(record.conflicts || {}), record.values.text, login, labelOf(base.members, login), base.colors.get(login) ?? null,
         depth > 0 && parentRecord ? [layout.kindOf(parentRecord), labelOf(base.members, parentRecord.values.owner)] : null, createdAt(record),
         (record.history || []).slice(1).some(event => Object.hasOwn(event?.patch || {}, "text")), Boolean(origin?.values.resolved), cut, editing,
         draft.confirm?.id === id, row.replies, base.writable, base.readOnly, own, manage, base.access.admin, layout.lifecycleAllowed, purgeAllowed,
-        base.topicKey, reactionKey(base.api, record, base.actor)];
+        base.topicKey, reactionKey(base.api, record, base.actor), attribution ? [attribution.authors, attribution.agent.harness, attribution.agent.model] : null];
     }
     return { key: id, sig: JSON.stringify([shared, detail]), build: () => buildRow(row, base, layout) };
   }
@@ -985,7 +991,8 @@ function renderDiscussion(parent, options = {}) {
     try { api?.renderPerson?.(avatar, login, { members }); } catch {}
     state.live = true;
     const meta = node(main, "div", "orbit-discussion-meta");
-    node(meta, "span", "orbit-discussion-author-name").textContent = labelOf(members, login);
+    if (row.attribution) agentTags().renderAgentTags(meta, { agent: row.attribution.agent, authors: row.attribution.authors, members, className: "orbit-discussion-agent" });
+    else node(meta, "span", "orbit-discussion-author-name").textContent = labelOf(members, login);
     if (depth > 0 && parentRecord) node(meta, "span", "orbit-discussion-reply-to").textContent = `↳ ${layout.kindOf(parentRecord) === "live" ? labelOf(members, parentRecord.values.owner) : t("Deleted comment")}`;
     const at = createdAt(record);
     if (at && Number.isFinite(Date.parse(at))) {

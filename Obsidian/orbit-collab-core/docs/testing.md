@@ -17,6 +17,8 @@ Obsidian. Every run builds its own environment in the system temp folder and rem
 - Debug ports 9350–9359 must be free. Device *i* uses port 9350 + *i*, and the harness refuses to start on a busy port.
   `ORBIT_E2E_PORT_BASE=<port>` (1024 to 65520) moves the block of ten ports, so two runs in separate environments, or a
   run and the [guide's screenshots](#screenshots-for-the-members-guide), can work at the same time.
+- A run shows no window and takes no focus ([how the hosts are isolated](#how-the-hosts-are-isolated)).
+  `ORBIT_E2E_VISIBLE=1` leaves the windows on screen for a person who wants to watch.
 
 ## Running
 
@@ -176,8 +178,7 @@ server: it replaces Orbit Projects' API with a stub that answers from "its cache
 
 ## How the hosts are isolated
 
-`e2e/host.mjs` starts one Obsidian per device with `open -n -g`, so the window stays in the background and does not
-take focus. Each instance gets:
+`e2e/host.mjs` starts one Obsidian per device with `open -n -g -j`. Each instance gets:
 
 - the device's HOME, which keeps it off `~/.obsidian-cli.sock` and the user's settings;
 - `--user-data-dir=<device>/userdata`, `--use-mock-keychain` (no keychain prompt) and its own
@@ -187,6 +188,20 @@ The harness opens the vault from the starter window with `ipcRenderer.sendSync('
 you trust the author of this vault?" dialog. It then enables the plugins and drives the vault window through CDP:
 `Runtime.evaluate` with `awaitPromise`, `Input.insertText` for typing, and `Page.captureScreenshot`. Focus emulation
 keeps editors working while the window is in the background.
+
+A test host shows no window and never becomes the active application. Launching in the background is not enough:
+Obsidian shows each window itself, and showing a window activates the application, which took the keyboard focus from
+the application the user was working in. So, before the first window is shown, the harness installs a small script in
+the host's main process (through `@electron/remote` and `vm.runInThisContext`). The script sets the opacity of every
+window to 0, makes the windows ignore the mouse, hides the application, makes `BrowserWindow.show()` show without
+activating and `focus()` do nothing, and treats every window that the instance creates later (the vault window,
+Settings, pop-out windows) the same way. It leaves the activation policy alone on purpose: macOS force-quits an
+application that is neither regular nor allowed in the background after about 30 seconds (Background Task
+Management), which ended the hosts of two earlier versions of this script. The page does not notice any of it:
+`document.visibilityState` stays `visible`, `document.hasFocus()` stays true, frames run at the display's rate,
+transitions and observers fire, timers are not throttled, and `Page.captureScreenshot` returns the full picture, so
+the scenarios that take screenshots run hidden as well. With `ORBIT_E2E_VISIBLE=1` the windows stay on screen, and a
+host takes the focus whenever one of its windows opens.
 
 Obsidian 1.15 opens its Settings in a separate window when community plugins are turned on. While that window is open
 it is the active window, and every dialog and menu opens there instead of in the vault window, which is why dialogs
