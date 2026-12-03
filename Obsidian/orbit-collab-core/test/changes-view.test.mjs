@@ -430,6 +430,17 @@ describe("rules of the changes view", () => {
     await view.onClose();
   });
 
+  it("a row's span whose first edit sits on a merge still selects every change from its start to its end", async () => {
+    const history = linearHistory({ editors: ["alice", "carol", "carol"] });
+    history.commits()[2].parents = ["d".repeat(40)];
+    const h = harness({ files: ["Plan.md"], git: fakeGit(history) });
+    const caller = { path: "Plan.md", base: sha(2), head: sha(4), editor: "carol", at: new Date(Date.UTC(2026, 10, 1, 3)).toISOString() };
+    const view = await h.open({ path: "Plan.md", since: 0, change: caller });
+    assert.equal(view.range, "all");
+    assert.deepEqual(view.selected, [`${sha(3)}:${sha(4)}:Plan.md`, `${"d".repeat(40)}:${sha(3)}:Plan.md`]);
+    await view.onClose();
+  });
+
   it("a change from a caller is found by its newest commit and selected; one the history lacks is shown as it came", async () => {
     const history = linearHistory({ editors: ["alice", "carol", "alice"] });
     const h = harness({ files: ["Plan.md"], git: fakeGit(history) });
