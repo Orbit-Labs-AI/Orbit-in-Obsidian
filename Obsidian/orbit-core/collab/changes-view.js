@@ -376,7 +376,8 @@ class ChangesView extends ItemView {
       run = [pick];
       for (let next = byHead.get(pick.base); next && !run.includes(next) && !covered(); next = byHead.get(next.base)) { run.push(next); if (next.base === wanted.base) break; }
       if (run.at(-1).base !== wanted.base && !covered()) {
-        const real = all.filter(change => !change.extra), from = real.indexOf(pick), to = real.findIndex(change => change.head === wanted.base);
+        const real = all.filter(change => !change.extra), from = real.indexOf(pick), first = real.findIndex(change => change.base === wanted.base);
+        const to = first >= 0 ? first + 1 : real.findIndex(change => change.head === wanted.base);
         run = from >= 0 && to > from ? real.slice(from, to) : null;
       }
     }

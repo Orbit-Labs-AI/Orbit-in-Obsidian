@@ -438,6 +438,10 @@ describe("rules of the changes view", () => {
     const view = await h.open({ path: "Plan.md", since: 0, change: caller });
     assert.equal(view.range, "all");
     assert.deepEqual(view.selected, [`${sha(3)}:${sha(4)}:Plan.md`, `${"d".repeat(40)}:${sha(3)}:Plan.md`]);
+    const fromMerge = { ...caller, base: "d".repeat(40) };
+    await view.setState({ path: "Plan.md", since: 0, change: fromMerge }, {});
+    await settle();
+    assert.deepEqual(view.selected, [`${sha(3)}:${sha(4)}:Plan.md`, `${"d".repeat(40)}:${sha(3)}:Plan.md`], "a span that starts at the merge itself selects the same edits");
     await view.onClose();
   });
 

@@ -57,14 +57,11 @@ export default {
       return view?.getViewType?.() === 'orbit-changes' && view.selected?.length ? { path: view.path, selected: [...view.selected] } : null;
     }, PAGE), { tries: 30, waitMs: 500 });
     if (!opened) ctx.note(`changes view: ${await bob.eval(() => JSON.stringify(window.app.workspace.getLeavesOfType('orbit-changes').map(leaf => ({ path: leaf.view?.path, selected: leaf.view?.selected, all: leaf.view?.all?.length ?? null, wanted: leaf.view?.wanted ? leaf.view.wanted.head : null, state: leaf.getViewState().state }))))} · active ${await bob.eval(() => window.app.workspace.activeLeaf?.view?.getViewType?.() || '')}`);
-    const links = new Map((opened?.selected || []).map(key => key.split(':')).filter(parts => parts[2] === PAGE).map(([from, to]) => [to, from]));
-    let reached = '';
-    for (const to of links.keys()) if (await versionAt(to) === 2) { reached = to; break; }
-    const walked = [];
-    for (let step = 0; step < 8 && reached && links.has(reached) && await versionAt(reached) !== 0; step++) { walked.push(await versionAt(reached)); reached = links.get(reached); }
-    const start = reached ? await versionAt(reached) : -1;
-    ctx.check('the row opens the page\'s edit history at the change: the selection runs from the page before maint\'s first edit, through the first, to the page after his second', Boolean(opened) && opened.path === PAGE && walked[0] === 2 && walked.includes(1) && start === 0,
-      { opened, walked, start, written: { base, mid, last } });
+    const steps = [];
+    for (const key of opened?.selected || []) { const [from, to, path] = key.split(':'); if (path === PAGE) steps.push([await versionAt(from), await versionAt(to)]); }
+    if (!steps.some(([from]) => from === 0)) ctx.note(`history: ${await bob.eval(page => { const view = window.app.workspace.getLeavesOfType('orbit-changes').map(leaf => leaf.view).find(item => item?.path === page); return JSON.stringify((view?.all || []).slice(0, 8).map(change => `${change.base.slice(0, 8)}>${change.head.slice(0, 8)}${change.extra ? '*' : ''}`)); }, PAGE)} · log: ${(await git(bobDevice, ['log', '--format=%h %p', '-n', '8', '--', PAGE])).replace(/\n/g, ' | ')}`);
+    ctx.check('the row opens the page\'s edit history at the change: the selection holds the first edit (page before it to page after it) and the second (to the page after it), whatever merges lie between', Boolean(opened) && opened.path === PAGE
+      && (steps.some(([from, to]) => from === 0 && to === 2) || (steps.some(([from, to]) => from === 0 && to === 1) && steps.some(([from, to]) => from === 1 && to === 2))), { opened, steps, written: { base, mid, last } });
     await afterFrames(bob, 4);
     await ctx.shot(bob, 'edit-history');
   },
