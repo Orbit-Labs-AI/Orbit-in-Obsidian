@@ -208,3 +208,32 @@ describe("held records are decided from the same load", () => {
     assert.equal(alice.heldRecord("task", ghost), null);
   });
 });
+
+describe("a vote this build cannot read", () => {
+  it("a first vote written by a newer build makes the decision incomplete on this build, and complete once the build knows the field; a lone vote in a name that is not in its key holds nothing", async () => {
+    const vault = memoryVault(), alice = journalOn(vault, "alice");
+    await alice.refresh();
+    const decisionId = newId(), now = Date.UTC(2026, 11, 3);
+    await alice.mutate("decision", decisionId, decision({ quorum: 1 }));
+    await alice.mutate("ballot", decisionId + "--alice", { decisionId, choices: ["a"], otherText: "", withdrawn: false });
+    const vote = { schema: 1, id: newId(), entity: "ballot", entityId: decisionId + "--bob", actor: "bob", at: new Date(now).toISOString(), parents: [], patch: { decisionId, choices: ["b"], otherText: "", withdrawn: false, owner: "bob", futureField: true } };
+    const forged = { ...vote, id: newId(), entityId: decisionId + "--carol", actor: "mallory" };
+    vault.put(eventFile(vote), eventText(vote));
+    vault.put(eventFile(forged), eventText(forged));
+    await alice.refresh();
+    assert.ok(alice.heldRecord("ballot", decisionId + "--bob"), "the newer build's first vote holds its ballot");
+    assert.equal(alice.heldRecord("ballot", decisionId + "--carol"), null);
+    assert.ok(alice.held().ignored.some(entry => entry.path === eventFile(forged)), "a vote in a name not in its key is set aside");
+    assert.equal(heldBallotsOf(alice.held(), decisionId), 1);
+    const before = tallyDecision(alice.get("decision", decisionId), alice.list("ballot"), now, { held: heldBallotsOf(alice.held(), decisionId) });
+    assert.equal(before.result.incomplete, true);
+    assert.equal(before.result.winner, undefined);
+    const known = { ...vote, patch: { decisionId, choices: ["b"], otherText: "", withdrawn: false, owner: "bob" } };
+    vault.put(eventFile(vote), eventText(known));
+    await alice.refresh();
+    assert.equal(heldBallotsOf(alice.held(), decisionId), 0, JSON.stringify(alice.held().records));
+    const after = tallyDecision(alice.get("decision", decisionId), alice.list("ballot"), now, { held: heldBallotsOf(alice.held(), decisionId) });
+    assert.equal(after.result.incomplete, undefined);
+    assert.equal(after.voters, 2);
+  });
+});

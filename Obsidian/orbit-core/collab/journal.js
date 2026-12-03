@@ -1178,6 +1178,14 @@ class Journal {
       } else if (target === records) errors.push({ path: ROOT_OF(), message: `${key}: ${result.error}` });
     }
     for (const [key, pending] of waiting) {
+      const [kind, id] = splitKey(key);
+      if (kind === "ballot" && !held.keys.has(key)) {
+        const holding = pending.filter((entry) => entitledBy(kind, id, entry.actor, null));
+        for (const entry of pending) if (!holding.includes(entry)) held.ignored.push({ path: entry.path, reason: NOT_ENTITLED });
+        listWaiting(key, holding);
+        for (const entry of holding) { this.holdKey(held, key, entry.kind, entry.reason, entry.path); for (const ref of entry.refs) held.refs.add(ref); }
+        continue;
+      }
       listWaiting(key, pending);
       if (held.keys.has(key)) for (const entry of pending) this.holdKey(held, key, entry.kind, entry.reason, entry.path);
     }
