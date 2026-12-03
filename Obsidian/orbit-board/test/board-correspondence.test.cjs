@@ -100,7 +100,7 @@ test("the message board lists announcements, messages to me and what I or my age
   const groups = [...f.view.board.querySelectorAll(".orbit-ui-group")].map(group => group.dataset.group);
   assert.deepEqual(groups, ["everyone", "direct", "sent"]);
   const row = id => [...f.view.board.querySelectorAll(".orbit-board-notice")].find(node => node.dataset.notice === id);
-  assert.deepEqual([...row("n2").querySelectorAll(".orbit-agent-tags .orbit-ui-chip")].map(chip => chip.textContent), ["@Claude Code/Opus 5.5", "@Agent", "@carol"]);
+  assert.deepEqual([...row("n2").querySelectorAll(".orbit-ui-agent-tags .orbit-ui-chip")].map(chip => chip.textContent), ["@Claude Code/Opus 5.5", "@Agent", "@carol"]);
   assert.equal(row("n1").classList.contains("is-unread"), true);
   assert.equal(row("n3").querySelector('[data-action="withdraw"]') !== null, true, "the sender can withdraw");
   assert.equal(row("n1").querySelector('[data-action="withdraw"]'), null, "nobody else can");

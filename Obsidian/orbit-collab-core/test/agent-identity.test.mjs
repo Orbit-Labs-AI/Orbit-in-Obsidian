@@ -76,4 +76,18 @@ describe("agent identity on records (contract C1)", () => {
     assert.equal(renderAgentTags(parent, { agent: null, operator: "alice" }), null);
     assert.match(hueHex(212), /^#[0-9a-f]{6}$/);
   });
+
+  it("draws content that names the agent in its authors but carries no agent object, as an earlier request writes it, as @Agent and its operator", () => {
+    assert.deepEqual(agentTags(null, ["agent", "bob"]).map(tag => [tag.kind, tag.text]), [["agent", "@Agent"], ["operator", "@bob"]]);
+    assert.equal(agentLine(null, ["agent", "bob"]), "@Agent @bob");
+    assert.deepEqual(agentTags(null, ["bob"]), []);
+    const doc = documentFixture();
+    const parent = doc.createElement("div");
+    const row = renderAgentTags(parent, { agent: null, authors: ["agent", "bob"] });
+    assert.deepEqual(row.children.map(chip => chip.dataset.agentTag), ["agent", "operator"]);
+    assert.equal(row.getAttribute("aria-label"), "Written by an agent for @bob");
+    assert.equal(renderAgentTags(parent, { agent: null, authors: ["bob"] }), null);
+    const named = renderAgentTags(parent, { agent: { harness: "Claude Code", model: "Opus 5.5" }, authors: ["agent", "bob"] });
+    assert.equal(named.children[0].title, "@Claude Code/Opus 5.5");
+  });
 });

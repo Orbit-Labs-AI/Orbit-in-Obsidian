@@ -20,9 +20,11 @@ test("a notice an agent writes belongs to the agent and its operator, with the o
   assert.deepEqual([...notices.createNotice({ id: ID, at: AT, by: "bob", to: ["*"], body: "Lunch at noon" }).authors], ["bob"]);
 });
 
-test("the agent object is two short display labels without line breaks or @, and the caller never chooses the member", () => {
-  for (const agent of [{ harness: "Claude", model: "" }, { harness: "Claude\nCode", model: "Opus" }, { harness: "@alice", model: "Opus" }, { harness: "x".repeat(41), model: "Opus" }, { harness: "Claude", model: "Opus", login: "alice" }]) {
-    assert.throws(() => notices.createNotice({ id: ID, at: AT, by: "bob", agent, to: ["*"], body: "Hi" }), /agent must be/);
+test("the agent object follows the shared rule of contract C1, two texts without line breaks, control or format characters or @, and the caller never chooses the member", () => {
+  for (const agent of [{ harness: "Claude", model: "" }, { harness: "Claude\nCode", model: "Opus" }, { harness: "@alice", model: "Opus" }, { harness: "x".repeat(41), model: "Opus" }, { harness: "Claude", model: "Opus", login: "alice" },
+    { harness: "Claude\u{200B}", model: "Opus" }, { harness: "Claude\u{202E}edoC", model: "Opus" }, { harness: "Claude\u{FF20}", model: "Opus" }]) {
+    assert.throws(() => notices.createNotice({ id: ID, at: AT, by: "bob", agent, to: ["*"], body: "Hi" }), error => error.code === "INVALID_ARGUMENT" && /Name the agent as \{harness, model\}/.test(error.message), JSON.stringify(agent));
+    assert.equal(notices.validNotice(base({ authors: ["agent", "bob"], agent }), `${ID}.json`), null, JSON.stringify(agent));
   }
   assert.equal(notices.validNotice(base({ authors: ["agent", "alice"] }), `${ID}.json`), null, "authors must name the sender");
   assert.equal(notices.validNotice(base({ authors: ["agent", "agent", "bob"] }), `${ID}.json`), null);

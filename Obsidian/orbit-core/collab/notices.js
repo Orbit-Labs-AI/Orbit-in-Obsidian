@@ -1,14 +1,13 @@
 "use strict";
 
 const { validLogin } = require("../runtime/login");
+const { AGENT_AUTHOR, normalizeAgent, validateAgent } = require("./agent-identity");
 const { safePath } = require("../storage/vault-paths");
 
 const NOTICE_SCHEMA = 1;
 const EVERYONE = "*";
-const AGENT_AUTHOR = "agent";
 const NOTICE_TITLE_MAX = 120;
 const NOTICE_BODY_MAX = 2000;
-const NOTICE_LABEL_MAX = 40;
 const NOTICE_RECIPIENTS_MAX = 50;
 const NOTICE_REFERENCES_MAX = 20;
 const NOTICE_BYTES_MAX = 16384;
@@ -24,16 +23,6 @@ const LINE_BREAK = /[\r\n\u{2028}\u{2029}]/u;
 
 const plain = value => Boolean(value) && typeof value === "object" && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype;
 const isoTime = value => typeof value === "string" && value.length <= 40 && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/.test(value) && Number.isFinite(Date.parse(value));
-
-function agentLabel(value) {
-  if (!plain(value) || Object.keys(value).sort().join(",") !== "harness,model") return null;
-  const label = text => (typeof text === "string" ? text.trim() : "");
-  const harness = label(value.harness), model = label(value.model);
-  for (const part of [harness, model]) {
-    if (!part || part.length > NOTICE_LABEL_MAX || CONTROL.test(part) || LINE_BREAK.test(part) || part.includes("@")) return null;
-  }
-  return { harness, model };
-}
 
 function authorsOf(by, agent) {
   return agent ? [AGENT_AUTHOR, by] : [by];
@@ -75,7 +64,7 @@ function validNotice(value, fileName = "") {
   if (!plain(value) || Object.keys(value).some(key => !NOTICE_KEYS.includes(key)) || value.schema !== NOTICE_SCHEMA) return null;
   if (typeof value.id !== "string" || !NOTICE_ID.test(value.id) || (fileName && fileName !== `${value.id}.json`)) return null;
   if (!isoTime(value.at) || !validLogin(value.by)) return null;
-  const agent = value.agent === undefined ? null : agentLabel(value.agent);
+  const agent = value.agent === undefined ? null : normalizeAgent(value.agent);
   if (value.agent !== undefined && !agent) return null;
   const named = Array.isArray(value.authors) && value.authors.includes(AGENT_AUTHOR);
   if (!validAuthors(value.authors, value.by, named) || (agent && !named)) return null;
@@ -95,8 +84,7 @@ function validNotice(value, fileName = "") {
 
 function createNotice({ id, at, by, agent = null, byAgent = false, to, title = "", body, paths, tasks, decisions, key, days = NOTICE_SHOWN_DAYS }) {
   if (!validLogin(by)) throw new Error("A notice needs the sender's login.");
-  const label = agent === null || agent === undefined ? null : agentLabel(agent);
-  if (agent !== null && agent !== undefined && !label) throw new Error(`agent must be { harness, model }: two short labels of at most ${NOTICE_LABEL_MAX} characters each, without line breaks or "@".`);
+  const label = agent === null || agent === undefined ? null : validateAgent(agent);
   const list = recipients(to);
   if (!list) throw new Error(`to must be ["*"] for everyone, or 1–${NOTICE_RECIPIENTS_MAX} member logins.`);
   const cleanTitle = titleText(title);
@@ -122,7 +110,7 @@ const notifies = (notice, login) => addressedTo(notice, login) && (!sentBy(notic
 const prunable = (notice, login, now) => sentBy(notice, login) && now - shownUntil(notice) > NOTICE_PRUNE_AFTER_DAYS * DAY_MS;
 
 module.exports = {
-  NOTICE_SCHEMA, EVERYONE, AGENT_AUTHOR, NOTICE_TITLE_MAX, NOTICE_BODY_MAX, NOTICE_LABEL_MAX, NOTICE_RECIPIENTS_MAX, NOTICE_REFERENCES_MAX, NOTICE_BYTES_MAX,
+  NOTICE_SCHEMA, EVERYONE, AGENT_AUTHOR, NOTICE_TITLE_MAX, NOTICE_BODY_MAX, NOTICE_RECIPIENTS_MAX, NOTICE_REFERENCES_MAX, NOTICE_BYTES_MAX,
   NOTICE_SHOWN_DAYS, NOTICE_SHOWN_MAX_DAYS, NOTICE_PRUNE_AFTER_DAYS, NOTICE_KEYS,
-  agentLabel, authorsOf, validNotice, createNotice, shownUntil, fromAgent, forEveryone, addressedTo, sentBy, notifies, prunable,
+  authorsOf, validNotice, createNotice, shownUntil, fromAgent, forEveryone, addressedTo, sentBy, notifies, prunable,
 };

@@ -81,8 +81,8 @@ const memberAuthors = authors => (Array.isArray(authors) ? authors.filter(login 
 
 function agentTags(agent, operators = "") {
   const known = normalizeAgent(agent);
-  if (!known) return [];
-  const tags = [{ kind: "model", text: `@${known.harness}/${known.model}` }, { kind: "agent", text: "@Agent" }];
+  if (!known && !agentAuthored(operators)) return [];
+  const tags = [...(known ? [{ kind: "model", text: `@${known.harness}/${known.model}` }] : []), { kind: "agent", text: "@Agent" }];
   const people = Array.isArray(operators) ? memberAuthors(operators) : typeof operators === "string" && operators && validLogin(operators) && operators !== AGENT_AUTHOR ? [operators] : [];
   for (const login of people) tags.push({ kind: "operator", text: `@${login}`, login });
   return tags;

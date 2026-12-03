@@ -110,6 +110,8 @@ module.exports = Object.assign(
     "This item changed during your action. Review it before deleting.": "操作期间该内容已有改动。请先查看最新内容再删除。",
     "Written by the agent {agent} for @{login}": "由智能体 {agent} 代 @{login} 撰写",
     "Written by the agent {agent}": "由智能体 {agent} 撰写",
+    "Written by an agent for @{login}": "Agent 代 @{login} 撰写",
+    "Written by an agent": "Agent 撰写",
     "Update Orbit Comments to use this request.": "请先更新 Orbit Comments，再使用此请求。"
   },
 );

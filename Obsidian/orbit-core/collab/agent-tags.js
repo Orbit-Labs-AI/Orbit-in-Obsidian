@@ -2,7 +2,8 @@
 
 const { chip } = require("../ui/controls");
 const { personColor } = require("./person-style");
-const { agentTags, agentLabel, memberAuthors } = require("./agent-identity");
+const { AGENT_AUTHOR, agentTags, agentLabel, agentAuthored, memberAuthors } = require("./agent-identity");
+const { validLogin } = require("../runtime/login");
 const { t } = require("../runtime/i18n");
 
 const TAG_TONES = Object.freeze({ model: "blue", agent: "purple" });
@@ -16,21 +17,23 @@ function hueHex(hue) {
 
 function agentTagsLabel(agent, operators = "") {
   const label = agentLabel(agent);
-  if (!label) return "";
-  const people = Array.isArray(operators) ? memberAuthors(operators) : operators ? [operators] : [];
-  return people.length ? t("Written by the agent {agent} for @{login}", { agent: label, login: people.join(", @") }) : t("Written by the agent {agent}", { agent: label });
+  if (!label && !agentAuthored(operators)) return "";
+  const people = Array.isArray(operators) ? memberAuthors(operators) : validLogin(operators) && operators !== AGENT_AUTHOR ? [operators] : [];
+  const login = people.join(", @");
+  if (!label) return people.length ? t("Written by an agent for @{login}", { login }) : t("Written by an agent");
+  return people.length ? t("Written by the agent {agent} for @{login}", { agent: label, login }) : t("Written by the agent {agent}", { agent: label });
 }
 
 function renderAgentTags(parent, { agent, authors = null, operator = "", members, size = "s", className = "" } = {}) {
-  const tags = agentTags(agent, Array.isArray(authors) ? authors : operator);
+  const source = Array.isArray(authors) ? authors : operator, tags = agentTags(agent, source);
   if (!tags.length || !parent?.ownerDocument) return null;
   const row = parent.ownerDocument.createElement("span");
   row.className = className ? `orbit-ui-agent-tags ${className}` : "orbit-ui-agent-tags";
   row.setAttribute("role", "group");
-  row.setAttribute("aria-label", agentTagsLabel(agent, tags.filter(tag => tag.kind === "operator").map(tag => tag.login)));
+  row.setAttribute("aria-label", agentTagsLabel(agent, source));
   parent.appendChild(row);
   for (const tag of tags) {
-    const options = tag.kind === "operator" ? { text: tag.text, size, hex: hueHex(personColor(tag.login, members)) } : { text: tag.text, size, tone: TAG_TONES[tag.kind] };
+    const options = tag.kind === "operator" ? { text: tag.text, size, hex: hueHex(personColor(tag.login, members)) } : { text: tag.text, size, tone: TAG_TONES[tag.kind], title: tag.kind === "model" ? tag.text : "" };
     const element = chip(row, options);
     element.dataset.agentTag = tag.kind;
     if (tag.kind === "operator") element.dataset.orbitLogin = tag.login;
