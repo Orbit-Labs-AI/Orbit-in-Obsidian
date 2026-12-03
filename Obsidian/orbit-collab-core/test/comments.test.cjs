@@ -329,3 +329,16 @@ test("after a rename comment.query, comment.threads and comment.thread give the 
   assert.deepEqual(paths(await f.comments.thread(first.id)), [renamed]);
   f.comments.dispose();
 });
+
+test("a page that left as one file and came back as another, as Git brings an archive and a restore to the other device, takes its thread back", async () => {
+  const f = fixture(), first = await root(f), page = first.values.anchor.path, raw = f.files.get(page), archived = `Archive/${page}`;
+  await f.comments.refresh(); assert.equal(f.comments.location(first.id).status, "attached");
+  f.objects.delete(page); f.files.delete(page); f.put(archived, raw);
+  await f.workspace.scan(); await f.comments.refresh();
+  assert.notEqual(f.comments.location(first.id).status, "attached");
+  f.objects.delete(archived); f.files.delete(archived); f.put(page, raw);
+  await f.workspace.scan(); await f.comments.refresh();
+  assert.equal(f.comments.location(first.id).status, "attached");
+  assert.equal(f.comments.location(first.id).path, page);
+  f.comments.dispose();
+});

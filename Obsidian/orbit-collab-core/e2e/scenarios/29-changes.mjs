@@ -28,7 +28,7 @@ const STEPS = [
 ];
 
 async function writeHistory(ctx) {
-  const env = ctx.env, home = ctx.device('maint').home, dir = path.join(env.root, 'changes-history'), now = Date.now(), heads = [];
+  const env = ctx.env, home = ctx.device('maint').home, now = Date.now(), dir = path.join(env.root, `changes-history-${now}`), heads = [];
   await gitRaw(env.root, ['clone', '-q', '--branch', 'collab', env.remote, dir], home);
   let lines = [];
   for (const [login, ago, edit] of STEPS) {
@@ -42,7 +42,10 @@ async function writeHistory(ctx) {
       { GIT_AUTHOR_NAME: login, GIT_AUTHOR_EMAIL: noreply(login), GIT_AUTHOR_DATE: date, GIT_COMMITTER_NAME: login, GIT_COMMITTER_EMAIL: noreply(login), GIT_COMMITTER_DATE: date });
     heads.push({ login, ago, sha: (await gitRaw(dir, ['rev-parse', 'HEAD'], home)).trim() });
   }
-  await gitRaw(dir, ['push', '-q', 'origin', 'collab'], home);
+  for (let attempt = 0; !(await gitRaw(dir, ['push', '-q', 'origin', 'collab'], home).then(() => true, () => false)); attempt++) {
+    if (attempt >= 4) throw new Error('the remote kept moving: the edit history could not be pushed');
+    await gitRaw(dir, ['-c', 'commit.gpgsign=false', 'pull', '-q', '--no-rebase', '--no-edit', 'origin', 'collab'], home);
+  }
   return { heads, text: lines.join('\n') };
 }
 
@@ -141,6 +144,7 @@ export default {
     const errorsBefore = bob1.consoleErrors.length;
     let paused = true;
     ctx.defer(async () => { if (paused) { await resumeSync(maint); await resumeSync(bob1); } });
+    await syncNow(maint); await syncNow(bob1);
     await pauseSync(maint); await pauseSync(bob1);
     const history = await writeHistory(ctx);
     await resumeSync(maint); await resumeSync(bob1);

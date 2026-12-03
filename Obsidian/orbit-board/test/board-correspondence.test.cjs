@@ -252,3 +252,44 @@ test("a review whose verdict this device cannot read says that the review waits 
   assert.ok(row, "the review is listed");
   assert.match(row.textContent, /cannot be read|无法读取/);
 });
+
+test("qa-26: on Related to me the message board's number counts the unread notices it lists under Announcements and Messages to me, never one under Sent, and is Notify's Notices number when Notify gives one", async t => {
+  const f = await tasksFixture(t);
+  const agent = { harness: "Claude Code", model: "Opus 5.5" };
+  const notice = (id, by, to, { read = false, row = `row-${id}`, byAgent = false } = {}) => ({ id, row, path: `Collaboration/notices/2026-12/${id}.json`, mine: by === "alice", everyone: to[0] === "*", agent: byAgent, read, expires: Date.now() + 86400000,
+    record: { schema: 1, id, at: new Date(Date.now() - 60000).toISOString(), by, authors: byAgent ? ["agent", by] : [by], agent: byAgent ? agent : null, to, title: `Notice ${id}`, body: `About ${id}.`, paths: [], tasks: [], decisions: [] } });
+  const items = [notice("n1", "bob", ["*"]), notice("n2", "bob", ["alice"], { read: true }), notice("n3", "alice", ["alice"], { byAgent: true }),
+    notice("n4", "alice", ["*"], { row: "" }), notice("n5", "alice", ["*"], { row: "", read: true, byAgent: true })];
+  let shown = null;
+  f.app.plugins.plugins["orbit-notify"] = { api: { version: 1, sections: () => shown, notices: () => ({ actor: "alice", items }), postNotice: async () => ({}), markRead: async () => ({ updated: 0 }) } };
+  f.view.selectTab("notices", "@me");
+  f.view.drawStaleCounts();
+  const unreadListed = [...f.view.board.querySelectorAll(".orbit-board-notice.is-unread")].filter(row => row.closest(".orbit-ui-group")?.dataset.group !== "sent").map(row => row.dataset.notice).sort();
+  assert.deepEqual(unreadListed, ["n1", "n3"]);
+  assert.equal(countOf(f, "notices"), "2", "a notice without a Notify row is the member's own, listed under Sent, and never counted");
+  shown = sections({}, { notices: 2 });
+  f.app.workspace.trigger("orbit-notify:counts", shown);
+  f.view.drawStaleCounts();
+  assert.equal(countOf(f, "notices"), "2");
+  assert.match(f.view.tabs.get("notices").title, /2/);
+});
+
+test("qa-26: the message board lists Notify's other Notices rows, a release under Announcements, Orbit's own notice under From Orbit and an earlier agent report under Messages to me, opens them through Notify and counts them as it counts notices", async t => {
+  const f = await tasksFixture(t);
+  const opened = [], at = Date.now();
+  const item = (kind, row, fields) => ({ id: `${kind}:${row}`, kind, row, path: "", record: null, body: "", by: "", paths: [], mine: false, everyone: false, agent: false, read: false, open: kind !== "orbit", expires: 0, ...fields });
+  const items = [item("release", "r1", { title: "Orbit 0.1.0", body: "The message board and Notices agree.", by: "bob", at: at - 60000, everyone: true }),
+    item("orbit", "r2", { title: "Orbit could not read the team's history.", at: at - 120000 }),
+    item("report", "r3", { title: "Finished the plan; please review.", by: "alice", at: at - 180000, paths: ["Notes/Plan.md"], mine: true, agent: true, read: true })];
+  f.app.plugins.plugins["orbit-notify"] = { api: { version: 1, sections: () => null, notices: () => ({ actor: "alice", items }), postNotice: async () => ({}), markRead: async () => ({ updated: 0 }),
+    openActivity: async id => { opened.push(id); return null; } } };
+  f.view.selectTab("notices", "@me");
+  f.view.drawStaleCounts();
+  const rows = [...f.view.board.querySelectorAll(".orbit-board-notice")].map(row => [row.closest(".orbit-ui-group")?.dataset.group || "", row.dataset.notice, row.classList.contains("is-unread")]);
+  assert.deepEqual(rows.sort(), [["direct", "report:r3", false], ["everyone", "release:r1", true], ["orbit", "orbit:r2", true]]);
+  assert.equal(countOf(f, "notices"), "2", "the number counts the unread rows it lists");
+  f.view.board.querySelector('.orbit-board-notice[data-notice="release:r1"] [data-action="open"]').click();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(opened, ["r1"], "Open runs the Notify row's own open");
+  assert.equal(f.view.board.querySelector('.orbit-board-notice[data-notice="orbit:r2"] [data-action="open"]'), null, "Orbit's own notice has no Open, as in Notify");
+});

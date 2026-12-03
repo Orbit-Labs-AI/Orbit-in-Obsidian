@@ -61,7 +61,7 @@ class Lists {
   activity(actor) {
     const store = this.store(actor), api = this.provider(), bucket = this.delivery?.state.actors[actor], rev = this.markRevision || 0, memo = this.activityMemo;
     if (memo && memo.actor === actor && memo.bucket === bucket && memo.store === store && memo.api === api && memo.epoch === this.epoch && memo.rev === rev) return memo.rows;
-    const rows = (this.delivery?.inbox(actor) || []).filter(row => this.noticeShown(row)).map(row => ({ ...this.liveRow(row, api), read: this.activityRead(row, store) }));
+    const now = Date.now(), rows = (this.delivery?.inbox(actor) || []).filter(row => this.noticeShown(row, now, actor)).map(row => ({ ...this.liveRow(row, api), read: this.activityRead(row, store) }));
     this.activityMemo = { actor, bucket, store, api, epoch: this.epoch, rev, rows };
     return rows;
   }

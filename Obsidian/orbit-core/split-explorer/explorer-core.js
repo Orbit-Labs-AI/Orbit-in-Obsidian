@@ -2049,6 +2049,8 @@ class SplitExplorerCorePlugin extends Plugin {
           toggle();
         });
         (this.markScopes ||= new Map()).set(view, require('./sections').markKeyScope(this.app, markEl));
+        require('./sections').followLayers(markEl.ownerDocument, [markEl]);
+        this.sections.watchLayers();
       }
       let left = null;
       let prevBtn = null;

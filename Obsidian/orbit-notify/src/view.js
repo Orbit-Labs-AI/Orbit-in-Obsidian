@@ -482,15 +482,19 @@ class ReminderView extends ItemView {
   }
   rowAction(actor, api, error, callback) {
     return event => {
-      const control = event?.currentTarget?.nodeType === 1 ? event.currentTarget : null;
+      const control = event?.currentTarget?.nodeType === 1 ? event.currentTarget : null, row = control?.classList.contains("orbit-notify-row") ? control : null;
+      if (row?.orbitRunning) return row.orbitRunning;
       error.textContent = "";
-      return loading().runBusy(control, async () => {
+      const run = loading().runBusy(row ? null : control, async () => {
         if (!this.plugin.sameIdentity(actor, api)) throw new Error("Identity changed. Refresh before acting on notifications.");
         const result = await callback(control, event?.type ? event : null);
         if (typeof result?.note === "string" && this.alive) this.viewNote = result.note;
         this.plugin.changed();
         if (this.alive) void this.render(true);
       }).catch(failure => { if (this.alive) this.live(error, ".orbit-notify-row-error").textContent = t(failure?.message || "Orbit notifications are unavailable."); });
+      if (!row) return run;
+      row.orbitRunning = run;
+      return run.finally(() => { if (row.orbitRunning === run) row.orbitRunning = null; });
     };
   }
   live(element, selector) {
@@ -548,9 +552,10 @@ class ReminderView extends ItemView {
     const firstPaint = Math.max(1, Math.ceil(INBOX_FIRST_PAINT_ROWS / Math.max(1, plan.filter(([, , open]) => open).length)));
     let opened = 0;
     for (const [id, rows, open] of plan) {
-      const pane = this.panes.get(id);
-      this.paneState(pane, rows.length, open);
+      const pane = this.panes.get(id), emptying = !open && !rows.length && pane.open && (pane.drawn.size > 0 || Boolean(pane.folding));
+      this.paneState(pane, rows.length, open || emptying);
       if (open) { opened++; this.reconcile(pane, rows, data, places.get(id), firstPaint); } else this.clearPane(pane);
+      if (emptying) this.foldWhenLeft(pane);
     }
     this.menus = new Map([...this.panes.values()].flatMap(pane => [...pane.drawn].map(([id, item]) => [id, item.menus])));
     this.box.classList.toggle("is-collapsed", !opened);
@@ -631,6 +636,18 @@ class ReminderView extends ItemView {
     header.count.textContent = String(count); header.element.setAttribute("aria-expanded", String(open));
     if (count) { header.element.removeAttribute("aria-disabled"); header.element.tabIndex = 0; } else { header.element.setAttribute("aria-disabled", "true"); header.element.tabIndex = -1; }
     pane.open = open; pane.total = count;
+  }
+  foldWhenLeft(pane) {
+    if (pane.folding) return;
+    const { nextFrame } = require("../../orbit-core/runtime/frame"), win = pane.el.ownerDocument.defaultView;
+    const step = () => {
+      if (!this.alive || pane.total) { pane.folding = false; return; }
+      if (pane.list.querySelector(".is-leaving")) { nextFrame(win, step); return; }
+      pane.folding = false;
+      this.paneState(pane, 0, false);
+    };
+    pane.folding = true;
+    nextFrame(win, step);
   }
   clearPane(pane) {
     void pane.keyed?.set([]);

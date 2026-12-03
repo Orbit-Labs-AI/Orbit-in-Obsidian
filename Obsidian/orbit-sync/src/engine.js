@@ -165,7 +165,7 @@ function rewritesBinary(attributes) {
   if (attributes.text !== undefined && attributes.text !== "unspecified") return false;
   return ["lf", "crlf"].includes(attributes.eol) || ["set", "input"].includes(attributes.crlf);
 }
-const NAME_CLASH = "A pulled change has a file or folder whose name differs from another only in letter case or form, which Mac and Windows keep as one; nothing was pulled. Remove one of the two names with Git, then sync again.";
+const NAME_CLASH = "A pulled change has two names that differ only in letter case or form, which Mac and Windows keep as one, so nothing was pulled. A maintainer removes one of the two names with Git; this device then syncs again by itself.";
 const nameKey = name => String(name).normalize("NFC").replace(IGNORED_IN_NAMES, "").toLowerCase().replace(/[. ]+$/u, "");
 function shortNameTwin(name, siblings) {
   const match = SHORT_NAME.exec(name);
@@ -245,10 +245,11 @@ class SyncEngine {
     return { ...this.state, skipped: [...this.state.skipped], setAside: [...this.state.setAside], heldAccess: this.state.heldAccess.map(item => ({ ...item, owners: [...item.owners] })),
       accessNotes: (this.state.accessNotes || []).map(item => ({ ...item })), accessError: this.state.accessError ? { ...this.state.accessError } : null,
       waitingMerge: (this.state.waitingMerge || []).map(item => ({ ...item })),
-      crossed: this.state.crossed.map(item => ({ ...item })), running: Boolean(this.running) };
+      crossed: this.state.crossed.map(item => ({ ...item })), nameClashes: (this.state.nameClashes || []).map(item => ({ ...item })), running: Boolean(this.running) };
   }
   set(patch) {
     if (typeof patch.detail === "string" && patch.detail) patch = { ...patch, detail: scrubCredentials(patch.detail) };
+    if (patch.state && patch.state !== "blocked" && patch.state !== "syncing" && patch.nameClashes === undefined && this.state.nameClashes?.length) patch = { ...patch, nameClashes: [] };
     if (Object.keys(patch).every(key => Object.is(this.state[key], patch[key]) || (Array.isArray(patch[key]) && !patch[key].length && Array.isArray(this.state[key]) && !this.state[key].length))) return;
     Object.assign(this.state, patch);
     try { this.hooks.onStatus?.(this.status()); } catch {}
@@ -658,7 +659,7 @@ class SyncEngine {
   async fail(error) {
     if (error?.wait) { this.set({ state: "waiting", message: error.message, detail: error.detail || "" }); return WAIT_RETRY; }
     if (error instanceof SyncStop) {
-      this.set({ state: error.state, message: error.message, detail: error.detail });
+      this.set({ state: error.state, message: error.message, detail: error.detail, nameClashes: error.clashes || [] });
       if (error.state !== "paused") this.record("sync.stopped", { state: error.state, message: error.message, phase: this.phase });
       return error.state === "paused" ? this.pauseDelay() : ERROR_RETRY;
     }
@@ -1326,8 +1327,9 @@ class SyncEngine {
     const incoming = await pullDelta();
     const clashes = await this.pullClashes(repo, incoming);
     if (clashes.length) {
-      try { this.log?.warn?.("sync.pull-name-clash", { count: clashes.length, paths: clashes.slice(0, 20).map(item => item.path) }); } catch {}
-      throw new SyncStop("blocked", NAME_CLASH, clashes.slice(0, 20).map(item => `${item.path} ↔ ${item.with}`).join("\n"));
+      const named = clashes.slice(0, 20).map(item => ({ path: item.path, with: item.with }));
+      try { this.log?.warn?.("sync.pull-name-clash", { count: clashes.length, paths: named.flatMap(item => [item.path, item.with]) }); } catch {}
+      throw Object.assign(new SyncStop("blocked", NAME_CLASH, named.map(item => `${item.path} ↔ ${item.with}`).join("\n")), { clashes: named });
     }
     const session = await this.openEditors(before, target, async () => { const paths = await list(); return [...paths, ...this.heldMoveTargets(new Set(paths))]; });
     const composing = this.composeWait(session);

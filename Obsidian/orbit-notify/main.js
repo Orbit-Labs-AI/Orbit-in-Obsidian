@@ -328,6 +328,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       reviewRequests: () => this.sections()?.reviewRequests || [],
       openReviewRequest: id => this.openReviewRequest(id),
       notices: () => this.noticeBoard(),
+      openActivity: id => this.openActivity(this.provider()?.getActor?.(), id, this.provider()),
       postNotice: input => this.postNotice({ to: input?.to, title: input?.title, body: input?.body, paths: input?.paths, days: input?.days }),
       withdrawNotice: id => this.withdrawNotice(id),
       testBanner: () => this.sendTest(),
@@ -1546,7 +1547,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     releaseKitStyles(this);
   }
 };
-for (const name of ["invalidateNotices", "notices", "readNotices", "noticeOf", "noticeRowOf", "noticeOfAgentRow", "noticeRows", "noticeShown", "ingestNotices", "pruneNotices", "postNotice", "withdrawNotice", "noticeBoard"]) {
+for (const name of ["invalidateNotices", "notices", "readNotices", "noticeOf", "noticeRowOf", "noticeOfAgentRow", "noticeRows", "noticeShown", "ingestNotices", "pruneNotices", "postNotice", "withdrawNotice", "noticeBoard", "noticeItemOf"]) {
   Object.defineProperty(module.exports.prototype, name, { configurable: true, writable: true, value(...args) { return noticesModule().Notices.prototype[name].apply(this, args); } });
 }
 for (const part of [Lists, Navigation, Releases, Bulletin, Stats]) {
@@ -13177,7 +13178,7 @@ function cluster(rows, { foldMinutes = 30, threadMinutes = 5 } = {}) {
   const sorted = [...rows].sort((a, b) => b.at - a.at || byCodeUnits(String(a.id), String(b.id))), last = new Map(), open = new Map(), edits = new Map(), out = [];
   const join = (entry, row) => { entry.rows.push(row); entry.oldest = row.at; entry.unread &&= row.read !== true && lasting(row); };
   for (const row of sorted) {
-    const window = (String(row.group).startsWith("thread:") ? threadMinutes : foldMinutes) * MINUTE, solo = ["notice", "release", "message"].includes(row.kind);
+    const window = (String(row.group).startsWith("thread:") ? threadMinutes : foldMinutes) * MINUTE, solo = ["notice", "release", "message", "agent"].includes(row.kind);
     if (row.kind === "edit" && row.path) {
       const previous = edits.get(row.path);
       if (previous && row.sender && previous.sender === row.sender && (previous.oldest - row.at < window || previous.unread === (row.read !== true))) { join(previous, row); continue; }
@@ -32747,7 +32748,8 @@ module.exports = __orbitUse("orbit-core/ui/windowed-list.js");
 "orbit-notify/src/notices.js": (module, exports) => {
 "use strict";
 const { place, recordAt } = __orbitUse("orbit-collab-core/store-layout.js");
-const { rowId } = __orbitUse("orbit-collab-core/notifications.js");
+const { rowId, activityText } = __orbitUse("orbit-collab-core/notifications.js");
+const { activitySection } = __orbitUse("orbit-collab-core/notify-sections.js");
 const model = () => __orbitUse("orbit-core/collab/notices.js");
 const refusal = (message, code) => Object.assign(new Error(message), { code });
 
@@ -32758,6 +32760,7 @@ const NOTICE_FRESH_MS = 7 * 86400000;
 const NOTICE_PRUNE_EVERY_MS = 86400000;
 const MONTH_FOLDER = /^\d{4}-\d{2}$/;
 const NOTICE_GROUP = "message:";
+const AGENT_NOTICE_GROUP = "agent:notice:";
 const monthKey = time => { const date = new Date(time); return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`; };
 const noticeIdOf = row => (typeof row?.group === "string" && row.group.startsWith(NOTICE_GROUP) ? row.group.slice(NOTICE_GROUP.length) : "");
 
@@ -32819,25 +32822,35 @@ class Notices {
     const at = Date.parse(record.at);
     if (sentBy(record, actor)) {
       const id = rowId(actor, "agent", record.key || record.id), paths = record.paths || [];
-      return { id, group: paths.length ? `agent:page:${paths[0]}` : `agent:${id}`, kind: "agent", reason: "agent-finished", sender: actor, senders: [actor], path: paths[0] || "",
+      return { id, group: `${AGENT_NOTICE_GROUP}${record.id}`, kind: "agent", reason: "agent-finished", sender: actor, senders: [actor], path: paths[0] || "",
         paths: [...paths], decisions: [...(record.decisions || [])], tasks: [...(record.tasks || [])], summary: (record.title || record.body).replace(/\s+/g, " ").slice(0, 200), agent: true, request: true, at, count: 1 };
     }
     return { id: rowId(actor, "message", record.id), group: `${NOTICE_GROUP}${record.id}`, kind: "message", reason: forEveryone(record) ? "notice-everyone" : "notice-you",
       sender: record.by, senders: [record.by], path, agent: fromAgent(record), at, count: 1 };
   }
   noticeOfAgentRow(actor, row) {
-    if (row?.kind !== "agent" || !actor) return null;
-    const { sentBy, fromAgent } = model();
-    return (this.noticesMemo?.list || []).find(({ record }) => sentBy(record, actor) && fromAgent(record) && rowId(actor, "agent", record.key || record.id) === row.id)?.record || null;
+    const memo = this.noticesMemo;
+    if (row?.kind !== "agent" || !actor || !memo) return null;
+    if (memo.agentsOf !== actor) {
+      const { sentBy, fromAgent } = model(), agents = new Map();
+      for (const { record } of memo.list) {
+        if (!sentBy(record, actor) || !fromAgent(record)) continue;
+        const id = rowId(actor, "agent", record.key || record.id);
+        if (!agents.has(id)) agents.set(id, record);
+      }
+      memo.agents = agents; memo.agentsOf = actor;
+    }
+    return memo.agents.get(row.id) || null;
   }
   noticeRows(actor, list, now = Date.now()) {
     const { shownUntil } = model();
     return list.filter(({ record }) => shownUntil(record) > now).map(({ path, record }) => this.noticeRowOf(actor, path, record)).filter(Boolean);
   }
-  noticeShown(row, now = Date.now()) {
-    if (row?.kind !== "message" || !this.noticesMemo) return true;
-    const item = this.noticeOf(row);
-    return Boolean(item) && model().shownUntil(item.record) > now;
+  noticeShown(row, now = Date.now(), actor = row?.sender) {
+    if ((row?.kind !== "message" && row?.kind !== "agent") || !this.noticesMemo) return true;
+    const record = row.kind === "message" ? this.noticeOf(row)?.record : this.noticeOfAgentRow(actor, row);
+    if (!record) return row.kind === "agent" && !String(row.group || "").startsWith(AGENT_NOTICE_GROUP);
+    return model().shownUntil(record) > now;
   }
   async ingestNotices(actor, api, { force = false } = {}) {
     if (!this.delivery) return;
@@ -32901,9 +32914,23 @@ class Notices {
     const items = list.filter(({ record }) => shownUntil(record) > now && (addressedTo(record, actor) || sentBy(record, actor))).map(({ path, record }) => {
       const row = this.noticeRowOf(actor, path, record), mine = sentBy(record, actor);
       const read = row ? this.activityRead({ id: row.id, at: row.at }, store) : true;
-      return { id: record.id, row: row?.id || "", path, record, mine, everyone: forEveryone(record), agent: fromAgent(record), read, expires: shownUntil(record) };
+      return { id: record.id, kind: "notice", row: row?.id || "", path, record, mine, everyone: forEveryone(record), agent: fromAgent(record), read, expires: shownUntil(record) };
     });
+    const listed = new Set(items.map(item => item.row).filter(Boolean));
+    for (const row of this.delivery ? this.activity(actor) : []) {
+      if (listed.has(row.id) || activitySection(row) !== "notices") continue;
+      const item = this.noticeItemOf(row);
+      if (item) items.push(item);
+    }
     return { actor, items };
+  }
+  noticeItemOf(row) {
+    const kind = row.kind === "release" ? "release" : row.kind === "notice" ? "orbit" : row.kind === "agent" ? "report" : "";
+    if (!kind) return null;
+    const release = kind === "release" ? this.releaseOf?.(row.path) || null : null;
+    const title = kind === "release" ? release?.title || "" : kind === "orbit" ? activityText(row, "") : row.summary || "";
+    return { id: `${kind}:${row.id}`, kind, row: row.id, path: row.path || "", record: null, title, body: release?.summary || "", by: kind === "orbit" ? "" : row.sender || "", at: row.at,
+      paths: [...(row.paths || [])], mine: kind === "report", everyone: kind === "release", agent: kind === "report", read: row.read === true, open: kind !== "orbit", expires: 0 };
   }
 }
 
@@ -33613,7 +33640,7 @@ class Lists {
   activity(actor) {
     const store = this.store(actor), api = this.provider(), bucket = this.delivery?.state.actors[actor], rev = this.markRevision || 0, memo = this.activityMemo;
     if (memo && memo.actor === actor && memo.bucket === bucket && memo.store === store && memo.api === api && memo.epoch === this.epoch && memo.rev === rev) return memo.rows;
-    const rows = (this.delivery?.inbox(actor) || []).filter(row => this.noticeShown(row)).map(row => ({ ...this.liveRow(row, api), read: this.activityRead(row, store) }));
+    const now = Date.now(), rows = (this.delivery?.inbox(actor) || []).filter(row => this.noticeShown(row, now, actor)).map(row => ({ ...this.liveRow(row, api), read: this.activityRead(row, store) }));
     this.activityMemo = { actor, bucket, store, api, epoch: this.epoch, rev, rows };
     return rows;
   }
@@ -34461,15 +34488,19 @@ class ReminderView extends ItemView {
   }
   rowAction(actor, api, error, callback) {
     return event => {
-      const control = event?.currentTarget?.nodeType === 1 ? event.currentTarget : null;
+      const control = event?.currentTarget?.nodeType === 1 ? event.currentTarget : null, row = control?.classList.contains("orbit-notify-row") ? control : null;
+      if (row?.orbitRunning) return row.orbitRunning;
       error.textContent = "";
-      return loading().runBusy(control, async () => {
+      const run = loading().runBusy(row ? null : control, async () => {
         if (!this.plugin.sameIdentity(actor, api)) throw new Error("Identity changed. Refresh before acting on notifications.");
         const result = await callback(control, event?.type ? event : null);
         if (typeof result?.note === "string" && this.alive) this.viewNote = result.note;
         this.plugin.changed();
         if (this.alive) void this.render(true);
       }).catch(failure => { if (this.alive) this.live(error, ".orbit-notify-row-error").textContent = t(failure?.message || "Orbit notifications are unavailable."); });
+      if (!row) return run;
+      row.orbitRunning = run;
+      return run.finally(() => { if (row.orbitRunning === run) row.orbitRunning = null; });
     };
   }
   live(element, selector) {
@@ -34527,9 +34558,10 @@ class ReminderView extends ItemView {
     const firstPaint = Math.max(1, Math.ceil(INBOX_FIRST_PAINT_ROWS / Math.max(1, plan.filter(([, , open]) => open).length)));
     let opened = 0;
     for (const [id, rows, open] of plan) {
-      const pane = this.panes.get(id);
-      this.paneState(pane, rows.length, open);
+      const pane = this.panes.get(id), emptying = !open && !rows.length && pane.open && (pane.drawn.size > 0 || Boolean(pane.folding));
+      this.paneState(pane, rows.length, open || emptying);
       if (open) { opened++; this.reconcile(pane, rows, data, places.get(id), firstPaint); } else this.clearPane(pane);
+      if (emptying) this.foldWhenLeft(pane);
     }
     this.menus = new Map([...this.panes.values()].flatMap(pane => [...pane.drawn].map(([id, item]) => [id, item.menus])));
     this.box.classList.toggle("is-collapsed", !opened);
@@ -34610,6 +34642,18 @@ class ReminderView extends ItemView {
     header.count.textContent = String(count); header.element.setAttribute("aria-expanded", String(open));
     if (count) { header.element.removeAttribute("aria-disabled"); header.element.tabIndex = 0; } else { header.element.setAttribute("aria-disabled", "true"); header.element.tabIndex = -1; }
     pane.open = open; pane.total = count;
+  }
+  foldWhenLeft(pane) {
+    if (pane.folding) return;
+    const { nextFrame } = __orbitUse("orbit-core/runtime/frame.js"), win = pane.el.ownerDocument.defaultView;
+    const step = () => {
+      if (!this.alive || pane.total) { pane.folding = false; return; }
+      if (pane.list.querySelector(".is-leaving")) { nextFrame(win, step); return; }
+      pane.folding = false;
+      this.paneState(pane, 0, false);
+    };
+    pane.folding = true;
+    nextFrame(win, step);
   }
   clearPane(pane) {
     void pane.keyed?.set([]);

@@ -13213,6 +13213,12 @@ module.exports = {
   "Saves the current filters, grouping and sort for the whole team; @me means each reader.": "\u4e3a\u5168\u961f\u4fdd\u5b58\u5f53\u524d\u7684\u7b5b\u9009\u3001\u5206\u7ec4\u548c\u6392\u5e8f\uff1b@me \u6307\u6bcf\u4f4d\u67e5\u770b\u8005\u81ea\u5df1\u3002",
   "Announcements": "\u516c\u544a",
   "Messages to me": "\u7ed9\u6211\u7684\u7559\u8a00",
+  "From Orbit": "\u6765\u81ea Orbit",
+  "Orbit": "Orbit",
+  "Release": "\u7248\u672c\u53d1\u5e03",
+  "Orbit notice": "Orbit \u63d0\u793a",
+  "Report": "\u62a5\u544a",
+  "Open": "\u6253\u5f00",
   "Sent": "\u5df2\u53d1\u9001",
   "Unread": "\u672a\u8bfb",
   "From": "\u6765\u81ea",
@@ -24971,7 +24977,9 @@ class CommentsService {
       if (doc && this.validDocument(doc)) return { status: "located", doc };
       const moved = binding.path ? this.movedPath(binding.path) : null, next = moved && moved !== binding.path ? this.workspace.documents.get(moved) : null;
       if (next && this.validDocument(next)) { this.bindings.set(id, { signature, file: next.file, path: next.source.path }); return { status: "located", doc: next }; }
-      return { status: "detached" };
+      if (this.app.vault.getAbstractFileByPath(binding.file?.path) === binding.file) return { status: "detached" };
+      this.bindings.delete(id);
+      return this.locate(id, anchor, docLookup);
     } else {
       const moved = this.workspace.documents.has(anchor.path) ? null : this.movedPath(anchor.path);
       const doc = this.workspace.documents.get(anchor.path) || (moved ? this.workspace.documents.get(moved) : null);

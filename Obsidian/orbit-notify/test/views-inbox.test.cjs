@@ -97,6 +97,66 @@ test("a comment row shows who wrote what on which passage, from the comments rea
   } finally { env.done(); }
 });
 
+test("Reply opens its composer while the card's own click is still opening the thread, and a second click does not open it twice", async () => {
+  const env = await viewsEnv();
+  try {
+    const api = identityApi();
+    api.comments = { revision: () => ({ expectedTopicHeads: ["h-root"], expectedSourceHash: "hash-1" }) };
+    const row = { id: hex(8), group: "thread:root-1", kind: "comment", reason: "comment-mention", sender: "alice", senders: ["alice"], path: "Notes/Plan.md", line: 3,
+      commentId: "comment-2", topicKind: "document", topicId: "root-1", at: Date.now() - 60000, count: 1, read: false };
+    const plugin = inboxPlugin(env, { api, inbox: [row] });
+    const thread = { id: "root-1", path: "Notes/Plan.md", state: "open", deleted: false, heads: ["h-root"], anchor: { quote: "the plan for next week", original: "", headings: ["Plan"], startLine: 12 },
+      comments: [{ id: "root-1", author: "alice", authors: ["alice"], agent: null, body: "Is this right?", createdAt: new Date(Date.now() - 120000).toISOString(), deleted: false, heads: ["h-root"] },
+        { id: "comment-2", author: "alice", authors: ["alice"], agent: null, body: "@reader please check the numbers.", createdAt: new Date(Date.now() - 60000).toISOString(), deleted: false, heads: ["h-2"] }] };
+    let opens = 0, finish = null;
+    env.host.app.plugins.plugins["orbit-comments"] = { api: { version: 1, thread: async id => (id === "root-1" ? structuredClone(thread) : null), threadsRevision: () => "1",
+      open: () => { opens++; return new Promise(resolve => { finish = resolve; }); }, add: async () => ({ ok: true }) } };
+    const view = openView(env, env.ReminderView, plugin);
+    await view.onOpen();
+    await env.advance(2000);
+    const card = view.contentEl.querySelector(".orbit-notify-row.is-comment");
+    env.fire(card, "click", { button: 0 });
+    await env.advance(1500);
+    assert.equal(opens, 1, "a click on the card opens its thread");
+    card.querySelector('[data-action="reply"]').click();
+    assert.ok(card.querySelector(".orbit-notify-composer textarea"), "Reply opens its composer while the thread is still opening");
+    env.fire(card, "click", { button: 0 });
+    await env.advance(500);
+    assert.equal(opens, 1, "a second click while the thread opens does not open it again");
+    finish({ ok: true, status: "attached" });
+    await env.advance(2000);
+    assert.equal(plugin.activity(api.getActor()).find(item => item.id === row.id)?.read, true, "the opened card is read");
+    plugin.setPaneOpen("activity", "read", true); plugin.changed();
+    await env.advance(2000);
+    env.fire(view.contentEl.querySelector(".orbit-notify-row.is-comment"), "click", { button: 0 });
+    await env.advance(500);
+    assert.equal(opens, 2, "once the thread has opened, the card opens it again");
+    finish({ ok: true, status: "attached" });
+    await env.advance(500);
+    await view.onClose();
+  } finally { env.done(); }
+});
+
+test("a pane whose last row is archived folds only after that row has left, so the panes below glide instead of jumping (qa-6)", async () => {
+  const env = await viewsEnv();
+  try {
+    const plugin = inboxPlugin(env, { inbox: [activityRow(1, { kind: "mention" }), activityRow(2)] });
+    const view = openView(env, env.ReminderView, plugin);
+    await view.onOpen();
+    await env.advance(2000);
+    const pane = id => view.contentEl.querySelector(`.orbit-notify-pane[data-pane="${id}"]`);
+    assert.equal(pane("mentions")?.classList.contains("is-folded"), false);
+    pane("mentions").querySelector('[data-action="archive"]').click();
+    await env.drain();
+    assert.equal(pane("mentions").classList.contains("is-folded"), false, "the emptied pane stays open while its last row leaves");
+    assert.equal(pane("mentions").querySelector(".orbit-ui-count")?.textContent, "0");
+    await env.advance(1000);
+    assert.equal(pane("mentions").classList.contains("is-folded"), true, "and folds once the row has left");
+    assert.equal(pane("edits").classList.contains("is-folded"), false);
+    await view.onClose();
+  } finally { env.done(); }
+});
+
 test("a row of an archived page keeps the page's last name as its title and shows the shared Archive chip; a held task's to-do stays open as a placeholder", async () => {
   const env = await viewsEnv();
   try {
