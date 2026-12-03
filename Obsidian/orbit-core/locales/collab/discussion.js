@@ -10,6 +10,7 @@ module.exports = {
   "Reopen": "重新打开",
   "Show all {count} comments": "展开全部 {count} 条评论",
   "Show {count} more replies": "展开其余 {count} 条回复",
+  "Earlier replies: {count}": "还有 {count} 条更早的回复",
   "Send": "发送",
   "Send ({shortcut})": "发送（{shortcut}）",
   "Comment… (Markdown and math supported)": "写评论…（支持 Markdown 和公式）",

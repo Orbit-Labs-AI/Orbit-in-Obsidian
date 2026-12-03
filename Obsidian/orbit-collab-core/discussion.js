@@ -835,6 +835,8 @@ function renderDiscussion(parent, options = {}) {
     if (pinRoot) { const first = live.find(entry => entry.depth === 0); if (first) latest.add(first.record.id); }
     const foldable = foldStyle !== "none" && live.length > Math.max(peek, 1);
     const foldedNow = foldable && isFolded() && order.every(entry => !pinned.has(entry.record.id) || latest.has(entry.record.id));
+    const rootId = live.find(entry => entry.depth === 0)?.record.id || "";
+    const earlier = pinRoot && foldedNow ? live.filter(entry => !latest.has(entry.record.id)).length : 0;
     const hiddenReplies = new Set(), moreAfter = new Map();
     for (let i = 0; i < order.length;) {
       let j = i + 1;
@@ -868,7 +870,7 @@ function renderDiscussion(parent, options = {}) {
     };
     const docRoot = topicKind === "document" ? byId.get(topicId) || api?.get?.("comment", topicId) : null;
     const lifecycleAllowed = base.writable || (topicKind === "document" && base.canHealthy && Boolean(docRoot) && !docRoot.receiptHidden && (docRoot.values?.owner === base.actor || base.access.admin));
-    return { order, live, latest, foldable, foldedNow, hiddenReplies, moreAfter, undo, liveReplies, detached, originOf, lifecycleAllowed, kindOf };
+    return { order, live, latest, foldable, foldedNow, earlier, rootId, hiddenReplies, moreAfter, undo, liveReplies, detached, originOf, lifecycleAllowed, kindOf };
   }
 
   function rowItem(entry, layout, base) {
@@ -1058,6 +1060,16 @@ function renderDiscussion(parent, options = {}) {
       if (draft.confirm?.id === record.id) confirmPanel(state, record, row.replies);
     }
   }
+  function earlierItem(count, rootId) {
+    return { key: "earlier", sig: JSON.stringify([count, language()]), build: () => {
+      const line = kit.button(doc.createElement("div"), { label: t("Earlier replies: {count}", { count }), icon: "chevrons-up-down", variant: "quiet", size: "small",
+        onClick: () => { draft.folded = false; draft.replies = [...new Set([...(draft.replies || []), rootId])]; refresh(); } });
+      line.classList.add("orbit-discussion-earlier");
+      line.setAttribute("aria-expanded", "false");
+      line.remove();
+      return { id: "earlier", el: line, main: null, controls: [], time: null, body: null, edit: null, confirm: null, undo: null, more: null };
+    } };
+  }
   function moreRepliesItem(info) {
     return { key: `more:${info.root}`, sig: JSON.stringify([info.count, language()]), build: () => {
       const more = kit.button(doc.createElement("div"), { label: t("Show {count} more replies", { count: info.count }), icon: "corner-down-right", variant: "link", size: "small",
@@ -1121,13 +1133,14 @@ function renderDiscussion(parent, options = {}) {
       topicKey: topicKind === "document" ? topicHeads.expectedTopicHeads || [] : topicHeads };
     settlePosts(list);
     const layout = threadLayout(api, list, base);
-    fold.hidden = !layout.foldable;
+    fold.hidden = !layout.foldable || (pinRoot && layout.foldedNow);
     root.classList.toggle("is-folded", layout.foldedNow);
     if (layout.foldable) renderFold(layout.foldedNow, layout.live, api, members);
     else foldKey = "";
     const items = [];
     for (const entry of layout.order) {
       items.push(rowItem(entry, layout, base));
+      if (layout.earlier > 0 && entry.record.id === layout.rootId) items.push(earlierItem(layout.earlier, layout.rootId));
       if (!layout.foldedNow && layout.moreAfter.has(entry.record.id)) items.push(moreRepliesItem(layout.moreAfter.get(entry.record.id)));
     }
     const { broken, built } = reconcile(items);
