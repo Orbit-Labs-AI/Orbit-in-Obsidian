@@ -295,7 +295,7 @@ test("qa-26: the message board lists Notify's other Notices rows, a release unde
 });
 
 
-async function realHistory(t, keys) {
+async function realHistory(t, keys, { entries = null, todo = {}, activity = {} } = {}) {
   const f = await createBoardFixture();
   t.after(() => f.cleanup());
   const me = f.plugin.snapshot().actor;
@@ -314,7 +314,7 @@ async function realHistory(t, keys) {
     { topicKind: "task", kind: "task", id: "t-acceptance", title: "Resolved thread with a new reply", record: task("t-acceptance", {}), comments: [comment("c2", "t-acceptance", true)], roots: [{ id: "c2", owner: me, resolved: true }], resolved: true },
   ];
   const requests = [{ id: "r".repeat(64), title: "acme/widgets #3 Add the protocol page", reason: "@maint asks for your review.", sender: "maint" }];
-  const counts = { ...sections({ tasks: keys.tasks.length, decisions: keys.decisions.length, reviews: keys.reviews.length }, { mentions: 2, discussions: 1 }), keys,
+  const counts = { ...sections({ tasks: keys.tasks.length, decisions: keys.decisions.length, reviews: keys.reviews.length, ...todo }, { mentions: 2, discussions: 1, ...activity }), keys, ...(entries ? { entries } : {}),
     rows: { mentions: { "line:Notes/Feed.md:5": ["feed-row"], "task:m-reminder": ["reminder-row"] }, discussions: { "topic:task:t-acceptance": ["c-row-1", "c-row-2"] } } };
   const marked = [];
   f.app.plugins.plugins["orbit-notify"] = { api: { version: 1, sections: () => counts, reviewRequests: () => requests, heldPaths: () => [], openReviewRequest: async () => {}, markRead: async (ids, read) => { marked.push([ids, read]); return { updated: ids.length }; } } };
@@ -392,4 +392,37 @@ test("Discussions on Related to me: a resolved thread with unread comments that 
   f.view.board.querySelector('[data-group="@waiting"] .orbit-board-post').click();
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.deepEqual(marked, [[["c-row-1", "c-row-2"], true]]);
+});
+
+const entryOf = (id, keys, title, kind = "task") => ({ id, keys, kind, title, text: `${title}: a sentence from Orbit Notify`, sender: "bob", at: 1764700000000 + Number(id.slice(1)) });
+test("on Related to me every waiting group draws one card for each row of Notify's set, from Notify's own row when the Board has no item for it, and the tab's number is the number of cards drawn (RC4: Mentions 3, group empty)", async t => {
+  const keys = { tasks: [...REAL_KEYS.tasks, "task:t-elsewhere"], decisions: ["decision:d-packed"], reviews: [...REAL_KEYS.reviews, "page:Notes/Gone.md"],
+    mentions: [...REAL_KEYS.mentions, "topic:document:c-9"], discussions: [...REAL_KEYS.discussions, "topic:document:d-gone"] };
+  const entries = {
+    tasks: [entryOf("e1", ["task:t-acceptance"], "t-acceptance"), entryOf("e2", ["task:t-open"], "t-open"), entryOf("e3", ["task:t-elsewhere"], "A task the Board does not list")],
+    decisions: [entryOf("e4", ["decision:d-packed"], "A packed decision", "decision")],
+    reviews: [entryOf("e5", ["page:Agent/Three.md"], "Three", "page"), entryOf("e6", ["page:Notes/One.md"], "One", "page"), entryOf("e7", [`request:${"r".repeat(64)}`], "PR", "provided"), entryOf("e8", ["page:Notes/Gone.md"], "A page the Board does not list", "page")],
+    mentions: [entryOf("e9", ["line:Notes/Feed.md:5"], "Feed", "mention"), entryOf("e10", ["task:m-reminder"], "Plan", "mention"), entryOf("e11", ["topic:document:c-9"], "A mention in a comment", "comment")],
+    discussions: [entryOf("e12", ["topic:task:t-acceptance"], "Resolved thread", "comment"), entryOf("e13", ["topic:document:d-gone"], "A thread the Board cannot list", "comment")],
+  };
+  const { f } = await realHistory(t, keys, { entries, todo: { tasks: 3, decisions: 1, reviews: 4 }, activity: { mentions: 3, discussions: 2 } });
+  for (const [tab, section, own] of [["tasks", "tasks", 2], ["decisions", "decisions", 0], ["reviews", "reviews", 3], ["mentions", "mentions", 2], ["posts", "discussions", 1]]) {
+    f.view.selectTab(tab, "@me");
+    f.bumpRevision(state => { state.tasks = state.tasks.map(item => ({ ...item, heads: [`${item.heads[0]}+`] })); });
+    f.flushRaf();
+    const group = f.view.board.querySelector('.orbit-ui-group[data-group="@waiting"]');
+    const cards = group ? group.querySelectorAll(".orbit-board-row").length : -1, extra = group ? [...group.querySelectorAll(".orbit-board-entry .orbit-board-title")].map(node => node.textContent) : [];
+    f.view.drawStaleCounts();
+    assert.equal(cards, entries[section].length, `${tab}: one card for every row of Notify's set`);
+    assert.equal(group.querySelector(".orbit-ui-count")?.textContent, String(entries[section].length), `${tab}: the group's number is its cards`);
+    assert.equal(countOf(f, tab), String(entries[section].length), `${tab}: the tab's number is the group's`);
+    assert.equal(extra.length, entries[section].length - own, `${tab}: the rows the Board has no item for are drawn from Notify's own row`);
+    assert.equal(group.querySelector(".orbit-board-group-note"), null, `${tab}: no empty-group line above cards`);
+  }
+  const opened = [];
+  f.app.plugins.plugins["orbit-notify"].api.openItem = async id => { opened.push(id); };
+  f.view.selectTab("mentions", "@me"); f.flushRaf();
+  f.view.board.querySelector('.orbit-ui-group[data-group="@waiting"] .orbit-board-entry').click();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(opened, ["e11"], "a card drawn from Notify's row opens that row through Notify");
 });

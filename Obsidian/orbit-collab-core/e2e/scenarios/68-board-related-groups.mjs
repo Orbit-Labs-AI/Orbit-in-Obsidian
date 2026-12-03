@@ -18,6 +18,7 @@ const related = (host, tab, side) => host.eval(async (tab, side) => {
   const root = view.containerEl, waiting = root.querySelector('.orbit-ui-group[data-group="@waiting"]');
   const groups = [...root.querySelectorAll('.orbit-board .orbit-ui-group, .orbit-ui-group')].map(group => ({ key: group.dataset.group || '', title: group.querySelector('.orbit-ui-group-title')?.textContent || '', count: group.querySelector('.orbit-ui-count')?.textContent || '' }));
   return { tab: Number(view.tabs.get(tab)?.querySelector('.orbit-ui-count')?.textContent || 0), waiting: waiting ? Number(waiting.querySelector('.orbit-ui-count')?.textContent || 0) : null,
+    cards: waiting ? waiting.querySelectorAll('.orbit-board-row').length : null, fromNotify: waiting ? [...waiting.querySelectorAll('.orbit-board-entry .orbit-board-title')].map(node => node.textContent) : [],
     note: waiting?.querySelector('.orbit-board-group-note')?.textContent || '', groups: [...new Map(groups.map(group => [group.key + group.title, group])).values()], sections: notify.api.sections() };
 }, tab, side);
 
@@ -83,8 +84,9 @@ export default {
         ctx.check('留言板: the tab\'s number is Notify\'s Notices number', Boolean(read) && read.tab === notifyCount, read && { tab: read.tab, notify: notifyCount });
         continue;
       }
-      ctx.check(`${tab}: Waiting for me is the first group, its size is Notify's ${section} number and the tab shows it`, Boolean(read) && read.groups[0]?.key === '@waiting' && read.waiting === notifyCount && read.tab === notifyCount,
-        read && { tab: read.tab, waiting: read.waiting, notify: notifyCount, note: read.note, groups: read.groups.map(group => `${group.key}:${group.title}:${group.count}`) });
+      ctx.check(`${tab}: Waiting for me is the first group, it draws a card for every row Notify's ${section} number counts, and the tab shows that number`,
+        Boolean(read) && read.groups[0]?.key === '@waiting' && read.waiting === notifyCount && read.tab === notifyCount && read.cards === Math.min(notifyCount, 30),
+        read && { tab: read.tab, waiting: read.waiting, cards: read.cards, notify: notifyCount, note: read.note, fromNotify: read.fromNotify, groups: read.groups.map(group => `${group.key}:${group.title}:${group.count}`) });
     }
     if (review) await bob.eval(async id => { await window.app.plugins.plugins['orbit-notify'].api.restore([id]); return true; }, review.id);
   },

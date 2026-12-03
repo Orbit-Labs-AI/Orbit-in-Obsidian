@@ -231,8 +231,11 @@ const decisionsPanel = {
     const next = Math.min(...[...this.decisionStates.values()].map(wakeAt).filter(time => time > now));
     if (Number.isFinite(next)) this.decisionTimer = setTimeout(() => { this.decisionCache = null; this.refreshSafely?.(true); }, Math.min(next - now + 50, 2147483647));
     const waitingKeys = this.state.filters.assignee === "@me" ? this.notifyKeys?.("decisions", snapshot) || null : null, waits = record => Boolean(waitingKeys?.has(`decision:${record.id}`));
+    const { notifyEntries, joinWaiting, withEntries } = require("./waiting"), decisionEntries = waitingKeys ? notifyEntries(this, "decisions", snapshot) : null;
+    let waitingRecords = records.filter(waits), extraEntries = [];
+    if (decisionEntries) { const joined = joinWaiting(decisionEntries, waitingRecords, record => [`decision:${record.id}`]); waitingRecords = joined.items; extraEntries = joined.entries; }
     const groups = waitingKeys ? [
-      ["@waiting", "Waiting for me", records.filter(waits), "inbox"],
+      ["@waiting", "Waiting for me", waitingRecords, "inbox"],
       ["active", "Open and answered", live.filter(record => !waits(record) && !done(record)), "vote"],
       ["closed", "Closed", live.filter(record => !waits(record) && done(record)), "circle-check"],
       ["archived", "Archived", archived.filter(record => !waits(record)), "archive"],
@@ -247,7 +250,7 @@ const decisionsPanel = {
     const canArchive = typeof this.plugin.provider()?.archive === "function", isAdmin = adminState(app).admin;
     const memberLabels = new Map((snapshot.members || []).map(m => [m.id, m.values?.label || ""]));
     const olderCount = narrowed ? 0 : older;
-    const groupSpecs = !records.length && !older && !waitingKeys ? [] : groups.flatMap(([id, label, items, icon]) => {
+    const built = !records.length && !older && !waitingKeys ? [] : groups.flatMap(([id, label, items, icon]) => {
       const showOlder = id === "closed" && older, nothing = id === "@waiting" && !items.length;
       if (!items.length && !showOlder && !nothing) return [];
       const order = id === "archived" ? (a, b) => String(b.archived?.at || "").localeCompare(String(a.archived?.at || "")) || byTitle(a, b)
@@ -286,6 +289,7 @@ const decisionsPanel = {
         tailSig: nothing ? JSON.stringify(["nothing", lang]) : showOlder ? JSON.stringify([olderCount, narrowed, lang]) : "",
       }];
     });
+    const groupSpecs = built.map(spec => (spec.datasetGroup === "@waiting" ? withEntries(spec, extraEntries, this) : spec));
     syncPanelGroups(this, {
       mode: "decisions", cols: "20px minmax(0, 1fr) 188px 52px 64px", compact, className: "is-decisions",
       groups: groupSpecs,

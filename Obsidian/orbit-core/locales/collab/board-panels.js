@@ -3,6 +3,9 @@
 module.exports = {
   "Dismiss": "关闭提示",
   "Related to me": "与我相关",
+  "Orbit notifications": "Orbit 通知",
+  "Open item": "打开条目",
+  "Untitled": "未命名",
   "This board link names an unknown list.": "此看板链接指定了不存在的列表。",
   "Section": "章节",
   "List": "列表",

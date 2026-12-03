@@ -19,6 +19,7 @@ const { taskPlace } = require("../../orbit-collab-core/relevance");
 const { NATURAL } = require("./view-options");
 
 const sectionInfo = () => require("../../orbit-collab-core/notify-sections").SECTION_INFO;
+const waitingModule = () => require("./waiting");
 const WAITING_TASK_GROUPS = Object.freeze([["@waiting", "Waiting for me", "inbox"], ["@others", "In progress or waiting for others", "loader"], ["@done", "Done", "circle-check"], ["@archived", "Archived", "archive"]]);
 const INTERACTIVE = "a, button, input, select, textarea, label, summary, .orbit-board-discussion-slot, .internal-link, .external-link, .tag, .orbit-person";
 const INTO = 0.5;
@@ -209,9 +210,10 @@ const tasksPanel = {
     const shown = layer ? tasks.map(record => layer.apply(record.id, record)) : tasks;
     pruneEditMirror(this);
     const waiting = !flat && this.state.filters.assignee === "@me" ? this.notifyKeys?.("tasks", snapshot) || null : null;
-    const entries = waiting ? WAITING_TASK_GROUPS : flat ? [["", "", null]] : this.groupEntries(snapshot, true, shown);
+    const entries = waiting ? waitingModule().notifyEntries(this, "tasks", snapshot) : null;
+    const groupEntries = waiting ? WAITING_TASK_GROUPS : flat ? [["", "", null]] : this.groupEntries(snapshot, true, shown);
     const buckets = new Map();
-    for (let i = 0; i < entries.length; i++) buckets.set(entries[i][0], []);
+    for (let i = 0; i < groupEntries.length; i++) buckets.set(groupEntries[i][0], []);
     for (let i = 0; i < shown.length; i++) {
       const task = shown[i];
       if (waiting) {
@@ -240,7 +242,14 @@ const tasksPanel = {
         buckets.get(task.values[field] || "")?.push(task);
       }
     }
-    return entries.map(([key, label, icon]) => {
+    let extra = [];
+    if (entries) {
+      const joined = waitingModule().joinWaiting(entries, buckets.get("@waiting"), task => [`task:${task.id}`]);
+      buckets.get("@others").push(...buckets.get("@waiting").filter(task => !joined.items.includes(task)));
+      buckets.set("@waiting", joined.items);
+      extra = joined.entries;
+    }
+    return groupEntries.map(([key, label, icon]) => {
       const other = !flat && field === "assignee" && key === OTHER_ASSIGNEES;
       const records = buckets.get(key) || [];
       const ids = new Set(), childCount = new Map(), siblings = new Map();
@@ -263,8 +272,11 @@ const tasksPanel = {
           parent: !depth && record.values.parentId && record.values.parentId !== record.id ? all.get(record.values.parentId) || null : null });
         if (folded) hiddenBelow = depth;
       }
-      if (waiting) return { key, name: t(label), icon, other: true, fixed: true, history: key === "@done" || key === "@archived", items, count: records.length,
-        note: key === "@waiting" && !records.length ? t("Nothing waits for you here.") : "", tip: key === "@waiting" ? t(sectionInfo().tasks.describe) : "" };
+      if (waiting) {
+        const notes = key === "@waiting" ? extra.map(entry => ({ record: { id: waitingModule().entryKey(entry), values: {}, heads: [] }, entry, depth: 0, children: 0, folded: false, groupKey: key, siblings: [], parent: null })) : [];
+        return { key, name: t(label), icon, other: true, fixed: true, history: key === "@done" || key === "@archived", items: [...items, ...notes], count: records.length + notes.length,
+          note: key === "@waiting" && !records.length && !notes.length ? t("Nothing waits for you here.") : "", tip: key === "@waiting" ? t(sectionInfo().tasks.describe) : "" };
+      }
       return { key, name: flat ? "" : this.groupName(key, label), icon, other, items, count: records.length };
     });
   },
@@ -436,6 +448,7 @@ const tasksPanel = {
   },
 
   rowSignature(item, ctx) {
+    if (item.entry) { item.model = null; return waitingModule().entrySig(item.entry); }
     item.model = this.rowModel(item, ctx);
     return JSON.stringify(item.model);
   },
@@ -496,6 +509,7 @@ const tasksPanel = {
   },
 
   makeTaskRow(body, item, ctx) {
+    if (item.entry) { const node = waitingModule().renderEntryRow(this, body, item.entry); node.orbitItem = item; return node; }
     const row = kit.el(body, "div", "orbit-ui-row is-action orbit-board-row orbit-board-task-row");
     row.setAttribute("role", ctx.layout === "table" ? "row" : "listitem"); row.tabIndex = 0;
     row.dataset.action = "open-task";
@@ -533,6 +547,7 @@ const tasksPanel = {
   },
 
   fillTaskRow(row, item, ctx) {
+    if (item.entry) { waitingModule().fillEntryRow(this, row, item.entry); row.orbitItem = item; return; }
     keepFocus(row, () => this.drawTaskRow(row, item, ctx));
   },
 
