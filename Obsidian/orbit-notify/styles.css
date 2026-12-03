@@ -27,7 +27,7 @@ body .workspace-leaf-content .view-content.orbit-notify-inbox { padding: 0; over
 .orbit-notify-pane-header .orbit-ui-count { height: 16px; min-width: 18px; padding: 0 5px; font-size: 10.5px; }
 .orbit-notify-rows { position: relative; display: block; }
 .orbit-notify-rows > .orbit-notify-row + .orbit-notify-row { margin-block-start: 2px; }
-.orbit-notify-row.is-leaving { position: absolute; inset-inline: 0; z-index: 1; margin-block-start: 0; background: var(--orbit-notify-bg); pointer-events: none; }
+.orbit-notify-row.is-leaving { pointer-events: none; }
 
 .orbit-notify-row { position: relative; display: flex; gap: 10px; min-width: 0; padding: 10px var(--orbit-ui-inset, 12px) 12px; border-radius: 8px; cursor: pointer; transition: background-color var(--orbit-ui-feedback) var(--orbit-ui-ease, ease); }
 .orbit-notify-row.is-snapshot { cursor: default; }

@@ -131,7 +131,7 @@ class ReminderView extends ItemView {
     this.records = new WeakMap(); this.banners = new Map(); this.loads = null; this.openedAt = 0; this.hasLive = false;
     this.startShown = ""; this.startSkeleton = null; this.startProgress = null; this.snapshotStore = null; this.relabelNeeded = false;
     this.panes = new Map(); this.tabBoxes = new Map(); this.slots = new WeakMap(); this.measuring = new Set(); this.renders = { running: 0, waiting: [] };
-    this.shown = null; this.viewNote = "";
+    this.viewNote = "";
     this.scrolled = 0; this.gripping = false; this.stalled = 0;
   }
   getViewType() { return VIEW; }
@@ -177,7 +177,7 @@ class ReminderView extends ItemView {
   }
   relabel() {
     this.relabelNeeded = false;
-    this.resetPanes(); this.banners.clear(); this.shown = null; this.shownApi = null; this.data = null;
+    this.resetPanes(); this.banners.clear(); this.shownApi = null; this.data = null;
     this.endStart(); this.startShown = "";
     this.shell = null; this.contentEl.replaceChildren();
   }
@@ -215,7 +215,7 @@ class ReminderView extends ItemView {
       if (!open) continue;
       opened++;
       pane.keyed ||= this.rowList(pane);
-      void pane.keyed.set(entry.rows.map(row => ({ id: row.id, sig: "stored", stored: row })));
+      void pane.keyed.set(entry.rows.map(row => ({ id: row.id, key: `stored:${row.id}`, sig: "stored", stored: row })));
     }
     box.classList.toggle("is-collapsed", !opened);
     this.inert(box);
@@ -452,7 +452,7 @@ class ReminderView extends ItemView {
     this.viewError = "";
     return loading().runBusy(control?.nodeType === 1 ? control : null, () => task())
       .catch(error => { if (this.alive) this.viewError = error?.message || "Orbit notifications are unavailable."; })
-      .finally(() => this.queue());
+      .finally(() => { if (this.alive) void this.render(true); });
   }
   rowAction(actor, api, error, callback) {
     return event => {
@@ -463,6 +463,7 @@ class ReminderView extends ItemView {
         const result = await callback(control, event?.type ? event : null);
         if (typeof result?.note === "string" && this.alive) this.viewNote = result.note;
         this.plugin.changed();
+        if (this.alive) void this.render(true);
       }).catch(failure => { if (this.alive) this.live(error, ".orbit-notify-row-error").textContent = t(failure?.message || "Orbit notifications are unavailable."); });
     };
   }
@@ -471,12 +472,6 @@ class ReminderView extends ItemView {
     const id = element.closest?.(".orbit-notify-row")?.dataset.id;
     const row = id && [...(this.shell?.list.querySelectorAll(".orbit-notify-row") || [])].find(item => item.dataset.id === id);
     return row?.querySelector(selector) || element;
-  }
-  sections(data) {
-    const map = new Map();
-    if (data.tab === "todo") { for (const row of data.todo || []) map.set(row.id, todoSection(row)); for (const row of data.archived || []) map.set(row.id, "archived"); }
-    else for (const row of data.activity || []) map.set(row.id, row.read ? "read" : activitySection(row));
-    return map;
   }
   renderList(shell, data) {
     const list = shell.list, doc = list.ownerDocument;
@@ -522,9 +517,6 @@ class ReminderView extends ItemView {
     }
     const active = doc.activeElement, focus = list.contains(active) ? this.focusPoint(list, active) : null;
     const places = this.places(list), top = list.scrollTop, groups = this.groups(data);
-    const sections = this.sections(data), previous = this.shown?.tab === data.tab ? this.shown.sections : null;
-    this.arriving = previous && !reduced(list) ? new Set([...sections].filter(([id, section]) => previous.get(id) !== section).map(([id]) => id)) : null;
-    this.revealing = []; this.drawnSections = sections;
     const plan = [...groups].map(([id, rows]) => [id, rows, rows.length > 0 && this.plugin.paneOpen(data.tab, id, id === PANES[data.tab].last)]);
     const firstPaint = Math.max(1, Math.ceil(INBOX_FIRST_PAINT_ROWS / Math.max(1, plan.filter(([, , open]) => open).length)));
     let opened = 0;
@@ -544,7 +536,6 @@ class ReminderView extends ItemView {
     this.inert(this.box);
     if (top && Math.abs(list.scrollTop - top) > 0.5) list.scrollTop = top;
     this.restore(list, places);
-    this.arrive(list, data.tab);
     if (focus) this.refocus(list, focus);
     this.times(list); this.tick();
     this.sweep();
@@ -638,7 +629,7 @@ class ReminderView extends ItemView {
       if (added) { pane.count += added; pane.fresh += added; }
     } else if (!pane.body.scrollTop) pane.fresh = 0;
     pane.rows = rows; pane.count = Math.min(Math.max(pane.count, Math.min(PAGE, total)), total);
-    const items = rows.slice(0, pane.count).map(row => this.rowItem(row, data));
+    const used = new Set(), items = rows.slice(0, pane.count).map(row => this.rowItem(row, data, used));
     pane.keyed ||= this.rowList(pane);
     const drawing = pane.keyed.set(items, { firstPaint, context: data });
     pane.drawn = this.drawnOf(pane, items);
@@ -648,28 +639,46 @@ class ReminderView extends ItemView {
     return drawing;
   }
   rowList(pane) {
-    const { keyedList, fadeOutRow } = keyed();
-    return keyedList(pane.list, {
-      key: item => item.id,
+    return keyed().keyedList(pane.list, {
+      key: item => item.key,
       sig: item => item.sig,
       create: (item, { context }) => this.createRow(pane, item, context),
       update: (_node, item, { context }) => this.createRow(pane, item, context),
-      discard: (row, key) => this.releaseRow(pane, row, key),
-      exit: (row, done) => fadeOutRow(row, done),
+      discard: (row) => this.releaseRow(pane, row),
+      motion: { followers: () => this.followersOf(pane) },
       keep: INBOX_KEPT_ROWS,
     });
+  }
+  followersOf(pane) {
+    const after = [];
+    for (let node = pane.el.nextElementSibling; node; node = node.nextElementSibling) after.push(node);
+    return after;
   }
   drawnOf(pane, items) {
     const drawn = new Map();
     for (const item of items) {
-      const row = pane.keyed.nodeOf(item.id), record = row && this.records.get(row);
+      const row = pane.keyed.nodeOf(item.key), record = row && this.records.get(row);
       if (record) drawn.set(item.id, record);
     }
     return drawn;
   }
-  rowItem(row, data) {
+  rowKey(row, data) {
+    if (data.tab === "todo") return `todo:${row.id}`;
+    if (row.reminder) {
+      const reminder = row.reminder, source = reminder.commentId ? null : record(data.api, "task", reminder.targetId)?.source;
+      if (reminder.commentId) return `comment:${reminder.commentId}`;
+      return source?.path && Number.isSafeInteger(source.line) ? `mention:${source.path}:${source.line + 1}` : `entry:${row.id}`;
+    }
+    const first = (row.rows || [row]).at(-1);
+    if (first.kind === "comment" && first.commentId) return `comment:${first.commentId}`;
+    if (first.kind === "mention" && first.path && first.line > 0) return `mention:${first.path}:${first.line}`;
+    return `entry:${first.id}`;
+  }
+  rowItem(row, data, used = null) {
     const facts = this.factsOf(row, data);
-    return { id: row.id, row, facts, sig: data.tab === "todo" ? this.todoSignature(row, data, facts) : this.activitySignature(row, data, facts) };
+    let key = this.rowKey(row, data);
+    if (used) { if (used.has(key)) key = `entry:${row.id}`; used.add(key); }
+    return { id: row.id, key, row, facts, sig: data.tab === "todo" ? this.todoSignature(row, data, facts) : this.activitySignature(row, data, facts) };
   }
   factsOf(row, data) {
     if (row.kind === PROVIDED_KIND && data.tab !== "todo") return PROVIDED_FACTS;
@@ -710,15 +719,14 @@ class ReminderView extends ItemView {
     if (record.slot) { this.slots.set(record.slot, record); this.cached(record.slot, item.id); pane.near?.observe(record.slot); }
     pane.drawn.set(item.id, record);
     (this.menus ||= new Map()).set(item.id, menus);
-    if (this.arriving?.has(item.id)) this.revealing?.push(built.node);
     return built.node;
   }
-  releaseRow(pane, row, key) {
+  releaseRow(pane, row) {
     const record = this.records.get(row);
     if (!record) return;
     this.records.delete(row);
     if (record.slot) { pane.near?.unobserve(record.slot); this.slots.delete(record.slot); }
-    if (pane.drawn.get(key) === record) pane.drawn.delete(key);
+    if (pane.drawn.get(record.id) === record) pane.drawn.delete(record.id);
   }
   grow(pane) {
     if (!this.data || !pane.open || this.panes.get(pane.id) !== pane) return;
@@ -757,11 +765,6 @@ class ReminderView extends ItemView {
       const targetTop = Math.max(0, row ? body.scrollTop + (row.getBoundingClientRect().top - body.getBoundingClientRect().top) - place.offset : place.top);
       if (Math.abs(targetTop - body.scrollTop) > 0.5) body.scrollTop = targetTop;
     }
-  }
-  arrive(list, tab) {
-    if (this.revealing?.length) loading().reveal(this.revealing);
-    this.revealing = []; this.arriving = null;
-    this.shown = { tab, sections: this.drawnSections || new Map() };
   }
   focusPoint(list, active) {
     const row = active.closest?.(".orbit-notify-row");
@@ -1270,7 +1273,7 @@ class ReminderView extends ItemView {
   forget() {
     for (const key of [...this.excerpts.keys()]) this.dropExcerpt(key);
     this.resetPanes();
-    this.excerpts.clear(); this.byRow.clear(); this.texts.clear(); this.expanded.clear(); this.viewError = ""; this.viewNote = ""; this.shown = null;
+    this.excerpts.clear(); this.byRow.clear(); this.texts.clear(); this.expanded.clear(); this.viewError = ""; this.viewNote = "";
     this.shownApi = null; this.stalled = 0; this.menus = new Map(); this.data = null;
     this.todoViewMemo = null; this.activityUnreadMemo = null; this.groupsMemo = null;
   }
