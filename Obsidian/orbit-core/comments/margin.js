@@ -1,6 +1,6 @@
 "use strict";
 const { Component, setIcon } = require("obsidian");
-const { wordingOf } = require("./edition");
+const { wordingOf, edition } = require("./edition");
 const { personColor } = require("../collab/person-style");
 const { t, language } = require("../runtime/i18n");
 const kit = require("../collab/ui-kit");
@@ -445,6 +445,7 @@ class MarginRail {
       relabel(this.add, this.commentable === false ? "Comments are not available for this note: it is outside the shared workspace." : "Comment on the selection or the whole document");
       this.board.disabled = !boardReady; writeAttribute(this.board, "aria-disabled", String(!boardReady));
       relabel(this.board, boardReady ? "Show all comments on the Board" : "Enable Orbit Board to see all comments.");
+      this.board.hidden = edition()?.board === false;
       writeAttribute(this.el, "aria-label", t("Comments"));
       writeText(this.chipCount, open ? String(open) : "");
       this.chip.dataset.tone = attention ? "orange" : open ? "accent" : "gray"; writeAttribute(this.chip, "aria-label", t("Show comments ({count})", { count: open }));
