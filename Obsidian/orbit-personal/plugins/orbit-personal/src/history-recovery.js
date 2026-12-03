@@ -39,7 +39,7 @@ function snapshotCommits(snapshots) {
 }
 
 class RecoverySource {
-  constructor(app) { this.app = app; this.keys = new Map(); this.texts = new TextCache(); this.disposed = false; }
+  constructor(app) { this.app = app; this.keys = new Map(); this.texts = new TextCache(); this.reading = new Map(); this.disposed = false; }
   async snapshots(db, path) {
     const { index } = readIndex(db), found = [];
     const add = (key, value) => {
@@ -68,9 +68,13 @@ class RecoverySource {
     const changes = computeChanges(snapshotCommits(recent), path).map(change => ({ ...change, editor: RECOVERY }));
     return { changes, full: snapshots.length > limit, revision: recent.at(-1)?.id || "", state: "ok" };
   }
-  async text(id) {
+  text(id) {
     const cached = this.texts.get(id);
-    if (cached) return cached;
+    if (cached) return Promise.resolve(cached);
+    if (!this.reading.has(id)) this.reading.set(id, this.fetch(id).finally(() => this.reading.delete(id)));
+    return this.reading.get(id);
+  }
+  async fetch(id) {
     const snapshot = this.keys.get(id), found = recoveryPlugin(this.app);
     if (!snapshot || found.state !== "ok") return { missing: true };
     if (snapshot.large) return { tooLarge: true };
@@ -83,7 +87,7 @@ class RecoverySource {
       return this.texts.set(id, { text: normalize(value.data) });
     } catch { return { missing: true }; }
   }
-  dispose() { this.disposed = true; this.keys.clear(); this.texts.clear(); }
+  dispose() { this.disposed = true; this.keys.clear(); this.texts.clear(); this.reading.clear(); }
 }
 
 module.exports = { RecoverySource, RECOVERY, recoveryId, recoveryPlugin, snapshotCommits, fingerprint };

@@ -41,7 +41,7 @@ function versionCommits(items) {
 
 class SyncSource {
   constructor(app, { now = Date.now } = {}) {
-    this.app = app; this.now = now; this.lists = new Map(); this.uids = new Map(); this.texts = new TextCache(); this.disposed = false;
+    this.app = app; this.now = now; this.lists = new Map(); this.uids = new Map(); this.texts = new TextCache(); this.reading = new Map(); this.disposed = false;
   }
   async list(sync, path, limit) {
     const cached = this.lists.get(path);
@@ -74,9 +74,13 @@ class SyncSource {
     const state = listed.failed ? (changes.length ? "partial" : "failed") : "ok";
     return { changes, full: listed.more, revision: listed.items[0] ? String(listed.items[0].uid) : "", state };
   }
-  async text(id) {
+  text(id) {
     const cached = this.texts.get(id);
-    if (cached) return cached;
+    if (cached) return Promise.resolve(cached);
+    if (!this.reading.has(id)) this.reading.set(id, this.fetch(id).finally(() => this.reading.delete(id)));
+    return this.reading.get(id);
+  }
+  async fetch(id) {
     const found = syncPlugin(this.app);
     if (found.state !== "ok" || !this.uids.has(id)) return { missing: true };
     let buffer;
@@ -87,7 +91,7 @@ class SyncSource {
     return this.texts.set(id, result);
   }
   forget(path) { this.lists.delete(path); }
-  dispose() { this.disposed = true; this.lists.clear(); this.texts.clear(); this.uids.clear(); }
+  dispose() { this.disposed = true; this.lists.clear(); this.texts.clear(); this.uids.clear(); this.reading.clear(); }
 }
 
 module.exports = { SyncSource, SYNC, METHODS, syncId, syncPlugin, versionCommits, validItem, TEXT_MAX };

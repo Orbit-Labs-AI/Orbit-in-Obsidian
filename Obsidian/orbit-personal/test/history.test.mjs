@@ -163,7 +163,9 @@ describe("the Obsidian Sync source of a note's history", () => {
     assert.deepEqual(await source.text("sync:a"), { text: "one\n" });
     assert.deepEqual(await source.text("sync:a"), { text: "one\n" });
     assert.deepEqual(calls.content, ["a"]);
-    assert.deepEqual(await source.text("sync:b"), { tooLarge: true });
+    const twice = await Promise.all([source.text("sync:b"), source.text("sync:b")]);
+    assert.deepEqual(twice, [{ tooLarge: true }, { tooLarge: true }]);
+    assert.deepEqual(calls.content, ["a", "b"]);
     assert.deepEqual(await source.text("sync:unknown"), { missing: true });
     const failing = syncStub({ pages: { "A.md|null": new Error("offline") } });
     assert.equal((await new SyncSource(failing.app).history("A.md", 10)).state, "failed");
@@ -258,7 +260,7 @@ describe("one timeline of a note's history", () => {
     assert.equal(validChange({ path: "A.md", base: "", head: sha(1) }), false);
     assert.equal(validChange({ path: "", base: "", head: "sync:2" }), false);
     const lanes = sourceLanes();
-    assert.equal(lanes.name("sync"), "Obsidian Sync");
+    assert.equal(lanes.name("sync"), "Sync");
     assert.equal(lanes.name("git"), "Git");
     assert.notEqual(lanes.hue("git"), lanes.hue("sync"));
   });

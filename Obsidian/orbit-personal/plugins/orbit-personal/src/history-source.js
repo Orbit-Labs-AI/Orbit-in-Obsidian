@@ -13,7 +13,7 @@ const ID = /^(?:git|sync|recovery|working):[^\s]{1,240}$/;
 const SOURCES = Object.freeze({
   [GIT]: Object.freeze({ name: () => "Git", icon: "git-commit-horizontal", hue: 25 }),
   [WORKING]: Object.freeze({ name: () => t("Not committed"), icon: "pencil-line", hue: 140 }),
-  [SYNC]: Object.freeze({ name: () => "Obsidian Sync", icon: "refresh-cw", hue: 265 }),
+  [SYNC]: Object.freeze({ name: () => t("Sync"), icon: "refresh-cw", hue: 265 }),
   [RECOVERY]: Object.freeze({ name: () => t("File recovery"), icon: "history", hue: 205 }),
 });
 const ORDER = Object.freeze([WORKING, GIT, SYNC, RECOVERY]);
@@ -30,7 +30,7 @@ function sourceBadge(parent, editor, options = {}) {
   badge.replaceChildren();
   badge.classList.add("orbit-person", "orbit-history-source");
   badge.dataset.source = editor;
-  if (source) { badge.style.setProperty("--orbit-person-hue", String(source.hue)); setIcon(badge, source.icon); }
+  if (source) { badge.style.setProperty("--orbit-person-hue", String(source.hue)); setIcon(badge, source.icon); badge.querySelector("svg")?.setAttribute("aria-hidden", "true"); }
   if (!options.onClick) badge.setAttribute("aria-hidden", "true");
   return badge;
 }
@@ -88,11 +88,11 @@ function notesOf(state) {
 }
 
 function renderEmpty(host, state) {
-  const box = kit.empty(host, { icon: "history", text: t("This note has no history yet.") });
   const reasons = reasonsOf(state);
+  const box = kit.empty(host, { icon: "history", text: reasons.length ? t("A note gets its history from one of these:") : t("No changes to this note yet.") });
   if (!reasons.length || !box) return;
   const list = kit.el(box, "ul", "orbit-history-reasons");
-  list.setAttribute("aria-label", t("What gives a note its history"));
+  list.setAttribute("aria-label", t("A note gets its history from one of these:"));
   for (const reason of reasons) kit.el(list, "li", "orbit-history-reason", reason);
 }
 
