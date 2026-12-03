@@ -203,6 +203,12 @@ transitions and observers fire, timers are not throttled, and `Page.captureScree
 the scenarios that take screenshots run hidden as well. With `ORBIT_E2E_VISIBLE=1` the windows stay on screen, and a
 host takes the focus whenever one of its windows opens.
 
+Every host starts with `-ApplePersistence NO -ApplePersistenceIgnoreState YES`, so that it neither saves nor reads
+macOS's window restoration state. All instances of Obsidian share that state by the application's identifier. After a
+host had been killed while it started, the next hosts found a restoration record, AppKit put its question about
+reopening windows to an application that nobody could see, and each launch waited about 35 seconds for an answer:
+longer than the harness waits for the first window ("no Obsidian window target").
+
 Obsidian 1.15 opens its Settings in a separate window when community plugins are turned on. While that window is open
 it is the active window, and every dialog and menu opens there instead of in the vault window, which is why dialogs
 seemed not to render in test hosts. `enablePlugins` in `e2e/host.mjs` therefore closes it (`app.setting.close()`) after
