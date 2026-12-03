@@ -3,7 +3,7 @@ import { waitSynced, writeNote, pluginRequest, sleep, pollUntil, runCommand, cli
 const NOTE = '产品与研发/评论测试/结构评论.md';
 const FRONT = ['---', 'added: 2026-12-01', 'updated: 2026-12-01', 'Author:', '  - maint', 'Owner: maint', 'Agent: []', 'Reviewer:', '  - maint', 'Types: []', '---', ''];
 const BODY = [...FRONT, '# 结构', '开头的一段话。', '', '## 安装', '- 第一步', '- 第二步', '  - 子步骤', '', '```sh', 'npm install', 'npm test', '```', '', '$$', 'a^2 + b^2 = c^2', '$$', '', '| 列一 | 列二 |', '| --- | --- |', '| 甲 | 乙 |', '', '结尾的一段话，用于跨段选择。', ''].join('\n');
-const KEY_CODES = { ArrowDown: 40, ArrowUp: 38, ArrowLeft: 37, ArrowRight: 39, Enter: 13, Escape: 27 };
+const KEY_CODES = { ArrowDown: 40, ArrowUp: 38, ArrowLeft: 37, ArrowRight: 39, Enter: 13, Escape: 27, Tab: 9 };
 const press = async (host, key, modifiers = 0) => { for (const type of ['keyDown', 'keyUp']) await host.cdp.send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: KEY_CODES[key] || 0, modifiers }); };
 const request = (host, body) => pluginRequest(host, 'orbit-identity', body);
 
@@ -55,6 +55,9 @@ export default {
     const composer = await maint.eval(() => { const editor = document.querySelector('.orbit-comments-note.is-draft .cm-content, .orbit-comments-popover .cm-content'); editor?.focus?.(); return Boolean(editor); });
     ctx.check('Enter leaves the mode and opens a composer for the chosen structure', composer && !(await maint.eval(modeState)).active, { composer });
     await maint.type('请固定依赖版本。'); await sleep(200);
+    await press(maint, 'Tab'); await sleep(150);
+    const tabbed = await maint.eval(() => { const editor = document.querySelector('.orbit-comments-note.is-draft .cm-content, .orbit-comments-popover .cm-content'); const active = document.activeElement; return { left: Boolean(editor) && !editor.contains(active), onControl: active?.tagName || '', text: editor?.textContent || '' }; });
+    ctx.check('Tab moves focus out of the comment editor instead of writing a tab (qa-12)', tabbed.left && !tabbed.text.includes('\t'), tabbed);
     await clickElement(maint, '.orbit-comments-note.is-draft [data-action="send"], .orbit-comments-popover [data-action="send"]');
     const posted = await pollUntil(async () => { const result = await request(maint, { operation: 'comment.threads', path: NOTE }); return result.ok && result.value.threads.find(thread => thread.comments[0].body === '请固定依赖版本。') || null; }, { tries: 10, waitMs: 700 });
     ctx.check('the comment is anchored to the code block as a structure', Boolean(posted) && posted.anchor.mode === 'structure' && posted.anchor.block === 'code' && posted.anchor.quote.includes('npm install'), posted ? posted.anchor : 'not posted');
