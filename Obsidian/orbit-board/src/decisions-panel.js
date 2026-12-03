@@ -5,7 +5,7 @@ const { t, language } = require("../../orbit-core/runtime/i18n");
 const { place } = require("../../orbit-collab-core/store-layout");
 const { openTrajectory, reviewsByDecision, stateChip, REVIEW_STATES } = require("../../orbit-collab-core/trajectory");
 const { PRIORITIES, VOTE_GRACE_MS } = require("../../orbit-core/collab/core-constants");
-const { tallyDecision, decisionState: computedState } = require("../../orbit-core/collab/decisions-tally");
+const { tallyDecision, decisionState: computedState, heldBallotsOf, HELD_VOTE_TEXT } = require("../../orbit-core/collab/decisions-tally");
 const kit = require("../../orbit-collab-core/ui-kit");
 const { element, titleCase, conflicted, friendly, renderMarkdown, renderConflicts, taskLocation, openTaskLocation, openMenu, errorText, adminState, chip, memberLabelMap, kitLoading, kitControls } = require("./ui");
 const { itemRow, kindIcon, threadLast, syncPanelGroups } = require("./rows");
@@ -112,13 +112,22 @@ function shortTime(value) {
   return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
 }
 
-function decisionState(record, ballots = [], { team = null, now = Date.now(), name = login => `@${login}` } = {}) {
+function heldBallotsFor(app) {
+  let held = null;
+  try { const api = app?.plugins?.plugins?.["orbit-identity"]?.api; held = typeof api?.held === "function" ? api.held() : null; } catch { held = null; }
+  const records = Array.isArray(held?.records) ? held.records : [];
+  return { of: records.length ? id => heldBallotsOf(held, id) : null, key: records.map(entry => String(entry?.key || "")).sort().join("|") };
+}
+
+function decisionState(record, ballots = [], { team = null, now = Date.now(), name = login => `@${login}`, heldBallots = null } = {}) {
   if (conflicted(record)) return { key: "conflict", label: "Conflict", tone: "red", vote: null, note: null };
   let vote = null;
-  try { vote = Array.isArray(record.values.options) ? computedState(record, ballots, { team, now }) : null; } catch { vote = null; }
+  try { vote = Array.isArray(record.values.options) ? computedState(record, ballots, { team, now, heldBallots }) : null; } catch { vote = null; }
   const phase = vote?.phase || (record.values.status === "open" ? "voting" : record.values.status);
   const readyAt = vote?.counting && vote?.deadline ? shortTime(new Date(Date.parse(vote.deadline) + VOTE_GRACE_MS).toISOString()) : "";
+  const held = Boolean(vote && (vote.tally?.held > 0 || vote.result?.incomplete === true || vote.tally?.result?.incomplete === true));
   const note = !vote ? null
+    : held ? { text: t(HELD_VOTE_TEXT), tone: "orange" }
     : phase === "voting" && vote.counting ? { text: readyAt ? t("Result at {time}", { time: readyAt }) : t("Counting votes"), tone: "orange" }
       : phase === "ended" && vote.waiting === "tiebreak" ? { text: t("Tied, waiting for {name}", { name: name(team?.tieBreaker || record.values.owner) }), tone: "orange" }
         : phase === "ended" && vote.waiting === "owner" ? {
@@ -279,7 +288,7 @@ const decisionsPanel = {
 
   renderDecisionRow(parent, record, snapshot, ballots = []) {
     const value = record.values, archived = Boolean(record.archived), app = this.app || this.plugin.app;
-    const state = this.decisionStates?.get(record.id) || decisionState(record, ballots, { team: teamOf(this.plugin), name: login => this.memberLabel?.(login) || `@${login}` });
+    const state = this.decisionStates?.get(record.id) || decisionState(record, ballots, { team: teamOf(this.plugin), name: login => this.memberLabel?.(login) || `@${login}`, heldBallots: heldBallotsFor(app).of });
     const closed = state.key === "closed", review = this.reviewIndex?.get(record.id) || null, doc = parent.ownerDocument;
     const open = () => { void this.plugin.run("Open decision", () => this.openDecisionDocument(record), null, this); };
     const row = itemRow(parent, { focusKey: `${record.id}-card`, className: "orbit-board-decision", onOpen: open });
@@ -442,7 +451,7 @@ class DecisionSummaryModal extends BoardModal {
       .filter(item => item.values?.decisionId === this.id || String(item.id || "").startsWith(`${this.id}--`))
       .sort((a, b) => String(a.id).localeCompare(String(b.id)))
       .map(item => [item.id, item.heads, item.values, item.conflicts, item.archived]);
-    const state = record ? decisionState(record, ballots, { team, now }) : null;
+    const state = record ? decisionState(record, ballots, { team, now, heldBallots: heldBallotsFor(this.app).of }) : null;
     const decisionsApi = this.app.plugins?.plugins?.["orbit-decisions"]?.api;
     const decisionsReady = decisionsApi?.version === 1 && typeof decisionsApi.openDecision === "function";
     const cold = record ? null : coldRecord(this.plugin, "decision", this.id);
@@ -537,5 +546,5 @@ class DecisionSummaryModal extends BoardModal {
   }
 }
 
-module.exports = { decisionsPanel, DecisionSummaryModal, coldRecord, retryCold, warmRecord, coldTopics, thawTopics, olderRow, linkedDecisions, decisionState,
+module.exports = { decisionsPanel, DecisionSummaryModal, coldRecord, retryCold, warmRecord, coldTopics, thawTopics, olderRow, linkedDecisions, decisionState, heldBallotsFor,
   decisionRelated, decisionWaits };

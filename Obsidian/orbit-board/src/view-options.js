@@ -33,7 +33,7 @@ const FILTER_DEFS = { status: ["Status", "circle-dashed"], priority: ["Priority"
   project: ["Project", "folder"], due: ["Due date", "calendar"], cycle: ["Cycle", "repeat"], kind: ["Discussion kind", "messages-square"], here: ["This note", "file-text"] };
 const DEFAULTS = {
   tasks: { layout: "list", groupBy: "status", sort: "created", dir: "", fields: DEFAULT_FIELDS, density: "comfortable", showDone: true, showCanceled: false },
-  mentions: { sort: "activity", density: "comfortable", broadcast: false },
+  mentions: { sort: "activity", density: "comfortable", broadcast: true },
   reviews: { sort: "updated", density: "comfortable" },
   decisions: { sort: "priority", density: "comfortable" },
   posts: { sort: "activity", density: "comfortable", state: "unresolved" },
@@ -209,6 +209,7 @@ const viewOptions = {
     }
     for (const option of this.layoutControl.el.children) option.dataset.layout = option.dataset.id;
     this.primaryButton = kit.button(end, { label: t("New task"), icon: "plus", variant: "primary", onClick: () => this.primaryFor(this.mode)?.run() });
+    this.primaryButton.dataset.fold = "4"; this.primaryButton.dataset.foldLast = "";
     const sub = this.sub = kit.toolbar(root, { sub: true });
     sub.el.classList.add("orbit-board-sub");
     this.allButton = kit.button(sub.start, { label: t("All"), variant: "quiet", size: "small", onClick: () => this.setScope("") });
@@ -236,6 +237,14 @@ const viewOptions = {
     if (mode === "decisions" && typeof decisions?.create === "function") return { label: "New decision", action: "new-decision", run: () => { void this.plugin.run("New decision", () => decisions.create(), this.primaryButton, this); } };
     if (mode === "notices" && require("./notices-panel").notifyApi(this.app || this.plugin.app)) return { label: "New notice", action: "new-notice", run: () => { void this.plugin.run("New notice", () => this.composeNotice(), this.primaryButton, this); } };
     return null;
+  },
+
+  heldCount(mode) {
+    const kind = mode === "tasks" ? "task" : mode === "decisions" ? "decision" : "";
+    if (!kind) return 0;
+    let held = null;
+    try { const api = (this.app || this.plugin.app)?.plugins?.plugins?.["orbit-identity"]?.api; held = typeof api?.held === "function" ? api.held() : null; } catch { held = null; }
+    return (Array.isArray(held?.records) ? held.records : []).filter(entry => entry?.kind === kind).length;
   },
 
   renderHeader(snapshot, revisions) {
@@ -277,6 +286,20 @@ const viewOptions = {
     this.quarantineLine.textContent = quarantined.length ? t("These notes cannot be read and are skipped until they are fixed: {names}", {
       names: quarantined.map(path => friendly(String(path).split("/").at(-1).replace(/\.md$/i, ""))).join(language() === "en" ? ", " : "、") }) : "";
     if (quarantined.length) this.quarantineLine.title = quarantined.join("\n");
+    const heldCount = this.heldCount(mode);
+    const heldKey = heldCount ? `${mode}:${heldCount}:${language()}` : "";
+    if ((this.heldLineKey || "") !== heldKey) {
+      this.heldLineKey = heldKey;
+      this.heldLine?.remove();
+      this.heldLine = null;
+      if (heldCount && this.quarantineLine?.parentNode) {
+        this.heldLine = this.quarantineLine.ownerDocument.createElement("div");
+        this.heldLine.className = "orbit-board-held";
+        this.quarantineLine.after(this.heldLine);
+        require("../../orbit-core/ui/controls").banner(this.heldLine, { tone: "warning", live: true,
+          text: t(mode === "decisions" ? "{count} decisions cannot be read on this device; they show again once they can be read." : "{count} tasks cannot be read on this device; they show again once they can be read.", { count: heldCount }) });
+      }
+    }
     if (this.diagnosticErrors !== snapshot.errors) {
       this.diagnosticErrors = snapshot.errors;
       this.diagnostics.hidden = snapshot.errors.length === 0;
@@ -467,7 +490,7 @@ const viewOptions = {
     const kinds = this.filtersOf("posts").kind || [], showCanceled = this.opt("showCanceled", "tasks");
     return { layout: this.layout, groupBy: this.state.groupBy, sorts: Object.fromEntries(Object.keys(SORTS).map(tab => [tab, this.opt("sort", tab)])),
       ...(this.opt("dir", "tasks") ? { directions: { tasks: this.opt("dir", "tasks") } } : {}), fields: [...this.opt("fields", "tasks")], density: this.opt("density", "tasks"),
-      showDone: this.opt("showDone", "tasks"), showCanceled, showSecondary: showCanceled, compactMentions: true, includeBroadcast: this.opt("broadcast", "mentions") === true,
+      showDone: this.opt("showDone", "tasks"), showCanceled, showSecondary: showCanceled, compactMentions: true, includeBroadcast: this.includeBroadcast,
       archivedOpen: !this.isFolded(ARCHIVED_GROUP, "decisions", true), postsKind: kinds.length === 1 ? kinds[0] : "all", postsStatus: this.opt("state", "posts"),
       projectRoot: this.plugin.prefs?.projectRoot };
   },

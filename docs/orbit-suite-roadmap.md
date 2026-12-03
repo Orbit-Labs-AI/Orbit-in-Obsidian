@@ -1,4 +1,4 @@
-# Orbit collaboration suite: integration roadmap (proposal)
+# Orbit in Obsidian Team edition: integration roadmap (proposal)
 
 Status: **proposal, not decided**. Written on 2026-10-21 at the request of `yhyfhgs` ("building on reviews, to-dos and
 decisions, brainstorm more useful features and a more consistent interface"). `yhyfhgs` picks what to build; nothing

@@ -30,8 +30,11 @@ async function bridge(device, folder, request) {
   return { ok: result.code === 0, value, code: refusal?.[1] || '', message: refusal?.[2] || '', raw: (result.stderr || result.stdout).slice(0, 300) };
 }
 
+const STABLE = ['INVALID_ARGUMENT', 'UNKNOWN_OPERATION', 'FORBIDDEN', 'HIDDEN_PATH', 'NOT_FOUND', 'CONFLICT', 'NOT_READY', 'PLUGIN_DISABLED', 'TRANSPORT_ERROR', 'FAILED'];
+const READ_ONLY = /\.(get|list|query|status|stats|catalog|recent|timeline|receipts|capacity|cold)$/;
+
 export default {
-  name: 'qa-bridge', fixture: 'teamhub', title: 'QA: the agent CLI against the test instances: the documented calls, the refusals and their codes (qa-8)', devices: ['maint', 'bob1'], timeout: 600000,
+  name: 'qa-bridge', fixture: 'teamhub', title: 'QA: the agent CLI against the test instances: the documented calls, the refusals and their codes (qa-8, qa-18, qa-19)', devices: ['maint', 'bob1'], timeout: 600000,
   async run(ctx) {
     const { maint, bob1 } = ctx.hosts;
     await waitSynced(maint); await waitSynced(bob1);
@@ -79,31 +82,40 @@ export default {
         const answer = await call('maint', { operation, ...params });
         ctx.check('qa-8: ' + operation + ' accepts the documented parameters ' + JSON.stringify(Object.keys(params)) + ' and answers the documented shape', answer.ok && Boolean(shape(answer.value)), answer.ok ? JSON.stringify(answer.value).slice(0, 160) : answer.raw);
       }
+      const operations = [...new Set([...reference.matchAll(/^\| \x60([a-z]+\.[a-zA-Z.]+)\x60 \|/gm)].map(match => match[1]))].filter(operation => READ_ONLY.test(operation));
+      const ignored = [];
+      for (const operation of operations) {
+        const answer = await call('maint', { operation, qaUnknown: 1 });
+        if (answer.ok || answer.code.split('/')[0] !== 'INVALID_ARGUMENT' || !/qaUnknown/.test(answer.message)) ignored.push(operation + ' -> ' + (answer.ok ? 'answered' : answer.code + ' ' + answer.message.slice(0, 60)));
+      }
+      ctx.check('qa-19: every read operation of the reference refuses an unknown parameter with INVALID_ARGUMENT and names it', operations.length >= 10 && ignored.length === 0, { operations: operations.length, ignored: ignored.slice(0, 8) });
     });
 
     await ctx.step('refusals: paths, roles, stale heads, and their codes', async () => {
       const refusals = [
-        ['bob1', { operation: 'document.create', path: '../outside.md', content: 'x' }, 'a path that climbs out of the vault'],
-        ['bob1', { operation: 'document.create', path: '/tmp/absolute.md', content: 'x' }, 'an absolute path'],
-        ['bob1', { operation: 'document.create', path: 'Archive/qa-hidden.md', content: 'x' }, 'a path in Archive/'],
-        ['bob1', { operation: 'document.create', path: '私有/qa-private.md', content: 'x' }, 'a path in 私有/'],
-        ['bob1', { operation: 'document.create', path: 'Guides/qa-guide.md', content: 'x' }, 'a protected path'],
-        ['bob1', { operation: 'team.set', tieBreaker: 'bob' }, 'a team setting for a member'],
-        ['bob1', { operation: 'projects.set', projects: {} }, 'project bindings for a member'],
-        ['bob1', { operation: 'access.set', path: '产品与研发/', rule: { owners: ['bob'] } }, 'folder rules for a member'],
-        ['bob1', { operation: 'history.compact', dryRun: false }, 'history compaction for a member'],
-        ['bob1', { operation: 'sync.pause', minutes: -5 }, 'a negative pause'],
-        ['bob1', { operation: 'task.create', values: { title: 'x'.repeat(301) } }, 'a 301-character title'],
+        ['bob1', { operation: 'document.create', path: '../outside.md', content: 'x' }, 'a path that climbs out of the vault', 'INVALID_ARGUMENT'],
+        ['bob1', { operation: 'document.create', path: '/tmp/absolute.md', content: 'x' }, 'an absolute path', 'INVALID_ARGUMENT'],
+        ['bob1', { operation: 'document.create', path: 'Archive/qa-hidden.md', content: 'x' }, 'a path in Archive/', 'HIDDEN_PATH'],
+        ['bob1', { operation: 'document.create', path: '私有/qa-private.md', content: 'x' }, 'a path in 私有/', 'HIDDEN_PATH'],
+        ['bob1', { operation: 'document.create', path: 'Guides/qa-guide.md', content: 'x' }, 'a protected path', 'FORBIDDEN'],
+        ['bob1', { operation: 'team.set', tieBreaker: 'bob' }, 'a team setting for a member', 'FORBIDDEN'],
+        ['bob1', { operation: 'projects.set', projects: {} }, 'project bindings for a member', 'FORBIDDEN'],
+        ['bob1', { operation: 'access.set', path: '产品与研发/', rule: { owners: ['bob'] } }, 'folder rules for a member', 'FORBIDDEN'],
+        ['bob1', { operation: 'history.compact', dryRun: false }, 'history compaction for a member', 'FORBIDDEN'],
+        ['bob1', { operation: 'sync.pause', minutes: -5 }, 'a negative pause', 'INVALID_ARGUMENT'],
+        ['bob1', { operation: 'task.create', values: { title: 'x'.repeat(301) } }, 'a 301-character title', 'INVALID_ARGUMENT'],
       ];
       const codes = [];
-      for (const [name, request, what] of refusals) {
+      for (const [name, request, what, documented] of refusals) {
         const answer = await call(name, request);
         ctx.check('the bridge refuses ' + what, !answer.ok && Boolean(answer.message), answer.raw);
         codes.push([what, answer.code]);
+        ctx.check('qa-18: the code for ' + what + ' is ' + documented + ', as the reference\'s codes table documents', STABLE.includes(answer.code.split('/')[0]) && answer.code.split('/')[0] === documented, answer.raw);
       }
       ctx.check('qa-8: every refusal carries a stable error code an agent can branch on', codes.every(([, code]) => Boolean(code)), codes);
       const unknown = await call('maint', { operation: 'qa.unknown' });
       ctx.check('an unknown operation is refused with a code', !unknown.ok && Boolean(unknown.code), unknown.raw);
+      ctx.check('qa-18: an unknown operation is refused with UNKNOWN_OPERATION', unknown.code.split('/')[0] === 'UNKNOWN_OPERATION', unknown.raw);
     });
   },
 };

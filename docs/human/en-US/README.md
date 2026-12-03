@@ -16,9 +16,9 @@ Welcome to the English product documentation for **Orbit Tools**. These guides a
 
 Looking for Simplified Chinese? Switch to the [简体中文产品文档](../zh-CN/README.md). Looking for technical contracts or CLI schemas? Visit [Agent & Engineering Specifications](../../agent/README.md).
 
-## Orbit Collab Suite (`0.1.0-dev.12`)
+## Orbit in Obsidian Team Suite (`0.1.0-dev.12`)
 
-**Orbit Collab** turns a Git-backed Obsidian vault into a local-first team workspace where people and AI agents write, review, plan, and decide together without surrendering plain-text ownership.
+**Orbit in Obsidian Team** turns a Git-backed Obsidian vault into a local-first team workspace where people and AI agents write, review, plan, and decide together without surrendering plain-text ownership.
 
 | Guide | What You Will Learn |
 | --- | --- |

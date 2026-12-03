@@ -3,9 +3,9 @@
 const { validateFields } = require("../orbit-core/collab/core-constants");
 const { newId } = require("../orbit-core/runtime/ids");
 const { validLogin } = require("../orbit-core/runtime/login");
-const { digest, archivedPath } = require("./markdown");
+const { digest } = require("./markdown");
 const { canEdit, assertCanEdit } = require("./permissions");
-const { captureAnchor, resolveAnchor, validateAnchor, commentTopic, normalized, lineAt, anchorHash, canonical } = require("./comment-anchor");
+const { captureAnchor, resolveAnchor, validateAnchor, commentTopic, normalized, lineAt, anchorHash, canonical, archivedNote } = require("./comment-anchor");
 const { AnchorHints, makeHint } = require("./anchor-hints");
 const { quoteMarkdown } = require("./excerpt");
 const { reactionSummary } = require("../orbit-core/comments/comment-reactions");
@@ -20,6 +20,7 @@ const selectors = () => require("./comment-selector");
 const readModel = () => require("./comment-read-model");
 const LOCATION_CACHE_PLUGIN = "orbit-comments", LOCATION_CACHE_NAME = "comment-locations", LOCATION_CACHE_VERSION = 1;
 const REMOVED_HINT_BACKOFF_MS = 60000, REMOVED_HINT_BACKOFF_MAX_MS = 3600000, REMOVED_HINT_MEMORY_MS = 3600000, QUERY_CACHE_ENTRIES = 16;
+const QUERY_FILTERS = Object.freeze(["path", "member", "text"]);
 const LOCATION_INTERNAL_FIELDS = new Set(["anchor", "key"]);
 const CACHED_LOCATION_STATUSES = new Set(["attached", "detached", "ambiguous"]), CACHED_OFFSET_MAX = 1048576;
 function cachedLocation(entry) {
@@ -652,6 +653,8 @@ class CommentsService {
     } catch { return null; }
   }
   query(filters = {}) {
+    const unknown = filters && typeof filters === "object" ? Object.keys(filters).filter(key => key !== "operation" && !QUERY_FILTERS.includes(key)) : [];
+    if (unknown.length) throw this.coded(`comment.query does not take ${unknown.join(", ")}. It takes ${QUERY_FILTERS.join(", ")}.`, "INVALID_ARGUMENT");
     const api = this.plugin.api;
     if (!api || this.disposed) return [];
     let epoch = null, request = null;
@@ -669,13 +672,35 @@ class CommentsService {
     return [...result];
   }
   listTopics(api, filters) {
-    const listing = this.index(), path = typeof filters?.path === "string" ? filters.path : "";
+    const listing = this.index(), asked = typeof filters?.path === "string" ? filters.path : "", path = asked ? this.currentPathOf(asked) : "";
     const comments = path ? this.commentsOnPath(listing, path) : listing.comments;
     const topicIds = { task: new Set(), decision: new Set() };
     for (const record of comments) { const topic = commentTopic(record.values); if (topicIds[topic.kind] && topic.id) topicIds[topic.kind].add(topic.id); }
     const records = kind => [...topicIds[kind]].map(id => { try { return api.isCold?.(kind, id) === true ? null : api.get(kind, id); } catch { return null; } }).filter(Boolean);
     return discussionTopics({ tasks: records("task"), decisions: records("decision"), comments, actor: api.getActor(), members: api.getMembers(),
-      location: id => this.location(id), archived: (kind, id) => this.archived(kind, id), hidden: (kind, id) => this.topicHidden(kind, id), admins: adminsOf(api) }, filters);
+      location: id => this.location(id), archived: (kind, id) => this.archived(kind, id), hidden: (kind, id) => this.topicHidden(kind, id), admins: adminsOf(api) }, path === asked ? filters : { ...filters, path })
+      .map(topic => this.currentTopic(topic));
+  }
+  currentPathOf(path) {
+    if (typeof path !== "string" || !path) return path;
+    try { if (this.app.vault.getAbstractFileByPath?.(path)) return path; } catch { return path; }
+    return this.movedPath(path) || path;
+  }
+  currentTopic(topic) {
+    const current = topic?.topicKind === "document" ? topic.path : "";
+    if (!current) return topic;
+    const moved = values => {
+      const anchor = values?.anchor;
+      return anchor && typeof anchor === "object" && typeof anchor.path === "string" && anchor.path !== current ? { ...values, anchor: { ...anchor, path: current } } : values;
+    };
+    const placed = item => {
+      if (!item?.values || typeof item.values !== "object") return item;
+      const values = moved(item.values), history = Array.isArray(item.history) ? item.history.map(entry => (entry?.patch && typeof entry.patch === "object" ? { ...entry, patch: moved(entry.patch) } : entry)) : item.history;
+      return values === item.values && (!Array.isArray(item.history) || history.every((entry, index) => entry.patch === item.history[index].patch)) ? item : { ...item, values, history };
+    };
+    const shown = {};
+    for (const [key, value] of Object.entries(topic)) shown[key] = Array.isArray(value) ? value.map(placed) : placed(value);
+    return shown;
   }
   commentsOnPath(listing, path) {
     const placed = new Set(), here = new Set(this.pathTopics.get(path) || []);
@@ -697,7 +722,7 @@ class CommentsService {
     if (!root) return Boolean(this.topicHidden("document", id));
     if (!anchor?.path || this.locate(id, anchor).status !== "detached") return false;
     const bound = this.bindings.get(id)?.file, moved = this.movedPath(anchor.path);
-    return archivedPath(anchor.path, this.app) || Boolean(moved && archivedPath(moved, this.app)) || Boolean(bound && archivedPath(bound.path, this.app)) || Boolean(this.workspace.movedToArchive?.(anchor.path))
+    return archivedNote(anchor.path, this.app) || Boolean(moved && archivedNote(moved, this.app)) || Boolean(bound && archivedNote(bound.path, this.app)) || Boolean(this.workspace.movedToArchive?.(anchor.path))
       || ["archived", "deleted"].includes(this.lifecycleStatus(anchor.path)?.state) || Boolean(this.healthy() && this.documentDeleted(id, anchor));
   }
   revision(kind, id) {
@@ -1091,7 +1116,9 @@ class CommentsService {
     return { state, path: info.path || path, at: info.at || null, by: info.by || null, kept };
   }
   async threads(filters = {}) {
-    const { threadFilter, threadMatches, byActivity, afterCursor, cursorOf } = readModel(), spec = threadFilter(filters);
+    const { threadFilter, threadMatches, byActivity, afterCursor, cursorOf } = readModel(), spec = threadFilter(filters), asked = spec.path;
+    if (asked) spec.path = this.currentPathOf(asked);
+    if (asked && asked !== spec.path && spec.state !== "open") await this.thawThreads(asked);
     if (!this.healthy()) throw this.coded("Comments are not ready. Try again once the vault has loaded.", "NOT_READY");
     if (spec.path && spec.state !== "open") await this.thawThreads(spec.path);
     await this.refresh();
@@ -1124,7 +1151,7 @@ class CommentsService {
   }
   async sourceOf(path) {
     if (typeof path !== "string" || !path) throw this.coded("Give the document's path.", "INVALID_ARGUMENT");
-    if (archivedPath(path, this.app)) throw this.coded("This document is archived; agents do not comment there.", "HIDDEN_PATH");
+    if (archivedNote(path, this.app)) throw this.coded("This document is archived; agents do not comment there.", "HIDDEN_PATH");
     const readDoc = async () => { const doc = this.workspace.documents.get(path); return doc && this.validDocument(doc) ? { doc, raw: await this.app.vault.read(doc.file) } : null; };
     let found = await readDoc();
     if (!found || digest(found.raw) !== found.doc.source.documentHash) { await this.workspace.scan(); found = await readDoc(); }

@@ -7,6 +7,22 @@ const { ensureKitStyles } = require("./kit-styles");
 const TOOLBAR_SLACK_PX = 8;
 const TOOLBAR_SEARCH_WIDTH_PX = 200;
 const CONTROL_SIZE_PX = 28;
+const SEGMENTED_STEP_PX = 20;
+const alphaOf = color => {
+  const text = String(color || "").trim();
+  if (!text || text === "transparent") return 0;
+  const match = /\/\s*([\d.]+)(%?)\s*\)$/.exec(text) || /^rgba\([^,]+,[^,]+,[^,]+,\s*([\d.]+)(%?)\)$/.exec(text);
+  if (!match) return 1;
+  return match[2] ? Number(match[1]) / 100 : Number(match[1]);
+};
+function backdropOf(node) {
+  const view = node.ownerDocument?.defaultView;
+  for (let at = node.parentElement; at; at = at.parentElement) {
+    const color = view?.getComputedStyle?.(at)?.backgroundColor;
+    if (color && alphaOf(color) >= 1) return color;
+  }
+  return "";
+}
 const TOOLBAR_FOLLOW_UP_LIMIT = 2;
 const STATUS_TONES = Object.freeze({ backlog: "gray", todo: "gray", "in-progress": "yellow", "in-review": "green", done: "accent", canceled: "gray", archived: "gray" });
 const PRIORITY_TONES = Object.freeze({ urgent: "red", high: "orange", medium: "yellow", low: "blue" });
@@ -145,7 +161,7 @@ function segmented(parent, { options = [], value, onChange, iconsOnly = false, l
   root.setAttribute("role", "radiogroup");
   if (label) root.setAttribute("aria-label", label);
   const items = new Map();
-  let current, chosen = false, pending = null, observer = null, live = true;
+  let current, chosen = false, pending = null, observer = null, live = true, reveal = false, steps = null, focused = null;
   for (const option of options) {
     const item = el(root, "button");
     item.type = "button"; item.dataset.id = String(option.id); item.setAttribute("role", "radio");
@@ -157,25 +173,87 @@ function segmented(parent, { options = [], value, onChange, iconsOnly = false, l
     items.set(option.id, item);
   }
   const win = root.ownerDocument.defaultView || globalThis;
+  const onScroll = () => schedulePlace();
+  const onFocus = event => {
+    if (!event.target || event.target.parentNode !== root || !root.classList.contains("is-overflowing")) return;
+    focused = event.target;
+    reveal = true;
+    schedulePlace();
+  };
+  const onWheel = event => {
+    if (!root.classList.contains("is-overflowing") || event.ctrlKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
+    root.scrollLeft += event.deltaY;
+    event.preventDefault();
+  };
   const release = () => {
     live = false;
     pending?.();
     pending = null;
     observer?.disconnect();
     observer = null;
+    root.removeEventListener("scroll", onScroll);
+    root.removeEventListener("wheel", onWheel);
+    root.removeEventListener("focusin", onFocus);
+  };
+  const page = direction => {
+    const view = root.clientWidth, left = Number(root.scrollLeft) || 0, limit = Math.max(0, root.scrollWidth - view);
+    const boxes = [...items.values()].map(item => ({ start: item.offsetLeft, end: item.offsetLeft + item.offsetWidth })).filter(box => box.end > box.start);
+    const middle = box => (box.start + box.end) / 2;
+    const cut = direction > 0 ? boxes.find(box => middle(box) > left + view - SEGMENTED_STEP_PX) : [...boxes].reverse().find(box => middle(box) < left + SEGMENTED_STEP_PX);
+    const most = left + direction * Math.max(SEGMENTED_STEP_PX * 2, view - SEGMENTED_STEP_PX * 2);
+    let target = cut ? (direction > 0 ? cut.start - SEGMENTED_STEP_PX : cut.end + SEGMENTED_STEP_PX - view) : most;
+    target = Math.min(limit, Math.max(0, Math.round(target)));
+    if (direction * (target - left) <= 0) target = Math.min(limit, Math.max(0, Math.round(most)));
+    const still = Boolean(win.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
+    if (typeof root.scrollTo === "function") root.scrollTo({ left: target, behavior: still ? "auto" : "smooth" });
+    else root.scrollLeft = target;
+  };
+  const step = (side, icon) => {
+    const node = el(root, "span", `orbit-ui-segmented-step mod-${side}`);
+    node.setAttribute("aria-hidden", "true");
+    glyph(node, icon);
+    node.addEventListener("pointerdown", event => event.preventDefault());
+    node.addEventListener("click", event => { event.preventDefault(); event.stopPropagation(); page(side === "start" ? -1 : 1); });
+    if (side === "start") root.insertBefore(node, root.firstChild);
+    return node;
   };
   const measureThumb = () => {
     if (!root.isConnected) return { gone: true };
-    const item = items.get(current);
-    return item?.offsetWidth ? { x: item.offsetLeft, width: item.offsetWidth } : null;
+    const item = items.get(current), target = focused?.parentNode === root ? focused : null;
+    focused = null;
+    const thumb = item?.offsetWidth ? { x: item.offsetLeft, width: item.offsetWidth } : null;
+    const shown = target && target !== item && target.offsetWidth ? { x: target.offsetLeft, width: target.offsetWidth } : thumb;
+    const view = root.clientWidth, content = root.scrollWidth, overflow = view > 0 && content > view + 1 ? { view, content, left: Number(root.scrollLeft) || 0 } : null;
+    return { thumb, shown, overflow, backdrop: overflow && !steps ? backdropOf(root) : "" };
   };
-  const drawThumb = geometry => {
+  const drawOverflow = (overflow, thumb) => {
+    const wanted = reveal;
+    reveal = false;
+    root.classList.toggle("is-overflowing", Boolean(overflow));
+    if (!overflow) { root.classList.remove("can-scroll-start", "can-scroll-end"); return; }
+    steps ||= { start: step("start", "chevron-left"), end: step("end", "chevron-right") };
+    const limit = overflow.content - overflow.view;
+    let left = overflow.left;
+    if (wanted && thumb) {
+      if (thumb.x - SEGMENTED_STEP_PX < left) left = Math.max(0, thumb.x - SEGMENTED_STEP_PX);
+      else if (thumb.x + thumb.width + SEGMENTED_STEP_PX > left + overflow.view) left = Math.min(limit, thumb.x + thumb.width + SEGMENTED_STEP_PX - overflow.view);
+      if (left !== overflow.left) root.scrollLeft = left;
+    }
+    root.classList.toggle("can-scroll-start", left > 1);
+    root.classList.toggle("can-scroll-end", left < limit - 1);
+  };
+  const drawThumb = measured => {
     pending = null;
-    if (geometry?.gone) { observer?.disconnect(); observer = null; return; }
-    if (!geometry) { root.classList.remove("has-thumb"); return; }
-    root.style.setProperty("--orbit-ui-thumb-x", `${geometry.x}px`);
-    root.style.setProperty("--orbit-ui-thumb-w", `${geometry.width}px`);
-    root.classList.add("has-thumb");
+    if (measured.gone) { observer?.disconnect(); observer = null; return; }
+    const geometry = measured.thumb;
+    if (!geometry) root.classList.remove("has-thumb");
+    else {
+      root.style.setProperty("--orbit-ui-thumb-x", `${geometry.x}px`);
+      root.style.setProperty("--orbit-ui-thumb-w", `${geometry.width}px`);
+      root.classList.add("has-thumb");
+    }
+    if (measured.backdrop) root.style.setProperty("--orbit-ui-step-backdrop", measured.backdrop);
+    drawOverflow(measured.overflow, measured.shown);
   };
   const schedulePlace = () => {
     if (!live || pending) return;
@@ -185,6 +263,7 @@ function segmented(parent, { options = [], value, onChange, iconsOnly = false, l
     if (chosen && id === current) return;
     chosen = true;
     current = id;
+    reveal = true;
     for (const [key, item] of items) {
       const on = key === id;
       item.classList.toggle("is-active", on); item.setAttribute("aria-checked", String(on)); item.tabIndex = on ? 0 : -1;
@@ -213,8 +292,11 @@ function segmented(parent, { options = [], value, onChange, iconsOnly = false, l
     const [id] = event.key === "Home" ? list[0] : event.key === "End" ? list.at(-1) : list[(index + step + list.length) % list.length];
     choose(id, true);
   });
+  root.addEventListener("scroll", onScroll, { passive: true });
+  root.addEventListener("focusin", onFocus);
+  root.addEventListener("wheel", onWheel, { passive: false });
   const Observer = win.ResizeObserver;
-  if (Observer) { observer = new Observer(() => schedulePlace()); observer.observe(root); }
+  if (Observer) { observer = new Observer(() => { reveal = true; schedulePlace(); }); observer.observe(root); }
   set(value);
   return { el: root, set, setCount, destroy: release };
 }
@@ -284,30 +366,44 @@ function toolbar(parent, { sub = false } = {}) {
       }
       let saved = 0;
       for (const [field, delta] of searchDelta) if (node === field || node.contains(field)) saved += delta;
-      return { node, folded, known: width !== undefined, foldable: node.dataset.fold !== undefined, order: Number(node.dataset.fold) || 0, savedWidth: (width ?? 0) + gapFor(node) + saved };
+      return { node, folded, known: width !== undefined, foldable: node.dataset.fold !== undefined, last: node.dataset.foldLast !== undefined, order: Number(node.dataset.fold) || 0, savedWidth: (width ?? 0) + gapFor(node) + saved };
     });
     const moreShown = Boolean(more) && !more.hidden;
     const moreWidth = moreShown ? more.getBoundingClientRect().width : (more && widths.get(more)) ?? controlSize;
     if (moreShown) widths.set(more, moreWidth);
     const labelOf = node => labelExtras.get(node) ?? 0;
     const expanding = controls().flatMap(node => (node.matches?.(".orbit-ui-icon-btn.mod-expand") ? [node] : [...node.querySelectorAll?.(".orbit-ui-icon-btn.mod-expand") || []]));
-    const unfolded = start.scrollWidth + end.scrollWidth - (moreShown ? moreWidth + endGap : 0) + hiddenWidth + TOOLBAR_SLACK_PX + grow;
-    return { room: root.clientWidth, unfolded, moreWidth: moreWidth + endGap, entries, expanding, labelOf, estimated };
+    let scrolled = 0, squeeze = 0;
+    for (const strip of start.querySelectorAll(".orbit-ui-segmented")) {
+      if (strip.closest(".is-folded")) continue;
+      const natural = strip.scrollWidth, active = [...strip.children].find(node => node.getAttribute("aria-checked") === "true");
+      if (strip.classList.contains("is-overflowing")) scrolled += Math.max(0, natural - strip.clientWidth);
+      squeeze += Math.max(0, natural - Math.min(natural, (active?.offsetWidth || 0) + SEGMENTED_STEP_PX * 2 + 4));
+    }
+    const unfolded = start.scrollWidth + end.scrollWidth - (moreShown ? moreWidth + endGap : 0) + hiddenWidth + TOOLBAR_SLACK_PX + grow + scrolled;
+    return { room: root.clientWidth, unfolded, moreWidth: moreWidth + endGap, entries, expanding, labelOf, estimated, squeeze };
   }
   function plan(measured) {
-    const { room, unfolded, moreWidth, entries, expanding, labelOf } = measured;
+    const { room, unfolded, moreWidth, entries, expanding, labelOf, squeeze = 0 } = measured;
     const unknown = entries.filter(entry => !entry.known);
     const known = entries.filter(entry => entry.known);
     const labelNeed = foldedSet => Math.max(0, ...expanding.filter(button => ![...foldedSet].some(node => node.contains(button))).map(labelOf));
     const fold = new Set(unknown.map(entry => entry.node));
     if (!unknown.length && unfolded + labelNeed(fold) <= room) return { fold, more: false };
-    const candidates = known.filter(entry => entry.foldable).sort((a, b) => a.order - b.order);
-    if (!candidates.length && !unknown.length) return { fold, more: false };
+    const candidates = known.filter(entry => entry.foldable && !entry.last).sort((a, b) => a.order - b.order);
+    const lastResort = known.filter(entry => entry.foldable && entry.last).sort((a, b) => a.order - b.order);
+    if (!candidates.length && !lastResort.length && !unknown.length) return { fold, more: false };
     let remaining = unfolded + moreWidth;
     for (const entry of candidates) {
       if (remaining + labelNeed(fold) <= room) break;
       fold.add(entry.node);
       remaining -= entry.savedWidth;
+    }
+    let tight = remaining - squeeze;
+    for (const entry of lastResort) {
+      if (tight + labelNeed(fold) <= room) break;
+      fold.add(entry.node);
+      tight -= entry.savedWidth;
     }
     return { fold, more: fold.size > 0 };
   }

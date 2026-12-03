@@ -131,3 +131,18 @@ test("the tour's progress is kept per device and account, and an unreadable reco
   assert.equal(readProgress({ v: 2, seen: [] }), null);
   assert.deepEqual(readProgress({ v: 1, path: "elsewhere", seen: ["a", 3], tour: "done", solo: "yes" }), { path: null, seen: ["a"], tour: "done", solo: false });
 });
+
+test("the guide names the product in the interface language: the English name from suite.json, the Chinese one from the catalog", () => {
+  const { createSandbox } = require("../../orbit-collab-core/test/load.cjs");
+  const sandbox = createSandbox(obsidian);
+  const i18n = sandbox.require(path.resolve(__dirname, "../../orbit-core/runtime/i18n.js"));
+  const catalog = sandbox.require(path.resolve(__dirname, "../../orbit-core/locales/collab/identity.js"));
+  const guide = sandbox.require(path.resolve(__dirname, "../src/guide.js"));
+  const suite = require("../../orbit-collab-core/suite.json");
+  i18n.configureI18n({ language: "en", catalogs: [catalog] });
+  assert.equal(guide.suiteName(), suite.name);
+  i18n.configureI18n({ language: "zh-CN", catalogs: [catalog] });
+  const chinese = guide.suiteName();
+  assert.notEqual(chinese, suite.name, "the Chinese interface does not show the English name");
+  assert.match(chinese, /\p{Script=Han}/u);
+});

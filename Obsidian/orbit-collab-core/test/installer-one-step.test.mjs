@@ -217,6 +217,21 @@ describe("one-step installer for macOS and Linux", { skip: !supported && "bash i
     assert.ok(existsSync(path.join(team, ".obsidian", "plugins", "orbit-identity", "main.js")));
   });
 
+  it("refuses a vault that runs Orbit in Obsidian Personal, for an install, an upgrade, a dry run and an uninstall alike, and says what to do", async () => {
+    for (const id of TEAM.refuses) {
+      for (const extra of [[], ["--dry-run"], ["--uninstall"]]) {
+        const target = vault(`Personal ${id} ${extra.join("") || "install"}`, { plugins: ["other-plugin", id, "orbit-board"], files: { [`plugins/${id}/main.js`]: "// personal\n", "plugins/orbit-board/main.js": "// shared by both editions\n", "plugins/orbit-board/data.json": "{\"keep\":1}\n" } });
+        const before = tree(target);
+        const result = await install(["--offline", release, "--vault", target, "--yes", ...extra]);
+        assert.equal(result.code, 1, `${id} ${extra}: ${result.out}`);
+        assert.match(result.out, new RegExp(`this vault runs Orbit in Obsidian Personal: it has the plugin ${id}`));
+        assert.match(result.out, /Nothing was changed/);
+        assert.match(result.out, /--edition personal --uninstall/);
+        assert.deepEqual(tree(target), before, `${id} ${extra.join(" ")} left the vault as it was`);
+      }
+    }
+  });
+
   it("needs --downgrade to put an older build over a newer one, and names both versions", async () => {
     const target = vault("Newer Build", { files: { "plugins/orbit-board/manifest.json": "{\"id\":\"orbit-board\",\"version\":\"0.9.0\"}", "plugins/orbit-board/main.js": "// newer\n" } });
     const before = tree(target);
@@ -377,6 +392,9 @@ describe("one-step installer for Windows", () => {
     assert.match(text, new RegExp(`Product = '${TEAM.product}'`));
     assert.match(text, new RegExp(`TagPrefix = '${TEAM.tagPrefix}'`));
     assert.match(text, new RegExp(`Plugins = @\\(${TEAM.plugins.map(id => `'${id}'`).join(", ")}\\)`));
+    assert.match(text, new RegExp(`Refuses = @\\(${TEAM.refuses.map(id => `'${id}'`).join(", ")}\\)\\s+Other = '${TEAM.other}'`));
+    assert.match(text, /Stop-Install "This vault runs \$\{OtherProduct\}: it has the plugin \$id\$hint\./);
+    assert.match(text, /\(-Edition \$OtherEdition -Uninstall\)/);
   });
   it("runs strict, never elevates, never evaluates downloaded text and talks only HTTPS", () => {
     assert.match(text, /Set-StrictMode -Version Latest/);
@@ -394,5 +412,7 @@ describe("one-step installer table", () => {
     assert.match(text, new RegExp(`edition_name_team="${TEAM.product}"`));
     assert.match(text, new RegExp(`edition_tag_team="${TEAM.tagPrefix}"`));
     assert.match(text, new RegExp(`edition_plugins_team="${TEAM.plugins.join(" ")}"`));
+    assert.match(text, new RegExp(`edition_refuses_team="${TEAM.refuses.join(" ")}"`));
+    assert.match(text, new RegExp(`edition_other_team="${TEAM.other}"`));
   });
 });

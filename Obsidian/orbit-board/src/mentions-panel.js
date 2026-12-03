@@ -44,8 +44,15 @@ function breadcrumb(record) {
   return trail.length && trail[0].toLocaleLowerCase() === name ? trail.slice(1) : trail;
 }
 function textLines(record) {
-  return String(record.source?.text || richText(record, true) || "").split("\n")
-    .map(line => plain(line.replace(/^\s*>\s?/, "").replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[.\]\s+)?/, ""))).filter(Boolean);
+  const lines = String(record.source?.text || richText(record, true) || "").split("\n"), kept = [];
+  let fence = null;
+  for (const line of lines) {
+    const mark = /^(?:\s*>\s?)*\s*(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) { if (mark && mark[1][0] === fence[0] && mark[1].length >= fence.length && !mark[2].trim()) fence = null; continue; }
+    if (mark && /^\s*orbit-/.test(mark[2])) { fence = mark[1]; continue; }
+    kept.push(line);
+  }
+  return kept.map(line => plain(line.replace(/^\s*>\s?/, "").replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[.\]\s+)?/, ""))).filter(Boolean);
 }
 function notifyTimes(app, ids) {
   try {

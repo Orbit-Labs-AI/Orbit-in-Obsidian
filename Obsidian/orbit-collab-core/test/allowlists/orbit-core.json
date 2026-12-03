@@ -117,5 +117,10 @@
       "Collaboration/**",
       "collaboration/**"
     ]
+  },
+  "view-writes-data-json": {
+    "orbit-core/comments/margin.js": [
+      "plugin.updateSettings("
+    ]
   }
 }

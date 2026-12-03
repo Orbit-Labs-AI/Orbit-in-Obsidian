@@ -24,7 +24,7 @@ Agents on your machine load Translator from wherever it is installed, and whatev
 
 The tool's [testing guide](Hooks/translator/docs/testing.md) describes the coverage scope, the test matrix and what is not verified. Other tools must document their own checks in both READMEs.
 
-Tweet Card, an Obsidian plugin, has no dependencies or build step either. From suite 0.0.6 on it is part of the Orbit collaboration suite: develop it on the `orbit-collab` branch (its former `tweet-card` branch was deleted on 2026-10-29), release it with the suite, and follow the suite's [development conventions](Obsidian/orbit-collab-core/docs/development.md). Its own checks are:
+Tweet Card, an Obsidian plugin, has no dependencies or build step either. From suite 0.0.6 on it is part of the Team edition of Orbit in Obsidian: develop it on the `orbit-collab` branch (its former `tweet-card` branch was deleted on 2026-10-29), release it with the suite, and follow the suite's [development conventions](Obsidian/orbit-collab-core/docs/development.md). Its own checks are:
 
 ```sh
 cd Obsidian/tweet-card
@@ -35,7 +35,7 @@ git diff --check
 
 Its tests use synthetic fixtures and never contact X; rendering inside Obsidian is checked by hand, as its [README](Obsidian/tweet-card/README.md#development-and-tests) records.
 
-Diagrams, an Obsidian plugin that themes and fits Obsidian's own Mermaid diagrams, has no dependencies or build step either. From suite 0.0.5 on it is part of the Orbit collaboration suite: develop it on the `orbit-collab` branch (its former `diagrams` branch was deleted on 2026-10-29), release it with the suite, and follow the suite's [development conventions](Obsidian/orbit-collab-core/docs/development.md). Its own checks are:
+Diagrams, an Obsidian plugin that themes and fits Obsidian's own Mermaid diagrams, has no dependencies or build step either. From suite 0.0.5 on it is part of the Team edition of Orbit in Obsidian: develop it on the `orbit-collab` branch (its former `diagrams` branch was deleted on 2026-10-29), release it with the suite, and follow the suite's [development conventions](Obsidian/orbit-collab-core/docs/development.md). Its own checks are:
 
 ```sh
 cd Obsidian/diagrams
@@ -45,7 +45,7 @@ git diff --check
 
 `npm test` checks the syntax of `main.js` and `install.sh`. Rendering is checked by hand in an isolated test vault, never in a shared vault, as its [development guide](Obsidian/diagrams/docs/development.md#checking-a-change) describes.
 
-Split Explorer, another Obsidian plugin, also has no dependencies or build step. From suite 0.0.3 on it is part of the Orbit collaboration suite: develop it on the `orbit-collab` branch (its former `split-explorer` branch was deleted on 2026-10-29), release it with the suite, and follow the suite's [development conventions](Obsidian/orbit-collab-core/docs/development.md). Its own checks are:
+Split Explorer, another Obsidian plugin, also has no dependencies or build step. From suite 0.0.3 on it is part of the Team edition of Orbit in Obsidian: develop it on the `orbit-collab` branch (its former `split-explorer` branch was deleted on 2026-10-29), release it with the suite, and follow the suite's [development conventions](Obsidian/orbit-collab-core/docs/development.md). Its own checks are:
 
 ```sh
 cd Obsidian/split-explorer
@@ -123,7 +123,7 @@ Chinese text that serves as translation input or output, literal-protection data
 
 ### Iteration and releases
 
-- **Independent branches, many commits.** Use long-lived `translator`, `pi-antigravity`, `pi-metrics`, `pi-notify`, `rich-markdown`, `orbit-personal` and `orbit-collab` branches (`orbit-personal` holds Orbit Personal, which has its own sources since 0.0.2 and no longer follows the collaboration suite; `orbit-collab` holds the Orbit collaboration suite, Split Explorer included from suite 0.0.3 on, Diagrams from suite 0.0.5 on and Tweet Card from suite 0.0.6 on; their former `split-explorer`, `diagrams` and `tweet-card` branches were deleted on 2026-10-29). Topic branches start from and merge back into their own tool branch, and are deleted once merged. Commit complete improvements frequently without requiring a version bump for each commit. Never mix unpublished tool changes. Only coherent version-release PRs enter `main`, with one tool per PR plus necessary shared rules. Merge with a merge commit rather than squash/rebase so all commits remain. Keep the long-lived tool branches and merge released main back into each after publication. See [release workflow and checks](docs/releases.md).
+- **Independent branches, many commits.** Use long-lived `translator`, `pi-antigravity`, `pi-metrics`, `pi-notify`, `rich-markdown`, `orbit-personal` and `orbit-collab` branches (`orbit-personal` holds Orbit in Obsidian Personal, which has its own sources since 0.0.2 and no longer follows the Team edition; `orbit-collab` holds the Team edition of Orbit in Obsidian, Split Explorer included from suite 0.0.3 on, Diagrams from suite 0.0.5 on and Tweet Card from suite 0.0.6 on; their former `split-explorer`, `diagrams` and `tweet-card` branches were deleted on 2026-10-29). Topic branches start from and merge back into their own tool branch, and are deleted once merged. Commit complete improvements frequently without requiring a version bump for each commit. Never mix unpublished tool changes. Only coherent version-release PRs enter `main`, with one tool per PR plus necessary shared rules. Merge with a merge commit rather than squash/rebase so all commits remain. Keep the long-lived tool branches and merge released main back into each after publication. See [release workflow and checks](docs/releases.md).
 - **A changelog entry with every change.** Every pull request that changes behavior, commands, configuration or documentation adds an entry to the tool's `CHANGELOG.md` and `CHANGELOG.zh-CN.md`, under `## Unreleased` at the top. Write for users: what changed, and what they need to do.
 - **Release often, in small steps.** A routine release raises only the last version number, for example `0.6.1` → `0.6.2`. Change the version in all of that tool's manifests together: package plus Claude plugin, Obsidian manifest or lockfile as applicable. Turn `## Unreleased` into `## x.y.z — YYYY-MM-DD` in both changelogs. Never reset an existing `0.2.x` or `0.6.x` series to `0.0.x`.
 - **Milestones need approval.** Raising the middle or first number (`0.6.x` → `0.7.0`, or `1.0.0`) is a milestone release: a periodic summary of many small releases. Make one only with explicit approval from the user/maintainer, `yhyfhgs`, for the specific tool and target version, never on your own initiative or merely because a feature was added. The publishing agent checks the PR for an exact maintainer approval comment; agents must not manufacture it.

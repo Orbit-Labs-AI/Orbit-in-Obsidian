@@ -11,6 +11,11 @@ const REVIEW_LINK = /\[\[([^\]|#]+)/;
 const text = value => typeof value === "string" ? value : "";
 const list = value => Array.isArray(value) ? value : [];
 const done = status => status === "done" || status === "canceled";
+const excerpt = (value, max = 60) => {
+  const plain = text(value).replace(/!?\[\[([^\]|]*)\|?([^\]]*)\]\]/g, (_, target, label) => label || target).replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/[`*_~>#]+/g, "").replace(/\s+/g, " ").trim();
+  return plain.length > max ? plain.slice(0, max - 1) + "…" : plain;
+};
 
 function validProvider(provider) {
   if (!provider || typeof provider !== "object") throw new TypeError("A reference provider is an object.");
@@ -127,11 +132,11 @@ const mentions = {
   },
   list(context) {
     return nativeRecords(context).filter(record => record.nativeKind === "mention" || record.nativeKind === "request").map(record => ({
-      kind: "mention", id: record.id, category: "mentions", title: text(record.values?.title), owner: text(record.values?.owner),
+      kind: "mention", id: record.id, category: "mentions", title: [...list(record.assignees).map(login => "@" + login), excerpt(record.values?.title, 80)].join(" ").trim(), owner: text(record.values?.owner),
       people: list(record.assignees), state: record.values?.archived === true ? "archived" : "active", status: text(record.values?.status), written: "person",
       home: { path: text(record.source?.path), subject: true }, refs: [], chain: [],
       may: { keep: false, archive: true, delete: false, rescue: !done(record.values?.status) && list(record.assignees).length > 0 },
-      detail: { step: "none", request: record.nativeKind === "request" },
+      detail: { step: "none", request: record.nativeKind === "request", line: Number.isInteger(record.source?.line) ? record.source.line : -1 },
     }));
   },
 };
@@ -211,7 +216,7 @@ const comments = {
       const path = documentRoot ? follow(context, text(values.anchor?.path)) : "";
       const permitted = admin || (Boolean(actor) && author === actor);
       return {
-        kind: "comment", id: record.id, category: "comments", title: "", owner: author, people: author ? [author] : [],
+        kind: "comment", id: record.id, category: "comments", title: [excerpt(values.text), documentRoot && excerpt(values.anchor?.quote || values.anchor?.exact || values.anchor?.text, 24) ? "· 「" + excerpt(values.anchor?.quote || values.anchor?.exact || values.anchor?.text, 24) + "」" : ""].join(" ").trim(), owner: author, people: author ? [author] : [],
         state: values.deleted === true || record.hidden ? "hidden" : "active", status: values.resolved ? "resolved" : "open", written: "person",
         home: documentRoot && path ? { path, subject: true } : null, refs: [], chain: [], of,
         may: { keep: documentRoot && !values.resolved, archive: true, delete: documentRoot && permitted, rescue: documentRoot && !values.resolved },

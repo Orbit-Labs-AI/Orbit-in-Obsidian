@@ -7,7 +7,7 @@ English | [简体中文](README.zh-CN.md) · [Product guide](../../docs/human/en
 
 **Mermaid diagrams in calm colours from your theme, sized to the space they have.**
 
-Diagrams is an Obsidian plugin. Obsidian draws every ` ```mermaid ` block itself: up to 1.14 with the Mermaid build it bundles (Mermaid 11.13.0 in Obsidian 1.14.5), from 1.15 with Pele, its own renderer of Mermaid syntax (Pele 1.8.0 in Obsidian 1.15.0, Pele 1.13.0 in Obsidian 1.15.1). Diagrams keeps that renderer and changes what is around it: the colours, the size of each diagram, a full-size view, and one diagram type that Mermaid lacks, the heatmap. It is bundled from `src/` into `main.js` by `Obsidian/orbit-collab-core/build.mjs`; `styles.css` holds the plugin's own rules. Obsidian's renderer is not loaded at startup: Diagrams waits until the first note with a diagram opens, or until a check needs it. From suite 0.0.5 on (Diagrams 0.0.2) it is part of the Orbit collaboration suite, [Orbit Collab](../orbit-collab-core/README.md); it also works on its own.
+Diagrams is an Obsidian plugin. Obsidian draws every ` ```mermaid ` block itself: up to 1.14 with the Mermaid build it bundles (Mermaid 11.13.0 in Obsidian 1.14.5), from 1.15 with Pele, its own renderer of Mermaid syntax (Pele 1.8.0 in Obsidian 1.15.0, Pele 1.13.0 in Obsidian 1.15.1). Diagrams keeps that renderer and changes what is around it: the colours, the size of each diagram, a full-size view, and one diagram type that Mermaid lacks, the heatmap. It is bundled from `src/` into `main.js` by `Obsidian/orbit-collab-core/build.mjs`; `styles.css` holds the plugin's own rules. Obsidian's renderer is not loaded at startup: Diagrams waits until the first note with a diagram opens, or until a check needs it. From suite 0.0.5 on (Diagrams 0.0.2) it is part of the Team edition of Orbit in Obsidian, [Orbit in Obsidian Team](../orbit-collab-core/README.md); it also works on its own.
 
 - [What it does](#what-it-does)
 - [With Obsidian 1.15 and Pele](#with-obsidian-115-and-pele)
@@ -59,7 +59,7 @@ Obsidian 1.15 replaced Mermaid with Pele. Pele reads Mermaid syntax (that of Mer
 
 ## Installation
 
-In a team vault that runs the Orbit collaboration suite, such as TeamHub, the suite installs Diagrams: it is installed and updated with the other suite plugins ([build, install and distribution](../orbit-collab-core/README.md#build-install-and-distribution)), and Orbit Sync shares its build with every member. In other vaults, install it on its own.
+In a team vault that runs the Team edition of Orbit in Obsidian, such as TeamHub, the suite installs Diagrams: it is installed and updated with the other suite plugins ([build, install and distribution](../orbit-collab-core/README.md#build-install-and-distribution)), and Orbit Sync shares its build with every member. In other vaults, install it on its own.
 
 Build from the repository root and copy `main.js`, `manifest.json` and `styles.css` into `<vault>/.obsidian/plugins/orbit-diagrams/`, or let the script do it:
 
@@ -179,7 +179,7 @@ agent: top
 
 Command: **Redraw diagrams** draws every open diagram again, for example after editing a CSS snippet. The diagrams on screen are drawn at once and the others when you scroll to them, with Mermaid and with Pele.
 
-**In the Orbit collaboration suite.** Diagrams works on its own and adapts when the other Orbit plugins run: the language follows Orbit Identity's (and changes live), and where Orbit Sync shares this plugin's settings with the team, as in TeamHub, all of its settings are team settings (a team configuration may instead share only some of them, or keep some on each device). The settings page says who manages them and marks each one with **Team**; on a member's device they cannot be changed there, and new team values apply at once, without reloading the plugin: a change to the theme or fitting draws diagrams again, other changes lay them out again.
+**In the Team edition of Orbit in Obsidian.** Diagrams works on its own and adapts when the other Orbit plugins run: the language follows Orbit Identity's (and changes live), and where Orbit Sync shares this plugin's settings with the team, as in TeamHub, all of its settings are team settings (a team configuration may instead share only some of them, or keep some on each device). The settings page says who manages them and marks each one with **Team**; on a member's device they cannot be changed there, and new team values apply at once, without reloading the plugin: a change to the theme or fitting draws diagrams again, other changes lay them out again.
 
 ### Checking diagrams
 
@@ -215,7 +215,7 @@ npm test
 
 The Pele version (Obsidian 1.15) was checked in two ways as well. A headless harness loads Obsidian 1.15.0's app CSS, the Things theme, TeamHub's CSS snippets and Obsidian's Pele 1.8.0 bundle, and runs `main.js` itself through a small stand-in for the `obsidian` module, mounting each diagram the way Obsidian does. It covered every type of the team's syntax reference (24 Mermaid types and the heatmap) in light and dark mode, the button group on hover, zoom, the full view opened while zoomed, a block switched between a heatmap and a flowchart, the check API with broken sources, the theme switch and unloading. Then one isolated Obsidian 1.15.0 test vault on desktop: the plugin wrapped Pele; six diagrams in Reading view were mounted through it, with 14 px text, actors shown once and the heatmap drawn; the full view opened; the check API reported all six blocks; in Live Preview the full-size button and the zoom buttons sat left of the code block's edit button without overlap; dark mode applied and the heatmap was drawn again; turning the plugin off gave Obsidian's own drawings back (16 px text, actors shown twice, an error for the heatmap) and turning it on again gave the plugin's. Screenshots of Live Preview and dark mode were not taken in that vault, because a full view stayed open over them; both were looked at in the harness.
 
-From suite 0.0.5 on, Diagrams is developed on the `orbit-collab` branch and released with Orbit Collab under the tag `orbit-collab-v<suite version>`, following the suite's [development conventions](../orbit-collab-core/docs/development.md) and the [release workflow](../../docs/releases.md). The `diagrams` branch, which carried it up to `diagrams-v0.0.1`, was deleted on 2026-10-29; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
+From suite 0.0.5 on, Diagrams is developed on the `orbit-collab` branch and released with Orbit in Obsidian Team under the tag `orbit-collab-v<suite version>`, following the suite's [development conventions](../orbit-collab-core/docs/development.md) and the [release workflow](../../docs/releases.md). The `diagrams` branch, which carried it up to `diagrams-v0.0.1`, was deleted on 2026-10-29; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
 ## Limitations
 

@@ -1,4 +1,5 @@
 "use strict";
+const { ownVoteLine } = require("../orbit-core/collab/mentions");
 const MENTION_KINDS = Object.freeze(["mention", "request"]);
 const isMention = record => record?.nativeKind === "mention" || record?.nativeKind === "request";
 function hasConflicts(record) {
@@ -28,7 +29,7 @@ function taskRelated(record, actor) {
   return (values.owner === actor || values.createdBy === actor) && (values.status === "in-review" || !hasAnyAssignee(record));
 }
 function mentionRelated(record, actor, { converted = null, assignedDocuments = null, broadcast = false } = {}) {
-  if (!actor || !record || !isMention(record)) return false;
+  if (!actor || !record || !isMention(record) || ownVoteLine(record.source?.text)) return false;
   const named = Array.isArray(record.ownMentions) ? record.ownMentions.includes(actor) : hasAssignee(record, actor);
   if (!named && !(record.broadcast === true && broadcast)) return false;
   if (converted?.has(record.id)) return false;

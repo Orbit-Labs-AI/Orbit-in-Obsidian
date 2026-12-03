@@ -366,6 +366,8 @@ class MaintenanceModal extends ReportModal {
         const choices = await openImpactDialog(service, { action: "archive", paths: [], impact, mode: "settle" });
         if (choices) await this.run(async () => { await service.settle({ choices, dryRun: false }); this.show(await status(this.plugin)); });
       }, { primary: true });
+      const partial = (report.findings || []).filter(finding => finding.type === "partial-operation");
+      if (partial.length) button(actions, t("Try again ({count})", { count: partial.length }), () => this.run(async () => { for (const finding of partial) { try { await service.retry(finding.operation); } catch {} } this.show(await status(this.plugin)); }), { primary: !report.counts.leak });
       button(actions, t("Collect derived data"), () => this.run(async () => { await service.collect({ dryRun: false }); this.show(await status(this.plugin)); }), { quiet: true });
     }).catch(error => { if (!this.closed) { holder.empty(); banner(holder, "warning", messageOf(error)); } });
   }
