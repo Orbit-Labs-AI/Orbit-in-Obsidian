@@ -34,7 +34,6 @@ module.exports = {
   "{count} documents": "{count} 篇文档",
   "Delete {name}": "删除「{name}」",
   "Archive {name}": "归档「{name}」",
-  "{documents} document(s) · {items} item(s) lose their last document · {shared} stay linked elsewhere · {files} attachment(s) used only here": "{documents} 篇文档 · {items} 个条目失去最后一篇文档 · {shared} 个仍关联其他文档 · {files} 个附件只被这里使用",
   "Show {count} more": "再显示 {count} 条",
   "Kept": "保留",
   "Goes with the document": "随文档处理",
@@ -106,4 +105,8 @@ module.exports = {
   "Collect derived data": "回收派生数据",
   "Working…": "处理中…",
   "Provenance records whose journal record is gone": "所属日志记录已不存在的来源记录",
+  "{count} document(s)": "{count} 篇文档",
+  "{count} item(s) lose their last document": "{count} 个条目失去最后一篇文档",
+  "{count} stay linked elsewhere": "{count} 个仍关联其他文档",
+  "{count} attachment(s) used only here": "{count} 个附件只被这里使用",
 };

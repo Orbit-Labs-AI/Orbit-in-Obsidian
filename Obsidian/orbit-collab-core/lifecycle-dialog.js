@@ -160,7 +160,7 @@ function openImpactDialog(service, { action, paths, impact, to = "", mode = "imp
       box.dataset.section = "summary";
       box.createEl("h3", { cls: "orbit-ui-modal-section-title", text: t("What will happen") });
       box.setAttribute("aria-live", "polite");
-      const line = value => box.createEl("p", { text: value });
+      const line = value => box.createDiv({ cls: "orbit-ui-meta", text: value });
       if (settling) line(t("Nothing moves: these documents were already archived or deleted elsewhere."));
       else line(action === "delete" ? t("{count} document(s) go to the trash.", { count: current.documents.length }) : to ? t("{count} document(s) move to {path}.", { count: current.documents.length, path: to }) : t("{count} document(s) move into the archive.", { count: current.documents.length }));
       line(t("Items: keep {keep}, archive {archive}, delete {delete}.", counts));
@@ -172,8 +172,14 @@ function openImpactDialog(service, { action, paths, impact, to = "", mode = "imp
     function draw() {
       if (!parts) return;
       const { hero, body } = parts;
-      hero.textContent = t("{documents} document(s) · {items} item(s) lose their last document · {shared} stay linked elsewhere · {files} attachment(s) used only here",
-        { documents: current.documents.length, items: current.items.length, shared: current.shared.length, files: current.attachments.collected.length });
+      hero.replaceChildren();
+      const heroParts = [
+        t("{count} document(s)", { count: current.documents.length }),
+        current.items.length ? t("{count} item(s) lose their last document", { count: current.items.length }) : "",
+        current.shared.length ? t("{count} stay linked elsewhere", { count: current.shared.length }) : "",
+        current.attachments.collected.length ? t("{count} attachment(s) used only here", { count: current.attachments.collected.length }) : "",
+      ].filter(Boolean);
+      for (const part of heroParts) hero.createSpan({ text: part });
       const active = body.ownerDocument.activeElement;
       const focusKey = body.contains(active) ? active.closest?.("[data-key]")?.dataset.key || "" : "";
       const focusId = active?.dataset?.id || active?.dataset?.action || "";
