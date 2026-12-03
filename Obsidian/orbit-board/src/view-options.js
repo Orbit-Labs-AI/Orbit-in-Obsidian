@@ -209,7 +209,7 @@ const viewOptions = {
     }
     for (const option of this.layoutControl.el.children) option.dataset.layout = option.dataset.id;
     this.primaryButton = kit.button(end, { label: t("New task"), icon: "plus", variant: "primary", onClick: () => this.primaryFor(this.mode)?.run() });
-    this.primaryButton.dataset.fold = "4";
+    this.primaryButton.dataset.fold = "4"; this.primaryButton.dataset.foldLast = "";
     const sub = this.sub = kit.toolbar(root, { sub: true });
     sub.el.classList.add("orbit-board-sub");
     this.allButton = kit.button(sub.start, { label: t("All"), variant: "quiet", size: "small", onClick: () => this.setScope("") });

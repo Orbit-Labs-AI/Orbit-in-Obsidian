@@ -421,6 +421,31 @@ describe("kit segmented control: the thumb is measured in the read phase", () =>
     assert.match(css, /\.orbit-ui-segmented\.is-overflowing \{ overflow-x: auto;/);
   });
 
+  it("a control marked data-fold-last folds only when the tab strip at the start could not even show its chosen tab between its steps", () => {
+    const environment = setup();
+    const { kit } = environment;
+    const build = room => {
+      const bar = kit.toolbar(environment.element("div"));
+      sized(bar.el, room, 36);
+      const tabs = kit.segmented(bar.start, { label: "Lists", value: "a", options: ["a", "b", "c", "d"].map(id => ({ id, label: id })) });
+      for (const button of tabs.el.children) sized(button, 58, 24);
+      sized(tabs.el, 150, 28);
+      tabs.el.contentWidth = 260;
+      tabs.el.classList.add("is-overflowing");
+      const filter = sized(kit.iconButton(bar.end, { icon: "list-filter", label: "Filter" }), 60);
+      filter.dataset.fold = "1";
+      const primary = sized(kit.button(bar.end, { label: "New", variant: "primary" }), 100);
+      primary.dataset.fold = "4"; primary.dataset.foldLast = "";
+      bar.fit();
+      environment.flushFrames();
+      return { bar, filter, primary };
+    };
+    const roomy = build(330);
+    assert.deepEqual(folded(roomy.bar), [roomy.filter]);
+    const tight = build(200);
+    assert.deepEqual(folded(tight.bar), [tight.filter, tight.primary]);
+  });
+
   it("destroy() cancels a pending placement and releases the observer", () => {
     const environment = setup();
     const observers = environment.counters.observers;

@@ -359,32 +359,44 @@ function toolbar(parent, { sub = false } = {}) {
       }
       let saved = 0;
       for (const [field, delta] of searchDelta) if (node === field || node.contains(field)) saved += delta;
-      return { node, folded, known: width !== undefined, foldable: node.dataset.fold !== undefined, order: Number(node.dataset.fold) || 0, savedWidth: (width ?? 0) + gapFor(node) + saved };
+      return { node, folded, known: width !== undefined, foldable: node.dataset.fold !== undefined, last: node.dataset.foldLast !== undefined, order: Number(node.dataset.fold) || 0, savedWidth: (width ?? 0) + gapFor(node) + saved };
     });
     const moreShown = Boolean(more) && !more.hidden;
     const moreWidth = moreShown ? more.getBoundingClientRect().width : (more && widths.get(more)) ?? controlSize;
     if (moreShown) widths.set(more, moreWidth);
     const labelOf = node => labelExtras.get(node) ?? 0;
     const expanding = controls().flatMap(node => (node.matches?.(".orbit-ui-icon-btn.mod-expand") ? [node] : [...node.querySelectorAll?.(".orbit-ui-icon-btn.mod-expand") || []]));
-    const scrolled = [...start.querySelectorAll(".orbit-ui-segmented.is-overflowing")].filter(node => !node.closest(".is-folded"))
-      .reduce((sum, node) => sum + Math.max(0, node.scrollWidth - node.clientWidth), 0);
+    let scrolled = 0, squeeze = 0;
+    for (const strip of start.querySelectorAll(".orbit-ui-segmented")) {
+      if (strip.closest(".is-folded")) continue;
+      const natural = strip.scrollWidth, active = [...strip.children].find(node => node.getAttribute("aria-checked") === "true");
+      if (strip.classList.contains("is-overflowing")) scrolled += Math.max(0, natural - strip.clientWidth);
+      squeeze += Math.max(0, natural - Math.min(natural, (active?.offsetWidth || 0) + SEGMENTED_STEP_PX * 2 + 4));
+    }
     const unfolded = start.scrollWidth + end.scrollWidth - (moreShown ? moreWidth + endGap : 0) + hiddenWidth + TOOLBAR_SLACK_PX + grow + scrolled;
-    return { room: root.clientWidth, unfolded, moreWidth: moreWidth + endGap, entries, expanding, labelOf, estimated };
+    return { room: root.clientWidth, unfolded, moreWidth: moreWidth + endGap, entries, expanding, labelOf, estimated, squeeze };
   }
   function plan(measured) {
-    const { room, unfolded, moreWidth, entries, expanding, labelOf } = measured;
+    const { room, unfolded, moreWidth, entries, expanding, labelOf, squeeze = 0 } = measured;
     const unknown = entries.filter(entry => !entry.known);
     const known = entries.filter(entry => entry.known);
     const labelNeed = foldedSet => Math.max(0, ...expanding.filter(button => ![...foldedSet].some(node => node.contains(button))).map(labelOf));
     const fold = new Set(unknown.map(entry => entry.node));
     if (!unknown.length && unfolded + labelNeed(fold) <= room) return { fold, more: false };
-    const candidates = known.filter(entry => entry.foldable).sort((a, b) => a.order - b.order);
-    if (!candidates.length && !unknown.length) return { fold, more: false };
+    const candidates = known.filter(entry => entry.foldable && !entry.last).sort((a, b) => a.order - b.order);
+    const lastResort = known.filter(entry => entry.foldable && entry.last).sort((a, b) => a.order - b.order);
+    if (!candidates.length && !lastResort.length && !unknown.length) return { fold, more: false };
     let remaining = unfolded + moreWidth;
     for (const entry of candidates) {
       if (remaining + labelNeed(fold) <= room) break;
       fold.add(entry.node);
       remaining -= entry.savedWidth;
+    }
+    let tight = remaining - squeeze;
+    for (const entry of lastResort) {
+      if (tight + labelNeed(fold) <= room) break;
+      fold.add(entry.node);
+      tight -= entry.savedWidth;
     }
     return { fold, more: fold.size > 0 };
   }
