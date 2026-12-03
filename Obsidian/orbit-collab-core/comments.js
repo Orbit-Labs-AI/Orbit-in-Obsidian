@@ -1038,6 +1038,17 @@ class CommentsService {
     return leaf.openFile(doc.file, { eState: { line: location.status === "attached" ? location.line : location.lastLine || 0 } });
   }
   coded(message, code) { return Object.assign(new Error(message), { code }); }
+  attribution(record) {
+    const history = Array.isArray(record?.history) ? record.history : [], genesis = history.find(event => !event?.parents?.length) || history[0];
+    if (!genesis?.id || !genesis.at || this.disposed) return null;
+    if (!this.provenance.known(genesis.id)) {
+      void this.provenance.load([genesis]).then(found => { if (found) this.provenanceChanged(); }, () => {});
+      return null;
+    }
+    const value = this.provenance.get(genesis.id);
+    if (!value?.agent || value.entityId !== record.id || value.actor !== genesis.actor || value.at !== genesis.at) return null;
+    return { authors: value.authors, agent: value.agent };
+  }
   threadsRevision() { return `${this.index().commentsRevision}:${this.locationsVersion}:${this.provenance.version}`; }
   threadPath(id) {
     const location = this.location(id), root = this.journal.get("comment", id);
@@ -1077,6 +1088,13 @@ class CommentsService {
     const page = models.filter(thread => afterCursor(thread, spec.cursor)).slice(0, spec.limit);
     const last = page[page.length - 1];
     return { threads: page, next: last && models.indexOf(last) < models.length - 1 ? cursorOf(last) : null, total: models.length, revision: this.threadsRevision() };
+  }
+  async pathThreads(path) {
+    if (typeof path !== "string" || !path || !this.healthy()) return [];
+    await this.refresh();
+    const listing = this.index(), roots = listing.roots.filter(root => this.threadPath(root.id) === path && !this.archived("document", root.id));
+    await this.provenance.load(roots.flatMap(root => (root.history || []).filter(event => Object.hasOwn(event?.patch || {}, "anchor"))));
+    return this.threadModels(roots, listing);
   }
   async thread(id) {
     const root = this.journal.get("comment", id);
