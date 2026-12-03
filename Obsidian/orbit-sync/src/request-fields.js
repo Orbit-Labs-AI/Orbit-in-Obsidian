@@ -10,6 +10,7 @@ const SYNC_REQUEST_FIELDS = Object.freeze({
   "sync.cleanup": field(["dryRun"]),
   "sync.deletions": field(["action"]),
   "sync.access": field(["action", "path", "paths"]),
+  "sync.signers": field(["action", "commit", "fingerprint", "fingerprints"]),
 });
 
 module.exports = { SYNC_REQUEST_FIELDS };

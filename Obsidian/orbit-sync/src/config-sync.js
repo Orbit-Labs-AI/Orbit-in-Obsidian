@@ -19,6 +19,7 @@ const RELOAD_QUIET_MS = 10000;
 const { scrubText } = require("./engine");
 const READ_FAILED = Symbol("protection read failed");
 const ACCESS_LAST = "orbit-sync/access-last.json";
+const SIGNERS_PIN = "orbit-sync/signers-pin.json";
 const { memberRootOf } = require("./access-guard");
 
 const STATE_FILE = "config-state.json";
@@ -43,6 +44,7 @@ const loadedAt = () => (globalThis[LOADED_AT] ||= new Map());
 const TRUST_AUTHORITY_NAMES = new Set(["sync.json", "allowed_signers"]);
 const SIGNED_TEAM_FILES = new Set(["sync.json", "allowed_signers", "collaboration-plugins.json", "team-plugins.json"]);
 const MANIFEST_NAMES = new Set(["collaboration-plugins.json", "team-plugins.json"]);
+const SIGNERS_NAMES = new Set(["allowed_signers"]);
 const STARTUP_VIEWS_FALLBACK_MS = 1500;
 const HOOK_ROSTER_WAIT_MS = 120000;
 const TEAM_SETTINGS_BUSY_DEADLINE_MS = 120000;
@@ -103,6 +105,8 @@ class ConfigSync {
     this.accessCache = undefined;
     this.accessFailed = null;
     this.warned = new Set();
+    this.signersPin = null;
+    this.signersView = null;
   }
   get log() { return this.plugin.log || null; }
   get lastInput() { const at = Number(this.plugin?.lastInput); return Number.isFinite(at) ? at : 0; }
@@ -241,16 +245,127 @@ class ConfigSync {
   }
   deviceTrusted() { return !!this.login && this.trustedMaintainers().includes(String(this.login).toLowerCase()); }
   signedOnly(path) { return Boolean(policy.classify(path, this.configDir)) || this.isTrustAuthorityPath(path, SIGNED_TEAM_FILES); }
+  signersFile(path) { return this.deviceTrusted() && this.isTrustAuthorityPath(path, SIGNERS_NAMES); }
   async signingRequired() {
     if (!this.git || !this.deviceTrusted()) return false;
     try {
-      const shared = await this.syncTrustHead(null);
-      const authority = await this.trustAuthority(shared);
-      if (authority?.error) return false;
-      const signers = await trust.loadSigners(this.git, authority, this.members(), { ...this.trustOptions(), context: shared });
-      if (signers?.ignored?.length) this.warnOnce("trust.signers-ignored", { path: signers.path || this.teamPath("allowed_signers"), count: signers.ignored.length });
-      return Boolean(signers?.active && !signers.compromised);
-    } catch { return false; }
+      const signers = await this.deviceSigners();
+      if (!signers || signers.compromised) { this.signingUnknown = signers ? "unreadable" : "no-answer"; return null; }
+      this.signingUnknown = "";
+      return Boolean(signers.active);
+    } catch (error) { this.signingUnknown = messageOf(error).slice(0, 200) || "Error"; return null; }
+  }
+  async deviceSigners() {
+    const shared = await this.syncTrustHead(null);
+    const authority = await this.trustAuthority(shared);
+    if (authority?.error) throw new Error(authority.cause || authority.error);
+    const signers = await trust.loadSigners(this.git, authority, this.members(), { ...this.trustOptions(), context: shared });
+    await this.noteSigners(signers);
+    return signers;
+  }
+  async loadSignersPin() {
+    const engine = this.plugin.engine;
+    if (typeof engine?.readJson !== "function") { this.signersPin = null; return; }
+    let read = null;
+    try { await engine.locate?.(); read = await engine.readJson(SIGNERS_PIN); } catch { read = { unreadable: true }; }
+    if (!read || read.missing) { this.signersPin = null; return; }
+    const value = read.value, pin = !read.unreadable && value?.schema === 1 ? trust.normalizePin(value) : null;
+    const cleared = !pin && !read.unreadable && value?.schema === 1 && !value.commit && Array.isArray(value.fingerprints) && !value.fingerprints.length;
+    this.signersPin = pin ? { ...pin, how: typeof value.how === "string" ? value.how : "", at: Number(value.at) || 0 } : cleared ? null : { unreadable: true };
+    if (!pin && !cleared) this.warnOnce("trust.signers-pin-unreadable", { file: `.git/${SIGNERS_PIN}` });
+  }
+  async saveSignersPin(pin, how) {
+    const record = { schema: 1, root: pin.root || "", commit: pin.commit || "", fingerprints: [...(pin.fingerprints || [])], how, at: Date.now() };
+    const normal = trust.normalizePin(record);
+    this.signersPin = normal ? { ...normal, how, at: record.at } : null;
+    const engine = this.plugin.engine;
+    try { if (typeof engine?.writeJson === "function") { await engine.locate?.(); await engine.writeJson(SIGNERS_PIN, record); } }
+    catch (error) { this.warnOnce("trust.signers-pin-write-failed", { error: String(error?.code || error?.name || "Error") }); }
+    try { this.log?.info?.("sync.signers-pin", { how, root: record.root.slice(0, 12), commit: record.commit.slice(0, 12), fingerprints: record.fingerprints }, { keep: true }); } catch {}
+  }
+  async noteSigners(signers) {
+    if (!signers || typeof signers !== "object") return;
+    if (typeof signers.basis === "string" && signers.basis !== trust.pinKeyOf(trust.normalizePin(this.signersPin))) return;
+    this.signersView = signers;
+    const pin = signers.pin, prev = this.signersPin;
+    if (signers.state === "pinned" && pin?.commit && !prev?.unreadable
+      && (prev?.commit !== pin.commit || prev?.root !== pin.root || policy.stable(prev?.fingerprints || []) !== policy.stable(pin.fingerprints))) {
+      const how = prev?.commit === pin.commit && prev?.root === pin.root ? prev.how || signers.how : prev?.commit ? "advanced" : signers.how;
+      await this.saveSignersPin(pin, how);
+    }
+    const shown = (signers.candidates || []).map(item => item.fingerprints.join(", ")).filter(Boolean);
+    const problem = signers.state === "ambiguous"
+      ? t("Several unrelated versions of the team's signers file are in the history and this device has pinned none, so it trusts no maintainer change until you confirm the key your maintainer announced in Orbit Sync's settings ({keys}).", { keys: shown.slice(0, 4).join("; ") })
+      : signers.state === "unmatched"
+        ? t("No version of the team's signers file lists the key pinned on this device ({keys}), so it trusts no maintainer change until you confirm one in Orbit Sync's settings.", { keys: (prev?.fingerprints || []).join(", ") })
+        : signers.state === "missing"
+          ? t("The version of the team's signers file that this device trusts is not in the history, so it trusts no maintainer change until you confirm the key again in Orbit Sync's settings.")
+          : "";
+    if (problem) this.problems.set("signers", problem); else this.problems.delete("signers");
+    const newest = signers.ignored?.[signers.ignored.length - 1];
+    if (newest) this.warnOnce(`trust.signers-ignored:${newest}`, { path: signers.path || this.teamPath("allowed_signers"), count: signers.ignored.length, newest: String(newest).slice(0, 12) });
+  }
+  async signersStatus() {
+    await this.ensureState();
+    let signers = null, error = "";
+    if (this.git) { try { signers = await this.deviceSigners(); } catch (failure) { error = messageOf(failure).slice(0, 200) || "Error"; } }
+    const pin = this.signersPin?.unreadable ? { unreadable: true } : this.signersPin ? { root: this.signersPin.root, commit: this.signersPin.commit, fingerprints: [...this.signersPin.fingerprints], how: this.signersPin.how || "", at: this.signersPin.at || 0 } : null;
+    return {
+      state: signers?.state || (error ? "unreadable" : "inactive"), active: Boolean(signers?.active), path: signers?.path || this.teamPath("allowed_signers"),
+      fingerprints: [...(signers?.fingerprints || [])], pin, candidates: (signers?.candidates || []).map(item => ({ ...item, fingerprints: [...item.fingerprints] })),
+      ignored: signers?.ignored?.length || 0, ...(error ? { error } : {}),
+    };
+  }
+  async pinSigners(input = {}) {
+    const refusal = (message, code) => Object.assign(new Error(message), { code });
+    if (!this.git) throw refusal(t("Orbit Sync has no Git repository on this device."), "NOT_READY");
+    await this.ensureState();
+    const raw = Array.isArray(input.fingerprints) ? input.fingerprints : String(input.fingerprint || "").split(/[\s,;]+/);
+    const fingerprints = [...new Set(raw.map(trust.normalizeFingerprint).filter(Boolean))].sort();
+    const named = String(input.commit || "").trim();
+    if (!named && !fingerprints.length) throw refusal(t("Give the fingerprint your maintainer announced (SHA256:…) or the commit of a version of the signers file."), "INVALID_ARGUMENT");
+    let pin;
+    if (named) {
+      if (!/^[0-9a-f]{7,40}$/i.test(named)) throw refusal(t("{commit} is no commit name.", { commit: named.slice(0, 60) }), "INVALID_ARGUMENT");
+      let commit = "";
+      try { commit = (await this.git.text(["rev-parse", "--verify", "--quiet", `${named}^{commit}`], { ok: [0, 1, 128] })).trim().toLowerCase(); } catch { commit = ""; }
+      if (!/^[0-9a-f]{40}$/.test(commit)) throw refusal(t("{commit} is not in this vault's history.", { commit: named.slice(0, 60) }), "NOT_FOUND");
+      const old = this.signersPin?.root || "";
+      let root = commit;
+      if (old && old !== commit) { try { root = (await this.git.run(["merge-base", "--is-ancestor", old, commit], { ok: [0, 1, 128] })).code === 0 ? old : commit; } catch { root = commit; } }
+      pin = { root, commit, fingerprints };
+    } else pin = { root: "", commit: "", fingerprints };
+    const before = this.signersPin;
+    await this.saveSignersPin(pin, named ? "confirmed" : "advance");
+    this.dropTrustAuthority();
+    const status = await this.signersStatus();
+    if (named && status.state !== "pinned") {
+      if (before && !before.unreadable) await this.saveSignersPin(before, before.how || "confirmed"); else await this.clearSignersPin();
+      this.dropTrustAuthority();
+      throw refusal(t("{commit} is no version of the team's signers file.", { commit: named.slice(0, 60) }), "INVALID_ARGUMENT");
+    }
+    this.teamSettingsChanged();
+    void this.serial(async () => { this.attempts.clear(); if (this.sync) await this.applyAll({ startup: false }); }).catch(() => {});
+    return status;
+  }
+  async clearSignersPin() {
+    this.signersPin = null;
+    const engine = this.plugin.engine;
+    try { if (typeof engine?.writeJson === "function") { await engine.locate?.(); await engine.writeJson(SIGNERS_PIN, { schema: 1, root: "", commit: "", fingerprints: [], how: "cleared", at: Date.now() }); } } catch {}
+  }
+  async afterCommit(staged, detail = {}) {
+    if (!detail?.signed || !this.git || !this.deviceTrusted() || !/^[0-9a-f]{40}$/i.test(String(detail.after || ""))) return;
+    const path = pathsOf(staged).find(item => this.isTrustAuthorityPath(item, SIGNERS_NAMES));
+    if (!path) return;
+    await this.ensureState();
+    if (this.signersPin?.commit || this.signersPin?.unreadable) return;
+    let text = "";
+    try { const shown = await this.git.run(["show", `${detail.after}:${path}`], { ok: [0, 128] }); text = shown.code === 0 ? shown.stdout.toString("utf8") : ""; } catch { text = ""; }
+    const fingerprints = trust.signerFingerprints(text);
+    if (!fingerprints.length || (this.signersPin?.fingerprints?.length && !this.signersPin.fingerprints.every(item => fingerprints.includes(item)))) return;
+    const sha = String(detail.after).toLowerCase();
+    await this.saveSignersPin({ root: sha, commit: sha, fingerprints }, "activation");
+    this.dropTrustAuthority();
   }
 
   isTrustAuthorityPath(path, names = TRUST_AUTHORITY_NAMES) {
@@ -288,6 +403,7 @@ class ConfigSync {
 
   trustOptions() {
     return {
+      pin: this.signersPin || null,
       configDir: this.configDir,
       signersPaths: [this.teamPath("allowed_signers")],
       manifestPaths: [this.teamPath("collaboration-plugins.json"), this.teamPath("team-plugins.json")],
@@ -362,6 +478,7 @@ class ConfigSync {
       parseMaintainers: text => { const parsed = policy.parseSync(text); return parsed.error ? null : parsed.maintainers; },
     });
     if (chain.error) return chain;
+    if (shared?.signers) await this.noteSigners(shared.signers);
     if (chain.ambiguous) this.warnOnce("trust.genesis-ambiguous", { path: this.teamPath("sync.json") });
     const value = chain.versions.length ? chain : trust.authorityOf(this.trustedMaintainers());
     this.authorityMemo = { head, roster, value };
@@ -779,7 +896,9 @@ class ConfigSync {
     let authority = null;
     try { authority = await this.trustAuthority(); } catch { authority = null; }
     const usable = Boolean(authority) && !authority.error && typeof authority.allows === "function";
-    return { path, admins: this.maintainerList(), authority: usable ? authority : null, enforce: Boolean(state?.enforce), rules: state?.rules || null, key: state?.key || "" };
+    let signers = null;
+    try { signers = await this.deviceSigners(); } catch { signers = null; }
+    return { path, admins: this.maintainerList(), authority: usable ? authority : null, signers: signers || { active: true, compromised: true, text: "", roots: [] }, enforce: Boolean(state?.enforce), rules: state?.rules || null, key: state?.key || "" };
   }
   async auditFile() {
     if (!this.git) return null;
@@ -950,14 +1069,19 @@ class ConfigSync {
       void this.serial(async () => { await this.readSync(); this.resolveRole(); this.attempts.clear(); if (this.sync) await this.applyAll({ startup: false }); });
     }
     const signing = options?.signing;
-    if (maintainer && signing?.required && !signing.usable) {
-      const unsigned = result.stage.filter(path => this.signedOnly(path));
+    const unsigned = maintainer && signing && !signing.usable
+      ? result.stage.filter(path => (signing.required !== false && this.signedOnly(path)) || this.signersFile(path)) : [];
+    if (unsigned.length) {
       result.stage = result.stage.filter(path => !unsigned.includes(path));
       result.held.push(...unsigned);
-      if (unsigned.length) this.problems.set("signing", signing.failure
+      this.problems.set("signing", signing.failure
         ? t("Git could not sign on this device ({error}), so changes to the team settings and plugins stay here until it can.", { error: signing.failure })
-        : t("The team requires signed maintainer commits and Git on this device has no SSH signing key, so changes to the team settings and plugins stay here until one is configured."));
-    } else if (!signing?.required || signing.usable) this.problems.delete("signing");
+        : signing.required === null
+          ? t("Orbit Sync could not tell whether the team requires signed maintainer commits ({error}), and Git on this device cannot sign, so changes to the team settings and plugins stay here until it can tell or sign.", { error: this.signingUnknown || "unknown" })
+          : signing.required
+            ? t("The team requires signed maintainer commits and Git on this device has no SSH signing key, so changes to the team settings and plugins stay here until one is configured.")
+            : t("The team's signers file is shared only in a signed commit and Git on this device has no SSH signing key, so it stays here until one is configured."));
+    } else if (!signing || signing.usable || signing.required === false) this.problems.delete("signing");
     for (const path of result.held) {
       if (policy.classify(path, this.configDir)?.kind === "managed") this.problems.set(`held-${path}`, t("{path} stays on this device: only {maintainers} change the team settings.", { path, maintainers: this.maintainersLabel() || t("the maintainers") }));
     }
@@ -1733,7 +1857,7 @@ class ConfigSync {
   }
 
   async ensureState() {
-    this.stateLoading ||= (async () => { const [state] = await Promise.all([this.loadState(), this.loadTrustMemo()]); this.state = state; })();
+    this.stateLoading ||= (async () => { const [state] = await Promise.all([this.loadState(), this.loadTrustMemo(), this.loadSignersPin()]); this.state = state; })();
     await this.stateLoading;
   }
   async prepare() { await this.ensureState(); }
@@ -1786,6 +1910,7 @@ class ConfigSync {
       new Setting(section).setName(status.message)
         .setDesc(t("Obsidian settings, plugin settings, the sidebar layout, themes, snippets, enabled plugins and plugin builds come from Git. Identity and device bindings stay on this device; read marks and open tabs follow your account."));
       for (const text of [...status.problems, ...status.pending]) section.createEl("p", { text, cls: "setting-item-description orbit-sync-config-note" });
+      this.renderSigners(section, render);
       if (!this.sync) return;
       new Setting(section).setName(t("Apply team settings now")).setDesc(t("Applies the shared settings again without restarting Obsidian."))
         .addButton(button => button.setButtonText(t("Apply")).onClick(() => this.settingsAction(button, render, () => {
@@ -1804,6 +1929,29 @@ class ConfigSync {
           () => this.serial(async () => { for (const id of Object.keys(this.sync.plugins)) await this.applySettings(id); await this.saveState(); }))));
     };
     render();
+  }
+  pinLabel(how) {
+    return { "first-use": t("trusted on first use"), activation: t("pinned at the activation"), advance: t("pinned in advance"), confirmed: t("confirmed by hand"), advanced: t("moved along signed changes") }[how] || t("pinned");
+  }
+  renderSigners(section, render) {
+    const view = this.signersView, pin = this.signersPin;
+    if (!view?.path && !pin) return;
+    new Setting(section).setName(t("Maintainer key")).setHeading();
+    const name = pin?.unreadable ? t("This device's pin cannot be read.")
+      : pin?.commit ? t("Pinned on this device: {keys} (version {commit}, {how}).", { keys: pin.fingerprints.join(", ") || "-", commit: pin.commit.slice(0, 12), how: this.pinLabel(pin.how) })
+        : pin?.fingerprints?.length ? t("Pinned in advance on this device: {keys}.", { keys: pin.fingerprints.join(", ") })
+          : t("This device has pinned no maintainer key yet.");
+    new Setting(section).setName(name).setDesc(t("Compare it with the fingerprint your maintainer announced. A change of the signers file counts on this device only when a key of the pinned version signs it."));
+    const pinWith = input => this.pinSigners(input).catch(error => { new Notice(messageOf(error), 10000); });
+    for (const item of view?.candidates || []) {
+      new Setting(section).setName(item.fingerprints.join(", ") || t("no key"))
+        .setDesc(t("Version {commit} by {author}, {date}. Trust it only if this is the fingerprint your maintainer announced.", { commit: item.commit.slice(0, 12), author: item.author || item.login || "?", date: String(item.date || "").slice(0, 10) }))
+        .addButton(button => button.setButtonText(t("Trust this key")).onClick(() => this.settingsAction(button, render, () => pinWith({ commit: item.commit }))));
+    }
+    let typed = "";
+    new Setting(section).setName(t("Pin a fingerprint in advance")).setDesc(t("Enter the fingerprint your maintainer announced (SHA256:…); this device then trusts only the versions of the signers file that it proves."))
+      .addText(text => text.setPlaceholder("SHA256:…").onChange(value => { typed = value; }))
+      .addButton(button => button.setButtonText(t("Pin")).onClick(() => this.settingsAction(button, render, () => pinWith({ fingerprint: typed }))));
   }
   settingsAction(button, render, action) {
     const { runBusy } = require("../../orbit-core/ui/loading");

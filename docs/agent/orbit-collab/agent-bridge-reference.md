@@ -197,6 +197,7 @@ Notes that hold for many operations:
 | `sync.now` | none | Runs a cycle now |
 | `sync.pause` | `minutes` | Optional `minutes` (default 60, 0 = until resumed, at most 10,080); returns after a running cycle stopped, so the caller then has the repository to itself |
 | `sync.resume` | none | Ends the pause; a cycle runs only while Orbit Sync syncs this device |
+| `sync.signers` | `action`, `commit`, `fingerprint`, `fingerprints` | 0.1.0. `action`: `"status"` (default) → `{state, active, path, fingerprints, pin, candidates, ignored, error?}`: `state` `inactive`, `pinned`, `ambiguous`, `unmatched`, `missing` or `unreadable`; `pin` `{root, commit, fingerprints, how, at}`, `{unreadable: true}` or `null`; `candidates` (at most 12) `[{commit, author, login, date, fingerprints}]`, the roots to choose from, else the versions this device ignored; `ignored` a count. `"pin"` with `fingerprint` or `fingerprints` (`SHA256:…`) pins keys in advance, with `commit` (7 to 40 hex digits) confirms a version of `allowed_signers`; a commit that is no version is refused and the earlier pin stays; returns the status ([roles and trust](../../../Obsidian/orbit-collab-core/CONTRACT.md#team-settings)) |
 | `sync.status` | none | `status()`, with `conflicts` as the full summary list and `config` reduced to `{state, message}` |
 
 ### Orbit Projects (`orbit-projects`)
