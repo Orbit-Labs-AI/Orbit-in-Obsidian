@@ -302,6 +302,11 @@ module.exports = Object.assign(
     "Cancel": "取消",
     "Enable Orbit Comments to reply.": "启用 Orbit Comments 后才能回复。",
     "This comment is no longer available.": "这条评论已不可用。",
-    "The reply was not sent. {reason}": "回复没有发出。{reason}"
+    "The reply was not sent. {reason}": "回复没有发出。{reason}",
+    "This task cannot be read on this device.": "此设备无法读取此任务。",
+    "A newer Orbit build changed this task. Update Orbit to show it.": "更新版本的 Orbit 修改了此任务。请更新 Orbit 后查看。",
+    "This decision cannot be read on this device. A maintainer can find it in Rebuild caches and clean up.": "此决策无法在此设备上读取。维护者可在「重建缓存并清理」中找到它。",
+    "A newer Orbit build changed this decision. Update Orbit to show it.": "更新版本的 Orbit 修改了此决策。请更新 Orbit 后查看。",
+    "One verdict cannot be read on this device; the review waits for it.": "有一条审阅意见在此设备上无法读取；审阅会等待它。"
   },
 );

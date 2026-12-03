@@ -355,6 +355,7 @@ class Lists {
       }
       if (isNews(item)) continue;
       const ended = this.endState(item, api, actor);
+      if (ended === "held") { kept.push(item); open.push({ ...item, held: this.heldHold(api, item.kind, item.targetId) }); continue; }
       if (ended === "removed") { if (this.deleteConfirmed(item, api)) drop(); continue; }
       const livePage = item.kind === "page" ? this.pageTarget(item.targetId, api) : "";
       const resolvedItem = livePage && livePage !== item.targetId ? { ...item, origin: item.origin || item.targetId, targetId: livePage, sourcePath: livePage, title: livePage.split("/").at(-1).replace(/\.md$/i, "") } : item;
@@ -393,7 +394,7 @@ class Lists {
     }
     if (item.kind === "task") {
       const task = record(api, "task", id);
-      if (!task) return "removed";
+      if (!task) return this.heldHold(api, "task", id) ? "held" : "removed";
       if (task.values?.status === "canceled" || task.values?.archived) return "ended";
       if (task.values?.status === "done" || CANDIDATES.has(item.category)) return "completed";
       if (isAcceptance(item)) return "ended";
@@ -402,6 +403,7 @@ class Lists {
     }
     if (item.kind === "decision") {
       const decision = record(api, "decision", id);
+      if (!decision && this.heldHold(api, "decision", id)) return "held";
       if (!decision || this.gone(api, "decision", id, false, "")) return "removed";
       if (!decision.archived && boundDecision(this.app, decision)) return "removed";
       if (item.category === "vote" && record(api, "ballot", `${id}--${actor}`)) return "completed";

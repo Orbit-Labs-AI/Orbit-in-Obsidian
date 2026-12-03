@@ -93,6 +93,49 @@ test("a comment row shows who wrote what on which passage, from the comments rea
   } finally { env.done(); }
 });
 
+test("a row of an archived page keeps the page's last name as its title and shows the shared Archive chip; a held task's to-do stays open as a placeholder", async () => {
+  const env = await viewsEnv();
+  try {
+    const api = identityApi();
+    api.references = { version: 1, linkState: () => "archived", recordState: () => null, operations: () => [] };
+    api.held = (kind, id) => (kind === "task" && id === "t9" ? { key: "task:t9", kind, id, hold: "newer", reason: "" } : null);
+    const plugin = inboxPlugin(env, { api, inbox: [activityRow(1, { path: "Notes/Launch plan.md" })] });
+    const view = openView(env, env.ReminderView, plugin);
+    await view.onOpen();
+    await env.advance(2000);
+    const row = view.contentEl.querySelector(".orbit-notify-row:not(.is-snapshot)");
+    assert.equal(row.querySelector(".orbit-notify-card-title").textContent, "Launch plan", "not just 'Page no longer available'");
+    assert.equal(row.querySelector(".orbit-document-state")?.dataset.documentState, "archived");
+    assert.equal(plugin.endState({ kind: "task", targetId: "t9" }, api, api.getActor()), "held");
+    assert.equal(plugin.endState({ kind: "task", targetId: "t8" }, api, api.getActor()), "removed");
+    assert.equal(plugin.gone(api, "task", "t9", true, "missing-event"), false, "a held item is never reported as deleted");
+    assert.deepEqual(plugin.target({ kind: "assignment", topicKind: "task", topicId: "t9" }, api).held, "newer");
+    await view.onClose();
+  } finally { env.done(); }
+});
+
+test("a comment card of a page that was archived shows the shared Archive chip", async () => {
+  const env = await viewsEnv();
+  try {
+    const api = identityApi();
+    const row = { id: hex(9), group: "thread:root-9", kind: "comment", reason: "comment-mention", sender: "alice", senders: ["alice"], path: "Notes/Plan.md", line: 3,
+      commentId: "root-9", topicKind: "document", topicId: "root-9", at: Date.now() - 60000, count: 1, read: false };
+    const plugin = inboxPlugin(env, { api, inbox: [row] });
+    const thread = { id: "root-9", path: "Archive/Notes/Plan.md", state: "open", deleted: false, heads: ["h"], anchor: { quote: "x", headings: [], startLine: 2 },
+      document: { state: "archived", path: "Archive/Notes/Plan.md", at: new Date().toISOString(), by: "maint", kept: false },
+      comments: [{ id: "root-9", author: "alice", authors: ["alice"], agent: null, body: "Look here", createdAt: new Date().toISOString(), deleted: false, heads: ["h"] }] };
+    env.host.app.plugins.plugins["orbit-comments"] = { api: { version: 1, thread: async () => thread, threadsRevision: () => "1", add: async () => ({}) } };
+    const view = openView(env, env.ReminderView, plugin);
+    await view.onOpen();
+    await env.advance(2000);
+    const card = view.contentEl.querySelector(".orbit-notify-row.is-comment");
+    assert.ok(card);
+    assert.equal(card.querySelector(".orbit-document-state")?.dataset.documentState, "archived");
+    assert.equal(card.querySelector(".orbit-notify-card-title").textContent, "Plan");
+    await view.onClose();
+  } finally { env.done(); }
+});
+
 test("an Identity that stays unavailable past the start shows the error state", async () => {
   const env = await viewsEnv();
   try {

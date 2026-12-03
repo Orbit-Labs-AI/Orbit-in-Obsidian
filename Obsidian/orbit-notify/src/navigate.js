@@ -117,7 +117,7 @@ class Navigation {
     const board = this.boardApi(), item = this.noticeOf(row);
     if (!item) throw new Error("This notice was withdrawn or has expired.");
     if (typeof board?.openNotices === "function") return board.openNotices(item.record.id);
-    const path = item.record.paths?.[0];
+    const path = this.livePath(item.record.paths?.[0], api);
     if (path && this.allowed(path, api) && this.app.vault.getAbstractFileByPath(path)) return navigation().revealPage(this.app, path, options);
     return null;
   }

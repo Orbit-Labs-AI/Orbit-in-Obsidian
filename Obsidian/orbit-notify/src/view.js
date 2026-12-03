@@ -16,6 +16,11 @@ const loading = () => require("../../orbit-core/ui/loading");
 const keyed = () => require("../../orbit-core/ui/keyed-list");
 const snapshots = () => require("../../orbit-core/storage/view-snapshot");
 const agentTags = () => require("../../orbit-core/collab/agent-tags");
+const documentState = () => require("../../orbit-core/collab/document-state");
+const reviewState = () => require("../../orbit-core/collab/review-state");
+const HELD_TEXTS = { task: ["This task cannot be read on this device.", "A newer Orbit build changed this task. Update Orbit to show it."],
+  decision: ["This decision cannot be read on this device. A maintainer can find it in Rebuild caches and clean up.", "A newer Orbit build changed this decision. Update Orbit to show it."] };
+const heldText = (kind, hold) => { const texts = HELD_TEXTS[kind] || HELD_TEXTS.task; return t(hold === "newer" ? texts[1] : texts[0]); };
 const controls = () => require("../../orbit-core/ui/controls");
 registerCatalogs([() => require("../../orbit-core/locales/shared/controls"), () => require("../../orbit-core/locales/shared/overlay")]);
 const { VIEW, HOUR, DAY, NAME, ITEM, SHARE_MIN, PANE_MIN, PANE_STEP, PANES, SETTINGS_URL, NEEDS, STEPS, FEED_STATUS, EPOCH_EVENTS, workspaceQuiet, node, glyph, memberList, platform, record, reviewUi, dueText } = require("./common");
@@ -707,8 +712,9 @@ class ReminderView extends ItemView {
     const archive = this.rowAction(actor, api, error, () => plugin.markActivity(ids, true)), unread = this.rowAction(actor, api, error, () => plugin.markActivity(ids, false));
     const top = node(main, "div", undefined, "orbit-notify-card-top"); main.insertBefore(top, error);
     const [chip, tone] = activityChip(row), pill = node(top, "span", t(chip), "orbit-ui-chip orbit-notify-kind"); pill.dataset.tone = tone;
-    const title = node(top, "span", (thread.path || row.path || "").split("/").at(-1).replace(/\.md$/i, "") || t("Untitled"), "orbit-notify-card-title"); this.label(item, title);
+    const title = node(top, "span", (thread.document?.path || thread.path || row.path || "").split("/").at(-1).replace(/\.md$/i, "") || t("Untitled"), "orbit-notify-card-title"); this.label(item, title);
     if (thread.path) title.title = thread.path;
+    if (thread.document && documentState().DOCUMENT_STATE_LOOKS[thread.document.state]) documentState().documentStateChip(top, thread.document);
     const meta = node(main, "div", undefined, "orbit-ui-meta orbit-notify-meta"); main.insertBefore(meta, error);
     if (!agentTags().renderAgentTags(meta, { agent: comment.agent, authors: comment.authors, members: data.roster })) node(meta, "strong", displayName(comment.author, data.roster), "orbit-notify-actor");
     this.time(meta, Date.parse(comment.createdAt || "") || row.at);
@@ -760,7 +766,7 @@ class ReminderView extends ItemView {
     if (thread) {
       const comment = thread.comments.find(item => item.id === row.commentId), anchor = thread.anchor || {};
       return JSON.stringify(["c", language(), data.dayStamp, row.id, Boolean(row.read), (rows || []).map(item => item.id), thread.path, comment.body, comment.author, comment.authors, comment.agent, comment.createdAt,
-        anchor.quote || anchor.original || "", anchor.headings || [], anchor.startLine ?? null, displayName(comment.author, data.roster)]);
+        anchor.quote || anchor.original || "", anchor.headings || [], anchor.startLine ?? null, displayName(comment.author, data.roster), thread.document?.state || "", thread.document?.path || ""]);
     }
     const sender = reminder ? displayName(reminder.sender || facts.sender, data.roster, reminder.agent === true) : displayName(row.sender, data.roster, row.agent === true && row.kind !== "agent");
     const head = reminder ? "" : rows ? plugin.headRow(row)?.id || "" : row.id;
@@ -990,6 +996,8 @@ class ReminderView extends ItemView {
     const [chip, tone] = activityChip(row), pill = node(top, "span", t(chip), "orbit-ui-chip orbit-notify-kind"); pill.dataset.tone = tone;
     const title = node(top, "span", this.activityTitle(row, facts, target), "orbit-notify-card-title"); this.label(item, title);
     if (target.path) title.title = target.path;
+    if (target.state) documentState().documentStateChip(top, target.state);
+    if (target.held) item.classList.add("is-held");
     const meta = node(main, "div", undefined, "orbit-ui-meta orbit-notify-meta"); main.insertBefore(meta, error);
     const report = row.kind === "agent" ? plugin.noticeOfAgentRow(actor, row) : null;
     if (report) agentTags().renderAgentTags(meta, { agent: report.agent, authors: report.authors, members: data.roster });
@@ -1002,6 +1010,7 @@ class ReminderView extends ItemView {
     if (!reminder) this.context(meta, facts.context);
     if (row.count > 1 && row.kind !== "summary") node(meta, "span", t("+{count} more", { count: row.count - 1 }), "orbit-notify-more");
     if (gone) node(meta, "span", t("Content deleted"), "orbit-notify-gone");
+    else if (target.kind === "page" && target.unavailable && !target.state && target.path) node(meta, "span", t("Page no longer available"), "orbit-notify-gone");
     if (row.delivery === "failed") node(meta, "span", t("Banner not delivered"), "orbit-notify-warning");
     const slot = node(main, "div", undefined, "orbit-notify-excerpt-slot"); main.insertBefore(slot, error);
     const bar = node(main, "div", undefined, "orbit-notify-todo-actions"); main.insertBefore(bar, error);
@@ -1070,6 +1079,8 @@ class ReminderView extends ItemView {
   activityTitle(row, facts, target) {
     if (row.reminder) return plainTitle(facts.item || row.reminder.title || "", 120) || t("Untitled");
     if (row.kind === "notice") return activityText(row, "");
+    if (target.held) return heldText(target.kind, target.held);
+    if (target.unavailable && !target.gone && target.kind === "page" && (target.state?.path || target.path)) return plainTitle(String(target.state?.path || target.path).split("/").at(-1).replace(/\.md$/i, ""), 120) || t("Page no longer available");
     if (target.unavailable && !target.gone) return t(target.kind === "task" ? "Task no longer available" : target.kind === "decision" ? "Decision no longer available" : "Page no longer available");
     const name = plainTitle(facts.note || facts.item || facts.title || "", 120);
     return (facts.section ? `${name} › ${facts.section}` : name) || t("Untitled");
@@ -1126,6 +1137,8 @@ class ReminderView extends ItemView {
     this.context(meta, facts.context.filter(part => !(state && part.round)));
     if (snoozed) node(meta, "span", t("Snoozed until {time}", { time: dueText(new Date(receipt.until).toISOString()) }));
     if (archived) this.time(meta, row.archivedAt, row.settled ? "Ended {time}" : "Archived {time}");
+    if (row.held) { item.classList.add("is-held"); node(meta, "span", heldText(row.kind, row.held), "orbit-notify-warning"); }
+    if (state && facts.review?.incomplete) node(meta, "span", t(reviewState().HELD_VERDICT_TEXT), "orbit-notify-warning");
     const path = this.taskNotePath(row);
     if (path) this.pageTopic(meta, path, !plugin.allowed(path, api) || !this.app.vault.getAbstractFileByPath(path),
       this.rowAction(actor, api, error, (_control, event) => plugin.openTopic(actor, null, { kind: "page", path, line: 0 }, api, event)));
@@ -1133,7 +1146,7 @@ class ReminderView extends ItemView {
     const bar = node(main, "div", undefined, "orbit-notify-todo-actions"); main.insertBefore(bar, error);
     if (archived) {
       if (!row.acknowledged && !row.settled) textButton(bar, "Restore", () => plugin.restoreTodo(row.id), "mod-quiet").dataset.action = "restore";
-    } else this.todoActions(bar, row, data, facts, error, menu);
+    } else if (!row.held) this.todoActions(bar, row, data, facts, error, menu);
     if (!archived && !ended) menu.push(["Archive", "archive", () => this.rowAction(actor, api, error, () => plugin.archiveTodos([row.id], data.todo))({}), "archive"]);
     if (!bar.childElementCount) bar.remove();
     this.overflow(main, menu, error);

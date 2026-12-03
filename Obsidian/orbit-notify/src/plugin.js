@@ -145,7 +145,14 @@ registerCatalogs([
   LOCAL_CATALOG,
 ]);
 const SNAPSHOT_MS = 30000;
-const THREAD_CACHE_MAX = 200, THREAD_WARM_MAX = 40, THREAD_WARM_MS = 300;
+const THREAD_CACHE_MAX = 200, THREAD_WARM_MAX = 40, THREAD_WARM_MS = 300, DOCUMENT_STATES_MS = 5000;
+const documentState = () => require("../../orbit-core/collab/document-state");
+const NOTICE_REFERENCES = Object.freeze({ kind: "notice", category: "notifications", written: "person", follows: Object.freeze({
+  rename: "A notice keeps the pages, tasks and decisions it was sent with; Notify and Board open each page at its current path.",
+  archive: "A notice is a message, not part of a page: it stays when a page it names is archived.",
+  restore: "A notice does not change when a page it names comes back.",
+  delete: "As archive: the notice stays until it expires or its sender withdraws it.",
+}) });
 const IDENTITY_READY = "identity:reminders";
 const RIBBON_TITLE = "Orbit Notify";
 const QUIET_STORE_PLACES = new Set(["accounts", "devices", "anchors", "index", "conflicts", "boards", "diagnostics", "explorer", "history", "historyPacks", "reports", "catalog", "staging"]);
@@ -369,6 +376,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     this.registerEvent(workspace.on("orbit-sync:pulled", info => { void this.onSyncPulled(info); }));
     this.register(changeBus(this.app).subscribe(["git.head"], detail => { void this.noteHeadMove(headMoveOf(detail)); }));
     this.registerEvent(workspace.on("orbit-sync:team-settings", () => this.settingsTab?.refreshTeam?.()));
+    this.registerEvent(workspace.on("orbit-references:changed", () => this.registerNoticeReferences()));
+    this.registerNoticeReferences();
     this.registerEvent(this.app.metadataCache.on("changed", (file, _data, cache) => {
       if (typeof file?.path !== "string" || protectedPath(file.path) || archivedPath(file.path, this.app) || !cache?.frontmatter) return;
       if (["origin", "orbit_kind", "Author"].some(key => Object.hasOwn(cache.frontmatter, key))) this.statsVersion = (this.statsVersion || 0) + 1;
@@ -1034,7 +1043,40 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       return api ? Boolean(api?.workspace?.allowedSource?.(path)) : (!inStore(path) && !hiddenPath(path) && !isPersonalTaskPath(path));
     } catch { return false; }
   }
+  registerNoticeReferences() {
+    if (!this.active) return;
+    let references = null;
+    try { references = this.app.plugins?.plugins?.["orbit-identity"]?.api?.references || null; } catch { references = null; }
+    if (references?.version !== 1 || typeof references.register !== "function") return;
+    try { if ((references.declarations?.() || []).some(entry => entry?.kind === NOTICE_REFERENCES.kind)) return; } catch { return; }
+    try { this.noticeReferences = references.register({ ...NOTICE_REFERENCES, list: () => this.noticeReferenceRecords() }); } catch { this.noticeReferences = null; }
+  }
+  noticeReferenceRecords() {
+    return (this.noticesMemo?.list || []).map(({ record }) => ({ kind: NOTICE_REFERENCES.kind, id: record.id, category: NOTICE_REFERENCES.category, title: record.title || "", owner: record.by,
+      people: (record.to || []).filter(login => login !== "*"), state: "active", written: "person", may: { keep: true, archive: false },
+      detail: { step: "none", paths: [...(record.paths || [])], tasks: [...(record.tasks || [])], decisions: [...(record.decisions || [])] } }));
+  }
+  heldHold(api, kind, id) {
+    if (!id || typeof api?.held !== "function") return "";
+    try { const entry = api.held(kind, id); return entry ? (entry.hold === "newer" ? "newer" : "held") : ""; } catch { return ""; }
+  }
+  documentStatesNow() {
+    const now = Date.now(), key = `${this.epoch}:${this.markRevision || 0}`, memo = this.documentStatesMemo;
+    if (memo?.key === key && now - memo.at < DOCUMENT_STATES_MS) return memo.states;
+    let states = null;
+    try { states = documentState().documentStates(this.app, { now }); } catch { states = null; }
+    this.documentStatesMemo = { key, at: now, states };
+    return states;
+  }
+  documentStateOf(path) {
+    if (typeof path !== "string" || !path) return null;
+    try {
+      const info = this.documentStatesNow()?.stateOf(path) || null;
+      return info && documentState().DOCUMENT_STATE_LOOKS[info.state] ? info : null;
+    } catch { return null; }
+  }
   gone(api, kind, id, missing, eventId) {
+    if (this.heldHold(api, kind, id)) return false;
     try { if (id && typeof api?.hidden === "function" && api.hidden(kind, id)) return true; } catch {}
     if (missing && id) { try { if (api?.isCold?.(kind, id) === true) return false; } catch {} }
     return Boolean(missing && eventId && this.deleted(eventId));
@@ -1044,9 +1086,9 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     catch { return true; }
   }
   target(row, api) {
-    const page = (path, line = 0) => ({ kind: "page", path, line, title: path ? basename(path) : "", unavailable: !path || !this.allowed(path, api) || !this.app.vault.getAbstractFileByPath(path) });
-    const task = id => { const found = record(api, "task", id); return { kind: "task", id, title: found?.values?.title || "", path: found?.source?.path || "", unavailable: !found }; };
-    const decision = id => { const found = record(api, "decision", id); return { kind: "decision", id, title: found?.values?.title || "", unavailable: !found }; };
+    const page = (path, line = 0) => ({ kind: "page", path, line, title: path ? basename(path) : "", unavailable: !path || !this.allowed(path, api) || !this.app.vault.getAbstractFileByPath(path), state: this.documentStateOf(path) });
+    const task = id => { const found = record(api, "task", id), held = found ? "" : this.heldHold(api, "task", id); return { kind: "task", id, title: found?.values?.title || "", path: found?.source?.path || "", unavailable: !found && !held, held }; };
+    const decision = id => { const found = record(api, "decision", id), held = found ? "" : this.heldHold(api, "decision", id); return { kind: "decision", id, title: found?.values?.title || "", unavailable: !found && !held, held }; };
     if (row.kind === "notice") return { kind: "none" };
     if (row.kind === "message") { const item = this.noticeOf(row); return { kind: "notice", id: item?.record.id || "", path: row.path, title: item ? item.record.title || plainTitle(item.record.body, 120) : "", unavailable: !item }; }
     if (row.kind === "release") { const record = this.releaseOf(row.path); return { kind: "release", path: row.path, title: record?.title || "", unavailable: !record }; }
@@ -1453,6 +1495,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   unload() { this.unloading = true; return super.unload(); }
   onunload() {
+    try { this.noticeReferences?.(); } catch {}
+    this.noticeReferences = null;
     void this.logger?.dispose().catch(() => {});
     this.active = false; this.edge?.dispose(); this.cycles?.dispose(); this.lifetime?.abort(); clearTimeout(this.pollTimer); clearTimeout(this.moreTimer); clearTimeout(this.countTimer); clearTimeout(this.snoozeTimer); this.countEl = null; this.stopWatch?.(); this.feed?.dispose(); this.delivery?.dispose();
     for (const notifier of this.notifiers?.values() || []) notifier.dispose();
