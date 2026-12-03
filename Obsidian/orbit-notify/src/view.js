@@ -731,7 +731,7 @@ class ReminderView extends ItemView {
     this.overflow(main, [["Open", "arrow-up-right", () => open({}), "open"], row.read ? ["Mark as unread", "circle-dot", () => unread({}), "unread"] : ["Archive", "archive", () => archive({}), "archive"]], error);
     item.classList.add("has-overflow");
     this.clickable(item, open);
-    if (plugin.replyDrafts?.has(row.id)) this.openComposer(row, data, main, error, comment, { focus: false });
+    if (plugin.replyDrafts?.has(comment.id)) this.openComposer(row, data, main, error, comment, { focus: false });
     return { node: item, fill: null };
   }
   openComposer(row, data, main, error, comment, { focus = true } = {}) {
@@ -740,16 +740,16 @@ class ReminderView extends ItemView {
     if (!box) {
       box = node(main, "div", undefined, "orbit-notify-composer"); main.insertBefore(box, error);
       const field = node(box, "textarea", undefined, "orbit-notify-composer-input");
-      field.rows = 2; field.value = drafts.get(row.id) || "";
+      field.rows = 2; field.value = drafts.get(comment.id) || "";
       field.placeholder = t("Reply to {name}", { name: displayName(comment.author, data.roster) }); field.setAttribute("aria-label", t("Reply"));
-      const close = () => { drafts.delete(row.id); box.remove(); };
+      const close = () => { drafts.delete(comment.id); box.remove(); };
       const send = this.rowAction(data.actor, data.api, error, async () => {
         const text = field.value.trim();
         if (!text) return;
         await plugin.replyToComment(row, text);
         close();
       });
-      field.addEventListener("input", () => drafts.set(row.id, field.value));
+      field.addEventListener("input", () => drafts.set(comment.id, field.value));
       field.addEventListener("keydown", event => {
         if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); event.stopPropagation(); send({}); }
         else if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(); }
@@ -757,7 +757,7 @@ class ReminderView extends ItemView {
       const actions = node(box, "div", undefined, "orbit-notify-todo-actions");
       textButton(actions, "Send", send, "mod-primary").dataset.action = "send";
       textButton(actions, "Cancel", close).dataset.action = "cancel";
-      drafts.set(row.id, field.value);
+      drafts.set(comment.id, field.value);
     }
     if (focus) box.querySelector("textarea")?.focus();
   }
