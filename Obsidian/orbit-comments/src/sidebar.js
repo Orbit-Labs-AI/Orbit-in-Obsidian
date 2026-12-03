@@ -2,6 +2,7 @@
 
 const { ItemView, MarkdownView, setIcon } = require("obsidian");
 const { t } = require("../../orbit-core/runtime/i18n");
+const { nextFrame } = require("../../orbit-core/runtime/frame");
 const kit = require("../../orbit-collab-core/ui-kit");
 const { chip } = require("../../orbit-core/ui/controls");
 const { leafVisible } = require("../../orbit-core/runtime/visibility");
@@ -166,6 +167,13 @@ class CommentsSidebarView extends ItemView {
     this.more?.update?.(this.shown.length - Math.min(this.drawn, this.shown.length));
     this.markFocus();
   }
+  focusContent() {
+    const pick = () => this.list?.querySelector(".orbit-comments-card.is-active") || this.list?.querySelector(".orbit-comments-card") || this.searchBox?.input || null;
+    const focus = () => { const target = pick(); if (target && !this.contentEl.contains(this.contentEl.ownerDocument.activeElement)) target.focus({ preventScroll: false }); };
+    focus();
+    nextFrame(this.contentEl.ownerDocument.defaultView, () => { if (this.contentEl.isConnected) focus(); });
+    return Boolean(pick());
+  }
   focusThread(topicId, { scroll = true } = {}) {
     if (!topicId) return false;
     this.focusId = topicId;
@@ -188,8 +196,6 @@ class SidebarCard {
     this.quote = node(el, "div", "orbit-comments-card-quote orbit-ui-markdown");
     this.thread = node(el, "div", "orbit-comments-card-thread");
     const actions = node(el, "div", "orbit-comments-card-actions");
-    this.replyButton = kit.button(actions, { label: t("Reply"), icon: "reply", variant: "quiet", size: "small", onClick: () => this.reply() });
-    this.replyButton.dataset.action = "reply-thread";
     this.resolveButton = kit.button(actions, { label: t("Mark as resolved"), icon: "check-circle-2", variant: "quiet", size: "small", onClick: () => this.toggleResolved() });
     this.resolveButton.dataset.action = "resolve";
     this.reveal = kit.button(actions, { label: t("Show in the note"), icon: "locate", variant: "quiet", size: "small", onClick: () => this.open() });
@@ -198,7 +204,6 @@ class SidebarCard {
     el.addEventListener("keydown", event => { if (event.target === el && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); this.open(); } });
   }
   open() { this.view.focusId = this.id; this.view.markFocus(); void this.view.plugin.run(() => this.view.plugin.reveal({ topicId: this.id })); }
-  reply() { this.discussion?.reply?.(this.id); }
   toggleResolved() {
     const plugin = this.view.plugin, thread = this.thread_;
     if (!thread) return;
@@ -219,7 +224,6 @@ class SidebarCard {
     const resolveLabel = this.resolveButton.querySelector(".orbit-ui-btn-label");
     if (resolveLabel) resolveLabel.textContent = t(resolved ? "Reopen" : "Mark as resolved");
     this.resolveButton.setAttribute("aria-label", t(resolved ? "Reopen" : "Mark as resolved"));
-    this.replyButton.hidden = resolved || thread.deleted;
     const key = JSON.stringify([state, thread.anchor.quote, thread.anchor.original, thread.anchor.headings, thread.anchor.startLine, thread.anchor.endLine, thread.anchor.fallback, root?.authors, root?.agent, root?.author, root?.createdAt, thread.anchor.mode]);
     if (key !== this.key) {
       this.key = key;

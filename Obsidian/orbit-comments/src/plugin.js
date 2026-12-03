@@ -760,7 +760,7 @@ class OrbitCommentsPlugin extends Plugin {
     const view = leaf.view;
     if (path) view?.setPath?.(path);
     if (topicId) view?.focusThread?.(topicId);
-    if (focus) workspace.setActiveLeaf?.(leaf, { focus: true });
+    if (focus) { workspace.setActiveLeaf?.(leaf, { focus: true }); view?.focusContent?.(); }
     this.sidebarVisibility();
     return view;
   }
