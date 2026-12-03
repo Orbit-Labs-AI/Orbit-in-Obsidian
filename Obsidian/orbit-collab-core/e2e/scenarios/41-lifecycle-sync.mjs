@@ -1,7 +1,7 @@
 import { syncNow, waitSynced, writeNote, exists, git, sleep, pollUntil, pauseSync, resumeSync } from '../lib.mjs';
 
 const DIR = '产品与研发/生命周期同步';
-const P = DIR + '/并发归档.md', Q = DIR + '/离线关联.md', S = DIR + '/外部删除.md';
+const P = DIR + '/并发归档.md', Q = DIR + '/离线关联.md', S = DIR + '/外部删除.md', U = DIR + '/投票所在页.md';
 const request = (host, input) => host.eval(async input => {
   try { return { ok: true, value: await window.app.plugins.plugins['orbit-identity'].api.request(input) }; }
   catch (error) { return { ok: false, error: String(error?.message || error) }; }
@@ -17,7 +17,7 @@ export default {
     const { maint, bob1, bob2 } = ctx.hosts;
     for (const host of [maint, bob1, bob2]) await waitSynced(host);
     ctx.require(await bob1.eval(() => window.app.plugins.plugins['orbit-identity']?.api?.references?.version === 1), 'Identity offers api.references');
-    for (const [path, text] of [[P, '# 并发归档\n\n正文。\n'], [Q, '# 离线关联\n\n正文。\n'], [S, '# 外部删除\n\n正文。\n']]) await writeNote(maint, path, text);
+    for (const [path, text] of [[P, '# 并发归档\n\n正文。\n'], [Q, '# 离线关联\n\n正文。\n'], [S, '# 外部删除\n\n正文。\n'], [U, '# 投票所在页\n\n正文。\n']]) await writeNote(maint, path, text);
     await syncAll(maint, bob1, bob2);
     await until(() => bob1.eval(path => Boolean(window.app.vault.getAbstractFileByPath(path)), S));
     const task = await request(bob1, { operation: 'task.create', values: { title: '并发归档 任务', links: [P] } });
@@ -69,6 +69,34 @@ export default {
       await request(bob1, { operation: 'workspace.scan' });
       const lateState = await until(async () => { const tasks = await bob1.eval(() => window.app.plugins.plugins['orbit-identity'].api.workspace.list().filter(task => task.values.title === '离线关联 任务').map(task => task.id)); const state = tasks[0] ? await stateOf(bob1, 'task', tasks[0]) : 'missing'; return state === null ? 'active' : null; }, 20, 1000);
       ctx.check('on bob1 the settled task is active again once its document is back', lateState === 'active', lateState);
+    });
+
+    await ctx.step('a restore made outside the app on another device is completed by another device of the same account', async () => {
+      const vote = await bob1.eval(async (path) => { try { const result = await window.app.plugins.plugins['orbit-decisions'].api.request({ operation: 'decision.create', values: { title: '恢复测试 投票', options: ['甲', '乙'] }, start: false, insert: { path } }); return result?.decision?.id || result?.id || null; } catch (error) { return String(error?.message || error); } }, U);
+      ctx.check('bob1 places a draft vote of bob\'s in the page', typeof vote === 'string' && vote.length === 36, vote);
+      const placed = await until(() => bob1.eval((id, path) => (window.app.plugins.plugins['orbit-decisions'].api.placements()[path] || []).includes(id), vote, U), 30, 1000);
+      ctx.check('Decisions knows the placement', Boolean(placed));
+      const archived = await request(bob1, { operation: 'document.archive', paths: [U], dryRun: false, choices: { ['decision:' + vote]: 'archive' } });
+      const flag = archived.value?.operation?.items?.find(item => item.id === vote);
+      ctx.check('bob1 archives the page and writes the vote\'s archive flag', archived.ok && flag?.step === 'flag' && flag.done, archived.ok ? flag : archived.error);
+      const target = archived.value?.operation?.documents?.[0]?.to;
+      await syncNow(bob1); await syncNow(maint); await syncNow(bob2);
+      await pauseSync(bob1);
+      await until(() => maint.eval(path => Boolean(window.app.vault.getAbstractFileByPath(path)), target), 20, 1000);
+      await maint.eval(async (from, to) => { await window.app.vault.rename(window.app.vault.getAbstractFileByPath(from), to); return true; }, target, U);
+      await syncNow(maint); await syncNow(bob2);
+      await until(() => bob2.eval(path => Boolean(window.app.vault.getAbstractFileByPath(path)), U), 20, 1000);
+      await bob2.eval(async () => { const service = window.app.plugins.plugins['orbit-identity'].referencesService(); await service.load(); await service.reconcile(); return true; });
+      const undone = await until(() => bob2.eval(id => !window.app.plugins.plugins['orbit-identity'].api.get('decision', id)?.archived, vote), 20, 1000);
+      ctx.check('bob2, another device of bob, removes the flag once the page is back, while bob1 is offline', Boolean(undone));
+      const restoreOps = await bob2.eval(op => window.app.plugins.plugins['orbit-identity'].api.references.operations().filter(entry => entry.action === 'restore' && entry.restores.includes(op)).map(entry => ({ actor: entry.actor, device: entry.device, state: entry.state })), archived.value?.operation?.id);
+      const bob2Device = await bob2.eval(() => window.app.plugins.plugins['orbit-identity'].deviceId());
+      ctx.check('one restore operation written by bob2 records it', restoreOps.length === 1 && restoreOps[0].device === bob2Device && restoreOps[0].state === 'applied', restoreOps);
+      await resumeSync(bob1);
+      await syncNow(bob2); await syncNow(bob1);
+      await bob1.eval(async () => { const service = window.app.plugins.plugins['orbit-identity'].referencesService(); await service.load(); await service.reconcile(); return true; });
+      const after = await bob1.eval(op => window.app.plugins.plugins['orbit-identity'].api.references.operations().filter(entry => entry.action === 'restore' && entry.restores.includes(op)).length, archived.value?.operation?.id);
+      ctx.check('bob1 coming back online writes no second restore', after === 1, after);
     });
 
     await ctx.step('a deletion made with Git outside Obsidian reaches bob as a leak', async () => {

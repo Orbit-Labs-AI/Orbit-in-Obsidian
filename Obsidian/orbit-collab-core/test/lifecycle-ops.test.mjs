@@ -72,3 +72,23 @@ describe("lifecycle operation records", () => {
     }
   });
 });
+
+describe("who completes the undo after a restore", () => {
+  const { undoDue, UNDO_TAKEOVER_MS } = require("../lifecycle-ops.js");
+  const archive = { id: "00000000-0000-4000-8000-000000000001", action: "archive", actor: "alice" };
+  it("any device of the account that ran the operation completes it at once", () => {
+    assert.equal(undoDue(archive, { actor: "alice", admin: false }).due, true);
+  });
+  it("another member's device never does", () => {
+    assert.equal(undoDue(archive, { actor: "bob", admin: false }).due, false);
+  });
+  it("a maintainer's device takes over a day after it first saw the operation stop applying, and remembers when it first saw it", () => {
+    const first = undoDue(archive, { actor: "maint", admin: true, now: 1000 });
+    assert.deepEqual(first, { due: false, firstSeen: 1000 });
+    assert.equal(undoDue(archive, { actor: "maint", admin: true, now: 1000 + UNDO_TAKEOVER_MS - 1, firstSeen: first.firstSeen }).due, false);
+    assert.equal(undoDue(archive, { actor: "maint", admin: true, now: 1000 + UNDO_TAKEOVER_MS, firstSeen: first.firstSeen }).due, true);
+  });
+  it("a restore operation is never undone", () => {
+    assert.equal(undoDue({ ...archive, action: "restore" }, { actor: "alice" }).due, false);
+  });
+});

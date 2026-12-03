@@ -586,18 +586,32 @@ class LifecycleService {
     }
     const facts = this.facts();
     const restored = new Set(this.operations().filter(op => op.action === "restore").flatMap(op => op.restores));
+    const admin = Boolean(this.plugin.isAdmin?.(actor)), seen = this.revertSeen(actor), now = Date.now();
+    let seenChanged = false;
     for (const op of this.operations()) {
-      if (op.action === "restore" || restored.has(op.id) || !facts.reverted.has(op.id) || op.actor !== actor) continue;
+      if (op.action === "restore" || restored.has(op.id) || !facts.reverted.has(op.id)) { if (seen[op.id]) { delete seen[op.id]; seenChanged = true; } continue; }
       if (!op.items.some(item => item.done && ["flag", "field", "purge"].includes(item.step)) && !op.attachments.some(entry => entry.done && entry.choice !== "keep")) continue;
+      const verdict = ops.undoDue(op, { actor, admin, now, firstSeen: seen[op.id] || 0 });
+      if (verdict.firstSeen && seen[op.id] !== verdict.firstSeen && op.actor !== actor) { seen[op.id] = verdict.firstSeen; seenChanged = true; }
+      if (!verdict.due) continue;
       try { await this.undo(op); } catch (error) { this.logger()?.warn?.("lifecycle.restore-failed", { operation: op.id, error: error?.name || "Error" }); }
     }
+    if (seenChanged) this.saveRevertSeen(actor, seen);
+  }
+
+  revertSeen(actor) {
+    try { const value = this.app.loadLocalStorage?.("orbit-lifecycle-reverted:" + actor); return value && typeof value === "object" && !Array.isArray(value) ? { ...value } : {}; } catch { return {}; }
+  }
+
+  saveRevertSeen(actor, seen) {
+    try { this.app.saveLocalStorage?.("orbit-lifecycle-reverted:" + actor, seen); } catch {}
   }
 
   async undoItem(item, op) {
     const api = this.plugin.api;
     if (item.step === "flag") {
       const record = api.get("decision", item.id);
-      if (record?.archived && record.archived.actor === op.actor) await api.unarchive("decision", item.id);
+      if (record?.archived && (record.archived.flag === item.ref || (!item.ref && record.archived.actor === op.actor))) await api.unarchive("decision", item.id);
     } else if (item.step === "field") {
       const record = api.get("task", item.id);
       if (record?.values?.archived === true) await api.mutate("task", item.id, { archived: false }, { expectedHeads: record.heads });

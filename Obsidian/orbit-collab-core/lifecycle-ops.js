@@ -10,6 +10,7 @@ const ITEM_CHOICES = Object.freeze(["keep", "archive", "delete", "left", "restor
 const STEPS = Object.freeze(["fact", "flag", "field", "purge", "promote", "none"]);
 const ATTACHMENT_CHOICES = Object.freeze(["keep", "archive", "delete"]);
 const KEYS = Object.freeze(["schema", "id", "action", "actor", "device", "at", "state", "documents", "items", "attachments", "supersedes", "restores", "errors"]);
+const UNDO_TAKEOVER_MS = 86400000;
 const MAX_BYTES = 4194304, MAX_DOCUMENTS = 5000, MAX_ITEMS = 20000, MAX_ATTACHMENTS = 5000, MAX_LINKS = 1000, MAX_ERRORS = 200;
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
 const KIND = /^[a-z][a-z-]{0,31}$/;
@@ -167,11 +168,19 @@ function resolveFacts(ops, { docLive = () => false, device = "" } = {}) {
   return { kept, archived, states, tombstones, reverted };
 }
 
+function undoDue(op, { actor = "", admin = false, now = Date.now(), firstSeen = 0, takeoverMs = UNDO_TAKEOVER_MS } = {}) {
+  if (!op || op.action === "restore") return { due: false, firstSeen };
+  if (op.actor === actor) return { due: true, firstSeen };
+  if (!admin) return { due: false, firstSeen };
+  const seen = Number.isFinite(firstSeen) && firstSeen > 0 ? firstSeen : now;
+  return { due: now - seen >= takeoverMs, firstSeen: seen };
+}
+
 function pendingOn(ops, device) {
   return (Array.isArray(ops) ? ops : []).filter(op => op && op.state === "planned" && op.device === device);
 }
 
 module.exports = {
   SCHEMA, ACTIONS, STATES, ITEM_CHOICES, STEPS, ATTACHMENT_CHOICES, KEYS, MAX_BYTES,
-  validOperation, operationText, parseOperation, createOperation, withState, resolveFacts, pendingOn, itemKey,
+  validOperation, operationText, parseOperation, createOperation, withState, resolveFacts, pendingOn, itemKey, undoDue, UNDO_TAKEOVER_MS,
 };
