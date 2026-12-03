@@ -156,6 +156,17 @@ class CommentService {
     }
     return this.thread(record.values.documentId);
   }
+  personal(input) {
+    this.refuseChosenAuthors(input);
+    if (Object.hasOwn(input || {}, "agent")) throw coded("The person's own comment names no agent.", "INVALID_ARGUMENT");
+    return input || {};
+  }
+  async personReply(input = {}) { return this.answer({ ...this.personal(input), agent: null }); }
+  async personState(input = {}) {
+    const fields = ["resolved", "deleted"].filter(key => this.personal(input)[key] !== undefined);
+    if (fields.length !== 1 || typeof input[fields[0]] !== "boolean") throw coded("Give exactly one of resolved or deleted, as true or false.", "INVALID_ARGUMENT");
+    return this.change({ id: input.id, field: fields[0], value: input[fields[0]], agent: null, expectedHeads: input.expectedHeads });
+  }
   async setState(input = {}) {
     this.refuseChosenAuthors(input);
     const known = validateAgent(input.agent), fields = ["resolved", "deleted"].filter(key => input[key] !== undefined);

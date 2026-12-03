@@ -251,6 +251,8 @@ class OrbitPersonalPlugin extends Plugin {
       pathThreads: path => this.commentService.pathThreads(path),
       threadsRevision: () => this.commentService.threadsRevision(),
       reveal: request => this.commentService.reveal(request),
+      reply: input => this.commentService.personReply(input),
+      setState: input => this.commentService.personState(input),
       subscribe: listener => this.commentService.subscribe(listener) });
     Object.defineProperty(api, "comments", { enumerable: true, get: () => this.disposed ? null : comments });
     Object.defineProperty(api, "reviews", { enumerable: true, get: () => this.disposed ? null : reviews });

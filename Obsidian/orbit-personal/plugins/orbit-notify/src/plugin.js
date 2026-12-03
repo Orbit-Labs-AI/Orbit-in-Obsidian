@@ -25,6 +25,9 @@ const { Stats } = require("./stats-data");
 registerCatalogs([
   require("../../../../orbit-core/locales/personal/common"),
   require("../../../../orbit-core/locales/personal/notify"),
+  require("../../../../orbit-core/locales/personal/comments"),
+  require("../../../../orbit-core/locales/shared/structures"),
+  require("../../../../orbit-core/locales/shared/controls"),
   require("../../../../orbit-core/locales/personal/stats"),
   require("../../../../orbit-core/locales/personal/tasks"),
   require("../../../../orbit-core/locales/personal/reviews"),
@@ -154,7 +157,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     this.settingsTab = new NotifySettings(this.app, this); this.addSettingTab(this.settingsTab);
     this.addRibbonIcon("bell", t("Orbit notifications"), () => { void this.run(() => this.openInbox()); });
     this.registerCommands();
-    for (const name of ["orbit-workspace:changed", "orbit-personal:changed", "orbit-personal:loaded", "orbit-reviews:changed"]) this.registerEvent(this.app.workspace.on(name, () => { this.epoch++; this.schedule(); }));
+    for (const name of ["orbit-workspace:changed", "orbit-personal:changed", "orbit-personal:loaded", "orbit-reviews:changed", "orbit-personal:comments"]) this.registerEvent(this.app.workspace.on(name, () => { this.epoch++; this.schedule(); }));
     this.registerEvent(this.app.workspace.on("orbit-language:changed", () => {
       this.epoch++; this.registerCommands(); this.settingsTab?.refresh(); this.changed();
       for (const leaf of this.app.workspace.getLeavesOfType(ACTIVITY)) if (leaf.view instanceof ActivityView) void leaf.view.relabel().catch(() => {});
@@ -309,8 +312,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     this.stateStore = entry;
     return entry.ready;
   }
-  tab() { return this.store().get("ui:tab") === "notices" ? "notices" : "todo"; }
-  setTab(id) { this.store().set("ui:tab", id === "notices" ? "notices" : "todo"); this.changed(); }
+  tab() { const tab = this.store().get("ui:tab"); return tab === "notices" || tab === "comments" ? tab : "todo"; }
+  setTab(id) { this.store().set("ui:tab", id === "notices" || id === "comments" ? id : "todo"); this.changed(); }
   paneOpen(tab, id, last = false) { const value = this.device.panes?.[tab]?.open?.[id]; return typeof value === "boolean" ? value : !last; }
   setPaneOpen(tab, id, open) { this.savePanes(tab, item => ({ ...item, open: { ...item.open, [id]: Boolean(open) } })); }
   paneShare(tab, id) { const value = this.device.panes?.[tab]?.shares?.[id]; return Number.isFinite(value) ? value : 1; }
