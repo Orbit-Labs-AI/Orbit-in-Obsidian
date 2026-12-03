@@ -107,6 +107,7 @@ class ConfigSync {
     this.warned = new Set();
     this.signersPin = null;
     this.signersView = null;
+    this.trustEpoch = 0;
   }
   get log() { return this.plugin.log || null; }
   get lastInput() { const at = Number(this.plugin?.lastInput); return Number.isFinite(at) ? at : 0; }
@@ -350,6 +351,7 @@ class ConfigSync {
   }
   async clearSignersPin() {
     this.signersPin = null;
+    this.trustEpoch += 1;
     const engine = this.plugin.engine;
     try { if (typeof engine?.writeJson === "function") { await engine.locate?.(); await engine.writeJson(SIGNERS_PIN, { schema: 1, root: "", commit: "", fingerprints: [], how: "cleared", at: Date.now() }); } } catch {}
   }
@@ -377,12 +379,13 @@ class ConfigSync {
   evictTrust(paths) {
     const named = paths.filter(path => typeof path === "string" && path);
     if (!named.length) return false;
-    if (named.some(path => this.isTrustAuthorityPath(path))) { memoStore.evictAuthority(this.memo); this.authorityMemo = null; return true; }
+    if (named.some(path => this.isTrustAuthorityPath(path))) { memoStore.evictAuthority(this.memo); this.authorityMemo = null; this.trustEpoch += 1; return true; }
     let evicted = memoStore.evictPaths(this.memo, named);
     if (this.memo.manifests && named.some(path => this.isTrustAuthorityPath(path, MANIFEST_NAMES))) { this.memo.manifests = null; evicted = true; }
     return evicted;
   }
   dropTrustAuthority() {
+    this.trustEpoch += 1;
     memoStore.evictAuthority(this.memo);
     this.authorityMemo = null;
     this.trustContext = null;
@@ -390,6 +393,7 @@ class ConfigSync {
   }
   invalidateTrust(paths) {
     this.trustContext = null;
+    this.trustEpoch += 1;
     if (!Array.isArray(paths)) { this.dropTrustAuthority(); return; }
     if (this.evictTrust(paths)) this.noteTrustMemo();
   }
@@ -467,7 +471,7 @@ class ConfigSync {
   async trustAuthority(context = null) {
     await this.ensureState();
     const shared = context || await this.syncTrustHead(null);
-    const head = this.trustHeadOid, roster = this.memo.roster;
+    const head = this.trustHeadOid, roster = this.memo.roster, epoch = this.trustEpoch;
     if (this.authorityMemo && this.authorityMemo.head === head && this.authorityMemo.roster === roster) return this.authorityMemo.value;
     const chain = await trust.maintainerAuthority(this.git, {
       ...this.trustOptions(),
@@ -481,6 +485,7 @@ class ConfigSync {
     if (shared?.signers) await this.noteSigners(shared.signers);
     if (chain.ambiguous) this.warnOnce("trust.genesis-ambiguous", { path: this.teamPath("sync.json") });
     const value = chain.versions.length ? chain : trust.authorityOf(this.trustedMaintainers());
+    if (epoch !== this.trustEpoch) return value;
     this.authorityMemo = { head, roster, value };
     if (value === chain) this.adoptMaintainers(chain.maintainers);
     return value;
@@ -497,14 +502,15 @@ class ConfigSync {
     }
   }
 
-  async authorship(path, context = null) {
+  async authorship(path, context = null, again = false) {
     if (!this.git) return { trusted: false, login: "", sha: null, noGit: true };
     const shared = await this.syncTrustHead(context);
     if (this.trustCache.has(path)) return this.trustCache.get(path);
-    const head = this.trustHeadOid;
+    const head = this.trustHeadOid, epoch = this.trustEpoch;
     const authority = await this.trustAuthority(shared);
     if (authority.error) throw new Error(authority.cause || "Git could not read the history of the team settings");
     const result = await trust.authorship(this.git, path, authority, this.members(), null, { ...this.trustOptions(), context: shared || context });
+    if (epoch !== this.trustEpoch) return again ? { trusted: false, login: result.login || "", sha: null, superseded: true } : this.authorship(path, null, true);
     if (this.trustHeadOid === head) { this.trustCache.set(path, result); this.noteTrustMemo(); }
     return result;
   }
@@ -546,12 +552,13 @@ class ConfigSync {
     else if (this.memo.disk.delete(path)) this.noteTrustMemo();
     return digest;
   }
-  async trustManifests(context) {
+  async trustManifests(context, again = false) {
     if (this.memo.manifests) return this.memo.manifests;
-    const head = this.trustHeadOid;
+    const head = this.trustHeadOid, epoch = this.trustEpoch;
     const authority = await this.trustAuthority(context);
     if (authority.error) return { byPlugin: new Map(), loaded: [], skipped: [], error: "unreadable", login: "" };
     const result = await trust.loadManifests(this.git, authority, this.members(), { ...this.trustOptions(), context });
+    if (epoch !== this.trustEpoch) return again ? { byPlugin: new Map(), loaded: [], skipped: [], error: "unreadable", login: "" } : this.trustManifests(await this.syncTrustHead(null), true);
     if (!result.error && this.trustHeadOid === head) { this.memo.manifests = result; this.noteTrustMemo(); }
     this.reportManifests(result);
     return result;
