@@ -326,7 +326,6 @@ function patchExplorerPrototype(plugin, proto) {
       if (plugin.isSpecialListOpen?.(this)) plugin.closeSpecialList?.(this);
       const section = plugin.viewSection(this);
       if (section && file) {
-        if (ownerNode !== this) plugin.assignCreated(file, section);
         if (plugin.isPanes() && plugin.paneOf(this) !== AGENT) plugin.scopeTo(this, file);
         plugin.uncover(this, file, section);
       }
@@ -446,6 +445,7 @@ function watchFileManagerCreation(plugin) {
         const paneView = active ? plugin.paneView(active) : null;
         return { pane: active, view: paneView, section: paneView ? plugin.viewSection(paneView) : null };
       }, { pane: null, view: null, section: null });
+      const chosen = parent == null && Boolean(pane);
       const target = parent ?? (pane ? guarded(plugin, name, () => plugin.targetFolder(pane, { picked: true }), null) : null);
       const folder = plugin.allowedParent(target ?? null);
       const refusal = plugin.createRefusal(kindOf(rest), folder, section);
@@ -454,7 +454,7 @@ function watchFileManagerCreation(plugin) {
         throw new Error(plugin.refusalText(refusal));
       }
       const item = await original.call(this, folder, ...rest);
-      if (item instanceof TFile || item instanceof TFolder) guarded(plugin, name, () => plugin.claimCreated(item, view, section));
+      if (item instanceof TFile || item instanceof TFolder) guarded(plugin, name, () => plugin.claimCreated(item, chosen ? view : null, chosen ? section : null));
       return item;
     }));
   };

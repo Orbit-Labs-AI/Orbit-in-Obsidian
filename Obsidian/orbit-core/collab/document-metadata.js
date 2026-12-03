@@ -9,8 +9,8 @@ function normalizedLogin(value) {
   return LOGIN.test(login) ? login : null;
 }
 function authorValues(fm) {
-  const value = has(fm, "Author") ? fm.Author : typeof fm?.orbit_author === "string" ? fm.orbit_author : [];
-  return Array.isArray(value) ? value : [value];
+  if (has(fm, "Author")) return Array.isArray(fm.Author) ? fm.Author : [fm.Author];
+  return typeof fm?.orbit_author === "string" ? [fm.orbit_author] : [];
 }
 function documentAuthors(fm = {}) {
   return [...new Set(authorValues(fm).map(normalizedLogin).filter(Boolean))];
@@ -24,14 +24,19 @@ function canonicalAuthors(fm = {}) {
   return [...new Set(values.map(normalizedLogin))];
 }
 function documentOwner(fm = {}) {
-  if (has(fm, "orbit_owner")) return normalizedLogin(fm.orbit_owner);
+  const key = ["Owner", "orbit_owner"].find(name => has(fm, name));
+  if (key) { const owner = normalizedLogin(fm[key]); return owner === "agent" ? null : owner; }
   if (has(fm, "Author")) return null;
   return normalizedLogin(fm?.orbit_author);
 }
-function documentLogins(value) {
-  const values = Array.isArray(value) ? value : typeof value === "string" ? value.split(/[\s,]+/) : [];
-  return [...new Set(values.map(normalizedLogin).filter(Boolean))];
+function loginValues(value) {
+  if (Array.isArray(value)) return value;
+  return typeof value === "string" ? value.split(/[\s,]+/) : [];
 }
+function documentLogins(value) {
+  return [...new Set(loginValues(value).map(normalizedLogin).filter(Boolean))];
+}
+function agentAuthored(fm = {}) { return fm?.origin === "agent" || documentAuthors(fm || {}).includes("agent"); }
 function documentPriority(fm = {}) { return normalizePriority(fm?.orbit_priority); }
 function documentPolicy(fm = {}, fallback = "team") {
   fm = fm || {};
@@ -39,4 +44,4 @@ function documentPolicy(fm = {}, fallback = "team") {
     assignees: documentLogins(fm.orbit_assignees) };
 }
 
-module.exports = { documentAuthors, documentOwner, canonicalAuthors, documentLogins, documentPriority, documentPolicy };
+module.exports = { documentAuthors, documentOwner, canonicalAuthors, documentLogins, documentPriority, documentPolicy, agentAuthored };

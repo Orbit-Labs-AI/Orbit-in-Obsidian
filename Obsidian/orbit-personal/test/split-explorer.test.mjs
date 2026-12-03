@@ -75,7 +75,8 @@ require.cache[MOCK_OBSIDIAN] = {
 const SplitExplorerPlugin = require("../plugins/orbit-split-explorer/src/plugin.js");
 const { AGENT, HUMAN, BULK_CONCURRENCY, runBounded } = require("../../orbit-core/split-explorer/constants.js");
 const { ORDER: PERSONAL_PROPERTY_ORDER } = require("../plugins/orbit-personal/src/properties.js");
-const { CORE_PROPERTY_ORDER, Classifier, placeProperty, setKindTag } = require("../../orbit-core/split-explorer/classifier.js");
+const { CORE_PROPERTY_ORDER, Classifier, placeProperty } = require("../../orbit-core/split-explorer/classifier.js");
+const { setKindTags } = require("../plugins/orbit-split-explorer/src/personal-suite.js");
 const { relinkMoved } = require("../../orbit-core/split-explorer/disk-move.js");
 const { registerCapabilities } = require("../../orbit-core/runtime/capabilities.js");
 const { T, setLanguage } = require("../plugins/orbit-split-explorer/src/personal-strings.js");
@@ -220,8 +221,10 @@ function makeDomNode(tag = "div") {
 
 describe("Orbit Split Explorer modularization & properties (V2-ARCH-03)", () => {
   it("aligns property ordering with Orbit Personal (no Collab agent key) and writes tags cleanly", () => {
-    assert.deepEqual([...CORE_PROPERTY_ORDER], [...PERSONAL_PROPERTY_ORDER]);
-    assert.equal(PERSONAL_PROPERTY_ORDER.includes("agent"), false);
+    assert.deepEqual(PERSONAL_PROPERTY_ORDER.filter(key => /^(?:author|owner|agent|reviewer|types)$/i.test(key)), []);
+    assert.notDeepEqual([...CORE_PROPERTY_ORDER], [...PERSONAL_PROPERTY_ORDER]);
+    const plugin = new SplitExplorerPlugin({ workspace: { onLayoutReady() {}, getLeavesOfType: () => [], trigger() {} }, vault: { getRoot: () => new MockTFolder("") }, metadataCache: { getFileCache: () => null } }, { id: "orbit-split-explorer", version: "0.0.6" });
+    assert.deepEqual([...plugin.propertyOrder()], [...PERSONAL_PROPERTY_ORDER]);
 
     const fm = { updated: "2026-11-14", status: "active", tags: ["work"] };
     placeProperty(fm, "origin", "agent", PERSONAL_PROPERTY_ORDER);
@@ -230,10 +233,12 @@ describe("Orbit Split Explorer modularization & properties (V2-ARCH-03)", () => 
     placeProperty(fmTagsFirst, "origin", "agent", PERSONAL_PROPERTY_ORDER);
     assert.deepEqual(Object.keys(fmTagsFirst), ["tags", "updated", "origin", "status"]);
 
-    setKindTag(fm, "record", true, PERSONAL_PROPERTY_ORDER);
+    setKindTags(fm, "record", true, PERSONAL_PROPERTY_ORDER);
     assert.ok(fm.tags.includes("orbit/log"));
-    setKindTag(fm, "record", false, PERSONAL_PROPERTY_ORDER);
+    assert.equal(Object.keys(fm).some(key => key.toLowerCase() === "types"), false);
+    setKindTags(fm, "record", false, PERSONAL_PROPERTY_ORDER);
     assert.equal(fm.tags.includes("orbit/log"), false);
+    assert.deepEqual(fm.tags, ["work"]);
   });
 
   it("consumes Orbit Personal capabilities via orbit-core and tolerates Diagnostics SINK_VERSION >= 1", async () => {
@@ -440,10 +445,17 @@ describe("Orbit Split Explorer incremental cache & unified pane chrome (PERF-09,
       leaf.parent.children[0] = leaf;
 
       let groupAttached = true;
+      const split = { children: [], containerEl: makeDomNode("div") };
+      const upperGroup = { children: [], containerEl: makeDomNode("div"), dimension: 78, parent: split };
+      const upperLeaf = { view: {}, parent: upperGroup };
+      upperGroup.children.push(upperLeaf);
+      leaf.parent.parent = split;
+      split.children.push(upperGroup, leaf.parent);
+      const sectionLeaves = { "file-explorer": [upperLeaf], "split-explorer-agent": [leaf] };
       const app = {
         loadLocalStorage: () => "22",
         saveLocalStorage() {},
-        workspace: { onLayoutReady() {}, getLeavesOfType: () => [], trigger() {}, getActiveFile: () => null },
+        workspace: { onLayoutReady() {}, getLeavesOfType: (type) => (groupAttached ? sectionLeaves[type] ?? [] : []), trigger() {}, getActiveFile: () => null },
         vault: { getRoot: () => new MockTFolder("") },
         metadataCache: { getFileCache: () => null },
       };
@@ -468,7 +480,7 @@ describe("Orbit Split Explorer incremental cache & unified pane chrome (PERF-09,
 
       layoutHost.markPaneGroups();
       layoutHost.paintRow(view);
-      layoutHost.applyAgentFold();
+      layoutHost.applySections();
       assert.ok(groupEl.hasClass("split-explorer-pane-group"));
       assert.ok(groupEl.hasClass("split-explorer-pane-folded"));
       assert.ok(groupEl.style.getPropertyValue("--split-explorer-folded-height"));
@@ -482,11 +494,11 @@ describe("Orbit Split Explorer incremental cache & unified pane chrome (PERF-09,
 
       groupAttached = false;
       layoutHost.markPaneGroups();
-      layoutHost.applyAgentFold();
+      layoutHost.applySections();
       assert.equal(groupEl.hasClass("split-explorer-pane-group"), false);
       assert.equal(groupEl.hasClass("split-explorer-pane-folded"), false);
       assert.equal(groupEl.style.getPropertyValue("--split-explorer-folded-height"), "");
-      assert.equal(groupEl.dataset.foldMeasured, undefined);
+      assert.equal(groupEl.dataset.splitSection, undefined);
 
       const listEl = makeDomNode("div");
       const reviewState = { pages: Array.from({ length: 10 }, (_, i) => ({ file: new MockTFile(`Notes/P${i}.md`), state: "waiting" })), steps: false, shown: 0, el: listEl };

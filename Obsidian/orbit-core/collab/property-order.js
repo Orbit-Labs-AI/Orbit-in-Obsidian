@@ -2,7 +2,7 @@
 
 const ORDER = Object.freeze([
   "added", "updated", "created",
-  "Author", "Agent",
+  "Author", "Owner", "Agent", "Reviewer", "Types",
   "origin", "status",
   "orbit_reviewers", "orbit_review", "orbit_review_round", "orbit_review_decision",
   "orbit_kind", "orbit_owner", "orbit_member", "orbit_folder_token",

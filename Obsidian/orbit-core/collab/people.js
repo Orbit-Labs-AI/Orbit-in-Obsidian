@@ -55,7 +55,7 @@ function renderPerson(parent, login, { label, onClick, size = "", emptyLabel = t
   parent.appendChild(node); return node;
 }
 class PickerModal extends Modal {
-  constructor(app, choose, heading) { super(app); this.choose = choose; this.heading = heading; this.busy = false; }
+  constructor(app, choose, heading, { onClosed = null } = {}) { super(app); this.choose = choose; this.heading = heading; this.busy = false; this.onClosed = onClosed; }
   onOpen() {
     ensureKitStyles(this.contentEl, "people");
     this.modalEl.addClass("orbit-ui-modal", "mod-narrow", "orbit-member-picker");
@@ -112,10 +112,13 @@ class PickerModal extends Modal {
     catch (error) { this.error.setText(error?.code === LOAD_TIMEOUT_CODE ? t("Not saved.") : t(error?.message || String(error))); }
     finally { this.busy = false; }
   }
-  onClose() { this.contentEl.empty(); }
+  onClose() {
+    this.contentEl.empty();
+    if (typeof this.onClosed === "function") Promise.resolve().then(() => this.onClosed());
+  }
 }
 class MemberPicker extends PickerModal {
-  constructor(app, choose, allowEmpty = false) { super(app, choose, t("Choose member")); this.allowEmpty = allowEmpty; }
+  constructor(app, choose, allowEmpty = false, options = {}) { super(app, choose, t("Choose member"), options); this.allowEmpty = allowEmpty; }
   render() {
     this.list.empty(); this.list.setAttribute("role", "listbox");
     const members = this.members(), query = aliasKey(this.search.value.trim());
@@ -135,9 +138,9 @@ class MemberPicker extends PickerModal {
   }
   enter() { this.controls()[0]?.click(); }
 }
-function pickMember(app, choose, allowEmpty = false) { new MemberPicker(app, choose, allowEmpty).open(); }
+function pickMember(app, choose, allowEmpty = false, options = {}) { new MemberPicker(app, choose, allowEmpty, options).open(); }
 class MultiMemberPicker extends PickerModal {
-  constructor(app, initial, choose) { super(app, choose, t("Select members")); this.selected = new Set(initial); }
+  constructor(app, initial, choose, { extra = [], onClosed = null } = {}) { super(app, choose, t("Select members"), { onClosed }); this.selected = new Set(initial); this.extra = extra; }
   build() {
     const footer = this.contentEl.createDiv({ cls: "orbit-ui-modal-footer" });
     this.count = footer.createSpan({ cls: "orbit-member-count", attr: { "aria-live": "polite" } });
@@ -146,7 +149,7 @@ class MultiMemberPicker extends PickerModal {
     this.applyButton = kit.button(footer, { label: t("Apply"), variant: "primary", onClick: () => this.enter() });
   }
   members() {
-    const members = membersOf(this.app), known = new Set(members.map(member => member.id));
+    const members = [...(this.extra || []), ...membersOf(this.app)], known = new Set(members.map(member => member.id));
     return [...members, ...[...this.selected].filter(id => !known.has(id)).map(id => ({ id, label: id, joined: false }))];
   }
   render() {
@@ -169,7 +172,7 @@ class MultiMemberPicker extends PickerModal {
   }
   enter() { void this.run([...this.selected], this.applyButton); }
 }
-function pickMembers(app, initial, choose) { new MultiMemberPicker(app, initial, choose).open(); }
+function pickMembers(app, initial, choose, options = {}) { new MultiMemberPicker(app, initial, choose, options).open(); }
 const BROADCAST = Object.freeze({ id: "", all: true });
 class MentionSuggest extends EditorSuggest {
   onTrigger(cursor, editor, file) {
