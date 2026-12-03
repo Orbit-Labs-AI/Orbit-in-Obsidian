@@ -26,17 +26,28 @@ export default {
     await commitOld(maint, device, { [PAGE]: VERSIONS[2] }, `bob 的计划：maint 补充第二段${trailer('f6e5d4c3b2a1')}`, 1000);
     const last = await sha(device);
     await syncNow(maint); await syncNow(bob);
+    const bobDevice = ctx.device('bob1'), versions = new Map();
+    const versionAt = async commit => {
+      if (!commit) return -1;
+      if (!versions.has(commit)) {
+        let text = null;
+        try { text = await git(bobDevice, ['show', `${commit}:${PAGE}`]); } catch { text = null; }
+        versions.set(commit, typeof text === 'string' ? VERSIONS.findIndex(version => version.trim() === text.trim()) : -1);
+      }
+      return versions.get(commit);
+    };
     const spans = () => bob.eval(path => { const plugin = window.app.plugins.plugins['orbit-notify'], actor = plugin.provider().getActor();
       return plugin.activity(actor).filter(row => row.kind === 'edit' && row.path === path).map(row => ({ base: row.change?.base || '', head: row.change?.head || '' })); }, PAGE);
     const covered = await pollUntil(async () => {
       await bob.eval(() => window.app.plugins.plugins['orbit-notify'].refresh({ force: true }).catch(() => null));
       const list = await spans();
-      return list.some(span => span.head === last) ? list : null;
+      for (const span of list) { span.from = await versionAt(span.base); span.to = await versionAt(span.head); }
+      return list.some(span => span.to === 2) ? list : null;
     }, { tries: 60, waitMs: 2500 });
     await afterFrames(bob, 4);
     const rows = await editRows(bob);
-    const heads = new Set((covered || []).map(span => span.head)), bases = new Set((covered || []).map(span => span.base));
-    ctx.check('the second edit, right after the first, joins the same row: one row in Edits covers both, from before the first edit to after the second', rows.length === 1 && heads.has(last) && bases.has(base), { rows, spans: covered, expected: { base, head: last } });
+    ctx.check('the second edit, right after the first, joins the same row: one row in Edits covers both, from the page before the first edit to the page after the second (whatever merges the syncs made in between)',
+      rows.length === 1 && (covered || []).some(span => span.to === 2) && (covered || []).some(span => span.from === 0), { rows, spans: covered, written: { base, mid, last } });
     await ctx.shot(bob, 'edits-one-row');
     await bob.eval(id => { const row = document.querySelector(`.orbit-notify-pane[data-pane="edits"] .orbit-notify-row[data-id="${id}"]`); row?.scrollIntoView({ block: 'center' }); row?.focus(); return document.activeElement === row; }, rows[0]?.id);
     await bob.key('Enter', 'Enter', 13);
@@ -47,10 +58,13 @@ export default {
     }, PAGE), { tries: 30, waitMs: 500 });
     if (!opened) ctx.note(`changes view: ${await bob.eval(() => JSON.stringify(window.app.workspace.getLeavesOfType('orbit-changes').map(leaf => ({ path: leaf.view?.path, selected: leaf.view?.selected, all: leaf.view?.all?.length ?? null, wanted: leaf.view?.wanted ? leaf.view.wanted.head : null, state: leaf.getViewState().state }))))} · active ${await bob.eval(() => window.app.workspace.activeLeaf?.view?.getViewType?.() || '')}`);
     const links = new Map((opened?.selected || []).map(key => key.split(':')).filter(parts => parts[2] === PAGE).map(([from, to]) => [to, from]));
-    let reached = last;
-    for (let step = 0; step < 5 && links.has(reached) && reached !== base; step++) reached = links.get(reached);
-    ctx.check('the row opens the page\'s edit history at the change: the selection runs from before maint\'s first edit to after his second', Boolean(opened) && opened.path === PAGE && links.has(last) && reached === base,
-      { opened, expected: { base, mid, head: last } });
+    let reached = '';
+    for (const to of links.keys()) if (await versionAt(to) === 2) { reached = to; break; }
+    const walked = [];
+    for (let step = 0; step < 8 && reached && links.has(reached) && await versionAt(reached) !== 0; step++) { walked.push(await versionAt(reached)); reached = links.get(reached); }
+    const start = reached ? await versionAt(reached) : -1;
+    ctx.check('the row opens the page\'s edit history at the change: the selection runs from the page before maint\'s first edit, through the first, to the page after his second', Boolean(opened) && opened.path === PAGE && walked[0] === 2 && walked.includes(1) && start === 0,
+      { opened, walked, start, written: { base, mid, last } });
     await afterFrames(bob, 4);
     await ctx.shot(bob, 'edit-history');
   },

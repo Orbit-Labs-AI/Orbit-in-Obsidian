@@ -420,6 +420,16 @@ describe("rules of the changes view", () => {
     await view.onClose();
   });
 
+  it("a row's span whose start is no commit of the note (merges came between) still selects every edit of the row, found by their heads", async () => {
+    const history = linearHistory({ editors: ["alice", "carol", "carol"] });
+    const h = harness({ files: ["Plan.md"], git: fakeGit(history) });
+    const caller = { path: "Plan.md", base: "f".repeat(40), head: sha(3), heads: [sha(2), sha(3)], editor: "carol", at: new Date(Date.UTC(2026, 10, 1, 2)).toISOString() };
+    const view = await h.open({ path: "Plan.md", since: 0, change: caller });
+    assert.equal(view.range, "all");
+    assert.deepEqual(view.selected, [`${sha(2)}:${sha(3)}:Plan.md`, `${sha(1)}:${sha(2)}:Plan.md`]);
+    await view.onClose();
+  });
+
   it("a change from a caller is found by its newest commit and selected; one the history lacks is shown as it came", async () => {
     const history = linearHistory({ editors: ["alice", "carol", "alice"] });
     const h = harness({ files: ["Plan.md"], git: fakeGit(history) });

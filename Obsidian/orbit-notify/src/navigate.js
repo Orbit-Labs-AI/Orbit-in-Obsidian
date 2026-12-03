@@ -50,7 +50,8 @@ class Navigation {
     const rows = (typeof entry === "string" ? [entry] : (entry.rows || [entry]).map(row => row.id)).map(id => inbox.get(id)).filter(row => row?.kind === "edit" && row.change);
     if (!rows.length) return null;
     const newest = rows.reduce((top, row) => (row.at > top.at ? row : top)), oldest = rows.reduce((low, row) => (row.at < low.at ? row : low));
-    return { path: this.liveRow(newest, api).path, change: { path: newest.change.path, base: oldest.change.base, head: newest.change.head, editor: newest.change.editor, at: newest.change.at } };
+    const heads = [...new Set([...rows].sort((a, b) => a.at - b.at).map(row => row.change.head).filter(head => typeof head === "string" && head))].slice(-50);
+    return { path: this.liveRow(newest, api).path, change: { path: newest.change.path, base: oldest.change.base, head: newest.change.head, editor: newest.change.editor, at: newest.change.at, ...(heads.length > 1 ? { heads } : {}) } };
   }
   async openActivity(actor, entry, api, event = null, { page = false } = {}) {
     if (!this.sameIdentity(actor, api)) throw new Error("Identity changed. Refresh before acting on notifications.");
