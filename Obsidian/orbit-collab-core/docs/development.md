@@ -75,6 +75,10 @@ shape it has.
   errors. A format that old builds would misread goes behind a team switch (like decision format 2 in `team.json`) that
   the maintainer turns on after every device record (`collaboration/state/devices/` in store layout 2,
   `Agent/collaboration/devices/` in layout 1) shows the new build.
+- An exception needs the maintainer's decision and comes first under Major changes in the changelog, with what members
+  must do. By his decision of 2026-12-03, 0.1.0-dev.18 writes every comment, reply and state change with its authors and
+  without a team switch, so a device on an earlier build stops reading the journal at the first such record until it is
+  updated.
 - Migrations run once per device and account, keep the old data in place and never notify about old items.
 - Shared state that several devices of one account write lives in per-device files (`accounts/`, `anchors/`, `devices/`,
   `log/diagnostics/` and, from 0.1.0-dev.5, `state/boards/` and `log/explorer/`), never in one file that two devices
