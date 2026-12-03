@@ -241,10 +241,17 @@ const UNREAD_FOLD = DAY;
 const SEPARATE = new Set(["mention", "mention-all", "decision-request", "comment-mention", "comment-mention-all", "assigned-page", "assigned-task"]);
 const lasting = row => !SEPARATE.has(row.reason) && !["notice", "release"].includes(row.kind);
 function cluster(rows, { foldMinutes = 30, threadMinutes = 5 } = {}) {
-  const sorted = [...rows].sort((a, b) => b.at - a.at || byCodeUnits(String(a.id), String(b.id))), last = new Map(), open = new Map(), out = [];
+  const sorted = [...rows].sort((a, b) => b.at - a.at || byCodeUnits(String(a.id), String(b.id))), last = new Map(), open = new Map(), edits = new Map(), out = [];
   const join = (entry, row) => { entry.rows.push(row); entry.oldest = row.at; entry.unread &&= row.read !== true && lasting(row); };
   for (const row of sorted) {
-    const window = (String(row.group).startsWith("thread:") ? threadMinutes : foldMinutes) * MINUTE, solo = ["notice", "release"].includes(row.kind);
+    const window = (String(row.group).startsWith("thread:") ? threadMinutes : foldMinutes) * MINUTE, solo = ["notice", "release", "message"].includes(row.kind);
+    if (row.kind === "edit" && row.path) {
+      const previous = edits.get(row.path);
+      if (previous && row.sender && previous.sender === row.sender && (previous.oldest - row.at < window || previous.unread === (row.read !== true))) { join(previous, row); continue; }
+      const next = { rows: [row], oldest: row.at, newest: row.at, unread: row.read !== true && lasting(row), sender: row.sender || "" };
+      out.push(next); edits.set(row.path, next);
+      continue;
+    }
     const near = solo ? null : last.get(row.group), entry = solo ? null : open.get(row.group);
     if (near && near.oldest - row.at < window) { join(near, row); continue; }
     if (entry && row.read !== true && lasting(row) && entry.unread && entry.newest - row.at < UNREAD_FOLD) { join(entry, row); continue; }

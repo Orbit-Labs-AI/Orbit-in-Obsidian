@@ -109,6 +109,7 @@ module.exports = Object.assign(
     "Today": "今天",
     "Yesterday": "昨天",
     "No new activity: mentions, discussions, progress, edits and notices for you appear here.": "没有新动态。与你有关的提及、讨论、进展、修改和通知会显示在这里。",
+    "Open page": "打开页面",
     "Nothing to do: tasks assigned to you, votes and pages to review appear here.": "没有待办。指派给你的任务、邀请你投票的决策和待审阅的页面会显示在这里。",
     "Notifications appear here once Orbit Identity is ready.": "Orbit Identity 就绪后，通知会显示在这里。",
     "No unread activity.": "没有未读动态。",

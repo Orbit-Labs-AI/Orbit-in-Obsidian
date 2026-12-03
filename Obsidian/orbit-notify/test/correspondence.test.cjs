@@ -60,3 +60,32 @@ test("Notify publishes one count per section for its account, the numbers Board 
   plugin.provider = () => ({ getActor: () => "carol" });
   assert.equal(plugin.sections(), null, "another account sees no counts of this one");
 });
+
+const core = name => path.resolve(__dirname, "../../orbit-collab-core", name);
+const editRow = (key, sender, at, extra = {}) => ({ id: id(key), group: `doc:Notes/Plan.md:${sender}`, kind: "edit", reason: "edited-your-page", sender, senders: [sender], path: "Notes/Plan.md", at, count: 1, read: false,
+  change: { path: "Notes/Plan.md", base: key.padEnd(40, "a").slice(0, 40), head: key.padEnd(40, "b").slice(0, 40), editor: sender, at: new Date(at).toISOString() }, ...extra });
+const HOUR = 3600000;
+
+test("consecutive edits by one person to one page are one row in Edits, however far apart; another member's edit in between keeps them apart", () => {
+  const { cluster } = createSandbox(HOST).require(core("notifications.js"));
+  const day = Date.UTC(2026, 11, 1, 8);
+  const together = cluster([editRow("a1", "alice", day), editRow("a2", "alice", day + 3 * HOUR), editRow("a3", "alice", day + 7 * HOUR)]);
+  assert.equal(together.length, 1);
+  assert.equal(together[0].count, 3);
+  const apart = cluster([editRow("a1", "alice", day), editRow("c1", "carol", day + HOUR), editRow("a2", "alice", day + 2 * HOUR)]);
+  assert.deepEqual(apart.map(entry => entry.rows.map(row => row.sender).join(",")), ["alice", "carol", "alice"]);
+  const mixed = cluster([editRow("a1", "alice", day, { read: true }), editRow("a2", "alice", day + 5 * HOUR)]);
+  assert.equal(mixed.length, 2, "an edit already read does not join an unread one hours later");
+  const near = cluster([editRow("a1", "alice", day, { read: true }), editRow("a2", "alice", day + 10 * 60000)]);
+  assert.equal(near.length, 1, "within the fold window edits fold as before");
+});
+
+test("a collapsed edit row opens the page's edit history from its first change to its last", () => {
+  const sandbox = createSandbox(HOST), Notify = sandbox.require(src("plugin.js"));
+  const plugin = new Notify(), day = Date.UTC(2026, 11, 1, 8);
+  const rows = [editRow("a3", "alice", day + 7 * HOUR), editRow("a1", "alice", day), editRow("a2", "alice", day + 3 * HOUR)];
+  Object.assign(plugin, { delivery: { inbox: () => rows }, liveRow: row => row });
+  const span = plugin.editSpan(READER, { rows }, {});
+  assert.deepEqual(span, { path: "Notes/Plan.md", change: { path: "Notes/Plan.md", base: rows[1].change.base, head: rows[0].change.head, editor: "alice", at: rows[0].change.at } });
+  assert.equal(plugin.editSpan(READER, { rows: [{ id: id("x"), kind: "edit" }] }, {}), null, "an edit row from before change records has no span and opens the note as before");
+});

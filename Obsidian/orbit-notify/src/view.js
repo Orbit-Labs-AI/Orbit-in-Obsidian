@@ -902,6 +902,7 @@ class ReminderView extends ItemView {
       return plugin.openActivity(actor, row, api, event);
     });
     const archive = this.rowAction(actor, api, error, () => plugin.markActivity(ids, true)), unread = this.rowAction(actor, api, error, () => plugin.markActivity(ids, false));
+    const page = row.kind === "edit" && row.change ? this.rowAction(actor, api, error, (_control, event) => plugin.openActivity(actor, row, api, event, { page: true })) : null;
     const top = node(main, "div", undefined, "orbit-notify-card-top"); main.insertBefore(top, error);
     const [chip, tone] = activityChip(row), pill = node(top, "span", t(chip), "orbit-ui-chip orbit-notify-kind"); pill.dataset.tone = tone;
     const title = node(top, "span", this.activityTitle(row, facts, target), "orbit-notify-card-title"); this.label(item, title);
@@ -922,7 +923,8 @@ class ReminderView extends ItemView {
     if (!row.read) textButton(bar, "Archive", archive, "mod-primary").dataset.action = "archive";
     else bar.remove();
     const menu = [];
-    if (row.kind !== "notice") menu.push([reminder?.category === "comment-mention" || row.kind === "comment" ? "Reply" : "Open", reminder?.category === "comment-mention" || row.kind === "comment" ? "reply" : "arrow-up-right", () => open({}), "open"]);
+    if (page) menu.push(["View changes", "git-compare", () => open({}), "open"], ["Open page", "file-text", () => page({}), "page"]);
+    else if (row.kind !== "notice") menu.push([reminder?.category === "comment-mention" || row.kind === "comment" ? "Reply" : "Open", reminder?.category === "comment-mention" || row.kind === "comment" ? "reply" : "arrow-up-right", () => open({}), "open"]);
     if (row.read) menu.push(["Mark as unread", "circle-dot", () => unread({}), "unread"]);
     else menu.push(["Archive", "archive", () => archive({}), "archive"]);
     this.overflow(main, menu, error);

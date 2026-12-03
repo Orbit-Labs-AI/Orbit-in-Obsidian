@@ -45,13 +45,21 @@ class Navigation {
     const rows = entry.rows || [entry];
     return rows.find(row => row.kind === entry.kind && row.reason === entry.reason && (row.line || 0) === (entry.line || 0)) || rows[0];
   }
-  async openActivity(actor, entry, api, event = null) {
+  editSpan(actor, entry, api) {
+    const inbox = new Map((this.delivery?.inbox(actor) || []).map(row => [row.id, row]));
+    const rows = (typeof entry === "string" ? [entry] : (entry.rows || [entry]).map(row => row.id)).map(id => inbox.get(id)).filter(row => row?.kind === "edit" && row.change);
+    if (!rows.length) return null;
+    const newest = rows.reduce((top, row) => (row.at > top.at ? row : top)), oldest = rows.reduce((low, row) => (row.at < low.at ? row : low));
+    return { path: this.liveRow(newest, api).path, change: { path: newest.change.path, base: oldest.change.base, head: newest.change.head, editor: newest.change.editor, at: newest.change.at } };
+  }
+  async openActivity(actor, entry, api, event = null, { page = false } = {}) {
     if (!this.sameIdentity(actor, api)) throw new Error("Identity changed. Refresh before acting on notifications.");
     const id = typeof entry === "string" ? entry : this.headRow(entry).id, ids = typeof entry === "string" ? [entry] : (entry.rows || [entry]).map(row => row.id);
     const row = this.liveRow(this.delivery?.inbox(actor).find(item => item.id === id), api);
     if (!row) throw new Error("This notification is no longer in the inbox.");
-    const mode = this.openMode(event);
-    const result = row.kind === "release" ? await this.openRelease(row.path, "notes", event) : row.kind === "notice" ? null : await this.goActivity(row, api, mode);
+    const mode = this.openMode(event), span = row.kind === "edit" && !page ? this.editSpan(actor, entry, api) : null;
+    const result = row.kind === "release" ? await this.openRelease(row.path, "notes", event) : row.kind === "notice" ? null
+      : span ? await this.openEditHistory(span, api) : await this.goActivity(row, api, mode);
     if (!this.sameIdentity(actor, api)) throw new Error("Identity changed. Refresh before acting on notifications.");
     this.markActivity(ids, true);
     return result;
@@ -103,6 +111,10 @@ class Navigation {
     const file = app.vault.getAbstractFileByPath(path), text = await app.vault.cachedRead(file), at = await this.lineTarget(row, text, api);
     if (!at) return this.noted(await openPlace(app, { path, line }, { mode: reopen }), this.nearNote(path));
     return this.landed(await openPlace(app, at, { mode: reopen }), path);
+  }
+  async openEditHistory({ path, change }, api) {
+    if (!path || !this.allowed(path, api) || !this.app.vault.getAbstractFileByPath(path)) throw new Error("This page is no longer available.");
+    return changeViews().openChanges(this.app, path, { change });
   }
   landed(result, path) {
     if (!result || typeof result !== "object") return result;
