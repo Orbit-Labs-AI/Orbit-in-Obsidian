@@ -40,7 +40,21 @@ function authorityOf(maintainers) {
 
 function commitOf(sha, parentsText, email, name, members) {
   const parents = parentsText ? parentsText.split(" ").filter(Boolean) : [];
-  return { sha, parents, login: loginOf(email, name, members, { strict: true }), mapped: !NOREPLY.test(String(email || "").trim()) };
+  return { sha, parents, email: String(email || "").trim(), login: loginOf(email, name, members, { strict: true }), mapped: !NOREPLY.test(String(email || "").trim()) };
+}
+
+const GOOD_SIGNATURE = /^Good "git" signature for (.+) with \S+ key \S+$/;
+
+function signaturePrincipals(output) {
+  return String(output || "").split(/\r?\n/).map(line => GOOD_SIGNATURE.exec(line.trim())?.[1] ?? null).filter(principal => principal !== null);
+}
+
+function principalBinds(principal, author) {
+  if (typeof principal !== "string" || !principal || !author) return false;
+  const email = String(author.email || "").trim().toLowerCase();
+  const login = String(author.login || "").trim().toLowerCase();
+  return principal.split(",").map(item => item.trim().toLowerCase()).filter(Boolean)
+    .some(item => Boolean(email && item === email) || Boolean(login && (item === login || loginOf(item, "", [], { strict: true }) === login)));
 }
 
 function rosterUsed(...lists) {
@@ -495,7 +509,7 @@ async function buildMaintainerChain(git, headState, options) {
   const needsSignature = sha => Boolean(signers) && !beforeActivation.has(sha);
   const signatureShas = [...touching.keys()].filter(needsSignature);
   const signatures = signatureShas.length && signers && !signers.compromised && signers.text
-    ? await verifyCommitSignaturesBatch(git, signatureShas, signers, context)
+    ? await verifyCommitSignaturesBatch(git, signatureShas, signers, context, sha => { const raw = touching.get(sha); return raw ? { email: raw.email, login: loginAt(raw) } : null; })
     : new Map();
   const signed = sha => !needsSignature(sha) || signatures.get(sha) === true;
   const decisive = new Set(geneses.length === 1 ? geneses : geneses.filter(sha => anchor?.includes(loginAt(touching.get(sha)))));
@@ -599,9 +613,7 @@ async function withSignersFile(signers, fn) {
   }
 }
 
-async function verifyCommitSignature(git, sha, signers, context = null, signersFile = null) {
-  if (!signers?.active) return true;
-  if (signers.compromised || !signers.text) return false;
+async function signaturePrincipal(git, sha, signers, context = null, signersFile = null) {
   const sHash = signersHashOf(signers);
   const lruKey = sHash && OID_RE.test(sha) ? `${sHash}\0${sha.toLowerCase()}` : "";
   if (lruKey) {
@@ -615,16 +627,61 @@ async function verifyCommitSignature(git, sha, signers, context = null, signersF
   const verifyWith = async file => {
     try {
       const res = await git.run(["-c", "gpg.format=ssh", "-c", `gpg.ssh.allowedSignersFile=${file}`, "verify-commit", sha], { ok: [0, 1] });
-      return res.code === 0 && /Good "git" signature/i.test(`${res.stderr || ""}\n${res.stdout || ""}`);
-    } catch { return false; }
+      return res.code === 0 ? signaturePrincipals(`${res.stderr || ""}\n${res.stdout || ""}`)[0] ?? null : null;
+    } catch { return null; }
   };
-  const ok = signersFile ? await verifyWith(signersFile) : await withSignersFile(signers, verifyWith);
-  if (lruKey) lruSet(SIGNATURE_LRU, lruKey, ok, SIGNATURE_LRU_MAX);
-  context?.signatures?.set(sha, ok);
-  return ok;
+  const principal = signersFile ? await verifyWith(signersFile) : await withSignersFile(signers, verifyWith);
+  if (lruKey) lruSet(SIGNATURE_LRU, lruKey, principal, SIGNATURE_LRU_MAX);
+  context?.signatures?.set(sha, principal);
+  return principal;
 }
 
-async function verifyCommitSignaturesBatch(git, shas, signers, context = null) {
+async function verifyCommitSignature(git, sha, signers, context = null, signersFile = null, author = null) {
+  if (!signers?.active) return true;
+  if (signers.compromised || !signers.text) return false;
+  return principalBinds(await signaturePrincipal(git, sha, signers, context, signersFile), author);
+}
+
+async function signaturePrincipalsBatch(git, shas, signers, context = null) {
+  const principals = new Map();
+  const sHash = signersHashOf(signers);
+  const uncached = [];
+  for (const sha of new Set(shas)) {
+    const lruKey = sHash && OID_RE.test(sha) ? `${sHash}\0${sha.toLowerCase()}` : "";
+    const hit = lruKey ? lruGet(SIGNATURE_LRU, lruKey) : undefined;
+    if (hit !== undefined) {
+      principals.set(sha, hit);
+      context?.signatures?.set(sha, hit);
+    } else if (context?.signatures?.has(sha)) {
+      principals.set(sha, context.signatures.get(sha));
+    } else {
+      uncached.push(sha);
+    }
+  }
+  if (!uncached.length) return principals;
+  await withSignersFile(signers, async file => {
+    if (uncached.length > 1) {
+      try {
+        const res = await git.run(["-c", "gpg.format=ssh", "-c", `gpg.ssh.allowedSignersFile=${file}`, "verify-commit", ...uncached], { ok: [0, 1] });
+        const found = res.code === 0 ? signaturePrincipals(`${res.stderr || ""}\n${res.stdout || ""}`) : [];
+        if (found.length === uncached.length) {
+          uncached.forEach((sha, index) => {
+            const lruKey = sHash && OID_RE.test(sha) ? `${sHash}\0${sha.toLowerCase()}` : "";
+            if (lruKey) lruSet(SIGNATURE_LRU, lruKey, found[index], SIGNATURE_LRU_MAX);
+            context?.signatures?.set(sha, found[index]);
+            principals.set(sha, found[index]);
+          });
+          return;
+        }
+      } catch {
+      }
+    }
+    for (const sha of uncached) principals.set(sha, await signaturePrincipal(git, sha, signers, context, file));
+  });
+  return principals;
+}
+
+async function verifyCommitSignaturesBatch(git, shas, signers, context = null, authorOf = () => null) {
   const results = new Map();
   if (!signers?.active) {
     for (const sha of shas) results.set(sha, true);
@@ -634,52 +691,8 @@ async function verifyCommitSignaturesBatch(git, shas, signers, context = null) {
     for (const sha of shas) results.set(sha, false);
     return results;
   }
-  const sHash = signersHashOf(signers);
-  const uncached = [];
-  const seen = new Set();
-  for (const sha of shas) {
-    if (seen.has(sha)) continue;
-    seen.add(sha);
-    const lruKey = sHash && OID_RE.test(sha) ? `${sHash}\0${sha.toLowerCase()}` : "";
-    if (lruKey) {
-      const hit = lruGet(SIGNATURE_LRU, lruKey);
-      if (hit !== undefined) {
-        results.set(sha, hit);
-        context?.signatures?.set(sha, hit);
-        continue;
-      }
-    }
-    if (context?.signatures?.has(sha)) {
-      results.set(sha, context.signatures.get(sha));
-      continue;
-    }
-    uncached.push(sha);
-  }
-  if (!uncached.length) return results;
-
-  await withSignersFile(signers, async file => {
-    if (uncached.length > 1) {
-      try {
-        const res = await git.run(["-c", "gpg.format=ssh", "-c", `gpg.ssh.allowedSignersFile=${file}`, "verify-commit", ...uncached], { ok: [0, 1] });
-        const combined = `${res.stderr || ""}\n${res.stdout || ""}`;
-        const goodCount = (combined.match(/Good "git" signature/gi) || []).length;
-        if (res.code === 0 && goodCount >= uncached.length) {
-          for (const sha of uncached) {
-            const lruKey = sHash && OID_RE.test(sha) ? `${sHash}\0${sha.toLowerCase()}` : "";
-            if (lruKey) lruSet(SIGNATURE_LRU, lruKey, true, SIGNATURE_LRU_MAX);
-            context?.signatures?.set(sha, true);
-            results.set(sha, true);
-          }
-          return;
-        }
-      } catch {
-      }
-    }
-    for (const sha of uncached) {
-      const ok = await verifyCommitSignature(git, sha, signers, context, file);
-      results.set(sha, ok);
-    }
-  });
+  const principals = await signaturePrincipalsBatch(git, shas, signers, context);
+  for (const sha of shas) results.set(sha, principalBinds(principals.get(sha) ?? null, authorOf(sha)));
   return results;
 }
 
@@ -713,7 +726,7 @@ async function loadSigners(git, maintainers, members = [], options = {}) {
         continue;
       }
       if (trustedText) {
-        const sigOk = await verifyCommitSignature(git, commit.sha, { active: true, compromised: false, text: trustedText }, null);
+        const sigOk = await verifyCommitSignature(git, commit.sha, { active: true, compromised: false, text: trustedText }, null, null, commit);
         if (!sigOk) { compromised = true; break; }
       }
       let nextText = "";
@@ -759,7 +772,8 @@ async function checkCommitsTrust(git, path, maintainers, members, commits, signe
     if (signers.compromised || !signers.text) {
       own = [];
     } else {
-      const verifiedMap = await verifyCommitSignaturesBatch(git, candidates.map(item => item.sha), signers, context);
+      const bySha = new Map(candidates.map(item => [item.sha, item]));
+      const verifiedMap = await verifyCommitSignaturesBatch(git, candidates.map(item => item.sha), signers, context, sha => bySha.get(sha) || null);
       own = candidates.filter(item => verifiedMap.get(item.sha) === true);
     }
   }
@@ -1044,6 +1058,8 @@ module.exports = {
   authorityOf,
   loadSigners,
   verifyCommitSignature,
+  principalBinds,
+  signaturePrincipals,
   mergeCommitsAuthored,
   maintainerChain,
   maintainerAuthority,
