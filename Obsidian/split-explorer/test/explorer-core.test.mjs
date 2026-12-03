@@ -1031,6 +1031,28 @@ test("decorating a pane again adds no hooks, and a pane that closes releases its
   assert.equal(plugin.viewHooks.has(view), false);
 });
 
+test("a reveal that reaches a pane scoped to another of its top-level folders switches the pane to the item's folder and reveals the item there", async () => {
+  const { SplitExplorerCorePlugin } = loadBundle();
+  const tree = vaultTree(["Alpha/", "Alpha/a.md", "Beta/", "Beta/Inner/", "Beta/Inner/b.md", "Gamma/"]);
+  const fixture = sidebarFixture({ middle: false, tree });
+  const revealed = [];
+  fixture.View.prototype.revealInFolder = function (file) { revealed.push([this.type, file.path]); };
+  const plugin = corePlugin(SplitExplorerCorePlugin, fixture.app, { switcher: "" });
+  plugin.patchExplorer(fixture.View.prototype);
+  plugin.updateSplit(true);
+  const view = fixture.views.files;
+  plugin.setScope(view, "Alpha");
+  assert.equal(plugin.scopeFolder(view)?.path, "Alpha");
+  view.revealInFolder(tree.get("Beta/Inner/b.md"));
+  for (let turn = 0; turn < 5; turn += 1) await Promise.resolve();
+  assert.equal(plugin.scopeFolder(view)?.path, "Beta", "the pane now lists the item's top-level folder");
+  assert.deepEqual(revealed, [["file-explorer", "Beta/Inner/b.md"]], "and Obsidian's reveal ran once, in that pane");
+  view.revealInFolder(tree.get("Alpha/a.md"));
+  for (let turn = 0; turn < 5; turn += 1) await Promise.resolve();
+  assert.equal(plugin.scopeFolder(view)?.path, "Alpha");
+  assert.deepEqual(revealed.at(-1), ["file-explorer", "Alpha/a.md"]);
+});
+
 test("a stale preview reports the stale-plan text, not a YAML error", async () => {
   const { SplitExplorerCorePlugin, getT, notices } = loadBundle();
   const tree = vaultTree(["a.md"]);
