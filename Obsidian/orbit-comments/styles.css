@@ -320,7 +320,8 @@ body .orbit-discussion button.orbit-ui-btn.orbit-discussion-start:hover .orbit-d
 @media (prefers-reduced-motion: reduce) { .orbit-comments-card { transition: none; } }
 .orbit-comments-structure-box { position: fixed; inset-block-start: 0; inset-inline-start: 0; z-index: var(--layer-popover, 30); box-sizing: border-box; border: 2px solid var(--interactive-accent); border-radius: var(--orbit-ui-radius-m, 8px); background: hsla(var(--interactive-accent-hsl), .06); pointer-events: none; transition: transform var(--orbit-ui-fast, 100ms) ease; }
 .orbit-comments-structure-box[hidden] { display: none; }
-.orbit-comments-structure-tag { position: absolute; inset-block-start: -11px; inset-inline-start: 8px; }
+.orbit-comments-structure-label { position: fixed; inset-block-start: 0; inset-inline-start: 0; z-index: var(--layer-popover, 30); pointer-events: none; }
+.orbit-comments-structure-label[hidden] { display: none; }
 .orbit-comments-structure-sink { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 body.orbit-comments-structure-mode .workspace-leaf.mod-active :is(.cm-content, .markdown-preview-view) { cursor: crosshair; }
 .orbit-comment-structure-line { box-shadow: inset 3px 0 0 hsl(var(--orbit-person-hue, 215) 60% 55% / .75); background: hsl(var(--orbit-person-hue, 215) 60% 55% / .06); }

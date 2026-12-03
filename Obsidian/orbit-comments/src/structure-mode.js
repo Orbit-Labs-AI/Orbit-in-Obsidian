@@ -3,7 +3,7 @@
 const { t } = require("../../orbit-core/runtime/i18n");
 const { nextFrame } = require("../../orbit-core/runtime/frame");
 const { normalized } = require("../../orbit-collab-core/comment-anchor");
-const { BLOCK_LABELS } = require("./block-labels");
+const { BLOCK_LABELS, BLOCK_ICONS } = require("./block-labels");
 const { chip } = require("../../orbit-core/ui/controls");
 
 const structures = () => require("../../orbit-collab-core/structure");
@@ -42,8 +42,8 @@ class StructureMode {
     this.current = null; this.last = null;
     const host = this.doc.body;
     this.box = node(host, "div", "orbit-comments-structure-box"); this.box.setAttribute("aria-hidden", "true");
-    this.tag = chip(this.box, { text: "", tone: "accent", size: "s" }); this.tag.classList.add("orbit-comments-structure-tag");
-    this.tagLabel = this.tag.querySelector(".orbit-ui-chip-label") || this.tag;
+    this.label = node(host, "div", "orbit-comments-structure-label"); this.label.setAttribute("aria-hidden", "true");
+    this.tag = null; this.tagKey = ""; this.tagText = ""; this.tagIcon = "pilcrow";
     this.sink = node(view.containerEl, "div", "orbit-comments-structure-sink");
     this.sink.tabIndex = -1; this.sink.setAttribute("role", "application");
     this.sink.setAttribute("aria-roledescription", t("Structure selection"));
@@ -110,7 +110,8 @@ class StructureMode {
     if (!block || !this.alive) return;
     this.current = block; this.last = last && last !== block ? last : null;
     const text = this.last ? `${describe(block)} … ${describe(this.last)}` : describe(block);
-    this.tagLabel.textContent = this.last ? t("{count} structures", { count: this.span().length }) : t(BLOCK_LABELS[block.kind] || "Paragraph");
+    this.tagText = this.last ? t("{count} structures", { count: this.span().length }) : t(BLOCK_LABELS[block.kind] || "Paragraph");
+    this.tagIcon = this.last ? "layers" : BLOCK_ICONS[block.kind] || "pilcrow";
     this.status.textContent = text;
     this.place();
     const rect = this.rectOf(block);
@@ -132,12 +133,50 @@ class StructureMode {
     this.frame = nextFrame(this.win, () => {
       this.frame = null;
       const blocks = this.span(), rects = blocks.map(block => this.rectOf(block)).filter(Boolean);
-      if (!rects.length) { this.box.hidden = true; return; }
+      if (!rects.length) { this.box.hidden = true; this.label.hidden = true; return; }
       const rect = { left: Math.min(...rects.map(item => item.left)), right: Math.max(...rects.map(item => item.right)), top: Math.min(...rects.map(item => item.top)), bottom: Math.max(...rects.map(item => item.bottom)) };
       this.box.hidden = false;
       this.box.style.transform = `translate(${Math.round(rect.left - 6)}px, ${Math.round(rect.top - 4)}px)`;
       this.box.style.width = `${Math.round(rect.right - rect.left + 12)}px`; this.box.style.height = `${Math.round(rect.bottom - rect.top + 8)}px`;
+      this.placeLabel(rect);
     });
+  }
+  drawTag(compact) {
+    const key = JSON.stringify([this.tagText, this.tagIcon, compact]);
+    if (this.tag && key === this.tagKey) return this.tag;
+    this.tag?.remove();
+    this.tag = chip(this.label, { text: compact ? "" : this.tagText, icon: this.tagIcon, tone: "accent", size: "s", title: this.tagText });
+    this.tagKey = key;
+    return this.tag;
+  }
+  columnOf() {
+    const view = this.view, root = view.contentEl || view.containerEl, frame = root.getBoundingClientRect();
+    let left = frame.left, right = frame.right, column = null;
+    if (this.reading) column = view.containerEl.querySelector(".markdown-preview-view .markdown-preview-sizer");
+    else {
+      const cm = view.editor?.cm;
+      column = cm?.contentDOM || null;
+      const gutters = cm?.dom?.querySelector?.(".cm-gutters");
+      const rect = gutters?.getBoundingClientRect?.();
+      if (rect && rect.width > 0) left = Math.max(left, rect.right);
+      const scroller = cm?.scrollDOM;
+      if (scroller) right -= Math.max(0, scroller.offsetWidth - scroller.clientWidth);
+    }
+    const box = column?.getBoundingClientRect?.();
+    return { left, right, textLeft: box ? box.left : left, textRight: box ? box.right : right, top: frame.top, bottom: frame.bottom };
+  }
+  placeLabel(rect) {
+    const area = this.columnOf(), gap = 6;
+    const spot = compact => {
+      const tag = this.drawTag(compact), width = tag.offsetWidth, height = tag.offsetHeight;
+      const x = area.textLeft - area.left >= width + 2 * gap ? area.textLeft - gap - width : area.right - area.textRight >= width + 2 * gap ? area.textRight + gap : null;
+      return x === null ? null : { x, height };
+    };
+    const place = spot(false) || spot(true);
+    this.label.hidden = !place;
+    if (!place) return;
+    const top = Math.max(Math.min(rect.top, rect.bottom - place.height), Math.min(area.top + gap, rect.bottom - place.height));
+    this.label.style.transform = `translate(${Math.round(place.x)}px, ${Math.round(top)}px)`;
   }
   hover(event) { const block = this.blockAtPoint(event.clientX, event.clientY); if (block && block !== this.current) this.choose(block); }
   click(event) {
@@ -177,7 +216,7 @@ class StructureMode {
     if (typeof this.frame === "function") this.frame();
     for (const off of this.listeners) off();
     this.listeners.length = 0;
-    this.box.remove(); this.sink.remove();
+    this.box.remove(); this.label.remove(); this.sink.remove();
     this.doc.body.classList.remove("orbit-comments-structure-mode");
     try { this.onExit(this); } catch {}
     if (!this.reading) { try { this.view.editor?.focus?.(); } catch {} }
