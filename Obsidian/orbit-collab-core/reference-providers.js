@@ -1,11 +1,12 @@
 "use strict";
 
 const { keyOf, pathKey, buildGraph } = require("./reference-graph");
+const { isReviewDecision } = require("../orbit-core/collab/core-constants");
 
 const PROVIDER_KEYS = Object.freeze(["kind", "category", "written", "follows", "list"]);
 const FOLLOWS = Object.freeze(["rename", "archive", "restore", "delete"]);
 const MAX_TODOS_PER_ITEM = 50;
-const REVIEW_RATIONALE = /^审阅 \[\[([^|\]]+)(?:\|[^\]]*)?\]\]/;
+const REVIEW_LINK = /\[\[([^\]|#]+)/;
 
 const text = value => typeof value === "string" ? value : "";
 const list = value => Array.isArray(value) ? value : [];
@@ -137,10 +138,9 @@ const mentions = {
 
 function reviewPage(record) {
   const values = record.values || {};
-  const options = list(values.options).map(option => option?.id).join(",");
-  if (options !== "approve,revise" || !text(values.title).startsWith("审阅：")) return "";
-  const match = REVIEW_RATIONALE.exec(text(values.rationale));
-  return match ? match[1] : "";
+  if (!isReviewDecision(values)) return "";
+  const link = REVIEW_LINK.exec(text(values.rationale))?.[1]?.trim();
+  return link ? (/\.md$/i.test(link) ? link : link + ".md") : "";
 }
 
 const decisions = {

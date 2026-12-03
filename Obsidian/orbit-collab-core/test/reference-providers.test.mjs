@@ -60,7 +60,7 @@ describe("reference providers", () => {
     const ctx = context({
       files: [page],
       journal: {
-        decision: [{ id: UUID(3), values: { title: "审阅：Spec", options: [{ id: "approve" }, { id: "revise" }], rationale: "审阅 [[Docs/Spec.md|Spec]]", owner: "alice", status: "open", eligible: ["bob"] }, heads: [] }],
+        decision: [{ id: UUID(3), values: { title: "审阅：Spec", options: [{ id: "approve" }, { id: "revise" }], rationale: "审阅 [[Docs/Spec|Spec]] · @alice", owner: "alice", status: "open", eligible: ["bob"] }, heads: [] }],
         comment: [
           { id: UUID(4), values: { documentId: UUID(4), anchor: { path: page }, owner: "bob", resolved: false } },
           { id: UUID(5), values: { documentId: UUID(4), parentId: UUID(4), owner: "alice" } },
