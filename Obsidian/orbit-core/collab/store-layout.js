@@ -81,6 +81,7 @@ const PLACES = Object.freeze({
   explorer: ["explorer-history", "log/explorer"],
   boards: ["boards", "state/boards"],
   provenance: ["provenance", "log/provenance"],
+  provenancePacks: ["provenance/packs", "log/packs/provenance"],
 });
 
 const GROUPS = Object.freeze(["team", "records", "log", "state", "reports"]);

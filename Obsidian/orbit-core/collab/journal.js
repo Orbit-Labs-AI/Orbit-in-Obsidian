@@ -8,7 +8,7 @@ const { loginFromEmail } = require("../runtime/login");
 const { frameBatched } = require("../runtime/schedule");
 const { assertPhysicalPath } = require("../storage/vault-paths");
 const { monthFolder } = require("../storage/store-layout");
-const { currentLayout, within, recordAt, recordName } = require("./store-layout");
+const { currentLayout, within, recordAt, recordName, place } = require("./store-layout");
 const coreConst = require("./core-constants");
 const { assertCanEdit } = require("./permissions");
 const tallyMod = require("./decisions-tally");
@@ -1868,9 +1868,35 @@ class Journal {
     if (written) await this.load();
     return written;
   }
+  async packProvenance(written, summary) {
+    const base = this.adapter.getBasePath?.(), folder = place("provenancePacks");
+    for (const pack of written) {
+      const records = [], loose = [];
+      for (const event of pack.events) {
+        const path = recordAt("provenance", event.id, event.at);
+        let value = null;
+        try { if (await this.adapter.exists(path)) value = JSON.parse(await this.adapter.read(path)); } catch { value = null; }
+        if (!plain(value) || value.event !== event.id || value.entity !== event.entity || value.entityId !== event.entityId || value.actor !== event.actor || value.at !== event.at) continue;
+        records.push(value); loose.push(path);
+      }
+      if (!records.length) continue;
+      const path = `${folder}/${pack.id}.json`, body = `${JSON.stringify({ schema: VERSION, pack: pack.id, records })}\n`;
+      let ignored = false;
+      try { ignored = (await this.checkIgnore([path])) === true; } catch { ignored = false; }
+      if (ignored) continue;
+      await this.ensureFolder(folder);
+      assertPhysicalPath(base, path);
+      ensure(!await this.adapter.exists(path), UUID_COLLISION);
+      if (typeof this.adapter.rename === "function") { await this.adapter.write(`${path}.tmp`, body); await this.adapter.rename(`${path}.tmp`, path); }
+      else await this.adapter.write(path, body);
+      ensure(stable(JSON.parse(await this.adapter.read(path)).records) === stable(records), "The written provenance pack differs from its records; nothing was removed.");
+      for (const file of loose) { assertPhysicalPath(base, file); await this.adapter.remove(file); }
+      summary.provenance += loose.length;
+    }
+  }
   compact({ now = Date.now(), force = false } = {}) {
     return this.serialize(async () => {
-      const summary = { packs: [], topics: 0, events: 0, removed: 0, repaired: 0, healed: 0, temporary: 0 };
+      const summary = { packs: [], topics: 0, events: 0, removed: 0, repaired: 0, healed: 0, temporary: 0, provenance: 0 };
       try { await this.load(); } catch { return { ...summary, reason: "diagnostics" }; }
       const actor = this.actor();
       if (!validLogin(actor)) return { ...summary, reason: "identity" };
@@ -1891,6 +1917,7 @@ class Journal {
         this.passNotes = ignored ? [{ path: `${PACKS_OF()}/`, message: PACKS_IGNORED() }] : [];
         if (ignored) return { ...summary, reason: "ignored" };
         await this.removeLoose([...written.flatMap((pack) => pack.events), ...plan.packed], summary);
+        try { await this.packProvenance(written, summary); } catch (error) { this.logger?.warn?.("journal.provenance-pack-failed", { error: error?.message || "Error" }); }
         summary.topics = plan.topics;
         return summary;
       } finally {

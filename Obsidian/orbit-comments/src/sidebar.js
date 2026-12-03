@@ -59,7 +59,7 @@ class CommentsSidebarView extends ItemView {
     this.addButton = kit.iconButton(bar.end, { icon: "message-square-plus", label: t("Comment on the selection or the whole document"), size: "small", onClick: () => { void this.plugin.run(() => this.plugin.captureActive(true)); } });
     this.addButton.dataset.action = "comment";
     const filters = node(root, "div", "orbit-comments-sidebar-filters");
-    this.stateControl = kit.segmented(filters, { label: t("Filter"), value: this.state, options: [{ id: "open", label: t("Unresolved") }, { id: "resolved", label: t("Resolved") }, { id: "all", label: t("All") }], onChange: id => { this.state = id; this.render(); } });
+    this.stateControl = kit.segmented(filters, { label: t("Filter"), value: this.state, options: [{ id: "open", label: t("Unresolved") }, { id: "resolved", label: t("Resolved") }, { id: "all", label: t("All") }], onChange: id => { this.state = id; if (id !== "open" && !this.thawed?.has(this.path)) { this.revision = ""; void this.reload(); } else this.render(); } });
     this.stateControl.el.dataset.group = "state";
     const chips = node(filters, "div", "orbit-comments-sidebar-chips");
     chips.setAttribute("role", "group"); chips.setAttribute("aria-label", t("Show only"));
@@ -105,9 +105,11 @@ class CommentsSidebarView extends ItemView {
     try { revision = `${path}|${api.comments.threadsRevision?.() || ""}|${api.getActor?.() || ""}`; } catch { revision = ""; }
     if (revision && revision === this.revision) return;
     let threads = [];
-    try { threads = typeof api.comments.pathThreads === "function" ? await api.comments.pathThreads(path) : []; }
+    const thaw = this.state !== "open";
+    try { threads = typeof api.comments.pathThreads === "function" ? await api.comments.pathThreads(path, { thaw }) : []; }
     catch (error) { if (ticket === this.loading) this.showStatus(error?.message || "The comments could not be read."); return; }
     if (ticket !== this.loading || path !== this.path) return;
+    if (thaw) (this.thawed ||= new Set()).add(path);
     this.revision = revision; this.threads = threads.sort((a, b) => placeOf(a) - placeOf(b) || String(a.createdAt).localeCompare(String(b.createdAt)));
     this.render();
   }

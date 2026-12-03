@@ -58,6 +58,8 @@ test("a selector that matches several places or none is refused with its candida
 test("agent writes need a valid agent; the older comment.add keeps working without one", async () => {
   const vault = sharedVault({ "Notes/plan.md": PLAN }), alice = device(vault);
   await alice.workspace.scan();
+  await assert.rejects(alice.comments.post({ path: "Notes/plan.md", selector: { quote: "We ship on Friday." }, text: "x", agent: AGENT, authors: ["agent", "bob"] }), { code: "INVALID_ARGUMENT" });
+  await assert.rejects(alice.comments.post({ path: "Notes/plan.md", selector: { quote: "We ship on Friday." }, text: "x", agent: AGENT, actor: "bob" }), { code: "INVALID_ARGUMENT" });
   for (const agent of [undefined, null, { harness: "Claude Code" }, { harness: "Claude\nCode", model: "Opus" }, { harness: "@Claude", model: "Opus" }]) {
     await assert.rejects(alice.comments.post({ path: "Notes/plan.md", selector: { quote: "We ship on Friday." }, text: "x", agent }), { code: "INVALID_ARGUMENT" });
   }
@@ -176,4 +178,30 @@ test("threads filter by state, writer, author and time and page with a cursor", 
   assert.equal(next.next, null);
   await assert.rejects(alice.comments.threads({ state: "closed" }), { code: "INVALID_ARGUMENT" });
   await assert.rejects(alice.comments.threads({ limit: 1000 }), { code: "INVALID_ARGUMENT" });
+});
+
+test("provenance packs with the journal: three hundred threads go from one file per event to a few packs, and every record is still read", async () => {
+  const lines = Array.from({ length: 300 }, (_, index) => `Line ${index + 1} to comment on.`).join("\n");
+  const vault = sharedVault({ "Notes/many.md": `# Many\n${lines}\n` }), alice = device(vault);
+  await alice.workspace.scan();
+  const roots = [];
+  for (let line = 2; line <= 301; line++) roots.push(await alice.comments.post({ path: "Notes/many.md", selector: { lines: { from: line, to: line } }, text: `about ${line}`, agent: AGENT }));
+  for (const thread of roots) await alice.comments.setState({ id: thread.id, resolved: true, expectedHeads: thread.heads, agent: AGENT });
+  const count = () => {
+    const files = [...vault.files.keys()];
+    return { events: files.filter(file => /\/events\//.test(file) && !file.includes("/packs/")).length, packs: files.filter(file => file.includes("/packs/events/") || /packs\/[0-9a-f-]{36}/.test(file)).length,
+      provenance: files.filter(file => file.includes("provenance") && !file.includes("/packs/")).length, provenancePacks: files.filter(file => file.includes("provenance") && file.includes("/packs/")).length };
+  };
+  const before = count();
+  const summary = await alice.journal.compact({ force: true, now: Date.now() + 400 * 864e5 });
+  const after = count();
+  assert.equal(before.provenance, 600);
+  assert.ok(summary.events > 0, JSON.stringify(summary));
+  assert.equal(summary.provenance, 600);
+  assert.deepEqual([after.events, after.provenance, after.provenancePacks], [0, 0, summary.packs.length], JSON.stringify({ before, after, summary }));
+  const fresh = device(vault);
+  await fresh.workspace.scan(); await fresh.journal.refresh();
+  const seen = await fresh.comments.threads({ path: "Notes/many.md", state: "all", limit: 100 });
+  assert.equal(seen.total, 300);
+  assert.ok(seen.threads.every(thread => thread.comments[0].authors.join(",") === "agent,alice" && thread.comments[0].origin.recorded && thread.comments[0].changes.some(change => change.to === "resolved" && change.agent?.model === AGENT.model)));
 });

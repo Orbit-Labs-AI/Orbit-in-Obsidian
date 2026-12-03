@@ -7,6 +7,8 @@ const { normalizeAgent, normalizeAuthors, authorsFor } = require("./agent-identi
 const { validateOrigin, validateRange } = require("./comment-origin");
 
 const PROVENANCE_ROOT_OF = () => place("provenance");
+const PROVENANCE_PACKS_OF = () => place("provenancePacks");
+const PACK_FILE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.json$/, MAX_PACK_BYTES = 8388608, PACK_CACHE = 4;
 const PROVENANCE_SCHEMA = 1, MAX_BYTES = 16384, READ_BATCH = 16;
 const REQUIRED = Object.freeze(["actor", "at", "authors", "entity", "entityId", "event", "schema"]);
 const OPTIONAL = Object.freeze(["agent", "origin", "range"]);
@@ -55,6 +57,43 @@ class ProvenanceStore {
   constructor(app, { onChange = () => {}, onError = () => {} } = {}) {
     this.app = app; this.onChange = onChange; this.onError = onError;
     this.entries = new Map(); this.waiting = new Map(); this.disposed = false; this.version = 0;
+    this.packIndex = null; this.packBodies = new Map();
+  }
+  packs() {
+    if (!this.packIndex) {
+      this.packIndex = (async () => {
+        const index = new Map(), folder = PROVENANCE_PACKS_OF();
+        if (this.disposed || !await this.adapter.exists(folder)) return index;
+        for (const path of (await this.adapter.list(folder)).files || []) {
+          if (!PACK_FILE.test(path.slice(folder.length + 1))) continue;
+          const body = await this.packBody(path);
+          for (const record of body?.records || []) if (record && typeof record.event === "string" && !index.has(record.event)) index.set(record.event, path);
+        }
+        return index;
+      })().catch(error => { try { this.onError(error, PROVENANCE_PACKS_OF()); } catch {} this.packIndex = null; return new Map(); });
+    }
+    return this.packIndex;
+  }
+  async packBody(path) {
+    if (this.packBodies.has(path)) { const body = this.packBodies.get(path); this.packBodies.delete(path); this.packBodies.set(path, body); return body; }
+    let body = null;
+    try {
+      assertPhysicalPath(this.adapter.getBasePath?.(), path);
+      const stat = typeof this.adapter.stat === "function" ? await this.adapter.stat(path) : null;
+      if (stat && !(stat.size <= MAX_PACK_BYTES)) throw new Error("Provenance pack too large.");
+      const value = JSON.parse(await this.adapter.read(path));
+      body = value && Array.isArray(value.records) && value.pack === path.slice(path.lastIndexOf("/") + 1, -5) ? value : null;
+    } catch (error) { try { this.onError(error, path); } catch {} body = null; }
+    this.packBodies.set(path, body);
+    while (this.packBodies.size > PACK_CACHE) this.packBodies.delete(this.packBodies.keys().next().value);
+    return body;
+  }
+  async packed(eventId, at) {
+    const path = (await this.packs()).get(eventId);
+    if (!path || this.disposed) return null;
+    const record = (await this.packBody(path))?.records.find(item => item?.event === eventId) || null;
+    if (!record) return null;
+    try { const value = validateProvenance(record); return value.at === at ? Object.freeze(value) : null; } catch { return null; }
   }
   get adapter() { return this.app.vault.adapter; }
   get(eventId) { const entry = this.entries.get(eventId); return entry ? entry.value : undefined; }
@@ -64,7 +103,7 @@ class ProvenanceStore {
     const path = provenancePath(eventId, at);
     try {
       assertPhysicalPath(this.adapter.getBasePath?.(), path);
-      if (typeof this.adapter.exists === "function" && !await this.adapter.exists(path)) return null;
+      if (typeof this.adapter.exists === "function" && !await this.adapter.exists(path)) return await this.packed(eventId, at);
       const stat = typeof this.adapter.stat === "function" ? await this.adapter.stat(path) : null;
       if (stat && !(stat.size <= MAX_BYTES)) throw new Error("Provenance record too large.");
       const raw = await this.adapter.read(path);
@@ -104,8 +143,16 @@ class ProvenanceStore {
     this.entries.set(value.event, { value: Object.freeze(value), at: value.at }); this.version++;
   }
   changed(path, removed = false) {
-    const root = PROVENANCE_ROOT_OF();
-    if (this.disposed || typeof path !== "string" || !within(path, root)) return;
+    const root = PROVENANCE_ROOT_OF(), packs = PROVENANCE_PACKS_OF();
+    if (this.disposed || typeof path !== "string") return;
+    if (within(path, packs)) {
+      this.packIndex = null; this.packBodies.delete(path);
+      for (const [id, entry] of this.entries) if (!entry.value) this.entries.delete(id);
+      this.version++;
+      try { this.onChange(); } catch {}
+      return;
+    }
+    if (!within(path, root)) return;
     const match = FILE.exec(path.slice(path.lastIndexOf("/") + 1));
     if (!match) return;
     const entry = this.entries.get(match[1]);
@@ -114,7 +161,7 @@ class ProvenanceStore {
     if (removed && !entry.value) return;
     void this.load([{ id: match[1], at: entry.at }]).then(found => { if (found || removed || entry.value) { try { this.onChange(); } catch {} } }, () => {});
   }
-  dispose() { this.disposed = true; this.entries.clear(); this.waiting.clear(); this.version++; }
+  dispose() { this.disposed = true; this.entries.clear(); this.waiting.clear(); this.packIndex = null; this.packBodies.clear(); this.version++; }
 }
 
 module.exports = { PROVENANCE_SCHEMA, provenancePath, validateProvenance, makeProvenance, provenanceFor, ProvenanceStore };

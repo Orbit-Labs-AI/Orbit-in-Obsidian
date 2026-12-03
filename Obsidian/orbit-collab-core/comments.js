@@ -1038,6 +1038,10 @@ class CommentsService {
     return leaf.openFile(doc.file, { eState: { line: location.status === "attached" ? location.line : location.lastLine || 0 } });
   }
   coded(message, code) { return Object.assign(new Error(message), { code }); }
+  refuseChosenAuthors(input) {
+    const chosen = ["authors", "author", "actor", "owner"].filter(key => Object.hasOwn(input || {}, key));
+    if (chosen.length) throw this.coded(`The operator is the member of this device; remove ${chosen.join(", ")} from the request.`, "INVALID_ARGUMENT");
+  }
   attribution(record) {
     const history = Array.isArray(record?.history) ? record.history : [], genesis = history.find(event => !event?.parents?.length) || history[0];
     if (!genesis?.id || !genesis.at || this.disposed) return null;
@@ -1080,6 +1084,7 @@ class CommentsService {
   async threads(filters = {}) {
     const { threadFilter, threadMatches, byActivity, afterCursor, cursorOf } = readModel(), spec = threadFilter(filters);
     if (!this.healthy()) throw this.coded("Comments are not ready. Try again once the vault has loaded.", "NOT_READY");
+    if (spec.path && spec.state !== "open") await this.thawThreads(spec.path);
     await this.provenance.load(this.index().roots.flatMap(root => (root.history || []).filter(event => Object.hasOwn(event?.patch || {}, "anchor"))));
     await this.refresh();
     const listing = this.index();
@@ -1089,8 +1094,16 @@ class CommentsService {
     const last = page[page.length - 1];
     return { threads: page, next: last && models.indexOf(last) < models.length - 1 ? cursorOf(last) : null, total: models.length, revision: this.threadsRevision() };
   }
-  async pathThreads(path) {
+  async thawThreads(path) {
+    const spec = { kind: "thread", path };
+    try {
+      if (!(this.journal.coldTopics?.(spec)?.count > 0)) return 0;
+      return typeof this.plugin.thaw === "function" ? await this.plugin.thaw(spec) : await this.journal.thaw(spec);
+    } catch (error) { this.log().error("comments.thaw-failed", error, { path }); return 0; }
+  }
+  async pathThreads(path, { thaw = false } = {}) {
     if (typeof path !== "string" || !path || !this.healthy()) return [];
+    if (thaw) await this.thawThreads(path);
     await this.refresh();
     const listing = this.index(), roots = listing.roots.filter(root => this.threadPath(root.id) === path && !this.archived("document", root.id));
     await this.provenance.load(roots.flatMap(root => (root.history || []).filter(event => Object.hasOwn(event?.patch || {}, "anchor"))));
@@ -1121,8 +1134,9 @@ class CommentsService {
     return { path: doc.source.path, documentHash: hash, mode: target.mode, from: whole ? 0 : target.from, to: whole ? 0 : target.to,
       startLine: whole ? null : lineAt(text, target.from) + 1, endLine: whole ? null : lineAt(text, target.to) + 1, quote: whole ? "" : excerpt(text, target.from, target.to), length: whole ? 0 : target.to - target.from };
   }
-  async post({ path, selector, text, agent } = {}) {
-    const known = agentIdentity().validateAgent(agent);
+  async post(input = {}) {
+    this.refuseChosenAuthors(input);
+    const { path, selector, text, agent } = input, known = agentIdentity().validateAgent(agent);
     if (typeof text !== "string" || !text.trim()) throw this.coded("Write the comment's text.", "INVALID_ARGUMENT");
     const { doc, raw, hash } = await this.sourceOf(path);
     const target = selectors().resolveSelector(raw, selector), whole = target.mode === "document";
@@ -1130,8 +1144,9 @@ class CommentsService {
     const comment = await this.add({ topicKind: "document", text, anchor, expectedSourceHash: hash, agent: known });
     return this.thread(comment.id);
   }
-  async reply({ threadId, parentId = "", text, agent, expectedHeads } = {}) {
-    const known = agentIdentity().validateAgent(agent);
+  async reply(input = {}) {
+    this.refuseChosenAuthors(input);
+    const { threadId, parentId = "", text, agent, expectedHeads } = input, known = agentIdentity().validateAgent(agent);
     if (typeof text !== "string" || !text.trim()) throw this.coded("Write the reply's text.", "INVALID_ARGUMENT");
     if (!Array.isArray(expectedHeads)) throw this.coded("Read the thread, then give expectedHeads of the comment you answer.", "INVALID_ARGUMENT");
     const root = this.journal.get("comment", threadId);
@@ -1145,6 +1160,7 @@ class CommentsService {
     return this.thread(threadId);
   }
   async setState(input = {}) {
+    this.refuseChosenAuthors(input);
     const { id, agent, expectedHeads } = input, known = agentIdentity().validateAgent(agent);
     const fields = ["resolved", "deleted"].filter(key => input[key] !== undefined);
     if (fields.length !== 1 || typeof input[fields[0]] !== "boolean") throw this.coded("Give exactly one of resolved or deleted, as true or false.", "INVALID_ARGUMENT");
