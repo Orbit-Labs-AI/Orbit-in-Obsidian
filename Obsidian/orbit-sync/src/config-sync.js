@@ -317,18 +317,19 @@ class ConfigSync {
     };
   }
   async pinSigners(input = {}) {
-    if (!this.git) throw new Error(t("Orbit Sync has no Git repository on this device."));
+    const refusal = (message, code) => Object.assign(new Error(message), { code });
+    if (!this.git) throw refusal(t("Orbit Sync has no Git repository on this device."), "NOT_READY");
     await this.ensureState();
     const raw = Array.isArray(input.fingerprints) ? input.fingerprints : String(input.fingerprint || "").split(/[\s,;]+/);
     const fingerprints = [...new Set(raw.map(trust.normalizeFingerprint).filter(Boolean))].sort();
     const named = String(input.commit || "").trim();
-    if (!named && !fingerprints.length) throw new Error(t("Give the fingerprint your maintainer announced (SHA256:…) or the commit of a version of the signers file."));
+    if (!named && !fingerprints.length) throw refusal(t("Give the fingerprint your maintainer announced (SHA256:…) or the commit of a version of the signers file."), "INVALID_ARGUMENT");
     let pin;
     if (named) {
-      if (!/^[0-9a-f]{7,40}$/i.test(named)) throw new Error(t("{commit} is no commit name.", { commit: named.slice(0, 60) }));
+      if (!/^[0-9a-f]{7,40}$/i.test(named)) throw refusal(t("{commit} is no commit name.", { commit: named.slice(0, 60) }), "INVALID_ARGUMENT");
       let commit = "";
       try { commit = (await this.git.text(["rev-parse", "--verify", "--quiet", `${named}^{commit}`], { ok: [0, 1, 128] })).trim().toLowerCase(); } catch { commit = ""; }
-      if (!/^[0-9a-f]{40}$/.test(commit)) throw new Error(t("{commit} is not in this vault's history.", { commit: named.slice(0, 60) }));
+      if (!/^[0-9a-f]{40}$/.test(commit)) throw refusal(t("{commit} is not in this vault's history.", { commit: named.slice(0, 60) }), "NOT_FOUND");
       const old = this.signersPin?.root || "";
       let root = commit;
       if (old && old !== commit) { try { root = (await this.git.run(["merge-base", "--is-ancestor", old, commit], { ok: [0, 1, 128] })).code === 0 ? old : commit; } catch { root = commit; } }
@@ -341,7 +342,7 @@ class ConfigSync {
     if (named && status.state !== "pinned") {
       if (before && !before.unreadable) await this.saveSignersPin(before, before.how || "confirmed"); else await this.clearSignersPin();
       this.dropTrustAuthority();
-      throw new Error(t("{commit} is no version of the team's signers file.", { commit: named.slice(0, 60) }));
+      throw refusal(t("{commit} is no version of the team's signers file.", { commit: named.slice(0, 60) }), "INVALID_ARGUMENT");
     }
     this.teamSettingsChanged();
     void this.serial(async () => { this.attempts.clear(); if (this.sync) await this.applyAll({ startup: false }); }).catch(() => {});

@@ -8,6 +8,8 @@ const { LATE_CATEGORIES } = require("../../orbit-collab-core/reminders");
 const { sinkOf, diagnosticsFile } = require("../../orbit-core/runtime/diagnostics");
 const { catalogOf } = require("../../orbit-collab-core/store-catalog");
 const { t } = require("../../orbit-core/runtime/i18n");
+const requestErrors = () => require("../../orbit-core/runtime/request-errors");
+const operations = () => require("./operations");
 
 const UNKNOWN_OPERATION_CODE = "ORBIT_REQUEST_UNKNOWN_OPERATION";
 const BOARD_LAYOUT_UNSUPPORTED_CODE = "ORBIT_BOARD_LAYOUT_UNSUPPORTED";
@@ -52,10 +54,18 @@ function commentsWith(commentsProvider, plugin, method) {
   return service;
 }
 
+const sameHeads = (left, right) => Array.isArray(left) && Array.isArray(right) && JSON.stringify([...left].sort()) === JSON.stringify([...right].sort());
+
 async function dispatchRequest(plugin, request, { commentsProvider, liveComments, topicSpec }) {
   plugin.assertActive();
-  if (!request || typeof request !== "object") throw new Error(t("Provide a JSON request object."));
+  if (!request || typeof request !== "object" || Array.isArray(request)) throw requestErrors().requestRefusal(t("Provide a JSON request object."), "INVALID_ARGUMENT");
   const { operation, ...args } = request;
+  const unknown = operations().unknownFields(operation, request);
+  if (unknown.length) {
+    const accepted = operations().OPERATION_FIELDS[operation];
+    throw requestErrors().requestRefusal(accepted.length ? t("{operation} does not take {fields}. It takes {accepted}.", { operation, fields: unknown.join(", "), accepted: accepted.join(", ") })
+      : t("{operation} takes no parameters; remove {fields}.", { operation, fields: unknown.join(", ") }), "INVALID_ARGUMENT");
+  }
   switch (operation) {
     case "identity.get": return { actor: plugin.getActor(), members: plugin.getMembers() };
     case "comment.query": return commentsProvider(plugin).query(args);
@@ -73,8 +83,6 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
     case "comment.post": return commentsWith(commentsProvider, plugin, "post").post(args);
     case "comment.reply": return commentsWith(commentsProvider, plugin, "reply").reply(args);
     case "comment.state": return commentsWith(commentsProvider, plugin, "setState").setState(args);
-    case "comment.format.get": return require("../../orbit-collab-core/comment-format").commentFormatInfo(plugin);
-    case "comment.format.set": return require("../../orbit-collab-core/comment-format").setCommentFormat(plugin, args);
     case "reminders.list": {
       await remindersStarted(plugin);
       const accept = new Set(Array.isArray(args.accept) ? args.accept.filter(item => typeof item === "string") : []);
@@ -95,7 +103,7 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
       return plugin.journal.receiptList();
     case "journal.restore": return plugin.restore(args.receipt);
     case "journal.capacity": return plugin.journal.capacity();
-    case "journal.held": return plugin.journal.held();
+    case "journal.held": return plugin.heldWithAuthors();
     case "journal.cold": return plugin.journal.coldTopics(topicSpec(args));
     case "journal.thaw": return plugin.thaw(topicSpec(args));
     case "journal.compact": return plugin.compact();
@@ -108,11 +116,11 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
     case "diagnostics.recent": {
       const filter = {};
       for (const key of ["level", "plugin", "event", "since"]) if (args[key] !== undefined) {
-        if (typeof args[key] !== "string" || args[key].length > 200) throw new Error(t("diagnostics.recent takes limit, level, plugin, event and since."));
+        if (typeof args[key] !== "string" || args[key].length > 200) throw requestErrors().requestRefusal(t("diagnostics.recent takes limit, level, plugin, event and since."), "INVALID_ARGUMENT");
         filter[key] = args[key];
       }
       if (args.limit !== undefined && !(Number.isInteger(args.limit) && args.limit >= 1 && args.limit <= 500)) {
-        throw new Error(t("diagnostics.recent takes limit, level, plugin, event and since."));
+        throw requestErrors().requestRefusal(t("diagnostics.recent takes limit, level, plugin, event and since."), "INVALID_ARGUMENT");
       }
       return sinkOf(plugin.app).recent(args.limit ?? 100, filter);
     }
@@ -129,7 +137,7 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
     case "reminders.open": {
       await remindersStarted(plugin);
       const row = plugin.reminderService.list().find(item => item.id === args.id);
-      if (!row) throw new Error(t("Reminder changed or disappeared; refresh before opening it."));
+      if (!row) throw requestErrors().requestRefusal(t("Reminder changed or disappeared; refresh before opening it."), "NOT_FOUND");
       const comments = liveComments(plugin);
       if (row.commentId && comments) return comments.open(row.commentId);
       return plugin.reminderService.open(row);
@@ -159,11 +167,11 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
       if (typeof plugin.workspaceService.setBoardLayout !== "function") throw codedError(t("Update Orbit Identity to save the whiteboard layout."), BOARD_LAYOUT_UNSUPPORTED_CODE);
       return plugin.workspaceService.setBoardLayout({ nodes: args.nodes });
     case "history.compact":
-      if (!plugin.isAdmin(plugin.getActor())) throw new Error(t("Only a maintainer can compact the task history."));
-      if (typeof plugin.workspaceService.compactHistory !== "function") throw new Error(t("History compaction is unavailable. Update the collaboration plugins together."));
+      if (!plugin.isAdmin(plugin.getActor())) throw requestErrors().requestRefusal(t("Only a maintainer can compact the task history."), "FORBIDDEN");
+      if (typeof plugin.workspaceService.compactHistory !== "function") throw requestErrors().requestRefusal(t("History compaction is unavailable. Update the collaboration plugins together."), "PLUGIN_DISABLED");
       return plugin.workspaceService.compactHistory({ dryRun: args.dryRun ?? true });
     case "document.update":
-      if (typeof plugin.workspaceService.updateDocument !== "function") throw new Error(t("Document updates are unavailable. Update the collaboration plugins together."));
+      if (typeof plugin.workspaceService.updateDocument !== "function") throw requestErrors().requestRefusal(t("Document updates are unavailable. Update the collaboration plugins together."), "PLUGIN_DISABLED");
       await assertWriteAccess(plugin, "edit", args.path, await docForPath(plugin.app, args.path));
       return plugin.workspaceService.updateDocument(args.path, args.patch, args.expectedHash);
     case "task.create": {
@@ -175,14 +183,24 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
       }
       return plugin.workspaceService.createTask(args.values);
     }
-    case "task.update":
-      if (!plugin.api.get("task", args.id)) throw new Error(t("Task no longer exists; update cannot create it."));
+    case "task.update": {
+      const task = plugin.api.get("task", args.id);
+      if (!task) throw requestErrors().requestRefusal(t("Task no longer exists; update cannot create it."), "NOT_FOUND");
       await assertTaskWriteAccess(plugin, args.id);
-      if (!Array.isArray(args.expectedHeads)) throw new Error(t("Query the task, then provide expectedHeads for a guarded update."));
+      if (!Array.isArray(args.expectedHeads)) throw requestErrors().requestRefusal(t("Query the task, then provide expectedHeads for a guarded update."), "INVALID_ARGUMENT");
+      if (!sameHeads(plugin.api.get("task", args.id)?.heads, args.expectedHeads)) throw requestErrors().requestRefusal(t("The task changed since you read it. Query it again and decide on the new state."), "CONFLICT");
       return plugin.api.mutate("task", args.id, args.patch, { expectedHeads: args.expectedHeads });
-    case "task.toggle":
+    }
+    case "task.toggle": {
       await assertTaskWriteAccess(plugin, args.id);
+      if (args.done !== undefined) {
+        if (typeof args.done !== "boolean") throw requestErrors().requestRefusal(t("done is true or false: the state the task should have."), "INVALID_ARGUMENT");
+        const task = plugin.api.get("task", args.id);
+        if (!task) throw requestErrors().requestRefusal(t("Task no longer exists; update cannot create it."), "NOT_FOUND");
+        if ((task.values?.status === "done") === args.done) return task;
+      }
       return plugin.workspaceService.toggleTask(args.id, args.expectedHeads);
+    }
     case "task.accept":
       await assertTaskWriteAccess(plugin, args.id);
       return plugin.workspaceService.promote(args.id, args.values);
@@ -192,11 +210,11 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
     case "history.query": return plugin.workspaceService.history(args.id, args.limit || 50);
     case "lifecycle.impact": return plugin.referencesService().impact({ action: args.action ?? "archive", paths: args.paths, choices: args.choices ?? {} });
     case "lifecycle.scan": return plugin.referencesService().scan();
-    case "lifecycle.collect": return plugin.referencesService().collect({ dryRun: args.dryRun ?? true, shared: args.shared ?? false });
+    case "lifecycle.collect": return plugin.referencesService().collect({ dryRun: args.dryRun ?? true });
     case "lifecycle.settle": return plugin.referencesService().settle({ choices: args.choices ?? {}, dryRun: args.dryRun ?? true, agent: args.agent ?? null });
     case "document.archive": return plugin.referencesService().apply({ action: "archive", paths: args.paths, choices: args.choices ?? {}, to: args.to ?? "", dryRun: args.dryRun ?? true, agent: args.agent ?? null });
     case "document.delete": return plugin.referencesService().apply({ action: "delete", paths: args.paths, choices: args.choices ?? {}, dryRun: args.dryRun ?? true, agent: args.agent ?? null });
-    case "document.restore": return plugin.referencesService().restore({ path: args.path ?? "", operation: args.operation ?? "", dryRun: args.dryRun ?? true });
+    case "document.restore": return plugin.referencesService().restore({ path: args.path ?? "", operation: args.operationId ?? "", dryRun: args.dryRun ?? true });
     default: throw codedError(t("Unknown Identity request operation."), UNKNOWN_OPERATION_CODE);
   }
 }

@@ -107,6 +107,13 @@ export default {
       ctx.check('a compact summary at the top names the action, the counts by choice, the shared items and restore', ['documents', 'archive', 'shared', 'restore'].every(field => summary.some(entry => entry.startsWith(field + ':'))), summary);
       const anatomy = await maint.eval(() => { const row = document.querySelector('.modal.orbit-lifecycle-dialog .orbit-ui-group[data-key="tasks"] .orbit-ui-row'); return row ? { state: Boolean(row.querySelector('.orbit-ui-status, .orbit-ui-chip')), people: row.querySelectorAll('.orbit-person, .orbit-ui-avatar, [class*="person"]').length, meta: Boolean(row.querySelector('.orbit-ui-meta')), choice: Boolean(row.querySelector('[data-field="choice"]')) } : null; });
       ctx.check('a task row shows its state, title, one meta line, its people and the choice', anatomy && anatomy.state && anatomy.meta && anatomy.choice && anatomy.people > 0, anatomy);
+      const edges = await maint.eval(() => {
+        const dialog = document.querySelector('.modal.orbit-lifecycle-dialog'), shown = node => node.getClientRects().length > 0;
+        const ends = [...dialog.querySelectorAll('[data-field="group-choice"], [data-cell="choice"] > *')].filter(shown).map(node => Math.round(node.getBoundingClientRect().right));
+        const people = [...dialog.querySelectorAll('[data-cell="people"]')].filter(shown).map(node => Math.round(node.getBoundingClientRect().left));
+        return { ends: [...new Set(ends)], people: [...new Set(people)] };
+      });
+      ctx.check('the controls of every group header and row end on one right edge, and the avatars stand in one column', edges.ends.length > 0 && Math.max(...edges.ends) - Math.min(...edges.ends) <= 1 && edges.people.length > 0 && Math.max(...edges.people) - Math.min(...edges.people) <= 1, edges);
       for (const [width, size] of [[1400, 'wide'], [760, 'small']]) {
         await maint.cdp.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false }).catch(() => {});
         for (const theme of ['obsidian', 'moonstone']) {

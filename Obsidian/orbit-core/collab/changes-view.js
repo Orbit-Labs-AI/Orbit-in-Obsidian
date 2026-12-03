@@ -231,7 +231,7 @@ class ChangesView extends ItemView {
   async onClose() {
     this.closed = true;
     clearTimeout(this.headTimer); this.headTimer = null;
-    clearTimeout(this.commentsTimer); this.commentsTimer = null; this.versionComments = null;
+    clearTimeout(this.commentsTimer); this.commentsTimer = null; this.versionComments = null; this.blobVersions = null;
     for (const stop of [this.stopHead, this.stopBus]) { try { stop?.(); } catch (error) { report(this.app, "info", "changes.stop-failed", { data: { error: error?.name || "Error" } }); } }
     this.stopHead = null; this.stopBus = null;
     this.historyLoad?.destroy(); this.diffLoad?.destroy();
@@ -491,11 +491,16 @@ class ChangesView extends ItemView {
     if (path && typeof comments?.pathThreads === "function") { try { threads = await comments.pathThreads(path); } catch { threads = []; } }
     if (this.closed || path !== this.path) return;
     const ordered = (this.all || []).filter(change => !change.extra).sort((a, b) => timeOf(a.at) - timeOf(b.at)), byKey = new Map();
+    const recorded = threads.some(thread => (thread.comments || []).some(comment => comment.origin?.recorded && comment.origin.version?.blob));
+    const versions = recorded ? await this.versionBlobs(ordered) : null;
+    if (this.closed || path !== this.path) return;
     for (const thread of threads) for (const comment of thread.comments || []) {
       const at = Date.parse(comment.origin?.at || comment.createdAt || "");
       if (!Number.isFinite(at) || comment.deleted) continue;
+      const blob = comment.origin?.recorded ? comment.origin.version?.blob || "" : "";
       let owner = null;
-      for (const change of ordered) { if (timeOf(change.at) <= at) owner = change; else break; }
+      if (blob && versions) owner = versions.get(blob) || ordered.find(change => timeOf(change.at) >= at) || null;
+      else for (const change of ordered) { if (timeOf(change.at) <= at) owner = change; else break; }
       if (!owner) continue;
       const key = keyOf(owner);
       if (!byKey.has(key)) byKey.set(key, []);
@@ -506,6 +511,19 @@ class ChangesView extends ItemView {
     this.commentsSignature = signature; this.versionComments = byKey;
     if (this.nodesEl) this.syncRows(this.drawn);
     if (this.model) this.renderDiff();
+  }
+  async versionBlobs(ordered) {
+    const key = ordered.map(change => `${change.head}:${change.path}`).join("\n");
+    if (this.blobVersions?.key === key) return this.blobVersions.map;
+    let found = null;
+    try {
+      const git = await this.reader(), specs = ordered.filter(change => SHA.test(change.head) && change.path).map(change => [`${change.head}:${change.path}`, change]);
+      const results = await git.blobs(specs.map(([spec]) => spec), { check: true });
+      found = new Map();
+      for (const [spec, change] of specs) { const id = results.get(spec)?.id; if (id && !found.has(id)) found.set(id, change); }
+    } catch { found = null; }
+    if (found) this.blobVersions = { key, map: found };
+    return found;
   }
   versionNotes(host) {
     const key = this.selected.length === 1 ? this.selected[0] : "", list = key ? this.versionComments?.get(key) || [] : [];

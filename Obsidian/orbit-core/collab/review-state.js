@@ -14,6 +14,7 @@ const BANNERS = Object.freeze({
   revised: who => `已修改，待 ${who} 复审`, approved: who => `${who} 已审阅通过`,
 });
 const OPTIONS = Object.freeze([{ id: "approve", label: "通过" }, { id: "revise", label: "需修改" }]);
+const HELD_VERDICT_TEXT = "One verdict cannot be read on this device; the review waits for it.";
 const MOVES = Object.freeze({ pending: ["approved", "changes-requested"], revised: ["approved", "changes-requested"],
   "changes-requested": ["revised", "approved"], approved: ["pending"] });
 const VERDICTS = ["approved", "changes-requested", "pending"];
@@ -56,24 +57,25 @@ function replay(decision, ballots = []) {
     }
   }
   steps.sort((a, b) => String(a.at).localeCompare(String(b.at)));
-  let state = "pending", round = 1;
+  let state = "pending", round = 1, start = "pending";
   for (const step of steps) {
     if (step.kind === "ballot" && step.choice === "revise" && state !== "approved") state = "changes-requested";
     else if (step.kind === "closed") state = CLOSED_STATES[step.outcome] || state;
     else if (step.kind === "opened") {
       if (state === "approved") { state = "pending"; round += 1; }
       else if (state === "changes-requested") { state = "revised"; round += 1; }
+      start = state;
     }
   }
   if (decision?.values?.status === "closed" && decision.values.outcome === "approve") state = "approved";
-  return { state, round };
+  return { state, round, start };
 }
 function roundAt(decision, ballots = [], at = Infinity) {
   const limit = typeof at === "number" ? at : Date.parse(at), early = event => !(Date.parse(event?.at) > limit);
   return replay({ ...decision, values: {}, history: (decision?.history || []).filter(early) },
     (ballots || []).map(ballot => ({ ...ballot, history: (ballot?.history || []).filter(early) }))).round;
 }
-function reviewState(frontmatter, { decision = null, ballots = [], callout = null } = {}) {
+function reviewState(frontmatter, { decision = null, ballots = [], callout = null, held = 0 } = {}) {
   if (!frontmatter) return null;
   const reviewers = reviewersOf(frontmatter);
   if (!reviewers.length) return null;
@@ -88,7 +90,8 @@ function reviewState(frontmatter, { decision = null, ballots = [], callout = nul
     return { state, reviewers, decisionId, round, authors: documentAuthors(frontmatter) };
   }
   if (decision) {
-    const { state, round } = replay(decision, ballots);
+    const { state, round, start } = replay(decision, ballots);
+    if (held > 0) return { state: start, reviewers, decisionId: decision.id, round, authors: documentAuthors(frontmatter), incomplete: true, held };
     return { state, reviewers, decisionId: decision.id, round, authors: documentAuthors(frontmatter) };
   }
   if (callout?.state) return { state: callout.state, reviewers, decisionId: callout.decisionId || "", round: 1, authors: documentAuthors(frontmatter) };
@@ -146,5 +149,5 @@ function withBanner(raw, line) {
   return `${raw.slice(0, start)}${gap}${line}${eol}${eol}${rest}`;
 }
 
-module.exports = { reviewState, reviewersOf, legacyReview, readCallout, replay, roundAt, reviewRequester, waitsFor, canStepReview, bannerLine, withBanner, legacyPatch, recolor,
+module.exports = { HELD_VERDICT_TEXT, reviewState, reviewersOf, legacyReview, readCallout, replay, roundAt, reviewRequester, waitsFor, canStepReview, bannerLine, withBanner, legacyPatch, recolor,
   STATES, MOVES, VERDICTS, MARKER, CALLOUT, CALLOUT_TYPES, OPTIONS };

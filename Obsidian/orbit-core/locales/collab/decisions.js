@@ -30,6 +30,7 @@ module.exports = {
   "Outcome": "结果",
   "Unavailable outcome": "未知选项",
   "Tally unavailable": "无法计票",
+  "One vote cannot be read on this device; the result waits for it.": "有一张选票在此设备上无法读取；结果会等待它。",
   "{count} voted": "{count} 人已投票",
   "{count} of {total} voted": "{count}/{total} 人已投票",
   "Met": "已达到",

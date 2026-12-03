@@ -2,6 +2,8 @@
 const { Plugin, PluginSettingTab, Setting, Modal, MarkdownView, Platform, Notice, setIcon } = require("obsidian");
 const { t, language, configureI18n, registerCatalogs, languageResolver } = require("../../orbit-core/runtime/i18n");
 const { releaseKitStyles } = require("../../orbit-core/ui/kit-styles");
+const requestErrors = () => require("../../orbit-core/runtime/request-errors");
+const requestFields = () => require("./request-fields");
 
 registerCatalogs([
   () => require("../../orbit-core/locales/collab/sync"),
@@ -1189,7 +1191,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.requireSyncing();
     if (action === "confirm") await this.engine.confirmDeletions();
     else if (action === "restore") await this.engine.restoreDeletions();
-    else throw new Error("action must be confirm or restore.");
+    else throw requestErrors().requestRefusal("action must be confirm or restore.", "INVALID_ARGUMENT");
     return this.statusInfo();
   }
   async readAccess() { try { await this.configSync?.accessFile?.(); } catch {} }
@@ -1228,7 +1230,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     };
     if (action === "list") return list();
     if (action === "clear") {
-      if (this.configSync?.role !== "maintainer") throw new Error("Only a maintainer's device lists, and clears, the commits that crossed the edit rules.");
+      if (this.configSync?.role !== "maintainer") throw requestErrors().requestRefusal("Only a maintainer's device lists, and clears, the commits that crossed the edit rules.", "FORBIDDEN");
       await this.engine.clearCrossed();
       return list();
     }
@@ -1330,23 +1332,33 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     return { ok: true };
   }
   async signersRequest(input) {
-    if (!this.configSync?.signersStatus) throw new Error("The team settings are not running on this device.");
+    const refuse = message => requestErrors().requestRefusal(message, "INVALID_ARGUMENT");
+    if (!this.configSync?.signersStatus) throw requestErrors().requestRefusal("The team settings are not running on this device.", "NOT_READY");
     const action = input.action === undefined ? "status" : input.action;
     if (action === "status") return this.configSync.signersStatus();
-    if (action !== "pin") throw new Error("action must be status or pin.");
-    if (input.commit !== undefined && typeof input.commit !== "string") throw new Error("commit must be a string.");
-    if (input.fingerprint !== undefined && typeof input.fingerprint !== "string") throw new Error("fingerprint must be a string.");
-    if (input.fingerprints !== undefined && !(Array.isArray(input.fingerprints) && input.fingerprints.every(item => typeof item === "string"))) throw new Error("fingerprints must be a list of strings.");
+    if (action !== "pin") throw refuse("action must be status or pin.");
+    if (input.commit !== undefined && typeof input.commit !== "string") throw refuse("commit must be a string.");
+    if (input.fingerprint !== undefined && typeof input.fingerprint !== "string") throw refuse("fingerprint must be a string.");
+    if (input.fingerprints !== undefined && !(Array.isArray(input.fingerprints) && input.fingerprints.every(item => typeof item === "string"))) throw refuse("fingerprints must be a list of strings.");
     return this.configSync.pinSigners({ commit: input.commit, fingerprint: input.fingerprint, fingerprints: input.fingerprints });
   }
   async request(input) {
-    if (!input || typeof input !== "object" || Array.isArray(input) || typeof input.operation !== "string") throw new Error("Provide a JSON request object with an operation.");
+    try { return await this.answerRequest(input); }
+    catch (error) { throw requestErrors().requestError(error); }
+  }
+  async answerRequest(input) {
+    if (!input || typeof input !== "object" || Array.isArray(input) || typeof input.operation !== "string") throw requestErrors().requestRefusal("Provide a JSON request object with an operation.", "INVALID_ARGUMENT");
+    const { SYNC_REQUEST_FIELDS } = requestFields();
+    const fields = Object.hasOwn(SYNC_REQUEST_FIELDS, input.operation) ? SYNC_REQUEST_FIELDS[input.operation] : null;
+    if (!fields) throw requestErrors().requestRefusal(`Unknown operation ${input.operation}. Use ${Object.keys(SYNC_REQUEST_FIELDS).join(", ")}.`, "UNKNOWN_OPERATION");
+    const unknown = Object.keys(input).filter(key => !fields.includes(key));
+    if (unknown.length) throw requestErrors().requestRefusal(`Unknown ${input.operation} fields: ${unknown.join(", ")}.`, "INVALID_ARGUMENT");
     const strip = ({ config, ...info }) => ({ ...info, config: config ? { state: config.state, message: config.message } : null });
     switch (input.operation) {
       case "sync.status": await this.readAccess(); return { ...strip(this.statusInfo()), conflicts: this.api.conflicts() };
       case "sync.pause": {
         const minutes = input.minutes === undefined ? 60 : Number(input.minutes);
-        if (!Number.isFinite(minutes) || minutes < 0 || minutes > 7 * 24 * 60) throw new Error("minutes must be between 0 (until resumed) and 10080.");
+        if (!Number.isFinite(minutes) || minutes < 0 || minutes > 7 * 24 * 60) throw requestErrors().requestRefusal("minutes must be between 0 (until resumed) and 10080.", "INVALID_ARGUMENT");
         return strip(await this.pause(minutes * 60000));
       }
       case "sync.resume": return strip(await this.resume());
@@ -1355,7 +1367,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       case "sync.deletions": return strip(await this.deletions(input.action));
       case "sync.access": return this.accessRequest({ action: input.action === undefined ? "list" : input.action, path: input.path, paths: input.paths });
       case "sync.signers": return this.signersRequest(input);
-      default: throw new Error(`Unknown operation ${input.operation}. Use sync.status, sync.pause, sync.resume, sync.now, sync.cleanup, sync.deletions, sync.access or sync.signers.`);
+      default: throw requestErrors().requestRefusal(`Unknown operation ${input.operation}.`, "UNKNOWN_OPERATION");
     }
   }
 };

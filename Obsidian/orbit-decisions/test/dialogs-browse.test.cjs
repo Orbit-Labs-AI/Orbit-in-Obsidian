@@ -188,4 +188,20 @@ describe("browse decisions", () => {
     assert.equal(link?.dataset.documentState, "deleted");
     modal.close();
   });
+
+  it("a vote that this device holds unread keeps the decision's result open, and the dialog and the card say so", async () => {
+    const host = await dialogHost();
+    await host.decision({});
+    await host.ballot(DECISION_ID, ["a"], { as: "bob" });
+    host.api.held = () => ({ records: [{ kind: "ballot", id: `${DECISION_ID}--carol`, hold: "newer", reason: "newer" }] });
+    const modal = host.openDialog();
+    await host.settle();
+    const notes = [...modal.contentEl.querySelectorAll(".orbit-decisions-tally-text")].map(node => node.textContent);
+    assert.ok(notes.includes("One vote cannot be read on this device; the result waits for it."), JSON.stringify(notes));
+    const { voteState } = host.load("orbit-decisions/src/vote-view.js");
+    const state = voteState(host.api, host.api.get("decision", DECISION_ID));
+    assert.equal(state.tally.held, 1);
+    assert.equal(state.tally.result.incomplete, true);
+    modal.close();
+  });
 });

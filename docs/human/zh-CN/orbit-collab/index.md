@@ -1,6 +1,6 @@
 ---
 added: 2026-11-15
-updated: 2026-11-22
+updated: 2026-12-03
 origin: agent
 status: review
 ---
@@ -37,11 +37,15 @@ Orbit Collab 运行于 macOS、Linux 或 Windows 上的 **Obsidian 桌面端**�
 
 ### 3. 启用套件插件
 
+一步安装程序会把十个插件装进笔记库。在 Orbit Collab 的发布页下载 `orbit-installer-macos-linux.zip`（macOS 和 Linux）或 `orbit-installer-windows.zip`（Windows），解压后双击 **Install-Orbit.command**（macOS）或 **Install-Orbit.cmd**（Windows），在 Linux 上运行 `./install.sh`。安装程序会列出 Obsidian 已知的笔记库并询问装到哪一个；写入任何文件之前，先用发布版的校验和核对每个下载的文件；保留插件原有的设置，不需要管理员权限，任何一步失败时都会让笔记库保持原样。请先退出 Obsidian，或让安装程序等到你退出。命令行选项：`--vault`、`--version`、`--pre`、`--dry-run`、`--offline`、`--uninstall` 和 `--yes`（Windows 上为 `-Vault`、`-Version`、`-Pre`、`-DryRun`、`-Offline`、`-Uninstall`、`-Yes`）；私有仓库需要 GitHub 令牌（`GITHUB_TOKEN` 或 `GH_TOKEN`）或已登录的 GitHub CLI。安装程序会把这些插件加入笔记库已启用的第三方插件；如果该笔记库还没有开启第三方插件，请在 **设置 → 第三方插件** 中开启。
+
 当十款插件安装至 `.obsidian/plugins/` 并在 Obsidian“第三方插件”面板启用后，工作区会自动就绪：
 
 - **左侧边栏**：**Orbit Split View** 将顶层目录划分为上方常驻参考栏、中部业务切换栏与底部 Agent 专属区。
 - **底部状态栏与右侧边栏**：**Orbit Sync** 实时展示分支同步状态，**Orbit Notify** 汇总个人待办与团队动态。
 - **编辑器右侧页边**：**Orbit Comments** 在打开的文稿旁挂载便签式讨论轨与 Git 行级变更指示条。
+
+首次启动时，**新手指南** 会介绍套件，并提供这些控件的导览（见[首次启动：新手指南与导览](identity-and-sync.md#首次启动新手指南与导览)）。
 
 ### 4. 按需联动 GitHub 账号
 
