@@ -80,7 +80,10 @@ export async function run(env, built, run, results) {
     await one.eval(() => { const row = [...document.querySelectorAll('.orbit-notify-row[data-kind="comment"]')].find(item => item.querySelector('.orbit-notify-comment-text')?.textContent.startsWith('Is the budget final')); row.querySelector('[data-action="reply"]').click(); return true; });
     await one.waitFor(() => document.querySelector('.orbit-notify-reply textarea') ? true : false, [], { timeout: 5000, label: 'reply field' });
     await one.eval(() => { const field = document.querySelector('.orbit-notify-reply textarea'); field.focus(); return true; });
+    const sendEmpty = await one.eval(() => document.querySelector('.orbit-notify-reply [data-action="send"]').disabled);
     await one.type('Thanks, the budget is final.');
+    const sendTyped = await one.eval(() => document.querySelector('.orbit-notify-reply [data-action="send"]').disabled);
+    run.check('Send in the reply box is no Tab stop until a reply is typed', sendEmpty === true && sendTyped === false, { sendEmpty, sendTyped });
     await one.eval(() => { document.querySelector('.orbit-notify-reply [data-action="send"]').click(); return true; });
     const personReply = await one.waitFor(async id => { const thread = await window.app.plugins.plugins['orbit-personal'].api.comments.thread(id); const last = thread.comments.at(-1); return last.body === 'Thanks, the budget is final.' ? last.authors : false; }, [across.result.id], { timeout: 15000, label: 'the person\'s reply' }).catch(error => error.message);
     run.check('Reply in the row answers as the person: writers [me], no agent', JSON.stringify(personReply) === JSON.stringify(['me']), personReply);
