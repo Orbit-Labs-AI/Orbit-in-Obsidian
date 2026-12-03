@@ -630,12 +630,13 @@ class LifecycleService {
     if (!actor) throw new Error(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
     const facts = this.facts(), list = this.operations().filter(op => op.action !== "restore" && !facts.reverted.has(op.id) && op.state !== "rolled-back");
     const wanted = operation ? list.filter(op => op.id === operation)
-      : list.filter(op => op.documents.some(doc => doc.path === path || doc.to === path || storeWithin(path, doc.to) || storeWithin(doc.path, path)));
+      : list.filter(op => op.documents.some(doc => doc.path === path || doc.to === path || storeWithin(path, doc.to) || storeWithin(doc.path, path) || (doc.to && this.follow(doc.to) === path)));
     if (!wanted.length) throw new Error(t("No archive or deletion of {path} can be restored.", { path: operation || path }));
     const moves = [];
     for (const op of wanted) for (const doc of op.documents) {
       if (this.exists(doc.path)) continue;
-      if (op.action === "archive" && doc.to && this.exists(doc.to)) moves.push({ from: doc.to, to: doc.path, op: op.id });
+      const at = doc.to ? (this.exists(doc.to) ? doc.to : this.follow(doc.to)) : "";
+      if (op.action === "archive" && at && this.exists(at)) moves.push({ from: this.fileAt(at)?.path || at, to: doc.path, op: op.id });
       else moves.push({ from: "", to: doc.path, op: op.id, missing: true });
     }
     const missing = moves.filter(move => move.missing);

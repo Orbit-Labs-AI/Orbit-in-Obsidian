@@ -2,9 +2,11 @@
 
 const { archivedPath } = require("./markdown");
 
+const PROMPTS = Object.freeze(["promptForDeletion", "promptForFileDeletion", "promptForFolderDeletion"]);
+
 function installIntercept(app, { intercept, disposed = () => false } = {}) {
   const fm = app?.fileManager;
-  const undo = [], originals = {};
+  const undo = [], originals = {}, passing = new Set();
   const remove = () => { for (const step of undo.splice(0)) { try { step(); } catch {} } };
   remove.originals = originals;
   if (!fm || typeof intercept !== "function") return remove;
@@ -20,16 +22,23 @@ function installIntercept(app, { intercept, disposed = () => false } = {}) {
   const ask = async (action, files, options) => {
     try { return await intercept(action, files, options); } catch { return "native"; }
   };
-  wrap("promptForDeletion", (original, state) => async function promptForDeletion(file, ...rest) {
-    if (state.inert || disposed()) return original.call(this, file, ...rest);
-    const outcome = await ask("delete", [file], {});
-    if (outcome === "native") return original.call(this, file, ...rest);
-    return outcome === "applied";
-  });
+  const through = async (path, run) => {
+    passing.add(path);
+    try { return await run(); } finally { passing.delete(path); }
+  };
+  for (const name of PROMPTS) {
+    wrap(name, (original, state) => async function prompt(file, ...rest) {
+      const path = file?.path;
+      if (state.inert || disposed() || typeof path !== "string" || passing.has(path)) return original.call(this, file, ...rest);
+      const outcome = await ask("delete", [file], {});
+      if (outcome === "native") return through(path, () => original.call(this, file, ...rest));
+      return outcome === "applied";
+    });
+  }
   wrap("renameFile", (original, state) => async function renameFile(file, newPath, ...rest) {
     if (state.inert || disposed()) return original.call(this, file, newPath, ...rest);
     const from = file?.path;
-    if (typeof from === "string" && typeof newPath === "string" && !archivedPath(from, app) && archivedPath(newPath, app)) {
+    if (typeof from === "string" && typeof newPath === "string" && !passing.has(from) && !archivedPath(from, app) && archivedPath(newPath, app)) {
       const outcome = await ask("archive", [file], { to: newPath });
       if (outcome !== "native") return undefined;
     }
@@ -38,4 +47,4 @@ function installIntercept(app, { intercept, disposed = () => false } = {}) {
   return remove;
 }
 
-module.exports = { installIntercept };
+module.exports = { installIntercept, PROMPTS };

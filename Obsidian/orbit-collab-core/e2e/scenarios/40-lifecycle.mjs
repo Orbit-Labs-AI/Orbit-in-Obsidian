@@ -111,6 +111,31 @@ export default {
       ctx.check('Escape closes the dialog and 甲 is untouched with no operation written', !(await dialogOpen(maint)) && await exists(ctx.device('maint'), A) && ((await operations(maint)).value || []).length === 0);
     });
 
+    await ctx.step('the command palette\'s Delete current file opens the same dialog', async () => {
+      await maint.eval(async path => { const leaf = window.app.workspace.getLeaf(true); await leaf.openFile(window.app.vault.getAbstractFileByPath(path), { active: true }); return true; }, A);
+      await sleep(500);
+      const ran = await maint.eval(() => window.app.commands.executeCommandById('app:delete-file'));
+      const opened = await until(() => dialogOpen(maint), 20, 300);
+      ctx.check('app:delete-file on 甲 opens the impact dialog', Boolean(opened), { ran });
+      await maint.key('Escape', 'Escape', 27);
+      await until(async () => !(await dialogOpen(maint)), 10, 300);
+      ctx.check('and Escape keeps 甲', await exists(ctx.device('maint'), A));
+      await maint.eval(path => { for (const leaf of window.app.workspace.getLeavesOfType('markdown')) if (leaf.view?.file?.path === path) leaf.detach(); }, A);
+    });
+
+    await ctx.step('a move into the archive from anywhere opens the dialog, and Cancel keeps the note where it was', async () => {
+      const top = await maint.eval(() => window.app.vault.getRoot().children.find(child => /^archive$/i.test(child.name))?.name || 'Archive');
+      const target = top + '/手动移动/' + A;
+      const moving = maint.eval(async (path, target) => { const vault = window.app.vault; const folder = target.split('/').slice(0, -1).join('/'); let prefix = ''; for (const part of folder.split('/')) { prefix = prefix ? prefix + '/' + part : part; if (!vault.getAbstractFileByPath(prefix)) await vault.createFolder(prefix); } window.__lifecycleMove = window.app.fileManager.renameFile(vault.getAbstractFileByPath(path), target).then(() => 'done', error => String(error)); return true; }, A, target);
+      await moving;
+      const opened = await until(() => dialogOpen(maint), 20, 300);
+      const title = await maint.eval(() => document.querySelector('.modal.orbit-lifecycle-dialog .modal-title')?.textContent || '');
+      ctx.check('dragging 甲 into the archive (fileManager.renameFile) opens the impact dialog', Boolean(opened) && /归档/.test(title), title);
+      await maint.eval(() => document.querySelector('.modal.orbit-lifecycle-dialog button[data-action="cancel"]')?.click());
+      const settled = await until(() => maint.eval(() => window.__lifecycleMove), 10, 300);
+      ctx.check('Cancel leaves 甲 where it was and nothing in the archive', settled === 'done' && await exists(ctx.device('maint'), A) && !(await exists(ctx.device('maint'), target)), settled);
+    });
+
     await ctx.step('archive 甲 from the command with one item kept', async () => {
       await maint.eval(path => { const file = window.app.vault.getAbstractFileByPath(path); void window.app.plugins.plugins['orbit-identity'].archiveFromMenu([file]); }, A);
       ctx.check('the archive command opens the dialog', Boolean(await until(() => dialogOpen(maint), 20, 500)));
