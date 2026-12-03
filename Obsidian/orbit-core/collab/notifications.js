@@ -246,7 +246,7 @@ function cluster(rows, { foldMinutes = 30, threadMinutes = 5 } = {}) {
   const sorted = [...rows].sort((a, b) => b.at - a.at || byCodeUnits(String(a.id), String(b.id))), last = new Map(), open = new Map(), edits = new Map(), out = [];
   const join = (entry, row) => { entry.rows.push(row); entry.oldest = row.at; entry.unread &&= row.read !== true && lasting(row); };
   for (const row of sorted) {
-    const window = (String(row.group).startsWith("thread:") ? threadMinutes : foldMinutes) * MINUTE, solo = ["notice", "release", "message"].includes(row.kind);
+    const window = (String(row.group).startsWith("thread:") ? threadMinutes : foldMinutes) * MINUTE, solo = ["notice", "release", "message", "agent"].includes(row.kind);
     if (row.kind === "edit" && row.path) {
       const previous = edits.get(row.path);
       if (previous && row.sender && previous.sender === row.sender && (previous.oldest - row.at < window || previous.unread === (row.read !== true))) { join(previous, row); continue; }

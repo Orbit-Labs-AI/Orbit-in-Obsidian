@@ -79,18 +79,27 @@ class Notices {
       sender: record.by, senders: [record.by], path, agent: fromAgent(record), at, count: 1 };
   }
   noticeOfAgentRow(actor, row) {
-    if (row?.kind !== "agent" || !actor) return null;
-    const { sentBy, fromAgent } = model();
-    return (this.noticesMemo?.list || []).find(({ record }) => sentBy(record, actor) && fromAgent(record) && rowId(actor, "agent", record.key || record.id) === row.id)?.record || null;
+    const memo = this.noticesMemo;
+    if (row?.kind !== "agent" || !actor || !memo) return null;
+    if (memo.agentsOf !== actor) {
+      const { sentBy, fromAgent } = model(), agents = new Map();
+      for (const { record } of memo.list) {
+        if (!sentBy(record, actor) || !fromAgent(record)) continue;
+        const id = rowId(actor, "agent", record.key || record.id);
+        if (!agents.has(id)) agents.set(id, record);
+      }
+      memo.agents = agents; memo.agentsOf = actor;
+    }
+    return memo.agents.get(row.id) || null;
   }
   noticeRows(actor, list, now = Date.now()) {
     const { shownUntil } = model();
     return list.filter(({ record }) => shownUntil(record) > now).map(({ path, record }) => this.noticeRowOf(actor, path, record)).filter(Boolean);
   }
-  noticeShown(row, now = Date.now()) {
-    if (row?.kind !== "message" || !this.noticesMemo) return true;
-    const item = this.noticeOf(row);
-    return Boolean(item) && model().shownUntil(item.record) > now;
+  noticeShown(row, now = Date.now(), actor = row?.sender) {
+    if ((row?.kind !== "message" && row?.kind !== "agent") || !this.noticesMemo) return true;
+    const record = row.kind === "message" ? this.noticeOf(row)?.record : this.noticeOfAgentRow(actor, row);
+    return Boolean(record) && model().shownUntil(record) > now;
   }
   async ingestNotices(actor, api, { force = false } = {}) {
     if (!this.delivery) return;

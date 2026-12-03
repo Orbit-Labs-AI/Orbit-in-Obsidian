@@ -80,7 +80,7 @@ export default {
     });
 
     await ctx.step('qa-5: Board and Notify classify and count the same items alike', async () => {
-      await bob1.eval(async () => { if (!window.app.workspace.getLeavesOfType('orbit-board').length) window.app.commands.executeCommandById('orbit-board:open-board'); await window.app.plugins.plugins['orbit-notify'].api.open(); await new Promise(resolve => setTimeout(resolve, 2000)); return true; });
+      await bob1.eval(async () => { if (!window.app.workspace.getLeavesOfType('orbit-board').length) window.app.commands.executeCommandById('orbit-board:open-board'); else await window.app.workspace.revealLeaf(window.app.workspace.getLeavesOfType('orbit-board')[0]); await window.app.plugins.plugins['orbit-notify'].api.open(); await new Promise(resolve => setTimeout(resolve, 2000)); return true; });
       const board = await bob1.eval(async page => {
         const root = window.app.workspace.getLeavesOfType('orbit-board')[0].view.containerEl;
         const counts = Object.fromEntries([...root.querySelectorAll('[data-tab]')].map(tab => [tab.dataset.tab, Number((tab.textContent.match(/\d+/) || ['0'])[0])]));
@@ -185,13 +185,15 @@ export default {
       ctx.check('qa-26: the withdrawn notice leaves bob\'s open inbox without reopening it (within 5 s)', Array.isArray(left) && left.length === 0, left);
       const board = await bob1.eval(async () => {
         if (!window.app.workspace.getLeavesOfType('orbit-board').length) { window.app.commands.executeCommandById('orbit-board:open-board'); await new Promise(resolve => setTimeout(resolve, 2500)); }
-        const root = window.app.workspace.getLeavesOfType('orbit-board')[0].view.containerEl;
+        const leaf = window.app.workspace.getLeavesOfType('orbit-board')[0];
+        await window.app.workspace.revealLeaf(leaf); await new Promise(resolve => setTimeout(resolve, 800));
+        const root = leaf.view.containerEl;
         const tab = root.querySelector('[data-tab="notices"]');
         if (!tab) return null;
         tab.click(); await new Promise(resolve => setTimeout(resolve, 1500));
         const count = Number((tab.textContent.match(/\d+/) || ['0'])[0]);
-        const model = (await window.app.plugins.plugins['orbit-notify'].api.request({ operation: 'notify.list' })).activity.filter(row => row.section === 'notices').length;
-        return { count, model };
+        const listed = (await window.app.plugins.plugins['orbit-notify'].api.request({ operation: 'notify.list' })).activity.filter(row => row.section === 'notices');
+        return { count, model: listed.filter(row => !row.read).length, rows: listed.map(row => [row.kind, row.read ? 'read' : 'unread', row.reason]) };
       });
       ctx.check('qa-26: the Board\'s 留言板 count equals the notices Notify lists', Boolean(board) && board.count === board.model, board);
     });

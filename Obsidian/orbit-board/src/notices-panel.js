@@ -56,7 +56,7 @@ const noticesPanel = {
 
   noticeCount(snapshot) {
     const items = this.noticeItems(snapshot) || [];
-    return this.tabMember("notices") === "@me" ? items.filter(item => !item.read).length : items.length;
+    return this.tabMember("notices") === "@me" ? items.filter(item => item.row && !item.read).length : items.length;
   },
 
   renderNotices(snapshot) {
