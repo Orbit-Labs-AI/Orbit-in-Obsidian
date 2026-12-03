@@ -100,6 +100,7 @@ describe("the comment interface of Orbit Personal (the core's comment API)", () 
     const adapter = personalAdapter(plugin);
     assert.equal(adapter.edition, "personal");
     assert.equal(adapter.board, false);
+    assert.equal(adapter.purge, false, "a comment is never removed, so there is no permanent deletion");
     assert.equal(adapter.text("replying-to"), "");
     assert.equal(adapter.text("service-missing"), undefined, "the core's neutral default is kept");
     assert.equal(adapter.can("edit", null, ""), true);

@@ -226,6 +226,7 @@ function personalAdapter(plugin) {
     edition: "personal",
     host: "orbit-personal",
     board: false,
+    purge: false,
     deviceKey: "orbit-personal-comments-show-resolved",
     service: () => plugin.disposed || !plugin.commentInterface?.healthy() ? null : plugin.commentInterface.api(),
     can: () => true,
