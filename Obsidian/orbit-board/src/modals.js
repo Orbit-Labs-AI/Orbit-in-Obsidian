@@ -43,6 +43,8 @@ class BoardModal extends Modal {
     this.heading.id = `orbit-board-dialog-title-${++dialogSerial}`;
     this.modalEl.removeAttribute("aria-label");
     this.modalEl.setAttribute("aria-labelledby", this.heading.id);
+    if (!this.modalEl.getAttribute("role")) this.modalEl.setAttribute("role", "dialog");
+    this.modalEl.setAttribute("aria-modal", "true");
     this.plugin.modals.add(this);
     this.bindPrimaryKey();
   }
