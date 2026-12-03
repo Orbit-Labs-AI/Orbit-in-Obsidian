@@ -90,7 +90,7 @@ function newerEvent(value) {
 
 function eventProblem(error, value) {
   const newer = newerEvent(value);
-  return { kind: newer ? "newer" : "invalid", reason: newer ? HELD_NEWER : String(error?.message || error || "Invalid event."), key: plain(value) ? safeKey(value.entity, value.entityId) : "", actor: plain(value) && typeof value.actor === "string" ? value.actor : "" };
+  return { kind: newer ? "newer" : "invalid", reason: newer ? HELD_NEWER : String(error?.message || error || "Invalid event."), key: plain(value) ? safeKey(value.entity, value.entityId) : "", actor: plain(value) && typeof value.actor === "string" ? value.actor : "", creation: plain(value) && Array.isArray(value.parents) && value.parents.length === 0 };
 }
 
 function flagProblem(error, value) {
@@ -109,8 +109,8 @@ function entitledBy(kind, id, actor, record) {
   return canEdit({ values }, actor);
 }
 
-function heldProblem(message, kind, key = "", actor = "") {
-  return Object.assign(new Error(message), { held: { kind, reason: message, key, actor } });
+function heldProblem(message, kind, key = "", actor = "", creation = false) {
+  return Object.assign(new Error(message), { held: { kind, reason: message, key, actor, creation } });
 }
 
 function gitOutput(basePath, args) {
@@ -997,7 +997,7 @@ class Journal {
   noteLooseFailures(result, held) {
     for (const failure of [...result.failures, ...result.duplicates]) {
       if (failure.kind === "ignored") { held.ignored.push({ path: failure.path, reason: failure.reason }); continue; }
-      if (failure.key && failure.kind !== "duplicate") { held.pending.push({ path: failure.path, kind: failure.kind, reason: failure.reason, key: failure.key, actor: failure.actor || "", refs: [...(failure.refs || [])] }); continue; }
+      if (failure.key && failure.kind !== "duplicate") { held.pending.push({ path: failure.path, kind: failure.kind, reason: failure.reason, key: failure.key, actor: failure.actor || "", creation: failure.creation === true, refs: [...(failure.refs || [])] }); continue; }
       held.files.push({ path: failure.path, kind: failure.kind, reason: failure.reason, key: failure.key || "" });
       for (const ref of failure.refs || []) held.refs.add(ref);
       if (!failure.key) continue;
@@ -1037,7 +1037,7 @@ class Journal {
           const problem = eventProblem(error, value);
           let refs = [];
           try { refs = plain(value) && plain(value.patch) ? references(value) : []; } catch { refs = []; }
-          throw Object.assign(heldProblem(problem.reason, problem.kind, problem.key, problem.actor), { refs });
+          throw Object.assign(heldProblem(problem.reason, problem.kind, problem.key, problem.actor, problem.creation), { refs });
         }
         event = value;
       }
@@ -1177,8 +1177,8 @@ class Journal {
     }
     for (const [key, pending] of waiting) {
       const [kind, id] = splitKey(key);
-      if (kind === "ballot" && !held.keys.has(key)) {
-        const holding = pending.filter((entry) => entitledBy(kind, id, entry.actor, null));
+      if (!held.keys.has(key) && (kind === "ballot" || pending.some((entry) => entry.creation))) {
+        const holding = pending.filter((entry) => kind === "ballot" ? entitledBy(kind, id, entry.actor, null) : entry.creation);
         for (const entry of pending) if (!holding.includes(entry)) held.ignored.push({ path: entry.path, reason: NOT_ENTITLED });
         listWaiting(key, holding);
         for (const entry of holding) { this.holdKey(held, key, entry.kind, entry.reason, entry.path); for (const ref of entry.refs) held.refs.add(ref); }

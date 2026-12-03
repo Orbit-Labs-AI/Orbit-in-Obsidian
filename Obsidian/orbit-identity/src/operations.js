@@ -56,7 +56,7 @@ const OPERATION_FIELDS = Object.freeze({
   "task.unlink": Object.freeze(["id", "taskId", "expectedHeads"]),
   "lifecycle.impact": Object.freeze(["action", "paths", "choices"]),
   "lifecycle.scan": Object.freeze([]),
-  "lifecycle.collect": Object.freeze(["dryRun", "shared"]),
+  "lifecycle.collect": Object.freeze(["dryRun"]),
   "lifecycle.settle": Object.freeze(["choices", "dryRun", "agent"]),
 });
 
