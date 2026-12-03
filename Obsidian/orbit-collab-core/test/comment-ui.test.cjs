@@ -186,7 +186,7 @@ test("Reading pointer/keyboard selection shows exact action or safe refusal and 
   assert.deepEqual(capture[0].slice(0, 4), ["a.md", snapshot, 1, 4]);
   await new Promise(resolve => setTimeout(resolve, 5));
   const lines = f.doc.body.querySelectorAll(".orbit-comment-reading-line"); assert.equal(lines.length, 2); assert.notEqual(lines[0].style.top, lines[1].style.top); assert.notEqual(lines[0].style.backgroundColor, lines[1].style.backgroundColor);
-  snapshot.text = info.text = "**plain passage**"; f.doc.emit("keyup", { key: "ArrowRight", shiftKey: true }); assert.equal(toolbar.snapshot.refused, true); toolbar.activate(); await tick(); assert.equal(errors.length, 1); assert.equal(capture.length, 1);
+  snapshot.text = info.text = "**plain passage**"; f.doc.emit("keyup", { key: "ArrowRight", shiftKey: true }); assert.equal(toolbar.snapshot.refused, false); toolbar.activate(); await tick(); assert.equal(errors.length, 0); assert.deepEqual(capture[1].slice(2, 4), [3, 6]);
   allowed = false; for (const refresh of plugin.readingRefresh) refresh(); await new Promise(resolve => setTimeout(resolve, 5)); assert.equal(toolbar.control.hidden, true); assert.equal(f.doc.body.querySelectorAll(".orbit-comment-reading-line").length, 0);
   f.owner.unload(); assert.equal(f.doc.listeners.get("selectionchange").size, 0); assert.equal(f.doc.listeners.get("keyup").size, 0); assert.equal(plugin.readingRefresh.size, 0);
 });

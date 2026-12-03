@@ -105,17 +105,27 @@ Routed to `orbit-identity` (projected in `orbit-board` and `orbit-notify`).
 
 Routed to `orbit-identity`. All `comment.*` calls require `orbit-comments` to be enabled (`PLUGIN_DISABLED` otherwise). Note that permanent comment deletion is human-only and has no `comment.remove` operation.
 
+From 0.1.0 agents write comments through `comment.post`, `comment.reply` and `comment.state`, which require `agent: { harness, model }` (each 1–40 characters, no line breaks, control characters or `@`); the bridge derives `authors: ["agent", <operator>]` itself and the operator's rights apply. `comment.add`, `comment.edit` and `comment.resolve` accept the same optional `agent`. The agent, the plural authors, each comment's origin and the extended anchor live in provenance records (`<store>/log/provenance/<YYYY-MM>/<event-id>.json`), which builds before 0.1.0 never read; see CONTRACT.md, "Comment provenance and agents (0.1.0)".
+
 | Operation | Parameters | Result Summary | Notes |
 | --- | --- | --- | --- |
-| `comment.query` | `{ path?, status?: "open" \| "resolved" \| "all", author?, mention?, limit? }` | `{ threads: [...] }` | Lists comment threads and replies with anchor state (`attached`, `orphaned`). |
-| `comment.capture` | `{ path, quote, heading?, lineHint? }` | `{ anchor }` | Computes a resilient quote + context anchor descriptor before `comment.add`. |
-| `comment.add` | `{ path, body, anchor?, parentId? }` | `{ thread, comment }` | Starts a new anchored thread on `path` or appends a reply to `parentId`. |
-| `comment.edit` | `{ id, body }` | `{ comment }` | Edits an existing comment authored by the active operator. |
-| `comment.resolve` | `{ threadId, resolved?: boolean, note? }` | `{ thread }` | Resolves or reopens a comment thread. |
-| `comment.reattach` | `{ threadId, anchor }` | `{ thread }` | Re-binds an orphaned thread to a current text selection anchor. |
-| `comment.open` | `{ threadId }` | `{ opened: true, path }` | Opens the note and scrolls the margin rail to `threadId`. |
-| `comment.react` | `{ id, emoji, remove?: boolean }` | `{ reactions }` | Toggles an emoji reaction on a comment. |
-| `comment.reactions` | `{ id }` | `{ reactions }` | Returns aggregated reaction counts and actors for comment `id`. |
+| `comment.query` | `{ path?, member?, text? }` (`member` takes `@me`) | `[topic]` | Posts topics: task, decision and document threads with their comments (see CONTRACT.md, Posts topics). Archived threads are left out. |
+| `comment.capture` | `{ path, expectedHash, from, to, mode?: "text" \| "structure" }` | `anchor` | `expectedHash` is the workspace document hash; offsets are UTF-16 offsets of the saved text (LF, no BOM); `from === to` captures the whole document. Fails with "Save and reindex the document before capturing a comment." for a page the index has not seen yet. Prefer `comment.select` and `comment.post`. |
+| `comment.add` | `{ topicKind: "document" \| "task" \| "decision", topicId?, text, parentId?, anchor?, expectedSourceHash?, expectedTopicHeads?, expectedParentHeads?, agent? }` | `comment` record | A new document thread omits `topicId` and gives `anchor` (from `comment.capture`) and `expectedSourceHash`; a reply gives `topicId`, `parentId` and the heads. Prefer `comment.post` and `comment.reply`. |
+| `comment.edit` | `{ id, patch: { text? \| deleted? }, expectedHeads, expectedTopicHeads, expectedSourceHash?, agent? }` | `comment` record | Own comments only (an admin may change `deleted`, never `text`). |
+| `comment.resolve` | `{ id, resolved: boolean, expectedHeads, expectedTopicHeads?, expectedSourceHash?, agent? }` | `comment` record | Resolves or reopens a thread root (its owner or an admin). Prefer `comment.state`. |
+| `comment.reattach` | `{ id, anchor, expectedHeads, expectedSourceHash }` | `comment` record | The root's owner (or an admin) re-binds a thread to a newly captured anchor. |
+| `comment.open` | `{ id, source? }` | navigation result | Opens the comment's thread (document threads in their note); `source: true` opens the source line. |
+| `comment.react` | `{ id, value: "like" \| "dislike" \| "neutral", expectedHeads, expectedCommentHeads, expectedTopicHeads, expectedSourceHash?, resolve? }` | `reaction` record | The operator's own reaction; `expectedHeads` of the own reaction (`[]` the first time). |
+| `comment.reactions` | `{ id }` | `{ like, dislike, own, excluded }` | Counts per comment; `own` is the operator's reaction. |
+| `comment.threads` | `{ path?, state?: "open" \| "resolved" \| "all", author?, writer?: "agent" \| "human" \| "any", since?, limit?: 1-100, cursor? }` | `{ threads, next, total, revision }` | From 0.1.0. The read model: per thread its selected content, position (`anchor.mode`, `block`, `headings`, `startLine`/`endLine` from 1, `detached`, `fallback`), state and every comment with `authors`, `agent`, times, reactions, `origin` (the version and passage it was written against) and `changes`. One call per document with `path`; page the vault with `cursor`. |
+| `comment.thread` | `{ id }` | `{ thread }` fields | From 0.1.0. One thread of the read model by its root ID. |
+| `comment.select` | `{ path, selector }` | `{ path, documentHash, mode, from, to, startLine, endLine, quote, length }` | From 0.1.0. Shows what a selector picks without writing. Selectors: `{quote, prefix?, suffix?, occurrence?}`, `{start: {quote,…}, end: {quote,…}}`, `{lines: {from, to}}`, `{heading: [titles]}`, `{block: {kind, heading?, occurrence?}}`, `{document: true}`. |
+| `comment.post` | `{ path, selector, text, agent: { harness, model } }` | thread | From 0.1.0. A new thread written by the agent for the operator: `authors: ["agent", <operator>]`, the operator's rights. Ambiguous or missing selectors fail with `ORBIT_COMMENT_SELECTOR_AMBIGUOUS` or `ORBIT_COMMENT_SELECTOR_NOT_FOUND` and list the candidates (JSON after `Candidates: `). |
+| `comment.reply` | `{ threadId, parentId?, text, agent, expectedHeads }` | thread | From 0.1.0. Replies to the root or to `parentId`; `expectedHeads` of the comment answered, from the read model. |
+| `comment.state` | `{ id, resolved? \| deleted?, agent, expectedHeads }` | thread | From 0.1.0. Resolve or reopen a thread root, or soft-delete or restore a comment, as its owner (or an admin) would; the change names the agent. |
+| `comment.format.get` | `{}` | `{ format, formatBy, formatAt, ready, blocking, members }` | From 0.1.0. The team's comment format (1: authors and agents beside the records; 2: in the records) and which devices read format 2. |
+| `comment.format.set` | `{ format: 2, force? }` | same as get | From 0.1.0. Maintainers only. Turns comment format 2 on; refused with `CONFLICT` while a recently seen device runs an older build, unless `force: true`. |
 | `review.list` | `{ status?: "pending" \| "approved" \| "changes_requested" \| "all", reviewer?, path? }` | `{ reviews: [...] }` | Lists page review requests (`status: review` notes and explicit reviewer requests). |
 | `review.timeline` | `{ path }` | `{ path, rounds: [...] }` | Returns full review request, verdict, and revision history for `path`. |
 | `review.request` | `{ path, reviewers: string[], note? }` | `{ review }` | Requests human review on `path` and emits review notifications to `reviewers`. |
