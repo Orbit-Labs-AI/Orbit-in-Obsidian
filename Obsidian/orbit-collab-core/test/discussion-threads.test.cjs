@@ -314,3 +314,24 @@ test("a folded card thread shows its first comment, then one line with the count
     } finally { f.owner.unload(); }
   }
 });
+
+test("a comment this device cannot read is a placeholder in its place: no content, no action of its own, counted, and the thread keeps its reply action", async () => {
+  const { renderDiscussion } = load();
+  const f = documentThread(2);
+  f.api.held = (kind, id) => (kind === "comment" && id === "held-1" ? { key: "comment/held-1", kind: "comment", id: "held-1", hold: "newer", reason: "newer", paths: [] } : null);
+  f.api.comments.heldIn = () => [{ id: "held-1", parentId: "topic-0", at: at(5), actor: "bob", hold: "newer", reason: "newer" }];
+  f.records.push({ id: "reply-after", values: { owner: "alice", taskId: "", decisionId: "", documentId: "topic-0", parentId: "held-1", text: "Answer to the unreadable one", deleted: false }, heads: ["h-after"], conflicts: {}, history: [{ at: at(6) }] });
+  try {
+    const { card, thread } = mount(renderDiscussion, f, "topic-0", { initiallyOpen: true, collapsed: false });
+    await settle();
+    const held = card.querySelector(".is-held");
+    assert.ok(held, "a placeholder row");
+    assert.ok(held.textContent.includes("This comment cannot be read on this device.") && held.textContent.includes("Written by a newer build."), held.textContent);
+    assert.equal(held.querySelector(".orbit-discussion-actions"), null);
+    assert.ok(!held.textContent.includes("from a newer build"));
+    assert.equal([...card.querySelectorAll(".orbit-discussion-comment")].length, 4);
+    assert.equal(thread.count, 4);
+    assert.ok(card.querySelector(".orbit-discussion-start"), "the thread keeps its reply action");
+    thread();
+  } finally { f.owner.unload(); }
+});

@@ -1035,9 +1035,48 @@ class CommentsService {
       const path = this.threadPath(root.id), location = this.location(root.id), source = await textOf(location.status === "attached" || location.fallback ? path : "");
       const usable = source.text !== null && source.key === location.documentHash ? source : { text: null, key: "" };
       models.push(readModel().threadModel(root, replies.get(root.id), { path, location, text: usable.text, textKey: usable.key, mode: this.extensionOf(root)?.range?.mode || "text",
-        reactionsOf: id => this.reactions(id), document: this.documentOfThread(root, path, location, states) }));
+        reactionsOf: id => this.reactions(id), document: this.documentOfThread(root, path, location, states), held: this.heldIn("document", root.id) }));
     }
     return models;
+  }
+  heldComments() {
+    let records = [];
+    try { records = (this.plugin.api?.held?.()?.records || []).filter(entry => entry.kind === "comment"); } catch { records = []; }
+    const signature = records.map(entry => `${entry.key}:${entry.hold}:${(entry.paths || []).join(",")}`).join("|");
+    if (this.heldCache?.signature === signature) return this.heldCache.list;
+    const known = this.heldCache?.facts || new Map(), facts = new Map();
+    for (const entry of records) {
+      const before = known.get(entry.id), same = before && before.paths.join(",") === (entry.paths || []).join(",");
+      facts.set(entry.id, { ...(same ? before : {}), id: entry.id, hold: entry.hold, reason: entry.reason, paths: [...(entry.paths || [])] });
+    }
+    const list = [...facts.values()];
+    this.heldCache = { signature, facts, list };
+    const unread = list.filter(fact => !fact.read);
+    if (unread.length) void this.readHeld(unread);
+    return list;
+  }
+  async readHeld(list) {
+    let changed = false;
+    for (const fact of list) {
+      fact.read = true;
+      for (const path of fact.paths) {
+        try {
+          const value = JSON.parse(await this.app.vault.adapter.read(path));
+          if (value?.entity !== "comment" || value.entityId !== fact.id) continue;
+          if (typeof value.at === "string" && (!fact.at || value.at < fact.at)) fact.at = value.at;
+          if (typeof value.actor === "string" && !fact.actor) fact.actor = value.actor;
+          const patch = value.patch && typeof value.patch === "object" ? value.patch : {};
+          for (const field of ["documentId", "taskId", "decisionId", "parentId"]) if (typeof patch[field] === "string" && patch[field] && !fact[field]) fact[field] = patch[field];
+          changed = true;
+        } catch {}
+      }
+    }
+    if (changed && !this.disposed) { this.schedule(); this.app.workspace.trigger("orbit-comments:changed"); }
+  }
+  heldIn(topicKind, topicId) {
+    const field = topicKind === "document" ? "documentId" : topicKind === "decision" ? "decisionId" : "taskId";
+    return this.heldComments().filter(fact => fact[field] === topicId && fact.id !== topicId)
+      .map(fact => ({ id: fact.id, parentId: fact.parentId || "", at: fact.at || "", actor: fact.actor || "", hold: fact.hold, reason: fact.reason }));
   }
   documentOfThread(root, path, location, states) {
     const gone = this.archived("document", root.id);

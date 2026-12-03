@@ -67,6 +67,16 @@ function commentModel(record, depth, { reactionsOf }) {
   };
 }
 
+const HELD_STATES = Object.freeze({ newer: "newer" });
+function heldStub(entry) {
+  return { id: entry.id, values: { parentId: entry.parentId || "", owner: entry.actor || "" }, history: [{ at: entry.at || "" }], held: entry };
+}
+function heldComment(record, depth) {
+  const entry = record.held, actor = entry.actor || "";
+  return { id: record.id, parentId: record.values.parentId || null, depth, author: actor || null, authors: actor ? [actor] : [], agent: null, createdAt: entry.at || null, editedAt: null,
+    body: "", deleted: false, conflicted: false, heads: [], reactions: { like: 0, dislike: 0 }, origin: null, changes: [], held: { state: HELD_STATES[entry.hold] || "repair", reason: String(entry.reason || "") } };
+}
+
 function orderedReplies(rootId, replies) {
   const children = new Map(), ids = new Set(replies.map(record => record.id));
   const createdAt = record => String(genesisOf(record)?.at || "");
@@ -106,9 +116,9 @@ function anchorModel(root, location, text, mode, key) {
   };
 }
 
-function threadModel(root, replies, { path, location, text, textKey = "", mode = "text", reactionsOf = () => null, document = null }) {
-  const options = { reactionsOf };
-  const comments = [commentModel(root, 0, options), ...orderedReplies(root.id, replies).map(([record, depth]) => commentModel(record, depth, options))];
+function threadModel(root, replies, { path, location, text, textKey = "", mode = "text", reactionsOf = () => null, document = null, held = [] }) {
+  const options = { reactionsOf }, known = new Set(replies.map(record => record.id)), stubs = (held || []).filter(entry => !known.has(entry.id)).map(heldStub);
+  const comments = [commentModel(root, 0, options), ...orderedReplies(root.id, [...replies, ...stubs]).map(([record, depth]) => record.held ? heldComment(record, depth) : commentModel(record, depth, options))];
   const times = [root, ...replies].flatMap(record => (record.history || []).map(event => String(event?.at || ""))).filter(Boolean).sort();
   return {
     id: root.id, path, state: root.values.resolved ? "resolved" : "open", deleted: Boolean(root.values.deleted), conflicted: conflicted(root), heads: [...(root.heads || [])],

@@ -180,6 +180,8 @@ function excerpt(text, limit = 140) {
 const memberList = api => { try { return api?.getMembers?.() || []; } catch { return []; } };
 const labelOf = (members, login) => members.find(member => member?.id === login)?.label || (login ? `@${login}` : t("Unknown"));
 const hiddenOf = (api, id) => { try { return api?.hidden?.("comment", id) || null; } catch { return null; } };
+const heldOf = (api, id) => { try { return api?.held?.("comment", id) || null; } catch { return null; } };
+const heldStub = (entry, rootId) => ({ id: entry.id, values: { owner: "", parentId: entry.parentId || rootId, deleted: false, text: "" }, heads: [], conflicts: {}, history: [{ at: entry.at || "" }], held: { hold: entry.hold, reason: entry.reason } });
 const fallbackDrafts = new WeakMap();
 function relativeTime(at, now = Date.now()) {
   const time = Date.parse(at || "");
@@ -783,13 +785,22 @@ function renderDiscussion(parent, options = {}) {
     }));
   }
 
+  function heldEntries(api) { try { return api?.comments?.heldIn?.(topicKind, topicId) || []; } catch { return []; } }
   function threadLayout(api, list, base) {
     const { undo, ghosts } = pendingUndo(api, list);
     const all = [...list, ...ghosts, ...pendingRecords(base.actor)], byId = new Map(all.map(record => [record.id, record]));
+    for (const entry of heldEntries(api)) {
+      if (byId.has(entry.id)) continue;
+      const stub = heldStub(entry, topicKind === "document" && entry.id !== topicId ? topicId : "");
+      byId.set(entry.id, stub); all.push(stub);
+    }
     for (const record of [...all]) {
       const parentId = record.values.parentId;
-      if (!parentId || byId.has(parentId) || conflicted(record) || !hiddenOf(api, parentId)) continue;
-      const stub = { id: parentId, values: { owner: "", parentId: "", deleted: true }, heads: [], conflicts: {}, history: [{ at: createdAt(record) }], receiptHidden: true };
+      if (!parentId || byId.has(parentId) || conflicted(record)) continue;
+      const held = heldOf(api, parentId);
+      if (!held && !hiddenOf(api, parentId)) continue;
+      const stub = held ? heldStub({ id: parentId, hold: held.hold, reason: held.reason, at: createdAt(record) }, "")
+        : { id: parentId, values: { owner: "", parentId: "", deleted: true }, heads: [], conflicts: {}, history: [{ at: createdAt(record) }], receiptHidden: true };
       byId.set(parentId, stub); all.push(stub);
     }
     all.sort((a, b) => createdAt(a).localeCompare(createdAt(b)));
@@ -799,14 +810,14 @@ function renderDiscussion(parent, options = {}) {
       if (!children.has(parentId)) children.set(parentId, []);
       children.get(parentId).push(record);
     }
-    const kindOf = record => record.pending ? "pending" : undo.has(record.id) ? "undo" : record.receiptHidden ? "hidden" : record.values.deleted ? "deleted" : "live";
+    const kindOf = record => record.held ? "held" : record.pending ? "pending" : undo.has(record.id) ? "undo" : record.receiptHidden ? "hidden" : record.values.deleted ? "deleted" : "live";
     const visible = new Set(), visited = new Set();
     for (const first of all) {
       const stack = [[first, false]];
       while (stack.length) {
         const [record, exit] = stack.pop();
         if (exit) {
-          if (["live", "undo", "pending"].includes(kindOf(record)) || (children.get(record.id) || []).some(child => visible.has(child.id))) visible.add(record.id);
+          if (["live", "undo", "pending", "held"].includes(kindOf(record)) || (children.get(record.id) || []).some(child => visible.has(child.id))) visible.add(record.id);
           continue;
         }
         if (visited.has(record.id)) continue;
@@ -828,7 +839,7 @@ function renderDiscussion(parent, options = {}) {
     };
     walk(children.get("") || []);
     for (const record of all) if (!seen.has(record.id)) walk([record]);
-    const live = order.filter(entry => entry.kind === "live");
+    const live = order.filter(entry => entry.kind === "live" || entry.kind === "held");
     const pinned = new Set([draft.parentId, draft.editId, draft.confirm?.id].filter(Boolean));
     const latest = new Set(live.map((entry, index) => [entry, index]).sort(([a, i], [b, j]) => createdAt(b.record).localeCompare(createdAt(a.record)) || j - i)
       .slice(0, peek).map(([entry]) => entry.record.id));
@@ -881,7 +892,8 @@ function renderDiscussion(parent, options = {}) {
     const row = { entry, hidden, own, manage, purgeAllowed, peeked: layout.foldedNow && !hidden };
     const shared = [kind, depth, hidden, row.peeked, rowError?.id === id ? rowError.message : "", Boolean(record.values.parentId), Boolean(record.values.resolved), base.providerId, base.language];
     let detail;
-    if (kind === "pending") detail = [record.pending.state, record.pending.message, record.values.text, labelOf(base.members, login), parentRecord ? [layout.kindOf(parentRecord), parentRecord.values.owner] : null];
+    if (kind === "held") detail = [record.held.hold, record.held.reason, createdAt(record)];
+    else if (kind === "pending") detail = [record.pending.state, record.pending.message, record.values.text, labelOf(base.members, login), parentRecord ? [layout.kindOf(parentRecord), parentRecord.values.owner] : null];
     else if (kind !== "live") {
       const confirming = draft.confirm?.id === id && manage && !base.readOnly;
       detail = [layout.undo.get(id)?.mode || "", manage, base.readOnly, layout.lifecycleAllowed, purgeAllowed, conflicted(record), confirming, confirming ? layout.liveReplies(record) : 0];
@@ -944,7 +956,13 @@ function renderDiscussion(parent, options = {}) {
     const avatar = node(el, "div", "orbit-discussion-avatar");
     const main = state.main = node(el, "div", "orbit-discussion-main");
     const login = record.values.owner;
-    if (kind === "pending") {
+    if (kind === "held") {
+      node(avatar, "span", "orbit-discussion-ghost").setAttribute("aria-hidden", "true");
+      const line = node(main, "div", "orbit-discussion-meta orbit-discussion-deleted orbit-discussion-held");
+      node(line, "span", "orbit-discussion-deleted-text", "This comment cannot be read on this device.");
+      node(line, "span", "orbit-discussion-held-reason", record.held.hold === "newer" ? "Written by a newer build." : "Its file needs repair.");
+      el.classList.add("is-held"); el.dataset.held = record.held.hold === "newer" ? "newer" : "repair";
+    } else if (kind === "pending") {
       buildPendingRow(state, entry, avatar, base, layout);
     } else if (kind !== "live") {
       node(avatar, "span", "orbit-discussion-ghost").setAttribute("aria-hidden", "true");
@@ -978,7 +996,7 @@ function renderDiscussion(parent, options = {}) {
     try { base.api?.renderPerson?.(avatar, login, { members: base.members }); } catch {}
     const meta = node(main, "div", "orbit-discussion-meta");
     node(meta, "span", "orbit-discussion-author-name").textContent = labelOf(base.members, login);
-    if (depth > 0 && parentRecord) node(meta, "span", "orbit-discussion-reply-to").textContent = `↳ ${layout.kindOf(parentRecord) === "live" ? labelOf(base.members, parentRecord.values.owner) : t("Deleted comment")}`;
+    if (depth > 0 && parentRecord) node(meta, "span", "orbit-discussion-reply-to").textContent = `↳ ${layout.kindOf(parentRecord) === "live" ? labelOf(base.members, parentRecord.values.owner) : t(layout.kindOf(parentRecord) === "held" ? "Unreadable comment" : "Deleted comment")}`;
     const shown = bodyFor(record.id, record.values.text);
     main.appendChild(shown.el); main.appendChild(shown.more);
     showBody(shown); state.body = shown;
@@ -995,7 +1013,7 @@ function renderDiscussion(parent, options = {}) {
     const meta = node(main, "div", "orbit-discussion-meta");
     if (row.attribution) agentTags().renderAgentTags(meta, { agent: row.attribution.agent, authors: row.attribution.authors, members, className: "orbit-discussion-agent" });
     else node(meta, "span", "orbit-discussion-author-name").textContent = labelOf(members, login);
-    if (depth > 0 && parentRecord) node(meta, "span", "orbit-discussion-reply-to").textContent = `↳ ${layout.kindOf(parentRecord) === "live" ? labelOf(members, parentRecord.values.owner) : t("Deleted comment")}`;
+    if (depth > 0 && parentRecord) node(meta, "span", "orbit-discussion-reply-to").textContent = `↳ ${layout.kindOf(parentRecord) === "live" ? labelOf(members, parentRecord.values.owner) : t(layout.kindOf(parentRecord) === "held" ? "Unreadable comment" : "Deleted comment")}`;
     const at = createdAt(record);
     if (at && Number.isFinite(Date.parse(at))) {
       const time = node(meta, "time", "orbit-discussion-time"); time.dateTime = at;
@@ -1186,6 +1204,7 @@ function renderDiscussion(parent, options = {}) {
   function refreshToggle(api, list) {
     let total = 0;
     try { total = list ? list.filter(record => !record.values.deleted).length : topicCount(api, topicKind, topicId); } catch { total = 0; }
+    if (list) { const ids = new Set(list.map(record => record.id)); total += heldEntries(api).filter(entry => !ids.has(entry.id)).length; }
     total += pendingPosts().filter(entry => entry.state === "pending" && !entry.recordId).length;
     count = total;
     if (toggle.getAttribute("aria-expanded") !== String(expanded)) toggle.setAttribute("aria-expanded", String(expanded));
