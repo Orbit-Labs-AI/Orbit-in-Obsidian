@@ -416,11 +416,12 @@ describe("journal writes: pending records, atomic admin edits and settled writes
     actor = "admin";
     const write = vault.adapter.write;
     vault.adapter.write = async (file, text) => {
-      if (file.includes("/log/events/")) throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC" });
+      if (file.includes("/log/events/") || file.includes("/log/staging/event-")) throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC" });
       return write(file, text);
     };
     await assert.rejects(journal.mutate("task", id, { editors: ["bob"] }), /ENOSPC/);
     assert.deepEqual(vault.under("/log/admin/"), []);
+    assert.deepEqual(vault.under("/log/staging/"), []);
     vault.adapter.write = write;
     await journal.refresh();
     assert.deepEqual(journal.get("task", id).values.editors, []);
@@ -428,7 +429,7 @@ describe("journal writes: pending records, atomic admin edits and settled writes
 
   it("mutate hands onPending the projected record before the event file is written", async () => {
     const vault = memoryVault(), order = [];
-    vault.hooks.afterWrite = (file) => order.push(file.includes("/log/events/") ? "event written" : "other write");
+    vault.hooks.afterWrite = (file) => order.push(file.includes("/log/events/") || file.includes("/log/staging/event-") ? "event written" : "other write");
     const journal = journalOn(vault, { storeEvents: true });
     await journal.refresh();
     let pending = null;

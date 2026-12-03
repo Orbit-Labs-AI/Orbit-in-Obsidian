@@ -1370,40 +1370,36 @@ class Journal {
     await beforeWrite?.();
     for (const plan of plans) plan.recheck(true);
     const written = await this.unpack([...new Set(plans.flatMap((plan) => touchKeys(plan.kind, plan.id, plan.values)))]);
-    for (const plan of plans) written.push(...await this.writePlan(plan, base));
+    for (const plan of plans) written.push(...await this.writePlan(plan));
     return this.settleWrite(written, () => this.get(last.kind, last.id), pending);
   }
-  async writePlan({ event, receipt, extFlag, companion, path, body }, base) {
+  async writePlan({ event, receipt, extFlag, companion, path, body }) {
     const written = [];
-    if (companion) {
-      await this.ensureFolder(parentOf(companion.path));
-      assertPhysicalPath(base, companion.path);
-      ensure(!await this.adapter.exists(companion.path), UUID_COLLISION);
-      await this.adapter.write(companion.path, companion.body);
-      written.push(companion.path);
-    }
-    if (receipt) {
-      const receiptPath = recordAt("admin", event.id, event.at);
-      await this.ensureFolder(parentOf(receiptPath));
-      assertPhysicalPath(base, receiptPath);
-      ensure(!await this.adapter.exists(receiptPath), UUID_COLLISION);
-      try { await this.adapter.write(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`); }
-      catch (error) { await this.removeQuietly(written); throw error; }
-      written.push(receiptPath);
-    }
-    if (extFlag) {
-      const extPath = `${FLAGS_OF()}/${extFlag.id}.json`;
-      await this.ensureFolder(FLAGS_OF());
-      assertPhysicalPath(base, extPath);
-      ensure(!await this.adapter.exists(extPath), UUID_COLLISION);
-      try { await this.adapter.write(extPath, `${JSON.stringify(extFlag, null, 2)}\n`); }
-      catch (error) { await this.removeQuietly(written); throw error; }
-      written.push(extPath);
-    }
-    try { await this.adapter.write(path, body); }
-    catch (error) { await this.removeQuietly(written); throw error; }
-    written.push(path);
+    try {
+      if (companion) await this.stageWrite("provenance", companion.path, companion.body, written);
+      if (receipt) await this.stageWrite("receipt", recordAt("admin", event.id, event.at), `${JSON.stringify(receipt, null, 2)}\n`, written);
+      if (extFlag) await this.stageWrite("flag", `${FLAGS_OF()}/${extFlag.id}.json`, `${JSON.stringify(extFlag, null, 2)}\n`, written);
+      await this.stageWrite("event", path, body, written);
+    } catch (error) { await this.removeQuietly(written); throw error; }
     return written;
+  }
+  async stageWrite(kind, path, body, written) {
+    const base = this.adapter.getBasePath?.();
+    await this.ensureFolder(parentOf(path));
+    assertPhysicalPath(base, path);
+    ensure(!await this.adapter.exists(path), UUID_COLLISION);
+    if (typeof this.adapter.rename !== "function") {
+      try { await this.adapter.write(path, body); }
+      catch (error) { await this.removeQuietly([path]); throw error; }
+      written.push(path);
+      return;
+    }
+    const folder = place("staging"), temporary = `${folder}/${kind}-${path.slice(path.lastIndexOf("/") + 1)}.tmp`;
+    await this.ensureFolder(folder);
+    assertPhysicalPath(base, temporary);
+    try { await this.adapter.write(temporary, body); await this.adapter.rename(temporary, path); }
+    catch (error) { await this.removeQuietly([temporary]); throw error; }
+    written.push(path);
   }
   async removeQuietly(files) {
     for (const path of files) { try { await this.adapter.remove?.(path); } catch {} }
@@ -1809,9 +1805,19 @@ class Journal {
     return { id, events: body.events, files: [bodyPath, indexPath] };
   }
   async removeTemporary(now) {
-    if (!await this.adapter.exists(PACKS_OF())) return 0;
-    const base = this.adapter.getBasePath?.();
+    const base = this.adapter.getBasePath?.(), staging = place("staging");
     let removed = 0;
+    if (await this.adapter.exists(staging)) {
+      for (const path of (await this.adapter.list(staging)).files) {
+        if (!/^(?:event|receipt|flag|provenance)-[0-9a-f-]{36}\.json\.tmp$/.test(path.slice(staging.length + 1))) continue;
+        const info = await this.statOf(path);
+        if (!info || !(now - info.mtime > DAY)) continue;
+        assertPhysicalPath(base, path);
+        await this.adapter.remove(path);
+        removed++;
+      }
+    }
+    if (!await this.adapter.exists(PACKS_OF())) return removed;
     for (const path of (await this.adapter.list(PACKS_OF())).files) {
       if (!/^[0-9a-f-]{36}(?:\.index)?\.json\.tmp$/.test(path.slice(PACKS_OF().length + 1))) continue;
       const info = await this.statOf(path);

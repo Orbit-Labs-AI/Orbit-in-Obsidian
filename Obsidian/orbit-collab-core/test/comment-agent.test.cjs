@@ -216,3 +216,28 @@ test("an agent writes with its operator's rights and never more: a page the oper
   await bob.journal.refresh();
   await assert.rejects(bob.comments.reply({ threadId: own.id, text: "x", agent: AGENT, expectedHeads: own.heads }), /edit|permission|owner/i);
 });
+
+test("AUD-08: an event write that fails halfway leaves no partial event, provenance or staging file, and the journal stays loadable", async () => {
+  const vault = sharedVault({ "Notes/plan.md": PLAN }), alice = device(vault);
+  await alice.workspace.scan();
+  const write = vault.adapter.write;
+  vault.adapter.rename = async (from, to) => { const raw = vault.files.get(from); vault.files.delete(from); vault.objects.delete(from); vault.put(to, raw); };
+  try {
+    const ok = await alice.comments.post({ path: "Notes/plan.md", selector: { quote: "We ship on Friday." }, text: "first", agent: AGENT });
+    assert.ok(ok.id);
+    vault.adapter.write = async (file, raw) => {
+      if (file.endsWith(".tmp") && file.includes("event-")) { await write(file, raw.slice(0, 25)); throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" }); }
+      return write(file, raw);
+    };
+    await assert.rejects(alice.comments.post({ path: "Notes/plan.md", selector: { quote: "The build may slip." }, text: "second", agent: AGENT }), /ENOSPC/);
+  } finally { vault.adapter.write = write; }
+  const files = [...vault.files.keys()];
+  assert.deepEqual(files.filter(file => file.endsWith(".tmp")), []);
+  assert.equal(files.filter(file => file.includes("provenance")).length, 1);
+  const partial = files.filter(file => /\/events\//.test(file)).filter(file => { try { JSON.parse(vault.files.get(file)); return false; } catch { return true; } });
+  assert.deepEqual(partial, []);
+  const fresh = device(vault);
+  await fresh.journal.refresh();
+  assert.deepEqual(fresh.journal.errors(), []);
+  assert.equal(fresh.journal.list("comment").length, 1);
+});
