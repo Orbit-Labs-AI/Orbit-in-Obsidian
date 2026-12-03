@@ -36,7 +36,7 @@ extendStrings({
       storeFolder: (section, folder) => `${section}, like its folder ${folder}: the Team edition of Orbit in Obsidian keeps its shared records there, and that folder is always listed in ${section}.`,
     },
     switcherTeamExample: 'Orbit Labs today',
-    historyIntro: 'Changes are recorded one file per device and month: in the Orbit store (log/explorer) when the vault has one, else in .split-explorer-history at the vault root. Git shares them like any other file, so every device can undo a change or restore an earlier split. Each device removes its own files older than three months; saved splits with a name are kept.',
+    historyIntro: 'Changes are recorded one file per device and month: in the Orbit collaboration store (log/explorer) when the vault has one, else in .split-explorer-history at the vault root. Git shares them like any other file, so every device can undo a change or restore an earlier split. Each device removes its own files older than three months; saved splits with a name are kept.',
   },
   zh: {
     topOnly: (who) => (who ? `一级文件夹由维护者管理，请联系 ${who}` : '一级文件夹由维护者管理。'),
@@ -71,7 +71,7 @@ extendStrings({
       storeFolder: (section, folder) => `${section}，跟随所在文件夹 ${folder}：Orbit in Obsidian 团队协作版在那里保存共享记录，该文件夹总是列在${section}区。`,
     },
     switcherTeamExample: '今天的 Orbit Labs',
-    historyIntro: '更改按设备和月份各记一个文件：仓库有 Orbit 存储时记在其中的 log/explorer，否则记在仓库根目录的 .split-explorer-history。Git 会像对待其他文件一样同步它们，因此每台设备都能撤销更改或恢复以前的分区。每台设备会删除自己三个月前的文件，有名称的已保存分区会保留。',
+    historyIntro: '更改按设备和月份各记一个文件：仓库有 Orbit 协作存储时记在其中的 log/explorer，否则记在仓库根目录的 .split-explorer-history。Git 会像对待其他文件一样同步它们，因此每台设备都能撤销更改或恢复以前的分区。每台设备会删除自己三个月前的文件，有名称的已保存分区会保留。',
   },
 });
 
