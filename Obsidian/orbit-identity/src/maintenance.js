@@ -315,6 +315,7 @@ const FINDING_TEXT = Object.freeze({
   orphan: "Records whose owner is gone", "orphan-attachment": "Attachments that no note or canvas uses", cycle: "Chains of tasks that lead to no live document",
   leak: "Items whose documents were archived or deleted elsewhere", "stale-operation": "Operations left planned for more than 7 days",
   "partial-operation": "Operations that ended with problems", "unreadable-operation": "Operation records that could not be read",
+  "orphan-provenance": "Provenance records whose journal record is gone",
 });
 
 class MaintenanceModal extends ReportModal {

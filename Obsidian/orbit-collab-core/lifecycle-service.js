@@ -18,6 +18,9 @@ const CANVAS_MAX_BYTES = 2097152;
 const TOPIC_MAX_CHARS = 40;
 const LINK_CACHE_MAX = 5000;
 const STALE_PLANNED_MS = 7 * 86400000;
+const BACKGROUND_SCAN_MS = 86400000;
+const PROVENANCE_SCAN_MAX = 20000;
+const PROVENANCE_GRACE_MS = 86400000;
 const TMP_STALE_MS = 86400000;
 const ACTIONS = Object.freeze(["archive", "delete"]);
 const ILLEGAL_NAME = /[\\/:*?"<>|#^[\]\x00-\x1f\x7f]+/g;
@@ -716,7 +719,13 @@ class LifecycleService {
     }
     const counts = {};
     for (const item of items) { counts[item.category] ||= { items: 0, keep: 0, archive: 0, delete: 0 }; counts[item.category].items++; counts[item.category][item.choice]++; }
-    return { action: "archive", mode: "settle", affected: items.length > 0, documents: [...gone].map(path => ({ path, state: this.exists(path) ? "archived" : "deleted" })), counts,
+    const documents = [...gone].map(path => {
+      if (!this.exists(path)) return { path, to: "", state: "deleted" };
+      let origin = path;
+      try { const steps = this.plugin.moves?.history?.(path) || []; const first = steps[0]?.from; if (first && !archivedPath(first, this.app)) origin = first; } catch {}
+      return { path: origin, to: origin === path ? "" : path, state: "archived" };
+    });
+    return { action: "archive", mode: "settle", affected: items.length > 0, documents, counts,
       items, followers: [], shared: [], attachments: { collected: [], shared: [] }, links: [], roots: [] };
   }
 
@@ -734,7 +743,7 @@ class LifecycleService {
     const named = new Set(items.map(item => item.kind + ":" + item.id));
     const supersedes = this.operations().filter(op => op.state !== "rolled-back" && op.items.some(item => named.has(item.kind + ":" + item.id))).map(op => op.id);
     const op = ops.createOperation({ id: newId(), action: "archive", actor, device: this.device(), at: new Date().toISOString(),
-      documents: impact.documents.slice(0, 5000).map(doc => ({ path: doc.path, to: "" })), items, supersedes, agent });
+      documents: impact.documents.slice(0, 5000).map(doc => ({ path: doc.path, to: doc.to || "" })), items, supersedes, agent });
     if (this.applying) throw new Error(t("Orbit is already archiving or deleting documents. Please wait."));
     this.applying = (async () => { await this.writeOp(op); return this.run(op); })();
     try { return { dryRun: false, impact, operation: await this.applying }; } finally { this.applying = null; }
@@ -754,11 +763,36 @@ class LifecycleService {
       if (op.state === "partial") findings.push({ type: "partial-operation", operation: op.id, device: op.device, at: op.at, errors: op.errors.length, written: "person" });
     }
     for (const [path, reason] of this.problems) findings.push({ type: "unreadable-operation", path, reason, written: "derived" });
+    findings.push(...await this.provenanceOrphans(now));
     const counts = {};
     for (const finding of findings) counts[finding.type] = (counts[finding.type] || 0) + 1;
     span?.end?.({ findings: findings.length, ...counts });
     const describeKey = key => { const node = graph.nodes.get(key); return node ? { title: node.title, owner: node.owner, source: node.home?.path || "" } : {}; };
     return { at: new Date(now).toISOString(), counts, findings: findings.map(finding => finding.key ? { ...finding, ...describeKey(finding.key) } : finding) };
+  }
+
+  async provenanceOrphans(now = Date.now()) {
+    const adapter = this.app.vault.adapter, root = place("provenance"), journal = this.plugin.journal, out = [];
+    if (!journal || typeof adapter?.list !== "function") return out;
+    try {
+      if (!await adapter.exists(root)) return out;
+      const files = [];
+      for (const folder of (await adapter.list(root)).folders) {
+        if (!monthFolder(nameOf(folder))) continue;
+        for (const path of (await adapter.list(folder)).files) if (/\.json$/.test(path)) files.push(path);
+        if (files.length >= PROVENANCE_SCAN_MAX) break;
+      }
+      const read = async path => {
+        try {
+          const value = JSON.parse(await adapter.read(path));
+          if (!value || typeof value.entity !== "string" || typeof value.entityId !== "string" || !(now - Date.parse(value.at) > PROVENANCE_GRACE_MS)) return;
+          if (journal.get?.(value.entity, value.entityId) || journal.isCold?.(value.entity, value.entityId) || journal.hidden?.(value.entity, value.entityId)) return;
+          out.push({ type: "orphan-provenance", path, kind: value.entity, id: value.entityId, written: "derived" });
+        } catch {}
+      };
+      for (let at = 0; at < files.length && at < PROVENANCE_SCAN_MAX; at += READ_BATCH) await Promise.all(files.slice(at, at + READ_BATCH).map(read));
+    } catch {}
+    return out;
   }
 
   async collect({ dryRun = true } = {}) {
@@ -783,6 +817,18 @@ class LifecycleService {
     for (const path of temporary) { try { await this.app.vault.adapter.remove(path); removed++; } catch {} }
     this.logger()?.info?.("lifecycle.collect", { positions, temporary: removed, left: plan.kept });
     return { dryRun: false, positions, temporary: removed, left: plan.kept };
+  }
+
+  async backgroundScan() {
+    const key = "orbit-lifecycle-scan:" + (this.actor() || "");
+    let last = 0;
+    try { last = Number(this.app.loadLocalStorage?.(key)) || 0; } catch { last = 0; }
+    if (Date.now() - last < BACKGROUND_SCAN_MS) return null;
+    try { this.app.saveLocalStorage?.(key, String(Date.now())); } catch {}
+    this.summaryValue = null;
+    const summary = await this.summary();
+    const collected = await this.collect({ dryRun: false });
+    return { summary, collected };
   }
 
   async summary() {

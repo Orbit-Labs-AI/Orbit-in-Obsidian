@@ -105,4 +105,5 @@ module.exports = {
   "Review {count} item(s)": "处理 {count} 个条目",
   "Collect derived data": "回收派生数据",
   "Working…": "处理中…",
+  "Provenance records whose journal record is gone": "所属日志记录已不存在的来源记录",
 };

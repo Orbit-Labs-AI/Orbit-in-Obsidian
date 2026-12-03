@@ -335,7 +335,7 @@ function scan(graph, { facts = {} } = {}) {
   for (const component of stronglyConnected(graph, dependentOnChain)) findings.push(Object.freeze({ type: "cycle", keys: Object.freeze(component) }));
   for (const [key, reason] of state.dead) {
     const node = graph.nodes.get(key);
-    if (!node || node.state !== "active" || reason === "inactive" || reason === "owner") continue;
+    if (!node || node.state !== "active" || reason === "inactive" || reason === "owner" || reason === "home") continue;
     const refs = pointersOf(node);
     if (refs.length && refs.every(ref => !graph.docs.has(ref) || graph.docs.get(ref).state === "missing")) continue;
     findings.push(Object.freeze({ type: "leak", key, kind: node.kind, id: node.id, reason, written: node.written, owner: node.owner || node.incharge }));

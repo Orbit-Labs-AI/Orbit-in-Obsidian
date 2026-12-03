@@ -455,6 +455,7 @@ class OrbitIdentityPlugin extends Plugin {
       const live = require("../../orbit-collab-core/link-status").liveLinkExtension({ stateOf });
       if (live && !this.disposed) { this.liveLinks = live; this.linkExtensions.push(live.extension); this.app.workspace.updateOptions?.(); }
       this.app.workspace.trigger("orbit-references:changed", {});
+      if (!this.disposed) void service.backgroundScan().catch(error => this.logger?.warn?.("lifecycle.background-scan-failed", { error: error?.name || "Error" }));
     }, { priority: "idle", label: "identity:lifecycle-operations", signal }).catch(error => this.logger?.warn?.("lifecycle.start-failed", { error: error?.name || "Error" }));
   }
 
