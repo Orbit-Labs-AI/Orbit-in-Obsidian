@@ -146,11 +146,17 @@ class HistoryStore {
   constructor(adapter, { cache = "", logger = null } = {}) {
     this.adapter = adapter; this.loose = new Map(); this.packs = new Map(); this.bodies = new Map(); this.problems = new Map(); this.lock = Promise.resolve();
     this.cachePath = typeof cache === "string" ? cache : ""; this.cached = null; this.cacheTimer = null; this.logger = logger;
-    this.listedAt = 0; this.stale = true;
+    this.listedAt = 0; this.stale = true; this.revision = 0; this.watchers = new Set();
   }
-  invalidate(path) { if (!this.loose.get(String(path).replace(/\.tmp$/, ""))) this.stale = true; }
+  subscribe(watcher) { this.watchers.add(watcher); return () => { this.watchers.delete(watcher); }; }
+  changed() {
+    this.revision++;
+    for (const watcher of [...this.watchers]) { try { watcher(); } catch (error) { this.logger?.warn?.("history.watcher-failed", { error: error?.message }); } }
+  }
+  invalidate(path) { if (!this.loose.get(String(path).replace(/\.tmp$/, ""))) { this.stale = true; this.changed(); } }
   added(file, record) {
     if (this.listedAt && !recordProblem(record, baseName(file).slice(0, -".json".length))) { this.loose.set(file, { ...entryOf(record), observedBy: record.observedBy, file }); this.saveCacheSoon(); }
+    this.changed();
   }
   async loadCache() {
     if (this.cached) return this.cached;

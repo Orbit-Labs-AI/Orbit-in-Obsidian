@@ -482,7 +482,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     };
     const provided = this.provided ? this.provided.rows(actor) : { todo: [], activity: [] };
     const all = [...rows.filter(row => !frozen(row)), ...conflicts, ...releases, ...provided.todo];
-    const signature = JSON.stringify(all.map(row => [row.id, row.acknowledged === true, row.title, row.reason, row.due || ""]));
+    const signature = JSON.stringify(all.map(row => [row.id, row.acknowledged === true, row.title, row.reason, row.due || "", row.since || ""]));
+    this.noteSince?.(all);
     (this.providedActivityOf ||= new WeakMap()).set(all, provided.activity);
     return { api, actor, rows: all, providedActivity: provided.activity, signature };
   }
