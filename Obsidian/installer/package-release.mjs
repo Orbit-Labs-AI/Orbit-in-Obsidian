@@ -9,7 +9,7 @@ import { BUILD_FILES, CHECKSUMS_FILE, CRLF_FILES, DEFAULT_EDITION, EDITIONS, EXE
 
 const installerDir = path.dirname(fileURLToPath(import.meta.url));
 const obsidianRoot = path.resolve(installerDir, "..");
-const USAGE = "Usage: node package-release.mjs --out <folder> [--label <version>] [--from <folder of built plugins>] [--edition team]";
+const USAGE = "Usage: node package-release.mjs --out <folder> [--label <version>] [--from <folder of built plugins>] [--edition team|personal]";
 const LABEL = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 const DOS_TIME = 0;
 const DOS_DATE = (2026 - 1980) << 9 | 1 << 5 | 1;
@@ -105,8 +105,21 @@ function pluginSource(from, id, edition) {
   return null;
 }
 
-function installerText(name) {
-  const text = readFileSync(path.join(installerDir, name), "utf8").replace(/\r\n/g, "\n");
+const DEFAULT_EDITION_LINES = Object.freeze({
+  "install.sh": [/^EDITION_DEFAULT="[a-z]+"$/m, name => `EDITION_DEFAULT="${name}"`],
+  "install.ps1": [/^  \[string\]\$Edition = '[a-z]+',$/m, name => `  [string]$Edition = '${name}',`],
+});
+
+function withDefaultEdition(name, text, editionName) {
+  const rule = DEFAULT_EDITION_LINES[name];
+  if (!rule) return text;
+  const [pattern, line] = rule;
+  if ((text.match(new RegExp(pattern.source, "gm")) || []).length !== 1) throw new Error(`${name} must name its default edition on exactly one line`);
+  return text.replace(pattern, () => line(editionName));
+}
+
+export function installerText(name, editionName = DEFAULT_EDITION) {
+  const text = withDefaultEdition(name, readFileSync(path.join(installerDir, name), "utf8").replace(/\r\n/g, "\n"), editionName);
   return CRLF_FILES.includes(name) ? text.replace(/\n/g, "\r\n") : text;
 }
 
@@ -128,9 +141,9 @@ export function packageRelease({ out, label, from = "", edition: editionName = D
     const entries = [{ name: `${id}/` }, ...BUILD_FILES.map(name => ({ name: `${id}/${name}`, data: readFileSync(path.join(folder, name)) }))];
     assets.set(`${id}-${label}.zip`, zipArchive(entries));
   }
-  for (const name of INSTALLER_FILES) assets.set(name, Buffer.from(installerText(name), "utf8"));
+  for (const name of INSTALLER_FILES) assets.set(name, Buffer.from(installerText(name, editionName), "utf8"));
   for (const [bundle, names] of Object.entries(INSTALLER_BUNDLES)) {
-    assets.set(bundle, zipArchive(names.map(name => ({ name, data: Buffer.from(installerText(name), "utf8"), mode: EXECUTABLE_FILES.includes(name) ? EXECUTABLE_MODE : FILE_MODE }))));
+    assets.set(bundle, zipArchive(names.map(name => ({ name, data: Buffer.from(installerText(name, editionName), "utf8"), mode: EXECUTABLE_FILES.includes(name) ? EXECUTABLE_MODE : FILE_MODE }))));
   }
   mkdirSync(target, { recursive: true });
   const sums = [];

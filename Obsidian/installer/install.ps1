@@ -22,6 +22,14 @@ $Editions = [ordered]@{
     Product = 'Orbit Collab'
     TagPrefix = 'orbit-collab-v'
     Plugins = @('orbit-identity', 'orbit-board', 'orbit-decisions', 'orbit-comments', 'orbit-notify', 'orbit-sync', 'orbit-projects', 'orbit-tweet-card', 'orbit-split-explorer', 'orbit-diagrams')
+    Refuses = @()
+  }
+  personal = [ordered]@{
+    Repo = 'Orbit-Labs-AI/Orbit-Tools'
+    Product = 'Orbit Personal'
+    TagPrefix = 'orbit-personal-v'
+    Plugins = @('orbit-personal', 'orbit-board', 'orbit-notify', 'orbit-split-explorer', 'orbit-pdf')
+    Refuses = @('orbit-identity', 'orbit-sync', 'orbit-decisions', 'orbit-comments', 'orbit-projects')
   }
 }
 $BuildFiles = @('main.js', 'manifest.json', 'styles.css')
@@ -278,7 +286,7 @@ $enabledFile = ''
 try {
   if (-not $Editions.Contains($Edition)) { Stop-Install ("Unknown edition $Edition (known: " + (($Editions.Keys) -join ', ') + ').') }
   $info = $Editions[$Edition]
-  $Repo = $info.Repo; $Product = $info.Product; $TagPrefix = $info.TagPrefix; $Plugins = $info.Plugins
+  $Repo = $info.Repo; $Product = $info.Product; $TagPrefix = $info.TagPrefix; $Plugins = $info.Plugins; $Refuses = @($info.Refuses)
   if ($Version -ne 'latest' -and $Version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { Stop-Install 'The version must look like 0.1.0 or 0.1.0-dev.18, or be latest.' }
   if (-not $ApiBase.StartsWith('https://') -or -not $WebBase.StartsWith('https://')) { Stop-Install 'Only HTTPS addresses are allowed.' }
   if ($ApiBase -ne $ApiDefault -or $WebBase -ne $WebDefault) { Write-Host "Orbit installer: using the release addresses $ApiBase and $WebBase (ORBIT_INSTALL_API, ORBIT_INSTALL_WEB)." }
@@ -291,6 +299,10 @@ try {
   $enabledFile = Join-Path $configDir 'community-plugins.json'
   Assert-VaultPaths
   $teamReason = Get-TeamVaultReason $vaultPath
+  if ($teamReason -and $Edition -ne 'team') { Stop-Install "This is a team vault ($teamReason): $Product is for one person's vault and is never mixed with Orbit Collab. Nothing was changed." }
+  foreach ($id in $Refuses) {
+    if (Test-Path -LiteralPath (Join-Path $pluginsDir $id)) { Stop-Install "This vault has the plugin $id, which belongs to Orbit Collab (or, as orbit-identity, to Orbit Personal 0.0.1, which the install.mjs of its release updates); $Product is never mixed with it. Nothing was changed." }
+  }
   if ($teamReason) {
     if ($Uninstall) { Stop-Install "This is a team vault ($teamReason): Orbit Sync shares its plugins with the whole team, so the installer removes nothing here; a maintainer changes the team's plugins for everyone. Nothing was changed." }
     if (-not $TeamVault) { Stop-Install "This is a team vault ($teamReason): Orbit Sync brings the team's plugins and keeps every device on the team's build. Nothing was changed. A maintainer who means to replace the team's builds here passes -TeamVault." }
