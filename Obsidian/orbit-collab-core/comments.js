@@ -1034,8 +1034,9 @@ class CommentsService {
     for (const root of roots) {
       const path = this.threadPath(root.id), location = this.location(root.id), source = await textOf(location.status === "attached" || location.fallback ? path : "");
       const usable = source.text !== null && source.key === location.documentHash ? source : { text: null, key: "" };
-      models.push(readModel().threadModel(root, replies.get(root.id), { path, location, text: usable.text, textKey: usable.key, mode: this.extensionOf(root)?.range?.mode || "text",
-        reactionsOf: id => this.reactions(id), document: this.documentOfThread(root, path, location, states), held: this.heldIn("document", root.id) }));
+      const document = this.documentOfThread(root, path, location, states), shown = location.status !== "attached" && document.path && document.path !== path ? document.path : path;
+      models.push(readModel().threadModel(root, replies.get(root.id), { path: shown, location, text: usable.text, textKey: usable.key, mode: this.extensionOf(root)?.range?.mode || "text",
+        reactionsOf: id => this.reactions(id), document, held: this.heldIn("document", root.id) }));
     }
     return models;
   }
