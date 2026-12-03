@@ -2,7 +2,7 @@
 
 const { t } = require("../runtime/i18n");
 const { chip } = require("../ui/controls");
-const { archivedPath } = require("../storage/vault-paths");
+const archivedNote = (path, app) => require("./comment-anchor").archivedNote(path, app);
 const { documentLifecycle, deletedDocument, documentEvents } = require("./notification-links");
 
 const RESTORED_SHOWN_MS = 7 * 86400000;
@@ -26,7 +26,7 @@ function referencesOf(app) {
 
 const nfc = path => (typeof path === "string" ? path.normalize("NFC") : "");
 const exists = (app, path) => { try { return Boolean(app?.vault?.getAbstractFileByPath?.(path)); } catch { return false; } };
-const leftArchive = (app, entry) => entry.event === "restored" || (entry.event === "moved" && archivedPath(entry.path, app) && !archivedPath(entry.to || "", app));
+const leftArchive = (app, entry) => entry.event === "restored" || (entry.event === "moved" && archivedNote(entry.path, app) && !archivedNote(entry.to || "", app));
 
 function restoreIndex(references) {
   const index = new Map();
@@ -61,7 +61,7 @@ function documentStates(app, { now = Date.now() } = {}) {
   };
   const resolve = (path, hops) => {
     if (exists(app, path)) {
-      if (archivedPath(path, app)) return { state: "archived", path };
+      if (archivedNote(path, app)) return { state: "archived", path };
       const back = restoredAt(path);
       return back ? { state: "restored", path, at: back.at, by: back.by } : { state: "live", path };
     }

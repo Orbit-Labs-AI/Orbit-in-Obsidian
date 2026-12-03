@@ -36,6 +36,8 @@ Modules without a plugin at hand (the thread view, the sidebar, the popover, the
 | `touches(detail)` | no | false when a `store.records` change cannot touch comments | the store layout's record keys and places | absent |
 | `carriesPayload(event, detail)` | no | true when a legacy event carries the bus's payload | the journal's and workspace's fields | absent |
 | `archived(path, app)`, `hidden(path)` | no | an archived or hidden note gets no margin, marks or page buttons | the store layout's rules | absent (`false`) |
+| `excluded(path)` | no | true when the edition refuses comments on a note because of its folders: no anchor, no comment, an agent is refused | the folders archive, archives, archived, private, 归档, 私有 and 私人 at any depth | absent |
+| `store` | no | the edition's store folder or folders; without `excluded` they are the only folders refused | absent (it gives `excluded`) | its store folder |
 | `start(plugin)`, `stop(plugin)` | no | at the start of `onload`, in `onunload` | (hooks) | open and close the store |
 | `connect(plugin)` | no | registers the comment service with its host; sets `plugin.service` and `plugin.unregister` | (hook `ensureProvider`) | absent |
 | `settingsTab(plugin)` | no | a settings tab or `null` | (hook) | absent |
@@ -60,6 +62,8 @@ Modules without a plugin at hand (the thread view, the sidebar, the popover, the
 | `range-denied` | Only members who may edit the document can change a comment's range. | The range of this comment cannot be changed here. |
 
 The refusals (`owner-only-*`, `deleter-only-restore`, `range-denied`, `service-missing`) are thrown as messages and translated where they are shown, which is why `text` returns the source text. An edition that gives `text` needs the core defaults only for the keys it leaves out; its catalogs translate what it returns.
+
+The anchor rule (orbit-core/collab/comment-anchor.js: `commentPath`, `excludedNote`, `archivedNote`), the hints, the service's refusal of an agent and the page states (orbit-core/collab/document-state.js) ask the installed edition: `excluded` decides which notes take comments, `archived` which are archived. A bundle with no installed edition (the Team's plugins without the comment interface) keeps the Team's rule. Install the edition (`useEdition`, or `super.onload()`) before the store reads its records.
 
 ## The comment API (`adapter.service(app)`)
 

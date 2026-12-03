@@ -44,6 +44,10 @@ function archivedPath(path, app = null) {
   try { return app?.metadataCache?.isUserIgnored?.(path) === true; } catch { return false; }
 }
 
+function excludedFolderPath(path) {
+  return typeof path === "string" && path.split("/").some(part => EXCLUDED_FOLDER_SEGMENT.test(part));
+}
+
 function hiddenPath(path) {
   return typeof path === "string" && path.split("/").some(part => part.startsWith("."));
 }
@@ -54,12 +58,13 @@ function protectedPath(path, { extraProtectedPrefixes = [] } = {}) {
   return extraProtectedPrefixes.some(prefix => within(path, prefix));
 }
 
-function safePath(path, extension = "md") {
+function safePath(path, extension = "md", { excluded } = {}) {
   return typeof path === "string" && path.length > 0 && path.length <= 1024 && path === path.trim()
     && (!extension || path.toLowerCase().endsWith(`.${extension}`))
     && !/[\\:*?"<>|\u0000-\u001f\u007f#]/.test(path)
     && path.split("/").every(part => part && part === part.trim() && !part.startsWith(".") && !part.endsWith(".")
-      && !EXCLUDED_FOLDER_SEGMENT.test(part));
+      && (excluded !== undefined || !EXCLUDED_FOLDER_SEGMENT.test(part)))
+    && !(typeof excluded === "function" && excluded(path));
 }
 
 function vaultRelative(path) {
@@ -243,6 +248,7 @@ module.exports = {
   normalizePath,
   within,
   archivedPath,
+  excludedFolderPath,
   hiddenPath,
   protectedPath,
   safePath,
