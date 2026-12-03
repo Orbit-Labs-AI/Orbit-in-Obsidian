@@ -19,6 +19,7 @@ const changes = require("../../../../orbit-core/collab/changes");
 const { historyCapability } = require("./history-source");
 const { CommentService } = require("./comment-service");
 const { GuideService, GUIDE_VALUES } = require("./guide");
+const { CommentInterface, PersonalComments } = require("./comment-interface");
 const maintenance = () => require("./maintenance");
 
 registerCatalogs([
@@ -29,6 +30,7 @@ registerCatalogs([
   require("../../../../orbit-core/locales/personal/ui-dialogs"),
   require("../../../../orbit-core/locales/personal/history"),
   require("../../../../orbit-core/locales/personal/guide"),
+  require("../../../../orbit-core/locales/personal/comments-ui"),
   require("../../../../orbit-core/locales/shared/controls"),
 ]);
 
@@ -46,6 +48,13 @@ function textWidthSettingsFrom(value) {
       ? value.textWidthSliderLength : defaults.textWidthSliderLength,
   };
 }
+function commentSettings(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const out = {};
+  for (const key of ["margin", "marginAutoFold"]) if (typeof value[key] === "boolean") out[key] = value[key];
+  if (Number.isFinite(value.marginWidth)) out.marginWidth = value.marginWidth;
+  return Object.keys(out).length ? out : null;
+}
 function settingsFrom(data) {
   const value = data && typeof data === "object" && !Array.isArray(data) ? data : {};
   return {
@@ -53,6 +62,7 @@ function settingsFrom(data) {
     remindersEnabled: typeof value.remindersEnabled === "boolean" ? value.remindersEnabled : true,
     ...textWidthSettingsFrom(value),
     ...(GUIDE_VALUES.includes(value.guide) ? { guide: value.guide } : {}),
+    ...(commentSettings(value.comments) ? { comments: commentSettings(value.comments) } : {}),
   };
 }
 function scopePatch(args) {
@@ -82,6 +92,7 @@ class OrbitPersonalPlugin extends Plugin {
 
     this.workspaceService = new WorkspaceService(this);
     this.commentService = new CommentService(this);
+    this.commentInterface = new CommentInterface(this);
     this.reminderService = new ReminderService(this);
     this.reviewService = new ReviewService(this);
     this.guide = new GuideService(this);
@@ -117,6 +128,7 @@ class OrbitPersonalPlugin extends Plugin {
     this.settingTab = new PersonalSettingsTab(this.app, this);
     this.addSettingTab(this.settingTab);
     this.registerCommands();
+    this.commentsView = this.addChild(new PersonalComments(this));
 
     this.app.workspace.onLayoutReady(() => {
       if (this.disposed || this.layoutReady) return;
@@ -129,7 +141,7 @@ class OrbitPersonalPlugin extends Plugin {
         void this.commentService.store.fileChanged(oldPath, true).then(() => this.commentService.store.fileChanged(file?.path));
         void this.commentService.moved(file, oldPath).catch(error => this.logger?.warn?.("comments.move-failed", { error: error?.name || "Error" }));
       }));
-      void this.commentService.start().catch(error => this.logger?.warn?.("comments.load-failed", { error: error?.name || "Error" }));
+      void this.commentService.start().then(() => { if (!this.disposed) this.commentInterface.start(); }).catch(error => this.logger?.warn?.("comments.load-failed", { error: error?.name || "Error" }));
       this.registerEvent(this.app.workspace.on("orbit-workspace:changed", () => this.quarantineIssue()));
       this.textWidth?.start();
       void this.start();
@@ -516,6 +528,7 @@ class OrbitPersonalPlugin extends Plugin {
     this.reminderService?.dispose();
     this.workspaceService?.dispose();
     this.reviewService?.dispose?.();
+    this.commentInterface?.dispose();
     this.commentService?.dispose();
     this.guide?.dispose();
     for (const dialog of [...this.dialogs]) dialog.close();

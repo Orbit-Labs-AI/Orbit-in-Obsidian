@@ -23,6 +23,7 @@ export const PLUGINS = Object.freeze([
 ]);
 
 export const PROCESS_MODULES = Object.freeze({ 'orbit-personal': Object.freeze(['orbit-core/node/git-history.js']) });
+export const SHARED_STYLESHEETS = Object.freeze({ 'orbit-personal': Object.freeze(['orbit-core/comments/styles.css']) });
 export const SHARED_COLLAB_MODULES = Object.freeze({
   'orbit-notify': Object.freeze([
     'orbit-core/collab/agent-identity.js',
@@ -31,16 +32,21 @@ export const SHARED_COLLAB_MODULES = Object.freeze({
   ]),
   'orbit-personal': Object.freeze([
     'orbit-core/collab/agent-identity.js',
+    'orbit-core/collab/agent-tags.js',
     'orbit-core/collab/changes-view.js',
     'orbit-core/collab/changes.js',
     'orbit-core/collab/comment-anchor.js',
     'orbit-core/collab/comment-origin.js',
     'orbit-core/collab/comment-read-model.js',
     'orbit-core/collab/comment-records.js',
+    'orbit-core/collab/comment-render.js',
     'orbit-core/collab/comment-selector.js',
+    'orbit-core/collab/document-state.js',
     'orbit-core/collab/editing.js',
     'orbit-core/collab/excerpt.js',
     'orbit-core/collab/flash.js',
+    'orbit-core/collab/mentions.js',
+    'orbit-core/collab/notification-links.js',
     'orbit-core/collab/person-style.js',
     'orbit-core/collab/reveal.js',
     'orbit-core/collab/structure.js',
@@ -161,9 +167,15 @@ export async function buildPersonal({ toolDir, outDir = null, check = false } = 
       throw new Error(`plugins/${plugin.id}/manifest.json is ${manifest.version}; suite.json says ${suite.version}`);
     }
 
-    const stylesheet = await readFile(path.join(folder, 'styles.css'), 'utf8');
+    let stylesheet = await readFile(path.join(folder, 'styles.css'), 'utf8');
     const problem = ownRulesProblem(`plugins/${plugin.id}/styles.css`, stylesheet, kitRules);
     if (problem) throw new Error(`Plugin stylesheet carries kit rules: ${problem}`);
+    for (const shared of SHARED_STYLESHEETS[plugin.id] || []) {
+      const text = await readFile(path.join(obsidianRoot, shared), 'utf8');
+      const sharedProblem = ownRulesProblem(shared, text, kitRules);
+      if (sharedProblem) throw new Error(`Shared stylesheet carries kit rules: ${sharedProblem}`);
+      stylesheet = `${stylesheet.replace(/\n*$/, '\n')}${text}`;
+    }
 
     built.push({
       id: plugin.id,
