@@ -128,6 +128,10 @@ Object.defineProperty(exportBag, 'T', {
   enumerable: true,
   get: () => stringsCore.getT(),
 });
+Object.defineProperty(exportBag, 'sections', {
+  enumerable: true,
+  get: () => require('../../orbit-core/split-explorer/sections'),
+});
 SplitExplorerPlugin.__exports = Object.freeze(exportBag);
 
 module.exports = SplitExplorerPlugin;
