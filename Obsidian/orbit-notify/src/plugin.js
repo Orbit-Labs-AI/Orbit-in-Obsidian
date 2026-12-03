@@ -832,6 +832,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     for (const row of rows) {
       if (ids.size >= limit) break;
       if (row?.kind === "comment" && row.topicKind === "document" && typeof row.topicId === "string" && row.topicId) ids.add(row.topicId);
+      else if (row?.reminder?.kind === "document" && row.reminder.commentId && typeof row.reminder.targetId === "string" && row.reminder.targetId) ids.add(row.reminder.targetId);
     }
     const jobs = [...ids].filter(id => cache.models.get(id)?.revision !== revision).map(id => this.fetchThread(api, id));
     if (!jobs.length) return;
