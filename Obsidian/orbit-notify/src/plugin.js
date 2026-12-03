@@ -35,7 +35,8 @@ const { Navigation } = require("./navigate");
 const { Releases } = require("./releases");
 const noticesModule = () => require("./notices");
 const { BulletinView, Bulletin, BULLETIN, bulletinState } = require("./bulletin");
-const { Stats, STATS_FIELDS } = require("./stats-data");
+const { Stats } = require("./stats-data");
+const requestFields = () => require("./request-fields");
 
 const LOCAL_CATALOG = Object.freeze({
   "@All": "@所有人",
@@ -161,12 +162,6 @@ const KIND_SETTINGS = [
   ["review", "Agent page reviews", "An agent page waits for your review or re-review, or a reviewer asks for changes to your page."],
   ["agent", "Notices", "Announcements to everyone, messages to you, and your own agents' reports."],
 ];
-const REVIEW_FIELDS = ["operation", "summary", "paths", "decisions", "tasks", "key", "to", "title", "body", "days", "agent"];
-const NOTICE_FIELDS = ["operation", "to", "title", "body", "paths", "decisions", "tasks", "key", "days", "agent"];
-const NOTIFY_REQUEST_FIELDS = Object.freeze({
-  "notify.review": REVIEW_FIELDS, "notify.notice": NOTICE_FIELDS, "notify.withdraw": ["operation", "notice"], "notify.list": ["operation"], "notify.stats": STATS_FIELDS,
-  "notify.resend": ["operation", "path"], "notify.read": ["operation", "ids", "read"], "notify.archive": ["operation", "ids"], "notify.restore": ["operation", "ids"],
-});
 const PRIORITY = { urgent: ["Urgent", "red"], high: ["High", "orange"], medium: ["Medium", "yellow"], low: ["Low", "gray"] };
 const TASK_STATUS = { backlog: ["Backlog", "gray"], todo: ["To do", "gray"], "in-progress": ["In progress", "yellow"], "in-review": ["In review", "purple"], done: ["Done", "green"], canceled: ["Canceled", "gray"] };
 const VOTE_PHASE = { draft: ["Draft", "gray"], voting: ["Voting", "purple"], ended: ["Ended", "gray"], closed: ["Closed", "gray"] };
@@ -1270,6 +1265,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   async handleRequest(input) {
     if (!input || typeof input !== "object" || Array.isArray(input) || typeof input.operation !== "string") throw requestErrors().requestRefusal("Provide a JSON request object with an operation.", "INVALID_ARGUMENT");
+    const { NOTIFY_REQUEST_FIELDS } = requestFields();
     const fields = Object.hasOwn(NOTIFY_REQUEST_FIELDS, input.operation) ? NOTIFY_REQUEST_FIELDS[input.operation] : null;
     if (!fields) throw requestErrors().requestRefusal(`Unknown Orbit Notify operation: ${input.operation}`, "UNKNOWN_OPERATION");
     const unknown = Object.keys(input).filter(key => !fields.includes(key));

@@ -892,8 +892,9 @@ class SyncEngine {
     const inHead = cached ? new Set(paths.filter(path => cached.has(path))) : new Set(await this.git.fields(["ls-tree", "-r", "-z", "--name-only", "HEAD", "--", ...paths], { ok: [0, 128] }));
     const login = await this.localLogin(), now = new Date(this.clock.now()), moved = [];
     for (const path of paths) {
-      let kept = false;
-      if (inHead.has(path) && this.hooks.keepsLocal) { try { kept = (await this.hooks.keepsLocal(path)) === true; } catch { kept = false; } }
+      let kept = inHead.has(path) && this.localRolledBack.has(path);
+      if (kept) this.markSelfWrite([path], 2000);
+      else if (inHead.has(path) && this.hooks.keepsLocal) { try { kept = (await this.hooks.keepsLocal(path)) === true; } catch { kept = false; } }
       if (kept) { await this.git.run(["checkout", "HEAD", "--", path]); this.held.delete(path); continue; }
       const copy = copyPath(path, login, now), file = this.workFile(path);
       let safe = false;
@@ -1065,8 +1066,9 @@ class SyncEngine {
     if (revert.length) { this.markSelfWrite(revert, 2000); await this.git.chunked(["checkout", "HEAD"], revert); await this.hooks.afterRevert?.(revert); }
     if (unstage.length) await this.git.chunked(["rm", "--cached", "-q", "--ignore-unmatch"], unstage);
     let stage = named(filtered?.stage).filter(path => !reverting.includes(path));
-    if (signing.required && !signing.usable) {
-      const unsigned = stage.filter(path => this.hooks.signedOnly?.(path) === true);
+    const needsSigning = path => (signing.required !== false && this.hooks.signedOnly?.(path) === true) || this.hooks.signersFile?.(path) === true;
+    if (!signing.usable) {
+      const unsigned = stage.filter(needsSigning);
       if (unsigned.length) {
         stage = stage.filter(path => !unsigned.includes(path));
         for (const path of unsigned) skipped.push({ path, reason: SIGNING_HELD });
@@ -1105,7 +1107,9 @@ class SyncEngine {
       try { trailer = String((await this.hooks.commitTrailer?.(paths)) || "").trim(); } catch { trailer = ""; }
       return ["-m", commitTitle(new Date(this.clock.now()), paths.length), ...(trailer ? ["-m", trailer] : [])];
     };
-    const signFlag = signing.sign ? ["-S"] : signing.wanted && signing.ssh && !signing.usable ? ["--no-gpg-sign"] : [];
+    const signersStaged = staged.some(path => this.hooks.signersFile?.(path) === true);
+    const signFlag = signing.sign || (signing.usable && signersStaged) ? ["-S"] : signing.wanted && signing.ssh && !signing.usable ? ["--no-gpg-sign"] : [];
+    let signed = false;
     const token = randomBytes(32).toString("hex");
     const tokenFile = this.gitDir ? this.gitFile(COMMIT_TOKEN_REL.split("/").join(nodePath.sep)) : "";
     let result;
@@ -1115,11 +1119,11 @@ class SyncEngine {
         await this.fs.writeFile(tokenFile, `${token}\n`, { mode: 0o600 });
       }
       const commit = async (flags, paths) => this.git.run(["commit", "-q", ...flags, ...await messageFor(paths)], { ok: [0, 1], env: { ORBIT_SYNC_COMMIT_TOKEN: token } });
-      try { result = await commit(signFlag, staged); }
+      try { result = await commit(signFlag, staged); signed = signFlag[0] === "-S"; }
       catch (error) {
         if (signFlag[0] !== "-S" || !SIGNING_ERROR.test(`${error?.stderr || ""}\n${error?.message || ""}`)) throw error;
         this.noteSigningFailure(error);
-        const unsigned = staged.filter(path => this.hooks.signedOnly?.(path) === true);
+        const unsigned = staged.filter(needsSigning);
         if (unsigned.length) {
           await this.git.chunked(["reset", "-q"], unsigned);
           for (const path of unsigned) { this.held.add(path); skipped.push({ path, reason: SIGNING_HELD }); }
@@ -1139,7 +1143,7 @@ class SyncEngine {
     }
     const headAfter = repo ? (await this.tips(repo)).head : "";
     this.noteCommitted(own.paths);
-    try { this.hooks.afterCommit?.(staged, { before: headBefore, after: headAfter, added: own.added, modified: own.modified, deleted: own.deleted, at: this.clock.now() }); } catch {}
+    try { this.hooks.afterCommit?.(staged, { before: headBefore, after: headAfter, added: own.added, modified: own.modified, deleted: own.deleted, at: this.clock.now(), signed }); } catch {}
     this.stats.commits += 1; this.stats.files += staged.length; this.activity();
     return staged.length;
   }
@@ -1150,11 +1154,11 @@ class SyncEngine {
       for (const line of raw.split("\n")) { const at = line.indexOf(" "); if (at > 0) config[line.slice(0, at).toLowerCase()] = line.slice(at + 1).trim(); }
     } catch { return { required: false, ssh: false, wanted: false, usable: false, sign: false, failure: "" }; }
     let required = false;
-    try { required = (await this.hooks.signingRequired?.()) === true; } catch { required = false; }
+    try { const answer = await this.hooks.signingRequired?.(); required = answer === true ? true : answer === null ? null : false; } catch { required = null; }
     const ssh = String(config["gpg.format"] || "").toLowerCase() === "ssh" && Boolean(config["user.signingkey"] || config["gpg.ssh.defaultkeycommand"]);
     const wanted = String(config["commit.gpgsign"] || "").toLowerCase() === "true";
     const failing = Boolean(this.signingFailure) && this.clock.now() - this.signingFailure.at < SIGNING_RETRY_MS;
-    return { required, ssh, wanted, usable: ssh && !failing, sign: ssh && !failing && (required || wanted), failure: failing ? this.signingFailure.message : "" };
+    return { required, ssh, wanted, usable: ssh && !failing, sign: ssh && !failing && (required !== false || wanted), failure: failing ? this.signingFailure.message : "" };
   }
   noteSigningFailure(error) {
     const message = scrubCredentials(String(error?.stderr || error?.message || error || "")).split("\n").map(line => line.trim()).filter(Boolean).slice(0, 3).join(" ").slice(0, 300);

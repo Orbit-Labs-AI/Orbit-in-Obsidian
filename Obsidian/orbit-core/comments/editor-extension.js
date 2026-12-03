@@ -1,10 +1,10 @@
 "use strict";
-const { normalized, commonPrefix, commonSuffix } = require("../../orbit-collab-core/comment-anchor");
-const { stackedRanges, documentAnchors, threadOwners, underlineStyle, documentOf } = require("../../orbit-collab-core/comment-ranges");
-const { personColor } = require("../../orbit-collab-core/person-style");
-const { getLiveEditorFacet } = require("../../orbit-core/ui/live-editor");
+const { normalized, commonPrefix, commonSuffix } = require("../collab/comment-anchor");
+const { stackedRanges, documentAnchors, threadOwners, underlineStyle, documentOf } = require("./comment-ranges");
+const { personColor } = require("../collab/person-style");
+const { getLiveEditorFacet } = require("../ui/live-editor");
 const { editorRail, pickThread } = require("./margin");
-const { hiddenPath } = require("../../orbit-collab-core/markdown");
+const { hiddenPath } = require("../collab/markdown");
 
 function isLiveEditorView(view) {
   try {

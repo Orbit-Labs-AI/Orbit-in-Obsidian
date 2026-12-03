@@ -285,7 +285,7 @@ test("task, decision and document reactions share one schema and never count dup
   for (const [comment, kind, topicId] of [[doc, "document", doc.id], [decision, "decision", decisionId], [taskComment, "task", task.id]]) {
     await f.comments.react(comment.id, "like", { expectedHeads: [], expectedCommentHeads: comment.heads, ...f.comments.revision(kind, topicId) });
     const records = f.journal.list("reaction");
-    assert.equal(require("../comment-reactions").reactionSummary([...records, ...records], comment.id, "bob").like, 1);
+    assert.equal(require("../../orbit-core/comments/comment-reactions").reactionSummary([...records, ...records], comment.id, "bob").like, 1);
   }
   assert.equal(f.journal.list("reaction").length, 3); assert.equal(f.journal.list("comment").length, 3); f.comments.dispose();
 });

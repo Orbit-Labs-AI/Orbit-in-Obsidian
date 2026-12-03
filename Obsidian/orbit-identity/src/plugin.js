@@ -334,6 +334,7 @@ class OrbitIdentityPlugin extends Plugin {
         documentLifecycle: this.api.documentLifecycle,
         moves: this.api.moves,
         references: this.api.references,
+        changes: Object.freeze({ lanes: require("../../orbit-core/collab/changes-people").peopleLanes(this.app) }),
       },
     });
 
@@ -685,6 +686,7 @@ class OrbitIdentityPlugin extends Plugin {
       return true;
     } });
     this.addCommand({ id: "open-guide", name: t("Open the getting started guide"), callback: () => this.guide?.open() });
+    this.addCommand({ id: "start-tour", name: t("Show me around: a tour of the interface"), callback: () => this.guide?.startTour({ resume: true }) });
     this.addCommand({ id: "open-access", name: t("Owners and permissions of this note"), checkCallback: checking => {
       const file = this.activeMarkdownFile();
       if (!file || this.disposed || !this.access) return false;

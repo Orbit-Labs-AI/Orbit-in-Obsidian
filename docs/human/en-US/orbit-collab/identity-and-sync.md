@@ -1,6 +1,6 @@
 ---
 added: 2026-11-15
-updated: 2026-11-22
+updated: 2026-12-03
 origin: agent
 status: review
 ---
@@ -35,6 +35,14 @@ Maintainers manage the active roster through **Orbit Identity** settings or the 
 For every Markdown note, **Orbit Identity** tracks both the original creator and subsequent contributors, normalizing YAML metadata cleanly when asked while distinguishing human-authored pages from agent-drafted pages (`origin: agent`).
 
 From development build 0.1.0-dev.17, a page shows seven properties only: `added`, `updated`, `Author` (everyone who created or edited it; `agent` marks a page an agent wrote for people), `Owner` (the one person in charge, handed on by the owner or a maintainer), `Agent` (the harness and model, such as `Pi · Opus 5.5`), `Reviewer` (people) and `Types` (`State`, `Changelog`, `Log`, `Research`, `Summary`). Review progress shows as the color of the callout at the top of the page (red waiting, yellow changes requested, blue revised, green approved); the plugins keep the rest of their state to themselves. Existing pages switch to this form when a maintainer runs the one-time migration.
+
+The people properties (`Author`, `Owner`, `Reviewer`) show members by name. Choose people with the mouse, or press Enter or Tab on the property's name to reach its people control by keyboard; after a choice the focus returns there, and the field changes in place without flashing, also while a sync brings someone else's change.
+
+### First Start: the Getting Started Guide and the Tour
+
+On a member's first start, **Orbit Identity** opens **Getting started** in the main window: what Orbit Collab is, the plugins that arrived, and a short list of first steps that tick themselves. A member who joins an existing team gets a short path (identity, sync, notifications, the tour, a first task); the person who sets up a vault without maintainers gets the setup path, where **Work alone for now** is a real choice and sharing the vault can wait. **Show me around** starts a tour that points at the real controls (the panes of Split View, the Board, notifications, comments and decisions); Enter goes on, Escape ends it, and the tour resumes where it stopped on this device.
+
+Closing the guide is remembered for your account, so it never comes back unasked; a guide that was never closed opens again at the next start. Open it again from the command palette (**Open the getting started guide**, **Show me around: a tour of the interface**) or from **Settings → Orbit Identity → New members**. While the guide is open, a waiting plugin update waits too; the guide says so, and the update installs once you close it.
 
 ## Folder Ownership and Access Rules
 
@@ -87,20 +95,25 @@ When a note you currently have open receives remote updates during a background 
 
 From Orbit Collab 0.1.0, once the team keeps `Tools/obsidian/allowed_signers`, every device counts a maintainer's commit of team settings, plugin builds, the plugin manifests, `sync.json` or the signers file itself only when it carries an SSH signature made with that maintainer's own key. **Orbit Sync** on a maintainer's device signs its own commits; members need no key. A change in a maintainer's name that is unsigned, or signed with someone else's key, is ignored on every device, and a forged change of the signers file changes nothing.
 
+Each device also remembers which signers file it trusts: the first one it sees, the maintainer's own on the maintainer's device, or the one whose key fingerprint its member entered. From then on it follows only changes that a key of that file signs. A second signers file that someone commits on a side branch, or at the same moment as the maintainer, takes over nothing; a device that sees two before it has chosen asks its member instead of guessing.
+
 **Turning it on (the maintainer, once):**
 
-1. Update every device to a build that signs (0.1.0-dev.18 or later) and check in the device records that all of them run it: older builds treat a forged change of the signers file as fatal.
-2. On each maintainer device create a key used only for signing: `ssh-keygen -t ed25519 -C "orbit-signing <login> <device>" -f ~/.ssh/orbit_signing_ed25519`. Keep the key in ssh-agent if it has a passphrase: Orbit Sync cannot type one, and then holds the change.
+1. Update every device to a build that pins (0.1.0-dev.18 or later) and check in the device records that all of them run it: older builds treat a forged change of the signers file as fatal and choose between two signers files by themselves.
+2. On each maintainer device create a key used only for signing: `ssh-keygen -t ed25519 -C "orbit-signing <login> <device>" -f ~/.ssh/orbit_signing_ed25519`. Keep the key in ssh-agent if it has a passphrase: Orbit Sync cannot type one, and then holds the change. Read its fingerprint: `ssh-keygen -lf ~/.ssh/orbit_signing_ed25519.pub` shows `SHA256:…`.
 3. Configure Git for the vault only (run in the vault folder): `git config gpg.format ssh`, `git config user.signingkey ~/.ssh/orbit_signing_ed25519.pub`, `git config commit.gpgsign true`.
-4. Write `Tools/obsidian/allowed_signers` with one line per maintainer key: `<id>+<login>@users.noreply.github.com namespaces="git" ssh-ed25519 AAAA… orbit-signing <login> <device>`. The first field must name that maintainer: the GitHub noreply address of the commits, the login or the commit address. List maintainers' keys only.
-5. Let **Orbit Sync** commit and push the file. From that commit on, unsigned maintainer changes no longer count.
-6. Check at once: `git -c gpg.ssh.allowedSignersFile=Tools/obsidian/allowed_signers log --format='%h %an %G? %s' -- Tools/obsidian/allowed_signers` must show this commit as the file's first version, by the maintainer, with `G`; then change one team setting and check that a member's device applies it.
+4. Announce the fingerprints with the update notice, in a way the members know comes from you (in person, or a channel outside the vault). Each member pins it in advance: **Settings → Orbit Sync → Maintainer key → Pin a fingerprint in advance**; an agent calls `sync.signers` with `action: "pin"` and `fingerprint`. A device that pinned the fingerprint never has to ask later.
+5. Write `Tools/obsidian/allowed_signers` with one line per maintainer key: `<id>+<login>@users.noreply.github.com namespaces="git" ssh-ed25519 AAAA… orbit-signing <login> <device>`. The first field must name that maintainer: the GitHub noreply address of the commits, the login or the commit address. List maintainers' keys only.
+6. Let **Orbit Sync** commit and push the file. It shares the signers file only in a signed commit, also before the team requires signatures, and your device pins that commit at once. From that commit on, unsigned maintainer changes no longer count.
+7. Check at once: `git -c gpg.ssh.allowedSignersFile=Tools/obsidian/allowed_signers log --format='%h %an %G? %s' -- Tools/obsidian/allowed_signers` must show this commit as the file's first version, by the maintainer, with `G`. Then read back every device's pin: **Settings → Orbit Sync → Maintainer key** shows the fingerprints and how they were pinned, `sync.signers` answers the same for agents, and each device's diagnostics carry `sync.signers-pin` with the fingerprints. Every device must show the fingerprints you announced. Finally change one team setting and check that a member's device applies it.
 
-**Later changes:** a second device or a second maintainer gets a line in a commit signed by a key that is already listed (a second maintainer is also added to `sync.json`). To rotate a key, add the new line (signed with the old key), switch the device's `user.signingkey`, then remove the old line (signed with the new key); a removed key signs nothing afterwards. A lost or exposed key is removed in a signed commit from another listed device. Keep two listed devices or an offline copy of a key: when no listed key is left, no maintainer change can count again, and the only way out is a new repository history that every member clones again.
+**When a device asks:** a device that has pinned nothing and sees two or more unrelated signers files, or whose pinned fingerprint no signers file lists, trusts no maintainer change and says so in the sync status. Its member compares the fingerprints under **Maintainer key** with the ones the maintainer announced and chooses **Trust this key** on the right one, or pins the announced fingerprint. Never trust a key you did not get from the maintainer. Notes keep syncing meanwhile.
 
-**When signing does not work:** if Git on a maintainer device cannot sign (no key configured, key missing, agent locked), changes to the team settings and plugins stay on that device with "signing is unavailable", the sync status says what to fix, notes keep syncing, and the held change goes out signed a minute after signing works again.
+**Later changes:** a second device or a second maintainer gets a line in a commit signed by a key that is already listed (a second maintainer is also added to `sync.json`). To rotate a key, add the new line (signed with the old key), switch the device's `user.signingkey`, then remove the old line (signed with the new key); every device's pin moves along with these signed changes, and a removed key signs nothing afterwards, also on a branch made before its removal. A lost or exposed key is removed in a signed commit from another listed device. Keep two listed devices or an offline copy of a key: when no listed key is left, no change of the signers file can count by itself. Then the maintainer commits a new signers file with a new key, announces its fingerprint, every device pins it again by hand (**Trust this key** or the fingerprint), and the maintainer commits the team files again so that the new key signs them, because commits signed only by the lost key no longer count.
 
-**Agents and plain Git:** the configuration in step 3 belongs to the vault, so commits that agents make with plain Git in it are signed too, as long as the key is usable from the agent's shell. An unsigned commit of team settings, plugin builds, manifests, `sync.json` or the signers file is ignored by every device; notes and records are not judged by signature.
+**When signing does not work:** if Git on a maintainer device cannot sign (no key configured, key missing, agent locked), changes to the team settings and plugins stay on that device with "signing is unavailable", the sync status says what to fix, notes keep syncing, and the held change goes out signed a minute after signing works again. The same holds when Orbit Sync cannot tell whether the team requires signatures, and the status names the error. Without a team requirement, a device with `commit.gpgsign` alone holds only the signers file when signing fails.
+
+**Agents and plain Git:** the configuration in step 3 belongs to the vault, so commits that agents make with plain Git in it are signed too, as long as the key is usable from the agent's shell. An unsigned commit of team settings, plugin builds, manifests, `sync.json` or the signers file is ignored by every device; notes and records are not judged by signature. Agents read and set the device's pin with `sync.signers`.
 
 ### Mass-Deletion Holds and the Recovery Journal
 

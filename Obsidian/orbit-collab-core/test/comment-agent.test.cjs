@@ -216,6 +216,26 @@ test("the read model lists threads of live, restored and kept pages by default a
   assert.throws(() => threadFilter({ document: "gone" }), { code: "INVALID_ARGUMENT" });
 });
 
+test("a reply this device cannot read stays in its thread as a held entry with its state and reason and no text", async () => {
+  const vault = sharedVault({ "Notes/plan.md": PLAN }), alice = device(vault);
+  await alice.workspace.scan();
+  const thread = await alice.comments.post({ path: "Notes/plan.md", selector: { quote: "We ship on Friday." }, text: "Confirm the date.", agent: AGENT });
+  const replyId = "33333333-1234-4234-8234-123456789abc";
+  const event = { schema: 1, id: "44444444-1234-4234-8234-123456789abc", entity: "comment", entityId: replyId, actor: "alice", at: new Date().toISOString(), parents: [],
+    patch: { owner: "alice", taskId: "", decisionId: "", documentId: thread.id, parentId: thread.id, text: "from a newer build", deleted: false, mood: "future field" } };
+  vault.put(eventPath(event), JSON.stringify(event, null, 2));
+  await alice.journal.refresh();
+  assert.equal(alice.journal.heldRecord("comment", replyId)?.hold, "newer");
+  alice.comments.heldComments();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  const seen = await alice.comments.thread(thread.id);
+  const held = seen.comments.find(comment => comment.id === replyId);
+  assert.ok(held, JSON.stringify(seen.comments.map(comment => comment.id)));
+  assert.deepEqual([held.depth, held.parentId, held.body, held.held.state, held.author], [1, thread.id, "", "newer", "alice"]);
+  assert.deepEqual(alice.comments.heldIn("document", thread.id).map(entry => [entry.id, entry.parentId, entry.hold]), [[replyId, thread.id, "newer"]]);
+  assert.equal(seen.comments.length, 2);
+});
+
 test("threads filter by state, writer, author and time and page with a cursor", async () => {
   const vault = sharedVault({ "Notes/plan.md": PLAN, "Notes/other.md": "Other note text\n" }), alice = device(vault);
   await alice.workspace.scan();

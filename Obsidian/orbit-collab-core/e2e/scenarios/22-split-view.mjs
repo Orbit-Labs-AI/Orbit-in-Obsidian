@@ -382,7 +382,15 @@ export default {
     const move = (from, to) => bob.eval(async (from, to) => {
       const dir = to.split('/').slice(0, -1).join('/');
       if (dir && !window.app.vault.getAbstractFileByPath(dir)) await window.app.vault.createFolder(dir);
-      await window.app.fileManager.renameFile(window.app.vault.getAbstractFileByPath(from), to);
+      const renamed = window.app.fileManager.renameFile(window.app.vault.getAbstractFileByPath(from), to);
+      if (to.startsWith('Archive/')) {
+        for (let waited = 0; waited < 5000; waited += 100) {
+          const apply = document.querySelector('.orbit-lifecycle-dialog [data-action="apply"]');
+          if (apply) { apply.click(); break; }
+          await new Promise(resolve => setTimeout(resolve, 100));
+        }
+      }
+      await renamed;
       return { ok: true };
     }, from, to);
     await follow('bob requests changes: the page waits for its author maint and leaves bob\'s badge and list', () => reviewStep(bob, REVIEW.round, 'changes-requested', 'pending'), s => !sees(s, 'middle', REVIEW.round));
