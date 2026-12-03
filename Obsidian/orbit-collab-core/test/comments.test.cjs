@@ -312,3 +312,20 @@ test("comment.query refuses a parameter it does not take and names the ones it t
   assert.ok(Array.isArray(f.comments.query({ operation: "comment.query", member: "", text: "" })));
   f.comments.dispose();
 });
+
+test("after a rename comment.query, comment.threads and comment.thread give the page's current path, keep the capture path in originalPath only, and the earlier path finds the thread through the move", async () => {
+  const f = fixture(), first = await root(f), old = first.values.anchor.path, renamed = "Notes/renamed.md";
+  f.rename(old, renamed); await f.workspace.scan(); await f.comments.refresh();
+  f.plugin.moves = { resolve: path => (path === old ? renamed : null) };
+  const paths = value => [...new Set((JSON.stringify(value).match(/"path":"[^"]*"/g) || []).map(item => item.slice(8, -1)))];
+  const topic = f.comments.query({}).find(item => item.id === first.id);
+  assert.deepEqual(paths(topic), [renamed]);
+  assert.equal(topic.originalPath, old);
+  assert.equal(f.journal.get("comment", first.id).values.anchor.path, old);
+  assert.deepEqual(f.comments.query({ path: renamed }).map(item => item.id), [first.id]);
+  assert.deepEqual(f.comments.query({ path: old }).map(item => [item.id, item.path]), [[first.id, renamed]]);
+  const listed = await f.comments.threads({ path: old });
+  assert.deepEqual(listed.threads.map(thread => [thread.id, thread.path]), [[first.id, renamed]]);
+  assert.deepEqual(paths(await f.comments.thread(first.id)), [renamed]);
+  f.comments.dispose();
+});
