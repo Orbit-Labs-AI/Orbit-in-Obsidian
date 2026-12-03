@@ -1273,11 +1273,11 @@ class OrbitIdentityPlugin extends Plugin {
   }
 
   memberList() {
-    const roster = this.workspaceService?.roster, revision = typeof this.journal.revision === "function" ? this.journal.revision() : null;
+    const roster = this.workspaceService?.roster, journal = this.journal, revision = typeof journal?.revision === "function" ? journal.revision() : null;
     const memo = this.membersMemo;
     if (memo && revision !== null && memo.revision === revision && memo.roster === roster) return memo.list;
     const members = new Map((roster || []).map(member => [member.id, { ...member, joined: false }]));
-    for (const record of this.journal.list("member").filter(record => !hasConflicts(record))) {
+    for (const record of (typeof journal?.list === "function" ? journal.list("member") : []).filter(record => !hasConflicts(record))) {
       members.set(record.id, { ...members.get(record.id), id: record.id, label: record.values.label, aliases: [...(record.values.aliases || [])], joined: true });
     }
     const list = Object.freeze([...members.values()].sort((a, b) => a.id.localeCompare(b.id)).map(member => Object.freeze(member)));

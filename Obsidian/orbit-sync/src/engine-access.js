@@ -879,7 +879,7 @@ class AccessPart {
       .split("\n").filter(Boolean).map(line => {
         const [sha, parentsStr, email, name] = line.split("\0");
         const parents = parentsStr ? parentsStr.split(" ").filter(Boolean) : [];
-        return { sha, parents, login: loginOf(email, name, members, { strict: true }) };
+        return { sha, parents, email: String(email || "").trim(), login: loginOf(email, name, members, { strict: true }) };
       });
     const adminCandidates = parsed.filter(item => authority.allows(item));
     const mergeAuthored = await mergeCommitsAuthored(this.git, guard.path, adminCandidates.filter(item => item.parents.length > 1));
@@ -887,7 +887,7 @@ class AccessPart {
     const versions = [];
     for (const item of adminCandidates) {
       if (item.parents.length > 1 && !mergeAuthored.has(item.sha)) continue;
-      if (signers.active && !(await verifyCommitSignature(this.git, item.sha, signers))) continue;
+      if (signers.active && !(signers.since && await this.git.run(["merge-base", "--is-ancestor", item.sha, signers.since], { ok: [0, 1, 128] }).then(result => result.code === 0, () => false)) && !(await verifyCommitSignature(this.git, item.sha, signers, null, null, item))) continue;
       versions.push(item.sha);
     }
     const left = new Set(shas);

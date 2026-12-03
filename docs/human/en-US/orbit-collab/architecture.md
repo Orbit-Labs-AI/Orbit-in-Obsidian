@@ -150,7 +150,7 @@ Every write boundary checks identity and path permissions before anything reache
 
 ### Verified Git Attribution and Bundle Integrity
 
-- **Maintainers in force at each commit**: **Orbit Sync** judges each change to the team's Obsidian settings and plugin files by the maintainers in force at the commit that wrote it, never by a merge commit; once the team keeps `Tools/obsidian/allowed_signers`, a maintainer's commit must also pass SSH signature verification.
+- **Maintainers in force at each commit**: **Orbit Sync** judges each change to the team's Obsidian settings and plugin files by the maintainers in force at the commit that wrote it, never by a merge commit; once the team keeps `Tools/obsidian/allowed_signers`, a maintainer's commit must also pass SSH signature verification with a key whose principal names that maintainer. A pull that would write a second spelling of a tracked name (letter case, Unicode form, Windows short names) is refused before Git writes anything.
 - **Hot-reload hash verification**: When a background Git pull updates plugin bundles inside the vault, **Orbit Sync** verifies `main.js` SHA-256 digests before reloading code into Obsidian's Electron process.
 - **Keep what ran**: A failed or impossible check never deletes a file and never turns a plugin off: the device keeps the version it ran before the pull, holds the file from commits and reports it.
 

@@ -1,6 +1,6 @@
 ---
 added: 2026-11-15
-updated: 2026-11-22
+updated: 2026-12-03
 ---
 
 # Orbit Collab Agent Bridge Reference
@@ -9,68 +9,45 @@ Domain: Orbit Collab. Type: Reference.
 
 ## 1. CLI Invocation and Transport Architecture
 
-Agents interact with a running Orbit Collab vault through `Obsidian/orbit-collab-core/agent.mjs`. Direct edits to `Collaboration/` JSON or JSONL files are forbidden while Obsidian is running; agents MUST route structured reads and mutations through this bridge.
+Agents interact with a running Orbit Collab vault through `Obsidian/orbit-collab-core/agent.mjs` (a re-export of `Obsidian/orbit-core/node/agent.mjs`). Direct edits to `Collaboration/` JSON or JSONL files are forbidden while Obsidian is running; agents MUST route structured reads and mutations through this bridge.
 
 ### 1.1 Command Syntax
 
 ```bash
-node Obsidian/orbit-collab-core/agent.mjs [vault=<name>|path=<vault-dir>] <operation> ['<json-params>']
-node Obsidian/orbit-collab-core/agent.mjs [vault=<name>|path=<vault-dir>] <operation> --stdin < payload.json
+node Obsidian/orbit-collab-core/agent.mjs --vault <registered-name> --path <absolute-vault-root> --input <request.json> [--mode collab|personal|auto]
 ```
 
-- `vault=<name>` or `path=<vault-dir>` targets a specific open Obsidian vault. Omit the selector only when a single target vault is active.
-- `<operation>` is a dot-namespaced action name (for example `identity.get` or `task.create`).
-- `<json-params>` is an optional JSON object. When omitted, `{}` is passed. Use `--stdin` for multiline payloads.
+- The request is a file: one UTF-8 JSON object of at most 1 MiB whose `operation` field names the operation and whose other fields are its parameters, for example `{"operation":"identity.get"}` or `{"operation":"task.update","id":"…","patch":{…},"expectedHeads":[…]}`. There is no positional operation, no inline JSON argument and no `--stdin`.
+- `--vault` is the name under which Obsidian's own CLI knows the vault; `--path` must be the same vault's root. The bridge asks `obsidian vault=<name> vault info=path` and compares both after resolving links (without regard to case on Windows); when they differ it sends nothing ("Registered vault does not match --path; no request was sent.").
+- `--mode` defaults to `auto` (see [section 2](#2-operation-routing-rules)). `--help` prints the exact usage. Any other argument fails with "Use --help for the exact arguments."
+- Obsidian must be running with its CLI turned on and the Orbit plugins enabled.
 
 ### 1.2 Temp-File SHA-256 Transport (`Obsidian/orbit-core/node/agent.mjs`)
 
-Obsidian's `obsidian eval` IPC channel truncates or corrupts inline string payloads larger than 8 KiB (`DEV-BUG-02`). `orbit-core/node/agent.mjs` avoids inline payload corruption using verified temp-file exchange:
+Obsidian's `obsidian eval` IPC channel truncates or corrupts inline string payloads larger than 8 KiB (`DEV-BUG-02`), so no request or result text passes through the CLI:
 
-1. The CLI creates a user-private directory (`0700`) at `<os.tmpdir()>/orbit-agent-<uid>/` and writes `<nonce>.req.json` (`0600`, max 128 KiB) with its SHA-256 digest.
-2. `obsidian eval` receives only a short bootstrap expression containing the request path, expected SHA-256 hash, and response path.
-3. Inside Obsidian, the router verifies the request SHA-256 digest, dispatches `<operation>`, writes `<nonce>.res.json`, and returns its SHA-256 digest.
-4. The CLI verifies the response digest, deletes both temp files in a `finally` block, prints a single line of JSON to `stdout`, and exits (`0` when `ok: true`, non-zero when `ok: false`).
+1. The bridge creates a private folder `<os.tmpdir()>/orbit-agent-XXXXXX` and writes `request.json` there (mode `0600`, created exclusively) and computes its SHA-256.
+2. `obsidian vault=<name> eval code=<bootstrap>` runs a fixed expression that holds only the copy's path, the expected SHA-256 and the result path, all JSON-escaped.
+3. Inside Obsidian the expression reads the copy, refuses it when its SHA-256 differs (code `damaged`, "Obsidian read a different request than the bridge sent (SHA-256 mismatch); nothing was done."), calls the target plugin's `api.request(request)` with the whole request object, and writes `result.json` through a `.part` file and a rename.
+4. The bridge waits up to 120 s for `result.json`, reads it and removes the folder. When the expression was sent but no result arrived, the error says "The host returned no protocol result. Inspect Obsidian; do not blindly repeat a write." and a detached process removes the folder 60 s later, so a late result cannot reach another request.
 
-### 1.3 Response Envelope and Error Codes
+### 1.3 Result and Errors
 
-Success response:
+- **Success:** the operation's result is printed on `stdout` as indented JSON, exactly as the plugin returned it (no envelope), and the exit code is `0`.
+- **Failure:** one line on `stderr`, `Orbit agent request [<code>]: <message>` (the bracketed code only when the error carries one), and exit code `1`.
+- **Codes** are the plugins' own; there is no common code table. Identity: `ORBIT_REQUEST_UNKNOWN_OPERATION` for an operation it does not know and `ORBIT_BOARD_LAYOUT_UNSUPPORTED` for the whiteboard layout operations of an older workspace. Orbit Decisions: `not-owner`, `not-tiebreaker`, `owner`, `running`, `invalid` and the other codes that CONTRACT.md lists. Orbit Cards: `invalid`, `not-found`, `refused`. The transport: `damaged` (SHA-256 mismatch) and Node's codes when the Obsidian CLI itself fails (for example `ENOENT` when `obsidian` is not installed, `ETIMEDOUT` after 120 s). Many refusals carry no code: path refusals (`..`, absolute paths, backslashes, control characters, `Archive/`, `私有/`, protected paths), role refusals, stale `expectedHeads` or hashes, and validation errors. Read the message then; do not retry a write whose result is unknown.
+- **Language:** messages follow the interface language. Identity's refusals arrive in Chinese when Obsidian runs in Chinese; the other plugins answer in English.
 
-```json
-{"ok":true,"result":{}}
-```
-
-Error response:
-
-```json
-{"ok":false,"code":"FORBIDDEN","message":"Path Guides/01-permissions.md requires maintainer access."}
-```
-
-Each plugin answers through its `api.request(input)` with the whole request object. A refusal carries `error.code` beside an English message; the codes are the plugin's own: Identity rejects an operation it does not know with `ORBIT_REQUEST_UNKNOWN_OPERATION` and the whiteboard layout operations of an older workspace with `ORBIT_BOARD_LAYOUT_UNSUPPORTED`; Orbit Cards uses `invalid`, `not-found` and `refused`; Orbit Decisions uses the codes that CONTRACT.md lists. The table below names the transport's own conditions.
-
-Standard error codes:
-
-| Code | Meaning |
-| --- | --- |
-| `NOT_READY` | Target plugin or `orbit-identity` store has not finished startup initialization. |
-| `PLUGIN_DISABLED` | The plugin owning `<operation>` (such as `orbit-comments` or `orbit-projects`) is disabled in Obsidian. |
-| `UNKNOWN_OPERATION` | `<operation>` is not registered in the bridge router. |
-| `INVALID_ARGUMENT` | Required field missing, malformed login/path/ID, or out-of-range parameter. |
-| `FORBIDDEN` | Active Git actor lacks permission (`editRefusal`, non-maintainer, or human-only action). |
-| `HIDDEN_PATH` | Target path points inside `私有/` or `Archive/` where automated access is blocked. |
-| `NOT_FOUND` | Requested task, comment, decision, review, or vault file does not exist. |
-| `CONFLICT` | Concurrent revision mismatch or active access/sync hold prevents mutation. |
-| `TRANSPORT_ERROR` | Obsidian desktop app or CLI bridge is unreachable, timed out, or failed digest verification. |
+The operation sections below were written from the plan and still differ from the router in several parameter names and result shapes (the qa stream listed about twenty on 2026-12-03, for example `identity.get` returns `{ actor, members }`, `task.create` takes `{ values }`, `comment.add` takes `text`, `journal.restore` takes `receipt`). Until this page is regenerated from the code, `Obsidian/orbit-identity/src/request-router.js` and each plugin's request handler are authoritative.
 
 ## 2. Operation Routing Rules
 
-`Obsidian/orbit-collab-core/agent.mjs` routes operations by prefix inside the Obsidian renderer process:
+`agent.mjs` chooses the target plugin by the operation's prefix and calls `app.plugins.plugins[<id>].api.request(request)` with the whole request object:
 
-- `decision.*` -> `app.plugins.getPlugin("orbit-decisions").agentRequest(op, params)`
-- `notify.*` -> `app.plugins.getPlugin("orbit-notify").agentRequest(op, params)`
-- `sync.*` -> `app.plugins.getPlugin("orbit-sync").agentRequest(op, params)`
-- `projects.*` -> `app.plugins.getPlugin("orbit-projects").agentRequest(op, params)`
-- `cards.*` -> `app.plugins.plugins["orbit-tweet-card"].api.request(input)` (from `0.1.0-dev.12`; see [section 12](#12-card-operations-cards)). Before that build the bridge sent `cards.*` to `orbit-identity`, which refused them.
-- All other operations -> `app.plugins.getPlugin("orbit-identity").api.request(op, params)` (note: `comment.*` operations require `orbit-comments` to be enabled in `app.plugins.enabledPlugins`).
+- `notify.*` -> `orbit-notify`; `projects.*` -> `orbit-projects`; `cards.*` -> `orbit-tweet-card` (from `0.1.0-dev.12`; see [section 12](#12-card-operations-cards); before that build the bridge sent `cards.*` to `orbit-identity`, which refused them).
+- `decision.*` -> `orbit-decisions`; `sync.*` -> `orbit-sync`; every other operation -> `orbit-identity` (which hands `comment.*` to `orbit-comments` when that plugin is enabled).
+- `--mode personal` sends everything except `notify.*`, `projects.*` and `cards.*` to `orbit-personal`; in `auto` mode an operation whose suite plugin is not installed falls back to `orbit-personal`.
+- A target without `api.request` (not enabled, or an older build) fails with "Enable the current Orbit plugin version first."
 
 ## 3. Identity, Roster, Access, and Store Operations
 

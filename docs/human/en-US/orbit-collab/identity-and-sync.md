@@ -77,9 +77,30 @@ When a note you currently have open receives remote updates during a background 
 
 ### Cryptographic Commit and Plugin Verification
 
-- **Who may change the team settings**: **Orbit Sync** judges each change to the team's Obsidian settings and plugin files by the maintainers in force at the commit that wrote it, never by a merge commit, so a member's commit of `Tools/obsidian/sync.json` never makes that member a maintainer. Once the team keeps `Tools/obsidian/allowed_signers`, a maintainer's commit must also carry a valid SSH signature.
+- **Who may change the team settings**: **Orbit Sync** judges each change to the team's Obsidian settings and plugin files by the maintainers in force at the commit that wrote it, never by a merge commit, so a member's commit of `Tools/obsidian/sync.json` never makes that member a maintainer. Once the team keeps `Tools/obsidian/allowed_signers`, a maintainer's commit must also carry a valid SSH signature made with that maintainer's own key: each line of the file names its maintainer by GitHub login, commit e-mail address or GitHub noreply address, and a signature with another person's key does not count.
+- **Names that differ only in letter case**: Mac and Windows keep `Notes/Plan.md` and `Notes/plan.md`, or `.obsidian` and `.OBSIDIAN`, as one file. When a pulled change would add such a second spelling, **Orbit Sync** pulls nothing and stops with a message that names both paths; a maintainer removes one of them with Git, and the sync continues by itself.
+- **Pictures and other binary files**: when the repository's `.gitattributes` would change a picture, PDF or archive as if it were text, **Orbit Sync** keeps that file on your device instead of committing a damaged copy, and the sync status says so; it goes out as it is once a maintainer fixes `.gitattributes` (for example with `*.png binary`).
 - **Nothing is deleted or turned off because a check failed**: When **Orbit Sync** cannot check who changed a pulled settings or plugin file, this device keeps the version it ran before the pull, holds the file from commits and lists it in the sync status. A file the pull added stays on the device, held. Only plugins missing from the maintainers' list of enabled plugins are turned off.
 - **Safe plugin hot-reload**: When shared plugin files update on pull, **Orbit Sync** validates bundle SHA-256 hashes before reloading plugins in place, keeping your workspace current without requiring an Obsidian restart. A reload waits while you write a comment, while a popover or notice is open, or while the plugin says it has unsaved work, and a build that fails to load goes back to its previous files.
+
+### Signed maintainer commits
+
+From Orbit Collab 0.1.0, once the team keeps `Tools/obsidian/allowed_signers`, every device counts a maintainer's commit of team settings, plugin builds, the plugin manifests, `sync.json` or the signers file itself only when it carries an SSH signature made with that maintainer's own key. **Orbit Sync** on a maintainer's device signs its own commits; members need no key. A change in a maintainer's name that is unsigned, or signed with someone else's key, is ignored on every device, and a forged change of the signers file changes nothing.
+
+**Turning it on (the maintainer, once):**
+
+1. Update every device to a build that signs (0.1.0-dev.18 or later) and check in the device records that all of them run it: older builds treat a forged change of the signers file as fatal.
+2. On each maintainer device create a key used only for signing: `ssh-keygen -t ed25519 -C "orbit-signing <login> <device>" -f ~/.ssh/orbit_signing_ed25519`. Keep the key in ssh-agent if it has a passphrase: Orbit Sync cannot type one, and then holds the change.
+3. Configure Git for the vault only (run in the vault folder): `git config gpg.format ssh`, `git config user.signingkey ~/.ssh/orbit_signing_ed25519.pub`, `git config commit.gpgsign true`.
+4. Write `Tools/obsidian/allowed_signers` with one line per maintainer key: `<id>+<login>@users.noreply.github.com namespaces="git" ssh-ed25519 AAAA… orbit-signing <login> <device>`. The first field must name that maintainer: the GitHub noreply address of the commits, the login or the commit address. List maintainers' keys only.
+5. Let **Orbit Sync** commit and push the file. From that commit on, unsigned maintainer changes no longer count.
+6. Check at once: `git -c gpg.ssh.allowedSignersFile=Tools/obsidian/allowed_signers log --format='%h %an %G? %s' -- Tools/obsidian/allowed_signers` must show this commit as the file's first version, by the maintainer, with `G`; then change one team setting and check that a member's device applies it.
+
+**Later changes:** a second device or a second maintainer gets a line in a commit signed by a key that is already listed (a second maintainer is also added to `sync.json`). To rotate a key, add the new line (signed with the old key), switch the device's `user.signingkey`, then remove the old line (signed with the new key); a removed key signs nothing afterwards. A lost or exposed key is removed in a signed commit from another listed device. Keep two listed devices or an offline copy of a key: when no listed key is left, no maintainer change can count again, and the only way out is a new repository history that every member clones again.
+
+**When signing does not work:** if Git on a maintainer device cannot sign (no key configured, key missing, agent locked), changes to the team settings and plugins stay on that device with "signing is unavailable", the sync status says what to fix, notes keep syncing, and the held change goes out signed a minute after signing works again.
+
+**Agents and plain Git:** the configuration in step 3 belongs to the vault, so commits that agents make with plain Git in it are signed too, as long as the key is usable from the agent's shell. An unsigned commit of team settings, plugin builds, manifests, `sync.json` or the signers file is ignored by every device; notes and records are not judged by signature.
 
 ### Mass-Deletion Holds and the Recovery Journal
 
