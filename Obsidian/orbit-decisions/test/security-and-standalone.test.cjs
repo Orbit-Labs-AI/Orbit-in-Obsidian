@@ -171,7 +171,7 @@ describe("V2-ARCH-02, V2-COMP-01, V2-COMP-02: core exports, standalone operation
   it("operates gracefully without orbit-identity or orbit-board (zero null crashes or dead controls)", () => {
     const providers = loadDecisionModule("providers.js", obsidian);
     const voteView = loadDecisionModule("vote-view.js", obsidian);
-    const tasks = loadDecisionModule("tasks.js", obsidian);
+    const tasks = loadDecisionModule("ui.js", obsidian);
 
     const appNoIdentity = { plugins: { plugins: {} }, workspace: {} };
     assert.equal(providers.provider(appNoIdentity), null);

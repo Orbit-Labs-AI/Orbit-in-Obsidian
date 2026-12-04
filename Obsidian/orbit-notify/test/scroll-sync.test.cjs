@@ -407,13 +407,13 @@ async function withTempGitRepo(fn) {
 test("OrbitNotifyPlugin reads HEAD only when a HEAD move is signalled: routine sync cycles read nothing, and each new commit schedules the feed once", async () => {
   await withTempGitRepo(async ({ dir, git }) => {
     const reads = [];
-    const { readGitHeadSignature } = require("../src/git-head");
-    const OrbitNotifyPlugin = loadLocal(path.resolve(__dirname, "../src/plugin.js"), makeHost(), { overrides: { "./git-head": { readGitHeadSignature: async root => { reads.push(root); return readGitHeadSignature(root); } } } });
+    const gitHist = require("../../orbit-collab-core/git-history");
+    const OrbitNotifyPlugin = loadLocal(path.resolve(__dirname, "../src/plugin.js"), makeHost(), { overrides: { "../../orbit-collab-core/git-history": { ...gitHist, headSignature: async (root, o) => { reads.push(root); return gitHist.headSignature(root, o); } } } });
     const plugin = new OrbitNotifyPlugin();
     plugin.active = true;
     plugin.epoch = 0;
     plugin.app = { vault: { adapter: { getBasePath: () => dir } } };
-    plugin.lastKnownHeadSig = await readGitHeadSignature(dir);
+    plugin.lastKnownHeadSig = await gitHist.headSignature(dir, { maxAgeMs: 0 });
     const scheduleCalls = [];
     let invalidated = 0;
     plugin.invalidateReleases = () => { invalidated++; };

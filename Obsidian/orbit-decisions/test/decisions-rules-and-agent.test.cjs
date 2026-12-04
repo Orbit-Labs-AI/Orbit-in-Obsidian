@@ -68,8 +68,8 @@ function makeBallotRecord({ decisionId = UUID_1, actor = "bob", choices = ["opt-
 describe("S4-05, S4-06, S4-07: deadlines, Other resolution, and grace timers", () => {
   const obsidian = createMockObsidian();
   const core = require(path.resolve(__dirname, "../../orbit-core/collab/decisions-tally.js"));
-  const results = loadDecisionModule("results.js", obsidian);
-  const voteView = loadDecisionModule("vote-view.js", obsidian);
+  const results = loadDecisionModule("vote-view.js", obsidian);
+  const voteView = results;
   const card = loadDecisionModule("card.js", obsidian);
   const { DecisionRenderChild } = loadDecisionModule("dialog/shell.js", obsidian);
 

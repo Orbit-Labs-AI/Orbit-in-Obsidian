@@ -28,7 +28,7 @@ test("A relation picker prepares the task graph once for all its rows and refuse
   graph.prepare = records => { calls.prepare += 1; return prepare(records); };
   graph.refusal = (...args) => { calls.refusal += 1; return refusal(...args); };
   t.after(() => { graph.prepare = prepare; graph.refusal = refusal; });
-  const snapshot = f.plugin.snapshot(), check = f.uiModule.relationRefuser(snapshot);
+  const snapshot = f.plugin.snapshot(), check = f.modalsModule.relationRefuser(snapshot);
   const pairs = snapshot.tasks.flatMap(from => snapshot.tasks.map(to => [from.id, to.id]));
   const refused = pairs.map(([from, to]) => Boolean(check("parent", from, to)));
   assert.equal(calls.prepare, 1);

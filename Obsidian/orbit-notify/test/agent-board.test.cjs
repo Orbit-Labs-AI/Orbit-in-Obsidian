@@ -5,8 +5,8 @@ const loader = require("../../orbit-collab-core/test/load.cjs");
 
 const HOST = { Plugin: class {}, ItemView: class {}, PluginSettingTab: class {}, Notice: class {}, Modal: class {}, TFile: class {}, Setting: class {} };
 const sandbox = loader.createSandbox(HOST);
-const pages = sandbox.require(path.resolve(__dirname, "../src/board-page.js"));
-const { AgentBoard } = sandbox.require(path.resolve(__dirname, "../src/agent-board.js"));
+const pages = sandbox.require(path.resolve(__dirname, "../src/agent-board.js"));
+const { AgentBoard } = pages;
 const notices = sandbox.require(path.resolve(__dirname, "../../orbit-core/collab/notices.js"));
 const ids = sandbox.require(path.resolve(__dirname, "../../orbit-core/collab/identities.js"));
 const refuse = message => Object.assign(new Error(message), { code: "INVALID_ARGUMENT" });

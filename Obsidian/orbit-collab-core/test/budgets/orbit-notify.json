@@ -1,11 +1,11 @@
 {
   "startup": {
     "bytes": {
-      "main": 2319803,
-      "styles": 18310
+      "main": 2243956,
+      "styles": 15150
     },
     "evaluation": {
-      "ratio": 3.99,
+      "ratio": 2.88,
       "nodeMajor": 26,
       "arch": "arm64"
     },
@@ -17,54 +17,27 @@
       "synchronousFileCalls": 0,
       "fileWrites": 0,
       "mermaidLoads": 0,
-      "modulesEvaluated": 87
+      "modulesEvaluated": 55
     },
     "bootModules": [
       "orbit-collab-core/account-state.js",
-      "orbit-collab-core/activity.js",
       "orbit-collab-core/categories.js",
       "orbit-collab-core/diagnostics.js",
       "orbit-collab-core/git-history.js",
-      "orbit-collab-core/markdown.js",
-      "orbit-collab-core/native-notification.js",
       "orbit-collab-core/notifications.js",
       "orbit-collab-core/notify-sections.js",
       "orbit-collab-core/permissions.js",
-      "orbit-collab-core/personal-tasks.js",
-      "orbit-collab-core/properties.js",
-      "orbit-collab-core/reveal.js",
-      "orbit-collab-core/review-state.js",
       "orbit-collab-core/schedule.js",
       "orbit-collab-core/store-layout.js",
-      "orbit-collab-core/ui-kit.js",
       "orbit-collab-core/vault-paths.js",
-      "orbit-collab-core/windowed-list.js",
-      "orbit-core/collab/activity.js",
-      "orbit-core/collab/comment-anchor.js",
-      "orbit-core/collab/core-constants.js",
-      "orbit-core/collab/decisions-tally.js",
-      "orbit-core/collab/document-metadata.js",
-      "orbit-core/collab/editing.js",
-      "orbit-core/collab/excerpt.js",
-      "orbit-core/collab/flash.js",
-      "orbit-core/collab/markdown.js",
-      "orbit-core/collab/mentions.js",
       "orbit-core/collab/notification-links.js",
       "orbit-core/collab/notifications.js",
       "orbit-core/collab/permissions.js",
-      "orbit-core/collab/personal-tasks.js",
-      "orbit-core/collab/properties.js",
-      "orbit-core/collab/property-order.js",
-      "orbit-core/collab/resend.js",
-      "orbit-core/collab/reveal.js",
-      "orbit-core/collab/review-state.js",
       "orbit-core/collab/store-layout.js",
-      "orbit-core/collab/ui-kit.js",
       "orbit-core/collab/vault-paths.js",
       "orbit-core/markdown/fences.js",
       "orbit-core/markdown/frontmatter.js",
       "orbit-core/markdown/markdown.js",
-      "orbit-core/markdown/safe-markdown.js",
       "orbit-core/node/git-binary.js",
       "orbit-core/node/git-history.js",
       "orbit-core/runtime/change-bus.js",
@@ -80,25 +53,10 @@
       "orbit-core/storage/account-state.js",
       "orbit-core/storage/store-layout.js",
       "orbit-core/storage/vault-paths.js",
-      "orbit-core/ui/diff.js",
-      "orbit-core/ui/kit-styles.js",
-      "orbit-core/ui/state.js",
-      "orbit-core/ui/ui-kit.js",
-      "orbit-core/ui/windowed-list.js",
-      "orbit-notify/src/bulletin.js",
       "orbit-notify/src/common.js",
       "orbit-notify/src/delivery-store.js",
-      "orbit-notify/src/feed.js",
-      "orbit-notify/src/git-head.js",
-      "orbit-notify/src/navigate.js",
       "orbit-notify/src/plugin.js",
-      "orbit-notify/src/providers.js",
-      "orbit-notify/src/refresh-loop.js",
-      "orbit-notify/src/releases.js",
-      "orbit-notify/src/stats-data.js",
-      "orbit-notify/src/team-feed.js",
-      "orbit-notify/src/todos.js",
-      "orbit-notify/src/view.js"
+      "orbit-notify/src/providers.js"
     ]
   },
   "resources": {
@@ -126,14 +84,14 @@
   "render": {
     "inbox": {
       "open": {
-        "elements": 604,
-        "layoutReads": 5,
+        "elements": 585,
+        "layoutReads": 0,
         "rowsBuilt": 24
       },
       "unchangedEpoch": {
-        "elements": 474,
-        "layoutReads": 9,
-        "rowsBuilt": 24
+        "elements": 0,
+        "layoutReads": 0,
+        "rowsBuilt": 0
       }
     },
     "dashboard": {

@@ -1,8 +1,7 @@
 "use strict";
-
 const {
-  rankTerms, pathKey, dayKey, addDays, dayRange, weekdayOf, emptyMetrics, addMetrics,
-  scoreOf, dayScoreOf, linkWeight, capOf, curveOf, shareOf,
+  rankTerms, pathKey, dayKey, addDays, dayRange, weekdayOf,
+  emptyMetrics, addMetrics, scoreOf, dayScoreOf, linkWeight, capOf, curveOf, shareOf,
 } = require("../../orbit-collab-core/stats");
 const { agentFolderOf } = require("../../orbit-collab-core/vault-paths");
 const { personColor } = require("../../orbit-collab-core/person-style");
@@ -11,806 +10,411 @@ const { validLogin } = require("../../orbit-core/runtime/login");
 const {
   METRICS, SCORE, LINK_WEIGHTS, ACTIVE, NOTICE_KINDS,
   CREATED, DELETED, TYPED, SMALL, BULK, ASSISTED, AGENT_PAGE, AGENT_KNOWN, FLAGS,
-  TERMS_RANGE, DAY_KEY, MENTION_BROADCAST_KEY, num, mentionKeyOf, isMentionKey,
+  TERMS_RANGE, DAY_KEY, MENTION_BROADCAST_KEY, num, mapGet, mentionKeyOf, isMentionKey,
 } = require("./stats-records");
 
-const FOLDERS_MAX = 12;
-const COEDIT_MAX = 5;
-const measuredRecords = new WeakMap();
+const FOLDERS_MAX = 12, COEDIT_MAX = 5, measuredRecords = new WeakMap(), PAGE_KEYS = ["pages", "agentPages", "bulkPages"];
+const FACT_MAP = {
+  thread: ["comments"], reply: ["comments", "reply", "reply"], resolved: ["resolved"],
+  decision: ["decisionsStarted", "vote"], vote: ["votes", "", "vote"], closed: ["decisionsClosed"],
+  review: ["reviewRequests", "review", "review"], approved: ["reviews", "verdict", "review"],
+  changes: ["reviews", "verdict", "review"], assigned: ["assigned", "assignment", "assign"], completed: ["tasksDone"],
+};
+const folderOf = p => String(p || "").split("/").slice(0, -1).slice(0, 2).join("/");
+const pairKey = (a, b) => (a < b ? `${a}\0${b}` : `${b}\0${a}`);
+const mean = vals => (vals.length ? vals.reduce((s, v) => s + v, 0) / vals.length : 0);
+const minDay = (a, b) => (!a ? b : !b ? a : a < b ? a : b);
+const maxDay = (a, b) => (!a ? b : !b ? a : a > b ? a : b);
+const memo = (fn, fb) => { const m = new Map(); return p => mapGet(m, p, () => { try { return fn(p); } catch { return fb(p); } }); };
+const zeroNotices = () => Object.fromEntries(NOTICE_KINDS.map(n => [n, 0]));
+const zeroHours = () => Array.from({ length: 7 }, () => new Array(24).fill(0));
+const defineLazy = (obj, prop, compute) => { let c = null; Object.defineProperty(obj, prop, { enumerable: true, configurable: true, get() { return (c ||= compute()); } }); };
 
 function nameTerms(roster) {
   const out = new Set();
   for (const item of roster || []) {
     for (const text of [item?.id, item?.label]) {
       if (typeof text !== "string" || !text) continue;
-      const value = text.toLowerCase();
-      out.add(value);
-      for (const part of value.split(/[^\p{L}\p{N}]+/u)) if (part) out.add(part);
+      const v = text.toLowerCase();
+      out.add(v);
+      for (const p of v.split(/[^\p{L}\p{N}]+/u)) if (p) out.add(p);
     }
   }
   return out;
 }
-
-const folderOf = path => {
-  const parts = String(path || "").split("/").slice(0, -1);
-  return parts.slice(0, 2).join("/");
-};
-const pairKey = (a, b) => (a < b ? `${a}\u0000${b}` : `${b}\u0000${a}`);
-const mean = values => (values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : 0);
-const memo = fn => {
-  const seen = new Map();
-  return path => {
-    if (!seen.has(path)) {
-      let value = false;
-      try { value = Boolean(fn?.(path)); } catch { value = false; }
-      seen.set(path, value);
-    }
-    return seen.get(path);
-  };
-};
-const memoPath = fn => {
-  const seen = new Map();
-  return path => {
-    if (!seen.has(path)) {
-      let value = path;
-      try { const found = fn?.(path); if (typeof found === "string" && found) value = found; } catch { value = path; }
-      seen.set(path, value);
-    }
-    return seen.get(path);
-  };
-};
-
-
 function memberSinceDay(item) {
-  if (typeof item?.since === "string" && DAY_KEY.test(item.since)) return item.since;
-  if (Number.isFinite(item?.joinedAt) && item.joinedAt > 0) return dayKey(item.joinedAt);
-  if (typeof item?.joinedAt === "string" && item.joinedAt) {
-    if (DAY_KEY.test(item.joinedAt)) return item.joinedAt;
-    const parsed = Date.parse(item.joinedAt);
-    if (Number.isFinite(parsed) && parsed > 0) return dayKey(parsed);
+  const s = item?.since, j = item?.joinedAt;
+  if (typeof s === "string" && DAY_KEY.test(s)) return s;
+  if (Number.isFinite(j) && j > 0) return dayKey(j);
+  if (typeof j === "string" && j) {
+    if (DAY_KEY.test(j)) return j;
+    const p = Date.parse(j);
+    if (Number.isFinite(p) && p > 0) return dayKey(p);
   }
   return "";
 }
-
-const minDay = (a, b) => (!a ? b : !b ? a : a < b ? a : b);
-const maxDay = (a, b) => (!a ? b : !b ? a : a > b ? a : b);
-
-function hasRecordHistory(day, record) {
-  if (!DAY_KEY.test(day) || !record || typeof record !== "object") return false;
-  if (num(record.commits) > 0) return true;
-  if (typeof record.key === "string" && record.key && record.key !== "0:") return true;
-  const series = record.series;
-  if (series && typeof series === "object" && Object.keys(series).length > 0) return true;
-  return Array.isArray(record.rounds) && record.rounds.length > 0;
-}
-
-function lazyKeywordDays(dayTermMaps, exclude, keyMap) {
-  const out = {};
-  for (const [day, terms] of dayTermMaps) {
-    let ranked = null;
-    Object.defineProperty(out, day, {
-      enumerable: true,
-      configurable: true,
-      get() {
-        ranked ||= {
-          total: rankTerms([...terms.values()], { max: TERMS_RANGE, exclude, keyMap }),
-          series: Object.fromEntries([...terms].map(([id, list]) => [id, rankTerms([list], { max: TERMS_RANGE, exclude, keyMap })])),
-        };
-        return ranked;
-      },
-    });
-  }
-  return out;
-}
-
-function lazySeriesKeywords(ids, listsOf, exclude, keyMap) {
-  const out = {};
-  for (const id of ids) {
-    let ranked = null;
-    Object.defineProperty(out, id, {
-      enumerable: true,
-      configurable: true,
-      get() {
-        ranked ||= rankTerms(listsOf(id), { max: TERMS_RANGE, exclude, keyMap });
-        return ranked;
-      },
-    });
-  }
-  return out;
-}
-
-function memberNameKeys(rosterList) {
-  const names = new Map();
-  for (const member of rosterList) {
-    const login = String(member?.id || member?.login || "").toLowerCase();
-    if (!validLogin(login)) continue;
-    for (const name of [login, member.label, member.alias, ...(Array.isArray(member.aliases) ? member.aliases : [])]) {
-      if (typeof name !== "string" || !name.trim()) continue;
-      const key = mentionKeyOf(name.trim().normalize("NFKC").toLowerCase());
-      if (!names.has(key)) names.set(key, new Set());
-      names.get(key).add(login);
-    }
-  }
-  return names;
-}
-
+const hasHistory = (day, rec) => DAY_KEY.test(day) && Boolean(rec) && typeof rec === "object"
+  && (num(rec.commits) > 0 || (typeof rec.key === "string" && rec.key !== "" && rec.key !== "0:")
+    || (rec.series && typeof rec.series === "object" && Object.keys(rec.series).length > 0)
+    || (Array.isArray(rec.rounds) && rec.rounds.length > 0));
 function mentionResolver(rosterList, inRoster) {
   const targets = new Map();
   let names = null;
-  return key => {
-    let target = targets.get(key);
-    if (target === undefined) {
-      target = "";
-      if (key === MENTION_BROADCAST_KEY) target = MENTION_BROADCAST_KEY;
-      else if (isMentionKey(key)) {
-        const choices = (names ||= memberNameKeys(rosterList)).get(key);
-        const login = choices?.size === 1 ? [...choices][0] : "";
-        target = login && inRoster.has(login) ? login : "";
-      } else if (typeof key === "string" && key && !/[{}\r\n]/.test(key)) {
-        const span = mentionSpans(`@{${key}}`, rosterList)[0];
-        target = span?.all ? MENTION_BROADCAST_KEY : span?.login && inRoster.has(span.login) ? span.login : "";
+  const buildNames = () => {
+    const map = new Map();
+    for (const m of rosterList) {
+      const login = String(m?.id || m?.login || "").toLowerCase();
+      if (!validLogin(login)) continue;
+      for (const n of [login, m.label, m.alias, ...(Array.isArray(m.aliases) ? m.aliases : [])]) {
+        if (typeof n === "string" && n.trim()) mapGet(map, mentionKeyOf(n.trim().normalize("NFKC").toLowerCase()), () => new Set()).add(login);
       }
-      targets.set(key, target);
     }
-    return target;
+    return map;
   };
+  return key => mapGet(targets, key, () => {
+    if (key === MENTION_BROADCAST_KEY) return MENTION_BROADCAST_KEY;
+    if (isMentionKey(key)) {
+      const choices = (names ||= buildNames()).get(key), login = choices?.size === 1 ? [...choices][0] : "";
+      return login && inRoster.has(login) ? login : "";
+    }
+    if (typeof key === "string" && key && !/[{}\r\n]/.test(key)) {
+      const span = mentionSpans(`@{${key}}`, rosterList)[0];
+      return span?.all ? MENTION_BROADCAST_KEY : span?.login && inRoster.has(span.login) ? span.login : "";
+    }
+    return "";
+  });
 }
 
-function buildStats({
-  records = {}, facts = [], roster = [], range = {},
-  now = Date.now(), marks = {}, project = null, head = "", tz = 0, note = "", measureStamp = "",
-} = {}) {
+function buildStats({ records = {}, facts = [], roster = [], range = {}, now = Date.now(), marks = {}, project = null, head = "", tz = 0, note = "", measureStamp = "" } = {}) {
+  const isMap = records instanceof Map, getRec = day => (isMap ? records.get(day) : records?.[day]), known = day => Boolean(getRec(day)?.series);
   const span = Math.max(1, Math.min(400, Math.trunc(Number(range?.days)) || 30));
   const to = typeof range?.to === "string" && DAY_KEY.test(range.to) ? range.to : dayKey(now);
-  const from = addDays(to, -(span - 1));
-  const previousTo = addDays(from, -1);
-  const previousFrom = addDays(from, -span);
-  const rangeDays = dayRange(from, to);
-  const previousDays = dayRange(previousFrom, previousTo);
-  const known = day => Boolean(records?.[day]?.series);
+  const from = addDays(to, -(span - 1)), previousTo = addDays(from, -1), previousFrom = addDays(from, -span);
+  const rangeDays = dayRange(from, to), previousDays = dayRange(previousFrom, previousTo);
 
-  const normalizedRoster = (roster || []).map(item => (
-    typeof item === "string" ? { id: item, label: item } : item
-  )).filter(item => validLogin(item?.id));
-  const rosterList = [];
-  const seenRoster = new Set();
-  for (const item of normalizedRoster) {
-    if (seenRoster.has(item.id)) continue;
-    seenRoster.add(item.id);
-    rosterList.push(item);
+  const rosterList = [], seenRoster = new Set();
+  for (const raw of roster || []) {
+    const item = typeof raw === "string" ? { id: raw, label: raw } : raw;
+    if (validLogin(item?.id) && !seenRoster.has(item.id)) { seenRoster.add(item.id); rosterList.push(item); }
   }
-  const rosterIds = rosterList.map(item => item.id);
-  const inRoster = new Set(rosterIds);
-  const agentAccountIds = new Set(rosterList.filter(item => item.agent === true).map(item => item.id));
-  const sinceMap = new Map(rosterList.map(item => [item.id, memberSinceDay(item)]));
-
-  const agentPage = memo(marks?.agentPage);
-  const kept = memo(marks?.kept);
-  const placeOf = memoPath(marks?.place);
+  const rosterIds = rosterList.map(i => i.id), inRoster = new Set(rosterIds), agentAccountIds = new Set(rosterList.filter(i => i.agent === true).map(i => i.id));
+  const sinceMap = new Map(rosterList.map(i => [i.id, memberSinceDay(i)]));
+  const agentPage = memo(p => Boolean(marks?.agentPage?.(p)), () => false), kept = memo(p => Boolean(marks?.kept?.(p)), () => false);
+  const placeOf = memo(p => { const f = marks?.place?.(p); return typeof f === "string" && f ? f : p; }, p => p);
   const resolveMention = mentionResolver(rosterList, inRoster);
 
-  const factsByDay = new Map();
-  const firstSeen = new Map();
+  const factsByDay = new Map(), firstSeen = new Map(), keyMap = new Map(), measured = new Map();
   let firstKnown = "";
-
-  const noteFirst = (day, id = "") => {
-    if (!DAY_KEY.test(day)) return;
+  const noteFirst = (day, id = "") => { if (DAY_KEY.test(day)) { firstKnown = minDay(firstKnown, day); if (validLogin(id)) firstSeen.set(id, minDay(firstSeen.get(id) || "", day)); } };
+  for (const [day, rec] of isMap ? records : Object.entries(records || {})) {
+    if (!hasHistory(day, rec)) continue;
     firstKnown = minDay(firstKnown, day);
-    if (validLogin(id)) firstSeen.set(id, minDay(firstSeen.get(id) || "", day));
-  };
-
-  for (const [day, record] of Object.entries(records || {})) {
-    if (!hasRecordHistory(day, record)) continue;
-    firstKnown = minDay(firstKnown, day);
-    for (const [id, data] of Object.entries(record?.series || {})) {
-      if (!validLogin(id) || !data) continue;
-      if (num(data.commits) > 0 || num(data.files) > 0 || Object.keys(data.pages || {}).length > 0 || (Array.isArray(data.mentions) && data.mentions.length > 0)) {
-        noteFirst(day, id);
-      }
+    for (const [id, data] of Object.entries(rec?.series || {})) {
+      if (validLogin(id) && data && (num(data.commits) > 0 || num(data.files) > 0 || Object.keys(data.pages || {}).length > 0 || (Array.isArray(data.mentions) && data.mentions.length > 0))) noteFirst(day, id);
     }
   }
   for (const fact of facts || []) {
     if (!Number.isFinite(fact?.at)) continue;
     const day = dayKey(fact.at);
-    if (!factsByDay.has(day)) factsByDay.set(day, []);
-    factsByDay.get(day).push(fact);
+    mapGet(factsByDay, day, () => []).push(fact);
     noteFirst(day, fact.login);
   }
-
-  const keyMap = new Map();
-
-  const measured = new Map();
-  const measure = day => {
-    if (!measured.has(day)) measured.set(day, measureDay(day));
-    return measured.get(day);
-  };
-
   const linkInto = (links, a, b, kind, count = 1) => {
-    if (!validLogin(a) || !validLogin(b) || a === b) return;
-    if (agentAccountIds.has(a) || agentAccountIds.has(b)) return;
-    const key = pairKey(a, b);
-    const kinds = links.get(key) || {};
+    if (!validLogin(a) || !validLogin(b) || a === b || agentAccountIds.has(a) || agentAccountIds.has(b)) return;
+    const kinds = mapGet(links, pairKey(a, b), () => ({}));
     kinds[kind] = (kinds[kind] || 0) + count;
-    links.set(key, kinds);
   };
   const noticeInto = (notices, metricsOf, id, kind, count = 1) => {
     if (!validLogin(id)) return;
     metricsOf(id).notices += count;
-    let kinds = notices.get(id);
-    if (!kinds) notices.set(id, kinds = Object.fromEntries(NOTICE_KINDS.map(name => [name, 0])));
-    kinds[kind] += count;
+    mapGet(notices, id, zeroNotices)[kind] += count;
   };
 
-  function recordPart(record) {
-    if (typeof measureStamp === "string" && measureStamp) {
-      const kept = measuredRecords.get(record);
-      if (kept?.stamp === measureStamp) return kept.part;
-      const part = measureRecord(record);
-      measuredRecords.set(record, { stamp: measureStamp, part });
-      return part;
-    }
-    return measureRecord(record);
-  }
-
-  function measureRecord(record) {
-    const out = {
-      series: new Map(), pages: new Map(), agentPages: new Map(), bulkPages: new Map(),
-      folders: new Map(), links: new Map(), notices: new Map(), hours: new Map(), terms: new Map(), aliases: new Map(),
-    };
-    const metricsOf = id => {
-      let value = out.series.get(id);
-      if (!value) out.series.set(id, value = emptyMetrics(METRICS));
-      return value;
-    };
-    const setOf = (map, id) => {
-      let value = map.get(id);
-      if (!value) map.set(id, value = new Set());
-      return value;
-    };
-    const link = (a, b, kind, count = 1) => linkInto(out.links, a, b, kind, count);
-    const notice = (id, kind, count = 1) => noticeInto(out.notices, metricsOf, id, kind, count);
-    const noteKeyAlias = recorded => {
-      if (typeof recorded !== "string" || !recorded) return;
-      const moved = placeOf(recorded);
-      if (moved !== recorded) out.aliases.set(pathKey(recorded), pathKey(moved));
-    };
-
-    const editors = new Map();
-    for (const [id, data] of Object.entries(record?.series || {})) {
-      const metrics = metricsOf(id);
-      metrics.commits += num(data?.commits);
-      metrics.files += num(data?.files);
+  function measureRecord(rec) {
+    const pageSets = [new Map(), new Map(), new Map()], editors = new Map();
+    const out = { series: new Map(), pageSets, folders: new Map(), links: new Map(), notices: new Map(), hours: new Map(), terms: new Map(), aliases: new Map() };
+    const metricsOf = id => mapGet(out.series, id, () => emptyMetrics(METRICS)), setOf = (m, id) => mapGet(m, id, () => new Set());
+    const noteAlias = raw => { if (typeof raw === "string" && raw) { const moved = placeOf(raw); if (moved !== raw) out.aliases.set(pathKey(raw), pathKey(moved)); } };
+    for (const [id, data] of Object.entries(rec?.series || {})) {
+      const m = metricsOf(id);
+      m.commits += num(data?.commits);
+      m.files += num(data?.files);
       if (Array.isArray(data?.hours)) out.hours.set(id, data.hours.slice(0, 24).map(num));
       if (Array.isArray(data?.terms) && data.terms.length) out.terms.set(id, data.terms);
-
       const pageFlags = new Map();
       for (const [recorded, entry] of Object.entries(data?.pages || {})) {
-        noteKeyAlias(recorded);
+        noteAlias(recorded);
         const path = placeOf(recorded);
         if (!Array.isArray(entry) || entry.length !== FLAGS + 1 || kept(path)) continue;
-        const [typedAdded, typedRemoved, smallAdded, smallRemoved, bulkAdded, bulkRemoved, assistedAdded, assistedRemoved, flags] = entry.map(num);
-        const agentKnown = Boolean(flags & AGENT_KNOWN);
-        const agent = agentKnown
-          ? Boolean(flags & AGENT_PAGE) || agentFolderOf(recorded) !== null || agentFolderOf(path) !== null
-          : agentPage(path);
-        pageFlags.set(recorded, { agent, agentKnown });
-
-        const words = typedAdded + (agent ? 0 : smallAdded);
-        const removed = typedRemoved + (agent ? 0 : smallRemoved);
-        const agentWords = assistedAdded + (agent ? smallAdded + bulkAdded : 0);
-        const agentRemoved = assistedRemoved + (agent ? smallRemoved + bulkRemoved : 0);
-        const bulkWords = agent ? 0 : bulkAdded;
-        const bulkGone = agent ? 0 : bulkRemoved;
-
-        metrics.words += words;
-        metrics.removed += removed;
-        metrics.agentWords += agentWords;
-        metrics.agentRemoved += agentRemoved;
-        metrics.bulkWords += bulkWords;
-        metrics.bulkRemoved += bulkGone;
-
-        if (flags & CREATED) metrics.created++;
-        if (flags & DELETED) metrics.deleted++;
-
+        const [ta, tr, sa, sr, ba, br, aa, ar, flags] = entry.map(num);
+        const agent = flags & AGENT_KNOWN ? Boolean(flags & AGENT_PAGE) || agentFolderOf(recorded) !== null || agentFolderOf(path) !== null : agentPage(path);
+        pageFlags.set(recorded, agent);
+        const words = ta + (agent ? 0 : sa), agentWords = aa + (agent ? sa + ba : 0), bulkWords = agent ? 0 : ba;
+        m.words += words;
+        m.removed += tr + (agent ? 0 : sr);
+        m.agentWords += agentWords;
+        m.agentRemoved += ar + (agent ? sr + br : 0);
+        m.bulkWords += bulkWords;
+        m.bulkRemoved += agent ? 0 : br;
+        if (flags & CREATED) m.created++;
+        if (flags & DELETED) m.deleted++;
         const member = Boolean(flags & TYPED) || (!agent && Boolean(flags & SMALL));
         const byAgent = Boolean(flags & ASSISTED) || (agent && Boolean(flags & (SMALL | BULK)));
         const bulk = !agent && Boolean(flags & BULK);
-        if (member || byAgent || bulk) setOf(out.pages, id).add(path);
-        if (byAgent) setOf(out.agentPages, id).add(path);
-        if (bulk) setOf(out.bulkPages, id).add(path);
+        if (member || byAgent || bulk) setOf(pageSets[0], id).add(path);
+        if (byAgent) setOf(pageSets[1], id).add(path);
+        if (bulk) setOf(pageSets[2], id).add(path);
         if (member && validLogin(id) && !agentAccountIds.has(id)) setOf(editors, path).add(id);
         if (member || byAgent || bulk || (flags & (CREATED | DELETED))) {
-          const folders = out.folders.get(id) || new Map();
-          const place = folderOf(path);
-          const item = folders.get(place) || { pages: new Set(), words: 0, agentWords: 0, bulkWords: 0, changes: 0 };
+          const item = mapGet(mapGet(out.folders, id, () => new Map()), folderOf(path), () => ({ pages: new Set(), words: 0, agentWords: 0, bulkWords: 0, changes: 0 }));
           item.pages.add(path);
           item.words += words;
           item.agentWords += agentWords;
           item.bulkWords += bulkWords;
           item.changes++;
-          folders.set(place, item);
-          out.folders.set(id, folders);
         }
       }
-
       for (const entry of Array.isArray(data?.mentions) ? data.mentions : []) {
         if (!Array.isArray(entry) || entry.length < 5 || typeof entry[0] !== "string" || typeof entry[1] !== "string") continue;
-        noteKeyAlias(entry[0]);
+        noteAlias(entry[0]);
         const path = placeOf(entry[0]), target = resolveMention(entry[1]), typed = num(entry[2]), small = num(entry[3]), every = typed + small + num(entry[4]);
         if (!every || !target || target === id || kept(path)) continue;
-        const info = pageFlags.get(entry[0]);
-        const isAgentPage = info ? info.agent : agentPage(path);
-        const humanMentions = typed + (isAgentPage ? 0 : small);
-        metrics.mentions += humanMentions;
-        const reached = target === "all" ? rosterIds.filter(other => other !== id && !agentAccountIds.has(other)) : [target];
-        for (const other of reached) {
-          metricsOf(other).mentioned += every;
-          notice(other, "mention", every);
-        }
-        if (target !== "all" && humanMentions > 0) link(id, target, "mention", humanMentions);
+        const isAgent = pageFlags.has(entry[0]) ? pageFlags.get(entry[0]) : agentPage(path), human = typed + (isAgent ? 0 : small);
+        m.mentions += human;
+        const reached = target === "all" ? rosterIds.filter(o => o !== id && !agentAccountIds.has(o)) : [target];
+        for (const o of reached) { metricsOf(o).mentioned += every; noticeInto(out.notices, metricsOf, o, "mention", every); }
+        if (target !== "all" && human > 0) linkInto(out.links, id, target, "mention", human);
       }
     }
-
     const together = new Map();
     for (const [path, ids] of editors) {
       if (agentFolderOf(path) !== null) continue;
       const list = [...ids].sort();
       for (let a = 0; a < list.length; a++) {
-        for (let b = a + 1; b < list.length; b++) {
-          const key = pairKey(list[a], list[b]);
-          together.set(key, Math.min(COEDIT_MAX, (together.get(key) || 0) + 1));
-        }
+        for (let b = a + 1; b < list.length; b++) { const k = pairKey(list[a], list[b]); together.set(k, Math.min(COEDIT_MAX, (together.get(k) || 0) + 1)); }
       }
     }
-    for (const [key, count] of together) {
-      const [a, b] = key.split("\u0000");
-      link(a, b, "coedit", count);
-    }
-    const allPages = new Set(), allAgentPages = new Set(), allBulkPages = new Set();
-    for (const [map, target] of [[out.pages, allPages], [out.agentPages, allAgentPages], [out.bulkPages, allBulkPages]]) {
-      for (const set of map.values()) for (const path of set) target.add(path);
-    }
-    return { ...out, allPages, allAgentPages, allBulkPages };
+    for (const [k, c] of together) { const [a, b] = k.split("\0"); linkInto(out.links, a, b, "coedit", c); }
+    const union = map => { const s = new Set(); for (const set of map.values()) for (const p of set) s.add(p); return s; };
+    return { ...out, allSets: pageSets.map(union) };
   }
 
   const EMPTY_PART = measureRecord(null);
-
-  function measureDay(day) {
-    const part = known(day) ? recordPart(records[day]) : EMPTY_PART;
-    for (const [from, to] of part.aliases) keyMap.set(from, to);
-    const out = {
-      day, series: new Map(), pages: part.pages, agentPages: part.agentPages, bulkPages: part.bulkPages,
-      folders: part.folders, links: new Map(), notices: new Map(), hours: part.hours, terms: part.terms,
-    };
-    for (const [id, metrics] of part.series) out.series.set(id, { ...metrics });
-    for (const [key, kinds] of part.links) out.links.set(key, { ...kinds });
-    for (const [id, kinds] of part.notices) out.notices.set(id, { ...kinds });
-    const metricsOf = id => {
-      let value = out.series.get(id);
-      if (!value) out.series.set(id, value = emptyMetrics(METRICS));
-      return value;
-    };
-    const link = (a, b, kind, count = 1) => linkInto(out.links, a, b, kind, count);
-    const notice = (id, kind, count = 1) => noticeInto(out.notices, metricsOf, id, kind, count);
-
-    for (const fact of factsByDay.get(day) || []) {
-      const metrics = metricsOf(fact.login);
-      const recipients = Array.isArray(fact.to) ? fact.to : [];
-      switch (fact.type) {
-        case "thread": metrics.comments++; break;
-        case "reply": metrics.comments++; for (const other of recipients) { notice(other, "reply"); link(fact.login, other, "reply"); } break;
-        case "resolved": metrics.resolved++; break;
-        case "mention":
-          metrics.mentions += num(fact.n) || recipients.length;
-          for (const other of recipients) { metricsOf(other).mentioned++; notice(other, "mention"); }
-          for (const other of Array.isArray(fact.named) ? fact.named : recipients) link(fact.login, other, "mention");
-          break;
-        case "decision": metrics.decisionsStarted++; for (const other of recipients) notice(other, "vote"); break;
-        case "vote": metrics.votes++; for (const other of recipients) link(fact.login, other, "vote"); break;
-        case "closed": metrics.decisionsClosed++; break;
-        case "review": metrics.reviewRequests++; for (const other of recipients) { notice(other, "review"); link(fact.login, other, "review"); } break;
-        case "approved": case "changes": metrics.reviews++; for (const other of recipients) { notice(other, "verdict"); link(fact.login, other, "review"); } break;
-        case "task": metrics.tasksCreated++; if (recipients.length) metrics.assigned++; for (const other of recipients) { notice(other, "assignment"); link(fact.login, other, "assign"); } break;
-        case "assigned": metrics.assigned++; for (const other of recipients) { notice(other, "assignment"); link(fact.login, other, "assign"); } break;
-        case "completed": metrics.tasksDone++; break;
-        default: break;
-      }
+  function recordPart(rec) {
+    if (typeof measureStamp === "string" && measureStamp) {
+      const hit = measuredRecords.get(rec);
+      if (hit?.stamp === measureStamp) return hit.part;
+      const part = measureRecord(rec);
+      measuredRecords.set(rec, { stamp: measureStamp, part });
+      return part;
     }
-
-    for (const [id, metrics] of out.series) {
-      metrics.pages = out.pages.get(id)?.size || 0;
-      metrics.agentPages = out.agentPages.get(id)?.size || 0;
-      metrics.bulkPages = out.bulkPages.get(id)?.size || 0;
-      metrics.decisions = metrics.decisionsStarted + metrics.votes + metrics.decisionsClosed;
-      metrics.activeDays = ACTIVE.some(key => metrics[key] > 0) ? 1 : 0;
-    }
-
-    const total = emptyMetrics(METRICS);
-    for (const metrics of out.series.values()) addMetrics(total, metrics);
-    total.pages = part.allPages.size;
-    total.agentPages = part.allAgentPages.size;
-    total.bulkPages = part.allBulkPages.size;
-    total.activeDays = [...out.series.values()].some(metrics => metrics.activeDays) ? 1 : 0;
-    out.total = total;
-    out.allPages = part.allPages;
-    out.allAgentPages = part.allAgentPages;
-    out.allBulkPages = part.allBulkPages;
-    return out;
+    return measureRecord(rec);
   }
+  const measure = day => mapGet(measured, day, () => {
+    const part = known(day) ? recordPart(getRec(day)) : EMPTY_PART;
+    for (const [f, t] of part.aliases) keyMap.set(f, t);
+    const out = {
+      day, series: new Map(), pageSets: part.pageSets, allSets: part.allSets, folders: part.folders,
+      links: new Map(), notices: new Map(), hours: part.hours, terms: part.terms,
+    };
+    for (const [id, m] of part.series) out.series.set(id, { ...m });
+    for (const [k, v] of part.links) out.links.set(k, { ...v });
+    for (const [id, v] of part.notices) out.notices.set(id, { ...v });
+    const metricsOf = id => mapGet(out.series, id, () => emptyMetrics(METRICS));
+    for (const fact of factsByDay.get(day) || []) {
+      const m = metricsOf(fact.login), to = Array.isArray(fact.to) ? fact.to : [];
+      const fan = (nKind, lKind) => { for (const o of to) { if (nKind) noticeInto(out.notices, metricsOf, o, nKind); if (lKind) linkInto(out.links, fact.login, o, lKind); } };
+      if (fact.type === "mention") {
+        m.mentions += num(fact.n) || to.length;
+        for (const o of to) { metricsOf(o).mentioned++; noticeInto(out.notices, metricsOf, o, "mention"); }
+        for (const o of Array.isArray(fact.named) ? fact.named : to) linkInto(out.links, fact.login, o, "mention");
+      } else if (fact.type === "task") { m.tasksCreated++; if (to.length) m.assigned++; fan("assignment", "assign"); }
+      else if (FACT_MAP[fact.type]) { const [metric, nKind, lKind] = FACT_MAP[fact.type]; m[metric]++; if (nKind || lKind) fan(nKind, lKind); }
+    }
+    const total = emptyMetrics(METRICS);
+    let anyActive = false;
+    for (const [id, m] of out.series) {
+      PAGE_KEYS.forEach((k, i) => { m[k] = out.pageSets[i].get(id)?.size || 0; });
+      m.decisions = m.decisionsStarted + m.votes + m.decisionsClosed;
+      m.activeDays = ACTIVE.some(k => m[k] > 0) ? 1 : 0;
+      if (m.activeDays) anyActive = true;
+      addMetrics(total, m);
+    }
+    PAGE_KEYS.forEach((k, i) => { total[k] = part.allSets[i].size; });
+    total.activeDays = anyActive ? 1 : 0;
+    out.total = total;
+    return out;
+  });
 
-  const totalsOf = days => {
-    const series = new Map(), pages = new Map(), agentPages = new Map(), bulkPages = new Map();
-    const total = emptyMetrics(METRICS), allPages = new Set(), allAgentPages = new Set(), allBulkPages = new Set();
-    for (const day of days) {
+  const totalsOf = list => {
+    const series = new Map(), sets = PAGE_KEYS.map(() => new Map()), totals = PAGE_KEYS.map(() => new Set()), total = emptyMetrics(METRICS);
+    for (const day of list) {
       const data = measure(day);
-      for (const [id, metrics] of data.series) {
-        if (!series.has(id)) series.set(id, emptyMetrics(METRICS));
-        addMetrics(series.get(id), metrics);
-      }
-      for (const [map, target] of [[data.pages, pages], [data.agentPages, agentPages], [data.bulkPages, bulkPages]]) {
-        for (const [id, set] of map) {
-          if (!target.has(id)) target.set(id, new Set());
-          for (const path of set) target.get(id).add(path);
-        }
-      }
+      for (const [id, m] of data.series) addMetrics(mapGet(series, id, () => emptyMetrics(METRICS)), m);
       addMetrics(total, data.total);
-      for (const [set, target] of [[data.allPages, allPages], [data.allAgentPages, allAgentPages], [data.allBulkPages, allBulkPages]]) {
-        for (const path of set) target.add(path);
-      }
+      data.pageSets.forEach((src, i) => { for (const [id, s] of src) { const dst = mapGet(sets[i], id, () => new Set()); for (const p of s) dst.add(p); } });
+      data.allSets.forEach((s, i) => { for (const p of s) totals[i].add(p); });
     }
-    for (const [id, metrics] of series) {
-      metrics.pages = pages.get(id)?.size || 0;
-      metrics.agentPages = agentPages.get(id)?.size || 0;
-      metrics.bulkPages = bulkPages.get(id)?.size || 0;
-    }
-    total.pages = allPages.size;
-    total.agentPages = allAgentPages.size;
-    total.bulkPages = allBulkPages.size;
+    for (const [id, m] of series) PAGE_KEYS.forEach((k, i) => { m[k] = sets[i].get(id)?.size || 0; });
+    PAGE_KEYS.forEach((k, i) => { total[k] = totals[i].size; });
     return { total, series };
   };
 
-  const current = totalsOf(rangeDays);
-  const metricsOf = (data, id) => data.series.get(id) || emptyMetrics(METRICS);
-  const daysOf = (list, id) => list.map(day => metricsOf(measure(day), id));
-
+  const current = totalsOf(rangeDays), metricsOf = (d, id) => d.series.get(id) || emptyMetrics(METRICS), daysOf = (list, id) => list.map(day => metricsOf(measure(day), id));
   const ids = new Set(rosterIds);
-  for (const [id, metrics] of current.series) if (METRICS.some(key => metrics[key] > 0)) ids.add(id);
-
+  for (const [id, m] of current.series) if (METRICS.some(k => m[k] > 0)) ids.add(id);
   const startDay = id => minDay(sinceMap.get(id) || "", firstSeen.get(id) || "");
-  const memberWindow = (id, winFrom, winTo) => {
-    const baseFrom = firstKnown ? maxDay(winFrom, firstKnown) : winFrom;
-    if (baseFrom > winTo) return [];
-    const mStart = startDay(id);
-    const start = mStart ? maxDay(baseFrom, mStart) : baseFrom;
-    return start > winTo ? [] : dayRange(start, winTo);
+  const memberWindow = (id, wFrom, wTo) => {
+    const base = firstKnown ? maxDay(wFrom, firstKnown) : wFrom, mStart = startDay(id), start = mStart ? maxDay(base, mStart) : base;
+    return start > wTo ? [] : dayRange(start, wTo);
   };
-
   const scores = new Map([...ids].map(id => [id, scoreOf(daysOf(memberWindow(id, from, to), id), SCORE)]));
-  const rosterById = new Map(rosterList.map(item => [item.id, item]));
-  const labelOf = id => {
-    const label = rosterById.get(id)?.label;
-    return typeof label === "string" && label.trim() ? label.trim() : id;
-  };
+  const rosterById = new Map(rosterList.map(i => [i.id, i]));
+  const labelOf = id => { const l = rosterById.get(id)?.label; return typeof l === "string" && l.trim() ? l.trim() : id; };
   const order = (a, b) => scores.get(b).score - scores.get(a).score || labelOf(a).localeCompare(labelOf(b));
-  const seriesIds = [
-    ...rosterIds.filter(id => ids.has(id)).sort(order),
-    ...[...ids].filter(id => !inRoster.has(id)).sort(order),
-  ];
+  const seriesIds = [...rosterIds.filter(id => ids.has(id)).sort(order), ...[...ids].filter(id => !inRoster.has(id)).sort(order)];
   const series = seriesIds.map(id => {
     const item = rosterById.get(id);
-    return {
-      id,
-      label: labelOf(id),
-      hue: inRoster.has(id) ? num(item?.hue) : personColor(id, rosterList),
-      roster: inRoster.has(id),
-      ...(item?.agent === true ? { agent: true } : {}),
-    };
+    return { id, label: labelOf(id), hue: inRoster.has(id) ? num(item?.hue) : personColor(id, rosterList), roster: inRoster.has(id), ...(item?.agent === true ? { agent: true } : {}) };
   });
-  const bySeries = fill => Object.fromEntries(seriesIds.map(id => [id, fill(id)]));
-  const averaged = list => Math.round(mean(list));
-
+  const bySeries = fill => Object.fromEntries(seriesIds.map(id => [id, fill(id)])), averaged = list => Math.round(mean(list));
   const humanRosterIds = rosterIds.filter(id => !agentAccountIds.has(id));
   const basePool = humanRosterIds.length ? humanRosterIds : seriesIds.filter(id => id !== "" && !agentAccountIds.has(id));
   const anyStartKnown = basePool.some(id => Boolean(startDay(id)));
-  const activeOnDay = day => {
-    if (!basePool.length) return [];
-    if (firstKnown && day < firstKnown) return [];
-    const active = basePool.filter(id => {
-      const s = startDay(id);
-      return s ? s <= day : !anyStartKnown;
-    });
-    return active.length ? active : (firstKnown ? [] : basePool);
-  };
-  const activeUpTo = limitDay => {
-    if (!basePool.length) return [];
-    if (firstKnown && limitDay < firstKnown) return [];
-    const active = basePool.filter(id => {
-      const s = startDay(id);
-      return s ? s <= limitDay : !anyStartKnown;
-    });
-    return active.length ? active : basePool;
+  const activePool = (day, fallbackEmpty) => {
+    if (!basePool.length || (firstKnown && day < firstKnown)) return [];
+    const active = basePool.filter(id => { const s = startDay(id); return s ? s <= day : !anyStartKnown; });
+    return active.length ? active : (fallbackEmpty && firstKnown ? [] : basePool);
   };
 
-  const days = rangeDays.map(day => {
-    const data = measure(day);
-    return { day, total: data.total, series: bySeries(id => metricsOf(data, id)) };
-  });
+  const days = rangeDays.map(day => { const d = measure(day); return { day, total: d.total, series: bySeries(id => metricsOf(d, id)) }; });
   const totals = { total: current.total, series: bySeries(id => current.series.get(id) || emptyMetrics(METRICS)) };
-
   let previous = null, previousScores = null;
   if (previousDays.every(known) && firstKnown && previousTo >= firstKnown) {
-    const before = totalsOf(previousDays);
-    const scored = bySeries(id => scoreOf(daysOf(memberWindow(id, previousFrom, previousTo), id), SCORE).score);
-    const prevPool = activeUpTo(previousTo);
+    const before = totalsOf(previousDays), scored = bySeries(id => scoreOf(daysOf(memberWindow(id, previousFrom, previousTo), id), SCORE).score);
     previous = { total: before.total, series: bySeries(id => before.series.get(id) || emptyMetrics(METRICS)) };
-    previousScores = { total: averaged(prevPool.map(id => scored[id] ?? 0)), series: scored };
+    previousScores = { total: averaged(activePool(previousTo, false).map(id => scored[id] ?? 0)), series: scored };
   }
 
-  const dims = SCORE.dimensions;
-  const curve = curveOf(SCORE);
-  const week = SCORE.week > 0 ? SCORE.week : 7;
-  const rollFrom = addDays(from, -6);
-  const rollDays = dayRange(rollFrom, to);
-  const dailyOf = id => rangeDays.map(day => {
-    if (firstKnown && day < firstKnown) return 0;
-    const mStart = startDay(id);
-    if (mStart && day < mStart) return 0;
-    return dayScoreOf(metricsOf(measure(day), id), SCORE);
-  });
-  const rollingOf = id => {
+  const dims = SCORE.dimensions, curve = curveOf(SCORE), week = SCORE.week > 0 ? SCORE.week : 7, rollFrom = addDays(from, -6), rollDays = dayRange(rollFrom, to);
+  const daily = bySeries(id => rangeDays.map(day => ((firstKnown && day < firstKnown) || (startDay(id) && day < startDay(id)) ? 0 : dayScoreOf(metricsOf(measure(day), id), SCORE))));
+  const rolling = bySeries(id => {
     const out = new Array(rangeDays.length).fill(0);
     if (!firstKnown || to < firstKnown) return out;
-    const effBase = maxDay(rollFrom, firstKnown);
-    const mStart = startDay(id);
-    const effStart = mStart ? maxDay(effBase, mStart) : effBase;
-    if (effStart > to) return out;
-    const startIdx = rollDays.findIndex(day => day >= effStart);
+    const effStart = startDay(id) ? maxDay(maxDay(rollFrom, firstKnown), startDay(id)) : maxDay(rollFrom, firstKnown);
+    const startIdx = effStart <= to ? rollDays.findIndex(day => day >= effStart) : -1;
     if (startIdx < 0) return out;
-    const sums = new Array(dims.length).fill(0);
-    const vecs = new Array(rollDays.length);
+    const sums = new Array(dims.length).fill(0), vecs = new Array(rollDays.length);
     for (let i = startIdx; i < rollDays.length; i++) {
-      const metrics = metricsOf(measure(rollDays[i]), id);
-      const vec = dims.map((dim, d) => {
-        const amt = (dim.terms || []).reduce((sum, [metric, w]) => sum + (Number(w) || 0) * num(metrics[metric]), 0);
-        const cap = capOf(dim);
-        const capped = cap === null ? amt : Math.min(cap, amt);
-        sums[d] += capped;
-        return capped;
+      const m = metricsOf(measure(rollDays[i]), id);
+      vecs[i] = dims.map((dim, d) => {
+        const amt = (dim.terms || []).reduce((s, [k, w]) => s + (Number(w) || 0) * num(m[k]), 0), cap = capOf(dim), v = cap === null ? amt : Math.min(cap, amt);
+        sums[d] += v;
+        return v;
       });
-      vecs[i] = vec;
-      if (i - 7 >= startIdx) {
-        const dropped = vecs[i - 7];
-        for (let d = 0; d < dims.length; d++) sums[d] = Math.max(0, sums[d] - dropped[d]);
-      }
-      const outIdx = i - 6;
-      if (outIdx >= 0) {
-        const spanWin = Math.min(7, i - startIdx + 1);
-        let points = 0;
-        for (let d = 0; d < dims.length; d++) {
-          const dim = dims[d];
-          const rate = (sums[d] * week) / spanWin;
-          points += (Number(dim.weight) || 0) * shareOf(curve, rate, Number(dim.reference));
-        }
-        out[outIdx] = Math.round(points);
+      if (i - 7 >= startIdx) for (let d = 0; d < dims.length; d++) sums[d] = Math.max(0, sums[d] - vecs[i - 7][d]);
+      if (i >= 6) {
+        const win = Math.min(7, i - startIdx + 1);
+        let pts = 0;
+        for (let d = 0; d < dims.length; d++) pts += (Number(dims[d].weight) || 0) * shareOf(curve, (sums[d] * week) / win, Number(dims[d].reference));
+        out[i - 6] = Math.round(pts);
       }
     }
     return out;
-  };
+  });
+  const avgSeries = src => rangeDays.map((day, idx) => averaged(activePool(day, true).map(id => (src[id] || [])[idx] || 0)));
 
-  const daily = bySeries(dailyOf);
-  const rolling = bySeries(rollingOf);
-  const periodPool = activeUpTo(to);
-  const scoreBlock = {
-    table: SCORE,
-    total: averaged(periodPool.map(id => scores.get(id).score)),
-    series: Object.fromEntries(seriesIds.map(id => [id, scores.get(id)])),
-    own: null,
-    previous: previousScores,
-    daily: {
-      total: rangeDays.map((day, index) => {
-        const pool = activeOnDay(day);
-        return averaged(pool.map(id => (daily[id] || [])[index] || 0));
-      }),
-      series: daily,
-    },
-    rolling: {
-      total: rangeDays.map((day, index) => {
-        const pool = activeOnDay(day);
-        return averaged(pool.map(id => (rolling[id] || [])[index] || 0));
-      }),
-      series: rolling,
-    },
-  };
-
-  const folderTotals = new Map(), folderSeries = new Map();
+  const folderTotals = new Map(), folderSeries = new Map(), termsTotal = [], termsSeries = new Map(), dayTermMaps = new Map();
+  const hoursTotal = zeroHours(), hoursSeries = new Map(), linkKinds = new Map(), notices = new Map(), names = nameTerms(rosterList);
+  const rank = list => rankTerms(list, { max: TERMS_RANGE, exclude: names, keyMap });
   const addFolder = (map, place, item) => {
-    const found = map.get(place) || { pages: new Set(), words: 0, agentWords: 0, bulkWords: 0, changes: 0 };
-    for (const path of item.pages) found.pages.add(path);
-    found.words += item.words;
-    found.agentWords += item.agentWords;
-    found.bulkWords += item.bulkWords;
-    found.changes += item.changes;
-    map.set(place, found);
+    const f = mapGet(map, place, () => ({ pages: new Set(), words: 0, agentWords: 0, bulkWords: 0, changes: 0 }));
+    for (const p of item.pages) f.pages.add(p);
+    f.words += item.words;
+    f.agentWords += item.agentWords;
+    f.bulkWords += item.bulkWords;
+    f.changes += item.changes;
   };
-  const names = nameTerms(rosterList);
-  const termsTotal = [], termsSeries = new Map(), dayTermMaps = new Map();
-  const hoursTotal = Array.from({ length: 7 }, () => new Array(24).fill(0));
-  const hoursSeries = new Map(), linkKinds = new Map(), notices = new Map();
-
   for (const day of rangeDays) {
-    const data = measure(day), weekday = weekdayOf(day);
-    for (const [id, folders] of data.folders) {
-      if (!folderSeries.has(id)) folderSeries.set(id, new Map());
-      for (const [place, item] of folders) {
-        addFolder(folderSeries.get(id), place, item);
-        addFolder(folderTotals, place, item);
-      }
-    }
-    if (data.terms.size) {
-      const lists = [...data.terms.values()];
-      termsTotal.push(...lists);
-      for (const [id, list] of data.terms) {
-        if (!termsSeries.has(id)) termsSeries.set(id, []);
-        termsSeries.get(id).push(list);
-      }
-      dayTermMaps.set(day, data.terms);
-    }
-    for (const [id, hours] of data.hours) {
-      if (!hoursSeries.has(id)) hoursSeries.set(id, Array.from({ length: 7 }, () => new Array(24).fill(0)));
-      hours.forEach((count, hour) => {
-        hoursTotal[weekday][hour] += count;
-        hoursSeries.get(id)[weekday][hour] += count;
-      });
-    }
-    for (const [key, kinds] of data.links) {
-      const found = linkKinds.get(key) || {};
-      for (const [kind, count] of Object.entries(kinds)) found[kind] = (found[kind] || 0) + count;
-      linkKinds.set(key, found);
-    }
-    for (const [id, kinds] of data.notices) {
-      const found = notices.get(id) || Object.fromEntries(NOTICE_KINDS.map(name => [name, 0]));
-      for (const name of NOTICE_KINDS) found[name] += kinds[name];
-      notices.set(id, found);
-    }
+    const data = measure(day), wd = weekdayOf(day);
+    for (const [id, folders] of data.folders) { const target = mapGet(folderSeries, id, () => new Map()); for (const [place, item] of folders) { addFolder(target, place, item); addFolder(folderTotals, place, item); } }
+    if (data.terms.size) { for (const [id, list] of data.terms) { termsTotal.push(list); mapGet(termsSeries, id, () => []).push(list); } dayTermMaps.set(day, data.terms); }
+    for (const [id, hrs] of data.hours) { const s = mapGet(hoursSeries, id, zeroHours); hrs.forEach((c, h) => { hoursTotal[wd][h] += c; s[wd][h] += c; }); }
+    for (const [k, kinds] of data.links) { const f = mapGet(linkKinds, k, () => ({})); for (const [kind, c] of Object.entries(kinds)) f[kind] = (f[kind] || 0) + c; }
+    for (const [id, kinds] of data.notices) { const f = mapGet(notices, id, zeroNotices); for (const n of NOTICE_KINDS) f[n] += kinds[n]; }
   }
-
-  const keywordDays = lazyKeywordDays(dayTermMaps, names, keyMap);
-
+  const keywordDays = {}, seriesKeywords = {};
+  for (const [day, terms] of dayTermMaps) defineLazy(keywordDays, day, () => ({ total: rank([...terms.values()]), series: Object.fromEntries([...terms].map(([id, list]) => [id, rank([list])])) }));
+  for (const id of seriesIds) defineLazy(seriesKeywords, id, () => rank(termsSeries.get(id) || []));
   const topFolders = map => [...map]
-    .map(([path, item]) => ({ path, pages: item.pages.size, words: item.words, agentWords: item.agentWords, bulkWords: item.bulkWords, changes: item.changes }))
+    .map(([path, i]) => ({ path, pages: i.pages.size, words: i.words, agentWords: i.agentWords, bulkWords: i.bulkWords, changes: i.changes }))
     .sort((a, b) => b.changes - a.changes || b.pages - a.pages || (b.words + b.agentWords + b.bulkWords) - (a.words + a.agentWords + a.bulkWords) || a.path.localeCompare(b.path))
     .slice(0, FOLDERS_MAX);
-
-  const links = [...linkKinds]
-    .map(([key, kinds]) => { const [a, b] = key.split("\u0000"); return { a, b, weight: linkWeight(kinds, LINK_WEIGHTS), kinds }; })
+  const links = [...linkKinds].map(([key, kinds]) => { const [a, b] = key.split("\0"); return { a, b, weight: linkWeight(kinds, LINK_WEIGHTS), kinds }; })
     .sort((x, y) => y.weight - x.weight || x.a.localeCompare(y.a) || x.b.localeCompare(y.b));
 
-  const heatFrom = addDays(to, -370), heat = [];
+  const heat = [];
   if (firstKnown) {
+    const heatFrom = addDays(to, -370);
     for (const day of dayRange(firstKnown > heatFrom ? firstKnown : heatFrom, to)) {
       if (!known(day)) continue;
       const data = measure(day), scored = {};
-      for (const [id, metrics] of data.series) scored[id] = dayScoreOf(metrics, SCORE);
-      const active = {
-        total: data.total.activeDays > 0,
-        series: Object.fromEntries([...data.series].map(([id, metrics]) => [id, metrics.activeDays > 0])),
-      };
-      const pool = activeOnDay(day);
-      const dayPool = pool.length ? pool : Object.keys(scored).filter(id => id !== "" && !agentAccountIds.has(id));
-      heat.push({ day, total: averaged(dayPool.map(id => scored[id] || 0)), series: scored, active });
+      for (const [id, m] of data.series) scored[id] = dayScoreOf(m, SCORE);
+      const pool = activePool(day, true), dayPool = pool.length ? pool : Object.keys(scored).filter(id => id !== "" && !agentAccountIds.has(id));
+      heat.push({
+        day, total: averaged(dayPool.map(id => scored[id] || 0)), series: scored,
+        active: { total: data.total.activeDays > 0, series: Object.fromEntries([...data.series].map(([id, m]) => [id, m.activeDays > 0])) },
+      });
     }
   }
 
-  const taskInfo = project?.tasks || {};
-  const done = num(taskInfo.done), canceled = num(taskInfo.canceled), taskTotal = num(taskInfo.total);
-  const projectBlock = {
-    build: String(project?.build || ""),
-    pages: num(project?.pages),
-    commits: current.total.commits,
-    contributors: seriesIds.filter(id => id !== "" && totals.series[id].activeDays > 0).length,
-    tasks: {
-      total: taskTotal,
-      open: num(taskInfo.open),
-      done,
-      canceled,
-      byStatus: { ...taskInfo.byStatus },
-      created: current.total.tasksCreated,
-      completed: current.total.tasksDone,
-      overdue: num(taskInfo.overdue),
-      rate: taskTotal - canceled > 0 ? done / (taskTotal - canceled) : 0,
-    },
-    reviews: { waiting: num(project?.reviews?.waiting) },
-    decisions: { open: num(project?.decisions?.open) },
-    release: project?.release && typeof project.release === "object"
-      ? { title: String(project.release.title || ""), at: project.release.at ?? "" }
-      : null,
-  };
-
+  const taskInfo = project?.tasks || {}, done = num(taskInfo.done), canceled = num(taskInfo.canceled), taskTotal = num(taskInfo.total);
   return {
-    version: 1,
-    generatedAt: now,
-    tz,
-    head: String(head || ""),
-    range: { days: span, from, to, previousFrom, previousTo },
-    series,
-    metrics: [...METRICS],
-    days,
-    totals,
-    previous,
-    scores: scoreBlock,
-    folders: {
-      total: topFolders(folderTotals),
-      series: bySeries(id => topFolders(folderSeries.get(id) || new Map())),
+    version: 1, generatedAt: now, tz, head: String(head || ""), range: { days: span, from, to, previousFrom, previousTo },
+    series, metrics: [...METRICS], days, totals, previous,
+    scores: {
+      table: SCORE, total: averaged(activePool(to, false).map(id => scores.get(id).score)),
+      series: Object.fromEntries(seriesIds.map(id => [id, scores.get(id)])), own: null, previous: previousScores,
+      daily: { total: avgSeries(daily), series: daily }, rolling: { total: avgSeries(rolling), series: rolling },
     },
-    keywords: {
-      total: rankTerms(termsTotal, { max: TERMS_RANGE, exclude: names, keyMap }),
-      series: lazySeriesKeywords(seriesIds, id => termsSeries.get(id) || [], names, keyMap),
-      days: keywordDays,
+    folders: { total: topFolders(folderTotals), series: bySeries(id => topFolders(folderSeries.get(id) || new Map())) },
+    keywords: { total: rank(termsTotal), series: seriesKeywords, days: keywordDays },
+    hours: { total: hoursTotal, series: bySeries(id => hoursSeries.get(id) || zeroHours()) },
+    links, notices: { series: bySeries(id => notices.get(id) || zeroNotices()) },
+    project: {
+      build: String(project?.build || ""), pages: num(project?.pages), commits: current.total.commits,
+      contributors: seriesIds.filter(id => id !== "" && totals.series[id].activeDays > 0).length,
+      tasks: {
+        total: taskTotal, open: num(taskInfo.open), done, canceled, byStatus: { ...taskInfo.byStatus },
+        created: current.total.tasksCreated, completed: current.total.tasksDone, overdue: num(taskInfo.overdue),
+        rate: taskTotal - canceled > 0 ? done / (taskTotal - canceled) : 0,
+      },
+      reviews: { waiting: num(project?.reviews?.waiting) }, decisions: { open: num(project?.decisions?.open) },
+      release: project?.release && typeof project.release === "object" ? { title: String(project.release.title || ""), at: project.release.at ?? "" } : null,
     },
-    hours: {
-      total: hoursTotal,
-      series: bySeries(id => hoursSeries.get(id) || Array.from({ length: 7 }, () => new Array(24).fill(0))),
-    },
-    links,
-    notices: {
-      series: bySeries(id => notices.get(id) || Object.fromEntries(NOTICE_KINDS.map(name => [name, 0]))),
-    },
+    coverage: { from: firstKnown, missing: rangeDays.filter(day => !known(day)), estimated: [], note: String(note || "") },
     heat,
-    project: projectBlock,
-    coverage: {
-      from: firstKnown,
-      missing: rangeDays.filter(day => !known(day)),
-      estimated: [],
-      note: String(note || ""),
-    },
   };
 }
 
 function statsView(result, { series = null, keywords = true } = {}) {
-  let out = result;
-  if (typeof series === "string") {
-    const pick = map => (map && Object.hasOwn(map, series) ? { [series]: map[series] } : {});
-    let scopedDays = {};
-    if (keywords !== false && out.keywords?.days) {
-      for (const day of Object.keys(out.keywords.days)) {
-        let cached = null;
-        Object.defineProperty(scopedDays, day, {
-          enumerable: true,
-          configurable: true,
-          get() {
-            if (!cached) {
-              const item = out.keywords.days[day];
-              cached = { ...item, series: pick(item?.series) };
-            }
-            return cached;
-          },
-        });
-      }
-    }
-    out = {
-      ...out,
-      series: out.series.filter(item => item.id === series),
-      days: out.days.map(day => ({ ...day, series: pick(day.series) })),
-      totals: { ...out.totals, series: pick(out.totals.series) },
-      previous: out.previous ? { ...out.previous, series: pick(out.previous.series) } : null,
-      scores: {
-        ...out.scores,
-        series: pick(out.scores.series),
-        previous: out.scores.previous ? { ...out.scores.previous, series: pick(out.scores.previous.series) } : null,
-        daily: { ...out.scores.daily, series: pick(out.scores.daily.series) },
-        rolling: { ...out.scores.rolling, series: pick(out.scores.rolling.series) },
-      },
-      folders: { ...out.folders, series: pick(out.folders.series) },
-      keywords: keywords === false ? { total: [], series: {}, days: {} } : { ...out.keywords, series: pick(out.keywords.series), days: scopedDays },
-      hours: { ...out.hours, series: pick(out.hours.series) },
-      links: out.links.filter(item => item.a === series || item.b === series),
-      notices: { series: pick(out.notices.series) },
-      heat: out.heat.map(item => ({ ...item, series: pick(item.series), active: { ...item.active, series: pick(item.active?.series) } })),
-    };
-  } else if (keywords === false) {
-    out = { ...out, keywords: { total: [], series: {}, days: {} } };
+  const emptyKw = { total: [], series: {}, days: {} };
+  if (typeof series !== "string") return keywords === false ? { ...result, keywords: emptyKw } : result;
+  const pick = map => (map && Object.hasOwn(map, series) ? { [series]: map[series] } : {});
+  const scope = obj => (obj ? { ...obj, series: pick(obj.series) } : null);
+  const scopedDays = {};
+  if (keywords !== false && result.keywords?.days) {
+    for (const day of Object.keys(result.keywords.days)) defineLazy(scopedDays, day, () => scope(result.keywords.days[day]));
   }
-  return out;
+  return {
+    ...result,
+    series: result.series.filter(item => item.id === series),
+    days: result.days.map(scope), totals: scope(result.totals), previous: scope(result.previous),
+    scores: { ...scope(result.scores), previous: scope(result.scores.previous), daily: scope(result.scores.daily), rolling: scope(result.scores.rolling) },
+    folders: scope(result.folders), keywords: keywords === false ? emptyKw : { ...scope(result.keywords), days: scopedDays },
+    hours: scope(result.hours), links: result.links.filter(item => item.a === series || item.b === series),
+    notices: { series: pick(result.notices.series) },
+    heat: result.heat.map(item => ({ ...scope(item), active: scope(item.active) })),
+  };
 }
-
 module.exports = { buildStats, statsView };

@@ -276,7 +276,7 @@ test("PERF-12: whiteboard coalesces wheel/pan/move/connect via rAF, guards point
   assert.ok(f.doc.rectReads > firstReads, "Scroll invalidates cached dragover rects");
   c1.emit("dragend");
 
-  const { sortableList } = f.uiModule;
+  const { sortableList } = f.modalsModule;
   const listHost = f.doc.createElement("div");
   sortableList(f.plugin, listHost, {
     rows: [{ id: "a", title: "Row A" }, { id: "b", title: "Row B" }],

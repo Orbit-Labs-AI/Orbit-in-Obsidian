@@ -2,81 +2,115 @@
 const { openPlace, clickMode } = require("../../orbit-collab-core/reveal");
 const { PROVIDED_KIND } = require("./providers");
 const { t } = require("../../orbit-core/runtime/i18n");
-const { isNews, CANDIDATES, basename, record, reviewUi } = require("./common");
-const navigation = () => require("../../orbit-collab-core/reminder-targets");
+const { isNews, CANDIDATES, ERR, basename, fileOf, mdFile, record, reviewUi, safely, isObj, rowIds } = require("./common");
+
+const SHARED_KEY = Symbol.for("orbit.shared.v1");
+const nav = () => require("../../orbit-collab-core/reminder-targets");
 const changeViews = () => require("../../orbit-collab-core/changes");
+const boardRoute = kind => (kind === "decision" ? "board.openDecision" : "board.openTask");
+
 class Navigation {
+  async routeBoard(route, payload, options = {}) {
+    const router = this.app?.[SHARED_KEY]?.router;
+    if (router?.has?.(route)) {
+      const handled = await router.open(route, payload, options);
+      if (handled !== false) return handled;
+    }
+    const board = this.boardApi(), method = route === "board.openDecision" ? "openDecision" : "openTask";
+    if (typeof board?.[method] === "function") {
+      return board[method](payload.id, { view: "detail", ...(payload.focusCommentId ? { commentId: payload.focusCommentId } : {}), ...options });
+    }
+    return undefined;
+  }
+  sameIdentity(actor, api) { return safely(() => this.active && this.provider() === api && api?.getActor() === actor, false); }
+  requireSame(actor, api, msg = ERR.changed) { if (!this.sameIdentity(actor, api)) throw new Error(msg); }
+  openMode(event = null) { return clickMode(event, this.device?.openIn || "reuse"); }
+  headRow(e) { const rows = e.rows || [e]; return rows.find(r => r.kind === e.kind && r.reason === e.reason && (r.line || 0) === (e.line || 0)) || rows[0]; }
+  nearNote(path) { return t("{page} opened near where it was: that text has changed since.", { page: basename(path || "") || t("The page") }); }
+  noted(res, note) { return note ? { ...(isObj(res) ? res : {}), note } : res; }
+  async openHistory(path) { await reviewUi().openTrajectory(this.app, path); }
+  landed(res, path) {
+    if (!isObj(res)) return res;
+    const near = typeof res.status === "string" ? res.status === "detached" : !res.exact && !["range", "key", "blockId", "quote"].includes(res.found);
+    return near ? this.noted(res, this.nearNote(path)) : res;
+  }
   async openConflict(id, { reveal = false, event = null } = {}) {
-    const sync = this.syncApi(), item = (await this.conflicts({ fresh: true })).find(entry => entry.id === id);
-    let result = null;
+    const sync = this.syncApi(), item = (await this.conflicts({ fresh: true })).find(e => e.id === id);
+    let res = null;
     if (reveal) {
       if (!item) throw new Error("This sync conflict was resolved.");
-      if (!this.allowed(item.path)) throw new Error("This page is no longer available.");
-      result = await openPlace(this.app, { path: item.path, line: Number.isSafeInteger(item.line) ? item.line : undefined, from: item.from, to: item.to, quote: item.quote }, { mode: this.openMode(event) });
+      if (!this.allowed(item.path)) throw new Error(ERR.page);
+      res = await openPlace(this.app, {
+        path: item.path, line: Number.isSafeInteger(item.line) ? item.line : undefined, from: item.from, to: item.to, quote: item.quote,
+      }, { mode: this.openMode(event) });
     }
     if (item && typeof sync?.openConflict === "function") await sync.openConflict(id);
     else if (!reveal) throw new Error(item ? "Update Orbit Sync to resolve this conflict." : "This sync conflict was resolved.");
-    return result;
+    return res;
   }
   async openTarget(actor, id, api) {
-    if (!this.sameIdentity(actor, api)) throw new Error("Identity changed. Open the current reminder inbox instead.");
+    this.requireSame(actor, api, "Identity changed. Open the current reminder inbox instead.");
     if (!id) return this.openInbox();
-    if (this.delivery?.inbox(actor).some(row => row.id === id)) return this.openActivity(actor, id, api);
-    const { rows } = await this.snapshot(), result = await this.openReminder(actor, id, api);
-    if (isNews(rows.find(row => row.id === id))) this.markActivity([id], true); else this.markTodos([id], true, { quiet: true });
-    return result;
+    if (this.delivery?.inbox(actor).some(r => r.id === id)) return this.openActivity(actor, id, api);
+    const { rows } = await this.snapshot(), res = await this.openReminder(actor, id, api);
+    if (isNews(rows.find(r => r.id === id))) this.markActivity([id], true); else this.markTodos([id], true, { quiet: true });
+    return res;
   }
-  sameIdentity(actor, api) { try { return this.active && this.provider() === api && api?.getActor() === actor; } catch { return false; } }
-  openMode(event = null) { return clickMode(event, this.device?.openIn || "reuse"); }
   async openMention(actor, entry, api, event = null) {
-    const result = await this.openReminder(actor, entry.id, api, entry.reminder, event);
-    if (!this.sameIdentity(actor, api)) throw new Error("Identity changed. Refresh before acting on notifications.");
+    const res = await this.openReminder(actor, entry.id, api, entry.reminder, event);
+    this.requireSame(actor, api);
     this.markActivity([entry.id], true);
-    return result;
+    return res;
   }
   async openProvided(actor, entry, api, event = null) {
-    if (!this.sameIdentity(actor, api)) throw new Error("Identity changed. Refresh before acting on notifications.");
-    const result = await this.provided.open(entry.id, event);
-    if (!this.sameIdentity(actor, api)) throw new Error("Identity changed. Refresh before acting on notifications.");
+    this.requireSame(actor, api);
+    const res = await this.provided.open(entry.id, event);
+    this.requireSame(actor, api);
     this.markActivity([entry.id], true);
-    return result;
+    return res;
   }
-  headRow(entry) {
-    const rows = entry.rows || [entry];
-    return rows.find(row => row.kind === entry.kind && row.reason === entry.reason && (row.line || 0) === (entry.line || 0)) || rows[0];
+  requirePage(p, api, md = false) {
+    if (!p || !(md ? mdFile(this.app, p) : fileOf(this.app, p)) || !this.allowed(p, api)) throw new Error(ERR.page);
+    return p;
   }
   editSpan(actor, entry, api) {
-    const inbox = new Map((this.delivery?.inbox(actor) || []).map(row => [row.id, row]));
-    const rows = (typeof entry === "string" ? [entry] : (entry.rows || [entry]).map(row => row.id)).map(id => inbox.get(id)).filter(row => row?.kind === "edit" && row.change);
+    const inbox = new Map((this.delivery?.inbox(actor) || []).map(r => [r.id, r]));
+    const rows = (typeof entry === "string" ? [entry] : rowIds(entry)).map(id => inbox.get(id)).filter(r => r?.kind === "edit" && r.change);
     if (!rows.length) return null;
-    const newest = rows.reduce((top, row) => (row.at > top.at ? row : top)), oldest = rows.reduce((low, row) => (row.at < low.at ? row : low));
-    const heads = [...new Set([...rows].sort((a, b) => a.at - b.at).map(row => row.change.head).filter(head => typeof head === "string" && head))].slice(-50);
-    return { path: this.liveRow(newest, api).path, change: { path: newest.change.path, base: oldest.change.base, head: newest.change.head, editor: newest.change.editor, at: newest.change.at, ...(heads.length > 1 ? { heads } : {}) } };
+    const newest = rows.reduce((a, b) => (b.at > a.at ? b : a)), oldest = rows.reduce((a, b) => (b.at < a.at ? b : a));
+    const heads = [...new Set([...rows].sort((a, b) => a.at - b.at).map(r => r.change.head).filter(h => typeof h === "string" && h))].slice(-50);
+    return {
+      path: this.liveRow(newest, api).path,
+      change: {
+        path: newest.change.path, base: oldest.change.base, head: newest.change.head,
+        editor: newest.change.editor, at: newest.change.at, ...(heads.length > 1 ? { heads } : {}),
+      },
+    };
   }
   async openActivity(actor, entry, api, event = null, { page = false } = {}) {
-    if (!this.sameIdentity(actor, api)) throw new Error("Identity changed. Refresh before acting on notifications.");
-    const id = typeof entry === "string" ? entry : this.headRow(entry).id, ids = typeof entry === "string" ? [entry] : (entry.rows || [entry]).map(row => row.id);
-    const row = this.liveRow(this.delivery?.inbox(actor).find(item => item.id === id), api);
+    this.requireSame(actor, api);
+    const id = typeof entry === "string" ? entry : this.headRow(entry).id;
+    const ids = typeof entry === "string" ? [entry] : rowIds(entry);
+    const row = this.liveRow(this.delivery?.inbox(actor).find(i => i.id === id), api);
     if (!row) throw new Error("This notification is no longer in the inbox.");
     const mode = this.openMode(event), span = row.kind === "edit" && !page ? this.editSpan(actor, entry, api) : null;
-    const result = row.kind === "release" ? await this.openRelease(row.path, "notes", event) : row.kind === "notice" ? null
-      : span ? await this.openEditHistory(span, api) : await this.goActivity(row, api, mode);
-    if (!this.sameIdentity(actor, api)) throw new Error("Identity changed. Refresh before acting on notifications.");
+    const res = row.kind === "release" ? await this.openRelease(row.path, "notes", event)
+      : row.kind === "notice" ? null
+      : span ? await this.openEditHistory(span, api)
+      : await this.goActivity(row, api, mode);
+    this.requireSame(actor, api);
     this.markActivity(ids, true);
-    return result;
+    return res;
   }
   async thawed(api, kind, id) {
     if (!id || record(api, kind, id)) return;
-    let cold = false;
-    try { cold = api?.isCold?.(kind, id) === true; } catch { cold = false; }
-    if (cold) { try { await api.thaw({ keys: [`${kind}/${id}`] }); } catch {} }
+    if (safely(() => api?.isCold?.(kind, id) === true, false)) try { await api.thaw({ keys: [`${kind}/${id}`] }); } catch {}
   }
   async goActivity(row, api, mode = "reuse") {
-    const nav = navigation(), app = this.app, line = row.line > 0 ? row.line - 1 : undefined, options = { newLeaf: mode };
+    const app = this.app, line = row.line > 0 ? row.line - 1 : undefined, opts = { newLeaf: mode };
     if (row.kind === "comment") { await this.thawed(api, "comment", row.commentId); if (row.topicKind === "decision") await this.thawed(api, "decision", row.topicId); }
     if (row.kind === "decision") await this.thawed(api, "decision", row.decisionId || row.topicId);
-    const target = this.target(row, api), gone = Boolean(target.gone);
-    const page = path => { if (!path || !this.allowed(path, api) || !app.vault.getAbstractFileByPath(path)) throw new Error("This page is no longer available."); return path; };
+    const gone = Boolean(this.target(row, api).gone), page = p => this.requirePage(p, api);
     if (row.kind === "comment") {
       const details = gone ? undefined : { commentId: row.commentId };
       if (row.topicKind === "task") return this.noted(await this.openTask(row.topicId, details), gone && t("That comment was deleted; the task opened instead."));
@@ -84,113 +118,100 @@ class Navigation {
         if (this.gone(api, "decision", row.topicId, !record(api, "decision", row.topicId), "")) throw new Error("This decision was deleted.");
         return this.noted(await this.openDecision(row.topicId, details), gone && t("That comment was deleted; the decision opened instead."));
       }
-      const path = this.topicPath(row, api);
-      if (gone) return this.noted(await openPlace(app, { path: page(path), line }, { mode }), t("That comment was deleted; the page opened where it was."));
-      return this.landed(await nav.revealThread(app, { topicId: row.topicId, commentId: row.commentId, comments: api.comments, path: path && this.allowed(path, api) ? path : "", line }, options), path);
+      const p = this.topicPath(row, api);
+      if (gone) return this.noted(await openPlace(app, { path: page(p), line }, { mode }), t("That comment was deleted; the page opened where it was."));
+      return this.landed(await nav().revealThread(app, { topicId: row.topicId, commentId: row.commentId, comments: api.comments, path: p && this.allowed(p, api) ? p : "", line }, opts), p);
     }
-    if (row.kind === "decision") {
-      if (gone) throw new Error("This decision was deleted.");
-      return this.openDecisionPlace(row.decisionId || row.topicId, api, options);
-    }
-    if (row.kind === "message") return this.openNotice(row, api, options);
+    if (row.kind === "decision") { if (gone) throw new Error("This decision was deleted."); return this.openPlaceRecord("decision", row.decisionId || row.topicId, api, opts); }
+    if (row.kind === "message") return this.openNotice(row, api, opts);
     if (row.kind === "agent") {
-      if (row.paths?.length) return nav.revealPage(app, page(row.paths[0]), options);
-      if (row.decisions?.length) return this.openDecisionPlace(row.decisions[0], api, options);
-      if (row.tasks?.length) return this.openTaskPlace(row.tasks[0], api, options);
-      return null;
+      return row.paths?.length ? nav().revealPage(app, page(row.paths[0]), opts)
+        : row.decisions?.length ? this.openPlaceRecord("decision", row.decisions[0], api, opts)
+        : row.tasks?.length ? this.openPlaceRecord("task", row.tasks[0], api, opts) : null;
     }
-    if (row.kind === "assignment" && row.topicKind === "task") return this.openTaskPlace(row.topicId, api, options);
-    if (row.kind === "assignment") return nav.revealPage(app, page(row.path), options);
-    const path = page(row.path);
-    if (row.kind === "summary") return openPlace(app, { path }, { mode });
+    if (row.kind === "assignment") return row.topicKind === "task" ? this.openPlaceRecord("task", row.topicId, api, opts) : nav().revealPage(app, page(row.path), opts);
+    const p = page(row.path);
+    if (row.kind === "summary") return openPlace(app, { path: p }, { mode });
     let reopen = mode;
-    if (row.kind === "edit" && row.change && typeof row.change === "object") {
+    if (row.kind === "edit" && isObj(row.change)) {
       let flashed = false;
-      try { flashed = await changeViews().revealChange(app, row.change, { line, path, newLeaf: mode, git: await this.gitReader().catch(() => null) }); } catch { flashed = false; }
+      try { flashed = await changeViews().revealChange(app, row.change, { line, path: p, newLeaf: mode, git: await this.gitReader().catch(() => null) }); } catch {}
       if (flashed) return null;
       reopen = "reuse";
     }
-    const file = app.vault.getAbstractFileByPath(path), text = await app.vault.cachedRead(file), at = await this.lineTarget(row, text, api);
-    if (!at) return this.noted(await openPlace(app, { path, line }, { mode: reopen }), this.nearNote(path));
-    return this.landed(await openPlace(app, at, { mode: reopen }), path);
+    const text = await app.vault.cachedRead(fileOf(app, p)), at = await this.lineTarget(row, text, api);
+    return at ? this.landed(await openPlace(app, at, { mode: reopen }), p) : this.noted(await openPlace(app, { path: p, line }, { mode: reopen }), this.nearNote(p));
   }
-  async openNotice(row, api, options) {
+  async openNotice(row, api, opts) {
     const board = this.boardApi(), item = this.noticeOf(row);
     if (!item) throw new Error("This notice was withdrawn or has expired.");
     if (typeof board?.openNotices === "function") return board.openNotices(item.record.id);
-    const path = this.livePath(item.record.paths?.[0], api);
-    if (path && this.allowed(path, api) && this.app.vault.getAbstractFileByPath(path)) return navigation().revealPage(this.app, path, options);
-    return null;
+    const p = this.livePath(item.record.paths?.[0], api);
+    return p && this.allowed(p, api) && fileOf(this.app, p) ? nav().revealPage(this.app, p, opts) : null;
   }
-  async openEditHistory({ path, change }, api) {
-    if (!path || !this.allowed(path, api) || !this.app.vault.getAbstractFileByPath(path)) throw new Error("This page is no longer available.");
-    return changeViews().openChanges(this.app, path, { change });
-  }
-  landed(result, path) {
-    if (!result || typeof result !== "object") return result;
-    const near = typeof result.status === "string" ? result.status === "detached" : !result.exact && !["range", "key", "blockId", "quote"].includes(result.found);
-    return near ? this.noted(result, this.nearNote(path)) : result;
-  }
-  nearNote(path) { return t("{page} opened near where it was: that text has changed since.", { page: basename(path || "") || t("The page") }); }
-  noted(result, note) { return note ? { ...(result && typeof result === "object" ? result : {}), note } : result; }
+  async openEditHistory({ path, change }, api) { return changeViews().openChanges(this.app, this.requirePage(path, api), { change }); }
   async openTopic(actor, id, target, api, event = null) {
-    if (!this.sameIdentity(actor, api)) throw new Error("Identity changed. Refresh before acting on notifications.");
+    this.requireSame(actor, api);
     if (target.kind === "task") await this.openTask(target.id);
     else if (target.kind === "decision") await this.openDecision(target.id);
     else if (target.kind === "page") await this.openPath(target.path, target.line || 0, api, event);
-    if (id && this.activity(actor).some(row => row.id === id && !row.read)) this.markActivity([id], true);
+    if (id && this.activity(actor).some(r => r.id === id && !r.read)) this.markActivity([id], true);
   }
   async openPath(path, line, api, event = null) {
-    const file = this.app.vault.getAbstractFileByPath(path);
-    if (!file || file.extension !== "md" || file.path !== path || !this.allowed(path, api)) throw new Error("This page is no longer available.");
-    return openPlace(this.app, { path, ...(line > 0 ? { line: line - 1 } : {}) }, { mode: this.openMode(event) });
+    return openPlace(this.app, { path: this.requirePage(path, api, true), ...(line > 0 ? { line: line - 1 } : {}) }, { mode: this.openMode(event) });
   }
-  async openDecisionPlace(id, api, options) {
-    return navigation().openDecisionPlace(this.app, id, { get: (kind, key) => record(api, kind, key) }, options);
+  async openPlaceRecord(kind, id, api, opts) {
+    const r = await this.routeBoard(boardRoute(kind), { id }, opts);
+    if (r !== undefined) return r;
+    if (kind === "decision") return nav().openDecisionPlace(this.app, id, { get: (k, key) => record(api, k, key) }, opts);
+    const tk = record(api, "task", id);
+    return tk ? nav().openTaskPlace(this.app, tk, opts) : this.openTask(id);
   }
-  async openTaskPlace(id, api, options) {
-    const task = record(api, "task", id);
-    return task ? navigation().openTaskPlace(this.app, task, options) : this.openTask(id);
-  }
-  async openDecision(id, options = {}) {
-    const api = this.provider(), decisions = this.app.plugins?.plugins?.["orbit-decisions"]?.api;
-    if (decisions?.version === 1 && typeof decisions.openDecision === "function") return decisions.openDecision(id, options);
-    const source = options?.sourcePath || record(api, "decision", id)?.values?.document || "";
-    if (source && this.app.vault.getAbstractFileByPath(source) && this.allowed(source, api)) {
-      return openPlace(this.app, { path: source }, { mode: this.openMode(options?.event || null) });
+  async openRecord(kind, id, options = {}) {
+    const routed = await this.routeBoard(boardRoute(kind), { id, ...(options?.commentId ? { focusCommentId: options.commentId } : {}) }, options);
+    if (routed !== undefined) return routed;
+    const api = this.provider();
+    if (kind === "decision") {
+      const decs = this.decisionsApi();
+      if (typeof decs?.openDecision === "function") return decs.openDecision(id, options);
     }
-    throw new Error("Enable Orbit Decisions to open this decision.");
-  }
-  async openTask(id, options = {}) {
-    const api = this.provider(), board = this.boardApi();
-    if (typeof board?.openTask === "function") return board.openTask(id, options);
-    const task = record(api, "task", id), source = options?.sourcePath || task?.source?.path || "";
-    const line = Number.isSafeInteger(task?.source?.line) ? task.source.line : undefined;
-    if (source && this.app.vault.getAbstractFileByPath(source) && this.allowed(source, api)) {
+    const rec = record(api, kind, id), source = options?.sourcePath || (kind === "decision" ? rec?.values?.document : rec?.source?.path) || "";
+    const line = kind === "task" && Number.isSafeInteger(rec?.source?.line) ? rec.source.line : undefined;
+    if (source && fileOf(this.app, source) && this.allowed(source, api)) {
       return openPlace(this.app, { path: source, ...(line !== undefined ? { line } : {}) }, { mode: this.openMode(options?.event || null) });
     }
-    throw new Error("Enable Orbit Board to open this task.");
+    throw new Error(kind === "decision" ? "Enable Orbit Decisions to open this decision." : "Enable Orbit Board to open this task.");
   }
-  async openHistory(path) { await reviewUi().openTrajectory(this.app, path); }
+  openDecision(id, options = {}) { return this.openRecord("decision", id, options); }
+  openTask(id, options = {}) { return this.openRecord("task", id, options); }
   async openReminder(actor, id, api, shown = null, event = null) {
-    if (!this.sameIdentity(actor, api)) throw new Error("Identity changed. Open the current reminder inbox instead.");
+    this.requireSame(actor, api, "Identity changed. Open the current reminder inbox instead.");
     if (!id) return this.openInbox();
-    const current = await this.snapshot().catch(() => null);
-    if (current && (current.api !== api || current.actor !== actor)) throw new Error("Reminder changed or was acknowledged; refresh the inbox.");
-    const row = current?.rows.find(item => item.id === id) || (shown?.id === id && (shown.ended || shown.archivedAt || isNews(shown)) ? shown : null) || this.snapshotRow(id);
+    const cur = await this.snapshot().catch(() => null);
+    if (cur && (cur.api !== api || cur.actor !== actor)) throw new Error("Reminder changed or was acknowledged; refresh the inbox.");
+    const row = cur?.rows.find(i => i.id === id) || (shown?.id === id && (shown.ended || shown.archivedAt || isNews(shown)) ? shown : null) || this.snapshotRow(id);
     if (!row) throw new Error("Reminder changed or was acknowledged; refresh the inbox.");
     if (row.kind === PROVIDED_KIND) return this.provided.open(row.id, event);
     const mode = this.openMode(event);
     if (row.kind === "sync") return this.openConflict(row.targetId, { reveal: true, event });
     if (row.kind === "release") return this.openRelease(row.targetId, "notes", event);
+    if (row.kind === "decision" || (row.kind === "task" && !CANDIDATES.has(row.category) && row.category !== "document-review")) {
+      const routed = await this.routeBoard(
+        boardRoute(row.kind),
+        { id: row.targetId, ...(row.commentId ? { focusCommentId: row.commentId } : {}) },
+        { newLeaf: mode },
+      );
+      if (routed !== undefined) return routed;
+    }
     const resolved = row.kind === "page" ? this.livePath(row.targetId, api) : "";
-    const path = row.kind === "page" ? resolved : CANDIDATES.has(row.category) || row.category === "document-review" ? record(api, "task", row.targetId)?.source?.path : "";
-    if (path !== undefined && path !== "" && !this.allowed(path, api)) throw new Error("This page is no longer available.");
-    if (CANDIDATES.has(row.category) && !path) throw new Error("This mention is no longer available.");
+    const p = row.kind === "page" ? resolved : CANDIDATES.has(row.category) || row.category === "document-review" ? record(api, "task", row.targetId)?.source?.path : "";
+    if (p && !this.allowed(p, api)) throw new Error(ERR.page);
+    if (CANDIDATES.has(row.category) && !p) throw new Error("This mention is no longer available.");
     if (row.kind === "document") await this.thawed(api, "comment", row.commentId || row.targetId);
     const targetRow = row.kind === "page" && resolved && resolved !== row.targetId ? { ...row, targetId: resolved, sourcePath: resolved } : row;
-    const result = await navigation().openReminderTarget(this.app, targetRow, { get: (kind, key) => api.get(kind, key), comments: api.comments, moves: api?.moves }, { newLeaf: mode });
-    return row.kind === "document" ? this.landed(result, row.sourcePath || path) : result;
+    const res = await nav().openReminderTarget(this.app, targetRow, { get: (k, key) => api.get(k, key), comments: api.comments, moves: api?.moves }, { newLeaf: mode });
+    return row.kind === "document" ? this.landed(res, row.sourcePath || p) : res;
   }
 }
+
 module.exports = { Navigation };

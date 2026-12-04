@@ -6,7 +6,7 @@ const { dialogHost, deferred } = require("./helpers/dialogs-host.cjs");
 
 async function quickVote(options = {}) {
   const host = await dialogHost();
-  const { QuickVote, openQuickVote } = host.load("orbit-decisions/src/quick.js");
+  const { QuickVote, openQuickVote } = host.load("orbit-decisions/src/modals.js");
   const calls = { submit: [], more: [], cancel: 0 };
   const settings = {
     anchor: () => ({ left: 200, top: 100, bottom: 118 }),
@@ -160,7 +160,7 @@ describe("the quick vote", () => {
 
   it("at most one quick vote is open", async () => {
     const { host, vote } = await quickVote();
-    const { QuickVote } = host.load("orbit-decisions/src/quick.js");
+    const { QuickVote } = host.load("orbit-decisions/src/modals.js");
     const second = host.withDocument(() => new QuickVote(host.app, { anchor: () => null }).open());
     assert.equal(vote.isClosed, true);
     assert.equal(host.doc.querySelectorAll(".orbit-decisions-quick").length, 1);

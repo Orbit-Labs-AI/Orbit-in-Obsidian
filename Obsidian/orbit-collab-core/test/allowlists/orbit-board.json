@@ -1,39 +1,17 @@
 {
-  "hand-made-button": {
-    "orbit-board/src/ui.js": [
-      "element(…, \"button\")"
-    ]
-  },
   "kit-class-scope": {
     "orbit-board/styles/10-board.css": [
       ".orbit-ui-popover .orbit-ui-pop-icon > .orbit-person"
     ]
   },
   "kit-control-class": {
-    "orbit-board/src/modals.js": [
-      "orbit-ui-banner"
-    ],
     "orbit-board/src/plugin.js": [
-      "orbit-ui-banner",
-      "orbit-ui-banner",
-      "orbit-ui-banner",
-      "orbit-ui-banner"
-    ],
-    "orbit-board/src/task-activity.js": [
-      "orbit-ui-chip"
-    ],
-    "orbit-board/src/task-modals.js": [
-      "orbit-ui-banner",
       "orbit-ui-banner"
     ],
     "orbit-board/src/tasks-panel.js": [
       "orbit-ui-btn",
       "orbit-ui-chip",
-      "orbit-ui-chip",
       "orbit-ui-row"
-    ],
-    "orbit-board/src/ui.js": [
-      "orbit-ui-chip"
     ]
   },
   "kit-override-specificity": {

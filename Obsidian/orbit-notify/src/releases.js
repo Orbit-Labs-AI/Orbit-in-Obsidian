@@ -1,186 +1,168 @@
 "use strict";
 const { Modal, ButtonComponent } = require("obsidian");
 const { rowId } = require("../../orbit-collab-core/notifications");
-const { archivedPath, protectedPath, safePath } = require("../../orbit-collab-core/markdown");
+const { archivedPath, protectedPath, safePath, digest } = require("../../orbit-collab-core/markdown");
 const { validLogin } = require("../../orbit-core/runtime/login");
-const { digest } = require("../../orbit-collab-core/markdown");
 const { place } = require("../../orbit-collab-core/store-layout");
 const { openPlace } = require("../../orbit-collab-core/reveal");
 const { t } = require("../../orbit-core/runtime/i18n");
-const { RELEASES, DAY, HASH } = require("./common");
-const RELEASE_FILE = /^([a-z0-9][a-z0-9-]{0,63})-v(\d{1,4}\.\d{1,4}\.\d{1,6})\.json$/;
-const RELEASE_KEYS = "at,build,by,guide,notes,plugins,schema,summary,title,tool,version", PROMPT_MAX = 8000;
-const RELEASES_MAX_AGE_MS = 600000, RELEASE_RETRY_MS = 60000, RELEASE_RECORD_MAX_BYTES = 16384, RELEASES_LISTED_MAX = 50;
-function releasePage(app, path) {
-  if (typeof path !== "string" || !safePath(path) || protectedPath(path) || archivedPath(path, app)) return null;
-  const file = app.vault.getAbstractFileByPath(path);
-  return file && file.extension === "md" && file.path === path ? file : null;
-}
-function parseSemver(value) {
-  const clean = String(value || "0").trim().replace(/\+.*$/, "");
-  const dash = clean.indexOf("-");
-  const core = (dash >= 0 ? clean.slice(0, dash) : clean).split(".").map(n => (/^\d+$/.test(n) ? Number(n) : 0));
-  const pre = dash >= 0 && clean.slice(dash + 1) ? clean.slice(dash + 1).split(".") : [];
-  return { core: [core[0] || 0, core[1] || 0, core[2] || 0], pre };
-}
+const { HASH, ERR, isObj, mdFile, safely, readJsonCached, readLocal, writeLocal } = require("./common");
+
+const RELEASES = "orbit-notify-releases", RELEASE_FILE = /^([a-z0-9][a-z0-9-]{0,63})-v(\d{1,4}\.\d{1,4}\.\d{1,6})\.json$/;
+const RELEASE_KEYS = "at,build,by,guide,notes,plugins,schema,summary,title,tool,version";
+const cmpNums = (x, y) => { for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] > y[i] ? 1 : -1; return 0; };
+
 function compareVersions(a, b) {
-  const x = parseSemver(a), y = parseSemver(b);
-  for (let i = 0; i < 3; i++) { const d = x.core[i] - y.core[i]; if (d) return d > 0 ? 1 : -1; }
-  if (!x.pre.length && !y.pre.length) return 0;
-  if (!x.pre.length) return 1;
-  if (!y.pre.length) return -1;
-  const len = Math.max(x.pre.length, y.pre.length);
-  for (let i = 0; i < len; i++) {
+  const parse = v => {
+    const clean = String(v || "0").trim().replace(/\+.*$/, ""), at = clean.indexOf("-");
+    const c = (at >= 0 ? clean.slice(0, at) : clean).split(".").map(n => (/^\d+$/.test(n) ? Number(n) : 0));
+    return { core: [c[0] || 0, c[1] || 0, c[2] || 0], pre: at >= 0 && clean.slice(at + 1) ? clean.slice(at + 1).split(".") : [] };
+  };
+  const x = parse(a), y = parse(b), diff = cmpNums(x.core, y.core);
+  if (diff) return diff;
+  if (!x.pre.length || !y.pre.length) return x.pre.length === y.pre.length ? 0 : x.pre.length ? -1 : 1;
+  for (let i = 0; i < Math.max(x.pre.length, y.pre.length); i++) {
     if (i >= x.pre.length) return -1;
     if (i >= y.pre.length) return 1;
-    const px = x.pre[i], py = y.pre[i];
-    const nx = /^\d+$/.test(px), ny = /^\d+$/.test(py);
-    if (nx && ny) { const d = Number(px) - Number(py); if (d) return d > 0 ? 1 : -1; }
-    else if (nx !== ny) return nx ? -1 : 1;
-    else if (px !== py) return px < py ? -1 : 1;
+    const px = x.pre[i], py = y.pre[i], nx = /^\d+$/.test(px), ny = /^\d+$/.test(py);
+    if (nx && ny && Number(px) !== Number(py)) return Number(px) > Number(py) ? 1 : -1;
+    if (nx !== ny) return nx ? -1 : 1;
+    if (px !== py) return px < py ? -1 : 1;
   }
   return 0;
 }
+
 function compareBuilds(a, b) {
-  const parse = value => { const match = /^(\d+)\.(\d+)\.(\d+)\+(\d{4})\.(\d{2})\.(\d{2})(?:-dev(?:\.(\d+))?)?$/.exec(String(value || ""));
-    return match ? [...match.slice(1, 7).map(Number), match[0].includes("-dev") ? Number(match[7] || 0) : Infinity] : null; };
+  const parse = v => {
+    const m = /^(\d+)\.(\d+)\.(\d+)\+(\d{4})\.(\d{2})\.(\d{2})(?:-dev(?:\.(\d+))?)?$/.exec(String(v || ""));
+    return m ? [...m.slice(1, 7).map(Number), m[0].includes("-dev") ? Number(m[7] || 0) : Infinity] : null;
+  };
   const x = parse(a), y = parse(b);
-  if (!x || !y) return x ? 1 : y ? -1 : 0;
-  for (let index = 0; index < x.length; index++) if (x[index] !== y[index]) return x[index] > y[index] ? 1 : -1;
-  return 0;
+  return !x || !y ? (x ? 1 : y ? -1 : 0) : cmpNums(x, y);
 }
-function trustedRelease(record, history, maintainers) {
-  if (!record || !maintainers.includes(record.by) || !Array.isArray(history) || !history.length) return false;
-  const adds = history.filter(commit => commit.status === "A");
-  return adds.length > 0 && adds.every(commit => commit.login === record.by) && history.every(commit => commit.login && maintainers.includes(commit.login));
+
+function trustedRelease(rec, history, maintainers) {
+  if (!rec || !maintainers.includes(rec.by) || !history?.length) return false;
+  const adds = history.filter(c => c.status === "A");
+  return adds.length > 0 && adds.every(c => c.login === rec.by) && history.every(c => c.login && maintainers.includes(c.login));
 }
-function validRelease(value, name) {
-  const match = RELEASE_FILE.exec(name), text = (item, max) => typeof item === "string" && item.length <= max;
-  const keys = value && typeof value === "object" && !Array.isArray(value) ? Object.keys(value).filter(key => key !== "prompt").sort().join(",") : "";
-  if (!match || keys !== RELEASE_KEYS || value.schema !== 1 || (value.prompt !== undefined && !(typeof value.prompt === "string" && value.prompt.trim() && value.prompt.length <= PROMPT_MAX))) return null;
-  if (value.tool !== match[1] || value.version !== match[2] || !text(value.build, 64) || !validLogin(value.by) || !text(value.title, 120) || !value.title.trim() || !text(value.summary, 200)) return null;
-  if (!text(value.at, 40) || !Number.isFinite(Date.parse(value.at)) || !["notes", "guide"].every(key => text(value[key], 1024) && (!value[key] || (safePath(value[key]) && /\.md$/i.test(value[key]))))) return null;
-  const plugins = value.plugins;
-  if (!plugins || typeof plugins !== "object" || Array.isArray(plugins) || Object.keys(plugins).length > 30 || Object.entries(plugins).some(([id, version]) => !/^[a-z0-9][a-z0-9-]{0,63}$/.test(id) || !/^\d{1,4}\.\d{1,4}\.\d{1,6}$/.test(version))) return null;
-  return { schema: 1, tool: value.tool, version: value.version, build: value.build, plugins: { ...plugins }, at: value.at, by: value.by, title: value.title.trim(), summary: value.summary, notes: value.notes, guide: value.guide, ...(value.prompt ? { prompt: value.prompt } : {}) };
+
+function validRelease(v, name) {
+  const m = RELEASE_FILE.exec(name), tx = (s, max) => typeof s === "string" && s.length <= max;
+  const keys = isObj(v) ? Object.keys(v).filter(k => k !== "prompt").sort().join(",") : "";
+  if (!m || keys !== RELEASE_KEYS || v.schema !== 1) return null;
+  if (v.prompt !== undefined && !(tx(v.prompt, 8000) && v.prompt.trim())) return null;
+  if (v.tool !== m[1] || v.version !== m[2] || !tx(v.build, 64) || !validLogin(v.by) || !tx(v.title, 120) || !v.title.trim() || !tx(v.summary, 200)) return null;
+  if (!tx(v.at, 40) || !Number.isFinite(Date.parse(v.at))) return null;
+  if (!["notes", "guide"].every(k => tx(v[k], 1024) && (!v[k] || (safePath(v[k]) && /\.md$/i.test(v[k]))))) return null;
+  if (!isObj(v.plugins) || Object.keys(v.plugins).length > 30 || Object.entries(v.plugins).some(([id, ver]) => !/^[a-z0-9][a-z0-9-]{0,63}$/.test(id) || !/^\d{1,4}\.\d{1,4}\.\d{1,6}$/.test(ver))) return null;
+  return {
+    schema: 1, tool: v.tool, version: v.version, build: v.build, plugins: { ...v.plugins },
+    at: v.at, by: v.by, title: v.title.trim(), summary: v.summary, notes: v.notes, guide: v.guide,
+    ...(v.prompt ? { prompt: v.prompt } : {}),
+  };
 }
+
 class Releases {
-  invalidateReleases() { this.releasesMemo = null; this.releasesRun = null; this.statsVersion = (this.statsVersion || 0) + 1; }
+  invalidateReleases() { this.releasesMemo = this.releasesRun = null; this.statsVersion = (this.statsVersion || 0) + 1; }
   releases({ force = false } = {}) {
     if (force) this.releasesMemo = null;
     return (this.releasesRun ||= this.readReleases({ force }).finally(() => { this.releasesRun = null; }));
   }
   async readReleases({ force = false } = {}) {
     const now = Date.now(), memo = this.releasesMemo;
-    if (!force && memo && now - memo.at < RELEASES_MAX_AGE_MS && !(this.nextReleaseRetry && now >= this.nextReleaseRetry)) return memo.rows;
+    if (!force && memo && now - memo.at < 600000 && !(this.nextReleaseRetry && now >= this.nextReleaseRetry)) return memo.rows;
     const adapter = this.app?.vault?.adapter, folder = place("releases"), cache = (this.releaseCache ||= new Map());
-    const remember = rows => { this.releasesMemo = { at: now, rows }; return rows; };
+    const remember = rows => ((this.releasesMemo = { at: now, rows }), rows);
     try { if (!adapter?.getBasePath?.() || !await adapter.exists(folder)) return remember([]); } catch { return []; }
     const maintainers = await this.maintainerLogins();
     if (!maintainers.length) return [];
     let files = [];
     try {
-      const parsed = ((await adapter.list(folder)).files || [])
-        .map(path => ({ path, match: RELEASE_FILE.exec(path.slice(folder.length + 1)) }))
-        .filter(item => item.match);
-      parsed.sort((a, b) => a.match[1].localeCompare(b.match[1]) || compareVersions(a.match[2], b.match[2]) || a.path.localeCompare(b.path));
-      files = parsed.slice(-RELEASES_LISTED_MAX).map(item => item.path);
-    } catch { files = []; }
-    const read = async path => {
-      try {
-        const stat = await adapter.stat(path), stamp = `${stat?.mtime}:${stat?.size}`;
-        let entry = cache.get(path);
-        if (entry?.stamp !== stamp) {
-          if (!(stat?.size <= RELEASE_RECORD_MAX_BYTES)) throw new Error("Release record too large.");
-          const text = await adapter.read(path);
-          entry = { stamp, text, record: validRelease(JSON.parse(text), path.slice(folder.length + 1)) };
-          cache.set(path, entry);
-        }
-        return entry.record ? { path, entry, key: digest(JSON.stringify([path, entry.text, maintainers])) } : null;
-      } catch { cache.set(path, { stamp: "", text: "", record: null }); return null; }
-    };
-    const listed = (await Promise.all(files.map(read))).filter(Boolean);
+      files = ((await adapter.list(folder)).files || [])
+        .map(p => ({ p, m: RELEASE_FILE.exec(p.slice(folder.length + 1)) }))
+        .filter(i => i.m)
+        .sort((a, b) => a.m[1].localeCompare(b.m[1]) || compareVersions(a.m[2], b.m[2]) || a.p.localeCompare(b.p))
+        .slice(-50).map(i => i.p);
+    } catch {}
+    const listed = (await Promise.all(files.map(p => readJsonCached(adapter, cache, p, 16384, (raw, fp) => validRelease(raw, fp.slice(folder.length + 1)))
+      .then(entry => (entry ? { path: p, entry, key: digest(JSON.stringify([p, entry.text, maintainers])) } : null))))).filter(Boolean);
     const trusted = this.trustedReleases(), retry = (this.releaseRetry ||= new Map()), refused = (this.releaseRefused ||= new Set());
-    const pending = listed.filter(item => !trusted.has(item.key) && !refused.has(item.key) && !(retry.get(item.path) > now));
+    const pending = listed.filter(i => !trusted.has(i.key) && !refused.has(i.key) && !(retry.get(i.path) > now));
     let retryAt = 0;
     if (pending.length) {
       let history = null;
       const span = this.logger?.span?.("notify.releases");
-      try { history = await (await this.gitReader()).folderHistory(folder); } catch { history = null; }
+      try { history = await (await this.gitReader()).folderHistory(folder); } catch {}
       span?.end?.({ records: pending.length });
       for (const item of pending) {
         const list = history?.get(item.path);
-        if (!list?.length) { const until = now + RELEASE_RETRY_MS; retry.set(item.path, until); retryAt = retryAt ? Math.min(retryAt, until) : until; continue; }
+        if (!list?.length) { const until = now + 60000; retry.set(item.path, until); retryAt = retryAt ? Math.min(retryAt, until) : until; continue; }
         if (trustedRelease(item.entry.record, list, maintainers)) trusted.add(item.key); else refused.add(item.key);
       }
-      this.saveTrustedReleases(trusted);
+      writeLocal(this.app, RELEASES, { keys: [...trusted].slice(-100) });
     }
     this.nextReleaseRetry = retryAt;
-    return remember(listed.filter(item => trusted.has(item.key)).map(item => ({ ...item.entry.record, path: item.path })));
+    return remember(listed.filter(i => trusted.has(i.key)).map(i => ({ ...i.entry.record, path: i.path })));
   }
   trustedReleases() {
     if (this.trusted) return this.trusted;
-    let value = null;
-    try { value = typeof this.app.loadLocalStorage === "function" ? this.app.loadLocalStorage(RELEASES) : null; } catch { value = null; }
-    return (this.trusted = new Set(Array.isArray(value?.keys) ? value.keys.filter(key => HASH.test(key)).slice(-100) : []));
+    const val = readLocal(this.app, RELEASES);
+    return (this.trusted = new Set(Array.isArray(val?.keys) ? val.keys.filter(k => HASH.test(k)).slice(-100) : []));
   }
-  saveTrustedReleases(set) {
-    try { this.app.saveLocalStorage?.(RELEASES, { keys: [...set].slice(-100) }); } catch {}
-  }
-  upToDate(record) {
+  upToDate(rec) {
     const plugins = this.app.plugins || {};
-    if (/-dev(?:\.\d+)?$/.test(record.build || "")) {
-      let running = "";
-      try { running = plugins.plugins?.["orbit-identity"]?.api?.build || ""; } catch { running = ""; }
-      if (running) return compareBuilds(running, record.build) >= 0;
-      const hasIdentity = Boolean(plugins.plugins?.["orbit-identity"] || plugins.manifests?.["orbit-identity"] || plugins.enabledPlugins?.has?.("orbit-identity"));
-      if (hasIdentity) return true;
+    if (/-dev(?:\.\d+)?$/.test(rec.build || "")) {
+      const running = safely(() => plugins.plugins?.["orbit-identity"]?.api?.build || "", "");
+      if (running) return compareBuilds(running, rec.build) >= 0;
+      if (plugins.plugins?.["orbit-identity"] || plugins.manifests?.["orbit-identity"] || plugins.enabledPlugins?.has?.("orbit-identity")) return true;
     }
-    return Object.entries(record.plugins).every(([id, version]) => {
+    return Object.entries(rec.plugins).every(([id, ver]) => {
       const installed = plugins.manifests?.[id];
       if (!installed) return true;
       const running = plugins.plugins?.[id]?.manifest?.version;
-      return compareVersions(installed.version, version) >= 0 && (running === undefined || compareVersions(running, version) >= 0);
+      return compareVersions(installed.version, ver) >= 0 && (running === undefined || compareVersions(running, ver) >= 0);
     });
   }
   async releaseRows(actor) {
     const newest = new Map();
-    for (const record of await this.releases()) { const top = newest.get(record.tool); if (!top || compareVersions(record.version, top.version) > 0) newest.set(record.tool, record); }
-    return [...newest.values()].filter(record => !this.upToDate(record)).map(record => ({ id: rowId(actor, "release-update", record.tool, record.version), kind: "release", targetId: record.path,
-      category: "release-update", reason: "Update available", title: record.title, sourcePath: record.notes || "", due: "", sender: record.by }));
+    for (const r of await this.releases()) {
+      const top = newest.get(r.tool);
+      if (!top || compareVersions(r.version, top.version) > 0) newest.set(r.tool, r);
+    }
+    return [...newest.values()].filter(r => !this.upToDate(r)).map(r => ({
+      id: rowId(actor, "release-update", r.tool, r.version), kind: "release", targetId: r.path, category: "release-update",
+      reason: "Update available", title: r.title, sourcePath: r.notes || "", due: "", sender: r.by,
+    }));
   }
   async ingestReleases(actor, api, { force = false } = {}) {
     if (!this.delivery) return;
-    const rows = (await this.releases({ force })).filter(record => record.by !== actor).map(record => ({ id: rowId(actor, "release", record.tool, record.version), group: `release:${record.tool}:${record.version}`,
-      kind: "release", reason: "release-published", sender: record.by, senders: [record.by], path: record.path, line: 0, at: Date.parse(record.at), count: 1 }));
-    const known = id => Boolean(this.delivery.receipt(actor, id));
-    rows.splice(0, rows.length, ...rows.filter(row => !known(row.id) && Number.isFinite(row.at)));
-    if (!rows.length) return;
-    const fresh = rows.filter(row => Date.now() - row.at < 7 * DAY), old = rows.filter(row => Date.now() - row.at >= 7 * DAY);
-    if (fresh.length) await this.delivery.ingest(actor, { rows: fresh }, api);
-    if (old.length) await this.delivery.ingest(actor, { rows: old, quiet: true }, api);
+    const rows = (await this.releases({ force })).filter(r => r.by !== actor)
+      .map(r => ({
+        id: rowId(actor, "release", r.tool, r.version), group: `release:${r.tool}:${r.version}`,
+        kind: "release", reason: "release-published", sender: r.by, senders: [r.by], path: r.path, line: 0, at: Date.parse(r.at), count: 1,
+      }))
+      .filter(r => !this.delivery.receipt(actor, r.id) && Number.isFinite(r.at));
+    await this.ingestAged(actor, rows, api);
   }
-  releaseOf(path) { const entry = this.releaseCache?.get(path); return entry?.record ? { ...entry.record, path } : null; }
+  releaseOf(path) { const e = this.releaseCache?.get(path); return e?.record ? { ...e.record, path } : null; }
   async openRelease(path, which = "notes", event = null) {
-    const record = this.releaseOf(path), target = record?.[which];
+    const target = this.releaseOf(path)?.[which];
     if (!target) throw new Error("This release record is no longer available.");
-    if (!releasePage(this.app, target)) throw new Error("This page is no longer available.");
+    if (!(typeof target === "string" && safePath(target) && !protectedPath(target) && !archivedPath(target, this.app) && mdFile(this.app, target))) throw new Error(ERR.page);
     return openPlace(this.app, { path: target }, { mode: this.openMode(event) });
   }
   async releasePrompt(path) {
-    const record = this.releaseOf(path);
-    if (!record) throw new Error("This release record is no longer available.");
-    if (!record.prompt) throw new Error("This release has no update prompt.");
-    return record.prompt;
+    const rec = this.releaseOf(path);
+    if (!rec) throw new Error("This release record is no longer available.");
+    if (!rec.prompt) throw new Error("This release has no update prompt.");
+    return rec.prompt;
   }
   async copyReleasePrompt(path) {
-    const text = await this.releasePrompt(path);
-    let electron = null;
-    try { electron = require("electron")?.clipboard || null; } catch { electron = null; }
-    if (typeof electron?.writeText === "function") { electron.writeText(text); return text; }
-    const clipboard = globalThis.navigator?.clipboard;
-    if (typeof clipboard?.writeText !== "function") throw new Error("The clipboard is unavailable.");
-    await clipboard.writeText(text);
+    const text = await this.releasePrompt(path), clip = safely(() => require("electron")?.clipboard);
+    if (typeof clip?.writeText === "function") return (clip.writeText(text), text);
+    if (typeof globalThis.navigator?.clipboard?.writeText !== "function") throw new Error("The clipboard is unavailable.");
+    await globalThis.navigator.clipboard.writeText(text);
     return text;
   }
   restartObsidian() {
@@ -196,4 +178,5 @@ class Releases {
     });
   }
 }
-module.exports = { Releases, compareVersions, trustedRelease, validRelease, RELEASES_MAX_AGE_MS, RELEASE_RETRY_MS, RELEASE_RECORD_MAX_BYTES, RELEASES_LISTED_MAX };
+
+module.exports = { Releases, compareVersions, trustedRelease, validRelease };

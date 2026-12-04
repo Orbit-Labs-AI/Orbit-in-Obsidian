@@ -1,264 +1,215 @@
 "use strict";
 
-const { Modal, Component } = require("obsidian");
+const { Modal, Component, Platform, Scope } = require("obsidian");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const { frameBatched } = require("../../orbit-core/runtime/schedule");
 const { newId } = require("../../orbit-core/runtime/ids");
-const { validLogin } = require("../../orbit-core/runtime/login");
-const { openTrajectory, openDecisionHistory, reviewsByDecision, journalListing } = require("../../orbit-core/collab/trajectory");
-const kit = require("../../orbit-core/collab/ui-kit");
 const { dateField } = require("../../orbit-core/ui/date-picker");
-const { outcomeRationale, GRACE_MS } = require("./results");
-const { localDate } = require("./quick");
-const { LONG_TOAST_MS, element, kitButton, setLabel, chip, field, advancedSection, option, checkbox, liveField, lazyField, fieldBlock, iconButton, feedbackLine, report, person, membersKey, busy, clearMarkdown, renderMarkdown } = require("./ui");
-const { errorMessage } = require("./errors");
-const { PRIORITY_ORDER, PRIORITY_LABELS, PRIORITY_TONES, PRIORITY_RANK, STATUS_LABELS, PERMISSION_LABELS, priorityOf, hasConflicts, teamOf, checkQuorum, deadlineIso, localTime, dateLabel, voteState, stateLabel, stateNote, olderDecisions, effective } = require("./vote-view");
-const { queued, provider, canPickMembers, requireIdentity } = require("./providers");
-const { taskChooser, checkTask } = require("./tasks");
-const { referenceId, decisionBlock, insertBlock } = require("./blocks");
-const { decisionDocuments } = require("./decision-documents");
+const { openTrajectory, openDecisionHistory, reviewsByDecision, journalListing } = require("../../orbit-core/collab/trajectory");
 const { documentStateChip, documentStateKey } = require("../../orbit-core/collab/document-state");
+const { STATUS_LABELS } = require("../../orbit-core/collab/pickers");
+const kit = require("../../orbit-core/collab/ui-kit");
+const U = require("./ui");
+const V = require("./vote-view");
+const P = require("./providers");
+const B = require("./blocks");
+
+const { el, kb, spacer, heading, help, setLabel, chip, field, fieldBlock, selectField, advancedSection, feedbackLine, report, busy, clearMarkdown, renderMarkdown } = U;
 
 const PRESETS = {
   yesno: { labels: ["Yes", "No"], ids: ["yes", "no"] },
   abcd: { labels: ["A", "B", "C", "D"], ids: ["a", "b", "c", "d"] },
   custom: { labels: ["First option", "Second option"] },
 };
+const GROUPS = [
+  { key: "active", label: "Active decisions", empty: "No active decisions.", open: true },
+  { key: "closed", label: "Closed", empty: "No closed decisions yet.", open: false },
+  { key: "archived", label: "Archived", empty: "", open: false },
+];
+const BROWSE_EVENTS = [
+  "orbit-collab:changed", "orbit-identity:changed", "orbit-language:changed",
+  "orbit-identity:lifecycle", "orbit-references:changed", "orbit-reviews:changed",
+];
+const QUICK_WIDTH = 380;
+let currentQuick = null;
 
-function decisionDefinition({ title = "", labels = [], preset = "", mode = "single", allowOther = true, eligible = [], quorum = "1", deadline = "", time = "", open = false,
-  priority = "none", permission = "team", rationale = "", taskId = "" } = {}, { api = null, now = Date.now() } = {}) {
-  const options = labels.map(label => String(label).trim()).filter(Boolean);
-  if (options.length < 2 || options.length > 20) throw new Error("A decision needs 2–20 option labels.");
-  if (new Set(options.map(label => label.toLocaleLowerCase())).size !== options.length) throw new Error("Each option needs its own wording.");
-  const shape = PRESETS[preset] || PRESETS.custom;
-  const presetIds = shape.ids && options.length === shape.ids.length && shape.labels.every((base, index) => options[index] === base || options[index] === t(base)) ? shape.ids : null;
-  const question = String(title).trim();
-  if (!question) throw new Error("Enter a decision title.");
-  const voters = [...new Set(eligible)];
-  if (voters.some(login => !validLogin(login))) throw new Error("Use valid GitHub logins for eligibility, not names or email addresses.");
-  const minimum = Number(quorum);
-  if (!String(quorum).trim() || !Number.isSafeInteger(minimum) || minimum < 0) throw new Error("Quorum must be a nonnegative whole number.");
-  checkQuorum(api, minimum, voters);
-  const closesAt = deadlineIso(deadline, time);
-  const status = open ? "open" : "draft";
-  if (status === "open" && closesAt && Date.parse(closesAt) <= now) throw new Error("Choose a deadline in the future.");
-  return {
-    title: question, options: options.map((label, index) => ({ id: presetIds?.[index] || `option-${index + 1}`, label })), mode, allowOther,
-    eligible: voters, quorum: minimum, closesAt, priority, permission, status, outcome: "", rationale, taskId,
-  };
+function openHero(modal, classes, title) {
+  modal.plugin.modals.add(modal);
+  modal.modalEl.classList.add("orbit-ui-modal", "orbit-decisions-modal", ...classes);
+  if (modal.titleEl) modal.titleEl.hidden = true;
+  const hero = el(modal.contentEl, "header", "orbit-ui-modal-hero");
+  el(hero, "h2", "od-title", t(title));
+  return hero;
 }
 
-const DECISION_GROUPS = Object.freeze([
-  Object.freeze({ key: "active", label: "Active decisions", empty: "No active decisions.", open: true }),
-  Object.freeze({ key: "closed", label: "Closed", empty: "No closed decisions yet.", open: false }),
-  Object.freeze({ key: "archived", label: "Archived", empty: "", open: false }),
-]);
-const BROWSE_EVENTS = Object.freeze(["orbit-collab:changed", "orbit-identity:changed", "orbit-language:changed", "orbit-identity:lifecycle", "orbit-references:changed", "orbit-reviews:changed"]);
-const BROWSE_PEOPLE_SHOWN = 3;
-const MAX_TIMER_MS = 2147483647;
-const DEADLINE_SETTLE_MS = 25;
+function closeModal(modal) {
+  U.clearReports(modal.contentEl);
+  modal.markdownOwner?.unload();
+  modal.editorOwner?.unload();
+  modal.plugin.modals.delete(modal);
+  modal.contentEl.replaceChildren();
+}
+
+function decisionDefinition({
+  title = "", labels = [], preset = "", mode = "single", allowOther = true, eligible = [], quorum = "1",
+  deadline = "", time = "", open = false, priority = "none", permission = "team", rationale = "", taskId = "",
+} = {}, { api = null, now = Date.now() } = {}) {
+  const opts = labels.map(l => String(l).trim()).filter(Boolean);
+  P.must(opts.length >= 2 && opts.length <= 20, "A decision needs 2–20 option labels.");
+  const closesAt = V.deadlineIso(deadline, time), status = open ? "open" : "draft";
+  const valid = V.validateDecisionInput({ title, labels: opts, mode, allowOther, eligible, quorum, closesAt, api, now: status === "open" ? now : null });
+  const shape = PRESETS[preset] || PRESETS.custom;
+  const ids = shape.ids && opts.length === shape.ids.length && shape.labels.every((b, i) => opts[i] === b || opts[i] === t(b)) ? shape.ids : null;
+  return V.newDecisionValues({ ...valid, options: opts.map((label, i) => ({ id: ids?.[i] || `option-${i + 1}`, label })), priority, permission, status, rationale, taskId });
+}
 
 function sortedGroups(records, votes) {
-  const live = records.filter(record => !record.archived), archived = records.filter(record => record.archived);
-  const ended = record => ["ended", "closed"].includes(votes.get(record.id)?.phase) && !hasConflicts(record);
-  const time = value => { const at = Date.parse(value || ""); return Number.isFinite(at) ? at : 0; };
-  const changedAt = record => Math.max(0, ...(Array.isArray(record.history) ? record.history : []).map(event => time(event?.at)));
-  const endedAt = record => {
-    const closes = (Array.isArray(record.history) ? record.history : []).filter(event => event?.patch && Object.hasOwn(event.patch, "status")).map(event => time(event.at));
-    if (record.values?.status === "closed" && closes.length) return Math.max(...closes);
-    return time(votes.get(record.id)?.deadline) || changedAt(record);
+  const live = records.filter(r => !r.archived), ended = r => ["ended", "closed"].includes(votes.get(r.id)?.phase) && !V.hasConflicts(r);
+  const ts = v => { const n = Date.parse(v || ""); return Number.isFinite(n) ? n : 0; };
+  const changedAt = r => Math.max(0, ...(Array.isArray(r.history) ? r.history : []).map(e => ts(e?.at)));
+  const endedAt = r => {
+    const closes = (Array.isArray(r.history) ? r.history : []).filter(e => e?.patch && V.has(e.patch, "status")).map(e => ts(e.at));
+    return r.values?.status === "closed" && closes.length ? Math.max(...closes) : ts(votes.get(r.id)?.deadline) || changedAt(r);
   };
-  const archivedAt = record => time(record.archived?.at) || changedAt(record);
-  const byTitle = (left, right) => String(left.values?.title || "").localeCompare(String(right.values?.title || ""));
+  const byTitle = (a, b) => String(a.values?.title || "").localeCompare(String(b.values?.title || ""));
   return {
-    active: live.filter(record => !ended(record)).sort((left, right) => PRIORITY_RANK[priorityOf(left.values)] - PRIORITY_RANK[priorityOf(right.values)] || changedAt(right) - changedAt(left) || byTitle(left, right)),
-    closed: live.filter(ended).sort((left, right) => endedAt(right) - endedAt(left) || byTitle(left, right)),
-    archived: archived.sort((left, right) => archivedAt(right) - archivedAt(left) || byTitle(left, right)),
+    active: live.filter(r => !ended(r)).sort((a, b) => V.PRIORITY_RANK[V.priorityOf(a.values)] - V.PRIORITY_RANK[V.priorityOf(b.values)] || changedAt(b) - changedAt(a) || byTitle(a, b)),
+    closed: live.filter(ended).sort((a, b) => endedAt(b) - endedAt(a) || byTitle(a, b)),
+    archived: records.filter(r => r.archived).sort((a, b) => (ts(b.archived?.at) || changedAt(b)) - (ts(a.archived?.at) || changedAt(a)) || byTitle(a, b)),
   };
 }
 
 class OpenDecisionModal extends Modal {
-  constructor(plugin, initial = "") {
-    super(plugin.app);
-    this.plugin = plugin;
-    this.initial = initial;
-  }
+  constructor(plugin, initial = "") { super(plugin.app); Object.assign(this, { plugin, initial }); }
 
   onOpen() {
-    this.plugin.modals.add(this);
-    this.modalEl.classList.add("orbit-ui-modal", "orbit-decisions-modal", "orbit-decisions-list-modal");
-    if (this.titleEl) this.titleEl.hidden = true;
-    const hero = element(this.contentEl, "header", undefined, "orbit-ui-modal-hero");
-    element(hero, "h2", t("Decisions"), "orbit-decisions-dialog-title");
-    this.countEl = element(hero, "p", "", "orbit-ui-meta");
-    this.markdownOwner = new Component();
-    this.markdownOwner.load();
+    const hero = openHero(this, ["orbit-decisions-list-modal"], "Decisions");
+    this.countEl = el(hero, "p", "orbit-ui-meta", "");
+    (this.markdownOwner = new Component()).load();
     this.feedback = feedbackLine(this.contentEl);
-    this.listEl = element(this.contentEl, "div", undefined, "orbit-decisions-list");
-    this.emptyEl = element(this.listEl, "p", "", "orbit-decisions-empty");
-    this.emptyEl.hidden = true;
+    this.listEl = el(this.contentEl, "div", "od-col od-lg");
+    this.emptyEl = el(this.listEl, "p", "od-note", "", { hidden: true });
     this.votes = new Map();
-    this.groups = DECISION_GROUPS.map(group => this.buildGroup(group));
-    this.olderButton = kitButton(this.listEl, "", () => this.loadOlder(), { icon: "history", mods: ["quiet"] });
-    this.olderButton.classList.add("orbit-decisions-older");
-    this.olderButton.dataset.action = "load-older";
-    this.olderButton.hidden = true;
+    this.groups = GROUPS.map(g => this.buildGroup(g));
+    this.olderButton = kb(this.listEl, "", () => this.loadOlder(), "q", "history", "load-older", { hidden: true, cls: "orbit-decisions-older" });
     this.nav = require("../../orbit-core/ui/row-nav").rowNav(this.listEl, { rowSelector: ".orbit-decisions-row" });
-    const advanced = advancedSection(this.contentEl, "Open by reference");
-    advanced.open = Boolean(this.initial);
-    const input = field(advanced, "Decision ID or reference", "Paste a UUID, the JSON reference, or a complete orbit-decision fence.", "textarea");
-    input.rows = 3; input.dataset.field = "reference";
-    input.value = this.initial;
-    kitButton(advanced, "Open decision", () => this.plugin.guard(() => {
-      const id = referenceId(input.value);
-      this.close();
-      this.plugin.openDecision(id);
-    }, this.feedback), { mods: ["small"] });
+    const adv = advancedSection(this.contentEl, "Open by reference");
+    adv.open = !!this.initial;
+    const input = field(adv, "Decision ID or reference", "Paste a UUID, the JSON reference, or a complete orbit-decision fence.", "textarea", {
+      rows: 3, value: this.initial, data: { field: "reference" },
+    });
+    kb(adv, "Open decision", () => this.plugin.guard(() => { const id = B.referenceId(input.value); this.close(); this.plugin.openDecision(id); }, this.feedback), "s");
     this.renderSoon = frameBatched(() => this.renderList(), () => this.contentEl?.ownerDocument?.defaultView);
-    this.refs = BROWSE_EVENTS.map(name => this.app.workspace?.on?.(name, this.renderSoon)).filter(Boolean);
+    this.refs = BROWSE_EVENTS.map(n => this.app.workspace?.on?.(n, this.renderSoon)).filter(Boolean);
     this.renderList();
     if (this.initial) input.focus();
   }
 
   buildGroup({ key, label, empty, open }) {
     const state = this.plugin.listState ||= new Map();
-    const details = element(this.listEl, "details", undefined, "orbit-ui-section orbit-decisions-group");
-    details.dataset.group = key;
-    details.open = state.has(key) ? state.get(key) : open;
-    const summary = element(details, "summary", undefined, "orbit-ui-section-header");
-    element(summary, "span", t(label), "orbit-ui-section-title");
-    const count = element(summary, "span", "0", "orbit-ui-count");
-    const list = kit.rows(details);
+    const details = el(this.listEl, "details", "orbit-ui-section", undefined, { open: state.has(key) ? state.get(key) : open, data: { group: key } });
+    const sum = el(details, "summary", "orbit-ui-section-header");
+    el(sum, "span", "orbit-ui-section-title", t(label));
+    const count = el(sum, "span", "orbit-ui-count", "0"), list = kit.rows(details);
     list.classList.add("orbit-decisions-rows");
-    const emptyLine = element(details, "p", empty ? t(empty) : "", "orbit-decisions-empty");
-    emptyLine.hidden = true;
+    const emptyLine = el(details, "p", "od-note", empty ? t(empty) : "", { hidden: true });
     const rows = require("../../orbit-core/ui/keyed-list").keyedList(list, {
-      key: record => record.id,
-      sig: record => this.rowSig(record),
-      create: record => this.createRow(list, record),
-      update: (row, record) => this.fillRow(row, record),
-      discard: row => clearMarkdown(this.markdownOwner, row),
+      key: r => r.id, sig: r => this.rowSig(r), create: r => this.createRow(list, r),
+      update: (row, r) => this.fillRow(row, r), discard: row => clearMarkdown(this.markdownOwner, row),
     });
     const group = { key, details, count, emptyLine, rows, records: [], drawn: false };
-    details.addEventListener("toggle", () => {
-      state.set(key, details.open);
-      if (details.open) this.drawGroup(group);
-    });
+    details.addEventListener("toggle", () => { state.set(key, details.open); if (details.open) this.drawGroup(group); });
     return group;
   }
 
   renderList() {
     if (!this.listEl) return;
-    const api = provider(this.app);
+    const api = P.provider(this.app);
     let records = [];
-    try { records = api ? journalListing(api, "decision").map(record => effective(this.app, record)) : []; } catch (error) { report(this.feedback, errorMessage(error), "error"); }
-    const older = olderDecisions(api);
-    this.api = api;
-    this.reviews = reviewsByDecision(this.app);
-    const documents = decisionDocuments(this.plugin);
-    this.documents = new Map(records.map(record => [record.id, documents.of(record, this.reviews?.get(record.id))]));
-    this.members = membersKey(api);
-    this.votes = new Map(records.filter(record => !record.archived).map(record => [record.id, voteState(api, record)]));
+    try { records = api ? journalListing(api, "decision").map(r => V.effective(this.app, r)) : []; }
+    catch (e) { report(this.feedback, P.errorMessage(e), "error"); }
+    const older = V.olderDecisions(api), docs = V.decisionDocuments(this.plugin);
+    Object.assign(this, { api, reviews: reviewsByDecision(this.app), members: U.membersKey(api) });
+    this.documents = new Map(records.map(r => [r.id, docs.of(r, this.reviews?.get(r.id))]));
+    this.votes = new Map(records.filter(r => !r.archived).map(r => [r.id, V.voteState(api, r)]));
     this.countEl.textContent = api ? t("{count} decisions", { count: records.length }) : "";
-    const empty = !api ? t("Enable Orbit Identity with API v1, then refresh this decision.") : !records.length && !older ? t("No decisions yet. Type /decision in a note to start one.") : "";
-    this.emptyEl.textContent = empty;
-    this.emptyEl.hidden = !empty;
+    const empty = !api ? t(P.NO_IDENTITY) : !records.length && !older ? t("No decisions yet. Type /decision in a note to start one.") : "";
+    Object.assign(this.emptyEl, { textContent: empty, hidden: !empty });
     const sorted = empty ? { active: [], closed: [], archived: [] } : sortedGroups(records, this.votes);
-    for (const group of this.groups) {
-      group.records = sorted[group.key];
-      group.count.textContent = String(group.records.length);
-      group.details.hidden = Boolean(empty) || (group.key === "archived" && !group.records.length);
-      group.drawn = false;
-      if (group.details.open && !group.details.hidden) this.drawGroup(group);
+    for (const g of this.groups) {
+      g.records = sorted[g.key];
+      g.count.textContent = String(g.records.length);
+      g.details.hidden = !!empty || (g.key === "archived" && !g.records.length);
+      g.drawn = false;
+      if (g.details.open && !g.details.hidden) this.drawGroup(g);
     }
     this.olderButton.hidden = !older;
     if (older) setLabel(this.olderButton, t("Show {count} older decisions", { count: older }));
-    this.scheduleDeadline(empty ? null : this.votes);
+    clearTimeout(this.deadlineTimer);
+    if (!empty) {
+      const soon = Math.min(...[...this.votes.values()].map(v => V.nextDeadlineDelay(v)).filter(Number.isFinite));
+      if (Number.isFinite(soon)) this.deadlineTimer = setTimeout(() => this.renderList(), soon);
+    }
   }
 
-  drawGroup(group) {
-    if (group.drawn) return;
-    group.drawn = true;
-    group.emptyLine.hidden = group.records.length > 0 || !group.emptyLine.textContent;
-    void group.rows.set(group.records);
+  drawGroup(g) { if (!g.drawn) { g.drawn = true; g.emptyLine.hidden = g.records.length > 0 || !g.emptyLine.textContent; void g.rows.set(g.records); } }
+
+  rowSig(r) {
+    const v = this.votes.get(r.id), rev = this.reviews?.get(r.id);
+    return JSON.stringify([
+      r.heads, V.hasConflicts(r), r.archived ? [r.archived.at || "", r.archived.derived || ""] : null,
+      v ? [v.phase, v.deadline, !!v.counting, v.waiting || "", v.outcome || "", v.extensions || 0, v.unanswered || "", !!v.result?.other, !!v.result?.empty] : null,
+      rev ? [rev.state, rev.round] : null, documentStateKey(this.documents?.get(r.id)), this.members, language(),
+    ]);
   }
 
-  rowSig(record) {
-    const vote = this.votes.get(record.id), review = this.reviews?.get(record.id);
-    return JSON.stringify([record.heads, hasConflicts(record), record.archived ? [record.archived.at || "", record.archived.derived || ""] : null,
-      vote ? [vote.phase, vote.deadline, Boolean(vote.counting), vote.waiting || "", vote.outcome || "", vote.extensions || 0, vote.unanswered || "", Boolean(vote.result?.other), Boolean(vote.result?.empty)] : null,
-      review ? [review.state, review.round] : null, documentStateKey(this.documents?.get(record.id)), this.members, language()]);
-  }
-
-  createRow(list, record) {
-    const row = kit.row(list, { onOpen: () => this.openRecord(record.id) });
+  createRow(list, r) {
+    const row = kit.row(list, { onOpen: () => this.openRecord(r.id) });
     row.classList.add("orbit-decisions-row");
-    row.dataset.decision = record.id;
-    this.fillRow(row, record);
-    return row;
+    row.dataset.decision = r.id;
+    return this.fillRow(row, r);
   }
 
-  fillRow(row, record) {
-    const api = this.api, values = record.values || {};
-    const vote = this.votes.get(record.id) ?? voteState(api, record);
-    const state = record.archived ? { state: "archived", label: "Archived", tone: "gray" } : stateLabel(vote);
-    const note = record.archived ? null : stateNote(vote, api, record);
-    const review = this.reviews?.get(record.id) || null;
+  fillRow(row, r) {
+    const api = this.api, v = r.values || {}, vote = this.votes.get(r.id) ?? V.voteState(api, r);
+    const st = r.archived ? { state: "archived", label: "Archived", tone: "gray" } : V.stateLabel(vote);
+    const note = r.archived ? null : V.stateNote(vote, api, r), review = this.reviews?.get(r.id) || null;
     clearMarkdown(this.markdownOwner, row);
     row.replaceChildren();
-    row.dataset.state = state.state;
-    chip(kit.cell(row, "mod-chips orbit-decisions-row-status"), t(state.label), state.tone, "orbit-decisions-status");
+    row.dataset.state = st.state;
+    chip(kit.cell(row, "mod-chips"), t(st.label), st.tone);
     const title = kit.cell(row, "mod-title orbit-decisions-row-title");
     title.setAttribute("inert", "");
-    renderMarkdown(this.markdownOwner, title, values.title || t("Conflicted decision"), this.app);
-    const marks = kit.cell(row, "mod-chips orbit-decisions-row-marks");
-    if (note) chip(marks, note.text, note.tone, "orbit-decisions-state-note");
+    renderMarkdown(this.markdownOwner, title, v.title || t("Conflicted decision"), this.app);
+    const marks = kit.cell(row, "mod-chips");
+    if (note) chip(marks, note.text, note.tone);
     if (review) chip(marks, t("Page review"), "cyan", "orbit-decisions-review-chip");
-    documentStateChip(marks, this.documents?.get(record.id), { size: "m" });
-    const priority = priorityOf(values);
-    if (priority !== "none" && state.state !== "closed") chip(marks, t(PRIORITY_LABELS[priority]), PRIORITY_TONES[priority], "orbit-decisions-priority");
-    const people = kit.cell(row, "mod-icon orbit-decisions-people");
-    const logins = [...new Set([values.owner, ...(values.eligible || [])].filter(Boolean))];
-    for (const login of logins.slice(0, BROWSE_PEOPLE_SHOWN)) api?.renderPerson?.(people, login);
-    if (logins.length > BROWSE_PEOPLE_SHOWN) element(people, "span", `+${logins.length - BROWSE_PEOPLE_SHOWN}`, "orbit-decisions-more");
-    const actions = kit.cell(row, "mod-actions orbit-decisions-row-actions");
-    if (review) iconButton(actions, "git-graph", "Review trajectory", () => this.plugin.guard(() => { this.close(); return openTrajectory(this.app, review.path); }, this.feedback));
-    else iconButton(actions, "git-graph", "Change history", () => this.plugin.guard(async () => { this.close(); this.plugin.track?.(await openDecisionHistory(this.app, record.id)); }, this.feedback));
-    iconButton(actions, "message-square", "Discussion", () => this.openRecord(record.id, { discussion: true }));
-    iconButton(actions, "copy", "Copy reference", () => this.plugin.guard(async () => {
-      await this.plugin.copy(decisionBlock(record.id));
-      report(this.feedback, t("Copied decision reference."));
-    }, this.feedback));
+    documentStateChip(marks, this.documents?.get(r.id), { size: "m" });
+    const prio = V.priorityOf(v);
+    if (prio !== "none" && st.state !== "closed") chip(marks, t(V.PRIORITY_LABELS[prio]), V.PRIORITY_TONES[prio], "orbit-decisions-priority");
+    const people = kit.cell(row, "mod-icon orbit-decisions-people"), logins = [...new Set([v.owner, ...(v.eligible || [])].filter(Boolean))];
+    for (const l of logins.slice(0, 3)) api?.renderPerson?.(people, l);
+    if (logins.length > 3) el(people, "span", "od-sub", `+${logins.length - 3}`);
+    const acts = kit.cell(row, "mod-actions"), g = fn => this.plugin.guard(fn, this.feedback);
+    for (const [icon, lbl, fn] of [
+      ["git-graph", review ? "Review trajectory" : "Change history", () => g(async () => {
+        this.close();
+        if (review) return openTrajectory(this.app, review.path);
+        this.plugin.track?.(await openDecisionHistory(this.app, r.id));
+      })],
+      ["message-square", "Discussion", () => this.openRecord(r.id, { discussion: true })],
+      ["copy", "Copy reference", () => g(async () => { await this.plugin.copy(B.decisionBlock(r.id)); report(this.feedback, t("Copied decision reference.")); })],
+    ]) U.iconButton(acts, icon, lbl, fn);
     return row;
   }
 
-  openRecord(id, options) {
-    return this.plugin.guard(() => { this.close(); this.plugin.openDecision(id, options); }, this.feedback);
-  }
+  openRecord(id, opts) { return this.plugin.guard(() => { this.close(); this.plugin.openDecision(id, opts); }, this.feedback); }
 
   loadOlder() {
-    const api = this.api;
     return this.plugin.guard(() => busy(this.olderButton, async () => {
-      if (typeof api?.thaw !== "function") throw new Error("Update Orbit Identity to load older decisions.");
-      try { await api.thaw({ kind: "decision" }); } finally { this.renderList(); }
+      P.must(typeof this.api?.thaw === "function", "Update Orbit Identity to load older decisions.");
+      try { await this.api.thaw({ kind: "decision" }); } finally { this.renderList(); }
     }), this.feedback);
-  }
-
-  scheduleDeadline(votes) {
-    clearTimeout(this.deadlineTimer);
-    if (!votes) return;
-    let soonest = Infinity;
-    const now = Date.now();
-    for (const vote of votes.values()) {
-      if (!vote || !["voting", "ended"].includes(vote.phase) || !vote.deadline) continue;
-      const at = Date.parse(vote.deadline);
-      if (!Number.isFinite(at)) continue;
-      const target = at > now ? at : at + GRACE_MS > now ? at + GRACE_MS : NaN;
-      if (Number.isFinite(target) && target - now < soonest) soonest = target - now;
-    }
-    if (Number.isFinite(soonest) && soonest >= 0) {
-      this.deadlineTimer = setTimeout(() => this.renderList(), Math.min(soonest + DEADLINE_SETTLE_MS, MAX_TIMER_MS));
-    }
   }
 
   onClose() {
@@ -267,372 +218,344 @@ class OpenDecisionModal extends Modal {
     this.refs = [];
     this.renderSoon?.cancel();
     this.nav?.dispose();
-    for (const group of this.groups || []) group.rows.dispose();
-    this.markdownOwner?.unload();
+    for (const g of this.groups || []) g.rows.dispose();
     this.listEl = null;
-    this.plugin.modals.delete(this);
-    this.contentEl.replaceChildren();
+    closeModal(this);
   }
 }
 
 class ApplyOutcomeModal extends Modal {
-  constructor(plugin, id) { super(plugin.app); this.plugin = plugin; this.id = id; }
+  constructor(plugin, id) { super(plugin.app); Object.assign(this, { plugin, id }); }
+
   onOpen() {
-    this.plugin.modals.add(this);
-    this.modalEl.classList.add("orbit-ui-modal", "mod-narrow", "orbit-decisions-modal", "orbit-decisions-apply-modal");
-    if (this.titleEl) this.titleEl.hidden = true;
-    this.markdownOwner = new Component(); this.markdownOwner.load();
-    const hero = element(this.contentEl, "header", undefined, "orbit-ui-modal-hero");
-    element(hero, "h2", t("Apply the outcome to the task"), "orbit-decisions-dialog-title");
-    const api = provider(this.app), decision = api?.get("decision", this.id), task = api?.get("task", decision?.values.taskId);
-    if (!decision || !task) { element(this.contentEl, "p", t("Linked task unavailable; refresh before applying anything."), "orbit-decisions-empty"); return; }
-    const result = voteState(api, decision)?.outcome || decision.values.outcome || "";
-    const card = element(this.contentEl, "div", undefined, "orbit-decisions-outcome");
-    const head = element(card, "div", undefined, "orbit-decisions-outcome-head");
-    element(head, "strong", t("Outcome"));
-    const outcome = decision.values.options?.find(option => option.id === result)?.label || t(result === "other" ? "Other" : "Unavailable outcome");
-    renderMarkdown(this.markdownOwner, element(card, "div", undefined, "orbit-decisions-outcome-label"), outcome, this.app);
-    if (outcomeRationale(decision)) renderMarkdown(this.markdownOwner, element(card, "div", undefined, "orbit-decisions-outcome-rationale"), decision.values.rationale, this.app);
-    const section = element(this.contentEl, "section", undefined, "orbit-decisions-apply");
-    element(section, "h3", t("Task"), "orbit-ui-modal-section-title");
-    element(section, "p", task.values.title, "orbit-decisions-apply-task");
-    const status = field(section, "New status", undefined, "select");
-    for (const value of Object.keys(STATUS_LABELS)) option(status, value, t(STATUS_LABELS[value]));
-    status.value = task.values.status; status.dataset.field = "status";
-    const change = element(section, "p", "", "orbit-decisions-change");
-    element(section, "p", t("Voting and quorum never move work automatically. The change and its history are shared with the team."), "orbit-ui-field-help");
-    const feedback = feedbackLine(this.contentEl);
-    const footer = element(this.contentEl, "footer", undefined, "orbit-ui-modal-footer");
-    element(footer, "span", undefined, "orbit-ui-spacer");
-    kitButton(footer, "Cancel", () => this.close(), { mods: ["quiet"] });
-    const confirm = kitButton(footer, "Update the task", () => this.plugin.guard(() => busy(confirm, async () => {
-      if (status.value === task.values.status) throw new Error("Choose a different status, or cancel without changing the task.");
-      await this.plugin.request({ operation: "decision.apply", id: this.id, confirmed: true, patch: { status: status.value }, expectedHeads: decision.heads, expectedTaskHeads: task.heads });
+    openHero(this, ["mod-narrow"], "Apply the outcome to the task");
+    (this.markdownOwner = new Component()).load();
+    const api = P.provider(this.app), d = api?.get("decision", this.id), task = api?.get("task", d?.values.taskId);
+    if (!d || !task) { el(this.contentEl, "p", "od-note", t("Linked task unavailable; refresh before applying anything.")); return; }
+    const res = V.voteState(api, d)?.outcome || d.values.outcome || "";
+    U.renderOutcomeCard(this.markdownOwner, el(this.contentEl, "div", "od-out od-box"), d, {
+      app: this.app, selected: V.outcomeLabel(d.values, res) || t("Unavailable outcome"), explained: V.outcomeRationale(d), api,
+    });
+    const sec = el(this.contentEl, "section", "od-col od-mt");
+    heading(sec, "Task");
+    el(sec, "p", "od-rl", task.values.title);
+    const status = selectField(sec, "New status", Object.entries(STATUS_LABELS), task.values.status, { data: { field: "status" } });
+    const change = el(sec, "p", "od-chg od-box od-note", "");
+    help(sec, "Voting and quorum never move work automatically. The change and its history are shared with the team.");
+    const fb = feedbackLine(this.contentEl), foot = el(this.contentEl, "footer", "orbit-ui-modal-footer");
+    spacer(foot);
+    kb(foot, "Cancel", () => this.close(), "q");
+    const ok = kb(foot, "Update the task", () => this.plugin.guard(() => busy(ok, async () => {
+      P.must(status.value !== task.values.status, "Choose a different status, or cancel without changing the task.");
+      await this.plugin.request({
+        operation: "decision.apply", id: this.id, confirmed: true, patch: { status: status.value },
+        expectedHeads: d.heads, expectedTaskHeads: task.heads,
+      });
       this.close();
-    }), feedback), { mods: ["primary"] });
-    confirm.dataset.action = "apply";
-    const describe = () => {
+    }), fb), "p", "", "apply");
+    const sync = () => {
       const same = status.value === task.values.status;
       change.textContent = same ? t("Choose the task's new status.") : t("Status: {from} → {to}", { from: t(STATUS_LABELS[task.values.status] || task.values.status), to: t(STATUS_LABELS[status.value]) });
       change.classList.toggle("is-change", !same);
-      confirm.disabled = same;
+      ok.disabled = same;
     };
-    status.addEventListener("change", describe);
-    describe();
+    status.addEventListener("change", sync);
+    sync();
   }
-  onClose() { this.markdownOwner?.unload(); this.plugin.modals.delete(this); this.contentEl.replaceChildren(); }
+
+  onClose() { closeModal(this); }
 }
 
 class CreateDecisionModal extends Modal {
-  constructor(plugin, source, actor, defaults = {}) {
-    super(plugin.app);
-    this.plugin = plugin;
-    this.source = source;
-    this.actor = actor;
-    this.defaults = defaults;
-  }
+  constructor(plugin, source, actor, defaults = {}) { super(plugin.app); Object.assign(this, { plugin, source, actor, defaults }); }
 
   onOpen() {
     this.opened = true;
-    this.plugin.modals.add(this);
-    this.modalEl.classList.add("orbit-ui-modal", "orbit-decisions-modal", "orbit-decisions-create-modal");
-    if (this.titleEl) this.titleEl.hidden = true;
-    const defaults = this.defaults;
-    const hero = element(this.contentEl, "header", undefined, "orbit-ui-modal-hero");
-    element(hero, "h2", t(defaults.taskId ? "Propose a decision" : "New decision"), "orbit-decisions-dialog-title");
+    const d = this.defaults, hero = openHero(this, ["orbit-decisions-create-modal"], d.taskId ? "Propose a decision" : "New decision");
     const where = this.source?.path ? t(this.source.replace ? "Replaces the selected list in {path}" : "Inserted into {path}", { path: this.source.path.replace(/\.md$/i, "") })
-      : defaults.taskId ? t("Linked to the task “{title}”", { title: defaults.title || t("Untitled task") }) : "";
-    if (where) element(hero, "p", where, "orbit-ui-meta");
-    if (defaults.note) element(hero, "div", defaults.note, "orbit-ui-banner orbit-decisions-create-note").dataset.tone = "warning";
-    const form = this.form = element(this.contentEl, "form", undefined, "orbit-decisions-form");
-    this.titleInput = element(form, "input", undefined, "orbit-decisions-title-input");
-    this.titleInput.type = "text";
-    this.titleInput.setAttribute("aria-label", t("Question"));
-    this.titleInput.placeholder = t("What needs to be decided?");
-    this.titleInput.value = defaults.title || "";
-    this.titleInput.dataset.field = "title";
-    this.titleInput.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" && !event.isComposing && !(event.metaKey || event.ctrlKey)) { event.preventDefault(); this.rows[0]?.focus(); }
+      : d.taskId ? t("Linked to the task “{title}”", { title: d.title || t("Untitled task") }) : "";
+    if (where) el(hero, "p", "orbit-ui-meta", where);
+    if (d.note) U.banner(hero, { tone: "warning", text: d.note });
+    const form = this.form = el(this.contentEl, "form", "orbit-decisions-form od-col od-lg", undefined, { on: { submit: e => { e.preventDefault(); this.submit(true); } } });
+    this.titleInput = U.titleField(form, {
+      value: d.title || "",
+      on: { keydown: e => { if (e.key === "Enter" && !e.isComposing && !(e.metaKey || e.ctrlKey)) { e.preventDefault(); this.rows[0]?.focus(); } } },
     });
-    this.buildOptions(form);
-    const advanced = this.advanced = advancedSection(form, "More settings");
-    advanced.open = Boolean(defaults.expand);
-    this.summaryEl = element(advanced.querySelector(".orbit-ui-section-header") || advanced, "span", "", "orbit-decisions-settings-summary");
-    const summarize = () => this.summarize();
-    const grid = element(advanced, "div", undefined, "orbit-ui-form-grid orbit-decisions-create-grid");
-    this.modeInput = field(grid, "Voting mode", undefined, "select");
-    option(this.modeInput, "single", t("Single choice"));
-    option(this.modeInput, "multiple", t("Multiple choices"));
-    this.modeInput.value = defaults.mode === "multiple" ? "multiple" : "single";
-    this.modeInput.addEventListener("change", () => { this.markOptions(); summarize(); });
-    const deadline = element(grid, "div", undefined, "orbit-ui-field orbit-decisions-field orbit-decisions-deadline-field");
-    element(deadline, "span", t("Deadline"), "orbit-ui-field-label");
-    const when = element(deadline, "div", undefined, "orbit-decisions-deadline-row");
-    this.deadlineInput = dateField(when, { value: localDate(defaults.closesAt), placeholder: t("No deadline"), label: t("Deadline"),
-      onChange: () => { this.deadlineTime.disabled = !this.deadlineInput.value; summarize(); } });
-    this.deadlineTime = element(when, "input", undefined, "orbit-decisions-time-input");
-    this.deadlineTime.type = "time";
-    this.deadlineTime.value = localTime(defaults.closesAt) || "23:59";
-    this.deadlineTime.setAttribute("aria-label", t("Time"));
-    this.deadlineTime.disabled = !this.deadlineInput.value;
-    element(deadline, "span", t("Optional. Reopening never extends it."), "orbit-ui-field-help");
-    for (const [name, control] of [["mode", this.modeInput], ["deadline", this.deadlineInput], ["time", this.deadlineTime]]) control.dataset.field = name;
-    this.priorityInput = field(grid, "Priority", undefined, "select");
-    for (const priority of PRIORITY_ORDER) option(this.priorityInput, priority, t(PRIORITY_LABELS[priority]));
-    this.priorityInput.value = defaults.priority || "none";
-    this.priorityInput.addEventListener("change", summarize);
-    this.quorumInput = field(grid, "Quorum", "Minimum counted voters before the vote can end. Zero means no minimum.");
-    this.quorumInput.type = "number";
-    this.quorumInput.min = "0";
-    this.quorumInput.step = "1";
-    this.quorumInput.value = String(Number.isSafeInteger(defaults.quorum) ? defaults.quorum : 1);
-    this.quorumInput.addEventListener("input", summarize);
-    this.taskInput = { value: defaults.taskId || "" };
-    const taskBox = this.taskBox = fieldBlock(grid, "Linked task", wrap => element(wrap, "div", undefined, "orbit-decisions-task-picker"), "Linking does not change the task.");
-    const renderTask = () => taskChooser(this.app, taskBox, { taskId: this.taskInput.value, choose: id => { this.taskInput.value = id; renderTask(); summarize(); } });
+    this.presetInput = { value: "yesno" };
+    const ed = this.optionEditor = U.buildOptionEditor(form, {
+      presets: [["yesno", "Yes / No"], ["abcd", "A / B / C / D"]],
+      onPreset: name => { this.presetInput.value = name; ed.setRows(PRESETS[name].labels.map(s => t(s))); this.rows[0]?.focus(); },
+      onInput: () => { this.presetInput.value = "custom"; }, onSync: () => { this.rows = ed.rows.map(e => e.input); },
+    });
+    this.optionsInput = { get value() { return ed.rows.map(e => e.input.value).join("\n"); }, set value(text) { ed.setRows(String(text).split(/\r?\n/)); } };
+    if (d.options?.length) { this.presetInput.value = "custom"; ed.setRows(d.options.map(String)); } else ed.setRows(PRESETS.yesno.labels.map(s => t(s)));
+    const adv = this.advanced = advancedSection(form, "More settings");
+    adv.open = !!d.expand;
+    this.summaryEl = el(adv.querySelector(".orbit-ui-section-header") || adv, "span", "od-sum od-sub od-trim", "");
+    const summarize = () => this.summarize(), grid = el(adv, "div", "orbit-ui-form-grid");
+    const rules = U.buildRuleFields(grid, {
+      app: this.app, mode: d.mode, closesAt: d.closesAt, deadlineHelp: "Optional. Reopening never extends it.",
+      quorum: d.quorum, eligible: d.eligible || [], onChange: summarize, onMode: () => ed.sync(this.modeInput.value === "multiple"),
+    });
+    Object.assign(this, { modeInput: rules.modeInput, deadlineInput: rules.deadlineInput, deadlineTime: rules.timeInput, quorumInput: rules.quorumInput, voterState: rules.state });
+    this.priorityInput = selectField(grid, "Priority", V.PRIORITY_ORDER.map(p => [p, V.PRIORITY_LABELS[p]]), d.priority || "none", { data: { field: "priority" }, on: { change: summarize } });
+    this.taskInput = { value: d.taskId || "" };
+    const taskBox = this.taskBox = fieldBlock(grid, "Linked task", w => el(w, "div", "orbit-decisions-task-picker od-flex", undefined, { data: { field: "task" } }), "Linking does not change the task.");
+    const renderTask = () => U.taskChooser(this.app, taskBox, { taskId: this.taskInput.value, choose: id => { this.taskInput.value = id; renderTask(); summarize(); } });
     renderTask();
-    this.permissionInput = field(grid, "Permission", undefined, "select");
-    for (const [permission, label] of Object.entries(PERMISSION_LABELS)) option(this.permissionInput, permission, t(label));
-    this.permissionInput.value = defaults.permission || "team";
-    this.permissionInput.addEventListener("change", summarize);
-    this.eligible = [...(defaults.eligible || [])];
-    const voters = element(grid, "div", undefined, "orbit-ui-field is-wide orbit-decisions-participants");
-    element(voters, "span", t("Eligible voters"), "orbit-ui-field-label");
-    const people = element(voters, "div", undefined, "orbit-decisions-voter-picker");
-    const renderParticipants = () => {
-      people.replaceChildren();
-      const api = provider(this.app);
-      const pick = () => api?.pickMembers?.(this.eligible, selected => { this.eligible = selected; renderParticipants(); summarize(); });
-      for (const login of this.eligible) person(people, api, login);
-      if (!this.eligible.length) element(people, "span", t("All identified members can vote"), "orbit-decisions-voter-hint");
-      const button = kitButton(people, this.eligible.length ? "Change" : "Choose voters", pick, { icon: "users", mods: ["small"] });
-      if (!canPickMembers(api)) {
-        button.disabled = true;
-        button.title = t("Enable Orbit Identity with API v1, then refresh this decision.");
-      }
-    };
-    renderParticipants();
-    this.otherInput = checkbox(advanced, "Allow Other with a written answer", defaults.allowOther !== false);
-    this.otherInput.addEventListener("change", () => { this.markOptions(); summarize(); });
-    for (const [name, control] of [["priority", this.priorityInput], ["quorum", this.quorumInput], ["task", taskBox], ["permission", this.permissionInput], ["voters", people], ["other", this.otherInput]]) control.dataset.field = name;
-    this.editorOwner = new Component(); this.editorOwner.load();
-    this.rationaleInput = fieldBlock(advanced, "Context", wrap => {
-      const slot = element(wrap, "div", undefined, "orbit-decisions-editor-slot");
-      return lazyField(value => {
-        const editor = liveField(this.app, this.editorOwner, slot, { value, className: "orbit-decisions-create-context",
-          sourcePath: () => this.source?.path || "", placeholder: t("Why this decision, and what each option means"), onChange: summarize, onSubmit: () => this.submit(true), onEscape: () => this.close() });
-        editor.el.dataset.field = "context";
-        return editor;
-      });
-    }, "Optional. Background that helps people vote; Markdown is supported.");
-    this.rationaleInput.value = defaults.context || "";
-    const showContext = () => { if (advanced.open) this.rationaleInput.materialize(); };
-    advanced.addEventListener("toggle", showContext);
-    showContext();
-    element(advanced, "p", t(teamOf(provider(this.app)).decisionFormat >= 2 ? "You can change the question, options and voting rules later; voters are then asked to check their vote."
-      : "The question, options and voting rules cannot change after creation."), "orbit-ui-field-help");
+    this.permissionInput = selectField(grid, "Permission", Object.entries(V.PERMISSION_LABELS), d.permission || "team", { data: { field: "permission" }, on: { change: summarize } });
+    this.otherInput = U.otherCheckbox(adv, d.allowOther !== false, () => { ed.sync(this.modeInput.value === "multiple"); summarize(); });
+    (this.editorOwner = new Component()).load();
+    this.rationaleInput = fieldBlock(adv, "Context", w => U.mountMarkdownEditor(this.app, this.editorOwner, w, {
+      field: "context", placeholder: "Why this decision, and what each option means",
+      sourcePath: () => this.source?.path || "", onChange: summarize, onSubmit: () => this.submit(true), onEscape: () => this.close(),
+    }), "Optional. Background that helps people vote; Markdown is supported.");
+    this.rationaleInput.value = d.context || "";
+    const showCtx = () => { if (adv.open) this.rationaleInput.materialize(); };
+    adv.addEventListener("toggle", showCtx);
+    showCtx();
+    help(adv, V.teamOf(P.provider(this.app)).decisionFormat >= 2
+      ? "You can change the question, options and voting rules later; voters are then asked to check their vote."
+      : "The question, options and voting rules cannot change after creation.");
     this.feedback = feedbackLine(form);
-    const footer = element(form, "footer", undefined, "orbit-ui-modal-footer");
-    this.createButton = kitButton(footer, "Save as draft", () => this.submit(false));
-    this.createButton.dataset.action = "save-draft";
-    element(footer, "span", undefined, "orbit-ui-spacer");
-    kitButton(footer, "Cancel", () => this.close(), { mods: ["quiet"] });
-    this.openButton = kitButton(footer, "Start voting", null, { mods: ["primary"] });
+    const foot = el(form, "footer", "orbit-ui-modal-footer");
+    this.createButton = kb(foot, "Save as draft", () => this.submit(false), "", "", "save-draft");
+    spacer(foot);
+    kb(foot, "Cancel", () => this.close(), "q");
+    this.openButton = kb(foot, "Start voting", null, "p", "", "start-voting");
     this.openButton.type = "submit";
-    this.openButton.dataset.action = "start-voting";
-    form.addEventListener("submit", (event) => { event.preventDefault(); this.submit(true); });
-    if (typeof this.scope?.register === "function") this.scope.register(["Mod"], "Enter", () => { this.submit(true); return false; });
+    this.scope?.register?.(["Mod"], "Enter", () => { this.submit(true); return false; });
     this.summarize();
     this.titleInput.focus();
   }
 
+  get eligible() { return this.voterState ? this.voterState.eligible : (this._eligible ||= []); }
+  set eligible(v) { if (this.voterState) this.voterState.eligible = v; else this._eligible = v; }
+
   summarize() {
     if (!this.summaryEl) return;
-    const parts = [];
-    if (this.modeInput?.value === "multiple") parts.push(t("Multiple choices"));
-    try { if (this.deadlineInput?.value) parts.push(t("Closes {date}", { date: dateLabel(deadlineIso(this.deadlineInput.value, this.deadlineTime?.value)) })); } catch {}
-    if (this.eligible?.length) parts.push(t("{count} can vote", { count: this.eligible.length }));
-    const priority = this.priorityInput?.value;
-    if (priority && priority !== "none") parts.push(t(PRIORITY_LABELS[priority]));
-    if (this.quorumInput && this.quorumInput.value.trim() !== "1") parts.push(t("Quorum: {count}", { count: this.quorumInput.value.trim() || "0" }));
-    if (this.taskInput?.value) parts.push(t("Linked task"));
-    if (this.permissionInput?.value && this.permissionInput.value !== "team") parts.push(t(PERMISSION_LABELS[this.permissionInput.value] || this.permissionInput.value));
-    if (this.otherInput && !this.otherInput.checked) parts.push(t("No Other"));
-    if (this.rationaleInput?.value?.trim()) parts.push(t("Context"));
-    this.summaryEl.textContent = parts.join(" · ");
-    this.summaryEl.hidden = !parts.length;
-  }
-
-  buildOptions(form) {
-    const section = element(form, "div", undefined, "orbit-ui-field orbit-decisions-option-editor");
-    const head = element(section, "div", undefined, "orbit-decisions-section-header");
-    element(head, "span", t("Options"), "orbit-ui-field-label");
-    element(head, "span", undefined, "orbit-ui-spacer");
-    const presets = element(head, "div", undefined, "orbit-decisions-presets");
-    this.optionList = element(section, "div", undefined, "orbit-decisions-option-rows");
-    this.optionList.dataset.field = "options";
-    this.addOptionButton = kitButton(section, "Add option", () => { this.presetInput.value = "custom"; this.addRow(""); this.rows.at(-1)?.focus(); }, { icon: "plus", mods: ["quiet", "small", "flush"] });
-    this.rows = [];
-    this.presetInput = { value: "yesno" };
-    const self = this;
-    this.optionsInput = {
-      get value() { return self.rows.map(row => row.value).join("\n"); },
-      set value(text) { self.setRows(String(text).split(/\r?\n/)); },
-    };
-    for (const [name, label] of [["yesno", "Yes / No"], ["abcd", "A / B / C / D"]]) {
-      kitButton(presets, label, () => { this.presetInput.value = name; this.setRows(PRESETS[name].labels.map(text => t(text))); this.rows[0]?.focus(); }, { mods: ["quiet", "small"] });
-    }
-    if (this.defaults?.options?.length) { this.presetInput.value = "custom"; this.setRows(this.defaults.options.map(label => String(label))); }
-    else this.setRows(PRESETS.yesno.labels.map(text => t(text)));
-  }
-
-  setRows(labels) {
-    this.optionList.replaceChildren();
-    this.rows = [];
-    for (const label of labels.length ? labels : ["", ""]) this.addRow(label);
-  }
-
-  addRow(value, after = null) {
-    if (this.rows.length >= 20) return null;
-    const row = element(this.optionList, "div", undefined, "orbit-decisions-option-row");
-    element(row, "span", undefined, "orbit-decisions-option-mark");
-    const input = element(row, "input");
-    input.type = "text";
-    input.value = value;
-    input.addEventListener("input", () => {
-      if (this.presetInput) this.presetInput.value = "custom";
-    });
-    const remove = iconButton(row, "x", "Remove option", () => {
-      if (this.rows.length <= 2) return;
-      if (this.presetInput) this.presetInput.value = "custom";
-      const index = this.rows.indexOf(input);
-      this.rows.splice(index, 1); row.remove();
-      this.rows[Math.max(0, index - 1)]?.focus();
-      this.markOptions();
-    });
-    remove.tabIndex = -1;
-    input.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" && !event.isComposing && !(event.metaKey || event.ctrlKey)) {
-        event.preventDefault();
-        this.addRow("", input)?.focus();
-      } else if (event.key === "Backspace" && !input.value && this.rows.length > 2) {
-        event.preventDefault();
-        remove.click();
-      }
-    });
-    if (after && after.parentNode?.nextSibling) this.optionList.insertBefore(row, after.parentNode.nextSibling);
-    const index = after ? this.rows.indexOf(after) + 1 : this.rows.length;
-    this.rows.splice(index, 0, input);
-    this.markOptions();
-    return input;
-  }
-
-  markOptions() {
-    const multiple = this.modeInput?.value === "multiple";
-    this.optionList?.classList.toggle("is-multiple", multiple);
-    this.rows.forEach((input, index) => {
-      input.placeholder = t("Option {number}", { number: index + 1 });
-      input.setAttribute("aria-label", t("Option {number}", { number: index + 1 }));
-      input.parentNode.querySelector?.(".orbit-decisions-icon")?.toggleAttribute?.("disabled", this.rows.length <= 2);
-    });
-    if (this.addOptionButton) this.addOptionButton.disabled = this.rows.length >= 20;
+    let dl = "";
+    try { if (this.deadlineInput?.value) dl = t("Closes {date}", { date: V.dateLabel(V.deadlineIso(this.deadlineInput.value, this.deadlineTime?.value)) }); } catch {}
+    const p = this.priorityInput?.value, perm = this.permissionInput?.value, q = this.quorumInput?.value.trim();
+    const parts = [
+      this.modeInput?.value === "multiple" && t("Multiple choices"), dl,
+      this.eligible?.length && t("{count} can vote", { count: this.eligible.length }),
+      p && p !== "none" && t(V.PRIORITY_LABELS[p]),
+      this.quorumInput && q !== "1" && t("Quorum: {count}", { count: q || "0" }),
+      this.taskInput?.value && t("Linked task"),
+      perm && perm !== "team" && t(V.PERMISSION_LABELS[perm] || perm),
+      this.otherInput && !this.otherInput.checked && t("No Other"),
+      this.rationaleInput?.value?.trim() && t("Context"),
+    ].filter(Boolean);
+    Object.assign(this.summaryEl, { textContent: parts.join(" · "), hidden: !parts.length });
   }
 
   definition() {
     return decisionDefinition({
-      title: this.titleInput.value, labels: this.optionsInput.value.split(/\r?\n/), preset: this.presetInput?.value, mode: this.modeInput.value, allowOther: this.otherInput.checked,
-      eligible: this.eligible, quorum: this.quorumInput.value, deadline: this.deadlineInput.value, time: this.deadlineTime?.value, open: Boolean(this.openNow),
-      priority: this.priorityInput?.value ?? "none", permission: this.permissionInput?.value ?? "team", rationale: this.rationaleInput?.value?.trim?.() || "", taskId: this.taskInput.value,
-    }, { api: provider(this.plugin?.app || {}) });
+      title: this.titleInput.value, labels: this.optionsInput.value.split(/\r?\n/), preset: this.presetInput?.value,
+      mode: this.modeInput.value, allowOther: this.otherInput.checked, eligible: this.eligible, quorum: this.quorumInput.value,
+      deadline: this.deadlineInput.value, time: this.deadlineTime?.value, open: !!this.openNow,
+      priority: this.priorityInput?.value ?? "none", permission: this.permissionInput?.value ?? "team",
+      rationale: this.rationaleInput?.value?.trim?.() || "", taskId: this.taskInput.value,
+    }, { api: P.provider(this.plugin?.app || {}) });
   }
 
   submit(open) {
     if (this.busy || this.createdId) return;
     this.openNow = open;
-    const control = open ? this.openButton : this.createButton;
-    void this.plugin.guard(() => busy(control, () => this.create(), { onSlow: () => report(this.feedback, t("Still saving…"), "info") }), this.feedback);
+    void this.plugin.guard(() => busy(open ? this.openButton : this.createButton, () => this.create(), {
+      onSlow: () => report(this.feedback, t("Still saving…"), "info"),
+    }), this.feedback);
   }
 
   async create() {
     if (this.busy || this.createdId) return;
-    const definition = this.definition();
+    const def = this.definition();
     this.source?.assertCurrent();
     this.busy = true;
     try {
-      const api = requireIdentity(this.app, this.actor);
+      const api = P.requireIdentity(this.app, this.actor);
       if (!this.opened || !this.plugin.active) return;
       this.source?.assertCurrent();
-      checkTask(api, definition.taskId);
+      V.checkTask(api, def.taskId);
       const id = newId();
-      await queued(this.plugin, () => api.mutate("decision", id, definition));
+      await P.queued(this.plugin, () => api.mutate("decision", id, def));
       this.createdId = id;
       if (!this.opened || !this.plugin.active) {
-        require("../../orbit-core/ui/overlay").toast(this.contentEl, { text: t("Decision saved. The dialog closed, so no block was inserted. Find it under Browse decisions; do not create a duplicate."), tone: "warning", timeoutMs: LONG_TOAST_MS, owner: this.plugin });
-        return;
-      }
-      if (!this.source) {
-        try { await this.plugin.saveReference(id); this.close(); this.plugin.openDecision(id); }
-        catch (error) { this.showCreatedReference(id, error); }
+        U.showToast({
+          text: t("Decision saved. The dialog closed, so no block was inserted. Find it under Browse decisions; do not create a duplicate."),
+          tone: "warning", timeoutMs: U.LONG_TOAST_MS, owner: this.plugin,
+        }, this.contentEl);
         return;
       }
       try {
-        const placement = insertBlock(this.source, id);
-        this.close();
-        if (this.source.replace) this.plugin.offerStartUndo?.(id, placement);
-      } catch (error) {
-        this.showCreatedReference(id, error);
-      }
-    } finally {
-      this.busy = false;
-    }
+        if (!this.source) { await this.plugin.saveReference(id); this.close(); this.plugin.openDecision(id); }
+        else { const p = B.insertBlock(this.source, id); this.close(); if (this.source.replace) this.plugin.offerStartUndo?.(id, p); }
+      } catch (err) { this.showCreatedReference(id, err); }
+    } finally { this.busy = false; }
   }
 
   showCreatedReference(id, error) {
     this.contentEl.replaceChildren();
-    const hero = element(this.contentEl, "header", undefined, "orbit-ui-modal-hero");
-    element(hero, "h2", t("Decision created"), "orbit-decisions-dialog-title");
-    const banner = element(this.contentEl, "p", t("Decision created successfully. {message} Copy this reference into the intended note; do not create a duplicate.", { message: errorMessage(error) }), "orbit-ui-banner");
-    banner.dataset.tone = "warning";
-    const feedback = feedbackLine(this.contentEl);
-    const advanced = advancedSection(this.contentEl, "Reference");
-    const block = field(advanced, "Created decision reference", "Only the reference belongs in Markdown. The immutable definition is already in the journal.", "textarea");
-    block.rows = 4;
-    block.readOnly = true;
-    block.dataset.field = "reference";
-    block.value = decisionBlock(id);
-    const footer = element(this.contentEl, "footer", undefined, "orbit-ui-modal-footer");
-    kitButton(footer, "Open decision", () => this.plugin.guard(() => { this.close(); this.plugin.openDecision(id); }, feedback));
-    element(footer, "span", undefined, "orbit-ui-spacer");
-    kitButton(footer, "Close", () => this.close(), { mods: ["quiet"] });
-    const copy = kitButton(footer, "Copy block", () => this.plugin.guard(async () => {
-      try { await this.plugin.copy(decisionBlock(id)); } catch (failure) { advanced.open = true; throw failure; }
-      report(feedback, t("Copied decision reference."));
-    }, feedback), { icon: "copy", mods: ["primary"] });
-    copy.focus();
+    openHero(this, ["orbit-decisions-create-modal"], "Decision created");
+    U.banner(this.contentEl, {
+      tone: "warning",
+      text: t("Decision created successfully. {message} Copy this reference into the intended note; do not create a duplicate.", { message: P.errorMessage(error) }),
+    });
+    const fb = feedbackLine(this.contentEl), adv = advancedSection(this.contentEl, "Reference");
+    field(adv, "Created decision reference", "Only the reference belongs in Markdown. The immutable definition is already in the journal.", "textarea", {
+      rows: 4, readOnly: true, value: B.decisionBlock(id), data: { field: "reference" },
+    });
+    const foot = el(this.contentEl, "footer", "orbit-ui-modal-footer");
+    kb(foot, "Open decision", () => this.plugin.guard(() => { this.close(); this.plugin.openDecision(id); }, fb));
+    spacer(foot);
+    kb(foot, "Close", () => this.close(), "q");
+    kb(foot, "Copy block", () => this.plugin.guard(async () => {
+      try { await this.plugin.copy(B.decisionBlock(id)); } catch (err) { adv.open = true; throw err; }
+      report(fb, t("Copied decision reference."));
+    }, fb), "p", "copy").focus();
   }
 
   onClose() {
     const restore = !this.createdId && this.source?.editor ? this.source.editor : null;
     this.opened = false;
-    this.editorOwner?.unload();
-    this.plugin.modals.delete(this);
-    this.contentEl.replaceChildren();
-    if (restore) {
-      try { restore.focus?.(); } catch {}
-    }
+    closeModal(this);
+    try { restore?.focus?.(); } catch {}
   }
 }
 
 class CreatedModal extends Modal {
-  constructor(plugin, id, error) { super(plugin.app); this.plugin = plugin; this.id = id; this.error = error; }
-  onOpen() {
-    this.opened = true;
-    this.plugin.modals.add(this);
-    this.modalEl.classList.add("orbit-ui-modal", "orbit-decisions-modal", "orbit-decisions-create-modal");
-    if (this.titleEl) this.titleEl.hidden = true;
-    CreateDecisionModal.prototype.showCreatedReference.call(this, this.id, this.error);
-  }
-  onClose() { this.opened = false; this.plugin.modals.delete(this); this.contentEl.replaceChildren(); }
+  constructor(plugin, id, error) { super(plugin.app); Object.assign(this, { plugin, id, error }); }
+  onOpen() { this.opened = true; CreateDecisionModal.prototype.showCreatedReference.call(this, this.id, this.error); }
+  onClose() { this.opened = false; closeModal(this); }
 }
 
-module.exports = { OpenDecisionModal, ApplyOutcomeModal, CreateDecisionModal, CreatedModal, decisionDefinition };
+class QuickVote {
+  constructor(app, { title = "", options = [], closesAt = "", replace = false, anchor = () => null, onSubmit, onMore, onCancel, owner = null } = {}) {
+    Object.assign(this, { app, initial: { title, options: [...options], closesAt }, replace, anchor, onSubmit, onMore, onCancel, owner, saving: false, isClosed: false });
+  }
+
+  open() {
+    currentQuick?.close();
+    currentQuick = this;
+    const doc = globalThis.activeDocument || globalThis.document, win = doc.defaultView || globalThis;
+    Object.assign(this, { doc, win, marker: el(doc.body, "span", "orbit-decisions-quick-anchor", undefined, { "aria-hidden": "true" }) });
+    const keys = typeof Scope === "function" && this.app?.keymap && this.app.scope ? new Scope(this.app.scope) : null;
+    keys?.register(["Mod"], "Enter", () => { void this.submit(); return false; });
+    this.overlay = require("../../orbit-core/ui/overlay").floating(this.marker, panel => this.build(panel), {
+      kind: "dialog", className: "orbit-decisions-quick", width: QUICK_WIDTH, offset: 6, dismiss: { outside: false },
+      reference: () => this.placeMarker(), initialFocus: () => this.firstFocus(), owner: this.owner,
+      app: keys ? Object.create(this.app, { scope: { value: keys } }) : this.app, onClose: r => this.closed(r),
+    });
+    if (!this.isClosed) { this.onPointer = e => this.pressOutside(e); win.addEventListener("pointerdown", this.onPointer, true); }
+    return this;
+  }
+
+  build(panel) {
+    const head = el(panel, "div", "od-flex od-sub");
+    U.ico(head, "vote");
+    const title = el(head, "span", "", t(this.replace ? "Turn the list into a vote" : "Start a vote"), { id: `${panel.id}-title` });
+    panel.setAttribute("aria-labelledby", title.id);
+    const plainEnter = e => e.key === "Enter" && !e.isComposing && e.keyCode !== 229 && !e.metaKey && !e.ctrlKey;
+    this.question = U.titleField(panel, {
+      value: this.initial.title, data: { field: "question" },
+      on: { input: () => this.say(""), keydown: e => { if (plainEnter(e)) { e.preventDefault(); if (B.optionLines(opts.value).length >= 2) void this.submit(); else opts.focus(); } } },
+    });
+    this.question.classList.add("orbit-decisions-quick-question");
+    const opts = this.options = el(panel, "textarea", "orbit-decisions-quick-options", undefined, {
+      placeholder: t("One option per line"), value: this.initial.options.join("\n"), "aria-label": t("Options"), data: { field: "options" },
+      on: {
+        input: () => { this.syncOptions(); this.say(""); },
+        keydown: e => {
+          if (!plainEnter(e) || e.shiftKey) return;
+          const s = opts.value;
+          if (opts.selectionStart === s.length && opts.selectionEnd === s.length && /\n[ \t]*$/.test(s) && B.optionLines(s).length >= 2) { e.preventDefault(); void this.submit(); }
+        },
+      },
+    });
+    this.count = el(panel, "div", "od-sub od-faint");
+    const foot = el(panel, "div", "orbit-decisions-quick-footer");
+    this.deadline = dateField(foot, { value: V.localDate(this.initial.closesAt), placeholder: t("No deadline"), label: t("Deadline"), className: "mod-quiet orbit-decisions-quick-deadline" });
+    this.deadline.dataset.field = "deadline";
+    this.moreButton = kb(foot, "More settings…", () => this.more(), "qs", "", "more");
+    spacer(foot);
+    this.startButton = kit.button(foot, {
+      label: t("Start voting"), variant: "primary", size: "small", kbd: Platform?.isMacOS ? "⌘↩" : "Ctrl+↩",
+      onClick: () => { void this.submit(); },
+    });
+    this.startButton.dataset.action = "start";
+    this.startButton.querySelector(".orbit-ui-kbd")?.setAttribute("aria-hidden", "true");
+    this.feedback = feedbackLine(panel);
+    panel.addEventListener("click", e => { if (this.saving) { e.preventDefault(); e.stopPropagation(); } }, true);
+    this.syncOptions();
+  }
+
+  placeMarker() {
+    const box = this.anchor?.() || { left: this.win.innerWidth / 2 - QUICK_WIDTH / 2, top: 120, bottom: 120 };
+    Object.assign(this.marker.style, {
+      left: `${Math.round(box.left)}px`, top: `${Math.round(box.top)}px`,
+      height: `${Math.max(0, Math.round((box.bottom ?? box.top) - box.top))}px`,
+    });
+    return this.marker;
+  }
+
+  firstFocus() { const title = this.question.value.trim(); return title && B.optionLines(this.options.value).length >= 2 ? this.startButton : title ? this.options : this.question; }
+
+  values() {
+    const dl = this.deadline.value;
+    return { title: this.question.value.trim(), labels: B.optionLines(this.options.value), closesAt: /^\d{4}-\d\d-\d\d$/.test(dl) ? V.deadlineIso(dl, "23:59") : "" };
+  }
+
+  pristine() {
+    const v = this.values();
+    return v.title === this.initial.title.trim() && v.labels.join("\n") === this.initial.options.join("\n") && V.localDate(this.initial.closesAt) === this.deadline.value;
+  }
+
+  syncOptions() {
+    this.options.rows = Math.min(8, Math.max(3, this.options.value.split("\n").length));
+    const n = B.optionLines(this.options.value).length;
+    Object.assign(this.count, { textContent: n ? t(n === 1 ? "1 option" : "{count} options", { count: n }) : "", hidden: !n });
+  }
+
+  say(text, kind = "error") { Object.assign(this.feedback, { textContent: text || "", hidden: !text }); this.feedback.dataset.kind = text ? kind : ""; }
+
+  pressOutside(e) {
+    const p = this.overlay?.el;
+    if (p && !p.contains(e.target) && !p.querySelector("[aria-expanded=\"true\"]") && this.pristine()) this.close("escape");
+  }
+
+  async submit() {
+    if (this.saving || this.isClosed) return;
+    const v = this.values(), err = B.checkVote(v.title, v.labels);
+    if (err) { this.say(t(err)); (v.title ? this.options : this.question).focus(); return; }
+    this.saving = true;
+    this.question.readOnly = this.options.readOnly = true;
+    this.say("");
+    try {
+      await busy(this.startButton, () => this.onSubmit(v), { onSlow: () => { if (!this.isClosed) this.say(t("Still saving…"), "info"); } });
+      this.close();
+    } catch (e) {
+      this.owner?.logger?.warn?.("decisions.action-failed", { code: typeof e?.code === "string" ? e.code : "", error: e?.message || String(e) });
+      const msg = P.errorMessage(e);
+      if (this.isClosed) U.showToast({ text: msg, tone: "error", owner: this.owner }, this.doc);
+      else this.say(msg);
+    } finally {
+      this.saving = false;
+      if (!this.isClosed) this.question.readOnly = this.options.readOnly = false;
+    }
+  }
+
+  more() { if (!this.saving && !this.isClosed) { const v = this.values(); this.close(); this.onMore?.(v); } }
+  close(r = "close") { if (!this.isClosed) { if (this.overlay) this.overlay.close(r); else this.closed(r); } }
+
+  closed(reason) {
+    if (this.isClosed) return;
+    this.isClosed = true;
+    if (currentQuick === this) currentQuick = null;
+    if (this.onPointer) this.win?.removeEventListener("pointerdown", this.onPointer, true);
+    this.marker?.remove();
+    if (reason === "escape") this.onCancel?.();
+  }
+}
+
+module.exports = { OpenDecisionModal, ApplyOutcomeModal, CreateDecisionModal, CreatedModal, QuickVote, openQuickVote: () => currentQuick, decisionDefinition };

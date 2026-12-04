@@ -1,5 +1,4 @@
 "use strict";
-
 const { addDays, dayKey } = require("../../orbit-collab-core/stats");
 const { digest } = require("../../orbit-collab-core/markdown");
 const { AGENT_FOLDERS, rootNames } = require("../../orbit-collab-core/vault-paths");
@@ -8,365 +7,191 @@ const { validLogin } = require("../../orbit-core/runtime/login");
 const { SMALL_EDIT_WORDS, TERMS_DAY, DAY_KEY, FLAGS, skipPage, skipFile } = require("./stats-records");
 const { createDayIndex } = require("./stats-index");
 
-const STATS_CACHE_VERSION = 4;
-const STATS_LEGACY_CACHE_VERSION = 3;
-const STATS_CACHE_RETENTION_DAYS = 400;
-const STATS_CACHE_SAVE_DELAY_MS = 10000;
-const STATS_CACHE_FILE = Object.freeze(["plugins", "orbit-notify", "stats-cache", "days-v1.json"]);
-const STATS_CACHE_TEMPORARY_SUFFIX = ".tmp";
-const STATS_RULE_SEGMENTS = Object.freeze(["archive", "archives", "Archived", "归档", "private", "Private", "私有", "私人", "Notes"]);
-const STATS_RULE_PAGES = Object.freeze([
-  ".hidden/Page.md", "Notes/Drawing.excalidraw.md",
-  "团队/成员/Alice (@alice)/任务与待办.md", "团队/成员/Alice (@alice)/个人看板.md", "团队/成员/Alice (@alice)/已完成任务 2026 Q1.md",
-]);
-const STATS_RULE_FILES = Object.freeze([".hidden/image.png", "团队/成员/Alice (@alice)/orbit-member-folder.json", "Notes/data.json"]);
-
-function ruleProbes() {
-  const tops = [...new Set([...Object.values(AGENT_FOLDERS).flat(), ...STATS_RULE_SEGMENTS])];
-  return {
-    pages: [...STATS_RULE_PAGES, ...tops.flatMap(top => [`${top}/Page.md`, `Notes/${top}/Page.md`])],
-    files: [...STATS_RULE_FILES, ...tops.map(top => `${top}/image.png`)],
-  };
-}
-
+const STATS_CACHE_VERSION = 4, LEGACY_VERSION = 3, RETENTION_DAYS = 400, STATS_CACHE_SAVE_DELAY_MS = 10000;
+const CACHE_FILE = Object.freeze(["plugins", "orbit-notify", "stats-cache", "days-v1.json"]);
+const RULE_SEGMENTS = ["archive", "archives", "Archived", "归档", "private", "Private", "私有", "私人", "Notes"];
+const RULE_PAGES = [
+  ".hidden/Page.md", "Notes/Drawing.excalidraw.md", "团队/成员/Alice (@alice)/任务与待办.md",
+  "团队/成员/Alice (@alice)/个人看板.md", "团队/成员/Alice (@alice)/已完成任务 2026 Q1.md",
+];
+const RULE_FILES = [".hidden/image.png", "团队/成员/Alice (@alice)/orbit-member-folder.json", "Notes/data.json"];
 const deviceOffset = () => -new Date().getTimezoneOffset();
 const deviceZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { return ""; } };
+const userIgnoreFilters = app => { try { const raw = app?.vault?.getConfig?.("userIgnoreFilters"); return Array.isArray(raw) ? raw.map(String) : []; } catch { return []; } };
+const stopped = () => Object.assign(new Error("Orbit Notify is unloading."), { code: "ORBIT_STATS_STOPPED" });
 
-function validRecord(day, value) {
-  if (!DAY_KEY.test(day) || !value || typeof value !== "object" || value.day !== day || typeof value.key !== "string" || !value.series || typeof value.series !== "object" || Array.isArray(value.series)) return false;
-  if (value.rounds !== undefined && !(Array.isArray(value.rounds) && value.rounds.every(entry => Array.isArray(entry) && entry.length === 3))) return false;
-  return Object.values(value.series).every(item => (
-    item && typeof item === "object" && Array.isArray(item.hours) && item.pages && typeof item.pages === "object"
-    && Array.isArray(item.terms) && Array.isArray(item.mentions)
-    && item.mentions.every(entry => Array.isArray(entry) && entry.length === 5)
-    && Object.values(item.pages).every(entry => Array.isArray(entry) && entry.length === FLAGS + 1)
+function validRecord(day, val) {
+  if (!DAY_KEY.test(day) || !val || typeof val !== "object" || val.day !== day || typeof val.key !== "string" || !val.series || typeof val.series !== "object" || Array.isArray(val.series)) return false;
+  if (val.rounds !== undefined && !(Array.isArray(val.rounds) && val.rounds.every(e => Array.isArray(e) && e.length === 3))) return false;
+  return Object.values(val.series).every(i => (
+    i && typeof i === "object" && Array.isArray(i.hours) && i.pages && typeof i.pages === "object"
+    && Array.isArray(i.terms) && Array.isArray(i.mentions) && i.mentions.every(e => Array.isArray(e) && e.length === 5)
+    && Object.values(i.pages).every(e => Array.isArray(e) && e.length === FLAGS + 1)
   ));
 }
-
-function userIgnoreFilters(app) {
-  try {
-    const raw = app?.vault?.getConfig?.("userIgnoreFilters");
-    return Array.isArray(raw) ? raw.map(String) : [];
-  } catch { return []; }
-}
-
 function rulesDigest(app) {
-  const probes = ruleProbes();
+  const tops = [...new Set([...Object.values(AGENT_FOLDERS).flat(), ...RULE_SEGMENTS])];
+  const pages = [...RULE_PAGES, ...tops.flatMap(t => [`${t}/Page.md`, `Notes/${t}/Page.md`])];
+  const files = [...RULE_FILES, ...tops.map(t => `${t}/image.png`)];
   return digest(JSON.stringify({
-    version: STATS_CACHE_VERSION,
-    ignoreFilters: userIgnoreFilters(app),
-    agentFolders: AGENT_FOLDERS,
-    archivePattern: ARCHIVE_FOLDER_SEGMENT.source,
-    protectedPattern: EXCLUDED_FOLDER_SEGMENT.source,
-    pages: probes.pages.map(path => [path, skipPage(path)]),
-    files: probes.files.map(path => [path, skipFile(path)]),
-    smallEditWords: SMALL_EDIT_WORDS,
-    termsDay: TERMS_DAY,
+    version: STATS_CACHE_VERSION, ignoreFilters: userIgnoreFilters(app), agentFolders: AGENT_FOLDERS,
+    archivePattern: ARCHIVE_FOLDER_SEGMENT.source, protectedPattern: EXCLUDED_FOLDER_SEGMENT.source,
+    pages: pages.map(p => [p, skipPage(p)]), files: files.map(p => [p, skipFile(p)]),
+    smallEditWords: SMALL_EDIT_WORDS, termsDay: TERMS_DAY,
   }));
 }
-
 function legacyRulesDigest(app, members) {
   const byId = new Map();
-  for (const member of members || []) {
-    const id = String((typeof member === "string" ? member : member?.id) || "").toLowerCase();
+  for (const m of members || []) {
+    const id = String((typeof m === "string" ? m : m?.id) || "").toLowerCase();
     if (!validLogin(id)) continue;
-    const prev = byId.get(id);
-    const label = typeof member?.label === "string" ? member.label.trim() : "";
-    byId.set(id, { id, label: prev?.label || label, agent: Boolean(prev?.agent || member?.agent === true) });
+    const prev = byId.get(id), label = typeof m?.label === "string" ? m.label.trim() : "";
+    byId.set(id, { id, label: prev?.label || label, agent: Boolean(prev?.agent || m?.agent === true) });
   }
-  const roots = (() => { try { return [...new Set(rootNames(app))].sort(); } catch { return []; } })();
-  const ignoreFn = typeof app?.metadataCache?.isUserIgnored === "function" ? String(app.metadataCache.isUserIgnored) : "";
+  let roots = [];
+  try { roots = [...new Set(rootNames(app))].sort(); } catch {}
   return digest(JSON.stringify({
-    version: STATS_LEGACY_CACHE_VERSION,
-    roster: [...byId.values()].sort((a, b) => a.id.localeCompare(b.id)),
+    version: LEGACY_VERSION, roster: [...byId.values()].sort((a, b) => a.id.localeCompare(b.id)),
     exclusions: {
-      ignoreFilters: userIgnoreFilters(app),
-      roots,
-      ignoreFn,
-      scopeExcluded: [],
-      archivePattern: "archive|archives|archived|归档",
-      protectedPattern: "private|archive|archives|archived|私有|私人|归档",
-      agentFolders: Object.values(AGENT_FOLDERS).map(names => names[0]),
-      smallEditWords: SMALL_EDIT_WORDS,
-      termsDay: TERMS_DAY,
+      ignoreFilters: userIgnoreFilters(app), roots,
+      ignoreFn: typeof app?.metadataCache?.isUserIgnored === "function" ? String(app.metadataCache.isUserIgnored) : "",
+      scopeExcluded: [], archivePattern: "archive|archives|archived|归档", protectedPattern: "private|archive|archives|archived|私有|私人|归档",
+      agentFolders: Object.values(AGENT_FOLDERS).map(n => n[0]), smallEditWords: SMALL_EDIT_WORDS, termsDay: TERMS_DAY,
     },
   }));
 }
-
-function readDays(value) {
+function readDays(val) {
   const days = new Map();
-  for (const [day, record] of Object.entries(value?.days && typeof value.days === "object" ? value.days : {})) {
-    if (validRecord(day, record)) days.set(day, record);
-  }
+  for (const [day, rec] of Object.entries(val?.days && typeof val.days === "object" ? val.days : {})) if (validRecord(day, rec)) days.set(day, rec);
   return days;
 }
-
 function createStatsCache({ app, gitReader, logger = null, fs = require("node:fs"), paths = require("node:path"), now = () => Date.now(), setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
-  let generation = null;
-  let serial = 0;
-  let loading = null;
-  let saveTimer = null;
-  let writing = null;
-  let writes = 0;
-  let ignored = null;
-  let ignoreCheck = null;
-  let reportedNotIgnored = false;
-  let lastFailure = "";
-  let disposed = false;
+  let generation = null, serial = 0, loading = null, saveTimer = null, writing = null;
+  let writes = 0, ignored = null, ignoreCheck = null, reportedNotIgnored = false, lastFailure = "", disposed = false;
   const stats = { reads: 0, writes: 0, wiped: 0, migrated: 0, removedTemporaries: 0, ignoreChecks: 0 };
-
-  function cacheFile() {
+  const clearSave = () => { if (saveTimer !== null) { clearTimer(saveTimer); saveTimer = null; } };
+  const canFlush = cur => Boolean(!writing && cur && cur.dirty && !cur.pending && cur.writable);
+  const trackWrite = p => { const t = p.finally(() => { if (writing === t) writing = null; }); return (writing = t); };
+  async function cacheFile() {
     try {
       const base = app?.vault?.adapter?.getBasePath?.();
-      if (typeof base !== "string" || !base || !fs.existsSync(base)) return "";
-      const home = paths.join(base, ...String(app.vault.configDir || ".obsidian").split("/"), ...STATS_CACHE_FILE.slice(0, 2));
-      return fs.existsSync(home) ? paths.join(home, ...STATS_CACHE_FILE.slice(2)) : "";
+      if (typeof base !== "string" || !base) return "";
+      const home = paths.join(base, ...String(app.vault.configDir || ".obsidian").split("/"), ...CACHE_FILE.slice(0, 2));
+      await fs.promises.stat(home);
+      return paths.join(home, ...CACHE_FILE.slice(2));
     } catch { return ""; }
   }
-
-  function isIgnored() {
-    if (ignored === true) return Promise.resolve(true);
-    return (ignoreCheck ||= (async () => {
-      stats.ignoreChecks++;
-      let answer = false;
-      try {
-        answer = await (await gitReader()).ignored([String(app?.vault?.configDir || ".obsidian"), ...STATS_CACHE_FILE].join("/"));
-      } catch { answer = false; }
-      if (answer === true) ignored = true;
-      else if (!disposed && !reportedNotIgnored) {
-        reportedNotIgnored = true;
-        logger?.warn?.("notify.stats-cache-not-ignored", {});
-      }
-      return answer === true;
-    })().finally(() => { ignoreCheck = null; }));
-  }
-
-  function newGeneration({ key, zone, tz, rules, days = new Map(), index = null, pending = null }) {
-    return { serial: ++serial, key, zone, tz, rules, days, index: index || createDayIndex({ now }), revision: 0, dirty: false, writable: false, pending };
-  }
-
-  async function readFile(file) {
-    try {
-      stats.reads++;
-      return JSON.parse(await fs.promises.readFile(file, "utf8"));
-    } catch (error) {
-      if (error?.code !== "ENOENT") logger?.warn?.("notify.stats-cache-ignored", { error: error?.code || error?.name || "Error" });
-      return null;
-    }
-  }
-
-  async function removeTemporaries(file) {
+  const isIgnored = () => (ignored === true ? Promise.resolve(true) : (ignoreCheck ||= (async () => {
+    stats.ignoreChecks++;
+    let ok = false;
+    try { ok = await (await gitReader()).ignored([String(app?.vault?.configDir || ".obsidian"), ...CACHE_FILE].join("/")) === true; } catch { ok = false; }
+    if (ok) ignored = true;
+    else if (!disposed && !reportedNotIgnored) { reportedNotIgnored = true; logger?.warn?.("notify.stats-cache-not-ignored", {}); }
+    return ok;
+  })().finally(() => { ignoreCheck = null; })));
+  const newGen = ({ key, zone, tz, rules, days = new Map(), index = null, pending = null, writable = false, dirty = false }) => ({
+    serial: ++serial, key, zone, tz, rules, days, index: index || createDayIndex({ now }), revision: 0, dirty, writable, pending,
+  });
+  async function load(zone, tz, key, rules) {
+    const base = { key, zone, tz, rules }, file = await cacheFile();
+    if (!file || !(await isIgnored())) return newGen(base);
     try {
       const folder = paths.dirname(file), name = paths.basename(file);
-      for (const entry of await fs.promises.readdir(folder)) {
-        if (entry !== name && entry.startsWith(`${name}.`) && entry.endsWith(STATS_CACHE_TEMPORARY_SUFFIX)) {
-          await fs.promises.rm(paths.join(folder, entry), { force: true });
-          stats.removedTemporaries++;
-        }
+      for (const e of await fs.promises.readdir(folder)) {
+        if (e !== name && e.startsWith(`${name}.`) && e.endsWith(".tmp")) { await fs.promises.rm(paths.join(folder, e), { force: true }); stats.removedTemporaries++; }
       }
-    } catch { return; }
-  }
-
-  async function load(zone, tz, key, rules) {
-    const fresh = newGeneration({ key, zone, tz, rules });
-    const file = cacheFile();
-    if (!file) return fresh;
-    fresh.writable = await isIgnored();
-    if (!fresh.writable) return fresh;
-    await removeTemporaries(file);
-    const value = await readFile(file);
-    if (!value || (zone ? value.zone !== zone : value.tz !== tz)) {
-      if (value) { fresh.dirty = true; stats.wiped++; }
-      return fresh;
-    }
-    if (value.version === STATS_CACHE_VERSION) {
-      const index = createDayIndex({ restored: value.index, now });
-      if (value.rules === rules) {
-        const kept = newGeneration({ key, zone, tz, rules, days: readDays(value), index });
-        kept.writable = true;
-        return kept;
-      }
-      const wiped = newGeneration({ key, zone, tz, rules, index });
-      wiped.writable = true;
-      wiped.dirty = true;
+    } catch {}
+    let val = null;
+    try { stats.reads++; val = JSON.parse(await fs.promises.readFile(file, "utf8")); }
+    catch (err) { if (err?.code !== "ENOENT") logger?.warn?.("notify.stats-cache-ignored", { error: err?.code || err?.name || "Error" }); }
+    const make = extra => newGen({ ...base, writable: true, ...extra });
+    if (!val || (zone ? val.zone !== zone : val.tz !== tz)) { if (val) stats.wiped++; return make({ dirty: Boolean(val) }); }
+    if (val.version === STATS_CACHE_VERSION) {
+      const index = createDayIndex({ restored: val.index, now });
+      if (val.rules === rules) return make({ days: readDays(val), index });
       stats.wiped++;
-      return wiped;
+      return make({ index, dirty: true });
     }
-    if (value.version === STATS_LEGACY_CACHE_VERSION && typeof value.rules === "string") {
-      fresh.pending = { rules: value.rules, days: readDays(value) };
-      return fresh;
-    }
-    fresh.dirty = true;
+    if (val.version === LEGACY_VERSION && typeof val.rules === "string") return make({ pending: { rules: val.rules, days: readDays(val) } });
     stats.wiped++;
-    return fresh;
+    return make({ dirty: true });
   }
-
   function settleLegacy(current, { identity = "absent", members = () => [] } = {}) {
     const pending = current?.pending;
     if (!pending || identity === "starting") return;
-    let matches = false;
-    try { matches = legacyRulesDigest(app, members()) === pending.rules; } catch { matches = false; }
+    let ok = false;
+    try { ok = legacyRulesDigest(app, members()) === pending.rules; } catch { ok = false; }
     current.pending = null;
     current.dirty = true;
-    if (!matches) { stats.wiped++; return; }
+    if (!ok) { stats.wiped++; return; }
     let adopted = 0;
-    for (const [day, record] of pending.days) {
-      if (current.days.has(day)) continue;
-      current.days.set(day, record);
-      adopted++;
-    }
-    if (adopted) current.revision++;
-    stats.migrated += adopted;
+    for (const [day, rec] of pending.days) if (!current.days.has(day)) { current.days.set(day, rec); adopted++; }
+    if (adopted) { current.revision++; stats.migrated += adopted; }
   }
-
   async function open(context = {}) {
-    if (disposed) throw Object.assign(new Error("Orbit Notify is unloading."), { code: "ORBIT_STATS_STOPPED" });
+    if (disposed) throw stopped();
     const zone = deviceZone(), tz = deviceOffset(), key = zone ? `zone:${zone}` : `tz:${tz}`, rules = rulesDigest(app);
     if (!generation || generation.key !== key) {
       if (!loading || loading.key !== key) {
         const pendingLoad = { key, promise: null };
-        pendingLoad.promise = load(zone, tz, key, rules).then(loaded => {
-          if (loading === pendingLoad && !disposed) generation = loaded;
-          return loaded;
-        }).finally(() => { if (loading === pendingLoad) loading = null; });
+        pendingLoad.promise = load(zone, tz, key, rules)
+          .then(loaded => { if (loading === pendingLoad && !disposed) generation = loaded; return loaded; })
+          .finally(() => { if (loading === pendingLoad) loading = null; });
         loading = pendingLoad;
       }
       await loading.promise;
     }
-    if (disposed || !generation) throw Object.assign(new Error("Orbit Notify is unloading."), { code: "ORBIT_STATS_STOPPED" });
+    if (disposed || !generation) throw stopped();
     if (generation.rules !== rules) {
-      const replaced = newGeneration({ key, zone, tz, rules, index: generation.index, pending: generation.pending });
-      replaced.writable = generation.writable;
-      replaced.dirty = true;
       stats.wiped++;
-      generation = replaced;
+      generation = newGen({ key, zone, tz, rules, index: generation.index, pending: generation.pending, writable: generation.writable, dirty: true });
     }
     settleLegacy(generation, context);
     return generation;
   }
-
-  function prune(current) {
-    const oldest = addDays(dayKey(now()), -(STATS_CACHE_RETENTION_DAYS - 1));
-    for (const day of [...current.days.keys()]) if (day < oldest) current.days.delete(day);
-  }
-
   function serialize(current) {
-    prune(current);
+    const oldest = addDays(dayKey(now()), -(RETENTION_DAYS - 1));
+    for (const day of [...current.days.keys()]) if (day < oldest) current.days.delete(day);
     return JSON.stringify({
-      version: STATS_CACHE_VERSION,
-      tz: current.tz,
-      zone: current.zone,
-      rules: current.rules,
-      index: current.index.snapshot(),
-      days: Object.fromEntries([...current.days].sort((a, b) => (a[0] < b[0] ? -1 : 1))),
+      version: STATS_CACHE_VERSION, tz: current.tz, zone: current.zone, rules: current.rules,
+      index: current.index.snapshot(), days: Object.fromEntries([...current.days].sort((a, b) => (a[0] < b[0] ? -1 : 1))),
     });
   }
-
-  function canWrite(current) {
-    return Boolean(current && current === generation && current.dirty && !current.pending);
-  }
-
-  async function writeAsync(current) {
-    if (!canWrite(current)) return;
-    if (!current.writable) {
-      current.writable = await isIgnored();
-      if (!current.writable || current !== generation) return;
-    }
-    const file = cacheFile();
+  async function writeAsync(current, forceDisposing = false) {
+    if (!current || !current.dirty || current.pending || (!forceDisposing && current !== generation)) return;
+    if (!current.writable) { current.writable = await isIgnored(); if (!current.writable || (!forceDisposing && current !== generation)) return; }
+    const file = await cacheFile();
     if (!file) return;
     current.dirty = false;
-    const text = serialize(current), temporary = `${file}${STATS_CACHE_TEMPORARY_SUFFIX}`;
+    const text = serialize(current), temp = `${file}.tmp`;
     try {
       await fs.promises.mkdir(paths.dirname(file), { recursive: true });
-      await fs.promises.writeFile(temporary, text, "utf8");
-      await fs.promises.rename(temporary, file);
+      await fs.promises.writeFile(temp, text, "utf8");
+      await fs.promises.rename(temp, file);
       writes++;
       stats.writes++;
       lastFailure = "";
-    } catch (error) {
+    } catch (err) {
       current.dirty = true;
-      const code = error?.code || error?.name || "Error";
-      if (code !== lastFailure) {
-        lastFailure = code;
-        logger?.warn?.("notify.stats-cache-write-failed", { error: code });
-      }
+      const code = err?.code || err?.name || "Error";
+      if (code !== lastFailure) { lastFailure = code; logger?.warn?.("notify.stats-cache-write-failed", { error: code }); }
     }
   }
-
-  function save() {
-    if (saveTimer !== null) { clearTimer(saveTimer); saveTimer = null; }
-    const current = generation;
-    const chained = (writing || Promise.resolve()).catch(() => {}).then(() => writeAsync(current));
-    const tracked = chained.finally(() => { if (writing === tracked) writing = null; });
-    writing = tracked;
-    return tracked;
-  }
-
-  function schedule(current) {
-    if (!current || disposed) return;
-    current.dirty = true;
-    if (saveTimer !== null) return;
-    saveTimer = setTimer(() => { saveTimer = null; void save(); }, STATS_CACHE_SAVE_DELAY_MS);
-  }
-
-  function changed(current) {
-    current.revision++;
-    schedule(current);
-  }
-
-  function flushSync() {
-    if (saveTimer !== null) { clearTimer(saveTimer); saveTimer = null; }
-    const current = generation;
-    if (writing || !canWrite(current) || !current.writable) return false;
-    const file = cacheFile();
-    if (!file) return false;
-    current.dirty = false;
-    const temporary = `${file}${STATS_CACHE_TEMPORARY_SUFFIX}`;
-    try {
-      fs.mkdirSync(paths.dirname(file), { recursive: true });
-      fs.writeFileSync(temporary, serialize(current), "utf8");
-      fs.renameSync(temporary, file);
-      writes++;
-      stats.writes++;
-      return true;
-    } catch (error) {
-      current.dirty = true;
-      logger?.warn?.("notify.stats-cache-write-failed", { error: error?.code || error?.name || "Error" });
-      return false;
-    }
-  }
-
+  function save() { clearSave(); const cur = generation; return trackWrite((writing || Promise.resolve()).catch(() => {}).then(() => writeAsync(cur))); }
+  function schedule(cur) { if (!cur || disposed) return; cur.dirty = true; if (saveTimer === null) saveTimer = setTimer(() => { saveTimer = null; void save(); }, STATS_CACHE_SAVE_DELAY_MS); }
+  function flushSync() { clearSave(); if (!canFlush(generation)) return false; void save(); return true; }
   function dispose() {
     if (disposed) return;
-    flushSync();
+    clearSave();
+    const cur = generation;
     disposed = true;
-    if (saveTimer !== null) { clearTimer(saveTimer); saveTimer = null; }
-    generation = null;
-    loading = null;
+    generation = loading = null;
+    if (canFlush(cur)) trackWrite(writeAsync(cur, true));
   }
-
   return {
-    open,
-    changed,
-    schedule,
-    save,
-    flushSync,
-    dispose,
-    get current() { return generation; },
-    get writing() { return Boolean(writing); },
-    get timerPending() { return saveTimer !== null; },
-    get stats() { return { ...stats, writes }; },
+    open, changed(cur) { cur.revision++; schedule(cur); }, schedule, save, flushSync, dispose,
+    get current() { return generation; }, get writing() { return Boolean(writing); },
+    get timerPending() { return saveTimer !== null; }, get stats() { return { ...stats, writes }; },
   };
 }
-
-module.exports = {
-  STATS_CACHE_VERSION,
-  STATS_LEGACY_CACHE_VERSION,
-  STATS_CACHE_RETENTION_DAYS,
-  STATS_CACHE_SAVE_DELAY_MS,
-  STATS_CACHE_FILE,
-  createStatsCache,
-  rulesDigest,
-  legacyRulesDigest,
-  validRecord,
-};
+module.exports = { STATS_CACHE_VERSION, STATS_CACHE_SAVE_DELAY_MS, createStatsCache, rulesDigest, legacyRulesDigest, validRecord };

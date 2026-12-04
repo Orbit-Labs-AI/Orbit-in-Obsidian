@@ -4,7 +4,7 @@ const path = require("node:path");
 const loader = require("../../orbit-collab-core/test/load.cjs");
 
 const HOST = { Plugin: class {}, ItemView: class {}, PluginSettingTab: class {}, Notice: class {}, Modal: class {}, TFile: class {}, Setting: class {}, setIcon: () => {}, Menu: class {} };
-const { addressingOptions } = loader.createSandbox(HOST).require(path.resolve(__dirname, "../src/notice-addressing.js"));
+const { addressingOptions } = loader.createSandbox(HOST).require(path.resolve(__dirname, "../src/panels.js"));
 const MEMBERS = [{ id: "maint", values: { label: "Maint" } }, { id: "bob", values: { label: "Bob" } }, { id: "carol", values: {} }];
 const keys = groups => Object.fromEntries(groups.map(group => [group.group, group.options.map(option => option.key)]));
 

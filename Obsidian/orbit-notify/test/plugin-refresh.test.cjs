@@ -3,7 +3,7 @@ const test = require("node:test"), assert = require("node:assert/strict");
 const { mock } = require("node:test");
 const path = require("node:path"), fs = require("node:fs"), os = require("node:os");
 const { loadLocal, createSandbox } = require("../../orbit-collab-core/test/load.cjs");
-const { leadingEdge, cycleRunner, REFRESH_GATHER_MS, COUNT_SOON_MS, SNOOZE_SLACK_MS } = require("../src/refresh-loop");
+const { leadingEdge, cycleRunner, REFRESH_GATHER_MS, COUNT_SOON_MS, SNOOZE_SLACK_MS } = require("../src/common");
 const { ProvidedRows, PROVIDED_KIND } = require("../src/providers");
 const { rowId } = require("../../orbit-collab-core/notifications");
 
@@ -136,7 +136,7 @@ test("the status bar count keeps the earliest deadline: the member's own mark sh
 
 test("Orbit Sync's routine cycle states read no Git files; a change of its alerts starts a cycle without the Git feed", () => {
   const reads = [];
-  const Notify = loadNotify({ "./git-head": { readGitHeadSignature: async root => { reads.push(root); return "sig"; } } });
+  const Notify = loadNotify({ "../../orbit-collab-core/git-history": { ...require("../../orbit-collab-core/git-history"), headSignature: async root => { reads.push(root); return "sig"; } } });
   const plugin = new Notify(), calls = [];
   Object.assign(plugin, { active: true, epoch: 0, schedule: options => calls.push(options ?? {}), app: { vault: { adapter: { getBasePath: () => "/vault" } } } });
   const quiet = state => ({ state, conflicts: 0, heldDeletes: { count: 0 }, heldAccess: [], waitingMerge: [], at: Date.now() });
@@ -159,7 +159,7 @@ test("Orbit Sync's routine cycle states read no Git files; a change of its alert
 
 test("a pull runs the Git feed only when it changed a note or a journal event, never for store state alone; an own commit never runs it", async () => {
   let signature = "s1";
-  const Notify = loadNotify({ "./git-head": { readGitHeadSignature: async () => signature } });
+  const Notify = loadNotify({ "../../orbit-collab-core/git-history": { ...require("../../orbit-collab-core/git-history"), headSignature: async () => signature } });
   const plugin = new Notify(), calls = [];
   let invalidated = 0;
   Object.assign(plugin, { active: true, epoch: 0, schedule: options => calls.push(options), invalidateReleases: () => { invalidated++; }, app: { vault: { adapter: { getBasePath: () => "/vault" } } } });

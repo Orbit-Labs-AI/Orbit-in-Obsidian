@@ -569,11 +569,11 @@ function loadBoard(host) {
     pluginModule,
     moduleOf: rel => sandbox.require(path.resolve(BOARD_SRC_DIR, "../..", rel)),
     uiModule: board("ui.js"),
-    decisionsModule: board("decisions-panel.js"),
+    decisionsModule: board("panels.js"),
     whiteboardModule: board("whiteboard-panel.js"),
     taskModalsModule: board("task-modals.js"),
     modalsModule: board("modals.js"),
-    activityModule: board("task-activity.js"),
+    activityModule: board("task-modals.js"),
   };
 }
 

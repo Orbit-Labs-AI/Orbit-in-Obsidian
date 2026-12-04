@@ -6,21 +6,7 @@
     "orbit-notify/src/view.js": [
       "createElement(\"button\")",
       "node(…, \"button\")",
-      "node(…, \"button\")",
       "role=\"button\""
-    ]
-  },
-  "kit-control-class": {
-    "orbit-notify/src/bulletin.js": [
-      "orbit-ui-toolbar-title"
-    ],
-    "orbit-notify/src/view.js": [
-      "orbit-ui-chip",
-      "orbit-ui-chip",
-      "orbit-ui-chip",
-      "orbit-ui-chip",
-      "orbit-ui-chip",
-      "orbit-ui-chip"
     ]
   },
   "kit-override-specificity": {
