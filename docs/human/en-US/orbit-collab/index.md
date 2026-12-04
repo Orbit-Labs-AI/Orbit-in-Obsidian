@@ -43,6 +43,7 @@ When the ten suite plugins are installed under `.obsidian/plugins/` and enabled 
 
 - **Left sidebar**: **Orbit Split View** arranges your top-level folders into upper reference panes, middle domain panes, and a dedicated Agent section at the bottom.
 - **Status bar & right sidebar**: **Orbit Sync** displays live branch sync status, while **Orbit Notify** provides your unified To-do and Activity inbox.
+- **Right sidebar and ribbon** (0.1.0-dev.19): the right sidebar holds **Orbit Notify** and **Orbit Comments** by default, added once per device, and the ribbon on the left has a bell for Notify and a speech bubble for Comments, each of which opens and focuses its tab. Obsidian's Backlinks, Outgoing links and Outline no longer come back at every start; one that you open and click once stays, and a default tab that you close stays closed. **Apply team layout** brings the defaults back.
 - **Editor margin**: **Orbit Comments** adds the sticky-note discussion rail and Git change indicator alongside open Markdown pages.
 
 On the first start, **Getting started** introduces the suite and offers a tour of these controls (see [First Start: the Getting Started Guide and the Tour](identity-and-sync.md#first-start-the-getting-started-guide-and-the-tour)).

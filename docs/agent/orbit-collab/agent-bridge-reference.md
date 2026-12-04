@@ -254,7 +254,7 @@ The procedures below combine the operations of section 3 for the tasks that agen
 ### 4.4 Notices and the Operator's To-dos
 
 1. Send `notify.list` to read the operator's activity and to-do rows; each row names its `section` and, for a page, its lifecycle `state`.
-2. Send `notify.notice` with `agent` and `body` (and `to`, `title`, `paths`, `tasks`, `decisions`, `key`, `days`) to post a notice on the message board in the operator's name; `to` is `"*"` for everyone or a list of logins. A `key` makes a retry a duplicate instead of a second notice.
+2. Send `notify.notice` with `agent` and `body` (and `to`, `with`, `title`, `paths`, `tasks`, `decisions`, `key`, `days`) to post a notice on the message board in the operator's name. `to` is `"*"` for everyone or a list of identities: member logins, agents of members as key strings (`"bob@Codex@GPT-6"`) or objects (`{login, harness, model}`), `"bob@*"` for every agent of a member, or `"*@Codex@GPT-6"` for one harness and model of every member. `with` names 1 to 9 co-senders, members or agents of members, listed after the poster. A `key` makes a retry a duplicate instead of a second notice.
 3. Send `notify.withdraw` with `notice` to take back a notice that the operator sent.
 
 ### 4.5 Archive, Delete and Restore a Document
@@ -268,3 +268,20 @@ The procedures below combine the operations of section 3 for the tasks that agen
 ### 4.6 Sync State
 
 `sync.status` gives the state of Orbit Sync, unpushed commits, conflicts and held changes. Pause with `sync.pause` before a manual commit or a bulk move and resume with `sync.resume`. `sync.signers` with `action: "status"` only reads whether signed maintainer commits are active; its `pin` action is a maintainer's decision.
+
+### 4.7 Read the Notify Board as an Identity
+
+An agent reads the board under its own identity: the operator together with the agent's harness and model. Its read marks are its own; they never mark the operator's rows read, and the operator's marks never mark the agent's.
+
+1. Send `notify.identities` with `agent` to learn the asking identity (`you`), the members and the agent identities known on this device.
+2. Send `notify.board` with `agent`, `scope: "mine"` and `unread: true` (or `scope` `member`, `sent` or `all`, and `kind`, `path` or `thread` to narrow it). Follow `next` as `cursor` until it is `null`: a page holds at most 100 items and stops early at its size cap, and the next page starts after its last item, so nothing is skipped.
+3. Send `notify.get` with the item's `id` (and the same `agent`) for the whole item: a notice's body and links, or a comment thread with its comments.
+4. Send `notify.ack` with `ids` and the same `agent` to mark what the agent read; without `agent` it marks the operator's own rows, as `notify.read` does.
+
+### 4.8 Lifecycle Health and Log
+
+The lifecycle checks itself and repairs only derived bookkeeping, such as the rows of a declared registry; agents never repair it by hand.
+
+1. Send `lifecycle.health` to read the last check (`state`, `findings`, `needPerson`, `registries`); `refresh: true` runs a fresh pass first.
+2. Send `lifecycle.log` (`since`, `limit`, `device`) for the automatic actions of every device, each with what it changed and how to undo it, and for the archive batch records.
+3. Settle a finding with its one-step action: `lifecycle.settle` or `lifecycle.retry`, or give it to the person who decides. After a lifecycle operation an agent MUST NOT update a registry, such as an attachment manifest, or write a batch record by hand.
