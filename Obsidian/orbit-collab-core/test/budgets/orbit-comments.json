@@ -1,7 +1,7 @@
 {
   "startup": {
     "bytes": {
-      "main": 1726586,
+      "main": 1671773,
       "styles": 37667
     },
     "evaluation": {
@@ -17,7 +17,7 @@
       "synchronousFileCalls": 0,
       "fileWrites": 0,
       "mermaidLoads": 0,
-      "modulesEvaluated": 27
+      "modulesEvaluated": 23
     },
     "bootModules": [
       "orbit-comments/src/plugin.js",

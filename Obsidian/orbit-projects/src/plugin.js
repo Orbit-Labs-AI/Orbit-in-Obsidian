@@ -3,15 +3,13 @@
 const { Plugin, Notice, TFile, TFolder } = require("obsidian");
 const { t } = require("../../orbit-core/runtime/i18n");
 const requestErrors = () => require("../../orbit-core/runtime/request-errors");
-const { releaseKitStyles } = require("../../orbit-core/ui/kit-styles");
 const { createLogger } = require("../../orbit-core/runtime/diagnostics");
 const { startupScheduler } = require("../../orbit-core/runtime/startup");
-const { windowHidden } = require("../../orbit-core/runtime/visibility");
 const { teamConfigPath, rootNames, resolveTop, agentFolderOf, TEAM_CONFIG } = require("../../orbit-core/collab/vault-paths");
 const { initI18n } = require("./catalog");
 const bindings = require("./bindings");
-const github = require("./github");
-const { createConnection, openConnectDialog } = require("./auth");
+const github = () => require("./github");
+const auth = () => require("./auth");
 const {
   VIEW_TYPE, VIEW_ICON, RIBBON_TITLE, API_BASE_STORAGE_KEY, storedViewProject,
   deviceStorageKey, parseDevicePrefs, settingsFrom, sharedSettingsOf, askConfirm, openBindDialog, addSettingsTab,
@@ -35,12 +33,35 @@ const legacyItemOf = e => ({
 });
 
 function windowFocused(win) {
-  if (!win || windowHidden(win)) return false;
+  if (!win || require("../../orbit-core/runtime/visibility").windowHidden(win)) return false;
   try { return typeof win.document?.hasFocus === "function" ? win.document.hasFocus() : true; }
   catch { return true; }
 }
 
 class OrbitProjectsPlugin extends Plugin {
+  get http() {
+    if (!this._http) {
+      const g = github();
+      this._http = g.createTransport({ allowLoopbackHttp: () => g.loopbackHttpAllowed() });
+    }
+    return this._http;
+  }
+  set http(v) { this._http = v; }
+  get connection() {
+    if (!this._connection) {
+      const g = github();
+      this._connection = auth().createConnection(this.app, {
+        gitBinary: () => this.app.plugins?.plugins?.["orbit-sync"]?.local?.gitBinary || "",
+        cwd: () => this.app.vault.adapter?.getBasePath?.(),
+        allowLoopbackHttp: () => g.loopbackHttpAllowed(),
+        http: (...a) => this.http(...a),
+        onInvalidate: () => { this.changed("connection"); this.redrawSettings(); },
+      });
+    }
+    return this._connection;
+  }
+  set connection(v) { this._connection = v; }
+
   ls(k, v) {
     try { return arguments.length < 2 ? (this.app?.loadLocalStorage?.(k) ?? "") : this.app?.saveLocalStorage?.(k, v); }
     catch { return ""; }
@@ -101,14 +122,6 @@ class OrbitProjectsPlugin extends Plugin {
       logger: createLogger(this.app, { plugin: this.manifest?.id || "orbit-projects", build: this.manifest?.version }),
     });
     this.applyStoredSettings();
-    this.http = github.createTransport({ allowLoopbackHttp: () => github.loopbackHttpAllowed() });
-    this.connection = createConnection(this.app, {
-      gitBinary: () => this.app.plugins?.plugins?.["orbit-sync"]?.local?.gitBinary || "",
-      cwd: () => this.app.vault.adapter?.getBasePath?.(),
-      allowLoopbackHttp: () => github.loopbackHttpAllowed(),
-      http: this.http,
-      onInvalidate: () => { this.changed("connection"); this.redrawSettings(); },
-    });
     this.registerView(VIEW_TYPE, leaf => new (require("./workspace-view").ProjectsView)(leaf, this));
     this.registerCommands();
     this.registerEvent(this.app.workspace.on("file-menu", (m, f) => this.onFileMenu(m, f)));
@@ -249,7 +262,7 @@ class OrbitProjectsPlugin extends Plugin {
     if (!this.dataLayer) {
       this.dataLayer = require("../../orbit-core/projects/engine").createProjectsData({
         app: this.app, connection: this.connection, session: () => this.session(), http: this.http,
-        pluginDir: this.manifest?.dir || "", logger: this.logger, githubHelpers: github,
+        pluginDir: this.manifest?.dir || "", logger: this.logger, githubHelpers: github(),
       });
       this.offData = this.dataLayer.subscribe(e => { this.changed(e.reason, e.keys); this.collab?.observe(e); });
     }
@@ -357,7 +370,8 @@ class OrbitProjectsPlugin extends Plugin {
     const before = this.settings;
     let nextBase = before.apiBase;
     if (Object.hasOwn(patch, "apiBase")) {
-      nextBase = github.normalizeBase(patch.apiBase, { allowLoopbackHttp: github.loopbackHttpAllowed() });
+      const g = github();
+      nextBase = g.normalizeBase(patch.apiBase, { allowLoopbackHttp: g.loopbackHttpAllowed() });
       if (!nextBase) throw new Error(t("The GitHub API address is not valid."));
     }
     const baseChanged = nextBase !== before.apiBase;
@@ -406,10 +420,10 @@ class OrbitProjectsPlugin extends Plugin {
   }
   shouldAutoConnectOnOpen() {
     return Boolean(this.active && !this.identityPending() && this.identity() && this.actor() && !this.settings.source
-      && !this.localDisconnected && github.isGitHubCom(this.settings.apiBase) && this.app?.vault?.adapter?.getBasePath?.());
+      && !this.localDisconnected && github().isGitHubCom(this.settings.apiBase) && this.app?.vault?.adapter?.getBasePath?.());
   }
   openConnect() {
-    return openConnectDialog(this.app, { apiBase: this.settings.apiBase, actor: this.actor(), onConnect: c => this.connect(c), probeLocal: () => this.probeLocalSources() });
+    return auth().openConnectDialog(this.app, { apiBase: this.settings.apiBase, actor: this.actor(), onConnect: c => this.connect(c), probeLocal: () => this.probeLocalSources() });
   }
   async connect({ source, token, allowAccountMismatch = false, expectedActor = "" } = {}) {
     if (this.identityPending()) throw new Error(t("Enable Orbit Identity first: it says who you are in the vault."));
@@ -552,7 +566,7 @@ class OrbitProjectsPlugin extends Plugin {
         const counts = Object.fromEntries(this.projects().map(p => [p.id, { pulls: cnt(p.repo, "pulls"), issues: cnt(p.repo, "issues") }]));
         return {
           source: this.settings.source || null, resolvedSource: st.resolvedSource || null, connected: st.connected, login: st.login || null,
-          apiBase: github.normalizeBase(this.settings.apiBase, { allowLoopbackHttp: github.loopbackHttpAllowed() }),
+          apiBase: github().normalizeBase(this.settings.apiBase, { allowLoopbackHttp: github().loopbackHttpAllowed() }),
           cache: { account: status?.account || null, offline: Boolean(status?.offline), graphql: status?.graphql || "unknown", rate: status?.rate || null },
           counts,
         };
@@ -585,11 +599,11 @@ class OrbitProjectsPlugin extends Plugin {
     this.repoStateStore?.dispose();
     this.offData?.();
     if (this.dataLayer) void this.dataLayer.dispose();
-    this.http?.destroy?.();
+    this._http?.destroy?.();
     void this.logger?.dispose().catch(() => {});
     this.app.workspace.trigger(CHANGED_EVENT, { reason: "connection", keys: [] });
     require("../../orbit-core/ui/floating").closeOverlays(this);
-    releaseKitStyles(this);
+    require("../../orbit-core/ui/kit-styles").releaseKitStyles(this);
   }
 }
 

@@ -1,7 +1,7 @@
 {
   "startup": {
     "bytes": {
-      "main": 1700987,
+      "main": 1656810,
       "styles": 21657
     },
     "evaluation": {
@@ -17,7 +17,7 @@
       "synchronousFileCalls": 0,
       "fileWrites": 0,
       "mermaidLoads": 0,
-      "modulesEvaluated": 21
+      "modulesEvaluated": 15
     },
     "bootModules": [
       "orbit-board/src/plugin.js",

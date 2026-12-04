@@ -6,6 +6,7 @@ import path from "node:path";
 import { execFileSync, execFile } from "node:child_process";
 import { performance } from "node:perf_hooks";
 import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
 
 import { FakeDocument, elementsOf } from "../../orbit-core/test/kit/dom-stub.mjs";
 import { createMemoryAdapter, withTempDir } from "../../orbit-core/test/kit/vault-stub.mjs";
@@ -490,7 +491,7 @@ describe("Tier 3 adversarial corner-case suite (TR-01..TR-50)", () => {
       assert.ok(tabScanned.some(r => r.assignees.includes("bob") && r.depth === 1));
     }
 
-    const baseDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../..");
+    const baseDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
     const sharedPath = path.join(baseDir, "orbit-core/runtime/shared.js");
     const gitClientPath = path.join(baseDir, "orbit-core/node/git-client.js");
     if (!fs.existsSync(sharedPath) || !fs.existsSync(gitClientPath)) {

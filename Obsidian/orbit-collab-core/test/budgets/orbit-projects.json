@@ -1,7 +1,7 @@
 {
   "startup": {
     "bytes": {
-      "main": 1127885,
+      "main": 1091585,
       "styles": 4413
     },
     "evaluation": {
@@ -27,8 +27,6 @@
       "orbit-core/runtime/schedule.js",
       "orbit-core/runtime/startup.js",
       "orbit-core/runtime/visibility.js",
-      "orbit-core/ui/kit-styles.js",
-      "orbit-projects/src/auth.js",
       "orbit-projects/src/bindings.js",
       "orbit-projects/src/catalog.js",
       "orbit-projects/src/github.js",

@@ -2,7 +2,6 @@
 
 const { t } = require("../../orbit-core/runtime/i18n");
 const { DEFAULT_BASE, normalizeBase, isGitHubCom, loopbackHttpAllowed } = require("./github");
-const { confirmApiHost } = require("./auth");
 const bindings = require("./bindings");
 
 const VIEW_TYPE = "orbit-projects";
@@ -259,7 +258,7 @@ function addSettingsTab(plugin) {
               const base = normalizeBase(c.getValue(), { allowLoopbackHttp: loopbackHttpAllowed() });
               if (!base) { c.setValue(plugin.settings.apiBase); new Notice(t("The GitHub API address is not valid.")); return; }
               if (base === plugin.settings.apiBase) { c.setValue(base); return; }
-              if (!isGitHubCom(base) && !(await confirmApiHost(plugin.app, base))) { c.setValue(plugin.settings.apiBase); return; }
+              if (!isGitHubCom(base) && !(await require("./auth").confirmApiHost(plugin.app, base))) { c.setValue(plugin.settings.apiBase); return; }
               await plugin.updateSettings({ apiBase: base });
               this.display();
             })();

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
 
 import { forAll, runStateMachine } from "../../orbit-core/test/helpers/model-check.mjs";
 import { createCollabRequire } from "../../orbit-core/test/kit/plugin-loader.mjs";
@@ -240,7 +241,7 @@ describe("formal verification (e): Board/Notify 1:1 parity, task DAG acyclicity 
   });
 
   it("verifies C-01 COLLAB_SECTIONS and OrbitRouter contract when present (auto-active on integration, strict under ORBIT_REQUIRE_DEV20=1)", async () => {
-    const routerPath = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../../orbit-core/runtime/router.js");
+    const routerPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../orbit-core/runtime/router.js");
     if (!fs.existsSync(routerPath)) {
       if (process.env.ORBIT_REQUIRE_DEV20 === "1") assert.fail("Missing C-01 orbit-core/runtime/router.js");
       return;

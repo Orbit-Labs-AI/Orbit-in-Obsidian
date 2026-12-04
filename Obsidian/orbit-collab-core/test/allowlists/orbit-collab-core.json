@@ -8,7 +8,6 @@
     "orbit-collab-core/identity-extension.js": [
       "createElement(\"button\")",
       "createElement(\"button\")",
-      "role=\"button\"",
       "role=\"button\""
     ],
     "orbit-collab-core/reminders.js": [

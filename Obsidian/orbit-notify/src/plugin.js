@@ -336,7 +336,13 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       onStripFailed: e => this.logger?.warn("notify.data-strip-failed", { error: errCode(e) }),
     });
     const [layout, stored] = await Promise.allSettled([
-      followLayout(this, async () => { this.releaseCache?.clear(); this.invalidateReleases?.(); await reloadAccountStates(); this.changed(); }),
+      followLayout(this, async () => {
+        this.releaseCache?.clear();
+        this.releasesMemo = this.releasesRun = null;
+        this.statsVersion = (this.statsVersion || 0) + 1;
+        await reloadAccountStates();
+        this.changed();
+      }),
       this.deliveryStore.load(),
     ]);
     if (layout.status === "rejected") this.logger?.warn("notify.layout-failed", { error: layout.reason?.message || "Error" });
@@ -1586,7 +1592,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     this.account = null;
     this.app.workspace.trigger("orbit-notify:changed");
     require("../../orbit-core/ui/floating").closeOverlays(this);
-    require("../../orbit-core/ui/kit-styles").releaseKitStyles(this);
+    require("../../orbit-core/ui/kit-styles-runtime").releaseKitStyles(this);
   }
 };
 

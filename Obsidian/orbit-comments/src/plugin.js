@@ -64,11 +64,11 @@ const COMMENT_LOCAL_CATALOG = Object.freeze({
 });
 
 const COMMENT_CATALOGS = Object.freeze([
+  () => require("../../orbit-core/locales/collab/comments"),
+  () => require("../../orbit-core/locales/collab/common"),
   () => require("../../orbit-core/locales/shared/board"),
   () => require("../../orbit-core/locales/shared/notify"),
-  () => require("../../orbit-core/locales/collab/common"),
   () => require("../../orbit-core/locales/collab/ui-dialogs"),
-  () => require("../../orbit-core/locales/collab/comments"),
   () => require("../../orbit-core/locales/collab/discussion"),
   () => require("../../orbit-core/locales/collab/changes"),
   () => require("../../orbit-core/locales/collab/board-links"),

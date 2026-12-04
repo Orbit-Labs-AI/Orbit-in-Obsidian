@@ -1,7 +1,7 @@
 {
   "startup": {
     "bytes": {
-      "main": 1467769,
+      "main": 1333755,
       "styles": 7385
     },
     "evaluation": {
@@ -17,15 +17,13 @@
       "synchronousFileCalls": 0,
       "fileWrites": 0,
       "mermaidLoads": 0,
-      "modulesEvaluated": 28
+      "modulesEvaluated": 17
     },
     "bootModules": [
       "orbit-collab-core/diagnostics.js",
       "orbit-collab-core/store-layout.js",
-      "orbit-collab-core/ui-kit.js",
       "orbit-collab-core/vault-paths.js",
       "orbit-core/collab/store-layout.js",
-      "orbit-core/collab/ui-kit.js",
       "orbit-core/collab/vault-paths.js",
       "orbit-core/runtime/diagnostics.js",
       "orbit-core/runtime/frame.js",
@@ -34,9 +32,6 @@
       "orbit-core/runtime/startup.js",
       "orbit-core/runtime/visibility.js",
       "orbit-core/storage/store-layout.js",
-      "orbit-core/ui/kit-styles.js",
-      "orbit-core/ui/state.js",
-      "orbit-core/ui/ui-kit.js",
       "orbit-sync/src/layout-sync.js",
       "orbit-sync/src/plugin.js"
     ]

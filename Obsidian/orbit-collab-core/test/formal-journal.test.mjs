@@ -4,6 +4,7 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
 
 import { createRng, forAll, runStateMachine } from "../../orbit-core/test/helpers/model-check.mjs";
 import { createInstrumentedDiskAdapter, createMemoryAdapter, withTempDir } from "../../orbit-core/test/kit/vault-stub.mjs";
@@ -335,7 +336,7 @@ describe("formal verification (a): store & journal convergence, compaction and c
   });
 
   it("verifies C-01 OrbitStore unified-store contract when present (auto-active on integration, strict under ORBIT_REQUIRE_DEV20=1)", async () => {
-    const unifiedPath = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../../orbit-core/storage/unified-store.js");
+    const unifiedPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../orbit-core/storage/unified-store.js");
     if (!fs.existsSync(unifiedPath)) {
       if (process.env.ORBIT_REQUIRE_DEV20 === "1") assert.fail("Missing C-01 orbit-core/storage/unified-store.js");
       return;

@@ -23,7 +23,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 "use strict";
-const __ORBIT_SUITE_BUILD__ = "0.0.9+2026.12.04-dev.19";
+const __ORBIT_SUITE_BUILD__ = "0.0.9+2026.12.04-dev.20";
 const __orbitModules = {
 "diagrams/src/plugin.js": (module, exports) => {
 'use strict';
@@ -1323,45 +1323,20 @@ const FRAME_CALLBACK_FAILED_EVENT = "frame.callback-failed";
 const PRIORITY_USER_VISIBLE = "user-visible";
 const PRIORITY_BACKGROUND = "background";
 
-function hostOf(win) {
-  return win && typeof win === "object" ? win : globalThis;
-}
-
-function timerHostOf(host) {
-  return typeof host.setTimeout === "function" ? host : globalThis;
-}
-
-function clockOf(host) {
-  const performance = host.performance;
-  if (performance && typeof performance.now === "function") return () => performance.now();
-  return () => Date.now();
-}
-
-function diagnosticsSinkOf(host) {
-  try {
-    const sink = host.app?.orbitDiagnostics;
-    return sink && typeof sink.push === "function" ? sink : null;
-  } catch {
-    return null;
-  }
-}
+const hostOf = win => (win && typeof win === "object" ? win : globalThis);
+const timerHostOf = host => (typeof host.setTimeout === "function" ? host : globalThis);
+const clockOf = host => (host.performance && typeof host.performance.now === "function" ? () => host.performance.now() : () => Date.now());
 
 function reportUncaught(win, error, event = FRAME_UNCAUGHT_EVENT, data = {}) {
   const host = hostOf(win);
-  const sink = diagnosticsSinkOf(host);
-  if (sink) {
-    try {
-      const { errorFields } = __orbitUse("orbit-core/runtime/error-fields.js");
-      sink.push({ plugin: "orbit", level: "error", event, data: { ...data, error: errorFields(error) } });
+  try {
+    const sink = host.app?.orbitDiagnostics;
+    if (sink && typeof sink.push === "function") {
+      sink.push({ plugin: "orbit", level: "error", event, data: { ...data, error: __orbitUse("orbit-core/runtime/error-fields.js").errorFields(error) } });
       return;
-    } catch {}
-  }
-  if (typeof host.reportError === "function") {
-    try {
-      host.reportError(error);
-      return;
-    } catch {}
-  }
+    }
+  } catch {}
+  try { if (typeof host.reportError === "function") { host.reportError(error); return; } } catch {}
   globalThis.console?.error?.(error);
 }
 
@@ -1373,80 +1348,67 @@ function keyedTask(key) {
   throw new TypeError("A task key is an object or Symbol its caller owns, or a string namespaced <plugin>:<view>:<what>.");
 }
 
-function removeFrom(queue, item) {
-  const index = queue.indexOf(item);
-  if (index >= 0) queue.splice(index, 1);
-}
+const removeFrom = (queue, item) => { const idx = queue.indexOf(item); if (idx >= 0) queue.splice(idx, 1); };
 
 function later(win, run, delayMs) {
   const host = timerHostOf(hostOf(win));
   const handle = host.setTimeout(run, Math.max(0, Number(delayMs) || 0));
-  return () => {
-    try { host.clearTimeout(handle); } catch {}
-  };
+  return () => { try { host.clearTimeout(handle); } catch {} };
 }
+
+const turnPools = new WeakMap();
 
 function postTurn(host, run) {
   let live = true;
   const Channel = host.MessageChannel;
   if (typeof Channel !== "function") {
     if (typeof host.setTimeout === "function") {
-      const cancel = later(host, () => {
-        if (!live) return;
-        live = false;
-        run();
-      }, 0);
-      return () => {
-        live = false;
-        cancel();
-      };
+      const cancel = later(host, () => { if (!live) return; live = false; run(); }, 0);
+      return () => { live = false; cancel(); };
     }
-    yieldTurn().then(() => {
-      if (!live) return;
-      live = false;
-      run();
-    });
+    yieldTurn().then(() => { if (!live) return; live = false; run(); });
     return () => { live = false; };
   }
-  const channel = new Channel();
-  const close = () => {
-    live = false;
-    channel.port1.onmessage = null;
-    try {
-      channel.port1.close();
-      channel.port2.close();
-    } catch {}
+  let pool = turnPools.get(host);
+  if (!pool) turnPools.set(host, (pool = { queue: [], channel: null }));
+  const closePool = () => {
+    const ch = pool.channel;
+    if (!ch) return;
+    pool.channel = null;
+    ch.port1.onmessage = null;
+    try { ch.port1.close(); ch.port2.close(); } catch {}
   };
-  channel.port1.onmessage = () => {
+  const entry = { run, live: true };
+  pool.queue.push(entry);
+  if (!pool.channel) {
+    const ch = new Channel();
+    pool.channel = ch;
+    ch.port1.onmessage = () => {
+      const batch = pool.queue.splice(0);
+      if (!pool.queue.length) closePool();
+      for (const item of batch) if (item.live) { item.live = false; item.run(); }
+    };
+    ch.port2.postMessage(null);
+  }
+  return () => {
     if (!live) return;
-    close();
-    run();
+    live = false;
+    entry.live = false;
+    const idx = pool.queue.indexOf(entry);
+    if (idx >= 0) pool.queue.splice(idx, 1);
+    if (!pool.queue.length) closePool();
   };
-  channel.port2.postMessage(null);
-  return close;
 }
 
 function requestFrame(host, run) {
   if (hiddenWindow(host) || typeof host.requestAnimationFrame !== "function") return postTurn(host, run);
-  let frame = null;
-  let timer = null;
-  let live = true;
+  let frame = null, timer = null, live = true;
   const cancel = () => {
     live = false;
-    if (frame !== null) {
-      try { host.cancelAnimationFrame?.(frame); } catch {}
-      frame = null;
-    }
-    if (timer !== null) {
-      try { host.clearTimeout?.(timer); } catch {}
-      timer = null;
-    }
+    if (frame !== null) { try { host.cancelAnimationFrame?.(frame); } catch {} frame = null; }
+    if (timer !== null) { try { host.clearTimeout?.(timer); } catch {} timer = null; }
   };
-  const fire = () => {
-    if (!live) return;
-    cancel();
-    run();
-  };
+  const fire = () => { if (!live) return; cancel(); run(); };
   frame = host.requestAnimationFrame(fire);
   if (typeof host.setTimeout === "function") timer = host.setTimeout(fire, FRAME_FALLBACK_MS);
   return cancel;
@@ -1456,28 +1418,15 @@ function requestIdle(host, run, timeoutMs) {
   if (typeof host.requestIdleCallback === "function") {
     try {
       const handle = host.requestIdleCallback(run, { timeout: Math.max(1, Number(timeoutMs) || 1) });
-      return () => {
-        try { host.cancelIdleCallback?.(handle); } catch {}
-      };
+      return () => { try { host.cancelIdleCallback?.(handle); } catch {} };
     } catch {}
   }
   return later(host, () => run({ didTimeout: true, timeRemaining: () => 0 }), FRAME_IDLE_FALLBACK_MS);
 }
 
-function nextFrame(win, run) {
-  if (typeof run !== "function") throw new TypeError("nextFrame needs a function");
-  return requestFrame(hostOf(win), run);
-}
-
-function nextTurn(win, run) {
-  if (typeof run !== "function") throw new TypeError("nextTurn needs a function");
-  return postTurn(hostOf(win), run);
-}
-
-function whenIdle(win, run, timeoutMs) {
-  if (typeof run !== "function") throw new TypeError("whenIdle needs a function");
-  return requestIdle(hostOf(win), run, timeoutMs);
-}
+const nextFrame = (win, run) => { if (typeof run !== "function") throw new TypeError("nextFrame needs a function"); return requestFrame(hostOf(win), run); };
+const nextTurn = (win, run) => { if (typeof run !== "function") throw new TypeError("nextTurn needs a function"); return postTurn(hostOf(win), run); };
+const whenIdle = (win, run, timeoutMs) => { if (typeof run !== "function") throw new TypeError("whenIdle needs a function"); return requestIdle(hostOf(win), run, timeoutMs); };
 
 function windowTiming(win) {
   const host = hostOf(win);
@@ -1495,62 +1444,36 @@ function windowTiming(win) {
 
 function createFrameScheduler(host) {
   const now = clockOf(host);
-  const reads = [];
-  const writes = [];
-  const visible = [];
-  const background = [];
+  const reads = [], writes = [], visible = [], background = [];
   const keyed = new Map();
-  let cancelFrame = null;
-  let cancelTaskTurn = null;
-  let cancelIdle = null;
-  let sliceEnd = null;
-  let turnActive = false;
+  let cancelFrame = null, cancelTaskTurn = null, cancelIdle = null, sliceEnd = null, turnActive = false;
 
   const idleAvailable = () => typeof host.requestIdleCallback === "function";
   const tasksWaitForTurn = () => visible.length > 0 || (background.length > 0 && !idleAvailable());
 
   function requestBackgroundIdle() {
-    let handle = null;
     try {
-      handle = host.requestIdleCallback(runIdle, { timeout: BACKGROUND_TIMEOUT_MS });
-    } catch (error) {
-      reportUncaught(host, error, FRAME_CALLBACK_FAILED_EVENT);
-      return null;
-    }
-    return () => {
-      try { host.cancelIdleCallback?.(handle); } catch {}
-    };
+      const handle = host.requestIdleCallback(runIdle, { timeout: BACKGROUND_TIMEOUT_MS });
+      return () => { try { host.cancelIdleCallback?.(handle); } catch {} };
+    } catch (error) { reportUncaught(host, error, FRAME_CALLBACK_FAILED_EVENT); return null; }
   }
 
   function reconcile() {
     if (turnActive) return;
     const tasksWaiting = tasksWaitForTurn();
-    if (!tasksWaiting && cancelTaskTurn) {
-      cancelTaskTurn();
-      cancelTaskTurn = null;
-    }
+    if (!tasksWaiting && cancelTaskTurn) { cancelTaskTurn(); cancelTaskTurn = null; }
     const frameNeeded = reads.length > 0 || writes.length > 0 || (tasksWaiting && !cancelTaskTurn);
     if (frameNeeded && !cancelFrame) cancelFrame = requestFrame(host, runFrame);
-    else if (!frameNeeded && cancelFrame) {
-      cancelFrame();
-      cancelFrame = null;
-    }
+    else if (!frameNeeded && cancelFrame) { cancelFrame(); cancelFrame = null; }
     const idleNeeded = background.length > 0 && idleAvailable();
     if (idleNeeded && !cancelIdle) cancelIdle = requestBackgroundIdle();
-    else if (!idleNeeded && cancelIdle) {
-      cancelIdle();
-      cancelIdle = null;
-    }
+    else if (!idleNeeded && cancelIdle) { cancelIdle(); cancelIdle = null; }
   }
 
   function runJob(job, phase) {
     if (!job.live) return;
     job.live = false;
-    try {
-      job.fn();
-    } catch (error) {
-      reportUncaught(host, error, FRAME_CALLBACK_FAILED_EVENT, { phase });
-    }
+    try { job.fn(); } catch (error) { reportUncaught(host, error, FRAME_CALLBACK_FAILED_EVENT, { phase }); }
   }
 
   function runFrame() {
@@ -1560,10 +1483,7 @@ function createFrameScheduler(host) {
     try {
       for (const job of reads.splice(0)) runJob(job, "read");
       for (const job of writes.splice(0)) runJob(job, "write");
-    } finally {
-      sliceEnd = null;
-      turnActive = false;
-    }
+    } finally { sliceEnd = null; turnActive = false; }
     if (tasksWaitForTurn() && !cancelTaskTurn) cancelTaskTurn = postTurn(host, runTaskTurn);
     reconcile();
   }
@@ -1571,37 +1491,25 @@ function createFrameScheduler(host) {
   function runTask(record) {
     if (record.hasKey && keyed.get(record.key) === record) keyed.delete(record.key);
     record.unwatch();
-    if (record.signal?.aborted) {
-      record.resolve(undefined);
-      return;
-    }
+    if (record.signal?.aborted) { record.resolve(undefined); return; }
+    try { record.resolve(record.fn()); } catch (error) { record.reject(error); }
+  }
+
+  function drain(lanes, limitMs) {
+    turnActive = true;
+    sliceEnd = now() + limitMs;
+    let ran = 0;
     try {
-      record.resolve(record.fn());
-    } catch (error) {
-      record.reject(error);
-    }
+      for (const lane of lanes) {
+        while (lane.length > 0 && (ran === 0 || now() < sliceEnd)) { runTask(lane.shift()); ran += 1; }
+        if (lane.length > 0) break;
+      }
+    } finally { sliceEnd = null; turnActive = false; }
   }
 
   function runTaskTurn() {
     cancelTaskTurn = null;
-    turnActive = true;
-    sliceEnd = now() + FRAME_SLICE_MS;
-    let ran = 0;
-    try {
-      while (visible.length > 0 && (ran === 0 || now() < sliceEnd)) {
-        runTask(visible.shift());
-        ran += 1;
-      }
-      if (!idleAvailable()) {
-        while (visible.length === 0 && background.length > 0 && (ran === 0 || now() < sliceEnd)) {
-          runTask(background.shift());
-          ran += 1;
-        }
-      }
-    } finally {
-      sliceEnd = null;
-      turnActive = false;
-    }
+    drain(idleAvailable() ? [visible] : [visible, background], FRAME_SLICE_MS);
     reconcile();
   }
 
@@ -1610,18 +1518,7 @@ function createFrameScheduler(host) {
     const timedOut = Boolean(deadline?.didTimeout);
     const remaining = typeof deadline?.timeRemaining === "function" ? Math.max(0, Number(deadline.timeRemaining()) || 0) : 0;
     if (timedOut || (remaining > 0 && visible.length === 0)) {
-      turnActive = true;
-      sliceEnd = now() + (timedOut ? FRAME_SLICE_MS : Math.min(FRAME_SLICE_MS, remaining));
-      let ran = 0;
-      try {
-        while (background.length > 0 && (ran === 0 || now() < sliceEnd)) {
-          runTask(background.shift());
-          ran += 1;
-        }
-      } finally {
-        sliceEnd = null;
-        turnActive = false;
-      }
+      drain([background], timedOut ? FRAME_SLICE_MS : Math.min(FRAME_SLICE_MS, remaining));
     }
     reconcile();
   }
@@ -1635,17 +1532,10 @@ function createFrameScheduler(host) {
   }
 
   function createTask(fn, signal, lane, hasKey, key) {
-    let resolve = null;
-    let reject = null;
-    const promise = new Promise((done, fail) => {
-      resolve = done;
-      reject = fail;
-    });
+    let resolve, reject;
+    const promise = new Promise((done, fail) => { resolve = done; reject = fail; });
     const record = { fn, lane, hasKey, key, signal: null, promise, resolve, reject, release: null };
-    record.unwatch = () => {
-      record.release?.();
-      record.release = null;
-    };
+    record.unwatch = () => { record.release?.(); record.release = null; };
     record.watch = next => {
       record.unwatch();
       record.signal = next || null;
@@ -1687,104 +1577,60 @@ function createFrameScheduler(host) {
     const job = { fn, live: true };
     queue.push(job);
     reconcile();
-    return () => {
-      if (!job.live) return;
-      job.live = false;
-      removeFrom(queue, job);
-      reconcile();
-    };
-  }
-
-  function budget() {
-    if (sliceEnd === null) return FRAME_SLICE_MS;
-    return Math.max(0, sliceEnd - now());
+    return () => { if (!job.live) return; job.live = false; removeFrom(queue, job); reconcile(); };
   }
 
   return Object.freeze({
     read: fn => enqueue(reads, fn, "read"),
     write: fn => enqueue(writes, fn, "write"),
     task,
-    budget,
+    budget: () => (sliceEnd === null ? FRAME_SLICE_MS : Math.max(0, sliceEnd - now())),
   });
-}
-
-function isFrameScheduler(value) {
-  return Boolean(value)
-    && typeof value.read === "function"
-    && typeof value.write === "function"
-    && typeof value.task === "function"
-    && typeof value.budget === "function";
 }
 
 function frameScheduler(win) {
   const host = hostOf(win);
   let shared = null;
-  try {
-    shared = host[FRAME_REGISTRY_KEY];
-  } catch {}
-  if (isFrameScheduler(shared)) return shared;
+  try { shared = host[FRAME_REGISTRY_KEY]; } catch {}
+  if (shared && typeof shared.read === "function" && typeof shared.write === "function" && typeof shared.task === "function" && typeof shared.budget === "function") return shared;
   const scheduler = createFrameScheduler(host);
-  try {
-    Object.defineProperty(host, FRAME_REGISTRY_KEY, { value: scheduler, configurable: true, enumerable: false, writable: false });
-  } catch {}
+  try { Object.defineProperty(host, FRAME_REGISTRY_KEY, { value: scheduler, configurable: true, enumerable: false, writable: false }); } catch {}
   return scheduler;
-}
-
-function announceSlice(host, onSlice, completed, total) {
-  if (typeof onSlice !== "function") return;
-  try {
-    onSlice({ completed, total });
-  } catch (error) {
-    reportUncaught(host, error, FRAME_CALLBACK_FAILED_EVENT, { phase: "slice" });
-  }
 }
 
 function yieldSlice(host, signal) {
   if (signal?.aborted) return Promise.resolve(false);
-  const browserScheduler = host.scheduler;
-  if (browserScheduler && typeof browserScheduler.yield === "function") {
-    let pending = null;
+  if (typeof host.scheduler?.yield === "function") {
     try {
-      pending = browserScheduler.yield();
-    } catch {
-      pending = null;
-    }
-    if (pending && typeof pending.then === "function") {
-      const resumed = () => !signal?.aborted;
-      return pending.then(resumed, resumed);
-    }
+      const pending = host.scheduler.yield();
+      if (pending && typeof pending.then === "function") {
+        const resumed = () => !signal?.aborted;
+        return pending.then(resumed, resumed);
+      }
+    } catch {}
   }
   return new Promise(resolve => {
     let cancel = null;
-    const onAbort = () => {
-      cancel?.();
-      resolve(false);
-    };
+    const onAbort = () => { cancel?.(); resolve(false); };
     signal?.addEventListener("abort", onAbort, { once: true });
-    cancel = requestFrame(host, () => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve(true);
-    });
+    cancel = requestFrame(host, () => { signal?.removeEventListener("abort", onAbort); resolve(true); });
   });
 }
 
 async function sliceWork(items, step, { win = null, signal = null, budgetMs = FRAME_SLICE_MS, onSlice = null } = {}) {
   if (typeof step !== "function") throw new TypeError("sliceWork needs a step function");
-  const list = items ?? [];
-  const host = hostOf(win);
-  const now = clockOf(host);
+  const list = items ?? [], host = hostOf(win), now = clockOf(host);
   const sliceMs = Math.min(FRAME_SLICE_MS, Math.max(0, Number(budgetMs) || 0)) || FRAME_SLICE_MS;
-  let completed = 0;
-  let available = Math.min(sliceMs, frameScheduler(host).budget());
+  let completed = 0, available = Math.min(sliceMs, frameScheduler(host).budget());
   while (completed < list.length) {
     if (signal?.aborted) return { done: false, completed };
     if (available > 0) {
       const sliceEnd = now() + available;
-      do {
-        step(list[completed], completed);
-        completed += 1;
-      } while (completed < list.length && !signal?.aborted && now() < sliceEnd);
-      announceSlice(host, onSlice, completed, list.length);
+      do { step(list[completed], completed); completed += 1; }
+      while (completed < list.length && !signal?.aborted && now() < sliceEnd);
+      if (typeof onSlice === "function") {
+        try { onSlice({ completed, total: list.length }); } catch (error) { reportUncaught(host, error, FRAME_CALLBACK_FAILED_EVENT, { phase: "slice" }); }
+      }
       if (completed >= list.length) break;
       if (signal?.aborted) return { done: false, completed };
     }
@@ -1796,62 +1642,33 @@ async function sliceWork(items, step, { win = null, signal = null, budgetMs = FR
 
 function createRenderRun() {
   let current = null;
-  const abortRun = run => {
-    if (!run.controller.signal.aborted) run.controller.abort();
-  };
+  const abortRun = run => { if (!run.controller.signal.aborted) run.controller.abort(); };
   return Object.freeze({
     begin() {
       if (current) abortRun(current);
-      const controller = new AbortController();
-      const run = { controller };
+      const controller = new AbortController(), run = { controller };
       current = run;
       return Object.freeze({
         signal: controller.signal,
         isCurrent: () => current === run && !controller.signal.aborted,
-        end: () => {
-          if (current === run) current = null;
-        },
+        end: () => { if (current === run) current = null; },
       });
     },
-    abort() {
-      if (!current) return;
-      abortRun(current);
-      current = null;
-    },
+    abort() { if (!current) return; abortRun(current); current = null; },
   });
 }
 
 module.exports = {
-  FRAME_SLICE_MS,
-  BACKGROUND_TIMEOUT_MS,
-  FRAME_FALLBACK_MS,
-  FRAME_IDLE_FALLBACK_MS,
-  FRAME_REGISTRY_KEY,
-  FRAME_TASK_KEY_PATTERN,
-  FRAME_UNCAUGHT_EVENT,
-  FRAME_CALLBACK_FAILED_EVENT,
-  frameScheduler,
-  sliceWork,
-  createRenderRun,
-  reportUncaught,
-  nextFrame,
-  nextTurn,
-  whenIdle,
-  windowTiming,
-  frameBatched,
-  hiddenWindow,
-  yieldTurn,
+  FRAME_SLICE_MS, BACKGROUND_TIMEOUT_MS, FRAME_FALLBACK_MS, FRAME_IDLE_FALLBACK_MS, FRAME_CALLBACK_FAILED_EVENT,
+  frameScheduler, sliceWork, createRenderRun, reportUncaught, nextFrame, nextTurn, whenIdle, windowTiming,
+  frameBatched, hiddenWindow, yieldTurn,
 };
 
 },
 "orbit-core/runtime/error-fields.js": (module, exports) => {
 "use strict";
 
-const ERROR_NAME_MAX_CHARS = 60;
-const ERROR_CODE_MAX_CHARS = 60;
-const ERROR_MESSAGE_MAX_CHARS = 500;
-const ERROR_STACK_MAX_CHARS = 2000;
-
+const ERROR_NAME_MAX_CHARS = 60, ERROR_CODE_MAX_CHARS = 60, ERROR_MESSAGE_MAX_CHARS = 500, ERROR_STACK_MAX_CHARS = 2000;
 const cut = (value, limit) => (value.length > limit ? `${value.slice(0, limit - 1)}\u2026` : value);
 
 function errorFields(error) {
@@ -1865,13 +1682,7 @@ function errorFields(error) {
   return fields;
 }
 
-module.exports = {
-  ERROR_NAME_MAX_CHARS,
-  ERROR_CODE_MAX_CHARS,
-  ERROR_MESSAGE_MAX_CHARS,
-  ERROR_STACK_MAX_CHARS,
-  errorFields,
-};
+module.exports = { ERROR_NAME_MAX_CHARS, ERROR_CODE_MAX_CHARS, ERROR_MESSAGE_MAX_CHARS, ERROR_STACK_MAX_CHARS, errorFields };
 
 },
 "orbit-core/runtime/schedule.js": (module, exports) => {
@@ -1881,13 +1692,8 @@ const HIDDEN_DELAY_MS = 1000;
 const FALLBACK_MS = 16;
 const FRAME_BATCH_FALLBACK_MS = 100;
 
-function hiddenWindow(win) {
-  try { return win?.document?.hidden === true; } catch { return false; }
-}
-
-function closedWindow(win) {
-  try { return win?.closed === true; } catch { return true; }
-}
+const hiddenWindow = win => { try { return win?.document?.hidden === true; } catch { return false; } };
+const closedWindow = win => { try { return win?.closed === true; } catch { return true; } };
 
 function defaultWindow() {
   const active = globalThis.activeWindow;
@@ -1896,28 +1702,14 @@ function defaultWindow() {
 }
 
 function frameBatched(fn, getWindow = null) {
-  let latestArgs = [];
-  let win = null;
-  let frame = null;
-  let timer = null;
-  let watchedDocument = null;
-
+  let latestArgs = [], win = null, frame = null, timer = null, watchedDoc = null;
   const targetWindow = () => (typeof getWindow === "function" ? getWindow() : null) || defaultWindow();
   const pending = () => frame !== null || timer !== null;
 
   const clear = () => {
-    if (frame !== null) {
-      try { win?.cancelAnimationFrame?.(frame); } catch {}
-      frame = null;
-    }
-    if (timer !== null) {
-      clearTimeout(timer);
-      timer = null;
-    }
-    if (watchedDocument) {
-      try { watchedDocument.removeEventListener?.("visibilitychange", onVisibilityChange); } catch {}
-      watchedDocument = null;
-    }
+    if (frame !== null) { try { win?.cancelAnimationFrame?.(frame); } catch {} frame = null; }
+    if (timer !== null) { clearTimeout(timer); timer = null; }
+    if (watchedDoc) { try { watchedDoc.removeEventListener?.("visibilitychange", onVisibility); } catch {} watchedDoc = null; }
   };
 
   const run = () => {
@@ -1927,19 +1719,13 @@ function frameBatched(fn, getWindow = null) {
     fn(...args);
   };
 
-  function onVisibilityChange() {
-    if (!hiddenWindow(win)) run();
-  }
+  function onVisibility() { if (!hiddenWindow(win)) run(); }
 
   const arm = () => {
     win = targetWindow();
     if (win && hiddenWindow(win)) {
       timer = setTimeout(run, HIDDEN_DELAY_MS);
-      const doc = win.document;
-      if (doc && typeof doc.addEventListener === "function") {
-        doc.addEventListener("visibilitychange", onVisibilityChange);
-        watchedDocument = doc;
-      }
+      if (win.document?.addEventListener) { win.document.addEventListener("visibilitychange", onVisibility); watchedDoc = win.document; }
       return;
     }
     if (win && typeof win.requestAnimationFrame === "function") {
@@ -1952,40 +1738,47 @@ function frameBatched(fn, getWindow = null) {
 
   const call = (...args) => {
     latestArgs = args;
-    if (!pending()) {
-      arm();
-      return;
-    }
-    if (closedWindow(win) || targetWindow() !== win) {
-      clear();
-      arm();
-    }
+    if (!pending()) { arm(); return; }
+    if (closedWindow(win) || targetWindow() !== win) { clear(); arm(); }
   };
-
-  call.cancel = () => {
-    latestArgs = [];
-    clear();
-  };
+  call.cancel = () => { latestArgs = []; clear(); };
   call.flush = () => { if (pending()) run(); };
   call.pending = pending;
   return call;
 }
 
-function yieldTurn() {
-  if (typeof globalThis.MessageChannel === "function") {
-    return new Promise(resolve => {
-      const channel = new globalThis.MessageChannel();
-      channel.port1.onmessage = () => {
-        try { channel.port1.close(); channel.port2.close(); } catch {}
-        resolve();
-      };
-      channel.port2.postMessage(undefined);
-    });
+const yieldQueues = new WeakMap();
+
+function yieldTurnOn(host = globalThis) {
+  const Channel = host?.MessageChannel;
+  if (typeof Channel !== "function") return new Promise(resolve => setTimeout(resolve, 0));
+  let pool = yieldQueues.get(host);
+  if (!pool) {
+    pool = { queue: [], channel: null };
+    yieldQueues.set(host, pool);
   }
-  return new Promise(resolve => setTimeout(resolve, 0));
+  return new Promise(resolve => {
+    pool.queue.push(resolve);
+    if (!pool.channel) {
+      const ch = new Channel();
+      pool.channel = ch;
+      ch.port1.onmessage = () => {
+        const batch = pool.queue.splice(0);
+        if (!pool.queue.length) {
+          pool.channel = null;
+          ch.port1.onmessage = null;
+          try { ch.port1.close(); ch.port2.close(); } catch {}
+        }
+        for (const done of batch) done();
+      };
+      ch.port2.postMessage(undefined);
+    }
+  });
 }
 
-module.exports = { FRAME_BATCH_FALLBACK_MS, HIDDEN_DELAY_MS, frameBatched, hiddenWindow, yieldTurn };
+const yieldTurn = () => yieldTurnOn(globalThis);
+
+module.exports = { FRAME_BATCH_FALLBACK_MS, HIDDEN_DELAY_MS, frameBatched, hiddenWindow, yieldTurn, yieldTurnOn };
 
 },
 "diagrams/src/heatmap.js": (module, exports) => {
@@ -2935,38 +2728,33 @@ module.exports = { parseFolderMap, validateFolderMapSource, folderByName, folder
 "orbit-core/markdown/fences.js": (module, exports) => {
 "use strict";
 
+const OBSIDIAN_COMMENT_SCAN_MAX_CHARS = 4096;
+const QUOTE_PREFIX = /^(?:[ \t]{0,3}>[ \t]?)*/;
+const FENCE_MARKER = /^([ \t]*)(`{3,}|~{3,})(.*)$/;
+
 function parseFenceOpen(line) {
   const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(String(line || ""));
-  if (!m) return null;
-  const char = m[1][0];
-  const info = m[2] || "";
-  if (char === "`" && info.includes("`")) return null;
-  return { char, length: m[1].length, info };
+  return m && !(m[1][0] === "`" && (m[2] || "").includes("`")) ? { char: m[1][0], length: m[1].length, info: m[2] || "" } : null;
 }
-
 function isFenceClose(line, open) {
   if (!open) return false;
   const m = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(String(line || ""));
   return Boolean(m && m[1][0] === open.char && m[1].length >= open.length);
 }
-
-function isMathFenceLine(line) {
-  return /^ {0,3}\$\$/.test(String(line || ""));
-}
-
-const UNESCAPED_MATH_DELIMITER = /(?:^|[^\\])\$\$/;
-const OBSIDIAN_COMMENT_SCAN_MAX_CHARS = 4096;
-
+const isMathFenceLine = line => /^ {0,3}\$\$/.test(String(line || ""));
 function closesMathBlock(line) {
-  return UNESCAPED_MATH_DELIMITER.test(String(line ?? ""));
-}
-
-function opensMathBlock(line) {
   const text = String(line ?? "");
-  const opener = /^ {0,3}\$\$/.exec(text);
+  for (let i = text.indexOf("$$"); i >= 0; i = text.indexOf("$$", i + 2)) {
+    let slashes = 0;
+    for (let j = i - 1; j >= 0 && text[j] === "\\"; j--) slashes++;
+    if (slashes % 2 === 0) return true;
+  }
+  return false;
+}
+function opensMathBlock(line) {
+  const text = String(line ?? ""), opener = /^ {0,3}\$\$/.exec(text);
   return Boolean(opener) && !closesMathBlock(text.slice(opener[0].length));
 }
-
 function codeSpanEnd(text, start) {
   let open = start;
   while (open < text.length && text[open] === "`") open++;
@@ -2979,12 +2767,10 @@ function codeSpanEnd(text, start) {
   }
   return open;
 }
-
 function obsidianCommentMarks(line) {
-  const text = String(line ?? "");
-  const first = text.indexOf("%%");
+  const text = String(line ?? ""), first = text.indexOf("%%");
   if (first < 0) return 0;
-  const skipsCode = text.includes("`") && text.length <= OBSIDIAN_COMMENT_SCAN_MAX_CHARS;
+  const skipsCode = text.includes("`");
   let count = 0;
   for (let at = skipsCode ? 0 : first; at < text.length;) {
     if (skipsCode && text[at] === "`") { at = codeSpanEnd(text, at); continue; }
@@ -2993,110 +2779,54 @@ function obsidianCommentMarks(line) {
   }
   return count;
 }
+const startsObsidianComment = line => /^\s*%%/.test(String(line ?? ""));
 
-function startsObsidianComment(line) {
-  return /^\s*%%/.test(String(line ?? ""));
-}
-
-function scanLineProtection(lines) {
-  const flags = Array.from({ length: lines.length }, () => ({
-    protected: false,
-    inFence: false,
-    inMath: false,
-    inComment: false,
-    isFenceEdge: false,
-  }));
-
-  let fence = null;
-  let inMath = false;
-  let inComment = false;
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = String(lines[i] ?? "");
-    const f = flags[i];
-
-    if (fence) {
-      f.protected = true;
-      f.inFence = true;
-      if (isFenceClose(line, fence)) {
-        f.isFenceEdge = true;
-        fence = null;
-      }
-      continue;
-    }
-
-    if (inMath) {
-      f.protected = true;
-      f.inMath = true;
-      if (closesMathBlock(line)) {
-        f.isFenceEdge = true;
-        inMath = false;
-      }
-      continue;
-    }
-
-    if (inComment) {
-      f.protected = true;
-      f.inComment = true;
-      if (line.includes("-->")) inComment = false;
-      continue;
-    }
-
-    const opened = parseFenceOpen(line);
-    if (opened) {
-      f.protected = true;
-      f.inFence = true;
-      f.isFenceEdge = true;
-      fence = opened;
-      continue;
-    }
-
-    if (isMathFenceLine(line)) {
-      f.protected = true;
-      f.inMath = true;
-      f.isFenceEdge = true;
-      if (opensMathBlock(line)) inMath = true;
-      continue;
-    }
-
-    if (/^\s*<!--/.test(line)) {
-      f.protected = true;
-      f.inComment = true;
-      if (!line.includes("-->")) inComment = true;
-    }
+function htmlCommentLeavesOpen(line, alreadyOpen) {
+  let pos = 0, open = alreadyOpen;
+  while (pos < line.length) {
+    const idx = line.indexOf(open ? "-->" : "<!--", pos);
+    if (idx < 0) return open;
+    pos = idx + (open ? 3 : 4);
+    open = !open;
   }
-
+  return open;
+}
+function scanLineProtection(lines) {
+  const flags = Array.from({ length: lines.length }, () => ({ protected: false, inFence: false, inMath: false, inComment: false, isFenceEdge: false }));
+  let fence = null, inMath = false, inComment = false;
+  for (let i = 0; i < lines.length; i++) {
+    const line = String(lines[i] ?? ""), f = flags[i];
+    if (fence) { f.protected = f.inFence = true; if (isFenceClose(line, fence)) { f.isFenceEdge = true; fence = null; } continue; }
+    if (inMath) { f.protected = f.inMath = true; if (closesMathBlock(line)) { f.isFenceEdge = true; inMath = false; } continue; }
+    if (inComment) { f.protected = f.inComment = true; inComment = htmlCommentLeavesOpen(line, true); continue; }
+    const opened = parseFenceOpen(line);
+    if (opened) { f.protected = f.inFence = f.isFenceEdge = true; fence = opened; continue; }
+    if (isMathFenceLine(line)) { f.protected = f.inMath = f.isFenceEdge = true; if (opensMathBlock(line)) inMath = true; continue; }
+    if (/^\s*<!--/.test(line)) { f.protected = f.inComment = true; inComment = htmlCommentLeavesOpen(line, false); }
+    else if (line.includes("<!--") && !line.slice(0, line.indexOf("<!--")).includes("`")) inComment = htmlCommentLeavesOpen(line, false);
+  }
   return flags;
 }
-
-const QUOTE_PREFIX = /^(?:[ \t]{0,3}>[ \t]?)*/;
-const FENCE_MARKER = /^([ \t]*)(`{3,}|~{3,})(.*)$/;
-
 function unquoteFenceLine(line) {
-  const prefix = QUOTE_PREFIX.exec(String(line || ""))[0];
-  return { depth: (prefix.match(/>/g) || []).length, rest: String(line || "").slice(prefix.length) };
+  const raw = String(line || ""), prefix = QUOTE_PREFIX.exec(raw)[0];
+  return { depth: (prefix.match(/>/g) || []).length, rest: raw.slice(prefix.length) };
 }
-
 function fenceOpener(line) {
-  const { depth, rest } = unquoteFenceLine(line), match = FENCE_MARKER.exec(rest);
-  if (!match || (match[2][0] === "`" && match[3].includes("`"))) return null;
-  return { depth, indent: match[1].length, marker: match[2], info: match[3].trim() };
+  const { depth, rest } = unquoteFenceLine(line), m = FENCE_MARKER.exec(rest);
+  return m && !(m[2][0] === "`" && m[3].includes("`")) ? { depth, indent: m[1].length, marker: m[2], info: m[3].trim() } : null;
 }
-
 function fenceCloses(open, line) {
-  const { depth, rest } = unquoteFenceLine(line), match = FENCE_MARKER.exec(rest);
-  return depth === open.depth && Boolean(match) && match[2][0] === open.marker[0] && match[2].length >= open.marker.length && !match[3].trim();
+  const { depth, rest } = unquoteFenceLine(line), m = FENCE_MARKER.exec(rest);
+  return depth === open.depth && Boolean(m) && m[2][0] === open.marker[0] && m[2].length >= open.marker.length && !m[3].trim();
 }
-
 const fenceLeft = (open, line) => unquoteFenceLine(line).depth < open.depth;
-
 function fencedBlocks(text) {
   const lines = String(text ?? "").replace(/^\uFEFF/, "").split(/\r?\n/), blocks = [];
-  for (let index = 0; index < lines.length; index++) {
-    const open = fenceOpener(lines[index]);
+  for (let i = 0; i < lines.length; i++) {
+    const open = fenceOpener(lines[i]);
     if (!open) continue;
     const body = [];
-    let end = index + 1;
+    let end = i + 1;
     for (; end < lines.length; end++) {
       if (fenceLeft(open, lines[end])) { end--; break; }
       if (fenceCloses(open, lines[end])) break;
@@ -3104,26 +2834,15 @@ function fencedBlocks(text) {
       body.push(rest.slice(Math.min(indent, open.indent)));
     }
     end = Math.min(end, lines.length - 1);
-    blocks.push({ line: index, end, info: open.info, body: body.join("\n") });
-    index = end;
+    blocks.push({ line: i, end, info: open.info, body: body.join("\n") });
+    i = end;
   }
   return blocks;
 }
 
 module.exports = {
-  OBSIDIAN_COMMENT_SCAN_MAX_CHARS,
-  parseFenceOpen,
-  isFenceClose,
-  isMathFenceLine,
-  opensMathBlock,
-  closesMathBlock,
-  obsidianCommentMarks,
-  startsObsidianComment,
-  scanLineProtection,
-  fenceOpener,
-  fenceCloses,
-  fenceLeft,
-  fencedBlocks,
+  OBSIDIAN_COMMENT_SCAN_MAX_CHARS, parseFenceOpen, isFenceClose, isMathFenceLine, opensMathBlock, closesMathBlock,
+  codeSpanEnd, obsidianCommentMarks, startsObsidianComment, scanLineProtection, fenceOpener, fenceCloses, fenceLeft, fencedBlocks,
 };
 
 },
@@ -3141,76 +2860,46 @@ const AGENT_FOLDERS = Object.freeze({
 });
 
 const TEAM_CONFIG = "obsidian";
-const ATTACHMENT_INBOX = Object.freeze(["Inbox", "inbox"]);
-const PRIVATE_ROOT_FOLDER = "\u79c1\u6709";
-const ROOT_FOLDERS_NEVER_MAPPED = Object.freeze([...AGENT_FOLDERS.archive, PRIVATE_ROOT_FOLDER]);
-
-const lower = value => String(value).toLowerCase();
-const firstSegment = path => String(path || "").split("/")[0];
-
-function namesOf(key) {
-  const names = AGENT_FOLDERS[key];
-  if (!names) throw new Error(`Unknown agent folder ${key}.`);
-  return names;
-}
+const ROOT_FOLDERS_NEVER_MAPPED = Object.freeze([...AGENT_FOLDERS.archive, "\u79c1\u6709"]);
+const lower = v => String(v).toLowerCase();
 
 function resolveTop(rootNamesList, key) {
-  const names = namesOf(key);
-  const exact = new Set();
-  const folded = new Map();
+  const names = AGENT_FOLDERS[key];
+  if (!names) throw new Error(`Unknown agent folder ${key}.`);
+  const exact = new Set(), folded = new Map();
   for (const name of rootNamesList || []) {
     if (typeof name !== "string" || !name) continue;
     exact.add(name);
     if (!folded.has(lower(name))) folded.set(lower(name), name);
   }
-  for (const name of names) {
-    if (exact.has(name)) return name;
-  }
-  for (const name of names) {
-    if (folded.has(lower(name))) return folded.get(lower(name));
-  }
-  return names[0];
+  return names.find(n => exact.has(n)) || names.map(n => folded.get(lower(n))).find(Boolean) || names[0];
 }
 
 function rootNames(app) {
   const children = app?.vault?.getRoot?.()?.children;
-  return Array.isArray(children) ? children.map(child => child?.name).filter(name => typeof name === "string") : [];
+  return Array.isArray(children) ? children.map(c => c?.name).filter(n => typeof n === "string") : [];
 }
 
-function teamConfigFolder(rootNamesList) { return `${resolveTop(rootNamesList, "tools")}/${TEAM_CONFIG}`; }
-function teamConfigPath(rootNamesList, file) { return `${teamConfigFolder(rootNamesList)}/${file}`; }
-function attachmentInbox(rootNamesList) {
-  const top = resolveTop(rootNamesList, "attachments");
-  return `${top}/${top === "attachments" ? ATTACHMENT_INBOX[1] : ATTACHMENT_INBOX[0]}`;
-}
+const teamConfigPath = (rootNamesList, file) => `${resolveTop(rootNamesList, "tools")}/${TEAM_CONFIG}/${file}`;
 
 const AGENT_KEYS = new Map();
 for (const [key, names] of Object.entries(AGENT_FOLDERS)) {
-  for (const name of names) {
-    if (!AGENT_KEYS.has(lower(name))) AGENT_KEYS.set(lower(name), key);
-  }
+  for (const name of names) if (!AGENT_KEYS.has(lower(name))) AGENT_KEYS.set(lower(name), key);
 }
 
-function agentFolderOf(path) {
-  const top = lower(firstSegment(path));
-  if (!top) return null;
-  return AGENT_KEYS.get(top) ?? null;
-}
+const agentFolderOf = path => AGENT_KEYS.get(lower(String(path || "").split("/")[0])) ?? null;
 
 function within(path, folder) {
   if (typeof path !== "string" || typeof folder !== "string" || !folder) return false;
-  const [pathTop, ...pathRest] = path.split("/");
-  const [folderTop, ...folderRest] = folder.split("/");
+  const [pathTop, ...pathRest] = path.split("/"), [folderTop, ...folderRest] = folder.split("/");
   if (lower(pathTop) !== lower(folderTop)) return false;
-  const rest = pathRest.join("/");
-  const wanted = folderRest.join("/");
+  const rest = pathRest.join("/"), wanted = folderRest.join("/");
   return !wanted || rest === wanted || rest.startsWith(`${wanted}/`);
 }
 
 function isNeverMappedPath(path) {
   const parts = String(path ?? "").split("/").filter(Boolean);
-  if (!parts.length) return false;
-  return parts.some(part => part.startsWith(".")) || ROOT_FOLDERS_NEVER_MAPPED.some(name => lower(name) === lower(parts[0]));
+  return Boolean(parts.length) && (parts.some(p => p.startsWith(".")) || ROOT_FOLDERS_NEVER_MAPPED.some(n => lower(n) === lower(parts[0])));
 }
 
 function spellAs(path, rootNamesList) {
@@ -3222,20 +2911,8 @@ function spellAs(path, rootNamesList) {
 }
 
 module.exports = {
-  AGENT_FOLDERS,
-  TEAM_CONFIG,
-  ATTACHMENT_INBOX,
-  PRIVATE_ROOT_FOLDER,
-  ROOT_FOLDERS_NEVER_MAPPED,
-  isNeverMappedPath,
-  resolveTop,
-  rootNames,
-  teamConfigFolder,
-  teamConfigPath,
-  attachmentInbox,
-  agentFolderOf,
-  within,
-  spellAs,
+  AGENT_FOLDERS, TEAM_CONFIG, ROOT_FOLDERS_NEVER_MAPPED, isNeverMappedPath,
+  resolveTop, rootNames, teamConfigPath, agentFolderOf, within, spellAs,
 };
 
 },

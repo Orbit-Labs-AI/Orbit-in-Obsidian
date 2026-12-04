@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
 
 import { forAll } from "../../orbit-core/test/helpers/model-check.mjs";
 
@@ -119,7 +120,7 @@ describe("formal verification (d): 7-property invariant, canonical ordering & mi
   });
 
   it("verifies C-02 doc-ast contract when present (auto-active on integration, strict under ORBIT_REQUIRE_DEV20=1)", () => {
-    const astPath = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../../orbit-core/markdown/doc-ast.js");
+    const astPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../orbit-core/markdown/doc-ast.js");
     if (!fs.existsSync(astPath)) {
       if (process.env.ORBIT_REQUIRE_DEV20 === "1") assert.fail("Missing C-02 orbit-core/markdown/doc-ast.js");
       return;

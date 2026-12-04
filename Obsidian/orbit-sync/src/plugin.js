@@ -1,11 +1,10 @@
 "use strict";
 const { Plugin, PluginSettingTab, Setting, Modal, MarkdownView, Platform, Notice, setIcon } = require("obsidian");
 const { t, language, configureI18n, registerCatalogs, languageResolver } = require("../../orbit-core/runtime/i18n");
-const { releaseKitStyles } = require("../../orbit-core/ui/kit-styles");
 const { place, storePath, watchLayout, layoutOf, setLayout, currentLayout } = require("../../orbit-collab-core/store-layout");
 const { rootNames, spellAs } = require("../../orbit-collab-core/vault-paths");
 const { createLogger } = require("../../orbit-collab-core/diagnostics");
-const kit = require("../../orbit-collab-core/ui-kit");
+const kit = new Proxy({}, { get: (_, k) => require("../../orbit-collab-core/ui-kit")[k] });
 const { startupScheduler } = require("../../orbit-core/runtime/startup");
 const { LayoutSync } = require("./layout-sync");
 
@@ -567,10 +566,11 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.statusEl.setAttribute("role", "button");
     this.statusEl.setAttribute("tabindex", "0");
     this.statusEl.setAttribute("data-tooltip-position", "top");
-    this.statusIcon = kit.el(this.statusEl, "span", "orbit-sync-status-icon");
+    const span = (cls, tx = "") => { const s = this.statusEl.ownerDocument.createElement("span"); s.className = cls; if (tx) s.textContent = tx; this.statusEl.appendChild(s); return s; };
+    this.statusIcon = span("orbit-sync-status-icon");
     this.statusIcon.setAttribute("aria-hidden", "true");
-    this.statusLabel = kit.el(this.statusEl, "span", "orbit-sync-status-text", "");
-    this.presenceEl = kit.el(this.statusEl, "span", "orbit-sync-status-presence", "");
+    this.statusLabel = span("orbit-sync-status-text");
+    this.presenceEl = span("orbit-sync-status-presence");
     this.presenceEl.hidden = true;
     this.registerEditing();
     this.registerDomEvent(this.statusEl, "click", () => this.openPanel());
@@ -660,7 +660,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       });
     }
     try { require("../../orbit-core/ui/floating").closeOverlays(this); } catch (e) { this.reportFailure("sync.overlays-close-failed", e); }
-    releaseKitStyles(this);
+    require("../../orbit-core/ui/kit-styles-runtime").releaseKitStyles(this);
   }
 
   localPath() { return `${this.manifest.dir}/device.json`; }
