@@ -85,6 +85,10 @@ class Notices {
     const item = this.noticesMemo?.index.get(record?.id);
     return model().noticeRecipients(record, item?.record === record ? item.addresses || null : null);
   }
+  noticeSendersOf(record) {
+    const item = this.noticesMemo?.index.get(record?.id);
+    return model().noticeSenders(record, item?.record === record ? item.addresses || null : null);
+  }
   noticeRowOf(actor, path, record, recipients = this.noticeRecipientsOf(record)) {
     const { notifiesMember, forEveryone, fromAgent, sentBy } = model();
     if (!notifiesMember(record, recipients, actor)) return null;
@@ -142,9 +146,12 @@ class Notices {
     for (const { path } of orphans) { try { await adapter.remove(path); removed++; } catch (error) { this.logger?.warn("notify.notice-prune-failed", { path, error: error?.code || error?.name || "Error" }); } }
     if (removed) { this.invalidateNotices(); this.logger?.info?.("notify.notices-pruned", { count: removed }); }
   }
-  async postNotice({ to, title = "", body, paths, tasks, decisions, key, days, agent = null, byAgent = false }) {
+  async postNotice({ to, with: cosenders, title = "", body, paths, tasks, decisions, key, days, agent = null, byAgent = false }) {
     const recipients = identities().parseIdentities(to);
     if (!recipients) throw refusal(identities().INVALID_IDENTITY, "INVALID_ARGUMENT");
+    const extra = cosenders === undefined || (Array.isArray(cosenders) && !cosenders.length) ? [] : identities().parseIdentities(cosenders, { max: model().NOTICE_SENDERS_MAX - 1 });
+    if (!extra) throw refusal(`with names 1–${model().NOTICE_SENDERS_MAX - 1} co-senders: ${identities().INVALID_IDENTITY}`, "INVALID_ARGUMENT");
+    if (extra.some(identity => identity.login === "*" || identity.agent === "*")) throw refusal("A co-sender is a member or one agent of a member (harness and model), not a pattern.", "INVALID_ARGUMENT");
     const api = this.provider(), actor = api?.getActor?.();
     if (!actor || !this.current(actor, api)) throw refusal("No current Orbit identity: enable Orbit Identity and resolve its diagnostics before posting a notice.", "NOT_READY");
     for (const path of paths || []) {
@@ -152,6 +159,8 @@ class Notices {
       if (!file || file.extension !== "md" || file.path !== path) throw refusal(`Page is missing or outside the allowed scope: ${path}`, "NOT_FOUND");
       if (!this.allowed(path, api)) throw refusal(`Page is missing or outside the allowed scope: ${path}`, "HIDDEN_PATH");
     }
+    const roster = new Set((api.getMembers?.() || []).map(member => member.id));
+    for (const { login } of extra) if (!roster.has(login)) throw refusal(`Not a member of the team: ${login}`, "INVALID_ARGUMENT");
     for (const id of tasks || []) if (!api.get("task", id)) throw refusal(`Task not found: ${id}`, "NOT_FOUND");
     for (const id of decisions || []) if (!api.get("decision", id)) throw refusal(`Decision not found: ${id}`, "NOT_FOUND");
     const list = await this.notices({ force: true });
@@ -162,7 +171,8 @@ class Notices {
     const now = new Date(), id = globalThis.crypto.randomUUID();
     const record = model().createNotice({ id, at: now.toISOString(), by: actor, agent, byAgent, to: model().loginsOf(recipients), title, body, paths, tasks, decisions, key, ...(days === undefined ? {} : { days }) });
     const path = recordAt("notices", id, record.at), adapter = this.app.vault.adapter, folder = path.slice(0, path.lastIndexOf("/"));
-    const addressed = model().needsAddresses(recipients) ? model().createAddresses({ id, at: record.at, by: actor, to: recipients }) : null;
+    const poster = model().noticeSender(record), from = [poster, ...extra.filter(identity => identities().identityId(identity) !== identities().identityId(poster))];
+    const addressed = model().needsAddresses(recipients, from) ? model().createAddresses({ id, at: record.at, by: actor, from, to: recipients }) : null;
     if (addressed) {
       const addressesPath = recordAt("noticeAddresses", id, record.at), addressesFolder = addressesPath.slice(0, addressesPath.lastIndexOf("/"));
       await this.ensureFolders(adapter, addressesFolder);
@@ -173,7 +183,7 @@ class Notices {
     this.invalidateNotices();
     this.changed();
     void this.refresh().catch(() => {});
-    return { notice: record, path, duplicate: false, recipients: addressed ? addressed.valid.to : model().projectedRecipients(record) };
+    return { notice: record, path, duplicate: false, recipients: addressed ? addressed.valid.to : model().projectedRecipients(record), senders: addressed?.valid.from || [poster] };
   }
   async ensureFolders(adapter, folder) {
     const parts = folder.split("/");
@@ -199,16 +209,17 @@ class Notices {
   noticeBoard(actor = this.provider()?.getActor?.()) {
     if (!actor) return null;
     if ((!this.noticesMemo || Date.now() - this.noticesMemo.at >= NOTICES_MAX_AGE_MS) && !this.noticesRun) void this.notices().catch(() => {});
-    const list = this.noticesMemo?.list || [], now = Date.now(), { sentBy, shownUntil, forEveryone, fromAgent, noticeRecipients, noticeSender, toAgentsOf } = model();
+    const list = this.noticesMemo?.list || [], now = Date.now(), { sentBy, sentByMember, shownUntil, forEveryone, fromAgent, noticeRecipients, noticeSenders, toAgentsOf } = model();
     const { addressedTo, memberIdentity } = identities(), me = memberIdentity(actor);
     const store = this.store(actor);
     const items = list.filter(({ record }) => shownUntil(record) > now).map(({ path, record, addresses }) => {
-      const recipients = noticeRecipients(record, addresses || null), toMe = addressedTo(recipients, me), toMyAgents = toAgentsOf(recipients, actor), mine = sentBy(record, actor);
+      const recipients = noticeRecipients(record, addresses || null), senders = noticeSenders(record, addresses || null), toMe = addressedTo(recipients, me), toMyAgents = toAgentsOf(recipients, actor);
+      const mine = sentBy(record, actor) || sentByMember(record, actor, addresses || null);
       if (!toMe && !toMyAgents && !mine) return null;
       const row = this.noticeRowOf(actor, path, record, recipients);
       const read = row ? this.activityRead({ id: row.id, at: row.at }, store) : true;
       return { id: record.id, kind: "notice", row: row?.id || "", path, record, mine, everyone: forEveryone(record), agent: fromAgent(record), read, expires: shownUntil(record),
-        from: noticeSender(record), recipients, toMe, toMyAgents };
+        from: senders[0], senders, recipients, toMe, toMyAgents };
     }).filter(Boolean);
     const listed = new Set(items.map(item => item.row).filter(Boolean));
     for (const row of this.delivery ? this.activity(actor) : []) {

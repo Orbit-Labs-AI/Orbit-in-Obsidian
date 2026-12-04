@@ -51,29 +51,43 @@ function identityLabel(identity, actor = "") {
   return identity.login === actor ? t("Your agent {agent}", { agent }) : t("{agent} of @{login}", { agent, login: identity.login });
 }
 
-function renderRecipients(parent, recipients, { actor = "", members, shown = 3, size = "s", className = "" } = {}) {
-  const list = Array.isArray(recipients) ? recipients.filter(Boolean) : [];
-  if (!list.length || !parent?.ownerDocument) return null;
-  const doc = parent.ownerDocument, names = list.map(identity => identityLabel(identity, actor));
+function renderIdentities(parent, list, { actor, members, shown, size, className, kind, label, arrow }) {
+  const entries = Array.isArray(list) ? list.filter(Boolean) : [];
+  if (!entries.length || !parent?.ownerDocument) return null;
+  const doc = parent.ownerDocument, names = entries.map(identity => identityLabel(identity, actor));
   const group = doc.createElement("span");
-  group.className = ["orbit-ui-recipients", "orbit-ui-meta-plain", className].filter(Boolean).join(" ");
+  group.className = [`orbit-ui-${kind}`, "orbit-ui-meta-plain", className].filter(Boolean).join(" ");
   group.setAttribute("role", "group");
-  group.setAttribute("aria-label", t("To {names}", { names: names.join(t(", ")) }));
+  group.setAttribute("aria-label", t(label, { names: names.join(t(", ")) }));
   parent.appendChild(group);
-  const arrow = doc.createElement("span");
-  arrow.className = "orbit-ui-recipients-arrow"; arrow.textContent = "→"; arrow.setAttribute("aria-hidden", "true");
-  group.appendChild(arrow);
-  list.slice(0, shown).forEach((identity, index) => {
+  if (arrow) {
+    const mark = doc.createElement("span");
+    mark.className = "orbit-ui-recipients-arrow"; mark.textContent = "→"; mark.setAttribute("aria-hidden", "true");
+    group.appendChild(mark);
+  }
+  entries.slice(0, shown).forEach((identity, index) => {
     const member = identity.agent === null && identity.login !== "*";
     const element = chip(group, { text: names[index], size, ...(member ? { hex: hueHex(personColor(identity.login, members)) } : { tone: identity.agent === null ? "accent" : TAG_TONES.agent }) });
-    element.dataset.recipient = identityKey(identity);
+    element.dataset[kind === "senders" ? "sender" : kind === "participants" ? "participant" : "recipient"] = identityKey(identity);
   });
-  if (list.length > shown) {
+  if (entries.length > shown) {
     const more = doc.createElement("span");
-    more.className = "orbit-ui-recipients-more"; more.textContent = t("+{count} more recipients", { count: list.length - shown });
+    more.className = "orbit-ui-recipients-more"; more.textContent = t(kind === "recipients" ? "+{count} more recipients" : kind === "senders" ? "+{count} more senders" : "+{count} more participants", { count: entries.length - shown });
     group.appendChild(more);
   }
   return group;
 }
 
-module.exports = { renderAgentTags, agentTagsLabel, hueHex, identityLabel, renderRecipients };
+function renderRecipients(parent, recipients, { actor = "", members, shown = 3, size = "s", className = "" } = {}) {
+  return renderIdentities(parent, recipients, { actor, members, shown, size, className, kind: "recipients", label: "To {names}", arrow: true });
+}
+
+function renderSenders(parent, senders, { actor = "", members, shown = 3, size = "s", className = "" } = {}) {
+  return renderIdentities(parent, senders, { actor, members, shown, size, className, kind: "senders", label: "From {names}", arrow: false });
+}
+
+function renderParticipants(parent, people, { actor = "", members, shown = 4, size = "s", className = "" } = {}) {
+  return renderIdentities(parent, people, { actor, members, shown, size, className, kind: "participants", label: "Participants: {names}", arrow: false });
+}
+
+module.exports = { renderAgentTags, agentTagsLabel, hueHex, identityLabel, renderRecipients, renderSenders, renderParticipants };
