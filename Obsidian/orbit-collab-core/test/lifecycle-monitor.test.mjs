@@ -1,0 +1,164 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+const { LifecycleMonitor, electDevice, buildRank, compareRank, digestOf } = require("../lifecycle-monitor.js");
+const R = require("../lifecycle-registries.js");
+
+const NOTICE_KEY = /^[A-Za-z0-9._:-]{1,128}$/;
+const DECLARATION = JSON.stringify({ version: 1, registries: [{ id: "attachments", path: "Attachments/清单.json", format: "teamhub-attachments" }] });
+const ARCHIVED = "Archive/2026-12-04-页/Attachments/x.png";
+const row = (path, notes) => ({ path, sha256: "00", bytes: 3, kind: "original", original_names: ["x.png"], source: "s", registered: "2026-12-01", tags: [], related_notes: notes });
+const archiveOp = { schema: 1, id: "11111111-1111-4111-8111-111111111111", action: "archive", actor: "bob", device: "dev-b", at: "2026-12-04T01:00:00.000Z", state: "applied",
+  documents: [{ path: "页.md", to: "Archive/2026-12-04-页/页.md", documentId: "" }], items: [], attachments: [{ path: "Attachments/x.png", to: ARCHIVED, choice: "archive", done: true }], supersedes: [], restores: [], errors: [] };
+
+function setup({ actor = "maint", device = "dev-a", admins = ["maint"], devices = [], ops = [archiveOp], findings = [] } = {}) {
+  const store = new Map([
+    ["Tools/obsidian/registries.json", DECLARATION],
+    ["Attachments/清单.json", R.serialize({ version: 1, assets: [row("Attachments/x.png", ["页.md"])] })],
+    [ARCHIVED, "png"],
+    ["Archive/2026-12-04-页/页.md", "![](../Attachments/x.png)"],
+  ]);
+  const children = folder => {
+    const out = new Map();
+    for (const key of store.keys()) {
+      if (folder && !key.startsWith(folder + "/")) continue;
+      const rest = folder ? key.slice(folder.length + 1) : key;
+      const head = rest.split("/")[0], path = folder ? folder + "/" + head : head;
+      if (rest.includes("/")) out.set(path, { path, name: head, get children() { return children(path); } });
+      else out.set(path, { path, name: head, stat: { size: store.get(key).length } });
+    }
+    return [...out.values()];
+  };
+  const fileAt = path => store.has(path) ? { path, stat: { size: store.get(path).length } } : [...store.keys()].some(key => key.startsWith(path + "/")) ? { path, children: children(path) } : null;
+  const adapter = {
+    exists: async path => Boolean(fileAt(path)),
+    read: async path => { if (!store.has(path)) throw new Error("ENOENT"); return store.get(path); },
+    write: async (path, text) => { store.set(path, text); },
+    append: async (path, text) => { store.set(path, (store.get(path) || "") + text); },
+    stat: async path => store.has(path) ? { size: store.get(path).length, mtime: 1 } : null,
+    list: async folder => { const list = children(folder); return { files: list.filter(entry => !entry.children).map(entry => entry.path), folders: list.filter(entry => entry.children).map(entry => entry.path) }; },
+  };
+  const posted = [], local = new Map(), issues = [];
+  const app = {
+    vault: { adapter, configDir: ".obsidian", getRoot: () => ({ children: children("") }), cachedRead: async file => store.get(file.path) },
+    metadataCache: { resolvedLinks: {} },
+    workspace: { on: () => ({}), offref: () => {}, trigger: () => {} },
+    loadLocalStorage: key => local.get(key) ?? null, saveLocalStorage: (key, value) => local.set(key, value),
+    plugins: { plugins: { "orbit-notify": { api: { postNotice: async notice => { posted.push(notice); return { notice: { id: "n" + posted.length } }; } } } } },
+  };
+  const plugin = { app, isAdmin: login => admins.includes(login), admins: () => admins, devices: new Map(devices.map(record => ["Collaboration/state/devices/" + record.login + "--" + record.device + ".json", { stat: "1:1", record, problem: "" }])), suiteBuild: () => "0.1.0+2026.12.04-dev.19", workspaceService: { ensureFolder: async () => {} }, setIssue: (key, error) => issues.push([key, error?.message || null]) };
+  let scans = 0, active = 0, most = 0;
+  const service = {
+    plugin, app, applying: null, logger: () => null, actor: () => actor, device: () => device,
+    exists: path => Boolean(fileAt(path)), fileAt, follow: path => path, operations: () => ops, facts: () => ({ reverted: new Set() }), load: async () => {},
+    scan: async () => { scans++; active++; most = Math.max(most, active); await new Promise(resolve => setTimeout(resolve, 5)); active--; return { at: "", counts: {}, findings }; },
+  };
+  const monitor = new LifecycleMonitor(service);
+  return { monitor, store, posted, issues, stats: () => ({ scans, most }) };
+}
+
+const manifestPaths = store => JSON.parse(store.get("Attachments/清单.json")).assets.map(entry => [entry.path, entry.related_notes]);
+
+describe("the lifecycle monitor", () => {
+  it("every device elects the same acting device from the maintainers' device records, and an older build never wins", () => {
+    const records = [
+      { login: "maint", device: "zeta", build: "0.1.0+2026.12.04-dev.19" },
+      { login: "maint", device: "alpha", build: "0.1.0+2026.12.04-dev.18" },
+      { login: "bob", device: "aaa", build: "0.1.0+2026.12.05-dev.20" },
+      { login: "maint", device: "beta", build: "0.1.0+2026.12.04-dev.19" },
+    ];
+    const one = electDevice(records, { admins: ["maint"] });
+    const two = electDevice([...records].reverse(), { admins: ["maint"] });
+    assert.deepEqual(one, { device: "beta", candidates: 3 });
+    assert.deepEqual(two, one);
+    assert.equal(electDevice(records, { admins: ["maint"], device: "omega", build: "0.1.0+2026.12.05-dev.20" }).device, "omega");
+    const order = ["0.1.1+2026.12.01", "0.1.0+2026.12.04", "0.1.0+2026.12.04-dev.19", "0.1.0+2026.12.04-dev.18", "0.0.9+2026.11.09-dev.4", "unknown"].map(build => buildRank(build));
+    for (let index = 1; index < order.length; index++) assert.ok(compareRank(order[index - 1], order[index]) > 0, index);
+  });
+
+  it("the digest is one notice for all findings that need a person, keyed by day and counts", () => {
+    const findings = [{ type: "leak" }, { type: "leak" }, { type: "registry-missing", count: 3 }, { type: "dangling", written: "derived" }, { type: "registry-history", count: 9 }];
+    const digest = digestOf(findings, { now: Date.parse("2026-12-04T05:00:00.000Z") });
+    assert.equal(digest.total, 5);
+    assert.deepEqual(digest.counts, { leak: 2, "registry-missing": 3 });
+    assert.match(digest.key, NOTICE_KEY);
+    assert.ok(digest.key.startsWith("lifecycle-digest-2026-12-04-"));
+    assert.ok(digest.title.length <= 120 && !/[\r\n]/.test(digest.title));
+    assert.ok(digest.body.length <= 2000);
+    assert.equal(digestOf([...findings].reverse(), { now: Date.parse("2026-12-04T23:00:00.000Z") }).key, digest.key);
+    assert.equal(digestOf([{ type: "dangling" }, { type: "registry-history" }]), null);
+  });
+
+  it("the acting maintainers' device repairs a registry once, logs the repair with its undo and posts one digest", async () => {
+    const { monitor, store, posted } = setup({ findings: [{ type: "leak", written: "person" }] });
+    const health = await monitor.pass("test", { trace: true });
+    assert.equal(health.acting, true);
+    assert.deepEqual(manifestPaths(store), [[ARCHIVED, []]]);
+    assert.deepEqual(health.registries.map(entry => [entry.id, entry.state, entry.changes]), [["attachments", "updated", 1]]);
+    const log = await monitor.log({});
+    assert.equal(log.entries.length, 1);
+    assert.equal(log.entries[0].action, "registry.update");
+    assert.deepEqual(log.entries[0].changes[0].path, ["Attachments/x.png", ARCHIVED]);
+    assert.ok(log.entries[0].undo.length > 0);
+    assert.equal(posted.length, 1);
+    assert.deepEqual(posted[0].to, ["maint"]);
+    const again = await monitor.pass("test", { trace: true });
+    assert.deepEqual(again.registries.map(entry => entry.state), ["current"]);
+    assert.equal((await monitor.log({})).entries.length, 1);
+    assert.equal(posted.length, 1);
+    monitor.dispose();
+  });
+
+  it("a device that is not elected only watches: it reports the repair as pending and writes nothing", async () => {
+    for (const options of [{ actor: "bob", device: "dev-b" }, { device: "zz-second", devices: [{ login: "maint", device: "aa-first", build: "0.1.0+2026.12.04-dev.19" }] }]) {
+      const { monitor, store, posted } = setup({ ...options, findings: [{ type: "leak", written: "person" }] });
+      const before = store.get("Attachments/清单.json");
+      const health = await monitor.pass("test", { trace: true });
+      assert.equal(health.acting, false);
+      assert.equal(store.get("Attachments/清单.json"), before);
+      assert.deepEqual(health.registries.map(entry => entry.state), ["pending"]);
+      assert.equal(health.counts["registry-pending"], 1);
+      assert.equal((await monitor.log({})).entries.length, 0);
+      assert.equal(posted.length, 0);
+      monitor.dispose();
+    }
+  });
+
+  it("the finalizer of an operation writes the registry on a maintainer's device and leaves it to the maintainers on a member's", async () => {
+    const member = setup({ actor: "bob", device: "dev-b", ops: [] });
+    const before = member.store.get("Attachments/清单.json");
+    const waiting = await member.monitor.finalize(archiveOp);
+    assert.deepEqual(waiting.map(entry => entry.state), ["pending"]);
+    assert.equal(member.store.get("Attachments/清单.json"), before);
+    const maintainer = setup({ ops: [] });
+    const done = await maintainer.monitor.finalize({ ...archiveOp, state: "planned" });
+    assert.deepEqual(done.map(entry => entry.state), ["updated"]);
+    assert.deepEqual(manifestPaths(maintainer.store), [[ARCHIVED, []]]);
+    assert.equal((await maintainer.monitor.log({})).entries[0].cause, "operation:" + archiveOp.id);
+  });
+
+  it("passes never run two at once: a request during a pass waits for it", async () => {
+    const { monitor, stats } = setup();
+    await Promise.all([monitor.pass("one", { trace: true }), monitor.pass("two", { trace: true }), monitor.health({ refresh: true })]);
+    assert.equal(stats().most, 1);
+    monitor.dispose();
+  });
+
+  it("the action log reads newest first, skips broken lines and checks its inputs", async () => {
+    const { monitor, store } = setup();
+    await monitor.record({ action: "collect", target: "t", cause: "c", summary: "first", undo: "u" });
+    await monitor.record({ action: "operation.resume", target: "t", cause: "c", summary: "second", undo: "u" });
+    const path = [...store.keys()].find(key => key.endsWith(".actions.jsonl"));
+    store.set(path, store.get(path) + "not json\n");
+    const log = await monitor.log({ limit: 5 });
+    assert.deepEqual(log.entries.map(entry => entry.summary).sort(), ["first", "second"]);
+    assert.ok(log.entries[0].at >= log.entries[1].at);
+    assert.equal(log.problems.length, 1);
+    assert.deepEqual(log.operations.map(op => [op.id, op.action, op.attachments[0].to]), [[archiveOp.id, "archive", ARCHIVED]]);
+    await assert.rejects(monitor.log({ limit: 0 }));
+    await assert.rejects(monitor.log({ since: "yesterday" }));
+    await assert.rejects(monitor.health({ refresh: "yes" }));
+  });
+});

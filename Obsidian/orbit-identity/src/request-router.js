@@ -213,6 +213,8 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
     case "lifecycle.collect": return plugin.referencesService().collect({ dryRun: args.dryRun ?? true });
     case "lifecycle.retry": return plugin.referencesService().retry(args.operationId);
     case "lifecycle.settle": return plugin.referencesService().settle({ choices: args.choices ?? {}, dryRun: args.dryRun ?? true, agent: args.agent ?? null });
+    case "lifecycle.health": return plugin.referencesService().monitor().health({ refresh: args.refresh ?? false });
+    case "lifecycle.log": return plugin.referencesService().monitor().log({ since: args.since ?? "", limit: args.limit ?? 100, device: args.device ?? "" });
     case "document.archive": return plugin.referencesService().apply({ action: "archive", paths: args.paths, choices: args.choices ?? {}, to: args.to ?? "", dryRun: args.dryRun ?? true, agent: args.agent ?? null });
     case "document.delete": return plugin.referencesService().apply({ action: "delete", paths: args.paths, choices: args.choices ?? {}, dryRun: args.dryRun ?? true, agent: args.agent ?? null });
     case "document.restore": return plugin.referencesService().restore({ path: args.path ?? "", operation: args.operationId ?? "", dryRun: args.dryRun ?? true });

@@ -9,6 +9,7 @@ const { t } = require("../orbit-core/runtime/i18n");
 const { pathKey, plan, scan, pointersOf } = require("./reference-graph");
 const { createRegistry, builtInProviders, graphOf } = require("./reference-providers");
 const ops = require("./lifecycle-ops");
+const { LifecycleMonitor } = require("./lifecycle-monitor");
 
 const READ_BATCH = 32;
 const SYNC_PAUSE_TIMEOUT_MS = 30000;
@@ -71,6 +72,12 @@ class LifecycleService {
     this.refs = [];
     this.timer = null;
     this.summaryValue = null;
+    this.monitorValue = null;
+  }
+
+  monitor() {
+    if (!this.monitorValue && !this.disposed) this.monitorValue = new LifecycleMonitor(this);
+    return this.monitorValue;
   }
 
   logger() { return this.plugin.logger || null; }
@@ -89,7 +96,7 @@ class LifecycleService {
         if (paths.some(path => storeWithin(path, place("lifecycle")))) { this.schedule(); return; }
         if (paths.some(path => inStore(path) || hiddenPath(path))) return;
         this.vaultTick++; this.factsCache = null; this.linkCache.clear(); this.tombIndex = null;
-        if (name !== "modify") this.schedule();
+        if (name !== "modify") { this.schedule(); this.monitorValue?.touched(); }
         if (name === "rename" || name === "create" || name === "delete") this.announce();
       };
       this.refs = ["create", "delete", "rename", "modify"].map(name => vault.on(name, (file, old) => touched(name, file, name === "rename" ? old : null)));
@@ -97,6 +104,7 @@ class LifecycleService {
     if (typeof this.app?.workspace?.on === "function") this.lifecycleRef = this.app.workspace.on("orbit-identity:lifecycle", () => { this.linkCache.clear(); this.tombIndex = null; this.announce(); });
     await this.load();
     await this.reconcile();
+    this.monitor()?.start();
   }
 
   schedule(delay = RECONCILE_DELAY_MS) {
@@ -687,6 +695,7 @@ class LifecycleService {
       const pending = !moved || items.some(item => !item.done) || attachments.some(entry => !entry.done) || current.documents.some(doc => !this.documentDone(current, doc));
       current = ops.validOperation({ ...current, items, attachments });
       current = ops.withState(current, pending || errors.length > op.errors.length ? "partial" : "applied", errors);
+      await this.monitor()?.finalize(current);
       await this.writeOp(current);
       if (errors.length > op.errors.length) this.logger()?.warn?.("lifecycle.apply-partial", { operation: current.id, failed: errors.length - op.errors.length, paths: errors.slice(op.errors.length, op.errors.length + 5).map(entry => entry.target) });
       return current;
@@ -701,7 +710,14 @@ class LifecycleService {
     if (!actor) return;
     for (const op of ops.pendingOn(this.operations(), device)) {
       if (this.disposed) return;
-      try { this.applying = this.run(op); await this.applying; } catch (error) { this.logger()?.warn?.("lifecycle.resume-failed", { operation: op.id, error: error?.name || "Error" }); } finally { this.applying = null; }
+      try {
+        this.applying = this.run(op);
+        const done = await this.applying;
+        await this.monitor()?.record({ action: "operation.resume", target: op.id, cause: "start",
+          summary: t("An {action} that stopped before it finished ran to its end: {state}.", { action: op.action, state: done?.state || "" }),
+          undo: op.action === "archive" ? t("document.restore with operationId {id}.", { id: op.id }) : t("Bring the pages back from the trash or from Git, then document.restore with operationId {id}.", { id: op.id }),
+          changes: [{ operation: op.id, state: done?.state || "", documents: op.documents.length }] });
+      } catch (error) { this.logger()?.warn?.("lifecycle.resume-failed", { operation: op.id, error: error?.name || "Error" }); } finally { this.applying = null; }
     }
     const facts = this.facts();
     const admin = Boolean(this.plugin.isAdmin?.(actor)), seen = this.revertSeen(actor), now = Date.now();
@@ -718,8 +734,11 @@ class LifecycleService {
       try {
         graph ||= (await this.graph()).graph;
         const paths = pending.map(doc => doc.path);
-        if (full) await this.undo(op, { documents: pending });
-        else await this.undo(op, { documents: pending, keys: this.itemsOf(op, paths, graph), linked: this.linkedFrom(paths) });
+        const undone = full ? await this.undo(op, { documents: pending }) : await this.undo(op, { documents: pending, keys: this.itemsOf(op, paths, graph), linked: this.linkedFrom(paths) });
+        await this.monitor()?.record({ action: "operation.revert", target: op.id, cause: "documents-back",
+          summary: t("{count} page(s) of an earlier {action} are live again, so what went with them came back.", { count: pending.length, action: op.action }),
+          undo: t("document.archive the pages again: {paths}.", { paths: paths.slice(0, 3).join(", ") }),
+          changes: [{ operation: op.id, restore: undone?.id || "", documents: paths.slice(0, 50) }] });
         await this.reviveElsewhere(paths, new Set([op.id]), graph);
       } catch (error) { this.logger()?.warn?.("lifecycle.restore-failed", { operation: op.id, error: error?.name || "Error" }); }
     }
@@ -769,6 +788,7 @@ class LifecycleService {
       documents: (documents || op.documents).map(doc => ({ path: doc.path, to: "", documentId: doc.documentId || "" })), items, attachments, restores: [op.id] });
     const written = ops.withState(restore, errors.length ? "partial" : "applied", errors);
     await this.writeOp(written);
+    await this.monitor()?.finalize(written, { parse: written.documents.map(doc => doc.path) });
     this.logger()?.info?.("lifecycle.restored", { operation: op.id, items: items.length, attachments: attachments.length, failed: errors.length });
     return written;
   }
@@ -1002,6 +1022,9 @@ class LifecycleService {
     }
     for (const path of temporary) { try { await this.app.vault.adapter.remove(path); removed++; } catch {} }
     this.logger()?.info?.("lifecycle.collect", { positions, temporary: removed, left: plan.kept });
+    if (positions || removed) await this.monitor()?.record({ action: "collect", target: place("lifecycle"), cause: "collect",
+      summary: t("Removed {positions} whiteboard position(s) of tasks that no longer exist and {temporary} unfinished temporary file(s).", { positions, temporary: removed }),
+      undo: t("Nothing to undo: positions of missing tasks and stale temporary files are derived."), changes: [{ positions: plan.positions.slice(0, 50), temporary: temporary.slice(0, 50) }] });
     return { dryRun: false, positions, temporary: removed, left: plan.kept };
   }
 
@@ -1058,6 +1081,7 @@ class LifecycleService {
   dispose() {
     this.disposed = true;
     clearTimeout(this.timer); clearTimeout(this.announceTimer);
+    this.monitorValue?.dispose();
     for (const ref of this.refs) this.app?.vault?.offref?.(ref);
     if (this.lifecycleRef) this.app?.workspace?.offref?.(this.lifecycleRef);
     this.refs = []; this.records.clear(); this.files.clear(); this.problems.clear(); this.linkCache.clear();

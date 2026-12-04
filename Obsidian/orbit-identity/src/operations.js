@@ -59,6 +59,8 @@ const OPERATION_FIELDS = Object.freeze({
   "lifecycle.collect": Object.freeze(["dryRun"]),
   "lifecycle.retry": Object.freeze(["operationId"]),
   "lifecycle.settle": Object.freeze(["choices", "dryRun", "agent"]),
+  "lifecycle.health": Object.freeze(["refresh"]),
+  "lifecycle.log": Object.freeze(["since", "limit", "device"]),
 });
 
 function unknownFields(operation, request) {
