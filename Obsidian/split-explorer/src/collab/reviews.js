@@ -354,7 +354,7 @@ class ReviewController {
     st.emptyEl?.remove?.();
     st.emptyEl = null;
     st.shown = 0;
-    this.moreReviewRows(v, st, Math.min(pages.length, Math.max(REVIEW_PAGE, Math.min(drawn, pages.length))));
+    this.moreReviewRows(v, st, Math.max(1, Math.ceil(Math.min(drawn, pages.length) / REVIEW_PAGE)) * REVIEW_PAGE);
     el.scrollTop = top;
     if (focus) {
       [...(el.querySelectorAll?.('.split-explorer-review-row') ?? [])].find((r) => rowPath(r) === focus)?.addClass?.('has-focus');
@@ -364,7 +364,7 @@ class ReviewController {
   moreReviewRows(v, st, count = REVIEW_PAGE) {
     const { el } = st;
     const step = Number.isSafeInteger(count) && count > 0 ? count : REVIEW_PAGE;
-    const slice = st.pages.slice(0, Math.min(st.pages.length, st.shown + step));
+    const slice = st.pages.slice(0, st.shown + step);
     const active = this.app.workspace.getActiveFile();
     el.querySelector?.(':scope > .split-explorer-review-more')?.remove?.();
     const map = (st.rowMap ??= new Map());
