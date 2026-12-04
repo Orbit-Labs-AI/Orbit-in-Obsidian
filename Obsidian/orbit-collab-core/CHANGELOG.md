@@ -74,6 +74,7 @@ The changes of this round, which members receive with this build; when the next 
 #### Fixes
 
 - **Suite**: Backlinks, Outgoing links and Outline no longer come back to the right sidebar at every start; one that you open on purpose stays (dev.19).
+- **Suite**: Reloading Orbit Notify or Orbit Comments while Obsidian runs, as Orbit Sync does when an update arrives, no longer adds a second Notify or Comments tab to the right sidebar; a device that already has two keeps the first and closes the other the next time the plugin starts (dev.19).
 - **Suite**: The overview says that the one-step installer refuses a team vault unless a maintainer passes `--team-vault` (dev.19).
 - **Orbit Identity**: The large boxed cross and the pink ring in **Author** and the other people fields are gone (dev.19).
 - **Orbit Identity**: The lifecycle's digest no longer counts tool, code and settings files outside the attachment folders as unused attachments (dev.19).
