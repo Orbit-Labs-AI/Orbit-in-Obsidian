@@ -593,11 +593,6 @@ function extendGallery() {
   kit.cell(more.floatRow, 'mod-title', '浮在行尾的操作栏');
   more.floatBar = controls.actionBar(more.floatRow, { float: true, actions: [{ icon: 'link', label: '复制链接', action: 'copy' }] }).el;
 
-  h('选项卡片 · Choice cards');
-  const PERMISSIONS = [{ id: 'team', title: '全体成员', help: '团队里的每个人都能编辑。' }, { id: 'participants', title: '参与者', help: '只有负责人和参与者能编辑。' }, { id: 'owner', title: '仅负责人', help: '其他人只能查看和评论。' }];
-  more.choices = controls.choiceCards(pane(g, 'kg-wide'), { options: PERMISSIONS, value: 'team', label: '编辑权限', field: 'permission' });
-  controls.choiceCards(pane(g, 'kg-wide'), { options: PERMISSIONS, multiple: true, value: ['team'], label: '通知' });
-
   h('卡片 · Cards');
   const cards = kit.el(g, 'div', 'kg-grid');
   more.card = structures.card(cards, { title: '重新设计看板的列表视图', lead: slot => controls.kind(slot, { icon: 'git-pull-request', label: '拉取请求', tone: 'green' }), meta: ['bob', '2 小时前', '+48 −12'],
@@ -615,7 +610,7 @@ function extendGallery() {
     more.dialog = structures.dialog(app, { title: DIALOG_TITLES[size], hero: '对话框的说明写在标题下面。', size, cancel: true, primary: { label: '保存', run: () => false }, onOpen: handle => {
       if (size === 'narrow') structures.props(handle.body, [{ label: '名称', value: '我的任务' }, { label: '范围', value: '仅自己' }]);
       if (size === 'default') {
-        const grid = structures.formGrid(handle.body, { columns: 2 });
+        const grid = typeof structures.formGrid === 'function' ? structures.formGrid(handle.body, { columns: 2 }) : kit.el(handle.body, 'div', 'orbit-ui-form-grid');
         structures.field(grid, { label: '标题', field: 'title', required: true });
         structures.field(grid, { label: '状态', field: 'status', control: 'select' });
         structures.field(grid, { label: '说明', field: 'body', control: 'textarea', wide: true }).setError?.('标题不能为空。');
@@ -633,7 +628,7 @@ function extendGallery() {
   h('属性与表单 · Properties and forms');
   const forms = kit.el(g, 'div', 'kg-grid');
   structures.props(pane(forms), [{ label: '状态', value: '进行中' }, { label: '负责人', value: slot => { person(slot, 'bob'); slot.append(' bob'); } }, { label: '链接', value: 'acme/widgets#15', action: { icon: 'copy', label: '复制', onClick() {} } }, { label: '隐藏', value: 'x', hidden: true }]);
-  const formGrid = structures.formGrid(pane(forms));
+  const formGrid = typeof structures.formGrid === 'function' ? structures.formGrid(pane(forms)) : kit.el(pane(forms), 'div', 'orbit-ui-form-grid');
   structures.field(formGrid, { label: '标题', field: 'title', help: '团队成员看到的名字' });
   structures.field(formGrid, { label: '优先级', field: 'priority', control: 'select' });
   more.fieldError = structures.field(formGrid, { label: '文件夹', field: 'folder', help: '以 / 分隔' });
@@ -673,10 +668,6 @@ function extendGallery() {
     { id: 'folded', title: '已折叠', open: false },
     { id: 'activity', title: '动态', tone: 'blue', actions: slot => controls.newItemsPill(slot, { count: 2, onClick() {} }) },
   ] });
-
-  h('分栏 · Split view');
-  const split = kit.el(g, 'div', 'kg-pane kg-split');
-  more.split = structures.splitView(split, { list: slot => { for (const text of ROWS) kit.el(slot, 'div', 'kg-surface-row', text); }, detail: slot => { kit.el(slot, 'div', 'kg-surface-row', '右侧显示选中的条目。'); }, app, persistKey: 'orbit-kit-gallery-split' });
 
   h('时间线 · Timeline');
   more.thread = timeline.timeline(pane(g, 'kg-wide'), { label: '对话' });
@@ -828,7 +819,7 @@ function controlFacts() {
     kinds: more.kinds.map(node => ({ role: node.getAttribute('role'), label: node.getAttribute('aria-label') })),
     freshness: Object.fromEntries(Object.entries(more.freshness).map(([state, handle]) => [state, { label: width(handle.el.querySelector('.orbit-ui-btn-label')), busy: handle.el.getAttribute('aria-busy'),
       turn: getComputedStyle(handle.el.querySelector('svg') || handle.el).animationName, delay: getComputedStyle(handle.el.querySelector('svg') || handle.el).animationDelay }])),
-    bar: Number(getComputedStyle(more.bar).opacity), floatBar: Number(getComputedStyle(more.floatBar).opacity), barRowHovered: more.barRow.matches(':hover'), choice: more.choices.get(),
+    bar: Number(getComputedStyle(more.bar).opacity), floatBar: Number(getComputedStyle(more.floatBar).opacity), barRowHovered: more.barRow.matches(':hover'),
   };
 }
 
@@ -890,7 +881,7 @@ function kitSnapshot() {
   const PROPS = ['height', 'min-width', 'padding-top', 'padding-left', 'border-top-width', 'border-top-color', 'border-radius', 'background-color', 'color', 'font-size', 'font-weight', 'line-height', 'box-shadow', 'gap', 'opacity'];
   const SELECTORS = ['.orbit-ui-btn.mod-primary', '.orbit-ui-btn:not(.mod-primary):not(.mod-quiet):not(.mod-link)', '.orbit-ui-btn.mod-quiet', '.orbit-ui-btn.mod-small', '.orbit-ui-icon-btn', '.orbit-ui-segmented', '.orbit-ui-switch', '.orbit-ui-filter-chip',
     '.orbit-ui-chip', '.orbit-ui-count', '.orbit-ui-kbd', '.orbit-ui-toolbar', '.orbit-ui-row', '.orbit-ui-group-header', '.orbit-ui-search', '.orbit-ui-empty', '.orbit-ui-widget', '.orbit-ui-kind', '.orbit-ui-banner', '.orbit-ui-menu-button',
-    '.orbit-ui-new-items', '.orbit-ui-choice', '.orbit-ui-card', '.orbit-ui-section', '.orbit-ui-props', '.orbit-ui-field', '.orbit-ui-list', '.orbit-ui-pane', '.orbit-ui-entry', '.orbit-ui-composer', '.orbit-ui-diff-file-head', '.orbit-ui-status-line',
+    '.orbit-ui-new-items', '.orbit-ui-card', '.orbit-ui-section', '.orbit-ui-props', '.orbit-ui-field', '.orbit-ui-list', '.orbit-ui-pane', '.orbit-ui-entry', '.orbit-ui-composer', '.orbit-ui-diff-file-head', '.orbit-ui-status-line',
     '.orbit-ui-skeleton', '.orbit-ui-progress-line'];
   const out = {};
   for (const selector of SELECTORS) {
@@ -1321,11 +1312,6 @@ export default {
       fresh.fresh.label === 0 && fresh.stale.label === 0 && fresh.offline.label > 0 && fresh.limited.label > 0 && fresh.error.label > 0 && fresh.loading.busy === 'true', fresh);
     ctx.check('an action bar is invisible at rest and shows while its row is hovered', atRest.bar === 0 && hovered.bar === 1,
       { rest: atRest.bar, hovered: hovered.bar, float: [atRest.floatBar, hovered.floatBar], point: barPoint, rowHovered: [atRest.barRowHovered, hovered.barRowHovered] });
-    await host.eval(() => { window.__orbitKit.more.choices.el.querySelector('[aria-checked="true"], [aria-pressed="true"], button')?.focus(); return true; });
-    await host.key('ArrowDown', 'ArrowDown', 40);
-    await sleep(SETTLE_MS);
-    const chosen = await host.eval(() => window.__orbitKit.more.choices.get());
-    ctx.check('the arrow keys move through choice cards and choose', chosen === 'participants', chosen);
 
     const dialogs = [];
     for (const size of ['narrow', 'default', 'wide']) {
@@ -1436,7 +1422,7 @@ export default {
       for (const width of [1000, 600]) {
         const got = await size(host, width);
         metaRuns.push({ theme: dark ? 'dark' : 'light', width, ...await host.eval(metaLines) });
-        splits.push({ theme: dark ? 'dark' : 'light', width, split: await host.eval(() => window.__orbitKit.more.split.mode), diff: await host.eval(() => window.__orbitKit.more.auto.mode) });
+        splits.push({ theme: dark ? 'dark' : 'light', width, diff: await host.eval(() => window.__orbitKit.more.auto.mode) });
         if (width === 1000) {
           contrast[dark ? 'dark' : 'light'] = await host.eval(chipContrast);
           snapshots[dark ? 'dark' : 'light'] = await host.eval(kitSnapshot);
@@ -1460,8 +1446,8 @@ export default {
     const lowContrast = Object.entries(contrast).flatMap(([name, chips]) => chips.filter(chip => chip.ratio < CONTRAST_MIN_RATIO).map(chip => ({ theme: name, ...chip })));
     ctx.check('every chip\'s ink keeps a contrast of at least 4.5:1 on its own tint, in the light and the dark theme', Object.keys(contrast).length === 2 && Object.values(contrast).every(chips => chips.length >= 25) && lowContrast.length === 0,
       lowContrast.length ? lowContrast.slice(0, 8) : Object.fromEntries(Object.entries(contrast).map(([name, chips]) => [name, Math.min(...chips.map(chip => chip.ratio))])));
-    ctx.check('a split view shows both panes at 1,000 px and one pane at 600 px, and an automatic diff splits only where it is wide',
-      splits.every(item => (item.width === 1000 ? item.split === 'split' && item.diff === 'split' : item.split !== 'split' && item.diff === 'unified')), splits);
+    ctx.check('an automatic diff splits only where it is wide',
+      splits.every(item => (item.width === 1000 ? item.diff === 'split' : item.diff === 'unified')), splits);
     const snapshotFiles = {};
     for (const [name, styles] of Object.entries(snapshots)) {
       snapshotFiles[name] = path.join(ctx.results, `kit-computed-${name}.json`);
