@@ -42,247 +42,142 @@ const { createConnection, openConnectDialog } = __orbitUse("orbit-projects/src/a
 const { API_BASE_STORAGE_KEY, deviceStorageKey, parseDevicePrefs, settingsFrom, sharedSettingsOf, openBindDialog, addSettingsTab } = __orbitUse("orbit-projects/src/settings.js");
 const { VIEW_TYPE, VIEW_ICON, RIBBON_TITLE, storedViewProject } = __orbitUse("orbit-projects/src/view-type.js");
 
-const BINDINGS_RELOAD_DEBOUNCE_MS = 300;
-const CHANGED_EVENT = "orbit-projects:changed";
-const IDENTITY_STATUS_COMMAND = "orbit-identity:open-identity";
-const LEGACY_CACHE_FILE = "cache.json";
-const isBindingsFile = path => typeof path === "string" && agentFolderOf(path) === "tools" && path.slice(path.indexOf("/") + 1) === `${TEAM_CONFIG}/${bindings.FILE}`;
-const errorCode = error => (typeof error?.code === "string" ? error.code : error?.name || "error");
-const plainObject = value => (value && typeof value === "object" && !Array.isArray(value) ? value : {});
-const itemKeyOf = (repo, number) => `${String(repo || "").toLowerCase()}#${number}`;
+const BINDINGS_RELOAD_DEBOUNCE_MS = 300, CHANGED_EVENT = "orbit-projects:changed", IDENTITY_STATUS_COMMAND = "orbit-identity:open-identity", LEGACY_CACHE_FILE = "cache.json";
+const isBindingsFile = p => typeof p === "string" && agentFolderOf(p) === "tools" && p.slice(p.indexOf("/") + 1) === `${TEAM_CONFIG}/${bindings.FILE}`;
+const errCode = e => (typeof e?.code === "string" ? e.code : e?.name || "error");
+const plainObj = v => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
+const itemKeyOf = (r, n) => `${String(r || "").toLowerCase()}#${n}`;
 
-function legacyItemOf(entity) {
-  const user = login => ({ login });
-  return {
-    number: entity.number,
-    title: entity.title,
-    state: entity.state === "merged" ? "closed" : entity.state,
-    draft: entity.draft,
-    user: user(entity.author),
-    assignees: (entity.assignees || []).map(user),
-    requested_reviewers: (entity.requested || []).map(user),
-    labels: (entity.labels || []).map(label => ({ name: label.name, color: label.color })),
-    comments: entity.comments,
-    created_at: entity.createdAt,
-    updated_at: entity.updatedAt,
-    closed_at: entity.closedAt,
-    merged_at: entity.mergedAt,
-    html_url: entity.url,
-    ...(entity.kind === "pull" ? { pull_request: { html_url: entity.url }, head: entity.head || null, base: entity.base || null } : {}),
-  };
-}
+const legacyItemOf = e => ({
+  number: e.number, title: e.title, state: e.state === "merged" ? "closed" : e.state, draft: e.draft,
+  user: { login: e.author }, assignees: (e.assignees || []).map(login => ({ login })), requested_reviewers: (e.requested || []).map(login => ({ login })),
+  labels: (e.labels || []).map(l => ({ name: l.name, color: l.color })), comments: e.comments,
+  created_at: e.createdAt, updated_at: e.updatedAt, closed_at: e.closedAt, merged_at: e.mergedAt, html_url: e.url,
+  ...(e.kind === "pull" ? { pull_request: { html_url: e.url }, head: e.head || null, base: e.base || null } : {}),
+});
 
-function windowFocused(win) {
+const windowFocused = win => {
   if (!win || windowHidden(win)) return false;
   try { return typeof win.document?.hasFocus === "function" ? win.document.hasFocus() : true; } catch { return true; }
-}
+};
 
 class OrbitProjectsPlugin extends Plugin {
-  loadLocalApiBase() {
-    try {
-      const value = this.app?.loadLocalStorage?.(API_BASE_STORAGE_KEY);
-      return typeof value === "string" ? value : "";
-    } catch { return ""; }
-  }
-  saveLocalApiBase(value) {
-    try {
-      if (typeof this.app?.saveLocalStorage === "function") {
-        this.app.saveLocalStorage(API_BASE_STORAGE_KEY, value ? String(value) : undefined);
-      }
-    } catch {}
-  }
-  loadDevicePrefs(actor = this.actor()) {
-    try {
-      return parseDevicePrefs(this.app?.loadLocalStorage?.(deviceStorageKey(actor)));
-    } catch { return null; }
-  }
+  ls(k, v) { try { return arguments.length < 2 ? (this.app?.loadLocalStorage?.(k) ?? "") : this.app?.saveLocalStorage?.(k, v); } catch { return ""; } }
+  loadLocalApiBase() { const v = this.ls(API_BASE_STORAGE_KEY); return typeof v === "string" ? v : ""; }
+  saveLocalApiBase(v) { this.ls(API_BASE_STORAGE_KEY, v ? String(v) : undefined); }
+  loadDevicePrefs(actor = this.actor()) { return parseDevicePrefs(this.ls(deviceStorageKey(actor))); }
   saveDevicePrefs(actor = this.actor()) {
-    try {
-      if (typeof this.app?.saveLocalStorage === "function") {
-        const payload = {
-          source: this.settings?.source || "",
-          openIn: this.settings?.openIn || "tab",
-          lastProject: this.settings?.lastProject || "",
-          expectedLogin: this.expectedLogin || "",
-          disconnected: Boolean(this.localDisconnected),
-        };
-        this.app.saveLocalStorage(deviceStorageKey(actor), JSON.stringify(payload));
-      }
-    } catch {}
+    this.ls(deviceStorageKey(actor), JSON.stringify({
+      source: this.settings?.source || "", openIn: this.settings?.openIn || "tab", lastProject: this.settings?.lastProject || "",
+      expectedLogin: this.expectedLogin || "", disconnected: Boolean(this.localDisconnected),
+    }));
   }
-  applyStoredSettings(actor = this.actor()) {
-    const prefs = this.loadDevicePrefs(actor);
+  applyStoredSettings(actor = this.actor(), clearMissing = false) {
+    const prefs = this.loadDevicePrefs(actor), stored = plainObj(this.storedData);
     this.activeSettingsActor = actor.toLowerCase();
     this.expectedLogin = prefs?.expectedLogin || "";
     this.localDisconnected = Boolean(prefs?.disconnected);
-    this.settings = settingsFrom({ ...plainObject(this.storedData), ...prefs }, this.settings?.apiBase || this.loadLocalApiBase());
+    this.settings = settingsFrom(clearMissing && !prefs ? { ...stored, source: "" } : { ...stored, ...prefs }, this.settings?.apiBase || this.loadLocalApiBase());
   }
   syncActorSettings() {
     if (!this.active) return false;
-    const nextActor = this.actor();
-    const nextKey = nextActor.toLowerCase();
-    if (nextKey === this.activeSettingsActor) return false;
-    const switched = Boolean(this.activeSettingsActor && nextKey && this.activeSettingsActor !== nextKey);
-    this.activeSettingsActor = nextKey;
+    const next = this.actor(), key = next.toLowerCase();
+    if (key === this.activeSettingsActor) return false;
+    const switched = Boolean(this.activeSettingsActor && key && this.activeSettingsActor !== key);
     if (switched) this.connection.resetSession();
-    const prefs = this.loadDevicePrefs(nextActor);
-    const stored = plainObject(this.storedData);
-    this.settings = settingsFrom(switched && !prefs ? { ...stored, source: "" } : { ...stored, ...prefs }, this.settings.apiBase);
-    this.expectedLogin = prefs?.expectedLogin || "";
-    this.localDisconnected = Boolean(prefs?.disconnected);
+    this.applyStoredSettings(next, switched);
     return true;
   }
-  managedByPlugins() {
-    const plugins = this.app?.plugins, enabled = plugins?.enabledPlugins;
-    return Boolean(this.identity() || plugins?.plugins?.["orbit-sync"] || enabled?.has?.("orbit-identity") || enabled?.has?.("orbit-sync"));
-  }
-  managedVaultMarkers() {
-    const roots = rootNames(this.app), store = resolveTop(roots, "store");
-    return [
-      teamConfigPath(roots, "sync.json"),
-      teamConfigPath(roots, "access.json"),
-      teamConfigPath(roots, "protection.json"),
-      `${store}/store.json`,
-      `${store}/team/team.json`,
-    ];
-  }
+  managedByPlugins() { const p = this.app?.plugins, en = p?.enabledPlugins; return Boolean(this.identity() || p?.plugins?.["orbit-sync"] || en?.has?.("orbit-identity") || en?.has?.("orbit-sync")); }
+  managedVaultMarkers() { const r = rootNames(this.app), s = resolveTop(r, "store"); return [teamConfigPath(r, "sync.json"), teamConfigPath(r, "access.json"), teamConfigPath(r, "protection.json"), `${s}/store.json`, `${s}/team/team.json`]; }
   async detectManagedVault() {
     let found = this.managedByPlugins();
     if (!found) {
-      const markers = this.managedVaultMarkers();
-      found = markers.some(marker => Boolean(this.app?.vault?.getAbstractFileByPath?.(marker)));
-      const adapter = this.app?.vault?.adapter;
-      if (!found && typeof adapter?.exists === "function") {
-        const answers = await Promise.all(markers.map(marker => Promise.resolve().then(() => adapter.exists(marker)).catch(() => false)));
-        found = answers.some(Boolean);
-      }
+      const m = this.managedVaultMarkers(), a = this.app?.vault?.adapter;
+      found = m.some(x => Boolean(this.app?.vault?.getAbstractFileByPath?.(x)));
+      if (!found && typeof a?.exists === "function") found = (await Promise.all(m.map(x => Promise.resolve().then(() => a.exists(x)).catch(() => false)))).some(Boolean);
     }
-    const prev = this.managedVault;
-    this.managedVault = found;
-    if (prev !== null && prev !== undefined && prev !== found && this.active) {
-      this.changed("identity");
-      this.redrawSettings();
-    }
+    const prev = this.managedVault; this.managedVault = found;
+    if (prev !== null && prev !== undefined && prev !== found && this.active) { this.changed("identity"); this.redrawSettings(); }
     return found;
   }
 
   async onload() {
     this.ribbon = this.addRibbonIcon(VIEW_ICON, RIBBON_TITLE, () => { void this.run(() => this.open({ reveal: true })); });
-    initI18n(this.app);
-    this.labelRibbon();
-    this.active = true;
-    this.lifetime = new AbortController();
-    this.managedVault = null;
-    this.storedData = null;
-    this.expectedLogin = "";
-    this.localDisconnected = false;
-    this.activeSettingsActor = "";
-    this.projectsMap = {}; this.bindingsProblem = null; this._projectsList = null; this.projectsEpoch = 1;
-    this.reviewedThisSession = new Set();
+    initI18n(this.app); this.labelRibbon();
+    this.active = true; this.lifetime = new AbortController();
+    this.managedVault = this.storedData = this.bindingsProblem = this._projectsList = null;
+    this.expectedLogin = this.activeSettingsActor = ""; this.localDisconnected = false;
+    this.projectsMap = {}; this.projectsEpoch = 1; this.reviewedThisSession = new Set();
     this.logger = createLogger(this.app, { plugin: this.manifest?.id || "orbit-projects", build: this.manifest?.version });
     this.applyStoredSettings();
     this.http = createTransport({ allowLoopbackHttp: () => loopbackHttpAllowed() });
     this.connection = createConnection(this.app, {
       gitBinary: () => this.app.plugins?.plugins?.["orbit-sync"]?.local?.gitBinary || "",
-      cwd: () => this.app.vault.adapter?.getBasePath?.(),
-      allowLoopbackHttp: () => loopbackHttpAllowed(),
-      http: this.http,
-      onInvalidate: () => { this.changed("connection"); this.redrawSettings(); },
+      cwd: () => this.app.vault.adapter?.getBasePath?.(), allowLoopbackHttp: () => loopbackHttpAllowed(),
+      http: this.http, onInvalidate: () => { this.changed("connection"); this.redrawSettings(); },
     });
     this.registerView(VIEW_TYPE, leaf => new (__orbitUse("orbit-projects/src/workspace-view.js").ProjectsView)(leaf, this));
     this.registerCommands();
-    this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => this.onFileMenu(menu, file)));
-    const touched = (file, oldPath, kind) => {
+    this.registerEvent(this.app.workspace.on("file-menu", (m, f) => this.onFileMenu(m, f)));
+    const touched = (f, old, kind) => {
       if (kind !== "modify") { this._projectsList = null; this.projectsEpoch++; }
-      if (isBindingsFile(file?.path) || isBindingsFile(oldPath)) { clearTimeout(this.bindingsTimer); this.bindingsTimer = setTimeout(() => { void this.loadBindings(); }, BINDINGS_RELOAD_DEBOUNCE_MS); }
+      if (this.linkIndex) { if (f?.path) this.linkIndex.forget(f.path); if (old) this.linkIndex.forget(old); }
+      if (isBindingsFile(f?.path) || isBindingsFile(old)) { clearTimeout(this.bindingsTimer); this.bindingsTimer = setTimeout(() => { void this.loadBindings(); }, BINDINGS_RELOAD_DEBOUNCE_MS); }
     };
-    for (const name of ["create", "modify", "delete"]) this.registerEvent(this.app.vault.on(name, file => touched(file, undefined, name)));
-    this.registerEvent(this.app.vault.on("rename", (file, oldPath) => { touched(file, oldPath, "rename"); if (file instanceof TFolder) void this.folderMoved(oldPath, file.path); }));
+    for (const n of ["create", "modify", "delete"]) this.registerEvent(this.app.vault.on(n, f => touched(f, undefined, n)));
+    this.registerEvent(this.app.vault.on("rename", (f, o) => { touched(f, o, "rename"); if (f instanceof TFolder) void this.folderMoved(o, f.path); }));
     this.settingsTab = addSettingsTab(this);
     this.registerWorkspaceEvents();
-    this.api = Object.freeze({ version: 1,
-      projects: () => this.projects(),
-      projectOf: path => this.projectOf(path),
-      connected: () => this.connected(),
-      open: options => this.open(options),
-      lookup: url => this.lookup(url),
-      fetchCard: (url, options) => this.fetchCard(url, options),
-      remoteHead: query => this.remoteHead(query),
-      request: input => this.agentRequest(input) });
-    const [stored, , bindingsText] = await Promise.all([
-      this.loadData().catch(() => null),
-      this.detectManagedVault(),
-      this.readBindingsText(),
-    ]);
+    const router = this.app?.[Symbol.for("orbit.shared.v1")]?.router;
+    if (typeof router?.register === "function") this.unregRouter = router.register("projects.openItem", p => this.openItem(p?.repo, p?.number), this);
+    this.api = Object.freeze({
+      version: 1, projects: () => this.projects(), projectOf: p => this.projectOf(p), connected: () => this.connected(),
+      open: o => this.open(o), lookup: u => this.lookup(u), fetchCard: (u, o) => this.fetchCard(u, o), remoteHead: q => this.remoteHead(q), request: i => this.agentRequest(i),
+    });
+    const [stored, , bindingsText] = await Promise.all([this.loadData().catch(() => null), this.detectManagedVault(), this.readBindingsText()]);
     if (!this.active) return;
-    this.storedData = plainObject(stored);
-    this.applyStoredSettings();
-    this.applyBindings(bindingsText, { announce: false });
+    this.storedData = plainObj(stored); this.applyStoredSettings(); this.applyBindings(bindingsText, { announce: false });
     const scheduler = startupScheduler(this.app), signal = this.lifetime.signal;
     void scheduler.schedule(() => this.start(), { priority: "background", label: "projects:start", signal }).catch(() => null);
     void scheduler.schedule(() => this.preload(), { priority: "idle", label: "projects:preload", signal }).catch(() => null);
   }
 
   registerCommands() {
-    this.addCommand({ id: "open", name: t("Open projects"), callback: () => { void this.run(() => this.open({ reveal: true })); } });
-    this.addCommand({ id: "refresh", name: t("Refresh projects"), callback: () => { void this.run(() => this.refreshAll()); } });
-    this.addCommand({ id: "connect", name: t("Connect GitHub\u2026"), callback: () => this.openConnect() });
-    this.addCommand({ id: "bind-folder", name: t("Bind GitHub repository\u2026"), checkCallback: checking => {
-      if (!this.isMaintainer()) return false;
-      if (!checking) this.openBindModal();
-      return true;
-    } });
-    this.addCommand({ id: "clear-cache", name: t("Clear the GitHub cache"), callback: () => { void this.run(async () => { await this.clearCache(); new Notice(t("The GitHub cache is cleared.")); }); } });
-    this.addCommand({ id: "publish", name: t("Publish to the repository\u2026"), checkCallback: checking => {
-      const file = this.app.workspace.getActiveFile();
-      if (!(file instanceof TFile) || file.extension !== "md" || !this.projectOf(file.path)) return false;
-      if (!checking) void this.run(() => this.openPublish(file));
-      return true;
-    } });
+    for (const cmd of [
+      { id: "open", name: t("Open projects"), callback: () => { void this.run(() => this.open({ reveal: true })); } },
+      { id: "refresh", name: t("Refresh projects"), callback: () => { void this.run(() => this.refreshAll()); } },
+      { id: "connect", name: t("Connect GitHub\u2026"), callback: () => this.openConnect() },
+      { id: "bind-folder", name: t("Bind GitHub repository\u2026"), checkCallback: c => (!this.isMaintainer() ? false : (c || this.openBindModal(), true)) },
+      { id: "clear-cache", name: t("Clear the GitHub cache"), callback: () => { void this.run(async () => { await this.clearCache(); new Notice(t("The GitHub cache is cleared.")); }); } },
+      { id: "publish", name: t("Publish to the repository\u2026"), checkCallback: c => { const f = this.app.workspace.getActiveFile(); return !(f instanceof TFile) || f.extension !== "md" || !this.projectOf(f.path) ? false : (c || void this.run(() => this.openPublish(f)), true); } },
+    ]) this.addCommand(cmd);
   }
-  labelRibbon() {
-    try { this.ribbon?.setAttribute?.("aria-label", t("Open Orbit Projects")); } catch (error) { this.logger?.warn("projects.ribbon-label-failed", { code: errorCode(error) }); }
-  }
+  labelRibbon() { try { this.ribbon?.setAttribute?.("aria-label", t("Open Orbit Projects")); } catch (e) { this.logger?.warn("projects.ribbon-label-failed", { code: errCode(e) }); } }
   registerWorkspaceEvents() {
-    const workspace = this.app.workspace;
-    this.registerEvent(workspace.on("orbit-sync:team-settings", () => this.redrawSettings()));
-    this.registerEvent(workspace.on("orbit-sync:changed", () => { void this.detectManagedVault(); }));
-    this.registerEvent(workspace.on("orbit-identity:changed", () => this.onIdentityChanged()));
-    this.registerEvent(workspace.on("orbit-language:changed", () => {
-      initI18n(this.app);
-      this.labelRibbon();
-      this.registerCommands();
-      this.collab?.refreshRows();
-      this.changed("settings");
-      this.redrawSettings();
-    }));
-    this.registerEvent(workspace.on("orbit-notify:changed", () => { this.collab?.provide(); }));
-    const win = this.mainWindow();
-    if (win && typeof win.addEventListener === "function") {
+    const ws = this.app.workspace, win = this.mainWindow();
+    for (const [ev, fn] of [
+      ["orbit-sync:team-settings", () => this.redrawSettings()], ["orbit-sync:changed", () => { void this.detectManagedVault(); }],
+      ["orbit-identity:changed", () => this.onIdentityChanged()], ["orbit-notify:changed", () => { this.collab?.provide(); }],
+      ["orbit-language:changed", () => { initI18n(this.app); this.labelRibbon(); this.registerCommands(); this.collab?.refreshRows(); this.changed("settings"); this.redrawSettings(); }],
+    ]) this.registerEvent(ws.on(ev, fn));
+    if (win?.addEventListener) {
       this.registerDomEvent(win, "focus", () => this.onWindowFocus());
       this.registerDomEvent(win, "online", () => this.onOnline(true));
       this.registerDomEvent(win, "offline", () => this.onOnline(false));
     }
   }
-  mainWindow() {
-    return this.app.workspace?.containerEl?.ownerDocument?.defaultView || (typeof window !== "undefined" ? window : null);
-  }
-  start() {
-    if (!this.active) return;
-    initI18n(this.app);
-    if (this.syncActorSettings()) this.changed("connection");
-    if (!this.identityPending()) this.startCollab();
-  }
+  mainWindow() { return this.app.workspace?.containerEl?.ownerDocument?.defaultView || (typeof window !== "undefined" ? window : null); }
+  openViews() { return (this.app.workspace?.getLeavesOfType?.(VIEW_TYPE) || []).map(l => l.view).filter(v => v && !v.closed); }
+  hasOpenView() { return this.openViews().length > 0; }
+  start() { if (!this.active) return; initI18n(this.app); if (this.syncActorSettings()) this.changed("connection"); if (!this.identityPending()) this.startCollab(); }
   startCollab() {
     if (!this.active || this.collab) return;
-    const { createCollab, REVIEW_POLL_TICK_MS } = __orbitUse("orbit-projects/src/collab.js");
-    const win = this.mainWindow();
+    const { createCollab, REVIEW_POLL_TICK_MS } = __orbitUse("orbit-projects/src/collab.js"), win = this.mainWindow(), timers = typeof win?.setInterval === "function" ? win : globalThis;
     this.collab = createCollab({ plugin: this, focused: () => windowFocused(win) });
     this.collab.provide();
-    const timers = win && typeof win.setInterval === "function" ? win : globalThis;
     this.reviewTimer = timers.setInterval(() => { void this.collab?.poll(); }, REVIEW_POLL_TICK_MS);
-    this.reviewTimers = timers;
-    this.registerInterval(this.reviewTimer);
+    this.reviewTimers = timers; this.registerInterval(this.reviewTimer);
     void this.collab.poll();
   }
   preload() {
@@ -304,306 +199,150 @@ class OrbitProjectsPlugin extends Plugin {
   onWindowFocus() {
     if (!this.active) return;
     void this.collab?.poll();
-    void this.repoStateStore?.revalidate();
+    if (this.hasOpenView()) { void this.repoStateStore?.revalidate(); for (const v of this.openViews()) v.onWindowFocus?.(); }
   }
   onOnline(online) {
     if (!this.active) return;
     this.dataLayer?.setOnline(online);
-    if (online) void this.collab?.poll();
+    if (online) { void this.collab?.poll({ force: true }); for (const v of this.openViews()) v.onOnline?.(); }
   }
-  async refreshAll() {
-    const views = this.app.workspace.getLeavesOfType(VIEW_TYPE).map(leaf => leaf.view).filter(view => typeof view?.refresh === "function");
-    await Promise.allSettled([...views.map(view => view.refresh(true)), this.collab?.poll({ force: true }), this.repoStateStore?.revalidate()]);
-  }
+  refreshAll() { return Promise.allSettled([...this.openViews().filter(v => typeof v.refresh === "function").map(v => v.refresh(true)), this.collab?.poll({ force: true }), this.repoStateStore?.revalidate()]); }
 
   get data() {
     if (!this.dataLayer) {
-      const { createProjectsData } = __orbitUse("orbit-projects/src/data/index.js");
-      this.dataLayer = createProjectsData({ app: this.app, connection: this.connection, session: () => this.session(), http: this.http, pluginDir: this.manifest?.dir || "", logger: this.logger });
-      this.offData = this.dataLayer.subscribe(event => this.onDataEvent(event));
+      this.dataLayer = __orbitUse("orbit-projects/src/data/index.js").createProjectsData({ app: this.app, connection: this.connection, session: () => this.session(), http: this.http, pluginDir: this.manifest?.dir || "", logger: this.logger });
+      this.offData = this.dataLayer.subscribe(e => { this.changed(e.reason, e.keys); this.collab?.observe(e); });
     }
     return this.dataLayer;
   }
-  get repoStates() {
-    if (!this.repoStateStore && this.active) this.repoStateStore = __orbitUse("orbit-projects/src/repo-state.js").createRepoStates({ plugin: this });
-    return this.repoStateStore || null;
-  }
-  get links() {
-    if (!this.linkIndex && this.active) this.linkIndex = __orbitUse("orbit-projects/src/links.js").createLinks({ plugin: this });
-    return this.linkIndex || null;
-  }
-  onDataEvent(event) {
-    this.changed(event.reason, event.keys);
-    this.collab?.observe(event);
-  }
+  get repoStates() { return this.active ? (this.repoStateStore ||= __orbitUse("orbit-projects/src/repo-state.js").createRepoStates({ plugin: this })) : null; }
+  get links() { return this.active ? (this.linkIndex ||= __orbitUse("orbit-projects/src/links.js").createLinks({ plugin: this })) : null; }
 
   onFileMenu(menu, file) {
-    if (!this.active || !file || !menu || typeof menu.addItem !== "function") return;
-    if (file instanceof TFile) {
-      if (file.extension !== "md" || !this.projectOf(file.path)) return;
-      menu.addItem(item => {
-        if (typeof item.setSection === "function") item.setSection("action");
-        item.setTitle(t("Publish to the repository\u2026")).setIcon("upload").onClick(() => { void this.run(() => this.openPublish(file)); });
-      });
-      return;
-    }
+    if (!this.active || !file || typeof menu?.addItem !== "function") return;
+    const add = (title, icon, fn) => menu.addItem(i => { i.setSection?.("action"); i.setTitle(title).setIcon(icon).onClick(fn); });
+    if (file instanceof TFile) { if (file.extension === "md" && this.projectOf(file.path)) add(t("Publish to the repository\u2026"), "upload", () => { void this.run(() => this.openPublish(file)); }); return; }
     if (!(file instanceof TFolder)) return;
     const bound = this.projectOf(file.path);
     if (bound) {
-      const exactBound = bound.folder.toLowerCase() === String(file.path || "").toLowerCase();
-      const splitHandlesExact = exactBound && Boolean(this.app?.plugins?.plugins?.["orbit-split-explorer"]?.splitActive);
-      const openLabel = t("Open project workspace");
-      const alreadyHasOpen = Array.isArray(menu.items) && menu.items.some(entry => {
-        const title = String(entry?.title ?? entry?.titleEl?.textContent ?? "");
-        return title === openLabel || title === "Open the project workspace" || title === "\u6253\u5f00\u9879\u76ee\u5de5\u4f5c\u533a";
-      });
-      if (!splitHandlesExact && !alreadyHasOpen) {
-        menu.addItem(item => {
-          if (typeof item.setSection === "function") item.setSection("action");
-          item.setTitle(openLabel).setIcon(VIEW_ICON).onClick(() => { void this.run(() => this.open({ project: bound.id })); });
-        });
-      }
+      const exact = bound.folder.toLowerCase() === String(file.path || "").toLowerCase(), openLabel = t("Open project workspace");
+      const splitHandles = exact && Boolean(this.app?.plugins?.plugins?.["orbit-split-explorer"]?.splitActive);
+      const dup = Array.isArray(menu.items) && menu.items.some(e => [openLabel, "Open the project workspace", "\u6253\u5f00\u9879\u76ee\u5de5\u4f5c\u533a"].includes(String(e?.title ?? e?.titleEl?.textContent ?? "")));
+      if (!splitHandles && !dup) add(openLabel, VIEW_ICON, () => { void this.run(() => this.open({ project: bound.id })); });
     }
     if (this.isMaintainer() && bindings.safeFolder(file.path)) {
       const direct = this.projects().find(p => p.folder === file.path) || null;
-      menu.addItem(item => {
-        if (typeof item.setSection === "function") item.setSection("action");
-        item
-          .setTitle(direct ? t("Edit repository binding\u2026") : t("Bind GitHub repository\u2026"))
-          .setIcon("git-branch")
-          .onClick(() => this.openBindModal(direct ? { existing: direct } : { folder: file.path }));
-      });
+      add(direct ? t("Edit repository binding\u2026") : t("Bind GitHub repository\u2026"), "git-branch", () => this.openBindModal(direct ? { existing: direct } : { folder: file.path }));
     }
   }
 
-  openBindModal(options = {}) {
-    return openBindDialog(this, {
-      ...options,
-      onSaved: id => {
-        options.onSaved?.(id);
-        if (this.settingsTab?.containerEl?.isConnected) this.settingsTab.display();
-      },
-    });
-  }
-
+  openBindModal(o = {}) { return openBindDialog(this, { ...o, onSaved: id => { o.onSaved?.(id); this.redrawSettings(); } }); }
   identity() { const api = this.app.plugins?.plugins?.["orbit-identity"]?.api; return api?.version === 1 ? api : null; }
   actor() { try { return this.identity()?.getActor?.() || ""; } catch { return ""; } }
   isManagedVault() { return this.managedVault !== false; }
-  identityExpected() {
-    const enabled = this.app?.plugins?.enabledPlugins;
-    return Boolean(this.identity() || enabled?.has?.("orbit-identity") || this.isManagedVault());
-  }
-  identityPending() {
-    if (this.managedVault === null) return true;
-    const id = this.identity();
-    if (id) return !this.actor();
-    return this.identityExpected();
-  }
+  identityExpected() { return Boolean(this.identity() || this.app?.plugins?.enabledPlugins?.has?.("orbit-identity") || this.isManagedVault()); }
+  identityPending() { return this.managedVault === null ? true : this.identity() ? !this.actor() : this.identityExpected(); }
   identityProblem() {
     if (!this.identity() || this.actor() || !startupScheduler(this.app).reached("identity:actor")) return "";
-    let reported = "";
-    try { reported = this.identity().problems?.()?.find(text => typeof text === "string" && text) || ""; } catch { reported = ""; }
-    return reported || t("Orbit Identity could not tell who you are on this device. Set Git's user.email to your GitHub noreply address, then refresh your Git identity.");
+    let r = ""; try { r = this.identity().problems?.()?.find(s => typeof s === "string" && s) || ""; } catch {}
+    return r || t("Orbit Identity could not tell who you are on this device. Set Git's user.email to your GitHub noreply address, then refresh your Git identity.");
   }
-  openIdentityStatus() {
-    try { return Boolean(this.app.commands?.executeCommandById?.(IDENTITY_STATUS_COMMAND)); } catch { return false; }
-  }
+  openIdentityStatus() { try { return Boolean(this.app.commands?.executeCommandById?.(IDENTITY_STATUS_COMMAND)); } catch { return false; } }
   isMaintainer() {
     if (this.identityPending()) return false;
     const id = this.identity();
     if (!id) return !this.isManagedVault();
-    try { const actor = this.actor(); return Boolean(actor && id.isAdmin?.(actor) === true); } catch { return false; }
+    try { const a = this.actor(); return Boolean(a && id.isAdmin?.(a) === true); } catch { return false; }
   }
-  canCreateTask() {
-    return Boolean(!this.identityPending() && typeof this.identity()?.request === "function");
-  }
-
+  canCreateTask() { return Boolean(!this.identityPending() && typeof this.identity()?.request === "function"); }
   bindingsPath() { return teamConfigPath(rootNames(this.app), bindings.FILE); }
-  async readBindingsText() {
-    const path = this.bindingsPath(), adapter = this.app.vault.adapter;
-    try { return (await adapter.exists(path)) ? await adapter.read(path) : null; } catch { return null; }
-  }
+  async readBindingsText() { const p = this.bindingsPath(), a = this.app.vault.adapter; try { return (await a.exists(p)) ? await a.read(p) : null; } catch { return null; } }
   applyBindings(text, { announce = true } = {}) {
     const { projects, problem } = bindings.parse(text);
     if (problem && problem !== this.bindingsProblem) this.logger.warn("projects.invalid", { path: this.bindingsPath(), reason: problem });
     const same = JSON.stringify(projects) === JSON.stringify(this.projectsMap) && problem === this.bindingsProblem;
-    this.projectsMap = projects; this.bindingsProblem = problem;
-    this._projectsList = null; this.projectsEpoch++;
+    this.projectsMap = projects; this.bindingsProblem = problem; this._projectsList = null; this.projectsEpoch++;
     if (same || !announce) return false;
-    this.changed("bindings");
-    this.collab?.refreshRows();
-    this.redrawSettings();
+    this.changed("bindings"); this.collab?.refreshRows(); this.redrawSettings();
     return true;
   }
-  async loadBindings() {
-    if (!this.active) return;
-    const text = await this.readBindingsText();
-    if (this.active) this.applyBindings(text);
-  }
-  projects() {
-    if (!this._projectsList) {
-      this._projectsList = Object.entries(this.projectsMap).map(([id, project]) => ({
-        id,
-        ...project,
-        broken: !(this.app.vault.getAbstractFileByPath(project.folder) instanceof TFolder),
-      }));
-    }
-    return this._projectsList;
-  }
-  hasProjects() {
-    for (const _ in this.projectsMap) return true;
-    return false;
-  }
-  projectOf(path) { return bindings.projectOf(this.projectsMap, path); }
-  project(id) { const project = this.projectsMap[id]; return project ? { id, ...project } : null; }
-  projectOfRepo(repo) { const wanted = String(repo || "").toLowerCase(); return this.projects().find(item => item.repo.toLowerCase() === wanted) || null; }
+  async loadBindings() { if (this.active) { const txt = await this.readBindingsText(); if (this.active) this.applyBindings(txt); } }
+  projects() { return (this._projectsList ||= Object.entries(this.projectsMap).map(([id, p]) => ({ id, ...p, broken: !(this.app.vault.getAbstractFileByPath(p.folder) instanceof TFolder) }))); }
+  hasProjects() { for (const _ in this.projectsMap) return true; return false; }
+  projectOf(p) { return bindings.projectOf(this.projectsMap, p); }
+  project(id) { const p = this.projectsMap[id]; return p ? { id, ...p } : null; }
+  projectOfRepo(r) { const w = String(r || "").toLowerCase(); return this.projects().find(i => i.repo.toLowerCase() === w) || null; }
   async setProjects(projects) {
     if (!this.isMaintainer()) throw requestErrors().requestRefusal(t("Only maintainers bind project folders."), "FORBIDDEN");
-    const text = bindings.serialize({ projects }), path = this.bindingsPath(), vault = this.app.vault;
-    const file = vault.getAbstractFileByPath(path);
-    if (file instanceof TFile) { if (await vault.read(file) !== text) await vault.modify(file, text); }
-    else {
-      const folder = path.slice(0, path.lastIndexOf("/"));
-      if (!vault.getAbstractFileByPath(folder)) await vault.createFolder(folder).catch(() => {});
-      await vault.create(path, text);
-    }
+    const text = bindings.serialize({ projects }), path = this.bindingsPath(), v = this.app.vault, file = v.getAbstractFileByPath(path);
+    if (file instanceof TFile) { if (await v.read(file) !== text) await v.modify(file, text); }
+    else { const dir = path.slice(0, path.lastIndexOf("/")); if (!v.getAbstractFileByPath(dir)) await v.createFolder(dir).catch(() => {}); await v.create(path, text); }
     await this.loadBindings();
     return this.projects();
   }
   async folderMoved(from, to) {
     if (!this.active || !this.isMaintainer()) return;
     const next = bindings.renameFolder(this.projectsMap, from, to);
-    if (!next) return;
-    try { await this.setProjects(next); } catch (error) { this.logger.warn("projects.invalid", { path: to, reason: error?.message || "rename" }); }
+    if (next) try { await this.setProjects(next); } catch (e) { this.logger.warn("projects.invalid", { path: to, reason: e?.message || "rename" }); }
   }
 
   async updateSettings(patch = {}, meta = {}) {
     const before = this.settings;
-    let nextApiBase = before.apiBase;
-    if (Object.hasOwn(patch, "apiBase")) {
-      const validated = normalizeBase(patch.apiBase, { allowLoopbackHttp: loopbackHttpAllowed() });
-      if (!validated) throw new Error(t("The GitHub API address is not valid."));
-      nextApiBase = validated;
-    }
-    const baseChanged = nextApiBase !== before.apiBase;
-    this.settings = settingsFrom({ ...before, ...patch, ...(baseChanged ? { source: "" } : {}) }, nextApiBase);
-    if (baseChanged) {
-      this.expectedLogin = "";
-      this.localDisconnected = false;
-      this.saveLocalApiBase(this.settings.apiBase);
-      this.connection.disconnect(this.actor());
-      this.changed("connection");
-    }
+    let nextBase = before.apiBase;
+    if (Object.hasOwn(patch, "apiBase")) { nextBase = normalizeBase(patch.apiBase, { allowLoopbackHttp: loopbackHttpAllowed() }); if (!nextBase) throw new Error(t("The GitHub API address is not valid.")); }
+    const baseChanged = nextBase !== before.apiBase;
+    this.settings = settingsFrom({ ...before, ...patch, ...(baseChanged ? { source: "" } : {}) }, nextBase);
+    if (baseChanged) { this.expectedLogin = ""; this.localDisconnected = false; this.saveLocalApiBase(this.settings.apiBase); this.connection.disconnect(this.actor()); this.changed("connection"); }
     if (Object.hasOwn(meta, "expectedLogin")) this.expectedLogin = String(meta.expectedLogin || "").trim().toLowerCase();
     if (Object.hasOwn(meta, "disconnected")) this.localDisconnected = Boolean(meta.disconnected);
     this.saveDevicePrefs(this.actor());
-    this.publishSettingsChange();
+    try { __orbitUse("orbit-core/runtime/change-bus.js").changeBus(this.app).publish("settings", { plugin: this.manifest?.id || "orbit-projects" }); } catch (e) { this.logger.warn("projects.settings-event-failed", { code: errCode(e) }); }
     const shared = sharedSettingsOf(this.settings);
     this.storedData = shared;
-    this.saving = (this.saving || Promise.resolve()).then(() => (this.active ? this.saveData(shared) : undefined)).catch(() => {
-      if (this.active) new Notice(t("Orbit Projects settings were not saved."));
-    });
-    return this.saving;
-  }
-  publishSettingsChange() {
-    try { __orbitUse("orbit-core/runtime/change-bus.js").changeBus(this.app).publish("settings", { plugin: this.manifest?.id || "orbit-projects" }); }
-    catch (error) { this.logger.warn("projects.settings-event-failed", { code: errorCode(error) }); }
+    return (this.saving = (this.saving || Promise.resolve()).then(() => (this.active ? this.saveData(shared) : undefined)).catch(() => { if (this.active) new Notice(t("Orbit Projects settings were not saved.")); }));
   }
   async onExternalSettingsChange() {
     if (!this.active) return;
-    let loaded;
-    try { loaded = await this.loadData(); } catch { return; }
+    let loaded; try { loaded = await this.loadData(); } catch { return; }
     if (!this.active) return;
-    this.storedData = plainObject(loaded);
-    const prefs = this.loadDevicePrefs(this.actor());
-    const next = settingsFrom({ ...this.storedData, ...prefs }, this.settings.apiBase);
-    if (JSON.stringify(next) === JSON.stringify(this.settings)) return;
-    this.settings = next;
-    this.changed("settings");
-    this.redrawSettings();
+    this.storedData = plainObj(loaded);
+    const next = settingsFrom({ ...this.storedData, ...this.loadDevicePrefs(this.actor()) }, this.settings.apiBase);
+    if (JSON.stringify(next) !== JSON.stringify(this.settings)) { this.settings = next; this.changed("settings"); this.redrawSettings(); }
   }
 
-  connected() {
-    if (this.identityPending()) return false;
-    return Boolean(this.settings.source) && this.connection.usable(this.settings.source, this.settings.apiBase, this.actor());
-  }
-  session() {
-    if (!this.active || !this.settings.source || this.identityPending()) return null;
-    return { source: this.settings.source, apiBase: this.settings.apiBase, actor: this.actor(), expectedActor: this.expectedLogin || "", requireActor: this.identityExpected() };
-  }
-  probeLocalSources(options = {}) {
-    const allowProcess = Object.hasOwn(options, "allowProcess")
-      ? Boolean(options.allowProcess)
-      : Boolean(this.app?.vault?.adapter?.getBasePath?.());
-    return this.connection.probeLocalSources({ apiBase: this.settings.apiBase, actor: this.actor(), allowProcess });
-  }
-  shouldAutoConnectOnOpen() {
-    return Boolean(
-      this.active
-      && !this.identityPending()
-      && this.identity()
-      && this.actor()
-      && !this.settings.source
-      && !this.localDisconnected
-      && isGitHubCom(this.settings.apiBase)
-      && this.app?.vault?.adapter?.getBasePath?.(),
-    );
-  }
-  openConnect() {
-    return openConnectDialog(this.app, {
-      apiBase: this.settings.apiBase,
-      actor: this.actor(),
-      onConnect: choice => this.connect(choice),
-      probeLocal: () => this.probeLocalSources(),
-    });
-  }
+  connected() { return !this.identityPending() && Boolean(this.settings.source) && this.connection.usable(this.settings.source, this.settings.apiBase, this.actor()); }
+  session() { return this.active && this.settings.source && !this.identityPending() ? { source: this.settings.source, apiBase: this.settings.apiBase, actor: this.actor(), expectedActor: this.expectedLogin || "", requireActor: this.identityExpected() } : null; }
+  probeLocalSources(o = {}) { return this.connection.probeLocalSources({ apiBase: this.settings.apiBase, actor: this.actor(), allowProcess: Object.hasOwn(o, "allowProcess") ? Boolean(o.allowProcess) : Boolean(this.app?.vault?.adapter?.getBasePath?.()) }); }
+  shouldAutoConnectOnOpen() { return Boolean(this.active && !this.identityPending() && this.identity() && this.actor() && !this.settings.source && !this.localDisconnected && isGitHubCom(this.settings.apiBase) && this.app?.vault?.adapter?.getBasePath?.()); }
+  openConnect() { return openConnectDialog(this.app, { apiBase: this.settings.apiBase, actor: this.actor(), onConnect: c => this.connect(c), probeLocal: () => this.probeLocalSources() }); }
   async connect({ source, token, allowAccountMismatch = false, expectedActor = "" } = {}) {
     if (this.identityPending()) throw new Error(t("Enable Orbit Identity first: it says who you are in the vault."));
-    const actor = this.actor(), requireActor = this.identityExpected();
-    const result = await this.connection.connect({ source, token, apiBase: this.settings.apiBase, actor, expectedActor, allowAccountMismatch, request: this.http, requireActor });
-    const nextExpectedLogin = (allowAccountMismatch && actor && result.login && result.login.toLowerCase() !== actor.toLowerCase())
-      ? result.login.toLowerCase()
-      : "";
-    await this.updateSettings({ source }, { expectedLogin: nextExpectedLogin, disconnected: false });
+    const actor = this.actor(), res = await this.connection.connect({ source, token, apiBase: this.settings.apiBase, actor, expectedActor, allowAccountMismatch, request: this.http, requireActor: this.identityExpected() });
+    await this.updateSettings({ source }, { expectedLogin: allowAccountMismatch && actor && res.login && res.login.toLowerCase() !== actor.toLowerCase() ? res.login.toLowerCase() : "", disconnected: false });
     this.connectionChanged();
-    return result;
+    return res;
   }
-  async disconnect() {
-    this.connection.disconnect(this.actor());
-    await this.updateSettings({ source: "" }, { expectedLogin: "", disconnected: true });
-    this.connectionChanged();
-  }
-  connectionChanged() {
-    this.changed("connection");
-    this.redrawSettings();
-    if (this.connected()) void this.collab?.poll({ force: true });
-  }
-  client({ force = false } = {}) {
-    if (!this.active) return Promise.resolve(null);
-    return this.data.client({ force });
-  }
-
-  lookup(url) { return this.active ? this.data.lookup(url) : null; }
-  fetchCard(url, options = {}) { return this.active ? this.data.fetchCard(url, options) : Promise.resolve(null); }
-  remoteHead(query = {}) { return this.active ? this.data.remoteHead(query) : Promise.resolve(null); }
+  async disconnect() { this.connection.disconnect(this.actor()); await this.updateSettings({ source: "" }, { expectedLogin: "", disconnected: true }); this.connectionChanged(); }
+  connectionChanged() { this.changed("connection"); this.redrawSettings(); if (this.connected()) void this.collab?.poll({ force: true }); }
+  client(o = {}) { return this.active ? this.data.client(o) : Promise.resolve(null); }
+  lookup(u) { return this.active ? this.data.lookup(u) : null; }
+  fetchCard(u, o = {}) { return this.active ? this.data.fetchCard(u, o) : Promise.resolve(null); }
+  remoteHead(q = {}) { return this.active ? this.data.remoteHead(q) : Promise.resolve(null); }
 
   listOf(project, kind, state) {
     if (!this.active || !project?.repo) return null;
     const list = this.data.list({ repo: project.repo, kind, state });
     if (!Array.isArray(list.items)) return null;
     this.listViews ||= new Map();
-    const memo = this.listViews.get(list.key);
-    if (memo?.revision === list.revision) return memo.view;
-    const view = Object.freeze({ items: list.items.map(legacyItemOf), at: list.fetchedAt, error: list.error, digest: list.revision });
-    this.listViews.set(list.key, { revision: list.revision, view });
+    const k = `${project.repo.toLowerCase()}|${kind}|${state}`, memo = this.listViews.get(k);
+    if (memo?.items === list.items && memo.fetchedAt === list.fetchedAt && memo.error === list.error) return memo.view;
+    const view = Object.freeze({ items: list.items.map(legacyItemOf), at: list.fetchedAt, error: list.error });
+    this.listViews.set(k, { items: list.items, fetchedAt: list.fetchedAt, error: list.error, view });
     return view;
   }
-  reviewedByMe(repo, number) {
-    const viewer = String(this.connection.state().login || "").toLowerCase();
-    if (!viewer) return false;
-    if (this.reviewedThisSession.has(itemKeyOf(repo, number))) return true;
-    const latest = this.dataLayer?.item({ repo, number })?.review?.latest;
-    return Boolean(latest && Object.hasOwn(latest, viewer));
+  reviewedByMe(r, n) {
+    const v = String(this.connection.state().login || "").toLowerCase();
+    return Boolean(v && (this.reviewedThisSession.has(itemKeyOf(r, n)) || Object.hasOwn(this.dataLayer?.item({ repo: r, number: n })?.review?.latest || {}, v)));
   }
   async postToGitHub(project, number, { action, body = "" } = {}) {
     const repo = project.repo, text = String(body || "");
@@ -613,58 +352,40 @@ class OrbitProjectsPlugin extends Plugin {
     if (action !== "comment") this.reviewedThisSession.add(itemKeyOf(repo, number));
     this.afterOwnAction(project, number, action === "comment" ? null : "pull");
   }
-  confirmGitHub({ anchor = null, label = "" } = {}) {
-    const { askConfirm } = __orbitUse("orbit-projects/src/confirm.js");
-    const login = this.connection.state().login || this.expectedLogin || this.actor() || "?";
-    return askConfirm(this.app, { anchor, owner: this, title: t("Post to GitHub as @{login}?", { login }), confirmLabel: label || t("Post") });
-  }
+  confirmGitHub({ anchor = null, label = "" } = {}) { return __orbitUse("orbit-projects/src/confirm.js").askConfirm(this.app, { anchor, owner: this, title: t("Post to GitHub as @{login}?", { login: this.connection.state().login || this.expectedLogin || this.actor() || "?" }), confirmLabel: label || t("Post") }); }
   afterOwnAction(project, number, kind = null) {
     if (!this.active) return;
-    const repo = project.repo;
-    const itemKind = kind || this.dataLayer?.item({ repo, number })?.kind || null;
-    const listKind = itemKind === "issue" ? "issues" : "pulls";
-    if (Array.isArray(this.data.list({ repo, kind: listKind, state: "open" }).items)) {
-      void this.data.loadList({ repo, kind: listKind, state: "open" }, { fresh: true, background: true }).catch(() => null);
-    }
+    const repo = project.repo, itemKind = kind || this.dataLayer?.item({ repo, number })?.kind || null, lk = itemKind === "issue" ? "issues" : "pulls";
+    if (Array.isArray(this.data.list({ repo, kind: lk, state: "open" }).items)) void this.data.loadList({ repo, kind: lk, state: "open" }, { fresh: true, background: true }).catch(() => null);
     void this.data.loadDetail({ repo, number, kind: itemKind }, { background: true }).catch(() => null);
   }
-  runAction(project, number, action, options = {}) {
-    return __orbitUse("orbit-projects/src/actions.js").runAction(this, { project, number, action, ...options });
-  }
-
-  repoState(project) { return project?.repo ? this.repoStates?.get(project.repo) || null : null; }
-  loadRepoState(project, options = {}) { return project?.repo && this.repoStates ? this.repoStates.load(project.repo, options) : Promise.resolve(null); }
-  tasksFor(project, number, options = {}) { return this.links ? this.links.tasksFor(project.repo, number, options) : Promise.resolve([]); }
-  notesFor(project, item) { return this.links ? this.links.notesFor(project, item) : Promise.resolve([]); }
+  runAction(project, number, action, o = {}) { return __orbitUse("orbit-projects/src/actions.js").runAction(this, { project, number, action, ...o }); }
+  repoState(p) { return p?.repo ? this.repoStates?.get(p.repo) || null : null; }
+  loadRepoState(p, o = {}) { return p?.repo && this.repoStates ? this.repoStates.load(p.repo, o) : Promise.resolve(null); }
+  tasksFor(p, n, o = {}) { return this.links ? this.links.tasksFor(p.repo, n, o) : Promise.resolve([]); }
+  notesFor(p, i) { return this.links ? this.links.notesFor(p, i) : Promise.resolve([]); }
   async createTask(project, item) {
     const { created, task } = await this.links.createTask(project, item);
     new Notice(created ? t("Task created.") : t("A task for this item already exists."));
     this.changed("links", [itemKeyOf(project.repo, item.number)]);
     return task;
   }
-
   openPublish(file) { return __orbitUse("orbit-projects/src/publish.js").openPublishDialog(this, file); }
   async publishPage(path, choices) {
-    const file = this.app.vault.getAbstractFileByPath(path);
-    if (!(file instanceof TFile)) throw new Error(t("Only Markdown pages can be published."));
-    const result = await __orbitUse("orbit-projects/src/publish.js").publishPage(this, file, choices);
+    const f = this.app.vault.getAbstractFileByPath(path);
+    if (!(f instanceof TFile)) throw new Error(t("Only Markdown pages can be published."));
+    const res = await __orbitUse("orbit-projects/src/publish.js").publishPage(this, f, choices);
     this.changed("published", [path]);
-    return result;
+    return res;
   }
-  async publishTarget(path) {
-    const file = this.app.vault.getAbstractFileByPath(path);
-    return file instanceof TFile ? __orbitUse("orbit-projects/src/publish.js").defaultTarget(this.projectOf(path)?.docs, file.basename, await this.app.vault.read(file)) : null;
-  }
+  async publishTarget(path) { const f = this.app.vault.getAbstractFileByPath(path); return f instanceof TFile ? __orbitUse("orbit-projects/src/publish.js").defaultTarget(this.projectOf(path)?.docs, f.basename, await this.app.vault.read(f)) : null; }
   editRefusal(path) {
     if (this.identityPending()) return { pending: true, owners: [] };
     const id = this.identity();
     if (!id) return null;
-    const managed = this.isManagedVault();
-    let verdict = null;
-    try { verdict = typeof id.access?.can === "function" ? id.access.can("edit", path) : null; } catch { verdict = null; }
-    const unknownInManagedVault = managed && verdict?.ok === false && verdict.reason === "unknown";
-    const refusal = __orbitUse("orbit-core/collab/edit-refusal.js").editRefusal(unknownInManagedVault ? { ...verdict, enforced: true } : verdict, { managed });
-    return refusal ? { pending: refusal.pending, owners: refusal.owners } : null;
+    let v = null; try { v = typeof id.access?.can === "function" ? id.access.can("edit", path) : null; } catch {}
+    const ref = __orbitUse("orbit-core/collab/edit-refusal.js").editRefusal(this.isManagedVault() && v?.ok === false && v.reason === "unknown" ? { ...v, enforced: true } : v, { managed: this.isManagedVault() });
+    return ref ? { pending: ref.pending, owners: ref.owners } : null;
   }
 
   async open({ project, repo, number } = {}) {
@@ -677,65 +398,40 @@ class OrbitProjectsPlugin extends Plugin {
       await leaf.setViewState({ type: VIEW_TYPE, active: true });
     }
     await this.app.workspace.revealLeaf(leaf);
-    if (typeof leaf.loadIfDeferred === "function") await leaf.loadIfDeferred();
+    await leaf.loadIfDeferred?.();
     const view = leaf.view?.getViewType?.() === VIEW_TYPE ? leaf.view : null;
     if (view && (target || number !== undefined)) view.show({ ...(target ? { project: target.id } : {}), ...(number !== undefined ? { number: Number.isInteger(number) ? number : null } : {}) });
     return view;
   }
-  openItem(repo, number) {
-    const target = this.projectOfRepo(repo);
-    return this.run(() => this.open(target ? { project: target.id, number } : { repo, number }));
-  }
+  openItem(repo, number) { const p = this.projectOfRepo(repo); return this.run(() => this.open(p ? { project: p.id, number } : { repo, number })); }
   rememberProject(id) { if (id && id !== this.settings.lastProject) void this.updateSettings({ lastProject: id }); }
   frontmatterOf(file) { return this.app.metadataCache.getFileCache(file)?.frontmatter || {}; }
-  changed(reason, keys = []) {
-    if (!this.active) return;
-    this.app.workspace.trigger(CHANGED_EVENT, { reason, keys: [...keys] });
-  }
+  changed(reason, keys = []) { if (this.active) this.app.workspace.trigger(CHANGED_EVENT, { reason, keys: [...keys] }); }
   redrawSettings() { if (this.settingsTab?.containerEl?.isConnected) this.settingsTab.display(); }
-  async run(work) {
-    try { return await work(); } catch (error) { new Notice(error?.message || String(error)); return null; }
-  }
+  async run(work) { try { return await work(); } catch (e) { new Notice(e?.message || String(e)); return null; } }
 
   async agentRequest(input) {
-    try { return await this.answerRequest(input); }
-    catch (error) { throw requestErrors().requestError(error); }
-  }
-
-  async answerRequest(input) {
-    if (!input || typeof input !== "object" || Array.isArray(input) || typeof input.operation !== "string") throw requestErrors().requestRefusal("Provide a JSON request object with an operation.", "INVALID_ARGUMENT");
-    const { PROJECTS_REQUEST_FIELDS } = __orbitUse("orbit-projects/src/request-fields.js");
-    const allowed = Object.hasOwn(PROJECTS_REQUEST_FIELDS, input.operation) ? PROJECTS_REQUEST_FIELDS[input.operation] : null;
-    if (!allowed) throw requestErrors().requestRefusal("Unknown Orbit Projects operation. Use projects.list, projects.set or projects.status.", "UNKNOWN_OPERATION");
-    const unknown = Object.keys(input).filter(key => !allowed.includes(key));
-    if (unknown.length) throw requestErrors().requestRefusal(`Unknown ${input.operation} fields: ${unknown.join(", ")}.`, "INVALID_ARGUMENT");
-    if (input.operation === "projects.list") return { projects: this.projects(), problem: this.bindingsProblem };
-    if (input.operation === "projects.set") return { projects: await this.setProjects(input.projects) };
-    if (input.operation !== "projects.status") throw requestErrors().requestRefusal(`Unknown Orbit Projects operation: ${input.operation}`, "UNKNOWN_OPERATION");
-    const state = this.connection.state(), counts = {};
-    for (const project of this.projects()) {
-      const count = kind => { const items = this.dataLayer?.list({ repo: project.repo, kind, state: "open" }).items; return Array.isArray(items) ? items.length : null; };
-      counts[project.id] = { pulls: count("pulls"), issues: count("issues") };
-    }
-    const status = this.dataLayer?.status() || null;
-    return {
-      source: this.settings.source || null,
-      resolvedSource: state.resolvedSource || null,
-      connected: state.connected,
-      login: state.login || null,
-      apiBase: normalizeBase(this.settings.apiBase, { allowLoopbackHttp: loopbackHttpAllowed() }),
-      cache: { account: status?.account || null, offline: Boolean(status?.offline), graphql: status?.graphql || "unknown", rate: status?.rate || null },
-      counts,
-    };
+    try {
+      if (!input || typeof input !== "object" || Array.isArray(input) || typeof input.operation !== "string") throw requestErrors().requestRefusal("Provide a JSON request object with an operation.", "INVALID_ARGUMENT");
+      const { PROJECTS_REQUEST_FIELDS } = __orbitUse("orbit-projects/src/request-fields.js");
+      const allowed = Object.hasOwn(PROJECTS_REQUEST_FIELDS, input.operation) ? PROJECTS_REQUEST_FIELDS[input.operation] : null;
+      if (!allowed) throw requestErrors().requestRefusal("Unknown Orbit Projects operation. Use projects.list, projects.set or projects.status.", "UNKNOWN_OPERATION");
+      const unknown = Object.keys(input).filter(k => !allowed.includes(k));
+      if (unknown.length) throw requestErrors().requestRefusal(`Unknown ${input.operation} fields: ${unknown.join(", ")}.`, "INVALID_ARGUMENT");
+      if (input.operation === "projects.list") return { projects: this.projects(), problem: this.bindingsProblem };
+      if (input.operation === "projects.set") return { projects: await this.setProjects(input.projects) };
+      const st = this.connection.state(), counts = {}, status = this.dataLayer?.status() || null;
+      const cnt = (repo, kind) => { const items = this.dataLayer?.list({ repo, kind, state: "open" }).items; return Array.isArray(items) ? items.length : null; };
+      for (const p of this.projects()) counts[p.id] = { pulls: cnt(p.repo, "pulls"), issues: cnt(p.repo, "issues") };
+      return { source: this.settings.source || null, resolvedSource: st.resolvedSource || null, connected: st.connected, login: st.login || null, apiBase: normalizeBase(this.settings.apiBase, { allowLoopbackHttp: loopbackHttpAllowed() }), cache: { account: status?.account || null, offline: Boolean(status?.offline), graphql: status?.graphql || "unknown", rate: status?.rate || null }, counts };
+    } catch (e) { throw requestErrors().requestError(e); }
   }
 
   async clearCache() {
     await this.data.clear();
-    this.repoStates?.clear();
-    this.links?.clear();
-    this.listViews?.clear();
-    const adapter = this.app.vault.adapter, path = `${this.manifest.dir}/${LEGACY_CACHE_FILE}`;
-    try { if (await adapter.exists(path)) await adapter.remove(path); } catch (error) { this.logger.warn("projects.cache-failed", { code: errorCode(error) }); }
+    this.repoStates?.clear(); this.links?.clear(); this.listViews?.clear();
+    const a = this.app.vault.adapter, p = `${this.manifest.dir}/${LEGACY_CACHE_FILE}`;
+    try { if (await a.exists(p)) await a.remove(p); } catch (e) { this.logger.warn("projects.cache-failed", { code: errCode(e) }); }
     this.changed("cards");
   }
 
@@ -744,16 +440,17 @@ class OrbitProjectsPlugin extends Plugin {
     this.lifetime?.abort();
     clearTimeout(this.bindingsTimer);
     if (this.reviewTimer !== undefined) this.reviewTimers?.clearInterval?.(this.reviewTimer);
-    this.collab?.dispose();
-    this.repoStateStore?.dispose();
-    this.offData?.();
+    this.unregRouter?.(); this.unregRouter = null;
+    this.collab?.dispose(); this.repoStateStore?.dispose(); this.offData?.();
     if (this.dataLayer) void this.dataLayer.dispose();
+    this.http?.destroy?.();
     void this.logger?.dispose().catch(() => {});
     this.app.workspace.trigger(CHANGED_EVENT, { reason: "connection", keys: [] });
     __orbitUse("orbit-core/ui/floating.js").closeOverlays(this);
     releaseKitStyles(this);
   }
 }
+
 module.exports = OrbitProjectsPlugin;
 
 },
@@ -2476,95 +2173,60 @@ module.exports = {
 "use strict";
 const { createHash } = require("crypto");
 const { ORDER, LEGACY_KEYS } = __orbitUse("orbit-core/collab/properties.js");
+const { splitFrontmatter } = __orbitUse("orbit-core/markdown/frontmatter.js");
+const { parseFenceOpen, isFenceClose } = __orbitUse("orbit-core/markdown/fences.js");
 const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
 const publications = () => __orbitUse("orbit-projects/src/publications.js");
 
 const PROPERTY = "orbit_published";
 const BRANCH_PREFIX = "docs/";
-const MAX_SUFFIX = 20;
-const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
-const VAULT_SCHEME = /^(?:obsidian|file|app):/i;
-const BARE_VAULT_URL = /<(?:obsidian|file|app):[^>\s]*>|\b(?:obsidian|file|app):\/\/[^\s)>\]]*/gi;
-const REFERENCE_DEFINITION = /^ {0,3}\[(?!\^)(?:\\.|[^\\\]\n])+\]:[ \t]*(?:<([^>\n]*)>|(\S+))(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*$/;
-const HTML_LINK = /<a\b([^>]{0,2000})>([\s\S]{0,2000}?)<\/a\s*>/gi;
-const HTML_SOURCE = /<(img|video|audio|source|iframe|embed|object)\b([^>]{0,2000})>/gi;
 const PUBLISH_DEADLINE_MS = 5 * 60 * 1000;
-const externalTarget = target => SCHEME.test(target) && !VAULT_SCHEME.test(target);
+const SCHEME = /^[a-z][a-z0-9+.-]*:/i, VAULT_SCHEME = /^(?:obsidian|file|app):/i;
+const BARE_VAULT = /<(?:obsidian|file|app):[^>\s]*>|\b(?:obsidian|file|app):\/\/[^\s)>\]]*/gi;
+const REF_DEF = /^ {0,3}\[(?!\^)(?:\\.|[^\\\]\n])+\]:[ \t]*(?:<([^>\n]*)>|(\S+))(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*$/;
+const HTML_LINK = /<a\b([^>]{0,2000})>([\s\S]{0,2000}?)<\/a\s*>/gi, HTML_SRC = /<(img|video|audio|source|iframe|embed|object)\b([^>]{0,2000})>/gi;
 const SUITE_KEYS = new Set([...ORDER, ...LEGACY_KEYS]);
-const suiteKey = key => SUITE_KEYS.has(key) || /^orbit_/i.test(key);
+const extTarget = s => SCHEME.test(s) && !VAULT_SCHEME.test(s);
+const unesc = s => String(s).replace(/\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~ ])/g, "$1");
+const baseName = s => { const p = String(s).split("#")[0].split("|")[0].split("/").pop().trim(); try { return decodeURIComponent(p); } catch { return p; } };
+const vaultTarget = v => typeof v === "string" && v.trim() !== "" && !v.trim().startsWith("#") && !extTarget(v.trim());
+const publishing = new Set(), openDialogs = new Map();
 
-function parseFrontmatterBlock(source) {
-  let start = source.startsWith("\uFEFF") ? 1 : 0;
-  if (!source.startsWith("---\n", start)) return null;
-  const yamlStart = start + 4;
-  if (source.startsWith("---", yamlStart)) {
-    let end = yamlStart + 3;
-    while (end < source.length && (source[end] === " " || source[end] === "\t")) end++;
-    if (end === source.length || source[end] === "\n") return { yaml: "", bodyStart: end < source.length ? end + 1 : end };
-  }
-  let pos = yamlStart;
-  while (pos < source.length) {
-    const nl = source.indexOf("\n", pos);
-    const lineEnd = nl === -1 ? source.length : nl;
-    const line = source.slice(pos, lineEnd);
-    const trimmed = line.replace(/[ \t]+$/, "");
-    if (trimmed === "---" || trimmed === "...") {
-      return { yaml: source.slice(yamlStart, pos - 1), bodyStart: nl === -1 ? source.length : nl + 1 };
-    }
-    if (nl === -1) break;
-    pos = nl + 1;
-  }
-  return null;
-}
-
-const isEscaped = (text, index) => {
-  let slashes = 0;
-  for (let i = index - 1; i >= 0 && text[i] === "\\"; i--) slashes++;
-  return slashes % 2 === 1;
-};
+function isEscaped(s, i) { let n = 0; while (i > 0 && s[--i] === "\\") n++; return (n & 1) === 1; }
 
 function maskCodeSpans(text) {
   let marker = "\uE000OC_";
   while (text.includes(marker)) marker += "_";
-  const spans = [];
-  const chunks = text.split(/(\n[ \t]*\n)/);
+  const spans = [], chunks = text.split(/(\n[ \t]*\n)/);
   for (let c = 0; c < chunks.length; c += 2) {
-    const chunk = chunks[c];
-    if (!chunk.includes("`")) continue;
-    const runs = [];
-    const byLen = new Map();
-    for (let pos = 0; pos < chunk.length; ) {
-      if (chunk[pos] !== "`") { pos++; continue; }
-      const start = pos;
-      while (pos < chunk.length && chunk[pos] === "`") pos++;
-      const len = pos - start;
-      const idx = runs.length;
-      runs.push({ start, len, escaped: isEscaped(chunk, start) });
-      let bucket = byLen.get(len);
-      if (!bucket) byLen.set(len, (bucket = []));
-      bucket.push(idx);
+    const ch = chunks[c];
+    if (!ch.includes("`")) continue;
+    const runs = [], byLen = new Map();
+    for (let p = 0; p < ch.length;) {
+      if (ch[p] !== "`") { p++; continue; }
+      const s = p; while (ch[p] === "`") p++;
+      const len = p - s, idx = runs.length;
+      runs.push({ s, len, esc: isEscaped(ch, s) });
+      (byLen.get(len) || (byLen.set(len, []), byLen.get(len))).push(idx);
     }
     if (runs.length < 2) continue;
-    const cursorByLen = new Map();
-    let out = "", copied = 0;
-    for (let idx = 0; idx < runs.length; ) {
-      const opener = runs[idx];
-      if (opener.escaped) { idx++; continue; }
-      const list = byLen.get(opener.len);
-      let ptr = cursorByLen.get(opener.len) || 0;
+    const cur = new Map();
+    let out = "", pos = 0;
+    for (let idx = 0; idx < runs.length;) {
+      const op = runs[idx];
+      if (op.esc) { idx++; continue; }
+      const list = byLen.get(op.len);
+      let ptr = cur.get(op.len) || 0;
       while (ptr < list.length && list[ptr] <= idx) ptr++;
-      cursorByLen.set(opener.len, ptr);
+      cur.set(op.len, ptr);
       if (ptr >= list.length) { idx++; continue; }
-      const closer = runs[list[ptr]];
-      cursorByLen.set(opener.len, ptr + 1);
-      const endPos = closer.start + closer.len;
-      out += chunk.slice(copied, opener.start);
-      spans.push(chunk.slice(opener.start, endPos));
-      out += `${marker}${spans.length - 1}\uE001`;
-      copied = endPos;
-      while (idx < runs.length && runs[idx].start < endPos) idx++;
+      const cl = runs[list[ptr]], end = cl.s + cl.len;
+      cur.set(op.len, ptr + 1);
+      out += ch.slice(pos, op.s) + `${marker}${spans.push(ch.slice(op.s, end)) - 1}\uE001`;
+      pos = end;
+      while (idx < runs.length && runs[idx].s < end) idx++;
     }
-    if (copied > 0) chunks[c] = out + chunk.slice(copied);
+    if (pos) chunks[c] = out + ch.slice(pos);
   }
   return { text: chunks.join(""), spans, marker };
 }
@@ -2573,10 +2235,8 @@ function restoreCodeSpans(text, spans, marker) {
   if (!spans.length) return text;
   let out = "", pos = 0;
   while (pos < text.length) {
-    const hit = text.indexOf(marker, pos);
-    if (hit === -1) { out += text.slice(pos); break; }
-    const end = text.indexOf("\uE001", hit + marker.length);
-    if (end === -1) { out += text.slice(pos); break; }
+    const hit = text.indexOf(marker, pos), end = hit < 0 ? -1 : text.indexOf("\uE001", hit + marker.length);
+    if (end < 0) return out + text.slice(pos);
     const idx = Number(text.slice(hit + marker.length, end));
     out += text.slice(pos, hit) + (Number.isInteger(idx) && idx >= 0 && idx < spans.length ? spans[idx] : text.slice(hit, end + 1));
     pos = end + 1;
@@ -2584,347 +2244,166 @@ function restoreCodeSpans(text, spans, marker) {
   return out;
 }
 
-function buildBracketCloseMap(chunk) {
-  const closeOf = Object.create(null);
-  const stack = [];
-  for (let i = 0; i < chunk.length; i++) {
-    const ch = chunk[i];
-    if (ch === "\\") { i++; continue; }
-    if (ch === "[") stack.push(i);
-    else if (ch === "]" && stack.length > 0) closeOf[stack.pop()] = i;
-  }
-  return closeOf;
-}
-
-const unescapeMarkdown = value => String(value).replace(/\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~ ])/g, "$1");
-
-function parseParenTarget(chunk, parenPos) {
-  if (chunk[parenPos] !== "(") return null;
-  let p = parenPos + 1;
-  const skipWs = () => {
-    while (p < chunk.length && (chunk[p] === " " || chunk[p] === "\t")) p++;
-    if (chunk[p] === "\n") {
-      p++;
-      while (p < chunk.length && (chunk[p] === " " || chunk[p] === "\t")) p++;
-    }
-  };
-  skipWs();
-  let rawDest = "", target = "";
-  if (chunk[p] === "<") {
-    const angleStart = p++;
-    while (p < chunk.length) {
-      if (chunk[p] === "\\" && p + 1 < chunk.length) { p += 2; continue; }
-      if (chunk[p] === ">" ) break;
-      if (chunk[p] === "<" || chunk[p] === "\n") return null;
-      p++;
-    }
-    if (chunk[p] !== ">") return null;
-    rawDest = chunk.slice(angleStart, p + 1);
-    target = unescapeMarkdown(chunk.slice(angleStart + 1, p).trim());
-    p++;
+function parseParenTarget(ch, at) {
+  if (ch[at] !== "(") return null;
+  let p = at + 1, rawDest = "", target = "", title = null;
+  const ws = () => { while (p < ch.length && (ch[p] === " " || ch[p] === "\t")) p++; if (ch[p] === "\n") { p++; while (p < ch.length && (ch[p] === " " || ch[p] === "\t")) p++; } };
+  ws();
+  if (ch[p] === "<") {
+    const s = p++;
+    while (p < ch.length && ch[p] !== ">") { if (ch[p] === "\\" && p + 1 < ch.length) p += 2; else if (ch[p] === "<" || ch[p] === "\n") return null; else p++; }
+    if (ch[p] !== ">") return null;
+    rawDest = ch.slice(s, ++p); target = unesc(rawDest.slice(1, -1).trim());
   } else {
-    const destStart = p;
-    let depth = 0;
-    while (p < chunk.length) {
-      const ch = chunk[p];
-      if (ch === "\\" && p + 1 < chunk.length) { p += 2; continue; }
-      if (ch === "(") { depth++; p++; continue; }
-      if (ch === ")") {
-        if (depth === 0) break;
-        depth--; p++; continue;
-      }
-      if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n") break;
-      const code = chunk.charCodeAt(p);
-      if (code < 0x20 || code === 0x7f) return null;
+    const s = p; let d = 0;
+    while (p < ch.length) {
+      const c = ch[p];
+      if (c === "\\" && p + 1 < ch.length) { p += 2; continue; }
+      if (c === "(") d++;
+      else if (c === ")") { if (!d) break; d--; }
+      else if (c <= " " || c === "\x7f") { if (" \t\r\n".includes(c)) break; return null; }
       p++;
     }
-    if (depth !== 0) return null;
-    rawDest = chunk.slice(destStart, p);
-    target = unescapeMarkdown(rawDest);
+    if (d) return null;
+    rawDest = ch.slice(s, p); target = unesc(rawDest);
   }
-  const beforeWs = p;
-  skipWs();
-  const hadWs = p > beforeWs;
-  let title = null;
-  if (p < chunk.length && chunk[p] !== ")") {
-    if (!hadWs) return null;
-    const open = chunk[p];
-    if (open !== '"' && open !== "'" && open !== "(") return null;
-    const close = open === "(" ? ")" : open;
-    p++;
-    const titleStart = p;
-    while (p < chunk.length) {
-      if (chunk[p] === "\\" && p + 1 < chunk.length) { p += 2; continue; }
-      if (chunk[p] === close) break;
-      if (open === "(" && chunk[p] === "(") return null;
-      p++;
-    }
-    if (chunk[p] !== close) return null;
-    title = unescapeMarkdown(chunk.slice(titleStart, p));
-    p++;
-    skipWs();
+  const bWs = p; ws();
+  if (p < ch.length && ch[p] !== ")") {
+    const op = ch[p], cl = op === "(" ? ")" : op;
+    if (p === bWs || !`"'(`.includes(op)) return null;
+    const ts = ++p;
+    while (p < ch.length && ch[p] !== cl) { if (ch[p] === "\\" && p + 1 < ch.length) p += 2; else if (op === "(" && ch[p] === "(") return null; else p++; }
+    if (ch[p] !== cl) return null;
+    title = unesc(ch.slice(ts, p++)); ws();
   }
-  if (chunk[p] !== ")") return null;
-  return { rawDest, target, title, end: p + 1 };
-}
-
-function stripFrontMatter(yaml) {
-  const entries = [];
-  for (const line of yaml.split(/\r?\n/)) {
-    const key = /^([^\s#-][^:]*?)\s*:(?:\s|$)/.exec(line)?.[1]?.replace(/^(["'])(.*)\1$/, "$2");
-    if (key !== undefined || !entries.length) entries.push({ key: key ?? null, lines: [line] });
-    else entries.at(-1).lines.push(line);
-  }
-  const kept = [], removed = [];
-  for (const entry of entries) {
-    if (entry.key !== null && suiteKey(entry.key)) removed.push(entry.key);
-    else kept.push(...entry.lines);
-  }
-  return { yaml: kept.join("\n").trim() ? kept.join("\n") : "", removed };
-}
-const FENCE_OPEN = /^\s{0,3}(`{3,}|~{3,})/;
-const COMMENT_MARKS = Object.freeze([["%%", "%%"], ["<!--", "-->"]]);
-
-function closesFence(line, fence) {
-  const marker = FENCE_OPEN.exec(line)?.[1];
-  return Boolean(marker && marker[0] === fence[0] && marker.length >= fence.length && /^\s{0,3}[`~]+\s*$/.test(line));
-}
-
-function commentFreeLine(line, startsInComment, report) {
-  let rest = line, kept = "", open = startsInComment || "";
-  while (rest) {
-    if (open) {
-      const close = rest.indexOf(open);
-      if (close === -1) return { kept, open };
-      rest = rest.slice(close + open.length);
-      open = "";
-      continue;
-    }
-    const masked = maskCodeSpans(rest);
-    let start = -1, mark = null;
-    for (const pair of COMMENT_MARKS) {
-      const at = masked.text.indexOf(pair[0]);
-      if (at !== -1 && (start === -1 || at < start)) { start = at; mark = pair; }
-    }
-    if (start === -1) return { kept: kept + rest, open: "" };
-    report.comments++;
-    kept += restoreCodeSpans(masked.text.slice(0, start), masked.spans, masked.marker);
-    rest = restoreCodeSpans(masked.text.slice(start + mark[0].length), masked.spans, masked.marker);
-    open = mark[1];
-  }
-  return { kept, open };
+  return ch[p] === ")" ? { rawDest, target, title, end: p + 1 } : null;
 }
 
 function splitPage(body, report) {
-  const parts = [];
-  let lines = [], pending = "", fence = null, inComment = false, code = false;
-  const flush = () => {
-    if (pending) { lines.push(pending); pending = ""; }
-    if (lines.length) parts.push({ code, text: lines.join("\n") });
-    lines = [];
-  };
+  const parts = [], MARKS = [["%%", "%%"], ["<!--", "-->"]];
+  let lines = [], pending = "", fence = null, open = "", code = false;
+  const flush = () => { if (pending) { lines.push(pending); pending = ""; } if (lines.length) parts.push({ code, text: lines.join("\n") }); lines = []; };
   for (const line of body.split("\n")) {
-    if (fence) {
-      lines.push(line);
-      if (closesFence(line, fence)) { flush(); fence = null; code = false; }
-      continue;
+    if (fence) { lines.push(line); if (isFenceClose(line, fence)) { flush(); fence = null; code = false; } continue; }
+    const op = open ? null : parseFenceOpen(line);
+    if (op) { flush(); fence = op; code = true; lines.push(line); continue; }
+    let rest = line;
+    while (rest) {
+      if (open) { const cl = rest.indexOf(open); if (cl < 0) { rest = ""; break; } rest = rest.slice(cl + open.length); open = ""; continue; }
+      const m = maskCodeSpans(rest);
+      let s = -1, pair = null;
+      for (const mk of MARKS) { const at = m.text.indexOf(mk[0]); if (at >= 0 && (s < 0 || at < s)) { s = at; pair = mk; } }
+      if (s < 0) { pending += rest; break; }
+      report.comments++;
+      pending += restoreCodeSpans(m.text.slice(0, s), m.spans, m.marker);
+      rest = restoreCodeSpans(m.text.slice(s + pair[0].length), m.spans, m.marker);
+      open = pair[1];
     }
-    const marker = inComment ? null : FENCE_OPEN.exec(line)?.[1];
-    if (marker) {
-      flush();
-      fence = marker; code = true;
-      lines.push(line);
-      continue;
-    }
-    const { kept, open } = commentFreeLine(line, inComment, report);
-    pending += kept;
-    inComment = open;
     if (!open) { lines.push(pending); pending = ""; }
   }
   flush();
   return parts;
 }
-const baseName = target => decodeURIComponentSafe(String(target).split("#")[0].split("|")[0].split("/").pop().trim());
-function decodeURIComponentSafe(value) { try { return decodeURIComponent(value); } catch { return value; } }
-function wikiText(inner) {
-  const [target, alias] = inner.split("|");
-  if (alias !== undefined && alias.trim()) return alias.trim();
-  const [page, ...headings] = target.split("#");
-  const name = page.trim() ? page.trim().split("/").pop().replace(/\.md$/i, "") : "";
-  return [name, ...headings.map(part => part.trim()).filter(Boolean)].filter(Boolean).join(" > ");
-}
 
-
-function rewriteChunk(chunk, report, stripAllTargets = false) {
-  const closeOf = buildBracketCloseMap(chunk);
-  const attachment = name => { report.attachments.push(name); return `(attachment: ${name})`; };
+function rewriteChunk(ch, report, stripAll = false) {
+  const closeOf = Object.create(null), stk = [];
+  for (let i = 0; i < ch.length; i++) { if (ch[i] === "\\") i++; else if (ch[i] === "[") stk.push(i); else if (ch[i] === "]" && stk.length) closeOf[stk.pop()] = i; }
+  const att = n => { report.attachments.push(n); return `(attachment: ${n})`; };
   let out = "", i = 0;
-  while (i < chunk.length) {
-    if (!isEscaped(chunk, i)) {
-      if (chunk.startsWith("![[", i)) {
-        const close = chunk.indexOf("]]", i + 3);
-        if (close !== -1 && !chunk.slice(i + 3, close).includes("\n")) {
-          out += attachment(baseName(chunk.slice(i + 3, close)));
-          i = close + 2;
-          continue;
-        }
-      }
-      if (chunk.startsWith("[[", i)) {
-        const close = chunk.indexOf("]]", i + 2);
-        if (close !== -1 && !chunk.slice(i + 2, close).includes("\n")) {
-          report.links++;
-          out += wikiText(chunk.slice(i + 2, close));
-          i = close + 2;
-          continue;
-        }
-      }
-      if (chunk[i] === "!" && chunk[i + 1] === "[" && chunk[i + 2] !== "[") {
-        const close = closeOf[i + 1];
-        if (close !== undefined && chunk[close + 1] === "(") {
-          const parsed = parseParenTarget(chunk, close + 1);
-          if (parsed) {
-            if (externalTarget(parsed.target)) out += stripAllTargets ? chunk.slice(i + 2, close) : chunk.slice(i, parsed.end);
-            else out += attachment(baseName(parsed.target));
-            i = parsed.end;
-            continue;
+  while (i < ch.length) {
+    if (!isEscaped(ch, i)) {
+      if (ch.startsWith("![[", i) || ch.startsWith("[[", i)) {
+        const emb = ch[i] === "!", len = emb ? 3 : 2, cl = ch.indexOf("]]", i + len);
+        if (cl > 0 && !ch.slice(i + len, cl).includes("\n")) {
+          const inner = ch.slice(i + len, cl);
+          if (emb) out += att(baseName(inner));
+          else {
+            report.links++;
+            const [tgt, alias] = inner.split("|");
+            if (alias?.trim()) out += alias.trim();
+            else { const [pg, ...hs] = tgt.split("#"); out += [pg.trim().split("/").pop().replace(/\.md$/i, ""), ...hs.map(x => x.trim())].filter(Boolean).join(" > "); }
           }
+          i = cl + 2; continue;
         }
       }
-      if (chunk[i] === "[" && chunk[i + 1] !== "[" && !(i > 0 && chunk[i - 1] === "!" && !isEscaped(chunk, i - 1))) {
-        const close = closeOf[i];
-        if (close !== undefined && chunk[close + 1] === "(") {
-          const parsed = parseParenTarget(chunk, close + 1);
-          if (parsed) {
-            let label = rewriteChunk(chunk.slice(i + 1, close), report, stripAllTargets);
-            const cardTitle = parsed.title === "card" || parsed.title === "nocard";
-            if (cardTitle) {
-              report.cardTitles++;
-              label = label.replace(/(?<!\\)\|\d{2,4}$/, "");
-            }
-            if (externalTarget(parsed.target) || parsed.target.startsWith("#")) {
-              if (stripAllTargets) out += label;
-              else if (cardTitle) out += `[${label}](${parsed.rawDest})`;
-              else out += `[${label}${chunk.slice(close, parsed.end)}`;
-            } else {
-              report.links++;
-              out += label;
-            }
-            i = parsed.end;
-            continue;
+      const isImg = ch[i] === "!" && ch[i + 1] === "[" && ch[i + 2] !== "[";
+      const isLnk = !isImg && ch[i] === "[" && ch[i + 1] !== "[" && !(i > 0 && ch[i - 1] === "!" && !isEscaped(ch, i - 1));
+      if (isImg || isLnk) {
+        const cl = closeOf[isImg ? i + 1 : i], parsed = cl !== undefined && ch[cl + 1] === "(" ? parseParenTarget(ch, cl + 1) : null;
+        if (parsed) {
+          if (isImg) out += extTarget(parsed.target) ? (stripAll ? ch.slice(i + 2, cl) : ch.slice(i, parsed.end)) : att(baseName(parsed.target));
+          else {
+            let lbl = rewriteChunk(ch.slice(i + 1, cl), report, stripAll);
+            const card = parsed.title === "card" || parsed.title === "nocard";
+            if (card) { report.cardTitles++; lbl = lbl.replace(/(?<!\\)\|\d{2,4}$/, ""); }
+            if (extTarget(parsed.target) || parsed.target.startsWith("#")) out += stripAll ? lbl : card ? `[${lbl}](${parsed.rawDest})` : `[${lbl}${ch.slice(cl, parsed.end)}`;
+            else { report.links++; out += lbl; }
           }
+          i = parsed.end; continue;
         }
       }
     }
-    out += chunk[i++];
+    out += ch[i++];
   }
   return out;
 }
 
-const ATTRIBUTES = {
-  href: /(?:^|\s)href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i,
-  data: /(?:^|\s)data\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i,
-  src: /(?:^|\s)src\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i,
-};
-function attributeOf(attributes, name) {
-  const match = ATTRIBUTES[name].exec(attributes);
-  return match ? (match[1] ?? match[2] ?? match[3] ?? "") : null;
-}
-
-const vaultTarget = value => typeof value === "string" && value.trim() !== "" && !value.trim().startsWith("#") && !externalTarget(value.trim());
-
-function rewriteHtml(text, report) {
-  if (!text.includes("<")) return text;
-  return text
-    .replace(HTML_LINK, (whole, attributes, inner) => {
-      if (!vaultTarget(attributeOf(attributes, "href"))) return whole;
-      report.links++;
-      return inner;
-    })
-    .replace(HTML_SOURCE, (whole, tag, attributes) => {
-      const source = attributeOf(attributes, tag.toLowerCase() === "object" ? "data" : "src");
-      if (!vaultTarget(source)) return whole;
-      const name = baseName(source.trim());
-      report.attachments.push(name);
-      return `(attachment: ${name})`;
-    });
-}
-
-function dropReferenceDefinitions(text, report) {
-  if (!text.includes("]:")) return text;
-  return text.split("\n").filter(line => {
-    const match = REFERENCE_DEFINITION.exec(line);
-    if (!match) return true;
-    const target = unescapeMarkdown((match[1] ?? match[2] ?? "").trim());
-    if (externalTarget(target) || target.startsWith("#")) return true;
-    report.links++;
-    return false;
-  }).join("\n");
-}
+function attrOf(attrs, name) { const m = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, "i").exec(attrs); return m ? (m[1] ?? m[2] ?? m[3] ?? "") : null; }
 
 function transformProse(text, report) {
   const masked = maskCodeSpans(text);
-  const chunks = rewriteHtml(dropReferenceDefinitions(masked.text, report), report).split(/(\n[ \t]*\n)/);
+  let src = masked.text.includes("]:") ? masked.text.split("\n").filter(l => {
+    const m = REF_DEF.exec(l);
+    if (!m) return true;
+    const tgt = unesc((m[1] ?? m[2] ?? "").trim());
+    if (extTarget(tgt) || tgt.startsWith("#")) return true;
+    report.links++; return false;
+  }).join("\n") : masked.text;
+  if (src.includes("<")) {
+    src = src.replace(HTML_LINK, (w, a, inner) => (vaultTarget(attrOf(a, "href")) ? (report.links++, inner) : w))
+      .replace(HTML_SRC, (w, tag, a) => { const s = attrOf(a, tag.toLowerCase() === "object" ? "data" : "src"); if (!vaultTarget(s)) return w; const n = baseName(s.trim()); report.attachments.push(n); return `(attachment: ${n})`; });
+  }
+  const chunks = src.split(/(\n[ \t]*\n)/);
   for (let c = 0; c < chunks.length; c += 2) chunks[c] = rewriteChunk(chunks[c], report);
-  const out = chunks.join("").replace(BARE_VAULT_URL, () => { report.links++; return ""; }).replace(/\n{3,}/g, "\n\n");
-  return restoreCodeSpans(out, masked.spans, masked.marker);
+  return restoreCodeSpans(chunks.join("").replace(BARE_VAULT, () => { report.links++; return ""; }).replace(/\n{3,}/g, "\n\n"), masked.spans, masked.marker);
 }
 
 function prepare(raw) {
-  const source = String(raw || "").replace(/\r\n/g, "\n");
-  const report = { keys: [], comments: 0, cardTitles: 0, links: 0, attachments: [] };
+  const source = String(raw || "").replace(/\r\n/g, "\n"), report = { keys: [], comments: 0, cardTitles: 0, links: 0, attachments: [] };
+  const split = splitFrontmatter(source, null);
   let front = "", body = source;
-  const match = parseFrontmatterBlock(source);
-  if (match) {
-    const { yaml, removed } = stripFrontMatter(match.yaml);
-    report.keys = removed; front = yaml ? `---\n${yaml}\n---\n` : ""; body = source.slice(match.bodyStart);
+  if (split.hasFrontmatter) {
+    const entries = [], kept = [];
+    for (const line of split.frontmatter.split(/\r?\n/)) {
+      const k = /^([^\s#-][^:]*?)\s*:(?:\s|$)/.exec(line)?.[1]?.replace(/^(["'])(.*)\1$/, "$2");
+      if (k !== undefined || !entries.length) entries.push({ k: k ?? null, lines: [line] }); else entries.at(-1).lines.push(line);
+    }
+    for (const e of entries) if (e.k !== null && (SUITE_KEYS.has(e.k) || /^orbit_/i.test(e.k))) report.keys.push(e.k); else kept.push(...e.lines);
+    const y = kept.join("\n");
+    front = y.trim() ? `---\n${y}\n---\n` : ""; body = split.body;
   }
-  const text = splitPage(body, report).map(part => (part.code ? part.text : transformProse(part.text, report))).join("\n");
+  const text = splitPage(body, report).map(p => (p.code ? p.text : transformProse(p.text, report))).join("\n");
   const joined = front ? `${front}${text.startsWith("\n") ? "" : "\n"}${text}` : text.replace(/^\n+/, "");
   return { text: `${joined.replace(/\s+$/, "")}\n`, removed: report };
 }
-const textHash = text => createHash("sha256").update(String(text), "utf8").digest("hex").slice(0, 12);
-function slug(name) {
-  const value = String(name || "").replace(/\.md$/i, "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 60).replace(/-+$/, "");
-  return value || "page";
-}
-const stamp = (date = new Date()) => `${date.getFullYear()}${String(date.getMonth() + 1).padStart(2, "0")}${String(date.getDate()).padStart(2, "0")}`;
-function branchCandidates(name, date = new Date()) {
-  const first = `${BRANCH_PREFIX}${slug(name)}-${stamp(date)}`;
-  return [first, ...Array.from({ length: MAX_SUFFIX - 1 }, (_, index) => `${first}-${index + 2}`)];
-}
-function targetPath(value) {
-  const path = String(value || "").trim().replace(/^\/+/, "");
-  if (!path || path.length > 255 || /[\\\u0000-\u001f\u007f]/.test(path) || !/\.md$/i.test(path)) return null;
-  return path.split("/").every(part => part && part === part.trim() && part !== "." && part !== "..") ? path : null;
-}
-function pageLanguage(raw) {
-  const source = String(raw || "").replace(/\r\n/g, "\n"), front = parseFrontmatterBlock(source);
-  const dummy = { keys: [], comments: 0, cardTitles: 0, links: 0, attachments: [] };
-  const body = splitPage(front ? source.slice(front.bodyStart) : source, dummy).filter(part => !part.code).map(part => part.text).join("\n");
-  const masked = maskCodeSpans(body);
-  const cleaned = rewriteChunk(masked.text, dummy, true)
-    .replace(/\uE000[^\uE001]*\uE001/g, " ")
-    .replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, " ");
-  const han = (cleaned.match(/\p{Script=Han}/gu) || []).length, words = (cleaned.match(/\p{Script=Latin}+/gu) || []).length;
-  return han > words ? "zh-CN" : "en-US";
-}
-const defaultTarget = (docs, fileName, raw = "") => targetPath(`${docs ? String(docs).replace(/\/+$/, "") : `docs/human/${pageLanguage(raw)}`}/${String(fileName).replace(/\.md$/i, "")}.md`);
-const publishedValue = ({ repo, path, hash, pr }) => `${repo}:${path}@${hash}#${pr}`;
-function carriesPublished(plugin, file, raw) {
-  if (Object.hasOwn(plugin.frontmatterOf(file) || {}, PROPERTY)) return true;
-  const front = parseFrontmatterBlock(String(raw || "").replace(/\r\n/g, "\n"));
-  return Boolean(front && /^orbit_published[ \t]*:/m.test(front.yaml));
-}
-function parsePublished(value) {
-  const match = /^([A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}):(.+)@([0-9a-f]{12})#(\d+)$/.exec(String(value || ""));
-  return match ? { repo: match[1], path: match[2], hash: match[3], pr: Number(match[4]) } : null;
-}
 
-async function openDocsPulls(client, repo, viewer) {
-  const pulls = await client.openPulls(repo);
-  return pulls.filter(pull => pull?.user?.login?.toLowerCase() === String(viewer).toLowerCase() && String(pull?.head?.ref || "").startsWith(BRANCH_PREFIX)
-    && (!pull.head.repo || pull.head.repo.full_name === repo));
-}
+const textHash = s => createHash("sha256").update(String(s), "utf8").digest("hex").slice(0, 12);
+const branchCandidates = (name, d = new Date()) => {
+  const sl = String(name || "").replace(/\.md$/i, "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 60).replace(/-+$/, "") || "page";
+  const first = `${BRANCH_PREFIX}${sl}-${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
+  return [first, ...Array.from({ length: 19 }, (_, i) => `${first}-${i + 2}`)];
+};
+const targetPath = v => { const p = String(v || "").trim().replace(/^\/+/, ""); return p && p.length <= 255 && !/[\\\u0000-\u001f\u007f]/.test(p) && /\.md$/i.test(p) && p.split("/").every(x => x && x === x.trim() && x !== "." && x !== "..") ? p : null; };
+const defaultTarget = (docs, fileName, raw = "") => {
+  const dummy = { keys: [], comments: 0, cardTitles: 0, links: 0, attachments: [] };
+  const body = splitPage(splitFrontmatter(String(raw || "").replace(/\r\n/g, "\n"), null).body, dummy).filter(p => !p.code).map(p => p.text).join("\n");
+  const cleaned = rewriteChunk(maskCodeSpans(body).text, dummy, true).replace(/\uE000[^\uE001]*\uE001/g, " ").replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, " ");
+  const lang = (cleaned.match(/\p{Script=Han}/gu) || []).length > (cleaned.match(/\p{Script=Latin}+/gu) || []).length ? "zh-CN" : "en-US";
+  return targetPath(`${docs ? String(docs).replace(/\/+$/, "") : `docs/human/${lang}`}/${String(fileName).replace(/\.md$/i, "")}.md`);
+};
+const parsePublished = v => { const m = /^([A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}):(.+)@([0-9a-f]{12})#(\d+)$/.exec(String(v || "")); return m ? { repo: m[1], path: m[2], hash: m[3], pr: Number(m[4]) } : null; };
+const openDocsPulls = async (client, repo, viewer) => (await client.openPulls(repo)).filter(p => p?.user?.login?.toLowerCase() === String(viewer).toLowerCase() && String(p?.head?.ref || "").startsWith(BRANCH_PREFIX) && (!p.head.repo || p.head.repo.full_name === repo));
+
 function refusal(plugin, file) {
   if (!file || file.extension !== "md") return t("Only Markdown pages can be published.");
   if (!plugin.projectOf(file.path)) return t("This page is not inside a project folder bound to a repository.");
@@ -2932,198 +2411,138 @@ function refusal(plugin, file) {
   const denied = plugin.editRefusal?.(file.path);
   if (denied) {
     if (denied.pending) return t("Waiting for Orbit Identity to verify edit permissions on this page.");
-    const owners = (denied.owners || []).map(login => `@${login}`).join(language() === "en" ? ", " : "\u3001");
+    const owners = (denied.owners || []).map(l => `@${l}`).join(language() === "en" ? ", " : "\u3001");
     return owners ? t("You cannot edit this page, so you cannot publish it. In charge: {owners}.", { owners }) : t("You cannot edit this page, so you cannot publish it.");
   }
-  if (!plugin.connected()) return t("Connect GitHub first.");
-  return null;
+  return plugin.connected() ? null : t("Connect GitHub first.");
 }
-const publishing = new Set();
-const openDialogs = new Map();
 
-const encodePathSegments = path => String(path).split("/").map(encodeURIComponent).join("/");
-
-async function takenBranches(client, repo, candidates) {
+async function freeBranch(client, repo, cands) {
   try {
-    const answer = await client.conditional(client.url(`${client.repoPath(repo)}/git/matching-refs/heads/${encodePathSegments(candidates[0])}`));
-    if (!Array.isArray(answer?.body)) return null;
-    return new Set(answer.body.map(entry => String(entry?.ref || "").replace(/^refs\/heads\//, "")));
-  } catch {
-    return null;
-  }
-}
-
-async function freeBranch(client, repo, candidates) {
-  const taken = await takenBranches(client, repo, candidates);
-  if (taken) return candidates.find(name => !taken.has(name)) || "";
-  for (const candidate of candidates) if (!(await client.ref(repo, candidate))) return candidate;
+    const ans = await client.conditional(client.url(`${client.repoPath(repo)}/git/matching-refs/heads/${cands[0].split("/").map(encodeURIComponent).join("/")}`));
+    if (Array.isArray(ans?.body)) { const taken = new Set(ans.body.map(e => String(e?.ref || "").replace(/^refs\/heads\//, ""))); return cands.find(n => !taken.has(n)) || ""; }
+  } catch {}
+  for (const c of cands) if (!(await client.ref(repo, c))) return c;
   return "";
 }
 
 async function publishPage(plugin, file, { target, pull = null, onStep = null }) {
-  const problem = refusal(plugin, file);
-  if (problem) throw new Error(problem);
+  const prob = refusal(plugin, file);
+  if (prob) throw new Error(prob);
   const path = targetPath(target);
   if (!path) throw new Error(t("Choose a repository path that ends in .md."));
   if (publishing.has(file.path)) throw new Error(t("This page is being published already."));
   publishing.add(file.path);
-  try { return await publishOnce(plugin, file, path, pull, onStep); }
-  finally { publishing.delete(file.path); }
-}
-
-async function publishOnce(plugin, file, path, pull, onStep) {
-  const project = plugin.projectOf(file.path), repo = project.repo, client = await plugin.client();
-  if (!client) throw new Error(t("Connect GitHub first."));
-  const tell = text => { try { onStep?.(text); } catch { return; } };
-  const raw = await plugin.app.vault.read(file), { text } = prepare(raw);
-  let step = t("the branch"), branch = pull?.head?.ref || "", createdBranch = "", pullCreated = false;
-  const fail = error => { throw new Error(t("Publishing stopped at {step} on branch {branch}: {reason}", { step, branch: branch || "\u2014", reason: error?.message || String(error) })); };
   try {
-    let into, existing;
-    if (pull) {
-      tell(t("Checking the pull request\u2026"));
-      const [info, mine, current] = await Promise.all([client.repo(repo), openDocsPulls(client, repo, plugin.connection.state().login), client.getContent(repo, path, branch)]);
-      into = String(info?.default_branch || "main");
-      if (!mine.some(item => item.number === pull.number && item.head?.ref === branch)) throw new Error(t("That pull request is no longer open."));
-      existing = current;
-    } else {
-      tell(t("Creating the branch\u2026"));
-      const candidates = branchCandidates(file.basename);
-      const [info, free] = await Promise.all([client.repo(repo), freeBranch(client, repo, candidates)]);
-      into = String(info?.default_branch || "main");
-      if (!free) throw new Error(t("Every branch name for today is taken."));
-      const head = await client.ref(repo, into);
-      if (!head) throw new Error(t("The default branch was not found."));
-      branch = free;
-      const [, current] = await Promise.all([client.createRef(repo, branch, head), client.getContent(repo, path, head)]);
-      createdBranch = branch;
-      existing = current;
+    const repo = plugin.projectOf(file.path).repo, client = await plugin.client();
+    if (!client) throw new Error(t("Connect GitHub first."));
+    const tell = s => { try { onStep?.(s); } catch {} }, raw = await plugin.app.vault.read(file), { text } = prepare(raw);
+    let step = t("the branch"), branch = pull?.head?.ref || "", createdBranch = "", pullCreated = false;
+    try {
+      let into, existing;
+      if (pull) {
+        tell(t("Checking the pull request\u2026"));
+        const [info, mine, cur] = await Promise.all([client.repo(repo), openDocsPulls(client, repo, plugin.connection.state().login), client.getContent(repo, path, branch)]);
+        into = String(info?.default_branch || "main"); existing = cur;
+        if (!mine.some(i => i.number === pull.number && i.head?.ref === branch)) throw new Error(t("That pull request is no longer open."));
+      } else {
+        tell(t("Creating the branch\u2026"));
+        const [info, free] = await Promise.all([client.repo(repo), freeBranch(client, repo, branchCandidates(file.basename))]);
+        into = String(info?.default_branch || "main");
+        if (!free) throw new Error(t("Every branch name for today is taken."));
+        const head = await client.ref(repo, into);
+        if (!head) throw new Error(t("The default branch was not found."));
+        branch = free;
+        [, existing] = await Promise.all([client.createRef(repo, branch, head), client.getContent(repo, path, head)]);
+        createdBranch = branch;
+      }
+      step = t("the file"); tell(t("Uploading the page\u2026"));
+      await client.putContent(repo, path, { message: `docs: publish ${path}`, text, branch, sha: existing?.sha });
+      let number = pull?.number, url = pull?.html_url || "";
+      if (!pull) {
+        step = t("the pull request"); tell(t("Opening the pull request\u2026"));
+        const cr = await client.createPull(repo, { title: `docs: ${file.basename}`, head: branch, base: into, body: "Published from the team vault with Orbit Projects." });
+        number = cr?.number; url = cr?.html_url || "";
+        if (!Number.isInteger(number)) throw new Error(t("GitHub answered with an error."));
+        pullCreated = true;
+      }
+      step = t("the publication record"); tell(t("Recording the publication\u2026"));
+      let hash = textHash(text);
+      if (Object.hasOwn(plugin.frontmatterOf(file) || {}, PROPERTY) || /^orbit_published[ \t]*:/m.test(splitFrontmatter(raw.replace(/\r\n/g, "\n"), null).frontmatter)) {
+        await plugin.app.fileManager.processFrontMatter(file, fm => { delete fm[PROPERTY]; });
+        hash = textHash(prepare(await plugin.app.vault.read(file)).text);
+      }
+      const { record } = await publications().recordPublication(plugin, { by: plugin.connection.state().login, page: file.path, repo, path, hash, pr: number });
+      return { repo, path, branch, pr: number, url, value: `${record.repo}:${record.path}@${record.hash}#${record.pr}`, record };
+    } catch (e) {
+      if (createdBranch && !pullCreated) try { await client.deleteRef(repo, createdBranch); } catch (ce) { plugin.logger?.warn?.("projects.publish-cleanup-failed", { code: typeof ce?.code === "string" ? ce.code : ce?.name || "error" }); }
+      throw new Error(t("Publishing stopped at {step} on branch {branch}: {reason}", { step, branch: branch || "\u2014", reason: e?.message || String(e) }));
     }
-    step = t("the file");
-    tell(t("Uploading the page\u2026"));
-    await client.putContent(repo, path, { message: `docs: publish ${path}`, text, branch, sha: existing?.sha });
-    let number = pull?.number, url = pull?.html_url || "";
-    if (!pull) {
-      step = t("the pull request");
-      tell(t("Opening the pull request\u2026"));
-      const created = await client.createPull(repo, { title: `docs: ${file.basename}`, head: branch, base: into, body: "Published from the team vault with Orbit Projects." });
-      number = created?.number; url = created?.html_url || "";
-      if (!Number.isInteger(number)) throw new Error(t("GitHub answered with an error."));
-      pullCreated = true;
-    }
-    step = t("the publication record");
-    tell(t("Recording the publication\u2026"));
-    let hash = textHash(text);
-    if (carriesPublished(plugin, file, raw)) {
-      await plugin.app.fileManager.processFrontMatter(file, frontmatter => { delete frontmatter[PROPERTY]; });
-      hash = textHash(prepare(await plugin.app.vault.read(file)).text);
-    }
-    const { record } = await publications().recordPublication(plugin, { by: plugin.connection.state().login, page: file.path, repo, path, hash, pr: number });
-    return { repo, path, branch, pr: number, url, value: publishedValue(record), record };
-  } catch (error) {
-    if (createdBranch && !pullCreated) {
-      try { await client.deleteRef(repo, createdBranch); } catch (cleanupError) { plugin.logger?.warn?.("projects.publish-cleanup-failed", { code: typeof cleanupError?.code === "string" ? cleanupError.code : cleanupError?.name || "error" }); }
-    }
-    return fail(error);
-  }
-}
-
-async function previousPublication(plugin, file, project) {
-  let record = null;
-  try { record = (await publications().latestPublications(plugin)).get(file.path) || null; } catch { record = null; }
-  const published = record ? publications().publicationInfo(record) : parsePublished(plugin.frontmatterOf(file)?.[PROPERTY]);
-  return published && published.repo.toLowerCase() === String(project.repo).toLowerCase() ? published : null;
+  } finally { publishing.delete(file.path); }
 }
 
 async function openPublishDialog(plugin, file) {
-  const { Notice, Setting } = require("obsidian");
-  const problem = refusal(plugin, file);
-  if (problem) { new Notice(problem); return null; }
+  const { Notice, Setting } = require("obsidian"), prob = refusal(plugin, file);
+  if (prob) { new Notice(prob); return null; }
   if (openDialogs.has(file.path)) return openDialogs.get(file.path)?.modal || null;
   openDialogs.set(file.path, null);
   let raw;
-  try { raw = await plugin.app.vault.read(file); }
-  catch (error) { openDialogs.delete(file.path); throw error; }
-  const { dialog } = __orbitUse("orbit-core/ui/structures.js");
-  const kit = __orbitUse("orbit-core/collab/ui-kit.js");
-  const project = plugin.projectOf(file.path);
-  const { removed } = prepare(raw);
-  const previous = await previousPublication(plugin, file, project);
-  let target = previous?.path || defaultTarget(project.docs, file.basename, raw) || "";
-  let choice = "", pulls = null, loading = null, dropdown = null, retry = null;
+  try { raw = await plugin.app.vault.read(file); } catch (e) { openDialogs.delete(file.path); throw e; }
+  const { dialog } = __orbitUse("orbit-core/ui/structures.js"), kit = __orbitUse("orbit-core/collab/ui-kit.js"), project = plugin.projectOf(file.path), { removed } = prepare(raw);
+  let rec = null; try { rec = (await publications().latestPublications(plugin)).get(file.path) || null; } catch {}
+  const prevRaw = rec ? publications().publicationInfo(rec) : parsePublished(plugin.frontmatterOf(file)?.[PROPERTY]);
+  const prev = prevRaw && prevRaw.repo.toLowerCase() === String(project.repo).toLowerCase() ? prevRaw : null;
+  let target = prev?.path || defaultTarget(project.docs, file.basename, raw) || "", choice = "", pulls = null, loading = null, dropdown = null, retry = null;
 
-  function fillPulls() {
+  const fill = () => {
     if (!dropdown) return;
-    const select = dropdown.selectEl;
-    select.replaceChildren();
+    dropdown.selectEl.replaceChildren();
     dropdown.addOption("", t("New branch and pull request"));
-    if (Array.isArray(pulls)) for (const pull of pulls) dropdown.addOption(String(pull.number), `#${pull.number} ${pull.title} (${pull.head.ref})`);
-    else if (pulls === null) dropdown.addOption("loading", t("Loading your open pull requests\u2026"));
-    else dropdown.addOption("failed", t("Your open pull requests could not be loaded."));
-    for (const option of select.querySelectorAll?.("option") || []) if (option.value === "loading" || option.value === "failed") option.disabled = true;
-    dropdown.setValue(Array.isArray(pulls) && pulls.some(pull => String(pull.number) === choice) ? choice : "");
+    if (Array.isArray(pulls)) for (const p of pulls) dropdown.addOption(String(p.number), `#${p.number} ${p.title} (${p.head.ref})`);
+    else dropdown.addOption(pulls === null ? "loading" : "failed", t(pulls === null ? "Loading your open pull requests\u2026" : "Your open pull requests could not be loaded."));
+    for (const o of dropdown.selectEl.querySelectorAll?.("option") || []) if (o.value === "loading" || o.value === "failed") o.disabled = true;
+    dropdown.setValue(Array.isArray(pulls) && pulls.some(p => String(p.number) === choice) ? choice : "");
     if (retry) retry.hidden = !(pulls instanceof Error);
-  }
-
-  function loadPulls() {
-    pulls = null;
-    fillPulls();
-    loading = (async () => {
-      try {
-        const client = await plugin.client();
-        if (!client) throw new Error(t("Connect GitHub first."));
-        const found = await openDocsPulls(client, project.repo, plugin.connection.state().login);
-        if (!choice && previous && found.some(pull => pull.number === previous.pr)) choice = String(previous.pr);
-        pulls = found;
-      } catch (error) {
-        pulls = error instanceof Error ? error : new Error(String(error));
-      }
-      fillPulls();
-    })();
-    return loading;
-  }
-
-  function build(h) {
-    const body = h.body;
-    new Setting(body).setName(t("Repository")).setDesc(project.repo);
-    new Setting(body).setName(t("Path in the repository")).setDesc(t("The team's repositories keep pages for people under docs/human/<language>/."))
-      .addText(text => { text.inputEl.dataset.field = "path"; text.setValue(target).onChange(value => { target = value; }); });
-    const pullSetting = new Setting(body).setName(t("Pull request")).setDesc(t("A new branch {branch}, or one of your open pull requests, so pages in two languages go into one pull request.", { branch: branchCandidates(file.basename)[0] }))
-      .addDropdown(control => {
-        dropdown = control;
-        control.selectEl.dataset.field = "pull";
-        control.onChange(value => { choice = value === "loading" || value === "failed" ? "" : value; });
-      });
-    retry = kit.iconButton(pullSetting.controlEl, { icon: "rotate-cw", label: t("Retry"), size: "small", onClick: () => { void loadPulls(); } });
-    retry.dataset.action = "retry-pulls";
-    retry.hidden = true;
-    fillPulls();
-    const list = body.createEl("ul", { cls: "orbit-projects-publish-removed" });
-    const line = text => list.createEl("li", { text });
-    if (removed.keys.length) line(t("Properties removed: {keys}", { keys: removed.keys.join(", ") }));
-    if (removed.comments) line(t("Comments removed: {count}", { count: removed.comments }));
-    if (removed.cardTitles) line(t("Card link titles removed: {count}", { count: removed.cardTitles }));
-    if (removed.links) line(t("Links to vault pages turned into text: {count}", { count: removed.links }));
-    for (const name of removed.attachments) line(t("Not published: {name}", { name }));
-    if (!list.childElementCount) line(t("The page is published as it is."));
-    h.status?.el?.classList?.add("orbit-projects-connect-status");
-  }
-
-  async function publishChosen(h) {
-    if (pulls === null && loading) await loading;
-    const pull = Array.isArray(pulls) ? pulls.find(item => String(item.number) === choice) || null : null;
-    const result = await plugin.publishPage(file.path, { target, pull, onStep: text => h.status?.set(text) });
-    new Notice(t("Published to {repo} in pull request #{pr}.", { repo: result.repo, pr: result.pr }));
-    return true;
-  }
+  };
+  const loadPulls = () => (pulls = null, fill(), loading = (async () => {
+    try {
+      const client = await plugin.client();
+      if (!client) throw new Error(t("Connect GitHub first."));
+      const found = await openDocsPulls(client, project.repo, plugin.connection.state().login);
+      if (!choice && prev && found.some(p => p.number === prev.pr)) choice = String(prev.pr);
+      pulls = found;
+    } catch (e) { pulls = e instanceof Error ? e : new Error(String(e)); }
+    fill();
+  })());
 
   const handle = dialog(plugin.app, {
-    title: t("Publish to the repository"),
-    size: "narrow",
-    className: "orbit-projects-publish",
-    cancel: true,
-    primary: { label: t("Publish"), action: "publish", deadlineMs: PUBLISH_DEADLINE_MS, run: h => publishChosen(h) },
-    onOpen: build,
+    title: t("Publish to the repository"), size: "narrow", className: "orbit-projects-publish", cancel: true,
+    primary: { label: t("Publish"), action: "publish", deadlineMs: PUBLISH_DEADLINE_MS, run: async h => {
+      if (pulls === null && loading) await loading;
+      const pull = Array.isArray(pulls) ? pulls.find(i => String(i.number) === choice) || null : null;
+      const res = await plugin.publishPage(file.path, { target, pull, onStep: s => h.status?.set(s) });
+      new Notice(t("Published to {repo} in pull request #{pr}.", { repo: res.repo, pr: res.pr }));
+      return true;
+    } },
+    onOpen: h => {
+      const b = h.body;
+      new Setting(b).setName(t("Repository")).setDesc(project.repo);
+      new Setting(b).setName(t("Path in the repository")).setDesc(t("The team's repositories keep pages for people under docs/human/<language>/."))
+        .addText(c => { c.inputEl.dataset.field = "path"; c.setValue(target).onChange(v => { target = v; }); });
+      const ps = new Setting(b).setName(t("Pull request")).setDesc(t("A new branch {branch}, or one of your open pull requests, so pages in two languages go into one pull request.", { branch: branchCandidates(file.basename)[0] }))
+        .addDropdown(c => { dropdown = c; c.selectEl.dataset.field = "pull"; c.onChange(v => { choice = v === "loading" || v === "failed" ? "" : v; }); });
+      retry = kit.iconButton(ps.controlEl, { icon: "rotate-cw", label: t("Retry"), size: "small", onClick: () => { void loadPulls(); } });
+      retry.dataset.action = "retry-pulls"; retry.hidden = true;
+      fill();
+      const ul = b.createEl("ul", { cls: "orbit-projects-publish-removed" }), add = s => ul.createEl("li", { text: s });
+      if (removed.keys.length) add(t("Properties removed: {keys}", { keys: removed.keys.join(", ") }));
+      if (removed.comments) add(t("Comments removed: {count}", { count: removed.comments }));
+      if (removed.cardTitles) add(t("Card link titles removed: {count}", { count: removed.cardTitles }));
+      if (removed.links) add(t("Links to vault pages turned into text: {count}", { count: removed.links }));
+      for (const n of removed.attachments) add(t("Not published: {name}", { name: n }));
+      if (!ul.childElementCount) add(t("The page is published as it is."));
+      h.status?.el?.classList?.add("orbit-projects-connect-status");
+    },
     onClose: () => { openDialogs.delete(file.path); },
   });
   openDialogs.set(file.path, handle);
@@ -8304,38 +7723,26 @@ const PUBLICATION_BYTES_MAX = 8192;
 const REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
 const HASH = /^[0-9a-f]{12}$/;
 const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/;
-const UNSAFE = /[\\\x00-\x1f]/;
-const PATH_MAX = 1024;
+const markdownPath = v => typeof v === "string" && v.length > 0 && v.length <= 1024 && /\.md$/i.test(v) && !/[\\\x00-\x1f]/.test(v) && v.split("/").every(p => p && p !== "." && p !== "..");
 
-const markdownPath = value => typeof value === "string" && value.length > 0 && value.length <= PATH_MAX && /\.md$/i.test(value)
-  && !UNSAFE.test(value) && value.split("/").every(part => part && part !== "." && part !== "..");
-
-function validPublication(value, name = "") {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  if (Object.keys(value).length !== PUBLICATION_KEYS.length || !PUBLICATION_KEYS.every(key => Object.hasOwn(value, key))) return null;
-  if (value.schema !== PUBLICATION_SCHEMA || !isUuid(value.id) || (name && name !== `${value.id}.json`)) return null;
-  if (typeof value.at !== "string" || !ISO.test(value.at) || !Number.isFinite(Date.parse(value.at)) || !validLogin(value.by)) return null;
-  if (!markdownPath(value.page) || typeof value.repo !== "string" || !REPO.test(value.repo) || !markdownPath(value.path)) return null;
-  if (typeof value.hash !== "string" || !HASH.test(value.hash) || !Number.isSafeInteger(value.pr) || value.pr < 1) return null;
-  return Object.freeze(Object.fromEntries(PUBLICATION_KEYS.map(key => [key, value[key]])));
+function validPublication(v, name = "") {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  if (Object.keys(v).length !== PUBLICATION_KEYS.length || !PUBLICATION_KEYS.every(k => Object.hasOwn(v, k))) return null;
+  if (v.schema !== PUBLICATION_SCHEMA || !isUuid(v.id) || (name && name !== `${v.id}.json`)) return null;
+  if (typeof v.at !== "string" || !ISO.test(v.at) || !Number.isFinite(Date.parse(v.at)) || !validLogin(v.by)) return null;
+  if (!markdownPath(v.page) || typeof v.repo !== "string" || !REPO.test(v.repo) || !markdownPath(v.path)) return null;
+  if (typeof v.hash !== "string" || !HASH.test(v.hash) || !Number.isSafeInteger(v.pr) || v.pr < 1) return null;
+  return Object.freeze(Object.fromEntries(PUBLICATION_KEYS.map(k => [k, v[k]])));
 }
 
 function createPublication({ by, page, repo, path, hash, pr, at = new Date().toISOString(), id = newId() }) {
-  const record = validPublication({ schema: PUBLICATION_SCHEMA, id, at, by: typeof by === "string" ? by.toLowerCase() : by, page, repo, path, hash, pr });
-  if (!record) throw new Error(t("The publication could not be recorded: the page, the repository path, the pull request or the member is not valid."));
-  return record;
+  const rec = validPublication({ schema: PUBLICATION_SCHEMA, id, at, by: typeof by === "string" ? by.toLowerCase() : by, page, repo, path, hash, pr });
+  if (!rec) throw new Error(t("The publication could not be recorded: the page, the repository path, the pull request or the member is not valid."));
+  return rec;
 }
 
-const newer = (left, right) => Date.parse(left.at) > Date.parse(right.at) || (Date.parse(left.at) === Date.parse(right.at) && left.id > right.id);
-const identityApi = app => { const api = app?.plugins?.plugins?.["orbit-identity"]?.api; return api?.version === 1 ? api : null; };
-
-function followPage(app, path) {
-  try {
-    const next = identityApi(app)?.moves?.resolve?.(path);
-    return typeof next === "string" && next ? next : path;
-  } catch { return path; }
-}
-
+const newer = (a, b) => Date.parse(a.at) > Date.parse(b.at) || (Date.parse(a.at) === Date.parse(b.at) && a.id > b.id);
+const followPage = (app, path) => { try { const api = app?.plugins?.plugins?.["orbit-identity"]?.api, next = api?.version === 1 ? api.moves?.resolve?.(path) : ""; return typeof next === "string" && next ? next : path; } catch { return path; } };
 const isPublicationPath = path => storeLayout().placeOf(path)?.key === "publications";
 
 async function publicationsFolder(plugin) {
@@ -8348,15 +7755,15 @@ async function readPublications(plugin) {
   const adapter = plugin.app?.vault?.adapter, folder = await publicationsFolder(plugin), cache = (plugin.publicationCache ||= new Map());
   if (!adapter) return [];
   let files;
-  try { files = ((await adapter.list(folder))?.files || []).filter(path => path.endsWith(".json")); }
+  try { files = ((await adapter.list(folder))?.files || []).filter(p => p.endsWith(".json")); }
   catch {
     let present = true;
-    try { present = await adapter.exists(folder); } catch { present = true; }
+    try { present = await adapter.exists(folder); } catch {}
     if (!present) cache.clear();
-    return present ? [...cache.values()].filter(entry => entry.record) : [];
+    return present ? [...cache.values()].filter(e => e.record) : [];
   }
   const listed = new Set(files);
-  for (const path of [...cache.keys()]) if (!listed.has(path)) cache.delete(path);
+  for (const p of [...cache.keys()]) if (!listed.has(p)) cache.delete(p);
   await Promise.all(files.map(async path => {
     const cached = cache.get(path);
     if (cached?.record) return;
@@ -8365,11 +7772,9 @@ async function readPublications(plugin) {
       if (cached && stamp && cached.stamp === stamp) return;
       const record = stat && !(stat.size <= PUBLICATION_BYTES_MAX) ? null : validPublication(JSON.parse(await adapter.read(path)), path.split("/").at(-1));
       cache.set(path, { path, record, stamp });
-    } catch {
-      cache.set(path, { path, record: null, stamp: "" });
-    }
+    } catch { cache.set(path, { path, record: null, stamp: "" }); }
   }));
-  return files.map(path => cache.get(path)).filter(entry => entry?.record);
+  return files.map(p => cache.get(p)).filter(e => e?.record);
 }
 
 async function latestPublications(plugin) {
@@ -8384,24 +7789,21 @@ async function latestPublications(plugin) {
 async function recordPublication(plugin, fields) {
   const record = createPublication(fields), adapter = plugin.app.vault.adapter, folder = await publicationsFolder(plugin);
   const path = `${folder}/${record.id}.json`, cache = (plugin.publicationCache ||= new Map());
-  if (!await adapter.exists(folder)) await adapter.mkdir(folder);
+  if (!(await adapter.exists(folder))) await adapter.mkdir(folder);
   await adapter.write(path, `${JSON.stringify(record, null, 2)}\n`);
   cache.set(path, { path, record, stamp: "" });
   const page = followPage(plugin.app, record.page);
   let removed = 0;
   for (const entry of await readPublications(plugin)) {
     if (entry.record.id === record.id || followPage(plugin.app, entry.record.page) !== page) continue;
-    try { await adapter.remove(entry.path); cache.delete(entry.path); removed++; } catch { continue; }
+    try { await adapter.remove(entry.path); cache.delete(entry.path); removed++; } catch {}
   }
   return { record, path, removed };
 }
 
 const publicationInfo = record => Object.freeze({ repo: record.repo, path: record.path, hash: record.hash, pr: record.pr });
 
-module.exports = {
-  PUBLICATION_SCHEMA, PUBLICATION_KEYS, PUBLICATION_BYTES_MAX, validPublication, createPublication, followPage, isPublicationPath,
-  publicationsFolder, readPublications, latestPublications, recordPublication, publicationInfo,
-};
+module.exports = { PUBLICATION_SCHEMA, PUBLICATION_KEYS, PUBLICATION_BYTES_MAX, validPublication, createPublication, followPage, isPublicationPath, publicationsFolder, readPublications, latestPublications, recordPublication, publicationInfo };
 
 },
 "orbit-core/collab/store-layout.js": (module, exports) => {
@@ -8824,6 +8226,120 @@ module.exports = {
   newId,
   isUuid,
   UUID_RE,
+};
+
+},
+"orbit-core/markdown/frontmatter.js": (module, exports) => {
+"use strict";
+
+const MAX_FRONTMATTER_LINE = 4096;
+
+function parseYamlKeyLine(line) {
+  const text = String(line ?? "");
+  if (!text || text.length > MAX_FRONTMATTER_LINE) return null;
+  if (/^\s*(?:#|$)/.test(text) || /^\s+-\s/.test(text)) return null;
+  const colon = text.indexOf(":");
+  if (colon <= 0) return null;
+  const rawKey = text.slice(0, colon);
+  if (/^\s/.test(rawKey)) return null;
+  const key = rawKey.trim().replace(/^["']|["']$/g, "");
+  if (!key) return null;
+  const rest = text.slice(colon + 1).trim();
+  return { key, rest };
+}
+
+function parseSimpleFrontmatterYaml(yamlText) {
+  const result = {};
+  const lines = String(yamlText ?? "").split(/\r?\n/);
+  let currentListKey = null;
+  for (const line of lines) {
+    if (line.length > MAX_FRONTMATTER_LINE) {
+      currentListKey = null;
+      continue;
+    }
+    const item = /^\s+-\s*(.*)$/.exec(line) || /^-(?:\s+(.*))?$/.exec(line);
+    if (item && currentListKey) {
+      const val = (item[1] || "").trim().replace(/^["']|["']$/g, "");
+      if (!Array.isArray(result[currentListKey])) result[currentListKey] = [];
+      result[currentListKey].push(val);
+      continue;
+    }
+    const kv = parseYamlKeyLine(line);
+    if (!kv) {
+      if (!/^\s*(?:#|$)/.test(line)) currentListKey = null;
+      continue;
+    }
+    const { key, rest } = kv;
+    if (rest === "" || rest === "[]") {
+      result[key] = [];
+      currentListKey = rest === "" ? key : null;
+      continue;
+    }
+    currentListKey = null;
+    if (rest === "true") result[key] = true;
+    else if (rest === "false") result[key] = false;
+    else if (rest === "null" || rest === "~") result[key] = null;
+    else if (/^-?\d+(?:\.\d+)?$/.test(rest)) result[key] = Number(rest);
+    else if (rest.startsWith("[") && rest.endsWith("]")) {
+      result[key] = rest
+        .slice(1, -1)
+        .split(",")
+        .map(part => part.trim().replace(/^["']|["']$/g, ""))
+        .filter(Boolean);
+    } else {
+      result[key] = rest.replace(/^["']|["']$/g, "");
+    }
+  }
+  return result;
+}
+
+function splitFrontmatter(raw, parseYaml = parseSimpleFrontmatterYaml) {
+  const source = String(raw ?? "");
+  const match = /^(?:\uFEFF)?---\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(source);
+  if (!match) {
+    const emptyMatch = /^(?:\uFEFF)?---\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(source);
+    if (!emptyMatch) {
+      return { properties: {}, frontmatter: "", hasFrontmatter: false, body: source, prefix: "", offset: 0 };
+    }
+    const body = source.slice(emptyMatch[0].length);
+    return {
+      properties: {},
+      frontmatter: "",
+      hasFrontmatter: true,
+      body,
+      prefix: emptyMatch[0],
+      offset: emptyMatch[0].split(/\r?\n/).length - 1,
+    };
+  }
+  const properties = typeof parseYaml === "function" ? parseYaml(match[1]) || {} : {};
+  if (!properties || Array.isArray(properties) || typeof properties !== "object") {
+    throw new Error("Frontmatter must be an object.");
+  }
+  const body = source.slice(match[0].length);
+  return {
+    properties,
+    frontmatter: match[1],
+    hasFrontmatter: true,
+    body,
+    prefix: match[0],
+    offset: match[0].split(/\r?\n/).length - 1,
+  };
+}
+
+function bodyEquivalent(a, b, parseYaml = null) {
+  const extract = text => {
+    const { body } = splitFrontmatter(text, parseYaml);
+    return body.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\n+$/, "");
+  };
+  return extract(a) === extract(b);
+}
+
+module.exports = {
+  MAX_FRONTMATTER_LINE,
+  parseYamlKeyLine,
+  parseSimpleFrontmatterYaml,
+  splitFrontmatter,
+  bodyEquivalent,
 };
 
 },
@@ -9419,34 +8935,24 @@ const MUTATIONS = Object.freeze({
   "remove-label": { field: "removeLabelsFromLabelable", text: "mutation($id: ID!, $labels: [ID!]!) { removeLabelsFromLabelable(input: { labelableId: $id, labelIds: $labels }) { clientMutationId } }" },
 });
 
-function actionLabel(action, kind = null) {
-  return ACTION_LABELS[action]?.(kind) || action;
-}
+const actionLabel = (action, kind = null) => ACTION_LABELS[action]?.(kind) || action;
 
 function lookupQuery({ logins, label }) {
-  const variables = ["$owner: String!", "$name: String!", "$number: Int!", ...(label ? ["$label: String!"] : []), ...logins.map((_, index) => `$u${index}: String!`)];
-  const users = logins.map((_, index) => ` u${index}: user(login: $u${index}) { id }`).join("");
-  const labelField = label ? " label(name: $label) { id }" : "";
-  return `query(${variables.join(", ")}) { viewer { id login } repository(owner: $owner, name: $name) { issueOrPullRequest(number: $number) { __typename ... on Issue { id state } ... on PullRequest { id state isDraft } }${labelField} }${users} }`;
+  const vars = ["$owner: String!", "$name: String!", "$number: Int!", ...(label ? ["$label: String!"] : []), ...logins.map((_, i) => `$u${i}: String!`)];
+  const users = logins.map((_, i) => ` u${i}: user(login: $u${i}) { id }`).join("");
+  return `query(${vars.join(", ")}) { viewer { id login } repository(owner: $owner, name: $name) { issueOrPullRequest(number: $number) { __typename ... on Issue { id state } ... on PullRequest { id state isDraft } }${label ? " label(name: $label) { id }" : ""} }${users} }`;
 }
 
 function failureOf(errors) {
-  const types = (errors || []).map(error => String(error?.type || "").toUpperCase());
-  if (types.includes("FORBIDDEN")) return new GitHubError("permissions", 403);
-  if (types.includes("NOT_FOUND")) return new GitHubError("access", 404);
-  return new GitHubError("invalid", 422);
-}
-
-function mutationKeyOf(action, typename) {
-  if (action === "close" || action === "reopen") return `${action}-${typename === "PullRequest" ? "pull" : "issue"}`;
-  return action;
+  const types = (errors || []).map(e => String(e?.type || "").toUpperCase());
+  return new GitHubError(types.includes("FORBIDDEN") ? "permissions" : types.includes("NOT_FOUND") ? "access" : "invalid", types.includes("FORBIDDEN") ? 403 : types.includes("NOT_FOUND") ? 404 : 422);
 }
 
 function checkRequest({ project, number, action, logins, label }) {
   if (!ONE_STEP_ACTIONS.includes(action)) throw new Error(t("Unknown action."));
   const repo = REPO_PATTERN.exec(String(project?.repo || ""));
   if (!repo || !Number.isInteger(number) || number < 1) throw new GitHubError("invalid");
-  const wanted = action === "request-review" ? [...new Set((Array.isArray(logins) ? logins : []).map(String).filter(login => LOGIN_PATTERN.test(login)))].slice(0, MAX_REQUESTED_REVIEWERS) : [];
+  const wanted = action === "request-review" ? [...new Set((Array.isArray(logins) ? logins : []).map(String).filter(l => LOGIN_PATTERN.test(l)))].slice(0, MAX_REQUESTED_REVIEWERS) : [];
   if (action === "request-review" && !wanted.length) throw new Error(t("Choose who should review."));
   const labelName = action === "add-label" || action === "remove-label" ? String(label || "").trim().slice(0, MAX_LABEL_LENGTH) : "";
   if ((action === "add-label" || action === "remove-label") && !labelName) throw new Error(t("Choose a label."));
@@ -9454,15 +8960,15 @@ function checkRequest({ project, number, action, logins, label }) {
 }
 
 async function runAction(plugin, { project, number, action, logins = [], label = "", anchor = null }) {
-  const request = checkRequest({ project, number, action, logins, label });
+  const req = checkRequest({ project, number, action, logins, label });
   const known = plugin.data.item({ repo: project.repo, number });
   if (!(await plugin.confirmGitHub({ anchor, label: actionLabel(action, known?.kind || null) }))) return false;
   const gh = await plugin.data.client();
   if (!gh) throw new Error(t("Connect GitHub first."));
-  const lookup = await gh.graphql(lookupQuery(request), {
-    owner: request.owner, name: request.name, number,
-    ...(request.label ? { label: request.label } : {}),
-    ...Object.fromEntries(request.logins.map((login, index) => [`u${index}`, login])),
+  const lookup = await gh.graphql(lookupQuery(req), {
+    owner: req.owner, name: req.name, number,
+    ...(req.label ? { label: req.label } : {}),
+    ...Object.fromEntries(req.logins.map((login, i) => [`u${i}`, login])),
   });
   const target = lookup.data?.repository?.issueOrPullRequest;
   if (!target?.id) throw failureOf(lookup.errors);
@@ -9471,56 +8977,73 @@ async function runAction(plugin, { project, number, action, logins = [], label =
   if (action === "ready" && !target.isDraft) return true;
   const variables = { id: target.id };
   if (action === "assign-me") variables.users = [lookup.data?.viewer?.id].filter(Boolean);
-  if (action === "request-review") variables.users = request.logins.map((_, index) => lookup.data?.[`u${index}`]?.id).filter(Boolean);
-  if (request.label) variables.labels = [lookup.data?.repository?.label?.id].filter(Boolean);
+  if (action === "request-review") variables.users = req.logins.map((_, i) => lookup.data?.[`u${i}`]?.id).filter(Boolean);
+  if (req.label) variables.labels = [lookup.data?.repository?.label?.id].filter(Boolean);
   if ((variables.users && !variables.users.length) || (variables.labels && !variables.labels.length)) throw failureOf(lookup.errors.length ? lookup.errors : [{ type: "NOT_FOUND" }]);
-  const mutation = MUTATIONS[mutationKeyOf(action, target.__typename)];
+  const key = action === "close" || action === "reopen" ? `${action}-${isPull ? "pull" : "issue"}` : action;
+  const mutation = MUTATIONS[key];
   const answer = await gh.graphql(mutation.text, variables);
   if (!answer.data?.[mutation.field]) throw failureOf(answer.errors);
+  plugin.data.invalidateItem?.(project.repo, number);
   plugin.afterOwnAction(project, number, isPull ? "pull" : "issue");
   return true;
 }
 
-module.exports = { ONE_STEP_ACTIONS, MAX_REQUESTED_REVIEWERS, MAX_LABEL_LENGTH, actionLabel, lookupQuery, runAction };
+async function mergePull(plugin, { project, number, method = "squash", anchor = null }) {
+  if (!(await plugin.confirmGitHub({ anchor, label: t("Merge pull request") }))) return false;
+  const gh = await plugin.data.client();
+  if (!gh || typeof gh.mergePull !== "function") throw new Error(t("Connect GitHub first."));
+  await gh.mergePull(project.repo, number, { method });
+  plugin.data.invalidateItem?.(project.repo, number);
+  plugin.afterOwnAction(project, number, "pull");
+  return true;
+}
+
+async function toggleReaction(plugin, { project, number, content }) {
+  const gh = await plugin.data.client();
+  if (!gh || typeof gh.addReaction !== "function") return false;
+  await gh.addReaction(project.repo, number, content);
+  await plugin.data.loadExtras?.({ repo: project.repo, number });
+  return true;
+}
+
+async function resolveThread(plugin, { project, number, threadId, resolved }) {
+  const gh = await plugin.data.client();
+  if (!gh || typeof gh.graphql !== "function" || !threadId) return false;
+  const op = resolved ? "unresolveReviewThread" : "resolveReviewThread";
+  await gh.graphql(`mutation($id: ID!) { ${op}(input: { threadId: $id }) { thread { isResolved } } }`, { id: threadId });
+  await plugin.data.loadExtras?.({ repo: project.repo, number });
+  return true;
+}
+
+module.exports = { ONE_STEP_ACTIONS, MAX_REQUESTED_REVIEWERS, MAX_LABEL_LENGTH, actionLabel, lookupQuery, runAction, mergePull, toggleReaction, resolveThread };
 
 },
 "orbit-projects/src/github.js": (module, exports) => {
 "use strict";
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 
-const DEFAULT_BASE = "https://api.github.com";
-const USER_AGENT = "Orbit-Projects/0.1.0";
-const API_VERSION = "2022-11-28";
-const JSON_TYPE = "application/vnd.github+json";
-const FULL_TYPE = "application/vnd.github.full+json";
+const DEFAULT_BASE = "https://api.github.com", USER_AGENT = "Orbit-Projects/0.1.0", API_VERSION = "2022-11-28";
+const JSON_TYPE = "application/vnd.github+json", FULL_TYPE = "application/vnd.github.full+json", HTML_TYPE = "application/vnd.github.html+json";
 const PAGE_SIZE = 100, MAX_PAGES = 5, MAX_FILTER_PAGES = 25, MAX_CHECK_PAGES = 3;
-const CACHE_ENTRIES = 300, CACHE_BYTES = 3 * 1024 * 1024;
-const DEFAULT_TIMEOUT_MS = 15000;
-const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
-const ACCEPTED_ENCODINGS = "gzip, deflate, br";
+const CACHE_ENTRIES = 300, CACHE_BYTES = 3 * 1024 * 1024, DEFAULT_TIMEOUT_MS = 15000, MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
-const GHE_REST_PREFIX = "/v3";
-const GHE_GRAPHQL_PATH = "/graphql";
-const GRAPHQL_PATH = "/graphql";
-const HTML_TYPE = "application/vnd.github.html+json";
-
-function errorMessage(code) {
-  switch (code) {
-    case "auth": return t("GitHub did not accept the token.");
-    case "rate": return t("GitHub's rate limit is reached.");
-    case "sso": return t("GitHub requires single sign-on (SSO) authorization for this organization. Authorize your token or GitHub CLI for SSO first.");
-    case "permissions": return t("This GitHub token does not have sufficient permissions for this action. Check its repository and account permissions.");
-    case "access": return t("The repository is private or does not exist for this account.");
-    case "invalid": return t("GitHub refused the request.");
-    case "offline": return t("GitHub could not be reached.");
-    default: return t("GitHub answered with an error.");
-  }
-}
+const FAILED_RUNS = new Set(["failure", "timed_out", "cancelled", "action_required", "startup_failure", "stale", "error"]);
+const ERRORS = Object.freeze({
+  auth: () => t("GitHub did not accept the token."),
+  rate: () => t("GitHub's rate limit is reached."),
+  sso: () => t("GitHub requires single sign-on (SSO) authorization for this organization. Authorize your token or GitHub CLI for SSO first."),
+  permissions: () => t("This GitHub token does not have sufficient permissions for this action. Check its repository and account permissions."),
+  access: () => t("The repository is private or does not exist for this account."),
+  invalid: () => t("GitHub refused the request."),
+  offline: () => t("GitHub could not be reached."),
+});
 
 class GitHubError extends Error {
   constructor(code, status = 0, reset = 0) {
-    super(errorMessage(code));
-    this.name = "GitHubError"; this.code = code; this.status = status; if (reset) this.reset = reset;
+    super((ERRORS[code] || (() => t("GitHub answered with an error.")))());
+    this.name = "GitHubError"; this.code = code; this.status = status;
+    if (reset) this.reset = reset;
   }
 }
 
@@ -9528,463 +9051,259 @@ function loopbackHttpAllowed(flag) {
   if (typeof flag === "boolean") return flag;
   if (typeof flag === "function") return Boolean(flag());
   if (globalThis.__ORBIT_PROJECTS_ALLOW_LOOPBACK_HTTP__ === true) return true;
-  try {
-    if (typeof process !== "undefined" && (process.env?.ORBIT_PROJECTS_ALLOW_HTTP === "1" || process.env?.ORBIT_E2E_ALLOW_HTTP === "1")) return true;
-  } catch {}
-  return false;
+  try { return process.env?.ORBIT_PROJECTS_ALLOW_HTTP === "1" || process.env?.ORBIT_E2E_ALLOW_HTTP === "1"; } catch { return false; }
 }
 
-const isLoopbackHost = host => LOOPBACK.has(String(host || "").toLowerCase());
-
-function isDisallowedIpHost(hostname) {
+const isLoopback = h => LOOPBACK.has(String(h || "").toLowerCase());
+function badIp(hostname) {
   const host = String(hostname || "").toLowerCase().replace(/^\[|\]$/g, "");
-  if (!host) return true;
-  if (host.includes(":")) return true;
-  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
-  if (!ipv4) return false;
-  const octets = ipv4.slice(1).map(Number);
-  if (octets.some(n => n < 0 || n > 255)) return true;
-  const [a, b] = octets;
-  if (a === 0 || a === 10 || a === 127) return true;
-  if (a === 169 && b === 254) return true;
-  if (a === 172 && b >= 16 && b <= 31) return true;
-  if (a === 192 && b === 168) return true;
-  if (a === 100 && b >= 64 && b <= 127) return true;
-  if (a === 198 && (b === 18 || b === 19)) return true;
-  return false;
+  if (!host || host.includes(":")) return true;
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!m) return false;
+  const [a, b, c, d] = m.slice(1).map(Number);
+  return a > 255 || b > 255 || c > 255 || d > 255 || !a || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || (a === 198 && (b === 18 || b === 19));
+}
+const allowedUrl = (u, allowLb) => {
+  const lb = isLoopback(u.hostname);
+  return u.protocol === "http:" ? Boolean(loopbackHttpAllowed(allowLb) && lb) : u.protocol === "https:" && (lb || !badIp(u.hostname));
+};
+
+function normalizeBase(v, opts = {}) {
+  if (typeof v !== "string" || !v.trim()) return null;
+  let u;
+  try { u = new URL(v.trim()); } catch { return null; }
+  return !u.username && !u.password && !u.search && !u.hash && allowedUrl(u, opts?.allowLoopbackHttp) ? `${u.origin}${u.pathname.replace(/\/+$/, "")}` : null;
 }
 
-function normalizeBase(value, options = {}) {
-  if (typeof value !== "string" || !value.trim()) return null;
-  let url;
-  try { url = new URL(value.trim()); } catch { return null; }
-  if (url.username || url.password || url.search || url.hash) return null;
-  const allowHttp = loopbackHttpAllowed(options?.allowLoopbackHttp);
-  const loopback = isLoopbackHost(url.hostname);
-  if (url.protocol === "http:") {
-    if (!allowHttp || !loopback) return null;
-  } else if (url.protocol !== "https:") {
-    return null;
-  } else if (!loopback && isDisallowedIpHost(url.hostname)) {
-    return null;
-  }
-  return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
-}
+const isGitHubCom = b => normalizeBase(b) === DEFAULT_BASE;
+const isCardBaseCompatible = (b, opts = {}) => {
+  const n = normalizeBase(b, opts);
+  if (!n) return false;
+  if (n === DEFAULT_BASE) return true;
+  try { return loopbackHttpAllowed(opts?.allowLoopbackHttp) && isLoopback(new URL(n).hostname); } catch { return false; }
+};
+const lowerHeaders = h => Object.fromEntries(Object.entries(h || {}).map(([k, v]) => [k.toLowerCase(), Array.isArray(v) ? v.join(", ") : String(v ?? "")]));
 
-const isGitHubCom = base => normalizeBase(base) === DEFAULT_BASE;
-
-function isCardBaseCompatible(base, options = {}) {
-  const normalized = normalizeBase(base, options);
-  if (!normalized) return false;
-  if (normalized === DEFAULT_BASE) return true;
-  if (loopbackHttpAllowed(options?.allowLoopbackHttp)) {
-    try { return isLoopbackHost(new URL(normalized).hostname); } catch { return false; }
-  }
-  return false;
+function decoderFor(enc) {
+  const z = require("zlib"), e = String(enc || "").trim().toLowerCase();
+  return e === "gzip" || e === "x-gzip" ? z.createGunzip() : e === "deflate" ? z.createInflate() : e === "br" && typeof z.createBrotliDecompress === "function" ? z.createBrotliDecompress() : null;
 }
 
 function createTransport({ allowLoopbackHttp = false, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
-  return ({ url, method = "GET", headers = {}, body } = {}) => new Promise((resolve, reject) => {
+  const agents = {};
+  const send = ({ url, method = "GET", headers = {}, body, signal } = {}) => new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(new Error("Request aborted"));
     let parsed;
-    try { parsed = new URL(String(url || "")); } catch { reject(new Error("Invalid URL")); return; }
-    const allowHttp = loopbackHttpAllowed(allowLoopbackHttp);
-    const loopback = isLoopbackHost(parsed.hostname);
-    if (parsed.protocol === "http:") {
-      if (!allowHttp || !loopback) { reject(new Error("Refusing insecure HTTP request")); return; }
-    } else if (parsed.protocol !== "https:") {
-      reject(new Error("Unsupported protocol")); return;
-    } else if (!loopback && isDisallowedIpHost(parsed.hostname)) {
-      reject(new Error("Refusing private IP target")); return;
-    }
+    try { parsed = new URL(String(url || "")); } catch { return reject(new Error("Invalid URL")); }
+    if (!allowedUrl(parsed, allowLoopbackHttp)) return reject(new Error("Refusing request target"));
     const mod = parsed.protocol === "http:" ? require("http") : require("https");
-    const has = name => Object.keys(headers || {}).some(k => k.toLowerCase() === name && String(headers[k] || "").trim());
-    const reqHeaders = { ...(has("user-agent") ? {} : { "User-Agent": USER_AGENT }), ...(has("accept-encoding") ? {} : { "Accept-Encoding": ACCEPTED_ENCODINGS }), ...headers };
+    const agent = (agents[parsed.protocol] ||= new mod.Agent({ keepAlive: true, maxSockets: 6 }));
+    const has = n => Object.keys(headers || {}).some(k => k.toLowerCase() === n && String(headers[k] || "").trim());
+    const reqHeaders = { ...(has("user-agent") ? {} : { "User-Agent": USER_AGENT }), ...(has("accept-encoding") ? {} : { "Accept-Encoding": "gzip, deflate, br" }), ...headers };
     let settled = false;
-    const finish = (err, res) => {
-      if (settled) return;
-      settled = true;
-      if (err) reject(err); else resolve(res);
-    };
-    const req = mod.request(parsed, { method, headers: reqHeaders, timeout: timeoutMs }, res => {
-      const status = Number(res.statusCode) || 0;
-      const resHeaders = lower(res.headers);
-      if (status >= 300 && status < 400 && status !== 304) {
-        res.resume();
-        finish(null, { status, headers: resHeaders, text: "", redirected: true });
-        return;
-      }
-      const chunks = [];
-      let total = 0, received = 0;
-      const decoder = status === 204 || status === 304 ? null : decoderFor(resHeaders["content-encoding"]);
-      if (decoder) res.on("data", chunk => { received += chunk.length; });
-      const body = decoder ? res.pipe(decoder) : res;
-      body.on("data", chunk => {
-        total += chunk.length;
-        if (total > MAX_RESPONSE_BYTES) {
-          const tooLarge = new Error("Response too large");
-          finish(tooLarge);
-          req.destroy(tooLarge);
-          decoder?.destroy();
-          return;
-        }
-        chunks.push(chunk);
-      });
-      body.on("end", () => finish(null, { status, headers: resHeaders, text: Buffer.concat(chunks).toString("utf8") }));
-      body.on("error", err => (decoder && !received ? finish(null, { status, headers: resHeaders, text: "" }) : finish(err)));
-      if (decoder) res.on("error", err => finish(err));
+    const onAbort = () => req.destroy(new Error("Request aborted"));
+    const done = (err, res) => { if (settled) return; settled = true; signal?.removeEventListener?.("abort", onAbort); err ? reject(err) : resolve(res); };
+    const req = mod.request(parsed, { method, headers: reqHeaders, timeout: timeoutMs, agent }, res => {
+      const status = +res.statusCode || 0, rh = lowerHeaders(res.headers);
+      if (status >= 300 && status < 400 && status !== 304) { res.resume(); return done(null, { status, headers: rh, text: "", redirected: true }); }
+      const chunks = [], dec = status === 204 || status === 304 ? null : decoderFor(rh["content-encoding"]);
+      let total = 0, rx = 0;
+      if (dec) res.on("data", c => { rx += c.length; });
+      const stream = dec ? res.pipe(dec) : res;
+      stream.on("data", c => { total += c.length; if (total > MAX_RESPONSE_BYTES) { const e = new Error("Response too large"); done(e); req.destroy(e); dec?.destroy(); } else chunks.push(c); });
+      stream.on("end", () => done(null, { status, headers: rh, text: Buffer.concat(chunks).toString("utf8") }));
+      stream.on("error", err => (dec && !rx && err?.code === "Z_BUF_ERROR" ? done(null, { status, headers: rh, text: "" }) : done(err)));
+      if (dec) res.on("error", done);
     });
+    signal?.addEventListener?.("abort", onAbort, { once: true });
     req.on("timeout", () => req.destroy(new Error("Request timed out")));
-    req.on("error", err => finish(err));
+    req.on("error", done);
     if (body !== undefined) req.write(body);
     req.end();
   });
+  send.destroy = () => { for (const k of Object.keys(agents)) { agents[k]?.destroy?.(); delete agents[k]; } };
+  return send;
 }
 
-function decoderFor(encoding) {
-  const zlib = require("zlib");
-  switch (String(encoding || "").trim().toLowerCase()) {
-    case "gzip": case "x-gzip": return zlib.createGunzip();
-    case "deflate": return zlib.createInflate();
-    case "br": return zlib.createBrotliDecompress();
-    default: return null;
-  }
-}
+const byteLength = v => Buffer.byteLength(typeof v === "string" ? v : JSON.stringify(v), "utf8");
+const encodePath = v => String(v).split("/").map(encodeURIComponent).join("/");
+const linksOf = h => Object.fromEntries(String(h || "").split(",").map(p => /<([^>]+)>[^;]*;\s*rel="([^"]+)"/.exec(p.trim())).filter(Boolean).map(m => [m[2], m[1]]));
 
-function splitRepo(repo) {
-  const match = /^([A-Za-z0-9-]{1,39})\/([A-Za-z0-9._-]{1,100})$/.exec(String(repo || ""));
-  if (!match || /^\.{1,2}$/.test(match[2])) throw new GitHubError("invalid");
-  return [match[1], match[2]];
-}
-const encodePath = path => String(path).split("/").map(encodeURIComponent).join("/");
-const lower = headers => { const out = {}; for (const [key, value] of Object.entries(headers || {})) out[key.toLowerCase()] = String(value); return out; };
-function linksOf(header) {
-  const links = { next: null, last: null };
-  for (const part of String(header || "").split(",")) {
-    const match = /<([^>]+)>\s*;\s*rel="([^"]+)"/.exec(part.trim());
-    if (!match) continue;
-    for (const rel of match[2].split(/\s+/)) if (rel in links && !links[rel]) links[rel] = match[1];
-  }
-  return links;
-}
-function utf8Base64(text) {
-  if (typeof Buffer === "function") return Buffer.from(text, "utf8").toString("base64");
-  let binary = "";
-  for (const byte of new TextEncoder().encode(text)) binary += String.fromCharCode(byte);
-  return btoa(binary);
-}
-function base64Utf8(data) {
-  const clean = String(data || "").replace(/\s+/g, "");
-  if (typeof Buffer === "function") return Buffer.from(clean, "base64").toString("utf8");
-  return new TextDecoder().decode(Uint8Array.from(atob(clean), char => char.charCodeAt(0)));
-}
-
-function utf8Bytes(text) {
-  if (typeof Buffer === "function") return Buffer.byteLength(text, "utf8");
-  return new TextEncoder().encode(text).length;
-}
-
-function createCache(entries = null, onChange = null) {
+function createCache(initial = null, onChange = null) {
   const map = new Map();
-  let bytes = 0, version = 0, rebuilds = 1;
-  const journal = [];
-  const sizeOf = entry => utf8Bytes(JSON.stringify(entry));
-  const drop = key => { const entry = map.get(key); if (!entry) return false; bytes -= entry.size; map.delete(key); return true; };
-  const put = (key, value) => {
-    const existed = drop(key);
-    const entry = { etag: String(value.etag || ""), body: value.body, at: Number(value.at) || Date.now(), ...(value.links ? { links: { next: value.links.next || null, last: value.links.last || null } } : {}) };
-    const size = sizeOf(entry) + utf8Bytes(key);
-    if (size > CACHE_BYTES) {
-      if (existed) { rebuilds++; journal.length = 0; }
-      return false;
-    }
-    const stored = { ...entry, size };
-    map.set(key, stored); bytes += size;
-    let evicted = false;
-    while (map.size > CACHE_ENTRIES || bytes > CACHE_BYTES) {
-      if (drop(map.keys().next().value)) evicted = true;
-    }
-    if (existed || evicted) {
-      rebuilds++;
-      journal.length = 0;
-    } else if (map.has(key)) {
-      journal.push([key, stored]);
-    }
-    return true;
-  };
-  if (entries && typeof entries === "object" && !Array.isArray(entries)) {
-    const saved = Object.entries(entries).filter(([key, value]) => typeof key === "string" && value && typeof value === "object" && typeof value.etag === "string");
-    saved.sort((a, b) => (Number(a[1].at) || 0) - (Number(b[1].at) || 0));
-    for (const [key, value] of saved) put(key, value);
-    rebuilds = 1;
-    journal.length = 0;
-  }
+  let bytes = 0;
+  const sz = (k, e) => byteLength(k) + byteLength(e) + 64;
+  const trim = () => { while (map.size > CACHE_ENTRIES || bytes > CACHE_BYTES) { const k = map.keys().next().value; bytes -= sz(k, map.get(k)); map.delete(k); } };
+  for (const [k, v] of Object.entries(initial?.entries || initial || {})) if (v && typeof v === "object") { map.set(k, v); bytes += sz(k, v); }
+  trim();
   return {
-    get(key) { const entry = map.get(key); return entry ? { etag: entry.etag, body: entry.body, at: entry.at, ...(entry.links ? { links: entry.links } : {}) } : null; },
-    set(key, value) { if (put(key, value)) { version++; onChange?.(); } },
-    touch(key) { const entry = map.get(key); if (!entry) return; map.delete(key); entry.at = Date.now(); map.set(key, entry); },
-    clear() { map.clear(); bytes = 0; version++; rebuilds++; journal.length = 0; onChange?.(); },
-    entries() { return [...map].map(([key, entry]) => [key, { etag: entry.etag, body: entry.body, at: entry.at, ...(entry.links ? { links: entry.links } : {}) }]); },
-    forEach(fn) { for (const [key, entry] of map) fn(entry, key); },
-    forEachSince(offset, fn) { for (let i = offset; i < journal.length; i++) fn(journal[i][1], journal[i][0]); },
-    toJSON() { const out = {}; for (const [key, entry] of map) out[key] = { etag: entry.etag, body: entry.body, at: entry.at, ...(entry.links ? { links: entry.links } : {}) }; return out; },
-    get size() { return map.size; },
-    get bytes() { return bytes; },
-    get version() { return version; },
-    get rebuilds() { return rebuilds; },
-    get journalLength() { return journal.length; },
-    oldest() { let min = 0; for (const entry of map.values()) if (!min || entry.at < min) min = entry.at; return min; },
+    get bytes() { return bytes; }, get size() { return map.size; },
+    get: k => map.get(k) || null,
+    touch(k) { const e = map.get(k); if (e) { map.delete(k); map.set(k, e); } },
+    set(k, e) { if (map.has(k)) { bytes -= sz(k, map.get(k)); map.delete(k); } map.set(k, e); bytes += sz(k, e); trim(); onChange?.(); },
+    clear() { map.clear(); bytes = 0; onChange?.(); },
+    entries: () => [...map.entries()],
+    toJSON: () => ({ schema: 1, entries: Object.fromEntries(map) }),
   };
 }
 
-function summary(item, repo) {
-  if (!item || typeof item !== "object" || !Number.isInteger(item.number)) return null;
-  const pull = Boolean(item.pull_request) || /\/pull\/\d+$/.test(String(item.html_url || "")) || Boolean(item.head?.ref);
-  const merged = Boolean(item.merged_at || item.merged || item.pull_request?.merged_at);
-  return { repo, number: item.number, kind: pull ? "pull" : "issue", title: String(item.title || ""), state: merged ? "merged" : item.state === "closed" ? "closed" : "open",
-    draft: Boolean(item.draft), author: String(item.user?.login || ""), updated: String(item.updated_at || "") };
-}
-function parseCardUrl(url) {
-  let parsed;
-  try { parsed = new URL(String(url || "")); } catch { return null; }
-  if (!["https:", "http:"].includes(parsed.protocol) || parsed.port || !["github.com", "www.github.com"].includes(parsed.hostname)) return null;
-  const [owner = "", name = "", kind, ref = "", ...rest] = parsed.pathname.split("/").filter(Boolean), base = name.replace(/\.git$/i, "");
-  if (!/^[A-Za-z0-9-]{1,39}$/.test(owner) || !/^[A-Za-z0-9._-]{1,100}$/.test(base) || /^\.{1,2}$/.test(base)) return null;
-  const repo = `${owner}/${base}`;
+function parseCardUrl(raw) {
+  let u;
+  try { u = new URL(String(raw || "").trim()); } catch { return null; }
+  if (u.protocol !== "https:" || u.hostname.toLowerCase() !== "github.com" || u.username || u.password) return null;
+  const parts = u.pathname.split("/").filter(Boolean);
+  if (parts.length < 2) return null;
+  const repo = `${parts[0]}/${parts[1]}`;
+  if (!/^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/.test(repo)) return null;
+  const [, , kind, ref, ...rest] = parts;
   if (!kind) return { kind: "repo", repo };
-  if (kind === "commit" && /^[0-9a-f]{7,40}$/i.test(ref) && !rest.length) return { kind: "commit", repo, sha: ref.toLowerCase() };
-  if ((kind === "issues" || kind === "pull") && /^\d{1,9}$/.test(ref) && (kind === "pull" || !rest.length)) return { kind: kind === "pull" ? "pull" : "issue", repo, number: Number(ref) };
-  return null;
+  if (kind === "commit" && /^[0-9a-f]{7,40}$/i.test(ref || "") && !rest.length) return { kind: "commit", repo, sha: ref.toLowerCase() };
+  return (kind === "issues" || kind === "pull") && /^\d{1,9}$/.test(ref || "") && (kind === "pull" || !rest.length) ? { kind: kind === "pull" ? "pull" : "issue", repo, number: +ref } : null;
 }
-const cardKey = card => `${card.repo.toLowerCase()}${card.kind === "repo" ? "" : card.kind === "commit" ? `@${card.sha}` : `#${card.number}`}`;
-function cardSummary(body, at = parseCardUrl(body?.html_url)) {
-  if (!at || !body || typeof body !== "object" || Array.isArray(body)) return null;
-  if (at.kind === "repo") {
-    return typeof body.full_name === "string" ? { repo: body.full_name, kind: "repo", title: body.full_name, text: String(body.description || ""),
-      stars: Number(body.stargazers_count) || 0, language: String(body.language || "") } : null;
+
+const cardKey = c => (!c?.repo ? "" : c.kind === "repo" ? `${c.repo.toLowerCase()}#repo` : c.kind === "commit" ? `${c.repo.toLowerCase()}@${String(c.sha || "").toLowerCase()}` : `${c.repo.toLowerCase()}#${c.number}`);
+
+function cardSummary(b, hint = null) {
+  if (!b || typeof b !== "object") return null;
+  if (hint?.kind === "repo" || (typeof b.full_name === "string" && b.stargazers_count !== undefined)) {
+    const repo = String(b.full_name || hint?.repo || "");
+    return repo ? { repo, kind: "repo", title: repo, text: String(b.description || ""), stars: +b.stargazers_count || 0, language: String(b.language || "") } : null;
   }
-  if (at.kind === "commit") {
-    return /^[0-9a-f]{40}$/.test(String(body.sha)) ? { repo: at.repo, kind: "commit", sha: body.sha, title: String(body.commit?.message || "").split("\n")[0],
-      author: String(body.author?.login || body.commit?.author?.name || ""), updated: String(body.commit?.author?.date || "") } : null;
+  if (hint?.kind === "commit" || (typeof b.sha === "string" && b.commit)) {
+    const sha = String(b.sha || hint?.sha || "").toLowerCase(), repo = String(hint?.repo || "");
+    return sha && repo ? { repo, kind: "commit", sha, title: String(b.commit?.message || "").split(/\r?\n/)[0], author: String(b.author?.login || b.commit?.author?.name || ""), updated: String(b.commit?.committer?.date || b.commit?.author?.date || "") } : null;
   }
-  return summary(body, at.repo);
+  if (!Number.isInteger(b.number)) return null;
+  const repo = String(hint?.repo || /github\.com\/([^/]+\/[^/]+)/.exec(String(b.html_url || ""))?.[1] || "");
+  if (!repo) return null;
+  const pull = Boolean(b.pull_request || hint?.kind === "pull" || /\/pull\/\d+/.test(String(b.html_url || "")));
+  const merged = Boolean(b.merged_at || b.pull_request?.merged_at || b.merged);
+  return { repo, number: b.number, kind: pull ? "pull" : "issue", title: String(b.title || ""), state: merged ? "merged" : b.state === "closed" ? "closed" : "open", draft: Boolean(b.draft), author: String(b.user?.login || ""), updated: String(b.updated_at || "") };
 }
-function reviewState(reviews) {
-  const latest = new Map();
-  for (const review of Array.isArray(reviews) ? reviews : []) {
-    const login = review?.user?.login;
-    if (login && ["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].includes(review.state)) latest.set(login.toLowerCase(), review.state);
-  }
-  const states = [...latest.values()];
-  return states.includes("CHANGES_REQUESTED") ? "changes requested" : states.includes("APPROVED") ? "approved" : null;
-}
-function checksState(answer) {
-  const runs = Array.isArray(answer?.check_runs) ? answer.check_runs : [];
+
+function checksState(data) {
+  const runs = Array.isArray(data?.check_runs) ? data.check_runs : Array.isArray(data) ? data : [];
   if (!runs.length) return null;
-  if (runs.some(run => ["failure", "timed_out", "cancelled", "action_required", "startup_failure"].includes(run.conclusion))) return "failure";
-  if (runs.some(run => run.status !== "completed")) return "pending";
-  return "success";
+  let f = 0, r = 0;
+  for (const x of runs) { if (x?.status !== "completed") r++; else if (FAILED_RUNS.has(x?.conclusion)) f++; }
+  return f ? "failure" : r ? "pending" : "success";
 }
+
+function splitRepo(r) { const p = String(r || "").split("/"); if (p.length !== 2 || !p[0] || !p[1]) throw new GitHubError("invalid"); return p; }
 
 function createClient({ request, apiBase = DEFAULT_BASE, token = null, cache = null, onAuthError = null, allowLoopbackHttp, inflight = new Map(), rate = null } = {}) {
-  if (typeof request !== "function") throw new TypeError("createClient needs a request function.");
   const base = normalizeBase(apiBase, { allowLoopbackHttp });
   if (!base) throw new GitHubError("invalid");
-  const { origin, pathname } = new URL(base), prefix = pathname.replace(/\/$/, "");
-  const own = url => { try { const parsed = new URL(url); return parsed.origin === origin && (!prefix || parsed.pathname === prefix || parsed.pathname.startsWith(`${prefix}/`)); } catch { return false; } };
-  const headersFor = (accept, etag) => ({
-    Accept: accept,
-    "User-Agent": USER_AGENT,
-    "X-GitHub-Api-Version": API_VERSION,
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    ...(etag ? { "If-None-Match": etag } : {}),
-  });
+  const bu = new URL(base), origin = bu.origin, prefix = bu.pathname.replace(/\/+$/, "");
+  const graphqlUrl = `${origin}${prefix.endsWith("/v3") ? `${prefix.slice(0, -3)}/graphql` : `${prefix}/graphql`}`;
+  const own = tUrl => { try { const u = new URL(tUrl); return u.origin === origin && (u.pathname === prefix || u.pathname.startsWith(`${prefix}/`) || tUrl === graphqlUrl); } catch { return false; } };
+  const shared = (k, run) => inflight.get(k) || (() => { const p = Promise.resolve().then(run).finally(() => { if (inflight.get(k) === p) inflight.delete(k); }); inflight.set(k, p); return p; })();
+  const parseJson = (txt, st) => { if (!txt) return null; try { return JSON.parse(txt); } catch { throw new GitHubError("failed", st); } };
+  const failOf = (st, h, txt, tUrl) => {
+    if (st === 401) { try { onAuthError?.({ status: 401, url: tUrl, base }); } catch {} return new GitHubError("auth", st); }
+    if (st === 403 && h["x-github-sso"]) return new GitHubError("sso", st);
+    let msg = "";
+    if (st === 403 && txt) try { msg = String(JSON.parse(txt)?.message || ""); } catch {}
+    const ra = +h["retry-after"];
+    if (st === 429 || (st === 403 && (h["x-ratelimit-remaining"] === "0" || ra > 0 || /secondary rate limit|abuse detection/i.test(msg)))) {
+      return Object.assign(new GitHubError("rate", st, (ra > 0 ? ra * 1000 + Date.now() : 0) || +h["x-ratelimit-reset"] * 1000 || 0), { limit: h["x-ratelimit-remaining"] === "0" ? "primary" : "secondary", resource: String(h["x-ratelimit-resource"] || "core") });
+    }
+    if (st === 403) {
+      let isUser = false; try { isUser = new URL(tUrl).pathname === `${prefix}/user`; } catch {}
+      return new GitHubError(h["x-accepted-github-permissions"] || isUser || /resource not accessible|insufficient|scope|administrative rules/i.test(msg) ? "permissions" : "access", st);
+    }
+    return new GitHubError(st === 404 || st === 410 ? "access" : st === 422 ? "invalid" : st ? "failed" : "offline", st);
+  };
 
-  async function exchange(method, url, { accept, etag = "", body, contentType = "application/json", exactUrl = false }) {
-    let answer;
-    try {
-      answer = await request({ url, method, headers: { ...headersFor(accept, etag), ...(body !== undefined ? { "Content-Type": contentType } : {}) }, body: body !== undefined ? JSON.stringify(body) : undefined, redirect: "manual" });
-    } catch {
-      throw new GitHubError("offline");
-    }
-    const status = Number(answer?.status) || 0, headers = lower(answer?.headers);
-    if (answer?.redirected || (status >= 300 && status < 400 && status !== 304) || (answer?.url && !(exactUrl ? answer.url === url : own(answer.url)))) {
-      throw new GitHubError("invalid", status || 302);
-    }
-    try { rate?.observe?.(headers, { status }); } catch {}
-    return { status, headers, text: answer?.text };
+  async function exchange(method, tUrl, { accept = JSON_TYPE, body, etag = "", signal } = {}) {
+    if (!own(tUrl)) throw new GitHubError("invalid");
+    const headers = { Accept: accept, "User-Agent": USER_AGENT, "X-GitHub-Api-Version": API_VERSION, ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(etag && method === "GET" ? { "If-None-Match": etag } : {}), ...(body !== undefined ? { "Content-Type": "application/json" } : {}) };
+    let ans;
+    try { ans = await request({ url: tUrl, method, headers, body: body !== undefined ? JSON.stringify(body) : undefined, signal }); } catch { throw new GitHubError("offline"); }
+    if (ans?.redirected || (ans?.url && !own(ans.url))) throw new GitHubError("invalid", +ans?.status || 302);
+    const st = +ans?.status || 0, rh = lowerHeaders(ans?.headers);
+    if (st >= 300 && st < 400 && st !== 304) throw new GitHubError("invalid", st);
+    rate?.noteHeaders?.(rh);
+    return { status: st, headers: rh, text: ans?.text || "", links: linksOf(rh.link) };
   }
-  const shared = (flightKey, run) => {
-    const running = inflight.get(flightKey);
-    if (running) return running;
-    const started = run().finally(() => { if (inflight.get(flightKey) === started) inflight.delete(flightKey); });
-    inflight.set(flightKey, started);
-    return started;
-  };
-  const parseJson = (text, status) => { try { return text ? JSON.parse(text) : null; } catch { throw new GitHubError("failed", status); } };
-  function send(method, url, { accept = JSON_TYPE, body, fresh = false, pick = null, page = false } = {}) {
-    if (!own(url)) return Promise.reject(new GitHubError("invalid"));
-    if (method !== "GET" && !token) return Promise.reject(new GitHubError("auth", 401));
-    const key = `${accept === FULL_TYPE ? "full " : ""}${pick ? "part " : ""}${url}`, stored = method === "GET" && !fresh && cache ? cache.get(key) : null;
-    const cached = page && stored && !stored.links ? null : stored;
+
+  function send(method, tUrl, { accept = JSON_TYPE, body, fresh = false, pick = null, page = false, signal } = {}) {
+    const key = `${accept === FULL_TYPE ? "full " : ""}${tUrl}`, rawC = method === "GET" && cache && !fresh ? cache.get(key) : null, cached = rawC && (!page || rawC.links) ? rawC : null;
     const run = async () => {
-      const { status, headers, text } = await exchange(method, url, { accept, etag: cached?.etag, body });
-      if (status === 304 && cached) { cache.touch(key); return { body: cached.body, headers, links: cached.links || linksOf(headers.link) }; }
-      if (status >= 200 && status < 300) {
-        let parsed = parseJson(text, status);
-        if (pick && parsed && typeof parsed === "object") parsed = pick(parsed);
-        const links = linksOf(headers.link);
-        if (method === "GET" && cache && headers.etag && !fresh) cache.set(key, { etag: headers.etag, body: parsed, at: Date.now(), ...(page ? { links } : {}) });
-        return { body: parsed, headers, links };
-      }
-      throw failureOf(status, headers, text, url);
+      const { status, headers, text, links } = await exchange(method, tUrl, { accept, body, etag: cached?.etag || "", signal });
+      if (status === 304 && cached) { cache.touch(key); return { body: cached.body, headers, links: cached.links || links }; }
+      if (status < 200 || status >= 300) throw failOf(status, headers, text, tUrl);
+      let parsed = parseJson(text, status);
+      if (pick && parsed) parsed = pick(parsed);
+      if (method === "GET" && cache) cache.set(key, { etag: headers.etag || "", body: parsed, links, at: Date.now() });
+      return { body: parsed, headers, links };
     };
-    return method === "GET" ? shared(`${method} ${key} ${cached?.etag || ""} ${fresh}`, run) : run();
+    return method === "GET" ? shared(`${method} ${key} ${cached?.etag || ""} ${fresh} ${page}`, run) : run();
   }
-  function failureOf(status, headers, text, url) {
-    if (status === 401) {
-      try { onAuthError?.({ status: 401, url, base }); } catch {}
-      return new GitHubError("auth", status);
-    }
-    if (status === 403 && headers["x-github-sso"]) {
-      return new GitHubError("sso", status);
-    }
-    let errorBodyMsg = "";
-    if (status === 403 && text) {
-      try {
-        const parsedErr = JSON.parse(text);
-        if (typeof parsedErr?.message === "string") errorBodyMsg = parsedErr.message;
-      } catch {}
-    }
-    const retryAfterSec = Number(headers["retry-after"]);
-    const rateLimited = status === 429
-      || (status === 403 && (headers["x-ratelimit-remaining"] === "0"
-        || (Number.isFinite(retryAfterSec) && retryAfterSec > 0)
-        || /secondary rate limit|abuse detection/i.test(errorBodyMsg)));
-    if (rateLimited) {
-      const reset = (Number.isFinite(retryAfterSec) && retryAfterSec > 0 ? retryAfterSec * 1000 + Date.now() : 0)
-        || Number(headers["x-ratelimit-reset"]) * 1000
-        || 0;
-      const failure = new GitHubError("rate", status, reset);
-      failure.limit = headers["x-ratelimit-remaining"] === "0" ? "primary" : "secondary";
-      failure.resource = String(headers["x-ratelimit-resource"] || "core");
-      return failure;
-    }
-    if (status === 403) {
-      let isUserPath = false;
-      try { isUserPath = new URL(url).pathname === `${prefix}/user`; } catch { isUserPath = false; }
-      if (headers["x-accepted-github-permissions"] || isUserPath || /resource not accessible|insufficient|scope|administrative rules/i.test(errorBodyMsg)) {
-        return new GitHubError("permissions", status);
-      }
-      return new GitHubError("access", status);
-    }
-    if (status === 404 || status === 410) return new GitHubError("access", status);
-    if (status === 422) return new GitHubError("invalid", status);
-    return new GitHubError(status ? "failed" : "offline", status);
-  }
-  const url = (path, query = {}) => {
-    const params = new URLSearchParams();
-    for (const [key, value] of Object.entries(query)) if (value !== undefined && value !== null && value !== "") params.set(key, String(value));
-    const search = params.toString();
-    return `${base}${path}${search ? `?${search}` : ""}`;
-  };
-  const get = async (path, query, options) => (await send("GET", url(path, query), options)).body;
-  async function list(path, query = {}, options = {}) {
-    const { filter = null, maxItems = PAGE_SIZE * MAX_PAGES, maxPages = filter ? MAX_FILTER_PAGES : MAX_PAGES, ...sendOptions } = options;
+
+  const url = (p, q = {}) => { const sp = new URLSearchParams(); for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== null && v !== "") sp.set(k, String(v)); const s = sp.toString(); return `${base}${p}${s ? `?${s}` : ""}`; };
+  const req = async (m, p, o, q) => (await send(m, url(p, q), o)).body;
+  const repoPath = r => { const [o, n] = splitRepo(r); return `/repos/${encodeURIComponent(o)}/${encodeURIComponent(n)}`; };
+  const num = v => { if (!Number.isInteger(v) || v < 1) throw new GitHubError("invalid"); return v; };
+  const absent = async fn => { try { return await fn(); } catch (e) { if (e?.code === "access" && (e.status === 404 || e.status === 410)) return null; throw e; } };
+  async function list(p, q = {}, { filter = null, maxItems = PAGE_SIZE * MAX_PAGES, maxPages = filter ? MAX_FILTER_PAGES : MAX_PAGES, ...rest } = {}) {
     const items = [];
-    let next = url(path, { per_page: PAGE_SIZE, ...query });
-    for (let page = 0; next && page < maxPages && items.length < maxItems; page++) {
-      const { body, links } = await send("GET", next, { ...sendOptions, page: true });
-      if (Array.isArray(body)) {
-        const matched = typeof filter === "function" ? body.filter(filter) : body;
-        items.push(...matched);
-      }
+    let next = url(p, { per_page: PAGE_SIZE, ...q });
+    for (let pg = 0; next && pg < maxPages && items.length < maxItems; pg++) {
+      const { body, links } = await send("GET", next, { ...rest, page: true });
+      if (Array.isArray(body)) items.push(...(typeof filter === "function" ? body.filter(filter) : body));
       next = links.next && own(links.next) ? links.next : null;
     }
     return items.slice(0, maxItems);
   }
-  const repoPath = repo => { const [owner, name] = splitRepo(repo); return `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`; };
-  const number = value => { if (!Number.isInteger(value) || value < 1) throw new GitHubError("invalid"); return value; };
-  const absent = async work => { try { return await work(); } catch (error) { if (error?.code === "access" && (error.status === 404 || error.status === 410)) return null; throw error; } };
 
-  const graphqlUrl = `${origin}${prefix.endsWith(GHE_REST_PREFIX) ? `${prefix.slice(0, -GHE_REST_PREFIX.length)}${GHE_GRAPHQL_PATH}` : `${prefix}${GRAPHQL_PATH}`}`;
   return {
-    base,
-    graphqlUrl,
-    url,
-    repoPath,
-    conditional(target, { etag = "", accept = JSON_TYPE } = {}) {
-      if (!own(target)) return Promise.reject(new GitHubError("invalid"));
-      return shared(`CONDITIONAL ${accept} ${target} ${etag}`, async () => {
-        const { status, headers, text } = await exchange("GET", target, { accept, etag });
-        if (status === 304) return { status, body: null, etag: headers.etag || etag, links: linksOf(headers.link), headers };
-        if (status >= 200 && status < 300) return { status, body: parseJson(text, status), etag: headers.etag || "", links: linksOf(headers.link), headers };
-        throw failureOf(status, headers, text, target);
-      });
-    },
-    async graphql(query, variables = {}) {
+    base, graphqlUrl, url, repoPath,
+    conditional: (target, { etag = "", accept = JSON_TYPE, signal } = {}) => (!own(target) ? Promise.reject(new GitHubError("invalid")) : shared(`COND ${accept} ${target} ${etag}`, async () => {
+      const { status, headers, text, links } = await exchange("GET", target, { accept, etag, signal });
+      if (status === 304) return { status, body: null, etag: headers.etag || etag, links, headers };
+      if (status < 200 || status >= 300) throw failOf(status, headers, text, target);
+      return { status, body: parseJson(text, status), etag: headers.etag || "", links, headers };
+    })),
+    async graphql(query, variables = {}, { signal } = {}) {
       if (!token) throw new GitHubError("auth", 401);
-      const { status, headers, text } = await exchange("POST", graphqlUrl, { accept: JSON_TYPE, body: { query, variables }, exactUrl: true });
-      if (status < 200 || status >= 300) throw failureOf(status, headers, text, graphqlUrl);
-      const answer = parseJson(text, status);
-      const errors = Array.isArray(answer?.errors) ? answer.errors.map(error => ({ type: String(error?.type || error?.extensions?.code || ""), path: Array.isArray(error?.path) ? error.path.map(String) : [] })) : [];
-      if (!answer || typeof answer !== "object" || !answer.data || typeof answer.data !== "object") {
-        const failure = new GitHubError(errors.some(error => error.type === "RATE_LIMITED") ? "rate" : "invalid", status);
-        failure.graphqlErrors = errors;
-        throw failure;
-      }
-      return { data: answer.data, errors };
+      const { status, headers, text } = await exchange("POST", graphqlUrl, { body: { query, variables }, signal });
+      if (status < 200 || status >= 300) throw failOf(status, headers, text, graphqlUrl);
+      const ans = parseJson(text, status), errors = Array.isArray(ans?.errors) ? ans.errors.map(e => ({ type: String(e?.type || e?.extensions?.code || ""), path: Array.isArray(e?.path) ? e.path.map(String) : [] })) : [];
+      if (!ans?.data || typeof ans.data !== "object") throw Object.assign(new GitHubError(errors.some(e => e.type === "RATE_LIMITED") ? "rate" : "invalid", status), { graphqlErrors: errors });
+      return { data: ans.data, errors };
     },
-    viewer: () => get("/user", {}, { fresh: true }),
-    repo: repo => get(repoPath(repo)),
-    issues: (repo, { state = "open" } = {}) => list(`${repoPath(repo)}/issues`, { state }, { filter: item => !item?.pull_request }),
-    pulls: (repo, { state = "open" } = {}) => list(`${repoPath(repo)}/pulls`, { state }),
-    issue: (repo, n) => get(`${repoPath(repo)}/issues/${number(n)}`, {}, { accept: FULL_TYPE }),
-    pull: (repo, n) => get(`${repoPath(repo)}/pulls/${number(n)}`, {}, { accept: FULL_TYPE }),
-    comments: (repo, n) => list(`${repoPath(repo)}/issues/${number(n)}/comments`, {}, { accept: FULL_TYPE }),
-    reviews: (repo, n) => list(`${repoPath(repo)}/pulls/${number(n)}/reviews`, {}, { accept: FULL_TYPE }),
-    files: (repo, n) => list(`${repoPath(repo)}/pulls/${number(n)}/files`),
-    checks: async (repo, sha) => {
+    viewer: () => req("GET", "/user", { fresh: true }),
+    repo: r => req("GET", repoPath(r)),
+    issues: (r, { state = "open" } = {}) => list(`${repoPath(r)}/issues`, { state }, { filter: i => !i?.pull_request }),
+    pulls: (r, { state = "open" } = {}) => list(`${repoPath(r)}/pulls`, { state }),
+    pull: (r, n) => req("GET", `${repoPath(r)}/pulls/${num(n)}`, { accept: FULL_TYPE }),
+    async checks(r, sha) {
       if (!/^[0-9a-f]{40}$/.test(String(sha))) throw new GitHubError("invalid");
-      const runs = [];
-      let total = 0, next = url(`${repoPath(repo)}/commits/${sha}/check-runs`, { per_page: PAGE_SIZE });
-      for (let page = 0; next && page < MAX_CHECK_PAGES; page++) {
+      const runs = []; let total = 0, next = url(`${repoPath(r)}/commits/${sha}/check-runs`, { per_page: PAGE_SIZE });
+      for (let pg = 0; next && pg < MAX_CHECK_PAGES; pg++) {
         const { body, links } = await send("GET", next, { page: true });
-        total = Math.max(total, Number(body?.total_count) || 0);
+        total = Math.max(total, +body?.total_count || 0);
         if (Array.isArray(body?.check_runs)) runs.push(...body.check_runs);
         next = runs.length < total && links.next && own(links.next) ? links.next : null;
       }
       return { total_count: Math.max(total, runs.length), check_runs: runs };
     },
-    commit: async (repo, sha) => {
-      if (!/^[0-9a-f]{7,40}$/.test(String(sha))) throw new GitHubError("invalid");
-      return get(`${repoPath(repo)}/commits/${sha}`, {}, { pick: ({ files: _files, ...commit }) => commit });
-    },
-    addComment: async (repo, n, body) => (await send("POST", url(`${repoPath(repo)}/issues/${number(n)}/comments`), { accept: FULL_TYPE, body: { body: String(body) } })).body,
-    review: async (repo, n, { event, body = "" }) => {
-      if (!["APPROVE", "REQUEST_CHANGES", "COMMENT"].includes(event)) throw new GitHubError("invalid");
-      return (await send("POST", url(`${repoPath(repo)}/pulls/${number(n)}/reviews`), { accept: FULL_TYPE, body: { event, ...(body ? { body: String(body) } : {}) } })).body;
-    },
-    ref: (repo, branch) => absent(async () => (await get(`${repoPath(repo)}/git/ref/heads/${encodePath(branch)}`, {}, { fresh: true }))?.object?.sha || null),
-    createRef: async (repo, branch, sha) => (await send("POST", url(`${repoPath(repo)}/git/refs`), { body: { ref: `refs/heads/${branch}`, sha } })).body,
-    deleteRef: async (repo, branch) => (await send("DELETE", url(`${repoPath(repo)}/git/refs/heads/${encodePath(branch)}`))).body,
-    getContent: (repo, path, ref) => absent(async () => {
-      const body = await get(`${repoPath(repo)}/contents/${encodePath(path)}`, { ref }, { fresh: true });
-      return body && typeof body.sha === "string" ? { sha: body.sha, text: body.encoding === "base64" ? base64Utf8(body.content) : null } : null;
-    }),
-    putContent: async (repo, path, { message, text, branch, sha }) => (await send("PUT", url(`${repoPath(repo)}/contents/${encodePath(path)}`), {
-      body: { message: String(message), content: utf8Base64(String(text)), branch, ...(sha ? { sha } : {}) } })).body,
-    createPull: async (repo, { title, head, base: into, body = "", draft = false }) => (await send("POST", url(`${repoPath(repo)}/pulls`), { body: { title, head, base: into, body, draft } })).body,
-    openPulls: async (repo, { head } = {}) => {
-      const [owner] = splitRepo(repo);
-      const pulls = await list(`${repoPath(repo)}/pulls`, { state: "open", ...(head ? { head: `${owner}:${head}` } : {}) }, { fresh: true });
-      return head ? pulls.filter(pull => pull?.head?.ref === head) : pulls;
-    },
+    addComment: (r, n, body) => req("POST", `${repoPath(r)}/issues/${num(n)}/comments`, { accept: FULL_TYPE, body: { body: String(body) } }),
+    review: (r, n, { event, body = "" }) => { if (!["APPROVE", "REQUEST_CHANGES", "COMMENT"].includes(event)) throw new GitHubError("invalid"); return req("POST", `${repoPath(r)}/pulls/${num(n)}/reviews`, { accept: FULL_TYPE, body: { event, ...(body ? { body: String(body) } : {}) } }); },
+    mergePull: (r, n, { method = "squash", title, message } = {}) => { if (!["merge", "squash", "rebase"].includes(method)) throw new GitHubError("invalid"); return req("PUT", `${repoPath(r)}/pulls/${num(n)}/merge`, { body: { merge_method: method, ...(title ? { commit_title: title } : {}), ...(message ? { commit_message: message } : {}) } }); },
+    addReaction: (r, n, content) => req("POST", `${repoPath(r)}/issues/${num(n)}/reactions`, { body: { content: String(content) } }),
+    ref: (r, b) => absent(async () => (await req("GET", `${repoPath(r)}/git/ref/heads/${encodePath(b)}`, { fresh: true }))?.object?.sha || null),
+    createRef: (r, b, sha) => req("POST", `${repoPath(r)}/git/refs`, { body: { ref: `refs/heads/${b}`, sha } }),
+    deleteRef: (r, b) => req("DELETE", `${repoPath(r)}/git/refs/heads/${encodePath(b)}`),
+    getContent: (r, p, ref) => absent(async () => { const b = await req("GET", `${repoPath(r)}/contents/${encodePath(p)}`, { fresh: true }, { ref }); return typeof b?.sha === "string" ? { sha: b.sha, text: b.encoding === "base64" ? Buffer.from(String(b.content || "").replace(/\s+/g, ""), "base64").toString("utf8") : null } : null; }),
+    putContent: (r, p, { message, text, branch, sha }) => req("PUT", `${repoPath(r)}/contents/${encodePath(p)}`, { body: { message: String(message), content: Buffer.from(String(text), "utf8").toString("base64"), branch, ...(sha ? { sha } : {}) } }),
+    createPull: (r, { title, head, base: into, body = "", draft = false }) => req("POST", `${repoPath(r)}/pulls`, { body: { title, head, base: into, body, draft } }),
+    openPulls: async (r, { head } = {}) => { const [o] = splitRepo(r), ps = await list(`${repoPath(r)}/pulls`, { state: "open", ...(head ? { head: `${o}:${head}` } : {}) }, { fresh: true }); return head ? ps.filter(p => p?.head?.ref === head) : ps; },
   };
 }
 
-module.exports = { DEFAULT_BASE, USER_AGENT, MAX_RESPONSE_BYTES, DEFAULT_TIMEOUT_MS, MAX_CHECK_PAGES, MAX_PAGES, MAX_FILTER_PAGES, CACHE_ENTRIES, CACHE_BYTES, PAGE_SIZE, JSON_TYPE, HTML_TYPE, GitHubError,
-  loopbackHttpAllowed, normalizeBase, isGitHubCom, isCardBaseCompatible, createTransport,
-  createCache, createClient, parseCardUrl, cardKey, cardSummary, reviewState, checksState };
+module.exports = { DEFAULT_BASE, USER_AGENT, MAX_RESPONSE_BYTES, DEFAULT_TIMEOUT_MS, MAX_CHECK_PAGES, MAX_PAGES, MAX_FILTER_PAGES, CACHE_ENTRIES, CACHE_BYTES, PAGE_SIZE, JSON_TYPE, HTML_TYPE, GitHubError, loopbackHttpAllowed, normalizeBase, isGitHubCom, isCardBaseCompatible, createTransport, createCache, createClient, parseCardUrl, cardKey, cardSummary, checksState };
 
 },
 "orbit-projects/src/confirm.js": (module, exports) => {
@@ -11683,502 +11002,485 @@ module.exports = {
 "use strict";
 
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+const { createLinkIndex } = __orbitUse("orbit-core/projects/smart-bind.js");
 
-const LINKED_TASKS_REUSE_MS = 60 * 1000;
-const MAX_LINKED_TASKS = 20;
-const MAX_LINKED_NOTES = 50;
-const MAX_SCANNED_NOTES = 2000;
-const MAX_TASK_TITLE_LENGTH = 1024;
-const ITEM_URL_PATTERN = /https?:\/\/([A-Za-z0-9.-]+(?::\d+)?)\/([A-Za-z0-9-]{1,39})\/([A-Za-z0-9._-]{1,100})\/(?:pull|pulls|issues)\/(\d+)(?![0-9])/gi;
-
-const escapeRegExp = value => String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const itemRef = (repo, number) => `${repo}#${number}`;
-
-function addressOf(url) {
-  ITEM_URL_PATTERN.lastIndex = 0;
-  const match = ITEM_URL_PATTERN.exec(String(url || ""));
-  ITEM_URL_PATTERN.lastIndex = 0;
-  return match ? `${match[1]}/${match[2]}/${match[3]}#${match[4]}`.toLowerCase() : "";
-}
-
-function addressesIn(text) {
-  const found = new Set();
-  for (const match of String(text || "").matchAll(ITEM_URL_PATTERN)) found.add(`${match[1]}/${match[2]}/${match[3]}#${match[4]}`.toLowerCase());
-  return found;
-}
-
-function refPattern(ref) {
-  return new RegExp(`(?:^|[^A-Za-z0-9._/-])${escapeRegExp(ref)}(?![0-9])`, "i");
-}
-
-function itemKindOf(item) {
-  if (item?.kind === "pull" || item?.kind === "issue") return item.kind;
-  return item?.pull_request || item?.head || /\/pull\/\d+$/.test(String(item?.html_url || item?.url || "")) ? "pull" : "issue";
-}
-
-function itemUrlOf(item) {
-  const url = String(item?.url || item?.html_url || "");
-  return /^https:\/\//i.test(url) && addressOf(url) ? url : "";
-}
-
-function taskTitleOf(kind, ref) {
-  return (kind === "pull" ? t("Review {ref}", { ref }) : t("Follow up {ref}", { ref })).slice(0, MAX_TASK_TITLE_LENGTH);
-}
-
-function taskDescriptionOf(ref, url) {
-  return url ? `[${ref}](${url} "card")` : ref;
-}
-
-function recordsOf(answer) {
-  if (Array.isArray(answer)) return answer;
-  if (Array.isArray(answer?.records)) return answer.records;
-  return [];
-}
+const LINKED_TASKS_REUSE_MS = 60 * 1000, MAX_LINKED_TASKS = 20, MAX_LINKED_NOTES = 50, MAX_SCANNED_NOTES = 2000;
+const ITEM_URL_RE = /https?:\/\/([A-Za-z0-9.-]+(?::\d+)?)\/([A-Za-z0-9-]{1,39})\/([A-Za-z0-9._-]{1,100})\/(?:pull|pulls|issues)\/(\d+)(?![0-9])/gi;
+const escRe = v => String(v).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const itemRef = (repo, n) => `${repo}#${n}`;
+const addressOf = url => { ITEM_URL_RE.lastIndex = 0; const m = ITEM_URL_RE.exec(String(url || "")); ITEM_URL_RE.lastIndex = 0; return m ? `${m[1]}/${m[2]}/${m[3]}#${m[4]}`.toLowerCase() : ""; };
+const addressesIn = text => new Set([...String(text || "").matchAll(ITEM_URL_RE)].map(m => `${m[1]}/${m[2]}/${m[3]}#${m[4]}`.toLowerCase()));
+const itemUrlOf = item => { const u = String(item?.url || item?.html_url || ""); return /^https:\/\//i.test(u) && addressOf(u) ? u : ""; };
+const taskTitleOf = (kind, ref) => (kind === "pull" ? t("Review {ref}", { ref }) : t("Follow up {ref}", { ref })).slice(0, 1024);
+const taskDescriptionOf = (ref, url) => (url ? `[${ref}](${url} "card")` : ref);
 
 function createLinks({ plugin, now = () => Date.now() }) {
-  const taskCache = new Map();
-  const noteMemo = new Map();
-
-  function identityRequest() {
-    if (plugin.identityPending()) return null;
-    const api = plugin.identity();
-    return typeof api?.request === "function" ? api.request.bind(api) : null;
-  }
+  const index = createLinkIndex({ app: plugin.app }), taskCache = new Map();
+  const idReq = () => { if (plugin.identityPending?.()) return null; const api = plugin.identity?.(); return typeof api?.request === "function" ? api.request.bind(api) : null; };
 
   async function tasksFor(repo, number, { fresh = false } = {}) {
-    const request = identityRequest();
-    if (!request) return [];
-    const ref = itemRef(repo, number), key = ref.toLowerCase();
-    const cached = taskCache.get(key);
+    const req = idReq();
+    if (!req) return [];
+    const ref = itemRef(repo, number), key = ref.toLowerCase(), cached = taskCache.get(key);
     if (!fresh && cached && now() - cached.at < LINKED_TASKS_REUSE_MS) return cached.tasks;
-    const pattern = refPattern(ref);
-    const tasks = recordsOf(await request({ operation: "workspace.query", text: ref }))
-      .filter(record => pattern.test(String(record?.values?.title ?? record?.title ?? "")))
-      .slice(0, MAX_LINKED_TASKS)
-      .map(record => ({ id: String(record.id || ""), title: String(record.values?.title ?? record.title ?? ""), status: String(record.values?.status ?? record.status ?? ""), path: String(record.source?.path || "") }));
+    const pat = new RegExp(`(?:^|[^A-Za-z0-9._/-])${escRe(ref)}(?![0-9])`, "i");
+    const ans = await req({ operation: "workspace.query", text: ref });
+    const rows = Array.isArray(ans) ? ans : Array.isArray(ans?.records) ? ans.records : [];
+    const tasks = rows.filter(r => pat.test(String(r?.values?.title ?? r?.title ?? ""))).slice(0, MAX_LINKED_TASKS)
+      .map(r => ({ id: String(r.id || ""), title: String(r.values?.title ?? r.title ?? ""), status: String(r.values?.status ?? r.status ?? ""), path: String(r.source?.path || "") }));
     taskCache.set(key, { at: now(), tasks });
     return tasks;
   }
 
-  async function notesFor(project, item) {
-    const address = addressOf(itemUrlOf(item));
-    if (!address || !project?.folder) return [];
-    const { TFile, TFolder, Vault } = require("obsidian");
-    const folder = plugin.app.vault.getAbstractFileByPath(project.folder);
-    if (!(folder instanceof TFolder)) return [];
-    const files = [];
-    Vault.recurseChildren(folder, file => { if (file instanceof TFile && file.extension === "md" && files.length < MAX_SCANNED_NOTES) files.push(file); });
-    const seen = new Set(), found = [];
-    for (const file of files) {
-      seen.add(file.path);
-      const stat = file.stat || {};
-      let memo = noteMemo.get(file.path);
-      if (!memo || memo.mtime !== stat.mtime || memo.size !== stat.size || !Number.isFinite(stat.mtime)) {
-        let text = "";
-        try { text = await plugin.app.vault.cachedRead(file); } catch { text = ""; }
-        memo = { mtime: stat.mtime, size: stat.size, addresses: addressesIn(text) };
-        noteMemo.set(file.path, memo);
-      }
-      if (memo.addresses.has(address) && found.length < MAX_LINKED_NOTES) found.push({ path: file.path, title: file.basename });
-    }
-    const prefix = `${project.folder}/`;
-    for (const path of [...noteMemo.keys()]) if (path.startsWith(prefix) && !seen.has(path)) noteMemo.delete(path);
-    return found;
-  }
-
-  async function createTask(project, item) {
-    const request = identityRequest();
-    if (!request || !plugin.canCreateTask()) throw new Error(t("Enable Orbit Identity first: it says who you are in the vault."));
-    const number = Number(item?.number);
-    if (!Number.isInteger(number) || number < 1) throw new Error(t("Unknown action."));
-    const ref = itemRef(project.repo, number);
-    const existing = await tasksFor(project.repo, number, { fresh: true });
-    if (existing.length) return { created: false, task: existing[0] };
-    const task = await request({ operation: "task.create", values: { title: taskTitleOf(itemKindOf(item), ref), description: taskDescriptionOf(ref, itemUrlOf(item)), project: project.name } });
-    taskCache.delete(ref.toLowerCase());
-    return { created: true, task };
-  }
-
   return {
     tasksFor,
-    notesFor,
-    createTask,
-    forget(path) { if (typeof path === "string") noteMemo.delete(path); },
-    clear() { taskCache.clear(); noteMemo.clear(); },
+    async notesFor(project, item) {
+      const m = /\/([A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100})\/(?:pull|pulls|issues)\/(\d+)/i.exec(itemUrlOf(item));
+      const repo = m ? m[1] : project?.repo, num = m ? Number(m[2]) : Number(item?.number || 0);
+      return project?.folder && repo && num ? (await index.notesFor(project.folder, repo, num)).slice(0, MAX_LINKED_NOTES) : [];
+    },
+    async createTask(project, item) {
+      const req = idReq();
+      if (!req || !plugin.canCreateTask?.()) throw new Error(t("Enable Orbit Identity first: it says who you are in the vault."));
+      const n = Number(item?.number);
+      if (!Number.isInteger(n) || n < 1) throw new Error(t("Unknown action."));
+      const ref = itemRef(project.repo, n), existing = await tasksFor(project.repo, n, { fresh: true });
+      if (existing.length) return { created: false, task: existing[0] };
+      const kind = item?.kind === "pull" || item?.kind === "issue" ? item.kind : (item?.pull_request || item?.head || /\/pull\/\d+$/.test(String(item?.html_url || item?.url || "")) ? "pull" : "issue");
+      const task = await req({ operation: "task.create", values: { title: taskTitleOf(kind, ref), description: taskDescriptionOf(ref, itemUrlOf(item)), project: project.name } });
+      taskCache.delete(ref.toLowerCase());
+      return { created: true, task };
+    },
+    forget(fp) { if (typeof fp === "string") index.forget(fp); },
+    clear() { taskCache.clear(); index.forget(); },
   };
 }
 
-module.exports = {
-  LINKED_TASKS_REUSE_MS,
-  MAX_LINKED_TASKS,
-  MAX_LINKED_NOTES,
-  MAX_SCANNED_NOTES,
-  itemRef,
-  addressOf,
-  addressesIn,
-  taskTitleOf,
-  taskDescriptionOf,
-  createLinks,
+module.exports = { LINKED_TASKS_REUSE_MS, MAX_LINKED_TASKS, MAX_LINKED_NOTES, MAX_SCANNED_NOTES, itemRef, addressOf, addressesIn, taskTitleOf, taskDescriptionOf, createLinks };
+
+},
+"orbit-core/projects/smart-bind.js": (module, exports) => {
+"use strict";
+
+const REPO_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
+const GITHUB_ITEM_URL = /https:\/\/github\.com\/([A-Za-z0-9-]{1,39})\/([A-Za-z0-9._-]{1,100})\/(?:pull|issues)\/(\d{1,9})(?=$|[^0-9])/gi;
+const MAX_SCAN_NOTES = 2000;
+
+const cleanPath = v => {
+  const raw = String(v || "").replace(/\\/g, "/").trim().replace(/^\/+|\/+$/g, "");
+  return raw && !/[\x00-\x1f]/.test(raw) && raw.split("/").every(p => p && p !== "." && p !== ".." && !p.startsWith(".")) ? raw : "";
 };
+const cleanRepo = v => { const r = String(v || "").trim().replace(/^https?:\/\/[^/]+\//i, "").replace(/\.git$/i, "").replace(/^\/+|\/+$/g, ""); return REPO_PATTERN.test(r) ? r : ""; };
+const slugOf = v => String(v || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64) || "project";
+const normName = v => String(v || "").toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, "");
+const isForbidden = (folder, list = []) => { const l = folder.toLowerCase(); return list.some(r => { const c = cleanPath(r).toLowerCase(); return c && (l === c || l.startsWith(`${c}/`)); }); };
+
+function projectOf(projects, vaultPath) {
+  const clean = cleanPath(vaultPath);
+  if (!clean) return null;
+  const low = clean.toLowerCase();
+  let best = null, bestLen = -1;
+  const list = Array.isArray(projects) ? projects : Object.entries(projects || {}).map(([id, v]) => ({ id, ...v }));
+  for (const p of list) {
+    const f = cleanPath(p?.folder).toLowerCase();
+    if (f && (low === f || low.startsWith(`${f}/`)) && f.length > bestLen) { best = p; bestLen = f.length; }
+  }
+  return best;
+}
+
+async function suggestBindings({ app, existing = {}, forbidden = [], workspaceFile = "Tools/workspace.json", remoteRepos = [] } = {}) {
+  const out = [], seen = new Set();
+  const boundF = new Set(Object.values(existing || {}).map(p => cleanPath(p?.folder).toLowerCase()).filter(Boolean));
+  const add = (folder, repo, source, confidence) => {
+    const f = cleanPath(folder), r = cleanRepo(repo), fk = f.toLowerCase(), rk = r.toLowerCase();
+    if (!f || !r || isForbidden(f, forbidden) || boundF.has(fk) || seen.has(`${fk}->${rk}`)) return;
+    seen.add(`${fk}->${rk}`);
+    out.push({ id: slugOf(r.split("/")[1]), name: f.split("/").pop(), folder: f, repo: r, source, confidence });
+  };
+  const folders = (app?.vault?.getAllLoadedFiles?.() || []).filter(f => f && Array.isArray(f.children) && f.path && !isForbidden(f.path, forbidden));
+  const adapter = app?.vault?.adapter;
+  if (workspaceFile && typeof adapter?.read === "function") {
+    try {
+      if (typeof adapter.exists !== "function" || (await adapter.exists(workspaceFile))) {
+        const ws = JSON.parse(await adapter.read(workspaceFile)), org = String(ws?.organization || "").trim();
+        const excl = new Set([...(ws?.excluded_repositories || []), ...(ws?.archived_repositories || [])].map(r => String(r).toLowerCase()));
+        if (org) {
+          for (const repoName of [...new Set([...(ws?.default_repositories || []), ...(ws?.optional_repositories || [])])]) {
+            if (!repoName || excl.has(String(repoName).toLowerCase())) continue;
+            const aliases = new Set([normName(repoName), normName(ws?.local_directories?.[repoName] || "")].filter(Boolean));
+            for (const f of folders) if (aliases.has(normName(f.name || f.path.split("/").pop()))) add(f.path, `${org}/${repoName}`, "workspace", 0.95);
+          }
+        }
+      }
+    } catch {}
+  }
+  if (Array.isArray(remoteRepos) && remoteRepos.length) {
+    const byNorm = new Map(remoteRepos.map(cleanRepo).filter(Boolean).map(r => [normName(r.split("/")[1]), r]));
+    for (const f of folders) { const hit = byNorm.get(normName(f.name || f.path.split("/").pop())); if (hit) add(f.path, hit, "github", 0.7); }
+  }
+  return out.sort((a, b) => b.confidence - a.confidence || a.folder.localeCompare(b.folder));
+}
+
+function createLinkIndex({ app }) {
+  const byPath = new Map(), inverted = new Map();
+  const detach = fp => {
+    const prev = byPath.get(fp);
+    if (!prev) return;
+    for (const ref of prev.refs) { const s = inverted.get(ref); if (s) { s.delete(fp); if (!s.size) inverted.delete(ref); } }
+    byPath.delete(fp);
+  };
+  const folderNotes = folder => {
+    const clean = cleanPath(folder);
+    if (!clean) return [];
+    const { TFile, TFolder, Vault } = require("obsidian"), root = app?.vault?.getAbstractFileByPath?.(clean);
+    if (root instanceof TFolder && typeof Vault?.recurseChildren === "function") {
+      const out = [];
+      Vault.recurseChildren(root, f => { if (f instanceof TFile && f.extension === "md" && out.length < MAX_SCAN_NOTES) out.push(f); });
+      return out;
+    }
+    return (app?.vault?.getMarkdownFiles?.() || []).filter(f => f.path.startsWith(`${clean}/`)).slice(0, MAX_SCAN_NOTES);
+  };
+  return {
+    async notesFor(folder, repo, number) {
+      if (!folder || !repo || !number) return [];
+      const files = folderNotes(folder), seen = new Set();
+      for (const file of files) {
+        seen.add(file.path);
+        const st = file.stat || {}, stamp = Number.isFinite(st.mtime) ? `${st.mtime}:${st.size || 0}` : "", cur = byPath.get(file.path);
+        if (stamp && cur && cur.stamp === stamp) continue;
+        let raw = "";
+        try { raw = await app.vault.cachedRead(file); } catch { continue; }
+        const refs = new Set();
+        for (const m of String(raw).matchAll(GITHUB_ITEM_URL)) refs.add(`${m[1].toLowerCase()}/${m[2].toLowerCase()}#${Number(m[3])}`);
+        detach(file.path);
+        byPath.set(file.path, { stamp, refs });
+        for (const r of refs) (inverted.get(r) || (inverted.set(r, new Set()), inverted.get(r))).add(file.path);
+      }
+      const prefix = `${cleanPath(folder)}/`;
+      for (const p of [...byPath.keys()]) if (p.startsWith(prefix) && !seen.has(p)) detach(p);
+      const hits = inverted.get(`${String(repo).toLowerCase()}#${number}`);
+      if (!hits?.size) return [];
+      const byFile = new Map(files.map(f => [f.path, f]));
+      return [...hits].map(p => byFile.get(p)).filter(Boolean).map(f => ({ path: f.path, title: f.basename || f.path.split("/").pop().replace(/\.md$/i, ""), file: f })).sort((a, b) => a.path.localeCompare(b.path));
+    },
+    forget(fp) { if (fp) detach(fp); else { byPath.clear(); inverted.clear(); } },
+  };
+}
+
+module.exports = { REPO_PATTERN, cleanPath, cleanRepo, slugOf, projectOf, suggestBindings, createLinkIndex };
 
 },
 "orbit-projects/src/repo-state.js": (module, exports) => {
 "use strict";
 
 const { viewSnapshot } = __orbitUse("orbit-core/storage/view-snapshot.js");
-const { checksSummary, slimCheckRun, slimStatus, repoKey } = __orbitUse("orbit-projects/src/data/entities.js");
+const { checksSummary, slimCheckRun, slimStatus, repoKey, sameValue } = __orbitUse("orbit-core/projects/entities.js");
 
-const REPO_STATE_VERSION = 1;
-const REPO_STATE_REUSE_MS = 2 * 60 * 1000;
-const MAX_REPO_STATES = 50;
-const REPO_CHECK_RUNS_PER_PAGE = 100;
-const REPO_STATE_RATE_RESERVE = 50;
-const REPO_PATTERN = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
-const SHA_PATTERN = /^[0-9a-f]{40}$/;
-
-const plainObject = value => (value && typeof value === "object" && !Array.isArray(value) ? { ...value } : {});
-const branchPath = branch => String(branch).split("/").map(encodeURIComponent).join("/");
-const stateSignature = state => JSON.stringify({ ...state, fetchedAt: 0, head: { ...state.head, checks: state.head?.checks ? { ...state.head.checks, at: 0 } : null } });
-const sameState = (a, b) => stateSignature(a) === stateSignature(b);
+const REPO_STATE_VERSION = 1, REPO_STATE_REUSE_MS = 2 * 60 * 1000, MAX_REPO_STATES = 50, REPO_CHECK_RUNS_PER_PAGE = 100, REPO_STATE_RATE_RESERVE = 50;
+const REPO_RE = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/, SHA_RE = /^[0-9a-f]{40}$/;
+const plain = v => (v && typeof v === "object" && !Array.isArray(v) ? { ...v } : {});
+const norm = s => ({ ...s, fetchedAt: 0, head: { ...s.head, checks: s.head?.checks ? { ...s.head.checks, at: 0 } : null } });
 
 function createRepoStates({ plugin, now = () => Date.now() }) {
-  let account = null;
-  let snapshot = null;
-  let model = { repos: {}, validators: {} };
-  const running = new Map();
-  const touched = new Set();
+  let account = null, snap = null, model = { repos: {}, validators: {} };
+  const running = new Map(), touched = new Map();
 
   function sync() {
     const next = plugin.data.account();
     if (next === account) return;
-    snapshot?.dispose();
-    account = next;
-    snapshot = next ? viewSnapshot(plugin.app, { plugin: "orbit-projects", view: "repos", account: next, version: REPO_STATE_VERSION }) : null;
-    const stored = snapshot?.read()?.model;
-    model = { repos: plainObject(stored?.repos), validators: plainObject(stored?.validators) };
+    snap?.dispose(); account = next;
+    snap = next ? viewSnapshot(plugin.app, { plugin: "orbit-projects", view: "repos", account: next, version: REPO_STATE_VERSION }) : null;
+    const stored = snap?.read()?.model;
+    model = { repos: plain(stored?.repos), validators: plain(stored?.validators) };
   }
 
-  function get(repo) {
-    if (!REPO_PATTERN.test(String(repo || ""))) return null;
-    sync();
-    return model.repos[repoKey(repo)] || null;
-  }
+  const get = repo => (REPO_RE.test(String(repo || "")) ? (sync(), model.repos[repoKey(repo)] || null) : null);
 
-  function backgroundAllowed() {
-    const status = plugin.data.status();
-    if (status.offline) return false;
-    const core = status.rate?.core;
-    return !core || !Number.isFinite(core.remaining) || core.remaining > REPO_STATE_RATE_RESERVE;
-  }
-
-  async function conditional(gh, url, transform) {
-    const stored = model.validators[url];
-    const answer = await gh.conditional(url, { etag: stored?.etag || "" });
-    if (answer.status === 304 && stored) return stored.value;
-    const value = transform(answer.body);
-    if (answer.etag) model.validators[url] = { etag: answer.etag, value };
-    else delete model.validators[url];
-    return value;
-  }
-
-  function prune() {
-    const keys = Object.keys(model.repos).sort((a, b) => (model.repos[b]?.fetchedAt || 0) - (model.repos[a]?.fetchedAt || 0));
-    for (const key of keys.slice(MAX_REPO_STATES)) delete model.repos[key];
-    const kept = new Set(Object.keys(model.repos));
-    for (const url of Object.keys(model.validators)) {
-      const match = /\/repos\/([^/]+)\/([^/?]+)/.exec(url);
-      if (!match || !kept.has(`${decodeURIComponent(match[1])}/${decodeURIComponent(match[2])}`.toLowerCase())) delete model.validators[url];
-    }
-  }
-
-  async function fetchState(gh, repo) {
-    const base = gh.repoPath(repo);
-    const info = await conditional(gh, gh.url(base), body => ({
-      defaultBranch: String(body?.default_branch || ""),
-      private: Boolean(body?.private),
-      pushedAt: String(body?.pushed_at || "") || null,
-    }));
-    const branch = info.defaultBranch || "main";
-    const head = await conditional(gh, gh.url(`${base}/branches/${branchPath(branch)}`), body => ({
-      sha: String(body?.commit?.sha || ""),
-      at: String(body?.commit?.commit?.committer?.date || body?.commit?.commit?.author?.date || "") || null,
-    }));
-    let checks = null;
-    if (SHA_PATTERN.test(head.sha)) {
-      const [runs, statuses] = await Promise.all([
-        conditional(gh, gh.url(`${base}/commits/${head.sha}/check-runs`, { per_page: REPO_CHECK_RUNS_PER_PAGE }), body => (Array.isArray(body?.check_runs) ? body.check_runs : []).map(slimCheckRun).filter(Boolean)),
-        conditional(gh, gh.url(`${base}/commits/${head.sha}/status`), body => (Array.isArray(body?.statuses) ? body.statuses : []).map(slimStatus).filter(Boolean)),
-      ]);
-      checks = checksSummary([...runs, ...statuses], head.sha, now());
-    }
-    return { repo: String(repo), defaultBranch: branch, private: info.private, pushedAt: info.pushedAt, head: { sha: head.sha, at: head.at, checks }, fetchedAt: now() };
+  async function cond(gh, url, fn) {
+    const st = model.validators[url], ans = await gh.conditional(url, { etag: st?.etag || "" });
+    if (ans.status === 304 && st) return st.value;
+    const val = fn(ans.body);
+    if (ans.etag) model.validators[url] = { etag: ans.etag, value: val }; else delete model.validators[url];
+    return val;
   }
 
   function load(repo, { background = false } = {}) {
-    if (!REPO_PATTERN.test(String(repo || ""))) return Promise.resolve(null);
+    if (!REPO_RE.test(String(repo || ""))) return Promise.resolve(null);
     const key = repoKey(repo);
-    const existing = running.get(key);
-    if (existing) return existing;
-    const promise = (async () => {
-      sync();
-      touched.add(key);
-      if (background && !backgroundAllowed()) return get(repo);
+    if (running.has(key)) return running.get(key);
+    const p = (async () => {
+      sync(); touched.set(key, String(repo));
+      const st = plugin.data.status(), core = st.rate?.core;
+      if (background && (st.offline || (core && Number.isFinite(core.remaining) && core.remaining <= REPO_STATE_RATE_RESERVE))) return get(repo);
       const gh = await plugin.data.client();
       if (!gh) return get(repo);
-      const loadedFor = account;
-      const state = await fetchState(gh, repo);
+      const loadedFor = account, base = gh.repoPath(repo);
+      const info = await cond(gh, gh.url(base), b => ({ defaultBranch: String(b?.default_branch || ""), private: Boolean(b?.private), pushedAt: String(b?.pushed_at || "") || null }));
+      const branch = info.defaultBranch || "main";
+      const head = await cond(gh, gh.url(`${base}/branches/${branch.split("/").map(encodeURIComponent).join("/")}`), b => ({ sha: String(b?.commit?.sha || ""), at: String(b?.commit?.commit?.committer?.date || b?.commit?.commit?.author?.date || "") || null }));
+      let checks = null;
+      if (SHA_RE.test(head.sha)) {
+        const [runs, statuses] = await Promise.all([
+          cond(gh, gh.url(`${base}/commits/${head.sha}/check-runs`, { per_page: REPO_CHECK_RUNS_PER_PAGE }), b => (Array.isArray(b?.check_runs) ? b.check_runs : []).map(slimCheckRun).filter(Boolean)),
+          cond(gh, gh.url(`${base}/commits/${head.sha}/status`), b => (Array.isArray(b?.statuses) ? b.statuses : []).map(slimStatus).filter(Boolean)),
+        ]);
+        checks = checksSummary([...runs, ...statuses], head.sha, now());
+      }
       if (account !== loadedFor) return get(repo);
-      const previous = model.repos[key];
+      const state = { repo: String(repo), defaultBranch: branch, private: info.private, pushedAt: info.pushedAt, head: { sha: head.sha, at: head.at, checks }, fetchedAt: now() };
+      const prev = model.repos[key];
       model.repos[key] = state;
-      prune();
-      snapshot?.write(model);
-      if (!previous || !sameState(previous, state)) plugin.changed("repos", [key]);
+      const ks = Object.keys(model.repos).sort((a, b) => (model.repos[b]?.fetchedAt || 0) - (model.repos[a]?.fetchedAt || 0));
+      for (const k of ks.slice(MAX_REPO_STATES)) delete model.repos[k];
+      const kept = new Set(Object.keys(model.repos));
+      for (const u of Object.keys(model.validators)) { const m = /\/repos\/([^/]+)\/([^/?]+)/.exec(u); if (!m || !kept.has(`${decodeURIComponent(m[1])}/${decodeURIComponent(m[2])}`.toLowerCase())) delete model.validators[u]; }
+      snap?.write(model);
+      if (!prev || !sameValue(norm(prev), norm(state))) plugin.changed("repos", [key]);
       return state;
-    })().finally(() => { if (running.get(key) === promise) running.delete(key); });
-    running.set(key, promise);
-    return promise;
-  }
-
-  function revalidate() {
-    const due = [...touched].filter(key => now() - (model.repos[key]?.fetchedAt || 0) >= REPO_STATE_REUSE_MS);
-    return Promise.allSettled(due.map(key => load(model.repos[key]?.repo || key, { background: true })));
+    })().finally(() => { if (running.get(key) === p) running.delete(key); });
+    running.set(key, p);
+    return p;
   }
 
   return {
-    get,
-    load,
-    revalidate,
-    clear() {
-      sync();
-      model = { repos: {}, validators: {} };
-      touched.clear();
-      snapshot?.clear();
+    get, load,
+    revalidate() {
+      if (typeof plugin.hasOpenView === "function" && !plugin.hasOpenView()) return Promise.resolve([]);
+      return Promise.allSettled([...touched.entries()].filter(([k]) => now() - (model.repos[k]?.fetchedAt || 0) >= REPO_STATE_REUSE_MS).map(([k, orig]) => load(model.repos[k]?.repo || orig, { background: true })));
     },
-    dispose() {
-      snapshot?.dispose();
-      snapshot = null;
-    },
+    clear() { sync(); model = { repos: {}, validators: {} }; touched.clear(); snap?.clear(); },
+    dispose() { snap?.dispose(); snap = null; },
   };
 }
 
 module.exports = { REPO_STATE_VERSION, REPO_STATE_REUSE_MS, MAX_REPO_STATES, REPO_CHECK_RUNS_PER_PAGE, REPO_STATE_RATE_RESERVE, createRepoStates };
 
 },
-"orbit-projects/src/data/entities.js": (module, exports) => {
+"orbit-core/projects/entities.js": (module, exports) => {
 "use strict";
 
-const FAILED_CONCLUSIONS = Object.freeze(["failure", "timed_out", "cancelled", "action_required", "startup_failure", "stale"]);
+const FAILED_CONCLUSIONS = Object.freeze(["failure", "timed_out", "cancelled", "action_required", "startup_failure", "stale", "error"]);
 const SKIPPED_CONCLUSIONS = Object.freeze(["skipped", "neutral"]);
 const REVIEW_STATES = Object.freeze(["APPROVED", "CHANGES_REQUESTED", "COMMENTED", "DISMISSED", "PENDING"]);
 const OPINION_STATES = Object.freeze(["APPROVED", "CHANGES_REQUESTED", "DISMISSED"]);
-const MAX_LABELS = 20;
-const MAX_PEOPLE = 20;
+const PULL_STATE_BATCH = 50;
+const MAX_REVIEWERS = 20;
+const RUN_FAILED = Object.freeze(["FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE", "STALE", "ERROR"]);
+const ROLLUP_STATES = Object.freeze({ SUCCESS: "success", FAILURE: "failure", ERROR: "failure", PENDING: "pending", EXPECTED: "pending" });
+const DECISIONS = Object.freeze({ APPROVED: "approved", CHANGES_REQUESTED: "changes_requested", REVIEW_REQUIRED: "review_required" });
+const COUNTS_FIELDS = "contexts(first:1){checkRunCountsByState{state count}statusContextCountsByState{state count}}";
+const REACTION_GROUPS = Object.freeze(["THUMBS_UP", "THUMBS_DOWN", "LAUGH", "HOORAY", "CONFUSED", "HEART", "ROCKET", "EYES"]);
+const REACTION_REST = Object.freeze({ THUMBS_UP: "+1", THUMBS_DOWN: "-1", LAUGH: "laugh", HOORAY: "hooray", CONFUSED: "confused", HEART: "heart", ROCKET: "rocket", EYES: "eyes" });
+const KEEP_FIELDS = Object.freeze(["review", "checks", "merge", "comments", "head", "base", "requested", "requestedTeams", "additions", "deletions", "changedFiles", "locked", "lockReason"]);
 
-const text = value => (typeof value === "string" ? value : "");
-const repoKey = repo => String(repo || "").toLowerCase();
-const itemKey = (repo, number) => `${repoKey(repo)}#${number}`;
-const loginsOf = list => (Array.isArray(list) ? list : []).map(user => text(user?.login)).filter(Boolean).slice(0, MAX_PEOPLE);
-const labelsOf = list => (Array.isArray(list) ? list : []).map(label => (typeof label === "string" ? { name: label, color: "" } : { name: text(label?.name), color: /^[0-9a-f]{6}$/i.test(text(label?.color)) ? label.color.toLowerCase() : "" }))
-  .filter(label => label.name).slice(0, MAX_LABELS);
-const isPullAnswer = raw => Boolean(raw.pull_request) || /\/pull\/\d+$/.test(text(raw.html_url)) || Boolean(raw.head?.ref);
+const str = v => (typeof v === "string" ? v : "");
+const repoKey = r => String(r || "").toLowerCase();
+const itemKey = (r, n) => `${repoKey(r)}#${n}`;
+const loginsOf = list => (Array.isArray(list) ? list : []).map(u => str(u?.login)).filter(Boolean).slice(0, 20);
+const labelsOf = list => (Array.isArray(list) ? list : []).map(l => (typeof l === "string" ? { name: l, color: "" } : { name: str(l?.name), color: /^[0-9a-f]{6}$/i.test(str(l?.color)) ? l.color.toLowerCase() : "" })).filter(l => l.name).slice(0, 20);
 
 function slimItem(raw, repo) {
   if (!raw || typeof raw !== "object" || !Number.isInteger(raw.number) || raw.number < 1) return null;
-  const pull = isPullAnswer(raw);
-  const mergedAt = text(raw.merged_at) || text(raw.pull_request?.merged_at);
+  const pull = Boolean(raw.pull_request) || /\/pull\/\d+$/.test(str(raw.html_url)) || Boolean(raw.head?.ref);
+  const mergedAt = str(raw.merged_at) || str(raw.pull_request?.merged_at);
   const merged = Boolean(mergedAt) || raw.merged === true;
-  const entity = {
-    repo: String(repo),
-    number: raw.number,
-    kind: pull ? "pull" : "issue",
-    title: text(raw.title),
-    state: merged ? "merged" : raw.state === "closed" ? "closed" : "open",
-    stateReason: text(raw.state_reason) || null,
-    draft: Boolean(raw.draft),
-    author: text(raw.user?.login),
-    authorType: text(raw.user?.type) || "User",
-    assignees: loginsOf(raw.assignees),
-    labels: labelsOf(raw.labels),
-    createdAt: text(raw.created_at),
-    updatedAt: text(raw.updated_at),
-    closedAt: text(raw.closed_at) || null,
-    mergedAt: mergedAt || null,
-    url: text(raw.html_url),
+  const e = {
+    repo: String(repo), number: raw.number, kind: pull ? "pull" : "issue", title: str(raw.title),
+    state: merged ? "merged" : raw.state === "closed" ? "closed" : "open", stateReason: str(raw.state_reason) || null,
+    draft: Boolean(raw.draft), author: str(raw.user?.login), authorType: str(raw.user?.type) || "User",
+    assignees: loginsOf(raw.assignees), labels: labelsOf(raw.labels),
+    createdAt: str(raw.created_at), updatedAt: str(raw.updated_at), closedAt: str(raw.closed_at) || null, mergedAt: mergedAt || null, url: str(raw.html_url),
   };
-  if (Number.isInteger(raw.comments)) entity.comments = raw.comments;
-  if (raw.head && typeof raw.head === "object") entity.head = { ref: text(raw.head.ref), sha: text(raw.head.sha) };
-  if (raw.base && typeof raw.base === "object") entity.base = { ref: text(raw.base.ref) };
-  if (Array.isArray(raw.requested_reviewers)) entity.requested = loginsOf(raw.requested_reviewers);
-  if (Array.isArray(raw.requested_teams)) entity.requestedTeams = raw.requested_teams.map(team => text(team?.slug)).filter(Boolean).slice(0, MAX_PEOPLE);
-  if (Number.isInteger(raw.additions)) entity.additions = raw.additions;
-  if (Number.isInteger(raw.deletions)) entity.deletions = raw.deletions;
-  if (Number.isInteger(raw.changed_files)) entity.changedFiles = raw.changed_files;
+  if (Number.isInteger(raw.comments)) e.comments = raw.comments;
+  if (raw.head && typeof raw.head === "object") e.head = { ref: str(raw.head.ref), sha: str(raw.head.sha) };
+  if (raw.base && typeof raw.base === "object") e.base = { ref: str(raw.base.ref) };
+  if (Array.isArray(raw.requested_reviewers)) e.requested = loginsOf(raw.requested_reviewers);
+  if (Array.isArray(raw.requested_teams)) e.requestedTeams = raw.requested_teams.map(t => str(t?.slug)).filter(Boolean).slice(0, 20);
+  if (Number.isInteger(raw.additions)) e.additions = raw.additions;
+  if (Number.isInteger(raw.deletions)) e.deletions = raw.deletions;
+  if (Number.isInteger(raw.changed_files)) e.changedFiles = raw.changed_files;
+  if (raw.locked === true) { e.locked = true; if (str(raw.active_lock_reason)) e.lockReason = str(raw.active_lock_reason); }
   if (typeof raw.mergeable_state === "string" || typeof raw.mergeable === "boolean") {
-    entity.merge = { mergeable: raw.mergeable === true ? "MERGEABLE" : raw.mergeable === false ? "CONFLICTING" : "UNKNOWN", behind: raw.mergeable_state === "behind", state: text(raw.mergeable_state) || null };
+    e.merge = { mergeable: raw.mergeable === true ? "MERGEABLE" : raw.mergeable === false ? "CONFLICTING" : "UNKNOWN", behind: raw.mergeable_state === "behind", state: str(raw.mergeable_state) || null };
   }
-  return entity;
+  return e;
 }
 
-function mergeEntity(previous, next) {
-  if (!previous) return next;
-  const merged = { ...previous, ...next };
-  for (const field of ["review", "checks", "merge", "comments", "head", "base", "requested", "requestedTeams", "additions", "deletions", "changedFiles"]) {
-    if (next[field] === undefined && previous[field] !== undefined) merged[field] = previous[field];
-  }
-  if (merged.checks && merged.head?.sha && merged.checks.sha && merged.checks.sha !== merged.head.sha) merged.checks = { ...merged.checks, stale: true };
-  return merged;
+function mergeEntity(prev, next) {
+  if (!prev) return next;
+  const out = { ...prev, ...next };
+  for (const k of KEEP_FIELDS) if (next[k] === undefined && prev[k] !== undefined) out[k] = prev[k];
+  if (out.checks && out.head?.sha && out.checks.sha && out.checks.sha !== out.head.sha) out.checks = { ...out.checks, stale: true };
+  return out;
 }
 
-function sameEntity(a, b) {
-  return JSON.stringify(a) === JSON.stringify(b);
+function sameValue(a, b) {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  if (Array.isArray(a) || Array.isArray(b)) return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => sameValue(v, b[i]));
+  const ka = Object.keys(a), kb = Object.keys(b);
+  return ka.length === kb.length && ka.every(k => Object.hasOwn(b, k) && sameValue(a[k], b[k]));
 }
 
-function slimComment(raw) {
-  if (!raw || typeof raw !== "object" || raw.id === undefined) return null;
+const slimComment = r => (!r || typeof r !== "object" || r.id === undefined ? null : {
+  id: `c${r.id}`, kind: "comment", author: str(r.user?.login), authorType: str(r.user?.type) || "User",
+  at: str(r.created_at), updatedAt: str(r.updated_at), url: str(r.html_url),
+  ...(typeof r.body_html === "string" ? { bodyHtml: r.body_html } : {}), ...(typeof r.body === "string" ? { body: r.body } : {}),
+});
+
+const slimReview = r => (!r || typeof r !== "object" || r.id === undefined ? null : {
+  id: `r${r.id}`, kind: "review", author: str(r.user?.login), state: REVIEW_STATES.includes(r.state) ? r.state : "COMMENTED",
+  at: str(r.submitted_at), url: str(r.html_url),
+  ...(typeof r.body_html === "string" && r.body_html ? { bodyHtml: r.body_html } : {}), ...(typeof r.body === "string" && r.body ? { body: r.body } : {}),
+});
+
+const slimFile = r => (!r || typeof r !== "object" || typeof r.filename !== "string" ? null : {
+  path: r.filename, previous: str(r.previous_filename) || null, status: str(r.status) || "modified",
+  additions: Number(r.additions) || 0, deletions: Number(r.deletions) || 0, ...(typeof r.patch === "string" ? { patch: r.patch } : {}),
+});
+
+const slimCheckRun = r => (!r || typeof r !== "object" ? null : {
+  id: `run${r.id}`, name: str(r.name), app: str(r.app?.name), status: str(r.status) || "completed",
+  conclusion: str(r.conclusion) || null, startedAt: str(r.started_at) || null, completedAt: str(r.completed_at) || null, url: str(r.html_url) || str(r.details_url),
+});
+
+const slimStatus = r => {
+  if (!r || typeof r !== "object" || typeof r.context !== "string") return null;
+  const s = str(r.state);
   return {
-    id: `c${raw.id}`,
-    kind: "comment",
-    author: text(raw.user?.login),
-    authorType: text(raw.user?.type) || "User",
-    at: text(raw.created_at),
-    updatedAt: text(raw.updated_at),
-    ...(typeof raw.body_html === "string" ? { bodyHtml: raw.body_html } : {}),
-    ...(typeof raw.body === "string" ? { body: raw.body } : {}),
-    url: text(raw.html_url),
+    id: `status:${r.context}`, name: r.context, app: "", status: s === "pending" ? "in_progress" : "completed",
+    conclusion: s === "pending" ? null : s === "success" ? "success" : "failure",
+    startedAt: str(r.created_at) || null, completedAt: s === "pending" ? null : str(r.updated_at) || null, url: str(r.target_url),
   };
-}
-
-function slimReview(raw) {
-  if (!raw || typeof raw !== "object" || raw.id === undefined) return null;
-  const state = REVIEW_STATES.includes(raw.state) ? raw.state : "COMMENTED";
-  return {
-    id: `r${raw.id}`,
-    kind: "review",
-    author: text(raw.user?.login),
-    state,
-    at: text(raw.submitted_at),
-    ...(typeof raw.body_html === "string" && raw.body_html ? { bodyHtml: raw.body_html } : {}),
-    ...(typeof raw.body === "string" && raw.body ? { body: raw.body } : {}),
-    url: text(raw.html_url),
-  };
-}
-
-function slimFile(raw) {
-  if (!raw || typeof raw !== "object" || typeof raw.filename !== "string") return null;
-  return {
-    path: raw.filename,
-    previous: text(raw.previous_filename) || null,
-    status: text(raw.status) || "modified",
-    additions: Number(raw.additions) || 0,
-    deletions: Number(raw.deletions) || 0,
-    ...(typeof raw.patch === "string" ? { patch: raw.patch } : {}),
-  };
-}
-
-function slimCheckRun(raw) {
-  if (!raw || typeof raw !== "object") return null;
-  return {
-    id: `run${raw.id}`,
-    name: text(raw.name),
-    app: text(raw.app?.name),
-    status: text(raw.status) || "completed",
-    conclusion: text(raw.conclusion) || null,
-    startedAt: text(raw.started_at) || null,
-    completedAt: text(raw.completed_at) || null,
-    url: text(raw.html_url) || text(raw.details_url),
-  };
-}
-
-function slimStatus(raw) {
-  if (!raw || typeof raw !== "object" || typeof raw.context !== "string") return null;
-  const state = text(raw.state);
-  return {
-    id: `status:${raw.context}`,
-    name: raw.context,
-    app: "",
-    status: state === "pending" ? "in_progress" : "completed",
-    conclusion: state === "pending" ? null : state === "success" ? "success" : "failure",
-    startedAt: text(raw.created_at) || null,
-    completedAt: state === "pending" ? null : text(raw.updated_at) || null,
-    url: text(raw.target_url),
-  };
-}
+};
 
 function checksSummary(runs, sha = "", at = 0) {
-  const counts = { passed: 0, failed: 0, running: 0, skipped: 0 };
-  for (const run of Array.isArray(runs) ? runs : []) {
-    if (!run) continue;
-    if (run.status !== "completed") counts.running++;
-    else if (FAILED_CONCLUSIONS.includes(run.conclusion)) counts.failed++;
-    else if (SKIPPED_CONCLUSIONS.includes(run.conclusion)) counts.skipped++;
-    else counts.passed++;
+  const c = { passed: 0, failed: 0, running: 0, skipped: 0 };
+  for (const r of Array.isArray(runs) ? runs : []) {
+    if (!r) continue;
+    if (r.status !== "completed") c.running++;
+    else if (FAILED_CONCLUSIONS.includes(r.conclusion)) c.failed++;
+    else if (SKIPPED_CONCLUSIONS.includes(r.conclusion)) c.skipped++;
+    else c.passed++;
   }
-  const total = counts.passed + counts.failed + counts.running + counts.skipped;
-  const state = !total ? null : counts.failed ? "failure" : counts.running ? "pending" : "success";
-  return { state, ...counts, total, sha, at };
+  const total = c.passed + c.failed + c.running + c.skipped;
+  return { state: !total ? null : c.failed ? "failure" : c.running ? "pending" : "success", ...c, total, sha, at };
 }
 
 function reviewSummary(reviews, { requested = [], requestedTeams = [], decision = undefined, at = 0 } = {}) {
   const latest = {};
-  for (const review of Array.isArray(reviews) ? reviews : []) {
-    const login = text(review?.author).toLowerCase();
-    if (login && OPINION_STATES.includes(review.state)) latest[login] = review.state;
+  for (const r of Array.isArray(reviews) ? reviews : []) {
+    const l = str(r?.author).toLowerCase();
+    if (l && OPINION_STATES.includes(r.state)) latest[l] = r.state;
   }
-  for (const [login, state] of Object.entries(latest)) if (state === "DISMISSED") delete latest[login];
-  const states = Object.values(latest);
-  const derived = states.includes("CHANGES_REQUESTED") ? "changes_requested" : states.includes("APPROVED") ? "approved" : requested.length || requestedTeams.length ? "review_required" : null;
+  for (const [l, s] of Object.entries(latest)) if (s === "DISMISSED") delete latest[l];
+  const st = Object.values(latest);
+  const derived = st.includes("CHANGES_REQUESTED") ? "changes_requested" : st.includes("APPROVED") ? "approved" : (requested.length || requestedTeams.length ? "review_required" : null);
   return { decision: decision === undefined ? derived : decision, latest, requested: [...requested], requestedTeams: [...requestedTeams], at };
 }
 
-function legacyReviewState(review) {
-  if (!review) return null;
-  if (review.decision === "changes_requested") return "changes requested";
-  if (review.decision === "approved") return "approved";
-  const states = Object.values(review.latest || {});
-  return states.includes("CHANGES_REQUESTED") ? "changes requested" : states.includes("APPROVED") ? "approved" : null;
+const cardOf = e => (e ? { repo: e.repo, number: e.number, kind: e.kind, title: e.title, state: e.state, draft: e.draft, author: e.author, updated: e.updatedAt } : null);
+
+function inboxRowOf(r) {
+  const m = /\/repos\/([^/]+)\/([^/]+)\/?$/.exec(str(r?.repository_url));
+  if (!r || !m || !Number.isInteger(r.number)) return null;
+  const repo = `${decodeURIComponent(m[1])}/${decodeURIComponent(m[2])}`;
+  return { id: itemKey(repo, r.number), repo, number: r.number, title: str(r.title), url: str(r.html_url), author: str(r.user?.login), draft: Boolean(r.draft), createdAt: str(r.created_at), updatedAt: str(r.updated_at) };
 }
 
-function cardOf(entity) {
-  if (!entity) return null;
-  return { repo: entity.repo, number: entity.number, kind: entity.kind, title: entity.title, state: entity.state, draft: entity.draft, author: entity.author, updated: entity.updatedAt };
-}
-
-function inboxRowOf(raw) {
-  const match = /\/repos\/([^/]+)\/([^/]+)\/?$/.exec(text(raw?.repository_url));
-  if (!raw || !match || !Number.isInteger(raw.number)) return null;
-  const repo = `${decodeURIComponent(match[1])}/${decodeURIComponent(match[2])}`;
+function pullStateQuery(repo, numbers, variant = "counts") {
+  const [owner, name] = String(repo).split("/");
+  const wanted = [...new Set(numbers)].filter(n => Number.isInteger(n) && n > 0).slice(0, PULL_STATE_BATCH);
+  const fields = wanted.map(n => `p${n}: pullRequest(number: ${n}){...S}`).join(" ");
   return {
-    id: itemKey(repo, raw.number),
-    repo,
-    number: raw.number,
-    title: text(raw.title),
-    url: text(raw.html_url),
-    author: text(raw.user?.login),
-    draft: Boolean(raw.draft),
-    createdAt: text(raw.created_at),
-    updatedAt: text(raw.updated_at),
+    numbers: wanted,
+    query: `query($owner:String!,$name:String!){rateLimit{cost remaining resetAt}repository(owner:$owner,name:$name){${fields}}}fragment S on PullRequest{number isDraft state merged mergedAt closedAt updatedAt reviewDecision mergeable headRefOid additions deletions changedFiles comments{totalCount}reviewRequests(first:${MAX_REVIEWERS}){nodes{requestedReviewer{__typename ...on User{login}...on Mannequin{login}...on Team{slug}}}}latestOpinionatedReviews(first:${MAX_REVIEWERS}){nodes{state author{login}}}commits(last:1){nodes{commit{oid statusCheckRollup{state ${variant === "counts" ? COUNTS_FIELDS : ""}}}}}}`,
+    variables: { owner, name },
   };
 }
 
+function checksOf(rollup, sha, at) {
+  if (!rollup) return checksSummary([], sha, at);
+  const ctx = rollup.contexts;
+  if (ctx && (Array.isArray(ctx.checkRunCountsByState) || Array.isArray(ctx.statusContextCountsByState))) {
+    const c = { passed: 0, failed: 0, running: 0, skipped: 0 };
+    const add = (list, failed, skipped) => {
+      for (const e of Array.isArray(list) ? list : []) {
+        const n = Number(e?.count) || 0, s = String(e?.state || "");
+        if (s === "SUCCESS") c.passed += n;
+        else if (skipped.includes(s)) c.skipped += n;
+        else if (failed.includes(s)) c.failed += n;
+        else c.running += n;
+      }
+    };
+    add(ctx.checkRunCountsByState, RUN_FAILED, ["SKIPPED", "NEUTRAL"]);
+    add(ctx.statusContextCountsByState, ["FAILURE", "ERROR"], []);
+    const total = c.passed + c.failed + c.running + c.skipped;
+    return { state: !total ? ROLLUP_STATES[rollup.state] || null : c.failed ? "failure" : c.running ? "pending" : "success", ...c, total, sha, at };
+  }
+  return { state: ROLLUP_STATES[rollup.state] || null, passed: 0, failed: 0, running: 0, skipped: 0, total: 0, sha, at, countsUnknown: true };
+}
+
+function parsePullStates(data, numbers, at) {
+  const states = new Map(), repo = data?.repository;
+  if (!repo || typeof repo !== "object") return states;
+  for (const n of numbers) {
+    const node = repo[`p${n}`];
+    if (!node || typeof node !== "object") { states.set(n, null); continue; }
+    const requested = [], requestedTeams = [], latest = {};
+    for (const r of node.reviewRequests?.nodes || []) {
+      const u = r?.requestedReviewer;
+      if (u?.__typename === "Team" && u.slug) requestedTeams.push(String(u.slug));
+      else if (u?.login) requested.push(String(u.login));
+    }
+    for (const r of node.latestOpinionatedReviews?.nodes || []) {
+      const l = str(r?.author?.login).toLowerCase();
+      if (l && r.state && r.state !== "DISMISSED") latest[l] = String(r.state);
+    }
+    const commit = node.commits?.nodes?.[0]?.commit || null, sha = String(commit?.oid || node.headRefOid || "");
+    const next = {
+      draft: Boolean(node.isDraft), state: node.merged || node.state === "MERGED" ? "merged" : node.state === "CLOSED" ? "closed" : "open",
+      updatedAt: str(node.updatedAt), mergedAt: str(node.mergedAt) || null, closedAt: str(node.closedAt) || null,
+      comments: Number.isInteger(node.comments?.totalCount) ? node.comments.totalCount : undefined, headSha: sha,
+      review: { decision: DECISIONS[node.reviewDecision] || null, latest, requested, requestedTeams, at },
+      checks: checksOf(commit?.statusCheckRollup || null, sha, at),
+      merge: { mergeable: ["MERGEABLE", "CONFLICTING", "UNKNOWN"].includes(node.mergeable) ? node.mergeable : "UNKNOWN", behind: null, state: null },
+    };
+    if (Number.isInteger(node.additions)) next.additions = node.additions;
+    if (Number.isInteger(node.deletions)) next.deletions = node.deletions;
+    if (Number.isInteger(node.changedFiles)) next.changedFiles = node.changedFiles;
+    states.set(n, next);
+  }
+  return states;
+}
+
+function pullThreadsQuery(repo, number) {
+  const [owner, name] = String(repo).split("/");
+  return {
+    query: "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){id reactionGroups{content viewerHasReacted reactors{totalCount}}reviewThreads(first:40){nodes{id isResolved isOutdated path line originalLine comments(first:20){nodes{id body bodyHTML createdAt url author{login}}}}}commits(last:30){nodes{commit{oid messageHeadline committedDate author{name user{login}}statusCheckRollup{state}}}}}}}",
+    variables: { owner, name, number },
+  };
+}
+
+function parsePullExtras(data) {
+  const pr = data?.repository?.pullRequest;
+  if (!pr || typeof pr !== "object") return null;
+  const reactions = (pr.reactionGroups || []).filter(g => REACTION_GROUPS.includes(g?.content)).map(g => ({ content: g.content, rest: REACTION_REST[g.content], count: Number(g.reactors?.totalCount) || 0, reacted: Boolean(g.viewerHasReacted) }));
+  const threads = (pr.reviewThreads?.nodes || []).filter(Boolean).map(th => ({
+    id: str(th.id), resolved: Boolean(th.isResolved), outdated: Boolean(th.isOutdated), path: str(th.path), line: Number(th.line || th.originalLine) || 0,
+    comments: (th.comments?.nodes || []).filter(Boolean).map(c => ({ id: str(c.id), author: str(c.author?.login), body: str(c.body), bodyHtml: str(c.bodyHTML), at: str(c.createdAt), url: str(c.url) })),
+  }));
+  const commits = (pr.commits?.nodes || []).map(n => n?.commit).filter(Boolean).map(c => ({ sha: str(c.oid), message: str(c.messageHeadline), at: str(c.committedDate), author: str(c.author?.user?.login) || str(c.author?.name), checks: ROLLUP_STATES[c.statusCheckRollup?.state] || null }));
+  return { nodeId: str(pr.id), reactions, threads, commits };
+}
+
+const isSchemaError = errors => (Array.isArray(errors) ? errors : []).some(e => /undefinedField|FIELD_ERROR|argumentLiteralsIncompatible|undefinedType/i.test(String(e?.type || "")));
+
 module.exports = {
-  FAILED_CONCLUSIONS,
-  MAX_LABELS,
-  MAX_PEOPLE,
-  repoKey,
-  itemKey,
-  slimItem,
-  mergeEntity,
-  sameEntity,
-  slimComment,
-  slimReview,
-  slimFile,
-  slimCheckRun,
-  slimStatus,
-  checksSummary,
-  reviewSummary,
-  legacyReviewState,
-  cardOf,
-  inboxRowOf,
+  FAILED_CONCLUSIONS, SKIPPED_CONCLUSIONS, PULL_STATE_BATCH, MAX_REVIEWERS, REACTION_GROUPS, REACTION_REST,
+  repoKey, itemKey, slimItem, mergeEntity, sameEntity: sameValue, sameValue, slimComment, slimReview, slimFile,
+  slimCheckRun, slimStatus, checksSummary, reviewSummary, cardOf, inboxRowOf, pullStateQuery, parsePullStates,
+  pullThreadsQuery, parsePullExtras, isSchemaError,
 };
 
 },
@@ -12475,1545 +11777,947 @@ module.exports = {
 },
 "orbit-projects/src/data/index.js": (module, exports) => {
 "use strict";
+const github = __orbitUse("orbit-projects/src/github.js");
+const core = __orbitUse("orbit-core/projects/engine.js");
+
+function createProjectsData(options = {}) {
+  return core.createProjectsData({ ...options, githubHelpers: github });
+}
+
+module.exports = { ...core, createProjectsData };
+
+},
+"orbit-core/projects/engine.js": (module, exports) => {
+"use strict";
 
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 const { optimisticLayer, optimistic } = __orbitUse("orbit-core/ui/optimistic.js");
-const { GitHubError, HTML_TYPE, JSON_TYPE, PAGE_SIZE, cardKey, cardSummary, isCardBaseCompatible, loopbackHttpAllowed, parseCardUrl } = __orbitUse("orbit-projects/src/github.js");
-const entities = __orbitUse("orbit-projects/src/data/entities.js");
-const { PULL_STATE_BATCH, pullStateQuery, parsePullStates, isSchemaError } = __orbitUse("orbit-projects/src/data/graphql.js");
-const { createRateTracker } = __orbitUse("orbit-projects/src/data/rate.js");
-const { createStore } = __orbitUse("orbit-projects/src/data/store.js");
-const { LEGACY_IMPORT_STORAGE_KEY, readLegacyCache } = __orbitUse("orbit-projects/src/data/legacy-cache.js");
+const entities = __orbitUse("orbit-core/projects/entities.js");
+const { createProjectsStore } = __orbitUse("orbit-core/projects/store.js");
 
 const LIST_KINDS = Object.freeze(["pulls", "issues"]);
 const LIST_STATES = Object.freeze(["open", "closed", "all"]);
-const DATA_REASONS = Object.freeze(["connection", "lists", "items", "cards", "inbox", "status"]);
-const DETAIL_SECTIONS = Object.freeze(["item", "comments", "reviews", "checks", "files"]);
+const DATA_REASONS = Object.freeze(["lists", "items", "detail", "cards", "inbox", "status"]);
+const MAX_LIST_PAGES = 5, MAX_ISSUE_SCAN_PAGES = 25, MAX_LIST_ITEMS = 500, PAGE_CONCURRENCY = 3, PAGE_SIZE = 100;
+const CARD_REUSE_MS = 3600000, CARD_GONE_MS = 600000, MAX_SESSION_CARDS = 400, LEGACY_CACHE_MAX_BYTES = 16 * 1024 * 1024;
+const LAST_LOGIN_STORAGE_KEY = "orbit-projects-last-login", LEGACY_IMPORT_STORAGE_KEY = "orbit-projects-legacy-cache-imported";
+const LIST_PAGE_KEY = /^(?:full |part )?https?:\/\/[^/\s]+(?:\/api\/v3)?\/repos\/([A-Za-z0-9-]{1,39})\/([A-Za-z0-9._-]{1,100})\/(pulls|issues)\?([^\s]*)$/;
+const REPO_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/, BRANCH_RE = /^[A-Za-z0-9._/-]{1,255}$/;
 const REVIEW_EVENTS = Object.freeze({ APPROVE: "APPROVED", REQUEST_CHANGES: "CHANGES_REQUESTED", COMMENT: "COMMENTED" });
-const MAX_LIST_PAGES = 5;
-const MAX_ISSUE_SCAN_PAGES = 25;
-const MAX_LIST_ITEMS = 500;
-const PAGE_CONCURRENCY = 3;
-const REST_STATE_CONCURRENCY = 4;
-const MAX_TIMELINE_PAGES = 5;
-const MAX_REVIEW_PAGES = 3;
-const MAX_FILE_PAGES = 30;
-const MAX_CHECK_PAGES = 3;
-const CARD_REUSE_MS = 60 * 60 * 1000;
-const CARD_GONE_MS = 60 * 60 * 1000;
-const MAX_SESSION_CARDS = 2000;
-const MAX_SESSION_ITEMS = 200;
-const INBOX_REPOS_PER_QUERY = 6;
-const INBOX_PAGE_SIZE = 50;
-const LAST_LOGIN_STORAGE_KEY = "orbit-projects-last-login";
-const REPO_PATTERN = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
-const BRANCH_PATTERN = /^(?!\/|.*(?:\/\/|\.\.|@\{|\.lock(?:\/|$)|\/$|\.$))[^\s~^:?*[\\\u0000-\u001f\u007f]{1,250}$/;
+const RESERVES = Object.freeze({ core: 300, graphql: 300, search: 5 });
+const HTML_TYPE = "application/vnd.github.html+json";
 
-const isoAt = ms => new Date(ms).toISOString();
-const pageNumberOf = url => { try { const page = Number(new URL(url).searchParams.get("page")); return Number.isInteger(page) && page > 0 ? page : 0; } catch { return 0; } };
-const withPage = (url, page) => { const next = new URL(url); next.searchParams.set("page", String(page)); return next.toString(); };
-const encodePath = path => String(path).split("/").map(encodeURIComponent).join("/");
-const errorCode = error => (typeof error?.code === "string" ? error.code : error?.name || "error");
-const ITEM_URL = /\/(?:issues|pulls)\/(\d+)(?:\/comments|\/reviews)?(?:[?]|$)/g;
-const itemUrlPattern = number => ({ test: url => [...String(url).matchAll(ITEM_URL)].some(match => match[1] === String(number)) });
-const remember = (map, key, value, max) => {
-  map.delete(key);
-  map.set(key, value);
-  while (map.size > max) map.delete(map.keys().next().value);
+const listKey = (r, k, s) => `${entities.repoKey(r)}|${k}|${s}`;
+const errCode = e => String(e?.code || "failed");
+const remember = (m, k, v, max) => { m.delete(k); m.set(k, v); while (m.size > max) m.delete(m.keys().next().value); };
+const dedupe = (m, k, fn) => {
+  if (m.has(k)) return m.get(k);
+  const p = Promise.resolve().then(fn).finally(() => { if (m.get(k) === p) m.delete(k); });
+  m.set(k, p);
+  return p;
 };
 
-function notConnectedError() {
-  const error = new Error(t("Connect GitHub first."));
-  error.code = "not-connected";
-  return error;
+function createRateTracker({ now = () => Date.now() } = {}) {
+  const res = { core: { limit: 5000, remaining: 5000, resetAt: 0 }, graphql: { limit: 5000, remaining: 5000, resetAt: 0 }, search: { limit: 30, remaining: 30, resetAt: 0 } };
+  const sec = new Map();
+  let offline = false, offlineSince = 0;
+  const bOf = n => res[n] || res.core;
+  const blockedUntil = (r = "core", g = "default") => {
+    const t0 = now(), b = bOf(r), s = sec.get(g);
+    return Math.max(b.remaining <= 0 && b.resetAt > t0 ? b.resetAt : 0, s?.until > t0 ? s.until : 0);
+  };
+  return {
+    noteHeaders(h, fb = "core") {
+      if (!h || typeof h !== "object") return;
+      const b = bOf(String(h["x-ratelimit-resource"] || fb).toLowerCase());
+      const l = +h["x-ratelimit-limit"], r = +h["x-ratelimit-remaining"], rst = +h["x-ratelimit-reset"];
+      if (l > 0) b.limit = l;
+      if (Number.isFinite(r) && r >= 0) b.remaining = r;
+      if (rst > 0) b.resetAt = rst * 1000;
+    },
+    noteGraphQL(rl) {
+      if (!rl || typeof rl !== "object") return;
+      if (Number.isFinite(+rl.remaining)) res.graphql.remaining = +rl.remaining;
+      const p = Date.parse(String(rl.resetAt || ""));
+      if (p > 0) res.graphql.resetAt = p;
+    },
+    noteRateError(e, g = "default") {
+      const t0 = now();
+      if (e?.limit === "secondary") {
+        const ms = sec.get(g)?.ms ? Math.min(sec.get(g).ms * 2, 600000) : 60000;
+        sec.set(g, { ms, until: Math.max(+e.reset || 0, t0 + ms) });
+      } else {
+        const b = bOf(String(e?.resource || "core").toLowerCase());
+        b.remaining = 0; b.resetAt = Math.max(+e?.reset || 0, t0 + 60000);
+      }
+    },
+    noteSuccess(g = "default") { offline = false; offlineSince = 0; sec.delete(g); },
+    setOnline(v) { offline = !v; offlineSince = offline ? (offlineSince || now()) : 0; },
+    blockedUntil,
+    allows(r = "core", { background = false, group = "default" } = {}) {
+      if ((background && offline) || blockedUntil(r, group) > now()) return false;
+      const b = bOf(r);
+      if (b.resetAt > 0 && b.resetAt <= now()) b.remaining = b.limit;
+      return !background || b.remaining > (RESERVES[r] ?? 300);
+    },
+    snapshot() {
+      let max = Math.max(...Object.keys(res).map(k => blockedUntil(k)), ...[...sec.values()].map(s => (s.until > now() ? s.until : 0)), 0);
+      return { core: { ...res.core }, graphql: { ...res.graphql }, search: { ...res.search }, offline, offlineSince, blockedUntil: max };
+    },
+  };
 }
 
-function checkRepo(repo) {
-  if (!REPO_PATTERN.test(String(repo || "")) || /\/\.{1,2}$/.test(String(repo))) throw new GitHubError("invalid");
-  return String(repo);
-}
-
-function checkQuery(query) {
-  checkRepo(query?.repo);
-  if (!LIST_KINDS.includes(query.kind) || !LIST_STATES.includes(query.state)) throw new GitHubError("invalid");
-  return query;
-}
-
-async function limited(items, concurrency, work) {
-  const results = new Array(items.length);
-  let next = 0;
-  const runners = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
-    while (next < items.length) {
-      const index = next++;
-      results[index] = await work(items[index], index);
-    }
-  });
-  await Promise.all(runners);
-  return results;
-}
-
-function createProjectsData({ app, connection, session, http, pluginDir = "", logger = null, now = () => Date.now(), store = null, rate = null } = {}) {
-  if (!connection || typeof connection.restore !== "function") throw new TypeError("createProjectsData needs the GitHub connection.");
-  const tracker = rate || createRateTracker({ now });
-  const db = store || createStore({ app, now });
-  const layer = optimisticLayer({ app });
-  const listeners = new Set();
-  const runningLists = new Map();
-  const runningDetails = new Map();
-  const runningStates = new Map();
-  const listErrors = new Map();
-  const sectionStates = new Map();
-  const failedPosts = new Map();
-  const heads = new Map();
-  const cardFetches = new Map();
-  const cardGone = new Map();
-  const cardFetchedAt = new Map();
-  const cardRecent = new Map();
-  const listMemo = new Map();
-  let graphqlState = "unknown";
-  let layerRevision = 0;
-  let pendingEvents = null;
-  let disposed = false;
-  let legacyImport = null;
-  let cardsLoading = null;
-  let cardsAccount = null;
-  let inboxRunning = null;
-  let sequence = 0;
-
-  function emit(reason, keys = []) {
-    if (disposed) return;
-    if (!pendingEvents) {
-      pendingEvents = new Map();
-      queueMicrotask(flushEvents);
-    }
-    const set = pendingEvents.get(reason) || new Set();
-    for (const key of keys) set.add(key);
-    pendingEvents.set(reason, set);
-  }
-
-  function flushEvents() {
-    const batch = pendingEvents;
-    pendingEvents = null;
-    if (!batch || disposed) return;
-    for (const [reason, keys] of batch) {
-      for (const listener of [...listeners]) {
-        try { listener({ reason, keys: [...keys] }); } catch (error) { logger?.warn?.("projects.listener-failed", { code: errorCode(error) }); }
+function legacyCacheModel(text, { cardSummary, cardKey, parseCardUrl }) {
+  let entries;
+  try { entries = JSON.parse(text)?.entries; } catch { return null; }
+  if (!entries || typeof entries !== "object" || Array.isArray(entries)) return null;
+  const cards = new Map(), lists = [];
+  const addCard = c => { if (c) { const k = cardKey(c), old = cards.get(k); if (!old || String(c.updated || "") >= String(old.updated || "")) cards.set(k, c); } };
+  for (const [k, e] of Object.entries(entries)) {
+    if (!e || typeof e !== "object") continue;
+    const m = LIST_PAGE_KEY.exec(k);
+    if (m && Array.isArray(e.body)) {
+      const p = new URLSearchParams(m[4]), st = p.get("state") || "open";
+      if ((p.get("page") || "1") === "1" && !p.has("head") && !p.has("since") && LIST_STATES.includes(st)) {
+        const repo = `${m[1]}/${m[2]}`, kind = m[3], items = e.body.map(i => entities.slimItem(i, repo)).filter(Boolean);
+        lists.push({ repo, kind, state: st, entities: items, ids: items.filter(x => kind === "pulls" || x.kind === "issue").map(x => x.number), at: +e.at || 0 });
+        for (const i of e.body) addCard(cardSummary(i, parseCardUrl(i?.html_url)));
+        continue;
       }
     }
+    if (!Array.isArray(e.body)) addCard(cardSummary(e.body));
   }
+  return { cards, lists };
+}
 
-  layer.onChange(({ key }) => {
-    layerRevision++;
-    const itemKey = String(key).replace(/^(?:item|detail):/, "");
-    emit("items", [itemKey]);
-    emit("lists", [itemKey.split("#")[0]]);
-  });
-  tracker.onChange(() => emit("status"));
+async function runPool(items, limit, work) {
+  let i = 0;
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => { while (i < items.length) await work(items[i++]); }));
+}
 
-  const currentSession = () => { try { return typeof session === "function" ? session() : null; } catch { return null; } };
-  const hostOf = base => { try { return new URL(base).host.toLowerCase(); } catch { return ""; } };
-  const accountOf = (login, apiBase) => (login ? `${String(login).toLowerCase()}@${hostOf(apiBase)}` : "");
-  const lastLoginOf = apiBase => { try { return String(app?.loadLocalStorage?.(`${LAST_LOGIN_STORAGE_KEY}:${hostOf(apiBase)}`) || ""); } catch { return ""; } };
-  const rememberLogin = (apiBase, login) => {
-    if (lastLoginOf(apiBase) === login) return;
-    try { app?.saveLocalStorage?.(`${LAST_LOGIN_STORAGE_KEY}:${hostOf(apiBase)}`, login); } catch {}
-  };
+function createProjectsData({ app, connection, session, http, pluginDir, logger = null, now = () => Date.now(), githubHelpers }) {
+  const { GitHubError, isCardBaseCompatible, loopbackHttpAllowed, parseCardUrl, cardKey, cardSummary } = githubHelpers;
+  const db = createProjectsStore({ app, pluginDir, now }), tracker = createRateTracker({ now }), layer = optimisticLayer({ app });
+  const listeners = new Set(), pendingEvents = new Map(), runningLists = new Map(), runningDetails = new Map(), runningStates = new Map(), cardFetches = new Map();
+  const clearables = [new Map(), new Map(), new Map(), new Map(), new Map(), new Map(), new Map(), new Map(), new Map()];
+  const [listErrors, sectionStates, listMemo, failedPosts, heads, cardGone, cardFetchedAt, cardRecent, detailExtras] = clearables;
+  let inboxRunning = null, cardsLoading = null, cardsAccount = "", legacyImport = null, graphqlState = "unknown", flushScheduled = false, sequence = 0, disposed = false;
 
-  function guessAccount() {
-    const current = currentSession();
-    if (!current?.apiBase) return "";
-    const live = connection.state();
-    if (live.connected && live.login && live.base) return accountOf(live.login, live.base);
-    return accountOf(current.expectedActor || current.actor || lastLoginOf(current.apiBase), current.apiBase);
-  }
+  const curSession = () => (typeof session === "function" ? session() : session) || {};
+  const checkRepo = r => { if (!REPO_RE.test(String(r || ""))) throw new GitHubError("invalid"); };
+  const ls = (k, v) => { try { return v === undefined ? app?.loadLocalStorage?.(k) : app?.saveLocalStorage?.(k, v); } catch { return ""; } };
+  const connected = () => { const c = curSession(); return Boolean(c?.source && connection.usable(c.source, c.apiBase, c.actor)); };
+  const overlay = e => (e ? layer.apply(`item:${entities.itemKey(e.repo, e.number)}`, e) : null);
+  const setSec = (k, n, v) => { const m = sectionStates.get(k) || (sectionStates.set(k, {}), sectionStates.get(k)); m[n] = v; };
 
   function syncAccount() {
-    const next = guessAccount();
-    if (db.use(next)) {
-      listErrors.clear(); sectionStates.clear(); listMemo.clear(); failedPosts.clear(); heads.clear();
-      cardGone.clear(); cardFetchedAt.clear(); cardRecent.clear(); cardsLoading = null;
-      emit("lists"); emit("items"); emit("cards"); emit("inbox");
+    const cur = curSession(), st = connection.state(), prev = ls(LAST_LOGIN_STORAGE_KEY);
+    const login = (st.login || cur.expectedActor || cur.actor || (typeof prev === "string" ? prev : "") || "").toLowerCase();
+    const base = String(cur.apiBase || "https://api.github.com").replace(/^https?:\/\//i, "").replace(/\/+$/, "").toLowerCase();
+    if (st.login) ls(LAST_LOGIN_STORAGE_KEY, String(st.login).toLowerCase());
+    if (db.setAccount(login ? `${login}@${base}` : "")) {
+      for (const m of clearables) m.clear();
+      cardsLoading = legacyImport = null; graphqlState = "unknown";
     }
     return db.account;
   }
 
-  function connected() {
-    const current = currentSession();
-    return Boolean(current?.source && connection.usable(current.source, current.apiBase, current.actor));
+  function emit(reason, keys = []) {
+    if (disposed) return;
+    const set = pendingEvents.get(reason) || (pendingEvents.set(reason, new Set()), pendingEvents.get(reason));
+    for (const k of Array.isArray(keys) ? keys : [keys]) if (k) set.add(k);
+    if (flushScheduled) return;
+    flushScheduled = true;
+    queueMicrotask(() => {
+      flushScheduled = false;
+      if (disposed) return;
+      const batch = [...pendingEvents.entries()]; pendingEvents.clear();
+      for (const [r, ks] of batch) for (const fn of [...listeners]) try { fn({ reason: r, keys: [...ks] }); } catch {}
+    });
   }
+
+  layer.onChange(({ key }) => { if (key.startsWith("item:")) emit("items", key.slice(5)); else if (key.startsWith("detail:")) emit("detail", key.slice(7)); });
 
   async function client({ force = false } = {}) {
-    const current = currentSession();
-    if (!current?.source || disposed) return null;
-    const before = connection.state().connected;
-    const login = await connection.restore({ source: current.source, apiBase: current.apiBase, actor: current.actor || "", expectedActor: current.expectedActor || "",
-      request: http, force, requireActor: current.requireActor !== false });
-    if (disposed) return null;
-    if (before !== Boolean(login)) emit("connection");
-    if (!login) return null;
-    rememberLogin(current.apiBase, login);
-    syncAccount();
-    void importLegacyOnce();
-    return connection.client({ request: http, rate: tracker });
-  }
-
-  function gate(resource, { background = false, group = "" } = {}) {
-    if (tracker.allows(resource, { background, group })) return;
-    if (background && tracker.offline()) throw new GitHubError("offline");
-    throw new GitHubError("rate", 0, now() + tracker.waitMs(resource, { background, group }));
-  }
-
-  async function guarded(work, group) {
-    try { return await work(); } catch (error) { tracker.noteFailure(error, { group }); throw error; }
-  }
-
-  async function validated(gh, repo, url, { accept = JSON_TYPE, transform, background = false, group = "" }) {
-    gate("core", { background, group });
-    const stored = db.validator(repo, url);
-    const answer = await guarded(() => gh.conditional(url, { etag: stored?.etag || "", accept }), group);
-    if (answer.status === 304 && stored) return stored.value;
-    const value = transform(answer.body);
-    if (answer.etag) db.putValidator(repo, url, { etag: answer.etag, value });
-    return value;
-  }
-
-  async function validatedPages(gh, repo, firstUrl, { accept = JSON_TYPE, transform, maxPages, background = false, group = "" }) {
-    const values = [];
-    let next = firstUrl;
-    for (let page = 0; next && page < maxPages; page++) {
-      gate("core", { background, group });
-      const stored = db.validator(repo, next);
-      const usable = stored?.links ? stored : null;
-      const answer = await guarded(() => gh.conditional(next, { etag: usable?.etag || "", accept }), group);
-      let value, links;
-      if (answer.status === 304 && usable) { value = usable.value; links = usable.links; }
-      else {
-        value = transform(answer.body);
-        links = answer.links || { next: null, last: null };
-        if (answer.etag) db.putValidator(repo, next, { etag: answer.etag, value, links });
-      }
-      values.push(...value);
-      next = links?.next || null;
+    const cur = curSession(), req = typeof http === "function" ? http : undefined, allow = Boolean(loopbackHttpAllowed?.());
+    if (!cur.source) return null;
+    if (!connection.state().connected) {
+      const login = await connection.restore({ source: cur.source, apiBase: cur.apiBase, actor: cur.actor, expectedActor: cur.expectedActor, requireActor: cur.requireActor, request: req, allowLoopbackHttp: allow, force });
+      if (!login) return null;
+      ls(LAST_LOGIN_STORAGE_KEY, String(login).toLowerCase()); syncAccount();
     }
-    return values;
+    return connection.client({ request: req, allowLoopbackHttp: allow, rate: tracker });
   }
 
-  function itemLayerKey(repo, number) { return `item:${entities.itemKey(repo, number)}`; }
-  function shownEntity(repo, number) {
-    const entity = db.entity(repo, number);
-    return entity ? layer.apply(itemLayerKey(repo, number), entity) : null;
-  }
-
-  function list(query) {
-    const { repo, kind, state } = checkQuery(query);
-    syncAccount();
-    const key = `${entities.repoKey(repo)}|${kind}|${state}`;
-    const part = db.partition(repo);
-    if (!part.loaded) void db.ready(repo).then(() => emit("lists", [key]), () => {});
-    const stored = db.query(repo, kind, state);
-    let items = null;
-    if (stored) {
-      const memo = listMemo.get(key);
-      if (memo && memo.query === stored && memo.queryRevision === stored.revision && memo.partRevision === part.revision && memo.layerRevision === layerRevision) items = memo.items;
-      else {
-        items = stored.ids.map(number => shownEntity(repo, number)).filter(Boolean);
-        listMemo.set(key, { query: stored, queryRevision: stored.revision, partRevision: part.revision, layerRevision, items });
-      }
-    }
-    return { key, repo, kind, state, items, fetchedAt: stored?.fetchedAt || 0, complete: Boolean(stored?.complete), loaded: part.loaded,
-      loading: runningLists.has(key), error: listErrors.get(key) || null, revision: `${stored?.revision || 0}.${part.revision}.${layerRevision}` };
-  }
-
-  async function runList({ repo, kind, state }, key, chunkListeners, { background, fresh }) {
-    const gh = await client();
-    if (!gh) throw notConnectedError();
+  async function readyClient(repo) {
     await db.ready(repo);
-    const stored = db.query(repo, kind, state);
-    const storedPages = new Map((stored?.pages || []).map(page => [page.url, page]));
-    const maxPages = kind === "issues" ? MAX_ISSUE_SCAN_PAGES : MAX_LIST_PAGES;
-    const changedNumbers = new Set();
-    const pages = [];
-    let matched = 0, lastPage = 0;
-    const fetchPage = async url => {
-      gate("core", { background, group: "lists" });
-      const previous = fresh ? null : storedPages.get(url);
-      const conditional = Boolean(previous?.links && previous.etag);
-      const answer = await guarded(() => gh.conditional(url, { etag: conditional ? previous.etag : "" }), "lists");
-      if (answer.status === 304 && conditional) return { url, etag: previous.etag, links: previous.links, ids: previous.ids };
-      const found = (Array.isArray(answer.body) ? answer.body : []).map(raw => entities.slimItem(raw, repo)).filter(Boolean);
-      for (const number of db.putEntities(repo, found)) changedNumbers.add(number);
-      const ids = found.filter(entity => kind === "pulls" || entity.kind === "issue").map(entity => entity.number);
-      return { url, etag: answer.etag || "", links: answer.links || { next: null, last: null }, ids };
-    };
-    const deliver = page => {
-      pages.push(page);
-      matched += page.ids.length;
-      lastPage = Math.max(lastPage, pageNumberOf(page.links?.last || ""));
-      const items = page.ids.map(number => shownEntity(repo, number)).filter(Boolean);
-      for (const listener of [...chunkListeners]) {
-        try { listener(items, { page: pages.length, done: pages.length, total: lastPage ? Math.min(lastPage, maxPages) : null }); } catch (error) { logger?.warn?.("projects.chunk-failed", { code: errorCode(error) }); }
-      }
-      if (!stored) {
-        db.putQuery(repo, kind, state, { pages: pages.map(({ url, etag, links, ids }) => ({ url, etag, links, ids })), fetchedAt: now(), complete: false });
-        emit("lists", [key]);
-      }
-    };
-    const firstUrl = gh.url(`${gh.repoPath(repo)}/${kind}`, { per_page: PAGE_SIZE, state });
-    deliver(await fetchPage(firstUrl));
-    let complete;
-    if (lastPage) {
-      let planned = 1;
-      while (planned < Math.min(lastPage, maxPages) && matched < MAX_LIST_ITEMS) {
-        const wave = [];
-        for (let page = planned + 1; page <= Math.min(lastPage, maxPages) && wave.length < PAGE_CONCURRENCY; page++) wave.push(withPage(pages[0].links.last, page));
-        planned += wave.length;
-        for (const page of await Promise.all(wave.map(fetchPage))) deliver(page);
-      }
-      complete = planned >= lastPage;
-    } else {
-      let next = pages[0].links?.next || null;
-      while (next && pages.length < maxPages && matched < MAX_LIST_ITEMS) {
-        const page = await fetchPage(next);
-        deliver(page);
-        next = page.links?.next || null;
-      }
-      complete = !next;
-    }
-    db.putQuery(repo, kind, state, { pages: pages.map(({ url, etag, links, ids }) => ({ url, etag, links, ids })), fetchedAt: now(), complete });
-    listErrors.delete(key);
-    if (changedNumbers.size) emit("cards", [...changedNumbers].map(number => entities.itemKey(repo, number)));
-    return list({ repo, kind, state });
+    const gh = await client();
+    if (!gh) throw new GitHubError("auth", 401);
+    return gh;
   }
 
-  function loadList(query, { onChunk = null, signal = null, background = false, fresh = false } = {}) {
-    const { repo, kind, state } = checkQuery(query);
+  const gate = (r = "core", opts = {}) => {
+    if (tracker.allows(r, opts)) return;
+    throw opts.background && tracker.snapshot().offline ? new GitHubError("offline") : new GitHubError("rate", 429, tracker.blockedUntil(r, opts.group));
+  };
+
+  async function guarded(work, group = "default") {
+    try {
+      const ans = await work();
+      if (ans?.headers) tracker.noteHeaders(ans.headers);
+      if (ans?.data?.rateLimit) tracker.noteGraphQL(ans.data.rateLimit);
+      tracker.noteSuccess(group);
+      return ans;
+    } catch (e) {
+      if (e?.code === "offline") { tracker.setOnline(false); emit("status"); }
+      else if (e?.code === "rate") { tracker.noteRateError(e, group); emit("status"); }
+      throw e;
+    }
+  }
+
+  async function getCond(gh, repo, url, { accept, fresh = false, group = `detail:${repo}` } = {}) {
+    const a = await guarded(() => gh.conditional(url, { etag: fresh ? "" : db.validator(repo, url), ...(accept ? { accept } : {}) }), group);
+    if (a.etag) db.setValidator(repo, url, a.etag);
+    return a;
+  }
+
+  async function fetchChecks(gh, repo, sha, { group, fresh = false, safe = false } = {}) {
+    if (!sha) return null;
+    const rp = gh.repoPath(repo), ask = u => (safe ? getCond(gh, repo, u, { fresh, group }).catch(() => null) : getCond(gh, repo, u, { fresh, group }));
+    const [r1, r2] = await Promise.all([ask(gh.url(`${rp}/commits/${sha}/check-runs`, { per_page: PAGE_SIZE })), ask(gh.url(`${rp}/commits/${sha}/status`))]);
+    const notMod = r1?.status === 304 && r2?.status === 304;
+    const runs = [
+      ...(r1?.status === 200 && Array.isArray(r1.body?.check_runs) ? r1.body.check_runs.map(entities.slimCheckRun).filter(Boolean) : []),
+      ...(r2?.status === 200 && Array.isArray(r2.body?.statuses) ? r2.body.statuses.map(entities.slimStatus).filter(Boolean) : []),
+    ];
+    return { notMod, runs };
+  }
+
+  function list({ repo, kind = "pulls", state = "open" } = {}) {
     syncAccount();
-    const key = `${entities.repoKey(repo)}|${kind}|${state}`;
-    const running = runningLists.get(key);
-    const listener = typeof onChunk === "function" ? onChunk : null;
-    if (signal && listener) signal.addEventListener?.("abort", () => runningLists.get(key)?.chunkListeners.delete(listener), { once: true });
-    if (running) {
-      if (listener) running.chunkListeners.add(listener);
-      return running.promise;
-    }
-    const chunkListeners = new Set(listener ? [listener] : []);
-    const promise = runList({ repo, kind, state }, key, chunkListeners, { background, fresh })
-      .catch(error => {
-        if (!background) listErrors.set(key, error);
-        logger?.warn?.("projects.fetch-failed", { code: errorCode(error) });
-        throw error;
-      })
-      .finally(() => {
-        if (runningLists.get(key)?.promise === promise) runningLists.delete(key);
-        emit("lists", [key]);
-      });
-    runningLists.set(key, { promise, chunkListeners });
-    emit("lists", [key]);
-    return promise;
+    if (!REPO_RE.test(String(repo || "")) || !LIST_KINDS.includes(kind) || !LIST_STATES.includes(state)) return { items: null, fetchedAt: 0, complete: false, loading: false, error: null };
+    const lk = listKey(repo, kind, state);
+    if (!db.loaded(repo)) void db.ready(repo).then(() => emit("lists", lk), () => {});
+    const stored = db.query(repo, kind, state), loading = runningLists.has(lk), error = listErrors.get(lk) || null;
+    if (!stored) return { items: null, fetchedAt: 0, complete: false, loading, error };
+    const ids = stored.pages.flatMap(p => p.ids || []), memo = listMemo.get(lk);
+    const items = memo && memo.stored === stored && memo.idsLen === ids.length && ids.every((id, i) => memo.items[i] === overlay(db.entity(repo, id)))
+      ? memo.items
+      : (listMemo.set(lk, { stored, idsLen: ids.length, items: ids.map(id => overlay(db.entity(repo, id))).filter(Boolean) }), listMemo.get(lk).items);
+    return { items, fetchedAt: stored.fetchedAt || 0, complete: Boolean(stored.complete), loading, error };
   }
 
-  async function graphqlStates(gh, repo, numbers, background) {
-    const out = new Map();
-    for (let index = 0; index < numbers.length;) {
-      const batch = numbers.slice(index, index + PULL_STATE_BATCH);
-      gate("graphql", { background, group: "graphql" });
-      const variant = graphqlState === "rollup" ? "rollup" : "counts";
-      const { query, variables, numbers: asked } = pullStateQuery(repo, batch, variant);
-      let answer;
+  async function fetchListPage(gh, url, { etag, kind, repo, fresh, background }) {
+    gate("core", { background, group: `list:${repo}` });
+    const ans = await guarded(() => gh.conditional(url, { etag: fresh ? "" : etag }), `list:${repo}`);
+    if (ans.status === 304) return { notModified: true, etag: ans.etag || etag, links: ans.links };
+    const slim = (Array.isArray(ans.body) ? ans.body : []).map(e => entities.slimItem(e, repo)).filter(Boolean);
+    return { notModified: false, etag: ans.etag || "", links: ans.links, slim, kept: kind === "issues" ? slim.filter(e => e.kind === "issue") : slim };
+  }
+
+  function loadList({ repo, kind = "pulls", state = "open" } = {}, { fresh = false, background = false, onChunk = null } = {}) {
+    checkRepo(repo);
+    if (!LIST_KINDS.includes(kind) || !LIST_STATES.includes(state)) throw new GitHubError("invalid");
+    syncAccount();
+    const lk = listKey(repo, kind, state);
+    return dedupe(runningLists, lk, async () => {
       try {
-        answer = await guarded(() => gh.graphql(query, variables), "graphql");
-      } catch (error) {
-        if (isSchemaError(error?.graphqlErrors)) {
-          graphqlState = variant === "counts" ? "rollup" : "unavailable";
-          if (graphqlState === "rollup") continue;
+        const gh = await readyClient(repo), stored = db.query(repo, kind, state), prevPages = stored?.pages || [];
+        const pageUrl = p => gh.url(`${gh.repoPath(repo)}/${kind}`, { state, per_page: PAGE_SIZE, page: p });
+        const maxPages = kind === "issues" ? MAX_ISSUE_SCAN_PAGES : MAX_LIST_PAGES, changedCards = [], pages = [];
+        let collected = 0;
+        const record = (idx, url, res, prev) => {
+          const links = res.notModified && prev ? (res.links?.next || res.links?.last ? res.links : prev.links) : res.links;
+          if (!res.notModified || !prev) changedCards.push(...db.putEntities(repo, res.slim));
+          const ids = res.notModified && prev ? prev.ids : res.kept.map(e => e.number);
+          pages[idx] = { url, etag: res.etag || (res.notModified && prev ? prev.etag : ""), links, ids };
+          collected += ids.length;
+          return { rows: ids.map(id => overlay(db.entity(repo, id))).filter(Boolean), links };
+        };
+        const u1 = pageUrl(1), prev1 = prevPages[0]?.url === u1 ? prevPages[0] : null;
+        const first = await fetchListPage(gh, u1, { etag: prev1?.etag || "", kind, repo, fresh, background });
+        const p1 = record(0, u1, first, prev1);
+        const lastPg = p1.links?.last ? Number(new URL(p1.links.last).searchParams.get("page")) : 0;
+        const est = Math.min(maxPages, lastPg > 0 ? lastPg : (p1.links?.next ? 2 : 1));
+        const hasMore = Boolean(p1.links?.next) && collected < MAX_LIST_ITEMS;
+        if (hasMore && !first.notModified) { db.putQuery(repo, kind, state, { pages: pages.filter(Boolean), fetchedAt: now(), complete: false }); emit("lists", lk); }
+        if (p1.rows.length) onChunk?.(p1.rows, { page: 1, total: est });
+        let complete = !p1.links?.next;
+        if (hasMore) {
+          const total = kind === "pulls" ? Math.min(MAX_LIST_PAGES, lastPg || MAX_LIST_PAGES) : maxPages;
+          let nextUrl = p1.links.next;
+          for (let pg = 2; pg <= total && collected < MAX_LIST_ITEMS && (kind === "pulls" || nextUrl);) {
+            const batch = kind === "pulls" ? Array.from({ length: Math.min(PAGE_CONCURRENCY, total - pg + 1) }, (_, i) => ({ n: pg + i, u: pageUrl(pg + i) })) : [{ n: pg, u: nextUrl }];
+            pg += batch.length;
+            const resList = await Promise.all(batch.map(async b => { const prev = prevPages[b.n - 1]?.url === b.u ? prevPages[b.n - 1] : null; return { ...b, prev, res: await fetchListPage(gh, b.u, { etag: prev?.etag || "", kind, repo, fresh, background }) }; }));
+            let stop = false;
+            for (const { n, u, prev, res } of resList) {
+              const rec = record(n - 1, u, res, prev);
+              if (rec.rows.length) onChunk?.(rec.rows, { page: n, total: Math.max(n, kind === "pulls" ? total : est) });
+              nextUrl = rec.links?.next || "";
+              if (!nextUrl) { complete = true; stop = true; break; }
+            }
+            if (stop) break;
+          }
         }
-        if (error?.code === "access" && (error.status === 404 || error.status === 410)) graphqlState = "unavailable";
-        throw error;
+        const trimmed = [];
+        let budget = MAX_LIST_ITEMS;
+        for (const p of pages.filter(Boolean)) {
+          if (budget <= 0) { complete = false; break; }
+          if (p.ids.length <= budget) { trimmed.push(p); budget -= p.ids.length; }
+          else { trimmed.push({ ...p, ids: p.ids.slice(0, budget) }); budget = 0; complete = false; }
+        }
+        const same = Boolean(stored && trimmed.length === prevPages.length && stored.complete === complete && trimmed.every((p, i) => prevPages[i] && p.ids.length === prevPages[i].ids.length && p.ids.every((id, j) => id === prevPages[i].ids[j])));
+        if (same) stored.fetchedAt = now();
+        else db.putQuery(repo, kind, state, { pages: trimmed, fetchedAt: now(), complete });
+        listErrors.delete(lk);
+        emit("lists", lk);
+        if (changedCards.length) emit("cards", [...new Set(changedCards)]);
+        return list({ repo, kind, state });
+      } catch (e) {
+        if (!background || !db.query(repo, kind, state)) listErrors.set(lk, { code: errCode(e), message: e?.message || "", at: now() });
+        emit("lists", lk);
+        throw e;
       }
-      tracker.observeGraphql(answer.data?.rateLimit);
-      for (const [number, state] of parsePullStates(answer.data, asked, now())) out.set(number, state);
-      if (graphqlState === "unknown") graphqlState = "available";
-      index += PULL_STATE_BATCH;
-    }
-    return out;
-  }
-
-  async function restState(gh, repo, number, background) {
-    const entity = db.entity(repo, number);
-    const sha = entity?.head?.sha && /^[0-9a-f]{40}$/.test(entity.head.sha) ? entity.head.sha : "";
-    const base = gh.repoPath(repo);
-    const [reviews, runs, statuses] = await Promise.all([
-      validatedPages(gh, repo, gh.url(`${base}/pulls/${number}/reviews`, { per_page: PAGE_SIZE }), {
-        transform: body => (Array.isArray(body) ? body : []).map(entities.slimReview).filter(Boolean).map(({ author, state, at }) => ({ author, state, at })),
-        maxPages: MAX_REVIEW_PAGES, background, group: "states",
-      }),
-      sha ? validatedPages(gh, repo, gh.url(`${base}/commits/${sha}/check-runs`, { per_page: PAGE_SIZE }), {
-        transform: body => (Array.isArray(body?.check_runs) ? body.check_runs : []).map(entities.slimCheckRun).filter(Boolean),
-        maxPages: MAX_CHECK_PAGES, background, group: "states",
-      }) : [],
-      sha ? validated(gh, repo, gh.url(`${base}/commits/${sha}/status`, { per_page: PAGE_SIZE }), {
-        transform: body => (Array.isArray(body?.statuses) ? body.statuses : []).map(entities.slimStatus).filter(Boolean),
-        background, group: "states",
-      }) : [],
-    ]);
-    return {
-      review: entities.reviewSummary(reviews, { requested: entity?.requested || [], requestedTeams: entity?.requestedTeams || [], at: now() }),
-      checks: entities.checksSummary([...runs, ...statuses], sha, now()),
-    };
+    });
   }
 
   function applyStates(repo, states) {
-    const keys = [];
-    for (const [number, state] of states) {
-      if (!state) continue;
-      const updated = db.patchEntity(repo, number, entity => {
-        const next = { ...entity, review: state.review, checks: state.checks };
-        if (state.merge) next.merge = { ...entity.merge, ...state.merge, behind: entity.merge?.behind ?? null, state: entity.merge?.state ?? null };
-        if (state.draft !== undefined) next.draft = state.draft;
-        if (state.comments !== undefined) next.comments = state.comments;
-        if (state.review?.requested) next.requested = state.review.requested;
-        if (state.review?.requestedTeams) next.requestedTeams = state.review.requestedTeams;
-        if (state.headSha) next.head = { ...(entity.head || { ref: "" }), sha: state.headSha };
-        return next;
-      });
-      if (updated) keys.push(entities.itemKey(repo, number));
+    const changed = [];
+    for (const [n, s] of states) {
+      if (!s) continue;
+      if (db.patchEntity(repo, n, p => ({
+        ...p, draft: s.draft, state: s.state || p.state, updatedAt: s.updatedAt || p.updatedAt,
+        ...(s.mergedAt ? { mergedAt: s.mergedAt } : {}), ...(s.closedAt ? { closedAt: s.closedAt } : {}),
+        ...(s.comments !== undefined ? { comments: s.comments } : {}),
+        ...(s.additions !== undefined ? { additions: s.additions, deletions: s.deletions, changedFiles: s.changedFiles } : {}),
+        requested: s.review.requested, requestedTeams: s.review.requestedTeams, review: s.review, checks: s.checks, merge: s.merge,
+        ...(s.headSha ? { head: { ...(p.head || { ref: "" }), sha: s.headSha } } : {}),
+      }))) changed.push(entities.itemKey(repo, n));
     }
-    if (keys.length) { emit("items", keys); emit("lists", [entities.repoKey(repo)]); }
-    return keys;
+    if (changed.length) emit("items", changed);
+    return states;
   }
 
-  function pullStates({ repo, numbers }, { background = false } = {}) {
-    checkRepo(repo);
-    const wanted = [...new Set(Array.isArray(numbers) ? numbers : [])].filter(number => Number.isInteger(number) && number > 0).sort((a, b) => a - b);
+  function pullStates({ repo, numbers = [] } = {}, { background = true } = {}) {
+    checkRepo(repo); syncAccount();
+    const wanted = [...new Set(numbers)].filter(n => Number.isInteger(n) && n > 0).slice(0, entities.PULL_STATE_BATCH);
     if (!wanted.length) return Promise.resolve(new Map());
-    const key = `${entities.repoKey(repo)}|${wanted.join(",")}`;
-    const running = runningStates.get(key);
-    if (running) return running;
-    const promise = (async () => {
-      syncAccount();
-      const gh = await client();
-      if (!gh) throw notConnectedError();
+    return dedupe(runningStates, `${entities.repoKey(repo)}|${wanted.join(",")}`, async () => {
       await db.ready(repo);
-      let states = null;
+      const gh = await client();
+      if (!gh) return new Map();
+      const at = now(), group = `states:${repo}`;
       if (graphqlState !== "unavailable") {
-        try { states = await graphqlStates(gh, repo, wanted, background); }
-        catch (error) {
-          if (error?.code === "offline") throw error;
-          states = null;
+        const variant = graphqlState === "rollup" ? "rollup" : "counts";
+        const ask = async v => { gate("graphql", { background, group }); const q = entities.pullStateQuery(repo, wanted, v); return { q, res: await guarded(() => gh.graphql(q.query, q.variables), group) }; };
+        try {
+          let { q, res } = await ask(variant);
+          if (variant === "counts" && entities.isSchemaError(res.errors)) { graphqlState = "rollup"; ({ q, res } = await ask("rollup")); }
+          else if (graphqlState === "unknown") graphqlState = "available";
+          return applyStates(repo, entities.parsePullStates(res.data, q.numbers, at));
+        } catch (e) {
+          if (e?.status === 404 || e?.code === "access") graphqlState = "unavailable";
+          else if (variant === "counts" && (entities.isSchemaError(e?.graphqlErrors) || e?.code === "invalid")) { graphqlState = "rollup"; const { q, res } = await ask("rollup"); return applyStates(repo, entities.parsePullStates(res.data, q.numbers, at)); }
+          else throw e;
         }
       }
-      if (!states) {
-        states = new Map();
-        const answers = await limited(wanted, REST_STATE_CONCURRENCY, number => restState(gh, repo, number, background).catch(error => error));
-        let failure = null;
-        answers.forEach((answer, index) => { if (answer instanceof Error) failure ||= answer; else states.set(wanted[index], answer); });
-        if (!states.size && failure) throw failure;
-      }
-      applyStates(repo, states);
-      return states;
-    })().finally(() => { if (runningStates.get(key) === promise) runningStates.delete(key); });
-    runningStates.set(key, promise);
-    return promise;
+      const states = new Map();
+      await runPool(wanted, 4, async n => {
+        const e = db.entity(repo, n), sha = e?.head?.sha || "", rp = gh.repoPath(repo);
+        gate("core", { background, group });
+        const [revR, chk] = await Promise.all([getCond(gh, repo, gh.url(`${rp}/pulls/${n}/reviews`, { per_page: PAGE_SIZE }), { group }).catch(() => null), fetchChecks(gh, repo, sha, { group, safe: true })]);
+        const revs = revR?.status === 200 && Array.isArray(revR.body) ? revR.body.map(entities.slimReview).filter(Boolean) : null;
+        states.set(n, {
+          draft: Boolean(e?.draft), state: e?.state || "open", updatedAt: e?.updatedAt || "", headSha: sha,
+          review: revs ? entities.reviewSummary(revs, { requested: e?.requested || [], requestedTeams: e?.requestedTeams || [], at }) : (e?.review || entities.reviewSummary([], { requested: e?.requested || [], requestedTeams: e?.requestedTeams || [], at })),
+          checks: chk?.runs?.length ? entities.checksSummary(chk.runs, sha, at) : (e?.checks || entities.checksSummary([], sha, at)),
+          merge: e?.merge || { mergeable: "UNKNOWN", behind: null, state: null },
+        });
+      });
+      return applyStates(repo, states);
+    });
   }
 
-  function item({ repo, number }) {
-    checkRepo(repo);
+  function detail({ repo, number } = {}) {
     syncAccount();
-    return shownEntity(repo, number);
-  }
-
-  function timelineOf(comments, reviews) {
-    const shown = [...(comments || []), ...(reviews || []).filter(review => review.bodyHtml || review.body || review.state !== "COMMENTED")];
-    return shown.sort((a, b) => String(a.at).localeCompare(String(b.at)));
-  }
-
-  function detail({ repo, number }) {
-    checkRepo(repo);
-    syncAccount();
-    const key = entities.itemKey(repo, number);
-    const part = db.partition(repo);
-    if (!part.loaded) void db.ready(repo).then(() => emit("items", [key]), () => {});
-    const stored = db.detail(repo, number);
-    const entity = shownEntity(repo, number);
-    const shown = layer.apply(`detail:${key}`, stored || { timeline: null });
-    if (!stored && !entity && !(shown?.timeline || []).length) return null;
-    const sections = sectionStates.get(key) || {};
+    if (!REPO_RE.test(String(repo || "")) || !Number.isInteger(number)) return null;
+    const key = entities.itemKey(repo, number), entity = overlay(db.entity(repo, number)), s = db.detail(repo, number) || null;
+    const baseTl = s && (Array.isArray(s.comments) || Array.isArray(s.reviews)) ? [...(s.comments || []), ...(s.reviews || [])].sort((a, b) => String(a.at || "").localeCompare(String(b.at || ""))) : null;
+    const comb = layer.apply(`detail:${key}`, { entity, body: s?.body || null, timeline: baseTl, checks: s?.checks || null, files: s?.files || null });
+    const extras = detailExtras.get(key) || null, map = sectionStates.get(key) || {}, mBusy = runningDetails.has(`${key}|main`), fBusy = runningDetails.has(`${key}|files`);
+    const sec = (n, has, busy) => map[n] || (has ? "ready" : busy ? "loading" : "idle");
     return {
-      key, repo, number,
-      kind: entity?.kind || stored?.kind || null,
-      entity,
-      body: stored?.body ?? null,
-      timeline: shown?.timeline ?? null,
-      files: stored?.files ?? null,
-      checks: stored?.checks ?? null,
-      merge: entity?.merge ?? null,
-      sections: Object.fromEntries(DETAIL_SECTIONS.map(name => [name, sections[name] || (runningDetails.has(key) ? "loading" : stored?.[`${name}At`] ? "ready" : "idle")])),
+      entity, body: comb.body, timeline: comb.timeline, checks: comb.checks, files: comb.files, at: s?.touchedAt || 0,
+      reactions: extras?.reactions || null, threads: extras?.threads || null, commits: extras?.commits || null, extras,
+      sections: { item: sec("item", s?.body !== undefined, mBusy), comments: sec("comments", s?.comments !== undefined, mBusy), reviews: sec("reviews", s?.reviews !== undefined, mBusy), checks: sec("checks", s?.checks !== undefined, mBusy), files: sec("files", s?.files !== undefined, fBusy) },
       failed: [...(failedPosts.get(key) || [])],
-      at: stored?.at || 0,
     };
   }
 
-  async function runDetail(repo, number, kind, { onSection, files, background }) {
-    const key = entities.itemKey(repo, number);
-    const gh = await client();
-    if (!gh) throw notConnectedError();
-    await db.ready(repo);
-    const base = gh.repoPath(repo);
-    const states = { ...sectionStates.get(key) };
-    const mark = (name, status) => { states[name] = status; remember(sectionStates, key, { ...states }, MAX_SESSION_ITEMS); emit("items", [key]); };
-    const update = patch => { const current = db.detail(repo, number) || { at: 0 }; db.putDetail(repo, number, { ...current, ...patch, at: now() }); };
-    const section = async (name, work) => {
-      mark(name, "loading");
-      try {
-        const value = await work();
-        mark(name, "ready");
-        try { onSection?.(name, value); } catch (error) { logger?.warn?.("projects.section-failed", { code: errorCode(error) }); }
-        return value;
-      } catch (error) {
-        mark(name, "error");
-        logger?.warn?.("projects.fetch-failed", { code: errorCode(error), section: name });
-        throw error;
-      }
-    };
-    let itemKind = kind || db.entity(repo, number)?.kind || null;
-    const loadItem = () => section("item", async () => {
-      const raw = await validated(gh, repo, gh.url(`${base}/${itemKind === "pull" ? "pulls" : "issues"}/${number}`), {
-        accept: HTML_TYPE, background, group: "items",
-        transform: body => ({ entity: entities.slimItem(body, repo), body: { html: typeof body?.body_html === "string" ? body.body_html : null, text: typeof body?.body === "string" ? body.body : null } }),
-      });
-      if (raw.entity) {
-        if (db.putEntities(repo, [raw.entity]).length) emit("cards", [key]);
-        itemKind = raw.entity.kind;
-      }
-      update({ kind: itemKind, body: raw.body, itemAt: now() });
-      return db.entity(repo, number);
-    });
-    const knownKind = itemKind;
-    let itemTask = loadItem();
-    if (!knownKind) {
-      const first = await itemTask.catch(() => null);
-      if (first?.kind === "pull") itemTask = loadItem();
+  async function fetchPages(gh, repo, startUrl, maxPages, { accept, background, fresh } = {}) {
+    const out = [];
+    let url = startUrl, changed = false;
+    for (let pg = 0; url && pg < maxPages; pg++) {
+      gate("core", { background, group: `detail:${repo}` });
+      const ans = await getCond(gh, repo, url, { accept, fresh });
+      if (ans.status === 304) return { notModified: pg === 0 && !changed, items: null };
+      changed = true;
+      if (Array.isArray(ans.body)) out.push(...ans.body);
+      url = ans.links?.next || "";
     }
-    const tasks = [itemTask];
-    const comments = section("comments", () => validatedPages(gh, repo, gh.url(`${base}/issues/${number}/comments`, { per_page: PAGE_SIZE }), {
-      accept: HTML_TYPE, maxPages: MAX_TIMELINE_PAGES, background, group: "items",
-      transform: body => (Array.isArray(body) ? body : []).map(entities.slimComment).filter(Boolean),
-    }));
-    tasks.push(comments);
-    let reviews = Promise.resolve([]);
-    if (itemKind === "pull") {
-      reviews = section("reviews", () => validatedPages(gh, repo, gh.url(`${base}/pulls/${number}/reviews`, { per_page: PAGE_SIZE }), {
-        accept: HTML_TYPE, maxPages: MAX_REVIEW_PAGES, background, group: "items",
-        transform: body => (Array.isArray(body) ? body : []).map(entities.slimReview).filter(Boolean),
-      }));
-      tasks.push(reviews);
-      const checks = section("checks", async () => {
-        const knownSha = db.entity(repo, number)?.head?.sha;
-        const sha = /^[0-9a-f]{40}$/.test(knownSha || "") ? knownSha : (await itemTask.catch(() => null))?.head?.sha;
-        if (!/^[0-9a-f]{40}$/.test(sha || "")) return { runs: [], summary: entities.checksSummary([], "", now()) };
-        const [runs, statuses] = await Promise.all([
-          validatedPages(gh, repo, gh.url(`${base}/commits/${sha}/check-runs`, { per_page: PAGE_SIZE }), {
-            maxPages: MAX_CHECK_PAGES, background, group: "items",
-            transform: body => (Array.isArray(body?.check_runs) ? body.check_runs : []).map(entities.slimCheckRun).filter(Boolean),
-          }),
-          validated(gh, repo, gh.url(`${base}/commits/${sha}/status`, { per_page: PAGE_SIZE }), {
-            background, group: "items",
-            transform: body => (Array.isArray(body?.statuses) ? body.statuses : []).map(entities.slimStatus).filter(Boolean),
-          }),
-        ]);
-        const all = [...runs, ...statuses];
-        const value = { runs: all, summary: entities.checksSummary(all, sha, now()) };
-        update({ checks: value, checksAt: now() });
-        db.patchEntity(repo, number, entity => ({ ...entity, checks: value.summary }));
-        return value;
-      });
-      tasks.push(checks);
-      if (files) {
-        tasks.push(section("files", async () => {
-          const value = await validatedPages(gh, repo, gh.url(`${base}/pulls/${number}/files`, { per_page: PAGE_SIZE }), {
-            maxPages: MAX_FILE_PAGES, background, group: "items",
-            transform: body => (Array.isArray(body) ? body : []).map(entities.slimFile).filter(Boolean),
-          });
-          update({ files: value, filesAt: now() });
-          return value;
-        }));
-      }
-    }
-    const [commentList, reviewList] = await Promise.all([comments.catch(() => null), reviews.catch(() => null)]);
-    if (commentList || reviewList) {
-      const previous = db.detail(repo, number);
-      const previousComments = (previous?.timeline || []).filter(entry => entry.kind === "comment");
-      const previousReviews = (previous?.timeline || []).filter(entry => entry.kind === "review");
-      update({ timeline: timelineOf(commentList || previousComments, reviewList || previousReviews), commentsAt: commentList ? now() : previous?.commentsAt, reviewsAt: reviewList ? now() : previous?.reviewsAt });
-      emit("items", [key]);
-    }
-    const outcomes = await Promise.allSettled(tasks);
-    const failures = outcomes.filter(outcome => outcome.status === "rejected");
-    if (failures.length === outcomes.length) throw failures[0].reason;
-    return detail({ repo, number });
+    return { notModified: false, items: out };
   }
 
-  function loadDetail({ repo, number, kind = null }, { onSection = null, files = false, background = false } = {}) {
+  function loadDetail({ repo, number, kind } = {}, { fresh = false, background = false, onSection = null } = {}) {
     checkRepo(repo);
-    if (!Number.isInteger(number) || number < 1) return Promise.reject(new GitHubError("invalid"));
+    if (!Number.isInteger(number) || number < 1) throw new GitHubError("invalid");
     syncAccount();
     const key = entities.itemKey(repo, number);
-    const runKey = `${key}|${files ? "files" : "main"}`;
-    const running = runningDetails.get(runKey);
-    if (running) return running;
-    const promise = runDetail(repo, number, kind, { onSection, files, background })
-      .finally(() => { if (runningDetails.get(runKey) === promise) runningDetails.delete(runKey); emit("items", [key]); });
-    runningDetails.set(runKey, promise);
-    return promise;
-  }
-
-  function loadFiles({ repo, number }, options = {}) {
-    return loadDetail({ repo, number, kind: "pull" }, { ...options, files: true }).then(shown => shown?.files || []);
-  }
-
-  function addFailure(key, entry) {
-    const list = failedPosts.get(key) || [];
-    failedPosts.set(key, [...list.filter(item => item.id !== entry.id), entry]);
-    emit("items", [key]);
-  }
-
-  function discardFailed({ repo, number, id }) {
-    const key = entities.itemKey(repo, number);
-    const list = (failedPosts.get(key) || []).filter(entry => entry.id !== id);
-    if (list.length) failedPosts.set(key, list); else failedPosts.delete(key);
-    emit("items", [key]);
-  }
-
-  function recordPosted(repo, number, posted, { comments = 0 } = {}) {
-    const key = entities.itemKey(repo, number);
-    const current = db.detail(repo, number);
-    if (current?.timeline) db.putDetail(repo, number, { ...current, timeline: timelineOf([...current.timeline.filter(entry => entry.kind === "comment"), ...(posted.kind === "comment" ? [posted] : [])],
-      [...current.timeline.filter(entry => entry.kind === "review"), ...(posted.kind === "review" ? [posted] : [])]) });
-    if (comments) db.patchEntity(repo, number, entity => ({ ...entity, ...(Number.isInteger(entity.comments) ? { comments: entity.comments + comments } : {}), updatedAt: posted.at || entity.updatedAt }));
-    emit("items", [key]);
-  }
-
-  async function comment({ repo, number, body }) {
-    checkRepo(repo);
-    const text = String(body || "").trim();
-    if (!text) throw new Error(t("Write a comment first."));
-    const key = entities.itemKey(repo, number);
-    const pendingEntry = { id: `pending-${++sequence}`, kind: "comment", author: connection.state().login || "", body: text, at: isoAt(now()), pending: true };
-    const baseCount = db.entity(repo, number)?.comments;
-    let posted = null;
-    return optimistic(layer, {
-      key: [`detail:${key}`, `item:${key}`],
-      patch: (record, layerKey) => (layerKey.startsWith("detail:")
-        ? { ...record, timeline: [...(record?.timeline || []), pendingEntry] }
-        : Number.isInteger(record?.comments) ? { ...record, comments: record.comments + 1 } : record),
-      write: async () => {
-        const gh = await client();
-        if (!gh) throw notConnectedError();
-        const answer = await guarded(() => gh.addComment(repo, number, text), "posts");
-        posted = entities.slimComment(answer) || { ...pendingEntry, id: `c-${pendingEntry.id}`, pending: false };
-        db.dropValidators(repo, url => itemUrlPattern(number).test(url));
-        recordPosted(repo, number, posted, { comments: 1 });
-        return posted;
-      },
-      settled: (live, layerKey) => (layerKey.startsWith("detail:")
-        ? Boolean(posted && (live?.timeline || []).some(entry => entry.id === posted.id))
-        : Boolean(posted) && (!Number.isInteger(baseCount) || (live?.comments || 0) >= baseCount + 1)),
-    }).catch(error => {
-      addFailure(key, { id: pendingEntry.id, kind: "comment", body: text, at: pendingEntry.at, failed: true, code: errorCode(error), message: error?.message || "" });
-      throw error;
+    return dedupe(runningDetails, `${key}|main`, async () => {
+      const gh = await readyClient(repo), known = db.entity(repo, number), rp = gh.repoPath(repo);
+      let resolvedKind = kind || known?.kind || "";
+      const done = (n, st = "ready") => { setSec(key, n, st); emit("detail", key); if (st === "ready") onSection?.(n); };
+      const loadItem = async () => {
+        setSec(key, "item", "loading");
+        const pk = resolvedKind === "pull" ? "pulls" : "issues";
+        const ans = await getCond(gh, repo, gh.url(`${rp}/${pk}/${number}`), { accept: HTML_TYPE, fresh });
+        if (ans.status === 200 && ans.body) {
+          let raw = ans.body;
+          if (pk === "issues" && raw.pull_request) {
+            resolvedKind = "pull";
+            const prAns = await getCond(gh, repo, gh.url(`${rp}/pulls/${number}`), { accept: HTML_TYPE, fresh });
+            if (prAns.status === 200 && prAns.body) raw = prAns.body;
+          }
+          const slim = entities.slimItem(raw, repo);
+          if (slim) { db.putEntities(repo, [slim]); emit("items", key); }
+          db.putDetail(repo, number, { body: { html: typeof raw.body_html === "string" ? raw.body_html : null, text: typeof raw.body === "string" ? raw.body : "" } });
+        }
+        done("item");
+        return db.entity(repo, number);
+      };
+      const loadSec = async (sec, path, slimFn, onData) => {
+        setSec(key, sec, "loading");
+        const res = await fetchPages(gh, repo, gh.url(`${rp}${path}`, { per_page: PAGE_SIZE }), 5, { accept: HTML_TYPE, background, fresh });
+        if (!res.notModified && res.items) { const arr = res.items.map(slimFn).filter(Boolean); db.putDetail(repo, number, { [sec]: arr }); onData?.(arr); }
+        else if (!db.detail(repo, number)?.[sec]) db.putDetail(repo, number, { [sec]: [] });
+        done(sec);
+      };
+      const loadReviews = () => loadSec("reviews", `/pulls/${number}/reviews`, entities.slimReview, revs => db.patchEntity(repo, number, e => ({ ...e, review: entities.reviewSummary(revs, { requested: e.requested || [], requestedTeams: e.requestedTeams || [], at: now() }) })));
+      const loadChecks = async sha => {
+        if (!sha) { done("checks"); return; }
+        setSec(key, "checks", "loading");
+        const chk = await fetchChecks(gh, repo, sha, { group: `detail:${repo}`, fresh });
+        if (chk && !(chk.notMod && db.detail(repo, number)?.checks)) {
+          const summary = entities.checksSummary(chk.runs, sha, now());
+          db.putDetail(repo, number, { checks: { sha, summary, runs: chk.runs } });
+          db.patchEntity(repo, number, e => ({ ...e, checks: summary }));
+          emit("items", key);
+        }
+        done("checks");
+      };
+      const itemP = loadItem(), tasks = [itemP, loadSec("comments", `/issues/${number}/comments`, entities.slimComment)];
+      if (resolvedKind === "pull") tasks.push(loadReviews(), known?.head?.sha ? loadChecks(known.head.sha) : itemP.then(e => loadChecks(e?.head?.sha || "")));
+      const outcomes = await Promise.allSettled(tasks);
+      if (resolvedKind !== "pull" && db.entity(repo, number)?.kind === "pull") await Promise.allSettled([loadReviews(), loadChecks(db.entity(repo, number)?.head?.sha || "")]);
+      if (outcomes[0].status === "rejected") { done("item", "error"); throw outcomes[0].reason; }
+      return detail({ repo, number });
     });
   }
 
-  async function review({ repo, number, event, body = "" }) {
+  function loadFiles({ repo, number } = {}, { fresh = false } = {}) {
     checkRepo(repo);
-    const state = REVIEW_EVENTS[event];
-    if (!state) throw new Error(t("Unknown action."));
-    const text = String(body || "").trim();
-    if (event === "REQUEST_CHANGES" && !text) throw new Error(t("Say what should change."));
-    if (event === "COMMENT" && !text) throw new Error(t("Write a comment first."));
-    const viewer = connection.state().login || "";
-    const login = viewer.toLowerCase();
-    const known = db.entity(repo, number);
-    if (event !== "COMMENT" && known && (known.kind !== "pull" || known.state !== "open" || known.author.toLowerCase() === login)) {
-      throw new Error(t("Only an open pull request by someone else can be reviewed here."));
-    }
+    if (!Number.isInteger(number) || number < 1) throw new GitHubError("invalid");
+    syncAccount();
     const key = entities.itemKey(repo, number);
-    const pendingEntry = { id: `pending-${++sequence}`, kind: "review", state, author: viewer, body: text, at: isoAt(now()), pending: true };
-    const opinion = state !== "COMMENTED";
-    const reviewed = entity => {
-      const latest = { ...entity?.review?.latest };
-      if (opinion) latest[login] = state;
-      const requested = (entity?.requested || []).filter(name => name.toLowerCase() !== login);
-      const summary = entities.reviewSummary(Object.entries(latest).map(([author, value]) => ({ author, state: value })), { requested, requestedTeams: entity?.requestedTeams || [], at: now() });
-      return { ...entity, requested, review: { ...summary, decision: summary.decision } };
-    };
+    return dedupe(runningDetails, `${key}|files`, async () => {
+      const gh = await readyClient(repo);
+      setSec(key, "files", "loading"); emit("detail", key);
+      const res = await fetchPages(gh, repo, gh.url(`${gh.repoPath(repo)}/pulls/${number}/files`, { per_page: PAGE_SIZE }), 10, { fresh });
+      if (!res.notModified && res.items) db.putDetail(repo, number, { files: res.items.map(entities.slimFile).filter(Boolean) });
+      else if (!db.detail(repo, number)?.files) db.putDetail(repo, number, { files: [] });
+      setSec(key, "files", "ready"); emit("detail", key);
+      return db.detail(repo, number)?.files || [];
+    });
+  }
+
+  async function loadExtras({ repo, number } = {}) {
+    checkRepo(repo);
+    if (!Number.isInteger(number) || number < 1 || graphqlState === "unavailable") return null;
+    syncAccount();
+    const gh = await client();
+    if (typeof gh?.graphql !== "function") return null;
+    try {
+      const q = entities.pullThreadsQuery(repo, number), parsed = entities.parsePullExtras((await guarded(() => gh.graphql(q.query, q.variables), `extras:${repo}`)).data);
+      if (parsed) { const k = entities.itemKey(repo, number); remember(detailExtras, k, parsed, 300); emit("detail", k); }
+      return parsed;
+    } catch { return null; }
+  }
+
+  function postMutation({ repo, number, pending, patchEntity, writeFn, settledEntity, failMeta }) {
+    const key = entities.itemKey(repo, number);
     let posted = null;
     return optimistic(layer, {
       key: [`detail:${key}`, `item:${key}`],
-      patch: (record, layerKey) => (layerKey.startsWith("detail:") ? { ...record, timeline: [...(record?.timeline || []), pendingEntry] } : reviewed(record)),
+      patch: (rec, lk) => (lk.startsWith("detail:") ? { ...rec, timeline: [...(rec?.timeline || []), pending] } : patchEntity(rec)),
       write: async () => {
         const gh = await client();
-        if (!gh) throw notConnectedError();
-        if (event !== "COMMENT" && !known) {
-          const pull = await guarded(() => gh.pull(repo, number), "posts");
-          if (pull?.state !== "open" || String(pull?.user?.login || "").toLowerCase() === login) throw new Error(t("Only an open pull request by someone else can be reviewed here."));
-        }
-        const answer = await guarded(() => gh.review(repo, number, { event, body: text }), "posts");
-        posted = entities.slimReview(answer) || { ...pendingEntry, id: `r-${pendingEntry.id}`, pending: false };
-        db.dropValidators(repo, url => url.includes(`/pulls/${number}/reviews`));
-        db.patchEntity(repo, number, reviewed);
-        recordPosted(repo, number, posted);
+        if (!gh) throw new GitHubError("auth", 401);
+        posted = await writeFn(gh);
+        const f = posted.kind === "review" ? "reviews" : "comments", cur = db.detail(repo, number)?.[f] || [];
+        if (!cur.some(x => x.id === posted.id)) db.putDetail(repo, number, { [f]: [...cur, posted] });
+        emit("detail", key);
         return posted;
       },
-      settled: (live, layerKey) => (layerKey.startsWith("detail:")
-        ? Boolean(posted && (live?.timeline || []).some(entry => entry.id === posted.id))
-        : Boolean(posted) && (!opinion || live?.review?.latest?.[login] === state)),
-    }).catch(error => {
-      addFailure(key, { id: pendingEntry.id, kind: "review", event, state, body: text, at: pendingEntry.at, failed: true, code: errorCode(error), message: error?.message || "" });
-      throw error;
+      settled: (live, lk) => (lk.startsWith("detail:") ? Boolean(posted && (live?.timeline || []).some(e => e.id === posted.id)) : Boolean(posted) && settledEntity(live)),
+    }).catch(e => {
+      const cur = failedPosts.get(key) || [];
+      cur.push({ id: pending.id, ...failMeta, at: pending.at, failed: true, code: errCode(e), message: e?.message || "" });
+      failedPosts.set(key, cur);
+      emit("detail", key);
+      throw e;
     });
   }
 
   async function importLegacyOnce() {
-    if (!pluginDir || legacyImport || !db.account || !connection.state().connected) return legacyImport;
-    let done = false;
-    try { done = app?.loadLocalStorage?.(LEGACY_IMPORT_STORAGE_KEY) === "1"; } catch { done = false; }
-    if (done) return null;
-    const account = db.account;
-    legacyImport = (async () => {
-      const model = await readLegacyCache(app, pluginDir);
-      if (!model || db.account !== account) return;
+    if (!pluginDir || legacyImport || !db.account || !connection.state().connected || ls(LEGACY_IMPORT_STORAGE_KEY) === "1") return legacyImport;
+    const acct = db.account;
+    return (legacyImport = (async () => {
+      const fs = app?.vault?.adapter, fp = `${pluginDir}/cache.json`;
+      if (typeof fs?.read !== "function" || (typeof fs.exists === "function" && !(await fs.exists(fp))) || (typeof fs.stat === "function" && +(await fs.stat(fp))?.size > LEGACY_CACHE_MAX_BYTES)) return;
+      const raw = await fs.read(fp), model = typeof raw === "string" && raw.length <= LEGACY_CACHE_MAX_BYTES ? legacyCacheModel(raw, { cardSummary, cardKey, parseCardUrl }) : null;
+      if (!model || db.account !== acct) return;
       await db.cardsReady();
-      for (const [key, card] of model.cards) if (!db.card(key)) db.putCard(key, card, "", 0);
-      for (const imported of model.lists) {
-        await db.ready(imported.repo);
-        if (db.account !== account) return;
-        db.putEntities(imported.repo, imported.entities);
-        if (!db.query(imported.repo, imported.kind, imported.state)) {
-          db.putQuery(imported.repo, imported.kind, imported.state, { pages: [{ url: "", etag: "", links: null, ids: imported.ids }], fetchedAt: imported.at, complete: false });
-        }
+      for (const [k, c] of model.cards) if (!db.card(k)) db.putCard(k, c, "", 0);
+      for (const l of model.lists) {
+        await db.ready(l.repo);
+        if (db.account !== acct) return;
+        db.putEntities(l.repo, l.entities);
+        if (!db.query(l.repo, l.kind, l.state)) db.putQuery(l.repo, l.kind, l.state, { pages: [{ url: "", etag: "", links: null, ids: l.ids }], fetchedAt: l.at, complete: false });
       }
-      try { app?.saveLocalStorage?.(LEGACY_IMPORT_STORAGE_KEY, "1"); } catch {}
+      ls(LEGACY_IMPORT_STORAGE_KEY, "1");
       emit("cards"); emit("lists");
-    })().catch(error => { logger?.warn?.("projects.cache-failed", { code: errorCode(error) }); });
-    return legacyImport;
+    })().catch(e => logger?.warn?.("projects.cache-failed", { code: errCode(e) })));
   }
 
-  function ensureCards() {
-    if (cardsLoading && cardsAccount === db.account) return cardsLoading;
-    cardsAccount = db.account;
-    cardsLoading = db.cardsReady().then(() => { emit("cards"); return importLegacyOnce(); }).catch(() => null);
-    return cardsLoading;
-  }
+  const ensureCards = () => (cardsLoading && cardsAccount === db.account ? cardsLoading : (cardsAccount = db.account, cardsLoading = db.cardsReady().then(() => { emit("cards"); return importLegacyOnce(); }).catch(() => null)));
 
   function lookup(url) {
     const at = parseCardUrl(url);
     if (!at) return null;
     syncAccount();
     if (!db.cardsLoaded()) { void ensureCards(); return null; }
-    let best = null;
-    if (at.kind === "issue" || at.kind === "pull") best = entities.cardOf(db.entity(at.repo, at.number));
+    let best = at.kind === "issue" || at.kind === "pull" ? entities.cardOf(db.entity(at.repo, at.number)) : null;
     const stored = db.card(cardKey(at));
     if (stored && (!best || String(stored.updated || "") > String(best.updated || ""))) best = stored;
     if (!best && at.kind === "commit" && at.sha.length < 40) {
-      const prefix = `${at.repo.toLowerCase()}@${at.sha}`;
-      for (const [key, entry] of db.cardEntries()) if (key.startsWith(prefix)) { best = entry.card; break; }
+      const pfx = `${at.repo.toLowerCase()}@${at.sha}`;
+      for (const [k, e] of db.cardEntries()) if (k.startsWith(pfx)) { best = e.card; break; }
     }
     return best;
   }
 
-  async function fetchCard(url, options = {}) {
+  async function fetchCard(url, opts = {}) {
     const at = parseCardUrl(url);
     if (!at || !connected()) return null;
-    const current = currentSession();
-    if (!isCardBaseCompatible(current.apiBase, { allowLoopbackHttp: loopbackHttpAllowed() })) return options?.status ? { state: "mismatch" } : null;
-    const key = cardKey(at), force = Boolean(options?.force);
-    if (!force) {
+    if (!isCardBaseCompatible(curSession().apiBase, { allowLoopbackHttp: loopbackHttpAllowed() })) return opts?.status ? { state: "mismatch" } : null;
+    const key = cardKey(at);
+    if (!opts?.force) {
       const gone = cardGone.get(key);
-      if (gone && now() - gone.at < CARD_GONE_MS) return options?.status ? { state: "gone", status: gone.status } : null;
+      if (gone && now() - gone.at < CARD_GONE_MS) return opts?.status ? { state: "gone", status: gone.status } : null;
       if (now() - (cardFetchedAt.get(key) || 0) < CARD_REUSE_MS) return lookup(url) || cardRecent.get(key) || null;
-      syncAccount();
-      await ensureCards();
-      const stored = db.cardEntry(key);
-      if (stored?.card && now() - (Number(stored.at) || 0) < CARD_REUSE_MS) return lookup(url) || stored.card;
+      syncAccount(); await ensureCards();
+      const s = db.cardEntry(key);
+      if (s?.card && now() - (+s.at || 0) < CARD_REUSE_MS) return lookup(url) || s.card;
     }
-    let pending = cardFetches.get(key);
-    if (!pending) {
-      pending = (async () => {
-        try {
-          const gh = await client();
-          if (!gh) return { card: null };
-          await ensureCards();
-          gate("core", { group: "cards" });
-          const path = at.kind === "repo" ? gh.repoPath(at.repo) : at.kind === "commit" ? `${gh.repoPath(at.repo)}/commits/${at.sha}` : `${gh.repoPath(at.repo)}/issues/${at.number}`;
-          const stored = db.cardEntry(key);
-          const answer = await guarded(() => gh.conditional(gh.url(path), { etag: stored?.etag || "" }), "cards");
-          const card = answer.status === 304 && stored ? stored.card : cardSummary(answer.body, at);
-          if (card) {
-            cardGone.delete(key);
-            remember(cardRecent, key, card, MAX_SESSION_CARDS);
-            remember(cardFetchedAt, key, now(), MAX_SESSION_CARDS);
-            db.putCard(key, card, answer.etag || "");
-          }
-          return { card };
-        } catch (error) {
-          logger?.warn?.("projects.fetch-failed", { code: errorCode(error) });
-          if (error?.code === "access" && (error.status === 404 || error.status === 410)) {
-            remember(cardGone, key, { at: now(), status: error.status }, MAX_SESSION_CARDS);
-            return { goneStatus: error.status };
-          }
-          return { card: null };
-        } finally {
-          if (cardFetches.get(key) === pending) cardFetches.delete(key);
-        }
-      })();
-      cardFetches.set(key, pending);
-    }
-    const outcome = await pending;
-    if (outcome?.goneStatus) return options?.status ? { state: "gone", status: outcome.goneStatus } : null;
-    return outcome?.card || null;
-  }
-
-  async function remoteHead({ repo, branch } = {}) {
-    try {
-      checkRepo(repo);
-      if (!BRANCH_PATTERN.test(String(branch || "")) || !connected()) return null;
-      const current = currentSession();
-      if (!isCardBaseCompatible(current.apiBase, { allowLoopbackHttp: loopbackHttpAllowed() })) return null;
-      if (!tracker.allows("core", { background: true, group: "heads" })) return null;
-      const gh = await client();
-      if (!gh) return null;
-      const key = `${entities.repoKey(repo)}|${branch}`;
-      const previous = heads.get(key);
-      const answer = await guarded(() => gh.conditional(gh.url(`${gh.repoPath(repo)}/git/ref/heads/${encodePath(branch)}`), { etag: previous?.etag || "" }), "heads");
-      const notModified = answer.status === 304 && Boolean(previous);
-      const sha = notModified ? previous.sha : String(answer.body?.object?.sha || "");
-      if (!/^[0-9a-f]{40}$/.test(sha)) return null;
-      heads.set(key, { etag: answer.etag || "", sha });
-      return { sha, changed: !notModified, notModified };
-    } catch (error) {
-      logger?.warn?.("projects.head-failed", { code: errorCode(error) });
-      return null;
-    }
-  }
-
-  function inbox() {
-    syncAccount();
-    const value = db.inbox();
-    if (!value) void db.inboxReady().then(() => emit("inbox"), () => {});
-    return value ? { rows: value.rows, fetchedAt: value.fetchedAt } : null;
-  }
-
-  function reviewRequests({ repos = [] } = {}, { background = true } = {}) {
-    if (inboxRunning) return inboxRunning;
-    inboxRunning = (async () => {
-      const wanted = [...new Set((Array.isArray(repos) ? repos : []).filter(repo => REPO_PATTERN.test(String(repo || ""))).map(String))];
-      syncAccount();
-      if (!wanted.length || !connected()) return null;
-      const gh = await client();
-      if (!gh) return null;
-      await db.inboxReady();
-      const previous = db.inbox();
-      const validators = previous?.validators || {};
-      const used = {};
-      const rows = new Map();
-      for (let index = 0; index < wanted.length; index += INBOX_REPOS_PER_QUERY) {
-        const group = wanted.slice(index, index + INBOX_REPOS_PER_QUERY);
-        const query = ["is:open", "is:pr", "review-requested:@me", "archived:false", ...group.map(repo => `repo:${repo}`)].join(" ");
-        const url = gh.url("/search/issues", { q: query, per_page: INBOX_PAGE_SIZE, sort: "updated", order: "desc" });
-        gate("search", { background, group: "inbox" });
-        const stored = validators[url];
-        const answer = await guarded(() => gh.conditional(url, { etag: stored?.etag || "" }), "inbox");
-        const found = answer.status === 304 && stored ? stored.rows : (Array.isArray(answer.body?.items) ? answer.body.items : []).map(entities.inboxRowOf).filter(Boolean);
-        used[url] = { etag: answer.etag || "", rows: found };
-        for (const row of found) rows.set(row.id, row);
+    const out = await dedupe(cardFetches, key, async () => {
+      try {
+        const gh = await client();
+        if (!gh) return { card: null };
+        await ensureCards();
+        gate("core", { group: "cards" });
+        const path = at.kind === "repo" ? gh.repoPath(at.repo) : at.kind === "commit" ? `${gh.repoPath(at.repo)}/commits/${at.sha}` : `${gh.repoPath(at.repo)}/issues/${at.number}`;
+        const s = db.cardEntry(key), ans = await guarded(() => gh.conditional(gh.url(path), { etag: s?.etag || "" }), "cards");
+        const card = ans.status === 304 && s ? s.card : cardSummary(ans.body, at);
+        if (card) { cardGone.delete(key); remember(cardRecent, key, card, MAX_SESSION_CARDS); remember(cardFetchedAt, key, now(), MAX_SESSION_CARDS); db.putCard(key, card, ans.etag || ""); }
+        return { card };
+      } catch (e) {
+        logger?.warn?.("projects.fetch-failed", { code: errCode(e) });
+        if (e?.code === "access" && (e.status === 404 || e.status === 410)) { remember(cardGone, key, { at: now(), status: e.status }, MAX_SESSION_CARDS); return { goneStatus: e.status }; }
+        return { card: null };
       }
-      const sorted = [...rows.values()].sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
-      const changed = JSON.stringify(sorted) !== JSON.stringify(previous?.rows || null);
-      db.putInbox({ rows: sorted, fetchedAt: now(), validators: used });
-      if (changed) emit("inbox");
-      return sorted;
-    })().finally(() => { inboxRunning = null; });
-    return inboxRunning;
-  }
-
-  async function preload(repos = []) {
-    syncAccount();
-    const wanted = [...new Set((Array.isArray(repos) ? repos : []).filter(repo => REPO_PATTERN.test(String(repo || ""))))];
-    await Promise.allSettled([ensureCards(), ...wanted.map(repo => db.ready(repo))]);
-    emit("lists", wanted.map(entities.repoKey));
+    });
+    return out?.goneStatus ? (opts?.status ? { state: "gone", status: out.goneStatus } : null) : out?.card || null;
   }
 
   return Object.freeze({
     reasons: DATA_REASONS,
-    subscribe(listener) {
-      if (typeof listener !== "function") throw new TypeError("subscribe needs a listener function.");
-      listeners.add(listener);
-      return () => { listeners.delete(listener); };
-    },
+    subscribe(fn) { if (typeof fn !== "function") throw new TypeError("subscribe needs a listener function."); listeners.add(fn); return () => listeners.delete(fn); },
     account: () => syncAccount(),
     viewer: () => connection.state().login || "",
-    connected,
-    client,
-    list,
-    loadList,
-    pullStates,
-    item,
-    detail,
-    loadDetail,
-    loadFiles,
-    comment,
-    review,
-    discardFailed,
-    lookup,
-    fetchCard,
-    remoteHead,
-    inbox,
-    reviewRequests,
-    preload,
-    status() {
-      const { offline, offlineSince, blockedUntil, ...rate } = tracker.snapshot();
-      return { rate, offline, offlineSince, blockedUntil, graphql: graphqlState, account: db.account, connected: connected() };
+    connected, client, list, loadList, pullStates,
+    item: ({ repo, number } = {}) => { syncAccount(); return REPO_RE.test(String(repo || "")) && Number.isInteger(number) ? overlay(db.entity(repo, number)) : null; },
+    detail, loadDetail, loadFiles, loadExtras,
+    invalidateItem: (repo, n) => db.dropValidators(repo, u => u.includes(`/${n}`) || u.endsWith("/pulls") || u.endsWith("/issues")),
+    async comment({ repo, number, body }) {
+      checkRepo(repo);
+      const text = String(body || "").trim();
+      if (!text) throw new Error(t("Write a comment first."));
+      const pending = { id: `pending-${++sequence}`, kind: "comment", author: connection.state().login || "", body: text, at: new Date(now()).toISOString(), pending: true };
+      return postMutation({
+        repo, number, pending, failMeta: { kind: "comment", body: text },
+        patchEntity: r => ({ ...r, comments: (+r?.comments || 0) + 1 }), settledEntity: () => true,
+        writeFn: async gh => {
+          const ans = await guarded(() => gh.addComment(repo, number, text), "posts");
+          db.dropValidators(repo, u => u.includes(`/issues/${number}/comments`));
+          db.patchEntity(repo, number, e => ({ ...e, comments: (+e.comments || 0) + 1 }));
+          return entities.slimComment(ans) || { ...pending, id: `c-${pending.id}`, pending: false };
+        },
+      });
     },
-    setOnline(online) {
-      tracker.setOnline(Boolean(online));
-      if (online) connection.noteOnline?.();
-      emit("status");
+    async review({ repo, number, event, body = "" }) {
+      checkRepo(repo);
+      const state = REVIEW_EVENTS[event], text = String(body || "").trim();
+      if (!state) throw new Error(t("Unknown action."));
+      if (event === "REQUEST_CHANGES" && !text) throw new Error(t("Say what should change."));
+      if (event === "COMMENT" && !text) throw new Error(t("Write a comment first."));
+      const viewer = connection.state().login || "", login = viewer.toLowerCase(), known = db.entity(repo, number);
+      if (event !== "COMMENT" && known && (known.kind !== "pull" || known.state !== "open" || known.author.toLowerCase() === login)) throw new Error(t("Only an open pull request by someone else can be reviewed here."));
+      const pending = { id: `pending-${++sequence}`, kind: "review", state, author: viewer, body: text, at: new Date(now()).toISOString(), pending: true }, opinion = state !== "COMMENTED";
+      const applyRev = e => {
+        const latest = { ...e?.review?.latest };
+        if (opinion) latest[login] = state;
+        const req = (e?.requested || []).filter(n => n.toLowerCase() !== login);
+        return { ...e, requested: req, review: entities.reviewSummary(Object.entries(latest).map(([author, v]) => ({ author, state: v })), { requested: req, requestedTeams: e?.requestedTeams || [], at: now() }) };
+      };
+      return postMutation({
+        repo, number, pending, failMeta: { kind: "review", event, state, body: text },
+        patchEntity: applyRev, settledEntity: live => !opinion || live?.review?.latest?.[login] === state,
+        writeFn: async gh => {
+          if (event !== "COMMENT" && !known) {
+            const p = await guarded(() => gh.pull(repo, number), "posts");
+            if (p?.state !== "open" || String(p?.user?.login || "").toLowerCase() === login) throw new Error(t("Only an open pull request by someone else can be reviewed here."));
+          }
+          const ans = await guarded(() => gh.review(repo, number, { event, body: text }), "posts");
+          db.dropValidators(repo, u => u.includes(`/pulls/${number}/reviews`));
+          db.patchEntity(repo, number, applyRev);
+          return entities.slimReview(ans) || { ...pending, id: `r-${pending.id}`, pending: false };
+        },
+      });
     },
+    discardFailed({ repo, number, id } = {}) {
+      const k = entities.itemKey(repo, number), cur = failedPosts.get(k);
+      if (!cur) return;
+      const kept = cur.filter(e => e.id !== id);
+      if (kept.length) failedPosts.set(k, kept); else failedPosts.delete(k);
+      emit("detail", k);
+    },
+    lookup, fetchCard,
+    async remoteHead({ repo, branch } = {}) {
+      try {
+        checkRepo(repo);
+        if (!BRANCH_RE.test(String(branch || "")) || !connected() || !isCardBaseCompatible(curSession().apiBase, { allowLoopbackHttp: loopbackHttpAllowed() }) || !tracker.allows("core", { background: true, group: "heads" })) return null;
+        const gh = await client();
+        if (!gh) return null;
+        const k = `${entities.repoKey(repo)}|${branch}`, prev = heads.get(k);
+        const ans = await guarded(() => gh.conditional(gh.url(`${gh.repoPath(repo)}/git/ref/heads/${String(branch).split("/").map(encodeURIComponent).join("/")}`), { etag: prev?.etag || "" }), "heads");
+        const notMod = ans.status === 304 && Boolean(prev), sha = notMod ? prev.sha : String(ans.body?.object?.sha || "");
+        if (!/^[0-9a-f]{40}$/.test(sha)) return null;
+        heads.set(k, { etag: ans.etag || "", sha });
+        return { sha, changed: !notMod, notModified: notMod };
+      } catch (e) { logger?.warn?.("projects.head-failed", { code: errCode(e) }); return null; }
+    },
+    inbox() { syncAccount(); const v = db.inbox(); if (!v) void db.inboxReady().then(() => emit("inbox"), () => {}); return v ? { rows: v.rows, fetchedAt: v.fetchedAt } : null; },
+    reviewRequests({ repos = [] } = {}, { background = true } = {}) {
+      return (inboxRunning ||= (async () => {
+        const wanted = [...new Set((Array.isArray(repos) ? repos : []).filter(r => REPO_RE.test(String(r || ""))).map(String))];
+        syncAccount();
+        const gh = wanted.length && connected() ? await client() : null;
+        if (!gh) return null;
+        await db.inboxReady();
+        const prev = db.inbox(), validators = prev?.validators || {}, used = {}, rows = new Map();
+        for (let i = 0; i < wanted.length; i += 10) {
+          const q = ["is:open", "is:pr", "review-requested:@me", "archived:false", ...wanted.slice(i, i + 10).map(r => `repo:${r}`)].join(" ");
+          const url = gh.url("/search/issues", { q, per_page: 50, sort: "updated", order: "desc" });
+          gate("search", { background, group: "inbox" });
+          const st = validators[url], ans = await guarded(() => gh.conditional(url, { etag: st?.etag || "" }), "inbox");
+          const found = ans.status === 304 && st ? st.rows : (Array.isArray(ans.body?.items) ? ans.body.items : []).map(entities.inboxRowOf).filter(Boolean);
+          used[url] = { etag: ans.etag || "", rows: found };
+          for (const r of found) rows.set(r.id, r);
+        }
+        const sorted = [...rows.values()].sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+        db.putInbox({ rows: sorted, fetchedAt: now(), validators: used });
+        if (!entities.sameValue(sorted, prev?.rows || null)) emit("inbox");
+        return sorted;
+      })().finally(() => { inboxRunning = null; }));
+    },
+    async preload(repos = []) {
+      syncAccount();
+      const wanted = [...new Set((Array.isArray(repos) ? repos : []).filter(r => REPO_RE.test(String(r || ""))))];
+      await Promise.allSettled([ensureCards(), ...wanted.map(r => db.ready(r))]);
+      emit("lists", wanted.map(entities.repoKey));
+    },
+    status() { const { offline, offlineSince, blockedUntil, ...rate } = tracker.snapshot(); return { rate, offline, offlineSince, blockedUntil, graphql: graphqlState, account: db.account, connected: connected() }; },
+    setOnline(v) { tracker.setOnline(Boolean(v)); if (v) connection.noteOnline?.(); emit("status"); },
     async clear() {
       await db.clear();
-      listErrors.clear(); sectionStates.clear(); listMemo.clear(); failedPosts.clear(); heads.clear();
-      cardGone.clear(); cardFetchedAt.clear(); cardRecent.clear(); cardsLoading = null; graphqlState = "unknown";
+      for (const m of clearables) m.clear();
+      cardsLoading = null; graphqlState = "unknown";
       emit("lists"); emit("items"); emit("cards"); emit("inbox");
     },
     flush: () => db.flush(),
-    async dispose() {
-      if (disposed) return;
-      disposed = true;
-      listeners.clear();
-      layer.dispose();
-      await db.dispose();
-    },
+    async dispose() { if (!disposed) { disposed = true; listeners.clear(); layer.dispose(); await db.dispose(); } },
   });
 }
 
-module.exports = {
-  LIST_KINDS,
-  LIST_STATES,
-  DATA_REASONS,
-  DETAIL_SECTIONS,
-  MAX_LIST_PAGES,
-  MAX_ISSUE_SCAN_PAGES,
-  MAX_LIST_ITEMS,
-  PAGE_CONCURRENCY,
-  REST_STATE_CONCURRENCY,
-  CARD_REUSE_MS,
-  CARD_GONE_MS,
-  MAX_SESSION_CARDS,
-  MAX_SESSION_ITEMS,
-  MAX_TIMELINE_PAGES,
-  MAX_REVIEW_PAGES,
-  MAX_FILE_PAGES,
-  MAX_CHECK_PAGES,
-  INBOX_PAGE_SIZE,
-  LAST_LOGIN_STORAGE_KEY,
-  INBOX_REPOS_PER_QUERY,
-  createProjectsData,
-};
+module.exports = { LIST_KINDS, LIST_STATES, DATA_REASONS, MAX_LIST_PAGES, MAX_ISSUE_SCAN_PAGES, MAX_LIST_ITEMS, PAGE_CONCURRENCY, CARD_REUSE_MS, CARD_GONE_MS, MAX_SESSION_CARDS, LAST_LOGIN_STORAGE_KEY, LEGACY_IMPORT_STORAGE_KEY, createRateTracker, legacyCacheModel, createProjectsData };
 
 },
-"orbit-projects/src/data/legacy-cache.js": (module, exports) => {
+"orbit-core/projects/store.js": (module, exports) => {
 "use strict";
 
-const { cardSummary, cardKey, parseCardUrl } = __orbitUse("orbit-projects/src/github.js");
-const { slimItem } = __orbitUse("orbit-projects/src/data/entities.js");
+const { repoKey, itemKey, mergeEntity, sameEntity, sameValue } = __orbitUse("orbit-core/projects/entities.js");
 
-const LEGACY_CACHE_FILE = "cache.json";
-const LEGACY_IMPORT_STORAGE_KEY = "orbit-projects-legacy-cache-imported";
-const LEGACY_CACHE_MAX_BYTES = 16 * 1024 * 1024;
-const LIST_PAGE_KEY = /^(?:full |part )?https?:\/\/[^/\s]+(?:\/api\/v3)?\/repos\/([A-Za-z0-9-]{1,39})\/([A-Za-z0-9._-]{1,100})\/(pulls|issues)\?([^\s]*)$/;
-
-function listPageOf(key) {
-  const match = LIST_PAGE_KEY.exec(key);
-  if (!match) return null;
-  const params = new URLSearchParams(match[4]);
-  if ((params.get("page") || "1") !== "1" || params.has("head") || params.has("since")) return null;
-  const state = params.get("state") || "open";
-  if (!["open", "closed", "all"].includes(state)) return null;
-  return { repo: `${match[1]}/${match[2]}`, kind: match[3], state };
-}
-
-function legacyCacheModel(text) {
-  let parsed = null;
-  try { parsed = JSON.parse(text); } catch { return null; }
-  const entries = parsed?.entries;
-  if (!entries || typeof entries !== "object" || Array.isArray(entries)) return null;
-  const cards = new Map(), lists = [];
-  const addCard = card => {
-    if (!card) return;
-    const key = cardKey(card), old = cards.get(key);
-    if (!old || String(card.updated || "") >= String(old.updated || "")) cards.set(key, card);
-  };
-  for (const [key, entry] of Object.entries(entries)) {
-    if (!entry || typeof entry !== "object") continue;
-    const page = listPageOf(key);
-    if (page && Array.isArray(entry.body)) {
-      const entities = entry.body.map(item => slimItem(item, page.repo)).filter(Boolean);
-      const ids = entities.filter(entity => page.kind === "pulls" || entity.kind === "issue").map(entity => entity.number);
-      lists.push({ ...page, entities, ids, at: Number(entry.at) || 0 });
-      for (const item of entry.body) addCard(cardSummary(item, parseCardUrl(item?.html_url)));
-      continue;
-    }
-    if (Array.isArray(entry.body)) continue;
-    addCard(cardSummary(entry.body));
-  }
-  return { cards, lists };
-}
-
-async function readLegacyCache(app, pluginDir) {
-  const adapter = app?.vault?.adapter;
-  const path = `${pluginDir}/${LEGACY_CACHE_FILE}`;
-  if (!adapter || typeof adapter.read !== "function") return null;
-  try {
-    if (typeof adapter.exists === "function" && !(await adapter.exists(path))) return null;
-    if (typeof adapter.stat === "function") {
-      const stat = await adapter.stat(path);
-      if (stat && Number(stat.size) > LEGACY_CACHE_MAX_BYTES) return null;
-    }
-    const text = await adapter.read(path);
-    if (typeof text !== "string" || text.length > LEGACY_CACHE_MAX_BYTES) return null;
-    return legacyCacheModel(text);
-  } catch { return null; }
-}
-
-module.exports = { LEGACY_CACHE_FILE, LEGACY_IMPORT_STORAGE_KEY, LEGACY_CACHE_MAX_BYTES, legacyCacheModel, readLegacyCache };
-
-},
-"orbit-projects/src/data/store.js": (module, exports) => {
-"use strict";
-
-const { fileSnapshot, FILE_SNAPSHOT_FOLDER } = __orbitUse("orbit-core/storage/view-snapshot.js");
-const { newId } = __orbitUse("orbit-core/runtime/ids.js");
-const { repoKey, mergeEntity } = __orbitUse("orbit-projects/src/data/entities.js");
-
-const STORE_VERSION = 2;
-const STORE_PLUGIN = "orbit-projects";
-const MAX_ENTITIES_PER_REPO = 2000;
-const MAX_DETAILS_PER_REPO = 20;
-const MAX_VALIDATORS_PER_REPO = 300;
-const MAX_CARDS = 2000;
-const MAX_PERSISTED_PATCH_BYTES = 200 * 1024;
-const DEVICE_STORAGE_KEY = "orbit-identity-device";
-const DEVICE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
-const REPO_FILE_PREFIX = "repo-";
-const CARDS_FILE = "cards";
-const INBOX_FILE = "inbox";
+const SNAPSHOT_VERSION = 1;
+const SNAPSHOT_DIR = "snapshots";
+const DEVICE_ID_KEY = "orbit-projects-device";
+const MAX_PATCH_BYTES = 200 * 1024;
 
 function deviceIdOf(app) {
-  try {
-    const id = app?.plugins?.plugins?.["orbit-identity"]?.api?.deviceId?.();
-    if (DEVICE_PATTERN.test(id || "")) return id;
-  } catch {}
-  try {
-    const stored = app?.loadLocalStorage?.(DEVICE_STORAGE_KEY);
-    if (DEVICE_PATTERN.test(stored || "")) return stored;
-  } catch {}
-  const generated = String(newId()).toLowerCase();
-  try { app?.saveLocalStorage?.(DEVICE_STORAGE_KEY, generated); } catch {}
-  return generated;
+  const stored = typeof app?.loadLocalStorage === "function" ? app.loadLocalStorage(DEVICE_ID_KEY) : "";
+  if (typeof stored === "string" && /^[a-z0-9-]{6,40}$/i.test(stored)) return stored;
+  let fresh = "";
+  try { fresh = require("node:crypto").randomBytes(6).toString("hex"); } catch { fresh = Math.random().toString(16).slice(2, 14).padEnd(12, "0"); }
+  try { app?.saveLocalStorage?.(DEVICE_ID_KEY, fresh); } catch {}
+  return fresh;
 }
 
-const repoFileOf = repo => `${REPO_FILE_PREFIX}${repoKey(repo).replace("/", ".")}`;
-const lazy = build => ({ toJSON: build });
-const plainModel = model => (model && typeof model.toJSON === "function" ? model.toJSON() : model);
+const repoSlug = r => repoKey(r).replace(/[^a-z0-9._-]+/g, ".").replace(/^\.+|\.+$/g, "").slice(0, 120) || "repo";
+const queryKey = (k, s) => `${k}:${s}`;
 
-function persistedDetail(number, detail) {
-  const files = Array.isArray(detail.files)
-    ? detail.files.map(file => (typeof file.patch === "string" && file.patch.length > MAX_PERSISTED_PATCH_BYTES ? { ...file, patch: undefined, patchDropped: true } : file))
-    : detail.files;
-  return { ...detail, number, files };
+function trimMap(map, limit, scoreOf) {
+  if (map.size <= limit) return;
+  const top = [...map.entries()].sort((a, b) => scoreOf(b[1]) - scoreOf(a[1])).slice(0, limit);
+  map.clear();
+  for (const [k, v] of top) map.set(k, v);
 }
 
-function createStore({ app, plugin = STORE_PLUGIN, device = () => deviceIdOf(app), now = () => Date.now(), snapshots = fileSnapshot } = {}) {
-  let account = "";
-  let parts = new Map();
-  let cards = null;
-  let inbox = null;
-  let deviceId = "";
-  const deviceOf = () => (deviceId ||= String(device() || "unknown"));
-  const open = name => snapshots(app, { plugin, name, version: STORE_VERSION, account, device: deviceOf() });
+function trimDetail(detail) {
+  if (!Array.isArray(detail?.files)) return detail;
+  let kept = 0;
+  return {
+    ...detail,
+    files: detail.files.map(f => {
+      if (typeof f?.patch !== "string") return f;
+      kept += f.patch.length;
+      if (kept <= MAX_PATCH_BYTES) return f;
+      const { patch: _drop, ...rest } = f;
+      return { ...rest, patchDropped: true };
+    }),
+  };
+}
 
-  function markDirty(part) {
-    if (part.retired || !part.loaded) return;
-    part.revision++;
-    part.snapshot.write(part.model);
+function createProjectsStore({ app, pluginDir, now = () => Date.now(), saveDelayMs = 1000 } = {}) {
+  const device = deviceIdOf(app);
+  const dir = `${String(pluginDir || ".obsidian/plugins/orbit-projects").replace(/\/+$/, "")}/${SNAPSHOT_DIR}`;
+  const pathOf = name => `${dir}/${name}.${device}.json`;
+  const repoPath = repo => pathOf(`repo-${repoSlug(repo)}`);
+  const partitions = new Map();
+  let account = "", cards = null, inbox = null, dirReady = false, writeTimer = null, flushing = Promise.resolve(), disposed = false;
+  const adapter = () => app?.vault?.adapter || null;
+
+  async function readJson(filePath) {
+    const fs = adapter();
+    if (typeof fs?.read !== "function") return null;
+    try {
+      if (typeof fs.exists === "function" && !(await fs.exists(filePath))) return null;
+      const raw = await fs.read(filePath);
+      return typeof raw === "string" && raw ? JSON.parse(raw) : null;
+    } catch { return null; }
   }
 
-  function serializePart(part) {
-    const queries = {};
-    for (const [key, query] of part.queries) queries[key] = { pages: query.pages, fetchedAt: query.fetchedAt, complete: query.complete };
-    const validators = {};
-    for (const [url, entry] of part.validators) validators[url] = entry;
-    return {
-      repo: part.repo,
-      entities: [...part.entities.values()],
-      queries,
-      validators,
-      details: [...part.details].map(([number, detail]) => persistedDetail(number, detail)),
-    };
+  async function writeJson(filePath, payload) {
+    const fs = adapter();
+    if (typeof fs?.write !== "function") return;
+    if (!dirReady && typeof fs.mkdir === "function") {
+      try { if (typeof fs.exists !== "function" || !(await fs.exists(dir))) await fs.mkdir(dir); } catch {}
+      dirReady = true;
+    }
+    try { await fs.write(filePath, JSON.stringify(payload)); } catch {}
   }
 
-  function hydrate(part, raw) {
-    const model = plainModel(raw);
-    if (!model || typeof model !== "object") return;
-    for (const entity of Array.isArray(model.entities) ? model.entities : []) {
-      if (!entity || !Number.isInteger(entity.number)) continue;
-      part.entities.set(entity.number, mergeEntity(entity, part.entities.get(entity.number) || entity));
-    }
-    for (const [key, query] of Object.entries(model.queries && typeof model.queries === "object" ? model.queries : {})) {
-      if (part.queries.has(key) || !query || !Array.isArray(query.pages)) continue;
-      const pages = query.pages.filter(page => page && typeof page.url === "string" && Array.isArray(page.ids));
-      part.queries.set(key, { pages, ids: pages.flatMap(page => page.ids), fetchedAt: Number(query.fetchedAt) || 0, complete: Boolean(query.complete), revision: 1 });
-    }
-    for (const [url, entry] of Object.entries(model.validators && typeof model.validators === "object" ? model.validators : {})) {
-      if (!part.validators.has(url) && entry && typeof entry.etag === "string") part.validators.set(url, entry);
-    }
-    for (const detail of Array.isArray(model.details) ? model.details : []) {
-      if (detail && Number.isInteger(detail.number) && !part.details.has(detail.number)) part.details.set(detail.number, detail);
-    }
+  const markChanged = part => {
+    if (!part || part.retired || disposed) return;
+    part.needsSave = true;
+    if (!writeTimer) writeTimer = setTimeout(() => { writeTimer = null; void flush(); }, saveDelayMs);
+  };
+
+  function resetMemory() {
+    for (const p of partitions.values()) p.retired = true;
+    partitions.clear();
+    if (cards) cards.retired = true;
+    if (inbox) inbox.retired = true;
+    cards = null; inbox = null;
   }
 
-  function partition(repo) {
-    const key = repoKey(repo);
-    let part = parts.get(key);
-    if (!part) {
-      part = { key, repo: String(repo), loaded: false, loading: null, retired: false, revision: 0, entities: new Map(), queries: new Map(), validators: new Map(), details: new Map(), snapshot: null };
-      part.model = lazy(() => serializePart(part));
-      parts.set(key, part);
-    }
-    return part;
-  }
-
-  function ready(repo) {
-    const part = partition(repo);
+  function loadOnce(part, filePath, apply) {
+    if (!part) return Promise.resolve(null);
     if (part.loaded) return Promise.resolve(part);
-    part.loading ||= (async () => {
-      part.snapshot = open(repoFileOf(repo));
-      let stored = null;
-      try { stored = await part.snapshot.read(); } catch { stored = null; }
-      if (part.retired) return part;
-      hydrate(part, stored?.model);
-      part.loaded = true;
-      part.revision++;
+    return (part.loading ||= readJson(filePath).then(data => {
+      if (!part.retired && data?.v === SNAPSHOT_VERSION && data.account === part.account) apply(part, data);
+      part.loaded = true; part.loading = null;
       return part;
-    })();
-    return part.loading;
+    }));
   }
 
-  function enforceEntityBudget(part) {
-    if (part.entities.size <= MAX_ENTITIES_PER_REPO) return;
-    const referenced = new Set(part.details.keys());
-    for (const query of part.queries.values()) for (const id of query.ids) referenced.add(id);
-    const candidates = [...part.entities.values()].filter(entity => !referenced.has(entity.number)).sort((a, b) => String(a.updatedAt).localeCompare(String(b.updatedAt)));
-    for (const entity of candidates) {
-      if (part.entities.size <= MAX_ENTITIES_PER_REPO) break;
-      part.entities.delete(entity.number);
+  function repoPart(repo, create = true) {
+    if (!account) return null;
+    const key = repoKey(repo);
+    let part = partitions.get(key);
+    if (!part && create) {
+      part = { repo: String(repo), key, account, entities: new Map(), queries: new Map(), details: new Map(), validators: new Map(), loaded: false, loading: null, needsSave: false, retired: false };
+      partitions.set(key, part);
     }
+    return part || null;
   }
 
-  function cardsReady() {
-    if (cards?.loaded) return Promise.resolve(cards);
-    if (!cards) cards = { loaded: false, loading: null, map: new Map(), snapshot: null, retired: false };
-    const current = cards;
-    current.loading ||= (async () => {
-      current.snapshot = open(CARDS_FILE);
-      let stored = null;
-      try { stored = await current.snapshot.read(); } catch { stored = null; }
-      if (current.retired) return current;
-      for (const [key, entry] of Object.entries(plainModel(stored?.model)?.cards || {})) if (!current.map.has(key) && entry?.card) current.map.set(key, entry);
-      current.loaded = true;
-      current.model = lazy(() => ({ cards: Object.fromEntries(current.map) }));
-      return current;
-    })();
-    return current.loading;
-  }
+  const cardsPart = () => (account ? (cards ||= { account, cards: new Map(), loaded: false, loading: null, needsSave: false, retired: false }) : null);
+  const inboxPart = () => (account ? (inbox ||= { account, value: null, loaded: false, loading: null, needsSave: false, retired: false }) : null);
 
-  function inboxReady() {
-    if (inbox?.loaded) return Promise.resolve(inbox);
-    if (!inbox) inbox = { loaded: false, loading: null, value: null, snapshot: null, retired: false };
-    const current = inbox;
-    current.loading ||= (async () => {
-      current.snapshot = open(INBOX_FILE);
-      let stored = null;
-      try { stored = await current.snapshot.read(); } catch { stored = null; }
-      if (current.retired) return current;
-      const model = plainModel(stored?.model);
-      if (!current.value && model && Array.isArray(model.rows)) current.value = model;
-      current.loaded = true;
-      return current;
-    })();
-    return current.loading;
-  }
-
-  async function retireAll() {
-    const flushes = [];
-    for (const part of parts.values()) { part.retired = true; if (part.snapshot) flushes.push(part.snapshot.dispose()); }
-    if (cards) { cards.retired = true; if (cards.snapshot) flushes.push(cards.snapshot.dispose()); }
-    if (inbox) { inbox.retired = true; if (inbox.snapshot) flushes.push(inbox.snapshot.dispose()); }
-    parts = new Map(); cards = null; inbox = null;
-    await Promise.allSettled(flushes);
+  async function flush() {
+    if (writeTimer) { clearTimeout(writeTimer); writeTimer = null; }
+    const jobs = [];
+    for (const p of partitions.values()) {
+      if (!p.needsSave || p.retired) continue;
+      p.needsSave = false;
+      trimMap(p.entities, 2000, e => Date.parse(e?.updatedAt || "") || e?.number || 0);
+      trimMap(p.details, 20, d => Number(d?.touchedAt) || 0);
+      trimMap(p.validators, 300, v => Number(v?.at) || 0);
+      const details = {};
+      for (const [k, d] of p.details) details[k] = trimDetail(d);
+      jobs.push([repoPath(p.repo), { v: SNAPSHOT_VERSION, account: p.account, repo: p.repo, savedAt: now(), entities: Object.fromEntries(p.entities), queries: Object.fromEntries(p.queries), details, validators: Object.fromEntries(p.validators) }]);
+    }
+    if (cards?.needsSave && !cards.retired) {
+      cards.needsSave = false;
+      trimMap(cards.cards, 600, e => Number(e?.at) || 0);
+      jobs.push([pathOf("cards"), { v: SNAPSHOT_VERSION, account: cards.account, savedAt: now(), cards: Object.fromEntries(cards.cards) }]);
+    }
+    if (inbox?.needsSave && !inbox.retired && inbox.value) {
+      inbox.needsSave = false;
+      jobs.push([pathOf("inbox"), { v: SNAPSHOT_VERSION, account: inbox.account, savedAt: now(), ...inbox.value }]);
+    }
+    if (!jobs.length) return flushing;
+    flushing = flushing.then(async () => { for (const [p, data] of jobs) await writeJson(p, data); });
+    return flushing;
   }
 
   return {
     get account() { return account; },
-    use(next) {
-      const value = String(next || "");
-      if (value === account) return false;
-      void retireAll();
-      account = value;
-      return true;
+    device, dir,
+    setAccount(next) {
+      const clean = typeof next === "string" && next.length > 0 && next.length <= 200 ? next : "";
+      if (clean === account) return false;
+      account = clean; resetMemory(); return true;
     },
-    partition,
-    ready,
-    loaded: repo => Boolean(parts.get(repoKey(repo))?.loaded),
-    revision: repo => parts.get(repoKey(repo))?.revision || 0,
-    loadedPartitions: () => [...parts.values()].filter(part => part.loaded && !part.retired),
-    entity(repo, number) { return parts.get(repoKey(repo))?.entities.get(number) || null; },
+    ready: repo => loadOnce(repoPart(repo, true), repoPath(repo), (p, d) => {
+      for (const [k, e] of Object.entries(d.entities || {})) { const n = Number(k); if (Number.isInteger(n) && n > 0 && e && !p.entities.has(n)) p.entities.set(n, e); }
+      for (const [k, e] of Object.entries(d.queries || {})) if (Array.isArray(e?.pages) && !p.queries.has(k)) p.queries.set(k, e);
+      for (const [k, e] of Object.entries(d.details || {})) { const n = Number(k); if (Number.isInteger(n) && n > 0 && e && !p.details.has(n)) p.details.set(n, e); }
+      for (const [k, v] of Object.entries(d.validators || {})) if (typeof v?.etag === "string" && !p.validators.has(k)) p.validators.set(k, v);
+    }),
+    loaded: repo => Boolean(repoPart(repo, false)?.loaded),
+    entity: (repo, n) => repoPart(repo, false)?.entities.get(n) || null,
+    entities: repo => repoPart(repo, false)?.entities || null,
     putEntities(repo, list) {
-      const part = partition(repo);
-      const changed = [];
-      for (const next of list) {
-        if (!next) continue;
-        const previous = part.entities.get(next.number);
-        const merged = mergeEntity(previous, next);
-        if (previous && JSON.stringify(previous) === JSON.stringify(merged)) continue;
-        part.entities.set(next.number, merged);
-        changed.push(next.number);
+      const p = repoPart(repo, true), changed = [];
+      if (!p) return changed;
+      for (const inc of list) {
+        if (!Number.isInteger(inc?.number)) continue;
+        const prev = p.entities.get(inc.number), merged = mergeEntity(prev, inc);
+        if (prev && sameEntity(prev, merged)) continue;
+        p.entities.set(inc.number, merged);
+        changed.push(itemKey(p.repo, inc.number));
       }
-      if (changed.length) { enforceEntityBudget(part); markDirty(part); }
+      if (changed.length) markChanged(p);
       return changed;
     },
-    patchEntity(repo, number, patch) {
-      const part = partition(repo);
-      const previous = part.entities.get(number);
-      if (!previous) return null;
-      const next = typeof patch === "function" ? patch(previous) : { ...previous, ...patch };
-      if (JSON.stringify(previous) === JSON.stringify(next)) return previous;
-      part.entities.set(number, next);
-      markDirty(part);
+    patchEntity(repo, n, fn) {
+      const p = repoPart(repo, true), prev = p?.entities.get(n);
+      if (!prev) return null;
+      const next = fn(prev);
+      if (!next || sameEntity(prev, next)) return prev;
+      p.entities.set(n, next); markChanged(p); return next;
+    },
+    query: (repo, kind, state) => repoPart(repo, false)?.queries.get(queryKey(kind, state)) || null,
+    putQuery(repo, kind, state, val) {
+      const p = repoPart(repo, true);
+      if (!p) return false;
+      const k = queryKey(kind, state), prev = p.queries.get(k);
+      const same = Boolean(prev && prev.complete === val.complete && sameValue(prev.pages, val.pages));
+      p.queries.set(k, val);
+      if (!same) markChanged(p);
+      return !same;
+    },
+    detail: (repo, n) => repoPart(repo, false)?.details.get(n) || null,
+    putDetail(repo, n, patch) {
+      const p = repoPart(repo, true);
+      if (!p) return null;
+      const prev = p.details.get(n) || {}, next = { ...prev, ...patch, touchedAt: now() };
+      const { touchedAt: _a, ...pr } = prev, { touchedAt: _b, ...nr } = next;
+      p.details.set(n, next);
+      if (!sameValue(pr, nr)) markChanged(p);
       return next;
     },
-    query(repo, kind, state) { return parts.get(repoKey(repo))?.queries.get(`${kind}|${state}`) || null; },
-    putQuery(repo, kind, state, { pages, fetchedAt, complete }) {
-      const part = partition(repo);
-      const key = `${kind}|${state}`;
-      const previous = part.queries.get(key);
-      const same = previous && previous.complete === complete && JSON.stringify(previous.pages) === JSON.stringify(pages);
-      if (same) {
-        previous.fetchedAt = fetchedAt;
-        markDirty(part);
-        return { query: previous, changed: false };
-      }
-      const query = { pages, ids: pages.flatMap(page => page.ids), fetchedAt, complete, revision: (previous?.revision || 0) + 1 };
-      part.queries.set(key, query);
-      markDirty(part);
-      return { query, changed: true };
+    validator: (repo, url) => repoPart(repo, false)?.validators.get(url)?.etag || "",
+    setValidator(repo, url, etag) {
+      const p = repoPart(repo, true);
+      if (!p || !etag) return;
+      const prev = p.validators.get(url);
+      if (prev?.etag === etag) { prev.at = now(); return; }
+      p.validators.set(url, { etag, at: now() }); markChanged(p);
     },
-    touchQuery(repo, kind, state, fetchedAt) {
-      const part = partition(repo);
-      const query = part.queries.get(`${kind}|${state}`);
-      if (!query) return null;
-      query.fetchedAt = fetchedAt;
-      markDirty(part);
-      return query;
+    dropValidators(repo, match) {
+      const p = repoPart(repo, false);
+      if (!p) return;
+      let n = 0;
+      for (const url of [...p.validators.keys()]) if (!match || match(url)) { p.validators.delete(url); n++; }
+      if (n) markChanged(p);
     },
-    validator(repo, url) { return parts.get(repoKey(repo))?.validators.get(url) || null; },
-    putValidator(repo, url, entry) {
-      const part = partition(repo);
-      part.validators.delete(url);
-      part.validators.set(url, { etag: String(entry.etag || ""), value: entry.value, at: now(), ...(entry.links ? { links: { next: entry.links.next || null, last: entry.links.last || null } } : {}) });
-      while (part.validators.size > MAX_VALIDATORS_PER_REPO) part.validators.delete(part.validators.keys().next().value);
-      markDirty(part);
-    },
-    dropValidators(repo, predicate) {
-      const part = parts.get(repoKey(repo));
-      if (!part) return;
-      let dropped = false;
-      for (const url of [...part.validators.keys()]) if (predicate(url)) { part.validators.delete(url); dropped = true; }
-      if (dropped) markDirty(part);
-    },
-    detail(repo, number) { return parts.get(repoKey(repo))?.details.get(number) || null; },
-    putDetail(repo, number, detail) {
-      const part = partition(repo);
-      part.details.delete(number);
-      part.details.set(number, { ...detail, usedAt: now() });
-      while (part.details.size > MAX_DETAILS_PER_REPO) part.details.delete(part.details.keys().next().value);
-      markDirty(part);
-      return part.details.get(number);
-    },
-    cardsReady,
     cardsLoaded: () => Boolean(cards?.loaded),
-    card(key) { return cards?.map.get(key)?.card || null; },
-    cardEntry(key) { return cards?.map.get(key) || null; },
-    cardEntries() { return cards?.loaded ? cards.map : new Map(); },
-    putCard(key, card, etag = "", at = now()) {
-      if (!cards?.loaded) return;
-      cards.map.delete(key);
-      cards.map.set(key, { card, at: Number.isFinite(at) ? at : 0, ...(etag ? { etag: String(etag) } : {}) });
-      while (cards.map.size > MAX_CARDS) cards.map.delete(cards.map.keys().next().value);
-      if (!cards.retired) cards.snapshot.write(cards.model);
+    cardsReady: () => loadOnce(cardsPart(), pathOf("cards"), (p, d) => { for (const [k, e] of Object.entries(d.cards || {})) if (!p.cards.has(k)) p.cards.set(k, e); }),
+    card: k => cards?.cards.get(k)?.card || null,
+    cardEntry: k => cards?.cards.get(k) || null,
+    cardEntries: () => (cards ? [...cards.cards.entries()] : []),
+    putCard(k, card, etag = "", at = now()) {
+      const p = cardsPart();
+      if (!p) return false;
+      const prev = p.cards.get(k), next = { card, etag, at }, same = Boolean(prev && sameValue(prev.card, next.card) && prev.etag === next.etag);
+      p.cards.set(k, next);
+      if (!same) markChanged(p);
+      return !same;
     },
-    inboxReady,
-    inbox: () => (inbox?.loaded ? inbox.value : null),
-    putInbox(value) {
-      if (!inbox?.loaded || inbox.retired) return;
-      inbox.value = value;
-      inbox.snapshot.write(value);
+    inbox: () => inbox?.value || null,
+    inboxReady: () => loadOnce(inboxPart(), pathOf("inbox"), (p, d) => { if (!p.value && Array.isArray(d.rows)) p.value = { rows: d.rows, fetchedAt: Number(d.fetchedAt) || 0, validators: d.validators || {} }; }),
+    putInbox(val) {
+      const p = inboxPart();
+      if (!p) return false;
+      const prev = p.value, same = Boolean(prev && sameValue(prev.rows, val.rows) && sameValue(prev.validators, val.validators));
+      p.value = val;
+      if (!same) markChanged(p);
+      return !same;
     },
-    async flush() {
-      const waits = [];
-      for (const part of parts.values()) if (part.snapshot) waits.push(part.snapshot.flush());
-      if (cards?.snapshot) waits.push(cards.snapshot.flush());
-      if (inbox?.snapshot) waits.push(inbox.snapshot.flush());
-      await Promise.allSettled(waits);
-    },
-    dispose: () => retireAll(),
+    flush,
     async clear() {
-      const known = [...parts.values()].map(part => part.snapshot).concat(cards?.snapshot || [], inbox?.snapshot || []).filter(Boolean);
-      for (const part of parts.values()) part.retired = true;
-      parts = new Map(); cards = null; inbox = null;
-      await Promise.allSettled(known.map(snapshot => snapshot.clear()));
-      const adapter = app?.vault?.adapter;
-      const configDir = typeof app?.vault?.configDir === "string" && app.vault.configDir ? app.vault.configDir : ".obsidian";
-      const folder = `${configDir}/plugins/${plugin}/${FILE_SNAPSHOT_FOLDER}`;
-      if (typeof adapter?.list !== "function" || typeof adapter?.remove !== "function") return;
-      let listing = null;
-      try { listing = await adapter.list(folder); } catch { listing = null; }
-      const suffix = `.${deviceOf()}.json`;
-      for (const path of listing?.files || []) {
-        const name = String(path).slice(String(path).lastIndexOf("/") + 1);
-        if (!name.endsWith(suffix)) continue;
-        const base = name.slice(0, -suffix.length);
-        if (base.startsWith(REPO_FILE_PREFIX) || base === CARDS_FILE || base === INBOX_FILE) {
-          try { await adapter.remove(path); } catch {}
-        }
-      }
+      resetMemory();
+      const fs = adapter();
+      if (typeof fs?.list !== "function" || typeof fs?.remove !== "function") return;
+      try { for (const f of (await fs.list(dir))?.files || []) if (f.endsWith(`.${device}.json`)) await fs.remove(f).catch(() => null); } catch {}
     },
+    async dispose() { const pending = flush(); disposed = true; await pending; },
   };
 }
 
-module.exports = {
-  STORE_VERSION,
-  MAX_ENTITIES_PER_REPO,
-  MAX_DETAILS_PER_REPO,
-  MAX_VALIDATORS_PER_REPO,
-  MAX_CARDS,
-  MAX_PERSISTED_PATCH_BYTES,
-  DEVICE_STORAGE_KEY,
-  deviceIdOf,
-  repoFileOf,
-  createStore,
-};
-
-},
-"orbit-projects/src/data/rate.js": (module, exports) => {
-"use strict";
-
-const RATE_RESOURCES = Object.freeze(["core", "graphql", "search"]);
-const BACKGROUND_RESERVE = Object.freeze({ core: 50, graphql: 100, search: 2 });
-const SECONDARY_LIMIT_FIRST_MS = 60 * 1000;
-const SECONDARY_LIMIT_MAX_MS = 10 * 60 * 1000;
-const RESET_FALLBACK_MS = 60 * 1000;
-
-function createRateTracker({ now = () => Date.now() } = {}) {
-  const resources = new Map();
-  const secondary = new Map();
-  let offlineSince = 0;
-  let onChange = null;
-  const changed = () => { try { onChange?.(); } catch {} };
-
-  const resourceOf = name => (RATE_RESOURCES.includes(name) ? name : "core");
-  const blockedUntil = name => {
-    const entry = resources.get(resourceOf(name));
-    return entry && entry.remaining <= 0 && entry.reset > now() ? entry.reset : 0;
-  };
-
-  return {
-    observe(headers = {}, { status = 0 } = {}) {
-      const limit = Number(headers["x-ratelimit-limit"]);
-      const remaining = Number(headers["x-ratelimit-remaining"]);
-      if (Number.isFinite(remaining) && headers["x-ratelimit-remaining"] !== undefined) {
-        const name = resourceOf(String(headers["x-ratelimit-resource"] || "core"));
-        const resetSeconds = Number(headers["x-ratelimit-reset"]);
-        resources.set(name, { limit: Number.isFinite(limit) ? limit : 0, remaining, reset: Number.isFinite(resetSeconds) && resetSeconds > 0 ? resetSeconds * 1000 : now() + RESET_FALLBACK_MS, at: now() });
-      }
-      if (status && offlineSince) { offlineSince = 0; changed(); }
-    },
-    observeGraphql(rateLimit) {
-      if (!rateLimit || typeof rateLimit !== "object") return;
-      const remaining = Number(rateLimit.remaining), reset = Date.parse(String(rateLimit.resetAt || ""));
-      if (!Number.isFinite(remaining)) return;
-      const previous = resources.get("graphql");
-      resources.set("graphql", { limit: previous?.limit || 0, remaining, reset: Number.isFinite(reset) ? reset : now() + RESET_FALLBACK_MS, at: now() });
-    },
-    noteFailure(error, { group = "" } = {}) {
-      if (error?.code === "offline") {
-        if (!offlineSince) { offlineSince = now(); changed(); }
-        return;
-      }
-      if (error?.code !== "rate") return;
-      const reset = Number(error.reset) || 0;
-      if (error.limit !== "primary") {
-        const key = group || "default";
-        const previous = secondary.get(key);
-        const wait = Math.min(SECONDARY_LIMIT_MAX_MS, previous && previous.until > now() - SECONDARY_LIMIT_MAX_MS ? previous.wait * 2 : SECONDARY_LIMIT_FIRST_MS);
-        secondary.set(key, { until: Math.max(now() + wait, reset), wait });
-      } else {
-        const name = resourceOf(error.resource || group);
-        const entry = resources.get(name);
-        resources.set(name, { limit: entry?.limit || 0, remaining: 0, reset: reset > now() ? reset : now() + RESET_FALLBACK_MS, at: now() });
-      }
-      changed();
-    },
-    setOnline(online) {
-      if (online && offlineSince) { offlineSince = 0; changed(); }
-      else if (!online && !offlineSince) { offlineSince = now(); changed(); }
-    },
-    offline: () => Boolean(offlineSince),
-    waitMs(name = "core", { background = false, group = "" } = {}) {
-      const resource = resourceOf(name);
-      const until = Math.max(blockedUntil(resource), secondary.get(group || "default")?.until || 0);
-      if (until > now()) return until - now();
-      const entry = resources.get(resource);
-      if (background && entry && entry.reset > now() && entry.remaining < BACKGROUND_RESERVE[resource]) return entry.reset - now();
-      return 0;
-    },
-    allows(name = "core", options = {}) {
-      if (options.background && offlineSince) return false;
-      return this.waitMs(name, options) === 0;
-    },
-    snapshot() {
-      const out = { offline: Boolean(offlineSince), offlineSince };
-      for (const name of RATE_RESOURCES) {
-        const entry = resources.get(name);
-        out[name] = entry ? { limit: entry.limit, remaining: entry.remaining, reset: entry.reset, blocked: blockedUntil(name) > 0 } : null;
-      }
-      out.blockedUntil = Math.max(0, ...RATE_RESOURCES.map(blockedUntil), ...[...secondary.values()].map(entry => (entry.until > now() ? entry.until : 0)));
-      return out;
-    },
-    onChange(listener) { onChange = typeof listener === "function" ? listener : null; },
-  };
-}
-
-module.exports = { RATE_RESOURCES, BACKGROUND_RESERVE, SECONDARY_LIMIT_FIRST_MS, SECONDARY_LIMIT_MAX_MS, RESET_FALLBACK_MS, createRateTracker };
-
-},
-"orbit-projects/src/data/graphql.js": (module, exports) => {
-"use strict";
-
-const { checksSummary } = __orbitUse("orbit-projects/src/data/entities.js");
-
-const PULL_STATE_BATCH = 50;
-const MAX_REVIEWERS = 20;
-const PULL_STATE_VARIANTS = Object.freeze(["counts", "rollup"]);
-const RUN_PASSED = Object.freeze(["SUCCESS"]);
-const RUN_SKIPPED = Object.freeze(["SKIPPED", "NEUTRAL"]);
-const RUN_FAILED = Object.freeze(["FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE", "STALE", "ERROR"]);
-const ROLLUP_STATES = Object.freeze({ SUCCESS: "success", FAILURE: "failure", ERROR: "failure", PENDING: "pending", EXPECTED: "pending" });
-const DECISIONS = Object.freeze({ APPROVED: "approved", CHANGES_REQUESTED: "changes_requested", REVIEW_REQUIRED: "review_required" });
-
-const countsFields = "contexts(first: 1) { checkRunCountsByState { state count } statusContextCountsByState { state count } }";
-
-function pullStateFragment(variant) {
-  return `fragment OrbitPullState on PullRequest {
-  number isDraft state merged updatedAt reviewDecision mergeable headRefOid
-  comments { totalCount }
-  reviewRequests(first: ${MAX_REVIEWERS}) { nodes { requestedReviewer { __typename ... on User { login } ... on Mannequin { login } ... on Team { slug } } } }
-  latestOpinionatedReviews(first: ${MAX_REVIEWERS}) { nodes { state author { login } } }
-  commits(last: 1) { nodes { commit { oid statusCheckRollup { state ${variant === "counts" ? countsFields : ""} } } } }
-}`;
-}
-
-function pullStateQuery(repo, numbers, variant = "counts") {
-  const [owner, name] = String(repo).split("/");
-  const wanted = [...new Set(numbers)].filter(number => Number.isInteger(number) && number > 0).slice(0, PULL_STATE_BATCH);
-  const fields = wanted.map(number => `p${number}: pullRequest(number: ${number}) { ...OrbitPullState }`).join("\n    ");
-  return {
-    numbers: wanted,
-    query: `query OrbitProjectsPullStates($owner: String!, $name: String!) {
-  rateLimit { cost remaining resetAt }
-  repository(owner: $owner, name: $name) {
-    ${fields}
-  }
-}
-${pullStateFragment(variant)}`,
-    variables: { owner, name },
-  };
-}
-
-function countsOf(list, passed, skipped, failed) {
-  const counts = { passed: 0, failed: 0, running: 0, skipped: 0 };
-  for (const entry of Array.isArray(list) ? list : []) {
-    const count = Number(entry?.count) || 0, state = String(entry?.state || "");
-    if (passed.includes(state)) counts.passed += count;
-    else if (skipped.includes(state)) counts.skipped += count;
-    else if (failed.includes(state)) counts.failed += count;
-    else counts.running += count;
-  }
-  return counts;
-}
-
-function checksOf(rollup, sha, at) {
-  if (!rollup) return checksSummary([], sha, at);
-  const contexts = rollup.contexts;
-  if (contexts && (Array.isArray(contexts.checkRunCountsByState) || Array.isArray(contexts.statusContextCountsByState))) {
-    const runs = countsOf(contexts.checkRunCountsByState, RUN_PASSED, RUN_SKIPPED, RUN_FAILED);
-    const statuses = countsOf(contexts.statusContextCountsByState, ["SUCCESS"], [], ["FAILURE", "ERROR"]);
-    const counts = { passed: runs.passed + statuses.passed, failed: runs.failed + statuses.failed, running: runs.running + statuses.running, skipped: runs.skipped + statuses.skipped };
-    const total = counts.passed + counts.failed + counts.running + counts.skipped;
-    const state = !total ? ROLLUP_STATES[rollup.state] || null : counts.failed ? "failure" : counts.running ? "pending" : "success";
-    return { state, ...counts, total, sha, at };
-  }
-  return { state: ROLLUP_STATES[rollup.state] || null, passed: 0, failed: 0, running: 0, skipped: 0, total: 0, sha, at, countsUnknown: true };
-}
-
-function parsePullStates(data, numbers, at) {
-  const states = new Map();
-  const repository = data?.repository;
-  if (!repository || typeof repository !== "object") return states;
-  for (const number of numbers) {
-    const node = repository[`p${number}`];
-    if (!node || typeof node !== "object") { states.set(number, null); continue; }
-    const requested = [], requestedTeams = [];
-    for (const request of node.reviewRequests?.nodes || []) {
-      const reviewer = request?.requestedReviewer;
-      if (reviewer?.__typename === "Team" && reviewer.slug) requestedTeams.push(String(reviewer.slug));
-      else if (reviewer?.login) requested.push(String(reviewer.login));
-    }
-    const latest = {};
-    for (const review of node.latestOpinionatedReviews?.nodes || []) {
-      const login = String(review?.author?.login || "").toLowerCase();
-      if (login && review.state && review.state !== "DISMISSED") latest[login] = String(review.state);
-    }
-    const commit = node.commits?.nodes?.[0]?.commit || null;
-    const sha = String(commit?.oid || node.headRefOid || "");
-    states.set(number, {
-      draft: Boolean(node.isDraft),
-      state: node.merged || node.state === "MERGED" ? "merged" : node.state === "CLOSED" ? "closed" : "open",
-      updatedAt: String(node.updatedAt || ""),
-      comments: Number.isInteger(node.comments?.totalCount) ? node.comments.totalCount : undefined,
-      headSha: sha,
-      review: { decision: DECISIONS[node.reviewDecision] || null, latest, requested, requestedTeams, at },
-      checks: checksOf(commit?.statusCheckRollup || null, sha, at),
-      merge: { mergeable: ["MERGEABLE", "CONFLICTING", "UNKNOWN"].includes(node.mergeable) ? node.mergeable : "UNKNOWN", behind: null, state: null },
-    });
-  }
-  return states;
-}
-
-const isSchemaError = errors => (Array.isArray(errors) ? errors : []).some(error => /undefinedField|FIELD_ERROR|argumentLiteralsIncompatible|undefinedType/i.test(String(error?.type || "")));
-
-module.exports = { PULL_STATE_BATCH, MAX_REVIEWERS, PULL_STATE_VARIANTS, pullStateQuery, parsePullStates, isSchemaError };
+module.exports = { SNAPSHOT_VERSION, SNAPSHOT_DIR, DEVICE_ID_KEY, MAX_PATCH_BYTES, deviceIdOf, createProjectsStore };
 
 },
 "orbit-core/ui/optimistic.js": (module, exports) => {
@@ -14197,267 +12901,149 @@ module.exports = {
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 const { viewSnapshot } = __orbitUse("orbit-core/storage/view-snapshot.js");
 
-const REVIEW_PROVIDER_ID = "orbit-projects:reviews";
-const NEWS_PROVIDER_ID = "orbit-projects:news";
-const REVIEW_POLL_INTERVAL_MS = 5 * 60 * 1000;
-const REVIEW_POLL_TICK_MS = 60 * 1000;
-const NEWS_SNAPSHOT_VERSION = 1;
-const NEWS_KEEP_MS = 14 * 24 * 60 * 60 * 1000;
-const MAX_NEWS_ROWS = 50;
-const MAX_NEWS_BASELINE = 500;
-const MAX_PROVIDED_TITLE_LENGTH = 300;
+const REVIEW_PROVIDER_ID = "orbit-projects:reviews", NEWS_PROVIDER_ID = "orbit-projects:news";
+const REVIEW_POLL_INTERVAL_MS = 5 * 60 * 1000, REVIEW_POLL_TICK_MS = 60 * 1000, NEWS_KEEP_MS = 14 * 24 * 60 * 60 * 1000;
+const MAX_NEWS_ROWS = 50, MAX_NEWS_BASELINE = 500, MAX_PROVIDED_TITLE_LENGTH = 300;
 const NEWS_REASONS = Object.freeze({
-  merged: () => t("Your pull request was merged."),
-  approved: () => t("Your pull request was approved."),
-  changes: () => t("Changes were requested on your pull request."),
-  "checks-failed": () => t("Checks failed on your pull request."),
+  merged: () => t("Your pull request was merged."), approved: () => t("Your pull request was approved."),
+  changes: () => t("Changes were requested on your pull request."), "checks-failed": () => t("Checks failed on your pull request."),
 });
-const NEWS_EVENT_REASONS = Object.freeze(["items", "cards"]);
-const ITEM_KEY_PATTERN = /^([^#\s/]+\/[^#\s/]+)#(\d+)$/;
+const KEY_RE = /^([^#\s/]+\/[^#\s/]+)#(\d+)$/;
+const lower = v => String(v || "").toLowerCase();
+const errCode = e => (typeof e?.code === "string" ? e.code : e?.name || "error");
+const pTitle = (repo, n, title) => `${repo}#${n}${title ? ` ${title}` : ""}`.slice(0, MAX_PROVIDED_TITLE_LENGTH);
+const validRow = r => Boolean(r && typeof r.id === "string" && typeof r.repo === "string" && Number.isInteger(r.number) && NEWS_REASONS[r.kind] && Number.isFinite(r.at));
 
-const lower = value => String(value || "").toLowerCase();
-const errorCode = error => (typeof error?.code === "string" ? error.code : error?.name || "error");
-const plainObject = value => (value && typeof value === "object" && !Array.isArray(value) ? { ...value } : {});
-
-function notifyApiOf(app) {
-  const api = app?.plugins?.plugins?.["orbit-notify"]?.api;
-  return api && typeof api.provide === "function" && typeof api.withdraw === "function" ? api : null;
-}
-
-function providedTitle(repo, number, title) {
-  return `${repo}#${number}${title ? ` ${title}` : ""}`.slice(0, MAX_PROVIDED_TITLE_LENGTH);
-}
-
-function pullSignature(entity) {
-  const checks = entity.checks && !entity.checks.stale ? entity.checks : null;
-  return {
-    state: entity.state,
-    decision: entity.review ? entity.review.decision ?? null : undefined,
-    checks: checks ? checks.state ?? null : undefined,
-    sha: checks?.sha || entity.head?.sha || "",
-  };
-}
-
-function nextBaseline(previous, current, at) {
-  return {
-    state: current.state,
-    decision: current.decision !== undefined ? current.decision : previous?.decision,
-    checks: current.checks !== undefined ? current.checks : previous?.checks,
-    sha: current.checks !== undefined ? current.sha : previous?.sha || current.sha,
-    decisionSeen: Boolean(previous?.decisionSeen || current.decision !== undefined),
-    checksSeen: Boolean(previous?.checksSeen || current.checks !== undefined),
-    at,
-  };
-}
-
-const sameBaseline = (a, b) => a.state === b.state && a.decision === b.decision && a.checks === b.checks && a.sha === b.sha
-  && a.decisionSeen === b.decisionSeen && a.checksSeen === b.checksSeen;
-
-function pullTransitions(previous, current) {
-  if (current.state === "merged") return previous.state === "merged" ? [] : ["merged"];
-  const found = [];
-  if (previous.decisionSeen && current.decision !== undefined && current.decision !== previous.decision) {
-    if (current.decision === "approved") found.push("approved");
-    if (current.decision === "changes_requested") found.push("changes");
+function pullTransitions(prev, cur) {
+  if (cur.state === "merged") return prev.state === "merged" ? [] : ["merged"];
+  const out = [];
+  if (prev.decisionSeen && cur.decision !== undefined && cur.decision !== prev.decision) {
+    if (cur.decision === "approved") out.push("approved");
+    if (cur.decision === "changes_requested") out.push("changes");
   }
-  if (previous.checksSeen && current.checks === "failure" && !(previous.checks === "failure" && previous.sha === current.sha)) found.push("checks-failed");
-  return found;
+  if (prev.checksSeen && cur.checks === "failure" && !(prev.checks === "failure" && prev.sha === cur.sha)) out.push("checks-failed");
+  return out;
 }
-
-const validNewsRow = row => Boolean(row && typeof row.id === "string" && typeof row.repo === "string" && Number.isInteger(row.number) && NEWS_REASONS[row.kind] && Number.isFinite(row.at));
 
 function createCollab({ plugin, now = () => Date.now(), focused = () => true }) {
-  const reviewListeners = new Set();
-  const newsListeners = new Set();
-  let providedTo = null;
-  let lastPollAt = 0;
-  let polling = null;
-  let newsAccount = null;
-  let newsSnapshot = null;
-  let news = { seen: {}, rows: [] };
-  let disposed = false;
-
-  function tell(listeners) {
-    for (const listener of [...listeners]) {
-      try { listener(); } catch (error) { plugin.logger?.warn?.("projects.provider-failed", { code: errorCode(error) }); }
-    }
-  }
-
-  const boundRepos = () => new Set(plugin.projects().map(project => lower(project.repo)));
-
-  function reviewRows() {
-    if (disposed || !plugin.active || !plugin.settings?.source) return [];
-    const inbox = plugin.data.inbox();
-    if (!inbox) return [];
-    const bound = boundRepos();
-    return inbox.rows.filter(row => bound.has(lower(row.repo))).map(row => ({
-      id: row.id,
-      section: "todo",
-      category: "review-request",
-      title: providedTitle(row.repo, row.number, row.title),
-      reason: row.author ? t("@{author} asks for your review.", { author: row.author }) : t("Your review is requested."),
-      ...(row.author ? { sender: lower(row.author) } : {}),
-      at: Date.parse(row.updatedAt || row.createdAt || "") || now(),
-      open: () => plugin.openItem(row.repo, row.number),
-    }));
-  }
+  const revSubs = new Set(), newsSubs = new Set();
+  let providedTo = null, lastPollAt = 0, polling = null, newsAccount = null, newsSnap = null, disposed = false, news = { seen: {}, rows: [] };
+  const tell = set => { for (const fn of [...set]) try { fn(); } catch (e) { plugin.logger?.warn?.("projects.provider-failed", { code: errCode(e) }); } };
+  const bound = () => new Set(plugin.projects().map(p => lower(p.repo)));
 
   function syncNews() {
-    const account = plugin.data.account();
-    if (account === newsAccount) return Boolean(newsSnapshot);
-    newsSnapshot?.dispose();
-    newsAccount = account;
-    newsSnapshot = account ? viewSnapshot(plugin.app, { plugin: "orbit-projects", view: "news", account, version: NEWS_SNAPSHOT_VERSION }) : null;
-    const stored = newsSnapshot?.read()?.model;
-    news = { seen: plainObject(stored?.seen), rows: Array.isArray(stored?.rows) ? stored.rows.filter(validNewsRow) : [] };
-    return Boolean(newsSnapshot);
+    const acct = plugin.data.account();
+    if (acct === newsAccount) return Boolean(newsSnap);
+    newsSnap?.dispose(); newsAccount = acct;
+    newsSnap = acct ? viewSnapshot(plugin.app, { plugin: "orbit-projects", view: "news", account: acct, version: 1 }) : null;
+    const stored = newsSnap?.read()?.model;
+    news = { seen: stored?.seen && typeof stored.seen === "object" && !Array.isArray(stored.seen) ? { ...stored.seen } : {}, rows: Array.isArray(stored?.rows) ? stored.rows.filter(validRow) : [] };
+    return Boolean(newsSnap);
   }
 
-  function pruneNews() {
-    const cutoff = now() - NEWS_KEEP_MS;
-    news.rows = news.rows.filter(row => row.at >= cutoff).slice(-MAX_NEWS_ROWS);
-    const keys = Object.keys(news.seen);
-    if (keys.length <= MAX_NEWS_BASELINE) return;
-    keys.sort((a, b) => (news.seen[a]?.at || 0) - (news.seen[b]?.at || 0));
-    for (const key of keys.slice(0, keys.length - MAX_NEWS_BASELINE)) delete news.seen[key];
-  }
-
-  function observe({ reason, keys = [] } = {}) {
-    if (disposed) return;
-    if (reason === "inbox") { tell(reviewListeners); return; }
-    if (!NEWS_EVENT_REASONS.includes(reason) || !keys.length) return;
-    const viewer = lower(plugin.data.viewer());
-    if (!viewer || !syncNews()) return;
-    let changed = false, added = false;
-    for (const key of keys) {
-      const match = ITEM_KEY_PATTERN.exec(key);
-      if (!match) continue;
-      const entity = plugin.data.item({ repo: match[1], number: Number(match[2]) });
-      if (!entity || entity.kind !== "pull" || lower(entity.author) !== viewer) continue;
-      const current = pullSignature(entity), previous = news.seen[key] || null;
-      const baseline = nextBaseline(previous, current, now());
-      if (previous && sameBaseline(previous, baseline)) continue;
-      if (previous) {
-        for (const kind of pullTransitions(previous, current)) {
-          news.rows.push({ id: `${key}:${kind}:${baseline.at}`, key, repo: entity.repo, number: entity.number, title: entity.title, kind, at: baseline.at });
-          added = true;
-        }
-      }
-      news.seen[key] = baseline;
-      changed = true;
-    }
-    if (!changed) return;
-    pruneNews();
-    newsSnapshot.write(news);
-    if (added) tell(newsListeners);
-  }
-
-  function newsRows() {
-    if (disposed || !plugin.active || !syncNews()) return [];
-    const bound = boundRepos();
-    return news.rows.filter(row => bound.has(lower(row.repo))).map(row => ({
-      id: row.id,
-      section: "activity",
-      category: "pull-request",
-      title: providedTitle(row.repo, row.number, row.title),
-      reason: NEWS_REASONS[row.kind](),
-      at: row.at,
-      open: () => plugin.openItem(row.repo, row.number),
+  const reviewRows = () => {
+    const inbox = !disposed && plugin.active && plugin.settings?.source ? plugin.data.inbox() : null;
+    if (!inbox) return [];
+    const set = bound();
+    return inbox.rows.filter(r => set.has(lower(r.repo))).map(r => ({
+      id: r.id, section: "todo", category: "review-request", title: pTitle(r.repo, r.number, r.title),
+      reason: r.author ? t("@{author} asks for your review.", { author: r.author }) : t("Your review is requested."),
+      ...(r.author ? { sender: lower(r.author) } : {}), at: Date.parse(r.updatedAt || r.createdAt || "") || now(), open: () => plugin.openItem(r.repo, r.number),
     }));
-  }
-
-  const subscribe = listeners => listener => {
-    if (typeof listener !== "function") return () => {};
-    listeners.add(listener);
-    return () => { listeners.delete(listener); };
   };
-  const reviewProvider = Object.freeze({ list: reviewRows, onChange: subscribe(reviewListeners) });
-  const newsProvider = Object.freeze({ list: newsRows, onChange: subscribe(newsListeners) });
 
-  function provide() {
-    if (disposed) return false;
-    const api = notifyApiOf(plugin.app);
-    if (!api || api === providedTo) return false;
-    providedTo = api;
-    try {
-      api.provide(REVIEW_PROVIDER_ID, reviewProvider);
-      api.provide(NEWS_PROVIDER_ID, newsProvider);
-      return true;
-    } catch (error) {
-      plugin.logger?.warn?.("projects.provide-failed", { code: errorCode(error) });
-      return false;
-    }
-  }
+  const newsRows = () => {
+    if (disposed || !plugin.active || !syncNews()) return [];
+    const set = bound();
+    return news.rows.filter(r => set.has(lower(r.repo))).map(r => ({
+      id: r.id, section: "activity", category: "pull-request", title: pTitle(r.repo, r.number, r.title), reason: NEWS_REASONS[r.kind](), at: r.at, open: () => plugin.openItem(r.repo, r.number),
+    }));
+  };
+
+  const sub = set => fn => (typeof fn !== "function" ? () => {} : (set.add(fn), () => set.delete(fn)));
+  const revProv = Object.freeze({ list: reviewRows, onChange: sub(revSubs) });
+  const newsProv = Object.freeze({ list: newsRows, onChange: sub(newsSubs) });
 
   function withdraw() {
-    const api = providedTo;
-    providedTo = null;
-    if (!api) return;
-    for (const id of [REVIEW_PROVIDER_ID, NEWS_PROVIDER_ID]) {
-      try { api.withdraw(id); } catch (error) { plugin.logger?.warn?.("projects.provide-failed", { code: errorCode(error) }); }
-    }
-  }
-
-  const due = () => now() - lastPollAt >= REVIEW_POLL_INTERVAL_MS;
-
-  function poll({ force = false } = {}) {
-    if (disposed || !plugin.active) return null;
-    if (polling) return polling;
-    if (!force && (!due() || !focused())) return null;
-    if (!plugin.connected()) return null;
-    const repos = [...new Set(plugin.projects().map(project => project.repo))];
-    if (!repos.length) return null;
-    lastPollAt = now();
-    polling = plugin.data.reviewRequests({ repos }, { background: !force })
-      .catch(error => { plugin.logger?.warn?.("projects.inbox-failed", { code: errorCode(error) }); return null; })
-      .finally(() => { polling = null; });
-    return polling;
+    const api = providedTo; providedTo = null;
+    if (api) for (const id of [REVIEW_PROVIDER_ID, NEWS_PROVIDER_ID]) try { api.withdraw(id); } catch (e) { plugin.logger?.warn?.("projects.provide-failed", { code: errCode(e) }); }
   }
 
   return {
-    provide,
-    withdraw,
-    poll,
-    observe,
-    reviewRows,
-    newsRows,
-    refreshRows() { tell(reviewListeners); tell(newsListeners); },
-    dispose() {
-      if (disposed) return;
-      withdraw();
-      disposed = true;
-      reviewListeners.clear();
-      newsListeners.clear();
-      newsSnapshot?.dispose();
-      newsSnapshot = null;
+    reviewRows, newsRows, withdraw,
+    provide() {
+      if (disposed) return false;
+      const api = plugin.app?.plugins?.plugins?.["orbit-notify"]?.api;
+      if (!api || typeof api.provide !== "function" || typeof api.withdraw !== "function" || api === providedTo) return false;
+      providedTo = api;
+      try { api.provide(REVIEW_PROVIDER_ID, revProv); api.provide(NEWS_PROVIDER_ID, newsProv); return true; }
+      catch (e) { plugin.logger?.warn?.("projects.provide-failed", { code: errCode(e) }); return false; }
     },
+    poll({ force = false } = {}) {
+      if (disposed || !plugin.active || polling || (!force && (now() - lastPollAt < REVIEW_POLL_INTERVAL_MS || !focused())) || !plugin.connected()) return polling;
+      const repos = [...new Set(plugin.projects().map(p => p.repo))];
+      if (!repos.length) return null;
+      return (polling = plugin.data.reviewRequests({ repos }, { background: !force }).then(r => { if (r !== null) lastPollAt = now(); return r; })
+        .catch(e => { plugin.logger?.warn?.("projects.inbox-failed", { code: errCode(e) }); return null; }).finally(() => { polling = null; }));
+    },
+    observe({ reason, keys = [] } = {}) {
+      if (disposed) return;
+      if (reason === "inbox") { tell(revSubs); return; }
+      if (reason === "lists") {
+        if (!syncNews() || typeof plugin.data.pullStates !== "function") return;
+        for (const lk of keys) {
+          const [rk, kind, st] = String(lk || "").split("|");
+          if (kind !== "pulls" || st !== "open" || !rk) continue;
+          const items = plugin.data.list?.({ repo: rk, kind: "pulls", state: "open" })?.items;
+          if (!items) continue;
+          const openNums = new Set(items.map(i => i.number)), missing = [];
+          for (const [k, prev] of Object.entries(news.seen)) { const m = prev?.state === "open" ? KEY_RE.exec(k) : null; if (m && lower(m[1]) === rk && !openNums.has(Number(m[2]))) missing.push(Number(m[2])); }
+          if (missing.length) void plugin.data.pullStates({ repo: rk, numbers: missing }, { background: true }).catch(() => null);
+        }
+        return;
+      }
+      if ((reason !== "items" && reason !== "cards") || !keys.length) return;
+      const viewer = lower(plugin.data.viewer());
+      if (!viewer || !syncNews()) return;
+      let changed = false, added = false;
+      for (const key of keys) {
+        const m = KEY_RE.exec(key), e = m ? plugin.data.item({ repo: m[1], number: Number(m[2]) }) : null;
+        if (!e || e.kind !== "pull" || lower(e.author) !== viewer) continue;
+        const chk = e.checks && !e.checks.stale ? e.checks : null;
+        const cur = { state: e.state, decision: e.review ? e.review.decision ?? null : undefined, checks: chk ? chk.state ?? null : undefined, sha: chk?.sha || e.head?.sha || "" };
+        const prev = news.seen[key] || null;
+        const next = { state: cur.state, decision: cur.decision !== undefined ? cur.decision : prev?.decision, checks: cur.checks !== undefined ? cur.checks : prev?.checks, sha: cur.checks !== undefined ? cur.sha : prev?.sha || cur.sha, decisionSeen: Boolean(prev?.decisionSeen || cur.decision !== undefined), checksSeen: Boolean(prev?.checksSeen || cur.checks !== undefined), at: now() };
+        if (prev && prev.state === next.state && prev.decision === next.decision && prev.checks === next.checks && prev.sha === next.sha && prev.decisionSeen === next.decisionSeen && prev.checksSeen === next.checksSeen) continue;
+        if (prev) for (const kind of pullTransitions(prev, cur)) { news.rows.push({ id: `${key}:${kind}:${next.at}`, key, repo: e.repo, number: e.number, title: e.title, kind, at: next.at }); added = true; }
+        news.seen[key] = next; changed = true;
+      }
+      if (!changed) return;
+      const cutoff = now() - NEWS_KEEP_MS;
+      news.rows = news.rows.filter(r => r.at >= cutoff).slice(-MAX_NEWS_ROWS);
+      const ks = Object.keys(news.seen);
+      if (ks.length > MAX_NEWS_BASELINE) { ks.sort((a, b) => (news.seen[a]?.at || 0) - (news.seen[b]?.at || 0)); for (const k of ks.slice(0, ks.length - MAX_NEWS_BASELINE)) delete news.seen[k]; }
+      newsSnap.write(news);
+      if (added) tell(newsSubs);
+    },
+    refreshRows() { tell(revSubs); tell(newsSubs); },
+    dispose() { if (!disposed) { withdraw(); disposed = true; revSubs.clear(); newsSubs.clear(); newsSnap?.dispose(); newsSnap = null; } },
   };
 }
 
-module.exports = {
-  REVIEW_PROVIDER_ID,
-  NEWS_PROVIDER_ID,
-  REVIEW_POLL_INTERVAL_MS,
-  REVIEW_POLL_TICK_MS,
-  NEWS_KEEP_MS,
-  MAX_NEWS_ROWS,
-  MAX_NEWS_BASELINE,
-  MAX_PROVIDED_TITLE_LENGTH,
-  pullTransitions,
-  createCollab,
-};
+module.exports = { REVIEW_PROVIDER_ID, NEWS_PROVIDER_ID, REVIEW_POLL_INTERVAL_MS, REVIEW_POLL_TICK_MS, NEWS_KEEP_MS, MAX_NEWS_ROWS, MAX_NEWS_BASELINE, MAX_PROVIDED_TITLE_LENGTH, pullTransitions, createCollab };
 
 },
 "orbit-projects/src/workspace-view.js": (module, exports) => {
 "use strict";
 
-const { ItemView, TFile, TFolder, Vault, Menu } = require("obsidian");
+const { ItemView, TFile, TFolder, Vault } = require("obsidian");
 const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
 const kit = __orbitUse("orbit-core/collab/ui-kit.js");
 const controls = __orbitUse("orbit-core/ui/controls.js");
 const { statusLine, runBusy } = __orbitUse("orbit-core/ui/loading.js");
 const { frameScheduler } = __orbitUse("orbit-core/runtime/frame.js");
 const { leafVisible, whenVisible, pollWhileVisible } = __orbitUse("orbit-core/runtime/visibility.js");
+const { repoHealthWidget } = __orbitUse("orbit-core/projects/widgets.js");
 const { parsePublished, prepare, textHash, PROPERTY } = __orbitUse("orbit-projects/src/publish.js");
 const publications = () => __orbitUse("orbit-projects/src/publications.js");
 const { isGitHubCom } = __orbitUse("orbit-projects/src/github.js");
@@ -14467,78 +13053,48 @@ const parts = __orbitUse("orbit-projects/src/view-parts.js");
 const { ListPanel, REVALIDATE_AFTER_MS } = __orbitUse("orbit-projects/src/list-view.js");
 const { ItemPanel } = __orbitUse("orbit-projects/src/detail-view.js");
 
-const LIST_POLL_INTERVAL_MS = 60 * 1000;
-const PUBLISHED_RESCAN_DELAY_MS = 120;
-const STATUS_CLEAR_MS = 3000;
-const CONNECT_DEADLINE_MS = 60 * 1000;
-const TABS = Object.freeze([
-  Object.freeze({ id: "pulls", label: "Pull requests", icon: "git-pull-request" }),
-  Object.freeze({ id: "issues", label: "Issues", icon: "circle-dot" }),
-  Object.freeze({ id: "published", label: "Published", icon: "upload" }),
-]);
-const TAB_IDS = Object.freeze(TABS.map(tab => tab.id));
-const STATES = Object.freeze(["open", "closed", "all"]);
-const SCOPES = Object.freeze(["mine", "everyone"]);
+const LIST_POLL_INTERVAL_MS = 60000, PUBLISHED_RESCAN_DELAY_MS = 120, STATUS_CLEAR_MS = 3000, CONNECT_DEADLINE_MS = 60000;
+const TABS = Object.freeze([{ id: "pulls", label: "Pull requests", icon: "git-pull-request" }, { id: "issues", label: "Issues", icon: "circle-dot" }, { id: "published", label: "Published", icon: "upload" }]);
+const TAB_IDS = Object.freeze(TABS.map(x => x.id)), STATES = Object.freeze(["open", "closed", "all"]), SCOPES = Object.freeze(["mine", "everyone"]);
 const IGNORED_REASONS = new Set(["cards", "inbox"]);
 const PATH_COLLATOR = { compare: (a, b) => (PATH_COLLATOR.collator ||= new Intl.Collator()).compare(a, b) };
-
-const valid = (list, value, fallback) => (list.includes(value) ? value : fallback);
-const lower = value => String(value || "").toLowerCase();
-
-function markOptions(control, hook) {
-  control.el.dataset.group = hook;
-  for (const option of control.el.children) if (option.dataset.id) option.dataset[hook] = option.dataset.id;
-}
+const valid = (list, v, fb) => (list.includes(v) ? v : fb), lower = v => String(v || "").toLowerCase();
+const markOptions = (c, h) => { c.el.dataset.group = h; for (const o of c.el.children) if (o.dataset.id) o.dataset[h] = o.dataset.id; };
 
 class ProjectsView extends ItemView {
   constructor(leaf, plugin) {
     super(leaf);
     this.plugin = plugin;
     this.view = { project: "", tab: "pulls", state: "open", scope: "mine", filter: "" };
-    this.detail = null;
-    this.published = null;
-    this.publishedMemo = new Map();
-    this.publishedStale = true;
-    this.panels = new Map();
-    this.sections = new Map();
-    this.loadedKeys = new Set();
-    this.countMemo = new Map();
-    this.item = null;
-    this.shownMode = "";
-    this.drawnKeys = {};
-    this.closed = true;
-    this.cancelDraw = null;
-    this.cancelVisible = null;
-    this.focusAfterDraw = null;
+    this.detail = this.published = this.item = this.cancelDraw = this.cancelVisible = this.focusAfterDraw = null;
+    this.publishedMemo = new Map(); this.panels = new Map(); this.sections = new Map(); this.countMemo = new Map(); this.loadedKeys = new Set();
+    this.publishedStale = this.closed = true; this.shownMode = ""; this.drawnKeys = {};
   }
 
   getViewType() { return VIEW_TYPE; }
   getDisplayText() { return t("Projects"); }
   getIcon() { return VIEW_ICON; }
   getState() { return { ...super.getState?.(), project: this.view.project, tab: this.view.tab, state: this.view.state, scope: this.view.scope }; }
-  async setState(state, result) {
-    if (state && typeof state === "object") {
-      if (typeof state.project === "string") this.view.project = state.project;
-      this.view.tab = valid(TAB_IDS, state.tab, this.view.tab);
-      this.view.state = valid(STATES, state.state, this.view.state);
-      this.view.scope = valid(SCOPES, state.scope, this.view.scope);
+  async setState(s, res) {
+    if (s && typeof s === "object") {
+      if (typeof s.project === "string") this.view.project = s.project;
+      this.view.tab = valid(TAB_IDS, s.tab, this.view.tab);
+      this.view.state = valid(STATES, s.state, this.view.state);
+      this.view.scope = valid(SCOPES, s.scope, this.view.scope);
     }
-    await super.setState?.(state, result);
+    await super.setState?.(s, res);
     this.invalidate();
   }
 
   onOpen() {
     this.closed = false;
     this.build();
-    this.registerEvent(this.app.workspace.on("orbit-projects:changed", detail => this.onChanged(detail)));
-    for (const name of ["create", "modify", "delete"]) this.registerEvent(this.app.vault.on(name, file => this.onNoteChange(file)));
-    this.registerEvent(this.app.vault.on("rename", (file, oldPath) => this.onNoteChange(file, oldPath)));
-    this.registerEvent(this.app.metadataCache.on("changed", file => this.onNoteChange(file)));
-    const win = this.contentEl.ownerDocument.defaultView;
-    this.listen(win, "focus", () => this.onWindowFocus());
-    this.listen(win, "online", () => this.onOnline());
-    this.listen(this.contentEl, "click", event => this.onContentClick(event));
-    this.listen(this.contentEl, "keydown", event => this.onKeydown(event));
+    this.registerEvent(this.app.workspace.on("orbit-projects:changed", d => this.onChanged(d)));
+    for (const n of ["create", "modify", "delete"]) this.registerEvent(this.app.vault.on(n, f => this.onNoteChange(f)));
+    this.registerEvent(this.app.vault.on("rename", (f, o) => this.onNoteChange(f, o)));
+    this.registerEvent(this.app.metadataCache.on("changed", f => this.onNoteChange(f)));
+    this.listen(this.contentEl, "click", e => this.onContentClick(e));
+    this.listen(this.contentEl, "keydown", e => this.onKeydown(e));
     this.draw();
     this.stopPolling = pollWhileVisible(() => this.revalidate({ quiet: true }), { intervalMs: LIST_POLL_INTERVAL_MS, view: this });
     if (this.plugin.shouldAutoConnectOnOpen()) void this.connectAutomatically();
@@ -14546,12 +13102,7 @@ class ProjectsView extends ItemView {
 
   onClose() {
     this.closed = true;
-    this.cancelDraw?.();
-    this.cancelDraw = null;
-    this.cancelVisible?.();
-    this.cancelVisible = null;
-    this.stopPolling?.();
-    this.stopPolling = null;
+    for (const k of ["cancelDraw", "cancelVisible", "stopPolling"]) { this[k]?.(); this[k] = null; }
     this.contentEl.ownerDocument.defaultView?.clearTimeout(this.publishedTimer);
     for (const off of this.listeners || []) off();
     this.listeners = [];
@@ -14559,39 +13110,18 @@ class ProjectsView extends ItemView {
     return Promise.resolve();
   }
 
-  listen(target, type, handler) {
-    if (!target?.addEventListener) return;
-    target.addEventListener(type, handler);
-    (this.listeners ||= []).push(() => target.removeEventListener(type, handler));
-  }
-
+  listen(target, type, fn) { if (target?.addEventListener) { target.addEventListener(type, fn); (this.listeners ||= []).push(() => target.removeEventListener(type, fn)); } }
   data() { return this.plugin.data; }
-
   viewer() { return this.plugin.connection.state().login || this.plugin.actor(); }
-
   shownNow() { return !this.closed && leafVisible(this); }
-
-  current() {
-    const plugin = this.plugin;
-    return plugin.project(this.view.project) || plugin.project(this.lastProject()) || plugin.project(plugin.settings.lastProject) || plugin.projects()[0] || null;
-  }
-
-  mode() {
-    const plugin = this.plugin;
-    if (plugin.identityPending()) return "identity";
-    if (!plugin.hasProjects()) return "none";
-    if (!plugin.settings.source) return "connect";
-    return this.detail ? "item" : "list";
-  }
-
+  current() { const p = this.plugin; return p.project(this.view.project) || p.project(this.lastProject()) || p.project(p.settings.lastProject) || p.projects()[0] || null; }
+  mode() { const p = this.plugin; return p.identityPending() ? "identity" : !p.hasProjects() ? "none" : !p.settings.source ? "connect" : this.detail ? "item" : "list"; }
   prefsKey() { return viewPrefsKey(this.plugin.actor()); }
-
   lastProject() { return storedViewProject(this.app, this.plugin.actor()); }
-
   rememberProject(id) {
     if (!id || id === this.lastProject()) return;
     try { this.app.saveLocalStorage?.(this.prefsKey(), JSON.stringify({ v: VIEW_PREFS_VERSION, project: id })); }
-    catch (error) { this.plugin.logger?.warn?.("projects.view-prefs-failed", { code: error?.code || error?.name || "error" }); }
+    catch (e) { this.plugin.logger?.warn?.("projects.view-prefs-failed", { code: e?.code || e?.name || "error" }); }
   }
 
   build() {
@@ -14599,160 +13129,96 @@ class ProjectsView extends ItemView {
     this.builtLanguage = language();
     content.classList.add("orbit-projects-view");
     this.headerEl = kit.el(content, "div", "orbit-projects-header");
-    this.bar = kit.toolbar(this.headerEl);
-    this.bar.el.classList.add("orbit-projects-bar");
+    this.bar = kit.toolbar(this.headerEl); this.bar.el.classList.add("orbit-projects-bar");
     this.switcher = controls.menuButton(this.bar.start, { label: t("Project"), icon: VIEW_ICON, quiet: true, field: "project", options: [], onChange: id => this.pick({ project: id }) });
-    this.tabs = kit.segmented(this.bar.start, { options: TABS.map(tab => ({ id: tab.id, label: t(tab.label), icon: tab.icon })), value: this.view.tab, label: t("Lists"), onChange: id => this.pick({ tab: id }) });
+    this.tabs = kit.segmented(this.bar.start, { options: TABS.map(x => ({ id: x.id, label: t(x.label), icon: x.icon })), value: this.view.tab, label: t("Lists"), onChange: id => this.pick({ tab: id }) });
     markOptions(this.tabs, "tab");
-    this.search = kit.search(this.bar.end, { placeholder: t("Filter by title, number, author or label"), value: this.view.filter, onInput: text => this.setFilter(text) });
-    this.search.el.dataset.group = "filter";
-    this.search.input.dataset.field = "filter";
+    const act = kit.iconButton(this.bar.end, { icon: "more-vertical", label: t("Project actions"), onClick: e => this.openActions(e) });
+    act.dataset.action = "project-actions"; act.dataset.fold = "0";
+    this.search = kit.search(this.bar.end, { placeholder: t("Filter by title, number, author or label"), value: this.view.filter, onInput: s => this.setFilter(s) });
+    this.search.el.dataset.group = "filter"; this.search.input.dataset.field = "filter";
     this.freshness = controls.freshness(this.bar.end, { onRefresh: () => { void this.refresh(true); } });
     this.freshness.el.dataset.fold = "1";
-    const actions = kit.iconButton(this.bar.end, { icon: "more-vertical", label: t("Project actions"), onClick: event => this.openActions(event) });
-    actions.dataset.action = "project-actions";
-    actions.dataset.fold = "0";
     this.primary = null;
-    this.sub = kit.toolbar(this.headerEl, { sub: true });
-    this.sub.el.classList.add("orbit-projects-controls");
+    this.sub = kit.toolbar(this.headerEl, { sub: true }); this.sub.el.classList.add("orbit-projects-controls");
     this.scopeControl = kit.segmented(this.sub.start, { options: SCOPES.map(id => ({ id, label: t(id === "mine" ? "Related to me" : "Everyone") })), value: this.view.scope, label: t("Scope"), onChange: id => this.pick({ scope: id }) });
     markOptions(this.scopeControl, "scope");
-    this.stateControl = kit.segmented(this.sub.start, {
-      options: STATES.map(id => ({ id, label: id === "all" ? t("All") : parts.stateWord(id === "open" ? "Open" : "Closed") })),
-      value: this.view.state, label: t("State"), onChange: id => this.pick({ state: id }),
-    });
+    this.stateControl = kit.segmented(this.sub.start, { options: STATES.map(id => ({ id, label: id === "all" ? t("All") : parts.stateWord(id === "open" ? "Open" : "Closed") })), value: this.view.state, label: t("State"), onChange: id => this.pick({ state: id }) });
     markOptions(this.stateControl, "state");
-    this.repoSlot = kit.el(this.sub.end, "span", "orbit-projects-repo");
-    this.folderSlot = kit.el(this.sub.end, "span", "orbit-projects-folder");
-    this.accountSlot = kit.el(this.sub.end, "span", "orbit-projects-account");
-    this.bannersEl = kit.el(content, "div", "orbit-projects-banners");
+    this.repoSlot = kit.el(this.sub.end, "span", "orbit-projects-repo op-slot");
+    this.folderSlot = kit.el(this.sub.end, "span", "orbit-projects-folder op-slot");
+    this.accountSlot = kit.el(this.sub.end, "span", "orbit-projects-account op-slot");
+    this.bannersEl = kit.el(content, "div", "orbit-projects-banners op-col");
     this.status = statusLine(this.bannersEl);
     this.bodyEl = kit.el(content, "div", "orbit-projects-body");
-    this.drawnKeys = {};
-    this.shownProjects = null;
+    this.drawnKeys = {}; this.shownProjects = null;
   }
 
   teardown() {
-    for (const panel of this.panels.values()) panel.dispose();
+    for (const p of this.panels.values()) p.dispose();
     this.panels.clear();
-    this.item?.dispose();
-    this.item = null;
-    this.freshness?.destroy();
-    this.tabs?.destroy?.();
-    this.scopeControl?.destroy?.();
-    this.stateControl?.destroy?.();
-    this.bar?.destroy?.();
-    this.switcher?.destroy?.();
-    this.sections.clear();
-    this.shownMode = "";
+    parts.destroyAll(this, ["item", "freshness", "tabs", "scopeControl", "stateControl", "search", "sub", "bar", "switcher"]);
+    this.item = null; this.publishedMemo.clear(); this.sections.clear(); this.shownMode = "";
     this.contentEl.replaceChildren();
   }
 
-  relabel() {
-    if (this.closed) return;
-    this.teardown();
-    this.build();
-    this.invalidate();
-  }
-
-  invalidate() {
-    if (this.closed || this.cancelDraw) return;
-    const win = this.contentEl.ownerDocument.defaultView;
-    this.cancelDraw = frameScheduler(win).write(() => {
-      this.cancelDraw = null;
-      this.draw();
-    });
-  }
-
-  waitUntilShown() {
-    if (this.cancelVisible || this.closed) return;
-    this.cancelVisible = whenVisible(this, () => {
-      this.cancelVisible = null;
-      this.invalidate();
-    });
-  }
+  relabel() { if (!this.closed) { this.teardown(); this.build(); this.invalidate(); } }
+  invalidate() { if (!this.closed && !this.cancelDraw) this.cancelDraw = frameScheduler(this.contentEl.ownerDocument.defaultView).write(() => { this.cancelDraw = null; this.draw(); }); }
 
   draw() {
-    this.cancelDraw?.();
-    this.cancelDraw = null;
+    this.cancelDraw?.(); this.cancelDraw = null;
     if (this.closed || !this.headerEl) return;
-    if (!this.shownNow()) this.waitUntilShown();
+    if (!this.shownNow() && !this.cancelVisible) this.cancelVisible = whenVisible(this, () => { this.cancelVisible = null; this.invalidate(); });
     const mode = this.mode(), project = this.current();
     this.drawHeader(mode, project);
     this.drawBanners(mode, project);
     this.drawBody(mode, project);
     this.drawFreshness(mode);
-    if (this.focusAfterDraw !== null && mode === "list") {
-      const key = this.focusAfterDraw;
-      this.focusAfterDraw = null;
-      this.panels.get(this.view.tab)?.nav.focus(key);
-    }
+    if (this.focusAfterDraw !== null && mode === "list") { const k = this.focusAfterDraw; this.focusAfterDraw = null; this.panels.get(this.view.tab)?.nav.focus(k); }
   }
 
   drawHeader(mode, project) {
-    const plugin = this.plugin, projects = plugin.projects();
+    const plugin = this.plugin, projects = plugin.projects(), { tab, state, scope } = this.view;
     this.headerEl.hidden = mode === "item";
     if (projects !== this.shownProjects) {
       this.shownProjects = projects;
-      this.switcher.setOptions(projects.map(item => ({ id: item.id, label: item.name, hint: item.repo, icon: item.broken ? "folder-x" : VIEW_ICON, tone: item.broken ? "red" : undefined })));
+      this.switcher.setOptions(projects.map(i => ({ id: i.id, label: i.name, hint: i.repo, icon: i.broken ? "folder-x" : VIEW_ICON, tone: i.broken ? "red" : undefined })));
     }
     this.switcher.el.hidden = !projects.length;
-    if (this.drawnKeys.project !== (project?.id || "")) {
-      this.drawnKeys.project = project?.id || "";
-      this.switcher.set(project?.id ?? "");
-    }
-    const { tab, state, scope } = this.view;
-    if (this.drawnKeys.tab !== tab) { this.drawnKeys.tab = tab; this.tabs.set(tab); }
-    if (this.drawnKeys.scope !== scope) { this.drawnKeys.scope = scope; this.scopeControl.set(scope); }
-    if (this.drawnKeys.state !== state) { this.drawnKeys.state = state; this.stateControl.set(state); }
+    parts.onceKey(this.drawnKeys, "project", project?.id || "", null, () => this.switcher.set(project?.id ?? ""));
+    parts.onceKey(this.drawnKeys, "tab", tab, null, () => this.tabs.set(tab));
+    parts.onceKey(this.drawnKeys, "scope", scope, null, () => this.scopeControl.set(scope));
+    parts.onceKey(this.drawnKeys, "state", state, null, () => this.stateControl.set(state));
     if (this.search.input.value !== this.view.filter && this.search.input.ownerDocument.activeElement !== this.search.input) this.search.set(this.view.filter);
     for (const id of TAB_IDS) {
-      const count = project ? this.countFor(id, project) : null;
-      const text = count === null ? "" : String(count);
-      if (this.drawnKeys[`count:${id}`] === text) continue;
-      this.drawnKeys[`count:${id}`] = text;
-      this.tabs.setCount(id, text);
+      const c = project ? this.countFor(id, project) : null, txt = c === null ? "" : String(c);
+      parts.onceKey(this.drawnKeys, `count:${id}`, txt, null, () => this.tabs.setCount(id, txt));
     }
-    const published = tab === "published";
-    this.scopeControl.el.hidden = published;
-    this.stateControl.el.hidden = published;
-    this.drawPrimary(tab, project);
-    this.drawRepoState(project);
-    this.drawFolder(project);
-    this.drawAccount();
-  }
-
-  drawPrimary(tab, project) {
+    this.scopeControl.el.hidden = this.stateControl.el.hidden = tab === "published";
     const kind = !project || tab === "published" ? "" : tab === "pulls" ? "pull" : "issue";
-    const key = `${kind}|${language()}`;
-    if (this.drawnKeys.primary === key) return;
-    this.drawnKeys.primary = key;
-    this.primary?.remove();
-    this.primary = null;
-    if (!kind) return;
-    this.primary = kit.button(this.bar.end, { label: kind === "pull" ? t("New pull request") : t("New issue"), icon: "plus", variant: "primary", onClick: () => this.openNew(kind) });
-    this.primary.dataset.action = kind === "pull" ? "new-pull" : "new-issue";
-  }
-
-  drawRepoState(project) {
-    const plugin = this.plugin;
+    parts.onceKey(this.drawnKeys, "primary", `${kind}|${language()}`, null, () => {
+      this.primary?.remove(); this.primary = null;
+      if (!kind) return;
+      this.primary = kit.button(this.bar.end, { label: kind === "pull" ? t("New pull request") : t("New issue"), icon: "plus", variant: "primary", onClick: () => this.openNew(kind) });
+      this.primary.dataset.action = kind === "pull" ? "new-pull" : "new-issue";
+    });
     if (project && this.drawnKeys.repoRequested !== project.repo && plugin.settings.source && this.shownNow()) {
       this.drawnKeys.repoRequested = project.repo;
       void plugin.loadRepoState(project, { background: true }).catch(() => null);
     }
-    const state = project ? plugin.repoState(project) : null;
-    const checks = state?.head?.checks || null;
-    const key = state ? `${state.defaultBranch}|${checks?.state || ""}|${state.head?.at || ""}|${language()}` : "";
-    if (this.drawnKeys.repoState === key) return;
-    this.drawnKeys.repoState = key;
-    this.repoSlot.replaceChildren();
-    if (!state) return;
-    const mark = parts.checksKindOf(checks);
-    const tone = { success: "success", failure: "error", pending: "warning" }[checks?.state] || "muted";
-    const words = [state.defaultBranch, mark?.label, state.head?.at ? t("updated {time}", { time: kit.relativeTime(Date.parse(state.head.at)) }) : ""].filter(Boolean);
-    const node = controls.inlineMark(this.repoSlot, { icon: mark?.icon || "git-branch", text: state.defaultBranch, tone, label: words.join(" \u00b7 ") });
-    node.title = words.join(" \u00b7 ");
-    node.dataset.checks = checks?.state || "";
+    const rs = project ? plugin.repoState(project) : null;
+    parts.onceKey(this.drawnKeys, "repoState", rs ? `${rs.defaultBranch}|${rs.head?.checks?.state || ""}|${rs.head?.at || ""}|${language()}` : "", this.repoSlot, () => {
+      if (rs) repoHealthWidget(this.repoSlot, rs, () => this.openExternal(`${parts.webBase(plugin.settings.apiBase)}/${project.repo}`));
+    });
+    parts.onceKey(this.drawnKeys, "folder", project ? `${project.folder}|${project.repo}|${project.broken ? 1 : 0}|${language()}` : "", this.folderSlot, () => {
+      if (!project) return;
+      const chip = kit.valueChip(this.folderSlot, { icon: project.broken ? "folder-x" : "folder", value: project.folder, title: project.broken ? t("The folder does not exist.") : `${project.folder} \u2192 ${project.repo}`, onOpen: project.broken ? undefined : () => this.revealFolder(project) });
+      chip.classList.add("orbit-projects-folder-badge"); chip.dataset.folder = project.folder;
+    });
+    const st = plugin.connection.state(), actor = plugin.actor(), cross = Boolean(st.connected && actor && st.login && lower(actor) !== lower(st.login));
+    parts.onceKey(this.drawnKeys, "account", cross ? `${actor}|${st.login}|${st.source || plugin.settings.source}|${st.resolvedSource || ""}|${language()}` : "", this.accountSlot, () => {
+      if (cross) controls.chip(this.accountSlot, { text: `TeamHub @${actor} \u00b7 GitHub @${st.login}`, tone: "accent", title: t("Connected to GitHub as @{login} via {source}", { login: st.login, source: sourceLabelOf(st.source || plugin.settings.source, st.resolvedSource) }) }).classList.add("orbit-projects-connection-chip");
+    });
   }
 
   countFor(tab, project) {
@@ -14760,199 +13226,111 @@ class ProjectsView extends ItemView {
     const list = this.data().list({ repo: project.repo, kind: tab, state: this.view.state });
     if (!list.items) return null;
     if (this.view.scope === "everyone") return list.items.length;
-    const viewer = this.viewer();
-    const memo = this.countMemo.get(tab);
+    const viewer = this.viewer(), memo = this.countMemo.get(tab);
     if (memo && memo.items === list.items && memo.viewer === viewer) return memo.count;
-    let count = 0;
-    for (const entity of list.items) if (parts.involves(entity, viewer)) count++;
+    const count = list.items.reduce((n, e) => n + (parts.involves(e, viewer) ? 1 : 0), 0);
     this.countMemo.set(tab, { items: list.items, viewer, count });
     return count;
-  }
-
-  drawFolder(project) {
-    const key = project ? `${project.folder}|${project.repo}|${project.broken ? 1 : 0}|${language()}` : "";
-    if (this.drawnKeys.folder === key) return;
-    this.drawnKeys.folder = key;
-    this.folderSlot.replaceChildren();
-    if (!project) return;
-    const chip = kit.valueChip(this.folderSlot, {
-      icon: project.broken ? "folder-x" : "folder",
-      value: project.folder,
-      title: project.broken ? t("The folder does not exist.") : `${project.folder} \u2192 ${project.repo}`,
-      onOpen: project.broken ? undefined : () => this.revealFolder(project),
-    });
-    chip.classList.add("orbit-projects-folder-badge");
-    chip.dataset.folder = project.folder;
-  }
-
-  drawAccount() {
-    const plugin = this.plugin, state = plugin.connection.state(), actor = plugin.actor();
-    const cross = Boolean(state.connected && actor && state.login && lower(actor) !== lower(state.login));
-    const key = cross ? `${actor}|${state.login}|${state.source || plugin.settings.source}|${state.resolvedSource || ""}|${language()}` : "";
-    if (this.drawnKeys.account === key) return;
-    this.drawnKeys.account = key;
-    this.accountSlot.replaceChildren();
-    if (!cross) return;
-    const chip = controls.chip(this.accountSlot, {
-      text: `TeamHub @${actor} \u00b7 GitHub @${state.login}`,
-      tone: "accent",
-      title: t("Connected to GitHub as @{login} via {source}", { login: state.login, source: sourceLabelOf(state.source || plugin.settings.source, state.resolvedSource) }),
-    });
-    chip.classList.add("orbit-projects-connection-chip");
   }
 
   drawBanners(mode, project) {
     const plugin = this.plugin, specs = [];
     if (plugin.bindingsProblem) specs.push({ key: "bindings", tone: "error", text: t("The projects file is invalid and binds nothing: {reason}", { reason: plugin.bindingsProblem }) });
-    if (project?.broken && (mode === "list" || mode === "item")) {
-      const actions = plugin.isMaintainer() ? [{ label: t("Edit repository binding\u2026"), action: "edit-binding", onClick: () => plugin.openBindModal({ existing: project }) }] : [];
-      specs.push({ key: `folder:${project.folder}`, tone: "error", icon: "folder-x", text: t("The folder {folder} does not exist.", { folder: project.folder }), actions });
-    }
+    if (project?.broken && (mode === "list" || mode === "item")) specs.push({ key: `folder:${project.folder}`, tone: "error", icon: "folder-x", text: t("The folder {folder} does not exist.", { folder: project.folder }), actions: plugin.isMaintainer() ? [{ label: t("Edit repository binding\u2026"), action: "edit-binding", onClick: () => plugin.openBindModal({ existing: project }) }] : [] });
     if (mode === "list" || mode === "item") {
-      const status = this.data().status();
-      if (status.offline) specs.push({ key: "offline", tone: "warning", icon: "wifi-off", text: t("Offline: showing the saved list."), actions: [{ label: t("Retry"), icon: "rotate-cw", action: "retry", onClick: () => { void this.refresh(true); } }] });
-      else if (status.blockedUntil > Date.now()) {
-        const time = new Date(status.blockedUntil).toLocaleTimeString();
-        specs.push({ key: `limited:${status.blockedUntil}`, tone: "warning", icon: "gauge", text: t("GitHub's request limit is reached until {time}; showing the saved list.", { time }) });
+      const s = this.data().status();
+      if (s.offline) specs.push({ key: "offline", tone: "warning", icon: "wifi-off", text: t("Offline: showing the saved list."), actions: [{ label: t("Retry"), icon: "rotate-cw", action: "retry", onClick: () => { void this.refresh(true); } }] });
+      else if (s.blockedUntil > Date.now()) specs.push({ key: `limited:${s.blockedUntil}`, tone: "warning", icon: "gauge", text: t("GitHub's request limit is reached until {time}; showing the saved list.", { time: new Date(s.blockedUntil).toLocaleTimeString() }) });
+    }
+    parts.onceKey(this.drawnKeys, "banners", `${specs.map(s => `${s.key}:${s.text}`).join("\n")}|${language()}`, null, () => {
+      for (const n of [...this.bannersEl.children]) if (n !== this.status.el) n.remove();
+      for (const s of specs) {
+        const b = controls.banner(this.bannersEl, { tone: s.tone, icon: s.icon, text: s.text, actions: s.actions || [] });
+        b.el.dataset.banner = s.key.split(":")[0];
+        this.bannersEl.insertBefore(b.el, this.status.el);
       }
-    }
-    const key = `${specs.map(spec => `${spec.key}:${spec.text}`).join("\n")}|${language()}`;
-    if (this.drawnKeys.banners === key) return;
-    this.drawnKeys.banners = key;
-    for (const node of [...this.bannersEl.children]) if (node !== this.status.el) node.remove();
-    for (const spec of specs) {
-      const banner = controls.banner(this.bannersEl, { tone: spec.tone, icon: spec.icon, text: spec.text, actions: spec.actions || [] });
-      banner.el.dataset.banner = spec.key.split(":")[0];
-      this.bannersEl.insertBefore(banner.el, this.status.el);
-    }
+    });
   }
 
   sectionFor(mode) {
-    let section = this.sections.get(mode);
-    if (!section) {
-      section = kit.el(this.bodyEl, "div", `orbit-projects-mode orbit-projects-mode-${mode}`);
-      section.dataset.mode = mode;
-      this.sections.set(mode, section);
-    }
-    return section;
+    let sec = this.sections.get(mode);
+    if (!sec) { sec = kit.el(this.bodyEl, "div", `orbit-projects-mode orbit-projects-mode-${mode}`); sec.dataset.mode = mode; this.sections.set(mode, sec); }
+    return sec;
   }
-
-  panelFor(tab) {
-    let panel = this.panels.get(tab);
-    if (!panel) {
-      panel = new ListPanel(this, tab, this.sectionFor("list"));
-      this.panels.set(tab, panel);
-    }
-    return panel;
-  }
+  panelFor(tab) { return this.panels.get(tab) || (this.panels.set(tab, new ListPanel(this, tab, this.sectionFor("list"))), this.panels.get(tab)); }
 
   drawBody(mode, project) {
     if (mode !== this.shownMode) {
-      const leaving = this.shownMode;
-      this.shownMode = mode;
-      for (const [name, section] of this.sections) section.hidden = name !== mode;
+      const leaving = this.shownMode; this.shownMode = mode;
+      for (const [n, sec] of this.sections) sec.hidden = n !== mode;
       if (mode === "item") this.bodyEl.scrollTop = 0;
       else if (mode === "list" && leaving === "item") this.bodyEl.scrollTop = this.listScroll || 0;
     }
-    const section = this.sectionFor(mode);
-    section.hidden = false;
-    if (mode !== "item" && this.item) {
-      this.item.dispose();
-      this.item = null;
-    }
+    const sec = this.sectionFor(mode); sec.hidden = false;
+    if (mode !== "item" && this.item) { this.item.dispose(); this.item = null; }
     if (mode === "list") this.drawList();
-    else if (mode === "item") this.drawItem(section, project);
-    else if (mode === "connect") this.drawConnect(section);
-    else if (mode === "none") this.drawNone(section);
-    else this.drawIdentity(section);
+    else if (mode === "item") this.drawItem(sec, project);
+    else if (mode === "connect") this.drawConnect(sec);
+    else if (mode === "none") this.drawNone(sec);
+    else this.drawIdentity(sec);
   }
 
   drawList() {
     const tab = this.view.tab, panel = this.panelFor(tab);
-    for (const [kind, other] of this.panels) other.show(kind === tab);
-    if (tab === "published" && this.publishedStale && this.published && this.shownNow()) {
-      this.publishedStale = false;
-      void panel.loadNow({ quiet: true });
-    }
+    for (const [k, other] of this.panels) other.show(k === tab);
+    if (tab === "published" && this.publishedStale && this.published && this.shownNow()) { this.publishedStale = false; void panel.loadNow({ quiet: true }); }
     panel.update();
   }
 
-  drawItem(section, project) {
-    const number = this.detail.number;
-    if (!this.item || this.item.number !== number || this.item.repo !== project.repo) {
-      this.item?.dispose();
-      this.item = new ItemPanel(this, section, project, number);
-      this.item.update();
-      if (this.shownNow()) void this.item.load();
-      else this.itemWaiting = true;
+  drawItem(sec, project) {
+    if (!project) { this.detail = null; this.drawList(); return; }
+    const n = this.detail.number;
+    if (!this.item || this.item.number !== n || this.item.repo !== project.repo) {
+      this.item?.dispose(); this.item = new ItemPanel(this, sec, project, n); this.item.update();
+      if (this.shownNow()) void this.item.load(); else this.itemWaiting = true;
       return;
     }
-    if (this.itemWaiting && this.shownNow()) {
-      this.itemWaiting = false;
-      void this.item.load();
-    }
+    if (this.itemWaiting && this.shownNow()) { this.itemWaiting = false; void this.item.load(); }
     this.item.update();
   }
 
-  drawConnect(section) {
+  drawConnect(sec) {
     const plugin = this.plugin, actor = plugin.actor(), github = isGitHubCom(plugin.settings.apiBase);
-    const key = `${actor}|${plugin.settings.apiBase}|${language()}`;
-    if (this.drawnKeys.connect === key) return;
-    this.drawnKeys.connect = key;
-    section.replaceChildren();
-    const box = kit.empty(section, { icon: "plug", text: t("Connect GitHub to see this project's issues and pull requests and to review with your own account.") });
-    box.classList.add("orbit-projects-connect-state");
-    const actions = kit.el(box, "div", "orbit-projects-connect-actions");
-    this.connectButton = null;
-    if (github) {
-      this.connectButton = kit.button(actions, { label: actor ? t("Connect synced account (@{actor})", { actor }) : t("Connect automatically"), variant: "primary", onClick: () => { void this.connectAutomatically(); } });
-      this.connectButton.dataset.action = "connect-auto";
-      kit.button(actions, { label: t("Other ways\u2026"), variant: "quiet", onClick: () => plugin.openConnect() }).dataset.action = "connect";
-    } else {
-      kit.button(actions, { label: t("Connect GitHub\u2026"), variant: "primary", onClick: () => plugin.openConnect() }).dataset.action = "connect";
-    }
-    const hint = statusLine(box);
-    hint.el.dataset.role = "connect-hint";
-    this.connectHint = hint;
-    if (!github) return;
-    void Promise.resolve(plugin.probeLocalSources()).then(probe => {
-      if (!hint.el.isConnected || !probe?.available || hint.el.dataset.tone === "error" || plugin.settings.source) return;
-      hint.set(actor ? t("Detected local Git/GitHub CLI credentials for @{actor} \u2014 click to enable in one step.", { actor }) : t("Detected local Git/GitHub CLI credentials on this device \u2014 click to enable in one step."));
-    }, () => null);
-  }
-
-  drawNone(section) {
-    const plugin = this.plugin, maintainer = plugin.isMaintainer();
-    const key = `${maintainer ? 1 : 0}|${language()}`;
-    if (this.drawnKeys.none === key) return;
-    this.drawnKeys.none = key;
-    section.replaceChildren();
-    if (!maintainer) {
-      kit.empty(section, { icon: VIEW_ICON, text: t("No project folder is bound to a repository yet. Maintainers bind them in the Orbit Projects settings.") });
-      return;
-    }
-    const box = kit.empty(section, {
-      icon: VIEW_ICON,
-      text: t("No project folder is bound to a repository yet. Bind a vault folder to its GitHub repository to start reviewing pull requests and tracking issues."),
-      action: { label: t("Bind GitHub repository\u2026"), icon: "git-branch", variant: "primary", onClick: () => plugin.openBindModal() },
+    parts.onceKey(this.drawnKeys, "connect", `${actor}|${plugin.settings.apiBase}|${language()}`, sec, () => {
+      const box = kit.empty(sec, { icon: "plug", text: t("Connect GitHub to see this project's issues and pull requests and to review with your own account.") });
+      box.classList.add("orbit-projects-connect-state");
+      const actions = kit.el(box, "div", "orbit-projects-connect-actions op-wrap op-center");
+      this.connectButton = null;
+      if (github) {
+        this.connectButton = kit.button(actions, { label: actor ? t("Connect synced account (@{actor})", { actor }) : t("Connect automatically"), variant: "primary", onClick: () => { void this.connectAutomatically(); } });
+        this.connectButton.dataset.action = "connect-auto";
+        kit.button(actions, { label: t("Other ways\u2026"), variant: "quiet", onClick: () => plugin.openConnect() }).dataset.action = "connect";
+      } else kit.button(actions, { label: t("Connect GitHub\u2026"), variant: "primary", onClick: () => plugin.openConnect() }).dataset.action = "connect";
+      const hint = statusLine(box); hint.el.dataset.role = "connect-hint"; this.connectHint = hint;
+      if (github) void Promise.resolve(plugin.probeLocalSources()).then(p => { if (hint.el.isConnected && p?.available && hint.el.dataset.tone !== "error" && !plugin.settings.source) hint.set(actor ? t("Detected local Git/GitHub CLI credentials for @{actor} \u2014 click to enable in one step.", { actor }) : t("Detected local Git/GitHub CLI credentials on this device \u2014 click to enable in one step.")); }, () => null);
     });
-    const bind = box.querySelector("button");
-    if (bind) bind.dataset.action = "bind";
   }
 
-  drawIdentity(section) {
-    const problem = this.plugin.identityProblem();
-    const key = `${problem}|${language()}`;
-    if (this.drawnKeys.identity === key) return;
-    this.drawnKeys.identity = key;
-    section.replaceChildren();
-    if (!problem) {
-      kit.empty(section, { icon: "user-round", text: t("Waiting for Orbit Identity before connecting or publishing.") });
-      return;
-    }
-    const box = kit.empty(section, { icon: "user-round-x", text: problem, action: { label: t("Open Identity status"), icon: "user-round", onClick: () => this.plugin.openIdentityStatus() } });
-    const open = box.querySelector("button");
-    if (open) open.dataset.action = "identity-status";
+  drawNone(sec) {
+    const plugin = this.plugin, m = plugin.isMaintainer();
+    parts.onceKey(this.drawnKeys, "none", `${m ? 1 : 0}|${language()}`, sec, () => {
+      if (!m) { kit.empty(sec, { icon: VIEW_ICON, text: t("No project folder is bound to a repository yet. Maintainers bind them in the Orbit Projects settings.") }); return; }
+      const box = kit.empty(sec, { icon: VIEW_ICON, text: t("No project folder is bound to a repository yet. Bind a vault folder to its GitHub repository to start reviewing pull requests and tracking issues."), action: { label: t("Bind GitHub repository\u2026"), icon: "git-branch", variant: "primary", onClick: () => plugin.openBindModal() } });
+      parts.markAction(box, "bind");
+      void __orbitUse("orbit-projects/src/bindings.js").suggestBindings(this.app, plugin.projectsMap).then(list => {
+        if (!box.isConnected || !list.length) return;
+        const row = kit.el(box, "div", "op-wrap op-center");
+        for (const s of list.slice(0, 4)) kit.button(row, { label: `${s.folder} \u2192 ${s.repo}`, size: "small", variant: "quiet", onClick: () => plugin.openBindModal({ folder: s.folder, repo: s.repo }) });
+      }).catch(() => null);
+    });
+  }
+
+  drawIdentity(sec) {
+    const prob = this.plugin.identityProblem();
+    parts.onceKey(this.drawnKeys, "identity", `${prob}|${language()}`, sec, () => {
+      if (!prob) kit.empty(sec, { icon: "user-round", text: t("Waiting for Orbit Identity before connecting or publishing.") });
+      else parts.markAction(kit.empty(sec, { icon: "user-round-x", text: prob, action: { label: t("Open Identity status"), icon: "user-round", onClick: () => this.plugin.openIdentityStatus() } }), "identity-status");
+    });
   }
 
   drawFreshness(mode) {
@@ -14960,310 +13338,399 @@ class ProjectsView extends ItemView {
     if (mode === "identity") next = { state: "waiting", text: t("Waiting for Orbit Identity\u2026") };
     else if (mode !== "list" && mode !== "item") next = { state: "fresh", at: undefined };
     else {
-      const status = this.data().status();
-      const shown = mode === "item" ? this.item?.status() : this.panels.get(this.view.tab)?.status();
-      if (status.offline) next = { state: "offline" };
-      else if (status.blockedUntil > Date.now()) next = { state: "limited", text: t("Request limit reached until {time}", { time: new Date(status.blockedUntil).toLocaleTimeString() }) };
-      else if (shown?.busy) next = { state: "loading" };
-      else if (shown?.error) next = { state: "error" };
-      else if (shown?.fetchedAt) next = { state: Date.now() - shown.fetchedAt > parts.STALE_AFTER_MS ? "stale" : "fresh", at: shown.fetchedAt };
-      else next = { state: "fresh", at: undefined };
+      const s = this.data().status(), shown = mode === "item" ? this.item?.status() : this.panels.get(this.view.tab)?.status();
+      next = s.offline ? { state: "offline" } : s.blockedUntil > Date.now() ? { state: "limited", text: t("Request limit reached until {time}", { time: new Date(s.blockedUntil).toLocaleTimeString() }) } : shown?.busy ? { state: "loading" } : shown?.error ? { state: "error" } : shown?.fetchedAt ? { state: Date.now() - shown.fetchedAt > parts.STALE_AFTER_MS ? "stale" : "fresh", at: shown.fetchedAt } : { state: "fresh", at: undefined };
     }
     const key = `${next.state}|${next.at || ""}|${next.text || ""}`;
-    if (this.drawnKeys.freshness !== key) {
-      this.drawnKeys.freshness = key;
-      this.freshness.set(next);
+    parts.onceKey(this.drawnKeys, "freshness", key, null, () => this.freshness.set(next));
+    if (mode === "item" && this.item && (this.drawnKeys.itemFreshness !== key || this.drawnKeys.itemFreshnessOf !== this.item)) {
+      this.drawnKeys.itemFreshness = key; this.drawnKeys.itemFreshnessOf = this.item; this.item.freshness.set(next);
     }
-    if (mode !== "item" || !this.item || (this.drawnKeys.itemFreshness === key && this.drawnKeys.itemFreshnessOf === this.item)) return;
-    this.drawnKeys.itemFreshness = key;
-    this.drawnKeys.itemFreshnessOf = this.item;
-    this.item.freshness.set(next);
   }
 
-  onChanged(detail) {
-    const { reason = "", keys = [] } = detail && typeof detail === "object" ? detail : {};
+  onChanged(d) {
+    const { reason = "", keys = [] } = d && typeof d === "object" ? d : {};
     if (this.closed || IGNORED_REASONS.has(reason)) return;
-    if (this.builtLanguage !== language()) {
-      this.relabel();
-      return;
-    }
-    const project = this.current();
-    if (reason === "lists" || reason === "items" || reason === "links" || reason === "repos") {
-      const repo = lower(project?.repo);
-      const touches = !project || !keys.length || keys.some(key => key === repo || key.startsWith(`${repo}|`) || key.startsWith(`${repo}#`));
-      if (!touches) return;
+    if (this.builtLanguage !== language()) { this.relabel(); return; }
+    const p = this.current();
+    if (["lists", "items", "links", "repos"].includes(reason)) {
+      const r = lower(p?.repo);
+      if (p && keys.length && !keys.some(k => k === r || k.startsWith(`${r}|`) || k.startsWith(`${r}#`))) return;
     }
     if (!reason || reason === "lists" || reason === "published" || reason === "bindings") this.publishedStale = true;
     if (reason === "links") this.item?.forgetLinks();
-    if (reason === "connection" && this.data().connected()) this.retryFailedLoads();
+    if (reason === "connection" && this.data().connected()) {
+      for (const panel of this.panels.values()) if (panel.load.snapshot.phase === "error") panel.requestedKey = "";
+      if (this.item?.loader.snapshot.phase === "error") this.itemWaiting = true;
+    }
     this.invalidate();
-  }
-
-  retryFailedLoads() {
-    for (const panel of this.panels.values()) if (panel.load.snapshot.phase === "error") panel.requestedKey = "";
-    if (this.item?.loader.snapshot.phase === "error") this.itemWaiting = true;
   }
 
   onWindowFocus() {
     if (this.closed) return;
-    const mode = this.mode();
-    const shown = mode === "item" ? this.item?.status() : mode === "list" ? this.panels.get(this.view.tab)?.status() : null;
-    if (!shown || (shown.fetchedAt && Date.now() - shown.fetchedAt < REVALIDATE_AFTER_MS)) return;
-    void this.revalidate({ quiet: true });
+    const mode = this.mode(), shown = mode === "item" ? this.item?.status() : mode === "list" ? this.panels.get(this.view.tab)?.status() : null;
+    if (shown && (!shown.fetchedAt || Date.now() - shown.fetchedAt >= REVALIDATE_AFTER_MS)) void this.revalidate({ quiet: true });
   }
-
-  onOnline() {
-    if (!this.closed) void this.revalidate({ quiet: true });
-  }
+  onOnline() { if (!this.closed) void this.revalidate({ quiet: true }); }
 
   onNoteChange(file, oldPath) {
     if (typeof file?.path === "string") this.publishedMemo.delete(file.path);
     if (typeof oldPath === "string") this.publishedMemo.delete(oldPath);
-    if (this.closed || this.view.tab !== "published" || this.detail) return;
-    const project = this.current();
-    if (!project) return;
-    const inProject = path => typeof path === "string" && path.endsWith(".md") && this.plugin.projectOf(path)?.id === project.id;
-    const record = path => typeof path === "string" && path.endsWith(".json") && publications().isPublicationPath(path);
-    if (!inProject(file?.path) && !inProject(oldPath) && !record(file?.path) && !record(oldPath)) return;
+    const p = !this.closed && this.view.tab === "published" && !this.detail ? this.current() : null;
+    if (!p) return;
+    const hit = x => typeof x === "string" && ((x.endsWith(".md") && this.plugin.projectOf(x)?.id === p.id) || (x.endsWith(".json") && publications().isPublicationPath(x)));
+    if (!hit(file?.path) && !hit(oldPath)) return;
     const win = this.contentEl.ownerDocument.defaultView;
     win.clearTimeout(this.publishedTimer);
-    this.publishedTimer = win.setTimeout(() => {
-      this.publishedTimer = null;
-      this.publishedStale = true;
-      this.invalidate();
-    }, PUBLISHED_RESCAN_DELAY_MS);
+    this.publishedTimer = win.setTimeout(() => { this.publishedTimer = null; this.publishedStale = true; this.invalidate(); }, PUBLISHED_RESCAN_DELAY_MS);
   }
 
-  onContentClick(event) {
-    const link = event.target?.closest?.("a.external-link");
-    if (!link || !this.contentEl.contains(link)) return;
-    event.preventDefault();
-    this.openExternal(link.getAttribute("href"));
+  onContentClick(e) {
+    const pre = e.target?.closest?.(".orbit-projects-html pre");
+    if (pre && this.contentEl.contains(pre) && !e.target?.closest?.("a")) { void this.copyText(pre.textContent || "", t("Link copied.")); return; }
+    const link = e.target?.closest?.("a.external-link");
+    if (link && this.contentEl.contains(link)) { e.preventDefault(); this.openExternal(link.getAttribute("href")); }
   }
 
-  onKeydown(event) {
-    if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey) return;
-    const typing = event.target?.closest?.("input, textarea, select, [contenteditable='true'], .orbit-ui-composer");
+  onKeydown(e) {
+    if (e.defaultPrevented || e.isComposing || e.metaKey || e.ctrlKey) return;
+    const typing = e.target?.closest?.("input, textarea, select, [contenteditable='true'], .orbit-ui-composer");
     if (this.detail) {
-      if ((event.key === "Escape" && !typing) || (event.key === "ArrowLeft" && event.altKey)) {
-        event.preventDefault();
-        this.closeDetail();
+      if ((e.key === "Escape" && !typing) || (e.key === "ArrowLeft" && e.altKey)) { e.preventDefault(); this.closeDetail(); }
+      else if (!typing && !e.altKey && !e.shiftKey) {
+        if (e.key === "c") { e.preventDefault(); this.item?.composer?.focus?.(); }
+        else if (e.key === "r") { e.preventDefault(); void this.refresh(true); }
+        else if (e.key === "x") { e.preventDefault(); this.openExternal(this.item?.url()); }
       }
       return;
     }
-    if (typing || event.altKey || event.shiftKey) return;
-    if (event.key === "/") {
-      event.preventDefault();
-      this.search.input.focus();
-    } else if (event.key === "r") {
-      event.preventDefault();
-      void this.refresh(true);
+    if (typing || e.altKey || e.shiftKey) return;
+    if (e.key === "/") { e.preventDefault(); this.search.input.focus(); }
+    else if (e.key === "r") { e.preventDefault(); void this.refresh(true); }
+    else if ("123".includes(e.key)) { e.preventDefault(); this.pick({ tab: TAB_IDS[+e.key - 1] }); }
+    else if (e.key === "m" && this.view.tab !== "published") { e.preventDefault(); this.pick({ scope: this.view.scope === "mine" ? "everyone" : "mine" }); }
+    else if (e.key === "j" || e.key === "k") {
+      const rows = [...(this.panels.get(this.view.tab)?.rowsEl.querySelectorAll(".orbit-projects-row") || [])];
+      const cur = rows.indexOf(this.contentEl.ownerDocument.activeElement?.closest?.(".orbit-projects-row"));
+      const next = rows[e.key === "j" ? Math.min(rows.length - 1, cur + 1) : Math.max(0, cur - 1)];
+      if (next) { e.preventDefault(); next.focus?.(); }
     }
   }
 
   revalidate({ quiet = false, force = false } = {}) {
     if (this.closed) return Promise.resolve(null);
     const mode = this.mode();
-    if (mode === "item") return this.item ? this.item.load({ quiet, force }) : Promise.resolve(null);
-    if (mode !== "list") return Promise.resolve(null);
-    return this.panelFor(this.view.tab).loadNow({ quiet, force });
+    return mode === "item" ? (this.item ? this.item.load({ quiet, force }) : Promise.resolve(null)) : mode === "list" ? this.panelFor(this.view.tab).loadNow({ quiet, force }) : Promise.resolve(null);
   }
-
-  refresh(force = false) {
-    return this.revalidate({ force: Boolean(force) });
-  }
+  refresh(force = false) { return this.revalidate({ force: Boolean(force) }); }
 
   show({ project, number } = {}) {
-    const changedProject = typeof project === "string" && Boolean(project) && project !== this.current()?.id;
-    if (typeof project === "string" && project) {
-      this.view.project = project;
-      this.rememberProject(project);
-    }
+    const changed = typeof project === "string" && Boolean(project) && project !== this.current()?.id;
+    if (typeof project === "string" && project) { this.view.project = project; this.rememberProject(project); }
     if (Number.isInteger(number)) this.detail = { number };
-    else if (number === null || changedProject) this.detail = null;
+    else if (number === null || changed) this.detail = null;
     this.invalidate();
   }
-
-  openItem(number) {
-    if (!Number.isInteger(number)) return;
-    if (!this.detail) this.listScroll = this.bodyEl?.scrollTop || 0;
-    this.detail = { number };
-    this.invalidate();
-  }
-
+  openItem(n) { if (Number.isInteger(n)) { if (!this.detail) this.listScroll = this.bodyEl?.scrollTop || 0; this.detail = { number: n }; this.invalidate(); } }
   closeDetail() {
-    const number = this.detail?.number;
-    this.detail = null;
-    this.focusAfterDraw = Number.isInteger(number) ? String(number) : null;
-    this.invalidate();
-    const panel = this.panels.get(this.view.tab);
-    const fetchedAt = panel?.status().fetchedAt || 0;
-    if (panel && (!fetchedAt || Date.now() - fetchedAt >= REVALIDATE_AFTER_MS)) void panel.loadNow({ quiet: true });
+    const n = this.detail?.number;
+    this.detail = null; this.focusAfterDraw = Number.isInteger(n) ? String(n) : null; this.invalidate();
+    const p = this.panels.get(this.view.tab), at = p?.status().fetchedAt || 0;
+    if (p && (!at || Date.now() - at >= REVALIDATE_AFTER_MS)) void p.loadNow({ quiet: true });
   }
-
   pick(patch = {}) {
     const next = { ...this.view };
     if (typeof patch.project === "string" && patch.project) next.project = patch.project;
     if (patch.tab) next.tab = valid(TAB_IDS, patch.tab, next.tab);
     if (patch.state) next.state = valid(STATES, patch.state, next.state);
     if (patch.scope) next.scope = valid(SCOPES, patch.scope, next.scope);
-    const projectChanged = next.project !== (this.current()?.id || "");
+    const changed = next.project !== (this.current()?.id || "");
     Object.assign(this.view, next);
-    if (projectChanged) {
-      this.rememberProject(next.project);
-      this.detail = null;
-      this.publishedStale = true;
-    }
+    if (changed) { this.rememberProject(next.project); this.detail = null; this.publishedStale = true; }
     this.app.workspace.requestSaveLayout?.();
     this.invalidate();
   }
-
-  setFilter(text, { input = false } = {}) {
-    this.view.filter = String(text ?? "");
-    if (input) this.search.set(this.view.filter);
-    this.invalidate();
-  }
+  setFilter(text, { input = false } = {}) { this.view.filter = String(text ?? ""); if (input) this.search.set(this.view.filter); this.invalidate(); }
 
   connectAutomatically() {
     if (this.connecting) return this.connecting;
-    const hint = this.connectHint;
+    const hint = this.connectHint, plugin = this.plugin;
     const work = async () => {
       hint?.set(t("Checking with GitHub\u2026"));
-      try {
-        await this.plugin.connect({ source: "auto" });
-        hint?.clear();
-      } catch (error) {
-        hint?.set(error?.message || t("GitHub could not be reached."), { tone: "error" });
-        if (error?.code === "actor-mismatch") this.plugin.openConnect();
-      }
+      try { await plugin.connect({ source: "auto" }); hint?.clear(); }
+      catch (e) { hint?.set(e?.message || t("GitHub could not be reached."), { tone: "error" }); if (e?.code === "actor-mismatch") plugin.openConnect(); }
     };
-    const control = this.connectButton?.isConnected ? this.connectButton : null;
-    this.connecting = runBusy(control, work, { deadlineMs: CONNECT_DEADLINE_MS }).catch(error => {
-      hint?.set(error?.message || t("GitHub could not be reached."), { tone: "error" });
-    }).finally(() => { this.connecting = null; });
-    return this.connecting;
+    return (this.connecting = runBusy(this.connectButton?.isConnected ? this.connectButton : null, work, { deadlineMs: CONNECT_DEADLINE_MS }).catch(e => { hint?.set(e?.message || t("GitHub could not be reached."), { tone: "error" }); }).finally(() => { this.connecting = null; }));
   }
 
-  createTask(entity) {
-    const project = this.current();
-    if (!project || !entity) return Promise.resolve(null);
-    return this.plugin.run(() => this.plugin.createTask(project, entity));
-  }
-
-  copyText(text, done) {
-    const win = this.contentEl.ownerDocument.defaultView;
-    return parts.copyText(win, text).then(copied => {
-      if (this.closed) return copied;
-      this.status.set(copied ? done : t("The link could not be copied."), { tone: copied ? "success" : "error", clearAfterMs: STATUS_CLEAR_MS });
-      return copied;
-    });
-  }
-
-  copyLink(url) {
-    if (!url) return Promise.resolve(false);
-    return this.copyText(url, t("Link copied."));
-  }
-
-  openExternal(href) {
-    return parts.openExternal(this.contentEl.ownerDocument.defaultView, href);
-  }
-
-  openNote(file) {
-    if (file instanceof TFile) void this.app.workspace.getLeaf(false)?.openFile(file);
-  }
-
-  openNew(kind) {
-    const project = this.current();
-    if (!project) return;
-    this.openExternal(`${parts.webBase(this.plugin.settings.apiBase)}/${project.repo}/${kind === "pull" ? "compare" : "issues/new"}`);
-  }
-
-  revealFolder(project) {
-    const folder = this.app.vault.getAbstractFileByPath(project.folder);
-    const explorer = this.app.workspace.getLeavesOfType("file-explorer")[0];
-    if (folder && typeof explorer?.view?.revealInFolder === "function") {
-      explorer.view.revealInFolder(folder);
-      void this.app.workspace.revealLeaf(explorer);
-    }
-  }
+  createTask(e) { const p = this.current(); return p && e ? this.plugin.run(() => this.plugin.createTask(p, e)) : Promise.resolve(null); }
+  copyText(text, done) { return parts.copyText(this.contentEl.ownerDocument.defaultView, text).then(ok => { if (!this.closed) this.status.set(ok ? done : t("The link could not be copied."), { tone: ok ? "success" : "error", clearAfterMs: STATUS_CLEAR_MS }); return ok; }); }
+  copyLink(url) { return url ? this.copyText(url, t("Link copied.")) : Promise.resolve(false); }
+  openExternal(href) { return parts.openExternal(this.contentEl.ownerDocument.defaultView, href); }
+  openNote(file) { if (file instanceof TFile) void this.app.workspace.getLeaf(false)?.openFile(file); }
+  openNew(kind) { const p = this.current(); if (p) this.openExternal(`${parts.webBase(this.plugin.settings.apiBase)}/${p.repo}/${kind === "pull" ? "compare" : "issues/new"}`); }
+  revealFolder(p) { const f = this.app.vault.getAbstractFileByPath(p.folder), ex = this.app.workspace.getLeavesOfType("file-explorer")[0]; if (f && typeof ex?.view?.revealInFolder === "function") { ex.view.revealInFolder(f); void this.app.workspace.revealLeaf(ex); } }
 
   openActions(event) {
-    const plugin = this.plugin, project = this.current();
-    const menu = new Menu();
-    const add = (title, icon, run) => menu.addItem(item => item.setTitle(title).setIcon(icon).onClick(run));
-    if (project) {
-      const repoUrl = `${parts.webBase(plugin.settings.apiBase)}/${project.repo}`;
-      add(t("Open on GitHub"), "external-link", () => this.openExternal(repoUrl));
-      add(t("Copy repository link"), "link", () => { void this.copyLink(repoUrl); });
-      if (!project.broken) add(t("Show the project folder"), "folder", () => this.revealFolder(project));
-    }
-    add(t("Connect GitHub\u2026"), "plug", () => plugin.openConnect());
-    if (plugin.isMaintainer()) {
-      menu.addSeparator?.();
-      if (project) add(t("Edit repository binding\u2026"), "git-branch", () => plugin.openBindModal({ existing: project }));
-      add(t("Bind GitHub repository\u2026"), "git-branch", () => plugin.openBindModal());
-    }
-    const anchor = event?.currentTarget || event?.target;
-    const box = anchor?.getBoundingClientRect?.();
-    if (box && typeof menu.showAtPosition === "function") menu.showAtPosition({ x: box.left, y: box.bottom });
-    else menu.showAtMouseEvent?.(event);
+    const plugin = this.plugin, p = this.current(), url = p ? `${parts.webBase(plugin.settings.apiBase)}/${p.repo}` : "";
+    const items = [];
+    if (p) { items.push([t("Open on GitHub"), "external-link", () => this.openExternal(url)], [t("Copy repository link"), "link", () => { void this.copyLink(url); }]); if (!p.broken) items.push([t("Show the project folder"), "folder", () => this.revealFolder(p)]); }
+    items.push([t("Connect GitHub\u2026"), "plug", () => plugin.openConnect()]);
+    if (plugin.isMaintainer()) { items.push("-"); if (p) items.push([t("Edit repository binding\u2026"), "git-branch", () => plugin.openBindModal({ existing: p })]); items.push([t("Bind GitHub repository\u2026"), "git-branch", () => plugin.openBindModal()]); }
+    parts.popupMenu(event, items);
   }
 
   async loadPublished(project) {
     const folder = this.app.vault.getAbstractFileByPath(project.folder), files = [];
-    if (folder instanceof TFolder) Vault.recurseChildren(folder, file => { if (file instanceof TFile && file.extension === "md") files.push(file); });
-    const open = new Set((this.data().list({ repo: project.repo, kind: "pulls", state: "open" }).items || []).map(pull => pull.number));
-    const repoLow = project.repo.toLowerCase();
-    const rows = [], seenPaths = new Set();
+    if (folder instanceof TFolder) Vault.recurseChildren(folder, f => { if (f instanceof TFile && f.extension === "md") files.push(f); });
+    const open = new Set((this.data().list({ repo: project.repo, kind: "pulls", state: "open" }).items || []).map(p => p.number));
+    const repoLow = project.repo.toLowerCase(), rows = [], seenPaths = new Set();
     let records = new Map();
     try { records = await publications().latestPublications(this.plugin); } catch { records = new Map(); }
     for (const file of files) {
-      const record = records.get(file.path) || null;
-      const rawProp = record ? `record:${record.id}` : this.plugin.frontmatterOf(file)?.[PROPERTY];
+      const rec = records.get(file.path) || null, rawProp = rec ? `record:${rec.id}` : this.plugin.frontmatterOf(file)?.[PROPERTY];
       if (!rawProp || typeof rawProp !== "string") continue;
-      const stat = file.stat;
-      const hasStat = Boolean(stat && Number.isFinite(stat.mtime) && Number.isFinite(stat.size));
-      const prev = this.publishedMemo.get(file.path);
-      if (hasStat && prev && prev.hasStat && prev.mtime === stat.mtime && prev.size === stat.size && prev.rawProp === rawProp) {
-        if (!prev.info) continue;
-        seenPaths.add(file.path);
-        rows.push({ file, info: prev.info, changed: prev.changed, open: prev.repoLow === repoLow && open.has(prev.info.pr) });
+      const st = file.stat, hasStat = Boolean(st && Number.isFinite(st.mtime) && Number.isFinite(st.size)), prev = this.publishedMemo.get(file.path);
+      if (hasStat && prev?.hasStat && prev.mtime === st.mtime && prev.size === st.size && prev.rawProp === rawProp) {
+        if (prev.info) { seenPaths.add(file.path); rows.push({ file, info: prev.info, changed: prev.changed, open: prev.repoLow === repoLow && open.has(prev.info.pr) }); }
         continue;
       }
-      const info = prev && prev.rawProp === rawProp ? prev.info : record ? publications().publicationInfo(record) : parsePublished(rawProp);
-      if (!info) {
-        if (hasStat) this.publishedMemo.set(file.path, { hasStat: true, mtime: stat.mtime, size: stat.size, raw: null, rawProp, info: null, repoLow: "", publishedHash: "", changed: false });
-        continue;
-      }
+      const info = prev?.rawProp === rawProp ? prev.info : rec ? publications().publicationInfo(rec) : parsePublished(rawProp);
+      if (!info) { if (hasStat) this.publishedMemo.set(file.path, { hasStat: true, mtime: st.mtime, size: st.size, raw: null, rawProp, info: null, repoLow: "", publishedHash: "", changed: false }); continue; }
       seenPaths.add(file.path);
       const infoRepoLow = info.repo.toLowerCase();
       let changed = true;
       try {
         const raw = await this.app.vault.cachedRead(file);
         if (!hasStat && prev && !prev.hasStat && prev.raw === raw && prev.publishedHash === info.hash) changed = prev.changed;
-        else {
-          changed = textHash(prepare(raw).text) !== info.hash;
-          this.publishedMemo.set(file.path, { hasStat, mtime: hasStat ? stat.mtime : 0, size: hasStat ? stat.size : 0, raw: hasStat ? null : raw, rawProp, info, repoLow: infoRepoLow, publishedHash: info.hash, changed });
-        }
-      } catch {
-        changed = true;
-      }
+        else { changed = textHash(prepare(raw).text) !== info.hash; this.publishedMemo.set(file.path, { hasStat, mtime: hasStat ? st.mtime : 0, size: hasStat ? st.size : 0, raw: hasStat ? null : raw, rawProp, info, repoLow: infoRepoLow, publishedHash: info.hash, changed }); }
+      } catch { changed = true; }
       rows.push({ file, info, changed, open: infoRepoLow === repoLow && open.has(info.pr) });
     }
-    if (this.publishedMemo.size > seenPaths.size + 64) {
-      for (const key of this.publishedMemo.keys()) if (!seenPaths.has(key)) this.publishedMemo.delete(key);
-    }
-    rows.sort((a, b) => PATH_COLLATOR.compare(a.file.path, b.file.path));
-    const previous = this.published;
-    const same = previous?.project === project.id && previous.rows.length === rows.length
-      && previous.rows.every((row, index) => row.file === rows[index].file && row.info === rows[index].info && row.changed === rows[index].changed && row.open === rows[index].open);
-    if (!same) this.published = { project: project.id, rows, at: Date.now() };
-    else previous.at = Date.now();
-    return this.published;
+    for (const p of [...this.publishedMemo.keys()]) if (!seenPaths.has(p) && this.plugin.projectOf(p)?.id === project.id) this.publishedMemo.delete(p);
+    rows.sort((a, b) => Number(b.changed) - Number(a.changed) || PATH_COLLATOR.compare(a.file.path, b.file.path));
+    this.published = { project: project.id, rows, at: Date.now() };
   }
 }
 
-module.exports = { LIST_POLL_INTERVAL_MS, PUBLISHED_RESCAN_DELAY_MS, STATUS_CLEAR_MS, CONNECT_DEADLINE_MS, VIEW_PREFS_STORAGE_PREFIX, VIEW_PREFS_VERSION, ProjectsView };
+module.exports = { VIEW_TYPE, VIEW_ICON, VIEW_PREFS_STORAGE_PREFIX, VIEW_PREFS_VERSION, LIST_POLL_INTERVAL_MS, PUBLISHED_RESCAN_DELAY_MS, ProjectsView };
+
+},
+"orbit-projects/src/bindings.js": (module, exports) => {
+"use strict";
+const { agentFolderOf } = __orbitUse("orbit-core/collab/vault-paths.js");
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+
+const SCHEMA = 1, FILE = "projects.json", MAX_PROJECTS = 50, MAX_BYTES = 16 * 1024;
+const ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
+const REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
+const UNSAFE = /[\\:*?"<>|#^[\]\u0000-\u001f\u007f]/;
+const FORBIDDEN = new Set(["archive", "store", "private"]);
+const plain = v => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+const byteLen = s => new TextEncoder().encode(s).length;
+
+const safeFolder = f => typeof f === "string" && Boolean(f) && f.length <= 512 && f === f.trim() && !UNSAFE.test(f) && f.split("/").every(p => p && p === p.trim() && !p.startsWith(".")) && !FORBIDDEN.has(agentFolderOf(f));
+const safeDocs = d => typeof d === "string" && Boolean(d) && d.length <= 200 && !UNSAFE.test(d) && d.split("/").every(p => p && p === p.trim() && !p.startsWith("."));
+
+function validate(value) {
+  if (!plain(value) || value.schema !== SCHEMA || !plain(value.projects)) throw new Error(t("The projects file needs schema 1 and a projects object."));
+  const ids = Object.keys(value.projects);
+  if (ids.length > MAX_PROJECTS) throw new Error(t("At most {count} projects can be bound.", { count: MAX_PROJECTS }));
+  const projects = {}, seen = new Set();
+  for (const id of ids.sort()) {
+    const v = value.projects[id];
+    if (!ID.test(id)) throw new Error(t("Project id \"{id}\" must be 1 to 40 lowercase letters, digits and hyphens.", { id: String(id).slice(0, 60) }));
+    if (!plain(v)) throw new Error(t("Project {id} must be an object.", { id }));
+    const name = typeof v.name === "string" ? v.name.trim() : "";
+    if (!name || name.length > 60) throw new Error(t("Project {id} needs a name of 1 to 60 characters.", { id }));
+    if (!safeFolder(v.folder)) throw new Error(t("Project {id} needs a vault folder outside Archive, hidden folders and the collaboration store.", { id }));
+    if (typeof v.repo !== "string" || !REPO.test(v.repo) || /\/\.{1,2}$/.test(v.repo)) throw new Error(t("Project {id} needs a repository as owner/name.", { id }));
+    if (v.docs !== undefined && !safeDocs(v.docs)) throw new Error(t("Project {id} has an invalid repository folder for published pages.", { id }));
+    const low = v.folder.toLowerCase();
+    if (seen.has(low)) throw new Error(t("Two projects bind the same folder."));
+    seen.add(low);
+    projects[id] = { name, folder: v.folder, repo: v.repo, ...(v.docs !== undefined ? { docs: v.docs } : {}) };
+  }
+  if (byteLen(serialize({ projects }, false)) > MAX_BYTES) throw new Error(t("The projects file is larger than 16 KiB."));
+  return { schema: SCHEMA, projects };
+}
+
+function serialize(value, check = true) {
+  const projects = check ? validate({ schema: SCHEMA, projects: value?.projects }).projects : value.projects;
+  return `${JSON.stringify({ schema: SCHEMA, projects: Object.fromEntries(Object.keys(projects).sort().map(id => [id, projects[id]])) }, null, 2)}\n`;
+}
+
+function parse(text) {
+  if (text === null || text === undefined) return { projects: {}, problem: null };
+  try {
+    if (typeof text !== "string" || byteLen(text) > MAX_BYTES) throw new Error(t("The projects file is larger than 16 KiB."));
+    return { projects: validate(JSON.parse(text)).projects, problem: null };
+  } catch (e) { return { projects: {}, problem: e instanceof SyntaxError ? t("The projects file is not valid JSON.") : e.message }; }
+}
+
+const compiled = new WeakMap();
+function projectOf(projects, vaultPath) {
+  if (typeof vaultPath !== "string" || !vaultPath || !plain(projects)) return null;
+  let map = compiled.get(projects);
+  if (!map) {
+    map = new Map();
+    for (const [id, p] of Object.entries(projects)) {
+      if (typeof p?.folder !== "string" || !p.folder) continue;
+      const low = p.folder.toLowerCase(), root = low.split("/")[0];
+      (map.get(root) || (map.set(root, []), map.get(root))).push({ low, prefix: `${low}/`, len: low.length, res: { id, ...p } });
+    }
+    for (const b of map.values()) b.sort((a, b2) => b2.len - a.len);
+    compiled.set(projects, map);
+  }
+  const low = vaultPath.toLowerCase(), bucket = map.get(low.split("/")[0]);
+  return bucket?.find(e => low === e.low || low.startsWith(e.prefix))?.res || null;
+}
+
+function normalizeRepoInput(value) {
+  const raw = String(value || "").trim();
+  if (!raw) return "";
+  try { if (/^https?:\/\//i.test(raw)) { const p = new URL(raw).pathname.split("/").filter(Boolean); if (p.length >= 2) return `${p[0]}/${p[1].replace(/\.git$/i, "")}`; } } catch {}
+  return raw.replace(/^\/+|\/+$/g, "").replace(/\.git$/i, "");
+}
+
+function suggestId(src, existing = {}, fbRepo = "") {
+  let base = "project";
+  for (const raw of [String(src || "").split("/").filter(Boolean).pop() || "", String(fbRepo || "").split("/").filter(Boolean).pop() || "", String(src || "")]) {
+    const slug = raw.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 36).replace(/-+$/, "");
+    if (slug && ID.test(slug)) { base = slug; break; }
+  }
+  if (!plain(existing) || !Object.hasOwn(existing, base)) return base;
+  for (let n = 2; n <= MAX_PROJECTS + 2; n++) { const next = `${base.slice(0, 39 - String(n).length)}-${n}`; if (ID.test(next) && !Object.hasOwn(existing, next)) return next; }
+  return base;
+}
+
+function renameFolder(projects, from, to) {
+  if (typeof from !== "string" || typeof to !== "string" || !from || !to || from === to) return null;
+  let changed = false;
+  const next = {};
+  for (const [id, p] of Object.entries(projects || {})) {
+    const inside = p.folder === from || p.folder.startsWith(`${from}/`);
+    next[id] = inside ? { ...p, folder: to + p.folder.slice(from.length) } : p;
+    changed ||= inside;
+  }
+  return changed ? next : null;
+}
+
+const suggestBindings = (app, existing = {}) => __orbitUse("orbit-core/projects/smart-bind.js").suggestBindings({ app, existing });
+
+module.exports = { SCHEMA, FILE, MAX_PROJECTS, MAX_BYTES, safeFolder, normalizeRepoInput, suggestId, validate, serialize, parse, projectOf, renameFolder, suggestBindings };
+
+},
+"orbit-core/collab/vault-paths.js": (module, exports) => {
+"use strict";
+
+const AGENT_FOLDERS = Object.freeze({
+  archive: Object.freeze(["Archive"]),
+  attachments: Object.freeze(["Attachments", "attachments"]),
+  store: Object.freeze(["Collaboration", "collaboration"]),
+  guides: Object.freeze(["Guides", "guides", "materials"]),
+  memory: Object.freeze(["Memory", "memory"]),
+  templates: Object.freeze(["Templates", "templates"]),
+  tools: Object.freeze(["Tools", "tools"]),
+});
+
+const TEAM_CONFIG = "obsidian";
+const ATTACHMENT_INBOX = Object.freeze(["Inbox", "inbox"]);
+const PRIVATE_ROOT_FOLDER = "\u79c1\u6709";
+const ROOT_FOLDERS_NEVER_MAPPED = Object.freeze([...AGENT_FOLDERS.archive, PRIVATE_ROOT_FOLDER]);
+
+const lower = value => String(value).toLowerCase();
+const firstSegment = path => String(path || "").split("/")[0];
+
+function namesOf(key) {
+  const names = AGENT_FOLDERS[key];
+  if (!names) throw new Error(`Unknown agent folder ${key}.`);
+  return names;
+}
+
+function resolveTop(rootNamesList, key) {
+  const names = namesOf(key);
+  const exact = new Set();
+  const folded = new Map();
+  for (const name of rootNamesList || []) {
+    if (typeof name !== "string" || !name) continue;
+    exact.add(name);
+    if (!folded.has(lower(name))) folded.set(lower(name), name);
+  }
+  for (const name of names) {
+    if (exact.has(name)) return name;
+  }
+  for (const name of names) {
+    if (folded.has(lower(name))) return folded.get(lower(name));
+  }
+  return names[0];
+}
+
+function rootNames(app) {
+  const children = app?.vault?.getRoot?.()?.children;
+  return Array.isArray(children) ? children.map(child => child?.name).filter(name => typeof name === "string") : [];
+}
+
+function teamConfigFolder(rootNamesList) { return `${resolveTop(rootNamesList, "tools")}/${TEAM_CONFIG}`; }
+function teamConfigPath(rootNamesList, file) { return `${teamConfigFolder(rootNamesList)}/${file}`; }
+function attachmentInbox(rootNamesList) {
+  const top = resolveTop(rootNamesList, "attachments");
+  return `${top}/${top === "attachments" ? ATTACHMENT_INBOX[1] : ATTACHMENT_INBOX[0]}`;
+}
+
+const AGENT_KEYS = new Map();
+for (const [key, names] of Object.entries(AGENT_FOLDERS)) {
+  for (const name of names) {
+    if (!AGENT_KEYS.has(lower(name))) AGENT_KEYS.set(lower(name), key);
+  }
+}
+
+function agentFolderOf(path) {
+  const top = lower(firstSegment(path));
+  if (!top) return null;
+  return AGENT_KEYS.get(top) ?? null;
+}
+
+function within(path, folder) {
+  if (typeof path !== "string" || typeof folder !== "string" || !folder) return false;
+  const [pathTop, ...pathRest] = path.split("/");
+  const [folderTop, ...folderRest] = folder.split("/");
+  if (lower(pathTop) !== lower(folderTop)) return false;
+  const rest = pathRest.join("/");
+  const wanted = folderRest.join("/");
+  return !wanted || rest === wanted || rest.startsWith(`${wanted}/`);
+}
+
+function isNeverMappedPath(path) {
+  const parts = String(path ?? "").split("/").filter(Boolean);
+  if (!parts.length) return false;
+  return parts.some(part => part.startsWith(".")) || ROOT_FOLDERS_NEVER_MAPPED.some(name => lower(name) === lower(parts[0]));
+}
+
+function spellAs(path, rootNamesList) {
+  const key = agentFolderOf(path);
+  if (!key) return path;
+  const segments = String(path).split("/");
+  segments[0] = resolveTop(rootNamesList, key);
+  return segments.join("/");
+}
+
+module.exports = {
+  AGENT_FOLDERS,
+  TEAM_CONFIG,
+  ATTACHMENT_INBOX,
+  PRIVATE_ROOT_FOLDER,
+  ROOT_FOLDERS_NEVER_MAPPED,
+  isNeverMappedPath,
+  resolveTop,
+  rootNames,
+  teamConfigFolder,
+  teamConfigPath,
+  attachmentInbox,
+  agentFolderOf,
+  within,
+  spellAs,
+};
 
 },
 "orbit-projects/src/detail-view.js": (module, exports) => {
@@ -15272,554 +13739,372 @@ module.exports = { LIST_POLL_INTERVAL_MS, PUBLISHED_RESCAN_DELAY_MS, STATUS_CLEA
 const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
 const kit = __orbitUse("orbit-core/collab/ui-kit.js");
 const controls = __orbitUse("orbit-core/ui/controls.js");
-const { props, disclosure, meta } = __orbitUse("orbit-core/ui/structures.js");
+const { props, disclosure, meta, dialog } = __orbitUse("orbit-core/ui/structures.js");
 const { timeline, composer } = __orbitUse("orbit-core/ui/timeline.js");
 const { diffView, parsePatch } = __orbitUse("orbit-core/ui/diff-view.js");
 const { skeleton, runBusy } = __orbitUse("orbit-core/ui/loading.js");
-const { createLoadState, isBusyPhase } = __orbitUse("orbit-core/ui/load-state.js");
+const { isBusyPhase } = __orbitUse("orbit-core/ui/load-state.js");
 const { pollWhileVisible } = __orbitUse("orbit-core/runtime/visibility.js");
+const { reactionsBar, reviewThreadEl } = __orbitUse("orbit-core/projects/widgets.js");
 const { renderBody } = __orbitUse("orbit-projects/src/safe-html.js");
 const parts = __orbitUse("orbit-projects/src/view-parts.js");
 const { actionButton } = __orbitUse("orbit-projects/src/list-view.js");
 
-const CHECKS_POLL_INTERVAL_MS = 30 * 1000;
-const BODY_SKELETON_LINES = 3;
-const THREAD_SKELETON_ROWS = 3;
-const FILES_SKELETON_ROWS = 3;
+const CHECKS_POLL_INTERVAL_MS = 30000;
 const ACTION_LABELS = Object.freeze({ comment: "Comment", approve: "Approve", changes: "Request changes" });
 const ACTION_ICONS = Object.freeze({ "assign-me": "user-round-plus", ready: "eye", close: "circle-x", reopen: "rotate-ccw" });
 const REVIEW_CHIPS = Object.freeze({
-  APPROVED: Object.freeze({ text: "Approved", tone: "green", icon: "circle-check" }),
-  CHANGES_REQUESTED: Object.freeze({ text: "Changes requested", tone: "red", icon: "circle-x" }),
-  COMMENTED: Object.freeze({ text: "Commented", tone: "gray", icon: "message-square" }),
+  APPROVED: { text: "Approved", tone: "green", icon: "circle-check" },
+  CHANGES_REQUESTED: { text: "Changes requested", tone: "red", icon: "circle-x" },
+  COMMENTED: { text: "Commented", tone: "gray", icon: "message-square" },
 });
-
-const lower = value => String(value || "").toLowerCase();
-const actionOfFailed = entry => (entry.kind === "review" ? (entry.event === "REQUEST_CHANGES" || entry.state === "CHANGES_REQUESTED" ? "changes" : "approve") : "comment");
+const lower = v => String(v || "").toLowerCase();
+const actionOfFailed = e => (e.kind === "review" ? (e.event === "REQUEST_CHANGES" || e.state === "CHANGES_REQUESTED" ? "changes" : "approve") : "comment");
 
 class ItemPanel {
   constructor(view, parent, project, number) {
-    this.view = view;
-    this.project = project;
-    this.repo = project.repo;
-    this.number = number;
-    this.disposed = false;
-    this.drawn = {};
-    this.threadKeys = new Set();
-    this.authorNodes = new Map();
-    this.checksPoll = null;
-    this.checksOpened = false;
-    this.checks = null;
-    this.files = null;
-    this.diff = null;
-    this.composer = null;
-    this.links = null;
-    this.linksRequested = false;
-    const win = parent.ownerDocument.defaultView;
-    this.el = kit.el(parent, "section", "orbit-projects-item orbit-projects-detail");
+    this.view = view; this.project = project; this.repo = project.repo; this.number = number;
+    this.disposed = false; this.drawn = {}; this.threadKeys = new Set(); this.authorNodes = new Map();
+    this.checksPoll = this.checks = this.files = this.commitsSec = this.diff = this.composer = this.links = null;
+    this.checksOpened = this.linksRequested = this.extrasRequested = false;
+    this.el = kit.el(parent, "section", "orbit-projects-item orbit-projects-detail op-col");
     this.el.dataset.item = String(number);
     this.buildToolbar();
     this.deniedEl = kit.el(this.el, "div", "orbit-projects-denied");
     this.deniedEl.hidden = true;
     this.grid = kit.el(this.el, "div", "orbit-projects-item-grid");
-    this.main = kit.el(this.grid, "div", "orbit-projects-main");
-    this.side = kit.el(this.grid, "aside", "orbit-projects-side");
-    this.headerEl = kit.el(this.main, "div", "orbit-projects-detail-header");
+    this.main = kit.el(this.grid, "div", "orbit-projects-main op-col");
+    this.side = kit.el(this.grid, "aside", "orbit-projects-side op-col");
+    this.headerEl = kit.el(this.main, "div", "orbit-projects-detail-header op-col op-prose");
     this.metaLine = meta(this.headerEl, []);
     this.bodyEl = kit.el(this.headerEl, "div", "orbit-ui-markdown orbit-projects-html");
-    this.conversation = kit.el(this.main, "section", "orbit-projects-conversation");
+    this.reactionsEl = kit.el(this.headerEl, "div", "op-wrap");
+    this.conversation = kit.el(this.main, "section", "orbit-projects-conversation op-col op-prose");
     kit.el(this.conversation, "h3", "orbit-projects-heading", t("Conversation"));
     this.thread = timeline(this.conversation, { label: t("Conversation") });
     this.threadNote = kit.el(this.conversation, "div", "orbit-projects-thread-note");
-    this.sectionsEl = kit.el(this.main, "div", "orbit-projects-sections");
+    this.sectionsEl = kit.el(this.main, "div", "orbit-projects-sections op-col");
     this.replyEl = kit.el(this.main, "div", "orbit-projects-reply");
     this.facts = props(this.side, []);
     this.linkFacts = props(this.side, [], { className: "orbit-projects-links" });
-    this.loader = createLoadState({
-      onChange: () => view.invalidate(),
-      setTimer: (run, ms) => win.setTimeout(run, ms),
-      clearTimer: handle => win.clearTimeout(handle),
-    });
+    this.loader = parts.makeLoader(view, parent.ownerDocument.defaultView);
   }
 
   buildToolbar() {
     const view = this.view;
     this.bar = kit.toolbar(this.el);
     this.bar.el.classList.add("orbit-projects-item-bar");
-    const back = kit.iconButton(this.bar.start, { icon: "arrow-left", label: t("Back to the list"), onClick: () => view.closeDetail() });
-    back.dataset.action = "back";
+    kit.iconButton(this.bar.start, { icon: "arrow-left", label: t("Back to the list"), onClick: () => view.closeDetail() }).dataset.action = "back";
     this.mark = controls.kind(this.bar.start, { icon: "circle-dashed", tone: "gray" });
     this.titleEl = kit.el(this.bar.start, "h2", "orbit-projects-item-title");
-    this.titleText = kit.el(this.titleEl, "span", "orbit-projects-title-text");
-    kit.el(this.titleEl, "span", "orbit-projects-number", `#${this.number}`);
+    this.titleText = kit.el(this.titleEl, "span", "orbit-projects-title-text op-trunc");
+    kit.el(this.titleEl, "span", "orbit-projects-number op-num", `#${this.number}`);
     this.freshness = controls.freshness(this.bar.end, { label: t("Refresh the item"), onRefresh: () => { void this.load({ force: true }); } });
     this.freshness.el.dataset.fold = "2";
-    if (view.plugin.canCreateTask()) {
-      const task = kit.iconButton(this.bar.end, { icon: "list-plus", label: t("Create a task"), expand: true, onClick: () => { const entity = this.entity(); if (entity) view.createTask(entity); } });
-      task.dataset.action = "task";
-      task.dataset.fold = "1";
-    }
-    const copy = kit.iconButton(this.bar.end, { icon: "link", label: t("Copy link"), onClick: () => view.copyLink(this.url()) });
-    copy.dataset.action = "copy";
-    copy.dataset.fold = "0";
-    const github = kit.iconButton(this.bar.end, { icon: "external-link", label: t("Open on GitHub"), expand: true, onClick: () => view.openExternal(this.url()) });
-    github.dataset.action = "github";
-    const more = kit.iconButton(this.bar.end, { icon: "more-horizontal", label: t("More actions"), onClick: event => this.openActions(event) });
-    more.dataset.action = "item-actions";
+    const addBtn = (opts, act, fold) => { const b = kit.iconButton(this.bar.end, opts); b.dataset.action = act; if (fold !== undefined) b.dataset.fold = fold; };
+    if (view.plugin.canCreateTask()) addBtn({ icon: "list-plus", label: t("Create a task"), expand: true, onClick: () => { const e = this.entity(); if (e) view.createTask(e); } }, "task", "1");
+    addBtn({ icon: "link", label: t("Copy link"), onClick: () => view.copyLink(this.url()) }, "copy", "0");
+    addBtn({ icon: "external-link", label: t("Open on GitHub"), expand: true, onClick: () => view.openExternal(this.url()) }, "github");
+    addBtn({ icon: "more-horizontal", label: t("More actions"), onClick: e => this.openActions(e) }, "item-actions");
   }
 
-  oneStepActions(entity) {
-    if (!entity || !this.view.data().connected()) return [];
-    const open = entity.state === "open";
-    const actions = [];
-    if (open && !(entity.assignees || []).some(login => lower(login) === lower(this.view.viewer()))) actions.push("assign-me");
-    if (entity.kind === "pull" && open && entity.draft) actions.push("ready");
-    if (entity.state !== "merged") actions.push(open ? "close" : "reopen");
-    return actions;
+  promptInput(title, placeholder, onSubmit) {
+    const { Setting } = require("obsidian");
+    let val = "";
+    dialog(this.view.app, {
+      title, size: "narrow", cancel: true, primary: { label: t("Apply"), action: "apply", run: () => onSubmit(val.trim()) },
+      onOpen: h => { new Setting(h.body).setName(title).addText(c => c.setPlaceholder(placeholder).onChange(v => { val = v; })); },
+    }).open();
   }
 
   openActions(event) {
-    const { Menu } = require("obsidian");
-    const { actionLabel } = __orbitUse("orbit-projects/src/actions.js");
-    const entity = this.entity(), anchor = event?.currentTarget || event?.target || null;
-    const menu = new Menu();
-    for (const action of this.oneStepActions(entity)) {
-      menu.addItem(item => item.setTitle(actionLabel(action, entity.kind)).setIcon(ACTION_ICONS[action] || "circle").onClick(() => { void this.runAction(action, anchor); }));
+    const actionsMod = __orbitUse("orbit-projects/src/actions.js"), e = this.entity(), anchor = event?.currentTarget || event?.target || null, items = [];
+    if (e && this.view.data().connected()) {
+      const open = e.state === "open", oneStep = [];
+      if (open && !(e.assignees || []).some(l => lower(l) === lower(this.view.viewer()))) oneStep.push("assign-me");
+      if (e.kind === "pull" && open && e.draft) oneStep.push("ready");
+      if (e.state !== "merged") oneStep.push(open ? "close" : "reopen");
+      for (const a of oneStep) items.push([actionsMod.actionLabel(a, e.kind), ACTION_ICONS[a] || "circle", () => { void this.runAction(a, anchor); }]);
+      if (e.kind === "pull" && open) {
+        items.push([actionsMod.actionLabel("request-review", "pull"), "user-plus", () => this.promptInput(t("Request review"), "github-login", v => v ? this.runAction("request-review", anchor, { logins: v.split(/[\s,]+/).filter(Boolean) }) : false)]);
+        if (!e.draft) items.push([t("Merge pull request"), "git-merge", () => { void this.view.plugin.run(() => actionsMod.mergePull(this.view.plugin, { project: this.project, number: this.number, anchor })); }]);
+      }
+      items.push([actionsMod.actionLabel("add-label", e.kind), "tag", () => this.promptInput(t("Add label"), "bug", v => v ? this.runAction("add-label", anchor, { label: v }) : false)]);
+      for (const l of (e.labels || []).slice(0, 5)) items.push([`${t("Remove label")}: ${l.name}`, "x", () => { void this.runAction("remove-label", anchor, { label: l.name }); }]);
     }
-    menu.addItem(item => item.setTitle(t("Copy link")).setIcon("link").onClick(() => { void this.view.copyLink(this.url()); }));
-    const box = anchor?.getBoundingClientRect?.();
-    if (box && typeof menu.showAtPosition === "function") menu.showAtPosition({ x: box.left, y: box.bottom });
-    else menu.showAtMouseEvent?.(event);
+    items.push([t("Copy link"), "link", () => { void this.view.copyLink(this.url()); }]);
+    parts.popupMenu(event, items);
   }
 
-  runAction(action, anchor) {
-    const plugin = this.view.plugin;
-    return plugin.run(() => plugin.runAction(this.project, this.number, action, { anchor: anchor?.isConnected ? anchor : null }));
-  }
-
-  detail() {
-    return this.view.data().detail({ repo: this.repo, number: this.number });
-  }
-
-  entity() {
-    return this.detail()?.entity || this.view.data().item({ repo: this.repo, number: this.number });
-  }
-
-  url() {
-    return parts.itemUrl(this.entity() || { repo: this.repo, number: this.number, kind: "issue" }, this.view.plugin.settings.apiBase);
-  }
+  runAction(action, anchor, extra = {}) { return this.view.plugin.run(() => this.view.plugin.runAction(this.project, this.number, action, { ...extra, anchor: anchor?.isConnected ? anchor : null })); }
+  detail() { return this.view.data().detail({ repo: this.repo, number: this.number }); }
+  entity() { return this.detail()?.entity || this.view.data().item({ repo: this.repo, number: this.number }); }
+  url() { return parts.itemUrl(this.entity() || { repo: this.repo, number: this.number, kind: "issue" }, this.view.plugin.settings.apiBase); }
 
   load({ quiet = false, force = false } = {}) {
-    if (this.disposed) return Promise.resolve(null);
-    if (quiet && !this.detail()) return Promise.resolve(null);
-    const data = this.view.data();
-    const kind = this.entity()?.kind || null;
+    if (this.disposed || (quiet && !this.detail())) return Promise.resolve(null);
+    const data = this.view.data(), kind = this.entity()?.kind || null;
     return this.loader.request(async () => {
       if (force) await data.client({ force: true });
-      return data.loadDetail({ repo: this.repo, number: this.number, kind }, { background: quiet });
+      const res = await data.loadDetail({ repo: this.repo, number: this.number, kind }, { background: quiet });
+      if (!quiet && !this.extrasRequested && data.connected()) { this.extrasRequested = true; void data.loadExtras?.({ repo: this.repo, number: this.number }).catch(() => null); }
+      return res;
     }, { quiet, coalesce: quiet });
   }
 
-  failed() {
-    const state = this.loader.snapshot;
-    return state.phase === "error" && !state.quiet;
-  }
-
-  status() {
-    const state = this.loader.snapshot;
-    return {
-      busy: isBusyPhase(state.phase) && !state.quiet,
-      error: state.phase === "error" && !state.quiet ? state.error : null,
-      fetchedAt: this.detail()?.at || 0,
-    };
-  }
+  failed() { const s = this.loader.snapshot; return s.phase === "error" && !s.quiet; }
+  status() { const s = this.loader.snapshot; return { busy: isBusyPhase(s.phase) && !s.quiet, error: s.phase === "error" && !s.quiet ? s.error : null, fetchedAt: this.detail()?.at || 0 }; }
 
   update() {
     if (this.disposed) return;
-    const detail = this.detail();
-    const entity = detail?.entity || this.view.data().item({ repo: this.repo, number: this.number });
-    const state = this.loader.snapshot;
+    const detail = this.detail(), entity = detail?.entity || this.view.data().item({ repo: this.repo, number: this.number }), state = this.loader.snapshot;
     if (this.el.dataset.loadPhase !== state.phase) this.el.dataset.loadPhase = state.phase;
-    this.drawToolbar(entity);
-    const denied = !entity && !detail?.body && state.phase === "error" && !state.quiet && state.error?.code === "access";
-    this.drawDenied(denied);
-    if (denied) return;
-    this.drawHeader(entity, detail);
-    this.drawFacts(entity);
-    this.drawLinks(entity);
-    this.drawThread(detail);
-    this.drawSections(entity, detail);
-    this.drawComposer(entity);
-    this.syncChecksPoll(entity, detail);
-  }
-
-  drawToolbar(entity) {
     this.mark.set(entity ? parts.stateKindOf(entity) : { icon: "circle-dashed", tone: "gray", label: "" });
     const title = entity?.title || "";
     if (this.titleText.textContent !== title) this.titleText.textContent = title;
     this.titleEl.title = title;
-  }
-
-  drawDenied(denied) {
-    if (Boolean(this.drawn.denied) === denied) return;
-    this.drawn.denied = denied;
-    this.grid.hidden = denied;
-    this.deniedEl.hidden = !denied;
-    this.deniedEl.replaceChildren();
-    if (!denied) return;
-    const box = kit.empty(this.deniedEl, { icon: "lock", text: t("The repository is private or does not exist for this account."), action: { label: t("Open on GitHub"), icon: "external-link", onClick: () => this.view.openExternal(this.url()) } });
-    const open = box.querySelector("button");
-    if (open) open.dataset.action = "github";
+    const denied = !entity && !detail?.body && state.phase === "error" && !state.quiet && state.error?.code === "access";
+    parts.onceKey(this.drawn, "denied", denied, this.deniedEl, () => {
+      this.grid.hidden = denied; this.deniedEl.hidden = !denied;
+      if (denied) parts.markAction(kit.empty(this.deniedEl, { icon: "lock", text: t("The repository is private or does not exist for this account."), action: { label: t("Open on GitHub"), icon: "external-link", onClick: () => this.view.openExternal(this.url()) } }), "github");
+    });
+    if (denied) return;
+    this.drawHeader(entity, detail);
+    this.drawFacts(entity, detail);
+    this.drawLinks(entity);
+    this.drawThread(detail);
+    this.drawSections(entity, detail);
+    this.drawComposer(entity);
+    const pending = entity?.kind === "pull" && entity.state === "open" && (detail?.checks?.summary?.state || entity?.checks?.state) === "pending";
+    if (pending && !this.checksPoll) this.checksPoll = pollWhileVisible(() => this.load({ quiet: true }), { intervalMs: CHECKS_POLL_INTERVAL_MS, view: this.view });
+    else if (!pending && this.checksPoll) { this.checksPoll(); this.checksPoll = null; }
   }
 
   authorNode(login) {
-    let node = this.authorNodes.get(login);
-    if (!node) {
-      node = this.el.ownerDocument.createElement("span");
-      node.className = "orbit-projects-author";
-      parts.person(this.view.plugin, node, login);
-      this.authorNodes.set(login, node);
-    }
-    return node;
+    let n = this.authorNodes.get(login);
+    if (!n) { n = this.el.ownerDocument.createElement("span"); n.className = "orbit-projects-author"; parts.person(this.view.plugin, n, login); this.authorNodes.set(login, n); }
+    return n;
   }
 
-  drawHeader(entity, detail) {
-    if (entity !== this.drawn.metaOf) {
-      this.drawn.metaOf = entity;
+  drawHeader(e, detail) {
+    if (e !== this.drawn.metaOf) {
+      this.drawn.metaOf = e;
       const items = [];
-      if (entity?.author) items.push({ node: this.authorNode(entity.author) });
-      if (entity?.createdAt) items.push(t("opened {time}", { time: kit.relativeTime(Date.parse(entity.createdAt)) }));
-      if (entity?.kind === "pull" && (entity.head?.ref || entity.base?.ref)) items.push({ text: `${entity.head?.ref || "?"} \u2192 ${entity.base?.ref || "?"}`, className: "orbit-projects-branch" });
-      if (Number.isInteger(entity?.additions)) items.push(`+${entity.additions} \u2212${entity.deletions || 0}`);
+      if (e?.author) items.push({ node: this.authorNode(e.author) });
+      if (e?.createdAt) items.push(t("opened {time}", { time: kit.relativeTime(Date.parse(e.createdAt)) }));
+      if (e?.kind === "pull" && (e.head?.ref || e.base?.ref)) items.push({ text: `${e.head?.ref || "?"} \u2192 ${e.base?.ref || "?"}`, className: "orbit-projects-branch op-mono" });
+      if (Number.isInteger(e?.additions)) items.push(`+${e.additions} \u2212${e.deletions || 0}`);
       this.metaLine.update(items);
     }
-    const body = detail?.body ?? null;
-    const section = detail?.sections?.item;
-    const shown = body || (section === "error" || (this.failed() && section !== "loading") ? "error" : section === "loading" || this.loader.busy || !detail ? "loading" : "none");
-    if (shown === this.drawn.body) return;
-    this.drawn.body = shown;
-    this.bodyEl.replaceChildren();
-    if (body && (body.html || (body.text && body.text.trim()))) renderBody(this.bodyEl, { body_html: body.html ?? undefined, body: body.text });
-    else if (body || shown === "none") kit.el(this.bodyEl, "p", "orbit-projects-muted", t("No description."));
-    else if (shown === "error") this.sectionError(this.bodyEl);
-    else skeleton(this.bodyEl, { shape: "text", count: BODY_SKELETON_LINES });
+    const body = detail?.body ?? null, sec = detail?.sections?.item;
+    const shown = body || (sec === "error" || (this.failed() && sec !== "loading") ? "error" : sec === "loading" || this.loader.busy || !detail ? "loading" : "none");
+    parts.onceKey(this.drawn, "body", shown, this.bodyEl, () => {
+      if (body && (body.html || body.text?.trim())) renderBody(this.bodyEl, { body_html: body.html ?? undefined, body: body.text });
+      else if (body || shown === "none") kit.el(this.bodyEl, "p", "orbit-projects-muted op-muted", t("No description."));
+      else if (shown === "error") this.sectionError(this.bodyEl);
+      else skeleton(this.bodyEl, { shape: "text", count: 3 });
+    });
+    const reactions = detail?.reactions || null;
+    parts.onceKey(this.drawn, "reactions", reactions, this.reactionsEl, () => {
+      if (reactions?.length) reactionsBar(this.reactionsEl, reactions, r => { void this.view.plugin.run(() => __orbitUse("orbit-projects/src/actions.js").toggleReaction(this.view.plugin, { project: this.project, number: this.number, content: r.content })); });
+    });
   }
 
-  drawFacts(entity) {
-    if (entity === this.drawn.factsOf) return;
-    this.drawn.factsOf = entity;
-    if (!entity) {
-      this.facts.set([]);
-      return;
+  drawFacts(e, detail) {
+    const commits = detail?.commits || null;
+    if (e === this.drawn.factsOf && commits === this.drawn.commitsOf) return;
+    this.drawn.factsOf = e; this.drawn.commitsOf = commits;
+    if (!e) { this.facts.set([]); return; }
+    const m = e.kind === "pull" && e.state === "open" ? e.merge : null;
+    const words = [parts.stateKindOf(e).label, m?.mergeable === "CONFLICTING" ? t("Conflicts") : m?.behind ? t("Behind {branch}", { branch: e.base?.ref || "main" }) : m?.mergeable === "MERGEABLE" ? t("Mergeable") : ""].filter(Boolean);
+    const rows = [{ key: "state", label: t("State"), value: words.join(" \u00b7 ") }];
+    if (e.kind === "pull") {
+      const revs = [...new Set([...(e.requested || []), ...Object.keys(e.review?.latest || {})])];
+      rows.push({ key: "reviewers", label: t("Reviewers"), value: revs.length ? revs.map(l => `@${l}`).join(", ") : t("None") });
     }
-    const rows = [{ key: "state", label: t("State"), value: this.stateText(entity) }];
-    if (entity.kind === "pull") {
-      const reviewers = [...new Set([...(entity.requested || []), ...Object.keys(entity.review?.latest || {})])];
-      rows.push({ key: "reviewers", label: t("Reviewers"), value: reviewers.length ? reviewers.map(login => `@${login}`).join(", ") : t("None") });
-    }
-    rows.push({ key: "assignees", label: t("Assignees"), value: (entity.assignees || []).length ? entity.assignees.map(login => `@${login}`).join(", ") : t("None") });
-    const labels = entity.labels || [];
-    rows.push({
-      key: "labels", label: t("Labels"), sig: labels.map(label => `${label.name}#${label.color}`).join(","),
-      value: labels.length ? dd => { for (const label of labels) controls.chip(dd, { text: label.name, hex: label.color, size: "s" }); } : t("None"),
-    });
-    if (entity.kind === "pull" && entity.head?.ref) {
-      rows.push({
-        key: "branch", label: t("Branch"), value: `${entity.head.ref} \u2192 ${entity.base?.ref || "?"}`,
-        action: { icon: "copy", label: t("Copy the branch name"), action: "copy-branch", onClick: () => this.view.copyText(entity.head.ref, t("Branch name copied.")) },
-      });
-    }
-    if (Number.isInteger(entity.additions)) {
-      const files = Number.isInteger(entity.changedFiles) ? ` \u00b7 ${t("{count} files", { count: entity.changedFiles })}` : "";
-      rows.push({ key: "changes", label: t("Changes"), value: `+${entity.additions} \u2212${entity.deletions || 0}${files}` });
-    }
-    if (entity.createdAt) rows.push({ key: "created", label: t("Created"), value: kit.relativeTime(Date.parse(entity.createdAt)) });
-    if (entity.updatedAt) rows.push({ key: "updated", label: t("Updated"), value: kit.relativeTime(Date.parse(entity.updatedAt)) });
+    rows.push({ key: "assignees", label: t("Assignees"), value: e.assignees?.length ? e.assignees.map(l => `@${l}`).join(", ") : t("None") });
+    const labels = e.labels || [];
+    rows.push({ key: "labels", label: t("Labels"), sig: labels.map(l => `${l.name}#${l.color}`).join(","), value: labels.length ? dd => { for (const l of labels) controls.chip(dd, { text: l.name, hex: l.color, size: "s" }); } : t("None") });
+    if (e.kind === "pull" && e.head?.ref) rows.push({ key: "branch", label: t("Branch"), value: `${e.head.ref} \u2192 ${e.base?.ref || "?"}`, action: { icon: "copy", label: t("Copy the branch name"), action: "copy-branch", onClick: () => this.view.copyText(e.head.ref, t("Branch name copied.")) } });
+    if (Number.isInteger(e.additions)) rows.push({ key: "changes", label: t("Changes"), value: `+${e.additions} \u2212${e.deletions || 0}${Number.isInteger(e.changedFiles) ? ` \u00b7 ${t("{count} files", { count: e.changedFiles })}` : ""}` });
+    if (commits?.length) rows.push({ key: "commits", label: t("Commits"), value: String(commits.length) });
+    if (e.createdAt) rows.push({ key: "created", label: t("Created"), value: kit.relativeTime(Date.parse(e.createdAt)) });
+    if (e.updatedAt) rows.push({ key: "updated", label: t("Updated"), value: kit.relativeTime(Date.parse(e.updatedAt)) });
     this.facts.set(rows);
   }
 
-  forgetLinks() {
-    this.links = null;
-    this.linksRequested = false;
-  }
+  forgetLinks() { this.links = null; this.linksRequested = false; }
 
-  drawLinks(entity) {
+  drawLinks(e) {
     const plugin = this.view.plugin;
-    if (entity && !this.linksRequested) {
+    if (e && !this.linksRequested) {
       this.linksRequested = true;
-      Promise.all([plugin.tasksFor(this.project, this.number), plugin.notesFor(this.project, entity)]).then(([tasks, notes]) => {
+      Promise.all([plugin.tasksFor(this.project, this.number), plugin.notesFor(this.project, e)]).then(([tasks, notes]) => {
         if (this.disposed) return;
         this.links = { tasks: Array.isArray(tasks) ? tasks : [], notes: Array.isArray(notes) ? notes : [] };
         this.view.invalidate();
-      }, error => {
-        plugin.logger?.warn?.("projects.links-failed", { code: error?.code || error?.name || "error" });
-      });
+      }, err => plugin.logger?.warn?.("projects.links-failed", { code: err?.code || err?.name || "error" }));
     }
     if (this.links === this.drawn.links) return;
     this.drawn.links = this.links;
-    const rows = [];
-    const { tasks = [], notes = [] } = this.links || {};
-    if (tasks.length) {
-      rows.push({ key: "tasks", label: t("Tasks"), sig: tasks.map(task => `${task.id}|${task.title}|${task.status}`).join("\n"),
-        value: dd => { for (const task of tasks) kit.el(dd, "div", "orbit-projects-linked-task", task.status ? `${task.title} \u00b7 ${task.status}` : task.title); } });
-    }
-    if (notes.length) {
-      rows.push({ key: "notes", label: t("Notes"), sig: notes.map(note => note.path).join("\n"),
-        value: dd => {
-          for (const note of notes) {
-            const line = kit.el(dd, "div", "orbit-projects-linked-note");
-            kit.inlineLink(line, { label: note.title, onClick: () => this.view.openNote(this.view.app.vault.getAbstractFileByPath(note.path)) }).dataset.path = note.path;
-          }
-        } });
-    }
+    const rows = [], { tasks = [], notes = [] } = this.links || {};
+    if (tasks.length) rows.push({ key: "tasks", label: t("Tasks"), sig: tasks.map(x => `${x.id}|${x.title}|${x.status}`).join("\n"), value: dd => { for (const x of tasks) kit.el(dd, "div", "orbit-projects-linked-task op-trunc", x.status ? `${x.title} \u00b7 ${x.status}` : x.title); } });
+    if (notes.length) rows.push({ key: "notes", label: t("Notes"), sig: notes.map(n => n.path).join("\n"), value: dd => { for (const n of notes) kit.inlineLink(kit.el(dd, "div", "orbit-projects-linked-note op-trunc"), { label: n.title, onClick: () => this.view.openNote(this.view.app.vault.getAbstractFileByPath(n.path)) }).dataset.path = n.path; } });
     this.linkFacts.set(rows);
     this.linkFacts.el.hidden = !rows.length;
   }
 
-  stateText(entity) {
-    const words = [parts.stateKindOf(entity).label];
-    const merge = entity.kind === "pull" && entity.state === "open" ? entity.merge : null;
-    if (merge?.mergeable === "CONFLICTING") words.push(t("Conflicts"));
-    else if (merge?.behind) words.push(t("Behind {branch}", { branch: entity.base?.ref || "main" }));
-    else if (merge?.mergeable === "MERGEABLE") words.push(t("Mergeable"));
-    return words.join(" \u00b7 ");
-  }
-
   drawThread(detail) {
-    const entries = detail?.timeline ?? null;
-    const failed = detail?.failed || [];
-    const section = detail?.sections?.comments;
-    const specs = [...(entries || []).map(entry => this.entrySpec(entry)), ...failed.map(entry => this.failedSpec(entry))];
-    const wanted = new Set(specs.map(spec => spec.key));
-    for (const key of this.threadKeys) if (!wanted.has(key)) this.thread.remove(key);
+    const entries = detail?.timeline ?? null, failed = detail?.failed || [], sec = detail?.sections?.comments;
+    const specs = [...(entries || []).map(e => this.entrySpec(e)), ...failed.map(e => ({
+      key: `failed:${e.id}`, sig: `failed|${e.id}|${e.message || ""}|${language()}`,
+      lead: h => controls.kind(h, { icon: "circle-alert", tone: "red" }), head: h => parts.person(this.view.plugin, h, this.view.viewer() || "?"),
+      meta: [t(ACTION_LABELS[actionOfFailed(e)])], body: e.body || "", state: "failed", message: e.message || t("Could not be sent."),
+      retry: h => this.retryPost(e, h), edit: () => this.editFailed(e),
+    }))];
+    const wanted = new Set(specs.map(s => s.key));
+    for (const k of this.threadKeys) if (!wanted.has(k)) this.thread.remove(k);
     this.threadKeys = wanted;
     void this.thread.set(specs);
-    const note = entries === null ? (section === "error" || (this.failed() && section !== "loading") ? "error" : "loading") : specs.length ? "" : "empty";
-    if (note === this.drawn.threadNote) return;
-    this.drawn.threadNote = note;
-    this.threadNote.replaceChildren();
-    if (note === "loading") skeleton(this.threadNote, { shape: "rows", count: THREAD_SKELETON_ROWS, avatar: true });
-    else if (note === "error") this.sectionError(this.threadNote);
-    else if (note === "empty") kit.el(this.threadNote, "p", "orbit-projects-muted", t("No comments yet."));
+    const note = entries === null ? (sec === "error" || (this.failed() && sec !== "loading") ? "error" : "loading") : specs.length ? "" : "empty";
+    parts.onceKey(this.drawn, "threadNote", note, this.threadNote, () => {
+      if (note === "loading") skeleton(this.threadNote, { shape: "rows", count: 3, avatar: true });
+      else if (note === "error") this.sectionError(this.threadNote);
+      else if (note === "empty") kit.el(this.threadNote, "p", "orbit-projects-muted op-muted", t("No comments yet."));
+    });
   }
 
-  entrySpec(entry) {
-    const review = entry.kind === "review";
-    const text = entry.bodyHtml || entry.body || "";
-    const hasBody = Boolean(String(text).trim());
-    const chip = review ? REVIEW_CHIPS[entry.state] : null;
-    const actions = entry.url ? [
-      { icon: "link", label: t("Copy link"), action: "copy", onClick: () => this.view.copyLink(entry.url) },
-      { icon: "external-link", label: t("Open on GitHub"), action: "github", onClick: () => this.view.openExternal(entry.url) },
-    ] : [];
+  entrySpec(e) {
+    const rev = e.kind === "review", text = e.bodyHtml || e.body || "", hasBody = Boolean(String(text).trim()), chip = rev ? REVIEW_CHIPS[e.state] : null;
     return {
-      key: entry.id,
-      sig: `${entry.id}|${entry.updatedAt || entry.at}|${entry.state || ""}|${entry.pending ? 1 : 0}|${String(text).length}|${language()}`,
-      lead: holder => controls.kind(holder, chip ? { icon: chip.icon, tone: chip.tone } : { icon: "message-square", tone: "gray" }),
-      head: holder => parts.person(this.view.plugin, holder, entry.author || "?"),
-      meta: [
-        chip && chip !== REVIEW_CHIPS.COMMENTED ? holder => controls.chip(holder, { text: t(chip.text), tone: chip.tone, size: "s" }) : null,
-        holder => controls.liveTime(holder, entry.at, { format: time => t(review ? "reviewed {time}" : "commented {time}", { time }) }),
-      ],
-      body: hasBody ? holder => renderBody(holder, { body_html: entry.bodyHtml, body: entry.body }) : "",
-      actions,
-      event: review && !hasBody,
-      state: entry.pending ? "pending" : "",
+      key: e.id, sig: `${e.id}|${e.updatedAt || e.at}|${e.state || ""}|${e.pending ? 1 : 0}|${String(text).length}|${language()}`,
+      lead: h => controls.kind(h, chip ? { icon: chip.icon, tone: chip.tone } : { icon: "message-square", tone: "gray" }),
+      head: h => parts.person(this.view.plugin, h, e.author || "?"),
+      meta: [chip && chip !== REVIEW_CHIPS.COMMENTED ? h => controls.chip(h, { text: t(chip.text), tone: chip.tone, size: "s" }) : null, h => controls.liveTime(h, e.at, { format: time => t(rev ? "reviewed {time}" : "commented {time}", { time }) })],
+      body: hasBody ? h => renderBody(h, { body_html: e.bodyHtml, body: e.body }) : "",
+      actions: e.url ? [{ icon: "link", label: t("Copy link"), action: "copy", onClick: () => this.view.copyLink(e.url) }, { icon: "external-link", label: t("Open on GitHub"), action: "github", onClick: () => this.view.openExternal(e.url) }] : [],
+      event: rev && !hasBody, state: e.pending ? "pending" : "",
     };
   }
 
-  failedSpec(entry) {
-    const action = actionOfFailed(entry);
-    return {
-      key: `failed:${entry.id}`,
-      sig: `failed|${entry.id}|${entry.message || ""}|${language()}`,
-      lead: holder => controls.kind(holder, { icon: "circle-alert", tone: "red" }),
-      head: holder => parts.person(this.view.plugin, holder, this.view.viewer() || "?"),
-      meta: [t(ACTION_LABELS[action])],
-      body: entry.body || "",
-      state: "failed",
-      message: entry.message || t("Could not be sent."),
-      retry: handle => this.retryPost(entry, handle),
-      edit: () => this.editFailed(entry),
-    };
-  }
-
-  drawSections(entity, detail) {
-    if (entity?.kind !== "pull") return;
+  drawSections(e, detail) {
+    if (e?.kind !== "pull") return;
     if (!this.checks) {
-      this.checks = disclosure(this.sectionsEl, { title: t("Checks"), className: "orbit-projects-section orbit-projects-checks-section", build: body => this.drawChecks(body) });
-      this.files = disclosure(this.sectionsEl, { title: t("Files"), className: "orbit-projects-section orbit-projects-files-section", build: body => this.drawFiles(body) });
+      this.checks = disclosure(this.sectionsEl, { title: t("Checks"), className: "orbit-projects-section orbit-projects-checks-section", build: b => this.drawChecks(b) });
+      this.files = disclosure(this.sectionsEl, { title: t("Files"), className: "orbit-projects-section orbit-projects-files-section", build: b => this.drawFiles(b) });
     }
-    const summary = detail?.checks?.summary || entity.checks || null;
+    const summary = detail?.checks?.summary || e.checks || null;
     this.checks.setNote(parts.checksNote(summary));
-    if (!this.checksOpened && summary && (summary.state === "failure" || summary.state === "pending")) {
-      this.checksOpened = true;
-      this.checks.setOpen(true);
-    }
+    if (!this.checksOpened && summary && (summary.state === "failure" || summary.state === "pending")) { this.checksOpened = true; this.checks.setOpen(true); }
     if (this.checks.built) this.drawChecks(this.checks.body);
-    this.files.setNote(Number.isInteger(entity.changedFiles) ? String(entity.changedFiles) : detail?.files ? String(detail.files.length) : "");
+    this.files.setNote(Number.isInteger(e.changedFiles) ? String(e.changedFiles) : detail?.files ? String(detail.files.length) : "");
     if (this.files.built) this.drawFiles(this.files.body);
+    if (detail?.commits?.length) {
+      if (!this.commitsSec) this.commitsSec = disclosure(this.sectionsEl, { title: t("Commits"), className: "orbit-projects-section", build: b => this.drawCommits(b) });
+      this.commitsSec.setNote(String(detail.commits.length));
+      if (this.commitsSec.built) this.drawCommits(this.commitsSec.body);
+    }
+  }
+
+  drawCommits(body) {
+    const commits = this.detail()?.commits || [];
+    parts.onceKey(this.drawn, "commitsList", commits, body, () => {
+      const list = kit.rows(body);
+      for (const c of commits) {
+        const row = kit.row(list, {});
+        kit.el(kit.cell(row, "mod-meta op-mono"), "span", "", c.sha.slice(0, 7));
+        kit.cell(row, "mod-title op-trunc", c.message || "");
+        kit.cell(row, "mod-meta op-muted", c.author || "");
+      }
+    });
   }
 
   drawChecks(body) {
-    const detail = this.detail();
-    const checks = detail?.checks ?? null;
-    const section = detail?.sections?.checks;
-    const shown = checks || (section === "error" ? "error" : section === "loading" || this.loader.busy ? "loading" : "none");
-    if (shown === this.drawn.checks) return;
-    this.drawn.checks = shown;
-    body.replaceChildren();
-    if (shown === "error") {
-      this.sectionError(body);
-      return;
-    }
-    if (shown === "loading") {
-      skeleton(body, { shape: "rows", count: 2 });
-      return;
-    }
-    if (!checks || !checks.runs.length) {
-      kit.el(body, "p", "orbit-projects-muted", t("Nothing to show."));
-      return;
-    }
-    const list = kit.rows(body);
-    list.classList.add("orbit-projects-check-list");
-    for (const run of checks.runs) {
-      const row = kit.row(list, {});
-      row.classList.add("orbit-projects-check");
-      row.dataset.check = parts.runStateOf(run);
-      controls.kind(kit.cell(row, "mod-icon"), parts.runKindOf(run));
-      kit.cell(row, "mod-title", run.name || "");
-      kit.cell(row, "mod-meta", run.app || "");
-      const actions = kit.cell(row, "mod-actions");
-      if (run.url) actionButton(actions, "external-link", t("View on GitHub"), "github", () => this.view.openExternal(run.url));
-    }
+    const detail = this.detail(), checks = detail?.checks ?? null, sec = detail?.sections?.checks;
+    const shown = checks || (sec === "error" ? "error" : sec === "loading" || this.loader.busy ? "loading" : "none");
+    parts.onceKey(this.drawn, "checks", shown, body, () => {
+      if (shown === "error") { this.sectionError(body); return; }
+      if (shown === "loading") { skeleton(body, { shape: "rows", count: 2 }); return; }
+      if (!checks?.runs?.length) { kit.el(body, "p", "orbit-projects-muted op-muted", t("Nothing to show.")); return; }
+      const list = kit.rows(body);
+      list.classList.add("orbit-projects-check-list");
+      for (const r of checks.runs) {
+        const row = kit.row(list, {});
+        row.classList.add("orbit-projects-check"); row.dataset.check = parts.runStateOf(r);
+        controls.kind(kit.cell(row, "mod-icon"), parts.runKindOf(r));
+        kit.cell(row, "mod-title", r.name || ""); kit.cell(row, "mod-meta", r.app || "");
+        const actions = kit.cell(row, "mod-actions");
+        if (r.url) actionButton(actions, "external-link", t("View on GitHub"), "github", () => this.view.openExternal(r.url));
+      }
+    });
   }
 
   drawFiles(body) {
-    const files = this.detail()?.files ?? null;
+    const detail = this.detail(), files = detail?.files ?? null, threads = detail?.threads || null;
     if (files) {
-      if (files === this.drawn.files) return;
-      this.drawn.files = files;
-      this.drawn.filesState = "ready";
-      this.diff?.dispose();
-      body.replaceChildren();
-      const parsed = files.map(file => parsePatch(file.patch || "", { path: file.path, oldPath: file.previous || "", status: file.status }).files[0]).filter(Boolean);
-      this.diff = diffView(body, {
-        files: parsed, open: false, mode: "auto",
-        noteAction: { label: t("View on GitHub"), icon: "external-link", action: "github", onClick: () => this.view.openExternal(`${this.url()}/files`) },
-      });
+      if (files === this.drawn.files && threads === this.drawn.threads) return;
+      this.drawn.files = files; this.drawn.threads = threads; this.drawn.filesState = "ready";
+      this.diff?.dispose(); body.replaceChildren();
+      const truncated = files.filter(f => f.patchDropped || (!f.patch && (f.additions || f.deletions)));
+      if (truncated.length) controls.banner(body, { tone: "info", text: t("{count} large or binary files omitted from inline diff; open on GitHub to view full diff.", { count: truncated.length }), actions: [{ label: t("View on GitHub"), icon: "external-link", action: "github", onClick: () => this.view.openExternal(`${this.url()}/files`) }] });
+      const parsed = files.map(f => { const e = parsePatch(f.patch || "", { path: f.path, oldPath: f.previous || "", status: f.status }).files[0]; return !e ? null : Number.isInteger(f.additions) && !f.patch ? { ...e, additions: f.additions, deletions: f.deletions || 0, binary: !f.patchDropped } : e; }).filter(Boolean);
+      this.diff = diffView(body, { files: parsed, open: false, mode: "auto", noteAction: { label: t("View on GitHub"), icon: "external-link", action: "github", onClick: () => this.view.openExternal(`${this.url()}/files`) } });
+      if (threads?.length) {
+        const actionsMod = __orbitUse("orbit-projects/src/actions.js"), box = kit.el(body, "div", "op-col");
+        for (const th of threads) reviewThreadEl(box, th, { renderBody, onResolve: cur => { void this.view.plugin.run(() => actionsMod.resolveThread(this.view.plugin, { project: this.project, number: this.number, threadId: cur.id, resolved: cur.resolved })); } });
+      }
       return;
     }
     if (this.drawn.filesState === "loading" || this.drawn.filesState === "error") return;
-    this.drawn.filesState = "loading";
-    body.replaceChildren();
-    skeleton(body, { shape: "rows", count: FILES_SKELETON_ROWS });
-    this.view.data().loadFiles({ repo: this.repo, number: this.number }).then(() => {
-      if (this.disposed) return;
-      this.drawn.filesState = "";
-      this.view.invalidate();
-    }, () => {
-      if (this.disposed) return;
-      this.drawn.filesState = "error";
-      body.replaceChildren();
-      this.sectionError(body, () => {
-        this.drawn.filesState = "";
-        this.drawFiles(body);
-      });
-    });
+    this.drawn.filesState = "loading"; body.replaceChildren(); skeleton(body, { shape: "rows", count: 3 });
+    this.view.data().loadFiles({ repo: this.repo, number: this.number }).then(() => { if (!this.disposed) { this.drawn.filesState = ""; this.view.invalidate(); } }, () => { if (!this.disposed) { this.drawn.filesState = "error"; body.replaceChildren(); this.sectionError(body, () => { this.drawn.filesState = ""; this.drawFiles(body); }); } });
   }
 
   sectionError(host, retry = () => this.load({ force: true })) {
-    controls.banner(host, {
-      tone: "warning",
-      text: t("Could not load."),
-      actions: [{ label: t("Retry"), icon: "rotate-cw", action: "retry", onClick: event => { void runBusy(event?.currentTarget || null, async () => { await retry(); }); } }],
+    controls.banner(host, { tone: "warning", text: t("Could not load."), actions: [{ label: t("Retry"), icon: "rotate-cw", action: "retry", onClick: e => { void runBusy(e?.currentTarget || null, async () => { await retry(); }); } }] });
+  }
+
+  drawComposer(e) {
+    const viewer = this.view.viewer(), lowV = lower(viewer), review = e?.kind === "pull" && e.state === "open" && Boolean(lowV) && lower(e.author) !== lowV;
+    const locked = Boolean(e?.locked), offline = Boolean(this.view.data().status().offline);
+    parts.onceKey(this.drawn, "composer", `${review ? 1 : 0}|${locked ? 1 : 0}|${offline ? 1 : 0}|${viewer}|${language()}`, this.replyEl, () => {
+      this.composer?.dispose(); this.composer = null;
+      if (locked) { controls.banner(this.replyEl, { tone: "info", icon: "lock", text: t("This conversation is locked.") }); return; }
+      this.composer = composer(this.replyEl, {
+        app: this.view.app, component: this.view, placeholder: t("Reply on GitHub\u2026"), field: "body",
+        submit: { label: t("Comment"), action: "comment" },
+        more: review ? [{ label: t("Approve"), icon: "check", action: "approve", needsText: false }, { label: t("Request changes"), icon: "file-diff", action: "changes", needsText: true }] : [],
+        moreLabel: t("Review"),
+        note: offline ? t("Offline: showing the saved list.") : (viewer ? t("Posting to GitHub as @{login}", { login: viewer }) : ""),
+        draftKey: `orbit-projects:${this.view.data().account() || ""}:${this.repo.toLowerCase()}#${this.number}`,
+        confirm: (act, _, anchor) => (this.view.data().status().offline ? false : this.confirmPost(act, anchor)),
+        onSubmit: (act, text) => { void this.post(act, text); },
+      });
+      if (offline) { const b = this.replyEl.querySelector('[data-action="comment"]'); if (b) b.disabled = true; }
     });
   }
 
-  canReview(entity) {
-    const viewer = lower(this.view.viewer());
-    return entity?.kind === "pull" && entity.state === "open" && Boolean(viewer) && lower(entity.author) !== viewer;
+  confirmPost(act, anchor) { return this.view.plugin.confirmGitHub({ anchor: anchor?.isConnected ? anchor : this.replyEl, label: t(ACTION_LABELS[act] || "Comment") }); }
+  post(act, text) { return this.view.plugin.postToGitHub(this.project, this.number, { action: act, body: String(text || "") }).then(() => true, err => { this.view.plugin.logger?.warn?.("projects.post-failed", { code: err?.code || err?.name || "error" }); return false; }); }
+  async retryPost(e, h) {
+    const act = actionOfFailed(e);
+    if (!(await this.confirmPost(act, h?.el?.querySelector?.('[data-action="retry"]') || this.replyEl))) return;
+    this.view.data().discardFailed({ repo: this.repo, number: this.number, id: e.id });
+    await this.post(act, e.body || "");
   }
-
-  drawComposer(entity) {
-    const viewer = this.view.viewer();
-    const review = this.canReview(entity);
-    const key = `${review ? 1 : 0}|${viewer}|${language()}`;
-    if (key === this.drawn.composer) return;
-    this.drawn.composer = key;
-    this.composer?.dispose();
-    this.replyEl.replaceChildren();
-    const account = this.view.data().account() || "";
-    this.composer = composer(this.replyEl, {
-      app: this.view.app,
-      component: this.view,
-      placeholder: t("Reply on GitHub\u2026"),
-      field: "body",
-      submit: { label: t("Comment"), action: "comment" },
-      more: review ? [
-        { label: t("Approve"), icon: "check", action: "approve", needsText: false },
-        { label: t("Request changes"), icon: "file-diff", action: "changes", needsText: true },
-      ] : [],
-      moreLabel: t("Review"),
-      note: viewer ? t("Posting to GitHub as @{login}", { login: viewer }) : "",
-      draftKey: `orbit-projects:${account}:${this.repo.toLowerCase()}#${this.number}`,
-      confirm: (action, text, anchor) => this.confirmPost(action, anchor),
-      onSubmit: (action, text) => { void this.post(action, text); },
-    });
-  }
-
-  confirmPost(action, anchor) {
-    return this.view.plugin.confirmGitHub({ anchor: anchor?.isConnected ? anchor : this.replyEl, label: t(ACTION_LABELS[action] || "Comment") });
-  }
-
-  post(action, text) {
-    return this.view.plugin.postToGitHub(this.project, this.number, { action, body: String(text || "") }).then(() => true, error => {
-      this.view.plugin.logger?.warn?.("projects.post-failed", { code: error?.code || error?.name || "error" });
-      return false;
-    });
-  }
-
-  async retryPost(entry, handle) {
-    const action = actionOfFailed(entry);
-    const anchor = handle?.el?.querySelector?.("[data-action=\"retry\"]") || this.replyEl;
-    if (!(await this.confirmPost(action, anchor))) return;
-    this.view.data().discardFailed({ repo: this.repo, number: this.number, id: entry.id });
-    await this.post(action, entry.body || "");
-  }
-
-  editFailed(entry) {
-    this.view.data().discardFailed({ repo: this.repo, number: this.number, id: entry.id });
+  editFailed(e) {
+    this.view.data().discardFailed({ repo: this.repo, number: this.number, id: e.id });
     if (!this.composer) return;
-    const current = this.composer.value;
-    this.composer.set(current.trim() ? `${entry.body || ""}\n\n${current}` : entry.body || "");
+    const cur = this.composer.value;
+    this.composer.set(cur.trim() ? `${e.body || ""}\n\n${cur}` : e.body || "");
     this.composer.focus();
-  }
-
-  syncChecksPoll(entity, detail) {
-    const state = detail?.checks?.summary?.state || entity?.checks?.state;
-    const pending = entity?.kind === "pull" && entity.state === "open" && state === "pending";
-    if (pending && !this.checksPoll) {
-      this.checksPoll = pollWhileVisible(() => this.load({ quiet: true }), { intervalMs: CHECKS_POLL_INTERVAL_MS, view: this.view });
-    } else if (!pending && this.checksPoll) {
-      this.checksPoll();
-      this.checksPoll = null;
-    }
   }
 
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
-    this.checksPoll?.();
-    this.checksPoll = null;
-    this.loader.destroy();
-    this.freshness.destroy();
-    this.bar.destroy?.();
-    this.composer?.dispose();
-    this.diff?.dispose();
-    this.checks?.dispose();
-    this.files?.dispose();
-    this.thread.dispose();
+    this.checksPoll?.(); this.checksPoll = null;
+    parts.destroyAll(this, ["loader", "freshness", "bar", "composer", "diff", "checks", "files", "commitsSec", "thread"]);
     this.el.remove();
   }
 }
@@ -15835,154 +14120,109 @@ const kit = __orbitUse("orbit-core/collab/ui-kit.js");
 const controls = __orbitUse("orbit-core/ui/controls.js");
 const { keyedList } = __orbitUse("orbit-core/ui/keyed-list.js");
 const { rowNav } = __orbitUse("orbit-core/ui/row-nav.js");
-const { createLoadState, isBusyPhase } = __orbitUse("orbit-core/ui/load-state.js");
+const { isBusyPhase } = __orbitUse("orbit-core/ui/load-state.js");
 const { loadSurface, runBusy } = __orbitUse("orbit-core/ui/loading.js");
+const { diffBarWidget } = __orbitUse("orbit-core/projects/widgets.js");
 const parts = __orbitUse("orbit-projects/src/view-parts.js");
 
-const LIST_PAGE_ROWS = 30;
-const LIST_FIRST_PAINT_ROWS = 24;
-const LIST_SKELETON_ROWS = 8;
-const PULL_STATE_ROWS = 100;
-const REVALIDATE_AFTER_MS = 30 * 1000;
+const LIST_PAGE_ROWS = 30, LIST_FIRST_PAINT_ROWS = 24, LIST_SKELETON_ROWS = 8, PULL_STATE_ROWS = 100, REVALIDATE_AFTER_MS = 30000;
+
+function actionButton(parent, icon, label, action, onClick) {
+  const c = kit.iconButton(parent, { icon, label, size: "small", onClick });
+  c.dataset.action = action;
+  return c;
+}
 
 class ListPanel {
   constructor(view, kind, parent) {
-    this.view = view;
-    this.kind = kind;
-    this.requestedKey = "";
-    this.loadKey = "";
-    this.memo = null;
-    this.disposed = false;
-    this.clocks = new WeakMap();
+    this.view = view; this.kind = kind; this.requestedKey = ""; this.loadKey = ""; this.memo = null; this.disposed = false; this.clocks = new WeakMap();
     this.el = kit.el(parent, "div", "orbit-projects-list");
     this.el.dataset.list = kind;
-    const doc = this.el.ownerDocument, win = doc.defaultView;
+    const doc = this.el.ownerDocument;
     this.holder = doc.createElement("div");
-    this.load = createLoadState({
-      onChange: () => view.invalidate(),
-      setTimer: (run, ms) => win.setTimeout(run, ms),
-      clearTimer: handle => win.clearTimeout(handle),
-    });
+    this.load = parts.makeLoader(view, doc.defaultView);
     this.surface = loadSurface(this.el, {
       skeleton: { shape: "rows", count: LIST_SKELETON_ROWS },
-      render: (host, models) => { void this.rows.set(models); },
-      renderEmpty: host => this.renderEmpty(host),
-      renderError: (host, error, options) => this.renderError(host, error, options),
+      render: (_, models) => { void this.rows.set(models); },
+      renderEmpty: h => this.renderEmpty(h),
+      renderError: (h, e, o) => this.renderError(h, e, o),
       label: t("Loading\u2026"),
       retry: () => this.loadNow({ force: true }),
     });
     this.rowsEl = kit.rows(this.surface.content);
     this.rowsEl.classList.add("orbit-projects-rows");
     this.rows = keyedList(this.rowsEl, {
-      key: model => model.key,
-      sig: model => model.sig,
-      create: model => (this.kind === "published" ? this.publishedRow(model.row) : this.itemRow(model.entity)),
-      discard: node => this.clocks.get(node)?.stop(),
-      keep: 0,
-      firstPaint: LIST_FIRST_PAINT_ROWS,
-      more: { root: view.bodyEl, page: LIST_PAGE_ROWS },
+      key: m => m.key, sig: m => m.sig,
+      create: m => (this.kind === "published" ? this.publishedRow(m.row) : this.itemRow(m.entity)),
+      discard: n => this.clocks.get(n)?.stop(),
+      keep: 0, firstPaint: LIST_FIRST_PAINT_ROWS, more: { root: view.bodyEl, page: LIST_PAGE_ROWS },
     });
     this.nav = rowNav(this.rowsEl, { rowSelector: ".orbit-projects-row" });
   }
 
-  query() {
-    const project = this.view.current();
-    if (!project || this.kind === "published") return null;
-    return { repo: project.repo, kind: this.kind, state: this.view.view.state };
-  }
-
-  key() {
-    const project = this.view.current();
-    if (!project) return "";
-    return this.kind === "published" ? `${project.id}|published` : `${project.repo.toLowerCase()}|${this.kind}|${this.view.view.state}`;
-  }
-
+  query() { const p = this.view.current(); return p && this.kind !== "published" ? { repo: p.repo, kind: this.kind, state: this.view.view.state } : null; }
+  key() { const p = this.view.current(); return !p ? "" : this.kind === "published" ? `${p.id}|published` : `${p.repo.toLowerCase()}|${this.kind}|${this.view.view.state}`; }
   stored() {
     if (this.kind === "published") {
-      const project = this.view.current(), published = this.view.published;
-      return { items: project && published?.project === project.id ? published.rows : null, loading: false, complete: true, fetchedAt: published?.at || 0 };
+      const p = this.view.current(), pub = this.view.published;
+      return { items: p && pub?.project === p.id ? pub.rows : null, loading: false, complete: true, fetchedAt: pub?.at || 0 };
     }
-    const query = this.query();
-    return query ? this.view.data().list(query) : null;
+    const q = this.query();
+    return q ? this.view.data().list(q) : null;
   }
-
-  filters() {
-    const viewer = this.view.viewer();
-    return { scope: this.kind === "published" ? "everyone" : this.view.view.scope, words: parts.filterWords(this.view.view.filter), viewer };
-  }
+  filters() { return { scope: this.kind === "published" ? "everyone" : this.view.view.scope, words: parts.filterWords(this.view.view.filter), viewer: this.view.viewer() }; }
 
   models(items) {
     if (!Array.isArray(items)) return null;
     const { scope, words, viewer } = this.filters();
     const drawing = `${this.kind}|${parts.webBase(this.view.plugin.settings.apiBase)}|${viewer.toLowerCase()}|${this.view.plugin.canCreateTask() ? 1 : 0}|${language()}`;
-    const context = `${drawing}|${scope}|${words.join(" ")}`;
-    if (this.memo && this.memo.items === items && this.memo.context === context) return this.memo.models;
+    const ctx = `${drawing}|${scope}|${words.join(" ")}`;
+    if (this.memo && this.memo.items === items && this.memo.context === ctx) return this.memo.models;
     const models = [];
     for (const item of items) {
       if (this.kind === "published") {
         if (words.length && !parts.matchesWords(`${item.file.basename} ${item.info.repo}:${item.info.path}`.toLowerCase(), words)) continue;
         models.push({ key: item.file.path, sig: `${drawing}\u0000${item.info.hash}|${item.info.pr}|${item.changed ? 1 : 0}|${item.open ? 1 : 0}|${item.file.basename}`, row: item });
-        continue;
+      } else {
+        if (scope === "mine" && !parts.involves(item, viewer)) continue;
+        if (words.length && !parts.matchesWords(parts.searchTextOf(item), words)) continue;
+        models.push({ key: String(item.number), sig: `${drawing}\u0000${parts.rowSignature(item)}`, entity: item });
       }
-      if (scope === "mine" && !parts.involves(item, viewer)) continue;
-      if (words.length && !parts.matchesWords(parts.searchTextOf(item), words)) continue;
-      models.push({ key: String(item.number), sig: `${drawing}\u0000${parts.rowSignature(item)}`, entity: item });
     }
-    this.memo = { items, context, models };
+    this.memo = { items, context: ctx, models };
     return models;
   }
 
   snapshot() {
-    const stored = this.stored();
-    const models = this.models(stored?.items ?? null);
-    const own = this.loadKey && this.loadKey === this.key() ? this.load.snapshot : null;
-    const busy = Boolean(own && isBusyPhase(own.phase)) || Boolean(stored?.loading);
-    const error = own?.phase === "error" && !own.quiet ? own.error : null;
-    const incomplete = busy && !stored?.complete;
-    let phase;
-    if (!models) phase = busy ? "loading" : error ? "error" : "idle";
-    else if (!models.length) phase = incomplete ? "loading" : error ? "error" : "empty";
-    else phase = busy ? (incomplete ? "loading" : "refreshing") : error ? "error" : "ready";
-    const value = models && (models.length || phase === "empty") ? models : null;
-    return { phase, value, error, progress: own?.progress ?? null, requestId: own?.requestId ?? 0, quiet: Boolean(own?.quiet), at: Date.now() };
+    const stored = this.stored(), models = this.models(stored?.items ?? null), own = this.loadKey && this.loadKey === this.key() ? this.load.snapshot : null;
+    const busy = Boolean(own && isBusyPhase(own.phase)) || Boolean(stored?.loading), error = own?.phase === "error" && !own.quiet ? own.error : null, inc = busy && !stored?.complete;
+    const phase = !models ? (busy ? "loading" : error ? "error" : "idle") : !models.length ? (inc ? "loading" : error ? "error" : "empty") : busy ? (inc ? "loading" : "refreshing") : error ? "error" : "ready";
+    return { phase, value: models && (models.length || phase === "empty") ? models : null, error, progress: own?.progress ?? null, requestId: own?.requestId ?? 0, quiet: Boolean(own?.quiet), at: Date.now() };
   }
 
   status() {
-    const stored = this.stored();
-    const own = this.loadKey && this.loadKey === this.key() ? this.load.snapshot : null;
-    return {
-      busy: Boolean(own && isBusyPhase(own.phase) && !own.quiet) || Boolean(stored?.loading && !stored?.items),
-      error: own?.phase === "error" && !own.quiet ? own.error : null,
-      fetchedAt: stored?.fetchedAt || 0,
-    };
+    const stored = this.stored(), own = this.loadKey && this.loadKey === this.key() ? this.load.snapshot : null;
+    return { busy: Boolean(own && isBusyPhase(own.phase) && !own.quiet) || Boolean(stored?.loading && !stored?.items), error: own?.phase === "error" && !own.quiet ? own.error : null, fetchedAt: stored?.fetchedAt || 0 };
   }
 
   update() {
     if (this.disposed) return;
-    this.ensureLoaded();
+    const key = this.key();
+    if (key && this.requestedKey !== key && this.view.shownNow()) {
+      const known = this.view.loadedKeys.has(key);
+      this.requestedKey = key;
+      const at = this.stored()?.fetchedAt || 0;
+      if (!known || !at || Date.now() - at >= REVALIDATE_AFTER_MS) void this.loadNow();
+    }
     this.surface.update(this.snapshot());
   }
 
-  ensureLoaded() {
-    const key = this.key();
-    if (!key || this.requestedKey === key || !this.view.shownNow()) return;
-    const known = this.view.loadedKeys.has(key);
-    this.requestedKey = key;
-    const fetchedAt = this.stored()?.fetchedAt || 0;
-    if (known && fetchedAt && Date.now() - fetchedAt < REVALIDATE_AFTER_MS) return;
-    void this.loadNow();
-  }
-
   loadNow({ quiet = false, force = false } = {}) {
-    if (this.disposed) return Promise.resolve(null);
-    const project = this.view.current();
-    if (!project) return Promise.resolve(null);
-    if (quiet && !Array.isArray(this.stored()?.items)) return Promise.resolve(null);
-    const key = this.key();
-    this.loadKey = key;
-    this.requestedKey = key;
+    const project = this.disposed ? null : this.view.current();
+    if (!project || (quiet && !Array.isArray(this.stored()?.items))) return Promise.resolve(null);
+    const key = this.key(), data = this.view.data();
+    this.loadKey = this.requestedKey = key;
     this.view.loadedKeys.add(key);
-    const data = this.view.data();
     if (this.kind === "published") {
       return this.load.request(async () => {
         await this.view.loadPublished(project);
@@ -15990,147 +14230,103 @@ class ListPanel {
         return this.view.published;
       }, { quiet, coalesce: quiet });
     }
-    const query = this.query();
+    const q = this.query();
     return this.load.request(async ({ signal, progress }) => {
       if (force) await data.client({ force: true });
-      const shown = await data.loadList(query, { signal, background: quiet, onChunk: (items, step) => progress({ done: step.done, total: step.total }) });
-      if (query.kind === "pulls") void this.loadStates(query, shown, quiet);
+      const shown = await data.loadList(q, { signal, background: quiet, onChunk: (_, step) => progress({ done: step.done, total: step.total }) });
+      if (q.kind === "pulls") {
+        const nums = (shown?.items || []).filter(e => e.kind === "pull" && e.state === "open").slice(0, PULL_STATE_ROWS).map(e => e.number);
+        if (nums.length) void data.pullStates({ repo: q.repo, numbers: nums }, { background: quiet }).catch(e => { this.view.plugin.logger?.warn?.("projects.states-failed", { code: e?.code || e?.name || "error" }); });
+      }
       return shown;
     }, { quiet, coalesce: quiet });
   }
 
-  loadStates(query, shown, background) {
-    const numbers = [];
-    for (const entity of shown?.items || []) {
-      if (entity.kind === "pull" && entity.state === "open") numbers.push(entity.number);
-      if (numbers.length >= PULL_STATE_ROWS) break;
-    }
-    if (!numbers.length) return Promise.resolve(null);
-    return this.view.data().pullStates({ repo: query.repo, numbers }, { background }).catch(error => {
-      this.view.plugin.logger?.warn?.("projects.states-failed", { code: error?.code || error?.name || "error" });
-      return null;
-    });
-  }
-
-  show(shown) {
-    this.el.hidden = !shown;
-  }
+  show(shown) { this.el.hidden = !shown; }
 
   renderEmpty(host) {
     const view = this.view, { scope, words } = this.filters();
-    let box;
-    if (words.length) {
-      box = kit.empty(host, { icon: "search-x", text: t("Nothing matches the filter."), action: { label: t("Clear the filter"), onClick: () => view.setFilter("", { input: true }) } });
-      actionOf(box, "clear-filter");
-    } else if (this.kind === "published") {
-      kit.empty(host, { icon: "upload", text: t("No page of this project is published yet.") });
-    } else if (scope === "mine") {
-      box = kit.empty(host, { icon: "user-round-check", text: this.kind === "pulls" ? t("No pull request here involves you.") : t("No issue here involves you."), action: { label: t("See everyone's"), onClick: () => view.pick({ scope: "everyone" }) } });
-      actionOf(box, "everyone");
-    } else {
-      kit.empty(host, { icon: this.kind === "pulls" ? "git-pull-request" : "circle-dot", text: t("Nothing here.") });
-    }
+    if (words.length) parts.markAction(kit.empty(host, { icon: "search-x", text: t("Nothing matches the filter."), action: { label: t("Clear the filter"), onClick: () => view.setFilter("", { input: true }) } }), "clear-filter");
+    else if (this.kind === "published") kit.empty(host, { icon: "upload", text: t("No page of this project is published yet.") });
+    else if (scope === "mine") parts.markAction(kit.empty(host, { icon: "user-round-check", text: this.kind === "pulls" ? t("No pull request here involves you.") : t("No issue here involves you."), action: { label: t("See everyone's"), onClick: () => view.pick({ scope: "everyone" }) } }), "everyone");
+    else kit.empty(host, { icon: this.kind === "pulls" ? "git-pull-request" : "circle-dot", text: t("Nothing here.") });
   }
 
   renderError(host, error, { kept }) {
-    const view = this.view;
-    const problem = view.plugin.connection?.problem?.();
+    const view = this.view, problem = view.plugin.connection?.problem?.();
     const text = error?.code === "not-connected" && problem?.message ? problem.message : parts.errorText(error);
     const reconnect = ["not-connected", "auth", "identity-required", "actor-mismatch", "no-credential"].includes(error?.code);
     if (kept) {
-      const actions = [{ label: t("Retry"), icon: "rotate-cw", action: "retry", onClick: event => { void runBusy(event.currentTarget || null, () => this.loadNow({ force: true })); } }];
+      const actions = [{ label: t("Retry"), icon: "rotate-cw", action: "retry", onClick: e => { void runBusy(e.currentTarget || null, () => this.loadNow({ force: true })); } }];
       if (reconnect) actions.push({ label: t("Connect GitHub\u2026"), action: "connect", onClick: () => view.plugin.openConnect() });
       controls.banner(host, { tone: "warning", text, actions, live: true });
       return;
     }
-    const state = controls.errorState(host, { title: text, retry: () => { void runBusy(state.el.querySelector("[data-action=\"retry\"]"), () => this.loadNow({ force: true })); }, announce: true });
-    if (reconnect) {
-      const connect = kit.button(state.el, { label: t("Connect GitHub\u2026"), size: "small", onClick: () => view.plugin.openConnect() });
-      connect.dataset.action = "connect";
-    }
+    const state = controls.errorState(host, { title: text, retry: () => { void runBusy(state.el.querySelector('[data-action="retry"]'), () => this.loadNow({ force: true })); }, announce: true });
+    if (reconnect) kit.button(state.el, { label: t("Connect GitHub\u2026"), size: "small", onClick: () => view.plugin.openConnect() }).dataset.action = "connect";
   }
 
-  itemRow(entity) {
-    const view = this.view, plugin = view.plugin;
-    const row = kit.row(this.holder, { onOpen: () => view.openItem(entity.number) });
+  itemRow(e) {
+    const view = this.view, plugin = view.plugin, row = kit.row(this.holder, { onOpen: () => view.openItem(e.number) });
     row.classList.add("orbit-projects-row");
-    row.dataset.number = String(entity.number);
-    row.dataset.kind = entity.kind;
-    row.dataset.state = parts.stateOf(entity);
-    controls.kind(kit.cell(row, "mod-icon orbit-projects-state"), parts.stateKindOf(entity));
-    const title = kit.cell(row, "mod-title orbit-projects-title");
-    title.title = entity.title;
-    kit.el(title, "span", "orbit-projects-title-text", entity.title);
-    kit.el(title, "span", "orbit-projects-number", `#${entity.number}`);
-    for (const label of (entity.labels || []).slice(0, parts.MAX_ROW_LABELS)) controls.chip(title, { text: label.name, hex: label.color, size: "s" });
+    Object.assign(row.dataset, { number: String(e.number), kind: e.kind, state: parts.stateOf(e) });
+    controls.kind(kit.cell(row, "mod-icon orbit-projects-state"), parts.stateKindOf(e));
+    const title = kit.cell(row, "mod-title orbit-projects-title op-row-t");
+    title.title = e.title;
+    kit.el(title, "span", "orbit-projects-title-text op-trunc op-fw", e.title);
+    kit.el(title, "span", "orbit-projects-number op-num", `#${e.number}`);
+    for (const l of (e.labels || []).slice(0, parts.MAX_ROW_LABELS)) controls.chip(title, { text: l.name, hex: l.color, size: "s" });
     if (this.kind === "pulls") {
-      const review = kit.cell(row, "mod-chips orbit-projects-review");
-      const chip = parts.reviewChipOf(entity, view.viewer());
-      if (chip) controls.chip(review, chip);
-      const checks = kit.cell(row, "mod-icon orbit-projects-checks");
-      const mark = parts.checksKindOf(entity.checks);
+      const chip = parts.reviewChipOf(e, view.viewer()), revCell = kit.cell(row, "mod-chips orbit-projects-review");
+      if (chip) controls.chip(revCell, chip);
+      const diffCell = kit.cell(row, "mod-meta op-hm");
+      if (Number(e.additions) || Number(e.deletions)) diffBarWidget(diffCell, e, () => view.openItem(e.number));
+      const checks = kit.cell(row, "mod-icon orbit-projects-checks op-meta-i op-num"), mark = parts.checksKindOf(e.checks);
       if (mark) {
         controls.kind(checks, mark);
-        checks.dataset.checks = entity.checks.state;
-        checks.title = parts.checksNote(entity.checks);
+        checks.dataset.checks = e.checks.state;
+        checks.title = parts.checksNote(e.checks);
+        if (e.checks.total) kit.el(checks, "span", "op-rev", `${e.checks.passed || 0}/${e.checks.total}`);
       }
     }
-    const comments = kit.cell(row, "mod-num orbit-projects-comments", entity.comments ? String(entity.comments) : "");
-    if (entity.comments) comments.title = t("{count} comments", { count: entity.comments });
-    const people = kit.cell(row, "mod-icon orbit-projects-people");
-    for (const login of parts.peopleOf(entity)) parts.person(plugin, people, login);
-    const updated = kit.cell(row, "mod-num orbit-projects-updated");
-    if (entity.updatedAt) updated.title = new Date(entity.updatedAt).toLocaleString();
-    this.clocks.set(row, controls.liveTime(updated, entity.updatedAt));
-    const actions = kit.cell(row, "mod-actions");
-    if (plugin.canCreateTask()) actionButton(actions, "list-plus", t("Create a task"), "task", () => view.createTask(entity));
-    actionButton(actions, "link", t("Copy link"), "copy", () => view.copyLink(parts.itemUrl(entity, plugin.settings.apiBase)));
-    actionButton(actions, "external-link", t("Open on GitHub"), "github", () => view.openExternal(parts.itemUrl(entity, plugin.settings.apiBase)));
+    const comments = kit.cell(row, "mod-num orbit-projects-comments op-hm", e.comments ? String(e.comments) : "");
+    if (e.comments) comments.title = t("{count} comments", { count: e.comments });
+    const people = kit.cell(row, "mod-icon orbit-projects-people op-hm");
+    for (const login of parts.peopleOf(e)) parts.person(plugin, people, login);
+    const updated = kit.cell(row, "mod-num orbit-projects-updated op-hs");
+    if (e.updatedAt) updated.title = new Date(e.updatedAt).toLocaleString();
+    this.clocks.set(row, controls.liveTime(updated, e.updatedAt));
+    const actions = kit.cell(row, "mod-actions"), url = parts.itemUrl(e, plugin.settings.apiBase);
+    if (plugin.canCreateTask()) actionButton(actions, "list-plus", t("Create a task"), "task", () => view.createTask(e));
+    actionButton(actions, "link", t("Copy link"), "copy", () => view.copyLink(url));
+    actionButton(actions, "external-link", t("Open on GitHub"), "github", () => view.openExternal(url));
     return row;
   }
 
   publishedRow({ file, info, changed, open }) {
-    const view = this.view;
-    const row = kit.row(this.holder, { onOpen: () => view.openNote(file) });
+    const view = this.view, row = kit.row(this.holder, { onOpen: () => view.openNote(file) });
     row.classList.add("orbit-projects-row");
-    row.dataset.kind = "published";
-    row.dataset.pull = String(info.pr);
-    row.dataset.path = file.path;
+    Object.assign(row.dataset, { kind: "published", pull: String(info.pr), path: file.path });
     controls.kind(kit.cell(row, "mod-icon orbit-projects-state"), { icon: "file-up", tone: "gray" });
-    kit.cell(row, "mod-title orbit-projects-title", file.basename).title = file.path;
-    kit.cell(row, "mod-meta orbit-projects-path", `${info.repo}:${info.path}`);
-    kit.cell(row, "mod-num orbit-projects-pull", `#${info.pr}`);
+    kit.cell(row, "mod-title orbit-projects-title op-trunc", file.basename).title = file.path;
+    kit.cell(row, "mod-meta orbit-projects-path op-hm", `${info.repo}:${info.path}`);
+    kit.cell(row, "mod-num orbit-projects-pull op-hs", `#${info.pr}`);
     const sync = kit.cell(row, "mod-chips orbit-projects-sync");
     controls.chip(sync, { text: changed ? t("Changed since publishing") : t("In step"), tone: changed ? "orange" : "green" });
     if (open) controls.chip(sync, { text: t("Pull request open"), tone: "blue" });
     const actions = kit.cell(row, "mod-actions");
     if (changed) actionButton(actions, "upload", t("Publish to the repository\u2026"), "publish", () => { void view.plugin.run(() => view.plugin.openPublish(file)); });
     actionButton(actions, "file-text", t("Open the note"), "open-note", () => view.openNote(file));
-    const pullUrl = `${parts.webBase(view.plugin.settings.apiBase)}/${info.repo}/pull/${info.pr}`;
-    actionButton(actions, "external-link", t("Open on GitHub"), "github", () => view.openExternal(pullUrl));
+    actionButton(actions, "external-link", t("Open on GitHub"), "github", () => view.openExternal(`${parts.webBase(view.plugin.settings.apiBase)}/${info.repo}/pull/${info.pr}`));
     return row;
   }
 
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
-    this.load.destroy();
-    this.rows.dispose();
-    this.nav.dispose();
-    this.surface.destroy();
+    parts.destroyAll(this, ["load", "rows", "nav", "surface"]);
     this.el.remove();
   }
-}
-
-function actionButton(parent, icon, label, action, onClick) {
-  const control = kit.iconButton(parent, { icon, label, size: "small", onClick });
-  control.dataset.action = action;
-  return control;
-}
-
-function actionOf(box, action) {
-  const control = box?.querySelector("button");
-  if (control) control.dataset.action = action;
 }
 
 module.exports = { LIST_PAGE_ROWS, LIST_FIRST_PAINT_ROWS, LIST_SKELETON_ROWS, PULL_STATE_ROWS, REVALIDATE_AFTER_MS, ListPanel, actionButton };
@@ -16141,336 +14337,396 @@ module.exports = { LIST_PAGE_ROWS, LIST_FIRST_PAINT_ROWS, LIST_SKELETON_ROWS, PU
 
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 const kit = __orbitUse("orbit-core/collab/ui-kit.js");
+const { createLoadState } = __orbitUse("orbit-core/ui/load-state.js");
 const { httpsUrl } = __orbitUse("orbit-projects/src/safe-html.js");
 const { isGitHubCom } = __orbitUse("orbit-projects/src/github.js");
 
-const STALE_AFTER_MS = 5 * 60 * 1000;
-const MAX_ROW_LABELS = 3;
-const MAX_ROW_PEOPLE = 3;
-const GITHUB_WEB = "https://github.com";
-
-const PULL_KINDS = Object.freeze({
-  open: Object.freeze({ icon: "git-pull-request", tone: "green" }),
-  draft: Object.freeze({ icon: "git-pull-request-draft", tone: "gray" }),
-  merged: Object.freeze({ icon: "git-merge", tone: "purple" }),
-  closed: Object.freeze({ icon: "git-pull-request-closed", tone: "red" }),
-});
-const ISSUE_KINDS = Object.freeze({
-  open: Object.freeze({ icon: "circle-dot", tone: "green" }),
-  closed: Object.freeze({ icon: "circle-check", tone: "purple" }),
-  "not-planned": Object.freeze({ icon: "circle-slash", tone: "gray" }),
-});
-const CHECK_KINDS = Object.freeze({
-  success: Object.freeze({ icon: "circle-check", tone: "green", label: "Checks passed" }),
-  failure: Object.freeze({ icon: "circle-x", tone: "red", label: "Checks failed" }),
-  pending: Object.freeze({ icon: "circle-dot", tone: "yellow", label: "Checks running" }),
-});
-const RUN_KINDS = Object.freeze({
-  success: Object.freeze({ icon: "circle-check", tone: "green", label: "Passed" }),
-  failure: Object.freeze({ icon: "circle-x", tone: "red", label: "Failed" }),
-  pending: Object.freeze({ icon: "circle-dot", tone: "yellow", label: "Running" }),
-  skipped: Object.freeze({ icon: "circle-slash", tone: "gray", label: "Skipped" }),
-});
+const STALE_AFTER_MS = 300000, MAX_ROW_LABELS = 3, MAX_ROW_PEOPLE = 3, GITHUB_WEB = "https://github.com";
+const PULL_KINDS = Object.freeze({ open: { icon: "git-pull-request", tone: "green" }, draft: { icon: "git-pull-request-draft", tone: "gray" }, merged: { icon: "git-merge", tone: "purple" }, closed: { icon: "git-pull-request-closed", tone: "red" } });
+const ISSUE_KINDS = Object.freeze({ open: { icon: "circle-dot", tone: "green" }, closed: { icon: "circle-check", tone: "purple" }, "not-planned": { icon: "circle-slash", tone: "gray" } });
+const CHECK_KINDS = Object.freeze({ success: { icon: "circle-check", tone: "green", label: "Checks passed" }, failure: { icon: "circle-x", tone: "red", label: "Checks failed" }, pending: { icon: "circle-dot", tone: "yellow", label: "Checks running" } });
+const RUN_KINDS = Object.freeze({ success: { icon: "circle-check", tone: "green", label: "Passed" }, failure: { icon: "circle-x", tone: "red", label: "Failed" }, pending: { icon: "circle-dot", tone: "yellow", label: "Running" }, skipped: { icon: "circle-slash", tone: "gray", label: "Skipped" } });
 const FAILED_CONCLUSIONS = new Set(["failure", "timed_out", "cancelled", "action_required", "startup_failure", "stale", "error"]);
 const SKIPPED_CONCLUSIONS = new Set(["skipped", "neutral"]);
-const STATE_KEY_PREFIX = "GitHub state: ";
-const STATE_WORDS = Object.freeze({
-  Open: () => t("GitHub state: Open"),
-  Closed: () => t("GitHub state: Closed"),
-});
+const STATE_WORDS = Object.freeze({ Open: () => t("GitHub state: Open"), Closed: () => t("GitHub state: Closed") });
 
-const lower = value => String(value || "").toLowerCase();
-const searchTexts = new WeakMap();
-const rowSignatures = new WeakMap();
+const lower = v => String(v || "").toLowerCase();
+const searchTexts = new WeakMap(), rowSignatures = new WeakMap();
+const stateWord = w => { const s = STATE_WORDS[w]?.() ?? w; return s.startsWith("GitHub state: ") ? w : s; };
 
-function stateWord(word) {
-  const text = STATE_WORDS[word]?.() ?? word;
-  return text.startsWith(STATE_KEY_PREFIX) ? word : text;
+function stateOf(e) {
+  if (!e) return "open";
+  if (e.kind === "pull") return e.state === "merged" ? "merged" : e.state === "closed" ? "closed" : e.draft ? "draft" : "open";
+  return e.state === "closed" || e.state === "merged" ? (e.stateReason === "not_planned" ? "not-planned" : "closed") : "open";
 }
 
-function stateOf(entity) {
-  if (!entity) return "open";
-  if (entity.kind === "pull") {
-    if (entity.state === "merged") return "merged";
-    if (entity.state === "closed") return "closed";
-    return entity.draft ? "draft" : "open";
-  }
-  if (entity.state === "closed" || entity.state === "merged") return entity.stateReason === "not_planned" ? "not-planned" : "closed";
-  return "open";
+function stateKindOf(e) {
+  const s = stateOf(e), p = (e?.kind === "pull" ? PULL_KINDS[s] : ISSUE_KINDS[s]) || ISSUE_KINDS.open;
+  const label = s === "merged" ? t("Merged") : s === "draft" ? t("Draft") : s === "not-planned" ? t("Not planned") : stateWord(s === "open" ? "Open" : "Closed");
+  return { icon: p.icon, tone: p.tone, label };
 }
 
-function stateLabel(state) {
-  if (state === "merged") return t("Merged");
-  if (state === "draft") return t("Draft");
-  if (state === "not-planned") return t("Not planned");
-  return stateWord(state === "open" ? "Open" : "Closed");
+function reviewDecisionOf(r) {
+  if (!r) return null;
+  if (r.decision) return r.decision;
+  const s = Object.values(r.latest || {});
+  return s.includes("CHANGES_REQUESTED") ? "changes_requested" : s.includes("APPROVED") ? "approved" : (r.requested?.length || r.requestedTeams?.length ? "review_required" : null);
 }
 
-function stateKindOf(entity) {
-  const state = stateOf(entity);
-  const preset = (entity?.kind === "pull" ? PULL_KINDS[state] : ISSUE_KINDS[state]) || ISSUE_KINDS.open;
-  return { icon: preset.icon, tone: preset.tone, label: stateLabel(state) };
-}
-
-function reviewDecisionOf(review) {
-  if (!review) return null;
-  if (review.decision) return review.decision;
-  const states = Object.values(review.latest || {});
-  if (states.includes("CHANGES_REQUESTED")) return "changes_requested";
-  if (states.includes("APPROVED")) return "approved";
-  return (review.requested || []).length || (review.requestedTeams || []).length ? "review_required" : null;
-}
-
-function reviewChipOf(entity, viewer) {
-  if (entity?.kind !== "pull" || entity.state !== "open") return null;
+function reviewChipOf(e, viewer) {
+  if (e?.kind !== "pull" || e.state !== "open") return null;
   const me = lower(viewer);
-  if (me && (entity.requested || []).some(login => lower(login) === me)) return { text: t("Review requested"), tone: "orange" };
-  const decision = entity.review ? reviewDecisionOf(entity.review) : (entity.requested || []).length || (entity.requestedTeams || []).length ? "review_required" : null;
-  if (decision === "changes_requested") return { text: t("Changes requested"), tone: "red" };
-  if (decision === "approved") return { text: t("Approved"), tone: "green" };
-  if (decision === "review_required") return { text: t("Awaiting review"), tone: "gray" };
-  return null;
+  if (me && (e.requested || []).some(l => lower(l) === me)) return { text: t("Review requested"), tone: "orange" };
+  const d = e.review ? reviewDecisionOf(e.review) : (e.requested?.length || e.requestedTeams?.length ? "review_required" : null);
+  return d === "changes_requested" ? { text: t("Changes requested"), tone: "red" } : d === "approved" ? { text: t("Approved"), tone: "green" } : d === "review_required" ? { text: t("Awaiting review"), tone: "gray" } : null;
 }
 
-function checksKindOf(checks) {
-  const preset = checks ? CHECK_KINDS[checks.state] : null;
-  if (!preset) return null;
-  return { icon: preset.icon, tone: checks.stale ? "gray" : preset.tone, label: t(preset.label) };
-}
+const checksKindOf = c => { const p = c ? CHECK_KINDS[c.state] : null; return p ? { icon: p.icon, tone: c.stale ? "gray" : p.tone, label: t(p.label) } : null; };
+const checksNote = c => (c?.total ? t("{passed} passed \u00b7 {failed} failed \u00b7 {running} running", { passed: c.passed || 0, failed: c.failed || 0, running: c.running || 0 }) : "");
+const runStateOf = r => (r?.status !== "completed" ? "pending" : FAILED_CONCLUSIONS.has(r.conclusion) ? "failure" : SKIPPED_CONCLUSIONS.has(r.conclusion) ? "skipped" : "success");
+const runKindOf = r => { const p = RUN_KINDS[runStateOf(r)]; return { icon: p.icon, tone: p.tone, label: t(p.label) }; };
 
-function checksNote(checks) {
-  if (!checks || !checks.total) return "";
-  return t("{passed} passed \u00b7 {failed} failed \u00b7 {running} running", { passed: checks.passed || 0, failed: checks.failed || 0, running: checks.running || 0 });
-}
-
-function runStateOf(run) {
-  if (run?.status !== "completed") return "pending";
-  if (FAILED_CONCLUSIONS.has(run.conclusion)) return "failure";
-  if (SKIPPED_CONCLUSIONS.has(run.conclusion)) return "skipped";
-  return "success";
-}
-
-function runKindOf(run) {
-  const preset = RUN_KINDS[runStateOf(run)];
-  return { icon: preset.icon, tone: preset.tone, label: t(preset.label) };
-}
-
-function involves(entity, viewer) {
+function involves(e, viewer) {
   const me = lower(viewer);
-  if (!me || !entity) return false;
-  if (lower(entity.author) === me) return true;
-  for (const list of [entity.assignees, entity.requested]) if ((list || []).some(login => lower(login) === me)) return true;
-  return Boolean(entity.review?.latest && Object.hasOwn(entity.review.latest, me));
+  if (!me || !e) return false;
+  if (lower(e.author) === me) return true;
+  for (const list of [e.assignees, e.requested]) if ((list || []).some(l => lower(l) === me)) return true;
+  return Boolean(e.review?.latest && Object.hasOwn(e.review.latest, me));
 }
 
-function searchTextOf(entity) {
-  let text = searchTexts.get(entity);
-  if (text === undefined) {
-    text = lower(`#${entity.number} ${entity.title} ${entity.author} ${(entity.labels || []).map(label => label.name).join(" ")}`);
-    searchTexts.set(entity, text);
+function searchTextOf(e) {
+  let s = searchTexts.get(e);
+  if (s === undefined) { s = lower(`#${e.number} ${e.title} ${e.author} ${(e.labels || []).map(l => l.name).join(" ")}`); searchTexts.set(e, s); }
+  return s;
+}
+
+const filterWords = f => { const s = lower(f).trim(); return s ? s.split(/\s+/) : []; };
+const matchesWords = (s, w) => w.every(x => s.includes(x));
+
+function peopleOf(e) {
+  const seen = new Set(), out = [];
+  for (const l of [e?.author, ...(e?.assignees || [])]) {
+    const k = lower(l);
+    if (!k || seen.has(k)) continue;
+    seen.add(k); out.push(l);
+    if (out.length >= MAX_ROW_PEOPLE) break;
   }
-  return text;
+  return out;
 }
 
-function filterWords(filter) {
-  const text = lower(filter).trim();
-  return text ? text.split(/\s+/) : [];
-}
-
-function matchesWords(text, words) {
-  for (const word of words) if (!text.includes(word)) return false;
-  return true;
-}
-
-function peopleOf(entity) {
-  const seen = new Set(), people = [];
-  for (const login of [entity?.author, ...(entity?.assignees || [])]) {
-    const key = lower(login);
-    if (!key || seen.has(key)) continue;
-    seen.add(key);
-    people.push(login);
-    if (people.length >= MAX_ROW_PEOPLE) break;
+function rowSignature(e) {
+  let s = rowSignatures.get(e);
+  if (s === undefined) {
+    const rev = e.review ? `${e.review.decision || ""}:${Object.entries(e.review.latest || {}).map(([k, v]) => `${k}=${v}`).join(",")}` : "";
+    const chk = e.checks ? `${e.checks.state || ""}:${e.checks.passed}/${e.checks.failed}/${e.checks.running}:${e.checks.stale ? 1 : 0}` : "";
+    s = [e.number, e.title, e.state, e.stateReason || "", e.draft ? 1 : 0, e.updatedAt, e.comments ?? "", e.author, e.additions ?? "", e.deletions ?? "", (e.assignees || []).join(","), (e.requested || []).join(","), (e.requestedTeams || []).join(","), (e.labels || []).map(l => `${l.name}#${l.color}`).join(","), rev, chk].join("\u0001");
+    rowSignatures.set(e, s);
   }
-  return people;
+  return s;
 }
 
-function rowSignature(entity) {
-  let signature = rowSignatures.get(entity);
-  if (signature === undefined) {
-    const review = entity.review ? `${entity.review.decision || ""}:${Object.entries(entity.review.latest || {}).map(([login, state]) => `${login}=${state}`).join(",")}` : "";
-    const checks = entity.checks ? `${entity.checks.state || ""}:${entity.checks.passed}/${entity.checks.failed}/${entity.checks.running}:${entity.checks.stale ? 1 : 0}` : "";
-    signature = [entity.number, entity.title, entity.state, entity.stateReason || "", entity.draft ? 1 : 0, entity.updatedAt, entity.comments ?? "", entity.author,
-      (entity.assignees || []).join(","), (entity.requested || []).join(","), (entity.requestedTeams || []).join(","),
-      (entity.labels || []).map(label => `${label.name}#${label.color}`).join(","), review, checks].join("\u0001");
-    rowSignatures.set(entity, signature);
-  }
-  return signature;
-}
-
-function webBase(apiBase) {
-  try { return isGitHubCom(apiBase) ? GITHUB_WEB : new URL(apiBase).origin; } catch { return GITHUB_WEB; }
-}
-
-function itemUrl(entity, apiBase) {
-  if (httpsUrl(entity?.url)) return entity.url;
-  if (!entity?.repo || !entity.number) return "";
-  return `${webBase(apiBase)}/${entity.repo}/${entity.kind === "pull" ? "pull" : "issues"}/${entity.number}`;
-}
+const webBase = b => { try { return isGitHubCom(b) ? GITHUB_WEB : new URL(b).origin; } catch { return GITHUB_WEB; } };
+const itemUrl = (e, b) => httpsUrl(e?.url) || (e?.repo && e.number ? `${webBase(b)}/${e.repo}/${e.kind === "pull" ? "pull" : "issues"}/${e.number}` : "");
 
 function person(plugin, parent, login) {
   const id = lower(login);
-  try {
-    const api = plugin.identity?.();
-    if (id && typeof api?.renderPerson === "function") {
-      const drawn = api.renderPerson(parent, id);
-      if (drawn) return drawn;
-    }
-  } catch (error) {
-    plugin.logger?.warn?.("projects.person-failed", { code: error?.code || error?.name || "error" });
+  try { const api = plugin.identity?.(); if (id && typeof api?.renderPerson === "function") { const d = api.renderPerson(parent, id); if (d) return d; } }
+  catch (err) { plugin.logger?.warn?.("projects.person-failed", { code: err?.code || err?.name || "error" }); }
+  return kit.el(parent, "span", "orbit-projects-login op-muted", `@${login}`);
+}
+
+const openExternal = (win, href) => { const u = httpsUrl(href); if (!u) return false; (win || globalThis.window)?.open?.(u, "_blank"); return true; };
+const copyText = (win, text) => { const cb = (win || globalThis.window)?.navigator?.clipboard || globalThis.navigator?.clipboard; return typeof cb?.writeText === "function" ? cb.writeText(String(text)).then(() => true, () => false) : Promise.resolve(false); };
+const errorText = err => (err?.code === "rate" && err.reset > 0 ? t("GitHub's rate limit is reached until {time}.", { time: new Date(err.reset).toLocaleTimeString() }) : (typeof err?.message === "string" && err.message.trim()) || t("GitHub could not be reached."));
+
+function popupMenu(event, items) {
+  const { Menu } = require("obsidian"), menu = new Menu();
+  for (const it of items) {
+    if (it === "-") menu.addSeparator?.();
+    else if (it) menu.addItem(m => m.setTitle(it[0]).setIcon(it[1]).onClick(it[2]));
   }
-  return kit.el(parent, "span", "orbit-projects-login", `@${login}`);
+  const box = (event?.currentTarget || event?.target)?.getBoundingClientRect?.();
+  if (box && typeof menu.showAtPosition === "function") menu.showAtPosition({ x: box.left, y: box.bottom });
+  else menu.showAtMouseEvent?.(event);
 }
 
-function openExternal(win, href) {
-  const url = httpsUrl(href);
-  if (!url) return false;
-  (win || globalThis.window)?.open?.(url, "_blank");
-  return true;
-}
-
-function copyText(win, text) {
-  const clipboard = (win || globalThis.window)?.navigator?.clipboard || globalThis.navigator?.clipboard;
-  if (typeof clipboard?.writeText !== "function") return Promise.resolve(false);
-  return clipboard.writeText(String(text)).then(() => true, () => false);
-}
-
-function errorText(error) {
-  if (error?.code === "rate" && Number.isFinite(error.reset) && error.reset > 0) {
-    return t("GitHub's rate limit is reached until {time}.", { time: new Date(error.reset).toLocaleTimeString() });
-  }
-  const message = typeof error?.message === "string" ? error.message.trim() : "";
-  return message || t("GitHub could not be reached.");
-}
+const makeLoader = (view, win) => createLoadState({ onChange: () => view.invalidate(), setTimer: (r, ms) => win.setTimeout(r, ms), clearTimer: h => win.clearTimeout(h) });
+const markAction = (box, action) => { const c = box?.querySelector("button"); if (c) c.dataset.action = action; };
+const onceKey = (bag, slot, key, el, fn) => { if (bag[slot] === key) return false; bag[slot] = key; el?.replaceChildren(); fn?.(); return true; };
+const destroyAll = (obj, keys) => { for (const k of keys) { obj[k]?.dispose?.(); obj[k]?.destroy?.(); } };
 
 module.exports = {
-  STALE_AFTER_MS,
-  MAX_ROW_LABELS,
-  MAX_ROW_PEOPLE,
-  stateWord,
-  stateOf,
-  stateKindOf,
-  reviewDecisionOf,
-  reviewChipOf,
-  checksKindOf,
-  checksNote,
-  runStateOf,
-  runKindOf,
-  involves,
-  searchTextOf,
-  filterWords,
-  matchesWords,
-  peopleOf,
-  rowSignature,
-  webBase,
-  itemUrl,
-  person,
-  openExternal,
-  copyText,
-  errorText,
+  STALE_AFTER_MS, MAX_ROW_LABELS, MAX_ROW_PEOPLE, stateWord, stateOf, stateKindOf, reviewDecisionOf, reviewChipOf,
+  checksKindOf, checksNote, runStateOf, runKindOf, involves, searchTextOf, filterWords, matchesWords, peopleOf,
+  rowSignature, webBase, itemUrl, person, openExternal, copyText, errorText, popupMenu, makeLoader, markAction, onceKey, destroyAll,
 };
 
 },
 "orbit-projects/src/safe-html.js": (module, exports) => {
 "use strict";
-const KEEP = new Set(["p", "br", "hr", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "code", "pre", "kbd", "samp", "blockquote", "table", "thead", "tbody", "tfoot",
-  "tr", "th", "td", "em", "strong", "b", "i", "del", "s", "ins", "sub", "sup", "details", "summary", "dl", "dt", "dd"]);
-const DROP = new Set(["script", "style", "template", "iframe", "frame", "frameset", "object", "embed", "applet", "noscript", "svg", "math", "canvas", "audio", "video",
-  "source", "track", "picture", "map", "area", "form", "button", "select", "option", "optgroup", "textarea", "link", "meta", "base", "head", "title"]);
-const MAX_DEPTH = 64;
-const MAX_HTML = 512 * 1024;
+module.exports = __orbitUse("orbit-core/projects/safe-gfm.js");
 
-function httpsUrl(value) {
-  try { const url = new URL(String(value || "")); return url.protocol === "https:" && !url.username && !url.password ? url.href : ""; } catch { return ""; }
-}
-function link(doc, href, text) {
-  const a = doc.createElement("a");
-  a.href = href; a.textContent = text; a.className = "external-link"; a.rel = "noopener noreferrer"; a.target = "_blank";
-  return a;
-}
-function copyChildren(doc, from, to, depth, inLink = false) {
-  for (const child of [...from.childNodes]) {
-    if (child.nodeType === 3) { to.appendChild(doc.createTextNode(child.nodeValue)); continue; }
-    if (child.nodeType !== 1) continue;
-    const tag = child.localName;
-    if (DROP.has(tag)) continue;
-    if (depth >= MAX_DEPTH) { to.appendChild(doc.createTextNode(child.textContent || "")); continue; }
-    if (tag === "a") {
-      const href = inLink ? "" : httpsUrl(child.getAttribute("href"));
-      if (href) { const a = link(doc, href, ""); copyChildren(doc, child, a, depth + 1, true); if (!a.textContent.trim()) a.textContent = href; to.appendChild(a); }
-      else copyChildren(doc, child, to, depth + 1, inLink);
-      continue;
-    }
-    if (tag === "img") {
-      const alt = (child.getAttribute("alt") || "").trim(), src = inLink ? "" : httpsUrl(child.getAttribute("src"));
-      const label = `[${alt || "image"}]`;
-      to.appendChild(src ? link(doc, src, label) : doc.createTextNode(label));
-      continue;
-    }
-    if (tag === "input") {
-      if ((child.getAttribute("type") || "").toLowerCase() !== "checkbox") continue;
-      const box = doc.createElement("input");
-      box.type = "checkbox"; box.disabled = true; box.checked = child.hasAttribute("checked"); box.className = "task-list-item-checkbox";
-      to.appendChild(box);
-      continue;
-    }
-    if (KEEP.has(tag)) {
-      const el = doc.createElement(tag);
-      if (tag === "details" && child.hasAttribute("open")) el.open = true;
-      copyChildren(doc, child, el, depth + 1, inLink);
-      to.appendChild(el);
-      continue;
-    }
-    copyChildren(doc, child, to, depth + 1, inLink);
+},
+"orbit-core/projects/safe-gfm.js": (module, exports) => {
+"use strict";
+
+const MAX_HTML = 256 * 1024;
+const MAX_DEPTH = 64;
+const DROP = new Set(["script", "style", "iframe", "object", "embed", "svg", "math", "form", "textarea", "select", "button", "video", "audio", "source", "picture", "noscript", "template", "base", "meta", "link"]);
+const KEEP = new Set(["p", "br", "hr", "h1", "h2", "h3", "h4", "h5", "h6", "strong", "b", "em", "i", "del", "s", "code", "pre", "blockquote", "ul", "ol", "li", "table", "thead", "tbody", "tr", "th", "td", "details", "summary", "kbd", "sup", "sub"]);
+
+function httpsUrl(raw) {
+  try {
+    const value = String(raw || "").trim();
+    if (!value || /[\u0000-\u001f\u007f]/.test(value)) return null;
+    const url = new URL(value);
+    return url.protocol === "https:" && !url.username && !url.password ? url.href : null;
+  } catch {
+    return null;
   }
 }
+
 function plainTextOf(html) {
   const source = String(html || "");
-  let text = "", from = 0;
-  while (from < source.length) {
-    const open = source.indexOf("<", from);
-    if (open === -1) break;
-    const close = source.indexOf(">", open + 1);
-    if (close === -1) break;
-    text += `${source.slice(from, open)} `;
-    from = close + 1;
+  if (!source.includes("<")) return source;
+  let out = "", i = 0;
+  while (i < source.length) {
+    const open = source.indexOf("<", i);
+    if (open === -1) { out += source.slice(i); break; }
+    out += source.slice(i, open);
+    let close = source.indexOf(">", open + 1);
+    if (close === -1) { out += source.slice(open); break; }
+    out += " ";
+    i = close + 1;
   }
-  return text + source.slice(from);
-}
-function safeFragment(doc, html) {
-  const fragment = doc.createDocumentFragment(), source = String(html || "");
-  const Parser = doc.defaultView?.DOMParser || (typeof DOMParser === "function" ? DOMParser : null);
-  if (!Parser || source.length > MAX_HTML) { fragment.appendChild(doc.createTextNode(plainTextOf(source))); return fragment; }
-  const inert = new Parser().parseFromString(source, "text/html");
-  copyChildren(doc, inert.body, fragment, 0);
-  return fragment;
-}
-function plainFragment(doc, text) {
-  const fragment = doc.createDocumentFragment();
-  for (const block of String(text || "").split(/\n{2,}/)) {
-    if (!block.trim()) continue;
-    const p = doc.createElement("p");
-    p.textContent = block; p.className = "orbit-projects-plain";
-    fragment.appendChild(p);
-  }
-  return fragment;
-}
-function renderBody(parent, item) {
-  const doc = parent.ownerDocument;
-  parent.appendChild(typeof item?.body_html === "string" ? safeFragment(doc, item.body_html) : plainFragment(doc, item?.body));
-  return parent;
+  return out;
 }
 
-module.exports = { KEEP, MAX_DEPTH, MAX_HTML, httpsUrl, plainTextOf, safeFragment, renderBody };
+function linkNode(doc, href, text) {
+  const a = doc.createElement("a");
+  a.href = href;
+  a.className = "external-link";
+  a.rel = "noopener noreferrer";
+  a.target = "_blank";
+  if (text !== undefined) a.textContent = text;
+  return a;
+}
+
+function copyNode(doc, node, out, inLink, depth) {
+  if (!node) return;
+  if (node.nodeType === 3) { out.appendChild(doc.createTextNode(node.nodeValue || "")); return; }
+  if (node.nodeType !== 1) return;
+  const tag = String(node.localName || node.tagName || "").toLowerCase();
+  if (DROP.has(tag)) return;
+  if (depth >= MAX_DEPTH) { const text = node.textContent || ""; if (text) out.appendChild(doc.createTextNode(text)); return; }
+  if (tag === "img") {
+    const label = `[${(node.getAttribute?.("alt") || "image").trim() || "image"}]`;
+    const href = !inLink && httpsUrl(node.getAttribute?.("src"));
+    out.appendChild(href ? linkNode(doc, href, label) : doc.createTextNode(label));
+    return;
+  }
+  if (tag === "input") {
+    if (String(node.getAttribute?.("type") || "").toLowerCase() !== "checkbox") return;
+    const box = doc.createElement("input");
+    box.type = "checkbox";
+    box.className = "task-list-item-checkbox";
+    box.disabled = true;
+    box.checked = Boolean(node.checked || node.hasAttribute?.("checked"));
+    out.appendChild(box);
+    return;
+  }
+  if (tag === "a") {
+    const href = !inLink && httpsUrl(node.getAttribute?.("href"));
+    if (!href) { for (const child of node.childNodes || []) copyNode(doc, child, out, inLink, depth + 1); return; }
+    const a = linkNode(doc, href);
+    for (const child of node.childNodes || []) copyNode(doc, child, a, true, depth + 1);
+    if (a.childNodes.length) out.appendChild(a);
+    return;
+  }
+  const target = KEEP.has(tag) ? doc.createElement(tag) : out;
+  if (tag === "details" && (node.open || node.hasAttribute?.("open"))) target.open = true;
+  for (const child of node.childNodes || []) copyNode(doc, child, target, inLink, depth + 1);
+  if (target !== out) out.appendChild(target);
+}
+
+function safeFragment(doc, html) {
+  const fragment = doc.createDocumentFragment();
+  const source = String(html || "");
+  if (!source) return fragment;
+  if (source.length > MAX_HTML) {
+    const p = doc.createElement("p");
+    p.className = "orbit-projects-plain";
+    p.textContent = plainTextOf(source);
+    fragment.appendChild(p);
+    return fragment;
+  }
+  const Parser = doc.defaultView?.DOMParser || globalThis.DOMParser;
+  if (typeof Parser !== "function") {
+    const p = doc.createElement("p");
+    p.className = "orbit-projects-plain";
+    p.textContent = plainTextOf(source);
+    fragment.appendChild(p);
+    return fragment;
+  }
+  const parsed = new Parser().parseFromString(source, "text/html");
+  for (const child of parsed?.body?.childNodes || []) copyNode(doc, child, fragment, false, 0);
+  return fragment;
+}
+
+function appendInline(doc, parent, text) {
+  const re = /(`[^`\n]+`|\*\*[^*\n]+\*\*)/g;
+  let last = 0, m;
+  while ((m = re.exec(text)) !== null) {
+    if (m.index > last) parent.appendChild(doc.createTextNode(text.slice(last, m.index)));
+    const tok = m[0];
+    const el = doc.createElement(tok[0] === "`" ? "code" : "strong");
+    el.textContent = tok[0] === "`" ? tok.slice(1, -1) : tok.slice(2, -2);
+    parent.appendChild(el);
+    last = re.lastIndex;
+  }
+  if (last < text.length) parent.appendChild(doc.createTextNode(text.slice(last)));
+}
+
+function appendMarkdownFallback(doc, host, source) {
+  const lines = source.split("\n");
+  let i = 0;
+  while (i < lines.length) {
+    if (!lines[i].trim()) { i++; continue; }
+    if (/^```/.test(lines[i])) {
+      i++;
+      const code = [];
+      while (i < lines.length && !/^```/.test(lines[i])) code.push(lines[i++]);
+      if (i < lines.length) i++;
+      const pre = doc.createElement("pre"), el = doc.createElement("code");
+      el.textContent = code.join("\n");
+      pre.appendChild(el);
+      host.appendChild(pre);
+      continue;
+    }
+    const h = /^(#{1,6})\s+(.+)$/.exec(lines[i]);
+    if (h) {
+      const el = doc.createElement(`h${h[1].length}`);
+      appendInline(doc, el, h[2]);
+      host.appendChild(el);
+      i++;
+      continue;
+    }
+    if (/^\s*[-*]\s+/.test(lines[i])) {
+      const ul = doc.createElement("ul");
+      while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
+        const li = doc.createElement("li");
+        appendInline(doc, li, lines[i++].replace(/^\s*[-*]\s+/, ""));
+        ul.appendChild(li);
+      }
+      host.appendChild(ul);
+      continue;
+    }
+    const block = [];
+    while (i < lines.length && lines[i].trim() && !/^```|^#{1,6}\s|^\s*[-*]\s+/.test(lines[i])) block.push(lines[i++]);
+    const p = doc.createElement("p");
+    p.className = "orbit-projects-plain";
+    appendInline(doc, p, block.join("\n"));
+    host.appendChild(p);
+  }
+}
+
+function renderBody(host, { body_html: html, body } = {}) {
+  if (typeof host.replaceChildren === "function") host.replaceChildren();
+  else while (host.firstChild) host.removeChild(host.firstChild);
+  const doc = host.ownerDocument;
+  if (typeof html === "string" && html.trim()) {
+    host.appendChild(safeFragment(doc, html));
+    return;
+  }
+  const text = String(body || "").replace(/\r\n?/g, "\n");
+  if (!text.trim()) return;
+  appendMarkdownFallback(doc, host, text);
+}
+
+module.exports = { MAX_HTML, MAX_DEPTH, DROP, KEEP, httpsUrl, plainTextOf, safeFragment, renderBody };
+
+},
+"orbit-core/projects/widgets.js": (module, exports) => {
+"use strict";
+
+const kit = __orbitUse("orbit-core/ui/ui-kit.js");
+const controls = __orbitUse("orbit-core/ui/controls.js");
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+
+const REACTION_GLYPHS = Object.freeze({
+  THUMBS_UP: "\u{1F44D}", THUMBS_DOWN: "\u{1F44E}", LAUGH: "\u{1F604}", HOORAY: "\u{1F389}",
+  CONFUSED: "\u{1F615}", HEART: "\u2764\uFE0F", ROCKET: "\u{1F680}", EYES: "\u{1F440}",
+});
+
+function diffBarWidget(parent, item, onClick = null) {
+  const add = Number(item?.additions) || 0, del = Number(item?.deletions) || 0, total = add + del;
+  const wrap = kit.el(parent, "span", "op-diff");
+  if (!total) return wrap;
+  const pct = Math.max(8, Math.min(92, Math.round((add / total) * 100)));
+  const bar = kit.el(wrap, "span", "op-dbar");
+  kit.el(bar, "span", "op-dadd").style.width = `${pct}%`;
+  kit.el(bar, "span", "op-ddel").style.width = `${100 - pct}%`;
+  kit.el(wrap, "span", "op-rev", `+${add} \u2212${del}`);
+  wrap.title = `+${add} \u2212${del}${item.changedFiles ? ` (${item.changedFiles})` : ""}`;
+  if (typeof onClick === "function") wrap.addEventListener("click", e => { e.stopPropagation(); onClick(); });
+  return wrap;
+}
+
+function repoHealthWidget(parent, state, onOpen = null) {
+  if (!state?.defaultBranch) return null;
+  const ci = state.head?.checks?.state || "none";
+  const wrap = kit.el(parent, "span", "op-health");
+  kit.el(wrap, "span", "op-dot").dataset.s = ci;
+  kit.el(wrap, "span", "op-trunc", state.defaultBranch);
+  const words = [state.repo, state.defaultBranch, state.head?.sha ? state.head.sha.slice(0, 7) : "", ci !== "none" ? `CI: ${ci}` : ""].filter(Boolean);
+  wrap.title = words.join(" \u00b7 ");
+  wrap.dataset.checks = ci === "none" ? "" : ci;
+  if (typeof onOpen === "function") wrap.addEventListener("click", e => { e.stopPropagation(); onOpen(); });
+  return wrap;
+}
+
+function reactionsBar(parent, reactions = [], onToggle = null) {
+  const active = (reactions || []).filter(r => r.count > 0);
+  if (!active.length) return null;
+  const bar = kit.el(parent, "div", "op-wrap");
+  for (const r of active) {
+    const label = `${REACTION_GLYPHS[r.content] || r.content} ${r.count}`;
+    if (typeof onToggle === "function") {
+      const btn = kit.button(bar, { label, size: "small", variant: r.reacted ? "primary" : "quiet", onClick: () => onToggle(r) });
+      btn.setAttribute("aria-pressed", String(Boolean(r.reacted)));
+    } else {
+      controls.chip(bar, { text: label, tone: r.reacted ? "accent" : "gray", size: "s" });
+    }
+  }
+  return bar;
+}
+
+function reviewThreadEl(parent, thread, { renderBody, onResolve } = {}) {
+  const box = kit.el(parent, "details", `op-th${thread.resolved ? " is-resolved" : ""}`);
+  if (!thread.resolved) box.setAttribute("open", "");
+  const sum = kit.el(box, "summary", "op-th-h");
+  kit.el(sum, "span", "op-mono op-trunc", `${thread.path}${thread.line ? `:${thread.line}` : ""}`);
+  kit.el(sum, "span", "op-th-m", `${thread.comments.length}${thread.outdated ? ` \u00b7 ${t("Outdated")}` : ""}${thread.resolved ? ` \u00b7 ${t("Resolved")}` : ""}`);
+  if (typeof onResolve === "function") {
+    kit.button(sum, {
+      label: thread.resolved ? t("Reopen") : t("Resolve"),
+      size: "small",
+      variant: "quiet",
+      onClick: event => { event.preventDefault(); event.stopPropagation(); onResolve(thread); },
+    });
+  }
+  const body = kit.el(box, "div", "op-col");
+  for (const c of thread.comments) {
+    const msg = kit.el(body, "div", "");
+    if (c.author) kit.el(msg, "strong", "", `@${c.author}`);
+    const html = kit.el(msg, "div", "orbit-projects-html");
+    if (typeof renderBody === "function") renderBody(html, { body_html: c.bodyHtml || undefined, body: c.body || "" });
+    else html.textContent = c.body || "";
+  }
+  return box;
+}
+
+module.exports = { REACTION_GLYPHS, diffBarWidget, repoHealthWidget, reactionsBar, reviewThreadEl };
 
 },
 "orbit-core/ui/row-nav.js": (module, exports) => {
@@ -19527,212 +17783,122 @@ const { DEFAULT_BASE, normalizeBase, isGitHubCom, loopbackHttpAllowed } = __orbi
 const { confirmApiHost } = __orbitUse("orbit-projects/src/auth.js");
 const bindings = __orbitUse("orbit-projects/src/bindings.js");
 
-const API_BASE_STORAGE_KEY = "orbit-projects:apiBase";
-const DEVICE_STORAGE_PREFIX = "orbit-projects:device:";
+const API_BASE_STORAGE_KEY = "orbit-projects:apiBase", DEVICE_STORAGE_PREFIX = "orbit-projects:device:";
 const DEFAULT_SETTINGS = Object.freeze({ apiBase: DEFAULT_BASE, source: "", openIn: "tab", lastProject: "" });
 const SOURCES = ["", "auto", "token", "gh", "git"], OPEN_IN = ["tab", "right"];
-const LOGIN_PATTERN = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
-const MAX_PROJECT_NAME_LENGTH = 60;
+const ID_RE = /^[a-z0-9][a-z0-9-]{0,39}$/, LOGIN_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
 
-function deviceStorageKey(actor = "") {
-  const clean = String(actor || "").trim().toLowerCase();
-  return `${DEVICE_STORAGE_PREFIX}${clean || "default"}`;
-}
+const deviceStorageKey = (a = "") => `${DEVICE_STORAGE_PREFIX}${String(a || "").trim().toLowerCase() || "default"}`;
 
 function parseDevicePrefs(raw) {
   if (typeof raw !== "string" || !raw) return null;
   try {
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
-    const out = {};
-    if (SOURCES.includes(parsed.source)) out.source = parsed.source;
-    if (OPEN_IN.includes(parsed.openIn)) out.openIn = parsed.openIn;
-    if (typeof parsed.lastProject === "string" && (parsed.lastProject === "" || /^[a-z0-9][a-z0-9-]{0,39}$/.test(parsed.lastProject))) {
-      out.lastProject = parsed.lastProject;
-    }
-    if (typeof parsed.expectedLogin === "string") {
-      const login = parsed.expectedLogin.trim().toLowerCase();
-      if (login === "" || LOGIN_PATTERN.test(login)) out.expectedLogin = login;
-    }
-    if (typeof parsed.disconnected === "boolean") out.disconnected = parsed.disconnected;
+    const p = JSON.parse(raw), out = {};
+    if (!p || typeof p !== "object" || Array.isArray(p)) return null;
+    if (SOURCES.includes(p.source)) out.source = p.source;
+    if (OPEN_IN.includes(p.openIn)) out.openIn = p.openIn;
+    if (typeof p.lastProject === "string" && (!p.lastProject || ID_RE.test(p.lastProject))) out.lastProject = p.lastProject;
+    if (typeof p.expectedLogin === "string") { const l = p.expectedLogin.trim().toLowerCase(); if (!l || LOGIN_RE.test(l)) out.expectedLogin = l; }
+    if (typeof p.disconnected === "boolean") out.disconnected = p.disconnected;
     return out;
   } catch { return null; }
 }
 
-function settingsFrom(data, localApiBase = "") {
-  const source = data && typeof data === "object" && !Array.isArray(data) ? data : {};
-  const allowLoopbackHttp = loopbackHttpAllowed();
-  return {
-    apiBase: normalizeBase(localApiBase, { allowLoopbackHttp }) || DEFAULT_SETTINGS.apiBase,
-    source: SOURCES.includes(source.source) ? source.source : DEFAULT_SETTINGS.source,
-    openIn: OPEN_IN.includes(source.openIn) ? source.openIn : DEFAULT_SETTINGS.openIn,
-    lastProject: typeof source.lastProject === "string" && /^[a-z0-9][a-z0-9-]{0,39}$/.test(source.lastProject) ? source.lastProject : DEFAULT_SETTINGS.lastProject,
-  };
-}
-
-function sharedSettingsOf(settings) {
-  return {
-    source: SOURCES.includes(settings?.source) ? settings.source : DEFAULT_SETTINGS.source,
-    openIn: OPEN_IN.includes(settings?.openIn) ? settings.openIn : DEFAULT_SETTINGS.openIn,
-    lastProject: typeof settings?.lastProject === "string" && /^[a-z0-9][a-z0-9-]{0,39}$/.test(settings.lastProject) ? settings.lastProject : DEFAULT_SETTINGS.lastProject,
-  };
-}
-
-function sourceLabelOf(source, resolvedSource = "") {
-  if (source === "auto") {
-    if (resolvedSource === "gh") return t("automatic GitHub identity (GitHub CLI)");
-    if (resolvedSource === "git") return t("automatic GitHub identity (Git credential)");
-    if (resolvedSource === "token") return t("automatic GitHub identity (saved token)");
-    return t("automatic GitHub identity");
-  }
-  if (source === "gh") return t("the GitHub CLI");
-  if (source === "git") return t("the Git credential");
-  return t("a pasted token");
-}
+const sharedSettingsOf = s => ({
+  source: SOURCES.includes(s?.source) ? s.source : "",
+  openIn: OPEN_IN.includes(s?.openIn) ? s.openIn : "tab",
+  lastProject: typeof s?.lastProject === "string" && ID_RE.test(s.lastProject) ? s.lastProject : "",
+});
+const settingsFrom = (data, base = "") => ({
+  apiBase: normalizeBase(base, { allowLoopbackHttp: loopbackHttpAllowed() }) || DEFAULT_BASE,
+  ...sharedSettingsOf(data && typeof data === "object" && !Array.isArray(data) ? data : {}),
+});
+const sourceLabelOf = (src, res = "") => (src === "auto"
+  ? (res === "gh" ? t("automatic GitHub identity (GitHub CLI)") : res === "git" ? t("automatic GitHub identity (Git credential)") : res === "token" ? t("automatic GitHub identity (saved token)") : t("automatic GitHub identity"))
+  : src === "gh" ? t("the GitHub CLI") : src === "git" ? t("the Git credential") : t("a pasted token"));
 
 function listSafeVaultFolders(app) {
   try {
-    const { TFolder } = require("obsidian");
-    const root = app?.vault?.getRoot?.();
-    if (!root || !(root instanceof TFolder)) return [];
-    const out = [];
-    const walk = (folder, depth) => {
-      if (depth > 3 || out.length >= 200) return;
-      for (const child of folder.children || []) {
-        if (!(child instanceof TFolder)) continue;
-        if (!bindings.safeFolder(child.path)) continue;
-        out.push(child.path);
-        walk(child, depth + 1);
-      }
-    };
+    const { TFolder } = require("obsidian"), root = app?.vault?.getRoot?.(), out = [];
+    if (!(root instanceof TFolder)) return [];
+    const walk = (f, d) => { if (d <= 3 && out.length < 200) for (const c of f.children || []) if (c instanceof TFolder && bindings.safeFolder(c.path)) { out.push(c.path); walk(c, d + 1); } };
     walk(root, 1);
     return out.sort((a, b) => a.localeCompare(b));
   } catch { return []; }
 }
 
-function otherProjects(plugin, exceptId = "") {
-  const out = {};
-  for (const { id, broken: _broken, ...rest } of plugin.projects()) if (id !== exceptId) out[id] = rest;
-  return out;
-}
-
-function confirmRemoval(plugin, project, anchor) {
-  const { askConfirm } = __orbitUse("orbit-projects/src/confirm.js");
-  return askConfirm(plugin.app, {
-    anchor,
-    owner: plugin,
-    title: t("Remove the binding of {name}?", { name: project.name }),
-    text: t("Members no longer see this project's pull requests and issues in Orbit Projects. The folder and its notes stay."),
-    confirmLabel: t("Remove binding"),
-    danger: true,
-  });
-}
+const otherProjects = (plugin, exceptId = "") => Object.fromEntries(plugin.projects().filter(p => p.id !== exceptId).map(({ id, broken: _b, ...rest }) => [id, rest]));
 
 async function removeBinding(plugin, project, anchor) {
-  if (!(await confirmRemoval(plugin, project, anchor))) return false;
+  const ok = await __orbitUse("orbit-projects/src/confirm.js").askConfirm(plugin.app, {
+    anchor, owner: plugin, title: t("Remove the binding of {name}?", { name: project.name }),
+    text: t("Members no longer see this project's pull requests and issues in Orbit Projects. The folder and its notes stay."),
+    confirmLabel: t("Remove binding"), danger: true,
+  });
+  if (!ok) return false;
   await plugin.setProjects(otherProjects(plugin, project.id));
   return true;
 }
 
-function openBindDialog(plugin, { existing = null, folder = "", onSaved = null } = {}) {
+function openBindDialog(plugin, { existing = null, folder = "", repo = "", onSaved = null } = {}) {
   const { Notice, Setting } = require("obsidian");
-  if (!plugin.isMaintainer()) {
-    new Notice(t("Only maintainers bind project folders."));
-    return null;
-  }
-  const { dialog } = __orbitUse("orbit-core/ui/structures.js");
-  const { runBusy } = __orbitUse("orbit-core/ui/loading.js");
-  const kit = __orbitUse("orbit-core/collab/ui-kit.js");
-  const exceptId = existing?.id || "";
-  const openedWith = otherProjects(plugin, exceptId);
-  const initialFolder = String(existing?.folder ?? folder ?? "").trim();
-  const initialRepo = String(existing?.repo ?? "").trim();
-  const draft = {
-    folder: initialFolder,
-    repo: initialRepo,
-    name: String(existing?.name ?? (initialFolder ? initialFolder.split("/").pop() : "")).trim(),
-    id: String(existing?.id ?? (initialFolder ? bindings.suggestId(initialFolder, openedWith, initialRepo) : "")).trim(),
-    docs: String(existing?.docs ?? "").trim(),
-  };
-  let nameEdited = Boolean(existing?.name), idEdited = Boolean(existing?.id);
-  let nameCtrl = null, idCtrl = null, handle = null;
-
-  const clearStatus = () => handle?.status?.clear();
-  const showError = text => { handle?.status?.set(text, { tone: "error" }); return false; };
+  if (!plugin.isMaintainer()) { new Notice(t("Only maintainers bind project folders.")); return null; }
+  const { dialog } = __orbitUse("orbit-core/ui/structures.js"), { runBusy } = __orbitUse("orbit-core/ui/loading.js"), kit = __orbitUse("orbit-core/collab/ui-kit.js");
+  const exceptId = existing?.id || "", openedWith = otherProjects(plugin, exceptId);
+  const initF = String(existing?.folder ?? folder ?? "").trim(), initR = String(existing?.repo ?? repo ?? "").trim();
+  const draft = { folder: initF, repo: initR, name: String(existing?.name ?? (initF ? initF.split("/").pop() : "")).trim(), id: String(existing?.id ?? (initF || initR ? bindings.suggestId(initF, openedWith, initR) : "")).trim(), docs: String(existing?.docs ?? "").trim() };
+  let nameEdited = Boolean(existing?.name), idEdited = Boolean(existing?.id), handle = null;
+  const ctrls = {};
+  const showError = txt => { handle?.status?.set(txt, { tone: "error" }); return false; };
   const syncDerived = () => {
-    const cleanFolder = draft.folder.trim().replace(/^\/+|\/+$/g, "");
-    const cleanRepo = bindings.normalizeRepoInput(draft.repo);
-    if (!nameEdited && nameCtrl) {
-      draft.name = (cleanFolder.split("/").filter(Boolean).pop() || cleanRepo.split("/").pop() || "").slice(0, MAX_PROJECT_NAME_LENGTH);
-      nameCtrl.setValue(draft.name);
-    }
-    if (!idEdited && idCtrl) {
-      draft.id = (cleanFolder || cleanRepo) ? bindings.suggestId(cleanFolder || draft.name, openedWith, cleanRepo) : "";
-      idCtrl.setValue(draft.id);
-    }
+    const cf = draft.folder.trim().replace(/^\/+|\/+$/g, ""), cr = bindings.normalizeRepoInput(draft.repo);
+    if (!nameEdited && ctrls.name) { draft.name = (cf.split("/").filter(Boolean).pop() || cr.split("/").pop() || "").slice(0, 60); ctrls.name.setValue(draft.name); }
+    if (!idEdited && ctrls.id) { draft.id = cf || cr ? bindings.suggestId(cf || draft.name, openedWith, cr) : ""; ctrls.id.setValue(draft.id); }
   };
-  const textRow = (parent, { name, desc, field, placeholder, value, onChange, attach }) => new Setting(parent).setName(name).setDesc(desc).addText(text => {
-    text.inputEl.dataset.field = field;
-    text.setPlaceholder(placeholder).setValue(value).onChange(next => { onChange(next); clearStatus(); });
-    attach?.(text);
-  });
-
-  async function save() {
-    const id = draft.id.trim().toLowerCase();
-    const cleanFolder = draft.folder.trim().replace(/^\/+|\/+$/g, "");
-    const cleanRepo = bindings.normalizeRepoInput(draft.repo);
-    const cleanDocs = draft.docs.trim().replace(/^\/+|\/+$/g, "");
-    const others = otherProjects(plugin, exceptId);
-    if (Object.hasOwn(others, id)) return showError(t("Another project already uses ID \"{id}\".", { id }));
-    const next = { ...others, [id]: { name: draft.name.trim(), folder: cleanFolder, repo: cleanRepo, ...(cleanDocs ? { docs: cleanDocs } : {}) } };
-    try { bindings.validate({ schema: bindings.SCHEMA, projects: next }); } catch (error) { return showError(error?.message || String(error)); }
-    await plugin.setProjects(next);
-    onSaved?.(id);
-    new Notice(existing ? t("Project binding updated.") : t("Bound {folder} to {repo}.", { folder: cleanFolder, repo: cleanRepo }));
-    return true;
-  }
-
-  function build(h) {
-    const body = h.body;
-    const folders = listSafeVaultFolders(plugin.app);
-    const datalistId = "orbit-projects-folder-suggestions";
-    if (folders.length) {
-      const list = body.createEl("datalist", { attr: { id: datalistId } });
-      for (const path of folders) list.createEl("option", { attr: { value: path } });
-    }
-    textRow(body, { name: t("Vault folder"), desc: t("Relative folder path in the vault (outside Archive and Collaboration)."), field: "folder", placeholder: "\u4ea7\u54c1\u4e0e\u7814\u53d1/Orbit", value: draft.folder,
-      onChange: value => { draft.folder = value; syncDerived(); }, attach: text => { if (folders.length) text.inputEl.setAttribute("list", datalistId); } });
-    textRow(body, { name: t("GitHub repository"), desc: t("Repository as owner/name (or paste its GitHub URL)."), field: "repo", placeholder: "Orbit-Labs-AI/Orbit", value: draft.repo,
-      onChange: value => { draft.repo = value; syncDerived(); } });
-    textRow(body, { name: t("Name"), desc: t("Display name in the project switcher."), field: "name", placeholder: "Orbit", value: draft.name,
-      onChange: value => { nameEdited = Boolean(value.trim()); draft.name = value; }, attach: text => { nameCtrl = text; } });
-    textRow(body, { name: t("Project ID"), desc: t("1 to 40 lowercase letters, digits and hyphens."), field: "id", placeholder: "orbit", value: draft.id,
-      onChange: value => { idEdited = Boolean(value.trim()); draft.id = value; }, attach: text => { idCtrl = text; } });
-    textRow(body, { name: t("Published docs folder (optional)"), desc: t("Leave blank to use docs/human/zh-CN/ or docs/human/en-US/ automatically by page language."), field: "docs", placeholder: t("docs/human/<language>"), value: draft.docs,
-      onChange: value => { draft.docs = value; } });
-    h.status?.el?.classList?.add("orbit-projects-connect-status");
-    if (existing && h.footer) {
-      const remove = kit.button(h.footer.start, { label: t("Remove binding"), variant: "quiet danger" });
-      remove.dataset.action = "delete";
-      remove.addEventListener("click", () => {
-        void runBusy(remove, async () => {
-          if (!(await removeBinding(plugin, existing, remove))) return;
-          onSaved?.(null);
-          h.close();
-          new Notice(t("Project binding removed."));
-        }).catch(error => showError(error?.message || String(error)));
-      });
-    }
-  }
 
   handle = dialog(plugin.app, {
     title: existing ? t("Edit repository binding") : t("Bind GitHub repository"),
     hero: t("Bind a vault folder to a GitHub repository so team members can review pull requests, track issues, and publish pages as pull requests."),
-    size: "narrow",
-    className: "orbit-projects-bind",
-    cancel: true,
-    primary: { label: existing ? t("Save") : t("Bind folder"), action: "save", run: () => save() },
-    onOpen: build,
+    size: "narrow", className: "orbit-projects-bind", cancel: true,
+    primary: { label: existing ? t("Save") : t("Bind folder"), action: "save", run: async () => {
+      const id = draft.id.trim().toLowerCase(), cf = draft.folder.trim().replace(/^\/+|\/+$/g, ""), cr = bindings.normalizeRepoInput(draft.repo), cd = draft.docs.trim().replace(/^\/+|\/+$/g, "");
+      const others = otherProjects(plugin, exceptId);
+      if (Object.hasOwn(others, id)) return showError(t("Another project already uses ID \"{id}\".", { id }));
+      const next = { ...others, [id]: { name: draft.name.trim(), folder: cf, repo: cr, ...(cd ? { docs: cd } : {}) } };
+      try { bindings.validate({ schema: bindings.SCHEMA, projects: next }); } catch (e) { return showError(e?.message || String(e)); }
+      await plugin.setProjects(next); onSaved?.(id);
+      new Notice(existing ? t("Project binding updated.") : t("Bound {folder} to {repo}.", { folder: cf, repo: cr }));
+      return true;
+    } },
+    onOpen: h => {
+      const body = h.body, folders = listSafeVaultFolders(plugin.app), listId = "orbit-projects-folder-suggestions";
+      if (folders.length) { const dl = body.createEl("datalist", { attr: { id: listId } }); for (const p of folders) dl.createEl("option", { attr: { value: p } }); }
+      if (!existing) {
+        const sug = kit.el(body, "div", "op-wrap");
+        void bindings.suggestBindings(plugin.app, plugin.projectsMap).then(list => {
+          if (sug.isConnected) for (const s of list.slice(0, 4)) kit.button(sug, { label: `${s.folder} \u2192 ${s.repo}`, size: "small", variant: "quiet", onClick: () => { draft.folder = s.folder; draft.repo = s.repo; ctrls.folder?.setValue(s.folder); ctrls.repo?.setValue(s.repo); syncDerived(); } });
+        }).catch(() => null);
+      }
+      for (const [field, name, desc, ph, fn] of [
+        ["folder", t("Vault folder"), t("Relative folder path in the vault (outside Archive and Collaboration)."), "\u4ea7\u54c1\u4e0e\u7814\u53d1/Orbit", v => { draft.folder = v; syncDerived(); }],
+        ["repo", t("GitHub repository"), t("Repository as owner/name (or paste its GitHub URL)."), "Orbit-Labs-AI/Orbit", v => { draft.repo = v; syncDerived(); }],
+        ["name", t("Name"), t("Display name in the project switcher."), "Orbit", v => { nameEdited = Boolean(v.trim()); draft.name = v; }],
+        ["id", t("Project ID"), t("1 to 40 lowercase letters, digits and hyphens."), "orbit", v => { idEdited = Boolean(v.trim()); draft.id = v; }],
+        ["docs", t("Published docs folder (optional)"), t("Leave blank to use docs/human/zh-CN/ or docs/human/en-US/ automatically by page language."), t("docs/human/<language>"), v => { draft.docs = v; }],
+      ]) {
+        new Setting(body).setName(name).setDesc(desc).addText(c => {
+          ctrls[field] = c; c.inputEl.dataset.field = field;
+          if (field === "folder" && folders.length) c.inputEl.setAttribute("list", listId);
+          c.setPlaceholder(ph).setValue(draft[field]).onChange(v => { fn(v); handle?.status?.clear(); });
+        });
+      }
+      h.status?.el?.classList?.add("orbit-projects-connect-status");
+      if (existing && h.footer) {
+        const rm = kit.button(h.footer.start, { label: t("Remove binding"), variant: "quiet danger" });
+        rm.dataset.action = "delete";
+        rm.addEventListener("click", () => { void runBusy(rm, async () => { if (await removeBinding(plugin, existing, rm)) { onSaved?.(null); h.close(); new Notice(t("Project binding removed.")); } }).catch(e => showError(e?.message || String(e))); });
+      }
+    },
   });
   handle.open();
   return handle.modal;
@@ -19741,98 +17907,57 @@ function openBindDialog(plugin, { existing = null, folder = "", onSaved = null }
 function addSettingsTab(plugin) {
   const { PluginSettingTab, Setting, Notice } = require("obsidian");
   if (typeof PluginSettingTab !== "function" || typeof Setting !== "function" || typeof plugin.addSettingTab !== "function") return null;
-  const action = (setting, options) => __orbitUse("orbit-core/collab/ui-kit.js").button(setting.controlEl, options);
-  const busy = (button, task) => {
-    const { runBusy } = __orbitUse("orbit-core/ui/loading.js");
-    return runBusy(button, task).catch(error => { new Notice(error?.message || String(error)); });
+  const btn = (s, act, opts, busyTask) => {
+    const b = __orbitUse("orbit-core/collab/ui-kit.js").button(s.controlEl, opts);
+    b.dataset.action = act;
+    if (busyTask) b.addEventListener("click", () => { void __orbitUse("orbit-core/ui/loading.js").runBusy(b, () => busyTask(b)).catch(e => { new Notice(e?.message || String(e)); }); });
+    return b;
   };
   class ProjectsSettingsTab extends PluginSettingTab {
     display() {
-      const el = this.containerEl, settings = plugin.settings;
+      const el = this.containerEl, s = plugin.settings, st = plugin.connection.state(), prob = plugin.connection.problem(), actor = plugin.actor();
       el.replaceChildren(); el.classList.add("orbit-projects-settings");
-      const state = plugin.connection.state(), problem = plugin.connection.problem(), actor = plugin.actor();
-      const connection = new Setting(el).setName(t("GitHub connection"));
-      if (state.connected) {
-        const via = sourceLabelOf(state.source, state.resolvedSource);
-        __orbitUse("orbit-core/ui/controls.js").chip(connection.controlEl, { text: `@${state.login}`, tone: "green", icon: "github", title: via }).dataset.role = "account";
-        if (actor && state.login && actor.toLowerCase() !== state.login.toLowerCase()) {
-          connection.setDesc(t("Connected as @{login} through {source} (vault identity: @{actor}).", { login: state.login, source: via, actor }));
-        } else {
-          connection.setDesc(t("Connected as @{login} through {source}.", { login: state.login, source: via }));
-        }
-      } else if (settings.source) {
-        connection.setDesc(problem?.message || t("Connects through {source} when the projects view opens.", { source: sourceLabelOf(settings.source) }));
-      } else {
-        connection.setDesc(t("Not connected. Nothing is read from GitHub until you connect."));
-      }
-      if (settings.source || state.connected) {
-        const disconnect = action(connection, { label: t("Disconnect") });
-        disconnect.dataset.action = "disconnect";
-        disconnect.addEventListener("click", () => { void busy(disconnect, async () => { await plugin.disconnect(); this.display(); }); });
-      } else if (isGitHubCom(settings.apiBase) && actor) {
-        const autoBtn = action(connection, { label: t("Connect @{actor}", { actor }), variant: "primary" });
-        autoBtn.dataset.action = "connect-auto";
-        autoBtn.addEventListener("click", () => { void busy(autoBtn, async () => { await plugin.connect({ source: "auto" }); this.display(); }); });
-      }
-      action(connection, {
-        label: t("Connect GitHub\u2026"),
-        variant: (!settings.source && !state.connected && !(isGitHubCom(settings.apiBase) && actor)) ? "primary" : "",
-        onClick: () => plugin.openConnect(),
-      }).dataset.action = "connect";
-
-      new Setting(el).setName(t("GitHub API address"))
-        .setDesc(t("{base} for github.com. A GitHub Enterprise server needs its own address and a pasted token. Stored locally on this device.", { base: DEFAULT_BASE }))
-        .addText(text => {
-          text.setValue(settings.apiBase); text.inputEl.dataset.field = "apiBase";
-          text.inputEl.addEventListener("change", () => {
+      const conn = new Setting(el).setName(t("GitHub connection"));
+      if (st.connected) {
+        const via = sourceLabelOf(st.source, st.resolvedSource);
+        __orbitUse("orbit-core/ui/controls.js").chip(conn.controlEl, { text: `@${st.login}`, tone: "green", icon: "github", title: via }).dataset.role = "account";
+        conn.setDesc(actor && st.login && actor.toLowerCase() !== st.login.toLowerCase() ? t("Connected as @{login} through {source} (vault identity: @{actor}).", { login: st.login, source: via, actor }) : t("Connected as @{login} through {source}.", { login: st.login, source: via }));
+      } else conn.setDesc(s.source ? (prob?.message || t("Connects through {source} when the projects view opens.", { source: sourceLabelOf(s.source) })) : t("Not connected. Nothing is read from GitHub until you connect."));
+      if (s.source || st.connected) btn(conn, "disconnect", { label: t("Disconnect") }, async () => { await plugin.disconnect(); this.display(); });
+      else if (isGitHubCom(s.apiBase) && actor) btn(conn, "connect-auto", { label: t("Connect @{actor}", { actor }), variant: "primary" }, async () => { await plugin.connect({ source: "auto" }); this.display(); });
+      btn(conn, "connect", { label: t("Connect GitHub\u2026"), variant: (!s.source && !st.connected && !(isGitHubCom(s.apiBase) && actor)) ? "primary" : "", onClick: () => plugin.openConnect() });
+      new Setting(el).setName(t("GitHub API address")).setDesc(t("{base} for github.com. A GitHub Enterprise server needs its own address and a pasted token. Stored locally on this device.", { base: DEFAULT_BASE }))
+        .addText(c => {
+          c.setValue(s.apiBase); c.inputEl.dataset.field = "apiBase";
+          c.inputEl.addEventListener("change", () => {
             void (async () => {
-              const base = normalizeBase(text.getValue(), { allowLoopbackHttp: loopbackHttpAllowed() });
-              if (!base) { text.setValue(plugin.settings.apiBase); new Notice(t("The GitHub API address is not valid.")); return; }
-              if (base === plugin.settings.apiBase) { text.setValue(base); return; }
-              if (!isGitHubCom(base) && !(await confirmApiHost(plugin.app, base))) {
-                text.setValue(plugin.settings.apiBase);
-                return;
-              }
-              await plugin.updateSettings({ apiBase: base });
-              this.display();
+              const base = normalizeBase(c.getValue(), { allowLoopbackHttp: loopbackHttpAllowed() });
+              if (!base) { c.setValue(plugin.settings.apiBase); new Notice(t("The GitHub API address is not valid.")); return; }
+              if (base === plugin.settings.apiBase) { c.setValue(base); return; }
+              if (!isGitHubCom(base) && !(await confirmApiHost(plugin.app, base))) { c.setValue(plugin.settings.apiBase); return; }
+              await plugin.updateSettings({ apiBase: base }); this.display();
             })();
           });
         });
-      new Setting(el).setName(t("Open the projects view in"))
-        .addDropdown(dropdown => dropdown.addOption("tab", t("A tab")).addOption("right", t("The right sidebar")).setValue(settings.openIn).onChange(value => { void plugin.updateSettings({ openIn: value }); }));
-      const clear = action(new Setting(el).setName(t("Clear the GitHub cache")).setDesc(t("Lists and items from GitHub are kept on this device only. Clearing them loads everything again.")), { label: t("Clear") });
-      clear.dataset.action = "clear-cache";
-      clear.addEventListener("click", () => { void busy(clear, async () => { await plugin.clearCache(); new Notice(t("The GitHub cache is cleared.")); }); });
-      this.projectsSection(el);
-    }
-
-    projectsSection(el) {
+      new Setting(el).setName(t("Open the projects view in")).addDropdown(d => d.addOption("tab", t("A tab")).addOption("right", t("The right sidebar")).setValue(s.openIn).onChange(v => { void plugin.updateSettings({ openIn: v }); }));
+      btn(new Setting(el).setName(t("Clear the GitHub cache")).setDesc(t("Lists and items from GitHub are kept on this device only. Clearing them loads everything again.")), "clear-cache", { label: t("Clear") }, async () => { await plugin.clearCache(); new Notice(t("The GitHub cache is cleared.")); });
       new Setting(el).setName(t("Projects")).setHeading();
-      const pending = Boolean(plugin.identityPending());
-      const maintainer = !pending && plugin.isMaintainer(), projects = plugin.projects();
+      const pending = Boolean(plugin.identityPending()), maintainer = !pending && plugin.isMaintainer(), projects = plugin.projects();
       if (plugin.bindingsProblem) __orbitUse("orbit-core/ui/controls.js").banner(el, { tone: "error", text: t("The projects file is invalid and binds nothing: {reason}", { reason: plugin.bindingsProblem }) });
       if (!projects.length) el.createEl("p", { cls: "setting-item-description", text: t("No project folder is bound to a repository yet.") });
-      for (const project of projects) {
-        const row = new Setting(el)
-          .setName(project.name)
-          .setDesc(`${project.folder} \u2192 ${project.repo}${project.docs ? ` \u00b7 ${project.docs}` : ""}${project.broken ? ` \u00b7 ${t("The folder does not exist.")}` : ""}`);
-        row.settingEl.dataset.projectId = project.id;
-        if (project.broken) row.settingEl.classList.add("is-broken");
-        action(row, { icon: "folder-git-2", variant: "quiet", tooltip: t("Open project workspace"), onClick: () => { void plugin.run(() => plugin.open({ project: project.id })); } }).dataset.action = "open";
+      for (const p of projects) {
+        const row = new Setting(el).setName(p.name).setDesc(`${p.folder} \u2192 ${p.repo}${p.docs ? ` \u00b7 ${p.docs}` : ""}${p.broken ? ` \u00b7 ${t("The folder does not exist.")}` : ""}`);
+        row.settingEl.dataset.projectId = p.id;
+        if (p.broken) row.settingEl.classList.add("is-broken");
+        btn(row, "open", { icon: "folder-git-2", variant: "quiet", tooltip: t("Open project workspace"), onClick: () => { void plugin.run(() => plugin.open({ project: p.id })); } });
         if (maintainer) {
-          action(row, { icon: "pencil", variant: "quiet", tooltip: t("Edit"), onClick: () => openBindDialog(plugin, { existing: project, onSaved: () => this.display() }) }).dataset.action = "edit";
-          const remove = action(row, { icon: "trash-2", variant: "quiet danger", tooltip: t("Remove") });
-          remove.dataset.action = "remove";
-          remove.addEventListener("click", () => { void busy(remove, async () => { if (await removeBinding(plugin, project, remove)) this.display(); }); });
+          btn(row, "edit", { icon: "pencil", variant: "quiet", tooltip: t("Edit"), onClick: () => openBindDialog(plugin, { existing: p, onSaved: () => this.display() }) });
+          btn(row, "remove", { icon: "trash-2", variant: "quiet danger", tooltip: t("Remove") }, async b => { if (await removeBinding(plugin, p, b)) this.display(); });
         }
       }
       if (pending) { el.createEl("p", { cls: "setting-item-description", text: t("Waiting for Orbit Identity before editing team bindings.") }); return; }
       if (!maintainer) { el.createEl("p", { cls: "setting-item-description", text: t("Only maintainers bind project folders.") }); return; }
-      const add = new Setting(el)
-        .setName(t("Bind a folder"))
-        .setDesc(t("Bind a vault folder to a GitHub repository so members can review pull requests, track issues, and publish pages."));
-      const bindBtn = action(add, { label: t("Bind a folder\u2026"), variant: "primary", onClick: () => openBindDialog(plugin, { onSaved: () => this.display() }) });
-      bindBtn.dataset.action = "bind";
+      btn(new Setting(el).setName(t("Bind a folder")).setDesc(t("Bind a vault folder to a GitHub repository so members can review pull requests, track issues, and publish pages.")), "bind", { label: t("Bind a folder\u2026"), variant: "primary", onClick: () => openBindDialog(plugin, { onSaved: () => this.display() }) });
     }
   }
   const tab = new ProjectsSettingsTab(plugin.app, plugin);
@@ -19840,284 +17965,7 @@ function addSettingsTab(plugin) {
   return tab;
 }
 
-module.exports = {
-  API_BASE_STORAGE_KEY,
-  DEFAULT_SETTINGS,
-  SOURCES,
-  deviceStorageKey,
-  parseDevicePrefs,
-  sourceLabelOf,
-  settingsFrom,
-  sharedSettingsOf,
-  openBindDialog,
-  addSettingsTab,
-};
-
-},
-"orbit-projects/src/bindings.js": (module, exports) => {
-"use strict";
-const { agentFolderOf } = __orbitUse("orbit-core/collab/vault-paths.js");
-const { t } = __orbitUse("orbit-core/runtime/i18n.js");
-
-const SCHEMA = 1;
-const FILE = "projects.json";
-const MAX_PROJECTS = 50;
-const MAX_BYTES = 16 * 1024;
-const ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
-const REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
-const UNSAFE = /[\\:*?"<>|#^[\]\u0000-\u001f\u007f]/;
-
-const plain = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
-const byteLength = text => new TextEncoder().encode(text).length;
-
-function safeFolder(folder) {
-  if (typeof folder !== "string" || !folder || folder.length > 512 || folder !== folder.trim() || UNSAFE.test(folder)) return false;
-  const parts = folder.split("/");
-  if (parts.some(part => !part || part !== part.trim() || part.startsWith("."))) return false;
-  return !["archive", "store"].includes(agentFolderOf(folder));
-}
-function safeDocs(docs) {
-  if (typeof docs !== "string" || !docs || docs.length > 200 || UNSAFE.test(docs)) return false;
-  return docs.split("/").every(part => part && part === part.trim() && !part.startsWith("."));
-}
-function projectFrom(id, value) {
-  if (!ID.test(id)) return new Error(t("Project id \"{id}\" must be 1 to 40 lowercase letters, digits and hyphens.", { id: String(id).slice(0, 60) }));
-  if (!plain(value)) return new Error(t("Project {id} must be an object.", { id }));
-  const name = typeof value.name === "string" ? value.name.trim() : "";
-  if (!name || name.length > 60) return new Error(t("Project {id} needs a name of 1 to 60 characters.", { id }));
-  if (!safeFolder(value.folder)) return new Error(t("Project {id} needs a vault folder outside Archive, hidden folders and the collaboration store.", { id }));
-  if (typeof value.repo !== "string" || !REPO.test(value.repo) || /\/\.{1,2}$/.test(value.repo)) return new Error(t("Project {id} needs a repository as owner/name.", { id }));
-  if (value.docs !== undefined && !safeDocs(value.docs)) return new Error(t("Project {id} has an invalid repository folder for published pages.", { id }));
-  return { name, folder: value.folder, repo: value.repo, ...(value.docs !== undefined ? { docs: value.docs } : {}) };
-}
-function validate(value) {
-  if (!plain(value) || value.schema !== SCHEMA || !plain(value.projects)) throw new Error(t("The projects file needs schema 1 and a projects object."));
-  const ids = Object.keys(value.projects);
-  if (ids.length > MAX_PROJECTS) throw new Error(t("At most {count} projects can be bound.", { count: MAX_PROJECTS }));
-  const projects = {};
-  for (const id of ids.sort()) {
-    const project = projectFrom(id, value.projects[id]);
-    if (project instanceof Error) throw project;
-    projects[id] = project;
-  }
-  const folders = Object.values(projects).map(project => project.folder);
-  if (new Set(folders).size !== folders.length) throw new Error(t("Two projects bind the same folder."));
-  if (byteLength(serialize({ projects }, false)) > MAX_BYTES) throw new Error(t("The projects file is larger than 16 KiB."));
-  return { schema: SCHEMA, projects };
-}
-function serialize(value, check = true) {
-  const projects = check ? validate({ schema: SCHEMA, projects: value?.projects }).projects : value.projects;
-  const sorted = {};
-  for (const id of Object.keys(projects).sort()) sorted[id] = projects[id];
-  return JSON.stringify({ schema: SCHEMA, projects: sorted }, null, 2) + "\n";
-}
-function parse(text) {
-  if (text === null || text === undefined) return { projects: {}, problem: null };
-  try {
-    if (typeof text !== "string" || byteLength(text) > MAX_BYTES) throw new Error(t("The projects file is larger than 16 KiB."));
-    return { projects: validate(JSON.parse(text)).projects, problem: null };
-  } catch (error) {
-    return { projects: {}, problem: error instanceof SyntaxError ? t("The projects file is not valid JSON.") : error.message };
-  }
-}
-const compiledProjects = new WeakMap();
-
-function compileProjects(projects) {
-  let compiled = compiledProjects.get(projects);
-  if (compiled) return compiled;
-  const byRoot = new Map();
-  for (const [id, project] of Object.entries(projects)) {
-    if (!project || typeof project.folder !== "string" || !project.folder) continue;
-    const folder = project.folder;
-    const slash = folder.indexOf("/");
-    const root = slash === -1 ? folder : folder.slice(0, slash);
-    const item = { folder, prefix: `${folder}/`, len: folder.length, result: { id, ...project } };
-    let bucket = byRoot.get(root);
-    if (!bucket) byRoot.set(root, (bucket = []));
-    bucket.push(item);
-  }
-  for (const bucket of byRoot.values()) bucket.sort((a, b) => b.len - a.len);
-  compiled = { byRoot };
-  compiledProjects.set(projects, compiled);
-  return compiled;
-}
-
-function normalizeRepoInput(value) {
-  const raw = String(value || "").trim();
-  if (!raw) return "";
-  try {
-    if (/^https?:\/\//i.test(raw)) {
-      const parsed = new URL(raw);
-      const parts = parsed.pathname.split("/").filter(Boolean);
-      if (parts.length >= 2) return `${parts[0]}/${parts[1].replace(/\.git$/i, "")}`;
-    }
-  } catch {}
-  return raw.replace(/^\/+|\/+$/g, "").replace(/\.git$/i, "");
-}
-
-function suggestId(source, existingProjects = {}, fallbackRepo = "") {
-  const candidates = [
-    String(source || "").split("/").filter(Boolean).pop() || "",
-    String(fallbackRepo || "").split("/").filter(Boolean).pop() || "",
-    String(source || ""),
-  ];
-  let base = "";
-  for (const raw of candidates) {
-    const slug = raw
-      .normalize("NFKD")
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "")
-      .slice(0, 36)
-      .replace(/-+$/, "");
-    if (slug && ID.test(slug)) { base = slug; break; }
-  }
-  if (!base) base = "project";
-  if (!plain(existingProjects) || !Object.hasOwn(existingProjects, base)) return base;
-  for (let n = 2; n <= MAX_PROJECTS + 2; n++) {
-    const next = `${base.slice(0, 40 - String(n).length - 1)}-${n}`;
-    if (ID.test(next) && !Object.hasOwn(existingProjects, next)) return next;
-  }
-  return base;
-}
-
-function projectOf(projects, path) {
-  if (typeof path !== "string" || !path || !plain(projects)) return null;
-  const slash = path.indexOf("/");
-  const root = slash === -1 ? path : path.slice(0, slash);
-  const bucket = compileProjects(projects).byRoot.get(root);
-  if (!bucket) return null;
-  for (let i = 0; i < bucket.length; i++) {
-    const entry = bucket[i];
-    if (path === entry.folder || path.startsWith(entry.prefix)) return entry.result;
-  }
-  return null;
-}
-function renameFolder(projects, from, to) {
-  if (typeof from !== "string" || typeof to !== "string" || !from || !to || from === to) return null;
-  let changed = false;
-  const next = {};
-  for (const [id, project] of Object.entries(projects || {})) {
-    const inside = project.folder === from || project.folder.startsWith(`${from}/`);
-    next[id] = inside ? { ...project, folder: to + project.folder.slice(from.length) } : project;
-    changed ||= inside;
-  }
-  return changed ? next : null;
-}
-
-module.exports = { SCHEMA, FILE, MAX_PROJECTS, MAX_BYTES, safeFolder, normalizeRepoInput, suggestId, validate, serialize, parse, projectOf, renameFolder };
-
-},
-"orbit-core/collab/vault-paths.js": (module, exports) => {
-"use strict";
-
-const AGENT_FOLDERS = Object.freeze({
-  archive: Object.freeze(["Archive"]),
-  attachments: Object.freeze(["Attachments", "attachments"]),
-  store: Object.freeze(["Collaboration", "collaboration"]),
-  guides: Object.freeze(["Guides", "guides", "materials"]),
-  memory: Object.freeze(["Memory", "memory"]),
-  templates: Object.freeze(["Templates", "templates"]),
-  tools: Object.freeze(["Tools", "tools"]),
-});
-
-const TEAM_CONFIG = "obsidian";
-const ATTACHMENT_INBOX = Object.freeze(["Inbox", "inbox"]);
-const PRIVATE_ROOT_FOLDER = "\u79c1\u6709";
-const ROOT_FOLDERS_NEVER_MAPPED = Object.freeze([...AGENT_FOLDERS.archive, PRIVATE_ROOT_FOLDER]);
-
-const lower = value => String(value).toLowerCase();
-const firstSegment = path => String(path || "").split("/")[0];
-
-function namesOf(key) {
-  const names = AGENT_FOLDERS[key];
-  if (!names) throw new Error(`Unknown agent folder ${key}.`);
-  return names;
-}
-
-function resolveTop(rootNamesList, key) {
-  const names = namesOf(key);
-  const exact = new Set();
-  const folded = new Map();
-  for (const name of rootNamesList || []) {
-    if (typeof name !== "string" || !name) continue;
-    exact.add(name);
-    if (!folded.has(lower(name))) folded.set(lower(name), name);
-  }
-  for (const name of names) {
-    if (exact.has(name)) return name;
-  }
-  for (const name of names) {
-    if (folded.has(lower(name))) return folded.get(lower(name));
-  }
-  return names[0];
-}
-
-function rootNames(app) {
-  const children = app?.vault?.getRoot?.()?.children;
-  return Array.isArray(children) ? children.map(child => child?.name).filter(name => typeof name === "string") : [];
-}
-
-function teamConfigFolder(rootNamesList) { return `${resolveTop(rootNamesList, "tools")}/${TEAM_CONFIG}`; }
-function teamConfigPath(rootNamesList, file) { return `${teamConfigFolder(rootNamesList)}/${file}`; }
-function attachmentInbox(rootNamesList) {
-  const top = resolveTop(rootNamesList, "attachments");
-  return `${top}/${top === "attachments" ? ATTACHMENT_INBOX[1] : ATTACHMENT_INBOX[0]}`;
-}
-
-const AGENT_KEYS = new Map();
-for (const [key, names] of Object.entries(AGENT_FOLDERS)) {
-  for (const name of names) {
-    if (!AGENT_KEYS.has(lower(name))) AGENT_KEYS.set(lower(name), key);
-  }
-}
-
-function agentFolderOf(path) {
-  const top = lower(firstSegment(path));
-  if (!top) return null;
-  return AGENT_KEYS.get(top) ?? null;
-}
-
-function within(path, folder) {
-  if (typeof path !== "string" || typeof folder !== "string" || !folder) return false;
-  const [pathTop, ...pathRest] = path.split("/");
-  const [folderTop, ...folderRest] = folder.split("/");
-  if (lower(pathTop) !== lower(folderTop)) return false;
-  const rest = pathRest.join("/");
-  const wanted = folderRest.join("/");
-  return !wanted || rest === wanted || rest.startsWith(`${wanted}/`);
-}
-
-function isNeverMappedPath(path) {
-  const parts = String(path ?? "").split("/").filter(Boolean);
-  if (!parts.length) return false;
-  return parts.some(part => part.startsWith(".")) || ROOT_FOLDERS_NEVER_MAPPED.some(name => lower(name) === lower(parts[0]));
-}
-
-function spellAs(path, rootNamesList) {
-  const key = agentFolderOf(path);
-  if (!key) return path;
-  const segments = String(path).split("/");
-  segments[0] = resolveTop(rootNamesList, key);
-  return segments.join("/");
-}
-
-module.exports = {
-  AGENT_FOLDERS,
-  TEAM_CONFIG,
-  ATTACHMENT_INBOX,
-  PRIVATE_ROOT_FOLDER,
-  ROOT_FOLDERS_NEVER_MAPPED,
-  isNeverMappedPath,
-  resolveTop,
-  rootNames,
-  teamConfigFolder,
-  teamConfigPath,
-  attachmentInbox,
-  agentFolderOf,
-  within,
-  spellAs,
-};
+module.exports = { API_BASE_STORAGE_KEY, DEFAULT_SETTINGS, SOURCES, deviceStorageKey, parseDevicePrefs, sourceLabelOf, settingsFrom, sharedSettingsOf, openBindDialog, addSettingsTab };
 
 },
 "orbit-projects/src/auth.js": (module, exports) => {
@@ -20127,432 +17975,232 @@ const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 
 const SECRET_ID = "orbit-projects-github";
 const SOURCES = Object.freeze(["auto", "token", "gh", "git"]);
-const PROCESS_MS = 3000;
-const PROBE_BUDGET_MS = 4500;
-const RETRY_MS = 5 * 60 * 1000;
-const TRANSIENT_RETRY_FIRST_MS = 15 * 1000;
-const TRANSIENT_RETRY_MAX_MS = 5 * 60 * 1000;
-const PROBE_MEMO_MS = 10 * 60 * 1000;
-const CONNECT_DEADLINE_MS = 60 * 1000;
-const TRANSIENT_FAILURE_CODES = new Set(["offline", "rate", "failed"]);
-const SECRET_ID_PREFIX = `${SECRET_ID}-`;
-const LEGACY_SECRET_SEPARATOR = ":";
-const LOGIN_PATTERN = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
+const RETRY_MS = 5 * 60 * 1000, TRANSIENT_RETRY_FIRST_MS = 15 * 1000, TRANSIENT_RETRY_MAX_MS = 5 * 60 * 1000, PROBE_MEMO_MS = 10 * 60 * 1000, CONNECT_DEADLINE_MS = 60 * 1000;
+const TRANSIENT_CODES = new Set(["offline", "rate", "failed"]);
+const LOGIN_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
 
-const plausible = value => typeof value === "string" && value.length >= 8 && value.length <= 1024 && !/[\s\u0000-\u001f\u007f]/.test(value);
+const plausible = v => typeof v === "string" && v.length >= 8 && v.length <= 1024 && !/[\s\u0000-\u001f\u007f]/.test(v);
+const coded = (m, code) => Object.assign(new Error(m), { code });
+const secretKeyFor = (a = "") => { const c = String(a || "").trim(); return LOGIN_RE.test(c) ? `${SECRET_ID}-${c.toLowerCase()}` : SECRET_ID; };
+const legacyKeyFor = (a = "") => { const c = String(a || "").trim().toLowerCase(); return c ? `${SECRET_ID}:${c}` : ""; };
+const secretIdsFor = a => [...new Set([secretKeyFor(a), legacyKeyFor(a), SECRET_ID].filter(Boolean))];
 
 class GitHubIdentityMismatchError extends Error {
   constructor(viewer, actor) {
-    super(t("This GitHub account is @{viewer}, but you are @{actor} in the vault. Connect with your own account.", {
-      viewer: viewer || "?",
-      actor: actor || "?",
-    }));
-    this.name = "GitHubIdentityMismatchError";
-    this.code = "actor-mismatch";
-    this.viewer = String(viewer || "");
-    this.actor = String(actor || "");
+    super(t("This GitHub account is @{viewer}, but you are @{actor} in the vault. Connect with your own account.", { viewer: viewer || "?", actor: actor || "?" }));
+    this.name = "GitHubIdentityMismatchError"; this.code = "actor-mismatch"; this.viewer = String(viewer || ""); this.actor = String(actor || "");
   }
 }
-
-const loginOf = actor => {
-  const clean = String(actor || "").trim();
-  return LOGIN_PATTERN.test(clean) ? clean.toLowerCase() : "";
-};
-
-function secretKeyFor(actor = "") {
-  const login = loginOf(actor);
-  return login ? `${SECRET_ID_PREFIX}${login}` : SECRET_ID;
-}
-
-function legacySecretKeyFor(actor = "") {
-  const clean = String(actor || "").trim().toLowerCase();
-  return clean ? `${SECRET_ID}${LEGACY_SECRET_SEPARATOR}${clean}` : "";
-}
-
-const secretIdsFor = actor => [...new Set([secretKeyFor(actor), legacySecretKeyFor(actor), SECRET_ID].filter(Boolean))];
 
 function readSecretById(app, id) {
   try {
-    const raw = app?.secretStorage?.getSecret?.(id);
-    const value = typeof raw === "string" && raw ? JSON.parse(raw) : null;
-    return value && typeof value.base === "string" && plausible(value.token) ? { base: value.base, token: value.token, id } : null;
+    const raw = app?.secretStorage?.getSecret?.(id), v = typeof raw === "string" && raw ? JSON.parse(raw) : null;
+    return v && typeof v.base === "string" && plausible(v.token) ? { base: v.base, token: v.token, id } : null;
   } catch { return null; }
 }
+const readSecret = (app, a = "") => { for (const id of secretIdsFor(a)) { const f = readSecretById(app, id); if (f) return f; } return null; };
 
-function readSecret(app, actor = "") {
-  for (const id of secretIdsFor(actor)) {
-    const found = readSecretById(app, id);
-    if (found) return found;
+function writeSecret(app, val, actor = "", clearLegacy = false) {
+  const key = secretKeyFor(actor), s = app?.secretStorage;
+  if (!s) return false;
+  if (!val) {
+    let ok = false;
+    for (const id of new Set([key, legacyKeyFor(actor), ...(key === SECRET_ID || clearLegacy ? [SECRET_ID] : [])].filter(Boolean))) {
+      try { if (!s.getSecret?.(id)) continue; } catch { continue; }
+      try { if (typeof s.deleteSecret === "function") { s.deleteSecret(id); ok = true; continue; } } catch {}
+      try { if (typeof s.setSecret === "function") { s.setSecret(id, ""); ok = true; } } catch {}
+    }
+    return ok;
   }
-  return null;
+  try { if (typeof s.setSecret !== "function") return false; s.setSecret(key, JSON.stringify({ base: val.base, token: val.token })); return readSecretById(app, key)?.token === val.token; } catch { return false; }
 }
 
-function hasSecret(app, id) {
-  try { return Boolean(app?.secretStorage?.getSecret?.(id)); } catch { return false; }
-}
-
-function deleteSecretById(app, id) {
-  const storage = app?.secretStorage;
-  if (!id || !storage) return false;
-  try {
-    if (typeof storage.deleteSecret === "function") { storage.deleteSecret(id); return true; }
-  } catch { return false; }
-  try {
-    if (typeof storage.setSecret === "function") { storage.setSecret(id, ""); return true; }
-  } catch { return false; }
-  return false;
-}
-
-function writeSecret(app, value, actor = "", clearLegacy = false) {
-  const key = secretKeyFor(actor);
-  if (!value) {
-    const ids = new Set([key, legacySecretKeyFor(actor), ...(key === SECRET_ID || clearLegacy ? [SECRET_ID] : [])].filter(Boolean));
-    let forgot = false;
-    for (const id of ids) if (hasSecret(app, id)) forgot = deleteSecretById(app, id) || forgot;
-    return forgot;
-  }
-  try {
-    const storage = app?.secretStorage;
-    if (typeof storage?.setSecret !== "function") return false;
-    storage.setSecret(key, JSON.stringify({ base: value.base, token: value.token }));
-    return readSecretById(app, key)?.token === value.token;
-  } catch { return false; }
-}
-
-function run(file, args, { input = null, cwd, env, timeoutMs = PROCESS_MS } = {}) {
+function execBin(file, args, { input = null, cwd, env, timeoutMs = 3000 } = {}) {
   return new Promise(resolve => {
+    const ms = Math.max(200, Math.min(3000, Number(timeoutMs) || 3000));
     let child;
-    const ms = Math.max(200, Math.min(PROCESS_MS, Number(timeoutMs) || PROCESS_MS));
     try {
-      const { execFile } = require("child_process");
-      child = execFile(file, args, { cwd, env, timeout: ms, windowsHide: true, maxBuffer: 64 * 1024 }, (error, stdout, stderr) => {
-        resolve({
-          ok: !error,
-          stdout: error ? "" : String(stdout || "").trim(),
-          stderr: String(stderr || "").trim(),
-          code: error?.code ?? "",
-          killed: Boolean(error?.killed),
-        });
-      });
-    } catch (error) { resolve({ ok: false, stdout: "", stderr: "", code: error?.code ?? "", killed: false }); return; }
-    child.on?.("error", error => resolve({ ok: false, stdout: "", stderr: "", code: error?.code ?? "", killed: false }));
+      child = require("child_process").execFile(file, args, { cwd, env, timeout: ms, windowsHide: true, maxBuffer: 65536 }, (err, out) => resolve({ ok: !err, stdout: err ? "" : String(out || "").trim(), code: err?.code ?? "", killed: Boolean(err?.killed) }));
+    } catch (err) { resolve({ ok: false, stdout: "", code: err?.code ?? "", killed: false }); return; }
+    child.on?.("error", err => resolve({ ok: false, stdout: "", code: err?.code ?? "", killed: false }));
     if (input !== null) { child.stdin?.on?.("error", () => {}); child.stdin?.end(input); }
   });
 }
 
-const isWindows = () => typeof process !== "undefined" && process.platform === "win32";
-
-function candidates(name, first = "") {
-  const home = (typeof process !== "undefined" && process.env?.HOME) || "";
-  const localAppData = (typeof process !== "undefined" && process.env?.LOCALAPPDATA) || "";
-  const extra = isWindows()
-    ? (name === "gh"
-      ? [
-          "C:\\Program Files\\GitHub CLI\\gh.exe",
-          "C:\\Program Files (x86)\\GitHub CLI\\gh.exe",
-          localAppData ? `${localAppData}\\Programs\\GitHub CLI\\gh.exe` : "",
-        ]
-      : name === "git"
-        ? ["C:\\Program Files\\Git\\cmd\\git.exe", "C:\\Program Files\\Git\\bin\\git.exe"]
-        : [])
-    : [
-        home ? `${home}/.local/bin/${name}` : "",
-        `/opt/homebrew/bin/${name}`,
-        `/usr/local/bin/${name}`,
-        `/usr/bin/${name}`,
-      ];
-  const raw = [first, name, ...extra];
-  const seen = new Set();
-  return raw.filter(item => item && !seen.has(item) && seen.add(item));
-}
-
-async function cliToken(actor = "") {
+async function probeTool(kind, { actor = "", gitBinary = "", cwd } = {}) {
   const user = String(actor || "").trim();
-  if (user && !LOGIN_PATTERN.test(user)) return null;
-  const env = { ...process.env, GH_PROMPT_DISABLED: "1", NO_COLOR: "1" };
-  const deadline = Date.now() + PROBE_BUDGET_MS;
-  for (const file of candidates("gh")) {
-    const remaining = deadline - Date.now();
-    if (remaining <= 150) break;
-    const args = user ? ["auth", "token", "--hostname", "github.com", "--user", user] : ["auth", "token", "--hostname", "github.com"];
-    let result = await run(file, args, { env, timeoutMs: remaining });
-    if (user && !result.ok && !result.killed && result.code !== "ENOENT") {
-      const left = deadline - Date.now();
-      if (left > 150) result = await run(file, ["auth", "token", "--hostname", "github.com"], { env, timeoutMs: left });
-    }
-    if (result.ok && plausible(result.stdout)) return result.stdout;
-    if (result.code !== "ENOENT") break;
+  if (user && !LOGIN_RE.test(user)) return null;
+  const win = typeof process !== "undefined" && process.platform === "win32", home = process?.env?.HOME || "", local = process?.env?.LOCALAPPDATA || "";
+  const extra = win
+    ? (kind === "gh" ? ["C:\\Program Files\\GitHub CLI\\gh.exe", "C:\\Program Files (x86)\\GitHub CLI\\gh.exe", local ? `${local}\\Programs\\GitHub CLI\\gh.exe` : ""] : ["C:\\Program Files\\Git\\cmd\\git.exe", "C:\\Program Files\\Git\\bin\\git.exe"])
+    : [home ? `${home}/.local/bin/${kind}` : "", `/opt/homebrew/bin/${kind}`, `/usr/local/bin/${kind}`, `/usr/bin/${kind}`];
+  const env = kind === "gh" ? { ...process.env, GH_PROMPT_DISABLED: "1", NO_COLOR: "1" } : { ...process.env, GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never", GIT_ASKPASS: "", SSH_ASKPASS: "" };
+  const deadline = Date.now() + 4500;
+  const ask = (file, u) => {
+    const rem = deadline - Date.now();
+    if (rem <= 150) return Promise.resolve({ ok: false, stdout: "", code: "TIMEOUT", killed: true });
+    return kind === "gh"
+      ? execBin(file, u ? ["auth", "token", "--hostname", "github.com", "--user", u] : ["auth", "token", "--hostname", "github.com"], { env, timeoutMs: rem })
+      : execBin(file, ["credential", "fill"], { input: `protocol=https\nhost=github.com\n${u ? `username=${u}\n` : ""}\n`, cwd, env, timeoutMs: rem });
+  };
+  const extract = r => (r.ok ? (kind === "gh" ? r.stdout : /^password=(.*)$/m.exec(r.stdout)?.[1]?.trim() || "") : "");
+  for (const file of [...new Set([kind === "git" ? gitBinary : "", kind, ...extra].filter(Boolean))]) {
+    let res = await ask(file, user), tok = extract(res);
+    if (user && !tok && !res.killed && res.code !== "ENOENT") tok = extract((res = await ask(file, "")));
+    if (plausible(tok)) return tok;
+    if (res.code !== "ENOENT") break;
   }
   return null;
 }
 
-async function gitToken(gitBinary, cwd, actor = "") {
-  const user = String(actor || "").trim();
-  if (user && !LOGIN_PATTERN.test(user)) return null;
-  const env = { ...process.env, GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never", GIT_ASKPASS: "", SSH_ASKPASS: "" };
-  const deadline = Date.now() + PROBE_BUDGET_MS;
-  const inputFor = withUser => `protocol=https\nhost=github.com\n${withUser ? `username=${withUser}\n` : ""}\n`;
-  for (const file of candidates("git", gitBinary)) {
-    const remaining = deadline - Date.now();
-    if (remaining <= 150) break;
-    let result = await run(file, ["credential", "fill"], { input: inputFor(user), cwd, env, timeoutMs: remaining });
-    let password = result.ok ? /^password=(.*)$/m.exec(result.stdout)?.[1]?.trim() : "";
-    if (user && !password && !result.killed && result.code !== "ENOENT") {
-      const left = deadline - Date.now();
-      if (left > 150) {
-        result = await run(file, ["credential", "fill"], { input: inputFor(""), cwd, env, timeoutMs: left });
-        password = result.ok ? /^password=(.*)$/m.exec(result.stdout)?.[1]?.trim() : "";
-      }
-    }
-    if (plausible(password)) return password;
-    if (result.code !== "ENOENT") break;
-  }
-  return null;
-}
+const idReqErr = () => coded(t("Orbit Identity must identify your account before connecting to GitHub."), "identity-required");
 
-function codedError(message, code) {
-  const error = new Error(message);
-  error.code = code;
-  return error;
-}
-
-const identityRequiredError = () => codedError(t("Orbit Identity must identify your account before connecting to GitHub."), "identity-required");
-
-function createConnection(app, { gitBinary = () => "", cwd = () => undefined, allowLoopbackHttp = () => false, http = undefined, onInvalidate = null, now = () => Date.now() } = {}) {
-  let token = null, login = "", base = "", source = "", resolvedSource = "", activeActor = "", activeSecretId = "", failed = null;
-  let generation = 0, inflight = new Map();
-  const memoryByActor = new Map();
-  const restoring = new Map();
-  const probes = new Map();
-  const memKey = actor => String(actor || "").trim().toLowerCase() || "__default__";
-  const getMemory = actor => memoryByActor.get(memKey(actor)) || (!actor ? null : memoryByActor.get("__default__")) || null;
-  const setMemory = (actor, val) => {
-    const key = memKey(actor);
-    if (val) memoryByActor.set(key, val); else memoryByActor.delete(key);
-  };
-  const reset = () => { token = null; login = ""; base = ""; source = ""; resolvedSource = ""; activeActor = ""; activeSecretId = ""; inflight = new Map(); };
-  const norm = value => normalizeBase(value, { allowLoopbackHttp: allowLoopbackHttp() });
-  const sameActor = actor => !actor || !activeActor || activeActor.toLowerCase() === String(actor).toLowerCase();
-  const liveFor = (wanted, at, actor, target, requireActor) => Boolean(token && base === at && source === wanted
-    && (!target ? !requireActor : login.toLowerCase() === target.toLowerCase())
-    && sameActor(actor));
-  const lockedOut = (wanted, at) => Boolean(failed && failed.source === wanted && failed.base === at && now() < failed.until);
-  const failureOf = (wanted, at, error) => {
-    const transient = error instanceof GitHubError && TRANSIENT_FAILURE_CODES.has(error.code);
-    const streak = transient && failed?.transient && failed.source === wanted && failed.base === at ? failed.streak + 1 : 1;
-    const wait = transient ? Math.min(TRANSIENT_RETRY_MAX_MS, TRANSIENT_RETRY_FIRST_MS * 2 ** (streak - 1)) : RETRY_MS;
-    const resetAt = transient && Number(error?.reset) > now() ? Number(error.reset) : 0;
-    return { source: wanted, base: at, at: now(), until: Math.max(now() + wait, resetAt), transient, streak,
-      message: error?.message || t("GitHub could not be reached."), code: error?.code || "" };
-  };
-  const invalidate = (message = "", code = "auth") => {
+function createConnection(app, { gitBinary = () => "", cwd = () => undefined, allowLoopbackHttp = () => false, http, onInvalidate = null, now = () => Date.now() } = {}) {
+  let token = null, login = "", base = "", source = "", resolvedSource = "", activeActor = "", activeSecretId = "", failed = null, generation = 0, inflight = new Map();
+  const mem = new Map(), restoring = new Map(), probes = new Map();
+  const mk = a => String(a || "").trim().toLowerCase() || "__default__";
+  const getMem = a => mem.get(mk(a)) || (a ? mem.get("__default__") : null) || null;
+  const setMem = (a, v) => (v ? mem.set(mk(a), v) : mem.delete(mk(a)));
+  const reset = () => { token = null; login = base = source = resolvedSource = activeActor = activeSecretId = ""; inflight = new Map(); };
+  const norm = v => normalizeBase(v, { allowLoopbackHttp: allowLoopbackHttp() });
+  const sameActor = a => !a || !activeActor || activeActor.toLowerCase() === String(a).toLowerCase();
+  const liveFor = (w, at, a, tgt, req) => Boolean(token && base === at && source === w && (!tgt ? !req : login.toLowerCase() === tgt.toLowerCase()) && sameActor(a));
+  const lockedOut = (w, at) => Boolean(failed && failed.source === w && failed.base === at && now() < failed.until);
+  const invalidate = (msg = "", code = "auth") => {
     if (!token && !source) return;
-    const prevSource = source, prevBase = base;
+    const ps = source, pb = base;
     reset();
-    failed = { source: prevSource, base: prevBase, at: now(), until: now() + RETRY_MS, transient: false, streak: 1,
-      message: message || t("GitHub rejected the token. Reconnect your account."), code };
-    try { onInvalidate?.({ source: prevSource, base: prevBase, code, message: failed.message }); } catch {}
+    failed = { source: ps, base: pb, at: now(), until: now() + RETRY_MS, transient: false, streak: 1, message: msg || t("GitHub rejected the token. Reconnect your account."), code };
+    try { onInvalidate?.({ source: ps, base: pb, code, message: failed.message }); } catch {}
   };
 
-  async function check(value, apiBase, actor, request, requireActor = true, expectedActor = "") {
-    if (requireActor && !actor) throw identityRequiredError();
-    const viewer = String((await createClient({ request: request || http, allowLoopbackHttp: allowLoopbackHttp(), apiBase, token: value }).viewer())?.login || "");
-    if (!viewer) throw codedError(t("Could not determine the GitHub account for this token."), "auth");
-    const target = String(expectedActor || actor || "").trim();
-    if (target && viewer.toLowerCase() !== target.toLowerCase()) {
-      throw new GitHubIdentityMismatchError(viewer, actor || target);
-    }
+  async function check(val, at, actor, request, requireActor = true, expected = "") {
+    if (requireActor && !actor) throw idReqErr();
+    const viewer = String((await createClient({ request: request || http, allowLoopbackHttp: allowLoopbackHttp(), apiBase: at, token: val }).viewer())?.login || "");
+    if (!viewer) throw coded(t("Could not determine the GitHub account for this token."), "auth");
+    const tgt = String(expected || actor || "").trim();
+    if (tgt && viewer.toLowerCase() !== tgt.toLowerCase()) throw new GitHubIdentityMismatchError(viewer, actor || tgt);
     return viewer;
   }
 
-  async function tokenOf(wanted, apiBase, pasted, actor, expectedActor = "") {
-    if (!SOURCES.includes(wanted)) throw new Error(t("Choose how to connect to GitHub."));
-    if (wanted !== "token" && !isGitHubCom(apiBase)) throw new Error(t("The GitHub CLI and the Git credential work only with github.com. Paste a token for {host}.", { host: new URL(apiBase).host }));
-    if (wanted === "token") {
-      if (pasted !== undefined) {
-        const value = String(pasted || "").trim();
-        if (!plausible(value)) throw new Error(t("Paste a GitHub token."));
-        return { value, secretId: secretKeyFor(actor) };
-      }
-      const saved = readSecret(app, actor) || getMemory(actor);
-      if (!saved || saved.base !== apiBase) throw codedError(t("No token is saved for {host}. Connect GitHub again.", { host: new URL(apiBase).host }), "no-credential");
-      return { value: saved.token, secretId: saved.id || secretKeyFor(actor) };
+  async function resolveAuto(at, actor, expected, request, requireActor) {
+    if (!isGitHubCom(at)) throw new Error(t("The GitHub CLI and the Git credential work only with github.com. Paste a token for {host}.", { host: new URL(at).host }));
+    if (requireActor && !actor) throw idReqErr();
+    let mm = null, oe = null;
+    const note = (e, count = true) => { if (count) { if (e?.code === "actor-mismatch") mm ||= e; else oe ||= e; } };
+    const savedList = [];
+    const m = getMem(actor);
+    if (m && m.base === at) savedList.push({ token: m.token, id: secretKeyFor(actor), legacy: false });
+    for (const id of secretIdsFor(actor)) { const s = readSecretById(app, id); if (s && s.base === at) savedList.push({ token: s.token, id, legacy: id === SECRET_ID && secretKeyFor(actor) !== SECRET_ID }); }
+    for (const c of savedList) {
+      try { return { value: c.token, viewer: await check(c.token, at, actor, request, requireActor, expected), resolved: "token", secretId: c.id }; }
+      catch (e) { if (e instanceof GitHubError && TRANSIENT_CODES.has(e.code)) throw e; note(e, !c.legacy); }
     }
-    const lookupUser = String(expectedActor || actor || "").trim();
-    const value = wanted === "gh" ? await cliToken(lookupUser) : await gitToken(gitBinary(), cwd(), lookupUser);
-    if (!value) throw codedError(wanted === "gh" ? t("The GitHub CLI gave no token. Run gh auth login in a terminal first.") : t("Git has no saved credential for github.com."), "no-credential");
-    return { value, secretId: "" };
+    const u = String(expected || actor || "").trim();
+    for (const k of ["gh", "git"]) {
+      const v = await probeTool(k, { actor: u, gitBinary: gitBinary(), cwd: cwd() });
+      if (!v) continue;
+      try { return { value: v, viewer: await check(v, at, actor, request, requireActor, expected), resolved: k, secretId: "" }; }
+      catch (e) { if (e instanceof GitHubError && TRANSIENT_CODES.has(e.code)) throw e; note(e); }
+    }
+    throw mm || oe || coded(t("No saved GitHub CLI login or Git credential was found on this device. Sign in with gh auth login, sync with Git over HTTPS, or paste a token."), "no-credential");
   }
 
-  async function resolveAuto(apiBase, actor, expectedActor, request, requireActor) {
-    if (!isGitHubCom(apiBase)) {
-      throw new Error(t("The GitHub CLI and the Git credential work only with github.com. Paste a token for {host}.", { host: new URL(apiBase).host }));
+  async function authenticate(wanted, at, { pasted, actor, expected, request, requireActor }) {
+    if (wanted === "auto") return resolveAuto(at, actor, expected, request, requireActor);
+    if (!SOURCES.includes(wanted)) throw new Error(t("Choose how to connect to GitHub."));
+    if (wanted !== "token" && !isGitHubCom(at)) throw new Error(t("The GitHub CLI and the Git credential work only with github.com. Paste a token for {host}.", { host: new URL(at).host }));
+    let value = "", secretId = "";
+    if (wanted === "token") {
+      if (pasted !== undefined) { value = String(pasted || "").trim(); if (!plausible(value)) throw new Error(t("Paste a GitHub token.")); secretId = secretKeyFor(actor); }
+      else { const s = readSecret(app, actor) || getMem(actor); if (!s || s.base !== at) throw coded(t("No token is saved for {host}. Connect GitHub again.", { host: new URL(at).host }), "no-credential"); value = s.token; secretId = s.id || secretKeyFor(actor); }
+    } else {
+      value = await probeTool(wanted, { actor: String(expected || actor || "").trim(), gitBinary: gitBinary(), cwd: cwd() });
+      if (!value) throw coded(wanted === "gh" ? t("The GitHub CLI gave no token. Run gh auth login in a terminal first.") : t("Git has no saved credential for github.com."), "no-credential");
     }
-    if (requireActor && !actor) throw identityRequiredError();
-    let mismatchErr = null, otherErr = null;
-    const remember = (error, counted = true) => {
-      if (!counted) return;
-      if (error?.code === "actor-mismatch") mismatchErr ||= error;
-      else otherErr ||= error;
-    };
-    const savedCandidates = [];
-    const mem = getMemory(actor);
-    if (mem && mem.base === apiBase) savedCandidates.push({ token: mem.token, id: secretKeyFor(actor), legacy: false });
-    for (const id of secretIdsFor(actor)) {
-      const saved = readSecretById(app, id);
-      if (saved && saved.base === apiBase) savedCandidates.push({ token: saved.token, id, legacy: id === SECRET_ID && secretKeyFor(actor) !== SECRET_ID });
-    }
-    for (const candidate of savedCandidates) {
-      try {
-        const viewer = await check(candidate.token, apiBase, actor, request, requireActor, expectedActor);
-        return { value: candidate.token, viewer, resolved: "token", secretId: candidate.id };
-      } catch (error) {
-        if (error instanceof GitHubError && TRANSIENT_FAILURE_CODES.has(error.code)) throw error;
-        remember(error, !candidate.legacy);
-      }
-    }
-    const lookupUser = String(expectedActor || actor || "").trim();
-    for (const [resolved, read] of [["gh", () => cliToken(lookupUser)], ["git", () => gitToken(gitBinary(), cwd(), lookupUser)]]) {
-      const value = await read();
-      if (!value) continue;
-      try {
-        const viewer = await check(value, apiBase, actor, request, requireActor, expectedActor);
-        return { value, viewer, resolved, secretId: "" };
-      } catch (error) {
-        if (error instanceof GitHubError && TRANSIENT_FAILURE_CODES.has(error.code)) throw error;
-        remember(error);
-      }
-    }
-    if (mismatchErr) throw mismatchErr;
-    if (otherErr) throw otherErr;
-    throw codedError(t("No saved GitHub CLI login or Git credential was found on this device. Sign in with gh auth login, sync with Git over HTTPS, or paste a token."), "no-credential");
+    return { value, viewer: await check(value, at, actor, request, requireActor, expected), resolved: wanted, secretId };
   }
+
+  const commit = (out, wanted, at, actor, sid) => { token = out.value; login = out.viewer; base = at; source = wanted; resolvedSource = out.resolved; activeActor = String(actor || ""); activeSecretId = sid; failed = null; };
 
   return {
     state: () => ({ source, resolvedSource: resolvedSource || source, login, base, actor: activeActor, connected: Boolean(token) }),
-    usable(wanted, apiBase, actor = "") {
+    usable(w, apiBase, actor = "") {
       const at = norm(apiBase);
-      if (!at || !SOURCES.includes(wanted)) return false;
-      if (token && base === at && source === wanted && sameActor(actor)) return true;
-      if (lockedOut(wanted, at)) return failed.transient;
-      if (wanted === "token") { const saved = readSecret(app, actor) || getMemory(actor); return Boolean(saved && saved.base === at); }
+      if (!at || !SOURCES.includes(w)) return false;
+      if (token && base === at && source === w && sameActor(actor)) return true;
+      if (lockedOut(w, at)) return failed.transient;
+      if (w === "token") { const s = readSecret(app, actor) || getMem(actor); return Boolean(s && s.base === at); }
       return isGitHubCom(at);
     },
     probeLocalSources({ apiBase = DEFAULT_BASE, actor = "", allowProcess = true, fresh = false } = {}) {
       const at = norm(apiBase);
       if (!at || !isGitHubCom(at)) return Promise.resolve({ available: false, sources: [] });
-      const key = `${at}|${String(actor || "").toLowerCase()}|${allowProcess}`;
-      const memo = probes.get(key);
+      const k = `${at}|${String(actor || "").toLowerCase()}|${allowProcess}`, memo = probes.get(k);
       if (memo && !fresh && now() - memo.at < PROBE_MEMO_MS) return memo.result;
       const result = (async () => {
-        const found = [];
-        const saved = readSecret(app, actor) || getMemory(actor);
+        const found = [], saved = readSecret(app, actor) || getMem(actor);
         if (saved && saved.base === at) found.push("token");
         if (allowProcess) {
-          const [ghVal, gitVal] = await Promise.all([
-            cliToken(actor).catch(() => null),
-            gitToken(gitBinary(), cwd(), actor).catch(() => null),
-          ]);
-          if (ghVal) found.push("gh");
-          if (gitVal) found.push("git");
+          const [g, t2] = await Promise.all([probeTool("gh", { actor }).catch(() => null), probeTool("git", { actor, gitBinary: gitBinary(), cwd: cwd() }).catch(() => null)]);
+          if (g) found.push("gh");
+          if (t2) found.push("git");
         }
         return { available: found.length > 0, sources: found };
       })();
-      probes.set(key, { at: now(), result });
+      probes.set(k, { at: now(), result });
       return result;
     },
-    async connect({ source: wanted, token: pasted, apiBase, actor = "", expectedActor = "", allowAccountMismatch = false, request, requireActor = true }) {
+    async connect({ source: w, token: pasted, apiBase, actor = "", expectedActor = "", allowAccountMismatch = false, request, requireActor = true }) {
       const at = norm(apiBase);
       if (!at) throw new Error(t("The GitHub API address is not valid."));
-      const expected = String(expectedActor || "").trim();
-      const effectiveExpected = allowAccountMismatch && LOGIN_PATTERN.test(expected) ? expected : "";
-      let value = "", viewer = "", resolved = wanted, secretId = "";
-      if (wanted === "auto") {
-        const out = await resolveAuto(at, actor, effectiveExpected, request, requireActor);
-        value = out.value; viewer = out.viewer; resolved = out.resolved; secretId = out.secretId;
-      } else {
-        const fetched = await tokenOf(wanted, at, wanted === "token" ? pasted ?? "" : undefined, actor, effectiveExpected);
-        value = fetched.value; secretId = fetched.secretId;
-        viewer = await check(value, at, actor, request, requireActor, effectiveExpected);
-      }
-      let kept = true;
-      if (wanted === "token") {
-        kept = writeSecret(app, { base: at, token: value }, actor);
-        setMemory(actor, kept ? null : { base: at, token: value });
-        secretId = secretKeyFor(actor);
-      } else if (source === "token") {
-        writeSecret(app, null, actor, activeSecretId === SECRET_ID);
-        setMemory(actor, null);
-      }
-      generation++;
-      restoring.clear(); probes.clear(); inflight = new Map();
-      token = value; login = viewer; base = at; source = wanted; resolvedSource = resolved;
-      activeActor = String(actor || ""); activeSecretId = secretId; failed = null;
-      return { login: viewer, kept, resolvedSource: resolved };
+      const expected = allowAccountMismatch && LOGIN_RE.test(String(expectedActor || "").trim()) ? String(expectedActor).trim() : "";
+      const out = await authenticate(w, at, { pasted: w === "token" ? pasted ?? "" : undefined, actor, expected, request, requireActor });
+      let kept = true, sid = out.secretId;
+      if (w === "token") { kept = writeSecret(app, { base: at, token: out.value }, actor); setMem(actor, kept ? null : { base: at, token: out.value }); sid = secretKeyFor(actor); }
+      else if (source === "token") { writeSecret(app, null, actor, activeSecretId === SECRET_ID); setMem(actor, null); }
+      generation++; restoring.clear(); probes.clear(); inflight = new Map();
+      commit(out, w, at, actor, sid);
+      return { login: out.viewer, kept, resolvedSource: out.resolved };
     },
-    restore({ source: wanted, apiBase, actor = "", expectedActor = "", request, force = false, requireActor = true }) {
-      const at = norm(apiBase);
-      const target = String(expectedActor || actor || "").trim();
-      if (liveFor(wanted, at, actor, target, requireActor)) return Promise.resolve(login);
-      const key = [wanted, at, String(actor || "").toLowerCase(), target.toLowerCase(), Boolean(requireActor)].join("|");
-      const running = restoring.get(key);
-      if (running) return running;
+    restore({ source: w, apiBase, actor = "", expectedActor = "", request, force = false, requireActor = true }) {
+      const at = norm(apiBase), target = String(expectedActor || actor || "").trim();
+      if (liveFor(w, at, actor, target, requireActor)) return Promise.resolve(login);
+      const k = [w, at, String(actor || "").toLowerCase(), target.toLowerCase(), Boolean(requireActor)].join("|");
+      if (restoring.has(k)) return restoring.get(k);
       reset();
-      if (!at || !wanted) return Promise.resolve(null);
-      if (!force && lockedOut(wanted, at)) return Promise.resolve(null);
+      if (!at || !w || (!force && lockedOut(w, at))) return Promise.resolve(null);
       const started = generation;
       const attempt = (async () => {
         try {
-          if (requireActor && !actor) throw identityRequiredError();
-          let value, viewer, resolved, secretId;
-          if (wanted === "auto") {
-            ({ value, viewer, resolved, secretId } = await resolveAuto(at, actor, expectedActor, request, requireActor));
-          } else {
-            const fetched = await tokenOf(wanted, at, undefined, actor, expectedActor);
-            viewer = await check(fetched.value, at, actor, request, requireActor, expectedActor);
-            value = fetched.value; resolved = wanted; secretId = fetched.secretId;
-          }
-          if (started !== generation) return liveFor(wanted, at, actor, target, requireActor) ? login : null;
-          token = value; login = viewer; base = at; source = wanted; resolvedSource = resolved;
-          activeActor = String(actor || ""); activeSecretId = secretId; failed = null;
+          if (requireActor && !actor) throw idReqErr();
+          const out = await authenticate(w, at, { actor, expected: expectedActor, request, requireActor });
+          if (started !== generation) return liveFor(w, at, actor, target, requireActor) ? login : null;
+          commit(out, w, at, actor, out.secretId);
           return login;
-        } catch (error) {
+        } catch (err) {
           if (started !== generation) return null;
           reset();
-          failed = failureOf(wanted, at, error);
+          const tr = err instanceof GitHubError && TRANSIENT_CODES.has(err.code), streak = tr && failed?.transient && failed.source === w && failed.base === at ? failed.streak + 1 : 1;
+          const wait = tr ? Math.min(TRANSIENT_RETRY_MAX_MS, TRANSIENT_RETRY_FIRST_MS * 2 ** (streak - 1)) : RETRY_MS;
+          failed = { source: w, base: at, at: now(), until: Math.max(now() + wait, tr && Number(err?.reset) > now() ? Number(err.reset) : 0), transient: tr, streak, message: err?.message || t("GitHub could not be reached."), code: err?.code || "" };
           return null;
         }
-      })().finally(() => { if (restoring.get(key) === attempt) restoring.delete(key); });
-      restoring.set(key, attempt);
+      })().finally(() => { if (restoring.get(k) === attempt) restoring.delete(k); });
+      restoring.set(k, attempt);
       return attempt;
     },
     problem: () => (failed ? { message: failed.message, code: failed.code, transient: failed.transient, until: failed.until } : null),
     noteOnline() { if (failed?.transient) failed.until = 0; },
     invalidate,
     resetSession() { generation++; restoring.clear(); reset(); failed = null; },
-    client({ request, ...options } = {}) {
-      const transport = request || http;
-      return token
-        ? createClient({
-            ...options,
-            request: transport,
-            allowLoopbackHttp: allowLoopbackHttp(),
-            apiBase: base,
-            token,
-            inflight,
-            onAuthError: error => invalidate(error?.message || "", "auth"),
-          })
-        : null;
-    },
+    client({ request, ...o } = {}) { return token ? createClient({ ...o, request: request || http, allowLoopbackHttp: allowLoopbackHttp(), apiBase: base, token, inflight, onAuthError: e => invalidate(e?.message || "", "auth") }) : null; },
     disconnect(actor = "") {
       const who = actor || activeActor;
-      const clearLegacy = !who || activeSecretId === SECRET_ID || Boolean(readSecretById(app, SECRET_ID) && !readSecretById(app, secretKeyFor(who)));
-      if (source === "token" || readSecret(app, who)) writeSecret(app, null, who, clearLegacy);
-      setMemory(who, null);
-      if (!who) memoryByActor.clear();
-      generation++; restoring.clear(); probes.clear();
-      failed = null;
-      reset();
+      if (source === "token" || readSecret(app, who)) writeSecret(app, null, who, !who || activeSecretId === SECRET_ID || Boolean(readSecretById(app, SECRET_ID) && !readSecretById(app, secretKeyFor(who))));
+      setMem(who, null);
+      if (!who) mem.clear();
+      generation++; restoring.clear(); probes.clear(); failed = null; reset();
     },
   };
 }
@@ -20561,30 +18209,22 @@ function confirmApiHost(app, targetBase) {
   let host = "";
   try { host = new URL(String(targetBase || "")).host; } catch { return Promise.resolve(false); }
   if (!host || isGitHubCom(targetBase)) return Promise.resolve(true);
-  const { dialog } = __orbitUse("orbit-core/ui/structures.js");
-  const { banner } = __orbitUse("orbit-core/ui/controls.js");
+  const { dialog } = __orbitUse("orbit-core/ui/structures.js"), { banner } = __orbitUse("orbit-core/ui/controls.js");
   return new Promise(resolve => {
-    let settled = false;
-    const finish = answer => { if (!settled) { settled = true; resolve(answer); } };
+    let done = false;
+    const finish = ok => { if (!done) { done = true; resolve(ok); } };
     dialog(app, {
-      title: t("Confirm GitHub API server"),
-      size: "narrow",
-      className: "orbit-projects-host-confirm",
-      cancel: true,
-      primary: { label: t("Confirm server"), action: "confirm", run: () => { finish(true); } },
-      onOpen: handle => { banner(handle.body, { tone: "warning", text: t("Your GitHub token will be sent to {host} instead of api.github.com. Only continue if you trust this server.", { host }) }); },
+      title: t("Confirm GitHub API server"), size: "narrow", className: "orbit-projects-host-confirm", cancel: true,
+      primary: { label: t("Confirm server"), action: "confirm", run: () => finish(true) },
+      onOpen: h => banner(h.body, { tone: "warning", text: t("Your GitHub token will be sent to {host} instead of api.github.com. Only continue if you trust this server.", { host }) }),
       onClose: () => finish(false),
     }).open();
   });
 }
 
 function openConnectDialog(app, { apiBase, actor = "", onConnect, probeLocal = null }) {
-  const { Modal, Notice, Setting } = require("obsidian");
-  const kit = __orbitUse("orbit-core/collab/ui-kit.js");
-  const { banner } = __orbitUse("orbit-core/ui/controls.js");
-  const { runBusy, statusLine } = __orbitUse("orbit-core/ui/loading.js");
-  const github = isGitHubCom(apiBase);
-  const host = (() => { try { return new URL(apiBase).host; } catch { return String(apiBase || ""); } })();
+  const { Modal, Notice, Setting } = require("obsidian"), kit = __orbitUse("orbit-core/collab/ui-kit.js"), { banner } = __orbitUse("orbit-core/ui/controls.js"), { runBusy, statusLine } = __orbitUse("orbit-core/ui/loading.js");
+  const github = isGitHubCom(apiBase), host = (() => { try { return new URL(apiBase).host; } catch { return String(apiBase || ""); } })();
   class ConnectModal extends Modal {
     onOpen() {
       this.openState = true;
@@ -20594,89 +18234,41 @@ function openConnectDialog(app, { apiBase, actor = "", onConnect, probeLocal = n
       el.createEl("p", { cls: "setting-item-description", text: t("Orbit Projects reads issues and pull requests and posts your reviews with your own GitHub account. The token stays on this device and is sent only to {host}.", { host }) });
       if (!github) banner(el, { tone: "warning", text: t("Custom server active: tokens pasted here will be sent to {host}.", { host }) });
       let pasted = "";
-      const status = statusLine(el);
-      status.el.classList.add("orbit-projects-connect-status");
-      const mismatchBox = el.createDiv({ cls: "orbit-projects-mismatch" });
-      mismatchBox.hidden = true;
-
-      const attempt = async (source, button, extra = {}) => {
-        if (source === "token" && !github && !extra.allowAccountMismatch) {
-          const ok = await confirmApiHost(app, apiBase);
-          if (!ok) return;
-        }
-        mismatchBox.replaceChildren();
-        mismatchBox.hidden = true;
-        status.set(t("Checking with GitHub\u2026"));
+      const status = statusLine(el), mmBox = el.createDiv({ cls: "orbit-projects-mismatch" });
+      status.el.classList.add("orbit-projects-connect-status"); mmBox.hidden = true;
+      const attempt = async (src, btn, extra = {}) => {
+        if (src === "token" && !github && !extra.allowAccountMismatch && !(await confirmApiHost(app, apiBase))) return;
+        mmBox.replaceChildren(); mmBox.hidden = true; status.set(t("Checking with GitHub\u2026"));
         try {
-          const result = await runBusy(button, () => onConnect({
-            source,
-            token: source === "token" ? pasted : undefined,
-            ...(extra.allowAccountMismatch ? { allowAccountMismatch: true, expectedActor: extra.expectedActor } : {}),
-          }), { deadlineMs: CONNECT_DEADLINE_MS });
+          const r = await runBusy(btn, () => onConnect({ source: src, token: src === "token" ? pasted : undefined, ...(extra.allowAccountMismatch ? { allowAccountMismatch: true, expectedActor: extra.expectedActor } : {}) }), { deadlineMs: CONNECT_DEADLINE_MS });
           this.close();
-          new Notice(result.kept === false ? t("Connected as @{login} for this session; Obsidian cannot keep the token.", { login: result.login }) : t("Connected as @{login}.", { login: result.login }));
-        } catch (error) {
-          status.set(error?.message || t("GitHub could not be reached."), { tone: "error" });
-          if (error?.code === "actor-mismatch" && error.viewer) {
-            mismatchBox.hidden = false;
-            const offer = banner(mismatchBox, {
+          new Notice(r.kept === false ? t("Connected as @{login} for this session; Obsidian cannot keep the token.", { login: r.login }) : t("Connected as @{login}.", { login: r.login }));
+        } catch (err) {
+          status.set(err?.message || t("GitHub could not be reached."), { tone: "error" });
+          if (err?.code === "actor-mismatch" && err.viewer) {
+            mmBox.hidden = false;
+            const offer = banner(mmBox, {
               tone: "warning",
-              text: t("If you sync the vault as @{actor} while collaborating on GitHub repositories with @{viewer}, you can authorize @{viewer} on this device only.", {
-                actor: error.actor || actor || "?",
-                viewer: error.viewer,
-              }),
-              actions: [{
-                label: t("Use @{viewer} on this device anyway (cross-account)", { viewer: error.viewer }),
-                action: "allow-mismatch",
-                onClick: () => attempt(source, offer.el.querySelector('[data-action="allow-mismatch"]'), { allowAccountMismatch: true, expectedActor: error.viewer }),
-              }],
+              text: t("If you sync the vault as @{actor} while collaborating on GitHub repositories with @{viewer}, you can authorize @{viewer} on this device only.", { actor: err.actor || actor || "?", viewer: err.viewer }),
+              actions: [{ label: t("Use @{viewer} on this device anyway (cross-account)", { viewer: err.viewer }), action: "allow-mismatch", onClick: () => attempt(src, offer.el.querySelector('[data-action="allow-mismatch"]'), { allowAccountMismatch: true, expectedActor: err.viewer }) }],
             });
           }
         }
       };
-
-      const row = (source, name, description, variant = "", labelText = t("Connect"), { markSource = true } = {}) => {
-        const setting = new Setting(el).setName(name).setDesc(description);
-        if (markSource) setting.settingEl.dataset.source = source;
-        if (source === "token") setting.addText(text => { text.inputEl.type = "password"; text.inputEl.autocomplete = "off"; text.inputEl.dataset.field = "token"; text.setPlaceholder("github_pat_\u2026").onChange(value => { pasted = value; }); });
-        const button = kit.button(setting.controlEl, { label: labelText, variant, onClick: () => attempt(source, button) });
-        return { setting, button };
+      const row = (src, name, desc, variant = "", lbl = t("Connect"), mark = true) => {
+        const s = new Setting(el).setName(name).setDesc(desc);
+        if (mark) s.settingEl.dataset.source = src;
+        if (src === "token") s.addText(c => { c.inputEl.type = "password"; c.inputEl.autocomplete = "off"; c.inputEl.dataset.field = "token"; c.setPlaceholder("github_pat_\u2026").onChange(v => { pasted = v; }); });
+        const b = kit.button(s.controlEl, { label: lbl, variant, onClick: () => attempt(src, b) });
+        return { setting: s, button: b };
       };
-
-      const autoRow = row(
-        "auto",
-        t("Use synced GitHub identity (recommended)"),
-        actor
-          ? t("Automatically reuses the local Git credential, GitHub CLI login, or saved token for @{actor} on this device.", { actor })
-          : t("Automatically reuses your saved token, GitHub CLI login, or Git credential on this device."),
-        github ? "primary" : "",
-        actor ? t("Connect @{actor}", { actor }) : t("Connect"),
-        { markSource: false },
-      );
-      autoRow.setting.settingEl.dataset.autoConnect = "true";
-      autoRow.button.dataset.action = "connect-auto";
-      row(
-        "token",
-        t("Paste a token"),
-        t("A fine-grained token with read access to issues, pull requests and contents, and write access to pull requests and contents for publishing."),
-        github ? "" : "primary",
-      );
+      const auto = row("auto", t("Use synced GitHub identity (recommended)"), actor ? t("Automatically reuses the local Git credential, GitHub CLI login, or saved token for @{actor} on this device.", { actor }) : t("Automatically reuses your saved token, GitHub CLI login, or Git credential on this device."), github ? "primary" : "", actor ? t("Connect @{actor}", { actor }) : t("Connect"), false);
+      auto.setting.settingEl.dataset.autoConnect = "true"; auto.button.dataset.action = "connect-auto";
+      row("token", t("Paste a token"), t("A fine-grained token with read access to issues, pull requests and contents, and write access to pull requests and contents for publishing."), github ? "" : "primary");
       const cli = row("gh", t("Use the GitHub CLI"), t("Uses the account that gh auth login signed in on this computer."));
       const git = row("git", t("Use the Git credential"), t("Uses the github.com credential that Git keeps for syncing this vault. No password prompt opens."));
-      if (!github) {
-        for (const { setting, button } of [autoRow, cli, git]) {
-          setting.setDesc(t("Works only with github.com."));
-          setting.setDisabled?.(true);
-          button.disabled = true;
-        }
-      } else if (typeof probeLocal === "function") {
-        void Promise.resolve(probeLocal()).then(probe => {
-          if (!this.openState || !probe?.available || status.el.textContent) return;
-          status.set(actor
-            ? t("Detected local Git/GitHub CLI credentials for @{actor} \u2014 click above to enable in one step.", { actor })
-            : t("Detected local Git/GitHub CLI credentials on this device \u2014 click above to enable in one step."));
-        }, () => {});
-      }
+      if (!github) for (const { setting, button } of [auto, cli, git]) { setting.setDesc(t("Works only with github.com.")); setting.setDisabled?.(true); button.disabled = true; }
+      else if (typeof probeLocal === "function") void Promise.resolve(probeLocal()).then(p => { if (this.openState && p?.available && !status.el.textContent) status.set(actor ? t("Detected local Git/GitHub CLI credentials for @{actor} \u2014 click above to enable in one step.", { actor }) : t("Detected local Git/GitHub CLI credentials on this device \u2014 click above to enable in one step.")); }, () => {});
     }
     onClose() { this.openState = false; this.contentEl.empty(); }
   }
@@ -20685,20 +18277,7 @@ function openConnectDialog(app, { apiBase, actor = "", onConnect, probeLocal = n
   return modal;
 }
 
-module.exports = {
-  SECRET_ID,
-  SOURCES,
-  RETRY_MS,
-  TRANSIENT_RETRY_FIRST_MS,
-  TRANSIENT_RETRY_MAX_MS,
-  PROBE_MEMO_MS,
-  CONNECT_DEADLINE_MS,
-  GitHubIdentityMismatchError,
-  secretKeyFor,
-  createConnection,
-  confirmApiHost,
-  openConnectDialog,
-};
+module.exports = { SECRET_ID, SOURCES, RETRY_MS, TRANSIENT_RETRY_FIRST_MS, TRANSIENT_RETRY_MAX_MS, PROBE_MEMO_MS, CONNECT_DEADLINE_MS, GitHubIdentityMismatchError, secretKeyFor, createConnection, confirmApiHost, openConnectDialog };
 
 },
 "orbit-projects/src/catalog.js": (module, exports) => {
@@ -20707,6 +18286,18 @@ module.exports = {
 const { configureI18n, languageResolver, registerCatalogs } = __orbitUse("orbit-core/runtime/i18n.js");
 
 const LANGUAGE_PREFERRED_BY = "orbit-identity";
+const EXTRA_ZH = Object.freeze({
+  "Merge pull request": "\u5408\u5e76\u62c9\u53d6\u8bf7\u6c42",
+  "Commits": "\u63d0\u4ea4",
+  "Apply": "\u5e94\u7528",
+  "This conversation is locked.": "\u6b64\u5bf9\u8bdd\u5df2\u9501\u5b9a\u3002",
+  "{count} large or binary files omitted from inline diff; open on GitHub to view full diff.": "{count} \u4e2a\u5927\u6587\u4ef6\u6216\u4e8c\u8fdb\u5236\u6587\u4ef6\u672a\u5728\u6b64\u5c55\u5f00\uff0c\u8bf7\u5728 GitHub \u4e0a\u67e5\u770b\u5b8c\u6574\u5dee\u5f02\u3002",
+  "Outdated": "\u5df2\u8fc7\u65f6",
+  "Resolved": "\u5df2\u89e3\u51b3",
+  "Reopen": "\u91cd\u65b0\u6253\u5f00",
+  "Resolve": "\u89e3\u51b3",
+});
+
 const PROJECTS_CATALOGS = Object.freeze([
   () => __orbitUse("orbit-core/locales/collab/projects.js"),
   () => __orbitUse("orbit-core/locales/collab/projects-views.js"),
@@ -20721,31 +18312,16 @@ const PROJECTS_CATALOGS = Object.freeze([
   () => __orbitUse("orbit-core/locales/shared/keyed-list.js"),
   () => __orbitUse("orbit-core/locales/shared/timeline.js"),
   () => __orbitUse("orbit-core/locales/shared/diff-view.js"),
+  () => EXTRA_ZH,
 ]);
 
-function ensureCatalogs() {
-  registerCatalogs(PROJECTS_CATALOGS);
-}
-
-function resolveLanguage(app) {
-  return languageResolver(app, { preferredBy: LANGUAGE_PREFERRED_BY })();
-}
-
-function initI18n(app) {
-  const resolve = languageResolver(app, { preferredBy: LANGUAGE_PREFERRED_BY });
-  resolve();
-  configureI18n(resolve);
-}
+const ensureCatalogs = () => registerCatalogs(PROJECTS_CATALOGS);
+const resolveLanguage = app => languageResolver(app, { preferredBy: LANGUAGE_PREFERRED_BY })();
+const initI18n = app => { const resolve = languageResolver(app, { preferredBy: LANGUAGE_PREFERRED_BY }); resolve(); configureI18n(resolve); };
 
 ensureCatalogs();
 
-module.exports = {
-  LANGUAGE_PREFERRED_BY,
-  PROJECTS_CATALOGS,
-  ensureCatalogs,
-  resolveLanguage,
-  initI18n,
-};
+module.exports = { LANGUAGE_PREFERRED_BY, PROJECTS_CATALOGS, ensureCatalogs, resolveLanguage, initI18n };
 
 },
 "orbit-core/locales/shared/keyed-list.js": (module, exports) => {

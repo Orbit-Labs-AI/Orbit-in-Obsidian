@@ -3,554 +3,372 @@
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const kit = require("../../orbit-core/collab/ui-kit");
 const controls = require("../../orbit-core/ui/controls");
-const { props, disclosure, meta } = require("../../orbit-core/ui/structures");
+const { props, disclosure, meta, dialog } = require("../../orbit-core/ui/structures");
 const { timeline, composer } = require("../../orbit-core/ui/timeline");
 const { diffView, parsePatch } = require("../../orbit-core/ui/diff-view");
 const { skeleton, runBusy } = require("../../orbit-core/ui/loading");
-const { createLoadState, isBusyPhase } = require("../../orbit-core/ui/load-state");
+const { isBusyPhase } = require("../../orbit-core/ui/load-state");
 const { pollWhileVisible } = require("../../orbit-core/runtime/visibility");
+const { reactionsBar, reviewThreadEl } = require("../../orbit-core/projects/widgets");
 const { renderBody } = require("./safe-html");
 const parts = require("./view-parts");
 const { actionButton } = require("./list-view");
 
-const CHECKS_POLL_INTERVAL_MS = 30 * 1000;
-const BODY_SKELETON_LINES = 3;
-const THREAD_SKELETON_ROWS = 3;
-const FILES_SKELETON_ROWS = 3;
+const CHECKS_POLL_INTERVAL_MS = 30000;
 const ACTION_LABELS = Object.freeze({ comment: "Comment", approve: "Approve", changes: "Request changes" });
 const ACTION_ICONS = Object.freeze({ "assign-me": "user-round-plus", ready: "eye", close: "circle-x", reopen: "rotate-ccw" });
 const REVIEW_CHIPS = Object.freeze({
-  APPROVED: Object.freeze({ text: "Approved", tone: "green", icon: "circle-check" }),
-  CHANGES_REQUESTED: Object.freeze({ text: "Changes requested", tone: "red", icon: "circle-x" }),
-  COMMENTED: Object.freeze({ text: "Commented", tone: "gray", icon: "message-square" }),
+  APPROVED: { text: "Approved", tone: "green", icon: "circle-check" },
+  CHANGES_REQUESTED: { text: "Changes requested", tone: "red", icon: "circle-x" },
+  COMMENTED: { text: "Commented", tone: "gray", icon: "message-square" },
 });
-
-const lower = value => String(value || "").toLowerCase();
-const actionOfFailed = entry => (entry.kind === "review" ? (entry.event === "REQUEST_CHANGES" || entry.state === "CHANGES_REQUESTED" ? "changes" : "approve") : "comment");
+const lower = v => String(v || "").toLowerCase();
+const actionOfFailed = e => (e.kind === "review" ? (e.event === "REQUEST_CHANGES" || e.state === "CHANGES_REQUESTED" ? "changes" : "approve") : "comment");
 
 class ItemPanel {
   constructor(view, parent, project, number) {
-    this.view = view;
-    this.project = project;
-    this.repo = project.repo;
-    this.number = number;
-    this.disposed = false;
-    this.drawn = {};
-    this.threadKeys = new Set();
-    this.authorNodes = new Map();
-    this.checksPoll = null;
-    this.checksOpened = false;
-    this.checks = null;
-    this.files = null;
-    this.diff = null;
-    this.composer = null;
-    this.links = null;
-    this.linksRequested = false;
-    const win = parent.ownerDocument.defaultView;
-    this.el = kit.el(parent, "section", "orbit-projects-item orbit-projects-detail");
+    this.view = view; this.project = project; this.repo = project.repo; this.number = number;
+    this.disposed = false; this.drawn = {}; this.threadKeys = new Set(); this.authorNodes = new Map();
+    this.checksPoll = this.checks = this.files = this.commitsSec = this.diff = this.composer = this.links = null;
+    this.checksOpened = this.linksRequested = this.extrasRequested = false;
+    this.el = kit.el(parent, "section", "orbit-projects-item orbit-projects-detail op-col");
     this.el.dataset.item = String(number);
     this.buildToolbar();
     this.deniedEl = kit.el(this.el, "div", "orbit-projects-denied");
     this.deniedEl.hidden = true;
     this.grid = kit.el(this.el, "div", "orbit-projects-item-grid");
-    this.main = kit.el(this.grid, "div", "orbit-projects-main");
-    this.side = kit.el(this.grid, "aside", "orbit-projects-side");
-    this.headerEl = kit.el(this.main, "div", "orbit-projects-detail-header");
+    this.main = kit.el(this.grid, "div", "orbit-projects-main op-col");
+    this.side = kit.el(this.grid, "aside", "orbit-projects-side op-col");
+    this.headerEl = kit.el(this.main, "div", "orbit-projects-detail-header op-col op-prose");
     this.metaLine = meta(this.headerEl, []);
     this.bodyEl = kit.el(this.headerEl, "div", "orbit-ui-markdown orbit-projects-html");
-    this.conversation = kit.el(this.main, "section", "orbit-projects-conversation");
+    this.reactionsEl = kit.el(this.headerEl, "div", "op-wrap");
+    this.conversation = kit.el(this.main, "section", "orbit-projects-conversation op-col op-prose");
     kit.el(this.conversation, "h3", "orbit-projects-heading", t("Conversation"));
     this.thread = timeline(this.conversation, { label: t("Conversation") });
     this.threadNote = kit.el(this.conversation, "div", "orbit-projects-thread-note");
-    this.sectionsEl = kit.el(this.main, "div", "orbit-projects-sections");
+    this.sectionsEl = kit.el(this.main, "div", "orbit-projects-sections op-col");
     this.replyEl = kit.el(this.main, "div", "orbit-projects-reply");
     this.facts = props(this.side, []);
     this.linkFacts = props(this.side, [], { className: "orbit-projects-links" });
-    this.loader = createLoadState({
-      onChange: () => view.invalidate(),
-      setTimer: (run, ms) => win.setTimeout(run, ms),
-      clearTimer: handle => win.clearTimeout(handle),
-    });
+    this.loader = parts.makeLoader(view, parent.ownerDocument.defaultView);
   }
 
   buildToolbar() {
     const view = this.view;
     this.bar = kit.toolbar(this.el);
     this.bar.el.classList.add("orbit-projects-item-bar");
-    const back = kit.iconButton(this.bar.start, { icon: "arrow-left", label: t("Back to the list"), onClick: () => view.closeDetail() });
-    back.dataset.action = "back";
+    kit.iconButton(this.bar.start, { icon: "arrow-left", label: t("Back to the list"), onClick: () => view.closeDetail() }).dataset.action = "back";
     this.mark = controls.kind(this.bar.start, { icon: "circle-dashed", tone: "gray" });
     this.titleEl = kit.el(this.bar.start, "h2", "orbit-projects-item-title");
-    this.titleText = kit.el(this.titleEl, "span", "orbit-projects-title-text");
-    kit.el(this.titleEl, "span", "orbit-projects-number", `#${this.number}`);
+    this.titleText = kit.el(this.titleEl, "span", "orbit-projects-title-text op-trunc");
+    kit.el(this.titleEl, "span", "orbit-projects-number op-num", `#${this.number}`);
     this.freshness = controls.freshness(this.bar.end, { label: t("Refresh the item"), onRefresh: () => { void this.load({ force: true }); } });
     this.freshness.el.dataset.fold = "2";
-    if (view.plugin.canCreateTask()) {
-      const task = kit.iconButton(this.bar.end, { icon: "list-plus", label: t("Create a task"), expand: true, onClick: () => { const entity = this.entity(); if (entity) view.createTask(entity); } });
-      task.dataset.action = "task";
-      task.dataset.fold = "1";
-    }
-    const copy = kit.iconButton(this.bar.end, { icon: "link", label: t("Copy link"), onClick: () => view.copyLink(this.url()) });
-    copy.dataset.action = "copy";
-    copy.dataset.fold = "0";
-    const github = kit.iconButton(this.bar.end, { icon: "external-link", label: t("Open on GitHub"), expand: true, onClick: () => view.openExternal(this.url()) });
-    github.dataset.action = "github";
-    const more = kit.iconButton(this.bar.end, { icon: "more-horizontal", label: t("More actions"), onClick: event => this.openActions(event) });
-    more.dataset.action = "item-actions";
+    const addBtn = (opts, act, fold) => { const b = kit.iconButton(this.bar.end, opts); b.dataset.action = act; if (fold !== undefined) b.dataset.fold = fold; };
+    if (view.plugin.canCreateTask()) addBtn({ icon: "list-plus", label: t("Create a task"), expand: true, onClick: () => { const e = this.entity(); if (e) view.createTask(e); } }, "task", "1");
+    addBtn({ icon: "link", label: t("Copy link"), onClick: () => view.copyLink(this.url()) }, "copy", "0");
+    addBtn({ icon: "external-link", label: t("Open on GitHub"), expand: true, onClick: () => view.openExternal(this.url()) }, "github");
+    addBtn({ icon: "more-horizontal", label: t("More actions"), onClick: e => this.openActions(e) }, "item-actions");
   }
 
-  oneStepActions(entity) {
-    if (!entity || !this.view.data().connected()) return [];
-    const open = entity.state === "open";
-    const actions = [];
-    if (open && !(entity.assignees || []).some(login => lower(login) === lower(this.view.viewer()))) actions.push("assign-me");
-    if (entity.kind === "pull" && open && entity.draft) actions.push("ready");
-    if (entity.state !== "merged") actions.push(open ? "close" : "reopen");
-    return actions;
+  promptInput(title, placeholder, onSubmit) {
+    const { Setting } = require("obsidian");
+    let val = "";
+    dialog(this.view.app, {
+      title, size: "narrow", cancel: true, primary: { label: t("Apply"), action: "apply", run: () => onSubmit(val.trim()) },
+      onOpen: h => { new Setting(h.body).setName(title).addText(c => c.setPlaceholder(placeholder).onChange(v => { val = v; })); },
+    }).open();
   }
 
   openActions(event) {
-    const { Menu } = require("obsidian");
-    const { actionLabel } = require("./actions");
-    const entity = this.entity(), anchor = event?.currentTarget || event?.target || null;
-    const menu = new Menu();
-    for (const action of this.oneStepActions(entity)) {
-      menu.addItem(item => item.setTitle(actionLabel(action, entity.kind)).setIcon(ACTION_ICONS[action] || "circle").onClick(() => { void this.runAction(action, anchor); }));
+    const actionsMod = require("./actions"), e = this.entity(), anchor = event?.currentTarget || event?.target || null, items = [];
+    if (e && this.view.data().connected()) {
+      const open = e.state === "open", oneStep = [];
+      if (open && !(e.assignees || []).some(l => lower(l) === lower(this.view.viewer()))) oneStep.push("assign-me");
+      if (e.kind === "pull" && open && e.draft) oneStep.push("ready");
+      if (e.state !== "merged") oneStep.push(open ? "close" : "reopen");
+      for (const a of oneStep) items.push([actionsMod.actionLabel(a, e.kind), ACTION_ICONS[a] || "circle", () => { void this.runAction(a, anchor); }]);
+      if (e.kind === "pull" && open) {
+        items.push([actionsMod.actionLabel("request-review", "pull"), "user-plus", () => this.promptInput(t("Request review"), "github-login", v => v ? this.runAction("request-review", anchor, { logins: v.split(/[\s,]+/).filter(Boolean) }) : false)]);
+        if (!e.draft) items.push([t("Merge pull request"), "git-merge", () => { void this.view.plugin.run(() => actionsMod.mergePull(this.view.plugin, { project: this.project, number: this.number, anchor })); }]);
+      }
+      items.push([actionsMod.actionLabel("add-label", e.kind), "tag", () => this.promptInput(t("Add label"), "bug", v => v ? this.runAction("add-label", anchor, { label: v }) : false)]);
+      for (const l of (e.labels || []).slice(0, 5)) items.push([`${t("Remove label")}: ${l.name}`, "x", () => { void this.runAction("remove-label", anchor, { label: l.name }); }]);
     }
-    menu.addItem(item => item.setTitle(t("Copy link")).setIcon("link").onClick(() => { void this.view.copyLink(this.url()); }));
-    const box = anchor?.getBoundingClientRect?.();
-    if (box && typeof menu.showAtPosition === "function") menu.showAtPosition({ x: box.left, y: box.bottom });
-    else menu.showAtMouseEvent?.(event);
+    items.push([t("Copy link"), "link", () => { void this.view.copyLink(this.url()); }]);
+    parts.popupMenu(event, items);
   }
 
-  runAction(action, anchor) {
-    const plugin = this.view.plugin;
-    return plugin.run(() => plugin.runAction(this.project, this.number, action, { anchor: anchor?.isConnected ? anchor : null }));
-  }
-
-  detail() {
-    return this.view.data().detail({ repo: this.repo, number: this.number });
-  }
-
-  entity() {
-    return this.detail()?.entity || this.view.data().item({ repo: this.repo, number: this.number });
-  }
-
-  url() {
-    return parts.itemUrl(this.entity() || { repo: this.repo, number: this.number, kind: "issue" }, this.view.plugin.settings.apiBase);
-  }
+  runAction(action, anchor, extra = {}) { return this.view.plugin.run(() => this.view.plugin.runAction(this.project, this.number, action, { ...extra, anchor: anchor?.isConnected ? anchor : null })); }
+  detail() { return this.view.data().detail({ repo: this.repo, number: this.number }); }
+  entity() { return this.detail()?.entity || this.view.data().item({ repo: this.repo, number: this.number }); }
+  url() { return parts.itemUrl(this.entity() || { repo: this.repo, number: this.number, kind: "issue" }, this.view.plugin.settings.apiBase); }
 
   load({ quiet = false, force = false } = {}) {
-    if (this.disposed) return Promise.resolve(null);
-    if (quiet && !this.detail()) return Promise.resolve(null);
-    const data = this.view.data();
-    const kind = this.entity()?.kind || null;
+    if (this.disposed || (quiet && !this.detail())) return Promise.resolve(null);
+    const data = this.view.data(), kind = this.entity()?.kind || null;
     return this.loader.request(async () => {
       if (force) await data.client({ force: true });
-      return data.loadDetail({ repo: this.repo, number: this.number, kind }, { background: quiet });
+      const res = await data.loadDetail({ repo: this.repo, number: this.number, kind }, { background: quiet });
+      if (!quiet && !this.extrasRequested && data.connected()) { this.extrasRequested = true; void data.loadExtras?.({ repo: this.repo, number: this.number }).catch(() => null); }
+      return res;
     }, { quiet, coalesce: quiet });
   }
 
-  failed() {
-    const state = this.loader.snapshot;
-    return state.phase === "error" && !state.quiet;
-  }
-
-  status() {
-    const state = this.loader.snapshot;
-    return {
-      busy: isBusyPhase(state.phase) && !state.quiet,
-      error: state.phase === "error" && !state.quiet ? state.error : null,
-      fetchedAt: this.detail()?.at || 0,
-    };
-  }
+  failed() { const s = this.loader.snapshot; return s.phase === "error" && !s.quiet; }
+  status() { const s = this.loader.snapshot; return { busy: isBusyPhase(s.phase) && !s.quiet, error: s.phase === "error" && !s.quiet ? s.error : null, fetchedAt: this.detail()?.at || 0 }; }
 
   update() {
     if (this.disposed) return;
-    const detail = this.detail();
-    const entity = detail?.entity || this.view.data().item({ repo: this.repo, number: this.number });
-    const state = this.loader.snapshot;
+    const detail = this.detail(), entity = detail?.entity || this.view.data().item({ repo: this.repo, number: this.number }), state = this.loader.snapshot;
     if (this.el.dataset.loadPhase !== state.phase) this.el.dataset.loadPhase = state.phase;
-    this.drawToolbar(entity);
-    const denied = !entity && !detail?.body && state.phase === "error" && !state.quiet && state.error?.code === "access";
-    this.drawDenied(denied);
-    if (denied) return;
-    this.drawHeader(entity, detail);
-    this.drawFacts(entity);
-    this.drawLinks(entity);
-    this.drawThread(detail);
-    this.drawSections(entity, detail);
-    this.drawComposer(entity);
-    this.syncChecksPoll(entity, detail);
-  }
-
-  drawToolbar(entity) {
     this.mark.set(entity ? parts.stateKindOf(entity) : { icon: "circle-dashed", tone: "gray", label: "" });
     const title = entity?.title || "";
     if (this.titleText.textContent !== title) this.titleText.textContent = title;
     this.titleEl.title = title;
-  }
-
-  drawDenied(denied) {
-    if (Boolean(this.drawn.denied) === denied) return;
-    this.drawn.denied = denied;
-    this.grid.hidden = denied;
-    this.deniedEl.hidden = !denied;
-    this.deniedEl.replaceChildren();
-    if (!denied) return;
-    const box = kit.empty(this.deniedEl, { icon: "lock", text: t("The repository is private or does not exist for this account."), action: { label: t("Open on GitHub"), icon: "external-link", onClick: () => this.view.openExternal(this.url()) } });
-    const open = box.querySelector("button");
-    if (open) open.dataset.action = "github";
+    const denied = !entity && !detail?.body && state.phase === "error" && !state.quiet && state.error?.code === "access";
+    parts.onceKey(this.drawn, "denied", denied, this.deniedEl, () => {
+      this.grid.hidden = denied; this.deniedEl.hidden = !denied;
+      if (denied) parts.markAction(kit.empty(this.deniedEl, { icon: "lock", text: t("The repository is private or does not exist for this account."), action: { label: t("Open on GitHub"), icon: "external-link", onClick: () => this.view.openExternal(this.url()) } }), "github");
+    });
+    if (denied) return;
+    this.drawHeader(entity, detail);
+    this.drawFacts(entity, detail);
+    this.drawLinks(entity);
+    this.drawThread(detail);
+    this.drawSections(entity, detail);
+    this.drawComposer(entity);
+    const pending = entity?.kind === "pull" && entity.state === "open" && (detail?.checks?.summary?.state || entity?.checks?.state) === "pending";
+    if (pending && !this.checksPoll) this.checksPoll = pollWhileVisible(() => this.load({ quiet: true }), { intervalMs: CHECKS_POLL_INTERVAL_MS, view: this.view });
+    else if (!pending && this.checksPoll) { this.checksPoll(); this.checksPoll = null; }
   }
 
   authorNode(login) {
-    let node = this.authorNodes.get(login);
-    if (!node) {
-      node = this.el.ownerDocument.createElement("span");
-      node.className = "orbit-projects-author";
-      parts.person(this.view.plugin, node, login);
-      this.authorNodes.set(login, node);
-    }
-    return node;
+    let n = this.authorNodes.get(login);
+    if (!n) { n = this.el.ownerDocument.createElement("span"); n.className = "orbit-projects-author"; parts.person(this.view.plugin, n, login); this.authorNodes.set(login, n); }
+    return n;
   }
 
-  drawHeader(entity, detail) {
-    if (entity !== this.drawn.metaOf) {
-      this.drawn.metaOf = entity;
+  drawHeader(e, detail) {
+    if (e !== this.drawn.metaOf) {
+      this.drawn.metaOf = e;
       const items = [];
-      if (entity?.author) items.push({ node: this.authorNode(entity.author) });
-      if (entity?.createdAt) items.push(t("opened {time}", { time: kit.relativeTime(Date.parse(entity.createdAt)) }));
-      if (entity?.kind === "pull" && (entity.head?.ref || entity.base?.ref)) items.push({ text: `${entity.head?.ref || "?"} → ${entity.base?.ref || "?"}`, className: "orbit-projects-branch" });
-      if (Number.isInteger(entity?.additions)) items.push(`+${entity.additions} −${entity.deletions || 0}`);
+      if (e?.author) items.push({ node: this.authorNode(e.author) });
+      if (e?.createdAt) items.push(t("opened {time}", { time: kit.relativeTime(Date.parse(e.createdAt)) }));
+      if (e?.kind === "pull" && (e.head?.ref || e.base?.ref)) items.push({ text: `${e.head?.ref || "?"} \u2192 ${e.base?.ref || "?"}`, className: "orbit-projects-branch op-mono" });
+      if (Number.isInteger(e?.additions)) items.push(`+${e.additions} \u2212${e.deletions || 0}`);
       this.metaLine.update(items);
     }
-    const body = detail?.body ?? null;
-    const section = detail?.sections?.item;
-    const shown = body || (section === "error" || (this.failed() && section !== "loading") ? "error" : section === "loading" || this.loader.busy || !detail ? "loading" : "none");
-    if (shown === this.drawn.body) return;
-    this.drawn.body = shown;
-    this.bodyEl.replaceChildren();
-    if (body && (body.html || (body.text && body.text.trim()))) renderBody(this.bodyEl, { body_html: body.html ?? undefined, body: body.text });
-    else if (body || shown === "none") kit.el(this.bodyEl, "p", "orbit-projects-muted", t("No description."));
-    else if (shown === "error") this.sectionError(this.bodyEl);
-    else skeleton(this.bodyEl, { shape: "text", count: BODY_SKELETON_LINES });
+    const body = detail?.body ?? null, sec = detail?.sections?.item;
+    const shown = body || (sec === "error" || (this.failed() && sec !== "loading") ? "error" : sec === "loading" || this.loader.busy || !detail ? "loading" : "none");
+    parts.onceKey(this.drawn, "body", shown, this.bodyEl, () => {
+      if (body && (body.html || body.text?.trim())) renderBody(this.bodyEl, { body_html: body.html ?? undefined, body: body.text });
+      else if (body || shown === "none") kit.el(this.bodyEl, "p", "orbit-projects-muted op-muted", t("No description."));
+      else if (shown === "error") this.sectionError(this.bodyEl);
+      else skeleton(this.bodyEl, { shape: "text", count: 3 });
+    });
+    const reactions = detail?.reactions || null;
+    parts.onceKey(this.drawn, "reactions", reactions, this.reactionsEl, () => {
+      if (reactions?.length) reactionsBar(this.reactionsEl, reactions, r => { void this.view.plugin.run(() => require("./actions").toggleReaction(this.view.plugin, { project: this.project, number: this.number, content: r.content })); });
+    });
   }
 
-  drawFacts(entity) {
-    if (entity === this.drawn.factsOf) return;
-    this.drawn.factsOf = entity;
-    if (!entity) {
-      this.facts.set([]);
-      return;
+  drawFacts(e, detail) {
+    const commits = detail?.commits || null;
+    if (e === this.drawn.factsOf && commits === this.drawn.commitsOf) return;
+    this.drawn.factsOf = e; this.drawn.commitsOf = commits;
+    if (!e) { this.facts.set([]); return; }
+    const m = e.kind === "pull" && e.state === "open" ? e.merge : null;
+    const words = [parts.stateKindOf(e).label, m?.mergeable === "CONFLICTING" ? t("Conflicts") : m?.behind ? t("Behind {branch}", { branch: e.base?.ref || "main" }) : m?.mergeable === "MERGEABLE" ? t("Mergeable") : ""].filter(Boolean);
+    const rows = [{ key: "state", label: t("State"), value: words.join(" · ") }];
+    if (e.kind === "pull") {
+      const revs = [...new Set([...(e.requested || []), ...Object.keys(e.review?.latest || {})])];
+      rows.push({ key: "reviewers", label: t("Reviewers"), value: revs.length ? revs.map(l => `@${l}`).join(", ") : t("None") });
     }
-    const rows = [{ key: "state", label: t("State"), value: this.stateText(entity) }];
-    if (entity.kind === "pull") {
-      const reviewers = [...new Set([...(entity.requested || []), ...Object.keys(entity.review?.latest || {})])];
-      rows.push({ key: "reviewers", label: t("Reviewers"), value: reviewers.length ? reviewers.map(login => `@${login}`).join(", ") : t("None") });
-    }
-    rows.push({ key: "assignees", label: t("Assignees"), value: (entity.assignees || []).length ? entity.assignees.map(login => `@${login}`).join(", ") : t("None") });
-    const labels = entity.labels || [];
-    rows.push({
-      key: "labels", label: t("Labels"), sig: labels.map(label => `${label.name}#${label.color}`).join(","),
-      value: labels.length ? dd => { for (const label of labels) controls.chip(dd, { text: label.name, hex: label.color, size: "s" }); } : t("None"),
-    });
-    if (entity.kind === "pull" && entity.head?.ref) {
-      rows.push({
-        key: "branch", label: t("Branch"), value: `${entity.head.ref} → ${entity.base?.ref || "?"}`,
-        action: { icon: "copy", label: t("Copy the branch name"), action: "copy-branch", onClick: () => this.view.copyText(entity.head.ref, t("Branch name copied.")) },
-      });
-    }
-    if (Number.isInteger(entity.additions)) {
-      const files = Number.isInteger(entity.changedFiles) ? ` · ${t("{count} files", { count: entity.changedFiles })}` : "";
-      rows.push({ key: "changes", label: t("Changes"), value: `+${entity.additions} −${entity.deletions || 0}${files}` });
-    }
-    if (entity.createdAt) rows.push({ key: "created", label: t("Created"), value: kit.relativeTime(Date.parse(entity.createdAt)) });
-    if (entity.updatedAt) rows.push({ key: "updated", label: t("Updated"), value: kit.relativeTime(Date.parse(entity.updatedAt)) });
+    rows.push({ key: "assignees", label: t("Assignees"), value: e.assignees?.length ? e.assignees.map(l => `@${l}`).join(", ") : t("None") });
+    const labels = e.labels || [];
+    rows.push({ key: "labels", label: t("Labels"), sig: labels.map(l => `${l.name}#${l.color}`).join(","), value: labels.length ? dd => { for (const l of labels) controls.chip(dd, { text: l.name, hex: l.color, size: "s" }); } : t("None") });
+    if (e.kind === "pull" && e.head?.ref) rows.push({ key: "branch", label: t("Branch"), value: `${e.head.ref} \u2192 ${e.base?.ref || "?"}`, action: { icon: "copy", label: t("Copy the branch name"), action: "copy-branch", onClick: () => this.view.copyText(e.head.ref, t("Branch name copied.")) } });
+    if (Number.isInteger(e.additions)) rows.push({ key: "changes", label: t("Changes"), value: `+${e.additions} \u2212${e.deletions || 0}${Number.isInteger(e.changedFiles) ? ` · ${t("{count} files", { count: e.changedFiles })}` : ""}` });
+    if (commits?.length) rows.push({ key: "commits", label: t("Commits"), value: String(commits.length) });
+    if (e.createdAt) rows.push({ key: "created", label: t("Created"), value: kit.relativeTime(Date.parse(e.createdAt)) });
+    if (e.updatedAt) rows.push({ key: "updated", label: t("Updated"), value: kit.relativeTime(Date.parse(e.updatedAt)) });
     this.facts.set(rows);
   }
 
-  forgetLinks() {
-    this.links = null;
-    this.linksRequested = false;
-  }
+  forgetLinks() { this.links = null; this.linksRequested = false; }
 
-  drawLinks(entity) {
+  drawLinks(e) {
     const plugin = this.view.plugin;
-    if (entity && !this.linksRequested) {
+    if (e && !this.linksRequested) {
       this.linksRequested = true;
-      Promise.all([plugin.tasksFor(this.project, this.number), plugin.notesFor(this.project, entity)]).then(([tasks, notes]) => {
+      Promise.all([plugin.tasksFor(this.project, this.number), plugin.notesFor(this.project, e)]).then(([tasks, notes]) => {
         if (this.disposed) return;
         this.links = { tasks: Array.isArray(tasks) ? tasks : [], notes: Array.isArray(notes) ? notes : [] };
         this.view.invalidate();
-      }, error => {
-        plugin.logger?.warn?.("projects.links-failed", { code: error?.code || error?.name || "error" });
-      });
+      }, err => plugin.logger?.warn?.("projects.links-failed", { code: err?.code || err?.name || "error" }));
     }
     if (this.links === this.drawn.links) return;
     this.drawn.links = this.links;
-    const rows = [];
-    const { tasks = [], notes = [] } = this.links || {};
-    if (tasks.length) {
-      rows.push({ key: "tasks", label: t("Tasks"), sig: tasks.map(task => `${task.id}|${task.title}|${task.status}`).join("\n"),
-        value: dd => { for (const task of tasks) kit.el(dd, "div", "orbit-projects-linked-task", task.status ? `${task.title} · ${task.status}` : task.title); } });
-    }
-    if (notes.length) {
-      rows.push({ key: "notes", label: t("Notes"), sig: notes.map(note => note.path).join("\n"),
-        value: dd => {
-          for (const note of notes) {
-            const line = kit.el(dd, "div", "orbit-projects-linked-note");
-            kit.inlineLink(line, { label: note.title, onClick: () => this.view.openNote(this.view.app.vault.getAbstractFileByPath(note.path)) }).dataset.path = note.path;
-          }
-        } });
-    }
+    const rows = [], { tasks = [], notes = [] } = this.links || {};
+    if (tasks.length) rows.push({ key: "tasks", label: t("Tasks"), sig: tasks.map(x => `${x.id}|${x.title}|${x.status}`).join("\n"), value: dd => { for (const x of tasks) kit.el(dd, "div", "orbit-projects-linked-task op-trunc", x.status ? `${x.title} · ${x.status}` : x.title); } });
+    if (notes.length) rows.push({ key: "notes", label: t("Notes"), sig: notes.map(n => n.path).join("\n"), value: dd => { for (const n of notes) kit.inlineLink(kit.el(dd, "div", "orbit-projects-linked-note op-trunc"), { label: n.title, onClick: () => this.view.openNote(this.view.app.vault.getAbstractFileByPath(n.path)) }).dataset.path = n.path; } });
     this.linkFacts.set(rows);
     this.linkFacts.el.hidden = !rows.length;
   }
 
-  stateText(entity) {
-    const words = [parts.stateKindOf(entity).label];
-    const merge = entity.kind === "pull" && entity.state === "open" ? entity.merge : null;
-    if (merge?.mergeable === "CONFLICTING") words.push(t("Conflicts"));
-    else if (merge?.behind) words.push(t("Behind {branch}", { branch: entity.base?.ref || "main" }));
-    else if (merge?.mergeable === "MERGEABLE") words.push(t("Mergeable"));
-    return words.join(" · ");
-  }
-
   drawThread(detail) {
-    const entries = detail?.timeline ?? null;
-    const failed = detail?.failed || [];
-    const section = detail?.sections?.comments;
-    const specs = [...(entries || []).map(entry => this.entrySpec(entry)), ...failed.map(entry => this.failedSpec(entry))];
-    const wanted = new Set(specs.map(spec => spec.key));
-    for (const key of this.threadKeys) if (!wanted.has(key)) this.thread.remove(key);
+    const entries = detail?.timeline ?? null, failed = detail?.failed || [], sec = detail?.sections?.comments;
+    const specs = [...(entries || []).map(e => this.entrySpec(e)), ...failed.map(e => ({
+      key: `failed:${e.id}`, sig: `failed|${e.id}|${e.message || ""}|${language()}`,
+      lead: h => controls.kind(h, { icon: "circle-alert", tone: "red" }), head: h => parts.person(this.view.plugin, h, this.view.viewer() || "?"),
+      meta: [t(ACTION_LABELS[actionOfFailed(e)])], body: e.body || "", state: "failed", message: e.message || t("Could not be sent."),
+      retry: h => this.retryPost(e, h), edit: () => this.editFailed(e),
+    }))];
+    const wanted = new Set(specs.map(s => s.key));
+    for (const k of this.threadKeys) if (!wanted.has(k)) this.thread.remove(k);
     this.threadKeys = wanted;
     void this.thread.set(specs);
-    const note = entries === null ? (section === "error" || (this.failed() && section !== "loading") ? "error" : "loading") : specs.length ? "" : "empty";
-    if (note === this.drawn.threadNote) return;
-    this.drawn.threadNote = note;
-    this.threadNote.replaceChildren();
-    if (note === "loading") skeleton(this.threadNote, { shape: "rows", count: THREAD_SKELETON_ROWS, avatar: true });
-    else if (note === "error") this.sectionError(this.threadNote);
-    else if (note === "empty") kit.el(this.threadNote, "p", "orbit-projects-muted", t("No comments yet."));
+    const note = entries === null ? (sec === "error" || (this.failed() && sec !== "loading") ? "error" : "loading") : specs.length ? "" : "empty";
+    parts.onceKey(this.drawn, "threadNote", note, this.threadNote, () => {
+      if (note === "loading") skeleton(this.threadNote, { shape: "rows", count: 3, avatar: true });
+      else if (note === "error") this.sectionError(this.threadNote);
+      else if (note === "empty") kit.el(this.threadNote, "p", "orbit-projects-muted op-muted", t("No comments yet."));
+    });
   }
 
-  entrySpec(entry) {
-    const review = entry.kind === "review";
-    const text = entry.bodyHtml || entry.body || "";
-    const hasBody = Boolean(String(text).trim());
-    const chip = review ? REVIEW_CHIPS[entry.state] : null;
-    const actions = entry.url ? [
-      { icon: "link", label: t("Copy link"), action: "copy", onClick: () => this.view.copyLink(entry.url) },
-      { icon: "external-link", label: t("Open on GitHub"), action: "github", onClick: () => this.view.openExternal(entry.url) },
-    ] : [];
+  entrySpec(e) {
+    const rev = e.kind === "review", text = e.bodyHtml || e.body || "", hasBody = Boolean(String(text).trim()), chip = rev ? REVIEW_CHIPS[e.state] : null;
     return {
-      key: entry.id,
-      sig: `${entry.id}|${entry.updatedAt || entry.at}|${entry.state || ""}|${entry.pending ? 1 : 0}|${String(text).length}|${language()}`,
-      lead: holder => controls.kind(holder, chip ? { icon: chip.icon, tone: chip.tone } : { icon: "message-square", tone: "gray" }),
-      head: holder => parts.person(this.view.plugin, holder, entry.author || "?"),
-      meta: [
-        chip && chip !== REVIEW_CHIPS.COMMENTED ? holder => controls.chip(holder, { text: t(chip.text), tone: chip.tone, size: "s" }) : null,
-        holder => controls.liveTime(holder, entry.at, { format: time => t(review ? "reviewed {time}" : "commented {time}", { time }) }),
-      ],
-      body: hasBody ? holder => renderBody(holder, { body_html: entry.bodyHtml, body: entry.body }) : "",
-      actions,
-      event: review && !hasBody,
-      state: entry.pending ? "pending" : "",
+      key: e.id, sig: `${e.id}|${e.updatedAt || e.at}|${e.state || ""}|${e.pending ? 1 : 0}|${String(text).length}|${language()}`,
+      lead: h => controls.kind(h, chip ? { icon: chip.icon, tone: chip.tone } : { icon: "message-square", tone: "gray" }),
+      head: h => parts.person(this.view.plugin, h, e.author || "?"),
+      meta: [chip && chip !== REVIEW_CHIPS.COMMENTED ? h => controls.chip(h, { text: t(chip.text), tone: chip.tone, size: "s" }) : null, h => controls.liveTime(h, e.at, { format: time => t(rev ? "reviewed {time}" : "commented {time}", { time }) })],
+      body: hasBody ? h => renderBody(h, { body_html: e.bodyHtml, body: e.body }) : "",
+      actions: e.url ? [{ icon: "link", label: t("Copy link"), action: "copy", onClick: () => this.view.copyLink(e.url) }, { icon: "external-link", label: t("Open on GitHub"), action: "github", onClick: () => this.view.openExternal(e.url) }] : [],
+      event: rev && !hasBody, state: e.pending ? "pending" : "",
     };
   }
 
-  failedSpec(entry) {
-    const action = actionOfFailed(entry);
-    return {
-      key: `failed:${entry.id}`,
-      sig: `failed|${entry.id}|${entry.message || ""}|${language()}`,
-      lead: holder => controls.kind(holder, { icon: "circle-alert", tone: "red" }),
-      head: holder => parts.person(this.view.plugin, holder, this.view.viewer() || "?"),
-      meta: [t(ACTION_LABELS[action])],
-      body: entry.body || "",
-      state: "failed",
-      message: entry.message || t("Could not be sent."),
-      retry: handle => this.retryPost(entry, handle),
-      edit: () => this.editFailed(entry),
-    };
-  }
-
-  drawSections(entity, detail) {
-    if (entity?.kind !== "pull") return;
+  drawSections(e, detail) {
+    if (e?.kind !== "pull") return;
     if (!this.checks) {
-      this.checks = disclosure(this.sectionsEl, { title: t("Checks"), className: "orbit-projects-section orbit-projects-checks-section", build: body => this.drawChecks(body) });
-      this.files = disclosure(this.sectionsEl, { title: t("Files"), className: "orbit-projects-section orbit-projects-files-section", build: body => this.drawFiles(body) });
+      this.checks = disclosure(this.sectionsEl, { title: t("Checks"), className: "orbit-projects-section orbit-projects-checks-section", build: b => this.drawChecks(b) });
+      this.files = disclosure(this.sectionsEl, { title: t("Files"), className: "orbit-projects-section orbit-projects-files-section", build: b => this.drawFiles(b) });
     }
-    const summary = detail?.checks?.summary || entity.checks || null;
+    const summary = detail?.checks?.summary || e.checks || null;
     this.checks.setNote(parts.checksNote(summary));
-    if (!this.checksOpened && summary && (summary.state === "failure" || summary.state === "pending")) {
-      this.checksOpened = true;
-      this.checks.setOpen(true);
-    }
+    if (!this.checksOpened && summary && (summary.state === "failure" || summary.state === "pending")) { this.checksOpened = true; this.checks.setOpen(true); }
     if (this.checks.built) this.drawChecks(this.checks.body);
-    this.files.setNote(Number.isInteger(entity.changedFiles) ? String(entity.changedFiles) : detail?.files ? String(detail.files.length) : "");
+    this.files.setNote(Number.isInteger(e.changedFiles) ? String(e.changedFiles) : detail?.files ? String(detail.files.length) : "");
     if (this.files.built) this.drawFiles(this.files.body);
+    if (detail?.commits?.length) {
+      if (!this.commitsSec) this.commitsSec = disclosure(this.sectionsEl, { title: t("Commits"), className: "orbit-projects-section", build: b => this.drawCommits(b) });
+      this.commitsSec.setNote(String(detail.commits.length));
+      if (this.commitsSec.built) this.drawCommits(this.commitsSec.body);
+    }
+  }
+
+  drawCommits(body) {
+    const commits = this.detail()?.commits || [];
+    parts.onceKey(this.drawn, "commitsList", commits, body, () => {
+      const list = kit.rows(body);
+      for (const c of commits) {
+        const row = kit.row(list, {});
+        kit.el(kit.cell(row, "mod-meta op-mono"), "span", "", c.sha.slice(0, 7));
+        kit.cell(row, "mod-title op-trunc", c.message || "");
+        kit.cell(row, "mod-meta op-muted", c.author || "");
+      }
+    });
   }
 
   drawChecks(body) {
-    const detail = this.detail();
-    const checks = detail?.checks ?? null;
-    const section = detail?.sections?.checks;
-    const shown = checks || (section === "error" ? "error" : section === "loading" || this.loader.busy ? "loading" : "none");
-    if (shown === this.drawn.checks) return;
-    this.drawn.checks = shown;
-    body.replaceChildren();
-    if (shown === "error") {
-      this.sectionError(body);
-      return;
-    }
-    if (shown === "loading") {
-      skeleton(body, { shape: "rows", count: 2 });
-      return;
-    }
-    if (!checks || !checks.runs.length) {
-      kit.el(body, "p", "orbit-projects-muted", t("Nothing to show."));
-      return;
-    }
-    const list = kit.rows(body);
-    list.classList.add("orbit-projects-check-list");
-    for (const run of checks.runs) {
-      const row = kit.row(list, {});
-      row.classList.add("orbit-projects-check");
-      row.dataset.check = parts.runStateOf(run);
-      controls.kind(kit.cell(row, "mod-icon"), parts.runKindOf(run));
-      kit.cell(row, "mod-title", run.name || "");
-      kit.cell(row, "mod-meta", run.app || "");
-      const actions = kit.cell(row, "mod-actions");
-      if (run.url) actionButton(actions, "external-link", t("View on GitHub"), "github", () => this.view.openExternal(run.url));
-    }
+    const detail = this.detail(), checks = detail?.checks ?? null, sec = detail?.sections?.checks;
+    const shown = checks || (sec === "error" ? "error" : sec === "loading" || this.loader.busy ? "loading" : "none");
+    parts.onceKey(this.drawn, "checks", shown, body, () => {
+      if (shown === "error") { this.sectionError(body); return; }
+      if (shown === "loading") { skeleton(body, { shape: "rows", count: 2 }); return; }
+      if (!checks?.runs?.length) { kit.el(body, "p", "orbit-projects-muted op-muted", t("Nothing to show.")); return; }
+      const list = kit.rows(body);
+      list.classList.add("orbit-projects-check-list");
+      for (const r of checks.runs) {
+        const row = kit.row(list, {});
+        row.classList.add("orbit-projects-check"); row.dataset.check = parts.runStateOf(r);
+        controls.kind(kit.cell(row, "mod-icon"), parts.runKindOf(r));
+        kit.cell(row, "mod-title", r.name || ""); kit.cell(row, "mod-meta", r.app || "");
+        const actions = kit.cell(row, "mod-actions");
+        if (r.url) actionButton(actions, "external-link", t("View on GitHub"), "github", () => this.view.openExternal(r.url));
+      }
+    });
   }
 
   drawFiles(body) {
-    const files = this.detail()?.files ?? null;
+    const detail = this.detail(), files = detail?.files ?? null, threads = detail?.threads || null;
     if (files) {
-      if (files === this.drawn.files) return;
-      this.drawn.files = files;
-      this.drawn.filesState = "ready";
-      this.diff?.dispose();
-      body.replaceChildren();
-      const parsed = files.map(file => parsePatch(file.patch || "", { path: file.path, oldPath: file.previous || "", status: file.status }).files[0]).filter(Boolean);
-      this.diff = diffView(body, {
-        files: parsed, open: false, mode: "auto",
-        noteAction: { label: t("View on GitHub"), icon: "external-link", action: "github", onClick: () => this.view.openExternal(`${this.url()}/files`) },
-      });
+      if (files === this.drawn.files && threads === this.drawn.threads) return;
+      this.drawn.files = files; this.drawn.threads = threads; this.drawn.filesState = "ready";
+      this.diff?.dispose(); body.replaceChildren();
+      const truncated = files.filter(f => f.patchDropped || (!f.patch && (f.additions || f.deletions)));
+      if (truncated.length) controls.banner(body, { tone: "info", text: t("{count} large or binary files omitted from inline diff; open on GitHub to view full diff.", { count: truncated.length }), actions: [{ label: t("View on GitHub"), icon: "external-link", action: "github", onClick: () => this.view.openExternal(`${this.url()}/files`) }] });
+      const parsed = files.map(f => { const e = parsePatch(f.patch || "", { path: f.path, oldPath: f.previous || "", status: f.status }).files[0]; return !e ? null : Number.isInteger(f.additions) && !f.patch ? { ...e, additions: f.additions, deletions: f.deletions || 0, binary: !f.patchDropped } : e; }).filter(Boolean);
+      this.diff = diffView(body, { files: parsed, open: false, mode: "auto", noteAction: { label: t("View on GitHub"), icon: "external-link", action: "github", onClick: () => this.view.openExternal(`${this.url()}/files`) } });
+      if (threads?.length) {
+        const actionsMod = require("./actions"), box = kit.el(body, "div", "op-col");
+        for (const th of threads) reviewThreadEl(box, th, { renderBody, onResolve: cur => { void this.view.plugin.run(() => actionsMod.resolveThread(this.view.plugin, { project: this.project, number: this.number, threadId: cur.id, resolved: cur.resolved })); } });
+      }
       return;
     }
     if (this.drawn.filesState === "loading" || this.drawn.filesState === "error") return;
-    this.drawn.filesState = "loading";
-    body.replaceChildren();
-    skeleton(body, { shape: "rows", count: FILES_SKELETON_ROWS });
-    this.view.data().loadFiles({ repo: this.repo, number: this.number }).then(() => {
-      if (this.disposed) return;
-      this.drawn.filesState = "";
-      this.view.invalidate();
-    }, () => {
-      if (this.disposed) return;
-      this.drawn.filesState = "error";
-      body.replaceChildren();
-      this.sectionError(body, () => {
-        this.drawn.filesState = "";
-        this.drawFiles(body);
-      });
-    });
+    this.drawn.filesState = "loading"; body.replaceChildren(); skeleton(body, { shape: "rows", count: 3 });
+    this.view.data().loadFiles({ repo: this.repo, number: this.number }).then(() => { if (!this.disposed) { this.drawn.filesState = ""; this.view.invalidate(); } }, () => { if (!this.disposed) { this.drawn.filesState = "error"; body.replaceChildren(); this.sectionError(body, () => { this.drawn.filesState = ""; this.drawFiles(body); }); } });
   }
 
   sectionError(host, retry = () => this.load({ force: true })) {
-    controls.banner(host, {
-      tone: "warning",
-      text: t("Could not load."),
-      actions: [{ label: t("Retry"), icon: "rotate-cw", action: "retry", onClick: event => { void runBusy(event?.currentTarget || null, async () => { await retry(); }); } }],
+    controls.banner(host, { tone: "warning", text: t("Could not load."), actions: [{ label: t("Retry"), icon: "rotate-cw", action: "retry", onClick: e => { void runBusy(e?.currentTarget || null, async () => { await retry(); }); } }] });
+  }
+
+  drawComposer(e) {
+    const viewer = this.view.viewer(), lowV = lower(viewer), review = e?.kind === "pull" && e.state === "open" && Boolean(lowV) && lower(e.author) !== lowV;
+    const locked = Boolean(e?.locked), offline = Boolean(this.view.data().status().offline);
+    parts.onceKey(this.drawn, "composer", `${review ? 1 : 0}|${locked ? 1 : 0}|${offline ? 1 : 0}|${viewer}|${language()}`, this.replyEl, () => {
+      this.composer?.dispose(); this.composer = null;
+      if (locked) { controls.banner(this.replyEl, { tone: "info", icon: "lock", text: t("This conversation is locked.") }); return; }
+      this.composer = composer(this.replyEl, {
+        app: this.view.app, component: this.view, placeholder: t("Reply on GitHub…"), field: "body",
+        submit: { label: t("Comment"), action: "comment" },
+        more: review ? [{ label: t("Approve"), icon: "check", action: "approve", needsText: false }, { label: t("Request changes"), icon: "file-diff", action: "changes", needsText: true }] : [],
+        moreLabel: t("Review"),
+        note: offline ? t("Offline: showing the saved list.") : (viewer ? t("Posting to GitHub as @{login}", { login: viewer }) : ""),
+        draftKey: `orbit-projects:${this.view.data().account() || ""}:${this.repo.toLowerCase()}#${this.number}`,
+        confirm: (act, _, anchor) => (this.view.data().status().offline ? false : this.confirmPost(act, anchor)),
+        onSubmit: (act, text) => { void this.post(act, text); },
+      });
+      if (offline) { const b = this.replyEl.querySelector('[data-action="comment"]'); if (b) b.disabled = true; }
     });
   }
 
-  canReview(entity) {
-    const viewer = lower(this.view.viewer());
-    return entity?.kind === "pull" && entity.state === "open" && Boolean(viewer) && lower(entity.author) !== viewer;
+  confirmPost(act, anchor) { return this.view.plugin.confirmGitHub({ anchor: anchor?.isConnected ? anchor : this.replyEl, label: t(ACTION_LABELS[act] || "Comment") }); }
+  post(act, text) { return this.view.plugin.postToGitHub(this.project, this.number, { action: act, body: String(text || "") }).then(() => true, err => { this.view.plugin.logger?.warn?.("projects.post-failed", { code: err?.code || err?.name || "error" }); return false; }); }
+  async retryPost(e, h) {
+    const act = actionOfFailed(e);
+    if (!(await this.confirmPost(act, h?.el?.querySelector?.('[data-action="retry"]') || this.replyEl))) return;
+    this.view.data().discardFailed({ repo: this.repo, number: this.number, id: e.id });
+    await this.post(act, e.body || "");
   }
-
-  drawComposer(entity) {
-    const viewer = this.view.viewer();
-    const review = this.canReview(entity);
-    const key = `${review ? 1 : 0}|${viewer}|${language()}`;
-    if (key === this.drawn.composer) return;
-    this.drawn.composer = key;
-    this.composer?.dispose();
-    this.replyEl.replaceChildren();
-    const account = this.view.data().account() || "";
-    this.composer = composer(this.replyEl, {
-      app: this.view.app,
-      component: this.view,
-      placeholder: t("Reply on GitHub…"),
-      field: "body",
-      submit: { label: t("Comment"), action: "comment" },
-      more: review ? [
-        { label: t("Approve"), icon: "check", action: "approve", needsText: false },
-        { label: t("Request changes"), icon: "file-diff", action: "changes", needsText: true },
-      ] : [],
-      moreLabel: t("Review"),
-      note: viewer ? t("Posting to GitHub as @{login}", { login: viewer }) : "",
-      draftKey: `orbit-projects:${account}:${this.repo.toLowerCase()}#${this.number}`,
-      confirm: (action, text, anchor) => this.confirmPost(action, anchor),
-      onSubmit: (action, text) => { void this.post(action, text); },
-    });
-  }
-
-  confirmPost(action, anchor) {
-    return this.view.plugin.confirmGitHub({ anchor: anchor?.isConnected ? anchor : this.replyEl, label: t(ACTION_LABELS[action] || "Comment") });
-  }
-
-  post(action, text) {
-    return this.view.plugin.postToGitHub(this.project, this.number, { action, body: String(text || "") }).then(() => true, error => {
-      this.view.plugin.logger?.warn?.("projects.post-failed", { code: error?.code || error?.name || "error" });
-      return false;
-    });
-  }
-
-  async retryPost(entry, handle) {
-    const action = actionOfFailed(entry);
-    const anchor = handle?.el?.querySelector?.("[data-action=\"retry\"]") || this.replyEl;
-    if (!(await this.confirmPost(action, anchor))) return;
-    this.view.data().discardFailed({ repo: this.repo, number: this.number, id: entry.id });
-    await this.post(action, entry.body || "");
-  }
-
-  editFailed(entry) {
-    this.view.data().discardFailed({ repo: this.repo, number: this.number, id: entry.id });
+  editFailed(e) {
+    this.view.data().discardFailed({ repo: this.repo, number: this.number, id: e.id });
     if (!this.composer) return;
-    const current = this.composer.value;
-    this.composer.set(current.trim() ? `${entry.body || ""}\n\n${current}` : entry.body || "");
+    const cur = this.composer.value;
+    this.composer.set(cur.trim() ? `${e.body || ""}\n\n${cur}` : e.body || "");
     this.composer.focus();
-  }
-
-  syncChecksPoll(entity, detail) {
-    const state = detail?.checks?.summary?.state || entity?.checks?.state;
-    const pending = entity?.kind === "pull" && entity.state === "open" && state === "pending";
-    if (pending && !this.checksPoll) {
-      this.checksPoll = pollWhileVisible(() => this.load({ quiet: true }), { intervalMs: CHECKS_POLL_INTERVAL_MS, view: this.view });
-    } else if (!pending && this.checksPoll) {
-      this.checksPoll();
-      this.checksPoll = null;
-    }
   }
 
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
-    this.checksPoll?.();
-    this.checksPoll = null;
-    this.loader.destroy();
-    this.freshness.destroy();
-    this.bar.destroy?.();
-    this.composer?.dispose();
-    this.diff?.dispose();
-    this.checks?.dispose();
-    this.files?.dispose();
-    this.thread.dispose();
+    this.checksPoll?.(); this.checksPoll = null;
+    parts.destroyAll(this, ["loader", "freshness", "bar", "composer", "diff", "checks", "files", "commitsSec", "thread"]);
     this.el.remove();
   }
 }
