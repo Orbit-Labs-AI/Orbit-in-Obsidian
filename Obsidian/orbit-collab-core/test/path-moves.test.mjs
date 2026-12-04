@@ -302,4 +302,17 @@ describe("path moves across Unicode spellings and letter case", () => {
     assert.equal(lifecycle.status(composed).state, "deleted");
     lifecycle.dispose(); moves.dispose();
   });
+
+  it("RC-8B: refresh() queries git.changes(base, head) without firstParent so merged second-parent renames are never skipped", async () => {
+    const optsSeen = [];
+    const baseGit = fakeGit([commit(1, [add("Notes/a.md", 1)]), commit(2, [rename("Notes/a.md", "Notes/b.md", 1)])]);
+    const origChanges = baseGit.changes.bind(baseGit);
+    baseGit.changes = async (b, h, opts) => { optsSeen.push(opts); return origChanges(b, h); };
+    const moves = new PathMoves({ app: appWith(["Notes/b.md"]), git: baseGit, index: null });
+    await moves.refresh();
+    assert.equal(optsSeen.length, 1);
+    assert.equal(optsSeen[0]?.firstParent, undefined);
+    assert.equal(moves.resolve("Notes/a.md"), "Notes/b.md");
+    moves.dispose();
+  });
 });

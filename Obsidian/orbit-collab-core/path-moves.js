@@ -82,7 +82,7 @@ class PathMoves {
           const h = await this.git.head();
           if (!h || (h === this.head && this.deliv)) continue;
           const b = this.head && (this.head === h || await this.git.isAncestor(this.head, h)) ? this.head : null;
-          const cs = b === h ? [] : await this.git.changes(b, h, { firstParent: true, merges: true }), fm = movesOf(cs);
+          const cs = b === h ? [] : await this.git.changes(b, h), fm = movesOf(cs);
           if (!b) ch = this.resetWith(fm) || ch;
           else for (const m of fm) ch = this.add(m) || ch;
           this.head = h;

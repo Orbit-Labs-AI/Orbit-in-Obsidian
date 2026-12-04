@@ -136,10 +136,10 @@ const mkHero = (p, live = false) => {
   const b = p.createDiv({ cls: "orbit-ui-modal-hero" });
   b.dataset.section = "summary";
   if (live) b.setAttribute("aria-live", "polite");
-  return kit.el(b, "div", "orbit-ui-meta");
+  return [b, kit.el(b, "div", "orbit-ui-meta")];
 };
 
-function openImpactDialog(svc, { action, paths, impact, mode = "impact" }) {
+function openImpactDialog(svc, { action, paths, impact, mode = "impact", to = "" }) {
   const setl = mode === "settle", ch = new Map(), del = action === "delete", attC = del ? ALL_C : ARC_C;
   impact.items.forEach(i => { if (!i.fixed) ch.set(i.key, i.choice); });
   impact.attachments.collected.forEach(a => ch.set("attachment:" + a.key, a.choice));
@@ -207,13 +207,17 @@ function openImpactDialog(svc, { action, paths, impact, mode = "impact" }) {
         const act = m.contentEl.ownerDocument.activeElement;
         const fk = m.contentEl.contains(act) ? act.closest?.("[data-key], [data-group]")?.dataset : null;
         const fid = act?.dataset?.id || "";
+        const open = head.querySelector("details")?.open === true;
         m.ends.splice(0).forEach(e => e.disconnect());
         head.empty();
         body.empty();
         const ic = { keep: 0, archive: 0, delete: 0 }, ac = { keep: 0, archive: 0, delete: 0 };
         cur.items.forEach(i => ic[pick(i)]++);
         cur.attachments.collected.forEach(a => ac[attV(a)]++);
-        const ln = mkHero(head, true);
+        const [box, ln] = mkHero(head, true);
+        const restHint = del
+          ? t("To restore, bring the page back from Obsidian's trash (.trash) or the system trash, or with Git; Orbit then brings back what went with it.")
+          : t("To restore, choose Restore with what went with it… in the archived page's menu, or run the command Restore this archived document; Orbit brings back what went with it.");
         const docPill = setl
           ? [t("Nothing moves"), "gray", "info", "documents"]
           : [t(del ? "Delete {count} document(s)" : "Archive {count} document(s)", { count: cur.documents.length }), del ? "red" : "blue", del ? "trash-2" : "archive", "documents"];
@@ -224,9 +228,33 @@ function openImpactDialog(svc, { action, paths, impact, mode = "impact" }) {
           cur.shared.length && [t("{count} stay linked elsewhere, each one document fewer", { count: cur.shared.length }), "gray", "link", "shared"],
           cur.links.length && [t(del ? "{count} link(s) show Deleted" : "{count} link(s) show Archive", { count: cur.links.length }), del ? "red" : "gray", "link-2", "links"],
           cur.attachments.collected.length && [t("Attachments: keep {keep} · archive {archive} · delete {delete}", ac), "gray", "paperclip", "attachments"],
-          [t("Restorable"), "green", "rotate-ccw", "restore"],
+          [t("Restorable"), "green", "rotate-ccw", "restore", restHint],
         ];
-        for (const p of pills) if (p) tag(ln, p[0], p[1], p[2]).dataset.summary = p[3];
+        for (const p of pills) if (p) tag(ln, p[0], p[1], p[2], p[4] ? { title: p[4] } : undefined).dataset.summary = p[3];
+        const det = box.createEl("details", { cls: "orbit-lifecycle-details" });
+        det.createEl("summary", { cls: "orbit-ui-field-help", text: t("What will happen, in detail") });
+        const detail = text => det.createDiv({ cls: "orbit-ui-field-help", text });
+        if (setl) detail(t("Nothing moves: these documents were already archived or deleted elsewhere."));
+        else if (del) detail(t("{count} document(s) go to the trash.", { count: cur.documents.length }));
+        else if (to) detail(t("{count} document(s) move to {path}.", { count: cur.documents.length, path: to }));
+        else detail(t("{count} document(s) move into the archive.", { count: cur.documents.length }));
+        detail(t("Items: keep {keep}, archive {archive}, delete {delete}.", ic));
+        if (cur.shared.length) {
+          const msg = del
+            ? "{count} item(s) stay linked to other documents; their link to this one shows Deleted."
+            : "{count} item(s) stay linked to other documents; their link to this one shows Archive.";
+          detail(t(msg, { count: cur.shared.length }));
+        }
+        if (cur.attachments.collected.length) detail(t("Attachments: keep {keep}, archive {archive}, delete {delete}.", ac));
+        if (cur.links.length) {
+          const msg = del
+            ? "{count} note(s) link here; their links show a Deleted chip."
+            : "{count} note(s) link here; their links show an Archive chip.";
+          detail(t(msg, { count: cur.links.length }));
+        }
+        detail(restHint);
+        detail(t("History, logs and diagnostics keep their retention; nothing in them is deleted."));
+        if (open) det.open = true;
         const byC = new Map();
         cur.items.forEach(i => _.push(byC, i.category, i));
         const noteGrp = (key, n, tx) => {
@@ -302,7 +330,7 @@ function openRestoreDialog(svc, { path, plan }) {
     okOpts: { label: t("Restore {count} page(s) with what went with them", { count: moves.length }), icon: "archive-restore", variant: "primary" },
     onConfirm: (m, fin) => { fin(true); m.close(); },
     render: (m, head, body) => {
-      const ln = mkHero(head), ro = { cols: "auto minmax(0, 1fr)" };
+      const [, ln] = mkHero(head), ro = { cols: "auto minmax(0, 1fr)" };
       tag(ln, t("{count} page(s) come back", { count: moves.length }), "green", "archive-restore");
       for (const [k, l] of byK) {
         const [tx, ic] = CAT[KCAT[k]] || [k, "circle"];
