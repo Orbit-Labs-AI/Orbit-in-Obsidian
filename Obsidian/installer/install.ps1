@@ -18,7 +18,7 @@ $ProgressPreference = 'SilentlyContinue'
 
 $Editions = [ordered]@{
   team = [ordered]@{
-    Repo = 'Orbit-Labs-AI/Orbit-Tools'
+    Repo = 'Orbit-Labs-AI/Orbit-in-Obsidian'
     Product = 'Orbit in Obsidian Team'
     TagPrefix = 'orbit-collab-v'
     Plugins = @('orbit-identity', 'orbit-board', 'orbit-decisions', 'orbit-comments', 'orbit-notify', 'orbit-sync', 'orbit-projects', 'orbit-tweet-card', 'orbit-split-explorer', 'orbit-diagrams')
@@ -26,7 +26,7 @@ $Editions = [ordered]@{
     Other = 'personal'
   }
   personal = [ordered]@{
-    Repo = 'Orbit-Labs-AI/Orbit-Tools'
+    Repo = 'Orbit-Labs-AI/Orbit-in-Obsidian'
     Product = 'Orbit in Obsidian Personal'
     TagPrefix = 'orbit-personal-v'
     Plugins = @('orbit-personal', 'orbit-board', 'orbit-notify', 'orbit-split-explorer', 'orbit-pdf')

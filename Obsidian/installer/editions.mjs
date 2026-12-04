@@ -10,7 +10,7 @@ const PERSONAL_PLUGINS = Object.freeze(["orbit-personal", "orbit-board", "orbit-
 
 export const EDITIONS = Object.freeze({
   team: Object.freeze({
-    repository: "Orbit-Labs-AI/Orbit-Tools",
+    repository: "Orbit-Labs-AI/Orbit-in-Obsidian",
     product: suite.name,
     tagPrefix: "orbit-collab-v",
     plugins: PLUGIN_IDS,
@@ -20,7 +20,7 @@ export const EDITIONS = Object.freeze({
     other: "personal",
   }),
   personal: Object.freeze({
-    repository: "Orbit-Labs-AI/Orbit-Tools",
+    repository: "Orbit-Labs-AI/Orbit-in-Obsidian",
     product: "Orbit in Obsidian Personal",
     tagPrefix: "orbit-personal-v",
     plugins: PERSONAL_PLUGINS,
