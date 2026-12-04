@@ -88,7 +88,7 @@ describe("agent identity on records (contract C1)", () => {
     assert.equal(row.getAttribute("aria-label"), "Written by an agent for @bob");
     assert.equal(renderAgentTags(parent, { agent: null, authors: ["bob"] }), null);
     const named = renderAgentTags(parent, { agent: { harness: "Claude Code", model: "Opus 5.5" }, authors: ["agent", "bob"] });
-    assert.equal(named.children[0].title, "", "the chip has no native tooltip beside the group's, which names the agent (Image #5)");
+    assert.ok(!named.children[0].title, "the chip has no native tooltip beside the group's, which names the agent (Image #5)");
     assert.match(named.getAttribute("aria-label"), /Claude Code\/Opus 5\.5/);
   });
 });
