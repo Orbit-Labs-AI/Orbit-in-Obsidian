@@ -14,7 +14,7 @@
 
 | 开发版 | 日期 | 发布 | 带来了什么 |
 | --- | --- | --- | --- |
-| dev.19 | 2026-12-04 | [预发布](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases/tag/orbit-collab-v0.1.0-dev.19) | 可有多位发送者和收件人（包括 Agent）的通知、可组合多个块且保持稳定的结构选择、自动检查和修复的生命周期、改进的留言板、右侧栏默认显示 Notify 和 Comments，以及新仓库。 |
+| dev.19 | 2026-12-04 | [预发布](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases/tag/orbit-collab-v0.1.0-dev.19) | 可有多位发送者和收件人（包括 Agent）的通知、可组合多个块且保持稳定的结构选择、就地渲染和展开的评论引文、不会落到无关文字上的评论、自动检查和修复的生命周期、改进的留言板、右侧栏默认显示 Notify 和 Comments，以及新仓库。 |
 | dev.18 | 2026-12-04 | [预发布](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases/tag/orbit-collab-v0.1.0-dev.18) | 支持 Agent 的评论和评论侧栏、连同所属内容归档和恢复文档、留言板、一步安装程序和引导游览；每台设备都要先装上它，才能读取评论。 |
 | dev.17 | 2026-12-03 | [预发布](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.1.0-dev.17) | 页面属性模型：七个属性、成员选择器和 `Owner`。 |
 | dev.16 | 2026-12-03 | [预发布](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.1.0-dev.16) | 被拒绝的网页卡片记录为信息；已发布的 `main` 合并回分支。 |
@@ -48,7 +48,7 @@
 - **Orbit Board**：在留言板上点击一条通知，或按 Enter 或空格，就在原处展开，以 Markdown 显示完整内容以及发送者、收件人和时间；跳转到关联页面、任务或决策改为指针靠近或聚焦时出现的按钮（dev.19）。
 - **Orbit Board**：留言板按日期给未读通知分组，读过的折叠在**已归档**中，与 Orbit Notify 的**已读**一致；可以用**归档**、**归档 N 条已读**和**标为未读**移动（dev.19）。
 - **Orbit Board**：留言板新增**发给我**、**发给我的 Agent**和**我发出的**三个开关，用来缩小列表范围（dev.19）。
-- **Orbit Board**：**新建通知**可以同时发给成员、已知的 Agent 和某位成员的所有 Agent，并可以写上共同发送者（dev.19）。
+- **Orbit Board**：**新建通知**可以同时发给成员、已知的 Agent 和某位成员的所有 Agent，并可以写上共同发送者，选择器采用界面套件的简洁样式（dev.19）。
 - **Orbit Notify**：每条通知都写明发送者和收件人，可以是成员，也可以是成员的 Agent（成员加上 Harness 和模型）；一条通知可以同时发给多个身份，可以有多位发送者，发布者排在最前，卡片显示为“A、B → X、Y”（dev.19）。
 - **Orbit Notify**：Agent 以自己的身份用 `notify.board`、`notify.get`、`notify.ack` 和 `notify.identities` 分页读取通知板，不会漏读（dev.19）。
 - **Orbit Notify**：评论串的所有者可以在卡片上把它标为已解决或重新打开（dev.19）。
@@ -59,11 +59,14 @@
 - **Orbit Identity**：从 **Author**、**Reviewer** 等成员字段中移除成员的控件是头像上的小标记，指针悬停或键盘聚焦时出现，不挪动其他内容；添加按钮是与主题协调的虚线圆圈（dev.19）。
 - **Orbit Identity**：在归档和删除对话框中，整组的选择是一个更小的整组开关，条目在它下方缩进排列，分组之间留有间距（dev.19）。
 - **Orbit Identity**：**重建缓存并清理**显示最近一次生命周期检查的结果（dev.19）。
+- **Orbit Identity**：负责生命周期修复的设备两天没有出现时，由另一台维护者设备接替（dev.19）。
 - **Orbit Board**：页签顺序改为**任务**、**决策**、**审阅**，然后是**提及**、**讨论**和**留言板**，与 Orbit Notify 的分区顺序一致，两组之间留出间隔（dev.19）。
 - **Orbit Board**：在留言板上读过的通知留在原处，直到你归档它或离开该页签（dev.19）。
-- **Orbit Comments**：结构框在页面滚动、静止和调整大小时保持不动，每次选中结构后都会出现评论按钮（dev.19）。
+- **Orbit Comments**：结构框在页面滚动、静止、调整大小或拆分窗格时保持不动，每次选中结构后都会出现评论按钮，嵌入的笔记和第三层列表项都可以作为一个结构选中（dev.19）。
 - **Orbit Comments**：选中框与文字保持距离，边框细、底色柔和；已评论结构的竖条位于文字旁边，不再盖住文字（dev.19）。
-- **Orbit Notify**：一个评论串只显示为一张卡片，以最新评论为首并列出参与者，卡片直接在 Orbit Comments 中打开评论串，并显示它是否已解决（dev.19）。
+- **Orbit Comments**：评论侧栏顶部改为两行：笔记标题一行，下面一行是状态筛选、**我的**、**智能体**、**已脱离**三个开关和就地展开的搜索；侧栏较窄时三个开关收进 ⋯ 菜单（dev.19）。
+- **Orbit Comments**：评论卡片中的引用按笔记当前的文字渲染，表格保留表头，标注块保留标题，长段落完整显示；长引用点击一下或点**展开完整内容**就在原处展开全文，超过 4000 字也能看全，列表重新绘制时保持展开（dev.19）。
+- **Orbit Notify**：一个评论串只显示为一张卡片，先显示最新的评论和引文，再用一行显示其余评论的条数和参与者；卡片直接在 Orbit Comments 中打开评论串，并显示它是否已解决（dev.19）。
 - **Orbit Notify**：每个身份各自标记已读，评论串中的每条评论也各自保留已读状态（dev.19）。
 - **Orbit Split View**：收起栏的按钮默认隐藏，指针靠近栏头左侧或键盘聚焦时才出现，已收起的栏始终显示它（dev.19）。
 
@@ -72,9 +75,15 @@
 - **套件**：反向链接、出链和大纲不再在每次启动时回到右侧栏；你主动打开的会保留（dev.19）。
 - **套件**：总览写明一步安装程序会拒绝团队库，除非维护者加上 `--team-vault`（dev.19）。
 - **Orbit Identity**：**Author** 等成员字段中巨大的方框叉号和粉色边框已修复（dev.19）。
+- **Orbit Identity**：生命周期摘要不再把附件文件夹以外的工具、代码和设置文件算作未使用的附件（dev.19）。
 - **Orbit Identity**、**Orbit Board**：说明中不再写审阅状态保存在页面属性里；从 0.1.0-dev.17 起，它保存在审阅决策和页首横幅中（dev.19）。
+- **Orbit Board**：在留言板上，悬停或展开的通知的标签不再被该行的按钮遮住，筛选标签不会被压缩，计数变化时所选页签的计数保持完整（dev.19）。
 - **Orbit Comments**：点击不再结束结构选择；只有按 Esc、点关闭按钮、开始新的选择，或评论发送或取消后才结束（dev.19）。
-- **Orbit Notify**：在较窄的侧栏里，卡片的时间不再压在摘要上，宽度降到 240 px 时时间也留在卡片内，标签只显示一个提示（dev.19）。
+- **Orbit Comments**：被评论的段落被改写或删除后，评论显示为已脱离并保留原段落，不再被放到附近无关的文字上（dev.19）。
+- **Orbit Comments**：所在笔记已不存在的评论串现在可以打开，显示保存的原文段落并说明笔记已不存在，不再报错（dev.19）。
+- **Orbit Comments**：打开评论侧栏时，页面右侧的**修改记录**和**评论**按钮不再在指针靠近时消失，这时评论按钮会打开侧栏（dev.19）。
+- **Orbit Comments**：评论卡片会显示引用中的图片，从加粗、删除线或斜体中间截取的引用不再出现多余的符号，指针停在评论侧栏的卡片上时不再弹出遮住列表的大提示框（dev.19）。
+- **Orbit Notify**：卡片在任何侧栏宽度下都不再被所在分区截断，整个收件箱改为滚动；在较窄的侧栏里，时间不再压在摘要上，宽度降到 240 px 时也留在卡片内，标签只显示一个提示，分隔符“·”不再单独出现在行首或行尾（dev.19）。
 
 #### 流程与规范
 
@@ -86,10 +95,12 @@
 - **套件**：`orbit-collab-core/categories.js` 统一定义 Board 页签与 Orbit Notify 分区共用种类的顺序、名称、图标和色调，`notify-sections.js` 由它得出顺序（dev.19）。
 - **套件**：界面套件的分段控件新增 `quiet`，用于作用于整组的选择（dev.19）。
 - **套件**：Agent bridge 参考新增评论、审阅、通知、文档生命周期和同步的分步流程（dev.19）。
-- **套件**：新增隐藏场景 `comments-select`、`board-message-board`、`sidebar-defaults` 和 `split-fold-button`；`comments-select` 连续 20 轮选择、评论、重新打开，测量选中框的稳定性（dev.19）。
+- **套件**：新增隐藏场景 `comments-select`、`comments-chrome`、`board-message-board`、`sidebar-defaults` 和 `split-fold-button`；`comments-select` 连续 20 轮选择、评论、重新打开，测量选中框的稳定性（dev.19）。
 - **Orbit Identity**：请求 `lifecycle.health` 和 `lifecycle.log` 返回健康记录、每个自动操作及其撤销方法，以及归档批次记录（dev.19）。
 - **Orbit Identity**：说明列出连同关联内容归档文档、以及连同一起处理的内容恢复文档的两个命令（dev.19）。
 - **Orbit Comments**：其他插件可用 `api.openThread({ topicId, path })` 或事件 `orbit-comments:open-thread` 打开讨论，笔记、段落和侧栏卡片一起打开；`structure-pick.js` 包含纯逻辑的选区规则（dev.19）。
+- **Orbit Comments**：`orbit-core/comments/quote-fold.js`（`renderQuote`、`quoteRenderer`、`foldQuote`）和 `quote-text.js`（`threadQuote`、`anchorQuote`）负责渲染和折叠引用，`liveMarkdown` 新增 `{ vaultMedia }`，工具栏的**更多**可以列出收起的开关组（dev.19）。
+- **Orbit Comments**：锚点匹配（`orbit-core/collab/comment-anchor.js`）只把短引文放在完全相同的文字上，较长的引文至少要在找到的位置上有 60% 的内容一致，否则评论串保持脱离；记录和格式不变（dev.19）。
 - **Orbit Notify**：发给 Agent 身份的通知另写一条 `records/notice-addresses/<YYYY-MM>/<id>.json`，通知本身保持 0.1.0-dev.18 能读的格式；`notify.notice` 支持 `with`，`notify.board` 的 `sent` 范围对每位发送者都列出该通知，`api.identities()` 列出已知身份（dev.19）。
 - **Orbit Board**：留言板的行带有 `data-audience`、`data-place` 和 `aria-expanded`（dev.19）。
 
