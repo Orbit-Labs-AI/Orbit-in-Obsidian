@@ -23,25 +23,60 @@ function mk(doc, parent, tag, cls, text, attrs) {
 }
 function attachResize(host, onResize, lang) {
   if (typeof onResize !== "function") return;
-  const doc = host.ownerDocument || globalThis.document, handle = mk(doc, host, "div", "orbit-card__resize", "", { title: copyOf(lang).resize, "aria-label": copyOf(lang).resize });
+  const doc = host.ownerDocument || globalThis.document;
+  const win = doc.defaultView || null;
+  const label = copyOf(lang).resize;
+  const handle = mk(doc, host, "div", "orbit-card__resize", "", { title: label, "aria-label": label });
+  let stopActive = null;
+  const cleanup = () => {
+    if (stopActive) stopActive();
+  };
+  host.__orbitCardCleanup = cleanup;
   handle.addEventListener("pointerdown", e => {
-    e.preventDefault(); e.stopPropagation();
-    const sx = e.clientX, sw = host.getBoundingClientRect?.().width || parseInt(host.style.getPropertyValue("--orbit-card-w"), 10) || 520;
-    let cur = clampWidth(sw); host.classList?.add?.("is-resizing");
-    const mv = ev => { cur = clampWidth(sw + (ev.clientX - sx)); host.style.setProperty("--orbit-card-w", `${cur}px`); };
-    const up = () => {
+    e.preventDefault();
+    e.stopPropagation();
+    cleanup();
+    const sx = e.clientX;
+    const sw = host.getBoundingClientRect?.().width
+      || parseInt(host.style.getPropertyValue("--orbit-card-w"), 10)
+      || 520;
+    let cur = clampWidth(sw);
+    host.classList?.add?.("is-resizing");
+    const mv = ev => {
+      cur = clampWidth(sw + (ev.clientX - sx));
+      host.style.setProperty("--orbit-card-w", `${cur}px`);
+    };
+    const detach = () => {
+      stopActive = null;
       host.classList?.remove?.("is-resizing");
       doc.removeEventListener("pointermove", mv);
-      doc.removeEventListener("pointerup", up);
-      doc.removeEventListener("pointercancel", up);
+      doc.removeEventListener("pointerup", commit);
+      doc.removeEventListener("pointercancel", cancel);
+      win?.removeEventListener?.("blur", cancel);
+    };
+    const commit = () => {
+      detach();
       onResize(cur);
-      };
-    doc.addEventListener("pointermove", mv); doc.addEventListener("pointerup", up); doc.addEventListener("pointercancel", up);
+    };
+    const cancel = () => {
+      detach();
+    };
+    stopActive = cancel;
+    doc.addEventListener("pointermove", mv);
+    doc.addEventListener("pointerup", commit);
+    doc.addEventListener("pointercancel", cancel);
+    win?.addEventListener?.("blur", cancel);
   });
 }
 function renderCard(host, result, { url, width = null, lang = "zh", onRetry = null, onResize = null } = {}) {
-  const doc = host.ownerDocument || globalThis.document, c = copyOf(lang);
-  host.textContent = ""; if (width) host.style.setProperty("--orbit-card-w", `${clampWidth(width)}px`);
+  const doc = host.ownerDocument || globalThis.document;
+  const c = copyOf(lang);
+  if (typeof host.__orbitCardCleanup === "function") {
+    host.__orbitCardCleanup();
+    host.__orbitCardCleanup = null;
+  }
+  host.textContent = "";
+  if (width) host.style.setProperty("--orbit-card-w", `${clampWidth(width)}px`);
   if (!result) {
     const a = mk(doc, host, "article", "orbit-card orbit-card--loading", "", { "aria-busy": "true" });
     mk(doc, a, "div", "orbit-card__skel");

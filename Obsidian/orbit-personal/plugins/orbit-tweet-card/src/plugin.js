@@ -1,5 +1,6 @@
 "use strict";
-const { Plugin, MarkdownView, Notice } = require("obsidian");
+const obsidian = require("obsidian");
+const { Plugin, MarkdownView, Notice } = obsidian;
 const { Decoration, ViewPlugin, WidgetType } = require("@codemirror/view");
 const { RangeSetBuilder, StateEffect } = require("@codemirror/state");
 const { requestRefusal } = require("../../../../orbit-core/runtime/request-errors");
@@ -7,56 +8,164 @@ const { formatPastedUrl, parseCardLine, splitLabelWidth, switchLineMode, resizeC
 const { CardStore, isOffline, setOffline } = require("./store");
 const { copyOf, renderCard } = require("./render");
 const refreshEffect = StateEffect.define();
+function stepFence(fence, text) {
+  const clean = String(text || "").replace(/^(?:\s*>)+ ?/, "");
+  if (!fence) {
+    const m = /^[ \t]{0,3}(`{3,}|~{3,})(.*)$/.exec(clean);
+    if (m && !(m[1][0] === "`" && m[2].includes("`"))) {
+      return { ch: m[1][0], len: m[1].length };
+    }
+    return null;
+  }
+  const closeRe = fence.ch === "`" ? /^[ \t]{0,3}(`{3,})[ \t]*$/ : /^[ \t]{0,3}(~{3,})[ \t]*$/;
+  const cm = closeRe.exec(clean);
+  if (cm && cm[1].length >= fence.len) return null;
+  return fence;
+}
 class CardWidget extends WidgetType {
-  constructor(plugin, parsed) { super(); this.plugin = plugin; this.parsed = parsed; this.epoch = plugin.epoch; }
-  eq(o) { return o.parsed.url === this.parsed.url && o.parsed.width === this.parsed.width && o.epoch === this.epoch; }
+  constructor(plugin, parsed) {
+    super();
+    this.plugin = plugin;
+    this.parsed = parsed;
+    this.epoch = plugin.epoch;
+  }
+  eq(o) {
+    return o.parsed.url === this.parsed.url && o.parsed.width === this.parsed.width && o.epoch === this.epoch;
+  }
   toDOM(view) {
     const h = (view.dom?.ownerDocument || globalThis.document).createElement("div");
     h.className = "orbit-card-host orbit-card-host--editor";
     this.plugin.mount(h, this.parsed.url, this.parsed.width, w => this.plugin.commitResize(view, h, w));
     return h;
+  }
+  destroy(dom) {
+    if (typeof dom?.__orbitCardCleanup === "function") {
+      dom.__orbitCardCleanup();
+      dom.__orbitCardCleanup = null;
     }
+  }
 }
 function buildDecorations(plugin, view) {
-  const b = new RangeSetBuilder(), { state } = view;
-  for (const { from, to } of view.visibleRanges) for (let pos = from; pos <= to;) {
-    const line = state.doc.lineAt(pos); pos = line.to + 1;
-    const p = parseCardLine(line.text); if (!p || !p.isCard) continue;
-    if (!state.selection.ranges.some(r => r.from <= line.to && r.to >= line.from)) b.add(line.from + p.start, line.from + p.end, Decoration.replace({}));
-    b.add(line.to, line.to, Decoration.widget({ widget: new CardWidget(plugin, p), side: 1 }));
+  const b = new RangeSetBuilder();
+  const { state } = view;
+  const lpField = obsidian.editorLivePreviewField;
+  if (lpField && typeof state.field === "function" && !state.field(lpField, false)) {
+    return b.finish();
+  }
+  let fence = null;
+  let cursorLine = 1;
+  for (const { from, to } of view.visibleRanges) {
+    const firstLine = state.doc.lineAt(from);
+    if (typeof state.doc.line === "function" && firstLine.number > cursorLine) {
+      for (let i = cursorLine; i < firstLine.number; i++) {
+        fence = stepFence(fence, state.doc.line(i).text);
+      }
+      cursorLine = firstLine.number;
+    }
+    for (let pos = from; pos <= to;) {
+      const line = state.doc.lineAt(pos);
+      pos = line.to + 1;
+      cursorLine = (line.number || cursorLine) + 1;
+      const wasInFence = Boolean(fence);
+      fence = stepFence(fence, line.text);
+      if (wasInFence || fence) continue;
+      const p = parseCardLine(line.text);
+      if (!p || !p.isCard) continue;
+      if (!state.selection.ranges.some(r => r.from <= line.to && r.to >= line.from)) {
+        b.add(line.from + p.start, line.from + p.end, Decoration.replace({}));
+      }
+      b.add(line.to, line.to, Decoration.widget({ widget: new CardWidget(plugin, p), side: 1 }));
+    }
   }
   return b.finish();
 }
 const liveExtension = plugin => ViewPlugin.fromClass(class {
-  constructor(v) { this.decorations = buildDecorations(plugin, v); }
-  update(u) { if (u.docChanged || u.viewportChanged || u.selectionSet
-    || u.transactions.some(tr => tr.effects.some(e => e.is(refreshEffect)))) this.decorations = buildDecorations(plugin, u.view);
+  constructor(v) {
+    this.decorations = buildDecorations(plugin, v);
+  }
+  update(u) {
+    const lpField = obsidian.editorLivePreviewField;
+    const modeChanged = Boolean(
+      lpField
+      && typeof u.startState?.field === "function"
+      && typeof u.state?.field === "function"
+      && u.startState.field(lpField, false) !== u.state.field(lpField, false),
+    );
+    if (
+      u.docChanged
+      || u.viewportChanged
+      || u.selectionSet
+      || modeChanged
+      || u.transactions.some(tr => tr.effects.some(e => e.is(refreshEffect)))
+    ) {
+      this.decorations = buildDecorations(plugin, u.view);
+    }
   }
 }, { decorations: v => v.decorations });
 class OrbitCardsPlugin extends Plugin {
   async onload() {
-    this.unloaded = false; this.epoch = 0;
+    this.unloaded = false;
+    this.epoch = 0;
+    this.localizedCommands = [];
     const dir = this.manifest?.dir || ".obsidian/plugins/orbit-tweet-card";
     this.store = new CardStore({ adapter: this.app?.vault?.adapter, cachePath: `${dir}/cache.json` });
-    await this.store.loadFromDisk(); if (this.unloaded) return;
+    await this.store.loadFromDisk();
+    if (this.unloaded) return;
     this.api = Object.freeze({ version: 1, request: req => this.handleRequest(req), offline: () => isOffline(this.app) });
     this.registerEditorExtension(liveExtension(this));
     this.registerMarkdownPostProcessor(el => this.renderReading(el));
     this.registerEvent(this.app.workspace.on("editor-paste", (evt, ed) => this.onPaste(evt, ed)));
-    this.registerEvent(this.app.workspace.on("editor-menu", (menu,
-      ed) => { const c = ed?.getCursor?.(); if (c && parseCardLine(ed.getLine(c.line))) menu.addItem(i => i.setTitle(copyOf(this.lang()).switchCard).onClick(() => this.switchAtCursor(ed))); }));
-    for (const e of ["orbit-language:changed", "orbit-personal:loaded"]) this.registerEvent(this.app.workspace.on(e, () => { if (!this.unloaded) this.refreshAll(false); }));
+    this.registerEvent(this.app.workspace.on("editor-menu", (menu, ed) => {
+      const c = ed?.getCursor?.();
+      if (c && parseCardLine(ed.getLine(c.line))) {
+        menu.addItem(i => i.setTitle(copyOf(this.lang()).switchCard).onClick(() => this.switchAtCursor(ed)));
+      }
+    }));
+    for (const e of ["orbit-language:changed", "orbit-personal:loaded"]) {
+      this.registerEvent(this.app.workspace.on(e, () => {
+        if (this.unloaded) return;
+        this.relabelCommands();
+        this.refreshAll(false);
+      }));
+    }
+    this.addLocalizedCommand({ id: "switch-card-link", editorCallback: ed => this.switchAtCursor(ed) }, "switchCard");
+    this.addLocalizedCommand({ id: "refresh-cards", callback: () => this.refreshAll(true) }, "refresh");
+    this.addLocalizedCommand({
+      id: "toggle-offline",
+      callback: () => {
+        const on = setOffline(this.app, !isOffline(this.app));
+        new Notice(`${copyOf(this.lang()).toggleOffline}: ${on ? "ON" : "OFF"}`);
+        this.refreshAll(false);
+      },
+    }, "toggleOffline");
+  }
+  addLocalizedCommand(cmd, labelKey) {
+    const label = copyOf(this.lang())[labelKey];
+    const added = this.addCommand({ ...cmd, name: label });
+    if (added && typeof added === "object" && typeof added.name === "string" && added.name.endsWith(label)) {
+      this.localizedCommands.push({
+        command: added,
+        prefix: added.name.slice(0, added.name.length - label.length),
+        labelKey,
+      });
+    }
+    return added;
+  }
+  relabelCommands() {
     const c = copyOf(this.lang());
-    this.addCommand({ id: "switch-card-link", name: c.switchCard, editorCallback: ed => this.switchAtCursor(ed) });
-    this.addCommand({ id: "refresh-cards", name: c.refresh, callback: () => this.refreshAll(true) });
-    this.addCommand({ id: "toggle-offline", name: c.toggleOffline, callback: () => { const on = setOffline(this.app,
-      !isOffline(this.app)); new Notice(`${c.toggleOffline}: ${on ? "ON" : "OFF"}`); this.refreshAll(false); } });
+    for (const entry of this.localizedCommands || []) {
+      entry.command.name = `${entry.prefix}${c[entry.labelKey]}`;
+    }
   }
   onunload() {
     this.unloaded = true;
-    for (const io of this.ios || []) { try { io.disconnect(); } catch {} }
+    for (const io of this.ios || []) {
+      try {
+        io.disconnect();
+      } catch {}
+    }
     this.ios?.clear?.();
-    void this.store?.saveToDisk();
+    if (this.store?.loaded && this.store?.dirty) void this.store.saveToDisk();
   }
   lang() { return /^en/i.test(String(this.app?.plugins?.plugins?.["orbit-personal"]?.settings?.language || "")) ? "en" : "zh"; }
   projectsApi() { return this.app?.plugins?.plugins?.["orbit-projects"]?.api || null; }
@@ -137,15 +246,22 @@ class OrbitCardsPlugin extends Plugin {
       return this.mutateNote(args.path, args, l => resizeCardLine(l, clampWidth(args.width)));
       }
     if (op === "cards.refresh") {
-      if (args.url) await this.store.forget([String(args.url)]);
-      else if (args.path) {
+      if (args.url) {
+        await this.store.forget([String(args.url)]);
+        this.refreshAll(false);
+      } else if (args.path) {
         const f = this.app?.vault?.getAbstractFileByPath?.(String(args.path));
         if (!f) throw requestRefusal(`Note not found: ${args.path}`, "NOT_FOUND");
-        await this.store.forget([...(await this.app.vault.cachedRead(f)).matchAll(/https?:\/\/[^\s<>()"]+/gi)].map(m => m[0])); }
-      else this.refreshAll(true);
+        const urls = [...(await this.app.vault.cachedRead(f)).matchAll(/https?:\/\/[^\s<>()"]+/gi)].map(m => m[0]);
+        await this.store.forget(urls);
+        this.refreshAll(false);
+      } else {
+        this.refreshAll(true);
+      }
       return { ok: true, refreshed: true };
     }
     throw requestRefusal(`Unknown operation: ${op}`, "UNKNOWN_OPERATION");
   }
 }
+OrbitCardsPlugin.buildDecorations = buildDecorations;
 module.exports = OrbitCardsPlugin;

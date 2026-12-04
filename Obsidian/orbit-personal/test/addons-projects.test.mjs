@@ -283,6 +283,8 @@ describe("Orbit Projects (Personal opt-in network add-on)", () => {
       await new Promise(r => setImmediate(r));
       assert.equal(createdTasks.length, 1);
       assert.match(createdTasks[0].title, /acme\/site#11/);
+      assert.equal(createdTasks[0].description, "https://github.com/acme/site/pull/11");
+      assert.equal(createdTasks[0].body, undefined);
 
       const status = await plugin.api.request({ operation: "projects.status" });
       assert.equal(status.projectsCount, 1);
@@ -425,6 +427,251 @@ describe("Orbit Projects (Personal opt-in network add-on)", () => {
       assert.equal([...view.contentEl.querySelectorAll("a")].filter(a => String(a.getAttribute("href") || "").startsWith("javascript:")).length, 0);
       plugin.onunload();
       assert.equal(app[Symbol.for("orbit.shared.v1")].router.has("projects.openItem"), false);
+    } finally {
+      globalThis.document = prevDoc;
+    }
+  });
+
+  it("handles P0-6 compressed abort/error, P2-1 4MiB limit and null fetchCard, P1-12 host/EPIPE, and P1-13 fenced/non-first-line H1", async () => {
+    const mkCompressedClient = trigger => new github.GitHubClient({
+      requestImpl: (_u, _o, cb) => {
+        const req = new EventEmitter();
+        req.write = () => {};
+        req.destroy = () => {};
+        req.end = () => {
+          setImmediate(() => {
+            const res = new PassThrough();
+            res.statusCode = 200;
+            res.headers = { "content-encoding": "gzip" };
+            cb(res);
+            trigger(res);
+          });
+        };
+        return req;
+      },
+    });
+    const errClient = mkCompressedClient(res => {
+      res.emit("error", new Error("ECONNRESET"));
+    });
+    await assert.rejects(() => errClient.request("https://api.github.com/repos/a/b"), /ECONNRESET/);
+    errClient.dispose();
+
+    const abortClient = mkCompressedClient(res => {
+      res.emit("aborted");
+    });
+    await assert.rejects(() => abortClient.request("https://api.github.com/repos/a/b"), /aborted/i);
+    abortClient.dispose();
+
+    const bigClient = new github.GitHubClient({
+      requestImpl: mockHttps(() => ({
+        status: 200,
+        body: Buffer.alloc(github.MAX_RESPONSE_BYTES + 64, 97),
+      })),
+    });
+    await assert.rejects(() => bigClient.request("https://api.github.com/repos/a/b"), /too large/i);
+    bigClient.dispose();
+
+    const nullCardClient = new github.GitHubClient({
+      requestImpl: mockHttps(() => ({ status: 204, body: "" })),
+    });
+    assert.equal(await nullCardClient.fetchCard("https://github.com/a/b/issues/1"), null);
+    nullCardClient.dispose();
+
+    let calledExec = 0;
+    let calledSpawn = 0;
+    for (const badHost of ["-evil.com", "github.com\nprotocol=http", "bad host", "a..b", ""]) {
+      assert.equal(auth.isSafeHost(badHost), false);
+      const res = await auth.resolveAuth({}, {
+        host: badHost,
+        execImpl: () => { calledExec++; },
+        spawnImpl: () => { calledSpawn++; return new EventEmitter(); },
+      });
+      assert.equal(res.token, "");
+    }
+    assert.equal(calledExec, 0);
+    assert.equal(calledSpawn, 0);
+
+    const epipeTok = await auth.runGitCredential("github.com", () => {
+      const child = new EventEmitter();
+      child.stdout = new PassThrough();
+      child.stdin = new EventEmitter();
+      child.stdin.end = () => {
+        child.stdin.emit("error", Object.assign(new Error("EPIPE"), { code: "EPIPE" }));
+        child.emit("close", 1);
+      };
+      child.kill = () => {};
+      return child;
+    });
+    assert.equal(epipeTok, "");
+
+    const codeOnly = "```bash\n# install deps\nnpm i\n```\nBody text";
+    const p1 = publish.preparePublishPayload(codeOnly, "NoteFallback");
+    assert.equal(p1.title, "NoteFallback");
+    assert.ok(p1.body.includes("# install deps"));
+
+    const delayedH1 = "Intro line\n\n```py\n# fake title\n```\n\n# Real Heading\n\nAfter body";
+    const p2 = publish.preparePublishPayload(delayedH1, "NoteFallback");
+    assert.equal(p2.title, "Real Heading");
+    assert.equal(p2.body.includes("# Real Heading"), false);
+    assert.ok(p2.body.includes("# fake title"));
+    assert.ok(p2.body.includes("Intro line"));
+    assert.ok(p2.body.includes("After body"));
+  });
+
+  it("covers P1-1 request-changes/detailToken/act-sync and P1-2 unload-during-auth/auto-sync/edit-binding/revealLeaf", async () => {
+    const env = renderEnv();
+    const prevDoc = globalThis.document;
+    const obs = require("obsidian");
+    obs.notices.length = 0;
+    globalThis.document = env.doc;
+    try {
+      const vault = makeMemoryVault();
+      await bindings.saveBindings(vault, [{ id: "acme/old:Site", repo: "acme/old", folder: "Site" }]);
+      let revealed = null;
+      const fakeLeaf = { view: null };
+      let viewRenders = 0;
+      const listeners = new Map();
+      const app = {
+        vault,
+        workspace: {
+          on: (evt, cb) => {
+            if (!listeners.has(evt)) listeners.set(evt, []);
+            listeners.get(evt).push(cb);
+            return { evt, cb };
+          },
+          trigger: () => {},
+          getLeavesOfType: () => [fakeLeaf],
+          revealLeaf: async leaf => { revealed = leaf; },
+        },
+        plugins: { plugins: { "orbit-personal": { settings: { language: "en" } } } },
+      };
+
+      const plugin = new OrbitProjectsPlugin(app, { id: "orbit-projects", dir: ".obsidian/plugins/orbit-projects" });
+      plugin.registerView = () => {};
+      plugin.addCommand = () => {};
+      const view = new viewMod.ProjectsView({ app }, plugin);
+      view.contentEl = env.doc.createElement("div");
+      const origRender = view.render.bind(view);
+      view.render = () => { viewRenders++; origRender(); };
+      fakeLeaf.view = view;
+      await view.onOpen();
+      assert.equal(view.activeRepo, "");
+
+      await plugin.onload();
+      assert.ok(viewRenders >= 2, "onload must refresh open views after loading bindings");
+      assert.equal(view.activeRepo, "acme/old", "render must auto-sync activeRepo to first bound project");
+
+      await plugin.open({ repo: "acme/old" });
+      assert.equal(revealed, fakeLeaf, "open() must reveal reused leaf");
+
+      const updated = await plugin.bindProject({
+        repo: "acme/new",
+        folder: "Site",
+        previousId: "acme/old:Site",
+        previousRepo: "acme/old",
+        previousFolder: "Site",
+      });
+      assert.equal(updated.length, 1);
+      assert.equal(updated[0].repo, "acme/new");
+      assert.equal(view.activeRepo, "acme/new", "render must auto-sync when activeRepo was replaced");
+
+      let saveClick = null;
+      let textCalls = 0;
+      const sp = obs.Setting.prototype;
+      const origSetName = sp.setName;
+      const origAddText = sp.addText;
+      const origAddButton = sp.addButton;
+      sp.setName = function () { return this; };
+      sp.addText = function (cb) {
+        textCalls++;
+        const ctrl = { setValue: () => ctrl, onChange: fn => { if (textCalls === 1) fn("not a repo"); return ctrl; } };
+        cb(ctrl);
+        return this;
+      };
+      sp.addButton = function (cb) {
+        const btn = { setButtonText: () => btn, setCta: () => btn, onClick: fn => { saveClick = fn; return btn; } };
+        cb(btn);
+        return this;
+      };
+      try {
+        const modal = new OrbitProjectsPlugin.BindProjectModal(app, plugin, {});
+        modal.contentEl = env.doc.createElement("div");
+        modal.onOpen();
+        const noticesBefore = obs.notices.length;
+        await saveClick();
+        assert.ok(obs.notices.length > noticesBefore, "BindProjectModal must surface error in Notice");
+      } finally {
+        if (origSetName === undefined) delete sp.setName;
+        else sp.setName = origSetName;
+        if (origAddText === undefined) delete sp.addText;
+        else sp.addText = origAddText;
+        if (origAddButton === undefined) delete sp.addButton;
+        else sp.addButton = origAddButton;
+      }
+
+      const pr1 = { kind: "pr", repo: "acme/new", number: 1, title: "One", state: "open", url: "https://github.com/acme/new/pull/1", body: "B1" };
+      const pr2 = { kind: "pr", repo: "acme/new", number: 2, title: "Two", state: "open", url: "https://github.com/acme/new/pull/2", body: "B2" };
+      plugin.repoCache.set("acme/new", { pulls: [pr1, pr2], issues: [] });
+
+      let resolveSlow;
+      plugin.loadDetail = (_repo, num) => (num === 1
+        ? new Promise(r => { resolveSlow = r; })
+        : Promise.resolve({ comments: [{ id: 2, handle: "u", body: "Fast PR2" }], files: [], checks: [], commits: [] }));
+      const pSlow = view.openItem(pr1);
+      await view.openItem(pr2);
+      resolveSlow({ comments: [{ id: 1, handle: "u", body: "Slow PR1" }], files: [], checks: [], commits: [] });
+      await pSlow;
+      assert.equal(view.selected.number, 2);
+      assert.equal(view.detail.comments[0].body, "Fast PR2");
+
+      const acts = [];
+      plugin.act = async (kind, item, data) => {
+        acts.push({ kind, num: item.number, data });
+        if (kind === "state") {
+          plugin.repoCache.set("acme/new", { pulls: [pr1, { ...pr2, state: data.state }], issues: [] });
+        }
+      };
+      plugin.loadDetail = async () => ({ comments: [{ id: 9, handle: "u", body: "Updated" }], files: [], checks: [], commits: [] });
+      view.renderBody();
+      const reqChangesBtn = [...view.contentEl.querySelectorAll("button")].find(b => b.textContent === "Request changes");
+      const commentInput = view.contentEl.querySelector(".orbit-proj-detail__actions input");
+      const nBefore = obs.notices.length;
+      reqChangesBtn.dispatchEvent(env.event("click"));
+      assert.equal(acts.length, 0, "empty Request changes must be refused");
+      assert.ok(obs.notices.length > nBefore);
+
+      commentInput.value = "Please fix edge case";
+      reqChangesBtn.dispatchEvent(env.event("click"));
+      await new Promise(r => setImmediate(r));
+      assert.equal(acts.length, 1);
+      assert.deepEqual(acts[0].data, { event: "REQUEST_CHANGES", body: "Please fix edge case" });
+
+      const closeBtn = [...view.contentEl.querySelectorAll("button")].find(b => b.textContent === "Close");
+      closeBtn.dispatchEvent(env.event("click"));
+      await new Promise(r => setImmediate(r));
+      await new Promise(r => setImmediate(r));
+      assert.equal(view.selected.state, "closed");
+      assert.ok([...view.contentEl.querySelectorAll("button")].some(b => b.textContent === "Reopen"));
+
+      plugin.onunload();
+
+      let providedLate = 0;
+      let latePlugin;
+      const lateApp = {
+        vault: makeMemoryVault(),
+        workspace: {
+          on: () => ({}),
+          trigger: () => {},
+          getLeavesOfType: () => [{ view: { render: () => latePlugin.onunload() } }],
+        },
+        plugins: { plugins: { "orbit-notify": { api: { provide: () => { providedLate++; return () => {}; } } } } },
+      };
+      latePlugin = new OrbitProjectsPlugin(lateApp, { id: "orbit-projects", dir: ".obsidian/plugins/orbit-projects" });
+      latePlugin.registerView = () => {};
+      latePlugin.addCommand = () => {};
+      await latePlugin.onload();
+      assert.equal(providedLate, 0, "unloading during resolveAuth must not leak notify providers");
+      assert.equal(Boolean(lateApp[Symbol.for("orbit.shared.v1")]?.router?.has?.("projects.openItem")), false);
     } finally {
       globalThis.document = prevDoc;
     }

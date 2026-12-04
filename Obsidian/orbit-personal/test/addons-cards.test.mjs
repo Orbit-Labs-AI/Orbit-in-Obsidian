@@ -30,7 +30,19 @@ Module._resolveFilename = function (req, ...rest) {
   return origRes.call(this, req, ...rest);
 };
 require.cache[cmViewId] = { id: cmViewId, filename: cmViewId, loaded: true, exports: { Decoration: { none: {}, replace: () => ({}), widget: () => ({}) }, ViewPlugin: { fromClass: () => ({}) }, WidgetType: class {} } };
-require.cache[cmStateId] = { id: cmStateId, filename: cmStateId, loaded: true, exports: { RangeSetBuilder: class { add() {} finish() { return {}; } }, StateEffect: { define: () => ({ of: v => ({ is: () => true, value: v }) }) } } };
+require.cache[cmStateId] = {
+  id: cmStateId,
+  filename: cmStateId,
+  loaded: true,
+  exports: {
+    RangeSetBuilder: class {
+      constructor() { this.items = []; }
+      add(from, to, val) { this.items.push({ from, to, val }); }
+      finish() { return { items: this.items }; }
+    },
+    StateEffect: { define: () => ({ of: v => ({ is: () => true, value: v }) }) },
+  },
+};
 const policy = require("../plugins/orbit-tweet-card/src/policy.js");
 const links = require("../plugins/orbit-tweet-card/src/links.js");
 const fetcher = require("../plugins/orbit-tweet-card/src/fetch.js");
@@ -195,6 +207,7 @@ describe("Orbit Cards (Personal opt-in network add-on)", () => {
       },
     };
     const st = new storeMod.CardStore({ adapter, cachePath: ".obsidian/plugins/orbit-tweet-card/cache.json", limit: 2 });
+    await st.loadFromDisk();
     st.set("https://a.example", { kind: "web", title: "A" });
     st.set("https://b.example", { kind: "web", title: "B" });
     st.get("https://a.example");
@@ -345,5 +358,274 @@ describe("Orbit Cards (Personal opt-in network add-on)", () => {
     } finally {
       env.doc.defaultView.IntersectionObserver = prevIO;
     }
+  });
+
+  it("blocks IPv6 SSRF bypasses, pins resolved IP + SNI against DNS rebinding (P0-8), and handles malformed redirect / aborted gzip (P0-6)", async () => {
+    for (const badIp of [
+      "::",
+      "::0",
+      "::1",
+      "0::1",
+      "0:0:0:0:0:0:0:1",
+      "0:0:0:0:0:ffff:7f00:1",
+      "0:0:0:0:0:ffff:127.0.0.1",
+      "0:0:0:0:0:ffff:c612:1",
+      "::7f00:1",
+      "::127.0.0.1",
+      "64:ff9b::7f00:1",
+      "64:ff9b::127.0.0.1",
+      "64:ff9b:1::1",
+      "fc00::1",
+      "fd12:3456::1",
+      "fe80::1",
+      "fec0::1",
+      "ff02::1",
+      "2001:db8::1",
+      "2001:0000:4136::1",
+      "2002:7f00:0001::1",
+      "2002:c612:0001::1",
+      "not::valid::ipv6",
+    ]) {
+      assert.equal(policy.isBlockedIp(badIp), true, `Must block IPv6 ${badIp}`);
+    }
+    assert.equal(policy.isBlockedIp("2606:2800:220:1:248:1893:25c8:1946"), false);
+    assert.equal(policy.isBlockedIp("2002:5db8:d822::1"), false);
+    assert.equal(policy.isBlockedIp("::ffff:93.184.216.34"), false);
+
+    let capturedOpts = null;
+    const pinnedRes = await fetcher.fetchSafeStream("https://example.com/pin", {
+      lookup: async () => [{ address: "93.184.216.34", family: 4 }],
+      requestImpl: (_u, opts, cb) => {
+        capturedOpts = opts;
+        const req = new EventEmitter();
+        req.destroy = () => {};
+        req.end = () => {
+          setImmediate(() => {
+            const res = new PassThrough();
+            res.statusCode = 200;
+            res.headers = {};
+            cb(res);
+            res.end("ok");
+          });
+        };
+        return req;
+      },
+    });
+    assert.equal(pinnedRes.body, "ok");
+    assert.equal(capturedOpts.servername, "example.com");
+    assert.equal(typeof capturedOpts.lookup, "function");
+    await new Promise((resolve, reject) => {
+      capturedOpts.lookup("example.com", { all: true }, (err, list) => {
+        if (err) reject(err);
+        else {
+          assert.deepEqual(list, [{ address: "93.184.216.34", family: 4 }]);
+          resolve();
+        }
+      });
+    });
+    await new Promise((resolve, reject) => {
+      capturedOpts.lookup("example.com", {}, (err, addr, fam) => {
+        if (err) reject(err);
+        else {
+          assert.equal(addr, "93.184.216.34");
+          assert.equal(fam, 4);
+          resolve();
+        }
+      });
+    });
+
+    await assert.rejects(
+      () => fetcher.fetchSafeStream("https://example.com/bad-redir", {
+        lookup: publicLookup,
+        requestImpl: mockTransport(() => ({ status: 302, headers: { location: "http://[::1" } })),
+      }),
+      /Invalid redirect URL/,
+    );
+
+    const mkGzipAbort = trigger => fetcher.fetchSafeStream("https://example.com/gz", {
+      lookup: publicLookup,
+      requestImpl: (_u, _o, cb) => {
+        const req = new EventEmitter();
+        req.destroy = () => {};
+        req.end = () => {
+          setImmediate(() => {
+            const res = new PassThrough();
+            res.statusCode = 200;
+            res.headers = { "content-encoding": "gzip" };
+            cb(res);
+            trigger(res);
+          });
+        };
+        return req;
+      },
+    });
+    await assert.rejects(() => mkGzipAbort(res => res.emit("error", new Error("ECONNRESET"))), /ECONNRESET/);
+    await assert.rejects(() => mkGzipAbort(res => res.emit("aborted")), /aborted/i);
+  });
+
+  it("guards P0-10 cache.json on early unload, P1-3 github kind/JSON/decodeHtml, P1-4 resize/source-mode/fences, and P2-3 relabel/refresh", async () => {
+    const existingCache = JSON.stringify({ schema: 1, entries: [["https://saved.example", { card: { kind: "web", title: "Saved" }, fetched: 1 }]] });
+    let resolveRead;
+    let writes = 0;
+    const files = new Map([[".obsidian/plugins/orbit-tweet-card/cache.json", existingCache]]);
+    const slowAdapter = {
+      exists: async p => files.has(p),
+      read: () => new Promise(r => { resolveRead = r; }),
+      write: async (p, content) => { writes++; files.set(p, content); },
+    };
+    const earlyApp = {
+      vault: { adapter: slowAdapter },
+      workspace: { on: () => ({}), iterateAllLeaves: () => {} },
+      plugins: { plugins: {} },
+    };
+    const earlyPlugin = new OrbitCardsPlugin(earlyApp, { id: "orbit-tweet-card", dir: ".obsidian/plugins/orbit-tweet-card" });
+    earlyPlugin.registerEditorExtension = () => {};
+    earlyPlugin.registerMarkdownPostProcessor = () => {};
+    earlyPlugin.addCommand = c => c;
+    const loadJob = earlyPlugin.onload();
+    earlyPlugin.onunload();
+    await earlyPlugin.store.saveToDisk();
+    assert.equal(writes, 0, "unloading before loadFromDisk completes must never overwrite cache.json");
+    assert.equal(files.get(".obsidian/plugins/orbit-tweet-card/cache.json"), existingCache);
+    resolveRead(existingCache);
+    await loadJob;
+    assert.equal(writes, 0);
+
+    const ghDelegated = await fetcher.fetchGitHubCard(
+      { kind: "github", repo: "acme/app", itemKind: "pr", number: 9, url: "https://github.com/acme/app/pull/9" },
+      {
+        projectsApi: {
+          connected: () => true,
+          lookup: () => ({ kind: "pr", repo: "acme/app", number: 9, title: "Fix", body: "Detailed body", state: "open", handle: "dev" }),
+        },
+      },
+    );
+    assert.equal(ghDelegated.card.kind, "github");
+    assert.equal(ghDelegated.card.description, "Detailed body");
+
+    await assert.rejects(
+      () => fetcher.fetchGitHubCard(
+        { kind: "github", repo: "acme/app", itemKind: "issue", number: 2, url: "https://github.com/acme/app/issues/2" },
+        { lookup: publicLookup, requestImpl: mockTransport(() => ({ status: 200, body: "<html>bad</html>" })) },
+      ),
+      /invalid JSON/i,
+    );
+    await assert.rejects(
+      () => fetcher.fetchXCard(
+        { kind: "x", id: "123", handle: "u", url: "https://x.com/u/status/123" },
+        {
+          lookup: publicLookup,
+          requestImpl: mockTransport(u => (u.includes("syndication")
+            ? { status: 429, body: "{}" }
+            : { status: 200, body: "<html>gateway</html>" })),
+        },
+      ),
+      /invalid JSON/i,
+    );
+    assert.equal(fetcher.decodeHtml("&amp;#x41; &amp;lt; &#x41;"), "&#x41; &lt; A");
+
+    const env = renderEnv();
+    const host = env.doc.createElement("div");
+    let resizeCalls = 0;
+    const cardOk = { state: "ok", card: { kind: "web", url: "https://example.com", title: "T", site: "example.com" } };
+    renderMod.renderCard(host, cardOk, { url: "https://example.com", width: 400, lang: "en", onResize: () => { resizeCalls++; } });
+    host.getBoundingClientRect = () => ({ width: 400 });
+    const handle = host.querySelector(".orbit-card__resize");
+    handle.dispatchEvent(Object.assign(env.event("pointerdown"), { clientX: 50 }));
+    env.doc.defaultView.dispatchEvent(env.event("blur"));
+    env.doc.dispatchEvent(Object.assign(env.event("pointerup"), { clientX: 120 }));
+    assert.equal(resizeCalls, 0, "win.blur must cancel drag and detach listeners");
+
+    handle.dispatchEvent(Object.assign(env.event("pointerdown"), { clientX: 50 }));
+    renderMod.renderCard(host, cardOk, { url: "https://example.com", width: 400, lang: "en", onResize: () => { resizeCalls++; } });
+    env.doc.dispatchEvent(Object.assign(env.event("pointerup"), { clientX: 120 }));
+    assert.equal(resizeCalls, 0, "re-rendering host mid-drag must clean up old listeners");
+
+    const obs = require("obsidian");
+    const fakeField = Symbol("livePreview");
+    obs.editorLivePreviewField = fakeField;
+    try {
+      const textLines = [
+        '[Top](https://example.com/1 "card")',
+        "```markdown",
+        '[InsideBacktick](https://example.com/2 "card")',
+        "```",
+        "~~~",
+        "https://x.com/u/status/12345",
+        "~~~",
+        '[After](https://example.com/3 "card")',
+      ];
+      let offset = 0;
+      const lineObjs = textLines.map((text, idx) => {
+        const from = offset;
+        const to = from + text.length;
+        offset = to + 1;
+        return { number: idx + 1, from, to, text };
+      });
+      const makeView = live => ({
+        visibleRanges: [{ from: 0, to: lineObjs[lineObjs.length - 1].to }],
+        state: {
+          field: f => (f === fakeField ? live : undefined),
+          selection: { ranges: [] },
+          doc: {
+            lines: lineObjs.length,
+            line: n => lineObjs[n - 1],
+            lineAt: pos => lineObjs.find(l => pos >= l.from && pos <= l.to) || lineObjs[lineObjs.length - 1],
+          },
+        },
+      });
+      const sourceDeco = OrbitCardsPlugin.buildDecorations({ epoch: 0 }, makeView(false));
+      assert.equal(sourceDeco.items.length, 0, "Source Mode must not render card decorations");
+      const liveDeco = OrbitCardsPlugin.buildDecorations({ epoch: 0 }, makeView(true));
+      assert.equal(liveDeco.items.length, 4, "Only lines outside ``` and ~~~ fences may decorate (2 cards x 2 decorations)");
+    } finally {
+      delete obs.editorLivePreviewField;
+    }
+
+    obs.notices.length = 0;
+    const listeners = new Map();
+    let lang = "zh-CN";
+    let leafDispatches = 0;
+    const cmds = [];
+    const noteFiles = new Map([["a.md", '[A](https://example.com/a "card")']]);
+    const p2App = {
+      vault: {
+        adapter: { exists: async () => false, read: async () => "", write: async () => {} },
+        getAbstractFileByPath: p => (noteFiles.has(p) ? { path: p } : null),
+        cachedRead: async f => noteFiles.get(f.path),
+      },
+      workspace: {
+        on: (evt, cb) => {
+          if (!listeners.has(evt)) listeners.set(evt, []);
+          listeners.get(evt).push(cb);
+          return { evt, cb };
+        },
+        iterateAllLeaves: fn => fn({ view: { editor: { cm: { dispatch: () => { leafDispatches++; } } } } }),
+      },
+      plugins: { plugins: { "orbit-personal": { settings: { get language() { return lang; } } } } },
+    };
+    const p2 = new OrbitCardsPlugin(p2App, { id: "orbit-tweet-card", dir: ".obsidian/plugins/orbit-tweet-card" });
+    p2.registerEditorExtension = () => {};
+    p2.registerMarkdownPostProcessor = () => {};
+    p2.addCommand = cmd => {
+      const reg = { ...cmd, name: `Orbit Cards: ${cmd.name}` };
+      cmds.push(reg);
+      return reg;
+    };
+    await p2.onload();
+    assert.equal(cmds[2].name, "Orbit Cards: 切换卡片离线模式");
+    lang = "en";
+    for (const cb of listeners.get("orbit-language:changed") || []) cb();
+    assert.equal(cmds[2].name, "Orbit Cards: Toggle cards offline mode");
+    cmds[2].callback();
+    assert.match(obs.notices[obs.notices.length - 1], /^Toggle cards offline mode:/);
+
+    const beforeDispatches = leafDispatches;
+    await p2.api.request({ operation: "cards.refresh", args: { url: "https://example.com/a" } });
+    assert.ok(leafDispatches > beforeDispatches, "cards.refresh by url must refresh open views");
+    const beforePathDispatches = leafDispatches;
+    await p2.api.request({ operation: "cards.refresh", args: { path: "a.md" } });
+    assert.ok(leafDispatches > beforePathDispatches, "cards.refresh by path must refresh open views");
+    p2.onunload();
   });
 });
