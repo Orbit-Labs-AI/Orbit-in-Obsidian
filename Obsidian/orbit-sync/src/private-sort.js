@@ -1,101 +1,63 @@
 "use strict";
 
-const SYSTEM_NAMES = new Set([".ds_store", "thumbs.db", "desktop.ini", "icon\r"]);
-const SYSTEM_FOLDER = "__pycache__";
-const EDITOR = /^(?:~\$.*|\.~lock\..*#|.*\.(?:swp|swo|swx|tmp))$/i;
-const SECRET = /^(?:\.env(?:\..+)?|.+\.(?:pem|key))$/i;
-const SECRET_EXAMPLE = ".env.example";
+const SYSTEM_NAMES = new Set([".ds_store", "thumbs.db", "desktop.ini", "icon\r"]), SYSTEM_FOLDER = "__pycache__";
+const EDITOR = /^(?:~\$.*|\.~lock\..*#|.*\.(?:swp|swo|swx|tmp))$/i, SECRET = /^(?:\.env(?:\..+)?|.+\.(?:pem|key))$/i;
 const PRIVATE_HIDDEN = new Set([".private-originals"]);
-const DEPENDENCIES = new Set([
-  "node_modules", "bower_components", "jspm_packages", "vendor",
-  "venv", "virtualenv",
-  "target", "dist", "build", "out",
-  "pods", "carthage",
-]);
+const DEPENDENCIES = new Set(["node_modules", "bower_components", "jspm_packages", "vendor", "venv", "virtualenv", "target", "dist", "build", "out", "pods", "carthage"]);
 const ENV_MARKERS = new Set([".git", "pyvenv.cfg", "cachedir.tag", "cargo.toml"]);
-const KEYNOTE_MIN_BYTES = 65536;
-const CONFLICT_LIST = "conflict-files-obsidian-git.md";
-const ARCHIVE = "archive";
-const PRIVATE_FALLBACK = "私有";
-const MOVES_LOG = "orbit-sync/private-moves.jsonl";
-const RETRY_MS = 5 * 60000;
-const RETRY_STEPS = [5 * 60000, 15 * 60000, 60 * 60000, 24 * 60 * 60000];
-
-const nfc = value => String(value).normalize("NFC");
-const pathKey = value => nfc(value).toLowerCase();
+const KEYNOTE_MIN_BYTES = 65536, MOVES_LOG = "orbit-sync/private-moves.jsonl", PRIVATE_FALLBACK = "私有";
+const RETRY_MS = 5 * 60000, RETRY_STEPS = [5 * 60000, 15 * 60000, 60 * 60000, 24 * 60 * 60000];
+const nfc = v => String(v).normalize("NFC"), pathKey = v => nfc(v).toLowerCase();
+const blockedPart = p => DEPENDENCIES.has(p.toLowerCase()) || (p.startsWith(".") && !PRIVATE_HIDDEN.has(p));
 
 function kindOf(path) {
   if (String(path).endsWith("/")) return "stay";
-  const parts = String(path).split("/"), name = parts.pop(), folders = parts;
-  const lower = name.toLowerCase();
-  if (folders.some(part => DEPENDENCIES.has(part.toLowerCase()))) return "stay";
-  if (folders.some(part => part.startsWith(".") && !PRIVATE_HIDDEN.has(part))) return "stay";
-  if (folders.includes(SYSTEM_FOLDER) || SYSTEM_NAMES.has(lower) || lower.endsWith(".pyc")) return "system";
-  if (path === CONFLICT_LIST || EDITOR.test(name)) return "stay";
-  if (SECRET.test(name) && lower !== SECRET_EXAMPLE) return "secret";
-  if (name.startsWith(".") && !PRIVATE_HIDDEN.has(name)) return "stay";
-  return "move";
+  const parts = String(path).split("/"), name = parts.pop(), lower = name.toLowerCase();
+  if (parts.some(blockedPart)) return "stay";
+  if (parts.includes(SYSTEM_FOLDER) || SYSTEM_NAMES.has(lower) || lower.endsWith(".pyc")) return "system";
+  if (path === "conflict-files-obsidian-git.md" || EDITOR.test(name)) return "stay";
+  if (SECRET.test(name) && lower !== ".env.example") return "secret";
+  return name.startsWith(".") && !PRIVATE_HIDDEN.has(name) ? "stay" : "move";
 }
 
-function isProtectedDir(relDir) {
-  const parts = String(relDir).replace(/\/+$/, "").split("/").filter(Boolean);
-  return parts.some(part => DEPENDENCIES.has(part.toLowerCase()) || (part.startsWith(".") && !PRIVATE_HIDDEN.has(part)));
-}
-
-function hasEnvMarker(names) {
-  return Array.isArray(names) && names.some(name => ENV_MARKERS.has(String(name).toLowerCase()));
-}
+const isProtectedDir = dir => String(dir).replace(/\/+$/, "").split("/").filter(Boolean).some(blockedPart);
+const hasEnvMarker = names => Array.isArray(names) && names.some(n => ENV_MARKERS.has(String(n).toLowerCase()));
 
 function companionLocked(fileName, siblingNames) {
-  const lower = String(fileName).toLowerCase();
-  const dot = lower.lastIndexOf(".");
-  const ext = dot > 0 ? lower.slice(dot) : "";
+  const lower = String(fileName).toLowerCase(), dot = lower.lastIndexOf("."), ext = dot > 0 ? lower.slice(dot) : "";
   for (const raw of siblingNames || []) {
-    const sibling = String(raw).toLowerCase();
-    if (sibling === `.~lock.${lower}#`) return true;
-    if (sibling === `.${lower}.swp` || sibling === `.${lower}.swo` || sibling === `.${lower}.swx`) return true;
-    if (sibling.startsWith("~$")) {
-      const rest = sibling.slice(2);
-      if (rest === lower) return true;
-      if (ext && rest.endsWith(ext) && rest.length >= ext.length + 3 && lower.endsWith(rest)) return true;
+    const s = String(raw).toLowerCase();
+    if (s === `.~lock.${lower}#` || s === `.${lower}.swp` || s === `.${lower}.swo` || s === `.${lower}.swx`) return true;
+    if (s.startsWith("~$")) {
+      const rest = s.slice(2);
+      if (rest === lower || (ext && rest.endsWith(ext) && rest.length >= ext.length + 3 && lower.endsWith(rest))) return true;
     }
   }
   return false;
 }
 
-function isZip(bytes) { return Boolean(bytes) && bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04; }
+const isZip = b => Boolean(b) && b.length >= 4 && b[0] === 0x50 && b[1] === 0x4b && b[2] === 0x03 && b[3] === 0x04;
+const topLevelNames = (names, pf) => { const own = pathKey(pf); return names.filter(n => typeof n === "string" && n && !n.startsWith(".") && n.toLowerCase() !== "archive" && pathKey(n) !== own); };
 
-function topLevelNames(names, privateFolder) {
-  const own = pathKey(privateFolder);
-  return names.filter(name => typeof name === "string" && name && !name.startsWith(".") && name.toLowerCase() !== ARCHIVE && pathKey(name) !== own);
-}
-
-async function destination(path, privateFolder, taken) {
+async function destination(path, pf, taken) {
   const rel = String(path).replace(/\/$/, ""), cut = rel.lastIndexOf("/");
   const folder = cut >= 0 ? rel.slice(0, cut) : "", name = rel.slice(cut + 1), dot = name.lastIndexOf(".");
   const [stem, suffix] = path.endsWith("/") || name.startsWith(".") || dot <= 0 ? [name, ""] : [name.slice(0, dot), name.slice(dot)];
-  const base = folder ? `${privateFolder}/${folder}/` : `${privateFolder}/`;
-  for (let number = 1; number < 10000; number += 1) {
-    const candidate = base + (number === 1 ? name : `${stem} (${number})${suffix}`);
-    if (!(await taken(candidate))) return candidate;
-  }
+  const base = folder ? `${pf}/${folder}/` : `${pf}/`;
+  for (let n = 1; n < 10000; n++) { const c = base + (n === 1 ? name : `${stem} (${n})${suffix}`); if (!(await taken(c))) return c; }
   throw Object.assign(new Error("no free name"), { code: "ENAMES" });
 }
 
 function candidateFolders(paths) {
   const folders = new Set();
-  for (const path of paths) {
-    const parts = String(path).replace(/\/$/, "").split("/");
-    if (!String(path).endsWith("/")) parts.pop();
-    for (let depth = 1; depth <= parts.length; depth += 1) folders.add(parts.slice(0, depth).join("/"));
+  for (const p of paths) {
+    const parts = String(p).replace(/\/$/, "").split("/");
+    if (!String(p).endsWith("/")) parts.pop();
+    for (let d = 1; d <= parts.length; d++) folders.add(parts.slice(0, d).join("/"));
   }
-  const depth = folder => folder.split("/").length;
+  const depth = f => f.split("/").length;
   return [...folders].sort((a, b) => depth(b) - depth(a) || (a < b ? -1 : a > b ? 1 : 0));
 }
 
-function topmost(folders) {
-  const chosen = new Set(folders);
-  return folders.filter(folder => !chosen.has(folder.slice(0, Math.max(0, folder.lastIndexOf("/"))))).sort();
-}
-
+const topmost = folders => { const s = new Set(folders); return folders.filter(f => !s.has(f.slice(0, Math.max(0, f.lastIndexOf("/"))))).sort(); };
 module.exports = { SYSTEM_NAMES, SYSTEM_FOLDER, KEYNOTE_MIN_BYTES, MOVES_LOG, PRIVATE_FALLBACK, RETRY_MS, RETRY_STEPS, nfc, pathKey, kindOf, isProtectedDir, hasEnvMarker, companionLocked, isZip, topLevelNames, destination, candidateFolders, topmost };
