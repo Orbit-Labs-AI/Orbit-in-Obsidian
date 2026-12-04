@@ -13,7 +13,7 @@ function transfer() {
 function sortable(f, onMove) {
   const host = f.doc.createElement("div");
   f.doc.body.appendChild(host);
-  const list = f.uiModule.sortableList(f.plugin, host, { rows: ["a", "b", "c", "d"].map(id => ({ id, title: `Row ${id}` })), onMove, run: (label, action) => action() });
+  const list = f.modalsModule.sortableList(f.plugin, host, { rows: ["a", "b", "c", "d"].map(id => ({ id, title: `Row ${id}` })), onMove, run: (label, action) => action() });
   const rows = list.querySelectorAll(".orbit-ui-list-row");
   rows.forEach((row, index) => {
     row.offsetTop = index * 40;
