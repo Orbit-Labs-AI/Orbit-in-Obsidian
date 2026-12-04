@@ -433,12 +433,10 @@ class CommentsCorePlugin extends Plugin {
     clearTimeout(this.flashTimer);
     this.flashTimer = setTimeout(() => { this.flashTimer = null; if (this.active) for (const redraw of this.readingRefresh || []) redraw(); }, FLASH_MS + FLASH_SETTLE_MS);
   }
-  passageMarkdown(anchor) {
-    if (anchor?.kind !== "range") return "";
-    const snapshot = this.sourceSnapshots.get(anchor.path);
-    const { quoteMarkdown } = require("../collab/excerpt");
-    if (snapshot && snapshot.hash === anchor.documentHash && snapshot.text.slice(anchor.from, anchor.to) === anchor.quote) return quoteMarkdown(snapshot.text, anchor.from, anchor.to) || anchor.quote;
-    return quoteMarkdown(anchor.quote, 0, anchor.quote.length) || anchor.quote;
+  passageMarkdown(anchor) { return this.passageQuote(anchor).markdown; }
+  passageQuote(anchor, location = null) {
+    if (anchor?.kind !== "range") return { markdown: "", full: "", source: "none" };
+    return require("./quote-text").anchorQuote(anchor, this.sourceSnapshots.get(anchor.path), location);
   }
   hasBoard() {
     const board = this.app.plugins?.plugins?.["orbit-board"]?.api;

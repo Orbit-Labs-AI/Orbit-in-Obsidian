@@ -1,6 +1,6 @@
 "use strict";
 
-const { ItemView, MarkdownView, setIcon } = require("obsidian");
+const { Component, ItemView, MarkdownView, setIcon } = require("obsidian");
 const { eventsOf } = require("./edition");
 const { t } = require("../runtime/i18n");
 const { nextFrame } = require("../runtime/frame");
@@ -14,7 +14,8 @@ const STATE_TONES = Object.freeze({ open: "accent", resolved: "green", detached:
 const STATE_LABELS = Object.freeze({ open: "Unresolved", resolved: "Resolved", detached: "Detached", moved: "Passage moved" });
 const { BLOCK_LABELS } = require("./block-labels");
 const discussion = () => require("./discussion");
-const liveMarkdown = (...args) => require("../collab/comment-render").liveMarkdown(...args);
+const quoteFold = () => require("./quote-fold");
+const quoteText = () => require("./quote-text");
 const agentTags = () => require("../collab/agent-tags");
 const documentState = () => require("../collab/document-state");
 const windowed = () => require("../ui/windowed-list");
@@ -36,15 +37,6 @@ function stateOf(thread) {
   return thread.anchor.status === "moved" ? "moved" : "open";
 }
 
-function displayMarkdown(plugin, thread, shown) {
-  const { quoteMarkdown } = require("../collab/excerpt"), anchor = thread.anchor || {};
-  try {
-    const snapshot = plugin?.sourceSnapshots?.get?.(thread.path);
-    if (snapshot && shown === anchor.quote && Number.isInteger(anchor.from) && Number.isInteger(anchor.to) && snapshot.text.slice(anchor.from, anchor.to) === shown) return quoteMarkdown(snapshot.text, anchor.from, anchor.to) || shown;
-    return quoteMarkdown(shown, 0, shown.length) || shown;
-  } catch { return shown; }
-}
-
 function placeOf(thread) {
   if (thread.anchor.mode === "document") return -1;
   if (Number.isInteger(thread.anchor.from)) return thread.anchor.from;
@@ -57,6 +49,7 @@ class CommentsSidebarView extends ItemView {
     super(leaf);
     this.plugin = plugin; this.path = ""; this.state = "open"; this.flags = new Set(); this.text = ""; this.threads = []; this.shown = [];
     this.cards = new Map(); this.revision = ""; this.timer = null; this.loading = 0; this.drawn = 0; this.focusId = ""; this.visible = false;
+    this.openQuotes = new Set(); this.readText = null;
   }
   getViewType() { return SIDEBAR_VIEW; }
   getDisplayText() { return t("Comments"); }
@@ -71,17 +64,18 @@ class CommentsSidebarView extends ItemView {
     this.addButton.dataset.action = "comment";
     this.structureButton = kit.iconButton(bar.end, { icon: "box-select", label: t("Comment on a structure"), size: "small", onClick: () => { void this.plugin.run(() => this.plugin.startStructureMode(this.plugin.lastMarkdown || undefined)); } });
     this.structureButton.dataset.action = "structure";
-    const filters = node(root, "div", "orbit-comments-sidebar-filters");
-    this.stateControl = kit.segmented(filters, { label: t("Filter"), value: this.state, options: [{ id: "open", label: t("Unresolved") }, { id: "resolved", label: t("Resolved") }, { id: "all", label: t("All") }], onChange: id => { this.state = id; if (id !== "open" && !this.thawed?.has(this.path)) { this.revision = ""; void this.reload(); } else this.render(); } });
+    const filters = this.filterBar = kit.toolbar(root, {});
+    filters.el.classList.add("orbit-comments-sidebar-filters");
+    this.stateControl = kit.segmented(filters.start, { label: t("Filter"), value: this.state, options: [{ id: "open", label: t("Unresolved") }, { id: "resolved", label: t("Resolved") }, { id: "all", label: t("All") }], onChange: id => { this.state = id; if (id !== "open" && !this.thawed?.has(this.path)) { this.revision = ""; void this.reload(); } else this.render(); } });
     this.stateControl.el.dataset.group = "state";
-    const chips = node(filters, "div", "orbit-comments-sidebar-chips");
-    chips.setAttribute("role", "group"); chips.setAttribute("aria-label", t("Show only"));
+    const chips = node(filters.end, "div", "orbit-comments-sidebar-chips");
+    chips.setAttribute("role", "group"); chips.setAttribute("aria-label", t("Show only")); chips.dataset.fold = "1";
     this.flagButtons = new Map();
     for (const [id, label, icon] of [["mine", "Mine", "user"], ["agents", "Agents", "bot"], ["detached", "Detached", "unlink"]]) {
       const button = kit.iconButton(chips, { icon, label: t(label), size: "small", pressed: false, onClick: () => { if (this.flags.has(id)) this.flags.delete(id); else this.flags.add(id); button.setAttribute("aria-pressed", String(this.flags.has(id))); this.render(); } });
       button.title = t(label); button.dataset.filter = id; this.flagButtons.set(id, button);
     }
-    const search = this.searchBox = kit.search(filters, { placeholder: t("Search comments"), onInput: value => { this.text = String(value || "").trim().toLowerCase(); this.render(); }, delay: 120 });
+    const search = this.searchBox = kit.search(filters.end, { placeholder: t("Search comments"), onInput: value => { this.text = String(value || "").trim().toLowerCase(); this.render(); }, delay: 120 });
     (search.el || search).classList?.add("orbit-comments-sidebar-search");
     this.status = node(root, "p", "orbit-comments-sidebar-status"); this.status.setAttribute("role", "status");
     this.list = node(root, "div", "orbit-comments-sidebar-list"); this.list.setAttribute("role", "list"); this.list.setAttribute("aria-label", t("Comments"));
@@ -99,7 +93,7 @@ class CommentsSidebarView extends ItemView {
     clearTimeout(this.timer); this.timer = null;
     this.observer?.disconnect(); this.observer = null;
     for (const card of this.cards.values()) card.dispose();
-    this.cards.clear(); this.more?.dispose?.(); this.bar?.destroy?.(); this.searchBox?.destroy?.();
+    this.cards.clear(); this.more?.dispose?.(); this.bar?.destroy?.(); this.filterBar?.destroy?.(); this.searchBox?.destroy?.();
     this.plugin.sidebarVisibility?.(this);
   }
   isShown() { return Boolean(this.contentEl?.isConnected) && leafVisible(this) && this.contentEl.clientWidth > 0; }
@@ -123,11 +117,23 @@ class CommentsSidebarView extends ItemView {
     catch (error) { if (ticket === this.loading) this.showStatus(error?.message || "The comments could not be read."); return; }
     if (ticket !== this.loading || path !== this.path) return;
     if (thaw) (this.thawed ||= new Set()).add(path);
+    if (typeof this.plugin?.sourceSnapshots?.get?.(path)?.text !== "string") {
+      let text = null;
+      try { const file = this.app.vault.getAbstractFileByPath(path); text = file && typeof this.app.vault.cachedRead === "function" ? await this.app.vault.cachedRead(file) : null; } catch { text = null; }
+      if (ticket !== this.loading || path !== this.path) return;
+      this.readText = typeof text === "string" ? { path, text } : null;
+    }
     this.revision = revision; this.threads = threads.sort((a, b) => placeOf(a) - placeOf(b) || String(a.createdAt).localeCompare(String(b.createdAt)));
     this.render();
     this.applyWanted();
   }
   showStatus(text) { this.status.textContent = text ? t(text) : ""; this.status.hidden = !text; }
+  noteText() {
+    const snapshot = this.plugin?.sourceSnapshots?.get?.(this.path);
+    if (typeof snapshot?.text === "string") return snapshot.text;
+    return this.readText?.path === this.path ? this.readText.text : null;
+  }
+  quoteToggled(id, open) { if (open) this.openQuotes.add(id); else this.openQuotes.delete(id); }
   matches(thread, actor) {
     const state = stateOf(thread);
     if (this.state === "open" && thread.state !== "open") return false;
@@ -223,11 +229,15 @@ class CommentsSidebarView extends ItemView {
   markFocus() { for (const [id, card] of this.cards) { const on = id === this.focusId; card.el.classList.toggle("is-active", on); if (on) card.el.setAttribute("aria-current", "true"); else card.el.removeAttribute("aria-current"); } }
 }
 
+let cardSerial = 0;
+
 class SidebarCard {
   constructor(view, id) {
     this.view = view; this.id = id; this.key = "";
+    this.owner = view.addChild(new Component());
     const el = this.el = view.list.ownerDocument.createElement("article");
     el.className = "orbit-comments-card"; el.dataset.topicId = id; el.setAttribute("role", "listitem"); el.tabIndex = 0;
+    this.name = node(el, "span", "orbit-comments-sr"); this.name.id = `orbit-comments-card-${++cardSerial}`; el.setAttribute("aria-labelledby", this.name.id);
     this.top = node(el, "div", "orbit-comments-card-top");
     this.quote = node(el, "div", "orbit-comments-card-quote orbit-ui-markdown");
     this.thread = node(el, "div", "orbit-comments-card-thread");
@@ -260,7 +270,8 @@ class SidebarCard {
     const resolveLabel = this.resolveButton.querySelector(".orbit-ui-btn-label");
     if (resolveLabel) resolveLabel.textContent = t(resolved ? "Reopen" : "Mark as resolved");
     this.resolveButton.setAttribute("aria-label", t(resolved ? "Reopen" : "Mark as resolved"));
-    const key = JSON.stringify([state, thread.anchor.quote, thread.anchor.original, thread.anchor.headings, thread.anchor.startLine, thread.anchor.endLine, thread.anchor.fallback, root?.authors, root?.agent, root?.author, root?.createdAt, thread.anchor.mode, documentState().documentStateKey(thread.document || {})]);
+    const quote = quoteText().threadQuote(thread.anchor, this.view.noteText());
+    const key = JSON.stringify([state, quote.markdown, quote.full.length, quote.source, thread.path, thread.anchor.headings, thread.anchor.startLine, thread.anchor.endLine, thread.anchor.fallback, root?.authors, root?.agent, root?.author, root?.createdAt, thread.anchor.mode, documentState().documentStateKey(thread.document || {})]);
     if (key !== this.key) {
       this.key = key;
       this.top.replaceChildren();
@@ -272,22 +283,22 @@ class SidebarCard {
       meta.textContent = parts.join(" · ");
       if (root?.createdAt) { const time = node(this.top, "time", "orbit-comments-card-time"); time.dateTime = root.createdAt; time.textContent = kit.relativeTime(Date.parse(root.createdAt)); time.title = new Date(root.createdAt).toLocaleString(); }
       const shown = thread.anchor.quote || thread.anchor.original;
-      this.quote.hidden = !shown;
-      this.quote.classList.toggle("is-original", !thread.anchor.quote && Boolean(thread.anchor.original));
-      if (shown) {
-        this.preview ||= liveMarkdown(this.view.app, this.view, this.quote, thread.path);
-        this.fold ||= require("./quote-fold").foldQuote(this.quote);
-        void Promise.resolve(this.preview.update(displayMarkdown(this.view.plugin, thread, shown))).then(() => this.fold?.refresh(), () => {});
+      this.quote.hidden = !quote.markdown;
+      this.quote.classList.toggle("is-original", quote.source === "original");
+      if (quote.markdown) {
+        this.quoteView ||= quoteFold().quoteRenderer(this.view.app, this.owner, this.quote, { sourcePath: thread.path, expanded: this.view.openQuotes.has(this.id), onToggle: open => this.view.quoteToggled(this.id, open) });
+        void this.quoteView.update(quote.markdown, quote.full);
       }
       const who = root?.agent ? agentTags().agentTagsLabel(root.agent, root.authors) : discussion().labelOf(members, root?.author || "");
-      this.el.setAttribute("aria-label", [t(STATE_LABELS[state]), who, meta.textContent, shown ? shown.slice(0, 120) : ""].filter(Boolean).join(", "));
+      this.name.textContent = [t(STATE_LABELS[state]), who, meta.textContent, shown ? shown.slice(0, 120) : ""].filter(Boolean).join(", ");
     }
     if (!this.discussion) this.discussion = this.view.plugin.renderDiscussion(this.thread, { owner: this.view, topicKind: "document", topicId: this.id, sourcePath: thread.path, drafts: this.view.plugin.drafts, initiallyOpen: true, collapsed: true, peek: 2, pinRoot: true, foldStyle: "link" });
   }
   dispose() {
     try { if (typeof this.discussion === "function") this.discussion(); else this.discussion?.dispose?.(); } catch {}
-    this.fold?.dispose(); this.fold = null;
-    this.discussion = null; this.preview = null; this.el.remove();
+    this.quoteView = null;
+    try { this.view.removeChild(this.owner); } catch {}
+    this.discussion = null; this.el.remove();
   }
 }
 
