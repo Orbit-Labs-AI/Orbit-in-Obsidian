@@ -6,7 +6,7 @@ All notable changes to Orbit in Obsidian Personal are recorded here. Versions fo
 
 Earlier versions: [0.0.1 to 0.0.8](CHANGELOG-0.0.md). Until 0.1.0 the product was called Orbit Collab, and its Personal edition Orbit Personal.
 
-## Unreleased
+## 0.0.9 — 2026-12-04
 
 Your notes get comments and a history: you and your agents comment on any passage, every note shows its comments in a margin with a button for its history, and the history page lays out every version that Git, Obsidian Sync or File recovery keeps. A short guide opens once in a new vault.
 

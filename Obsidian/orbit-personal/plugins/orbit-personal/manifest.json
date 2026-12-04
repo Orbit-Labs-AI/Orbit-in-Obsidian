@@ -1,7 +1,7 @@
 {
   "id": "orbit-personal",
   "name": "Orbit in Obsidian Personal",
-  "version": "0.0.8",
+  "version": "0.0.9",
   "minAppVersion": "1.5.0",
   "description": "The record service of Orbit in Obsidian Personal: it keeps your tasks, reminders and reviews in the vault. Nothing to set up.",
   "author": "Orbit Labs",
