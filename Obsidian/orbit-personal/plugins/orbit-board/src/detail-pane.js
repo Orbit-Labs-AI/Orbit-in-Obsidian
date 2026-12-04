@@ -154,7 +154,7 @@ const detailPane = {
     this.detailSig = sig;
     if (id && !r) { kit.empty(this.detShell("Task details", null).w, { icon: "circle-alert", text: t("Task unavailable") }); return; }
     const td = u.isTodo(r), wr = snap.canWrite, ed = wr && !td, v = r ? r.values : { ...u.DEF_TASK, rank: u.firstRank(snap.tasks), ...d };
-    const ex = [...(r?.source?.path ? [["file-text", "Open source", () => void this.runTask("Open source", () => u.openSrc(this.plugin, r))]] : []),
+    const ex = [...(u.hasSourceNote(r) ? [["file-text", "Open source", () => void this.runTask("Open source", () => u.openSrc(this.plugin, r))]] : []),
       ...(r ? [["link", "Copy link", () => void this.runTask("Copy link", () => this.copyTaskLink(r))]] : [])];
     const { w, fm, tIn, g } = this.detShell(r ? "Task details" : d.parentId ? "New subtask" : "New task", v.title, "Task title", !wr, ex);
     const stS = sFld(g, "Status", (td ? ["todo", "done"] : [...STATUSES, "archived"]).map(s => [s, u.tCase(s)]), v.archived && !td ? "archived" : v.status || "todo", !wr);
@@ -281,7 +281,21 @@ const detailPane = {
       for (const o of opts) {
         const ch = d.chosenId === o.id, cd = u.el(ol, "div", `ob-opt${ch ? " is-chosen" : ""}`), hd = u.el(cd, "div", "ob-hd");
         u.el(hd, "strong", "").textContent = o.label; kit.el(hd, "span", "orbit-ui-spacer");
-        if (c) this.act(hd, ch ? "Chosen" : "Pick option", async () => { await api.conclude(c.id, o.id, rat.value.trim()); refresh(); }, ch ? "primary" : "quiet");
+        if (c) this.act(hd, ch ? "Chosen" : "Pick option", async () => {
+          await api.update(c.id, {
+            title: tIn.value.trim() || c.title,
+            context: getCtx(),
+            options: opts,
+            chosenId: o.id,
+            status: "settled",
+            rationale: rat.value.trim(),
+            priority: prS.value,
+            revisitAt: rev,
+            links: { tasks: lTs, notes: lNs, choices: d.links?.choices || [] },
+            summary: `settled:${o.id}`,
+          });
+          refresh();
+        }, ch ? "primary" : "quiet");
         kit.iconButton(hd, { icon: "x", label: t("Remove"), size: "small", onClick: () => { opts = opts.filter(x => x.id !== o.id); drawOpts(); } });
         for (const [k, l] of [["pros", "Pros"], ["cons", "Cons"]]) if (o[k]) u.el(cd, "div", "ob-empty").textContent = `${t(l)}: ${o[k]}`;
       }

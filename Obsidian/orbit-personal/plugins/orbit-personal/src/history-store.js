@@ -92,12 +92,17 @@ class HistoryStore {
   }
   query(id = "", limit = 50) {
     return this.locked(async () => {
-      const files = await this.list(), out = [];
-      for (let i = files.length - 1; i >= 0 && out.length < limit; i--) {
-        const lines = await this.readFile(files[i]);
-        for (let j = lines.length - 1; j >= 0 && out.length < limit; j--) {
-          if (!id || lines[j].id === id) out.push(lines[j]);
+      const files = await this.list(), byMonth = new Map(), out = [];
+      for (const f of files) {
+        const m = f.slice(0, f.lastIndexOf("/"));
+        if (!byMonth.has(m)) byMonth.set(m, []);
+        byMonth.get(m).push(f);
+      }
+      for (const month of [...byMonth.keys()].sort().reverse()) {
+        for (const f of byMonth.get(month)) {
+          for (const line of await this.readFile(f)) if (!id || line.id === id) out.push(line);
         }
+        if (out.length >= limit) break;
       }
       return out.sort((a, b) => compareIso(b.at, a.at)).slice(0, limit);
     });

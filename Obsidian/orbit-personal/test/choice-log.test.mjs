@@ -60,4 +60,53 @@ describe("Personal Choice Log (zero banned wording)", () => {
       assert.equal(BANNED.test(value), false, `banned value: ${value}`);
     }
   });
+
+  it("refuses duplicate IDs and invalid conclude option, clears dangling chosenId on option removal, and live-updates orbit-choice code blocks (P1-7)", async () => {
+    const app = memoryApp();
+    const plugin = recordPlugin(app);
+    const svc = new ChoiceService(plugin);
+    await svc.start();
+
+    const created = await svc.create({
+      id: "33333333-3333-4333-8333-333333333333",
+      title: "Pick editor",
+      options: [{ id: "a", label: "Alpha" }, { id: "b", label: "Beta" }],
+    });
+    await assert.rejects(() => svc.create({ id: created.id, title: "Overwrite attempt" }), /already exists|已存在/i);
+    await assert.rejects(() => svc.conclude(created.id, "unsaved-id", "reason"), /does not exist|不存在/i);
+    assert.equal(svc.get(created.id).status, "open");
+
+    await svc.conclude(created.id, "a", "Fast");
+    const updated = await svc.update(created.id, { options: [{ id: "b", label: "Beta" }, { id: "c", label: "Gamma" }] });
+    assert.equal(updated.chosenId, "");
+    assert.equal(updated.status, "open");
+
+    const mkNode = (text = "") => ({
+      text,
+      children: [],
+      empty() { this.children = []; },
+      createDiv(opts = {}) { const n = mkNode(opts.text || ""); this.children.push(n); return n; },
+      createSpan(opts = {}) { const n = mkNode(opts.text || ""); this.children.push(n); return n; },
+      addEventListener() {},
+      allText() { return [this.text, ...this.children.map(c => c.allText())].filter(Boolean).join(" "); },
+    });
+    const host = mkNode();
+    const children = [];
+    const ctx = { addChild: ch => children.push(ch) };
+    const laterId = "44444444-4444-4444-8444-444444444444";
+    svc.renderCodeBlock(JSON.stringify({ id: laterId }), host, ctx);
+    assert.ok(host.allText().includes("unavailable") || host.allText().includes("不可用"));
+    assert.equal(children.length, 1);
+
+    await svc.create({ id: laterId, title: "Live choice", options: [{ id: "x", label: "Option X" }, { id: "y", label: "Option Y" }] });
+    assert.ok(host.allText().includes("Live choice"), "code block refreshes when choice loads/creates");
+
+    await svc.conclude(laterId, "x", "Best fit");
+    assert.ok(host.allText().includes("Option X"), "code block refreshes when choice is concluded");
+
+    children[0].unload();
+    const beforeCount = svc.listeners.size;
+    assert.equal(beforeCount, 0, "unloading MarkdownRenderChild unsubscribes listener");
+    svc.dispose();
+  });
 });

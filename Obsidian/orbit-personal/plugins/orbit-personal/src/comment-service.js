@@ -91,7 +91,7 @@ class CommentService {
   async followed(root, path, raw, location) {
     if (raw === null || root.values.anchor.kind === "document" || (location.status === "attached" && location.exact)) return location;
     let follow = null;
-    try { follow = await (this.follower ||= createAnchorFollower(this.app, { onCaughtUp: () => this.announce({ follow: true }) })).follow(root,
+    try { follow = await (this.follower ||= createAnchorFollower(this.app, { onCaughtUp: () => this.changed({ follow: true }) })).follow(root,
       { path, raw, hash: versionOf(raw).hash });
     } catch {
       return location;
@@ -275,6 +275,11 @@ class CommentService {
     }
     return { ok: true, path: file.path, commentId, location };
   }
-  dispose() { this.disposed = true; this.listeners.clear(); }
+  dispose() {
+    this.disposed = true;
+    this.follower?.dispose?.();
+    this.follower = null;
+    this.listeners.clear();
+  }
 }
 module.exports = { CommentService, OPERATIONS };

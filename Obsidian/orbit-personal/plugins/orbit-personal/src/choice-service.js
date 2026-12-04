@@ -1,5 +1,5 @@
 "use strict";
-const { Notice } = require("obsidian");
+const { Notice, MarkdownRenderChild } = require("obsidian");
 const { t } = require("../../../../orbit-core/runtime/i18n");
 const { place, ensureFolder } = require("../../../core/store-layout");
 const { newId } = require("../../../core/constants");
@@ -118,6 +118,7 @@ class ChoiceService {
       const chosenId = values.chosenId && options.some(o => o.id === values.chosenId) ? values.chosenId : "";
       const now = new Date().toISOString();
       const id = values.id && UUID.test(values.id) ? values.id : newId();
+      if (this.records.has(id)) throw new Error(t("Choice record already exists."));
       const record = {
         schema: 1, id, title, context: String(values.context || "").slice(0, 10000), options,
         chosenId, rationale: String(values.rationale || "").slice(0, 10000),
@@ -128,36 +129,64 @@ class ChoiceService {
       return this.persist(record);
     });
   }
+  updateInternal(cur, patch = {}) {
+    const options = patch.options !== undefined ? normalizeOptions(patch.options) : cur.options;
+    if (options.length < 2) throw new Error(t("Provide at least two options."));
+    const revisitAt = patch.revisitAt !== undefined ? String(patch.revisitAt || "").trim() : cur.revisitAt;
+    if (!validDueDate(revisitAt)) throw new Error(t("Invalid revisit date."));
+    let chosenId;
+    if (patch.chosenId !== undefined) {
+      if (patch.chosenId && !options.some(o => o.id === patch.chosenId)) throw new Error(t("Selected option does not exist."));
+      chosenId = patch.chosenId || "";
+    } else {
+      chosenId = cur.chosenId && options.some(o => o.id === cur.chosenId) ? cur.chosenId : "";
+    }
+    let status;
+    if (patch.status && STATUSES.includes(patch.status)) {
+      status = patch.status === "settled" && !chosenId ? "open" : patch.status;
+    } else if (chosenId && cur.status === "open") {
+      status = "settled";
+    } else if (!chosenId && cur.status === "settled") {
+      status = "open";
+    } else {
+      status = cur.status;
+    }
+    const now = new Date().toISOString();
+    const next = {
+      ...cur,
+      title: patch.title !== undefined ? (clean(patch.title) || cur.title) : cur.title,
+      context: patch.context !== undefined ? String(patch.context || "").slice(0, 10000) : cur.context,
+      options, chosenId,
+      rationale: patch.rationale !== undefined ? String(patch.rationale || "").slice(0, 10000) : cur.rationale,
+      status,
+      priority: patch.priority && PRIORITIES.includes(patch.priority) ? patch.priority : cur.priority,
+      revisitAt,
+      links: patch.links !== undefined ? normalizeLinks(patch.links, cur.links) : cur.links,
+      updatedAt: now,
+      history: [...(cur.history || []).slice(-49), { at: now, type: "updated", summary: patch.summary || Object.keys(patch).join(", ") }],
+      rev: (cur.rev || 1) + 1,
+    };
+    return this.persist(next);
+  }
   update(id, patch = {}) {
     return this.enqueue(async () => {
       const cur = this.records.get(id);
       if (!cur || cur.deleted) throw new Error(t("Choice record no longer exists."));
-      const options = patch.options !== undefined ? normalizeOptions(patch.options) : cur.options;
-      if (options.length < 2) throw new Error(t("Provide at least two options."));
-      const revisitAt = patch.revisitAt !== undefined ? String(patch.revisitAt || "").trim() : cur.revisitAt;
-      if (!validDueDate(revisitAt)) throw new Error(t("Invalid revisit date."));
-      const chosenId = patch.chosenId !== undefined ? (patch.chosenId && options.some(o => o.id === patch.chosenId) ? patch.chosenId : "") : cur.chosenId;
-      const status = patch.status && STATUSES.includes(patch.status) ? patch.status : (chosenId && cur.status === "open" ? "settled" : cur.status);
-      const now = new Date().toISOString();
-      const next = {
-        ...cur,
-        title: patch.title !== undefined ? (clean(patch.title) || cur.title) : cur.title,
-        context: patch.context !== undefined ? String(patch.context || "").slice(0, 10000) : cur.context,
-        options, chosenId,
-        rationale: patch.rationale !== undefined ? String(patch.rationale || "").slice(0, 10000) : cur.rationale,
-        status,
-        priority: patch.priority && PRIORITIES.includes(patch.priority) ? patch.priority : cur.priority,
-        revisitAt,
-        links: patch.links !== undefined ? normalizeLinks(patch.links, cur.links) : cur.links,
-        updatedAt: now,
-        history: [...(cur.history || []).slice(-49), { at: now, type: "updated", summary: patch.summary || Object.keys(patch).join(", ") }],
-        rev: (cur.rev || 1) + 1,
-      };
-      return this.persist(next);
+      return this.updateInternal(cur, patch);
     });
   }
   conclude(id, optionId, rationale = undefined) {
-    return this.update(id, { chosenId: optionId, status: "settled", ...(rationale !== undefined ? { rationale } : {}), summary: `settled:${optionId}` });
+    return this.enqueue(async () => {
+      const cur = this.records.get(id);
+      if (!cur || cur.deleted) throw new Error(t("Choice record no longer exists."));
+      if (!optionId || !cur.options.some(o => o.id === optionId)) throw new Error(t("Selected option does not exist."));
+      return this.updateInternal(cur, {
+        chosenId: optionId,
+        status: "settled",
+        ...(rationale !== undefined ? { rationale } : {}),
+        summary: `settled:${optionId}`,
+      });
+    });
   }
   archive(id, archived = true) {
     const cur = this.get(id);
@@ -190,25 +219,43 @@ class ChoiceService {
       await this.update(r.id, { links: { ...r.links, notes }, summary: `note-moved:${nextPath}` });
     }
   }
-  renderCodeBlock(source, el) {
-    el.empty();
-    const card = el.createDiv({ cls: "orbit-choice-card" });
+  renderCodeBlock(source, el, ctx) {
     let id = "";
-    try { const parsed = JSON.parse(String(source || "").trim()); if (UUID.test(parsed?.id || "")) id = parsed.id; } catch {}
-    const record = id ? this.records.get(id) : null;
-    if (!record || record.deleted) { card.createDiv({ cls: "orbit-ui-meta", text: t("Choice record is unavailable.") }); return; }
-    const head = card.createDiv({ cls: "orbit-choice-card-head" });
-    head.createSpan({ cls: "orbit-ui-chip", text: t(record.status === "settled" ? "Settled" : record.status === "archived" ? "Archived" : "Open") });
-    head.createSpan({ cls: "orbit-choice-card-title", text: record.title });
-    const chosen = record.options.find(o => o.id === record.chosenId);
-    const meta = [chosen
-      ? `${t("Selected")}: ${chosen.label}` : t("{count} options", { count: record.options.length }), record.revisitAt ? `${t("Revisit")}: ${record.revisitAt}` : ""].filter(Boolean).join(" · ");
-    card.createDiv({ cls: "orbit-ui-meta", text: meta });
-    card.addEventListener("click", () => {
-      const router = sharedRouter(this.app);
-      if (router?.has?.("board.openChoice")) void router.open("board.openChoice", { id: record.id });
-      else void this.app.plugins?.plugins?.["orbit-board"]?.api?.openChoice?.(record.id);
-    });
+    try {
+      const parsed = JSON.parse(String(source || "").trim());
+      if (UUID.test(parsed?.id || "")) id = parsed.id;
+    } catch {}
+    const draw = () => {
+      el.empty();
+      const card = el.createDiv({ cls: "orbit-choice-card" });
+      const record = id ? this.records.get(id) : null;
+      if (!record || record.deleted) {
+        card.createDiv({ cls: "orbit-ui-meta", text: t("Choice record is unavailable.") });
+        return;
+      }
+      const head = card.createDiv({ cls: "orbit-choice-card-head" });
+      head.createSpan({ cls: "orbit-ui-chip", text: t(record.status === "settled" ? "Settled" : record.status === "archived" ? "Archived" : "Open") });
+      head.createSpan({ cls: "orbit-choice-card-title", text: record.title });
+      const chosen = record.options.find(o => o.id === record.chosenId);
+      const meta = [
+        chosen ? `${t("Selected")}: ${chosen.label}` : t("{count} options", { count: record.options.length }),
+        record.revisitAt ? `${t("Revisit")}: ${record.revisitAt}` : "",
+      ].filter(Boolean).join(" · ");
+      card.createDiv({ cls: "orbit-ui-meta", text: meta });
+      card.addEventListener("click", () => {
+        const router = sharedRouter(this.app);
+        if (router?.has?.("board.openChoice")) void router.open("board.openChoice", { id: record.id });
+        else void this.app.plugins?.plugins?.["orbit-board"]?.api?.openChoice?.(record.id);
+      });
+    };
+    draw();
+    if (ctx && typeof ctx.addChild === "function" && typeof MarkdownRenderChild === "function") {
+      const child = new MarkdownRenderChild(el);
+      child.register(this.subscribe(ev => {
+        if (!id || !ev?.id || ev.id === id) draw();
+      }));
+      ctx.addChild(child);
+    }
   }
   async insertFromEditor(editor, file) {
     const sel = editor.getSelection?.() || "";

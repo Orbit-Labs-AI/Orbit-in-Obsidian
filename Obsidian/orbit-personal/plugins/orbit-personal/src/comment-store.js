@@ -115,7 +115,7 @@ class CommentStore {
   }
   get adapter() { return this.app.vault.adapter; }
   owns(p) { return typeof p === "string" && p.startsWith(`${place("comments")}/`); }
-  load() { return (this.loading ||= this.readAll().then(() => { this.loaded = true; })); }
+  load() { return (this.loading ||= this.readAll().then(() => { this.loaded = true; }).catch(err => { this.loading = null; throw err; })); }
   indexEvent(event) {
     this.events.set(event.id, event);
     let set = this.byEntity.get(event.entityId);

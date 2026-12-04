@@ -283,7 +283,7 @@ const tasksPanel = {
     const v = r.values, w = snap.canWrite, td = u.isTodo(r), m = (title, icon, action, disabled = false) => ({ title, icon, action, disabled });
     return [
       m("Open details", "panel-right-open", () => this.openTaskPane(r.id)),
-      r.source?.path && m("Open source", "file-text", () => u.openSrc(this.plugin, r)), "separator",
+      u.hasSourceNote(r) && m("Open source", "file-text", () => u.openSrc(this.plugin, r)), "separator",
       m("Add subtask", "list-plus", () => this.openEditor(null, { parentId: r.id }), !w),
       v.parentId && m("Make top-level task", "corner-left-up", () => this.editTask(r, { parentId: "" }, "Make top-level task"), !w || td),
       m("Copy link", "link", () => this.copyTaskLink(r)),
@@ -296,7 +296,7 @@ const tasksPanel = {
     await c.writeText(this.plugin.taskLink(r.id));
     this.showStatus?.(t("Link copied"), "success");
   },
-  openCard(r) { return u.isTodo(r) && r.source?.path ? u.openSrc(this.plugin, r) : this.openTaskPane(r.id); },
+  openCard(r) { return u.isTodo(r) && u.hasSourceNote(r) ? u.openSrc(this.plugin, r) : this.openTaskPane(r.id); },
   runTask(l, fn, c) { return this.plugin.run(l, fn, c, this); },
   openEditor(r, defs = {}) { this.openTaskPane(r?.id || null, defs); },
   dragSource(n, of) {

@@ -12,6 +12,29 @@ const hidden = p => String(p || "").split("/").some(s => s.startsWith("."));
 const isArchivePath = p => String(p || "").split("/").some(s => s.toLowerCase() === "archive");
 const monthStamp = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 
+function safeDestFolder(raw) {
+  if (raw === undefined || raw === null || raw === "") return "";
+  if (typeof raw !== "string") throw new Error(t("Invalid archive folder path."));
+  const trimmed = raw.replace(/\\/g, "/").trim();
+  if (!trimmed || trimmed.startsWith("/") || trimmed.includes("\0")) throw new Error(t("Invalid archive folder path."));
+  const norm = trimmed.replace(/\/+$/, "");
+  if (!norm) throw new Error(t("Invalid archive folder path."));
+  const segs = norm.split("/");
+  if (segs.some(s => !s || s === "." || s === ".." || s.startsWith("."))) throw new Error(t("Invalid archive folder path."));
+  if (inStore(norm) || inStore(`${norm}/x`)) throw new Error(t("Invalid archive folder path."));
+  return norm;
+}
+
+function resolveRelativePath(fromPath, rel) {
+  const base = fromPath.includes("/") ? fromPath.slice(0, fromPath.lastIndexOf("/")).split("/") : [];
+  for (const seg of String(rel || "").replace(/\\/g, "/").split("/")) {
+    if (!seg || seg === ".") continue;
+    if (seg === "..") base.pop();
+    else base.push(seg);
+  }
+  return base.join("/");
+}
+
 function extractTargets(raw) {
   const out = new Set();
   const text = String(raw || "").replace(/```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`/g, "");
@@ -27,21 +50,45 @@ function extractTargets(raw) {
 
 class LifecycleService {
   constructor(plugin) {
-    Object.assign(this, { plugin, app: plugin.app, ops: new Map(), manifest: { schema: 1, updatedAt: "", assets: [] }, timer: null, queue: Promise.resolve(), disposed: false });
+    Object.assign(this, { plugin, app: plugin.app, ops: new Map(), manifest: { schema: 1, updatedAt: "", assets: [] }, loaded: false, timer: null, queue: Promise.resolve(), disposed: false });
   }
   get vault() { return this.app.vault; }
   get adapter() { return this.vault.adapter; }
   enqueue(op) { const run = this.queue.then(op); this.queue = run.catch(() => {}); return run; }
   opsPath() { return `${place("state")}/${OPS_KEY}.json`; }
-  async start() {
+  async ensureLoaded() {
+    if (this.loaded) return;
+    this.loaded = true;
     await this.loadOps();
+    await this.loadManifest();
+  }
+  async loadManifest() {
+    try {
+      if (!await this.adapter.exists(place("attachments"))) return;
+      const raw = JSON.parse(await this.adapter.read(place("attachments")));
+      if (raw && raw.schema === 1 && Array.isArray(raw.assets)) {
+        this.manifest = {
+          schema: 1,
+          updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : "",
+          assets: raw.assets.filter(a => a && typeof a.path === "string"),
+        };
+      }
+    } catch {}
+  }
+  async start() {
+    await this.ensureLoaded();
     if (typeof this.vault?.on === "function") {
       const bump = (f, old) => {
         if (this.disposed) return;
         const paths = [f?.path, old].filter(p => typeof p === "string" && p && !inStore(p) && !hidden(p));
         if (paths.length) this.scheduleRegistry();
       };
-      for (const ev of ["create", "delete", "rename"]) this.plugin.registerEvent?.(this.vault.on(ev, (f, old) => bump(f, ev === "rename" ? old : null)));
+      for (const ev of ["create", "modify", "delete", "rename"]) this.plugin.registerEvent?.(this.vault.on(ev, (f, old) => bump(f, ev === "rename" ? old : null)));
+    }
+    if (typeof this.app.metadataCache?.on === "function") {
+      this.plugin.registerEvent?.(this.app.metadataCache.on("resolved", () => {
+        if (!this.disposed) this.scheduleRegistry();
+      }));
     }
     this.scheduleRegistry(2000);
   }
@@ -110,6 +157,8 @@ class LifecycleService {
     return backlinks;
   }
   async impact({ action = "archive", paths = [] } = {}) {
+    await this.ensureLoaded();
+    if (!this.manifest.updatedAt) await this.scanAttachmentsInternal();
     const targets = this.expandPaths(paths), targetSet = new Set(targets);
     const backlinks = await this.resolveBacklinks(targetSet);
     const tasks = [], choices = [], comments = [];
@@ -143,6 +192,8 @@ class LifecycleService {
   async apply({ action = "archive", paths = [], to = "", dryRun = false } = {}) {
     return this.enqueue(async () => {
       if (!["archive", "delete"].includes(action)) throw new Error(t("Unsupported lifecycle action."));
+      const destFolder = action === "archive" ? safeDestFolder(to) : "";
+      await this.ensureLoaded();
       const plan = await this.impact({ action, paths });
       if (dryRun || !plan.targets.length) return { ...plan, applied: false, moves: [] };
       const moves = [], archivedTasks = [], archivedChoices = [];
@@ -150,7 +201,7 @@ class LifecycleService {
         const file = this.vault.getAbstractFileByPath(p);
         if (!(file instanceof TFile)) continue;
         if (action === "archive") {
-          const dest = await this.freeArchivePath(p, to);
+          const dest = await this.freeArchivePath(p, destFolder);
           await this.moveFile(file, dest);
           moves.push({ from: p, to: dest });
         } else {
@@ -181,36 +232,48 @@ class LifecycleService {
   }
   async restore({ path = "", operationId = "", dryRun = false } = {}) {
     return this.enqueue(async () => {
-      const op = operationId ? this.ops.get(operationId) : [...this.ops.values()].reverse().find(o => o.moves.some(m => m.from === path || m.to === path));
+      await this.ensureLoaded();
+      const op = operationId
+        ? this.ops.get(operationId)
+        : [...this.ops.values()].reverse().find(o => o.action === "archive" && o.moves.some(m => m.from === path || m.to === path));
       if (!op || op.action !== "archive") return { restored: [], applied: false };
       if (dryRun) return { operationId: op.id, restored: op.moves.map(m => ({ from: m.to, to: m.from })), applied: false };
-      const restored = [];
+      const planMoves = [];
       for (const m of op.moves) {
         if (!m.to) continue;
         const file = this.vault.getAbstractFileByPath(m.to);
         if (!(file instanceof TFile)) continue;
+        if (await this.adapter.exists(m.from)) throw new Error(t("Cannot restore because a file already exists at {path}.", { path: m.from }));
+        planMoves.push({ file, m });
+      }
+      if (!planMoves.length) return { operationId: op.id, restored: [], applied: false };
+      const restored = [];
+      for (const { file, m } of planMoves) {
         await this.moveFile(file, m.from);
         restored.push({ from: m.to, to: m.from });
       }
       for (const tid of op.archivedTasks || []) {
         try {
           await this.plugin.workspaceService?.updateTask?.(tid, { archived: false });
-        } catch {
-      } }
+        } catch {}
+      }
       for (const cid of op.archivedChoices || []) { try { await this.plugin.choiceService?.archive?.(cid, false); } catch {} }
       await this.scanAttachmentsInternal();
       this.app.workspace?.trigger?.(EVENT, { restored, operationId: op.id });
-      return { operationId: op.id, restored, applied: true };
+      return { operationId: op.id, restored, applied: restored.length > 0 };
     });
   }
   async scanAttachmentsInternal() {
+    await this.ensureLoaded();
     const allFiles = typeof this.vault.getFiles === "function" ? this.vault.getFiles() : [];
     const attachments = allFiles.filter(f => f instanceof TFile && f.extension !== "md" && !inStore(f.path) && !hidden(f.path) && !isArchivePath(f.path));
-    const byName = new Map(), refs = new Map();
+    const byPath = new Map(), nameBuckets = new Map(), refs = new Map();
     for (const a of attachments) {
       refs.set(a.path, new Set());
-      byName.set(a.path, a.path);
-      if (!byName.has(a.name)) byName.set(a.name, a.path);
+      byPath.set(a.path, a.path);
+      const bucket = nameBuckets.get(a.name) || [];
+      bucket.push(a.path);
+      nameBuckets.set(a.name, bucket);
     }
     const resolved = this.app.metadataCache?.resolvedLinks;
     if (resolved && Object.keys(resolved).length) {
@@ -223,7 +286,11 @@ class LifecycleService {
         if (inStore(md.path) || isArchivePath(md.path)) continue;
         const raw = await this.vault.cachedRead(md).catch(() => "");
         for (const target of extractTargets(raw)) {
-          const hit = byName.get(target) || byName.get(target.split("/").at(-1));
+          let hit = byPath.get(target) || byPath.get(resolveRelativePath(md.path, target)) || "";
+          if (!hit && !target.includes("/")) {
+            const bucket = nameBuckets.get(target);
+            if (bucket && bucket.length === 1) hit = bucket[0];
+          }
           if (hit && refs.has(hit)) refs.get(hit).add(md.path);
         }
       }
@@ -242,6 +309,7 @@ class LifecycleService {
   scanAttachments() { return this.enqueue(() => this.scanAttachmentsInternal()); }
   async collectOrphans({ dryRun = true } = {}) {
     return this.enqueue(async () => {
+      await this.ensureLoaded();
       const m = await this.scanAttachmentsInternal();
       const orphans = m.assets.filter(a => a.related_notes.length === 0).map(a => a.path);
       if (dryRun) return { orphans, archived: [], dryRun: true };
@@ -253,11 +321,21 @@ class LifecycleService {
         await this.moveFile(f, dest);
         archived.push({ from: p, to: dest });
       }
+      let operationId = "";
+      if (archived.length) {
+        const op = { id: newId(), action: "archive", at: new Date().toISOString(), moves: archived, archivedTasks: [], archivedChoices: [] };
+        this.ops.set(op.id, op);
+        await this.saveOps();
+        operationId = op.id;
+        this.app.workspace?.trigger?.(EVENT, op);
+      }
       await this.scanAttachmentsInternal();
-      return { orphans, archived, dryRun: false };
+      return { orphans, archived, dryRun: false, ...(operationId ? { operationId } : {}) };
     });
   }
-  health() {
+  async health() {
+    await this.ensureLoaded();
+    if (!this.manifest.updatedAt) await this.scanAttachments();
     const assets = this.manifest.assets || [];
     const orphans = assets.filter(a => a.related_notes.length === 0).length;
     return { attachments: assets.length, orphans, operations: this.ops.size, updatedAt: this.manifest.updatedAt };

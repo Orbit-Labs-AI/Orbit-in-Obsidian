@@ -105,7 +105,7 @@ class OrbitPersonalPlugin extends Plugin {
   async onload() {
     Object.assign(this, {
       disposed: false, started: false, storeReady: false, workspaceStarted: false, migrated: false, layoutReady: false,
-      starting: null, startFailure: "", issues: {}, listeners: new Set(), dialogs: new Set(), saving: Promise.resolve(), device: null,
+      starting: null, startFailure: "", issues: {}, listeners: new Set(), dialogs: new Set(), saving: Promise.resolve(), device: null, choiceTimer: null,
     });
     this.logger = createLogger(this.app, { plugin: this.manifest?.id || "orbit-personal", build: this.build() });
     const span = this.logger.span("plugin.load");
@@ -146,7 +146,7 @@ class OrbitPersonalPlugin extends Plugin {
     changes.registerChangesView(this);
     this.historySource = historyVersionSource(this.app);
     this.register(registerHistorySource(this.app, this.historySource));
-    this.registerMarkdownCodeBlockProcessor?.("orbit-choice", (source, el) => this.choiceService.renderCodeBlock(source, el));
+    this.registerMarkdownCodeBlockProcessor?.("orbit-choice", (source, el, ctx) => this.choiceService.renderCodeBlock(source, el, ctx));
 
     this.createStatus();
     if (this.localValue(textWidth.STORAGE_KEY) === null) {
@@ -171,13 +171,33 @@ class OrbitPersonalPlugin extends Plugin {
       if (this.disposed || this.layoutReady) return;
       this.layoutReady = true;
       for (const name of ["create", "delete", "rename"]) this.registerEvent(this.app.vault.on(name, (f, old) => this.forgetPathChecks(f?.path, old)));
-      this.registerEvent(this.app.vault.on("create", f => { void this.commentService.store.fileChanged(f?.path); }));
-      this.registerEvent(this.app.vault.on("modify", f => { void this.commentService.store.fileChanged(f?.path, false, { reread: true }); }));
-      this.registerEvent(this.app.vault.on("delete", f => { void this.commentService.store.fileChanged(f?.path, true); }));
+      const watchChoice = (...paths) => {
+        if (this.disposed) return;
+        const root = `${place("choices")}/`;
+        if (!paths.some(p => typeof p === "string" && p.startsWith(root) && p.endsWith(".json"))) return;
+        clearTimeout(this.choiceTimer);
+        this.choiceTimer = setTimeout(() => {
+          this.choiceTimer = null;
+          if (!this.disposed) void this.choiceService?.reload?.().catch(() => {});
+        }, 120);
+      };
+      this.registerEvent(this.app.vault.on("create", f => {
+        void this.commentService.store.fileChanged(f?.path);
+        watchChoice(f?.path);
+      }));
+      this.registerEvent(this.app.vault.on("modify", f => {
+        void this.commentService.store.fileChanged(f?.path, false, { reread: true });
+        watchChoice(f?.path);
+      }));
+      this.registerEvent(this.app.vault.on("delete", f => {
+        void this.commentService.store.fileChanged(f?.path, true);
+        watchChoice(f?.path);
+      }));
       this.registerEvent(this.app.vault.on("rename", (f, old) => {
         void this.commentService.store.fileChanged(old, true).then(() => this.commentService.store.fileChanged(f?.path));
         void this.commentService.moved(f, old).catch(e => this.logger?.warn?.("comments.move-failed", { error: e?.name || "Error" }));
         if (f?.path && old) void this.choiceService.renameNote(old, f.path).catch(() => {});
+        watchChoice(f?.path, old);
       }));
       void this.commentService.start().then(() => { if (!this.disposed) this.commentInterface.start(); }).catch(e => this.logger?.warn?.("comments.load-failed",
         { error: e?.name || "Error" }));
@@ -209,10 +229,18 @@ class OrbitPersonalPlugin extends Plugin {
       else await this.workspaceService.scan();
       if (this.disposed) return;
       if (!this.migrated) {
-        this.migrated = true;
         if (await markerSchema(this.app) < MIGRATED_SCHEMA) {
-          await this.workspaceService.migrateFromMarkdown?.().catch(() => {});
-          await markMigrated(this.app);
+          try {
+            await this.workspaceService.migrateAllLegacy();
+            await markMigrated(this.app);
+            this.migrated = true;
+            this.setIssue("migration", null);
+          } catch (error) {
+            this.logger?.warn?.("workspace.migrate-failed", { error: messageOf(error) });
+            this.setIssue("migration", error);
+          }
+        } else {
+          this.migrated = true;
         }
       }
       await Promise.all([
@@ -511,6 +539,7 @@ class OrbitPersonalPlugin extends Plugin {
     if (sink) void sink.detachHost(this);
     void this.logger?.dispose().catch(() => {});
     this.disposed = true;
+    clearTimeout(this.choiceTimer); this.choiceTimer = null;
     this.router?.releaseOwner?.(this);
     this.unregisterCapabilities?.(); this.unregisterCapabilities = null;
     this.historySource?.dispose?.();

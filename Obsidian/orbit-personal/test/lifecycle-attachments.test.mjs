@@ -71,4 +71,68 @@ describe("Personal single-user Document Lifecycle & Attachment Auto-Registry (no
     plugin.choiceService.dispose();
     plugin.workspaceService.dispose();
   });
+
+  it("preserves original_names across restarts, disambiguates duplicate basenames, rejects unsafe archive paths, guards restore conflicts, records orphan ops, and keeps Archive/ out of task scan (P1-8)", async () => {
+    const app = memoryApp();
+    app.put("Notes/A.md", "![[a/img.png]]\n- [ ] Active checkbox\n");
+    app.put("Notes/B.md", "![[b/img.png]]\n");
+    app.put("a/img.png", "DATA-A");
+    app.put("b/img.png", "DATA-B");
+    app.put("unused/lonely.png", "ORPHAN");
+    app.put(place("attachments"), JSON.stringify({
+      schema: 1,
+      updatedAt: "2026-12-01T00:00:00.000Z",
+      assets: [{ path: "a/img.png", original_names: ["legacy-name.png", "img.png"], related_notes: ["Notes/A.md"], bytes: 6 }],
+    }));
+    app.vault.getFiles = () => [...app.files.keys()].map(p => app.vault.getAbstractFileByPath(p)).filter(Boolean);
+    app.vault.rename = async (file, dest) => {
+      const content = app.files.get(file.path);
+      app.files.delete(file.path);
+      app.put(dest, content);
+    };
+
+    const plugin = recordPlugin(app);
+    plugin.workspaceService = new WorkspaceService(plugin);
+    plugin.choiceService = new ChoiceService(plugin);
+    await plugin.workspaceService.start();
+    await plugin.choiceService.start();
+    const life = new LifecycleService(plugin);
+    await life.start();
+
+    const manifest = await life.scanAttachments();
+    const assetA = manifest.assets.find(a => a.path === "a/img.png");
+    const assetB = manifest.assets.find(a => a.path === "b/img.png");
+    assert.ok(assetA.original_names.includes("legacy-name.png"), "restart preserves previous original_names");
+    assert.deepEqual(assetA.related_notes, ["Notes/A.md"]);
+    assert.deepEqual(assetB.related_notes, ["Notes/B.md"], "duplicate basename b/img.png is not misclassified as orphan");
+
+    for (const bad of ["../escape", ".obsidian/bad", "Orbit/data", "/abs/path"]) {
+      await assert.rejects(() => life.apply({ action: "archive", paths: ["Notes/A.md"], to: bad }), /archive folder|归档目标文件夹/i, `rejects unsafe archive dest ${bad}`);
+    }
+
+    const archived = await life.apply({ action: "archive", paths: ["Notes/A.md"] });
+    assert.equal(archived.applied, true);
+    await plugin.workspaceService.scan();
+    assert.equal(plugin.workspaceService.list().some(r => r.values.title === "Active checkbox"), false, "archived note checkbox does not resurrect on Board");
+
+    app.put("Notes/A.md", "# Brand new note occupying path\n");
+    await assert.rejects(() => life.restore({ operationId: archived.operationId }), /already exists|已存在/i, "restore refuses overwriting existing file");
+    app.files.delete("Notes/A.md");
+
+    const orphanMove = await life.collectOrphans({ dryRun: false });
+    assert.equal(orphanMove.archived.length, 2);
+    assert.ok(orphanMove.operationId, "collectOrphans records restorable operationId");
+    const orphanRestored = await life.restore({ operationId: orphanMove.operationId });
+    assert.equal(orphanRestored.applied, true);
+    assert.equal(app.files.has("unused/lonely.png"), true);
+    assert.equal(app.files.has("a/img.png"), true);
+
+    await app.vault.delete(app.vault.getAbstractFileByPath(archived.moves[0].to));
+    const missingRestore = await life.restore({ operationId: archived.operationId });
+    assert.equal(missingRestore.applied, false, "restore returns applied: false when archived source is gone");
+
+    life.dispose();
+    plugin.choiceService.dispose();
+    plugin.workspaceService.dispose();
+  });
 });

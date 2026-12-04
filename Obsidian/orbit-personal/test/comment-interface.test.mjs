@@ -191,4 +191,63 @@ describe("the comment interface of Orbit in Obsidian Personal (the core's commen
       ui.dispose();
     }
   });
+
+  it("notifies listeners via changed() on anchor follow catch-up, disposes follower, and retries CommentStore.load after error (P0-3, P2-5)", async () => {
+    const { app, plugin, ui } = await setup();
+    const { CommentStore } = require("../plugins/orbit-personal/src/comment-store.js");
+    const { blobId } = require("../../orbit-core/collab/comment-origin.js");
+    const { registerHistorySource } = require("../../orbit-core/collab/history-source.js");
+    const orig = "# Spec\n\nAlpha beta gamma delta epsilon zeta.\n";
+    const now = "# Spec\n\nAlpha beta gamma delta epsilon eta theta.\n";
+    app.put(NOTE, orig);
+    await plugin.commentService.request("comment.post", {
+      path: NOTE,
+      selector: { quote: "Alpha beta gamma delta epsilon zeta." },
+      text: "Check anchor follow notification",
+      agent: AGENT,
+    });
+    const followEvents = [];
+    const unsub = plugin.commentService.subscribe(ev => { if (ev?.follow) followEvents.push(ev); });
+    const unreg = registerHistorySource(app, {
+      async versions(path, _q, opts = {}) {
+        if (path !== NOTE) return null;
+        if (opts.after === "git:c1") return { base: { id: "git:c0" }, start: { id: "git:c1", text: now }, versions: [], more: false, total: 1 };
+        return {
+          base: { id: "git:c0", text: orig, nearest: false },
+          start: null,
+          versions: [{ id: "git:c1", text: now, at: "2026-12-03T00:00:00Z" }],
+          more: false,
+          total: 1,
+          blob: blobId(orig),
+        };
+      },
+    });
+    try {
+      app.put(NOTE, now);
+      await ui.refresh();
+      await plugin.commentService.follower.idle();
+      assert.ok(followEvents.length >= 1, "P0-3: onCaughtUp fires changed({ follow: true })");
+      let disposedFollower = false;
+      const origDispose = plugin.commentService.follower.dispose.bind(plugin.commentService.follower);
+      plugin.commentService.follower.dispose = () => { disposedFollower = true; origDispose(); };
+      plugin.commentService.dispose();
+      assert.equal(disposedFollower, true, "P0-3: CommentService.dispose disposes AnchorFollower");
+    } finally {
+      unsub();
+      unreg();
+      ui.dispose();
+    }
+
+    const errApp = memoryApp();
+    let failOnce = true;
+    const origExists = errApp.vault.adapter.exists.bind(errApp.vault.adapter);
+    errApp.vault.adapter.exists = async p => {
+      if (failOnce) { failOnce = false; throw new Error("transient io error"); }
+      return origExists(p);
+    };
+    const store = new CommentStore(errApp, {});
+    await assert.rejects(() => store.load(), /transient io error/);
+    await store.load();
+    assert.equal(store.loaded, true, "P2-5: CommentStore.load retries cleanly after failure");
+  });
 });

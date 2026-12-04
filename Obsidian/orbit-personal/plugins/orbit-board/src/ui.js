@@ -12,7 +12,10 @@ const NO_API = "Enable Orbit in Obsidian Personal first.", NO_TASK = "This task 
 const DEF_TASK = {
   title: "", description: "", status: "todo", priority: "none", labels: [], project: "", cycle: "", due: "", parentId: "", blockedBy: [], rank: 1024, archived: false };
 const NAT = { priority: "desc", due: "asc", updated: "desc", title: "asc", created: "desc" };
-const isTodo = r => r?.nativeKind === "todo", holdsRel = r => Boolean(r?.source?.personal || r?.source?.kind === "db"), rank = r => (Number.isFinite(r?.values?.rank) ? r.values.rank : 0);
+const isTodo = r => r?.nativeKind === "todo" || r?.source?.kind === "checkbox";
+const holdsRel = r => Boolean(r?.source?.personal || r?.source?.kind === "db" || r?.source?.kind === "personal");
+const hasSourceNote = r => Boolean(r?.source?.path?.endsWith?.(".md") || r?.values?.note?.endsWith?.(".md"));
+const rank = r => (Number.isFinite(r?.values?.rank) ? r.values.rank : 0);
 const tCase = v => (v === "in-progress" ? "In progress" : v === "in-review" ? "In review" : v ? v[0].toUpperCase() + v.slice(1) : "None");
 const fr = v => String(v ?? "").replace(/\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b|\b[0-9a-f]{40,64}\b/gi, t("Reference"));
 const plainTitle = r => (fr(r?.values?.title) || t("Untitled task")).replace(/!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (_m, a, b) => b
@@ -201,11 +204,11 @@ const errorText = e => {
   return fr(m !== s || language() === "en" || /[㐀-鿿]/u.test(m) ? m : t("The action could not be completed."));
   };
 const openSrc = async (p, r) => {
-  if (!r?.source?.path) throw new Error("No source.");
+  if (!hasSourceNote(r)) throw new Error("No source.");
   const a = p.provider();
   if (!a) throw new Error(NO_API);
   return a.workspace.openSource(r.id);
-  };
+};
 
 function openMenu(p, es, ev, anc, view = null) {
   if (typeof Menu !== "function") return null;
@@ -286,7 +289,7 @@ const tCell = (r, at) => {
   };
 
 module.exports = {
-  VIEW_TYPE, DRAG_TYPE, CLOSED, NO_API, NO_TASK, DEF_TASK, isTodo, holdsRel, getRouter, el, inp, sel, btn, tCase, same, fr, qText, srcMd,
+  VIEW_TYPE, DRAG_TYPE, CLOSED, NO_API, NO_TASK, DEF_TASK, isTodo, holdsRel, hasSourceNote, getRouter, el, inp, sel, btn, tCase, same, fr, qText, srcMd,
     renderMarkdown, hierarchy, matches, rank, compareTasks, collator, between, nextRank, firstRank, assertUnchanged, errorText, day, isOverdue, dueLabel,
     relIdx, subProg, blockersOf, relTasks, descOf, docLinks, noteName, openSrc, chip, openMenu, selIn, relationRefusal, pickerReasons, modRel,
     plainTitle, reconcile, mkList, mkRow, ico, tCell };

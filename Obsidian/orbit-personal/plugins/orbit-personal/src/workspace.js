@@ -4,6 +4,7 @@ const { digest } = require("../../../../orbit-core/markdown/markdown");
 const { splitFrontmatter } = require("../../../../orbit-core/markdown/frontmatter");
 const { t } = require("../../../../orbit-core/runtime/i18n");
 const { place, inStore, within, monthOf, monthFolder, stateFile, stateFileOf, ensureFolder } = require("../../../core/store-layout");
+const { revealInNote } = require("../../../core/reveal");
 const { newId } = require("../../../core/constants");
 const { STATUSES, PRIORITIES, validDueDate, taskDocumentKind, isPersonalTaskPath, parsePersonalTasks, extractLegacyMarkdown
 } = require("../../../core/personal-tasks");
@@ -15,9 +16,11 @@ const { canvasData } = require("./canvas");
 const SCOPE_LIMIT = 5000, MAX_NOTE_BYTES = 2 * 1048576, READ_BATCH = 32;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const DEFAULT_SCOPE = Object.freeze({ schema: 1, watchedFolders: Object.freeze([]), excludedFolders: Object.freeze([]) });
-const CHECKBOX_LINE = /^(\s*(?:[-*+]|\d+[.)])\s+\[)([^\]])(\]\s+)(.*)$/;
+const CHECKBOX_LINE = /^(\s*(?:[-*+]|\d+[.)])\s+\[)([^\]])(\]\s+)(.*?)(\r?)$/;
 const BLOCK_ID_TAIL = /\s+\^orbit-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\s*$/;
+const deterministicUuid = seed => digest(seed).slice(0, 30).replace(/^(.{8})(.{4})(.{3})(.{3})(.{12})$/, "$1-$2-4$3-8$4-$5");
 const hiddenSegment = p => String(p || "").split("/").some(s => s.startsWith("."));
+const isArchivePath = p => String(p || "").split("/").some(s => s.toLowerCase() === "archive");
 const normFolder = f => String(f || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
 const sameHeads = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && [...a].sort().join("\0") === [...b].sort().join("\0");
 const compareIso = (a, b) => (Date.parse(a || "") || 0) - (Date.parse(b || "") || 0);
@@ -73,7 +76,7 @@ class WorkspaceService {
       dbRecords: new Map(), vaultRecords: new Map(), records: new Map(), byNoteIndex: new Map(),
       fileCache: new Map(), quarantinedFiles: new Map(), baseline: new Map(),
       revision: 0, recordsRevision: 0, started: false, disposed: false, scanning: null,
-      dirty: false, dirtyPaths: new Set(), timer: null, queue: Promise.resolve(), listCache: null,
+      dirty: false, dirtyPaths: new Set(), timer: null, dbTimer: null, queue: Promise.resolve(), listCache: null,
       historyStore: new HistoryStore(plugin.app.vault.adapter, { device: () => plugin.deviceId?.(), logger: plugin.logger }),
     });
   }
@@ -95,7 +98,7 @@ class WorkspaceService {
         if (this.disposed) return;
         const paths = [f?.path, old].filter(p => typeof p === "string" && p);
         if (paths.some(p => p === place("scope"))) { void this.loadScope().then(() => this.schedule()); return; }
-        if (paths.some(p => p.startsWith(`${place("tasksDb")}/`))) { void this.loadDb().then(() => this.rebuild()); return; }
+        if (paths.some(p => p.startsWith(`${place("tasksDb")}/`))) { this.scheduleDbReload(); return; }
         if (paths.some(p => p.endsWith(".md") && !hiddenSegment(p))) {
           for (const p of paths) this.dirtyPaths.add(p);
           this.schedule();
@@ -138,7 +141,8 @@ class WorkspaceService {
     if (typeof path !== "string" || !path.endsWith(".md") || hiddenSegment(path)) return false;
     if (inStore(path)) return path === place("tasks") || isPersonalTaskPath(path, this.app);
     if (this.scope.excludedFolders.some(f => within(path, f))) return false;
-    return !this.scope.watchedFolders.length || this.scope.watchedFolders.some(f => within(path, f));
+    if (this.scope.watchedFolders.length) return this.scope.watchedFolders.some(f => within(path, f));
+    return !isArchivePath(path);
   }
   dbFileFor(at) {
     const device = this.plugin.deviceId?.() || "local";
@@ -187,6 +191,18 @@ class WorkspaceService {
     else await adapter.write(filePath, `${await adapter.read(filePath)}${line}`);
     return filePath;
   }
+  scheduleDbReload(delay = 80) {
+    if (this.disposed) return;
+    clearTimeout(this.dbTimer);
+    this.dbTimer = setTimeout(() => {
+      this.dbTimer = null;
+      void this.enqueue(async () => {
+        if (this.disposed) return;
+        await this.loadDb();
+        this.rebuild();
+      }).catch(() => {});
+    }, delay);
+  }
   schedule(delay = 250) {
     if (this.disposed) return;
     this.dirty = true;
@@ -194,6 +210,15 @@ class WorkspaceService {
     this.timer = setTimeout(() => { this.timer = null; void this.scan().catch(() => {}); }, delay);
   }
   async settle() {
+    if (this.dbTimer) {
+      clearTimeout(this.dbTimer);
+      this.dbTimer = null;
+      await this.enqueue(async () => {
+        if (this.disposed) return;
+        await this.loadDb();
+        this.rebuild();
+      });
+    }
     if (!this.dirty && !this.timer && !this.scanning) return;
     clearTimeout(this.timer); this.timer = null;
     if (this.scanning) { await this.scanning; if (!this.dirty) return; }
@@ -224,9 +249,9 @@ class WorkspaceService {
       }
       return out;
     }
-    const fm = this.app.metadataCache?.getFileCache?.(file)?.frontmatter || splitFrontmatter(raw)?.frontmatter;
+    const fm = this.app.metadataCache?.getFileCache?.(file)?.frontmatter || splitFrontmatter(raw)?.properties;
     if (fm?.orbit_kind === "document-task") {
-      const id = UUID.test(fm.orbit_id || "") ? fm.orbit_id : digest(`doc:${file.path}`).slice(0, 32).replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-4$3-8$4-$5");
+      const id = UUID.test(fm.orbit_id || "") ? fm.orbit_id : deterministicUuid(`doc:${file.path}`);
       const title = file.basename || file.path.split("/").at(-1).replace(/\.md$/i, "");
       const values = normalizeValues({ title, status: STATUSES.includes(fm.orbit_status) ? fm.orbit_status : "todo",
         priority: PRIORITIES.includes(fm.orbit_priority) ? fm.orbit_priority : "none", due: validDueDate(fm.orbit_due || "") ? (fm.orbit_due || "") : "",
@@ -247,7 +272,7 @@ class WorkspaceService {
       const mark = m[2].toLowerCase(), rest = m[4].trim();
       const bid = BLOCK_ID_TAIL.exec(rest), title = rest.replace(BLOCK_ID_TAIL, "").trim();
       if (!title) continue;
-      const id = bid ? bid[1] : digest(`cb:${file.path}:${i}:${title}`).slice(0, 32).replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-4$3-8$4-$5");
+      const id = bid ? bid[1] : deterministicUuid(`cb:${file.path}:${i}:${title}`);
       const status = mark === "x" ? "done" : mark === "-" ? "canceled" : "todo";
       const values = normalizeValues({ title, status, note: file.path });
       out.push(freezeRecord({ id, source: { kind: "checkbox", path: file.path, line: i, ref: `${file.path}:${i}` }, heads: [digest(`${file.path}:${i}:${line}`)], values }));
@@ -368,22 +393,53 @@ class WorkspaceService {
       if (!current) throw new Error("Personal task no longer exists.");
       if (expectedHeads && !sameHeads(current.heads, expectedHeads)) throw Object.assign(new Error("Task changed. Refresh and try again."), { code: "CONFLICT" });
       if (current.source.kind === "checkbox") {
+        const badField = Object.keys(patch || {}).find(k => !["status", "title", "updatedAt"].includes(k));
+        if (badField) throw new Error(t("Checkboxes in notes only support changing title or status."));
         const file = this.app.vault.getAbstractFileByPath(current.source.path);
         if (!(file instanceof TFile)) throw new Error("Checkbox note no longer exists.");
         const mark = patch.status === "done" ? "x" : patch.status === "canceled" ? "-" : patch.status !== undefined ? " " : null;
         const nextTitle = patch.title !== undefined ? String(patch.title || "").replace(/[\r\n\0]+/g, " ").trim() : null;
+        if (nextTitle === "") throw new Error(t("Task title is required."));
+        const parseCb = line => {
+          const m = CHECKBOX_LINE.exec(line || "");
+          if (!m) return null;
+          const rest = m[4].trim();
+          const bid = BLOCK_ID_TAIL.exec(rest);
+          return { bid: bid ? bid[1] : "", title: rest.replace(BLOCK_ID_TAIL, "").trim() };
+        };
+        let targetIdx = -1;
         await this.app.vault.process(file, raw => {
-          const lines = raw.split("\n"), line = lines[current.source.line];
-          if (!line || !CHECKBOX_LINE.test(line)) return raw;
-          lines[current.source.line] = line.replace(CHECKBOX_LINE, (_, p1, p2, p3, p4) => {
-            const bid = BLOCK_ID_TAIL.exec(p4)?.[0] || "";
-            return `${p1}${mark ?? p2}${p3}${nextTitle !== null ? `${nextTitle}${bid}` : p4}`;
+          const lines = raw.split("\n");
+          const atCur = parseCb(lines[current.source.line]);
+          if (atCur && (atCur.bid === current.id || (!atCur.bid && atCur.title === current.values.title))) {
+            targetIdx = current.source.line;
+          } else {
+            let inFm = (lines[0] || "").trim() === "---", fence = "";
+            const titleHits = [];
+            for (let i = inFm ? 1 : 0; i < lines.length; i++) {
+              const l = lines[i];
+              if (inFm) { if (l.trim() === "---" || l.trim() === "...") inFm = false; continue; }
+              const fmFence = /^\s*(`{3,}|~{3,})/.exec(l);
+              if (fmFence) { if (!fence) fence = fmFence[1][0]; else if (fmFence[1][0] === fence) fence = ""; continue; }
+              if (fence) continue;
+              const info = parseCb(l);
+              if (!info) continue;
+              if (info.bid && info.bid === current.id) { targetIdx = i; break; }
+              if (!info.bid && info.title === current.values.title) titleHits.push(i);
+            }
+            if (targetIdx < 0 && titleHits.length === 1) targetIdx = titleHits[0];
+          }
+          if (targetIdx < 0) throw Object.assign(new Error("Task changed. Refresh and try again."), { code: "CONFLICT" });
+          lines[targetIdx] = lines[targetIdx].replace(CHECKBOX_LINE, (_, p1, p2, p3, p4, p5) => {
+            const trimmed = p4.replace(/\s+$/, "");
+            const bid = BLOCK_ID_TAIL.exec(trimmed)?.[0] || "";
+            return `${p1}${mark ?? p2}${p3}${nextTitle !== null ? `${nextTitle}${bid}` : p4}${p5}`;
           });
           return lines.join("\n");
         });
         this.fileCache.delete(file.path);
         await this.scanInternal();
-        return this.records.get(id) || current;
+        return this.records.get(id) || (this.fileCache.get(file.path)?.records || []).find(r => r.source.line === targetIdx) || current;
       }
       const nextValues = normalizeValues({ ...patch, updatedAt: new Date().toISOString() }, current.values);
       this.assertRelations(id, nextValues, this.list().filter(r => r.id !== id));
@@ -421,6 +477,31 @@ class WorkspaceService {
     const links = new Set(current.values.links || []);
     if (link) links.add(notePath); else links.delete(notePath);
     return this.updateTask(taskId, { links: [...links] }, expectedHeads ? { expectedHeads } : {});
+  }
+  async openSource(id, opts = {}) {
+    const rec = this.get(id);
+    if (!rec) throw new Error("Personal task no longer exists.");
+    const path = rec.source?.path?.endsWith(".md") ? rec.source.path : (rec.values?.note?.endsWith(".md") ? rec.values.note : "");
+    if (!path) throw new Error(t("This task has no source note."));
+    const line = rec.source?.path === path && Number.isInteger(rec.source?.line) && rec.source.line >= 0 ? rec.source.line : 0;
+    return revealInNote(this.app, { path, line }, opts);
+  }
+  async migrateAllLegacy({ dryRun = false } = {}) {
+    const targets = new Set([place("tasks")]);
+    for (const f of this.app.vault?.getMarkdownFiles?.() || []) {
+      if (isPersonalTaskPath(f.path, this.app)) targets.add(f.path);
+    }
+    let imported = 0, skipped = 0, preservedBlocks = 0, applied = false;
+    const tasks = [];
+    for (const p of [...targets].sort()) {
+      const res = await this.migrateFromMarkdown(p, { dryRun });
+      tasks.push(...res.tasks);
+      imported += res.stats.imported;
+      skipped += res.stats.skipped;
+      preservedBlocks += res.stats.preservedBlocks;
+      if (res.applied) applied = true;
+    }
+    return { tasks, stats: { imported, skipped, preservedBlocks }, applied };
   }
   async migrateFromMarkdown(path = place("tasks"), { dryRun = false } = {}) {
     return this.enqueue(async () => {
@@ -493,6 +574,7 @@ class WorkspaceService {
   dispose() {
     this.disposed = true;
     clearTimeout(this.timer); this.timer = null;
+    clearTimeout(this.dbTimer); this.dbTimer = null;
     void this.historyStore?.dispose?.();
     this.fileCache.clear();
   }
