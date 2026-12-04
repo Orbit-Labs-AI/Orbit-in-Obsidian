@@ -7,83 +7,83 @@ const { shortText } = require('./registry');
 const { setCardWidth, widthRange } = require('./render');
 
 const STEP = 80;
-const IDENTITY_PLUGIN = 'orbit-identity';
-const SYNC_PLUGIN = 'orbit-sync';
-const UNREADABLE_VERDICT = Object.freeze({ reason: 'loading', owners: Object.freeze([]), pending: true });
-const MANAGED_MARKERS = [
-  'Tools/obsidian/access.json',
-  'tools/obsidian/access.json',
-  'Tools/obsidian/sync.json',
-  'tools/obsidian/sync.json',
-  'Collaboration/team.json',
-  'collaboration/team.json',
-];
+const UNREADABLE = Object.freeze({ reason: 'loading', owners: Object.freeze([]), pending: true });
 
-function attempt(call) {
-  try { return call(); } catch { return null; }
+function attempt(fn) {
+  try {
+    return fn();
+  } catch {
+    return null;
+  }
 }
 
-function lf(text) {
-  return String(text).replace(/\r\n?/g, '\n');
+const lf = (str) => String(str).replace(/\r\n?/g, '\n');
+
+function managedMarkers() {
+  const { AGENT_FOLDERS, TEAM_CONFIG } = require('../../orbit-core/collab/vault-paths');
+  return [
+    ...AGENT_FOLDERS.tools.flatMap((tools) => [
+      `${tools}/${TEAM_CONFIG}/access.json`,
+      `${tools}/${TEAM_CONFIG}/sync.json`,
+    ]),
+    ...AGENT_FOLDERS.store.map((store) => `${store}/team.json`),
+  ];
 }
 
 function isManagedVault(plugin) {
   if (plugin?._managedVault) return true;
   const app = plugin?.app;
-  if (app?.orbit?.isCollab?.()) return true;
-  if (app?.plugins?.enabledPlugins?.has?.(IDENTITY_PLUGIN) || app?.plugins?.enabledPlugins?.has?.(SYNC_PLUGIN)) return true;
-  if (app?.plugins?.plugins?.[IDENTITY_PLUGIN] || app?.plugins?.plugins?.[SYNC_PLUGIN]) return true;
+  const plugins = app?.plugins;
+  if (
+    app?.orbit?.isCollab?.()
+    || plugins?.enabledPlugins?.has?.('orbit-identity')
+    || plugins?.enabledPlugins?.has?.('orbit-sync')
+    || plugins?.plugins?.['orbit-identity']
+    || plugins?.plugins?.['orbit-sync']
+  ) return true;
   const vault = app?.vault;
-  if (vault && typeof vault.getAbstractFileByPath === 'function') {
-    for (const rel of MANAGED_MARKERS) if (vault.getAbstractFileByPath(rel)) return true;
-  }
-  return false;
+  return Boolean(typeof vault?.getAbstractFileByPath === 'function' && managedMarkers().some((p) => vault.getAbstractFileByPath(p)));
 }
 
-function resizable(host) {
-  const where = host.orbitCard?.where;
-  return Boolean(where?.view || /\.md$/i.test(where?.sourcePath || ''));
-}
+const resizable = (host) => Boolean(host.orbitCard?.where?.view || /\.md$/i.test(host.orbitCard?.where?.sourcePath || ''));
 
 function notePath(host) {
   const where = host.orbitCard?.where;
-  return (where?.view ? attempt(() => where.view.state.field(editorInfoField, false)?.file?.path) : where?.sourcePath) || '';
-}
-
-function verdictRefusal(plugin, access, path) {
-  const verdict = attempt(() => access?.can?.('edit', path));
-  const managed = isManagedVault(plugin);
-  try {
-    return require('../../orbit-core/collab/edit-refusal').editRefusal(verdict, { managed });
-  } catch {
-    return UNREADABLE_VERDICT;
-  }
-}
-
-function offeredRefusal(access, path) {
-  if (typeof access?.editRefusal !== 'function') return undefined;
-  try {
-    const offered = access.editRefusal(path);
-    return offered === null || (offered && typeof offered === 'object' && typeof offered.pending === 'boolean') ? offered : undefined;
-  } catch {
-    return undefined;
-  }
+  if (!where) return '';
+  if (where.view) return attempt(() => where.view.state.field(editorInfoField, false)?.file?.path) || '';
+  return where.sourcePath || '';
 }
 
 function refusalOf(plugin, path) {
   if (!path) return null;
-  const access = plugin?.app?.plugins?.plugins?.[IDENTITY_PLUGIN]?.api?.access;
-  const offered = offeredRefusal(access, path);
-  const refused = offered !== undefined ? offered : verdictRefusal(plugin, access, path);
+  const access = plugin?.app?.plugins?.plugins?.['orbit-identity']?.api?.access;
+  let offered;
+  if (typeof access?.editRefusal === 'function') {
+    try {
+      const value = access.editRefusal(path);
+      if (value === null || (value && typeof value === 'object' && typeof value.pending === 'boolean')) {
+        offered = value;
+      }
+    } catch {}
+  }
+  let refused = offered;
+  if (refused === undefined) {
+    try {
+      const { editRefusal } = require('../../orbit-core/collab/edit-refusal');
+      refused = editRefusal(attempt(() => access?.can?.('edit', path)), { managed: isManagedVault(plugin) });
+    } catch {
+      refused = UNREADABLE;
+    }
+  }
   if (!refused) return null;
   if (refused.pending) return refused.reason === 'unknown' ? lang.T.accountUnknown : lang.T.rulesLoading;
-  const owners = (Array.isArray(refused.owners) ? refused.owners : []).map((login) => `@${login}`);
-  return lang.T.noEditRight(owners.join(lang.T === STRINGS.zh ? '、' : ', '));
+  const list = (Array.isArray(refused.owners) ? refused.owners : [])
+    .map((login) => `@${login}`)
+    .join(lang.T === STRINGS.zh ? '、' : ', ');
+  return lang.T.noEditRight(list);
 }
 
-function refusal(plugin, host) {
-  return refusalOf(plugin, notePath(host));
-}
+const refusal = (plugin, host) => refusalOf(plugin, notePath(host));
 
 async function editLine(plugin, host, accept, edit) {
   const { ref, where } = host.orbitCard || {};
@@ -93,42 +93,46 @@ async function editLine(plugin, host, accept, edit) {
     new Notice(denied);
     return false;
   }
-  let change = null, stale = false;
+  let change = null;
+  let stale = false;
   if (where?.view) {
     const { view } = where;
     const line = attempt(() => view.state.doc.lineAt(view.posAtDOM(host)));
     const link = line && parseLinkLine(line.text);
-    change = link && sameUrl(link.url, ref.url) && accept(link) ? edit(line.text) : null;
-    if (change) view.dispatch({ changes: { from: line.from + change.from, to: line.from + change.to, insert: change.insert }, userEvent: 'input' });
+    if (link && sameUrl(link.url, ref.url) && accept(link)) {
+      change = edit(line.text);
+      if (change) {
+        view.dispatch({
+          changes: { from: line.from + change.from, to: line.from + change.to, insert: change.insert },
+          userEvent: 'input',
+        });
+      }
+    }
   } else {
     const file = plugin.app.vault.getAbstractFileByPath(where?.sourcePath || '');
-    const savedSection = where?.section || attempt(() => where?.ctx?.getSectionInfo?.(where.el));
+    const sec = where?.section || attempt(() => where?.ctx?.getSectionInfo?.(where.el));
     if (file && 'extension' in file) {
       await plugin.app.vault.process(file, (text) => {
-        const normalized = lf(text);
-        const current = Boolean(savedSection) && (
-          typeof savedSection.text === 'string'
-            ? normalized === lf(savedSection.text)
-            : sectionDigest(normalized) === savedSection.digest
-        );
-        stale = Boolean(savedSection) && !current;
+        const norm = lf(text);
+        const cur = Boolean(sec) && (typeof sec.text === 'string' ? norm === lf(sec.text) : sectionDigest(norm) === sec.digest);
+        stale = Boolean(sec) && !cur;
         const lines = text.split('\n');
-        const last = current ? Math.min(savedSection.lineEnd, lines.length - 1) : lines.length - 1;
+        const last = cur ? Math.min(sec.lineEnd, lines.length - 1) : lines.length - 1;
         const found = [];
-        for (let i = current ? savedSection.lineStart : 0; i <= last; i += 1) {
+        for (let i = cur ? sec.lineStart : 0; i <= last; i += 1) {
           const link = parseLinkLine(lines[i]);
           if (link && sameUrl(link.url, ref.url) && accept(link)) found.push(i);
         }
         change = found.length === 1 ? edit(lines[found[0]]) : null;
         if (!change) return text;
-        const index = found[0];
-        lines[index] = lines[index].slice(0, change.from) + change.insert + lines[index].slice(change.to);
-        const nextText = lines.join('\n');
-        if (savedSection && current) {
-          if (typeof savedSection.text === 'string') savedSection.text = nextText;
-          if (typeof savedSection.digest === 'string') savedSection.digest = sectionDigest(lf(nextText));
+        const idx = found[0];
+        lines[idx] = lines[idx].slice(0, change.from) + change.insert + lines[idx].slice(change.to);
+        const next = lines.join('\n');
+        if (sec && cur) {
+          if (typeof sec.text === 'string') sec.text = next;
+          if (typeof sec.digest === 'string') sec.digest = sectionDigest(lf(next));
         }
-        return nextText;
+        return next;
       }).catch(() => { change = null; });
     }
   }
@@ -136,34 +140,37 @@ async function editLine(plugin, host, accept, edit) {
   return Boolean(change);
 }
 
-async function rewriteNoteLine(plugin, path, lineNumber, accept, edit) {
+async function rewriteNoteLine(plugin, path, lineNo, accept, edit) {
   const file = plugin.app.vault.getAbstractFileByPath(path);
-  if (!file || !('extension' in file)) throw Object.assign(new Error('No note at this path.'), { code: 'not-found' });
+  if (!file || !('extension' in file)) {
+    throw Object.assign(new Error('No note at this path.'), { code: 'not-found' });
+  }
   const denied = refusalOf(plugin, path);
   if (denied) throw Object.assign(new Error(denied), { code: 'refused' });
-  let found = false, change = null;
+  let found = false;
+  let change = null;
   await plugin.app.vault.process(file, (text) => {
     const lines = text.split('\n');
-    const line = lines[lineNumber - 1];
+    const line = lines[lineNo - 1];
     const link = typeof line === 'string' ? parseLinkLine(line) : null;
     found = Boolean(link);
     change = link && accept(link) ? edit(line) : null;
     if (!change) return text;
-    lines[lineNumber - 1] = line.slice(0, change.from) + change.insert + line.slice(change.to);
+    lines[lineNo - 1] = line.slice(0, change.from) + change.insert + line.slice(change.to);
     return lines.join('\n');
   });
   if (!found) throw Object.assign(new Error('No link stands alone on this line.'), { code: 'not-found' });
   return Boolean(change);
 }
 
-function switchNoteLine(plugin, path, lineNumber, on) {
+function switchNoteLine(plugin, path, lineNo, on) {
   const named = plugin.settings.namedLinks;
-  return rewriteNoteLine(plugin, path, lineNumber, (link) => isCard(link, named) !== on, (text) => switchLink(text, on, named, shortText));
+  return rewriteNoteLine(plugin, path, lineNo, (link) => isCard(link, named) !== on, (text) => switchLink(text, on, named, shortText));
 }
 
-function resizeNoteLine(plugin, path, lineNumber, width) {
+function resizeNoteLine(plugin, path, lineNo, width) {
   const named = plugin.settings.namedLinks;
-  return rewriteNoteLine(plugin, path, lineNumber, (link) => isCard(link, named) && link.width !== width, (text) => resizeLink(text, width, shortText));
+  return rewriteNoteLine(plugin, path, lineNo, (link) => isCard(link, named) && link.width !== width, (text) => resizeLink(text, width, shortText));
 }
 
 function switchCard(plugin, host, on) {
@@ -174,12 +181,15 @@ function switchCard(plugin, host, on) {
 async function resizeCard(plugin, host, width) {
   const card = host.orbitCard;
   if (!card) return false;
-  const value = width === null ? null : Math.round(width);
+  const val = width === null ? null : Math.round(width);
   const named = plugin.settings.namedLinks;
-  const changed = value !== card.width && await editLine(plugin, host,
+  const changed = val !== card.width && await editLine(
+    plugin,
+    host,
     (link) => isCard(link, named) && (Boolean(card.where?.view) || link.width === card.width),
-    (text) => resizeLink(text, value, shortText));
-  if (changed) card.width = value;
+    (text) => resizeLink(text, val, shortText),
+  );
+  if (changed) card.width = val;
   setCardWidth(host, card.width, card.ref.provider.minWidth);
   return changed;
 }
@@ -187,22 +197,29 @@ async function resizeCard(plugin, host, width) {
 function openMenu(plugin, host, event) {
   const card = host.orbitCard;
   if (!card) return;
-  const T = lang.T, href = safeUrl(card.ref.url), menu = new Menu(), denied = refusal(plugin, host);
-  if (denied) menu.addItem((item) => item.setTitle(denied).setIcon('lock').setDisabled(true));
-  menu.addItem((item) => item.setTitle(T.showAsLink).setIcon('link').setDisabled(Boolean(denied)).onClick(() => switchCard(plugin, host, false)));
+  const T = lang.T;
+  const href = safeUrl(card.ref.url);
+  const menu = new Menu();
+  const denied = refusal(plugin, host);
+  const add = (title, icon, fn, disabled = false) => {
+    menu.addItem((item) => {
+      item.setTitle(title).setIcon(icon);
+      if (disabled) item.setDisabled(true);
+      if (fn) item.onClick(fn);
+    });
+  };
+  if (denied) add(denied, 'lock', null, true);
+  add(T.showAsLink, 'link', () => switchCard(plugin, host, false), Boolean(denied));
   if (resizable(host)) {
     const { min, max, now } = widthRange(host);
     menu.addSeparator();
-    menu.addItem((item) => item.setTitle(T.wider).setIcon('chevrons-left-right').setDisabled(Boolean(denied) || now >= max)
-      .onClick(() => resizeCard(plugin, host, Math.min(now + STEP, max))));
-    menu.addItem((item) => item.setTitle(T.narrower).setIcon('chevrons-right-left').setDisabled(Boolean(denied) || now <= min)
-      .onClick(() => resizeCard(plugin, host, Math.max(now - STEP, min))));
-    menu.addItem((item) => item.setTitle(T.defaultWidth).setIcon('rotate-ccw').setDisabled(Boolean(denied) || card.width === null)
-      .onClick(() => resizeCard(plugin, host, null)));
+    add(T.wider, 'chevrons-left-right', () => resizeCard(plugin, host, Math.min(now + STEP, max)), Boolean(denied) || now >= max);
+    add(T.narrower, 'chevrons-right-left', () => resizeCard(plugin, host, Math.max(now - STEP, min)), Boolean(denied) || now <= min);
+    add(T.defaultWidth, 'rotate-ccw', () => resizeCard(plugin, host, null), Boolean(denied) || card.width === null);
     menu.addSeparator();
   }
-  menu.addItem((item) => item.setTitle(T.copyLink).setIcon('copy').onClick(() => navigator.clipboard?.writeText(card.ref.url)));
-  if (href) menu.addItem((item) => item.setTitle(T.openInBrowser).setIcon('external-link').onClick(() => window.open(href, '_blank')));
+  add(T.copyLink, 'copy', () => navigator.clipboard?.writeText(card.ref.url));
+  if (href) add(T.openInBrowser, 'external-link', () => window.open(href, '_blank'));
   if (event && (event.type === 'contextmenu' || event.detail)) {
     menu.showAtMouseEvent(event);
     return;
@@ -212,16 +229,19 @@ function openMenu(plugin, host, event) {
 }
 
 function lineMenu(plugin, checking, editor) {
-  const view = editor.cm, number = editor.getCursor().line + 1;
-  const host = view && Array.from(view.contentDOM.querySelectorAll('.tweet-card-host'))
-    .find((el) => el.orbitCard && attempt(() => view.state.doc.lineAt(view.posAtDOM(el)).number) === number);
+  const view = editor.cm;
+  const lineNo = editor.getCursor().line + 1;
+  const host = view && [...view.contentDOM.querySelectorAll('.tweet-card-host')].find(
+    (el) => el.orbitCard && attempt(() => view.state.doc.lineAt(view.posAtDOM(el)).number) === lineNo,
+  );
   if (!host) return false;
   if (!checking) openMenu(plugin, host, null);
   return true;
 }
 
 function toggleLine(plugin, checking, editor, info) {
-  const lineNo = editor.getCursor().line, text = editor.getLine(lineNo);
+  const lineNo = editor.getCursor().line;
+  const text = editor.getLine(lineNo);
   const link = parseLinkLine(text);
   if (!link) return false;
   if (checking) return true;
@@ -237,6 +257,16 @@ function toggleLine(plugin, checking, editor, info) {
 }
 
 module.exports = {
-  STEP, MANAGED_MARKERS, resizable, refusalOf, refusal, switchCard, resizeCard, switchNoteLine, resizeNoteLine,
-  openMenu, lineMenu, toggleLine,
+  STEP,
+  managedMarkers,
+  resizable,
+  refusalOf,
+  refusal,
+  switchCard,
+  resizeCard,
+  switchNoteLine,
+  resizeNoteLine,
+  openMenu,
+  lineMenu,
+  toggleLine,
 };

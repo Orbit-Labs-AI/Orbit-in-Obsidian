@@ -1,25 +1,33 @@
-body.orbit-diagrams .mermaid {
-  line-height: 1.5;
+body.orbit-diagrams {
+  --db: var(--background-primary);
+  --di: var(--text-normal);
+  --dm: var(--text-muted);
+  --dh: var(--background-modifier-hover);
+  --df: hsla(var(--interactive-accent-hsl), .7);
+
+  .mermaid {
+    line-height: 1.5;
+  }
 }
 
-body.orbit-diagrams-theme .mermaid > svg,
-body.orbit-diagrams-theme .orbit-diagrams-stage > svg {
-  filter: none;
-}
+body.orbit-diagrams-theme {
+  :is(.mermaid, .orbit-diagrams-stage) > svg {
+    filter: none;
+  }
 
-body.orbit-diagrams-theme .markdown-rendered .mermaid {
-  --orbit-diagram-pad: 14px;
-  position: relative;
-  box-sizing: border-box;
-  margin: 1.25em 0;
-  padding: var(--orbit-diagram-pad);
-  border: 1px solid color-mix(in srgb, var(--text-normal) 9%, transparent);
-  border-radius: 12px;
-  background-color: var(--background-primary);
-}
+  .markdown-rendered .mermaid {
+    position: relative;
+    box-sizing: border-box;
+    margin: 1.25em 0;
+    padding: 14px;
+    border: 1px solid color-mix(in srgb, var(--di) 9%, transparent);
+    border-radius: 12px;
+    background: var(--db);
+  }
 
-body.orbit-diagrams-theme .cm-embed-block > .mermaid {
-  margin: 0;
+  .cm-embed-block > .mermaid {
+    margin: 0;
+  }
 }
 
 body.orbit-diagrams-fit .markdown-rendered .mermaid > svg {
@@ -29,169 +37,111 @@ body.orbit-diagrams-fit .markdown-rendered .mermaid > svg {
   margin-inline: auto;
 }
 
-.orbit-diagrams-scroller {
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-}
-
-body.orbit-diagrams-fit .markdown-rendered .orbit-diagrams-scroller > svg {
-  display: block;
-  max-width: none;
-  height: auto;
-}
-
-body:not(.orbit-diagrams-theme).theme-dark .orbit-diagrams-scroller > svg {
+body:not(.orbit-diagrams-theme):not(.orbit-diagrams-pele).theme-dark .orbit-diagrams-stage > svg {
   filter: invert(100%) hue-rotate(180deg) saturate(1.25);
 }
 
-@property --orbit-diagram-fade-start {
-  syntax: "<length>";
-  inherits: false;
-  initial-value: 0px;
+.pele-error {
+  margin: 0;
+  font: .8em var(--pele-font-mono, monospace);
+  color: var(--pele-error, #e45756);
+  white-space: pre-wrap;
 }
 
-@property --orbit-diagram-fade-end {
-  syntax: "<length>";
-  inherits: false;
-  initial-value: 0px;
-}
+body :is(button.orbit-diagrams-icon-btn, button.orbit-diagrams-btn) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  cursor: pointer;
 
-@keyframes orbit-diagram-fade {
-  0% { --orbit-diagram-fade-start: 0px; --orbit-diagram-fade-end: 28px; }
-  6% { --orbit-diagram-fade-start: 28px; }
-  94% { --orbit-diagram-fade-end: 28px; }
-  100% { --orbit-diagram-fade-start: 28px; --orbit-diagram-fade-end: 0px; }
-}
+  &:focus-visible {
+    outline: 2px solid var(--df);
+    outline-offset: 1px;
+    box-shadow: none;
+  }
 
-@supports (animation-timeline: scroll()) {
-  .orbit-diagrams-scroller {
-    -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--orbit-diagram-fade-start), #000 calc(100% - var(--orbit-diagram-fade-end)), transparent);
-    mask-image: linear-gradient(to right, transparent, #000 var(--orbit-diagram-fade-start), #000 calc(100% - var(--orbit-diagram-fade-end)), transparent);
-    animation: orbit-diagram-fade linear both;
-    animation-timeline: scroll(self inline);
+  &:disabled {
+    opacity: .5;
+    box-shadow: none;
+    cursor: not-allowed;
   }
 }
 
-.orbit-diagrams-sparse svg .grid .tick:nth-of-type(even) text {
-  display: none;
-}
-
-body {
-  --orbit-diagrams-raised: var(--orbit-ui-raised, var(--background-primary));
-  --orbit-diagrams-raised-hover: var(--orbit-ui-raised-hover, color-mix(in srgb, var(--background-primary) 95%, var(--text-normal)));
-  --orbit-diagrams-raised-active: var(--orbit-ui-raised-active, color-mix(in srgb, var(--background-primary) 90%, var(--text-normal)));
-  --orbit-diagrams-press: var(--orbit-ui-press, color-mix(in srgb, var(--text-normal) 10%, transparent));
-  --orbit-diagrams-shadow-xs: var(--orbit-ui-shadow-xs, 0 1px 1px rgba(0, 0, 0, .04), 0 1px 2px rgba(0, 0, 0, .06));
-  --orbit-diagrams-focus: var(--orbit-ui-focus-color, hsla(var(--interactive-accent-hsl), .7));
-}
-
-.theme-dark {
-  --orbit-diagrams-raised: var(--orbit-ui-raised, color-mix(in srgb, var(--text-normal) 6%, transparent));
-  --orbit-diagrams-raised-hover: var(--orbit-ui-raised-hover, color-mix(in srgb, var(--text-normal) 10%, transparent));
-  --orbit-diagrams-raised-active: var(--orbit-ui-raised-active, color-mix(in srgb, var(--text-normal) 14%, transparent));
-  --orbit-diagrams-shadow-xs: var(--orbit-ui-shadow-xs, 0 1px 1px rgba(0, 0, 0, .18), 0 1px 2px rgba(0, 0, 0, .22));
-}
-
 body button.orbit-diagrams-icon-btn {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
   width: var(--orbit-ui-control, 28px);
   height: var(--orbit-ui-control, 28px);
-  min-width: 0;
   padding: 0;
-  margin: 0;
   border: 0;
-  border-radius: var(--orbit-ui-radius-s, 6px);
+  border-radius: 6px;
   background: transparent;
   box-shadow: none;
-  color: var(--text-muted);
-  cursor: pointer;
-  transition: background-color var(--orbit-ui-feedback, 80ms) ease, color var(--orbit-ui-feedback, 80ms) ease, opacity var(--orbit-ui-feedback, 80ms) ease;
-}
+  color: var(--dm);
 
-body button.orbit-diagrams-icon-btn.mod-small {
-  width: var(--orbit-ui-control-s, 24px);
-  height: var(--orbit-ui-control-s, 24px);
-}
+  &.mod-small {
+    width: 24px;
+    height: 24px;
 
-body button.orbit-diagrams-icon-btn svg {
-  flex: none;
-  width: 16px;
-  height: 16px;
-}
+    svg {
+      width: 14px;
+      height: 14px;
+    }
+  }
 
-body button.orbit-diagrams-icon-btn.mod-small svg {
-  width: 14px;
-  height: 14px;
-}
+  svg {
+    width: 16px;
+    height: 16px;
+  }
 
-body button.orbit-diagrams-icon-btn:hover:not(:disabled) {
-  background-color: var(--background-modifier-hover);
-  color: var(--text-normal);
-}
+  &:hover:not(:disabled) {
+    background: var(--dh);
+    color: var(--di);
+  }
 
-body button.orbit-diagrams-icon-btn:active:not(:disabled) {
-  background-color: var(--orbit-diagrams-press);
+  &:active:not(:disabled) {
+    background: color-mix(in srgb, var(--di) 10%, transparent);
+  }
 }
 
 body button.orbit-diagrams-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   gap: 6px;
   height: var(--orbit-ui-control, 28px);
-  min-width: 0;
   padding: 0 12px;
-  margin: 0;
   border: 1px solid var(--background-modifier-border);
-  border-radius: var(--orbit-ui-radius-s, 6px);
-  background: var(--orbit-diagrams-raised);
-  box-shadow: var(--orbit-diagrams-shadow-xs);
-  color: var(--text-normal);
-  font: 500 13px / 1 var(--font-interface);
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background-color var(--orbit-ui-feedback, 80ms) ease, border-color var(--orbit-ui-feedback, 80ms) ease, box-shadow var(--orbit-ui-feedback, 80ms) ease, opacity var(--orbit-ui-feedback, 80ms) ease, transform var(--orbit-ui-feedback, 80ms) ease;
+  border-radius: 6px;
+  background: var(--db);
+  color: var(--di);
+  font: 500 13px/1 var(--font-interface);
+
+  &:hover:not(:disabled) {
+    border-color: var(--background-modifier-border-hover);
+    background: var(--dh);
+  }
+
+  &:active:not(:disabled) {
+    box-shadow: none;
+    transform: translateY(.5px);
+  }
 }
 
-body button.orbit-diagrams-btn:hover:not(:disabled) {
-  border-color: var(--background-modifier-border-hover);
-  background-color: var(--orbit-diagrams-raised-hover);
-}
-
-body button.orbit-diagrams-btn:active:not(:disabled) {
-  background-color: var(--orbit-diagrams-raised-active);
-  box-shadow: none;
-  transform: translateY(.5px);
-}
-
-body :is(button.orbit-diagrams-icon-btn, button.orbit-diagrams-btn):focus-visible {
-  outline: 2px solid var(--orbit-diagrams-focus);
-  outline-offset: 1px;
-  box-shadow: none;
-}
-
-body :is(button.orbit-diagrams-icon-btn, button.orbit-diagrams-btn):disabled {
-  opacity: .5;
-  box-shadow: none;
-  cursor: not-allowed;
+.orbit-diagrams-tools,
+body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) {
+  z-index: 2;
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border: 0;
+  border-radius: 8px;
+  opacity: 0;
+  background: color-mix(in srgb, var(--db) 90%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--di) 9%, transparent), 0 1px 4px rgb(0 0 0 / .08);
+  transition: opacity .1s ease;
 }
 
 .orbit-diagrams-tools {
   position: absolute;
   top: 6px;
   right: 6px;
-  z-index: 2;
-  display: flex;
-  gap: 2px;
-  padding: 2px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--background-primary) 90%, transparent);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--text-normal) 9%, transparent), 0 1px 4px rgb(0 0 0 / 0.08);
-  opacity: 0;
-  transition: opacity var(--orbit-ui-fast, 100ms) ease;
 }
 
 .mermaid:hover > .orbit-diagrams-tools,
@@ -211,14 +161,14 @@ body :is(button.orbit-diagrams-icon-btn, button.orbit-diagrams-btn):disabled {
   max-height: none;
   padding: 0;
   overflow: hidden;
-}
 
-.orbit-diagrams-modal .modal-content {
-  position: relative;
-  height: 100%;
-  margin: 0;
-  padding: 0;
-  overflow: hidden;
+  .modal-content {
+    position: relative;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+  }
 }
 
 .orbit-diagrams-stage {
@@ -227,23 +177,19 @@ body :is(button.orbit-diagrams-icon-btn, button.orbit-diagrams-btn):disabled {
   overflow: hidden;
   cursor: grab;
   touch-action: none;
-  background-color: var(--background-primary);
-}
+  background: var(--db);
 
-.orbit-diagrams-stage.is-dragging {
-  cursor: grabbing;
-}
+  &.is-dragging {
+    cursor: grabbing;
+  }
 
-.orbit-diagrams-stage > svg {
-  position: absolute;
-  top: 0;
-  left: 0;
-  max-width: none;
-  transform-origin: 0 0;
-}
-
-body:not(.orbit-diagrams-theme):not(.orbit-diagrams-pele).theme-dark .orbit-diagrams-stage > svg {
-  filter: invert(100%) hue-rotate(180deg) saturate(1.25);
+  > svg {
+    position: absolute;
+    top: 0;
+    left: 0;
+    max-width: none;
+    transform-origin: 0 0;
+  }
 }
 
 .orbit-diagrams-zoombar {
@@ -253,11 +199,11 @@ body:not(.orbit-diagrams-theme):not(.orbit-diagrams-pele).theme-dark .orbit-diag
   display: flex;
   gap: 2px;
   padding: 4px;
+  transform: translateX(-50%);
   border: 1px solid var(--orbit-ui-border, var(--background-modifier-border));
   border-radius: 10px;
-  background-color: var(--background-secondary);
+  background: var(--background-secondary);
   box-shadow: var(--shadow-s);
-  transform: translateX(-50%);
 }
 
 .orbit-diagrams-probe {
@@ -269,396 +215,228 @@ body:not(.orbit-diagrams-theme):not(.orbit-diagrams-pele).theme-dark .orbit-diag
 .orbit-diagrams-team {
   display: inline-flex;
   align-items: center;
-  margin-inline-start: var(--size-4-2);
-  padding: 0 var(--size-4-2);
+  margin-inline-start: 8px;
+  padding: 0 8px;
   border-radius: var(--orbit-ui-radius-s, var(--radius-s, 6px));
-  background-color: color-mix(in srgb, var(--interactive-accent) 14%, transparent);
+  background: color-mix(in srgb, var(--interactive-accent) 14%, transparent);
   color: var(--text-accent);
   font-size: var(--font-ui-smaller);
-  font-weight: var(--font-medium);
+  font-weight: 500;
   line-height: 1.6;
-  vertical-align: middle;
 }
 
 .orbit-diagrams-team-note {
-  margin-bottom: var(--size-4-3);
-  padding-bottom: var(--size-4-2);
-  border-bottom: var(--border-width, 1px) solid var(--orbit-ui-border, var(--background-modifier-border));
-  color: var(--text-muted);
+  margin-bottom: 12px;
+  padding-bottom: 8px;
+  color: var(--dm);
   font-size: var(--font-ui-smaller);
-  line-height: var(--line-height-tight);
+  border-bottom: var(--border-width, 1px) solid var(--orbit-ui-border, var(--background-modifier-border));
 }
 
 .orbit-diagrams-locked .setting-item-control {
-  opacity: 0.6;
+  opacity: .6;
 }
 
-@media print {
-  .orbit-diagrams-tools {
-    display: none;
+body.orbit-diagrams-pele {
+  &.orbit-diagrams-theme {
+    --tf: 12%;
+    --tb: 62%;
+    --ti: var(--di);
+    --ml: 50%;
+    --ms: 3.5%;
+    --ma: 2.2%;
+    --mb: 24%;
+    --mermaid-background: var(--db);
+    --mermaid-text-color: var(--di);
+    --mermaid-muted-color: var(--dm);
+    --mermaid-line-color: color-mix(in oklab, var(--di) var(--ml), var(--db));
+    --mermaid-surface: color-mix(in oklab, var(--di) var(--ms), var(--db));
+    --mermaid-surface-alt: color-mix(in oklab, var(--di) var(--ma), var(--db));
+    --mermaid-border-color: color-mix(in oklab, var(--di) var(--mb), var(--db));
+    --mermaid-accent: var(--color-accent);
+    --mermaid-critical: #d03b3b;
+    --mermaid-radius: 4px;
+    --mermaid-title-weight: 600;
+    --mermaid-heading-weight: 600;
+    --mermaid-color-1: #2a78d6;
+    --mermaid-color-2: #eb6834;
+    --mermaid-color-3: #1baf7a;
+    --mermaid-color-4: #eda100;
+    --mermaid-color-5: #e87ba4;
+    --mermaid-color-6: #008300;
+    --mermaid-color-7: #6250d6;
+    --mermaid-color-8: #e34948;
+
+    &.theme-dark {
+      --tf: 24%;
+      --tb: 70%;
+      --ti: #fff;
+      --ml: 55%;
+      --ms: 7.5%;
+      --ma: 3.5%;
+      --mb: 30%;
+      --mermaid-color-1: #3987e5;
+      --mermaid-color-2: #d95926;
+      --mermaid-color-3: #199e70;
+      --mermaid-color-4: #c98500;
+      --mermaid-color-5: #d55181;
+      --mermaid-color-6: #008300;
+      --mermaid-color-7: #9085e9;
+      --mermaid-color-8: #e66767;
+    }
+
+    .markdown-rendered .mermaid {
+      overflow: clip;
+    }
+
+    svg.pele {
+      .pele-cluster:not(.pele-section) {
+        --_r: 10px;
+
+        > rect {
+          fill-opacity: 1;
+        }
+      }
+
+      .pele-title {
+        font-size: 15px;
+      }
+
+      .accent,
+      .pele-activation {
+        --t: var(--color-accent);
+      }
+
+      .ok {
+        --t: #0ca30c;
+      }
+
+      .warn,
+      .pele-note {
+        --t: #fab219;
+      }
+
+      :is(.crit, .pele-task.pele-crit) {
+        --t: #d03b3b;
+      }
+
+      :is(.accent, .ok, .warn, .crit, .pele-crit, .pele-activation, .pele-note) {
+        --f: color-mix(in oklab, var(--t) var(--tf), var(--db));
+        --s: color-mix(in oklab, var(--t) var(--tb), var(--db));
+        --k: color-mix(in oklab, var(--t) 50%, var(--ti));
+      }
+
+      :is(.pele-node, .pele-cluster) {
+        &:is(.accent, .ok, .warn, .crit) {
+          > :not(.pele-marker, text, g) {
+            fill: var(--f);
+            stroke: var(--s);
+          }
+
+          :is(.pele-label, .pele-cluster-label) {
+            fill: var(--k);
+          }
+        }
+
+        &.muted {
+          > :not(.pele-marker, text, g) {
+            fill: var(--db);
+            stroke: var(--mermaid-border-color);
+            stroke-dasharray: 4 3;
+          }
+
+          :is(.pele-label, .pele-cluster-label) {
+            fill: var(--dm);
+          }
+        }
+      }
+
+      .pele-activation,
+      .pele-note > :is(rect, path),
+      .pele-task.pele-crit > rect {
+        fill: var(--f);
+        stroke: var(--s);
+      }
+
+      .pele-note .pele-label {
+        fill: var(--di);
+      }
+    }
   }
 
-  body.orbit-diagrams-theme .markdown-rendered .mermaid {
-    border-color: #d9d9d9;
-    break-inside: avoid;
+  .mermaid {
+    position: relative;
+    --pele-zoom-top: 8px;
+    --pele-zoom-right: 8px;
+
+    > svg.pele {
+      display: block;
+      margin-inline: auto;
+    }
+
+    > .orbit-diagrams-tools {
+      top: 8px;
+      right: 8px;
+    }
+
+    &:is(:hover, :focus-within) > :is(.pele-zoom, .orbit-diagrams-tools) {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    > :is(.pele-zoom, .orbit-diagrams-tools) {
+      flex-direction: row;
+      gap: 0;
+      backdrop-filter: blur(4px);
+      color: var(--dm);
+      pointer-events: none;
+
+      > button {
+        width: 24px;
+        height: 24px;
+        padding: 0;
+        border-radius: 6px;
+        background: transparent;
+        box-shadow: none;
+        color: inherit;
+
+        &:not([disabled]):hover {
+          background: var(--dh);
+          color: var(--di);
+        }
+
+        &:not([disabled]):active {
+          background: color-mix(in srgb, var(--di) 10%, transparent);
+        }
+
+        &:focus-visible {
+          outline: 2px solid var(--df);
+          outline-offset: 1px;
+          box-shadow: none;
+        }
+
+        svg {
+          width: 14px;
+          height: 14px;
+        }
+      }
+    }
   }
-}
 
-body.orbit-diagrams-pele.orbit-diagrams-theme {
-  --orbit-diagram-bg: var(--background-primary);
-  --orbit-diagram-ink: var(--text-normal);
-  --orbit-diagram-node: color-mix(in oklab, var(--orbit-diagram-ink) 3.5%, var(--orbit-diagram-bg));
-  --orbit-diagram-node-border: color-mix(in oklab, var(--orbit-diagram-ink) 24%, var(--orbit-diagram-bg));
-  --orbit-diagram-cluster: color-mix(in oklab, var(--orbit-diagram-ink) 2.2%, var(--orbit-diagram-bg));
-  --orbit-diagram-cluster-border: color-mix(in oklab, var(--orbit-diagram-ink) 13%, var(--orbit-diagram-bg));
-  --orbit-diagram-line: color-mix(in oklab, var(--orbit-diagram-ink) 50%, var(--orbit-diagram-bg));
-  --orbit-diagram-grid: color-mix(in oklab, var(--orbit-diagram-ink) 10%, var(--orbit-diagram-bg));
-  --orbit-diagram-axis: color-mix(in oklab, var(--orbit-diagram-ink) 28%, var(--orbit-diagram-bg));
-  --orbit-diagram-done: color-mix(in oklab, var(--orbit-diagram-ink) 8%, var(--orbit-diagram-bg));
-  --orbit-diagram-accent: var(--color-accent);
-  --orbit-diagram-ok: #0ca30c;
-  --orbit-diagram-warn: #fab219;
-  --orbit-diagram-crit: #d03b3b;
-  --orbit-diagram-tone-fill: 12%;
-  --orbit-diagram-tone-border: 62%;
-  --orbit-diagram-tint-strong: 0.24;
-  --orbit-diagram-tint: 0.16;
-  --orbit-diagram-tint-soft: 0.08;
-  --mermaid-background: var(--orbit-diagram-bg);
-  --mermaid-text-color: var(--orbit-diagram-ink);
-  --mermaid-muted-color: var(--text-muted);
-  --mermaid-line-color: var(--orbit-diagram-line);
-  --mermaid-surface: var(--orbit-diagram-node);
-  --mermaid-surface-alt: var(--orbit-diagram-cluster);
-  --mermaid-border-color: var(--orbit-diagram-node-border);
-  --mermaid-accent: var(--orbit-diagram-accent);
-  --mermaid-critical: var(--orbit-diagram-crit);
-  --mermaid-radius: 4px;
-  --mermaid-title-weight: 600;
-  --mermaid-heading-weight: 600;
-  --mermaid-color-1: #2a78d6;
-  --mermaid-color-2: #eb6834;
-  --mermaid-color-3: #1baf7a;
-  --mermaid-color-4: #eda100;
-  --mermaid-color-5: #e87ba4;
-  --mermaid-color-6: #008300;
-  --mermaid-color-7: #6250d6;
-  --mermaid-color-8: #e34948;
-}
-
-body.orbit-diagrams-pele.orbit-diagrams-theme.theme-dark {
-  --orbit-diagram-node: color-mix(in oklab, var(--orbit-diagram-ink) 7.5%, var(--orbit-diagram-bg));
-  --orbit-diagram-node-border: color-mix(in oklab, var(--orbit-diagram-ink) 30%, var(--orbit-diagram-bg));
-  --orbit-diagram-cluster: color-mix(in oklab, var(--orbit-diagram-ink) 3.5%, var(--orbit-diagram-bg));
-  --orbit-diagram-cluster-border: color-mix(in oklab, var(--orbit-diagram-ink) 17%, var(--orbit-diagram-bg));
-  --orbit-diagram-line: color-mix(in oklab, var(--orbit-diagram-ink) 55%, var(--orbit-diagram-bg));
-  --orbit-diagram-grid: color-mix(in oklab, var(--orbit-diagram-ink) 13%, var(--orbit-diagram-bg));
-  --orbit-diagram-axis: color-mix(in oklab, var(--orbit-diagram-ink) 32%, var(--orbit-diagram-bg));
-  --orbit-diagram-done: color-mix(in oklab, var(--orbit-diagram-ink) 14%, var(--orbit-diagram-bg));
-  --orbit-diagram-tone-fill: 24%;
-  --orbit-diagram-tone-border: 70%;
-  --orbit-diagram-tint-strong: 0.42;
-  --orbit-diagram-tint: 0.3;
-  --orbit-diagram-tint-soft: 0.16;
-  --mermaid-color-1: #3987e5;
-  --mermaid-color-2: #d95926;
-  --mermaid-color-3: #199e70;
-  --mermaid-color-4: #c98500;
-  --mermaid-color-5: #d55181;
-  --mermaid-color-6: #008300;
-  --mermaid-color-7: #9085e9;
-  --mermaid-color-8: #e66767;
-}
-
-body.orbit-diagrams-pele .mermaid {
-  position: relative;
-}
-
-body.orbit-diagrams-pele.orbit-diagrams-theme .markdown-rendered .mermaid {
-  overflow: clip;
-}
-
-body.orbit-diagrams-pele .mermaid > svg.pele {
-  display: block;
-  margin-inline: auto;
-}
-
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-cluster:not(.pele-section) {
-  --_r: 10px;
-}
-
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-cluster:not(.pele-section) > rect {
-  fill-opacity: 1;
-  stroke: var(--orbit-diagram-cluster-border);
-}
-
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele :is(.pele-cluster-label, .pele-cluster-title > text) {
-  font-size: 12.5px;
-  font-weight: 600;
-}
-
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-title {
-  font-size: 15px;
-}
-
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-edge > path:not(.pele-marker) {
-  stroke-width: 1.3px;
-}
-
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele:not(.pele-sequence) .pele-edge-labels {
-  fill: var(--text-muted);
-}
-
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .accent { --orbit-tone: var(--orbit-diagram-accent); }
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .ok { --orbit-tone: var(--orbit-diagram-ok); }
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .warn { --orbit-tone: var(--orbit-diagram-warn); }
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele :is(.crit, .pele-task.pele-crit) { --orbit-tone: var(--orbit-diagram-crit); }
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-activation { --orbit-tone: var(--orbit-diagram-accent); }
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-note { --orbit-tone: var(--orbit-diagram-warn); }
-
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele :is(.accent, .ok, .warn, .crit, .pele-crit, .pele-activation, .pele-note) {
-  --orbit-tone-fill: color-mix(in oklab, var(--orbit-tone) var(--orbit-diagram-tone-fill), var(--orbit-diagram-bg));
-  --orbit-tone-border: color-mix(in oklab, var(--orbit-tone) var(--orbit-diagram-tone-border), var(--orbit-diagram-bg));
-  --orbit-tone-ink: color-mix(in oklab, var(--orbit-tone) 50%, var(--orbit-diagram-ink));
-}
-
-body.orbit-diagrams-pele.orbit-diagrams-theme.theme-dark svg.pele :is(.accent, .ok, .warn, .crit) {
-  --orbit-tone-ink: color-mix(in oklab, var(--orbit-tone) 50%, #ffffff);
-}
-
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele :is(.pele-node, .pele-cluster):is(.accent, .ok, .warn, .crit) > :is(rect, polygon, path, circle, ellipse):not(.pele-marker),
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-activation,
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-note > :is(rect, path),
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele-gantt .pele-task.pele-crit > rect {
-  fill: var(--orbit-tone-fill);
-  stroke: var(--orbit-tone-border);
-}
-
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-node:is(.accent, .ok, .warn, .crit) .pele-label,
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-cluster:is(.accent, .ok, .warn, .crit) .pele-cluster-label {
-  fill: var(--orbit-tone-ink);
-}
-
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele :is(.pele-node, .pele-cluster).muted > :is(rect, polygon, path, circle, ellipse):not(.pele-marker) {
-  fill: var(--orbit-diagram-bg);
-  stroke: var(--orbit-diagram-axis);
-  stroke-dasharray: 4 3;
-}
-
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele :is(.pele-node, .pele-cluster).muted :is(.pele-label, .pele-cluster-label) {
-  fill: var(--text-muted);
-}
-
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-lifeline {
-  stroke: var(--orbit-diagram-axis);
-  stroke-dasharray: 2 3;
-}
-
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-actor .pele-label {
-  font-weight: 500;
-}
-
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-note > rect {
-  rx: 6px;
-}
-
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-note .pele-label {
-  fill: var(--orbit-diagram-ink);
-}
-
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-frame > :is(rect, path):not([stroke="none"]) {
-  stroke: var(--orbit-diagram-cluster-border);
-}
-
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-frame > rect[fill="none"] {
-  stroke-dasharray: 3 3;
-}
-
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-frame > rect[fill="var(--_s)"] {
-  fill: var(--orbit-diagram-cluster);
-  rx: 3px;
-}
-
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-sequence-number > rect {
-  fill: var(--text-muted);
-}
-
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-sequence-number > text {
-  font-size: 11px;
-  font-weight: 600;
-}
-
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele-timeline .pele-section > rect {
-  fill-opacity: var(--orbit-diagram-tint-strong);
-}
-
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele-timeline .pele-period > rect {
-  fill-opacity: var(--orbit-diagram-tint);
-}
-
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele-timeline .pele-event > rect {
-  fill-opacity: var(--orbit-diagram-tint-soft);
-}
-
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele-timeline :is(.pele-section, .pele-period) > text {
-  fill: var(--orbit-diagram-ink);
-}
-
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele-treemap .pele-leaf > rect {
-  fill-opacity: var(--orbit-diagram-tint-strong);
-}
-
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele-treemap .pele-leaves {
-  fill: var(--orbit-diagram-ink);
-}
-
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele-treemap .pele-leaf .pele-value {
-  fill: var(--text-muted);
-}
-
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele-quadrantChart .pele-quadrant > rect {
-  stroke: var(--orbit-diagram-cluster-border);
-}
-
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele-quadrantChart .pele-quadrant[data-id="1"] > rect {
-  fill: color-mix(in oklab, var(--mermaid-color-1) 10%, var(--orbit-diagram-bg));
-}
-
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele-quadrantChart .pele-quadrant[data-id="2"] > rect {
-  fill: color-mix(in oklab, var(--mermaid-color-3) 10%, var(--orbit-diagram-bg));
-}
-
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele-quadrantChart .pele-quadrant[data-id="3"] > rect {
-  fill: var(--orbit-diagram-node);
-}
-
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele-quadrantChart .pele-quadrant[data-id="4"] > rect {
-  fill: color-mix(in oklab, var(--mermaid-color-4) 11%, var(--orbit-diagram-bg));
-}
-
-body.orbit-diagrams-pele.orbit-diagrams-theme.theme-dark svg.pele-quadrantChart .pele-quadrant[data-id="1"] > rect {
-  fill: color-mix(in oklab, var(--mermaid-color-1) 20%, var(--orbit-diagram-bg));
-}
-
-body.orbit-diagrams-pele.orbit-diagrams-theme.theme-dark svg.pele-quadrantChart .pele-quadrant[data-id="2"] > rect {
-  fill: color-mix(in oklab, var(--mermaid-color-3) 20%, var(--orbit-diagram-bg));
-}
-
-body.orbit-diagrams-pele.orbit-diagrams-theme.theme-dark svg.pele-quadrantChart .pele-quadrant[data-id="4"] > rect {
-  fill: color-mix(in oklab, var(--mermaid-color-4) 20%, var(--orbit-diagram-bg));
-}
-
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele-quadrantChart .pele-quadrant .pele-label {
-  fill: var(--text-muted);
-}
-
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele-quadrantChart .pele-points {
-  fill: var(--orbit-diagram-accent);
-}
-
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele-gantt .pele-grid path {
-  stroke: var(--orbit-diagram-grid);
-}
-
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele-gantt .pele-task.pele-done > rect {
-  fill: var(--orbit-diagram-done);
-  stroke: var(--orbit-diagram-axis);
-}
-
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele-gantt .pele-task.pele-crit .pele-label {
-  fill: var(--orbit-diagram-ink);
-}
-
-body.orbit-diagrams-pele .mermaid {
-  --pele-zoom-top: 8px;
-  --pele-zoom-right: 8px;
-}
-
-body.orbit-diagrams-pele.orbit-diagrams-full .mermaid {
-  --pele-zoom-right: 40px;
-}
-
-body.orbit-diagrams-pele .markdown-source-view.mod-cm6 .cm-embed-block .mermaid {
-  --pele-zoom-top: 8px;
-  --pele-zoom-right: 40px;
-}
-
-body.orbit-diagrams-pele.orbit-diagrams-full .markdown-source-view.mod-cm6 .cm-embed-block .mermaid {
-  --pele-zoom-right: 72px;
-}
-
-body.orbit-diagrams-pele .mermaid > .orbit-diagrams-tools {
-  top: 8px;
-  right: 8px;
-}
-
-body.orbit-diagrams-pele .markdown-source-view.mod-cm6 .cm-embed-block .mermaid > .orbit-diagrams-tools {
-  right: 40px;
-}
-
-body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) {
-  z-index: 2;
-  display: flex;
-  flex-direction: row;
-  gap: 0;
-  padding: 2px;
-  border: 0;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--background-primary) 90%, transparent);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--text-normal) 9%, transparent), 0 1px 4px rgb(0 0 0 / 0.08);
-  -webkit-backdrop-filter: blur(4px);
-  backdrop-filter: blur(4px);
-  color: var(--text-muted);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity var(--orbit-ui-fast, 100ms) ease;
-}
-
-body.orbit-diagrams-pele .mermaid:is(:hover, :focus-within) > :is(.pele-zoom, .orbit-diagrams-tools) {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) > button {
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border-radius: 6px;
-  background: transparent;
-  box-shadow: none;
-  color: inherit;
-}
-
-body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) > button:not([disabled]):hover {
-  background: var(--background-modifier-hover);
-  color: var(--text-normal);
-}
-
-body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) > button:not([disabled]):active {
-  background: var(--orbit-diagrams-press);
-}
-
-body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) > button:focus-visible {
-  outline: 2px solid var(--orbit-diagrams-focus);
-  outline-offset: 1px;
-  box-shadow: none;
-}
-
-body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) > button svg {
-  width: 14px;
-  height: 14px;
-}
-
-@media (hover: none) {
-  body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) {
-    opacity: 0.75;
-    pointer-events: auto;
+  &.orbit-diagrams-full .mermaid {
+    --pele-zoom-right: 40px;
   }
-}
 
-@media print {
-  body.orbit-diagrams-pele .mermaid > .pele-zoom {
-    display: none;
+  .markdown-source-view.mod-cm6 .cm-embed-block .mermaid {
+    --pele-zoom-right: 40px;
+
+    > .orbit-diagrams-tools {
+      right: 40px;
+    }
+  }
+
+  &.orbit-diagrams-full .markdown-source-view.mod-cm6 .cm-embed-block .mermaid {
+    --pele-zoom-right: 72px;
   }
 }
 
@@ -673,14 +451,22 @@ body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) > but
   pointer-events: none;
 }
 
+@media (hover: none) {
+  body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) {
+    opacity: .75;
+    pointer-events: auto;
+  }
+}
+
+@media print {
+  .orbit-diagrams-tools,
+  body.orbit-diagrams-pele .mermaid > .pele-zoom {
+    display: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  body button.orbit-diagrams-icon-btn,
-  body button.orbit-diagrams-btn,
   .orbit-diagrams-tools {
     transition: none;
-  }
-
-  body button.orbit-diagrams-btn:active:not(:disabled) {
-    transform: none;
   }
 }

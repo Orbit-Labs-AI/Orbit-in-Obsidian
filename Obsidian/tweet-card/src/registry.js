@@ -5,7 +5,7 @@ const github = require('./providers/github').provider;
 const web = require('./providers/web').provider;
 
 const PROVIDERS = [x, github, web];
-const byId = new Map(PROVIDERS.map((provider) => [provider.id, provider]));
+const byId = new Map(PROVIDERS.map((p) => [p.id, p]));
 
 function resolve(url, titled) {
   for (const provider of titled ? PROVIDERS : [x]) {

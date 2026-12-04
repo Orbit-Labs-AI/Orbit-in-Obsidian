@@ -2,41 +2,19 @@
 
 const FRONT_MATTER = /^-{3}\s*[\n\r][\s\S]*?[\n\r]-{3}\s*[\n\r]+/;
 
-function sizeDirective(type, width) {
-  const w = Math.max(240, Math.round(width));
-  switch (type) {
-    case 'gantt': return { gantt: { useWidth: w } };
-    case 'xychart': return { xyChart: { width: w, height: Math.round(Math.min(380, Math.max(220, w * 0.5))) } };
-    case 'sankey': return { sankey: { width: w, height: Math.round(Math.min(420, Math.max(220, w * 0.5))) } };
-    case 'packet': return { packet: { bitWidth: Math.max(14, Math.min(32, Math.floor((w - 12) / 32))) } };
-    default: return null;
-  }
-}
-
 function withSize(text, type, width) {
-  const directive = sizeDirective(type, width);
+  const w = Math.max(240, Math.round(width));
+  const h = (max) => Math.round(Math.min(max, Math.max(220, w * 0.5)));
+  let directive = null;
+  if (type === 'gantt') directive = { gantt: { useWidth: w } };
+  else if (type === 'xychart') directive = { xyChart: { width: w, height: h(380) } };
+  else if (type === 'sankey') directive = { sankey: { width: w, height: h(420) } };
+  else if (type === 'packet') directive = { packet: { bitWidth: Math.max(14, Math.min(32, Math.floor((w - 12) / 32))) } };
   if (!directive) return text;
-  const head = FRONT_MATTER.exec(text);
-  const front = head ? head[0] : '';
-  if (/\b(useWidth|width|height|bitWidth)\s*:/.test(front) || /%%\{[^]*?\b(useWidth|width|height|bitWidth)\b[^]*?\}%%/.test(text)) return text;
-  return `${front}%%{init: ${JSON.stringify(directive)}}%%\n${text.slice(front.length)}`;
+  const front = FRONT_MATTER.exec(text)?.[0] || '';
+  if (/\b(useWidth|width|height|bitWidth)\s*:/.test(front)) return text;
+  if (/%%\{[^]*?\b(useWidth|width|height|bitWidth)\b[^]*?\}%%/.test(text)) return text;
+  return `${front}%%{init:${JSON.stringify(directive)}}%%\n${text.slice(front.length)}`;
 }
 
-function turnDown(text) {
-  const head = FRONT_MATTER.exec(text);
-  const start = head ? head[0].length : 0;
-  const lines = text.slice(start).split('\n');
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (!line.trim() || /^\s*%%/.test(line)) continue;
-    const m = /^(\s*(?:flowchart|graph)\s+)(LR|RL)\b/.exec(line);
-    if (!m) return null;
-    lines[i] = m[1] + 'TD' + line.slice(m[0].length);
-    return text.slice(0, start) + lines.join('\n');
-  }
-  return null;
-}
-
-const keepTurn = (info) => (info.original ? { original: info.original, wideWidth: info.wideWidth } : {});
-
-module.exports = { FRONT_MATTER, sizeDirective, withSize, turnDown, keepTurn };
+module.exports = { FRONT_MATTER, withSize };

@@ -1,47 +1,18 @@
 'use strict';
 
-const { CROP_PAD } = require('./constants');
-
 function crop(svg) {
   if (svg.__orbitBox) return true;
   const vb = svg.viewBox?.baseVal;
-  let x = 0, y = 0, w = parseFloat(svg.getAttribute('width')) || 0, h = parseFloat(svg.getAttribute('height')) || 0;
-  if (vb && vb.width && vb.height) { ({ x, y, width: w, height: h } = vb); }
+  const w = vb?.width || parseFloat(svg.getAttribute('width')) || 0;
+  const h = vb?.height || parseFloat(svg.getAttribute('height')) || 0;
   if (!w || !h) return false;
-  const lifelines = [...svg.querySelectorAll('line.actor-line')];
-  for (const line of lifelines) line.style.display = 'none';
-  let bb;
-  try { bb = svg.getBBox(); } catch { bb = null; }
-  for (const line of lifelines) line.style.removeProperty('display');
-  if (!bb || !bb.width || !bb.height) {
-    if (!svg.getClientRects?.().length) return false;
-    bb = { x, y, width: w, height: h };
-  }
-  const slack = 48;
-  const x0 = Math.max(x - slack, bb.x - CROP_PAD), y0 = Math.max(y - slack, bb.y - CROP_PAD);
-  const x1 = Math.min(x + w + slack, bb.x + bb.width + CROP_PAD), y1 = Math.min(y + h + slack, bb.y + bb.height + CROP_PAD);
-  const box = x1 - x0 > 24 && y1 - y0 > 24 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : { x, y, w, h };
-  svg.setAttribute('viewBox', `${box.x} ${box.y} ${box.w} ${box.h}`);
-  svg.__orbitBox = box;
+  svg.__orbitBox = { x: vb?.width ? vb.x : 0, y: vb?.height ? vb.y : 0, w, h };
   return true;
 }
 
-function onScreen(element) {
-  const rect = element.getBoundingClientRect();
-  const height = element.ownerDocument.defaultView?.innerHeight || 0;
-  return rect.width > 0 && rect.bottom > 0 && rect.top < height;
+function onScreen(el) {
+  const rect = el.getBoundingClientRect();
+  return rect.width > 0 && rect.bottom > 0 && rect.top < (el.ownerDocument.defaultView?.innerHeight || 0);
 }
 
-function linkLabels(svg) {
-  for (const label of svg.querySelectorAll('[class*="internal-link"] > g.label foreignObject > div')) {
-    const text = label.textContent;
-    if (!text) continue;
-    label.empty();
-    label.createEl('a', { cls: 'internal-link', href: text, text });
-  }
-  for (const link of svg.querySelectorAll('a')) {
-    if (link.instanceOf(SVGAElement) && link.href && !link.href.baseVal) link.href.baseVal = link.getAttribute('href');
-  }
-}
-
-module.exports = { crop, onScreen, linkLabels };
+module.exports = { crop, onScreen };

@@ -1,163 +1,145 @@
 'use strict';
 
-const { CHECK_ID, FOLDER_MAP } = require('./constants');
+const C = require('./constants');
 const { fencedBlocks } = require('../../orbit-core/markdown/fences');
 const { heatmapSource, parseHeatmapSource, peleErrorText } = require('./pele');
 const { folderByName, validateFolderMapSource } = require('./folder-map');
 
-function setGlobalCheckReport(value) {
-  if (typeof window !== 'undefined') window.orbitDiagramsCheck = value;
-  else globalThis.orbitDiagramsCheck = value;
+function setReport(value) {
+  (typeof window !== 'undefined' ? window : globalThis).orbitDiagramsCheck = value;
 }
-
-const CHECK_CACHE_LIMIT = 256;
 
 function checkPele(plugin, source) {
   if (heatmapSource(source)) {
     parseHeatmapSource(source);
     return 'heatmap';
   }
-  const result = plugin.peleOriginal.render(source, plugin.mountOptions({}));
-  return result.mermaidType || result.type;
+  const res = plugin.peleOriginal.render(source, plugin.mountOptions({}));
+  return res.mermaidType || res.type;
 }
 
-function buildCheckEntry(cached, line, lineCount, isFile) {
+function toEntry(cached, line, count, isFile) {
   if (cached.ok) return { line, ok: true, type: cached.type };
   const entry = { line, ok: false, error: cached.error };
-  if (Number.isInteger(cached.rawLine) && cached.rawLine > 0) {
-    entry.errorLine = (isFile ? line : 0) + Math.min(cached.rawLine, lineCount);
-    if (cached.rawCol > 0 && cached.rawLine <= lineCount) entry.errorColumn = cached.rawCol;
+  if (cached.rl > 0) {
+    entry.errorLine = (isFile ? line : 0) + Math.min(cached.rl, count);
+    if (cached.rc > 0 && cached.rl <= count) entry.errorColumn = cached.rc;
   }
   return entry;
 }
 
-function rememberCheck(cache, key, value) {
-  cache.delete(key);
-  cache.set(key, value);
-  if (cache.size > CHECK_CACHE_LIMIT) cache.delete(cache.keys().next().value);
-}
-
-async function validateChartSource(plugin, source, line, lineCount, isFile) {
+async function validateChart(plugin, src, line, count, isFile) {
   const cache = (plugin.checkCache ||= new Map());
-  const engineRef = plugin.peleMode ? plugin.peleOriginal : plugin.mermaid;
-  const modeKey = plugin.peleMode
-    ? `pele:${plugin.styleVersion || 0}:${plugin.settings?.theme ? 1 : 0}`
-    : `mermaid:${plugin.signature || ''}`;
-  const cacheKey = `${modeKey}\0${source}`;
-  const hit = cache.get(cacheKey);
-  if (hit && hit.engineRef === engineRef) {
-    cache.delete(cacheKey);
-    cache.set(cacheKey, hit);
-    return buildCheckEntry(hit, line, lineCount, isFile);
-  }
+  const eng = plugin.peleMode ? plugin.peleOriginal : plugin.mermaid;
+  const prefix = plugin.peleMode
+    ? `p:${plugin.styleVersion || 0}:${Number(Boolean(plugin.settings?.theme))}`
+    : `m:${plugin.signature || ''}`;
+  const key = `${prefix}\0${src}`;
+  const hit = C.lruGet(cache, key);
+  if (hit?.eng === eng) return toEntry(hit, line, count, isFile);
 
+  let rec;
   if (plugin.peleMode) {
     try {
-      const type = checkPele(plugin, source);
-      const cached = { engineRef, ok: true, type };
-      rememberCheck(cache, cacheKey, cached);
-      return buildCheckEntry(cached, line, lineCount, isFile);
-    } catch (error) {
-      const cached = {
-        engineRef,
+      rec = { eng, ok: true, type: checkPele(plugin, src) };
+    } catch (err) {
+      rec = {
+        eng,
         ok: false,
-        error: peleErrorText(error),
-        rawLine: Number.isInteger(error?.line) && error.line > 0 ? error.line : 0,
-        rawCol: Number.isInteger(error?.column) && error.column > 0 ? error.column : 0,
+        error: peleErrorText(err),
+        rl: Number.isInteger(err?.line) ? err.line : 0,
+        rc: Number.isInteger(err?.column) ? err.column : 0,
       };
-      rememberCheck(cache, cacheKey, cached);
-      return buildCheckEntry(cached, line, lineCount, isFile);
+    }
+  } else {
+    const tmp = document.body.createDiv({ cls: 'mermaid orbit-diagrams-temp' });
+    tmp.style.cssText = 'width:700px;visibility:hidden;position:absolute';
+    try {
+      const type = plugin.mermaid.detectType(src);
+      await plugin.mermaid.render(`mcheck${Math.random().toString(16).slice(2, 12)}`, src, tmp);
+      rec = { eng, ok: true, type };
+    } catch (err) {
+      rec = {
+        eng,
+        ok: false,
+        error: String(err?.message || err).split('\n').slice(0, 3).join(' '),
+      };
+    } finally {
+      tmp.remove();
     }
   }
-  const tmp = document.body.createDiv({ cls: 'mermaid orbit-diagrams-temp' });
-  tmp.style.cssText = 'width: 700px; visibility: hidden; position: absolute;';
-  try {
-    const type = plugin.mermaid.detectType(source);
-    await plugin.mermaid.render(CHECK_ID + Math.random().toString(16).slice(2, 12), source, tmp);
-    const cached = { engineRef, ok: true, type };
-    rememberCheck(cache, cacheKey, cached);
-    return buildCheckEntry(cached, line, lineCount, isFile);
-  } catch (error) {
-    const cached = {
-      engineRef,
-      ok: false,
-      error: String(error?.message || error).split('\n').slice(0, 3).join(' '),
-    };
-    rememberCheck(cache, cacheKey, cached);
-    return buildCheckEntry(cached, line, lineCount, isFile);
-  } finally {
-    tmp.remove();
-  }
+  C.lruSet(cache, key, rec, 256);
+  return toEntry(rec, line, count, isFile);
 }
 
 function runCheck(plugin, pathOrText) {
   const input = String(pathOrText ?? '');
   const runId = (plugin.checkRunId = (plugin.checkRunId || 0) + 1);
-  setGlobalCheckReport({ status: 'running', runId, path: input });
+  setReport({ status: 'running', runId, path: input });
 
-  const finish = (report) => {
-    const full = { status: 'done', runId, ...report };
-    if (plugin.checkRunId === runId) setGlobalCheckReport(full);
+  const finish = (result) => {
+    const full = { status: 'done', runId, ...result };
+    if (plugin.checkRunId === runId) setReport(full);
     return full;
   };
-  const fail = (error) => finish({ path: input, blocks: 0, failed: 1, results: [{ line: 0, ok: false, error }] });
 
-  const execute = async () => {
+  const fail = (error) => finish({
+    path: input,
+    blocks: 0,
+    failed: 1,
+    results: [{ line: 0, ok: false, error }],
+  });
+
+  const run = async () => {
     const vault = plugin.app.vault;
     const file = vault.getAbstractFileByPath(input);
-    if (file && !('extension' in file)) return fail('This path is a folder, not a note.');
-    if (!file && !input.includes('\n') && /\.(md|canvas)$/i.test(input.trim())) return fail('There is no note at this path.');
-    if (!(await plugin.loadRenderer())) return fail('Diagrams could not load the diagram renderer of this Obsidian version.');
+    if (file && !('extension' in file)) return fail('Folder, not a note.');
+    if (!file && !input.includes('\n') && /\.(md|canvas)$/i.test(input.trim())) return fail('Note not found.');
+    if (!(await plugin.loadRenderer())) return fail('Renderer unavailable.');
     if (!plugin.peleMode && plugin.app.loadLocalStorage?.('mermaid-vault-trust') !== true) {
-      return fail('Obsidian draws Mermaid diagrams in this vault only after you trust it on this device.');
+      return fail('Vault not trusted.');
     }
-
-    let text = input;
-    const blocks = [];
-    if (file) {
-      text = await vault.cachedRead(file);
-      for (const block of fencedBlocks(text)) {
+    const blocks = file
+      ? fencedBlocks(await vault.cachedRead(file)).flatMap((block) => {
         const lang = String(block.info || '').trim().split(/\s+/)[0].toLowerCase();
-        if (lang === 'mermaid' || lang === FOLDER_MAP) {
-          blocks.push({ line: block.line + 1, lang, source: block.body, lineCount: block.body.split('\n').length });
-        }
-      }
-    } else {
-      blocks.push({ line: 1, lang: 'mermaid', source: text, lineCount: text.split('\n').length });
-    }
+        if (lang !== 'mermaid' && lang !== C.FOLDER_MAP) return [];
+        return [{ line: block.line + 1, lang, src: block.body, n: block.body.split('\n').length }];
+      })
+      : [{ line: 1, lang: 'mermaid', src: input, n: input.split('\n').length }];
 
-    const vaultLookup = {
-      get: (p) => vault.getAbstractFileByPath(p) ?? folderByName(vault.getRoot?.(), p),
-    };
+    const lookup = { get: (path) => vault.getAbstractFileByPath(path) ?? folderByName(vault.getRoot?.(), path) };
     const results = [];
     for (const block of blocks) {
-      if (block.lang === FOLDER_MAP) {
+      if (block.lang === C.FOLDER_MAP) {
         try {
-          validateFolderMapSource(block.source, file ? vaultLookup : null);
-          const generated = plugin.folderMapText(block.source);
-          const rendered = await validateChartSource(plugin, generated, block.line, block.lineCount, Boolean(file));
-          if (!rendered.ok) results.push({ line: block.line, ok: false, type: FOLDER_MAP, error: rendered.error });
-          else results.push({ line: block.line, ok: true, type: FOLDER_MAP });
-        } catch (error) {
-          results.push({ line: block.line, ok: false, type: FOLDER_MAP, error: String(error?.message || error).split('\n')[0] });
+          validateFolderMapSource(block.src, file ? lookup : null);
+          const res = await validateChart(plugin, plugin.folderMapText(block.src), block.line, block.n, Boolean(file));
+          results.push(res.ok
+            ? { line: block.line, ok: true, type: C.FOLDER_MAP }
+            : { line: block.line, ok: false, type: C.FOLDER_MAP, error: res.error });
+        } catch (err) {
+          results.push({
+            line: block.line,
+            ok: false,
+            type: C.FOLDER_MAP,
+            error: String(err?.message || err).split('\n')[0],
+          });
         }
-        continue;
+      } else {
+        results.push(await validateChart(plugin, block.src, block.line, block.n, Boolean(file)));
       }
-      results.push(await validateChartSource(plugin, block.source, block.line, block.lineCount, Boolean(file)));
     }
-
     return finish({
       path: file ? file.path : null,
       engine: plugin.peleMode ? 'pele' : 'mermaid',
       blocks: results.length,
-      failed: results.filter(r => !r.ok).length,
+      failed: results.filter((r) => !r.ok).length,
       results,
     });
   };
 
-  const settled = () => execute().catch((error) => fail(String(error?.message || error).split('\n')[0]));
-  plugin.checkQueue = (plugin.checkQueue || Promise.resolve()).then(settled, settled);
-  return plugin.checkQueue;
+  const settled = () => run().catch((err) => fail(String(err?.message || err).split('\n')[0]));
+  return (plugin.checkQueue = (plugin.checkQueue || Promise.resolve()).then(settled, settled));
 }
 
 module.exports = { runCheck, checkPele };

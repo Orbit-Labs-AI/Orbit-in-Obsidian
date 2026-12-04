@@ -5,30 +5,33 @@ const { LINE_PREFIX, escapeLabel, linkMarkdown } = require('./links');
 const { shortText } = require('./registry');
 const { refusalOf } = require('./menu');
 
-const URL_ONLY = /^https?:\/\/[^\s<>]+$/i;
-const PREFIX_ONLY = new RegExp(String.raw`^${LINE_PREFIX}$`);
+const PREFIX_ONLY = new RegExp(`^${LINE_PREFIX}$`);
 const AROUND = /codeblock|inline-code|math|comment|frontmatter/i;
-const INSIDE = /link|url/i;
-const QUOTE_PREFIX = /^((?: {0,3}> ?)*)/;
-const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/;
-const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
-const MATH_OPEN = /^ {0,3}\$\$/;
-
-function quoteParts(line) {
-  const prefix = QUOTE_PREFIX.exec(String(line || ''))?.[1] || '';
-  return { depth: (prefix.match(/>/g) || []).length, rest: String(line || '').slice(prefix.length) };
-}
 
 function insideSyntax(state, pos) {
   const tree = syntaxTree(state);
-  const hits = (node, pattern) => {
-    for (; node; node = node.parent) if (pattern.test(node.type.name)) return true;
+  const hit = (node, pattern) => {
+    for (let cur = node; cur; cur = cur.parent) {
+      if (pattern.test(cur.type.name)) return true;
+    }
     return false;
   };
-  return hits(tree.resolveInner(pos, -1), AROUND) || hits(tree.resolveInner(pos, 1), AROUND) || hits(tree.resolveInner(pos, 0), INSIDE);
+  return (
+    hit(tree.resolveInner(pos, -1), AROUND)
+    || hit(tree.resolveInner(pos, 1), AROUND)
+    || hit(tree.resolveInner(pos, 0), /link|url/i)
+  );
 }
 
 function insideBlock(editor, lineNo) {
+  const {
+    fenceOpener,
+    fenceCloses,
+    fenceLeft,
+    opensMathBlock,
+    closesMathBlock,
+    unquoteFenceLine,
+  } = require('../../orbit-core/markdown/fences');
   let open = null;
   for (let i = 0; i < lineNo; i += 1) {
     const text = editor.getLine(i);
@@ -39,28 +42,22 @@ function insideBlock(editor, lineNo) {
       i = end;
       continue;
     }
-    const { depth, rest } = quoteParts(text);
-    if (open && depth < open.depth) open = null;
     if (open) {
-      if (open.char === '$') {
-        if (depth === open.depth && /^\s*\$\$\s*$/.test(rest)) open = null;
-        continue;
+      if (open.math) {
+        const { depth, rest } = unquoteFenceLine(text);
+        if (depth < open.depth || (depth === open.depth && closesMathBlock(rest))) open = null;
+      } else if (fenceLeft(open, text) || fenceCloses(open, text)) {
+        open = null;
       }
-      const close = FENCE_CLOSE.exec(rest)?.[1];
-      if (close && depth === open.depth && close[0] === open.char && close.length >= open.length) open = null;
       continue;
     }
-    const fence = FENCE_OPEN.exec(rest);
+    const fence = fenceOpener(text);
     if (fence) {
-      const char = fence[1][0];
-      if (char === '`' && fence[2].includes('`')) continue;
-      open = { char, length: fence[1].length, depth };
+      open = fence;
       continue;
     }
-    if (MATH_OPEN.test(rest)) {
-      const trimmed = rest.trim();
-      if (!(trimmed.length > 2 && trimmed.endsWith('$$'))) open = { char: '$', length: 2, depth };
-    }
+    const { depth, rest } = unquoteFenceLine(text);
+    if (opensMathBlock(rest)) open = { math: true, depth };
   }
   return Boolean(open);
 }
@@ -68,17 +65,22 @@ function insideBlock(editor, lineNo) {
 function pasteLink(plugin, evt, editor, info) {
   if (evt.defaultPrevented || !plugin.settings.pasteLinks || plugin.skips(info?.file?.path)) return false;
   const url = evt.clipboardData?.getData('text/plain')?.trim() || '';
-  if (!URL_ONLY.test(url)) return false;
-  try { new URL(url); } catch { return false; }
-  if (editor.listSelections().length !== 1 || editor.somethingSelected()) return false;
-  if (refusalOf(plugin, info?.file?.path)) return false;
-  const cursor = editor.getCursor();
+  if (!/^https?:\/\/[^\s<>]+$/i.test(url)) return false;
+  try {
+    new URL(url);
+  } catch {
+    return false;
+  }
+  if (editor.listSelections().length !== 1 || editor.somethingSelected() || refusalOf(plugin, info?.file?.path)) {
+    return false;
+  }
+  const cur = editor.getCursor();
   const state = editor.cm?.state;
-  if (!state || insideBlock(editor, cursor.line) || insideSyntax(state, editor.posToOffset(cursor))) return false;
-  const line = editor.getLine(cursor.line);
-  const alone = PREFIX_ONLY.test(line.slice(0, cursor.ch)) && !line.slice(cursor.ch).trim();
+  if (!state || insideBlock(editor, cur.line) || insideSyntax(state, editor.posToOffset(cur))) return false;
+  const line = editor.getLine(cur.line);
+  const title = PREFIX_ONLY.test(line.slice(0, cur.ch)) && !line.slice(cur.ch).trim() ? 'card' : '';
   evt.preventDefault();
-  editor.replaceSelection(linkMarkdown(escapeLabel(shortText(url)), url, alone ? 'card' : ''));
+  editor.replaceSelection(linkMarkdown(escapeLabel(shortText(url)), url, title));
   return true;
 }
 
