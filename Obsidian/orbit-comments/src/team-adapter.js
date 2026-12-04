@@ -50,8 +50,8 @@ const TEAM_ADAPTER = Object.freeze({
   carriesPayload,
   warming(app) { return typeof app?.plugins?.plugins?.[HOST]?.api?.warming === "function"; },
   excluded: path => require("../../orbit-core/storage/vault-paths").excludedFolderPath(path),
-  archived: (path, app) => require("../../orbit-collab-core/markdown").archivedPath(path, app),
-  hidden: path => require("../../orbit-collab-core/markdown").hiddenPath(path),
+  archived: (path, app) => require("../../orbit-core/storage/vault-paths").archivedPath(path, app),
+  hidden: path => require("../../orbit-core/storage/vault-paths").hiddenPath(path),
 });
 
 module.exports = { TEAM_ADAPTER };

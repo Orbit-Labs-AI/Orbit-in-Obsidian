@@ -98,36 +98,37 @@ function chunksOf(paths, limit = CHUNK) {
   return out;
 }
 
+const parseGitdir = (cwd, raw) => { const m = /^gitdir:\s*(.+)$/m.exec(raw); return m ? nodePath.resolve(cwd, m[1].trim()) : ""; };
+const parseHead = raw => {
+  const s = raw.trim();
+  if (OID_RE.test(s)) return { oid: s.toLowerCase() };
+  const ref = s.startsWith("ref:") ? s.slice(4).trim() : "";
+  return ref && !ref.includes("..") ? { ref } : null;
+};
+const packedOid = (text, ref) => {
+  for (const l of text.split(/\r?\n/)) {
+    if (l.length > 41 && l[40] === " " && l.slice(41).trim() === ref && OID_RE.test(l.slice(0, 40))) return l.slice(0, 40).toLowerCase();
+  }
+  return "";
+};
+
 function readHeadOidSync(cwd) {
   if (typeof cwd !== "string" || !cwd) return "";
+  const rd = p => fs.readFileSync(p, "utf8");
   try {
     let dir = nodePath.join(cwd, ".git");
     const st = fs.statSync(dir);
-    if (st.isFile()) {
-      const m = /^gitdir:\s*(.+)$/m.exec(fs.readFileSync(dir, "utf8"));
-      if (!m) return "";
-      dir = nodePath.resolve(cwd, m[1].trim());
-    } else if (!st.isDirectory()) return "";
-    const raw = fs.readFileSync(nodePath.join(dir, "HEAD"), "utf8").trim();
-    if (OID_RE.test(raw)) return raw.toLowerCase();
-    if (!raw.startsWith("ref:")) return "";
-    const ref = raw.slice(4).trim();
-    if (!ref || ref.includes("..")) return "";
+    if (st.isFile()) { dir = parseGitdir(cwd, rd(dir)); if (!dir) return ""; }
+    else if (!st.isDirectory()) return "";
+    const head = parseHead(rd(nodePath.join(dir, "HEAD")));
+    if (!head) return "";
+    if (head.oid) return head.oid;
     let common = dir;
-    try { const c = fs.readFileSync(nodePath.join(dir, "commondir"), "utf8").trim(); if (c) common = nodePath.resolve(dir, c); } catch {}
+    try { const c = rd(nodePath.join(dir, "commondir")).trim(); if (c) common = nodePath.resolve(dir, c); } catch {}
     for (const base of [dir, common]) {
-      const rf = nodePath.join(base, ...ref.split("/"));
-      if (fs.existsSync(rf)) {
-        const v = fs.readFileSync(rf, "utf8").trim();
-        if (OID_RE.test(v)) return v.toLowerCase();
-      }
+      try { const v = rd(nodePath.join(base, ...head.ref.split("/"))).trim(); if (OID_RE.test(v)) return v.toLowerCase(); } catch {}
     }
-    const pf = nodePath.join(common, "packed-refs");
-    if (fs.existsSync(pf)) {
-      for (const l of fs.readFileSync(pf, "utf8").split(/\r?\n/)) {
-        if (l.length > 41 && l[40] === " " && l.slice(41).trim() === ref && OID_RE.test(l.slice(0, 40))) return l.slice(0, 40).toLowerCase();
-      }
-    }
+    return packedOid(rd(nodePath.join(common, "packed-refs")), head.ref);
   } catch {}
   return "";
 }
@@ -238,9 +239,30 @@ async function isAncestor(git, a, b) {
   catch { return false; }
 }
 
+async function readHeadOid(cwd) {
+  if (typeof cwd !== "string" || !cwd) return "";
+  const fsp = fs.promises, rd = p => fsp.readFile(p, "utf8");
+  try {
+    let dir = nodePath.join(cwd, ".git");
+    const st = await fsp.stat(dir);
+    if (st.isFile()) { dir = parseGitdir(cwd, await rd(dir)); if (!dir) return ""; }
+    else if (!st.isDirectory()) return "";
+    const head = parseHead(await rd(nodePath.join(dir, "HEAD")));
+    if (!head) return "";
+    if (head.oid) return head.oid;
+    let common = dir;
+    try { const c = (await rd(nodePath.join(dir, "commondir"))).trim(); if (c) common = nodePath.resolve(dir, c); } catch {}
+    for (const base of [dir, common]) {
+      try { const v = (await rd(nodePath.join(base, ...head.ref.split("/")))).trim(); if (OID_RE.test(v)) return v.toLowerCase(); } catch {}
+    }
+    return packedOid(await rd(nodePath.join(common, "packed-refs")), head.ref);
+  } catch {}
+  return "";
+}
+
 async function revParseHead(git) {
-  const sync = readHeadOidSync(git?.cwd);
-  if (sync) return sync;
+  const fast = await readHeadOid(git?.cwd);
+  if (fast) return fast;
   try {
     const out = (await git.text(["rev-parse", "--verify", "HEAD"], { ok: [0, 128] })).trim();
     return OID_RE.test(out) ? out.toLowerCase() : "";
@@ -333,6 +355,6 @@ function createGit({
 module.exports = {
   createGit, classify, GitError, mutating, loginOf, NOREPLY, OID_RE, UNSAFE, isObj, lf,
   MUTATING_TIMEOUT_MS, MAINTENANCE_TIMEOUT_MS, TIMEOUT_TICK_MS, SLEEP_JUMP_MS, BLOB_BATCH_BYTES,
-  chunksOf, readHeadOidSync, catCheck, catBatch, catBlobs, lsTreeBlobs, lsTreeNames,
+  chunksOf, readHeadOid, readHeadOidSync, catCheck, catBatch, catBlobs, lsTreeBlobs, lsTreeNames,
   parseStatus, ensureWrite, copyFileSafe, gitShow, isAncestor, revParseHead,
 };

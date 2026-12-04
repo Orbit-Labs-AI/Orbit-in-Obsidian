@@ -199,7 +199,7 @@ class OrbitCommentsPlugin extends CommentsCorePlugin {
     if (!this.active) return;
     const after = typeof detail?.after === "string" && detail.after ? detail.after : "";
     const follows = Boolean(after) && (!this.changesHead || detail?.before === this.changesHead);
-    if (follows && detail?.own === true) { this.changesHead = after; return; }
+    if (follows && detail?.own === true) { this.changesHead = after; this.service?.schedule?.(); return; }
     const lists = ["added", "modified", "deleted"].map(f => detail?.[f]);
     if (follows && lists.every(Array.isArray)) {
       this.changesHead = after;
@@ -273,7 +273,7 @@ class OrbitCommentsPlugin extends CommentsCorePlugin {
   }
 
   changesOf(path) {
-    if (!this.active || typeof path !== "string" || !/\.md$/i.test(path) || require("../../orbit-collab-core/markdown").archivedPath(path, this.app)) return null;
+    if (!this.active || typeof path !== "string" || !/\.md$/i.test(path) || require("../../orbit-core/storage/vault-paths").archivedPath(path, this.app)) return null;
     const cache = (this.changeCache ||= new Map()), entry = cache.get(path) || {};
     const actor = this.provider()?.getActor?.() || "";
     const answer = v => (v ? { all: v.all, others: actor ? v.all.filter(c => c.editor && c.editor !== actor) : [] } : null);

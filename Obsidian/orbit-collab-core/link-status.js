@@ -68,7 +68,7 @@ function liveLinkExtension(host) {
     for (let ln = st.doc.lineAt(a); ; ln = st.doc.line(ln.number + 1)) {
       RE.lastIndex = 0;
       for (let m; (m = RE.exec(ln.text));) {
-        const tgt = dec(m[1] ?? m[2]).trim();
+        const tgt = (m[1] !== undefined ? m[1].replace(/\\$/, "") : dec(m[2])).trim();
         if (!tgt || EXT.test(tgt)) continue;
         try { if (LIT.test(tr.resolveInner(ln.from + m.index + 1, 1).name)) continue; } catch {}
         let s = "live";

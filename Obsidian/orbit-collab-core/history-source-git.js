@@ -1,11 +1,41 @@
 "use strict";
 
+const fs = require("node:fs");
+const nodePath = require("node:path");
 const { digest } = require("../orbit-core/markdown/markdown");
 
 const MAX_BYTES = 2097152;
 const TEXTS_MAX_BYTES = 16 * 1024 * 1024;
+const OID_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i;
 const COMMIT_HDR = /^C([0-9a-f]{40}|[0-9a-f]{64})$/;
 const RAW = /^:\d{6} \d{6} ([0-9a-f]{40}|[0-9a-f]{64}) ([0-9a-f]{40}|[0-9a-f]{64}) ([ACDMRT])\d*$/;
+
+function readRootHeadSync(root) {
+  if (typeof root !== "string" || !root) return "";
+  const rd = p => fs.readFileSync(p, "utf8").trim();
+  try {
+    let dir = nodePath.join(root, ".git");
+    const st = fs.statSync(dir);
+    if (st.isFile()) {
+      const m = /^gitdir:\s*(.+)$/m.exec(rd(dir));
+      if (!m) return "";
+      dir = nodePath.resolve(root, m[1].trim());
+    } else if (!st.isDirectory()) return "";
+    const raw = rd(nodePath.join(dir, "HEAD"));
+    if (OID_RE.test(raw)) return raw.toLowerCase();
+    const ref = raw.startsWith("ref:") ? raw.slice(4).trim() : "";
+    if (!ref || ref.includes("..")) return "";
+    let common = dir;
+    try { const c = rd(nodePath.join(dir, "commondir")); if (c) common = nodePath.resolve(dir, c); } catch {}
+    for (const base of [dir, common]) {
+      try { const v = rd(nodePath.join(base, ...ref.split("/"))); if (OID_RE.test(v)) return v.toLowerCase(); } catch {}
+    }
+    for (const l of rd(nodePath.join(common, "packed-refs")).split(/\r?\n/)) {
+      if (l.length > 41 && l[40] === " " && l.slice(41).trim() === ref && OID_RE.test(l.slice(0, 40))) return l.slice(0, 40).toLowerCase();
+    }
+  } catch {}
+  return "";
+}
 
 function applyRaw(cur, raw) {
   const m = cur && RAW.exec(raw.split("\t")[0]);
@@ -80,8 +110,8 @@ function createGitHistorySource({ git }) {
         } catch { touched = null; }
       }
       if (touched) {
-        for (const [p, e] of [...logs]) {
-          if (touched.has(p)) logs.delete(p);
+        for (const [k, e] of [...logs]) {
+          if (touched.has(e.path)) logs.delete(k);
           else e.head = head;
         }
       }
@@ -91,18 +121,22 @@ function createGitHistorySource({ git }) {
     try { await work; } finally { if (headSync?.work === work) headSync = null; }
   };
 
-  const commitsOf = async path => {
+  const currentHead = async () => {
     let head = "";
     try { head = String(await git.head() || ""); } catch {}
     if (head && head !== lastHead) await syncHead(head);
-    const cached = logs.get(path);
+    return head;
+  };
+
+  const logOf = async (path, key, extra, rev) => {
+    const head = await currentHead(), cacheKey = `${key}\0${path}`, cached = logs.get(cacheKey);
     if (cached && cached.head === head && (head || Date.now() - cached.at < 60000)) return cached.promise;
-    const args = ["log", "-z", "--follow", "-M", "--first-parent", "-m", "--raw", "--no-abbrev", "--format=%x00C%H%x00%at", head || "HEAD", "--", path];
+    const args = ["log", "-z", "--follow", "-M", ...extra, "-m", "--raw", "--no-abbrev", "--format=%x00C%H%x00%at", rev(head || "HEAD"), "--", path];
     const promise = git.run(args, { maxBuffer: 64 * 1024 * 1024 })
       .then(({ stdout }) => parseFileLog(Buffer.isBuffer(stdout) ? stdout.toString("utf8") : stdout).filter(x => x.blob || x.deleted));
-    logs.set(path, { at: Date.now(), head, promise });
-    while (logs.size > 64) logs.delete(logs.keys().next().value);
-    promise.catch(() => logs.delete(path));
+    logs.set(cacheKey, { at: Date.now(), head, path, promise });
+    while (logs.size > 128) logs.delete(logs.keys().next().value);
+    promise.catch(() => logs.delete(cacheKey));
     return promise;
   };
 
@@ -152,15 +186,22 @@ function createGitHistorySource({ git }) {
   return Object.freeze({
     kind: "git",
     git,
-    revision: () => lastHead,
+    revision: () => readRootHeadSync(git.root) || lastHead,
     async versions(path, { blob = "", hash = "", at = null, quote = "", locate = null } = {}, { base: baseId = "", after = "", limit = Infinity } = {}) {
       if (typeof path !== "string" || !path || (!blob && !hash && typeof locate !== "function")) return null;
-      const commits = await commitsOf(path);
-      if (!commits.length) return null;
-      const bound = await bind(commits, { blob, hash, at, quote, locate }, baseId);
-      if (!bound) return null;
-      const first = commits[bound.index], later = [];
-      for (const item of commits.slice(bound.index + 1)) {
+      const probe = { blob, hash, at, quote, locate };
+      const fp = await logOf(path, "fp", ["--first-parent"], h => h);
+      let bound = fp.length ? await bind(fp, probe, baseId) : null;
+      let first = bound ? fp[bound.index] : null, chain = bound ? fp.slice(bound.index + 1) : null;
+      if (!bound || (after && after !== first.sha && !chain.some(x => x.sha === after))) {
+        const dag = await logOf(path, "dag", [], h => h);
+        bound = dag.length ? await bind(dag, probe, baseId) : null;
+        if (!bound) return null;
+        first = dag[bound.index];
+        chain = await logOf(path, `anc\0${first.sha}`, ["--ancestry-path"], h => `${first.sha}..${h}`);
+      }
+      const later = [];
+      for (const item of chain) {
         const prev = later.at(-1);
         if (!prev || prev.blob !== item.blob || prev.deleted !== item.deleted) later.push(item);
       }
@@ -173,6 +214,7 @@ function createGitHistorySource({ git }) {
       const read = await texts([...(start ? [start] : [first]), ...slice].map(x => x.blob));
       const text = x => (x.deleted ? null : read(x.blob));
       if (!start && typeof text(first) !== "string") return null;
+      if (start && !start.deleted && typeof text(start) !== "string") return null;
       const versions = [];
       for (const x of slice) {
         const body = text(x);
@@ -186,7 +228,7 @@ function createGitHistorySource({ git }) {
       };
       return {
         base,
-        start: start ? { id: start.sha, at: start.at, blob: start.blob, text: start === first ? read(first.blob) : text(start) } : null,
+        start: start ? { id: start.sha, at: start.at, blob: start.blob, text: text(start) } : null,
         versions,
         more: next + slice.length < later.length,
         total: later.length,

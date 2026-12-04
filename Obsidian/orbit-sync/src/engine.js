@@ -160,7 +160,16 @@ const DERIVED = (p, base = undefined) => {
     || [1, 2].some(l => ((within(p, storePath(l, "index")) || within(p, storePath(l, "anchors"))) && c.endsWith(".json")) || storeCanon(storePath(l, "members")) === c)
     || CATALOG.test(c) || (base === null && SEED.some(re => re.test(c))) || (currentLayout() === 2 && inLayout(c, 1));
 };
-const isProtectedConfig = p => /^\.obsidian\//i.test(p) || isGitattributes(p);
+const isProtectedConfig = (p, configDir = ".obsidian") => {
+  const dir = String(configDir || ".obsidian").replace(/\/+$/, "").toLowerCase();
+  return p.toLowerCase().startsWith(`${dir}/`) || isGitattributes(p);
+};
+const restoreEnc = (text, ref) => {
+  if (ref == null) return text;
+  const s = Buffer.isBuffer(ref) ? ref.toString("utf8") : String(ref);
+  const body = /\r\n/.test(s) ? text.replace(/\r?\n/g, "\r\n") : text;
+  return s.startsWith("\uFEFF") && !body.startsWith("\uFEFF") ? `\uFEFF${body}` : body;
+};
 const deletedOf = item => item.y === "D" || (item.x === "D" && item.y === " ");
 const fileMode = m => (/^100(644|755)$/.test(m) ? m : "100644");
 const capText = v => (Buffer.byteLength(v || "", "utf8") > CAP ? null : v || "");
@@ -560,6 +569,9 @@ class SyncEngine {
   busy() { return Boolean(globalThis[LOCKS]?.get(this.root)); }
   idle() { return Promise.resolve(globalThis[LOCKS]?.get(this.root)).then(() => {}, () => {}); }
 
+  rmCached(paths) { return this.git.chunked(["rm", "--cached", "-q", "--ignore-unmatch"], paths); }
+  checkoutHead(paths) { return this.git.chunked(["checkout", "HEAD"], paths); }
+  setSkipped(skipped) { this.set({ skipped: collapseSkipped(skipped) }); }
   gitFile(name) { return nodePath.join(this.gitDir, name); }
   workFile(p) { return nodePath.join(this.root, ...p.split("/")); }
   exists(file) { return this.fs.stat(file).then(() => true, () => false); }
@@ -1060,18 +1072,22 @@ class SyncEngine {
     let folders = null;
     const folderMap = () => { if (!folders) { folders = new Map(); for (const p of tracked) addFolders(p, folders); } return folders; };
     const leaving = new Set();
-    for (const e of entries) { if (e.from) leaving.add(e.from); if (e.x === "D") leaving.add(e.path); }
-    const caseVariant = new Set(), lowerKept = new Set(entries.filter(e => e.x !== "D").map(e => pathKey(e.path)));
-    for (const p of leaving) if (lowerKept.has(pathKey(p)) && !entries.some(e => e.path === p && e.x !== "D")) caseVariant.add(p);
+    for (const e of entries) { if (e.from) leaving.add(e.from); if (deletedOf(e)) leaving.add(e.path); }
+    const caseVariant = new Set(), lowerKept = new Set(entries.filter(e => !deletedOf(e)).map(e => pathKey(e.path)));
+    for (const p of leaving) if (lowerKept.has(pathKey(p)) && !entries.some(e => e.path === p && !deletedOf(e))) caseVariant.add(p);
     for (const e of entries) {
-      if (!"ARC".includes(e.x) || tracked.has(e.path) || !e.path.includes("/")) continue;
+      if (!"ARC?".includes(e.x) || tracked.has(e.path) || !e.path.includes("/")) continue;
       const sp = this.spellFolders(e.path, folderMap());
       if (sp === e.path) continue;
       const a = e.path.split("/"), b = sp.split("/");
-      let i = 0;
-      while (i < a.length - 1 && a[i] === b[i]) i++;
-      const old = `${b.slice(0, i + 1).join("/")}/`, under = [...tracked].filter(f => f.startsWith(old));
-      if (under.length && under.every(f => leaving.has(f))) { const np = a.slice(0, i + 1).join("/"); folders.set(pathKey(np), np); }
+      for (let i = 0; i < a.length - 1; i++) {
+        if (a[i] === b[i]) continue;
+        const old = `${b.slice(0, i + 1).join("/")}/`, under = [...tracked].filter(f => f.startsWith(old));
+        if (under.length && under.every(f => leaving.has(f))) {
+          const np = a.slice(0, i + 1).join("/");
+          folders.set(pathKey(np), np);
+        } else break;
+      }
     }
     const candidates = new Map(), skipped = [];
     for (const entry of entries) {
@@ -1107,7 +1123,6 @@ class SyncEngine {
         else candidates.set(p, { path: p, x: item.x, y: item.y, status: item.x + item.y, untracked: item.x === "?" });
       }
     }
-    for (const p of await this.attributeRewrites(candidates, tracked)) { candidates.delete(p); skipped.push({ path: p, reason: ATTRIBUTE_REWRITE }); }
     if (this.localRolledBack.size && candidates.size) {
       const checkPaths = [...this.localRolledBack.keys()].filter(p => candidates.has(p));
       if (checkPaths.length) {
@@ -1121,7 +1136,7 @@ class SyncEngine {
     let guard = null;
     try { guard = this.hooks.protection ? await this.hooks.protection() : null; } catch {}
     if (guard?.rules && candidates.size) skipped.push(...await this.step("protect", () => this.protect(candidates, tracked, guard)));
-    this.set({ skipped: collapseSkipped(skipped) });
+    this.setSkipped(skipped);
     const list = [...candidates.values()], signing = await this.signingMode();
     const filtered = this.hooks.filterCommit
       ? await this.hooks.filterCommit(list, { signing: { required: signing.required, usable: signing.usable, failure: signing.failure } })
@@ -1133,16 +1148,25 @@ class SyncEngine {
       const keptRoot = this._gitRel(keptFolder(this.clock.now()));
       for (const p of attrsReverting) await this._backupKept(p, keptRoot).catch(() => {});
     }
-    if (revert.length) { this.markSelfWrite(revert, 2000); await this.git.chunked(["checkout", "HEAD"], revert); await this.hooks.afterRevert?.(revert); }
+    if (revert.length) { this.markSelfWrite(revert, 2000); await this.checkoutHead(revert); await this.hooks.afterRevert?.(revert); }
     if (unstage.length) {
-      for (const p of unstage) if (isGitattributes(p)) await this._removeWorkFile(p).catch(() => {});
-      await this.git.chunked(["rm", "--cached", "-q", "--ignore-unmatch"], unstage);
+      const removedAttrs = [];
+      for (const p of unstage) if (isGitattributes(p)) { removedAttrs.push(p); await this._removeWorkFile(p).catch(() => {}); }
+      if (removedAttrs.length) { this.markSelfWrite(removedAttrs, 2000); await this.hooks.afterRevert?.(removedAttrs); }
+      await this.rmCached(unstage);
     }
     let stage = named(filtered?.stage).filter(p => !reverting.includes(p));
+    const stageMap = new Map(stage.map(p => [p, candidates.get(p)]));
+    const rewritten = new Set(await this.attributeRewrites(stageMap, tracked));
+    if (rewritten.size) {
+      stage = stage.filter(p => !rewritten.has(p));
+      for (const p of rewritten) skipped.push({ path: p, reason: ATTRIBUTE_REWRITE });
+      this.setSkipped(skipped);
+    }
     const needsSigning = p => (signing.required !== false && this.hooks.signedOnly?.(p) === true) || this.hooks.signersFile?.(p) === true;
     const holdUnsigned = (paths, addHeld) => {
       for (const p of paths) { if (addHeld) this.held.add(p); skipped.push({ path: p, reason: SIGNING_HELD }); }
-      this.set({ skipped: collapseSkipped(skipped) });
+      this.setSkipped(skipped);
     };
     if (!signing.usable) {
       const unsigned = stage.filter(needsSigning);
@@ -1310,7 +1334,7 @@ class SyncEngine {
       if (await this.pausedUntil()) throw new Error("Sync is paused; resume it, then restore the files.");
       const paths = [];
       for (const p of this.heldDeletions) if (!await this.lexists(p)) paths.push(p);
-      if (paths.length) await this.git.chunked(["checkout", "HEAD"], paths);
+      if (paths.length) await this.checkoutHead(paths);
       this.deleteCheck = null;
       this._log("info", "sync.deletions-restored", { count: paths.length }, { keep: true });
       return paths.length;
@@ -1386,7 +1410,7 @@ class SyncEngine {
     try { after = (await this.tips(repo)).head || targetCommit; } catch {}
     this.markSelfWrite(changed, 2000);
     try {
-      if (changed.some(isProtectedConfig)) await this.verifyPulledObsidian(changed, before);
+      if (changed.some(p => isProtectedConfig(p, this.settings.configDir))) await this.verifyPulledObsidian(changed, before);
       try { await this.settleHeld(held, session); }
       finally { await this.settleEditors(session, before, held); }
       if (changed.length) {
@@ -1414,7 +1438,7 @@ class SyncEngine {
     return pathClashes([...listed], changed, this.settings.configDir || ".obsidian");
   }
   async verifyPulledObsidian(changed, before) {
-    if (!changed.some(isProtectedConfig) || !this.hooks.verifyObsidian) return { verified: [], untrusted: [] };
+    if (!changed.some(p => isProtectedConfig(p, this.settings.configDir)) || !this.hooks.verifyObsidian) return { verified: [], untrusted: [] };
     const res = await this.hooks.verifyObsidian({ changed, before, git: this.git });
     const raw = Array.isArray(res) ? res : (res?.rolledBack || res?.untrusted || []);
     const rolled = raw.map(i => (typeof i === "string" ? i : i?.path)).filter(Boolean);
@@ -1470,7 +1494,7 @@ class SyncEngine {
             if (np && nTheirs !== null) {
               const out = this.mergeOpen({ path: np, baseText, theirsText: lf(nTheirs.toString("utf8")), saves: seen, editor, editorBase, at });
               if (out) {
-                await ensureWrite(this.fs, this.workFile(np), out.text, "utf8");
+                await ensureWrite(this.fs, this.workFile(np), restoreEnc(out.text, nTheirs ?? base), "utf8");
                 try { await session.redirect?.(p, np, out.text); } catch {}
                 for (const conflict of out.conflicts) records.push({ path: np, conflict, theirs: nTheirs, theirsPath: np });
                 this.stats.editorMerges++; this.dirty = true;
@@ -1478,7 +1502,7 @@ class SyncEngine {
               }
               continue;
             }
-            await ensureWrite(this.fs, this.workFile(p), localText, "utf8");
+            await ensureWrite(this.fs, this.workFile(p), restoreEnc(localText, base ?? st?.text), "utf8");
             try { await session.write(p, localText, editor); } catch {}
             records.push({ path: p, conflict: { kind: "deleted", deletedBy: "theirs" }, theirs: Buffer.alloc(0), theirsPath: p });
             this.stats.editorMerges++; this.dirty = true;
@@ -1505,8 +1529,7 @@ class SyncEngine {
             if (!written && disk !== null) {
               const raw = await this.fs.readFile(this.workFile(p), "utf8").catch(() => null);
               if (typeof raw === "string" && lf(raw) === disk) {
-                const body = /\r\n/.test(raw) ? out.text.replace(/\r?\n/g, "\r\n") : out.text;
-                await this.fs.writeFile(this.workFile(p), raw.startsWith("\uFEFF") ? `\uFEFF${body}` : body, "utf8");
+                await this.fs.writeFile(this.workFile(p), restoreEnc(out.text, raw), "utf8");
                 written = true;
               }
             }
@@ -1949,14 +1972,14 @@ class SyncEngine {
       ready.push(p);
     }
     if (ready.length) {
-      try { await this.git.chunked(["checkout", "HEAD"], ready); restoring.push(...ready); }
+      try { await this.checkoutHead(ready); restoring.push(...ready); }
       catch {
         if (ready.length === 1) failed.set(ready[0], maintMsg("could not be restored (locked or read-only)"));
         else for (const p of ready) { try { await this.git.run(["checkout", "HEAD", "--", p]); restoring.push(p); } catch { failed.set(p, maintMsg("could not be restored (locked or read-only)")); } }
       }
     }
     for (const p of restoring) { const e = this.keptHash.get(p); if (e && copied.has(p) && e.sha === hashes.get(p)) e.head = heads.get(p) || ""; }
-    if (aside.length) { try { await this.git.chunked(["rm", "--cached", "-q", "--ignore-unmatch"], aside); } catch { for (const p of aside) failed.set(p, maintMsg("could not be kept aside")); } }
+    if (aside.length) { try { await this.rmCached(aside); } catch { for (const p of aside) failed.set(p, maintMsg("could not be kept aside")); } }
     for (const [p, r] of failed) if (!held.some(i => i.path === p)) held.push({ path: p, reason: r });
     for (const p of [...restore.map(i => i.path), ...aside, ...held.map(i => i.path)]) candidates.delete(p);
     const top = held.filter(i => i.top).map(i => i.path), refused = restoring.length + moved.length, newTop = top.filter(p => !this.reportedTop.has(p));

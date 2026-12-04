@@ -6,6 +6,7 @@ const properties = require("../../orbit-collab-core/properties");
 const { isObj, lf } = require("./git");
 
 const MAX_D = 4000, CONTEXT = 64, MISSING = Symbol("missing");
+const UTF8_FATAL = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const CODE = new Set((
   "js mjs cjs ts tsx jsx css scss less py sh bash zsh ps1 bat cmd rb go rs java kt swift c h cc cpp hpp cs php pl lua r sql "
   + "yml yaml toml ini cfg conf html htm xml svg vue svelte lock gitignore gitattributes editorconfig env base"
@@ -96,7 +97,7 @@ function fenceAfter(open, text) {
   }
   return open;
 }
-const hasFence = text => lines(text).some(raw => {
+const hasFence = text => (text.includes("`") || text.includes("~")) && lines(text).some(raw => {
   const l = raw.replace(/\r?\n$/, "");
   return Boolean(parseFenceOpen(l)) || /^ {0,3}(?:`{3,}|~{3,})[ \t]*$/.test(l);
 });
@@ -104,7 +105,7 @@ const hasFence = text => lines(text).some(raw => {
 function mergeText(base, ours, theirs, { words = true } = {}) {
   let text = "", fence = null;
   const conflicts = [];
-  const add = part => { text += part; if (words) fence = fenceAfter(fence, part); };
+  const add = part => { text += part; if (words && (fence || part.includes("`") || part.includes("~"))) fence = fenceAfter(fence, part); };
   for (const c of chunks(lines(base), lines(ours), lines(theirs))) {
     if (c.stable) { add(join(c.items)); continue; }
     const s = settle(c);
@@ -358,7 +359,7 @@ function mergeJson(base, ours, theirs) {
 function decode(buf) {
   if (buf === null) return null;
   if (buf.subarray(0, 8000).includes(0)) return undefined;
-  try { return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(buf); } catch { return undefined; }
+  try { return UTF8_FATAL.decode(buf); } catch { return undefined; }
 }
 const pad = v => String(v).padStart(2, "0");
 

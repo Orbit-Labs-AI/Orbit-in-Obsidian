@@ -272,11 +272,12 @@ function locateBasis(text, basis, matterEnd, memo) {
   };
   if (basis.quote) {
     const found = once("quote", basis.quote, () => hitsOf(text, basis.quote, false)); overflow ||= found.overflow;
-    if (!overflow && found.hits.length === 1 && !short && basis.prefix.length >= TAILS[0] && basis.suffix.length >= TAILS[0]) {
-      const at = found.hits[0], end = at + basis.quote.length, pPos = at - TAILS[0];
-      if (at >= basis.prefix.length && end + basis.suffix.length <= text.length && text.startsWith(basis.prefix, at - basis.prefix.length)
-        && text.startsWith(basis.suffix, end) && !CJK_CHAR.test(basis.prefix) && !CJK_CHAR.test(basis.suffix)) {
-        const pt = basis.prefix.slice(-TAILS[0]), sh = basis.suffix.slice(0, TAILS[0]);
+    const pLen = TAILS.find(s => s <= basis.prefix.length), sLen = TAILS.find(s => s <= basis.suffix.length);
+    if (!overflow && found.hits.length === 1 && !short && pLen && sLen) {
+      const at = found.hits[0], end = at + basis.quote.length, pPos = at - pLen;
+      if (at >= basis.prefix.length && end + basis.suffix.length <= text.length
+        && text.startsWith(basis.prefix, at - basis.prefix.length) && text.startsWith(basis.suffix, end)) {
+        const pt = basis.prefix.slice(-pLen), sh = basis.suffix.slice(0, sLen);
         if (text.indexOf(pt) === pPos && text.indexOf(pt, pPos + 1) === -1 && text.indexOf(sh) === end && text.indexOf(sh, end + 1) === -1) {
           const ctx = weightedLength(basis.prefix) + weightedLength(basis.suffix);
           return { found: { from: at, to: end, score: ctx + LIKENESS, strong: ctx >= 2 * STRONG, exact: true } };

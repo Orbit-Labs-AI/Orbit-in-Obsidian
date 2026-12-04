@@ -7,7 +7,7 @@ const { documentOwner, documentLogins } = require("../../orbit-collab-core/docum
 const reviewMod = require("../../orbit-collab-core/review-state");
 const { reviewState, bannerLine, withBanner, legacyReview, legacyPatch, readCallout, MOVES, VERDICTS } = reviewMod;
 const { mayResend } = require("../../orbit-core/collab/resend");
-const { REVIEW_OPTION_IDS } = require("../../orbit-core/collab/core-constants");
+const REVIEW_OPTION_IDS = reviewMod.OPTIONS.map(o => o.id).join(",");
 const { layout } = require("../../orbit-core/collab/placement");
 const { lf } = require("./git");
 

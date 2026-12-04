@@ -30,7 +30,7 @@ const isDir = f => Array.isArray(f?.children);
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const iso = (a, b) => {
   const x = String(a || ""), y = String(b || "");
-  if (ISO0.test(x) && ISO0.test(y)) { const d = Date.parse(x) - Date.parse(y); if (Number.isFinite(d) && d) return d; }
+  if (ISO0.test(x) && ISO0.test(y)) { const d = Date.parse(x) - Date.parse(y); if (Number.isFinite(d)) return d; }
   return cmp(x, y);
 };
 const byIso = (a, b) => iso(a.at, b.at) || cmp(a.id, b.id);

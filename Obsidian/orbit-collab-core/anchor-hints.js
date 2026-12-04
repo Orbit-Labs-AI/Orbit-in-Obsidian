@@ -1,6 +1,7 @@
 "use strict";
 
-const { digest, assertPhysicalPath } = require("./markdown");
+const { digest } = require("../orbit-core/markdown/markdown");
+const { assertPhysicalPath } = require("../orbit-core/storage/vault-paths");
 const { commentPath, normalized, anchorHash } = require("./comment-anchor");
 const { place, within } = require("./store-layout");
 

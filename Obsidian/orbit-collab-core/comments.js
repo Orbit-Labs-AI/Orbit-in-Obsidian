@@ -3,7 +3,7 @@
 const { validateFields } = require("../orbit-core/collab/core-constants");
 const { newId } = require("../orbit-core/runtime/ids");
 const { validLogin } = require("../orbit-core/runtime/login");
-const { digest } = require("./markdown");
+const { digest } = require("../orbit-core/markdown/markdown");
 const { canEdit, assertCanEdit } = require("./permissions");
 const { captureAnchor, resolveAnchor, validateAnchor, commentTopic, normalized, lineAt, anchorHash, canonical, archivedNote } = require("./comment-anchor");
 const { AnchorHints, makeHint } = require("./anchor-hints");

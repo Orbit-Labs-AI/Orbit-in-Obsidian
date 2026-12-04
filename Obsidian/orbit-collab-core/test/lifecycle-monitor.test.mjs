@@ -294,4 +294,21 @@ it("a maintainer device not seen for 48 hours is skipped, so a retired device ne
     assert.match(posted[0].key, /^lifecycle-digest-/);
     monitor.dispose();
   });
+
+  it("SL-P1-9: iso() returns 0 on equal instants and monitor.log() resolves non-UTC since to UTC YYYY-MM folder", async () => {
+    const { _ } = require("../reference-providers.js");
+    assert.equal(_.iso("2026-12-01T00:00:00.000Z", "2026-12-01T00:00:00Z"), 0);
+    assert.equal(_.iso("2026-12-01T08:00:00+08:00", "2026-12-01T00:00:00.000Z"), 0);
+    const { monitor, store } = setup({ ops: [] });
+    const novEntry = JSON.stringify({
+      schema: 1, id: "00000000-0000-4000-8000-000000000011", at: "2026-11-30T20:00:00.000Z",
+      device: "dev-a", actor: "maint", action: "collect", target: "t", cause: "c", summary: "nov-late", undo: "u", changes: [],
+    }) + "\n";
+    store.set(place("lifecycle") + "/2026-11/dev-a.actions.jsonl", novEntry);
+    const res1 = await monitor.log({ since: "2026-12-01T01:00:00+08:00" });
+    assert.deepEqual(res1.entries.map(e => e.summary), ["nov-late"]);
+    const res2 = await monitor.log({ since: "Nov 30, 2026 17:00:00 UTC" });
+    assert.deepEqual(res2.entries.map(e => e.summary), ["nov-late"]);
+    monitor.dispose();
+  });
 });

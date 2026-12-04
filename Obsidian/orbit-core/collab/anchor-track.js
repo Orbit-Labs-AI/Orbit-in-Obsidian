@@ -1,6 +1,6 @@
 "use strict";
 
-const { diffKeys, lineDiff } = require("../ui/diff");
+const { diffKeys, lineDiff, trimTrailingSpace, MAX_EDITS: DIFF_MAX_EDITS } = require("../ui/diff");
 const { parseStructure, extentOf } = require("./structure");
 const { ownShare, OWN_SHARE, EVIDENCE_MIN, weightedLength } = require("./comment-anchor");
 const { lineStarts, lineAt: lineAtStarts } = require("./excerpt");
@@ -70,25 +70,47 @@ function parsedOf(text, oid = "") {
 
 const blockExtent = (b, line = true) => (line && b.kind === "heading" ? { from: b.from, to: b.to, line: b.line, endLine: b.endLine } : extentOf(b));
 
+function midLines(text, from, to, atEnd) {
+  if (!atEnd && to === from) return { lines: [], starts: [] };
+  const lines = (atEnd ? text.slice(from, to) : text.slice(from, to - 1)).split("\n"), starts = new Array(lines.length);
+  for (let i = 0, off = from; i < lines.length; i++) { starts[i] = off; off += lines[i].length + 1; }
+  return { lines, starts };
+}
+
 function stepDiff(a, b, oidA = "", oidB = "", keyA = "", keyB = "") {
   if (a === b) return { hunks: [], regions: [], startsA: null };
-  const byOid = Boolean(oidA && oidB);
-  const key = byOid ? `o:${oidA}\0${oidB}` : `t:${keyA || fastKey(a)}\0${keyB || fastKey(b)}`;
+  const byOid = Boolean(oidA && oidB), key = byOid ? `o:${oidA}\0${oidB}` : `t:${keyA || fastKey(a)}\0${keyB || fastKey(b)}`;
   const hit = stepCache.get(key);
   if (hit && (byOid || (hit.a === a && hit.b === b))) return lruSet(stepCache, key, hit, STEP_CACHE_MAX);
-  const diff = lineDiff(a, b, { words: false, oidA, oidB });
-  const startsA = lineStarts(a), startsB = lineStarts(b);
-  const pos = (starts, text, line) => line < starts.length ? starts[line] : text.length;
   const hunks = [], regions = [];
-  for (const h of diff.hunks) {
-    const aFrom = pos(startsA, a, h.a0), aTo = pos(startsA, a, h.a1), bFrom = pos(startsB, b, h.b0), bTo = pos(startsB, b, h.b1);
-    hunks.push({ a0: h.a0, a1: h.a1, b0: h.b0, b1: h.b1, aFrom, aTo, bFrom, bTo });
+  const push = (a0, a1, b0, b1, aFrom, aTo, bFrom, bTo) => {
+    hunks.push({ a0, a1, b0, b1, aFrom, aTo, bFrom, bTo });
     let rA0 = aFrom, rA1 = aTo, rB0 = bFrom, rB1 = bTo;
     while (rA0 < rA1 && rB0 < rB1 && a[rA0] === b[rB0]) { rA0++; rB0++; }
     while (rA1 > rA0 && rB1 > rB0 && a[rA1 - 1] === b[rB1 - 1]) { rA1--; rB1--; }
     if (rA0 !== rA1 || rB0 !== rB1) regions.push({ aFrom: rA0, aTo: rA1, bFrom: rB0, bTo: rB1 });
+  };
+  let cachedStartsA = null;
+  if (a.indexOf("\r") === -1 && b.indexOf("\r") === -1) {
+    let p = 0, aEnd = a.length, bEnd = b.length, preLines = 0;
+    const minLen = Math.min(aEnd, bEnd);
+    while (p < minLen && a.charCodeAt(p) === b.charCodeAt(p)) p++;
+    const preEnd = p === 0 ? 0 : a.lastIndexOf("\n", p - 1) + 1;
+    while (aEnd > preEnd && bEnd > preEnd && a.charCodeAt(aEnd - 1) === b.charCodeAt(bEnd - 1)) { aEnd--; bEnd--; }
+    while (aEnd < a.length && ((aEnd > preEnd && a.charCodeAt(aEnd - 1) !== 10) || (bEnd > preEnd && b.charCodeAt(bEnd - 1) !== 10))) { aEnd++; bEnd++; }
+    for (let i = a.indexOf("\n"); i !== -1 && i < preEnd; i = a.indexOf("\n", i + 1)) preLines++;
+    const atEnd = aEnd === a.length, mA = midLines(a, preEnd, aEnd, atEnd), mB = midLines(b, preEnd, bEnd, atEnd);
+    const pos = (s, end, i) => (i < s.length ? s[i] : end);
+    for (const h of diffKeys(mA.lines, mB.lines, DIFF_MAX_EDITS, trimTrailingSpace)) {
+      push(preLines + h.a0, preLines + h.a1, preLines + h.b0, preLines + h.b1, pos(mA.starts, aEnd, h.a0), pos(mA.starts, aEnd, h.a1), pos(mB.starts, bEnd, h.b0), pos(mB.starts, bEnd, h.b1));
+    }
+  } else {
+    const diff = lineDiff(a, b, { words: false, oidA, oidB }), startsB = lineStarts(b);
+    cachedStartsA = lineStarts(a);
+    const pos = (s, len, i) => (i < s.length ? s[i] : len);
+    for (const h of diff.hunks) push(h.a0, h.a1, h.b0, h.b1, pos(cachedStartsA, a.length, h.a0), pos(cachedStartsA, a.length, h.a1), pos(startsB, b.length, h.b0), pos(startsB, b.length, h.b1));
   }
-  return lruSet(stepCache, key, { a: byOid ? "" : a, b: byOid ? "" : b, hunks, regions, startsA }, STEP_CACHE_MAX);
+  return lruSet(stepCache, key, { a: byOid ? "" : a, b: byOid ? "" : b, hunks, regions, startsA: cachedStartsA }, STEP_CACHE_MAX);
 }
 
 function regionsBetween(a, b) { return stepDiff(a, b).regions; }
@@ -250,10 +272,10 @@ function trackAnchor({ base, versions = [], kind = "paragraph", mode = "text", r
     if (s.ended && s.ended.rule !== "E2") { tryResume(after, nextOid, id, "R1"); advance(after, nextOid, nextKey, id); continue; }
     const step = stepDiff(text, after, prevOid, nextOid, prevKey, nextKey);
     if (!step.regions.length) { advance(after, nextOid, nextKey, id); continue; }
-    const { hunks, regions, startsA } = step, structure = s.mode === "structure", span = s.ended?.rule === "E2" ? s.watch : { from: s.from, to: s.to };
+    const { hunks, regions } = step, structure = s.mode === "structure", span = s.ended?.rule === "E2" ? s.watch : { from: s.from, to: s.to };
     let nextFrom, nextTo, rule, gone = false, reason = "removed";
     if (structure) {
-      const swap = replaced(text, after, hunks, startsA, span, prevOid, nextOid);
+      const swap = replaced(text, after, hunks, (step.startsA ??= lineStarts(text)), span, prevOid, nextOid);
       if (swap?.end) { gone = true; reason = swap.end; }
       else if (swap) { nextFrom = swap.from; nextTo = swap.to; rule = "C2"; }
       else { nextFrom = mapPosition(span.from, regions, "start"); nextTo = mapPosition(span.to, regions, "end"); rule = touched(span.from, span.to, regions) ? "C2" : "C1"; }
@@ -279,7 +301,7 @@ function trackAnchor({ base, versions = [], kind = "paragraph", mode = "text", r
     }
     if (gone && !structure && !s.ended) {
       const block = enclosing(text, span.from, span.to, prevOid);
-      const swap = block ? replaced(text, after, hunks, startsA, block, prevOid, nextOid) : null;
+      const swap = block ? replaced(text, after, hunks, (step.startsA ??= lineStarts(text)), block, prevOid, nextOid) : null;
       if (block && !swap) {
         const mFrom = mapPosition(block.from, regions, "start"), mTo = mapPosition(block.to, regions, "end");
         if (mTo > mFrom && after.slice(mFrom, mTo).trim()) { nextFrom = mFrom; nextTo = mTo; gone = false; }
