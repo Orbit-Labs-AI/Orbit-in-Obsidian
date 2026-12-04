@@ -781,11 +781,20 @@ const viewOptions = {
     this.renderData();
   },
 
+  openSaveView() {
+    const f = this.filtersOf("tasks"), view = this;
+    const unshared = [...["status", "priority", "labels", "project"].filter(k => (f[k] || []).length > 1), ...["assignees", "due"].filter(k => (f[k] || []).length)].map(k => t(FILTER_DEFS[k][0]));
+    new (require("./modals").SaveViewModal)(this.plugin, {
+      state: this.viewState(),
+      unshared,
+      get selectedViewId() { return view.selectedViewId; },
+      set selectedViewId(id) { view.selectedViewId = id; },
+    }).open();
+  },
   openBoardMenu(event) {
     const snap = this.plugin.snapshot();
     const exportable = (this.mode === "tasks" || this.mode === "mentions") && snap.available;
     const anchor = this.moreButton.classList.contains("is-folded") ? this.bar.el.querySelector(".orbit-ui-toolbar-more") || this.moreButton : this.moreButton;
-    const view = this;
     openMenu(this.plugin, [
       {
         title: "Refresh", icon: "refresh-cw",
@@ -803,16 +812,7 @@ const viewOptions = {
         title: "Apply shared view", label: friendly(v.values.name) || t("Unnamed view"), icon: "bookmark",
         checked: v.id === this.selectedViewId, disabled: conflicted(v), action: () => this.applySavedView(v.id),
       })),
-      { title: "Save current view…", icon: "bookmark-plus", disabled: !snap.canWrite, action: () => {
-        const f = this.filtersOf("tasks");
-        const unshared = [...["status", "priority", "labels", "project"].filter(k => (f[k] || []).length > 1), ...["assignees", "due"].filter(k => (f[k] || []).length)].map(k => t(FILTER_DEFS[k][0]));
-        new (require("./modals").SaveViewModal)(this.plugin, {
-          state: this.viewState(),
-          unshared,
-          get selectedViewId() { return view.selectedViewId; },
-          set selectedViewId(id) { view.selectedViewId = id; },
-        }).open();
-      } },
+      { title: "Save current view…", icon: "bookmark-plus", disabled: !snap.canWrite, action: () => this.openSaveView() },
     ].filter(Boolean), event, anchor, this);
   },
 };

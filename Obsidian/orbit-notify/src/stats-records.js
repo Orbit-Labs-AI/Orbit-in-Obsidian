@@ -51,7 +51,7 @@ const EMPTY_BLOBS = new Set([
 ]);
 const EMPTY_CHANGE = Object.freeze({ added: 0, removed: 0, body: false, property: false, text: "" });
 
-const num = v => (Number.isFinite(v) ? v : 0);
+const isArr = Array.isArray, num = v => (Number.isFinite(v) ? v : 0);
 const pageName = p => String(p).split("/").pop().replace(/\.md$/i, "");
 const memberIds = list => [...new Set((list || []).map(m => String((typeof m === "string" ? m : m?.id) || "").toLowerCase()).filter(validLogin))];
 const mentionKeyOf = name => `#${digest(name).slice(0, 16)}`;
@@ -328,7 +328,7 @@ function recordFacts(
     if (b.values?.decisionId) mapGet(ballotsByDecision, b.values.decisionId, () => []).push(b);
   }
   const ballotOf = (dec, login) => ballotsById.get(`${dec.id}--${login}`) || null;
-  const reviewersOf = (dec, page) => { const info = review(page); return info && Array.isArray(info.reviewers) ? info : { reviewers: Array.isArray(dec.values?.eligible) ? dec.values.eligible : [] }; };
+  const reviewersOf = (dec, page) => { const info = review(page); return info && isArr(info.reviewers) ? info : { reviewers: isArr(dec.values?.eligible) ? dec.values.eligible : [] }; };
   for (const dec of decisions || []) {
     if (!clean(dec)) continue;
     const v = dec.values || {}, created = dec.history?.[0], at = when(created?.at), starterLogin = who(created), owner = v.owner || starterLogin, page = reviewPath(v);
@@ -338,19 +338,19 @@ function recordFacts(
       continue;
     }
     const opened = created?.patch?.status === "draft" ? (dec.history || []).slice(1).find(e => typeof e?.patch?.status === "string" && e.patch.status !== "draft") || null : created;
-    if (opened) { const s = who(opened) || starterLogin; push("decision", s, when(opened.at), others(Array.isArray(v.eligible) && v.eligible.length ? v.eligible : roster, s), dec.id); }
+    if (opened) { const s = who(opened) || starterLogin; push("decision", s, when(opened.at), others(isArr(v.eligible) && v.eligible.length ? v.eligible : roster, s), dec.id); }
     const close = v.status === "closed" ? latest(dec.history, p => p.status === "closed") : null;
     push("closed", close ? who(close) : owner, close ? when(close.at) : when(num(ended(dec))), [], dec.id);
   }
   for (const b of ballots || []) {
     const v = b?.values || {}, dec = decisionsById.get(v.decisionId);
-    if (!clean(b) || !clean(dec) || v.withdrawn || !Array.isArray(v.choices) || !v.choices.length) continue;
+    if (!clean(b) || !clean(dec) || v.withdrawn || !isArr(v.choices) || !v.choices.length) continue;
     const page = reviewPath(dec.values || {}), owner = dec.values?.owner || who(dec.history?.[0]);
     const voter = e => who(e) || String(b.id || "").slice(String(dec.id).length + 2);
     if (page) {
       const requester = reviewRequester(reviewersOf(dec, page), dec, ballotOf(dec, owner)), decBallots = ballotsByDecision.get(dec.id) || [], verdicts = [];
       for (const e of b.history || []) {
-        const choice = Array.isArray(e?.patch?.choices) ? e.patch.choices[0] : "", at = when(e?.at);
+        const choice = isArr(e?.patch?.choices) ? e.patch.choices[0] : "", at = when(e?.at);
         if ((choice === "approve" || choice === "revise") && at) verdicts.push({ event: e, choice, at, round: num(roundOf(page, at)) || roundAt(dec, decBallots, at) });
       }
       verdicts.sort((x, y) => x.at - y.at);
@@ -364,18 +364,18 @@ function recordFacts(
       for (const { event, choice, at } of kept.values()) { const login = voter(event); push(choice === "approve" ? "approved" : "changes", login, at, others([requester], login), dec.id); }
       continue;
     }
-    const event = latest(b.history, p => Array.isArray(p.choices) || p.withdrawn === false), login = voter(event);
+    const event = latest(b.history, p => isArr(p.choices) || p.withdrawn === false), login = voter(event);
     push("vote", login, when(event?.at), others([owner], login), dec.id);
   }
   const assignees = p => (
     !p || typeof p !== "object" ? null
-      : Array.isArray(p.assignees) ? p.assignees.filter(validLogin)
+      : isArr(p.assignees) ? p.assignees.filter(validLogin)
         : typeof p.assignee === "string" ? (p.assignee && validLogin(p.assignee) ? [p.assignee] : []) : null
   );
   for (const task of tasks || []) {
     const v = task?.values || {};
     if (!clean(task) || v.archived) continue;
-    const history = Array.isArray(task.history) ? task.history : [];
+    const history = isArr(task.history) ? task.history : [];
     if (history.length) {
       const created = history[0], creator = who(created);
       let current = assignees(created?.patch) || [];

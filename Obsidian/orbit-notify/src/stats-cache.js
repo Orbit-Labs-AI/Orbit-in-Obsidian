@@ -18,16 +18,16 @@ const RULE_PAGES = [
 const RULE_FILES = [".hidden/image.png", `${SAMPLE_DIR}orbit-member-folder.json`, "Notes/data.json"];
 const deviceOffset = () => -new Date().getTimezoneOffset();
 const deviceZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { return ""; } };
-const userIgnoreFilters = app => { try { const raw = app?.vault?.getConfig?.("userIgnoreFilters"); return Array.isArray(raw) ? raw.map(String) : []; } catch { return []; } };
+const isArr = Array.isArray, userIgnoreFilters = app => { try { const raw = app?.vault?.getConfig?.("userIgnoreFilters"); return isArr(raw) ? raw.map(String) : []; } catch { return []; } };
 const stopped = () => Object.assign(new Error("Orbit Notify is unloading."), { code: "ORBIT_STATS_STOPPED" });
 
 function validRecord(day, val) {
-  if (!DAY_KEY.test(day) || !val || typeof val !== "object" || val.day !== day || typeof val.key !== "string" || !val.series || typeof val.series !== "object" || Array.isArray(val.series)) return false;
-  if (val.rounds !== undefined && !(Array.isArray(val.rounds) && val.rounds.every(e => Array.isArray(e) && e.length === 3))) return false;
+  if (!DAY_KEY.test(day) || !val || typeof val !== "object" || val.day !== day || typeof val.key !== "string" || !val.series || typeof val.series !== "object" || isArr(val.series)) return false;
+  if (val.rounds !== undefined && !(isArr(val.rounds) && val.rounds.every(e => isArr(e) && e.length === 3))) return false;
   return Object.values(val.series).every(i => (
-    i && typeof i === "object" && Array.isArray(i.hours) && i.pages && typeof i.pages === "object"
-    && Array.isArray(i.terms) && Array.isArray(i.mentions) && i.mentions.every(e => Array.isArray(e) && e.length === 5)
-    && Object.values(i.pages).every(e => Array.isArray(e) && e.length === FLAGS + 1)
+    i && typeof i === "object" && isArr(i.hours) && i.pages && typeof i.pages === "object"
+    && isArr(i.terms) && isArr(i.mentions) && i.mentions.every(e => isArr(e) && e.length === 5)
+    && Object.values(i.pages).every(e => isArr(e) && e.length === FLAGS + 1)
   ));
 }
 function rulesDigest(app) {

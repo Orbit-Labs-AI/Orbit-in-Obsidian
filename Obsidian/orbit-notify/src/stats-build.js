@@ -13,7 +13,7 @@ const {
   TERMS_RANGE, DAY_KEY, MENTION_BROADCAST_KEY, num, mapGet, mentionKeyOf, isMentionKey,
 } = require("./stats-records");
 
-const FOLDERS_MAX = 12, COEDIT_MAX = 5, measuredRecords = new WeakMap(), PAGE_KEYS = ["pages", "agentPages", "bulkPages"];
+const FOLDERS_MAX = 12, COEDIT_MAX = 5, measuredRecords = new WeakMap(), PAGE_KEYS = ["pages", "agentPages", "bulkPages"], isArr = Array.isArray;
 const FACT_MAP = {
   thread: ["comments"], reply: ["comments", "reply", "reply"], resolved: ["resolved"],
   decision: ["decisionsStarted", "vote"], vote: ["votes", "", "vote"], closed: ["decisionsClosed"],
@@ -56,7 +56,7 @@ function memberSinceDay(item) {
 const hasHistory = (day, rec) => DAY_KEY.test(day) && Boolean(rec) && typeof rec === "object"
   && (num(rec.commits) > 0 || (typeof rec.key === "string" && rec.key !== "" && rec.key !== "0:")
     || (rec.series && typeof rec.series === "object" && Object.keys(rec.series).length > 0)
-    || (Array.isArray(rec.rounds) && rec.rounds.length > 0));
+    || (isArr(rec.rounds) && rec.rounds.length > 0));
 function mentionResolver(rosterList, inRoster) {
   const targets = new Map();
   let names = null;
@@ -65,7 +65,7 @@ function mentionResolver(rosterList, inRoster) {
     for (const m of rosterList) {
       const login = String(m?.id || m?.login || "").toLowerCase();
       if (!validLogin(login)) continue;
-      for (const n of [login, m.label, m.alias, ...(Array.isArray(m.aliases) ? m.aliases : [])]) {
+      for (const n of [login, m.label, m.alias, ...(isArr(m.aliases) ? m.aliases : [])]) {
         if (typeof n === "string" && n.trim()) mapGet(map, mentionKeyOf(n.trim().normalize("NFKC").toLowerCase()), () => new Set()).add(login);
       }
     }
@@ -110,7 +110,7 @@ function buildStats({ records = {}, facts = [], roster = [], range = {}, now = D
     if (!hasHistory(day, rec)) continue;
     firstKnown = minDay(firstKnown, day);
     for (const [id, data] of Object.entries(rec?.series || {})) {
-      if (validLogin(id) && data && (num(data.commits) > 0 || num(data.files) > 0 || Object.keys(data.pages || {}).length > 0 || (Array.isArray(data.mentions) && data.mentions.length > 0))) noteFirst(day, id);
+      if (validLogin(id) && data && (num(data.commits) > 0 || num(data.files) > 0 || Object.keys(data.pages || {}).length > 0 || (isArr(data.mentions) && data.mentions.length > 0))) noteFirst(day, id);
     }
   }
   for (const fact of facts || []) {
@@ -139,13 +139,13 @@ function buildStats({ records = {}, facts = [], roster = [], range = {}, now = D
       const m = metricsOf(id);
       m.commits += num(data?.commits);
       m.files += num(data?.files);
-      if (Array.isArray(data?.hours)) out.hours.set(id, data.hours.slice(0, 24).map(num));
-      if (Array.isArray(data?.terms) && data.terms.length) out.terms.set(id, data.terms);
+      if (isArr(data?.hours)) out.hours.set(id, data.hours.slice(0, 24).map(num));
+      if (isArr(data?.terms) && data.terms.length) out.terms.set(id, data.terms);
       const pageFlags = new Map();
       for (const [recorded, entry] of Object.entries(data?.pages || {})) {
         noteAlias(recorded);
         const path = placeOf(recorded);
-        if (!Array.isArray(entry) || entry.length !== FLAGS + 1 || kept(path)) continue;
+        if (!isArr(entry) || entry.length !== FLAGS + 1 || kept(path)) continue;
         const [ta, tr, sa, sr, ba, br, aa, ar, flags] = entry.map(num);
         const agent = flags & AGENT_KNOWN ? Boolean(flags & AGENT_PAGE) || agentFolderOf(recorded) !== null || agentFolderOf(path) !== null : agentPage(path);
         pageFlags.set(recorded, agent);
@@ -174,8 +174,8 @@ function buildStats({ records = {}, facts = [], roster = [], range = {}, now = D
           item.changes++;
         }
       }
-      for (const entry of Array.isArray(data?.mentions) ? data.mentions : []) {
-        if (!Array.isArray(entry) || entry.length < 5 || typeof entry[0] !== "string" || typeof entry[1] !== "string") continue;
+      for (const entry of isArr(data?.mentions) ? data.mentions : []) {
+        if (!isArr(entry) || entry.length < 5 || typeof entry[0] !== "string" || typeof entry[1] !== "string") continue;
         noteAlias(entry[0]);
         const path = placeOf(entry[0]), target = resolveMention(entry[1]), typed = num(entry[2]), small = num(entry[3]), every = typed + small + num(entry[4]);
         if (!every || !target || target === id || kept(path)) continue;
@@ -222,12 +222,12 @@ function buildStats({ records = {}, facts = [], roster = [], range = {}, now = D
     for (const [id, v] of part.notices) out.notices.set(id, { ...v });
     const metricsOf = id => mapGet(out.series, id, () => emptyMetrics(METRICS));
     for (const fact of factsByDay.get(day) || []) {
-      const m = metricsOf(fact.login), to = Array.isArray(fact.to) ? fact.to : [];
+      const m = metricsOf(fact.login), to = isArr(fact.to) ? fact.to : [];
       const fan = (nKind, lKind) => { for (const o of to) { if (nKind) noticeInto(out.notices, metricsOf, o, nKind); if (lKind) linkInto(out.links, fact.login, o, lKind); } };
       if (fact.type === "mention") {
         m.mentions += num(fact.n) || to.length;
         for (const o of to) { metricsOf(o).mentioned++; noticeInto(out.notices, metricsOf, o, "mention"); }
-        for (const o of Array.isArray(fact.named) ? fact.named : to) linkInto(out.links, fact.login, o, "mention");
+        for (const o of isArr(fact.named) ? fact.named : to) linkInto(out.links, fact.login, o, "mention");
       } else if (fact.type === "task") { m.tasksCreated++; if (to.length) m.assigned++; fan("assignment", "assign"); }
       else if (FACT_MAP[fact.type]) { const [metric, nKind, lKind] = FACT_MAP[fact.type]; m[metric]++; if (nKind || lKind) fan(nKind, lKind); }
     }

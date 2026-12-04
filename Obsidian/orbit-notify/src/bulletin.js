@@ -19,6 +19,7 @@ const loadState = () => require("../../orbit-core/ui/load-state");
 const loading = () => require("../../orbit-core/ui/loading");
 const statsView = () => require("./stats-view");
 
+const sa = (el, k, v) => el.setAttribute(k, String(v));
 const RANGES = [["visit", "Since your last visit"], ["today", "Today"], ["week", "7 days"], ["month", "30 days"]];
 const GROUPINGS = [["day", "By day", "calendar-days"], ["member", "By member", "users"], ["folder", "By folder", "folder"]];
 const SECTIONS = [["pages", "Pages"], ["comments", "Comments"], ["decisions", "Decisions"], ["tasks", "Tasks"], ["reviews", "Reviews"], ["other", "Other"]];
@@ -132,13 +133,13 @@ class BulletinView extends ItemView {
       const el = kit.button(parent, { label: t(label), icon: opts.icon, trailingIcon: opts.trail, variant: opts.variant ?? "quiet", onClick: opts.onClick });
       el.dataset.action = opts.action;
       if (opts.fold) el.dataset.fold = opts.fold;
-      if (opts.popup) el.setAttribute("aria-haspopup", "dialog");
+      if (opts.popup) sa(el, "aria-haspopup", "dialog");
       return el;
     };
     const mkIcon = (icon, label, action, fold, onClick, expand = true) => {
       const el = kit.iconButton(bar.end, { icon, label: t(label), expand, badge: expand ? "" : undefined, onClick });
       Object.assign(el.dataset, { action, fold });
-      if (expand) el.setAttribute("aria-haspopup", "dialog");
+      if (expand) sa(el, "aria-haspopup", "dialog");
       return el;
     };
     this.rangeButton = mkBtn(bar.start, RANGES[0][1], { action: "range", fold: "2", popup: true, trail: "chevron-down", onClick: () => this.rangeMenu() });
@@ -234,17 +235,21 @@ class BulletinView extends ItemView {
     this[key] = require("../../orbit-core/runtime/visibility").whenVisible(this, () => { if (this.mode === "stats") fn(); });
   }
   statsStale() {
-    if (this.mode === "stats" && this.board) this.whenStatsVisible("cancelStatsRefresh", () => { void this.board?.read({ quiet: true }); });
+    if (this.mode !== "stats" || !this.board) return;
+    if (this.board.busy) { this.statsStalePending = true; return; }
+    this.statsStalePending = false;
+    this.whenStatsVisible("cancelStatsRefresh", () => { if (this.board?.busy) this.statsStalePending = true; else void this.board?.read({ quiet: true }); });
   }
   statsLabels() {
     const b = this.board;
     if (this.mode !== "stats" || !b || !this.scopeButton) return;
+    if (this.statsStalePending && !b.busy) { this.statsStalePending = false; if (b.phase === "ready") this.statsStale(); }
     const entry = b.scopeEntry(), label = this.scopeButton.querySelector(".orbit-ui-btn-label");
     if (label) label.textContent = entry?.label || t("All members");
     this.scopeButton.querySelector(":scope > .orbit-notify-bulletin-face")?.remove();
     const face = this.contentEl.ownerDocument.createElement("span");
     face.className = "orbit-notify-bulletin-face";
-    face.setAttribute("aria-hidden", "true");
+    sa(face, "aria-hidden", true);
     safely(() => {
       if (entry?.icon) { entry.icon(face); face.firstElementChild?.removeAttribute("title"); face.firstElementChild?.removeAttribute("aria-label"); }
       else setIcon(face, "users");
@@ -275,7 +280,7 @@ class BulletinView extends ItemView {
     badge(this.memberButton, st.members.length);
     badge(this.typeButton, this.typesChanged(st) ? shown.length : "");
     const folded = this.groups?.length && this.groups.every(g => this.folded(g.key));
-    this.foldButton.setAttribute("aria-label", t(folded ? "Unfold all" : "Fold all"));
+    sa(this.foldButton, "aria-label", t(folded ? "Unfold all" : "Fold all"));
     this.foldButton.replaceChildren();
     kit.fillIcon(this.foldButton, folded ? "chevrons-up-down" : "chevrons-down-up");
     this.bar.fit();
@@ -424,7 +429,7 @@ class BulletinView extends ItemView {
       : s.area === feed.RELEASES ? [t("Releases"), "package"]
       : [s.area || t("Vault root"), "folder"];
     group.ui = kit.group(this.list, { key, title, icon, count: group.count, open: !this.folded(key), onToggle: open => this.toggled(group, open) });
-    group.ui.body.setAttribute("role", "list");
+    sa(group.ui.body, "role", "list");
     return group.ui;
   }
   toggled(group, open) {
@@ -563,7 +568,7 @@ class BulletinView extends ItemView {
           const fc = cached.querySelector(".orbit-notify-feed-folder[data-folder]");
           if (fc) fc.textContent = feed.folderLabel(fc.dataset.folder, unitsNow);
         }
-        if (cached.hasAttribute("aria-expanded")) cached.setAttribute("aria-expanded", String(this.expanded.has(row.key)));
+        if (cached.hasAttribute("aria-expanded")) sa(cached, "aria-expanded", this.expanded.has(row.key));
         parent.appendChild(cached);
         if (cached.hasAttribute("aria-expanded") && this.expanded.has(row.key)) this.subRows(cached, row);
         return cached;
@@ -584,12 +589,12 @@ class BulletinView extends ItemView {
     Object.assign(el.dataset, { kind: row.type, at: String(row.at), login: row.login || "", key: row.key || "", units: String(unitsNow) });
     if (row.path && row.type !== "release") el.dataset.path = row.path;
     if (row.id) el.dataset.id = row.id;
-    if (said.open === "toggle") el.setAttribute("aria-expanded", String(this.expanded.has(row.key)));
+    if (said.open === "toggle") sa(el, "aria-expanded", this.expanded.has(row.key));
     const who = kit.cell(el, "mod-icon orbit-notify-feed-avatar"), face = sub ? null : this.avatar(row.login, api, roster);
     if (face && typeof face !== "string") who.appendChild(face);
     const kind = kit.cell(el, "mod-icon orbit-notify-feed-kind");
     kind.dataset.tone = TONES[row.type] || "";
-    kind.setAttribute("aria-hidden", "true");
+    sa(kind, "aria-hidden", true);
     kit.fillIcon(kind, sub ? (/\.md$/i.test(row.path || "") ? "file-text" : "file") : ICONS[row.type] || "dot");
     const sentence = kit.cell(el, "mod-title orbit-notify-feed-title"), span = (cls, txt) => kit.el(sentence, "span", cls, txt);
     if (sub) span("orbit-notify-feed-item", feed.pageTitle(row.path, this.repeated));
@@ -605,16 +610,16 @@ class BulletinView extends ItemView {
       }, false);
       if (isAgent) {
         const mark = span("orbit-notify-feed-agent");
-        mark.setAttribute("aria-label", t("Written by an agent"));
+        sa(mark, "aria-label", t("Written by an agent"));
         if (!kit.fillIcon(mark, "bot")) mark.textContent = "Agent";
       }
       if (said.stats) span("orbit-notify-feed-stats", said.stats);
-      if (said.open === "toggle") { const ch = span("orbit-notify-feed-toggle"); ch.setAttribute("aria-hidden", "true"); kit.fillIcon(ch, "chevron-right"); }
+      if (said.open === "toggle") { const ch = span("orbit-notify-feed-toggle"); sa(ch, "aria-hidden", true); kit.fillIcon(ch, "chevron-right"); }
     }
     const folder = kit.cell(el, "mod-meta orbit-notify-feed-folder", feed.folderLabel(said.folder, unitsNow));
     if (said.folder) { folder.title = said.folder; folder.dataset.folder = said.folder; }
     const words = [...sentence.children].filter(p => !p.classList.contains("orbit-notify-feed-toggle")).map(p => p.getAttribute("aria-label") || p.textContent.trim()).filter(Boolean).join(" ");
-    el.setAttribute("aria-label", [words, folder.textContent.trim()].filter(Boolean).join(" · "));
+    sa(el, "aria-label", [words, folder.textContent.trim()].filter(Boolean).join(" · "));
     const time = kit.cell(el, "mod-num orbit-notify-feed-time", kit.relativeTime(row.at));
     time.dataset.at = String(row.at);
     time.title = new Date(row.at).toLocaleString(language());
@@ -636,14 +641,14 @@ class BulletinView extends ItemView {
   toggle(row, el) {
     const open = !this.expanded.has(row.key);
     if (open) this.expanded.add(row.key); else this.expanded.delete(row.key);
-    el.setAttribute("aria-expanded", String(open));
+    sa(el, "aria-expanded", open);
     if (open) this.subRows(el, row); else if (el.nextElementSibling?.classList.contains("orbit-notify-feed-sub")) el.nextElementSibling.remove();
   }
   subRows(el, row) {
     if (el.nextElementSibling?.classList.contains("orbit-notify-feed-sub")) return;
     const box = el.ownerDocument.createElement("div");
     box.className = "orbit-notify-feed-sub";
-    box.setAttribute("role", "list");
+    sa(box, "role", "list");
     el.after(box);
     for (const m of row.members || []) {
       const sub = this.drawRow(box, { ...m, key: `${row.key}\0${m.path}`, type: m.type === "deleted" ? "deleted" : m.type }, { sub: true });
@@ -670,9 +675,7 @@ class BulletinView extends ItemView {
   }
   counts(field) {
     if (!this.data) return new Map();
-    const st = this.state(), ov = field === "login" ? { members: [] } : { hidden: [] };
-    const { fKey, rows } = this.feedModel(st, this.data, ov), key = `${field}\0${fKey}`;
-    const hit = this.countsMemo.get(key);
+    const { fKey, rows } = this.feedModel(this.state(), this.data, field === "login" ? { members: [] } : { hidden: [] }), key = `${field}\0${fKey}`, hit = this.countsMemo.get(key);
     if (hit && hit.data === this.data) return hit.counts;
     const counts = new Map();
     for (const r of rows) { const k = field === "type" ? (r.type === "files" ? r.action : r.type) : r.login; if (k) counts.set(k, (counts.get(k) || 0) + 1); }
@@ -685,7 +688,7 @@ class BulletinView extends ItemView {
       const logins = new Set([...memberList(this.plugin.provider()).map(m => m.id).filter(validLogin), ...(this.data?.events || []).map(e => e.login).filter(Boolean)]);
       logins.delete(actor);
       const sorted = [...logins].sort((a, b) => (counts.get(b) || 0) - (counts.get(a) || 0) || displayName(a, roster).localeCompare(displayName(b, roster)));
-      const sync = () => { const c = this.state().members; all.setAttribute("aria-pressed", String(!c.length)); for (const r of rows) r.setAttribute("aria-pressed", String(c.includes(r.dataset.value))); };
+      const sync = () => { const c = this.state().members; sa(all, "aria-pressed", !c.length); for (const r of rows) sa(r, "aria-pressed", c.includes(r.dataset.value)); };
       const all = kit.popRow(kit.popSection(panel), { label: t("All members"), checked: !this.state().members.length, onClick: () => { this.patchFilters({ members: [] }); sync(); } });
       all.dataset.value = "";
       const people = kit.popSection(panel, t("Members"));
@@ -706,15 +709,12 @@ class BulletinView extends ItemView {
   typeMenu(anchor = this.typeButton) {
     this.pop(anchor, 260, panel => {
       const counts = this.counts("type"), rows = [];
-      const sync = () => { const h = this.state().hidden; for (const r of rows) r.setAttribute("aria-pressed", String(!h.includes(r.dataset.value))); };
+      const sync = () => { const h = this.state().hidden; for (const r of rows) sa(r, "aria-pressed", !h.includes(r.dataset.value)); };
       kit.popRow(kit.popSection(panel), { label: t("Default types"), icon: "rotate-ccw", onClick: () => { this.patchFilters({ hidden: [...feed.HIDDEN_TYPES] }); sync(); } }).dataset.value = "default";
       for (const [sec, heading] of SECTIONS) {
         const block = kit.popSection(panel, t(heading));
         for (const [id, , icon, label] of feed.TYPES.filter(item => item[1] === sec)) {
-          const r = kit.popRow(block, {
-            label: t(label), icon, hint: counts.get(id) ? String(counts.get(id)) : "",
-            checked: !this.state().hidden.includes(id), onClick: () => this.toggleSetFilter("hidden", id, sync),
-          });
+          const r = kit.popRow(block, { label: t(label), icon, hint: counts.get(id) ? String(counts.get(id)) : "", checked: !this.state().hidden.includes(id), onClick: () => this.toggleSetFilter("hidden", id, sync) });
           r.dataset.value = id;
           rows.push(r);
         }
@@ -724,9 +724,7 @@ class BulletinView extends ItemView {
   groupMenu(anchor = this.groupButton) {
     this.pop(anchor, 220, (panel, close) => {
       const sec = kit.popSection(panel, t("Group by"));
-      for (const [id, label, icon] of GROUPINGS) {
-        kit.popRow(sec, { label: t(label), icon, checked: this.state().grouping === id, onClick: () => { close(); this.patchFilters({ grouping: id }); } }).dataset.value = id;
-      }
+      for (const [id, label, icon] of GROUPINGS) kit.popRow(sec, { label: t(label), icon, checked: this.state().grouping === id, onClick: () => { close(); this.patchFilters({ grouping: id }); } }).dataset.value = id;
     });
   }
   chips() {
@@ -744,17 +742,9 @@ class BulletinView extends ItemView {
     }
     if (this.typesChanged(st)) {
       const shown = feed.TYPES.filter(([id]) => !st.hidden.includes(id)).map(([, , , l]) => t(l));
-      addChip("types", {
-        icon: "list-filter", field: t("Type"), value: shown.length ? few(shown, "") : t("None"),
-        onOpen: a => this.typeMenu(a), onRemove: () => this.patchFilters({ hidden: [...feed.HIDDEN_TYPES] }),
-      });
+      addChip("types", { icon: "list-filter", field: t("Type"), value: shown.length ? few(shown, "") : t("None"), onOpen: a => this.typeMenu(a), onRemove: () => this.patchFilters({ hidden: [...feed.HIDDEN_TYPES] }) });
     }
-    if (this.query) {
-      addChip("search", {
-        icon: "search", field: t("Search"), value: this.query,
-        onOpen: () => this.search.input.focus(), onRemove: () => { this.search.set(""); this.query = ""; this.render(); },
-      });
-    }
+    if (this.query) addChip("search", { icon: "search", field: t("Search"), value: this.query, onOpen: () => this.search.input.focus(), onRemove: () => { this.search.set(""); this.query = ""; this.render(); } });
     if (start.childElementCount) kit.button(start, { label: t("Clear"), variant: "quiet", size: "small", onClick: () => this.clear() }).dataset.action = "clear";
   }
 }

@@ -171,13 +171,14 @@ const COMMANDS = [
 ];
 const STATE_UNREADABLE = "Notification state could not be loaded. Preserve data.json; no receipts were reset and no banners will be sent.";
 const DEVICE_UNREADABLE = "Notification state could not be loaded. Preserve the files in Orbit Notify's delivery folder; no receipts were reset and no banners will be sent.";
+const isInt = Number.isSafeInteger, isArr = Array.isArray, fromEnt = Object.fromEntries, hasOwn = Object.hasOwn;
 const notReady = (msg, extra = {}) => Object.assign(new Error(msg), { notReady: true, ...extra });
 const headMoveOf = d => {
   const lists = ["added", "modified", "deleted"].map(k => d?.[k]);
-  return { paths: lists.every(Array.isArray) ? lists.flat().filter(p => typeof p === "string") : null, pulled: d?.own !== true, own: d?.own === true };
+  return { paths: lists.every(isArr) ? lists.flat().filter(p => typeof p === "string") : null, pulled: d?.own !== true, own: d?.own === true };
 };
-const chipOf = (table, key, add, extra = {}) => { if (Object.hasOwn(table, key)) add({ text: t(table[key][0]), tone: table[key][1], ...extra }); };
-const freezeMap = (obj, fn) => Object.freeze(Object.fromEntries(Object.entries(obj).map(([k, v]) => [k, Object.freeze(fn(v, k))])));
+const chipOf = (table, key, add, extra = {}) => { if (hasOwn(table, key)) add({ text: t(table[key][0]), tone: table[key][1], ...extra }); };
+const freezeMap = (obj, fn) => Object.freeze(fromEnt(Object.entries(obj).map(([k, v]) => [k, Object.freeze(fn(v, k))])));
 
 function memoryStore() {
   const vals = new Map(), stamps = new Map();
@@ -217,7 +218,7 @@ class NotifySettings extends PluginSettingTab {
     const head = name => set(name).setHeading();
     const toggle = (name, desc, val, onChange, disabled = locked) => set(name, desc).addToggle(ctrl => ctrl.setValue(val).setDisabled(disabled).onChange(onChange));
     if (team?.managed) {
-      const names = (Array.isArray(team.maintainers) ? team.maintainers : []).filter(validLogin).map(l => `@${l}`).join("\u3001");
+      const names = (isArr(team.maintainers) ? team.maintainers : []).filter(validLogin).map(l => `@${l}`).join("\u3001");
       const note = node(c, "div", undefined, "orbit-notify-team");
       glyph(note, locked ? "lock" : "users");
       node(note, "span", locked
@@ -227,11 +228,9 @@ class NotifySettings extends PluginSettingTab {
     const waiting = safely(() => this.app.plugins?.plugins?.["orbit-identity"]?.storeReadiness?.()?.waiting || [], []);
     const held = k => k === "task" && st.kinds.task !== false && waiting.length > 0;
     head("System banners");
-    toggle(
-      "Show system banners",
+    toggle("Show system banners",
       "On by default. Banners appear in the system notification center. When off, notifications still arrive here; new ones raise one banner when you turn this on again.",
-      st.enabled, v => save({ enabled: v }),
-    );
+      st.enabled, v => save({ enabled: v }));
     this.check = set("Banner test");
     this.renderCheck();
     const perm = p.permissionState(), access = set("System notification permission", PERMISSION[perm]);
@@ -240,16 +239,12 @@ class NotifySettings extends PluginSettingTab {
       for (const v of OPEN_IN) ctrl.addOption(v, t(OPEN_IN_LABELS[v]));
       ctrl.setValue(p.device.openIn || "reuse").onChange(v => p.saveDevice({ openIn: OPEN_IN.includes(v) ? v : "reuse" }, { quiet: true }));
     });
-    toggle(
-      "Show team activity on start",
+    toggle("Show team activity on start",
       "After the first sync of a session, team activity opens as a tab when it has something to show you since your last visit (with the filters you chose there).",
-      p.device.bulletinOnStart !== false, v => p.saveDevice({ bulletinOnStart: Boolean(v) }, { quiet: true }), false,
-    );
-    toggle(
-      "Show previews in banners",
+      p.device.bulletinOnStart !== false, v => p.saveDevice({ bulletinOnStart: Boolean(v) }, { quiet: true }), false);
+    toggle("Show previews in banners",
       "Off by default. Banners always name the item and who acted; this adds the start of the text (a comment, the line that mentions you) as plain text. Previews can appear on the lock screen.",
-      st.previews, v => save({ previews: v }),
-    );
+      st.previews, v => save({ previews: v }));
     head("Notify me about");
     for (const [k, name, desc] of KIND_SETTINGS.filter(([k]) => KINDS.includes(k))) {
       const s = toggle(name, desc, st.kinds[k] !== false, v => save({ kinds: { [k]: v } }), locked || held(k));
@@ -264,11 +259,9 @@ class NotifySettings extends PluginSettingTab {
     head("Git activity");
     set((FEED_STATUS[p.feed?.status?.state] || FEED_STATUS.idle)[0]).setDesc(p.feedDetails())
       .addExtraButton(ctrl => ctrl.setIcon("refresh-cw").setTooltip(t("Refresh")).onClick(() => this.run(async () => { await p.refresh({ force: true }); this.display(); })));
-    node(
-      c, "p",
+    node(c, "p",
       t("Your read marks, archived to-dos and snoozes follow your account on every device. A new device loads the last 30 days of activity quietly. Changes someone is still editing arrive once, when the edit is finished. Git is only read, never written."),
-      "setting-item-description orbit-notify-settings-note",
-    );
+      "setting-item-description orbit-notify-settings-note");
   }
   refreshTeam() { if (this.containerEl?.isConnected && this.containerEl.childElementCount) this.display(); }
   renderCheck() {
@@ -299,7 +292,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       onStart: actor => {
         const s = this.store(actor);
         if (s.memory) { (this.pendingStart ||= {})[actor] ||= Date.now(); return; }
-        if (!Number.isSafeInteger(s.get("feed:readBefore"))) s.set("feed:readBefore", Date.now());
+        if (!isInt(s.get("feed:readBefore"))) s.set("feed:readBefore", Date.now());
       },
     });
   }
@@ -339,15 +332,14 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
         menu.addItem(i => i.setTitle(t("Send mentions again")).setIcon("bell-ring").onClick(() => { void this.run(() => this.resendMentions(file.path)); }));
       }
     }));
-    const actorNow = () => this.provider()?.getActor?.();
     this.api = Object.freeze({
       version: 1, open: () => this.openInbox(), query: async () => (await this.snapshot()).rows,
       snooze: (id, ms) => this.snooze(id, ms), refresh: () => this.refresh(), request: i => this.request(i),
       markRead: (ids, read = true) => this.markReadIds(ids, read), archive: ids => this.archiveIds(ids), restore: ids => this.restoreIds(ids),
       actions: id => this.menuActions(id), runAction: (id, a) => this.runMenuAction(id, a), mentionTimes: ids => this.mentionTimes(ids),
-      heldPaths: () => (actorNow() && this.feed ? this.feed.heldPaths(actorNow()) : []),
+      heldPaths: () => (this.actorNow() && this.feed ? this.feed.heldPaths(this.actorNow()) : []),
       sections: () => this.sections(), reviewRequests: () => this.sections()?.reviewRequests || [], openReviewRequest: id => this.openReviewRequest(id),
-      notices: () => this.noticeBoard(), openActivity: id => this.openActivity(actorNow(), id, this.provider()), openItem: id => this.openTarget(actorNow(), id, this.provider()),
+      notices: () => this.noticeBoard(), openActivity: id => this.openActivity(this.actorNow(), id, this.provider()), openItem: id => this.openTarget(this.actorNow(), id, this.provider()),
       postNotice: i => this.postNotice({ to: i?.to, with: i?.with, title: i?.title, body: i?.body, paths: i?.paths, days: i?.days, key: i?.key }),
       postSystemNotice: i => this.postNotice({ to: i?.to, title: i?.title, body: i?.body, paths: i?.paths, days: i?.days, key: i?.key, system: true }),
       identities: () => this.knownIdentities(), withdrawNotice: id => this.withdrawNotice(id), testBanner: () => this.sendTest(),
@@ -392,7 +384,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
           seen: (id, act) => { const s = this.store(); return s.get(`b:${id}`) === 1 || s.get(`${act ? "r" : "t"}:${id}`) === 1; },
           snooze: id => { const s = this.store(), u = s.get(`z:${id}`); return Number.isSafeInteger(u) ? { until: u, at: s.stamp(`z:${id}`) } : null; },
           deliveredAt: id => (this.store().get(`b:${id}`) === 1 ? this.store().stamp(`b:${id}`) : 0),
-          delivered: ids => safely(() => this.store().setMany(Object.fromEntries(ids.map(id => [`b:${id}`, 1])))),
+          delivered: ids => safely(() => this.store().setMany(fromEnt(ids.map(id => [`b:${id}`, 1])))),
           read: row => this.activityRead(row), readReminder: id => this.todoRead(id),
           archived: row => this.archivedAt(row, this.store()) !== undefined,
         },
@@ -436,7 +428,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     this.registerNoticeReferences();
     this.registerEvent(this.app.metadataCache.on("changed", (file, _d, cache) => {
       if (typeof file?.path !== "string" || mdMod().protectedPath(file.path) || mdMod().archivedPath(file.path, this.app) || !cache?.frontmatter) return;
-      if (["origin", "orbit_kind", "Author"].some(k => Object.hasOwn(cache.frontmatter, k))) this.statsVersion = (this.statsVersion || 0) + 1;
+      if (["origin", "orbit_kind", "Author"].some(k => hasOwn(cache.frontmatter, k))) this.statsVersion = (this.statsVersion || 0) + 1;
       if (this.reviewFieldsMoved(file.path, cache.frontmatter)) { this.epoch++; this.schedule(); }
     }));
   }
@@ -444,14 +436,14 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (!isObj(d)) return true;
     if (workspaceQuiet(d)) return false;
     const next = { records: d.recordsRevision, documents: d.documentsRevision };
-    if (!Number.isSafeInteger(next.records) || !Number.isSafeInteger(next.documents)) return true;
+    if (!isInt(next.records) || !isInt(next.documents)) return true;
     const prev = this.workspaceSeen;
     this.workspaceSeen = next;
     return !prev || prev.records !== next.records || prev.documents !== next.documents;
   }
   reviewFieldsMoved(path, fm) {
     const seen = (this.reviewDigests ||= new Map()), rv = __orbitUse("orbit-core/collab/review-state.js");
-    const now = Object.hasOwn(fm, "orbit_reviewers") || Object.hasOwn(fm, "Reviewer") ? JSON.stringify([rv.reviewersOf(fm), rv.reviewState(fm) || {}]) : "";
+    const now = hasOwn(fm, "orbit_reviewers") || hasOwn(fm, "Reviewer") ? JSON.stringify([rv.reviewersOf(fm), rv.reviewState(fm) || {}]) : "";
     const before = seen.get(path) ?? "";
     if (now) seen.set(path, now); else seen.delete(path);
     return now !== before;
@@ -486,7 +478,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   onFocus() {
     if (!this.active) return;
     this.resetPollBackoff();
-    const actor = this.provider()?.getActor?.() || "", held = Boolean(actor && this.feed?.hasHeld?.(actor));
+    const actor = this.actorNow() || "", held = Boolean(actor && this.feed?.hasHeld?.(actor));
     if (held || this.hasSnoozeDue() || Date.now() - (this.lastCycleAt || 0) >= FOCUS_REFRESH_AFTER_MS) this.schedule({ feed: held });
   }
   async onExternalSettingsChange() {
@@ -495,7 +487,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (!isObj(saved)) return;
     this.deliveryStore?.noteData(saved);
     const st = this.delivery.state, patch = {};
-    for (const k of ["enabled", "previews", "foldMinutes", "threadFoldMinutes"]) if (Object.hasOwn(saved, k) && saved[k] !== st[k]) patch[k] = saved[k];
+    for (const k of ["enabled", "previews", "foldMinutes", "threadFoldMinutes"]) if (hasOwn(saved, k) && saved[k] !== st[k]) patch[k] = saved[k];
     if (isObj(saved.kinds) && JSON.stringify({ ...st.kinds, ...saved.kinds }) !== JSON.stringify(st.kinds)) patch.kinds = saved.kinds;
     if (!Object.keys(patch).length) return;
     try { await this.delivery.settings(patch); this.publishSettings(); }
@@ -508,6 +500,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     catch (e) { this.logger?.warn("notify.settings-publish-failed", { error: e?.name || "Error" }); }
   }
   teamSettings() { return safely(() => { const v = this.syncApi()?.teamSettings?.(this.pluginId()); return isObj(v) ? v : null; }); }
+  actorNow() { return this.provider()?.getActor?.(); }
   provider() { return this.active ? pluginApi(this.app, "orbit-identity") : null; }
   boardApi() { return pluginApi(this.app, "orbit-board"); }
   syncApi() { return pluginApi(this.app, "orbit-sync"); }
@@ -563,7 +556,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     } catch { return []; }
   }
   async syncRows(actor) {
-    return (await this.conflicts({ fresh: true })).filter(i => Array.isArray(i.logins) && i.logins.includes(actor)).slice(0, 200).map(i => {
+    return (await this.conflicts({ fresh: true })).filter(i => isArr(i.logins) && i.logins.includes(actor)).slice(0, 200).map(i => {
       const other = i.logins.find(l => l !== actor && validLogin(l));
       return {
         id: rowId(actor, "sync-conflict", i.id), kind: "sync", targetId: i.id, category: "sync-conflict",
@@ -589,7 +582,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     this.polling = true;
     this.setTimer("pollTimer", () => { void this.pollTick(); }, delay);
   }
-  snoozeEnds() { const s = this.store?.(); return s ? [...s.entries("z:").values()].map(e => e?.value).filter(Number.isSafeInteger) : []; }
+  snoozeEnds() { const s = this.store?.(); return s ? [...s.entries("z:").values()].map(e => e?.value).filter(isInt) : []; }
   hasSnoozeDue(now = Date.now()) { const since = this.lastCycleAt || 0; return this.snoozeEnds().some(u => u <= now && u > since); }
   armSnooze(now = Date.now()) {
     clearTimeout(this.snoozeTimer);
@@ -613,8 +606,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   onSyncPulled(info) {
     if (!this.active) return Promise.resolve();
     if (Number.isFinite(info?.at) && info.at > 0) this.lastSyncAt = info.at;
-    const lists = ["added", "modified", "deleted"].filter(k => Array.isArray(info?.[k]));
-    const paths = lists.length ? lists.flatMap(k => info[k]) : Array.isArray(info?.changed) ? info.changed : null;
+    const lists = ["added", "modified", "deleted"].filter(k => isArr(info?.[k]));
+    const paths = lists.length ? lists.flatMap(k => info[k]) : isArr(info?.changed) ? info.changed : null;
     return this.noteHeadMove({ paths: paths?.filter(p => typeof p === "string") || null, pulled: true });
   }
   onSyncChanged(info) {
@@ -630,7 +623,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   async pollTick() {
     if (!this.active) return;
-    const actor = this.provider()?.getActor?.() || "", hasHeld = Boolean(actor && this.feed?.hasHeld?.(actor));
+    const actor = this.actorNow() || "", hasHeld = Boolean(actor && this.feed?.hasHeld?.(actor));
     if (globalThis.document?.hidden === true && !hasHeld) { this.pollDelay = POLL_MAX_INTERVAL_MS; this.schedulePoll(this.pollDelay); return; }
     const syncOn = Boolean(this.syncApi?.() && !this.syncApi().status?.()?.paused);
     const needFeed = hasHeld || Boolean(this.feed && this.feed.status?.state !== "ok") || (!syncOn && !this.watching);
@@ -658,7 +651,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (this.identityGaveUp) return false;
     const wait = this.startup.schedule(({ missed } = {}) => {
       if (this.identityWait === wait) this.identityWait = null;
-      if (Array.isArray(missed) && missed.includes(IDENTITY_READY)) this.identityGaveUp = true;
+      if (isArr(missed) && missed.includes(IDENTITY_READY)) this.identityGaveUp = true;
       if (this.active) this.schedule({ feed: true });
     }, { priority: "user", after: [IDENTITY_READY], label: "notify:identity-ready", signal: this.lifetime?.signal });
     this.identityWait = wait;
@@ -668,18 +661,18 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   identityStarting() { return Boolean(this.startup && !this.startup.reached(IDENTITY_READY) && !this.identityGaveUp); }
   loadDevice() {
     const val = readLocal(this.app, DEVICE);
-    const panes = Object.fromEntries(Object.keys(PANES).map(tab => [tab, {
+    const panes = fromEnt(Object.keys(PANES).map(tab => [tab, {
       open: pickEntries(val?.panes?.[tab]?.open, (id, f) => PANE_ID.test(id) && typeof f === "boolean"),
       shares: pickEntries(val?.panes?.[tab]?.shares, (id, s) => PANE_ID.test(id) && Number.isFinite(s) && s >= SHARE_MIN && s <= SHARE_MAX),
     }]));
     return {
       check: ["untested", "pending", "seen", "missed"].includes(val?.check) ? val.check : "untested",
-      at: Number.isSafeInteger(val?.at) ? val.at : 0, openIn: OPEN_IN.includes(val?.openIn) ? val.openIn : "reuse",
+      at: isInt(val?.at) ? val.at : 0, openIn: OPEN_IN.includes(val?.openIn) ? val.openIn : "reuse",
       bulletinOnStart: val?.bulletinOnStart !== false, bulletin: bulletinState(val?.bulletin),
-      bulletinVisit: val?.bulletinVisit && typeof val.bulletinVisit.head === "string" && Number.isSafeInteger(val.bulletinVisit.at)
+      bulletinVisit: val?.bulletinVisit && typeof val.bulletinVisit.head === "string" && isInt(val.bulletinVisit.at)
         ? { head: val.bulletinVisit.head, at: val.bulletinVisit.at } : null,
       titles: pickEntries(val?.titles, (id, s) => HASH.test(id) && typeof s === "string", SNAPSHOT_MAX, s => s.slice(0, 300)),
-      panes, seen: pickEntries(val?.seen, (id, at) => HASH.test(id) && Number.isSafeInteger(at) && at > 0, SEEN_MAX),
+      panes, seen: pickEntries(val?.seen, (id, at) => HASH.test(id) && isInt(at) && at > 0, SEEN_MAX),
     };
   }
   saveDevice(patch, { quiet = false } = {}) {
@@ -711,7 +704,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       try { await entry.store.load(); } catch {}
       if (entry.store.memory) return;
       const pending = this.pendingStart?.[actor];
-      if (pending) { if (!Number.isSafeInteger(entry.store.get("feed:readBefore"))) entry.store.set("feed:readBefore", pending); delete this.pendingStart[actor]; }
+      if (pending) { if (!isInt(entry.store.get("feed:readBefore"))) entry.store.set("feed:readBefore", pending); delete this.pendingStart[actor]; }
     })();
     this.account = entry;
     await entry.ready;
@@ -719,14 +712,14 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   tab() { return this.store().get("ui:tab") === "todo" ? "todo" : "activity"; }
   setTab(id) { this.store().set("ui:tab", id === "todo" ? "todo" : "activity"); this.changed(); }
-  paneOpen(tab, id, last = false) { const o = this.device.panes?.[tab]?.open || {}, v = Object.hasOwn(o, id) ? o[id] : o[legacyPaneOf(id)]; return typeof v === "boolean" ? v : !last; }
+  paneOpen(tab, id, last = false) { const o = this.device.panes?.[tab]?.open || {}, v = hasOwn(o, id) ? o[id] : o[legacyPaneOf(id)]; return typeof v === "boolean" ? v : !last; }
   setPaneOpen(tab, id, open) { this.savePanes(tab, i => ({ ...i, open: { ...i.open, [id]: Boolean(open) } })); }
-  paneShare(tab, id) { const s = this.device.panes?.[tab]?.shares || {}, v = Object.hasOwn(s, id) ? s[id] : s[legacyPaneOf(id)]; return Number.isFinite(v) ? v : 1; }
+  paneShare(tab, id) { const s = this.device.panes?.[tab]?.shares || {}, v = hasOwn(s, id) ? s[id] : s[legacyPaneOf(id)]; return Number.isFinite(v) ? v : 1; }
   setPaneShares(tab, shares) {
     const clean = pickEntries(shares, (id, v) => PANE_ID.test(id) && Number.isFinite(v), 0, v => Math.min(Math.max(v, SHARE_MIN), SHARE_MAX));
     this.savePanes(tab, i => ({ ...i, shares: { ...i.shares, ...clean } }));
   }
-  savePanes(tab, fn) { if (Object.hasOwn(PANES, tab)) { const p = this.device.panes || {}; this.saveDevice({ panes: { ...p, [tab]: fn(p[tab] || { open: {}, shares: {} }) } }, { quiet: true }); } }
+  savePanes(tab, fn) { if (hasOwn(PANES, tab)) { const p = this.device.panes || {}; this.saveDevice({ panes: { ...p, [tab]: fn(p[tab] || { open: {}, shares: {} }) } }, { quiet: true }); } }
   startCount() {
     const el = this.countEl = this.addStatusBarItem();
     el.classList.add("orbit-notify-status", "mod-clickable");
@@ -769,9 +762,9 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const deps = [actor, rApi, todo, activity, this.epoch, this.markRevision || 0];
     if (this.sectionMemo && sameDeps(this.sectionMemo, deps)) return;
     const allSecs = [...TODO_SECTIONS, ...ACTIVITY_SECTIONS];
-    const todoCounts = Object.fromEntries(TODO_SECTIONS.map(id => [id, 0])), actCounts = Object.fromEntries(ACTIVITY_SECTIONS.map(id => [id, 0]));
-    const keys = Object.fromEntries(allSecs.map(id => [id, new Set()])), rows = Object.fromEntries(ACTIVITY_SECTIONS.map(id => [id, {}]));
-    const entries = Object.fromEntries(allSecs.map(id => [id, []])), roster = memberList(rApi);
+    const todoCounts = fromEnt(TODO_SECTIONS.map(id => [id, 0])), actCounts = fromEnt(ACTIVITY_SECTIONS.map(id => [id, 0]));
+    const keys = fromEnt(allSecs.map(id => [id, new Set()])), rows = fromEnt(ACTIVITY_SECTIONS.map(id => [id, {}]));
+    const entries = fromEnt(allSecs.map(id => [id, []])), roster = memberList(rApi);
     for (const r of todo) {
       const sec = todoSection(r) || "tasks", k = sectionKeyOf(r);
       todoCounts[sec]++;
@@ -795,7 +788,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       actor, collabSections: COLLAB_SECTIONS, todo: Object.freeze(todoCounts), activity: Object.freeze(actCounts), reviewRequests: requests,
       entries: freezeMap(entries, l => l),
       keys: freezeMap(keys, s => [...s].sort()),
-      rows: freezeMap(rows, m => Object.fromEntries(Object.entries(m).sort(([a], [b]) => a.localeCompare(b)).map(([k, ids]) => [k, Object.freeze([...new Set(ids)].sort())]))),
+      rows: freezeMap(rows, m => fromEnt(Object.entries(m).sort(([a], [b]) => a.localeCompare(b)).map(([k, ids]) => [k, Object.freeze([...new Set(ids)].sort())]))),
     });
     this.sectionMemo = deps;
     const sig = JSON.stringify(next);
@@ -814,11 +807,11 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     return Object.freeze({
       id: row.id, keys: Object.freeze([...new Set(keys)].sort()), kind: row.kind || "",
       title: plainTitle(facts.item || facts.title || row.title || item.title || "", 120),
-      text: plainTitle(text, 200), sender, at: Number.isSafeInteger(item.at) ? item.at : 0,
+      text: plainTitle(text, 200), sender, at: isInt(item.at) ? item.at : 0,
     });
   }
   sections() {
-    const actor = this.provider()?.getActor?.();
+    const actor = this.actorNow();
     if (actor && this.sectionCounts?.actor === actor) return this.sectionCounts;
     if (actor) this.queueCount?.(0);
     return null;
@@ -854,7 +847,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   async warmCommentThreads(rows, { limit = 40, waitMs = 300 } = {}) {
     const api = this.commentsPluginApi();
-    if (!api || !Array.isArray(rows)) return;
+    if (!api || !isArr(rows)) return;
     const { cache, revision } = this.threadCacheFor(api), ids = new Set();
     for (const r of rows) {
       if (ids.size >= limit) break;
@@ -1035,7 +1028,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     this.armSnooze();
   }
   feedDetails() {
-    const st = this.feed?.status, actor = this.provider()?.getActor?.(), sha = (actor ? this.delivery?.cursor(actor) : null)?.head.slice(0, 7) || "\u2014";
+    const st = this.feed?.status, actor = this.actorNow(), sha = (actor ? this.delivery?.cursor(actor) : null)?.head.slice(0, 7) || "\u2014";
     if (!st?.at) return t("Not run yet.");
     const time = new Date(st.at).toLocaleString(language());
     return st.state === "unavailable"
@@ -1052,7 +1045,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (memo && Date.now() - memo.at < MAINTAINERS_MAX_AGE_MS) return memo.promise;
     const entry = { at: Date.now(), promise: null };
     entry.promise = (async () => {
-      try { const cfg = JSON.parse(await this.app.vault.adapter.read(this.syncConfigPath())); return Array.isArray(cfg?.maintainers) ? cfg.maintainers.filter(validLogin) : []; }
+      try { const cfg = JSON.parse(await this.app.vault.adapter.read(this.syncConfigPath())); return isArr(cfg?.maintainers) ? cfg.maintainers.filter(validLogin) : []; }
       catch { if (this.maintainersMemo === entry) this.maintainersMemo = null; return []; }
     })();
     return (this.maintainersMemo = entry).promise;
@@ -1165,7 +1158,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   located(p, line) { const s = line > 0 ? this.section(p, line) : ""; return s ? `${basename(p)} \u203a ${s}` : basename(p); }
   trail(tk) {
     const p = tk.source.path, name = basename(p).toLocaleLowerCase();
-    const h = (Array.isArray(tk.source.headings) ? tk.source.headings : [])
+    const h = (isArr(tk.source.headings) ? tk.source.headings : [])
       .map(i => plainTitle(typeof i === "string" ? i : i?.text || "", 60))
       .filter(i => i && i.toLocaleLowerCase() !== name);
     return h.length ? `${basename(p)} \u203a ${h.at(-1)}` : basename(p);
@@ -1243,7 +1236,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       chipOf(PRIORITY, tk.values?.priority, add);
     }
     const vote = facts.vote = live && dec ? this.voteOf(api, dec) : null;
-    if (vote && Object.hasOwn(VOTE_PHASE, vote.phase)) {
+    if (vote && hasOwn(VOTE_PHASE, vote.phase)) {
       chipOf(VOTE_PHASE, vote.phase, add, { status: true });
       if (vote.phase === "voting") add({ text: t("{count}/{total} voted", { count: vote.tally?.voters || 0, total: vote.total }) });
       if (vote.deadline && (vote.phase === "voting" || vote.phase === "ended")) {
@@ -1354,7 +1347,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const spec = `${row.base}:${origin}`, bases = (this.bases ||= new BoundedMap(200));
     if (!bases.has(spec)) {
       const hist = safely(() => this.provider()?.moves?.history?.(origin));
-      const specs = (Array.isArray(hist) ? [...new Set([origin, ...hist.map(m => m.from).reverse()])].slice(0, 8) : [origin]).map(n => `${row.base}:${n}`);
+      const specs = (isArr(hist) ? [...new Set([origin, ...hist.map(m => m.from).reverse()])].slice(0, 8) : [origin]).map(n => `${row.base}:${n}`);
       bases.set(spec, this.readBlobs(specs).then(blobs => {
         for (const s of specs) { const b = blobs.get(s); if (typeof b?.text === "string") return b.text; }
         return null;
@@ -1397,7 +1390,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const actor = api?.getActor?.(), members = memberList(api);
     const hasMention = s => hasMentionFor(s, actor, members);
     const hist = safely(() => api?.moves?.history?.(row.path));
-    const paths = [...new Set([row.origin, row.path, ...(Array.isArray(hist) ? hist.map(m => m?.from).reverse() : [])].filter(Boolean))];
+    const paths = [...new Set([row.origin, row.path, ...(isArr(hist) ? hist.map(m => m?.from).reverse() : [])].filter(Boolean))];
     const match = i => {
       const key = actMod().mentionText(lines[i]);
       return paths.some(p => [0, 1, 2, 3, 4].some(k => rowId(actor, "mention", p, key, k) === row.id || (row.round && rowId(actor, "mention", p, key, k, row.round) === row.id)));
@@ -1444,10 +1437,10 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   async handleRequest(input) {
     if (!isObj(input) || typeof input.operation !== "string") throw refuse("Provide a JSON request object with an operation.");
-    const fields = Object.hasOwn(reqFields().NOTIFY_REQUEST_FIELDS, input.operation) ? reqFields().NOTIFY_REQUEST_FIELDS[input.operation] : null;
-    if (!fields) throw refuse(`Unknown Orbit Notify operation: ${input.operation}`, "UNKNOWN_OPERATION");
+    const op = input.operation, fields = hasOwn(reqFields().NOTIFY_REQUEST_FIELDS, op) ? reqFields().NOTIFY_REQUEST_FIELDS[op] : null;
+    if (!fields) throw refuse(`Unknown Orbit Notify operation: ${op}`, "UNKNOWN_OPERATION");
     const unknown = Object.keys(input).filter(k => !fields.includes(k));
-    if (unknown.length) throw refuse(`Unknown ${input.operation} fields: ${unknown.join(", ")}.`);
+    if (unknown.length) throw refuse(`Unknown ${op} fields: ${unknown.join(", ")}.`);
     if (input.read !== undefined && typeof input.read !== "boolean") throw refuse("read must be true or false.");
     switch (input.operation) {
       case "notify.review": return this.reviewRequest(input);
@@ -1463,11 +1456,11 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       case "notify.get": return this.getRequest(input);
       case "notify.ack": return this.ackRequest(input);
       case "notify.identities": return this.identitiesRequest(input);
-      default: throw refuse(`Unknown Orbit Notify operation: ${input.operation}`, "UNKNOWN_OPERATION");
+      default: throw refuse(`Unknown Orbit Notify operation: ${op}`, "UNKNOWN_OPERATION");
     }
   }
   checkIds(ids) {
-    if (!Array.isArray(ids) || !ids.length || ids.length > 500 || ids.some(id => typeof id !== "string" || !HASH.test(id))) {
+    if (!isArr(ids) || !ids.length || ids.length > 500 || ids.some(id => typeof id !== "string" || !HASH.test(id))) {
       throw refuse("Invalid notification IDs.");
     }
     return [...new Set(ids)];
@@ -1529,7 +1522,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (review && (!summary || summary.length > 200)) throw refuse("summary must be 1\u2013200 characters.");
     const list = (name, max) => {
       const v = input[name] ?? [];
-      if (!Array.isArray(v) || v.length > 20 || v.some(i => typeof i !== "string" || !i || i.length > max) || new Set(v).size !== v.length) {
+      if (!isArr(v) || v.length > 20 || v.some(i => typeof i !== "string" || !i || i.length > max) || new Set(v).size !== v.length) {
         throw refuse(`${name} must be a list of at most 20 unique, non-empty strings.`);
       }
       return [...v];
@@ -1538,7 +1531,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (input.key !== undefined && (typeof input.key !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(input.key))) {
       throw refuse("key must be 1\u2013128 characters from A\u2013Z, a\u2013z, 0\u20139, '.', '_', ':' and '-'.");
     }
-    if (input.to !== undefined && input.to !== "*" && !Array.isArray(input.to)) {
+    if (input.to !== undefined && input.to !== "*" && !isArr(input.to)) {
       throw refuse('to must be "*" for everyone or a list of identities: member logins, agents of members or patterns.');
     }
     const to = input.to === undefined ? [actor] : input.to === "*" ? ["*"] : input.to, I = idsMod(), recipients = I.parseIdentities(to);
@@ -1616,35 +1609,23 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
 };
 
 for (const [load, prop, names] of [
-  [noticesMod, "Notices", `
-    invalidateNotices notices readNotices noticeRecipientsOf noticeSendersOf noticeOf noticeRowOf noticeOfAgentRow
-    noticeRows noticeShown visibleNotices ingestNotices pruneNotices postNotice ensureFolders withdrawNotice noticeBoard noticeItemOf
-  `],
-  [agentBoardMod, "AgentBoard", `
-    requestIdentity identityHash agentReadKey rememberIdentity boardContext boardEntries boardRequest getRequest
-    threadOut ackRequest collectAgents knownIdentities identitiesRequest
-  `],
-  [bulletinMod, "Bulletin", `
-    bulletinState saveBulletin bulletinChecks requireActor bulletinData readBulletin bulletinEvents bulletinRecords
-    bulletinPending checkBulletinRows settleBulletinRow bulletinShows markVisit openBulletinItem openBulletinChanges openBulletin bulletinStart
-  `],
-  [todosMod, "Lists", `
-    actorOf arrivals activityRead deletedSubject activity activityEntries providedEntries mentionRows mentionEntries
-    mentionTimes livePath liveRow markActivity noteSince todoRead markTodos markAllTodosRead archiveTodos restoreTodo
-    pageTarget priorPageIds archivedAt snapshotRow todoList deleteConfirmed endState todos
-  `],
-  [navMod, "Navigation", `
-    routeBoard sameIdentity requireSame openMode headRow nearNote noted openHistory landed openConflict openTarget
-    openMention openProvided requirePage editSpan openActivity thawed goActivity openNotice openEditHistory openTopic
-    openPath openPlaceRecord openRecord openDecision openTask openReminder
-  `],
-  [releasesMod, "Releases", `
-    invalidateReleases releases readReleases trustedReleases upToDate releaseRows ingestReleases releaseOf openRelease
-    releasePrompt copyReleasePrompt restartObsidian
-  `],
+  [noticesMod, "Notices", "invalidateNotices notices readNotices noticeRecipientsOf noticeSendersOf noticeOf noticeRowOf noticeOfAgentRow"
+    + " noticeRows noticeShown visibleNotices ingestNotices pruneNotices postNotice ensureFolders withdrawNotice noticeBoard noticeItemOf"],
+  [agentBoardMod, "AgentBoard", "requestIdentity identityHash agentReadKey rememberIdentity boardContext boardEntries boardRequest getRequest"
+    + " threadOut ackRequest collectAgents knownIdentities identitiesRequest"],
+  [bulletinMod, "Bulletin", "bulletinState saveBulletin bulletinChecks requireActor bulletinData readBulletin bulletinEvents bulletinRecords"
+    + " bulletinPending checkBulletinRows settleBulletinRow bulletinShows markVisit openBulletinItem openBulletinChanges openBulletin bulletinStart"],
+  [todosMod, "Lists", "actorOf arrivals activityRead deletedSubject activity activityEntries providedEntries mentionRows mentionEntries"
+    + " mentionTimes livePath liveRow markActivity noteSince todoRead markTodos markAllTodosRead archiveTodos restoreTodo"
+    + " pageTarget priorPageIds archivedAt snapshotRow todoList deleteConfirmed endState todos"],
+  [navMod, "Navigation", "routeBoard sameIdentity requireSame openMode headRow nearNote noted openHistory landed openConflict openTarget"
+    + " openMention openProvided requirePage editSpan openActivity thawed goActivity openNotice openEditHistory openTopic"
+    + " openPath openPlaceRecord openRecord openDecision openTask openReminder"],
+  [releasesMod, "Releases", "invalidateReleases releases readReleases trustedReleases upToDate releaseRows ingestReleases releaseOf openRelease"
+    + " releasePrompt copyReleasePrompt restartObsidian"],
   [statsMod, "Stats", "statsEngine statsData statsBackfill dropStats statsRequest"],
 ]) {
-  for (const name of names.trim().split(/\s+/)) {
+  for (const name of names.split(" ")) {
     Object.defineProperty(module.exports.prototype, name, {
       configurable: true, writable: true,
       value(...args) { return load()[prop].prototype[name].apply(this, args); },
@@ -22162,6 +22143,7 @@ const loadState = () => __orbitUse("orbit-core/ui/load-state.js");
 const loading = () => __orbitUse("orbit-core/ui/loading.js");
 const statsView = () => __orbitUse("orbit-notify/src/stats-view.js");
 
+const sa = (el, k, v) => el.setAttribute(k, String(v));
 const RANGES = [["visit", "Since your last visit"], ["today", "Today"], ["week", "7 days"], ["month", "30 days"]];
 const GROUPINGS = [["day", "By day", "calendar-days"], ["member", "By member", "users"], ["folder", "By folder", "folder"]];
 const SECTIONS = [["pages", "Pages"], ["comments", "Comments"], ["decisions", "Decisions"], ["tasks", "Tasks"], ["reviews", "Reviews"], ["other", "Other"]];
@@ -22275,13 +22257,13 @@ class BulletinView extends ItemView {
       const el = kit.button(parent, { label: t(label), icon: opts.icon, trailingIcon: opts.trail, variant: opts.variant ?? "quiet", onClick: opts.onClick });
       el.dataset.action = opts.action;
       if (opts.fold) el.dataset.fold = opts.fold;
-      if (opts.popup) el.setAttribute("aria-haspopup", "dialog");
+      if (opts.popup) sa(el, "aria-haspopup", "dialog");
       return el;
     };
     const mkIcon = (icon, label, action, fold, onClick, expand = true) => {
       const el = kit.iconButton(bar.end, { icon, label: t(label), expand, badge: expand ? "" : undefined, onClick });
       Object.assign(el.dataset, { action, fold });
-      if (expand) el.setAttribute("aria-haspopup", "dialog");
+      if (expand) sa(el, "aria-haspopup", "dialog");
       return el;
     };
     this.rangeButton = mkBtn(bar.start, RANGES[0][1], { action: "range", fold: "2", popup: true, trail: "chevron-down", onClick: () => this.rangeMenu() });
@@ -22377,17 +22359,21 @@ class BulletinView extends ItemView {
     this[key] = __orbitUse("orbit-core/runtime/visibility.js").whenVisible(this, () => { if (this.mode === "stats") fn(); });
   }
   statsStale() {
-    if (this.mode === "stats" && this.board) this.whenStatsVisible("cancelStatsRefresh", () => { void this.board?.read({ quiet: true }); });
+    if (this.mode !== "stats" || !this.board) return;
+    if (this.board.busy) { this.statsStalePending = true; return; }
+    this.statsStalePending = false;
+    this.whenStatsVisible("cancelStatsRefresh", () => { if (this.board?.busy) this.statsStalePending = true; else void this.board?.read({ quiet: true }); });
   }
   statsLabels() {
     const b = this.board;
     if (this.mode !== "stats" || !b || !this.scopeButton) return;
+    if (this.statsStalePending && !b.busy) { this.statsStalePending = false; if (b.phase === "ready") this.statsStale(); }
     const entry = b.scopeEntry(), label = this.scopeButton.querySelector(".orbit-ui-btn-label");
     if (label) label.textContent = entry?.label || t("All members");
     this.scopeButton.querySelector(":scope > .orbit-notify-bulletin-face")?.remove();
     const face = this.contentEl.ownerDocument.createElement("span");
     face.className = "orbit-notify-bulletin-face";
-    face.setAttribute("aria-hidden", "true");
+    sa(face, "aria-hidden", true);
     safely(() => {
       if (entry?.icon) { entry.icon(face); face.firstElementChild?.removeAttribute("title"); face.firstElementChild?.removeAttribute("aria-label"); }
       else setIcon(face, "users");
@@ -22418,7 +22404,7 @@ class BulletinView extends ItemView {
     badge(this.memberButton, st.members.length);
     badge(this.typeButton, this.typesChanged(st) ? shown.length : "");
     const folded = this.groups?.length && this.groups.every(g => this.folded(g.key));
-    this.foldButton.setAttribute("aria-label", t(folded ? "Unfold all" : "Fold all"));
+    sa(this.foldButton, "aria-label", t(folded ? "Unfold all" : "Fold all"));
     this.foldButton.replaceChildren();
     kit.fillIcon(this.foldButton, folded ? "chevrons-up-down" : "chevrons-down-up");
     this.bar.fit();
@@ -22567,7 +22553,7 @@ class BulletinView extends ItemView {
       : s.area === feed.RELEASES ? [t("Releases"), "package"]
       : [s.area || t("Vault root"), "folder"];
     group.ui = kit.group(this.list, { key, title, icon, count: group.count, open: !this.folded(key), onToggle: open => this.toggled(group, open) });
-    group.ui.body.setAttribute("role", "list");
+    sa(group.ui.body, "role", "list");
     return group.ui;
   }
   toggled(group, open) {
@@ -22706,7 +22692,7 @@ class BulletinView extends ItemView {
           const fc = cached.querySelector(".orbit-notify-feed-folder[data-folder]");
           if (fc) fc.textContent = feed.folderLabel(fc.dataset.folder, unitsNow);
         }
-        if (cached.hasAttribute("aria-expanded")) cached.setAttribute("aria-expanded", String(this.expanded.has(row.key)));
+        if (cached.hasAttribute("aria-expanded")) sa(cached, "aria-expanded", this.expanded.has(row.key));
         parent.appendChild(cached);
         if (cached.hasAttribute("aria-expanded") && this.expanded.has(row.key)) this.subRows(cached, row);
         return cached;
@@ -22727,12 +22713,12 @@ class BulletinView extends ItemView {
     Object.assign(el.dataset, { kind: row.type, at: String(row.at), login: row.login || "", key: row.key || "", units: String(unitsNow) });
     if (row.path && row.type !== "release") el.dataset.path = row.path;
     if (row.id) el.dataset.id = row.id;
-    if (said.open === "toggle") el.setAttribute("aria-expanded", String(this.expanded.has(row.key)));
+    if (said.open === "toggle") sa(el, "aria-expanded", this.expanded.has(row.key));
     const who = kit.cell(el, "mod-icon orbit-notify-feed-avatar"), face = sub ? null : this.avatar(row.login, api, roster);
     if (face && typeof face !== "string") who.appendChild(face);
     const kind = kit.cell(el, "mod-icon orbit-notify-feed-kind");
     kind.dataset.tone = TONES[row.type] || "";
-    kind.setAttribute("aria-hidden", "true");
+    sa(kind, "aria-hidden", true);
     kit.fillIcon(kind, sub ? (/\.md$/i.test(row.path || "") ? "file-text" : "file") : ICONS[row.type] || "dot");
     const sentence = kit.cell(el, "mod-title orbit-notify-feed-title"), span = (cls, txt) => kit.el(sentence, "span", cls, txt);
     if (sub) span("orbit-notify-feed-item", feed.pageTitle(row.path, this.repeated));
@@ -22748,16 +22734,16 @@ class BulletinView extends ItemView {
       }, false);
       if (isAgent) {
         const mark = span("orbit-notify-feed-agent");
-        mark.setAttribute("aria-label", t("Written by an agent"));
+        sa(mark, "aria-label", t("Written by an agent"));
         if (!kit.fillIcon(mark, "bot")) mark.textContent = "Agent";
       }
       if (said.stats) span("orbit-notify-feed-stats", said.stats);
-      if (said.open === "toggle") { const ch = span("orbit-notify-feed-toggle"); ch.setAttribute("aria-hidden", "true"); kit.fillIcon(ch, "chevron-right"); }
+      if (said.open === "toggle") { const ch = span("orbit-notify-feed-toggle"); sa(ch, "aria-hidden", true); kit.fillIcon(ch, "chevron-right"); }
     }
     const folder = kit.cell(el, "mod-meta orbit-notify-feed-folder", feed.folderLabel(said.folder, unitsNow));
     if (said.folder) { folder.title = said.folder; folder.dataset.folder = said.folder; }
     const words = [...sentence.children].filter(p => !p.classList.contains("orbit-notify-feed-toggle")).map(p => p.getAttribute("aria-label") || p.textContent.trim()).filter(Boolean).join(" ");
-    el.setAttribute("aria-label", [words, folder.textContent.trim()].filter(Boolean).join(" \u00b7 "));
+    sa(el, "aria-label", [words, folder.textContent.trim()].filter(Boolean).join(" \u00b7 "));
     const time = kit.cell(el, "mod-num orbit-notify-feed-time", kit.relativeTime(row.at));
     time.dataset.at = String(row.at);
     time.title = new Date(row.at).toLocaleString(language());
@@ -22779,14 +22765,14 @@ class BulletinView extends ItemView {
   toggle(row, el) {
     const open = !this.expanded.has(row.key);
     if (open) this.expanded.add(row.key); else this.expanded.delete(row.key);
-    el.setAttribute("aria-expanded", String(open));
+    sa(el, "aria-expanded", open);
     if (open) this.subRows(el, row); else if (el.nextElementSibling?.classList.contains("orbit-notify-feed-sub")) el.nextElementSibling.remove();
   }
   subRows(el, row) {
     if (el.nextElementSibling?.classList.contains("orbit-notify-feed-sub")) return;
     const box = el.ownerDocument.createElement("div");
     box.className = "orbit-notify-feed-sub";
-    box.setAttribute("role", "list");
+    sa(box, "role", "list");
     el.after(box);
     for (const m of row.members || []) {
       const sub = this.drawRow(box, { ...m, key: `${row.key}\0${m.path}`, type: m.type === "deleted" ? "deleted" : m.type }, { sub: true });
@@ -22813,9 +22799,7 @@ class BulletinView extends ItemView {
   }
   counts(field) {
     if (!this.data) return new Map();
-    const st = this.state(), ov = field === "login" ? { members: [] } : { hidden: [] };
-    const { fKey, rows } = this.feedModel(st, this.data, ov), key = `${field}\0${fKey}`;
-    const hit = this.countsMemo.get(key);
+    const { fKey, rows } = this.feedModel(this.state(), this.data, field === "login" ? { members: [] } : { hidden: [] }), key = `${field}\0${fKey}`, hit = this.countsMemo.get(key);
     if (hit && hit.data === this.data) return hit.counts;
     const counts = new Map();
     for (const r of rows) { const k = field === "type" ? (r.type === "files" ? r.action : r.type) : r.login; if (k) counts.set(k, (counts.get(k) || 0) + 1); }
@@ -22828,7 +22812,7 @@ class BulletinView extends ItemView {
       const logins = new Set([...memberList(this.plugin.provider()).map(m => m.id).filter(validLogin), ...(this.data?.events || []).map(e => e.login).filter(Boolean)]);
       logins.delete(actor);
       const sorted = [...logins].sort((a, b) => (counts.get(b) || 0) - (counts.get(a) || 0) || displayName(a, roster).localeCompare(displayName(b, roster)));
-      const sync = () => { const c = this.state().members; all.setAttribute("aria-pressed", String(!c.length)); for (const r of rows) r.setAttribute("aria-pressed", String(c.includes(r.dataset.value))); };
+      const sync = () => { const c = this.state().members; sa(all, "aria-pressed", !c.length); for (const r of rows) sa(r, "aria-pressed", c.includes(r.dataset.value)); };
       const all = kit.popRow(kit.popSection(panel), { label: t("All members"), checked: !this.state().members.length, onClick: () => { this.patchFilters({ members: [] }); sync(); } });
       all.dataset.value = "";
       const people = kit.popSection(panel, t("Members"));
@@ -22849,15 +22833,12 @@ class BulletinView extends ItemView {
   typeMenu(anchor = this.typeButton) {
     this.pop(anchor, 260, panel => {
       const counts = this.counts("type"), rows = [];
-      const sync = () => { const h = this.state().hidden; for (const r of rows) r.setAttribute("aria-pressed", String(!h.includes(r.dataset.value))); };
+      const sync = () => { const h = this.state().hidden; for (const r of rows) sa(r, "aria-pressed", !h.includes(r.dataset.value)); };
       kit.popRow(kit.popSection(panel), { label: t("Default types"), icon: "rotate-ccw", onClick: () => { this.patchFilters({ hidden: [...feed.HIDDEN_TYPES] }); sync(); } }).dataset.value = "default";
       for (const [sec, heading] of SECTIONS) {
         const block = kit.popSection(panel, t(heading));
         for (const [id, , icon, label] of feed.TYPES.filter(item => item[1] === sec)) {
-          const r = kit.popRow(block, {
-            label: t(label), icon, hint: counts.get(id) ? String(counts.get(id)) : "",
-            checked: !this.state().hidden.includes(id), onClick: () => this.toggleSetFilter("hidden", id, sync),
-          });
+          const r = kit.popRow(block, { label: t(label), icon, hint: counts.get(id) ? String(counts.get(id)) : "", checked: !this.state().hidden.includes(id), onClick: () => this.toggleSetFilter("hidden", id, sync) });
           r.dataset.value = id;
           rows.push(r);
         }
@@ -22867,9 +22848,7 @@ class BulletinView extends ItemView {
   groupMenu(anchor = this.groupButton) {
     this.pop(anchor, 220, (panel, close) => {
       const sec = kit.popSection(panel, t("Group by"));
-      for (const [id, label, icon] of GROUPINGS) {
-        kit.popRow(sec, { label: t(label), icon, checked: this.state().grouping === id, onClick: () => { close(); this.patchFilters({ grouping: id }); } }).dataset.value = id;
-      }
+      for (const [id, label, icon] of GROUPINGS) kit.popRow(sec, { label: t(label), icon, checked: this.state().grouping === id, onClick: () => { close(); this.patchFilters({ grouping: id }); } }).dataset.value = id;
     });
   }
   chips() {
@@ -22887,17 +22866,9 @@ class BulletinView extends ItemView {
     }
     if (this.typesChanged(st)) {
       const shown = feed.TYPES.filter(([id]) => !st.hidden.includes(id)).map(([, , , l]) => t(l));
-      addChip("types", {
-        icon: "list-filter", field: t("Type"), value: shown.length ? few(shown, "") : t("None"),
-        onOpen: a => this.typeMenu(a), onRemove: () => this.patchFilters({ hidden: [...feed.HIDDEN_TYPES] }),
-      });
+      addChip("types", { icon: "list-filter", field: t("Type"), value: shown.length ? few(shown, "") : t("None"), onOpen: a => this.typeMenu(a), onRemove: () => this.patchFilters({ hidden: [...feed.HIDDEN_TYPES] }) });
     }
-    if (this.query) {
-      addChip("search", {
-        icon: "search", field: t("Search"), value: this.query,
-        onOpen: () => this.search.input.focus(), onRemove: () => { this.search.set(""); this.query = ""; this.render(); },
-      });
-    }
+    if (this.query) addChip("search", { icon: "search", field: t("Search"), value: this.query, onOpen: () => this.search.input.focus(), onRemove: () => { this.search.set(""); this.query = ""; this.render(); } });
     if (start.childElementCount) kit.button(start, { label: t("Clear"), variant: "quiet", size: "small", onClick: () => this.clear() }).dataset.action = "clear";
   }
 }
@@ -23390,11 +23361,13 @@ function teamModel({ provider = () => null } = {}) {
   const fig = (id, metric, title, icon, describe, detail, extra) => (
     { id, kind: "figure", metric, title: t(title), icon, describe: t(describe), ...(detail ? { detail } : {}), ...extra }
   );
-  const tile = (id, title, icon, describe, extra) => ({ id, title, icon, describe: t(describe), ...extra });
+  const tile = (id, title, icon, describe, extra) => ({ id, title: t(title), icon, describe: t(describe), ...extra });
   const docDetail = k => m => pluralFmt(m[k], "{count} doc", "{count} docs");
   const pluralFmt = (v, one, many) => plural(num(v), one, many, { count: fmt(num(v)) });
   const cnt = (tpl, k) => m => t(tpl, { count: fmt(num(m[k])) });
   const toggleScope = (ctx, id) => ctx.setScope(ctx.scope === id ? null : id);
+  const scoreOf = (s, id) => s.scores?.series?.[id];
+  const prevOf = (s, id) => s.scores?.previous?.series?.[id];
 
   const model = {
     version: 1,
@@ -23458,19 +23431,19 @@ function teamModel({ provider = () => null } = {}) {
       ),
       fig("commits", "commits", "Commits", "git-commit-horizontal", "Commits that changed documents", m => pluralFmt(m.activeDays, "{count} active day", "{count} active days")),
       fig("files", "files", "Attachments", "paperclip", "Files other than documents that were added"),
-      tile("heatmap", t("Activity heatmap"), "calendar-days", "Each day of the past year by its activity score", { metrics: ["score", "words", "pages", "commits"] }),
-      tile("trend", t("Trend"), "chart-spline", "A metric day by day, one line per member", { metrics: ["score", "words", "pages", "comments", "decisions", "tasksDone"] }),
-      tile("ranking", t("Member activity"), "trophy", "Members by their activity score, with its parts and change", {
+      tile("heatmap", "Activity heatmap", "calendar-days", "Each day of the past year by its activity score", { metrics: ["score", "words", "pages", "commits"] }),
+      tile("trend", "Trend", "chart-spline", "A metric day by day, one line per member", { metrics: ["score", "words", "pages", "comments", "decisions", "tasksDone"] }),
+      tile("ranking", "Member activity", "trophy", "Members by their activity score, with its parts and change", {
         sizes: ["2x2", "2x3", "4x2"], fluid: true, draw: ranking, table: rankingTable, caption: ctx => ctx.range(),
       }),
-      tile("network", t("Collaboration"), "waypoints", "Who works with whom: mentions, replies, reviews, assignments, votes and shared documents"),
-      tile("folders", t("Active folders"), "folder-open", "Where the words went, by kind of writing", { fluid: true }),
-      tile("keywords", t("Keywords"), "hash", "The most frequent words of the range or of the focused day"),
-      tile("hours", t("Active hours"), "clock", "Commits by weekday and hour"),
-      tile("sources", t("Writing sources"), "layers", "Member-written, agent-written and bulk-written words per day"),
-      tile("overview", t("Project overview"), "layout-dashboard", "Version, documents, tasks by status, reviews and the newest release"),
-      tile("breakdown", t("How the score works"), "sigma", "The open formula with this period's numbers"),
-      tile("daily", t("Daily details"), "table-2", "Every day of the range in one table", {
+      tile("network", "", "waypoints", "Who works with whom: mentions, replies, reviews, assignments, votes and shared documents", { title: t("Collaboration") }),
+      tile("folders", "Active folders", "folder-open", "Where the words went, by kind of writing", { fluid: true }),
+      tile("keywords", "Keywords", "hash", "The most frequent words of the range or of the focused day"),
+      tile("hours", "Active hours", "clock", "Commits by weekday and hour"),
+      tile("sources", "Writing sources", "layers", "Member-written, agent-written and bulk-written words per day"),
+      tile("overview", "Project overview", "layout-dashboard", "Version, documents, tasks by status, reviews and the newest release"),
+      tile("breakdown", "How the score works", "sigma", "The open formula with this period's numbers"),
+      tile("daily", "Daily details", "table-2", "Every day of the range in one table", {
         fluid: true, metrics: ["score", "words", "removed", "pages", "created", "agentWords", "bulkWords", "comments", "decisions", "tasksDone", "notices", "commits"],
       }),
     ],
@@ -23519,22 +23492,16 @@ function teamModel({ provider = () => null } = {}) {
       color: i.id === "" ? dataVar("muted") : hueColor(i.hue),
       icon: face(i.id), counted: i.roster === true, agent: i.agent === true,
     })),
-    scopes: stats => model.series(stats).filter(i => i.id !== "")
-      .map(i => ({ ...i, hint: String(Math.round(num(stats.scores?.series?.[i.id]?.score))) })),
+    scopes: stats => model.series(stats).filter(i => i.id !== "").map(i => ({ ...i, hint: String(Math.round(num(scoreOf(stats, i.id)?.score))) })),
     graph(stats, scope = null) {
-      const series = model.series(stats).filter(i => i.id !== "" && !i.agent);
-      const allowed = new Set(series.map(i => i.id));
+      const series = model.series(stats).filter(i => i.id !== "" && !i.agent), allowed = new Set(series.map(i => i.id));
       const kinds = Object.keys(LINK_WEIGHTS).map(id => ({ id, label: KINDS[id] || id }));
       const links = (stats?.links || [])
         .filter(l => l.a && l.b && l.a !== l.b && allowed.has(l.a) && allowed.has(l.b) && (!scope || l.a === scope || l.b === scope))
-        .map(l => ({
-          source: l.a, target: l.b, value: num(l.weight),
-          parts: kinds.map(k => ({ id: k.id, label: k.label, value: num(l.kinds?.[k.id]) })),
-        }));
+        .map(l => ({ source: l.a, target: l.b, value: num(l.weight), parts: kinds.map(k => ({ id: k.id, label: k.label, value: num(l.kinds?.[k.id]) })) }));
       const linked = new Set(links.flatMap(l => [l.source, l.target]));
-      const nodes = series
-        .filter(i => (!scope ? (i.counted || linked.has(i.id)) : (i.id === scope || linked.has(i.id))))
-        .map(i => ({ id: i.id, label: i.label, value: num(stats.scores?.series?.[i.id]?.score), color: i.color, icon: made(i.icon) }));
+      const nodes = series.filter(i => (!scope ? (i.counted || linked.has(i.id)) : (i.id === scope || linked.has(i.id))))
+        .map(i => ({ id: i.id, label: i.label, value: num(scoreOf(stats, i.id)?.score), color: i.color, icon: made(i.icon) }));
       return { nodes, links, kinds };
     },
     pick: (id, ctx) => toggleScope(ctx, id),
@@ -23545,15 +23512,14 @@ function teamModel({ provider = () => null } = {}) {
     value: num((score?.dimensions || []).find(i => i.id === d.id)?.points),
   }));
   function ranking(ctx) {
-    const list = model.series(ctx.stats), scores = ctx.stats.scores || {};
+    const list = model.series(ctx.stats);
     if (!list.length) { ctx.tile.setEmpty(t("No data")); return; }
     let live = ctx;
     const rows = kit.rows(ctx.body, { cols: "20px minmax(0, 1fr) auto 52px" });
     rows.classList.add("mod-compact", "orbit-notify-stats-bars", "orbit-notify-stats-rank");
     rows.style.setProperty("--orbit-ui-detail-col", "2 / -1");
     const line = item => {
-      const score = scores.series?.[item.id], val = Math.round(num(score?.score));
-      const before = scores.previous?.series?.[item.id];
+      const score = scoreOf(ctx.stats, item.id), val = Math.round(num(score?.score)), before = prevOf(ctx.stats, item.id);
       const row = kit.row(rows, { selected: live.scope === item.id, onOpen: item.id !== "" ? () => toggleScope(live, item.id) : undefined });
       row.dataset.series = item.id;
       const chip = kit.cell(row, "mod-icon"), icon = made(item.icon);
@@ -23570,10 +23536,7 @@ function teamModel({ provider = () => null } = {}) {
     };
     list.filter(i => i.counted).forEach(line);
     const others = list.filter(i => !i.counted);
-    if (others.length) {
-      kit.el(rows, "div", "orbit-notify-stats-rank-note", t("Not in the average")).setAttribute("role", "listitem");
-      others.forEach(line);
-    }
+    if (others.length) { kit.el(rows, "div", "orbit-notify-stats-rank-note", t("Not in the average")).setAttribute("role", "listitem"); others.forEach(line); }
     const legendItems = parts(ctx.stats, null).map(p => ({ id: p.id, label: p.label, color: p.color, shape: "square" }));
     if (rankingLegendFits({ width: ctx.width?.(), height: ctx.height?.(), rows: list.length, notes: others.length ? 1 : 0, items: legendItems.length })) {
       w.legend(ctx.body, { items: legendItems }).el.classList.add("orbit-notify-stats-legend");
@@ -23590,17 +23553,15 @@ function teamModel({ provider = () => null } = {}) {
     });
   }
   function rankingTable(ctx) {
-    const scores = ctx.stats.scores || {}, table = scores.table?.dimensions || [];
+    const table = ctx.stats.scores?.table?.dimensions || [];
     return {
       columns: [
-        { id: "label", label: t("Member"), width: "minmax(0, 1.6fr)" },
-        { id: "score", label: t("Activity score") },
+        { id: "label", label: t("Member"), width: "minmax(0, 1.6fr)" }, { id: "score", label: t("Activity score") },
         { id: "change", label: t("Change from before"), format: v => (v === null ? "\u2013" : w.formatNumber(v, { sign: true })) },
         ...table.map(d => ({ id: d.id, label: model.dimensions[d.id]?.label || d.id })),
       ],
       rows: model.series(ctx.stats).map(item => {
-        const score = scores.series?.[item.id], before = scores.previous?.series?.[item.id];
-        const val = Math.round(num(score?.score));
+        const score = scoreOf(ctx.stats, item.id), before = prevOf(ctx.stats, item.id), val = Math.round(num(score?.score));
         return {
           label: item.counted ? item.label : `${item.label} (${t("Not in the average")})`,
           score: val, change: Number.isFinite(before) ? val - before : null,
@@ -23669,7 +23630,7 @@ const EMPTY_BLOBS = new Set([
 ]);
 const EMPTY_CHANGE = Object.freeze({ added: 0, removed: 0, body: false, property: false, text: "" });
 
-const num = v => (Number.isFinite(v) ? v : 0);
+const isArr = Array.isArray, num = v => (Number.isFinite(v) ? v : 0);
 const pageName = p => String(p).split("/").pop().replace(/\.md$/i, "");
 const memberIds = list => [...new Set((list || []).map(m => String((typeof m === "string" ? m : m?.id) || "").toLowerCase()).filter(validLogin))];
 const mentionKeyOf = name => `#${digest(name).slice(0, 16)}`;
@@ -23946,7 +23907,7 @@ function recordFacts(
     if (b.values?.decisionId) mapGet(ballotsByDecision, b.values.decisionId, () => []).push(b);
   }
   const ballotOf = (dec, login) => ballotsById.get(`${dec.id}--${login}`) || null;
-  const reviewersOf = (dec, page) => { const info = review(page); return info && Array.isArray(info.reviewers) ? info : { reviewers: Array.isArray(dec.values?.eligible) ? dec.values.eligible : [] }; };
+  const reviewersOf = (dec, page) => { const info = review(page); return info && isArr(info.reviewers) ? info : { reviewers: isArr(dec.values?.eligible) ? dec.values.eligible : [] }; };
   for (const dec of decisions || []) {
     if (!clean(dec)) continue;
     const v = dec.values || {}, created = dec.history?.[0], at = when(created?.at), starterLogin = who(created), owner = v.owner || starterLogin, page = reviewPath(v);
@@ -23956,19 +23917,19 @@ function recordFacts(
       continue;
     }
     const opened = created?.patch?.status === "draft" ? (dec.history || []).slice(1).find(e => typeof e?.patch?.status === "string" && e.patch.status !== "draft") || null : created;
-    if (opened) { const s = who(opened) || starterLogin; push("decision", s, when(opened.at), others(Array.isArray(v.eligible) && v.eligible.length ? v.eligible : roster, s), dec.id); }
+    if (opened) { const s = who(opened) || starterLogin; push("decision", s, when(opened.at), others(isArr(v.eligible) && v.eligible.length ? v.eligible : roster, s), dec.id); }
     const close = v.status === "closed" ? latest(dec.history, p => p.status === "closed") : null;
     push("closed", close ? who(close) : owner, close ? when(close.at) : when(num(ended(dec))), [], dec.id);
   }
   for (const b of ballots || []) {
     const v = b?.values || {}, dec = decisionsById.get(v.decisionId);
-    if (!clean(b) || !clean(dec) || v.withdrawn || !Array.isArray(v.choices) || !v.choices.length) continue;
+    if (!clean(b) || !clean(dec) || v.withdrawn || !isArr(v.choices) || !v.choices.length) continue;
     const page = reviewPath(dec.values || {}), owner = dec.values?.owner || who(dec.history?.[0]);
     const voter = e => who(e) || String(b.id || "").slice(String(dec.id).length + 2);
     if (page) {
       const requester = reviewRequester(reviewersOf(dec, page), dec, ballotOf(dec, owner)), decBallots = ballotsByDecision.get(dec.id) || [], verdicts = [];
       for (const e of b.history || []) {
-        const choice = Array.isArray(e?.patch?.choices) ? e.patch.choices[0] : "", at = when(e?.at);
+        const choice = isArr(e?.patch?.choices) ? e.patch.choices[0] : "", at = when(e?.at);
         if ((choice === "approve" || choice === "revise") && at) verdicts.push({ event: e, choice, at, round: num(roundOf(page, at)) || roundAt(dec, decBallots, at) });
       }
       verdicts.sort((x, y) => x.at - y.at);
@@ -23982,18 +23943,18 @@ function recordFacts(
       for (const { event, choice, at } of kept.values()) { const login = voter(event); push(choice === "approve" ? "approved" : "changes", login, at, others([requester], login), dec.id); }
       continue;
     }
-    const event = latest(b.history, p => Array.isArray(p.choices) || p.withdrawn === false), login = voter(event);
+    const event = latest(b.history, p => isArr(p.choices) || p.withdrawn === false), login = voter(event);
     push("vote", login, when(event?.at), others([owner], login), dec.id);
   }
   const assignees = p => (
     !p || typeof p !== "object" ? null
-      : Array.isArray(p.assignees) ? p.assignees.filter(validLogin)
+      : isArr(p.assignees) ? p.assignees.filter(validLogin)
         : typeof p.assignee === "string" ? (p.assignee && validLogin(p.assignee) ? [p.assignee] : []) : null
   );
   for (const task of tasks || []) {
     const v = task?.values || {};
     if (!clean(task) || v.archived) continue;
-    const history = Array.isArray(task.history) ? task.history : [];
+    const history = isArr(task.history) ? task.history : [];
     if (history.length) {
       const created = history[0], creator = who(created);
       let current = assignees(created?.patch) || [];
@@ -31611,7 +31572,7 @@ const {
   TERMS_RANGE, DAY_KEY, MENTION_BROADCAST_KEY, num, mapGet, mentionKeyOf, isMentionKey,
 } = __orbitUse("orbit-notify/src/stats-records.js");
 
-const FOLDERS_MAX = 12, COEDIT_MAX = 5, measuredRecords = new WeakMap(), PAGE_KEYS = ["pages", "agentPages", "bulkPages"];
+const FOLDERS_MAX = 12, COEDIT_MAX = 5, measuredRecords = new WeakMap(), PAGE_KEYS = ["pages", "agentPages", "bulkPages"], isArr = Array.isArray;
 const FACT_MAP = {
   thread: ["comments"], reply: ["comments", "reply", "reply"], resolved: ["resolved"],
   decision: ["decisionsStarted", "vote"], vote: ["votes", "", "vote"], closed: ["decisionsClosed"],
@@ -31654,7 +31615,7 @@ function memberSinceDay(item) {
 const hasHistory = (day, rec) => DAY_KEY.test(day) && Boolean(rec) && typeof rec === "object"
   && (num(rec.commits) > 0 || (typeof rec.key === "string" && rec.key !== "" && rec.key !== "0:")
     || (rec.series && typeof rec.series === "object" && Object.keys(rec.series).length > 0)
-    || (Array.isArray(rec.rounds) && rec.rounds.length > 0));
+    || (isArr(rec.rounds) && rec.rounds.length > 0));
 function mentionResolver(rosterList, inRoster) {
   const targets = new Map();
   let names = null;
@@ -31663,7 +31624,7 @@ function mentionResolver(rosterList, inRoster) {
     for (const m of rosterList) {
       const login = String(m?.id || m?.login || "").toLowerCase();
       if (!validLogin(login)) continue;
-      for (const n of [login, m.label, m.alias, ...(Array.isArray(m.aliases) ? m.aliases : [])]) {
+      for (const n of [login, m.label, m.alias, ...(isArr(m.aliases) ? m.aliases : [])]) {
         if (typeof n === "string" && n.trim()) mapGet(map, mentionKeyOf(n.trim().normalize("NFKC").toLowerCase()), () => new Set()).add(login);
       }
     }
@@ -31708,7 +31669,7 @@ function buildStats({ records = {}, facts = [], roster = [], range = {}, now = D
     if (!hasHistory(day, rec)) continue;
     firstKnown = minDay(firstKnown, day);
     for (const [id, data] of Object.entries(rec?.series || {})) {
-      if (validLogin(id) && data && (num(data.commits) > 0 || num(data.files) > 0 || Object.keys(data.pages || {}).length > 0 || (Array.isArray(data.mentions) && data.mentions.length > 0))) noteFirst(day, id);
+      if (validLogin(id) && data && (num(data.commits) > 0 || num(data.files) > 0 || Object.keys(data.pages || {}).length > 0 || (isArr(data.mentions) && data.mentions.length > 0))) noteFirst(day, id);
     }
   }
   for (const fact of facts || []) {
@@ -31737,13 +31698,13 @@ function buildStats({ records = {}, facts = [], roster = [], range = {}, now = D
       const m = metricsOf(id);
       m.commits += num(data?.commits);
       m.files += num(data?.files);
-      if (Array.isArray(data?.hours)) out.hours.set(id, data.hours.slice(0, 24).map(num));
-      if (Array.isArray(data?.terms) && data.terms.length) out.terms.set(id, data.terms);
+      if (isArr(data?.hours)) out.hours.set(id, data.hours.slice(0, 24).map(num));
+      if (isArr(data?.terms) && data.terms.length) out.terms.set(id, data.terms);
       const pageFlags = new Map();
       for (const [recorded, entry] of Object.entries(data?.pages || {})) {
         noteAlias(recorded);
         const path = placeOf(recorded);
-        if (!Array.isArray(entry) || entry.length !== FLAGS + 1 || kept(path)) continue;
+        if (!isArr(entry) || entry.length !== FLAGS + 1 || kept(path)) continue;
         const [ta, tr, sa, sr, ba, br, aa, ar, flags] = entry.map(num);
         const agent = flags & AGENT_KNOWN ? Boolean(flags & AGENT_PAGE) || agentFolderOf(recorded) !== null || agentFolderOf(path) !== null : agentPage(path);
         pageFlags.set(recorded, agent);
@@ -31772,8 +31733,8 @@ function buildStats({ records = {}, facts = [], roster = [], range = {}, now = D
           item.changes++;
         }
       }
-      for (const entry of Array.isArray(data?.mentions) ? data.mentions : []) {
-        if (!Array.isArray(entry) || entry.length < 5 || typeof entry[0] !== "string" || typeof entry[1] !== "string") continue;
+      for (const entry of isArr(data?.mentions) ? data.mentions : []) {
+        if (!isArr(entry) || entry.length < 5 || typeof entry[0] !== "string" || typeof entry[1] !== "string") continue;
         noteAlias(entry[0]);
         const path = placeOf(entry[0]), target = resolveMention(entry[1]), typed = num(entry[2]), small = num(entry[3]), every = typed + small + num(entry[4]);
         if (!every || !target || target === id || kept(path)) continue;
@@ -31820,12 +31781,12 @@ function buildStats({ records = {}, facts = [], roster = [], range = {}, now = D
     for (const [id, v] of part.notices) out.notices.set(id, { ...v });
     const metricsOf = id => mapGet(out.series, id, () => emptyMetrics(METRICS));
     for (const fact of factsByDay.get(day) || []) {
-      const m = metricsOf(fact.login), to = Array.isArray(fact.to) ? fact.to : [];
+      const m = metricsOf(fact.login), to = isArr(fact.to) ? fact.to : [];
       const fan = (nKind, lKind) => { for (const o of to) { if (nKind) noticeInto(out.notices, metricsOf, o, nKind); if (lKind) linkInto(out.links, fact.login, o, lKind); } };
       if (fact.type === "mention") {
         m.mentions += num(fact.n) || to.length;
         for (const o of to) { metricsOf(o).mentioned++; noticeInto(out.notices, metricsOf, o, "mention"); }
-        for (const o of Array.isArray(fact.named) ? fact.named : to) linkInto(out.links, fact.login, o, "mention");
+        for (const o of isArr(fact.named) ? fact.named : to) linkInto(out.links, fact.login, o, "mention");
       } else if (fact.type === "task") { m.tasksCreated++; if (to.length) m.assigned++; fan("assignment", "assign"); }
       else if (FACT_MAP[fact.type]) { const [metric, nKind, lKind] = FACT_MAP[fact.type]; m[metric]++; if (nKind || lKind) fan(nKind, lKind); }
     }
@@ -32698,16 +32659,16 @@ const RULE_PAGES = [
 const RULE_FILES = [".hidden/image.png", `${SAMPLE_DIR}orbit-member-folder.json`, "Notes/data.json"];
 const deviceOffset = () => -new Date().getTimezoneOffset();
 const deviceZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { return ""; } };
-const userIgnoreFilters = app => { try { const raw = app?.vault?.getConfig?.("userIgnoreFilters"); return Array.isArray(raw) ? raw.map(String) : []; } catch { return []; } };
+const isArr = Array.isArray, userIgnoreFilters = app => { try { const raw = app?.vault?.getConfig?.("userIgnoreFilters"); return isArr(raw) ? raw.map(String) : []; } catch { return []; } };
 const stopped = () => Object.assign(new Error("Orbit Notify is unloading."), { code: "ORBIT_STATS_STOPPED" });
 
 function validRecord(day, val) {
-  if (!DAY_KEY.test(day) || !val || typeof val !== "object" || val.day !== day || typeof val.key !== "string" || !val.series || typeof val.series !== "object" || Array.isArray(val.series)) return false;
-  if (val.rounds !== undefined && !(Array.isArray(val.rounds) && val.rounds.every(e => Array.isArray(e) && e.length === 3))) return false;
+  if (!DAY_KEY.test(day) || !val || typeof val !== "object" || val.day !== day || typeof val.key !== "string" || !val.series || typeof val.series !== "object" || isArr(val.series)) return false;
+  if (val.rounds !== undefined && !(isArr(val.rounds) && val.rounds.every(e => isArr(e) && e.length === 3))) return false;
   return Object.values(val.series).every(i => (
-    i && typeof i === "object" && Array.isArray(i.hours) && i.pages && typeof i.pages === "object"
-    && Array.isArray(i.terms) && Array.isArray(i.mentions) && i.mentions.every(e => Array.isArray(e) && e.length === 5)
-    && Object.values(i.pages).every(e => Array.isArray(e) && e.length === FLAGS + 1)
+    i && typeof i === "object" && isArr(i.hours) && i.pages && typeof i.pages === "object"
+    && isArr(i.terms) && isArr(i.mentions) && i.mentions.every(e => isArr(e) && e.length === 5)
+    && Object.values(i.pages).every(e => isArr(e) && e.length === FLAGS + 1)
   ));
 }
 function rulesDigest(app) {
@@ -33433,11 +33394,10 @@ const { notifyRound, mentionText } = __orbitUse("orbit-core/collab/activity.js")
 const { digest, archivedPath, protectedPath } = __orbitUse("orbit-core/collab/markdown.js");
 const { DAY, SEEN_MAX, isMention, isNews, isAcceptance, SNAPSHOT_MAX, HASH, CANDIDATES, basename, fileOf, record, snapshotOf, shareable, isObj, safely, mapGet, sameDeps } = __orbitUse("orbit-notify/src/common.js");
 
-const ARCHIVE_KEEP = 30 * DAY;
-
+const ARCHIVE_KEEP = 30 * DAY, isInt = Number.isSafeInteger, isArr = Array.isArray;
 const sortedJson = v => (isObj(v) ? JSON.stringify(Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]]))) : JSON.stringify(v ?? null));
 const sinceOf = r => { const t = Date.parse(r?.since || ""); return Number.isFinite(t) ? t : NaN; };
-const holds = (t, since) => Number.isSafeInteger(t) && !(t < since);
+const holds = (t, since) => isInt(t) && !(t < since);
 const subjectKey = r => (
   r && (r.kind === "task" || r.kind === "decision") && typeof r.targetId === "string" && r.targetId
     ? digest(JSON.stringify([r.kind, r.targetId, r.category || "", ...(isAcceptance(r) ? ["acceptance"] : [])])) : ""
@@ -33457,9 +33417,9 @@ class Lists {
     let hasNew = false;
     for (const row of rows) {
       let at = seen[row.id];
-      if (!Number.isSafeInteger(at)) {
+      if (!isInt(at)) {
         const rc = this.delivery?.receipt(actor, row.id)?.at;
-        at = Number.isSafeInteger(rc) && rc <= now ? rc : now;
+        at = isInt(rc) && rc <= now ? rc : now;
         added[row.id] = at;
         hasNew = true;
       }
@@ -33478,7 +33438,7 @@ class Lists {
     const mark = store.get(`r:${row.id}`);
     if (mark === 1 || mark === 0) return mark === 1;
     const before = store.get("feed:readBefore");
-    return (Number.isSafeInteger(before) && row.at <= before) || row.read === true;
+    return (isInt(before) && row.at <= before) || row.read === true;
   }
   deletedSubject(row, api = this.provider()) {
     const lc = documentLifecycle(this.app);
@@ -33574,7 +33534,7 @@ class Lists {
       const c = r.commentId ? record(api, "comment", r.commentId) : null, written = Date.parse(c?.history?.[0]?.at || "");
       const at = Number.isFinite(written) ? written : times.get(r.id), mark = store.get(`r:${r.id}`);
       const read = mark === 1 || mark === 0 ? mark === 1
-        : this.todoRead(r.id) || this.archivedAt(r, store) !== undefined || this.delivery?.receipt(actor, r.id)?.status === "baseline" || (Number.isSafeInteger(before) && at <= before);
+        : this.todoRead(r.id) || this.archivedAt(r, store) !== undefined || this.delivery?.receipt(actor, r.id)?.status === "baseline" || (isInt(before) && at <= before);
       const isC = r.category === "comment-mention" || Boolean(r.commentId), news = !isMention(r);
       const item = {
         id: r.id, group: `reminder:${r.id}`, kind: news ? r.kind : isC ? "comment" : "mention",
@@ -33589,7 +33549,7 @@ class Lists {
     const times = new Map();
     safely(() => {
       const api = this.provider(), actor = api?.getActor?.();
-      if (!actor || !Array.isArray(ids) || !ids.length) return;
+      if (!actor || !isArr(ids) || !ids.length) return;
       const memo = this.timesMemo?.actor === actor && this.timesMemo.api === api
         ? this.timesMemo : (this.timesMemo = { actor, api, values: new Map(), index: this.mentionRows(actor) });
       const { index, values } = memo, pages = new Map(), sources = new Map();
@@ -33636,7 +33596,7 @@ class Lists {
         if (!Number.isFinite(at)) {
           const rem = this.reminderIds?.actor === actor ? this.reminderIds.map.get(id) : null;
           const seen = rem ? this.device.seen?.[rem] : undefined, rc = rem ? this.delivery?.receipt(actor, rem)?.at : undefined;
-          at = Number.isSafeInteger(seen) ? seen : Number.isSafeInteger(rc) ? rc : undefined;
+          at = isInt(seen) ? seen : isInt(rc) ? rc : undefined;
         }
         values.set(id, Number.isFinite(at) ? at : null);
       }
@@ -33653,13 +33613,13 @@ class Lists {
   }
   liveRow(row, api) {
     if (!row || ["notice", "release", "message"].includes(row.kind)) return row;
-    const p = this.livePath(row.path, api), paths = Array.isArray(row.paths) ? row.paths.map(x => this.livePath(x, api)) : row.paths;
-    if (p === row.path && (!Array.isArray(paths) || paths.every((x, i) => x === row.paths[i]))) return row;
-    const next = { ...row, origin: row.origin || row.path, path: p, ...(Array.isArray(paths) ? { paths } : {}) };
+    const p = this.livePath(row.path, api), paths = isArr(row.paths) ? row.paths.map(x => this.livePath(x, api)) : row.paths;
+    if (p === row.path && (!isArr(paths) || paths.every((x, i) => x === row.paths[i]))) return row;
+    const next = { ...row, origin: row.origin || row.path, path: p, ...(isArr(paths) ? { paths } : {}) };
     for (const pre of ["doc:", "thread:document:"]) {
       if (p !== row.path && String(row.group).startsWith(`${pre}${row.path}:`)) next.group = `${pre}${p}${row.group.slice(pre.length + row.path.length)}`;
     }
-    if (row.kind === "agent" && Array.isArray(paths) && row.group === `agent:page:${row.paths[0]}`) next.group = `agent:page:${paths[0]}`;
+    if (row.kind === "agent" && isArr(paths) && row.group === `agent:page:${row.paths[0]}`) next.group = `agent:page:${paths[0]}`;
     return next;
   }
   markActivity(ids, read, actor) {
@@ -33724,7 +33684,7 @@ class Lists {
     const tag = row.category === "page-revise" ? "page-changes" : row.category === "page-rereview" ? "page-revised" : "page";
     const hist = safely(() => api?.moves?.history?.(row.targetId) || [], []), round = row.round > 1 || tag !== "page" ? [row.round || 1] : [];
     const seen = new Set(), out = [];
-    for (const m of Array.isArray(hist) ? hist : []) {
+    for (const m of isArr(hist) ? hist : []) {
       if (typeof m?.from !== "string" || !m.from || m.from === row.targetId || seen.has(m.from)) continue;
       seen.add(m.from);
       out.push(digest(JSON.stringify([actor, tag, m.from, ...round])));
@@ -33919,8 +33879,9 @@ const isMentionRow = r => MENTION_CATEGORIES.includes(r.category) || MENTION_REA
 const actChip = r => (isMentionRow(r) ? (r.reason === "decision-request" ? ["Request", "cyan"] : ["Mention", "cyan"]) : ACT_CHIPS[r.kind] || ["Notice", "gray"]);
 const actKind = r => (
   r.kind === PROVIDED_KIND ? PROVIDED_KIND
-    : isMentionRow(r) ? (r.reason === "decision-request" ? "request" : "mention")
-      : r.kind === "summary" ? "edit" : Object.hasOwn(ACT_CHIPS, r.kind) ? r.kind : "notice"
+    : r.kind === "message" ? "message"
+      : isMentionRow(r) ? (r.reason === "decision-request" ? "request" : "mention")
+        : r.kind === "summary" ? "edit" : Object.hasOwn(ACT_CHIPS, r.kind) ? r.kind : "notice"
 );
 const PROV_CHIPS = { "review-request": ["Review requested", "accent"], "pull-request": ["Pull request", "purple"] };
 const provChip = r => PROV_CHIPS[r.category] || ["Update", "accent"];
@@ -33961,7 +33922,10 @@ const todoKind = r => TODO[r.category] || (r.kind === "decision" ? TODO.vote : r
 const overdue = r => r.reason === "Overdue" || r.category === "expired";
 const urgency = (a, b) => Number(overdue(b)) - Number(overdue(a)) || todoKind(a)[2] - todoKind(b)[2] || String(a.due || "9").localeCompare(String(b.due || "9")) || String(a.title).localeCompare(String(b.title));
 const sameItems = (a, b) => Array.isArray(a) && a.length === b.length && a.every((x, i) => x.key === b[i].key && x.sig === b[i].sig);
-const rowsOf = root => [...(root?.querySelectorAll(".orbit-notify-row") || [])];
+const qs = (el, s) => el?.querySelector(s), qsa = (el, s) => [...(el?.querySelectorAll(s) || [])];
+const hasCls = (el, c) => Boolean(el?.classList.contains(c)), rectOf = el => el.getBoundingClientRect();
+const onEl = (el, ev, fn, o) => el.addEventListener(ev, fn, o), sa = (el, k, v) => el?.setAttribute(k, String(v));
+const rowsOf = root => qsa(root, ".orbit-notify-row");
 const visRows = root => rowsOf(root).filter(i => i.getClientRects().length);
 const statusItem = (parent, icon, label, cls = "", title = "") => {
   const el = node(parent, "span", undefined, `orbit-notify-status-item${cls ? ` ${cls}` : ""}`);
@@ -33998,7 +33962,7 @@ function glueTail(meta, group = [...meta.children].find(c => c.classList.contain
   if (!tm?.classList.contains("orbit-notify-time")) return;
   const glue = node(group, "span", undefined, "orbit-notify-glue");
   glue.append(last, tm);
-  if (tm.title) { tm.setAttribute("aria-label", tm.title); tm.removeAttribute("title"); }
+  if (tm.title) { sa(tm, "aria-label", tm.title); tm.removeAttribute("title"); }
 }
 function phrase(parent, text, name) {
   String(text).split(NAME).forEach((p, i) => {
@@ -34033,8 +33997,8 @@ class ReminderView extends ItemView {
     Object.assign(this, {
       plugin, alive: false, generation: 0, shell: null, viewError: "", viewNote: "",
       uid: `orbit-notify-${Math.random().toString(36).slice(2, 8)}`,
-      excerpts: new Map(), byRow: new Map(), bodies: new WeakMap(), texts: new BoundedMap(40),
-      expanded: new Set(), records: new WeakMap(), banners: new Map(), loads: null, openedAt: 0, hasLive: false,
+      excerpts: new Map(), byRow: new Map(), bodies: new WeakMap(), sized: new WeakMap(), texts: new BoundedMap(40),
+      expanded: new Set(), records: new WeakMap(), banners: new Map(), loads: null, sizes: null, openedAt: 0, hasLive: false,
       startShown: "", startSkeleton: null, startProgress: null, snapshotStore: null, relabelNeeded: false,
       panes: new Map(), tabBoxes: new Map(), slots: new WeakMap(), measuring: new Set(),
       renders: { running: 0, waiting: [] }, scrolled: 0, gripping: false, stalled: 0,
@@ -34050,7 +34014,10 @@ class ReminderView extends ItemView {
     this.openedAt = Date.now();
     this.contentEl.classList.add("orbit-notify-inbox");
     this.measureFrame = frameBatched(() => this.measureAll(), () => this.contentEl.ownerDocument?.defaultView);
-    if (typeof ResizeObserver === "function") this.observer = new ResizeObserver(es => { for (const e of es) this.measure(this.bodies.get(e.target)); });
+    if (typeof ResizeObserver === "function") {
+      this.observer = new ResizeObserver(es => { for (const e of es) this.measure(this.bodies.get(e.target)); });
+      this.sizes = new ResizeObserver(es => { for (const e of es) this.sized.get(e.target)?.(); });
+    }
     const ws = this.app.workspace;
     for (const n of [...EPOCH_EVENTS.filter(n => n !== "orbit-language:changed"), "orbit-notify:changed"]) {
       this.registerEvent(ws.on(n, d => { if (n === "orbit-workspace:changed" && workspaceQuiet(d)) return; this.queue(); }));
@@ -34213,19 +34180,20 @@ class ReminderView extends ItemView {
     }
     this.renderHeader(shell, data);
     this.renderStatus(shell, data);
-    if (!error) p.publishSections(actor, data.todo, activity, api);
-    if (!immediate && this.busy() > 0) { this.queue(this.busy()); return; }
+    if (!immediate && this.busy() > 0) { if (!error) p.publishSections(actor, data.todo, activity, api); return void this.queue(this.busy()); }
     this.renderList(shell, data);
+    if (!error) { if (immediate) this.defer(() => p.publishSections(actor, data.todo, activity, api), 0); else p.publishSections(actor, data.todo, activity, api); }
   }
   sleep() { clearInterval(this.clock); this.clock = null; }
   stall() {
     this.stalled ||= Date.now();
     this.waitForIdentity();
     const st = this.shell?.status;
-    if (!st || Date.now() - this.stalled < 4000 || st.querySelector(".is-stalled")) return;
+    if (!st || Date.now() - this.stalled < 4000 || qs(st, ".is-stalled")) return;
     statusItem(st, "loader", t("Waiting for Orbit Identity. The list updates when it is ready."), "is-warning is-stalled");
     st.hidden = false;
   }
+  select(id) { if (this.plugin.tab() !== id) { this.plugin.setTab(id); void this.render(true); } }
   build() {
     this.shell?.bar?.destroy?.();
     const root = this.contentEl;
@@ -34233,14 +34201,14 @@ class ReminderView extends ItemView {
     const header = node(root, "div", undefined, "orbit-notify-header"), bar = kit.toolbar(header);
     const tabs = kit.segmented(bar.start, {
       label: t("Notifications"), value: this.plugin.tab(),
-      onChange: id => { if (this.plugin.tab() !== id) { this.plugin.setTab(id); void this.render(true); } },
+      onChange: id => this.select(id),
       options: [{ id: "activity", label: t("Activity"), count: "" }, { id: "todo", label: t("To-do"), count: "" }],
     });
     tabs.el.classList.add("orbit-notify-tabs");
-    for (const el of tabs.el.querySelectorAll(":scope > button")) {
+    for (const el of qsa(tabs.el, ":scope > button")) {
       el.dataset.tab = el.dataset.id;
       el.id = `${this.uid}-tab-${el.dataset.id}`;
-      el.setAttribute("aria-controls", `${this.uid}-list`);
+      sa(el, "aria-controls", `${this.uid}-list`);
     }
     const act = (ic, label, fn, fold, cls = "") => iconBtn(bar.end, ic, label, e => this.act(e.currentTarget, fn), { fold, cls });
     const readAll = act("check-check", "Mark all as read", () => (this.plugin.tab() === "todo" ? this.plugin.markAllTodosRead() : this.plugin.markAllRead()), "4");
@@ -34250,7 +34218,7 @@ class ReminderView extends ItemView {
     const status = node(header, "div", undefined, "orbit-notify-status"), attention = node(header, "div", undefined, "orbit-notify-attention");
     const list = node(root, "div", undefined, "orbit-notify-list");
     list.id = `${this.uid}-list`;
-    list.setAttribute("role", "region");
+    sa(list, "role", "region");
     this.wire(list);
     bar.fit();
     return { bar, readAll, refresh, tabs, status, attention, list };
@@ -34309,12 +34277,12 @@ class ReminderView extends ItemView {
     shell.tabs.setCount("todo", todoUnread || "");
   }
   renderHeader(shell, data) {
-    if (!shell.readAll.classList.contains("is-pressed")) shell.readAll.disabled = !(data.tab === "todo" ? data.todoUnread : data.unread);
+    if (!hasCls(shell.readAll, "is-pressed")) shell.readAll.disabled = !(data.tab === "todo" ? data.todoUnread : data.unread);
     const drawn = `${data.tab}\0${data.unread || ""}\0${data.todoUnread || ""}`;
     if (shell.headerDrawn === drawn) return;
     shell.headerDrawn = drawn;
     this.syncTabs(shell, data.tab, data.unread, data.todoUnread);
-    shell.list.setAttribute("aria-labelledby", `${this.uid}-tab-${data.tab}`);
+    sa(shell.list, "aria-labelledby", `${this.uid}-tab-${data.tab}`);
     shell.bar.fit();
   }
   renderStatus(shell, data) {
@@ -34327,7 +34295,7 @@ class ReminderView extends ItemView {
     if (p.feed?.status?.catchingUp) add("history", "Loading the last 30 days of activity\u2026", "", p.feedDetails());
     else if (feed[1] !== "ok") add("git-branch", feed[0], feed[1], p.feedDetails());
     const drawn = JSON.stringify(items);
-    if (shell.statusDrawn !== drawn || status.querySelector(".is-stalled")) {
+    if (shell.statusDrawn !== drawn || qs(status, ".is-stalled")) {
       shell.statusDrawn = drawn;
       status.replaceChildren();
       for (const [icon, label, tn, title] of items) statusItem(status, icon, label, tn ? `is-${tn}` : "", title);
@@ -34409,23 +34377,21 @@ class ReminderView extends ItemView {
   rowAction(actor, api, error, fn) {
     return e => {
       const ctrl = e?.currentTarget?.nodeType === 1 ? e.currentTarget : null;
-      const row = ctrl?.classList.contains("orbit-notify-row") ? ctrl : null;
+      const row = hasCls(ctrl, "orbit-notify-row") ? ctrl : null;
       if (row?.orbitRunning) return row.orbitRunning;
       error.textContent = "";
-      const run = loading().runBusy(row ? null : ctrl, async () => {
-        if (!this.plugin.sameIdentity(actor, api)) throw new Error(ERR.changed);
-        const res = await fn(ctrl, e?.type ? e : null);
-        if (typeof res?.note === "string" && this.alive) this.viewNote = res.note;
-        this.plugin.changed();
-        if (this.alive) void this.render(true);
-      }).catch(err => {
-        if (!this.alive) return;
-        const id = !error.isConnected && error.closest?.(".orbit-notify-row")?.dataset.id;
-        const target = error.isConnected
-          ? error
-          : (id && rowsOf(this.shell?.list).find(i => i.dataset.id === id)?.querySelector(".orbit-notify-row-error")) || error;
-        target.textContent = t(err?.message || ERR.unavailable);
-      });
+    const run = loading().runBusy(row ? null : ctrl, async () => {
+      if (!this.plugin.sameIdentity(actor, api)) throw new Error(ERR.changed);
+      const rev = this.plugin.markRevision || 0, res = await fn(ctrl, e?.type ? e : null);
+      if (typeof res?.note === "string" && this.alive) this.viewNote = res.note;
+      if ((this.plugin.markRevision || 0) === rev) this.plugin.changed();
+      if (this.alive) void this.render(true);
+    }).catch(err => {
+      if (!this.alive) return;
+      const id = !error.isConnected && error.closest?.(".orbit-notify-row")?.dataset.id;
+      const target = error.isConnected ? error : (id && qs(rowsOf(this.shell?.list).find(i => i.dataset.id === id), ".orbit-notify-row-error")) || error;
+      target.textContent = t(err?.message || ERR.unavailable);
+    });
       if (!row) return run;
       row.orbitRunning = run;
       return run.finally(() => { if (row.orbitRunning === run) row.orbitRunning = null; });
@@ -34457,7 +34423,7 @@ class ReminderView extends ItemView {
         for (const p of this.panes.values()) p.savedScrollTop = p.body.scrollTop;
         this.box.remove();
       }
-      list.querySelector(":scope > .orbit-ui-empty")?.remove();
+      qs(list, ":scope > .orbit-ui-empty")?.remove();
       if (built) {
         this.panes = new Map();
         const box = this.buildPanes(list, data.tab);
@@ -34501,7 +34467,7 @@ class ReminderView extends ItemView {
     }
     this.menus = new Map([...this.panes.values()].flatMap(p => [...p.drawn].map(([id, i]) => [id, i.menus])));
     this.box.classList.toggle("is-collapsed", !opened);
-    list.querySelector(":scope > .orbit-notify-panes-empty")?.remove();
+    qs(list, ":scope > .orbit-notify-panes-empty")?.remove();
     if (!opened) {
       const box = node(list, "div", undefined, "orbit-notify-panes-empty"), any = [...groups.values()].some(r => r.length);
       const b = node(box, "div", undefined, "orbit-ui-empty orbit-notify-empty");
@@ -34530,15 +34496,15 @@ class ReminderView extends ItemView {
     store.write({ tab: data.tab, unread: data.unread || 0, todoUnread: data.todoUnread || 0, panes });
   }
   rowSnapshot(row) {
-    if (!row?.isConnected || row.classList.contains("is-conflict") || row.classList.contains("is-snapshot") || row.dataset.kind === PROVIDED_KIND) return null;
-    const top = row.querySelector(".orbit-notify-card-top"), title = top?.querySelector(".orbit-notify-card-title"), lead = top?.firstElementChild;
+    if (!row?.isConnected || hasCls(row, "is-conflict") || hasCls(row, "is-snapshot") || row.dataset.kind === PROVIDED_KIND) return null;
+    const top = qs(row, ".orbit-notify-card-top"), title = qs(top, ".orbit-notify-card-title"), lead = top?.firstElementChild;
     if (!title) return null;
-    const ch = lead && lead !== title ? lead : null, tm = row.querySelector(".orbit-notify-meta .orbit-notify-time[data-at]");
+    const ch = lead && lead !== title ? lead : null, tm = qs(row, ".orbit-notify-meta .orbit-notify-time[data-at]");
     return storedRowModel({
       id: row.dataset.id, kind: row.dataset.kind, section: row.dataset.section,
-      read: row.classList.contains("is-read"), todo: row.classList.contains("is-todo"),
+      read: hasCls(row, "is-read"), todo: hasCls(row, "is-todo"),
       chip: ch?.textContent || "", tone: ch?.dataset.tone || "", title: title.textContent,
-      phrase: row.querySelector(".orbit-notify-phrase")?.textContent || "", at: Number(tm?.dataset.at) || 0,
+      phrase: qs(row, ".orbit-notify-phrase")?.textContent || "", at: Number(tm?.dataset.at) || 0,
     });
   }
   groups(data) {
@@ -34565,14 +34531,16 @@ class ReminderView extends ItemView {
       el.dataset.pane = id;
       const header = this.paneHeader(el, tab, id), body = node(el, "div", undefined, "orbit-ui-pane-body orbit-notify-pane-body");
       body.id = `${this.uid}-pane-${id}`;
-      header.element.setAttribute("aria-controls", body.id);
+      sa(header.element, "aria-controls", body.id);
       const rows = attrs(node(body, "div", undefined, "orbit-notify-rows"), { role: "list", "aria-labelledby": `${this.uid}-pane-title-${id}` });
       const pane = { id, tab, el, header, body, list: rows, count: PAGE, drawn: new Map(), rows: [], fresh: 0, end: null, near: null, keyed: null, total: 0, lastItems: null };
       const IO = el.ownerDocument.defaultView?.IntersectionObserver;
       if (typeof IO === "function") {
         pane.near = new IO(es => { for (const e of es) { const i = this.slots.get(e.target); if (i) { i.near = e.isIntersecting; if (i.near) this.fill(i); } } }, { root: body, rootMargin: "300px 0px" });
       }
-      body.addEventListener("scroll", () => { if (pane.fresh && !body.scrollTop) { pane.fresh = 0; pane.header.fresh.set(0); } }, { passive: true });
+      this.sized?.set(rows, () => this.floor(pane));
+      this.sizes?.observe(rows);
+      onEl(body, "scroll", () => { if (pane.fresh && !body.scrollTop) { pane.fresh = 0; pane.header.fresh.set(0); } }, { passive: true });
       this.panes.set(id, pane);
     }
     this.resizable(box, tab);
@@ -34594,7 +34562,7 @@ class ReminderView extends ItemView {
     const { nextFrame } = __orbitUse("orbit-core/runtime/frame.js"), win = pane.el.ownerDocument.defaultView;
     const step = () => {
       if (!this.alive || pane.total) { pane.folding = false; return; }
-      if (pane.list.querySelector(".is-leaving")) return void nextFrame(win, step);
+      if (qs(pane.list, ".is-leaving")) return void nextFrame(win, step);
       pane.folding = false;
       this.paneState(pane, 0, false);
     };
@@ -34614,7 +34582,7 @@ class ReminderView extends ItemView {
       for (const e of this.tabBoxes.values()) { for (const p of e.panes.values()) seen.add(p); e.box?.remove?.(); }
       this.tabBoxes.clear();
     }
-    for (const p of seen) { p.keyed?.dispose(); p.keyed = null; p.lastItems = null; p.near?.disconnect(); p.end?.disconnect(); }
+    for (const p of seen) { p.keyed?.dispose(); p.keyed = null; p.lastItems = null; p.near?.disconnect(); p.end?.disconnect(); this.sizes?.unobserve(p.list); }
     this.panes = new Map();
     this.box = null;
   }
@@ -34688,7 +34656,7 @@ class ReminderView extends ItemView {
     const slotEl = slot ? node(main, "div", undefined, "orbit-notify-excerpt-slot") : null;
     const bar = node(main, "div", undefined, "orbit-notify-todo-actions");
     const error = node(main, "p", undefined, "orbit-notify-row-error");
-    error.setAttribute("role", "alert");
+    sa(error, "role", "alert");
     const mk = fn => (fn ? this.rowAction(data.actor, data.api, error, fn) : null);
     return { item, main, top, meta, error, slot: slotEl, bar, open: mk(open), archive: mk(archive), unread: mk(unread) };
   }
@@ -34743,7 +34711,7 @@ class ReminderView extends ItemView {
     if (idsList.length > 1 || people.length > 1) {
       const line = put("div", undefined, "orbit-ui-meta orbit-notify-thread-line");
       if (idsList.length > 1) node(line, "span", t("+{count} more", { count: idsList.length - 1 }), "orbit-notify-more");
-      if (people.length > 1) agentTags().renderParticipants(line, people, { actor, members: data.roster, shown: people.length });
+      if (people.length > 1) this.fitRow(line, agentTags().renderParticipants(line, people, { actor, members: data.roster, shown: people.length }));
     }
     btn(bar, "Reply", () => this.openComposer(target, data, main, error, c), { variant: "primary", action: "reply" });
     if (!row.read) btn(bar, "Archive", archive, { action: "archive" });
@@ -34760,7 +34728,7 @@ class ReminderView extends ItemView {
   }
   openComposer(row, data, main, error, comment, { focus = true } = {}) {
     const p = this.plugin, drafts = (p.replyDrafts ||= new Map());
-    let box = main.querySelector(".orbit-notify-composer");
+    let box = qs(main, ".orbit-notify-composer");
     if (!box) {
       box = node(main, "div", undefined, "orbit-notify-composer");
       main.insertBefore(box, error);
@@ -34768,11 +34736,11 @@ class ReminderView extends ItemView {
       field.rows = 2;
       field.value = drafts.get(comment.id) || "";
       field.placeholder = t("Reply to {name}", { name: displayName(comment.author, data.roster) });
-      field.setAttribute("aria-label", t("Reply"));
+      sa(field, "aria-label", t("Reply"));
       const close = () => { drafts.delete(comment.id); box.remove(); };
       const send = this.rowAction(data.actor, data.api, error, async () => { const text = field.value.trim(); if (text) { await p.replyToComment(row, text); close(); } });
-      field.addEventListener("input", () => drafts.set(comment.id, field.value));
-      field.addEventListener("keydown", e => {
+      onEl(field, "input", () => drafts.set(comment.id, field.value));
+      onEl(field, "keydown", e => {
         if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); e.stopPropagation(); send({}); }
         else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); }
       });
@@ -34781,7 +34749,7 @@ class ReminderView extends ItemView {
       btn(actions, "Cancel", close, { action: "cancel" });
       drafts.set(comment.id, field.value);
     }
-    if (focus) box.querySelector("textarea")?.focus();
+    if (focus) qs(box, "textarea")?.focus();
   }
   activitySignature(row, data, facts) {
     const p = this.plugin, th = this.commentThreadOf(row);
@@ -34834,7 +34802,7 @@ class ReminderView extends ItemView {
     finally { this.building = null; }
     const menus = building.get(item.id) || [], prev = pane.drawn.get(item.id);
     const rec = {
-      id: item.id, key: item.sig, node: built.node, slot: built.node.querySelector(".orbit-notify-excerpt-slot"),
+      id: item.id, key: item.sig, node: built.node, slot: qs(built.node, ".orbit-notify-excerpt-slot"),
       fill: built.fill, menus, near: Boolean(prev?.near), local: item.row?.kind === "message",
     };
     this.records.set(built.node, rec);
@@ -34852,6 +34820,8 @@ class ReminderView extends ItemView {
     const rec = this.records.get(row);
     if (!rec) return;
     this.records.delete(row);
+    const ln = qs(row, ".orbit-notify-thread-line");
+    if (ln) this.sizes?.unobserve(ln);
     if (rec.slot) { pane.near?.unobserve(rec.slot); this.slots.delete(rec.slot); }
     if (pane.drawn.get(rec.id) === rec) pane.drawn.delete(rec.id);
   }
@@ -34863,7 +34833,7 @@ class ReminderView extends ItemView {
     this.times(pane.list);
   }
   times(root) {
-    for (const el of root.querySelectorAll(".orbit-notify-time[data-at]")) {
+    for (const el of qsa(root, ".orbit-notify-time[data-at]")) {
       const at = Number(el.dataset.at), txt = el.dataset.template ? t(el.dataset.template, { time: kit.relativeTime(at) }) : kit.relativeTime(at);
       if (el.textContent !== txt) el.textContent = txt;
     }
@@ -34878,21 +34848,21 @@ class ReminderView extends ItemView {
   }
   places(list) {
     const map = new Map();
-    for (const pane of list.querySelectorAll(".orbit-ui-pane[data-pane]")) {
-      const body = pane.classList.contains("is-folded") ? null : pane.querySelector(".orbit-ui-pane-body");
+    for (const pane of qsa(list, ".orbit-ui-pane[data-pane]")) {
+      const body = hasCls(pane, "is-folded") ? null : qs(pane, ".orbit-ui-pane-body");
       if (!body?.scrollTop) continue;
-      const edge = body.getBoundingClientRect().top;
-      const row = rowsOf(body).find(i => !i.classList.contains("is-leaving") && i.getBoundingClientRect().bottom > edge + 1);
-      map.set(pane.dataset.pane, { top: body.scrollTop, id: row?.dataset.id || "", offset: row ? row.getBoundingClientRect().top - edge : 0 });
+      const edge = rectOf(body).top;
+      const row = rowsOf(body).find(i => !hasCls(i, "is-leaving") && rectOf(i).bottom > edge + 1);
+      map.set(pane.dataset.pane, { top: body.scrollTop, id: row?.dataset.id || "", offset: row ? rectOf(row).top - edge : 0 });
     }
     return map;
   }
   restore(list, places) {
-    for (const pane of list.querySelectorAll(".orbit-ui-pane[data-pane]")) {
-      const pl = places.get(pane.dataset.pane), body = pane.querySelector(".orbit-ui-pane-body");
+    for (const pane of qsa(list, ".orbit-ui-pane[data-pane]")) {
+      const pl = places.get(pane.dataset.pane), body = qs(pane, ".orbit-ui-pane-body");
       if (!pl || !body) continue;
       const row = pl.id && rowsOf(body).find(i => i.dataset.id === pl.id);
-      const top = Math.max(0, row ? body.scrollTop + (row.getBoundingClientRect().top - body.getBoundingClientRect().top) - pl.offset : pl.top);
+      const top = Math.max(0, row ? body.scrollTop + (rectOf(row).top - rectOf(body).top) - pl.offset : pl.top);
       if (Math.abs(top - body.scrollTop) > 0.5) body.scrollTop = top;
     }
   }
@@ -34906,15 +34876,15 @@ class ReminderView extends ItemView {
     };
   }
   refocus(list, focus) {
-    const hdr = pane => [...list.querySelectorAll('[data-action="pane"]')].find(i => i.dataset.pane === pane && i.tabIndex >= 0);
+    const hdr = pane => qsa(list, '[data-action="pane"]').find(i => i.dataset.pane === pane && i.tabIndex >= 0);
     if (focus.pane !== undefined) {
-      const same = [...list.querySelectorAll(`[data-action="${focus.action}"]`)].find(i => i.dataset.pane === focus.pane && i.tabIndex >= 0);
-      return void (same || hdr(focus.pane) || list.querySelector('[data-action="pane"][tabindex="0"]'))?.focus({ preventScroll: true });
+      const same = qsa(list, `[data-action="${focus.action}"]`).find(i => i.dataset.pane === focus.pane && i.tabIndex >= 0);
+      return void (same || hdr(focus.pane) || qs(list, '[data-action="pane"][tabindex="0"]'))?.focus({ preventScroll: true });
     }
     const vis = id => visRows(list).find(i => i.dataset.id === id);
     const row = (focus.key && visRows(list).find(i => i.dataset.key === focus.key)) || vis(focus.id);
-    if (row) return void ((focus.action && row.querySelector(`[data-action="${focus.action}"]`)) || row).focus({ preventScroll: true });
-    (focus.near.map(vis).find(Boolean) || hdr(focus.section) || list.querySelector('[data-action="pane"][tabindex="0"]'))?.focus({ preventScroll: true });
+    if (row) return void ((focus.action && qs(row, `[data-action="${focus.action}"]`)) || row).focus({ preventScroll: true });
+    (focus.near.map(vis).find(Boolean) || hdr(focus.section) || qs(list, '[data-action="pane"][tabindex="0"]'))?.focus({ preventScroll: true });
   }
   paneHeader(pane, tab, id) {
     const [label, tone, describe] = PANE_LABELS[id] || [id, "", ""];
@@ -34930,31 +34900,31 @@ class ReminderView extends ItemView {
     });
     fresh.el.classList.add("orbit-notify-new");
     const toggle = () => { if (el.getAttribute("aria-disabled") !== "true") { this.plugin.setPaneOpen(tab, id, el.getAttribute("aria-expanded") !== "true"); void this.render(true); } };
-    el.addEventListener("click", toggle);
-    el.addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === " ") && e.target === el) { e.preventDefault(); toggle(); } });
+    onEl(el, "click", toggle);
+    onEl(el, "keydown", e => { if ((e.key === "Enter" || e.key === " ") && e.target === el) { e.preventDefault(); toggle(); } });
     return { element: el, count, fresh };
   }
   pair(box, line) {
-    const panes = [...box.querySelectorAll(":scope > .orbit-ui-pane")], open = p => !p.classList.contains("is-folded"), idx = panes.indexOf(line.nextElementSibling);
+    const panes = qsa(box, ":scope > .orbit-ui-pane"), open = p => !hasCls(p, "is-folded"), idx = panes.indexOf(line.nextElementSibling);
     return { above: panes.slice(0, idx).reverse().find(open), below: panes.slice(idx).find(open) };
   }
   inert(box) {
-    for (const line of box.querySelectorAll(":scope > .orbit-ui-pane-divider")) {
+    for (const line of qsa(box, ":scope > .orbit-ui-pane-divider")) {
       const { above, below } = this.pair(box, line), live = Boolean(above && below);
       line.classList.toggle("is-inert", !live);
       line.tabIndex = live ? 0 : -1;
       if (live) {
         const a = Number(above.style.flexGrow) || 1, b = Number(below.style.flexGrow) || 1;
         attrs(line, { "aria-hidden": null, "aria-valuenow": Math.round((100 * a) / (a + b)) });
-      } else line.setAttribute("aria-hidden", "true");
+      } else sa(line, "aria-hidden", "true");
     }
   }
   resizable(box, tab) {
     const share = p => Number(p.style.flexGrow) || 1;
-    for (const line of box.querySelectorAll(":scope > .orbit-ui-pane-divider")) {
+    for (const line of qsa(box, ":scope > .orbit-ui-pane-divider")) {
       attrs(line, { "aria-valuemin": 0, "aria-valuemax": 100 });
-      const val = (a, b) => line.setAttribute("aria-valuenow", String(Math.round((100 * share(a)) / (share(a) + share(b)))));
-      const apply = (a, b, sa, sb) => { a.style.flexGrow = String(sa); b.style.flexGrow = String(sb); val(a, b); };
+      const val = (a, b) => sa(line, "aria-valuenow", Math.round((100 * share(a)) / (share(a) + share(b))));
+      const apply = (a, b, ga, gb) => { a.style.flexGrow = String(ga); b.style.flexGrow = String(gb); val(a, b); };
       const resize = (s, delta) => {
         const total = s.a + s.b, sum = s.sa + s.sb, h = Math.min(Math.max(s.a + delta, PANE_MIN), Math.max(PANE_MIN, total - PANE_MIN));
         const next = Math.min(Math.max((sum * h) / total, SHARE_MIN), sum - SHARE_MIN);
@@ -34962,10 +34932,10 @@ class ReminderView extends ItemView {
       };
       const measure = () => {
         const { above, below } = this.pair(box, line);
-        return above && below ? { above, below, a: above.getBoundingClientRect().height, b: below.getBoundingClientRect().height, sa: share(above), sb: share(below) } : null;
+        return above && below ? { above, below, a: rectOf(above).height, b: rectOf(below).height, sa: share(above), sb: share(below) } : null;
       };
       const save = ({ above, below }) => this.plugin.setPaneShares(tab, { [above.dataset.pane]: share(above), [below.dataset.pane]: share(below) });
-      line.addEventListener("pointerdown", e => {
+      onEl(line, "pointerdown", e => {
         const s = e.button === 0 ? measure() : null;
         if (!s) return;
         e.preventDefault();
@@ -34983,10 +34953,10 @@ class ReminderView extends ItemView {
           if (commit) save(s); else apply(s.above, s.below, s.sa, s.sb);
         };
         this.stopDrag = () => stop(false);
-        for (const [ev, fn] of handlers) line.addEventListener(ev, fn);
-        line.ownerDocument.addEventListener("keydown", esc, true);
+        for (const [ev, fn] of handlers) onEl(line, ev, fn);
+        onEl(line.ownerDocument, "keydown", esc, true);
       });
-      line.addEventListener("keydown", e => {
+      onEl(line, "keydown", e => {
         if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
         const s = measure();
         if (s) { e.preventDefault(); resize(s, e.key === "ArrowUp" ? -PANE_STEP : PANE_STEP); save(s); }
@@ -34999,10 +34969,10 @@ class ReminderView extends ItemView {
     item.className = `orbit-notify-row ${cls}`.trim();
     Object.assign(item.dataset, { id, section });
     item.tabIndex = 0;
-    item.setAttribute("role", "listitem");
+    sa(item, "role", "listitem");
     return { item, main: node(item, "div", undefined, "orbit-notify-main") };
   }
-  label(item, line) { line.id = `${this.uid}-${item.dataset.id.slice(0, 16)}`; item.setAttribute("aria-labelledby", line.id); }
+  label(item, line) { line.id = `${this.uid}-${item.dataset.id.slice(0, 16)}`; sa(item, "aria-labelledby", line.id); }
   time(parent, at, template = "") {
     const el = node(parent, "span", "", template ? "orbit-notify-time is-wrapped" : "orbit-notify-time");
     el.dataset.at = String(at);
@@ -35019,16 +34989,16 @@ class ReminderView extends ItemView {
       if (!run || (hit && hit !== item && item.contains(hit)) || (selectedIn(item) && selectionText(item) !== (this.pressSelection || ""))) return;
       run(e);
     };
-    item.addEventListener("click", e => { if (e.button === 0) go(e); });
-    item.addEventListener("auxclick", e => { if (e.button === 1) { e.preventDefault(); go(e); } });
-    item.addEventListener("keydown", e => { if (e.key === "Enter" && e.target === item && item.orbitOpen) { e.preventDefault(); item.orbitOpen(e); } });
+    onEl(item, "click", e => { if (e.button === 0) go(e); });
+    onEl(item, "auxclick", e => { if (e.button === 1) { e.preventDefault(); go(e); } });
+    onEl(item, "keydown", e => { if (e.key === "Enter" && e.target === item && item.orbitOpen) { e.preventDefault(); item.orbitOpen(e); } });
   }
   updateRow(pane, el, item, data) {
     const fresh = this.createRow(pane, item, data);
-    if (!el || !fresh || fresh === el || item.stored || el.classList.contains("is-snapshot") || fresh.classList.contains("is-snapshot") || el.classList.contains("is-leaving")) return fresh;
+    if (!el || !fresh || fresh === el || item.stored || hasCls(el, "is-snapshot") || hasCls(fresh, "is-snapshot") || hasCls(el, "is-leaving")) return fresh;
     this.releaseRow(pane, el);
     for (const n of el.getAttributeNames()) if (!KEPT_ATTRS.has(n) && !fresh.hasAttribute(n)) el.removeAttribute(n);
-    for (const n of fresh.getAttributeNames()) if (!KEPT_ATTRS.has(n)) el.setAttribute(n, fresh.getAttribute(n));
+    for (const n of fresh.getAttributeNames()) if (!KEPT_ATTRS.has(n)) sa(el, n, fresh.getAttribute(n));
     el.replaceChildren(...fresh.childNodes);
     if (fresh.orbitOpen) this.clickable(el, fresh.orbitOpen); else el.orbitOpen = null;
     const rec = this.records.get(fresh);
@@ -35083,7 +35053,7 @@ class ReminderView extends ItemView {
     const people = report ? this.renderNoticePeople(meta, report, { actor, roster: data.roster }) : null;
     if (row.kind !== "notice") {
       const ph = report ? node(main, "div", undefined, "orbit-notify-summary") : node(meta, "span", undefined, "orbit-notify-phrase");
-      if (report) main.insertBefore(ph, main.querySelector(".orbit-notify-excerpt-slot"));
+      if (report) main.insertBefore(ph, qs(main, ".orbit-notify-excerpt-slot"));
       if (rem) phrase(ph, reminderText(rem, NAME, "", facts), displayName(rem.sender || facts.sender, data.roster, rem.agent === true));
       else phrase(ph, activityText(row, NAME, "", facts), displayName(row.sender, data.roster, row.agent === true && row.kind !== "agent"));
       if (report) ph.title = ph.textContent;
@@ -35127,7 +35097,7 @@ class ReminderView extends ItemView {
       node(link, "span", p, i < parts.length - 1 ? "orbit-notify-crumb-folder" : "orbit-notify-crumb-page");
     });
     link.title = path;
-    link.addEventListener("click", e => { e.stopPropagation(); open(e); });
+    onEl(link, "click", e => { e.stopPropagation(); open(e); });
   }
   todoRow(row, data, facts = this.plugin.facts(row, false, data.api)) {
     const { actor, api } = data, p = this.plugin, arch = Boolean(row.archivedAt), ended = row.ended || "", read = arch || p.todoRead(row.id);
@@ -35194,13 +35164,13 @@ class ReminderView extends ItemView {
     const menus = this.building || (this.menus ||= new Map());
     if (id) menus.set(id, [...(menus.get(id) || []), ...entries.map(([l, , fn, a]) => ({ action: a || "", label: t(l), run: safe(fn) }))]);
     const el = iconBtn(parent, "more-horizontal", "More actions", e => {
-      const menu = new Menu(), rect = e.currentTarget.getBoundingClientRect();
+      const menu = new Menu(), rect = rectOf(e.currentTarget);
       for (const [l, ic, fn, a] of entries) {
-        menu.addItem(i => { i.setTitle(t(l)).setIcon(ic).onClick(safe(fn)); safely(() => { if (a) i.dom?.setAttribute("data-orbit-action", a); }); });
+        menu.addItem(i => { i.setTitle(t(l)).setIcon(ic).onClick(safe(fn)); safely(() => { if (a) sa(i.dom, "data-orbit-action", a); }); });
       }
       menu.showAtPosition({ x: rect.right, y: rect.bottom + 4 });
     }, { size: "small", cls: "orbit-notify-overflow", action: "more" });
-    el.setAttribute("aria-haspopup", "menu");
+    sa(el, "aria-haspopup", "menu");
   }
   todoActions(bar, row, data, facts, error, menu) {
     const { actor, api } = data, p = this.plugin, cat = row.category;
@@ -35208,7 +35178,7 @@ class ReminderView extends ItemView {
     const menus = this.building || (this.menus ||= new Map()), rowId = bar.closest?.(".orbit-notify-row")?.dataset.id || "";
     const add = (id, label, task, { primary = false, button = primary, quiet = false, icon = "", archive = false, text = "" } = {}) => {
       const run = this.rowAction(actor, api, error, async (ctrl, e) => {
-        const others = ctrl ? [...bar.querySelectorAll("button")].filter(o => o !== ctrl && !o.disabled) : [];
+        const others = ctrl ? qsa(bar, "button").filter(o => o !== ctrl && !o.disabled) : [];
         for (const o of others) o.disabled = true;
         try { if ((await task(ctrl, e)) === false) return; p.markTodos([row.id], true, { quiet: true }); if (archive) p.archiveTodos([row.id], data.todo); }
         finally { for (const o of others) o.disabled = false; }
@@ -35237,7 +35207,7 @@ class ReminderView extends ItemView {
         if (!row.due) {
           menu.push(["Set due date", "calendar", () => {
             try {
-              p.pickDue(bar.querySelector('[data-action="complete"]') || bar, row, due => this.rowAction(actor, api, error, async () => {
+              p.pickDue(qs(bar, '[data-action="complete"]') || bar, row, due => this.rowAction(actor, api, error, async () => {
                 await p.setDue(actor, api, row.targetId, due);
                 p.markTodos([row.id], true, { quiet: true });
               })({}));
@@ -35256,7 +35226,7 @@ class ReminderView extends ItemView {
         const mine = own?.values && !own.values.withdrawn ? own.values.choices || [] : [];
         for (const o of opts) {
           const ctrl = add(`vote:${o.id}`, "", () => p.castVote(actor, api, row.targetId, [o.id]), { button: true, archive: true, text: plainTitle(o.label, 40) || o.id });
-          if (mine.includes(o.id)) { ctrl.classList.add("is-current"); ctrl.setAttribute("aria-pressed", "true"); }
+          if (mine.includes(o.id)) { ctrl.classList.add("is-current"); sa(ctrl, "aria-pressed", "true"); }
         }
         openDec("vote", "Cast your vote", { ballot: true, icon: "vote", archive: true });
       } else if (decs) openDec("vote", "Cast your vote", { ballot: true, primary: true, archive: true });
@@ -35275,12 +35245,7 @@ class ReminderView extends ItemView {
       const rel = p.releaseOf(row.targetId);
       if (rel?.prompt) {
         add("copy", "Copy update prompt", async ctrl => {
-          const say = (l, title = "") => {
-            if (!ctrl) return;
-            ctrl.textContent = t(l);
-            ctrl.title = title;
-            this.defer(() => { if (ctrl.isConnected) { ctrl.textContent = t("Copy update prompt"); ctrl.title = ""; } }, 3000);
-          };
+          const say = (l, title = "") => { if (ctrl) { ctrl.textContent = t(l); ctrl.title = title; this.defer(() => { if (ctrl.isConnected) { ctrl.textContent = t("Copy update prompt"); ctrl.title = ""; } }, 3000); } };
           try { await p.copyReleasePrompt(row.targetId); say("Copied"); } catch (e) { say("Could not copy", t(e?.message || "")); throw e; }
           return false;
         }, { primary: true });
@@ -35295,7 +35260,7 @@ class ReminderView extends ItemView {
     }
   }
   decorate(body, api) {
-    if (body.querySelector(".orbit-mention") || typeof api?.renderPerson !== "function" || !body.textContent.includes("@")) return;
+    if (qs(body, ".orbit-mention") || typeof api?.renderPerson !== "function" || !body.textContent.includes("@")) return;
     const members = memberList(api), doc = body.ownerDocument;
     if (!members.length) return;
     const walker = doc.createTreeWalker(body, 4), texts = [];
@@ -35340,7 +35305,7 @@ class ReminderView extends ItemView {
       more.className = "orbit-ui-more";
       more.hidden = true;
       entry = { key, id, box, body, more, component, collapsed: 0, source: source.sourcePath || "" };
-      more.addEventListener("click", e => {
+      onEl(more, "click", e => {
         e.stopPropagation();
         if (this.expanded.has(id)) this.expanded.delete(id); else this.expanded.add(id);
         entry.collapsed = 0;
@@ -35356,7 +35321,7 @@ class ReminderView extends ItemView {
       )).then(() => {
         if (!this.excerpts.has(key)) return;
         sanitizeRenderedDom(target);
-        for (const cb of target.querySelectorAll("input[type=checkbox]")) { cb.disabled = true; cb.tabIndex = -1; }
+        for (const cb of qsa(target, "input[type=checkbox]")) { cb.disabled = true; cb.tabIndex = -1; }
         body.replaceChildren(...target.childNodes);
         this.decorate(body, api);
         this.measure(entry);
@@ -35377,6 +35342,34 @@ class ReminderView extends ItemView {
     });
   }
   measure(entry) { if (entry) { this.measuring.add(entry); this.measureFrame?.(); } }
+  floor(pane) {
+    if (!pane?.el?.isConnected) return;
+    const first = [...pane.list.children].find(r => !hasCls(r, "is-leaving")), head = pane.el.firstElementChild;
+    const v = `${Math.ceil((first ? rectOf(first).height : 0) + (head && head !== pane.body ? rectOf(head).height : 0) + 12)}px`;
+    if (pane.el.style.getPropertyValue("--orbit-notify-pane-floor") !== v) pane.el.style.setProperty("--orbit-notify-pane-floor", v);
+  }
+  fitRow(line, group) {
+    if (!group) return;
+    const more = node(group, "span", "", "orbit-ui-recipients-more orbit-notify-fit-more");
+    more.hidden = true;
+    this.sized?.set(line, () => this.fit(line, group, more));
+    this.sizes?.observe(line);
+  }
+  fit(line, group, more) {
+    if (!line.isConnected) return void this.sizes?.unobserve(line);
+    const chips = qsa(group, "[data-participant]");
+    for (const c of chips) c.hidden = false;
+    more.hidden = true;
+    const room = line.clientWidth - [...line.children].filter(c => c !== group && !c.hidden).reduce((s, c) => s + rectOf(c).width + 8, 0);
+    let used = 0, shown = 0;
+    for (const c of chips) {
+      const w = rectOf(c).width + 4;
+      if (shown && used + w > room - (shown === chips.length - 1 ? 0 : 56)) break;
+      used += w; shown++;
+    }
+    chips.forEach((c, i) => { c.hidden = i >= shown; });
+    if (shown < chips.length) { more.textContent = t("+{count} more participants", { count: chips.length - shown }); more.hidden = false; }
+  }
   measureAll() {
     const list = [...this.measuring].filter(e => e.box.isConnected);
     this.measuring.clear();
@@ -35389,7 +35382,7 @@ class ReminderView extends ItemView {
       e.box.classList.toggle("is-clamped", over && !exp);
       e.more.hidden = !over;
       e.more.textContent = t(exp ? "Show less" : "Show more");
-      e.more.setAttribute("aria-expanded", String(exp));
+      sa(e.more, "aria-expanded", exp);
     }
   }
   dropExcerpt(key) {
@@ -35427,6 +35420,8 @@ class ReminderView extends ItemView {
     this.sleep();
     this.measureFrame?.cancel();
     this.observer?.disconnect();
+    this.sizes?.disconnect();
+    this.sizes = null;
     this.stopDrag?.();
     this.shell?.bar?.destroy?.();
     this.loads?.destroy();
