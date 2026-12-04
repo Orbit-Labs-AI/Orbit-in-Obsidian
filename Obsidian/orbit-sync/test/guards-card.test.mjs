@@ -9,7 +9,7 @@ const Module = require("node:module");
 const load = Module._load;
 const HOST = new Proxy({ Platform: { isDesktopApp: true }, setIcon() {}, Modal: class Modal {} }, { get: (target, key) => (key in target ? target[key] : class {}) });
 Module._load = function hosted(request, parent, isMain) { return request === "obsidian" ? HOST : load.call(this, request, parent, isMain); };
-const { renderConflictCard } = require("../src/conflict-card");
+const { renderConflictCard } = require("../src/conflicts");
 const { t } = require("../../orbit-core/runtime/i18n");
 const { LIVE_TIME_REGISTRY_KEY } = require("../../orbit-core/ui/controls");
 

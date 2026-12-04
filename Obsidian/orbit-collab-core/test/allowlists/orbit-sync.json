@@ -1,38 +1,7 @@
 {
-  "agent-folder-literal": {
-    "orbit-sync/src/config-policy.js": [
-      "tools/obsidian"
-    ],
-    "orbit-sync/src/layout-sync.js": [
-      "tools/obsidian/layout.json"
-    ],
-    "orbit-sync/src/protection.js": [
-      "guides/",
-      "memory/",
-      "memory/members/{login}.md",
-      "memory/members/{login}/",
-      "templates/",
-      "tools/"
-    ],
-    "orbit-sync/src/trust.js": [
-      "Tools/obsidian",
-      "Tools/obsidian/allowed_signers",
-      "Tools/obsidian/collaboration-plugins.json",
-      "Tools/obsidian/team-plugins.json",
-      "tools/obsidian"
-    ]
-  },
   "hand-made-button": {
     "orbit-sync/src/plugin.js": [
       "role=\"button\""
-    ]
-  },
-  "kit-override-specificity": {
-    "orbit-sync/styles.css": [
-      ".modal.orbit-ui-modal.orbit-sync-discard { --orbit-ui-modal-width }",
-      ".modal.orbit-ui-modal.orbit-sync-panel { --orbit-ui-modal-width }",
-      ".modal.orbit-ui-modal.orbit-sync-resolver { --orbit-ui-modal-width }",
-      ".orbit-sync-panel-notice .orbit-ui-meta { flex }"
     ]
   }
 }

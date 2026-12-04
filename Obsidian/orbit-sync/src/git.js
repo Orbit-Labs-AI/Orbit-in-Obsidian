@@ -3,29 +3,68 @@
 const fs = require("node:fs");
 const nodePath = require("node:path");
 
-const PROMPT_ENV = { GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never", GIT_ASKPASS: "", SSH_ASKPASS: "", GIT_EDITOR: "true", GIT_MERGE_AUTOEDIT: "no", LC_ALL: "C" };
-const CHUNK = 6000, MUTATING_TIMEOUT_MS = 120000, MAINTENANCE_TIMEOUT_MS = 300000, TIMEOUT_TICK_MS = 5000, SLEEP_JUMP_MS = 30000;
-const BLOB_BATCH = 200, BLOB_BATCH_BYTES = 64 * 1048576, OID_RE = /^[0-9a-f]{40}$/i;
-const MUTATING = new Set(["merge", "checkout", "commit", "update-index", "reset", "rm", "read-tree", "write-tree", "commit-tree", "maintenance", "commit-graph"]);
+const PROMPT_ENV = {
+  GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never", GIT_ASKPASS: "", SSH_ASKPASS: "",
+  GIT_EDITOR: "true", GIT_MERGE_AUTOEDIT: "no", LC_ALL: "C",
+};
+const CHUNK = 6000, MUTATING_TIMEOUT_MS = 120000, MAINTENANCE_TIMEOUT_MS = 300000;
+const TIMEOUT_TICK_MS = 5000, SLEEP_JUMP_MS = 30000, BLOB_BATCH = 200, BLOB_BATCH_BYTES = 64 * 1048576;
+const OID_RE = /^[0-9a-f]{40}$/i, NOREPLY = /^(?:\d+\+)?([^@]+)@users\.noreply\.github\.com$/i;
+const UNSAFE = new Set(["__proto__", "prototype", "constructor"]);
+const MUTATING = new Set([
+  "merge", "checkout", "commit", "update-index", "reset", "rm",
+  "read-tree", "write-tree", "commit-tree", "maintenance", "commit-graph",
+]);
+const ERR_LINE = /^ ?(?:remote: )?(fatal:|error:|!|ssh:|Permission denied|Host key verification failed|Git is not installed|Git timed out)/;
+const AUTH_RE = new RegExp(
+  "Authentication failed|could not read (Username|Password)|terminal prompts disabled"
+  + "|Permission denied \\(publickey|invalid credentials|HTTP Basic: Access denied"
+  + "|returned error: 40[13]|Repository not found",
+  "i",
+);
+const REJECTED_RE = /non-fast-forward|fetch first|cannot lock ref|failed to update ref|stale info|\[rejected\]|\[remote rejected\]|Updates were rejected/i;
+const OFFLINE_RE = new RegExp(
+  "Could not resolve host|unable to access|Failed to connect|Connection (timed out|refused|reset)"
+  + "|Network is unreachable|Operation timed out|early EOF|unexpected disconnect|Could not read from remote repository"
+  + "|SSL_|gnutls|schannel|TLS|timed out|The remote end hung up|RPC failed; curl \\d+|RPC failed; HTTP 5\\d\\d"
+  + "|returned error: (?:5\\d\\d|429)|HTTP2 framing layer|expected flush after ref listing"
+  + "|expected 'acknowledgments'|Operation too slow",
+  "i",
+);
+const LOCK_RE = /Unable to create '[^'\n]*\.lock'/i;
+const IDX_LOCK_RE = /Unable to create '[^'\n]*[\\/](?:index|[^'\n\\/]*\.git[\\/]index)\.lock'/i;
+
+const isObj = v => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+const lf = v => String(v).replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
 const cmdOf = args => { let i = 0; while (args[i] === "-c") i += 2; return args[i]; };
-const mutating = args => { const c = cmdOf(args); return MUTATING.has(c) || (c === "hash-object" && args.includes("-w")); };
+const mutating = args => MUTATING.has(cmdOf(args)) || (cmdOf(args) === "hash-object" && args.includes("-w"));
+
+function loginOf(email, name, members = [], { strict = false } = {}) {
+  const m = NOREPLY.exec(String(email || "").trim());
+  if (strict && m) return m[1].toLowerCase();
+  const keys = m ? [m[1]] : [String(name || "").trim(), String(email || "").split("@")[0]];
+  const hit = members.find(x => [x.id, x.label].some(v => v && keys.some(k => k && String(v).toLowerCase() === k.toLowerCase())));
+  return strict ? (hit ? String(hit.id).toLowerCase() : "") : (hit ? String(hit.id) : keys.find(Boolean) || "unknown");
+}
 
 class GitError extends Error {
   constructor(message, { code = null, stderr = "", stdout = "", args = [] } = {}) {
-    super(message); this.name = "GitError"; this.code = code; this.stderr = stderr; this.stdout = stdout; this.args = args;
+    super(message);
+    Object.assign(this, { name: "GitError", code, stderr, stdout, args });
   }
 }
 
 function classify(text) {
-  const v = String(text || "").split(/\r?\n/).filter(l => /^ ?(?:remote: )?(fatal:|error:|!|ssh:|Permission denied|Host key verification failed|Git is not installed|Git timed out)/.test(l)).join("\n");
+  const lines = String(text || "").split(/\r?\n/).filter(l => ERR_LINE.test(l));
+  const v = lines.join("\n");
   if (/hook declined|pre-receive hook|protected branch|GH006|GH013/i.test(v)) return "";
   if (/^Git timed out/m.test(v)) return "timeout";
   if (/Host key verification failed/i.test(v)) return "hostkey";
-  if (/Authentication failed|could not read (Username|Password)|terminal prompts disabled|Permission denied \(publickey|invalid credentials|HTTP Basic: Access denied|returned error: 40[13]|Repository not found/i.test(v)) return "auth";
-  const local = v.split("\n").filter(l => !/^ ?remote: /.test(l)).join("\n");
-  if (/Unable to create '[^'\n]*\.lock'/i.test(local)) return /Unable to create '[^'\n]*[\\/](?:index|[^'\n\\/]*\.git[\\/]index)\.lock'/i.test(local) && !/cannot lock ref/i.test(local) ? "locked" : "reflock";
-  if (/non-fast-forward|fetch first|cannot lock ref|failed to update ref|stale info|\[rejected\]|\[remote rejected\]|Updates were rejected/i.test(v)) return "rejected";
-  if (/Could not resolve host|unable to access|Failed to connect|Connection (timed out|refused|reset)|Network is unreachable|Operation timed out|early EOF|unexpected disconnect|Could not read from remote repository|SSL_|gnutls|schannel|TLS|timed out|The remote end hung up|RPC failed; curl \d+|RPC failed; HTTP 5\d\d|returned error: (?:5\d\d|429)|HTTP2 framing layer|expected flush after ref listing|expected 'acknowledgments'|Operation too slow/i.test(v)) return "offline";
+  if (AUTH_RE.test(v)) return "auth";
+  const local = lines.filter(l => !/^ ?remote: /.test(l)).join("\n");
+  if (LOCK_RE.test(local)) return IDX_LOCK_RE.test(local) && !/cannot lock ref/i.test(local) ? "locked" : "reflock";
+  if (REJECTED_RE.test(v)) return "rejected";
+  if (OFFLINE_RE.test(v)) return "offline";
   if (/index\.lock|another git process/i.test(v)) return "locked";
   if (/would be overwritten by (merge|checkout)|untracked working tree files would be/i.test(v)) return "dirty";
   return "";
@@ -52,7 +91,8 @@ function chunksOf(paths, limit = CHUNK) {
   let batch = [], size = 0;
   for (const p of paths) {
     if (batch.length && size + p.length + 3 > limit) { out.push(batch); batch = []; size = 0; }
-    batch.push(p); size += p.length + 3;
+    batch.push(p);
+    size += p.length + 3;
   }
   if (batch.length) out.push(batch);
   return out;
@@ -77,7 +117,10 @@ function readHeadOidSync(cwd) {
     try { const c = fs.readFileSync(nodePath.join(dir, "commondir"), "utf8").trim(); if (c) common = nodePath.resolve(dir, c); } catch {}
     for (const base of [dir, common]) {
       const rf = nodePath.join(base, ...ref.split("/"));
-      if (fs.existsSync(rf)) { const v = fs.readFileSync(rf, "utf8").trim(); if (OID_RE.test(v)) return v.toLowerCase(); }
+      if (fs.existsSync(rf)) {
+        const v = fs.readFileSync(rf, "utf8").trim();
+        if (OID_RE.test(v)) return v.toLowerCase();
+      }
     }
     const pf = nodePath.join(common, "packed-refs");
     if (fs.existsSync(pf)) {
@@ -89,16 +132,17 @@ function readHeadOidSync(cwd) {
   return "";
 }
 
+const catIn = (git, flag, specs) => git.run(["cat-file", flag], { input: Buffer.from(`${specs.join("\n")}\n`, "utf8"), ok: [0] });
+
 async function catCheck(git, specs, fmt = "") {
   if (!specs.length) return [];
-  const args = ["cat-file", fmt ? `--batch-check=${fmt}` : "--batch-check"];
-  return (await git.run(args, { input: Buffer.from(`${specs.join("\n")}\n`, "utf8"), ok: [0] })).stdout.toString("utf8").split("\n");
+  return (await catIn(git, fmt ? `--batch-check=${fmt}` : "--batch-check", specs)).stdout.toString("utf8").split("\n");
 }
 
 async function catBatch(git, specs) {
   const out = new Map();
   if (!specs.length) return out;
-  const { stdout } = await git.run(["cat-file", "--batch"], { input: Buffer.from(`${specs.join("\n")}\n`, "utf8"), ok: [0] });
+  const { stdout } = await catIn(git, "--batch", specs);
   let at = 0;
   for (const spec of specs) {
     const end = stdout.indexOf(10, at);
@@ -131,11 +175,13 @@ async function catBlobs(git, specs, { maxBytes = 2 * 1048576, batchBytes = BLOB_
   const flush = async () => {
     if (!batch.length) return;
     for (const [k, v] of await catBatch(git, batch)) out.set(k, v);
-    batch = []; bytes = 0;
+    batch = [];
+    bytes = 0;
   };
   for (const item of wanted) {
     if (batch.length && (batch.length >= BLOB_BATCH || bytes + item.size > batchBytes)) await flush();
-    batch.push(item.spec); bytes += item.size;
+    batch.push(item.spec);
+    bytes += item.size;
   }
   await flush();
   return out;
@@ -201,33 +247,53 @@ async function revParseHead(git) {
   } catch { return ""; }
 }
 
-function createGit({ execFile, cwd, binary = "git", env = {}, timeout = 60000, mutatingTimeout = MUTATING_TIMEOUT_MS, maintenanceTimeout = MAINTENANCE_TIMEOUT_MS, clock = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id) } }) {
+function createGit({
+  execFile, cwd, binary = "git", env = {}, timeout = 60000,
+  mutatingTimeout = MUTATING_TIMEOUT_MS, maintenanceTimeout = MAINTENANCE_TIMEOUT_MS,
+  clock = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id) },
+}) {
   const base = { ...env, ...PROMPT_ENV };
-  const tRead = Number.isFinite(timeout) && timeout > 0 ? timeout : 60000;
-  const tWrite = Number.isFinite(mutatingTimeout) && mutatingTimeout > 0 ? mutatingTimeout : MUTATING_TIMEOUT_MS;
-  const tMaint = Number.isFinite(maintenanceTimeout) && maintenanceTimeout > 0 ? maintenanceTimeout : MAINTENANCE_TIMEOUT_MS;
-  const limitFor = (args, l) => (Number.isFinite(l) && l > 0 ? l : !mutating(args) ? tRead : ["maintenance", "commit-graph"].includes(cmdOf(args)) ? tMaint : tWrite);
+  const pos = (v, fb) => (Number.isFinite(v) && v > 0 ? v : fb);
+  const tRead = pos(timeout, 60000), tWrite = pos(mutatingTimeout, MUTATING_TIMEOUT_MS), tMaint = pos(maintenanceTimeout, MAINTENANCE_TIMEOUT_MS);
+  const limitFor = (args, l) => (
+    Number.isFinite(l) && l > 0 ? l
+      : !mutating(args) ? tRead
+        : ["maintenance", "commit-graph"].includes(cmdOf(args)) ? tMaint : tWrite
+  );
   function run(args, { input = null, timeout: limit = null, ok = [0], literal = true, env: extra = null, config = [] } = {}) {
-    const full = ["-c", "core.quotepath=false", "-c", "color.ui=false", "-c", "advice.detachedHead=false", ...config.flatMap(x => ["-c", x]), ...(literal ? ["--literal-pathspecs"] : []), ...args];
-    const kill = limitFor(args, limit);
+    const full = [
+      "-c", "core.quotepath=false", "-c", "color.ui=false", "-c", "advice.detachedHead=false",
+      ...config.flatMap(x => ["-c", x]), ...(literal ? ["--literal-pathspecs"] : []), ...args,
+    ];
+    const opts = { cwd, env: extra ? { ...base, ...extra } : base, encoding: "buffer", maxBuffer: 256 * 1048576, windowsHide: true };
     return new Promise((resolve, reject) => {
       let child, settled = false, expired = false, stop = () => {};
       try {
-        child = execFile(binary, full, { cwd, env: extra ? { ...base, ...extra } : base, encoding: "buffer", maxBuffer: 256 * 1048576, windowsHide: true }, (err, stdout, stderr) => {
-          settled = true; stop();
+        child = execFile(binary, full, opts, (err, stdout, stderr) => {
+          settled = true;
+          stop();
           const code = err ? (typeof err.code === "number" ? err.code : null) : 0;
           const out = { code, stdout: stdout || Buffer.alloc(0), stderr: (stderr || Buffer.alloc(0)).toString("utf8") };
           if (err && code === null) {
             const msg = err.code === "ENOENT" ? "Git is not installed or not found" : expired ? `Git timed out: git ${args[0]}` : err.message;
-            reject(new GitError(msg, { code: err.code === "ENOENT" ? "ENOENT" : expired ? "TIMEOUT" : null, stderr: out.stderr, args })); return;
+            reject(new GitError(msg, { code: err.code === "ENOENT" ? "ENOENT" : expired ? "TIMEOUT" : null, stderr: out.stderr, args }));
+            return;
           }
-          if (!ok.includes(code)) { reject(new GitError((out.stderr || out.stdout.toString("utf8")).trim() || `git ${args[0]} failed (${code})`, { code, stderr: out.stderr, stdout: out.stdout.toString("utf8"), args })); return; }
+          if (!ok.includes(code)) {
+            const t = out.stdout.toString("utf8");
+            reject(new GitError((out.stderr || t).trim() || `git ${args[0]} failed (${code})`, { code, stderr: out.stderr, stdout: t, args }));
+            return;
+          }
           resolve(out);
         });
-      } catch (err) { reject(new GitError(err.message, { code: err.code || null, args })); return; }
-      if (!settled) stop = awakeDeadline(kill, () => { expired = true; try { child?.kill?.(); } catch { expired = false; } }, clock);
+      } catch (err) {
+        reject(new GitError(err.message, { code: err.code || null, args }));
+        return;
+      }
+      if (!settled) stop = awakeDeadline(limitFor(args, limit), () => { expired = true; try { child?.kill?.(); } catch { expired = false; } }, clock);
       child?.stdin?.on?.("error", () => {});
-      if (input !== null) child?.stdin?.end(input); else child?.stdin?.end();
+      if (input !== null) child?.stdin?.end(input);
+      else child?.stdin?.end();
     });
   }
   const text = async (args, opts) => (await run(args, opts)).stdout.toString("utf8");
@@ -235,11 +301,15 @@ function createGit({ execFile, cwd, binary = "git", env = {}, timeout = 60000, m
   const fields = async (args, opts) => (await text(args, opts)).split("\0").filter(Boolean);
   const chunked = async (args, paths, opts) => { for (const batch of chunksOf(paths)) await run([...args, "--", ...batch], opts); };
   const plain = (file, args) => new Promise(r => {
-    try { execFile(file, args, { cwd, encoding: "utf8", timeout: 10000, windowsHide: true, maxBuffer: 16 * 1048576 }, (e, out) => r(e && !out ? null : String(out || ""))); }
-    catch { r(null); }
+    try {
+      execFile(file, args, { cwd, encoding: "utf8", timeout: 10000, windowsHide: true, maxBuffer: 16 * 1048576 }, (e, out) => r(e && !out ? null : String(out || "")));
+    } catch { r(null); }
   });
   async function running(root = cwd) {
-    if (process.platform === "win32") { const l = await plain("tasklist", ["/FO", "CSV", "/NH"]); return l === null ? null : /^"git(?:-[\w-]+)?\.exe"/im.test(l); }
+    if (process.platform === "win32") {
+      const l = await plain("tasklist", ["/FO", "CSV", "/NH"]);
+      return l === null ? null : /^"git(?:-[\w-]+)?\.exe"/im.test(l);
+    }
     const l = await plain("ps", ["-axo", "pid=,comm="]);
     if (l === null) return null;
     const pids = l.split("\n").map(x => /^\s*(\d+)\s+(.*)$/.exec(x)).filter(m => m && /(?:^|\/)git(?:-[\w-]+)?$/.test(m[2].trim())).map(m => m[1]);
@@ -253,8 +323,16 @@ function createGit({ execFile, cwd, binary = "git", env = {}, timeout = 60000, m
     try { real = fs.realpathSync(root); } catch {}
     return found.some(x => inside(x) || x === real || x.startsWith(`${real}/`));
   }
-  const configEnv = Object.freeze({ GIT_CONFIG_GLOBAL: base.GIT_CONFIG_GLOBAL || "", GIT_CONFIG_NOSYSTEM: base.GIT_CONFIG_NOSYSTEM || "", GIT_CONFIG_NOGLOBAL: base.GIT_CONFIG_NOGLOBAL || "", HOME: base.HOME || "", XDG_CONFIG_HOME: base.XDG_CONFIG_HOME || "" });
+  const configEnv = Object.freeze({
+    GIT_CONFIG_GLOBAL: base.GIT_CONFIG_GLOBAL || "", GIT_CONFIG_NOSYSTEM: base.GIT_CONFIG_NOSYSTEM || "",
+    GIT_CONFIG_NOGLOBAL: base.GIT_CONFIG_NOGLOBAL || "", HOME: base.HOME || "", XDG_CONFIG_HOME: base.XDG_CONFIG_HOME || "",
+  });
   return { run, text, trimmed, fields, chunked, running, cwd, binary, configEnv };
 }
 
-module.exports = { createGit, classify, GitError, mutating, MUTATING_TIMEOUT_MS, MAINTENANCE_TIMEOUT_MS, TIMEOUT_TICK_MS, SLEEP_JUMP_MS, BLOB_BATCH_BYTES, chunksOf, readHeadOidSync, catCheck, catBatch, catBlobs, lsTreeBlobs, lsTreeNames, parseStatus, ensureWrite, copyFileSafe, gitShow, isAncestor, revParseHead };
+module.exports = {
+  createGit, classify, GitError, mutating, loginOf, NOREPLY, OID_RE, UNSAFE, isObj, lf,
+  MUTATING_TIMEOUT_MS, MAINTENANCE_TIMEOUT_MS, TIMEOUT_TICK_MS, SLEEP_JUMP_MS, BLOB_BATCH_BYTES,
+  chunksOf, readHeadOidSync, catCheck, catBatch, catBlobs, lsTreeBlobs, lsTreeNames,
+  parseStatus, ensureWrite, copyFileSafe, gitShow, isAncestor, revParseHead,
+};

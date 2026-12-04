@@ -33,19 +33,17 @@ Module._load = function patchedLoad(request, parent, isMain) {
   return origLoad.call(this, request, parent, isMain);
 };
 
-const { SyncEngine } = require("../src/engine");
+const { SyncEngine, kindOf, isProtectedDir, hasEnvMarker, companionLocked } = require("../src/engine");
 const { createGit, MUTATING_TIMEOUT_MS, MAINTENANCE_TIMEOUT_MS } = require("../src/git");
 const trust = require("../src/trust");
 const policy = require("../src/config-policy");
 const protection = require("../src/protection");
 const guard = require("../src/access-guard");
 const { mergeFile, mergeFrontMatter } = require("../src/merge");
-const { ConflictStore } = require("../src/conflicts");
-const { renderConflictCard } = require("../src/conflict-card");
+const { ConflictStore, renderConflictCard } = require("../src/conflicts");
 const { LayoutSync, hasGhostLeaf } = require("../src/layout-sync");
 const { ConfigSync } = require("../src/config-sync");
 const { restoreLeaves, cancelRestoreLeaves, restoringLeaves } = require("../src/config-apply");
-const { kindOf, isProtectedDir, hasEnvMarker, companionLocked } = require("../src/private-sort");
 const SyncPlugin = require("../src/plugin");
 const props = require("../../orbit-collab-core/properties");
 const reviewStateMod = require("../../orbit-collab-core/review-state");
