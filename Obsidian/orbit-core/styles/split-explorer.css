@@ -98,8 +98,8 @@
     margin-inline-start: calc(-1 * var(--size-4-2)); padding-inline-start: var(--size-4-2); overflow: hidden;
   }
   & .split-explorer-switcher {
-    display: flex; flex: 1 1 auto; flex-wrap: nowrap; align-items: center; gap: 2px; min-width: 0; overflow: auto hidden;
-    scrollbar-width: none;
+    display: flex; flex: 1 1 auto; flex-wrap: nowrap; align-items: center; gap: 2px; min-width: 0;
+    overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
     &::-webkit-scrollbar { display: none; }
     &.has-overflow-left, &.has-overflow-right {
       -webkit-mask-image: var(--m);
@@ -116,7 +116,7 @@
     padding-inline-start: var(--size-2-2); border-inline-start: var(--border-width) solid var(--orbit-ui-border);
   }
   & .clickable-icon {
-    flex: none; width: 26px; min-width: 26px; height: 26px; padding: 5px; box-sizing: border-box;
+    flex: 0 0 auto; width: 26px; min-width: 26px; height: 26px; padding: 5px; box-sizing: border-box;
     --icon-size: var(--icon-s, 16px); --icon-stroke: var(--icon-s-stroke-width, 1.75px);
     & svg { flex: none; width: var(--icon-size, 16px); height: var(--icon-size, 16px); }
   }
@@ -181,7 +181,9 @@
 }
 body.split-explorer-unified .mod-left-split {
   & .split-explorer-unified-hidden { display: none !important; }
-  & :is(.split-explorer-unified-above, .split-explorer-unified-hidden, .workspace-tabs:has(+ .split-explorer-unified-hidden)) > .workspace-leaf-resize-handle {
+  & .split-explorer-unified-above > .workspace-leaf-resize-handle,
+  & .split-explorer-unified-hidden > .workspace-leaf-resize-handle,
+  & .workspace-tabs:has(+ .split-explorer-unified-hidden) > .workspace-leaf-resize-handle {
     display: none;
   }
 }
