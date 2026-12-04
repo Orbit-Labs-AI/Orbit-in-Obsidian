@@ -2,44 +2,28 @@
 const { place, PLACES } = require("../../../core/store-layout");
 const { language } = require("../../../../orbit-core/runtime/i18n");
 
-const below = key => PLACES[key].slice(PLACES.root.length + 1);
-const name = key => PLACES[key].split("/").at(-1);
+const below = k => PLACES[k].slice(PLACES.root.length + 1);
+const name = k => PLACES[k].split("/").at(-1);
 
-function chinese() {
-  return `# Orbit
+const DATA_ITEMS = Object.freeze([
+  ["scope", "读取复选框的文件夹，改过默认设置后才有。", "the folders read for checkboxes, created once you customize the default."],
+  ["tasksDb", "结构化任务数据库，按月按设备存储。", "structured task records stored by month and device."],
+  ["choices", "选择记录与方案日志。", "personal choice records and options log."],
+  ["comments", "文档批注记录，按月存储。", "document comment records stored by month."],
+  ["publications", "已发布到 GitHub 仓库的页面记录。", "records of pages published to GitHub repositories."],
+  ["attachments", "自动维护的附件注册清单。", "auto-maintained vault attachment registry."],
+  ["history", "任务改动历史，每台设备每月一个文件。", "task change history, one file per device and month."],
+  ["explorer", "Orbit Split View 移动与撤销历史。", "Orbit Split View move and undo history."],
+  ["state", "跨设备状态：提醒回执、已读标记、稍后提醒和白板位置。", "cross-device state: reminder receipts, read marks, snoozes and whiteboard positions."],
+]);
 
-Orbit 插件在这个库里保存的内容都在这个文件夹里。
-
-- \`${below("tasks")}\`：任务清单。请在 Orbit Board 里编辑任务。这个文件可以移动或改名，Orbit 按它的属性 \`orbit_kind: tasks\` 找到它。
-- \`已完成任务 <年份> Q<季度>.md\`：一个季度里关闭的任务，从任务清单移到这里。
-- \`${below("canvases")}/\`：从 Orbit Board 导出的画布，第一次导出时创建。
-- \`${below("data")}/\`：只给插件读写的数据，请不要手动修改。
-  - \`${name("scope")}\`：读取复选框的文件夹，改过默认设置后才有。
-  - \`${name("history")}/\`：任务的改动记录，每台设备每月一个文件。
-  - \`${name("explorer")}/\`：Orbit Split View 的改动记录，每台设备每月一个文件。
-  - \`${name("state")}/\`：在你的其他设备上也要用到的状态：提醒回执、已读标记、稍后提醒、上次查看动态的时间和白板位置。每台设备只写自己的文件。
-- \`${below("marker")}\`：标明这个文件夹是 Orbit 的存储。
-`;
+function storeReadme() {
+  const en = language() === "en";
+  const rows = DATA_ITEMS.map(([k, zh, enDesc]) => `  - \`${name(k)}${PLACES[k].endsWith(".json") ? "" : "/"}\`${en ? ": " : "："}${en ? enDesc : zh}`).join("\n");
+  if (en) {
+    return `# Orbit\n\nThe Orbit plugins keep everything they store in this vault in this folder.\n\n- \`${below("tasks")}\`: legacy task list imported into the task store when present.\n- \`${below("projects")}\`: GitHub repository bindings for Orbit Projects.\n- \`${below("canvases")}/\`: canvases exported from Orbit Board.\n- \`${below("data")}/\`: plugin-managed data. Do not edit by hand.\n${rows}\n- \`${below("marker")}\`: marks this folder as Orbit's store.\n`;
+  }
+  return `# Orbit\n\nOrbit 插件在这个库里保存的内容都在这个文件夹里。\n\n- \`${below("tasks")}\`：旧版任务清单，存在时自动导入任务库。\n- \`${below("projects")}\`：Orbit Projects 的 GitHub 仓库绑定配置。\n- \`${below("canvases")}/\`：从 Orbit Board 导出的画布。\n- \`${below("data")}/\`：插件读写的数据，请不要手动修改。\n${rows}\n- \`${below("marker")}\`：标明这个文件夹是 Orbit 的存储。\n`;
 }
-
-function english() {
-  return `# Orbit
-
-The Orbit plugins keep everything they store in this vault in this folder.
-
-- \`${below("tasks")}\`: the task list. Edit tasks in Orbit Board. You may move or rename this file: Orbit finds it by its property \`orbit_kind: tasks\`.
-- \`已完成任务 <year> Q<quarter>.md\`: the tasks closed in a quarter, moved here out of the task list.
-- \`${below("canvases")}/\`: canvases exported from Orbit Board, created on the first export.
-- \`${below("data")}/\`: data that only the plugins read and write. Do not edit it by hand.
-  - \`${name("scope")}\`: the folders that are read for checkboxes, there only once you changed the default.
-  - \`${name("history")}/\`: changes to tasks, one file per device and month.
-  - \`${name("explorer")}/\`: Orbit Split View's change history, one file per device and month.
-  - \`${name("state")}/\`: what follows you to your other devices: reminder receipts, read marks, snoozes, your last visit of the activity view and whiteboard positions. Each device writes only its own files.
-- \`${below("marker")}\`: marks this folder as Orbit's store.
-`;
-}
-
-function storeReadme() { return language() === "en" ? english() : chinese(); }
 const readmeFolders = () => [place("root")];
-
 module.exports = { storeReadme, readmeFolders };

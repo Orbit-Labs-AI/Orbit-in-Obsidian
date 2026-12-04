@@ -144,4 +144,51 @@ describe("the comment interface of Orbit in Obsidian Personal (the core's commen
     plugin.disposed = true;
     assert.equal(adapter.service(), null);
   });
+
+  it("refreshes and follows rewritten paragraphs through registered history source (BUG-282)", async () => {
+    const { app, plugin, ui } = await setup();
+    const { blobId } = require("../../orbit-core/collab/comment-origin.js");
+    const { registerHistorySource } = require("../../orbit-core/collab/history-source.js");
+    const orig = "# Plan\n\nThe quick brown fox jumps over the lazy dog.\n\nEnd.\n";
+    const mid = "# Plan\n\nThe quick brown fox leaps over the sleepy dog.\n\nEnd.\n";
+    const now = "# Plan\n\nA quick brown fox leaps over the sleepy old dog today.\n\nEnd.\n";
+    app.put(NOTE, orig);
+    const thread = await plugin.commentService.request("comment.post", {
+      path: NOTE,
+      selector: { quote: "The quick brown fox jumps over the lazy dog." },
+      text: "Track this paragraph",
+      agent: AGENT,
+    });
+    const unreg = registerHistorySource(app, {
+      async versions(path, query, opts = {}) {
+        if (path !== NOTE) return null;
+        if (opts.after === "git:c2") return { base: { id: "git:c0" }, start: { id: "git:c2", text: now }, versions: [], more: false, total: 2 };
+        return {
+          base: { id: "git:c0", text: orig, nearest: false },
+          start: null,
+          versions: [
+            { id: "git:c1", text: mid, at: "2026-12-02T00:00:00Z" },
+            { id: "git:c2", text: now, at: "2026-12-03T00:00:00Z" },
+          ],
+          more: false,
+          total: 2,
+          blob: blobId(orig),
+        };
+      },
+    });
+    try {
+      app.put(NOTE, now);
+      await ui.refresh();
+      await plugin.commentService.follower.idle();
+      await ui.refresh();
+      const loc = ui.location(thread.id);
+      assert.ok(loc.status === "attached" || loc.status === "moved", `expected attached/moved, got ${loc.status}`);
+      assert.equal(loc.follow?.state, "followed");
+      assert.equal(loc.follow?.changed, true);
+      assert.equal(now.slice(loc.from, loc.to), "A quick brown fox leaps over the sleepy old dog today.");
+    } finally {
+      unreg();
+      ui.dispose();
+    }
+  });
 });

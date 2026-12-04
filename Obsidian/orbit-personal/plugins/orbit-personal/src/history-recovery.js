@@ -1,72 +1,56 @@
 "use strict";
-
 const { computeChanges } = require("../../../../orbit-core/collab/changes");
 const { normalize } = require("../../../../orbit-core/collab/excerpt");
 const { TextCache } = require("./history-cache");
 
-const RECOVERY = "recovery";
-const STORE = "backups", INDEX = "path", TEXT_MAX = 1048576;
-
+const RECOVERY = "recovery", STORE = "backups", INDEX = "path", TEXT_MAX = 1048576;
 const recoveryId = (ts, order) => `recovery:${ts}${order ? `.${order}` : ""}`;
-
+const utf8Bytes = text => Buffer.byteLength(String(text || ""), "utf8");
 function fingerprint(text) {
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < text.length; index++) { hash ^= text.charCodeAt(index); hash = Math.imul(hash, 0x01000193) >>> 0; }
-  return `${text.length}:${hash.toString(16)}`;
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  return `${text.length}:${h.toString(16)}`;
 }
-
 function recoveryPlugin(app) {
   const plugins = app?.internalPlugins;
   if (typeof plugins?.getEnabledPluginById !== "function") return { state: "absent" };
   let recovery = null;
   try { recovery = plugins.getEnabledPluginById("file-recovery"); } catch { recovery = null; }
   if (!recovery) return { state: "absent" };
-  const db = recovery.db;
-  if (!db) return { state: "unavailable" };
-  if (typeof db.transaction !== "function") return { state: "unsupported" };
-  return { state: "ok", db };
+  if (!recovery.db) return { state: "unavailable" };
+  return typeof recovery.db.transaction === "function" ? { state: "ok", db: recovery.db } : { state: "unsupported" };
 }
-
 function readIndex(db, mode = "readonly") {
-  const transaction = db.transaction(STORE, mode), store = transaction?.store, index = typeof store?.index === "function" ? store.index(INDEX) : null;
+  const store = db.transaction(STORE, mode)?.store, index = typeof store?.index === "function" ? store.index(INDEX) : null;
   if (!index || (typeof index.openCursor !== "function" && typeof index.getAll !== "function")) throw Object.assign(new Error("File recovery's store changed."), { code: "ORBIT_RECOVERY_UNSUPPORTED" });
   return { store, index };
 }
-
-function snapshotCommits(snapshots) {
-  return snapshots.map((snapshot, order) => ({ sha: snapshot.id, parents: order ? [snapshots[order - 1].id] : [], at: snapshot.ts, login: RECOVERY, message: "",
-    paths: [{ status: order ? "M" : "A", path: snapshot.path, oldPath: order ? snapshot.path : "" }] }));
-}
+const snapshotCommits = list => list.map((s, i) => ({ sha: s.id, parents: i ? [list[i - 1].id] : [], at: s.ts, login: RECOVERY, message: "", paths: [{ status: i ? "M" : "A", path: s.path, oldPath: i ? s.path : "" }] }));
 
 class RecoverySource {
-  constructor(app) { this.app = app; this.keys = new Map(); this.texts = new TextCache(); this.reading = new Map(); this.disposed = false; }
+  constructor(app) { Object.assign(this, { app, keys: new Map(), texts: new TextCache(), reading: new Map(), disposed: false }); }
   async snapshots(db, path) {
     const { index } = readIndex(db), found = [];
-    const add = (key, value) => {
-      if (!value || typeof value.data !== "string" || !Number.isFinite(value.ts) || value.path !== path) return;
-      found.push({ key, ts: value.ts, path, print: fingerprint(value.data), large: value.data.length > TEXT_MAX });
+    const add = (key, v) => {
+      if (!v || typeof v.data !== "string" || !Number.isFinite(v.ts) || v.path !== path) return;
+      found.push({ key, ts: v.ts, path, print: fingerprint(v.data), large: utf8Bytes(v.data) > TEXT_MAX });
     };
-    if (typeof index.openCursor === "function") {
-      for (let cursor = await index.openCursor(path); cursor && !this.disposed; cursor = await cursor.continue()) add(cursor.primaryKey, cursor.value);
-    } else {
-      for (const value of await index.getAll(path)) add(null, value);
-    }
+    if (typeof index.openCursor === "function") { for (let c = await index.openCursor(path); c && !this.disposed; c = await c.continue()) add(c.primaryKey, c.value); }
+    else for (const v of await index.getAll(path)) add(null, v);
     found.sort((a, b) => a.ts - b.ts);
-    const kept = [];
-    for (const snapshot of found) if (!kept.length || kept.at(-1).print !== snapshot.print) kept.push(snapshot);
-    const seen = new Map();
-    for (const snapshot of kept) { const order = seen.get(snapshot.ts) || 0; seen.set(snapshot.ts, order + 1); snapshot.id = recoveryId(snapshot.ts, order); }
+    const kept = [], seen = new Map();
+    for (const s of found) if (!kept.length || kept.at(-1).print !== s.print) kept.push(s);
+    for (const s of kept) { const n = seen.get(s.ts) || 0; seen.set(s.ts, n + 1); s.id = recoveryId(s.ts, n); }
     return kept;
   }
   async history(path, limit) {
     const found = recoveryPlugin(this.app);
     if (found.state !== "ok") return { changes: [], full: false, revision: "", state: found.state };
-    let snapshots;
-    try { snapshots = await this.snapshots(found.db, path); } catch (error) { return { changes: [], full: false, revision: "", state: error?.code === "ORBIT_RECOVERY_UNSUPPORTED" ? "unsupported" : "failed" }; }
-    const recent = snapshots.slice(-limit);
-    for (const snapshot of recent) this.keys.set(snapshot.id, snapshot);
-    const changes = computeChanges(snapshotCommits(recent), path).map(change => ({ ...change, editor: RECOVERY }));
-    return { changes, full: snapshots.length > limit, revision: recent.at(-1)?.id || "", state: "ok" };
+    let list;
+    try { list = await this.snapshots(found.db, path); } catch (error) { return { changes: [], full: false, revision: "", state: error?.code === "ORBIT_RECOVERY_UNSUPPORTED" ? "unsupported" : "failed" }; }
+    const recent = list.slice(-limit);
+    for (const s of recent) this.keys.set(s.id, s);
+    return { changes: computeChanges(snapshotCommits(recent), path).map(c => ({ ...c, editor: RECOVERY })), full: list.length > limit, revision: recent.at(-1)?.id || "", state: "ok" };
   }
   text(id) {
     const cached = this.texts.get(id);
@@ -75,19 +59,18 @@ class RecoverySource {
     return this.reading.get(id);
   }
   async fetch(id) {
-    const snapshot = this.keys.get(id), found = recoveryPlugin(this.app);
-    if (!snapshot || found.state !== "ok") return { missing: true };
-    if (snapshot.large) return { tooLarge: true };
+    const s = this.keys.get(id), found = recoveryPlugin(this.app);
+    if (!s || found.state !== "ok") return { missing: true };
+    if (s.large) return { tooLarge: true };
     try {
       const { store, index } = readIndex(found.db);
-      let value = null;
-      if (snapshot.key !== null && typeof store.get === "function") value = await store.get(snapshot.key);
-      else value = (await index.getAll(snapshot.path)).find(item => item?.ts === snapshot.ts && typeof item.data === "string" && fingerprint(item.data) === snapshot.print) || null;
-      if (!value || typeof value.data !== "string" || fingerprint(value.data) !== snapshot.print) return { missing: true };
-      return this.texts.set(id, { text: normalize(value.data) });
+      const v = s.key !== null && typeof store.get === "function"
+        ? await store.get(s.key)
+        : (await index.getAll(s.path)).find(x => x?.ts === s.ts && typeof x.data === "string" && fingerprint(x.data) === s.print) || null;
+      if (!v || typeof v.data !== "string" || fingerprint(v.data) !== s.print) return { missing: true };
+      return this.texts.set(id, { text: normalize(v.data) });
     } catch { return { missing: true }; }
   }
   dispose() { this.disposed = true; this.keys.clear(); this.texts.clear(); this.reading.clear(); }
 }
-
 module.exports = { RecoverySource, RECOVERY, recoveryId, recoveryPlugin, snapshotCommits, fingerprint };

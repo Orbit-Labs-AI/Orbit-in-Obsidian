@@ -1,5 +1,4 @@
 "use strict";
-
 const { CommentsCorePlugin } = require("../../../../orbit-core/comments/plugin-core");
 const { discussionTopics } = require("../../../../orbit-core/comments/comment-topics");
 const { digest } = require("../../../../orbit-core/markdown/markdown");
@@ -13,86 +12,85 @@ const { PERSON, coded } = require("./comment-store");
 const EVENT = "orbit-personal:comments";
 const TEXT_FIELDS = Object.freeze(["text", "deleted"]);
 const sameHeads = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && [...a].sort().join("\0") === [...b].sort().join("\0");
-const conflictsOf = record => Object.keys(record?.conflicts || {});
-const commentable = path => typeof path === "string" && commentPath(path) && !inStore(path);
-const captureKey = anchor => anchor && typeof anchor === "object" ? [anchor.path, anchor.kind, anchor.from, anchor.to, anchor.textHash, anchor.documentHash].join("|") : "";
+const conflictsOf = r => Object.keys(r?.conflicts || {});
+const commentable = p => typeof p === "string" && commentPath(p) && !inStore(p);
+const captureKey = a => a && typeof a === "object" ? [a.path, a.kind, a.from, a.to, a.textHash, a.documentHash].join("|") : "";
+const locSig = e => e ? `${e.status}|${e.path}|${e.from}|${e.to}|${e.documentHash}|${e.line}|${e.lastLine}|${e.follow?.state || ""}|${e.follow?.changed ? 1 : 0}` : "";
 
 class CommentInterface {
   constructor(plugin) {
-    this.plugin = plugin; this.app = plugin.app; this.version = 1;
-    this.locations = new Map(); this.pathTopics = new Map(); this.documents = new Map(); this.reading = new Map(); this.captures = new Map();
-    this.locationsVersion = 0; this.running = null; this.pending = false; this.timer = null; this.started = false; this.disposed = false;
+    Object.assign(this, {
+      plugin, app: plugin.app, version: 1, locations: new Map(), pathTopics: new Map(), documents: new Map(),
+      reading: new Map(), captures: new Map(), dirtyPaths: null, locationsVersion: 0, running: null, pending: false, timer: null, started: false, disposed: false,
+    });
   }
   get service() { return this.plugin.commentService || null; }
   get store() { return this.service?.store || null; }
   healthy() { return !this.disposed && Boolean(this.service?.healthy()); }
   api() {
-    if (!this.apiObject) this.apiObject = Object.freeze({
-      version: 1,
-      getActor: () => PERSON,
-      getMembers: () => [{ id: PERSON, label: t("You") }],
+    return (this.apiObject ||= Object.freeze({
+      version: 1, getActor: () => PERSON, getMembers: () => [{ id: PERSON, label: t("You") }],
       get: (kind, id) => kind === "comment" ? this.store?.get(id) || null : null,
       list: kind => kind === "comment" ? this.store?.list() || [] : [],
-      comments: this,
-      refresh: () => this.refresh(),
-      errors: () => [],
-    });
-    return this.apiObject;
+      comments: this, refresh: () => this.refresh(), errors: () => [],
+    }));
   }
   start() {
     if (this.started || this.disposed) return;
     this.started = true;
     const { vault, workspace } = this.app, plugin = this.plugin;
-    plugin.registerEvent(vault.on("modify", file => this.touched(file?.path)));
-    plugin.registerEvent(vault.on("rename", (file, oldPath) => { if (this.documents.delete(oldPath)) this.bump(); this.touched(file?.path); this.schedule(); }));
-    plugin.registerEvent(vault.on("delete", file => { if (this.documents.delete(file?.path)) this.bump(); this.schedule(); }));
-    plugin.registerEvent(vault.on("create", file => this.created(file?.path)));
-    plugin.registerEvent(workspace.on("file-open", file => { if (file?.path) void this.readDocument(file.path); }));
-    this.unsubscribe = this.service.subscribe(detail => { if (!detail?.locations) this.schedule(0); });
-    for (const leaf of workspace.getLeavesOfType?.("markdown") || []) { const path = leaf.view?.file?.path; if (path) void this.readDocument(path); }
+    plugin.registerEvent(vault.on("modify", f => this.touched(f?.path)));
+    plugin.registerEvent(vault.on("rename", (f, old) => { if (this.documents.delete(old)) this.bump(); this.touched(f?.path); this.schedule(); }));
+    plugin.registerEvent(vault.on("delete", f => { if (this.documents.delete(f?.path)) this.bump(); this.schedule(); }));
+    plugin.registerEvent(vault.on("create", f => this.created(f?.path)));
+    plugin.registerEvent(workspace.on("file-open", f => { if (f?.path) void this.readDocument(f.path); }));
+    this.unsubscribe = this.service.subscribe(d => { if (!d?.locations) this.schedule(0); });
+    for (const leaf of workspace.getLeavesOfType?.("markdown") || []) { const p = leaf.view?.file?.path; if (p) void this.readDocument(p); }
     this.schedule(0);
   }
   dispose() { this.disposed = true; clearTimeout(this.timer); this.unsubscribe?.(); this.captures.clear(); }
   bump() { this.locationsVersion++; if (!this.disposed) this.app.workspace.trigger(EVENT, { locations: true }); }
-  schedule(delay = 150) {
+  schedule(delay = 150, path = "") {
     if (this.disposed) return;
+    if (path) { if (this.dirtyPaths) this.dirtyPaths.add(path); }
+    else this.dirtyPaths = null;
     clearTimeout(this.timer);
-    this.timer = setTimeout(() => { this.timer = null; void this.refresh().catch(error => this.plugin.logger?.warn?.("comments.locations-failed", { error: error?.name || "Error" })); }, delay);
+    this.timer = setTimeout(() => { this.timer = null; void this.refresh().catch(e => this.plugin.logger?.warn?.("comments.locations-failed", { error: e?.name || "Error" })); }, delay);
   }
-  created(path) {
-    if (!commentable(path) || !this.service?.roots().some(root => this.service.onPath(root, path))) return false;
-    void this.readDocument(path);
-    this.schedule(0);
+  created(p) {
+    if (!commentable(p) || !this.service?.roots().some(r => this.service.onPath(r, p))) return false;
+    void this.readDocument(p);
+    this.schedule(0, p);
     return true;
   }
-  touched(path) {
-    if (!commentable(path)) return;
-    if (this.documents.has(path)) void this.readDocument(path);
-    if (this.pathTopics.has(path)) this.schedule();
+  touched(p) {
+    if (!commentable(p)) return;
+    if (this.documents.has(p)) void this.readDocument(p);
+    if (this.pathTopics.has(p)) { if (!this.dirtyPaths) this.dirtyPaths = new Set(); this.schedule(150, p); }
   }
-  document(path) {
-    if (!this.healthy() || !commentable(path)) return null;
-    const known = this.documents.get(path);
-    if (!known) void this.readDocument(path);
+  document(p) {
+    if (!this.healthy() || !commentable(p)) return null;
+    const known = this.documents.get(p);
+    if (!known) void this.readDocument(p);
     return known || null;
   }
-  async readDocument(path) {
-    if (!commentable(path)) return null;
-    if (this.reading.has(path)) return this.reading.get(path);
+  async readDocument(p) {
+    if (!commentable(p)) return null;
+    if (this.reading.has(p)) return this.reading.get(p);
     const task = (async () => {
-      const raw = await this.service?.rawOf(path);
+      const raw = await this.service?.rawOf(p);
       if (this.disposed) return null;
-      if (typeof raw !== "string") { if (this.documents.delete(path)) this.bump(); return null; }
-      return this.remember(path, raw, true);
-    })().finally(() => this.reading.delete(path));
-    this.reading.set(path, task);
+      if (typeof raw !== "string") { if (this.documents.delete(p)) this.bump(); return null; }
+      return this.remember(p, raw, true);
+    })().finally(() => this.reading.delete(p));
+    this.reading.set(p, task);
     return task;
   }
-  remember(path, raw, announce) {
-    const documentHash = digest(raw), known = this.documents.get(path);
+  remember(p, raw, announce) {
+    const documentHash = digest(raw), known = this.documents.get(p);
     if (known?.documentHash === documentHash) return known;
-    const doc = Object.freeze({ path, documentHash, documentKey: "" });
-    this.documents.set(path, doc);
+    const doc = Object.freeze({ path: p, documentHash, documentKey: "" });
+    this.documents.set(p, doc);
     if (announce) this.bump();
     return doc;
   }
@@ -102,26 +100,39 @@ class CommentInterface {
     const root = this.service?.rootOf(id);
     return root ? { status: "pending", path: this.service.pathOf(root) } : { status: "detached" };
   }
-  topicsOn(path) { return [...(this.pathTopics.get(path) || [])]; }
-  async refresh() {
+  topicsOn(p) { return [...(this.pathTopics.get(p) || [])]; }
+  async refresh(options = {}) {
+    if (options?.scan) this.dirtyPaths = null;
     if (this.running) { this.pending = true; return this.running; }
     this.running = (async () => {
       do {
         this.pending = false;
         if (!this.healthy()) return;
-        const next = new Map(), byPath = new Map(), texts = new Map();
+        const partial = this.dirtyPaths && this.locations.size ? new Set(this.dirtyPaths) : null;
+        this.dirtyPaths = null;
+        const next = partial ? new Map(this.locations) : new Map();
+        const byPath = partial ? new Map([...this.pathTopics].map(([k, v]) => [k, new Set(v)])) : new Map();
+        if (partial) for (const p of partial) byPath.delete(p);
+        const texts = new Map();
+        let changed = false;
         for (const root of this.service.roots()) {
           if (this.disposed) return;
-          const path = this.service.pathOf(root);
-          if (!texts.has(path)) texts.set(path, await this.service.rawOf(path));
-          const raw = texts.get(path), { location, mode } = this.service.locate(root, raw);
-          next.set(root.id, Object.freeze({ ...location, path, mode, documentHash: typeof raw === "string" ? digest(raw) : "", deleted: typeof raw !== "string" }));
-          if (typeof raw === "string") { if (!byPath.has(path)) byPath.set(path, new Set()); byPath.get(path).add(root.id); }
+          const p = this.service.pathOf(root);
+          if (partial && !partial.has(p) && this.locations.has(root.id)) continue;
+          if (!texts.has(p)) texts.set(p, await this.service.rawOf(p));
+          const raw = texts.get(p), { location, mode } = await this.service.resolveLocation(root, p, raw);
+          const entry = Object.freeze({ ...location, path: p, mode, documentHash: typeof raw === "string" ? digest(raw) : "", deleted: typeof raw !== "string" });
+          if (locSig(entry) !== locSig(this.locations.get(root.id))) changed = true;
+          next.set(root.id, entry);
+          if (typeof raw === "string") { if (!byPath.has(p)) byPath.set(p, new Set()); byPath.get(p).add(root.id); }
         }
-        let changed = false;
-        for (const [path, raw] of texts) if (typeof raw === "string" && commentable(path)) { const before = this.documents.get(path); if (this.remember(path, raw, false) !== before) changed = true; }
-        const signature = map => JSON.stringify([...map].map(([id, entry]) => [id, entry.status, entry.path, entry.from, entry.to, entry.documentHash, entry.line, entry.lastLine]));
-        changed ||= signature(next) !== signature(this.locations) || JSON.stringify([...byPath].map(([path, ids]) => [path, [...ids].sort()])) !== JSON.stringify([...this.pathTopics].map(([path, ids]) => [path, [...ids].sort()]));
+        if (!partial && next.size !== this.locations.size) changed = true;
+        for (const [p, raw] of texts) if (typeof raw === "string" && commentable(p)) { const prev = this.documents.get(p); if (this.remember(p, raw, false) !== prev) changed = true; }
+        if (!changed && byPath.size !== this.pathTopics.size) changed = true;
+        if (!changed) for (const [p, ids] of byPath) {
+          const prev = this.pathTopics.get(p);
+          if (!prev || prev.size !== ids.size || [...ids].some(id => !prev.has(id))) { changed = true; break; }
+        }
         this.locations = next; this.pathTopics = byPath;
         if (changed) this.bump();
       } while (this.pending && !this.disposed);
@@ -130,13 +141,12 @@ class CommentInterface {
   }
   query(filters = {}) {
     if (!this.healthy()) return [];
-    const path = typeof filters?.path === "string" ? filters.path : "", text = typeof filters?.text === "string" ? filters.text : "";
-    return discussionTopics({ comments: this.store.list(), actor: PERSON, members: [], location: id => this.location(id), archived: () => false, hidden: () => null, admins: [] }, { path, text });
+    return discussionTopics({ comments: this.store.list(), actor: PERSON, members: [], location: id => this.location(id), archived: () => false, hidden: () => null, admins: [] },
+      { path: typeof filters?.path === "string" ? filters.path : "", text: typeof filters?.text === "string" ? filters.text : "" });
   }
   rootFor(id) {
     const root = this.service?.rootOf(id);
-    if (!root || conflictsOf(root).some(field => !TEXT_FIELDS.includes(field))) return null;
-    return root;
+    return !root || conflictsOf(root).some(f => !TEXT_FIELDS.includes(f)) ? null : root;
   }
   revision(kind, id) {
     const root = kind === "document" ? this.rootFor(id) : null;
@@ -145,6 +155,7 @@ class CommentInterface {
     return { expectedTopicHeads: [...root.heads], ...(doc ? { expectedSourceHash: doc.documentHash } : {}) };
   }
   canWrite(kind, id) { return kind === "document" && this.healthy() && Boolean(this.rootFor(id)); }
+  canChangeRange(id) { return this.healthy() && Boolean(this.rootFor(id)); }
   async capture({ path, expectedHash, from = 0, to = 0, mode = "text" } = {}) {
     const file = this.healthy() && commentable(path) ? this.service.page(path) : null;
     if (!file) throw new Error("Save and reindex the document before capturing a comment.");
@@ -161,10 +172,10 @@ class CommentInterface {
     return anchor;
   }
   async originFor(root) {
-    const raw = await this.service.rawOf(this.service.pathOf(root));
+    const p = this.service.pathOf(root), raw = await this.service.rawOf(p);
     if (typeof raw !== "string") return null;
     if (root.values.anchor.kind === "document") return captureOrigin(raw, { state: "document" });
-    const { location } = this.service.locate(root, raw);
+    const { location } = await this.service.resolveLocation(root, p, raw);
     return location.status === "attached" && location.to > location.from ? captureOrigin(raw, { state: "range", from: location.from, to: location.to })
       : captureOrigin(raw, { state: "detached", line: Number.isInteger(location.lastLine) ? location.lastLine : 0 });
   }
@@ -200,14 +211,14 @@ class CommentInterface {
     const record = this.store?.get(id);
     if (!record || !Array.isArray(expectedHeads)) throw new Error("Query the comment and provide expectedHeads.");
     if (!sameHeads(record.heads, expectedHeads)) throw coded("This comment changed. Read the thread again.", "CONFLICT");
-    const change = Object.fromEntries(Object.entries(patch).filter(([key, value]) => record.values[key] !== value || Object.hasOwn(record.conflicts || {}, key)));
+    const change = Object.fromEntries(Object.entries(patch).filter(([k, v]) => record.values[k] !== v || Object.hasOwn(record.conflicts || {}, k)));
     if (Object.keys(change).length) await this.store.append(id, { ...change, authors: [PERSON] }, { parents: record.heads });
     this.schedule(0);
     return { id };
   }
   async edit(id, patch, options = {}) {
     const keys = Object.keys(patch || {});
-    if (!keys.length || keys.some(key => !TEXT_FIELDS.includes(key))) throw new Error("Comment edits support text and deleted only.");
+    if (!keys.length || keys.some(k => !TEXT_FIELDS.includes(k))) throw new Error("Comment edits support text and deleted only.");
     if (Object.hasOwn(patch, "text") && (typeof patch.text !== "string" || !patch.text.trim())) throw new Error("Write the comment's text.");
     if (Object.hasOwn(patch, "deleted") && typeof patch.deleted !== "boolean") throw new Error("Comment edits support text and deleted only.");
     return this.write(id, patch, options?.expectedHeads);
@@ -216,40 +227,39 @@ class CommentInterface {
     if (!this.service?.rootOf(id) || typeof resolved !== "boolean" || !Array.isArray(options?.expectedHeads)) throw new Error("Resolve a root comment with explicit expectedHeads.");
     return this.write(id, { resolved }, options.expectedHeads);
   }
-  async remove(id, options = {}) { return this.write(id, { deleted: true }, options?.expectedHeads); }
-  attribution(record) {
-    const values = record?.values;
-    return Array.isArray(values?.authors) && values.authors.length && values.agent ? { authors: values.authors.filter(author => author !== PERSON), agent: values.agent } : null;
+  async reattach(id, anchor, options = {}) {
+    if (!this.service?.rootOf(id)) throw coded("No thread has this ID.", "NOT_FOUND");
+    validateAnchor(anchor);
+    const key = captureKey(anchor), kept = this.captures.get(key);
+    const result = await this.write(id, { anchor, ...(kept?.range ? { range: kept.range } : {}) }, options?.expectedHeads);
+    this.captures.delete(key);
+    return result;
   }
-  threads(filters) { return this.service.threads(filters); }
+  changeRange(id, anchor, options = {}) { return this.reattach(id, anchor, options); }
+  remove(id, options = {}) { return this.write(id, { deleted: true }, options?.expectedHeads); }
+  attribution(record) {
+    const v = record?.values;
+    return Array.isArray(v?.authors) && v.authors.length && v.agent ? { authors: v.authors.filter(a => a !== PERSON), agent: v.agent } : null;
+  }
+  threads(f) { return this.service.threads(f); }
   thread(id) { return this.service.thread(id); }
-  pathThreads(path) { return this.service.pathThreads(path); }
+  pathThreads(p) { return this.service.pathThreads(p); }
   threadsRevision() { return this.service?.threadsRevision() ?? ""; }
 }
 
-function personalAdapter(plugin) {
-  return Object.freeze({
-    edition: "personal",
-    host: "orbit-personal",
-    board: false,
-    purge: false,
-    deviceKey: "orbit-personal-comments-show-resolved",
-    service: () => plugin.disposed || !plugin.commentInterface?.healthy() ? null : plugin.commentInterface.api(),
-    can: () => true,
-    text: key => key === "replying-to" ? "" : undefined,
-    get catalogs() { return [require("../../../../orbit-core/locales/personal/comments-ui")]; },
-    events: Object.freeze({ thread: Object.freeze([EVENT]), sidebar: Object.freeze([EVENT]), posted: Object.freeze([EVENT]), service: Object.freeze([EVENT]), legacy: Object.freeze([EVENT]) }),
-    store: ROOT,
-    hidden: path => !commentable(path),
-    loadSettings: () => ({ ...(plugin.settings?.comments || {}) }),
-    saveSettings: values => plugin.updateSettings({ comments: values }),
-    openHistory: (path, options) => plugin.openHistory(path, options),
-    settingsTab: () => null,
-  });
-}
+const personalAdapter = plugin => Object.freeze({
+  edition: "personal", host: "orbit-personal", board: false, purge: false, deviceKey: "orbit-personal-comments-show-resolved",
+  service: () => plugin.disposed || !plugin.commentInterface?.healthy() ? null : plugin.commentInterface.api(),
+  can: () => true, text: k => k === "replying-to" ? "" : undefined,
+  get catalogs() { return [require("../../../../orbit-core/locales/personal/comments-ui")]; },
+  events: Object.freeze({ thread: Object.freeze([EVENT]), sidebar: Object.freeze([EVENT]), posted: Object.freeze([EVENT]), service: Object.freeze([EVENT]), legacy: Object.freeze([EVENT]) }),
+  store: ROOT, hidden: p => !commentable(p),
+  loadSettings: () => ({ ...(plugin.settings?.comments || {}) }),
+  saveSettings: values => plugin.updateSettings({ comments: values }),
+  openHistory: (p, o) => plugin.openHistory(p, o), settingsTab: () => null,
+});
 
 class PersonalComments extends CommentsCorePlugin {
   constructor(plugin) { super(plugin.app, plugin.manifest); this.host = plugin; this.adapter = plugin.commentsAdapter || personalAdapter(plugin); }
 }
-
 module.exports = { CommentInterface, PersonalComments, personalAdapter, commentable };

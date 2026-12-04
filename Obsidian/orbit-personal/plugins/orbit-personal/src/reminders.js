@@ -8,122 +8,86 @@ const { ReplicatedState } = require("../../../../orbit-core/storage/account-stat
 const { place } = require("../../../core/store-layout");
 const { WAITING } = require("../../../core/review-state");
 
-const DAY = 86400000;
-const dateKey = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-const titleOf = path => String(path).split("/").at(-1).replace(/\.md$/i, "");
-const NAMESPACE = "personal";
+const DAY = 86400000, NAMESPACE = "personal", SINCE = "review.since:", TOUCH_AFTER = 60 * DAY, LOAD_WAIT_MS = 5000, PENDING = Symbol("pending");
 const RECEIPT = Object.freeze({ shown: "reminder.shown:", acknowledged: "reminder.ack:" });
-const SINCE = "review.since:";
-const TOUCH_AFTER = 60 * DAY, MIGRATE_MAX = 5000, LEGACY_DAYS = 90;
-const LOAD_WAIT_MS = 5000;
-const PENDING = Symbol("pending");
+const dateKey = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const titleOf = p => String(p).split("/").at(-1).replace(/\.md$/i, "");
+const pluginApi = (app, id) => { const api = app.plugins?.plugins?.[id]?.api; return api?.version === 1 ? api : null; };
+const sharedRouter = app => app?.[Symbol.for("orbit.shared.v1")]?.router || null;
 
-function collectReminders({ tasks = [], pages = [], now = new Date() } = {}) {
+function collectReminders({ tasks = [], pages = [], choices = [], now = new Date() } = {}) {
   const today = dateKey(now), soon = new Date(now);
   soon.setDate(soon.getDate() + 3);
   const last = dateKey(soon), rows = [];
-  for (const record of tasks) {
-    const values = record?.values || {};
-    if (record?.nativeKind !== "task" || values.archived || values.status === "done" || values.status === "canceled") continue;
-    const due = typeof values.due === "string" ? values.due : "";
+  for (const r of tasks) {
+    const v = r?.values || {};
+    if (r?.nativeKind !== "task" || v.archived || v.status === "done" || v.status === "canceled") continue;
+    const due = typeof v.due === "string" ? v.due : "";
     if (!due || due > last) continue;
     const reason = due < today ? "Overdue" : "Due soon";
-    rows.push({ id: digest(JSON.stringify(["deadline", record.id, reason, due, today])), kind: "task", targetId: record.id, reason, category: "deadline",
-      title: values.title || t("Untitled"), sourcePath: record.source?.path || values.note || "", due });
+    rows.push({ id: digest(JSON.stringify(["deadline", r.id, reason, due, today])), kind: "task", targetId: r.id, reason, category: "deadline", title: v.title || t("Untitled"), sourcePath: r.source?.path || v.note || "", due });
   }
-  for (const page of pages) {
-    if (typeof page?.path !== "string" || !WAITING.includes(page.state)) continue;
-    rows.push({ id: digest(JSON.stringify(["page-review", page.path, page.state, page.since || 0])), kind: "page", targetId: page.path,
-      reason: page.state === "revised" ? "Revised page waits for review" : "Page waits for review", category: "page-review",
-      title: titleOf(page.path), sourcePath: page.path, due: "", review: page.state });
+  for (const p of pages) {
+    if (typeof p?.path !== "string" || !WAITING.includes(p.state)) continue;
+    rows.push({ id: digest(JSON.stringify(["page-review", p.path, p.state, p.since || 0])), kind: "page", targetId: p.path, reason: p.state === "revised" ? "Revised page waits for review" : "Page waits for review", category: "page-review", title: titleOf(p.path), sourcePath: p.path, due: "", review: p.state });
+  }
+  for (const c of choices) {
+    if (!c || c.deleted || c.status === "archived" || !c.revisitAt || c.revisitAt > last) continue;
+    const reason = c.revisitAt < today ? "Overdue" : "Due soon";
+    rows.push({ id: digest(JSON.stringify(["choice-revisit", c.id, c.revisitAt, today])), kind: "choice", targetId: c.id, reason, category: "choice-revisit", title: c.title || t("Untitled"), sourcePath: c.links?.notes?.[0] || "", due: c.revisitAt });
   }
   return rows;
 }
-
-const pluginApi = (app, id) => { const api = app.plugins?.plugins?.[id]?.api; return api?.version === 1 ? api : null; };
-async function revealPage(app, path, options) {
-  return revealInNote(app, { path }, options);
-}
-async function openTask(app, id) {
+const revealPage = (app, p, opts) => revealInNote(app, { path: p }, opts);
+async function openBoardItem(app, route, method, id) {
+  const router = sharedRouter(app);
+  if (router?.has?.(route)) return router.open(route, { id });
   const board = pluginApi(app, "orbit-board");
-  if (typeof board?.openTask !== "function") throw new Error(t("Enable Orbit Board to open this task."));
-  return board.openTask(id);
+  if (typeof board?.[method] !== "function") throw new Error(t("Enable Orbit Board to open this task."));
+  return board[method](id);
 }
 async function openReminderTarget(app, row, { newLeaf, leaf } = {}, options = undefined) {
   const reveal = options ?? (newLeaf !== undefined || leaf ? { ...(newLeaf !== undefined ? { newLeaf } : {}), ...(leaf ? { leaf } : {}) } : undefined);
   if (row?.kind === "page") return revealPage(app, row.targetId, reveal);
-  if (row?.kind === "task") return openTask(app, row.targetId);
+  if (row?.kind === "task") return openBoardItem(app, "board.openTask", "openTask", row.targetId);
+  if (row?.kind === "choice") return openBoardItem(app, "board.openChoice", "openChoice", row.targetId);
   throw new Error(t("Orbit cannot open this reminder."));
 }
 
 class ReminderService {
   constructor(plugin) {
-    this.plugin = plugin; this.app = plugin.app; this.disposed = false; this.started = false;
-    this.state = { schema: 1, shown: {}, acknowledged: {} }; this.queue = Promise.resolve(); this.modals = new Set();
-    this.store = null; this.storeOpened = false; this.storeReady = false; this.storeLoad = null; this.legacyBlocked = false;
-    this.marks = new Map();
-    this.listedPages = new Set();
-  }
-  get path() { return `${this.app.vault.configDir}/plugins/orbit-personal/reminders.json`; }
-  async readLegacy() {
-    const adapter = this.app.vault.adapter;
-    try {
-      if (!await adapter.exists(this.path)) return;
-      const state = JSON.parse(await adapter.read(this.path));
-      if (state.schema !== 1 || ![state.shown, state.acknowledged].every(map => map && typeof map === "object" && !Array.isArray(map)
-        && Object.entries(map).every(([id, time]) => /^[a-f0-9]{64}$/.test(id) && Number.isFinite(time)))) throw new Error("invalid");
-      this.state = state;
-      this.plugin.setIssue?.("reminder-receipts", null);
-    } catch {
-      this.legacyBlocked = true;
-      this.plugin.setIssue?.("reminder-receipts", new Error(t("Orbit could not read the earlier reminder receipts in {path}; the file is kept as it is.", { path: this.path })));
-    }
+    Object.assign(this, { plugin, app: plugin.app, disposed: false, started: false, modals: new Set(), store: null, storeOpened: false, storeReady: false, storeLoad: null, marks: new Map(), listedPages: new Set(), fallback: { shown: {}, acknowledged: {} } });
   }
   async start() {
     if (this.started || this.disposed) return;
-    await this.readLegacy();
     this.stateStore();
     if (this.storeLoad) {
       let timer;
-      await Promise.race([this.storeLoad, new Promise(resolve => { timer = setTimeout(resolve, LOAD_WAIT_MS); })]);
+      await Promise.race([this.storeLoad, new Promise(r => { timer = setTimeout(r, LOAD_WAIT_MS); })]);
       clearTimeout(timer);
     }
     if (this.disposed) return;
     this.started = true;
-    for (const event of ["orbit-workspace:changed", "orbit-personal:changed", "orbit-reviews:changed"]) this.plugin.registerEvent(this.app.workspace.on(event, () => {
-      for (const modal of this.modals) modal.render();
-      this.schedule();
-    }));
+    for (const ev of ["orbit-workspace:changed", "orbit-personal:changed", "orbit-reviews:changed", "orbit-choices:changed"]) {
+      this.plugin.registerEvent(this.app.workspace.on(ev, () => { for (const m of this.modals) m.render(); this.schedule(); }));
+    }
     this.plugin.registerEvent(this.app.workspace.on("orbit-notify:changed", () => { this.syncVisibility(); this.schedule(); }));
-    const properties = this.app.metadataCache?.on?.("changed", (file, _data, cache) => { if (this.reviewRelevant(file?.path, cache?.frontmatter)) this.schedule(); });
-    if (properties) this.plugin.registerEvent(properties);
-    for (const name of ["delete", "rename"]) this.plugin.registerEvent(this.app.vault.on(name, (file, oldPath) => { if (this.listedPages.has(file?.path) || this.listedPages.has(oldPath)) this.schedule(); }));
     this.plugin.registerInterval(setInterval(() => this.schedule(), 60000));
     this.status = this.plugin.addStatusBarItem();
-    this.status.addClass?.("orbit-personal-reminders"); this.syncVisibility();
-    this.status.setAttribute("role", "button"); this.status.setAttribute("tabindex", "0");
-    this.plugin.registerDomEvent(this.status, "click", () => { void this.show().catch(error => this.failed(error)); });
-    this.plugin.registerDomEvent(this.status, "keydown", event => {
-      if (["Enter", " "].includes(event.key)) { event.preventDefault(); void this.show().catch(error => this.failed(error)); }
-    });
+    this.status.addClass?.("orbit-personal-reminders");
+    this.syncVisibility();
+    this.status.setAttribute("role", "button");
+    this.status.setAttribute("tabindex", "0");
+    const open = () => { void this.show().catch(e => this.plugin.notifyError?.(e)); };
+    this.plugin.registerDomEvent(this.status, "click", open);
+    this.plugin.registerDomEvent(this.status, "keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } });
     this.schedule();
-  }
-  failed(error) {
-    if (typeof this.plugin.notifyError === "function") this.plugin.notifyError(error);
-    else console.error("Orbit reminders", error);
-  }
-  reviewRelevant(path, frontmatter) {
-    return this.listedPages.has(path) || Boolean(frontmatter && (frontmatter.status === "review" || Object.hasOwn(frontmatter, "orbit_review")));
   }
   notifyRunning() {
     const plugins = this.app?.plugins, notify = plugins?.plugins?.["orbit-notify"];
     return Boolean(notify?.api?.version === 1 && (!plugins.enabledPlugins?.has || plugins.enabledPlugins.has("orbit-notify")));
   }
-  syncVisibility() {
-    if (!this.status) return;
-    const hidden = this.notifyRunning();
-    if (this.status.hidden !== hidden) this.status.hidden = hidden;
-  }
+  syncVisibility() { if (this.status) this.status.hidden = this.notifyRunning(); }
   assertAvailable() {
     if (this.disposed || !this.started || this.stateStore() === PENDING) throw new Error(t("Local reminders are not ready."));
     const scan = this.plugin.workspaceService;
@@ -131,184 +95,113 @@ class ReminderService {
   }
   list() {
     this.assertAvailable();
-    const tasks = this.plugin.api.list("task");
-    let reviews = [], read = true;
-    try { reviews = this.plugin.reviewService?.list?.() || []; } catch { reviews = []; read = false; }
-    const waiting = new Set(reviews.filter(row => row.waiting).map(row => row.path));
-    if (read) for (const path of this.listedPages || []) if (!waiting.has(path)) this.reviewStarted(path);
-    const pages = reviews.filter(row => row.waiting).map(row => ({ path: row.path, state: row.state, since: this.since(row.path) }));
-    if (read) this.listedPages = waiting;
-    return collectReminders({ tasks, pages }).map(row => ({ ...row, acknowledged: Boolean(this.receipt("acknowledged", row.id)) }));
+    const tasks = this.plugin.api.list("task"), choices = this.plugin.choiceService?.revisitDue?.() || [];
+    let reviews = [], ok = true;
+    try { reviews = this.plugin.reviewService?.list?.() || []; } catch { ok = false; }
+    const waiting = new Set(reviews.filter(r => r.waiting).map(r => r.path));
+    if (ok) for (const p of this.listedPages) if (!waiting.has(p)) this.reviewStarted(p);
+    if (ok) this.listedPages = waiting;
+    const pages = reviews.filter(r => r.waiting).map(r => ({ path: r.path, state: r.state, since: this.since(r.path) }));
+    return collectReminders({ tasks, pages, choices }).map(r => ({ ...r, acknowledged: Boolean(this.receipt("acknowledged", r.id)) }));
   }
   schedule() {
     if (this.disposed || !this.started) return;
     if (this.notifyRunning() && !this.modals.size) { clearTimeout(this.timer); this.syncVisibility(); return; }
-    clearTimeout(this.timer); this.timer = setTimeout(() => { void this.refresh().catch(error => {
-      this.lastError = error.message;
-      this.syncVisibility(); this.status?.setText(t("Reminders unavailable"));
-      this.status?.setAttribute("title", t(error.message));
-      for (const modal of this.modals) modal.render();
-    }); }, 500);
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => { void this.refresh().catch(e => { this.syncVisibility(); this.status?.setText(t("Reminders unavailable")); this.status?.setAttribute("title", t(e.message)); for (const m of this.modals) m.render(); }); }, 500);
   }
-
   stateStore() {
     if (this.disposed) return null;
-    if (!this.storeOpened) this.openStore();
+    if (!this.storeOpened) {
+      this.storeOpened = true;
+      let device = null; try { device = this.plugin.deviceId?.() || null; } catch {}
+      if (device && this.app?.vault) {
+        try {
+          const s = new ReplicatedState(this.app, { namespace: NAMESPACE, device, folder: () => place("state"), forever: ["onboarding.v1"], onChange: () => this.remoteChanged(), onError: e => console.error("Orbit reminders", e) });
+          this.store = s;
+          this.storeLoad = s.load().then(() => { if (this.store === s && !this.disposed) { this.storeReady = true; this.remoteChanged(); } }).catch(() => {});
+        } catch {}
+      }
+    }
     return this.store ? (this.storeReady ? this.store : PENDING) : null;
   }
-  openStore() {
-    this.storeOpened = true;
-    let device = null;
-    try { device = this.plugin.deviceId?.() || null; } catch { device = null; }
-    if (!device || !this.app?.vault) return;
-    let store;
-    try { store = new ReplicatedState(this.app, { namespace: NAMESPACE, device, folder: () => place("state"), forever: ["onboarding.v1"], onChange: () => this.remoteChanged(), onError: error => console.error("Orbit reminders", error) }); }
-    catch (error) { console.error("Orbit reminders", error); return; }
-    this.store = store;
-    this.storeLoad = store.load().then(() => {
-      if (this.store !== store || this.disposed) return;
-      this.migrate(store, device);
-      this.storeReady = true;
-      this.remoteChanged();
-    }).catch(error => console.error("Orbit reminders", error));
+  remoteChanged() { if (this.disposed) return; for (const m of this.modals) m.render(); this.schedule(); this.plugin.changed?.(true); }
+  receipt(k, id) { const s = this.storeReady ? this.store : null; if (s) { const v = s.get(RECEIPT[k] + id); return Number.isFinite(v) ? v : 0; } return this.fallback[k][id] || 0; }
+  since(p) { const k = SINCE + digest(p), s = this.storeReady ? this.store.get(k) : undefined; return Math.max(Number.isSafeInteger(s) && s > 0 ? s : 0, this.marks.get(k) || 0); }
+  reviewStarted(p) {
+    if (this.disposed || typeof p !== "string" || !p) return;
+    const k = SINCE + digest(p), at = Date.now(), write = s => { try { s.setMany({ [k]: at }); } catch {} };
+    this.marks.set(k, at);
+    const s = this.stateStore();
+    if (s === PENDING) { const loading = this.store; void this.storeLoad?.then(() => { if (this.store === loading && this.storeReady) write(loading); }); }
+    else if (s) write(s);
   }
-  migrate(store, device) {
-    const marker = `reminders.migrated:${device}`;
-    if (this.legacyBlocked || store.has(marker)) return;
-    const values = {}, oldest = Date.now() - LEGACY_DAYS * DAY;
-    for (const kind of ["shown", "acknowledged"]) {
-      const entries = Object.entries(this.state[kind] || {}).filter(([, time]) => time > oldest).sort((a, b) => b[1] - a[1]).slice(0, MIGRATE_MAX);
-      for (const [id, time] of entries) if (!store.has(RECEIPT[kind] + id)) values[RECEIPT[kind] + id] = Math.floor(time);
-    }
-    values[marker] = Date.now();
-    try { store.setMany(values); } catch (error) { console.error("Orbit reminders", error); }
-  }
-  remoteChanged() {
-    if (this.disposed) return;
-    for (const modal of this.modals) modal.render();
-    this.schedule();
-    this.plugin.changed?.(true);
-  }
-  receipt(kind, id) {
-    const store = this.storeReady ? this.store : null;
-    if (store) { const value = store.get(RECEIPT[kind] + id); return Number.isFinite(value) ? value : 0; }
-    return this.state[kind]?.[id] || 0;
-  }
-  legacyRetired() {
-    let device = null;
-    try { device = this.plugin.deviceId?.() || null; } catch { device = null; }
-    return Boolean(device && this.storeReady && this.store?.has(`reminders.migrated:${device}`));
-  }
-  since(path) {
-    const key = SINCE + digest(path), stored = this.storeReady ? this.store.get(key) : undefined, own = this.marks.get(key);
-    return Math.max(Number.isSafeInteger(stored) && stored > 0 ? stored : 0, own || 0);
-  }
-  reviewStarted(path) {
-    if (this.disposed || typeof path !== "string" || !path) return;
-    const key = SINCE + digest(path), at = Date.now(), write = store => { try { store.setMany({ [key]: at }); } catch (error) { console.error("Orbit reminders", error); } };
-    this.marks.set(key, at);
-    const store = this.stateStore();
-    if (store === PENDING) { const loading = this.store; void this.storeLoad?.then(() => { if (this.store === loading && this.storeReady) write(loading); }); }
-    else if (store) write(store);
-  }
-  async record(kind, ids, { wait = false } = {}) {
-    let store = this.stateStore();
-    if (store === PENDING) {
-      if (!wait) return false;
-      const pending = this.store;
-      await pending.load();
-      store = this.store === pending && this.storeReady ? pending : this.stateStore();
-      if (store === PENDING) throw new Error(t("Local reminders are not ready."));
-    }
-    const time = Date.now();
-    if (store) {
-      store.setMany(Object.fromEntries(ids.map(id => [RECEIPT[kind] + id, time])));
-      if (wait) await store.flush();
-      return true;
-    }
-    for (const id of ids) this.state[kind][id] = time;
-    await this.save();
+  async record(k, ids, { wait = false } = {}) {
+    let s = this.stateStore();
+    if (s === PENDING) { if (!wait) return false; await this.store.load(); s = this.storeReady ? this.store : null; }
+    const now = Date.now();
+    if (s) { s.setMany(Object.fromEntries(ids.map(id => [RECEIPT[k] + id, now]))); if (wait) await s.flush(); return true; }
+    for (const id of ids) this.fallback[k][id] = now;
     return true;
   }
   keepAlive(rows) {
-    const store = this.storeReady ? this.store : null, now = Date.now();
-    if (!store) return;
-    for (const row of rows || []) {
-      const keys = [RECEIPT.shown + row.id, RECEIPT.acknowledged + row.id, ...(row.kind === "page" && typeof row.targetId === "string" ? [SINCE + digest(row.targetId)] : [])];
-      for (const key of keys) if (store.has(key) && now - store.stamp(key) > TOUCH_AFTER) store.touch(key);
-    }
-  }
-  save() {
-    if (this.legacyBlocked) return Promise.resolve();
-    const operation = this.queue.then(async () => {
-      for (const name of ["shown", "acknowledged"]) this.state[name] = Object.fromEntries(Object.entries(this.state[name])
-        .filter(([, time]) => Date.now() - time < 90 * DAY).sort((a, b) => b[1] - a[1]).slice(0, 10000));
-      await this.app.vault.adapter.write(this.path, `${JSON.stringify(this.state, null, 2)}\n`);
-    });
-    this.queue = operation.catch(() => {}); return operation;
+    const s = this.storeReady ? this.store : null, now = Date.now();
+    if (!s) return;
+    for (const r of rows || []) for (const k of [RECEIPT.shown + r.id, RECEIPT.acknowledged + r.id, ...(r.kind === "page" ? [SINCE + digest(r.targetId)] : [])]) if (s.has(k) && now - s.stamp(k) > TOUCH_AFTER) s.touch(k);
   }
   async refresh() {
-    const rows = this.list(), pending = rows.filter(row => !row.acknowledged); this.lastError = "";
-    this.keepAlive(rows);
-    this.syncVisibility(); this.status?.setText(t("Reminders: {count}", { count: pending.length }));
-    for (const modal of this.modals) modal.render();
+    const rows = this.list(), pending = rows.filter(r => !r.acknowledged);
+    this.keepAlive(rows); this.syncVisibility(); this.status?.setText(t("Reminders: {count}", { count: pending.length }));
+    for (const m of this.modals) m.render();
     if (!this.plugin.settings?.remindersEnabled) return;
-    const unseen = pending.filter(row => !this.receipt("shown", row.id));
-    if (!unseen.length) return;
-    this.status?.setAttribute("title", t("Orbit: {count} new reminder(s). Open Show my reminders to review them.", { count: unseen.length }));
-    await this.record("shown", unseen.map(row => row.id));
+    const unseen = pending.filter(r => !this.receipt("shown", r.id));
+    if (unseen.length) { this.status?.setAttribute("title", t("Orbit: {count} new reminder(s). Open Show my reminders to review them.", { count: unseen.length })); await this.record("shown", unseen.map(r => r.id)); }
   }
   async acknowledge(id) {
-    const row = this.list().find(item => item.id === id);
-    if (!row) throw new Error(t("Reminder changed or disappeared; refresh before acknowledging it."));
+    if (!this.list().some(x => x.id === id)) throw new Error(t("Reminder changed or disappeared; refresh before acknowledging it."));
     await this.record("acknowledged", [id], { wait: true }); this.schedule();
     return { id, acknowledged: true, deviceLocal: !this.store };
   }
   async open(row) {
-    const current = this.list().find(item => item.id === row?.id);
-    if (!current) throw new Error(t("Reminder changed or disappeared; refresh before opening it."));
-    await openReminderTarget(this.app, current);
+    const cur = this.list().find(x => x.id === row?.id);
+    if (!cur) throw new Error(t("Reminder changed or disappeared; refresh before opening it."));
+    await openReminderTarget(this.app, cur);
   }
   async show() {
     if (this.disposed || !this.started) throw new Error(t("Local reminders are not ready."));
-    const notify = this.app.plugins?.plugins?.["orbit-notify"]?.api;
-    if (notify?.version === 1 && typeof notify.open === "function") { await notify.open(); return; }
+    const notify = pluginApi(this.app, "orbit-notify");
+    if (typeof notify?.open === "function") { await notify.open(); return; }
     const modal = new ReminderModal(this); this.modals.add(modal); modal.open();
   }
   dispose() {
     this.disposed = true; clearTimeout(this.timer);
     if (this.store) { void this.store.dispose(); this.store = null; this.storeReady = false; }
-    for (const modal of [...this.modals]) modal.close(); this.status?.remove();
+    for (const m of [...this.modals]) m.close();
+    this.status?.remove();
   }
 }
 class ReminderModal extends Modal {
   constructor(service) { super(service.app); this.service = service; }
   onOpen() { this.render(); }
   render() {
-    this.contentEl.replaceChildren(); this.contentEl.createEl("h2", { text: t("My reminders") });
-    this.contentEl.createEl("p", { text: t("Your reminders. Acknowledging one archives it on all your devices after they sync.") });
+    this.contentEl.replaceChildren();
+    this.contentEl.createEl("h2", { text: t("My reminders") });
     let rows;
-    const late = row => row.reason === "Overdue";
-    try {
-      rows = this.service.list().filter(row => !row.acknowledged)
-        .sort((a, b) => Number(late(b)) - Number(late(a)) || String(a.due || "9").localeCompare(String(b.due || "9")) || String(a.title).localeCompare(String(b.title)));
-    }
-    catch (error) { this.contentEl.createEl("p", { cls: "orbit-personal-inline-error", text: t(error.message) }); return; }
-    if (!rows.length) this.contentEl.createEl("p", { text: t("No pending reminders.") });
+    try { rows = this.service.list().filter(r => !r.acknowledged).sort((a, b) => Number(b.reason === "Overdue") - Number(a.reason === "Overdue") || String(a.due || "9").localeCompare(String(b.due || "9"))); }
+    catch (e) { this.contentEl.createEl("p", { cls: "orbit-personal-inline-error", text: t(e.message) }); return; }
+    if (!rows.length) { this.contentEl.createEl("p", { text: t("No pending reminders.") }); return; }
     for (const row of rows.slice(0, 200)) {
       const item = this.contentEl.createDiv({ cls: "orbit-reminder" });
       item.createEl("h3", { text: row.title });
       item.createEl("p", { text: `${t(row.reason)}${row.due ? ` · ${row.due}` : ""}` });
-      const error = item.createDiv({ cls: "orbit-personal-inline-error", attr: { role: "alert" } });
+      const err = item.createDiv({ cls: "orbit-personal-inline-error", attr: { role: "alert" } });
       const actions = item.createDiv({ cls: "orbit-ui-toolbar orbit-reminder-actions" });
-      for (const [label, action, variant] of [["Open item", () => this.service.open(row), ""], ["Acknowledge", () => this.service.acknowledge(row.id), "quiet"]]) {
-        const button = kit.button(actions, { label: t(label), variant, size: "small" });
-        button.addEventListener("click", () => { button.disabled = true; error.setText(""); void action().then(() => this.render()).catch(failure => { button.disabled = false; error.setText(t(failure.message)); }); });
+      for (const [label, fn, variant] of [["Open item", () => this.service.open(row), ""], ["Acknowledge", () => this.service.acknowledge(row.id), "quiet"]]) {
+        const btn = kit.button(actions, { label: t(label), variant, size: "small" });
+        btn.addEventListener("click", () => { btn.disabled = true; err.setText(""); void fn().then(() => this.render()).catch(f => { btn.disabled = false; err.setText(t(f.message)); }); });
       }
     }
-    if (rows.length > 200) this.contentEl.createEl("p", { text: t("Showing the first 200 reminders. Acknowledge reviewed items to see more.") });
   }
   onClose() { this.service.modals.delete(this); this.contentEl.replaceChildren(); }
 }
-
 module.exports = { ReminderService, collectReminders, openReminderTarget, revealPage };

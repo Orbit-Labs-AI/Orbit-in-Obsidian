@@ -4,6 +4,9 @@ import { requireWithObsidian } from "./helpers/obsidian.mjs";
 
 const require = requireWithObsidian(import.meta.url);
 const { historyVersionSource, snapshotsOf } = require("../plugins/orbit-personal/src/history-source.js");
+const { GitSource } = require("../plugins/orbit-personal/src/history-git.js");
+const { RecoverySource } = require("../plugins/orbit-personal/src/history-recovery.js");
+const { SyncSource } = require("../plugins/orbit-personal/src/history-sync.js");
 const { blobId } = require("../../orbit-core/collab/comment-origin.js");
 const { digest } = require("../../orbit-core/markdown/markdown.js");
 const { trackAnchor } = require("../../orbit-core/collab/anchor-track.js");
@@ -104,5 +107,87 @@ describe("Personal history versions for comment anchors", () => {
     assert.equal(historySource(app), source);
     unregister();
     assert.equal(historySource(app), null);
+  });
+
+  it("isolates history text cache across notes sharing the same commit SHA (BUG-280)", async () => {
+    const NOTE_A = "Notes/A.md", NOTE_B = "Notes/B.md";
+    const textA = "# A\n\nAlpha content.\n", textB = "# B\n\nBeta content.\n";
+    const open = () => ({
+      async history(path) {
+        return { changes: [{ path, base: "git:c0", head: "git:c1", editor: "git", at: new Date(BASE + 1000).toISOString() }], full: false };
+      },
+      async versionTexts(reqs) {
+        return new Map(reqs.map(r => [r.key, { text: r.path === NOTE_A ? textA : textB }]));
+      },
+      dispose() {},
+    });
+    const source = historyVersionSource({}, { open });
+    const resA = await source.versions(NOTE_A, { blob: blobId(textA) });
+    const resB = await source.versions(NOTE_B, { blob: blobId(textB) });
+    assert.equal(resA.base.text, textA);
+    assert.equal(resB.base.text, textB);
+  });
+
+  it("GitSource.follow() locates the repo before starting HEAD watcher (BUG-281)", async () => {
+    const watched = [];
+    const fakeApp = { vault: { adapter: { getBasePath: () => "/tmp/fake-vault" } } };
+    const createReader = () => ({
+      async run() { return { code: 0, stdout: Buffer.from("/tmp/fake-repo\nVault/\nfalse\n") }; },
+      dispose() {},
+    });
+    const src = new GitSource(fakeApp, {
+      createReader,
+      findGit: async () => "git",
+      watch: ({ root, onChange }) => { watched.push({ root, onChange }); return () => {}; },
+    });
+    src.follow(() => {});
+    await src.locate();
+    await new Promise(r => setImmediate(r));
+    assert.equal(watched.length, 1);
+    assert.equal(watched[0].root, "/tmp/fake-repo");
+    src.dispose();
+  });
+
+  it("RecoverySource checks UTF-8 bytes and SyncSource breaks cyclic relatedpath chains (BUG-300)", async () => {
+    const cjkLarge = "汉".repeat(400000);
+    const recApp = {
+      internalPlugins: {
+        getEnabledPluginById: id => id === "file-recovery" ? {
+          db: {
+            transaction: () => ({
+              store: {
+                index: () => ({ getAll: async () => [{ path: NOTE, ts: BASE, data: cjkLarge }] }),
+              },
+            }),
+          },
+        } : null,
+      },
+    };
+    const rec = new RecoverySource(recApp);
+    const hist = await rec.history(NOTE, 10);
+    assert.equal(hist.changes.length, 1);
+    const fetched = await rec.text(hist.changes[0].head);
+    assert.deepEqual(fetched, { tooLarge: true });
+    rec.dispose();
+
+    let calls = 0;
+    const syncApp = {
+      internalPlugins: {
+        getEnabledPluginById: id => id === "sync" ? {
+          getRemoteVaultId: () => "vault-1",
+          getContentForVersion: async () => new Uint8Array(),
+          getHistory: async p => {
+            calls++;
+            return p === "A.md"
+              ? { items: [{ uid: `u${calls}`, ts: BASE + calls, path: "A.md", relatedpath: "B.md" }], more: true }
+              : { items: [{ uid: `u${calls}`, ts: BASE + calls, path: "B.md", relatedpath: "A.md" }], more: true };
+          },
+        } : null,
+      },
+    };
+    const sync = new SyncSource(syncApp);
+    await sync.history("A.md", 50);
+    assert.equal(calls, 2);
+    sync.dispose();
   });
 });
