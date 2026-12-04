@@ -280,7 +280,12 @@ function segmented(parent, { options = [], value, onChange, iconsOnly = false, l
   function setCount(id, value) {
     const item = items.get(id);
     if (!item || iconsOnly) return;
-    (item.querySelector(".orbit-ui-count") || el(item, "span", "orbit-ui-count")).textContent = countText(value);
+    const node = item.querySelector(".orbit-ui-count") || el(item, "span", "orbit-ui-count"), text = countText(value);
+    if (node.textContent === text) return;
+    node.textContent = text;
+    const order = [...items.keys()];
+    if (chosen && order.indexOf(id) <= order.indexOf(current)) reveal = true;
+    schedulePlace();
   }
   root.addEventListener("keydown", event => {
     const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];

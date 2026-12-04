@@ -337,8 +337,9 @@ const noticesPanel = {
     if (!control) return;
     control.hidden = this.mode !== "notices" || count < 1;
     const text = t("Archive {count} read", { count });
-    const labelEl = control.querySelector(".orbit-ui-btn-label");
+    const labelEl = control.querySelector(".orbit-ui-btn-label"), countEl = control.querySelector(".orbit-board-archive-count");
     if (labelEl && labelEl.textContent !== text) labelEl.textContent = text;
+    if (countEl && countEl.textContent !== String(count)) countEl.textContent = String(count);
     control.setAttribute("aria-label", text);
   },
 
