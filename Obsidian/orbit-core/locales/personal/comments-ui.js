@@ -73,6 +73,8 @@ module.exports = {
   "Its note was deleted.": "所在的笔记已被删除。",
   "Following ended at version {version}. {reason}": "跟踪在版本 {version} 结束。{reason}",
   "Followed through the note's history since version {version}.": "自版本 {version} 起沿笔记历史跟踪。",
+  "The selected text was rewritten, so the comment now covers its whole block. Followed since version {version}.": "所选文字已被改写，评论改为覆盖它所在的整个块。自版本 {version} 起跟踪。",
+  "It was replaced together with the text around it.": "它与周围的内容一起被替换了。",
   "At the comment": "评论时",
   "Now": "现在",
   "Last followed": "最后跟踪到",
