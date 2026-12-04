@@ -167,8 +167,23 @@ function attributeNames(node) {
   return [...URL_ATTRIBUTES].filter(name => node.getAttribute?.(name) != null);
 }
 
-function sanitizeCommentDom(root) {
+function vaultMediaBase(app) {
+  try {
+    const probe = String(app?.vault?.adapter?.getResourcePath?.("orbit-vault-probe") || "");
+    const at = probe.lastIndexOf("/orbit-vault-probe");
+    return at > 0 && URL_SCHEME.test(probe) ? probe.slice(0, at + 1) : "";
+  } catch { return ""; }
+}
+
+function sanitizeCommentDom(root, { keepMedia = null } = {}) {
   if (!root || (typeof root.querySelectorAll !== "function" && !root.children)) return sanitizeRenderedDom(root);
+  const held = [];
+  if (typeof keepMedia === "function") {
+    for (const node of collectElements(root)) {
+      const src = MEDIA_TAGS.has(String(node?.tagName || "").toUpperCase()) ? String(node.getAttribute?.("src") ?? "") : "";
+      if (src && !node.hasAttribute?.("srcset") && keepMedia(src)) { held.push([node, src]); node.removeAttribute?.("src"); }
+    }
+  }
   for (const node of collectElements(root)) {
     if (!node?.parentNode) continue;
     const tag = String(node.tagName || "").toUpperCase();
@@ -185,10 +200,12 @@ function sanitizeCommentDom(root) {
     }
     if (mediaOutsideVault) node.remove?.();
   }
-  return sanitizeRenderedDom(root);
+  const result = sanitizeRenderedDom(root);
+  for (const [node, src] of held) if (node.parentNode) node.setAttribute?.("src", src);
+  return result;
 }
 
-function liveMarkdown(app, owner, target, sourcePath = "") {
+function liveMarkdown(app, owner, target, sourcePath = "", { vaultMedia = false } = {}) {
   ensureKitStyles(target, "base");
   let current = null;
   let shown = null;
@@ -214,7 +231,8 @@ function liveMarkdown(app, owner, target, sourcePath = "") {
       const path = typeof sourcePath === "function" ? sourcePath() : sourcePath;
       const safeSource = escapeInlineHtml(text || "");
       await MarkdownRenderer.render(app, safeSource, job.target, path, job.component);
-      sanitizeCommentDom(job.target);
+      const base = vaultMedia ? vaultMediaBase(app) : "";
+      sanitizeCommentDom(job.target, base ? { keepMedia: url => url.startsWith(base) && !/(?:^|\/)\.\.?(?:\/|$)|%2e/i.test(url.slice(base.length).split("?")[0]) } : undefined);
       if (!alive || current !== job) {
         release(job);
         return false;

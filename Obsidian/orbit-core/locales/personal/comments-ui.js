@@ -66,6 +66,7 @@ module.exports = {
   "Structure selection": "结构选择",
   "Select structures to comment on. Arrow keys move, Shift with an arrow adds the next structure, Left selects the enclosing structure, Right the first one inside, Enter comments, Tab reaches the comment button, Escape leaves.": "选择要评论的结构。方向键移动，Shift 加方向键加入相邻结构，左方向键选中外层结构，右方向键选中其中第一个结构，Enter 评论，Tab 到评论按钮，Esc 退出。",
   "Leave structure selection": "退出结构选择",
+  "The note of this comment no longer exists.": "这条评论所在的笔记已不存在。",
   "Show the whole passage": "展开完整内容",
   "Fold the passage": "收起内容",
   "{count} structures": "{count} 个结构",

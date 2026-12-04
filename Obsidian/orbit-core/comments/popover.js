@@ -62,12 +62,16 @@ class CommentPopover {
       app: this.plugin.app, owner: this.plugin, onClose: () => { if (this.current === current) this.close(); } });
     return current;
   }
-  quote(parent, current, markdown, path, whole = false) {
+  passage(anchor, location = null) {
+    const plugin = this.plugin;
+    return typeof plugin.passageQuote === "function" ? plugin.passageQuote(anchor, location) : { markdown: plugin.passageMarkdown(anchor), full: "", source: "quote" };
+  }
+  quote(parent, current, passage, path, whole = false, missing = "The commented text was changed or removed.") {
     const box = node(parent, "div", `orbit-comments-popover-quote${whole ? " is-document" : ""}`);
-    if (whole || !markdown) { box.textContent = t(whole ? "Whole document" : "The commented text was changed or removed."); return box; }
-    const fold = require("./quote-fold").foldQuote(box);
-    current.owner.register(() => fold?.dispose());
-    void Promise.resolve(liveMarkdown(this.plugin.app, current.owner, box, path).update(markdown)).then(() => fold?.refresh(), () => {});
+    const { markdown = "", full = "" } = typeof passage === "string" ? { markdown: passage } : passage || {};
+    if (whole || !markdown) { box.textContent = t(whole ? "Whole document" : missing); return box; }
+    current.quoteView = require("./quote-fold").quoteRenderer(this.plugin.app, current.owner, box, { sourcePath: path });
+    void current.quoteView.update(markdown, full);
     return box;
   }
   compose(capture, anchor) {
@@ -76,7 +80,7 @@ class CommentPopover {
     const key = typeof plugin.composeDraftKey === "function" ? plugin.composeDraftKey(capture.anchor) : path;
     const current = this.frame(anchor, "New comment", { capture }, { titled: true });
     const { content, owner } = current;
-    this.quote(content, current, plugin.passageMarkdown(capture.anchor), path, whole);
+    this.quote(content, current, this.passage(capture.anchor), path, whole);
     current.editor = createLiveEditor(plugin.app, content, { owner, value: kept.get(key) || "", placeholder: t("Comment… (Markdown and math supported)"), sourcePath: path,
       className: "orbit-discussion-live", inputClass: "orbit-discussion-input", previewClass: "orbit-discussion-preview",
       onChange: text => kept.set(key, text), onSubmit: () => { void post(); }, onEscape: () => this.close() });
@@ -127,11 +131,10 @@ class CommentPopover {
     const location = api.comments.location(topicId), path = location.path || root.values.anchor.path, whole = root.values.anchor.kind === "document";
     const current = this.frame(anchor, "Discussion", { topicId });
     const { content, owner } = current;
-    const quote = this.quote(content, current, whole ? "" : plugin.passageMarkdown(root.values.anchor), path, whole);
-    if (!whole) {
-      if (location.status === "attached" && location.deleted) quote.textContent = t("The commented text was deleted.");
-      else void Promise.resolve(api.comments.displayQuote?.(topicId)).then(markdown => { if (this.current === current && markdown) { quote.replaceChildren(); void liveMarkdown(plugin.app, owner, quote, path).update(markdown); } }, () => {});
-    }
+    const deleted = !whole && location.status === "attached" && Boolean(location.deleted), passage = whole || deleted ? null : this.passage(root.values.anchor, location);
+    this.quote(content, current, passage, path, whole, deleted ? "The commented text was deleted." : undefined);
+    if (passage && passage.source !== "note") void Promise.resolve(api.comments.displayQuote?.(topicId)).then(markdown => { if (this.current === current && markdown && current.quoteView) void current.quoteView.update(markdown); }, () => {});
+    if (!plugin.app.vault.getAbstractFileByPath?.(path)) node(content, "p", "orbit-comments-note-gone", "The note of this comment no longer exists.").setAttribute("role", "status");
     if (!whole) {
       const row = current.rangeRow = node(content, "div", "orbit-comments-popover-range");
       current.rangeText = node(row, "span", "");

@@ -331,6 +331,11 @@ class CommentsCorePlugin extends Plugin {
     const status = whole || (attached && location.exact) ? "attached" : attached ? "moved" : "detached";
     const target = whole ? { path, flash: false } : attached ? { path, from: location.from, to: location.to, quote: location.quote, line: location.line, flash: false }
       : { path, line: Number.isInteger(location.lastLine) ? location.lastLine : undefined, quote: anchor.quote, flash: true };
+    if (!attached && !this.app.vault.getAbstractFileByPath?.(path)) {
+      if (sidebar) { const view = await this.showSidebar({ path, topicId, focus: false }); view?.revealThread?.(topicId, { commentId }); }
+      this.showThread(topicId, { commentId });
+      return sidebar ? { ok: true, status: "detached", topicId, path } : { ok: true, status: "detached" };
+    }
     await this.openAt(target, leaf);
     await this.focusThread(topicId, { path, commentId, flash: attached, sidebar });
     return sidebar ? { ok: true, status, topicId, path } : { ok: true, status };
@@ -428,12 +433,10 @@ class CommentsCorePlugin extends Plugin {
     clearTimeout(this.flashTimer);
     this.flashTimer = setTimeout(() => { this.flashTimer = null; if (this.active) for (const redraw of this.readingRefresh || []) redraw(); }, FLASH_MS + FLASH_SETTLE_MS);
   }
-  passageMarkdown(anchor) {
-    if (anchor?.kind !== "range") return "";
-    const snapshot = this.sourceSnapshots.get(anchor.path);
-    const { quoteMarkdown } = require("../collab/excerpt");
-    if (snapshot && snapshot.hash === anchor.documentHash && snapshot.text.slice(anchor.from, anchor.to) === anchor.quote) return quoteMarkdown(snapshot.text, anchor.from, anchor.to) || anchor.quote;
-    return quoteMarkdown(anchor.quote, 0, anchor.quote.length) || anchor.quote;
+  passageMarkdown(anchor) { return this.passageQuote(anchor).markdown; }
+  passageQuote(anchor, location = null) {
+    if (anchor?.kind !== "range") return { markdown: "", full: "", source: "none" };
+    return require("./quote-text").anchorQuote(anchor, this.sourceSnapshots.get(anchor.path), location);
   }
   hasBoard() {
     const board = this.app.plugins?.plugins?.["orbit-board"]?.api;
