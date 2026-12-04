@@ -241,4 +241,132 @@ describe("SL-P1-6 & SL-P1-7: restore safety and run partial-failure / hidden-fil
     assert.equal(files.has("Attachments/keep.png"), true);
     assert.equal(files.has("Attachments/gone.png"), false);
   });
+
+  it("RC-8A & RC-8C: folder archive records one root document entry and docBack revives restored deleted pages without orbit_document_id", async () => {
+    const files = new Map([["Bulk/n1.md", "1"], ["Bulk/n2.md", "2"], ["Bulk/n3.md", "3"]]);
+    const folders = new Set(["Bulk"]);
+    const { svc } = makeSvc({ files, folders });
+    svc.app.vault.rename = async (f, to) => {
+      const old = f.path;
+      folders.delete(old);
+      folders.add(to);
+      for (const k of [...files.keys()]) {
+        if (k.startsWith(old + "/")) {
+          const v = files.get(k);
+          files.delete(k);
+          files.set(to + k.slice(old.length), v);
+        }
+      }
+      f.path = to;
+    };
+    svc.impact = async () => ({
+      action: "archive", affected: true,
+      documents: [{ path: "Bulk/n1.md" }, { path: "Bulk/n2.md" }, { path: "Bulk/n3.md" }],
+      items: [], shared: [], links: [], followers: [],
+      attachments: { collected: [] }, counts: {},
+    });
+    const res = await svc.apply({ action: "archive", paths: ["Bulk"] });
+    assert.equal(res.operation.state, "applied");
+    assert.equal(res.operation.documents.length, 1);
+    assert.equal(res.operation.documents[0].path, "Bulk");
+    assert.match(res.operation.documents[0].to, /^Archive\/\d{4}-\d{2}-\d{2}-Bulk\/Bulk$/);
+
+    files.set("Notes/restored.md", "# Back");
+    const delOp = withState(createOperation({
+      id: ID(20), action: "delete", actor: "alice", device: "dev-1", at: "2026-12-01T00:00:00.000Z",
+      documents: [{ path: "Notes/restored.md", to: "", documentId: "" }],
+    }), "applied");
+    assert.equal(svc.docBack(delOp.documents[0], delOp), true);
+
+    const archOp = withState(createOperation({
+      id: ID(21), action: "archive", actor: "alice", device: "dev-1", at: "2026-12-01T00:00:00.000Z",
+      documents: [{ path: "Notes/restored.md", to: "Archive/Notes/restored.md", documentId: "" }],
+    }), "applied");
+    files.set("Archive/Notes/restored.md", "# Archived copy");
+    assert.equal(svc.docBack(archOp.documents[0], archOp), false);
+    files.delete("Archive/Notes/restored.md");
+    assert.equal(svc.docBack(archOp.documents[0], archOp), true);
+  });
+});
+
+describe("RC-8D: lifecycle impact dialog details and restorable hint", () => {
+  it("renders <details class='orbit-lifecycle-details'> with Restore menu/command guidance and Restorable tooltip", async () => {
+    const Module = require("node:module");
+    const { documentFixture, Element } = require("./comment-dom.cjs");
+    const doc = documentFixture();
+    const wrap = el => {
+      if (el._obs) return el;
+      el._obs = true;
+      el.empty = () => { el.replaceChildren(); };
+      el.addClass = (...cs) => el.classList.add(...cs);
+      el.setText = tx => { el.textContent = tx; };
+      el.style.removeProperty = k => { delete el.style.values[k]; };
+      el.createEl = (tag, opts = {}) => {
+        const c = wrap(doc.createElement(tag));
+        if (opts.cls) c.classList.add(...String(opts.cls).split(/\s+/).filter(Boolean));
+        if (opts.text !== undefined) c.textContent = opts.text;
+        el.appendChild(c);
+        return c;
+      };
+      el.createDiv = opts => el.createEl("div", opts);
+      return el;
+    };
+    const origCreate = doc.createElement.bind(doc);
+    doc.createElement = tag => wrap(origCreate(tag));
+    const origMatches = Element.prototype.matches;
+    Element.prototype.matches = function (sel) {
+      if (sel.startsWith("[") && sel.endsWith("]")) {
+        const m = /^\[([^=\]]+)(?:="([^"]*)")?\]$/.exec(sel);
+        if (m) {
+          const val = m[1].startsWith("data-") ? this.dataset[m[1].slice(5)] : this.getAttribute(m[1]);
+          return m[2] === undefined ? val != null : val === m[2];
+        }
+      }
+      return origMatches.call(this, sel);
+    };
+    globalThis.document = doc;
+    let opened = null;
+    class StubModal {
+      constructor(app) {
+        this.app = app;
+        this.modalEl = doc.createElement("div");
+        this.titleEl = doc.createElement("div");
+        this.contentEl = doc.createElement("div");
+        this.modalEl.appendChild(this.titleEl);
+        this.modalEl.appendChild(this.contentEl);
+      }
+      open() { opened = this; this.onOpen(); }
+      close() { this.onClose(); }
+    }
+    const origLoad = Module._load;
+    Module._load = function (req, parent, isMain) {
+      if (req === "obsidian") return { Modal: StubModal, setIcon: () => {} };
+      return origLoad.apply(this, arguments);
+    };
+    try {
+      const dlgPath = require.resolve("../lifecycle-dialog.js");
+      delete require.cache[dlgPath];
+      const { openImpactDialog } = require("../lifecycle-dialog.js");
+      const svc = { app: { workspace: {} }, people: () => [] };
+      const impact = {
+        action: "archive", affected: true, documents: [{ path: "Notes/a.md" }],
+        items: [], shared: [], links: [], followers: [], attachments: { collected: [] },
+      };
+      const p = openImpactDialog(svc, { action: "archive", paths: ["Notes/a.md"], impact, to: "Archive/Notes/a.md" });
+      const details = opened.contentEl.querySelector("details");
+      assert.ok(details && details.classList.contains("orbit-lifecycle-details"), "archive dialog must render details.orbit-lifecycle-details");
+      assert.match(details.textContent, /Restore with what went with it/);
+      assert.match(details.textContent, /Restore this archived document/);
+      assert.match(details.textContent, /Archive\/Notes\/a\.md/);
+      const chip = opened.contentEl.querySelector('[data-summary="restore"]');
+      assert.ok(chip);
+      assert.match(chip.title || chip.getAttribute("title") || "", /Restore with what went with it/);
+      opened.close();
+      await p;
+    } finally {
+      Element.prototype.matches = origMatches;
+      Module._load = origLoad;
+      delete globalThis.document;
+    }
+  });
 });

@@ -41,3 +41,16 @@ test("collaboration guides have reciprocal language links and existing local lin
   const commands = text => [...text.matchAll(/```sh\n([\s\S]*?)```/g)].map(match => match[1]);
   assert.deepEqual(commands(en), commands(zh));
 });
+
+test("RC-1: comments.js uses only static literal require() calls so bundler includes all lazy modules", () => {
+  const src = fs.readFileSync(path.join(base, "orbit-collab-core", "comments.js"), "utf8");
+  for (const m of src.matchAll(/\brequire\s*\(\s*([^)]+)\s*\)/g)) {
+    assert.match(m[1].trim(), /^["'][^"']+["']$/, `dynamic require found: require(${m[1]})`);
+  }
+  for (const target of [
+    "./agent-identity", "../orbit-core/collab/document-state", "./comment-origin",
+    "../orbit-core/collab/anchor-follow", "./comment-selector", "./comment-read-model",
+  ]) {
+    assert.ok(src.includes(`require("${target}")`), `missing static require for ${target}`);
+  }
+});

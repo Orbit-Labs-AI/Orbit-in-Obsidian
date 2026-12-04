@@ -996,11 +996,9 @@ class LifecycleService {
     return mv && mv !== d.to && nfc(mv) !== nfc(d.path) && this.exists(mv) && archivedPath(mv, this.app) ? mv : "";
   }
   docBack(d, op) {
-    const f = this.fileAt(d.path);
-    if (!f || isDir(f) || archivedPath(f.path, this.app)) return false;
-    return op.action === "archive"
-      ? !this.archCopy(d) && (!d.documentId || this.docId(d.path) === d.documentId)
-      : Boolean(d.documentId) && this.docId(d.path) === d.documentId;
+    if (!this.docLive(d.path)) return false;
+    if (d.documentId && this.docId(d.path) !== d.documentId) return false;
+    return !(op.action === "archive" && this.archCopy(d));
   }
   itemsOf(op, ps, g) {
     const w = new Set(ps.filter(Boolean).map(pathKey));
@@ -1206,7 +1204,7 @@ class LifecycleService {
       chk(ok, t("You may not {action} {path}; ask its owner.", { action: action === "delete" ? t("delete") : t("archive"), path: r.path }));
     }
     const items = impact.items.map(i => this.opItem(i, g.nodes.get(i.key)));
-    const docs = (tgt.files.length ? tgt.files.slice(0, 5000) : tgt.roots.map(r => r.path)).map(p => ({ path: p, to: dest ? dest(p) : "", documentId: this.docId(p) }));
+    const docs = tgt.roots.map(r => ({ path: r.path, to: dest ? dest(r.path) : "", documentId: this.docId(r.path) }));
     const exp = action === "archive" && tgt.roots.length === 1 && typeof to === "string" && to ? to : "";
     const attB = exp
       ? p => { const rp = tgt.roots[0].path, mir = exp.endsWith("/" + rp), b = mir ? exp.slice(0, exp.length - rp.length - 1) : dir(exp); return (b ? b + "/" : "") + (mir ? p : base(p)); }

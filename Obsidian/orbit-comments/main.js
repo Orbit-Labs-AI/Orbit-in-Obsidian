@@ -422,13 +422,12 @@ const { deviceIdOf } = __orbitUse("orbit-collab-core/account-state.js");
 const { createLogger } = __orbitUse("orbit-collab-core/diagnostics.js");
 const { discussionTopics, recentDeletion, adminAccess, adminsOf, UNDO_MS, reactionSummary } = __orbitUse("orbit-core/comments/comment-topics.js");
 
-const lazy = p => () => require(p);
-const agentIdentity = lazy("./agent-identity");
-const documentStates = lazy("../orbit-core/collab/document-state");
-const origins = lazy("./comment-origin");
-const anchorFollow = lazy("../orbit-core/collab/anchor-follow");
-const selectors = lazy("./comment-selector");
-const readModel = lazy("./comment-read-model");
+const agentIdentity = () => __orbitUse("orbit-collab-core/agent-identity.js");
+const documentStates = () => __orbitUse("orbit-core/collab/document-state.js");
+const origins = () => __orbitUse("orbit-collab-core/comment-origin.js");
+const anchorFollow = () => __orbitUse("orbit-core/collab/anchor-follow.js");
+const selectors = () => __orbitUse("orbit-collab-core/comment-selector.js");
+const readModel = () => __orbitUse("orbit-collab-core/comment-read-model.js");
 
 const DAY = 864e5;
 const HOUR = 3600000;
@@ -3919,116 +3918,524 @@ module.exports = {
 };
 
 },
-"orbit-core/comments/comment-topics.js": (module, exports) => {
+"orbit-collab-core/comment-read-model.js": (module, exports) => {
 "use strict";
 
-const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
-const { mentions } = __orbitUse("orbit-core/collab/mentions.js");
-const { commentTopic } = __orbitUse("orbit-core/collab/comment-anchor.js");
+module.exports = __orbitUse("orbit-core/collab/comment-read-model.js");
 
-const UNDO_MS = 8000;
-const conflict = r => Object.keys(r?.conflicts || {}).length > 0;
-const createdAt = r => r?.history?.[0]?.at || "";
-const touchedAt = r => r?.history?.at(-1)?.at || "";
-const assigneesOf = r => r?.assignees || (r?.values?.assignee ? [r.values.assignee] : []);
+},
+"orbit-core/collab/comment-read-model.js": (module, exports) => {
+"use strict";
 
-function recentDeletion(record, hidden, actor, now = Date.now()) {
-  if (!actor) return null;
-  if (record) {
-    if (!record.values?.deleted) return null;
-    const ev = [...(record.history || [])].reverse().find(e => Object.hasOwn(e?.patch || {}, "deleted"));
-    const at = Date.parse(ev?.at || "");
-    return ev?.patch.deleted === true && (ev.by || ev.actor) === actor && at + UNDO_MS > now && at <= now + UNDO_MS ? { mode: "soft", until: at + UNDO_MS } : null;
+const { normalizeAgent, authorsOf, agentAuthored } = __orbitUse("orbit-core/collab/agent-identity.js");
+const { excerpt } = __orbitUse("orbit-core/collab/comment-origin.js");
+const { lineAt } = __orbitUse("orbit-core/collab/comment-anchor.js");
+const { parseStructure, blockAt, headingsAt } = __orbitUse("orbit-core/collab/structure.js");
+
+const THREAD_PAGE_MAX = 100, THREAD_PAGE_DEFAULT = 50;
+const STATES = Object.freeze(["open", "resolved", "all"]), WRITERS = Object.freeze(["agent", "human", "any"]), DOCUMENTS = Object.freeze(["live", "archived", "deleted", "any"]);
+const FILTER_KEYS = Object.freeze(["path", "state", "author", "writer", "since", "limit", "cursor", "document"]);
+const LOGIN = /^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
+const conflicted = r => Object.keys(r?.conflicts || {}).length > 0;
+const coded = (msg, code) => Object.assign(new Error(msg), { code });
+const genesisOf = r => { const h = Array.isArray(r?.history) ? r.history : []; return h.find(e => !e?.parents?.length) || h[0] || null; };
+const agentOf = v => { const a = v?.agent ? normalizeAgent(v.agent) : null; return a ? { harness: a.harness, model: a.model } : null; };
+
+function originModel(record, genesis) {
+  const o = record.values.origin, at = genesis?.at || null;
+  if (o) {
+    const placed = o.state !== "document";
+    return {
+      at, recorded: true, version: { hash: o.version.hash, blob: o.version.blob }, state: o.state, quote: o.quote, length: o.length,
+      startLine: placed ? o.line + 1 : null, endLine: o.state === "range" ? o.endLine + 1 : placed ? o.line + 1 : null,
+      headings: [...o.headings], block: o.block === "document" ? null : o.block,
+    };
   }
-  const at = Date.parse(hidden?.at || "");
-  return hidden?.receipt && hidden.actor === actor && at + UNDO_MS > now && at <= now + UNDO_MS ? { mode: "receipt", until: at + UNDO_MS, receipt: hidden.receipt } : null;
+  const a = record.values.parentId ? null : record.values.anchor;
+  if (!a) return { at, recorded: false, version: null, state: null, quote: "", length: 0, startLine: null, endLine: null, headings: [], block: null };
+  return {
+    at, recorded: false, version: { hash: a.documentHash, blob: null }, state: a.kind === "range" ? "range" : "document",
+    quote: excerpt(a.quote, 0, a.quote.length), length: a.quote.length, startLine: null, endLine: null, headings: [], block: null,
+  };
 }
 
-const headingsOf = src => (Array.isArray(src?.headings) ? src.headings : []).map(h => String(typeof h === "string" ? h : h?.text ?? h?.heading ?? h?.title ?? "").trim()).filter(Boolean);
-
-function topicState(kind, record, comments, { admins = [] } = {}) {
-  const toRoot = r => ({ id: r.id, owner: r.values.owner || "", resolved: Boolean(r.values.resolved), heads: [...(r.heads || [])], at: createdAt(r) });
-  if (kind === "document") return { resolved: Boolean(record?.values.resolved), roots: record && !conflict(record) ? [toRoot(record)] : [], responsible: [], closedBy: "" };
-  const live = comments.filter(r => !r.values.deleted && !conflict(r)), roots = live.filter(r => !r.values.parentId).map(toRoot);
-  const responsible = [...new Set([record?.values?.owner, ...(kind === "task" ? assigneesOf(record) : []), ...(Array.isArray(admins) ? admins.filter(validLogin) : [])].filter(Boolean))];
-  const newest = [...roots].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)).at(-1);
-  const latest = live.reduce((at, r) => (createdAt(r) > at ? createdAt(r) : at), "");
-  const closedBy = newest?.resolved && responsible.includes(newest.owner) && newest.at >= latest && roots.some(r => !r.resolved) ? newest.owner : "";
-  return { resolved: roots.length > 0 && (roots.every(r => r.resolved) || Boolean(closedBy)), roots, responsible, closedBy };
+function changesOf(record) {
+  const out = [];
+  for (const e of record.history || []) {
+    if (!e?.parents?.length) continue;
+    const p = e.patch || {}, authors = [...authorsOf(p.authors, e.actor)], agent = p.authors ? agentOf(p) : null;
+    const add = to => out.push({ at: e.at, by: authors[authors.length - 1] || e.actor, authors, to, agent });
+    if (Object.hasOwn(p, "resolved")) add(p.resolved ? "resolved" : "open");
+    if (Object.hasOwn(p, "deleted")) add(p.deleted ? "deleted" : "restored");
+    if (Object.hasOwn(p, "text")) add("edited");
+    if (Object.hasOwn(p, "anchor")) add("reanchored");
+  }
+  return out;
 }
 
-function discussionTopics({
-  tasks = [], decisions = [], comments = [], actor, members = [],
-  location = () => ({ status: "detached" }), archived = () => false, hidden = () => null, admins = [],
-}, { member = "", text = "", path = "" } = {}) {
-  const groups = new Map(), roots = new Map(), byId = { task: new Map(tasks.map(r => [r.id, r])), decision: new Map(decisions.map(r => [r.id, r])) };
-  const who = member === "@me" ? actor : member, admin = Array.isArray(admins) && admins.includes(actor), query = text.trim().toLocaleLowerCase(), result = [];
-  for (const c of comments) {
-    const tp = commentTopic(c.values);
-    if (!tp.id) continue;
-    const key = `${tp.kind}:${tp.id}`;
-    (groups.get(key) || groups.set(key, { ...tp, comments: [] }).get(key)).comments.push(c);
-    if (tp.kind === "document" && c.id === tp.id && !c.values.parentId && !roots.has(c.id)) roots.set(c.id, c);
-  }
-  for (const g of groups.values()) {
-    const isDoc = g.kind === "document", record = isDoc ? roots.get(g.id) : byId[g.kind].get(g.id);
-    if (!record && hidden(g.kind, g.id)) continue;
-    const source = isDoc ? { ...location(g.id) } : record?.source || { path: record?.values.note || "" };
-    const originalPath = isDoc ? record?.values.anchor?.path || "" : source.path || "", curPath = source.path || originalPath || "";
-    if ((path && curPath !== path) || archived(g.kind, g.id)) continue;
-    const title = isDoc ? (source.status === "attached" && !source.deleted && source.quote) || record?.values.anchor?.quote || originalPath : record?.values.title;
-    const participants = g.kind === "decision" ? [...(record?.values.eligible || []), ...(record?.values.editors || [])] : assigneesOf(record);
-    const live = g.comments.filter(r => !conflict(r) && !r.values.deleted);
-    if (query && ![title, source.path, originalPath, ...live.map(r => r.values.text)].some(v => (v || "").toLocaleLowerCase().includes(query))) continue;
-    const authors = [...new Set(live.map(r => r.values.owner).filter(Boolean))], mentioned = new Set();
-    for (const c of live) for (const l of mentions(c.values.text || "", members)) mentioned.add(l);
-    if (!isDoc) for (const l of mentions([record?.values.title, record?.source?.text].filter(v => typeof v === "string").join("\n"), members)) mentioned.add(l);
-    const people = new Set([record?.values.owner, ...participants, ...authors, ...mentioned].filter(Boolean));
-    if (member && !(who && (member === "@unassigned" ? !participants.length : people.has(who)))) continue;
-    const ordered = [...live].sort((a, b) => createdAt(a).localeCompare(createdAt(b)));
-    const lastActivity = live.reduce((max, r) => (touchedAt(r) > max ? touchedAt(r) : max), "");
-    const target = who && who !== "@unassigned" ? who : actor;
-    const relevance = !target ? [] : [
-      authors.includes(target) && "author", record?.values.owner === target && "owner",
-      g.kind !== "decision" && participants.includes(target) && "assignee",
-      g.kind === "decision" && participants.includes(target) && "eligible", mentioned.has(target) && "mentioned",
-    ].filter(Boolean);
-    result.push({
-      ...g, kind: g.kind === "task" && ["mention", "request"].includes(record?.nativeKind) ? record.nativeKind : g.kind,
-      topicKind: g.kind, record, source, originalPath, path: curPath, headings: headingsOf(isDoc ? null : record?.source),
-      title: title || "Unavailable topic", people: [...people], participants, authors, mentioned: [...mentioned],
-      commentCount: live.length, lastActivity, latest: ordered.at(-1) || null, relevance, relevantTo: target || "",
-      adminResolve: isDoc && actor && admin && record && record.values.owner !== actor ? { allowed: true, waiting: [] } : null,
-      ...topicState(g.kind, record, g.comments, { admins }),
-    });
-  }
-  return result;
+function commentModel(record, depth, { reactionsOf }) {
+  const genesis = genesisOf(record), edits = (record.history || []).filter(e => e?.parents?.length && Object.hasOwn(e.patch || {}, "text")), rx = reactionsOf(record.id) || {};
+  return {
+    id: record.id, parentId: record.values.parentId || null, depth, author: record.values.owner,
+    authors: [...authorsOf(record.values.authors, record.values.owner)], agent: record.values.authors ? agentOf(record.values) : null,
+    createdAt: genesis?.at || null, editedAt: edits.length ? edits[edits.length - 1].at : null,
+    body: record.values.deleted || conflicted(record) ? "" : String(record.values.text || ""), deleted: Boolean(record.values.deleted), conflicted: conflicted(record),
+    heads: [...(record.heads || [])], reactions: { like: rx.like || 0, dislike: rx.dislike || 0 }, origin: originModel(record, genesis), changes: changesOf(record),
+  };
 }
 
-function reactionSummary(records, commentId, actor) {
-  const result = { like: 0, dislike: 0, own: "neutral", excluded: 0 }, groups = new Map();
-  for (const r of records) {
-    if (r.values?.commentId !== commentId) continue;
-    const owner = r.values.owner;
-    if (!validLogin(owner) || r.id !== `${commentId}--${owner}`) { result.excluded++; continue; }
-    (groups.get(owner) || groups.set(owner, new Map()).get(owner)).set(JSON.stringify([r.heads, r.values, r.conflicts]), r);
-  }
-  for (const [owner, versions] of groups) {
-    const rec = [...versions.values()][0], val = rec.values.value;
-    if (versions.size !== 1 || conflict(rec) || !["like", "dislike", "neutral"].includes(val)) { result.excluded++; continue; }
-    if (val !== "neutral") result[val]++;
-    if (owner === actor) result.own = val;
-  }
-  return result;
+function heldComment(record, depth) {
+  const e = record.held, actor = e.actor || "";
+  return {
+    id: record.id, parentId: record.values.parentId || null, depth, author: actor || null, authors: actor ? [actor] : [],
+    agent: null, createdAt: e.at || null, editedAt: null, body: "", deleted: false, conflicted: false, heads: [],
+    reactions: { like: 0, dislike: 0 }, origin: null, changes: [],
+    held: { state: e.hold === "newer" ? "newer" : "repair", reason: String(e.reason || "") },
+  };
 }
 
-const adminsOf = api => { try { const l = typeof api?.admins === "function" ? api.admins() : []; return Array.isArray(l) ? l.filter(validLogin) : []; } catch { return []; } };
-const adminAccess = (api, actor) => {
-  try { const who = actor === undefined ? api?.getActor?.() : actor; return { admin: Boolean(who) && typeof api?.isAdmin === "function" && api.isAdmin(who) === true }; }
-  catch { return { admin: false }; }
+function orderedReplies(rootId, replies) {
+  const kids = new Map(), ids = new Set(replies.map(r => r.id)), atOf = r => String(genesisOf(r)?.at || "");
+  for (const r of replies) { const p = ids.has(r.values.parentId) ? r.values.parentId : rootId; (kids.get(p) || kids.set(p, []).get(p)).push(r); }
+  for (const list of kids.values()) list.sort((a, b) => atOf(a).localeCompare(atOf(b)) || a.id.localeCompare(b.id));
+  const out = [], seen = new Set();
+  const visit = (id, d) => { for (const c of kids.get(id) || []) { if (seen.has(c.id)) continue; seen.add(c.id); out.push([c, d]); visit(c.id, d + 1); } };
+  visit(rootId, 1);
+  return out;
+}
+
+function anchorModel(root, loc, text, mode, key) {
+  const a = root.values.anchor, whole = !a || a.kind !== "range", status = whole ? "document" : loc?.status || "pending", att = !whole && status === "attached", str = typeof text === "string";
+  const st = att && str ? parseStructure(text, key) : null, block = st ? blockAt(st, loc.from) : null;
+  const fb = !whole && !att && loc?.fallback && str ? { level: loc.fallback.level, startLine: loc.fallback.line + 1, endLine: lineAt(text, Math.min(loc.fallback.to, text.length)) + 1 } : null;
+  return {
+    mode: whole ? "document" : mode, status: att && loc.exact === false ? "moved" : status, detached: !whole && !att,
+    block: block ? block.kind : null, headings: st ? headingsAt(st, loc.from) : [],
+    startLine: att ? loc.line + 1 : null, endLine: att && str ? lineAt(text, Math.min(Math.max(loc.from, loc.to - 1), text.length)) + 1 : null,
+    from: att ? loc.from : null, to: att ? loc.to : null, quote: att && str && loc.to > loc.from ? excerpt(text, loc.from, loc.to) : "",
+    length: att ? loc.to - loc.from : 0, original: whole ? "" : excerpt(a.quote, 0, a.quote.length),
+    lastLine: !whole && !att && Number.isInteger(loc?.lastLine) ? loc.lastLine + 1 : null, fallback: fb, follow: !whole && loc?.follow ? loc.follow : null,
+  };
+}
+
+function threadModel(root, replies, { path, location, text, textKey = "", mode = "text", reactionsOf = () => null, document = null, held = [] }) {
+  const opts = { reactionsOf }, known = new Set(replies.map(r => r.id));
+  const stubs = (held || []).filter(e => !known.has(e.id)).map(e => ({ id: e.id, values: { parentId: e.parentId || "", owner: e.actor || "" }, history: [{ at: e.at || "" }], held: e }));
+  const comments = [commentModel(root, 0, opts), ...orderedReplies(root.id, [...replies, ...stubs]).map(([r, d]) => r.held ? heldComment(r, d) : commentModel(r, d, opts))];
+  const times = [root, ...replies].flatMap(r => (r.history || []).map(e => String(e?.at || ""))).filter(Boolean).sort();
+  const doc = document
+    ? { state: document.state, path: document.path || path, at: document.at || null, by: document.by || null, kept: Boolean(document.kept) }
+    : { state: "unknown", path, at: null, by: null, kept: false };
+  return {
+    id: root.id, path, state: root.values.resolved ? "resolved" : "open", deleted: Boolean(root.values.deleted), conflicted: conflicted(root),
+    heads: [...(root.heads || [])], createdAt: comments[0].createdAt, lastActivity: times.length ? times[times.length - 1] : comments[0].createdAt,
+    anchor: anchorModel(root, location, text, mode, textKey), comments, document: doc,
+  };
+}
+
+function threadFilter(filters = {}) {
+  if (!filters || typeof filters !== "object" || Array.isArray(filters)) throw coded("Give the filters as an object.", "INVALID_ARGUMENT");
+  if (Object.keys(filters).some(k => !FILTER_KEYS.includes(k) && k !== "operation")) throw coded(`comment.threads takes ${FILTER_KEYS.join(", ")}.`, "INVALID_ARGUMENT");
+  const spec = { path: "", state: "all", author: "", writer: "any", since: "", limit: THREAD_PAGE_DEFAULT, cursor: null, document: "live" };
+  const check = (cond, msg) => { if (!cond) throw coded(msg, "INVALID_ARGUMENT"); };
+  if (filters.path !== undefined) { check(typeof filters.path === "string" && filters.path && filters.path.length <= 1024, "path names one document of the vault."); spec.path = filters.path; }
+  if (filters.state !== undefined) { check(STATES.includes(filters.state), "state is open, resolved or all."); spec.state = filters.state; }
+  if (filters.author !== undefined) { check(typeof filters.author === "string" && LOGIN.test(filters.author), "author is a member's login."); spec.author = filters.author; }
+  if (filters.document !== undefined) { check(DOCUMENTS.includes(filters.document), "document is live, archived, deleted or any."); spec.document = filters.document; }
+  if (filters.writer !== undefined) { check(WRITERS.includes(filters.writer), "writer is agent, human or any."); spec.writer = filters.writer; }
+  if (filters.since !== undefined) { check(typeof filters.since === "string" && Number.isFinite(Date.parse(filters.since)), "since is an ISO time."); spec.since = new Date(Date.parse(filters.since)).toISOString(); }
+  if (filters.limit !== undefined) { check(Number.isInteger(filters.limit) && filters.limit >= 1 && filters.limit <= THREAD_PAGE_MAX, `limit is 1 to ${THREAD_PAGE_MAX}.`); spec.limit = filters.limit; }
+  if (filters.cursor !== undefined && filters.cursor !== null) {
+    const m = typeof filters.cursor === "string" ? /^(.+)\|([^|]+)$/.exec(filters.cursor) : null;
+    check(Boolean(m), "cursor is the next value of the previous page.");
+    spec.cursor = { at: m[1], id: m[2] };
+  }
+  return spec;
+}
+
+function threadMatches(thread, spec) {
+  const page = thread.document?.state || "unknown";
+  if ((spec.document || "live") === "live" && !["live", "restored", "unknown"].includes(page) && !thread.document?.kept) return false;
+  if ((spec.document === "archived" || spec.document === "deleted") && page !== spec.document) return false;
+  if (spec.state !== "all" && thread.state !== spec.state) return false;
+  if (spec.author && !thread.comments.some(c => c.authors.includes(spec.author))) return false;
+  if (spec.writer === "agent" && !thread.comments.some(c => agentAuthored(c.authors))) return false;
+  if (spec.writer === "human" && !thread.comments.some(c => !agentAuthored(c.authors))) return false;
+  return !spec.since || String(thread.lastActivity || "") >= spec.since;
+}
+
+const byActivity = (a, b) => String(b.lastActivity).localeCompare(String(a.lastActivity)) || a.id.localeCompare(b.id);
+const afterCursor = (t, c) => !c || String(t.lastActivity) < c.at || (String(t.lastActivity) === c.at && t.id > c.id);
+const cursorOf = t => `${t.lastActivity}|${t.id}`;
+
+module.exports = { THREAD_PAGE_MAX, THREAD_PAGE_DEFAULT, threadModel, threadFilter, threadMatches, byActivity, afterCursor, cursorOf, genesisOf, orderedReplies };
+
+},
+"orbit-core/collab/structure.js": (module, exports) => {
+"use strict";
+
+const FENCE = /^([ \t]*)(`{3,}|~{3,})(.*)$/;
+const HEADING = /^ {0,3}(#{1,6})(?=[ \t]|$)(.*)$/;
+const SETEXT = /^ {0,3}(=+|-+)[ \t]*$/;
+const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
+const ITEM = /^([ \t]*)([-*+]|\d{1,9}[.)])([ \t]+|$)/;
+const QUOTE = /^ {0,3}>/;
+const CALLOUT = /^ {0,3}>[ \t]*\[!([^\]\s]+)\]/;
+const MATH = /^[ \t]*\$\$/;
+const DELIMITER = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
+const FOOTNOTE = /^\[\^[^\]\s]+\]:/;
+const EMBED = /^[ \t]*!\[\[[^\]\n]+\]\][ \t]*$|^[ \t]*!\[[^\]\n]*\]\([^)\n]*\)[ \t]*$/;
+const COMMENT = /^[ \t]*%%/;
+const HTML = /^ {0,3}<(?:[a-zA-Z][a-zA-Z0-9-]*|!--)/;
+const { KINDS, SIGNATURE_SIZE, MAX_HEADINGS, MAX_TITLE } = __orbitUse("orbit-core/collab/comment-records.js");
+const EDGE = 32, CACHE_MAX = 4;
+const CJK = "\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\p{sc=Hangul}";
+const TOKEN = new RegExp(`[${CJK}]+|[\\p{L}\\p{N}_]+`, "gu"), CJK_RUN = new RegExp(`^[${CJK}]`, "u");
+const SEEDS = Object.freeze(Array.from({ length: SIGNATURE_SIZE }, (_, index) => (Math.imul(index + 1, 0x9e3779b1) ^ 0x5bd1e995) >>> 0));
+const cache = new Map();
+
+const indentOf = line => { let width = 0; for (const char of line) { if (char === " ") width += 1; else if (char === "\t") width += 4 - (width % 4); else break; } return width; };
+const blank = line => line.trim() === "";
+const squash = text => text.replace(/\s+/g, " ").trim();
+const headingTitle = rest => squash(rest.replace(/[ \t]+#+[ \t]*$/, "").replace(/^#+$/, "")).slice(0, MAX_TITLE);
+
+function linesOf(text) {
+  const lines = [], starts = [];
+  let at = 0;
+  for (;;) {
+    const end = text.indexOf("\n", at);
+    starts.push(at);
+    if (end === -1) { lines.push(text.slice(at)); break; }
+    lines.push(text.slice(at, end)); at = end + 1;
+  }
+  return { lines, starts };
+}
+
+function startsBlock(line) {
+  return FENCE.test(line) || HEADING.test(line) || QUOTE.test(line) || MATH.test(line) || RULE.test(line) || ITEM.test(line) || EMBED.test(line) || COMMENT.test(line) || FOOTNOTE.test(line) || HTML.test(line);
+}
+
+function closingFence(line, marker) {
+  const match = /^[ \t]*(`{3,}|~{3,})[ \t]*$/.exec(line);
+  return Boolean(match) && match[1][0] === marker[0] && match[1].length >= marker.length;
+}
+
+function parseRange(src, first, last) {
+  const { lines } = src, out = [];
+  let index = first;
+  const make = (kind, start, end, extra = {}) => ({ kind, line: start, endLine: end, ...extra });
+  while (index <= last) {
+    const line = lines[index];
+    if (blank(line)) { index++; continue; }
+    const fence = FENCE.exec(line);
+    if (fence) {
+      let end = index + 1;
+      while (end <= last && !closingFence(lines[end], fence[2])) end++;
+      const info = squash(fence[3]).split(" ")[0].slice(0, 40);
+      out.push(make("code", index, Math.min(end, last), { info })); index = Math.min(end, last) + 1; continue;
+    }
+    if (MATH.test(line)) {
+      const single = /^[ \t]*\$\$.*\S.*\$\$[ \t]*$/.test(line) && line.trim().length > 4;
+      let end = index;
+      if (!single) { end = index + 1; while (end <= last && !/\$\$[ \t]*$/.test(lines[end])) end++; }
+      out.push(make("math", index, Math.min(end, last))); index = Math.min(end, last) + 1; continue;
+    }
+    if (COMMENT.test(line)) {
+      let end = index;
+      if (!/%%.*%%/.test(line.trim().slice(2)) && !(line.trim().length > 2 && line.trim().endsWith("%%"))) { end = index + 1; while (end <= last && !/%%/.test(lines[end])) end++; }
+      out.push(make("comment", index, Math.min(end, last))); index = Math.min(end, last) + 1; continue;
+    }
+    const heading = HEADING.exec(line);
+    if (heading) { out.push(make("heading", index, index, { level: heading[1].length, title: headingTitle(heading[2]) })); index++; continue; }
+    if (RULE.test(line) && !ITEM.test(line)) { out.push(make("rule", index, index)); index++; continue; }
+    if (QUOTE.test(line)) {
+      let end = index;
+      while (end + 1 <= last && QUOTE.test(lines[end + 1])) end++;
+      const callout = CALLOUT.exec(line);
+      out.push(make(callout ? "callout" : "quote", index, end, callout ? { info: callout[1].toLowerCase().slice(0, 40) } : {})); index = end + 1; continue;
+    }
+    const item = ITEM.exec(line);
+    if (item) {
+      const listIndent = indentOf(item[1]), items = [];
+      let end = index, current = null;
+      for (let at = index; at <= last; at++) {
+        const text = lines[at], marker = ITEM.exec(text);
+        if (marker && indentOf(marker[1]) <= listIndent + 1 && at !== index && indentOf(marker[1]) >= listIndent - 1) { current.endLine = end; current = { line: at, endLine: at }; items.push(current); end = at; continue; }
+        if (at === index) { current = { line: at, endLine: at }; items.push(current); continue; }
+        if (blank(text)) {
+          let next = at + 1;
+          while (next <= last && blank(lines[next])) next++;
+          if (next > last) break;
+          const following = ITEM.exec(lines[next]);
+          if (indentOf(lines[next]) > listIndent || (following && indentOf(following[1]) >= listIndent - 1 && indentOf(following[1]) <= listIndent + 1)) { at = next - 1; continue; }
+          break;
+        }
+        if (indentOf(text) > listIndent || (!startsBlock(text) && !blank(lines[at - 1]))) { end = at; continue; }
+        break;
+      }
+      current.endLine = end;
+      const listBlock = make("list", index, end, { ordered: /\d/.test(item[2]), children: [] });
+      for (const entry of items) {
+        const itemBlock = make("item", entry.line, Math.min(entry.endLine, end), { children: [] });
+        if (itemBlock.endLine > itemBlock.line) itemBlock.children = parseRange(src, itemBlock.line + 1, itemBlock.endLine);
+        listBlock.children.push(itemBlock);
+      }
+      out.push(listBlock); index = end + 1; continue;
+    }
+    if (EMBED.test(line)) { out.push(make("embed", index, index)); index++; continue; }
+    if (FOOTNOTE.test(line.trimStart())) {
+      let end = index;
+      while (end + 1 <= last && !blank(lines[end + 1]) && !FOOTNOTE.test(lines[end + 1].trimStart())) end++;
+      out.push(make("footnote", index, end)); index = end + 1; continue;
+    }
+    if (line.includes("|") && index + 1 <= last && DELIMITER.test(lines[index + 1]) && lines[index + 1].includes("-")) {
+      let end = index + 1;
+      while (end + 1 <= last && !blank(lines[end + 1]) && lines[end + 1].includes("|")) end++;
+      out.push(make("table", index, end)); index = end + 1; continue;
+    }
+    if (HTML.test(line)) {
+      let end = index;
+      while (end + 1 <= last && !blank(lines[end + 1])) end++;
+      out.push(make("html", index, end)); index = end + 1; continue;
+    }
+    let end = index;
+    while (end + 1 <= last && !blank(lines[end + 1]) && !startsBlock(lines[end + 1]) && !SETEXT.test(lines[end + 1])) end++;
+    if (end + 1 <= last && SETEXT.test(lines[end + 1]) && !blank(lines[end])) {
+      const underline = SETEXT.exec(lines[end + 1])[1];
+      out.push(make("heading", index, end + 1, { level: underline[0] === "=" ? 1 : 2, title: headingTitle(lines.slice(index, end + 1).join(" ")), setext: true })); index = end + 2; continue;
+    }
+    out.push(make("paragraph", index, end)); index = end + 1;
+  }
+  return out;
+}
+
+function frontMatterEnd(lines) {
+  if (lines[0] !== "---") return -1;
+  for (let index = 1; index < lines.length; index++) if (lines[index] === "---" || lines[index] === "...") return index;
+  return -1;
+}
+
+function finish(src, block, parent, headings) {
+  block.from = src.starts[block.line];
+  block.to = src.starts[block.endLine] + src.lines[block.endLine].length;
+  block.parent = parent; block.headings = headings;
+  return block;
+}
+
+function buildSections(src, flat, firstLine) {
+  const root = { kind: "document", line: firstLine, endLine: src.lines.length - 1, children: [], parent: null, headings: [], level: 0 };
+  const stack = [root];
+  for (const block of flat) {
+    if (block.kind === "heading") {
+      while (stack.length > 1 && stack[stack.length - 1].level >= block.level) stack.pop();
+      const parent = stack[stack.length - 1];
+      block.children = []; parent.children.push(block); stack.push(block);
+    } else stack[stack.length - 1].children.push(block);
+  }
+  return root;
+}
+
+function settle(src, node, parent, headings, all) {
+  const siblings = node.children || [];
+  const kinds = new Map();
+  siblings.forEach((child, ordinal) => {
+    const sameKind = kinds.get(child.kind) || [];
+    child.index = sameKind.length; child.ordinal = ordinal; sameKind.push(child); kinds.set(child.kind, sameKind);
+  });
+  for (const child of siblings) {
+    child.count = kinds.get(child.kind).length;
+    finish(src, child, node.kind === "document" ? null : node, headings);
+    all.push(child);
+    const inner = child.kind === "heading" ? [...headings, child.title].slice(-MAX_HEADINGS) : headings;
+    if (child.children?.length) settle(src, child, child, inner, all);
+    if (child.kind === "heading") {
+      const lastChild = child.children.length ? child.children[child.children.length - 1] : null;
+      child.sectionEndLine = lastChild ? Math.max(lastChild.sectionEndLine ?? lastChild.endLine, child.endLine) : child.endLine;
+      child.sectionTo = src.starts[child.sectionEndLine] + src.lines[child.sectionEndLine].length;
+    }
+  }
+}
+
+function parseStructure(text, key = "") {
+  const cacheKey = key || null;
+  if (cacheKey && cache.has(cacheKey)) { const hit = cache.get(cacheKey); if (hit.text === text) { cache.delete(cacheKey); cache.set(cacheKey, hit); return hit.structure; } }
+  const src = linesOf(text), all = [];
+  const matterEnd = frontMatterEnd(src.lines);
+  const flat = parseRange(src, matterEnd + 1, src.lines.length - 1);
+  const root = buildSections(src, flat, matterEnd + 1);
+  if (matterEnd >= 0) root.children.unshift({ kind: "frontmatter", line: 0, endLine: matterEnd, children: [] });
+  settle(src, root, null, [], all);
+  all.sort((a, b) => a.from - b.from || b.to - a.to);
+  const structure = Object.freeze({ text, lines: src.lines, starts: src.starts, root, blocks: all });
+  if (cacheKey) { cache.set(cacheKey, { text, structure }); while (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value); }
+  return structure;
+}
+
+const extentOf = block => ({ from: block.from, to: block.kind === "heading" ? block.sectionTo : block.to, line: block.line, endLine: block.kind === "heading" ? block.sectionEndLine : block.endLine });
+
+function blockAt(structure, offset, { kinds = null } = {}) {
+  let found = null;
+  for (const block of structure.blocks) {
+    if (block.from > offset) break;
+    const extent = extentOf(block);
+    if (offset >= extent.from && offset <= extent.to && (!kinds || kinds.includes(block.kind))) {
+      if (!found || block.kind !== "heading" || found.kind === "heading") found = block;
+    }
+  }
+  return found;
+}
+
+function headingsAt(structure, offset) {
+  const block = blockAt(structure, offset);
+  if (!block) return [];
+  return block.kind === "heading" && offset <= block.to ? [...block.headings, block.title].slice(-MAX_HEADINGS) : block.headings;
+}
+
+function tokensOf(text) {
+  const tokens = new Set();
+  for (const match of text.matchAll(TOKEN)) {
+    const value = match[0];
+    if (CJK_RUN.test(value)) { const chars = [...value]; if (chars.length === 1) tokens.add(chars[0]); for (let index = 0; index + 1 < chars.length; index++) tokens.add(chars[index] + chars[index + 1]); }
+    else tokens.add(value.toLowerCase());
+  }
+  return tokens;
+}
+
+function hash32(value, seed) {
+  let hash = (0x811c9dc5 ^ seed) >>> 0;
+  for (let index = 0; index < value.length; index++) { hash ^= value.charCodeAt(index); hash = Math.imul(hash, 0x01000193) >>> 0; }
+  hash ^= hash >>> 16; hash = Math.imul(hash, 0x85ebca6b) >>> 0; hash ^= hash >>> 13; hash = Math.imul(hash, 0xc2b2ae35) >>> 0; hash ^= hash >>> 16;
+  return hash >>> 0;
+}
+
+function signatureOf(text) {
+  const tokens = tokensOf(text);
+  if (!tokens.size) return [];
+  const signature = SEEDS.map(() => 0xffffffff);
+  for (const token of tokens) SEEDS.forEach((seed, index) => { const value = hash32(token, seed); if (value < signature[index]) signature[index] = value; });
+  return signature;
+}
+
+function similarity(a, b) {
+  if (!a.length && !b.length) return 1;
+  if (!a.length || !b.length || a.length !== b.length) return 0;
+  let same = 0;
+  for (let index = 0; index < a.length; index++) if (a[index] === b[index]) same++;
+  return same / a.length;
+}
+
+function blockText(structure, block) {
+  const extent = extentOf(block);
+  return structure.text.slice(extent.from, extent.to);
+}
+
+function fingerprint(text) {
+  const flat = squash(text);
+  return { head: [...flat].slice(0, EDGE).join(""), tail: [...flat].slice(-EDGE).join(""), size: text.length, lines: text.split("\n").length, signature: signatureOf(text) };
+}
+
+function structureAnchor(structure, block) {
+  const print = fingerprint(blockText(structure, block));
+  return { kind: block.kind, headings: [...block.headings], index: block.index, count: block.count, ordinal: block.ordinal, level: block.level || 0, info: block.info || "", ...print };
+}
+
+const sameList = (a, b) => a.length === b.length && a.every((value, index) => value === b[index]);
+
+function candidatesFor(anchor, structure) {
+  const found = [];
+  for (const block of structure.blocks) {
+    if (block.kind !== anchor.kind) continue;
+    if (anchor.kind === "heading" && block.level !== anchor.level && block.title !== anchor.head) continue;
+    const print = fingerprint(blockText(structure, block));
+    const sim = similarity(anchor.signature, print.signature);
+    const head = print.head === anchor.head, tail = print.tail === anchor.tail;
+    const samePath = sameList(block.headings, anchor.headings), nearPath = !samePath && block.headings.length > 0 && block.headings[block.headings.length - 1] === anchor.headings[anchor.headings.length - 1];
+    const sameIndex = samePath && block.index === anchor.index, sameCount = samePath && block.count === anchor.count, sameInfo = (block.info || "") === anchor.info && (block.level || 0) === anchor.level;
+    const exact = sim === 1 && head && tail && print.size === anchor.size;
+    const content = exact || sim >= 0.5 || (head && tail && sim >= 0.25) || (anchor.kind === "heading" && block.title && block.title === anchor.head);
+    const positional = sameIndex && sameCount && sameInfo;
+    if (!content && !positional) continue;
+    const score = sim * 10 + (head ? 3 : 0) + (tail ? 3 : 0) + (samePath ? 2 : nearPath ? 1 : 0) + (sameIndex ? 2 : 0) + (sameInfo ? 1 : 0) + (exact ? 5 : 0);
+    found.push({ block, score, exact, moved: !samePath, by: content ? "content" : "position" });
+  }
+  return found.sort((a, b) => b.score - a.score || a.block.from - b.block.from);
+}
+
+function fallbackFor(anchor, structure) {
+  for (let depth = anchor.headings.length; depth > 0; depth--) {
+    const path = anchor.headings.slice(0, depth);
+    const section = structure.blocks.find(block => block.kind === "heading" && block.title === path[path.length - 1] && sameList(block.headings, path.slice(0, -1).slice(-MAX_HEADINGS)));
+    if (section) {
+      const neighbours = section.children || [];
+      const nearest = depth === anchor.headings.length && neighbours.length ? neighbours.reduce((best, child) => Math.abs(child.ordinal - anchor.ordinal) < Math.abs(best.ordinal - anchor.ordinal) ? child : best) : null;
+      if (nearest) return { level: "structure", kind: nearest.kind, ...extentOf(nearest) };
+      return { level: "section", kind: "heading", ...extentOf(section) };
+    }
+  }
+  if (!anchor.headings.length) {
+    const top = structure.root.children.filter(block => block.kind !== "frontmatter");
+    if (top.length) { const nearest = top.reduce((best, child) => Math.abs(child.ordinal - anchor.ordinal) < Math.abs(best.ordinal - anchor.ordinal) ? child : best); return { level: "structure", kind: nearest.kind, ...extentOf(nearest) }; }
+  }
+  return { level: "document", kind: "document", from: 0, to: 0, line: 0, endLine: 0 };
+}
+
+function resolveStructure(anchor, text, { structure = null, key = "" } = {}) {
+  const parsed = structure || parseStructure(text, key);
+  const candidates = candidatesFor(anchor, parsed);
+  const best = candidates[0];
+  if (!best) return { status: "detached", fallback: fallbackFor(anchor, parsed) };
+  const runner = candidates[1];
+  if (runner && best.score - runner.score < 1.5) return { status: "ambiguous", candidates: candidates.slice(0, 5).map(item => ({ kind: item.block.kind, ...extentOf(item.block) })), fallback: fallbackFor(anchor, parsed) };
+  return { status: "attached", kind: best.block.kind, exact: best.exact, moved: best.moved, by: best.by, ...extentOf(best.block) };
+}
+
+module.exports = { KINDS, MAX_HEADINGS, MAX_TITLE, SIGNATURE_SIZE, parseStructure, blockAt, headingsAt, extentOf, blockText, fingerprint, signatureOf, similarity, structureAnchor, resolveStructure, fallbackFor };
+
+},
+"orbit-core/collab/comment-records.js": (module, exports) => {
+"use strict";
+
+const KINDS = Object.freeze(["frontmatter", "heading", "paragraph", "list", "item", "code", "math", "table", "callout", "quote", "embed", "rule", "footnote", "html", "comment"]);
+const MAX_HEADINGS = 6, MAX_TITLE = 120, SIGNATURE_SIZE = 16, QUOTE_MAX = 1000, END_TEXT = 48, MAX_OFFSET = 1048576;
+const ORIGIN_STATES = Object.freeze(["range", "document", "detached"]), MODES = Object.freeze(["text", "structure"]);
+const AUTHORSHIP_FIELDS = Object.freeze(["authors", "agent"]), PLACEMENT_FIELDS = Object.freeze(["origin", "range"]);
+const HASH = /^[0-9a-f]{64}$/, BLOB = /^[0-9a-f]{40}$/, BLOCKS = new Set([...KINDS, "document"]);
+
+const plain = v => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+const hasKeys = (v, ks) => plain(v) && Object.keys(v).sort().join(",") === ks;
+const offset = v => Number.isInteger(v) && v >= 0 && v <= MAX_OFFSET;
+const shortText = (v, max) => typeof v === "string" && v.length <= max && !v.includes("\0");
+const headingList = v => Array.isArray(v) && v.length <= MAX_HEADINGS && v.every(x => shortText(x, MAX_TITLE));
+
+function validateOrigin(v) {
+  if (!hasKeys(v, "block,endLine,from,headings,length,line,quote,state,to,version") || !hasKeys(v.version, "blob,hash")
+    || !HASH.test(v.version.hash) || !BLOB.test(v.version.blob) || !ORIGIN_STATES.includes(v.state)
+    || !shortText(v.quote, QUOTE_MAX + 2) || ![v.length, v.from, v.to, v.line, v.endLine].every(offset) || v.to < v.from || v.endLine < v.line
+    || !headingList(v.headings) || !BLOCKS.has(v.block)
+    || (v.state === "range" ? !v.quote || v.length < 1 : v.quote || v.length || v.from || v.to)) throw new Error("Invalid comment origin.");
+  return v;
+}
+
+const validEnd = v => hasKeys(v, "block,context,inner,line,offset,quote") && offset(v.offset) && offset(v.line) && offset(v.inner)
+  && shortText(v.quote, END_TEXT) && shortText(v.context, END_TEXT) && hasKeys(v.block, "headings,index,kind,ordinal")
+  && BLOCKS.has(v.block.kind) && headingList(v.block.headings) && offset(v.block.index) && offset(v.block.ordinal);
+
+const validStructure = v => hasKeys(v, "count,head,headings,index,info,kind,level,lines,ordinal,signature,size,tail")
+  && KINDS.includes(v.kind) && headingList(v.headings) && [v.index, v.count, v.ordinal, v.level, v.size, v.lines].every(offset)
+  && shortText(v.info, 40) && shortText(v.head, 64) && shortText(v.tail, 64) && Array.isArray(v.signature)
+  && (v.signature.length === 0 || v.signature.length === SIGNATURE_SIZE) && v.signature.every(x => Number.isInteger(x) && x >= 0 && x <= 0xffffffff);
+
+function validateRange(v) {
+  if (!hasKeys(v, "anchor,end,length,mode,start,structure") || !HASH.test(v.anchor) || !MODES.includes(v.mode) || !offset(v.length) || v.length < 1
+    || !validEnd(v.start) || !validEnd(v.end) || v.end.offset - v.start.offset !== v.length
+    || (v.mode === "structure" ? !validStructure(v.structure) : v.structure !== null)) throw new Error("Invalid comment range.");
+  return v;
+}
+
+module.exports = {
+  KINDS, MAX_HEADINGS, MAX_TITLE, SIGNATURE_SIZE, QUOTE_MAX, END_TEXT, MAX_OFFSET,
+  AUTHORSHIP_FIELDS, PLACEMENT_FIELDS, ORIGIN_STATES, MODES, validateOrigin, validateRange,
 };
-
-module.exports = { discussionTopics, topicState, recentDeletion, reactionSummary, adminAccess, adminsOf, UNDO_MS };
 
 },
 "orbit-core/collab/comment-anchor.js": (module, exports) => {
@@ -5942,392 +6349,227 @@ module.exports = {
 };
 
 },
-"orbit-core/collab/mentions.js": (module, exports) => {
+"orbit-core/collab/comment-origin.js": (module, exports) => {
 "use strict";
 
-const { LOGIN_RE: LOGIN } = __orbitUse("orbit-core/runtime/login.js");
-const BROADCAST_TOKENS = Object.freeze(["all", "\u6240\u6709\u4eba", "everyone"]);
+const { createHash } = require("node:crypto");
+const { digest } = __orbitUse("orbit-core/markdown/markdown.js");
+const { normalized, lineAt, anchorHash, commonPrefix, commonSuffix } = __orbitUse("orbit-core/collab/comment-anchor.js");
+const { parseStructure, blockAt, headingsAt, extentOf, structureAnchor, resolveStructure, fallbackFor } = __orbitUse("orbit-core/collab/structure.js");
+const { QUOTE_MAX, END_TEXT, MODES, validateOrigin, validateRange } = __orbitUse("orbit-core/collab/comment-records.js");
 
-const CONTAINER_LEAD = /^(?:[ \t]{0,3}> ?)*(?:[ \t]*(?:[-*+]|\d+[.)])[ \t]+(?:\[[^\]]\][ \t]+)?)?/;
-const FENCE_MARK = /^[ \t]*(`{3,}|~{3,})(.*)$/;
-const VOTE_FENCE = /^(?:[ \t]{0,3}> ?)*[ \t]{0,3}(?:`{3,}|~{3,})[ \t]*orbit-decision(?![\w-])/;
-const voteFenceLine = line => VOTE_FENCE.test(String(line ?? ""));
-const ownVoteLine = text => String(text ?? "").split("\n").some((line, index) => index > 0 && voteFenceLine(line));
-const DISPLAY_MATH_OPEN = /^[ \t]*\$\$/;
-const PARAGRAPH_CHAR = "(?:(?!\\n[ \\t]*\\n|\\n[ \\t>]*(?:(?:[-*+]|\\d+[.)])[ \\t]+(?:\\[[^\\]]\\][ \\t]+)?)?(?:`{3}|~{3}))[\\s\\S])";
-const INLINE_LITERAL = new RegExp([
-  `(?<!\`)(\`+)(?!\`)${PARAGRAPH_CHAR}*?(?<!\`)\\1(?!\`)`,
-  "<!--[\\s\\S]*?(?:-->|$)",
-  "%%[\\s\\S]*?(?:%%|$)",
-  "https?:\\/\\/\\S+",
-  "\\[\\[[^\\[\\]\\n]*\\]\\]",
-  "!?\\[[^\\]]*\\]\\([^)\\n]*\\)",
-  "\\\\\\([^\\n]*?\\\\\\)",
-  `\\\\\\[${PARAGRAPH_CHAR}*?\\\\\\]`,
-  `(?<![\\\\$])\\$\\$(?!\\$)${PARAGRAPH_CHAR}*?\\$\\$`,
-  "(?<![\\\\$])\\$(?![\\s$])(?:\\\\.|[^$\\\\\\n])*?(?<![\\s\\\\])\\$(?!\\d)",
-  "\\\\@",
-].join("|"), "g");
-const ROSTER_MENTION = /(^|[^\p{L}\p{N}_@/\\.+-])@(?:\{([^{}\r\n]+)\}|([\p{L}\p{N}_-]+)(?![\p{L}\p{N}_/-]|\.[\p{L}\p{N}]))/gu;
-const LOGIN_MENTION = /(^|[^\w@/])@([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?)(?![\w-]|\.[\p{L}\p{N}])/gu;
-const BROADCAST_MENTION = /(^|[^\w@/])@(?=\{([^{}\r\n]+)\}|([\p{L}\p{N}_-]+)(?![\p{L}\p{N}_-]|\.[\p{L}\p{N}]))/gu;
-const INLINE_SPACE = /[ \t]/;
+const QUOTE_HEAD = 700, QUOTE_TAIL = 280, LEGACY_QUOTE = 4000, MAX_HITS = 200;
 
-function nameKey(name) {
-  return name.trim().normalize("NFKC").toLowerCase();
+function cutAt(text, at) {
+  let i = Math.max(0, Math.min(text.length, at));
+  if (i > 0 && i < text.length && text.charCodeAt(i - 1) >= 0xd800 && text.charCodeAt(i - 1) <= 0xdbff && text.charCodeAt(i) >= 0xdc00 && text.charCodeAt(i) <= 0xdfff) i--;
+  return i;
 }
-
-function isBroadcastToken(token) {
-  if (typeof token !== "string") return false;
-  return BROADCAST_TOKENS.includes(
-    token.normalize("NFKC").trim().replace(/^@/, "").replace(/^\{([^{}]*)\}$/, "$1").trim().toLowerCase()
-  );
+function excerpt(text, from, to) {
+  const q = text.slice(from, to);
+  return q.length <= QUOTE_MAX ? q : `${q.slice(0, cutAt(q, QUOTE_HEAD))}\n\u2026\n${q.slice(cutAt(q, q.length - QUOTE_TAIL))}`;
 }
+function blobId(raw) { const body = Buffer.from(String(raw ?? ""), "utf8"); return createHash("sha1").update(`blob ${body.length}\0`).update(body).digest("hex"); }
+const versionOf = raw => ({ hash: digest(raw), blob: blobId(raw) });
 
-function memberLogin(member) {
-  return String(member?.id || member?.login || "").toLowerCase();
-}
-
-function memberIds(members) {
-  return [...new Set(members.map(memberLogin).filter(login => LOGIN.test(login)))];
-}
-
-function loginList(value) {
-  const values = Array.isArray(value) ? value : typeof value === "string" ? value.split(/[\s,]+/) : [];
-  return [...new Set(values.filter(v => typeof v === "string").map(v => v.replace(/^@/, "").toLowerCase()).filter(v => LOGIN.test(v) && !isBroadcastToken(v)))];
-}
-
-function ownerLogin(value) {
-  const owners = Array.isArray(value) ? value : [value];
-  if (owners.length !== 1 || typeof owners[0] !== "string") return null;
-  const login = owners[0].replace(/^@/, "").toLowerCase();
-  return LOGIN.test(login) ? login : null;
-}
-
-function withoutCarriageReturn(line) {
-  return line.endsWith("\r") ? line.slice(0, -1) : line;
-}
-
-function fenceOpener(rest) {
-  const mark = FENCE_MARK.exec(rest);
-  if (!mark || (mark[1][0] === "`" && mark[2].includes("`"))) return null;
-  return mark[1];
-}
-
-function fenceCloses(rest, fence) {
-  const mark = FENCE_MARK.exec(rest);
-  return Boolean(mark && mark[1][0] === fence[0] && mark[1].length >= fence.length && !mark[2].trim());
-}
-
-function displayMathClose(text, from, end) {
-  for (let at = text.indexOf("$$", from); at >= 0 && at < end; at = text.indexOf("$$", at + 1)) {
-    if (text[at - 1] !== "\\") return at;
+function captureOrigin(raw, { state = "range", from = 0, to = 0, line = 0, structure = null } = {}) {
+  const text = normalized(raw), version = versionOf(raw);
+  if (state === "range" && to > from && to <= text.length) {
+    const parsed = structure || parseStructure(text), block = blockAt(parsed, from);
+    return {
+      version, state, quote: excerpt(text, from, to), length: to - from, from, to,
+      line: lineAt(text, from), endLine: lineAt(text, Math.max(from, to - 1)),
+      headings: headingsAt(parsed, from), block: block ? block.kind : "document",
+    };
   }
-  return -1;
+  const kept = state === "detached" && Number.isInteger(line) && line >= 0 ? line : 0;
+  return { version, state: state === "detached" ? "detached" : "document", quote: "", length: 0, from: 0, to: 0, line: kept, endLine: kept, headings: [], block: "document" };
 }
 
-function leftOpen(literal) {
-  if (literal.startsWith("<!--")) return !(literal.length >= 7 && literal.endsWith("-->"));
-  if (literal.startsWith("%%")) return !(literal.length >= 4 && literal.endsWith("%%"));
-  return false;
-}
-
-function literalLayout(text) {
-  const masks = [];
-  const state = { fence: null, math: false, comment: false };
-  let inline = null;
-  const inlineAt = from => {
-    if (!inline || inline.from > from || inline.index < from) {
-      INLINE_LITERAL.lastIndex = from;
-      const match = INLINE_LITERAL.exec(text);
-      inline = match ? { from, index: match.index, end: match.index + match[0].length, literal: match[0] } : { from, index: Infinity, end: Infinity, literal: "" };
-    }
-    return inline;
+function captureEnd(text, parsed, at, side) {
+  const start = side === "start", block = blockAt(parsed, start ? at : Math.max(0, at - 1));
+  return {
+    offset: at, line: lineAt(text, at),
+    quote: start ? text.slice(at, cutAt(text, at + END_TEXT)) : text.slice(cutAt(text, at - END_TEXT), at),
+    context: start ? text.slice(cutAt(text, at - END_TEXT), at) : text.slice(at, cutAt(text, at + END_TEXT)),
+    inner: block ? at - block.from : at,
+    block: block ? { kind: block.kind, headings: [...block.headings], index: block.index, ordinal: block.ordinal } : { kind: "document", headings: [], index: 0, ordinal: 0 },
   };
-  for (let start = 0; start <= text.length; ) {
-    let newline = text.indexOf("\n", start);
-    let end = newline < 0 ? text.length : newline;
-    let at = start;
-    if (state.fence) {
-      const line = withoutCarriageReturn(text.slice(start, end));
-      masks.push([start, end]);
-      if (fenceCloses(line.slice(CONTAINER_LEAD.exec(line)[0].length), state.fence)) state.fence = null;
-      at = end;
-    } else if (state.math) {
-      const close = displayMathClose(text, start, end);
-      masks.push([start, close < 0 ? end : close + 2]);
-      if (close >= 0) state.math = false;
-      at = close < 0 ? end : close + 2;
-    } else {
-      const line = withoutCarriageReturn(text.slice(start, end));
-      const lead = CONTAINER_LEAD.exec(line)[0].length;
-      const rest = line.slice(lead);
-      const fence = fenceOpener(rest);
-      if (fence) {
-        state.fence = fence;
-        masks.push([start, end]);
-        at = end;
-      } else if (DISPLAY_MATH_OPEN.test(rest)) {
-        const close = displayMathClose(text, text.indexOf("$$", start + lead) + 2, end);
-        masks.push([start, close < 0 ? end : close + 2]);
-        if (close < 0) state.math = true;
-        at = close < 0 ? end : close + 2;
-      }
-    }
-    while (at < end) {
-      const found = inlineAt(at);
-      if (found.index >= end) break;
-      masks.push([found.index, found.end]);
-      if (found.end >= text.length && leftOpen(found.literal)) state.comment = true;
-      at = found.end;
-      if (at > end) {
-        newline = text.indexOf("\n", at);
-        end = newline < 0 ? text.length : newline;
-      }
-    }
-    if (newline < 0) break;
-    start = newline + 1;
+}
+
+function captureRange(raw, anchor, { from, to, mode = "text", structure = null } = {}) {
+  const text = normalized(raw);
+  if (!MODES.includes(mode) || !Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to <= from || to > text.length) throw new Error("Select a passage of the saved document.");
+  const parsed = structure || parseStructure(text);
+  const block = mode === "structure" ? parsed.blocks.find(b => { const e = extentOf(b); return e.from === from && e.to === to; }) || null : null;
+  if (mode === "structure" && !block) throw new Error("Select a whole structure: a paragraph, a list, an item, a code block, a table, a callout, a heading with its section, an image or a formula.");
+  return validateRange({
+    anchor: anchorHash(anchor), mode, length: to - from,
+    start: captureEnd(text, parsed, from, "start"), end: captureEnd(text, parsed, to, "end"),
+    structure: block ? structureAnchor(parsed, block) : null,
+  });
+}
+
+const sameList = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+function locateEnd(text, parsed, end, side) {
+  const start = side === "start", hits = [], scored = [];
+  if (end.quote) for (let at = text.indexOf(end.quote); at !== -1 && hits.length < MAX_HITS; at = text.indexOf(end.quote, at + 1)) hits.push(at);
+  for (const hit of hits) {
+    const at = start ? hit : hit + end.quote.length;
+    const around = start ? text.slice(Math.max(0, at - end.context.length), at) : text.slice(at, at + end.context.length);
+    const kept = end.context.length ? (start ? commonSuffix(around, end.context) : commonPrefix(around, end.context)) / end.context.length : 1;
+    const block = blockAt(parsed, start ? at : Math.max(0, at - 1));
+    const same = Boolean(block) && block.kind === end.block.kind && sameList(block.headings, end.block.headings);
+    scored.push({ at, score: kept * 4 + (same ? 2 : 0) + (same && block.index === end.block.index ? 1 : 0), exact: kept === 1 });
   }
-  return { masks, state };
+  scored.sort((a, b) => b.score - a.score);
+  if (scored.length && (scored.length === 1 || scored[0].score - scored[1].score >= 1)) return { at: scored[0].at, exact: scored[0].exact, strong: scored[0].score >= 4, decisive: scored[0].exact };
+  if (hits.length) return null;
+  const owners = parsed.blocks.filter(b => b.kind === end.block.kind && b.index === end.block.index && sameList(b.headings, end.block.headings));
+  if (owners.length !== 1) return null;
+  const ext = extentOf(owners[0]);
+  return { at: Math.min(ext.to, ext.from + end.inner), exact: false, strong: false, decisive: false };
 }
 
-function blankOut(text) {
-  return text.replace(/[^\r\n]/g, " ");
+function resolveEnds(range, text, parsed) {
+  const s = locateEnd(text, parsed, range.start, "start"), e = locateEnd(text, parsed, range.end, "end");
+  if (!s || !e || e.at <= s.at || (!s.decisive && !e.decisive)) return null;
+  return { from: s.at, to: e.at, exact: s.exact && e.exact && e.at - s.at === range.length, strong: s.strong && e.strong };
 }
 
-function maskLiterals(text) {
-  const source = String(text ?? "");
-  const { masks } = literalLayout(source);
-  if (!masks.length) return source;
-  const parts = [];
-  let last = 0;
-  for (const [from, to] of masks) {
-    parts.push(source.slice(last, from), blankOut(source.slice(from, to)));
-    last = to;
-  }
-  parts.push(source.slice(last));
-  return parts.join("");
-}
-
-function literalContextAtEnd(text) {
-  const { state } = literalLayout(String(text ?? ""));
-  return { fence: state.fence || (state.math ? "$$" : null), comment: state.comment };
-}
-
-function buildRoster(members) {
-  const names = new Map();
-  const add = (name, login) => {
-    if (typeof name !== "string" || !name.trim()) return;
-    const key = nameKey(name);
-    if (!names.has(key)) names.set(key, new Set());
-    names.get(key).add(login);
-  };
-  for (const member of members) {
-    const login = memberLogin(member);
-    if (!LOGIN.test(login)) continue;
-    for (const name of [login, member.label, member.alias, ...(Array.isArray(member.aliases) ? member.aliases : [])]) add(name, login);
-  }
-  return Object.freeze({ size: members.length, names, everyone: Object.freeze(memberIds(members)) });
-}
-
-const rostersByList = new WeakMap();
-
-function rosterFields(members) {
-  const fields = [];
-  for (const member of members) {
-    fields.push(member);
-    if (member === null || typeof member !== "object") continue;
-    const aliases = Array.isArray(member.aliases) ? member.aliases : null;
-    fields.push(member.id, member.login, member.label, member.alias, aliases);
-    if (aliases) fields.push(aliases.length, ...aliases);
-  }
-  return fields;
-}
-
-function rosterFieldsMatch(members, fields) {
-  let at = 0;
-  for (const member of members) {
-    if (fields[at++] !== member) return false;
-    if (member === null || typeof member !== "object") continue;
-    if (fields[at++] !== member.id || fields[at++] !== member.login || fields[at++] !== member.label || fields[at++] !== member.alias) return false;
-    const aliases = Array.isArray(member.aliases) ? member.aliases : null;
-    if (fields[at++] !== aliases) return false;
-    if (!aliases) continue;
-    if (fields[at++] !== aliases.length) return false;
-    for (const alias of aliases) if (fields[at++] !== alias) return false;
-  }
-  return at === fields.length;
-}
-
-function rosterIndex(members = []) {
-  const list = Array.isArray(members) ? members : [];
-  const cached = rostersByList.get(list);
-  if (cached && rosterFieldsMatch(list, cached.fields)) return cached.roster;
-  const roster = buildRoster(list);
-  rostersByList.set(list, { fields: rosterFields(list), roster });
-  return roster;
-}
-
-function mentionLogin(key, choices) {
-  if (!choices) return LOGIN.test(key) ? key : null;
-  if (choices.size !== 1) return null;
-  for (const login of choices) return login;
-  return null;
-}
-
-function spansOfMasked(masked, roster) {
-  const result = [];
-  const withRoster = roster.size > 0;
-  for (const match of masked.matchAll(withRoster ? ROSTER_MENTION : LOGIN_MENTION)) {
-    const token = withRoster ? match[2] || match[3] : match[2];
-    const from = match.index + match[1].length;
-    const to = match.index + match[0].length;
-    if (isBroadcastToken(token)) {
-      if (withRoster) result.push({ login: "", all: true, from, to });
-      continue;
-    }
-    const key = nameKey(token);
-    const login = mentionLogin(key, withRoster ? roster.names.get(key) : null);
-    if (login) result.push({ login, from, to });
-  }
-  if (withRoster) return result;
-  for (const match of masked.matchAll(BROADCAST_MENTION)) {
-    if (!isBroadcastToken(match[2] ?? match[3])) continue;
-    const from = match.index + match[1].length;
-    result.push({ login: "", all: true, from, to: from + 1 + (match[2] === undefined ? match[3].length : match[2].length + 2) });
-  }
-  return result.sort((a, b) => a.from - b.from);
-}
-
-function mentionTokens(text) {
-  const tokens = [];
-  if (typeof text !== "string" || !text.includes("@")) return tokens;
-  for (const match of maskLiterals(text).matchAll(ROSTER_MENTION)) {
-    const token = match[2] ?? match[3];
-    if (token) tokens.push({ token, key: nameKey(token), all: isBroadcastToken(token) });
-  }
-  return tokens;
-}
-
-function mentionSpans(text, members = []) {
-  return spansOfMasked(maskLiterals(text), rosterIndex(members));
-}
-
-function loginsOfSpans(spans, roster) {
-  return [...new Set(spans.flatMap(item => (item.all ? roster.everyone : [item.login])))];
-}
-
-function ownPeopleOfSpans(spans) {
-  const logins = [];
-  let all = false;
-  for (const span of spans) {
-    if (span.all) all = true;
-    else if (!logins.includes(span.login)) logins.push(span.login);
-  }
-  return { logins, all };
-}
-
-function mentions(text, members = []) {
-  return loginsOfSpans(mentionSpans(text, members), rosterIndex(members));
-}
-
-function ownPeople(text, members = []) {
-  return ownPeopleOfSpans(mentionSpans(text, members));
-}
-
-function assignmentLogin(token) {
-  const login = token.normalize("NFKC").toLowerCase();
-  return LOGIN.test(login) ? login : null;
-}
-
-function resolveAssignments(value, members = []) {
-  if (!members.length) return loginList(value);
-  const entries = Array.isArray(value) ? value : typeof value === "string" ? value.split(/,\s*/) : [];
-  const roster = rosterIndex(members);
-  return [...new Set(entries.flatMap(item => {
-    if (typeof item !== "string") return [];
-    if (item.startsWith("@")) return mentions(item, members);
-    if (isBroadcastToken(item)) return roster.everyone;
-    const choices = roster.names.get(nameKey(item));
-    if (choices) return choices.size === 1 ? [...choices] : [];
-    return item.split(/\s+/).flatMap(token => {
-      if (isBroadcastToken(token)) return roster.everyone;
-      const login = assignmentLogin(token);
-      return login ? [login] : [];
-    });
-  }))];
-}
-
-function ownAssignments(value, members = []) {
-  const entries = Array.isArray(value) ? value : typeof value === "string" ? value.split(/,\s*/) : [];
-  const roster = rosterIndex(members);
-  const logins = [];
-  let all = false;
-  for (const item of entries) {
-    if (typeof item !== "string") continue;
-    if (item.startsWith("@")) {
-      const own = ownPeople(item, members);
-      all ||= own.all;
-      logins.push(...own.logins);
-      continue;
-    }
-    if (isBroadcastToken(item)) { all = true; continue; }
-    const tokens = item.trim().split(/\s+/);
-    const alias = roster.names.has(nameKey(item));
-    if (!alias && tokens.some(isBroadcastToken)) {
-      all = true;
-      logins.push(...resolveAssignments(tokens.filter(token => !isBroadcastToken(token)), members));
-    } else {
-      logins.push(...resolveAssignments([item], members));
-    }
-  }
-  return { logins: [...new Set(logins)], all };
-}
-
-function removedSpan(text, from, to) {
-  let runStart = from;
-  while (runStart > 0 && INLINE_SPACE.test(text[runStart - 1])) runStart--;
-  const runAtLineStart = runStart === 0 || text[runStart - 1] === "\n";
-  if (!runAtLineStart) return [runStart < from ? runStart : from, to];
-  let runEnd = to;
-  while (runEnd < text.length && INLINE_SPACE.test(text[runEnd])) runEnd++;
-  return [from, runEnd];
-}
-
-function replaceMentions(text, members, roster = []) {
-  let result = text;
-  for (const span of mentionSpans(text, roster).reverse()) {
-    const [from, to] = removedSpan(result, span.from, span.to);
-    result = result.slice(0, from) + result.slice(to);
-  }
-  const anchor = /\s+\^[A-Za-z0-9-]+\s*$/.exec(result);
-  const suffix = anchor?.[0] || "";
-  if (suffix) result = result.slice(0, -suffix.length);
-  return `${result.trimEnd()}${members.length ? ` ${members.map(id => `@${id}`).join(" ")}` : ""}${suffix}`;
-}
-
-module.exports = {
-  voteFenceLine,
-  ownVoteLine,
-  BROADCAST_TOKENS,
-  isBroadcastToken,
-  loginList,
-  ownerLogin,
-  maskLiterals,
-  literalContextAtEnd,
-  rosterIndex,
-  spansOfMasked,
-  loginsOfSpans,
-  ownPeopleOfSpans,
-  mentions,
-  mentionSpans,
-  mentionTokens,
-  mentionNameKey: nameKey,
-  ownPeople,
-  ownAssignments,
-  resolveAssignments,
-  replaceMentions,
+const attachedAt = (text, from, to, exact, strong, via) => ({ status: "attached", from, to, line: lineAt(text, from), exact, quote: text.slice(from, to), strong, via });
+const fallbackLocation = (parsed, range) => {
+  const fb = fallbackFor(range.mode === "structure" ? range.structure : { headings: range.start.block.headings, ordinal: range.start.block.ordinal }, parsed);
+  return { level: fb.level, from: fb.from, to: fb.to, line: fb.line };
 };
+
+function resolveRange(range, raw, legacy, { key = "" } = {}) {
+  const text = normalized(raw), parsed = parseStructure(text, key);
+  if (range.mode === "structure") {
+    const found = resolveStructure(range.structure, text, { structure: parsed });
+    return found.status === "attached"
+      ? { ...attachedAt(text, found.from, found.to, found.exact, true, found.moved ? "moved" : "structure"), mode: "structure" }
+      : { ...legacy, status: found.status === "ambiguous" ? "ambiguous" : "detached", fallback: fallbackLocation(parsed, range), via: "structure", mode: "structure" };
+  }
+  const truncated = range.length > (legacy.quote?.length || 0) && legacy.status === "attached";
+  if ((legacy.status === "attached" && !truncated) || legacy.status === "ambiguous") return { ...legacy, via: legacy.via || "text" };
+  const ends = resolveEnds(range, text, parsed);
+  if (legacy.status === "attached") {
+    return ends && ends.from <= legacy.from + END_TEXT && ends.to > legacy.to
+      ? attachedAt(text, legacy.from, ends.to, legacy.exact && ends.exact, legacy.strong, "ends")
+      : { ...legacy, via: "text" };
+  }
+  return ends ? attachedAt(text, ends.from, ends.to, false, ends.strong, "ends") : { ...legacy, fallback: fallbackLocation(parsed, range), via: "text" };
+}
+
+function legacyEnd(text, from, to) {
+  if (to - from <= LEGACY_QUOTE) return to;
+  let end = cutAt(text, from + LEGACY_QUOTE);
+  const nl = text.lastIndexOf("\n", end - 1);
+  if (nl > from + LEGACY_QUOTE / 2) end = nl;
+  while (end > from && /\s/.test(text[end - 1])) end--;
+  return end > from ? end : cutAt(text, from + LEGACY_QUOTE);
+}
+
+module.exports = { QUOTE_MAX, LEGACY_QUOTE, blobId, versionOf, excerpt, captureOrigin, validateOrigin, captureRange, validateRange, resolveRange, resolveEnds, legacyEnd, cutAt };
+
+},
+"orbit-core/collab/agent-identity.js": (module, exports) => {
+"use strict";
+
+const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
+
+const AGENT_AUTHOR = "agent";
+const AGENT_TEXT_MAX = 40;
+const AGENT_KEYS = Object.freeze(["harness", "model"]);
+const REFUSED = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}@\u{FF20}\u{FE6B}]/u;
+const SPACES = /\p{Zs}+/gu;
+const INVALID_AGENT = "Name the agent as {harness, model}: two texts of 1 to 40 characters each, without line breaks, control characters or @.";
+const INVALID_AUTHORS = "Give authors as a list of member logins with at most one \"agent\" and at least one member.";
+const AUTHORS_MAX = 32;
+
+function agentText(value) {
+  if (typeof value !== "string" || REFUSED.test(value)) return null;
+  const text = value.normalize("NFC").replace(SPACES, " ").trim();
+  const length = [...text].length;
+  return length >= 1 && length <= AGENT_TEXT_MAX && !REFUSED.test(text) ? text : null;
+}
+
+function normalizeAgent(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const keys = Object.keys(value);
+  if (keys.length !== AGENT_KEYS.length || !AGENT_KEYS.every(key => Object.hasOwn(value, key))) return null;
+  const harness = agentText(value.harness), model = agentText(value.model);
+  return harness && model ? Object.freeze({ harness, model }) : null;
+}
+
+function validateAgent(value) {
+  const agent = normalizeAgent(value);
+  if (!agent) throw Object.assign(new Error(INVALID_AGENT), { code: "INVALID_ARGUMENT" });
+  return agent;
+}
+
+function agentLabel(agent) {
+  const known = normalizeAgent(agent);
+  return known ? `${known.harness}/${known.model}` : "";
+}
+
+function sameAgent(a, b) {
+  const left = normalizeAgent(a), right = normalizeAgent(b);
+  return Boolean(left && right && left.harness === right.harness && left.model === right.model);
+}
+
+function authorLogin(value) {
+  if (typeof value !== "string") return null;
+  const login = value.trim().replace(/^@/, "").toLowerCase();
+  return validLogin(login) ? login : null;
+}
+
+function normalizeAuthors(value) {
+  if (!Array.isArray(value) || !value.length || value.length > AUTHORS_MAX) return null;
+  const list = [];
+  for (const item of value) {
+    const login = authorLogin(item);
+    if (!login) return null;
+    if (!list.includes(login)) list.push(login);
+  }
+  return list.some(login => login !== AGENT_AUTHOR) ? Object.freeze(list) : null;
+}
+
+function validateAuthors(value) {
+  const authors = normalizeAuthors(value);
+  if (!authors) throw Object.assign(new Error(INVALID_AUTHORS), { code: "INVALID_ARGUMENT" });
+  return authors;
+}
+
+function authorsFor(operator, agent = null) {
+  if (!validLogin(operator) || operator === AGENT_AUTHOR) throw Object.assign(new Error("The operator must be a member's login."), { code: "INVALID_ARGUMENT" });
+  return Object.freeze(normalizeAgent(agent) ? [AGENT_AUTHOR, operator] : [operator]);
+}
+
+function authorsOf(authors, owner = "") {
+  const known = normalizeAuthors(authors);
+  if (known) return known;
+  return validLogin(owner) && owner !== AGENT_AUTHOR ? Object.freeze([owner]) : Object.freeze([]);
+}
+
+const agentAuthored = authors => Array.isArray(authors) && authors.includes(AGENT_AUTHOR);
+const memberAuthors = authors => (Array.isArray(authors) ? authors.filter(login => login !== AGENT_AUTHOR && validLogin(login)) : []);
+
+function agentTags(agent, operators = "") {
+  const known = normalizeAgent(agent);
+  if (!known && !agentAuthored(operators)) return [];
+  const tags = [...(known ? [{ kind: "model", text: `@${known.harness}/${known.model}` }] : []), { kind: "agent", text: "@Agent" }];
+  const people = Array.isArray(operators) ? memberAuthors(operators) : typeof operators === "string" && operators && validLogin(operators) && operators !== AGENT_AUTHOR ? [operators] : [];
+  for (const login of people) tags.push({ kind: "operator", text: `@${login}`, login });
+  return tags;
+}
+
+function agentLine(agent, operators = "") {
+  return agentTags(agent, operators).map(tag => tag.text).join(" ");
+}
+
+module.exports = { AGENT_AUTHOR, AGENT_TEXT_MAX, INVALID_AGENT, INVALID_AUTHORS, normalizeAgent, validateAgent, agentLabel, sameAgent, normalizeAuthors, validateAuthors, authorsFor, authorsOf, agentAuthored, memberAuthors, agentTags, agentLine };
 
 },
 "orbit-core/runtime/login.js": (module, exports) => {
@@ -6353,1346 +6595,726 @@ module.exports = {
 };
 
 },
-"orbit-collab-core/diagnostics.js": (module, exports) => {
+"orbit-collab-core/comment-selector.js": (module, exports) => {
 "use strict";
 
-const core = __orbitUse("orbit-core/runtime/diagnostics.js");
-
-function diagnosticsFile(month, login, device) {
-  const rel = core.diagnosticsFile(month, login, device);
-  return rel.startsWith("diagnostics/") ? rel : `diagnostics/${rel}`;
-}
-
-module.exports = {
-  ...core,
-  diagnosticsFile,
-};
+module.exports = __orbitUse("orbit-core/collab/comment-selector.js");
 
 },
-"orbit-collab-core/account-state.js": (module, exports) => {
+"orbit-core/collab/comment-selector.js": (module, exports) => {
 "use strict";
 
-const {
-  ReplicatedState,
-  reloadLiveStates,
-  DEVICE,
-  LOGIN,
-  FUTURE,
-} = __orbitUse("orbit-core/storage/account-state.js");
-const { newId } = __orbitUse("orbit-core/runtime/ids.js");
-const { place } = __orbitUse("orbit-collab-core/store-layout.js");
+const { normalized, lineAt } = __orbitUse("orbit-core/collab/comment-anchor.js");
+const { parseStructure, extentOf, KINDS, MAX_HEADINGS, MAX_TITLE } = __orbitUse("orbit-core/collab/structure.js");
 
-const generatedDeviceIds = new WeakMap();
-let fallbackDeviceId = null;
+const MAX_CANDIDATES = 10, CONTEXT = 40, MAX_QUOTE = 20000, MAX_HITS = 500;
+const AMBIGUOUS = "ORBIT_COMMENT_SELECTOR_AMBIGUOUS", NOT_FOUND = "ORBIT_COMMENT_SELECTOR_NOT_FOUND", INVALID = "INVALID_ARGUMENT";
+const SELECTOR_KEYS = Object.freeze(["quote", "prefix", "suffix", "occurrence", "start", "end", "lines", "heading", "block", "document"]);
 
-const DAY = 864e5;
-const ACCOUNTS_ROOT_OF = () => place("accounts");
-const accountFolder = login => `${ACCOUNTS_ROOT_OF()}/${login}`;
-const accountPath = (login, namespace, device) => `${accountFolder(login)}/${namespace}--${device}.json`;
-const isObject = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
-
-class AccountState extends ReplicatedState {
-  constructor(app, options = {}) {
-    const login = String(options?.login || "").trim();
-    if (!LOGIN.test(login)) throw new Error("Account state needs a valid login.");
-    super(app, {
-      ...options,
-      login,
-      folderOf: actor => accountFolder(actor),
-      statePathOf: (actor, namespace, device) => accountPath(actor, namespace, device),
-    });
-  }
-
-  entries(prefix = "") {
-    this.trimMerged();
-    const time = this.clock();
-    const out = new Map();
-    for (const [key, entry] of this.merged) {
-      if ((!prefix || key.startsWith(prefix)) && this.keepEntry(key, entry, time) && entry.value !== null) {
-        out.set(key, entry);
-      }
-    }
-    return out;
-  }
-
-  set(key, value, at) {
-    return this.setMany({ [key]: value }, at);
-  }
-
-  delete(key, at) {
-    return this.setMany({ [key]: null }, at);
-  }
-
-  touch(key) {
-    const value = this.get(key);
-    return value === undefined ? false : this.setMany({ [key]: value });
-  }
-
-  setMany(values, at) {
-    if (this.disposed || !isObject(values)) return false;
-    const explicit = at !== undefined && at !== null;
-    const nowMs = this.clock();
-    const updates = [];
-    for (const [key, value] of Object.entries(values)) {
-      const currentMerged = this.merged.get(key);
-      const ownStamp = this.own.get(key)?.at || 0;
-      const stampNum = explicit && Number.isFinite(Number(at)) ? Math.floor(Number(at)) : nowMs;
-      const targetAt = explicit
-        ? Math.min(Math.max(stampNum, ownStamp + 1), nowMs + FUTURE)
-        : Math.min(Math.max(nowMs, ownStamp + 1, (currentMerged?.at || 0) + 1), nowMs + FUTURE);
-      if (explicit && currentMerged && currentMerged.at > targetAt) continue;
-      if (currentMerged && JSON.stringify(currentMerged.value) === JSON.stringify(value) && targetAt - currentMerged.at < DAY) {
-        continue;
-      }
-      updates.push([key, value, targetAt]);
-    }
-    if (!updates.length) return false;
-    const before = new Map(updates.map(([key]) => [key, this.own.get(key)]));
-    const byTime = new Map();
-    for (const [key, value, targetAt] of updates) {
-      const group = byTime.get(targetAt);
-      if (group) group.push([key, value]); else byTime.set(targetAt, [[key, value]]);
-    }
-    for (const [targetAt, group] of byTime) super.setMany(group, targetAt);
-    return [...before].some(([key, previous]) => this.own.get(key) !== previous);
-  }
-}
-
-function deviceIdOf(app) {
-  try {
-    const id = app?.plugins?.plugins?.["orbit-identity"]?.api?.deviceId?.();
-    if (DEVICE.test(id || "")) return id;
-  } catch {}
-  try {
-    const stored = typeof app?.loadLocalStorage === "function" ? app.loadLocalStorage("orbit-identity-device") : null;
-    if (DEVICE.test(stored || "")) return stored;
-  } catch {}
-  const cached = app && typeof app === "object" ? generatedDeviceIds.get(app) : fallbackDeviceId;
-  if (DEVICE.test(cached || "")) return cached;
-  const generated = String(newId()).toLowerCase();
-  try {
-    if (typeof app?.saveLocalStorage === "function") app.saveLocalStorage("orbit-identity-device", generated);
-  } catch {}
-  if (app && typeof app === "object") generatedDeviceIds.set(app, generated);
-  else fallbackDeviceId = generated;
-  return generated;
-}
-
-function reloadAccountStates() {
-  return reloadLiveStates(state => state instanceof AccountState);
-}
-
-module.exports = {
-  AccountState,
-  reloadAccountStates,
-  accountPath,
-  deviceIdOf,
-};
-
-},
-"orbit-collab-core/store-layout.js": (module, exports) => {
-"use strict";
-
-module.exports = __orbitUse("orbit-core/collab/store-layout.js");
-
-},
-"orbit-core/collab/store-layout.js": (module, exports) => {
-"use strict";
-
-const { monthOf: baseMonthOf, monthFolder } = __orbitUse("orbit-core/storage/store-layout.js");
-
-const LEGACY_ROOT = "Agent/collaboration";
-const CANONICAL_ROOT = "collaboration";
-const ROOT = "Collaboration";
-const LAYOUTS = Object.freeze([1, 2]);
-const lowerRoot = CANONICAL_ROOT;
-
-let rootName = ROOT;
-
-function resolveStoreRoot(names) {
-  const list = Array.isArray(names) ? names.filter(name => typeof name === "string") : [];
-  const exact = list.find(name => name === ROOT) || list.find(name => name === CANONICAL_ROOT);
-  if (exact) return exact;
-  for (const name of list) {
-    if (name.toLowerCase() === lowerRoot) return name;
-  }
-  return ROOT;
-}
-
-function setStoreRoot(name) {
-  if (typeof name !== "string" || name.toLowerCase() !== lowerRoot) {
-    throw new Error(`Invalid Orbit store root ${name}.`);
-  }
-  const changed = name !== rootName;
-  rootName = name;
-  return changed;
-}
-
-const storeRootName = () => rootName;
-
-const childNames = (app) => {
-  try {
-    const children = app?.vault?.getRoot?.()?.children;
-    if (!Array.isArray(children)) return [];
-    return children
-      .filter(child => child && (Array.isArray(child.children) || typeof child.name === "string" && !child.extension))
-      .map(child => child.name)
-      .filter(name => typeof name === "string");
-  } catch {
-    return [];
-  }
-};
-
-function followRoot(app) {
-  const names = childNames(app);
-  return names.length ? setStoreRoot(resolveStoreRoot(names)) : false;
-}
-
-const markerPath = () => `${rootName}/store.json`;
-
-const PLACES = Object.freeze({
-  readme: ["README.md", "README.md"],
-  scope: ["settings.json", "team/scope.json"],
-  team: ["team.json", "team/team.json"],
-  members: ["members.json", "team/members.json"],
-  memberFolders: ["member-folders", "team/folders"],
-  tasks: ["tasks", "records/tasks"],
-  tasksBase: ["tasks.base", "records/tasks.base"],
-  decisions: ["decisions", "records/decisions"],
-  canvases: ["canvases", "records/canvases"],
-  releases: ["releases", "records/releases"],
-  publications: ["publications", "records/publications"],
-  notices: ["notices", "records/notices"],
-  noticeAddresses: ["notice-addresses", "records/notice-addresses"],
-  events: ["events", "log/events"],
-  history: ["history", "log/history"],
-  packs: ["packs", "log/packs/events"],
-  historyPacks: ["history/packs", "log/packs/history"],
-  purged: ["purged", "log/purged"],
-  flags: ["flags", "log/flags"],
-  admin: ["admin", "log/admin"],
-  documents: ["documents", "log/documents"],
-  accounts: ["accounts", "state/accounts"],
-  devices: ["devices", "state/devices"],
-  anchors: ["anchors", "state/anchors"],
-  index: ["index", "state/index"],
-  conflicts: ["conflicts", "state/conflicts"],
-  reports: ["reports", "reports"],
-  diagnostics: ["diagnostics", "log/diagnostics"],
-  catalog: ["catalog.json", "catalog.json"],
-  explorer: ["explorer-history", "log/explorer"],
-  boards: ["boards", "state/boards"],
-  lifecycle: ["lifecycle", "log/lifecycle"],
-  staging: ["staging", "log/staging"],
+const plain = v => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+const fail = (code, msg, cands = []) => Object.assign(new Error(cands.length ? `${msg} Candidates: ${JSON.stringify(cands.slice(0, MAX_CANDIDATES))}` : msg), { code });
+const occurrenceOf = v => v === undefined ? 0 : Number.isInteger(v) && v >= 1 ? v : -1;
+const textOf = (v, max) => typeof v === "string" && v.length <= max;
+const endsWith = (p, tail) => tail.length <= p.length && tail.every((x, i) => p[p.length - tail.length + i] === x);
+const cand = (text, from, to, occ) => ({
+  occurrence: occ, line: lineAt(text, from) + 1, before: text.slice(Math.max(0, from - CONTEXT), from),
+  text: text.slice(from, Math.min(to, from + CONTEXT)), after: text.slice(to, to + CONTEXT),
 });
+const onlyKeys = (keys, allowed) => keys.every(k => allowed.includes(k));
 
-const GROUPS = Object.freeze(["team", "records", "log", "state", "reports"]);
-const MONTHLY = Object.freeze(["events", "history", "admin", "documents", "lifecycle", "notices", "noticeAddresses"]);
-
-function within(path, folder) {
-  if (typeof path !== "string" || typeof folder !== "string") return false;
-  if (path === folder || path.startsWith(`${folder}/`)) return true;
-  const cut = folder.indexOf("/");
-  const top = cut < 0 ? folder : folder.slice(0, cut);
-  if (top.toLowerCase() !== lowerRoot || path.slice(0, top.length).toLowerCase() !== lowerRoot) return false;
-  const rest = path.slice(top.length);
-  const wanted = folder.slice(top.length);
-  return rest === wanted || rest.startsWith(`${wanted}/`);
-}
-
-function canonicalPath(path) {
-  if (typeof path !== "string" || path.slice(0, lowerRoot.length).toLowerCase() !== lowerRoot
-    || (path.length > lowerRoot.length && path[lowerRoot.length] !== "/")) {
-    return path;
+function pick(text, spec, label) {
+  if (!plain(spec) || !textOf(spec.quote, MAX_QUOTE) || !spec.quote.trim()) throw fail(INVALID, `Give ${label} as a non-empty quote of the document's text.`);
+  if (!onlyKeys(Object.keys(spec), ["quote", "prefix", "suffix", "occurrence"])) throw fail(INVALID, `${label} takes quote, prefix, suffix and occurrence.`);
+  if ((spec.prefix !== undefined && !textOf(spec.prefix, 400)) || (spec.suffix !== undefined && !textOf(spec.suffix, 400))) throw fail(INVALID, "prefix and suffix are texts of at most 400 characters.");
+  const occ = occurrenceOf(spec.occurrence);
+  if (occ < 0) throw fail(INVALID, "occurrence counts matches from 1.");
+  const all = [];
+  for (let at = text.indexOf(spec.quote); at !== -1 && all.length < MAX_HITS; at = text.indexOf(spec.quote, at + 1)) all.push(at);
+  if (!all.length) throw fail(NOT_FOUND, `The quote of ${label} does not occur in the document.`);
+  const kept = all.filter(at => (!spec.prefix || text.slice(Math.max(0, at - spec.prefix.length), at) === spec.prefix) && (!spec.suffix || text.startsWith(spec.suffix, at + spec.quote.length)));
+  const fmt = list => list.map((at, i) => cand(text, at, at + spec.quote.length, i + 1));
+  if (!kept.length) throw fail(NOT_FOUND, `The quote of ${label} occurs ${all.length} times, but never with this prefix and suffix.`, fmt(all));
+  if (occ) {
+    if (occ > kept.length) throw fail(NOT_FOUND, `The quote of ${label} occurs ${kept.length} times; occurrence ${occ} does not exist.`, fmt(kept));
+    return { from: kept[occ - 1], to: kept[occ - 1] + spec.quote.length };
   }
-  return `${CANONICAL_ROOT}${path.slice(lowerRoot.length)}`;
+  if (kept.length > 1) throw fail(AMBIGUOUS, `The quote of ${label} occurs ${kept.length} times. Add prefix, suffix or occurrence.`, fmt(kept));
+  return { from: kept[0], to: kept[0] + spec.quote.length };
 }
 
-function spelledLike(path, built) {
-  if (typeof path !== "string" || typeof built !== "string") return built;
-  const top = path.split("/")[0];
-  return top.toLowerCase() === lowerRoot && built.slice(0, lowerRoot.length).toLowerCase() === lowerRoot
-    ? `${top}${built.slice(lowerRoot.length)}`
-    : built;
-}
-
-function rootOf(layout) {
-  if (!LAYOUTS.includes(layout)) throw new Error(`Unknown Orbit store layout ${layout}.`);
-  return layout === 2 ? rootName : LEGACY_ROOT;
-}
-
-function storePath(layout, key) {
-  const entry = PLACES[key];
-  if (!entry) throw new Error(`Unknown Orbit store place ${key}.`);
-  return `${rootOf(layout)}/${entry[layout - 1]}`;
-}
-
-function monthOf(at) {
-  return typeof at === "string" ? baseMonthOf(at) : "";
-}
-
-function recordPath(layout, key, id, at, extension = "json") {
-  const base = storePath(layout, key);
-  if (layout !== 2 || !MONTHLY.includes(key)) return `${base}/${id}.${extension}`;
-  const month = monthOf(at);
-  if (!month) throw new Error(`A ${key} record needs a valid time to be filed by month.`);
-  return `${base}/${month}/${id}.${extension}`;
-}
-
-function layoutOf(app) {
-  try {
-    followRoot(app);
-    const file = app?.vault?.getAbstractFileByPath?.(markerPath());
-    return file && file.extension === "json" ? 2 : 1;
-  } catch {
-    return 1;
+function headingList(v) {
+  if (!Array.isArray(v) || !v.length || v.length > MAX_HEADINGS || !v.every(x => typeof x === "string" && x.trim() && x.length <= MAX_TITLE)) {
+    throw fail(INVALID, "Give heading as a list of heading titles, outermost first.");
   }
+  return v.map(x => x.replace(/\s+/g, " ").trim());
 }
 
-async function layoutAt(adapter, names = null) {
-  try {
-    const folders = new Set(Array.isArray(names) ? names.filter(n => typeof n === "string") : []);
-    if (typeof adapter?.list === "function") {
-      try {
-        const listing = await adapter.list("");
-        for (const entry of listing?.folders || []) {
-          const seg = String(entry).split("/").filter(Boolean).at(-1);
-          if (seg) folders.add(seg);
-        }
-      } catch {}
-    }
-    const candidates = [];
-    for (const candidate of folders) {
-      if (candidate.toLowerCase() === lowerRoot) candidates.push(candidate);
-    }
-    candidates.sort((a, b) => (a === ROOT ? -1 : b === ROOT ? 1 : a.localeCompare(b)));
-    for (const candidate of candidates) {
-      if (await adapter.exists(`${candidate}/store.json`)) {
-        setStoreRoot(candidate);
-        return 2;
-      }
-    }
-    for (const fallback of [ROOT, CANONICAL_ROOT]) {
-      if (!candidates.includes(fallback) && await adapter.exists(`${fallback}/store.json`)) {
-        setStoreRoot(fallback);
-        return 2;
-      }
-    }
-    if (candidates.length) setStoreRoot(resolveStoreRoot(candidates));
-    return (await adapter.exists(markerPath())) ? 2 : 1;
-  } catch {
-    return 1;
+function chooseBlock(text, matches, occ, label) {
+  if (!matches.length) throw fail(NOT_FOUND, `No ${label} matches.`);
+  const fmt = (b, i) => ({ ...cand(text, b.from, extentOf(b).to, i + 1), kind: b.kind, heading: b.kind === "heading" ? [...b.headings, b.title] : [...b.headings] });
+  if (occ) { if (occ > matches.length) throw fail(NOT_FOUND, `${matches.length} ${label} match; occurrence ${occ} does not exist.`, matches.map(fmt)); return matches[occ - 1]; }
+  if (matches.length > 1) throw fail(AMBIGUOUS, `${matches.length} ${label} match. Add heading or occurrence.`, matches.map(fmt));
+  return matches[0];
+}
+
+function resolveSelector(raw, selector) {
+  const text = normalized(raw);
+  if (selector === undefined || selector === null) return { mode: "document", from: 0, to: 0 };
+  if (!plain(selector)) throw fail(INVALID, "Give the selector as an object.");
+  const keys = Object.keys(selector);
+  if (!onlyKeys(keys, SELECTOR_KEYS)) throw fail(INVALID, `A selector takes ${SELECTOR_KEYS.join(", ")}.`);
+  if (selector.document === true) {
+    if (keys.length !== 1) throw fail(INVALID, "A whole-document selector takes document: true only.");
+    return { mode: "document", from: 0, to: 0 };
   }
-}
-
-function inStore(path) { return within(path, LEGACY_ROOT) || within(path, CANONICAL_ROOT); }
-function inLayout(path, layout) { return within(path, rootOf(layout)); }
-
-function placeOf(path) {
-  if (typeof path !== "string") return null;
-  for (const layout of [2, 1]) {
-    const root = rootOf(layout);
-    if (!within(path, root)) continue;
-    const relative = path === root ? "" : path.slice(root.length + 1);
-    let best = null;
-    for (const [key, entry] of Object.entries(PLACES)) {
-      const folder = entry[layout - 1];
-      if (!within(relative, folder) || (best && best.folder.length >= folder.length)) continue;
-      best = { key, folder };
-    }
-    if (best) return { layout, key: best.key, rest: relative === best.folder ? "" : relative.slice(best.folder.length + 1) };
-    return { layout, key: "", rest: relative };
+  if (selector.quote !== undefined) {
+    if (!onlyKeys(keys, ["quote", "prefix", "suffix", "occurrence"])) throw fail(INVALID, "A quote selector takes quote, prefix, suffix and occurrence.");
+    return { mode: "text", ...pick(text, selector, "the selection") };
   }
-  return null;
-}
-
-function migratedPath(legacyPath, at = "") {
-  const entry = placeOf(legacyPath);
-  if (!entry || entry.layout !== 1) return "";
-  if (!entry.key) return `${rootOf(2)}/${entry.rest}`;
-  const base = storePath(2, entry.key);
-  if (!entry.rest) return base;
-  if (MONTHLY.includes(entry.key) && /^[^/]+\.json$/.test(entry.rest) && entry.rest !== "README.json") {
-    const month = monthOf(at);
-    if (!month) throw new Error(`${legacyPath} has no valid time, so it cannot be filed by month.`);
-    return `${base}/${month}/${entry.rest}`;
+  if (selector.start !== undefined || selector.end !== undefined) {
+    if (!onlyKeys(keys, ["start", "end"])) throw fail(INVALID, "A start and end selector takes start and end.");
+    const s = pick(text, selector.start, "start"), e = pick(text, selector.end, "end");
+    if (e.to <= s.from) throw fail(NOT_FOUND, "The end quote must come after the start quote.");
+    return { mode: "text", from: s.from, to: e.to };
   }
-  return `${base}/${entry.rest}`;
-}
-
-let active = 1;
-const currentLayout = () => active;
-function setLayout(layout) {
-  rootOf(layout);
-  const changed = layout !== active;
-  active = layout;
-  return changed;
-}
-const storeRoot = () => rootOf(active);
-const place = key => storePath(active, key);
-const recordAt = (key, id, at, extension) => recordPath(active, key, id, at, extension);
-
-function recordName(key, path) {
-  const base = place(key);
-  if (typeof path !== "string" || path === base || !within(path, base)) return "";
-  const rest = path.slice(base.length + 1);
-  const parts = rest.split("/");
-  if (parts.length === 1) return active === 2 && MONTHLY.includes(key) ? "" : rest;
-  return parts.length === 2 && active === 2 && MONTHLY.includes(key) && monthFolder(parts[0]) ? parts[1] : "";
-}
-
-function recordFile(app, key, id, extension = "json") {
-  try {
-    const vault = app.vault;
-    const base = place(key);
-    if (active !== 2 || !MONTHLY.includes(key)) {
-      return vault.getAbstractFileByPath(`${base}/${id}.${extension}`) || null;
+  if (selector.lines !== undefined) {
+    const l = selector.lines, total = text.split("\n").length;
+    if (keys.length !== 1 || !plain(l) || !Number.isInteger(l.from) || !Number.isInteger(l.to) || l.from < 1 || l.to < l.from) {
+      throw fail(INVALID, "Give lines as {from, to}: line numbers from 1, inclusive.");
     }
-    for (const folder of vault.getAbstractFileByPath(base)?.children || []) {
-      if (!Array.isArray(folder.children) || !monthFolder(folder.name)) continue;
-      const file = vault.getAbstractFileByPath(`${folder.path}/${id}.${extension}`);
-      if (file) return file;
-    }
-  } catch {}
-  return null;
-}
-
-function watchLayout(plugin, onSwitch = null) {
-  const app = plugin.app;
-  let checking = Promise.resolve();
-  const check = () => (checking = checking.then(async () => {
-    const before = rootName;
-    const names = childNames(app);
-    const layoutChanged = setLayout(await layoutAt(app?.vault?.adapter, names.length ? names : null));
-    if (!layoutChanged && before === rootName) return;
-    try {
-      await onSwitch?.(active);
-    } catch (error) {
-      console.error("Orbit: switching the store layout", error);
-    }
-  }));
-  plugin.layoutCheck = check;
-  const relevant = path => typeof path === "string"
-    && (path.toLowerCase() === `${lowerRoot}/store.json` || path.toLowerCase() === lowerRoot);
-  if (typeof plugin.registerEvent === "function" && typeof app?.vault?.on === "function") {
-    for (const name of ["create", "delete", "rename"]) {
-      plugin.registerEvent(app.vault.on(name, (file, old) => {
-        if (relevant(file?.path) || relevant(old)) void check();
-      }));
-    }
+    if (l.to > total) throw fail(NOT_FOUND, `The document has ${total} lines.`);
+    let from = 0; for (let n = 1; n < l.from; n++) from = text.indexOf("\n", from) + 1;
+    let to = from; for (let n = l.from; n <= l.to; n++) { const e = text.indexOf("\n", to); to = e === -1 ? text.length : n === l.to ? e : e + 1; }
+    if (!text.slice(from, to).trim()) throw fail(NOT_FOUND, "These lines are empty.");
+    return { mode: "text", from, to };
   }
-  return check;
+  const st = parseStructure(text);
+  if (selector.heading !== undefined) {
+    if (!onlyKeys(keys, ["heading", "occurrence"])) throw fail(INVALID, "A heading selector takes heading and occurrence.");
+    const path = headingList(selector.heading), occ = occurrenceOf(selector.occurrence);
+    if (occ < 0) throw fail(INVALID, "occurrence counts matches from 1.");
+    const hits = st.blocks.filter(b => b.kind === "heading" && b.title === path.at(-1) && endsWith(b.headings, path.slice(0, -1)));
+    const ext = extentOf(chooseBlock(text, hits, occ, "headings"));
+    return { mode: "structure", from: ext.from, to: ext.to };
+  }
+  if (selector.block !== undefined) {
+    const sp = selector.block;
+    if (keys.length !== 1 || !plain(sp) || !KINDS.includes(sp.kind) || sp.kind === "frontmatter" || !onlyKeys(Object.keys(sp), ["kind", "heading", "occurrence"])) {
+      throw fail(INVALID, `Give block as {kind, heading?, occurrence?} with a kind of ${KINDS.filter(k => k !== "frontmatter").join(", ")}.`);
+    }
+    const path = sp.heading === undefined ? null : headingList(sp.heading), occ = occurrenceOf(sp.occurrence);
+    if (occ < 0) throw fail(INVALID, "occurrence counts matches from 1.");
+    const hits = st.blocks.filter(b => b.kind === sp.kind && (!path || endsWith(b.kind === "heading" ? [...b.headings, b.title] : b.headings, path)));
+    const ext = extentOf(chooseBlock(text, hits, occ, `${sp.kind} blocks`));
+    return { mode: "structure", from: ext.from, to: ext.to };
+  }
+  throw fail(INVALID, "Give a selector: quote, start and end, lines, heading, block or document.");
 }
 
-async function initLayout(app) {
-  setLayout(layoutOf(app));
-  const names = childNames(app);
-  setLayout(await layoutAt(app?.vault?.adapter, names.length ? names : null));
-  return active;
-}
-
-function followLayout(plugin, onSwitch = null) {
-  const check = watchLayout(plugin, onSwitch);
-  setLayout(layoutOf(plugin.app));
-  void check();
-  return Promise.resolve(active);
-}
-
-module.exports = {
-  LEGACY_ROOT,
-  ROOT,
-  LAYOUTS,
-  resolveStoreRoot,
-  setStoreRoot,
-  storeRootName,
-  followRoot,
-  markerPath,
-  canonicalPath,
-  spelledLike,
-  within,
-  PLACES,
-  GROUPS,
-  MONTHLY,
-  rootOf,
-  storePath,
-  monthOf,
-  recordPath,
-  monthFolder,
-  layoutOf,
-  layoutAt,
-  inStore,
-  inLayout,
-  placeOf,
-  migratedPath,
-  currentLayout,
-  setLayout,
-  storeRoot,
-  place,
-  recordAt,
-  recordName,
-  recordFile,
-  watchLayout,
-  initLayout,
-  followLayout,
-};
-Object.defineProperty(module.exports, "MARKER", { get: markerPath, enumerable: true });
+module.exports = { resolveSelector, SELECTOR_AMBIGUOUS: AMBIGUOUS, SELECTOR_NOT_FOUND: NOT_FOUND };
 
 },
-"orbit-core/storage/store-layout.js": (module, exports) => {
+"orbit-core/collab/anchor-follow.js": (module, exports) => {
 "use strict";
 
-const MONTH = /^\d{4}-(?:0[1-9]|1[0-2])$/;
-const STATE_NAME = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
-const DEVICE_SEG = /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/;
-const EXTENSION = /^[a-z]+$/;
-const STATE_FILE = /^([a-z][a-z0-9]*(?:-[a-z0-9]+)*)--([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)\.([a-z]+)$/;
+const { historySource } = __orbitUse("orbit-core/collab/history-source.js");
+const { trackAnchor, fastKey } = __orbitUse("orbit-core/collab/anchor-track.js");
+const { normalized, resolveAnchor } = __orbitUse("orbit-core/collab/comment-anchor.js");
 
-function withinFolder(path, folder) {
-  return typeof path === "string" && typeof folder === "string" && folder !== "" && (path === folder || path.startsWith(`${folder}/`));
-}
+const CACHE_MAX = 256, LAST_MAX = 600, TRAIL_MAX = 20, CHUNK = 128, SLICE_MS = 12, NOTIFY_MS = 1000, SAVE_MS = 2000;
+const STORE_KEY = "orbit-comments-anchor-follow", STORE_VERSION = 1, ENTRY_MAX = 32768, ENTRIES_MAX = 512, STORE_MAX_BYTES = 512 * 1024, HITS_MAX = 2000, TEXT_CAP = 2048;
+const PENDING = Object.freeze({ state: "pending" });
 
-function monthOf(at) {
-  const time = at instanceof Date ? at.getTime() : typeof at === "number" ? at : typeof at === "string" ? Date.parse(at) : NaN;
-  if (!Number.isFinite(time)) return "";
-  try {
-    const month = new Date(time).toISOString().slice(0, 7);
-    return MONTH.test(month) ? month : "";
-  } catch {
-    return "";
-  }
-}
-
-function monthFolder(name) {
-  return MONTH.test(String(name || ""));
-}
-
-function validStateName(name) {
-  return typeof name === "string" && name.length <= 32 && STATE_NAME.test(name);
-}
-
-function validDeviceId(device) {
-  return typeof device === "string" && device.length <= 64 && DEVICE_SEG.test(device);
-}
-
-function stateFileIn(folder, name, device, extension = "json") {
-  if (!validStateName(name)) throw new Error(`Invalid state file name ${name}.`);
-  if (!validDeviceId(device)) throw new Error(`Invalid device ID ${device}.`);
-  if (typeof extension !== "string" || !EXTENSION.test(extension)) throw new Error(`Invalid state file extension ${extension}.`);
-  return `${folder}/${name}--${device}.${extension}`;
-}
-
-function parseStateFile(fileName) {
-  const match = STATE_FILE.exec(String(fileName || ""));
-  if (!match || match[1].length > 32 || match[2].length > 64) return null;
-  return { name: match[1], device: match[2], extension: match[3] };
-}
-
-module.exports = {
-  MONTH,
-  withinFolder,
-  monthOf,
-  monthFolder,
-  validStateName,
-  validDeviceId,
-  stateFileIn,
-  parseStateFile,
-};
-
-},
-"orbit-core/storage/account-state.js": (module, exports) => {
-"use strict";
-
-const { assertPhysicalPath, within } = __orbitUse("orbit-core/storage/vault-paths.js");
-
-const SCHEMA = 1;
-const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
-const DEVICE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const NAMESPACE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
-const KEY = /^[A-Za-z0-9._:@#/-]{1,200}$/;
-const FILE = /^([a-z][a-z0-9]*(?:-[a-z0-9]+)*)--([0-9a-f-]{36})\.json$/;
-
-const DAY = 864e5;
-const MAX_BYTES = 1048576;
-const FIT_BYTES = 900000;
-const MAX_ENTRIES = 20000;
-const MAX_VALUE = 32768;
-const FUTURE = DAY;
-const REMOTE_CEILING_BUFFER = 60000;
-const DEBOUNCE = 1500;
-const READ_BATCH = 16;
-const STATE_READ_COALESCE_MS = 50;
-const RETRY_MS = Object.freeze([5000, 30000, 120000, 300000]);
-
-const textEncoder = typeof TextEncoder === "function" ? new TextEncoder() : null;
-
-function utf8Bytes(text) {
-  if (typeof text !== "string") return 0;
-  if (typeof Buffer !== "undefined" && typeof Buffer.byteLength === "function") {
-    return Buffer.byteLength(text, "utf8");
-  }
-  return textEncoder ? textEncoder.encode(text).length : text.length * 3;
-}
-
-const isObject = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
-
-function validNamespace(namespace) {
-  return typeof namespace === "string" && namespace.length > 0 && namespace.length <= 32 && NAMESPACE.test(namespace);
-}
-
-function validValue(value) {
-  if (value === null || typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))) return true;
-  if (typeof value === "string" && value.length <= 4000 && value.length * 6 + 2 <= MAX_VALUE) return true;
-  try {
-    const text = JSON.stringify(value);
-    return typeof text === "string" && utf8Bytes(text) <= MAX_VALUE && JSON.stringify(JSON.parse(text)) === text;
-  } catch {
-    return false;
-  }
-}
-
-function validateStateFile(value, name = "", { requireLogin = null } = {}) {
-  const fail = () => { throw new Error("Invalid state file."); };
-  if (!isObject(value) || value.schema !== SCHEMA || !validNamespace(value.namespace) || !DEVICE.test(value.device) || !isObject(value.entries)) {
-    fail();
-  }
-  const hasLogin = Object.prototype.hasOwnProperty.call(value, "login");
-  if (requireLogin === true && !hasLogin) fail();
-  if (requireLogin === false && hasLogin) fail();
-  if (hasLogin) {
-    if (!LOGIN.test(value.login || "")) fail();
-    if (Object.keys(value).sort().join(",") !== "device,entries,login,namespace,schema") fail();
-  } else if (Object.keys(value).sort().join(",") !== "device,entries,namespace,schema") {
-    fail();
-  }
-  if (name) {
-    const match = FILE.exec(name);
-    if (!match || match[1] !== value.namespace || match[2] !== value.device) fail();
-  }
-  const entries = Object.entries(value.entries);
-  if (entries.length > MAX_ENTRIES) fail();
-  for (const [key, entry] of entries) {
-    if (!KEY.test(key) || !Array.isArray(entry) || entry.length !== 2 || !Number.isSafeInteger(entry[1]) || entry[1] <= 0 || !validValue(entry[0])) {
-      fail();
-    }
-  }
+function remember(map, key, value) {
+  map.delete(key); map.set(key, value);
+  if (map.size > CACHE_MAX) map.delete(map.keys().next().value);
   return value;
 }
 
-function newer(a, b) {
-  return !b || a.at > b.at || (a.at === b.at && a.device > b.device);
+function step(item) {
+  const out = { version: item.version, rule: item.rule };
+  if (item.reason) out.reason = item.reason;
+  if (typeof item.selection === "string") out.selection = item.selection.slice(0, LAST_MAX);
+  return out;
 }
 
-function sameEntry(a, b) {
-  return Boolean(a && b)
-    && a.at === b.at
-    && (a.value === b.value || (typeof a.value === "object" && JSON.stringify(a.value) === JSON.stringify(b.value)));
+function summary(result) {
+  if (!result) return null;
+  const last = result.last ? { text: String(result.last.text || "").slice(0, LAST_MAX), version: result.last.version || "" } : null;
+  return Object.freeze({
+    state: result.state, rule: result.rule || "", reason: result.reason || "", widened: Boolean(result.widened), changed: Boolean(result.changed),
+    since: result.since || "", sinceAt: result.sinceAt ?? null, endedAt: result.endedAt || "", last,
+    trail: (result.trail || []).slice(-TRAIL_MAX).map(step), original: result.original ?? "",
+  });
 }
 
-function changedKeys(before, after) {
-  const keys = new Set();
-  for (const [key, entry] of after || []) if (!sameEntry(entry, before?.get(key))) keys.add(key);
-  for (const key of before?.keys() || []) if (!after?.has(key)) keys.add(key);
-  return keys;
+const followKey = f => f ? [f.state, f.rule, f.reason || "", f.widened ? 1 : 0, f.changed, f.endedAt, f.since].join("|") : "";
+
+function basisOf(root) {
+  const anchor = root?.values?.anchor, origin = root?.values?.origin, range = root?.values?.range;
+  if (!anchor || anchor.kind !== "range") return null;
+  const placed = origin?.state === "range" && Number.isInteger(origin.from) && Number.isInteger(origin.to) && origin.to > origin.from;
+  return {
+    blob: typeof origin?.version?.blob === "string" ? origin.version.blob : "",
+    hash: typeof origin?.version?.hash === "string" ? origin.version.hash : typeof anchor.documentHash === "string" ? anchor.documentHash : "",
+    from: placed ? origin.from : anchor.from, to: placed ? origin.to : anchor.to,
+    mode: range?.mode === "structure" ? "structure" : "text",
+    at: Date.parse(root?.history?.[0]?.at || root?.values?.createdAt || "") || null,
+    quote: typeof anchor.quote === "string" ? anchor.quote : "",
+    kind: range?.structure?.kind || origin?.block || "paragraph",
+  };
 }
 
-function clampAt(rawAt, clockNow) {
-  const numeric = Number.isFinite(rawAt) ? Math.trunc(rawAt) : Math.trunc(clockNow);
-  const ceiling = Math.trunc(clockNow) + FUTURE;
-  return Math.max(1, Math.min(numeric, ceiling));
+const basisKey = b => [b.blob, b.hash, b.from, b.to, b.mode, b.kind, b.quote.length, b.quote.slice(0, 64)].join("|");
+
+function standsIn(anchor) {
+  const quote = typeof anchor?.quote === "string" ? anchor.quote : "", prefix = typeof anchor?.prefix === "string" ? anchor.prefix : "", suffix = typeof anchor?.suffix === "string" ? anchor.suffix : "";
+  if (!quote) return null;
+  const place = Number.isInteger(anchor.from) ? anchor.from : 0;
+  return raw => {
+    const text = normalized(raw);
+    let best = -1, seen = 0;
+    for (let at = text.indexOf(quote); at !== -1 && seen < HITS_MAX; at = text.indexOf(quote, at + 1), seen++) {
+      if (text.slice(Math.max(0, at - prefix.length), at) !== prefix || text.slice(at + quote.length, at + quote.length + suffix.length) !== suffix) continue;
+      if (best === -1 || Math.abs(at - place) < Math.abs(best - place)) best = at;
+    }
+    return best === -1 ? null : { from: best, to: best + quote.length };
+  };
 }
 
-const LIVE = new Set();
+function placedIn(anchor, raw) {
+  try { const found = resolveAnchor(anchor, raw, []); return found.status === "attached" && found.to > found.from && raw.slice(found.from, found.to) === anchor.quote ? { from: found.from, to: found.to } : null; }
+  catch { return null; }
+}
 
-class ReplicatedState {
-  constructor(app, options = {}) {
-    const {
-      login = "",
-      actor = "",
-      namespace = "",
-      device = "",
-      folder = null,
-      folderOf = null,
-      statePathOf = null,
-      onChange = () => {},
-      onError = () => {},
-      retentionDays = 180,
-      keep = [],
-      forever = [],
-      clock = () => Date.now(),
-      debounce = DEBOUNCE,
-    } = options || {};
+const revisionOf = source => { try { return String(source.revision?.() || ""); } catch { return ""; } };
+const yieldSlice = () => new Promise(resolve => {
+  if (typeof setImmediate === "function") setImmediate(resolve);
+  else setTimeout(resolve, 0);
+});
 
-    const accountLogin = String(login || actor || "").trim();
-    if (accountLogin && !LOGIN.test(accountLogin)) throw new Error("Account state needs a valid login.");
-    if (!validNamespace(namespace)) throw new Error("State needs a valid namespace.");
-    if (!DEVICE.test(device || "")) throw new Error("State needs this device's ID.");
-    if (typeof folder !== "function" && typeof folderOf !== "function") {
-      throw new Error("State requires a folder or folderOf resolver.");
+function lean(state) {
+  const out = { ...state, trail: (state.trail || []).slice(-TRAIL_MAX) };
+  if (typeof out.original === "string" && out.original.length > TEXT_CAP) {
+    out.originalKey = out.originalKey || fastKey(out.original);
+    out.original = out.original.slice(0, LAST_MAX);
+  }
+  if (!out.ended && out.last && typeof out.last.text === "string" && out.last.text.length > TEXT_CAP) {
+    out.last = { ...out.last, text: out.last.text.slice(0, LAST_MAX) };
+  }
+  return out;
+}
+
+function createAnchorFollower(app, { onCaughtUp = null, perf = null, onError = null } = {}) {
+  const results = new Map(), queue = new Map(), points = new Map(), walks = new Map(), tries = new Map();
+  let running = null, saveTimer = null, disposed = false, notifiedAt = 0, dirty = false, unsaved = false;
+  let activeId = "", activeKey = "", activePath = "", lastPath = "";
+  try {
+    const stored = app?.loadLocalStorage?.(STORE_KEY);
+    if (stored?.v === STORE_VERSION && stored.items && typeof stored.items === "object") {
+      for (const [id, point] of Object.entries(stored.items)) if (point && typeof point.key === "string") points.set(id, point);
     }
-
-    this.app = app;
-    this.login = accountLogin;
-    this.namespace = namespace;
-    this.device = device;
-    this.folderResolver = typeof folderOf === "function" ? () => folderOf(accountLogin) : folder;
-    this.pathResolver = typeof statePathOf === "function"
-      ? () => statePathOf(accountLogin, namespace, device)
-      : () => `${this.folderResolver()}/${this.fileName}`;
-    this.onChange = onChange;
-    this.onError = onError;
-    this.clock = clock;
-    this.debounce = debounce;
-
-    const days = isObject(retentionDays) ? retentionDays : { default: retentionDays };
-    this.retention = Math.max(1, Number(days.default) || 180) * DAY;
-    this.prefixes = Object.entries(isObject(days.prefixes) ? days.prefixes : {})
-      .filter(([prefix, value]) => prefix && Number(value) > 0)
-      .map(([prefix, value]) => [prefix, Math.max(1, Number(value)) * DAY])
-      .sort((a, b) => b[0].length - a[0].length);
-    this.forever = Array.isArray(forever) ? forever.filter(prefix => typeof prefix === "string" && prefix) : [];
-    this.keep = [...(Array.isArray(keep) ? keep.filter(prefix => typeof prefix === "string" && prefix) : []), ...this.forever];
-
-    this.lastError = null;
-    this.trimmed = false;
-    this.readOnly = false;
-    this.failures = 0;
-    this.retrying = false;
-    this.foldedAt = 0;
-    this.ownText = null;
-    this.ownStat = null;
-    this.own = new Map();
-    this.others = new Map();
-    this.merged = new Map();
-    this.generations = new Map();
-    this.loading = null;
-    this.timer = null;
-    this.readTimer = null;
-    this.queuedReads = new Set();
-    this.fileDevices = new Map();
-    this.readyFolder = "";
-    this.writing = Promise.resolve();
-    this.dirty = false;
-    this.disposed = false;
-    this.refs = [];
-    LIVE.add(this);
-  }
-
-  get folder() {
-    return this.folderResolver();
-  }
-
-  get fileName() {
-    return `${this.namespace}--${this.device}.json`;
-  }
-
-  get path() {
-    return this.pathResolver();
-  }
-
-  get writable() {
-    return !this.disposed && !this.readOnly;
-  }
-
-  inFolder(path) {
-    return within(path, this.folder);
-  }
-
-  nameOf(path) {
-    if (!this.inFolder(path)) return "";
-    const file = path.slice(this.folder.length + 1);
-    if (file.includes("/")) return "";
-    const match = FILE.exec(file);
-    return match && match[1] === this.namespace ? file : "";
-  }
-
-  retentionFor(key) {
-    for (const [prefix, duration] of this.prefixes) {
-      if (key.startsWith(prefix)) return duration;
+  } catch {}
+  const save = () => {
+    clearTimeout(saveTimer); saveTimer = null; unsaved = false;
+    const recent = [...points].slice(-ENTRIES_MAX);
+    const keepList = [];
+    let total = 32;
+    for (let i = recent.length - 1; i >= 0; i--) {
+      const [id, point] = recent[i];
+      let size = 0;
+      try { size = JSON.stringify(point).length + id.length + 8; } catch { continue; }
+      if (size > ENTRY_MAX) continue;
+      if (total + size > STORE_MAX_BYTES && keepList.length) break;
+      total += size;
+      keepList.push([id, point]);
     }
-    return this.retention;
-  }
-
-  isForeverKey(key) {
-    return this.forever.some(prefix => key.startsWith(prefix));
-  }
-
-  isImmortal(key, entry) {
-    return Boolean(entry) && entry.value !== null && this.isForeverKey(key);
-  }
-
-  keepEntry(key, entry, cutoffTime = this.clock()) {
-    if (!entry) return false;
-    if (this.isImmortal(key, entry)) return true;
-    const age = entry.at >= cutoffTime - this.retentionFor(key);
-    return age;
-  }
-
-  isKeepPrefix(key) {
-    return this.keep.some(prefix => key.startsWith(prefix));
-  }
-
-  async reload() {
-    if (this.disposed) return;
-    for (const name of this.others.keys()) {
-      this.generations.set(name, (this.generations.get(name) || 0) + 1);
+    keepList.reverse();
+    const write = slice => app?.saveLocalStorage?.(STORE_KEY, { v: STORE_VERSION, items: Object.fromEntries(slice) });
+    try { write(keepList); } catch {
+      try { write(keepList.slice(Math.ceil(keepList.length / 2))); } catch {}
     }
-    const before = new Map(this.merged);
-    this.others.clear();
-    this.loading = null;
-    await this.load();
-    if (this.disposed) return;
-    const changed = new Set();
-    for (const [key, entry] of this.merged) {
-      if (!sameEntry(entry, before.get(key)) || entry.device !== before.get(key)?.device) changed.add(key);
-    }
-    for (const key of before.keys()) if (!this.merged.has(key)) changed.add(key);
-    if (changed.size) this.onChange(changed);
-  }
+  };
+  const saveSoon = () => { unsaved = true; if (!saveTimer && !disposed) saveTimer = setTimeout(save, SAVE_MS); };
+  const keep = (id, point) => { points.delete(id); points.set(id, point); unsaved = true; };
+  const notify = force => {
+    if (!dirty || (!force && Date.now() - notifiedAt < NOTIFY_MS)) return;
+    dirty = false; notifiedAt = Date.now();
+    try { onCaughtUp?.(); } catch {}
+  };
+  const unreadable = (id, key, revision) => { keep(id, { key, unreadable: true, revision }); saveSoon(); return true; };
+  const fetchVersions = (source, path, probe, opts, report = true) => Promise.resolve()
+    .then(() => source.versions(path, probe, opts))
+    .catch(error => { if (report) { try { onError?.(error, { path }); } catch {} } return null; });
 
-  async load() {
-    if (this.disposed) return this;
-    if (!this.loading) {
-      this.loading = (async () => {
-        this.watch();
-        const adapter = this.app?.vault?.adapter;
-        const folder = this.folder;
-        if (!adapter || !(await adapter.exists(folder))) {
-          this.fold();
-          return this;
-        }
-        const listing = await adapter.list(folder);
-        const files = (listing.files || []).filter(file => this.nameOf(file));
-        for (let i = 0; i < files.length; i += READ_BATCH) {
-          await Promise.all(files.slice(i, i + READ_BATCH).map(file => this.read(file, { report: false })));
-          if (this.disposed) return this;
-        }
-        this.fold();
-        return this;
-      })().catch(error => {
-        this.loading = null;
-        throw error;
-      });
-    }
-    return this.loading;
-  }
-
-  watch() {
-    if (this.refs.length || !this.app?.vault?.on) return;
-    const vault = this.app.vault;
-    const changed = path => { if (this.nameOf(path)) this.queueRead(path); };
-    const renamed = (file, oldPath) => {
-      if (this.nameOf(oldPath)) this.removed(oldPath);
-      if (this.nameOf(file?.path)) this.queueRead(file.path);
-    };
-    this.refs.push(
-      vault.on("create", file => changed(file?.path)),
-      vault.on("modify", file => changed(file?.path)),
-      vault.on("delete", file => { if (this.nameOf(file?.path)) this.removed(file.path); }),
-      vault.on("rename", renamed),
-      vault.on("raw", path => changed(path)),
-    );
-  }
-
-  queueRead(path) {
-    if (this.disposed) return;
-    this.queuedReads.add(path);
-    if (this.readTimer) return;
-    this.readTimer = setTimeout(() => {
-      this.readTimer = null;
-      const paths = [...this.queuedReads];
-      this.queuedReads.clear();
-      for (const queued of paths) void this.read(queued, { report: true });
-    }, STATE_READ_COALESCE_MS);
-    this.readTimer?.unref?.();
-  }
-
-  async read(path, { report = true } = {}) {
-    if (this.disposed) return;
-    const name = this.nameOf(path);
-    const adapter = this.app?.vault?.adapter;
-    if (!name || !adapter) return;
-
-    const generation = (this.generations.get(name) || 0) + 1;
-    this.generations.set(name, generation);
-    const stale = () => this.disposed || this.generations.get(name) !== generation;
-    const isOwn = name === this.fileName;
-
-    try {
-      assertPhysicalPath(adapter.getBasePath?.(), path);
-      if (!(await adapter.exists(path))) {
-        if (!stale()) {
-          if (isOwn) this.readOnly = false;
-          this.removed(path);
-        }
-        return;
-      }
-      const stat = typeof adapter.stat === "function" ? await adapter.stat(path) : null;
-      if (stale()) return;
-      if (isOwn && this.ownStat && stat && stat.size === this.ownStat.size && stat.mtime === this.ownStat.mtime) return;
-      if (stat && stat.size > MAX_BYTES) {
-        if (isOwn) {
-          this.enterReadOnly("State file exceeds the 1 MiB limit and is now read-only.");
-        }
-        return;
-      }
-      const text = await adapter.read(path);
-      if (stale()) return;
-      if (isOwn && text === this.ownText) return;
-      if (utf8Bytes(text) > MAX_BYTES) {
-        if (isOwn) {
-          this.enterReadOnly("State file exceeds the 1 MiB UTF-8 byte limit and is now read-only.");
-        }
-        return;
-      }
-      const parsed = validateStateFile(JSON.parse(text), name, { requireLogin: Boolean(this.login) });
-      if (this.login && parsed.login !== this.login) return;
-
-      const entries = new Map();
-      const nowMs = this.clock();
-      const ceiling = nowMs + (isOwn ? FUTURE : FUTURE - REMOTE_CEILING_BUFFER);
-      for (const [key, entry] of Object.entries(parsed.entries)) {
-        const at = Math.min(entry[1], ceiling);
-        const item = { value: entry[0], at };
-        if (this.keepEntry(key, item, nowMs)) entries.set(key, item);
-      }
-
-      if (isOwn) {
-        this.ownText = text;
-        this.ownStat = stat || null;
-        this.readOnly = false;
-        const fromOwn = new Map();
-        for (const [key, entry] of entries) {
-          const current = this.own.get(key);
-          if (!current || entry.at > current.at) {
-            this.own.set(key, entry);
-            fromOwn.set(key, entry);
-          }
-        }
-        if (fromOwn.size) {
-          const changed = this.applyFold(fromOwn.keys());
-          if (report && changed.size) this.onChange(changed);
-        }
-        return;
-      }
-
-      const previous = this.others.get(name);
-      this.others.set(name, entries);
-      const changed = this.applyFold(changedKeys(previous, entries));
-      if (report && changed.size) this.onChange(changed);
-    } catch (error) {
-      if (isOwn && report) this.fail(error);
-    }
-  }
-
-  removed(path) {
-    const name = this.nameOf(path);
-    if (!name) return;
-    this.generations.set(name, (this.generations.get(name) || 0) + 1);
-    if (name === this.fileName) {
-      this.ownText = null;
-      this.ownStat = null;
-      this.readOnly = false;
-      this.readyFolder = "";
-      return;
-    }
-    const previous = this.others.get(name);
-    if (!previous) return;
-    this.others.delete(name);
-    const changed = this.applyFold(previous.keys());
-    if (changed.size) this.onChange(changed);
-  }
-
-  fold(time = this.clock()) {
-    this.merged.clear();
-    this.foldedAt = time;
-    this.applyFold(this.allKeys(), time);
-  }
-
-  allKeys() {
-    const keys = new Set(this.own.keys());
-    for (const entries of this.others.values()) {
-      for (const key of entries.keys()) keys.add(key);
-    }
-    return keys;
-  }
-
-  applyFold(keys, time = this.clock()) {
-    const changed = new Set();
-    for (const key of keys) {
-      let winner = null;
-      const own = this.own.get(key);
-      if (own && this.keepEntry(key, own, time)) {
-        winner = { value: own.value, at: own.at, device: this.device };
-      }
-      for (const [name, entries] of this.others) {
-        const entry = entries.get(key);
-        if (!entry || !this.keepEntry(key, entry, time)) continue;
-        const candidate = { value: entry.value, at: entry.at, device: this.deviceOfFile(name) };
-        if (newer(candidate, winner)) winner = candidate;
-      }
-      const previous = this.merged.get(key);
-      if (winner) this.merged.set(key, winner);
-      else this.merged.delete(key);
-      if (!sameEntry(winner, previous) || winner?.device !== previous?.device) changed.add(key);
-    }
-    return changed;
-  }
-
-  deviceOfFile(name) {
-    let device = this.fileDevices.get(name);
-    if (device === undefined) {
-      device = FILE.exec(name)[2];
-      this.fileDevices.set(name, device);
-    }
-    return device;
-  }
-
-  trimMerged() {
-    const time = this.clock();
-    if (time - this.foldedAt < DAY) return;
-    this.foldedAt = time;
-    for (const [key, entry] of this.merged) {
-      if (!this.keepEntry(key, entry, time)) this.merged.delete(key);
-    }
-  }
-
-  get(key) {
-    this.trimMerged();
-    const entry = this.merged.get(key);
-    if (!entry || !this.keepEntry(key, entry, this.clock())) return undefined;
-    return entry.value === null ? undefined : entry.value;
-  }
-
-  has(key) {
-    return this.get(key) !== undefined;
-  }
-
-  stamp(key) {
-    this.trimMerged();
-    const entry = this.merged.get(key);
-    return entry && this.keepEntry(key, entry, this.clock()) && entry.value !== null ? entry.at : 0;
-  }
-
-  entries(prefix = "") {
-    this.trimMerged();
-    const time = this.clock();
-    const out = new Map();
-    for (const [key, entry] of this.merged) {
-      if ((!prefix || key.startsWith(prefix)) && this.keepEntry(key, entry, time) && entry.value !== null) {
-        out.set(key, entry.value);
-      }
-    }
-    return out;
-  }
-
-  set(key, value, at) {
-    return this.setMany([[key, value]], at);
-  }
-
-  setMany(values, at) {
-    if (this.disposed) return this;
-    if (this.readOnly) {
-      const err = new Error("State file is read-only because the persisted file exceeds 1 MiB.");
-      this.fail(err);
-      throw err;
-    }
-    const items = values instanceof Map ? [...values] : Array.isArray(values) ? values : Object.entries(values || {});
-    if (!items.length) return this;
-    const explicit = at !== undefined && at !== null;
-    const nowMs = this.clock();
-    const time = clampAt(explicit ? at : nowMs, nowMs);
-
-    for (const [key, value] of items) {
-      if (typeof key !== "string" || !KEY.test(key)) throw new Error("Invalid state key.");
-      if (!validValue(value)) throw new Error("Invalid state value.");
-    }
-    let changed = false;
-    const keys = [];
-    for (const [key, value] of items) {
-      const current = this.own.get(key);
-      const currentMerged = explicit ? null : this.merged.get(key);
-      if (current && current.at >= time && (!currentMerged || current.at >= currentMerged.at) && sameEntry(current, { value, at: current.at })) {
-        continue;
-      }
-      const baseline = Math.max(time, current ? current.at + 1 : 0, currentMerged ? currentMerged.at + 1 : 0);
-      const next = { value, at: Math.min(baseline, nowMs + FUTURE) };
-      this.own.set(key, next);
-      keys.push(key);
-      changed = true;
-    }
-    if (!changed) return this;
-    this.applyFold(keys);
-    this.dirty = true;
-    this.failures = 0;
-    this.retrying = false;
-    this.schedule(this.debounce);
-    return this;
-  }
-
-  delete(key, at) {
-    return this.set(key, null, at);
-  }
-
-  touch(key, at) {
-    const value = this.get(key);
-    return value === undefined ? this : this.set(key, value, at);
-  }
-
-  enterReadOnly(message) {
-    this.readOnly = true;
-    if (this.timer) {
-      clearTimeout(this.timer);
-      this.timer = null;
-    }
-    this.dirty = false;
-    this.retrying = false;
-    if (message) this.fail(new Error(message));
-  }
-
-  schedule(delay) {
-    if (this.disposed || this.readOnly || this.timer) return;
-    this.timer = setTimeout(() => {
-      this.timer = null;
-      void this.flush().catch(() => {});
-    }, delay);
-    this.timer?.unref?.();
-  }
-
-  async flush() {
-    if (this.disposed) return;
-    if (this.timer) {
-      clearTimeout(this.timer);
-      this.timer = null;
-    }
-    if (this.readOnly) {
-      this.dirty = false;
-      this.retrying = false;
-      await this.writing;
-      return;
-    }
-    if (!this.dirty) return this.writing;
-    this.dirty = false;
-    let failed;
-    let hasError = false;
-    const run = this.writing.then(() => this.write());
-    const queued = run.catch(error => {
-      failed = error;
-      hasError = true;
-      this.fail(error);
-      if (this.readOnly) {
-        this.dirty = false;
-        this.retrying = false;
+  async function walk(id, { path, basis, key, anchor }) {
+    const source = historySource(app);
+    if (!source) return false;
+    const probe = { blob: basis.blob, hash: basis.hash, at: basis.at, quote: basis.quote, locate: standsIn(anchor) };
+    let point = points.get(id);
+    if (point && (point.key !== key || point.unreadable)) point = null;
+    let sliceStart = Date.now();
+    for (;;) {
+      if (disposed) return false;
+      const started = Date.now();
+      let history = await fetchVersions(source, path, probe, { base: point?.base || "", after: point?.version || "", limit: CHUNK });
+      if (disposed) return false;
+      if (!history) return unreadable(id, key, revisionOf(source));
+      if (point && !history.start) point = null;
+      let state, text, version, blob = "";
+      if (point) {
+        if (history.start.text !== null && typeof history.start.text !== "string") return unreadable(id, key, revisionOf(source));
+        state = point.state; text = history.start.text === null ? null : normalized(history.start.text); version = history.start.id; blob = history.start.blob || "";
       } else {
-        this.dirty = true;
-        this.retrying = true;
-        this.schedule(RETRY_MS[Math.min(this.failures++, RETRY_MS.length - 1)]);
-      }
-    });
-    this.writing = queued;
-    await queued;
-    if (hasError) throw failed;
-  }
-
-  fail(error) {
-    this.lastError = error instanceof Error ? error : new Error(String(error));
-    try { this.onError(this.lastError); } catch {}
-  }
-
-  pruneOwn(time = this.clock()) {
-    this.trimmed = false;
-    let entries = [...this.own].filter(([key, entry]) => this.keepEntry(key, entry, time));
-    this.own = new Map(entries);
-    if (entries.length > MAX_ENTRIES) {
-      const kept = entries.filter(([key, entry]) => this.isImmortal(key, entry));
-      if (kept.length > MAX_ENTRIES) {
-        this.readOnly = true;
-        throw new Error("Immortal state entries alone exceed the maximum entry limit.");
-      }
-      const candidates = entries
-        .filter(([key, entry]) => !this.isImmortal(key, entry))
-        .sort((a, b) => (this.isKeepPrefix(a[0]) - this.isKeepPrefix(b[0])) || a[1].at - b[1].at);
-      const room = Math.max(0, MAX_ENTRIES - kept.length);
-      entries = [...kept, ...candidates.slice(Math.max(0, candidates.length - room))];
-      this.own = new Map(entries);
-      this.trimmed = true;
-    }
-
-    const encode = list => {
-      const payload = { schema: SCHEMA };
-      if (this.login) payload.login = this.login;
-      payload.namespace = this.namespace;
-      payload.device = this.device;
-      payload.entries = {};
-      const sorted = [...list].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
-      for (const [k, entry] of sorted) payload.entries[k] = [entry.value, entry.at];
-      return `${JSON.stringify(payload)}\n`;
-    };
-
-    let text = encode(entries);
-    if (utf8Bytes(text) > FIT_BYTES) {
-      const kept = entries.filter(([key, entry]) => this.isImmortal(key, entry));
-      const baseText = encode(kept);
-      let used = utf8Bytes(baseText);
-      if (used > MAX_BYTES) {
-        this.readOnly = true;
-        throw new Error("Immortal state entries alone exceed the 1 MiB file limit.");
-      }
-      const candidates = entries
-        .filter(([key, entry]) => !this.isImmortal(key, entry))
-        .sort((a, b) => (this.isKeepPrefix(a[0]) - this.isKeepPrefix(b[0])) || a[1].at - b[1].at);
-      const selected = [...kept];
-      for (let i = candidates.length - 1; i >= 0; i--) {
-        const pair = candidates[i];
-        const est = utf8Bytes(JSON.stringify(pair[0])) + utf8Bytes(JSON.stringify([pair[1].value, pair[1].at])) + 2;
-        if (used + est <= FIT_BYTES) {
-          used += est;
-          selected.push(pair);
-        } else {
-          this.trimmed = true;
+        if (typeof history.base?.text !== "string") return unreadable(id, key, revisionOf(source));
+        let baseText = normalized(history.base.text);
+        const given = Number.isInteger(history.base.from) && Number.isInteger(history.base.to) ? { from: history.base.from, to: history.base.to } : null;
+        let start = given || (!history.base.nearest && baseText.slice(basis.from, basis.to) === anchor.quote ? { from: basis.from, to: basis.to } : placedIn(anchor, baseText));
+        if (!start && !given && probe.locate) {
+          const stands = await fetchVersions(source, path, { locate: probe.locate }, { limit: CHUNK }, false);
+          if (disposed) return false;
+          if (typeof stands?.base?.text === "string" && Number.isInteger(stands.base.from)) { history = stands; baseText = normalized(stands.base.text); start = { from: stands.base.from, to: stands.base.to }; }
         }
+        if (!start) return unreadable(id, key, revisionOf(source));
+        state = trackAnchor({ base: { id: history.base.id, blob: history.base.blob || "", text: baseText, from: start.from, to: start.to }, versions: [], kind: basis.kind, mode: basis.mode }).checkpoint;
+        text = baseText; version = history.base.id; blob = history.base.blob || "";
+        point = { key, base: history.base.id, baseAt: history.base.at ?? null, version, state: lean(state) };
       }
-      while (utf8Bytes(text = encode(selected)) > FIT_BYTES && selected.length > kept.length) {
-        selected.pop();
-        this.trimmed = true;
+      let longest = 0;
+      for (const next of history.versions) {
+        const after = next.text === null ? null : normalized(next.text), begun = Date.now(), nextBlob = next.blob || "";
+        state = trackAnchor({ base: { id: version, blob, text }, versions: [{ id: next.id, blob: nextBlob, text: after }], resume: state }).checkpoint;
+        longest = Math.max(longest, Date.now() - begun); text = after; version = next.id; blob = nextBlob;
+        if (Date.now() - sliceStart >= SLICE_MS) { point = { ...point, version, state: lean(state) }; keep(id, point); saveSoon(); await yieldSlice(); sliceStart = Date.now(); if (disposed) return false; }
       }
-      this.own = new Map(selected);
+      point = { ...point, version, state: lean(state) }; keep(id, point);
+      try { perf?.("comments.follow-chunk", Date.now() - started, { versions: history.versions.length, total: history.total ?? null, step: longest }); } catch {}
+      if (!history.more || !history.versions.length) break;
+      if (Date.now() - sliceStart >= SLICE_MS) { await yieldSlice(); sliceStart = Date.now(); }
     }
-
-    if (utf8Bytes(text) > MAX_BYTES) {
-      this.readOnly = true;
-      throw new Error("Serialized state file exceeds the 1 MiB limit.");
-    }
-    if (this.trimmed) this.fail(new Error("State file exceeded its size budget; old entries were trimmed."));
-    return text;
+    saveSoon();
+    return true;
   }
 
-  async write() {
-    if (this.readOnly) {
-      throw new Error("State file is read-only because the persisted file exceeds 1 MiB.");
-    }
-    const adapter = this.app?.vault?.adapter;
-    const path = this.path;
-    if (!adapter) return;
-    const base = adapter.getBasePath?.();
-    assertPhysicalPath(base, path);
-    await this.ensureFolder(adapter, path);
+  function pickNext() {
+    if (lastPath) for (const entry of queue.entries()) if (entry[1].path === lastPath) return entry;
+    return queue.entries().next().value;
+  }
 
-    const text = this.pruneOwn();
-    if (text === this.ownText && await this.ownFileUnchanged(adapter, path)) return;
-
-    this.ownText = text;
-    this.ownStat = null;
-    let written = false;
-    if (base) {
-      try {
-        const fs = require("node:fs");
-        const paths = require("node:path");
-        const target = paths.join(base, ...path.split("/"));
-        const temporary = `${target}.tmp`;
-        await fs.promises.writeFile(temporary, text, "utf8");
-        try {
-          await fs.promises.rename(temporary, target);
-          written = true;
-        } finally {
-          if (!written) await fs.promises.rm(temporary, { force: true }).catch(() => {});
-        }
-      } catch {
-        written = false;
-        this.readyFolder = "";
+  function enqueue(id, job) {
+    if (disposed || (activeId === id && activeKey === job.key && activePath === job.path)) return;
+    queue.set(id, job);
+    if (running) return;
+    running = (async () => {
+      let burst = Date.now();
+      while (queue.size && !disposed) {
+        const [next, task] = pickNext();
+        queue.delete(next);
+        activeId = next; activeKey = task.key; activePath = task.path; lastPath = task.path;
+        let moved = false;
+        try { moved = await walk(next, task); } catch (error) { try { onError?.(error, { path: task.path }); } catch {} moved = unreadable(next, task.key, ""); }
+        activeId = ""; activeKey = ""; activePath = "";
+        walks.set(next, (walks.get(next) || 0) + 1);
+        if (moved) dirty = true;
+        notify(queue.size === 0);
+        if (queue.size && Date.now() - burst >= SLICE_MS) { await yieldSlice(); burst = Date.now(); }
       }
-    }
-    if (!written) {
-      try {
-        await adapter.write(path, text);
-      } catch (error) {
-        this.ownText = null;
-        this.readyFolder = "";
-        throw error;
+    })().finally(() => { running = null; activeId = ""; activeKey = ""; activePath = ""; notify(true); });
+  }
+
+  return {
+    mark(id) {
+      const point = points.get(id), walked = walks.get(id) || 0;
+      if (!point) return walked ? ":" + walked : "";
+      if (!point.unreadable) return (point.version || "") + ":" + walked;
+      const source = historySource(app);
+      return "!" + (source ? revisionOf(source) : "") + ":" + walked;
+    },
+    async follow(root, { path, raw, hash = "" }) {
+      const basis = basisOf(root);
+      if (!basis || (!basis.blob && !basis.hash && !basis.quote)) return null;
+      const source = historySource(app);
+      if (!source) return null;
+      const key = basisKey(basis), point = points.get(root.id), revision = revisionOf(source), job = { path, basis, key, anchor: root.values.anchor };
+      const retry = () => {
+        const count = (tries.get(root.id) || 0) + 1;
+        tries.set(root.id, count);
+        if (count > 3) return summary({ state: "not-followed", rule: "E4" });
+        enqueue(root.id, job); return PENDING;
+      };
+      if (!point || point.key !== key) { enqueue(root.id, job); return PENDING; }
+      if (point.unreadable) {
+        if (point.revision === revision) return remember(results, [root.id, key, "!", revision].join("\n"), summary({ state: "not-followed", rule: "E4" }));
+        enqueue(root.id, job); return PENDING;
       }
-    }
-    this.generations.set(this.fileName, (this.generations.get(this.fileName) || 0) + 1);
-    try {
-      this.ownStat = typeof adapter.stat === "function" ? await adapter.stat(path) || null : null;
-    } catch {
-      this.ownStat = null;
-    }
-    if (!this.trimmed && !this.readOnly) this.lastError = null;
-    this.failures = 0;
-    this.retrying = false;
-  }
-
-  async ensureFolder(adapter, path) {
-    const folder = path.slice(0, Math.max(0, path.lastIndexOf("/")));
-    if (!folder || this.readyFolder === folder) return;
-    const parts = folder.split("/");
-    for (let i = 1; i <= parts.length; i++) {
-      const current = parts.slice(0, i).join("/");
-      if (!(await adapter.exists(current))) await adapter.mkdir(current);
-    }
-    this.readyFolder = folder;
-  }
-
-  async ownFileUnchanged(adapter, path) {
-    if (!this.ownStat || typeof adapter.stat !== "function") return false;
-    try {
-      const stat = await adapter.stat(path);
-      return Boolean(stat) && stat.size === this.ownStat.size && stat.mtime === this.ownStat.mtime;
-    } catch {
-      return false;
-    }
-  }
-
-  async dispose() {
-    if (this.disposed) return;
-    try {
-      if (this.dirty && !this.readOnly) await this.flush();
-      else await this.writing;
-    } catch {}
-    this.disposed = true;
-    LIVE.delete(this);
-    if (this.timer) {
-      clearTimeout(this.timer);
-      this.timer = null;
-    }
-    if (this.readTimer) {
-      clearTimeout(this.readTimer);
-      this.readTimer = null;
-    }
-    this.queuedReads.clear();
-    for (const ref of this.refs) {
-      try { this.app.vault.offref(ref); } catch {}
-    }
-    this.refs = [];
-    this.others.clear();
-    this.merged.clear();
-  }
+      const current = normalized(raw), currentSig = hash || fastKey(current), resultKey = [root.id, key, point.version, revision, path, currentSig].join("\n"), known = results.get(resultKey);
+      if (known) return known;
+      const history = await fetchVersions(source, path, { blob: basis.blob, hash: basis.hash, at: basis.at, quote: basis.quote }, { base: point.base, after: point.version, limit: 0 });
+      if (!history || !history.start || (history.start.text !== null && typeof history.start.text !== "string")) return retry();
+      if (history.more) { enqueue(root.id, job); return PENDING; }
+      tries.delete(root.id);
+      const startText = history.start.text === null ? null : normalized(history.start.text);
+      const tracked = trackAnchor({ base: { id: history.start.id, blob: history.start.blob || "", text: startText }, versions: startText === current ? [] : [{ id: "", text: current }], resume: point.state });
+      const info = summary({ ...tracked, since: point.base, sinceAt: point.baseAt ?? null, original: String(point.state.original || "").slice(0, LAST_MAX) });
+      return remember(results, resultKey, Object.freeze({ ...info, from: tracked.from, to: tracked.to }));
+    },
+    retain(ids) {
+      const live = new Set(ids);
+      let dropped = false;
+      for (const id of [...points.keys()]) if (!live.has(id)) { points.delete(id); dropped = true; }
+      if (dropped) saveSoon();
+    },
+    async idle() { while (running) await running; },
+    dispose() { disposed = true; queue.clear(); if (saveTimer || unsaved) save(); results.clear(); },
+  };
 }
 
-function reloadLiveStates(predicate = null) {
-  const list = [...LIVE].filter(state => !predicate || predicate(state));
-  return Promise.all(list.map(state => state.reload().catch(() => {})));
-}
-
-module.exports = {
-  ReplicatedState,
-  reloadLiveStates,
-  validateStateFile,
-  utf8Bytes,
-  SCHEMA,
-  MAX_BYTES,
-  MAX_ENTRIES,
-  FUTURE,
-  STATE_READ_COALESCE_MS,
-  DEVICE,
-  LOGIN,
-  NAMESPACE,
-};
+module.exports = { createAnchorFollower, followKey, basisOf, standsIn };
 
 },
-"orbit-collab-core/excerpt.js": (module, exports) => {
+"orbit-core/collab/anchor-track.js": (module, exports) => {
 "use strict";
 
-module.exports = __orbitUse("orbit-core/collab/excerpt.js");
+const { diffKeys, lineDiff, trimTrailingSpace, MAX_EDITS: DIFF_MAX_EDITS } = __orbitUse("orbit-core/ui/diff.js");
+const { parseStructure, extentOf } = __orbitUse("orbit-core/collab/structure.js");
+const { ownShare, OWN_SHARE, EVIDENCE_MIN, weightedLength } = __orbitUse("orbit-core/collab/comment-anchor.js");
+const { lineStarts, lineAt: lineAtStarts } = __orbitUse("orbit-core/collab/excerpt.js");
+
+const TRACK_RULES = Object.freeze({
+  C1: "Edits outside the passage shift it.",
+  C2: "Edits inside the passage keep it, pairing replaced blocks by evidence or position.",
+  C3: "A followed structure grows or shrinks with its block.",
+  C4: "A passage removed and inserted elsewhere in the same version moves there.",
+  C5: "A renamed or moved note is followed through renames.",
+  C6: "A text block changing among paragraph, list item and quote stays followed.",
+  C7: "A rewritten text selection widens to its enclosing block.",
+  E1: "The passage was removed or replaced without a partner.",
+  E2: "The structure was broken; its lines remain watched.",
+  E3: "The note was deleted.",
+  E4: "History is unreadable; matcher fallback applies.",
+  R1: "After an end, the last followed text reappears uniquely.",
+  R2: "A broken structure is repaired around its watched lines.",
+  R3: "A deleted note returns with its last followed text found uniquely.",
+});
+const TEXT_KINDS = new Set(["paragraph", "item", "quote"]);
+const STRICT_KINDS = new Set(["table", "code", "math", "callout", "embed", "list", "heading", "footnote", "html", "comment", "rule"]);
+const BASIC = new Set(["paragraph", "heading", "item", "code", "math", "table", "callout", "quote", "embed", "footnote", "html", "rule", "comment"]);
+const MAX_EDITS = 2000, CHAR_SHARE = 0.5, STRUCT_CACHE_MAX = 256, STEP_CACHE_MAX = 256;
+
+const structCache = new Map();
+const stepCache = new Map();
+const versionKeys = new WeakMap();
+
+function textKey(text, entry) {
+  if (entry && typeof entry === "object") {
+    const hit = versionKeys.get(entry);
+    if (hit && hit.text === text) return hit.key;
+    const key = fastKey(text);
+    versionKeys.set(entry, { text, key });
+    return key;
+  }
+  return fastKey(text);
+}
+
+function fastKey(text) {
+  const len = text.length;
+  let h1 = 2166136261, h2 = 16777619;
+  const step = len > 2048 ? Math.max(1, (len / 1024) | 0) : 1;
+  for (let i = 0; i < len; i += step) {
+    const c = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 16777619);
+    h2 = Math.imul(h2 ^ (c + i), 2246822519);
+  }
+  return `${len}:${h1 >>> 0}:${h2 >>> 0}`;
+}
+
+function lruSet(map, key, value, max) {
+  map.delete(key);
+  map.set(key, value);
+  if (map.size > max) map.delete(map.keys().next().value);
+  return value;
+}
+
+function parsedOf(text, oid = "") {
+  const key = oid ? `o:${oid}` : `t:${fastKey(text)}`;
+  const hit = structCache.get(key);
+  if (hit && (oid || hit.text === text)) return lruSet(structCache, key, hit, STRUCT_CACHE_MAX).parsed;
+  const parsed = parseStructure(text);
+  return lruSet(structCache, key, { text: oid ? "" : text, parsed }, STRUCT_CACHE_MAX).parsed;
+}
+
+const blockExtent = (b, line = true) => (line && b.kind === "heading" ? { from: b.from, to: b.to, line: b.line, endLine: b.endLine } : extentOf(b));
+
+function midLines(text, from, to, atEnd) {
+  if (!atEnd && to === from) return { lines: [], starts: [] };
+  const lines = (atEnd ? text.slice(from, to) : text.slice(from, to - 1)).split("\n"), starts = new Array(lines.length);
+  for (let i = 0, off = from; i < lines.length; i++) { starts[i] = off; off += lines[i].length + 1; }
+  return { lines, starts };
+}
+
+function stepDiff(a, b, oidA = "", oidB = "", keyA = "", keyB = "") {
+  if (a === b) return { hunks: [], regions: [], startsA: null };
+  const byOid = Boolean(oidA && oidB), key = byOid ? `o:${oidA}\0${oidB}` : `t:${keyA || fastKey(a)}\0${keyB || fastKey(b)}`;
+  const hit = stepCache.get(key);
+  if (hit && (byOid || (hit.a === a && hit.b === b))) return lruSet(stepCache, key, hit, STEP_CACHE_MAX);
+  const hunks = [], regions = [];
+  const push = (a0, a1, b0, b1, aFrom, aTo, bFrom, bTo) => {
+    hunks.push({ a0, a1, b0, b1, aFrom, aTo, bFrom, bTo });
+    let rA0 = aFrom, rA1 = aTo, rB0 = bFrom, rB1 = bTo;
+    while (rA0 < rA1 && rB0 < rB1 && a[rA0] === b[rB0]) { rA0++; rB0++; }
+    while (rA1 > rA0 && rB1 > rB0 && a[rA1 - 1] === b[rB1 - 1]) { rA1--; rB1--; }
+    if (rA0 !== rA1 || rB0 !== rB1) regions.push({ aFrom: rA0, aTo: rA1, bFrom: rB0, bTo: rB1 });
+  };
+  let cachedStartsA = null;
+  if (a.indexOf("\r") === -1 && b.indexOf("\r") === -1) {
+    let p = 0, aEnd = a.length, bEnd = b.length, preLines = 0;
+    const minLen = Math.min(aEnd, bEnd);
+    while (p < minLen && a.charCodeAt(p) === b.charCodeAt(p)) p++;
+    const preEnd = p === 0 ? 0 : a.lastIndexOf("\n", p - 1) + 1;
+    while (aEnd > preEnd && bEnd > preEnd && a.charCodeAt(aEnd - 1) === b.charCodeAt(bEnd - 1)) { aEnd--; bEnd--; }
+    while (aEnd < a.length && ((aEnd > preEnd && a.charCodeAt(aEnd - 1) !== 10) || (bEnd > preEnd && b.charCodeAt(bEnd - 1) !== 10))) { aEnd++; bEnd++; }
+    for (let i = a.indexOf("\n"); i !== -1 && i < preEnd; i = a.indexOf("\n", i + 1)) preLines++;
+    const atEnd = aEnd === a.length, mA = midLines(a, preEnd, aEnd, atEnd), mB = midLines(b, preEnd, bEnd, atEnd);
+    const pos = (s, end, i) => (i < s.length ? s[i] : end);
+    for (const h of diffKeys(mA.lines, mB.lines, DIFF_MAX_EDITS, trimTrailingSpace)) {
+      push(preLines + h.a0, preLines + h.a1, preLines + h.b0, preLines + h.b1, pos(mA.starts, aEnd, h.a0), pos(mA.starts, aEnd, h.a1), pos(mB.starts, bEnd, h.b0), pos(mB.starts, bEnd, h.b1));
+    }
+  } else {
+    const diff = lineDiff(a, b, { words: false, oidA, oidB }), startsB = lineStarts(b);
+    cachedStartsA = lineStarts(a);
+    const pos = (s, len, i) => (i < s.length ? s[i] : len);
+    for (const h of diff.hunks) push(h.a0, h.a1, h.b0, h.b1, pos(cachedStartsA, a.length, h.a0), pos(cachedStartsA, a.length, h.a1), pos(startsB, b.length, h.b0), pos(startsB, b.length, h.b1));
+  }
+  return lruSet(stepCache, key, { a: byOid ? "" : a, b: byOid ? "" : b, hunks, regions, startsA: cachedStartsA }, STEP_CACHE_MAX);
+}
+
+function regionsBetween(a, b) { return stepDiff(a, b).regions; }
+
+function charRegions(a, b, region) {
+  const left = Array.from(a.slice(region.aFrom, region.aTo)), right = Array.from(b.slice(region.bFrom, region.bTo));
+  if (!left.length || !right.length || left.length + right.length > 20000) return [region];
+  const offA = [0], offB = [0];
+  for (const c of left) offA.push(offA[offA.length - 1] + c.length);
+  for (const c of right) offB.push(offB[offB.length - 1] + c.length);
+  return diffKeys(left, right, MAX_EDITS).map(h => ({ aFrom: region.aFrom + offA[h.a0], aTo: region.aFrom + offA[h.a1], bFrom: region.bFrom + offB[h.b0], bTo: region.bFrom + offB[h.b1] }));
+}
+
+function mapPosition(position, regions, side, inner = false) {
+  let delta = 0;
+  for (const r of regions) {
+    if (position < r.aFrom || (position === r.aFrom && (side === "end" || r.aFrom < r.aTo))) return position + delta;
+    if (position >= r.aTo) { delta += (r.bTo - r.bFrom) - (r.aTo - r.aFrom); continue; }
+    return (side === "start") !== inner ? r.bFrom : r.bTo;
+  }
+  return position + delta;
+}
+
+const touched = (from, to, regions) => regions.some(r => (r.aFrom < to && r.aTo > from) || (r.aFrom === r.aTo && r.aFrom > from && r.aFrom < to));
+
+function movedTo(removed, regions, b) {
+  const own = removed.trim();
+  if (!own) return null;
+  let best = null;
+  for (const r of regions) {
+    if (r.bTo <= r.bFrom) continue;
+    const inserted = b.slice(r.bFrom, r.bTo), exact = inserted.indexOf(own);
+    if (exact !== -1 && inserted.indexOf(own, exact + 1) === -1) return { from: r.bFrom + exact, to: r.bFrom + exact + own.length, exact: true };
+    if (weightedLength(own) < EVIDENCE_MIN) continue;
+    const share = ownShare(own, inserted);
+    if (share >= OWN_SHARE && inserted.length <= 3 * own.length + 20 && (!best || share > best.share)) best = { from: r.bFrom, to: r.bTo, share };
+  }
+  if (!best) return null;
+  const text = b.slice(best.from, best.to);
+  return { from: best.from + (text.length - text.trimStart().length), to: best.to - (text.length - text.trimEnd().length), exact: false };
+}
+
+function blockFor(text, from, to, kind, line = false, oid = "") {
+  let best = null, bestLen = Infinity, overlap = 0;
+  for (const block of parsedOf(text, oid).blocks) {
+    if (block.kind === "frontmatter" || block.kind === "document") continue;
+    if (block.kind !== kind && !(TEXT_KINDS.has(kind) && TEXT_KINDS.has(block.kind))) continue;
+    const ext = blockExtent(block, line), shared = Math.min(to, ext.to) - Math.max(from, ext.from), len = ext.to - ext.from;
+    if (shared > overlap || (shared === overlap && best && len < bestLen)) { best = block; bestLen = len; overlap = shared; }
+  }
+  return overlap > 0 ? best : null;
+}
+
+function exactlyOnce(text, needle) {
+  if (!needle || !needle.trim()) return -1;
+  const at = text.indexOf(needle);
+  return at !== -1 && text.indexOf(needle, at + 1) === -1 ? at : -1;
+}
+
+function blocksBetween(text, line0, line1, oid = "") {
+  const out = [];
+  for (const block of parsedOf(text, oid).blocks) {
+    if (!BASIC.has(block.kind)) continue;
+    const ext = blockExtent(block);
+    if (ext.line < line0 || ext.endLine >= line1) continue;
+    if (out.length && out[out.length - 1].line <= ext.line && ext.endLine <= out[out.length - 1].endLine) continue;
+    out.push({ kind: block.kind, ...ext, text: text.slice(ext.from, ext.to) });
+  }
+  return out;
+}
+
+function enclosing(text, from, to = from, oid = "") {
+  let offset = from;
+  while (offset < to && /\s/.test(text[offset])) offset++;
+  let found = null;
+  for (const block of parsedOf(text, oid).blocks) {
+    if (!BASIC.has(block.kind)) continue;
+    const ext = blockExtent(block);
+    if (ext.from <= offset && offset < Math.max(ext.to, ext.from + 1)) found = { kind: block.kind, ...ext };
+  }
+  return found;
+}
+
+const blankLines = (text, from, to) => !text.slice(from, to).trim();
+
+function replaced(a, b, hunks, startsA, span, oidA = "", oidB = "") {
+  const first = lineAtStarts(startsA, span.from), last = lineAtStarts(startsA, Math.max(span.from, span.to - 1));
+  const touching = hunks.filter(h => h.a0 <= last && h.a1 > first);
+  if (!touching.length) return null;
+  for (let i = 1; i < touching.length; i++) {
+    if (!blankLines(a, touching[i - 1].aTo, touching[i].aFrom)) return null;
+  }
+  const a0 = touching[0].a0, a1 = touching[touching.length - 1].a1;
+  if (a0 > first || a1 <= last) return null;
+  const b0 = touching[0].b0, b1 = touching[touching.length - 1].b1;
+  const aFrom = touching[0].aFrom, aTo = touching[touching.length - 1].aTo;
+  const bFrom = touching[0].bFrom, bTo = touching[touching.length - 1].bTo;
+  if (blankLines(b, bFrom, bTo)) return { end: "removed" };
+  if (blankLines(a, aFrom, span.from) && blankLines(a, span.to, aTo)) {
+    const ins = b.slice(bFrom, bTo);
+    return { from: bFrom + (ins.length - ins.trimStart().length), to: bTo - (ins.length - ins.trimEnd().length), how: "exact" };
+  }
+  const removed = blocksBetween(a, a0, a1, oidA), added = blocksBetween(b, b0, b1, oidB);
+  const target = removed.find(bl => bl.from <= span.from && span.to <= Math.max(bl.to, bl.from + 1)) || removed.find(bl => bl.from < span.to && span.from < bl.to);
+  if (!target) return { end: "replaced" };
+  const taken = new Set();
+  let partner = null, next = 0;
+  for (const bl of removed) {
+    for (let idx = next; idx < added.length; idx++) {
+      if (ownShare(bl.text, added[idx].text) >= OWN_SHARE) { taken.add(idx); if (bl === target) partner = added[idx]; next = idx + 1; break; }
+    }
+  }
+  const place = removed.indexOf(target);
+  if (!partner && removed.length === added.length && !taken.has(place)) partner = added[place];
+  if (!partner) return { end: "replaced" };
+  return { from: partner.from, to: partner.to, how: "paired", kind: partner.kind };
+}
+
+function sameOriginal(s, passage) {
+  return s.originalKey ? fastKey(passage) === s.originalKey : passage === s.original;
+}
+
+function startState({ base, kind, mode }) {
+  const text = String(base?.text ?? ""), from = Math.max(0, base?.from ?? 0), to = Math.min(text.length, base?.to ?? 0);
+  const quote = text.slice(from, to), id = base?.id ?? "";
+  return {
+    mode: mode === "structure" ? "structure" : "text", kind, from, to, state: "unchanged",
+    ended: null, watch: null, widened: false, original: quote, last: { text: quote, version: id }, version: id, trail: [],
+  };
+}
+
+function trackAnchor({ base, versions = [], kind = "paragraph", mode = "text", resume = null } = {}) {
+  const s = resume ? { ...resume, trail: [...(resume.trail || [])] } : startState({ base, kind, mode });
+  let text = resume && base?.text === null ? null : String(base?.text ?? ""), prevOid = typeof base?.blob === "string" ? base.blob : "";
+  let prevKey = text === null ? "" : textKey(text, base);
+  const advance = (t, oid, key, id) => { text = t; prevOid = oid; prevKey = key; s.version = id; };
+  const note = (id, rule, extra = {}) => { s.trail.push({ version: id, rule, ...extra }); if (s.trail.length > 200) s.trail.splice(0, s.trail.length - 200); };
+  const end = (id, rule, reason) => {
+    if (!s.ended) {
+      s.last = { text: text === null ? (s.last?.text || "") : text.slice(s.from, s.to), version: s.version };
+      s.ended = { rule, version: id, reason }; s.state = "ended"; s.watch = null; note(id, rule, { reason });
+    } else if (s.ended.rule === "E2" && (rule === "E1" || rule === "E3")) {
+      s.ended = { rule, version: id, reason }; s.watch = null; note(id, rule, { reason });
+    }
+  };
+  const tryResume = (after, oid, id, rule) => {
+    const at = exactlyOnce(after, s.last.text);
+    if (at === -1) return false;
+    const to = at + s.last.text.length;
+    if (s.mode === "structure" && STRICT_KINDS.has(s.kind) && !blockFor(after, at, to, s.kind, s.widened, oid)) return false;
+    s.from = at; s.to = to; s.ended = null; s.watch = null; s.state = "followed"; note(id, rule);
+    return true;
+  };
+  for (const next of versions) {
+    const id = next?.id ?? "", after = next?.text, nextOid = typeof next?.blob === "string" ? next.blob : "";
+    if (after === null || after === undefined) { end(id, "E3", "deleted"); advance(null, "", "", id); continue; }
+    const nextKey = nextOid ? "" : textKey(after, next);
+    if (text === null) { advance(after, nextOid, nextKey, id); tryResume(after, nextOid, id, "R3"); continue; }
+    if (s.ended && s.ended.rule !== "E2") { tryResume(after, nextOid, id, "R1"); advance(after, nextOid, nextKey, id); continue; }
+    const step = stepDiff(text, after, prevOid, nextOid, prevKey, nextKey);
+    if (!step.regions.length) { advance(after, nextOid, nextKey, id); continue; }
+    const { hunks, regions } = step, structure = s.mode === "structure", span = s.ended?.rule === "E2" ? s.watch : { from: s.from, to: s.to };
+    let nextFrom, nextTo, rule, gone = false, reason = "removed";
+    if (structure) {
+      const swap = replaced(text, after, hunks, (step.startsA ??= lineStarts(text)), span, prevOid, nextOid);
+      if (swap?.end) { gone = true; reason = swap.end; }
+      else if (swap) { nextFrom = swap.from; nextTo = swap.to; rule = "C2"; }
+      else { nextFrom = mapPosition(span.from, regions, "start"); nextTo = mapPosition(span.to, regions, "end"); rule = touched(span.from, span.to, regions) ? "C2" : "C1"; }
+    } else if (!touched(span.from, span.to, regions)) {
+      nextFrom = mapPosition(span.from, regions, "start", true); nextTo = mapPosition(span.to, regions, "end", true); rule = "C1";
+    } else {
+      const steps = regions.flatMap(r => r.aFrom < span.to && r.aTo > span.from ? charRegions(text, after, r) : [r]);
+      nextFrom = mapPosition(span.from, steps, "start", true); nextTo = mapPosition(span.to, steps, "end", true); rule = touched(span.from, span.to, steps) ? "C2" : "C1";
+      if (rule === "C2") {
+        const own = text.slice(span.from, span.to), placed = after.slice(nextFrom, nextTo);
+        const inPlace = steps.some(r => r.aFrom === span.from && r.aTo === span.to);
+        if (nextTo <= nextFrom || (!inPlace && ownShare(own, placed) < CHAR_SHARE)) gone = true;
+      }
+    }
+    if (!gone && rule === "C2") {
+      const own = text.slice(span.from, span.to), moved = weightedLength(own.trim()) >= EVIDENCE_MIN && !after.slice(nextFrom, nextTo).includes(own.trim()) ? movedTo(own, regions, after) : null;
+      if (moved?.exact) { nextFrom = moved.from; nextTo = moved.to; rule = "C4"; }
+    }
+    if (!gone && (nextTo <= nextFrom || !after.slice(nextFrom, nextTo).trim())) gone = true;
+    if (gone) {
+      const moved = movedTo(text.slice(span.from, span.to), regions, after);
+      if (moved) { nextFrom = moved.from; nextTo = moved.to; rule = "C4"; gone = false; }
+    }
+    if (gone && !structure && !s.ended) {
+      const block = enclosing(text, span.from, span.to, prevOid);
+      const swap = block ? replaced(text, after, hunks, (step.startsA ??= lineStarts(text)), block, prevOid, nextOid) : null;
+      if (block && !swap) {
+        const mFrom = mapPosition(block.from, regions, "start"), mTo = mapPosition(block.to, regions, "end");
+        if (mTo > mFrom && after.slice(mFrom, mTo).trim()) { nextFrom = mFrom; nextTo = mTo; gone = false; }
+      } else if (swap && !swap.end) { nextFrom = swap.from; nextTo = swap.to; gone = false; }
+      else if (swap?.end) reason = swap.end;
+      if (!gone) { s.mode = "structure"; s.kind = block.kind; s.widened = true; rule = "C7"; note(id, "C7", { selection: text.slice(span.from, span.to).slice(0, 200) }); }
+    }
+    if (gone) { end(id, "E1", reason); advance(after, nextOid, nextKey, id); continue; }
+    if (s.mode === "structure") {
+      const block = blockFor(after, nextFrom, nextTo, s.kind, s.widened, nextOid);
+      if (block) {
+        const ext = blockExtent(block, s.widened);
+        if (block.kind !== s.kind) { note(id, "C6"); s.kind = block.kind; }
+        if (ext.to - ext.from !== nextTo - nextFrom && rule !== "C4" && rule !== "C7") rule = rule === "C1" ? "C3" : rule;
+        nextFrom = ext.from; nextTo = ext.to;
+        if (s.ended?.rule === "E2") { s.ended = null; s.state = "followed"; note(id, "R2"); }
+      } else if (STRICT_KINDS.has(s.kind)) {
+        end(id, "E2", "broken"); s.watch = { from: nextFrom, to: nextTo }; advance(after, nextOid, nextKey, id); continue;
+      }
+    }
+    if (rule !== "C1" && rule !== "C7") note(id, rule);
+    s.from = nextFrom; s.to = nextTo; s.watch = null; advance(after, nextOid, nextKey, id);
+  }
+  const passage = text === null ? "" : text.slice(s.from, s.to), checkpoint = { ...s, trail: s.trail.slice(-200) };
+  if (s.ended) return {
+    state: "ended", rule: s.ended.rule, reason: s.ended.reason, endedAt: s.ended.version, from: null, to: null,
+    kind: s.kind, widened: s.widened, last: s.last, changed: true, trail: s.trail, version: s.version, checkpoint,
+  };
+  const unchanged = sameOriginal(s, passage), state = unchanged ? "unchanged" : "followed", last = { text: passage, version: s.version };
+  return {
+    state, rule: s.trail.length ? s.trail[s.trail.length - 1].rule : "C1", reason: "", endedAt: null, from: s.from, to: s.to,
+    kind: s.kind, widened: s.widened, last, changed: !unchanged, trail: s.trail, version: s.version, checkpoint: { ...checkpoint, state, last },
+  };
+}
+
+function clearTrackCaches() { structCache.clear(); stepCache.clear(); }
+
+module.exports = { TRACK_RULES, trackAnchor, regionsBetween, mapPosition, fastKey, clearTrackCaches };
 
 },
 "orbit-core/collab/excerpt.js": (module, exports) => {
@@ -7920,1853 +7542,362 @@ function quoteMarkdown(text, from, to, { maxChars = MAX_CHARS } = {}) {
 module.exports = { NOTE_MODEL_CACHE_ENTRIES, NOTE_MODEL_CACHE_MAX_CHARS, normalize, lineStarts, lineAt, blocks, widenLines, excerptLines, quoteMarkdown, displayLines, noteModel, widenModelLines, startsOf, blocksOf };
 
 },
-"orbit-collab-core/anchor-hints.js": (module, exports) => {
+"orbit-core/ui/diff.js": (module, exports) => {
 "use strict";
 
-const { digest } = __orbitUse("orbit-core/markdown/markdown.js");
-const { assertPhysicalPath } = __orbitUse("orbit-core/storage/vault-paths.js");
-const { commentPath, normalized, anchorHash } = __orbitUse("orbit-collab-core/comment-anchor.js");
-const { place, within } = __orbitUse("orbit-collab-core/store-layout.js");
+const MAX_EDITS = 1000;
+const LINE_DIFF_CACHE_MAX = 96;
+const MAX_CACHE_CHARS = 524288;
+const LINE_DIFF_CACHE_MAX_CHARS = 2000000;
+const SCRATCH_KEEP_LENGTH = 65536;
+const SCRATCH_DEFAULT_LENGTH = 256;
 
-const HINTS_ROOT_OF = () => place("anchors");
-const HASH = /^[0-9a-f]{64}$/;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
-const DEVICE = /^[0-9a-f]{8}$/;
-const FILE = /^([0-9a-f-]{36})--([a-z0-9-]{1,39})--([0-9a-f]{8})\.json$/;
-const KEYS = "anchorHash,at,device,documentHash,documentKey,from,path,prefix,quote,schema,source,suffix,textHash,to,topicId,writer";
-const SOURCES = new Set(["selected", "mapped", "confirmed"]);
-const MAX_OFFSET = 1048576;
-const MAX_QUOTE = 4000;
-const CONTEXT = 64;
-const MAX_BYTES = 16384;
-const DAY = 864e5;
+let scratchA = new Int32Array(256);
+let scratchB = new Int32Array(256);
+let scratchVf = new Int32Array(512);
+let scratchVb = new Int32Array(512);
+const scratchSnake = new Int32Array(6);
+let scratchBusy = false;
+let nextDiffCacheId = 1;
+const lineDiffByKey = new Map();
+let lineDiffCacheChars = 0;
 
-const hintPath = (topicId, writer, device) => `${HINTS_ROOT_OF()}/${topicId}--${writer}--${device}.json`;
-const isHi = c => c >= 0xd800 && c <= 0xdbff;
-const isLo = c => c >= 0xdc00 && c <= 0xdfff;
-
-function safeSlice(text, start, end) {
-  let s = Math.max(0, start), e = Math.min(text.length, end);
-  if (s > 0 && s < text.length && isLo(text.charCodeAt(s)) && isHi(text.charCodeAt(s - 1))) s++;
-  if (e > s && e < text.length && isHi(text.charCodeAt(e - 1)) && isLo(text.charCodeAt(e))) e--;
-  return text.slice(s, e);
+function trimTrailingSpace(line) {
+  const len = line.length;
+  if (!len) return line;
+  const last = line.charCodeAt(len - 1);
+  if (last > 32 && last < 160) return line;
+  let end = len;
+  while (end > 0) {
+    const code = line.charCodeAt(end - 1);
+    if (code === 32 || (code >= 9 && code <= 13) || (code >= 160 && /\s/.test(line[end - 1]))) end--;
+    else break;
+  }
+  return end === len ? line : line.slice(0, end);
 }
 
-function canonicalTime(value, now = Date.now()) {
-  try { return typeof value === "string" && new Date(value).toISOString() === value && Date.parse(value) <= now + DAY; }
-  catch { return false; }
+function fastTextHash(str) {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  const len = str.length;
+  const step = len > 4096 ? Math.max(1, (len / 2048) | 0) : 1;
+  for (let i = 0; i < len; i += step) {
+    const c = str.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193);
+    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b);
+  }
+  if (step > 1 && len > 0) {
+    const tail = str.charCodeAt(len - 1);
+    h1 = Math.imul(h1 ^ tail, 0x01000193);
+  }
+  return `${h1 >>> 0}:${h2 >>> 0}`;
 }
 
-function validateHint(v, name = "") {
-  const m = name ? FILE.exec(name) : null;
-  const bad = !v || typeof v !== "object" || Array.isArray(v) || Object.keys(v).sort().join(",") !== KEYS
-    || v.schema !== 1 || !UUID.test(v.topicId) || !LOGIN.test(v.writer) || !DEVICE.test(v.device)
-    || !SOURCES.has(v.source) || !canonicalTime(v.at) || !commentPath(v.path)
-    || !(v.documentKey === "" || UUID.test(v.documentKey))
-    || ![v.documentHash, v.textHash, v.anchorHash].every(h => HASH.test(h))
-    || !Number.isInteger(v.from) || !Number.isInteger(v.to) || v.from < 0 || v.to < v.from || v.to > MAX_OFFSET
-    || ["quote", "prefix", "suffix"].some(k => typeof v[k] !== "string" || v[k].includes("\0"))
-    || v.quote.length > MAX_QUOTE || v.prefix.length > CONTEXT || v.suffix.length > CONTEXT || v.to - v.from !== v.quote.length
-    || (name && (!m || m[1] !== v.topicId || m[2] !== v.writer || m[3] !== v.device));
-  if (bad) throw new Error("Invalid comment position hint.");
-  return v;
-}
+function findMiddleSnake(A, B, a0, a1, b0, b1, vf, vb, offset, budget, outSnake) {
+  const n = a1 - a0;
+  const m = b1 - b0;
+  const delta = n - m;
+  const odd = (delta & 1) !== 0;
+  const maxD = Math.min(Math.ceil((n + m) / 2), Math.ceil(budget / 2));
 
-function makeHint({ topicId, writer, device, source = "mapped", anchor, path, documentKey = "", raw, from, to, at = new Date().toISOString() }) {
-  const text = normalized(raw);
-  if (text.length > MAX_OFFSET || !Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < from || to > text.length || to - from > MAX_QUOTE) return null;
-  try {
-    const hint = validateHint({
-      schema: 1, topicId, writer, device, source, anchorHash: anchorHash(anchor), at, path, documentKey,
-      documentHash: digest(raw), textHash: digest(text), from, to,
-      quote: text.slice(from, to), prefix: safeSlice(text, from - CONTEXT, from), suffix: safeSlice(text, to, to + CONTEXT),
-    });
-    return Buffer.byteLength(`${JSON.stringify(hint, null, 2)}\n`, "utf8") <= MAX_BYTES ? hint : null;
-  } catch { return null; }
-}
+  vf[offset + 1] = 0;
+  vb[offset + 1] = 0;
 
-const fileName = path => {
-  const root = HINTS_ROOT_OF();
-  return typeof path === "string" && path.length > root.length && within(path, root) ? path.slice(root.length + 1) : "";
-};
+  for (let d = 0; d <= maxD; d++) {
+    for (let k = -d; k <= d; k += 2) {
+      const down = k === -d || (k !== d && vf[offset + k - 1] < vf[offset + k + 1]);
+      const xs0 = down ? vf[offset + k + 1] : vf[offset + k - 1] + 1;
+      const ys0 = xs0 - k;
+      let x = xs0;
+      let y = ys0;
+      while (x < n && y < m && A[a0 + x] === B[b0 + y]) {
+        x++;
+        y++;
+      }
+      vf[offset + k] = x;
 
-async function ensureDir(adapter, folder) {
-  if (await adapter.exists(folder)) return;
-  let cur = "";
-  for (const part of String(folder).split("/").filter(Boolean)) {
-    cur = cur ? `${cur}/${part}` : part;
-    if (!await adapter.exists(cur)) { try { await adapter.mkdir(cur); } catch {} }
-  }
-}
-
-class AnchorHints {
-  constructor(app, { onChange = () => {}, onRemoved = () => {}, onError = () => {} } = {}) {
-    Object.assign(this, {
-      app, onChange, onRemoved, onError, byTopic: new Map(), loading: null, disposed: false,
-      epoch: 0, version: 0, failed: false, generations: new Map(), revisions: new Map(),
-    });
-  }
-
-  get adapter() { return this.app.vault.adapter; }
-  get(topicId) { return [...(this.byTopic.get(topicId)?.values() || [])]; }
-  revision(topicId) { return this.revisions.get(topicId) || 0; }
-  bump(topicId) { this.revisions.set(topicId, this.revision(topicId) + 1); this.version++; }
-  nextGen(name) { const g = (this.generations.get(name) || 0) + 1; this.generations.set(name, g); return g; }
-
-  set(name, hint) {
-    let files = this.byTopic.get(hint.topicId);
-    if (!files) this.byTopic.set(hint.topicId, (files = new Map()));
-    const old = files.get(name);
-    if (old && JSON.stringify(old) === JSON.stringify(hint)) return false;
-    files.set(name, hint);
-    this.bump(hint.topicId);
-    return true;
-  }
-
-  drop(name) {
-    const m = FILE.exec(name), files = m && this.byTopic.get(m[1]), hint = files?.get(name) || null;
-    if (!hint) return null;
-    files.delete(name);
-    if (!files.size) this.byTopic.delete(m[1]);
-    this.bump(m[1]);
-    return hint;
-  }
-
-  clearState() {
-    this.epoch++;
-    this.version++;
-    this.byTopic.clear();
-    this.revisions.clear();
-    this.generations.clear();
-    this.loading = null;
-  }
-  reset() { this.clearState(); this.failed = false; }
-
-  load() {
-    if (!this.loading) {
-      const epoch = this.epoch;
-      this.loading = (async () => {
-        if (this.disposed || this.epoch !== epoch || !await this.adapter.exists(HINTS_ROOT_OF())) return;
-        const files = ((await this.adapter.list(HINTS_ROOT_OF())).files || []).filter(p => FILE.test(fileName(p)));
-        for (let i = 0; i < files.length && !this.disposed && this.epoch === epoch; i += 16) {
-          await Promise.all(files.slice(i, i + 16).map(p => this.read(p, false)));
+      if (odd) {
+        const c = delta - k;
+        if (c >= -(d - 1) && c <= d - 1 && x >= n - vb[offset + c]) {
+          const total = 2 * d - 1;
+          if (total > budget) return false;
+          outSnake[0] = a0 + xs0;
+          outSnake[1] = b0 + ys0;
+          outSnake[2] = a0 + x;
+          outSnake[3] = b0 + y;
+          outSnake[4] = d;
+          outSnake[5] = d - 1;
+          return true;
         }
-        if (!this.disposed && this.epoch === epoch) { this.failed = false; this.onChange(); }
-      })().catch(error => {
-        if (this.epoch === epoch && !this.disposed) {
-          this.loading = null;
-          this.failed = true;
-          try { this.onError(error); } catch {}
-        }
-      });
-    }
-    return this.loading;
-  }
-
-  async read(path, notify = true) {
-    const name = fileName(path), epoch = this.epoch;
-    if (!FILE.test(name) || this.disposed) return;
-    const gen = this.nextGen(name);
-    let hint = null;
-    try {
-      assertPhysicalPath(this.adapter.getBasePath?.(), path);
-      const stat = typeof this.adapter.stat === "function" ? await this.adapter.stat(path) : null;
-      if (stat && !(stat.size <= MAX_BYTES)) throw new Error("Hint too large.");
-      const raw = await this.adapter.read(path);
-      if (Buffer.byteLength(raw, "utf8") > MAX_BYTES) throw new Error("Hint too large.");
-      hint = validateHint(JSON.parse(raw), name);
-    } catch { hint = null; }
-    if (this.disposed || this.epoch !== epoch || this.generations.get(name) !== gen) return;
-    if ((hint ? this.set(name, hint) : this.drop(name)) && notify) this.onChange();
-  }
-
-  changed(path, removed = false) {
-    const name = fileName(path);
-    if (!FILE.test(name) || this.disposed) return;
-    if (!removed) { void this.read(path); return; }
-    this.nextGen(name);
-    const dropped = this.drop(name);
-    if (dropped) try { this.onRemoved(dropped); } finally { this.onChange(); }
-  }
-
-  async write(hint) {
-    validateHint(hint);
-    const adapter = this.adapter, path = hintPath(hint.topicId, hint.writer, hint.device), text = `${JSON.stringify(hint, null, 2)}\n`;
-    if (Buffer.byteLength(text, "utf8") > MAX_BYTES) throw new Error("Hint too large.");
-    const base = adapter.getBasePath?.();
-    assertPhysicalPath(base, path);
-    await ensureDir(adapter, HINTS_ROOT_OF());
-    let written = false;
-    if (base) {
-      try {
-        const fs = require("node:fs"), paths = require("node:path"), target = paths.join(base, ...path.split("/"));
-        const tmp = `${target}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
-        await fs.promises.mkdir(paths.dirname(target), { recursive: true });
-        await fs.promises.writeFile(tmp, text, "utf8");
-        try { await fs.promises.rename(tmp, target); written = true; }
-        finally { if (!written) await fs.promises.rm(tmp, { force: true }).catch(() => {}); }
-      } catch { written = false; }
-    }
-    if (!written) await adapter.write(path, text);
-    const name = fileName(path);
-    this.nextGen(name);
-    this.set(name, hint);
-    return path;
-  }
-
-  async remove(topicId, writer, device, { notify = true } = {}) {
-    const path = hintPath(topicId, writer, device), name = fileName(path);
-    assertPhysicalPath(this.adapter.getBasePath?.(), path);
-    this.nextGen(name);
-    const dropped = this.drop(name);
-    try { if (await this.adapter.exists(path)) await this.adapter.remove(path); }
-    catch (error) { if (dropped && !this.disposed) this.set(name, dropped); throw error; }
-    if (dropped && notify) this.onChange();
-    return Boolean(dropped);
-  }
-
-  dispose() { this.disposed = true; this.clearState(); }
-}
-
-module.exports = { AnchorHints, hintPath, validateHint, makeHint, canonicalTime };
-Object.defineProperty(module.exports, "HINTS_ROOT", { get: HINTS_ROOT_OF, enumerable: true });
-
-},
-"orbit-collab-core/comment-anchor.js": (module, exports) => {
-"use strict";
-
-module.exports = __orbitUse("orbit-core/collab/comment-anchor.js");
-
-},
-"orbit-collab-core/permissions.js": (module, exports) => {
-"use strict";
-
-module.exports = __orbitUse("orbit-core/collab/permissions.js");
-
-},
-"orbit-core/collab/permissions.js": (module, exports) => {
-"use strict";
-
-const PERMISSIONS = Object.freeze(["team", "participants", "owner"]);
-const PRIORITIES = Object.freeze(["none", "low", "medium", "high", "urgent"]);
-let adminResolver = null;
-function configurePermissions({ isAdmin } = {}) { adminResolver = typeof isAdmin === "function" ? isAdmin : null; }
-function isAdmin(login) {
-  if (!adminResolver || typeof login !== "string" || !login) return false;
-  try { return adminResolver(login) === true; } catch { return false; }
-}
-function normalizePriority(value) { return PRIORITIES.includes(value) ? value : "none"; }
-function canEdit(record, actor, { admin = true } = {}) {
-  if (!actor || !record || Object.keys(record.conflicts || {}).length) return false;
-  const value = record.values || record;
-  if (value.owner === actor || (admin && isAdmin(actor))) return true;
-  const mode = value.permission || "team";
-  if (mode === "team") return true;
-  if (mode !== "participants") return false;
-  return [...(record.assignees || []), value.assignee, ...(value.eligible || []), ...(value.editors || [])].includes(actor);
-}
-function canChangePolicy(record, actor) { return canEdit(record, actor) && ((record.values || record).owner === actor || isAdmin(actor)); }
-function assertCanEdit(record, actor, patch = {}) {
-  if (!canEdit(record, actor)) throw new Error("You do not have permission to edit this item.");
-  const value = record.values || record;
-  if (["permission", "editors"].some(field => Object.prototype.hasOwnProperty.call(patch, field)) && value.owner !== actor && !isAdmin(actor)) {
-    throw new Error("Only the owner can change permissions.");
-  }
-}
-module.exports = { PERMISSIONS, PRIORITIES, normalizePriority, canEdit, canChangePolicy, assertCanEdit, configurePermissions, isAdmin };
-
-},
-"orbit-core/collab/core-constants.js": (module, exports) => {
-"use strict";
-
-const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
-const { safePath, safeNotePath } = __orbitUse("orbit-core/storage/vault-paths.js");
-const { place, recordAt, monthFolder } = __orbitUse("orbit-core/collab/store-layout.js");
-const { PERMISSIONS, assertCanEdit, canEdit } = __orbitUse("orbit-core/collab/permissions.js");
-const { validateAnchor } = __orbitUse("orbit-core/collab/comment-anchor.js");
-const { OPTIONS: REVIEW_OPTIONS } = __orbitUse("orbit-core/collab/review-state.js");
-const agentIdentity = () => __orbitUse("orbit-core/collab/agent-identity.js");
-const commentRecords = () => __orbitUse("orbit-core/collab/comment-records.js");
-
-const ROOT_OF = () => place("events");
-const LEGACY_ROOT = ".orbit-collab/events";
-const PURGED_OF = () => place("purged");
-const PURGEABLE = ["comment", "decision"];
-const FLAGS_OF = () => place("flags");
-const FLAGGABLE = Object.freeze({ archived: ["decision"], tiebreak: ["decision"] });
-const TEAM_OF = () => place("team");
-const DEVICES_OF = () => place("devices");
-const DECISION_FORMAT = 2;
-const EDITING_OFF = "Decision editing is not switched on for this team yet.";
-const TIEBREAK_IGNORED = "A tie-break record from someone other than the tie-breaker was ignored.";
-const ARCHIVED = "This decision is archived. Restore it before changing it, voting or commenting.";
-const ADMIN_WORDS = "Admins can change others' comments but never their words.";
-const ADMIN_OF = () => place("admin");
-const ADMIN_RECEIPT_SKIPPED = "An admin receipt was skipped; the change it names shows its owner as author.";
-const PACKS_OF = () => place("packs");
-const eventPath = (event) => recordAt("events", event.id, event.at);
-const parentOf = (path) => path.slice(0, path.lastIndexOf("/"));
-const VERSION = 1;
-const RECORD_TITLE_MAX_CHARS = 300;
-const DECISION_OPTIONS_MAX = 20;
-const OPTION_LABEL_MAX_CHARS = 200;
-const MAX_ACTIVE_EVENTS = 50000;
-const MAX_RECEIPT_ENTITIES = 10000;
-const MAX_RECORD_EVENTS = 1000, MAX_SAFE_EVENTS = 5000;
-const MAX_BYTES = 65536;
-const MAX_PACK_EVENTS = 4000, MAX_PACK_BYTES = 4 * 1048576, MAX_INDEX_BYTES = 512 * 1024;
-const DAY = 86400000;
-const PACK_MISSING = "A history pack is missing or unreadable; finish Git sync before writing.";
-const INVALID_PACK = "Invalid history pack.";
-const INVALID_REQUEST = "Invalid request for older history.";
-const ACTIVE_FULL = "The shared log has reached 50,000 active entries. Resolve finished threads, close old decisions, or delete what you no longer need; Orbit then moves settled history into packs. If this keeps happening, look for a tool writing in a loop.";
-const RECORD_FULL = "This item has reached 1,000 changes and is now read-only. Copy it into a new item to continue.";
-const RECORD_LEFT_OUT = "An item has more than 5,000 changes and was left out; its files stay in the vault for review.";
-const PACK_SKIPPED = "A history pack file could not be read and was skipped; it stays in the vault for review.";
-const PACKS_IGNORED = () => "Git ignores the journal's pack folder, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.";
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const isUuid = (value) => typeof value === "string" && UUID.test(value);
-const STATUSES = Object.freeze(["backlog", "todo", "in-progress", "in-review", "done", "canceled"]);
-const PRIORITIES = Object.freeze(["none", "low", "medium", "high", "urgent"]);
-
-const FIELDS = {
-  member: ["label", "aliases"],
-  task: ["title", "description", "status", "assignee", "priority", "labels", "project", "cycle", "due", "note", "decisionId", "blockedBy", "rank", "archived", "parentId", "permission", "editors"],
-  decision: ["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt", "status", "outcome", "rationale", "taskId", "priority", "permission", "editors", "links"],
-  ballot: ["decisionId", "choices", "otherText", "withdrawn"],
-  reaction: ["commentId", "value"],
-  comment: ["taskId", "text", "deleted", "decisionId", "parentId", "documentId", "anchor", "resolved", "authors", "agent", "origin", "range"],
-  view: ["name", "filters", "groupBy", "sortBy"],
-};
-
-const OPTIONAL = {
-  member: { aliases: [] },
-  task: { parentId: "", permission: "team", editors: [] },
-  decision: { priority: "none", permission: "team", editors: [], links: [] },
-  comment: { decisionId: "", parentId: "", documentId: "", anchor: null, resolved: false },
-};
-
-const DEFINITION = Object.freeze(["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt"]);
-const RECHECK_FIELDS = Object.freeze(["title", "options", "mode", "allowOther"]);
-const TALLY_FIELDS = Object.freeze(["options", "mode", "allowOther", "eligible", "quorum", "closesAt"]);
-const EXTENSION_DAYS = 3;
-const MAX_EXTENSIONS = 3, VOTE_GRACE_MS = 2 * 60 * 1000;
-const frozenFields = kind => kind === "ballot" ? ["decisionId"] : kind === "reaction" ? ["commentId"] : kind === "comment" ? ["taskId", "decisionId", "documentId", "parentId", "origin"] : [];
-const authorshipFields = kind => kind === "comment" ? commentRecords().AUTHORSHIP_FIELDS : [];
-const sameList = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, index) => item === b[index]);
-const OPTION_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
-const LINK_RELATIONS = Object.freeze({ task: ["link"], page: ["link"], decision: ["supersedes", "follows", "related"] });
-const MAX_LINKS = 50;
-
-const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
-const fieldValue = (kind, values, field) => has(values, field) ? values[field] : OPTIONAL[kind]?.[field];
-const clone = (value) => JSON.parse(JSON.stringify(value));
-
-function freeze(value) {
-  if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
-    Object.freeze(value);
-    for (const item of Array.isArray(value) ? value : Object.values(value)) freeze(item);
-  }
-  return value;
-}
-
-const READ_BATCH = 32, CACHE_SCHEMA = 1, CACHE_WRITE_MS = 5000, VERIFY_MS = 15000, NONE = Object.freeze([]);
-const VERIFY_SAMPLE_FILES = 8, VERIFY_SAMPLE_EVERY = 8;
-async function inBatches(items, size, work) { for (let at = 0; at < items.length; at += size) await Promise.all(items.slice(at, at + size).map(work)); }
-const plain = (value) => value !== null && typeof value === "object" && !Array.isArray(value)
-  && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
-function ensure(condition, message) { if (!condition) throw Object.assign(new Error(message), { code: "INVALID_ARGUMENT" }); }
-
-function text(value, max, name, nonempty = false) {
-  ensure(typeof value === "string" && value.length <= max && !value.includes("\0") && (!nonempty || value.trim().length > 0), `Invalid ${name}.`);
-}
-function array(value, max, check, name) {
-  ensure(Array.isArray(value) && value.length <= max && value.every(check) && new Set(value.map(stable)).size === value.length, `Invalid ${name}.`);
-}
-function iso(value) {
-  try { return typeof value === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value) && new Date(value).toISOString() === value; }
-  catch { return false; }
-}
-function stampAfter(...times) {
-  const now = Date.now();
-  let floor = now;
-  for (const time of times) {
-    const ms = typeof time === "number" ? time : typeof time === "string" && time ? Date.parse(time) : NaN;
-    if (Number.isFinite(ms) && ms + 1 > floor && ms <= now + DAY) floor = ms + 1;
-  }
-  return new Date(floor).toISOString();
-}
-function date(value) {
-  try { return /^\d{4}-\d\d-\d\d$/.test(value) && new Date(`${value}T00:00:00.000Z`).toISOString().slice(0, 10) === value; }
-  catch { return false; }
-}
-function stable(value) {
-  if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
-  if (plain(value)) return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stable(value[key])}`).join(",")}}`;
-  return JSON.stringify(value);
-}
-function validId(kind, id) {
-  if (kind === "member") return validLogin(id);
-  if (["ballot", "reaction"].includes(kind)) {
-    if (typeof id !== "string") return false;
-    return UUID.test(id.slice(0, 36)) && id.slice(36, 38) === "--" && validLogin(id.slice(38));
-  }
-  return typeof id === "string" && UUID.test(id);
-}
-
-function validateFields(kind, values, full = false) {
-  ensure(has(FIELDS, kind) && plain(values), "Unknown record kind or invalid fields.");
-  ensure(Object.keys(values).every((key) => key === "owner" || FIELDS[kind].includes(key)), "Unknown record field. Update the plugin instead of dropping data.");
-  if (full) ensure(["owner", ...FIELDS[kind].filter(key => !has(OPTIONAL[kind] || {}, key) && !(kind === "comment" && [...commentRecords().AUTHORSHIP_FIELDS, ...commentRecords().PLACEMENT_FIELDS].includes(key)))].every((key) => has(values, key)), `Incomplete ${kind} record.`);
-  for (const [key, value] of Object.entries(values)) {
-    if (key === "owner") ensure(validLogin(value), "Invalid owner.");
-    else if (["label", "name", "title"].includes(key)) text(value, key === "title" ? RECORD_TITLE_MAX_CHARS : 120, key, true);
-    else if (["description", "text", "rationale", "otherText"].includes(key)) text(value, 10000, key, key === "text");
-    else if (["project", "cycle"].includes(key)) text(value, 120, key);
-    else if (key === "status") ensure((kind === "task" ? STATUSES : ["draft", "open", "closed"]).includes(value), "Invalid status.");
-    else if (key === "assignee") ensure(value === "" || validLogin(value), "Use a lowercase GitHub login for assignee.");
-    else if (key === "priority") ensure(PRIORITIES.includes(value), "Invalid priority.");
-    else if (key === "permission") ensure(PERMISSIONS.includes(value), "Invalid permission.");
-    else if (key === "editors") array(value, 100, validLogin, key);
-    else if (key === "aliases") array(value, 100, item => typeof item === "string" && item.trim() === item && item.length > 0 && item.length <= 120 && !/[\u0000-\u001f\u007f{}@\\/]/.test(item), key);
-    else if (key === "parentId") ensure(value === "" || (typeof value === "string" && UUID.test(value)), "Invalid parentId.");
-    else if (key === "labels") array(value, 30, (item) => typeof item === "string" && item.trim().length > 0 && item.length <= 60, key);
-    else if (key === "due") ensure(value === "" || date(value), "Invalid due date.");
-    else if (key === "note") ensure(value === "" || safeNotePath(value), "Unsafe linked note path.");
-    else if (key === "anchor") { if (value !== null) validateAnchor(value); }
-    else if (key === "authors") ensure(sameList(agentIdentity().normalizeAuthors(value), value), "Invalid comment authors.");
-    else if (key === "agent") { const agent = agentIdentity().normalizeAgent(value); ensure(Boolean(agent) && Object.keys(value).length === 2 && agent.harness === value.harness && agent.model === value.model, "Invalid comment agent."); }
-    else if (key === "origin") commentRecords().validateOrigin(value);
-    else if (key === "range") commentRecords().validateRange(value);
-    else if (key === "commentId") ensure(typeof value === "string" && UUID.test(value), "Invalid commentId.");
-    else if (key === "value") ensure(["like", "dislike", "neutral"].includes(value), "Invalid reaction value.");
-    else if (["taskId", "decisionId", "documentId"].includes(key)) ensure((value === "" && kind !== "ballot") || (typeof value === "string" && UUID.test(value)), `Invalid ${key}.`);
-    else if (key === "blockedBy") array(value, 100, (item) => typeof item === "string" && UUID.test(item), key);
-    else if (key === "rank") ensure(typeof value === "number" && Number.isFinite(value), "Invalid rank.");
-    else if (["archived", "allowOther", "withdrawn", "deleted", "resolved"].includes(key)) ensure(typeof value === "boolean", `Invalid ${key}.`);
-    else if (key === "options") {
-      array(value, DECISION_OPTIONS_MAX, (item) => plain(item) && Object.keys(item).length === 2 && /^[a-z0-9][a-z0-9-]{0,31}$/.test(item.id)
-        && item.id !== "other" && typeof item.label === "string" && item.label.trim().length > 0 && item.label.length <= OPTION_LABEL_MAX_CHARS, key);
-      ensure(value.length >= 2 && new Set(value.map((item) => item.id)).size === value.length, "Use 2\u201320 distinct options.");
-    } else if (key === "mode") ensure(["single", "multiple"].includes(value), "Invalid voting mode.");
-    else if (key === "eligible") array(value, 500, validLogin, key);
-    else if (key === "quorum") ensure(Number.isInteger(value) && value >= 0 && value <= 10000, "Invalid quorum.");
-    else if (key === "closesAt") ensure(value === "" || iso(value), "Use an ISO UTC deadline.");
-    else if (key === "outcome") ensure(typeof value === "string" && (value === "" || /^[a-z0-9][a-z0-9-]{0,31}$/.test(value)), "Invalid outcome.");
-    else if (key === "choices") array(value, 21, (item) => typeof item === "string" && /^[a-z0-9][a-z0-9-]{0,31}$/.test(item), key);
-    else if (key === "links") {
-      array(value, MAX_LINKS, (link) => plain(link) && Object.keys(link).sort().join(",") === "kind,relation,target" && typeof link.kind === "string" && has(LINK_RELATIONS, link.kind)
-        && LINK_RELATIONS[link.kind].includes(link.relation) && (link.kind === "page" ? safeNotePath(link.target) : isUuid(link.target)), key);
-      ensure(new Set(value.map((link) => `${link.kind}:${link.target}`)).size === value.length, "Link each task, page or decision only once.");
-    }
-    else if (key === "groupBy") ensure(["status", "assignee"].includes(value), "Invalid grouping.");
-    else if (key === "sortBy") ensure(["rank", "priority", "due"].includes(value), "Invalid sorting.");
-    else if (key === "filters") {
-      ensure(plain(value) && Object.keys(value).every((name) => ["assignee", "status", "priority", "label", "project", "cycle", "query"].includes(name)), "Invalid filters.");
-      Object.values(value).forEach((item) => text(item, 300, "filter"));
-    }
-  }
-  if (kind === "decision" && full) ensure(!values.outcome || values.options.some((item) => item.id === values.outcome) || (values.allowOther && values.outcome === "other"), "Outcome is not an option.");
-  if (kind === "comment") {
-    ensure(!has(values, "agent") || has(values, "authors"), "An agent's comment names its authors.");
-    const writer = has(values, "authors") ? values.authors[values.authors.length - 1] : "";
-    if (has(values, "authors")) ensure(writer !== agentIdentity().AGENT_AUTHOR && sameList(values.authors, agentIdentity().authorsFor(writer, has(values, "agent") ? values.agent : null)), "Authors are the writer, with the agent first for agent content.");
-  }
-  if (kind === "comment" && full) {
-    ensure([values.taskId, values.decisionId, values.documentId].filter(Boolean).length === 1, "A comment must belong to exactly one task, decision or document.");
-    ensure(!values.parentId || (!values.anchor && !values.resolved), "Only a root comment can have an anchor or resolved state.");
-    ensure(values.documentId && !values.parentId ? Boolean(values.anchor) : !values.anchor, "Only a document root must have an anchor.");
-    if (has(values, "authors")) ensure(values.authors[values.authors.length - 1] === values.owner, "A comment's authors end with its writer.");
-    ensure(!has(values, "range") || (values.documentId && !values.parentId && values.anchor?.kind === "range"), "Only a document root with a range anchor has a range.");
-  }
-}
-
-function validateRecord(kind, id, values) {
-  if (kind === "decision") ensure(!(values.links || []).some((link) => link.kind === "decision" && link.target === id), "A decision cannot link to itself.");
-}
-
-const ADMIN_KINDS = Object.freeze(["comment", "decision", "task"]);
-
-function adminReceiptEnvelope(receipt) {
-  ensure(plain(receipt) && Object.keys(receipt).sort().join(",") === "admin,at,entity,entityId,event,owner,schema", "Invalid admin receipt.");
-  ensure(receipt.schema === VERSION && UUID.test(receipt.event) && ADMIN_KINDS.includes(receipt.entity) && validId(receipt.entity, receipt.entityId)
-    && validLogin(receipt.admin) && validLogin(receipt.owner) && receipt.admin !== receipt.owner && iso(receipt.at), "Invalid admin receipt.");
-}
-
-function envelope(event) {
-  const keys = plain(event) && has(event, "admin") ? "actor,admin,at,entity,entityId,id,parents,patch,schema" : "actor,at,entity,entityId,id,parents,patch,schema";
-  ensure(plain(event) && Object.keys(event).sort().join(",") === keys && (!has(event, "admin") || event.admin === true), "Invalid event envelope.");
-  ensure(event.schema === VERSION && UUID.test(event.id) && has(FIELDS, event.entity) && validId(event.entity, event.entityId), "Unsupported schema or invalid event ID.");
-  ensure(validLogin(event.actor) && iso(event.at), "Invalid actor or event timestamp.");
-  array(event.parents, MAX_RECORD_EVENTS, (id) => UUID.test(id) && id !== event.id, "parents");
-  validateFields(event.entity, event.patch);
-  ensure(Object.keys(event.patch).length > 0, "Empty events are not allowed.");
-}
-
-function receiptEnvelope(receipt) {
-  ensure(plain(receipt) && Object.keys(receipt).sort().join(",") === "actor,at,entities,id,schema", "Invalid deletion receipt.");
-  ensure(receipt.schema === VERSION && isUuid(receipt.id) && validLogin(receipt.actor) && iso(receipt.at), "Invalid deletion receipt.");
-  array(receipt.entities, MAX_RECEIPT_ENTITIES, (item) => Array.isArray(item) && item.length === 2 && has(FIELDS, item[0]) && validId(item[0], item[1]), "deleted records");
-  ensure(receipt.entities.length > 0, "A deletion receipt must name at least one record.");
-}
-
-function flagEnvelope(flag) {
-  const keys = plain(flag) && flag.flag === "tiebreak" ? "actor,at,choice,entities,flag,id,schema" : "actor,at,entities,flag,id,schema";
-  ensure(plain(flag) && Object.keys(flag).sort().join(",") === keys, "Invalid record flag.");
-  ensure(flag.schema === VERSION && isUuid(flag.id) && validLogin(flag.actor) && iso(flag.at) && typeof flag.flag === "string" && has(FLAGGABLE, flag.flag), "Invalid record flag.");
-  ensure(Array.isArray(flag.entities) && flag.entities.length === 1 && Array.isArray(flag.entities[0]) && flag.entities[0].length === 2
-    && FLAGGABLE[flag.flag].includes(flag.entities[0][0]) && validId(flag.entities[0][0], flag.entities[0][1]), "A flag must name exactly one record of a supported kind.");
-  if (flag.flag === "tiebreak") ensure(typeof flag.choice === "string" && OPTION_ID.test(flag.choice), "Invalid record flag.");
-}
-
-const TEAM_KEYS = Object.freeze(["schema", "tieBreaker", "decisionFormat", "decisionFormatBy", "decisionFormatAt", "changedBy", "changedAt"]);
-const TEAM_DEFAULTS = Object.freeze({ tieBreaker: "", decisionFormat: 1, decisionFormatBy: "", decisionFormatAt: "", changedBy: "", changedAt: "" });
-
-function validateTeam(value) {
-  ensure(plain(value) && Object.keys(value).every((key) => TEAM_KEYS.includes(key)) && ["schema", "tieBreaker", "decisionFormat"].every((key) => has(value, key)) && value.schema === VERSION,
-    "Team settings need schema 1, tieBreaker and decisionFormat, and no other keys.");
-  ensure((value.tieBreaker === "" || validLogin(value.tieBreaker)) && (value.decisionFormat === 1 || value.decisionFormat === 2),
-    "Use a lowercase GitHub login or an empty text for tieBreaker, and 1 or 2 for decisionFormat.");
-  const by = has(value, "decisionFormatBy"), at = has(value, "decisionFormatAt");
-  ensure((value.decisionFormat === 2 ? by && at : by === at) && (!by || validLogin(value.decisionFormatBy)) && (!at || iso(value.decisionFormatAt)),
-    "Decision format 2 names who switched it on and when (decisionFormatBy, decisionFormatAt).");
-  const changed = has(value, "changedBy");
-  ensure(changed === has(value, "changedAt") && (!changed || (validLogin(value.changedBy) && iso(value.changedAt))),
-    "Team settings name who changed them last and when together (changedBy, changedAt).");
-  return { tieBreaker: value.tieBreaker, decisionFormat: value.decisionFormat, decisionFormatBy: by ? value.decisionFormatBy : "", decisionFormatAt: at ? value.decisionFormatAt : "",
-    changedBy: changed ? value.changedBy : "", changedAt: changed ? value.changedAt : "" };
-}
-
-function teamOf(value) {
-  const team = plain(value) ? value : {};
-  return { tieBreaker: validLogin(team.tieBreaker) ? team.tieBreaker : "", decisionFormat: team.decisionFormat === 2 ? 2 : 1 };
-}
-
-const BUILD = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$/;
-function validateDevice(value, file) {
-  ensure(plain(value) && Object.keys(value).sort().join(",") === "at,build,decisionFormat,device,login,schema" && value.schema === VERSION
-    && validLogin(value.login) && isUuid(value.device) && typeof value.build === "string" && BUILD.test(value.build)
-    && Number.isSafeInteger(value.decisionFormat) && value.decisionFormat >= 1 && value.decisionFormat <= 1000 && iso(value.at), "Invalid device readiness record.");
-  ensure(file === `${value.login}--${value.device}.json`, "A device readiness file must be named <login>--<device>.json.");
-  return value;
-}
-
-function project(kind, id, events) {
-  ensure(events.length <= MAX_SAFE_EVENTS, RECORD_LEFT_OUT);
-  const byId = new Map(events.map((event) => [event.id, event]));
-  const roots = events.filter((event) => !event.parents.length).sort((a, b) => a.id.localeCompare(b.id));
-  ensure(roots.length > 0 && (roots.length === 1 || ["member", "ballot", "reaction"].includes(kind)), "Missing or ambiguous record creation.");
-  const root = roots[0];
-  const owner = root.actor;
-  for (const genesis of roots) {
-    ensure(genesis.patch.owner === genesis.actor && genesis.actor === owner, "Creation owner must equal its actor and agree across devices.");
-    validateFields(kind, genesis.patch, true);
-    if (kind === "comment" && genesis.patch.documentId) ensure(genesis.patch.parentId ? genesis.patch.documentId !== id : genesis.patch.documentId === id, "Document topic identity must reference its root comment.");
-    if (kind === "ballot") ensure(genesis.patch.decisionId === root.patch.decisionId, "Concurrent ballots must reference the same decision.");
-    if (kind === "reaction") ensure(genesis.patch.commentId === root.patch.commentId, "Concurrent reactions must reference the same comment.");
-  }
-  const children = new Map(), waiting = new Map();
-  for (const event of events) {
-    for (const parentId of event.parents) {
-      ensure(byId.has(parentId), `Missing causal parent ${parentId}. Finish Git sync before writing.`);
-      if (!children.has(parentId)) children.set(parentId, []);
-      children.get(parentId).push(event);
-    }
-    waiting.set(event.id, event.parents.length);
-  }
-  const order = [], ready = events.filter((event) => !event.parents.length);
-  while (ready.length) {
-    const event = ready.pop();
-    order.push(event);
-    for (const child of children.get(event.id) || []) { waiting.set(child.id, waiting.get(child.id) - 1); if (!waiting.get(child.id)) ready.push(child); }
-  }
-  ensure(order.length === events.length, "Cyclic event history.");
-  for (const event of events) {
-    const admin = event.admin === true;
-    if (admin) ensure(event.parents.length > 0 && ADMIN_KINDS.includes(kind), "Invalid admin event.");
-    if (kind !== "task") {
-      if (kind === "decision" && event.actor !== owner && !admin) {
-        const ancestors = causalAncestors(event, byId);
-        const { values: ancestorValues, conflicts: ancestorConflicts } = ancestors.size
-          ? reduceSnapshot(kind, order.filter((item) => ancestors.has(item)), children, ancestors)
-          : { values: {}, conflicts: {} };
-        ensure(canTransitionReviewDecision(ancestorValues, event.actor, event.patch, ancestorConflicts), `Only the owner may write ${kind} history.`);
-      } else {
-        ensure(event.actor === owner || (admin && (kind !== "comment" || Object.keys(event.patch).every((field) => field === "resolved" || authorshipFields(kind).includes(field)))), `Only the owner may write ${kind} history.`);
       }
     }
-    if (kind === "member") ensure(id === event.actor, "Member identity mismatch.");
-    if (kind === "ballot") ensure(id === `${root.patch.decisionId}--${event.actor}`, "Ballot identity mismatch.");
-    if (kind === "reaction") ensure(id === `${root.patch.commentId}--${event.actor}`, "Reaction identity mismatch.");
-    if (event.parents.length) {
-      ensure(!has(event.patch, "owner"), "Owner is immutable.");
-      for (const field of frozenFields(kind)) if (has(event.patch, field)) ensure(stable(event.patch[field]) === stable(fieldValue(kind, root.patch, field)), `${field} is immutable.`);
-      if (kind === "task" && ["permission", "editors"].some(field => has(event.patch, field))) ensure(event.actor === owner || admin, "Only the owner can change permissions.");
+
+    if (2 * d > budget) continue;
+
+    for (let c = -d; c <= d; c += 2) {
+      const up = c === -d || (c !== d && vb[offset + c - 1] < vb[offset + c + 1]);
+      const us0 = up ? vb[offset + c + 1] : vb[offset + c - 1] + 1;
+      const vs0 = us0 - c;
+      let u = us0;
+      let v = vs0;
+      while (u < n && v < m && A[a1 - u - 1] === B[b1 - v - 1]) {
+        u++;
+        v++;
+      }
+      vb[offset + c] = u;
+
+      if (!odd) {
+        const k = delta - c;
+        if (k >= -d && k <= d && vf[offset + k] >= n - u) {
+          outSnake[0] = a0 + n - u;
+          outSnake[1] = b0 + m - v;
+          outSnake[2] = a0 + n - us0;
+          outSnake[3] = b0 + m - vs0;
+          outSnake[4] = d;
+          outSnake[5] = d;
+          return true;
+        }
+      }
     }
   }
-  const allParents = new Set(events.flatMap((event) => event.parents));
-  const heads = events.filter((event) => !allParents.has(event.id)).map((event) => event.id).sort();
-  const { values, conflicts } = reduceSnapshot(kind, order, children, null);
-  if (!Object.keys(conflicts).length) { validateFields(kind, values, true); validateRecord(kind, id, values); }
-  return { kind, id, values, heads, conflicts, history: [...events].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)) };
-}
-
-const REVIEW_OPTION_IDS = REVIEW_OPTIONS.map((option) => option.id).join(",");
-const REVIEW_TRANSITION_FIELDS = Object.freeze(["status", "outcome"]);
-const REVIEW_CLOSE_OUTCOMES = Object.freeze(["approve", "revise"]);
-const REVIEW_PROTECTED_METADATA = Object.freeze(["owner", "title", "options", "allowOther", "eligible", "permission", "editors"]);
-const isReviewDecision = (values) => String(values?.title || "").startsWith("\u5ba1\u9605\uff1a") && (values?.options || []).map((option) => option.id).join(",") === REVIEW_OPTION_IDS;
-
-function canTransitionReviewDecision(values, actor, patch, conflicts = {}) {
-  if (!values || !validLogin(actor) || !plain(patch)) return false;
-  if (REVIEW_PROTECTED_METADATA.some((field) => has(conflicts, field))) return false;
-  if (!isReviewDecision(values) || values.allowOther !== false) return false;
-  const keys = Object.keys(patch);
-  if (!keys.length || !keys.every((field) => REVIEW_TRANSITION_FIELDS.includes(field))) return false;
-  const eligible = Array.isArray(values.eligible) && values.eligible.includes(actor);
-  if (patch.status === "closed") return REVIEW_CLOSE_OUTCOMES.includes(patch.outcome) && eligible;
-  if (patch.status === "open") return (!has(patch, "outcome") || patch.outcome === "") && (eligible || canEdit({ values, conflicts: {} }, actor, { admin: false }));
   return false;
 }
 
-function causalAncestors(event, byId) {
-  const seen = new Set();
-  const queue = [...event.parents];
-  while (queue.length) {
-    const parent = byId.get(queue.pop());
-    if (!parent || seen.has(parent)) continue;
-    seen.add(parent);
-    for (const parentId of parent.parents) queue.push(parentId);
+function pushHunk(out, a0, a1, b0, b1) {
+  if (a0 === a1 && b0 === b1) return;
+  const last = out.length ? out[out.length - 1] : null;
+  if (last && last.a1 === a0 && last.b1 === b0) {
+    last.a1 = a1;
+    last.b1 = b1;
+  } else {
+    out.push({ a0, a1, b0, b1 });
   }
-  return seen;
 }
 
-function reduceSnapshot(kind, ordered, children, include) {
-  const below = new Map();
-  for (let index = ordered.length - 1; index >= 0; index--) {
-    const current = ordered[index];
-    const fields = new Set();
-    for (const child of children.get(current.id) || []) {
-      if (include && !include.has(child)) continue;
-      for (const field of Object.keys(child.patch)) fields.add(field);
-      for (const field of below.get(child.id)) fields.add(field);
+function bisect(A, B, a0, a1, b0, b1, vf, vb, offset, budget, out, outSnake, shiftA, shiftB) {
+  while (a0 < a1 && b0 < b1 && A[a0] === B[b0]) { a0++; b0++; }
+  while (a1 > a0 && b1 > b0 && A[a1 - 1] === B[b1 - 1]) { a1--; b1--; }
+  const n = a1 - a0;
+  const m = b1 - b0;
+  if (!n && !m) return true;
+  if (!n || !m) {
+    if (n + m > budget) return false;
+    pushHunk(out, a0 + shiftA, a1 + shiftA, b0 + shiftB, b1 + shiftB);
+    return true;
+  }
+  if (!findMiddleSnake(A, B, a0, a1, b0, b1, vf, vb, offset, budget, outSnake)) return false;
+  const x0 = outSnake[0], y0 = outSnake[1], x1 = outSnake[2], y1 = outSnake[3];
+  const leftBudget = outSnake[4], rightBudget = outSnake[5];
+  if (!bisect(A, B, a0, x0, b0, y0, vf, vb, offset, leftBudget, out, outSnake, shiftA, shiftB)) return false;
+  return bisect(A, B, x1, a1, y1, b1, vf, vb, offset, rightBudget, out, outSnake, shiftA, shiftB);
+}
+
+function ensureInt32Capacity(buf, needed) {
+  if (buf.length >= needed) return buf;
+  let size = buf.length || 256;
+  while (size < needed) size *= 2;
+  return new Int32Array(size);
+}
+
+function diffKeys(a, b, maxEdits = MAX_EDITS, keyOf = null) {
+  let start = 0;
+  let endA = a.length;
+  let endB = b.length;
+  if (!keyOf) {
+    while (start < endA && start < endB && a[start] === b[start]) start++;
+    while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) { endA--; endB--; }
+  } else {
+    while (start < endA && start < endB && (a[start] === b[start] || keyOf(a[start]) === keyOf(b[start]))) start++;
+    while (endA > start && endB > start && (a[endA - 1] === b[endB - 1] || keyOf(a[endA - 1]) === keyOf(b[endB - 1]))) { endA--; endB--; }
+  }
+
+  const n = endA - start;
+  const m = endB - start;
+  if (!n && !m) return [];
+  const whole = [{ a0: start, a1: endA, b0: start, b1: endB }];
+  if (!n || !m || maxEdits <= 0) return whole;
+
+  const limit = Math.min(n + m, maxEdits);
+  const half = Math.ceil(limit / 2);
+  const offset = half + 1;
+  const vLen = 2 * offset + 3;
+
+  const useScratch = !scratchBusy;
+  if (useScratch) scratchBusy = true;
+  try {
+    let A, B, vf, vb, snake;
+    if (useScratch) {
+      scratchA = ensureInt32Capacity(scratchA, n);
+      scratchB = ensureInt32Capacity(scratchB, m);
+      scratchVf = ensureInt32Capacity(scratchVf, vLen);
+      scratchVb = ensureInt32Capacity(scratchVb, vLen);
+      A = scratchA;
+      B = scratchB;
+      vf = scratchVf;
+      vb = scratchVb;
+      snake = scratchSnake;
+    } else {
+      A = new Int32Array(n);
+      B = new Int32Array(m);
+      vf = new Int32Array(vLen);
+      vb = new Int32Array(vLen);
+      snake = new Int32Array(6);
     }
-    below.set(current.id, fields);
-  }
-  const values = {};
-  const conflicts = {};
-  for (const field of ["owner", ...FIELDS[kind]]) {
-    const latest = authorshipFields(kind).includes(field) ? ordered.filter((event) => !event.parents.length && has(event.patch, field)) : ordered.filter((event) => has(event.patch, field) && !below.get(event.id).has(field));
-    const distinct = new Set(latest.map((event) => stable(event.patch[field])));
-    if (distinct.size === 1) values[field] = clone(latest[0].patch[field]);
-    else if (distinct.size > 1) conflicts[field] = latest.sort((a, b) => a.id.localeCompare(b.id)).map((event) => ({ value: clone(event.patch[field]), event: event.id, actor: event.actor, at: event.at }));
-  }
-  for (const [field, value] of Object.entries(OPTIONAL[kind] || {})) if (!has(values, field) && !has(conflicts, field)) values[field] = clone(value);
-  return { values, conflicts };
-}
-const byId = (a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
-const keyOf = (event) => `${event.entity}/${event.entityId}`;
-const splitKey = (key) => [key.slice(0, key.indexOf("/")), key.slice(key.indexOf("/") + 1)];
-const namesOf = (value) => value === undefined ? [] : Array.isArray(value) ? value : [value];
 
-function causalOrder(events) {
-  const index = new Map(events.map((event) => [event.id, event])), done = new Set(), order = [];
-  for (const start of events) {
-    if (done.has(start.id)) continue;
-    done.add(start.id);
-    const stack = [{ event: start, next: 0 }];
-    while (stack.length) {
-      const top = stack[stack.length - 1];
-      if (top.next < top.event.parents.length) {
-        const parent = index.get(top.event.parents[top.next++]);
-        if (parent && !done.has(parent.id)) { done.add(parent.id); stack.push({ event: parent, next: 0 }); }
-      } else { order.push(top.event); stack.pop(); }
+    const ids = new Map();
+    let nextId = 0;
+    if (!keyOf) {
+      for (let i = 0; i < n; i++) {
+        const k = a[start + i];
+        let id = ids.get(k);
+        if (id === undefined) { id = nextId++; ids.set(k, id); }
+        A[i] = id;
+      }
+      for (let j = 0; j < m; j++) {
+        const k = b[start + j];
+        let id = ids.get(k);
+        if (id === undefined) { id = nextId++; ids.set(k, id); }
+        B[j] = id;
+      }
+    } else {
+      for (let i = 0; i < n; i++) {
+        const k = keyOf(a[start + i]);
+        let id = ids.get(k);
+        if (id === undefined) { id = nextId++; ids.set(k, id); }
+        A[i] = id;
+      }
+      for (let j = 0; j < m; j++) {
+        const k = keyOf(b[start + j]);
+        let id = ids.get(k);
+        if (id === undefined) { id = nextId++; ids.set(k, id); }
+        B[j] = id;
+      }
     }
-  }
-  return order;
-}
 
-const retireOrder = (events) => causalOrder(events).reverse();
-
-module.exports = {
-  ROOT_OF, LEGACY_ROOT, PURGED_OF, PURGEABLE, FLAGS_OF, FLAGGABLE, TEAM_OF, DEVICES_OF, ADMIN_OF, PACKS_OF,
-  DECISION_FORMAT, EDITING_OFF, TIEBREAK_IGNORED, ARCHIVED, ADMIN_WORDS, ADMIN_RECEIPT_SKIPPED,
-  eventPath, parentOf, monthFolder, assertCanEdit, PERMISSIONS,
-  VERSION, RECORD_TITLE_MAX_CHARS, DECISION_OPTIONS_MAX, OPTION_LABEL_MAX_CHARS, MAX_ACTIVE_EVENTS, MAX_RECEIPT_ENTITIES, MAX_RECORD_EVENTS, MAX_SAFE_EVENTS, MAX_BYTES,
-  MAX_PACK_EVENTS, MAX_PACK_BYTES, MAX_INDEX_BYTES, DAY,
-  PACK_MISSING, INVALID_PACK, INVALID_REQUEST, ACTIVE_FULL, RECORD_FULL, RECORD_LEFT_OUT, PACK_SKIPPED, PACKS_IGNORED,
-  UUID, isUuid, STATUSES, PRIORITIES, FIELDS, OPTIONAL, DEFINITION, RECHECK_FIELDS, TALLY_FIELDS,
-  EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS, frozenFields, OPTION_ID, LINK_RELATIONS, MAX_LINKS,
-  has, fieldValue, clone, freeze, READ_BATCH, CACHE_SCHEMA, CACHE_WRITE_MS, VERIFY_MS, VERIFY_SAMPLE_FILES, VERIFY_SAMPLE_EVERY, NONE, inBatches,
-  plain, ensure, validLogin, text, array, iso, stampAfter, date, stable, validId, safeNotePath, safePath,
-  validateFields, validateRecord, ADMIN_KINDS, adminReceiptEnvelope, envelope, receiptEnvelope, flagEnvelope,
-  TEAM_KEYS, TEAM_DEFAULTS, validateTeam, teamOf, BUILD, validateDevice, project,
-  REVIEW_OPTION_IDS, isReviewDecision, canTransitionReviewDecision, byId, keyOf, splitKey, namesOf, causalOrder, retireOrder,
-};
-
-},
-"orbit-core/collab/comment-records.js": (module, exports) => {
-"use strict";
-
-const KINDS = Object.freeze(["frontmatter", "heading", "paragraph", "list", "item", "code", "math", "table", "callout", "quote", "embed", "rule", "footnote", "html", "comment"]);
-const MAX_HEADINGS = 6, MAX_TITLE = 120, SIGNATURE_SIZE = 16, QUOTE_MAX = 1000, END_TEXT = 48, MAX_OFFSET = 1048576;
-const ORIGIN_STATES = Object.freeze(["range", "document", "detached"]), MODES = Object.freeze(["text", "structure"]);
-const AUTHORSHIP_FIELDS = Object.freeze(["authors", "agent"]), PLACEMENT_FIELDS = Object.freeze(["origin", "range"]);
-const HASH = /^[0-9a-f]{64}$/, BLOB = /^[0-9a-f]{40}$/, BLOCKS = new Set([...KINDS, "document"]);
-
-const plain = v => Boolean(v) && typeof v === "object" && !Array.isArray(v);
-const hasKeys = (v, ks) => plain(v) && Object.keys(v).sort().join(",") === ks;
-const offset = v => Number.isInteger(v) && v >= 0 && v <= MAX_OFFSET;
-const shortText = (v, max) => typeof v === "string" && v.length <= max && !v.includes("\0");
-const headingList = v => Array.isArray(v) && v.length <= MAX_HEADINGS && v.every(x => shortText(x, MAX_TITLE));
-
-function validateOrigin(v) {
-  if (!hasKeys(v, "block,endLine,from,headings,length,line,quote,state,to,version") || !hasKeys(v.version, "blob,hash")
-    || !HASH.test(v.version.hash) || !BLOB.test(v.version.blob) || !ORIGIN_STATES.includes(v.state)
-    || !shortText(v.quote, QUOTE_MAX + 2) || ![v.length, v.from, v.to, v.line, v.endLine].every(offset) || v.to < v.from || v.endLine < v.line
-    || !headingList(v.headings) || !BLOCKS.has(v.block)
-    || (v.state === "range" ? !v.quote || v.length < 1 : v.quote || v.length || v.from || v.to)) throw new Error("Invalid comment origin.");
-  return v;
-}
-
-const validEnd = v => hasKeys(v, "block,context,inner,line,offset,quote") && offset(v.offset) && offset(v.line) && offset(v.inner)
-  && shortText(v.quote, END_TEXT) && shortText(v.context, END_TEXT) && hasKeys(v.block, "headings,index,kind,ordinal")
-  && BLOCKS.has(v.block.kind) && headingList(v.block.headings) && offset(v.block.index) && offset(v.block.ordinal);
-
-const validStructure = v => hasKeys(v, "count,head,headings,index,info,kind,level,lines,ordinal,signature,size,tail")
-  && KINDS.includes(v.kind) && headingList(v.headings) && [v.index, v.count, v.ordinal, v.level, v.size, v.lines].every(offset)
-  && shortText(v.info, 40) && shortText(v.head, 64) && shortText(v.tail, 64) && Array.isArray(v.signature)
-  && (v.signature.length === 0 || v.signature.length === SIGNATURE_SIZE) && v.signature.every(x => Number.isInteger(x) && x >= 0 && x <= 0xffffffff);
-
-function validateRange(v) {
-  if (!hasKeys(v, "anchor,end,length,mode,start,structure") || !HASH.test(v.anchor) || !MODES.includes(v.mode) || !offset(v.length) || v.length < 1
-    || !validEnd(v.start) || !validEnd(v.end) || v.end.offset - v.start.offset !== v.length
-    || (v.mode === "structure" ? !validStructure(v.structure) : v.structure !== null)) throw new Error("Invalid comment range.");
-  return v;
-}
-
-module.exports = {
-  KINDS, MAX_HEADINGS, MAX_TITLE, SIGNATURE_SIZE, QUOTE_MAX, END_TEXT, MAX_OFFSET,
-  AUTHORSHIP_FIELDS, PLACEMENT_FIELDS, ORIGIN_STATES, MODES, validateOrigin, validateRange,
-};
-
-},
-"orbit-core/collab/agent-identity.js": (module, exports) => {
-"use strict";
-
-const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
-
-const AGENT_AUTHOR = "agent";
-const AGENT_TEXT_MAX = 40;
-const AGENT_KEYS = Object.freeze(["harness", "model"]);
-const REFUSED = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}@\u{FF20}\u{FE6B}]/u;
-const SPACES = /\p{Zs}+/gu;
-const INVALID_AGENT = "Name the agent as {harness, model}: two texts of 1 to 40 characters each, without line breaks, control characters or @.";
-const INVALID_AUTHORS = "Give authors as a list of member logins with at most one \"agent\" and at least one member.";
-const AUTHORS_MAX = 32;
-
-function agentText(value) {
-  if (typeof value !== "string" || REFUSED.test(value)) return null;
-  const text = value.normalize("NFC").replace(SPACES, " ").trim();
-  const length = [...text].length;
-  return length >= 1 && length <= AGENT_TEXT_MAX && !REFUSED.test(text) ? text : null;
-}
-
-function normalizeAgent(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const keys = Object.keys(value);
-  if (keys.length !== AGENT_KEYS.length || !AGENT_KEYS.every(key => Object.hasOwn(value, key))) return null;
-  const harness = agentText(value.harness), model = agentText(value.model);
-  return harness && model ? Object.freeze({ harness, model }) : null;
-}
-
-function validateAgent(value) {
-  const agent = normalizeAgent(value);
-  if (!agent) throw Object.assign(new Error(INVALID_AGENT), { code: "INVALID_ARGUMENT" });
-  return agent;
-}
-
-function agentLabel(agent) {
-  const known = normalizeAgent(agent);
-  return known ? `${known.harness}/${known.model}` : "";
-}
-
-function sameAgent(a, b) {
-  const left = normalizeAgent(a), right = normalizeAgent(b);
-  return Boolean(left && right && left.harness === right.harness && left.model === right.model);
-}
-
-function authorLogin(value) {
-  if (typeof value !== "string") return null;
-  const login = value.trim().replace(/^@/, "").toLowerCase();
-  return validLogin(login) ? login : null;
-}
-
-function normalizeAuthors(value) {
-  if (!Array.isArray(value) || !value.length || value.length > AUTHORS_MAX) return null;
-  const list = [];
-  for (const item of value) {
-    const login = authorLogin(item);
-    if (!login) return null;
-    if (!list.includes(login)) list.push(login);
-  }
-  return list.some(login => login !== AGENT_AUTHOR) ? Object.freeze(list) : null;
-}
-
-function validateAuthors(value) {
-  const authors = normalizeAuthors(value);
-  if (!authors) throw Object.assign(new Error(INVALID_AUTHORS), { code: "INVALID_ARGUMENT" });
-  return authors;
-}
-
-function authorsFor(operator, agent = null) {
-  if (!validLogin(operator) || operator === AGENT_AUTHOR) throw Object.assign(new Error("The operator must be a member's login."), { code: "INVALID_ARGUMENT" });
-  return Object.freeze(normalizeAgent(agent) ? [AGENT_AUTHOR, operator] : [operator]);
-}
-
-function authorsOf(authors, owner = "") {
-  const known = normalizeAuthors(authors);
-  if (known) return known;
-  return validLogin(owner) && owner !== AGENT_AUTHOR ? Object.freeze([owner]) : Object.freeze([]);
-}
-
-const agentAuthored = authors => Array.isArray(authors) && authors.includes(AGENT_AUTHOR);
-const memberAuthors = authors => (Array.isArray(authors) ? authors.filter(login => login !== AGENT_AUTHOR && validLogin(login)) : []);
-
-function agentTags(agent, operators = "") {
-  const known = normalizeAgent(agent);
-  if (!known && !agentAuthored(operators)) return [];
-  const tags = [...(known ? [{ kind: "model", text: `@${known.harness}/${known.model}` }] : []), { kind: "agent", text: "@Agent" }];
-  const people = Array.isArray(operators) ? memberAuthors(operators) : typeof operators === "string" && operators && validLogin(operators) && operators !== AGENT_AUTHOR ? [operators] : [];
-  for (const login of people) tags.push({ kind: "operator", text: `@${login}`, login });
-  return tags;
-}
-
-function agentLine(agent, operators = "") {
-  return agentTags(agent, operators).map(tag => tag.text).join(" ");
-}
-
-module.exports = { AGENT_AUTHOR, AGENT_TEXT_MAX, INVALID_AGENT, INVALID_AUTHORS, normalizeAgent, validateAgent, agentLabel, sameAgent, normalizeAuthors, validateAuthors, authorsFor, authorsOf, agentAuthored, memberAuthors, agentTags, agentLine };
-
-},
-"orbit-core/collab/review-state.js": (module, exports) => {
-"use strict";
-const { loginList } = __orbitUse("orbit-core/collab/mentions.js");
-const { documentAuthors } = __orbitUse("orbit-core/collab/document-metadata.js");
-const { span } = __orbitUse("orbit-core/collab/properties.js");
-
-const STATES = Object.freeze(["pending", "changes-requested", "revised", "approved"]);
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const MARKER = "> [!danger] Agent \u64b0\u5199";
-const CALLOUT = /^> \[!(danger|warning|info|success)(?:\|orbit-review-([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}))?\][ \t]*Agent \u64b0\u5199/;
-const CALLOUT_TYPES = Object.freeze({ pending: "danger", "changes-requested": "warning", revised: "info", approved: "success" });
-const TYPE_STATES = Object.freeze({ danger: "pending", warning: "changes-requested", info: "revised", success: "approved" });
-const BANNERS = Object.freeze({
-  pending: who => `\u5f85 ${who} \u5ba1\u9605`, "changes-requested": who => `${who} \u8981\u6c42\u4fee\u6539`,
-  revised: who => `\u5df2\u4fee\u6539\uff0c\u5f85 ${who} \u590d\u5ba1`, approved: who => `${who} \u5df2\u5ba1\u9605\u901a\u8fc7`,
-});
-const OPTIONS = Object.freeze([{ id: "approve", label: "\u901a\u8fc7" }, { id: "revise", label: "\u9700\u4fee\u6539" }]);
-const HELD_VERDICT_TEXT = "One verdict cannot be read on this device; the review waits for it.";
-const MOVES = Object.freeze({ pending: ["approved", "changes-requested"], revised: ["approved", "changes-requested"],
-  "changes-requested": ["revised", "approved"], approved: ["pending"] });
-const VERDICTS = ["approved", "changes-requested", "pending"];
-const CLOSED_STATES = Object.freeze({ approve: "approved", revise: "changes-requested" });
-
-function legacyReview(frontmatter) {
-  return Boolean(frontmatter) && frontmatter.origin === "agent" && Object.hasOwn(frontmatter, "orbit_reviewers");
-}
-function reviewersOf(frontmatter) {
-  if (!frontmatter) return [];
-  const own = Object.hasOwn(frontmatter, "Reviewer") ? loginList(frontmatter.Reviewer) : [];
-  return (own.length ? own : loginList(frontmatter.orbit_reviewers)).filter(login => login !== "agent");
-}
-function bodyStart(raw) {
-  const front = span(raw);
-  const eol = front?.eol || (raw.includes("\r\n") ? "\r\n" : "\n");
-  const afterClose = front ? (raw.slice(front.to).match(/^\r?\n/)?.[0]?.length || 0) : 0;
-  return { front, eol, afterClose, start: front ? front.to + afterClose : 0 };
-}
-function readCallout(raw) {
-  if (typeof raw !== "string") return null;
-  const { start } = bodyStart(raw), body = raw.slice(start), lead = /^(?:[ \t]*\r?\n)*/.exec(body)[0], rest = body.slice(lead.length);
-  const end = rest.search(/\r?\n/), first = end < 0 ? rest : rest.slice(0, end);
-  const match = CALLOUT.exec(first);
-  return match ? { type: match[1], state: TYPE_STATES[match[1]], decisionId: match[2] || "", line: first } : null;
-}
-function replay(decision, ballots = []) {
-  const steps = [];
-  for (const event of decision?.history || []) {
-    const patch = event.patch || {};
-    if (!event.parents?.length) steps.push({ at: event.at, kind: "created" });
-    else if (patch.status === "closed") steps.push({ at: event.at, kind: "closed", outcome: patch.outcome || "" });
-    else if (patch.status === "open") steps.push({ at: event.at, kind: "opened" });
-  }
-  for (const ballot of ballots) {
-    for (const event of ballot.history || []) {
-      if (!Object.hasOwn(event.patch || {}, "choices")) continue;
-      const choice = (event.patch.choices || [])[0] || "";
-      if (choice) steps.push({ at: event.at, kind: "ballot", choice });
+    const out = [];
+    if (!bisect(A, B, 0, n, 0, m, vf, vb, offset, limit, out, snake, start, start)) return whole;
+    return out;
+  } finally {
+    if (useScratch) {
+      scratchBusy = false;
+      if (scratchA.length > SCRATCH_KEEP_LENGTH || scratchB.length > SCRATCH_KEEP_LENGTH || scratchVf.length > SCRATCH_KEEP_LENGTH) releaseScratch();
     }
   }
-  steps.sort((a, b) => String(a.at).localeCompare(String(b.at)));
-  let state = "pending", round = 1, start = "pending", since = "";
-  for (const step of steps) {
-    if (step.kind === "ballot" && step.choice === "revise" && state !== "approved") state = "changes-requested";
-    else if (step.kind === "closed") state = CLOSED_STATES[step.outcome] || state;
-    else if (step.kind === "opened") {
-      if (state === "approved") { state = "pending"; round += 1; since = step.at; }
-      else if (state === "changes-requested") { state = "revised"; round += 1; since = step.at; }
-      start = state;
-    }
+}
+
+function releaseScratch() {
+  scratchA = new Int32Array(SCRATCH_DEFAULT_LENGTH);
+  scratchB = new Int32Array(SCRATCH_DEFAULT_LENGTH);
+  scratchVf = new Int32Array(SCRATCH_DEFAULT_LENGTH * 2);
+  scratchVb = new Int32Array(SCRATCH_DEFAULT_LENGTH * 2);
+}
+
+const WORD = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]|[\p{L}\p{N}_]+|\s+|[^\s\p{L}\p{N}_]/gu;
+function words(text) { return String(text ?? "").match(WORD) || []; }
+
+function wordRanges(a, b, maxEdits = 400) {
+  const sA = String(a ?? ""), sB = String(b ?? "");
+  if (sA === sB) return { removed: [], added: [] };
+  const left = words(sA), right = words(sB), removed = [], added = [];
+  const sa = new Int32Array(left.length + 1);
+  for (let i = 0; i < left.length; i++) sa[i + 1] = sa[i] + left[i].length;
+  const sb = new Int32Array(right.length + 1);
+  for (let i = 0; i < right.length; i++) sb[i + 1] = sb[i] + right[i].length;
+  const push = (list, starts, tokens, from, to) => {
+    while (from < to && !tokens[from].trim()) from++;
+    while (to > from && !tokens[to - 1].trim()) to--;
+    if (to > from) list.push([starts[from], starts[to]]);
+  };
+  for (const h of diffKeys(left, right, maxEdits)) { push(removed, sa, left, h.a0, h.a1); push(added, sb, right, h.b0, h.b1); }
+  return { removed, added };
+}
+
+function hunkWords(diff, h) {
+  if (!diff || !h) return null;
+  if (h.words !== undefined && h.words !== null) return h.words;
+  const gone = h.a1 - h.a0;
+  const fresh = h.b1 - h.b0;
+  if (!(gone && fresh && gone <= 40 && fresh <= 40)) return null;
+  const pairs = [];
+  for (let i = 0; i < Math.min(gone, fresh); i++) {
+    pairs.push({ a: h.a0 + i, b: h.b0 + i, ...wordRanges(diff.a[h.a0 + i], diff.b[h.b0 + i]) });
   }
-  if (decision?.values?.status === "closed" && decision.values.outcome === "approve") state = "approved";
-  return { state, round, start, since };
-}
-function roundAt(decision, ballots = [], at = Infinity) {
-  const limit = typeof at === "number" ? at : Date.parse(at), early = event => !(Date.parse(event?.at) > limit);
-  return replay({ ...decision, values: {}, history: (decision?.history || []).filter(early) },
-    (ballots || []).map(ballot => ({ ...ballot, history: (ballot?.history || []).filter(early) }))).round;
-}
-function reviewState(frontmatter, { decision = null, ballots = [], callout = null, held = 0 } = {}) {
-  if (!frontmatter) return null;
-  const reviewers = reviewersOf(frontmatter);
-  if (!reviewers.length) return null;
-  if (legacyReview(frontmatter)) {
-    const declared = STATES.includes(frontmatter.orbit_review) ? frontmatter.orbit_review : "";
-    const open = frontmatter.status === "review";
-    if (!open && !declared) return null;
-    let state = "approved";
-    if (open) state = declared && declared !== "approved" ? declared : "pending";
-    const decisionId = typeof frontmatter.orbit_review_decision === "string" && UUID.test(frontmatter.orbit_review_decision) ? frontmatter.orbit_review_decision : "";
-    const round = Number.isSafeInteger(frontmatter.orbit_review_round) && frontmatter.orbit_review_round > 0 ? frontmatter.orbit_review_round : 1;
-    return { state, reviewers, decisionId, round, authors: documentAuthors(frontmatter) };
-  }
-  if (decision) {
-    const { state, round, start, since } = replay(decision, ballots), begun = round > 1 && typeof since === "string" && since ? { since } : {};
-    if (held > 0) return { state: start, reviewers, decisionId: decision.id, round, ...begun, authors: documentAuthors(frontmatter), incomplete: true, held };
-    return { state, reviewers, decisionId: decision.id, round, ...begun, authors: documentAuthors(frontmatter) };
-  }
-  if (callout?.state) return { state: callout.state, reviewers, decisionId: callout.decisionId || "", round: 1, authors: documentAuthors(frontmatter) };
-  return null;
-}
-function reviewRequester(info, decision, ballot) {
-  if (!info || !decision?.values || decision.archived || Object.keys(decision.conflicts || {}).length) return "";
-  const owner = decision.values.owner;
-  if (typeof owner !== "string" || !owner) return "";
-  const tagged = /\s\u00b7\s@([a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?)$/.exec(String(decision.values.rationale || "").trim())?.[1] || "";
-  if (tagged && tagged === owner) return owner;
-  if (!info.reviewers.includes(owner)) return owner;
-  const created = Date.parse(decision.history?.[0]?.at || ""), voted = Date.parse(ballot?.history?.[0]?.at || "");
-  return Number.isFinite(created) && (!Number.isFinite(voted) || voted - created > 60000) ? owner : "";
-}
-function waitsFor(info, actor, requester = "") {
-  return __orbitUse("orbit-core/collab/review-waits.js").waitsFor(info, actor, requester);
-}
-function canStepReview(info, to, actor, { requester = "", canEditPage = false } = {}) {
-  if (!info || !actor || !MOVES[info.state]?.includes(to)) return false;
-  if (to === "pending" && info.state === "approved") {
-    return info.reviewers.includes(actor)
-      || info.authors.includes(actor)
-      || (!info.authors.length && Boolean(requester) && requester === actor)
-      || Boolean(canEditPage);
-  }
-  if (to === "revised" && info.state === "changes-requested") {
-    return info.authors.includes(actor)
-      || (!info.authors.length && (requester ? requester === actor : Boolean(canEditPage)));
-  }
-  return info.reviewers.includes(actor);
-}
-function bannerLine(state, reviewers, actor = "", decisionId = "", { legacy = false } = {}) {
-  const who = ["pending", "revised"].includes(state) || !actor ? reviewers.join("\u3001") : actor;
-  if (legacy) return `${MARKER} \u00b7 ${BANNERS[state](who)}`;
-  const hook = UUID.test(decisionId || "") ? `|orbit-review-${decisionId}` : "";
-  return `> [!${CALLOUT_TYPES[state] || "danger"}${hook}] Agent \u64b0\u5199 \u00b7 ${BANNERS[state](who)}`;
-}
-function legacyPatch(state, round, decisionId) {
-  return { orbit_review: state, ...(state === "revised" || state === "pending" ? { orbit_review_round: round + 1 } : {}),
-    ...(UUID.test(decisionId || "") ? { orbit_review_decision: decisionId } : {}), status: state === "approved" ? undefined : "review" };
-}
-function recolor(raw, state, decisionId) {
-  const callout = readCallout(raw);
-  if (!callout || !CALLOUT_TYPES[state]) return raw;
-  const hook = UUID.test(decisionId || "") ? `|orbit-review-${decisionId}` : "";
-  return withBanner(raw, callout.line.replace(/^> \[![^\]]*\]/, `> [!${CALLOUT_TYPES[state]}${hook}]`));
-}
-function withBanner(raw, line) {
-  const { front, eol, afterClose, start } = bodyStart(raw);
-  const body = raw.slice(start), lead = /^(?:[ \t]*\r?\n)*/.exec(body)[0], rest = body.slice(lead.length);
-  const end = rest.search(/\r?\n/), first = end < 0 ? rest : rest.slice(0, end);
-  if (CALLOUT.test(first)) return raw.slice(0, start) + lead + line + rest.slice(first.length);
-  const gap = front && afterClose === 0 ? eol + eol : (lead || eol);
-  return `${raw.slice(0, start)}${gap}${line}${eol}${eol}${rest}`;
+  h.words = pairs;
+  return pairs;
 }
 
-module.exports = { HELD_VERDICT_TEXT, reviewState, reviewersOf, legacyReview, readCallout, replay, roundAt, reviewRequester, waitsFor, canStepReview, bannerLine, withBanner, legacyPatch, recolor,
-  STATES, MOVES, VERDICTS, MARKER, CALLOUT, CALLOUT_TYPES, OPTIONS };
-
-},
-"orbit-core/collab/review-waits.js": (module, exports) => {
-"use strict";
-
-function waitsFor(info, actor, requester = "") {
-  if (!info || !actor) return false;
-  if (info.state === "pending" || info.state === "revised") return info.reviewers.includes(actor);
-  return info.state === "changes-requested" && (info.authors.includes(actor) || (!info.authors.length && requester === actor));
+function splitNormalizedLines(raw) {
+  const str = String(raw ?? "");
+  return (str.indexOf("\r") >= 0 ? str.replace(/\r\n?/g, "\n") : str).split("\n");
 }
 
-module.exports = { waitsFor };
-
-},
-"orbit-core/collab/properties.js": (module, exports) => {
-"use strict";
-
-const { ORDER } = __orbitUse("orbit-core/collab/property-order.js");
-const AGENT_ID = "agent";
-const PAGE_TYPES = Object.freeze(["Guide", "Plan", "Design", "Meeting", "Report", "Content", "Board", "Note", "Changelog", "Log", "Research", "Summary"]);
-const TYPES = Object.freeze({
-  added: "date", updated: "date", created: "date", author: "multitext", owner: "text", agent: "multitext", reviewer: "multitext", types: "multitext",
-  origin: "text", orbit_reviewers: "multitext", orbit_review: "text", orbit_review_round: "number", orbit_review_decision: "text",
-  orbit_owner: "text", orbit_member: "text", orbit_folder_token: "text",
-  orbit_kind: "text", orbit_permission: "text", orbit_editors: "multitext", orbit_assignees: "multitext", orbit_status: "text", orbit_priority: "text",
-  orbit_due: "date", orbit_decision: "text", orbit_document_id: "text",
-  orbit_notify_round: "number", orbit_notify_senders: "multitext", orbit_notify_rewrites: "checkbox", status: "text", workspace: "text",
-  aliases: "aliases", tags: "tags", cssclasses: "multitext", sources: "multitext",
-  "editor-width": "number", orbit_related: "multitext", orbit_published: "text",
-});
-const SET_KEYS = Object.freeze(["Author", "Agent", "Reviewer", "Types", "orbit_reviewers", "orbit_assignees", "orbit_editors", "orbit_notify_senders", "aliases", "tags", "cssclasses", "sources", "orbit_related"]);
-const LATEST_KEYS = Object.freeze(["updated"]);
-const HUMAN_OPTIONAL = Object.freeze(["created", "Owner", "Agent", "Reviewer", "Types", "orbit_kind", "orbit_permission", "orbit_editors", "orbit_assignees", "orbit_status", "orbit_priority", "orbit_due",
-  "orbit_decision", "orbit_document_id", "orbit_notify_round", "orbit_notify_senders", "orbit_notify_rewrites", "workspace", "aliases", "tags", "cssclasses", "sources", "editor-width", "orbit_related", "orbit_published"]);
-const KINDS = Object.freeze({
-  human: { required: ["added", "updated", "Author", "Owner", "Agent", "Reviewer", "Types"], optional: HUMAN_OPTIONAL },
-  "member-board": { required: ["added", "updated", "Author", "Owner", "Agent", "Reviewer", "Types"], optional: ["orbit_kind", "orbit_owner", "orbit_member", "orbit_folder_token"] },
-  "agent-file": { required: ["added", "updated"], optional: ["created", "sources", "status", "workspace", "name", "description"] },
-});
-const REVIEW_KEYS = Object.freeze(["origin", "status", "orbit_reviewers", "orbit_review", "orbit_review_round", "orbit_review_decision"]);
-const BOARD_KEYS = Object.freeze(["orbit_member", "orbit_folder_token"]);
-const BOARD_KINDS = Object.freeze(["personal-tasks", "personal-board"]);
-const LEGACY_KEYS = Object.freeze(["orbit_author", "author", "authors", "agent", "agents", "reviewed_by", "reviewed_at", "review_basis",
-  "orbit_owner", ...REVIEW_KEYS, ...BOARD_KEYS]);
-const COMPAT_PATCH_KEYS = new Set([...REVIEW_KEYS, "orbit_owner"]);
-const ORDER_RANK = new Map(ORDER.map((key, index) => [key, index]));
-const ORDER_SET = new Set(ORDER);
-const SET_KEY_SET = new Set(SET_KEYS);
-const LEGACY_KEY_SET = new Set(LEGACY_KEYS);
-const BAD_KEY_START = new Set(["#", "'", '"', "{", "}", "[", "]", ",", "?", "&", "*", "!", "|", ">", "%", "@", "`", ":"]);
-const PARSE_LRU_MAX = 512;
-const PARSE_LRU_MAX_CHARS = 1024 * 1024;
-const PARSE_LRU = new Map();
-let parseLruChars = 0;
-const DATE_KEYS = new Set(["added", "updated", "created", "orbit_due"]);
-const LOGIN_LISTS = new Set(["Author", "Reviewer", "orbit_reviewers", "orbit_editors", "orbit_assignees", "orbit_notify_senders"]);
-const LOGIN_VALUES = new Set(["Owner", "orbit_owner", "orbit_member"]);
-const NUMBER_KEYS = new Set(["orbit_review_round", "orbit_notify_round", "editor-width"]);
-const BOOLEAN_KEYS = new Set(["orbit_notify_rewrites"]);
-const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
-const MAX_LINES = 2000;
-const BOARD_FILE = /^(?:[^/]+\/)*[^/]+ \(@[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?\)\/(?:(\u4efb\u52a1\u4e0e\u5f85\u529e|\u5df2\u5b8c\u6210\u4efb\u52a1 \d{4} Q[1-4])|(\u4e2a\u4eba\u770b\u677f))\.md$/i;
-const HARNESSES = Object.freeze({ "claude-code": "Claude Code", "claude code": "Claude Code", claudecode: "Claude Code", pi: "Pi", codex: "Codex", dsh: "DSH",
-  antigravity: "Antigravity", agy: "Antigravity", gemini: "Gemini CLI", cursor: "Cursor", opencode: "OpenCode" });
-const MODEL_NAMES = Object.freeze([
-  [/^claude-(opus|sonnet|haiku|fable)-(\d+)[-.](\d+)$/i, match => `${match[1][0].toUpperCase()}${match[1].slice(1).toLowerCase()} ${match[2]}.${match[3]}`],
-  [/^gemini-\d+(?:\.\d+)?-([a-z]+)$/i, match => `${match[1][0].toUpperCase()}${match[1].slice(1).toLowerCase()}`],
-  [/^deepseek-v?(\d+(?:\.\d+)?)-flash$/i, match => `DeepSeek V${match[1]} Flash`],
-  [/^deepseek-flash$/i, () => "DeepSeek Flash"],
-  [/^gpt-(\d+(?:\.\d+)?)$/i, match => `GPT-${match[1]}`],
-  [/^orchestrator$/i, () => ""],
-]);
-const has = (object, key) => object != null && Object.prototype.hasOwnProperty.call(object, key);
-const listOf = value => Array.isArray(value) ? value : value === undefined || value === null || value === "" ? [] : [value];
-function login(value) {
-  if (typeof value !== "string") return null;
-  const id = value.trim().replace(/^@/, "").toLowerCase();
-  return LOGIN.test(id) ? id : null;
-}
-function person(value) {
-  const id = login(value);
-  return id && id !== AGENT_ID ? id : null;
-}
-function boardKindOf(path, frontmatter = null) {
-  if (BOARD_KINDS.includes(frontmatter?.orbit_kind)) return frontmatter.orbit_kind;
-  const match = typeof path === "string" ? BOARD_FILE.exec(path) : null;
-  if (!match) return null;
-  return match[2] ? "personal-board" : "personal-tasks";
-}
-function agentLabel(value) {
-  if (typeof value !== "string") return null;
-  const text = value.trim().replace(/\s+/g, " ");
-  if (!text) return null;
-  if (text.includes(" \u00b7 ")) return text.split(" \u00b7 ").map(part => part.trim()).filter(Boolean).join(" \u00b7 ");
-  const colon = text.indexOf(":");
-  const harnessText = colon < 0 ? text : text.slice(0, colon).trim(), modelText = colon < 0 ? "" : text.slice(colon + 1).trim();
-  const harness = HARNESSES[harnessText.toLowerCase()] || harnessText;
-  if (!modelText) return harness;
-  const named = MODEL_NAMES.find(([pattern]) => pattern.test(modelText));
-  const model = named ? named[1](named[0].exec(modelText)) : modelText;
-  return model ? `${harness} \u00b7 ${model}` : harness;
-}
-function pageType(value) {
-  if (typeof value !== "string") return null;
-  const text = value.trim().replace(/^#/, "").toLowerCase();
-  return PAGE_TYPES.find(type => type.toLowerCase() === text) || null;
-}
-const rank = key => { const index = ORDER_RANK.get(key); return index === undefined ? ORDER.length : index; };
-function ordered(frontmatter) {
-  const keys = Object.keys(frontmatter || {});
-  const sorted = keys.map((key, index) => ({ key, index })).sort((a, b) => rank(a.key) - rank(b.key) || a.index - b.index).map(item => item.key);
-  const result = {};
-  for (const key of sorted) result[key] = frontmatter[key];
-  return result;
-}
-function reorder(frontmatter) {
-  if (!frontmatter || typeof frontmatter !== "object") return false;
-  const before = Object.keys(frontmatter), next = ordered(frontmatter), after = Object.keys(next);
-  if (before.every((key, index) => key === after[index])) return false;
-  for (const key of before) delete frontmatter[key];
-  for (const key of after) frontmatter[key] = next[key];
+function forgetOldestDiff() {
+  const oldest = lineDiffByKey.keys().next().value;
+  if (oldest === undefined) return false;
+  lineDiffCacheChars -= lineDiffByKey.get(oldest).chars;
+  lineDiffByKey.delete(oldest);
   return true;
 }
-function kindOf(frontmatter = {}, { section = null, path = "" } = {}) {
-  if (boardKindOf(path, frontmatter)) return "member-board";
-  if (section === "agent") return "agent-file";
-  return "human";
-}
-function dropPeopleTags(fm, changes) {
-  if (!has(fm, "tags")) return;
-  const tags = listOf(fm.tags), rest = tags.filter(tag => !(typeof tag === "string" && /^#?people\//.test(tag.trim())));
-  if (rest.length === tags.length) return;
-  if (rest.length) fm.tags = rest; else delete fm.tags;
-  changes.push("tags");
-}
-function migrateTags(fm, changes) {
-  if (!has(fm, "tags")) return;
-  const tags = listOf(fm.tags), types = [], rest = [];
-  for (const tag of tags) {
-    const text = typeof tag === "string" ? tag.trim().replace(/^#/, "").toLowerCase() : "";
-    if (text === "orbit/log" || text.startsWith("orbit/log/")) types.push("Log");
-    else if (text === "orbit/agent" || text.startsWith("orbit/agent/")) types.push("Research");
-    else if (!/^people\//.test(text)) rest.push(tag);
+
+function rememberDiff(cacheKey, entry) {
+  const previous = lineDiffByKey.get(cacheKey);
+  if (previous) {
+    lineDiffCacheChars -= previous.chars;
+    lineDiffByKey.delete(cacheKey);
   }
-  if (rest.length === tags.length) return;
-  if (rest.length) fm.tags = rest; else delete fm.tags;
-  changes.push("tags");
-  if (types.length) {
-    const existing = listOf(fm.Types).map(pageType).filter(Boolean);
-    const merged = [...new Set([...existing, ...(existing.some(type => ["Log", "Changelog", "State"].includes(type)) ? types.filter(type => type !== "Log") : types)])];
-    fm.Types = merged; changes.push("Types");
-  }
-}
-function migrateReview(fm, kind, changes, final) {
-  if (!final) return;
-  if (kind === "agent-file") {
-    for (const key of REVIEW_KEYS) if (key !== "status" && has(fm, key)) { delete fm[key]; changes.push(key); }
-    return;
-  }
-  if (has(fm, "orbit_reviewers")) {
-    const reviewers = listOf(fm.orbit_reviewers).map(person).filter(Boolean), existing = listOf(fm.Reviewer).map(person).filter(Boolean);
-    const merged = [...new Set([...existing, ...reviewers])];
-    if (merged.length && JSON.stringify(merged) !== JSON.stringify(listOf(fm.Reviewer))) { fm.Reviewer = merged; changes.push("Reviewer"); }
-  }
-  if (fm.origin === "agent") {
-    const authors = listOf(fm.Author);
-    if (!authors.length) { fm.Author = [AGENT_ID]; changes.push("Author"); }
-  }
-  for (const key of REVIEW_KEYS) if (has(fm, key)) { delete fm[key]; changes.push(key); }
-}
-function migrateOwner(fm, changes, kept) {
-  if (!has(fm, "orbit_owner")) return;
-  const owner = person(fm.orbit_owner);
-  if (!owner) { kept.push("orbit_owner"); return; }
-  if (!has(fm, "Owner")) { fm.Owner = owner; changes.push("Owner"); }
-  delete fm.orbit_owner; changes.push("orbit_owner");
-}
-function pageProperties(owner, { authors = [owner] } = {}) {
-  return { Author: [...authors], Owner: owner, Agent: [], Reviewer: [owner], Types: [] };
-}
-function completePage(fm, changes) {
-  for (const key of ["Author", "Agent", "Reviewer", "Types"]) if (!has(fm, key)) { fm[key] = []; changes.push(key); }
-  const owner = person(fm.Owner) || listOf(fm.Author).map(person).find(Boolean);
-  if (!has(fm, "Owner") && owner) { fm.Owner = owner; changes.push("Owner"); }
-  if (!listOf(fm.Author).some(value => login(value)) && person(fm.Owner)) { fm.Author = [person(fm.Owner)]; changes.push("Author"); }
-  if (!listOf(fm.Reviewer).some(value => person(value)) && person(fm.Owner)) { fm.Reviewer = [person(fm.Owner)]; changes.push("Reviewer"); }
-}
-function migrateBoard(fm, changes) {
-  if (BOARD_KINDS.includes(fm.orbit_kind)) { delete fm.orbit_kind; changes.push("orbit_kind"); }
-  for (const key of BOARD_KEYS) if (has(fm, key)) { delete fm[key]; changes.push(key); }
-}
-function migrate(frontmatter = {}, { kind = kindOf(frontmatter), location = null, final = false } = {}) {
-  const fm = { ...frontmatter }, changes = [], kept = [];
-  const drop = key => { if (has(fm, key)) { delete fm[key]; changes.push(key); } };
-  const fold = (target, sources, valid, canonical) => {
-    const present = sources.filter(key => has(fm, key));
-    if (!present.length) return;
-    const values = present.flatMap(key => listOf(fm[key]));
-    if (values.some(value => !valid(value))) { kept.push(...present); return; }
-    const existing = has(fm, target) ? listOf(fm[target]) : null;
-    const base = existing && existing.every(value => canonical(value)) ? existing.map(canonical) : existing || [];
-    const merged = [...new Set([...base, ...values.map(canonical)])];
-    if (!existing || JSON.stringify(merged) !== JSON.stringify(existing)) { fm[target] = merged; changes.push(target); }
-    for (const key of present) drop(key);
-  };
-  if (kind === "agent-file") {
-    for (const key of ["orbit_author", "author", "authors", "orbit_owner", ...BOARD_KEYS]) drop(key);
-    for (const key of ["Author", "Owner"]) if (has(fm, key) && !listOf(fm[key]).length) drop(key);
-  } else {
-    if (has(fm, "orbit_author") && !has(fm, "Author") && !has(fm, "Owner") && !has(fm, "orbit_owner") && person(fm.orbit_author)) { fm.Owner = person(fm.orbit_author); changes.push("Owner"); }
-    fold("Author", ["orbit_author", "author", "authors"], value => Boolean(login(value)), login);
-    if (final) { migrateOwner(fm, changes, kept); migrateBoard(fm, changes); drop("orbit_notify_round"); }
-  }
-  fold("Agent", ["agent", "agents"], value => typeof value === "string" && Boolean(value.trim()), value => agentLabel(value) || String(value).trim());
-  migrateReview(fm, kind, changes, final);
-  if (final && kind !== "agent-file") completePage(fm, changes);
-  for (const key of ["reviewed_by", "reviewed_at", "review_basis"]) drop(key);
-  if (kind === "member-board") drop("origin");
-  if (fm.status === "approved" && kind !== "agent-file") drop("status");
-  if (location && has(fm, "workspace") && fm.workspace === location) drop("workspace");
-  if (final) migrateTags(fm, changes);
-  else dropPeopleTags(fm, changes);
-  return { frontmatter: fm, changes: [...new Set(changes)], kept: [...new Set(kept)] };
-}
-function missing(frontmatter = {}, kind = kindOf(frontmatter)) {
-  return (KINDS[kind]?.required || []).filter(key => !has(frontmatter, key) || frontmatter[key] === null || frontmatter[key] === undefined);
+  lineDiffByKey.set(cacheKey, entry);
+  lineDiffCacheChars += entry.chars;
+  while (lineDiffByKey.size > 1 && (lineDiffByKey.size > LINE_DIFF_CACHE_MAX || lineDiffCacheChars > LINE_DIFF_CACHE_MAX_CHARS)) forgetOldestDiff();
 }
 
-function validDate(text) {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
-  if (!match) return false;
-  const date = new Date(Date.UTC(+match[1], +match[2] - 1, +match[3]));
-  return date.getUTCFullYear() === +match[1] && date.getUTCMonth() === +match[2] - 1 && date.getUTCDate() === +match[3];
-}
-function dateValue(value) {
-  if (value instanceof Date && !Number.isNaN(value.getTime())) return value.toISOString().slice(0, 10);
-  if (typeof value !== "string") return undefined;
-  const text = value.trim(), slashed = /^(\d{4})[/.](\d{2})[/.](\d{2})$/.exec(text);
-  const date = slashed ? `${slashed[1]}-${slashed[2]}-${slashed[3]}` : /^\d{4}-\d{2}-\d{2}(?:[T ]|$)/.test(text) ? text.slice(0, 10) : "";
-  return validDate(date) ? date : undefined;
-}
-function loginListValue(value, key) {
-  const items = typeof value === "string" ? value.split(/[\s,]+/).filter(Boolean) : listOf(value);
-  const everyone = item => key === "orbit_notify_senders" && typeof item === "string" && item.trim().replace(/^@/, "").toLowerCase() === "all";
-  const one = item => {
-    if (everyone(item)) return "all";
-    return key === "Author" ? login(item) : person(item);
-  };
-  const ids = items.map(one);
-  return ids.every(Boolean) ? [...new Set(ids)] : undefined;
-}
-function textListValue(value, key) {
-  const items = key === "tags" && typeof value === "string" ? value.split(/[\s,]+/).filter(Boolean) : listOf(value);
-  if (items.some(item => typeof item !== "string" || !item.trim())) return undefined;
-  if (key === "Types") {
-    const types = items.map(pageType);
-    return types.every(Boolean) ? [...new Set(types)].sort((a, b) => PAGE_TYPES.indexOf(a) - PAGE_TYPES.indexOf(b)) : undefined;
-  }
-  if (key === "Agent") {
-    const labels = [...new Set(items.map(item => agentLabel(item)).filter(Boolean))];
-    return labels.filter(label => label.includes(" \u00b7 ") || !labels.some(other => other.startsWith(`${label} \u00b7 `)));
-  }
-  if (key !== "tags") return items;
-  const tags = items.map(item => item.trim().replace(/^#/, ""));
-  return tags.every(Boolean) ? tags : undefined;
-}
-function canonicalValue(key, value) {
-  if (value === null || value === undefined || value === "") return SET_KEY_SET.has(key) ? [] : null;
-  if (DATE_KEYS.has(key)) return dateValue(value);
-  if (LOGIN_LISTS.has(key)) return loginListValue(value, key);
-  if (SET_KEY_SET.has(key)) return textListValue(value, key);
-  if (LOGIN_VALUES.has(key)) return typeof value === "string" ? person(value) || undefined : undefined;
-  if (NUMBER_KEYS.has(key)) {
-    const number = typeof value === "string" && /^-?\d+$/.test(value.trim()) ? Number(value.trim()) : value;
-    return Number.isSafeInteger(number) ? number : undefined;
-  }
-  if (BOOLEAN_KEYS.has(key)) return value === true || value === "true" ? true : value === false || value === "false" ? false : undefined;
-  return typeof value === "string" && !/[\x00-\x1f]/.test(value) ? value : undefined;
-}
-function normalizeValues(frontmatter = {}, { kind = kindOf(frontmatter) } = {}) {
-  const fm = { ...frontmatter }, changes = [], kept = [], required = new Set(KINDS[kind]?.required || []);
-  for (const key of Object.keys(fm)) {
-    if (!ORDER_SET.has(key)) continue;
-    const next = canonicalValue(key, fm[key]);
-    if (next === undefined) { kept.push(key); continue; }
-    const empty = next === null || (Array.isArray(next) && !next.length);
-    if (empty && !required.has(key)) { delete fm[key]; changes.push({ key, what: "removed" }); continue; }
-    if (next === null) { kept.push(key); continue; }
-    if (JSON.stringify(next) !== JSON.stringify(fm[key])) { fm[key] = next; changes.push({ key, what: "value" }); }
-  }
-  return { frontmatter: fm, changes, kept };
+function lineDiffCacheUsage() {
+  return { entries: lineDiffByKey.size, chars: lineDiffCacheChars };
 }
 
-function frontMatterScan(text) {
-  if (typeof text !== "string") return { block: null, overLimit: false };
-  const bom = text.startsWith("\uFEFF") ? 1 : 0, open = /^---(\r?\n)/.exec(text.slice(bom));
-  if (!open) return { block: null, overLimit: false };
-  const lines = [];
-  for (let at = bom + open[0].length, count = 0; count <= MAX_LINES; count++) {
-    let end = text.indexOf("\n", at);
-    const last = end < 0;
-    if (last) end = text.length;
-    const line = text.slice(at, end).replace(/\r$/, "");
-    if (line === "---") return { block: { bom: Boolean(bom), eol: open[1], to: at + 3, lines }, overLimit: false };
-    if (last) return { block: null, overLimit: false };
-    lines.push(line);
-    at = end + 1;
-  }
-  return { block: null, overLimit: true };
-}
-function span(text) {
-  return frontMatterScan(text).block;
-}
-const NULL = /^(?:~|null|Null|NULL)$/, BOOL = /^(?:true|True|TRUE|false|False|FALSE)$/;
-const INT = /^[-+]?[0-9]+$/, OCT = /^0o[0-7]+$/, HEX = /^0x[0-9a-fA-F]+$/;
-const FLOAT = /^[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?$/, SPECIAL = /^(?:[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$/;
-const resolves = text => NULL.test(text) || BOOL.test(text) || INT.test(text) || OCT.test(text) || HEX.test(text) || FLOAT.test(text) || SPECIAL.test(text);
-function plainValue(text) {
-  if (text === "" || NULL.test(text)) return null;
-  if (BOOL.test(text)) return /^t/i.test(text);
-  if (INT.test(text) || FLOAT.test(text)) return Number(text);
-  if (OCT.test(text)) return parseInt(text.slice(2), 8);
-  if (HEX.test(text)) return parseInt(text.slice(2), 16);
-  if (SPECIAL.test(text)) return /nan/i.test(text) ? NaN : text.startsWith("-") ? -Infinity : Infinity;
-  return text;
-}
-function scalarOf(text, flow = false) {
-  if (text.startsWith('"')) {
-    let end = 1;
-    while (end < text.length && text[end] !== '"') end += text[end] === "\\" ? 2 : 1;
-    if (end >= text.length) return null;
-    const raw = text.slice(0, end + 1);
-    if (/[\x00-\x1f]/.test(raw) || /\\[^"\\/bfnrtu]/.test(raw)) return null;
-    try { return { value: JSON.parse(raw), rest: text.slice(end + 1) }; } catch { return null; }
-  }
-  if (text.startsWith("'")) {
-    let decoded = "";
-    let end = -1;
-    for (let i = 1; i < text.length; i++) {
-      if (text[i] === "'") {
-        if (text[i + 1] === "'") { decoded += "'"; i++; continue; }
-        end = i;
-        break;
+function lineDiff(before, after, { words: computeWords = true, oidA = "", oidB = "" } = {}) {
+  const sA = String(before ?? ""), sB = String(after ?? "");
+  const byBlob = Boolean(oidA && oidB);
+  const canCache = sA.length + sB.length <= MAX_CACHE_CHARS;
+  const cacheKey = canCache
+    ? (byBlob ? `oid:${oidA}\0${oidB}` : `txt:${sA.length}:${sB.length}:${fastTextHash(sA)}:${fastTextHash(sB)}`)
+    : "";
+  if (cacheKey) {
+    const hit = lineDiffByKey.get(cacheKey);
+    if (hit && (byBlob || (hit.rawA === sA && hit.rawB === sB))) {
+      lineDiffByKey.delete(cacheKey);
+      lineDiffByKey.set(cacheKey, hit);
+      if (computeWords && !hit.wordsComputed) {
+        for (const h of hit.hunks) hunkWords(hit, h);
+        hit.wordsComputed = true;
       }
-      decoded += text[i];
-    }
-    return end >= 0 ? { value: decoded, rest: text.slice(end + 1) } : null;
-  }
-  if (/^[[\]{}&*!|>%@`]/.test(text)) return null;
-  const end = flow ? text.search(/[,\]]/) : -1, body = end < 0 ? text : text.slice(0, end);
-  const comment = body.search(/[ \t]#/), plain = (comment < 0 ? body : body.slice(0, comment)).trim();
-  if (/:(?:[ \t]|$)/.test(plain)) return null;
-  return { value: plainValue(plain), rest: (comment < 0 ? "" : body.slice(comment)) + (end < 0 ? "" : text.slice(end)) };
-}
-const commentOnly = rest => /^[ \t]*#/.test(rest);
-function valueOf(inline, more) {
-  const text = inline.trim();
-  if (!text) {
-    if (!more.length) return { value: null };
-    const items = [];
-    for (const line of more) {
-      const match = /^[ \t]*-(?:[ \t]+(.*))?$/.exec(line);
-      if (!match) return {};
-      const item = match[1] === undefined ? { value: null, rest: "" } : scalarOf(match[1]);
-      if (!item) return {};
-      if (commentOnly(item.rest)) return { comment: true };
-      if (item.rest.trim()) return {};
-      items.push(item.value);
-    }
-    return { value: items };
-  }
-  if (more.length) return {};
-  if (text.startsWith("[")) {
-    const items = [];
-    let rest = text.slice(1).trimStart();
-    if (rest.startsWith("]")) rest = rest.slice(1);
-    else for (;;) {
-      const item = scalarOf(rest, true);
-      if (!item) return {};
-      items.push(item.value);
-      rest = item.rest.trimStart();
-      if (rest.startsWith(",")) { rest = rest.slice(1).trimStart(); continue; }
-      if (!rest.startsWith("]")) return {};
-      rest = rest.slice(1);
-      break;
-    }
-    if (commentOnly(rest)) return { comment: true };
-    return rest.trim() ? {} : { value: items };
-  }
-  const item = scalarOf(text);
-  if (!item) return {};
-  if (commentOnly(item.rest)) return { comment: true };
-  return item.rest.trim() ? {} : { value: item.value };
-}
-function cloneParsedResult(cached) {
-  const fm = {};
-  for (const key of Object.keys(cached.frontmatter)) {
-    const val = cached.frontmatter[key];
-    fm[key] = Array.isArray(val) ? val.slice() : val;
-  }
-  return {
-    span: { bom: cached.span.bom, eol: cached.span.eol, to: cached.span.to, lines: cached.span.lines.slice() },
-    entries: cached.entries.map(entry => ({ key: entry.key, lines: entry.lines.slice(), known: entry.known })),
-    frontmatter: fm,
-    refused: cached.refused,
-  };
-}
-
-function parse(text) {
-  if (typeof text !== "string") return { span: null, entries: [], frontmatter: {}, refused: "" };
-  const bom = text.charCodeAt(0) === 0xFEFF ? 1 : 0;
-  if (text.charCodeAt(bom) !== 45 || text.charCodeAt(bom + 1) !== 45 || text.charCodeAt(bom + 2) !== 45) {
-    return { span: null, entries: [], frontmatter: {}, refused: "" };
-  }
-  const scanned = frontMatterScan(text), block = scanned.block, result = { span: block, entries: [], frontmatter: {}, refused: scanned.overLimit ? "long" : "" };
-  if (!block) return result;
-  const fmSlice = block.to <= 8192 ? text.slice(0, block.to) : "";
-  if (fmSlice) {
-    const cached = PARSE_LRU.get(fmSlice);
-    if (cached) {
-      PARSE_LRU.delete(fmSlice);
-      PARSE_LRU.set(fmSlice, cached);
-      return cloneParsedResult(cached);
+      return { a: hit.a, b: hit.b, hunks: hit.hunks, _cacheId: hit._cacheId };
     }
   }
-  const cacheAndReturn = () => {
-    if (fmSlice) {
-      PARSE_LRU.set(fmSlice, cloneParsedResult(result));
-      parseLruChars += fmSlice.length;
-      for (const oldest of PARSE_LRU.keys()) {
-        if (PARSE_LRU.size <= PARSE_LRU_MAX && parseLruChars <= PARSE_LRU_MAX_CHARS) break;
-        PARSE_LRU.delete(oldest);
-        parseLruChars -= oldest.length;
-      }
-    }
-    return result;
-  };
-  let blank = [];
-  for (const line of block.lines) {
-    if (!line.trim()) { blank.push(line); continue; }
-    const entry = result.entries.at(-1);
-    if (/^[ \t]/.test(line) || /^-(?:[ \t]|$)/.test(line)) {
-      if (!entry) { result.refused = "syntax"; return cacheAndReturn(); }
-      entry.lines.push(...blank, line); blank = [];
-      continue;
-    }
-    blank = [];
-    if (line.startsWith("#")) { result.refused = "comment"; return cacheAndReturn(); }
-    if (!line || /\s/.test(line[0]) || BAD_KEY_START.has(line[0])) { result.refused = "syntax"; return cacheAndReturn(); }
-    const colon = line.indexOf(":");
-    if (colon <= 0) { result.refused = "syntax"; return cacheAndReturn(); }
-    const key = line.slice(0, colon).replace(/[ \t]+$/, "");
-    if (!key) { result.refused = "syntax"; return cacheAndReturn(); }
-    const afterColon = line.slice(colon + 1);
-    let inline = "";
-    if (afterColon.length > 0) {
-      if (afterColon[0] !== " " && afterColon[0] !== "\t") { result.refused = "syntax"; return cacheAndReturn(); }
-      let pos = 1;
-      while (pos < afterColon.length && (afterColon[pos] === " " || afterColon[pos] === "\t")) pos++;
-      inline = afterColon.slice(pos);
-    }
-    result.entries.push({ key, inline, lines: [line], known: false });
+
+  const a = splitNormalizedLines(sA), b = splitNormalizedLines(sB);
+  const list = diffKeys(a, b, MAX_EDITS, trimTrailingSpace);
+  const diff = { a, b, hunks: list, _cacheId: nextDiffCacheId++ };
+  for (const h of list) {
+    h.words = null;
+    if (computeWords) hunkWords(diff, h);
   }
-  const seen = new Set();
-  for (const entry of result.entries) {
-    if (seen.has(entry.key)) { result.refused = "duplicate"; return cacheAndReturn(); }
-    seen.add(entry.key);
-    const read = valueOf(entry.inline, entry.lines.slice(1).filter(line => line.trim()));
-    delete entry.inline;
-    if (read.comment && (ORDER_SET.has(entry.key) || LEGACY_KEY_SET.has(entry.key))) { result.refused = "comment"; return cacheAndReturn(); }
-    entry.known = has(read, "value");
-    if (entry.known) result.frontmatter[entry.key] = read.value;
+
+  if (cacheKey) {
+    rememberDiff(cacheKey, {
+      rawA: byBlob ? "" : sA,
+      rawB: byBlob ? "" : sB,
+      a,
+      b,
+      hunks: list,
+      wordsComputed: Boolean(computeWords),
+      _cacheId: diff._cacheId,
+      chars: (sA.length + sB.length) * (byBlob ? 1 : 2),
+    });
   }
-  return cacheAndReturn();
-}
-function scalarText(value) {
-  if (value === null) return "";
-  if (typeof value === "number" || typeof value === "boolean") return String(value);
-  const text = String(value);
-  const plain = text !== "" && !/[\r\n]/.test(text) && !resolves(text)
-    && !/^[\t ,[\]{}#&*!|>'"%@`]|^[?-]$|^[?-][ \t]|:[ \t]|[ \t]#|[\t :]$/.test(text);
-  if (plain) return text;
-  return text.includes('"') && !text.includes("'") ? `'${text}'` : JSON.stringify(text);
-}
-function entryLines(key, value) {
-  if (value instanceof Date) value = dateValue(value);
-  if (Array.isArray(value)) return value.length ? [`${key}:`, ...value.map(item => `  - ${scalarText(item)}`)] : [`${key}: []`];
-  if (value !== null && typeof value === "object") throw new Error(`The property ${key} holds a nested value.`);
-  const text = scalarText(value);
-  return [text ? `${key}: ${text}` : `${key}:`];
-}
-function serialize(frontmatter = {}) {
-  const lines = Object.entries(ordered(frontmatter)).flatMap(([key, value]) => entryLines(key, value));
-  return `---\n${lines.map(line => `${line}\n`).join("")}---\n`;
-}
-const REFUSALS = Object.freeze({ duplicate: "a property appears twice", comment: "a comment among the properties",
-  syntax: "a line that is not a property", value: "a value Orbit cannot read", drawing: "a drawing keeps its own properties",
-  long: "properties too long to read" });
-const drawing = (path, keys) => /\.excalidraw\.md$/i.test(path || "") || keys.includes("excalidraw-plugin");
-const patchable = key => ORDER.includes(key) || COMPAT_PATCH_KEYS.has(key);
-function plan(text, { section = null, location = null, path = "", patch = null, fill = false, final = false } = {}) {
-  const source = typeof text === "string" ? text : "";
-  const read = parse(source), block = read.span;
-  const result = { path, kind: null, changed: false, text: source, to: 0, insert: "", frontmatter: read.frontmatter, changes: [], missing: [], kept: [], refused: read.refused };
-  if (read.refused) return result;
-  const keys = read.entries.map(entry => entry.key);
-  if (drawing(path, keys)) { result.refused = "drawing"; return result; }
-  const unread = new Set(read.entries.filter(entry => !entry.known).map(entry => entry.key));
-  if (patch && Object.keys(patch).some(key => unread.has(key))) { result.refused = "value"; return result; }
-  const migrated = migrate(read.frontmatter, { kind: kindOf(read.frontmatter, { section, path }), location, final });
-  const fm = migrated.frontmatter, changes = migrated.changes.map(key => ({ key, what: "legacy" }));
-  for (const key of Object.keys(patch || {})) {
-    if (!patchable(key)) throw new Error(`Only standard properties can be patched: ${key}`);
-    const before = JSON.stringify(fm[key]);
-    if (patch[key] === undefined) delete fm[key]; else fm[key] = patch[key];
-    if (JSON.stringify(fm[key]) !== before && !changes.some(item => item.key === key)) changes.push({ key, what: "patch" });
-  }
-  const kind = kindOf(fm, { section, path });
-  if (fill && !has(fm, "updated") && dateValue(fm.added)) { fm.updated = dateValue(fm.added); changes.push({ key: "updated", what: "fill" }); }
-  const values = normalizeValues(fm, { kind }), next = values.frontmatter, kept = new Set(values.kept);
-  for (const change of values.changes) if (!changes.some(item => item.key === change.key)) changes.push(change);
-  const original = new Map(read.entries.map(entry => [entry.key, entry])), patchedKeys = new Set(changes.filter(item => item.what === "patch").map(item => item.key));
-  const names = Object.keys(ordered(Object.fromEntries([...Object.keys(next), ...[...unread].filter(key => !has(next, key))].map(key => [key, true]))));
-  const lines = [];
-  for (const key of names) {
-    const entry = original.get(key), keptAsRead = kept.has(key) && JSON.stringify(next[key]) === JSON.stringify(read.frontmatter[key]);
-    const own = Boolean(entry) && !patchedKeys.has(key) && (!ORDER.includes(key) || unread.has(key) || keptAsRead);
-    const written = own ? entry.lines : entryLines(key, next[key]);
-    if (entry && !own && !changes.some(item => item.key === key) && written.join("\n") !== entry.lines.join("\n")) changes.push({ key, what: "format" });
-    if (ORDER.includes(key) && (kept.has(key) || unread.has(key))) result.kept.push(key);
-    lines.push(...written);
-  }
-  if (keys.filter(key => names.includes(key)).join("\n") !== names.filter(key => keys.includes(key)).join("\n")) changes.push({ key: null, what: "order" });
-  if (block?.bom) changes.push({ key: null, what: "bom" });
-  if (block && block.lines.length !== read.entries.reduce((sum, entry) => sum + entry.lines.length, 0)) changes.push({ key: null, what: "blank" });
-  Object.assign(result, { kind, frontmatter: next, missing: missing(next, kind) });
-  if (!block && !lines.length) return result;
-  const eol = block ? block.eol : source.includes("\r\n") ? "\r\n" : "\n";
-  result.to = block ? block.to : 0;
-  result.insert = `---${eol}${lines.map(line => `${line}${eol}`).join("")}---${block ? "" : eol}`;
-  result.text = result.insert + source.slice(result.to);
-  result.changed = result.text !== source;
-  result.changes = result.changed ? changes : [];
-  return result;
+  return diff;
 }
 
-module.exports = { ORDER, TYPES, SET_KEYS, LATEST_KEYS, KINDS, LEGACY_KEYS, REVIEW_KEYS, AGENT_ID, PAGE_TYPES, ordered, reorder, kindOf, migrate, missing,
-  login, person, boardKindOf, agentLabel, pageType, pageProperties, normalizeValues, span, parse, serialize, plan, REFUSALS };
-
-},
-"orbit-core/collab/property-order.js": (module, exports) => {
-"use strict";
-
-const ORDER = Object.freeze([
-  "added", "updated", "created",
-  "Author", "Owner", "Agent", "Reviewer", "Types",
-  "origin", "status",
-  "orbit_reviewers", "orbit_review", "orbit_review_round", "orbit_review_decision",
-  "orbit_kind", "orbit_owner", "orbit_member", "orbit_folder_token",
-  "orbit_permission", "orbit_editors", "orbit_assignees", "orbit_status", "orbit_priority", "orbit_due", "orbit_decision",
-  "orbit_document_id",
-  "orbit_notify_round", "orbit_notify_senders", "orbit_notify_rewrites",
-  "workspace",
-  "aliases", "tags", "cssclasses",
-  "sources",
-  "editor-width",
-  "orbit_related", "orbit_published",
-]);
-
-module.exports = { ORDER };
-
-},
-"orbit-core/collab/document-metadata.js": (module, exports) => {
-"use strict";
-
-const { normalizePriority } = __orbitUse("orbit-core/collab/permissions.js");
-const { LOGIN_RE: LOGIN } = __orbitUse("orbit-core/runtime/login.js");
-const has = (fm, key) => fm != null && Object.prototype.hasOwnProperty.call(fm, key);
-function normalizedLogin(value) {
-  if (typeof value !== "string") return null;
-  const login = value.trim().replace(/^@/, "").toLowerCase();
-  return LOGIN.test(login) ? login : null;
-}
-function authorValues(fm) {
-  if (has(fm, "Author")) return Array.isArray(fm.Author) ? fm.Author : [fm.Author];
-  return typeof fm?.orbit_author === "string" ? [fm.orbit_author] : [];
-}
-function documentAuthors(fm = {}) {
-  return [...new Set(authorValues(fm).map(normalizedLogin).filter(Boolean))];
-}
-function canonicalAuthors(fm = {}) {
-  if (!has(fm, "Author") && has(fm, "orbit_author") && typeof fm.orbit_author !== "string") {
-    throw new Error("Legacy orbit_author must be a single GitHub login; review it before changing contributors.");
-  }
-  const values = authorValues(fm);
-  if (values.some(value => !normalizedLogin(value))) throw new Error("Author must contain GitHub logins, or an explicit empty list.");
-  return [...new Set(values.map(normalizedLogin))];
-}
-function documentOwner(fm = {}) {
-  const key = ["Owner", "orbit_owner"].find(name => has(fm, name));
-  if (key) { const owner = normalizedLogin(fm[key]); return owner === "agent" ? null : owner; }
-  if (has(fm, "Author")) return null;
-  return normalizedLogin(fm?.orbit_author);
-}
-function loginValues(value) {
-  if (Array.isArray(value)) return value;
-  return typeof value === "string" ? value.split(/[\s,]+/) : [];
-}
-function documentLogins(value) {
-  return [...new Set(loginValues(value).map(normalizedLogin).filter(Boolean))];
-}
-function agentAuthored(fm = {}) { return fm?.origin === "agent" || documentAuthors(fm || {}).includes("agent"); }
-function documentPriority(fm = {}) { return normalizePriority(fm?.orbit_priority); }
-function documentPolicy(fm = {}, fallback = "team") {
-  fm = fm || {};
-  return { values: { owner: documentOwner(fm) || "", permission: fm.orbit_permission || fallback, editors: documentLogins(fm.orbit_editors), priority: documentPriority(fm) },
-    assignees: documentLogins(fm.orbit_assignees) };
-}
-
-module.exports = { documentAuthors, documentOwner, canonicalAuthors, documentLogins, documentPriority, documentPolicy, agentAuthored };
-
-},
-"orbit-collab-core/history-source-git.js": (module, exports) => {
-"use strict";
-
-const fs = require("node:fs");
-const nodePath = require("node:path");
-const { digest } = __orbitUse("orbit-core/markdown/markdown.js");
-
-const MAX_BYTES = 2097152;
-const TEXTS_MAX_BYTES = 16 * 1024 * 1024;
-const OID_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i;
-const COMMIT_HDR = /^C([0-9a-f]{40}|[0-9a-f]{64})$/;
-const RAW = /^:\d{6} \d{6} ([0-9a-f]{40}|[0-9a-f]{64}) ([0-9a-f]{40}|[0-9a-f]{64}) ([ACDMRT])\d*$/;
-
-function readRootHeadSync(root) {
-  if (typeof root !== "string" || !root) return "";
-  const rd = p => fs.readFileSync(p, "utf8").trim();
-  try {
-    let dir = nodePath.join(root, ".git");
-    const st = fs.statSync(dir);
-    if (st.isFile()) {
-      const m = /^gitdir:\s*(.+)$/m.exec(rd(dir));
-      if (!m) return "";
-      dir = nodePath.resolve(root, m[1].trim());
-    } else if (!st.isDirectory()) return "";
-    const raw = rd(nodePath.join(dir, "HEAD"));
-    if (OID_RE.test(raw)) return raw.toLowerCase();
-    const ref = raw.startsWith("ref:") ? raw.slice(4).trim() : "";
-    if (!ref || ref.includes("..")) return "";
-    let common = dir;
-    try { const c = rd(nodePath.join(dir, "commondir")); if (c) common = nodePath.resolve(dir, c); } catch {}
-    for (const base of [dir, common]) {
-      try { const v = rd(nodePath.join(base, ...ref.split("/"))); if (OID_RE.test(v)) return v.toLowerCase(); } catch {}
-    }
-    for (const l of rd(nodePath.join(common, "packed-refs")).split(/\r?\n/)) {
-      if (l.length > 41 && l[40] === " " && l.slice(41).trim() === ref && OID_RE.test(l.slice(0, 40))) return l.slice(0, 40).toLowerCase();
-    }
-  } catch {}
-  return "";
-}
-
-function applyRaw(cur, raw) {
-  const m = cur && RAW.exec(raw.split("\t")[0]);
-  if (!m) return;
-  const del = m[3] === "D" || /^0+$/.test(m[2]);
-  cur.deleted = del;
-  cur.blob = del ? null : m[2];
-}
-
-function parseFileLog(text) {
-  const out = [], tokens = String(text || "").split("\0");
-  let cur = null;
-  for (let i = 0; i < tokens.length; i++) {
-    const tok = tokens[i], hdr = COMMIT_HDR.exec(tok);
-    if (hdr && i + 1 < tokens.length) {
-      const rest = tokens[++i].split("\n");
-      cur = { sha: hdr[1], at: Number(rest[0]) * 1000, blob: null, deleted: false };
-      out.push(cur);
-      for (let j = 1; j < rest.length; j++) if (rest[j]) applyRaw(cur, rest[j]);
-    } else if (cur && tok) {
-      for (const line of tok.split("\n")) if (line) applyRaw(cur, line);
-    }
-  }
-  return out.reverse();
-}
-
-function createGitHistorySource({ git }) {
-  if (!git || typeof git.run !== "function" || typeof git.blobs !== "function") {
-    throw new TypeError("A Git history source needs a GitHistory.");
-  }
-  const logs = new Map(), known = new Map();
-  let lastHead = "", headSync = null, knownBytes = 0;
-  const sizeOf = v => (typeof v === "string" ? v.length * 2 : 0);
-
-  const texts = async blobs => {
-    const wanted = [...new Set(blobs.filter(b => b && !known.has(b)))];
-    const results = wanted.length ? await git.blobs(wanted, { maxBytes: MAX_BYTES }) : new Map();
-    for (const b of wanted) {
-      const e = results.get(b), val = e && typeof e.text === "string" && !e.truncated ? e.text : undefined;
-      known.set(b, val);
-      knownBytes += sizeOf(val);
-    }
-    const local = new Map();
-    for (const b of blobs) {
-      if (!b || local.has(b)) continue;
-      const v = known.get(b);
-      local.set(b, v);
-      known.delete(b);
-      known.set(b, v);
-    }
-    while (known.size > 512 || (knownBytes > TEXTS_MAX_BYTES && known.size > 1)) {
-      const old = known.keys().next().value;
-      knownBytes -= sizeOf(known.get(old));
-      known.delete(old);
-    }
-    return b => local.get(b);
-  };
-
-  const syncHead = async head => {
-    if (!head || head === lastHead) return;
-    if (headSync?.head === head) { await headSync.work; return; }
-    const from = lastHead;
-    const work = (async () => {
-      let touched = null;
-      if (from && typeof git.diff === "function" && logs.size) {
-        try {
-          touched = new Set();
-          for (const e of await git.diff(from, head)) {
-            if (e.path) touched.add(e.path);
-            if (e.oldPath) touched.add(e.oldPath);
-          }
-        } catch { touched = null; }
-      }
-      if (touched) {
-        for (const [k, e] of [...logs]) {
-          if (touched.has(e.path)) logs.delete(k);
-          else e.head = head;
-        }
-      }
-      lastHead = head;
-    })();
-    headSync = { head, work };
-    try { await work; } finally { if (headSync?.work === work) headSync = null; }
-  };
-
-  const currentHead = async () => {
-    let head = "";
-    try { head = String(await git.head() || ""); } catch {}
-    if (head && head !== lastHead) await syncHead(head);
-    return head;
-  };
-
-  const logOf = async (path, key, extra, rev) => {
-    const head = await currentHead(), cacheKey = `${key}\0${path}`, cached = logs.get(cacheKey);
-    if (cached && cached.head === head && (head || Date.now() - cached.at < 60000)) return cached.promise;
-    const args = ["log", "-z", "--follow", "-M", ...extra, "-m", "--raw", "--no-abbrev", "--format=%x00C%H%x00%at", rev(head || "HEAD"), "--", path];
-    const promise = git.run(args, { maxBuffer: 64 * 1024 * 1024 })
-      .then(({ stdout }) => parseFileLog(Buffer.isBuffer(stdout) ? stdout.toString("utf8") : stdout).filter(x => x.blob || x.deleted));
-    logs.set(cacheKey, { at: Date.now(), head, path, promise });
-    while (logs.size > 128) logs.delete(logs.keys().next().value);
-    promise.catch(() => logs.delete(cacheKey));
-    return promise;
-  };
-
-  const bind = async (commits, { blob, hash, at, quote, locate }, baseId) => {
-    if (baseId) {
-      const index = commits.findIndex(x => x.sha === baseId && x.blob);
-      if (index !== -1) return { index, nearest: false };
-    }
-    const byBlob = blob ? commits.findIndex(x => x.blob === blob) : -1;
-    if (byBlob !== -1) return { index: byBlob, nearest: false };
-    const timed = Number.isFinite(at);
-    const order = commits.map((_, i) => i).filter(i => commits[i].blob);
-    if (timed) order.sort((a, b) => Math.abs(commits[a].at - at) - Math.abs(commits[b].at - at));
-    if (hash) {
-      const near = order.slice(0, timed ? 24 : order.length), read = await texts(near.map(i => commits[i].blob));
-      const found = near.find(i => typeof read(commits[i].blob) === "string" && digest(read(commits[i].blob)) === hash);
-      if (found !== undefined) return { index: found, nearest: false };
-    }
-    if (timed && quote) {
-      let before = -1;
-      for (let i = commits.length - 1; i >= 0; i--) if (commits[i].blob && commits[i].at <= at) { before = i; break; }
-      const near = Array.from({ length: 6 }, (_, s) => before + s).filter(i => i >= 0 && i < commits.length && commits[i].blob);
-      const read = await texts(near.map(i => commits[i].blob));
-      for (const i of near) {
-        const body = read(commits[i].blob), f = typeof body === "string" ? body.indexOf(quote) : -1;
-        if (f !== -1 && body.indexOf(quote, f + 1) === -1) return { index: i, nearest: true };
-      }
-    }
-    if (typeof locate !== "function") return null;
-    for (let end = commits.length; end > 0; end -= 16) {
-      const batch = [];
-      for (let i = end - 1; i >= Math.max(0, end - 16); i--) if (commits[i].blob) batch.push(i);
-      const read = await texts(batch.map(i => commits[i].blob));
-      for (const i of batch) {
-        const body = read(commits[i].blob);
-        if (typeof body !== "string") continue;
-        let place = null;
-        try { place = locate(body); } catch {}
-        if (place && Number.isInteger(place.from) && Number.isInteger(place.to) && place.to > place.from) {
-          return { index: i, nearest: false, place };
-        }
-      }
-    }
-    return null;
-  };
-
-  return Object.freeze({
-    kind: "git",
-    git,
-    revision: () => readRootHeadSync(git.root) || lastHead,
-    async versions(path, { blob = "", hash = "", at = null, quote = "", locate = null } = {}, { base: baseId = "", after = "", limit = Infinity } = {}) {
-      if (typeof path !== "string" || !path || (!blob && !hash && typeof locate !== "function")) return null;
-      const probe = { blob, hash, at, quote, locate };
-      const fp = await logOf(path, "fp", ["--first-parent"], h => h);
-      let bound = fp.length ? await bind(fp, probe, baseId) : null;
-      let first = bound ? fp[bound.index] : null, chain = bound ? fp.slice(bound.index + 1) : null;
-      if (!bound || (after && after !== first.sha && !chain.some(x => x.sha === after))) {
-        const dag = await logOf(path, "dag", [], h => h);
-        bound = dag.length ? await bind(dag, probe, baseId) : null;
-        if (!bound) return null;
-        first = dag[bound.index];
-        chain = await logOf(path, `anc\0${first.sha}`, ["--ancestry-path"], h => `${first.sha}..${h}`);
-      }
-      const later = [];
-      for (const item of chain) {
-        const prev = later.at(-1);
-        if (!prev || prev.blob !== item.blob || prev.deleted !== item.deleted) later.push(item);
-      }
-      let next = 0, start = null;
-      if (after && after !== first.sha) {
-        const found = later.findIndex(x => x.sha === after);
-        if (found !== -1) { next = found + 1; start = later[found]; }
-      } else if (after) start = first;
-      const slice = later.slice(next, next + Math.max(0, limit));
-      const read = await texts([...(start ? [start] : [first]), ...slice].map(x => x.blob));
-      const text = x => (x.deleted ? null : read(x.blob));
-      if (!start && typeof text(first) !== "string") return null;
-      if (start && !start.deleted && typeof text(start) !== "string") return null;
-      const versions = [];
-      for (const x of slice) {
-        const body = text(x);
-        if (body === undefined) return null;
-        versions.push({ id: x.sha, at: x.at, blob: x.blob, text: body });
-      }
-      const base = {
-        id: first.sha, at: first.at, blob: first.blob, nearest: bound.nearest,
-        ...(start ? {} : { text: text(first) }),
-        ...(bound.place ? { from: bound.place.from, to: bound.place.to } : {}),
-      };
-      return {
-        base,
-        start: start ? { id: start.sha, at: start.at, blob: start.blob, text: text(start) } : null,
-        versions,
-        more: next + slice.length < later.length,
-        total: later.length,
-      };
-    },
-  });
-}
-
-module.exports = { createGitHistorySource, parseFileLog };
+module.exports = { diffKeys, words, wordRanges, hunkWords, lineDiff, lineDiffCacheUsage, trimTrailingSpace, MAX_EDITS, LINE_DIFF_CACHE_MAX_CHARS };
 
 },
 "orbit-core/collab/history-source.js": (module, exports) => {
@@ -9798,1844 +7929,242 @@ function historySource(app) {
 module.exports = { registerHistorySource, historySource };
 
 },
-"orbit-comments/src/discussion.js": (module, exports) => {
+"orbit-collab-core/comment-origin.js": (module, exports) => {
 "use strict";
 
-const { useEdition } = __orbitUse("orbit-core/comments/edition.js");
-const { TEAM_ADAPTER } = __orbitUse("orbit-comments/src/team-adapter.js");
-
-useEdition(TEAM_ADAPTER);
-module.exports = __orbitUse("orbit-core/comments/discussion.js");
+module.exports = __orbitUse("orbit-core/collab/comment-origin.js");
 
 },
-"orbit-core/comments/discussion.js": (module, exports) => {
+"orbit-core/collab/document-state.js": (module, exports) => {
 "use strict";
 
-const { Component, setIcon, Menu, Scope } = require("obsidian");
-const { liveMarkdown } = __orbitUse("orbit-core/collab/comment-render.js");
-const { createLiveEditor, SUBMIT_SHORTCUT } = __orbitUse("orbit-core/ui/live-editor.js");
-const { safe, moveNode, reveal, node, writeText: setText, setLabel: relabel, iconAction, kitBtn } = __orbitUse("orbit-core/comments/comment-panel.js");
-const { flashElement } = __orbitUse("orbit-core/collab/flash.js");
-const { recentDeletion, topicState, adminAccess, adminsOf } = __orbitUse("orbit-core/comments/comment-topics.js");
-const { newId } = __orbitUse("orbit-core/runtime/ids.js");
-const { commentTopic } = __orbitUse("orbit-core/collab/comment-anchor.js");
-const { personColor } = __orbitUse("orbit-core/collab/person-style.js");
-const { t, language, configureI18n, registerCatalogs, languageResolver } = __orbitUse("orbit-core/runtime/i18n.js");
-const { serviceOf, allows, wordingOf, eventsOf, hostOf, catalogsOf, knownMessage, edition } = __orbitUse("orbit-core/comments/edition.js");
-const { boundDecision } = __orbitUse("orbit-core/collab/notification-links.js");
-
-const loadingKit = () => __orbitUse("orbit-core/ui/loading.js");
-const agentTags = () => __orbitUse("orbit-core/collab/agent-tags.js");
-const attributionOf = (api, r) => safe(() => api?.comments?.attribution?.(r) || null);
-
-const TOPIC_KINDS = { task: "task", mention: "task", request: "task", decision: "decision", document: "document" };
-const FOLD_STYLES = ["summary", "link", "none"];
-const UNAVAILABLE = "This topic is unavailable, conflicted or read-only. Your draft is kept.";
-const ID_CHANGED = "Identity or view changed. Your draft is kept; retry after review.";
-
-const conflicted = r => Object.keys(r?.conflicts || {}).length > 0;
-const revision = r => JSON.stringify(r?.heads || []);
-const replyLine = name => t(wordingOf("replying-to"), { member: name, name });
-const createdAt = r => String(r?.history?.[0]?.at || "");
-const sameHeads = (a, b) => JSON.stringify([...(a || [])].sort()) === JSON.stringify([...(b || [])].sort());
-const memberList = api => safe(() => api?.getMembers?.() || [], []);
-const labelOf = (members, login) => members.find(m => m?.id === login)?.label || (login ? `@${login}` : t("Unknown"));
-const hiddenOf = (api, id) => safe(() => api?.hidden?.("comment", id) || null);
-const heldOf = (api, id) => safe(() => api?.held?.("comment", id) || null);
-const canAdmin = (api, actor) => adminAccess(api, actor).admin;
-const heldStub = (e, rootId) => ({
-  id: e.id, values: { owner: "", parentId: e.parentId || rootId, deleted: false, text: "" },
-  heads: [], conflicts: {}, history: [{ at: e.at || "" }], held: { hold: e.hold, reason: e.reason },
-});
-const dCls = name => (name ? name.split(" ").map(p => (p.startsWith("orbit-") || p.startsWith("is-") ? p : `orbit-discussion-${p}`)).join(" ") : "");
-const dNode = (p, tag, name, opts) => node(p, tag, dCls(name), opts);
-const named = (el, label) => { el.setAttribute("aria-label", label); return el; };
-
-let catalogsReady = false, langReady = false, providerCount = 0;
-const listings = new WeakMap(), providerIds = new WeakMap(), hubs = new WeakMap();
-const relativeFormats = new Map(), fallbackDrafts = new WeakMap(), expiries = new WeakMap();
-
-function prepareLanguage(app) {
-  if (!catalogsReady) { catalogsReady = true; registerCatalogs(catalogsOf()); }
-  if (!langReady) { langReady = true; configureI18n(languageResolver(app, { preferredBy: hostOf() })); }
-}
-
-function sharedListing(api) {
-  const rev = safe(() => (typeof api?.journalRevision === "function" ? api.journalRevision() : null));
-  if (rev == null) return null;
-  const cached = listings.get(api);
-  if (cached?.revision === rev) return cached;
-  const byTopic = new Map();
-  for (const r of api.list("comment") || []) {
-    const tp = commentTopic(r.values), k = `${tp.kind}\0${tp.id}`;
-    (byTopic.get(k) || byTopic.set(k, []).get(k)).push(r);
-  }
-  const entry = { revision: rev, byTopic, counts: new Map() };
-  listings.set(api, entry);
-  return entry;
-}
-
-function topicCount(api, kind, id) {
-  const s = sharedListing(api), k = `${kind}\0${id}`;
-  if (!s) return (api?.list?.("comment") || []).filter(r => { const tp = commentTopic(r.values); return tp.kind === kind && tp.id === id && !r.values.deleted; }).length;
-  if (!s.counts.has(k)) s.counts.set(k, (s.byTopic.get(k) || []).filter(r => !r.values.deleted).length);
-  return s.counts.get(k);
-}
-
-const providerId = api => (!api || typeof api !== "object" ? 0 : providerIds.get(api) || (providerIds.set(api, ++providerCount), providerCount));
-
-function threadHub(app) {
-  const existing = app && typeof app === "object" ? hubs.get(app) : null;
-  if (existing) return existing;
-  const threads = new Set();
-  let refs = [], timer = null;
-  const flush = () => {
-    timer = null;
-    for (const th of [...threads]) {
-      try { th.refresh(); } catch (e) { __orbitUse("orbit-core/runtime/frame.js").reportUncaught(th.root?.ownerDocument?.defaultView, e, "discussion.refresh-failed"); }
-    }
-  };
-  const schedule = () => { if (timer === null && threads.size) timer = setTimeout(flush, 16); };
-  const hub = {
-    add(th) {
-      threads.add(th);
-      if (threads.size === 1 && typeof app?.workspace?.on === "function") refs = eventsOf("thread").map(n => app.workspace.on(n, schedule));
-    },
-    delete(th) {
-      if (!threads.delete(th) || threads.size) return;
-      for (const r of refs) app?.workspace?.offref?.(r);
-      refs = [];
-      if (timer !== null) { clearTimeout(timer); timer = null; }
-    },
-    get size() { return threads.size; },
-    get listeners() { return refs.length; },
-  };
-  if (app && typeof app === "object") hubs.set(app, hub);
-  return hub;
-}
-
-function relativeTime(at, now = Date.now()) {
-  const time = Date.parse(at || "");
-  if (!Number.isFinite(time)) return "";
-  const sec = Math.round((time - now) / 1000), size = Math.abs(sec);
-  if (size < 45) return t("Just now");
-  const [unit, span] = [["year", 31536000], ["month", 2592000], ["week", 604800], ["day", 86400], ["hour", 3600]].find(([, s]) => size >= s) || ["minute", 60];
-  const lang = language();
-  if (!relativeFormats.has(lang)) relativeFormats.set(lang, safe(() => new Intl.RelativeTimeFormat(lang, { numeric: "auto" })));
-  const fmt = relativeFormats.get(lang);
-  return safe(() => (fmt ? fmt.format(Math.round(sec / span), unit) : new Date(time).toLocaleString()), new Date(time).toLocaleString());
-}
-
-function placeInOrder(container, nodes) {
-  const kids = [...container.children];
-  if (kids.length === nodes.length && kids.every((c, i) => c === nodes[i])) return;
-  const wanted = new Set(nodes);
-  for (const c of kids) if (!wanted.has(c)) c.remove();
-  if (typeof container.insertBefore !== "function") { for (const n of nodes) container.appendChild(n); return; }
-  nodes.forEach((n, i) => { const at = container.children[i]; if (at !== n) container.insertBefore(n, at || null); });
-}
-
-const action = (parent, icon, label, onClick, cls = "") => iconAction(parent, icon, label, onClick, `orbit-discussion-action ${cls}`.trim());
-
-function openMenu(btn, entries) {
-  if (typeof Menu !== "function") return null;
-  const menu = new Menu();
-  for (const e of entries) {
-    menu.addItem(item => {
-      item.setTitle(t(e.title));
-      if (e.icon) item.setIcon(e.icon);
-      if (e.warning) item.setWarning?.(true);
-      if (e.disabled) item.setDisabled?.(true);
-      item.onClick(() => { if (!e.disabled) e.action(); });
-    });
-  }
-  const box = btn.getBoundingClientRect?.();
-  if (box) menu.showAtPosition({ x: box.left, y: box.bottom + 4 }, btn.ownerDocument);
-  return menu;
-}
-
-function escapeScope(app, el) {
-  const keymap = app?.keymap;
-  if (typeof Scope !== "function" || typeof keymap?.pushScope !== "function") return () => {};
-  let scope, pushed = false;
-  try { scope = new Scope(app.scope); scope.register([], 'Escape', () => true); } catch { return () => {}; }
-  const pop = () => { if (pushed) { pushed = false; safe(() => keymap.popScope(scope)); } };
-  el.addEventListener("focusin", () => { if (!pushed) safe(() => { keymap.pushScope(scope); pushed = true; }); });
-  el.addEventListener("focusout", e => { if (!e.relatedTarget || !el.contains(e.relatedTarget)) pop(); });
-  return pop;
-}
-
-function settleAt(app, until) {
-  if (!Number.isFinite(until) || typeof app?.workspace?.trigger !== "function") return;
-  const state = expiries.get(app) || (s => (expiries.set(app, s), s))({ times: new Set(), timer: null, next: Infinity });
-  state.times.add(until);
-  const arm = () => {
-    if (state.timer) { clearTimeout(state.timer); state.timer = null; }
-    const now = Date.now();
-    let soonest = Infinity;
-    for (const ts of [...state.times]) {
-      if (ts <= now) state.times.delete(ts);
-      else if (ts < soonest) soonest = ts;
-    }
-    if (!Number.isFinite((state.next = soonest))) return;
-    const timer = setTimeout(() => {
-      if (state.timer === timer) { state.timer = null; state.next = Infinity; }
-      const tNow = Date.now();
-      for (const ts of [...state.times]) if (ts <= tNow + 80) state.times.delete(ts);
-      safe(() => app.workspace.trigger("orbit-comments:changed"));
-      arm();
-    }, Math.max(0, soonest - now) + 80);
-    timer?.unref?.();
-    state.timer = timer;
-  };
-  if (until < state.next) arm();
-}
-
-function excerpt(text, limit = 140) {
-  const clean = String(text || "").replace(/```[\s\S]*?```/g, " ").replace(/!\[\[[^\]]*\]\]|!\[[^\]]*\]\([^)]*\)/g, " ")
-    .replace(/\[\[([^\]|]*)\|([^\]]*)\]\]/g, "$2").replace(/\[\[([^\]]*)\]\]/g, "$1").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/<[^>]+>/g, "").replace(/[*_~`>#$]/g, "").replace(/\s+/g, " ").trim();
-  if (clean.length <= limit) return clean;
-  let end = limit;
-  if (end > 0 && clean.charCodeAt(end - 1) >= 0xd800 && clean.charCodeAt(end - 1) <= 0xdbff) end--;
-  return clean.slice(0, end);
-}
-
-function renderDiscussion(parent, options = {}) {
-  const { app, owner, topicId, sourcePath = "", drafts, notify = () => {}, onToggle = null, initiallyOpen = false, showComposer = false, placeholder = "" } = options;
-  const topicKind = TOPIC_KINDS[options.topicKind];
-  if (!topicKind) throw new Error("Invalid discussion context.");
-  prepareLanguage(app);
-  const draftStore = drafts instanceof Map ? drafts : (fallbackDrafts.get(app) || (s => (app && typeof app === "object" && fallbackDrafts.set(app, s), s))(new Map()));
-  const peek = Number.isInteger(options.peek) && options.peek >= 0 ? options.peek : 1;
-  const pinRoot = options.pinRoot === true;
-  const foldStyle = FOLD_STYLES.includes(options.foldStyle) ? options.foldStyle : "summary";
-  const foldedByDefault = options.collapsed !== false;
-  const key = `${topicKind}:${topicId}`;
-  if (!draftStore.has(key)) draftStore.set(key, { text: "", open: false, parentId: "" });
-  const draft = draftStore.get(key);
-  const touchDraft = () => draftStore.touch?.();
-  const doc = parent.ownerDocument, win = doc.defaultView;
-  const component = owner.addChild(new Component()), hub = threadHub(app);
-
-  const S = {
-    alive: true, busy: false, expanded: Boolean(draft.toggled ? draft.open : draft.open || initiallyOpen),
-    actionError: "", rowError: null, count: 0, ui: null, resizes: null, composer: null, previewPath: "",
-    writableNow: false, staleKind: "", topicBlocked: false, foldKey: "", latestHeads: {},
-    editEditor: null, editForm: null, editError: null, pendingRebuild: false, focusWanted: false,
-    lastEditor: null, watching: false, measureTimer: null, measurePending: false,
-    lastShown: new Map(), confirmBox: null, releaseConfirm: () => {}, focusAfter: null, clamps: [],
-  };
-  const rowStates = new Map(), bodies = new Map(), rows = new Map(), articles = new Map(), undoButtons = new Map(), moreButtons = new Map();
-
-  const provider = () => { const api = serviceOf(app); return api?.version === 1 ? api : null; };
-  const root = node(parent, "section", "orbit-discussion");
-  const toggle = kitBtn(root, { icon: "message-square", variant: "quiet", size: "small" }, "orbit-discussion-toggle");
-  const badge = node(toggle, "span", "orbit-ui-btn-label orbit-discussion-count");
-
-  const release = child => { if (child) component.removeChild(child); };
-  const hasDraftText = () => Boolean((draft.text || "").trim());
-  const openReplies = id => { draft.replies = [...new Set([...(draft.replies || []), id])]; };
-  const resetEdit = id => { if (id && draft.editDrafts) delete draft.editDrafts[id]; draft.editId = draft.editText = draft.editOriginal = ""; };
-  const resetReply = () => { draft.parentId = ""; draft.parentHeads = undefined; };
-  const renderPath = () => safe(() => {
-    const api = provider();
-    return (topicKind === "document" ? api?.comments?.location?.(topicId)?.path : topicKind === "task" ? api?.get("task", topicId)?.source?.path : "") || sourcePath;
-  }, sourcePath);
-  const topicRevision = api => api?.comments?.revision(topicKind, topicId) || {};
-  const reviewedRevision = (api, cap) => {
-    const rev = cap && typeof cap === "object" ? { ...cap } : {};
-    const cur = safe(() => topicRevision(api));
-    if (cur && Object.hasOwn(cur, "expectedSourceHash")) rev.expectedSourceHash = cur.expectedSourceHash;
-    return rev;
-  };
-  const stampTime = (parentEl, at) => {
-    const tm = dNode(parentEl, "time", "time", { raw: relativeTime(at) });
-    tm.dateTime = at;
-    tm.title = new Date(at).toLocaleString(language());
-    return [tm, at];
-  };
-  const showEditor = () => {
-    draft.compose = S.expanded = draft.open = true;
-    S.actionError = "";
-    touchDraft();
-    refresh();
-    ensureComposer()?.layout();
-    S.composer?.focus();
-  };
-
-  function startBtn(parentEl, icon, label, extraCls, onClick) {
-    const btn = kitBtn(parentEl, { label: "", variant: "quiet", size: "small", onClick }, `orbit-discussion-start ${extraCls}`.trim());
-    btn.replaceChildren();
-    setIcon(dNode(btn, "span", "start-icon"), icon);
-    return [btn, node(btn, "span", "", label ? { text: label } : undefined)];
-  }
-
-  function buildShell() {
-    if (S.ui || !S.alive) return;
-    const body = dNode(root, "div", "body");
-    const status = dNode(body, "p", "status", { role: "status" });
-    const fold = dNode(body, "button", "fold", { type: "button", hidden: true });
-    const thread = dNode(body, "div", "thread");
-    const empty = dNode(body, "p", "empty", { text: "No comments yet.", hidden: true });
-    const [start, startLabel] = startBtn(body, "message-square-plus", "", "", () => showEditor());
-    const [closeAll] = startBtn(body, "check-circle-2", "Resolve discussion", "orbit-discussion-close", () => closeDiscussion());
-    closeAll.hidden = true;
-    closeAll.title = t("You are in charge of this item: mark the whole discussion as resolved, also while others' conversations are open. Any newer comment reopens it.");
-    const slot = dNode(body, "div", "compose-slot");
-    const editorBox = dNode(slot, "div", "editor");
-    const editorAvatar = dNode(editorBox, "div", "avatar");
-    const edMain = dNode(editorBox, "div", "editor-main");
-    const context = dNode(edMain, "div", "context");
-    const contextText = node(context, "span", "");
-    action(context, "x", "Cancel reply", () => { resetReply(); touchDraft(); refresh(); S.composer?.focus(); });
-    const stale = dNode(edMain, "div", "stale", { role: "status" });
-    const staleText = node(stale, "span", "");
-    const review = kitBtn(stale, { label: t("Review latest topic (keep draft)"), variant: "quiet", size: "small", onClick: reviewLatest }, "orbit-discussion-review");
-    const composerSlot = dNode(edMain, "div", "composer");
-    const footer = dNode(edMain, "div", "submit");
-    dNode(footer, "span", "hint", { raw: SUBMIT_SHORTCUT });
-    kitBtn(footer, { label: t("Cancel"), variant: "quiet", size: "small", onClick: () => cancelCompose() }, "orbit-discussion-cancel");
-    const post = named(kitBtn(footer, { label: t("Send"), variant: "primary", size: "small", onClick: submit }, "orbit-discussion-post"), t("Send ({shortcut})", { shortcut: SUBMIT_SHORTCUT }));
-    const error = dNode(edMain, "p", "error", { role: "alert" });
-    S.ui = { body, status, fold, thread, empty, start, startLabel, closeAll, slot, editorBox, editorAvatar, context, contextText, stale, staleText, review, composerSlot, post, error };
-    S.previewPath = renderPath();
-    S.resizes = win?.ResizeObserver ? new win.ResizeObserver(() => scheduleMeasure()) : null;
-    fold.addEventListener("click", () => { draft.folded = !isFolded(); refresh(); });
-    root.addEventListener("focusin", e => {
-      const ed = [S.composer, S.editEditor].find(x => x?.el.contains(e.target));
-      if (ed) { S.focusWanted = true; S.lastEditor = ed; watch(true); }
-    });
-    root.addEventListener("focusout", e => {
-      if (e.relatedTarget && !root.contains(e.relatedTarget)) { S.focusWanted = false; watch(false); }
-      if (S.pendingRebuild) setTimeout(() => { if (S.alive && S.pendingRebuild) refresh(); }, 0);
-    });
-  }
-
-  function ensureComposer() {
-    if (S.composer || !S.alive || !S.ui) return S.composer;
-    return (S.composer = createLiveEditor(app, S.ui.composerSlot, {
-      owner: component, value: draft.text || "", sourcePath: renderPath,
-      placeholder: placeholder || t("Comment\u2026 (Markdown and math supported)"),
-      className: "orbit-discussion-live", inputClass: "orbit-discussion-input", previewClass: "orbit-discussion-preview",
-      onChange: text => {
-        if (!draft.text) { draft.actor = provider()?.getActor(); draft.topicRevision = safe(() => topicRevision(provider())); }
-        draft.text = text;
-        touchDraft();
-        updateComposer();
-      },
-      onSubmit: () => submit(),
-      onEscape: () => cancelCompose(),
-    }));
-  }
-
-  const records = api => {
-    const s = sharedListing(api);
-    return s ? [...(s.byTopic.get(`${topicKind}\0${topicId}`) || [])] : (api?.list("comment") || []).filter(r => {
-      const tp = commentTopic(r.values);
-      return tp.kind === topicKind && tp.id === topicId;
-    });
-  };
-  const isArchived = api => safe(() => {
-    const r = topicKind === "decision" ? api?.get("decision", topicId) : null;
-    return Boolean(r?.archived || (r && boundDecision(app, r)));
-  }, false);
-  const noErrors = api => !(typeof api.errors === "function" ? api.errors() : []).length && !(api.workspace?.diagnostics || []).length;
-  const available = api => {
-    if (topicKind === "document") return Boolean(api?.comments?.canWrite(topicKind, topicId));
-    const target = api?.get(topicKind, topicId);
-    return Boolean(allows("edit", target, api?.getActor()) && !target?.archived && !(topicKind === "decision" && target && boundDecision(app, target)) && noErrors(api));
-  };
-  const healthyLifecycle = api => Boolean(api && !isArchived(api) && noErrors(api) && !(topicKind === "document" && typeof api.comments?.healthy === "function" && !api.comments.healthy()));
-  const canWriteLifecycle = api => {
-    if (available(api)) return true;
-    if (topicKind !== "document" || !healthyLifecycle(api)) return false;
-    const r = api.get("comment", topicId), actor = api.getActor?.();
-    return Boolean(r && !conflicted(r) && actor && (r.values?.owner === actor || canAdmin(api, actor)));
-  };
-  const resolvedTopic = api => topicKind === "document" && Boolean(api?.get("comment", topicId)?.values.resolved);
-
-  function closeTargets(api, list = records(api)) {
-    if (topicKind === "document" || typeof api?.comments?.resolve !== "function" || typeof api?.comments?.add !== "function") return null;
-    const actor = api.getActor?.();
-    if (!actor) return null;
-    const st = topicState(topicKind, api.get(topicKind, topicId), list, { admins: adminsOf(api) });
-    if (st.resolved || st.closedBy || !st.responsible.includes(actor)) return null;
-    const open = st.roots.filter(x => !x.resolved), own = open.filter(x => x.owner === actor);
-    if (!open.length || own.length === open.length) return null;
-    const latest = list.filter(r => !r.values.deleted && !conflicted(r)).sort((a, b) => createdAt(a).localeCompare(createdAt(b))).at(-1);
-    return { own, note: !(latest && !latest.values.parentId && own.some(x => x.id === latest.id)) };
-  }
-
-  function closeDiscussion() {
-    void write(async live => {
-      const targets = closeTargets(live);
-      if (!targets) return;
-      const revNow = () => safe(() => topicRevision(live), {});
-      for (const item of targets.own) await live.comments.resolve(item.id, true, { ...revNow(), expectedHeads: live.get("comment", item.id)?.heads || item.heads });
-      if (!targets.note) return;
-      const added = await live.comments.add({ topicKind, topicId, text: t("Marked this discussion as resolved."), ...revNow() });
-      const written = added?.id ? live.get("comment", added.id) || added : null;
-      if (written) await live.comments.resolve(written.id, true, { ...revNow(), expectedHeads: written.heads || [] });
-    }, "", { control: S.ui.closeAll });
-  }
-
-  function staleState(api) {
-    if (!hasDraftText() || !api) return "";
-    if (Object.hasOwn(draft, "actor") && draft.actor !== api.getActor()) return "actor";
-    const cur = safe(() => topicRevision(api));
-    if (!cur) return "";
-    if (!draft.topicRevision || !sameHeads(draft.topicRevision.expectedTopicHeads, cur.expectedTopicHeads)) return "topic";
-    const target = draft.parentId && records(api).find(r => r.id === draft.parentId);
-    return target && draft.parentHeads && revision(target) !== JSON.stringify(draft.parentHeads) ? "topic" : "";
-  }
-
-  const failureText = (err, row) => {
-    const msg = err instanceof Error ? err.message : "";
-    return knownMessage(msg)
-      ? t(msg, err?.values && typeof err.values === "object" ? err.values : {})
-      : t(row ? "The action failed. Refresh and try again." : "Could not save the comment. Your draft is kept. Review the topic and diagnostics before retrying.");
-  };
-
-  async function verifyLive(check, expectedActor = null, requireAlive = true) {
-    const api = provider();
-    const actor = api?.getActor();
-    if (!api || !check(api)) throw new Error(UNAVAILABLE);
-    if (expectedActor && expectedActor !== actor) throw new Error(ID_CHANGED);
-    await api.refresh();
-    if ((requireAlive && !S.alive) || provider() !== api || api.getActor() !== actor) throw new Error(ID_CHANGED);
-    if (!check(api)) throw new Error(UNAVAILABLE);
-    return { api, actor };
-  }
-
-  async function write(cb, row = "", { topic = true, lifecycle = false, control = null } = {}) {
-    if (S.busy || !S.alive) return false;
-    S.actionError = "";
-    S.rowError = null;
-    S.busy = true;
-    refresh();
-    const check = api => (topic ? (lifecycle ? canWriteLifecycle(api) : available(api)) : healthyLifecycle(api));
-    const running = verifyLive(check).then(({ api, actor }) => cb(api, actor));
-    if (control?.isConnected) loadingKit().runBusy(control, () => running).catch(() => {});
-    try { await running; notify(); return true; }
-    catch (err) {
-      const msg = failureText(err, Boolean(row));
-      if (row) S.rowError = { id: row, message: msg };
-      else S.actionError = msg;
-      return false;
-    } finally { S.busy = false; if (S.alive) refresh(); }
-  }
-
-  const knownIds = () => new Set(records(provider()).map(r => r.id));
-  const pendingPosts = () => (Array.isArray(draft.pendingPosts) ? draft.pendingPosts : (draft.pendingPosts = []));
-  const dropPost = e => { draft.pendingPosts = pendingPosts().filter(x => x !== e); };
-
-  function submit() {
-    if (!S.alive || !S.ui) return;
-    updateComposer();
-    if (S.ui.post.disabled) return;
-    const text = draft.text || "", parentId = draft.parentId || "";
-    if (!text.trim()) return;
-    const actor = safe(() => (Object.hasOwn(draft, "actor") ? draft.actor : provider()?.getActor?.() || ""), "");
-    const entry = {
-      token: newId(), text, parentId, parentHeads: draft.parentHeads ? [...draft.parentHeads] : undefined,
-      topicRevision: draft.topicRevision ? { ...draft.topicRevision } : null,
-      actor, at: new Date().toISOString(), state: "pending", known: knownIds(), recordId: "", message: "",
-    };
-    pendingPosts().push(entry);
-    draft.text = "";
-    S.composer?.setValue("");
-    resetReply();
-    draft.compose = S.focusWanted = false;
-    S.composer?.release?.();
-    S.actionError = "";
-    touchDraft();
-    refresh();
-    setTimeout(() => {
-      if (S.alive && S.ui && !S.ui.start.hidden && !S.ui.body.hidden && (doc.activeElement === doc.body || !doc.activeElement)) S.ui.start.focus?.({ preventScroll: true });
-    }, 0);
-    void sendPost(entry);
-  }
-
-  async function sendPost(entry) {
-    try {
-      const { api } = await verifyLive(available, entry.actor || null, false);
-      if (entry.parentId) {
-        const p = records(api).find(r => r.id === entry.parentId);
-        if (!p || conflicted(p) || p.values.deleted) throw new Error("The reply target is unavailable or conflicted. Your draft is kept.");
-      }
-      const rev = api.comments ? reviewedRevision(api, entry.topicRevision) : null;
-      const res = api.comments
-        ? await api.comments.add({
-          topicKind, topicId, parentId: entry.parentId || (topicKind === "document" ? topicId : ""), text: entry.text, ...rev,
-          expectedParentHeads: entry.parentHeads || (topicKind === "document" ? rev.expectedTopicHeads : undefined),
-        })
-        : await api.mutate("comment", newId(), {
-          taskId: topicKind === "task" ? topicId : "", decisionId: topicKind === "decision" ? topicId : "",
-          parentId: entry.parentId, text: entry.text, deleted: false,
-        });
-      entry.state = "sent";
-      entry.recordId = typeof res?.id === "string" ? res.id : entry.recordId;
-      entry.sentAt = Date.now();
-      notify();
-    } catch (err) {
-      if (entry.recordId) { entry.state = "sent"; entry.sentAt = Date.now(); return; }
-      entry.state = "failed";
-      entry.message = failureText(err, false);
-      if (!hasDraftText()) restorePost(entry);
-    } finally { if (S.alive) refresh(); }
-  }
-
-  function restorePost(e) {
-    dropPost(e);
-    Object.assign(draft, { text: e.text, parentId: e.parentId, parentHeads: e.parentHeads ? [...e.parentHeads] : undefined, compose: true, open: true });
-    if (e.topicRevision) draft.topicRevision = e.topicRevision;
-    if (e.actor) draft.actor = e.actor;
-    S.expanded = true;
-    S.actionError = e.message;
-    touchDraft();
-    if (S.alive && S.composer && !String(S.composer.getValue() || "").trim()) S.composer.setValue(e.text);
-  }
-
-  const retryPost = e => { e.state = "pending"; e.message = ""; e.known = knownIds(); refresh(); return sendPost(e); };
-
-  function editFailedPost(e) {
-    dropPost(e);
-    const cur = draft.text || "";
-    draft.text = cur.trim() ? `${e.text}\n\n${cur}` : e.text;
-    if (!draft.parentId && e.parentId && records(provider()).some(r => r.id === e.parentId && !r.values.deleted)) {
-      draft.parentId = e.parentId;
-      draft.parentHeads = e.parentHeads;
-    }
-    if (!cur.trim() && e.topicRevision) draft.topicRevision = e.topicRevision;
-    showEditor();
-  }
-
-  function settlePosts(list) {
-    const ids = new Set(list.map(r => r.id)), now = Date.now();
-    draft.pendingPosts = pendingPosts().filter(e => {
-      if (e.state === "failed") return true;
-      const landed = (e.recordId && ids.has(e.recordId) && e.recordId)
-        || list.find(r => !e.known?.has(r.id) && r.values.owner === e.actor && (r.values.text || "") === e.text
-          && (r.values.parentId || "") === (e.parentId || (topicKind === "document" ? topicId : "")))?.id;
-      if (landed) {
-        e.recordId = landed;
-        const shown = bodies.get(`pending:${e.token}`);
-        if (shown && shown.text === e.text && !bodies.has(landed)) { bodies.delete(`pending:${e.token}`); shown.id = landed; bodies.set(landed, shown); }
-        return false;
-      }
-      return !(e.state === "sent" && now - (e.sentAt || 0) > 15000);
-    });
-  }
-
-  function reviewLatest() {
-    try {
-      const api = provider();
-      if (!available(api)) throw new Error();
-      const p = draft.parentId && records(api).find(r => r.id === draft.parentId);
-      if (draft.parentId && (!p || conflicted(p))) throw new Error();
-      Object.assign(draft, { topicRevision: topicRevision(api), actor: api.getActor(), parentHeads: p ? [...p.heads] : undefined });
-      S.actionError = "";
-      touchDraft();
-    } catch { S.actionError = t(UNAVAILABLE); }
-    refresh();
-  }
-
-  const startReply = r => { draft.parentId = r.id; draft.parentHeads = r.heads ? [...r.heads] : undefined; showEditor(); };
-
-  function cancelCompose() {
-    if (showComposer && !draft.parentId) {
-      setOpen(false);
-      if (toggle.isConnected !== false && !toggle.hidden) toggle.focus?.({ preventScroll: true });
-      return;
-    }
-    draft.compose = S.focusWanted = false;
-    resetReply();
-    S.actionError = "";
-    S.composer?.release?.();
-    touchDraft();
-    refresh();
-    if (S.ui?.start && !S.ui.start.hidden) S.ui.start.focus?.({ preventScroll: true });
-  }
-
-  function placeComposer() {
-    if (!S.ui) return;
-    const target = (draft.parentId && rows.get(draft.parentId)) || S.ui.slot;
-    if (S.ui.editorBox.parentNode === target) return;
-    const focused = Boolean(S.composer?.hasFocus());
-    moveNode(target, S.ui.editorBox);
-    if (focused && !S.composer.hasFocus()) S.composer.focus();
-  }
-
-  const formKeyOf = id => `${draft.editId === id ? "edit" : ""}:${draft.confirm?.id === id ? "confirm" : ""}:${draft.parentId === id ? "reply" : ""}`;
-
-  function rowFrozen(st) {
-    if (!st?.el || st.formKey !== formKeyOf(st.id)) return false;
-    const active = doc.activeElement;
-    if (st.edit && draft.editId === st.id && S.editForm === st.edit.form && S.editForm.isConnected !== false) return true;
-    if (st.confirm && draft.confirm?.id === st.id && st.confirm.contains(active)) return true;
-    return Boolean(st.main && draft.parentId === st.id && st.main.contains(S.ui.editorBox)
-      && (S.ui.editorBox.contains(active) || S.composer?.hasFocus() || S.composer?.composing || (draft.text || "").trim()));
-  }
-
-  function editComment(state, record, base) {
-    const form = S.editForm = dNode(state.main, "div", "edit");
-    const formOwner = component.addChild(new Component());
-    const conflictFields = Object.keys(record.conflicts || {}), supported = conflictFields.every(f => f === "text" || f === "deleted");
-    const cancelEdit = () => { resetEdit(record.id); S.actionError = ""; refresh(); };
-    const save = () => {
-      if (saveBtn.disabled) return;
-      void write(async (live, actor) => {
-        const cur = live.get("comment", record.id);
-        if (!cur || cur.values.owner !== actor) throw new Error(wordingOf("owner-only-edit"));
-        if (revision(cur) !== draft.editHeads) throw new Error("Comment changed. Keep your draft and reopen editing to review the latest version.");
-        if (!supported || (conflictFields.length && !draft.resolve)) throw new Error("Confirm every comment conflict before saving.");
-        const saved = draft.editText;
-        if (!saved?.trim()) throw new Error("Enter comment text.");
-        if (draft.editActor && actor !== draft.editActor) throw new Error(ID_CHANGED);
-        const opts = { ...reviewedRevision(live, draft.editContext), expectedHeads: cur.heads, resolve: conflictFields.length > 0 };
-        if (live.comments) await live.comments.edit(cur.id, { text: saved, deleted: false }, opts);
-        else await live.mutate("comment", cur.id, { text: saved, deleted: false }, opts);
-        if (draft.editText === saved) resetEdit(record.id);
-      }, "", { control: saveBtn });
-    };
-    S.editEditor = createLiveEditor(app, form, {
-      owner: formOwner, value: draft.editText || "", sourcePath: renderPath,
-      className: "orbit-discussion-live", inputClass: "orbit-discussion-input", previewClass: "orbit-discussion-preview",
-      onChange: text => {
-        draft.editText = text;
-        draft.editDrafts ||= {};
-        if (text !== (draft.editOriginal ?? "")) draft.editDrafts[record.id] = text;
-        else delete draft.editDrafts[record.id];
-      },
-      onSubmit: save, onEscape: cancelEdit,
-    });
-    if (conflictFields.length) {
-      dNode(form, "p", "note", "Review every version, then explicitly resolve with your text. History is retained.");
-      for (const c of record.conflicts.text || []) void liveMarkdown(app, formOwner, dNode(form, "div", "version orbit-ui-markdown"), renderPath).update(c.value);
-      const label = dNode(form, "label", "note");
-      const cb = node(label, "input", "", { type: "checkbox" });
-      cb.checked = Boolean(draft.resolve);
-      node(label, "span", "", "Resolve all comment conflicts with my text");
-      cb.addEventListener("change", () => { draft.resolve = cb.checked; });
-    }
-    const btns = dNode(form, "div", "submit");
-    kitBtn(btns, { label: t("Cancel"), variant: "quiet", size: "small", onClick: cancelEdit });
-    const saveBtn = kitBtn(btns, { label: t("Save comment"), variant: "primary", size: "small", onClick: save });
-    state.controls.push([saveBtn, !base.writable || !supported || record.values.owner !== base.actor]);
-    S.editError = dNode(form, "p", "error", { role: "alert" });
-    state.edit = { form, editor: S.editEditor, error: S.editError, owner: formOwner };
-  }
-
-  function reactions(state, tools, record, base) {
-    const { api, actor } = base, summary = api.comments.reactions(record.id), own = api.get("reaction", `${record.id}--${actor}`);
-    const blocked = !base.writable || conflicted(own), pills = dNode(state.main, "div", "reactions");
-    const react = (val, ctrl, resolve = false) => () => {
-      void write(async live => {
-        if (live.getActor() !== actor) throw new Error(ID_CHANGED);
-        await live.comments.react(record.id, !resolve && summary.own === val ? "neutral" : val, {
-          ...reviewedRevision(live, S.latestHeads), expectedCommentHeads: record.heads, expectedHeads: own?.heads || [], ...(resolve ? { resolve: true } : {}),
-        });
-      }, record.id, { control: ctrl() });
-    };
-    for (const [val, icon, label] of [["like", "thumbs-up", "Like"], ["dislike", "thumbs-down", "Dislike"]]) {
-      if (tools) {
-        let q = null;
-        q = action(tools, icon, label, react(val, () => q), "orbit-comment-reaction");
-        q.setAttribute("aria-pressed", String(summary.own === val));
-        state.controls.push([q, blocked]);
-      }
-      if (!summary[val]) continue;
-      let pill = null;
-      pill = kitBtn(pills, {
-        icon, label: String(summary[val]), size: "small", tooltip: `${t(label)} \u00b7 ${summary[val]}`,
-        pressed: summary.own === val, disabled: S.busy || blocked, onClick: react(val, () => pill),
-      }, "orbit-discussion-reaction");
-      pill.classList.toggle("is-own", summary.own === val);
-      state.controls.push([pill, blocked]);
-    }
-    if (!pills.children.length) pills.remove();
-    if (!conflicted(own) || !tools) return;
-    const box = dNode(state.el, "div", "note");
-    node(box, "span", "", "Your reaction conflicts. Review it before replacing or withdrawing it.");
-    for (const v of own.conflicts.value || []) node(box, "span", "", { raw: `${t(v.value === "like" ? "Like" : v.value === "dislike" ? "Dislike" : "Withdraw reaction")} \u00b7 ${v.at || ""}` });
-    for (const [val, lbl] of [["like", "Resolve as Like"], ["dislike", "Resolve as Dislike"], ["neutral", "Withdraw reaction"]]) {
-      let btn = null;
-      btn = kitBtn(box, { label: t(lbl), size: "small", onClick: react(val, () => btn, true) });
-      state.controls.push([btn, !base.writable]);
-    }
-  }
-
-  const reactionKey = (api, r, actor) => {
-    if (!api?.comments?.react || conflicted(r)) return null;
-    const o = api.get("reaction", `${r.id}--${actor}`);
-    return [api.comments.reactions(r.id), o?.heads || [], Object.keys(o?.conflicts || {}), o?.conflicts?.value || null];
-  };
-
-  async function setDeleted(live, actor, id, deleted, topicHeads) {
-    const cur = live.get("comment", id);
-    if (!cur) throw new Error("This item no longer exists. Refresh to see the current list.");
-    if (cur.values.owner !== actor && !canAdmin(live, actor)) throw new Error(wordingOf(deleted ? "owner-only-delete" : "owner-only-edit"));
-    const opts = { ...topicHeads, expectedHeads: cur.heads };
-    if (live.comments?.edit) await live.comments.edit(id, { deleted }, opts);
-    else await live.mutate("comment", id, { deleted }, opts);
-  }
-
-  function softDelete(record) {
-    void write(async (live, actor) => {
-      const cur = live.get("comment", record.id);
-      if (cur && revision(cur) !== revision(record)) throw new Error("Comment changed. Review it before deleting.");
-      await setDeleted(live, actor, record.id, true, reviewedRevision(live, S.latestHeads));
-      if (draft.parentId === record.id) resetReply();
-      if (draft.editId === record.id) resetEdit(record.id);
-      else if (draft.editDrafts) delete draft.editDrafts[record.id];
-    }, record.id, { lifecycle: true }).then(done => { if (done) settleFocus("undo", record.id); });
-  }
-
-  function restoreComment(record, mode, control) {
-    void write(async (live, actor) => {
-      if (mode !== "receipt") return setDeleted(live, actor, record.id, false, safe(() => topicRevision(live), {}));
-      const h = hiddenOf(live, record.id);
-      if (!h) throw new Error("This deletion no longer exists. Refresh to see the current list.");
-      if (h.actor !== actor && !canAdmin(live, actor)) throw new Error(wordingOf("deleter-only-restore"));
-      if (typeof live.comments?.undo === "function") await live.comments.undo(record.id);
-      else if (typeof live.restore === "function") await live.restore(h.receipt);
-      else throw new Error("Update Orbit Identity to delete comments.");
-    }, record.id, { topic: mode !== "receipt", lifecycle: mode !== "receipt", control }).then(done => { if (done) settleFocus("more", record.id); });
-  }
-
-  function purgeComment(record, control) {
-    void write(async (live, actor) => {
-      const cur = live.get("comment", record.id);
-      if (!cur || (cur.values.owner !== actor && !canAdmin(live, actor))) throw new Error(wordingOf("owner-only-delete"));
-      if (revision(cur) !== revision(record)) throw new Error("Comment changed. Review it before deleting.");
-      if (typeof live.comments?.remove === "function") await live.comments.remove(cur.id, { expectedHeads: cur.heads });
-      else if (typeof live.purge === "function") await live.purge("comment", cur.id, { expectedHeads: cur.heads });
-      else throw new Error("Update Orbit Identity to delete comments.");
-      draft.confirm = null;
-      if (draft.parentId && !live.get("comment", draft.parentId)) resetReply();
-      if (draft.editId && !live.get("comment", draft.editId)) resetEdit(draft.editId);
-    }, record.id, { topic: false, control }).then(done => { if (done) settleFocus("undo", record.id); });
-  }
-
-  function applyFocus() {
-    const target = S.focusAfter;
-    S.focusAfter = null;
-    if (!target || !S.alive) return;
-    const el = target.kind === "undo" ? undoButtons.get(target.id)
-      : target.kind === "confirm" ? S.confirmBox?.querySelector?.(".orbit-discussion-confirm-cancel")
-        : target.kind === "more" ? moreButtons.get(target.id) : null;
-    safe(() => (el && el.isConnected !== false ? el : S.ui?.start && !S.ui.start.hidden && !S.ui.body.hidden ? S.ui.start : toggle).focus?.({ preventScroll: true }));
-  }
-  const settleFocus = (kind, id) => { S.focusAfter = { kind, id }; if (S.alive) applyFocus(); };
-  const openConfirm = r => { draft.confirm = { id: r.id }; S.rowError = null; refresh(); settleFocus("confirm"); };
-  const closeConfirm = id => { draft.confirm = null; refresh(); settleFocus("more", id); };
-
-  function confirmPanel(state, record, replies) {
-    const q = replies ? t(replies === 1 ? "Delete this comment and its reply?" : "Delete this comment and its {count} replies?", { count: replies }) : t("Delete this comment?");
-    const box = named(dNode(state.main, "div", "confirm", { role: "group" }), q);
-    dNode(box, "p", "confirm-title", { raw: q });
-    dNode(box, "p", "confirm-text", wordingOf(replies ? "purge-many" : "purge-one"));
-    const btns = dNode(box, "div", "submit");
-    kitBtn(btns, { label: t("Cancel"), variant: "quiet", size: "small", onClick: () => closeConfirm(record.id) }, "orbit-discussion-confirm-cancel");
-    let remove = null;
-    remove = kitBtn(btns, { label: t("Delete permanently"), variant: "danger", size: "small", onClick: () => purgeComment(record, remove) }, "orbit-discussion-confirm-delete");
-    state.controls.push([remove, false]);
-    box.addEventListener("keydown", e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation?.(); closeConfirm(record.id); } });
-    S.releaseConfirm();
-    S.releaseConfirm = escapeScope(app, box);
-    state.confirm = box;
-  }
-
-  function measure(list) {
-    if (!S.alive) return;
-    const live = list.filter(([el]) => el.isConnected), open = ([, , id]) => (draft.unclamped || []).includes(id);
-    S.measurePending = live.length < list.length;
-    for (const c of live) { c[0].classList.add("orbit-ui-clamp"); c[0].classList.toggle("is-expanded", open(c)); }
-    const sizes = live.map(c => (open(c) ? null : { cap: safe(() => parseFloat(win?.getComputedStyle?.(c[0]).maxHeight), NaN), h: c[0].clientHeight || 0, s: c[0].scrollHeight || 0 }));
-    live.forEach(([el, more], i) => {
-      const sz = sizes[i], unfolded = !sz;
-      if (sz) el.classList.toggle("orbit-ui-clamp", Number.isFinite(sz.cap) && sz.h >= sz.cap - 1 && sz.s - sz.h > 2);
-      more.hidden = !unfolded && !el.classList.contains("orbit-ui-clamp");
-      relabel(more, t(unfolded ? "Show less" : "Show more"));
-      more.setAttribute("aria-expanded", String(unfolded));
-    });
-  }
-  const scheduleMeasure = () => { if (S.measureTimer === null && S.alive) S.measureTimer = setTimeout(() => { S.measureTimer = null; measure(S.clamps); }, 30); };
-  const isFolded = () => foldStyle !== "none" && (draft.folded ?? foldedByDefault);
-
-  function renderFold(folded, order, api, members) {
-    const byTime = [...order].sort((a, b) => createdAt(a.record).localeCompare(createdAt(b.record)));
-    const people = folded ? [...new Set([...byTime].reverse().map(e => e.record.values.owner).filter(Boolean))].slice(0, 3) : [];
-    const last = createdAt(byTime.at(-1)?.record);
-    const sig = JSON.stringify([foldStyle, folded, order.length, people, people.map(l => labelOf(members, l)), folded ? excerpt(order[0]?.record.values.text) : "", folded ? last : "", language()]);
-    if (sig === S.foldKey) return;
-    S.foldKey = sig;
-    S.ui.fold.orbitTime = null;
-    S.ui.fold.replaceChildren();
-    S.ui.fold.className = `orbit-discussion-fold is-${foldStyle}${foldStyle === "link" ? " orbit-ui-btn mod-link mod-small" : ""}`;
-    S.ui.fold.setAttribute("aria-expanded", String(!folded));
-    if (foldStyle === "link") { node(S.ui.fold, "span", "orbit-ui-btn-label", { raw: folded ? t("Show all {count} comments", { count: order.length }) : t("Show less") }); return; }
-    setIcon(dNode(S.ui.fold, "span", "fold-icon"), folded ? "chevron-right" : "chevron-down");
-    const line = dNode(S.ui.fold, "span", "fold-main");
-    if (folded) { const av = dNode(line, "span", "people"); for (const l of people) safe(() => api?.renderPerson?.(av, l, { members })); }
-    dNode(line, "span", "fold-count", { raw: t("{count} comments", { count: order.length }) });
-    if (!folded) return;
-    dNode(line, "span", "excerpt", { raw: excerpt(order[0]?.record.values.text) });
-    if (Number.isFinite(Date.parse(last))) S.ui.fold.orbitTime = stampTime(line, last);
-  }
-
-  function pendingUndo(api, list) {
-    const actor = api?.getActor?.(), now = Date.now(), undo = new Map(), present = new Set(list.map(r => r.id)), ghosts = [];
-    for (const r of list) { const f = recentDeletion(r, null, actor, now); if (f) undo.set(r.id, f); }
-    for (const [id, prev] of S.lastShown) {
-      if (present.has(id)) continue;
-      const f = recentDeletion(null, hiddenOf(api, id), actor, now);
-      if (!f) continue;
-      const p = S.lastShown.get(prev.values.parentId);
-      if (p && !present.has(p.id) && hiddenOf(api, p.id)?.receipt === f.receipt) continue;
-      undo.set(id, f);
-      ghosts.push(prev.purged ? prev : { ...prev, purged: true });
-    }
-    for (const f of undo.values()) settleAt(app, f.until);
-    return { undo, ghosts };
-  }
-
-  const pendingRecords = actor => pendingPosts().filter(e => !e.recordId || e.state === "failed").map(e => ({
-    id: `pending:${e.token}`, heads: [], conflicts: {}, history: [{ at: e.at }], pending: e,
-    values: { owner: e.actor || actor || "", parentId: e.parentId || (topicKind === "document" ? topicId : ""), text: e.text, deleted: false },
-  }));
-  const heldEntries = api => safe(() => api?.comments?.heldIn?.(topicKind, topicId) || [], []);
-
-  function threadLayout(api, list, base) {
-    const { undo, ghosts } = pendingUndo(api, list);
-    const all = [...list, ...ghosts, ...pendingRecords(base.actor)], byId = new Map(all.map(r => [r.id, r]));
-    const addStub = s => { if (!byId.has(s.id)) { byId.set(s.id, s); all.push(s); } };
-    for (const e of heldEntries(api)) addStub(heldStub(e, topicKind === "document" && e.id !== topicId ? topicId : ""));
-    for (const r of [...all]) {
-      const pid = r.values.parentId;
-      if (!pid || byId.has(pid) || conflicted(r)) continue;
-      const held = heldOf(api, pid);
-      if (held) addStub(heldStub({ id: pid, hold: held.hold, reason: held.reason, at: createdAt(r) }, ""));
-      else if (hiddenOf(api, pid)) addStub({ id: pid, values: { owner: "", parentId: "", deleted: true }, heads: [], conflicts: {}, history: [{ at: createdAt(r) }], receiptHidden: true });
-    }
-    all.sort((a, b) => createdAt(a).localeCompare(createdAt(b)));
-    const kids = new Map();
-    for (const r of all) {
-      const p = !conflicted(r) && byId.has(r.values.parentId) && r.values.parentId !== r.id ? r.values.parentId : "";
-      (kids.get(p) || kids.set(p, []).get(p)).push(r);
-    }
-    const kindOf = r => (r.held ? "held" : r.pending ? "pending" : undo.has(r.id) ? "undo" : r.receiptHidden ? "hidden" : r.values.deleted ? "deleted" : "live");
-    const visible = new Set(), visited = new Set(), order = [], seen = new Set();
-    const markVis = r => {
-      if (visited.has(r.id)) return visible.has(r.id);
-      visited.add(r.id);
-      let ok = ["live", "undo", "pending", "held"].includes(kindOf(r));
-      for (const c of kids.get(r.id) || []) if (markVis(c)) ok = true;
-      if (ok) visible.add(r.id);
-      return ok;
-    };
-    for (const r of all) markVis(r);
-    const walk = (r, d, pr) => {
-      if (seen.has(r.id)) return;
-      seen.add(r.id);
-      if (!visible.has(r.id)) return;
-      order.push({ record: r, depth: d, parentRecord: pr, kind: kindOf(r) });
-      for (const c of kids.get(r.id) || []) walk(c, d + 1, r);
-    };
-    for (const r of kids.get("") || []) walk(r, 0, null);
-    for (const r of all) if (!seen.has(r.id)) walk(r, 0, null);
-    const live = order.filter(e => e.kind === "live" || e.kind === "held");
-    const pinned = new Set([draft.parentId, draft.editId, draft.confirm?.id].filter(Boolean));
-    const latest = new Set(live.map((e, i) => [e, i]).sort(([a, i], [b, j]) => createdAt(b.record).localeCompare(createdAt(a.record)) || j - i).slice(0, peek).map(([e]) => e.record.id));
-    if (pinRoot) { const first = live.find(e => e.depth === 0); if (first) latest.add(first.record.id); }
-    const foldable = foldStyle !== "none" && live.length > Math.max(peek, 1);
-    const foldedNow = foldable && isFolded() && order.every(e => !pinned.has(e.record.id) || latest.has(e.record.id));
-    const rootId = live.find(e => e.depth === 0)?.record.id || "";
-    const earlier = pinRoot && foldedNow ? live.filter(e => !latest.has(e.record.id)).length : 0;
-    const hiddenReplies = new Set(), moreAfter = new Map();
-    for (let i = 0; i < order.length;) {
-      let j = i + 1;
-      while (j < order.length && order[j].depth > 0) j++;
-      const replies = order.slice(i + 1, j), mid = replies.slice(1, -1).filter(e => e.kind !== "undo" && e.kind !== "pending"), rid = order[i].record.id;
-      if (!foldedNow && replies.length > 2 && mid.length && !(draft.replies || []).includes(rid) && !mid.some(e => pinned.has(e.record.id))) {
-        for (const e of mid) hiddenReplies.add(e.record.id);
-        moreAfter.set(replies[0].record.id, { root: rid, count: mid.length });
-      }
-      i = j;
-    }
-    const liveReplies = r => {
-      if (topicKind === "document" && r.id === topicId) return list.filter(x => x.id !== r.id && !x.values.deleted && !conflicted(x)).length;
-      const cnt = new Set([r.id]);
-      const sum = x => (kids.get(x.id) || []).reduce((n, c) => (cnt.has(c.id) ? n : (cnt.add(c.id), n + (kindOf(c) === "live" ? 1 : 0) + sum(c))), 0);
-      return sum(r);
-    };
-    const ancestry = r => {
-      let o = r, cut = false;
-      for (const w = new Set([r.id]); o?.values.parentId && byId.has(o.values.parentId);) {
-        const pr = byId.get(o.values.parentId);
-        if (pr?.receiptHidden || pr?.purged) cut = true;
-        if (!pr || w.has(pr.id)) break;
-        w.add(pr.id);
-        o = pr;
-      }
-      return { origin: o, cut };
-    };
-    const docRoot = topicKind === "document" ? byId.get(topicId) || api?.get?.("comment", topicId) : null;
-    const lifecycleAllowed = base.writable || (topicKind === "document" && base.canHealthy && Boolean(docRoot) && !docRoot.receiptHidden && (docRoot.values?.owner === base.actor || base.access.admin));
-    return { order, live, latest, foldable, foldedNow, earlier, rootId, hiddenReplies, moreAfter, undo, liveReplies, ancestry, lifecycleAllowed, kindOf };
-  }
-
-  function rowItem(entry, layout, base) {
-    const { record, depth, parentRecord, kind } = entry, id = record.id;
-    const hidden = kind === "undo" || kind === "pending" ? false : layout.foldedNow ? !layout.latest.has(id) : layout.hiddenReplies.has(id);
-    const login = record.values.owner, own = Boolean(login) && login === base.actor, manage = own || (Boolean(login) && base.access.admin);
-    const purgeAllowed = base.writable || (base.canHealthy && !record.receiptHidden && (own || base.access.admin));
-    const row = { entry, hidden, own, manage, purgeAllowed, peeked: layout.foldedNow && !hidden };
-    const shared = [kind, depth, hidden, row.peeked, S.rowError?.id === id ? S.rowError.message : "", Boolean(record.values.parentId), Boolean(record.values.resolved), base.providerId, base.language];
-    let detail;
-    if (kind === "held") detail = [record.held.hold, record.held.reason, createdAt(record)];
-    else if (kind === "pending") detail = [record.pending.state, record.pending.message, record.values.text, labelOf(base.members, login), parentRecord ? [layout.kindOf(parentRecord), parentRecord.values.owner] : null];
-    else if (kind !== "live") {
-      const c = draft.confirm?.id === id && manage && !base.readOnly;
-      detail = [layout.undo.get(id)?.mode || "", manage, base.readOnly, layout.lifecycleAllowed, purgeAllowed, conflicted(record), c, c ? layout.liveReplies(record) : 0];
-    } else {
-      const editing = own && !base.readOnly && draft.editId === id, { origin, cut } = layout.ancestry(record), attribution = attributionOf(base.api, record);
-      Object.assign(row, { editing, cut, origin, attribution, replies: (own || manage) ? layout.liveReplies(record) : 0 });
-      detail = [
-        record.heads, Object.keys(record.conflicts || {}), record.values.text, login, labelOf(base.members, login), base.colors.get(login) ?? null,
-        depth > 0 && parentRecord ? [layout.kindOf(parentRecord), labelOf(base.members, parentRecord.values.owner)] : null, createdAt(record),
-        (record.history || []).slice(1).some(e => Object.hasOwn(e?.patch || {}, "text")), Boolean(origin?.values.resolved), cut, editing,
-        draft.confirm?.id === id, row.replies, base.writable, base.readOnly, own, manage, base.access.admin, layout.lifecycleAllowed, purgeAllowed,
-        reactionKey(base.api, record, base.actor), attribution ? [attribution.authors, attribution.agent.harness, attribution.agent.model] : null,
-      ];
-    }
-    return { key: id, sig: JSON.stringify([shared, detail]), build: () => buildRow(row, base, layout) };
-  }
-
-  function bodyFor(id, text) {
-    let entry = bodies.get(id);
-    if (entry && entry.text !== text) { dropBody(id); entry = null; }
-    if (entry) return entry;
-    const holder = doc.createElement("div"), el = dNode(holder, "div", "text orbit-ui-markdown");
-    const more = kitBtn(holder, { label: t("Show more"), variant: "link" }, "orbit-discussion-more-text");
-    more.hidden = true;
-    more.addEventListener("click", () => {
-      const open = new Set(draft.unclamped || []);
-      open.has(id) ? open.delete(id) : open.add(id);
-      draft.unclamped = [...open];
-      measure([[el, more, id]]);
-    });
-    return (entry = { id, text, el, more, owner: null, rendered: false }), bodies.set(id, entry), entry;
-  }
-
-  function showBody(entry) {
-    if (entry.rendered || !S.alive) return;
-    entry.rendered = true;
-    entry.owner = component.addChild(new Component());
-    void liveMarkdown(app, entry.owner, entry.el, renderPath).update(entry.text).then(() => {
-      safe(() => { const r = entry.el.children?.[0]; if (r && S.resizes) S.resizes.observe(r); });
-      scheduleMeasure();
-    }, () => {});
-  }
-
-  const dropBody = id => { const e = bodies.get(id); if (e) { bodies.delete(id); release(e.owner); e.el.remove(); e.more.remove(); } };
-  const parentReplyText = (pr, layout, members) => {
-    const k = layout.kindOf(pr);
-    return replyLine(k === "live" ? labelOf(members, pr.values.owner) : t(k === "held" ? "Unreadable comment" : "Deleted comment"));
-  };
-
-  function buildRow(row, base, layout) {
-    const { entry, hidden } = row, { record, depth, kind } = entry, id = record.id;
-    const el = doc.createElement("article");
-    el.className = "orbit-discussion-comment";
-    el.dataset.commentId = id;
-    const state = {
-      id, el, main: null, controls: [], time: null, body: null, edit: null, confirm: null, undo: null, more: null,
-      live: false, article: kind !== "pending" && !record.receiptHidden, formKey: formKeyOf(id),
-    };
-    el.classList.toggle("is-reply", depth > 0);
-    el.classList.toggle("is-deep", depth > 2);
-    el.classList.toggle("is-placeholder", kind !== "live" && kind !== "pending");
-    el.classList.toggle("is-undo", kind === "undo");
-    el.classList.toggle("is-resolved", kind === "live" && !record.values.parentId && Boolean(record.values.resolved));
-    el.style.setProperty("--discussion-depth", Math.min(depth, 2));
-    el.hidden = hidden;
-    el.classList.toggle("is-peek", row.peeked);
-    const avatar = dNode(el, "div", "avatar"), main = state.main = dNode(el, "div", "main"), login = record.values.owner;
-    if (kind === "held") {
-      dNode(avatar, "span", "ghost", { attrs: { "aria-hidden": "true" } });
-      const line = dNode(main, "div", "meta deleted held");
-      dNode(line, "span", "deleted-text", "This comment cannot be read on this device.");
-      dNode(line, "span", "held-reason", record.held.hold === "newer" ? "Written by a newer build." : "Its file needs repair.");
-      el.classList.add("is-held");
-      el.dataset.held = record.held.hold === "newer" ? "newer" : "repair";
-    } else if (kind === "pending") {
-      const pending = record.pending;
-      safe(() => base.api?.renderPerson?.(avatar, login, { members: base.members }));
-      const meta = dNode(main, "div", "meta");
-      dNode(meta, "span", "author-name", { raw: labelOf(base.members, login) });
-      if (depth > 0 && entry.parentRecord) dNode(meta, "span", "reply-to", { raw: parentReplyText(entry.parentRecord, layout, base.members) });
-      const shown = bodyFor(id, record.values.text);
-      main.appendChild(shown.el);
-      main.appendChild(shown.more);
-      showBody(shown);
-      state.body = shown;
-      if (pending.state === "failed") {
-        loadingKit().markFailed(main, { message: pending.message, retry: () => retryPost(pending) });
-        kitBtn(main, { label: t("Edit"), icon: "pencil", variant: "link", size: "small", onClick: () => editFailedPost(pending) }, "orbit-discussion-pending-edit");
-      } else loadingKit().markPending(el);
-    } else if (kind !== "live") {
-      dNode(avatar, "span", "ghost", { attrs: { "aria-hidden": "true" } });
-      const line = dNode(main, "div", "meta deleted");
-      if (kind === "undo") {
-        dNode(line, "span", "deleted-text", "Deleted");
-        dNode(line, "span", "separator", { raw: "\u00b7" });
-        let restore = null;
-        restore = kitBtn(line, { label: t("Undo"), variant: "link", size: "small", disabled: S.busy, onClick: () => restoreComment(record, layout.undo.get(id)?.mode, restore) }, "orbit-discussion-undo");
-        state.undo = restore;
-        state.controls.push([restore, false]);
-      } else dNode(line, "span", "deleted-text", "This comment was deleted");
-      if (kind === "deleted" && row.manage && !base.readOnly) {
-        const more = action(dNode(el, "div", "actions"), "more-horizontal", "More actions", () => openMenu(more, [
-          { title: "Restore", icon: "rotate-ccw", disabled: S.busy || !layout.lifecycleAllowed || conflicted(record), action: () => restoreComment(record, "soft") },
-          ...(edition()?.purge === false ? [] : [{ title: "Delete permanently", icon: "trash-2", warning: true, disabled: S.busy || !row.purgeAllowed, action: () => openConfirm(record) }]),
-        ]));
-        more.setAttribute("aria-haspopup", "menu");
-        state.more = more;
-      }
-      if (draft.confirm?.id === id && row.manage && !base.readOnly) confirmPanel(state, record, layout.liveReplies(record));
-    } else buildLiveRow(state, row, base, layout, avatar);
-    if (S.rowError?.id === id) dNode(main, "p", "error", { text: S.rowError.message, role: "alert" });
-    if (login && kind === "live") el.style.setProperty("--orbit-person-hue", String(base.colors.get(login)));
-    return state;
-  }
-
-  function buildLiveRow(state, row, base, layout, avatar) {
-    const { record, depth, parentRecord } = row.entry, { api, members } = base, id = record.id, main = state.main, login = record.values.owner;
-    safe(() => api?.renderPerson?.(avatar, login, { members }));
-    state.live = true;
-    const meta = dNode(main, "div", "meta");
-    if (row.attribution) agentTags().renderAgentTags(meta, { agent: row.attribution.agent, authors: row.attribution.authors, members, className: "orbit-discussion-agent" });
-    else dNode(meta, "span", "author-name", { raw: labelOf(members, login) });
-    if (depth > 0 && parentRecord) dNode(meta, "span", "reply-to", { raw: parentReplyText(parentRecord, layout, members) });
-    const at = createdAt(record);
-    if (at && Number.isFinite(Date.parse(at))) state.time = stampTime(meta, at);
-    if ((record.history || []).slice(1).some(e => Object.hasOwn(e?.patch || {}, "text"))) dNode(meta, "span", "edited", "Edited");
-    if (!record.values.parentId && record.values.resolved) node(meta, "span", "orbit-ui-chip orbit-discussion-badge", "Resolved").dataset.tone = "green";
-    const tools = base.readOnly ? null : dNode(state.el, "div", "actions");
-    if (conflicted(record) && !row.editing) dNode(main, "p", "note", "Comment has conflicting versions.");
-    else if (!row.editing) {
-      const shown = bodyFor(id, record.values.text);
-      main.appendChild(shown.el);
-      main.appendChild(shown.more);
-      state.body = shown;
-      if (!row.hidden) showBody(shown);
-    }
-    if (api?.comments?.react && !conflicted(record)) reactions(state, tools, record, base);
-    if (tools) {
-      const reply = action(tools, "reply", "Reply", () => startReply(record));
-      reply.dataset.action = "reply";
-      state.controls.push([reply, !base.writable || conflicted(record) || row.cut || Boolean(row.origin?.values.resolved)]);
-    }
-    const delMenu = () => [
-      ...(row.cut ? [] : [{ title: "Delete", icon: "trash", disabled: S.busy || !layout.lifecycleAllowed || conflicted(record), action: () => softDelete(record) }]),
-      ...(edition()?.purge !== false && (!record.values.parentId || row.replies || row.cut || !base.writable)
-        ? [{ title: "Delete permanently", icon: "trash-2", warning: true, disabled: S.busy || !row.purgeAllowed, action: () => openConfirm(record) }] : []),
-    ];
-    if (tools && (row.own || row.manage)) {
-      if (row.own) {
-        const edit = action(tools, "pencil", "Edit", () => {
-          if (draft.editId === id) { S.editEditor?.focus(); return; }
-          if (draft.editId && draft.editText !== (draft.editOriginal ?? "")) draft.editDrafts = { ...draft.editDrafts, [draft.editId]: draft.editText };
-          const orig = record.values.text || "", saved = draft.editDrafts?.[id];
-          Object.assign(draft, {
-            editId: id, editOriginal: orig, editText: saved !== undefined ? saved : orig,
-            editHeads: revision(record), resolve: false, editActor: api.getActor(), editContext: safe(() => topicRevision(api), {}),
-          });
-          S.actionError = "";
-          refresh();
-          S.editEditor?.focus();
-        });
-        state.controls.push([edit, !base.writable || row.cut]);
-      }
-      if (!record.values.parentId && (row.own || typeof api?.comments?.resolve === "function")) {
-        const resolved = Boolean(record.values.resolved);
-        let btn = null;
-        btn = action(tools, resolved ? "rotate-ccw" : "check-circle-2", resolved ? "Reopen" : "Mark as resolved", () => {
-          void write(async live => {
-            const opts = { ...reviewedRevision(live, S.latestHeads), expectedHeads: record.heads };
-            if (live.comments) await live.comments.resolve(record.id, !resolved, opts);
-            else await live.mutate("comment", record.id, { resolved: !resolved }, opts);
-          }, record.id, { lifecycle: true, control: btn });
-        });
-        if (!row.own) { btn.classList.add("is-admin"); const who = labelOf(members, login); btn.title = t(wordingOf("admin-resolve"), { member: who, name: who }); }
-        state.controls.push([btn, !layout.lifecycleAllowed || conflicted(record)]);
-      }
-      const more = action(tools, "more-horizontal", "More actions", () => openMenu(more, delMenu()));
-      more.setAttribute("aria-haspopup", "menu");
-      state.more = more;
-      if (row.own && row.editing) editComment(state, record, base);
-      if (draft.confirm?.id === id) confirmPanel(state, record, row.replies);
-    }
-  }
-
-  const extraBtn = (id, sig, opts, cls, attr) => ({
-    key: id, sig,
-    build: () => {
-      const el = kitBtn(doc.createElement("div"), opts, cls);
-      if (attr) el.setAttribute(...attr);
-      el.remove();
-      return { id, el, main: null, controls: [], time: null, body: null, edit: null, confirm: null, undo: null, more: null };
-    },
-  });
-
-  function retireRow(st) {
-    if (S.ui && st.main?.contains(S.ui.editorBox)) moveNode(S.ui.slot, S.ui.editorBox);
-    if (st.body) { st.body.el.remove(); st.body.more.remove(); }
-    if (st.edit) {
-      release(st.edit.owner);
-      if (S.editForm === st.edit.form) { if (S.lastEditor === S.editEditor) S.lastEditor = null; S.editForm = S.editEditor = S.editError = null; }
-    }
-    if (st.confirm && S.confirmBox === st.confirm) { S.releaseConfirm(); S.releaseConfirm = () => {}; S.confirmBox = null; }
-    st.el.remove();
-  }
-
-  function reconcile(items) {
-    const wanted = new Set(items.map(x => x.key));
-    for (const [k, st] of [...rowStates]) if (!wanted.has(k)) { retireRow(st); rowStates.delete(k); }
-    const nodes = [];
-    let broken = false, built = 0;
-    S.pendingRebuild = false;
-    for (const item of items) {
-      let st = rowStates.get(item.key);
-      if (st && st.sig !== item.sig) {
-        if (rowFrozen(st)) S.pendingRebuild = true;
-        else { retireRow(st); rowStates.delete(item.key); st = null; }
-      }
-      if (!st) {
-        try { st = item.build(); st.sig = item.sig; rowStates.set(item.key, st); built++; }
-        catch { broken = true; continue; }
-      }
-      nodes.push(st.el);
-    }
-    placeInOrder(S.ui.thread, nodes);
-    for (const m of [rows, articles, undoButtons, moreButtons]) m.clear();
-    S.confirmBox = null;
-    S.clamps = [];
-    const used = new Set();
-    for (const st of rowStates.values()) {
-      if (st.live) rows.set(st.id, st.main);
-      if (st.article) articles.set(st.id, st.el);
-      if (st.undo) undoButtons.set(st.id, st.undo);
-      if (st.more) moreButtons.set(st.id, st.more);
-      if (st.confirm) S.confirmBox = st.confirm;
-      if (st.body) { used.add(st.body.id); if (!st.el.hidden) S.clamps.push([st.body.el, st.body.more, st.body.id]); }
-    }
-    for (const id of [...bodies.keys()]) if (!used.has(id)) dropBody(id);
-    return { broken, built };
-  }
-
-  function renderRows(api, list, { writable, archived }) {
-    S.latestHeads = safe(() => topicRevision(api), {});
-    const members = memberList(api), actor = api?.getActor(), access = adminAccess(api, actor), colors = new Map();
-    for (const r of list) { const l = r.values.owner; if (l && !colors.has(l)) colors.set(l, personColor(l, members)); }
-    const base = { api, actor, members, access, writable, readOnly: archived, canHealthy: healthyLifecycle(api), colors, providerId: providerId(api), language: language() };
-    settlePosts(list);
-    const layout = threadLayout(api, list, base);
-    S.ui.fold.hidden = !layout.foldable || (pinRoot && layout.foldedNow);
-    root.classList.toggle("is-folded", layout.foldedNow);
-    if (layout.foldable) renderFold(layout.foldedNow, layout.live, api, members);
-    else S.foldKey = "";
-    const items = [];
-    for (const e of layout.order) {
-      items.push(rowItem(e, layout, base));
-      if (layout.earlier > 0 && e.record.id === layout.rootId) {
-        items.push(extraBtn("earlier", JSON.stringify([layout.earlier, base.language]), {
-          label: t("Earlier replies: {count}", { count: layout.earlier }), icon: "chevrons-up-down", variant: "quiet", size: "small",
-          onClick: () => { draft.folded = false; openReplies(layout.rootId); refresh(); },
-        }, "orbit-discussion-earlier", ["aria-expanded", "false"]));
-      }
-      if (!layout.foldedNow && layout.moreAfter.has(e.record.id)) {
-        const info = layout.moreAfter.get(e.record.id);
-        items.push(extraBtn(`more:${info.root}`, JSON.stringify([info.count, base.language]), {
-          label: t("Show {count} more replies", { count: info.count }), icon: "corner-down-right", variant: "link", size: "small",
-          onClick: () => { openReplies(info.root); refresh(); },
-        }, "orbit-discussion-replies"));
-      }
-    }
-    const { broken, built } = reconcile(items);
-    S.lastShown = new Map(layout.order.filter(e => !e.record.receiptHidden && !e.record.pending).map(e => [e.record.id, e.record]));
-    if (draft.confirm && !S.confirmBox) draft.confirm = null;
-    placeComposer();
-    if (built) scheduleMeasure();
-    return broken;
-  }
-
-  function updateComposer() {
-    toggle.classList.toggle("has-draft", hasDraftText());
-    if (!S.ui) return;
-    S.ui.stale.hidden = !S.staleKind;
-    setText(S.ui.staleText, S.staleKind === "actor" ? t("Your identity changed while you were writing. Review before posting.") : S.staleKind ? t("This topic changed while you were writing.") : "");
-    S.ui.review.disabled = S.busy || !S.writableNow;
-    S.ui.post.disabled = S.busy || !S.writableNow || S.topicBlocked || Boolean(S.staleKind) || !hasDraftText();
-  }
-
-  function refreshToggle(api, list) {
-    let total = safe(() => (list ? list.filter(r => !r.values.deleted).length : topicCount(api, topicKind, topicId)), 0);
-    if (list) { const ids = new Set(list.map(r => r.id)); total += heldEntries(api).filter(e => !ids.has(e.id)).length; }
-    S.count = total + pendingPosts().filter(e => e.state === "pending" && !e.recordId).length;
-    if (toggle.getAttribute("aria-expanded") !== String(S.expanded)) toggle.setAttribute("aria-expanded", String(S.expanded));
-    const label = t("Discussion ({count})", { count: S.count });
-    if (toggle.getAttribute("aria-label") !== label) named(toggle, label);
-    setText(badge, S.count ? String(S.count) : "");
-    badge.hidden = !S.count;
-    toggle.classList.toggle("mod-icon", !S.count);
-    toggle.classList.toggle("has-draft", hasDraftText());
-  }
-
-  function refresh() {
-    if (!S.alive) return;
-    if (S.expanded) buildShell();
-    const api = provider();
-    if (!S.ui || !S.expanded) {
-      refreshToggle(api, null);
-      if (S.ui && !S.ui.body.hidden) { S.ui.body.hidden = true; root.classList.remove("is-open"); }
-      return;
-    }
-    let list = [], writable = false, archived = false, gone = false;
-    safe(() => {
-      list = records(api); writable = available(api); archived = isArchived(api);
-      gone = topicKind === "document" && Boolean(api) && !api.get("comment", topicId);
-      if (!draft.text && writable) { draft.topicRevision = topicRevision(api); draft.actor = api?.getActor(); }
-    });
-    S.writableNow = writable;
-    const path = renderPath(), ui = S.ui;
-    if (S.previewPath !== path) { S.previewPath = path; S.composer?.refreshPreview(); S.editEditor?.refreshPreview(); }
-    if (S.composer && S.composer.getValue() !== (draft.text || "") && !S.composer.hasFocus()) S.composer.setValue(draft.text || "");
-    refreshToggle(api, list);
-    const hasDraft = hasDraftText(), resolved = safe(() => resolvedTopic(api), false);
-    const topicRoot = safe(() => (topicKind === "document" ? api?.get("comment", topicId) : null));
-    ui.body.hidden = false;
-    root.classList.add("is-open");
-    root.classList.toggle("is-read-only", archived);
-    S.topicBlocked = Boolean(topicRoot?.values.resolved) || conflicted(topicRoot);
-    ui.editorBox.hidden = !(writable && (showComposer || Boolean(draft.compose) || Boolean(draft.parentId)) || (hasDraft && !writable && !archived));
-    if (!ui.editorBox.hidden) ensureComposer();
-    else S.composer?.release?.();
-    ui.start.hidden = !ui.editorBox.hidden || !writable || resolved;
-    ui.closeAll.hidden = !safe(() => (writable && !archived ? closeTargets(api, list) : null));
-    setText(ui.startLabel, t(hasDraft ? "Continue your draft" : topicKind === "document" ? "Reply" : "Write a comment"));
-    ui.status.hidden = writable || (gone && !hasDraft);
-    setText(ui.status, writable ? "" : t(archived ? "Decision archived. The discussion is read-only." : hasDraft ? UNAVAILABLE : "Comments are read-only here."));
-    const members = memberList(api), replyRec = list.find(r => r.id === draft.parentId);
-    ui.context.hidden = !draft.parentId;
-    setText(ui.contextText, draft.parentId ? replyLine(replyRec ? labelOf(members, replyRec.values.owner) : t("Unavailable comment")) : "");
-    const login = safe(() => api?.getActor?.() || "", "");
-    if (ui.editorAvatar.dataset.login !== login) {
-      ui.editorAvatar.replaceChildren();
-      ui.editorAvatar.dataset.login = login;
-      if (login) safe(() => api?.renderPerson?.(ui.editorAvatar, login, { members }));
-    }
-    S.staleKind = writable ? staleState(api) : "";
-    if (safe(() => renderRows(api, list, { writable, archived }), true)) {
-      ui.status.hidden = false;
-      setText(ui.status, t("Comments need attention. Refresh Identity and review diagnostics."));
-    }
-    ui.empty.hidden = !writable || resolved || !ui.editorBox.hidden || ui.thread.children.length > 0;
-    for (const st of rowStates.values()) {
-      if (st.time) setText(st.time[0], relativeTime(st.time[1]));
-      for (const [ctrl, blk] of st.controls) ctrl.disabled = S.busy || blk;
-    }
-    if (ui.fold.orbitTime) setText(ui.fold.orbitTime[0], relativeTime(ui.fold.orbitTime[1]));
-    if (S.measurePending) scheduleMeasure();
-    ui.closeAll.disabled = S.busy;
-    updateComposer();
-    const target = draft.editId && S.editError && ui.thread.contains(S.editError) ? S.editError : ui.editorBox.hidden ? ui.status : ui.error;
-    for (const el of [ui.error, S.editError]) if (el && el !== target) { el.textContent = ""; el.hidden = true; }
-    if (target !== ui.status) { target.textContent = S.actionError; target.hidden = !S.actionError; }
-    else if (S.actionError) { ui.status.textContent = S.actionError; ui.status.hidden = false; }
-    if (S.focusWanted && S.lastEditor && !ui.body.hidden && root.isConnected && (!doc.activeElement || doc.activeElement === doc.body || doc.activeElement === doc.documentElement)) {
-      safe(() => S.lastEditor.focus());
-    }
-  }
-
-  function setOpen(next, { focus = false } = {}) {
-    const changed = S.expanded !== Boolean(next);
-    S.expanded = draft.open = Boolean(next);
-    touchDraft();
-    if (S.expanded) buildShell();
-    else { S.focusWanted = false; watch(false); S.composer?.release?.(); }
-    refresh();
-    if (S.expanded) { S.composer?.layout(); scheduleMeasure(); if (focus && S.ui && !S.ui.editorBox.hidden) S.composer?.focus(); }
-    if (changed && S.alive && typeof onToggle === "function") safe(() => onToggle(S.expanded));
-  }
-
-  const composeIfEmpty = () => {
-    if (!S.count && safe(() => { const api = provider(); return available(api) && !resolvedTopic(api); }, false)) draft.compose = true;
-  };
-
-  function openInline({ focus = true, scroll = false, reply = "" } = {}) {
-    if (!S.alive) return;
-    const target = reply && records(provider()).find(r => r.id === reply && !r.values.deleted);
-    if (target) { draft.parentId = target.id; draft.parentHeads = target.heads ? [...target.heads] : undefined; touchDraft(); }
-    if (focus) composeIfEmpty();
-    reveal(root);
-    setOpen(true, { focus });
-    if (scroll) safe(() => (S.ui.editorBox.hidden ? root : S.ui.editorBox).scrollIntoView?.({ block: "nearest" }));
-  }
-
-  function focusComment(id) {
-    if (!S.alive) return false;
-    const list = safe(() => records(provider()), []), byId = new Map(list.map(r => [r.id, r])), target = byId.get(id);
-    if (target) {
-      let o = target;
-      for (const w = new Set(); o.values.parentId && byId.has(o.values.parentId) && !w.has(o.id);) { w.add(o.id); o = byId.get(o.values.parentId); }
-      draft.folded = false;
-      openReplies(o.id);
-    }
-    reveal(root);
-    setOpen(true);
-    const row = articles.get(id);
-    setTimeout(() => { if (S.alive) flashElement(row?.isConnected ? row : root, { block: row ? "center" : "nearest" }); }, 60);
-    return Boolean(row);
-  }
-
-  toggle.addEventListener("click", () => { draft.toggled = true; if (!S.expanded) composeIfEmpty(); setOpen(!S.expanded, { focus: true }); });
-  const outside = e => { if (!root.contains(e.target)) { S.focusWanted = false; watch(false); } };
-  const watch = on => {
-    if (on === S.watching) return;
-    S.watching = on;
-    on ? doc.addEventListener?.("pointerdown", outside, true) : doc.removeEventListener?.("pointerdown", outside, true);
-  };
-
-  const handle = { key, root, get alive() { return S.alive; }, open: openInline, close: () => setOpen(false) };
-  const member = { root, refresh: () => refresh() };
-  const teardown = () => {
-    hub.delete(member);
-    watch(false);
-    S.releaseConfirm();
-    if (root.orbitDiscussion === handle) root.orbitDiscussion = null;
-    S.resizes?.disconnect();
-    if (S.measureTimer !== null) { clearTimeout(S.measureTimer); S.measureTimer = null; }
-    root.remove();
-    toggle.remove();
-  };
-  const cleanup = () => { if (!S.alive) return; S.alive = false; teardown(); owner.removeChild(component); };
-  component.register(() => { if (!S.alive) return; S.alive = false; teardown(); });
-  root.orbitDiscussion = handle;
-  Object.assign(cleanup, {
-    refresh, toggle, root, open: openInline, close: () => setOpen(false), reply: id => openInline({ reply: id }),
-    focus: cid => (cid ? focusComment(cid) : (buildShell(), ensureComposer()?.focus())),
-    showComment: cid => focusComment(cid), compose: () => { buildShell(); showEditor(); },
-    fold: f => { draft.folded = Boolean(f); refresh(); },
-  });
-  Object.defineProperties(cleanup, {
-    isOpen: { get: () => S.expanded },
-    isFolded: { get: () => isFolded() },
-    count: { get: () => S.count },
-    editing: { get: () => Boolean(S.composer?.hasFocus() || S.composer?.composing || S.editEditor?.hasFocus() || S.editEditor?.composing) },
-    composing: { get: () => Boolean(S.composer?.composing || S.editEditor?.composing) },
-  });
-  hub.add(member);
-  if (S.expanded) buildShell();
-  refresh();
-  if (options.focusCommentId) setTimeout(() => focusComment(options.focusCommentId), 0);
-  return cleanup;
-}
-
-const elementOf = a => safe(() => {
-  const v = typeof a === "function" ? a() : a;
-  return v?.ownerDocument && typeof v.appendChild === "function" && v.isConnected !== false ? v : null;
-});
-
-function findDiscussion(key, anchor, docs) {
-  const vis = e => safe(() => (e.root.getClientRects ? e.root.getClientRects().length > 0 : true), true);
-  const within = sc => [...(sc?.querySelectorAll?.(".orbit-discussion") || [])].map(el => el.orbitDiscussion).filter(e => e?.key === key && e.alive);
-  const local = anchor ? within(anchor) : [];
-  if (local.length) return local[0];
-  const all = docs.flatMap(d => within(d.body));
-  return all.find(vis) || all[0] || null;
-}
-
-function openDiscussion({ app, owner, anchor = null, container = null, drafts = new Map(), focus = true, ...context }) {
-  const topicKind = TOPIC_KINDS[context.topicKind];
-  if (!topicKind) throw new Error("Invalid discussion context.");
-  const key = `${topicKind}:${context.topicId}`, anchorEl = elementOf(anchor);
-  const docs = [...new Set([anchorEl?.ownerDocument, app.workspace?.containerEl?.ownerDocument, globalThis.document].filter(d => d?.body))];
-  const found = findDiscussion(key, anchorEl, docs);
-  if (found) {
-    if (owner.orbitDiscussion && owner.orbitDiscussion !== found.navigated) owner.orbitDiscussion();
-    found.open({ focus, scroll: true });
-    return Object.assign(() => found.close(), { root: found.root });
-  }
-  const host = elementOf(container) || (anchorEl && !anchorEl.closest?.(".cm-editor") ? anchorEl : null);
-  if (!host) throw new Error("Show this topic on the Board or in its note to discuss it.");
-  owner.orbitDiscussion?.();
-  const slot = node(host, "div", "orbit-discussion-host"), secOwner = owner.addChild(new Component());
-  const cleanup = renderDiscussion(slot, { app, owner: secOwner, drafts, ...context, topicKind });
-  let disposed = false;
-  const release = () => { if (!disposed) { disposed = true; cleanup(); slot.remove(); if (owner.orbitDiscussion === dispose) owner.orbitDiscussion = null; } };
-  const dispose = () => { if (!disposed) { owner.removeChild(secOwner); release(); } };
-  owner.orbitDiscussion = dispose;
-  secOwner.register(release);
-  if (cleanup.root.orbitDiscussion) cleanup.root.orbitDiscussion.navigated = dispose;
-  cleanup.open({ focus, scroll: true });
-  dispose.root = cleanup.root;
-  return dispose;
-}
-
-module.exports = { renderDiscussion, openDiscussion, relativeTime, node, memberList, labelOf, conflicted, createdAt };
-
-},
-"orbit-core/collab/agent-tags.js": (module, exports) => {
-"use strict";
-
-const { chip } = __orbitUse("orbit-core/ui/controls.js");
-const { personColor } = __orbitUse("orbit-core/collab/person-style.js");
-const { AGENT_AUTHOR, agentTags, agentLabel, agentAuthored, memberAuthors } = __orbitUse("orbit-core/collab/agent-identity.js");
-const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
-const { identityKey } = __orbitUse("orbit-core/collab/identities.js");
+const { chip } = __orbitUse("orbit-core/ui/controls.js");
+const archivedNote = (path, app) => __orbitUse("orbit-core/collab/comment-anchor.js").archivedNote(path, app);
+const { documentLifecycle, deletedDocument, documentEvents } = __orbitUse("orbit-core/collab/notification-links.js");
 
-const TAG_TONES = Object.freeze({ model: "blue", agent: "purple" });
-const OPERATOR_SATURATION = 58, OPERATOR_LIGHTNESS = 46;
+const RESTORED_SHOWN_MS = 7 * 86400000;
+const CLOCK_SKEW_MS = 60000;
+const MOVE_HOPS = 4;
+const STATE_CLASS = "orbit-document-state";
+const DOCUMENT_STATE_LOOKS = Object.freeze({
+  archived: Object.freeze({ text: "Archive", tone: "gray", icon: "archive", label: "Page archived" }),
+  deleted: Object.freeze({ text: "Deleted", tone: "red", icon: "trash-2", label: "Page deleted" }),
+  restored: Object.freeze({ text: "Restored", tone: "green", icon: "archive-restore", label: "Page restored" }),
+});
+const RANK = Object.freeze({ live: 0, restored: 1, archived: 2, deleted: 3 });
+const UNKNOWN = Object.freeze({ state: "unknown", path: "" });
 
-function hueHex(hue) {
-  const s = OPERATOR_SATURATION / 100, l = OPERATOR_LIGHTNESS / 100, k = n => (n + hue / 30) % 12;
-  const a = s * Math.min(l, 1 - l), channel = n => Math.round(255 * (l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)))));
-  return `#${[0, 8, 4].map(n => channel(n).toString(16).padStart(2, "0")).join("")}`;
+function referencesOf(app) {
+  try {
+    const api = app?.plugins?.plugins?.["orbit-identity"]?.api?.references;
+    return api?.version === 1 ? api : null;
+  } catch { return null; }
 }
 
-function agentTagsLabel(agent, operators = "") {
-  const label = agentLabel(agent);
-  if (!label && !agentAuthored(operators)) return "";
-  const people = Array.isArray(operators) ? memberAuthors(operators) : validLogin(operators) && operators !== AGENT_AUTHOR ? [operators] : [];
-  const login = people.join(", @");
-  if (!label) return people.length ? t("Written by an agent for @{login}", { login }) : t("Written by an agent");
-  return people.length ? t("Written by the agent {agent} for @{login}", { agent: label, login }) : t("Written by the agent {agent}", { agent: label });
-}
+const nfc = path => (typeof path === "string" ? path.normalize("NFC") : "");
+const exists = (app, path) => { try { return Boolean(app?.vault?.getAbstractFileByPath?.(path)); } catch { return false; } };
+const leftArchive = (app, entry) => entry.event === "restored" || (entry.event === "moved" && archivedNote(entry.path, app) && !archivedNote(entry.to || "", app));
 
-function renderAgentTags(parent, { agent, authors = null, operator = "", members, size = "s", className = "" } = {}) {
-  const source = Array.isArray(authors) ? authors : operator, tags = agentTags(agent, source);
-  if (!tags.length || !parent?.ownerDocument) return null;
-  const row = parent.ownerDocument.createElement("span");
-  row.className = className ? `orbit-ui-agent-tags ${className}` : "orbit-ui-agent-tags";
-  row.setAttribute("role", "group");
-  row.setAttribute("aria-label", agentTagsLabel(agent, source));
-  parent.appendChild(row);
-  for (const tag of tags) {
-    const options = tag.kind === "operator" ? { text: tag.text, size, hex: hueHex(personColor(tag.login, members)) } : { text: tag.text, size, tone: TAG_TONES[tag.kind] };
-    const element = chip(row, options);
-    element.dataset.agentTag = tag.kind;
-    if (tag.kind === "operator") element.dataset.orbitLogin = tag.login;
+function restoreIndex(references) {
+  const index = new Map();
+  let list = [];
+  try { list = references?.operations?.() || []; } catch { list = []; }
+  for (const op of Array.isArray(list) ? list : []) {
+    if (op?.action !== "restore" || !["applied", "partial"].includes(op.state)) continue;
+    const at = Date.parse(op.at);
+    if (!Number.isFinite(at)) continue;
+    for (const doc of Array.isArray(op.documents) ? op.documents : []) {
+      const key = nfc(doc?.path);
+      if (key && !(index.get(key)?.at >= at)) index.set(key, { at, by: typeof op.actor === "string" ? op.actor : "" });
+    }
   }
-  return row;
+  return index;
 }
 
-function identityLabel(identity, actor = "") {
-  if (!identity) return "";
-  if (identity.agent === null) return identity.login === "*" ? t("Everyone") : identity.login === actor ? t("Yourself") : `@${identity.login}`;
-  const agent = identity.agent === "*" ? "" : `${identity.agent.harness}/${identity.agent.model}`;
-  if (identity.login === "*") return agent ? t("Every {agent}", { agent }) : t("Every agent");
-  if (!agent) return identity.login === actor ? t("All your agents") : t("Every agent of @{login}", { login: identity.login });
-  return identity.login === actor ? t("Your agent {agent}", { agent }) : t("{agent} of @{login}", { agent, login: identity.login });
+function combine(list) {
+  const known = list.filter(info => Object.hasOwn(RANK, info.state));
+  if (!known.length) return list[0] || UNKNOWN;
+  return known.reduce((best, info) => (RANK[info.state] < RANK[best.state] ? info : best));
 }
 
-function renderIdentities(parent, list, { actor, members, shown, size, className, kind, label, arrow }) {
-  const entries = Array.isArray(list) ? list.filter(Boolean) : [];
-  if (!entries.length || !parent?.ownerDocument) return null;
-  const doc = parent.ownerDocument, names = entries.map(identity => identityLabel(identity, actor));
-  const group = doc.createElement("span");
-  group.className = [`orbit-ui-${kind}`, "orbit-ui-meta-plain", className].filter(Boolean).join(" ");
-  group.setAttribute("role", "group");
-  group.setAttribute("aria-label", t(label, { names: names.join(t(", ")) }));
-  parent.appendChild(group);
-  if (arrow) {
-    const mark = doc.createElement("span");
-    mark.className = "orbit-ui-recipients-arrow"; mark.textContent = "\u2192"; mark.setAttribute("aria-hidden", "true");
-    group.appendChild(mark);
-  }
-  entries.slice(0, shown).forEach((identity, index) => {
-    const member = identity.agent === null && identity.login !== "*";
-    const element = chip(group, { text: names[index], size, ...(member ? { hex: hueHex(personColor(identity.login, members)) } : { tone: identity.agent === null ? "accent" : TAG_TONES.agent }) });
-    element.dataset[kind === "senders" ? "sender" : kind === "participants" ? "participant" : "recipient"] = identityKey(identity);
-  });
-  if (entries.length > shown) {
-    const more = doc.createElement("span");
-    more.className = "orbit-ui-recipients-more"; more.textContent = t(kind === "recipients" ? "+{count} more recipients" : kind === "senders" ? "+{count} more senders" : "+{count} more participants", { count: entries.length - shown });
-    group.appendChild(more);
-  }
-  return group;
+function documentStates(app, { now = Date.now() } = {}) {
+  const references = referencesOf(app), lifecycle = documentLifecycle(app), cache = new Map();
+  let restores = null;
+  const restoredAt = path => {
+    restores ||= restoreIndex(references);
+    let newest = restores.get(nfc(path)) || null;
+    for (const entry of documentEvents(app, path, lifecycle)) if (leftArchive(app, entry) && !(newest && newest.at >= entry.at)) newest = { at: entry.at, by: entry.by };
+    return newest && newest.at > 0 && now - newest.at <= RESTORED_SHOWN_MS && newest.at <= now + CLOCK_SKEW_MS ? newest : null;
+  };
+  const resolve = (path, hops) => {
+    if (exists(app, path)) {
+      if (archivedNote(path, app)) return { state: "archived", path };
+      const back = restoredAt(path);
+      return back ? { state: "restored", path, at: back.at, by: back.by } : { state: "live", path };
+    }
+    let linked = "live", status = null;
+    try { linked = references?.linkState?.(path, "") || "live"; } catch { linked = "live"; }
+    try { status = lifecycle?.status?.(path) || null; } catch { status = null; }
+    if (status?.state === "moved" && typeof status.path === "string" && status.path && status.path !== path && hops < MOVE_HOPS) return resolve(status.path, hops + 1);
+    if (linked === "archived" || status?.state === "archived") return { state: "archived", path: status?.state === "archived" && status.path ? status.path : path };
+    const gone = deletedDocument(app, path, lifecycle);
+    if (linked === "deleted" || gone) return { state: "deleted", path: gone?.path || path, at: gone?.at || 0, by: gone?.by || "" };
+    return { state: "unknown", path };
+  };
+  const stateOf = path => {
+    if (typeof path !== "string" || !path) return UNKNOWN;
+    if (!cache.has(path)) {
+      let info;
+      try { info = resolve(path, 0); } catch { info = { state: "unknown", path }; }
+      cache.set(path, Object.freeze(info));
+    }
+    return cache.get(path);
+  };
+  return Object.freeze({ stateOf, of: paths => combine((Array.isArray(paths) ? paths : []).map(stateOf)) });
 }
 
-function renderRecipients(parent, recipients, { actor = "", members, shown = 3, size = "s", className = "" } = {}) {
-  return renderIdentities(parent, recipients, { actor, members, shown, size, className, kind: "recipients", label: "To {names}", arrow: true });
+function documentStateLabel(info) {
+  const look = DOCUMENT_STATE_LOOKS[info?.state];
+  if (!look) return "";
+  return info.path ? t("{state}: {path}", { state: t(look.label), path: info.path }) : t(look.label);
 }
 
-function renderSenders(parent, senders, { actor = "", members, shown = 3, size = "s", className = "" } = {}) {
-  return renderIdentities(parent, senders, { actor, members, shown, size, className, kind: "senders", label: "From {names}", arrow: false });
+function documentStateChip(parent, info, { size = "s" } = {}) {
+  const look = DOCUMENT_STATE_LOOKS[info?.state];
+  if (!look || !parent?.ownerDocument) return null;
+  const label = documentStateLabel(info);
+  const element = chip(parent, { text: t(look.text), tone: look.tone, icon: look.icon, size, title: label });
+  element.classList.add(STATE_CLASS);
+  element.dataset.documentState = info.state;
+  element.setAttribute("role", "img");
+  element.setAttribute("aria-label", label);
+  return element;
 }
 
-function renderParticipants(parent, people, { actor = "", members, shown = 4, size = "s", className = "" } = {}) {
-  return renderIdentities(parent, people, { actor, members, shown, size, className, kind: "participants", label: "Participants: {names}", arrow: false });
-}
+const documentStateKey = info => (DOCUMENT_STATE_LOOKS[info?.state] ? `${info.state}:${info.path}` : "");
 
-module.exports = { renderAgentTags, agentTagsLabel, hueHex, identityLabel, renderRecipients, renderSenders, renderParticipants };
+module.exports = { DOCUMENT_STATE_LOOKS, RESTORED_SHOWN_MS, STATE_CLASS, documentStates, documentStateLabel, documentStateChip, documentStateKey };
 
 },
-"orbit-core/collab/identities.js": (module, exports) => {
+"orbit-core/collab/notification-links.js": (module, exports) => {
 "use strict";
 
 const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
-const { AGENT_AUTHOR, normalizeAgent, normalizeAuthors, memberAuthors, agentAuthored, agentTags } = __orbitUse("orbit-core/collab/agent-identity.js");
 
-const ANY = "*";
-const SEPARATOR = "@";
-const IDENTITIES_MAX = 50;
-const IDENTITY_FIELDS = Object.freeze(["login", "agent", "harness", "model"]);
-const INVALID_IDENTITY = "Name an identity as a member login (\"bob\"), an agent of a member ({login, harness, model} or \"bob@Claude Code@Opus 5.5\"), every agent of a member (\"bob@*\"), one harness and model of any member (\"*@Claude Code@Opus 5.5\") or everyone (\"*\").";
+const LIFECYCLE_EVENTS = new Set(["created", "moved", "archived", "deleted", "restored"]);
 
-const plain = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
-const fold = text => text.toLowerCase();
-
-function loginPart(value) {
-  if (value === ANY) return ANY;
-  if (typeof value !== "string") return null;
-  const login = value.trim().replace(/^@/, "").toLowerCase();
-  return login !== AGENT_AUTHOR && validLogin(login) ? login : null;
+function identityApi(app) {
+  try { return app?.plugins?.plugins?.["orbit-identity"]?.api || null; } catch { return null; }
 }
 
-function agentPart(value) {
-  if (value === undefined || value === null) return null;
-  if (value === ANY) return ANY;
-  const agent = normalizeAgent(value);
-  return agent && agent.harness !== ANY && agent.model !== ANY ? agent : undefined;
+function documentLifecycle(app) {
+  let api = null;
+  try { api = identityApi(app)?.documentLifecycle || null; } catch { api = null; }
+  return api && api.version === 1 && typeof api.status === "function" ? api : null;
 }
 
-function build(login, agent) {
-  return Object.freeze({ login, agent: agent === null || agent === ANY ? agent : Object.freeze({ harness: agent.harness, model: agent.model }) });
-}
-
-function parseKey(text) {
-  const value = text.trim().replace(/^@/, "");
-  if (!value) return null;
-  const parts = value.split(SEPARATOR);
-  const login = loginPart(parts[0]);
-  if (!login) return null;
-  if (parts.length === 1) return build(login, null);
-  if (parts.length === 2) return parts[1].trim() === ANY ? build(login, ANY) : null;
-  if (parts.length !== 3) return null;
-  const agent = agentPart({ harness: parts[1], model: parts[2] });
-  return agent ? build(login, agent) : null;
-}
-
-function parseIdentity(value) {
-  if (typeof value === "string") return parseKey(value);
-  if (!plain(value) || Object.keys(value).some(key => !IDENTITY_FIELDS.includes(key))) return null;
-  const flat = Object.hasOwn(value, "harness") || Object.hasOwn(value, "model");
-  if (flat && Object.hasOwn(value, "agent")) return null;
-  const login = loginPart(value.login);
-  if (!login) return null;
-  const agent = flat ? agentPart({ harness: value.harness, model: value.model }) : agentPart(value.agent);
-  return agent === undefined ? null : build(login, agent);
-}
-
-function validateIdentity(value) {
-  const identity = parseIdentity(value);
-  if (!identity) throw Object.assign(new Error(INVALID_IDENTITY), { code: "INVALID_ARGUMENT" });
-  return identity;
-}
-
-function parseIdentities(value, { max = IDENTITIES_MAX } = {}) {
-  const list = value === ANY ? [ANY] : value;
-  if (!Array.isArray(list) || !list.length || list.length > max) return null;
-  const out = [], seen = new Set();
-  for (const item of list) {
-    const identity = parseIdentity(item);
-    if (!identity) return null;
-    const id = identityId(identity);
-    if (!seen.has(id)) { seen.add(id); out.push(identity); }
-  }
-  return Object.freeze(out);
-}
-
-function identityKey(identity) {
-  if (!identity) return "";
-  const { login, agent } = identity;
-  if (agent === null) return login;
-  if (agent === ANY) return `${login}${SEPARATOR}${ANY}`;
-  return [login, agent.harness, agent.model].join(SEPARATOR);
-}
-
-const identityId = identity => fold(identityKey(identity));
-const sameIdentity = (a, b) => Boolean(a && b) && identityId(a) === identityId(b);
-const isPattern = identity => Boolean(identity) && (identity.login === ANY || identity.agent === ANY);
-const isAgentIdentity = identity => Boolean(identity) && identity.agent !== null;
-const isEveryone = identity => Boolean(identity) && identity.login === ANY && identity.agent === null;
-const memberIdentity = login => (loginPart(login) && login !== ANY ? build(loginPart(login), null) : null);
-
-function matchesIdentity(pattern, identity) {
-  if (!pattern || !identity || identity.login === ANY) return false;
-  if (pattern.login !== ANY && pattern.login !== identity.login) return false;
-  if (pattern.agent === null) return identity.agent === null;
-  if (pattern.agent === ANY) return identity.agent !== null;
-  return plain(identity.agent) && fold(identity.agent.harness) === fold(pattern.agent.harness) && fold(identity.agent.model) === fold(pattern.agent.model);
-}
-
-const addressedTo = (recipients, identity) => Array.isArray(recipients) && recipients.some(pattern => matchesIdentity(pattern, identity));
-
-function identityOfAuthors(authors, agent = null, fallback = "") {
-  const list = normalizeAuthors(authors);
-  const login = (list ? memberAuthors(list)[0] : null) || loginPart(fallback);
-  if (!login || login === ANY) return null;
-  const named = normalizeAgent(agent);
-  return (list ? agentAuthored(list) : Boolean(named)) ? build(login, named || ANY) : build(login, null);
-}
-
-function authorsOfIdentity(identity) {
-  if (!identity || identity.login === ANY) return null;
-  if (identity.agent === null) return Object.freeze({ authors: Object.freeze([identity.login]) });
-  return Object.freeze({ authors: Object.freeze([AGENT_AUTHOR, identity.login]), ...(plain(identity.agent) ? { agent: identity.agent } : {}) });
-}
-
-function identityTags(identity) {
-  if (!identity) return [];
-  if (identity.agent === null) return identity.login === ANY ? [{ kind: "everyone", text: "@all" }] : [{ kind: "member", text: `@${identity.login}`, login: identity.login }];
-  const tags = agentTags(plain(identity.agent) ? identity.agent : null, identity.login === ANY ? [AGENT_AUTHOR] : [AGENT_AUTHOR, identity.login]);
-  return identity.login === ANY ? [...tags, { kind: "everyone", text: "@all" }] : tags;
-}
-
-const identityText = identity => identityTags(identity).map(tag => tag.text).join(" ");
-
-function serializeIdentity(identity) {
-  if (!identity) return null;
-  if (identity.agent === null) return { login: identity.login };
-  return { login: identity.login, agent: identity.agent === ANY ? ANY : { harness: identity.agent.harness, model: identity.agent.model } };
-}
-
-function storedIdentity(value) {
-  if (!plain(value) || Object.keys(value).some(key => key !== "login" && key !== "agent") || !Object.hasOwn(value, "login")) return null;
-  if (Object.hasOwn(value, "agent") && (value.agent === null || value.agent === undefined)) return null;
-  return parseIdentity(value);
-}
-
-module.exports = {
-  ANY, SEPARATOR, IDENTITIES_MAX, INVALID_IDENTITY,
-  parseIdentity, validateIdentity, parseIdentities, identityKey, identityId, sameIdentity, isPattern, isAgentIdentity, isEveryone, memberIdentity,
-  matchesIdentity, addressedTo, identityOfAuthors, authorsOfIdentity, identityTags, identityText, serializeIdentity, storedIdentity,
+const exists = (app, path) => {
+  try { return Boolean(app?.vault?.getAbstractFileByPath?.(path)); } catch { return false; }
 };
 
-},
-"orbit-core/runtime/i18n.js": (module, exports) => {
-"use strict";
-
-const DEFAULT_LANGUAGE = "zh-CN";
-const PLACEHOLDER = /\{([a-zA-Z0-9_]+)\}/;
-const PLACEHOLDER_SPLIT = /\{([a-zA-Z0-9_]+)\}/g;
-const TEMPLATE_CACHE_LIMIT = 2000;
-
-const registered = [];
-const chineseTexts = new Map();
-const templateParts = new Map();
-let mergedCatalogs = new WeakSet();
-let evaluatedCount = 0;
-let activeLanguage = DEFAULT_LANGUAGE;
-let activeProvider = null;
-
-function normalizeLanguage(value) {
-  const tag = typeof value === "string" ? value.trim().toLowerCase() : "";
-  return !tag || tag.startsWith("zh") ? "zh-CN" : "en";
-}
-
-function addCatalog(source) {
-  if (!source || (typeof source !== "object" && typeof source !== "function")) return;
-  if (!registered.includes(source)) registered.push(source);
-}
-
-function registerCatalogs(nextCatalogs) {
-  for (const catalog of nextCatalogs || []) addCatalog(catalog);
-}
-
-function resetCatalogs(nextCatalogs = []) {
-  registered.length = 0;
-  chineseTexts.clear();
-  mergedCatalogs = new WeakSet();
-  evaluatedCount = 0;
-  registerCatalogs(nextCatalogs);
-}
-
-function configureI18n(config = {}) {
-  if (typeof config === "function") {
-    activeProvider = config;
-    return;
-  }
-  const { language: nextLanguage, catalogs: nextCatalogs } = config || {};
-  if (typeof nextLanguage === "function") {
-    activeProvider = nextLanguage;
-  } else if (nextLanguage !== undefined) {
-    activeProvider = null;
-    activeLanguage = normalizeLanguage(nextLanguage);
-  }
-  if (Array.isArray(nextCatalogs)) resetCatalogs(nextCatalogs);
-}
-
-function language() {
-  if (typeof activeProvider === "function") {
-    try {
-      return normalizeLanguage(activeProvider());
-    } catch {
-      return activeLanguage;
-    }
-  }
-  return activeLanguage;
-}
-
-function catalogOf(source) {
-  if (typeof source !== "function") return source;
+function deletedDocument(app, path, lifecycle = documentLifecycle(app)) {
+  if (!lifecycle || typeof path !== "string" || !path) return null;
   try {
-    return source();
-  } catch {
-    return null;
-  }
+    let current = path, status = null;
+    for (let hop = 0; hop < 4; hop++) {
+      if (exists(app, current)) return null;
+      status = lifecycle.status(current);
+      if (status?.state !== "moved" || typeof status.path !== "string" || !status.path || status.path === current) break;
+      current = status.path;
+    }
+    if (status?.state !== "deleted" || exists(app, current)) return null;
+    const at = Number(status.at);
+    return { path: current, at: Number.isFinite(at) && at > 0 ? at : 0, by: validLogin(status.by) ? status.by : "", commit: typeof status.commit === "string" ? status.commit : "" };
+  } catch { return null; }
 }
 
-function mergeNextCatalog() {
-  const catalog = catalogOf(registered[evaluatedCount]);
-  evaluatedCount += 1;
-  if (!catalog || typeof catalog !== "object" || mergedCatalogs.has(catalog)) return;
-  mergedCatalogs.add(catalog);
-  for (const key of Object.keys(catalog)) {
-    if (!chineseTexts.has(key)) chineseTexts.set(key, catalog[key]);
-  }
+function documentEvents(app, path, lifecycle = documentLifecycle(app)) {
+  if (!lifecycle || typeof lifecycle.history !== "function" || typeof path !== "string" || !path) return [];
+  try {
+    const list = lifecycle.history(path);
+    return (Array.isArray(list) ? list : [])
+      .filter(entry => entry && LIFECYCLE_EVENTS.has(entry.event) && Number.isFinite(Number(entry.at)))
+      .map(entry => ({
+        event: entry.event,
+        path: typeof entry.path === "string" ? entry.path : path,
+        to: typeof entry.to === "string" ? entry.to : "",
+        at: Number(entry.at),
+        by: validLogin(entry.by) ? entry.by : "",
+        commit: typeof entry.commit === "string" ? entry.commit : "",
+      }))
+      .sort((a, b) => a.at - b.at);
+  } catch { return []; }
 }
 
-function hasChineseText(template) {
-  if (chineseTexts.has(template)) return true;
-  while (evaluatedCount < registered.length) {
-    mergeNextCatalog();
-    if (chineseTexts.has(template)) return true;
-  }
+const REVIEW_SHAPE = ["approve", "revise"].join(",");
+function reviewPagePath(values) {
+  if (!values || !String(values.title || "").startsWith("\u5ba1\u9605\uff1a")) return "";
+  if ((Array.isArray(values.options) ? values.options : []).map(option => option?.id).join(",") !== REVIEW_SHAPE) return "";
+  const match = /\[\[([^\]|#^]+)(?:[|#^][^\]]*)?\]\]/.exec(String(values.rationale || ""));
+  const target = match ? match[1].trim() : "";
+  return !target ? "" : /\.md$/i.test(target) ? target : `${target}.md`;
+}
+
+function boundDecision(app, record, lifecycle = documentLifecycle(app)) {
+  if (!lifecycle || !record || typeof record.id !== "string" || !record.values) return null;
+  const page = reviewPagePath(record.values);
+  if (page) { const gone = deletedDocument(app, page, lifecycle); return gone ? { ...gone, reason: "review" } : null; }
+  let found = null;
+  try {
+    const api = app?.plugins?.plugins?.["orbit-decisions"]?.api;
+    found = api?.version === 1 && typeof api.documentBound === "function" ? api.documentBound(record.id) : null;
+  } catch { found = null; }
+  if (!found || typeof found.path !== "string" || !found.path) return null;
+  const at = Number(found.at);
+  return { path: found.path, at: Number.isFinite(at) && at > 0 ? at : 0, by: validLogin(found.by) ? found.by : "", commit: typeof found.commit === "string" ? found.commit : "", reason: "block" };
+}
+
+function documentArchived(record, bound) {
+  if (!record || !bound || record.archived) return record;
+  return { ...record, archived: { actor: bound.by || "", at: bound.at ? new Date(bound.at).toISOString() : "", derived: "document-deleted", path: bound.path } };
+}
+
+function movedToExisting(app, path, lifecycle) {
+  try {
+    let current = path;
+    for (let hop = 0; hop < 4; hop++) {
+      const status = lifecycle.status(current);
+      if (status?.state !== "moved" || typeof status.path !== "string" || !status.path || status.path === current) return false;
+      current = status.path;
+      if (exists(app, current)) return true;
+    }
+  } catch { return false; }
   return false;
 }
 
-function partsOf(text) {
-  let parts = templateParts.get(text);
-  if (parts) return parts;
-  parts = text.split(PLACEHOLDER_SPLIT);
-  if (templateParts.size >= TEMPLATE_CACHE_LIMIT) templateParts.clear();
-  templateParts.set(text, parts);
-  return parts;
-}
-
-function fill(text, vars) {
-  if (!PLACEHOLDER.test(text)) return text;
-  const parts = partsOf(text);
-  let out = parts[0];
-  for (let index = 1; index < parts.length; index += 2) {
-    const key = parts[index];
-    const value = Object.prototype.hasOwnProperty.call(vars, key) ? vars[key] : undefined;
-    out += value === undefined ? `{${key}}` : String(value);
-    out += parts[index + 1];
+function deletedThread(app, id, lifecycle = documentLifecycle(app)) {
+  if (!lifecycle || typeof id !== "string" || !id) return null;
+  let location = null;
+  try { location = identityApi(app)?.comments?.location?.(id) || null; } catch { location = null; }
+  if (location?.status === "deleted") {
+    const at = Number(location.at), path = typeof location.path === "string" ? location.path : "";
+    if (path && (exists(app, path) || movedToExisting(app, path, lifecycle))) return null;
+    const known = path ? deletedDocument(app, path, lifecycle) : null;
+    return known || { path, at: Number.isFinite(at) && at > 0 ? at : Number.isFinite(Date.parse(location.at)) ? Date.parse(location.at) : 0, by: validLogin(location.by) ? location.by : "", commit: "" };
   }
-  return out;
-}
-
-function t(template, vars) {
-  const source = String(template ?? "");
-  const text = language() !== "en" && hasChineseText(source) ? chineseTexts.get(source) : source;
-  if (!vars || typeof vars !== "object") return text;
-  return fill(String(text), vars);
-}
-
-function hasTranslation(template) {
-  return hasChineseText(String(template ?? ""));
-}
-
-function preferredLanguageOf(app, pluginId) {
-  if (!pluginId) return "";
-  try {
-    const value = app?.plugins?.plugins?.[pluginId]?.settings?.language;
-    return typeof value === "string" ? value : "";
-  } catch {
-    return "";
-  }
-}
-
-function obsidianLanguageOf(app) {
-  try {
-    const obsidian = require("obsidian");
-    const tag = typeof obsidian?.getLanguage === "function" ? obsidian.getLanguage() : "";
-    if (typeof tag === "string" && tag) return tag;
-  } catch {}
-  try {
-    const tag = app?.vault?.getConfig?.("language");
-    if (typeof tag === "string" && tag) return tag;
-  } catch {}
-  try {
-    const tag = globalThis.localStorage?.getItem?.("language");
-    if (typeof tag === "string" && tag) return tag;
-  } catch {}
-  return "";
-}
-
-function languageResolver(app, { preferredBy = "" } = {}) {
-  let seenPreference = null;
-  let resolved = "";
-  return () => {
-    const preference = preferredLanguageOf(app, preferredBy);
-    if (resolved && preference === seenPreference) return resolved;
-    seenPreference = preference;
-    resolved = normalizeLanguage(preference || obsidianLanguageOf(app) || DEFAULT_LANGUAGE);
-    return resolved;
-  };
+  return typeof location?.path === "string" && location.path ? deletedDocument(app, location.path, lifecycle) : null;
 }
 
 module.exports = {
-  TEMPLATE_CACHE_LIMIT,
-  t,
-  language,
-  configureI18n,
-  registerCatalogs,
-  resetCatalogs,
-  hasTranslation,
-  languageResolver,
-  normalizeLanguage,
+  documentLifecycle,
+  deletedDocument,
+  documentEvents,
+  reviewPagePath,
+  boundDecision,
+  documentArchived,
+  deletedThread,
 };
-
-},
-"orbit-core/collab/person-style.js": (module, exports) => {
-"use strict";
-function personHue(login) { let hue = 0; for (const c of (login || "").toLowerCase()) hue = (hue * 31 + c.charCodeAt(0)) % 360; return hue; }
-const PERSON_HUES = Object.freeze([212, 28, 140, 280, 352, 180, 45, 320, 100, 248]);
-let slots = { key: null, source: null, map: new Map() };
-let turnRoster = null;
-
-function liveRoster() {
-  if (turnRoster) return turnRoster;
-  let members = [];
-  try { members = globalThis.app?.plugins?.plugins?.["orbit-identity"]?.api?.getMembers?.() || []; } catch { members = []; }
-  turnRoster = Array.isArray(members) ? members : [];
-  queueMicrotask(() => { turnRoster = null; });
-  return turnRoster;
-}
-
-function slotMap(members) {
-  const roster = Array.isArray(members) ? members : liveRoster();
-  if (roster === slots.source) return slots.map;
-  const ids = [...new Set(roster.map(member => String((typeof member === "string" ? member : member?.id) || "").toLowerCase()).filter(Boolean))].sort();
-  const key = ids.join("\n");
-  slots = slots.key === key ? { ...slots, source: roster } : { key, source: roster, map: new Map(ids.map((value, index) => [value, index])) };
-  return slots.map;
-}
-
-function personColor(login, members) {
-  const id = String(login || "").toLowerCase();
-  if (!id) return personHue(id);
-  const slot = slotMap(members).get(id);
-  return slot === undefined ? personHue(id) : PERSON_HUES[slot % PERSON_HUES.length];
-}
-module.exports = { personHue, personColor };
 
 },
 "orbit-core/ui/controls.js": (module, exports) => {
@@ -14166,6 +10695,5399 @@ module.exports = {
 };
 
 },
+"orbit-core/runtime/i18n.js": (module, exports) => {
+"use strict";
+
+const DEFAULT_LANGUAGE = "zh-CN";
+const PLACEHOLDER = /\{([a-zA-Z0-9_]+)\}/;
+const PLACEHOLDER_SPLIT = /\{([a-zA-Z0-9_]+)\}/g;
+const TEMPLATE_CACHE_LIMIT = 2000;
+
+const registered = [];
+const chineseTexts = new Map();
+const templateParts = new Map();
+let mergedCatalogs = new WeakSet();
+let evaluatedCount = 0;
+let activeLanguage = DEFAULT_LANGUAGE;
+let activeProvider = null;
+
+function normalizeLanguage(value) {
+  const tag = typeof value === "string" ? value.trim().toLowerCase() : "";
+  return !tag || tag.startsWith("zh") ? "zh-CN" : "en";
+}
+
+function addCatalog(source) {
+  if (!source || (typeof source !== "object" && typeof source !== "function")) return;
+  if (!registered.includes(source)) registered.push(source);
+}
+
+function registerCatalogs(nextCatalogs) {
+  for (const catalog of nextCatalogs || []) addCatalog(catalog);
+}
+
+function resetCatalogs(nextCatalogs = []) {
+  registered.length = 0;
+  chineseTexts.clear();
+  mergedCatalogs = new WeakSet();
+  evaluatedCount = 0;
+  registerCatalogs(nextCatalogs);
+}
+
+function configureI18n(config = {}) {
+  if (typeof config === "function") {
+    activeProvider = config;
+    return;
+  }
+  const { language: nextLanguage, catalogs: nextCatalogs } = config || {};
+  if (typeof nextLanguage === "function") {
+    activeProvider = nextLanguage;
+  } else if (nextLanguage !== undefined) {
+    activeProvider = null;
+    activeLanguage = normalizeLanguage(nextLanguage);
+  }
+  if (Array.isArray(nextCatalogs)) resetCatalogs(nextCatalogs);
+}
+
+function language() {
+  if (typeof activeProvider === "function") {
+    try {
+      return normalizeLanguage(activeProvider());
+    } catch {
+      return activeLanguage;
+    }
+  }
+  return activeLanguage;
+}
+
+function catalogOf(source) {
+  if (typeof source !== "function") return source;
+  try {
+    return source();
+  } catch {
+    return null;
+  }
+}
+
+function mergeNextCatalog() {
+  const catalog = catalogOf(registered[evaluatedCount]);
+  evaluatedCount += 1;
+  if (!catalog || typeof catalog !== "object" || mergedCatalogs.has(catalog)) return;
+  mergedCatalogs.add(catalog);
+  for (const key of Object.keys(catalog)) {
+    if (!chineseTexts.has(key)) chineseTexts.set(key, catalog[key]);
+  }
+}
+
+function hasChineseText(template) {
+  if (chineseTexts.has(template)) return true;
+  while (evaluatedCount < registered.length) {
+    mergeNextCatalog();
+    if (chineseTexts.has(template)) return true;
+  }
+  return false;
+}
+
+function partsOf(text) {
+  let parts = templateParts.get(text);
+  if (parts) return parts;
+  parts = text.split(PLACEHOLDER_SPLIT);
+  if (templateParts.size >= TEMPLATE_CACHE_LIMIT) templateParts.clear();
+  templateParts.set(text, parts);
+  return parts;
+}
+
+function fill(text, vars) {
+  if (!PLACEHOLDER.test(text)) return text;
+  const parts = partsOf(text);
+  let out = parts[0];
+  for (let index = 1; index < parts.length; index += 2) {
+    const key = parts[index];
+    const value = Object.prototype.hasOwnProperty.call(vars, key) ? vars[key] : undefined;
+    out += value === undefined ? `{${key}}` : String(value);
+    out += parts[index + 1];
+  }
+  return out;
+}
+
+function t(template, vars) {
+  const source = String(template ?? "");
+  const text = language() !== "en" && hasChineseText(source) ? chineseTexts.get(source) : source;
+  if (!vars || typeof vars !== "object") return text;
+  return fill(String(text), vars);
+}
+
+function hasTranslation(template) {
+  return hasChineseText(String(template ?? ""));
+}
+
+function preferredLanguageOf(app, pluginId) {
+  if (!pluginId) return "";
+  try {
+    const value = app?.plugins?.plugins?.[pluginId]?.settings?.language;
+    return typeof value === "string" ? value : "";
+  } catch {
+    return "";
+  }
+}
+
+function obsidianLanguageOf(app) {
+  try {
+    const obsidian = require("obsidian");
+    const tag = typeof obsidian?.getLanguage === "function" ? obsidian.getLanguage() : "";
+    if (typeof tag === "string" && tag) return tag;
+  } catch {}
+  try {
+    const tag = app?.vault?.getConfig?.("language");
+    if (typeof tag === "string" && tag) return tag;
+  } catch {}
+  try {
+    const tag = globalThis.localStorage?.getItem?.("language");
+    if (typeof tag === "string" && tag) return tag;
+  } catch {}
+  return "";
+}
+
+function languageResolver(app, { preferredBy = "" } = {}) {
+  let seenPreference = null;
+  let resolved = "";
+  return () => {
+    const preference = preferredLanguageOf(app, preferredBy);
+    if (resolved && preference === seenPreference) return resolved;
+    seenPreference = preference;
+    resolved = normalizeLanguage(preference || obsidianLanguageOf(app) || DEFAULT_LANGUAGE);
+    return resolved;
+  };
+}
+
+module.exports = {
+  TEMPLATE_CACHE_LIMIT,
+  t,
+  language,
+  configureI18n,
+  registerCatalogs,
+  resetCatalogs,
+  hasTranslation,
+  languageResolver,
+  normalizeLanguage,
+};
+
+},
+"orbit-collab-core/agent-identity.js": (module, exports) => {
+"use strict";
+
+module.exports = __orbitUse("orbit-core/collab/agent-identity.js");
+
+},
+"orbit-core/comments/comment-topics.js": (module, exports) => {
+"use strict";
+
+const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
+const { mentions } = __orbitUse("orbit-core/collab/mentions.js");
+const { commentTopic } = __orbitUse("orbit-core/collab/comment-anchor.js");
+
+const UNDO_MS = 8000;
+const conflict = r => Object.keys(r?.conflicts || {}).length > 0;
+const createdAt = r => r?.history?.[0]?.at || "";
+const touchedAt = r => r?.history?.at(-1)?.at || "";
+const assigneesOf = r => r?.assignees || (r?.values?.assignee ? [r.values.assignee] : []);
+
+function recentDeletion(record, hidden, actor, now = Date.now()) {
+  if (!actor) return null;
+  if (record) {
+    if (!record.values?.deleted) return null;
+    const ev = [...(record.history || [])].reverse().find(e => Object.hasOwn(e?.patch || {}, "deleted"));
+    const at = Date.parse(ev?.at || "");
+    return ev?.patch.deleted === true && (ev.by || ev.actor) === actor && at + UNDO_MS > now && at <= now + UNDO_MS ? { mode: "soft", until: at + UNDO_MS } : null;
+  }
+  const at = Date.parse(hidden?.at || "");
+  return hidden?.receipt && hidden.actor === actor && at + UNDO_MS > now && at <= now + UNDO_MS ? { mode: "receipt", until: at + UNDO_MS, receipt: hidden.receipt } : null;
+}
+
+const headingsOf = src => (Array.isArray(src?.headings) ? src.headings : []).map(h => String(typeof h === "string" ? h : h?.text ?? h?.heading ?? h?.title ?? "").trim()).filter(Boolean);
+
+function topicState(kind, record, comments, { admins = [] } = {}) {
+  const toRoot = r => ({ id: r.id, owner: r.values.owner || "", resolved: Boolean(r.values.resolved), heads: [...(r.heads || [])], at: createdAt(r) });
+  if (kind === "document") return { resolved: Boolean(record?.values.resolved), roots: record && !conflict(record) ? [toRoot(record)] : [], responsible: [], closedBy: "" };
+  const live = comments.filter(r => !r.values.deleted && !conflict(r)), roots = live.filter(r => !r.values.parentId).map(toRoot);
+  const responsible = [...new Set([record?.values?.owner, ...(kind === "task" ? assigneesOf(record) : []), ...(Array.isArray(admins) ? admins.filter(validLogin) : [])].filter(Boolean))];
+  const newest = [...roots].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)).at(-1);
+  const latest = live.reduce((at, r) => (createdAt(r) > at ? createdAt(r) : at), "");
+  const closedBy = newest?.resolved && responsible.includes(newest.owner) && newest.at >= latest && roots.some(r => !r.resolved) ? newest.owner : "";
+  return { resolved: roots.length > 0 && (roots.every(r => r.resolved) || Boolean(closedBy)), roots, responsible, closedBy };
+}
+
+function discussionTopics({
+  tasks = [], decisions = [], comments = [], actor, members = [],
+  location = () => ({ status: "detached" }), archived = () => false, hidden = () => null, admins = [],
+}, { member = "", text = "", path = "" } = {}) {
+  const groups = new Map(), roots = new Map(), byId = { task: new Map(tasks.map(r => [r.id, r])), decision: new Map(decisions.map(r => [r.id, r])) };
+  const who = member === "@me" ? actor : member, admin = Array.isArray(admins) && admins.includes(actor), query = text.trim().toLocaleLowerCase(), result = [];
+  for (const c of comments) {
+    const tp = commentTopic(c.values);
+    if (!tp.id) continue;
+    const key = `${tp.kind}:${tp.id}`;
+    (groups.get(key) || groups.set(key, { ...tp, comments: [] }).get(key)).comments.push(c);
+    if (tp.kind === "document" && c.id === tp.id && !c.values.parentId && !roots.has(c.id)) roots.set(c.id, c);
+  }
+  for (const g of groups.values()) {
+    const isDoc = g.kind === "document", record = isDoc ? roots.get(g.id) : byId[g.kind].get(g.id);
+    if (!record && hidden(g.kind, g.id)) continue;
+    const source = isDoc ? { ...location(g.id) } : record?.source || { path: record?.values.note || "" };
+    const originalPath = isDoc ? record?.values.anchor?.path || "" : source.path || "", curPath = source.path || originalPath || "";
+    if ((path && curPath !== path) || archived(g.kind, g.id)) continue;
+    const title = isDoc ? (source.status === "attached" && !source.deleted && source.quote) || record?.values.anchor?.quote || originalPath : record?.values.title;
+    const participants = g.kind === "decision" ? [...(record?.values.eligible || []), ...(record?.values.editors || [])] : assigneesOf(record);
+    const live = g.comments.filter(r => !conflict(r) && !r.values.deleted);
+    if (query && ![title, source.path, originalPath, ...live.map(r => r.values.text)].some(v => (v || "").toLocaleLowerCase().includes(query))) continue;
+    const authors = [...new Set(live.map(r => r.values.owner).filter(Boolean))], mentioned = new Set();
+    for (const c of live) for (const l of mentions(c.values.text || "", members)) mentioned.add(l);
+    if (!isDoc) for (const l of mentions([record?.values.title, record?.source?.text].filter(v => typeof v === "string").join("\n"), members)) mentioned.add(l);
+    const people = new Set([record?.values.owner, ...participants, ...authors, ...mentioned].filter(Boolean));
+    if (member && !(who && (member === "@unassigned" ? !participants.length : people.has(who)))) continue;
+    const ordered = [...live].sort((a, b) => createdAt(a).localeCompare(createdAt(b)));
+    const lastActivity = live.reduce((max, r) => (touchedAt(r) > max ? touchedAt(r) : max), "");
+    const target = who && who !== "@unassigned" ? who : actor;
+    const relevance = !target ? [] : [
+      authors.includes(target) && "author", record?.values.owner === target && "owner",
+      g.kind !== "decision" && participants.includes(target) && "assignee",
+      g.kind === "decision" && participants.includes(target) && "eligible", mentioned.has(target) && "mentioned",
+    ].filter(Boolean);
+    result.push({
+      ...g, kind: g.kind === "task" && ["mention", "request"].includes(record?.nativeKind) ? record.nativeKind : g.kind,
+      topicKind: g.kind, record, source, originalPath, path: curPath, headings: headingsOf(isDoc ? null : record?.source),
+      title: title || "Unavailable topic", people: [...people], participants, authors, mentioned: [...mentioned],
+      commentCount: live.length, lastActivity, latest: ordered.at(-1) || null, relevance, relevantTo: target || "",
+      adminResolve: isDoc && actor && admin && record && record.values.owner !== actor ? { allowed: true, waiting: [] } : null,
+      ...topicState(g.kind, record, g.comments, { admins }),
+    });
+  }
+  return result;
+}
+
+function reactionSummary(records, commentId, actor) {
+  const result = { like: 0, dislike: 0, own: "neutral", excluded: 0 }, groups = new Map();
+  for (const r of records) {
+    if (r.values?.commentId !== commentId) continue;
+    const owner = r.values.owner;
+    if (!validLogin(owner) || r.id !== `${commentId}--${owner}`) { result.excluded++; continue; }
+    (groups.get(owner) || groups.set(owner, new Map()).get(owner)).set(JSON.stringify([r.heads, r.values, r.conflicts]), r);
+  }
+  for (const [owner, versions] of groups) {
+    const rec = [...versions.values()][0], val = rec.values.value;
+    if (versions.size !== 1 || conflict(rec) || !["like", "dislike", "neutral"].includes(val)) { result.excluded++; continue; }
+    if (val !== "neutral") result[val]++;
+    if (owner === actor) result.own = val;
+  }
+  return result;
+}
+
+const adminsOf = api => { try { const l = typeof api?.admins === "function" ? api.admins() : []; return Array.isArray(l) ? l.filter(validLogin) : []; } catch { return []; } };
+const adminAccess = (api, actor) => {
+  try { const who = actor === undefined ? api?.getActor?.() : actor; return { admin: Boolean(who) && typeof api?.isAdmin === "function" && api.isAdmin(who) === true }; }
+  catch { return { admin: false }; }
+};
+
+module.exports = { discussionTopics, topicState, recentDeletion, reactionSummary, adminAccess, adminsOf, UNDO_MS };
+
+},
+"orbit-core/collab/mentions.js": (module, exports) => {
+"use strict";
+
+const { LOGIN_RE: LOGIN } = __orbitUse("orbit-core/runtime/login.js");
+const BROADCAST_TOKENS = Object.freeze(["all", "\u6240\u6709\u4eba", "everyone"]);
+
+const CONTAINER_LEAD = /^(?:[ \t]{0,3}> ?)*(?:[ \t]*(?:[-*+]|\d+[.)])[ \t]+(?:\[[^\]]\][ \t]+)?)?/;
+const FENCE_MARK = /^[ \t]*(`{3,}|~{3,})(.*)$/;
+const VOTE_FENCE = /^(?:[ \t]{0,3}> ?)*[ \t]{0,3}(?:`{3,}|~{3,})[ \t]*orbit-decision(?![\w-])/;
+const voteFenceLine = line => VOTE_FENCE.test(String(line ?? ""));
+const ownVoteLine = text => String(text ?? "").split("\n").some((line, index) => index > 0 && voteFenceLine(line));
+const DISPLAY_MATH_OPEN = /^[ \t]*\$\$/;
+const PARAGRAPH_CHAR = "(?:(?!\\n[ \\t]*\\n|\\n[ \\t>]*(?:(?:[-*+]|\\d+[.)])[ \\t]+(?:\\[[^\\]]\\][ \\t]+)?)?(?:`{3}|~{3}))[\\s\\S])";
+const INLINE_LITERAL = new RegExp([
+  `(?<!\`)(\`+)(?!\`)${PARAGRAPH_CHAR}*?(?<!\`)\\1(?!\`)`,
+  "<!--[\\s\\S]*?(?:-->|$)",
+  "%%[\\s\\S]*?(?:%%|$)",
+  "https?:\\/\\/\\S+",
+  "\\[\\[[^\\[\\]\\n]*\\]\\]",
+  "!?\\[[^\\]]*\\]\\([^)\\n]*\\)",
+  "\\\\\\([^\\n]*?\\\\\\)",
+  `\\\\\\[${PARAGRAPH_CHAR}*?\\\\\\]`,
+  `(?<![\\\\$])\\$\\$(?!\\$)${PARAGRAPH_CHAR}*?\\$\\$`,
+  "(?<![\\\\$])\\$(?![\\s$])(?:\\\\.|[^$\\\\\\n])*?(?<![\\s\\\\])\\$(?!\\d)",
+  "\\\\@",
+].join("|"), "g");
+const ROSTER_MENTION = /(^|[^\p{L}\p{N}_@/\\.+-])@(?:\{([^{}\r\n]+)\}|([\p{L}\p{N}_-]+)(?![\p{L}\p{N}_/-]|\.[\p{L}\p{N}]))/gu;
+const LOGIN_MENTION = /(^|[^\w@/])@([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?)(?![\w-]|\.[\p{L}\p{N}])/gu;
+const BROADCAST_MENTION = /(^|[^\w@/])@(?=\{([^{}\r\n]+)\}|([\p{L}\p{N}_-]+)(?![\p{L}\p{N}_-]|\.[\p{L}\p{N}]))/gu;
+const INLINE_SPACE = /[ \t]/;
+
+function nameKey(name) {
+  return name.trim().normalize("NFKC").toLowerCase();
+}
+
+function isBroadcastToken(token) {
+  if (typeof token !== "string") return false;
+  return BROADCAST_TOKENS.includes(
+    token.normalize("NFKC").trim().replace(/^@/, "").replace(/^\{([^{}]*)\}$/, "$1").trim().toLowerCase()
+  );
+}
+
+function memberLogin(member) {
+  return String(member?.id || member?.login || "").toLowerCase();
+}
+
+function memberIds(members) {
+  return [...new Set(members.map(memberLogin).filter(login => LOGIN.test(login)))];
+}
+
+function loginList(value) {
+  const values = Array.isArray(value) ? value : typeof value === "string" ? value.split(/[\s,]+/) : [];
+  return [...new Set(values.filter(v => typeof v === "string").map(v => v.replace(/^@/, "").toLowerCase()).filter(v => LOGIN.test(v) && !isBroadcastToken(v)))];
+}
+
+function ownerLogin(value) {
+  const owners = Array.isArray(value) ? value : [value];
+  if (owners.length !== 1 || typeof owners[0] !== "string") return null;
+  const login = owners[0].replace(/^@/, "").toLowerCase();
+  return LOGIN.test(login) ? login : null;
+}
+
+function withoutCarriageReturn(line) {
+  return line.endsWith("\r") ? line.slice(0, -1) : line;
+}
+
+function fenceOpener(rest) {
+  const mark = FENCE_MARK.exec(rest);
+  if (!mark || (mark[1][0] === "`" && mark[2].includes("`"))) return null;
+  return mark[1];
+}
+
+function fenceCloses(rest, fence) {
+  const mark = FENCE_MARK.exec(rest);
+  return Boolean(mark && mark[1][0] === fence[0] && mark[1].length >= fence.length && !mark[2].trim());
+}
+
+function displayMathClose(text, from, end) {
+  for (let at = text.indexOf("$$", from); at >= 0 && at < end; at = text.indexOf("$$", at + 1)) {
+    if (text[at - 1] !== "\\") return at;
+  }
+  return -1;
+}
+
+function leftOpen(literal) {
+  if (literal.startsWith("<!--")) return !(literal.length >= 7 && literal.endsWith("-->"));
+  if (literal.startsWith("%%")) return !(literal.length >= 4 && literal.endsWith("%%"));
+  return false;
+}
+
+function literalLayout(text) {
+  const masks = [];
+  const state = { fence: null, math: false, comment: false };
+  let inline = null;
+  const inlineAt = from => {
+    if (!inline || inline.from > from || inline.index < from) {
+      INLINE_LITERAL.lastIndex = from;
+      const match = INLINE_LITERAL.exec(text);
+      inline = match ? { from, index: match.index, end: match.index + match[0].length, literal: match[0] } : { from, index: Infinity, end: Infinity, literal: "" };
+    }
+    return inline;
+  };
+  for (let start = 0; start <= text.length; ) {
+    let newline = text.indexOf("\n", start);
+    let end = newline < 0 ? text.length : newline;
+    let at = start;
+    if (state.fence) {
+      const line = withoutCarriageReturn(text.slice(start, end));
+      masks.push([start, end]);
+      if (fenceCloses(line.slice(CONTAINER_LEAD.exec(line)[0].length), state.fence)) state.fence = null;
+      at = end;
+    } else if (state.math) {
+      const close = displayMathClose(text, start, end);
+      masks.push([start, close < 0 ? end : close + 2]);
+      if (close >= 0) state.math = false;
+      at = close < 0 ? end : close + 2;
+    } else {
+      const line = withoutCarriageReturn(text.slice(start, end));
+      const lead = CONTAINER_LEAD.exec(line)[0].length;
+      const rest = line.slice(lead);
+      const fence = fenceOpener(rest);
+      if (fence) {
+        state.fence = fence;
+        masks.push([start, end]);
+        at = end;
+      } else if (DISPLAY_MATH_OPEN.test(rest)) {
+        const close = displayMathClose(text, text.indexOf("$$", start + lead) + 2, end);
+        masks.push([start, close < 0 ? end : close + 2]);
+        if (close < 0) state.math = true;
+        at = close < 0 ? end : close + 2;
+      }
+    }
+    while (at < end) {
+      const found = inlineAt(at);
+      if (found.index >= end) break;
+      masks.push([found.index, found.end]);
+      if (found.end >= text.length && leftOpen(found.literal)) state.comment = true;
+      at = found.end;
+      if (at > end) {
+        newline = text.indexOf("\n", at);
+        end = newline < 0 ? text.length : newline;
+      }
+    }
+    if (newline < 0) break;
+    start = newline + 1;
+  }
+  return { masks, state };
+}
+
+function blankOut(text) {
+  return text.replace(/[^\r\n]/g, " ");
+}
+
+function maskLiterals(text) {
+  const source = String(text ?? "");
+  const { masks } = literalLayout(source);
+  if (!masks.length) return source;
+  const parts = [];
+  let last = 0;
+  for (const [from, to] of masks) {
+    parts.push(source.slice(last, from), blankOut(source.slice(from, to)));
+    last = to;
+  }
+  parts.push(source.slice(last));
+  return parts.join("");
+}
+
+function literalContextAtEnd(text) {
+  const { state } = literalLayout(String(text ?? ""));
+  return { fence: state.fence || (state.math ? "$$" : null), comment: state.comment };
+}
+
+function buildRoster(members) {
+  const names = new Map();
+  const add = (name, login) => {
+    if (typeof name !== "string" || !name.trim()) return;
+    const key = nameKey(name);
+    if (!names.has(key)) names.set(key, new Set());
+    names.get(key).add(login);
+  };
+  for (const member of members) {
+    const login = memberLogin(member);
+    if (!LOGIN.test(login)) continue;
+    for (const name of [login, member.label, member.alias, ...(Array.isArray(member.aliases) ? member.aliases : [])]) add(name, login);
+  }
+  return Object.freeze({ size: members.length, names, everyone: Object.freeze(memberIds(members)) });
+}
+
+const rostersByList = new WeakMap();
+
+function rosterFields(members) {
+  const fields = [];
+  for (const member of members) {
+    fields.push(member);
+    if (member === null || typeof member !== "object") continue;
+    const aliases = Array.isArray(member.aliases) ? member.aliases : null;
+    fields.push(member.id, member.login, member.label, member.alias, aliases);
+    if (aliases) fields.push(aliases.length, ...aliases);
+  }
+  return fields;
+}
+
+function rosterFieldsMatch(members, fields) {
+  let at = 0;
+  for (const member of members) {
+    if (fields[at++] !== member) return false;
+    if (member === null || typeof member !== "object") continue;
+    if (fields[at++] !== member.id || fields[at++] !== member.login || fields[at++] !== member.label || fields[at++] !== member.alias) return false;
+    const aliases = Array.isArray(member.aliases) ? member.aliases : null;
+    if (fields[at++] !== aliases) return false;
+    if (!aliases) continue;
+    if (fields[at++] !== aliases.length) return false;
+    for (const alias of aliases) if (fields[at++] !== alias) return false;
+  }
+  return at === fields.length;
+}
+
+function rosterIndex(members = []) {
+  const list = Array.isArray(members) ? members : [];
+  const cached = rostersByList.get(list);
+  if (cached && rosterFieldsMatch(list, cached.fields)) return cached.roster;
+  const roster = buildRoster(list);
+  rostersByList.set(list, { fields: rosterFields(list), roster });
+  return roster;
+}
+
+function mentionLogin(key, choices) {
+  if (!choices) return LOGIN.test(key) ? key : null;
+  if (choices.size !== 1) return null;
+  for (const login of choices) return login;
+  return null;
+}
+
+function spansOfMasked(masked, roster) {
+  const result = [];
+  const withRoster = roster.size > 0;
+  for (const match of masked.matchAll(withRoster ? ROSTER_MENTION : LOGIN_MENTION)) {
+    const token = withRoster ? match[2] || match[3] : match[2];
+    const from = match.index + match[1].length;
+    const to = match.index + match[0].length;
+    if (isBroadcastToken(token)) {
+      if (withRoster) result.push({ login: "", all: true, from, to });
+      continue;
+    }
+    const key = nameKey(token);
+    const login = mentionLogin(key, withRoster ? roster.names.get(key) : null);
+    if (login) result.push({ login, from, to });
+  }
+  if (withRoster) return result;
+  for (const match of masked.matchAll(BROADCAST_MENTION)) {
+    if (!isBroadcastToken(match[2] ?? match[3])) continue;
+    const from = match.index + match[1].length;
+    result.push({ login: "", all: true, from, to: from + 1 + (match[2] === undefined ? match[3].length : match[2].length + 2) });
+  }
+  return result.sort((a, b) => a.from - b.from);
+}
+
+function mentionTokens(text) {
+  const tokens = [];
+  if (typeof text !== "string" || !text.includes("@")) return tokens;
+  for (const match of maskLiterals(text).matchAll(ROSTER_MENTION)) {
+    const token = match[2] ?? match[3];
+    if (token) tokens.push({ token, key: nameKey(token), all: isBroadcastToken(token) });
+  }
+  return tokens;
+}
+
+function mentionSpans(text, members = []) {
+  return spansOfMasked(maskLiterals(text), rosterIndex(members));
+}
+
+function loginsOfSpans(spans, roster) {
+  return [...new Set(spans.flatMap(item => (item.all ? roster.everyone : [item.login])))];
+}
+
+function ownPeopleOfSpans(spans) {
+  const logins = [];
+  let all = false;
+  for (const span of spans) {
+    if (span.all) all = true;
+    else if (!logins.includes(span.login)) logins.push(span.login);
+  }
+  return { logins, all };
+}
+
+function mentions(text, members = []) {
+  return loginsOfSpans(mentionSpans(text, members), rosterIndex(members));
+}
+
+function ownPeople(text, members = []) {
+  return ownPeopleOfSpans(mentionSpans(text, members));
+}
+
+function assignmentLogin(token) {
+  const login = token.normalize("NFKC").toLowerCase();
+  return LOGIN.test(login) ? login : null;
+}
+
+function resolveAssignments(value, members = []) {
+  if (!members.length) return loginList(value);
+  const entries = Array.isArray(value) ? value : typeof value === "string" ? value.split(/,\s*/) : [];
+  const roster = rosterIndex(members);
+  return [...new Set(entries.flatMap(item => {
+    if (typeof item !== "string") return [];
+    if (item.startsWith("@")) return mentions(item, members);
+    if (isBroadcastToken(item)) return roster.everyone;
+    const choices = roster.names.get(nameKey(item));
+    if (choices) return choices.size === 1 ? [...choices] : [];
+    return item.split(/\s+/).flatMap(token => {
+      if (isBroadcastToken(token)) return roster.everyone;
+      const login = assignmentLogin(token);
+      return login ? [login] : [];
+    });
+  }))];
+}
+
+function ownAssignments(value, members = []) {
+  const entries = Array.isArray(value) ? value : typeof value === "string" ? value.split(/,\s*/) : [];
+  const roster = rosterIndex(members);
+  const logins = [];
+  let all = false;
+  for (const item of entries) {
+    if (typeof item !== "string") continue;
+    if (item.startsWith("@")) {
+      const own = ownPeople(item, members);
+      all ||= own.all;
+      logins.push(...own.logins);
+      continue;
+    }
+    if (isBroadcastToken(item)) { all = true; continue; }
+    const tokens = item.trim().split(/\s+/);
+    const alias = roster.names.has(nameKey(item));
+    if (!alias && tokens.some(isBroadcastToken)) {
+      all = true;
+      logins.push(...resolveAssignments(tokens.filter(token => !isBroadcastToken(token)), members));
+    } else {
+      logins.push(...resolveAssignments([item], members));
+    }
+  }
+  return { logins: [...new Set(logins)], all };
+}
+
+function removedSpan(text, from, to) {
+  let runStart = from;
+  while (runStart > 0 && INLINE_SPACE.test(text[runStart - 1])) runStart--;
+  const runAtLineStart = runStart === 0 || text[runStart - 1] === "\n";
+  if (!runAtLineStart) return [runStart < from ? runStart : from, to];
+  let runEnd = to;
+  while (runEnd < text.length && INLINE_SPACE.test(text[runEnd])) runEnd++;
+  return [from, runEnd];
+}
+
+function replaceMentions(text, members, roster = []) {
+  let result = text;
+  for (const span of mentionSpans(text, roster).reverse()) {
+    const [from, to] = removedSpan(result, span.from, span.to);
+    result = result.slice(0, from) + result.slice(to);
+  }
+  const anchor = /\s+\^[A-Za-z0-9-]+\s*$/.exec(result);
+  const suffix = anchor?.[0] || "";
+  if (suffix) result = result.slice(0, -suffix.length);
+  return `${result.trimEnd()}${members.length ? ` ${members.map(id => `@${id}`).join(" ")}` : ""}${suffix}`;
+}
+
+module.exports = {
+  voteFenceLine,
+  ownVoteLine,
+  BROADCAST_TOKENS,
+  isBroadcastToken,
+  loginList,
+  ownerLogin,
+  maskLiterals,
+  literalContextAtEnd,
+  rosterIndex,
+  spansOfMasked,
+  loginsOfSpans,
+  ownPeopleOfSpans,
+  mentions,
+  mentionSpans,
+  mentionTokens,
+  mentionNameKey: nameKey,
+  ownPeople,
+  ownAssignments,
+  resolveAssignments,
+  replaceMentions,
+};
+
+},
+"orbit-collab-core/diagnostics.js": (module, exports) => {
+"use strict";
+
+const core = __orbitUse("orbit-core/runtime/diagnostics.js");
+
+function diagnosticsFile(month, login, device) {
+  const rel = core.diagnosticsFile(month, login, device);
+  return rel.startsWith("diagnostics/") ? rel : `diagnostics/${rel}`;
+}
+
+module.exports = {
+  ...core,
+  diagnosticsFile,
+};
+
+},
+"orbit-collab-core/account-state.js": (module, exports) => {
+"use strict";
+
+const {
+  ReplicatedState,
+  reloadLiveStates,
+  DEVICE,
+  LOGIN,
+  FUTURE,
+} = __orbitUse("orbit-core/storage/account-state.js");
+const { newId } = __orbitUse("orbit-core/runtime/ids.js");
+const { place } = __orbitUse("orbit-collab-core/store-layout.js");
+
+const generatedDeviceIds = new WeakMap();
+let fallbackDeviceId = null;
+
+const DAY = 864e5;
+const ACCOUNTS_ROOT_OF = () => place("accounts");
+const accountFolder = login => `${ACCOUNTS_ROOT_OF()}/${login}`;
+const accountPath = (login, namespace, device) => `${accountFolder(login)}/${namespace}--${device}.json`;
+const isObject = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+
+class AccountState extends ReplicatedState {
+  constructor(app, options = {}) {
+    const login = String(options?.login || "").trim();
+    if (!LOGIN.test(login)) throw new Error("Account state needs a valid login.");
+    super(app, {
+      ...options,
+      login,
+      folderOf: actor => accountFolder(actor),
+      statePathOf: (actor, namespace, device) => accountPath(actor, namespace, device),
+    });
+  }
+
+  entries(prefix = "") {
+    this.trimMerged();
+    const time = this.clock();
+    const out = new Map();
+    for (const [key, entry] of this.merged) {
+      if ((!prefix || key.startsWith(prefix)) && this.keepEntry(key, entry, time) && entry.value !== null) {
+        out.set(key, entry);
+      }
+    }
+    return out;
+  }
+
+  set(key, value, at) {
+    return this.setMany({ [key]: value }, at);
+  }
+
+  delete(key, at) {
+    return this.setMany({ [key]: null }, at);
+  }
+
+  touch(key) {
+    const value = this.get(key);
+    return value === undefined ? false : this.setMany({ [key]: value });
+  }
+
+  setMany(values, at) {
+    if (this.disposed || !isObject(values)) return false;
+    const explicit = at !== undefined && at !== null;
+    const nowMs = this.clock();
+    const updates = [];
+    for (const [key, value] of Object.entries(values)) {
+      const currentMerged = this.merged.get(key);
+      const ownStamp = this.own.get(key)?.at || 0;
+      const stampNum = explicit && Number.isFinite(Number(at)) ? Math.floor(Number(at)) : nowMs;
+      const targetAt = explicit
+        ? Math.min(Math.max(stampNum, ownStamp + 1), nowMs + FUTURE)
+        : Math.min(Math.max(nowMs, ownStamp + 1, (currentMerged?.at || 0) + 1), nowMs + FUTURE);
+      if (explicit && currentMerged && currentMerged.at > targetAt) continue;
+      if (currentMerged && JSON.stringify(currentMerged.value) === JSON.stringify(value) && targetAt - currentMerged.at < DAY) {
+        continue;
+      }
+      updates.push([key, value, targetAt]);
+    }
+    if (!updates.length) return false;
+    const before = new Map(updates.map(([key]) => [key, this.own.get(key)]));
+    const byTime = new Map();
+    for (const [key, value, targetAt] of updates) {
+      const group = byTime.get(targetAt);
+      if (group) group.push([key, value]); else byTime.set(targetAt, [[key, value]]);
+    }
+    for (const [targetAt, group] of byTime) super.setMany(group, targetAt);
+    return [...before].some(([key, previous]) => this.own.get(key) !== previous);
+  }
+}
+
+function deviceIdOf(app) {
+  try {
+    const id = app?.plugins?.plugins?.["orbit-identity"]?.api?.deviceId?.();
+    if (DEVICE.test(id || "")) return id;
+  } catch {}
+  try {
+    const stored = typeof app?.loadLocalStorage === "function" ? app.loadLocalStorage("orbit-identity-device") : null;
+    if (DEVICE.test(stored || "")) return stored;
+  } catch {}
+  const cached = app && typeof app === "object" ? generatedDeviceIds.get(app) : fallbackDeviceId;
+  if (DEVICE.test(cached || "")) return cached;
+  const generated = String(newId()).toLowerCase();
+  try {
+    if (typeof app?.saveLocalStorage === "function") app.saveLocalStorage("orbit-identity-device", generated);
+  } catch {}
+  if (app && typeof app === "object") generatedDeviceIds.set(app, generated);
+  else fallbackDeviceId = generated;
+  return generated;
+}
+
+function reloadAccountStates() {
+  return reloadLiveStates(state => state instanceof AccountState);
+}
+
+module.exports = {
+  AccountState,
+  reloadAccountStates,
+  accountPath,
+  deviceIdOf,
+};
+
+},
+"orbit-collab-core/store-layout.js": (module, exports) => {
+"use strict";
+
+module.exports = __orbitUse("orbit-core/collab/store-layout.js");
+
+},
+"orbit-core/collab/store-layout.js": (module, exports) => {
+"use strict";
+
+const { monthOf: baseMonthOf, monthFolder } = __orbitUse("orbit-core/storage/store-layout.js");
+
+const LEGACY_ROOT = "Agent/collaboration";
+const CANONICAL_ROOT = "collaboration";
+const ROOT = "Collaboration";
+const LAYOUTS = Object.freeze([1, 2]);
+const lowerRoot = CANONICAL_ROOT;
+
+let rootName = ROOT;
+
+function resolveStoreRoot(names) {
+  const list = Array.isArray(names) ? names.filter(name => typeof name === "string") : [];
+  const exact = list.find(name => name === ROOT) || list.find(name => name === CANONICAL_ROOT);
+  if (exact) return exact;
+  for (const name of list) {
+    if (name.toLowerCase() === lowerRoot) return name;
+  }
+  return ROOT;
+}
+
+function setStoreRoot(name) {
+  if (typeof name !== "string" || name.toLowerCase() !== lowerRoot) {
+    throw new Error(`Invalid Orbit store root ${name}.`);
+  }
+  const changed = name !== rootName;
+  rootName = name;
+  return changed;
+}
+
+const storeRootName = () => rootName;
+
+const childNames = (app) => {
+  try {
+    const children = app?.vault?.getRoot?.()?.children;
+    if (!Array.isArray(children)) return [];
+    return children
+      .filter(child => child && (Array.isArray(child.children) || typeof child.name === "string" && !child.extension))
+      .map(child => child.name)
+      .filter(name => typeof name === "string");
+  } catch {
+    return [];
+  }
+};
+
+function followRoot(app) {
+  const names = childNames(app);
+  return names.length ? setStoreRoot(resolveStoreRoot(names)) : false;
+}
+
+const markerPath = () => `${rootName}/store.json`;
+
+const PLACES = Object.freeze({
+  readme: ["README.md", "README.md"],
+  scope: ["settings.json", "team/scope.json"],
+  team: ["team.json", "team/team.json"],
+  members: ["members.json", "team/members.json"],
+  memberFolders: ["member-folders", "team/folders"],
+  tasks: ["tasks", "records/tasks"],
+  tasksBase: ["tasks.base", "records/tasks.base"],
+  decisions: ["decisions", "records/decisions"],
+  canvases: ["canvases", "records/canvases"],
+  releases: ["releases", "records/releases"],
+  publications: ["publications", "records/publications"],
+  notices: ["notices", "records/notices"],
+  noticeAddresses: ["notice-addresses", "records/notice-addresses"],
+  events: ["events", "log/events"],
+  history: ["history", "log/history"],
+  packs: ["packs", "log/packs/events"],
+  historyPacks: ["history/packs", "log/packs/history"],
+  purged: ["purged", "log/purged"],
+  flags: ["flags", "log/flags"],
+  admin: ["admin", "log/admin"],
+  documents: ["documents", "log/documents"],
+  accounts: ["accounts", "state/accounts"],
+  devices: ["devices", "state/devices"],
+  anchors: ["anchors", "state/anchors"],
+  index: ["index", "state/index"],
+  conflicts: ["conflicts", "state/conflicts"],
+  reports: ["reports", "reports"],
+  diagnostics: ["diagnostics", "log/diagnostics"],
+  catalog: ["catalog.json", "catalog.json"],
+  explorer: ["explorer-history", "log/explorer"],
+  boards: ["boards", "state/boards"],
+  lifecycle: ["lifecycle", "log/lifecycle"],
+  staging: ["staging", "log/staging"],
+});
+
+const GROUPS = Object.freeze(["team", "records", "log", "state", "reports"]);
+const MONTHLY = Object.freeze(["events", "history", "admin", "documents", "lifecycle", "notices", "noticeAddresses"]);
+
+function within(path, folder) {
+  if (typeof path !== "string" || typeof folder !== "string") return false;
+  if (path === folder || path.startsWith(`${folder}/`)) return true;
+  const cut = folder.indexOf("/");
+  const top = cut < 0 ? folder : folder.slice(0, cut);
+  if (top.toLowerCase() !== lowerRoot || path.slice(0, top.length).toLowerCase() !== lowerRoot) return false;
+  const rest = path.slice(top.length);
+  const wanted = folder.slice(top.length);
+  return rest === wanted || rest.startsWith(`${wanted}/`);
+}
+
+function canonicalPath(path) {
+  if (typeof path !== "string" || path.slice(0, lowerRoot.length).toLowerCase() !== lowerRoot
+    || (path.length > lowerRoot.length && path[lowerRoot.length] !== "/")) {
+    return path;
+  }
+  return `${CANONICAL_ROOT}${path.slice(lowerRoot.length)}`;
+}
+
+function spelledLike(path, built) {
+  if (typeof path !== "string" || typeof built !== "string") return built;
+  const top = path.split("/")[0];
+  return top.toLowerCase() === lowerRoot && built.slice(0, lowerRoot.length).toLowerCase() === lowerRoot
+    ? `${top}${built.slice(lowerRoot.length)}`
+    : built;
+}
+
+function rootOf(layout) {
+  if (!LAYOUTS.includes(layout)) throw new Error(`Unknown Orbit store layout ${layout}.`);
+  return layout === 2 ? rootName : LEGACY_ROOT;
+}
+
+function storePath(layout, key) {
+  const entry = PLACES[key];
+  if (!entry) throw new Error(`Unknown Orbit store place ${key}.`);
+  return `${rootOf(layout)}/${entry[layout - 1]}`;
+}
+
+function monthOf(at) {
+  return typeof at === "string" ? baseMonthOf(at) : "";
+}
+
+function recordPath(layout, key, id, at, extension = "json") {
+  const base = storePath(layout, key);
+  if (layout !== 2 || !MONTHLY.includes(key)) return `${base}/${id}.${extension}`;
+  const month = monthOf(at);
+  if (!month) throw new Error(`A ${key} record needs a valid time to be filed by month.`);
+  return `${base}/${month}/${id}.${extension}`;
+}
+
+function layoutOf(app) {
+  try {
+    followRoot(app);
+    const file = app?.vault?.getAbstractFileByPath?.(markerPath());
+    return file && file.extension === "json" ? 2 : 1;
+  } catch {
+    return 1;
+  }
+}
+
+async function layoutAt(adapter, names = null) {
+  try {
+    const folders = new Set(Array.isArray(names) ? names.filter(n => typeof n === "string") : []);
+    if (typeof adapter?.list === "function") {
+      try {
+        const listing = await adapter.list("");
+        for (const entry of listing?.folders || []) {
+          const seg = String(entry).split("/").filter(Boolean).at(-1);
+          if (seg) folders.add(seg);
+        }
+      } catch {}
+    }
+    const candidates = [];
+    for (const candidate of folders) {
+      if (candidate.toLowerCase() === lowerRoot) candidates.push(candidate);
+    }
+    candidates.sort((a, b) => (a === ROOT ? -1 : b === ROOT ? 1 : a.localeCompare(b)));
+    for (const candidate of candidates) {
+      if (await adapter.exists(`${candidate}/store.json`)) {
+        setStoreRoot(candidate);
+        return 2;
+      }
+    }
+    for (const fallback of [ROOT, CANONICAL_ROOT]) {
+      if (!candidates.includes(fallback) && await adapter.exists(`${fallback}/store.json`)) {
+        setStoreRoot(fallback);
+        return 2;
+      }
+    }
+    if (candidates.length) setStoreRoot(resolveStoreRoot(candidates));
+    return (await adapter.exists(markerPath())) ? 2 : 1;
+  } catch {
+    return 1;
+  }
+}
+
+function inStore(path) { return within(path, LEGACY_ROOT) || within(path, CANONICAL_ROOT); }
+function inLayout(path, layout) { return within(path, rootOf(layout)); }
+
+function placeOf(path) {
+  if (typeof path !== "string") return null;
+  for (const layout of [2, 1]) {
+    const root = rootOf(layout);
+    if (!within(path, root)) continue;
+    const relative = path === root ? "" : path.slice(root.length + 1);
+    let best = null;
+    for (const [key, entry] of Object.entries(PLACES)) {
+      const folder = entry[layout - 1];
+      if (!within(relative, folder) || (best && best.folder.length >= folder.length)) continue;
+      best = { key, folder };
+    }
+    if (best) return { layout, key: best.key, rest: relative === best.folder ? "" : relative.slice(best.folder.length + 1) };
+    return { layout, key: "", rest: relative };
+  }
+  return null;
+}
+
+function migratedPath(legacyPath, at = "") {
+  const entry = placeOf(legacyPath);
+  if (!entry || entry.layout !== 1) return "";
+  if (!entry.key) return `${rootOf(2)}/${entry.rest}`;
+  const base = storePath(2, entry.key);
+  if (!entry.rest) return base;
+  if (MONTHLY.includes(entry.key) && /^[^/]+\.json$/.test(entry.rest) && entry.rest !== "README.json") {
+    const month = monthOf(at);
+    if (!month) throw new Error(`${legacyPath} has no valid time, so it cannot be filed by month.`);
+    return `${base}/${month}/${entry.rest}`;
+  }
+  return `${base}/${entry.rest}`;
+}
+
+let active = 1;
+const currentLayout = () => active;
+function setLayout(layout) {
+  rootOf(layout);
+  const changed = layout !== active;
+  active = layout;
+  return changed;
+}
+const storeRoot = () => rootOf(active);
+const place = key => storePath(active, key);
+const recordAt = (key, id, at, extension) => recordPath(active, key, id, at, extension);
+
+function recordName(key, path) {
+  const base = place(key);
+  if (typeof path !== "string" || path === base || !within(path, base)) return "";
+  const rest = path.slice(base.length + 1);
+  const parts = rest.split("/");
+  if (parts.length === 1) return active === 2 && MONTHLY.includes(key) ? "" : rest;
+  return parts.length === 2 && active === 2 && MONTHLY.includes(key) && monthFolder(parts[0]) ? parts[1] : "";
+}
+
+function recordFile(app, key, id, extension = "json") {
+  try {
+    const vault = app.vault;
+    const base = place(key);
+    if (active !== 2 || !MONTHLY.includes(key)) {
+      return vault.getAbstractFileByPath(`${base}/${id}.${extension}`) || null;
+    }
+    for (const folder of vault.getAbstractFileByPath(base)?.children || []) {
+      if (!Array.isArray(folder.children) || !monthFolder(folder.name)) continue;
+      const file = vault.getAbstractFileByPath(`${folder.path}/${id}.${extension}`);
+      if (file) return file;
+    }
+  } catch {}
+  return null;
+}
+
+function watchLayout(plugin, onSwitch = null) {
+  const app = plugin.app;
+  let checking = Promise.resolve();
+  const check = () => (checking = checking.then(async () => {
+    const before = rootName;
+    const names = childNames(app);
+    const layoutChanged = setLayout(await layoutAt(app?.vault?.adapter, names.length ? names : null));
+    if (!layoutChanged && before === rootName) return;
+    try {
+      await onSwitch?.(active);
+    } catch (error) {
+      console.error("Orbit: switching the store layout", error);
+    }
+  }));
+  plugin.layoutCheck = check;
+  const relevant = path => typeof path === "string"
+    && (path.toLowerCase() === `${lowerRoot}/store.json` || path.toLowerCase() === lowerRoot);
+  if (typeof plugin.registerEvent === "function" && typeof app?.vault?.on === "function") {
+    for (const name of ["create", "delete", "rename"]) {
+      plugin.registerEvent(app.vault.on(name, (file, old) => {
+        if (relevant(file?.path) || relevant(old)) void check();
+      }));
+    }
+  }
+  return check;
+}
+
+async function initLayout(app) {
+  setLayout(layoutOf(app));
+  const names = childNames(app);
+  setLayout(await layoutAt(app?.vault?.adapter, names.length ? names : null));
+  return active;
+}
+
+function followLayout(plugin, onSwitch = null) {
+  const check = watchLayout(plugin, onSwitch);
+  setLayout(layoutOf(plugin.app));
+  void check();
+  return Promise.resolve(active);
+}
+
+module.exports = {
+  LEGACY_ROOT,
+  ROOT,
+  LAYOUTS,
+  resolveStoreRoot,
+  setStoreRoot,
+  storeRootName,
+  followRoot,
+  markerPath,
+  canonicalPath,
+  spelledLike,
+  within,
+  PLACES,
+  GROUPS,
+  MONTHLY,
+  rootOf,
+  storePath,
+  monthOf,
+  recordPath,
+  monthFolder,
+  layoutOf,
+  layoutAt,
+  inStore,
+  inLayout,
+  placeOf,
+  migratedPath,
+  currentLayout,
+  setLayout,
+  storeRoot,
+  place,
+  recordAt,
+  recordName,
+  recordFile,
+  watchLayout,
+  initLayout,
+  followLayout,
+};
+Object.defineProperty(module.exports, "MARKER", { get: markerPath, enumerable: true });
+
+},
+"orbit-core/storage/store-layout.js": (module, exports) => {
+"use strict";
+
+const MONTH = /^\d{4}-(?:0[1-9]|1[0-2])$/;
+const STATE_NAME = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+const DEVICE_SEG = /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/;
+const EXTENSION = /^[a-z]+$/;
+const STATE_FILE = /^([a-z][a-z0-9]*(?:-[a-z0-9]+)*)--([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)\.([a-z]+)$/;
+
+function withinFolder(path, folder) {
+  return typeof path === "string" && typeof folder === "string" && folder !== "" && (path === folder || path.startsWith(`${folder}/`));
+}
+
+function monthOf(at) {
+  const time = at instanceof Date ? at.getTime() : typeof at === "number" ? at : typeof at === "string" ? Date.parse(at) : NaN;
+  if (!Number.isFinite(time)) return "";
+  try {
+    const month = new Date(time).toISOString().slice(0, 7);
+    return MONTH.test(month) ? month : "";
+  } catch {
+    return "";
+  }
+}
+
+function monthFolder(name) {
+  return MONTH.test(String(name || ""));
+}
+
+function validStateName(name) {
+  return typeof name === "string" && name.length <= 32 && STATE_NAME.test(name);
+}
+
+function validDeviceId(device) {
+  return typeof device === "string" && device.length <= 64 && DEVICE_SEG.test(device);
+}
+
+function stateFileIn(folder, name, device, extension = "json") {
+  if (!validStateName(name)) throw new Error(`Invalid state file name ${name}.`);
+  if (!validDeviceId(device)) throw new Error(`Invalid device ID ${device}.`);
+  if (typeof extension !== "string" || !EXTENSION.test(extension)) throw new Error(`Invalid state file extension ${extension}.`);
+  return `${folder}/${name}--${device}.${extension}`;
+}
+
+function parseStateFile(fileName) {
+  const match = STATE_FILE.exec(String(fileName || ""));
+  if (!match || match[1].length > 32 || match[2].length > 64) return null;
+  return { name: match[1], device: match[2], extension: match[3] };
+}
+
+module.exports = {
+  MONTH,
+  withinFolder,
+  monthOf,
+  monthFolder,
+  validStateName,
+  validDeviceId,
+  stateFileIn,
+  parseStateFile,
+};
+
+},
+"orbit-core/storage/account-state.js": (module, exports) => {
+"use strict";
+
+const { assertPhysicalPath, within } = __orbitUse("orbit-core/storage/vault-paths.js");
+
+const SCHEMA = 1;
+const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
+const DEVICE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const NAMESPACE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+const KEY = /^[A-Za-z0-9._:@#/-]{1,200}$/;
+const FILE = /^([a-z][a-z0-9]*(?:-[a-z0-9]+)*)--([0-9a-f-]{36})\.json$/;
+
+const DAY = 864e5;
+const MAX_BYTES = 1048576;
+const FIT_BYTES = 900000;
+const MAX_ENTRIES = 20000;
+const MAX_VALUE = 32768;
+const FUTURE = DAY;
+const REMOTE_CEILING_BUFFER = 60000;
+const DEBOUNCE = 1500;
+const READ_BATCH = 16;
+const STATE_READ_COALESCE_MS = 50;
+const RETRY_MS = Object.freeze([5000, 30000, 120000, 300000]);
+
+const textEncoder = typeof TextEncoder === "function" ? new TextEncoder() : null;
+
+function utf8Bytes(text) {
+  if (typeof text !== "string") return 0;
+  if (typeof Buffer !== "undefined" && typeof Buffer.byteLength === "function") {
+    return Buffer.byteLength(text, "utf8");
+  }
+  return textEncoder ? textEncoder.encode(text).length : text.length * 3;
+}
+
+const isObject = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+
+function validNamespace(namespace) {
+  return typeof namespace === "string" && namespace.length > 0 && namespace.length <= 32 && NAMESPACE.test(namespace);
+}
+
+function validValue(value) {
+  if (value === null || typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))) return true;
+  if (typeof value === "string" && value.length <= 4000 && value.length * 6 + 2 <= MAX_VALUE) return true;
+  try {
+    const text = JSON.stringify(value);
+    return typeof text === "string" && utf8Bytes(text) <= MAX_VALUE && JSON.stringify(JSON.parse(text)) === text;
+  } catch {
+    return false;
+  }
+}
+
+function validateStateFile(value, name = "", { requireLogin = null } = {}) {
+  const fail = () => { throw new Error("Invalid state file."); };
+  if (!isObject(value) || value.schema !== SCHEMA || !validNamespace(value.namespace) || !DEVICE.test(value.device) || !isObject(value.entries)) {
+    fail();
+  }
+  const hasLogin = Object.prototype.hasOwnProperty.call(value, "login");
+  if (requireLogin === true && !hasLogin) fail();
+  if (requireLogin === false && hasLogin) fail();
+  if (hasLogin) {
+    if (!LOGIN.test(value.login || "")) fail();
+    if (Object.keys(value).sort().join(",") !== "device,entries,login,namespace,schema") fail();
+  } else if (Object.keys(value).sort().join(",") !== "device,entries,namespace,schema") {
+    fail();
+  }
+  if (name) {
+    const match = FILE.exec(name);
+    if (!match || match[1] !== value.namespace || match[2] !== value.device) fail();
+  }
+  const entries = Object.entries(value.entries);
+  if (entries.length > MAX_ENTRIES) fail();
+  for (const [key, entry] of entries) {
+    if (!KEY.test(key) || !Array.isArray(entry) || entry.length !== 2 || !Number.isSafeInteger(entry[1]) || entry[1] <= 0 || !validValue(entry[0])) {
+      fail();
+    }
+  }
+  return value;
+}
+
+function newer(a, b) {
+  return !b || a.at > b.at || (a.at === b.at && a.device > b.device);
+}
+
+function sameEntry(a, b) {
+  return Boolean(a && b)
+    && a.at === b.at
+    && (a.value === b.value || (typeof a.value === "object" && JSON.stringify(a.value) === JSON.stringify(b.value)));
+}
+
+function changedKeys(before, after) {
+  const keys = new Set();
+  for (const [key, entry] of after || []) if (!sameEntry(entry, before?.get(key))) keys.add(key);
+  for (const key of before?.keys() || []) if (!after?.has(key)) keys.add(key);
+  return keys;
+}
+
+function clampAt(rawAt, clockNow) {
+  const numeric = Number.isFinite(rawAt) ? Math.trunc(rawAt) : Math.trunc(clockNow);
+  const ceiling = Math.trunc(clockNow) + FUTURE;
+  return Math.max(1, Math.min(numeric, ceiling));
+}
+
+const LIVE = new Set();
+
+class ReplicatedState {
+  constructor(app, options = {}) {
+    const {
+      login = "",
+      actor = "",
+      namespace = "",
+      device = "",
+      folder = null,
+      folderOf = null,
+      statePathOf = null,
+      onChange = () => {},
+      onError = () => {},
+      retentionDays = 180,
+      keep = [],
+      forever = [],
+      clock = () => Date.now(),
+      debounce = DEBOUNCE,
+    } = options || {};
+
+    const accountLogin = String(login || actor || "").trim();
+    if (accountLogin && !LOGIN.test(accountLogin)) throw new Error("Account state needs a valid login.");
+    if (!validNamespace(namespace)) throw new Error("State needs a valid namespace.");
+    if (!DEVICE.test(device || "")) throw new Error("State needs this device's ID.");
+    if (typeof folder !== "function" && typeof folderOf !== "function") {
+      throw new Error("State requires a folder or folderOf resolver.");
+    }
+
+    this.app = app;
+    this.login = accountLogin;
+    this.namespace = namespace;
+    this.device = device;
+    this.folderResolver = typeof folderOf === "function" ? () => folderOf(accountLogin) : folder;
+    this.pathResolver = typeof statePathOf === "function"
+      ? () => statePathOf(accountLogin, namespace, device)
+      : () => `${this.folderResolver()}/${this.fileName}`;
+    this.onChange = onChange;
+    this.onError = onError;
+    this.clock = clock;
+    this.debounce = debounce;
+
+    const days = isObject(retentionDays) ? retentionDays : { default: retentionDays };
+    this.retention = Math.max(1, Number(days.default) || 180) * DAY;
+    this.prefixes = Object.entries(isObject(days.prefixes) ? days.prefixes : {})
+      .filter(([prefix, value]) => prefix && Number(value) > 0)
+      .map(([prefix, value]) => [prefix, Math.max(1, Number(value)) * DAY])
+      .sort((a, b) => b[0].length - a[0].length);
+    this.forever = Array.isArray(forever) ? forever.filter(prefix => typeof prefix === "string" && prefix) : [];
+    this.keep = [...(Array.isArray(keep) ? keep.filter(prefix => typeof prefix === "string" && prefix) : []), ...this.forever];
+
+    this.lastError = null;
+    this.trimmed = false;
+    this.readOnly = false;
+    this.failures = 0;
+    this.retrying = false;
+    this.foldedAt = 0;
+    this.ownText = null;
+    this.ownStat = null;
+    this.own = new Map();
+    this.others = new Map();
+    this.merged = new Map();
+    this.generations = new Map();
+    this.loading = null;
+    this.timer = null;
+    this.readTimer = null;
+    this.queuedReads = new Set();
+    this.fileDevices = new Map();
+    this.readyFolder = "";
+    this.writing = Promise.resolve();
+    this.dirty = false;
+    this.disposed = false;
+    this.refs = [];
+    LIVE.add(this);
+  }
+
+  get folder() {
+    return this.folderResolver();
+  }
+
+  get fileName() {
+    return `${this.namespace}--${this.device}.json`;
+  }
+
+  get path() {
+    return this.pathResolver();
+  }
+
+  get writable() {
+    return !this.disposed && !this.readOnly;
+  }
+
+  inFolder(path) {
+    return within(path, this.folder);
+  }
+
+  nameOf(path) {
+    if (!this.inFolder(path)) return "";
+    const file = path.slice(this.folder.length + 1);
+    if (file.includes("/")) return "";
+    const match = FILE.exec(file);
+    return match && match[1] === this.namespace ? file : "";
+  }
+
+  retentionFor(key) {
+    for (const [prefix, duration] of this.prefixes) {
+      if (key.startsWith(prefix)) return duration;
+    }
+    return this.retention;
+  }
+
+  isForeverKey(key) {
+    return this.forever.some(prefix => key.startsWith(prefix));
+  }
+
+  isImmortal(key, entry) {
+    return Boolean(entry) && entry.value !== null && this.isForeverKey(key);
+  }
+
+  keepEntry(key, entry, cutoffTime = this.clock()) {
+    if (!entry) return false;
+    if (this.isImmortal(key, entry)) return true;
+    const age = entry.at >= cutoffTime - this.retentionFor(key);
+    return age;
+  }
+
+  isKeepPrefix(key) {
+    return this.keep.some(prefix => key.startsWith(prefix));
+  }
+
+  async reload() {
+    if (this.disposed) return;
+    for (const name of this.others.keys()) {
+      this.generations.set(name, (this.generations.get(name) || 0) + 1);
+    }
+    const before = new Map(this.merged);
+    this.others.clear();
+    this.loading = null;
+    await this.load();
+    if (this.disposed) return;
+    const changed = new Set();
+    for (const [key, entry] of this.merged) {
+      if (!sameEntry(entry, before.get(key)) || entry.device !== before.get(key)?.device) changed.add(key);
+    }
+    for (const key of before.keys()) if (!this.merged.has(key)) changed.add(key);
+    if (changed.size) this.onChange(changed);
+  }
+
+  async load() {
+    if (this.disposed) return this;
+    if (!this.loading) {
+      this.loading = (async () => {
+        this.watch();
+        const adapter = this.app?.vault?.adapter;
+        const folder = this.folder;
+        if (!adapter || !(await adapter.exists(folder))) {
+          this.fold();
+          return this;
+        }
+        const listing = await adapter.list(folder);
+        const files = (listing.files || []).filter(file => this.nameOf(file));
+        for (let i = 0; i < files.length; i += READ_BATCH) {
+          await Promise.all(files.slice(i, i + READ_BATCH).map(file => this.read(file, { report: false })));
+          if (this.disposed) return this;
+        }
+        this.fold();
+        return this;
+      })().catch(error => {
+        this.loading = null;
+        throw error;
+      });
+    }
+    return this.loading;
+  }
+
+  watch() {
+    if (this.refs.length || !this.app?.vault?.on) return;
+    const vault = this.app.vault;
+    const changed = path => { if (this.nameOf(path)) this.queueRead(path); };
+    const renamed = (file, oldPath) => {
+      if (this.nameOf(oldPath)) this.removed(oldPath);
+      if (this.nameOf(file?.path)) this.queueRead(file.path);
+    };
+    this.refs.push(
+      vault.on("create", file => changed(file?.path)),
+      vault.on("modify", file => changed(file?.path)),
+      vault.on("delete", file => { if (this.nameOf(file?.path)) this.removed(file.path); }),
+      vault.on("rename", renamed),
+      vault.on("raw", path => changed(path)),
+    );
+  }
+
+  queueRead(path) {
+    if (this.disposed) return;
+    this.queuedReads.add(path);
+    if (this.readTimer) return;
+    this.readTimer = setTimeout(() => {
+      this.readTimer = null;
+      const paths = [...this.queuedReads];
+      this.queuedReads.clear();
+      for (const queued of paths) void this.read(queued, { report: true });
+    }, STATE_READ_COALESCE_MS);
+    this.readTimer?.unref?.();
+  }
+
+  async read(path, { report = true } = {}) {
+    if (this.disposed) return;
+    const name = this.nameOf(path);
+    const adapter = this.app?.vault?.adapter;
+    if (!name || !adapter) return;
+
+    const generation = (this.generations.get(name) || 0) + 1;
+    this.generations.set(name, generation);
+    const stale = () => this.disposed || this.generations.get(name) !== generation;
+    const isOwn = name === this.fileName;
+
+    try {
+      assertPhysicalPath(adapter.getBasePath?.(), path);
+      if (!(await adapter.exists(path))) {
+        if (!stale()) {
+          if (isOwn) this.readOnly = false;
+          this.removed(path);
+        }
+        return;
+      }
+      const stat = typeof adapter.stat === "function" ? await adapter.stat(path) : null;
+      if (stale()) return;
+      if (isOwn && this.ownStat && stat && stat.size === this.ownStat.size && stat.mtime === this.ownStat.mtime) return;
+      if (stat && stat.size > MAX_BYTES) {
+        if (isOwn) {
+          this.enterReadOnly("State file exceeds the 1 MiB limit and is now read-only.");
+        }
+        return;
+      }
+      const text = await adapter.read(path);
+      if (stale()) return;
+      if (isOwn && text === this.ownText) return;
+      if (utf8Bytes(text) > MAX_BYTES) {
+        if (isOwn) {
+          this.enterReadOnly("State file exceeds the 1 MiB UTF-8 byte limit and is now read-only.");
+        }
+        return;
+      }
+      const parsed = validateStateFile(JSON.parse(text), name, { requireLogin: Boolean(this.login) });
+      if (this.login && parsed.login !== this.login) return;
+
+      const entries = new Map();
+      const nowMs = this.clock();
+      const ceiling = nowMs + (isOwn ? FUTURE : FUTURE - REMOTE_CEILING_BUFFER);
+      for (const [key, entry] of Object.entries(parsed.entries)) {
+        const at = Math.min(entry[1], ceiling);
+        const item = { value: entry[0], at };
+        if (this.keepEntry(key, item, nowMs)) entries.set(key, item);
+      }
+
+      if (isOwn) {
+        this.ownText = text;
+        this.ownStat = stat || null;
+        this.readOnly = false;
+        const fromOwn = new Map();
+        for (const [key, entry] of entries) {
+          const current = this.own.get(key);
+          if (!current || entry.at > current.at) {
+            this.own.set(key, entry);
+            fromOwn.set(key, entry);
+          }
+        }
+        if (fromOwn.size) {
+          const changed = this.applyFold(fromOwn.keys());
+          if (report && changed.size) this.onChange(changed);
+        }
+        return;
+      }
+
+      const previous = this.others.get(name);
+      this.others.set(name, entries);
+      const changed = this.applyFold(changedKeys(previous, entries));
+      if (report && changed.size) this.onChange(changed);
+    } catch (error) {
+      if (isOwn && report) this.fail(error);
+    }
+  }
+
+  removed(path) {
+    const name = this.nameOf(path);
+    if (!name) return;
+    this.generations.set(name, (this.generations.get(name) || 0) + 1);
+    if (name === this.fileName) {
+      this.ownText = null;
+      this.ownStat = null;
+      this.readOnly = false;
+      this.readyFolder = "";
+      return;
+    }
+    const previous = this.others.get(name);
+    if (!previous) return;
+    this.others.delete(name);
+    const changed = this.applyFold(previous.keys());
+    if (changed.size) this.onChange(changed);
+  }
+
+  fold(time = this.clock()) {
+    this.merged.clear();
+    this.foldedAt = time;
+    this.applyFold(this.allKeys(), time);
+  }
+
+  allKeys() {
+    const keys = new Set(this.own.keys());
+    for (const entries of this.others.values()) {
+      for (const key of entries.keys()) keys.add(key);
+    }
+    return keys;
+  }
+
+  applyFold(keys, time = this.clock()) {
+    const changed = new Set();
+    for (const key of keys) {
+      let winner = null;
+      const own = this.own.get(key);
+      if (own && this.keepEntry(key, own, time)) {
+        winner = { value: own.value, at: own.at, device: this.device };
+      }
+      for (const [name, entries] of this.others) {
+        const entry = entries.get(key);
+        if (!entry || !this.keepEntry(key, entry, time)) continue;
+        const candidate = { value: entry.value, at: entry.at, device: this.deviceOfFile(name) };
+        if (newer(candidate, winner)) winner = candidate;
+      }
+      const previous = this.merged.get(key);
+      if (winner) this.merged.set(key, winner);
+      else this.merged.delete(key);
+      if (!sameEntry(winner, previous) || winner?.device !== previous?.device) changed.add(key);
+    }
+    return changed;
+  }
+
+  deviceOfFile(name) {
+    let device = this.fileDevices.get(name);
+    if (device === undefined) {
+      device = FILE.exec(name)[2];
+      this.fileDevices.set(name, device);
+    }
+    return device;
+  }
+
+  trimMerged() {
+    const time = this.clock();
+    if (time - this.foldedAt < DAY) return;
+    this.foldedAt = time;
+    for (const [key, entry] of this.merged) {
+      if (!this.keepEntry(key, entry, time)) this.merged.delete(key);
+    }
+  }
+
+  get(key) {
+    this.trimMerged();
+    const entry = this.merged.get(key);
+    if (!entry || !this.keepEntry(key, entry, this.clock())) return undefined;
+    return entry.value === null ? undefined : entry.value;
+  }
+
+  has(key) {
+    return this.get(key) !== undefined;
+  }
+
+  stamp(key) {
+    this.trimMerged();
+    const entry = this.merged.get(key);
+    return entry && this.keepEntry(key, entry, this.clock()) && entry.value !== null ? entry.at : 0;
+  }
+
+  entries(prefix = "") {
+    this.trimMerged();
+    const time = this.clock();
+    const out = new Map();
+    for (const [key, entry] of this.merged) {
+      if ((!prefix || key.startsWith(prefix)) && this.keepEntry(key, entry, time) && entry.value !== null) {
+        out.set(key, entry.value);
+      }
+    }
+    return out;
+  }
+
+  set(key, value, at) {
+    return this.setMany([[key, value]], at);
+  }
+
+  setMany(values, at) {
+    if (this.disposed) return this;
+    if (this.readOnly) {
+      const err = new Error("State file is read-only because the persisted file exceeds 1 MiB.");
+      this.fail(err);
+      throw err;
+    }
+    const items = values instanceof Map ? [...values] : Array.isArray(values) ? values : Object.entries(values || {});
+    if (!items.length) return this;
+    const explicit = at !== undefined && at !== null;
+    const nowMs = this.clock();
+    const time = clampAt(explicit ? at : nowMs, nowMs);
+
+    for (const [key, value] of items) {
+      if (typeof key !== "string" || !KEY.test(key)) throw new Error("Invalid state key.");
+      if (!validValue(value)) throw new Error("Invalid state value.");
+    }
+    let changed = false;
+    const keys = [];
+    for (const [key, value] of items) {
+      const current = this.own.get(key);
+      const currentMerged = explicit ? null : this.merged.get(key);
+      if (current && current.at >= time && (!currentMerged || current.at >= currentMerged.at) && sameEntry(current, { value, at: current.at })) {
+        continue;
+      }
+      const baseline = Math.max(time, current ? current.at + 1 : 0, currentMerged ? currentMerged.at + 1 : 0);
+      const next = { value, at: Math.min(baseline, nowMs + FUTURE) };
+      this.own.set(key, next);
+      keys.push(key);
+      changed = true;
+    }
+    if (!changed) return this;
+    this.applyFold(keys);
+    this.dirty = true;
+    this.failures = 0;
+    this.retrying = false;
+    this.schedule(this.debounce);
+    return this;
+  }
+
+  delete(key, at) {
+    return this.set(key, null, at);
+  }
+
+  touch(key, at) {
+    const value = this.get(key);
+    return value === undefined ? this : this.set(key, value, at);
+  }
+
+  enterReadOnly(message) {
+    this.readOnly = true;
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    this.dirty = false;
+    this.retrying = false;
+    if (message) this.fail(new Error(message));
+  }
+
+  schedule(delay) {
+    if (this.disposed || this.readOnly || this.timer) return;
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      void this.flush().catch(() => {});
+    }, delay);
+    this.timer?.unref?.();
+  }
+
+  async flush() {
+    if (this.disposed) return;
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    if (this.readOnly) {
+      this.dirty = false;
+      this.retrying = false;
+      await this.writing;
+      return;
+    }
+    if (!this.dirty) return this.writing;
+    this.dirty = false;
+    let failed;
+    let hasError = false;
+    const run = this.writing.then(() => this.write());
+    const queued = run.catch(error => {
+      failed = error;
+      hasError = true;
+      this.fail(error);
+      if (this.readOnly) {
+        this.dirty = false;
+        this.retrying = false;
+      } else {
+        this.dirty = true;
+        this.retrying = true;
+        this.schedule(RETRY_MS[Math.min(this.failures++, RETRY_MS.length - 1)]);
+      }
+    });
+    this.writing = queued;
+    await queued;
+    if (hasError) throw failed;
+  }
+
+  fail(error) {
+    this.lastError = error instanceof Error ? error : new Error(String(error));
+    try { this.onError(this.lastError); } catch {}
+  }
+
+  pruneOwn(time = this.clock()) {
+    this.trimmed = false;
+    let entries = [...this.own].filter(([key, entry]) => this.keepEntry(key, entry, time));
+    this.own = new Map(entries);
+    if (entries.length > MAX_ENTRIES) {
+      const kept = entries.filter(([key, entry]) => this.isImmortal(key, entry));
+      if (kept.length > MAX_ENTRIES) {
+        this.readOnly = true;
+        throw new Error("Immortal state entries alone exceed the maximum entry limit.");
+      }
+      const candidates = entries
+        .filter(([key, entry]) => !this.isImmortal(key, entry))
+        .sort((a, b) => (this.isKeepPrefix(a[0]) - this.isKeepPrefix(b[0])) || a[1].at - b[1].at);
+      const room = Math.max(0, MAX_ENTRIES - kept.length);
+      entries = [...kept, ...candidates.slice(Math.max(0, candidates.length - room))];
+      this.own = new Map(entries);
+      this.trimmed = true;
+    }
+
+    const encode = list => {
+      const payload = { schema: SCHEMA };
+      if (this.login) payload.login = this.login;
+      payload.namespace = this.namespace;
+      payload.device = this.device;
+      payload.entries = {};
+      const sorted = [...list].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+      for (const [k, entry] of sorted) payload.entries[k] = [entry.value, entry.at];
+      return `${JSON.stringify(payload)}\n`;
+    };
+
+    let text = encode(entries);
+    if (utf8Bytes(text) > FIT_BYTES) {
+      const kept = entries.filter(([key, entry]) => this.isImmortal(key, entry));
+      const baseText = encode(kept);
+      let used = utf8Bytes(baseText);
+      if (used > MAX_BYTES) {
+        this.readOnly = true;
+        throw new Error("Immortal state entries alone exceed the 1 MiB file limit.");
+      }
+      const candidates = entries
+        .filter(([key, entry]) => !this.isImmortal(key, entry))
+        .sort((a, b) => (this.isKeepPrefix(a[0]) - this.isKeepPrefix(b[0])) || a[1].at - b[1].at);
+      const selected = [...kept];
+      for (let i = candidates.length - 1; i >= 0; i--) {
+        const pair = candidates[i];
+        const est = utf8Bytes(JSON.stringify(pair[0])) + utf8Bytes(JSON.stringify([pair[1].value, pair[1].at])) + 2;
+        if (used + est <= FIT_BYTES) {
+          used += est;
+          selected.push(pair);
+        } else {
+          this.trimmed = true;
+        }
+      }
+      while (utf8Bytes(text = encode(selected)) > FIT_BYTES && selected.length > kept.length) {
+        selected.pop();
+        this.trimmed = true;
+      }
+      this.own = new Map(selected);
+    }
+
+    if (utf8Bytes(text) > MAX_BYTES) {
+      this.readOnly = true;
+      throw new Error("Serialized state file exceeds the 1 MiB limit.");
+    }
+    if (this.trimmed) this.fail(new Error("State file exceeded its size budget; old entries were trimmed."));
+    return text;
+  }
+
+  async write() {
+    if (this.readOnly) {
+      throw new Error("State file is read-only because the persisted file exceeds 1 MiB.");
+    }
+    const adapter = this.app?.vault?.adapter;
+    const path = this.path;
+    if (!adapter) return;
+    const base = adapter.getBasePath?.();
+    assertPhysicalPath(base, path);
+    await this.ensureFolder(adapter, path);
+
+    const text = this.pruneOwn();
+    if (text === this.ownText && await this.ownFileUnchanged(adapter, path)) return;
+
+    this.ownText = text;
+    this.ownStat = null;
+    let written = false;
+    if (base) {
+      try {
+        const fs = require("node:fs");
+        const paths = require("node:path");
+        const target = paths.join(base, ...path.split("/"));
+        const temporary = `${target}.tmp`;
+        await fs.promises.writeFile(temporary, text, "utf8");
+        try {
+          await fs.promises.rename(temporary, target);
+          written = true;
+        } finally {
+          if (!written) await fs.promises.rm(temporary, { force: true }).catch(() => {});
+        }
+      } catch {
+        written = false;
+        this.readyFolder = "";
+      }
+    }
+    if (!written) {
+      try {
+        await adapter.write(path, text);
+      } catch (error) {
+        this.ownText = null;
+        this.readyFolder = "";
+        throw error;
+      }
+    }
+    this.generations.set(this.fileName, (this.generations.get(this.fileName) || 0) + 1);
+    try {
+      this.ownStat = typeof adapter.stat === "function" ? await adapter.stat(path) || null : null;
+    } catch {
+      this.ownStat = null;
+    }
+    if (!this.trimmed && !this.readOnly) this.lastError = null;
+    this.failures = 0;
+    this.retrying = false;
+  }
+
+  async ensureFolder(adapter, path) {
+    const folder = path.slice(0, Math.max(0, path.lastIndexOf("/")));
+    if (!folder || this.readyFolder === folder) return;
+    const parts = folder.split("/");
+    for (let i = 1; i <= parts.length; i++) {
+      const current = parts.slice(0, i).join("/");
+      if (!(await adapter.exists(current))) await adapter.mkdir(current);
+    }
+    this.readyFolder = folder;
+  }
+
+  async ownFileUnchanged(adapter, path) {
+    if (!this.ownStat || typeof adapter.stat !== "function") return false;
+    try {
+      const stat = await adapter.stat(path);
+      return Boolean(stat) && stat.size === this.ownStat.size && stat.mtime === this.ownStat.mtime;
+    } catch {
+      return false;
+    }
+  }
+
+  async dispose() {
+    if (this.disposed) return;
+    try {
+      if (this.dirty && !this.readOnly) await this.flush();
+      else await this.writing;
+    } catch {}
+    this.disposed = true;
+    LIVE.delete(this);
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    if (this.readTimer) {
+      clearTimeout(this.readTimer);
+      this.readTimer = null;
+    }
+    this.queuedReads.clear();
+    for (const ref of this.refs) {
+      try { this.app.vault.offref(ref); } catch {}
+    }
+    this.refs = [];
+    this.others.clear();
+    this.merged.clear();
+  }
+}
+
+function reloadLiveStates(predicate = null) {
+  const list = [...LIVE].filter(state => !predicate || predicate(state));
+  return Promise.all(list.map(state => state.reload().catch(() => {})));
+}
+
+module.exports = {
+  ReplicatedState,
+  reloadLiveStates,
+  validateStateFile,
+  utf8Bytes,
+  SCHEMA,
+  MAX_BYTES,
+  MAX_ENTRIES,
+  FUTURE,
+  STATE_READ_COALESCE_MS,
+  DEVICE,
+  LOGIN,
+  NAMESPACE,
+};
+
+},
+"orbit-collab-core/excerpt.js": (module, exports) => {
+"use strict";
+
+module.exports = __orbitUse("orbit-core/collab/excerpt.js");
+
+},
+"orbit-collab-core/anchor-hints.js": (module, exports) => {
+"use strict";
+
+const { digest } = __orbitUse("orbit-core/markdown/markdown.js");
+const { assertPhysicalPath } = __orbitUse("orbit-core/storage/vault-paths.js");
+const { commentPath, normalized, anchorHash } = __orbitUse("orbit-collab-core/comment-anchor.js");
+const { place, within } = __orbitUse("orbit-collab-core/store-layout.js");
+
+const HINTS_ROOT_OF = () => place("anchors");
+const HASH = /^[0-9a-f]{64}$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
+const DEVICE = /^[0-9a-f]{8}$/;
+const FILE = /^([0-9a-f-]{36})--([a-z0-9-]{1,39})--([0-9a-f]{8})\.json$/;
+const KEYS = "anchorHash,at,device,documentHash,documentKey,from,path,prefix,quote,schema,source,suffix,textHash,to,topicId,writer";
+const SOURCES = new Set(["selected", "mapped", "confirmed"]);
+const MAX_OFFSET = 1048576;
+const MAX_QUOTE = 4000;
+const CONTEXT = 64;
+const MAX_BYTES = 16384;
+const DAY = 864e5;
+
+const hintPath = (topicId, writer, device) => `${HINTS_ROOT_OF()}/${topicId}--${writer}--${device}.json`;
+const isHi = c => c >= 0xd800 && c <= 0xdbff;
+const isLo = c => c >= 0xdc00 && c <= 0xdfff;
+
+function safeSlice(text, start, end) {
+  let s = Math.max(0, start), e = Math.min(text.length, end);
+  if (s > 0 && s < text.length && isLo(text.charCodeAt(s)) && isHi(text.charCodeAt(s - 1))) s++;
+  if (e > s && e < text.length && isHi(text.charCodeAt(e - 1)) && isLo(text.charCodeAt(e))) e--;
+  return text.slice(s, e);
+}
+
+function canonicalTime(value, now = Date.now()) {
+  try { return typeof value === "string" && new Date(value).toISOString() === value && Date.parse(value) <= now + DAY; }
+  catch { return false; }
+}
+
+function validateHint(v, name = "") {
+  const m = name ? FILE.exec(name) : null;
+  const bad = !v || typeof v !== "object" || Array.isArray(v) || Object.keys(v).sort().join(",") !== KEYS
+    || v.schema !== 1 || !UUID.test(v.topicId) || !LOGIN.test(v.writer) || !DEVICE.test(v.device)
+    || !SOURCES.has(v.source) || !canonicalTime(v.at) || !commentPath(v.path)
+    || !(v.documentKey === "" || UUID.test(v.documentKey))
+    || ![v.documentHash, v.textHash, v.anchorHash].every(h => HASH.test(h))
+    || !Number.isInteger(v.from) || !Number.isInteger(v.to) || v.from < 0 || v.to < v.from || v.to > MAX_OFFSET
+    || ["quote", "prefix", "suffix"].some(k => typeof v[k] !== "string" || v[k].includes("\0"))
+    || v.quote.length > MAX_QUOTE || v.prefix.length > CONTEXT || v.suffix.length > CONTEXT || v.to - v.from !== v.quote.length
+    || (name && (!m || m[1] !== v.topicId || m[2] !== v.writer || m[3] !== v.device));
+  if (bad) throw new Error("Invalid comment position hint.");
+  return v;
+}
+
+function makeHint({ topicId, writer, device, source = "mapped", anchor, path, documentKey = "", raw, from, to, at = new Date().toISOString() }) {
+  const text = normalized(raw);
+  if (text.length > MAX_OFFSET || !Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < from || to > text.length || to - from > MAX_QUOTE) return null;
+  try {
+    const hint = validateHint({
+      schema: 1, topicId, writer, device, source, anchorHash: anchorHash(anchor), at, path, documentKey,
+      documentHash: digest(raw), textHash: digest(text), from, to,
+      quote: text.slice(from, to), prefix: safeSlice(text, from - CONTEXT, from), suffix: safeSlice(text, to, to + CONTEXT),
+    });
+    return Buffer.byteLength(`${JSON.stringify(hint, null, 2)}\n`, "utf8") <= MAX_BYTES ? hint : null;
+  } catch { return null; }
+}
+
+const fileName = path => {
+  const root = HINTS_ROOT_OF();
+  return typeof path === "string" && path.length > root.length && within(path, root) ? path.slice(root.length + 1) : "";
+};
+
+async function ensureDir(adapter, folder) {
+  if (await adapter.exists(folder)) return;
+  let cur = "";
+  for (const part of String(folder).split("/").filter(Boolean)) {
+    cur = cur ? `${cur}/${part}` : part;
+    if (!await adapter.exists(cur)) { try { await adapter.mkdir(cur); } catch {} }
+  }
+}
+
+class AnchorHints {
+  constructor(app, { onChange = () => {}, onRemoved = () => {}, onError = () => {} } = {}) {
+    Object.assign(this, {
+      app, onChange, onRemoved, onError, byTopic: new Map(), loading: null, disposed: false,
+      epoch: 0, version: 0, failed: false, generations: new Map(), revisions: new Map(),
+    });
+  }
+
+  get adapter() { return this.app.vault.adapter; }
+  get(topicId) { return [...(this.byTopic.get(topicId)?.values() || [])]; }
+  revision(topicId) { return this.revisions.get(topicId) || 0; }
+  bump(topicId) { this.revisions.set(topicId, this.revision(topicId) + 1); this.version++; }
+  nextGen(name) { const g = (this.generations.get(name) || 0) + 1; this.generations.set(name, g); return g; }
+
+  set(name, hint) {
+    let files = this.byTopic.get(hint.topicId);
+    if (!files) this.byTopic.set(hint.topicId, (files = new Map()));
+    const old = files.get(name);
+    if (old && JSON.stringify(old) === JSON.stringify(hint)) return false;
+    files.set(name, hint);
+    this.bump(hint.topicId);
+    return true;
+  }
+
+  drop(name) {
+    const m = FILE.exec(name), files = m && this.byTopic.get(m[1]), hint = files?.get(name) || null;
+    if (!hint) return null;
+    files.delete(name);
+    if (!files.size) this.byTopic.delete(m[1]);
+    this.bump(m[1]);
+    return hint;
+  }
+
+  clearState() {
+    this.epoch++;
+    this.version++;
+    this.byTopic.clear();
+    this.revisions.clear();
+    this.generations.clear();
+    this.loading = null;
+  }
+  reset() { this.clearState(); this.failed = false; }
+
+  load() {
+    if (!this.loading) {
+      const epoch = this.epoch;
+      this.loading = (async () => {
+        if (this.disposed || this.epoch !== epoch || !await this.adapter.exists(HINTS_ROOT_OF())) return;
+        const files = ((await this.adapter.list(HINTS_ROOT_OF())).files || []).filter(p => FILE.test(fileName(p)));
+        for (let i = 0; i < files.length && !this.disposed && this.epoch === epoch; i += 16) {
+          await Promise.all(files.slice(i, i + 16).map(p => this.read(p, false)));
+        }
+        if (!this.disposed && this.epoch === epoch) { this.failed = false; this.onChange(); }
+      })().catch(error => {
+        if (this.epoch === epoch && !this.disposed) {
+          this.loading = null;
+          this.failed = true;
+          try { this.onError(error); } catch {}
+        }
+      });
+    }
+    return this.loading;
+  }
+
+  async read(path, notify = true) {
+    const name = fileName(path), epoch = this.epoch;
+    if (!FILE.test(name) || this.disposed) return;
+    const gen = this.nextGen(name);
+    let hint = null;
+    try {
+      assertPhysicalPath(this.adapter.getBasePath?.(), path);
+      const stat = typeof this.adapter.stat === "function" ? await this.adapter.stat(path) : null;
+      if (stat && !(stat.size <= MAX_BYTES)) throw new Error("Hint too large.");
+      const raw = await this.adapter.read(path);
+      if (Buffer.byteLength(raw, "utf8") > MAX_BYTES) throw new Error("Hint too large.");
+      hint = validateHint(JSON.parse(raw), name);
+    } catch { hint = null; }
+    if (this.disposed || this.epoch !== epoch || this.generations.get(name) !== gen) return;
+    if ((hint ? this.set(name, hint) : this.drop(name)) && notify) this.onChange();
+  }
+
+  changed(path, removed = false) {
+    const name = fileName(path);
+    if (!FILE.test(name) || this.disposed) return;
+    if (!removed) { void this.read(path); return; }
+    this.nextGen(name);
+    const dropped = this.drop(name);
+    if (dropped) try { this.onRemoved(dropped); } finally { this.onChange(); }
+  }
+
+  async write(hint) {
+    validateHint(hint);
+    const adapter = this.adapter, path = hintPath(hint.topicId, hint.writer, hint.device), text = `${JSON.stringify(hint, null, 2)}\n`;
+    if (Buffer.byteLength(text, "utf8") > MAX_BYTES) throw new Error("Hint too large.");
+    const base = adapter.getBasePath?.();
+    assertPhysicalPath(base, path);
+    await ensureDir(adapter, HINTS_ROOT_OF());
+    let written = false;
+    if (base) {
+      try {
+        const fs = require("node:fs"), paths = require("node:path"), target = paths.join(base, ...path.split("/"));
+        const tmp = `${target}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+        await fs.promises.mkdir(paths.dirname(target), { recursive: true });
+        await fs.promises.writeFile(tmp, text, "utf8");
+        try { await fs.promises.rename(tmp, target); written = true; }
+        finally { if (!written) await fs.promises.rm(tmp, { force: true }).catch(() => {}); }
+      } catch { written = false; }
+    }
+    if (!written) await adapter.write(path, text);
+    const name = fileName(path);
+    this.nextGen(name);
+    this.set(name, hint);
+    return path;
+  }
+
+  async remove(topicId, writer, device, { notify = true } = {}) {
+    const path = hintPath(topicId, writer, device), name = fileName(path);
+    assertPhysicalPath(this.adapter.getBasePath?.(), path);
+    this.nextGen(name);
+    const dropped = this.drop(name);
+    try { if (await this.adapter.exists(path)) await this.adapter.remove(path); }
+    catch (error) { if (dropped && !this.disposed) this.set(name, dropped); throw error; }
+    if (dropped && notify) this.onChange();
+    return Boolean(dropped);
+  }
+
+  dispose() { this.disposed = true; this.clearState(); }
+}
+
+module.exports = { AnchorHints, hintPath, validateHint, makeHint, canonicalTime };
+Object.defineProperty(module.exports, "HINTS_ROOT", { get: HINTS_ROOT_OF, enumerable: true });
+
+},
+"orbit-collab-core/comment-anchor.js": (module, exports) => {
+"use strict";
+
+module.exports = __orbitUse("orbit-core/collab/comment-anchor.js");
+
+},
+"orbit-collab-core/permissions.js": (module, exports) => {
+"use strict";
+
+module.exports = __orbitUse("orbit-core/collab/permissions.js");
+
+},
+"orbit-core/collab/permissions.js": (module, exports) => {
+"use strict";
+
+const PERMISSIONS = Object.freeze(["team", "participants", "owner"]);
+const PRIORITIES = Object.freeze(["none", "low", "medium", "high", "urgent"]);
+let adminResolver = null;
+function configurePermissions({ isAdmin } = {}) { adminResolver = typeof isAdmin === "function" ? isAdmin : null; }
+function isAdmin(login) {
+  if (!adminResolver || typeof login !== "string" || !login) return false;
+  try { return adminResolver(login) === true; } catch { return false; }
+}
+function normalizePriority(value) { return PRIORITIES.includes(value) ? value : "none"; }
+function canEdit(record, actor, { admin = true } = {}) {
+  if (!actor || !record || Object.keys(record.conflicts || {}).length) return false;
+  const value = record.values || record;
+  if (value.owner === actor || (admin && isAdmin(actor))) return true;
+  const mode = value.permission || "team";
+  if (mode === "team") return true;
+  if (mode !== "participants") return false;
+  return [...(record.assignees || []), value.assignee, ...(value.eligible || []), ...(value.editors || [])].includes(actor);
+}
+function canChangePolicy(record, actor) { return canEdit(record, actor) && ((record.values || record).owner === actor || isAdmin(actor)); }
+function assertCanEdit(record, actor, patch = {}) {
+  if (!canEdit(record, actor)) throw new Error("You do not have permission to edit this item.");
+  const value = record.values || record;
+  if (["permission", "editors"].some(field => Object.prototype.hasOwnProperty.call(patch, field)) && value.owner !== actor && !isAdmin(actor)) {
+    throw new Error("Only the owner can change permissions.");
+  }
+}
+module.exports = { PERMISSIONS, PRIORITIES, normalizePriority, canEdit, canChangePolicy, assertCanEdit, configurePermissions, isAdmin };
+
+},
+"orbit-core/collab/core-constants.js": (module, exports) => {
+"use strict";
+
+const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
+const { safePath, safeNotePath } = __orbitUse("orbit-core/storage/vault-paths.js");
+const { place, recordAt, monthFolder } = __orbitUse("orbit-core/collab/store-layout.js");
+const { PERMISSIONS, assertCanEdit, canEdit } = __orbitUse("orbit-core/collab/permissions.js");
+const { validateAnchor } = __orbitUse("orbit-core/collab/comment-anchor.js");
+const { OPTIONS: REVIEW_OPTIONS } = __orbitUse("orbit-core/collab/review-state.js");
+const agentIdentity = () => __orbitUse("orbit-core/collab/agent-identity.js");
+const commentRecords = () => __orbitUse("orbit-core/collab/comment-records.js");
+
+const ROOT_OF = () => place("events");
+const LEGACY_ROOT = ".orbit-collab/events";
+const PURGED_OF = () => place("purged");
+const PURGEABLE = ["comment", "decision"];
+const FLAGS_OF = () => place("flags");
+const FLAGGABLE = Object.freeze({ archived: ["decision"], tiebreak: ["decision"] });
+const TEAM_OF = () => place("team");
+const DEVICES_OF = () => place("devices");
+const DECISION_FORMAT = 2;
+const EDITING_OFF = "Decision editing is not switched on for this team yet.";
+const TIEBREAK_IGNORED = "A tie-break record from someone other than the tie-breaker was ignored.";
+const ARCHIVED = "This decision is archived. Restore it before changing it, voting or commenting.";
+const ADMIN_WORDS = "Admins can change others' comments but never their words.";
+const ADMIN_OF = () => place("admin");
+const ADMIN_RECEIPT_SKIPPED = "An admin receipt was skipped; the change it names shows its owner as author.";
+const PACKS_OF = () => place("packs");
+const eventPath = (event) => recordAt("events", event.id, event.at);
+const parentOf = (path) => path.slice(0, path.lastIndexOf("/"));
+const VERSION = 1;
+const RECORD_TITLE_MAX_CHARS = 300;
+const DECISION_OPTIONS_MAX = 20;
+const OPTION_LABEL_MAX_CHARS = 200;
+const MAX_ACTIVE_EVENTS = 50000;
+const MAX_RECEIPT_ENTITIES = 10000;
+const MAX_RECORD_EVENTS = 1000, MAX_SAFE_EVENTS = 5000;
+const MAX_BYTES = 65536;
+const MAX_PACK_EVENTS = 4000, MAX_PACK_BYTES = 4 * 1048576, MAX_INDEX_BYTES = 512 * 1024;
+const DAY = 86400000;
+const PACK_MISSING = "A history pack is missing or unreadable; finish Git sync before writing.";
+const INVALID_PACK = "Invalid history pack.";
+const INVALID_REQUEST = "Invalid request for older history.";
+const ACTIVE_FULL = "The shared log has reached 50,000 active entries. Resolve finished threads, close old decisions, or delete what you no longer need; Orbit then moves settled history into packs. If this keeps happening, look for a tool writing in a loop.";
+const RECORD_FULL = "This item has reached 1,000 changes and is now read-only. Copy it into a new item to continue.";
+const RECORD_LEFT_OUT = "An item has more than 5,000 changes and was left out; its files stay in the vault for review.";
+const PACK_SKIPPED = "A history pack file could not be read and was skipped; it stays in the vault for review.";
+const PACKS_IGNORED = () => "Git ignores the journal's pack folder, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.";
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const isUuid = (value) => typeof value === "string" && UUID.test(value);
+const STATUSES = Object.freeze(["backlog", "todo", "in-progress", "in-review", "done", "canceled"]);
+const PRIORITIES = Object.freeze(["none", "low", "medium", "high", "urgent"]);
+
+const FIELDS = {
+  member: ["label", "aliases"],
+  task: ["title", "description", "status", "assignee", "priority", "labels", "project", "cycle", "due", "note", "decisionId", "blockedBy", "rank", "archived", "parentId", "permission", "editors"],
+  decision: ["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt", "status", "outcome", "rationale", "taskId", "priority", "permission", "editors", "links"],
+  ballot: ["decisionId", "choices", "otherText", "withdrawn"],
+  reaction: ["commentId", "value"],
+  comment: ["taskId", "text", "deleted", "decisionId", "parentId", "documentId", "anchor", "resolved", "authors", "agent", "origin", "range"],
+  view: ["name", "filters", "groupBy", "sortBy"],
+};
+
+const OPTIONAL = {
+  member: { aliases: [] },
+  task: { parentId: "", permission: "team", editors: [] },
+  decision: { priority: "none", permission: "team", editors: [], links: [] },
+  comment: { decisionId: "", parentId: "", documentId: "", anchor: null, resolved: false },
+};
+
+const DEFINITION = Object.freeze(["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt"]);
+const RECHECK_FIELDS = Object.freeze(["title", "options", "mode", "allowOther"]);
+const TALLY_FIELDS = Object.freeze(["options", "mode", "allowOther", "eligible", "quorum", "closesAt"]);
+const EXTENSION_DAYS = 3;
+const MAX_EXTENSIONS = 3, VOTE_GRACE_MS = 2 * 60 * 1000;
+const frozenFields = kind => kind === "ballot" ? ["decisionId"] : kind === "reaction" ? ["commentId"] : kind === "comment" ? ["taskId", "decisionId", "documentId", "parentId", "origin"] : [];
+const authorshipFields = kind => kind === "comment" ? commentRecords().AUTHORSHIP_FIELDS : [];
+const sameList = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, index) => item === b[index]);
+const OPTION_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
+const LINK_RELATIONS = Object.freeze({ task: ["link"], page: ["link"], decision: ["supersedes", "follows", "related"] });
+const MAX_LINKS = 50;
+
+const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
+const fieldValue = (kind, values, field) => has(values, field) ? values[field] : OPTIONAL[kind]?.[field];
+const clone = (value) => JSON.parse(JSON.stringify(value));
+
+function freeze(value) {
+  if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const item of Array.isArray(value) ? value : Object.values(value)) freeze(item);
+  }
+  return value;
+}
+
+const READ_BATCH = 32, CACHE_SCHEMA = 1, CACHE_WRITE_MS = 5000, VERIFY_MS = 15000, NONE = Object.freeze([]);
+const VERIFY_SAMPLE_FILES = 8, VERIFY_SAMPLE_EVERY = 8;
+async function inBatches(items, size, work) { for (let at = 0; at < items.length; at += size) await Promise.all(items.slice(at, at + size).map(work)); }
+const plain = (value) => value !== null && typeof value === "object" && !Array.isArray(value)
+  && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
+function ensure(condition, message) { if (!condition) throw Object.assign(new Error(message), { code: "INVALID_ARGUMENT" }); }
+
+function text(value, max, name, nonempty = false) {
+  ensure(typeof value === "string" && value.length <= max && !value.includes("\0") && (!nonempty || value.trim().length > 0), `Invalid ${name}.`);
+}
+function array(value, max, check, name) {
+  ensure(Array.isArray(value) && value.length <= max && value.every(check) && new Set(value.map(stable)).size === value.length, `Invalid ${name}.`);
+}
+function iso(value) {
+  try { return typeof value === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value) && new Date(value).toISOString() === value; }
+  catch { return false; }
+}
+function stampAfter(...times) {
+  const now = Date.now();
+  let floor = now;
+  for (const time of times) {
+    const ms = typeof time === "number" ? time : typeof time === "string" && time ? Date.parse(time) : NaN;
+    if (Number.isFinite(ms) && ms + 1 > floor && ms <= now + DAY) floor = ms + 1;
+  }
+  return new Date(floor).toISOString();
+}
+function date(value) {
+  try { return /^\d{4}-\d\d-\d\d$/.test(value) && new Date(`${value}T00:00:00.000Z`).toISOString().slice(0, 10) === value; }
+  catch { return false; }
+}
+function stable(value) {
+  if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
+  if (plain(value)) return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stable(value[key])}`).join(",")}}`;
+  return JSON.stringify(value);
+}
+function validId(kind, id) {
+  if (kind === "member") return validLogin(id);
+  if (["ballot", "reaction"].includes(kind)) {
+    if (typeof id !== "string") return false;
+    return UUID.test(id.slice(0, 36)) && id.slice(36, 38) === "--" && validLogin(id.slice(38));
+  }
+  return typeof id === "string" && UUID.test(id);
+}
+
+function validateFields(kind, values, full = false) {
+  ensure(has(FIELDS, kind) && plain(values), "Unknown record kind or invalid fields.");
+  ensure(Object.keys(values).every((key) => key === "owner" || FIELDS[kind].includes(key)), "Unknown record field. Update the plugin instead of dropping data.");
+  if (full) ensure(["owner", ...FIELDS[kind].filter(key => !has(OPTIONAL[kind] || {}, key) && !(kind === "comment" && [...commentRecords().AUTHORSHIP_FIELDS, ...commentRecords().PLACEMENT_FIELDS].includes(key)))].every((key) => has(values, key)), `Incomplete ${kind} record.`);
+  for (const [key, value] of Object.entries(values)) {
+    if (key === "owner") ensure(validLogin(value), "Invalid owner.");
+    else if (["label", "name", "title"].includes(key)) text(value, key === "title" ? RECORD_TITLE_MAX_CHARS : 120, key, true);
+    else if (["description", "text", "rationale", "otherText"].includes(key)) text(value, 10000, key, key === "text");
+    else if (["project", "cycle"].includes(key)) text(value, 120, key);
+    else if (key === "status") ensure((kind === "task" ? STATUSES : ["draft", "open", "closed"]).includes(value), "Invalid status.");
+    else if (key === "assignee") ensure(value === "" || validLogin(value), "Use a lowercase GitHub login for assignee.");
+    else if (key === "priority") ensure(PRIORITIES.includes(value), "Invalid priority.");
+    else if (key === "permission") ensure(PERMISSIONS.includes(value), "Invalid permission.");
+    else if (key === "editors") array(value, 100, validLogin, key);
+    else if (key === "aliases") array(value, 100, item => typeof item === "string" && item.trim() === item && item.length > 0 && item.length <= 120 && !/[\u0000-\u001f\u007f{}@\\/]/.test(item), key);
+    else if (key === "parentId") ensure(value === "" || (typeof value === "string" && UUID.test(value)), "Invalid parentId.");
+    else if (key === "labels") array(value, 30, (item) => typeof item === "string" && item.trim().length > 0 && item.length <= 60, key);
+    else if (key === "due") ensure(value === "" || date(value), "Invalid due date.");
+    else if (key === "note") ensure(value === "" || safeNotePath(value), "Unsafe linked note path.");
+    else if (key === "anchor") { if (value !== null) validateAnchor(value); }
+    else if (key === "authors") ensure(sameList(agentIdentity().normalizeAuthors(value), value), "Invalid comment authors.");
+    else if (key === "agent") { const agent = agentIdentity().normalizeAgent(value); ensure(Boolean(agent) && Object.keys(value).length === 2 && agent.harness === value.harness && agent.model === value.model, "Invalid comment agent."); }
+    else if (key === "origin") commentRecords().validateOrigin(value);
+    else if (key === "range") commentRecords().validateRange(value);
+    else if (key === "commentId") ensure(typeof value === "string" && UUID.test(value), "Invalid commentId.");
+    else if (key === "value") ensure(["like", "dislike", "neutral"].includes(value), "Invalid reaction value.");
+    else if (["taskId", "decisionId", "documentId"].includes(key)) ensure((value === "" && kind !== "ballot") || (typeof value === "string" && UUID.test(value)), `Invalid ${key}.`);
+    else if (key === "blockedBy") array(value, 100, (item) => typeof item === "string" && UUID.test(item), key);
+    else if (key === "rank") ensure(typeof value === "number" && Number.isFinite(value), "Invalid rank.");
+    else if (["archived", "allowOther", "withdrawn", "deleted", "resolved"].includes(key)) ensure(typeof value === "boolean", `Invalid ${key}.`);
+    else if (key === "options") {
+      array(value, DECISION_OPTIONS_MAX, (item) => plain(item) && Object.keys(item).length === 2 && /^[a-z0-9][a-z0-9-]{0,31}$/.test(item.id)
+        && item.id !== "other" && typeof item.label === "string" && item.label.trim().length > 0 && item.label.length <= OPTION_LABEL_MAX_CHARS, key);
+      ensure(value.length >= 2 && new Set(value.map((item) => item.id)).size === value.length, "Use 2\u201320 distinct options.");
+    } else if (key === "mode") ensure(["single", "multiple"].includes(value), "Invalid voting mode.");
+    else if (key === "eligible") array(value, 500, validLogin, key);
+    else if (key === "quorum") ensure(Number.isInteger(value) && value >= 0 && value <= 10000, "Invalid quorum.");
+    else if (key === "closesAt") ensure(value === "" || iso(value), "Use an ISO UTC deadline.");
+    else if (key === "outcome") ensure(typeof value === "string" && (value === "" || /^[a-z0-9][a-z0-9-]{0,31}$/.test(value)), "Invalid outcome.");
+    else if (key === "choices") array(value, 21, (item) => typeof item === "string" && /^[a-z0-9][a-z0-9-]{0,31}$/.test(item), key);
+    else if (key === "links") {
+      array(value, MAX_LINKS, (link) => plain(link) && Object.keys(link).sort().join(",") === "kind,relation,target" && typeof link.kind === "string" && has(LINK_RELATIONS, link.kind)
+        && LINK_RELATIONS[link.kind].includes(link.relation) && (link.kind === "page" ? safeNotePath(link.target) : isUuid(link.target)), key);
+      ensure(new Set(value.map((link) => `${link.kind}:${link.target}`)).size === value.length, "Link each task, page or decision only once.");
+    }
+    else if (key === "groupBy") ensure(["status", "assignee"].includes(value), "Invalid grouping.");
+    else if (key === "sortBy") ensure(["rank", "priority", "due"].includes(value), "Invalid sorting.");
+    else if (key === "filters") {
+      ensure(plain(value) && Object.keys(value).every((name) => ["assignee", "status", "priority", "label", "project", "cycle", "query"].includes(name)), "Invalid filters.");
+      Object.values(value).forEach((item) => text(item, 300, "filter"));
+    }
+  }
+  if (kind === "decision" && full) ensure(!values.outcome || values.options.some((item) => item.id === values.outcome) || (values.allowOther && values.outcome === "other"), "Outcome is not an option.");
+  if (kind === "comment") {
+    ensure(!has(values, "agent") || has(values, "authors"), "An agent's comment names its authors.");
+    const writer = has(values, "authors") ? values.authors[values.authors.length - 1] : "";
+    if (has(values, "authors")) ensure(writer !== agentIdentity().AGENT_AUTHOR && sameList(values.authors, agentIdentity().authorsFor(writer, has(values, "agent") ? values.agent : null)), "Authors are the writer, with the agent first for agent content.");
+  }
+  if (kind === "comment" && full) {
+    ensure([values.taskId, values.decisionId, values.documentId].filter(Boolean).length === 1, "A comment must belong to exactly one task, decision or document.");
+    ensure(!values.parentId || (!values.anchor && !values.resolved), "Only a root comment can have an anchor or resolved state.");
+    ensure(values.documentId && !values.parentId ? Boolean(values.anchor) : !values.anchor, "Only a document root must have an anchor.");
+    if (has(values, "authors")) ensure(values.authors[values.authors.length - 1] === values.owner, "A comment's authors end with its writer.");
+    ensure(!has(values, "range") || (values.documentId && !values.parentId && values.anchor?.kind === "range"), "Only a document root with a range anchor has a range.");
+  }
+}
+
+function validateRecord(kind, id, values) {
+  if (kind === "decision") ensure(!(values.links || []).some((link) => link.kind === "decision" && link.target === id), "A decision cannot link to itself.");
+}
+
+const ADMIN_KINDS = Object.freeze(["comment", "decision", "task"]);
+
+function adminReceiptEnvelope(receipt) {
+  ensure(plain(receipt) && Object.keys(receipt).sort().join(",") === "admin,at,entity,entityId,event,owner,schema", "Invalid admin receipt.");
+  ensure(receipt.schema === VERSION && UUID.test(receipt.event) && ADMIN_KINDS.includes(receipt.entity) && validId(receipt.entity, receipt.entityId)
+    && validLogin(receipt.admin) && validLogin(receipt.owner) && receipt.admin !== receipt.owner && iso(receipt.at), "Invalid admin receipt.");
+}
+
+function envelope(event) {
+  const keys = plain(event) && has(event, "admin") ? "actor,admin,at,entity,entityId,id,parents,patch,schema" : "actor,at,entity,entityId,id,parents,patch,schema";
+  ensure(plain(event) && Object.keys(event).sort().join(",") === keys && (!has(event, "admin") || event.admin === true), "Invalid event envelope.");
+  ensure(event.schema === VERSION && UUID.test(event.id) && has(FIELDS, event.entity) && validId(event.entity, event.entityId), "Unsupported schema or invalid event ID.");
+  ensure(validLogin(event.actor) && iso(event.at), "Invalid actor or event timestamp.");
+  array(event.parents, MAX_RECORD_EVENTS, (id) => UUID.test(id) && id !== event.id, "parents");
+  validateFields(event.entity, event.patch);
+  ensure(Object.keys(event.patch).length > 0, "Empty events are not allowed.");
+}
+
+function receiptEnvelope(receipt) {
+  ensure(plain(receipt) && Object.keys(receipt).sort().join(",") === "actor,at,entities,id,schema", "Invalid deletion receipt.");
+  ensure(receipt.schema === VERSION && isUuid(receipt.id) && validLogin(receipt.actor) && iso(receipt.at), "Invalid deletion receipt.");
+  array(receipt.entities, MAX_RECEIPT_ENTITIES, (item) => Array.isArray(item) && item.length === 2 && has(FIELDS, item[0]) && validId(item[0], item[1]), "deleted records");
+  ensure(receipt.entities.length > 0, "A deletion receipt must name at least one record.");
+}
+
+function flagEnvelope(flag) {
+  const keys = plain(flag) && flag.flag === "tiebreak" ? "actor,at,choice,entities,flag,id,schema" : "actor,at,entities,flag,id,schema";
+  ensure(plain(flag) && Object.keys(flag).sort().join(",") === keys, "Invalid record flag.");
+  ensure(flag.schema === VERSION && isUuid(flag.id) && validLogin(flag.actor) && iso(flag.at) && typeof flag.flag === "string" && has(FLAGGABLE, flag.flag), "Invalid record flag.");
+  ensure(Array.isArray(flag.entities) && flag.entities.length === 1 && Array.isArray(flag.entities[0]) && flag.entities[0].length === 2
+    && FLAGGABLE[flag.flag].includes(flag.entities[0][0]) && validId(flag.entities[0][0], flag.entities[0][1]), "A flag must name exactly one record of a supported kind.");
+  if (flag.flag === "tiebreak") ensure(typeof flag.choice === "string" && OPTION_ID.test(flag.choice), "Invalid record flag.");
+}
+
+const TEAM_KEYS = Object.freeze(["schema", "tieBreaker", "decisionFormat", "decisionFormatBy", "decisionFormatAt", "changedBy", "changedAt"]);
+const TEAM_DEFAULTS = Object.freeze({ tieBreaker: "", decisionFormat: 1, decisionFormatBy: "", decisionFormatAt: "", changedBy: "", changedAt: "" });
+
+function validateTeam(value) {
+  ensure(plain(value) && Object.keys(value).every((key) => TEAM_KEYS.includes(key)) && ["schema", "tieBreaker", "decisionFormat"].every((key) => has(value, key)) && value.schema === VERSION,
+    "Team settings need schema 1, tieBreaker and decisionFormat, and no other keys.");
+  ensure((value.tieBreaker === "" || validLogin(value.tieBreaker)) && (value.decisionFormat === 1 || value.decisionFormat === 2),
+    "Use a lowercase GitHub login or an empty text for tieBreaker, and 1 or 2 for decisionFormat.");
+  const by = has(value, "decisionFormatBy"), at = has(value, "decisionFormatAt");
+  ensure((value.decisionFormat === 2 ? by && at : by === at) && (!by || validLogin(value.decisionFormatBy)) && (!at || iso(value.decisionFormatAt)),
+    "Decision format 2 names who switched it on and when (decisionFormatBy, decisionFormatAt).");
+  const changed = has(value, "changedBy");
+  ensure(changed === has(value, "changedAt") && (!changed || (validLogin(value.changedBy) && iso(value.changedAt))),
+    "Team settings name who changed them last and when together (changedBy, changedAt).");
+  return { tieBreaker: value.tieBreaker, decisionFormat: value.decisionFormat, decisionFormatBy: by ? value.decisionFormatBy : "", decisionFormatAt: at ? value.decisionFormatAt : "",
+    changedBy: changed ? value.changedBy : "", changedAt: changed ? value.changedAt : "" };
+}
+
+function teamOf(value) {
+  const team = plain(value) ? value : {};
+  return { tieBreaker: validLogin(team.tieBreaker) ? team.tieBreaker : "", decisionFormat: team.decisionFormat === 2 ? 2 : 1 };
+}
+
+const BUILD = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$/;
+function validateDevice(value, file) {
+  ensure(plain(value) && Object.keys(value).sort().join(",") === "at,build,decisionFormat,device,login,schema" && value.schema === VERSION
+    && validLogin(value.login) && isUuid(value.device) && typeof value.build === "string" && BUILD.test(value.build)
+    && Number.isSafeInteger(value.decisionFormat) && value.decisionFormat >= 1 && value.decisionFormat <= 1000 && iso(value.at), "Invalid device readiness record.");
+  ensure(file === `${value.login}--${value.device}.json`, "A device readiness file must be named <login>--<device>.json.");
+  return value;
+}
+
+function project(kind, id, events) {
+  ensure(events.length <= MAX_SAFE_EVENTS, RECORD_LEFT_OUT);
+  const byId = new Map(events.map((event) => [event.id, event]));
+  const roots = events.filter((event) => !event.parents.length).sort((a, b) => a.id.localeCompare(b.id));
+  ensure(roots.length > 0 && (roots.length === 1 || ["member", "ballot", "reaction"].includes(kind)), "Missing or ambiguous record creation.");
+  const root = roots[0];
+  const owner = root.actor;
+  for (const genesis of roots) {
+    ensure(genesis.patch.owner === genesis.actor && genesis.actor === owner, "Creation owner must equal its actor and agree across devices.");
+    validateFields(kind, genesis.patch, true);
+    if (kind === "comment" && genesis.patch.documentId) ensure(genesis.patch.parentId ? genesis.patch.documentId !== id : genesis.patch.documentId === id, "Document topic identity must reference its root comment.");
+    if (kind === "ballot") ensure(genesis.patch.decisionId === root.patch.decisionId, "Concurrent ballots must reference the same decision.");
+    if (kind === "reaction") ensure(genesis.patch.commentId === root.patch.commentId, "Concurrent reactions must reference the same comment.");
+  }
+  const children = new Map(), waiting = new Map();
+  for (const event of events) {
+    for (const parentId of event.parents) {
+      ensure(byId.has(parentId), `Missing causal parent ${parentId}. Finish Git sync before writing.`);
+      if (!children.has(parentId)) children.set(parentId, []);
+      children.get(parentId).push(event);
+    }
+    waiting.set(event.id, event.parents.length);
+  }
+  const order = [], ready = events.filter((event) => !event.parents.length);
+  while (ready.length) {
+    const event = ready.pop();
+    order.push(event);
+    for (const child of children.get(event.id) || []) { waiting.set(child.id, waiting.get(child.id) - 1); if (!waiting.get(child.id)) ready.push(child); }
+  }
+  ensure(order.length === events.length, "Cyclic event history.");
+  for (const event of events) {
+    const admin = event.admin === true;
+    if (admin) ensure(event.parents.length > 0 && ADMIN_KINDS.includes(kind), "Invalid admin event.");
+    if (kind !== "task") {
+      if (kind === "decision" && event.actor !== owner && !admin) {
+        const ancestors = causalAncestors(event, byId);
+        const { values: ancestorValues, conflicts: ancestorConflicts } = ancestors.size
+          ? reduceSnapshot(kind, order.filter((item) => ancestors.has(item)), children, ancestors)
+          : { values: {}, conflicts: {} };
+        ensure(canTransitionReviewDecision(ancestorValues, event.actor, event.patch, ancestorConflicts), `Only the owner may write ${kind} history.`);
+      } else {
+        ensure(event.actor === owner || (admin && (kind !== "comment" || Object.keys(event.patch).every((field) => field === "resolved" || authorshipFields(kind).includes(field)))), `Only the owner may write ${kind} history.`);
+      }
+    }
+    if (kind === "member") ensure(id === event.actor, "Member identity mismatch.");
+    if (kind === "ballot") ensure(id === `${root.patch.decisionId}--${event.actor}`, "Ballot identity mismatch.");
+    if (kind === "reaction") ensure(id === `${root.patch.commentId}--${event.actor}`, "Reaction identity mismatch.");
+    if (event.parents.length) {
+      ensure(!has(event.patch, "owner"), "Owner is immutable.");
+      for (const field of frozenFields(kind)) if (has(event.patch, field)) ensure(stable(event.patch[field]) === stable(fieldValue(kind, root.patch, field)), `${field} is immutable.`);
+      if (kind === "task" && ["permission", "editors"].some(field => has(event.patch, field))) ensure(event.actor === owner || admin, "Only the owner can change permissions.");
+    }
+  }
+  const allParents = new Set(events.flatMap((event) => event.parents));
+  const heads = events.filter((event) => !allParents.has(event.id)).map((event) => event.id).sort();
+  const { values, conflicts } = reduceSnapshot(kind, order, children, null);
+  if (!Object.keys(conflicts).length) { validateFields(kind, values, true); validateRecord(kind, id, values); }
+  return { kind, id, values, heads, conflicts, history: [...events].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)) };
+}
+
+const REVIEW_OPTION_IDS = REVIEW_OPTIONS.map((option) => option.id).join(",");
+const REVIEW_TRANSITION_FIELDS = Object.freeze(["status", "outcome"]);
+const REVIEW_CLOSE_OUTCOMES = Object.freeze(["approve", "revise"]);
+const REVIEW_PROTECTED_METADATA = Object.freeze(["owner", "title", "options", "allowOther", "eligible", "permission", "editors"]);
+const isReviewDecision = (values) => String(values?.title || "").startsWith("\u5ba1\u9605\uff1a") && (values?.options || []).map((option) => option.id).join(",") === REVIEW_OPTION_IDS;
+
+function canTransitionReviewDecision(values, actor, patch, conflicts = {}) {
+  if (!values || !validLogin(actor) || !plain(patch)) return false;
+  if (REVIEW_PROTECTED_METADATA.some((field) => has(conflicts, field))) return false;
+  if (!isReviewDecision(values) || values.allowOther !== false) return false;
+  const keys = Object.keys(patch);
+  if (!keys.length || !keys.every((field) => REVIEW_TRANSITION_FIELDS.includes(field))) return false;
+  const eligible = Array.isArray(values.eligible) && values.eligible.includes(actor);
+  if (patch.status === "closed") return REVIEW_CLOSE_OUTCOMES.includes(patch.outcome) && eligible;
+  if (patch.status === "open") return (!has(patch, "outcome") || patch.outcome === "") && (eligible || canEdit({ values, conflicts: {} }, actor, { admin: false }));
+  return false;
+}
+
+function causalAncestors(event, byId) {
+  const seen = new Set();
+  const queue = [...event.parents];
+  while (queue.length) {
+    const parent = byId.get(queue.pop());
+    if (!parent || seen.has(parent)) continue;
+    seen.add(parent);
+    for (const parentId of parent.parents) queue.push(parentId);
+  }
+  return seen;
+}
+
+function reduceSnapshot(kind, ordered, children, include) {
+  const below = new Map();
+  for (let index = ordered.length - 1; index >= 0; index--) {
+    const current = ordered[index];
+    const fields = new Set();
+    for (const child of children.get(current.id) || []) {
+      if (include && !include.has(child)) continue;
+      for (const field of Object.keys(child.patch)) fields.add(field);
+      for (const field of below.get(child.id)) fields.add(field);
+    }
+    below.set(current.id, fields);
+  }
+  const values = {};
+  const conflicts = {};
+  for (const field of ["owner", ...FIELDS[kind]]) {
+    const latest = authorshipFields(kind).includes(field) ? ordered.filter((event) => !event.parents.length && has(event.patch, field)) : ordered.filter((event) => has(event.patch, field) && !below.get(event.id).has(field));
+    const distinct = new Set(latest.map((event) => stable(event.patch[field])));
+    if (distinct.size === 1) values[field] = clone(latest[0].patch[field]);
+    else if (distinct.size > 1) conflicts[field] = latest.sort((a, b) => a.id.localeCompare(b.id)).map((event) => ({ value: clone(event.patch[field]), event: event.id, actor: event.actor, at: event.at }));
+  }
+  for (const [field, value] of Object.entries(OPTIONAL[kind] || {})) if (!has(values, field) && !has(conflicts, field)) values[field] = clone(value);
+  return { values, conflicts };
+}
+const byId = (a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+const keyOf = (event) => `${event.entity}/${event.entityId}`;
+const splitKey = (key) => [key.slice(0, key.indexOf("/")), key.slice(key.indexOf("/") + 1)];
+const namesOf = (value) => value === undefined ? [] : Array.isArray(value) ? value : [value];
+
+function causalOrder(events) {
+  const index = new Map(events.map((event) => [event.id, event])), done = new Set(), order = [];
+  for (const start of events) {
+    if (done.has(start.id)) continue;
+    done.add(start.id);
+    const stack = [{ event: start, next: 0 }];
+    while (stack.length) {
+      const top = stack[stack.length - 1];
+      if (top.next < top.event.parents.length) {
+        const parent = index.get(top.event.parents[top.next++]);
+        if (parent && !done.has(parent.id)) { done.add(parent.id); stack.push({ event: parent, next: 0 }); }
+      } else { order.push(top.event); stack.pop(); }
+    }
+  }
+  return order;
+}
+
+const retireOrder = (events) => causalOrder(events).reverse();
+
+module.exports = {
+  ROOT_OF, LEGACY_ROOT, PURGED_OF, PURGEABLE, FLAGS_OF, FLAGGABLE, TEAM_OF, DEVICES_OF, ADMIN_OF, PACKS_OF,
+  DECISION_FORMAT, EDITING_OFF, TIEBREAK_IGNORED, ARCHIVED, ADMIN_WORDS, ADMIN_RECEIPT_SKIPPED,
+  eventPath, parentOf, monthFolder, assertCanEdit, PERMISSIONS,
+  VERSION, RECORD_TITLE_MAX_CHARS, DECISION_OPTIONS_MAX, OPTION_LABEL_MAX_CHARS, MAX_ACTIVE_EVENTS, MAX_RECEIPT_ENTITIES, MAX_RECORD_EVENTS, MAX_SAFE_EVENTS, MAX_BYTES,
+  MAX_PACK_EVENTS, MAX_PACK_BYTES, MAX_INDEX_BYTES, DAY,
+  PACK_MISSING, INVALID_PACK, INVALID_REQUEST, ACTIVE_FULL, RECORD_FULL, RECORD_LEFT_OUT, PACK_SKIPPED, PACKS_IGNORED,
+  UUID, isUuid, STATUSES, PRIORITIES, FIELDS, OPTIONAL, DEFINITION, RECHECK_FIELDS, TALLY_FIELDS,
+  EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS, frozenFields, OPTION_ID, LINK_RELATIONS, MAX_LINKS,
+  has, fieldValue, clone, freeze, READ_BATCH, CACHE_SCHEMA, CACHE_WRITE_MS, VERIFY_MS, VERIFY_SAMPLE_FILES, VERIFY_SAMPLE_EVERY, NONE, inBatches,
+  plain, ensure, validLogin, text, array, iso, stampAfter, date, stable, validId, safeNotePath, safePath,
+  validateFields, validateRecord, ADMIN_KINDS, adminReceiptEnvelope, envelope, receiptEnvelope, flagEnvelope,
+  TEAM_KEYS, TEAM_DEFAULTS, validateTeam, teamOf, BUILD, validateDevice, project,
+  REVIEW_OPTION_IDS, isReviewDecision, canTransitionReviewDecision, byId, keyOf, splitKey, namesOf, causalOrder, retireOrder,
+};
+
+},
+"orbit-core/collab/review-state.js": (module, exports) => {
+"use strict";
+const { loginList } = __orbitUse("orbit-core/collab/mentions.js");
+const { documentAuthors } = __orbitUse("orbit-core/collab/document-metadata.js");
+const { span } = __orbitUse("orbit-core/collab/properties.js");
+
+const STATES = Object.freeze(["pending", "changes-requested", "revised", "approved"]);
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const MARKER = "> [!danger] Agent \u64b0\u5199";
+const CALLOUT = /^> \[!(danger|warning|info|success)(?:\|orbit-review-([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}))?\][ \t]*Agent \u64b0\u5199/;
+const CALLOUT_TYPES = Object.freeze({ pending: "danger", "changes-requested": "warning", revised: "info", approved: "success" });
+const TYPE_STATES = Object.freeze({ danger: "pending", warning: "changes-requested", info: "revised", success: "approved" });
+const BANNERS = Object.freeze({
+  pending: who => `\u5f85 ${who} \u5ba1\u9605`, "changes-requested": who => `${who} \u8981\u6c42\u4fee\u6539`,
+  revised: who => `\u5df2\u4fee\u6539\uff0c\u5f85 ${who} \u590d\u5ba1`, approved: who => `${who} \u5df2\u5ba1\u9605\u901a\u8fc7`,
+});
+const OPTIONS = Object.freeze([{ id: "approve", label: "\u901a\u8fc7" }, { id: "revise", label: "\u9700\u4fee\u6539" }]);
+const HELD_VERDICT_TEXT = "One verdict cannot be read on this device; the review waits for it.";
+const MOVES = Object.freeze({ pending: ["approved", "changes-requested"], revised: ["approved", "changes-requested"],
+  "changes-requested": ["revised", "approved"], approved: ["pending"] });
+const VERDICTS = ["approved", "changes-requested", "pending"];
+const CLOSED_STATES = Object.freeze({ approve: "approved", revise: "changes-requested" });
+
+function legacyReview(frontmatter) {
+  return Boolean(frontmatter) && frontmatter.origin === "agent" && Object.hasOwn(frontmatter, "orbit_reviewers");
+}
+function reviewersOf(frontmatter) {
+  if (!frontmatter) return [];
+  const own = Object.hasOwn(frontmatter, "Reviewer") ? loginList(frontmatter.Reviewer) : [];
+  return (own.length ? own : loginList(frontmatter.orbit_reviewers)).filter(login => login !== "agent");
+}
+function bodyStart(raw) {
+  const front = span(raw);
+  const eol = front?.eol || (raw.includes("\r\n") ? "\r\n" : "\n");
+  const afterClose = front ? (raw.slice(front.to).match(/^\r?\n/)?.[0]?.length || 0) : 0;
+  return { front, eol, afterClose, start: front ? front.to + afterClose : 0 };
+}
+function readCallout(raw) {
+  if (typeof raw !== "string") return null;
+  const { start } = bodyStart(raw), body = raw.slice(start), lead = /^(?:[ \t]*\r?\n)*/.exec(body)[0], rest = body.slice(lead.length);
+  const end = rest.search(/\r?\n/), first = end < 0 ? rest : rest.slice(0, end);
+  const match = CALLOUT.exec(first);
+  return match ? { type: match[1], state: TYPE_STATES[match[1]], decisionId: match[2] || "", line: first } : null;
+}
+function replay(decision, ballots = []) {
+  const steps = [];
+  for (const event of decision?.history || []) {
+    const patch = event.patch || {};
+    if (!event.parents?.length) steps.push({ at: event.at, kind: "created" });
+    else if (patch.status === "closed") steps.push({ at: event.at, kind: "closed", outcome: patch.outcome || "" });
+    else if (patch.status === "open") steps.push({ at: event.at, kind: "opened" });
+  }
+  for (const ballot of ballots) {
+    for (const event of ballot.history || []) {
+      if (!Object.hasOwn(event.patch || {}, "choices")) continue;
+      const choice = (event.patch.choices || [])[0] || "";
+      if (choice) steps.push({ at: event.at, kind: "ballot", choice });
+    }
+  }
+  steps.sort((a, b) => String(a.at).localeCompare(String(b.at)));
+  let state = "pending", round = 1, start = "pending", since = "";
+  for (const step of steps) {
+    if (step.kind === "ballot" && step.choice === "revise" && state !== "approved") state = "changes-requested";
+    else if (step.kind === "closed") state = CLOSED_STATES[step.outcome] || state;
+    else if (step.kind === "opened") {
+      if (state === "approved") { state = "pending"; round += 1; since = step.at; }
+      else if (state === "changes-requested") { state = "revised"; round += 1; since = step.at; }
+      start = state;
+    }
+  }
+  if (decision?.values?.status === "closed" && decision.values.outcome === "approve") state = "approved";
+  return { state, round, start, since };
+}
+function roundAt(decision, ballots = [], at = Infinity) {
+  const limit = typeof at === "number" ? at : Date.parse(at), early = event => !(Date.parse(event?.at) > limit);
+  return replay({ ...decision, values: {}, history: (decision?.history || []).filter(early) },
+    (ballots || []).map(ballot => ({ ...ballot, history: (ballot?.history || []).filter(early) }))).round;
+}
+function reviewState(frontmatter, { decision = null, ballots = [], callout = null, held = 0 } = {}) {
+  if (!frontmatter) return null;
+  const reviewers = reviewersOf(frontmatter);
+  if (!reviewers.length) return null;
+  if (legacyReview(frontmatter)) {
+    const declared = STATES.includes(frontmatter.orbit_review) ? frontmatter.orbit_review : "";
+    const open = frontmatter.status === "review";
+    if (!open && !declared) return null;
+    let state = "approved";
+    if (open) state = declared && declared !== "approved" ? declared : "pending";
+    const decisionId = typeof frontmatter.orbit_review_decision === "string" && UUID.test(frontmatter.orbit_review_decision) ? frontmatter.orbit_review_decision : "";
+    const round = Number.isSafeInteger(frontmatter.orbit_review_round) && frontmatter.orbit_review_round > 0 ? frontmatter.orbit_review_round : 1;
+    return { state, reviewers, decisionId, round, authors: documentAuthors(frontmatter) };
+  }
+  if (decision) {
+    const { state, round, start, since } = replay(decision, ballots), begun = round > 1 && typeof since === "string" && since ? { since } : {};
+    if (held > 0) return { state: start, reviewers, decisionId: decision.id, round, ...begun, authors: documentAuthors(frontmatter), incomplete: true, held };
+    return { state, reviewers, decisionId: decision.id, round, ...begun, authors: documentAuthors(frontmatter) };
+  }
+  if (callout?.state) return { state: callout.state, reviewers, decisionId: callout.decisionId || "", round: 1, authors: documentAuthors(frontmatter) };
+  return null;
+}
+function reviewRequester(info, decision, ballot) {
+  if (!info || !decision?.values || decision.archived || Object.keys(decision.conflicts || {}).length) return "";
+  const owner = decision.values.owner;
+  if (typeof owner !== "string" || !owner) return "";
+  const tagged = /\s\u00b7\s@([a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?)$/.exec(String(decision.values.rationale || "").trim())?.[1] || "";
+  if (tagged && tagged === owner) return owner;
+  if (!info.reviewers.includes(owner)) return owner;
+  const created = Date.parse(decision.history?.[0]?.at || ""), voted = Date.parse(ballot?.history?.[0]?.at || "");
+  return Number.isFinite(created) && (!Number.isFinite(voted) || voted - created > 60000) ? owner : "";
+}
+function waitsFor(info, actor, requester = "") {
+  return __orbitUse("orbit-core/collab/review-waits.js").waitsFor(info, actor, requester);
+}
+function canStepReview(info, to, actor, { requester = "", canEditPage = false } = {}) {
+  if (!info || !actor || !MOVES[info.state]?.includes(to)) return false;
+  if (to === "pending" && info.state === "approved") {
+    return info.reviewers.includes(actor)
+      || info.authors.includes(actor)
+      || (!info.authors.length && Boolean(requester) && requester === actor)
+      || Boolean(canEditPage);
+  }
+  if (to === "revised" && info.state === "changes-requested") {
+    return info.authors.includes(actor)
+      || (!info.authors.length && (requester ? requester === actor : Boolean(canEditPage)));
+  }
+  return info.reviewers.includes(actor);
+}
+function bannerLine(state, reviewers, actor = "", decisionId = "", { legacy = false } = {}) {
+  const who = ["pending", "revised"].includes(state) || !actor ? reviewers.join("\u3001") : actor;
+  if (legacy) return `${MARKER} \u00b7 ${BANNERS[state](who)}`;
+  const hook = UUID.test(decisionId || "") ? `|orbit-review-${decisionId}` : "";
+  return `> [!${CALLOUT_TYPES[state] || "danger"}${hook}] Agent \u64b0\u5199 \u00b7 ${BANNERS[state](who)}`;
+}
+function legacyPatch(state, round, decisionId) {
+  return { orbit_review: state, ...(state === "revised" || state === "pending" ? { orbit_review_round: round + 1 } : {}),
+    ...(UUID.test(decisionId || "") ? { orbit_review_decision: decisionId } : {}), status: state === "approved" ? undefined : "review" };
+}
+function recolor(raw, state, decisionId) {
+  const callout = readCallout(raw);
+  if (!callout || !CALLOUT_TYPES[state]) return raw;
+  const hook = UUID.test(decisionId || "") ? `|orbit-review-${decisionId}` : "";
+  return withBanner(raw, callout.line.replace(/^> \[![^\]]*\]/, `> [!${CALLOUT_TYPES[state]}${hook}]`));
+}
+function withBanner(raw, line) {
+  const { front, eol, afterClose, start } = bodyStart(raw);
+  const body = raw.slice(start), lead = /^(?:[ \t]*\r?\n)*/.exec(body)[0], rest = body.slice(lead.length);
+  const end = rest.search(/\r?\n/), first = end < 0 ? rest : rest.slice(0, end);
+  if (CALLOUT.test(first)) return raw.slice(0, start) + lead + line + rest.slice(first.length);
+  const gap = front && afterClose === 0 ? eol + eol : (lead || eol);
+  return `${raw.slice(0, start)}${gap}${line}${eol}${eol}${rest}`;
+}
+
+module.exports = { HELD_VERDICT_TEXT, reviewState, reviewersOf, legacyReview, readCallout, replay, roundAt, reviewRequester, waitsFor, canStepReview, bannerLine, withBanner, legacyPatch, recolor,
+  STATES, MOVES, VERDICTS, MARKER, CALLOUT, CALLOUT_TYPES, OPTIONS };
+
+},
+"orbit-core/collab/review-waits.js": (module, exports) => {
+"use strict";
+
+function waitsFor(info, actor, requester = "") {
+  if (!info || !actor) return false;
+  if (info.state === "pending" || info.state === "revised") return info.reviewers.includes(actor);
+  return info.state === "changes-requested" && (info.authors.includes(actor) || (!info.authors.length && requester === actor));
+}
+
+module.exports = { waitsFor };
+
+},
+"orbit-core/collab/properties.js": (module, exports) => {
+"use strict";
+
+const { ORDER } = __orbitUse("orbit-core/collab/property-order.js");
+const AGENT_ID = "agent";
+const PAGE_TYPES = Object.freeze(["Guide", "Plan", "Design", "Meeting", "Report", "Content", "Board", "Note", "Changelog", "Log", "Research", "Summary"]);
+const TYPES = Object.freeze({
+  added: "date", updated: "date", created: "date", author: "multitext", owner: "text", agent: "multitext", reviewer: "multitext", types: "multitext",
+  origin: "text", orbit_reviewers: "multitext", orbit_review: "text", orbit_review_round: "number", orbit_review_decision: "text",
+  orbit_owner: "text", orbit_member: "text", orbit_folder_token: "text",
+  orbit_kind: "text", orbit_permission: "text", orbit_editors: "multitext", orbit_assignees: "multitext", orbit_status: "text", orbit_priority: "text",
+  orbit_due: "date", orbit_decision: "text", orbit_document_id: "text",
+  orbit_notify_round: "number", orbit_notify_senders: "multitext", orbit_notify_rewrites: "checkbox", status: "text", workspace: "text",
+  aliases: "aliases", tags: "tags", cssclasses: "multitext", sources: "multitext",
+  "editor-width": "number", orbit_related: "multitext", orbit_published: "text",
+});
+const SET_KEYS = Object.freeze(["Author", "Agent", "Reviewer", "Types", "orbit_reviewers", "orbit_assignees", "orbit_editors", "orbit_notify_senders", "aliases", "tags", "cssclasses", "sources", "orbit_related"]);
+const LATEST_KEYS = Object.freeze(["updated"]);
+const HUMAN_OPTIONAL = Object.freeze(["created", "Owner", "Agent", "Reviewer", "Types", "orbit_kind", "orbit_permission", "orbit_editors", "orbit_assignees", "orbit_status", "orbit_priority", "orbit_due",
+  "orbit_decision", "orbit_document_id", "orbit_notify_round", "orbit_notify_senders", "orbit_notify_rewrites", "workspace", "aliases", "tags", "cssclasses", "sources", "editor-width", "orbit_related", "orbit_published"]);
+const KINDS = Object.freeze({
+  human: { required: ["added", "updated", "Author", "Owner", "Agent", "Reviewer", "Types"], optional: HUMAN_OPTIONAL },
+  "member-board": { required: ["added", "updated", "Author", "Owner", "Agent", "Reviewer", "Types"], optional: ["orbit_kind", "orbit_owner", "orbit_member", "orbit_folder_token"] },
+  "agent-file": { required: ["added", "updated"], optional: ["created", "sources", "status", "workspace", "name", "description"] },
+});
+const REVIEW_KEYS = Object.freeze(["origin", "status", "orbit_reviewers", "orbit_review", "orbit_review_round", "orbit_review_decision"]);
+const BOARD_KEYS = Object.freeze(["orbit_member", "orbit_folder_token"]);
+const BOARD_KINDS = Object.freeze(["personal-tasks", "personal-board"]);
+const LEGACY_KEYS = Object.freeze(["orbit_author", "author", "authors", "agent", "agents", "reviewed_by", "reviewed_at", "review_basis",
+  "orbit_owner", ...REVIEW_KEYS, ...BOARD_KEYS]);
+const COMPAT_PATCH_KEYS = new Set([...REVIEW_KEYS, "orbit_owner"]);
+const ORDER_RANK = new Map(ORDER.map((key, index) => [key, index]));
+const ORDER_SET = new Set(ORDER);
+const SET_KEY_SET = new Set(SET_KEYS);
+const LEGACY_KEY_SET = new Set(LEGACY_KEYS);
+const BAD_KEY_START = new Set(["#", "'", '"', "{", "}", "[", "]", ",", "?", "&", "*", "!", "|", ">", "%", "@", "`", ":"]);
+const PARSE_LRU_MAX = 512;
+const PARSE_LRU_MAX_CHARS = 1024 * 1024;
+const PARSE_LRU = new Map();
+let parseLruChars = 0;
+const DATE_KEYS = new Set(["added", "updated", "created", "orbit_due"]);
+const LOGIN_LISTS = new Set(["Author", "Reviewer", "orbit_reviewers", "orbit_editors", "orbit_assignees", "orbit_notify_senders"]);
+const LOGIN_VALUES = new Set(["Owner", "orbit_owner", "orbit_member"]);
+const NUMBER_KEYS = new Set(["orbit_review_round", "orbit_notify_round", "editor-width"]);
+const BOOLEAN_KEYS = new Set(["orbit_notify_rewrites"]);
+const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
+const MAX_LINES = 2000;
+const BOARD_FILE = /^(?:[^/]+\/)*[^/]+ \(@[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?\)\/(?:(\u4efb\u52a1\u4e0e\u5f85\u529e|\u5df2\u5b8c\u6210\u4efb\u52a1 \d{4} Q[1-4])|(\u4e2a\u4eba\u770b\u677f))\.md$/i;
+const HARNESSES = Object.freeze({ "claude-code": "Claude Code", "claude code": "Claude Code", claudecode: "Claude Code", pi: "Pi", codex: "Codex", dsh: "DSH",
+  antigravity: "Antigravity", agy: "Antigravity", gemini: "Gemini CLI", cursor: "Cursor", opencode: "OpenCode" });
+const MODEL_NAMES = Object.freeze([
+  [/^claude-(opus|sonnet|haiku|fable)-(\d+)[-.](\d+)$/i, match => `${match[1][0].toUpperCase()}${match[1].slice(1).toLowerCase()} ${match[2]}.${match[3]}`],
+  [/^gemini-\d+(?:\.\d+)?-([a-z]+)$/i, match => `${match[1][0].toUpperCase()}${match[1].slice(1).toLowerCase()}`],
+  [/^deepseek-v?(\d+(?:\.\d+)?)-flash$/i, match => `DeepSeek V${match[1]} Flash`],
+  [/^deepseek-flash$/i, () => "DeepSeek Flash"],
+  [/^gpt-(\d+(?:\.\d+)?)$/i, match => `GPT-${match[1]}`],
+  [/^orchestrator$/i, () => ""],
+]);
+const has = (object, key) => object != null && Object.prototype.hasOwnProperty.call(object, key);
+const listOf = value => Array.isArray(value) ? value : value === undefined || value === null || value === "" ? [] : [value];
+function login(value) {
+  if (typeof value !== "string") return null;
+  const id = value.trim().replace(/^@/, "").toLowerCase();
+  return LOGIN.test(id) ? id : null;
+}
+function person(value) {
+  const id = login(value);
+  return id && id !== AGENT_ID ? id : null;
+}
+function boardKindOf(path, frontmatter = null) {
+  if (BOARD_KINDS.includes(frontmatter?.orbit_kind)) return frontmatter.orbit_kind;
+  const match = typeof path === "string" ? BOARD_FILE.exec(path) : null;
+  if (!match) return null;
+  return match[2] ? "personal-board" : "personal-tasks";
+}
+function agentLabel(value) {
+  if (typeof value !== "string") return null;
+  const text = value.trim().replace(/\s+/g, " ");
+  if (!text) return null;
+  if (text.includes(" \u00b7 ")) return text.split(" \u00b7 ").map(part => part.trim()).filter(Boolean).join(" \u00b7 ");
+  const colon = text.indexOf(":");
+  const harnessText = colon < 0 ? text : text.slice(0, colon).trim(), modelText = colon < 0 ? "" : text.slice(colon + 1).trim();
+  const harness = HARNESSES[harnessText.toLowerCase()] || harnessText;
+  if (!modelText) return harness;
+  const named = MODEL_NAMES.find(([pattern]) => pattern.test(modelText));
+  const model = named ? named[1](named[0].exec(modelText)) : modelText;
+  return model ? `${harness} \u00b7 ${model}` : harness;
+}
+function pageType(value) {
+  if (typeof value !== "string") return null;
+  const text = value.trim().replace(/^#/, "").toLowerCase();
+  return PAGE_TYPES.find(type => type.toLowerCase() === text) || null;
+}
+const rank = key => { const index = ORDER_RANK.get(key); return index === undefined ? ORDER.length : index; };
+function ordered(frontmatter) {
+  const keys = Object.keys(frontmatter || {});
+  const sorted = keys.map((key, index) => ({ key, index })).sort((a, b) => rank(a.key) - rank(b.key) || a.index - b.index).map(item => item.key);
+  const result = {};
+  for (const key of sorted) result[key] = frontmatter[key];
+  return result;
+}
+function reorder(frontmatter) {
+  if (!frontmatter || typeof frontmatter !== "object") return false;
+  const before = Object.keys(frontmatter), next = ordered(frontmatter), after = Object.keys(next);
+  if (before.every((key, index) => key === after[index])) return false;
+  for (const key of before) delete frontmatter[key];
+  for (const key of after) frontmatter[key] = next[key];
+  return true;
+}
+function kindOf(frontmatter = {}, { section = null, path = "" } = {}) {
+  if (boardKindOf(path, frontmatter)) return "member-board";
+  if (section === "agent") return "agent-file";
+  return "human";
+}
+function dropPeopleTags(fm, changes) {
+  if (!has(fm, "tags")) return;
+  const tags = listOf(fm.tags), rest = tags.filter(tag => !(typeof tag === "string" && /^#?people\//.test(tag.trim())));
+  if (rest.length === tags.length) return;
+  if (rest.length) fm.tags = rest; else delete fm.tags;
+  changes.push("tags");
+}
+function migrateTags(fm, changes) {
+  if (!has(fm, "tags")) return;
+  const tags = listOf(fm.tags), types = [], rest = [];
+  for (const tag of tags) {
+    const text = typeof tag === "string" ? tag.trim().replace(/^#/, "").toLowerCase() : "";
+    if (text === "orbit/log" || text.startsWith("orbit/log/")) types.push("Log");
+    else if (text === "orbit/agent" || text.startsWith("orbit/agent/")) types.push("Research");
+    else if (!/^people\//.test(text)) rest.push(tag);
+  }
+  if (rest.length === tags.length) return;
+  if (rest.length) fm.tags = rest; else delete fm.tags;
+  changes.push("tags");
+  if (types.length) {
+    const existing = listOf(fm.Types).map(pageType).filter(Boolean);
+    const merged = [...new Set([...existing, ...(existing.some(type => ["Log", "Changelog", "State"].includes(type)) ? types.filter(type => type !== "Log") : types)])];
+    fm.Types = merged; changes.push("Types");
+  }
+}
+function migrateReview(fm, kind, changes, final) {
+  if (!final) return;
+  if (kind === "agent-file") {
+    for (const key of REVIEW_KEYS) if (key !== "status" && has(fm, key)) { delete fm[key]; changes.push(key); }
+    return;
+  }
+  if (has(fm, "orbit_reviewers")) {
+    const reviewers = listOf(fm.orbit_reviewers).map(person).filter(Boolean), existing = listOf(fm.Reviewer).map(person).filter(Boolean);
+    const merged = [...new Set([...existing, ...reviewers])];
+    if (merged.length && JSON.stringify(merged) !== JSON.stringify(listOf(fm.Reviewer))) { fm.Reviewer = merged; changes.push("Reviewer"); }
+  }
+  if (fm.origin === "agent") {
+    const authors = listOf(fm.Author);
+    if (!authors.length) { fm.Author = [AGENT_ID]; changes.push("Author"); }
+  }
+  for (const key of REVIEW_KEYS) if (has(fm, key)) { delete fm[key]; changes.push(key); }
+}
+function migrateOwner(fm, changes, kept) {
+  if (!has(fm, "orbit_owner")) return;
+  const owner = person(fm.orbit_owner);
+  if (!owner) { kept.push("orbit_owner"); return; }
+  if (!has(fm, "Owner")) { fm.Owner = owner; changes.push("Owner"); }
+  delete fm.orbit_owner; changes.push("orbit_owner");
+}
+function pageProperties(owner, { authors = [owner] } = {}) {
+  return { Author: [...authors], Owner: owner, Agent: [], Reviewer: [owner], Types: [] };
+}
+function completePage(fm, changes) {
+  for (const key of ["Author", "Agent", "Reviewer", "Types"]) if (!has(fm, key)) { fm[key] = []; changes.push(key); }
+  const owner = person(fm.Owner) || listOf(fm.Author).map(person).find(Boolean);
+  if (!has(fm, "Owner") && owner) { fm.Owner = owner; changes.push("Owner"); }
+  if (!listOf(fm.Author).some(value => login(value)) && person(fm.Owner)) { fm.Author = [person(fm.Owner)]; changes.push("Author"); }
+  if (!listOf(fm.Reviewer).some(value => person(value)) && person(fm.Owner)) { fm.Reviewer = [person(fm.Owner)]; changes.push("Reviewer"); }
+}
+function migrateBoard(fm, changes) {
+  if (BOARD_KINDS.includes(fm.orbit_kind)) { delete fm.orbit_kind; changes.push("orbit_kind"); }
+  for (const key of BOARD_KEYS) if (has(fm, key)) { delete fm[key]; changes.push(key); }
+}
+function migrate(frontmatter = {}, { kind = kindOf(frontmatter), location = null, final = false } = {}) {
+  const fm = { ...frontmatter }, changes = [], kept = [];
+  const drop = key => { if (has(fm, key)) { delete fm[key]; changes.push(key); } };
+  const fold = (target, sources, valid, canonical) => {
+    const present = sources.filter(key => has(fm, key));
+    if (!present.length) return;
+    const values = present.flatMap(key => listOf(fm[key]));
+    if (values.some(value => !valid(value))) { kept.push(...present); return; }
+    const existing = has(fm, target) ? listOf(fm[target]) : null;
+    const base = existing && existing.every(value => canonical(value)) ? existing.map(canonical) : existing || [];
+    const merged = [...new Set([...base, ...values.map(canonical)])];
+    if (!existing || JSON.stringify(merged) !== JSON.stringify(existing)) { fm[target] = merged; changes.push(target); }
+    for (const key of present) drop(key);
+  };
+  if (kind === "agent-file") {
+    for (const key of ["orbit_author", "author", "authors", "orbit_owner", ...BOARD_KEYS]) drop(key);
+    for (const key of ["Author", "Owner"]) if (has(fm, key) && !listOf(fm[key]).length) drop(key);
+  } else {
+    if (has(fm, "orbit_author") && !has(fm, "Author") && !has(fm, "Owner") && !has(fm, "orbit_owner") && person(fm.orbit_author)) { fm.Owner = person(fm.orbit_author); changes.push("Owner"); }
+    fold("Author", ["orbit_author", "author", "authors"], value => Boolean(login(value)), login);
+    if (final) { migrateOwner(fm, changes, kept); migrateBoard(fm, changes); drop("orbit_notify_round"); }
+  }
+  fold("Agent", ["agent", "agents"], value => typeof value === "string" && Boolean(value.trim()), value => agentLabel(value) || String(value).trim());
+  migrateReview(fm, kind, changes, final);
+  if (final && kind !== "agent-file") completePage(fm, changes);
+  for (const key of ["reviewed_by", "reviewed_at", "review_basis"]) drop(key);
+  if (kind === "member-board") drop("origin");
+  if (fm.status === "approved" && kind !== "agent-file") drop("status");
+  if (location && has(fm, "workspace") && fm.workspace === location) drop("workspace");
+  if (final) migrateTags(fm, changes);
+  else dropPeopleTags(fm, changes);
+  return { frontmatter: fm, changes: [...new Set(changes)], kept: [...new Set(kept)] };
+}
+function missing(frontmatter = {}, kind = kindOf(frontmatter)) {
+  return (KINDS[kind]?.required || []).filter(key => !has(frontmatter, key) || frontmatter[key] === null || frontmatter[key] === undefined);
+}
+
+function validDate(text) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  if (!match) return false;
+  const date = new Date(Date.UTC(+match[1], +match[2] - 1, +match[3]));
+  return date.getUTCFullYear() === +match[1] && date.getUTCMonth() === +match[2] - 1 && date.getUTCDate() === +match[3];
+}
+function dateValue(value) {
+  if (value instanceof Date && !Number.isNaN(value.getTime())) return value.toISOString().slice(0, 10);
+  if (typeof value !== "string") return undefined;
+  const text = value.trim(), slashed = /^(\d{4})[/.](\d{2})[/.](\d{2})$/.exec(text);
+  const date = slashed ? `${slashed[1]}-${slashed[2]}-${slashed[3]}` : /^\d{4}-\d{2}-\d{2}(?:[T ]|$)/.test(text) ? text.slice(0, 10) : "";
+  return validDate(date) ? date : undefined;
+}
+function loginListValue(value, key) {
+  const items = typeof value === "string" ? value.split(/[\s,]+/).filter(Boolean) : listOf(value);
+  const everyone = item => key === "orbit_notify_senders" && typeof item === "string" && item.trim().replace(/^@/, "").toLowerCase() === "all";
+  const one = item => {
+    if (everyone(item)) return "all";
+    return key === "Author" ? login(item) : person(item);
+  };
+  const ids = items.map(one);
+  return ids.every(Boolean) ? [...new Set(ids)] : undefined;
+}
+function textListValue(value, key) {
+  const items = key === "tags" && typeof value === "string" ? value.split(/[\s,]+/).filter(Boolean) : listOf(value);
+  if (items.some(item => typeof item !== "string" || !item.trim())) return undefined;
+  if (key === "Types") {
+    const types = items.map(pageType);
+    return types.every(Boolean) ? [...new Set(types)].sort((a, b) => PAGE_TYPES.indexOf(a) - PAGE_TYPES.indexOf(b)) : undefined;
+  }
+  if (key === "Agent") {
+    const labels = [...new Set(items.map(item => agentLabel(item)).filter(Boolean))];
+    return labels.filter(label => label.includes(" \u00b7 ") || !labels.some(other => other.startsWith(`${label} \u00b7 `)));
+  }
+  if (key !== "tags") return items;
+  const tags = items.map(item => item.trim().replace(/^#/, ""));
+  return tags.every(Boolean) ? tags : undefined;
+}
+function canonicalValue(key, value) {
+  if (value === null || value === undefined || value === "") return SET_KEY_SET.has(key) ? [] : null;
+  if (DATE_KEYS.has(key)) return dateValue(value);
+  if (LOGIN_LISTS.has(key)) return loginListValue(value, key);
+  if (SET_KEY_SET.has(key)) return textListValue(value, key);
+  if (LOGIN_VALUES.has(key)) return typeof value === "string" ? person(value) || undefined : undefined;
+  if (NUMBER_KEYS.has(key)) {
+    const number = typeof value === "string" && /^-?\d+$/.test(value.trim()) ? Number(value.trim()) : value;
+    return Number.isSafeInteger(number) ? number : undefined;
+  }
+  if (BOOLEAN_KEYS.has(key)) return value === true || value === "true" ? true : value === false || value === "false" ? false : undefined;
+  return typeof value === "string" && !/[\x00-\x1f]/.test(value) ? value : undefined;
+}
+function normalizeValues(frontmatter = {}, { kind = kindOf(frontmatter) } = {}) {
+  const fm = { ...frontmatter }, changes = [], kept = [], required = new Set(KINDS[kind]?.required || []);
+  for (const key of Object.keys(fm)) {
+    if (!ORDER_SET.has(key)) continue;
+    const next = canonicalValue(key, fm[key]);
+    if (next === undefined) { kept.push(key); continue; }
+    const empty = next === null || (Array.isArray(next) && !next.length);
+    if (empty && !required.has(key)) { delete fm[key]; changes.push({ key, what: "removed" }); continue; }
+    if (next === null) { kept.push(key); continue; }
+    if (JSON.stringify(next) !== JSON.stringify(fm[key])) { fm[key] = next; changes.push({ key, what: "value" }); }
+  }
+  return { frontmatter: fm, changes, kept };
+}
+
+function frontMatterScan(text) {
+  if (typeof text !== "string") return { block: null, overLimit: false };
+  const bom = text.startsWith("\uFEFF") ? 1 : 0, open = /^---(\r?\n)/.exec(text.slice(bom));
+  if (!open) return { block: null, overLimit: false };
+  const lines = [];
+  for (let at = bom + open[0].length, count = 0; count <= MAX_LINES; count++) {
+    let end = text.indexOf("\n", at);
+    const last = end < 0;
+    if (last) end = text.length;
+    const line = text.slice(at, end).replace(/\r$/, "");
+    if (line === "---") return { block: { bom: Boolean(bom), eol: open[1], to: at + 3, lines }, overLimit: false };
+    if (last) return { block: null, overLimit: false };
+    lines.push(line);
+    at = end + 1;
+  }
+  return { block: null, overLimit: true };
+}
+function span(text) {
+  return frontMatterScan(text).block;
+}
+const NULL = /^(?:~|null|Null|NULL)$/, BOOL = /^(?:true|True|TRUE|false|False|FALSE)$/;
+const INT = /^[-+]?[0-9]+$/, OCT = /^0o[0-7]+$/, HEX = /^0x[0-9a-fA-F]+$/;
+const FLOAT = /^[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?$/, SPECIAL = /^(?:[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$/;
+const resolves = text => NULL.test(text) || BOOL.test(text) || INT.test(text) || OCT.test(text) || HEX.test(text) || FLOAT.test(text) || SPECIAL.test(text);
+function plainValue(text) {
+  if (text === "" || NULL.test(text)) return null;
+  if (BOOL.test(text)) return /^t/i.test(text);
+  if (INT.test(text) || FLOAT.test(text)) return Number(text);
+  if (OCT.test(text)) return parseInt(text.slice(2), 8);
+  if (HEX.test(text)) return parseInt(text.slice(2), 16);
+  if (SPECIAL.test(text)) return /nan/i.test(text) ? NaN : text.startsWith("-") ? -Infinity : Infinity;
+  return text;
+}
+function scalarOf(text, flow = false) {
+  if (text.startsWith('"')) {
+    let end = 1;
+    while (end < text.length && text[end] !== '"') end += text[end] === "\\" ? 2 : 1;
+    if (end >= text.length) return null;
+    const raw = text.slice(0, end + 1);
+    if (/[\x00-\x1f]/.test(raw) || /\\[^"\\/bfnrtu]/.test(raw)) return null;
+    try { return { value: JSON.parse(raw), rest: text.slice(end + 1) }; } catch { return null; }
+  }
+  if (text.startsWith("'")) {
+    let decoded = "";
+    let end = -1;
+    for (let i = 1; i < text.length; i++) {
+      if (text[i] === "'") {
+        if (text[i + 1] === "'") { decoded += "'"; i++; continue; }
+        end = i;
+        break;
+      }
+      decoded += text[i];
+    }
+    return end >= 0 ? { value: decoded, rest: text.slice(end + 1) } : null;
+  }
+  if (/^[[\]{}&*!|>%@`]/.test(text)) return null;
+  const end = flow ? text.search(/[,\]]/) : -1, body = end < 0 ? text : text.slice(0, end);
+  const comment = body.search(/[ \t]#/), plain = (comment < 0 ? body : body.slice(0, comment)).trim();
+  if (/:(?:[ \t]|$)/.test(plain)) return null;
+  return { value: plainValue(plain), rest: (comment < 0 ? "" : body.slice(comment)) + (end < 0 ? "" : text.slice(end)) };
+}
+const commentOnly = rest => /^[ \t]*#/.test(rest);
+function valueOf(inline, more) {
+  const text = inline.trim();
+  if (!text) {
+    if (!more.length) return { value: null };
+    const items = [];
+    for (const line of more) {
+      const match = /^[ \t]*-(?:[ \t]+(.*))?$/.exec(line);
+      if (!match) return {};
+      const item = match[1] === undefined ? { value: null, rest: "" } : scalarOf(match[1]);
+      if (!item) return {};
+      if (commentOnly(item.rest)) return { comment: true };
+      if (item.rest.trim()) return {};
+      items.push(item.value);
+    }
+    return { value: items };
+  }
+  if (more.length) return {};
+  if (text.startsWith("[")) {
+    const items = [];
+    let rest = text.slice(1).trimStart();
+    if (rest.startsWith("]")) rest = rest.slice(1);
+    else for (;;) {
+      const item = scalarOf(rest, true);
+      if (!item) return {};
+      items.push(item.value);
+      rest = item.rest.trimStart();
+      if (rest.startsWith(",")) { rest = rest.slice(1).trimStart(); continue; }
+      if (!rest.startsWith("]")) return {};
+      rest = rest.slice(1);
+      break;
+    }
+    if (commentOnly(rest)) return { comment: true };
+    return rest.trim() ? {} : { value: items };
+  }
+  const item = scalarOf(text);
+  if (!item) return {};
+  if (commentOnly(item.rest)) return { comment: true };
+  return item.rest.trim() ? {} : { value: item.value };
+}
+function cloneParsedResult(cached) {
+  const fm = {};
+  for (const key of Object.keys(cached.frontmatter)) {
+    const val = cached.frontmatter[key];
+    fm[key] = Array.isArray(val) ? val.slice() : val;
+  }
+  return {
+    span: { bom: cached.span.bom, eol: cached.span.eol, to: cached.span.to, lines: cached.span.lines.slice() },
+    entries: cached.entries.map(entry => ({ key: entry.key, lines: entry.lines.slice(), known: entry.known })),
+    frontmatter: fm,
+    refused: cached.refused,
+  };
+}
+
+function parse(text) {
+  if (typeof text !== "string") return { span: null, entries: [], frontmatter: {}, refused: "" };
+  const bom = text.charCodeAt(0) === 0xFEFF ? 1 : 0;
+  if (text.charCodeAt(bom) !== 45 || text.charCodeAt(bom + 1) !== 45 || text.charCodeAt(bom + 2) !== 45) {
+    return { span: null, entries: [], frontmatter: {}, refused: "" };
+  }
+  const scanned = frontMatterScan(text), block = scanned.block, result = { span: block, entries: [], frontmatter: {}, refused: scanned.overLimit ? "long" : "" };
+  if (!block) return result;
+  const fmSlice = block.to <= 8192 ? text.slice(0, block.to) : "";
+  if (fmSlice) {
+    const cached = PARSE_LRU.get(fmSlice);
+    if (cached) {
+      PARSE_LRU.delete(fmSlice);
+      PARSE_LRU.set(fmSlice, cached);
+      return cloneParsedResult(cached);
+    }
+  }
+  const cacheAndReturn = () => {
+    if (fmSlice) {
+      PARSE_LRU.set(fmSlice, cloneParsedResult(result));
+      parseLruChars += fmSlice.length;
+      for (const oldest of PARSE_LRU.keys()) {
+        if (PARSE_LRU.size <= PARSE_LRU_MAX && parseLruChars <= PARSE_LRU_MAX_CHARS) break;
+        PARSE_LRU.delete(oldest);
+        parseLruChars -= oldest.length;
+      }
+    }
+    return result;
+  };
+  let blank = [];
+  for (const line of block.lines) {
+    if (!line.trim()) { blank.push(line); continue; }
+    const entry = result.entries.at(-1);
+    if (/^[ \t]/.test(line) || /^-(?:[ \t]|$)/.test(line)) {
+      if (!entry) { result.refused = "syntax"; return cacheAndReturn(); }
+      entry.lines.push(...blank, line); blank = [];
+      continue;
+    }
+    blank = [];
+    if (line.startsWith("#")) { result.refused = "comment"; return cacheAndReturn(); }
+    if (!line || /\s/.test(line[0]) || BAD_KEY_START.has(line[0])) { result.refused = "syntax"; return cacheAndReturn(); }
+    const colon = line.indexOf(":");
+    if (colon <= 0) { result.refused = "syntax"; return cacheAndReturn(); }
+    const key = line.slice(0, colon).replace(/[ \t]+$/, "");
+    if (!key) { result.refused = "syntax"; return cacheAndReturn(); }
+    const afterColon = line.slice(colon + 1);
+    let inline = "";
+    if (afterColon.length > 0) {
+      if (afterColon[0] !== " " && afterColon[0] !== "\t") { result.refused = "syntax"; return cacheAndReturn(); }
+      let pos = 1;
+      while (pos < afterColon.length && (afterColon[pos] === " " || afterColon[pos] === "\t")) pos++;
+      inline = afterColon.slice(pos);
+    }
+    result.entries.push({ key, inline, lines: [line], known: false });
+  }
+  const seen = new Set();
+  for (const entry of result.entries) {
+    if (seen.has(entry.key)) { result.refused = "duplicate"; return cacheAndReturn(); }
+    seen.add(entry.key);
+    const read = valueOf(entry.inline, entry.lines.slice(1).filter(line => line.trim()));
+    delete entry.inline;
+    if (read.comment && (ORDER_SET.has(entry.key) || LEGACY_KEY_SET.has(entry.key))) { result.refused = "comment"; return cacheAndReturn(); }
+    entry.known = has(read, "value");
+    if (entry.known) result.frontmatter[entry.key] = read.value;
+  }
+  return cacheAndReturn();
+}
+function scalarText(value) {
+  if (value === null) return "";
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  const text = String(value);
+  const plain = text !== "" && !/[\r\n]/.test(text) && !resolves(text)
+    && !/^[\t ,[\]{}#&*!|>'"%@`]|^[?-]$|^[?-][ \t]|:[ \t]|[ \t]#|[\t :]$/.test(text);
+  if (plain) return text;
+  return text.includes('"') && !text.includes("'") ? `'${text}'` : JSON.stringify(text);
+}
+function entryLines(key, value) {
+  if (value instanceof Date) value = dateValue(value);
+  if (Array.isArray(value)) return value.length ? [`${key}:`, ...value.map(item => `  - ${scalarText(item)}`)] : [`${key}: []`];
+  if (value !== null && typeof value === "object") throw new Error(`The property ${key} holds a nested value.`);
+  const text = scalarText(value);
+  return [text ? `${key}: ${text}` : `${key}:`];
+}
+function serialize(frontmatter = {}) {
+  const lines = Object.entries(ordered(frontmatter)).flatMap(([key, value]) => entryLines(key, value));
+  return `---\n${lines.map(line => `${line}\n`).join("")}---\n`;
+}
+const REFUSALS = Object.freeze({ duplicate: "a property appears twice", comment: "a comment among the properties",
+  syntax: "a line that is not a property", value: "a value Orbit cannot read", drawing: "a drawing keeps its own properties",
+  long: "properties too long to read" });
+const drawing = (path, keys) => /\.excalidraw\.md$/i.test(path || "") || keys.includes("excalidraw-plugin");
+const patchable = key => ORDER.includes(key) || COMPAT_PATCH_KEYS.has(key);
+function plan(text, { section = null, location = null, path = "", patch = null, fill = false, final = false } = {}) {
+  const source = typeof text === "string" ? text : "";
+  const read = parse(source), block = read.span;
+  const result = { path, kind: null, changed: false, text: source, to: 0, insert: "", frontmatter: read.frontmatter, changes: [], missing: [], kept: [], refused: read.refused };
+  if (read.refused) return result;
+  const keys = read.entries.map(entry => entry.key);
+  if (drawing(path, keys)) { result.refused = "drawing"; return result; }
+  const unread = new Set(read.entries.filter(entry => !entry.known).map(entry => entry.key));
+  if (patch && Object.keys(patch).some(key => unread.has(key))) { result.refused = "value"; return result; }
+  const migrated = migrate(read.frontmatter, { kind: kindOf(read.frontmatter, { section, path }), location, final });
+  const fm = migrated.frontmatter, changes = migrated.changes.map(key => ({ key, what: "legacy" }));
+  for (const key of Object.keys(patch || {})) {
+    if (!patchable(key)) throw new Error(`Only standard properties can be patched: ${key}`);
+    const before = JSON.stringify(fm[key]);
+    if (patch[key] === undefined) delete fm[key]; else fm[key] = patch[key];
+    if (JSON.stringify(fm[key]) !== before && !changes.some(item => item.key === key)) changes.push({ key, what: "patch" });
+  }
+  const kind = kindOf(fm, { section, path });
+  if (fill && !has(fm, "updated") && dateValue(fm.added)) { fm.updated = dateValue(fm.added); changes.push({ key: "updated", what: "fill" }); }
+  const values = normalizeValues(fm, { kind }), next = values.frontmatter, kept = new Set(values.kept);
+  for (const change of values.changes) if (!changes.some(item => item.key === change.key)) changes.push(change);
+  const original = new Map(read.entries.map(entry => [entry.key, entry])), patchedKeys = new Set(changes.filter(item => item.what === "patch").map(item => item.key));
+  const names = Object.keys(ordered(Object.fromEntries([...Object.keys(next), ...[...unread].filter(key => !has(next, key))].map(key => [key, true]))));
+  const lines = [];
+  for (const key of names) {
+    const entry = original.get(key), keptAsRead = kept.has(key) && JSON.stringify(next[key]) === JSON.stringify(read.frontmatter[key]);
+    const own = Boolean(entry) && !patchedKeys.has(key) && (!ORDER.includes(key) || unread.has(key) || keptAsRead);
+    const written = own ? entry.lines : entryLines(key, next[key]);
+    if (entry && !own && !changes.some(item => item.key === key) && written.join("\n") !== entry.lines.join("\n")) changes.push({ key, what: "format" });
+    if (ORDER.includes(key) && (kept.has(key) || unread.has(key))) result.kept.push(key);
+    lines.push(...written);
+  }
+  if (keys.filter(key => names.includes(key)).join("\n") !== names.filter(key => keys.includes(key)).join("\n")) changes.push({ key: null, what: "order" });
+  if (block?.bom) changes.push({ key: null, what: "bom" });
+  if (block && block.lines.length !== read.entries.reduce((sum, entry) => sum + entry.lines.length, 0)) changes.push({ key: null, what: "blank" });
+  Object.assign(result, { kind, frontmatter: next, missing: missing(next, kind) });
+  if (!block && !lines.length) return result;
+  const eol = block ? block.eol : source.includes("\r\n") ? "\r\n" : "\n";
+  result.to = block ? block.to : 0;
+  result.insert = `---${eol}${lines.map(line => `${line}${eol}`).join("")}---${block ? "" : eol}`;
+  result.text = result.insert + source.slice(result.to);
+  result.changed = result.text !== source;
+  result.changes = result.changed ? changes : [];
+  return result;
+}
+
+module.exports = { ORDER, TYPES, SET_KEYS, LATEST_KEYS, KINDS, LEGACY_KEYS, REVIEW_KEYS, AGENT_ID, PAGE_TYPES, ordered, reorder, kindOf, migrate, missing,
+  login, person, boardKindOf, agentLabel, pageType, pageProperties, normalizeValues, span, parse, serialize, plan, REFUSALS };
+
+},
+"orbit-core/collab/property-order.js": (module, exports) => {
+"use strict";
+
+const ORDER = Object.freeze([
+  "added", "updated", "created",
+  "Author", "Owner", "Agent", "Reviewer", "Types",
+  "origin", "status",
+  "orbit_reviewers", "orbit_review", "orbit_review_round", "orbit_review_decision",
+  "orbit_kind", "orbit_owner", "orbit_member", "orbit_folder_token",
+  "orbit_permission", "orbit_editors", "orbit_assignees", "orbit_status", "orbit_priority", "orbit_due", "orbit_decision",
+  "orbit_document_id",
+  "orbit_notify_round", "orbit_notify_senders", "orbit_notify_rewrites",
+  "workspace",
+  "aliases", "tags", "cssclasses",
+  "sources",
+  "editor-width",
+  "orbit_related", "orbit_published",
+]);
+
+module.exports = { ORDER };
+
+},
+"orbit-core/collab/document-metadata.js": (module, exports) => {
+"use strict";
+
+const { normalizePriority } = __orbitUse("orbit-core/collab/permissions.js");
+const { LOGIN_RE: LOGIN } = __orbitUse("orbit-core/runtime/login.js");
+const has = (fm, key) => fm != null && Object.prototype.hasOwnProperty.call(fm, key);
+function normalizedLogin(value) {
+  if (typeof value !== "string") return null;
+  const login = value.trim().replace(/^@/, "").toLowerCase();
+  return LOGIN.test(login) ? login : null;
+}
+function authorValues(fm) {
+  if (has(fm, "Author")) return Array.isArray(fm.Author) ? fm.Author : [fm.Author];
+  return typeof fm?.orbit_author === "string" ? [fm.orbit_author] : [];
+}
+function documentAuthors(fm = {}) {
+  return [...new Set(authorValues(fm).map(normalizedLogin).filter(Boolean))];
+}
+function canonicalAuthors(fm = {}) {
+  if (!has(fm, "Author") && has(fm, "orbit_author") && typeof fm.orbit_author !== "string") {
+    throw new Error("Legacy orbit_author must be a single GitHub login; review it before changing contributors.");
+  }
+  const values = authorValues(fm);
+  if (values.some(value => !normalizedLogin(value))) throw new Error("Author must contain GitHub logins, or an explicit empty list.");
+  return [...new Set(values.map(normalizedLogin))];
+}
+function documentOwner(fm = {}) {
+  const key = ["Owner", "orbit_owner"].find(name => has(fm, name));
+  if (key) { const owner = normalizedLogin(fm[key]); return owner === "agent" ? null : owner; }
+  if (has(fm, "Author")) return null;
+  return normalizedLogin(fm?.orbit_author);
+}
+function loginValues(value) {
+  if (Array.isArray(value)) return value;
+  return typeof value === "string" ? value.split(/[\s,]+/) : [];
+}
+function documentLogins(value) {
+  return [...new Set(loginValues(value).map(normalizedLogin).filter(Boolean))];
+}
+function agentAuthored(fm = {}) { return fm?.origin === "agent" || documentAuthors(fm || {}).includes("agent"); }
+function documentPriority(fm = {}) { return normalizePriority(fm?.orbit_priority); }
+function documentPolicy(fm = {}, fallback = "team") {
+  fm = fm || {};
+  return { values: { owner: documentOwner(fm) || "", permission: fm.orbit_permission || fallback, editors: documentLogins(fm.orbit_editors), priority: documentPriority(fm) },
+    assignees: documentLogins(fm.orbit_assignees) };
+}
+
+module.exports = { documentAuthors, documentOwner, canonicalAuthors, documentLogins, documentPriority, documentPolicy, agentAuthored };
+
+},
+"orbit-collab-core/history-source-git.js": (module, exports) => {
+"use strict";
+
+const fs = require("node:fs");
+const nodePath = require("node:path");
+const { digest } = __orbitUse("orbit-core/markdown/markdown.js");
+
+const MAX_BYTES = 2097152;
+const TEXTS_MAX_BYTES = 16 * 1024 * 1024;
+const OID_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i;
+const COMMIT_HDR = /^C([0-9a-f]{40}|[0-9a-f]{64})$/;
+const RAW = /^:\d{6} \d{6} ([0-9a-f]{40}|[0-9a-f]{64}) ([0-9a-f]{40}|[0-9a-f]{64}) ([ACDMRT])\d*$/;
+
+function readRootHeadSync(root) {
+  if (typeof root !== "string" || !root) return "";
+  const rd = p => fs.readFileSync(p, "utf8").trim();
+  try {
+    let dir = nodePath.join(root, ".git");
+    const st = fs.statSync(dir);
+    if (st.isFile()) {
+      const m = /^gitdir:\s*(.+)$/m.exec(rd(dir));
+      if (!m) return "";
+      dir = nodePath.resolve(root, m[1].trim());
+    } else if (!st.isDirectory()) return "";
+    const raw = rd(nodePath.join(dir, "HEAD"));
+    if (OID_RE.test(raw)) return raw.toLowerCase();
+    const ref = raw.startsWith("ref:") ? raw.slice(4).trim() : "";
+    if (!ref || ref.includes("..")) return "";
+    let common = dir;
+    try { const c = rd(nodePath.join(dir, "commondir")); if (c) common = nodePath.resolve(dir, c); } catch {}
+    for (const base of [dir, common]) {
+      try { const v = rd(nodePath.join(base, ...ref.split("/"))); if (OID_RE.test(v)) return v.toLowerCase(); } catch {}
+    }
+    for (const l of rd(nodePath.join(common, "packed-refs")).split(/\r?\n/)) {
+      if (l.length > 41 && l[40] === " " && l.slice(41).trim() === ref && OID_RE.test(l.slice(0, 40))) return l.slice(0, 40).toLowerCase();
+    }
+  } catch {}
+  return "";
+}
+
+function applyRaw(cur, raw) {
+  const m = cur && RAW.exec(raw.split("\t")[0]);
+  if (!m) return;
+  const del = m[3] === "D" || /^0+$/.test(m[2]);
+  cur.deleted = del;
+  cur.blob = del ? null : m[2];
+}
+
+function parseFileLog(text) {
+  const out = [], tokens = String(text || "").split("\0");
+  let cur = null;
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i], hdr = COMMIT_HDR.exec(tok);
+    if (hdr && i + 1 < tokens.length) {
+      const rest = tokens[++i].split("\n");
+      cur = { sha: hdr[1], at: Number(rest[0]) * 1000, blob: null, deleted: false };
+      out.push(cur);
+      for (let j = 1; j < rest.length; j++) if (rest[j]) applyRaw(cur, rest[j]);
+    } else if (cur && tok) {
+      for (const line of tok.split("\n")) if (line) applyRaw(cur, line);
+    }
+  }
+  return out.reverse();
+}
+
+function createGitHistorySource({ git }) {
+  if (!git || typeof git.run !== "function" || typeof git.blobs !== "function") {
+    throw new TypeError("A Git history source needs a GitHistory.");
+  }
+  const logs = new Map(), known = new Map();
+  let lastHead = "", headSync = null, knownBytes = 0;
+  const sizeOf = v => (typeof v === "string" ? v.length * 2 : 0);
+
+  const texts = async blobs => {
+    const wanted = [...new Set(blobs.filter(b => b && !known.has(b)))];
+    const results = wanted.length ? await git.blobs(wanted, { maxBytes: MAX_BYTES }) : new Map();
+    for (const b of wanted) {
+      const e = results.get(b), val = e && typeof e.text === "string" && !e.truncated ? e.text : undefined;
+      known.set(b, val);
+      knownBytes += sizeOf(val);
+    }
+    const local = new Map();
+    for (const b of blobs) {
+      if (!b || local.has(b)) continue;
+      const v = known.get(b);
+      local.set(b, v);
+      known.delete(b);
+      known.set(b, v);
+    }
+    while (known.size > 512 || (knownBytes > TEXTS_MAX_BYTES && known.size > 1)) {
+      const old = known.keys().next().value;
+      knownBytes -= sizeOf(known.get(old));
+      known.delete(old);
+    }
+    return b => local.get(b);
+  };
+
+  const syncHead = async head => {
+    if (!head || head === lastHead) return;
+    if (headSync?.head === head) { await headSync.work; return; }
+    const from = lastHead;
+    const work = (async () => {
+      let touched = null;
+      if (from && typeof git.diff === "function" && logs.size) {
+        try {
+          touched = new Set();
+          for (const e of await git.diff(from, head)) {
+            if (e.path) touched.add(e.path);
+            if (e.oldPath) touched.add(e.oldPath);
+          }
+        } catch { touched = null; }
+      }
+      if (touched) {
+        for (const [k, e] of [...logs]) {
+          if (touched.has(e.path)) logs.delete(k);
+          else e.head = head;
+        }
+      }
+      lastHead = head;
+    })();
+    headSync = { head, work };
+    try { await work; } finally { if (headSync?.work === work) headSync = null; }
+  };
+
+  const currentHead = async () => {
+    let head = "";
+    try { head = String(await git.head() || ""); } catch {}
+    if (head && head !== lastHead) await syncHead(head);
+    return head;
+  };
+
+  const logOf = async (path, key, extra, rev) => {
+    const head = await currentHead(), cacheKey = `${key}\0${path}`, cached = logs.get(cacheKey);
+    if (cached && cached.head === head && (head || Date.now() - cached.at < 60000)) return cached.promise;
+    const args = ["log", "-z", "--follow", "-M", ...extra, "-m", "--raw", "--no-abbrev", "--format=%x00C%H%x00%at", rev(head || "HEAD"), "--", path];
+    const promise = git.run(args, { maxBuffer: 64 * 1024 * 1024 })
+      .then(({ stdout }) => parseFileLog(Buffer.isBuffer(stdout) ? stdout.toString("utf8") : stdout).filter(x => x.blob || x.deleted));
+    logs.set(cacheKey, { at: Date.now(), head, path, promise });
+    while (logs.size > 128) logs.delete(logs.keys().next().value);
+    promise.catch(() => logs.delete(cacheKey));
+    return promise;
+  };
+
+  const bind = async (commits, { blob, hash, at, quote, locate }, baseId) => {
+    if (baseId) {
+      const index = commits.findIndex(x => x.sha === baseId && x.blob);
+      if (index !== -1) return { index, nearest: false };
+    }
+    const byBlob = blob ? commits.findIndex(x => x.blob === blob) : -1;
+    if (byBlob !== -1) return { index: byBlob, nearest: false };
+    const timed = Number.isFinite(at);
+    const order = commits.map((_, i) => i).filter(i => commits[i].blob);
+    if (timed) order.sort((a, b) => Math.abs(commits[a].at - at) - Math.abs(commits[b].at - at));
+    if (hash) {
+      const near = order.slice(0, timed ? 24 : order.length), read = await texts(near.map(i => commits[i].blob));
+      const found = near.find(i => typeof read(commits[i].blob) === "string" && digest(read(commits[i].blob)) === hash);
+      if (found !== undefined) return { index: found, nearest: false };
+    }
+    if (timed && quote) {
+      let before = -1;
+      for (let i = commits.length - 1; i >= 0; i--) if (commits[i].blob && commits[i].at <= at) { before = i; break; }
+      const near = Array.from({ length: 6 }, (_, s) => before + s).filter(i => i >= 0 && i < commits.length && commits[i].blob);
+      const read = await texts(near.map(i => commits[i].blob));
+      for (const i of near) {
+        const body = read(commits[i].blob), f = typeof body === "string" ? body.indexOf(quote) : -1;
+        if (f !== -1 && body.indexOf(quote, f + 1) === -1) return { index: i, nearest: true };
+      }
+    }
+    if (typeof locate !== "function") return null;
+    for (let end = commits.length; end > 0; end -= 16) {
+      const batch = [];
+      for (let i = end - 1; i >= Math.max(0, end - 16); i--) if (commits[i].blob) batch.push(i);
+      const read = await texts(batch.map(i => commits[i].blob));
+      for (const i of batch) {
+        const body = read(commits[i].blob);
+        if (typeof body !== "string") continue;
+        let place = null;
+        try { place = locate(body); } catch {}
+        if (place && Number.isInteger(place.from) && Number.isInteger(place.to) && place.to > place.from) {
+          return { index: i, nearest: false, place };
+        }
+      }
+    }
+    return null;
+  };
+
+  return Object.freeze({
+    kind: "git",
+    git,
+    revision: () => readRootHeadSync(git.root) || lastHead,
+    async versions(path, { blob = "", hash = "", at = null, quote = "", locate = null } = {}, { base: baseId = "", after = "", limit = Infinity } = {}) {
+      if (typeof path !== "string" || !path || (!blob && !hash && typeof locate !== "function")) return null;
+      const probe = { blob, hash, at, quote, locate };
+      const fp = await logOf(path, "fp", ["--first-parent"], h => h);
+      let bound = fp.length ? await bind(fp, probe, baseId) : null;
+      let first = bound ? fp[bound.index] : null, chain = bound ? fp.slice(bound.index + 1) : null;
+      if (!bound || (after && after !== first.sha && !chain.some(x => x.sha === after))) {
+        const dag = await logOf(path, "dag", [], h => h);
+        bound = dag.length ? await bind(dag, probe, baseId) : null;
+        if (!bound) return null;
+        first = dag[bound.index];
+        chain = await logOf(path, `anc\0${first.sha}`, ["--ancestry-path"], h => `${first.sha}..${h}`);
+      }
+      const later = [];
+      for (const item of chain) {
+        const prev = later.at(-1);
+        if (!prev || prev.blob !== item.blob || prev.deleted !== item.deleted) later.push(item);
+      }
+      let next = 0, start = null;
+      if (after && after !== first.sha) {
+        const found = later.findIndex(x => x.sha === after);
+        if (found !== -1) { next = found + 1; start = later[found]; }
+      } else if (after) start = first;
+      const slice = later.slice(next, next + Math.max(0, limit));
+      const read = await texts([...(start ? [start] : [first]), ...slice].map(x => x.blob));
+      const text = x => (x.deleted ? null : read(x.blob));
+      if (!start && typeof text(first) !== "string") return null;
+      if (start && !start.deleted && typeof text(start) !== "string") return null;
+      const versions = [];
+      for (const x of slice) {
+        const body = text(x);
+        if (body === undefined) return null;
+        versions.push({ id: x.sha, at: x.at, blob: x.blob, text: body });
+      }
+      const base = {
+        id: first.sha, at: first.at, blob: first.blob, nearest: bound.nearest,
+        ...(start ? {} : { text: text(first) }),
+        ...(bound.place ? { from: bound.place.from, to: bound.place.to } : {}),
+      };
+      return {
+        base,
+        start: start ? { id: start.sha, at: start.at, blob: start.blob, text: text(start) } : null,
+        versions,
+        more: next + slice.length < later.length,
+        total: later.length,
+      };
+    },
+  });
+}
+
+module.exports = { createGitHistorySource, parseFileLog };
+
+},
+"orbit-comments/src/discussion.js": (module, exports) => {
+"use strict";
+
+const { useEdition } = __orbitUse("orbit-core/comments/edition.js");
+const { TEAM_ADAPTER } = __orbitUse("orbit-comments/src/team-adapter.js");
+
+useEdition(TEAM_ADAPTER);
+module.exports = __orbitUse("orbit-core/comments/discussion.js");
+
+},
+"orbit-core/comments/discussion.js": (module, exports) => {
+"use strict";
+
+const { Component, setIcon, Menu, Scope } = require("obsidian");
+const { liveMarkdown } = __orbitUse("orbit-core/collab/comment-render.js");
+const { createLiveEditor, SUBMIT_SHORTCUT } = __orbitUse("orbit-core/ui/live-editor.js");
+const { safe, moveNode, reveal, node, writeText: setText, setLabel: relabel, iconAction, kitBtn } = __orbitUse("orbit-core/comments/comment-panel.js");
+const { flashElement } = __orbitUse("orbit-core/collab/flash.js");
+const { recentDeletion, topicState, adminAccess, adminsOf } = __orbitUse("orbit-core/comments/comment-topics.js");
+const { newId } = __orbitUse("orbit-core/runtime/ids.js");
+const { commentTopic } = __orbitUse("orbit-core/collab/comment-anchor.js");
+const { personColor } = __orbitUse("orbit-core/collab/person-style.js");
+const { t, language, configureI18n, registerCatalogs, languageResolver } = __orbitUse("orbit-core/runtime/i18n.js");
+const { serviceOf, allows, wordingOf, eventsOf, hostOf, catalogsOf, knownMessage, edition } = __orbitUse("orbit-core/comments/edition.js");
+const { boundDecision } = __orbitUse("orbit-core/collab/notification-links.js");
+
+const loadingKit = () => __orbitUse("orbit-core/ui/loading.js");
+const agentTags = () => __orbitUse("orbit-core/collab/agent-tags.js");
+const attributionOf = (api, r) => safe(() => api?.comments?.attribution?.(r) || null);
+
+const TOPIC_KINDS = { task: "task", mention: "task", request: "task", decision: "decision", document: "document" };
+const FOLD_STYLES = ["summary", "link", "none"];
+const UNAVAILABLE = "This topic is unavailable, conflicted or read-only. Your draft is kept.";
+const ID_CHANGED = "Identity or view changed. Your draft is kept; retry after review.";
+
+const conflicted = r => Object.keys(r?.conflicts || {}).length > 0;
+const revision = r => JSON.stringify(r?.heads || []);
+const replyLine = name => t(wordingOf("replying-to"), { member: name, name });
+const createdAt = r => String(r?.history?.[0]?.at || "");
+const sameHeads = (a, b) => JSON.stringify([...(a || [])].sort()) === JSON.stringify([...(b || [])].sort());
+const memberList = api => safe(() => api?.getMembers?.() || [], []);
+const labelOf = (members, login) => members.find(m => m?.id === login)?.label || (login ? `@${login}` : t("Unknown"));
+const hiddenOf = (api, id) => safe(() => api?.hidden?.("comment", id) || null);
+const heldOf = (api, id) => safe(() => api?.held?.("comment", id) || null);
+const canAdmin = (api, actor) => adminAccess(api, actor).admin;
+const heldStub = (e, rootId) => ({
+  id: e.id, values: { owner: "", parentId: e.parentId || rootId, deleted: false, text: "" },
+  heads: [], conflicts: {}, history: [{ at: e.at || "" }], held: { hold: e.hold, reason: e.reason },
+});
+const dCls = name => (name ? name.split(" ").map(p => (p.startsWith("orbit-") || p.startsWith("is-") ? p : `orbit-discussion-${p}`)).join(" ") : "");
+const dNode = (p, tag, name, opts) => node(p, tag, dCls(name), opts);
+const named = (el, label) => { el.setAttribute("aria-label", label); return el; };
+
+let catalogsReady = false, langReady = false, providerCount = 0;
+const listings = new WeakMap(), providerIds = new WeakMap(), hubs = new WeakMap();
+const relativeFormats = new Map(), fallbackDrafts = new WeakMap(), expiries = new WeakMap();
+
+function prepareLanguage(app) {
+  if (!catalogsReady) { catalogsReady = true; registerCatalogs(catalogsOf()); }
+  if (!langReady) { langReady = true; configureI18n(languageResolver(app, { preferredBy: hostOf() })); }
+}
+
+function sharedListing(api) {
+  const rev = safe(() => (typeof api?.journalRevision === "function" ? api.journalRevision() : null));
+  if (rev == null) return null;
+  const cached = listings.get(api);
+  if (cached?.revision === rev) return cached;
+  const byTopic = new Map();
+  for (const r of api.list("comment") || []) {
+    const tp = commentTopic(r.values), k = `${tp.kind}\0${tp.id}`;
+    (byTopic.get(k) || byTopic.set(k, []).get(k)).push(r);
+  }
+  const entry = { revision: rev, byTopic, counts: new Map() };
+  listings.set(api, entry);
+  return entry;
+}
+
+function topicCount(api, kind, id) {
+  const s = sharedListing(api), k = `${kind}\0${id}`;
+  if (!s) return (api?.list?.("comment") || []).filter(r => { const tp = commentTopic(r.values); return tp.kind === kind && tp.id === id && !r.values.deleted; }).length;
+  if (!s.counts.has(k)) s.counts.set(k, (s.byTopic.get(k) || []).filter(r => !r.values.deleted).length);
+  return s.counts.get(k);
+}
+
+const providerId = api => (!api || typeof api !== "object" ? 0 : providerIds.get(api) || (providerIds.set(api, ++providerCount), providerCount));
+
+function threadHub(app) {
+  const existing = app && typeof app === "object" ? hubs.get(app) : null;
+  if (existing) return existing;
+  const threads = new Set();
+  let refs = [], timer = null;
+  const flush = () => {
+    timer = null;
+    for (const th of [...threads]) {
+      try { th.refresh(); } catch (e) { __orbitUse("orbit-core/runtime/frame.js").reportUncaught(th.root?.ownerDocument?.defaultView, e, "discussion.refresh-failed"); }
+    }
+  };
+  const schedule = () => { if (timer === null && threads.size) timer = setTimeout(flush, 16); };
+  const hub = {
+    add(th) {
+      threads.add(th);
+      if (threads.size === 1 && typeof app?.workspace?.on === "function") refs = eventsOf("thread").map(n => app.workspace.on(n, schedule));
+    },
+    delete(th) {
+      if (!threads.delete(th) || threads.size) return;
+      for (const r of refs) app?.workspace?.offref?.(r);
+      refs = [];
+      if (timer !== null) { clearTimeout(timer); timer = null; }
+    },
+    get size() { return threads.size; },
+    get listeners() { return refs.length; },
+  };
+  if (app && typeof app === "object") hubs.set(app, hub);
+  return hub;
+}
+
+function relativeTime(at, now = Date.now()) {
+  const time = Date.parse(at || "");
+  if (!Number.isFinite(time)) return "";
+  const sec = Math.round((time - now) / 1000), size = Math.abs(sec);
+  if (size < 45) return t("Just now");
+  const [unit, span] = [["year", 31536000], ["month", 2592000], ["week", 604800], ["day", 86400], ["hour", 3600]].find(([, s]) => size >= s) || ["minute", 60];
+  const lang = language();
+  if (!relativeFormats.has(lang)) relativeFormats.set(lang, safe(() => new Intl.RelativeTimeFormat(lang, { numeric: "auto" })));
+  const fmt = relativeFormats.get(lang);
+  return safe(() => (fmt ? fmt.format(Math.round(sec / span), unit) : new Date(time).toLocaleString()), new Date(time).toLocaleString());
+}
+
+function placeInOrder(container, nodes) {
+  const kids = [...container.children];
+  if (kids.length === nodes.length && kids.every((c, i) => c === nodes[i])) return;
+  const wanted = new Set(nodes);
+  for (const c of kids) if (!wanted.has(c)) c.remove();
+  if (typeof container.insertBefore !== "function") { for (const n of nodes) container.appendChild(n); return; }
+  nodes.forEach((n, i) => { const at = container.children[i]; if (at !== n) container.insertBefore(n, at || null); });
+}
+
+const action = (parent, icon, label, onClick, cls = "") => iconAction(parent, icon, label, onClick, `orbit-discussion-action ${cls}`.trim());
+
+function openMenu(btn, entries) {
+  if (typeof Menu !== "function") return null;
+  const menu = new Menu();
+  for (const e of entries) {
+    menu.addItem(item => {
+      item.setTitle(t(e.title));
+      if (e.icon) item.setIcon(e.icon);
+      if (e.warning) item.setWarning?.(true);
+      if (e.disabled) item.setDisabled?.(true);
+      item.onClick(() => { if (!e.disabled) e.action(); });
+    });
+  }
+  const box = btn.getBoundingClientRect?.();
+  if (box) menu.showAtPosition({ x: box.left, y: box.bottom + 4 }, btn.ownerDocument);
+  return menu;
+}
+
+function escapeScope(app, el) {
+  const keymap = app?.keymap;
+  if (typeof Scope !== "function" || typeof keymap?.pushScope !== "function") return () => {};
+  let scope, pushed = false;
+  try { scope = new Scope(app.scope); scope.register([], 'Escape', () => true); } catch { return () => {}; }
+  const pop = () => { if (pushed) { pushed = false; safe(() => keymap.popScope(scope)); } };
+  el.addEventListener("focusin", () => { if (!pushed) safe(() => { keymap.pushScope(scope); pushed = true; }); });
+  el.addEventListener("focusout", e => { if (!e.relatedTarget || !el.contains(e.relatedTarget)) pop(); });
+  return pop;
+}
+
+function settleAt(app, until) {
+  if (!Number.isFinite(until) || typeof app?.workspace?.trigger !== "function") return;
+  const state = expiries.get(app) || (s => (expiries.set(app, s), s))({ times: new Set(), timer: null, next: Infinity });
+  state.times.add(until);
+  const arm = () => {
+    if (state.timer) { clearTimeout(state.timer); state.timer = null; }
+    const now = Date.now();
+    let soonest = Infinity;
+    for (const ts of [...state.times]) {
+      if (ts <= now) state.times.delete(ts);
+      else if (ts < soonest) soonest = ts;
+    }
+    if (!Number.isFinite((state.next = soonest))) return;
+    const timer = setTimeout(() => {
+      if (state.timer === timer) { state.timer = null; state.next = Infinity; }
+      const tNow = Date.now();
+      for (const ts of [...state.times]) if (ts <= tNow + 80) state.times.delete(ts);
+      safe(() => app.workspace.trigger("orbit-comments:changed"));
+      arm();
+    }, Math.max(0, soonest - now) + 80);
+    timer?.unref?.();
+    state.timer = timer;
+  };
+  if (until < state.next) arm();
+}
+
+function excerpt(text, limit = 140) {
+  const clean = String(text || "").replace(/```[\s\S]*?```/g, " ").replace(/!\[\[[^\]]*\]\]|!\[[^\]]*\]\([^)]*\)/g, " ")
+    .replace(/\[\[([^\]|]*)\|([^\]]*)\]\]/g, "$2").replace(/\[\[([^\]]*)\]\]/g, "$1").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/<[^>]+>/g, "").replace(/[*_~`>#$]/g, "").replace(/\s+/g, " ").trim();
+  if (clean.length <= limit) return clean;
+  let end = limit;
+  if (end > 0 && clean.charCodeAt(end - 1) >= 0xd800 && clean.charCodeAt(end - 1) <= 0xdbff) end--;
+  return clean.slice(0, end);
+}
+
+function renderDiscussion(parent, options = {}) {
+  const { app, owner, topicId, sourcePath = "", drafts, notify = () => {}, onToggle = null, initiallyOpen = false, showComposer = false, placeholder = "" } = options;
+  const topicKind = TOPIC_KINDS[options.topicKind];
+  if (!topicKind) throw new Error("Invalid discussion context.");
+  prepareLanguage(app);
+  const draftStore = drafts instanceof Map ? drafts : (fallbackDrafts.get(app) || (s => (app && typeof app === "object" && fallbackDrafts.set(app, s), s))(new Map()));
+  const peek = Number.isInteger(options.peek) && options.peek >= 0 ? options.peek : 1;
+  const pinRoot = options.pinRoot === true;
+  const foldStyle = FOLD_STYLES.includes(options.foldStyle) ? options.foldStyle : "summary";
+  const foldedByDefault = options.collapsed !== false;
+  const key = `${topicKind}:${topicId}`;
+  if (!draftStore.has(key)) draftStore.set(key, { text: "", open: false, parentId: "" });
+  const draft = draftStore.get(key);
+  const touchDraft = () => draftStore.touch?.();
+  const doc = parent.ownerDocument, win = doc.defaultView;
+  const component = owner.addChild(new Component()), hub = threadHub(app);
+
+  const S = {
+    alive: true, busy: false, expanded: Boolean(draft.toggled ? draft.open : draft.open || initiallyOpen),
+    actionError: "", rowError: null, count: 0, ui: null, resizes: null, composer: null, previewPath: "",
+    writableNow: false, staleKind: "", topicBlocked: false, foldKey: "", latestHeads: {},
+    editEditor: null, editForm: null, editError: null, pendingRebuild: false, focusWanted: false,
+    lastEditor: null, watching: false, measureTimer: null, measurePending: false,
+    lastShown: new Map(), confirmBox: null, releaseConfirm: () => {}, focusAfter: null, clamps: [],
+  };
+  const rowStates = new Map(), bodies = new Map(), rows = new Map(), articles = new Map(), undoButtons = new Map(), moreButtons = new Map();
+
+  const provider = () => { const api = serviceOf(app); return api?.version === 1 ? api : null; };
+  const root = node(parent, "section", "orbit-discussion");
+  const toggle = kitBtn(root, { icon: "message-square", variant: "quiet", size: "small" }, "orbit-discussion-toggle");
+  const badge = node(toggle, "span", "orbit-ui-btn-label orbit-discussion-count");
+
+  const release = child => { if (child) component.removeChild(child); };
+  const hasDraftText = () => Boolean((draft.text || "").trim());
+  const openReplies = id => { draft.replies = [...new Set([...(draft.replies || []), id])]; };
+  const resetEdit = id => { if (id && draft.editDrafts) delete draft.editDrafts[id]; draft.editId = draft.editText = draft.editOriginal = ""; };
+  const resetReply = () => { draft.parentId = ""; draft.parentHeads = undefined; };
+  const renderPath = () => safe(() => {
+    const api = provider();
+    return (topicKind === "document" ? api?.comments?.location?.(topicId)?.path : topicKind === "task" ? api?.get("task", topicId)?.source?.path : "") || sourcePath;
+  }, sourcePath);
+  const topicRevision = api => api?.comments?.revision(topicKind, topicId) || {};
+  const reviewedRevision = (api, cap) => {
+    const rev = cap && typeof cap === "object" ? { ...cap } : {};
+    const cur = safe(() => topicRevision(api));
+    if (cur && Object.hasOwn(cur, "expectedSourceHash")) rev.expectedSourceHash = cur.expectedSourceHash;
+    return rev;
+  };
+  const stampTime = (parentEl, at) => {
+    const tm = dNode(parentEl, "time", "time", { raw: relativeTime(at) });
+    tm.dateTime = at;
+    tm.title = new Date(at).toLocaleString(language());
+    return [tm, at];
+  };
+  const showEditor = () => {
+    draft.compose = S.expanded = draft.open = true;
+    S.actionError = "";
+    touchDraft();
+    refresh();
+    ensureComposer()?.layout();
+    S.composer?.focus();
+  };
+
+  function startBtn(parentEl, icon, label, extraCls, onClick) {
+    const btn = kitBtn(parentEl, { label: "", variant: "quiet", size: "small", onClick }, `orbit-discussion-start ${extraCls}`.trim());
+    btn.replaceChildren();
+    setIcon(dNode(btn, "span", "start-icon"), icon);
+    return [btn, node(btn, "span", "", label ? { text: label } : undefined)];
+  }
+
+  function buildShell() {
+    if (S.ui || !S.alive) return;
+    const body = dNode(root, "div", "body");
+    const status = dNode(body, "p", "status", { role: "status" });
+    const fold = dNode(body, "button", "fold", { type: "button", hidden: true });
+    const thread = dNode(body, "div", "thread");
+    const empty = dNode(body, "p", "empty", { text: "No comments yet.", hidden: true });
+    const [start, startLabel] = startBtn(body, "message-square-plus", "", "", () => showEditor());
+    const [closeAll] = startBtn(body, "check-circle-2", "Resolve discussion", "orbit-discussion-close", () => closeDiscussion());
+    closeAll.hidden = true;
+    closeAll.title = t("You are in charge of this item: mark the whole discussion as resolved, also while others' conversations are open. Any newer comment reopens it.");
+    const slot = dNode(body, "div", "compose-slot");
+    const editorBox = dNode(slot, "div", "editor");
+    const editorAvatar = dNode(editorBox, "div", "avatar");
+    const edMain = dNode(editorBox, "div", "editor-main");
+    const context = dNode(edMain, "div", "context");
+    const contextText = node(context, "span", "");
+    action(context, "x", "Cancel reply", () => { resetReply(); touchDraft(); refresh(); S.composer?.focus(); });
+    const stale = dNode(edMain, "div", "stale", { role: "status" });
+    const staleText = node(stale, "span", "");
+    const review = kitBtn(stale, { label: t("Review latest topic (keep draft)"), variant: "quiet", size: "small", onClick: reviewLatest }, "orbit-discussion-review");
+    const composerSlot = dNode(edMain, "div", "composer");
+    const footer = dNode(edMain, "div", "submit");
+    dNode(footer, "span", "hint", { raw: SUBMIT_SHORTCUT });
+    kitBtn(footer, { label: t("Cancel"), variant: "quiet", size: "small", onClick: () => cancelCompose() }, "orbit-discussion-cancel");
+    const post = named(kitBtn(footer, { label: t("Send"), variant: "primary", size: "small", onClick: submit }, "orbit-discussion-post"), t("Send ({shortcut})", { shortcut: SUBMIT_SHORTCUT }));
+    const error = dNode(edMain, "p", "error", { role: "alert" });
+    S.ui = { body, status, fold, thread, empty, start, startLabel, closeAll, slot, editorBox, editorAvatar, context, contextText, stale, staleText, review, composerSlot, post, error };
+    S.previewPath = renderPath();
+    S.resizes = win?.ResizeObserver ? new win.ResizeObserver(() => scheduleMeasure()) : null;
+    fold.addEventListener("click", () => { draft.folded = !isFolded(); refresh(); });
+    root.addEventListener("focusin", e => {
+      const ed = [S.composer, S.editEditor].find(x => x?.el.contains(e.target));
+      if (ed) { S.focusWanted = true; S.lastEditor = ed; watch(true); }
+    });
+    root.addEventListener("focusout", e => {
+      if (e.relatedTarget && !root.contains(e.relatedTarget)) { S.focusWanted = false; watch(false); }
+      if (S.pendingRebuild) setTimeout(() => { if (S.alive && S.pendingRebuild) refresh(); }, 0);
+    });
+  }
+
+  function ensureComposer() {
+    if (S.composer || !S.alive || !S.ui) return S.composer;
+    return (S.composer = createLiveEditor(app, S.ui.composerSlot, {
+      owner: component, value: draft.text || "", sourcePath: renderPath,
+      placeholder: placeholder || t("Comment\u2026 (Markdown and math supported)"),
+      className: "orbit-discussion-live", inputClass: "orbit-discussion-input", previewClass: "orbit-discussion-preview",
+      onChange: text => {
+        if (!draft.text) { draft.actor = provider()?.getActor(); draft.topicRevision = safe(() => topicRevision(provider())); }
+        draft.text = text;
+        touchDraft();
+        updateComposer();
+      },
+      onSubmit: () => submit(),
+      onEscape: () => cancelCompose(),
+    }));
+  }
+
+  const records = api => {
+    const s = sharedListing(api);
+    return s ? [...(s.byTopic.get(`${topicKind}\0${topicId}`) || [])] : (api?.list("comment") || []).filter(r => {
+      const tp = commentTopic(r.values);
+      return tp.kind === topicKind && tp.id === topicId;
+    });
+  };
+  const isArchived = api => safe(() => {
+    const r = topicKind === "decision" ? api?.get("decision", topicId) : null;
+    return Boolean(r?.archived || (r && boundDecision(app, r)));
+  }, false);
+  const noErrors = api => !(typeof api.errors === "function" ? api.errors() : []).length && !(api.workspace?.diagnostics || []).length;
+  const available = api => {
+    if (topicKind === "document") return Boolean(api?.comments?.canWrite(topicKind, topicId));
+    const target = api?.get(topicKind, topicId);
+    return Boolean(allows("edit", target, api?.getActor()) && !target?.archived && !(topicKind === "decision" && target && boundDecision(app, target)) && noErrors(api));
+  };
+  const healthyLifecycle = api => Boolean(api && !isArchived(api) && noErrors(api) && !(topicKind === "document" && typeof api.comments?.healthy === "function" && !api.comments.healthy()));
+  const canWriteLifecycle = api => {
+    if (available(api)) return true;
+    if (topicKind !== "document" || !healthyLifecycle(api)) return false;
+    const r = api.get("comment", topicId), actor = api.getActor?.();
+    return Boolean(r && !conflicted(r) && actor && (r.values?.owner === actor || canAdmin(api, actor)));
+  };
+  const resolvedTopic = api => topicKind === "document" && Boolean(api?.get("comment", topicId)?.values.resolved);
+
+  function closeTargets(api, list = records(api)) {
+    if (topicKind === "document" || typeof api?.comments?.resolve !== "function" || typeof api?.comments?.add !== "function") return null;
+    const actor = api.getActor?.();
+    if (!actor) return null;
+    const st = topicState(topicKind, api.get(topicKind, topicId), list, { admins: adminsOf(api) });
+    if (st.resolved || st.closedBy || !st.responsible.includes(actor)) return null;
+    const open = st.roots.filter(x => !x.resolved), own = open.filter(x => x.owner === actor);
+    if (!open.length || own.length === open.length) return null;
+    const latest = list.filter(r => !r.values.deleted && !conflicted(r)).sort((a, b) => createdAt(a).localeCompare(createdAt(b))).at(-1);
+    return { own, note: !(latest && !latest.values.parentId && own.some(x => x.id === latest.id)) };
+  }
+
+  function closeDiscussion() {
+    void write(async live => {
+      const targets = closeTargets(live);
+      if (!targets) return;
+      const revNow = () => safe(() => topicRevision(live), {});
+      for (const item of targets.own) await live.comments.resolve(item.id, true, { ...revNow(), expectedHeads: live.get("comment", item.id)?.heads || item.heads });
+      if (!targets.note) return;
+      const added = await live.comments.add({ topicKind, topicId, text: t("Marked this discussion as resolved."), ...revNow() });
+      const written = added?.id ? live.get("comment", added.id) || added : null;
+      if (written) await live.comments.resolve(written.id, true, { ...revNow(), expectedHeads: written.heads || [] });
+    }, "", { control: S.ui.closeAll });
+  }
+
+  function staleState(api) {
+    if (!hasDraftText() || !api) return "";
+    if (Object.hasOwn(draft, "actor") && draft.actor !== api.getActor()) return "actor";
+    const cur = safe(() => topicRevision(api));
+    if (!cur) return "";
+    if (!draft.topicRevision || !sameHeads(draft.topicRevision.expectedTopicHeads, cur.expectedTopicHeads)) return "topic";
+    const target = draft.parentId && records(api).find(r => r.id === draft.parentId);
+    return target && draft.parentHeads && revision(target) !== JSON.stringify(draft.parentHeads) ? "topic" : "";
+  }
+
+  const failureText = (err, row) => {
+    const msg = err instanceof Error ? err.message : "";
+    return knownMessage(msg)
+      ? t(msg, err?.values && typeof err.values === "object" ? err.values : {})
+      : t(row ? "The action failed. Refresh and try again." : "Could not save the comment. Your draft is kept. Review the topic and diagnostics before retrying.");
+  };
+
+  async function verifyLive(check, expectedActor = null, requireAlive = true) {
+    const api = provider();
+    const actor = api?.getActor();
+    if (!api || !check(api)) throw new Error(UNAVAILABLE);
+    if (expectedActor && expectedActor !== actor) throw new Error(ID_CHANGED);
+    await api.refresh();
+    if ((requireAlive && !S.alive) || provider() !== api || api.getActor() !== actor) throw new Error(ID_CHANGED);
+    if (!check(api)) throw new Error(UNAVAILABLE);
+    return { api, actor };
+  }
+
+  async function write(cb, row = "", { topic = true, lifecycle = false, control = null } = {}) {
+    if (S.busy || !S.alive) return false;
+    S.actionError = "";
+    S.rowError = null;
+    S.busy = true;
+    refresh();
+    const check = api => (topic ? (lifecycle ? canWriteLifecycle(api) : available(api)) : healthyLifecycle(api));
+    const running = verifyLive(check).then(({ api, actor }) => cb(api, actor));
+    if (control?.isConnected) loadingKit().runBusy(control, () => running).catch(() => {});
+    try { await running; notify(); return true; }
+    catch (err) {
+      const msg = failureText(err, Boolean(row));
+      if (row) S.rowError = { id: row, message: msg };
+      else S.actionError = msg;
+      return false;
+    } finally { S.busy = false; if (S.alive) refresh(); }
+  }
+
+  const knownIds = () => new Set(records(provider()).map(r => r.id));
+  const pendingPosts = () => (Array.isArray(draft.pendingPosts) ? draft.pendingPosts : (draft.pendingPosts = []));
+  const dropPost = e => { draft.pendingPosts = pendingPosts().filter(x => x !== e); };
+
+  function submit() {
+    if (!S.alive || !S.ui) return;
+    updateComposer();
+    if (S.ui.post.disabled) return;
+    const text = draft.text || "", parentId = draft.parentId || "";
+    if (!text.trim()) return;
+    const actor = safe(() => (Object.hasOwn(draft, "actor") ? draft.actor : provider()?.getActor?.() || ""), "");
+    const entry = {
+      token: newId(), text, parentId, parentHeads: draft.parentHeads ? [...draft.parentHeads] : undefined,
+      topicRevision: draft.topicRevision ? { ...draft.topicRevision } : null,
+      actor, at: new Date().toISOString(), state: "pending", known: knownIds(), recordId: "", message: "",
+    };
+    pendingPosts().push(entry);
+    draft.text = "";
+    S.composer?.setValue("");
+    resetReply();
+    draft.compose = S.focusWanted = false;
+    S.composer?.release?.();
+    S.actionError = "";
+    touchDraft();
+    refresh();
+    setTimeout(() => {
+      if (S.alive && S.ui && !S.ui.start.hidden && !S.ui.body.hidden && (doc.activeElement === doc.body || !doc.activeElement)) S.ui.start.focus?.({ preventScroll: true });
+    }, 0);
+    void sendPost(entry);
+  }
+
+  async function sendPost(entry) {
+    try {
+      const { api } = await verifyLive(available, entry.actor || null, false);
+      if (entry.parentId) {
+        const p = records(api).find(r => r.id === entry.parentId);
+        if (!p || conflicted(p) || p.values.deleted) throw new Error("The reply target is unavailable or conflicted. Your draft is kept.");
+      }
+      const rev = api.comments ? reviewedRevision(api, entry.topicRevision) : null;
+      const res = api.comments
+        ? await api.comments.add({
+          topicKind, topicId, parentId: entry.parentId || (topicKind === "document" ? topicId : ""), text: entry.text, ...rev,
+          expectedParentHeads: entry.parentHeads || (topicKind === "document" ? rev.expectedTopicHeads : undefined),
+        })
+        : await api.mutate("comment", newId(), {
+          taskId: topicKind === "task" ? topicId : "", decisionId: topicKind === "decision" ? topicId : "",
+          parentId: entry.parentId, text: entry.text, deleted: false,
+        });
+      entry.state = "sent";
+      entry.recordId = typeof res?.id === "string" ? res.id : entry.recordId;
+      entry.sentAt = Date.now();
+      notify();
+    } catch (err) {
+      if (entry.recordId) { entry.state = "sent"; entry.sentAt = Date.now(); return; }
+      entry.state = "failed";
+      entry.message = failureText(err, false);
+      if (!hasDraftText()) restorePost(entry);
+    } finally { if (S.alive) refresh(); }
+  }
+
+  function restorePost(e) {
+    dropPost(e);
+    Object.assign(draft, { text: e.text, parentId: e.parentId, parentHeads: e.parentHeads ? [...e.parentHeads] : undefined, compose: true, open: true });
+    if (e.topicRevision) draft.topicRevision = e.topicRevision;
+    if (e.actor) draft.actor = e.actor;
+    S.expanded = true;
+    S.actionError = e.message;
+    touchDraft();
+    if (S.alive && S.composer && !String(S.composer.getValue() || "").trim()) S.composer.setValue(e.text);
+  }
+
+  const retryPost = e => { e.state = "pending"; e.message = ""; e.known = knownIds(); refresh(); return sendPost(e); };
+
+  function editFailedPost(e) {
+    dropPost(e);
+    const cur = draft.text || "";
+    draft.text = cur.trim() ? `${e.text}\n\n${cur}` : e.text;
+    if (!draft.parentId && e.parentId && records(provider()).some(r => r.id === e.parentId && !r.values.deleted)) {
+      draft.parentId = e.parentId;
+      draft.parentHeads = e.parentHeads;
+    }
+    if (!cur.trim() && e.topicRevision) draft.topicRevision = e.topicRevision;
+    showEditor();
+  }
+
+  function settlePosts(list) {
+    const ids = new Set(list.map(r => r.id)), now = Date.now();
+    draft.pendingPosts = pendingPosts().filter(e => {
+      if (e.state === "failed") return true;
+      const landed = (e.recordId && ids.has(e.recordId) && e.recordId)
+        || list.find(r => !e.known?.has(r.id) && r.values.owner === e.actor && (r.values.text || "") === e.text
+          && (r.values.parentId || "") === (e.parentId || (topicKind === "document" ? topicId : "")))?.id;
+      if (landed) {
+        e.recordId = landed;
+        const shown = bodies.get(`pending:${e.token}`);
+        if (shown && shown.text === e.text && !bodies.has(landed)) { bodies.delete(`pending:${e.token}`); shown.id = landed; bodies.set(landed, shown); }
+        return false;
+      }
+      return !(e.state === "sent" && now - (e.sentAt || 0) > 15000);
+    });
+  }
+
+  function reviewLatest() {
+    try {
+      const api = provider();
+      if (!available(api)) throw new Error();
+      const p = draft.parentId && records(api).find(r => r.id === draft.parentId);
+      if (draft.parentId && (!p || conflicted(p))) throw new Error();
+      Object.assign(draft, { topicRevision: topicRevision(api), actor: api.getActor(), parentHeads: p ? [...p.heads] : undefined });
+      S.actionError = "";
+      touchDraft();
+    } catch { S.actionError = t(UNAVAILABLE); }
+    refresh();
+  }
+
+  const startReply = r => { draft.parentId = r.id; draft.parentHeads = r.heads ? [...r.heads] : undefined; showEditor(); };
+
+  function cancelCompose() {
+    if (showComposer && !draft.parentId) {
+      setOpen(false);
+      if (toggle.isConnected !== false && !toggle.hidden) toggle.focus?.({ preventScroll: true });
+      return;
+    }
+    draft.compose = S.focusWanted = false;
+    resetReply();
+    S.actionError = "";
+    S.composer?.release?.();
+    touchDraft();
+    refresh();
+    if (S.ui?.start && !S.ui.start.hidden) S.ui.start.focus?.({ preventScroll: true });
+  }
+
+  function placeComposer() {
+    if (!S.ui) return;
+    const target = (draft.parentId && rows.get(draft.parentId)) || S.ui.slot;
+    if (S.ui.editorBox.parentNode === target) return;
+    const focused = Boolean(S.composer?.hasFocus());
+    moveNode(target, S.ui.editorBox);
+    if (focused && !S.composer.hasFocus()) S.composer.focus();
+  }
+
+  const formKeyOf = id => `${draft.editId === id ? "edit" : ""}:${draft.confirm?.id === id ? "confirm" : ""}:${draft.parentId === id ? "reply" : ""}`;
+
+  function rowFrozen(st) {
+    if (!st?.el || st.formKey !== formKeyOf(st.id)) return false;
+    const active = doc.activeElement;
+    if (st.edit && draft.editId === st.id && S.editForm === st.edit.form && S.editForm.isConnected !== false) return true;
+    if (st.confirm && draft.confirm?.id === st.id && st.confirm.contains(active)) return true;
+    return Boolean(st.main && draft.parentId === st.id && st.main.contains(S.ui.editorBox)
+      && (S.ui.editorBox.contains(active) || S.composer?.hasFocus() || S.composer?.composing || (draft.text || "").trim()));
+  }
+
+  function editComment(state, record, base) {
+    const form = S.editForm = dNode(state.main, "div", "edit");
+    const formOwner = component.addChild(new Component());
+    const conflictFields = Object.keys(record.conflicts || {}), supported = conflictFields.every(f => f === "text" || f === "deleted");
+    const cancelEdit = () => { resetEdit(record.id); S.actionError = ""; refresh(); };
+    const save = () => {
+      if (saveBtn.disabled) return;
+      void write(async (live, actor) => {
+        const cur = live.get("comment", record.id);
+        if (!cur || cur.values.owner !== actor) throw new Error(wordingOf("owner-only-edit"));
+        if (revision(cur) !== draft.editHeads) throw new Error("Comment changed. Keep your draft and reopen editing to review the latest version.");
+        if (!supported || (conflictFields.length && !draft.resolve)) throw new Error("Confirm every comment conflict before saving.");
+        const saved = draft.editText;
+        if (!saved?.trim()) throw new Error("Enter comment text.");
+        if (draft.editActor && actor !== draft.editActor) throw new Error(ID_CHANGED);
+        const opts = { ...reviewedRevision(live, draft.editContext), expectedHeads: cur.heads, resolve: conflictFields.length > 0 };
+        if (live.comments) await live.comments.edit(cur.id, { text: saved, deleted: false }, opts);
+        else await live.mutate("comment", cur.id, { text: saved, deleted: false }, opts);
+        if (draft.editText === saved) resetEdit(record.id);
+      }, "", { control: saveBtn });
+    };
+    S.editEditor = createLiveEditor(app, form, {
+      owner: formOwner, value: draft.editText || "", sourcePath: renderPath,
+      className: "orbit-discussion-live", inputClass: "orbit-discussion-input", previewClass: "orbit-discussion-preview",
+      onChange: text => {
+        draft.editText = text;
+        draft.editDrafts ||= {};
+        if (text !== (draft.editOriginal ?? "")) draft.editDrafts[record.id] = text;
+        else delete draft.editDrafts[record.id];
+      },
+      onSubmit: save, onEscape: cancelEdit,
+    });
+    if (conflictFields.length) {
+      dNode(form, "p", "note", "Review every version, then explicitly resolve with your text. History is retained.");
+      for (const c of record.conflicts.text || []) void liveMarkdown(app, formOwner, dNode(form, "div", "version orbit-ui-markdown"), renderPath).update(c.value);
+      const label = dNode(form, "label", "note");
+      const cb = node(label, "input", "", { type: "checkbox" });
+      cb.checked = Boolean(draft.resolve);
+      node(label, "span", "", "Resolve all comment conflicts with my text");
+      cb.addEventListener("change", () => { draft.resolve = cb.checked; });
+    }
+    const btns = dNode(form, "div", "submit");
+    kitBtn(btns, { label: t("Cancel"), variant: "quiet", size: "small", onClick: cancelEdit });
+    const saveBtn = kitBtn(btns, { label: t("Save comment"), variant: "primary", size: "small", onClick: save });
+    state.controls.push([saveBtn, !base.writable || !supported || record.values.owner !== base.actor]);
+    S.editError = dNode(form, "p", "error", { role: "alert" });
+    state.edit = { form, editor: S.editEditor, error: S.editError, owner: formOwner };
+  }
+
+  function reactions(state, tools, record, base) {
+    const { api, actor } = base, summary = api.comments.reactions(record.id), own = api.get("reaction", `${record.id}--${actor}`);
+    const blocked = !base.writable || conflicted(own), pills = dNode(state.main, "div", "reactions");
+    const react = (val, ctrl, resolve = false) => () => {
+      void write(async live => {
+        if (live.getActor() !== actor) throw new Error(ID_CHANGED);
+        await live.comments.react(record.id, !resolve && summary.own === val ? "neutral" : val, {
+          ...reviewedRevision(live, S.latestHeads), expectedCommentHeads: record.heads, expectedHeads: own?.heads || [], ...(resolve ? { resolve: true } : {}),
+        });
+      }, record.id, { control: ctrl() });
+    };
+    for (const [val, icon, label] of [["like", "thumbs-up", "Like"], ["dislike", "thumbs-down", "Dislike"]]) {
+      if (tools) {
+        let q = null;
+        q = action(tools, icon, label, react(val, () => q), "orbit-comment-reaction");
+        q.setAttribute("aria-pressed", String(summary.own === val));
+        state.controls.push([q, blocked]);
+      }
+      if (!summary[val]) continue;
+      let pill = null;
+      pill = kitBtn(pills, {
+        icon, label: String(summary[val]), size: "small", tooltip: `${t(label)} \u00b7 ${summary[val]}`,
+        pressed: summary.own === val, disabled: S.busy || blocked, onClick: react(val, () => pill),
+      }, "orbit-discussion-reaction");
+      pill.classList.toggle("is-own", summary.own === val);
+      state.controls.push([pill, blocked]);
+    }
+    if (!pills.children.length) pills.remove();
+    if (!conflicted(own) || !tools) return;
+    const box = dNode(state.el, "div", "note");
+    node(box, "span", "", "Your reaction conflicts. Review it before replacing or withdrawing it.");
+    for (const v of own.conflicts.value || []) node(box, "span", "", { raw: `${t(v.value === "like" ? "Like" : v.value === "dislike" ? "Dislike" : "Withdraw reaction")} \u00b7 ${v.at || ""}` });
+    for (const [val, lbl] of [["like", "Resolve as Like"], ["dislike", "Resolve as Dislike"], ["neutral", "Withdraw reaction"]]) {
+      let btn = null;
+      btn = kitBtn(box, { label: t(lbl), size: "small", onClick: react(val, () => btn, true) });
+      state.controls.push([btn, !base.writable]);
+    }
+  }
+
+  const reactionKey = (api, r, actor) => {
+    if (!api?.comments?.react || conflicted(r)) return null;
+    const o = api.get("reaction", `${r.id}--${actor}`);
+    return [api.comments.reactions(r.id), o?.heads || [], Object.keys(o?.conflicts || {}), o?.conflicts?.value || null];
+  };
+
+  async function setDeleted(live, actor, id, deleted, topicHeads) {
+    const cur = live.get("comment", id);
+    if (!cur) throw new Error("This item no longer exists. Refresh to see the current list.");
+    if (cur.values.owner !== actor && !canAdmin(live, actor)) throw new Error(wordingOf(deleted ? "owner-only-delete" : "owner-only-edit"));
+    const opts = { ...topicHeads, expectedHeads: cur.heads };
+    if (live.comments?.edit) await live.comments.edit(id, { deleted }, opts);
+    else await live.mutate("comment", id, { deleted }, opts);
+  }
+
+  function softDelete(record) {
+    void write(async (live, actor) => {
+      const cur = live.get("comment", record.id);
+      if (cur && revision(cur) !== revision(record)) throw new Error("Comment changed. Review it before deleting.");
+      await setDeleted(live, actor, record.id, true, reviewedRevision(live, S.latestHeads));
+      if (draft.parentId === record.id) resetReply();
+      if (draft.editId === record.id) resetEdit(record.id);
+      else if (draft.editDrafts) delete draft.editDrafts[record.id];
+    }, record.id, { lifecycle: true }).then(done => { if (done) settleFocus("undo", record.id); });
+  }
+
+  function restoreComment(record, mode, control) {
+    void write(async (live, actor) => {
+      if (mode !== "receipt") return setDeleted(live, actor, record.id, false, safe(() => topicRevision(live), {}));
+      const h = hiddenOf(live, record.id);
+      if (!h) throw new Error("This deletion no longer exists. Refresh to see the current list.");
+      if (h.actor !== actor && !canAdmin(live, actor)) throw new Error(wordingOf("deleter-only-restore"));
+      if (typeof live.comments?.undo === "function") await live.comments.undo(record.id);
+      else if (typeof live.restore === "function") await live.restore(h.receipt);
+      else throw new Error("Update Orbit Identity to delete comments.");
+    }, record.id, { topic: mode !== "receipt", lifecycle: mode !== "receipt", control }).then(done => { if (done) settleFocus("more", record.id); });
+  }
+
+  function purgeComment(record, control) {
+    void write(async (live, actor) => {
+      const cur = live.get("comment", record.id);
+      if (!cur || (cur.values.owner !== actor && !canAdmin(live, actor))) throw new Error(wordingOf("owner-only-delete"));
+      if (revision(cur) !== revision(record)) throw new Error("Comment changed. Review it before deleting.");
+      if (typeof live.comments?.remove === "function") await live.comments.remove(cur.id, { expectedHeads: cur.heads });
+      else if (typeof live.purge === "function") await live.purge("comment", cur.id, { expectedHeads: cur.heads });
+      else throw new Error("Update Orbit Identity to delete comments.");
+      draft.confirm = null;
+      if (draft.parentId && !live.get("comment", draft.parentId)) resetReply();
+      if (draft.editId && !live.get("comment", draft.editId)) resetEdit(draft.editId);
+    }, record.id, { topic: false, control }).then(done => { if (done) settleFocus("undo", record.id); });
+  }
+
+  function applyFocus() {
+    const target = S.focusAfter;
+    S.focusAfter = null;
+    if (!target || !S.alive) return;
+    const el = target.kind === "undo" ? undoButtons.get(target.id)
+      : target.kind === "confirm" ? S.confirmBox?.querySelector?.(".orbit-discussion-confirm-cancel")
+        : target.kind === "more" ? moreButtons.get(target.id) : null;
+    safe(() => (el && el.isConnected !== false ? el : S.ui?.start && !S.ui.start.hidden && !S.ui.body.hidden ? S.ui.start : toggle).focus?.({ preventScroll: true }));
+  }
+  const settleFocus = (kind, id) => { S.focusAfter = { kind, id }; if (S.alive) applyFocus(); };
+  const openConfirm = r => { draft.confirm = { id: r.id }; S.rowError = null; refresh(); settleFocus("confirm"); };
+  const closeConfirm = id => { draft.confirm = null; refresh(); settleFocus("more", id); };
+
+  function confirmPanel(state, record, replies) {
+    const q = replies ? t(replies === 1 ? "Delete this comment and its reply?" : "Delete this comment and its {count} replies?", { count: replies }) : t("Delete this comment?");
+    const box = named(dNode(state.main, "div", "confirm", { role: "group" }), q);
+    dNode(box, "p", "confirm-title", { raw: q });
+    dNode(box, "p", "confirm-text", wordingOf(replies ? "purge-many" : "purge-one"));
+    const btns = dNode(box, "div", "submit");
+    kitBtn(btns, { label: t("Cancel"), variant: "quiet", size: "small", onClick: () => closeConfirm(record.id) }, "orbit-discussion-confirm-cancel");
+    let remove = null;
+    remove = kitBtn(btns, { label: t("Delete permanently"), variant: "danger", size: "small", onClick: () => purgeComment(record, remove) }, "orbit-discussion-confirm-delete");
+    state.controls.push([remove, false]);
+    box.addEventListener("keydown", e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation?.(); closeConfirm(record.id); } });
+    S.releaseConfirm();
+    S.releaseConfirm = escapeScope(app, box);
+    state.confirm = box;
+  }
+
+  function measure(list) {
+    if (!S.alive) return;
+    const live = list.filter(([el]) => el.isConnected), open = ([, , id]) => (draft.unclamped || []).includes(id);
+    S.measurePending = live.length < list.length;
+    for (const c of live) { c[0].classList.add("orbit-ui-clamp"); c[0].classList.toggle("is-expanded", open(c)); }
+    const sizes = live.map(c => (open(c) ? null : { cap: safe(() => parseFloat(win?.getComputedStyle?.(c[0]).maxHeight), NaN), h: c[0].clientHeight || 0, s: c[0].scrollHeight || 0 }));
+    live.forEach(([el, more], i) => {
+      const sz = sizes[i], unfolded = !sz;
+      if (sz) el.classList.toggle("orbit-ui-clamp", Number.isFinite(sz.cap) && sz.h >= sz.cap - 1 && sz.s - sz.h > 2);
+      more.hidden = !unfolded && !el.classList.contains("orbit-ui-clamp");
+      relabel(more, t(unfolded ? "Show less" : "Show more"));
+      more.setAttribute("aria-expanded", String(unfolded));
+    });
+  }
+  const scheduleMeasure = () => { if (S.measureTimer === null && S.alive) S.measureTimer = setTimeout(() => { S.measureTimer = null; measure(S.clamps); }, 30); };
+  const isFolded = () => foldStyle !== "none" && (draft.folded ?? foldedByDefault);
+
+  function renderFold(folded, order, api, members) {
+    const byTime = [...order].sort((a, b) => createdAt(a.record).localeCompare(createdAt(b.record)));
+    const people = folded ? [...new Set([...byTime].reverse().map(e => e.record.values.owner).filter(Boolean))].slice(0, 3) : [];
+    const last = createdAt(byTime.at(-1)?.record);
+    const sig = JSON.stringify([foldStyle, folded, order.length, people, people.map(l => labelOf(members, l)), folded ? excerpt(order[0]?.record.values.text) : "", folded ? last : "", language()]);
+    if (sig === S.foldKey) return;
+    S.foldKey = sig;
+    S.ui.fold.orbitTime = null;
+    S.ui.fold.replaceChildren();
+    S.ui.fold.className = `orbit-discussion-fold is-${foldStyle}${foldStyle === "link" ? " orbit-ui-btn mod-link mod-small" : ""}`;
+    S.ui.fold.setAttribute("aria-expanded", String(!folded));
+    if (foldStyle === "link") { node(S.ui.fold, "span", "orbit-ui-btn-label", { raw: folded ? t("Show all {count} comments", { count: order.length }) : t("Show less") }); return; }
+    setIcon(dNode(S.ui.fold, "span", "fold-icon"), folded ? "chevron-right" : "chevron-down");
+    const line = dNode(S.ui.fold, "span", "fold-main");
+    if (folded) { const av = dNode(line, "span", "people"); for (const l of people) safe(() => api?.renderPerson?.(av, l, { members })); }
+    dNode(line, "span", "fold-count", { raw: t("{count} comments", { count: order.length }) });
+    if (!folded) return;
+    dNode(line, "span", "excerpt", { raw: excerpt(order[0]?.record.values.text) });
+    if (Number.isFinite(Date.parse(last))) S.ui.fold.orbitTime = stampTime(line, last);
+  }
+
+  function pendingUndo(api, list) {
+    const actor = api?.getActor?.(), now = Date.now(), undo = new Map(), present = new Set(list.map(r => r.id)), ghosts = [];
+    for (const r of list) { const f = recentDeletion(r, null, actor, now); if (f) undo.set(r.id, f); }
+    for (const [id, prev] of S.lastShown) {
+      if (present.has(id)) continue;
+      const f = recentDeletion(null, hiddenOf(api, id), actor, now);
+      if (!f) continue;
+      const p = S.lastShown.get(prev.values.parentId);
+      if (p && !present.has(p.id) && hiddenOf(api, p.id)?.receipt === f.receipt) continue;
+      undo.set(id, f);
+      ghosts.push(prev.purged ? prev : { ...prev, purged: true });
+    }
+    for (const f of undo.values()) settleAt(app, f.until);
+    return { undo, ghosts };
+  }
+
+  const pendingRecords = actor => pendingPosts().filter(e => !e.recordId || e.state === "failed").map(e => ({
+    id: `pending:${e.token}`, heads: [], conflicts: {}, history: [{ at: e.at }], pending: e,
+    values: { owner: e.actor || actor || "", parentId: e.parentId || (topicKind === "document" ? topicId : ""), text: e.text, deleted: false },
+  }));
+  const heldEntries = api => safe(() => api?.comments?.heldIn?.(topicKind, topicId) || [], []);
+
+  function threadLayout(api, list, base) {
+    const { undo, ghosts } = pendingUndo(api, list);
+    const all = [...list, ...ghosts, ...pendingRecords(base.actor)], byId = new Map(all.map(r => [r.id, r]));
+    const addStub = s => { if (!byId.has(s.id)) { byId.set(s.id, s); all.push(s); } };
+    for (const e of heldEntries(api)) addStub(heldStub(e, topicKind === "document" && e.id !== topicId ? topicId : ""));
+    for (const r of [...all]) {
+      const pid = r.values.parentId;
+      if (!pid || byId.has(pid) || conflicted(r)) continue;
+      const held = heldOf(api, pid);
+      if (held) addStub(heldStub({ id: pid, hold: held.hold, reason: held.reason, at: createdAt(r) }, ""));
+      else if (hiddenOf(api, pid)) addStub({ id: pid, values: { owner: "", parentId: "", deleted: true }, heads: [], conflicts: {}, history: [{ at: createdAt(r) }], receiptHidden: true });
+    }
+    all.sort((a, b) => createdAt(a).localeCompare(createdAt(b)));
+    const kids = new Map();
+    for (const r of all) {
+      const p = !conflicted(r) && byId.has(r.values.parentId) && r.values.parentId !== r.id ? r.values.parentId : "";
+      (kids.get(p) || kids.set(p, []).get(p)).push(r);
+    }
+    const kindOf = r => (r.held ? "held" : r.pending ? "pending" : undo.has(r.id) ? "undo" : r.receiptHidden ? "hidden" : r.values.deleted ? "deleted" : "live");
+    const visible = new Set(), visited = new Set(), order = [], seen = new Set();
+    const markVis = r => {
+      if (visited.has(r.id)) return visible.has(r.id);
+      visited.add(r.id);
+      let ok = ["live", "undo", "pending", "held"].includes(kindOf(r));
+      for (const c of kids.get(r.id) || []) if (markVis(c)) ok = true;
+      if (ok) visible.add(r.id);
+      return ok;
+    };
+    for (const r of all) markVis(r);
+    const walk = (r, d, pr) => {
+      if (seen.has(r.id)) return;
+      seen.add(r.id);
+      if (!visible.has(r.id)) return;
+      order.push({ record: r, depth: d, parentRecord: pr, kind: kindOf(r) });
+      for (const c of kids.get(r.id) || []) walk(c, d + 1, r);
+    };
+    for (const r of kids.get("") || []) walk(r, 0, null);
+    for (const r of all) if (!seen.has(r.id)) walk(r, 0, null);
+    const live = order.filter(e => e.kind === "live" || e.kind === "held");
+    const pinned = new Set([draft.parentId, draft.editId, draft.confirm?.id].filter(Boolean));
+    const latest = new Set(live.map((e, i) => [e, i]).sort(([a, i], [b, j]) => createdAt(b.record).localeCompare(createdAt(a.record)) || j - i).slice(0, peek).map(([e]) => e.record.id));
+    if (pinRoot) { const first = live.find(e => e.depth === 0); if (first) latest.add(first.record.id); }
+    const foldable = foldStyle !== "none" && live.length > Math.max(peek, 1);
+    const foldedNow = foldable && isFolded() && order.every(e => !pinned.has(e.record.id) || latest.has(e.record.id));
+    const rootId = live.find(e => e.depth === 0)?.record.id || "";
+    const earlier = pinRoot && foldedNow ? live.filter(e => !latest.has(e.record.id)).length : 0;
+    const hiddenReplies = new Set(), moreAfter = new Map();
+    for (let i = 0; i < order.length;) {
+      let j = i + 1;
+      while (j < order.length && order[j].depth > 0) j++;
+      const replies = order.slice(i + 1, j), mid = replies.slice(1, -1).filter(e => e.kind !== "undo" && e.kind !== "pending"), rid = order[i].record.id;
+      if (!foldedNow && replies.length > 2 && mid.length && !(draft.replies || []).includes(rid) && !mid.some(e => pinned.has(e.record.id))) {
+        for (const e of mid) hiddenReplies.add(e.record.id);
+        moreAfter.set(replies[0].record.id, { root: rid, count: mid.length });
+      }
+      i = j;
+    }
+    const liveReplies = r => {
+      if (topicKind === "document" && r.id === topicId) return list.filter(x => x.id !== r.id && !x.values.deleted && !conflicted(x)).length;
+      const cnt = new Set([r.id]);
+      const sum = x => (kids.get(x.id) || []).reduce((n, c) => (cnt.has(c.id) ? n : (cnt.add(c.id), n + (kindOf(c) === "live" ? 1 : 0) + sum(c))), 0);
+      return sum(r);
+    };
+    const ancestry = r => {
+      let o = r, cut = false;
+      for (const w = new Set([r.id]); o?.values.parentId && byId.has(o.values.parentId);) {
+        const pr = byId.get(o.values.parentId);
+        if (pr?.receiptHidden || pr?.purged) cut = true;
+        if (!pr || w.has(pr.id)) break;
+        w.add(pr.id);
+        o = pr;
+      }
+      return { origin: o, cut };
+    };
+    const docRoot = topicKind === "document" ? byId.get(topicId) || api?.get?.("comment", topicId) : null;
+    const lifecycleAllowed = base.writable || (topicKind === "document" && base.canHealthy && Boolean(docRoot) && !docRoot.receiptHidden && (docRoot.values?.owner === base.actor || base.access.admin));
+    return { order, live, latest, foldable, foldedNow, earlier, rootId, hiddenReplies, moreAfter, undo, liveReplies, ancestry, lifecycleAllowed, kindOf };
+  }
+
+  function rowItem(entry, layout, base) {
+    const { record, depth, parentRecord, kind } = entry, id = record.id;
+    const hidden = kind === "undo" || kind === "pending" ? false : layout.foldedNow ? !layout.latest.has(id) : layout.hiddenReplies.has(id);
+    const login = record.values.owner, own = Boolean(login) && login === base.actor, manage = own || (Boolean(login) && base.access.admin);
+    const purgeAllowed = base.writable || (base.canHealthy && !record.receiptHidden && (own || base.access.admin));
+    const row = { entry, hidden, own, manage, purgeAllowed, peeked: layout.foldedNow && !hidden };
+    const shared = [kind, depth, hidden, row.peeked, S.rowError?.id === id ? S.rowError.message : "", Boolean(record.values.parentId), Boolean(record.values.resolved), base.providerId, base.language];
+    let detail;
+    if (kind === "held") detail = [record.held.hold, record.held.reason, createdAt(record)];
+    else if (kind === "pending") detail = [record.pending.state, record.pending.message, record.values.text, labelOf(base.members, login), parentRecord ? [layout.kindOf(parentRecord), parentRecord.values.owner] : null];
+    else if (kind !== "live") {
+      const c = draft.confirm?.id === id && manage && !base.readOnly;
+      detail = [layout.undo.get(id)?.mode || "", manage, base.readOnly, layout.lifecycleAllowed, purgeAllowed, conflicted(record), c, c ? layout.liveReplies(record) : 0];
+    } else {
+      const editing = own && !base.readOnly && draft.editId === id, { origin, cut } = layout.ancestry(record), attribution = attributionOf(base.api, record);
+      Object.assign(row, { editing, cut, origin, attribution, replies: (own || manage) ? layout.liveReplies(record) : 0 });
+      detail = [
+        record.heads, Object.keys(record.conflicts || {}), record.values.text, login, labelOf(base.members, login), base.colors.get(login) ?? null,
+        depth > 0 && parentRecord ? [layout.kindOf(parentRecord), labelOf(base.members, parentRecord.values.owner)] : null, createdAt(record),
+        (record.history || []).slice(1).some(e => Object.hasOwn(e?.patch || {}, "text")), Boolean(origin?.values.resolved), cut, editing,
+        draft.confirm?.id === id, row.replies, base.writable, base.readOnly, own, manage, base.access.admin, layout.lifecycleAllowed, purgeAllowed,
+        reactionKey(base.api, record, base.actor), attribution ? [attribution.authors, attribution.agent.harness, attribution.agent.model] : null,
+      ];
+    }
+    return { key: id, sig: JSON.stringify([shared, detail]), build: () => buildRow(row, base, layout) };
+  }
+
+  function bodyFor(id, text) {
+    let entry = bodies.get(id);
+    if (entry && entry.text !== text) { dropBody(id); entry = null; }
+    if (entry) return entry;
+    const holder = doc.createElement("div"), el = dNode(holder, "div", "text orbit-ui-markdown");
+    const more = kitBtn(holder, { label: t("Show more"), variant: "link" }, "orbit-discussion-more-text");
+    more.hidden = true;
+    more.addEventListener("click", () => {
+      const open = new Set(draft.unclamped || []);
+      open.has(id) ? open.delete(id) : open.add(id);
+      draft.unclamped = [...open];
+      measure([[el, more, id]]);
+    });
+    return (entry = { id, text, el, more, owner: null, rendered: false }), bodies.set(id, entry), entry;
+  }
+
+  function showBody(entry) {
+    if (entry.rendered || !S.alive) return;
+    entry.rendered = true;
+    entry.owner = component.addChild(new Component());
+    void liveMarkdown(app, entry.owner, entry.el, renderPath).update(entry.text).then(() => {
+      safe(() => { const r = entry.el.children?.[0]; if (r && S.resizes) S.resizes.observe(r); });
+      scheduleMeasure();
+    }, () => {});
+  }
+
+  const dropBody = id => { const e = bodies.get(id); if (e) { bodies.delete(id); release(e.owner); e.el.remove(); e.more.remove(); } };
+  const parentReplyText = (pr, layout, members) => {
+    const k = layout.kindOf(pr);
+    return replyLine(k === "live" ? labelOf(members, pr.values.owner) : t(k === "held" ? "Unreadable comment" : "Deleted comment"));
+  };
+
+  function buildRow(row, base, layout) {
+    const { entry, hidden } = row, { record, depth, kind } = entry, id = record.id;
+    const el = doc.createElement("article");
+    el.className = "orbit-discussion-comment";
+    el.dataset.commentId = id;
+    const state = {
+      id, el, main: null, controls: [], time: null, body: null, edit: null, confirm: null, undo: null, more: null,
+      live: false, article: kind !== "pending" && !record.receiptHidden, formKey: formKeyOf(id),
+    };
+    el.classList.toggle("is-reply", depth > 0);
+    el.classList.toggle("is-deep", depth > 2);
+    el.classList.toggle("is-placeholder", kind !== "live" && kind !== "pending");
+    el.classList.toggle("is-undo", kind === "undo");
+    el.classList.toggle("is-resolved", kind === "live" && !record.values.parentId && Boolean(record.values.resolved));
+    el.style.setProperty("--discussion-depth", Math.min(depth, 2));
+    el.hidden = hidden;
+    el.classList.toggle("is-peek", row.peeked);
+    const avatar = dNode(el, "div", "avatar"), main = state.main = dNode(el, "div", "main"), login = record.values.owner;
+    if (kind === "held") {
+      dNode(avatar, "span", "ghost", { attrs: { "aria-hidden": "true" } });
+      const line = dNode(main, "div", "meta deleted held");
+      dNode(line, "span", "deleted-text", "This comment cannot be read on this device.");
+      dNode(line, "span", "held-reason", record.held.hold === "newer" ? "Written by a newer build." : "Its file needs repair.");
+      el.classList.add("is-held");
+      el.dataset.held = record.held.hold === "newer" ? "newer" : "repair";
+    } else if (kind === "pending") {
+      const pending = record.pending;
+      safe(() => base.api?.renderPerson?.(avatar, login, { members: base.members }));
+      const meta = dNode(main, "div", "meta");
+      dNode(meta, "span", "author-name", { raw: labelOf(base.members, login) });
+      if (depth > 0 && entry.parentRecord) dNode(meta, "span", "reply-to", { raw: parentReplyText(entry.parentRecord, layout, base.members) });
+      const shown = bodyFor(id, record.values.text);
+      main.appendChild(shown.el);
+      main.appendChild(shown.more);
+      showBody(shown);
+      state.body = shown;
+      if (pending.state === "failed") {
+        loadingKit().markFailed(main, { message: pending.message, retry: () => retryPost(pending) });
+        kitBtn(main, { label: t("Edit"), icon: "pencil", variant: "link", size: "small", onClick: () => editFailedPost(pending) }, "orbit-discussion-pending-edit");
+      } else loadingKit().markPending(el);
+    } else if (kind !== "live") {
+      dNode(avatar, "span", "ghost", { attrs: { "aria-hidden": "true" } });
+      const line = dNode(main, "div", "meta deleted");
+      if (kind === "undo") {
+        dNode(line, "span", "deleted-text", "Deleted");
+        dNode(line, "span", "separator", { raw: "\u00b7" });
+        let restore = null;
+        restore = kitBtn(line, { label: t("Undo"), variant: "link", size: "small", disabled: S.busy, onClick: () => restoreComment(record, layout.undo.get(id)?.mode, restore) }, "orbit-discussion-undo");
+        state.undo = restore;
+        state.controls.push([restore, false]);
+      } else dNode(line, "span", "deleted-text", "This comment was deleted");
+      if (kind === "deleted" && row.manage && !base.readOnly) {
+        const more = action(dNode(el, "div", "actions"), "more-horizontal", "More actions", () => openMenu(more, [
+          { title: "Restore", icon: "rotate-ccw", disabled: S.busy || !layout.lifecycleAllowed || conflicted(record), action: () => restoreComment(record, "soft") },
+          ...(edition()?.purge === false ? [] : [{ title: "Delete permanently", icon: "trash-2", warning: true, disabled: S.busy || !row.purgeAllowed, action: () => openConfirm(record) }]),
+        ]));
+        more.setAttribute("aria-haspopup", "menu");
+        state.more = more;
+      }
+      if (draft.confirm?.id === id && row.manage && !base.readOnly) confirmPanel(state, record, layout.liveReplies(record));
+    } else buildLiveRow(state, row, base, layout, avatar);
+    if (S.rowError?.id === id) dNode(main, "p", "error", { text: S.rowError.message, role: "alert" });
+    if (login && kind === "live") el.style.setProperty("--orbit-person-hue", String(base.colors.get(login)));
+    return state;
+  }
+
+  function buildLiveRow(state, row, base, layout, avatar) {
+    const { record, depth, parentRecord } = row.entry, { api, members } = base, id = record.id, main = state.main, login = record.values.owner;
+    safe(() => api?.renderPerson?.(avatar, login, { members }));
+    state.live = true;
+    const meta = dNode(main, "div", "meta");
+    if (row.attribution) agentTags().renderAgentTags(meta, { agent: row.attribution.agent, authors: row.attribution.authors, members, className: "orbit-discussion-agent" });
+    else dNode(meta, "span", "author-name", { raw: labelOf(members, login) });
+    if (depth > 0 && parentRecord) dNode(meta, "span", "reply-to", { raw: parentReplyText(parentRecord, layout, members) });
+    const at = createdAt(record);
+    if (at && Number.isFinite(Date.parse(at))) state.time = stampTime(meta, at);
+    if ((record.history || []).slice(1).some(e => Object.hasOwn(e?.patch || {}, "text"))) dNode(meta, "span", "edited", "Edited");
+    if (!record.values.parentId && record.values.resolved) node(meta, "span", "orbit-ui-chip orbit-discussion-badge", "Resolved").dataset.tone = "green";
+    const tools = base.readOnly ? null : dNode(state.el, "div", "actions");
+    if (conflicted(record) && !row.editing) dNode(main, "p", "note", "Comment has conflicting versions.");
+    else if (!row.editing) {
+      const shown = bodyFor(id, record.values.text);
+      main.appendChild(shown.el);
+      main.appendChild(shown.more);
+      state.body = shown;
+      if (!row.hidden) showBody(shown);
+    }
+    if (api?.comments?.react && !conflicted(record)) reactions(state, tools, record, base);
+    if (tools) {
+      const reply = action(tools, "reply", "Reply", () => startReply(record));
+      reply.dataset.action = "reply";
+      state.controls.push([reply, !base.writable || conflicted(record) || row.cut || Boolean(row.origin?.values.resolved)]);
+    }
+    const delMenu = () => [
+      ...(row.cut ? [] : [{ title: "Delete", icon: "trash", disabled: S.busy || !layout.lifecycleAllowed || conflicted(record), action: () => softDelete(record) }]),
+      ...(edition()?.purge !== false && (!record.values.parentId || row.replies || row.cut || !base.writable)
+        ? [{ title: "Delete permanently", icon: "trash-2", warning: true, disabled: S.busy || !row.purgeAllowed, action: () => openConfirm(record) }] : []),
+    ];
+    if (tools && (row.own || row.manage)) {
+      if (row.own) {
+        const edit = action(tools, "pencil", "Edit", () => {
+          if (draft.editId === id) { S.editEditor?.focus(); return; }
+          if (draft.editId && draft.editText !== (draft.editOriginal ?? "")) draft.editDrafts = { ...draft.editDrafts, [draft.editId]: draft.editText };
+          const orig = record.values.text || "", saved = draft.editDrafts?.[id];
+          Object.assign(draft, {
+            editId: id, editOriginal: orig, editText: saved !== undefined ? saved : orig,
+            editHeads: revision(record), resolve: false, editActor: api.getActor(), editContext: safe(() => topicRevision(api), {}),
+          });
+          S.actionError = "";
+          refresh();
+          S.editEditor?.focus();
+        });
+        state.controls.push([edit, !base.writable || row.cut]);
+      }
+      if (!record.values.parentId && (row.own || typeof api?.comments?.resolve === "function")) {
+        const resolved = Boolean(record.values.resolved);
+        let btn = null;
+        btn = action(tools, resolved ? "rotate-ccw" : "check-circle-2", resolved ? "Reopen" : "Mark as resolved", () => {
+          void write(async live => {
+            const opts = { ...reviewedRevision(live, S.latestHeads), expectedHeads: record.heads };
+            if (live.comments) await live.comments.resolve(record.id, !resolved, opts);
+            else await live.mutate("comment", record.id, { resolved: !resolved }, opts);
+          }, record.id, { lifecycle: true, control: btn });
+        });
+        if (!row.own) { btn.classList.add("is-admin"); const who = labelOf(members, login); btn.title = t(wordingOf("admin-resolve"), { member: who, name: who }); }
+        state.controls.push([btn, !layout.lifecycleAllowed || conflicted(record)]);
+      }
+      const more = action(tools, "more-horizontal", "More actions", () => openMenu(more, delMenu()));
+      more.setAttribute("aria-haspopup", "menu");
+      state.more = more;
+      if (row.own && row.editing) editComment(state, record, base);
+      if (draft.confirm?.id === id) confirmPanel(state, record, row.replies);
+    }
+  }
+
+  const extraBtn = (id, sig, opts, cls, attr) => ({
+    key: id, sig,
+    build: () => {
+      const el = kitBtn(doc.createElement("div"), opts, cls);
+      if (attr) el.setAttribute(...attr);
+      el.remove();
+      return { id, el, main: null, controls: [], time: null, body: null, edit: null, confirm: null, undo: null, more: null };
+    },
+  });
+
+  function retireRow(st) {
+    if (S.ui && st.main?.contains(S.ui.editorBox)) moveNode(S.ui.slot, S.ui.editorBox);
+    if (st.body) { st.body.el.remove(); st.body.more.remove(); }
+    if (st.edit) {
+      release(st.edit.owner);
+      if (S.editForm === st.edit.form) { if (S.lastEditor === S.editEditor) S.lastEditor = null; S.editForm = S.editEditor = S.editError = null; }
+    }
+    if (st.confirm && S.confirmBox === st.confirm) { S.releaseConfirm(); S.releaseConfirm = () => {}; S.confirmBox = null; }
+    st.el.remove();
+  }
+
+  function reconcile(items) {
+    const wanted = new Set(items.map(x => x.key));
+    for (const [k, st] of [...rowStates]) if (!wanted.has(k)) { retireRow(st); rowStates.delete(k); }
+    const nodes = [];
+    let broken = false, built = 0;
+    S.pendingRebuild = false;
+    for (const item of items) {
+      let st = rowStates.get(item.key);
+      if (st && st.sig !== item.sig) {
+        if (rowFrozen(st)) S.pendingRebuild = true;
+        else { retireRow(st); rowStates.delete(item.key); st = null; }
+      }
+      if (!st) {
+        try { st = item.build(); st.sig = item.sig; rowStates.set(item.key, st); built++; }
+        catch { broken = true; continue; }
+      }
+      nodes.push(st.el);
+    }
+    placeInOrder(S.ui.thread, nodes);
+    for (const m of [rows, articles, undoButtons, moreButtons]) m.clear();
+    S.confirmBox = null;
+    S.clamps = [];
+    const used = new Set();
+    for (const st of rowStates.values()) {
+      if (st.live) rows.set(st.id, st.main);
+      if (st.article) articles.set(st.id, st.el);
+      if (st.undo) undoButtons.set(st.id, st.undo);
+      if (st.more) moreButtons.set(st.id, st.more);
+      if (st.confirm) S.confirmBox = st.confirm;
+      if (st.body) { used.add(st.body.id); if (!st.el.hidden) S.clamps.push([st.body.el, st.body.more, st.body.id]); }
+    }
+    for (const id of [...bodies.keys()]) if (!used.has(id)) dropBody(id);
+    return { broken, built };
+  }
+
+  function renderRows(api, list, { writable, archived }) {
+    S.latestHeads = safe(() => topicRevision(api), {});
+    const members = memberList(api), actor = api?.getActor(), access = adminAccess(api, actor), colors = new Map();
+    for (const r of list) { const l = r.values.owner; if (l && !colors.has(l)) colors.set(l, personColor(l, members)); }
+    const base = { api, actor, members, access, writable, readOnly: archived, canHealthy: healthyLifecycle(api), colors, providerId: providerId(api), language: language() };
+    settlePosts(list);
+    const layout = threadLayout(api, list, base);
+    S.ui.fold.hidden = !layout.foldable || (pinRoot && layout.foldedNow);
+    root.classList.toggle("is-folded", layout.foldedNow);
+    if (layout.foldable) renderFold(layout.foldedNow, layout.live, api, members);
+    else S.foldKey = "";
+    const items = [];
+    for (const e of layout.order) {
+      items.push(rowItem(e, layout, base));
+      if (layout.earlier > 0 && e.record.id === layout.rootId) {
+        items.push(extraBtn("earlier", JSON.stringify([layout.earlier, base.language]), {
+          label: t("Earlier replies: {count}", { count: layout.earlier }), icon: "chevrons-up-down", variant: "quiet", size: "small",
+          onClick: () => { draft.folded = false; openReplies(layout.rootId); refresh(); },
+        }, "orbit-discussion-earlier", ["aria-expanded", "false"]));
+      }
+      if (!layout.foldedNow && layout.moreAfter.has(e.record.id)) {
+        const info = layout.moreAfter.get(e.record.id);
+        items.push(extraBtn(`more:${info.root}`, JSON.stringify([info.count, base.language]), {
+          label: t("Show {count} more replies", { count: info.count }), icon: "corner-down-right", variant: "link", size: "small",
+          onClick: () => { openReplies(info.root); refresh(); },
+        }, "orbit-discussion-replies"));
+      }
+    }
+    const { broken, built } = reconcile(items);
+    S.lastShown = new Map(layout.order.filter(e => !e.record.receiptHidden && !e.record.pending).map(e => [e.record.id, e.record]));
+    if (draft.confirm && !S.confirmBox) draft.confirm = null;
+    placeComposer();
+    if (built) scheduleMeasure();
+    return broken;
+  }
+
+  function updateComposer() {
+    toggle.classList.toggle("has-draft", hasDraftText());
+    if (!S.ui) return;
+    S.ui.stale.hidden = !S.staleKind;
+    setText(S.ui.staleText, S.staleKind === "actor" ? t("Your identity changed while you were writing. Review before posting.") : S.staleKind ? t("This topic changed while you were writing.") : "");
+    S.ui.review.disabled = S.busy || !S.writableNow;
+    S.ui.post.disabled = S.busy || !S.writableNow || S.topicBlocked || Boolean(S.staleKind) || !hasDraftText();
+  }
+
+  function refreshToggle(api, list) {
+    let total = safe(() => (list ? list.filter(r => !r.values.deleted).length : topicCount(api, topicKind, topicId)), 0);
+    if (list) { const ids = new Set(list.map(r => r.id)); total += heldEntries(api).filter(e => !ids.has(e.id)).length; }
+    S.count = total + pendingPosts().filter(e => e.state === "pending" && !e.recordId).length;
+    if (toggle.getAttribute("aria-expanded") !== String(S.expanded)) toggle.setAttribute("aria-expanded", String(S.expanded));
+    const label = t("Discussion ({count})", { count: S.count });
+    if (toggle.getAttribute("aria-label") !== label) named(toggle, label);
+    setText(badge, S.count ? String(S.count) : "");
+    badge.hidden = !S.count;
+    toggle.classList.toggle("mod-icon", !S.count);
+    toggle.classList.toggle("has-draft", hasDraftText());
+  }
+
+  function refresh() {
+    if (!S.alive) return;
+    if (S.expanded) buildShell();
+    const api = provider();
+    if (!S.ui || !S.expanded) {
+      refreshToggle(api, null);
+      if (S.ui && !S.ui.body.hidden) { S.ui.body.hidden = true; root.classList.remove("is-open"); }
+      return;
+    }
+    let list = [], writable = false, archived = false, gone = false;
+    safe(() => {
+      list = records(api); writable = available(api); archived = isArchived(api);
+      gone = topicKind === "document" && Boolean(api) && !api.get("comment", topicId);
+      if (!draft.text && writable) { draft.topicRevision = topicRevision(api); draft.actor = api?.getActor(); }
+    });
+    S.writableNow = writable;
+    const path = renderPath(), ui = S.ui;
+    if (S.previewPath !== path) { S.previewPath = path; S.composer?.refreshPreview(); S.editEditor?.refreshPreview(); }
+    if (S.composer && S.composer.getValue() !== (draft.text || "") && !S.composer.hasFocus()) S.composer.setValue(draft.text || "");
+    refreshToggle(api, list);
+    const hasDraft = hasDraftText(), resolved = safe(() => resolvedTopic(api), false);
+    const topicRoot = safe(() => (topicKind === "document" ? api?.get("comment", topicId) : null));
+    ui.body.hidden = false;
+    root.classList.add("is-open");
+    root.classList.toggle("is-read-only", archived);
+    S.topicBlocked = Boolean(topicRoot?.values.resolved) || conflicted(topicRoot);
+    ui.editorBox.hidden = !(writable && (showComposer || Boolean(draft.compose) || Boolean(draft.parentId)) || (hasDraft && !writable && !archived));
+    if (!ui.editorBox.hidden) ensureComposer();
+    else S.composer?.release?.();
+    ui.start.hidden = !ui.editorBox.hidden || !writable || resolved;
+    ui.closeAll.hidden = !safe(() => (writable && !archived ? closeTargets(api, list) : null));
+    setText(ui.startLabel, t(hasDraft ? "Continue your draft" : topicKind === "document" ? "Reply" : "Write a comment"));
+    ui.status.hidden = writable || (gone && !hasDraft);
+    setText(ui.status, writable ? "" : t(archived ? "Decision archived. The discussion is read-only." : hasDraft ? UNAVAILABLE : "Comments are read-only here."));
+    const members = memberList(api), replyRec = list.find(r => r.id === draft.parentId);
+    ui.context.hidden = !draft.parentId;
+    setText(ui.contextText, draft.parentId ? replyLine(replyRec ? labelOf(members, replyRec.values.owner) : t("Unavailable comment")) : "");
+    const login = safe(() => api?.getActor?.() || "", "");
+    if (ui.editorAvatar.dataset.login !== login) {
+      ui.editorAvatar.replaceChildren();
+      ui.editorAvatar.dataset.login = login;
+      if (login) safe(() => api?.renderPerson?.(ui.editorAvatar, login, { members }));
+    }
+    S.staleKind = writable ? staleState(api) : "";
+    if (safe(() => renderRows(api, list, { writable, archived }), true)) {
+      ui.status.hidden = false;
+      setText(ui.status, t("Comments need attention. Refresh Identity and review diagnostics."));
+    }
+    ui.empty.hidden = !writable || resolved || !ui.editorBox.hidden || ui.thread.children.length > 0;
+    for (const st of rowStates.values()) {
+      if (st.time) setText(st.time[0], relativeTime(st.time[1]));
+      for (const [ctrl, blk] of st.controls) ctrl.disabled = S.busy || blk;
+    }
+    if (ui.fold.orbitTime) setText(ui.fold.orbitTime[0], relativeTime(ui.fold.orbitTime[1]));
+    if (S.measurePending) scheduleMeasure();
+    ui.closeAll.disabled = S.busy;
+    updateComposer();
+    const target = draft.editId && S.editError && ui.thread.contains(S.editError) ? S.editError : ui.editorBox.hidden ? ui.status : ui.error;
+    for (const el of [ui.error, S.editError]) if (el && el !== target) { el.textContent = ""; el.hidden = true; }
+    if (target !== ui.status) { target.textContent = S.actionError; target.hidden = !S.actionError; }
+    else if (S.actionError) { ui.status.textContent = S.actionError; ui.status.hidden = false; }
+    if (S.focusWanted && S.lastEditor && !ui.body.hidden && root.isConnected && (!doc.activeElement || doc.activeElement === doc.body || doc.activeElement === doc.documentElement)) {
+      safe(() => S.lastEditor.focus());
+    }
+  }
+
+  function setOpen(next, { focus = false } = {}) {
+    const changed = S.expanded !== Boolean(next);
+    S.expanded = draft.open = Boolean(next);
+    touchDraft();
+    if (S.expanded) buildShell();
+    else { S.focusWanted = false; watch(false); S.composer?.release?.(); }
+    refresh();
+    if (S.expanded) { S.composer?.layout(); scheduleMeasure(); if (focus && S.ui && !S.ui.editorBox.hidden) S.composer?.focus(); }
+    if (changed && S.alive && typeof onToggle === "function") safe(() => onToggle(S.expanded));
+  }
+
+  const composeIfEmpty = () => {
+    if (!S.count && safe(() => { const api = provider(); return available(api) && !resolvedTopic(api); }, false)) draft.compose = true;
+  };
+
+  function openInline({ focus = true, scroll = false, reply = "" } = {}) {
+    if (!S.alive) return;
+    const target = reply && records(provider()).find(r => r.id === reply && !r.values.deleted);
+    if (target) { draft.parentId = target.id; draft.parentHeads = target.heads ? [...target.heads] : undefined; touchDraft(); }
+    if (focus) composeIfEmpty();
+    reveal(root);
+    setOpen(true, { focus });
+    if (scroll) safe(() => (S.ui.editorBox.hidden ? root : S.ui.editorBox).scrollIntoView?.({ block: "nearest" }));
+  }
+
+  function focusComment(id) {
+    if (!S.alive) return false;
+    const list = safe(() => records(provider()), []), byId = new Map(list.map(r => [r.id, r])), target = byId.get(id);
+    if (target) {
+      let o = target;
+      for (const w = new Set(); o.values.parentId && byId.has(o.values.parentId) && !w.has(o.id);) { w.add(o.id); o = byId.get(o.values.parentId); }
+      draft.folded = false;
+      openReplies(o.id);
+    }
+    reveal(root);
+    setOpen(true);
+    const row = articles.get(id);
+    setTimeout(() => { if (S.alive) flashElement(row?.isConnected ? row : root, { block: row ? "center" : "nearest" }); }, 60);
+    return Boolean(row);
+  }
+
+  toggle.addEventListener("click", () => { draft.toggled = true; if (!S.expanded) composeIfEmpty(); setOpen(!S.expanded, { focus: true }); });
+  const outside = e => { if (!root.contains(e.target)) { S.focusWanted = false; watch(false); } };
+  const watch = on => {
+    if (on === S.watching) return;
+    S.watching = on;
+    on ? doc.addEventListener?.("pointerdown", outside, true) : doc.removeEventListener?.("pointerdown", outside, true);
+  };
+
+  const handle = { key, root, get alive() { return S.alive; }, open: openInline, close: () => setOpen(false) };
+  const member = { root, refresh: () => refresh() };
+  const teardown = () => {
+    hub.delete(member);
+    watch(false);
+    S.releaseConfirm();
+    if (root.orbitDiscussion === handle) root.orbitDiscussion = null;
+    S.resizes?.disconnect();
+    if (S.measureTimer !== null) { clearTimeout(S.measureTimer); S.measureTimer = null; }
+    root.remove();
+    toggle.remove();
+  };
+  const cleanup = () => { if (!S.alive) return; S.alive = false; teardown(); owner.removeChild(component); };
+  component.register(() => { if (!S.alive) return; S.alive = false; teardown(); });
+  root.orbitDiscussion = handle;
+  Object.assign(cleanup, {
+    refresh, toggle, root, open: openInline, close: () => setOpen(false), reply: id => openInline({ reply: id }),
+    focus: cid => (cid ? focusComment(cid) : (buildShell(), ensureComposer()?.focus())),
+    showComment: cid => focusComment(cid), compose: () => { buildShell(); showEditor(); },
+    fold: f => { draft.folded = Boolean(f); refresh(); },
+  });
+  Object.defineProperties(cleanup, {
+    isOpen: { get: () => S.expanded },
+    isFolded: { get: () => isFolded() },
+    count: { get: () => S.count },
+    editing: { get: () => Boolean(S.composer?.hasFocus() || S.composer?.composing || S.editEditor?.hasFocus() || S.editEditor?.composing) },
+    composing: { get: () => Boolean(S.composer?.composing || S.editEditor?.composing) },
+  });
+  hub.add(member);
+  if (S.expanded) buildShell();
+  refresh();
+  if (options.focusCommentId) setTimeout(() => focusComment(options.focusCommentId), 0);
+  return cleanup;
+}
+
+const elementOf = a => safe(() => {
+  const v = typeof a === "function" ? a() : a;
+  return v?.ownerDocument && typeof v.appendChild === "function" && v.isConnected !== false ? v : null;
+});
+
+function findDiscussion(key, anchor, docs) {
+  const vis = e => safe(() => (e.root.getClientRects ? e.root.getClientRects().length > 0 : true), true);
+  const within = sc => [...(sc?.querySelectorAll?.(".orbit-discussion") || [])].map(el => el.orbitDiscussion).filter(e => e?.key === key && e.alive);
+  const local = anchor ? within(anchor) : [];
+  if (local.length) return local[0];
+  const all = docs.flatMap(d => within(d.body));
+  return all.find(vis) || all[0] || null;
+}
+
+function openDiscussion({ app, owner, anchor = null, container = null, drafts = new Map(), focus = true, ...context }) {
+  const topicKind = TOPIC_KINDS[context.topicKind];
+  if (!topicKind) throw new Error("Invalid discussion context.");
+  const key = `${topicKind}:${context.topicId}`, anchorEl = elementOf(anchor);
+  const docs = [...new Set([anchorEl?.ownerDocument, app.workspace?.containerEl?.ownerDocument, globalThis.document].filter(d => d?.body))];
+  const found = findDiscussion(key, anchorEl, docs);
+  if (found) {
+    if (owner.orbitDiscussion && owner.orbitDiscussion !== found.navigated) owner.orbitDiscussion();
+    found.open({ focus, scroll: true });
+    return Object.assign(() => found.close(), { root: found.root });
+  }
+  const host = elementOf(container) || (anchorEl && !anchorEl.closest?.(".cm-editor") ? anchorEl : null);
+  if (!host) throw new Error("Show this topic on the Board or in its note to discuss it.");
+  owner.orbitDiscussion?.();
+  const slot = node(host, "div", "orbit-discussion-host"), secOwner = owner.addChild(new Component());
+  const cleanup = renderDiscussion(slot, { app, owner: secOwner, drafts, ...context, topicKind });
+  let disposed = false;
+  const release = () => { if (!disposed) { disposed = true; cleanup(); slot.remove(); if (owner.orbitDiscussion === dispose) owner.orbitDiscussion = null; } };
+  const dispose = () => { if (!disposed) { owner.removeChild(secOwner); release(); } };
+  owner.orbitDiscussion = dispose;
+  secOwner.register(release);
+  if (cleanup.root.orbitDiscussion) cleanup.root.orbitDiscussion.navigated = dispose;
+  cleanup.open({ focus, scroll: true });
+  dispose.root = cleanup.root;
+  return dispose;
+}
+
+module.exports = { renderDiscussion, openDiscussion, relativeTime, node, memberList, labelOf, conflicted, createdAt };
+
+},
+"orbit-core/collab/agent-tags.js": (module, exports) => {
+"use strict";
+
+const { chip } = __orbitUse("orbit-core/ui/controls.js");
+const { personColor } = __orbitUse("orbit-core/collab/person-style.js");
+const { AGENT_AUTHOR, agentTags, agentLabel, agentAuthored, memberAuthors } = __orbitUse("orbit-core/collab/agent-identity.js");
+const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+const { identityKey } = __orbitUse("orbit-core/collab/identities.js");
+
+const TAG_TONES = Object.freeze({ model: "blue", agent: "purple" });
+const OPERATOR_SATURATION = 58, OPERATOR_LIGHTNESS = 46;
+
+function hueHex(hue) {
+  const s = OPERATOR_SATURATION / 100, l = OPERATOR_LIGHTNESS / 100, k = n => (n + hue / 30) % 12;
+  const a = s * Math.min(l, 1 - l), channel = n => Math.round(255 * (l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)))));
+  return `#${[0, 8, 4].map(n => channel(n).toString(16).padStart(2, "0")).join("")}`;
+}
+
+function agentTagsLabel(agent, operators = "") {
+  const label = agentLabel(agent);
+  if (!label && !agentAuthored(operators)) return "";
+  const people = Array.isArray(operators) ? memberAuthors(operators) : validLogin(operators) && operators !== AGENT_AUTHOR ? [operators] : [];
+  const login = people.join(", @");
+  if (!label) return people.length ? t("Written by an agent for @{login}", { login }) : t("Written by an agent");
+  return people.length ? t("Written by the agent {agent} for @{login}", { agent: label, login }) : t("Written by the agent {agent}", { agent: label });
+}
+
+function renderAgentTags(parent, { agent, authors = null, operator = "", members, size = "s", className = "" } = {}) {
+  const source = Array.isArray(authors) ? authors : operator, tags = agentTags(agent, source);
+  if (!tags.length || !parent?.ownerDocument) return null;
+  const row = parent.ownerDocument.createElement("span");
+  row.className = className ? `orbit-ui-agent-tags ${className}` : "orbit-ui-agent-tags";
+  row.setAttribute("role", "group");
+  row.setAttribute("aria-label", agentTagsLabel(agent, source));
+  parent.appendChild(row);
+  for (const tag of tags) {
+    const options = tag.kind === "operator" ? { text: tag.text, size, hex: hueHex(personColor(tag.login, members)) } : { text: tag.text, size, tone: TAG_TONES[tag.kind] };
+    const element = chip(row, options);
+    element.dataset.agentTag = tag.kind;
+    if (tag.kind === "operator") element.dataset.orbitLogin = tag.login;
+  }
+  return row;
+}
+
+function identityLabel(identity, actor = "") {
+  if (!identity) return "";
+  if (identity.agent === null) return identity.login === "*" ? t("Everyone") : identity.login === actor ? t("Yourself") : `@${identity.login}`;
+  const agent = identity.agent === "*" ? "" : `${identity.agent.harness}/${identity.agent.model}`;
+  if (identity.login === "*") return agent ? t("Every {agent}", { agent }) : t("Every agent");
+  if (!agent) return identity.login === actor ? t("All your agents") : t("Every agent of @{login}", { login: identity.login });
+  return identity.login === actor ? t("Your agent {agent}", { agent }) : t("{agent} of @{login}", { agent, login: identity.login });
+}
+
+function renderIdentities(parent, list, { actor, members, shown, size, className, kind, label, arrow }) {
+  const entries = Array.isArray(list) ? list.filter(Boolean) : [];
+  if (!entries.length || !parent?.ownerDocument) return null;
+  const doc = parent.ownerDocument, names = entries.map(identity => identityLabel(identity, actor));
+  const group = doc.createElement("span");
+  group.className = [`orbit-ui-${kind}`, "orbit-ui-meta-plain", className].filter(Boolean).join(" ");
+  group.setAttribute("role", "group");
+  group.setAttribute("aria-label", t(label, { names: names.join(t(", ")) }));
+  parent.appendChild(group);
+  if (arrow) {
+    const mark = doc.createElement("span");
+    mark.className = "orbit-ui-recipients-arrow"; mark.textContent = "\u2192"; mark.setAttribute("aria-hidden", "true");
+    group.appendChild(mark);
+  }
+  entries.slice(0, shown).forEach((identity, index) => {
+    const member = identity.agent === null && identity.login !== "*";
+    const element = chip(group, { text: names[index], size, ...(member ? { hex: hueHex(personColor(identity.login, members)) } : { tone: identity.agent === null ? "accent" : TAG_TONES.agent }) });
+    element.dataset[kind === "senders" ? "sender" : kind === "participants" ? "participant" : "recipient"] = identityKey(identity);
+  });
+  if (entries.length > shown) {
+    const more = doc.createElement("span");
+    more.className = "orbit-ui-recipients-more"; more.textContent = t(kind === "recipients" ? "+{count} more recipients" : kind === "senders" ? "+{count} more senders" : "+{count} more participants", { count: entries.length - shown });
+    group.appendChild(more);
+  }
+  return group;
+}
+
+function renderRecipients(parent, recipients, { actor = "", members, shown = 3, size = "s", className = "" } = {}) {
+  return renderIdentities(parent, recipients, { actor, members, shown, size, className, kind: "recipients", label: "To {names}", arrow: true });
+}
+
+function renderSenders(parent, senders, { actor = "", members, shown = 3, size = "s", className = "" } = {}) {
+  return renderIdentities(parent, senders, { actor, members, shown, size, className, kind: "senders", label: "From {names}", arrow: false });
+}
+
+function renderParticipants(parent, people, { actor = "", members, shown = 4, size = "s", className = "" } = {}) {
+  return renderIdentities(parent, people, { actor, members, shown, size, className, kind: "participants", label: "Participants: {names}", arrow: false });
+}
+
+module.exports = { renderAgentTags, agentTagsLabel, hueHex, identityLabel, renderRecipients, renderSenders, renderParticipants };
+
+},
+"orbit-core/collab/identities.js": (module, exports) => {
+"use strict";
+
+const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
+const { AGENT_AUTHOR, normalizeAgent, normalizeAuthors, memberAuthors, agentAuthored, agentTags } = __orbitUse("orbit-core/collab/agent-identity.js");
+
+const ANY = "*";
+const SEPARATOR = "@";
+const IDENTITIES_MAX = 50;
+const IDENTITY_FIELDS = Object.freeze(["login", "agent", "harness", "model"]);
+const INVALID_IDENTITY = "Name an identity as a member login (\"bob\"), an agent of a member ({login, harness, model} or \"bob@Claude Code@Opus 5.5\"), every agent of a member (\"bob@*\"), one harness and model of any member (\"*@Claude Code@Opus 5.5\") or everyone (\"*\").";
+
+const plain = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+const fold = text => text.toLowerCase();
+
+function loginPart(value) {
+  if (value === ANY) return ANY;
+  if (typeof value !== "string") return null;
+  const login = value.trim().replace(/^@/, "").toLowerCase();
+  return login !== AGENT_AUTHOR && validLogin(login) ? login : null;
+}
+
+function agentPart(value) {
+  if (value === undefined || value === null) return null;
+  if (value === ANY) return ANY;
+  const agent = normalizeAgent(value);
+  return agent && agent.harness !== ANY && agent.model !== ANY ? agent : undefined;
+}
+
+function build(login, agent) {
+  return Object.freeze({ login, agent: agent === null || agent === ANY ? agent : Object.freeze({ harness: agent.harness, model: agent.model }) });
+}
+
+function parseKey(text) {
+  const value = text.trim().replace(/^@/, "");
+  if (!value) return null;
+  const parts = value.split(SEPARATOR);
+  const login = loginPart(parts[0]);
+  if (!login) return null;
+  if (parts.length === 1) return build(login, null);
+  if (parts.length === 2) return parts[1].trim() === ANY ? build(login, ANY) : null;
+  if (parts.length !== 3) return null;
+  const agent = agentPart({ harness: parts[1], model: parts[2] });
+  return agent ? build(login, agent) : null;
+}
+
+function parseIdentity(value) {
+  if (typeof value === "string") return parseKey(value);
+  if (!plain(value) || Object.keys(value).some(key => !IDENTITY_FIELDS.includes(key))) return null;
+  const flat = Object.hasOwn(value, "harness") || Object.hasOwn(value, "model");
+  if (flat && Object.hasOwn(value, "agent")) return null;
+  const login = loginPart(value.login);
+  if (!login) return null;
+  const agent = flat ? agentPart({ harness: value.harness, model: value.model }) : agentPart(value.agent);
+  return agent === undefined ? null : build(login, agent);
+}
+
+function validateIdentity(value) {
+  const identity = parseIdentity(value);
+  if (!identity) throw Object.assign(new Error(INVALID_IDENTITY), { code: "INVALID_ARGUMENT" });
+  return identity;
+}
+
+function parseIdentities(value, { max = IDENTITIES_MAX } = {}) {
+  const list = value === ANY ? [ANY] : value;
+  if (!Array.isArray(list) || !list.length || list.length > max) return null;
+  const out = [], seen = new Set();
+  for (const item of list) {
+    const identity = parseIdentity(item);
+    if (!identity) return null;
+    const id = identityId(identity);
+    if (!seen.has(id)) { seen.add(id); out.push(identity); }
+  }
+  return Object.freeze(out);
+}
+
+function identityKey(identity) {
+  if (!identity) return "";
+  const { login, agent } = identity;
+  if (agent === null) return login;
+  if (agent === ANY) return `${login}${SEPARATOR}${ANY}`;
+  return [login, agent.harness, agent.model].join(SEPARATOR);
+}
+
+const identityId = identity => fold(identityKey(identity));
+const sameIdentity = (a, b) => Boolean(a && b) && identityId(a) === identityId(b);
+const isPattern = identity => Boolean(identity) && (identity.login === ANY || identity.agent === ANY);
+const isAgentIdentity = identity => Boolean(identity) && identity.agent !== null;
+const isEveryone = identity => Boolean(identity) && identity.login === ANY && identity.agent === null;
+const memberIdentity = login => (loginPart(login) && login !== ANY ? build(loginPart(login), null) : null);
+
+function matchesIdentity(pattern, identity) {
+  if (!pattern || !identity || identity.login === ANY) return false;
+  if (pattern.login !== ANY && pattern.login !== identity.login) return false;
+  if (pattern.agent === null) return identity.agent === null;
+  if (pattern.agent === ANY) return identity.agent !== null;
+  return plain(identity.agent) && fold(identity.agent.harness) === fold(pattern.agent.harness) && fold(identity.agent.model) === fold(pattern.agent.model);
+}
+
+const addressedTo = (recipients, identity) => Array.isArray(recipients) && recipients.some(pattern => matchesIdentity(pattern, identity));
+
+function identityOfAuthors(authors, agent = null, fallback = "") {
+  const list = normalizeAuthors(authors);
+  const login = (list ? memberAuthors(list)[0] : null) || loginPart(fallback);
+  if (!login || login === ANY) return null;
+  const named = normalizeAgent(agent);
+  return (list ? agentAuthored(list) : Boolean(named)) ? build(login, named || ANY) : build(login, null);
+}
+
+function authorsOfIdentity(identity) {
+  if (!identity || identity.login === ANY) return null;
+  if (identity.agent === null) return Object.freeze({ authors: Object.freeze([identity.login]) });
+  return Object.freeze({ authors: Object.freeze([AGENT_AUTHOR, identity.login]), ...(plain(identity.agent) ? { agent: identity.agent } : {}) });
+}
+
+function identityTags(identity) {
+  if (!identity) return [];
+  if (identity.agent === null) return identity.login === ANY ? [{ kind: "everyone", text: "@all" }] : [{ kind: "member", text: `@${identity.login}`, login: identity.login }];
+  const tags = agentTags(plain(identity.agent) ? identity.agent : null, identity.login === ANY ? [AGENT_AUTHOR] : [AGENT_AUTHOR, identity.login]);
+  return identity.login === ANY ? [...tags, { kind: "everyone", text: "@all" }] : tags;
+}
+
+const identityText = identity => identityTags(identity).map(tag => tag.text).join(" ");
+
+function serializeIdentity(identity) {
+  if (!identity) return null;
+  if (identity.agent === null) return { login: identity.login };
+  return { login: identity.login, agent: identity.agent === ANY ? ANY : { harness: identity.agent.harness, model: identity.agent.model } };
+}
+
+function storedIdentity(value) {
+  if (!plain(value) || Object.keys(value).some(key => key !== "login" && key !== "agent") || !Object.hasOwn(value, "login")) return null;
+  if (Object.hasOwn(value, "agent") && (value.agent === null || value.agent === undefined)) return null;
+  return parseIdentity(value);
+}
+
+module.exports = {
+  ANY, SEPARATOR, IDENTITIES_MAX, INVALID_IDENTITY,
+  parseIdentity, validateIdentity, parseIdentities, identityKey, identityId, sameIdentity, isPattern, isAgentIdentity, isEveryone, memberIdentity,
+  matchesIdentity, addressedTo, identityOfAuthors, authorsOfIdentity, identityTags, identityText, serializeIdentity, storedIdentity,
+};
+
+},
+"orbit-core/collab/person-style.js": (module, exports) => {
+"use strict";
+function personHue(login) { let hue = 0; for (const c of (login || "").toLowerCase()) hue = (hue * 31 + c.charCodeAt(0)) % 360; return hue; }
+const PERSON_HUES = Object.freeze([212, 28, 140, 280, 352, 180, 45, 320, 100, 248]);
+let slots = { key: null, source: null, map: new Map() };
+let turnRoster = null;
+
+function liveRoster() {
+  if (turnRoster) return turnRoster;
+  let members = [];
+  try { members = globalThis.app?.plugins?.plugins?.["orbit-identity"]?.api?.getMembers?.() || []; } catch { members = []; }
+  turnRoster = Array.isArray(members) ? members : [];
+  queueMicrotask(() => { turnRoster = null; });
+  return turnRoster;
+}
+
+function slotMap(members) {
+  const roster = Array.isArray(members) ? members : liveRoster();
+  if (roster === slots.source) return slots.map;
+  const ids = [...new Set(roster.map(member => String((typeof member === "string" ? member : member?.id) || "").toLowerCase()).filter(Boolean))].sort();
+  const key = ids.join("\n");
+  slots = slots.key === key ? { ...slots, source: roster } : { key, source: roster, map: new Map(ids.map((value, index) => [value, index])) };
+  return slots.map;
+}
+
+function personColor(login, members) {
+  const id = String(login || "").toLowerCase();
+  if (!id) return personHue(id);
+  const slot = slotMap(members).get(id);
+  return slot === undefined ? personHue(id) : PERSON_HUES[slot % PERSON_HUES.length];
+}
+module.exports = { personHue, personColor };
+
+},
 "orbit-core/ui/loading.js": (module, exports) => {
 "use strict";
 const { t, registerCatalogs } = __orbitUse("orbit-core/runtime/i18n.js");
@@ -15207,126 +17129,6 @@ module.exports = {
 };
 
 },
-"orbit-core/collab/notification-links.js": (module, exports) => {
-"use strict";
-
-const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
-
-const LIFECYCLE_EVENTS = new Set(["created", "moved", "archived", "deleted", "restored"]);
-
-function identityApi(app) {
-  try { return app?.plugins?.plugins?.["orbit-identity"]?.api || null; } catch { return null; }
-}
-
-function documentLifecycle(app) {
-  let api = null;
-  try { api = identityApi(app)?.documentLifecycle || null; } catch { api = null; }
-  return api && api.version === 1 && typeof api.status === "function" ? api : null;
-}
-
-const exists = (app, path) => {
-  try { return Boolean(app?.vault?.getAbstractFileByPath?.(path)); } catch { return false; }
-};
-
-function deletedDocument(app, path, lifecycle = documentLifecycle(app)) {
-  if (!lifecycle || typeof path !== "string" || !path) return null;
-  try {
-    let current = path, status = null;
-    for (let hop = 0; hop < 4; hop++) {
-      if (exists(app, current)) return null;
-      status = lifecycle.status(current);
-      if (status?.state !== "moved" || typeof status.path !== "string" || !status.path || status.path === current) break;
-      current = status.path;
-    }
-    if (status?.state !== "deleted" || exists(app, current)) return null;
-    const at = Number(status.at);
-    return { path: current, at: Number.isFinite(at) && at > 0 ? at : 0, by: validLogin(status.by) ? status.by : "", commit: typeof status.commit === "string" ? status.commit : "" };
-  } catch { return null; }
-}
-
-function documentEvents(app, path, lifecycle = documentLifecycle(app)) {
-  if (!lifecycle || typeof lifecycle.history !== "function" || typeof path !== "string" || !path) return [];
-  try {
-    const list = lifecycle.history(path);
-    return (Array.isArray(list) ? list : [])
-      .filter(entry => entry && LIFECYCLE_EVENTS.has(entry.event) && Number.isFinite(Number(entry.at)))
-      .map(entry => ({
-        event: entry.event,
-        path: typeof entry.path === "string" ? entry.path : path,
-        to: typeof entry.to === "string" ? entry.to : "",
-        at: Number(entry.at),
-        by: validLogin(entry.by) ? entry.by : "",
-        commit: typeof entry.commit === "string" ? entry.commit : "",
-      }))
-      .sort((a, b) => a.at - b.at);
-  } catch { return []; }
-}
-
-const REVIEW_SHAPE = ["approve", "revise"].join(",");
-function reviewPagePath(values) {
-  if (!values || !String(values.title || "").startsWith("\u5ba1\u9605\uff1a")) return "";
-  if ((Array.isArray(values.options) ? values.options : []).map(option => option?.id).join(",") !== REVIEW_SHAPE) return "";
-  const match = /\[\[([^\]|#^]+)(?:[|#^][^\]]*)?\]\]/.exec(String(values.rationale || ""));
-  const target = match ? match[1].trim() : "";
-  return !target ? "" : /\.md$/i.test(target) ? target : `${target}.md`;
-}
-
-function boundDecision(app, record, lifecycle = documentLifecycle(app)) {
-  if (!lifecycle || !record || typeof record.id !== "string" || !record.values) return null;
-  const page = reviewPagePath(record.values);
-  if (page) { const gone = deletedDocument(app, page, lifecycle); return gone ? { ...gone, reason: "review" } : null; }
-  let found = null;
-  try {
-    const api = app?.plugins?.plugins?.["orbit-decisions"]?.api;
-    found = api?.version === 1 && typeof api.documentBound === "function" ? api.documentBound(record.id) : null;
-  } catch { found = null; }
-  if (!found || typeof found.path !== "string" || !found.path) return null;
-  const at = Number(found.at);
-  return { path: found.path, at: Number.isFinite(at) && at > 0 ? at : 0, by: validLogin(found.by) ? found.by : "", commit: typeof found.commit === "string" ? found.commit : "", reason: "block" };
-}
-
-function documentArchived(record, bound) {
-  if (!record || !bound || record.archived) return record;
-  return { ...record, archived: { actor: bound.by || "", at: bound.at ? new Date(bound.at).toISOString() : "", derived: "document-deleted", path: bound.path } };
-}
-
-function movedToExisting(app, path, lifecycle) {
-  try {
-    let current = path;
-    for (let hop = 0; hop < 4; hop++) {
-      const status = lifecycle.status(current);
-      if (status?.state !== "moved" || typeof status.path !== "string" || !status.path || status.path === current) return false;
-      current = status.path;
-      if (exists(app, current)) return true;
-    }
-  } catch { return false; }
-  return false;
-}
-
-function deletedThread(app, id, lifecycle = documentLifecycle(app)) {
-  if (!lifecycle || typeof id !== "string" || !id) return null;
-  let location = null;
-  try { location = identityApi(app)?.comments?.location?.(id) || null; } catch { location = null; }
-  if (location?.status === "deleted") {
-    const at = Number(location.at), path = typeof location.path === "string" ? location.path : "";
-    if (path && (exists(app, path) || movedToExisting(app, path, lifecycle))) return null;
-    const known = path ? deletedDocument(app, path, lifecycle) : null;
-    return known || { path, at: Number.isFinite(at) && at > 0 ? at : Number.isFinite(Date.parse(location.at)) ? Date.parse(location.at) : 0, by: validLogin(location.by) ? location.by : "", commit: "" };
-  }
-  return typeof location?.path === "string" && location.path ? deletedDocument(app, location.path, lifecycle) : null;
-}
-
-module.exports = {
-  documentLifecycle,
-  deletedDocument,
-  documentEvents,
-  reviewPagePath,
-  boundDecision,
-  documentArchived,
-  deletedThread,
-};
-
-},
 "orbit-core/collab/flash.js": (module, exports) => {
 "use strict";
 
@@ -15707,364 +17509,6 @@ module.exports = {
   FOLDED_QUOTE_CHARS, FULL_QUOTE_CHARS, sameQuote, threadQuote, anchorQuote,
   foldQuote, quoteRenderer, followStatus, renderPassageChanges,
 };
-
-},
-"orbit-core/ui/diff.js": (module, exports) => {
-"use strict";
-
-const MAX_EDITS = 1000;
-const LINE_DIFF_CACHE_MAX = 96;
-const MAX_CACHE_CHARS = 524288;
-const LINE_DIFF_CACHE_MAX_CHARS = 2000000;
-const SCRATCH_KEEP_LENGTH = 65536;
-const SCRATCH_DEFAULT_LENGTH = 256;
-
-let scratchA = new Int32Array(256);
-let scratchB = new Int32Array(256);
-let scratchVf = new Int32Array(512);
-let scratchVb = new Int32Array(512);
-const scratchSnake = new Int32Array(6);
-let scratchBusy = false;
-let nextDiffCacheId = 1;
-const lineDiffByKey = new Map();
-let lineDiffCacheChars = 0;
-
-function trimTrailingSpace(line) {
-  const len = line.length;
-  if (!len) return line;
-  const last = line.charCodeAt(len - 1);
-  if (last > 32 && last < 160) return line;
-  let end = len;
-  while (end > 0) {
-    const code = line.charCodeAt(end - 1);
-    if (code === 32 || (code >= 9 && code <= 13) || (code >= 160 && /\s/.test(line[end - 1]))) end--;
-    else break;
-  }
-  return end === len ? line : line.slice(0, end);
-}
-
-function fastTextHash(str) {
-  let h1 = 0x811c9dc5;
-  let h2 = 0x01000193;
-  const len = str.length;
-  const step = len > 4096 ? Math.max(1, (len / 2048) | 0) : 1;
-  for (let i = 0; i < len; i += step) {
-    const c = str.charCodeAt(i);
-    h1 = Math.imul(h1 ^ c, 0x01000193);
-    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b);
-  }
-  if (step > 1 && len > 0) {
-    const tail = str.charCodeAt(len - 1);
-    h1 = Math.imul(h1 ^ tail, 0x01000193);
-  }
-  return `${h1 >>> 0}:${h2 >>> 0}`;
-}
-
-function findMiddleSnake(A, B, a0, a1, b0, b1, vf, vb, offset, budget, outSnake) {
-  const n = a1 - a0;
-  const m = b1 - b0;
-  const delta = n - m;
-  const odd = (delta & 1) !== 0;
-  const maxD = Math.min(Math.ceil((n + m) / 2), Math.ceil(budget / 2));
-
-  vf[offset + 1] = 0;
-  vb[offset + 1] = 0;
-
-  for (let d = 0; d <= maxD; d++) {
-    for (let k = -d; k <= d; k += 2) {
-      const down = k === -d || (k !== d && vf[offset + k - 1] < vf[offset + k + 1]);
-      const xs0 = down ? vf[offset + k + 1] : vf[offset + k - 1] + 1;
-      const ys0 = xs0 - k;
-      let x = xs0;
-      let y = ys0;
-      while (x < n && y < m && A[a0 + x] === B[b0 + y]) {
-        x++;
-        y++;
-      }
-      vf[offset + k] = x;
-
-      if (odd) {
-        const c = delta - k;
-        if (c >= -(d - 1) && c <= d - 1 && x >= n - vb[offset + c]) {
-          const total = 2 * d - 1;
-          if (total > budget) return false;
-          outSnake[0] = a0 + xs0;
-          outSnake[1] = b0 + ys0;
-          outSnake[2] = a0 + x;
-          outSnake[3] = b0 + y;
-          outSnake[4] = d;
-          outSnake[5] = d - 1;
-          return true;
-        }
-      }
-    }
-
-    if (2 * d > budget) continue;
-
-    for (let c = -d; c <= d; c += 2) {
-      const up = c === -d || (c !== d && vb[offset + c - 1] < vb[offset + c + 1]);
-      const us0 = up ? vb[offset + c + 1] : vb[offset + c - 1] + 1;
-      const vs0 = us0 - c;
-      let u = us0;
-      let v = vs0;
-      while (u < n && v < m && A[a1 - u - 1] === B[b1 - v - 1]) {
-        u++;
-        v++;
-      }
-      vb[offset + c] = u;
-
-      if (!odd) {
-        const k = delta - c;
-        if (k >= -d && k <= d && vf[offset + k] >= n - u) {
-          outSnake[0] = a0 + n - u;
-          outSnake[1] = b0 + m - v;
-          outSnake[2] = a0 + n - us0;
-          outSnake[3] = b0 + m - vs0;
-          outSnake[4] = d;
-          outSnake[5] = d;
-          return true;
-        }
-      }
-    }
-  }
-  return false;
-}
-
-function pushHunk(out, a0, a1, b0, b1) {
-  if (a0 === a1 && b0 === b1) return;
-  const last = out.length ? out[out.length - 1] : null;
-  if (last && last.a1 === a0 && last.b1 === b0) {
-    last.a1 = a1;
-    last.b1 = b1;
-  } else {
-    out.push({ a0, a1, b0, b1 });
-  }
-}
-
-function bisect(A, B, a0, a1, b0, b1, vf, vb, offset, budget, out, outSnake, shiftA, shiftB) {
-  while (a0 < a1 && b0 < b1 && A[a0] === B[b0]) { a0++; b0++; }
-  while (a1 > a0 && b1 > b0 && A[a1 - 1] === B[b1 - 1]) { a1--; b1--; }
-  const n = a1 - a0;
-  const m = b1 - b0;
-  if (!n && !m) return true;
-  if (!n || !m) {
-    if (n + m > budget) return false;
-    pushHunk(out, a0 + shiftA, a1 + shiftA, b0 + shiftB, b1 + shiftB);
-    return true;
-  }
-  if (!findMiddleSnake(A, B, a0, a1, b0, b1, vf, vb, offset, budget, outSnake)) return false;
-  const x0 = outSnake[0], y0 = outSnake[1], x1 = outSnake[2], y1 = outSnake[3];
-  const leftBudget = outSnake[4], rightBudget = outSnake[5];
-  if (!bisect(A, B, a0, x0, b0, y0, vf, vb, offset, leftBudget, out, outSnake, shiftA, shiftB)) return false;
-  return bisect(A, B, x1, a1, y1, b1, vf, vb, offset, rightBudget, out, outSnake, shiftA, shiftB);
-}
-
-function ensureInt32Capacity(buf, needed) {
-  if (buf.length >= needed) return buf;
-  let size = buf.length || 256;
-  while (size < needed) size *= 2;
-  return new Int32Array(size);
-}
-
-function diffKeys(a, b, maxEdits = MAX_EDITS, keyOf = null) {
-  let start = 0;
-  let endA = a.length;
-  let endB = b.length;
-  if (!keyOf) {
-    while (start < endA && start < endB && a[start] === b[start]) start++;
-    while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) { endA--; endB--; }
-  } else {
-    while (start < endA && start < endB && (a[start] === b[start] || keyOf(a[start]) === keyOf(b[start]))) start++;
-    while (endA > start && endB > start && (a[endA - 1] === b[endB - 1] || keyOf(a[endA - 1]) === keyOf(b[endB - 1]))) { endA--; endB--; }
-  }
-
-  const n = endA - start;
-  const m = endB - start;
-  if (!n && !m) return [];
-  const whole = [{ a0: start, a1: endA, b0: start, b1: endB }];
-  if (!n || !m || maxEdits <= 0) return whole;
-
-  const limit = Math.min(n + m, maxEdits);
-  const half = Math.ceil(limit / 2);
-  const offset = half + 1;
-  const vLen = 2 * offset + 3;
-
-  const useScratch = !scratchBusy;
-  if (useScratch) scratchBusy = true;
-  try {
-    let A, B, vf, vb, snake;
-    if (useScratch) {
-      scratchA = ensureInt32Capacity(scratchA, n);
-      scratchB = ensureInt32Capacity(scratchB, m);
-      scratchVf = ensureInt32Capacity(scratchVf, vLen);
-      scratchVb = ensureInt32Capacity(scratchVb, vLen);
-      A = scratchA;
-      B = scratchB;
-      vf = scratchVf;
-      vb = scratchVb;
-      snake = scratchSnake;
-    } else {
-      A = new Int32Array(n);
-      B = new Int32Array(m);
-      vf = new Int32Array(vLen);
-      vb = new Int32Array(vLen);
-      snake = new Int32Array(6);
-    }
-
-    const ids = new Map();
-    let nextId = 0;
-    if (!keyOf) {
-      for (let i = 0; i < n; i++) {
-        const k = a[start + i];
-        let id = ids.get(k);
-        if (id === undefined) { id = nextId++; ids.set(k, id); }
-        A[i] = id;
-      }
-      for (let j = 0; j < m; j++) {
-        const k = b[start + j];
-        let id = ids.get(k);
-        if (id === undefined) { id = nextId++; ids.set(k, id); }
-        B[j] = id;
-      }
-    } else {
-      for (let i = 0; i < n; i++) {
-        const k = keyOf(a[start + i]);
-        let id = ids.get(k);
-        if (id === undefined) { id = nextId++; ids.set(k, id); }
-        A[i] = id;
-      }
-      for (let j = 0; j < m; j++) {
-        const k = keyOf(b[start + j]);
-        let id = ids.get(k);
-        if (id === undefined) { id = nextId++; ids.set(k, id); }
-        B[j] = id;
-      }
-    }
-
-    const out = [];
-    if (!bisect(A, B, 0, n, 0, m, vf, vb, offset, limit, out, snake, start, start)) return whole;
-    return out;
-  } finally {
-    if (useScratch) {
-      scratchBusy = false;
-      if (scratchA.length > SCRATCH_KEEP_LENGTH || scratchB.length > SCRATCH_KEEP_LENGTH || scratchVf.length > SCRATCH_KEEP_LENGTH) releaseScratch();
-    }
-  }
-}
-
-function releaseScratch() {
-  scratchA = new Int32Array(SCRATCH_DEFAULT_LENGTH);
-  scratchB = new Int32Array(SCRATCH_DEFAULT_LENGTH);
-  scratchVf = new Int32Array(SCRATCH_DEFAULT_LENGTH * 2);
-  scratchVb = new Int32Array(SCRATCH_DEFAULT_LENGTH * 2);
-}
-
-const WORD = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]|[\p{L}\p{N}_]+|\s+|[^\s\p{L}\p{N}_]/gu;
-function words(text) { return String(text ?? "").match(WORD) || []; }
-
-function wordRanges(a, b, maxEdits = 400) {
-  const sA = String(a ?? ""), sB = String(b ?? "");
-  if (sA === sB) return { removed: [], added: [] };
-  const left = words(sA), right = words(sB), removed = [], added = [];
-  const sa = new Int32Array(left.length + 1);
-  for (let i = 0; i < left.length; i++) sa[i + 1] = sa[i] + left[i].length;
-  const sb = new Int32Array(right.length + 1);
-  for (let i = 0; i < right.length; i++) sb[i + 1] = sb[i] + right[i].length;
-  const push = (list, starts, tokens, from, to) => {
-    while (from < to && !tokens[from].trim()) from++;
-    while (to > from && !tokens[to - 1].trim()) to--;
-    if (to > from) list.push([starts[from], starts[to]]);
-  };
-  for (const h of diffKeys(left, right, maxEdits)) { push(removed, sa, left, h.a0, h.a1); push(added, sb, right, h.b0, h.b1); }
-  return { removed, added };
-}
-
-function hunkWords(diff, h) {
-  if (!diff || !h) return null;
-  if (h.words !== undefined && h.words !== null) return h.words;
-  const gone = h.a1 - h.a0;
-  const fresh = h.b1 - h.b0;
-  if (!(gone && fresh && gone <= 40 && fresh <= 40)) return null;
-  const pairs = [];
-  for (let i = 0; i < Math.min(gone, fresh); i++) {
-    pairs.push({ a: h.a0 + i, b: h.b0 + i, ...wordRanges(diff.a[h.a0 + i], diff.b[h.b0 + i]) });
-  }
-  h.words = pairs;
-  return pairs;
-}
-
-function splitNormalizedLines(raw) {
-  const str = String(raw ?? "");
-  return (str.indexOf("\r") >= 0 ? str.replace(/\r\n?/g, "\n") : str).split("\n");
-}
-
-function forgetOldestDiff() {
-  const oldest = lineDiffByKey.keys().next().value;
-  if (oldest === undefined) return false;
-  lineDiffCacheChars -= lineDiffByKey.get(oldest).chars;
-  lineDiffByKey.delete(oldest);
-  return true;
-}
-
-function rememberDiff(cacheKey, entry) {
-  const previous = lineDiffByKey.get(cacheKey);
-  if (previous) {
-    lineDiffCacheChars -= previous.chars;
-    lineDiffByKey.delete(cacheKey);
-  }
-  lineDiffByKey.set(cacheKey, entry);
-  lineDiffCacheChars += entry.chars;
-  while (lineDiffByKey.size > 1 && (lineDiffByKey.size > LINE_DIFF_CACHE_MAX || lineDiffCacheChars > LINE_DIFF_CACHE_MAX_CHARS)) forgetOldestDiff();
-}
-
-function lineDiffCacheUsage() {
-  return { entries: lineDiffByKey.size, chars: lineDiffCacheChars };
-}
-
-function lineDiff(before, after, { words: computeWords = true, oidA = "", oidB = "" } = {}) {
-  const sA = String(before ?? ""), sB = String(after ?? "");
-  const byBlob = Boolean(oidA && oidB);
-  const canCache = sA.length + sB.length <= MAX_CACHE_CHARS;
-  const cacheKey = canCache
-    ? (byBlob ? `oid:${oidA}\0${oidB}` : `txt:${sA.length}:${sB.length}:${fastTextHash(sA)}:${fastTextHash(sB)}`)
-    : "";
-  if (cacheKey) {
-    const hit = lineDiffByKey.get(cacheKey);
-    if (hit && (byBlob || (hit.rawA === sA && hit.rawB === sB))) {
-      lineDiffByKey.delete(cacheKey);
-      lineDiffByKey.set(cacheKey, hit);
-      if (computeWords && !hit.wordsComputed) {
-        for (const h of hit.hunks) hunkWords(hit, h);
-        hit.wordsComputed = true;
-      }
-      return { a: hit.a, b: hit.b, hunks: hit.hunks, _cacheId: hit._cacheId };
-    }
-  }
-
-  const a = splitNormalizedLines(sA), b = splitNormalizedLines(sB);
-  const list = diffKeys(a, b, MAX_EDITS, trimTrailingSpace);
-  const diff = { a, b, hunks: list, _cacheId: nextDiffCacheId++ };
-  for (const h of list) {
-    h.words = null;
-    if (computeWords) hunkWords(diff, h);
-  }
-
-  if (cacheKey) {
-    rememberDiff(cacheKey, {
-      rawA: byBlob ? "" : sA,
-      rawB: byBlob ? "" : sB,
-      a,
-      b,
-      hunks: list,
-      wordsComputed: Boolean(computeWords),
-      _cacheId: diff._cacheId,
-      chars: (sA.length + sB.length) * (byBlob ? 1 : 2),
-    });
-  }
-  return diff;
-}
-
-module.exports = { diffKeys, words, wordRanges, hunkWords, lineDiff, lineDiffCacheUsage, trimTrailingSpace, MAX_EDITS, LINE_DIFF_CACHE_MAX_CHARS };
 
 },
 "orbit-core/ui/live-editor.js": (module, exports) => {
@@ -26874,327 +28318,6 @@ module.exports = {
 };
 
 },
-"orbit-core/collab/structure.js": (module, exports) => {
-"use strict";
-
-const FENCE = /^([ \t]*)(`{3,}|~{3,})(.*)$/;
-const HEADING = /^ {0,3}(#{1,6})(?=[ \t]|$)(.*)$/;
-const SETEXT = /^ {0,3}(=+|-+)[ \t]*$/;
-const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
-const ITEM = /^([ \t]*)([-*+]|\d{1,9}[.)])([ \t]+|$)/;
-const QUOTE = /^ {0,3}>/;
-const CALLOUT = /^ {0,3}>[ \t]*\[!([^\]\s]+)\]/;
-const MATH = /^[ \t]*\$\$/;
-const DELIMITER = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
-const FOOTNOTE = /^\[\^[^\]\s]+\]:/;
-const EMBED = /^[ \t]*!\[\[[^\]\n]+\]\][ \t]*$|^[ \t]*!\[[^\]\n]*\]\([^)\n]*\)[ \t]*$/;
-const COMMENT = /^[ \t]*%%/;
-const HTML = /^ {0,3}<(?:[a-zA-Z][a-zA-Z0-9-]*|!--)/;
-const { KINDS, SIGNATURE_SIZE, MAX_HEADINGS, MAX_TITLE } = __orbitUse("orbit-core/collab/comment-records.js");
-const EDGE = 32, CACHE_MAX = 4;
-const CJK = "\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\p{sc=Hangul}";
-const TOKEN = new RegExp(`[${CJK}]+|[\\p{L}\\p{N}_]+`, "gu"), CJK_RUN = new RegExp(`^[${CJK}]`, "u");
-const SEEDS = Object.freeze(Array.from({ length: SIGNATURE_SIZE }, (_, index) => (Math.imul(index + 1, 0x9e3779b1) ^ 0x5bd1e995) >>> 0));
-const cache = new Map();
-
-const indentOf = line => { let width = 0; for (const char of line) { if (char === " ") width += 1; else if (char === "\t") width += 4 - (width % 4); else break; } return width; };
-const blank = line => line.trim() === "";
-const squash = text => text.replace(/\s+/g, " ").trim();
-const headingTitle = rest => squash(rest.replace(/[ \t]+#+[ \t]*$/, "").replace(/^#+$/, "")).slice(0, MAX_TITLE);
-
-function linesOf(text) {
-  const lines = [], starts = [];
-  let at = 0;
-  for (;;) {
-    const end = text.indexOf("\n", at);
-    starts.push(at);
-    if (end === -1) { lines.push(text.slice(at)); break; }
-    lines.push(text.slice(at, end)); at = end + 1;
-  }
-  return { lines, starts };
-}
-
-function startsBlock(line) {
-  return FENCE.test(line) || HEADING.test(line) || QUOTE.test(line) || MATH.test(line) || RULE.test(line) || ITEM.test(line) || EMBED.test(line) || COMMENT.test(line) || FOOTNOTE.test(line) || HTML.test(line);
-}
-
-function closingFence(line, marker) {
-  const match = /^[ \t]*(`{3,}|~{3,})[ \t]*$/.exec(line);
-  return Boolean(match) && match[1][0] === marker[0] && match[1].length >= marker.length;
-}
-
-function parseRange(src, first, last) {
-  const { lines } = src, out = [];
-  let index = first;
-  const make = (kind, start, end, extra = {}) => ({ kind, line: start, endLine: end, ...extra });
-  while (index <= last) {
-    const line = lines[index];
-    if (blank(line)) { index++; continue; }
-    const fence = FENCE.exec(line);
-    if (fence) {
-      let end = index + 1;
-      while (end <= last && !closingFence(lines[end], fence[2])) end++;
-      const info = squash(fence[3]).split(" ")[0].slice(0, 40);
-      out.push(make("code", index, Math.min(end, last), { info })); index = Math.min(end, last) + 1; continue;
-    }
-    if (MATH.test(line)) {
-      const single = /^[ \t]*\$\$.*\S.*\$\$[ \t]*$/.test(line) && line.trim().length > 4;
-      let end = index;
-      if (!single) { end = index + 1; while (end <= last && !/\$\$[ \t]*$/.test(lines[end])) end++; }
-      out.push(make("math", index, Math.min(end, last))); index = Math.min(end, last) + 1; continue;
-    }
-    if (COMMENT.test(line)) {
-      let end = index;
-      if (!/%%.*%%/.test(line.trim().slice(2)) && !(line.trim().length > 2 && line.trim().endsWith("%%"))) { end = index + 1; while (end <= last && !/%%/.test(lines[end])) end++; }
-      out.push(make("comment", index, Math.min(end, last))); index = Math.min(end, last) + 1; continue;
-    }
-    const heading = HEADING.exec(line);
-    if (heading) { out.push(make("heading", index, index, { level: heading[1].length, title: headingTitle(heading[2]) })); index++; continue; }
-    if (RULE.test(line) && !ITEM.test(line)) { out.push(make("rule", index, index)); index++; continue; }
-    if (QUOTE.test(line)) {
-      let end = index;
-      while (end + 1 <= last && QUOTE.test(lines[end + 1])) end++;
-      const callout = CALLOUT.exec(line);
-      out.push(make(callout ? "callout" : "quote", index, end, callout ? { info: callout[1].toLowerCase().slice(0, 40) } : {})); index = end + 1; continue;
-    }
-    const item = ITEM.exec(line);
-    if (item) {
-      const listIndent = indentOf(item[1]), items = [];
-      let end = index, current = null;
-      for (let at = index; at <= last; at++) {
-        const text = lines[at], marker = ITEM.exec(text);
-        if (marker && indentOf(marker[1]) <= listIndent + 1 && at !== index && indentOf(marker[1]) >= listIndent - 1) { current.endLine = end; current = { line: at, endLine: at }; items.push(current); end = at; continue; }
-        if (at === index) { current = { line: at, endLine: at }; items.push(current); continue; }
-        if (blank(text)) {
-          let next = at + 1;
-          while (next <= last && blank(lines[next])) next++;
-          if (next > last) break;
-          const following = ITEM.exec(lines[next]);
-          if (indentOf(lines[next]) > listIndent || (following && indentOf(following[1]) >= listIndent - 1 && indentOf(following[1]) <= listIndent + 1)) { at = next - 1; continue; }
-          break;
-        }
-        if (indentOf(text) > listIndent || (!startsBlock(text) && !blank(lines[at - 1]))) { end = at; continue; }
-        break;
-      }
-      current.endLine = end;
-      const listBlock = make("list", index, end, { ordered: /\d/.test(item[2]), children: [] });
-      for (const entry of items) {
-        const itemBlock = make("item", entry.line, Math.min(entry.endLine, end), { children: [] });
-        if (itemBlock.endLine > itemBlock.line) itemBlock.children = parseRange(src, itemBlock.line + 1, itemBlock.endLine);
-        listBlock.children.push(itemBlock);
-      }
-      out.push(listBlock); index = end + 1; continue;
-    }
-    if (EMBED.test(line)) { out.push(make("embed", index, index)); index++; continue; }
-    if (FOOTNOTE.test(line.trimStart())) {
-      let end = index;
-      while (end + 1 <= last && !blank(lines[end + 1]) && !FOOTNOTE.test(lines[end + 1].trimStart())) end++;
-      out.push(make("footnote", index, end)); index = end + 1; continue;
-    }
-    if (line.includes("|") && index + 1 <= last && DELIMITER.test(lines[index + 1]) && lines[index + 1].includes("-")) {
-      let end = index + 1;
-      while (end + 1 <= last && !blank(lines[end + 1]) && lines[end + 1].includes("|")) end++;
-      out.push(make("table", index, end)); index = end + 1; continue;
-    }
-    if (HTML.test(line)) {
-      let end = index;
-      while (end + 1 <= last && !blank(lines[end + 1])) end++;
-      out.push(make("html", index, end)); index = end + 1; continue;
-    }
-    let end = index;
-    while (end + 1 <= last && !blank(lines[end + 1]) && !startsBlock(lines[end + 1]) && !SETEXT.test(lines[end + 1])) end++;
-    if (end + 1 <= last && SETEXT.test(lines[end + 1]) && !blank(lines[end])) {
-      const underline = SETEXT.exec(lines[end + 1])[1];
-      out.push(make("heading", index, end + 1, { level: underline[0] === "=" ? 1 : 2, title: headingTitle(lines.slice(index, end + 1).join(" ")), setext: true })); index = end + 2; continue;
-    }
-    out.push(make("paragraph", index, end)); index = end + 1;
-  }
-  return out;
-}
-
-function frontMatterEnd(lines) {
-  if (lines[0] !== "---") return -1;
-  for (let index = 1; index < lines.length; index++) if (lines[index] === "---" || lines[index] === "...") return index;
-  return -1;
-}
-
-function finish(src, block, parent, headings) {
-  block.from = src.starts[block.line];
-  block.to = src.starts[block.endLine] + src.lines[block.endLine].length;
-  block.parent = parent; block.headings = headings;
-  return block;
-}
-
-function buildSections(src, flat, firstLine) {
-  const root = { kind: "document", line: firstLine, endLine: src.lines.length - 1, children: [], parent: null, headings: [], level: 0 };
-  const stack = [root];
-  for (const block of flat) {
-    if (block.kind === "heading") {
-      while (stack.length > 1 && stack[stack.length - 1].level >= block.level) stack.pop();
-      const parent = stack[stack.length - 1];
-      block.children = []; parent.children.push(block); stack.push(block);
-    } else stack[stack.length - 1].children.push(block);
-  }
-  return root;
-}
-
-function settle(src, node, parent, headings, all) {
-  const siblings = node.children || [];
-  const kinds = new Map();
-  siblings.forEach((child, ordinal) => {
-    const sameKind = kinds.get(child.kind) || [];
-    child.index = sameKind.length; child.ordinal = ordinal; sameKind.push(child); kinds.set(child.kind, sameKind);
-  });
-  for (const child of siblings) {
-    child.count = kinds.get(child.kind).length;
-    finish(src, child, node.kind === "document" ? null : node, headings);
-    all.push(child);
-    const inner = child.kind === "heading" ? [...headings, child.title].slice(-MAX_HEADINGS) : headings;
-    if (child.children?.length) settle(src, child, child, inner, all);
-    if (child.kind === "heading") {
-      const lastChild = child.children.length ? child.children[child.children.length - 1] : null;
-      child.sectionEndLine = lastChild ? Math.max(lastChild.sectionEndLine ?? lastChild.endLine, child.endLine) : child.endLine;
-      child.sectionTo = src.starts[child.sectionEndLine] + src.lines[child.sectionEndLine].length;
-    }
-  }
-}
-
-function parseStructure(text, key = "") {
-  const cacheKey = key || null;
-  if (cacheKey && cache.has(cacheKey)) { const hit = cache.get(cacheKey); if (hit.text === text) { cache.delete(cacheKey); cache.set(cacheKey, hit); return hit.structure; } }
-  const src = linesOf(text), all = [];
-  const matterEnd = frontMatterEnd(src.lines);
-  const flat = parseRange(src, matterEnd + 1, src.lines.length - 1);
-  const root = buildSections(src, flat, matterEnd + 1);
-  if (matterEnd >= 0) root.children.unshift({ kind: "frontmatter", line: 0, endLine: matterEnd, children: [] });
-  settle(src, root, null, [], all);
-  all.sort((a, b) => a.from - b.from || b.to - a.to);
-  const structure = Object.freeze({ text, lines: src.lines, starts: src.starts, root, blocks: all });
-  if (cacheKey) { cache.set(cacheKey, { text, structure }); while (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value); }
-  return structure;
-}
-
-const extentOf = block => ({ from: block.from, to: block.kind === "heading" ? block.sectionTo : block.to, line: block.line, endLine: block.kind === "heading" ? block.sectionEndLine : block.endLine });
-
-function blockAt(structure, offset, { kinds = null } = {}) {
-  let found = null;
-  for (const block of structure.blocks) {
-    if (block.from > offset) break;
-    const extent = extentOf(block);
-    if (offset >= extent.from && offset <= extent.to && (!kinds || kinds.includes(block.kind))) {
-      if (!found || block.kind !== "heading" || found.kind === "heading") found = block;
-    }
-  }
-  return found;
-}
-
-function headingsAt(structure, offset) {
-  const block = blockAt(structure, offset);
-  if (!block) return [];
-  return block.kind === "heading" && offset <= block.to ? [...block.headings, block.title].slice(-MAX_HEADINGS) : block.headings;
-}
-
-function tokensOf(text) {
-  const tokens = new Set();
-  for (const match of text.matchAll(TOKEN)) {
-    const value = match[0];
-    if (CJK_RUN.test(value)) { const chars = [...value]; if (chars.length === 1) tokens.add(chars[0]); for (let index = 0; index + 1 < chars.length; index++) tokens.add(chars[index] + chars[index + 1]); }
-    else tokens.add(value.toLowerCase());
-  }
-  return tokens;
-}
-
-function hash32(value, seed) {
-  let hash = (0x811c9dc5 ^ seed) >>> 0;
-  for (let index = 0; index < value.length; index++) { hash ^= value.charCodeAt(index); hash = Math.imul(hash, 0x01000193) >>> 0; }
-  hash ^= hash >>> 16; hash = Math.imul(hash, 0x85ebca6b) >>> 0; hash ^= hash >>> 13; hash = Math.imul(hash, 0xc2b2ae35) >>> 0; hash ^= hash >>> 16;
-  return hash >>> 0;
-}
-
-function signatureOf(text) {
-  const tokens = tokensOf(text);
-  if (!tokens.size) return [];
-  const signature = SEEDS.map(() => 0xffffffff);
-  for (const token of tokens) SEEDS.forEach((seed, index) => { const value = hash32(token, seed); if (value < signature[index]) signature[index] = value; });
-  return signature;
-}
-
-function similarity(a, b) {
-  if (!a.length && !b.length) return 1;
-  if (!a.length || !b.length || a.length !== b.length) return 0;
-  let same = 0;
-  for (let index = 0; index < a.length; index++) if (a[index] === b[index]) same++;
-  return same / a.length;
-}
-
-function blockText(structure, block) {
-  const extent = extentOf(block);
-  return structure.text.slice(extent.from, extent.to);
-}
-
-function fingerprint(text) {
-  const flat = squash(text);
-  return { head: [...flat].slice(0, EDGE).join(""), tail: [...flat].slice(-EDGE).join(""), size: text.length, lines: text.split("\n").length, signature: signatureOf(text) };
-}
-
-function structureAnchor(structure, block) {
-  const print = fingerprint(blockText(structure, block));
-  return { kind: block.kind, headings: [...block.headings], index: block.index, count: block.count, ordinal: block.ordinal, level: block.level || 0, info: block.info || "", ...print };
-}
-
-const sameList = (a, b) => a.length === b.length && a.every((value, index) => value === b[index]);
-
-function candidatesFor(anchor, structure) {
-  const found = [];
-  for (const block of structure.blocks) {
-    if (block.kind !== anchor.kind) continue;
-    if (anchor.kind === "heading" && block.level !== anchor.level && block.title !== anchor.head) continue;
-    const print = fingerprint(blockText(structure, block));
-    const sim = similarity(anchor.signature, print.signature);
-    const head = print.head === anchor.head, tail = print.tail === anchor.tail;
-    const samePath = sameList(block.headings, anchor.headings), nearPath = !samePath && block.headings.length > 0 && block.headings[block.headings.length - 1] === anchor.headings[anchor.headings.length - 1];
-    const sameIndex = samePath && block.index === anchor.index, sameCount = samePath && block.count === anchor.count, sameInfo = (block.info || "") === anchor.info && (block.level || 0) === anchor.level;
-    const exact = sim === 1 && head && tail && print.size === anchor.size;
-    const content = exact || sim >= 0.5 || (head && tail && sim >= 0.25) || (anchor.kind === "heading" && block.title && block.title === anchor.head);
-    const positional = sameIndex && sameCount && sameInfo;
-    if (!content && !positional) continue;
-    const score = sim * 10 + (head ? 3 : 0) + (tail ? 3 : 0) + (samePath ? 2 : nearPath ? 1 : 0) + (sameIndex ? 2 : 0) + (sameInfo ? 1 : 0) + (exact ? 5 : 0);
-    found.push({ block, score, exact, moved: !samePath, by: content ? "content" : "position" });
-  }
-  return found.sort((a, b) => b.score - a.score || a.block.from - b.block.from);
-}
-
-function fallbackFor(anchor, structure) {
-  for (let depth = anchor.headings.length; depth > 0; depth--) {
-    const path = anchor.headings.slice(0, depth);
-    const section = structure.blocks.find(block => block.kind === "heading" && block.title === path[path.length - 1] && sameList(block.headings, path.slice(0, -1).slice(-MAX_HEADINGS)));
-    if (section) {
-      const neighbours = section.children || [];
-      const nearest = depth === anchor.headings.length && neighbours.length ? neighbours.reduce((best, child) => Math.abs(child.ordinal - anchor.ordinal) < Math.abs(best.ordinal - anchor.ordinal) ? child : best) : null;
-      if (nearest) return { level: "structure", kind: nearest.kind, ...extentOf(nearest) };
-      return { level: "section", kind: "heading", ...extentOf(section) };
-    }
-  }
-  if (!anchor.headings.length) {
-    const top = structure.root.children.filter(block => block.kind !== "frontmatter");
-    if (top.length) { const nearest = top.reduce((best, child) => Math.abs(child.ordinal - anchor.ordinal) < Math.abs(best.ordinal - anchor.ordinal) ? child : best); return { level: "structure", kind: nearest.kind, ...extentOf(nearest) }; }
-  }
-  return { level: "document", kind: "document", from: 0, to: 0, line: 0, endLine: 0 };
-}
-
-function resolveStructure(anchor, text, { structure = null, key = "" } = {}) {
-  const parsed = structure || parseStructure(text, key);
-  const candidates = candidatesFor(anchor, parsed);
-  const best = candidates[0];
-  if (!best) return { status: "detached", fallback: fallbackFor(anchor, parsed) };
-  const runner = candidates[1];
-  if (runner && best.score - runner.score < 1.5) return { status: "ambiguous", candidates: candidates.slice(0, 5).map(item => ({ kind: item.block.kind, ...extentOf(item.block) })), fallback: fallbackFor(anchor, parsed) };
-  return { status: "attached", kind: best.block.kind, exact: best.exact, moved: best.moved, by: best.by, ...extentOf(best.block) };
-}
-
-module.exports = { KINDS, MAX_HEADINGS, MAX_TITLE, SIGNATURE_SIZE, parseStructure, blockAt, headingsAt, extentOf, blockText, fingerprint, signatureOf, similarity, structureAnchor, resolveStructure, fallbackFor };
-
-},
 "orbit-core/comments/comment-selection.js": (module, exports) => {
 "use strict";
 
@@ -28687,118 +29810,6 @@ class SidebarCard {
 }
 
 module.exports = { SIDEBAR_VIEW, CommentsSidebarView };
-
-},
-"orbit-core/collab/document-state.js": (module, exports) => {
-"use strict";
-
-const { t } = __orbitUse("orbit-core/runtime/i18n.js");
-const { chip } = __orbitUse("orbit-core/ui/controls.js");
-const archivedNote = (path, app) => __orbitUse("orbit-core/collab/comment-anchor.js").archivedNote(path, app);
-const { documentLifecycle, deletedDocument, documentEvents } = __orbitUse("orbit-core/collab/notification-links.js");
-
-const RESTORED_SHOWN_MS = 7 * 86400000;
-const CLOCK_SKEW_MS = 60000;
-const MOVE_HOPS = 4;
-const STATE_CLASS = "orbit-document-state";
-const DOCUMENT_STATE_LOOKS = Object.freeze({
-  archived: Object.freeze({ text: "Archive", tone: "gray", icon: "archive", label: "Page archived" }),
-  deleted: Object.freeze({ text: "Deleted", tone: "red", icon: "trash-2", label: "Page deleted" }),
-  restored: Object.freeze({ text: "Restored", tone: "green", icon: "archive-restore", label: "Page restored" }),
-});
-const RANK = Object.freeze({ live: 0, restored: 1, archived: 2, deleted: 3 });
-const UNKNOWN = Object.freeze({ state: "unknown", path: "" });
-
-function referencesOf(app) {
-  try {
-    const api = app?.plugins?.plugins?.["orbit-identity"]?.api?.references;
-    return api?.version === 1 ? api : null;
-  } catch { return null; }
-}
-
-const nfc = path => (typeof path === "string" ? path.normalize("NFC") : "");
-const exists = (app, path) => { try { return Boolean(app?.vault?.getAbstractFileByPath?.(path)); } catch { return false; } };
-const leftArchive = (app, entry) => entry.event === "restored" || (entry.event === "moved" && archivedNote(entry.path, app) && !archivedNote(entry.to || "", app));
-
-function restoreIndex(references) {
-  const index = new Map();
-  let list = [];
-  try { list = references?.operations?.() || []; } catch { list = []; }
-  for (const op of Array.isArray(list) ? list : []) {
-    if (op?.action !== "restore" || !["applied", "partial"].includes(op.state)) continue;
-    const at = Date.parse(op.at);
-    if (!Number.isFinite(at)) continue;
-    for (const doc of Array.isArray(op.documents) ? op.documents : []) {
-      const key = nfc(doc?.path);
-      if (key && !(index.get(key)?.at >= at)) index.set(key, { at, by: typeof op.actor === "string" ? op.actor : "" });
-    }
-  }
-  return index;
-}
-
-function combine(list) {
-  const known = list.filter(info => Object.hasOwn(RANK, info.state));
-  if (!known.length) return list[0] || UNKNOWN;
-  return known.reduce((best, info) => (RANK[info.state] < RANK[best.state] ? info : best));
-}
-
-function documentStates(app, { now = Date.now() } = {}) {
-  const references = referencesOf(app), lifecycle = documentLifecycle(app), cache = new Map();
-  let restores = null;
-  const restoredAt = path => {
-    restores ||= restoreIndex(references);
-    let newest = restores.get(nfc(path)) || null;
-    for (const entry of documentEvents(app, path, lifecycle)) if (leftArchive(app, entry) && !(newest && newest.at >= entry.at)) newest = { at: entry.at, by: entry.by };
-    return newest && newest.at > 0 && now - newest.at <= RESTORED_SHOWN_MS && newest.at <= now + CLOCK_SKEW_MS ? newest : null;
-  };
-  const resolve = (path, hops) => {
-    if (exists(app, path)) {
-      if (archivedNote(path, app)) return { state: "archived", path };
-      const back = restoredAt(path);
-      return back ? { state: "restored", path, at: back.at, by: back.by } : { state: "live", path };
-    }
-    let linked = "live", status = null;
-    try { linked = references?.linkState?.(path, "") || "live"; } catch { linked = "live"; }
-    try { status = lifecycle?.status?.(path) || null; } catch { status = null; }
-    if (status?.state === "moved" && typeof status.path === "string" && status.path && status.path !== path && hops < MOVE_HOPS) return resolve(status.path, hops + 1);
-    if (linked === "archived" || status?.state === "archived") return { state: "archived", path: status?.state === "archived" && status.path ? status.path : path };
-    const gone = deletedDocument(app, path, lifecycle);
-    if (linked === "deleted" || gone) return { state: "deleted", path: gone?.path || path, at: gone?.at || 0, by: gone?.by || "" };
-    return { state: "unknown", path };
-  };
-  const stateOf = path => {
-    if (typeof path !== "string" || !path) return UNKNOWN;
-    if (!cache.has(path)) {
-      let info;
-      try { info = resolve(path, 0); } catch { info = { state: "unknown", path }; }
-      cache.set(path, Object.freeze(info));
-    }
-    return cache.get(path);
-  };
-  return Object.freeze({ stateOf, of: paths => combine((Array.isArray(paths) ? paths : []).map(stateOf)) });
-}
-
-function documentStateLabel(info) {
-  const look = DOCUMENT_STATE_LOOKS[info?.state];
-  if (!look) return "";
-  return info.path ? t("{state}: {path}", { state: t(look.label), path: info.path }) : t(look.label);
-}
-
-function documentStateChip(parent, info, { size = "s" } = {}) {
-  const look = DOCUMENT_STATE_LOOKS[info?.state];
-  if (!look || !parent?.ownerDocument) return null;
-  const label = documentStateLabel(info);
-  const element = chip(parent, { text: t(look.text), tone: look.tone, icon: look.icon, size, title: label });
-  element.classList.add(STATE_CLASS);
-  element.dataset.documentState = info.state;
-  element.setAttribute("role", "img");
-  element.setAttribute("aria-label", label);
-  return element;
-}
-
-const documentStateKey = info => (DOCUMENT_STATE_LOOKS[info?.state] ? `${info.state}:${info.path}` : "");
-
-module.exports = { DOCUMENT_STATE_LOOKS, RESTORED_SHOWN_MS, STATE_CLASS, documentStates, documentStateLabel, documentStateChip, documentStateKey };
 
 }
 };

@@ -13,13 +13,12 @@ const { deviceIdOf } = require("./account-state");
 const { createLogger } = require("./diagnostics");
 const { discussionTopics, recentDeletion, adminAccess, adminsOf, UNDO_MS, reactionSummary } = require("../orbit-core/comments/comment-topics");
 
-const lazy = p => () => require(p);
-const agentIdentity = lazy("./agent-identity");
-const documentStates = lazy("../orbit-core/collab/document-state");
-const origins = lazy("./comment-origin");
-const anchorFollow = lazy("../orbit-core/collab/anchor-follow");
-const selectors = lazy("./comment-selector");
-const readModel = lazy("./comment-read-model");
+const agentIdentity = () => require("./agent-identity");
+const documentStates = () => require("../orbit-core/collab/document-state");
+const origins = () => require("./comment-origin");
+const anchorFollow = () => require("../orbit-core/collab/anchor-follow");
+const selectors = () => require("./comment-selector");
+const readModel = () => require("./comment-read-model");
 
 const DAY = 864e5;
 const HOUR = 3600000;
