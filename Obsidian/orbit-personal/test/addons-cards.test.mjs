@@ -267,9 +267,10 @@ describe("Orbit Cards (Personal opt-in network add-on)", () => {
   });
 
   it("enforces 0 Kit CSS bytes, 0 child_process, strict rule-note-text separation, 0 comments, and 0 banned wording", async () => {
+    const suite = JSON.parse(await readFile(path.join(personalRoot, "suite.json"), "utf8"));
     const manifest = JSON.parse(await readFile(path.join(pluginRoot, "manifest.json"), "utf8"));
     assert.equal(manifest.id, "orbit-tweet-card");
-    assert.equal(manifest.version, "0.0.9");
+    assert.equal(manifest.version, suite.version);
     assert.equal(manifest.isDesktopOnly, false);
 
     const res = await bundleCommonJs({

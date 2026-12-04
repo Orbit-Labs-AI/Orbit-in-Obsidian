@@ -8,7 +8,7 @@ const { resolveAuth } = require("./auth");
 const { GitHubClient, parseGitHubUrl } = require("./github");
 const { preparePublishPayload } = require("./publish");
 const { VIEW_TYPE, ProjectsView } = require("./view");
-registerCatalogs([require("../../../../orbit-core/locales/personal/common"), require("./catalog")]);
+registerCatalogs([() => require("../../../../orbit-core/locales/personal/common"), () => require("./catalog")]);
 class BindProjectModal extends Modal {
   constructor(app, plugin, opts = {}) { super(app); this.plugin = plugin; this.opts = opts; }
   onOpen() {

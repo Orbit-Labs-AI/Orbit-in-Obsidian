@@ -299,9 +299,10 @@ describe("Orbit Projects (Personal opt-in network add-on)", () => {
   });
 
   it("enforces self-contained tokens.css once, 100% catalog coverage, PROCESS_MODULES, rule-note-text, 0 comments, and 0 banned wording", async () => {
+    const suite = JSON.parse(await readFile(path.join(personalRoot, "suite.json"), "utf8"));
     const manifest = JSON.parse(await readFile(path.join(pluginRoot, "manifest.json"), "utf8"));
     assert.equal(manifest.id, "orbit-projects");
-    assert.equal(manifest.version, "0.0.9");
+    assert.equal(manifest.version, suite.version);
     assert.equal(manifest.isDesktopOnly, true);
 
     assert.deepEqual(bannedWordingIn(catalog), [], "catalog.js must contain zero PERSONAL_BANNED_WORDING");

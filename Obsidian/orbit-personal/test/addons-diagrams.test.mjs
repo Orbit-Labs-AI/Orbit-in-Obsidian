@@ -246,9 +246,10 @@ describe("Orbit Diagrams (Personal offline core)", () => {
   });
 
   it("enforces 0 Kit CSS bytes, 0 child_process, 0 network, 0 comments, 0 banned wording, and clean bundle", async () => {
+    const suite = JSON.parse(await readFile(path.join(personalRoot, "suite.json"), "utf8"));
     const manifest = JSON.parse(await readFile(path.join(pluginRoot, "manifest.json"), "utf8"));
     assert.equal(manifest.id, "orbit-diagrams");
-    assert.equal(manifest.version, "0.0.9");
+    assert.equal(manifest.version, suite.version);
     assert.equal(manifest.minAppVersion, "1.14.0");
     assert.equal(manifest.isDesktopOnly, false);
 

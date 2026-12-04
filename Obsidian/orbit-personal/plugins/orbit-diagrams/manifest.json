@@ -1,7 +1,7 @@
 {
   "id": "orbit-diagrams",
   "name": "Orbit Diagrams",
-  "version": "0.0.9",
+  "version": "0.0.10",
   "minAppVersion": "1.14.0",
   "description": "Theme-matched Mermaid and Pele diagrams, heatmaps, folder maps, and full-size zoom/pan view. Part of Orbit in Obsidian Personal.",
   "author": "Orbit Labs",

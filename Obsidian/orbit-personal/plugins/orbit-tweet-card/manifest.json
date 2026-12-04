@@ -1,7 +1,7 @@
 {
   "id": "orbit-tweet-card",
   "name": "Orbit Cards",
-  "version": "0.0.9",
+  "version": "0.0.10",
   "minAppVersion": "1.5.0",
   "description": "Shorten pasted links and render lazy preview cards for X, GitHub, and web URLs with drag-resize and offline caching. Part of Orbit in Obsidian Personal.",
   "author": "Orbit Labs",
