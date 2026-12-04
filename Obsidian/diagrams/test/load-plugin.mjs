@@ -7,21 +7,10 @@ const { loadLocal } = require("../../orbit-collab-core/test/load.cjs");
 const entry = fileURLToPath(new URL("../src/plugin.js", import.meta.url));
 
 const MODULES = [
-  "constants",
-  "settings",
-  "strings",
-  "color",
-  "palette",
   "mermaid-config",
-  "width",
-  "ids",
   "heatmap",
-  "pele",
   "full-view",
   "folder-map",
-  "dom-helpers",
-  "check",
-  "settings-tab",
 ];
 
 function createFakeElement(tag, ownerDocument) {
@@ -564,7 +553,7 @@ export function loadDiagrams(names = [], {
     ...extraHost,
   };
 
-  const append = `\nconst __pluginExport = module.exports;\nmodule.exports.__internals = Object.assign({ DiagramsPlugin: __pluginExport }, ${MODULES.map((m) => `require("./${m}")`).join(", ")});`;
+  const append = `\nconst __pluginExport = module.exports;\nmodule.exports.__internals = Object.assign({ DiagramsPlugin: __pluginExport, DiagramsSettingTab: __pluginExport.DiagramsSettingTab, DiagramHandle: __pluginExport.DiagramHandle, diagnose: __pluginExport.C.diagnose }, ${MODULES.map((m) => `require("./${m}")`).join(", ")});`;
   const mod = loadLocal(entry, host, { overrides: extraOverrides, append });
   const internals = mod.__internals;
 

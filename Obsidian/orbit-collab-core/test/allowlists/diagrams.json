@@ -1,8 +1,5 @@
 {
   "hand-made-button": {
-    "diagrams/src/full-view.js": [
-      "createEl(\"button\")"
-    ],
     "diagrams/src/plugin.js": [
       "createEl(\"button\")"
     ]
