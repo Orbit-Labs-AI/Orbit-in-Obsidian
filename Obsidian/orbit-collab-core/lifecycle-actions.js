@@ -1,64 +1,48 @@
 "use strict";
 
-const SCHEMA = 1;
+const { _ } = require("./lifecycle-ops");
+
+const SCHEMA = 1, MAX_C = 200, MAX_L = 262144;
 const ACTIONS = Object.freeze(["registry.update", "operation.resume", "operation.revert", "collect"]);
 const KEYS = Object.freeze(["schema", "id", "at", "device", "actor", "action", "target", "cause", "summary", "undo", "changes"]);
-const MAX_CHANGES = 200;
-const MAX_LINE = 262144;
-const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
-const DEVICE = /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/;
-const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
-const CONTROL = /[\x00-\x1f\x7f]/;
-const FILE = /^([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)\.actions\.jsonl$/;
+const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/, FILE = /^([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)\.actions\.jsonl$/;
 
-const plain = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
-const short = (value, max) => typeof value === "string" && value.length <= max && !CONTROL.test(value);
-
-function validAction(value) {
-  if (!plain(value) || Object.keys(value).sort().join(",") !== [...KEYS].sort().join(",")) throw new Error("unexpected keys in an action");
-  if (value.schema !== SCHEMA) throw new Error("unknown schema");
-  if (!short(value.id, 64) || !value.id) throw new Error("invalid ID");
-  if (typeof value.at !== "string" || !ISO.test(value.at) || !Number.isFinite(Date.parse(value.at))) throw new Error("invalid time");
-  if (typeof value.device !== "string" || value.device.length > 64 || !DEVICE.test(value.device)) throw new Error("invalid device");
-  if (typeof value.actor !== "string" || !LOGIN.test(value.actor)) throw new Error("invalid actor");
-  if (!ACTIONS.includes(value.action)) throw new Error("unknown action");
-  for (const key of ["target", "cause"]) if (!short(value[key], 1100)) throw new Error("invalid " + key);
-  for (const key of ["summary", "undo"]) if (!short(value[key], 600)) throw new Error("invalid " + key);
-  if (!Array.isArray(value.changes) || value.changes.length > MAX_CHANGES || value.changes.some(change => !plain(change))) throw new Error("invalid changes");
-  return value;
+function validAction(v) {
+  _.keys(v, KEYS);
+  _.chk(v.schema === SCHEMA && _.st(v.id, 64) && v.id && _.ISO.test(_.T(v.at)) && Number.isFinite(Date.parse(v.at))
+    && _.st(v.device, 64) && _.DEV.test(v.device) && LOGIN.test(_.T(v.actor)) && ACTIONS.includes(v.action)
+    && _.st(v.target, 1100) && _.st(v.cause, 1100) && _.st(v.summary, 600) && _.st(v.undo, 600)
+    && Array.isArray(v.changes) && v.changes.length <= MAX_C && v.changes.every(_.O));
+  return v;
 }
 
-function createAction({ id, at, device, actor, action, target = "", cause = "", summary = "", undo = "", changes = [] }) {
-  const list = Array.isArray(changes) ? changes.slice(0, MAX_CHANGES).map(change => JSON.parse(JSON.stringify(change))) : [];
-  return validAction({ schema: SCHEMA, id, at, device, actor, action, target: String(target).slice(0, 1100), cause: String(cause).slice(0, 1100),
-    summary: String(summary).replace(/[\x00-\x1f\x7f]+/g, " ").slice(0, 600), undo: String(undo).replace(/[\x00-\x1f\x7f]+/g, " ").slice(0, 600), changes: list });
-}
+const createAction = ({ id, at, device, actor, action, target = "", cause = "", summary = "", undo = "", changes = [] }) => {
+  const c = s => String(s).replace(_.CTLS, " ").slice(0, 600);
+  return validAction({
+    schema: SCHEMA, id, at, device, actor, action,
+    target: String(target).slice(0, 1100), cause: String(cause).slice(0, 1100), summary: c(summary), undo: c(undo),
+    changes: _.A(changes).slice(0, MAX_C).map(x => JSON.parse(JSON.stringify(x))),
+  });
+};
 
-function actionLine(action) {
-  const text = JSON.stringify(Object.fromEntries(KEYS.map(key => [key, action[key]])));
-  if (text.length > MAX_LINE) return JSON.stringify(Object.fromEntries(KEYS.map(key => [key, key === "changes" ? [{ truncated: action.changes.length }] : action[key]]))) + "\n";
-  return text + "\n";
-}
+const actionLine = a => {
+  const f = fn => JSON.stringify(Object.fromEntries(KEYS.map(k => [k, fn(k)]))) + "\n", l = f(k => a[k]);
+  return l.length > MAX_L ? f(k => (k === "changes" ? [{ truncated: a.changes.length }] : a[k])) : l;
+};
 
-function parseActions(text) {
+const parseActions = s => {
   const actions = [], problems = [];
-  const lines = typeof text === "string" ? text.split("\n") : [];
-  lines.forEach((line, index) => {
-    if (!line.trim()) return;
-    try { actions.push(validAction(JSON.parse(line))); } catch (error) { problems.push({ line: index + 1, reason: String(error?.message || error) }); }
+  (typeof s === "string" ? s.split("\n") : []).forEach((l, i) => {
+    if (!l.trim()) return;
+    try { actions.push(validAction(JSON.parse(l))); } catch (e) { problems.push({ line: i + 1, reason: _.err(e) }); }
   });
   return { actions, problems };
-}
+};
 
-function actionFile(folder, device, at) {
-  if (typeof device !== "string" || !DEVICE.test(device)) throw new Error("invalid device");
-  if (typeof at !== "string" || !ISO.test(at)) throw new Error("invalid time");
-  return folder + "/" + at.slice(0, 7) + "/" + device + ".actions.jsonl";
-}
-
-function deviceOfFile(name) {
-  const match = FILE.exec(String(name));
-  return match ? match[1] : "";
-}
+const actionFile = (d, dev, at) => {
+  _.chk(_.DEV.test(_.T(dev)) && _.ISO.test(_.T(at)));
+  return `${d}/${at.slice(0, 7)}/${dev}.actions.jsonl`;
+};
+const deviceOfFile = n => FILE.exec(String(n))?.[1] || "";
 
 module.exports = { SCHEMA, ACTIONS, KEYS, validAction, createAction, actionLine, parseActions, actionFile, deviceOfFile };
