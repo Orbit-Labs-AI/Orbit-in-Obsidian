@@ -1,8 +1,8 @@
 {
   "startup": {
     "bytes": {
-      "main": 164119,
-      "styles": 19398
+      "main": 145047,
+      "styles": 16659
     },
     "evaluation": {
       "ratio": 0.44,
@@ -17,21 +17,13 @@
       "synchronousFileCalls": 0,
       "fileWrites": 0,
       "mermaidLoads": 0,
-      "modulesEvaluated": 16
+      "modulesEvaluated": 8
     },
     "bootModules": [
       "tweet-card/src/controls.js",
       "tweet-card/src/links.js",
       "tweet-card/src/live-preview.js",
-      "tweet-card/src/menu.js",
-      "tweet-card/src/paste.js",
       "tweet-card/src/plugin.js",
-      "tweet-card/src/policy.js",
-      "tweet-card/src/providers/github.js",
-      "tweet-card/src/providers/web.js",
-      "tweet-card/src/providers/x.js",
-      "tweet-card/src/reading-view.js",
-      "tweet-card/src/registry.js",
       "tweet-card/src/render.js",
       "tweet-card/src/settings.js",
       "tweet-card/src/store.js",

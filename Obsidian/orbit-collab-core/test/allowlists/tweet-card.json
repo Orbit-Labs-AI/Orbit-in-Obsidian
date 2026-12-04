@@ -1,16 +1,5 @@
 {
-  "agent-folder-literal": {
-    "tweet-card/src/menu.js": [
-      "Tools/obsidian/access.json",
-      "Tools/obsidian/sync.json",
-      "tools/obsidian/access.json",
-      "tools/obsidian/sync.json"
-    ]
-  },
   "busy-markup": {
-    "tweet-card/src/providers/x.js": [
-      "aria-busy"
-    ],
     "tweet-card/src/render.js": [
       "aria-busy"
     ]
@@ -25,14 +14,6 @@
     ]
   },
   "hand-made-button": {
-    "tweet-card/src/controls.js": [
-      "createEl(\"button\")"
-    ],
-    "tweet-card/src/providers/x.js": [
-      "createEl(\"button\")",
-      "createEl(\"button\")",
-      "createEl(\"button\")"
-    ],
     "tweet-card/src/render.js": [
       "createEl(\"button\")"
     ]
@@ -40,16 +21,7 @@
   "private-control-style": {
     "tweet-card/styles.css": [
       ".tweet-card-host .tweet-card button",
-      ".tweet-card-host .tweet-card-menu",
-      ".tweet-card__media-row",
-      ".tweet-card__poll-row",
-      ".tweet-card__poll-row.is-winner"
-    ]
-  },
-  "store-path-literal": {
-    "tweet-card/src/menu.js": [
-      "Collaboration/team.json",
-      "collaboration/team.json"
+      ".tweet-card-host .tweet-card-menu"
     ]
   }
 }

@@ -2,160 +2,140 @@
 
 const { MarkdownView, Plugin, debounce } = require('obsidian');
 const { lang, setLanguage } = require('./strings');
-const { applyStyle, setCardWidth } = require('./render');
-const { matchLinkLine } = require('./links');
-const { PROVIDERS, resolve } = require('./registry');
+const { applyStyle, setCardWidth, tryGet, pluginApi } = require('./render');
+const { matchLinkLine, fetchable } = require('./links');
 const { CardStore } = require('./store');
 const { DEFAULTS, DETECT_KEYS, sanitizeSettings, TweetCardSettingTab } = require('./settings');
-const { refreshCards, editorExtension } = require('./live-preview');
-const { renderLinks } = require('./reading-view');
-const { pasteLink } = require('./paste');
-const { managedMarkers, lineMenu, toggleLine, switchNoteLine, resizeNoteLine } = require('./menu');
-const { addControls, listen } = require('./controls');
+const { refreshCards, editorExtension, renderLinks, pasteLink } = require('./live-preview');
+const {
+  managedMarkers, lineMenu, toggleLine, switchCard, resizeCard,
+  switchNoteLine, resizeNoteLine, addControls, listen,
+} = require('./controls');
 
 const NEAR_MARGIN = '600px 0px';
 const OFFLINE_KEY = 'orbit-tweet-card-offline';
 const RETRYABLE = new Set(['error', 'refused']);
 const REPORT_ERR = /^(timeout|rate-limited|projects-miss|(syndication )?HTTP \d+)$/;
-const CMD_LABELS = [
-  ['refresh-cards', 'refresh'],
-  ['toggle-line-card', 'toggleLine'],
-  ['line-card-menu', 'lineMenu'],
-];
 const PROJECTS_REASONS = new Set(['cards', 'items', 'lists']);
+const SUITE_EVENTS = ['identity:preferences', 'language:changed', 'identity:loaded', 'identity:changed', 'sync:team-settings'];
 
 const agentErr = (msg, code) => Object.assign(new Error(msg), { code });
 const sameAnswer = (a, b) => b?.state === 'ok' && JSON.stringify(a.data) === JSON.stringify(b.data);
 
-function diagnose(plugin, level, event, ms, data) {
-  const sink = plugin?.app?.orbitDiagnostics;
-  if (!sink || !(Number(sink.version) >= 1) || typeof sink.push !== 'function') return;
-  const id = plugin.manifest?.id || 'orbit-tweet-card';
-  try {
-    if (plugin.diagnosticsAttached !== sink) {
-      sink.attach?.(id);
-      plugin.diagnosticsAttached = sink;
-    }
-    sink.push({ plugin: id, build: plugin.manifest?.version, level, event, ms, data });
-  } catch {
-    plugin.diagnosticsAttached = null;
-  }
-}
-
 class TweetCardPlugin extends Plugin {
   onload() {
     Object.assign(this, {
-      settings: sanitizeSettings(null),
-      hydrated: false,
-      renderedBeforeReady: false,
-      _managedVault: false,
-      epochs: Object.fromEntries(PROVIDERS.map((p) => [p.id, 0])),
-      waiting: new Map(),
-      hosts: new Set(),
-      nearObservers: new Map(),
-      listening: new Map(),
-      timers: new Set(),
-      writeChain: Promise.resolve(),
-      heightTimer: null,
+      settings: sanitizeSettings(null), hydrated: false, renderedBeforeReady: false, _managedVault: false,
+      epochs: { x: 0, github: 0, web: 0 },
+      waiting: new Map(), hosts: new Set(), nearObservers: new Map(), listening: new Map(), timers: new Set(),
+      writeChain: Promise.resolve(), heightTimer: null,
     });
     this.saveCache = debounce(() => this.writeCacheWhenIdle(), 2000, true);
     this.store = new CardStore(null, () => this.saveCache(), undefined, () => this.scheduleHeightSave());
     this.store.app = this.app;
     this.store.report = (ms, st, err, prov) => this.reportFetch(ms, st, err, prov);
     this.heights = this.store.heights;
-    const savedOffline = this.app.loadLocalStorage?.(OFFLINE_KEY);
-    this.offline = savedOffline === true || savedOffline === 'true';
-    this.commandLabels = CMD_LABELS.map(([id, lbl]) => [
-      this.addCommand({
-        id,
-        name: lang.T[lbl],
-        ...(id === 'refresh-cards'
-          ? { callback: () => this.refreshCardsOf(this.app.workspace.getActiveViewOfType(MarkdownView)?.getViewData() ?? '') }
-          : id === 'toggle-line-card'
-            ? { editorCheckCallback: (c, ed, info) => toggleLine(this, c, ed, info) }
-            : { editorCheckCallback: (c, ed) => lineMenu(this, c, ed) }),
-      }),
-      lbl,
-    ]);
-    const ws = this.app.workspace;
-    const on = (ev, fn) => this.registerEvent(ws.on(ev, fn));
+    const off = this.app.loadLocalStorage?.(OFFLINE_KEY);
+    this.offline = off === true || off === 'true';
+    const cmds = [
+      ['refresh-cards', 'refresh', {
+        callback: () => this.refreshCardsOf(this.app.workspace.getActiveViewOfType(MarkdownView)?.getViewData() ?? ''),
+      }],
+      ['toggle-line-card', 'toggleLine', { editorCheckCallback: (c, ed, info) => toggleLine(this, c, ed, info) }],
+      ['line-card-menu', 'lineMenu', { editorCheckCallback: (c, ed) => lineMenu(this, c, ed) }],
+    ];
+    this.commandLabels = cmds.map(([id, lbl, spec]) => [this.addCommand({ id, name: lang.T[lbl], ...spec }), lbl]);
     this.registerEditorExtension(editorExtension(this));
     this.registerMarkdownPostProcessor((el, ctx) => renderLinks(this, el, ctx));
-    on('editor-paste', (e, ed, info) => pasteLink(this, e, ed, info));
-    this.addSettingTab(this.settingTab = new TweetCardSettingTab(this.app, this));
-    on('window-open', (w, o) => {
-      const d = o?.document || w?.doc || w?.document;
-      if (!d) return;
-      applyStyle(d, this.settings);
-      listen(this, d);
-    });
-    on('window-close', (w, o) => {
-      const target = o || w?.win || w;
-      if (target) this.windowClosed(target);
-    });
-    for (const ev of ['identity:preferences', 'language:changed', 'identity:loaded', 'identity:changed', 'sync:team-settings']) {
-      on(`orbit-${ev}`, () => this.suiteChanged());
-    }
-    on('orbit-projects:changed', (d) => this.projectsChanged(d));
-    on('orbit-access:changed', () => this.refreshControls());
+    this.addSettingTab((this.settingTab = new TweetCardSettingTab(this.app, this)));
+    const events = [
+      ['editor-paste', (e, ed, info) => this.paste(e, ed, info)],
+      ['window-open', (w, o) => {
+        const d = o?.document || w?.doc || w?.document;
+        if (!d) return;
+        applyStyle(d, this.settings);
+        listen(this, d);
+      }],
+      ['window-close', (w, o) => {
+        const target = o || w?.win || w;
+        if (target) this.windowClosed(target);
+      }],
+      ['orbit-projects:changed', (d) => this.projectsChanged(d)],
+      ['orbit-access:changed', () => this.refreshControls()],
+      ...SUITE_EVENTS.map((ev) => [`orbit-${ev}`, () => this.suiteChanged()]),
+    ];
+    for (const [ev, fn] of events) this.registerEvent(this.app.workspace.on(ev, fn));
     this.api = { request: (input) => this.agentRequest(input) };
     this.applySettings();
-    this.restyle();
-    for (const d of this.documents()) listen(this, d);
+    for (const d of this.documents()) {
+      applyStyle(d, this.settings);
+      listen(this, d);
+    }
     this.ready = this.hydrate();
   }
 
-  async hydrate() {
-    const [saved, cache] = await Promise.all([this.readSettings(), this.readCacheFile()]);
-    if (this.unloaded) return;
-    this.settings = sanitizeSettings(saved.data.settings);
-    this.settingsUnreadable = saved.failed;
-    const legacy = cache.missing && saved.data.cache ? CardStore.migrate(saved.data.cache) : null;
-    this.store.hydrate(legacy || cache.saved);
-    this.projectsConnection = this.projectsConnected();
-    this.applySettings();
-    this.hydrated = true;
-    this.restyle();
-    if (legacy) void this.moveCache(saved.data);
-    else if (this.store.savedCount > this.store.limit) this.saveCache();
-    void this.probeManagedVault();
-    if (this.renderedBeforeReady) this.refreshViews('detect');
-    this.redrawSettings();
-  }
-
-  async readSettings() {
-    try {
-      return { data: (await this.loadData()) || {}, failed: false };
-    } catch (err) {
-      diagnose(this, 'warn', 'tweet-card.settings-read', undefined, { name: err?.name });
-      return { data: {}, failed: true };
-    }
-  }
+  paste(e, ed, info) { return pasteLink(this, e, ed, info); }
+  switchCard(host, on) { return switchCard(this, host, on); }
+  resizeCard(host, width) { return resizeCard(this, host, width); }
+  fetchable(url) { return fetchable(url); }
 
   cachePath() {
     return `${this.manifest.dir || `${this.app.vault.configDir}/plugins/${this.manifest.id}`}/cache.json`;
   }
 
-  async readCacheFile() {
-    const adapter = this.app.vault.adapter;
-    const path = this.cachePath();
+  diagnose(level, event, ms, data) {
+    const sink = this.app?.orbitDiagnostics;
+    if (!sink || !(Number(sink.version) >= 1) || typeof sink.push !== 'function') return;
+    const id = this.manifest?.id || 'orbit-tweet-card';
     try {
-      if (!(await adapter.exists(path))) return { saved: null, missing: true };
-      return { saved: JSON.parse(await adapter.read(path)), missing: false };
-    } catch (err) {
-      diagnose(this, 'warn', 'tweet-card.cache-read', undefined, { name: err?.name });
-      return { saved: null, missing: false };
+      if (this.diagnosticsAttached !== sink) {
+        sink.attach?.(id);
+        this.diagnosticsAttached = sink;
+      }
+      sink.push({ plugin: id, build: this.manifest?.version, level, event, ms, data });
+    } catch {
+      this.diagnosticsAttached = null;
     }
   }
 
-  async moveCache(data) {
-    try {
-      await this.writeCache();
-      const { cache: _cache, ...rest } = data;
-      await this.saveData(rest);
-    } catch (err) {
-      diagnose(this, 'warn', 'tweet-card.cache-move', undefined, { name: err?.name });
-    }
+  warn(event, err) {
+    this.diagnose('warn', event, undefined, { name: err?.name });
+  }
+
+  async hydrate() {
+    const adapter = this.app.vault.adapter;
+    const cacheFile = this.cachePath();
+    const readCache = async () => {
+      try {
+        return (await adapter.exists(cacheFile)) ? JSON.parse(await adapter.read(cacheFile)) : null;
+      } catch (err) {
+        this.warn('tweet-card.cache-read', err);
+        return null;
+      }
+    };
+    const [saved, cache] = await Promise.all([
+      this.loadData().then((d) => ({ data: d || {}, failed: false }), (err) => {
+        this.warn('tweet-card.settings-read', err);
+        return { data: {}, failed: true };
+      }),
+      readCache(),
+    ]);
+    if (this.unloaded) return;
+    this.settings = sanitizeSettings(saved.data.settings);
+    this.settingsUnreadable = saved.failed;
+    this.store.hydrate(cache);
+    this.projectsConnection = this.projectsConnected();
+    this.hydrated = true;
+    this.syncUi(this.renderedBeforeReady ? 'detect' : null);
+    if (this.store.savedCount > this.store.limit) this.saveCache();
+    void this.probeManagedVault();
+  }
+
+  syncUi(scope) {
+    this.applySettings();
+    this.restyle();
+    if (scope) this.refreshViews(scope);
+    this.redrawSettings();
   }
 
   writeCache() {
@@ -164,7 +144,7 @@ class TweetCardPlugin extends Plugin {
       try {
         await this.app.vault.adapter.write(this.cachePath(), this.store.serialize());
       } catch (err) {
-        diagnose(this, 'warn', 'tweet-card.cache-write', undefined, { name: err?.name });
+        this.warn('tweet-card.cache-write', err);
       }
     };
     return (this.writeChain = (this.writeChain || Promise.resolve()).then(run, run));
@@ -192,17 +172,12 @@ class TweetCardPlugin extends Plugin {
   }
 
   identityLanguage() {
-    try {
-      const l = this.app.plugins?.plugins?.['orbit-identity']?.api?.preferences?.()?.language;
-      return typeof l === 'string' && l ? (/^zh/i.test(l) ? 'zh' : 'en') : null;
-    } catch {
-      return null;
-    }
+    const l = tryGet(() => pluginApi(this.app, 'orbit-identity')?.preferences?.()?.language);
+    return typeof l === 'string' && l ? (/^zh/i.test(l) ? 'zh' : 'en') : null;
   }
 
   teamSettings() {
-    let info;
-    try { info = this.app.plugins?.plugins?.['orbit-sync']?.api?.teamSettings?.(this.manifest.id); } catch { return null; }
+    const info = tryGet(() => pluginApi(this.app, 'orbit-sync')?.teamSettings?.(this.manifest.id));
     if (!info?.managed) return null;
     const arr = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []);
     const loc = arr(info.local);
@@ -210,6 +185,10 @@ class TweetCardPlugin extends Plugin {
     const has = (l, k) => l.includes('settings') || l.includes(`settings.${k}`);
     const shared = Object.keys(DEFAULTS).filter((k) => (!ks || has(ks, k)) && !has(loc, k));
     return shared.length ? { shared, editable: info.editable !== false, maintainers: arr(info.maintainers) } : null;
+  }
+
+  redrawSettings() {
+    if (this.settingTab?.containerEl?.isConnected) this.settingTab.display();
   }
 
   suiteChanged() {
@@ -220,33 +199,30 @@ class TweetCardPlugin extends Plugin {
     this.redrawSettings();
   }
 
-  redrawSettings() {
-    if (this.settingTab?.containerEl?.isConnected) this.settingTab.display();
-  }
-
   async onExternalSettingsChange() {
     await this.ready;
     if (this.unloaded || !this.hydrated) return;
     let saved;
-    try { saved = await this.loadData(); } catch (err) { console.error('[Tweet Card] settings read failed', err); return; }
+    try {
+      saved = await this.loadData();
+    } catch (err) {
+      console.error('[Tweet Card] settings read failed', err);
+      return;
+    }
     const next = sanitizeSettings(saved?.settings);
     const changed = Object.keys(next).filter((k) => next[k] !== this.settings[k]);
     if (!changed.length) return;
     this.settings = next;
-    this.applySettings();
-    this.restyle();
-    this.refreshViews(changed.some((k) => DETECT_KEYS.includes(k)) ? 'detect' : 'content');
-    this.redrawSettings();
+    this.syncUi(changed.some((k) => DETECT_KEYS.includes(k)) ? 'detect' : 'content');
   }
 
   skips(path) {
     if (!this.settings.skipArchive || typeof path !== 'string' || !path) return false;
-    return path.split('/').some((p) => /^archive$/i.test(p)) || this.app.metadataCache?.isUserIgnored?.(path) === true;
+    return /(?:^|\/)archive(?:\/|$)/i.test(path) || this.app.metadataCache?.isUserIgnored?.(path) === true;
   }
 
   onunload() {
     this.unloaded = true;
-    this.unloading = true;
     if (this.heightTimer) {
       clearTimeout(this.heightTimer);
       this.heightTimer = null;
@@ -261,13 +237,9 @@ class TweetCardPlugin extends Plugin {
     }
     this.store?.dispose();
     for (const t of this.timers || []) clearTimeout(t);
-    this.timers?.clear();
     for (const o of this.nearObservers?.values() || []) o.disconnect();
-    this.nearObservers?.clear();
-    this.waiting?.clear();
-    this.hosts?.clear();
     for (const d of this.listening?.values() || []) d();
-    this.listening?.clear();
+    for (const col of [this.timers, this.nearObservers, this.waiting, this.hosts, this.listening]) col?.clear();
     for (const d of this.documents()) applyStyle(d, null);
     const sink = this.diagnosticsAttached;
     this.diagnosticsAttached = null;
@@ -277,9 +249,8 @@ class TweetCardPlugin extends Plugin {
   async probeManagedVault() {
     const adapter = this.app?.vault?.adapter;
     if (typeof adapter?.exists !== 'function') return;
-    for (const path of managedMarkers()) {
-      let found = false;
-      try { found = await adapter.exists(path); } catch {}
+    for (const p of managedMarkers()) {
+      const found = await adapter.exists(p).catch(() => false);
       if (this.unloaded) return;
       if (!found) continue;
       if (!this._managedVault) {
@@ -306,15 +277,12 @@ class TweetCardPlugin extends Plugin {
 
   reportFetch(ms, state, err, provider) {
     if (state === 'error') {
-      diagnose(this, 'warn', 'tweet-card.fetch-error', ms, {
-        provider,
-        name: err?.name,
-        message: REPORT_ERR.test(err?.message) ? err.message : undefined,
-      });
+      const message = REPORT_ERR.test(err?.message) ? err.message : undefined;
+      this.diagnose('warn', 'tweet-card.fetch-error', ms, { provider, name: err?.name, message });
     } else if (state === 'refused') {
-      diagnose(this, 'info', 'tweet-card.fetch-refused', ms, { provider });
+      this.diagnose('info', 'tweet-card.fetch-refused', ms, { provider });
     } else if (ms >= 3000) {
-      diagnose(this, 'perf', 'tweet-card.fetch', ms, { provider, state });
+      this.diagnose('perf', 'tweet-card.fetch', ms, { provider, state });
     }
   }
 
@@ -344,7 +312,9 @@ class TweetCardPlugin extends Plugin {
       card.onChange?.();
     };
     const kept = force && opts?.keep?.state === 'ok' ? opts.keep : null;
-    const known = force ? kept : (provider.local?.(ref, this.app) || this.store.peek(ref) || (this.offline ? { state: 'offline' } : null));
+    const known = force
+      ? kept
+      : (provider.local?.(ref, this.app) || this.store.peek(ref) || (this.offline ? { state: 'offline' } : null));
     if (kept) card.shown = kept;
     else show(known);
     if (!force && known && !known.stale) return;
@@ -355,8 +325,13 @@ class TweetCardPlugin extends Plugin {
       });
     };
     if (!where?.view) this.whenNear(host, load);
-    else if (where.settle && !force) this.later(load, 500);
-    else Promise.resolve().then(load);
+    else if (where.settle && !force) {
+      const t = setTimeout(() => {
+        this.timers.delete(t);
+        load();
+      }, 500);
+      this.timers.add(t);
+    } else Promise.resolve().then(load);
   }
 
   remount(host, opts) {
@@ -365,46 +340,29 @@ class TweetCardPlugin extends Plugin {
   }
 
   retry(host) {
-    const card = host.orbitCard;
-    if (!card) return;
-    this.store.failures.delete(card.ref.id);
+    if (!host.orbitCard) return;
+    this.store.failures.delete(host.orbitCard.ref.id);
     this.remount(host, { force: true });
   }
 
-  later(task, ms) {
-    const timer = setTimeout(() => {
-      this.timers.delete(timer);
-      task();
-    }, ms);
-    this.timers.add(timer);
-  }
-
   whenNear(host, load) {
-    const obs = this.nearObserversFor(host);
-    if (!obs.length) return load();
-    this.waiting.set(host, load);
-    for (const o of obs) o.observe(host);
-  }
-
-  nearObserversFor(host) {
     const win = host?.ownerDocument?.defaultView;
-    if (!win) return [];
-    let obs = this.nearObservers.get(win);
-    if (!obs && typeof win.IntersectionObserver === 'function') {
-      obs = new win.IntersectionObserver((es) => this.nearViewChanged(es), { rootMargin: NEAR_MARGIN, scrollMargin: NEAR_MARGIN });
+    let obs = win && this.nearObservers.get(win);
+    if (!obs && typeof win?.IntersectionObserver === 'function') {
+      obs = new win.IntersectionObserver((es) => {
+        for (const e of es) {
+          if (!e.isIntersecting) continue;
+          const fn = this.waiting.get(e.target);
+          obs.unobserve(e.target);
+          this.waiting.delete(e.target);
+          fn?.();
+        }
+      }, { rootMargin: NEAR_MARGIN, scrollMargin: NEAR_MARGIN });
       this.nearObservers.set(win, obs);
     }
-    return obs ? [obs] : [];
-  }
-
-  nearViewChanged(entries) {
-    for (const e of entries) {
-      if (!e.isIntersecting) continue;
-      const load = this.waiting.get(e.target);
-      for (const o of this.nearObservers.values()) o.unobserve(e.target);
-      this.waiting.delete(e.target);
-      load?.();
-    }
+    if (!obs) return load();
+    this.waiting.set(host, load);
+    obs.observe(host);
   }
 
   windowClosed(win) {
@@ -423,7 +381,7 @@ class TweetCardPlugin extends Plugin {
 
   writeCacheWhenIdle() {
     const win = typeof window !== 'undefined' ? window : null;
-    if (this.unloading || typeof win?.requestIdleCallback !== 'function') {
+    if (this.unloaded || typeof win?.requestIdleCallback !== 'function') {
       void this.writeCache();
       return;
     }
@@ -451,11 +409,12 @@ class TweetCardPlugin extends Plugin {
   }
 
   mountedHosts() {
-    const found = new Set();
+    const found = new Set([...this.hosts].filter((h) => h.orbitCard));
     for (const d of this.documents()) {
-      for (const h of d.querySelectorAll?.('.tweet-card-host') || []) if (h.orbitCard) found.add(h);
+      for (const h of d.querySelectorAll?.('.tweet-card-host') || []) {
+        if (h.orbitCard) found.add(h);
+      }
     }
-    for (const h of this.hosts) if (h.orbitCard) found.add(h);
     return [...found];
   }
 
@@ -484,7 +443,7 @@ class TweetCardPlugin extends Plugin {
   }
 
   projectsConnected() {
-    try { return this.app.plugins?.plugins?.['orbit-projects']?.api?.connected?.() === true; } catch { return false; }
+    return tryGet(() => pluginApi(this.app, 'orbit-projects')?.connected?.()) === true;
   }
 
   projectsChanged(detail) {
@@ -494,9 +453,10 @@ class TweetCardPlugin extends Plugin {
     const flipped = connected !== this.projectsConnection;
     this.projectsConnection = connected;
     if (reason === 'connection' || (!reason && flipped)) {
-      for (const id of [...this.store.failures.keys()]) if (id.startsWith('github:')) this.store.failures.delete(id);
-      this.refreshViews('content', 'github');
-      return;
+      for (const id of [...this.store.failures.keys()]) {
+        if (id.startsWith('github:')) this.store.failures.delete(id);
+      }
+      return this.refreshViews('content', 'github');
     }
     if (reason && !PROJECTS_REASONS.has(reason)) return;
     const keys = reason && Array.isArray(detail.keys) && detail.keys.length
@@ -512,9 +472,10 @@ class TweetCardPlugin extends Plugin {
 
   cardIdsOf(text) {
     const ids = new Set();
+    let resolve = null;
     for (const line of String(text).split('\n')) {
       const m = matchLinkLine(line, this.settings.namedLinks);
-      const ref = m && resolve(m.url, m.title === 'card');
+      const ref = m && (resolve ||= require('./registry').resolve)(m.url, m.title === 'card');
       if (ref) ids.add(ref.id);
     }
     return ids;
@@ -530,31 +491,31 @@ class TweetCardPlugin extends Plugin {
   }
 
   async agentRequest(input) {
-    if (!input || typeof input !== 'object' || Array.isArray(input) || typeof input.operation !== 'string') {
-      throw agentErr('Provide a request object with operation.', 'invalid');
-    }
+    const req = (ok, msg, code = 'invalid') => {
+      if (!ok) throw agentErr(msg, code);
+    };
+    req(input && typeof input === 'object' && !Array.isArray(input) && typeof input.operation === 'string', 'Provide a request object with operation.');
     const { CARDS_REQUEST_FIELDS } = require('./request-fields');
     const fields = Object.hasOwn(CARDS_REQUEST_FIELDS, input.operation) ? CARDS_REQUEST_FIELDS[input.operation] : null;
-    if (!fields) throw agentErr('Unknown operation.', 'UNKNOWN_OPERATION');
+    req(fields, 'Unknown operation.', 'UNKNOWN_OPERATION');
     const unknown = Object.keys(input).filter((k) => !fields.includes(k));
-    if (unknown.length) throw agentErr(`Unknown fields: ${unknown.join(', ')}.`, 'invalid');
-    if (typeof input.path !== 'string' || !/\.md$/i.test(input.path)) throw agentErr('Invalid Markdown path.', 'invalid');
+    req(!unknown.length, `Unknown fields: ${unknown.join(', ')}.`);
+    req(typeof input.path === 'string' && /\.md$/i.test(input.path), 'Invalid Markdown path.');
     await this.ready;
     if (input.operation === 'cards.refresh') {
       const file = this.app.vault.getAbstractFileByPath(input.path);
-      if (!file || !('extension' in file)) throw agentErr('No note at this path.', 'not-found');
+      req(file && 'extension' in file, 'No note at this path.', 'not-found');
       return { cards: this.refreshCardsOf(await this.app.vault.cachedRead(file)) };
     }
-    if (!Number.isInteger(input.line) || input.line < 1) throw agentErr('Invalid line.', 'invalid');
+    req(Number.isInteger(input.line) && input.line >= 1, 'Invalid line.');
     if (input.operation === 'cards.switch') {
-      if (typeof input.card !== 'boolean') throw agentErr('Invalid card flag.', 'invalid');
+      req(typeof input.card === 'boolean', 'Invalid card flag.');
       return { changed: await switchNoteLine(this, input.path, input.line, input.card) };
     }
     if (input.operation === 'cards.resize') {
-      if (input.width !== null && !(Number.isInteger(input.width) && input.width >= 100 && input.width <= 4000)) {
-        throw agentErr('Invalid width.', 'invalid');
-      }
-      return { changed: await resizeNoteLine(this, input.path, input.line, input.width) };
+      const w = input.width;
+      req(w === null || (Number.isInteger(w) && w >= 100 && w <= 4000), 'Invalid width.');
+      return { changed: await resizeNoteLine(this, input.path, input.line, w) };
     }
     throw agentErr('Unknown operation.', 'UNKNOWN_OPERATION');
   }
