@@ -23,7 +23,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 "use strict";
-const __ORBIT_SUITE_BUILD__ = "0.0.9+2026.12.04-dev.18";
+const __ORBIT_SUITE_BUILD__ = "0.0.9+2026.12.04-dev.19";
 const __orbitModules = {
 "orbit-notify/src/plugin.js": (module, exports) => {
 "use strict";
@@ -37,6 +37,7 @@ const { mayResend, mentionText } = __orbitUse("orbit-collab-core/activity.js");
 const { configurePermissions } = __orbitUse("orbit-collab-core/permissions.js");
 const { decisionState } = __orbitUse("orbit-core/collab/decisions-tally.js");
 const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
+const { useSidebarTabs, revealSideView } = __orbitUse("orbit-core/runtime/sidebar-tabs.js");
 const requestErrors = () => __orbitUse("orbit-core/runtime/request-errors.js");
 const { inStore, place, placeOf, recordFile, followLayout } = __orbitUse("orbit-collab-core/store-layout.js");
 const { teamConfigPath, rootNames } = __orbitUse("orbit-collab-core/vault-paths.js");
@@ -62,9 +63,11 @@ const { Lists } = __orbitUse("orbit-notify/src/todos.js");
 const { Navigation } = __orbitUse("orbit-notify/src/navigate.js");
 const { Releases } = __orbitUse("orbit-notify/src/releases.js");
 const noticesModule = () => __orbitUse("orbit-notify/src/notices.js");
+const agentBoardModule = () => __orbitUse("orbit-notify/src/agent-board.js");
 const { BulletinView, Bulletin, BULLETIN, bulletinState } = __orbitUse("orbit-notify/src/bulletin.js");
 const { Stats } = __orbitUse("orbit-notify/src/stats-data.js");
 const requestFields = () => __orbitUse("orbit-notify/src/request-fields.js");
+const identitiesModule = () => __orbitUse("orbit-core/collab/identities.js");
 
 const LOCAL_CATALOG = Object.freeze({
   "@All": "@\u6240\u6709\u4eba",
@@ -173,6 +176,7 @@ registerCatalogs([
   LOCAL_CATALOG,
 ]);
 const SNAPSHOT_MS = 30000;
+const ACCOUNT_RETENTION = Object.freeze({ default: 180, prefixes: Object.freeze({ "r:": 30, "b:": 30, "z:": 31, "ia:": 30, "ix:": 30 }) });
 const THREAD_CACHE_MAX = 200, THREAD_WARM_MAX = 40, THREAD_WARM_MS = 300, DOCUMENT_STATES_MS = 60000;
 const documentState = () => __orbitUse("orbit-core/collab/document-state.js");
 const NOTICE_REFERENCES = Object.freeze({ kind: "notice", category: "notifications", written: "person", follows: Object.freeze({
@@ -308,10 +312,11 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       report: (step, provider, error) => this.logger?.warn("notify.provider-failed", { step, provider, error: error?.message || "Error" }) });
     this.registerView(VIEW, leaf => new ReminderView(leaf, this));
     this.registerView(BULLETIN, leaf => new BulletinView(leaf, this));
+    useSidebarTabs(this, { defaultTab: VIEW });
     __orbitUse("orbit-collab-core/changes.js").registerChangesView(this);
     this.registerHoverLinkSource?.(VIEW, { display: t("Orbit notifications"), defaultMod: true });
     this.settingsTab = new NotifySettings(this.app, this); this.addSettingTab(this.settingsTab);
-    this.ribbon = this.addRibbonIcon("bell", RIBBON_TITLE, () => { void this.run(() => this.openInbox()); });
+    this.ribbon = this.addRibbonIcon("bell", RIBBON_TITLE, () => { void this.run(async () => revealSideView(this.app, await this.openInbox())); });
     this.labelRibbon();
     this.registerCommands();
     this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => {
@@ -330,7 +335,9 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       notices: () => this.noticeBoard(),
       openActivity: id => this.openActivity(this.provider()?.getActor?.(), id, this.provider()),
       openItem: id => this.openTarget(this.provider()?.getActor?.(), id, this.provider()),
-      postNotice: input => this.postNotice({ to: input?.to, title: input?.title, body: input?.body, paths: input?.paths, days: input?.days }),
+      postNotice: input => this.postNotice({ to: input?.to, with: input?.with, title: input?.title, body: input?.body, paths: input?.paths, days: input?.days, key: input?.key }),
+      postSystemNotice: input => this.postNotice({ to: input?.to, title: input?.title, body: input?.body, paths: input?.paths, days: input?.days, key: input?.key, system: true }),
+      identities: () => this.knownIdentities(),
       withdrawNotice: id => this.withdrawNotice(id),
       testBanner: () => this.sendTest(),
       provide: (id, provider) => this.provided.provide(id, provider), withdraw: id => this.provided.withdraw(id) });
@@ -713,7 +720,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     try { device = api?.deviceId?.() || null; } catch { device = null; }
     device ||= deviceIdOf(this.app);
     let store = null;
-    try { if (device) store = new AccountState(this.app, { login: actor, namespace: "notify", device, retentionDays: { default: 180, prefixes: { "r:": 30, "b:": 30, "z:": 31 } }, keep: ["feed:"],
+    try { if (device) store = new AccountState(this.app, { login: actor, namespace: "notify", device, retentionDays: ACCOUNT_RETENTION, keep: ["feed:"],
       forever: ["visit:"],
       onChange: () => { this.changed(); this.schedule({ feed: false }); }, onError: () => this.changed() }); }
     catch (error) { console.error("Orbit Notify account state", error); store = null; }
@@ -920,11 +927,26 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   async openCommentThread(actor, row, api, event = null) {
     const comments = this.commentsPluginApi();
-    if (typeof comments?.open !== "function") return this.openActivity(actor, row, api, event);
-    try { this.app.commands?.executeCommandById?.("orbit-comments:show-sidebar"); } catch {}
-    const result = await comments.open({ topicId: row.topicId, commentId: row.commentId });
+    if (typeof comments?.openThread !== "function" && typeof comments?.open !== "function") return this.openActivity(actor, row, api, event);
+    let result;
+    if (typeof comments.openThread === "function") result = await comments.openThread({ topicId: row.topicId, path: row.path || "", commentId: row.commentId || "" });
+    else {
+      try { this.app.commands?.executeCommandById?.("orbit-comments:show-sidebar"); } catch {}
+      result = await comments.open({ topicId: row.topicId, commentId: row.commentId });
+    }
     this.markActivity((row.rows || [row]).map(item => item.id), true);
     return result;
+  }
+  async resolveCommentThread(row, resolved) {
+    const api = this.commentsPluginApi();
+    if (typeof api?.resolve !== "function") throw new Error("Enable Orbit Comments to resolve.");
+    const thread = await api.thread(row.topicId);
+    if (!thread || thread.deleted) throw new Error("This comment is no longer available.");
+    let revision = null;
+    try { revision = this.provider()?.comments?.revision?.("document", thread.id) || null; } catch { revision = null; }
+    await api.resolve(thread.id, resolved, { expectedHeads: [...(thread.heads || [])], expectedTopicHeads: [...(revision?.expectedTopicHeads || thread.heads || [])],
+      ...(typeof revision?.expectedSourceHash === "string" ? { expectedSourceHash: revision.expectedSourceHash } : {}) });
+    if (resolved) this.markActivity((row.rows || [row]).map(item => item.id), true);
   }
   async openReviewRequest(id) {
     const { api, actor, rows } = await this.snapshot();
@@ -1470,6 +1492,10 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       case "notify.read": return this.markReadIds(input.ids, input.read !== false);
       case "notify.archive": return this.archiveIds(input.ids);
       case "notify.restore": return this.restoreIds(input.ids);
+      case "notify.board": return this.boardRequest(input);
+      case "notify.get": return this.getRequest(input);
+      case "notify.ack": return this.ackRequest(input);
+      case "notify.identities": return this.identitiesRequest(input);
     }
     throw requestErrors().requestRefusal(`Unknown Orbit Notify operation: ${input.operation}`, "UNKNOWN_OPERATION");
   }
@@ -1516,7 +1542,9 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (!this.delivery) throw requestErrors().requestRefusal("Notification state is unavailable. Review Orbit Notify before sending a notice.", "NOT_READY");
     const api = this.provider(), actor = api?.getActor();
     if (!actor || !this.current(actor, api)) throw requestErrors().requestRefusal(`No current Orbit identity: enable Orbit Identity with the operator's Git identity and resolve its diagnostics before ${input.operation}.`, "NOT_READY");
-    if (!review && input.agent === undefined) throw requestErrors().requestRefusal("agent is required: { harness, model } names the agent session that sends the notice.", "INVALID_ARGUMENT");
+    if (!review && input.agent === undefined) throw requestErrors().requestRefusal("agent is required: name the agent that sends the notice as { harness, model }, with or without co-senders.", "INVALID_ARGUMENT");
+    if (!review && input.agent !== undefined && !__orbitUse("orbit-core/collab/agent-identity.js").normalizeAgent(input.agent)) throw requestErrors().requestRefusal(__orbitUse("orbit-core/collab/agent-identity.js").INVALID_AGENT, "INVALID_ARGUMENT");
+    if (typeof input.key === "string" && input.key.startsWith("orbit:")) throw requestErrors().requestRefusal("Keys that start with orbit: belong to Orbit's own notices.", "INVALID_ARGUMENT");
     const summary = typeof input.summary === "string" ? input.summary.replace(/[\x00-\x1f\x7f-\x9f]/g, " ").trim() : "";
     if (review && (!summary || summary.length > 200)) throw requestErrors().requestRefusal("summary must be 1\u2013200 characters.", "INVALID_ARGUMENT");
     const list = (name, max) => {
@@ -1526,10 +1554,12 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     };
     const paths = list("paths", 1024), decisions = list("decisions", 256), tasks = list("tasks", 256);
     if (input.key !== undefined && (typeof input.key !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(input.key))) throw requestErrors().requestRefusal("key must be 1\u2013128 characters from A\u2013Z, a\u2013z, 0\u20139, '.', '_', ':' and '-'.", "INVALID_ARGUMENT");
-    if (input.to !== undefined && input.to !== "*" && !Array.isArray(input.to)) throw requestErrors().requestRefusal('to must be "*" for everyone or a list of member logins.', "INVALID_ARGUMENT");
+    if (input.to !== undefined && input.to !== "*" && !Array.isArray(input.to)) throw requestErrors().requestRefusal('to must be "*" for everyone or a list of identities: member logins, agents of members or patterns.', "INVALID_ARGUMENT");
     const to = input.to === undefined ? [actor] : input.to === "*" ? ["*"] : input.to;
+    const recipients = identitiesModule().parseIdentities(to);
+    if (!recipients) throw requestErrors().requestRefusal(identitiesModule().INVALID_IDENTITY, "INVALID_ARGUMENT");
     const members = new Set(memberList(api).map(member => member.id));
-    for (const login of to) if (login !== "*" && !members.has(login)) throw requestErrors().requestRefusal(`Not a member of the team: ${login}`, "INVALID_ARGUMENT");
+    for (const { login } of recipients) if (login !== "*" && !members.has(login)) throw requestErrors().requestRefusal(`Not a member of the team: ${login}`, "INVALID_ARGUMENT");
     if (review) {
       for (const path of paths) {
         try { const page = this.review(api, path); if (page && page.state !== "approved" && typeof api.reviews?.ensureDecision === "function") await api.reviews.ensureDecision(path); }
@@ -1538,15 +1568,17 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     }
     const key = input.key || (review ? `c-${digest(JSON.stringify([paths, decisions, tasks, summary])).slice(0, 32)}` : undefined);
     const body = typeof input.body === "string" && input.body.trim() ? input.body : summary;
-    const posted = await this.postNotice({ to, title: input.title, body, paths, tasks, decisions, key, days: input.days, agent: input.agent ?? null, byAgent: true });
-    const local = posted.notice.to.includes(actor) ? this.noticeRowOf(actor, posted.path, posted.notice) : null;
-    if (!local) return { notice: posted.notice.id, status: posted.duplicate ? "duplicate" : "posted" };
+    if (review && input.with !== undefined) throw requestErrors().requestRefusal("notify.review names no co-senders; use notify.notice.", "INVALID_ARGUMENT");
+    const posted = await this.postNotice({ to, with: input.with, title: input.title, body, paths, tasks, decisions, key, days: input.days, agent: input.agent ?? null, byAgent: true });
+    const local = this.noticeRowOf(actor, posted.path, posted.notice, posted.recipients || undefined);
+    const addressed = posted.recipients ? { recipients: posted.recipients.map(identity => identitiesModule().identityKey(identity)), ...(posted.senders?.length > 1 ? { senders: posted.senders.map(identity => identitiesModule().identityKey(identity)) } : {}) } : {};
+    if (!local) return { notice: posted.notice.id, status: posted.duplicate ? "duplicate" : "posted", ...addressed };
     const ingested = await this.delivery.ingest(actor, { rows: [local] }, api);
     if (ingested.status === "unavailable") throw requestErrors().requestRefusal("Identity changed while recording the notice.", "CONFLICT");
-    if (ingested.duplicates || posted.duplicate) return { id: local.id, notice: posted.notice.id, status: "duplicate" };
+    if (ingested.duplicates || posted.duplicate) return { id: local.id, notice: posted.notice.id, status: "duplicate", ...addressed };
     try { await this.refresh(); } catch {}
     const status = this.delivery.receipt(actor, local.id)?.status;
-    return { id: local.id, notice: posted.notice.id, status: ["submitted", "folded", "failed"].includes(status) ? status : this.delivery.state.enabled ? "pending" : "disabled" };
+    return { id: local.id, notice: posted.notice.id, status: ["submitted", "folded", "failed"].includes(status) ? status : this.delivery.state.enabled ? "pending" : "disabled", ...addressed };
   }
   async listRequest() {
     const { actor, api, rows } = await this.snapshot(), receipts = this.delivery?.state.actors[actor]?.receipts || {};
@@ -1578,12 +1610,16 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     releaseKitStyles(this);
   }
 };
-for (const name of ["invalidateNotices", "notices", "readNotices", "noticeOf", "noticeRowOf", "noticeOfAgentRow", "noticeRows", "noticeShown", "ingestNotices", "pruneNotices", "postNotice", "withdrawNotice", "noticeBoard", "noticeItemOf"]) {
+for (const name of ["invalidateNotices", "notices", "readNotices", "noticeRecipientsOf", "noticeSendersOf", "noticeOf", "noticeRowOf", "noticeOfAgentRow", "noticeRows", "noticeShown", "ingestNotices", "pruneNotices", "postNotice", "ensureFolders", "withdrawNotice", "noticeBoard", "noticeItemOf"]) {
   Object.defineProperty(module.exports.prototype, name, { configurable: true, writable: true, value(...args) { return noticesModule().Notices.prototype[name].apply(this, args); } });
+}
+for (const name of ["requestIdentity", "identityHash", "agentReadKey", "rememberIdentity", "boardContext", "boardEntries", "boardRequest", "getRequest", "threadOut", "ackRequest", "knownIdentities", "identitiesRequest"]) {
+  Object.defineProperty(module.exports.prototype, name, { configurable: true, writable: true, value(...args) { return agentBoardModule().AgentBoard.prototype[name].apply(this, args); } });
 }
 for (const part of [Lists, Navigation, Releases, Bulletin, Stats]) {
   for (const name of Object.getOwnPropertyNames(part.prototype)) if (name !== "constructor") Object.defineProperty(module.exports.prototype, name, Object.getOwnPropertyDescriptor(part.prototype, name));
 }
+module.exports.ACCOUNT_RETENTION = ACCOUNT_RETENTION;
 
 },
 "orbit-core/ui/floating.js": (module, exports) => {
@@ -2498,7 +2534,7 @@ module.exports = {
 module.exports = "@keyframes orbit-reveal-fade {\n  0%, 35% { background-color: color-mix(in srgb, var(--interactive-accent) 26%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--interactive-accent) 45%, transparent); }\n  100% { background-color: transparent; box-shadow: 0 0 0 2px transparent; }\n}\n.orbit-reveal-flash { animation: orbit-reveal-fade var(--orbit-reveal-ms, 1800ms) ease-out forwards; border-radius: var(--radius-s, 4px); }\n.cm-line.orbit-reveal-flash { border-radius: 0; }\n@keyframes orbit-change-fade {\n  0%, 40% { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .26); }\n  100% { background-color: transparent; }\n}\n.orbit-change-flash { animation: orbit-change-fade var(--orbit-reveal-ms, 6000ms) ease-out forwards; border-radius: 3px; }\n.cm-line.orbit-change-flash { border-radius: 0; box-shadow: inset 2px 0 0 rgba(var(--color-green-rgb, 8, 185, 78), .7); }\n.orbit-change-flash.is-word { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .34); animation-name: orbit-change-word; }\n@keyframes orbit-change-word {\n  0%, 50% { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .4); }\n  100% { background-color: transparent; }\n}\n@media (prefers-reduced-motion: reduce) {\n  .orbit-change-flash, .orbit-change-flash.is-word { animation: none; background-color: rgba(var(--color-green-rgb, 8, 185, 78), .22); }\n  .orbit-reveal-flash { animation: none; background-color: color-mix(in srgb, var(--interactive-accent) 20%, transparent); outline: 2px solid var(--interactive-accent); outline-offset: 1px; }\n  .cm-line.orbit-reveal-flash { outline: none; }\n}\n";
 },
 "orbit-core/styles/split-explorer.css": (module, exports) => {
-module.exports = ".split-explorer-label {\n  display: flex;\n  flex: 0 0 auto;\n  align-items: center;\n  gap: var(--size-4-1);\n  margin: 0 var(--size-4-2);\n  padding: var(--size-4-1) var(--size-4-2);\n  border-radius: var(--orbit-ui-radius-s, var(--radius-s));\n  color: var(--text-muted);\n  font-size: var(--font-ui-smaller);\n  font-weight: var(--font-semibold);\n  letter-spacing: 0.04em;\n  text-transform: uppercase;\n  user-select: none;\n}\n\n.split-explorer-label > * {\n  pointer-events: none;\n}\n\n.split-explorer-label-icon {\n  display: flex;\n  --icon-size: var(--icon-xs);\n  --icon-stroke: var(--icon-xs-stroke-width);\n}\n\n.split-explorer-label.is-drop-target {\n  background-color: var(--interactive-accent);\n  color: var(--text-on-accent);\n}\n\n.split-explorer-empty {\n  display: none;\n  flex: 0 0 auto;\n  padding: var(--size-4-2) var(--size-4-4);\n  color: var(--text-faint);\n  font-size: var(--font-ui-smaller);\n  line-height: var(--line-height-tight);\n}\n\n.split-explorer-is-empty > .split-explorer-empty {\n  display: block;\n}\n\n.split-explorer-unavailable {\n  padding: var(--size-4-4);\n  color: var(--text-muted);\n  font-size: var(--font-ui-small);\n}\n\n.split-explorer-rules {\n  flex-direction: column;\n  align-items: stretch;\n  gap: var(--size-4-2);\n}\n\n.split-explorer-rules .setting-item-control {\n  width: 100%;\n  flex-wrap: wrap;\n  justify-content: flex-start;\n}\n\n.split-explorer-rules textarea {\n  flex: 1 1 100%;\n  width: 100%;\n  min-height: 10em;\n  font-family: var(--font-monospace);\n  font-size: var(--font-ui-small);\n  white-space: pre;\n  overflow-x: auto;\n}\n\n.split-explorer-status {\n  width: 100%;\n  max-width: var(--setting-group-max-width);\n  margin: 0 auto var(--size-4-6);\n  padding: var(--size-4-3) var(--size-4-4);\n  border: var(--border-width) solid var(--background-modifier-border);\n  border-radius: var(--radius-l);\n  background-color: var(--background-secondary);\n}\n\n.split-explorer-status-head {\n  display: flex;\n  align-items: center;\n  gap: var(--size-4-2);\n  font-weight: var(--font-semibold);\n}\n\n.split-explorer-status-dot {\n  flex: none;\n  width: var(--size-4-2);\n  height: var(--size-4-2);\n  border-radius: 50%;\n  background-color: var(--text-faint);\n}\n\n.split-explorer-status-dot.is-on {\n  background-color: var(--color-green);\n}\n\n.split-explorer-stats {\n  display: flex;\n  flex-wrap: wrap;\n  gap: var(--size-4-2);\n  margin-top: var(--size-4-3);\n}\n\n.split-explorer-stat {\n  flex: 1 1 0;\n  min-width: 8em;\n  padding: var(--size-4-2) var(--size-4-3);\n  border-radius: var(--radius-m);\n  background-color: var(--background-primary);\n}\n\n.split-explorer-stat-value {\n  font-size: var(--font-ui-large);\n  font-weight: var(--font-semibold);\n  font-variant-numeric: tabular-nums;\n  line-height: var(--line-height-tight);\n}\n\n.split-explorer-stat-label,\n.split-explorer-small,\n.split-explorer-default {\n  color: var(--text-muted);\n  font-size: var(--font-ui-smaller);\n  line-height: var(--line-height-tight);\n}\n\n.split-explorer-status > .split-explorer-small {\n  margin-top: var(--size-4-3);\n}\n\n.split-explorer-small,\n.split-explorer-default {\n  margin-top: var(--size-4-1);\n}\n\n.split-explorer-core .setting-items {\n  border: var(--border-width) solid color-mix(in srgb, var(--interactive-accent) 45%, var(--background-modifier-border));\n  background-color: color-mix(in srgb, var(--interactive-accent) 4%, var(--setting-items-background));\n}\n\n.split-explorer-core .setting-item:not(.setting-item-heading) .setting-item-name {\n  font-size: calc(var(--font-ui-medium) * 1.1);\n  font-weight: var(--font-bold);\n}\n\n.split-explorer-core .setting-item:not(.setting-item-heading) .setting-item-description {\n  color: var(--text-normal);\n  font-size: var(--font-ui-small);\n  line-height: var(--line-height-normal);\n}\n\n.split-explorer-recent .setting-group,\n.split-explorer-recent + .setting-group {\n  margin-top: var(--size-4-6);\n}\n\n.split-explorer-footer {\n  width: 100%;\n  max-width: var(--setting-group-max-width);\n  margin: var(--size-4-6) auto 0;\n  border-top: var(--border-width) solid var(--background-modifier-border);\n}\n\n.split-explorer-footer .setting-item {\n  margin: 0;\n  padding: var(--size-4-3) var(--size-4-1) 0;\n  border: none;\n  background-color: transparent;\n}\n\n.split-explorer-footer .setting-item-name {\n  color: var(--text-muted);\n  font-size: var(--font-ui-small);\n}\n\n.split-explorer-text .setting-item-info {\n  width: 100%;\n}\n\n.split-explorer-text .setting-item-control:empty,\n.split-explorer-text .setting-item-name:empty {\n  display: none;\n}\n\n.split-explorer-help {\n  margin-top: var(--size-4-2);\n}\n\n.split-explorer-help summary {\n  cursor: pointer;\n  color: var(--text-accent);\n}\n\n.split-explorer-help table {\n  width: 100%;\n  margin-top: var(--size-4-2);\n  border-collapse: collapse;\n}\n\n.split-explorer-help td {\n  padding: var(--size-2-2) var(--size-4-2) var(--size-2-2) 0;\n  border-top: 1px solid var(--background-modifier-border);\n  vertical-align: top;\n}\n\n.split-explorer-help td:first-child {\n  white-space: nowrap;\n}\n\n.split-explorer-help code {\n  font-family: var(--font-monospace);\n  white-space: pre-wrap;\n}\n\n.split-explorer-rule-status {\n  flex: 1 1 auto;\n  text-align: start;\n  color: var(--text-muted);\n  font-size: var(--font-ui-smaller);\n}\n\n.split-explorer-warning {\n  color: var(--text-error);\n}\n\n.split-explorer-check-result {\n  margin-top: var(--size-4-1);\n  color: var(--text-normal);\n}\n\n.split-explorer-check-result:empty {\n  display: none;\n}\n\n.split-explorer-entry .setting-item-control {\n  flex-shrink: 0;\n}\n\n.split-explorer-history-modal {\n  width: min(760px, 90vw);\n}\n\n.split-explorer-history-list {\n  max-height: 60vh;\n  overflow-y: auto;\n}\n\n.split-explorer-notice-undo {\n  margin-inline-start: var(--size-4-2);\n  padding: 0 var(--size-4-2);\n  height: auto;\n  border-radius: var(--orbit-ui-radius-s, var(--radius-s));\n  font-size: var(--font-ui-small);\n}\n\n.split-explorer-row {\n  display: flex;\n  flex: 0 0 auto;\n  flex-wrap: nowrap;\n  align-items: center;\n  gap: var(--size-2-2);\n  min-width: 0;\n  overflow: hidden;\n  padding: var(--size-2-2) var(--size-4-2);\n}\n\n.split-explorer-row .split-explorer-switcher-wrap {\n  flex: 1 1 auto;\n  min-width: 0;\n  overflow: hidden;\n  display: flex;\n  align-items: center;\n  gap: 1px;\n  position: relative;\n}\n\n.split-explorer-row .split-explorer-switcher {\n  display: flex;\n  flex: 1 1 auto;\n  flex-wrap: nowrap;\n  align-items: center;\n  gap: 2px;\n  min-width: 0;\n  overflow-x: auto;\n  overflow-y: hidden;\n  scrollbar-width: none;\n}\n\n.split-explorer-row .split-explorer-switcher::-webkit-scrollbar {\n  display: none;\n}\n\n.split-explorer-row .split-explorer-switcher.has-overflow-left:not(.has-overflow-right) {\n  -webkit-mask-image: linear-gradient(to right, transparent, #000 12px);\n  mask-image: linear-gradient(to right, transparent, #000 12px);\n}\n\n.split-explorer-row .split-explorer-switcher.has-overflow-right:not(.has-overflow-left) {\n  -webkit-mask-image: linear-gradient(to left, transparent, #000 12px);\n  mask-image: linear-gradient(to left, transparent, #000 12px);\n}\n\n.split-explorer-row .split-explorer-switcher.has-overflow-left.has-overflow-right {\n  -webkit-mask-image: linear-gradient(to right, transparent, #000 12px, #000 calc(100% - 12px), transparent);\n  mask-image: linear-gradient(to right, transparent, #000 12px, #000 calc(100% - 12px), transparent);\n}\n\n.split-explorer-row .split-explorer-actions {\n  display: flex;\n  flex: 0 0 auto;\n  flex-wrap: nowrap;\n  align-items: center;\n  gap: 1px;\n  margin-inline-start: auto;\n  padding-inline-start: var(--size-2-2);\n  border-inline-start: var(--border-width) solid var(--background-modifier-border);\n}\n\n.split-explorer-row .clickable-icon {\n  flex: 0 0 auto;\n  width: 26px;\n  min-width: 26px;\n  height: 26px;\n  padding: 5px;\n  box-sizing: border-box;\n  --icon-size: var(--icon-s, 16px);\n  --icon-stroke: var(--icon-s-stroke-width, 1.75px);\n}\n\n.split-explorer-row .clickable-icon svg {\n  flex: 0 0 auto;\n  width: var(--icon-size, 16px);\n  height: var(--icon-size, 16px);\n}\n\n.split-explorer-row .split-explorer-action[data-count]:not([data-count=\"\"]),\n.split-explorer-row .split-explorer-review-button {\n  width: auto;\n  min-width: 26px;\n}\n\n.split-explorer-row .split-explorer-switcher-nav {\n  position: relative;\n  flex: 0 0 auto;\n  width: 22px;\n  min-width: 22px;\n  height: 26px;\n  padding: 3px;\n  color: var(--text-muted);\n  --icon-size: var(--icon-xs, 14px);\n}\n\n.split-explorer-row .split-explorer-switcher-nav > * {\n  pointer-events: none;\n}\n\n.split-explorer-row .split-explorer-switcher-nav.is-hidden {\n  display: none;\n}\n\n.split-explorer-row .split-explorer-switcher-nav.is-next[data-count]:not([data-count=\"\"])::after {\n  content: attr(data-count);\n  position: absolute;\n  top: 0;\n  inset-inline-end: 0;\n  min-width: 12px;\n  padding: 0 2px;\n  border-radius: 6px;\n  background-color: var(--background-modifier-border-hover);\n  color: var(--text-normal);\n  font-size: 9px;\n  line-height: 11px;\n  font-variant-numeric: tabular-nums;\n  text-align: center;\n  pointer-events: none;\n}\n\n.split-explorer-row .split-explorer-pane-mark {\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  color: var(--text-faint);\n  --icon-size: var(--icon-xs, 14px);\n  --icon-stroke: var(--icon-xs-stroke-width, 1.75px);\n}\n\n.split-explorer-pane > .nav-header > .nav-buttons-container {\n  display: none;\n}\n\n.split-explorer-pane-group > .workspace-tab-header-container {\n  display: none;\n}\n\n.split-explorer-switch {\n  position: relative;\n}\n\n.split-explorer-switch > * {\n  pointer-events: none;\n}\n\n.split-explorer-switch.is-active {\n  background-color: var(--background-modifier-active-hover);\n  color: var(--icon-color-active, var(--text-accent));\n}\n\n.split-explorer-switch.is-active::after {\n  content: \"\";\n  position: absolute;\n  inset-inline: 25%;\n  bottom: 0;\n  height: 2px;\n  border-radius: 1px;\n  background-color: var(--interactive-accent);\n}\n\n.split-explorer-switch.is-drop-target {\n  background-color: var(--interactive-accent);\n  color: var(--text-on-accent);\n}\n\n.split-explorer-mode-button.is-active {\n  background-color: var(--background-modifier-active-hover);\n  color: var(--icon-color-active, var(--text-accent));\n}\n\n.split-explorer-pane > .nav-header {\n  padding: 0;\n}\n\n.split-explorer-record,\n.split-explorer-audit {\n  --nav-item-color: var(--text-faint);\n}\n\n.split-explorer-record > .tree-item-self .tree-item-inner::after,\n.split-explorer-audit > .tree-item-self .tree-item-inner::after {\n  content: \"\u00b7\";\n  margin-inline-start: var(--size-2-2);\n  color: var(--text-faint);\n}\n\n.split-explorer-pane-folded {\n  flex: 0 0 var(--split-explorer-folded-height, 36px) !important;\n  height: var(--split-explorer-folded-height, 36px) !important;\n  min-height: var(--split-explorer-folded-height, 36px) !important;\n  max-height: var(--split-explorer-folded-height, 36px) !important;\n  overflow: hidden;\n}\n\n.split-explorer-pane-folded > .workspace-tab-container,\n.split-explorer-pane-folded .workspace-leaf,\n.split-explorer-pane-folded .workspace-leaf-content {\n  min-height: 0;\n}\n\n.split-explorer-pane-folded .nav-files-container,\n.split-explorer-pane-folded .split-explorer-empty,\n.split-explorer-pane-folded .nav-header {\n  display: none !important;\n}\n\n.split-explorer-pane-folded > .workspace-leaf-resize-handle,\n.workspace-tabs:has(+ .split-explorer-pane-folded) > .workspace-leaf-resize-handle {\n  display: none;\n}\n\n.split-explorer-pane-receiver {\n  flex-grow: var(--split-explorer-receiver-grow, 1) !important;\n}\n\n.workspace-leaf-resize-handle[data-action=\"resize-sections\"]:focus-visible {\n  outline: none;\n  background-color: var(--orbit-ui-focus-color);\n  border-color: var(--orbit-ui-focus-color);\n  box-shadow: var(--orbit-ui-focus-ring);\n}\n\n.split-explorer-pane-mark.is-active {\n  background-color: var(--background-modifier-active-hover);\n  color: var(--icon-color-active, var(--text-accent));\n}\n\nbody.split-explorer-unified .mod-left-split .split-explorer-unified-hidden {\n  display: none !important;\n}\n\nbody.split-explorer-unified .mod-left-split .split-explorer-unified-above > .workspace-leaf-resize-handle,\nbody.split-explorer-unified .mod-left-split .split-explorer-unified-hidden > .workspace-leaf-resize-handle,\nbody.split-explorer-unified .mod-left-split .workspace-tabs:has(+ .split-explorer-unified-hidden) > .workspace-leaf-resize-handle {\n  display: none;\n}\n\n.split-explorer-view-switch {\n  flex: 0 0 auto;\n}\n\n.split-explorer-view-switch.is-on .workspace-tab-header-inner-icon {\n  color: var(--icon-color-active, var(--text-accent));\n}\n\n.split-explorer-review-button {\n  position: relative;\n}\n\n.split-explorer-row .split-explorer-hidden {\n  display: none;\n}\n\n.split-explorer-review-button.is-empty:not(.is-active) {\n  opacity: 0.45;\n}\n\n.split-explorer-row .split-explorer-mode-button.is-disabled {\n  opacity: 0.35;\n  cursor: default;\n  background-color: transparent;\n}\n\n.split-explorer-review-button[data-count]:not([data-count=\"\"])::after {\n  content: attr(data-count);\n  position: absolute;\n  top: 0;\n  inset-inline-end: 0;\n  min-width: 12px;\n  padding: 0 2px;\n  border-radius: 6px;\n  background-color: var(--interactive-accent);\n  color: var(--text-on-accent);\n  font-size: 9px;\n  line-height: 12px;\n  font-variant-numeric: tabular-nums;\n  text-align: center;\n  pointer-events: none;\n}\n\n.split-explorer-reviewing > .nav-files-container,\n.split-explorer-reviewing > .nav-header {\n  display: none;\n}\n\n.split-explorer-review-list {\n  flex: 1 1 auto;\n  min-height: 0;\n  overflow-x: hidden;\n  overflow-y: auto;\n  padding: var(--size-4-1) var(--size-4-3) var(--size-4-6);\n}\n\n.split-explorer-review-list > .split-explorer-review-row {\n  align-items: center;\n  gap: var(--size-4-2);\n  padding-inline-start: var(--size-4-2);\n}\n\n.split-explorer-review-text {\n  display: flex;\n  flex: 1 1 auto;\n  flex-direction: column;\n  gap: 1px;\n  min-width: 0;\n}\n\n.split-explorer-review-text > * {\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.split-explorer-review-folder {\n  color: var(--text-faint);\n  font-size: var(--font-ui-smaller);\n}\n\n.split-explorer-review-row.is-active .split-explorer-review-folder {\n  color: var(--text-muted);\n}\n\n.split-explorer-review-steps {\n  display: flex;\n  flex: 0 0 auto;\n  align-items: center;\n  gap: 1px;\n}\n\n.split-explorer-review-step {\n  padding: var(--size-2-1) var(--size-2-2);\n  color: var(--text-faint);\n  --icon-size: var(--icon-xs);\n  --icon-stroke: var(--icon-xs-stroke-width);\n}\n\n.split-explorer-review-row:hover .split-explorer-review-step,\n.split-explorer-review-row.has-focus .split-explorer-review-step {\n  color: var(--icon-color);\n}\n\n.split-explorer-review-step:hover {\n  color: var(--icon-color-hover);\n}\n\n.split-explorer-review-step > * {\n  pointer-events: none;\n}\n\n.split-explorer-review-more {\n  height: 1px;\n}\n\n.split-explorer-label[hidden],\n.split-explorer-label-icon[hidden],\n.split-explorer-empty[hidden],\n.split-explorer-status-head[hidden],\n.split-explorer-stats[hidden],\n.split-explorer-row[hidden],\n.split-explorer-switcher-wrap[hidden],\n.split-explorer-switcher[hidden],\n.split-explorer-actions[hidden],\n.split-explorer-pane-mark[hidden],\n.split-explorer-review-text[hidden],\n.split-explorer-review-steps[hidden] {\n  display: none;\n}\n";
+module.exports = ".split-explorer-label {\n  display: flex;\n  flex: 0 0 auto;\n  align-items: center;\n  gap: var(--size-4-1);\n  margin: 0 var(--size-4-2);\n  padding: var(--size-4-1) var(--size-4-2);\n  border-radius: var(--orbit-ui-radius-s, var(--radius-s));\n  color: var(--text-muted);\n  font-size: var(--font-ui-smaller);\n  font-weight: var(--font-semibold);\n  letter-spacing: 0.04em;\n  text-transform: uppercase;\n  user-select: none;\n}\n\n.split-explorer-label > * {\n  pointer-events: none;\n}\n\n.split-explorer-label-icon {\n  display: flex;\n  --icon-size: var(--icon-xs);\n  --icon-stroke: var(--icon-xs-stroke-width);\n}\n\n.split-explorer-label.is-drop-target {\n  background-color: var(--interactive-accent);\n  color: var(--text-on-accent);\n}\n\n.split-explorer-empty {\n  display: none;\n  flex: 0 0 auto;\n  padding: var(--size-4-2) var(--size-4-4);\n  color: var(--text-faint);\n  font-size: var(--font-ui-smaller);\n  line-height: var(--line-height-tight);\n}\n\n.split-explorer-is-empty > .split-explorer-empty {\n  display: block;\n}\n\n.split-explorer-unavailable {\n  padding: var(--size-4-4);\n  color: var(--text-muted);\n  font-size: var(--font-ui-small);\n}\n\n.split-explorer-rules {\n  flex-direction: column;\n  align-items: stretch;\n  gap: var(--size-4-2);\n}\n\n.split-explorer-rules .setting-item-control {\n  width: 100%;\n  flex-wrap: wrap;\n  justify-content: flex-start;\n}\n\n.split-explorer-rules textarea {\n  flex: 1 1 100%;\n  width: 100%;\n  min-height: 10em;\n  font-family: var(--font-monospace);\n  font-size: var(--font-ui-small);\n  white-space: pre;\n  overflow-x: auto;\n}\n\n.split-explorer-status {\n  width: 100%;\n  max-width: var(--setting-group-max-width);\n  margin: 0 auto var(--size-4-6);\n  padding: var(--size-4-3) var(--size-4-4);\n  border: var(--border-width) solid var(--background-modifier-border);\n  border-radius: var(--radius-l);\n  background-color: var(--background-secondary);\n}\n\n.split-explorer-status-head {\n  display: flex;\n  align-items: center;\n  gap: var(--size-4-2);\n  font-weight: var(--font-semibold);\n}\n\n.split-explorer-status-dot {\n  flex: none;\n  width: var(--size-4-2);\n  height: var(--size-4-2);\n  border-radius: 50%;\n  background-color: var(--text-faint);\n}\n\n.split-explorer-status-dot.is-on {\n  background-color: var(--color-green);\n}\n\n.split-explorer-stats {\n  display: flex;\n  flex-wrap: wrap;\n  gap: var(--size-4-2);\n  margin-top: var(--size-4-3);\n}\n\n.split-explorer-stat {\n  flex: 1 1 0;\n  min-width: 8em;\n  padding: var(--size-4-2) var(--size-4-3);\n  border-radius: var(--radius-m);\n  background-color: var(--background-primary);\n}\n\n.split-explorer-stat-value {\n  font-size: var(--font-ui-large);\n  font-weight: var(--font-semibold);\n  font-variant-numeric: tabular-nums;\n  line-height: var(--line-height-tight);\n}\n\n.split-explorer-stat-label,\n.split-explorer-small,\n.split-explorer-default {\n  color: var(--text-muted);\n  font-size: var(--font-ui-smaller);\n  line-height: var(--line-height-tight);\n}\n\n.split-explorer-status > .split-explorer-small {\n  margin-top: var(--size-4-3);\n}\n\n.split-explorer-small,\n.split-explorer-default {\n  margin-top: var(--size-4-1);\n}\n\n.split-explorer-core .setting-items {\n  border: var(--border-width) solid color-mix(in srgb, var(--interactive-accent) 45%, var(--background-modifier-border));\n  background-color: color-mix(in srgb, var(--interactive-accent) 4%, var(--setting-items-background));\n}\n\n.split-explorer-core .setting-item:not(.setting-item-heading) .setting-item-name {\n  font-size: calc(var(--font-ui-medium) * 1.1);\n  font-weight: var(--font-bold);\n}\n\n.split-explorer-core .setting-item:not(.setting-item-heading) .setting-item-description {\n  color: var(--text-normal);\n  font-size: var(--font-ui-small);\n  line-height: var(--line-height-normal);\n}\n\n.split-explorer-recent .setting-group,\n.split-explorer-recent + .setting-group {\n  margin-top: var(--size-4-6);\n}\n\n.split-explorer-footer {\n  width: 100%;\n  max-width: var(--setting-group-max-width);\n  margin: var(--size-4-6) auto 0;\n  border-top: var(--border-width) solid var(--background-modifier-border);\n}\n\n.split-explorer-footer .setting-item {\n  margin: 0;\n  padding: var(--size-4-3) var(--size-4-1) 0;\n  border: none;\n  background-color: transparent;\n}\n\n.split-explorer-footer .setting-item-name {\n  color: var(--text-muted);\n  font-size: var(--font-ui-small);\n}\n\n.split-explorer-text .setting-item-info {\n  width: 100%;\n}\n\n.split-explorer-text .setting-item-control:empty,\n.split-explorer-text .setting-item-name:empty {\n  display: none;\n}\n\n.split-explorer-help {\n  margin-top: var(--size-4-2);\n}\n\n.split-explorer-help summary {\n  cursor: pointer;\n  color: var(--text-accent);\n}\n\n.split-explorer-help table {\n  width: 100%;\n  margin-top: var(--size-4-2);\n  border-collapse: collapse;\n}\n\n.split-explorer-help td {\n  padding: var(--size-2-2) var(--size-4-2) var(--size-2-2) 0;\n  border-top: 1px solid var(--background-modifier-border);\n  vertical-align: top;\n}\n\n.split-explorer-help td:first-child {\n  white-space: nowrap;\n}\n\n.split-explorer-help code {\n  font-family: var(--font-monospace);\n  white-space: pre-wrap;\n}\n\n.split-explorer-rule-status {\n  flex: 1 1 auto;\n  text-align: start;\n  color: var(--text-muted);\n  font-size: var(--font-ui-smaller);\n}\n\n.split-explorer-warning {\n  color: var(--text-error);\n}\n\n.split-explorer-check-result {\n  margin-top: var(--size-4-1);\n  color: var(--text-normal);\n}\n\n.split-explorer-check-result:empty {\n  display: none;\n}\n\n.split-explorer-entry .setting-item-control {\n  flex-shrink: 0;\n}\n\n.split-explorer-history-modal {\n  width: min(760px, 90vw);\n}\n\n.split-explorer-history-list {\n  max-height: 60vh;\n  overflow-y: auto;\n}\n\n.split-explorer-notice-undo {\n  margin-inline-start: var(--size-4-2);\n  padding: 0 var(--size-4-2);\n  height: auto;\n  border-radius: var(--orbit-ui-radius-s, var(--radius-s));\n  font-size: var(--font-ui-small);\n}\n\n.split-explorer-row {\n  display: flex;\n  flex: 0 0 auto;\n  flex-wrap: nowrap;\n  align-items: center;\n  gap: var(--size-2-2);\n  min-width: 0;\n  overflow: hidden;\n  padding: var(--size-2-2) var(--size-4-2);\n}\n\n.split-explorer-row .split-explorer-switcher-wrap {\n  flex: 1 1 auto;\n  min-width: 0;\n  margin-inline-start: calc(-1 * var(--size-4-2));\n  padding-inline-start: var(--size-4-2);\n  overflow: hidden;\n  display: flex;\n  align-items: center;\n  gap: 1px;\n  position: relative;\n}\n\n.split-explorer-row .split-explorer-switcher {\n  display: flex;\n  flex: 1 1 auto;\n  flex-wrap: nowrap;\n  align-items: center;\n  gap: 2px;\n  min-width: 0;\n  overflow-x: auto;\n  overflow-y: hidden;\n  scrollbar-width: none;\n}\n\n.split-explorer-row .split-explorer-switcher::-webkit-scrollbar {\n  display: none;\n}\n\n.split-explorer-row .split-explorer-switcher.has-overflow-left:not(.has-overflow-right) {\n  -webkit-mask-image: linear-gradient(to right, transparent, #000 12px);\n  mask-image: linear-gradient(to right, transparent, #000 12px);\n}\n\n.split-explorer-row .split-explorer-switcher.has-overflow-right:not(.has-overflow-left) {\n  -webkit-mask-image: linear-gradient(to left, transparent, #000 12px);\n  mask-image: linear-gradient(to left, transparent, #000 12px);\n}\n\n.split-explorer-row .split-explorer-switcher.has-overflow-left.has-overflow-right {\n  -webkit-mask-image: linear-gradient(to right, transparent, #000 12px, #000 calc(100% - 12px), transparent);\n  mask-image: linear-gradient(to right, transparent, #000 12px, #000 calc(100% - 12px), transparent);\n}\n\n.split-explorer-row .split-explorer-actions {\n  display: flex;\n  flex: 0 0 auto;\n  flex-wrap: nowrap;\n  align-items: center;\n  gap: 1px;\n  margin-inline-start: auto;\n  padding-inline-start: var(--size-2-2);\n  border-inline-start: var(--border-width) solid var(--background-modifier-border);\n}\n\n.split-explorer-row .clickable-icon {\n  flex: 0 0 auto;\n  width: 26px;\n  min-width: 26px;\n  height: 26px;\n  padding: 5px;\n  box-sizing: border-box;\n  --icon-size: var(--icon-s, 16px);\n  --icon-stroke: var(--icon-s-stroke-width, 1.75px);\n}\n\n.split-explorer-row .clickable-icon svg {\n  flex: 0 0 auto;\n  width: var(--icon-size, 16px);\n  height: var(--icon-size, 16px);\n}\n\n.split-explorer-row .split-explorer-action[data-count]:not([data-count=\"\"]),\n.split-explorer-row .split-explorer-review-button {\n  width: auto;\n  min-width: 26px;\n}\n\n.split-explorer-row .split-explorer-switcher-nav {\n  position: relative;\n  flex: 0 0 auto;\n  width: 22px;\n  min-width: 22px;\n  height: 26px;\n  padding: 3px;\n  color: var(--text-muted);\n  --icon-size: var(--icon-xs, 14px);\n}\n\n.split-explorer-row .split-explorer-switcher-nav > * {\n  pointer-events: none;\n}\n\n.split-explorer-row .split-explorer-switcher-nav.is-hidden {\n  display: none;\n}\n\n.split-explorer-row .split-explorer-switcher-nav.is-next[data-count]:not([data-count=\"\"])::after {\n  content: attr(data-count);\n  position: absolute;\n  top: 0;\n  inset-inline-end: 0;\n  min-width: 12px;\n  padding: 0 2px;\n  border-radius: 6px;\n  background-color: var(--background-modifier-border-hover);\n  color: var(--text-normal);\n  font-size: 9px;\n  line-height: 11px;\n  font-variant-numeric: tabular-nums;\n  text-align: center;\n  pointer-events: none;\n}\n\n.split-explorer-row .split-explorer-pane-mark {\n  position: relative;\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  color: var(--text-faint);\n  --icon-size: var(--icon-xs, 14px);\n  --icon-stroke: var(--icon-xs-stroke-width, 1.75px);\n  opacity: 0;\n  transition: opacity var(--orbit-ui-fast, 100ms) ease;\n}\n\n.split-explorer-row .split-explorer-pane-mark::after {\n  content: \"\";\n  position: absolute;\n  inset: 0 0 0 calc(-1 * var(--size-4-2));\n}\n\n.split-explorer-row .split-explorer-pane-mark:hover,\n.split-explorer-row .split-explorer-pane-mark:focus-visible,\n.split-explorer-row .split-explorer-pane-mark.is-active,\n.split-explorer-row .split-explorer-pane-mark[aria-expanded=\"false\"] {\n  opacity: 1;\n}\n\n@media (hover: none) {\n  .split-explorer-row .split-explorer-pane-mark { opacity: 1; }\n}\n\n@media (prefers-reduced-motion: reduce) {\n  .split-explorer-row .split-explorer-pane-mark { transition: none; }\n}\n\n.split-explorer-pane > .nav-header > .nav-buttons-container {\n  display: none;\n}\n\n.split-explorer-pane-group > .workspace-tab-header-container {\n  display: none;\n}\n\n.split-explorer-switch {\n  position: relative;\n}\n\n.split-explorer-switch > * {\n  pointer-events: none;\n}\n\n.split-explorer-switch.is-active {\n  background-color: var(--background-modifier-active-hover);\n  color: var(--icon-color-active, var(--text-accent));\n}\n\n.split-explorer-switch.is-active::after {\n  content: \"\";\n  position: absolute;\n  inset-inline: 25%;\n  bottom: 0;\n  height: 2px;\n  border-radius: 1px;\n  background-color: var(--interactive-accent);\n}\n\n.split-explorer-switch.is-drop-target {\n  background-color: var(--interactive-accent);\n  color: var(--text-on-accent);\n}\n\n.split-explorer-mode-button.is-active {\n  background-color: var(--background-modifier-active-hover);\n  color: var(--icon-color-active, var(--text-accent));\n}\n\n.split-explorer-pane > .nav-header {\n  padding: 0;\n}\n\n.split-explorer-record,\n.split-explorer-audit {\n  --nav-item-color: var(--text-faint);\n}\n\n.split-explorer-record > .tree-item-self .tree-item-inner::after,\n.split-explorer-audit > .tree-item-self .tree-item-inner::after {\n  content: \"\u00b7\";\n  margin-inline-start: var(--size-2-2);\n  color: var(--text-faint);\n}\n\n.split-explorer-pane-folded {\n  flex: 0 0 var(--split-explorer-folded-height, 36px) !important;\n  height: var(--split-explorer-folded-height, 36px) !important;\n  min-height: var(--split-explorer-folded-height, 36px) !important;\n  max-height: var(--split-explorer-folded-height, 36px) !important;\n  overflow: hidden;\n}\n\n.split-explorer-pane-folded > .workspace-tab-container,\n.split-explorer-pane-folded .workspace-leaf,\n.split-explorer-pane-folded .workspace-leaf-content {\n  min-height: 0;\n}\n\n.split-explorer-pane-folded .nav-files-container,\n.split-explorer-pane-folded .split-explorer-empty,\n.split-explorer-pane-folded .nav-header {\n  display: none !important;\n}\n\n.split-explorer-pane-folded > .workspace-leaf-resize-handle,\n.workspace-tabs:has(+ .split-explorer-pane-folded) > .workspace-leaf-resize-handle {\n  display: none;\n}\n\n.split-explorer-pane-receiver {\n  flex-grow: var(--split-explorer-receiver-grow, 1) !important;\n}\n\n.workspace-leaf-resize-handle[data-action=\"resize-sections\"]:focus-visible {\n  outline: none;\n  background-color: var(--orbit-ui-focus-color);\n  border-color: var(--orbit-ui-focus-color);\n  box-shadow: var(--orbit-ui-focus-ring);\n}\n\n.split-explorer-pane-mark.is-active {\n  background-color: var(--background-modifier-active-hover);\n  color: var(--icon-color-active, var(--text-accent));\n}\n\nbody.split-explorer-unified .mod-left-split .split-explorer-unified-hidden {\n  display: none !important;\n}\n\nbody.split-explorer-unified .mod-left-split .split-explorer-unified-above > .workspace-leaf-resize-handle,\nbody.split-explorer-unified .mod-left-split .split-explorer-unified-hidden > .workspace-leaf-resize-handle,\nbody.split-explorer-unified .mod-left-split .workspace-tabs:has(+ .split-explorer-unified-hidden) > .workspace-leaf-resize-handle {\n  display: none;\n}\n\n.split-explorer-view-switch {\n  flex: 0 0 auto;\n}\n\n.split-explorer-view-switch.is-on .workspace-tab-header-inner-icon {\n  color: var(--icon-color-active, var(--text-accent));\n}\n\n.split-explorer-review-button {\n  position: relative;\n}\n\n.split-explorer-row .split-explorer-hidden {\n  display: none;\n}\n\n.split-explorer-review-button.is-empty:not(.is-active) {\n  opacity: 0.45;\n}\n\n.split-explorer-row .split-explorer-mode-button.is-disabled {\n  opacity: 0.35;\n  cursor: default;\n  background-color: transparent;\n}\n\n.split-explorer-review-button[data-count]:not([data-count=\"\"])::after {\n  content: attr(data-count);\n  position: absolute;\n  top: 0;\n  inset-inline-end: 0;\n  min-width: 12px;\n  padding: 0 2px;\n  border-radius: 6px;\n  background-color: var(--interactive-accent);\n  color: var(--text-on-accent);\n  font-size: 9px;\n  line-height: 12px;\n  font-variant-numeric: tabular-nums;\n  text-align: center;\n  pointer-events: none;\n}\n\n.split-explorer-reviewing > .nav-files-container,\n.split-explorer-reviewing > .nav-header {\n  display: none;\n}\n\n.split-explorer-review-list {\n  flex: 1 1 auto;\n  min-height: 0;\n  overflow-x: hidden;\n  overflow-y: auto;\n  padding: var(--size-4-1) var(--size-4-3) var(--size-4-6);\n}\n\n.split-explorer-review-list > .split-explorer-review-row {\n  align-items: center;\n  gap: var(--size-4-2);\n  padding-inline-start: var(--size-4-2);\n}\n\n.split-explorer-review-text {\n  display: flex;\n  flex: 1 1 auto;\n  flex-direction: column;\n  gap: 1px;\n  min-width: 0;\n}\n\n.split-explorer-review-text > * {\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.split-explorer-review-folder {\n  color: var(--text-faint);\n  font-size: var(--font-ui-smaller);\n}\n\n.split-explorer-review-row.is-active .split-explorer-review-folder {\n  color: var(--text-muted);\n}\n\n.split-explorer-review-steps {\n  display: flex;\n  flex: 0 0 auto;\n  align-items: center;\n  gap: 1px;\n}\n\n.split-explorer-review-step {\n  padding: var(--size-2-1) var(--size-2-2);\n  color: var(--text-faint);\n  --icon-size: var(--icon-xs);\n  --icon-stroke: var(--icon-xs-stroke-width);\n}\n\n.split-explorer-review-row:hover .split-explorer-review-step,\n.split-explorer-review-row.has-focus .split-explorer-review-step {\n  color: var(--icon-color);\n}\n\n.split-explorer-review-step:hover {\n  color: var(--icon-color-hover);\n}\n\n.split-explorer-review-step > * {\n  pointer-events: none;\n}\n\n.split-explorer-review-more {\n  height: 1px;\n}\n\n.split-explorer-label[hidden],\n.split-explorer-label-icon[hidden],\n.split-explorer-empty[hidden],\n.split-explorer-status-head[hidden],\n.split-explorer-stats[hidden],\n.split-explorer-row[hidden],\n.split-explorer-switcher-wrap[hidden],\n.split-explorer-switcher[hidden],\n.split-explorer-actions[hidden],\n.split-explorer-pane-mark[hidden],\n.split-explorer-review-text[hidden],\n.split-explorer-review-steps[hidden] {\n  display: none;\n}\n";
 },
 "orbit-core/styles/timeline.css": (module, exports) => {
 module.exports = "body ol.orbit-ui-timeline {\n  --orbit-ui-entry-surface: var(--background-primary);\n  position: relative;\n  display: flex;\n  flex-direction: column;\n  gap: var(--orbit-ui-space-7, 16px);\n  min-width: 0;\n  margin: 0;\n  padding: 0;\n  list-style: none;\n}\n.workspace-split:is(.mod-left-split, .mod-right-split) ol.orbit-ui-timeline { --orbit-ui-entry-surface: var(--background-secondary); }\nol.orbit-ui-timeline::before {\n  content: \"\";\n  position: absolute;\n  inset-block: var(--orbit-ui-space-6, 12px);\n  inset-inline-start: calc(var(--orbit-ui-avatar) / 2 - .5px);\n  width: 1px;\n  background-color: var(--orbit-ui-border);\n  pointer-events: none;\n}\nol.orbit-ui-timeline > li.orbit-ui-entry {\n  position: relative;\n  display: grid;\n  grid-template-columns: var(--orbit-ui-avatar) minmax(0, 1fr);\n  column-gap: var(--orbit-ui-space-4, 8px);\n  align-items: start;\n  min-width: 0;\n  margin: 0;\n  padding: 0;\n  list-style: none;\n}\n.orbit-ui-entry-lead {\n  position: relative;\n  z-index: 1;\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  min-width: 0;\n  min-height: var(--orbit-ui-avatar-l, 24px);\n}\n.orbit-ui-entry-main { display: flex; flex-direction: column; gap: var(--orbit-ui-space-1, 2px); min-width: 0; }\n.orbit-ui-entry-head { display: flex; align-items: center; gap: var(--orbit-ui-space-3, 6px); min-width: 0; min-height: var(--orbit-ui-avatar-l, 24px); }\n.orbit-ui-entry-name {\n  flex: 0 1 auto;\n  min-width: 0;\n  overflow: hidden;\n  color: var(--text-normal);\n  font: var(--orbit-ui-weight-strong, 600) var(--orbit-ui-text-m, 13px) / 1.3 var(--font-interface);\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.orbit-ui-entry-name:empty { display: none; }\n.orbit-ui-meta.orbit-ui-entry-meta { flex: 0 1 auto; flex-wrap: nowrap; min-width: 0; overflow: hidden; white-space: nowrap; }\n.orbit-ui-entry-actions { display: inline-flex; flex: none; align-items: center; gap: var(--orbit-ui-space-1, 2px); margin-inline-start: auto; }\nbody li.orbit-ui-entry:is(:hover, :focus-within) .orbit-ui-entry-actions > .orbit-ui-action-bar[data-reveal=\"hover\"] { opacity: 1; }\n.orbit-ui-entry-body { min-width: 0; }\n.orbit-ui-entry-text { white-space: pre-wrap; }\nol.orbit-ui-timeline > li.orbit-ui-entry > .orbit-ui-mark-failed { grid-column: 2; padding-block-start: var(--orbit-ui-space-1, 2px); }\n.orbit-ui-entry-body > .orbit-ui-diff { margin-block: var(--orbit-ui-space-2, 4px); border: var(--orbit-ui-hairline); border-radius: var(--orbit-ui-radius-s); overflow: hidden; }\nol.orbit-ui-timeline > li.orbit-ui-entry.is-event { align-items: center; }\nol.orbit-ui-timeline > li.orbit-ui-entry.is-event > .orbit-ui-entry-lead { min-height: var(--orbit-ui-icon-m, 16px); }\nol.orbit-ui-timeline > li.orbit-ui-entry.is-event > .orbit-ui-entry-lead > * {\n  border-radius: 50%;\n  background-color: var(--orbit-ui-entry-surface);\n  box-shadow: 0 0 0 3px var(--orbit-ui-entry-surface);\n}\nli.orbit-ui-entry.is-event .orbit-ui-entry-head { min-height: var(--orbit-ui-icon-m, 16px); }\nli.orbit-ui-entry.is-event .orbit-ui-entry-name { color: var(--text-muted); font-weight: normal; font-size: var(--orbit-ui-text-s, 12px); white-space: normal; }\nli.orbit-ui-entry.is-event .orbit-ui-entry-body { color: var(--text-muted); font-size: var(--orbit-ui-text-s, 12px); }\n.orbit-ui-composer { display: flex; flex-direction: column; gap: var(--orbit-ui-space-3, 6px); min-width: 0; }\n.orbit-ui-composer-foot { display: flex; align-items: center; gap: var(--orbit-ui-space-4, 8px); min-width: 0; min-height: var(--orbit-ui-control); }\n.orbit-ui-composer-lead { display: inline-flex; flex: none; align-items: center; }\n.orbit-ui-composer-note { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--text-muted); font-size: var(--orbit-ui-text-s, 12px); text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-composer-spacer { flex: 1 1 auto; }\n.orbit-ui-composer-foot > .orbit-ui-btn-group, body .orbit-ui-composer-foot > button.orbit-ui-btn { flex: none; }\n:is(.orbit-ui-entry-lead, .orbit-ui-entry-main, .orbit-ui-entry-head, .orbit-ui-entry-actions, .orbit-ui-entry-body, .orbit-ui-composer, .orbit-ui-composer-foot, .orbit-ui-composer-lead)[hidden], .orbit-ui-meta.orbit-ui-entry-meta[hidden], ol.orbit-ui-timeline[hidden], ol.orbit-ui-timeline > li.orbit-ui-entry[hidden] { display: none; }\n";
@@ -2531,10 +2567,10 @@ module.exports = "body {\n  --orbit-ui-widget-min: 164px;\n  --orbit-ui-widget-r
 module.exports = ".orbit-ui-card-lead { display: inline-flex; flex: none; align-items: center; min-height: 20px; }\n.orbit-ui-card.mod-compact { padding: calc(var(--orbit-ui-space-4) - 1px); }\n.orbit-ui-card.mod-compact > .orbit-ui-card-header { gap: var(--orbit-ui-space-4); }\n.orbit-ui-card.mod-compact .orbit-ui-card-title { font-size: var(--orbit-ui-text-m); }\n.orbit-ui-card.mod-compact > .orbit-ui-card-body { margin-top: var(--orbit-ui-space-2); }\n.orbit-ui-card.is-toned[data-tone=\"accent\"] { --orbit-ui-card-bar: var(--interactive-accent); }\n.orbit-ui-card.is-toned[data-tone=\"gray\"] { --orbit-ui-card-bar: var(--text-faint); }\n.orbit-ui-card.is-toned[data-tone=\"blue\"] { --orbit-ui-card-bar: rgb(var(--color-blue-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"cyan\"] { --orbit-ui-card-bar: rgb(var(--color-cyan-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"green\"] { --orbit-ui-card-bar: rgb(var(--color-green-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"yellow\"] { --orbit-ui-card-bar: rgb(var(--color-yellow-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"orange\"] { --orbit-ui-card-bar: rgb(var(--color-orange-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"red\"] { --orbit-ui-card-bar: rgb(var(--color-red-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"purple\"] { --orbit-ui-card-bar: rgb(var(--color-purple-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"pink\"] { --orbit-ui-card-bar: rgb(var(--color-pink-rgb)); }\n.orbit-ui-card.is-toned[data-tone]::before {\n  content: \"\"; position: absolute; inset-block: var(--orbit-ui-space-5); inset-inline-start: -1px; width: 3px;\n  border-radius: 0 3px 3px 0; background-color: var(--orbit-ui-card-bar);\n}\n.orbit-ui-card.is-action { cursor: pointer; }\n.orbit-ui-card.is-action:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; }\n\n.modal.orbit-ui-modal .orbit-ui-dialog-title {\n  margin: 0; color: var(--text-normal); font: var(--orbit-ui-weight-title) var(--orbit-ui-text-2xl) / 1.3 var(--font-interface);\n  letter-spacing: -.01em; overflow-wrap: anywhere;\n}\n.modal.orbit-ui-modal.mod-narrow .orbit-ui-dialog-title { font-size: var(--orbit-ui-text-xl); }\n.modal.orbit-ui-modal .orbit-ui-dialog-lead { margin: 0; color: var(--text-muted); font-size: var(--orbit-ui-text-m); line-height: 1.5; }\n.orbit-ui-dialog-body { display: flex; flex-direction: column; min-width: 0; }\n.orbit-ui-dialog-status { margin-top: var(--orbit-ui-space-7); }\n.orbit-ui-dialog-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--orbit-ui-space-4); min-width: 0; }\n\n.orbit-ui-props > [hidden] { display: none; }\n.orbit-ui-field > .orbit-ui-field-help.is-error { color: var(--text-error); }\n.orbit-ui-field [aria-invalid=\"true\"]:not(:focus) { border-color: rgba(var(--color-red-rgb), .6); }\n.orbit-ui-form-grid.mod-columns { grid-template-columns: repeat(var(--orbit-ui-form-columns), minmax(0, 1fr)); }\n\n.orbit-ui-section-note {\n  min-width: 0; overflow: hidden; color: var(--text-muted); font: 400 var(--orbit-ui-meta-size) / 1.3 var(--font-interface);\n  text-overflow: ellipsis; white-space: nowrap;\n}\n.orbit-ui-section-body { min-width: 0; }\ndetails.orbit-ui-section.is-unfolding[open] > .orbit-ui-section-body { animation: orbit-ui-unfold var(--orbit-ui-fast) var(--orbit-ui-ease); }\n@keyframes orbit-ui-unfold { from { opacity: 0; transform: translateY(-4px); } }\n\n.orbit-ui-meta > .has-sep::after { content: \"\\2060\u00b7\"; margin-inline-start: var(--orbit-ui-space-4); color: var(--text-faint); font-style: normal; font-weight: 400; }\n.orbit-ui-meta > .has-sep.is-box { position: relative; margin-inline-end: calc(var(--orbit-ui-space-4) + var(--orbit-ui-meta-size) * .3); }\n.orbit-ui-meta > .has-sep.is-box::after {\n  position: absolute; top: 50%; inset-inline-start: 100%; transform: translateY(-50%);\n  font: 400 var(--orbit-ui-meta-size) / 1 var(--font-interface); letter-spacing: normal;\n}\n\n.orbit-ui-clamped { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }\n.orbit-ui-clamped > .orbit-ui-clamp { align-self: stretch; min-width: 0; }\n.orbit-ui-clamp.mod-lines { --orbit-ui-clamp-height: calc(var(--orbit-ui-clamp-lines) * 1lh); }\n.orbit-ui-clamp-ruler {\n  position: absolute; top: 0; inset-inline-start: 0; width: 0; height: var(--orbit-ui-clamp-height, 13.5em);\n  visibility: hidden; pointer-events: none;\n}\n\n.orbit-ui-list-wrap { display: flex; flex-direction: column; min-width: 0; }\n.orbit-ui-list-wrap > .orbit-ui-list-empty { padding-inline: 0; }\n.orbit-ui-list-error { margin: var(--orbit-ui-space-2) 0 0; color: var(--text-error); font-size: var(--orbit-ui-text-s); line-height: 1.4; }\n.orbit-ui-list-trail { display: inline-flex; flex: none; align-items: center; gap: var(--orbit-ui-space-1); }\n.orbit-ui-list .orbit-ui-list-grip:not(.is-placeholder) { touch-action: none; }\n.orbit-ui-list.is-sorting { cursor: grabbing; -webkit-user-select: none; user-select: none; }\n.orbit-ui-list > .orbit-ui-list-row.is-lifted {\n  position: relative; z-index: var(--orbit-ui-z-float); background-color: var(--orbit-ui-surface); box-shadow: var(--orbit-ui-elevation-2);\n  cursor: grabbing; will-change: transform;\n}\n.orbit-ui-list > .orbit-ui-drop-line { top: 0; will-change: transform; }\n.orbit-ui-list > .orbit-ui-drop-line[hidden] { display: none; }\n\n.orbit-ui-pane-bar { display: flex; flex: none; align-items: center; gap: var(--orbit-ui-space-2); min-width: 0; }\nbody .orbit-ui-pane-bar > button.orbit-ui-pane-header {\n  flex: 1 1 auto; justify-content: flex-start; width: auto; height: auto; min-width: 0; margin: 0;\n  padding: var(--orbit-ui-space-2) var(--orbit-ui-space-4) var(--orbit-ui-space-2) 0; border: 0; border-radius: var(--orbit-ui-radius-s);\n  background-color: transparent; box-shadow: none; color: var(--text-muted); font: 600 var(--orbit-ui-text-s) / 1.3 var(--font-interface);\n  letter-spacing: .02em; text-align: start; cursor: pointer; transition: color var(--orbit-ui-feedback) ease;\n}\nbody .orbit-ui-pane-bar > button.orbit-ui-pane-header:hover { background-color: transparent; color: var(--text-normal); }\nbody .orbit-ui-pane-bar > button.orbit-ui-pane-header:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -2px; box-shadow: none; }\nbody .orbit-ui-pane-bar > button.orbit-ui-pane-header[aria-disabled=\"true\"] { cursor: default; opacity: .55; }\nbody .orbit-ui-pane-bar > button.orbit-ui-pane-header[aria-disabled=\"true\"]:hover { color: var(--text-muted); }\n.orbit-ui-pane-header > .orbit-ui-pane-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-pane-actions { display: inline-flex; flex: none; align-items: center; gap: var(--orbit-ui-space-1); }\n.orbit-ui-pane-actions:empty { display: none; }\n.orbit-ui-panes > .orbit-ui-pane-divider:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -3px; }\n\n.orbit-ui-split { display: flex; min-width: 0; min-height: 0; height: 100%; }\n.orbit-ui-split-list { flex: none; width: var(--orbit-ui-split-width, 320px); min-width: 0; min-height: 0; overflow: auto; }\n.orbit-ui-split-detail { flex: 1 1 0; min-width: 0; min-height: 0; overflow: auto; }\n.orbit-ui-split-divider {\n  position: relative; z-index: var(--orbit-ui-z-sticky); flex: none; width: 9px; margin-inline: -4px; cursor: col-resize; touch-action: none;\n}\n.orbit-ui-split-divider::after {\n  content: \"\"; position: absolute; inset-block: 0; inset-inline-start: 4px; width: 1px; background-color: var(--orbit-ui-border);\n  transition: background-color var(--orbit-ui-feedback) ease;\n}\n.orbit-ui-split-divider:hover::after, .orbit-ui-split-divider.is-dragging::after { background-color: var(--interactive-accent); }\n.orbit-ui-split-divider:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -3px; }\n.orbit-ui-split.is-resizing { cursor: col-resize; -webkit-user-select: none; user-select: none; }\n.orbit-ui-split.is-resizing > :is(.orbit-ui-split-list, .orbit-ui-split-detail) { pointer-events: none; }\n.orbit-ui-split:not([data-mode=\"split\"]) > .orbit-ui-split-divider { display: none; }\n.orbit-ui-split[data-mode=\"list\"] > .orbit-ui-split-detail, .orbit-ui-split[data-mode=\"detail\"] > .orbit-ui-split-list { display: none; }\n.orbit-ui-split:is([data-mode=\"list\"], [data-mode=\"detail\"]) > :is(.orbit-ui-split-list, .orbit-ui-split-detail) { flex: 1 1 0; width: auto; }\n.orbit-ui-split.is-switching:is([data-mode=\"list\"], [data-mode=\"detail\"]) > :is(.orbit-ui-split-list, .orbit-ui-split-detail) {\n  animation: orbit-ui-crossfade var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\n@keyframes orbit-ui-crossfade { from { opacity: 0; } }\n\n:is(.orbit-ui-card-lead, .orbit-ui-dialog-body, .orbit-ui-dialog-actions, .orbit-ui-clamped, .orbit-ui-list-wrap, .orbit-ui-list-trail,\n  .orbit-ui-pane-bar, .orbit-ui-pane-actions, .orbit-ui-split)[hidden] { display: none; }\n\n@media (prefers-reduced-motion: reduce) {\n  details.orbit-ui-section.is-unfolding[open] > .orbit-ui-section-body,\n  .orbit-ui-split.is-switching:is([data-mode=\"list\"], [data-mode=\"detail\"]) > :is(.orbit-ui-split-list, .orbit-ui-split-detail) { animation: none; }\n  body .orbit-ui-pane-bar > button.orbit-ui-pane-header, .orbit-ui-split-divider::after { transition: none; }\n}\n";
 },
 "orbit-core/styles/collab-people.css": (module, exports) => {
-module.exports = ".orbit-person {\n  --orbit-person-hue: 215;\n  display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center;\n  width: 26px; height: 26px; min-width: 26px; padding: 0; border-radius: 50%;\n  border: 1px solid hsl(var(--orbit-person-hue) 45% 55% / 30%);\n  background: hsl(var(--orbit-person-hue) 55% 90%); color: hsl(var(--orbit-person-hue) 65% 24%);\n  box-shadow: none; font: 600 10px / 1 var(--font-interface); letter-spacing: .02em;\n  vertical-align: middle; user-select: none; text-decoration: none;\n}\n.theme-dark .orbit-person { background: hsl(var(--orbit-person-hue) 28% 26%); color: hsl(var(--orbit-person-hue) 65% 86%); }\nbutton.orbit-person { cursor: pointer; }\nbody button.orbit-person:hover { filter: brightness(1.08); box-shadow: 0 0 0 2px var(--background-modifier-border-hover); }\n.orbit-person:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 3px; }\n.orbit-person.is-selected { outline: 2px solid var(--interactive-accent); outline-offset: 3px; }\n.orbit-author-control { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-inline: 4px; }\n.orbit-author-chip { position: relative; display: inline-flex; align-items: center; }\n.orbit-author-remove {\n  display: inline-flex; align-items: center; justify-content: center;\n  width: 24px; height: 24px; min-width: 24px; padding: 0; margin-inline-start: -1px; border-radius: 50%; border: 1px solid transparent;\n  background: transparent; color: var(--text-faint); box-shadow: none; font: 600 14px / 1 var(--font-interface);\n  cursor: pointer; transition: color var(--orbit-ui-fast) ease;\n}\n.orbit-author-chip:hover .orbit-author-remove, .orbit-author-remove:focus-visible { color: var(--text-muted); }\n.orbit-author-remove:hover { color: var(--text-error); background: var(--background-modifier-hover); }\n.orbit-author-remove:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; }\n@media (prefers-reduced-motion: reduce) { .orbit-author-remove { transition: none; } }\n.orbit-author-control[hidden] { display: none !important; }\n.orbit-property-person .metadata-property-value > :not(.orbit-author-control) { display: none !important; }\n.orbit-property-person .metadata-property-value { min-height: 30px; }\n.orbit-mention .orbit-person-mention,\n.cm-content .orbit-mention-live {\n  display: inline; width: auto; height: auto; min-width: 0; padding: 0 6px;\n  border: 1px solid hsl(var(--orbit-person-hue) 45% 55% / 35%);\n  border-radius: 999px; vertical-align: baseline; line-height: inherit;\n  background: hsl(var(--orbit-person-hue) 60% 92%);\n  color: hsl(var(--orbit-person-hue) 65% 26%);\n  font: inherit; font-weight: 500; letter-spacing: normal;\n  white-space: normal; overflow-wrap: anywhere; box-decoration-break: clone; -webkit-box-decoration-break: clone;\n}\n.theme-dark .orbit-mention .orbit-person-mention,\n.theme-dark .cm-content .orbit-mention-live {\n  background: hsl(var(--orbit-person-hue) 30% 26%);\n  color: hsl(var(--orbit-person-hue) 70% 84%);\n}\n.orbit-mention .orbit-person-mention { user-select: text; }\n.cm-content .orbit-mention-pill { cursor: pointer; user-select: none; }\n.orbit-mention .orbit-person-mention:hover,\n.cm-content .orbit-mention-pill:hover { border-color: hsl(var(--orbit-person-hue) 55% 50% / 70%); filter: none; box-shadow: none; }\n.orbit-person-cjk { font-size: 12px; letter-spacing: 0; }\n.orbit-person:where(.orbit-person-large) { width: 40px; height: 40px; min-width: 40px; font-size: 15px; }\nbody .orbit-member-option { display: flex; align-items: center; gap: 10px; padding: 8px; }\n.orbit-member-option small { color: var(--text-muted); }\n\nbody .orbit-mention .orbit-person-mention.orbit-mention-all,\nbody .cm-content .orbit-mention-live.orbit-mention-all,\nbody .orbit-person.orbit-mention-all-avatar {\n  border-color: hsla(var(--interactive-accent-hsl), .45);\n  background: hsla(var(--interactive-accent-hsl), .15);\n  color: var(--text-accent);\n}\nbody .orbit-mention .orbit-person-mention.orbit-mention-all:hover,\nbody .cm-content .orbit-mention-pill.orbit-mention-all:hover { border-color: var(--interactive-accent); }\nbody .orbit-mention-all-avatar svg { width: 14px; height: 14px; }\nbody .orbit-ui-entry-lead > .orbit-person { width: var(--orbit-ui-avatar-l, 24px); height: var(--orbit-ui-avatar-l, 24px); min-width: var(--orbit-ui-avatar-l, 24px); font-size: calc(var(--orbit-ui-avatar-l, 24px) * .4); }\nbody .orbit-ui-entry-lead > .orbit-person.orbit-person-cjk { font-size: calc(var(--orbit-ui-avatar-l, 24px) * .44); }\nbody .orbit-ui-composer-lead > .orbit-person { width: var(--orbit-ui-avatar-m, 20px); height: var(--orbit-ui-avatar-m, 20px); min-width: var(--orbit-ui-avatar-m, 20px); font-size: calc(var(--orbit-ui-avatar-m, 20px) * .4); }\nbody .orbit-ui-composer-lead > .orbit-person.orbit-person-cjk { font-size: calc(var(--orbit-ui-avatar-m, 20px) * .475); }\nbody :is(.orbit-person, .orbit-author-chip, .orbit-author-remove, .orbit-mention .orbit-person-mention, .cm-content .orbit-mention-live, .orbit-member-option)[hidden] { display: none; }\n";
+module.exports = ".orbit-person {\n  --orbit-person-hue: 215;\n  display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center;\n  width: 26px; height: 26px; min-width: 26px; padding: 0; border-radius: 50%;\n  border: 1px solid hsl(var(--orbit-person-hue) 45% 55% / 30%);\n  background: hsl(var(--orbit-person-hue) 55% 90%); color: hsl(var(--orbit-person-hue) 65% 24%);\n  box-shadow: none; font: 600 10px / 1 var(--font-interface); letter-spacing: .02em;\n  vertical-align: middle; user-select: none; text-decoration: none;\n}\n.theme-dark .orbit-person { background: hsl(var(--orbit-person-hue) 28% 26%); color: hsl(var(--orbit-person-hue) 65% 86%); }\nbutton.orbit-person { cursor: pointer; }\nbody button.orbit-person:hover { filter: brightness(1.08); box-shadow: 0 0 0 2px var(--background-modifier-border-hover); }\n.orbit-person:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 3px; }\n.orbit-person.is-selected { outline: 2px solid var(--interactive-accent); outline-offset: 3px; }\n.orbit-author-control { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-inline: 4px; padding-block: 2px; }\n.orbit-author-chip { position: relative; display: inline-flex; align-items: center; }\n.orbit-author-chip.is-removable { margin-inline-end: 4px; }\nbody button.orbit-author-remove {\n  position: absolute; top: 50%; inset-inline-start: 14px; z-index: 1; display: block;\n  width: 24px; height: 24px; min-width: 24px; margin: -12px 0 0; padding: 0; border: 0; border-radius: 50%;\n  background: transparent; box-shadow: none; color: var(--text-muted); cursor: pointer;\n  opacity: 0; pointer-events: none; transition: opacity var(--orbit-ui-fast) ease;\n}\nbody button.orbit-author-remove::before {\n  content: \"\"; position: absolute; inset: 5px; border-radius: 50%;\n  background: var(--background-primary); box-shadow: 0 0 0 1px var(--background-modifier-border-hover);\n}\nbody button.orbit-author-remove > svg { position: absolute; inset: 7px; width: 10px; height: 10px; stroke-width: 2.5px; }\nbody .orbit-author-chip:hover > button.orbit-author-remove, body button.orbit-author-remove:focus-visible { opacity: 1; pointer-events: auto; }\nbody button.orbit-author-remove:hover { color: var(--text-normal); background: transparent; box-shadow: none; }\nbody button.orbit-author-remove:hover::before { box-shadow: 0 0 0 1px var(--background-modifier-border-focus); }\nbody button.orbit-author-remove:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -3px; box-shadow: none; }\n@media (hover: none) { body button.orbit-author-remove { opacity: 1; pointer-events: auto; } }\n@media (prefers-reduced-motion: reduce) { body button.orbit-author-remove { transition: none; } }\nbody button.orbit-person-add, body.theme-dark button.orbit-person-add {\n  border: 1px dashed var(--background-modifier-border-hover); background: transparent; box-shadow: none;\n  color: var(--text-muted); font-size: 15px; font-weight: 400;\n}\nbody button.orbit-person-add:hover { border-style: solid; border-color: var(--background-modifier-border-focus); background: var(--background-modifier-hover); color: var(--text-normal); box-shadow: none; filter: none; }\nbody .orbit-author-chip + button.orbit-person-add { margin-inline-start: 8px; }\nbody .orbit-author-chip.is-removable + button.orbit-person-add { margin-inline-start: 4px; }\n.orbit-author-control[hidden] { display: none !important; }\n.orbit-property-person .metadata-property-value > :not(.orbit-author-control) { display: none !important; }\n.orbit-property-person .metadata-property-value { min-height: 30px; }\n.orbit-mention .orbit-person-mention,\n.cm-content .orbit-mention-live {\n  display: inline; width: auto; height: auto; min-width: 0; padding: 0 6px;\n  border: 1px solid hsl(var(--orbit-person-hue) 45% 55% / 35%);\n  border-radius: 999px; vertical-align: baseline; line-height: inherit;\n  background: hsl(var(--orbit-person-hue) 60% 92%);\n  color: hsl(var(--orbit-person-hue) 65% 26%);\n  font: inherit; font-weight: 500; letter-spacing: normal;\n  white-space: normal; overflow-wrap: anywhere; box-decoration-break: clone; -webkit-box-decoration-break: clone;\n}\n.theme-dark .orbit-mention .orbit-person-mention,\n.theme-dark .cm-content .orbit-mention-live {\n  background: hsl(var(--orbit-person-hue) 30% 26%);\n  color: hsl(var(--orbit-person-hue) 70% 84%);\n}\n.orbit-mention .orbit-person-mention { user-select: text; }\n.cm-content .orbit-mention-pill { cursor: pointer; user-select: none; }\n.orbit-mention .orbit-person-mention:hover,\n.cm-content .orbit-mention-pill:hover { border-color: hsl(var(--orbit-person-hue) 55% 50% / 70%); filter: none; box-shadow: none; }\n.orbit-person-cjk { font-size: 12px; letter-spacing: 0; }\n.orbit-person:where(.orbit-person-large) { width: 40px; height: 40px; min-width: 40px; font-size: 15px; }\nbody .orbit-member-option { display: flex; align-items: center; gap: 10px; padding: 8px; }\n.orbit-member-option small { color: var(--text-muted); }\n\nbody .orbit-mention .orbit-person-mention.orbit-mention-all,\nbody .cm-content .orbit-mention-live.orbit-mention-all,\nbody .orbit-person.orbit-mention-all-avatar {\n  border-color: hsla(var(--interactive-accent-hsl), .45);\n  background: hsla(var(--interactive-accent-hsl), .15);\n  color: var(--text-accent);\n}\nbody .orbit-mention .orbit-person-mention.orbit-mention-all:hover,\nbody .cm-content .orbit-mention-pill.orbit-mention-all:hover { border-color: var(--interactive-accent); }\nbody .orbit-mention-all-avatar svg { width: 14px; height: 14px; }\nbody .orbit-ui-entry-lead > .orbit-person { width: var(--orbit-ui-avatar-l, 24px); height: var(--orbit-ui-avatar-l, 24px); min-width: var(--orbit-ui-avatar-l, 24px); font-size: calc(var(--orbit-ui-avatar-l, 24px) * .4); }\nbody .orbit-ui-entry-lead > .orbit-person.orbit-person-cjk { font-size: calc(var(--orbit-ui-avatar-l, 24px) * .44); }\nbody .orbit-ui-composer-lead > .orbit-person { width: var(--orbit-ui-avatar-m, 20px); height: var(--orbit-ui-avatar-m, 20px); min-width: var(--orbit-ui-avatar-m, 20px); font-size: calc(var(--orbit-ui-avatar-m, 20px) * .4); }\nbody .orbit-ui-composer-lead > .orbit-person.orbit-person-cjk { font-size: calc(var(--orbit-ui-avatar-m, 20px) * .475); }\nbody :is(.orbit-person, .orbit-author-chip, button.orbit-author-remove, .orbit-mention .orbit-person-mention, .cm-content .orbit-mention-live, .orbit-member-option)[hidden] { display: none; }\n";
 },
 "orbit-core/styles/controls.css": (module, exports) => {
-module.exports = "body :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon) { --orbit-ui-tone: var(--mono-rgb-100, 120, 120, 120); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"blue\"] { --orbit-ui-tone: var(--color-blue-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"cyan\"] { --orbit-ui-tone: var(--color-cyan-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"green\"] { --orbit-ui-tone: var(--color-green-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"yellow\"] { --orbit-ui-tone: var(--color-yellow-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"orange\"] { --orbit-ui-tone: var(--color-orange-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"red\"] { --orbit-ui-tone: var(--color-red-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"purple\"] { --orbit-ui-tone: var(--color-purple-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"pink\"] { --orbit-ui-tone: var(--color-pink-rgb); }\n\nbody .orbit-ui-chip {\n  --orbit-ui-chip-ink: color-mix(in srgb, rgb(var(--orbit-ui-tone)) 55%, var(--text-normal));\n  --orbit-ui-chip-edge: rgba(var(--orbit-ui-tone), .35);\n  display: inline-flex; flex: none; align-items: center; gap: var(--orbit-ui-space-2); box-sizing: border-box;\n  min-width: 0; max-width: 100%; height: 20px; padding: 0 var(--orbit-ui-space-4); border-radius: var(--orbit-ui-radius-pill);\n  background: rgba(var(--orbit-ui-tone), .12); color: var(--orbit-ui-chip-ink);\n  font: var(--orbit-ui-weight-strong) var(--orbit-ui-text-xs) / 1 var(--font-interface); white-space: nowrap; vertical-align: middle;\n}\nbody .orbit-ui-chip:is([data-tone=\"gray\"], :not([data-tone])) { background: var(--orbit-ui-hover); color: var(--text-muted); }\nbody .orbit-ui-chip[data-tone=\"accent\"] {\n  --orbit-ui-chip-ink: var(--text-accent); --orbit-ui-chip-edge: hsla(var(--interactive-accent-hsl), .35);\n  background: hsla(var(--interactive-accent-hsl), .14); color: var(--orbit-ui-chip-ink);\n}\nbody .orbit-ui-chip[data-tone=\"hex\"] { --orbit-ui-chip-edge: color-mix(in srgb, var(--orbit-ui-chip-ink) 22%, transparent); box-shadow: inset 0 0 0 1px var(--orbit-ui-chip-edge); }\nbody .orbit-ui-chip.mod-outline[data-tone] { background: transparent; box-shadow: inset 0 0 0 1px var(--orbit-ui-chip-edge); }\nbody .orbit-ui-chip.mod-small { height: 18px; padding: 0 var(--orbit-ui-space-3); font-size: 11px; font-weight: var(--orbit-ui-weight-medium); }\nbody .orbit-ui-chip-icon { display: inline-flex; flex: none; }\nbody .orbit-ui-chip .orbit-ui-chip-icon > svg { width: var(--orbit-ui-icon-xs); height: var(--orbit-ui-icon-xs); }\nbody .orbit-ui-chip-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }\nbody .orbit-ui-agent-tags { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--orbit-ui-space-2); min-width: 0; max-width: 100%; vertical-align: middle; }\n@supports (color: oklch(from red l c h)) {\n  body .orbit-ui-chip { --orbit-ui-chip-ink: oklch(from rgb(var(--orbit-ui-tone)) min(l, .47) c h); }\n  body.theme-dark .orbit-ui-chip { --orbit-ui-chip-ink: oklch(from rgb(var(--orbit-ui-tone)) max(l, .78) c h); }\n  body .orbit-ui-chip[data-tone=\"accent\"] { --orbit-ui-chip-ink: oklch(from hsl(var(--interactive-accent-hsl)) min(l, .47) c h); }\n  body.theme-dark .orbit-ui-chip[data-tone=\"accent\"] { --orbit-ui-chip-ink: oklch(from hsl(var(--interactive-accent-hsl)) max(l, .78) c h); }\n}\n\nbody .orbit-ui-dot { display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 50%; background: rgb(var(--orbit-ui-tone)); }\nbody .orbit-ui-dot:is([data-tone=\"accent\"], :not([data-tone])) { background: var(--interactive-accent); }\nbody .orbit-ui-dot[data-tone=\"gray\"] { background: var(--text-faint); }\n\nbody .orbit-ui-kind {\n  display: inline-flex; flex: none; align-items: center; justify-content: center;\n  width: var(--orbit-ui-icon-m); height: var(--orbit-ui-icon-m); color: rgb(var(--orbit-ui-tone));\n}\nbody .orbit-ui-kind > svg { width: 15px; height: 15px; }\nbody .orbit-ui-kind[data-tone=\"gray\"] { color: var(--text-muted); }\nbody .orbit-ui-kind[data-tone=\"accent\"] { color: var(--interactive-accent); }\nbody .orbit-ui-kind[data-tone=\"red\"] { color: var(--text-error); }\nbody .orbit-ui-rows.mod-compact .orbit-ui-kind { width: var(--orbit-ui-icon-s); height: var(--orbit-ui-icon-s); }\nbody .orbit-ui-rows.mod-compact .orbit-ui-kind > svg { width: 13px; height: 13px; }\n\nbody button.orbit-ui-btn.orbit-ui-menu-button { justify-content: flex-start; max-width: 100%; }\nbody button.orbit-ui-btn.orbit-ui-menu-button.is-placeholder > .orbit-ui-btn-label { color: var(--text-faint); }\nhtml body button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button { color: var(--text-normal); font-weight: var(--orbit-ui-weight-medium); }\nbody button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button > svg.orbit-ui-btn-trail { opacity: 0; transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease), opacity var(--orbit-ui-feedback) ease; }\nbody button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button:is(:hover, :focus-visible, [aria-expanded=\"true\"]):not(:disabled) > svg.orbit-ui-btn-trail { opacity: 1; }\nbody button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button:disabled { opacity: 1; color: var(--text-normal); cursor: default; }\nbody .orbit-ui-menu-button-icon { display: inline-flex; flex: none; align-items: center; justify-content: center; color: var(--text-muted); }\nbody .orbit-ui-menu-button-icon > svg { width: var(--orbit-ui-icon-s); height: var(--orbit-ui-icon-s); }\nbody :is(.orbit-ui-menu-button-icon, .orbit-ui-menu-option-icon)[data-tone]:not([data-tone=\"gray\"]) { color: rgb(var(--orbit-ui-tone)); }\nbody :is(.orbit-ui-menu-button-icon, .orbit-ui-menu-option-icon)[data-tone=\"accent\"] { color: var(--interactive-accent); }\n\nbody .orbit-ui-menu { --no-tooltip: true; gap: var(--orbit-ui-space-1); min-width: max(180px, var(--orbit-ui-menu-anchor-width, 0px)); }\nbody input.orbit-ui-menu-search {\n  box-sizing: border-box; width: 100%; height: var(--orbit-ui-control); margin: 0 0 var(--orbit-ui-space-1); padding: 0 var(--orbit-ui-space-4);\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-raised); box-shadow: none;\n  color: var(--text-normal); font: 400 var(--orbit-ui-text-m) / 1 var(--font-interface);\n  transition: border-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease;\n}\nbody input.orbit-ui-menu-search::placeholder { color: var(--text-faint); }\nbody input.orbit-ui-menu-search::-webkit-search-cancel-button { display: none; -webkit-appearance: none; }\nbody input.orbit-ui-menu-search:focus-visible { border-color: var(--orbit-ui-focus-color); outline: none; box-shadow: var(--orbit-ui-focus-ring); }\nbody .orbit-ui-menu-list { display: flex; flex-direction: column; max-height: 320px; overflow-y: auto; overscroll-behavior: contain; }\nbody .orbit-ui-menu-option {\n  display: flex; align-items: center; gap: var(--orbit-ui-space-4); box-sizing: border-box; min-width: 0; min-height: var(--orbit-ui-control-l);\n  padding: 0 var(--orbit-ui-space-4); border-radius: var(--orbit-ui-radius-s); color: var(--text-normal);\n  font: 400 var(--orbit-ui-text-m) / 1.3 var(--font-interface); cursor: pointer; user-select: none;\n  transition: background-color var(--orbit-ui-feedback) ease;\n}\nbody .orbit-ui-menu-option.is-active { background-color: var(--orbit-ui-hover); }\nbody .orbit-ui-menu-option:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring-inset); }\nbody .orbit-ui-menu-option[aria-disabled=\"true\"] { opacity: .5; cursor: not-allowed; }\nbody .orbit-ui-menu-option-icon { display: inline-flex; flex: none; align-items: center; justify-content: center; width: var(--orbit-ui-icon-m); color: var(--text-muted); }\nbody .orbit-ui-menu-option-icon > svg { width: var(--orbit-ui-icon-m); height: var(--orbit-ui-icon-m); }\nbody .orbit-ui-menu-option-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\nbody .orbit-ui-menu-option-hint { flex: none; color: var(--text-faint); font-size: var(--orbit-ui-text-s); font-variant-numeric: tabular-nums; }\nbody .orbit-ui-menu-option-check { display: inline-flex; flex: none; color: var(--text-accent); opacity: 0; }\nbody .orbit-ui-menu-option-check > svg { width: var(--orbit-ui-icon-m); height: var(--orbit-ui-icon-m); }\nbody .orbit-ui-menu-option[aria-selected=\"true\"] > .orbit-ui-menu-option-check { opacity: 1; }\nbody .orbit-ui-menu-empty { padding: var(--orbit-ui-space-4); color: var(--text-muted); font-size: var(--orbit-ui-text-s); }\n\nbody .orbit-ui-banner {\n  --orbit-ui-tone: var(--color-blue-rgb);\n  display: flex; align-items: flex-start; gap: var(--orbit-ui-space-4); box-sizing: border-box; min-width: 0;\n  padding: var(--orbit-ui-space-4) var(--orbit-ui-inset); border-radius: var(--orbit-ui-radius-s);\n  background: rgba(var(--orbit-ui-tone), .08); box-shadow: inset 3px 0 0 rgba(var(--orbit-ui-tone), .7);\n  color: var(--text-normal); font-size: var(--orbit-ui-text-m); line-height: 1.45;\n}\nbody .orbit-ui-banner[data-tone=\"warning\"] { --orbit-ui-tone: var(--color-orange-rgb); }\nbody .orbit-ui-banner[data-tone=\"error\"] { --orbit-ui-tone: var(--color-red-rgb); }\nbody .orbit-ui-banner[data-tone=\"success\"] { --orbit-ui-tone: var(--color-green-rgb); }\nbody .orbit-ui-banner-icon { display: inline-flex; flex: none; margin-top: 1px; color: rgb(var(--orbit-ui-tone)); }\nbody .orbit-ui-banner-icon > svg { width: var(--orbit-ui-icon-m); height: var(--orbit-ui-icon-m); }\nbody .orbit-ui-banner-body { display: flex; flex: 1 1 auto; flex-direction: column; gap: var(--orbit-ui-space-1); min-width: 0; overflow-wrap: anywhere; }\nbody .orbit-ui-banner-line + .orbit-ui-banner-line, body .orbit-ui-banner-fix { color: var(--text-muted); font-size: var(--orbit-ui-text-s); }\nbody .orbit-ui-banner-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--orbit-ui-space-3); padding-top: var(--orbit-ui-space-2); }\nbody .orbit-ui-banner > button.orbit-ui-icon-btn.orbit-ui-banner-close { margin: -3px -6px -3px 0; }\n\nbody .orbit-ui-error-state {\n  display: flex; flex-direction: column; align-items: center; gap: var(--orbit-ui-space-4); box-sizing: border-box; min-width: 0;\n  padding: var(--orbit-ui-space-9) var(--orbit-ui-space-6); color: var(--text-muted); font-size: var(--orbit-ui-text-m); line-height: 1.5; text-align: center;\n}\nbody .orbit-ui-error-state-icon { display: inline-flex; color: var(--text-error); }\nbody .orbit-ui-error-state-icon > svg { width: 22px; height: 22px; }\nbody .orbit-ui-error-state-title { margin: 0; color: var(--text-normal); font-weight: var(--orbit-ui-weight-strong); }\nbody .orbit-ui-error-state-text { max-width: 32em; margin: 0; overflow-wrap: anywhere; }\nbody div.orbit-ui-error-state > button.orbit-ui-btn { margin-top: var(--orbit-ui-space-2); }\nbody .orbit-ui-error-state-details { max-width: min(100%, 40em); color: var(--text-muted); font-size: var(--orbit-ui-text-s); text-align: start; }\nbody summary.orbit-ui-error-state-summary {\n  display: inline-flex; align-items: center; padding: 0 var(--orbit-ui-space-2); border-radius: var(--orbit-ui-radius-xs);\n  color: var(--text-muted); font-size: var(--orbit-ui-text-s); list-style: none; cursor: pointer;\n}\nbody summary.orbit-ui-error-state-summary::-webkit-details-marker { display: none; }\nbody summary.orbit-ui-error-state-summary::after {\n  content: \"\"; box-sizing: border-box; width: 5px; height: 5px; margin-inline-start: var(--orbit-ui-space-3);\n  border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-1px) rotate(45deg);\n  transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\nbody details[open] > summary.orbit-ui-error-state-summary::after { transform: translateY(1px) rotate(225deg); }\nbody summary.orbit-ui-error-state-summary:hover { color: var(--text-normal); }\nbody summary.orbit-ui-error-state-summary:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody .orbit-ui-error-state-trace { margin-top: var(--orbit-ui-space-2); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }\n\nbody button.orbit-ui-icon-btn.orbit-ui-freshness > .orbit-ui-freshness-dot {\n  position: absolute; top: 4px; inset-inline-start: 18px; width: 6px; height: 6px; border-radius: 50%;\n  background: var(--text-faint); box-shadow: 0 0 0 2px var(--orbit-ui-badge-ring, var(--background-primary)); opacity: 0; pointer-events: none;\n}\nbody button.orbit-ui-icon-btn.mod-small.orbit-ui-freshness > .orbit-ui-freshness-dot { top: 3px; inset-inline-start: 15px; }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness:is([data-state=\"stale\"], [data-state=\"offline\"], [data-state=\"limited\"], [data-state=\"error\"], [data-state=\"waiting\"]) > .orbit-ui-freshness-dot { opacity: 1; }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"stale\"] > .orbit-ui-freshness-dot { background: rgb(var(--color-yellow-rgb)); }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"limited\"] > .orbit-ui-freshness-dot { background: rgb(var(--color-orange-rgb)); }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"error\"] > .orbit-ui-freshness-dot { background: var(--text-error); }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"waiting\"] > .orbit-ui-freshness-dot { background: rgb(var(--color-blue-rgb)); }\nhtml body button.orbit-ui-icon-btn.mod-expand.orbit-ui-freshness[data-state=\"error\"] { color: var(--text-error); }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"loading\"] { cursor: progress; }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"loading\"] > svg { transform-origin: center; animation: orbit-ui-spin 700ms linear var(--orbit-ui-busy-delay) infinite; }\n\nbody button.orbit-ui-new-items {\n  display: inline-flex; flex: none; align-items: center; gap: var(--orbit-ui-space-2); box-sizing: border-box; min-width: 0; height: 20px;\n  margin: 0; padding: 0 var(--orbit-ui-space-3); border: 0; border-radius: var(--orbit-ui-radius-xs);\n  background: var(--orbit-ui-accent-soft); box-shadow: none; color: var(--orbit-ui-new-items-ink, var(--text-accent));\n  font: var(--orbit-ui-weight-strong) var(--orbit-ui-text-xs) / 1 var(--font-interface); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer;\n  transition: background-color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-new-items:hover { background: var(--orbit-ui-accent-soft-hover); }\nbody button.orbit-ui-new-items:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody .orbit-ui-new-items-icon { display: inline-flex; flex: none; }\nbody .orbit-ui-new-items-icon > svg { width: var(--orbit-ui-icon-xs); height: var(--orbit-ui-icon-xs); }\n@supports (color: oklch(from red l c h)) {\n  body button.orbit-ui-new-items { --orbit-ui-new-items-ink: oklch(from hsl(var(--interactive-accent-hsl)) min(l, .47) c h); }\n  body.theme-dark button.orbit-ui-new-items { --orbit-ui-new-items-ink: oklch(from hsl(var(--interactive-accent-hsl)) max(l, .78) c h); }\n}\n\nbody .orbit-ui-person-chip {\n  display: inline-flex; align-items: center; gap: var(--orbit-ui-space-3); box-sizing: border-box; min-width: 0; max-width: 100%;\n  color: var(--text-normal); font: var(--orbit-ui-weight-medium) var(--orbit-ui-text-m) / 1.2 var(--font-interface); vertical-align: middle;\n}\nbody .orbit-ui-person-chip:not(.mod-action) { min-height: var(--orbit-ui-control); }\nbody .orbit-ui-person-chip.mod-removable { height: var(--orbit-ui-control); padding: 0 var(--orbit-ui-space-1) 0 3px; border-radius: var(--orbit-ui-radius-pill); background: var(--orbit-ui-hover); font-weight: 400; }\nbody .orbit-ui-person-chip-avatar { display: inline-flex; flex: none; }\nbody .orbit-ui-person-chip .orbit-ui-person-chip-avatar > * { width: 22px; height: 22px; min-width: 22px; font-size: 9px; }\nbody .orbit-ui-person-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\nbody .orbit-ui-person-chip-note { flex: none; color: var(--text-muted); font-size: var(--orbit-ui-text-s); font-weight: 400; }\nhtml body button.orbit-ui-btn.mod-quiet.orbit-ui-person-chip-open { gap: var(--orbit-ui-space-3); max-width: 100%; padding-inline: var(--orbit-ui-space-2) var(--orbit-ui-space-4); color: var(--text-normal); }\n\nbody .orbit-ui-mark {\n  display: inline-flex; flex: none; align-items: center; gap: 3px; min-width: 0; color: inherit;\n  font-size: var(--orbit-ui-text-s); font-variant-numeric: tabular-nums; white-space: nowrap;\n}\nbody button.orbit-ui-mark {\n  height: 20px; margin: 0 -3px; padding: 0 3px; border: 0; border-radius: var(--orbit-ui-radius-xs); background: transparent; box-shadow: none;\n  font: inherit; font-size: var(--orbit-ui-text-s); cursor: pointer; transition: background-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-mark:hover { background: var(--orbit-ui-hover); color: var(--text-normal); }\nbody button.orbit-ui-mark:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }\nbody .orbit-ui-mark-icon { display: inline-flex; flex: none; }\nbody .orbit-ui-mark-icon > svg { width: 13px; height: 13px; }\nbody .orbit-ui-mark[data-tone=\"muted\"] { color: var(--text-muted); }\nbody .orbit-ui-mark[data-tone=\"accent\"] { color: var(--text-accent); }\nbody .orbit-ui-mark[data-tone=\"success\"] { color: rgb(var(--color-green-rgb)); }\nbody .orbit-ui-mark[data-tone=\"warning\"] { color: rgb(var(--color-orange-rgb)); }\nbody .orbit-ui-mark[data-tone=\"error\"] { color: var(--text-error); }\n\nbody .orbit-ui-action-bar { --no-tooltip: true; display: inline-flex; flex: none; align-items: center; gap: 1px; }\nbody .orbit-ui-action-bar > * { --no-tooltip: false; }\nbody .orbit-ui-action-bar[data-reveal=\"hover\"] { opacity: 0; transition: opacity var(--orbit-ui-fast) ease; }\nbody :is(:hover, :focus-within) > .orbit-ui-action-bar[data-reveal=\"hover\"], body .orbit-ui-action-bar[data-reveal=\"hover\"]:focus-within { opacity: 1; }\nbody .orbit-ui-action-host { position: relative; }\nbody .orbit-ui-action-bar.mod-float {\n  position: absolute; z-index: var(--orbit-ui-z-float); top: var(--orbit-ui-space-1); inset-inline-end: var(--orbit-ui-space-2); padding: var(--orbit-ui-space-1);\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-overlay-bg); box-shadow: var(--orbit-ui-elevation-2);\n}\n@media (hover: none) {\n  body .orbit-ui-action-bar[data-reveal=\"hover\"] { opacity: 1; }\n  body .orbit-ui-action-bar.mod-float { position: static; padding: 0; border-color: transparent; background: transparent; box-shadow: none; }\n}\n\nbody .orbit-ui-choices { --no-tooltip: true; display: flex; flex-direction: column; gap: var(--orbit-ui-space-3); min-width: 0; }\nbody button.orbit-ui-choice {\n  position: relative; display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: start; gap: var(--orbit-ui-space-5);\n  box-sizing: border-box; width: 100%; height: auto; min-width: 0; margin: 0; padding: var(--orbit-ui-space-4) var(--orbit-ui-space-6); overflow: hidden;\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;\n  color: var(--text-normal); font: 400 var(--orbit-ui-text-m) / 1.45 var(--font-interface); text-align: start; white-space: normal; cursor: pointer;\n  transition: border-color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-choice:hover:not(:disabled) { border-color: var(--orbit-ui-border-strong); background: var(--orbit-ui-hover); }\nbody button.orbit-ui-choice.is-selected { border-color: hsla(var(--interactive-accent-hsl), .6); background: hsla(var(--interactive-accent-hsl), .07); }\nbody button.orbit-ui-choice.is-selected:hover:not(:disabled) { border-color: var(--interactive-accent); background: hsla(var(--interactive-accent-hsl), .1); }\nbody button.orbit-ui-choice:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody button.orbit-ui-choice:disabled { opacity: 1; cursor: default; }\nbody button.orbit-ui-choice:disabled:not(.is-selected) { opacity: .6; }\nbody .orbit-ui-choice-mark {\n  box-sizing: border-box; width: 16px; height: 16px; margin-top: 1px; border: 1.5px solid var(--text-faint); border-radius: 50%; background: var(--orbit-ui-surface);\n  transition: border-color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease;\n}\nbody .orbit-ui-choices.mod-multiple .orbit-ui-choice-mark { border-radius: var(--orbit-ui-radius-xs); }\nbody .orbit-ui-choice.is-selected > .orbit-ui-choice-mark { border-color: var(--interactive-accent); background: var(--interactive-accent); box-shadow: inset 0 0 0 3px var(--orbit-ui-surface); }\nbody .orbit-ui-choices.mod-multiple .orbit-ui-choice.is-selected > .orbit-ui-choice-mark { box-shadow: inset 0 0 0 2px var(--orbit-ui-surface); }\nbody .orbit-ui-choice:disabled:not(.is-selected) > .orbit-ui-choice-mark { border-style: dashed; }\nbody .orbit-ui-choice-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }\nbody .orbit-ui-choice-title { color: var(--text-normal); font-weight: var(--orbit-ui-weight-medium); overflow-wrap: anywhere; }\nbody .orbit-ui-choice-help { color: var(--text-muted); font-size: var(--orbit-ui-text-s); line-height: 1.4; }\nbody .orbit-ui-choice-extra { display: inline-flex; align-items: center; align-self: center; gap: var(--orbit-ui-space-4); color: var(--text-muted); font-size: var(--orbit-ui-text-s); font-variant-numeric: tabular-nums; }\nbody .orbit-ui-choice-extra:empty { display: none; }\n\n@media (prefers-reduced-motion: reduce) {\n  body .orbit-ui-menu-option, body input.orbit-ui-menu-search, body button.orbit-ui-new-items, body button.orbit-ui-mark, body .orbit-ui-action-bar[data-reveal=\"hover\"],\n  body button.orbit-ui-choice, body .orbit-ui-choice-mark, body button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button > svg.orbit-ui-btn-trail,\n  body summary.orbit-ui-error-state-summary::after { transition: none; }\n  body button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"loading\"] > svg { animation-duration: 1.6s; }\n}\n\nbody :is(.orbit-ui-chip, .orbit-ui-dot, .orbit-ui-kind, .orbit-ui-menu-button-icon, .orbit-ui-menu, .orbit-ui-menu-list, .orbit-ui-menu-option, .orbit-ui-menu-option-icon,\n  .orbit-ui-menu-option-check, .orbit-ui-banner, .orbit-ui-banner-icon, .orbit-ui-banner-body, .orbit-ui-banner-actions, .orbit-ui-error-state, .orbit-ui-error-state-icon,\n  .orbit-ui-error-state-details, .orbit-ui-new-items-icon, .orbit-ui-person-chip, .orbit-ui-person-chip-avatar, .orbit-ui-mark, .orbit-ui-mark-icon, .orbit-ui-action-bar,\n  .orbit-ui-choices, .orbit-ui-choice-copy, .orbit-ui-choice-extra, .orbit-ui-chip-icon, .orbit-ui-agent-tags, button.orbit-ui-new-items, button.orbit-ui-choice, button.orbit-ui-mark, summary.orbit-ui-error-state-summary)[hidden] { display: none; }\n";
+module.exports = "body :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon) { --orbit-ui-tone: var(--mono-rgb-100, 120, 120, 120); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"blue\"] { --orbit-ui-tone: var(--color-blue-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"cyan\"] { --orbit-ui-tone: var(--color-cyan-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"green\"] { --orbit-ui-tone: var(--color-green-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"yellow\"] { --orbit-ui-tone: var(--color-yellow-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"orange\"] { --orbit-ui-tone: var(--color-orange-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"red\"] { --orbit-ui-tone: var(--color-red-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"purple\"] { --orbit-ui-tone: var(--color-purple-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"pink\"] { --orbit-ui-tone: var(--color-pink-rgb); }\n\nbody .orbit-ui-chip {\n  --orbit-ui-chip-ink: color-mix(in srgb, rgb(var(--orbit-ui-tone)) 55%, var(--text-normal));\n  --orbit-ui-chip-edge: rgba(var(--orbit-ui-tone), .35);\n  display: inline-flex; flex: none; align-items: center; gap: var(--orbit-ui-space-2); box-sizing: border-box;\n  min-width: 0; max-width: 100%; height: 20px; padding: 0 var(--orbit-ui-space-4); border-radius: var(--orbit-ui-radius-pill);\n  background: rgba(var(--orbit-ui-tone), .12); color: var(--orbit-ui-chip-ink);\n  font: var(--orbit-ui-weight-strong) var(--orbit-ui-text-xs) / 1 var(--font-interface); white-space: nowrap; vertical-align: middle;\n}\nbody .orbit-ui-chip:is([data-tone=\"gray\"], :not([data-tone])) { background: var(--orbit-ui-hover); color: var(--text-muted); }\nbody .orbit-ui-chip[data-tone=\"accent\"] {\n  --orbit-ui-chip-ink: var(--text-accent); --orbit-ui-chip-edge: hsla(var(--interactive-accent-hsl), .35);\n  background: hsla(var(--interactive-accent-hsl), .14); color: var(--orbit-ui-chip-ink);\n}\nbody .orbit-ui-chip[data-tone=\"hex\"] { --orbit-ui-chip-edge: color-mix(in srgb, var(--orbit-ui-chip-ink) 22%, transparent); box-shadow: inset 0 0 0 1px var(--orbit-ui-chip-edge); }\nbody .orbit-ui-chip.mod-outline[data-tone] { background: transparent; box-shadow: inset 0 0 0 1px var(--orbit-ui-chip-edge); }\nbody .orbit-ui-chip.mod-small { height: 18px; padding: 0 var(--orbit-ui-space-3); font-size: 11px; font-weight: var(--orbit-ui-weight-medium); }\nbody .orbit-ui-chip-icon { display: inline-flex; flex: none; }\nbody .orbit-ui-chip .orbit-ui-chip-icon > svg { width: var(--orbit-ui-icon-xs); height: var(--orbit-ui-icon-xs); }\nbody .orbit-ui-chip-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }\nbody .orbit-ui-agent-tags { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--orbit-ui-space-2); min-width: 0; max-width: 100%; vertical-align: middle; }\nbody :is(.orbit-ui-recipients, .orbit-ui-senders, .orbit-ui-participants) { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--orbit-ui-space-2); min-width: 0; max-width: 100%; vertical-align: middle; }\nbody .orbit-ui-recipients-arrow { flex: none; color: var(--text-faint); }\nbody .orbit-ui-recipients-more { flex: none; color: var(--text-faint); white-space: nowrap; }\nbody :where(.orbit-ui-agent-tags, .orbit-ui-recipients, .orbit-ui-senders, .orbit-ui-participants) .orbit-ui-chip { flex-shrink: 1; }\n@supports (color: oklch(from red l c h)) {\n  body .orbit-ui-chip { --orbit-ui-chip-ink: oklch(from rgb(var(--orbit-ui-tone)) min(l, .47) c h); }\n  body.theme-dark .orbit-ui-chip { --orbit-ui-chip-ink: oklch(from rgb(var(--orbit-ui-tone)) max(l, .78) c h); }\n  body .orbit-ui-chip[data-tone=\"accent\"] { --orbit-ui-chip-ink: oklch(from hsl(var(--interactive-accent-hsl)) min(l, .47) c h); }\n  body.theme-dark .orbit-ui-chip[data-tone=\"accent\"] { --orbit-ui-chip-ink: oklch(from hsl(var(--interactive-accent-hsl)) max(l, .78) c h); }\n}\n\nbody .orbit-ui-dot { display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 50%; background: rgb(var(--orbit-ui-tone)); }\nbody .orbit-ui-dot:is([data-tone=\"accent\"], :not([data-tone])) { background: var(--interactive-accent); }\nbody .orbit-ui-dot[data-tone=\"gray\"] { background: var(--text-faint); }\n\nbody .orbit-ui-kind {\n  display: inline-flex; flex: none; align-items: center; justify-content: center;\n  width: var(--orbit-ui-icon-m); height: var(--orbit-ui-icon-m); color: rgb(var(--orbit-ui-tone));\n}\nbody .orbit-ui-kind > svg { width: 15px; height: 15px; }\nbody .orbit-ui-kind[data-tone=\"gray\"] { color: var(--text-muted); }\nbody .orbit-ui-kind[data-tone=\"accent\"] { color: var(--interactive-accent); }\nbody .orbit-ui-kind[data-tone=\"red\"] { color: var(--text-error); }\nbody .orbit-ui-rows.mod-compact .orbit-ui-kind { width: var(--orbit-ui-icon-s); height: var(--orbit-ui-icon-s); }\nbody .orbit-ui-rows.mod-compact .orbit-ui-kind > svg { width: 13px; height: 13px; }\n\nbody button.orbit-ui-btn.orbit-ui-menu-button { justify-content: flex-start; max-width: 100%; }\nbody button.orbit-ui-btn.orbit-ui-menu-button.is-placeholder > .orbit-ui-btn-label { color: var(--text-faint); }\nhtml body button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button { color: var(--text-normal); font-weight: var(--orbit-ui-weight-medium); }\nbody button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button > svg.orbit-ui-btn-trail { opacity: 0; transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease), opacity var(--orbit-ui-feedback) ease; }\nbody button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button:is(:hover, :focus-visible, [aria-expanded=\"true\"]):not(:disabled) > svg.orbit-ui-btn-trail { opacity: 1; }\nbody button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button:disabled { opacity: 1; color: var(--text-normal); cursor: default; }\nbody .orbit-ui-menu-button-icon { display: inline-flex; flex: none; align-items: center; justify-content: center; color: var(--text-muted); }\nbody .orbit-ui-menu-button-icon > svg { width: var(--orbit-ui-icon-s); height: var(--orbit-ui-icon-s); }\nbody :is(.orbit-ui-menu-button-icon, .orbit-ui-menu-option-icon)[data-tone]:not([data-tone=\"gray\"]) { color: rgb(var(--orbit-ui-tone)); }\nbody :is(.orbit-ui-menu-button-icon, .orbit-ui-menu-option-icon)[data-tone=\"accent\"] { color: var(--interactive-accent); }\n\nbody .orbit-ui-menu { --no-tooltip: true; gap: var(--orbit-ui-space-1); min-width: max(180px, var(--orbit-ui-menu-anchor-width, 0px)); }\nbody input.orbit-ui-menu-search {\n  box-sizing: border-box; width: 100%; height: var(--orbit-ui-control); margin: 0 0 var(--orbit-ui-space-1); padding: 0 var(--orbit-ui-space-4);\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-raised); box-shadow: none;\n  color: var(--text-normal); font: 400 var(--orbit-ui-text-m) / 1 var(--font-interface);\n  transition: border-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease;\n}\nbody input.orbit-ui-menu-search::placeholder { color: var(--text-faint); }\nbody input.orbit-ui-menu-search::-webkit-search-cancel-button { display: none; -webkit-appearance: none; }\nbody input.orbit-ui-menu-search:focus-visible { border-color: var(--orbit-ui-focus-color); outline: none; box-shadow: var(--orbit-ui-focus-ring); }\nbody .orbit-ui-menu-list { display: flex; flex-direction: column; max-height: 320px; overflow-y: auto; overscroll-behavior: contain; }\nbody .orbit-ui-menu-option {\n  display: flex; align-items: center; gap: var(--orbit-ui-space-4); box-sizing: border-box; min-width: 0; min-height: var(--orbit-ui-control-l);\n  padding: 0 var(--orbit-ui-space-4); border-radius: var(--orbit-ui-radius-s); color: var(--text-normal);\n  font: 400 var(--orbit-ui-text-m) / 1.3 var(--font-interface); cursor: pointer; user-select: none;\n  transition: background-color var(--orbit-ui-feedback) ease;\n}\nbody .orbit-ui-menu-option.is-active { background-color: var(--orbit-ui-hover); }\nbody .orbit-ui-menu-option:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring-inset); }\nbody .orbit-ui-menu-option[aria-disabled=\"true\"] { opacity: .5; cursor: not-allowed; }\nbody .orbit-ui-menu-option-icon { display: inline-flex; flex: none; align-items: center; justify-content: center; width: var(--orbit-ui-icon-m); color: var(--text-muted); }\nbody .orbit-ui-menu-option-icon > svg { width: var(--orbit-ui-icon-m); height: var(--orbit-ui-icon-m); }\nbody .orbit-ui-menu-option-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\nbody .orbit-ui-menu-option-hint { flex: none; color: var(--text-faint); font-size: var(--orbit-ui-text-s); font-variant-numeric: tabular-nums; }\nbody .orbit-ui-menu-option-check { display: inline-flex; flex: none; color: var(--text-accent); opacity: 0; }\nbody .orbit-ui-menu-option-check > svg { width: var(--orbit-ui-icon-m); height: var(--orbit-ui-icon-m); }\nbody .orbit-ui-menu-option[aria-selected=\"true\"] > .orbit-ui-menu-option-check { opacity: 1; }\nbody .orbit-ui-menu-empty { padding: var(--orbit-ui-space-4); color: var(--text-muted); font-size: var(--orbit-ui-text-s); }\n\nbody .orbit-ui-banner {\n  --orbit-ui-tone: var(--color-blue-rgb);\n  display: flex; align-items: flex-start; gap: var(--orbit-ui-space-4); box-sizing: border-box; min-width: 0;\n  padding: var(--orbit-ui-space-4) var(--orbit-ui-inset); border-radius: var(--orbit-ui-radius-s);\n  background: rgba(var(--orbit-ui-tone), .08); box-shadow: inset 3px 0 0 rgba(var(--orbit-ui-tone), .7);\n  color: var(--text-normal); font-size: var(--orbit-ui-text-m); line-height: 1.45;\n}\nbody .orbit-ui-banner[data-tone=\"warning\"] { --orbit-ui-tone: var(--color-orange-rgb); }\nbody .orbit-ui-banner[data-tone=\"error\"] { --orbit-ui-tone: var(--color-red-rgb); }\nbody .orbit-ui-banner[data-tone=\"success\"] { --orbit-ui-tone: var(--color-green-rgb); }\nbody .orbit-ui-banner-icon { display: inline-flex; flex: none; margin-top: 1px; color: rgb(var(--orbit-ui-tone)); }\nbody .orbit-ui-banner-icon > svg { width: var(--orbit-ui-icon-m); height: var(--orbit-ui-icon-m); }\nbody .orbit-ui-banner-body { display: flex; flex: 1 1 auto; flex-direction: column; gap: var(--orbit-ui-space-1); min-width: 0; overflow-wrap: anywhere; }\nbody .orbit-ui-banner-line + .orbit-ui-banner-line, body .orbit-ui-banner-fix { color: var(--text-muted); font-size: var(--orbit-ui-text-s); }\nbody .orbit-ui-banner-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--orbit-ui-space-3); padding-top: var(--orbit-ui-space-2); }\nbody .orbit-ui-banner > button.orbit-ui-icon-btn.orbit-ui-banner-close { margin: -3px -6px -3px 0; }\n\nbody .orbit-ui-error-state {\n  display: flex; flex-direction: column; align-items: center; gap: var(--orbit-ui-space-4); box-sizing: border-box; min-width: 0;\n  padding: var(--orbit-ui-space-9) var(--orbit-ui-space-6); color: var(--text-muted); font-size: var(--orbit-ui-text-m); line-height: 1.5; text-align: center;\n}\nbody .orbit-ui-error-state-icon { display: inline-flex; color: var(--text-error); }\nbody .orbit-ui-error-state-icon > svg { width: 22px; height: 22px; }\nbody .orbit-ui-error-state-title { margin: 0; color: var(--text-normal); font-weight: var(--orbit-ui-weight-strong); }\nbody .orbit-ui-error-state-text { max-width: 32em; margin: 0; overflow-wrap: anywhere; }\nbody div.orbit-ui-error-state > button.orbit-ui-btn { margin-top: var(--orbit-ui-space-2); }\nbody .orbit-ui-error-state-details { max-width: min(100%, 40em); color: var(--text-muted); font-size: var(--orbit-ui-text-s); text-align: start; }\nbody summary.orbit-ui-error-state-summary {\n  display: inline-flex; align-items: center; padding: 0 var(--orbit-ui-space-2); border-radius: var(--orbit-ui-radius-xs);\n  color: var(--text-muted); font-size: var(--orbit-ui-text-s); list-style: none; cursor: pointer;\n}\nbody summary.orbit-ui-error-state-summary::-webkit-details-marker { display: none; }\nbody summary.orbit-ui-error-state-summary::after {\n  content: \"\"; box-sizing: border-box; width: 5px; height: 5px; margin-inline-start: var(--orbit-ui-space-3);\n  border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-1px) rotate(45deg);\n  transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\nbody details[open] > summary.orbit-ui-error-state-summary::after { transform: translateY(1px) rotate(225deg); }\nbody summary.orbit-ui-error-state-summary:hover { color: var(--text-normal); }\nbody summary.orbit-ui-error-state-summary:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody .orbit-ui-error-state-trace { margin-top: var(--orbit-ui-space-2); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }\n\nbody button.orbit-ui-icon-btn.orbit-ui-freshness > .orbit-ui-freshness-dot {\n  position: absolute; top: 4px; inset-inline-start: 18px; width: 6px; height: 6px; border-radius: 50%;\n  background: var(--text-faint); box-shadow: 0 0 0 2px var(--orbit-ui-badge-ring, var(--background-primary)); opacity: 0; pointer-events: none;\n}\nbody button.orbit-ui-icon-btn.mod-small.orbit-ui-freshness > .orbit-ui-freshness-dot { top: 3px; inset-inline-start: 15px; }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness:is([data-state=\"stale\"], [data-state=\"offline\"], [data-state=\"limited\"], [data-state=\"error\"], [data-state=\"waiting\"]) > .orbit-ui-freshness-dot { opacity: 1; }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"stale\"] > .orbit-ui-freshness-dot { background: rgb(var(--color-yellow-rgb)); }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"limited\"] > .orbit-ui-freshness-dot { background: rgb(var(--color-orange-rgb)); }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"error\"] > .orbit-ui-freshness-dot { background: var(--text-error); }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"waiting\"] > .orbit-ui-freshness-dot { background: rgb(var(--color-blue-rgb)); }\nhtml body button.orbit-ui-icon-btn.mod-expand.orbit-ui-freshness[data-state=\"error\"] { color: var(--text-error); }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"loading\"] { cursor: progress; }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"loading\"] > svg { transform-origin: center; animation: orbit-ui-spin 700ms linear var(--orbit-ui-busy-delay) infinite; }\n\nbody button.orbit-ui-new-items {\n  display: inline-flex; flex: none; align-items: center; gap: var(--orbit-ui-space-2); box-sizing: border-box; min-width: 0; height: 20px;\n  margin: 0; padding: 0 var(--orbit-ui-space-3); border: 0; border-radius: var(--orbit-ui-radius-xs);\n  background: var(--orbit-ui-accent-soft); box-shadow: none; color: var(--orbit-ui-new-items-ink, var(--text-accent));\n  font: var(--orbit-ui-weight-strong) var(--orbit-ui-text-xs) / 1 var(--font-interface); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer;\n  transition: background-color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-new-items:hover { background: var(--orbit-ui-accent-soft-hover); }\nbody button.orbit-ui-new-items:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody .orbit-ui-new-items-icon { display: inline-flex; flex: none; }\nbody .orbit-ui-new-items-icon > svg { width: var(--orbit-ui-icon-xs); height: var(--orbit-ui-icon-xs); }\n@supports (color: oklch(from red l c h)) {\n  body button.orbit-ui-new-items { --orbit-ui-new-items-ink: oklch(from hsl(var(--interactive-accent-hsl)) min(l, .47) c h); }\n  body.theme-dark button.orbit-ui-new-items { --orbit-ui-new-items-ink: oklch(from hsl(var(--interactive-accent-hsl)) max(l, .78) c h); }\n}\n\nbody .orbit-ui-person-chip {\n  display: inline-flex; align-items: center; gap: var(--orbit-ui-space-3); box-sizing: border-box; min-width: 0; max-width: 100%;\n  color: var(--text-normal); font: var(--orbit-ui-weight-medium) var(--orbit-ui-text-m) / 1.2 var(--font-interface); vertical-align: middle;\n}\nbody .orbit-ui-person-chip:not(.mod-action) { min-height: var(--orbit-ui-control); }\nbody .orbit-ui-person-chip.mod-removable { height: var(--orbit-ui-control); padding: 0 var(--orbit-ui-space-1) 0 3px; border-radius: var(--orbit-ui-radius-pill); background: var(--orbit-ui-hover); font-weight: 400; }\nbody .orbit-ui-person-chip-avatar { display: inline-flex; flex: none; }\nbody .orbit-ui-person-chip .orbit-ui-person-chip-avatar > * { width: 22px; height: 22px; min-width: 22px; font-size: 9px; }\nbody .orbit-ui-person-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\nbody .orbit-ui-person-chip-note { flex: none; color: var(--text-muted); font-size: var(--orbit-ui-text-s); font-weight: 400; }\nhtml body button.orbit-ui-btn.mod-quiet.orbit-ui-person-chip-open { gap: var(--orbit-ui-space-3); max-width: 100%; padding-inline: var(--orbit-ui-space-2) var(--orbit-ui-space-4); color: var(--text-normal); }\n\nbody .orbit-ui-mark {\n  display: inline-flex; flex: none; align-items: center; gap: 3px; min-width: 0; color: inherit;\n  font-size: var(--orbit-ui-text-s); font-variant-numeric: tabular-nums; white-space: nowrap;\n}\nbody button.orbit-ui-mark {\n  height: 20px; margin: 0 -3px; padding: 0 3px; border: 0; border-radius: var(--orbit-ui-radius-xs); background: transparent; box-shadow: none;\n  font: inherit; font-size: var(--orbit-ui-text-s); cursor: pointer; transition: background-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-mark:hover { background: var(--orbit-ui-hover); color: var(--text-normal); }\nbody button.orbit-ui-mark:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }\nbody .orbit-ui-mark-icon { display: inline-flex; flex: none; }\nbody .orbit-ui-mark-icon > svg { width: 13px; height: 13px; }\nbody .orbit-ui-mark[data-tone=\"muted\"] { color: var(--text-muted); }\nbody .orbit-ui-mark[data-tone=\"accent\"] { color: var(--text-accent); }\nbody .orbit-ui-mark[data-tone=\"success\"] { color: rgb(var(--color-green-rgb)); }\nbody .orbit-ui-mark[data-tone=\"warning\"] { color: rgb(var(--color-orange-rgb)); }\nbody .orbit-ui-mark[data-tone=\"error\"] { color: var(--text-error); }\n\nbody .orbit-ui-action-bar { --no-tooltip: true; display: inline-flex; flex: none; align-items: center; gap: 1px; }\nbody .orbit-ui-action-bar > * { --no-tooltip: false; }\nbody .orbit-ui-action-bar[data-reveal=\"hover\"] { opacity: 0; transition: opacity var(--orbit-ui-fast) ease; }\nbody :is(:hover, :focus-within) > .orbit-ui-action-bar[data-reveal=\"hover\"], body .orbit-ui-action-bar[data-reveal=\"hover\"]:focus-within { opacity: 1; }\nbody .orbit-ui-action-host { position: relative; }\nbody .orbit-ui-action-bar.mod-float {\n  position: absolute; z-index: var(--orbit-ui-z-float); top: var(--orbit-ui-space-1); inset-inline-end: var(--orbit-ui-space-2); padding: var(--orbit-ui-space-1);\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-overlay-bg); box-shadow: var(--orbit-ui-elevation-2);\n}\n@media (hover: none) {\n  body .orbit-ui-action-bar[data-reveal=\"hover\"] { opacity: 1; }\n  body .orbit-ui-action-bar.mod-float { position: static; padding: 0; border-color: transparent; background: transparent; box-shadow: none; }\n}\n\nbody .orbit-ui-choices { --no-tooltip: true; display: flex; flex-direction: column; gap: var(--orbit-ui-space-3); min-width: 0; }\nbody button.orbit-ui-choice {\n  position: relative; display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: start; gap: var(--orbit-ui-space-5);\n  box-sizing: border-box; width: 100%; height: auto; min-width: 0; margin: 0; padding: var(--orbit-ui-space-4) var(--orbit-ui-space-6); overflow: hidden;\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;\n  color: var(--text-normal); font: 400 var(--orbit-ui-text-m) / 1.45 var(--font-interface); text-align: start; white-space: normal; cursor: pointer;\n  transition: border-color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-choice:hover:not(:disabled) { border-color: var(--orbit-ui-border-strong); background: var(--orbit-ui-hover); }\nbody button.orbit-ui-choice.is-selected { border-color: hsla(var(--interactive-accent-hsl), .6); background: hsla(var(--interactive-accent-hsl), .07); }\nbody button.orbit-ui-choice.is-selected:hover:not(:disabled) { border-color: var(--interactive-accent); background: hsla(var(--interactive-accent-hsl), .1); }\nbody button.orbit-ui-choice:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody button.orbit-ui-choice:disabled { opacity: 1; cursor: default; }\nbody button.orbit-ui-choice:disabled:not(.is-selected) { opacity: .6; }\nbody .orbit-ui-choice-mark {\n  box-sizing: border-box; width: 16px; height: 16px; margin-top: 1px; border: 1.5px solid var(--text-faint); border-radius: 50%; background: var(--orbit-ui-surface);\n  transition: border-color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease;\n}\nbody .orbit-ui-choices.mod-multiple .orbit-ui-choice-mark { border-radius: var(--orbit-ui-radius-xs); }\nbody .orbit-ui-choice.is-selected > .orbit-ui-choice-mark { border-color: var(--interactive-accent); background: var(--interactive-accent); box-shadow: inset 0 0 0 3px var(--orbit-ui-surface); }\nbody .orbit-ui-choices.mod-multiple .orbit-ui-choice.is-selected > .orbit-ui-choice-mark { box-shadow: inset 0 0 0 2px var(--orbit-ui-surface); }\nbody .orbit-ui-choice:disabled:not(.is-selected) > .orbit-ui-choice-mark { border-style: dashed; }\nbody .orbit-ui-choice-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }\nbody .orbit-ui-choice-title { color: var(--text-normal); font-weight: var(--orbit-ui-weight-medium); overflow-wrap: anywhere; }\nbody .orbit-ui-choice-help { color: var(--text-muted); font-size: var(--orbit-ui-text-s); line-height: 1.4; }\nbody .orbit-ui-choice-extra { display: inline-flex; align-items: center; align-self: center; gap: var(--orbit-ui-space-4); color: var(--text-muted); font-size: var(--orbit-ui-text-s); font-variant-numeric: tabular-nums; }\nbody .orbit-ui-choice-extra:empty { display: none; }\n\n@media (prefers-reduced-motion: reduce) {\n  body .orbit-ui-menu-option, body input.orbit-ui-menu-search, body button.orbit-ui-new-items, body button.orbit-ui-mark, body .orbit-ui-action-bar[data-reveal=\"hover\"],\n  body button.orbit-ui-choice, body .orbit-ui-choice-mark, body button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button > svg.orbit-ui-btn-trail,\n  body summary.orbit-ui-error-state-summary::after { transition: none; }\n  body button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"loading\"] > svg { animation-duration: 1.6s; }\n}\n\nbody :is(.orbit-ui-chip, .orbit-ui-dot, .orbit-ui-kind, .orbit-ui-menu-button-icon, .orbit-ui-menu, .orbit-ui-menu-list, .orbit-ui-menu-option, .orbit-ui-menu-option-icon,\n  .orbit-ui-menu-option-check, .orbit-ui-banner, .orbit-ui-banner-icon, .orbit-ui-banner-body, .orbit-ui-banner-actions, .orbit-ui-error-state, .orbit-ui-error-state-icon,\n  .orbit-ui-error-state-details, .orbit-ui-new-items-icon, .orbit-ui-person-chip, .orbit-ui-person-chip-avatar, .orbit-ui-mark, .orbit-ui-mark-icon, .orbit-ui-action-bar,\n  .orbit-ui-choices, .orbit-ui-choice-copy, .orbit-ui-choice-extra, .orbit-ui-chip-icon, .orbit-ui-agent-tags, .orbit-ui-recipients, .orbit-ui-senders, .orbit-ui-participants, button.orbit-ui-new-items, button.orbit-ui-choice, button.orbit-ui-mark, summary.orbit-ui-error-state-summary)[hidden] { display: none; }\n";
 },
 "orbit-core/styles/overlay.css": (module, exports) => {
 module.exports = ".orbit-ui-overlay {\n  position: fixed;\n  z-index: var(--orbit-ui-z-overlay, var(--layer-menu, 65));\n  display: flex;\n  flex-direction: column;\n  box-sizing: border-box;\n  min-width: 180px;\n  max-width: calc(100vw - 16px);\n  max-height: calc(100vh - 16px);\n  padding: var(--orbit-ui-space-2, 4px);\n  overflow-y: auto;\n  overscroll-behavior: contain;\n  border: 1px solid var(--orbit-ui-border, var(--background-modifier-border));\n  border-radius: var(--orbit-ui-radius-m, 10px);\n  background-color: var(--orbit-ui-overlay-bg, var(--orbit-ui-pop-bg, var(--background-primary)));\n  box-shadow: var(--orbit-ui-elevation-3, var(--orbit-ui-shadow-pop));\n  color: var(--text-normal);\n  font: 400 var(--orbit-ui-text-m, 13px) / 1.4 var(--font-interface);\n  text-align: start;\n  transition: opacity var(--orbit-ui-fast) var(--orbit-ui-ease), transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\n.orbit-ui-overlay:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -2px; }\n.orbit-ui-overlay[data-kind=\"tooltip\"] {\n  z-index: var(--orbit-ui-z-tooltip, var(--layer-tooltip, 70));\n  min-width: 0;\n  max-width: 280px;\n  padding: var(--orbit-ui-space-2, 4px) var(--orbit-ui-space-4, 8px);\n  border-radius: var(--orbit-ui-radius-s, 6px);\n  font-size: var(--orbit-ui-text-s, 12px);\n  line-height: 1.3;\n  pointer-events: none;\n}\n.orbit-ui-overlay.orbit-ui-confirm {\n  gap: var(--orbit-ui-space-4, 8px);\n  min-width: 220px;\n  max-width: min(320px, calc(100vw - 16px));\n  padding: var(--orbit-ui-space-6, 12px);\n}\n.orbit-ui-confirm-title { color: var(--text-normal); font-weight: var(--orbit-ui-weight-strong, 600); }\n.orbit-ui-confirm-text { color: var(--text-muted); font-size: var(--orbit-ui-text-s, 12px); line-height: 1.45; }\n.orbit-ui-confirm-actions {\n  display: flex;\n  justify-content: flex-end;\n  gap: var(--orbit-ui-space-4, 8px);\n  margin-top: var(--orbit-ui-space-2, 4px);\n}\n.orbit-ui-toasts {\n  position: fixed;\n  inset-inline-end: var(--orbit-ui-space-7, 16px);\n  inset-block-end: var(--orbit-ui-space-10, 32px);\n  z-index: var(--layer-notice, 60);\n  display: flex;\n  flex-direction: column;\n  align-items: flex-end;\n  gap: var(--orbit-ui-space-4, 8px);\n  max-width: min(360px, calc(100vw - 32px));\n  pointer-events: none;\n}\n.orbit-ui-toast {\n  display: flex;\n  align-items: center;\n  gap: var(--orbit-ui-space-4, 8px);\n  box-sizing: border-box;\n  max-width: 100%;\n  min-height: var(--orbit-ui-control-l, 32px);\n  padding: var(--orbit-ui-space-2, 4px) var(--orbit-ui-space-2, 4px) var(--orbit-ui-space-2, 4px) var(--orbit-ui-space-6, 12px);\n  border: 1px solid var(--orbit-ui-border, var(--background-modifier-border));\n  border-radius: var(--orbit-ui-radius-m, 10px);\n  background-color: var(--orbit-ui-overlay-bg, var(--orbit-ui-pop-bg, var(--background-primary)));\n  box-shadow: var(--orbit-ui-elevation-2, var(--orbit-ui-shadow-pop));\n  color: var(--text-normal);\n  font: 400 var(--orbit-ui-text-m, 13px) / 1.4 var(--font-interface);\n  pointer-events: auto;\n  transition: opacity var(--orbit-ui-fast) var(--orbit-ui-ease), transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\n.orbit-ui-toast.is-leaving { opacity: 0; transform: translateY(4px); }\n.orbit-ui-toast-icon { display: inline-flex; flex: none; color: var(--text-muted); }\nbody .orbit-ui-toast-icon > svg { width: var(--orbit-ui-icon-m, 16px); height: var(--orbit-ui-icon-m, 16px); }\n.orbit-ui-toast[data-tone=\"success\"] > .orbit-ui-toast-icon { color: var(--color-green); }\n.orbit-ui-toast[data-tone=\"warning\"] > .orbit-ui-toast-icon { color: var(--color-orange); }\n.orbit-ui-toast[data-tone=\"error\"] > .orbit-ui-toast-icon { color: var(--text-error); }\n.orbit-ui-toast-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }\n@starting-style {\n  .orbit-ui-overlay { opacity: 0; transform: translateY(4px); }\n  .orbit-ui-overlay[data-side=\"top\"] { transform: translateY(-4px); }\n  .orbit-ui-toast { opacity: 0; transform: translateY(4px); }\n}\n@media (prefers-reduced-motion: reduce) {\n  .orbit-ui-overlay, .orbit-ui-toast { transition: none; }\n}\n:is(.orbit-ui-overlay, .orbit-ui-toasts, .orbit-ui-toast, .orbit-ui-toast-icon, .orbit-ui-confirm-actions)[hidden] { display: none; }\n";
@@ -2552,7 +2588,7 @@ module.exports = ".orbit-ui-card {\n  position: relative; min-width: 0; padding:
 module.exports = "body .modal.orbit-ui-modal {\n  display: flex; flex-direction: column; width: min(var(--orbit-ui-modal-width, 760px), calc(100vw - 48px));\n  max-width: none; max-height: min(88vh, 960px); padding: 0; overflow: hidden; border-radius: var(--orbit-ui-radius-l);\n}\n.modal.orbit-ui-modal.mod-narrow { --orbit-ui-modal-width: 520px; }\n.modal.orbit-ui-modal.mod-wide { --orbit-ui-modal-width: 920px; }\n.modal.orbit-ui-modal > :is(.modal-close-button, .modal-header-button) { top: 14px; inset-inline-end: 14px; }\n.modal.orbit-ui-modal > .modal-header, .modal.orbit-ui-modal > .modal-title { padding: 20px 56px 0 24px; margin: 0; }\n.modal.orbit-ui-modal .modal-title { font: 650 18px / 1.35 var(--font-interface); letter-spacing: -.01em; overflow-wrap: anywhere; }\n.modal.orbit-ui-modal > .modal-content { flex: 1 1 auto; min-height: 0; padding: 14px 24px 20px; overflow-y: auto; }\n.orbit-ui-modal-hero { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }\n.orbit-ui-modal-section { display: flex; flex-direction: column; gap: 8px; padding-top: var(--orbit-ui-section-gap); margin-top: var(--orbit-ui-section-gap); border-top: 1px solid var(--orbit-ui-border); }\n.orbit-ui-modal-section:first-child { padding-top: 0; margin-top: 0; border-top: 0; }\n.orbit-ui-modal-section-title { margin: 0; color: var(--text-muted); font: 600 12px / 1.3 var(--font-interface); letter-spacing: .02em; }\n.orbit-ui-modal-footer {\n  position: sticky; bottom: -20px; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px;\n  margin: 20px -24px -20px; padding: 12px 24px; border-top: 1px solid var(--orbit-ui-border); background: var(--orbit-ui-surface);\n}\n.orbit-ui-modal-footer > .orbit-ui-spacer { flex: 1 1 auto; }\n.orbit-ui-modal-footer > button.orbit-ui-btn.mod-quiet:first-child,\n.orbit-ui-modal-footer > :first-child > button.orbit-ui-btn.mod-quiet:first-child { margin-inline-start: -12px; }\n.orbit-ui-modal-footer > button.orbit-ui-btn.mod-quiet.mod-small:first-child,\n.orbit-ui-modal-footer > :first-child > button.orbit-ui-btn.mod-quiet.mod-small:first-child { margin-inline-start: -9px; }\n\n.orbit-ui-props { display: grid; grid-template-columns: var(--orbit-ui-label-width) minmax(0, 1fr); gap: 8px 12px; align-items: start; margin: 0; }\n.orbit-ui-props > dt { margin: 0; padding-block: calc((var(--orbit-ui-line) - 20px) / 2); color: var(--text-muted); font-size: 12.5px; line-height: 20px; overflow-wrap: anywhere; }\n.orbit-ui-props > dd { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; min-height: var(--orbit-ui-line); margin: 0; font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }\n.orbit-ui-prop-text { padding-block: calc((var(--orbit-ui-line) - 20px) / 2); line-height: 20px; overflow-wrap: anywhere; }\n.orbit-ui-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin: 0; }\n.orbit-ui-field-label { color: var(--text-muted); font: 600 12px / 1.3 var(--font-interface); }\n.orbit-ui-field-help { color: var(--text-faint); font-size: 12px; line-height: 1.4; }\nbody .orbit-ui-field input:not([type=\"checkbox\"]):not([type=\"radio\"]), .orbit-ui-field select, .orbit-ui-field textarea { width: 100%; min-height: 32px; margin: 0; border-radius: var(--orbit-ui-radius-s); }\n.orbit-ui-field textarea { min-height: 88px; resize: vertical; line-height: 1.5; }\n.orbit-ui-form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 16px; }\n.orbit-ui-form-grid > .is-wide { grid-column: 1 / -1; }\nbody :is(.modal.orbit-ui-modal, .orbit-ui-modal-hero, .orbit-ui-modal-section, .orbit-ui-modal-footer, .orbit-ui-props, .orbit-ui-field, .orbit-ui-form-grid)[hidden] { display: none; }\n";
 },
 "orbit-core/styles/panel.css": (module, exports) => {
-module.exports = "body button.orbit-ui-btn {\n  --orbit-ui-btn-h: var(--orbit-ui-control);\n  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 6px;\n  height: var(--orbit-ui-btn-h); min-width: 0; padding: 0 12px; margin: 0;\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s);\n  background: var(--orbit-ui-raised); color: var(--text-normal); box-shadow: var(--orbit-ui-shadow-xs);\n  font: 500 13px / 1 var(--font-interface); white-space: nowrap; cursor: pointer; -webkit-user-select: none; user-select: none;\n  transition: background-color var(--orbit-ui-feedback) ease, border-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease,\n    box-shadow var(--orbit-ui-feedback) ease, opacity var(--orbit-ui-feedback) ease, transform var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-btn:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-raised-hover); border-color: var(--orbit-ui-border-strong); }\nbody button.orbit-ui-btn:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-raised-active); box-shadow: none; transform: translateY(.5px); }\nbody button.orbit-ui-btn:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; }\nbody button.orbit-ui-btn:is(:disabled, [aria-disabled=\"true\"]) { opacity: .5; box-shadow: none; cursor: not-allowed; }\nbody button.orbit-ui-btn svg { flex: 0 0 auto; width: 14px; height: 14px; }\n.orbit-ui-btn-label { min-width: 0; overflow: hidden; line-height: 1.4; text-overflow: ellipsis; }\nbody button.orbit-ui-btn.mod-primary {\n  border-color: transparent; color: var(--text-on-accent); box-shadow: var(--orbit-ui-shadow-xs);\n  background: linear-gradient(color-mix(in srgb, var(--text-on-accent) 16%, transparent) 0 1px, transparent 1px) var(--interactive-accent);\n}\nbody button.orbit-ui-btn.mod-primary:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: color-mix(in srgb, var(--interactive-accent) 88%, var(--text-normal)); border-color: transparent; }\nbody button.orbit-ui-btn.mod-primary:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: color-mix(in srgb, var(--interactive-accent) 80%, var(--text-normal)); }\nbody button.orbit-ui-btn.mod-quiet { border-color: transparent; background: transparent; color: var(--text-muted); box-shadow: none; }\nbody button.orbit-ui-btn.mod-quiet:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-hover); border-color: transparent; color: var(--text-normal); }\nbody button.orbit-ui-btn.mod-quiet:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-press); }\nbody button.orbit-ui-btn.mod-danger { color: var(--text-error); }\nbody button.orbit-ui-btn.mod-danger:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: rgba(var(--color-red-rgb), .08); border-color: rgba(var(--color-red-rgb), .35); color: var(--text-error); }\nbody button.orbit-ui-btn.mod-danger:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: rgba(var(--color-red-rgb), .14); }\nbody button.orbit-ui-btn.mod-quiet.mod-danger:hover:not(:disabled, [aria-disabled=\"true\"]) { border-color: transparent; }\nbody button.orbit-ui-btn.mod-primary.mod-danger { background-color: rgb(var(--color-red-rgb)); color: var(--text-on-accent); }\nbody button.orbit-ui-btn.mod-primary.mod-danger:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: color-mix(in srgb, rgb(var(--color-red-rgb)) 88%, var(--text-normal)); border-color: transparent; color: var(--text-on-accent); }\nbody button.orbit-ui-btn.mod-primary.mod-danger:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: color-mix(in srgb, rgb(var(--color-red-rgb)) 80%, var(--text-normal)); }\nbody button.orbit-ui-btn:is(.mod-soft, [aria-pressed=\"true\"]:not(.mod-primary)) { border-color: transparent; background: var(--orbit-ui-accent-soft); color: var(--text-accent); box-shadow: none; }\nbody button.orbit-ui-btn:is(.mod-soft, [aria-pressed=\"true\"]:not(.mod-primary)):hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-accent-soft-hover); border-color: transparent; color: var(--text-accent); }\nbody button.orbit-ui-btn:is(.mod-soft, [aria-pressed=\"true\"]:not(.mod-primary)):active:not(:disabled, [aria-disabled=\"true\"]) { background-color: hsla(var(--interactive-accent-hsl), .24); }\nbody button.orbit-ui-btn.mod-link { height: auto; padding: 0; border: 0; border-radius: 3px; background: none; box-shadow: none; color: var(--text-accent); }\nbody button.orbit-ui-btn.mod-link:hover:not(:disabled, [aria-disabled=\"true\"]) { background: none; text-decoration: underline; text-underline-offset: 2px; }\nbody button.orbit-ui-btn.mod-link:active:not(:disabled, [aria-disabled=\"true\"]) { background: none; transform: none; }\nbody button.orbit-ui-btn.mod-small { --orbit-ui-btn-h: var(--orbit-ui-control-s); gap: 5px; padding: 0 9px; font-size: 12px; }\nbody button.orbit-ui-btn.mod-large { --orbit-ui-btn-h: var(--orbit-ui-control-l); gap: 8px; padding: 0 14px; }\nbody button.orbit-ui-btn.mod-large svg { width: 16px; height: 16px; }\nbody button.orbit-ui-btn.mod-link:is(.mod-small, .mod-large) { padding: 0; }\nbody button.orbit-ui-btn.mod-icon { width: var(--orbit-ui-btn-h); padding: 0; }\nbody button.orbit-ui-btn.mod-quiet.mod-flush { margin-inline-start: -12px; }\nbody button.orbit-ui-btn.mod-quiet.mod-small.mod-flush { margin-inline-start: -9px; }\nbody button.orbit-ui-btn.is-loading { cursor: progress; }\nbody :is(button.orbit-ui-btn, button.orbit-ui-icon-btn).is-loading > svg { display: none; }\nbody :is(button.orbit-ui-btn, button.orbit-ui-icon-btn).is-loading::before {\n  content: \"\"; position: static; flex: 0 0 auto; box-sizing: border-box; width: 12px; height: 12px; border-radius: 50%;\n  border: 1.5px solid color-mix(in srgb, currentColor 28%, transparent); border-top-color: currentColor; background: none;\n  transform-origin: center; animation: orbit-ui-spin 700ms linear infinite;\n}\n.orbit-ui-kbd {\n  display: inline-flex; flex: none; align-items: center; justify-content: center; box-sizing: border-box; min-width: 18px; height: 18px; padding: 0 4px;\n  border: 1px solid var(--orbit-ui-border); border-radius: 4px; background: var(--orbit-ui-raised); box-shadow: 0 1px 0 var(--orbit-ui-border);\n  color: var(--text-muted); font: 500 11px / 1 var(--font-interface); font-variant-numeric: tabular-nums; white-space: nowrap;\n}\nbody button.orbit-ui-btn > .orbit-ui-kbd { min-width: 16px; height: 16px; margin-inline: 2px -4px; border-color: transparent; background: var(--orbit-ui-well); box-shadow: none; color: var(--text-faint); }\nbody button.orbit-ui-btn.mod-primary > .orbit-ui-kbd { background: color-mix(in srgb, var(--text-on-accent) 20%, transparent); color: var(--text-on-accent); }\n.orbit-ui-btn-group { display: inline-flex; flex: none; align-items: center; }\nbody .orbit-ui-btn-group > button.orbit-ui-btn:not(:first-child) { margin-inline-start: -1px; border-start-start-radius: 0; border-end-start-radius: 0; }\nbody .orbit-ui-btn-group > button.orbit-ui-btn:not(:last-child) { border-start-end-radius: 0; border-end-end-radius: 0; }\nbody .orbit-ui-btn-group > button.orbit-ui-btn:is(:hover, :focus-visible) { z-index: 1; }\nbody .orbit-ui-btn-group > button.orbit-ui-btn.mod-primary + button.orbit-ui-btn.mod-primary { margin-inline-start: 0; border-inline-start-color: color-mix(in srgb, var(--text-on-accent) 30%, transparent); }\n\nbody button.orbit-ui-icon-btn {\n  position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center;\n  width: var(--orbit-ui-control); height: var(--orbit-ui-control); min-width: var(--orbit-ui-control); padding: 0; margin: 0;\n  border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;\n  color: var(--text-muted); cursor: pointer;\n  transition: background-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease, opacity var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-icon-btn:hover:not(:disabled) { background-color: var(--orbit-ui-hover); color: var(--text-normal); }\nbody button.orbit-ui-icon-btn:active:not(:disabled) { background-color: var(--orbit-ui-press); }\nbody button.orbit-ui-icon-btn:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody button.orbit-ui-icon-btn:disabled { opacity: .45; cursor: not-allowed; }\nbody button.orbit-ui-icon-btn:is([aria-pressed=\"true\"], .is-active) { background-color: var(--orbit-ui-accent-soft); color: var(--text-accent); }\nbody button.orbit-ui-icon-btn:is([aria-pressed=\"true\"], .is-active):hover:not(:disabled) { background-color: var(--orbit-ui-accent-soft-hover); color: var(--text-accent); }\nbody button.orbit-ui-icon-btn svg { flex: 0 0 auto; width: 16px; height: 16px; }\nbody button.orbit-ui-icon-btn.mod-small { width: var(--orbit-ui-control-s); height: var(--orbit-ui-control-s); min-width: var(--orbit-ui-control-s); }\nbody button.orbit-ui-icon-btn.mod-small svg { width: 14px; height: 14px; }\nbody button.orbit-ui-icon-btn.mod-flush { margin-inline-start: -6px; }\nbody button.orbit-ui-icon-btn.mod-small.mod-flush { margin-inline-start: -5px; }\n.orbit-ui-btn-badge {\n  position: absolute; top: 1px; inset-inline-end: 1px; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;\n  min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px; background: var(--interactive-accent); color: var(--text-on-accent);\n  box-shadow: 0 0 0 2px var(--orbit-ui-badge-ring, var(--background-primary)); font: 600 9.5px / 1 var(--font-interface); font-variant-numeric: tabular-nums; pointer-events: none;\n}\n.orbit-ui-btn-badge:empty { display: none; }\nbody button.orbit-ui-icon-btn.mod-expand {\n  display: inline-grid; grid-template-columns: 16px 0fr; align-items: center; justify-content: start; width: auto; padding: 0 6px;\n  transition: background-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-icon-btn.mod-expand.mod-small { grid-template-columns: 14px 0fr; padding: 0 5px; }\nbody button.orbit-ui-icon-btn.mod-expand > .orbit-ui-btn-label {\n  min-width: 0; overflow: hidden; color: inherit; font: 500 13px / 1.4 var(--font-interface); text-align: start; white-space: nowrap;\n  opacity: 0; transform: translateX(-4px); transition: opacity var(--orbit-ui-fast) var(--orbit-ui-ease), transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\nbody button.orbit-ui-icon-btn.mod-expand:dir(rtl):not(:hover, :focus-visible, [aria-expanded=\"true\"], .is-open, .has-value) > .orbit-ui-btn-label { transform: translateX(4px); }\nbody button.orbit-ui-icon-btn.mod-expand.mod-small > .orbit-ui-btn-label { font-size: 12px; }\nbody button.orbit-ui-icon-btn.mod-expand > .orbit-ui-btn-label::before { content: \"\"; display: inline-block; width: 6px; }\nbody button.orbit-ui-icon-btn.mod-expand > .orbit-ui-btn-label::after { content: \"\"; display: inline-block; width: 2px; }\nbody button.orbit-ui-icon-btn.mod-expand:is(:hover, :focus-visible, [aria-expanded=\"true\"], .is-open, .has-value) { grid-template-columns: 16px 1fr; }\nbody button.orbit-ui-icon-btn.mod-expand.mod-small:is(:hover, :focus-visible, [aria-expanded=\"true\"], .is-open, .has-value) { grid-template-columns: 14px 1fr; }\nbody button.orbit-ui-icon-btn.mod-expand:is(:hover, :focus-visible, [aria-expanded=\"true\"], .is-open, .has-value) > .orbit-ui-btn-label { opacity: 1; transform: none; }\nbody button.orbit-ui-icon-btn.mod-expand.has-value { background-color: var(--orbit-ui-accent-soft); color: var(--text-accent); }\nbody button.orbit-ui-icon-btn.mod-expand.has-value:hover:not(:disabled) { background-color: var(--orbit-ui-accent-soft-hover); color: var(--text-accent); }\n\nbody .orbit-ui-chip svg { width: 12px; height: 12px; }\n\n.orbit-ui-count {\n  display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 18px; padding: 0 6px;\n  border-radius: 999px; background: var(--orbit-ui-hover); color: var(--text-muted);\n  font: 600 11px / 1 var(--font-interface); font-variant-numeric: tabular-nums;\n}\n.orbit-ui-count.mod-accent { background: var(--interactive-accent); color: var(--text-on-accent); }\n.orbit-ui-count:empty { display: none; }\n\n.orbit-ui-segmented {\n  position: relative; isolation: isolate; display: inline-flex; flex: none; align-items: center; gap: 2px; max-width: 100%; padding: 2px;\n  border-radius: calc(var(--orbit-ui-radius-s) + 2px); background: var(--orbit-ui-well);\n}\n.orbit-ui-toolbar-start > .orbit-ui-segmented { flex: 0 1 auto; min-width: 0; }\n.orbit-ui-segmented.is-overflowing { overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: none; }\n.orbit-ui-segmented.is-overflowing::-webkit-scrollbar { display: none; }\n.orbit-ui-segmented-step { display: none; }\n.orbit-ui-segmented.is-overflowing > .orbit-ui-segmented-step {\n  position: sticky; z-index: 2; display: inline-flex; flex: none; align-self: stretch; align-items: center; justify-content: center; width: 20px;\n  color: var(--text-muted); cursor: pointer; opacity: 0; pointer-events: none; transition: opacity var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\n.orbit-ui-segmented.is-overflowing > .orbit-ui-segmented-step { background: linear-gradient(var(--orbit-ui-well), var(--orbit-ui-well)), var(--orbit-ui-step-backdrop, var(--background-primary)); }\n.orbit-ui-segmented.is-overflowing > .orbit-ui-segmented-step.mod-start { inset-inline-start: -2px; margin-inline-end: -22px; }\n.orbit-ui-segmented.is-overflowing > .orbit-ui-segmented-step.mod-end { inset-inline-end: -2px; margin-inline-start: -22px; }\n.orbit-ui-segmented-step::before { content: \"\"; position: absolute; top: 0; bottom: 0; width: 12px; pointer-events: none; }\n.orbit-ui-segmented-step.mod-start::before { inset-inline-start: 100%; background: linear-gradient(to right, var(--orbit-ui-well), transparent), linear-gradient(to right, var(--orbit-ui-step-backdrop, var(--background-primary)), transparent); }\n.orbit-ui-segmented-step.mod-end::before { inset-inline-end: 100%; background: linear-gradient(to left, var(--orbit-ui-well), transparent), linear-gradient(to left, var(--orbit-ui-step-backdrop, var(--background-primary)), transparent); }\n.orbit-ui-segmented.can-scroll-start > .orbit-ui-segmented-step.mod-start, .orbit-ui-segmented.can-scroll-end > .orbit-ui-segmented-step.mod-end { opacity: 1; pointer-events: auto; }\n.orbit-ui-segmented-step:hover { color: var(--text-normal); }\n.orbit-ui-segmented-step svg { width: 14px; height: 14px; }\nbody .orbit-ui-segmented.is-overflowing > button:focus-visible { outline-offset: -2px; }\n@media (prefers-reduced-motion: reduce) { .orbit-ui-segmented-step { transition: none; } }\nbody .orbit-ui-segmented > button {\n  position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px;\n  flex: none; height: calc(var(--orbit-ui-control) - 4px); min-width: 0; padding: 0 10px; margin: 0;\n  border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;\n  color: var(--text-muted); font: 500 13px / 1 var(--font-interface); white-space: nowrap; cursor: pointer;\n  transition: color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease;\n}\nbody .orbit-ui-segmented > button:hover:not(:disabled) { color: var(--text-normal); }\nbody .orbit-ui-segmented > button:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody .orbit-ui-segmented > button:disabled { opacity: .5; cursor: not-allowed; }\nbody .orbit-ui-segmented > button:is([aria-current=\"true\"], [aria-pressed=\"true\"], [aria-selected=\"true\"], [aria-checked=\"true\"], .is-active) {\n  background: var(--orbit-ui-thumb); color: var(--text-normal); box-shadow: var(--orbit-ui-shadow-xs), 0 0 0 1px var(--orbit-ui-border);\n}\n.orbit-ui-segmented.has-thumb::before {\n  content: \"\"; position: absolute; z-index: 0; top: 2px; bottom: 2px; left: 0; width: var(--orbit-ui-thumb-w, 0); transform: translateX(var(--orbit-ui-thumb-x, 0));\n  border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-thumb); box-shadow: var(--orbit-ui-shadow-xs), 0 0 0 1px var(--orbit-ui-border);\n  transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\nbody .orbit-ui-segmented.has-thumb > button:is([aria-current=\"true\"], [aria-pressed=\"true\"], [aria-selected=\"true\"], [aria-checked=\"true\"], .is-active) { background: transparent; box-shadow: none; }\nbody .orbit-ui-segmented > button svg { flex: 0 0 auto; width: 14px; height: 14px; }\nbody .orbit-ui-segmented.mod-icons > button { width: var(--orbit-ui-control); padding: 0; }\nbody .orbit-ui-segmented.mod-icons > button svg { width: 16px; height: 16px; }\n.orbit-ui-toolbar:has(.orbit-ui-segmented.mod-collapse) { container: orbit-ui-toolbar / inline-size; }\n@container orbit-ui-toolbar (max-width: 440px) {\n  body .orbit-ui-segmented.mod-collapse > button > .orbit-ui-segmented-label { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }\n}\n.orbit-ui-segmented .orbit-ui-count:not(.mod-accent) { min-width: 0; height: auto; padding: 0; background: none; color: var(--text-faint); font-weight: 500; }\nbody .orbit-ui-segmented > button:is([aria-current=\"true\"], [aria-pressed=\"true\"], [aria-selected=\"true\"], [aria-checked=\"true\"], .is-active) .orbit-ui-count:not(.mod-accent) { color: var(--text-muted); }\n\n.orbit-ui-toolbar { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; min-width: 0; height: 36px; }\n.orbit-ui-toolbar:not(:has(> .orbit-ui-toolbar-start, > .orbit-ui-toolbar-end)) { flex-wrap: wrap; gap: 8px; height: auto; }\n.orbit-ui-toolbar > .orbit-ui-spacer { flex: 1 1 0; min-width: 0; }\n.orbit-ui-toolbar-start, .orbit-ui-toolbar-end { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; min-width: 0; }\n.orbit-ui-toolbar-start { flex: 0 1 auto; overflow: clip; overflow-clip-margin: 4px; }\n.orbit-ui-toolbar-end { flex: none; }\n.orbit-ui-toolbar-end > :is(button.orbit-ui-btn:not(.mod-quiet, .mod-link), .orbit-ui-btn-group) { margin-inline-start: 4px; }\n.orbit-ui-toolbar .is-folded { display: none !important; }\n.orbit-ui-toolbar-title { min-width: 0; overflow: hidden; color: var(--text-normal); font: 600 14px / 1.3 var(--font-interface); text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-toolbar.mod-sub { height: 28px; }\n.orbit-ui-toolbar.mod-sub:not(:has(> :is(.orbit-ui-toolbar-start, .orbit-ui-toolbar-end) > :not([hidden]))) { display: none; }\n.orbit-ui-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; color: var(--text-muted); font-size: var(--orbit-ui-meta-size); line-height: 1.4; }\n.orbit-ui-meta > :is(:has(+ :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain, [hidden])), :has(+ [hidden] + :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain, [hidden])))::after {\n  content: \"\\2060\u00b7\"; margin-inline-start: 8px; color: var(--text-faint); font-style: normal; font-weight: 400;\n}\n.orbit-ui-meta > :is(.orbit-ui-chip, .orbit-person, .orbit-ui-btn):is(:has(+ :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain, [hidden])), :has(+ [hidden] + :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain, [hidden]))) {\n  position: relative; margin-inline-end: calc(8px + var(--orbit-ui-meta-size) * .3);\n}\n.orbit-ui-meta > :is(.orbit-ui-chip, .orbit-person, .orbit-ui-btn)::after {\n  position: absolute; top: 50%; inset-inline-start: 100%; transform: translateY(-50%); font: 400 var(--orbit-ui-meta-size) / 1 var(--font-interface); letter-spacing: normal;\n}\n.orbit-ui-meta > .orbit-ui-path::after { float: inline-end; }\n.orbit-ui-path { min-width: 0; overflow: hidden; color: var(--text-faint); font-size: var(--orbit-ui-meta-size); text-overflow: ellipsis; white-space: nowrap; }\n\n.orbit-ui-section { margin: 0; }\n.orbit-ui-section + .orbit-ui-section { margin-top: var(--orbit-ui-section-gap); }\n.orbit-ui-section-header {\n  display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 4px 0; margin-bottom: 8px;\n  list-style: none; cursor: pointer; user-select: none; color: var(--text-normal);\n}\n.orbit-ui-section-header::-webkit-details-marker { display: none; }\ndetails.orbit-ui-section > .orbit-ui-section-header::before {\n  content: \"\"; box-sizing: border-box; flex: 0 0 auto; width: 6px; height: 6px; margin-inline-end: calc(var(--orbit-ui-inset) - 14px);\n  border-right: 1.5px solid var(--text-faint); border-bottom: 1.5px solid var(--text-faint);\n  transform: rotate(-45deg); transition: transform var(--orbit-ui-fast) ease;\n}\ndetails.orbit-ui-section[open] > .orbit-ui-section-header::before { transform: translateX(1.5px) rotate(45deg); }\n.orbit-ui-section-header:focus-visible { outline: none; border-radius: var(--orbit-ui-radius-s); box-shadow: var(--orbit-ui-focus-ring); }\n.orbit-ui-section-title { margin: 0; font: 650 13px / 1.3 var(--font-interface); letter-spacing: .01em; color: var(--text-normal); }\n.orbit-ui-section-header .orbit-ui-count { margin-inline-start: 2px; }\n.orbit-ui-section-header > .orbit-ui-spacer { flex: 1 1 auto; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header { gap: 6px; min-height: 26px; padding: 0; margin-bottom: 0; }\n.orbit-ui-modal details.orbit-ui-section[open] > .orbit-ui-section-header { margin-bottom: 8px; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header > * { order: 2; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header > .orbit-ui-section-title { order: 0; color: var(--text-muted); font: 600 12px / 1.3 var(--font-interface); letter-spacing: .02em; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header:hover > .orbit-ui-section-title { color: var(--text-normal); }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header::before { content: none; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header::after {\n  content: \"\"; order: 1; flex: 0 0 auto; width: 5px; height: 5px; margin: -2px 2px 0; border-right: 1.5px solid var(--text-faint); border-bottom: 1.5px solid var(--text-faint);\n  transform: rotate(-45deg); transition: transform var(--orbit-ui-fast) ease;\n}\n.orbit-ui-modal details.orbit-ui-section[open] > .orbit-ui-section-header::after { margin-top: -5px; transform: rotate(45deg); }\n\n.orbit-ui-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 24px 12px; color: var(--text-muted); font-size: 13px; line-height: 1.5; text-align: center; }\n.orbit-ui-empty svg:not(.orbit-ui-btn svg) { width: 22px; height: 22px; color: var(--text-faint); }\n.orbit-ui-empty-icon { display: inline-flex; }\n.orbit-ui-empty-text { max-width: 32em; margin: 0; }\nbody .orbit-ui-empty > button.orbit-ui-btn { margin-top: 4px; }\nbody .orbit-ui-banner > svg { width: 16px; height: 16px; margin-top: 1px; flex: 0 0 auto; color: rgb(var(--orbit-ui-tone)); }\n\n.orbit-ui-search { --orbit-ui-search-width: 200px; position: relative; display: inline-flex; flex: none; align-items: center; width: 100%; height: var(--orbit-ui-control); }\n.orbit-ui-search.mod-expand { width: var(--orbit-ui-control); }\n.orbit-ui-search.mod-expand:is(:focus-within, .has-value) { width: var(--orbit-ui-search-width); }\n.orbit-ui-search-icon { position: absolute; z-index: 1; top: 50%; inset-inline-start: 6px; display: inline-flex; color: var(--text-muted); transform: translateY(-50%); pointer-events: none; }\nbody .orbit-ui-search-icon svg { width: 16px; height: 16px; }\nbody .orbit-ui-search > input.orbit-ui-search-input {\n  box-sizing: border-box; width: 100%; height: 100%; min-width: 0; margin: 0; padding: 0 26px 0 28px;\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-raised); box-shadow: none;\n  color: var(--text-normal); font: 400 13px / 1 var(--font-interface); cursor: text;\n  transition: border-color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease;\n}\nbody .orbit-ui-search > input.orbit-ui-search-input::placeholder { color: var(--text-faint); }\nbody .orbit-ui-search > input.orbit-ui-search-input::-webkit-search-cancel-button { display: none; -webkit-appearance: none; }\nbody .orbit-ui-search > input.orbit-ui-search-input:hover { border-color: var(--orbit-ui-border-strong); }\nbody .orbit-ui-search > input.orbit-ui-search-input:focus { border-color: hsla(var(--interactive-accent-hsl), .7); box-shadow: 0 0 0 3px hsla(var(--interactive-accent-hsl), .16); outline: none; }\nbody .orbit-ui-search.mod-expand:not(:focus-within, .has-value) > input.orbit-ui-search-input { padding: 0; border-color: transparent; background: transparent; color: transparent; cursor: pointer; }\nbody .orbit-ui-search.mod-expand:not(:focus-within, .has-value) > input.orbit-ui-search-input::placeholder { color: transparent; }\nbody .orbit-ui-search.mod-expand:not(:focus-within, .has-value):hover > input.orbit-ui-search-input { background: var(--orbit-ui-hover); }\n.orbit-ui-search.mod-expand:not(:focus-within, .has-value):hover > .orbit-ui-search-icon { color: var(--text-normal); }\nbody .orbit-ui-search > button.orbit-ui-search-clear { position: absolute; z-index: 1; top: 50%; inset-inline-end: 3px; width: 20px; height: 20px; min-width: 20px; transform: translateY(-50%); }\nbody .orbit-ui-search > button.orbit-ui-search-clear svg { width: 14px; height: 14px; }\n.orbit-ui-search:not(.has-value) > .orbit-ui-search-clear { display: none; }\n\n.orbit-ui-filter-chip {\n  display: inline-flex; flex: none; align-items: center; max-width: 280px; height: var(--orbit-ui-control-s);\n  border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-well); color: var(--text-normal);\n  font: 500 12px / 1 var(--font-interface); transition: background-color var(--orbit-ui-feedback) ease;\n}\n.orbit-ui-filter-chip:hover { background: var(--orbit-ui-press); }\nbody button.orbit-ui-filter-chip-open {\n  display: inline-flex; align-items: center; gap: 5px; height: 100%; min-width: 0; padding: 0 2px 0 8px; margin: 0;\n  border: 0; border-radius: 0; border-start-start-radius: var(--orbit-ui-radius-s); border-end-start-radius: var(--orbit-ui-radius-s);\n  background: transparent; box-shadow: none; color: inherit; font: inherit; cursor: pointer;\n}\nbody button.orbit-ui-filter-chip-open:disabled { opacity: 1; cursor: default; }\nbody button.orbit-ui-filter-chip-open svg { flex: none; width: 13px; height: 13px; color: var(--text-muted); }\n.orbit-ui-filter-chip-field { flex: none; color: var(--text-muted); }\n.orbit-ui-filter-chip-field::after { content: \":\"; }\n.orbit-ui-filter-chip-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\nbody button.orbit-ui-filter-chip-remove {\n  display: inline-flex; flex: none; align-items: center; justify-content: center; width: 20px; height: 20px; min-width: 0; padding: 0; margin: 0 2px 0 0;\n  border: 0; border-radius: 4px; background: transparent; box-shadow: none; color: var(--text-muted); cursor: pointer;\n}\nbody button.orbit-ui-filter-chip-remove:hover { background: var(--orbit-ui-press); color: var(--text-normal); }\nbody button.orbit-ui-filter-chip-remove svg { width: 12px; height: 12px; }\nbody :is(button.orbit-ui-filter-chip-open, button.orbit-ui-filter-chip-remove):focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }\n\nbody .orbit-ui-popover { min-width: 220px; }\n.orbit-ui-popover [hidden] { display: none !important; }\n.orbit-ui-pop-section { display: flex; flex-direction: column; min-width: 0; padding: 2px 0; }\n.orbit-ui-pop-section + .orbit-ui-pop-section { margin: 2px -4px 0; padding: 4px 4px 2px; border-top: var(--orbit-ui-hairline); }\n.orbit-ui-pop-title { padding: 6px 8px 4px; color: var(--text-muted); font: 500 12px / 1.3 var(--font-interface); }\n.orbit-ui-pop-row { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 32px; padding: 0 8px; border-radius: var(--orbit-ui-radius-s); color: var(--text-normal); }\nbody button.orbit-ui-pop-row {\n  box-sizing: border-box; justify-content: flex-start; width: 100%; height: auto; margin: 0; border: 0; background: transparent; box-shadow: none;\n  font: inherit; text-align: start; cursor: pointer; transition: background-color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-pop-row:hover:not(:disabled) { background: var(--orbit-ui-hover); }\nbody button.orbit-ui-pop-row:focus-visible { background: var(--orbit-ui-hover); outline: none; box-shadow: var(--orbit-ui-focus-ring-inset); }\nbody button.orbit-ui-pop-row:disabled { opacity: .5; cursor: not-allowed; }\n.orbit-ui-pop-row:has(.orbit-ui-switch:not(:disabled)) { cursor: pointer; }\n.orbit-ui-pop-icon { display: inline-flex; flex: none; color: var(--text-muted); }\nbody .orbit-ui-pop-icon svg { width: 16px; height: 16px; }\n.orbit-ui-pop-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-pop-hint { flex: none; color: var(--text-faint); font-size: 12px; font-variant-numeric: tabular-nums; }\n.orbit-ui-pop-control { display: inline-flex; flex: none; align-items: center; gap: 6px; margin-inline-start: auto; }\n.orbit-ui-pop-control:empty { display: none; }\n.orbit-ui-pop-check { width: 16px; height: 16px; color: var(--text-accent); opacity: 0; }\n.orbit-ui-pop-row:is([aria-pressed=\"true\"], [aria-checked=\"true\"]) .orbit-ui-pop-check { opacity: 1; }\n\nbody button.orbit-ui-switch {\n  position: relative; display: inline-block; flex: none; box-sizing: border-box; width: 28px; height: 16px; min-width: 0; padding: 0; margin: 0;\n  border: 0; border-radius: 999px; background: var(--orbit-ui-switch-off); box-shadow: none; cursor: pointer;\n  transition: background-color var(--orbit-ui-fast) ease;\n}\nbody button.orbit-ui-switch::after {\n  content: \"\"; position: absolute; top: 2px; inset-inline-start: 2px; width: 12px; height: 12px; border-radius: 50%;\n  background: var(--orbit-ui-switch-thumb); box-shadow: 0 1px 2px rgba(0, 0, 0, .2);\n  transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease), background-color var(--orbit-ui-fast) ease;\n}\nbody button.orbit-ui-switch:hover:not(:disabled) { background: color-mix(in srgb, var(--text-normal) 24%, transparent); }\nbody button.orbit-ui-switch[aria-checked=\"true\"] { background: var(--interactive-accent); }\nbody button.orbit-ui-switch[aria-checked=\"true\"]:hover:not(:disabled) { background: color-mix(in srgb, var(--interactive-accent) 88%, var(--text-normal)); }\nbody button.orbit-ui-switch[aria-checked=\"true\"]::after { background: var(--text-on-accent); transform: translateX(12px); }\nbody button.orbit-ui-switch[aria-checked=\"true\"]:dir(rtl)::after { transform: translateX(-12px); }\nbody button.orbit-ui-switch:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 2px; }\nbody button.orbit-ui-switch:disabled { opacity: .5; cursor: not-allowed; }\n.orbit-ui-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }\n\n.orbit-ui-rows { --orbit-ui-cols: minmax(0, 1fr); --orbit-ui-row-h: var(--orbit-ui-row); display: flex; flex-direction: column; min-width: 0; }\n.orbit-ui-rows.mod-compact { --orbit-ui-row-h: var(--orbit-ui-row-compact); }\n.orbit-ui-rows.mod-long > .orbit-ui-row { content-visibility: auto; contain-intrinsic-size: auto var(--orbit-ui-row-h); }\n.orbit-ui-row {\n  display: grid; grid-template-columns: var(--orbit-ui-cols); grid-template-rows: var(--orbit-ui-row-h); align-items: center; column-gap: 8px;\n  min-width: 0; padding-inline: 8px; border-radius: var(--orbit-ui-radius-s); color: var(--text-normal); font-size: 13px; line-height: 1.3;\n  transition: background-color var(--orbit-ui-feedback) ease;\n}\n.orbit-ui-row:is(:hover, :focus-within) { background-color: var(--orbit-ui-hover); }\n.orbit-ui-row.is-selected { background-color: var(--orbit-ui-accent-soft); }\n.orbit-ui-row.is-selected:is(:hover, :focus-within) { background-color: var(--orbit-ui-accent-soft-hover); }\n.orbit-ui-row.is-action { cursor: pointer; }\n.orbit-ui-row:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring-inset); }\n.orbit-ui-cell { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-cell.mod-title { color: var(--text-normal); font-size: 13px; font-weight: 450; }\n.orbit-ui-cell:is(.mod-meta, .mod-num) { color: var(--text-muted); font-size: 12px; }\n.orbit-ui-cell.mod-num { font-variant-numeric: tabular-nums; text-align: end; }\n.orbit-ui-cell:is(.mod-icon, .mod-actions) { display: flex; align-items: center; gap: 2px; overflow: visible; }\n.orbit-ui-cell.mod-chips { display: flex; align-items: center; gap: 4px; }\n.orbit-ui-cell.mod-end { justify-content: flex-end; }\n.orbit-ui-cell.mod-actions { justify-content: flex-end; opacity: 0; transition: opacity var(--orbit-ui-fast) ease; }\n.orbit-ui-row:is(:hover, :focus-within) > .orbit-ui-cell.mod-actions { opacity: 1; }\n@media (hover: none) { .orbit-ui-cell.mod-actions { opacity: 1; } }\n.orbit-ui-cell.mod-detail { grid-column: var(--orbit-ui-detail-col, 1 / -1); align-self: start; margin-top: -5px; padding-bottom: 7px; color: var(--text-muted); font-size: 12px; }\n\n.orbit-ui-group { display: flex; flex-direction: column; min-width: 0; }\n.orbit-ui-group-header { display: flex; align-items: center; gap: 4px; height: 28px; min-width: 0; border-bottom: var(--orbit-ui-hairline); }\nbody button.orbit-ui-group-toggle {\n  display: inline-flex; flex: 1 1 auto; align-items: center; justify-content: flex-start; gap: 6px; height: 24px; min-width: 0; padding: 0 6px 0 4px; margin: 0;\n  border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;\n  color: var(--text-muted); font: 600 12px / 1 var(--font-interface); text-align: start; cursor: pointer;\n  transition: color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-group-toggle:hover { background: transparent; color: var(--text-normal); }\nbody button.orbit-ui-group-toggle:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }\n.orbit-ui-group-chevron { display: inline-flex; flex: none; color: var(--text-faint); transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease); }\nbody .orbit-ui-group-chevron svg, body .orbit-ui-group-icon svg { width: 14px; height: 14px; }\n.orbit-ui-group.is-open .orbit-ui-group-chevron { transform: rotate(90deg); }\n.orbit-ui-group-icon { display: inline-flex; flex: none; color: var(--text-muted); }\n.orbit-ui-group-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-group-header .orbit-ui-count { min-width: 0; height: auto; padding: 0; background: none; color: var(--text-faint); font-weight: 500; }\n.orbit-ui-group-actions { display: inline-flex; flex: none; align-items: center; gap: 2px; opacity: 0; transition: opacity var(--orbit-ui-fast) ease; }\n.orbit-ui-group-header:is(:hover, :focus-within) > .orbit-ui-group-actions { opacity: 1; }\n@media (hover: none) { .orbit-ui-group-actions { opacity: 1; } }\n.orbit-ui-group-body { display: grid; grid-template-rows: 1fr; }\n.orbit-ui-group.mod-sticky > .orbit-ui-group-header { position: sticky; top: -14px; z-index: 1; background: var(--orbit-ui-surface); }\n.orbit-ui-group-header > .orbit-ui-segmented { flex: none; margin-inline: auto 8px; }\n.orbit-ui-group:not(.is-open) > .orbit-ui-group-body { grid-template-rows: 0fr; visibility: hidden; }\n.orbit-ui-group-inner { min-height: 0; overflow: clip; transition: opacity var(--orbit-ui-fast) var(--orbit-ui-ease), transform var(--orbit-ui-fast) var(--orbit-ui-ease); }\n.orbit-ui-group:not(.is-open) > .orbit-ui-group-body > .orbit-ui-group-inner { opacity: 0; transform: translateY(-4px); content-visibility: hidden; }\n\n.orbit-ui-thead {\n  position: sticky; top: 0; z-index: 2; display: grid; grid-template-columns: var(--orbit-ui-cols); align-items: center; column-gap: 8px;\n  height: 28px; padding-inline: 8px; border-bottom: var(--orbit-ui-hairline); background: var(--orbit-ui-thead-bg, var(--background-primary));\n  color: var(--text-muted); font: 500 12px / 1 var(--font-interface);\n}\n.orbit-ui-th { display: inline-flex; align-items: center; gap: 4px; justify-self: start; min-width: 0; max-width: 100%; overflow: hidden; white-space: nowrap; }\n.orbit-ui-th.mod-num { justify-self: end; }\nbody button.orbit-ui-th {\n  height: 22px; padding: 0 4px; margin: 0 -4px; border: 0; border-radius: 4px; background: transparent; box-shadow: none;\n  color: inherit; font: inherit; cursor: pointer; transition: color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-th:hover { background: var(--orbit-ui-hover); color: var(--text-normal); }\nbody button.orbit-ui-th:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }\n.orbit-ui-th:is([aria-sort=\"ascending\"], [aria-sort=\"descending\"]) { color: var(--text-normal); }\n.orbit-ui-th:is([aria-sort=\"ascending\"], [aria-sort=\"descending\"])::after {\n  content: \"\"; flex: none; box-sizing: border-box; width: 6px; height: 6px; margin: 0 2px;\n  border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-1.5px) rotate(45deg);\n}\n.orbit-ui-th[aria-sort=\"ascending\"]::after { transform: translateY(1.5px) rotate(-135deg); }\n\n.orbit-ui-status, .orbit-ui-priority { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 14px; height: 14px; color: var(--text-muted); }\nbody .orbit-ui-status svg, body .orbit-ui-priority svg { display: block; width: 14px; height: 14px; overflow: visible; }\n.orbit-ui-status:is([data-status=\"backlog\"], [data-status=\"canceled\"], [data-status=\"archived\"]), .orbit-ui-priority[data-priority=\"none\"] { color: var(--text-faint); }\n.orbit-ui-status[data-status=\"in-progress\"] { color: rgb(var(--color-yellow-rgb)); }\n.orbit-ui-status[data-status=\"in-review\"] { color: rgb(var(--color-green-rgb)); }\n.orbit-ui-status[data-status=\"done\"] { color: var(--interactive-accent); }\n.orbit-ui-priority[data-priority=\"urgent\"] { color: rgb(var(--color-orange-rgb)); }\n.orbit-ui-priority .is-off { opacity: .3; }\n:is(.orbit-ui-status, .orbit-ui-priority) .orbit-ui-icon-cut { stroke: var(--orbit-ui-icon-cut, var(--background-primary)); }\n:is(.orbit-ui-status, .orbit-ui-priority) .orbit-ui-icon-cut-fill { fill: var(--orbit-ui-icon-cut, var(--background-primary)); }\n\n.orbit-ui-avatars { display: inline-flex; flex: none; align-items: center; isolation: isolate; }\n.orbit-ui-avatars > .orbit-person { position: relative; z-index: 1; width: 20px; height: 20px; min-width: 20px; font-size: 8px; box-shadow: 0 0 0 2px var(--orbit-ui-avatar-ring, var(--background-primary)); }\n.orbit-ui-avatars > .orbit-person:nth-child(1) { z-index: 3; }\n.orbit-ui-avatars > .orbit-person:nth-child(2) { z-index: 2; }\n.orbit-ui-avatars > .orbit-person.orbit-person-cjk { font-size: 9.5px; }\n.orbit-ui-avatars > .orbit-person + .orbit-person { margin-inline-start: -6px; }\n.orbit-ui-avatars-more { margin-inline-start: 4px; color: var(--text-muted); font: 500 11px / 1 var(--font-interface); font-variant-numeric: tabular-nums; }\n\n.orbit-ui-spinner {\n  display: inline-block; flex: none; box-sizing: border-box; width: 14px; height: 14px; border-radius: 50%;\n  border: 1.5px solid color-mix(in srgb, currentColor 25%, transparent); border-top-color: currentColor; color: var(--text-muted);\n  animation: orbit-ui-spin 700ms linear infinite;\n}\n@keyframes orbit-ui-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }\n\nbody button.orbit-ui-btn > svg.orbit-ui-btn-trail { width: 12px; height: 12px; margin-inline-end: -2px; color: var(--text-muted); transition: transform var(--orbit-ui-fast) ease; }\nbody button.orbit-ui-btn:is(.mod-primary, .mod-soft, .mod-danger, .mod-link, [aria-pressed=\"true\"]) > svg.orbit-ui-btn-trail { color: inherit; }\nbody button.orbit-ui-btn[aria-expanded=\"true\"]:not(.mod-primary, .mod-soft, .mod-link, [aria-pressed=\"true\"]) { background-color: var(--orbit-ui-raised-active); border-color: var(--orbit-ui-border-strong); }\nbody button.orbit-ui-btn.mod-quiet[aria-expanded=\"true\"]:not([aria-pressed=\"true\"]) { background-color: var(--orbit-ui-press); border-color: transparent; color: var(--text-normal); }\nbody button.orbit-ui-btn[aria-expanded=\"true\"] > svg.orbit-ui-btn-chevron { transform: rotate(180deg); }\n.orbit-ui-link { color: var(--text-accent); font-weight: 500; cursor: pointer; border-radius: 2px; overflow-wrap: break-word; -webkit-box-decoration-break: clone; box-decoration-break: clone; }\n.orbit-ui-link:hover { text-decoration: underline; text-underline-offset: 2px; }\n.orbit-ui-link:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; }\n.orbit-ui-link[aria-disabled=\"true\"] { opacity: .5; cursor: not-allowed; text-decoration: none; }\n.orbit-ui-filter-chip > span.orbit-ui-filter-chip-open { display: inline-flex; align-items: center; gap: 5px; min-width: 0; height: 100%; padding: 0 2px 0 8px; }\n.orbit-ui-filter-chip > span.orbit-ui-filter-chip-open svg { flex: none; width: 13px; height: 13px; color: var(--text-muted); }\n.orbit-ui-filter-chip > .orbit-ui-filter-chip-open:last-child { padding-inline-end: 8px; }\n.orbit-ui-filter-chip.is-static:hover { background: var(--orbit-ui-well); }\n.orbit-ui-avatar-filter { display: inline-flex; flex: none; align-items: center; gap: 3px; }\nbody .orbit-ui-avatar-filter > .orbit-person { width: 24px; height: 24px; min-width: 24px; font-size: 9px; transition: opacity var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease; }\nbody .orbit-ui-avatar-filter > .orbit-person.orbit-person-cjk { font-size: 10.5px; }\n.orbit-ui-avatar-filter.is-filtered > .orbit-person:not([aria-pressed=\"true\"]) { opacity: .4; }\n.orbit-ui-avatar-filter.is-filtered > .orbit-person:not([aria-pressed=\"true\"]):hover { opacity: .75; }\nbody .orbit-ui-avatar-filter > .orbit-person[aria-pressed=\"true\"] { box-shadow: 0 0 0 2px var(--orbit-ui-avatar-ring, var(--background-primary)), 0 0 0 3.5px var(--interactive-accent); }\nbody .orbit-ui-avatar-filter > .orbit-person:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 2px; }\nbody .orbit-ui-avatar-filter > button.orbit-ui-btn { margin-inline-start: 2px; }\n\n@media (prefers-reduced-motion: reduce) {\n  body button.orbit-ui-btn, body button.orbit-ui-icon-btn, body button.orbit-ui-icon-btn.mod-expand, body button.orbit-ui-icon-btn.mod-expand > .orbit-ui-btn-label,\n  body .orbit-ui-segmented > button, .orbit-ui-segmented.has-thumb::before, body .orbit-ui-search > input.orbit-ui-search-input,\n  .orbit-ui-filter-chip, body button.orbit-ui-pop-row, body button.orbit-ui-switch, body button.orbit-ui-switch::after, .orbit-ui-row, .orbit-ui-cell.mod-actions,\n  body button.orbit-ui-group-toggle, .orbit-ui-group-chevron, .orbit-ui-group-actions, .orbit-ui-group-inner,\n  body button.orbit-ui-th,\n  .orbit-ui-card, details.orbit-ui-section > .orbit-ui-section-header::before, .orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header::after, .orbit-ui-card-actions { transition: none; }\n  body button.orbit-ui-btn:active:not(:disabled, [aria-disabled=\"true\"]) { transform: none; }\n  .orbit-ui-spinner, body :is(button.orbit-ui-btn, button.orbit-ui-icon-btn).is-loading::before { animation-duration: 1.6s; }\n}\n@media (prefers-reduced-motion: reduce) {\n  body button.orbit-ui-btn > svg.orbit-ui-btn-trail, body .orbit-ui-avatar-filter > .orbit-person { transition: none; }\n}\n\n.orbit-ui-panes { display: flex; flex-direction: column; min-height: 0; }\n.orbit-ui-pane { display: flex; flex: 1 1 0px; flex-direction: column; min-height: 104px; }\n.orbit-ui-pane.is-folded { flex: 0 0 auto; min-height: 0; }\n.orbit-ui-pane-header {\n  display: flex; flex: none; align-items: center; gap: 8px; min-height: 34px; padding: 4px 8px 4px 0; border-radius: var(--orbit-ui-radius-s);\n  color: var(--text-muted); font: 600 12px / 1.3 var(--font-interface); letter-spacing: .02em; cursor: pointer; user-select: none;\n}\n.orbit-ui-pane-header::before {\n  content: \"\"; box-sizing: border-box; flex: 0 0 auto; width: 6px; height: 6px; margin-inline-end: calc(var(--orbit-ui-inset) - 14px);\n  border-right: 1.5px solid var(--text-faint); border-bottom: 1.5px solid var(--text-faint); transform: rotate(-45deg); transition: transform var(--orbit-ui-fast) ease;\n}\n.orbit-ui-pane-header[aria-expanded=\"true\"]::before { transform: translateX(1.5px) rotate(45deg); }\n.orbit-ui-pane-header:hover { color: var(--text-normal); }\n.orbit-ui-pane-header:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring); }\n.orbit-ui-pane-header[aria-disabled=\"true\"] { cursor: default; opacity: .55; }\n.orbit-ui-pane-header[aria-disabled=\"true\"]:hover { color: var(--text-muted); }\n.orbit-ui-pane-header[aria-disabled=\"true\"]::before { opacity: .5; }\n.orbit-ui-pane-title { color: inherit; }\n.orbit-ui-pane-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }\n.orbit-ui-pane.is-folded > .orbit-ui-pane-body { display: none; }\n.orbit-ui-pane-divider { position: relative; z-index: 2; flex: none; height: 9px; margin: -4px 0; cursor: row-resize; touch-action: none; }\n.orbit-ui-pane-divider::after { content: \"\"; position: absolute; inset-inline: 0; top: 4px; height: 1px; background: var(--orbit-ui-border); transition: background-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease; }\n.orbit-ui-pane-divider:not(.is-inert):hover::after, .orbit-ui-pane-divider.is-dragging::after { background: var(--interactive-accent); box-shadow: 0 0 0 .5px var(--interactive-accent); }\n.orbit-ui-pane-divider:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -3px; }\n.orbit-ui-pane-divider.is-inert { cursor: default; }\n.orbit-ui-panes.is-resizing { cursor: row-resize; user-select: none; }\n.orbit-ui-panes.is-resizing .orbit-ui-pane-body { pointer-events: none; }\n@media (prefers-reduced-motion: reduce) { .orbit-ui-pane-header::before, .orbit-ui-pane-divider::after { transition: none; } }\n\nbody :is(button.orbit-ui-btn, button.orbit-ui-icon-btn, .orbit-ui-btn-badge, .orbit-ui-btn-group, .orbit-ui-kbd, .orbit-ui-count, .orbit-ui-segmented,\n  .orbit-ui-segmented > button, .orbit-ui-toolbar, .orbit-ui-toolbar-start, .orbit-ui-toolbar-end, .orbit-ui-meta, .orbit-ui-section-header,\n  .orbit-ui-empty, .orbit-ui-empty-icon, .orbit-ui-search, .orbit-ui-search-icon, .orbit-ui-filter-chip, .orbit-ui-filter-chip-open, button.orbit-ui-filter-chip-remove,\n  .orbit-ui-popover, .orbit-ui-pop-section, .orbit-ui-pop-row, .orbit-ui-pop-icon, .orbit-ui-pop-control, button.orbit-ui-switch, .orbit-ui-rows, .orbit-ui-row,\n  .orbit-ui-cell.mod-icon, .orbit-ui-cell.mod-actions, .orbit-ui-cell.mod-chips, .orbit-ui-group, .orbit-ui-group-header, button.orbit-ui-group-toggle,\n  .orbit-ui-group-chevron, .orbit-ui-group-icon, .orbit-ui-group-actions, .orbit-ui-group-body, .orbit-ui-thead, .orbit-ui-th, .orbit-ui-status,\n  .orbit-ui-priority, .orbit-ui-avatars, .orbit-ui-spinner, .orbit-ui-avatar-filter, .orbit-ui-link, .orbit-ui-panes, .orbit-ui-pane,\n  .orbit-ui-pane-header, .orbit-ui-segmented-step)[hidden] { display: none; }\n";
+module.exports = "body button.orbit-ui-btn {\n  --orbit-ui-btn-h: var(--orbit-ui-control);\n  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 6px;\n  height: var(--orbit-ui-btn-h); min-width: 0; padding: 0 12px; margin: 0;\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s);\n  background: var(--orbit-ui-raised); color: var(--text-normal); box-shadow: var(--orbit-ui-shadow-xs);\n  font: 500 13px / 1 var(--font-interface); white-space: nowrap; cursor: pointer; -webkit-user-select: none; user-select: none;\n  transition: background-color var(--orbit-ui-feedback) ease, border-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease,\n    box-shadow var(--orbit-ui-feedback) ease, opacity var(--orbit-ui-feedback) ease, transform var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-btn:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-raised-hover); border-color: var(--orbit-ui-border-strong); }\nbody button.orbit-ui-btn:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-raised-active); box-shadow: none; transform: translateY(.5px); }\nbody button.orbit-ui-btn:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; }\nbody button.orbit-ui-btn:is(:disabled, [aria-disabled=\"true\"]) { opacity: .5; box-shadow: none; cursor: not-allowed; }\nbody button.orbit-ui-btn svg { flex: 0 0 auto; width: 14px; height: 14px; }\n.orbit-ui-btn-label { min-width: 0; overflow: hidden; line-height: 1.4; text-overflow: ellipsis; }\nbody button.orbit-ui-btn.mod-primary {\n  border-color: transparent; color: var(--text-on-accent); box-shadow: var(--orbit-ui-shadow-xs);\n  background: linear-gradient(color-mix(in srgb, var(--text-on-accent) 16%, transparent) 0 1px, transparent 1px) var(--interactive-accent);\n}\nbody button.orbit-ui-btn.mod-primary:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: color-mix(in srgb, var(--interactive-accent) 88%, var(--text-normal)); border-color: transparent; }\nbody button.orbit-ui-btn.mod-primary:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: color-mix(in srgb, var(--interactive-accent) 80%, var(--text-normal)); }\nbody button.orbit-ui-btn.mod-quiet { border-color: transparent; background: transparent; color: var(--text-muted); box-shadow: none; }\nbody button.orbit-ui-btn.mod-quiet:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-hover); border-color: transparent; color: var(--text-normal); }\nbody button.orbit-ui-btn.mod-quiet:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-press); }\nbody button.orbit-ui-btn.mod-danger { color: var(--text-error); }\nbody button.orbit-ui-btn.mod-danger:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: rgba(var(--color-red-rgb), .08); border-color: rgba(var(--color-red-rgb), .35); color: var(--text-error); }\nbody button.orbit-ui-btn.mod-danger:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: rgba(var(--color-red-rgb), .14); }\nbody button.orbit-ui-btn.mod-quiet.mod-danger:hover:not(:disabled, [aria-disabled=\"true\"]) { border-color: transparent; }\nbody button.orbit-ui-btn.mod-primary.mod-danger { background-color: rgb(var(--color-red-rgb)); color: var(--text-on-accent); }\nbody button.orbit-ui-btn.mod-primary.mod-danger:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: color-mix(in srgb, rgb(var(--color-red-rgb)) 88%, var(--text-normal)); border-color: transparent; color: var(--text-on-accent); }\nbody button.orbit-ui-btn.mod-primary.mod-danger:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: color-mix(in srgb, rgb(var(--color-red-rgb)) 80%, var(--text-normal)); }\nbody button.orbit-ui-btn:is(.mod-soft, [aria-pressed=\"true\"]:not(.mod-primary)) { border-color: transparent; background: var(--orbit-ui-accent-soft); color: var(--text-accent); box-shadow: none; }\nbody button.orbit-ui-btn:is(.mod-soft, [aria-pressed=\"true\"]:not(.mod-primary)):hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-accent-soft-hover); border-color: transparent; color: var(--text-accent); }\nbody button.orbit-ui-btn:is(.mod-soft, [aria-pressed=\"true\"]:not(.mod-primary)):active:not(:disabled, [aria-disabled=\"true\"]) { background-color: hsla(var(--interactive-accent-hsl), .24); }\nbody button.orbit-ui-btn.mod-link { height: auto; padding: 0; border: 0; border-radius: 3px; background: none; box-shadow: none; color: var(--text-accent); }\nbody button.orbit-ui-btn.mod-link:hover:not(:disabled, [aria-disabled=\"true\"]) { background: none; text-decoration: underline; text-underline-offset: 2px; }\nbody button.orbit-ui-btn.mod-link:active:not(:disabled, [aria-disabled=\"true\"]) { background: none; transform: none; }\nbody button.orbit-ui-btn.mod-small { --orbit-ui-btn-h: var(--orbit-ui-control-s); gap: 5px; padding: 0 9px; font-size: 12px; }\nbody button.orbit-ui-btn.mod-large { --orbit-ui-btn-h: var(--orbit-ui-control-l); gap: 8px; padding: 0 14px; }\nbody button.orbit-ui-btn.mod-large svg { width: 16px; height: 16px; }\nbody button.orbit-ui-btn.mod-link:is(.mod-small, .mod-large) { padding: 0; }\nbody button.orbit-ui-btn.mod-icon { width: var(--orbit-ui-btn-h); padding: 0; }\nbody button.orbit-ui-btn.mod-quiet.mod-flush { margin-inline-start: -12px; }\nbody button.orbit-ui-btn.mod-quiet.mod-small.mod-flush { margin-inline-start: -9px; }\nbody button.orbit-ui-btn.is-loading { cursor: progress; }\nbody :is(button.orbit-ui-btn, button.orbit-ui-icon-btn).is-loading > svg { display: none; }\nbody :is(button.orbit-ui-btn, button.orbit-ui-icon-btn).is-loading::before {\n  content: \"\"; position: static; flex: 0 0 auto; box-sizing: border-box; width: 12px; height: 12px; border-radius: 50%;\n  border: 1.5px solid color-mix(in srgb, currentColor 28%, transparent); border-top-color: currentColor; background: none;\n  transform-origin: center; animation: orbit-ui-spin 700ms linear infinite;\n}\n.orbit-ui-kbd {\n  display: inline-flex; flex: none; align-items: center; justify-content: center; box-sizing: border-box; min-width: 18px; height: 18px; padding: 0 4px;\n  border: 1px solid var(--orbit-ui-border); border-radius: 4px; background: var(--orbit-ui-raised); box-shadow: 0 1px 0 var(--orbit-ui-border);\n  color: var(--text-muted); font: 500 11px / 1 var(--font-interface); font-variant-numeric: tabular-nums; white-space: nowrap;\n}\nbody button.orbit-ui-btn > .orbit-ui-kbd { min-width: 16px; height: 16px; margin-inline: 2px -4px; border-color: transparent; background: var(--orbit-ui-well); box-shadow: none; color: var(--text-faint); }\nbody button.orbit-ui-btn.mod-primary > .orbit-ui-kbd { background: color-mix(in srgb, var(--text-on-accent) 20%, transparent); color: var(--text-on-accent); }\n.orbit-ui-btn-group { display: inline-flex; flex: none; align-items: center; }\nbody .orbit-ui-btn-group > button.orbit-ui-btn:not(:first-child) { margin-inline-start: -1px; border-start-start-radius: 0; border-end-start-radius: 0; }\nbody .orbit-ui-btn-group > button.orbit-ui-btn:not(:last-child) { border-start-end-radius: 0; border-end-end-radius: 0; }\nbody .orbit-ui-btn-group > button.orbit-ui-btn:is(:hover, :focus-visible) { z-index: 1; }\nbody .orbit-ui-btn-group > button.orbit-ui-btn.mod-primary + button.orbit-ui-btn.mod-primary { margin-inline-start: 0; border-inline-start-color: color-mix(in srgb, var(--text-on-accent) 30%, transparent); }\n\nbody button.orbit-ui-icon-btn {\n  position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center;\n  width: var(--orbit-ui-control); height: var(--orbit-ui-control); min-width: var(--orbit-ui-control); padding: 0; margin: 0;\n  border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;\n  color: var(--text-muted); cursor: pointer;\n  transition: background-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease, opacity var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-icon-btn:hover:not(:disabled) { background-color: var(--orbit-ui-hover); color: var(--text-normal); }\nbody button.orbit-ui-icon-btn:active:not(:disabled) { background-color: var(--orbit-ui-press); }\nbody button.orbit-ui-icon-btn:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody button.orbit-ui-icon-btn:disabled { opacity: .45; cursor: not-allowed; }\nbody button.orbit-ui-icon-btn:is([aria-pressed=\"true\"], .is-active) { background-color: var(--orbit-ui-accent-soft); color: var(--text-accent); }\nbody button.orbit-ui-icon-btn:is([aria-pressed=\"true\"], .is-active):hover:not(:disabled) { background-color: var(--orbit-ui-accent-soft-hover); color: var(--text-accent); }\nbody button.orbit-ui-icon-btn svg { flex: 0 0 auto; width: 16px; height: 16px; }\nbody button.orbit-ui-icon-btn.mod-small { width: var(--orbit-ui-control-s); height: var(--orbit-ui-control-s); min-width: var(--orbit-ui-control-s); }\nbody button.orbit-ui-icon-btn.mod-small svg { width: 14px; height: 14px; }\nbody button.orbit-ui-icon-btn.mod-flush { margin-inline-start: -6px; }\nbody button.orbit-ui-icon-btn.mod-small.mod-flush { margin-inline-start: -5px; }\n.orbit-ui-btn-badge {\n  position: absolute; top: 1px; inset-inline-end: 1px; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;\n  min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px; background: var(--interactive-accent); color: var(--text-on-accent);\n  box-shadow: 0 0 0 2px var(--orbit-ui-badge-ring, var(--background-primary)); font: 600 9.5px / 1 var(--font-interface); font-variant-numeric: tabular-nums; pointer-events: none;\n}\n.orbit-ui-btn-badge:empty { display: none; }\nbody button.orbit-ui-icon-btn.mod-expand {\n  display: inline-grid; grid-template-columns: 16px 0fr; align-items: center; justify-content: start; width: auto; padding: 0 6px;\n  transition: background-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-icon-btn.mod-expand.mod-small { grid-template-columns: 14px 0fr; padding: 0 5px; }\nbody button.orbit-ui-icon-btn.mod-expand > .orbit-ui-btn-label {\n  min-width: 0; overflow: hidden; color: inherit; font: 500 13px / 1.4 var(--font-interface); text-align: start; white-space: nowrap;\n  opacity: 0; transform: translateX(-4px); transition: opacity var(--orbit-ui-fast) var(--orbit-ui-ease), transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\nbody button.orbit-ui-icon-btn.mod-expand:dir(rtl):not(:hover, :focus-visible, [aria-expanded=\"true\"], .is-open, .has-value) > .orbit-ui-btn-label { transform: translateX(4px); }\nbody button.orbit-ui-icon-btn.mod-expand.mod-small > .orbit-ui-btn-label { font-size: 12px; }\nbody button.orbit-ui-icon-btn.mod-expand > .orbit-ui-btn-label::before { content: \"\"; display: inline-block; width: 6px; }\nbody button.orbit-ui-icon-btn.mod-expand > .orbit-ui-btn-label::after { content: \"\"; display: inline-block; width: 2px; }\nbody button.orbit-ui-icon-btn.mod-expand:is(:hover, :focus-visible, [aria-expanded=\"true\"], .is-open, .has-value) { grid-template-columns: 16px 1fr; }\nbody button.orbit-ui-icon-btn.mod-expand.mod-small:is(:hover, :focus-visible, [aria-expanded=\"true\"], .is-open, .has-value) { grid-template-columns: 14px 1fr; }\nbody button.orbit-ui-icon-btn.mod-expand:is(:hover, :focus-visible, [aria-expanded=\"true\"], .is-open, .has-value) > .orbit-ui-btn-label { opacity: 1; transform: none; }\nbody button.orbit-ui-icon-btn.mod-expand.has-value { background-color: var(--orbit-ui-accent-soft); color: var(--text-accent); }\nbody button.orbit-ui-icon-btn.mod-expand.has-value:hover:not(:disabled) { background-color: var(--orbit-ui-accent-soft-hover); color: var(--text-accent); }\n\nbody .orbit-ui-chip svg { width: 12px; height: 12px; }\n\n.orbit-ui-count {\n  display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 18px; padding: 0 6px;\n  border-radius: 999px; background: var(--orbit-ui-hover); color: var(--text-muted);\n  font: 600 11px / 1 var(--font-interface); font-variant-numeric: tabular-nums;\n}\n.orbit-ui-count.mod-accent { background: var(--interactive-accent); color: var(--text-on-accent); }\n.orbit-ui-count:empty { display: none; }\n\n.orbit-ui-segmented {\n  position: relative; isolation: isolate; display: inline-flex; flex: none; align-items: center; gap: 2px; max-width: 100%; padding: 2px;\n  border-radius: calc(var(--orbit-ui-radius-s) + 2px); background: var(--orbit-ui-well);\n}\n.orbit-ui-toolbar-start > .orbit-ui-segmented { flex: 0 1 auto; min-width: 0; }\n.orbit-ui-segmented.is-overflowing { overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: none; }\n.orbit-ui-segmented.is-overflowing::-webkit-scrollbar { display: none; }\n.orbit-ui-segmented-step { display: none; }\n.orbit-ui-segmented.is-overflowing > .orbit-ui-segmented-step {\n  position: sticky; z-index: 2; display: inline-flex; flex: none; align-self: stretch; align-items: center; justify-content: center; width: 20px;\n  color: var(--text-muted); cursor: pointer; opacity: 0; pointer-events: none; transition: opacity var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\n.orbit-ui-segmented.is-overflowing > .orbit-ui-segmented-step { background: linear-gradient(var(--orbit-ui-well), var(--orbit-ui-well)), var(--orbit-ui-step-backdrop, var(--background-primary)); }\n.orbit-ui-segmented.is-overflowing > .orbit-ui-segmented-step.mod-start { inset-inline-start: -2px; margin-inline-end: -22px; }\n.orbit-ui-segmented.is-overflowing > .orbit-ui-segmented-step.mod-end { inset-inline-end: -2px; margin-inline-start: -22px; }\n.orbit-ui-segmented-step::before { content: \"\"; position: absolute; top: 0; bottom: 0; width: 12px; pointer-events: none; }\n.orbit-ui-segmented-step.mod-start::before { inset-inline-start: 100%; background: linear-gradient(to right, var(--orbit-ui-well), transparent), linear-gradient(to right, var(--orbit-ui-step-backdrop, var(--background-primary)), transparent); }\n.orbit-ui-segmented-step.mod-end::before { inset-inline-end: 100%; background: linear-gradient(to left, var(--orbit-ui-well), transparent), linear-gradient(to left, var(--orbit-ui-step-backdrop, var(--background-primary)), transparent); }\n.orbit-ui-segmented.can-scroll-start > .orbit-ui-segmented-step.mod-start, .orbit-ui-segmented.can-scroll-end > .orbit-ui-segmented-step.mod-end { opacity: 1; pointer-events: auto; }\n.orbit-ui-segmented-step:hover { color: var(--text-normal); }\n.orbit-ui-segmented-step svg { width: 14px; height: 14px; }\nbody .orbit-ui-segmented.is-overflowing > button:focus-visible { outline-offset: -2px; }\n@media (prefers-reduced-motion: reduce) { .orbit-ui-segmented-step { transition: none; } }\nbody .orbit-ui-segmented > button {\n  position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px;\n  flex: none; height: calc(var(--orbit-ui-control) - 4px); min-width: 0; padding: 0 10px; margin: 0;\n  border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;\n  color: var(--text-muted); font: 500 13px / 1 var(--font-interface); white-space: nowrap; cursor: pointer;\n  transition: color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease;\n}\nbody .orbit-ui-segmented > button:hover:not(:disabled) { color: var(--text-normal); }\nbody .orbit-ui-segmented > button:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody .orbit-ui-segmented > button:disabled { opacity: .5; cursor: not-allowed; }\nbody .orbit-ui-segmented > button:is([aria-current=\"true\"], [aria-pressed=\"true\"], [aria-selected=\"true\"], [aria-checked=\"true\"], .is-active) {\n  background: var(--orbit-ui-thumb); color: var(--text-normal); box-shadow: var(--orbit-ui-shadow-xs), 0 0 0 1px var(--orbit-ui-border);\n}\n.orbit-ui-segmented.has-thumb::before {\n  content: \"\"; position: absolute; z-index: 0; top: 2px; bottom: 2px; left: 0; width: var(--orbit-ui-thumb-w, 0); transform: translateX(var(--orbit-ui-thumb-x, 0));\n  border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-thumb); box-shadow: var(--orbit-ui-shadow-xs), 0 0 0 1px var(--orbit-ui-border);\n  transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\nbody .orbit-ui-segmented.has-thumb > button:is([aria-current=\"true\"], [aria-pressed=\"true\"], [aria-selected=\"true\"], [aria-checked=\"true\"], .is-active) { background: transparent; box-shadow: none; }\nbody .orbit-ui-segmented > button svg { flex: 0 0 auto; width: 14px; height: 14px; }\nbody .orbit-ui-segmented.mod-icons > button { width: var(--orbit-ui-control); padding: 0; }\nbody .orbit-ui-segmented.mod-icons > button svg { width: 16px; height: 16px; }\n.orbit-ui-segmented.mod-quiet { padding: 1px; background: transparent; box-shadow: inset 0 0 0 1px var(--orbit-ui-border); }\nbody .orbit-ui-segmented.mod-quiet > button { height: calc(var(--orbit-ui-control) - 8px); padding: 0 8px; font: 500 11px / 1 var(--font-interface); }\n.orbit-ui-segmented.mod-quiet.has-thumb::before { top: 1px; bottom: 1px; }\n.orbit-ui-toolbar:has(.orbit-ui-segmented.mod-collapse) { container: orbit-ui-toolbar / inline-size; }\n@container orbit-ui-toolbar (max-width: 440px) {\n  body .orbit-ui-segmented.mod-collapse > button > .orbit-ui-segmented-label { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }\n}\n.orbit-ui-segmented .orbit-ui-count:not(.mod-accent) { min-width: 0; height: auto; padding: 0; background: none; color: var(--text-faint); font-weight: 500; }\nbody .orbit-ui-segmented > button:is([aria-current=\"true\"], [aria-pressed=\"true\"], [aria-selected=\"true\"], [aria-checked=\"true\"], .is-active) .orbit-ui-count:not(.mod-accent) { color: var(--text-muted); }\n\n.orbit-ui-toolbar { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; min-width: 0; height: 36px; }\n.orbit-ui-toolbar:not(:has(> .orbit-ui-toolbar-start, > .orbit-ui-toolbar-end)) { flex-wrap: wrap; gap: 8px; height: auto; }\n.orbit-ui-toolbar > .orbit-ui-spacer { flex: 1 1 0; min-width: 0; }\n.orbit-ui-toolbar-start, .orbit-ui-toolbar-end { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; min-width: 0; }\n.orbit-ui-toolbar-start { flex: 0 1 auto; overflow: clip; overflow-clip-margin: 4px; }\n.orbit-ui-toolbar-end { flex: none; }\n.orbit-ui-toolbar-end > :is(button.orbit-ui-btn:not(.mod-quiet, .mod-link), .orbit-ui-btn-group) { margin-inline-start: 4px; }\n.orbit-ui-toolbar .is-folded { display: none !important; }\n.orbit-ui-toolbar-title { min-width: 0; overflow: hidden; color: var(--text-normal); font: 600 14px / 1.3 var(--font-interface); text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-toolbar.mod-sub { height: 28px; }\n.orbit-ui-toolbar.mod-sub:not(:has(> :is(.orbit-ui-toolbar-start, .orbit-ui-toolbar-end) > :not([hidden]))) { display: none; }\n.orbit-ui-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; color: var(--text-muted); font-size: var(--orbit-ui-meta-size); line-height: 1.4; }\n.orbit-ui-meta > :is(:has(+ :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain, [hidden])), :has(+ [hidden] + :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain, [hidden])))::after {\n  content: \"\\2060\u00b7\"; margin-inline-start: 8px; color: var(--text-faint); font-style: normal; font-weight: 400;\n}\n.orbit-ui-meta > :is(.orbit-ui-chip, .orbit-person, .orbit-ui-btn):is(:has(+ :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain, [hidden])), :has(+ [hidden] + :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain, [hidden]))) {\n  position: relative; margin-inline-end: calc(8px + var(--orbit-ui-meta-size) * .3);\n}\n.orbit-ui-meta > :is(.orbit-ui-chip, .orbit-person, .orbit-ui-btn)::after {\n  position: absolute; top: 50%; inset-inline-start: 100%; transform: translateY(-50%); font: 400 var(--orbit-ui-meta-size) / 1 var(--font-interface); letter-spacing: normal;\n}\n.orbit-ui-meta > .orbit-ui-path::after { float: inline-end; }\n.orbit-ui-path { min-width: 0; overflow: hidden; color: var(--text-faint); font-size: var(--orbit-ui-meta-size); text-overflow: ellipsis; white-space: nowrap; }\n\n.orbit-ui-section { margin: 0; }\n.orbit-ui-section + .orbit-ui-section { margin-top: var(--orbit-ui-section-gap); }\n.orbit-ui-section-header {\n  display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 4px 0; margin-bottom: 8px;\n  list-style: none; cursor: pointer; user-select: none; color: var(--text-normal);\n}\n.orbit-ui-section-header::-webkit-details-marker { display: none; }\ndetails.orbit-ui-section > .orbit-ui-section-header::before {\n  content: \"\"; box-sizing: border-box; flex: 0 0 auto; width: 6px; height: 6px; margin-inline-end: calc(var(--orbit-ui-inset) - 14px);\n  border-right: 1.5px solid var(--text-faint); border-bottom: 1.5px solid var(--text-faint);\n  transform: rotate(-45deg); transition: transform var(--orbit-ui-fast) ease;\n}\ndetails.orbit-ui-section[open] > .orbit-ui-section-header::before { transform: translateX(1.5px) rotate(45deg); }\n.orbit-ui-section-header:focus-visible { outline: none; border-radius: var(--orbit-ui-radius-s); box-shadow: var(--orbit-ui-focus-ring); }\n.orbit-ui-section-title { margin: 0; font: 650 13px / 1.3 var(--font-interface); letter-spacing: .01em; color: var(--text-normal); }\n.orbit-ui-section-header .orbit-ui-count { margin-inline-start: 2px; }\n.orbit-ui-section-header > .orbit-ui-spacer { flex: 1 1 auto; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header { gap: 6px; min-height: 26px; padding: 0; margin-bottom: 0; }\n.orbit-ui-modal details.orbit-ui-section[open] > .orbit-ui-section-header { margin-bottom: 8px; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header > * { order: 2; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header > .orbit-ui-section-title { order: 0; color: var(--text-muted); font: 600 12px / 1.3 var(--font-interface); letter-spacing: .02em; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header:hover > .orbit-ui-section-title { color: var(--text-normal); }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header::before { content: none; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header::after {\n  content: \"\"; order: 1; flex: 0 0 auto; width: 5px; height: 5px; margin: -2px 2px 0; border-right: 1.5px solid var(--text-faint); border-bottom: 1.5px solid var(--text-faint);\n  transform: rotate(-45deg); transition: transform var(--orbit-ui-fast) ease;\n}\n.orbit-ui-modal details.orbit-ui-section[open] > .orbit-ui-section-header::after { margin-top: -5px; transform: rotate(45deg); }\n\n.orbit-ui-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 24px 12px; color: var(--text-muted); font-size: 13px; line-height: 1.5; text-align: center; }\n.orbit-ui-empty svg:not(.orbit-ui-btn svg) { width: 22px; height: 22px; color: var(--text-faint); }\n.orbit-ui-empty-icon { display: inline-flex; }\n.orbit-ui-empty-text { max-width: 32em; margin: 0; }\nbody .orbit-ui-empty > button.orbit-ui-btn { margin-top: 4px; }\nbody .orbit-ui-banner > svg { width: 16px; height: 16px; margin-top: 1px; flex: 0 0 auto; color: rgb(var(--orbit-ui-tone)); }\n\n.orbit-ui-search { --orbit-ui-search-width: 200px; position: relative; display: inline-flex; flex: none; align-items: center; width: 100%; height: var(--orbit-ui-control); }\n.orbit-ui-search.mod-expand { width: var(--orbit-ui-control); }\n.orbit-ui-search.mod-expand:is(:focus-within, .has-value) { width: var(--orbit-ui-search-width); }\n.orbit-ui-search-icon { position: absolute; z-index: 1; top: 50%; inset-inline-start: 6px; display: inline-flex; color: var(--text-muted); transform: translateY(-50%); pointer-events: none; }\nbody .orbit-ui-search-icon svg { width: 16px; height: 16px; }\nbody .orbit-ui-search > input.orbit-ui-search-input {\n  box-sizing: border-box; width: 100%; height: 100%; min-width: 0; margin: 0; padding: 0 26px 0 28px;\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-raised); box-shadow: none;\n  color: var(--text-normal); font: 400 13px / 1 var(--font-interface); cursor: text;\n  transition: border-color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease;\n}\nbody .orbit-ui-search > input.orbit-ui-search-input::placeholder { color: var(--text-faint); }\nbody .orbit-ui-search > input.orbit-ui-search-input::-webkit-search-cancel-button { display: none; -webkit-appearance: none; }\nbody .orbit-ui-search > input.orbit-ui-search-input:hover { border-color: var(--orbit-ui-border-strong); }\nbody .orbit-ui-search > input.orbit-ui-search-input:focus { border-color: hsla(var(--interactive-accent-hsl), .7); box-shadow: 0 0 0 3px hsla(var(--interactive-accent-hsl), .16); outline: none; }\nbody .orbit-ui-search.mod-expand:not(:focus-within, .has-value) > input.orbit-ui-search-input { padding: 0; border-color: transparent; background: transparent; color: transparent; cursor: pointer; }\nbody .orbit-ui-search.mod-expand:not(:focus-within, .has-value) > input.orbit-ui-search-input::placeholder { color: transparent; }\nbody .orbit-ui-search.mod-expand:not(:focus-within, .has-value):hover > input.orbit-ui-search-input { background: var(--orbit-ui-hover); }\n.orbit-ui-search.mod-expand:not(:focus-within, .has-value):hover > .orbit-ui-search-icon { color: var(--text-normal); }\nbody .orbit-ui-search > button.orbit-ui-search-clear { position: absolute; z-index: 1; top: 50%; inset-inline-end: 3px; width: 20px; height: 20px; min-width: 20px; transform: translateY(-50%); }\nbody .orbit-ui-search > button.orbit-ui-search-clear svg { width: 14px; height: 14px; }\n.orbit-ui-search:not(.has-value) > .orbit-ui-search-clear { display: none; }\n\n.orbit-ui-filter-chip {\n  display: inline-flex; flex: none; align-items: center; max-width: 280px; height: var(--orbit-ui-control-s);\n  border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-well); color: var(--text-normal);\n  font: 500 12px / 1 var(--font-interface); transition: background-color var(--orbit-ui-feedback) ease;\n}\n.orbit-ui-filter-chip:hover { background: var(--orbit-ui-press); }\nbody button.orbit-ui-filter-chip-open {\n  display: inline-flex; align-items: center; gap: 5px; height: 100%; min-width: 0; padding: 0 2px 0 8px; margin: 0;\n  border: 0; border-radius: 0; border-start-start-radius: var(--orbit-ui-radius-s); border-end-start-radius: var(--orbit-ui-radius-s);\n  background: transparent; box-shadow: none; color: inherit; font: inherit; cursor: pointer;\n}\nbody button.orbit-ui-filter-chip-open:disabled { opacity: 1; cursor: default; }\nbody button.orbit-ui-filter-chip-open svg { flex: none; width: 13px; height: 13px; color: var(--text-muted); }\n.orbit-ui-filter-chip-field { flex: none; color: var(--text-muted); }\n.orbit-ui-filter-chip-field::after { content: \":\"; }\n.orbit-ui-filter-chip-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\nbody button.orbit-ui-filter-chip-remove {\n  display: inline-flex; flex: none; align-items: center; justify-content: center; width: 20px; height: 20px; min-width: 0; padding: 0; margin: 0 2px 0 0;\n  border: 0; border-radius: 4px; background: transparent; box-shadow: none; color: var(--text-muted); cursor: pointer;\n}\nbody button.orbit-ui-filter-chip-remove:hover { background: var(--orbit-ui-press); color: var(--text-normal); }\nbody button.orbit-ui-filter-chip-remove svg { width: 12px; height: 12px; }\nbody :is(button.orbit-ui-filter-chip-open, button.orbit-ui-filter-chip-remove):focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }\n\nbody .orbit-ui-popover { min-width: 220px; }\n.orbit-ui-popover [hidden] { display: none !important; }\n.orbit-ui-pop-section { display: flex; flex-direction: column; min-width: 0; padding: 2px 0; }\n.orbit-ui-pop-section + .orbit-ui-pop-section { margin: 2px -4px 0; padding: 4px 4px 2px; border-top: var(--orbit-ui-hairline); }\n.orbit-ui-pop-title { padding: 6px 8px 4px; color: var(--text-muted); font: 500 12px / 1.3 var(--font-interface); }\n.orbit-ui-pop-row { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 32px; padding: 0 8px; border-radius: var(--orbit-ui-radius-s); color: var(--text-normal); }\nbody button.orbit-ui-pop-row {\n  box-sizing: border-box; justify-content: flex-start; width: 100%; height: auto; margin: 0; border: 0; background: transparent; box-shadow: none;\n  font: inherit; text-align: start; cursor: pointer; transition: background-color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-pop-row:hover:not(:disabled) { background: var(--orbit-ui-hover); }\nbody button.orbit-ui-pop-row:focus-visible { background: var(--orbit-ui-hover); outline: none; box-shadow: var(--orbit-ui-focus-ring-inset); }\nbody button.orbit-ui-pop-row:disabled { opacity: .5; cursor: not-allowed; }\n.orbit-ui-pop-row:has(.orbit-ui-switch:not(:disabled)) { cursor: pointer; }\n.orbit-ui-pop-icon { display: inline-flex; flex: none; color: var(--text-muted); }\nbody .orbit-ui-pop-icon svg { width: 16px; height: 16px; }\n.orbit-ui-pop-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-pop-hint { flex: none; color: var(--text-faint); font-size: 12px; font-variant-numeric: tabular-nums; }\n.orbit-ui-pop-control { display: inline-flex; flex: none; align-items: center; gap: 6px; margin-inline-start: auto; }\n.orbit-ui-pop-control:empty { display: none; }\n.orbit-ui-pop-check { width: 16px; height: 16px; color: var(--text-accent); opacity: 0; }\n.orbit-ui-pop-row:is([aria-pressed=\"true\"], [aria-checked=\"true\"]) .orbit-ui-pop-check { opacity: 1; }\n\nbody button.orbit-ui-switch {\n  position: relative; display: inline-block; flex: none; box-sizing: border-box; width: 28px; height: 16px; min-width: 0; padding: 0; margin: 0;\n  border: 0; border-radius: 999px; background: var(--orbit-ui-switch-off); box-shadow: none; cursor: pointer;\n  transition: background-color var(--orbit-ui-fast) ease;\n}\nbody button.orbit-ui-switch::after {\n  content: \"\"; position: absolute; top: 2px; inset-inline-start: 2px; width: 12px; height: 12px; border-radius: 50%;\n  background: var(--orbit-ui-switch-thumb); box-shadow: 0 1px 2px rgba(0, 0, 0, .2);\n  transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease), background-color var(--orbit-ui-fast) ease;\n}\nbody button.orbit-ui-switch:hover:not(:disabled) { background: color-mix(in srgb, var(--text-normal) 24%, transparent); }\nbody button.orbit-ui-switch[aria-checked=\"true\"] { background: var(--interactive-accent); }\nbody button.orbit-ui-switch[aria-checked=\"true\"]:hover:not(:disabled) { background: color-mix(in srgb, var(--interactive-accent) 88%, var(--text-normal)); }\nbody button.orbit-ui-switch[aria-checked=\"true\"]::after { background: var(--text-on-accent); transform: translateX(12px); }\nbody button.orbit-ui-switch[aria-checked=\"true\"]:dir(rtl)::after { transform: translateX(-12px); }\nbody button.orbit-ui-switch:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 2px; }\nbody button.orbit-ui-switch:disabled { opacity: .5; cursor: not-allowed; }\n.orbit-ui-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }\n\n.orbit-ui-rows { --orbit-ui-cols: minmax(0, 1fr); --orbit-ui-row-h: var(--orbit-ui-row); display: flex; flex-direction: column; min-width: 0; }\n.orbit-ui-rows.mod-compact { --orbit-ui-row-h: var(--orbit-ui-row-compact); }\n.orbit-ui-rows.mod-long > .orbit-ui-row { content-visibility: auto; contain-intrinsic-size: auto var(--orbit-ui-row-h); }\n.orbit-ui-row {\n  display: grid; grid-template-columns: var(--orbit-ui-cols); grid-template-rows: var(--orbit-ui-row-h); align-items: center; column-gap: 8px;\n  min-width: 0; padding-inline: 8px; border-radius: var(--orbit-ui-radius-s); color: var(--text-normal); font-size: 13px; line-height: 1.3;\n  transition: background-color var(--orbit-ui-feedback) ease;\n}\n.orbit-ui-row:is(:hover, :focus-within) { background-color: var(--orbit-ui-hover); }\n.orbit-ui-row.is-selected { background-color: var(--orbit-ui-accent-soft); }\n.orbit-ui-row.is-selected:is(:hover, :focus-within) { background-color: var(--orbit-ui-accent-soft-hover); }\n.orbit-ui-row.is-action { cursor: pointer; }\n.orbit-ui-row:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring-inset); }\n.orbit-ui-cell { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-cell.mod-title { color: var(--text-normal); font-size: 13px; font-weight: 450; }\n.orbit-ui-cell:is(.mod-meta, .mod-num) { color: var(--text-muted); font-size: 12px; }\n.orbit-ui-cell.mod-num { font-variant-numeric: tabular-nums; text-align: end; }\n.orbit-ui-cell:is(.mod-icon, .mod-actions) { display: flex; align-items: center; gap: 2px; overflow: visible; }\n.orbit-ui-cell.mod-chips { display: flex; align-items: center; gap: 4px; }\n.orbit-ui-cell.mod-end { justify-content: flex-end; }\n.orbit-ui-cell.mod-actions { justify-content: flex-end; opacity: 0; transition: opacity var(--orbit-ui-fast) ease; }\n.orbit-ui-row:is(:hover, :focus-within) > .orbit-ui-cell.mod-actions { opacity: 1; }\n@media (hover: none) { .orbit-ui-cell.mod-actions { opacity: 1; } }\n.orbit-ui-cell.mod-detail { grid-column: var(--orbit-ui-detail-col, 1 / -1); align-self: start; margin-top: -5px; padding-bottom: 7px; color: var(--text-muted); font-size: 12px; }\n\n.orbit-ui-group { display: flex; flex-direction: column; min-width: 0; }\n.orbit-ui-group-header { display: flex; align-items: center; gap: 4px; height: 28px; min-width: 0; border-bottom: var(--orbit-ui-hairline); }\nbody button.orbit-ui-group-toggle {\n  display: inline-flex; flex: 1 1 auto; align-items: center; justify-content: flex-start; gap: 6px; height: 24px; min-width: 0; padding: 0 6px 0 4px; margin: 0;\n  border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;\n  color: var(--text-muted); font: 600 12px / 1 var(--font-interface); text-align: start; cursor: pointer;\n  transition: color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-group-toggle:hover { background: transparent; color: var(--text-normal); }\nbody button.orbit-ui-group-toggle:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }\n.orbit-ui-group-chevron { display: inline-flex; flex: none; color: var(--text-faint); transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease); }\nbody .orbit-ui-group-chevron svg, body .orbit-ui-group-icon svg { width: 14px; height: 14px; }\n.orbit-ui-group.is-open .orbit-ui-group-chevron { transform: rotate(90deg); }\n.orbit-ui-group-icon { display: inline-flex; flex: none; color: var(--text-muted); }\n.orbit-ui-group-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-group-header .orbit-ui-count { min-width: 0; height: auto; padding: 0; background: none; color: var(--text-faint); font-weight: 500; }\n.orbit-ui-group-actions { display: inline-flex; flex: none; align-items: center; gap: 2px; opacity: 0; transition: opacity var(--orbit-ui-fast) ease; }\n.orbit-ui-group-header:is(:hover, :focus-within) > .orbit-ui-group-actions { opacity: 1; }\n@media (hover: none) { .orbit-ui-group-actions { opacity: 1; } }\n.orbit-ui-group-body { display: grid; grid-template-rows: 1fr; }\n.orbit-ui-group.mod-sticky > .orbit-ui-group-header { position: sticky; top: -14px; z-index: 1; background: var(--orbit-ui-surface); }\n.orbit-ui-group-header > .orbit-ui-segmented { flex: none; margin-inline: auto 8px; }\n.orbit-ui-group:not(.is-open) > .orbit-ui-group-body { grid-template-rows: 0fr; visibility: hidden; }\n.orbit-ui-group-inner { min-height: 0; overflow: clip; transition: opacity var(--orbit-ui-fast) var(--orbit-ui-ease), transform var(--orbit-ui-fast) var(--orbit-ui-ease); }\n.orbit-ui-group:not(.is-open) > .orbit-ui-group-body > .orbit-ui-group-inner { opacity: 0; transform: translateY(-4px); content-visibility: hidden; }\n\n.orbit-ui-thead {\n  position: sticky; top: 0; z-index: 2; display: grid; grid-template-columns: var(--orbit-ui-cols); align-items: center; column-gap: 8px;\n  height: 28px; padding-inline: 8px; border-bottom: var(--orbit-ui-hairline); background: var(--orbit-ui-thead-bg, var(--background-primary));\n  color: var(--text-muted); font: 500 12px / 1 var(--font-interface);\n}\n.orbit-ui-th { display: inline-flex; align-items: center; gap: 4px; justify-self: start; min-width: 0; max-width: 100%; overflow: hidden; white-space: nowrap; }\n.orbit-ui-th.mod-num { justify-self: end; }\nbody button.orbit-ui-th {\n  height: 22px; padding: 0 4px; margin: 0 -4px; border: 0; border-radius: 4px; background: transparent; box-shadow: none;\n  color: inherit; font: inherit; cursor: pointer; transition: color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-th:hover { background: var(--orbit-ui-hover); color: var(--text-normal); }\nbody button.orbit-ui-th:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }\n.orbit-ui-th:is([aria-sort=\"ascending\"], [aria-sort=\"descending\"]) { color: var(--text-normal); }\n.orbit-ui-th:is([aria-sort=\"ascending\"], [aria-sort=\"descending\"])::after {\n  content: \"\"; flex: none; box-sizing: border-box; width: 6px; height: 6px; margin: 0 2px;\n  border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-1.5px) rotate(45deg);\n}\n.orbit-ui-th[aria-sort=\"ascending\"]::after { transform: translateY(1.5px) rotate(-135deg); }\n\n.orbit-ui-status, .orbit-ui-priority { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 14px; height: 14px; color: var(--text-muted); }\nbody .orbit-ui-status svg, body .orbit-ui-priority svg { display: block; width: 14px; height: 14px; overflow: visible; }\n.orbit-ui-status:is([data-status=\"backlog\"], [data-status=\"canceled\"], [data-status=\"archived\"]), .orbit-ui-priority[data-priority=\"none\"] { color: var(--text-faint); }\n.orbit-ui-status[data-status=\"in-progress\"] { color: rgb(var(--color-yellow-rgb)); }\n.orbit-ui-status[data-status=\"in-review\"] { color: rgb(var(--color-green-rgb)); }\n.orbit-ui-status[data-status=\"done\"] { color: var(--interactive-accent); }\n.orbit-ui-priority[data-priority=\"urgent\"] { color: rgb(var(--color-orange-rgb)); }\n.orbit-ui-priority .is-off { opacity: .3; }\n:is(.orbit-ui-status, .orbit-ui-priority) .orbit-ui-icon-cut { stroke: var(--orbit-ui-icon-cut, var(--background-primary)); }\n:is(.orbit-ui-status, .orbit-ui-priority) .orbit-ui-icon-cut-fill { fill: var(--orbit-ui-icon-cut, var(--background-primary)); }\n\n.orbit-ui-avatars { display: inline-flex; flex: none; align-items: center; isolation: isolate; }\n.orbit-ui-avatars > .orbit-person { position: relative; z-index: 1; width: 20px; height: 20px; min-width: 20px; font-size: 8px; box-shadow: 0 0 0 2px var(--orbit-ui-avatar-ring, var(--background-primary)); }\n.orbit-ui-avatars > .orbit-person:nth-child(1) { z-index: 3; }\n.orbit-ui-avatars > .orbit-person:nth-child(2) { z-index: 2; }\n.orbit-ui-avatars > .orbit-person.orbit-person-cjk { font-size: 9.5px; }\n.orbit-ui-avatars > .orbit-person + .orbit-person { margin-inline-start: -6px; }\n.orbit-ui-avatars-more { margin-inline-start: 4px; color: var(--text-muted); font: 500 11px / 1 var(--font-interface); font-variant-numeric: tabular-nums; }\n\n.orbit-ui-spinner {\n  display: inline-block; flex: none; box-sizing: border-box; width: 14px; height: 14px; border-radius: 50%;\n  border: 1.5px solid color-mix(in srgb, currentColor 25%, transparent); border-top-color: currentColor; color: var(--text-muted);\n  animation: orbit-ui-spin 700ms linear infinite;\n}\n@keyframes orbit-ui-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }\n\nbody button.orbit-ui-btn > svg.orbit-ui-btn-trail { width: 12px; height: 12px; margin-inline-end: -2px; color: var(--text-muted); transition: transform var(--orbit-ui-fast) ease; }\nbody button.orbit-ui-btn:is(.mod-primary, .mod-soft, .mod-danger, .mod-link, [aria-pressed=\"true\"]) > svg.orbit-ui-btn-trail { color: inherit; }\nbody button.orbit-ui-btn[aria-expanded=\"true\"]:not(.mod-primary, .mod-soft, .mod-link, [aria-pressed=\"true\"]) { background-color: var(--orbit-ui-raised-active); border-color: var(--orbit-ui-border-strong); }\nbody button.orbit-ui-btn.mod-quiet[aria-expanded=\"true\"]:not([aria-pressed=\"true\"]) { background-color: var(--orbit-ui-press); border-color: transparent; color: var(--text-normal); }\nbody button.orbit-ui-btn[aria-expanded=\"true\"] > svg.orbit-ui-btn-chevron { transform: rotate(180deg); }\n.orbit-ui-link { color: var(--text-accent); font-weight: 500; cursor: pointer; border-radius: 2px; overflow-wrap: break-word; -webkit-box-decoration-break: clone; box-decoration-break: clone; }\n.orbit-ui-link:hover { text-decoration: underline; text-underline-offset: 2px; }\n.orbit-ui-link:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; }\n.orbit-ui-link[aria-disabled=\"true\"] { opacity: .5; cursor: not-allowed; text-decoration: none; }\n.orbit-ui-filter-chip > span.orbit-ui-filter-chip-open { display: inline-flex; align-items: center; gap: 5px; min-width: 0; height: 100%; padding: 0 2px 0 8px; }\n.orbit-ui-filter-chip > span.orbit-ui-filter-chip-open svg { flex: none; width: 13px; height: 13px; color: var(--text-muted); }\n.orbit-ui-filter-chip > .orbit-ui-filter-chip-open:last-child { padding-inline-end: 8px; }\n.orbit-ui-filter-chip.is-static:hover { background: var(--orbit-ui-well); }\n.orbit-ui-avatar-filter { display: inline-flex; flex: none; align-items: center; gap: 3px; }\nbody .orbit-ui-avatar-filter > .orbit-person { width: 24px; height: 24px; min-width: 24px; font-size: 9px; transition: opacity var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease; }\nbody .orbit-ui-avatar-filter > .orbit-person.orbit-person-cjk { font-size: 10.5px; }\n.orbit-ui-avatar-filter.is-filtered > .orbit-person:not([aria-pressed=\"true\"]) { opacity: .4; }\n.orbit-ui-avatar-filter.is-filtered > .orbit-person:not([aria-pressed=\"true\"]):hover { opacity: .75; }\nbody .orbit-ui-avatar-filter > .orbit-person[aria-pressed=\"true\"] { box-shadow: 0 0 0 2px var(--orbit-ui-avatar-ring, var(--background-primary)), 0 0 0 3.5px var(--interactive-accent); }\nbody .orbit-ui-avatar-filter > .orbit-person:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 2px; }\nbody .orbit-ui-avatar-filter > button.orbit-ui-btn { margin-inline-start: 2px; }\n\n@media (prefers-reduced-motion: reduce) {\n  body button.orbit-ui-btn, body button.orbit-ui-icon-btn, body button.orbit-ui-icon-btn.mod-expand, body button.orbit-ui-icon-btn.mod-expand > .orbit-ui-btn-label,\n  body .orbit-ui-segmented > button, .orbit-ui-segmented.has-thumb::before, body .orbit-ui-search > input.orbit-ui-search-input,\n  .orbit-ui-filter-chip, body button.orbit-ui-pop-row, body button.orbit-ui-switch, body button.orbit-ui-switch::after, .orbit-ui-row, .orbit-ui-cell.mod-actions,\n  body button.orbit-ui-group-toggle, .orbit-ui-group-chevron, .orbit-ui-group-actions, .orbit-ui-group-inner,\n  body button.orbit-ui-th,\n  .orbit-ui-card, details.orbit-ui-section > .orbit-ui-section-header::before, .orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header::after, .orbit-ui-card-actions { transition: none; }\n  body button.orbit-ui-btn:active:not(:disabled, [aria-disabled=\"true\"]) { transform: none; }\n  .orbit-ui-spinner, body :is(button.orbit-ui-btn, button.orbit-ui-icon-btn).is-loading::before { animation-duration: 1.6s; }\n}\n@media (prefers-reduced-motion: reduce) {\n  body button.orbit-ui-btn > svg.orbit-ui-btn-trail, body .orbit-ui-avatar-filter > .orbit-person { transition: none; }\n}\n\n.orbit-ui-panes { display: flex; flex-direction: column; min-height: 0; }\n.orbit-ui-pane { display: flex; flex: 1 1 0px; flex-direction: column; min-height: 104px; }\n.orbit-ui-pane.is-folded { flex: 0 0 auto; min-height: 0; }\n.orbit-ui-pane-header {\n  display: flex; flex: none; align-items: center; gap: 8px; min-height: 34px; padding: 4px 8px 4px 0; border-radius: var(--orbit-ui-radius-s);\n  color: var(--text-muted); font: 600 12px / 1.3 var(--font-interface); letter-spacing: .02em; cursor: pointer; user-select: none;\n}\n.orbit-ui-pane-header::before {\n  content: \"\"; box-sizing: border-box; flex: 0 0 auto; width: 6px; height: 6px; margin-inline-end: calc(var(--orbit-ui-inset) - 14px);\n  border-right: 1.5px solid var(--text-faint); border-bottom: 1.5px solid var(--text-faint); transform: rotate(-45deg); transition: transform var(--orbit-ui-fast) ease;\n}\n.orbit-ui-pane-header[aria-expanded=\"true\"]::before { transform: translateX(1.5px) rotate(45deg); }\n.orbit-ui-pane-header:hover { color: var(--text-normal); }\n.orbit-ui-pane-header:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring); }\n.orbit-ui-pane-header[aria-disabled=\"true\"] { cursor: default; opacity: .55; }\n.orbit-ui-pane-header[aria-disabled=\"true\"]:hover { color: var(--text-muted); }\n.orbit-ui-pane-header[aria-disabled=\"true\"]::before { opacity: .5; }\n.orbit-ui-pane-title { color: inherit; }\n.orbit-ui-pane-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }\n.orbit-ui-pane.is-folded > .orbit-ui-pane-body { display: none; }\n.orbit-ui-pane-divider { position: relative; z-index: 2; flex: none; height: 9px; margin: -4px 0; cursor: row-resize; touch-action: none; }\n.orbit-ui-pane-divider::after { content: \"\"; position: absolute; inset-inline: 0; top: 4px; height: 1px; background: var(--orbit-ui-border); transition: background-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease; }\n.orbit-ui-pane-divider:not(.is-inert):hover::after, .orbit-ui-pane-divider.is-dragging::after { background: var(--interactive-accent); box-shadow: 0 0 0 .5px var(--interactive-accent); }\n.orbit-ui-pane-divider:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -3px; }\n.orbit-ui-pane-divider.is-inert { cursor: default; }\n.orbit-ui-panes.is-resizing { cursor: row-resize; user-select: none; }\n.orbit-ui-panes.is-resizing .orbit-ui-pane-body { pointer-events: none; }\n@media (prefers-reduced-motion: reduce) { .orbit-ui-pane-header::before, .orbit-ui-pane-divider::after { transition: none; } }\n\nbody :is(button.orbit-ui-btn, button.orbit-ui-icon-btn, .orbit-ui-btn-badge, .orbit-ui-btn-group, .orbit-ui-kbd, .orbit-ui-count, .orbit-ui-segmented,\n  .orbit-ui-segmented > button, .orbit-ui-toolbar, .orbit-ui-toolbar-start, .orbit-ui-toolbar-end, .orbit-ui-meta, .orbit-ui-section-header,\n  .orbit-ui-empty, .orbit-ui-empty-icon, .orbit-ui-search, .orbit-ui-search-icon, .orbit-ui-filter-chip, .orbit-ui-filter-chip-open, button.orbit-ui-filter-chip-remove,\n  .orbit-ui-popover, .orbit-ui-pop-section, .orbit-ui-pop-row, .orbit-ui-pop-icon, .orbit-ui-pop-control, button.orbit-ui-switch, .orbit-ui-rows, .orbit-ui-row,\n  .orbit-ui-cell.mod-icon, .orbit-ui-cell.mod-actions, .orbit-ui-cell.mod-chips, .orbit-ui-group, .orbit-ui-group-header, button.orbit-ui-group-toggle,\n  .orbit-ui-group-chevron, .orbit-ui-group-icon, .orbit-ui-group-actions, .orbit-ui-group-body, .orbit-ui-thead, .orbit-ui-th, .orbit-ui-status,\n  .orbit-ui-priority, .orbit-ui-avatars, .orbit-ui-spinner, .orbit-ui-avatar-filter, .orbit-ui-link, .orbit-ui-panes, .orbit-ui-pane,\n  .orbit-ui-pane-header, .orbit-ui-segmented-step)[hidden] { display: none; }\n";
 },
 "orbit-core/styles/tokens.css": (module, exports) => {
 module.exports = "body {\n  --orbit-ui-radius-s: 6px;\n  --orbit-ui-radius-m: 10px;\n  --orbit-ui-radius-l: 14px;\n  --orbit-ui-border: var(--background-modifier-border);\n  --orbit-ui-border-strong: var(--background-modifier-border-hover);\n  --orbit-ui-surface: var(--background-primary);\n  --orbit-ui-surface-alt: var(--background-secondary);\n  --orbit-ui-hover: var(--background-modifier-hover);\n  --orbit-ui-meta-size: 12px;\n  --orbit-ui-body-size: 14px;\n  --orbit-ui-focus: 0 0 0 2px hsla(var(--interactive-accent-hsl), .45);\n  --orbit-ui-inset: 12px;\n  --orbit-ui-section-gap: 16px;\n  --orbit-ui-label-width: 84px;\n  --orbit-ui-line: 28px;\n  --orbit-ui-avatar: 24px;\n  --orbit-ui-indent: 32px;\n  --orbit-ui-list-indent: 1.25em;\n  --orbit-ui-row: 34px;\n  --orbit-ui-row-compact: 28px;\n  --orbit-ui-control: 28px;\n  --orbit-ui-control-s: 24px;\n  --orbit-ui-control-l: 32px;\n  --orbit-ui-space-1: 2px;\n  --orbit-ui-space-2: 4px;\n  --orbit-ui-space-3: 6px;\n  --orbit-ui-space-4: 8px;\n  --orbit-ui-space-5: 10px;\n  --orbit-ui-space-6: 12px;\n  --orbit-ui-space-7: 16px;\n  --orbit-ui-space-8: 20px;\n  --orbit-ui-space-9: 24px;\n  --orbit-ui-space-10: 32px;\n  --orbit-ui-radius-xs: 4px;\n  --orbit-ui-radius-xl: 18px;\n  --orbit-ui-radius-pill: 999px;\n  --orbit-ui-text-2xs: 10.5px;\n  --orbit-ui-text-xs: 11.5px;\n  --orbit-ui-text-s: 12px;\n  --orbit-ui-text-m: 13px;\n  --orbit-ui-text-l: 14px;\n  --orbit-ui-text-xl: 17px;\n  --orbit-ui-text-2xl: 20px;\n  --orbit-ui-weight-medium: 500;\n  --orbit-ui-weight-strong: 600;\n  --orbit-ui-weight-title: 650;\n  --orbit-ui-icon-xs: 12px;\n  --orbit-ui-icon-s: 14px;\n  --orbit-ui-icon-m: 16px;\n  --orbit-ui-icon-l: 18px;\n  --orbit-ui-avatar-s: 18px;\n  --orbit-ui-avatar-m: 20px;\n  --orbit-ui-avatar-l: 24px;\n  --orbit-ui-elevation-1: 0 1px 1px rgba(0, 0, 0, .04), 0 1px 2px rgba(0, 0, 0, .06);\n  --orbit-ui-elevation-2: 0 2px 6px rgba(0, 0, 0, .08), 0 1px 2px rgba(0, 0, 0, .06);\n  --orbit-ui-elevation-3: 0 8px 24px rgba(0, 0, 0, .14), 0 2px 6px rgba(0, 0, 0, .08);\n  --orbit-ui-overlay-bg: var(--background-primary);\n  --orbit-ui-z-sticky: 3;\n  --orbit-ui-z-float: 5;\n  --orbit-ui-z-overlay: var(--layer-menu, 65);\n  --orbit-ui-z-tooltip: var(--layer-tooltip, 70);\n  --orbit-ui-feedback: 80ms;\n  --orbit-ui-fast: 100ms;\n  --orbit-ui-slow: var(--orbit-ui-fast);\n  --orbit-ui-ease: cubic-bezier(.2, .8, .2, 1);\n  --orbit-ui-ease-exit: cubic-bezier(.4, 0, 1, 1);\n  --orbit-ui-progress-delay: 120ms;\n  --orbit-ui-busy-delay: 400ms;\n  --orbit-ui-pulse: 1200ms;\n  --orbit-ui-shadow-xs: var(--orbit-ui-elevation-1);\n  --orbit-ui-shadow-pop: var(--orbit-ui-elevation-3);\n  --orbit-ui-skeleton: color-mix(in srgb, var(--text-normal) 7%, transparent);\n  --orbit-ui-hairline: 1px solid var(--orbit-ui-border);\n  --orbit-ui-accent-soft: hsla(var(--interactive-accent-hsl), .12);\n  --orbit-ui-accent-soft-hover: hsla(var(--interactive-accent-hsl), .18);\n  --orbit-ui-focus-color: hsla(var(--interactive-accent-hsl), .7);\n  --orbit-ui-focus-ring: 0 0 0 2px var(--orbit-ui-focus-color);\n  --orbit-ui-focus-ring-inset: inset 0 0 0 2px var(--orbit-ui-focus-color);\n  --orbit-ui-raised: var(--background-primary);\n  --orbit-ui-raised-hover: color-mix(in srgb, var(--background-primary) 95%, var(--text-normal));\n  --orbit-ui-raised-active: color-mix(in srgb, var(--background-primary) 90%, var(--text-normal));\n  --orbit-ui-press: color-mix(in srgb, var(--text-normal) 10%, transparent);\n  --orbit-ui-well: color-mix(in srgb, var(--text-normal) 5%, transparent);\n  --orbit-ui-thumb: var(--background-primary);\n  --orbit-ui-pop-bg: var(--orbit-ui-overlay-bg);\n  --orbit-ui-switch-off: color-mix(in srgb, var(--text-normal) 18%, transparent);\n  --orbit-ui-switch-thumb: var(--background-primary);\n}\n.theme-dark {\n  --orbit-ui-elevation-1: 0 1px 1px rgba(0, 0, 0, .18), 0 1px 2px rgba(0, 0, 0, .22);\n  --orbit-ui-elevation-2: 0 4px 12px rgba(0, 0, 0, .32), 0 1px 3px rgba(0, 0, 0, .24);\n  --orbit-ui-elevation-3: 0 12px 32px rgba(0, 0, 0, .44), 0 2px 8px rgba(0, 0, 0, .28);\n  --orbit-ui-overlay-bg: var(--background-secondary);\n  --orbit-ui-skeleton: color-mix(in srgb, var(--text-normal) 9%, transparent);\n  --orbit-ui-raised: color-mix(in srgb, var(--text-normal) 6%, transparent);\n  --orbit-ui-raised-hover: color-mix(in srgb, var(--text-normal) 10%, transparent);\n  --orbit-ui-raised-active: color-mix(in srgb, var(--text-normal) 14%, transparent);\n  --orbit-ui-thumb: color-mix(in srgb, var(--text-normal) 13%, transparent);\n  --orbit-ui-switch-thumb: var(--text-normal);\n}\n@media (prefers-reduced-motion: reduce) {\n  body {\n    --orbit-ui-feedback: 0ms;\n    --orbit-ui-fast: 0ms;\n    --orbit-ui-pulse: 0ms;\n  }\n}\n";
@@ -3238,6 +3274,127 @@ function yieldTurn() {
 module.exports = { FRAME_BATCH_FALLBACK_MS, HIDDEN_DELAY_MS, frameBatched, hiddenWindow, yieldTurn };
 
 },
+"orbit-core/collab/agent-identity.js": (module, exports) => {
+"use strict";
+
+const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
+
+const AGENT_AUTHOR = "agent";
+const AGENT_TEXT_MAX = 40;
+const AGENT_KEYS = Object.freeze(["harness", "model"]);
+const REFUSED = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}@\u{FF20}\u{FE6B}]/u;
+const SPACES = /\p{Zs}+/gu;
+const INVALID_AGENT = "Name the agent as {harness, model}: two texts of 1 to 40 characters each, without line breaks, control characters or @.";
+const INVALID_AUTHORS = "Give authors as a list of member logins with at most one \"agent\" and at least one member.";
+const AUTHORS_MAX = 32;
+
+function agentText(value) {
+  if (typeof value !== "string" || REFUSED.test(value)) return null;
+  const text = value.normalize("NFC").replace(SPACES, " ").trim();
+  const length = [...text].length;
+  return length >= 1 && length <= AGENT_TEXT_MAX && !REFUSED.test(text) ? text : null;
+}
+
+function normalizeAgent(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const keys = Object.keys(value);
+  if (keys.length !== AGENT_KEYS.length || !AGENT_KEYS.every(key => Object.hasOwn(value, key))) return null;
+  const harness = agentText(value.harness), model = agentText(value.model);
+  return harness && model ? Object.freeze({ harness, model }) : null;
+}
+
+function validateAgent(value) {
+  const agent = normalizeAgent(value);
+  if (!agent) throw Object.assign(new Error(INVALID_AGENT), { code: "INVALID_ARGUMENT" });
+  return agent;
+}
+
+function agentLabel(agent) {
+  const known = normalizeAgent(agent);
+  return known ? `${known.harness}/${known.model}` : "";
+}
+
+function sameAgent(a, b) {
+  const left = normalizeAgent(a), right = normalizeAgent(b);
+  return Boolean(left && right && left.harness === right.harness && left.model === right.model);
+}
+
+function authorLogin(value) {
+  if (typeof value !== "string") return null;
+  const login = value.trim().replace(/^@/, "").toLowerCase();
+  return validLogin(login) ? login : null;
+}
+
+function normalizeAuthors(value) {
+  if (!Array.isArray(value) || !value.length || value.length > AUTHORS_MAX) return null;
+  const list = [];
+  for (const item of value) {
+    const login = authorLogin(item);
+    if (!login) return null;
+    if (!list.includes(login)) list.push(login);
+  }
+  return list.some(login => login !== AGENT_AUTHOR) ? Object.freeze(list) : null;
+}
+
+function validateAuthors(value) {
+  const authors = normalizeAuthors(value);
+  if (!authors) throw Object.assign(new Error(INVALID_AUTHORS), { code: "INVALID_ARGUMENT" });
+  return authors;
+}
+
+function authorsFor(operator, agent = null) {
+  if (!validLogin(operator) || operator === AGENT_AUTHOR) throw Object.assign(new Error("The operator must be a member's login."), { code: "INVALID_ARGUMENT" });
+  return Object.freeze(normalizeAgent(agent) ? [AGENT_AUTHOR, operator] : [operator]);
+}
+
+function authorsOf(authors, owner = "") {
+  const known = normalizeAuthors(authors);
+  if (known) return known;
+  return validLogin(owner) && owner !== AGENT_AUTHOR ? Object.freeze([owner]) : Object.freeze([]);
+}
+
+const agentAuthored = authors => Array.isArray(authors) && authors.includes(AGENT_AUTHOR);
+const memberAuthors = authors => (Array.isArray(authors) ? authors.filter(login => login !== AGENT_AUTHOR && validLogin(login)) : []);
+
+function agentTags(agent, operators = "") {
+  const known = normalizeAgent(agent);
+  if (!known && !agentAuthored(operators)) return [];
+  const tags = [...(known ? [{ kind: "model", text: `@${known.harness}/${known.model}` }] : []), { kind: "agent", text: "@Agent" }];
+  const people = Array.isArray(operators) ? memberAuthors(operators) : typeof operators === "string" && operators && validLogin(operators) && operators !== AGENT_AUTHOR ? [operators] : [];
+  for (const login of people) tags.push({ kind: "operator", text: `@${login}`, login });
+  return tags;
+}
+
+function agentLine(agent, operators = "") {
+  return agentTags(agent, operators).map(tag => tag.text).join(" ");
+}
+
+module.exports = { AGENT_AUTHOR, AGENT_TEXT_MAX, INVALID_AGENT, INVALID_AUTHORS, normalizeAgent, validateAgent, agentLabel, sameAgent, normalizeAuthors, validateAuthors, authorsFor, authorsOf, agentAuthored, memberAuthors, agentTags, agentLine };
+
+},
+"orbit-core/runtime/login.js": (module, exports) => {
+"use strict";
+
+const LOGIN_RE = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
+
+function validLogin(value) {
+  return typeof value === "string" && LOGIN_RE.test(value);
+}
+
+function loginFromEmail(email) {
+  if (typeof email !== "string") return null;
+  const match = /^(?:[0-9]+\+)?([a-z0-9-]+)@users\.noreply\.github\.com$/i.exec(email.trim());
+  const login = match?.[1]?.toLowerCase();
+  return login && validLogin(login) ? login : null;
+}
+
+module.exports = {
+  LOGIN_RE,
+  validLogin,
+  loginFromEmail,
+};
+
+},
 "orbit-collab-core/date-picker.js": (module, exports) => {
 "use strict";
 
@@ -3810,8 +3967,8 @@ function readThenWrite(win, read, write) {
   };
 }
 
-function segmented(parent, { options = [], value, onChange, iconsOnly = false, label, collapse = false } = {}) {
-  const root = el(parent, "div", `orbit-ui-segmented${iconsOnly ? " mod-icons" : ""}${collapse ? " mod-collapse" : ""}`);
+function segmented(parent, { options = [], value, onChange, iconsOnly = false, label, collapse = false, quiet = false } = {}) {
+  const root = el(parent, "div", `orbit-ui-segmented${iconsOnly ? " mod-icons" : ""}${collapse ? " mod-collapse" : ""}${quiet ? " mod-quiet" : ""}`);
   root.setAttribute("role", "radiogroup");
   if (label) root.setAttribute("aria-label", label);
   const items = new Map();
@@ -3934,7 +4091,12 @@ function segmented(parent, { options = [], value, onChange, iconsOnly = false, l
   function setCount(id, value) {
     const item = items.get(id);
     if (!item || iconsOnly) return;
-    (item.querySelector(".orbit-ui-count") || el(item, "span", "orbit-ui-count")).textContent = countText(value);
+    const node = item.querySelector(".orbit-ui-count") || el(item, "span", "orbit-ui-count"), text = countText(value);
+    if (node.textContent === text) return;
+    node.textContent = text;
+    const order = [...items.keys()];
+    if (chosen && order.indexOf(id) <= order.indexOf(current)) reveal = true;
+    schedulePlace();
   }
   root.addEventListener("keydown", event => {
     const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
@@ -4077,7 +4239,9 @@ function toolbar(parent, { sub = false } = {}) {
     if (decision.more) {
       more ||= moreButton();
       more.hidden = false;
-      const last = [...end.children].filter(node => node !== more).at(-1), before = last?.matches(".orbit-ui-btn.mod-primary, .orbit-ui-btn-group") ? last : null;
+      const kids = [...end.children].filter(node => node !== more), lastFolded = kids.filter(node => decision.fold.has(node)).at(-1), last = kids.at(-1);
+      const after = lastFolded ? kids[kids.indexOf(lastFolded) + 1] || null : null;
+      const before = after?.matches?.(".orbit-ui-search") ? after : last?.matches(".orbit-ui-btn.mod-primary, .orbit-ui-btn-group") ? last : null;
       if (more.parentNode !== end || more.nextSibling !== before) end.insertBefore(more, before);
     } else if (more) more.hidden = true;
     const verify = unfoldedCached || measured.estimated || (decision.more && !widths.has(more));
@@ -4116,6 +4280,14 @@ function toolbar(parent, { sub = false } = {}) {
           if (option.parentNode !== node) continue;
           popRow(section, { label: nameOf(option), icon: option.querySelector("svg")?.cloneNode(true), checked: option.classList.contains("is-active"), choice: "radio",
             onClick: () => { close(); option.click(); } });
+        }
+      } else if (node.getAttribute("role") === "group") {
+        const section = popSection(panel, node.getAttribute("aria-label") || "");
+        section.setAttribute("role", "group");
+        if (node.getAttribute("aria-label")) section.setAttribute("aria-label", node.getAttribute("aria-label"));
+        for (const option of node.querySelectorAll("button")) {
+          const pressed = option.getAttribute("aria-pressed");
+          popRow(section, { label: nameOf(option), icon: option.querySelector("svg")?.cloneNode(true), ...(pressed === null ? {} : { checked: pressed === "true" }), onClick: () => { close(); option.click(); } });
         }
       } else popRow(actions, { label: nameOf(node), icon: node.querySelector("svg")?.cloneNode(true), onClick: () => { close(); node.click(); } });
     }
@@ -5019,6 +5191,7 @@ const HEADING = /^\s{0,3}#{1,6}(?:\s|$)/;
 const QUOTE = /^\s{0,3}>/;
 const DELIMITER_ROW = /^\s*\|?\s*:?-{1,}:?\s*(?:\|\s*:?-{1,}:?\s*)*\|?\s*$/;
 const ORBIT_MARKERS = /<!--\s*orbit-[\s\S]*?-->/g, ORBIT_BLOCK_ID = /\s+\^orbit-[A-Za-z0-9-]+\s*$/;
+const CALLOUT_HEAD = /^\s{0,3}>\s*\[![^\]\s]+\]/;
 const NOTE_MODEL_CACHE_ENTRIES = 4;
 const NOTE_MODEL_CACHE_MAX_CHARS = 2 * 1024 * 1024;
 
@@ -5173,7 +5346,9 @@ function excerptLines(text, start, end = start, { maxChars = MAX_CHARS } = {}) {
 }
 
 function inlineSpans(line) {
-  const spans = [], patterns = [/(`+)[\s\S]*?\1/g, /\$\$[\s\S]*?\$\$|(?<![\\$])\$(?!\s)(?:\\.|[^$\\\n])+?(?<!\s)\$(?!\d)/g, /!?\[\[[^\]]*\]\]/g, /!?\[[^\]]*\]\([^)]*\)/g, /==[^=\n]+==/g];
+  const spans = [], patterns = [/(`+)[\s\S]*?\1/g, /\$\$[\s\S]*?\$\$|(?<![\\$])\$(?!\s)(?:\\.|[^$\\\n])+?(?<!\s)\$(?!\d)/g, /!?\[\[[^\]]*\]\]/g, /!?\[[^\]]*\]\([^)]*\)/g, /==[^=\n]+==/g,
+    /(?<![*\\])\*\*(?![\s*])[^\n]*?[^\s\\*]\*\*(?!\*)/g, /(?<![_\w\\])__(?![\s_])[^\n]*?[^\s\\_]__(?![_\w])/g, /(?<![~\\])~~(?!\s)[^~\n]*?[^\s\\~]~~/g,
+    /(?<![*\\])\*(?![\s*])[^*\n]*?[^\s\\*]\*(?!\*)/g, /(?<![_\w\\])_(?![\s_])[^_\n]*?[^\s\\_]_(?![_\w])/g];
   for (const pattern of patterns) for (const match of line.matchAll(pattern)) spans.push([match.index, match.index + match[0].length]);
   return spans;
 }
@@ -5183,24 +5358,44 @@ function quoteMarkdown(text, from, to, { maxChars = MAX_CHARS } = {}) {
   const first = lineAt(starts, from), last = lineAt(starts, Math.max(from, to - 1));
   const grow = (line, offset, side) => {
     const base = starts[line], column = offset - base;
-    for (const [start, end] of inlineSpans(lines[line])) if (start < column && column < end) return base + (side < 0 ? start : end);
-    return offset;
+    let grown = column;
+    for (const [start, end] of inlineSpans(lines[line])) if (start < column && column < end) grown = side < 0 ? Math.min(grown, start) : Math.max(grown, end);
+    return base + grown;
   };
-  const start = grow(first, from, -1), end = grow(last, to, 1);
-  const owner = blocksOf(model).find(block => block.start <= first && block.end >= last && ["code", "math"].includes(block.type));
+  let start = grow(first, from, -1), end = grow(last, to, 1);
+  const parsed = blocksOf(model), owner = parsed.find(block => block.start <= first && block.end >= last && ["code", "math"].includes(block.type));
+  const tableAt = line => parsed.find(block => block.type === "table" && block.start <= line && block.end >= line) || null;
+  const quoteAt = line => parsed.find(block => block.type === "quote" && block.start <= line && block.end >= line) || null;
+  const head = [], startTable = tableAt(first), endTable = tableAt(last);
+  if (startTable) {
+    start = starts[first <= startTable.start + 1 ? startTable.start : first];
+    if (first > startTable.start + 1) head.push(lines[startTable.start], lines[startTable.start + 1]);
+  }
+  if (endTable) end = starts[last] + lines[last].length;
+  const startQuote = !startTable && !owner ? quoteAt(first) : null;
+  if (startQuote) {
+    const lead = lines[first].slice(0, start - starts[first]);
+    if (/^\s{0,3}(?:>\s?)*$/.test(lead)) start = starts[first];
+    if (first > startQuote.start && CALLOUT_HEAD.test(lines[startQuote.start])) head.push(lines[startQuote.start]);
+  }
   let body = source.slice(start, end).replace(ORBIT_MARKERS, "").split("\n").map(line => line.replace(ORBIT_BLOCK_ID, ""));
   if (owner?.type === "code" && owner.start < first && owner.end > last) {
     const fence = FENCE.exec(lines[owner.start]), info = lines[owner.start].slice(fence[0].length).trim();
     return cap(`${fence[2]}${info}\n${body.join("\n")}\n${fence[2]}`, maxChars);
   }
   if (owner?.type === "math" && owner.start < first && owner.end > last) return cap(`$$\n${body.join("\n").trim()}\n$$`, maxChars);
+  if (startQuote) {
+    const quoted = [...head, ...body.map((line, index) => index === 0 && !QUOTE.test(line) ? `> ${line.replace(/^\s+/, "")}` : line)];
+    return cap(balance(quoted.join("\n").replace(/\s+$/, "")), maxChars);
+  }
+  if (head.length) body = [...head, ...body];
   let rest = body.slice(1);
   if (rest.length) {
     if (rest.filter(line => !blank(line)).every(line => QUOTE.test(line))) rest = rest.map(line => line.replace(/^\s{0,3}>\s?/, ""));
     const indent = Math.min(...rest.filter(line => !blank(line)).map(columns));
     if (Number.isFinite(indent) && indent > 0) rest = rest.map(line => dedentLine(line, indent));
   }
-  body = [body[0].replace(/^\s{0,3}>\s?/, "").replace(/^\s+/, ""), ...rest];
+  body = [startTable ? body[0] : body[0].replace(/^\s{0,3}>\s?/, "").replace(/^\s+/, ""), ...rest];
   return cap(balance(body.join("\n").replace(/\s+$/, "")), maxChars);
 }
 
@@ -5231,29 +5426,6 @@ function editRefusal(verdict, { managed = false } = {}) {
 }
 
 module.exports = { EDIT_REFUSAL_REASONS, editRefusal };
-
-},
-"orbit-core/runtime/login.js": (module, exports) => {
-"use strict";
-
-const LOGIN_RE = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
-
-function validLogin(value) {
-  return typeof value === "string" && LOGIN_RE.test(value);
-}
-
-function loginFromEmail(email) {
-  if (typeof email !== "string") return null;
-  const match = /^(?:[0-9]+\+)?([a-z0-9-]+)@users\.noreply\.github\.com$/i.exec(email.trim());
-  const login = match?.[1]?.toLowerCase();
-  return login && validLogin(login) ? login : null;
-}
-
-module.exports = {
-  LOGIN_RE,
-  validLogin,
-  loginFromEmail,
-};
 
 },
 "orbit-collab-core/notifications.js": (module, exports) => {
@@ -5508,7 +5680,7 @@ const UNREAD_FOLD = DAY;
 const SEPARATE = new Set(["mention", "mention-all", "decision-request", "comment-mention", "comment-mention-all", "assigned-page", "assigned-task"]);
 const lasting = row => !SEPARATE.has(row.reason) && !["notice", "release", "message"].includes(row.kind);
 function cluster(rows, { foldMinutes = 30, threadMinutes = 5 } = {}) {
-  const sorted = [...rows].sort((a, b) => b.at - a.at || byCodeUnits(String(a.id), String(b.id))), last = new Map(), open = new Map(), edits = new Map(), out = [];
+  const sorted = [...rows].sort((a, b) => b.at - a.at || byCodeUnits(String(a.id), String(b.id))), last = new Map(), open = new Map(), edits = new Map(), threads = new Map(), out = [];
   const join = (entry, row) => { entry.rows.push(row); entry.oldest = row.at; entry.unread &&= row.read !== true && lasting(row); };
   for (const row of sorted) {
     const window = (String(row.group).startsWith("thread:") ? threadMinutes : foldMinutes) * MINUTE, solo = ["notice", "release", "message", "agent"].includes(row.kind);
@@ -5519,6 +5691,13 @@ function cluster(rows, { foldMinutes = 30, threadMinutes = 5 } = {}) {
       out.push(next); edits.set(row.path, next);
       continue;
     }
+    if (row.kind === "comment" && row.topicKind === "document" && row.topicId) {
+      const thread = threads.get(row.topicId);
+      if (thread) { join(thread, row); continue; }
+      const next = { rows: [row], oldest: row.at, newest: row.at, unread: row.read !== true && lasting(row), thread: true };
+      out.push(next); threads.set(row.topicId, next);
+      continue;
+    }
     const fold = row.kind === "comment" && row.topicId ? `${row.group}\n${row.topicKind || ""}:${row.topicId}` : row.group;
     const near = solo ? null : last.get(fold), entry = solo ? null : open.get(fold);
     if (near && near.oldest - row.at < window) { join(near, row); continue; }
@@ -5527,8 +5706,8 @@ function cluster(rows, { foldMinutes = 30, threadMinutes = 5 } = {}) {
     out.push(next);
     if (!solo) { last.set(fold, next); if (lasting(row)) open.set(fold, next); }
   }
-  return out.map(({ rows: members }) => {
-    const lead = members[0], best = members.reduce((top, row) => (rank(row.reason) > rank(top.reason) ? row : top), lead);
+  return out.map(({ rows: members, thread }) => {
+    const lead = members[0], best = thread ? lead : members.reduce((top, row) => (rank(row.reason) > rank(top.reason) ? row : top), lead);
     const entry = { ...lead, rows: members, count: members.reduce((sum, row) => sum + (row.count || 1), 0) };
     if (best !== lead) for (const key of HEADLINE) { if (Object.hasOwn(best, key)) entry[key] = best[key]; else delete entry[key]; }
     entry.senders = [...new Set(members.flatMap(row => row.senders || (row.sender ? [row.sender] : [])))].slice(0, 50);
@@ -16337,10 +16516,12 @@ function captureAnchor(path, raw, { from = 0, to = 0, documentKey = "" } = {}) {
 }
 
 const MAX_HITS = 200, SHORT_QUOTE = 12, MIN_CONTEXT = 4, CLEAR_LEAD = 3, SIMILAR = 0.5, LIKENESS = 24, MAX_PAIRS = 400, STRONG = 8;
+const EVIDENCE_MIN = 18, OWN_SHARE = 0.6, SPAN_SLACK = 3;
 const TAILS = [32, 24, 16, 12, 8, 6], SKIPS = [0, 8, 16];
 const HEADING_LINE = /(?:^|\n)[ \t]{0,3}#{1,6}(?=[ \t\n]|$)/, HEADING_INSIDE = /\n[ \t]{0,3}#{1,6}(?=[ \t\n]|$)/;
 const CJK = "\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\p{sc=Hangul}";
 const TOKEN = new RegExp(`[${CJK}]+|(?:(?![${CJK}])[\\p{L}\\p{N}_])+`, "gu"), CJK_RUN = new RegExp(`^[${CJK}]`, "u"), CJK_CHAR = new RegExp(`[${CJK}]`, "u");
+const OWN_UNIT = new RegExp(`[${CJK}]|(?:(?![${CJK}])[\\p{L}\\p{N}_])+`, "gu");
 function weightedLength(text) {
   const str = String(text || "");
   let score = 0;
@@ -16597,6 +16778,25 @@ function approximate(text, basis, quote, edge, forward) {
   if (!best || best.dice < SIMILAR) return null;
   return forward ? { from: edge, to: best.at, dice: best.dice } : { from: best.at, to: edge, dice: best.dice };
 }
+function ownUnits(text) {
+  const counts = new Map();
+  for (const match of String(text || "").matchAll(OWN_UNIT)) { const unit = match[0].toLowerCase(); counts.set(unit, (counts.get(unit) || 0) + 1); }
+  return counts;
+}
+function ownShare(quote, located) {
+  const want = ownUnits(quote), have = ownUnits(located);
+  let total = 0, shared = 0;
+  for (const [unit, count] of want) { total += count; shared += Math.min(count, have.get(unit) || 0); }
+  return total ? shared / total : 0;
+}
+function evidenced(text, item, quote) {
+  if (!quote || !quote.trim()) return true;
+  const located = text.slice(item.from, item.to);
+  if (located === quote) return true;
+  if (item.from === item.to) return Boolean(item.strong);
+  if (weightedLength(quote.trim()) < EVIDENCE_MIN || located.length > SPAN_SLACK * quote.length + 20) return false;
+  return ownShare(quote, located) >= OWN_SHARE;
+}
 function locateBasis(text, basis, matterEnd, memo) {
   const once = (kind, key, run) => { const id = `${kind}\0${key}`; if (!memo.has(id)) memo.set(id, run()); return memo.get(id); };
   let quoteBag = null;
@@ -16677,6 +16877,7 @@ function locateBasis(text, basis, matterEnd, memo) {
     if (item.exact || item.from > hit.from || item.to < hit.to) continue;
     candidates.delete(key); if (item.score > hit.score) { hit.score = item.score; hit.strong ||= item.strong; }
   }
+  for (const [key, item] of candidates) if (!evidenced(text, item, basis.quote)) candidates.delete(key);
   const ranked = [...candidates.values()].sort((a, b) => b.score - a.score);
   if (!ranked.length) return overflow ? { ambiguous: true } : null;
   const [best, second] = ranked;
@@ -16775,7 +16976,7 @@ function resolveAnchor(anchor, raw, hints = [], { strict = false, documentHash =
 function commentTopic(values) {
   return values.documentId ? { kind: "document", id: values.documentId } : values.decisionId ? { kind: "decision", id: values.decisionId } : { kind: "task", id: values.taskId };
 }
-module.exports = { DOC_CACHE_MAX_CHARS, captureAnchor, resolveAnchor, validateAnchor, commentPath, excludedNote, archivedNote, normalized, commentTopic, lineAt, anchorHash, canonical, commonPrefix, commonSuffix };
+module.exports = { DOC_CACHE_MAX_CHARS, EVIDENCE_MIN, OWN_SHARE, ownShare, weightedLength, captureAnchor, resolveAnchor, validateAnchor, commentPath, excludedNote, archivedNote, normalized, commentTopic, lineAt, anchorHash, canonical, commonPrefix, commonSuffix };
 
 },
 "orbit-core/runtime/ids.js": (module, exports) => {
@@ -18837,6 +19038,7 @@ const PLACES = Object.freeze({
   releases: ["releases", "records/releases"],
   publications: ["publications", "records/publications"],
   notices: ["notices", "records/notices"],
+  noticeAddresses: ["notice-addresses", "records/notice-addresses"],
   events: ["events", "log/events"],
   history: ["history", "log/history"],
   packs: ["packs", "log/packs/events"],
@@ -18860,7 +19062,7 @@ const PLACES = Object.freeze({
 });
 
 const GROUPS = Object.freeze(["team", "records", "log", "state", "reports"]);
-const MONTHLY = Object.freeze(["events", "history", "admin", "documents", "lifecycle", "notices"]);
+const MONTHLY = Object.freeze(["events", "history", "admin", "documents", "lifecycle", "notices", "noticeAddresses"]);
 
 function within(path, folder) {
   if (typeof path !== "string" || typeof folder !== "string") return false;
@@ -19655,104 +19857,6 @@ function validateRange(value) {
 module.exports = { KINDS, MAX_HEADINGS, MAX_TITLE, SIGNATURE_SIZE, QUOTE_MAX, END_TEXT, MAX_OFFSET, AUTHORSHIP_FIELDS, PLACEMENT_FIELDS, ORIGIN_STATES, MODES, validateOrigin, validateRange };
 
 },
-"orbit-core/collab/agent-identity.js": (module, exports) => {
-"use strict";
-
-const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
-
-const AGENT_AUTHOR = "agent";
-const AGENT_TEXT_MAX = 40;
-const AGENT_KEYS = Object.freeze(["harness", "model"]);
-const REFUSED = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}@\u{FF20}\u{FE6B}]/u;
-const SPACES = /\p{Zs}+/gu;
-const INVALID_AGENT = "Name the agent as {harness, model}: two texts of 1 to 40 characters each, without line breaks, control characters or @.";
-const INVALID_AUTHORS = "Give authors as a list of member logins with at most one \"agent\" and at least one member.";
-const AUTHORS_MAX = 32;
-
-function agentText(value) {
-  if (typeof value !== "string" || REFUSED.test(value)) return null;
-  const text = value.normalize("NFC").replace(SPACES, " ").trim();
-  const length = [...text].length;
-  return length >= 1 && length <= AGENT_TEXT_MAX && !REFUSED.test(text) ? text : null;
-}
-
-function normalizeAgent(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const keys = Object.keys(value);
-  if (keys.length !== AGENT_KEYS.length || !AGENT_KEYS.every(key => Object.hasOwn(value, key))) return null;
-  const harness = agentText(value.harness), model = agentText(value.model);
-  return harness && model ? Object.freeze({ harness, model }) : null;
-}
-
-function validateAgent(value) {
-  const agent = normalizeAgent(value);
-  if (!agent) throw Object.assign(new Error(INVALID_AGENT), { code: "INVALID_ARGUMENT" });
-  return agent;
-}
-
-function agentLabel(agent) {
-  const known = normalizeAgent(agent);
-  return known ? `${known.harness}/${known.model}` : "";
-}
-
-function sameAgent(a, b) {
-  const left = normalizeAgent(a), right = normalizeAgent(b);
-  return Boolean(left && right && left.harness === right.harness && left.model === right.model);
-}
-
-function authorLogin(value) {
-  if (typeof value !== "string") return null;
-  const login = value.trim().replace(/^@/, "").toLowerCase();
-  return validLogin(login) ? login : null;
-}
-
-function normalizeAuthors(value) {
-  if (!Array.isArray(value) || !value.length || value.length > AUTHORS_MAX) return null;
-  const list = [];
-  for (const item of value) {
-    const login = authorLogin(item);
-    if (!login) return null;
-    if (!list.includes(login)) list.push(login);
-  }
-  return list.some(login => login !== AGENT_AUTHOR) ? Object.freeze(list) : null;
-}
-
-function validateAuthors(value) {
-  const authors = normalizeAuthors(value);
-  if (!authors) throw Object.assign(new Error(INVALID_AUTHORS), { code: "INVALID_ARGUMENT" });
-  return authors;
-}
-
-function authorsFor(operator, agent = null) {
-  if (!validLogin(operator) || operator === AGENT_AUTHOR) throw Object.assign(new Error("The operator must be a member's login."), { code: "INVALID_ARGUMENT" });
-  return Object.freeze(normalizeAgent(agent) ? [AGENT_AUTHOR, operator] : [operator]);
-}
-
-function authorsOf(authors, owner = "") {
-  const known = normalizeAuthors(authors);
-  if (known) return known;
-  return validLogin(owner) && owner !== AGENT_AUTHOR ? Object.freeze([owner]) : Object.freeze([]);
-}
-
-const agentAuthored = authors => Array.isArray(authors) && authors.includes(AGENT_AUTHOR);
-const memberAuthors = authors => (Array.isArray(authors) ? authors.filter(login => login !== AGENT_AUTHOR && validLogin(login)) : []);
-
-function agentTags(agent, operators = "") {
-  const known = normalizeAgent(agent);
-  if (!known && !agentAuthored(operators)) return [];
-  const tags = [...(known ? [{ kind: "model", text: `@${known.harness}/${known.model}` }] : []), { kind: "agent", text: "@Agent" }];
-  const people = Array.isArray(operators) ? memberAuthors(operators) : typeof operators === "string" && operators && validLogin(operators) && operators !== AGENT_AUTHOR ? [operators] : [];
-  for (const login of people) tags.push({ kind: "operator", text: `@${login}`, login });
-  return tags;
-}
-
-function agentLine(agent, operators = "") {
-  return agentTags(agent, operators).map(tag => tag.text).join(" ");
-}
-
-module.exports = { AGENT_AUTHOR, AGENT_TEXT_MAX, INVALID_AGENT, INVALID_AUTHORS, normalizeAgent, validateAgent, agentLabel, sameAgent, normalizeAuthors, validateAuthors, authorsFor, authorsOf, agentAuthored, memberAuthors, agentTags, agentLine };
-
-},
 "orbit-core/collab/review-state.js": (module, exports) => {
 "use strict";
 const { loginList } = __orbitUse("orbit-core/collab/mentions.js");
@@ -20316,6 +20420,26 @@ module.exports = Object.assign(
     "Written by the agent {agent}": "\u7531\u667a\u80fd\u4f53 {agent} \u64b0\u5199",
     "Written by an agent for @{login}": "Agent \u4ee3 @{login} \u64b0\u5199",
     "Written by an agent": "Agent \u64b0\u5199",
+    "Everyone": "\u6240\u6709\u4eba",
+    "Yourself": "\u4f60",
+    "Every {agent}": "\u6240\u6709 {agent}",
+    "Every agent": "\u6240\u6709\u667a\u80fd\u4f53",
+    "All your agents": "\u4f60\u7684\u6240\u6709\u667a\u80fd\u4f53",
+    "Every agent of @{login}": "@{login} \u7684\u6240\u6709\u667a\u80fd\u4f53",
+    "Your agent {agent}": "\u4f60\u7684\u667a\u80fd\u4f53 {agent}",
+    "{agent} of @{login}": "@{login} \u7684 {agent}",
+    "To {names}": "\u53d1\u7ed9 {names}",
+    ", ": "\u3001",
+    "+{count} more recipients": "\u53e6 {count} \u4f4d",
+    "Orbit": "Orbit",
+    "Keys that start with orbit: belong to Orbit's own notices.": "\u4ee5 orbit: \u5f00\u5934\u7684\u952e\u7559\u7ed9 Orbit \u81ea\u5df1\u7684\u901a\u77e5\u3002",
+    "From {names}": "\u6765\u81ea {names}",
+    "+{count} more senders": "\u53e6 {count} \u4f4d\u53d1\u9001\u8005",
+    "Participants: {names}": "\u53c2\u4e0e\u8005\uff1a{names}",
+    "+{count} more participants": "\u53e6 {count} \u4f4d\u53c2\u4e0e\u8005",
+    "Resolved": "\u5df2\u89e3\u51b3",
+    "Reopen": "\u91cd\u65b0\u6253\u5f00",
+    "Enable Orbit Comments to resolve.": "\u8bf7\u542f\u7528 Orbit Comments \u4ee5\u89e3\u51b3\u8bc4\u8bba\u3002",
     "Archive": "\u5f52\u6863",
     "Deleted": "\u5df2\u5220\u9664",
     "Restored": "\u5df2\u6062\u590d",
@@ -21169,6 +21293,149 @@ module.exports = {
 };
 
 },
+"orbit-core/collab/identities.js": (module, exports) => {
+"use strict";
+
+const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
+const { AGENT_AUTHOR, normalizeAgent, normalizeAuthors, memberAuthors, agentAuthored, agentTags } = __orbitUse("orbit-core/collab/agent-identity.js");
+
+const ANY = "*";
+const SEPARATOR = "@";
+const IDENTITIES_MAX = 50;
+const IDENTITY_FIELDS = Object.freeze(["login", "agent", "harness", "model"]);
+const INVALID_IDENTITY = "Name an identity as a member login (\"bob\"), an agent of a member ({login, harness, model} or \"bob@Claude Code@Opus 5.5\"), every agent of a member (\"bob@*\"), one harness and model of any member (\"*@Claude Code@Opus 5.5\") or everyone (\"*\").";
+
+const plain = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+const fold = text => text.toLowerCase();
+
+function loginPart(value) {
+  if (value === ANY) return ANY;
+  if (typeof value !== "string") return null;
+  const login = value.trim().replace(/^@/, "").toLowerCase();
+  return login !== AGENT_AUTHOR && validLogin(login) ? login : null;
+}
+
+function agentPart(value) {
+  if (value === undefined || value === null) return null;
+  if (value === ANY) return ANY;
+  const agent = normalizeAgent(value);
+  return agent && agent.harness !== ANY && agent.model !== ANY ? agent : undefined;
+}
+
+function build(login, agent) {
+  return Object.freeze({ login, agent: agent === null || agent === ANY ? agent : Object.freeze({ harness: agent.harness, model: agent.model }) });
+}
+
+function parseKey(text) {
+  const value = text.trim().replace(/^@/, "");
+  if (!value) return null;
+  const parts = value.split(SEPARATOR);
+  const login = loginPart(parts[0]);
+  if (!login) return null;
+  if (parts.length === 1) return build(login, null);
+  if (parts.length === 2) return parts[1].trim() === ANY ? build(login, ANY) : null;
+  if (parts.length !== 3) return null;
+  const agent = agentPart({ harness: parts[1], model: parts[2] });
+  return agent ? build(login, agent) : null;
+}
+
+function parseIdentity(value) {
+  if (typeof value === "string") return parseKey(value);
+  if (!plain(value) || Object.keys(value).some(key => !IDENTITY_FIELDS.includes(key))) return null;
+  const flat = Object.hasOwn(value, "harness") || Object.hasOwn(value, "model");
+  if (flat && Object.hasOwn(value, "agent")) return null;
+  const login = loginPart(value.login);
+  if (!login) return null;
+  const agent = flat ? agentPart({ harness: value.harness, model: value.model }) : agentPart(value.agent);
+  return agent === undefined ? null : build(login, agent);
+}
+
+function validateIdentity(value) {
+  const identity = parseIdentity(value);
+  if (!identity) throw Object.assign(new Error(INVALID_IDENTITY), { code: "INVALID_ARGUMENT" });
+  return identity;
+}
+
+function parseIdentities(value, { max = IDENTITIES_MAX } = {}) {
+  const list = value === ANY ? [ANY] : value;
+  if (!Array.isArray(list) || !list.length || list.length > max) return null;
+  const out = [], seen = new Set();
+  for (const item of list) {
+    const identity = parseIdentity(item);
+    if (!identity) return null;
+    const id = identityId(identity);
+    if (!seen.has(id)) { seen.add(id); out.push(identity); }
+  }
+  return Object.freeze(out);
+}
+
+function identityKey(identity) {
+  if (!identity) return "";
+  const { login, agent } = identity;
+  if (agent === null) return login;
+  if (agent === ANY) return `${login}${SEPARATOR}${ANY}`;
+  return [login, agent.harness, agent.model].join(SEPARATOR);
+}
+
+const identityId = identity => fold(identityKey(identity));
+const sameIdentity = (a, b) => Boolean(a && b) && identityId(a) === identityId(b);
+const isPattern = identity => Boolean(identity) && (identity.login === ANY || identity.agent === ANY);
+const isAgentIdentity = identity => Boolean(identity) && identity.agent !== null;
+const isEveryone = identity => Boolean(identity) && identity.login === ANY && identity.agent === null;
+const memberIdentity = login => (loginPart(login) && login !== ANY ? build(loginPart(login), null) : null);
+
+function matchesIdentity(pattern, identity) {
+  if (!pattern || !identity || identity.login === ANY) return false;
+  if (pattern.login !== ANY && pattern.login !== identity.login) return false;
+  if (pattern.agent === null) return identity.agent === null;
+  if (pattern.agent === ANY) return identity.agent !== null;
+  return plain(identity.agent) && fold(identity.agent.harness) === fold(pattern.agent.harness) && fold(identity.agent.model) === fold(pattern.agent.model);
+}
+
+const addressedTo = (recipients, identity) => Array.isArray(recipients) && recipients.some(pattern => matchesIdentity(pattern, identity));
+
+function identityOfAuthors(authors, agent = null, fallback = "") {
+  const list = normalizeAuthors(authors);
+  const login = (list ? memberAuthors(list)[0] : null) || loginPart(fallback);
+  if (!login || login === ANY) return null;
+  const named = normalizeAgent(agent);
+  return (list ? agentAuthored(list) : Boolean(named)) ? build(login, named || ANY) : build(login, null);
+}
+
+function authorsOfIdentity(identity) {
+  if (!identity || identity.login === ANY) return null;
+  if (identity.agent === null) return Object.freeze({ authors: Object.freeze([identity.login]) });
+  return Object.freeze({ authors: Object.freeze([AGENT_AUTHOR, identity.login]), ...(plain(identity.agent) ? { agent: identity.agent } : {}) });
+}
+
+function identityTags(identity) {
+  if (!identity) return [];
+  if (identity.agent === null) return identity.login === ANY ? [{ kind: "everyone", text: "@all" }] : [{ kind: "member", text: `@${identity.login}`, login: identity.login }];
+  const tags = agentTags(plain(identity.agent) ? identity.agent : null, identity.login === ANY ? [AGENT_AUTHOR] : [AGENT_AUTHOR, identity.login]);
+  return identity.login === ANY ? [...tags, { kind: "everyone", text: "@all" }] : tags;
+}
+
+const identityText = identity => identityTags(identity).map(tag => tag.text).join(" ");
+
+function serializeIdentity(identity) {
+  if (!identity) return null;
+  if (identity.agent === null) return { login: identity.login };
+  return { login: identity.login, agent: identity.agent === ANY ? ANY : { harness: identity.agent.harness, model: identity.agent.model } };
+}
+
+function storedIdentity(value) {
+  if (!plain(value) || Object.keys(value).some(key => key !== "login" && key !== "agent") || !Object.hasOwn(value, "login")) return null;
+  if (Object.hasOwn(value, "agent") && (value.agent === null || value.agent === undefined)) return null;
+  return parseIdentity(value);
+}
+
+module.exports = {
+  ANY, SEPARATOR, IDENTITIES_MAX, INVALID_IDENTITY,
+  parseIdentity, validateIdentity, parseIdentities, identityKey, identityId, sameIdentity, isPattern, isAgentIdentity, isEveryone, memberIdentity,
+  matchesIdentity, addressedTo, identityOfAuthors, authorsOfIdentity, identityTags, identityText, serializeIdentity, storedIdentity,
+};
+
+},
 "orbit-notify/src/request-fields.js": (module, exports) => {
 "use strict";
 
@@ -21176,7 +21443,7 @@ const field = list => Object.freeze(["operation", ...list]);
 
 const NOTIFY_REQUEST_FIELDS = Object.freeze({
   "notify.review": field(["summary", "paths", "decisions", "tasks", "key", "to", "title", "body", "days", "agent"]),
-  "notify.notice": field(["agent", "body", "to", "title", "paths", "decisions", "tasks", "key", "days"]),
+  "notify.notice": field(["agent", "body", "to", "with", "title", "paths", "decisions", "tasks", "key", "days"]),
   "notify.withdraw": field(["notice"]),
   "notify.list": field([]),
   "notify.stats": field(["days", "refresh", "series", "keywords"]),
@@ -21184,6 +21451,10 @@ const NOTIFY_REQUEST_FIELDS = Object.freeze({
   "notify.read": field(["ids", "read"]),
   "notify.archive": field(["ids"]),
   "notify.restore": field(["ids"]),
+  "notify.board": field(["agent", "scope", "kind", "unread", "path", "thread", "order", "limit", "cursor"]),
+  "notify.get": field(["agent", "id"]),
+  "notify.ack": field(["agent", "ids", "read"]),
+  "notify.identities": field(["agent"]),
 });
 
 module.exports = { NOTIFY_REQUEST_FIELDS };
@@ -32706,8 +32977,9 @@ module.exports = { reviewsApi, stateChip, doneText, performStep, reviewSteps, st
 },
 "orbit-collab-core/notify-sections.js": (module, exports) => {
 "use strict";
-const TODO_SECTIONS = Object.freeze(["tasks", "decisions", "reviews", "system"]);
-const ACTIVITY_SECTIONS = Object.freeze(["mentions", "discussions", "progress", "edits", "notices"]);
+const { inCategoryOrder } = __orbitUse("orbit-collab-core/categories.js");
+const TODO_SECTIONS = Object.freeze(inCategoryOrder(["tasks", "decisions", "reviews", "system"]));
+const ACTIVITY_SECTIONS = Object.freeze(inCategoryOrder(["mentions", "discussions", "progress", "edits", "notices"]));
 const TODO_CATEGORIES = Object.freeze({
   tasks: ["assignment", "deadline", "document-review"],
   decisions: ["vote", "draft", "expired", "decision-tie", "decision-unanswered", "decision-edited", "decision-close"],
@@ -32792,201 +33064,294 @@ module.exports = { TODO_SECTIONS, ACTIVITY_SECTIONS, TODO_CATEGORIES, MENTION_CA
   SECTION_INFO, LEGACY_SECTIONS, BOARD_PANELS, todoSection, activitySection, legacyPaneOf, topicKey, sectionKeyOf, activityKeysOf, mentionKeysOf };
 
 },
+"orbit-collab-core/categories.js": (module, exports) => {
+"use strict";
+const CATEGORY_GROUPS = Object.freeze([
+  Object.freeze({ id: "work", label: "Work" }),
+  Object.freeze({ id: "conversation", label: "Conversation" }),
+]);
+const CATEGORIES = Object.freeze([
+  { id: "tasks", group: "work", tab: "tasks", section: "tasks", label: "Tasks", tabLabel: "Tasks", icon: "list-checks", tone: "blue" },
+  { id: "decisions", group: "work", tab: "decisions", section: "decisions", label: "Decisions", tabLabel: "Decisions", icon: "vote", tone: "purple" },
+  { id: "reviews", group: "work", tab: "reviews", section: "reviews", label: "Reviews", tabLabel: "Reviews", icon: "file-check", tone: "accent" },
+  { id: "mentions", group: "conversation", tab: "mentions", section: "mentions", label: "Mentions", tabLabel: "Mentions & requests", icon: "at-sign", tone: "cyan" },
+  { id: "discussions", group: "conversation", tab: "posts", section: "discussions", label: "Discussions", tabLabel: "Discussions", icon: "messages-square", tone: "pink" },
+  { id: "notices", group: "conversation", tab: "notices", section: "notices", label: "Notices", tabLabel: "Message board", icon: "megaphone", tone: "gray" },
+].map(entry => Object.freeze(entry)));
+const BOARD_TABS = Object.freeze(CATEGORIES.map(entry => Object.freeze([entry.tab, entry.tabLabel])));
+const KEYS = Object.freeze(["section", "tab", "id"]);
+const indexBy = key => new Map(CATEGORIES.map((entry, index) => [entry[key], index]));
+const INDEX = Object.freeze(Object.fromEntries(KEYS.map(key => [key, indexBy(key)])));
+
+const categoryOf = id => CATEGORIES[INDEX.id.get(id)] || null;
+const categoryOfTab = tab => CATEGORIES[INDEX.tab.get(tab)] || null;
+const categoryOfSection = section => CATEGORIES[INDEX.section.get(section)] || null;
+function inCategoryOrder(ids, key = "section") {
+  if (!KEYS.includes(key)) throw new TypeError(`Unknown category key: ${key}`);
+  const list = [...ids], index = INDEX[key];
+  const places = list.flatMap((id, at) => (index.has(id) ? [at] : []));
+  const shared = places.map(at => list[at]).sort((a, b) => index.get(a) - index.get(b));
+  places.forEach((at, n) => { list[at] = shared[n]; });
+  return list;
+}
+const groupStarts = (key = "tab") => CATEGORIES.filter((entry, index) => index > 0 && CATEGORIES[index - 1].group !== entry.group).map(entry => entry[key]);
+
+module.exports = { CATEGORY_GROUPS, CATEGORIES, BOARD_TABS, categoryOf, categoryOfTab, categoryOfSection, inCategoryOrder, groupStarts };
+
+},
 "orbit-collab-core/windowed-list.js": (module, exports) => {
 "use strict";
 
 module.exports = __orbitUse("orbit-core/ui/windowed-list.js");
 
 },
-"orbit-notify/src/notices.js": (module, exports) => {
+"orbit-notify/src/agent-board.js": (module, exports) => {
 "use strict";
-const { place, recordAt } = __orbitUse("orbit-collab-core/store-layout.js");
-const { rowId, activityText } = __orbitUse("orbit-collab-core/notifications.js");
-const { activitySection } = __orbitUse("orbit-collab-core/notify-sections.js");
-const model = () => __orbitUse("orbit-core/collab/notices.js");
-const refusal = (message, code) => Object.assign(new Error(message), { code });
+const { createHash } = require("crypto");
+const { memberList, record } = __orbitUse("orbit-notify/src/common.js");
+const { activitySection, todoSection, MENTION_CATEGORIES, MENTION_REASONS } = __orbitUse("orbit-collab-core/notify-sections.js");
+const requestErrors = () => __orbitUse("orbit-core/runtime/request-errors.js");
+const identities = () => __orbitUse("orbit-core/collab/identities.js");
+const noticesModel = () => __orbitUse("orbit-core/collab/notices.js");
+const agentIdentity = () => __orbitUse("orbit-core/collab/agent-identity.js");
+const pages = () => __orbitUse("orbit-notify/src/board-page.js");
 
-const NOTICES_MAX_AGE_MS = 30000;
-const NOTICE_MONTHS = 4;
-const NOTICES_LISTED_MAX = 500;
-const NOTICE_FRESH_MS = 7 * 86400000;
-const NOTICE_PRUNE_EVERY_MS = 86400000;
-const MONTH_FOLDER = /^\d{4}-\d{2}$/;
-const NOTICE_GROUP = "message:";
-const AGENT_NOTICE_GROUP = "agent:notice:";
-const monthKey = time => { const date = new Date(time); return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`; };
-const noticeIdOf = row => (typeof row?.group === "string" && row.group.startsWith(NOTICE_GROUP) ? row.group.slice(NOTICE_GROUP.length) : "");
+const READ_PREFIX = "ia:";
+const SEEN_PREFIX = "ix:";
+const SEEN_REFRESH_MS = 86400000;
+const SUMMARY_MAX = 200;
+const COMMENT_MAX = 2000;
+const ITEM_ID = /^[A-Za-z0-9._:-]{1,160}$/;
+const SYSTEM_SENDER = Object.freeze({ key: "orbit", system: true });
+const refuse = (message, code = "INVALID_ARGUMENT") => requestErrors().requestRefusal(message, code);
+const iso = time => (Number.isFinite(time) && time > 0 ? new Date(time).toISOString() : "");
+const oneLine = (text, max) => String(text || "").replace(/\s+/g, " ").trim().slice(0, max);
 
-class Notices {
-  invalidateNotices() { if (this.noticesMemo) this.noticesMemo = { ...this.noticesMemo, at: 0 }; }
-  notices({ force = false } = {}) {
-    if (force) this.invalidateNotices();
-    return (this.noticesRun ||= this.readNotices().finally(() => { this.noticesRun = null; }));
+function identityOut(identity) {
+  if (!identity) return null;
+  const out = { key: identities().identityKey(identity), login: identity.login };
+  if (identity.agent !== null) out.agent = identity.agent === "*" ? "*" : { harness: identity.agent.harness, model: identity.agent.model };
+  return out;
+}
+
+function rowKind(row, todo) {
+  if (todo) return row.kind === "page" ? "review" : row.kind === "document" ? "comment" : row.kind || "task";
+  if (MENTION_CATEGORIES.includes(row.category) || MENTION_REASONS.includes(row.reason)) return row.reason === "decision-request" ? "request" : "mention";
+  return row.kind === "summary" ? "edit" : row.kind === "notice" ? "orbit" : row.kind || "orbit";
+}
+
+function threadOf(row) {
+  if (row.kind === "comment" && row.topicKind === "document" && row.topicId) return { thread: row.topicId, comment: row.commentId || "" };
+  const reminder = row.reminder || row;
+  if (reminder.kind === "document" && reminder.commentId && reminder.targetId) return { thread: reminder.targetId, comment: reminder.commentId };
+  return null;
+}
+
+class AgentBoard {
+  requestIdentity(input, actor) {
+    if (input.agent === undefined) return identities().memberIdentity(actor);
+    const agent = agentIdentity().normalizeAgent(input.agent);
+    if (!agent) throw refuse(agentIdentity().INVALID_AGENT);
+    const identity = identities().parseIdentity({ login: actor, agent });
+    if (!identity) throw refuse(identities().INVALID_IDENTITY);
+    return identity;
   }
-  async readNotices() {
-    const now = Date.now(), memo = this.noticesMemo;
-    if (memo && now - memo.at < NOTICES_MAX_AGE_MS) return memo.list;
-    const adapter = this.app?.vault?.adapter, folder = place("notices"), cache = (this.noticeCache ||= new Map());
-    const remember = list => {
-      const before = this.noticesMemo?.list;
-      this.noticesMemo = { at: now, list, index: new Map(list.map(item => [item.record.id, item])) };
-      if (!before || before.length !== list.length || before.some((item, index) => item.record !== list[index].record || item.path !== list[index].path)) this.changed();
-      return list;
-    };
-    try { if (!adapter?.exists || !await adapter.exists(folder)) return remember([]); } catch { return this.noticesMemo?.list || []; }
-    const cutoff = monthKey(now - (NOTICE_MONTHS - 1) * 31 * 86400000), files = [];
-    try {
-      const top = await adapter.list(folder);
-      files.push(...(top.files || []));
-      for (const sub of top.folders || []) {
-        const name = sub.split("/").at(-1);
-        if (MONTH_FOLDER.test(name) && name >= cutoff) files.push(...((await adapter.list(sub)).files || []));
-      }
-    } catch { return this.noticesMemo?.list || []; }
-    const span = this.logger?.span?.("notify.notices");
-    const read = async path => {
-      const name = path.split("/").at(-1);
-      if (!name.endsWith(".json")) return null;
-      try {
-        const stat = await adapter.stat(path), stamp = `${stat?.mtime}:${stat?.size}`;
-        let entry = cache.get(path);
-        if (entry?.stamp !== stamp) {
-          if (!(stat?.size <= model().NOTICE_BYTES_MAX)) throw new Error("Notice too large.");
-          entry = { stamp, record: model().validNotice(JSON.parse(await adapter.read(path)), name) };
-          cache.set(path, entry);
-        }
-        return entry.record ? { path, record: entry.record } : null;
-      } catch { cache.set(path, { stamp: "", record: null }); return null; }
-    };
-    const list = (await Promise.all(files.map(read))).filter(Boolean)
-      .sort((a, b) => Date.parse(b.record.at) - Date.parse(a.record.at) || a.record.id.localeCompare(b.record.id)).slice(0, NOTICES_LISTED_MAX);
-    const listed = new Set(files);
-    for (const path of [...cache.keys()]) if (!listed.has(path)) cache.delete(path);
-    span?.end?.({ files: files.length, notices: list.length });
-    return remember(list);
+  identityHash(identity) { return createHash("sha256").update(identities().identityId(identity)).digest("hex").slice(0, 16); }
+  agentReadKey(identity, id) { return `${READ_PREFIX}${this.identityHash(identity)}:${id}`; }
+  rememberIdentity(store, identity) {
+    const key = `${SEEN_PREFIX}${this.identityHash(identity)}`;
+    try { if (!store.get(key) || Date.now() - store.stamp(key) > SEEN_REFRESH_MS) store.set(key, identities().serializeIdentity(identity)); } catch {}
   }
-  noticeOf(row) {
-    const id = typeof row === "string" ? row : noticeIdOf(row);
-    return id ? this.noticesMemo?.index.get(id) || null : null;
-  }
-  noticeRowOf(actor, path, record) {
-    const { notifies, forEveryone, fromAgent, sentBy } = model();
-    if (!notifies(record, actor)) return null;
-    const at = Date.parse(record.at);
-    if (sentBy(record, actor)) {
-      const id = rowId(actor, "agent", record.key || record.id), paths = record.paths || [];
-      return { id, group: `${AGENT_NOTICE_GROUP}${record.id}`, kind: "agent", reason: "agent-finished", sender: actor, senders: [actor], path: paths[0] || "",
-        paths: [...paths], decisions: [...(record.decisions || [])], tasks: [...(record.tasks || [])], summary: (record.title || record.body).replace(/\s+/g, " ").slice(0, 200), agent: true, request: true, at, count: 1 };
-    }
-    return { id: rowId(actor, "message", record.id), group: `${NOTICE_GROUP}${record.id}`, kind: "message", reason: forEveryone(record) ? "notice-everyone" : "notice-you",
-      sender: record.by, senders: [record.by], path, agent: fromAgent(record), at, count: 1 };
-  }
-  noticeOfAgentRow(actor, row) {
-    const memo = this.noticesMemo;
-    if (row?.kind !== "agent" || !actor || !memo) return null;
-    if (memo.agentsOf !== actor) {
-      const { sentBy, fromAgent } = model(), agents = new Map();
-      for (const { record } of memo.list) {
-        if (!sentBy(record, actor) || !fromAgent(record)) continue;
-        const id = rowId(actor, "agent", record.key || record.id);
-        if (!agents.has(id)) agents.set(id, record);
-      }
-      memo.agents = agents; memo.agentsOf = actor;
-    }
-    return memo.agents.get(row.id) || null;
-  }
-  noticeRows(actor, list, now = Date.now()) {
-    const { shownUntil } = model();
-    return list.filter(({ record }) => shownUntil(record) > now).map(({ path, record }) => this.noticeRowOf(actor, path, record)).filter(Boolean);
-  }
-  noticeShown(row, now = Date.now(), actor = row?.sender) {
-    if ((row?.kind !== "message" && row?.kind !== "agent") || !this.noticesMemo) return true;
-    const record = row.kind === "message" ? this.noticeOf(row)?.record : this.noticeOfAgentRow(actor, row);
-    if (!record) return row.kind === "agent" && !String(row.group || "").startsWith(AGENT_NOTICE_GROUP);
-    return model().shownUntil(record) > now;
-  }
-  async ingestNotices(actor, api, { force = false } = {}) {
-    if (!this.delivery) return;
-    const list = await this.notices({ force }), now = Date.now();
-    if (now - (this.noticesPrunedAt || 0) >= NOTICE_PRUNE_EVERY_MS) { this.noticesPrunedAt = now; await this.pruneNotices(actor, list, now); }
-    const unseen = this.noticeRows(actor, list, now).filter(row => !this.delivery.receipt(actor, row.id));
-    if (!unseen.length) return;
-    const fresh = unseen.filter(row => now - row.at < NOTICE_FRESH_MS), old = unseen.filter(row => now - row.at >= NOTICE_FRESH_MS);
-    if (fresh.length) await this.delivery.ingest(actor, { rows: fresh }, api);
-    if (old.length) await this.delivery.ingest(actor, { rows: old, quiet: true }, api);
-  }
-  async pruneNotices(actor, list, now = Date.now()) {
-    const adapter = this.app?.vault?.adapter, old = list.filter(({ record }) => model().prunable(record, actor, now));
-    let removed = 0;
-    for (const { path } of old) { try { await adapter.remove(path); removed++; } catch (error) { this.logger?.warn("notify.notice-prune-failed", { path, error: error?.code || error?.name || "Error" }); } }
-    if (removed) { this.invalidateNotices(); this.logger?.info?.("notify.notices-pruned", { count: removed }); }
-  }
-  async postNotice({ to, title = "", body, paths, tasks, decisions, key, days, agent = null, byAgent = false }) {
+  async boardContext(input) {
+    if (!this.delivery) throw refuse("Notification state is unavailable. Review Orbit Notify before reading the board.", "NOT_READY");
     const api = this.provider(), actor = api?.getActor?.();
-    if (!actor || !this.current(actor, api)) throw refusal("No current Orbit identity: enable Orbit Identity and resolve its diagnostics before posting a notice.", "NOT_READY");
-    for (const path of paths || []) {
-      const file = this.app.vault.getAbstractFileByPath(path);
-      if (!file || file.extension !== "md" || file.path !== path) throw refusal(`Page is missing or outside the allowed scope: ${path}`, "NOT_FOUND");
-      if (!this.allowed(path, api)) throw refusal(`Page is missing or outside the allowed scope: ${path}`, "HIDDEN_PATH");
-    }
-    for (const id of tasks || []) if (!api.get("task", id)) throw refusal(`Task not found: ${id}`, "NOT_FOUND");
-    for (const id of decisions || []) if (!api.get("decision", id)) throw refusal(`Decision not found: ${id}`, "NOT_FOUND");
-    const list = await this.notices({ force: true });
-    if (key) {
-      const same = list.find(({ record }) => record.by === actor && record.key === key);
-      if (same) return { notice: same.record, path: same.path, duplicate: true };
-    }
-    const now = new Date(), id = globalThis.crypto.randomUUID();
-    const record = model().createNotice({ id, at: now.toISOString(), by: actor, agent, byAgent, to, title, body, paths, tasks, decisions, key, ...(days === undefined ? {} : { days }) });
-    const path = recordAt("notices", id, record.at), adapter = this.app.vault.adapter, folder = path.slice(0, path.lastIndexOf("/"));
-    if (!await adapter.exists(folder)) await adapter.mkdir(folder);
-    await adapter.write(path, `${JSON.stringify(record, null, 2)}\n`);
-    this.invalidateNotices();
-    this.changed();
-    void this.refresh().catch(() => {});
-    return { notice: record, path, duplicate: false };
-  }
-  async withdrawNotice(id) {
-    const api = this.provider(), actor = api?.getActor?.();
-    if (!actor || !this.current(actor, api)) throw refusal("No current Orbit identity: enable Orbit Identity and resolve its diagnostics before withdrawing a notice.", "NOT_READY");
-    const item = (await this.notices({ force: true })).find(({ record }) => record.id === id);
-    if (!item) throw refusal("This notice is no longer on the message board.", "NOT_FOUND");
-    if (item.record.by !== actor) throw refusal("Only the member who sent a notice can withdraw it.", "FORBIDDEN");
-    await this.app.vault.adapter.remove(item.path);
-    const memo = this.noticesMemo;
-    if (memo) { const list = memo.list.filter(entry => entry.record.id !== id); this.noticesMemo = { at: 0, list, index: new Map(list.map(entry => [entry.record.id, entry])) }; }
-    this.changed();
-    void this.refresh().catch(() => {});
-    return { withdrawn: id };
-  }
-  noticeBoard(actor = this.provider()?.getActor?.()) {
-    if (!actor) return null;
-    if ((!this.noticesMemo || Date.now() - this.noticesMemo.at >= NOTICES_MAX_AGE_MS) && !this.noticesRun) void this.notices().catch(() => {});
-    const list = this.noticesMemo?.list || [], now = Date.now(), { addressedTo, sentBy, shownUntil, forEveryone, fromAgent } = model();
+    if (!actor || !this.current(actor, api)) throw refuse(`No current Orbit identity: enable Orbit Identity with the operator's Git identity and resolve its diagnostics before ${input.operation}.`, "NOT_READY");
+    const identity = this.requestIdentity(input, actor);
+    const snapshot = await this.snapshot();
+    await this.notices();
+    try { await this.warmCommentThreads?.([...this.activityMap(actor, snapshot.api, snapshot.rows).values(), ...this.todos(snapshot.rows)], { waitMs: 1500 }); } catch {}
     const store = this.store(actor);
-    const items = list.filter(({ record }) => shownUntil(record) > now && (addressedTo(record, actor) || sentBy(record, actor))).map(({ path, record }) => {
-      const row = this.noticeRowOf(actor, path, record), mine = sentBy(record, actor);
-      const read = row ? this.activityRead({ id: row.id, at: row.at }, store) : true;
-      return { id: record.id, kind: "notice", row: row?.id || "", path, record, mine, everyone: forEveryone(record), agent: fromAgent(record), read, expires: shownUntil(record) };
-    });
-    const listed = new Set(items.map(item => item.row).filter(Boolean));
-    for (const row of this.delivery ? this.activity(actor) : []) {
-      if (listed.has(row.id) || activitySection(row) !== "notices") continue;
-      const item = this.noticeItemOf(row);
-      if (item) items.push(item);
-    }
-    return { actor, items };
+    if (identity.agent !== null) this.rememberIdentity(store, identity);
+    return { actor, api: snapshot.api, rows: snapshot.rows, identity, store };
   }
-  noticeItemOf(row) {
-    const kind = row.kind === "release" ? "release" : row.kind === "notice" ? "orbit" : row.kind === "agent" ? "report" : "message";
-    const release = kind === "release" ? this.releaseOf?.(row.path) || null : null;
-    const title = kind === "release" ? release?.title || "" : kind === "orbit" ? activityText(row, "") : row.summary || row.title || "";
-    return { id: `${kind}:${row.id}`, kind, row: row.id, path: row.path || "", record: null, title, body: release?.summary || "", by: kind === "orbit" ? "" : row.sender || "", at: row.at,
-      paths: [...(row.paths || [])], mine: kind === "report", everyone: kind === "release", agent: kind === "report", read: row.read === true, open: kind !== "orbit", expires: 0 };
+  boardEntries(context) {
+    const { actor, api, rows, identity, store } = context, I = identities(), N = noticesModel();
+    const me = I.memberIdentity(actor), agent = identity.agent !== null, now = Date.now(), entries = [];
+    const readFor = (id, memberRead) => (agent ? store.get(this.agentReadKey(identity, id)) !== undefined : memberRead());
+    for (const { path, record: notice, addresses } of this.noticesMemo?.list || []) {
+      if (N.shownUntil(notice) <= now) continue;
+      const recipients = N.noticeRecipients(notice, addresses || null), senders = N.noticeSenders(notice, addresses || null), sender = senders[0];
+      const system = N.systemNotice(notice), toMember = I.addressedTo(recipients, me), toAgents = N.toAgentsOf(recipients, actor), byMember = !system && (notice.by === actor || N.sentByMember(notice, actor, addresses || null));
+      if (!toMember && !toAgents && !byMember) continue;
+      const sent = !system && (agent ? N.sentByIdentity(notice, identity, addresses || null) : byMember);
+      const scopes = new Set([...(agent ? (I.addressedTo(recipients, identity) ? ["mine"] : []) : (toMember ? ["mine"] : [])), ...(toMember ? ["member"] : []), ...(sent ? ["sent"] : [])]);
+      const row = agent ? null : this.noticeRowOf(actor, path, notice, recipients);
+      const read = sent || readFor(notice.id, () => (row ? this.activityRead({ id: row.id, at: row.at }, store) : true));
+      entries.push({ id: notice.id, time: Date.parse(notice.at), scopes, paths: notice.paths || [], thread: "", row: row?.id || "", notice, recipients,
+        out: { id: notice.id, source: "notice", kind: N.forEveryone(notice) ? "announcement" : "message", at: notice.at, from: system ? SYSTEM_SENDER : identityOut(sender), ...(!system && senders.length > 1 ? { senders: senders.map(identityOut) } : {}), to: recipients.map(identityOut),
+          title: notice.title || "", summary: oneLine(notice.title || notice.body, SUMMARY_MAX), ...(notice.paths?.length ? { paths: [...notice.paths] } : {}),
+          ...(notice.tasks?.length ? { tasks: [...notice.tasks] } : {}), ...(notice.decisions?.length ? { decisions: [...notice.decisions] } : {}), expires: notice.expires || "", read } });
+    }
+    const memberRows = [...this.activityMap(actor, api, rows).values()].map(row => [row, false]).concat(this.todos(rows).map(row => [row, true]));
+    for (const [row, todo] of memberRows) {
+      if (!todo && (String(row.group || "").startsWith("message:") || String(row.group || "").startsWith("agent:notice:"))) continue;
+      const link = threadOf(row), model = link ? this.threadCache?.models.get(link.thread)?.model : null;
+      const comment = model && link.comment ? model.comments?.find(item => item.id === link.comment) : null;
+      const sender = comment ? I.identityOfAuthors(comment.authors, comment.agent || null, comment.author) : row.kind === "notice" ? null : I.identityOfAuthors(null, null, row.sender || "");
+      const from = row.kind === "notice" ? SYSTEM_SENDER : sender && row.agent === true && sender.agent === null ? identityOut(I.parseIdentity({ login: sender.login, agent: "*" })) : identityOut(sender);
+      const path = row.path || row.sourcePath || (row.kind === "page" ? row.targetId : "") || "";
+      const memberRead = () => (todo ? this.todoRead(row.id, actor) : row.read === true);
+      entries.push({ id: row.id, time: Number(row.at) || 0, scopes: new Set(["member"]), paths: path ? [path] : [], thread: link?.thread || "", row: row.id, notice: null, recipients: [me],
+        out: { id: row.id, source: todo ? "todo" : "activity", kind: rowKind(row, todo), section: todo ? todoSection(row) || "tasks" : activitySection(row), at: iso(Number(row.at)), from, to: [identityOut(me)],
+          ...(path ? { path } : {}), ...(link ? { thread: link.thread, ...(link.comment ? { comment: link.comment } : {}), ...(model?.state ? { threadState: model.state } : {}) } : {}),
+          ...(row.kind === "task" || row.kind === "assignment" ? { task: row.targetId || "" } : {}), ...(row.kind === "decision" ? { decision: row.targetId || row.decisionId || "" } : {}),
+          ...(row.kind === "page" ? { review: path } : {}), read: readFor(row.id, memberRead) } });
+    }
+    return entries;
+  }
+  async boardRequest(input) {
+    const query = pages().boardQuery(input, message => refuse(message));
+    const context = await this.boardContext(input), all = this.boardEntries(context);
+    const matching = pages().filterItems(all, query);
+    const page = pages().pageOf(matching, { order: query.order, limit: query.limit, cursor: query.cursor });
+    return { identity: identityOut(context.identity), scope: query.scope, order: query.order, total: matching.length, unread: matching.filter(entry => !entry.out.read).length,
+      items: page.items.map(entry => entry.out), next: page.next, remaining: page.remaining,
+      ...(page.trimmed ? { note: `The page was cut at ${pages().BOARD_BYTES_MAX} bytes; call notify.board again with cursor to read the next items.` } : {}) };
+  }
+  async getRequest(input) {
+    if (typeof input.id !== "string" || !ITEM_ID.test(input.id)) throw refuse("id must name one item of notify.board.");
+    const context = await this.boardContext(input), entry = this.boardEntries(context).find(item => item.id === input.id);
+    if (!entry) throw refuse("This item is not on the board of this identity.", "NOT_FOUND");
+    const { api } = context, out = { ...entry.out };
+    if (entry.notice) {
+      out.body = entry.notice.body;
+      out.paths = (entry.notice.paths || []).map(path => ({ path, exists: Boolean(this.app.vault.getAbstractFileByPath(path)), ...(this.review(api, path) ? { review: this.review(api, path).state || "" } : {}) }));
+      out.tasks = (entry.notice.tasks || []).map(id => { const task = record(api, "task", id); return task ? { id, title: task.values?.title || "", status: task.values?.status || "", assignees: [...(task.assignees || task.values?.assignees || [])] } : { id, missing: true }; });
+      out.decisions = (entry.notice.decisions || []).map(id => { const decision = record(api, "decision", id); return decision ? { id, title: decision.values?.title || "", status: decision.values?.status || "" } : { id, missing: true }; });
+    }
+    if (entry.thread) out.thread = await this.threadOut(entry.thread);
+    if (out.task && typeof out.task === "string") { const task = record(api, "task", out.task); out.taskInfo = task ? { title: task.values?.title || "", status: task.values?.status || "" } : { missing: true }; }
+    if (out.decision && typeof out.decision === "string") { const decision = record(api, "decision", out.decision); out.decisionInfo = decision ? { title: decision.values?.title || "", status: decision.values?.status || "" } : { missing: true }; }
+    if (out.review) { const review = this.review(api, out.review); out.reviewInfo = review ? { state: review.state || "", round: review.round ?? null } : { missing: true }; }
+    return out;
+  }
+  async threadOut(id) {
+    const comments = this.commentsPluginApi?.();
+    if (!comments) return { id, available: false };
+    let model = null;
+    try { model = await comments.thread(id); } catch { model = null; }
+    if (!model) return { id, available: false };
+    const I = identities();
+    return { id, available: true, path: model.path || "", state: model.state || "", deleted: Boolean(model.deleted), quote: model.anchor?.quote || model.anchor?.original || "",
+      headings: (model.anchor?.headings || []).map(item => (typeof item === "string" ? item : item?.text || "")).filter(Boolean), line: model.anchor?.startLine ?? null,
+      comments: (model.comments || []).filter(item => !item.deleted).map(item => ({ id: item.id, parent: item.parentId || "", from: identityOut(I.identityOfAuthors(item.authors, item.agent || null, item.author)),
+        at: item.createdAt || "", body: String(item.body || "").slice(0, COMMENT_MAX) })) };
+  }
+  async ackRequest(input) {
+    if (!Array.isArray(input.ids) || !input.ids.length || input.ids.length > 500 || input.ids.some(id => typeof id !== "string" || !ITEM_ID.test(id))) throw refuse("ids must list 1\u2013500 item IDs of notify.board.");
+    const read = input.read !== false, context = await this.boardContext(input), entries = new Map(this.boardEntries(context).map(entry => [entry.id, entry]));
+    const wanted = [...new Set(input.ids)].filter(id => entries.has(id));
+    if (context.identity.agent === null) {
+      const rows = wanted.map(id => entries.get(id).row).filter(Boolean);
+      const result = rows.length ? await this.markReadIds(rows, read) : { updated: 0 };
+      return { identity: identityOut(context.identity), updated: result.updated, unknown: input.ids.length - wanted.length };
+    }
+    const writes = {};
+    for (const id of wanted) {
+      const key = this.agentReadKey(context.identity, id), was = context.store.get(key) !== undefined;
+      if (read !== was) writes[key] = read ? 1 : null;
+    }
+    const updated = Object.keys(writes).length;
+    if (updated) context.store.setMany(writes);
+    return { identity: identityOut(context.identity), updated, unknown: input.ids.length - wanted.length };
+  }
+  knownIdentities() {
+    const api = this.provider?.(), actor = api?.getActor?.() || "", I = identities(), N = noticesModel(), found = new Map();
+    const add = identity => { if (identity && identity.agent !== null && identity.login !== "*" && identity.agent !== "*") found.set(I.identityId(identity), identity); };
+    try { for (const value of this.store(actor).entries(SEEN_PREFIX).values()) add(I.storedIdentity(value && Object.hasOwn(value, "device") && Object.hasOwn(value, "value") ? value.value : value)); } catch {}
+    for (const { record: notice, addresses } of this.noticesMemo?.list || []) for (const identity of [...N.noticeSenders(notice, addresses || null), ...N.noticeRecipients(notice, addresses || null)]) add(identity);
+    for (const { model } of this.threadCache?.models.values() || []) for (const comment of model?.comments || []) add(I.identityOfAuthors(comment.authors, comment.agent || null, comment.author));
+    const members = memberList(api).map(member => ({ login: member.id, name: member.values?.label || member.name || member.id }));
+    return { actor, members, agents: [...found.values()].filter(identity => members.some(member => member.login === identity.login)).sort((a, b) => I.identityKey(a).localeCompare(I.identityKey(b))) };
+  }
+  async identitiesRequest(input) {
+    const context = await this.boardContext(input), I = identities(), N = noticesModel(), found = new Map();
+    const add = identity => { if (identity && identity.agent !== null && identity.login !== "*" && identity.agent !== "*") found.set(I.identityId(identity), identity); };
+    for (const value of context.store.entries(SEEN_PREFIX).values()) add(I.storedIdentity(value && Object.hasOwn(value, "device") && Object.hasOwn(value, "value") ? value.value : value));
+    for (const { record: notice, addresses } of this.noticesMemo?.list || []) { for (const identity of [...N.noticeSenders(notice, addresses || null), ...N.noticeRecipients(notice, addresses || null)]) add(identity); }
+    for (const { model } of this.threadCache?.models.values() || []) for (const comment of model?.comments || []) add(I.identityOfAuthors(comment.authors, comment.agent || null, comment.author));
+    const members = memberList(context.api).map(member => ({ login: member.id, name: member.name || member.displayName || member.id }));
+    return { you: identityOut(context.identity), members, agents: [...found.values()].sort((a, b) => I.identityKey(a).localeCompare(I.identityKey(b))).map(identityOut),
+      patterns: { member: "<login>", agent: "<login>@<harness>@<model>", everyAgentOf: "<login>@*", anyMember: "*@<harness>@<model>", everyone: "*" } };
   }
 }
 
-module.exports = { Notices, NOTICE_GROUP, noticeIdOf, NOTICE_METHODS: Object.freeze(Object.getOwnPropertyNames(Notices.prototype).filter(name => name !== "constructor")) };
+module.exports = { AgentBoard, identityOut, rowKind, READ_PREFIX, SEEN_PREFIX };
+
+},
+"orbit-notify/src/board-page.js": (module, exports) => {
+"use strict";
+
+const BOARD_LIMIT_DEFAULT = 20;
+const BOARD_LIMIT_MAX = 100;
+const BOARD_BYTES_MAX = 32768;
+const BOARD_ORDERS = Object.freeze(["newest", "oldest"]);
+const BOARD_SCOPES = Object.freeze(["mine", "member", "sent", "all"]);
+const CURSOR = /^(n|o):(\d{1,16}):([A-Za-z0-9._:-]{1,160})$/;
+
+function encodeCursor(order, item) {
+  return `${order === "oldest" ? "o" : "n"}:${Math.max(0, Math.trunc(item.time))}:${item.id}`;
+}
+
+function decodeCursor(text) {
+  if (text === undefined || text === null || text === "") return null;
+  const match = typeof text === "string" ? CURSOR.exec(text) : null;
+  if (!match) return undefined;
+  return { order: match[1] === "o" ? "oldest" : "newest", time: Number(match[2]), id: match[3] };
+}
+
+const compare = (order, a, b) => (order === "oldest" ? a.time - b.time || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0) : b.time - a.time || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
+const sortItems = (items, order) => [...items].sort((a, b) => compare(order, a, b));
+
+function pageOf(items, { order = "newest", limit = BOARD_LIMIT_DEFAULT, cursor = null, maxBytes = BOARD_BYTES_MAX, sizeOf = item => JSON.stringify(item.out ?? item).length } = {}) {
+  const sorted = sortItems(items, order);
+  const start = cursor ? sorted.findIndex(item => compare(order, item, cursor) > 0) : 0;
+  const rest = start < 0 ? [] : sorted.slice(start);
+  const page = [];
+  let bytes = 0;
+  for (const item of rest) {
+    if (page.length >= limit) break;
+    const size = sizeOf(item);
+    if (page.length && bytes + size > maxBytes) break;
+    page.push(item); bytes += size;
+  }
+  const remaining = rest.length - page.length;
+  return { items: page, next: remaining > 0 && page.length ? encodeCursor(order, page.at(-1)) : null, remaining, bytes, trimmed: remaining > 0 && page.length < limit };
+}
+
+function boardQuery(input, refuse) {
+  const scope = input.scope === undefined ? "all" : input.scope;
+  if (!BOARD_SCOPES.includes(scope)) throw refuse(`scope must be one of ${BOARD_SCOPES.join(", ")}.`);
+  const order = input.order === undefined ? "newest" : input.order;
+  if (!BOARD_ORDERS.includes(order)) throw refuse("order must be newest or oldest.");
+  const limit = input.limit === undefined ? BOARD_LIMIT_DEFAULT : input.limit;
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > BOARD_LIMIT_MAX) throw refuse(`limit must be 1\u2013${BOARD_LIMIT_MAX}.`);
+  const cursor = decodeCursor(input.cursor);
+  if (cursor === undefined) throw refuse("cursor must be the next value of an earlier notify.board answer.");
+  if (cursor && cursor.order !== order) throw refuse("The cursor belongs to the other order.");
+  if (input.unread !== undefined && typeof input.unread !== "boolean") throw refuse("unread must be true or false.");
+  const kinds = input.kind === undefined ? null : Array.isArray(input.kind) ? input.kind : [input.kind];
+  if (kinds && (!kinds.length || kinds.length > 20 || kinds.some(kind => typeof kind !== "string" || !/^[a-z][a-z-]{0,31}$/.test(kind)))) throw refuse("kind must be a kind or a list of kinds.");
+  for (const name of ["path", "thread"]) if (input[name] !== undefined && (typeof input[name] !== "string" || !input[name] || input[name].length > 1024)) throw refuse(`${name} must be a nonempty string.`);
+  return { scope, order, limit, cursor, unread: input.unread === true, kinds: kinds ? new Set(kinds) : null, path: input.path || "", thread: input.thread || "" };
+}
+
+function filterItems(items, query) {
+  return items.filter(item => (query.scope === "all" || item.scopes.has(query.scope)) && (!query.unread || !item.out.read) && (!query.kinds || query.kinds.has(item.out.kind))
+    && (!query.path || item.paths.includes(query.path)) && (!query.thread || item.thread === query.thread));
+}
+
+module.exports = { BOARD_LIMIT_DEFAULT, BOARD_LIMIT_MAX, BOARD_BYTES_MAX, BOARD_ORDERS, BOARD_SCOPES, encodeCursor, decodeCursor, sortItems, pageOf, boardQuery, filterItems };
 
 },
 "orbit-core/collab/notices.js": (module, exports) => {
@@ -32995,6 +33360,7 @@ module.exports = { Notices, NOTICE_GROUP, noticeIdOf, NOTICE_METHODS: Object.fre
 const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
 const { AGENT_AUTHOR, normalizeAgent, validateAgent } = __orbitUse("orbit-core/collab/agent-identity.js");
 const { safePath } = __orbitUse("orbit-core/storage/vault-paths.js");
+const { parseIdentity, identityId, storedIdentity, serializeIdentity, identityOfAuthors, memberIdentity, addressedTo: identitiesInclude } = __orbitUse("orbit-core/collab/identities.js");
 
 const NOTICE_SCHEMA = 1;
 const EVERYONE = "*";
@@ -33101,12 +33467,350 @@ const addressedTo = (notice, login) => forEveryone(notice) || notice.to.includes
 const sentBy = (notice, login) => notice.by === login;
 const notifies = (notice, login) => addressedTo(notice, login) && (!sentBy(notice, login) || (fromAgent(notice) && notice.to.includes(login)));
 const prunable = (notice, login, now) => sentBy(notice, login) && now - shownUntil(notice) > NOTICE_PRUNE_AFTER_DAYS * DAY_MS;
+const SYSTEM_KEY_PREFIX = "orbit:";
+const systemNotice = notice => typeof notice?.key === "string" && notice.key.startsWith(SYSTEM_KEY_PREFIX) && Array.isArray(notice.authors) && !notice.authors.includes(AGENT_AUTHOR);
+const systemKey = key => (typeof key === "string" && NOTICE_KEY.test(SYSTEM_KEY_PREFIX + key) && !key.startsWith(SYSTEM_KEY_PREFIX) ? SYSTEM_KEY_PREFIX + key : "");
+const earlier = (a, b) => Date.parse(a.at) - Date.parse(b.at) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+function withoutRepeatedSystemNotices(items, recordOf = item => item.record) {
+  const first = new Map();
+  for (const item of items) {
+    const record = recordOf(item);
+    if (!systemNotice(record)) continue;
+    const kept = first.get(record.key);
+    if (!kept || earlier(record, recordOf(kept)) < 0) first.set(record.key, item);
+  }
+  return items.filter(item => !systemNotice(recordOf(item)) || first.get(recordOf(item).key) === item);
+}
+
+const ADDRESSES_SCHEMA = 1;
+const ADDRESSES_KEYS = Object.freeze(["schema", "id", "at", "by", "from", "to"]);
+const ADDRESSES_REQUIRED = Object.freeze(["schema", "id", "at", "by", "to"]);
+const NOTICE_SENDERS_MAX = 10;
+const EVERYONE_IDENTITY = parseIdentity(EVERYONE);
+
+function validAddresses(value, fileName = "") {
+  if (!plain(value) || Object.keys(value).some(key => !ADDRESSES_KEYS.includes(key)) || ADDRESSES_REQUIRED.some(key => !Object.hasOwn(value, key)) || value.schema !== ADDRESSES_SCHEMA) return null;
+  if (typeof value.id !== "string" || !NOTICE_ID.test(value.id) || (fileName && fileName !== `${value.id}.json`)) return null;
+  if (!isoTime(value.at) || !validLogin(value.by) || !Array.isArray(value.to) || !value.to.length || value.to.length > NOTICE_RECIPIENTS_MAX) return null;
+  const to = [], seen = new Set();
+  for (const item of value.to) {
+    const identity = storedIdentity(item), id = identity ? identityId(identity) : "";
+    if (!identity || seen.has(id)) return null;
+    seen.add(id); to.push(identity);
+  }
+  let from = null;
+  if (Object.hasOwn(value, "from")) {
+    if (!Array.isArray(value.from) || value.from.length < 2 || value.from.length > NOTICE_SENDERS_MAX) return null;
+    from = [];
+    const senders = new Set();
+    for (const item of value.from) {
+      const identity = storedIdentity(item), id = identity ? identityId(identity) : "";
+      if (!identity || identity.login === EVERYONE || identity.agent === EVERYONE || senders.has(id)) return null;
+      senders.add(id); from.push(identity);
+    }
+  }
+  return Object.freeze({ schema: ADDRESSES_SCHEMA, id: value.id, at: value.at, by: value.by, ...(from ? { from: Object.freeze(from) } : {}), to: Object.freeze(to) });
+}
+
+const needsAddresses = (identities, senders = []) => (Array.isArray(identities) && identities.some(identity => identity.agent !== null)) || (Array.isArray(senders) && senders.length > 1);
+function loginsOf(identities) {
+  if (identities.some(identity => identity.login === EVERYONE)) return [EVERYONE];
+  return [...new Set(identities.map(identity => identity.login))];
+}
+
+function createAddresses({ id, at, by, from = [], to }) {
+  const record = { schema: ADDRESSES_SCHEMA, id, at, by, ...(from.length > 1 ? { from: from.map(serializeIdentity) } : {}), to: to.map(serializeIdentity) };
+  const valid = validAddresses(record, `${id}.json`);
+  if (!valid) throw invalidNotice("The recipients of the notice are invalid.");
+  return { record, valid };
+}
+
+const noticeSender = notice => identityOfAuthors(notice.authors, notice.agent || null, notice.by);
+const projectedRecipients = notice => Object.freeze(forEveryone(notice) ? [EVERYONE_IDENTITY] : notice.to.map(memberIdentity).filter(Boolean));
+function consistentAddresses(notice, addresses) {
+  return Boolean(addresses) && addresses.id === notice.id && addresses.by === notice.by
+    && addresses.to.every(identity => (identity.login === EVERYONE ? forEveryone(notice) : forEveryone(notice) || notice.to.includes(identity.login)))
+    && (!addresses.from || identityId(addresses.from[0]) === identityId(noticeSender(notice)));
+}
+const noticeRecipients = (notice, addresses = null) => (consistentAddresses(notice, addresses) ? addresses.to : projectedRecipients(notice));
+const noticeSenders = (notice, addresses = null) => Object.freeze(consistentAddresses(notice, addresses) && addresses.from ? addresses.from : [noticeSender(notice)]);
+
+function notifiesMember(notice, recipients, login) {
+  const me = memberIdentity(login);
+  if (!me || !identitiesInclude(recipients, me)) return false;
+  if (systemNotice(notice)) return true;
+  return notice.by !== login || (fromAgent(notice) && recipients.some(identity => identity.login === login && identity.agent === null));
+}
+
+function notifiesIdentity(notice, recipients, identity) {
+  if (!identity) return false;
+  if (identity.agent === null) return notifiesMember(notice, recipients, identity.login);
+  return identitiesInclude(recipients, identity) && identityId(noticeSender(notice)) !== identityId(identity);
+}
+
+const toAgentsOf = (recipients, login) => recipients.some(identity => (identity.login === login || identity.login === EVERYONE) && identity.agent !== null);
+const sentByIdentity = (notice, identity, addresses = null) => Boolean(identity) && noticeSenders(notice, addresses).some(sender => identityId(sender) === identityId(identity));
+const sentByMember = (notice, login, addresses = null) => noticeSenders(notice, addresses).some(sender => sender.login === login);
 
 module.exports = {
   NOTICE_SCHEMA, EVERYONE, AGENT_AUTHOR, NOTICE_TITLE_MAX, NOTICE_BODY_MAX, NOTICE_RECIPIENTS_MAX, NOTICE_REFERENCES_MAX, NOTICE_BYTES_MAX,
   NOTICE_SHOWN_DAYS, NOTICE_SHOWN_MAX_DAYS, NOTICE_PRUNE_AFTER_DAYS, NOTICE_KEYS,
   authorsOf, validNotice, createNotice, shownUntil, fromAgent, forEveryone, addressedTo, sentBy, notifies, prunable,
+  ADDRESSES_SCHEMA, ADDRESSES_KEYS, NOTICE_SENDERS_MAX, validAddresses, needsAddresses, loginsOf, createAddresses, noticeSender, noticeSenders, projectedRecipients, consistentAddresses, noticeRecipients,
+  notifiesMember, notifiesIdentity, toAgentsOf, sentByIdentity, sentByMember, SYSTEM_KEY_PREFIX, systemNotice, systemKey, withoutRepeatedSystemNotices,
 };
+
+},
+"orbit-notify/src/notices.js": (module, exports) => {
+"use strict";
+const { place, recordAt } = __orbitUse("orbit-collab-core/store-layout.js");
+const { rowId, activityText } = __orbitUse("orbit-collab-core/notifications.js");
+const { activitySection } = __orbitUse("orbit-collab-core/notify-sections.js");
+const model = () => __orbitUse("orbit-core/collab/notices.js");
+const identities = () => __orbitUse("orbit-core/collab/identities.js");
+const refusal = (message, code) => Object.assign(new Error(message), { code });
+
+const NOTICES_MAX_AGE_MS = 30000;
+const NOTICE_MONTHS = 4;
+const NOTICES_LISTED_MAX = 500;
+const NOTICE_FRESH_MS = 7 * 86400000;
+const NOTICE_PRUNE_EVERY_MS = 86400000;
+const MONTH_FOLDER = /^\d{4}-\d{2}$/;
+const NOTICE_GROUP = "message:";
+const ORPHAN_ADDRESSES_MS = 2 * 86400000;
+const AGENT_NOTICE_GROUP = "agent:notice:";
+const monthKey = time => { const date = new Date(time); return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`; };
+const noticeIdOf = row => (typeof row?.group === "string" && row.group.startsWith(NOTICE_GROUP) ? row.group.slice(NOTICE_GROUP.length) : "");
+
+class Notices {
+  invalidateNotices() { if (this.noticesMemo) this.noticesMemo = { ...this.noticesMemo, at: 0 }; }
+  notices({ force = false } = {}) {
+    if (force) this.invalidateNotices();
+    return (this.noticesRun ||= this.readNotices().finally(() => { this.noticesRun = null; }));
+  }
+  async readNotices() {
+    const now = Date.now(), memo = this.noticesMemo;
+    if (memo && now - memo.at < NOTICES_MAX_AGE_MS) return memo.list;
+    const adapter = this.app?.vault?.adapter, folder = place("notices"), cache = (this.noticeCache ||= new Map());
+    const remember = list => {
+      const before = this.noticesMemo?.list;
+      this.noticesMemo = { at: now, list, index: new Map(list.map(item => [item.record.id, item])) };
+      if (!before || before.length !== list.length || before.some((item, index) => item.record !== list[index].record || item.path !== list[index].path || item.addresses !== list[index].addresses)) this.changed();
+      return list;
+    };
+    try { if (!adapter?.exists || !await adapter.exists(folder)) return remember([]); } catch { return this.noticesMemo?.list || []; }
+    const cutoff = monthKey(now - (NOTICE_MONTHS - 1) * 31 * 86400000);
+    const listFolder = async root => {
+      const found = [];
+      if (!await adapter.exists(root)) return found;
+      const top = await adapter.list(root);
+      found.push(...(top.files || []));
+      for (const sub of top.folders || []) {
+        const name = sub.split("/").at(-1);
+        if (MONTH_FOLDER.test(name) && name >= cutoff) found.push(...((await adapter.list(sub)).files || []));
+      }
+      return found;
+    };
+    let files, addressFiles = [];
+    try { files = await listFolder(folder); } catch { return this.noticesMemo?.list || []; }
+    try { addressFiles = await listFolder(place("noticeAddresses")); } catch { addressFiles = []; }
+    const span = this.logger?.span?.("notify.notices");
+    const read = async (path, validate) => {
+      const name = path.split("/").at(-1);
+      if (!name.endsWith(".json")) return null;
+      try {
+        const stat = await adapter.stat(path), stamp = `${stat?.mtime}:${stat?.size}`;
+        let entry = cache.get(path);
+        if (entry?.stamp !== stamp) {
+          if (!(stat?.size <= model().NOTICE_BYTES_MAX)) throw new Error("Notice too large.");
+          entry = { stamp, record: validate(JSON.parse(await adapter.read(path)), name) };
+          cache.set(path, entry);
+        }
+        return entry.record ? { path, record: entry.record } : null;
+      } catch { cache.set(path, { stamp: "", record: null }); return null; }
+    };
+    const [notices, addressed] = await Promise.all([Promise.all(files.map(path => read(path, model().validNotice))), Promise.all(addressFiles.map(path => read(path, model().validAddresses)))]);
+    const addresses = new Map(addressed.filter(Boolean).map(item => [item.record.id, item]));
+    const list = notices.filter(Boolean).map(item => {
+      const found = addresses.get(item.record.id), consistent = found && model().consistentAddresses(item.record, found.record);
+      return consistent ? { ...item, addresses: found.record, addressesPath: found.path } : item;
+    });
+    const kept = model().withoutRepeatedSystemNotices(list).sort((a, b) => Date.parse(b.record.at) - Date.parse(a.record.at) || a.record.id.localeCompare(b.record.id)).slice(0, NOTICES_LISTED_MAX);
+    const listed = new Set([...files, ...addressFiles]);
+    for (const path of [...cache.keys()]) if (!listed.has(path)) cache.delete(path);
+    const noticeFiles = new Set(files.map(path => path.split("/").at(-1)).filter(name => name.endsWith(".json")).map(name => name.slice(0, -5)));
+    this.orphanAddresses = addressed.filter(item => item && !noticeFiles.has(item.record.id));
+    span?.end?.({ files: files.length, notices: kept.length, addressed: addresses.size });
+    return remember(kept);
+  }
+  noticeOf(row) {
+    const id = typeof row === "string" ? row : noticeIdOf(row);
+    return id ? this.noticesMemo?.index.get(id) || null : null;
+  }
+  noticeRecipientsOf(record) {
+    const item = this.noticesMemo?.index.get(record?.id);
+    return model().noticeRecipients(record, item?.record === record ? item.addresses || null : null);
+  }
+  noticeSendersOf(record) {
+    const item = this.noticesMemo?.index.get(record?.id);
+    return model().noticeSenders(record, item?.record === record ? item.addresses || null : null);
+  }
+  noticeRowOf(actor, path, record, recipients = this.noticeRecipientsOf(record)) {
+    const { notifiesMember, forEveryone, fromAgent, sentBy, systemNotice } = model();
+    if (!notifiesMember(record, recipients, actor)) return null;
+    const at = Date.parse(record.at);
+    if (sentBy(record, actor) && !systemNotice(record)) {
+      const id = rowId(actor, "agent", record.key || record.id), paths = record.paths || [];
+      return { id, group: `${AGENT_NOTICE_GROUP}${record.id}`, kind: "agent", reason: "agent-finished", sender: actor, senders: [actor], path: paths[0] || "",
+        paths: [...paths], decisions: [...(record.decisions || [])], tasks: [...(record.tasks || [])], summary: (record.title || record.body).replace(/\s+/g, " ").slice(0, 200), agent: true, request: true, at, count: 1 };
+    }
+    return { id: rowId(actor, "message", record.id), group: `${NOTICE_GROUP}${record.id}`, kind: "message", reason: forEveryone(record) ? "notice-everyone" : "notice-you",
+      sender: record.by, senders: [record.by], path, agent: fromAgent(record), at, count: 1 };
+  }
+  noticeOfAgentRow(actor, row) {
+    const memo = this.noticesMemo;
+    if (row?.kind !== "agent" || !actor || !memo) return null;
+    if (memo.agentsOf !== actor) {
+      const { sentBy, fromAgent } = model(), agents = new Map();
+      for (const { record } of memo.list) {
+        if (!sentBy(record, actor) || !fromAgent(record)) continue;
+        const id = rowId(actor, "agent", record.key || record.id);
+        if (!agents.has(id)) agents.set(id, record);
+      }
+      memo.agents = agents; memo.agentsOf = actor;
+    }
+    return memo.agents.get(row.id) || null;
+  }
+  noticeRows(actor, list, now = Date.now()) {
+    const { shownUntil } = model();
+    return list.filter(({ record }) => shownUntil(record) > now).map(({ path, record }) => this.noticeRowOf(actor, path, record)).filter(Boolean);
+  }
+  noticeShown(row, now = Date.now(), actor = row?.sender) {
+    if ((row?.kind !== "message" && row?.kind !== "agent") || !this.noticesMemo) return true;
+    const record = row.kind === "message" ? this.noticeOf(row)?.record : this.noticeOfAgentRow(actor, row);
+    if (!record) return row.kind === "agent" && !String(row.group || "").startsWith(AGENT_NOTICE_GROUP);
+    return model().shownUntil(record) > now;
+  }
+  async ingestNotices(actor, api, { force = false } = {}) {
+    if (!this.delivery) return;
+    const list = await this.notices({ force }), now = Date.now();
+    if (now - (this.noticesPrunedAt || 0) >= NOTICE_PRUNE_EVERY_MS) { this.noticesPrunedAt = now; await this.pruneNotices(actor, list, now); }
+    const unseen = this.noticeRows(actor, list, now).filter(row => !this.delivery.receipt(actor, row.id));
+    if (!unseen.length) return;
+    const fresh = unseen.filter(row => now - row.at < NOTICE_FRESH_MS), old = unseen.filter(row => now - row.at >= NOTICE_FRESH_MS);
+    if (fresh.length) await this.delivery.ingest(actor, { rows: fresh }, api);
+    if (old.length) await this.delivery.ingest(actor, { rows: old, quiet: true }, api);
+  }
+  async pruneNotices(actor, list, now = Date.now()) {
+    const adapter = this.app?.vault?.adapter, old = list.filter(({ record }) => model().prunable(record, actor, now));
+    const orphans = (this.orphanAddresses || []).filter(({ record }) => record.by === actor && now - Date.parse(record.at) > ORPHAN_ADDRESSES_MS);
+    let removed = 0;
+    for (const { path, addressesPath } of old) {
+      try { if (addressesPath) await adapter.remove(addressesPath); await adapter.remove(path); removed++; }
+      catch (error) { this.logger?.warn("notify.notice-prune-failed", { path, error: error?.code || error?.name || "Error" }); }
+    }
+    for (const { path } of orphans) { try { await adapter.remove(path); removed++; } catch (error) { this.logger?.warn("notify.notice-prune-failed", { path, error: error?.code || error?.name || "Error" }); } }
+    if (removed) { this.invalidateNotices(); this.logger?.info?.("notify.notices-pruned", { count: removed }); }
+  }
+  async postNotice({ to, with: cosenders, title = "", body, paths, tasks, decisions, key, days, agent = null, byAgent = false, system = false }) {
+    const storedKey = system ? model().systemKey(key) : key;
+    if (system && !storedKey) throw refusal("An Orbit notice needs a key of 1\u2013122 characters from A\u2013Z, a\u2013z, 0\u20139, '.', '_', ':' and '-' that does not start with orbit:.", "INVALID_ARGUMENT");
+    if (!system && typeof key === "string" && key.startsWith(model().SYSTEM_KEY_PREFIX)) throw refusal("Keys that start with orbit: belong to Orbit's own notices.", "INVALID_ARGUMENT");
+    if (system && cosenders !== undefined && !(Array.isArray(cosenders) && !cosenders.length)) throw refusal("An Orbit notice has no co-senders.", "INVALID_ARGUMENT");
+    if (system) { agent = null; byAgent = false; }
+    const recipients = identities().parseIdentities(to);
+    if (!recipients) throw refusal(identities().INVALID_IDENTITY, "INVALID_ARGUMENT");
+    const extra = cosenders === undefined || (Array.isArray(cosenders) && !cosenders.length) ? [] : identities().parseIdentities(cosenders, { max: model().NOTICE_SENDERS_MAX - 1 });
+    if (!extra) throw refusal(`with names 1\u2013${model().NOTICE_SENDERS_MAX - 1} co-senders: ${identities().INVALID_IDENTITY}`, "INVALID_ARGUMENT");
+    if (extra.some(identity => identity.login === "*" || identity.agent === "*")) throw refusal("A co-sender is a member or one agent of a member (harness and model), not a pattern.", "INVALID_ARGUMENT");
+    if (extra.length && byAgent && !agent) throw refusal(__orbitUse("orbit-core/collab/agent-identity.js").INVALID_AGENT, "INVALID_ARGUMENT");
+    const api = this.provider(), actor = api?.getActor?.();
+    if (!actor || !this.current(actor, api)) throw refusal("No current Orbit identity: enable Orbit Identity and resolve its diagnostics before posting a notice.", "NOT_READY");
+    for (const path of paths || []) {
+      const file = this.app.vault.getAbstractFileByPath(path);
+      if (!file || file.extension !== "md" || file.path !== path) throw refusal(`Page is missing or outside the allowed scope: ${path}`, "NOT_FOUND");
+      if (!this.allowed(path, api)) throw refusal(`Page is missing or outside the allowed scope: ${path}`, "HIDDEN_PATH");
+    }
+    const roster = new Set((api.getMembers?.() || []).map(member => member.id));
+    for (const { login } of extra) if (!roster.has(login)) throw refusal(`Not a member of the team: ${login}`, "INVALID_ARGUMENT");
+    for (const id of tasks || []) if (!api.get("task", id)) throw refusal(`Task not found: ${id}`, "NOT_FOUND");
+    for (const id of decisions || []) if (!api.get("decision", id)) throw refusal(`Decision not found: ${id}`, "NOT_FOUND");
+    const list = await this.notices({ force: true });
+    if (storedKey) {
+      const same = list.find(({ record }) => record.key === storedKey && (system || record.by === actor));
+      if (same) return { notice: same.record, path: same.path, duplicate: true };
+    }
+    const now = new Date(), id = globalThis.crypto.randomUUID();
+    const record = model().createNotice({ id, at: now.toISOString(), by: actor, agent, byAgent, to: model().loginsOf(recipients), title, body, paths, tasks, decisions, key: storedKey, ...(days === undefined ? {} : { days }) });
+    const path = recordAt("notices", id, record.at), adapter = this.app.vault.adapter, folder = path.slice(0, path.lastIndexOf("/"));
+    const poster = model().noticeSender(record), from = [poster, ...extra.filter(identity => identities().identityId(identity) !== identities().identityId(poster))];
+    const addressed = model().needsAddresses(recipients, from) ? model().createAddresses({ id, at: record.at, by: actor, from, to: recipients }) : null;
+    if (addressed) {
+      const addressesPath = recordAt("noticeAddresses", id, record.at), addressesFolder = addressesPath.slice(0, addressesPath.lastIndexOf("/"));
+      await this.ensureFolders(adapter, addressesFolder);
+      await adapter.write(addressesPath, `${JSON.stringify(addressed.record, null, 2)}\n`);
+    }
+    if (!await adapter.exists(folder)) await this.ensureFolders(adapter, folder);
+    await adapter.write(path, `${JSON.stringify(record, null, 2)}\n`);
+    this.invalidateNotices();
+    this.changed();
+    void this.refresh().catch(() => {});
+    return { notice: record, path, duplicate: false, recipients: addressed ? addressed.valid.to : model().projectedRecipients(record), senders: addressed?.valid.from || [poster] };
+  }
+  async ensureFolders(adapter, folder) {
+    const parts = folder.split("/");
+    for (let index = 1; index <= parts.length; index++) {
+      const current = parts.slice(0, index).join("/");
+      if (!await adapter.exists(current)) await adapter.mkdir(current);
+    }
+  }
+  async withdrawNotice(id) {
+    const api = this.provider(), actor = api?.getActor?.();
+    if (!actor || !this.current(actor, api)) throw refusal("No current Orbit identity: enable Orbit Identity and resolve its diagnostics before withdrawing a notice.", "NOT_READY");
+    const item = (await this.notices({ force: true })).find(({ record }) => record.id === id);
+    if (!item) throw refusal("This notice is no longer on the message board.", "NOT_FOUND");
+    if (item.record.by !== actor) throw refusal("Only the member who sent a notice can withdraw it.", "FORBIDDEN");
+    if (item.addressesPath) { try { await this.app.vault.adapter.remove(item.addressesPath); } catch (error) { this.logger?.warn?.("notify.notice-addresses-remove-failed", { error: error?.code || error?.name || "Error" }); } }
+    await this.app.vault.adapter.remove(item.path);
+    const memo = this.noticesMemo;
+    if (memo) { const list = memo.list.filter(entry => entry.record.id !== id); this.noticesMemo = { at: 0, list, index: new Map(list.map(entry => [entry.record.id, entry])) }; }
+    this.changed();
+    void this.refresh().catch(() => {});
+    return { withdrawn: id };
+  }
+  noticeBoard(actor = this.provider()?.getActor?.()) {
+    if (!actor) return null;
+    if ((!this.noticesMemo || Date.now() - this.noticesMemo.at >= NOTICES_MAX_AGE_MS) && !this.noticesRun) void this.notices().catch(() => {});
+    const list = this.noticesMemo?.list || [], now = Date.now(), { sentBy, sentByMember, shownUntil, forEveryone, fromAgent, noticeRecipients, noticeSenders, toAgentsOf } = model();
+    const { addressedTo, memberIdentity } = identities(), me = memberIdentity(actor);
+    const store = this.store(actor);
+    const items = list.filter(({ record }) => shownUntil(record) > now).map(({ path, record, addresses }) => {
+      const recipients = noticeRecipients(record, addresses || null), senders = noticeSenders(record, addresses || null), toMe = addressedTo(recipients, me), toMyAgents = toAgentsOf(recipients, actor);
+      const system = model().systemNotice(record), mine = !system && (sentBy(record, actor) || sentByMember(record, actor, addresses || null));
+      if (!toMe && !toMyAgents && !mine) return null;
+      const row = this.noticeRowOf(actor, path, record, recipients);
+      const read = row ? this.activityRead({ id: row.id, at: row.at }, store) : true;
+      return { id: record.id, kind: "notice", row: row?.id || "", path, record, mine, everyone: forEveryone(record), agent: fromAgent(record), read, expires: shownUntil(record),
+        from: system ? null : senders[0], senders: system ? [] : senders, recipients, toMe, toMyAgents, system };
+    }).filter(Boolean);
+    const listed = new Set(items.map(item => item.row).filter(Boolean));
+    for (const row of this.delivery ? this.activity(actor) : []) {
+      if (listed.has(row.id) || activitySection(row) !== "notices") continue;
+      const item = this.noticeItemOf(row);
+      if (item) items.push(item);
+    }
+    return { actor, items };
+  }
+  noticeItemOf(row) {
+    const kind = row.kind === "release" ? "release" : row.kind === "notice" ? "orbit" : row.kind === "agent" ? "report" : "message";
+    const release = kind === "release" ? this.releaseOf?.(row.path) || null : null;
+    const title = kind === "release" ? release?.title || "" : kind === "orbit" ? activityText(row, "") : row.summary || row.title || "";
+    return { id: `${kind}:${row.id}`, kind, row: row.id, path: row.path || "", record: null, title, body: release?.summary || "", by: kind === "orbit" ? "" : row.sender || "", at: row.at,
+      paths: [...(row.paths || [])], mine: kind === "report", everyone: kind === "release", agent: kind === "report", read: row.read === true, open: kind !== "orbit", expires: 0 };
+  }
+}
+
+module.exports = { Notices, NOTICE_GROUP, noticeIdOf, NOTICE_METHODS: Object.freeze(Object.getOwnPropertyNames(Notices.prototype).filter(name => name !== "constructor")) };
 
 },
 "orbit-notify/src/releases.js": (module, exports) => {
@@ -34095,6 +34799,7 @@ const loading = () => __orbitUse("orbit-core/ui/loading.js");
 const keyed = () => __orbitUse("orbit-core/ui/keyed-list.js");
 const snapshots = () => __orbitUse("orbit-core/storage/view-snapshot.js");
 const agentTags = () => __orbitUse("orbit-core/collab/agent-tags.js");
+const identities = () => __orbitUse("orbit-core/collab/identities.js");
 const documentState = () => __orbitUse("orbit-core/collab/document-state.js");
 const reviewState = () => __orbitUse("orbit-core/collab/review-state.js");
 const HELD_TEXTS = { task: ["This task cannot be read on this device.", "A newer Orbit build changed this task. Update Orbit to show it."],
@@ -34167,16 +34872,18 @@ function commentRef(row) {
   const reminder = row?.reminder;
   return reminder?.kind === "document" && reminder.targetId && reminder.commentId ? { topicId: reminder.targetId, commentId: reminder.commentId } : null;
 }
-function glueTail(meta) {
-  const tags = [...meta.children].find(child => child.classList.contains("orbit-ui-agent-tags")), last = tags?.lastElementChild;
+function glueTail(meta, group = [...meta.children].find(child => child.classList.contains("orbit-ui-agent-tags"))) {
+  const last = group?.lastElementChild;
   if (!last) return;
-  const after = [];
-  for (let next = tags.nextElementSibling; next; next = next.nextElementSibling) if (!next.hidden) after.push(next);
-  if (!after.length || after.length > 3) return;
+  let time = group.nextElementSibling;
+  while (time && time.hidden) time = time.nextElementSibling;
+  if (!time?.classList.contains("orbit-notify-time")) return;
+  const after = [time];
   const glue = meta.ownerDocument.createElement("span");
   glue.className = "orbit-notify-glue";
-  tags.appendChild(glue);
+  group.appendChild(glue);
   glue.append(last, ...after);
+  for (const element of after) if (element.title) { element.setAttribute("aria-label", element.title); element.removeAttribute("title"); }
 }
 function textButton(parent, label, onClick, className = "") {
   const classes = className.split(/\s+/).filter(Boolean), variant = VARIANTS.filter(name => classes.includes(`mod-${name}`)).join(" ");
@@ -34242,6 +34949,8 @@ class ReminderView extends ItemView {
     this.alive = true; this.openedAt = Date.now(); this.contentEl.classList.add("orbit-notify-inbox");
     this.measureFrame = frameBatched(() => this.measureAll(), () => this.contentEl.ownerDocument?.defaultView);
     if (typeof ResizeObserver === "function") this.observer = new ResizeObserver(entries => { for (const entry of entries) this.measure(this.bodies.get(entry.target)); });
+    this.sized = new WeakMap();
+    if (typeof ResizeObserver === "function") this.sizes = new ResizeObserver(entries => { for (const entry of entries) this.sized.get(entry.target)?.(); });
     for (const name of [...EPOCH_EVENTS.filter(name => name !== "orbit-language:changed"), "orbit-notify:changed"]) {
       this.registerEvent(this.app.workspace.on(name, detail => { if (name === "orbit-workspace:changed" && workspaceQuiet(detail)) return; this.queue(); }));
     }
@@ -34698,6 +35407,7 @@ class ReminderView extends ItemView {
       body.id = `${this.uid}-pane-${id}`; header.element.setAttribute("aria-controls", body.id);
       const rows = node(body, "div", undefined, "orbit-notify-rows"); rows.setAttribute("role", "list"); rows.setAttribute("aria-labelledby", `${this.uid}-pane-title-${id}`);
       const pane = { id, tab, el, header, body, list: rows, count: PAGE, drawn: new Map(), rows: [], fresh: 0, end: null, near: null, keyed: null, total: 0 };
+      this.sized?.set(rows, () => this.floor(pane)); this.sizes?.observe(rows);
       const Observer = el.ownerDocument.defaultView?.IntersectionObserver;
       if (typeof Observer === "function") pane.near = new Observer(entries => {
         for (const entry of entries) { const item = this.slots.get(entry.target); if (!item) continue; item.near = entry.isIntersecting; if (item.near) this.fill(item); }
@@ -34742,7 +35452,7 @@ class ReminderView extends ItemView {
       }
       this.tabBoxes.clear();
     }
-    for (const pane of seenPanes) { pane.keyed?.dispose(); pane.keyed = null; pane.near?.disconnect(); pane.end?.disconnect(); }
+    for (const pane of seenPanes) { pane.keyed?.dispose(); pane.keyed = null; pane.near?.disconnect(); pane.end?.disconnect(); this.sizes?.unobserve(pane.list); }
     this.panes = new Map(); this.box = null;
   }
   reconcile(pane, rows, data, place = null, firstPaint = INBOX_FIRST_PAINT_ROWS) {
@@ -34835,16 +35545,26 @@ class ReminderView extends ItemView {
     if (!agentTags().renderAgentTags(meta, { agent: comment.agent, authors: comment.authors, members: data.roster })) node(meta, "strong", displayName(comment.author, data.roster), "orbit-notify-actor");
     this.time(meta, Date.parse(comment.createdAt || "") || row.at);
     glueTail(meta);
+    const people = [...new Map(thread.comments.filter(item => !item.deleted).map(item => identities().identityOfAuthors(item.authors, item.agent || null, item.author)).filter(Boolean).map(identity => [identities().identityId(identity), identity])).values()];
     const text = node(main, "p", plainText(comment.body, 600), "orbit-notify-comment-text"); main.insertBefore(text, error);
     const passage = anchor.quote || anchor.original || "";
     if (passage) { const quote = node(main, "blockquote", plainText(passage, 300), "orbit-notify-excerpt orbit-notify-comment-quote"); main.insertBefore(quote, error); }
     const headings = (anchor.headings || []).map(entry => (typeof entry === "string" ? entry : entry?.text || "")).filter(Boolean);
     const place = [headings.join(" \u203a "), Number.isInteger(anchor.startLine) ? t("Line {line}", { line: anchor.startLine }) : ""].filter(Boolean).join(" \u00b7 ");
     if (place) { const where = node(main, "div", place, "orbit-ui-meta orbit-notify-comment-place"); main.insertBefore(where, error); }
+    if (ids.length > 1 || people.length > 1) {
+      const line = node(main, "div", undefined, "orbit-ui-meta orbit-notify-thread-line"); main.insertBefore(line, error);
+      if (ids.length > 1) node(line, "span", t("+{count} more", { count: ids.length - 1 }), "orbit-notify-more");
+      if (people.length > 1) this.fitRow(line, agentTags().renderParticipants(line, people, { actor, members: data.roster, shown: people.length }));
+    }
     const bar = node(main, "div", undefined, "orbit-notify-todo-actions"); main.insertBefore(bar, error);
     textButton(bar, "Reply", () => this.openComposer(target, data, main, error, comment), "mod-primary").dataset.action = "reply";
     if (!row.read) textButton(bar, "Archive", archive).dataset.action = "archive";
-    this.overflow(main, [["Open", "arrow-up-right", () => open({}), "open"], row.read ? ["Mark as unread", "circle-dot", () => unread({}), "unread"] : ["Archive", "archive", () => archive({}), "archive"]], error);
+    const resolved = thread.state === "resolved", root = thread.comments[0], owner = Boolean(root && (root.author === actor || root.authors?.includes(actor)));
+    const resolve = this.rowAction(actor, api, error, () => plugin.resolveCommentThread(target, !resolved));
+    if (resolved) controls().chip(top, { text: t("Resolved"), tone: "green", size: "s" }).classList.add("orbit-notify-kind");
+    this.overflow(main, [["Open", "arrow-up-right", () => open({}), "open"], ...(owner ? [[resolved ? "Reopen" : "Resolve", resolved ? "rotate-ccw" : "check", () => resolve({}), resolved ? "reopen" : "resolve"]] : []),
+      row.read ? ["Mark as unread", "circle-dot", () => unread({}), "unread"] : ["Archive", "archive", () => archive({}), "archive"]], error);
     item.classList.add("has-overflow");
     this.clickable(item, open);
     if (plugin.replyDrafts?.has(comment.id)) this.openComposer(target, data, main, error, comment, { focus: false });
@@ -34882,12 +35602,14 @@ class ReminderView extends ItemView {
     const thread = this.commentThreadOf(row);
     if (thread) {
       const comment = thread.comments.find(item => item.id === commentRef(row).commentId), anchor = thread.anchor || {};
-      return JSON.stringify(["c", language(), data.dayStamp, row.id, Boolean(row.read), (rows || []).map(item => item.id), thread.path, comment.body, comment.author, comment.authors, comment.agent, comment.createdAt,
-        anchor.quote || anchor.original || "", anchor.headings || [], anchor.startLine ?? null, displayName(comment.author, data.roster), thread.document?.state || "", thread.document?.path || ""]);
+      return JSON.stringify(["c", language(), data.dayStamp, row.id, Boolean(row.read), (rows || []).map(item => item.id), thread.path, thread.state || "", comment.body, comment.author, comment.authors, comment.agent, comment.createdAt,
+        anchor.quote || anchor.original || "", anchor.headings || [], anchor.startLine ?? null, displayName(comment.author, data.roster), thread.document?.state || "", thread.document?.path || "",
+        thread.comments.map(item => [item.author, item.authors, item.agent, Boolean(item.deleted)])]);
     }
     const sender = reminder ? displayName(reminder.sender || facts.sender, data.roster, reminder.agent === true) : displayName(row.sender, data.roster, row.agent === true && row.kind !== "agent");
     const head = reminder ? "" : rows ? plugin.headRow(row)?.id || "" : row.id;
-    const notice = row.kind === "agent" ? plugin.noticeOfAgentRow(data.actor, row)?.id || "" : row.kind === "message" ? plugin.noticeOf(row)?.record.id || "" : "";
+    const noticeRecord = row.kind === "agent" ? plugin.noticeOfAgentRow(data.actor, row) : row.kind === "message" ? plugin.noticeOf(row)?.record || null : null;
+    const notice = noticeRecord ? [noticeRecord.id, plugin.noticeRecipientsOf(noticeRecord).map(identity => identities().identityKey(identity)), plugin.noticeSendersOf(noticeRecord).map(identity => identities().identityKey(identity))] : "";
     return JSON.stringify(["a", language(), data.dayStamp, fields, (rows || []).map(item => item.id), reminder || null, facts, sender, head, notice]);
   }
   todoSignature(row, data, facts) {
@@ -35132,18 +35854,25 @@ class ReminderView extends ItemView {
     if (target.held) item.classList.add("is-held");
     const meta = node(main, "div", undefined, "orbit-ui-meta orbit-notify-meta"); main.insertBefore(meta, error);
     const report = row.kind === "agent" ? plugin.noticeOfAgentRow(actor, row) : null;
-    if (report) agentTags().renderAgentTags(meta, { agent: report.agent, authors: report.authors, members: data.roster });
+    let people = null;
+    if (report) {
+      const senders = plugin.noticeSendersOf(report);
+      people = senders.length > 1 ? agentTags().renderSenders(meta, senders, { actor, members: data.roster }) : agentTags().renderAgentTags(meta, { agent: report.agent, authors: report.authors, members: data.roster });
+      people = agentTags().renderRecipients(meta, plugin.noticeRecipientsOf(report), { actor, members: data.roster }) || people;
+    }
     if (row.kind !== "notice") {
-      const phrase = node(meta, "span", undefined, "orbit-notify-phrase");
+      const phrase = report ? node(main, "div", undefined, "orbit-notify-summary") : node(meta, "span", undefined, "orbit-notify-phrase");
+      if (report) main.insertBefore(phrase, error);
       if (reminder) headline(phrase, reminderText(reminder, NAME, "", facts), displayName(reminder.sender || facts.sender, data.roster, reminder.agent === true), "");
       else headline(phrase, activityText(row, NAME, "", facts), displayName(row.sender, data.roster, row.agent === true && row.kind !== "agent"), "");
+      if (report) phrase.title = phrase.textContent;
     }
     this.time(meta, row.at);
     if (!reminder) this.context(meta, facts.context);
     if (row.count > 1 && row.kind !== "summary") node(meta, "span", t("+{count} more", { count: row.count - 1 }), "orbit-notify-more");
     if (gone) node(meta, "span", t("Content deleted"), "orbit-notify-gone");
     if (row.delivery === "failed") node(meta, "span", t("Banner not delivered"), "orbit-notify-warning");
-    if (report) glueTail(meta);
+    if (people) glueTail(meta, people);
     const slot = node(main, "div", undefined, "orbit-notify-excerpt-slot"); main.insertBefore(slot, error);
     const bar = node(main, "div", undefined, "orbit-notify-todo-actions"); main.insertBefore(bar, error);
     if (!row.read) textButton(bar, "Archive", archive, "mod-primary").dataset.action = "archive";
@@ -35195,11 +35924,13 @@ class ReminderView extends ItemView {
     controls().chip(top, { text: t(everyone ? "Announcement" : "Message"), tone: everyone ? "accent" : "blue" }).classList.add("orbit-notify-kind");
     const title = node(top, "span", notice ? notice.title || plainTitle(notice.body, 120) : t("Notice"), "orbit-notify-card-title"); this.label(item, title);
     const meta = node(main, "div", undefined, "orbit-ui-meta orbit-notify-meta"); main.insertBefore(meta, error);
-    if (!(notice && agentTags().renderAgentTags(meta, { agent: notice.agent, authors: notice.authors, members: data.roster }))) node(meta, "strong", displayName(row.sender, data.roster), "orbit-notify-actor");
-    const others = notice ? notice.to.filter(login => login !== actor).length : 0;
-    node(meta, "span", everyone ? t("To everyone") : others ? t("To you and {count} others", { count: others }) : t("To you"), "orbit-notify-phrase");
+    const system = Boolean(notice) && __orbitUse("orbit-core/collab/notices.js").systemNotice(notice), senders = notice && !system ? plugin.noticeSendersOf(notice) : [];
+    let people = senders.length > 1 ? agentTags().renderSenders(meta, senders, { actor, members: data.roster }) : notice && !system ? agentTags().renderAgentTags(meta, { agent: notice.agent, authors: notice.authors, members: data.roster }) : null;
+    if (!people) node(meta, "strong", system ? t("Orbit") : displayName(row.sender, data.roster), "orbit-notify-actor");
+    if (notice) people = agentTags().renderRecipients(meta, plugin.noticeRecipientsOf(notice), { actor, members: data.roster }) || people;
+    else node(meta, "span", everyone ? t("To everyone") : t("To you"), "orbit-notify-phrase");
     this.time(meta, row.at);
-    glueTail(meta);
+    if (people) glueTail(meta, people);
     const slot = node(main, "div", undefined, "orbit-notify-excerpt-slot"); main.insertBefore(slot, error);
     const bar = node(main, "div", undefined, "orbit-notify-todo-actions"); main.insertBefore(bar, error);
     if (!row.read) textButton(bar, "Archive", archive, "mod-primary").dataset.action = "archive";
@@ -35472,6 +36203,34 @@ class ReminderView extends ItemView {
     const row = slot.closest(".orbit-notify-row"); if (row) row.dataset.source = entry.source;
   }
   measure(entry) { if (entry) { this.measuring.add(entry); this.measureFrame?.(); } }
+  floor(pane) {
+    if (!pane?.el?.isConnected) return;
+    const first = [...pane.list.children].find(row => !row.classList.contains("is-leaving")), head = pane.el.firstElementChild;
+    const height = (first ? first.getBoundingClientRect().height : 0) + (head && head !== pane.body ? head.getBoundingClientRect().height : 0) + 12;
+    const value = `${Math.ceil(height)}px`;
+    if (pane.el.style.getPropertyValue("--orbit-notify-pane-floor") !== value) pane.el.style.setProperty("--orbit-notify-pane-floor", value);
+  }
+  fitRow(line, group) {
+    if (!group) return;
+    const more = node(group, "span", "", "orbit-ui-recipients-more orbit-notify-fit-more"); more.hidden = true;
+    this.sized?.set(line, () => this.fit(line, group, more)); this.sizes?.observe(line);
+  }
+  fit(line, group, more) {
+    if (!line.isConnected) { this.sizes?.unobserve(line); return; }
+    const chips = [...group.querySelectorAll("[data-participant]")];
+    for (const chip of chips) chip.hidden = false;
+    more.hidden = true;
+    const gap = 4, others = [...line.children].filter(child => child !== group && !child.hidden).reduce((sum, child) => sum + child.getBoundingClientRect().width + 8, 0);
+    const room = line.clientWidth - others, reserve = 56;
+    let used = 0, shown = 0;
+    for (const chip of chips) {
+      const width = chip.getBoundingClientRect().width + gap, last = shown === chips.length - 1;
+      if (shown && used + width > room - (last ? 0 : reserve)) break;
+      used += width; shown++;
+    }
+    chips.forEach((chip, index) => { chip.hidden = index >= shown; });
+    if (shown < chips.length) { more.textContent = t("+{count} more participants", { count: chips.length - shown }); more.hidden = false; }
+  }
   measureAll() {
     const list = [...this.measuring].filter(entry => entry.box.isConnected); this.measuring.clear();
     for (const entry of list) if (!this.expanded.has(entry.id) || !entry.collapsed) entry.box.classList.remove("is-expanded");
@@ -35504,7 +36263,7 @@ class ReminderView extends ItemView {
     this.todoViewMemo = null; this.activityUnreadMemo = null; this.groupsMemo = null;
   }
   async onClose() {
-    this.alive = false; this.generation++; clearTimeout(this.timer); clearTimeout(this.retryTimer); this.sleep(); this.measureFrame?.cancel(); this.observer?.disconnect();
+    this.alive = false; this.generation++; clearTimeout(this.timer); clearTimeout(this.retryTimer); this.sleep(); this.measureFrame?.cancel(); this.observer?.disconnect(); this.sizes?.disconnect(); this.sizes = null;
     this.stopDrag?.(); this.loads?.destroy(); this.loads = null; this.endStart(); this.snapshotStore?.store.dispose(); this.snapshotStore = null;
     this.forget(); this.banners.clear(); this.shell = null; this.contentEl.replaceChildren();
   }
@@ -35555,6 +36314,7 @@ const { personColor } = __orbitUse("orbit-core/collab/person-style.js");
 const { AGENT_AUTHOR, agentTags, agentLabel, agentAuthored, memberAuthors } = __orbitUse("orbit-core/collab/agent-identity.js");
 const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+const { identityKey } = __orbitUse("orbit-core/collab/identities.js");
 
 const TAG_TONES = Object.freeze({ model: "blue", agent: "purple" });
 const OPERATOR_SATURATION = 58, OPERATOR_LIGHTNESS = 46;
@@ -35583,7 +36343,7 @@ function renderAgentTags(parent, { agent, authors = null, operator = "", members
   row.setAttribute("aria-label", agentTagsLabel(agent, source));
   parent.appendChild(row);
   for (const tag of tags) {
-    const options = tag.kind === "operator" ? { text: tag.text, size, hex: hueHex(personColor(tag.login, members)) } : { text: tag.text, size, tone: TAG_TONES[tag.kind], title: tag.kind === "model" ? tag.text : "" };
+    const options = tag.kind === "operator" ? { text: tag.text, size, hex: hueHex(personColor(tag.login, members)) } : { text: tag.text, size, tone: TAG_TONES[tag.kind] };
     const element = chip(row, options);
     element.dataset.agentTag = tag.kind;
     if (tag.kind === "operator") element.dataset.orbitLogin = tag.login;
@@ -35591,7 +36351,55 @@ function renderAgentTags(parent, { agent, authors = null, operator = "", members
   return row;
 }
 
-module.exports = { renderAgentTags, agentTagsLabel, hueHex };
+function identityLabel(identity, actor = "") {
+  if (!identity) return "";
+  if (identity.agent === null) return identity.login === "*" ? t("Everyone") : identity.login === actor ? t("Yourself") : `@${identity.login}`;
+  const agent = identity.agent === "*" ? "" : `${identity.agent.harness}/${identity.agent.model}`;
+  if (identity.login === "*") return agent ? t("Every {agent}", { agent }) : t("Every agent");
+  if (!agent) return identity.login === actor ? t("All your agents") : t("Every agent of @{login}", { login: identity.login });
+  return identity.login === actor ? t("Your agent {agent}", { agent }) : t("{agent} of @{login}", { agent, login: identity.login });
+}
+
+function renderIdentities(parent, list, { actor, members, shown, size, className, kind, label, arrow }) {
+  const entries = Array.isArray(list) ? list.filter(Boolean) : [];
+  if (!entries.length || !parent?.ownerDocument) return null;
+  const doc = parent.ownerDocument, names = entries.map(identity => identityLabel(identity, actor));
+  const group = doc.createElement("span");
+  group.className = [`orbit-ui-${kind}`, "orbit-ui-meta-plain", className].filter(Boolean).join(" ");
+  group.setAttribute("role", "group");
+  group.setAttribute("aria-label", t(label, { names: names.join(t(", ")) }));
+  parent.appendChild(group);
+  if (arrow) {
+    const mark = doc.createElement("span");
+    mark.className = "orbit-ui-recipients-arrow"; mark.textContent = "\u2192"; mark.setAttribute("aria-hidden", "true");
+    group.appendChild(mark);
+  }
+  entries.slice(0, shown).forEach((identity, index) => {
+    const member = identity.agent === null && identity.login !== "*";
+    const element = chip(group, { text: names[index], size, ...(member ? { hex: hueHex(personColor(identity.login, members)) } : { tone: identity.agent === null ? "accent" : TAG_TONES.agent }) });
+    element.dataset[kind === "senders" ? "sender" : kind === "participants" ? "participant" : "recipient"] = identityKey(identity);
+  });
+  if (entries.length > shown) {
+    const more = doc.createElement("span");
+    more.className = "orbit-ui-recipients-more"; more.textContent = t(kind === "recipients" ? "+{count} more recipients" : kind === "senders" ? "+{count} more senders" : "+{count} more participants", { count: entries.length - shown });
+    group.appendChild(more);
+  }
+  return group;
+}
+
+function renderRecipients(parent, recipients, { actor = "", members, shown = 3, size = "s", className = "" } = {}) {
+  return renderIdentities(parent, recipients, { actor, members, shown, size, className, kind: "recipients", label: "To {names}", arrow: true });
+}
+
+function renderSenders(parent, senders, { actor = "", members, shown = 3, size = "s", className = "" } = {}) {
+  return renderIdentities(parent, senders, { actor, members, shown, size, className, kind: "senders", label: "From {names}", arrow: false });
+}
+
+function renderParticipants(parent, people, { actor = "", members, shown = 4, size = "s", className = "" } = {}) {
+  return renderIdentities(parent, people, { actor, members, shown, size, className, kind: "participants", label: "Participants: {names}", arrow: false });
+}
+
+module.exports = { renderAgentTags, agentTagsLabel, hueHex, identityLabel, renderRecipients, renderSenders, renderParticipants };
 
 },
 "orbit-core/storage/view-snapshot.js": (module, exports) => {
@@ -38689,6 +39497,254 @@ module.exports = {
   DEVICE,
   LOGIN,
   NAMESPACE,
+};
+
+},
+"orbit-core/runtime/sidebar-tabs.js": (module, exports) => {
+"use strict";
+
+const SIDEBAR_TABS_KEY = "orbit-sidebar-tabs";
+const SIDEBAR_TABS_FORMAT = 1;
+const CLOSED_BY_DEFAULT = Object.freeze(["backlink", "outgoing-link", "outline", "footnotes", "tag"]);
+const DEFAULT_RIGHT_TABS = Object.freeze(["orbit-notify-inbox", "orbit-comments-sidebar"]);
+const DEVICE_TABS = Object.freeze([...CLOSED_BY_DEFAULT, ...DEFAULT_RIGHT_TABS]);
+const REGISTRY_KEY = Symbol.for("orbit.sidebarTabs.v1");
+
+const isObject = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+const names = value => (Array.isArray(value) ? [...new Set(value.filter(item => typeof item === "string" && item))] : []);
+const emptyRecord = () => ({ v: SIDEBAR_TABS_FORMAT, seeded: [], kept: [] });
+
+function readRecord(app) {
+  let value = null;
+  try { value = typeof app?.loadLocalStorage === "function" ? app.loadLocalStorage(SIDEBAR_TABS_KEY) : null; } catch { value = null; }
+  if (typeof value === "string") { try { value = JSON.parse(value); } catch { value = null; } }
+  if (!isObject(value) || value.v !== SIDEBAR_TABS_FORMAT) return emptyRecord();
+  return { v: SIDEBAR_TABS_FORMAT, seeded: names(value.seeded), kept: names(value.kept) };
+}
+
+function writeRecord(app, record) {
+  const next = { v: SIDEBAR_TABS_FORMAT, seeded: names(record?.seeded), kept: names(record?.kept) };
+  try { if (typeof app?.saveLocalStorage === "function") app.saveLocalStorage(SIDEBAR_TABS_KEY, next); } catch { return null; }
+  return next;
+}
+
+function closedTypes(record, closed = CLOSED_BY_DEFAULT) {
+  const kept = new Set(names(record?.kept));
+  return closed.filter(type => !kept.has(type));
+}
+
+function refusesSideLeaf(type, side, options, record, closed = CLOSED_BY_DEFAULT) {
+  if (side !== "right" || !closedTypes(record, closed).includes(type)) return false;
+  const { active = false, reveal = true, state } = isObject(options) ? options : {};
+  return !active && reveal === false && state === undefined;
+}
+
+function keptAfterActive(record, type, inRight, closed = CLOSED_BY_DEFAULT) {
+  const kept = names(record?.kept);
+  return inRight && closed.includes(type) && !kept.includes(type) ? [...kept, type] : kept;
+}
+
+function keptAfterLayout(record, rightTypes) {
+  const present = new Set(rightTypes);
+  return names(record?.kept).filter(type => present.has(type));
+}
+
+function seedDecision(type, record, presentTypes) {
+  if (names(record?.seeded).includes(type)) return "done";
+  return presentTypes.includes(type) ? "mark" : "add";
+}
+
+function leafType(node) {
+  return isObject(node) && node.type === "leaf" && isObject(node.state) && typeof node.state.type === "string" ? node.state.type : null;
+}
+
+function withoutTabs(node, types) {
+  if (!isObject(node)) return node;
+  const drop = new Set(types);
+  const walk = item => {
+    if (!isObject(item)) return item;
+    if (!Array.isArray(item.children)) return { ...item };
+    const children = item.children.filter(child => !drop.has(leafType(child))).map(walk);
+    const out = { ...item, children };
+    if (typeof out.currentTab === "number" && out.currentTab >= children.length) out.currentTab = Math.max(0, children.length - 1);
+    return out;
+  };
+  return walk(node);
+}
+
+function tabsOf(node, types) {
+  const wanted = new Set(types), found = [];
+  const walk = item => {
+    if (!isObject(item)) return;
+    if (wanted.has(leafType(item))) found.push(item);
+    for (const child of Array.isArray(item.children) ? item.children : []) walk(child);
+  };
+  walk(node);
+  return found;
+}
+
+function firstTabs(node) {
+  if (!isObject(node)) return null;
+  if (node.type === "tabs") return node;
+  for (const child of Array.isArray(node.children) ? node.children : []) { const found = firstTabs(child); if (found) return found; }
+  return null;
+}
+
+function withDeviceTabs(teamSide, ownSide, types = DEVICE_TABS) {
+  if (!isObject(teamSide)) return teamSide;
+  const next = withoutTabs(teamSide, types), own = tabsOf(ownSide, types);
+  if (!own.length) return next;
+  const group = firstTabs(next);
+  if (!group) return next;
+  group.children = [...group.children, ...own.map(leaf => JSON.parse(JSON.stringify(leaf)))];
+  return next;
+}
+
+function registry() {
+  const existing = globalThis[REGISTRY_KEY];
+  if (existing && existing.apps instanceof WeakMap) return existing;
+  const created = { apps: new WeakMap() };
+  globalThis[REGISTRY_KEY] = created;
+  return created;
+}
+
+function appState(app) {
+  const apps = registry().apps;
+  if (!apps.has(app)) apps.set(app, { guard: null, settled: false, watching: false });
+  return apps.get(app);
+}
+
+function rightLeaves(app) {
+  const split = app?.workspace?.rightSplit, leaves = [];
+  const walk = item => {
+    if (!item) return;
+    if (typeof item.getViewState === "function" && !Array.isArray(item.children)) { leaves.push(item); return; }
+    for (const child of Array.isArray(item.children) ? item.children : []) walk(child);
+  };
+  walk(split);
+  return leaves;
+}
+
+function typeOfLeaf(leaf) {
+  try { return leaf?.getViewState?.()?.type || leaf?.view?.getViewType?.() || ""; } catch { return ""; }
+}
+
+function inRight(app, leaf) {
+  return rightLeaves(app).includes(leaf);
+}
+
+function releaseGuard(app) {
+  const state = appState(app), entry = state.guard;
+  state.guard = null;
+  if (!entry || entry.ws.ensureSideLeaf !== entry.wrapper) return;
+  if (entry.own) entry.ws.ensureSideLeaf = entry.original;
+  else delete entry.ws.ensureSideLeaf;
+}
+
+function guardStartup(app) {
+  const ws = app?.workspace, state = appState(app);
+  if (!ws || ws.layoutReady || state.guard || typeof ws.ensureSideLeaf !== "function") return false;
+  const original = ws.ensureSideLeaf, own = Object.hasOwn(ws, "ensureSideLeaf");
+  const wrapper = function (type, side, options, ...rest) {
+    if (refusesSideLeaf(type, side, options, readRecord(app))) return Promise.resolve(null);
+    return original.call(this, type, side, options, ...rest);
+  };
+  ws.ensureSideLeaf = wrapper;
+  state.guard = { ws, wrapper, original, own };
+  return true;
+}
+
+function closeReAdded(app) {
+  const closed = closedTypes(readRecord(app));
+  let count = 0;
+  for (const leaf of rightLeaves(app)) {
+    if (!closed.includes(typeOfLeaf(leaf))) continue;
+    try { leaf.detach(); count += 1; } catch { continue; }
+  }
+  return count;
+}
+
+function settleStartup(app) {
+  const state = appState(app);
+  if (state.settled) return false;
+  state.settled = true;
+  closeReAdded(app);
+  state.watching = true;
+  return true;
+}
+
+async function seedDefaultTab(app, type) {
+  const ws = app?.workspace;
+  if (!ws || !type) return false;
+  const decision = seedDecision(type, readRecord(app), rightLeaves(app).map(typeOfLeaf).concat((ws.getLeavesOfType?.(type) || []).map(() => type)));
+  if (decision === "done") return false;
+  if (decision === "add") {
+    if (typeof ws.ensureSideLeaf === "function") await ws.ensureSideLeaf(type, "right", { reveal: false, active: false });
+    else await ws.getRightLeaf?.(false)?.setViewState?.({ type, active: false });
+  }
+  const latest = readRecord(app);
+  writeRecord(app, { ...latest, seeded: [...latest.seeded, type] });
+  return decision === "add";
+}
+
+function noteActiveLeaf(app, leaf) {
+  const state = appState(app);
+  if (!state.watching || !leaf) return false;
+  const record = readRecord(app), kept = keptAfterActive(record, typeOfLeaf(leaf), inRight(app, leaf));
+  if (kept.length === record.kept.length) return false;
+  writeRecord(app, { ...record, kept });
+  return true;
+}
+
+function noteLayout(app) {
+  const state = appState(app);
+  if (!state.watching) return false;
+  const record = readRecord(app), kept = keptAfterLayout(record, rightLeaves(app).map(typeOfLeaf));
+  if (kept.length === record.kept.length) return false;
+  writeRecord(app, { ...record, kept });
+  return true;
+}
+
+async function applyDefaults(app) {
+  const record = writeRecord(app, emptyRecord());
+  if (!record) return { closed: 0, added: 0 };
+  const closed = closeReAdded(app);
+  let added = 0;
+  for (const type of DEFAULT_RIGHT_TABS) {
+    if (!app?.viewRegistry?.getViewCreatorByType?.(type)) continue;
+    if (await seedDefaultTab(app, type)) added += 1;
+  }
+  return { closed, added };
+}
+
+function useSidebarTabs(plugin, { defaultTab = "" } = {}) {
+  const app = plugin?.app, ws = app?.workspace;
+  if (!ws) return false;
+  guardStartup(app);
+  if (typeof ws.on === "function") {
+    plugin.registerEvent?.(ws.on("active-leaf-change", leaf => noteActiveLeaf(app, leaf)));
+    plugin.registerEvent?.(ws.on("layout-change", () => noteLayout(app)));
+  }
+  const lifetime = new AbortController();
+  plugin.register?.(() => { lifetime.abort(); releaseGuard(app); });
+  const ready = () => { settleStartup(app); if (defaultTab) void seedDefaultTab(app, defaultTab).catch(() => false); };
+  const { startupScheduler } = __orbitUse("orbit-core/runtime/startup.js");
+  void startupScheduler(app).when("layout", { signal: lifetime.signal }).then(reached => { if (reached && !lifetime.signal.aborted) ready(); });
+  return true;
+}
+
+async function revealSideView(app, view) {
+  const leaf = view?.leaf;
+  if (!leaf) return null;
+  await app.workspace.revealLeaf?.(leaf);
+  app.workspace.setActiveLeaf?.(leaf, { focus: true });
+  return view;
+}
+
+module.exports = {
+  SIDEBAR_TABS_KEY, SIDEBAR_TABS_FORMAT, CLOSED_BY_DEFAULT, DEFAULT_RIGHT_TABS, DEVICE_TABS,
+  readRecord, writeRecord, closedTypes, refusesSideLeaf, keptAfterActive, keptAfterLayout, seedDecision, withoutTabs, withDeviceTabs,
+  guardStartup, releaseGuard, settleStartup, closeReAdded, seedDefaultTab, noteActiveLeaf, noteLayout, applyDefaults, useSidebarTabs, revealSideView,
 };
 
 },

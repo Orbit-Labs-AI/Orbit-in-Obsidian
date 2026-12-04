@@ -23,7 +23,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 "use strict";
-const __ORBIT_SUITE_BUILD__ = "0.0.9+2026.12.04-dev.18";
+const __ORBIT_SUITE_BUILD__ = "0.0.9+2026.12.04-dev.19";
 const __orbitModules = {
 "orbit-identity/src/plugin.js": (module, exports) => {
 "use strict";
@@ -96,7 +96,7 @@ const CAPACITY_WARNINGS = Object.freeze({
   full: "The shared log has reached 50,000 active entries. Resolve finished threads, close old decisions, or delete what you no longer need; Orbit then moves settled history into packs. If this keeps happening, look for a tool writing in a loop.",
   files: "The journal folder holds more than 100,000 files. Orbit keeps working, but loading slows down; resolve finished threads and close old decisions so settled history can move into packs.",
 });
-const BUILD = "2026.12.04-dev.18";
+const BUILD = "2026.12.04-dev.19";
 const DEVICE_KEY = "orbit-identity-device";
 const DEVICE_RETRY_MS = 300000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -2725,7 +2725,7 @@ module.exports = {
 module.exports = "@keyframes orbit-reveal-fade {\n  0%, 35% { background-color: color-mix(in srgb, var(--interactive-accent) 26%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--interactive-accent) 45%, transparent); }\n  100% { background-color: transparent; box-shadow: 0 0 0 2px transparent; }\n}\n.orbit-reveal-flash { animation: orbit-reveal-fade var(--orbit-reveal-ms, 1800ms) ease-out forwards; border-radius: var(--radius-s, 4px); }\n.cm-line.orbit-reveal-flash { border-radius: 0; }\n@keyframes orbit-change-fade {\n  0%, 40% { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .26); }\n  100% { background-color: transparent; }\n}\n.orbit-change-flash { animation: orbit-change-fade var(--orbit-reveal-ms, 6000ms) ease-out forwards; border-radius: 3px; }\n.cm-line.orbit-change-flash { border-radius: 0; box-shadow: inset 2px 0 0 rgba(var(--color-green-rgb, 8, 185, 78), .7); }\n.orbit-change-flash.is-word { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .34); animation-name: orbit-change-word; }\n@keyframes orbit-change-word {\n  0%, 50% { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .4); }\n  100% { background-color: transparent; }\n}\n@media (prefers-reduced-motion: reduce) {\n  .orbit-change-flash, .orbit-change-flash.is-word { animation: none; background-color: rgba(var(--color-green-rgb, 8, 185, 78), .22); }\n  .orbit-reveal-flash { animation: none; background-color: color-mix(in srgb, var(--interactive-accent) 20%, transparent); outline: 2px solid var(--interactive-accent); outline-offset: 1px; }\n  .cm-line.orbit-reveal-flash { outline: none; }\n}\n";
 },
 "orbit-core/styles/split-explorer.css": (module, exports) => {
-module.exports = ".split-explorer-label {\n  display: flex;\n  flex: 0 0 auto;\n  align-items: center;\n  gap: var(--size-4-1);\n  margin: 0 var(--size-4-2);\n  padding: var(--size-4-1) var(--size-4-2);\n  border-radius: var(--orbit-ui-radius-s, var(--radius-s));\n  color: var(--text-muted);\n  font-size: var(--font-ui-smaller);\n  font-weight: var(--font-semibold);\n  letter-spacing: 0.04em;\n  text-transform: uppercase;\n  user-select: none;\n}\n\n.split-explorer-label > * {\n  pointer-events: none;\n}\n\n.split-explorer-label-icon {\n  display: flex;\n  --icon-size: var(--icon-xs);\n  --icon-stroke: var(--icon-xs-stroke-width);\n}\n\n.split-explorer-label.is-drop-target {\n  background-color: var(--interactive-accent);\n  color: var(--text-on-accent);\n}\n\n.split-explorer-empty {\n  display: none;\n  flex: 0 0 auto;\n  padding: var(--size-4-2) var(--size-4-4);\n  color: var(--text-faint);\n  font-size: var(--font-ui-smaller);\n  line-height: var(--line-height-tight);\n}\n\n.split-explorer-is-empty > .split-explorer-empty {\n  display: block;\n}\n\n.split-explorer-unavailable {\n  padding: var(--size-4-4);\n  color: var(--text-muted);\n  font-size: var(--font-ui-small);\n}\n\n.split-explorer-rules {\n  flex-direction: column;\n  align-items: stretch;\n  gap: var(--size-4-2);\n}\n\n.split-explorer-rules .setting-item-control {\n  width: 100%;\n  flex-wrap: wrap;\n  justify-content: flex-start;\n}\n\n.split-explorer-rules textarea {\n  flex: 1 1 100%;\n  width: 100%;\n  min-height: 10em;\n  font-family: var(--font-monospace);\n  font-size: var(--font-ui-small);\n  white-space: pre;\n  overflow-x: auto;\n}\n\n.split-explorer-status {\n  width: 100%;\n  max-width: var(--setting-group-max-width);\n  margin: 0 auto var(--size-4-6);\n  padding: var(--size-4-3) var(--size-4-4);\n  border: var(--border-width) solid var(--background-modifier-border);\n  border-radius: var(--radius-l);\n  background-color: var(--background-secondary);\n}\n\n.split-explorer-status-head {\n  display: flex;\n  align-items: center;\n  gap: var(--size-4-2);\n  font-weight: var(--font-semibold);\n}\n\n.split-explorer-status-dot {\n  flex: none;\n  width: var(--size-4-2);\n  height: var(--size-4-2);\n  border-radius: 50%;\n  background-color: var(--text-faint);\n}\n\n.split-explorer-status-dot.is-on {\n  background-color: var(--color-green);\n}\n\n.split-explorer-stats {\n  display: flex;\n  flex-wrap: wrap;\n  gap: var(--size-4-2);\n  margin-top: var(--size-4-3);\n}\n\n.split-explorer-stat {\n  flex: 1 1 0;\n  min-width: 8em;\n  padding: var(--size-4-2) var(--size-4-3);\n  border-radius: var(--radius-m);\n  background-color: var(--background-primary);\n}\n\n.split-explorer-stat-value {\n  font-size: var(--font-ui-large);\n  font-weight: var(--font-semibold);\n  font-variant-numeric: tabular-nums;\n  line-height: var(--line-height-tight);\n}\n\n.split-explorer-stat-label,\n.split-explorer-small,\n.split-explorer-default {\n  color: var(--text-muted);\n  font-size: var(--font-ui-smaller);\n  line-height: var(--line-height-tight);\n}\n\n.split-explorer-status > .split-explorer-small {\n  margin-top: var(--size-4-3);\n}\n\n.split-explorer-small,\n.split-explorer-default {\n  margin-top: var(--size-4-1);\n}\n\n.split-explorer-core .setting-items {\n  border: var(--border-width) solid color-mix(in srgb, var(--interactive-accent) 45%, var(--background-modifier-border));\n  background-color: color-mix(in srgb, var(--interactive-accent) 4%, var(--setting-items-background));\n}\n\n.split-explorer-core .setting-item:not(.setting-item-heading) .setting-item-name {\n  font-size: calc(var(--font-ui-medium) * 1.1);\n  font-weight: var(--font-bold);\n}\n\n.split-explorer-core .setting-item:not(.setting-item-heading) .setting-item-description {\n  color: var(--text-normal);\n  font-size: var(--font-ui-small);\n  line-height: var(--line-height-normal);\n}\n\n.split-explorer-recent .setting-group,\n.split-explorer-recent + .setting-group {\n  margin-top: var(--size-4-6);\n}\n\n.split-explorer-footer {\n  width: 100%;\n  max-width: var(--setting-group-max-width);\n  margin: var(--size-4-6) auto 0;\n  border-top: var(--border-width) solid var(--background-modifier-border);\n}\n\n.split-explorer-footer .setting-item {\n  margin: 0;\n  padding: var(--size-4-3) var(--size-4-1) 0;\n  border: none;\n  background-color: transparent;\n}\n\n.split-explorer-footer .setting-item-name {\n  color: var(--text-muted);\n  font-size: var(--font-ui-small);\n}\n\n.split-explorer-text .setting-item-info {\n  width: 100%;\n}\n\n.split-explorer-text .setting-item-control:empty,\n.split-explorer-text .setting-item-name:empty {\n  display: none;\n}\n\n.split-explorer-help {\n  margin-top: var(--size-4-2);\n}\n\n.split-explorer-help summary {\n  cursor: pointer;\n  color: var(--text-accent);\n}\n\n.split-explorer-help table {\n  width: 100%;\n  margin-top: var(--size-4-2);\n  border-collapse: collapse;\n}\n\n.split-explorer-help td {\n  padding: var(--size-2-2) var(--size-4-2) var(--size-2-2) 0;\n  border-top: 1px solid var(--background-modifier-border);\n  vertical-align: top;\n}\n\n.split-explorer-help td:first-child {\n  white-space: nowrap;\n}\n\n.split-explorer-help code {\n  font-family: var(--font-monospace);\n  white-space: pre-wrap;\n}\n\n.split-explorer-rule-status {\n  flex: 1 1 auto;\n  text-align: start;\n  color: var(--text-muted);\n  font-size: var(--font-ui-smaller);\n}\n\n.split-explorer-warning {\n  color: var(--text-error);\n}\n\n.split-explorer-check-result {\n  margin-top: var(--size-4-1);\n  color: var(--text-normal);\n}\n\n.split-explorer-check-result:empty {\n  display: none;\n}\n\n.split-explorer-entry .setting-item-control {\n  flex-shrink: 0;\n}\n\n.split-explorer-history-modal {\n  width: min(760px, 90vw);\n}\n\n.split-explorer-history-list {\n  max-height: 60vh;\n  overflow-y: auto;\n}\n\n.split-explorer-notice-undo {\n  margin-inline-start: var(--size-4-2);\n  padding: 0 var(--size-4-2);\n  height: auto;\n  border-radius: var(--orbit-ui-radius-s, var(--radius-s));\n  font-size: var(--font-ui-small);\n}\n\n.split-explorer-row {\n  display: flex;\n  flex: 0 0 auto;\n  flex-wrap: nowrap;\n  align-items: center;\n  gap: var(--size-2-2);\n  min-width: 0;\n  overflow: hidden;\n  padding: var(--size-2-2) var(--size-4-2);\n}\n\n.split-explorer-row .split-explorer-switcher-wrap {\n  flex: 1 1 auto;\n  min-width: 0;\n  overflow: hidden;\n  display: flex;\n  align-items: center;\n  gap: 1px;\n  position: relative;\n}\n\n.split-explorer-row .split-explorer-switcher {\n  display: flex;\n  flex: 1 1 auto;\n  flex-wrap: nowrap;\n  align-items: center;\n  gap: 2px;\n  min-width: 0;\n  overflow-x: auto;\n  overflow-y: hidden;\n  scrollbar-width: none;\n}\n\n.split-explorer-row .split-explorer-switcher::-webkit-scrollbar {\n  display: none;\n}\n\n.split-explorer-row .split-explorer-switcher.has-overflow-left:not(.has-overflow-right) {\n  -webkit-mask-image: linear-gradient(to right, transparent, #000 12px);\n  mask-image: linear-gradient(to right, transparent, #000 12px);\n}\n\n.split-explorer-row .split-explorer-switcher.has-overflow-right:not(.has-overflow-left) {\n  -webkit-mask-image: linear-gradient(to left, transparent, #000 12px);\n  mask-image: linear-gradient(to left, transparent, #000 12px);\n}\n\n.split-explorer-row .split-explorer-switcher.has-overflow-left.has-overflow-right {\n  -webkit-mask-image: linear-gradient(to right, transparent, #000 12px, #000 calc(100% - 12px), transparent);\n  mask-image: linear-gradient(to right, transparent, #000 12px, #000 calc(100% - 12px), transparent);\n}\n\n.split-explorer-row .split-explorer-actions {\n  display: flex;\n  flex: 0 0 auto;\n  flex-wrap: nowrap;\n  align-items: center;\n  gap: 1px;\n  margin-inline-start: auto;\n  padding-inline-start: var(--size-2-2);\n  border-inline-start: var(--border-width) solid var(--background-modifier-border);\n}\n\n.split-explorer-row .clickable-icon {\n  flex: 0 0 auto;\n  width: 26px;\n  min-width: 26px;\n  height: 26px;\n  padding: 5px;\n  box-sizing: border-box;\n  --icon-size: var(--icon-s, 16px);\n  --icon-stroke: var(--icon-s-stroke-width, 1.75px);\n}\n\n.split-explorer-row .clickable-icon svg {\n  flex: 0 0 auto;\n  width: var(--icon-size, 16px);\n  height: var(--icon-size, 16px);\n}\n\n.split-explorer-row .split-explorer-action[data-count]:not([data-count=\"\"]),\n.split-explorer-row .split-explorer-review-button {\n  width: auto;\n  min-width: 26px;\n}\n\n.split-explorer-row .split-explorer-switcher-nav {\n  position: relative;\n  flex: 0 0 auto;\n  width: 22px;\n  min-width: 22px;\n  height: 26px;\n  padding: 3px;\n  color: var(--text-muted);\n  --icon-size: var(--icon-xs, 14px);\n}\n\n.split-explorer-row .split-explorer-switcher-nav > * {\n  pointer-events: none;\n}\n\n.split-explorer-row .split-explorer-switcher-nav.is-hidden {\n  display: none;\n}\n\n.split-explorer-row .split-explorer-switcher-nav.is-next[data-count]:not([data-count=\"\"])::after {\n  content: attr(data-count);\n  position: absolute;\n  top: 0;\n  inset-inline-end: 0;\n  min-width: 12px;\n  padding: 0 2px;\n  border-radius: 6px;\n  background-color: var(--background-modifier-border-hover);\n  color: var(--text-normal);\n  font-size: 9px;\n  line-height: 11px;\n  font-variant-numeric: tabular-nums;\n  text-align: center;\n  pointer-events: none;\n}\n\n.split-explorer-row .split-explorer-pane-mark {\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  color: var(--text-faint);\n  --icon-size: var(--icon-xs, 14px);\n  --icon-stroke: var(--icon-xs-stroke-width, 1.75px);\n}\n\n.split-explorer-pane > .nav-header > .nav-buttons-container {\n  display: none;\n}\n\n.split-explorer-pane-group > .workspace-tab-header-container {\n  display: none;\n}\n\n.split-explorer-switch {\n  position: relative;\n}\n\n.split-explorer-switch > * {\n  pointer-events: none;\n}\n\n.split-explorer-switch.is-active {\n  background-color: var(--background-modifier-active-hover);\n  color: var(--icon-color-active, var(--text-accent));\n}\n\n.split-explorer-switch.is-active::after {\n  content: \"\";\n  position: absolute;\n  inset-inline: 25%;\n  bottom: 0;\n  height: 2px;\n  border-radius: 1px;\n  background-color: var(--interactive-accent);\n}\n\n.split-explorer-switch.is-drop-target {\n  background-color: var(--interactive-accent);\n  color: var(--text-on-accent);\n}\n\n.split-explorer-mode-button.is-active {\n  background-color: var(--background-modifier-active-hover);\n  color: var(--icon-color-active, var(--text-accent));\n}\n\n.split-explorer-pane > .nav-header {\n  padding: 0;\n}\n\n.split-explorer-record,\n.split-explorer-audit {\n  --nav-item-color: var(--text-faint);\n}\n\n.split-explorer-record > .tree-item-self .tree-item-inner::after,\n.split-explorer-audit > .tree-item-self .tree-item-inner::after {\n  content: \"\u00b7\";\n  margin-inline-start: var(--size-2-2);\n  color: var(--text-faint);\n}\n\n.split-explorer-pane-folded {\n  flex: 0 0 var(--split-explorer-folded-height, 36px) !important;\n  height: var(--split-explorer-folded-height, 36px) !important;\n  min-height: var(--split-explorer-folded-height, 36px) !important;\n  max-height: var(--split-explorer-folded-height, 36px) !important;\n  overflow: hidden;\n}\n\n.split-explorer-pane-folded > .workspace-tab-container,\n.split-explorer-pane-folded .workspace-leaf,\n.split-explorer-pane-folded .workspace-leaf-content {\n  min-height: 0;\n}\n\n.split-explorer-pane-folded .nav-files-container,\n.split-explorer-pane-folded .split-explorer-empty,\n.split-explorer-pane-folded .nav-header {\n  display: none !important;\n}\n\n.split-explorer-pane-folded > .workspace-leaf-resize-handle,\n.workspace-tabs:has(+ .split-explorer-pane-folded) > .workspace-leaf-resize-handle {\n  display: none;\n}\n\n.split-explorer-pane-receiver {\n  flex-grow: var(--split-explorer-receiver-grow, 1) !important;\n}\n\n.workspace-leaf-resize-handle[data-action=\"resize-sections\"]:focus-visible {\n  outline: none;\n  background-color: var(--orbit-ui-focus-color);\n  border-color: var(--orbit-ui-focus-color);\n  box-shadow: var(--orbit-ui-focus-ring);\n}\n\n.split-explorer-pane-mark.is-active {\n  background-color: var(--background-modifier-active-hover);\n  color: var(--icon-color-active, var(--text-accent));\n}\n\nbody.split-explorer-unified .mod-left-split .split-explorer-unified-hidden {\n  display: none !important;\n}\n\nbody.split-explorer-unified .mod-left-split .split-explorer-unified-above > .workspace-leaf-resize-handle,\nbody.split-explorer-unified .mod-left-split .split-explorer-unified-hidden > .workspace-leaf-resize-handle,\nbody.split-explorer-unified .mod-left-split .workspace-tabs:has(+ .split-explorer-unified-hidden) > .workspace-leaf-resize-handle {\n  display: none;\n}\n\n.split-explorer-view-switch {\n  flex: 0 0 auto;\n}\n\n.split-explorer-view-switch.is-on .workspace-tab-header-inner-icon {\n  color: var(--icon-color-active, var(--text-accent));\n}\n\n.split-explorer-review-button {\n  position: relative;\n}\n\n.split-explorer-row .split-explorer-hidden {\n  display: none;\n}\n\n.split-explorer-review-button.is-empty:not(.is-active) {\n  opacity: 0.45;\n}\n\n.split-explorer-row .split-explorer-mode-button.is-disabled {\n  opacity: 0.35;\n  cursor: default;\n  background-color: transparent;\n}\n\n.split-explorer-review-button[data-count]:not([data-count=\"\"])::after {\n  content: attr(data-count);\n  position: absolute;\n  top: 0;\n  inset-inline-end: 0;\n  min-width: 12px;\n  padding: 0 2px;\n  border-radius: 6px;\n  background-color: var(--interactive-accent);\n  color: var(--text-on-accent);\n  font-size: 9px;\n  line-height: 12px;\n  font-variant-numeric: tabular-nums;\n  text-align: center;\n  pointer-events: none;\n}\n\n.split-explorer-reviewing > .nav-files-container,\n.split-explorer-reviewing > .nav-header {\n  display: none;\n}\n\n.split-explorer-review-list {\n  flex: 1 1 auto;\n  min-height: 0;\n  overflow-x: hidden;\n  overflow-y: auto;\n  padding: var(--size-4-1) var(--size-4-3) var(--size-4-6);\n}\n\n.split-explorer-review-list > .split-explorer-review-row {\n  align-items: center;\n  gap: var(--size-4-2);\n  padding-inline-start: var(--size-4-2);\n}\n\n.split-explorer-review-text {\n  display: flex;\n  flex: 1 1 auto;\n  flex-direction: column;\n  gap: 1px;\n  min-width: 0;\n}\n\n.split-explorer-review-text > * {\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.split-explorer-review-folder {\n  color: var(--text-faint);\n  font-size: var(--font-ui-smaller);\n}\n\n.split-explorer-review-row.is-active .split-explorer-review-folder {\n  color: var(--text-muted);\n}\n\n.split-explorer-review-steps {\n  display: flex;\n  flex: 0 0 auto;\n  align-items: center;\n  gap: 1px;\n}\n\n.split-explorer-review-step {\n  padding: var(--size-2-1) var(--size-2-2);\n  color: var(--text-faint);\n  --icon-size: var(--icon-xs);\n  --icon-stroke: var(--icon-xs-stroke-width);\n}\n\n.split-explorer-review-row:hover .split-explorer-review-step,\n.split-explorer-review-row.has-focus .split-explorer-review-step {\n  color: var(--icon-color);\n}\n\n.split-explorer-review-step:hover {\n  color: var(--icon-color-hover);\n}\n\n.split-explorer-review-step > * {\n  pointer-events: none;\n}\n\n.split-explorer-review-more {\n  height: 1px;\n}\n\n.split-explorer-label[hidden],\n.split-explorer-label-icon[hidden],\n.split-explorer-empty[hidden],\n.split-explorer-status-head[hidden],\n.split-explorer-stats[hidden],\n.split-explorer-row[hidden],\n.split-explorer-switcher-wrap[hidden],\n.split-explorer-switcher[hidden],\n.split-explorer-actions[hidden],\n.split-explorer-pane-mark[hidden],\n.split-explorer-review-text[hidden],\n.split-explorer-review-steps[hidden] {\n  display: none;\n}\n";
+module.exports = ".split-explorer-label {\n  display: flex;\n  flex: 0 0 auto;\n  align-items: center;\n  gap: var(--size-4-1);\n  margin: 0 var(--size-4-2);\n  padding: var(--size-4-1) var(--size-4-2);\n  border-radius: var(--orbit-ui-radius-s, var(--radius-s));\n  color: var(--text-muted);\n  font-size: var(--font-ui-smaller);\n  font-weight: var(--font-semibold);\n  letter-spacing: 0.04em;\n  text-transform: uppercase;\n  user-select: none;\n}\n\n.split-explorer-label > * {\n  pointer-events: none;\n}\n\n.split-explorer-label-icon {\n  display: flex;\n  --icon-size: var(--icon-xs);\n  --icon-stroke: var(--icon-xs-stroke-width);\n}\n\n.split-explorer-label.is-drop-target {\n  background-color: var(--interactive-accent);\n  color: var(--text-on-accent);\n}\n\n.split-explorer-empty {\n  display: none;\n  flex: 0 0 auto;\n  padding: var(--size-4-2) var(--size-4-4);\n  color: var(--text-faint);\n  font-size: var(--font-ui-smaller);\n  line-height: var(--line-height-tight);\n}\n\n.split-explorer-is-empty > .split-explorer-empty {\n  display: block;\n}\n\n.split-explorer-unavailable {\n  padding: var(--size-4-4);\n  color: var(--text-muted);\n  font-size: var(--font-ui-small);\n}\n\n.split-explorer-rules {\n  flex-direction: column;\n  align-items: stretch;\n  gap: var(--size-4-2);\n}\n\n.split-explorer-rules .setting-item-control {\n  width: 100%;\n  flex-wrap: wrap;\n  justify-content: flex-start;\n}\n\n.split-explorer-rules textarea {\n  flex: 1 1 100%;\n  width: 100%;\n  min-height: 10em;\n  font-family: var(--font-monospace);\n  font-size: var(--font-ui-small);\n  white-space: pre;\n  overflow-x: auto;\n}\n\n.split-explorer-status {\n  width: 100%;\n  max-width: var(--setting-group-max-width);\n  margin: 0 auto var(--size-4-6);\n  padding: var(--size-4-3) var(--size-4-4);\n  border: var(--border-width) solid var(--background-modifier-border);\n  border-radius: var(--radius-l);\n  background-color: var(--background-secondary);\n}\n\n.split-explorer-status-head {\n  display: flex;\n  align-items: center;\n  gap: var(--size-4-2);\n  font-weight: var(--font-semibold);\n}\n\n.split-explorer-status-dot {\n  flex: none;\n  width: var(--size-4-2);\n  height: var(--size-4-2);\n  border-radius: 50%;\n  background-color: var(--text-faint);\n}\n\n.split-explorer-status-dot.is-on {\n  background-color: var(--color-green);\n}\n\n.split-explorer-stats {\n  display: flex;\n  flex-wrap: wrap;\n  gap: var(--size-4-2);\n  margin-top: var(--size-4-3);\n}\n\n.split-explorer-stat {\n  flex: 1 1 0;\n  min-width: 8em;\n  padding: var(--size-4-2) var(--size-4-3);\n  border-radius: var(--radius-m);\n  background-color: var(--background-primary);\n}\n\n.split-explorer-stat-value {\n  font-size: var(--font-ui-large);\n  font-weight: var(--font-semibold);\n  font-variant-numeric: tabular-nums;\n  line-height: var(--line-height-tight);\n}\n\n.split-explorer-stat-label,\n.split-explorer-small,\n.split-explorer-default {\n  color: var(--text-muted);\n  font-size: var(--font-ui-smaller);\n  line-height: var(--line-height-tight);\n}\n\n.split-explorer-status > .split-explorer-small {\n  margin-top: var(--size-4-3);\n}\n\n.split-explorer-small,\n.split-explorer-default {\n  margin-top: var(--size-4-1);\n}\n\n.split-explorer-core .setting-items {\n  border: var(--border-width) solid color-mix(in srgb, var(--interactive-accent) 45%, var(--background-modifier-border));\n  background-color: color-mix(in srgb, var(--interactive-accent) 4%, var(--setting-items-background));\n}\n\n.split-explorer-core .setting-item:not(.setting-item-heading) .setting-item-name {\n  font-size: calc(var(--font-ui-medium) * 1.1);\n  font-weight: var(--font-bold);\n}\n\n.split-explorer-core .setting-item:not(.setting-item-heading) .setting-item-description {\n  color: var(--text-normal);\n  font-size: var(--font-ui-small);\n  line-height: var(--line-height-normal);\n}\n\n.split-explorer-recent .setting-group,\n.split-explorer-recent + .setting-group {\n  margin-top: var(--size-4-6);\n}\n\n.split-explorer-footer {\n  width: 100%;\n  max-width: var(--setting-group-max-width);\n  margin: var(--size-4-6) auto 0;\n  border-top: var(--border-width) solid var(--background-modifier-border);\n}\n\n.split-explorer-footer .setting-item {\n  margin: 0;\n  padding: var(--size-4-3) var(--size-4-1) 0;\n  border: none;\n  background-color: transparent;\n}\n\n.split-explorer-footer .setting-item-name {\n  color: var(--text-muted);\n  font-size: var(--font-ui-small);\n}\n\n.split-explorer-text .setting-item-info {\n  width: 100%;\n}\n\n.split-explorer-text .setting-item-control:empty,\n.split-explorer-text .setting-item-name:empty {\n  display: none;\n}\n\n.split-explorer-help {\n  margin-top: var(--size-4-2);\n}\n\n.split-explorer-help summary {\n  cursor: pointer;\n  color: var(--text-accent);\n}\n\n.split-explorer-help table {\n  width: 100%;\n  margin-top: var(--size-4-2);\n  border-collapse: collapse;\n}\n\n.split-explorer-help td {\n  padding: var(--size-2-2) var(--size-4-2) var(--size-2-2) 0;\n  border-top: 1px solid var(--background-modifier-border);\n  vertical-align: top;\n}\n\n.split-explorer-help td:first-child {\n  white-space: nowrap;\n}\n\n.split-explorer-help code {\n  font-family: var(--font-monospace);\n  white-space: pre-wrap;\n}\n\n.split-explorer-rule-status {\n  flex: 1 1 auto;\n  text-align: start;\n  color: var(--text-muted);\n  font-size: var(--font-ui-smaller);\n}\n\n.split-explorer-warning {\n  color: var(--text-error);\n}\n\n.split-explorer-check-result {\n  margin-top: var(--size-4-1);\n  color: var(--text-normal);\n}\n\n.split-explorer-check-result:empty {\n  display: none;\n}\n\n.split-explorer-entry .setting-item-control {\n  flex-shrink: 0;\n}\n\n.split-explorer-history-modal {\n  width: min(760px, 90vw);\n}\n\n.split-explorer-history-list {\n  max-height: 60vh;\n  overflow-y: auto;\n}\n\n.split-explorer-notice-undo {\n  margin-inline-start: var(--size-4-2);\n  padding: 0 var(--size-4-2);\n  height: auto;\n  border-radius: var(--orbit-ui-radius-s, var(--radius-s));\n  font-size: var(--font-ui-small);\n}\n\n.split-explorer-row {\n  display: flex;\n  flex: 0 0 auto;\n  flex-wrap: nowrap;\n  align-items: center;\n  gap: var(--size-2-2);\n  min-width: 0;\n  overflow: hidden;\n  padding: var(--size-2-2) var(--size-4-2);\n}\n\n.split-explorer-row .split-explorer-switcher-wrap {\n  flex: 1 1 auto;\n  min-width: 0;\n  margin-inline-start: calc(-1 * var(--size-4-2));\n  padding-inline-start: var(--size-4-2);\n  overflow: hidden;\n  display: flex;\n  align-items: center;\n  gap: 1px;\n  position: relative;\n}\n\n.split-explorer-row .split-explorer-switcher {\n  display: flex;\n  flex: 1 1 auto;\n  flex-wrap: nowrap;\n  align-items: center;\n  gap: 2px;\n  min-width: 0;\n  overflow-x: auto;\n  overflow-y: hidden;\n  scrollbar-width: none;\n}\n\n.split-explorer-row .split-explorer-switcher::-webkit-scrollbar {\n  display: none;\n}\n\n.split-explorer-row .split-explorer-switcher.has-overflow-left:not(.has-overflow-right) {\n  -webkit-mask-image: linear-gradient(to right, transparent, #000 12px);\n  mask-image: linear-gradient(to right, transparent, #000 12px);\n}\n\n.split-explorer-row .split-explorer-switcher.has-overflow-right:not(.has-overflow-left) {\n  -webkit-mask-image: linear-gradient(to left, transparent, #000 12px);\n  mask-image: linear-gradient(to left, transparent, #000 12px);\n}\n\n.split-explorer-row .split-explorer-switcher.has-overflow-left.has-overflow-right {\n  -webkit-mask-image: linear-gradient(to right, transparent, #000 12px, #000 calc(100% - 12px), transparent);\n  mask-image: linear-gradient(to right, transparent, #000 12px, #000 calc(100% - 12px), transparent);\n}\n\n.split-explorer-row .split-explorer-actions {\n  display: flex;\n  flex: 0 0 auto;\n  flex-wrap: nowrap;\n  align-items: center;\n  gap: 1px;\n  margin-inline-start: auto;\n  padding-inline-start: var(--size-2-2);\n  border-inline-start: var(--border-width) solid var(--background-modifier-border);\n}\n\n.split-explorer-row .clickable-icon {\n  flex: 0 0 auto;\n  width: 26px;\n  min-width: 26px;\n  height: 26px;\n  padding: 5px;\n  box-sizing: border-box;\n  --icon-size: var(--icon-s, 16px);\n  --icon-stroke: var(--icon-s-stroke-width, 1.75px);\n}\n\n.split-explorer-row .clickable-icon svg {\n  flex: 0 0 auto;\n  width: var(--icon-size, 16px);\n  height: var(--icon-size, 16px);\n}\n\n.split-explorer-row .split-explorer-action[data-count]:not([data-count=\"\"]),\n.split-explorer-row .split-explorer-review-button {\n  width: auto;\n  min-width: 26px;\n}\n\n.split-explorer-row .split-explorer-switcher-nav {\n  position: relative;\n  flex: 0 0 auto;\n  width: 22px;\n  min-width: 22px;\n  height: 26px;\n  padding: 3px;\n  color: var(--text-muted);\n  --icon-size: var(--icon-xs, 14px);\n}\n\n.split-explorer-row .split-explorer-switcher-nav > * {\n  pointer-events: none;\n}\n\n.split-explorer-row .split-explorer-switcher-nav.is-hidden {\n  display: none;\n}\n\n.split-explorer-row .split-explorer-switcher-nav.is-next[data-count]:not([data-count=\"\"])::after {\n  content: attr(data-count);\n  position: absolute;\n  top: 0;\n  inset-inline-end: 0;\n  min-width: 12px;\n  padding: 0 2px;\n  border-radius: 6px;\n  background-color: var(--background-modifier-border-hover);\n  color: var(--text-normal);\n  font-size: 9px;\n  line-height: 11px;\n  font-variant-numeric: tabular-nums;\n  text-align: center;\n  pointer-events: none;\n}\n\n.split-explorer-row .split-explorer-pane-mark {\n  position: relative;\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  color: var(--text-faint);\n  --icon-size: var(--icon-xs, 14px);\n  --icon-stroke: var(--icon-xs-stroke-width, 1.75px);\n  opacity: 0;\n  transition: opacity var(--orbit-ui-fast, 100ms) ease;\n}\n\n.split-explorer-row .split-explorer-pane-mark::after {\n  content: \"\";\n  position: absolute;\n  inset: 0 0 0 calc(-1 * var(--size-4-2));\n}\n\n.split-explorer-row .split-explorer-pane-mark:hover,\n.split-explorer-row .split-explorer-pane-mark:focus-visible,\n.split-explorer-row .split-explorer-pane-mark.is-active,\n.split-explorer-row .split-explorer-pane-mark[aria-expanded=\"false\"] {\n  opacity: 1;\n}\n\n@media (hover: none) {\n  .split-explorer-row .split-explorer-pane-mark { opacity: 1; }\n}\n\n@media (prefers-reduced-motion: reduce) {\n  .split-explorer-row .split-explorer-pane-mark { transition: none; }\n}\n\n.split-explorer-pane > .nav-header > .nav-buttons-container {\n  display: none;\n}\n\n.split-explorer-pane-group > .workspace-tab-header-container {\n  display: none;\n}\n\n.split-explorer-switch {\n  position: relative;\n}\n\n.split-explorer-switch > * {\n  pointer-events: none;\n}\n\n.split-explorer-switch.is-active {\n  background-color: var(--background-modifier-active-hover);\n  color: var(--icon-color-active, var(--text-accent));\n}\n\n.split-explorer-switch.is-active::after {\n  content: \"\";\n  position: absolute;\n  inset-inline: 25%;\n  bottom: 0;\n  height: 2px;\n  border-radius: 1px;\n  background-color: var(--interactive-accent);\n}\n\n.split-explorer-switch.is-drop-target {\n  background-color: var(--interactive-accent);\n  color: var(--text-on-accent);\n}\n\n.split-explorer-mode-button.is-active {\n  background-color: var(--background-modifier-active-hover);\n  color: var(--icon-color-active, var(--text-accent));\n}\n\n.split-explorer-pane > .nav-header {\n  padding: 0;\n}\n\n.split-explorer-record,\n.split-explorer-audit {\n  --nav-item-color: var(--text-faint);\n}\n\n.split-explorer-record > .tree-item-self .tree-item-inner::after,\n.split-explorer-audit > .tree-item-self .tree-item-inner::after {\n  content: \"\u00b7\";\n  margin-inline-start: var(--size-2-2);\n  color: var(--text-faint);\n}\n\n.split-explorer-pane-folded {\n  flex: 0 0 var(--split-explorer-folded-height, 36px) !important;\n  height: var(--split-explorer-folded-height, 36px) !important;\n  min-height: var(--split-explorer-folded-height, 36px) !important;\n  max-height: var(--split-explorer-folded-height, 36px) !important;\n  overflow: hidden;\n}\n\n.split-explorer-pane-folded > .workspace-tab-container,\n.split-explorer-pane-folded .workspace-leaf,\n.split-explorer-pane-folded .workspace-leaf-content {\n  min-height: 0;\n}\n\n.split-explorer-pane-folded .nav-files-container,\n.split-explorer-pane-folded .split-explorer-empty,\n.split-explorer-pane-folded .nav-header {\n  display: none !important;\n}\n\n.split-explorer-pane-folded > .workspace-leaf-resize-handle,\n.workspace-tabs:has(+ .split-explorer-pane-folded) > .workspace-leaf-resize-handle {\n  display: none;\n}\n\n.split-explorer-pane-receiver {\n  flex-grow: var(--split-explorer-receiver-grow, 1) !important;\n}\n\n.workspace-leaf-resize-handle[data-action=\"resize-sections\"]:focus-visible {\n  outline: none;\n  background-color: var(--orbit-ui-focus-color);\n  border-color: var(--orbit-ui-focus-color);\n  box-shadow: var(--orbit-ui-focus-ring);\n}\n\n.split-explorer-pane-mark.is-active {\n  background-color: var(--background-modifier-active-hover);\n  color: var(--icon-color-active, var(--text-accent));\n}\n\nbody.split-explorer-unified .mod-left-split .split-explorer-unified-hidden {\n  display: none !important;\n}\n\nbody.split-explorer-unified .mod-left-split .split-explorer-unified-above > .workspace-leaf-resize-handle,\nbody.split-explorer-unified .mod-left-split .split-explorer-unified-hidden > .workspace-leaf-resize-handle,\nbody.split-explorer-unified .mod-left-split .workspace-tabs:has(+ .split-explorer-unified-hidden) > .workspace-leaf-resize-handle {\n  display: none;\n}\n\n.split-explorer-view-switch {\n  flex: 0 0 auto;\n}\n\n.split-explorer-view-switch.is-on .workspace-tab-header-inner-icon {\n  color: var(--icon-color-active, var(--text-accent));\n}\n\n.split-explorer-review-button {\n  position: relative;\n}\n\n.split-explorer-row .split-explorer-hidden {\n  display: none;\n}\n\n.split-explorer-review-button.is-empty:not(.is-active) {\n  opacity: 0.45;\n}\n\n.split-explorer-row .split-explorer-mode-button.is-disabled {\n  opacity: 0.35;\n  cursor: default;\n  background-color: transparent;\n}\n\n.split-explorer-review-button[data-count]:not([data-count=\"\"])::after {\n  content: attr(data-count);\n  position: absolute;\n  top: 0;\n  inset-inline-end: 0;\n  min-width: 12px;\n  padding: 0 2px;\n  border-radius: 6px;\n  background-color: var(--interactive-accent);\n  color: var(--text-on-accent);\n  font-size: 9px;\n  line-height: 12px;\n  font-variant-numeric: tabular-nums;\n  text-align: center;\n  pointer-events: none;\n}\n\n.split-explorer-reviewing > .nav-files-container,\n.split-explorer-reviewing > .nav-header {\n  display: none;\n}\n\n.split-explorer-review-list {\n  flex: 1 1 auto;\n  min-height: 0;\n  overflow-x: hidden;\n  overflow-y: auto;\n  padding: var(--size-4-1) var(--size-4-3) var(--size-4-6);\n}\n\n.split-explorer-review-list > .split-explorer-review-row {\n  align-items: center;\n  gap: var(--size-4-2);\n  padding-inline-start: var(--size-4-2);\n}\n\n.split-explorer-review-text {\n  display: flex;\n  flex: 1 1 auto;\n  flex-direction: column;\n  gap: 1px;\n  min-width: 0;\n}\n\n.split-explorer-review-text > * {\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.split-explorer-review-folder {\n  color: var(--text-faint);\n  font-size: var(--font-ui-smaller);\n}\n\n.split-explorer-review-row.is-active .split-explorer-review-folder {\n  color: var(--text-muted);\n}\n\n.split-explorer-review-steps {\n  display: flex;\n  flex: 0 0 auto;\n  align-items: center;\n  gap: 1px;\n}\n\n.split-explorer-review-step {\n  padding: var(--size-2-1) var(--size-2-2);\n  color: var(--text-faint);\n  --icon-size: var(--icon-xs);\n  --icon-stroke: var(--icon-xs-stroke-width);\n}\n\n.split-explorer-review-row:hover .split-explorer-review-step,\n.split-explorer-review-row.has-focus .split-explorer-review-step {\n  color: var(--icon-color);\n}\n\n.split-explorer-review-step:hover {\n  color: var(--icon-color-hover);\n}\n\n.split-explorer-review-step > * {\n  pointer-events: none;\n}\n\n.split-explorer-review-more {\n  height: 1px;\n}\n\n.split-explorer-label[hidden],\n.split-explorer-label-icon[hidden],\n.split-explorer-empty[hidden],\n.split-explorer-status-head[hidden],\n.split-explorer-stats[hidden],\n.split-explorer-row[hidden],\n.split-explorer-switcher-wrap[hidden],\n.split-explorer-switcher[hidden],\n.split-explorer-actions[hidden],\n.split-explorer-pane-mark[hidden],\n.split-explorer-review-text[hidden],\n.split-explorer-review-steps[hidden] {\n  display: none;\n}\n";
 },
 "orbit-core/styles/timeline.css": (module, exports) => {
 module.exports = "body ol.orbit-ui-timeline {\n  --orbit-ui-entry-surface: var(--background-primary);\n  position: relative;\n  display: flex;\n  flex-direction: column;\n  gap: var(--orbit-ui-space-7, 16px);\n  min-width: 0;\n  margin: 0;\n  padding: 0;\n  list-style: none;\n}\n.workspace-split:is(.mod-left-split, .mod-right-split) ol.orbit-ui-timeline { --orbit-ui-entry-surface: var(--background-secondary); }\nol.orbit-ui-timeline::before {\n  content: \"\";\n  position: absolute;\n  inset-block: var(--orbit-ui-space-6, 12px);\n  inset-inline-start: calc(var(--orbit-ui-avatar) / 2 - .5px);\n  width: 1px;\n  background-color: var(--orbit-ui-border);\n  pointer-events: none;\n}\nol.orbit-ui-timeline > li.orbit-ui-entry {\n  position: relative;\n  display: grid;\n  grid-template-columns: var(--orbit-ui-avatar) minmax(0, 1fr);\n  column-gap: var(--orbit-ui-space-4, 8px);\n  align-items: start;\n  min-width: 0;\n  margin: 0;\n  padding: 0;\n  list-style: none;\n}\n.orbit-ui-entry-lead {\n  position: relative;\n  z-index: 1;\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  min-width: 0;\n  min-height: var(--orbit-ui-avatar-l, 24px);\n}\n.orbit-ui-entry-main { display: flex; flex-direction: column; gap: var(--orbit-ui-space-1, 2px); min-width: 0; }\n.orbit-ui-entry-head { display: flex; align-items: center; gap: var(--orbit-ui-space-3, 6px); min-width: 0; min-height: var(--orbit-ui-avatar-l, 24px); }\n.orbit-ui-entry-name {\n  flex: 0 1 auto;\n  min-width: 0;\n  overflow: hidden;\n  color: var(--text-normal);\n  font: var(--orbit-ui-weight-strong, 600) var(--orbit-ui-text-m, 13px) / 1.3 var(--font-interface);\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.orbit-ui-entry-name:empty { display: none; }\n.orbit-ui-meta.orbit-ui-entry-meta { flex: 0 1 auto; flex-wrap: nowrap; min-width: 0; overflow: hidden; white-space: nowrap; }\n.orbit-ui-entry-actions { display: inline-flex; flex: none; align-items: center; gap: var(--orbit-ui-space-1, 2px); margin-inline-start: auto; }\nbody li.orbit-ui-entry:is(:hover, :focus-within) .orbit-ui-entry-actions > .orbit-ui-action-bar[data-reveal=\"hover\"] { opacity: 1; }\n.orbit-ui-entry-body { min-width: 0; }\n.orbit-ui-entry-text { white-space: pre-wrap; }\nol.orbit-ui-timeline > li.orbit-ui-entry > .orbit-ui-mark-failed { grid-column: 2; padding-block-start: var(--orbit-ui-space-1, 2px); }\n.orbit-ui-entry-body > .orbit-ui-diff { margin-block: var(--orbit-ui-space-2, 4px); border: var(--orbit-ui-hairline); border-radius: var(--orbit-ui-radius-s); overflow: hidden; }\nol.orbit-ui-timeline > li.orbit-ui-entry.is-event { align-items: center; }\nol.orbit-ui-timeline > li.orbit-ui-entry.is-event > .orbit-ui-entry-lead { min-height: var(--orbit-ui-icon-m, 16px); }\nol.orbit-ui-timeline > li.orbit-ui-entry.is-event > .orbit-ui-entry-lead > * {\n  border-radius: 50%;\n  background-color: var(--orbit-ui-entry-surface);\n  box-shadow: 0 0 0 3px var(--orbit-ui-entry-surface);\n}\nli.orbit-ui-entry.is-event .orbit-ui-entry-head { min-height: var(--orbit-ui-icon-m, 16px); }\nli.orbit-ui-entry.is-event .orbit-ui-entry-name { color: var(--text-muted); font-weight: normal; font-size: var(--orbit-ui-text-s, 12px); white-space: normal; }\nli.orbit-ui-entry.is-event .orbit-ui-entry-body { color: var(--text-muted); font-size: var(--orbit-ui-text-s, 12px); }\n.orbit-ui-composer { display: flex; flex-direction: column; gap: var(--orbit-ui-space-3, 6px); min-width: 0; }\n.orbit-ui-composer-foot { display: flex; align-items: center; gap: var(--orbit-ui-space-4, 8px); min-width: 0; min-height: var(--orbit-ui-control); }\n.orbit-ui-composer-lead { display: inline-flex; flex: none; align-items: center; }\n.orbit-ui-composer-note { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--text-muted); font-size: var(--orbit-ui-text-s, 12px); text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-composer-spacer { flex: 1 1 auto; }\n.orbit-ui-composer-foot > .orbit-ui-btn-group, body .orbit-ui-composer-foot > button.orbit-ui-btn { flex: none; }\n:is(.orbit-ui-entry-lead, .orbit-ui-entry-main, .orbit-ui-entry-head, .orbit-ui-entry-actions, .orbit-ui-entry-body, .orbit-ui-composer, .orbit-ui-composer-foot, .orbit-ui-composer-lead)[hidden], .orbit-ui-meta.orbit-ui-entry-meta[hidden], ol.orbit-ui-timeline[hidden], ol.orbit-ui-timeline > li.orbit-ui-entry[hidden] { display: none; }\n";
@@ -2758,10 +2758,10 @@ module.exports = "body {\n  --orbit-ui-widget-min: 164px;\n  --orbit-ui-widget-r
 module.exports = ".orbit-ui-card-lead { display: inline-flex; flex: none; align-items: center; min-height: 20px; }\n.orbit-ui-card.mod-compact { padding: calc(var(--orbit-ui-space-4) - 1px); }\n.orbit-ui-card.mod-compact > .orbit-ui-card-header { gap: var(--orbit-ui-space-4); }\n.orbit-ui-card.mod-compact .orbit-ui-card-title { font-size: var(--orbit-ui-text-m); }\n.orbit-ui-card.mod-compact > .orbit-ui-card-body { margin-top: var(--orbit-ui-space-2); }\n.orbit-ui-card.is-toned[data-tone=\"accent\"] { --orbit-ui-card-bar: var(--interactive-accent); }\n.orbit-ui-card.is-toned[data-tone=\"gray\"] { --orbit-ui-card-bar: var(--text-faint); }\n.orbit-ui-card.is-toned[data-tone=\"blue\"] { --orbit-ui-card-bar: rgb(var(--color-blue-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"cyan\"] { --orbit-ui-card-bar: rgb(var(--color-cyan-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"green\"] { --orbit-ui-card-bar: rgb(var(--color-green-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"yellow\"] { --orbit-ui-card-bar: rgb(var(--color-yellow-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"orange\"] { --orbit-ui-card-bar: rgb(var(--color-orange-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"red\"] { --orbit-ui-card-bar: rgb(var(--color-red-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"purple\"] { --orbit-ui-card-bar: rgb(var(--color-purple-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"pink\"] { --orbit-ui-card-bar: rgb(var(--color-pink-rgb)); }\n.orbit-ui-card.is-toned[data-tone]::before {\n  content: \"\"; position: absolute; inset-block: var(--orbit-ui-space-5); inset-inline-start: -1px; width: 3px;\n  border-radius: 0 3px 3px 0; background-color: var(--orbit-ui-card-bar);\n}\n.orbit-ui-card.is-action { cursor: pointer; }\n.orbit-ui-card.is-action:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; }\n\n.modal.orbit-ui-modal .orbit-ui-dialog-title {\n  margin: 0; color: var(--text-normal); font: var(--orbit-ui-weight-title) var(--orbit-ui-text-2xl) / 1.3 var(--font-interface);\n  letter-spacing: -.01em; overflow-wrap: anywhere;\n}\n.modal.orbit-ui-modal.mod-narrow .orbit-ui-dialog-title { font-size: var(--orbit-ui-text-xl); }\n.modal.orbit-ui-modal .orbit-ui-dialog-lead { margin: 0; color: var(--text-muted); font-size: var(--orbit-ui-text-m); line-height: 1.5; }\n.orbit-ui-dialog-body { display: flex; flex-direction: column; min-width: 0; }\n.orbit-ui-dialog-status { margin-top: var(--orbit-ui-space-7); }\n.orbit-ui-dialog-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--orbit-ui-space-4); min-width: 0; }\n\n.orbit-ui-props > [hidden] { display: none; }\n.orbit-ui-field > .orbit-ui-field-help.is-error { color: var(--text-error); }\n.orbit-ui-field [aria-invalid=\"true\"]:not(:focus) { border-color: rgba(var(--color-red-rgb), .6); }\n.orbit-ui-form-grid.mod-columns { grid-template-columns: repeat(var(--orbit-ui-form-columns), minmax(0, 1fr)); }\n\n.orbit-ui-section-note {\n  min-width: 0; overflow: hidden; color: var(--text-muted); font: 400 var(--orbit-ui-meta-size) / 1.3 var(--font-interface);\n  text-overflow: ellipsis; white-space: nowrap;\n}\n.orbit-ui-section-body { min-width: 0; }\ndetails.orbit-ui-section.is-unfolding[open] > .orbit-ui-section-body { animation: orbit-ui-unfold var(--orbit-ui-fast) var(--orbit-ui-ease); }\n@keyframes orbit-ui-unfold { from { opacity: 0; transform: translateY(-4px); } }\n\n.orbit-ui-meta > .has-sep::after { content: \"\\2060\u00b7\"; margin-inline-start: var(--orbit-ui-space-4); color: var(--text-faint); font-style: normal; font-weight: 400; }\n.orbit-ui-meta > .has-sep.is-box { position: relative; margin-inline-end: calc(var(--orbit-ui-space-4) + var(--orbit-ui-meta-size) * .3); }\n.orbit-ui-meta > .has-sep.is-box::after {\n  position: absolute; top: 50%; inset-inline-start: 100%; transform: translateY(-50%);\n  font: 400 var(--orbit-ui-meta-size) / 1 var(--font-interface); letter-spacing: normal;\n}\n\n.orbit-ui-clamped { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }\n.orbit-ui-clamped > .orbit-ui-clamp { align-self: stretch; min-width: 0; }\n.orbit-ui-clamp.mod-lines { --orbit-ui-clamp-height: calc(var(--orbit-ui-clamp-lines) * 1lh); }\n.orbit-ui-clamp-ruler {\n  position: absolute; top: 0; inset-inline-start: 0; width: 0; height: var(--orbit-ui-clamp-height, 13.5em);\n  visibility: hidden; pointer-events: none;\n}\n\n.orbit-ui-list-wrap { display: flex; flex-direction: column; min-width: 0; }\n.orbit-ui-list-wrap > .orbit-ui-list-empty { padding-inline: 0; }\n.orbit-ui-list-error { margin: var(--orbit-ui-space-2) 0 0; color: var(--text-error); font-size: var(--orbit-ui-text-s); line-height: 1.4; }\n.orbit-ui-list-trail { display: inline-flex; flex: none; align-items: center; gap: var(--orbit-ui-space-1); }\n.orbit-ui-list .orbit-ui-list-grip:not(.is-placeholder) { touch-action: none; }\n.orbit-ui-list.is-sorting { cursor: grabbing; -webkit-user-select: none; user-select: none; }\n.orbit-ui-list > .orbit-ui-list-row.is-lifted {\n  position: relative; z-index: var(--orbit-ui-z-float); background-color: var(--orbit-ui-surface); box-shadow: var(--orbit-ui-elevation-2);\n  cursor: grabbing; will-change: transform;\n}\n.orbit-ui-list > .orbit-ui-drop-line { top: 0; will-change: transform; }\n.orbit-ui-list > .orbit-ui-drop-line[hidden] { display: none; }\n\n.orbit-ui-pane-bar { display: flex; flex: none; align-items: center; gap: var(--orbit-ui-space-2); min-width: 0; }\nbody .orbit-ui-pane-bar > button.orbit-ui-pane-header {\n  flex: 1 1 auto; justify-content: flex-start; width: auto; height: auto; min-width: 0; margin: 0;\n  padding: var(--orbit-ui-space-2) var(--orbit-ui-space-4) var(--orbit-ui-space-2) 0; border: 0; border-radius: var(--orbit-ui-radius-s);\n  background-color: transparent; box-shadow: none; color: var(--text-muted); font: 600 var(--orbit-ui-text-s) / 1.3 var(--font-interface);\n  letter-spacing: .02em; text-align: start; cursor: pointer; transition: color var(--orbit-ui-feedback) ease;\n}\nbody .orbit-ui-pane-bar > button.orbit-ui-pane-header:hover { background-color: transparent; color: var(--text-normal); }\nbody .orbit-ui-pane-bar > button.orbit-ui-pane-header:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -2px; box-shadow: none; }\nbody .orbit-ui-pane-bar > button.orbit-ui-pane-header[aria-disabled=\"true\"] { cursor: default; opacity: .55; }\nbody .orbit-ui-pane-bar > button.orbit-ui-pane-header[aria-disabled=\"true\"]:hover { color: var(--text-muted); }\n.orbit-ui-pane-header > .orbit-ui-pane-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-pane-actions { display: inline-flex; flex: none; align-items: center; gap: var(--orbit-ui-space-1); }\n.orbit-ui-pane-actions:empty { display: none; }\n.orbit-ui-panes > .orbit-ui-pane-divider:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -3px; }\n\n.orbit-ui-split { display: flex; min-width: 0; min-height: 0; height: 100%; }\n.orbit-ui-split-list { flex: none; width: var(--orbit-ui-split-width, 320px); min-width: 0; min-height: 0; overflow: auto; }\n.orbit-ui-split-detail { flex: 1 1 0; min-width: 0; min-height: 0; overflow: auto; }\n.orbit-ui-split-divider {\n  position: relative; z-index: var(--orbit-ui-z-sticky); flex: none; width: 9px; margin-inline: -4px; cursor: col-resize; touch-action: none;\n}\n.orbit-ui-split-divider::after {\n  content: \"\"; position: absolute; inset-block: 0; inset-inline-start: 4px; width: 1px; background-color: var(--orbit-ui-border);\n  transition: background-color var(--orbit-ui-feedback) ease;\n}\n.orbit-ui-split-divider:hover::after, .orbit-ui-split-divider.is-dragging::after { background-color: var(--interactive-accent); }\n.orbit-ui-split-divider:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -3px; }\n.orbit-ui-split.is-resizing { cursor: col-resize; -webkit-user-select: none; user-select: none; }\n.orbit-ui-split.is-resizing > :is(.orbit-ui-split-list, .orbit-ui-split-detail) { pointer-events: none; }\n.orbit-ui-split:not([data-mode=\"split\"]) > .orbit-ui-split-divider { display: none; }\n.orbit-ui-split[data-mode=\"list\"] > .orbit-ui-split-detail, .orbit-ui-split[data-mode=\"detail\"] > .orbit-ui-split-list { display: none; }\n.orbit-ui-split:is([data-mode=\"list\"], [data-mode=\"detail\"]) > :is(.orbit-ui-split-list, .orbit-ui-split-detail) { flex: 1 1 0; width: auto; }\n.orbit-ui-split.is-switching:is([data-mode=\"list\"], [data-mode=\"detail\"]) > :is(.orbit-ui-split-list, .orbit-ui-split-detail) {\n  animation: orbit-ui-crossfade var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\n@keyframes orbit-ui-crossfade { from { opacity: 0; } }\n\n:is(.orbit-ui-card-lead, .orbit-ui-dialog-body, .orbit-ui-dialog-actions, .orbit-ui-clamped, .orbit-ui-list-wrap, .orbit-ui-list-trail,\n  .orbit-ui-pane-bar, .orbit-ui-pane-actions, .orbit-ui-split)[hidden] { display: none; }\n\n@media (prefers-reduced-motion: reduce) {\n  details.orbit-ui-section.is-unfolding[open] > .orbit-ui-section-body,\n  .orbit-ui-split.is-switching:is([data-mode=\"list\"], [data-mode=\"detail\"]) > :is(.orbit-ui-split-list, .orbit-ui-split-detail) { animation: none; }\n  body .orbit-ui-pane-bar > button.orbit-ui-pane-header, .orbit-ui-split-divider::after { transition: none; }\n}\n";
 },
 "orbit-core/styles/collab-people.css": (module, exports) => {
-module.exports = ".orbit-person {\n  --orbit-person-hue: 215;\n  display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center;\n  width: 26px; height: 26px; min-width: 26px; padding: 0; border-radius: 50%;\n  border: 1px solid hsl(var(--orbit-person-hue) 45% 55% / 30%);\n  background: hsl(var(--orbit-person-hue) 55% 90%); color: hsl(var(--orbit-person-hue) 65% 24%);\n  box-shadow: none; font: 600 10px / 1 var(--font-interface); letter-spacing: .02em;\n  vertical-align: middle; user-select: none; text-decoration: none;\n}\n.theme-dark .orbit-person { background: hsl(var(--orbit-person-hue) 28% 26%); color: hsl(var(--orbit-person-hue) 65% 86%); }\nbutton.orbit-person { cursor: pointer; }\nbody button.orbit-person:hover { filter: brightness(1.08); box-shadow: 0 0 0 2px var(--background-modifier-border-hover); }\n.orbit-person:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 3px; }\n.orbit-person.is-selected { outline: 2px solid var(--interactive-accent); outline-offset: 3px; }\n.orbit-author-control { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-inline: 4px; }\n.orbit-author-chip { position: relative; display: inline-flex; align-items: center; }\n.orbit-author-remove {\n  display: inline-flex; align-items: center; justify-content: center;\n  width: 24px; height: 24px; min-width: 24px; padding: 0; margin-inline-start: -1px; border-radius: 50%; border: 1px solid transparent;\n  background: transparent; color: var(--text-faint); box-shadow: none; font: 600 14px / 1 var(--font-interface);\n  cursor: pointer; transition: color var(--orbit-ui-fast) ease;\n}\n.orbit-author-chip:hover .orbit-author-remove, .orbit-author-remove:focus-visible { color: var(--text-muted); }\n.orbit-author-remove:hover { color: var(--text-error); background: var(--background-modifier-hover); }\n.orbit-author-remove:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; }\n@media (prefers-reduced-motion: reduce) { .orbit-author-remove { transition: none; } }\n.orbit-author-control[hidden] { display: none !important; }\n.orbit-property-person .metadata-property-value > :not(.orbit-author-control) { display: none !important; }\n.orbit-property-person .metadata-property-value { min-height: 30px; }\n.orbit-mention .orbit-person-mention,\n.cm-content .orbit-mention-live {\n  display: inline; width: auto; height: auto; min-width: 0; padding: 0 6px;\n  border: 1px solid hsl(var(--orbit-person-hue) 45% 55% / 35%);\n  border-radius: 999px; vertical-align: baseline; line-height: inherit;\n  background: hsl(var(--orbit-person-hue) 60% 92%);\n  color: hsl(var(--orbit-person-hue) 65% 26%);\n  font: inherit; font-weight: 500; letter-spacing: normal;\n  white-space: normal; overflow-wrap: anywhere; box-decoration-break: clone; -webkit-box-decoration-break: clone;\n}\n.theme-dark .orbit-mention .orbit-person-mention,\n.theme-dark .cm-content .orbit-mention-live {\n  background: hsl(var(--orbit-person-hue) 30% 26%);\n  color: hsl(var(--orbit-person-hue) 70% 84%);\n}\n.orbit-mention .orbit-person-mention { user-select: text; }\n.cm-content .orbit-mention-pill { cursor: pointer; user-select: none; }\n.orbit-mention .orbit-person-mention:hover,\n.cm-content .orbit-mention-pill:hover { border-color: hsl(var(--orbit-person-hue) 55% 50% / 70%); filter: none; box-shadow: none; }\n.orbit-person-cjk { font-size: 12px; letter-spacing: 0; }\n.orbit-person:where(.orbit-person-large) { width: 40px; height: 40px; min-width: 40px; font-size: 15px; }\nbody .orbit-member-option { display: flex; align-items: center; gap: 10px; padding: 8px; }\n.orbit-member-option small { color: var(--text-muted); }\n\nbody .orbit-mention .orbit-person-mention.orbit-mention-all,\nbody .cm-content .orbit-mention-live.orbit-mention-all,\nbody .orbit-person.orbit-mention-all-avatar {\n  border-color: hsla(var(--interactive-accent-hsl), .45);\n  background: hsla(var(--interactive-accent-hsl), .15);\n  color: var(--text-accent);\n}\nbody .orbit-mention .orbit-person-mention.orbit-mention-all:hover,\nbody .cm-content .orbit-mention-pill.orbit-mention-all:hover { border-color: var(--interactive-accent); }\nbody .orbit-mention-all-avatar svg { width: 14px; height: 14px; }\nbody .orbit-ui-entry-lead > .orbit-person { width: var(--orbit-ui-avatar-l, 24px); height: var(--orbit-ui-avatar-l, 24px); min-width: var(--orbit-ui-avatar-l, 24px); font-size: calc(var(--orbit-ui-avatar-l, 24px) * .4); }\nbody .orbit-ui-entry-lead > .orbit-person.orbit-person-cjk { font-size: calc(var(--orbit-ui-avatar-l, 24px) * .44); }\nbody .orbit-ui-composer-lead > .orbit-person { width: var(--orbit-ui-avatar-m, 20px); height: var(--orbit-ui-avatar-m, 20px); min-width: var(--orbit-ui-avatar-m, 20px); font-size: calc(var(--orbit-ui-avatar-m, 20px) * .4); }\nbody .orbit-ui-composer-lead > .orbit-person.orbit-person-cjk { font-size: calc(var(--orbit-ui-avatar-m, 20px) * .475); }\nbody :is(.orbit-person, .orbit-author-chip, .orbit-author-remove, .orbit-mention .orbit-person-mention, .cm-content .orbit-mention-live, .orbit-member-option)[hidden] { display: none; }\n";
+module.exports = ".orbit-person {\n  --orbit-person-hue: 215;\n  display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center;\n  width: 26px; height: 26px; min-width: 26px; padding: 0; border-radius: 50%;\n  border: 1px solid hsl(var(--orbit-person-hue) 45% 55% / 30%);\n  background: hsl(var(--orbit-person-hue) 55% 90%); color: hsl(var(--orbit-person-hue) 65% 24%);\n  box-shadow: none; font: 600 10px / 1 var(--font-interface); letter-spacing: .02em;\n  vertical-align: middle; user-select: none; text-decoration: none;\n}\n.theme-dark .orbit-person { background: hsl(var(--orbit-person-hue) 28% 26%); color: hsl(var(--orbit-person-hue) 65% 86%); }\nbutton.orbit-person { cursor: pointer; }\nbody button.orbit-person:hover { filter: brightness(1.08); box-shadow: 0 0 0 2px var(--background-modifier-border-hover); }\n.orbit-person:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 3px; }\n.orbit-person.is-selected { outline: 2px solid var(--interactive-accent); outline-offset: 3px; }\n.orbit-author-control { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-inline: 4px; padding-block: 2px; }\n.orbit-author-chip { position: relative; display: inline-flex; align-items: center; }\n.orbit-author-chip.is-removable { margin-inline-end: 4px; }\nbody button.orbit-author-remove {\n  position: absolute; top: 50%; inset-inline-start: 14px; z-index: 1; display: block;\n  width: 24px; height: 24px; min-width: 24px; margin: -12px 0 0; padding: 0; border: 0; border-radius: 50%;\n  background: transparent; box-shadow: none; color: var(--text-muted); cursor: pointer;\n  opacity: 0; pointer-events: none; transition: opacity var(--orbit-ui-fast) ease;\n}\nbody button.orbit-author-remove::before {\n  content: \"\"; position: absolute; inset: 5px; border-radius: 50%;\n  background: var(--background-primary); box-shadow: 0 0 0 1px var(--background-modifier-border-hover);\n}\nbody button.orbit-author-remove > svg { position: absolute; inset: 7px; width: 10px; height: 10px; stroke-width: 2.5px; }\nbody .orbit-author-chip:hover > button.orbit-author-remove, body button.orbit-author-remove:focus-visible { opacity: 1; pointer-events: auto; }\nbody button.orbit-author-remove:hover { color: var(--text-normal); background: transparent; box-shadow: none; }\nbody button.orbit-author-remove:hover::before { box-shadow: 0 0 0 1px var(--background-modifier-border-focus); }\nbody button.orbit-author-remove:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -3px; box-shadow: none; }\n@media (hover: none) { body button.orbit-author-remove { opacity: 1; pointer-events: auto; } }\n@media (prefers-reduced-motion: reduce) { body button.orbit-author-remove { transition: none; } }\nbody button.orbit-person-add, body.theme-dark button.orbit-person-add {\n  border: 1px dashed var(--background-modifier-border-hover); background: transparent; box-shadow: none;\n  color: var(--text-muted); font-size: 15px; font-weight: 400;\n}\nbody button.orbit-person-add:hover { border-style: solid; border-color: var(--background-modifier-border-focus); background: var(--background-modifier-hover); color: var(--text-normal); box-shadow: none; filter: none; }\nbody .orbit-author-chip + button.orbit-person-add { margin-inline-start: 8px; }\nbody .orbit-author-chip.is-removable + button.orbit-person-add { margin-inline-start: 4px; }\n.orbit-author-control[hidden] { display: none !important; }\n.orbit-property-person .metadata-property-value > :not(.orbit-author-control) { display: none !important; }\n.orbit-property-person .metadata-property-value { min-height: 30px; }\n.orbit-mention .orbit-person-mention,\n.cm-content .orbit-mention-live {\n  display: inline; width: auto; height: auto; min-width: 0; padding: 0 6px;\n  border: 1px solid hsl(var(--orbit-person-hue) 45% 55% / 35%);\n  border-radius: 999px; vertical-align: baseline; line-height: inherit;\n  background: hsl(var(--orbit-person-hue) 60% 92%);\n  color: hsl(var(--orbit-person-hue) 65% 26%);\n  font: inherit; font-weight: 500; letter-spacing: normal;\n  white-space: normal; overflow-wrap: anywhere; box-decoration-break: clone; -webkit-box-decoration-break: clone;\n}\n.theme-dark .orbit-mention .orbit-person-mention,\n.theme-dark .cm-content .orbit-mention-live {\n  background: hsl(var(--orbit-person-hue) 30% 26%);\n  color: hsl(var(--orbit-person-hue) 70% 84%);\n}\n.orbit-mention .orbit-person-mention { user-select: text; }\n.cm-content .orbit-mention-pill { cursor: pointer; user-select: none; }\n.orbit-mention .orbit-person-mention:hover,\n.cm-content .orbit-mention-pill:hover { border-color: hsl(var(--orbit-person-hue) 55% 50% / 70%); filter: none; box-shadow: none; }\n.orbit-person-cjk { font-size: 12px; letter-spacing: 0; }\n.orbit-person:where(.orbit-person-large) { width: 40px; height: 40px; min-width: 40px; font-size: 15px; }\nbody .orbit-member-option { display: flex; align-items: center; gap: 10px; padding: 8px; }\n.orbit-member-option small { color: var(--text-muted); }\n\nbody .orbit-mention .orbit-person-mention.orbit-mention-all,\nbody .cm-content .orbit-mention-live.orbit-mention-all,\nbody .orbit-person.orbit-mention-all-avatar {\n  border-color: hsla(var(--interactive-accent-hsl), .45);\n  background: hsla(var(--interactive-accent-hsl), .15);\n  color: var(--text-accent);\n}\nbody .orbit-mention .orbit-person-mention.orbit-mention-all:hover,\nbody .cm-content .orbit-mention-pill.orbit-mention-all:hover { border-color: var(--interactive-accent); }\nbody .orbit-mention-all-avatar svg { width: 14px; height: 14px; }\nbody .orbit-ui-entry-lead > .orbit-person { width: var(--orbit-ui-avatar-l, 24px); height: var(--orbit-ui-avatar-l, 24px); min-width: var(--orbit-ui-avatar-l, 24px); font-size: calc(var(--orbit-ui-avatar-l, 24px) * .4); }\nbody .orbit-ui-entry-lead > .orbit-person.orbit-person-cjk { font-size: calc(var(--orbit-ui-avatar-l, 24px) * .44); }\nbody .orbit-ui-composer-lead > .orbit-person { width: var(--orbit-ui-avatar-m, 20px); height: var(--orbit-ui-avatar-m, 20px); min-width: var(--orbit-ui-avatar-m, 20px); font-size: calc(var(--orbit-ui-avatar-m, 20px) * .4); }\nbody .orbit-ui-composer-lead > .orbit-person.orbit-person-cjk { font-size: calc(var(--orbit-ui-avatar-m, 20px) * .475); }\nbody :is(.orbit-person, .orbit-author-chip, button.orbit-author-remove, .orbit-mention .orbit-person-mention, .cm-content .orbit-mention-live, .orbit-member-option)[hidden] { display: none; }\n";
 },
 "orbit-core/styles/controls.css": (module, exports) => {
-module.exports = "body :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon) { --orbit-ui-tone: var(--mono-rgb-100, 120, 120, 120); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"blue\"] { --orbit-ui-tone: var(--color-blue-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"cyan\"] { --orbit-ui-tone: var(--color-cyan-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"green\"] { --orbit-ui-tone: var(--color-green-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"yellow\"] { --orbit-ui-tone: var(--color-yellow-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"orange\"] { --orbit-ui-tone: var(--color-orange-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"red\"] { --orbit-ui-tone: var(--color-red-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"purple\"] { --orbit-ui-tone: var(--color-purple-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"pink\"] { --orbit-ui-tone: var(--color-pink-rgb); }\n\nbody .orbit-ui-chip {\n  --orbit-ui-chip-ink: color-mix(in srgb, rgb(var(--orbit-ui-tone)) 55%, var(--text-normal));\n  --orbit-ui-chip-edge: rgba(var(--orbit-ui-tone), .35);\n  display: inline-flex; flex: none; align-items: center; gap: var(--orbit-ui-space-2); box-sizing: border-box;\n  min-width: 0; max-width: 100%; height: 20px; padding: 0 var(--orbit-ui-space-4); border-radius: var(--orbit-ui-radius-pill);\n  background: rgba(var(--orbit-ui-tone), .12); color: var(--orbit-ui-chip-ink);\n  font: var(--orbit-ui-weight-strong) var(--orbit-ui-text-xs) / 1 var(--font-interface); white-space: nowrap; vertical-align: middle;\n}\nbody .orbit-ui-chip:is([data-tone=\"gray\"], :not([data-tone])) { background: var(--orbit-ui-hover); color: var(--text-muted); }\nbody .orbit-ui-chip[data-tone=\"accent\"] {\n  --orbit-ui-chip-ink: var(--text-accent); --orbit-ui-chip-edge: hsla(var(--interactive-accent-hsl), .35);\n  background: hsla(var(--interactive-accent-hsl), .14); color: var(--orbit-ui-chip-ink);\n}\nbody .orbit-ui-chip[data-tone=\"hex\"] { --orbit-ui-chip-edge: color-mix(in srgb, var(--orbit-ui-chip-ink) 22%, transparent); box-shadow: inset 0 0 0 1px var(--orbit-ui-chip-edge); }\nbody .orbit-ui-chip.mod-outline[data-tone] { background: transparent; box-shadow: inset 0 0 0 1px var(--orbit-ui-chip-edge); }\nbody .orbit-ui-chip.mod-small { height: 18px; padding: 0 var(--orbit-ui-space-3); font-size: 11px; font-weight: var(--orbit-ui-weight-medium); }\nbody .orbit-ui-chip-icon { display: inline-flex; flex: none; }\nbody .orbit-ui-chip .orbit-ui-chip-icon > svg { width: var(--orbit-ui-icon-xs); height: var(--orbit-ui-icon-xs); }\nbody .orbit-ui-chip-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }\nbody .orbit-ui-agent-tags { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--orbit-ui-space-2); min-width: 0; max-width: 100%; vertical-align: middle; }\n@supports (color: oklch(from red l c h)) {\n  body .orbit-ui-chip { --orbit-ui-chip-ink: oklch(from rgb(var(--orbit-ui-tone)) min(l, .47) c h); }\n  body.theme-dark .orbit-ui-chip { --orbit-ui-chip-ink: oklch(from rgb(var(--orbit-ui-tone)) max(l, .78) c h); }\n  body .orbit-ui-chip[data-tone=\"accent\"] { --orbit-ui-chip-ink: oklch(from hsl(var(--interactive-accent-hsl)) min(l, .47) c h); }\n  body.theme-dark .orbit-ui-chip[data-tone=\"accent\"] { --orbit-ui-chip-ink: oklch(from hsl(var(--interactive-accent-hsl)) max(l, .78) c h); }\n}\n\nbody .orbit-ui-dot { display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 50%; background: rgb(var(--orbit-ui-tone)); }\nbody .orbit-ui-dot:is([data-tone=\"accent\"], :not([data-tone])) { background: var(--interactive-accent); }\nbody .orbit-ui-dot[data-tone=\"gray\"] { background: var(--text-faint); }\n\nbody .orbit-ui-kind {\n  display: inline-flex; flex: none; align-items: center; justify-content: center;\n  width: var(--orbit-ui-icon-m); height: var(--orbit-ui-icon-m); color: rgb(var(--orbit-ui-tone));\n}\nbody .orbit-ui-kind > svg { width: 15px; height: 15px; }\nbody .orbit-ui-kind[data-tone=\"gray\"] { color: var(--text-muted); }\nbody .orbit-ui-kind[data-tone=\"accent\"] { color: var(--interactive-accent); }\nbody .orbit-ui-kind[data-tone=\"red\"] { color: var(--text-error); }\nbody .orbit-ui-rows.mod-compact .orbit-ui-kind { width: var(--orbit-ui-icon-s); height: var(--orbit-ui-icon-s); }\nbody .orbit-ui-rows.mod-compact .orbit-ui-kind > svg { width: 13px; height: 13px; }\n\nbody button.orbit-ui-btn.orbit-ui-menu-button { justify-content: flex-start; max-width: 100%; }\nbody button.orbit-ui-btn.orbit-ui-menu-button.is-placeholder > .orbit-ui-btn-label { color: var(--text-faint); }\nhtml body button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button { color: var(--text-normal); font-weight: var(--orbit-ui-weight-medium); }\nbody button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button > svg.orbit-ui-btn-trail { opacity: 0; transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease), opacity var(--orbit-ui-feedback) ease; }\nbody button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button:is(:hover, :focus-visible, [aria-expanded=\"true\"]):not(:disabled) > svg.orbit-ui-btn-trail { opacity: 1; }\nbody button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button:disabled { opacity: 1; color: var(--text-normal); cursor: default; }\nbody .orbit-ui-menu-button-icon { display: inline-flex; flex: none; align-items: center; justify-content: center; color: var(--text-muted); }\nbody .orbit-ui-menu-button-icon > svg { width: var(--orbit-ui-icon-s); height: var(--orbit-ui-icon-s); }\nbody :is(.orbit-ui-menu-button-icon, .orbit-ui-menu-option-icon)[data-tone]:not([data-tone=\"gray\"]) { color: rgb(var(--orbit-ui-tone)); }\nbody :is(.orbit-ui-menu-button-icon, .orbit-ui-menu-option-icon)[data-tone=\"accent\"] { color: var(--interactive-accent); }\n\nbody .orbit-ui-menu { --no-tooltip: true; gap: var(--orbit-ui-space-1); min-width: max(180px, var(--orbit-ui-menu-anchor-width, 0px)); }\nbody input.orbit-ui-menu-search {\n  box-sizing: border-box; width: 100%; height: var(--orbit-ui-control); margin: 0 0 var(--orbit-ui-space-1); padding: 0 var(--orbit-ui-space-4);\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-raised); box-shadow: none;\n  color: var(--text-normal); font: 400 var(--orbit-ui-text-m) / 1 var(--font-interface);\n  transition: border-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease;\n}\nbody input.orbit-ui-menu-search::placeholder { color: var(--text-faint); }\nbody input.orbit-ui-menu-search::-webkit-search-cancel-button { display: none; -webkit-appearance: none; }\nbody input.orbit-ui-menu-search:focus-visible { border-color: var(--orbit-ui-focus-color); outline: none; box-shadow: var(--orbit-ui-focus-ring); }\nbody .orbit-ui-menu-list { display: flex; flex-direction: column; max-height: 320px; overflow-y: auto; overscroll-behavior: contain; }\nbody .orbit-ui-menu-option {\n  display: flex; align-items: center; gap: var(--orbit-ui-space-4); box-sizing: border-box; min-width: 0; min-height: var(--orbit-ui-control-l);\n  padding: 0 var(--orbit-ui-space-4); border-radius: var(--orbit-ui-radius-s); color: var(--text-normal);\n  font: 400 var(--orbit-ui-text-m) / 1.3 var(--font-interface); cursor: pointer; user-select: none;\n  transition: background-color var(--orbit-ui-feedback) ease;\n}\nbody .orbit-ui-menu-option.is-active { background-color: var(--orbit-ui-hover); }\nbody .orbit-ui-menu-option:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring-inset); }\nbody .orbit-ui-menu-option[aria-disabled=\"true\"] { opacity: .5; cursor: not-allowed; }\nbody .orbit-ui-menu-option-icon { display: inline-flex; flex: none; align-items: center; justify-content: center; width: var(--orbit-ui-icon-m); color: var(--text-muted); }\nbody .orbit-ui-menu-option-icon > svg { width: var(--orbit-ui-icon-m); height: var(--orbit-ui-icon-m); }\nbody .orbit-ui-menu-option-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\nbody .orbit-ui-menu-option-hint { flex: none; color: var(--text-faint); font-size: var(--orbit-ui-text-s); font-variant-numeric: tabular-nums; }\nbody .orbit-ui-menu-option-check { display: inline-flex; flex: none; color: var(--text-accent); opacity: 0; }\nbody .orbit-ui-menu-option-check > svg { width: var(--orbit-ui-icon-m); height: var(--orbit-ui-icon-m); }\nbody .orbit-ui-menu-option[aria-selected=\"true\"] > .orbit-ui-menu-option-check { opacity: 1; }\nbody .orbit-ui-menu-empty { padding: var(--orbit-ui-space-4); color: var(--text-muted); font-size: var(--orbit-ui-text-s); }\n\nbody .orbit-ui-banner {\n  --orbit-ui-tone: var(--color-blue-rgb);\n  display: flex; align-items: flex-start; gap: var(--orbit-ui-space-4); box-sizing: border-box; min-width: 0;\n  padding: var(--orbit-ui-space-4) var(--orbit-ui-inset); border-radius: var(--orbit-ui-radius-s);\n  background: rgba(var(--orbit-ui-tone), .08); box-shadow: inset 3px 0 0 rgba(var(--orbit-ui-tone), .7);\n  color: var(--text-normal); font-size: var(--orbit-ui-text-m); line-height: 1.45;\n}\nbody .orbit-ui-banner[data-tone=\"warning\"] { --orbit-ui-tone: var(--color-orange-rgb); }\nbody .orbit-ui-banner[data-tone=\"error\"] { --orbit-ui-tone: var(--color-red-rgb); }\nbody .orbit-ui-banner[data-tone=\"success\"] { --orbit-ui-tone: var(--color-green-rgb); }\nbody .orbit-ui-banner-icon { display: inline-flex; flex: none; margin-top: 1px; color: rgb(var(--orbit-ui-tone)); }\nbody .orbit-ui-banner-icon > svg { width: var(--orbit-ui-icon-m); height: var(--orbit-ui-icon-m); }\nbody .orbit-ui-banner-body { display: flex; flex: 1 1 auto; flex-direction: column; gap: var(--orbit-ui-space-1); min-width: 0; overflow-wrap: anywhere; }\nbody .orbit-ui-banner-line + .orbit-ui-banner-line, body .orbit-ui-banner-fix { color: var(--text-muted); font-size: var(--orbit-ui-text-s); }\nbody .orbit-ui-banner-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--orbit-ui-space-3); padding-top: var(--orbit-ui-space-2); }\nbody .orbit-ui-banner > button.orbit-ui-icon-btn.orbit-ui-banner-close { margin: -3px -6px -3px 0; }\n\nbody .orbit-ui-error-state {\n  display: flex; flex-direction: column; align-items: center; gap: var(--orbit-ui-space-4); box-sizing: border-box; min-width: 0;\n  padding: var(--orbit-ui-space-9) var(--orbit-ui-space-6); color: var(--text-muted); font-size: var(--orbit-ui-text-m); line-height: 1.5; text-align: center;\n}\nbody .orbit-ui-error-state-icon { display: inline-flex; color: var(--text-error); }\nbody .orbit-ui-error-state-icon > svg { width: 22px; height: 22px; }\nbody .orbit-ui-error-state-title { margin: 0; color: var(--text-normal); font-weight: var(--orbit-ui-weight-strong); }\nbody .orbit-ui-error-state-text { max-width: 32em; margin: 0; overflow-wrap: anywhere; }\nbody div.orbit-ui-error-state > button.orbit-ui-btn { margin-top: var(--orbit-ui-space-2); }\nbody .orbit-ui-error-state-details { max-width: min(100%, 40em); color: var(--text-muted); font-size: var(--orbit-ui-text-s); text-align: start; }\nbody summary.orbit-ui-error-state-summary {\n  display: inline-flex; align-items: center; padding: 0 var(--orbit-ui-space-2); border-radius: var(--orbit-ui-radius-xs);\n  color: var(--text-muted); font-size: var(--orbit-ui-text-s); list-style: none; cursor: pointer;\n}\nbody summary.orbit-ui-error-state-summary::-webkit-details-marker { display: none; }\nbody summary.orbit-ui-error-state-summary::after {\n  content: \"\"; box-sizing: border-box; width: 5px; height: 5px; margin-inline-start: var(--orbit-ui-space-3);\n  border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-1px) rotate(45deg);\n  transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\nbody details[open] > summary.orbit-ui-error-state-summary::after { transform: translateY(1px) rotate(225deg); }\nbody summary.orbit-ui-error-state-summary:hover { color: var(--text-normal); }\nbody summary.orbit-ui-error-state-summary:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody .orbit-ui-error-state-trace { margin-top: var(--orbit-ui-space-2); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }\n\nbody button.orbit-ui-icon-btn.orbit-ui-freshness > .orbit-ui-freshness-dot {\n  position: absolute; top: 4px; inset-inline-start: 18px; width: 6px; height: 6px; border-radius: 50%;\n  background: var(--text-faint); box-shadow: 0 0 0 2px var(--orbit-ui-badge-ring, var(--background-primary)); opacity: 0; pointer-events: none;\n}\nbody button.orbit-ui-icon-btn.mod-small.orbit-ui-freshness > .orbit-ui-freshness-dot { top: 3px; inset-inline-start: 15px; }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness:is([data-state=\"stale\"], [data-state=\"offline\"], [data-state=\"limited\"], [data-state=\"error\"], [data-state=\"waiting\"]) > .orbit-ui-freshness-dot { opacity: 1; }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"stale\"] > .orbit-ui-freshness-dot { background: rgb(var(--color-yellow-rgb)); }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"limited\"] > .orbit-ui-freshness-dot { background: rgb(var(--color-orange-rgb)); }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"error\"] > .orbit-ui-freshness-dot { background: var(--text-error); }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"waiting\"] > .orbit-ui-freshness-dot { background: rgb(var(--color-blue-rgb)); }\nhtml body button.orbit-ui-icon-btn.mod-expand.orbit-ui-freshness[data-state=\"error\"] { color: var(--text-error); }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"loading\"] { cursor: progress; }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"loading\"] > svg { transform-origin: center; animation: orbit-ui-spin 700ms linear var(--orbit-ui-busy-delay) infinite; }\n\nbody button.orbit-ui-new-items {\n  display: inline-flex; flex: none; align-items: center; gap: var(--orbit-ui-space-2); box-sizing: border-box; min-width: 0; height: 20px;\n  margin: 0; padding: 0 var(--orbit-ui-space-3); border: 0; border-radius: var(--orbit-ui-radius-xs);\n  background: var(--orbit-ui-accent-soft); box-shadow: none; color: var(--orbit-ui-new-items-ink, var(--text-accent));\n  font: var(--orbit-ui-weight-strong) var(--orbit-ui-text-xs) / 1 var(--font-interface); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer;\n  transition: background-color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-new-items:hover { background: var(--orbit-ui-accent-soft-hover); }\nbody button.orbit-ui-new-items:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody .orbit-ui-new-items-icon { display: inline-flex; flex: none; }\nbody .orbit-ui-new-items-icon > svg { width: var(--orbit-ui-icon-xs); height: var(--orbit-ui-icon-xs); }\n@supports (color: oklch(from red l c h)) {\n  body button.orbit-ui-new-items { --orbit-ui-new-items-ink: oklch(from hsl(var(--interactive-accent-hsl)) min(l, .47) c h); }\n  body.theme-dark button.orbit-ui-new-items { --orbit-ui-new-items-ink: oklch(from hsl(var(--interactive-accent-hsl)) max(l, .78) c h); }\n}\n\nbody .orbit-ui-person-chip {\n  display: inline-flex; align-items: center; gap: var(--orbit-ui-space-3); box-sizing: border-box; min-width: 0; max-width: 100%;\n  color: var(--text-normal); font: var(--orbit-ui-weight-medium) var(--orbit-ui-text-m) / 1.2 var(--font-interface); vertical-align: middle;\n}\nbody .orbit-ui-person-chip:not(.mod-action) { min-height: var(--orbit-ui-control); }\nbody .orbit-ui-person-chip.mod-removable { height: var(--orbit-ui-control); padding: 0 var(--orbit-ui-space-1) 0 3px; border-radius: var(--orbit-ui-radius-pill); background: var(--orbit-ui-hover); font-weight: 400; }\nbody .orbit-ui-person-chip-avatar { display: inline-flex; flex: none; }\nbody .orbit-ui-person-chip .orbit-ui-person-chip-avatar > * { width: 22px; height: 22px; min-width: 22px; font-size: 9px; }\nbody .orbit-ui-person-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\nbody .orbit-ui-person-chip-note { flex: none; color: var(--text-muted); font-size: var(--orbit-ui-text-s); font-weight: 400; }\nhtml body button.orbit-ui-btn.mod-quiet.orbit-ui-person-chip-open { gap: var(--orbit-ui-space-3); max-width: 100%; padding-inline: var(--orbit-ui-space-2) var(--orbit-ui-space-4); color: var(--text-normal); }\n\nbody .orbit-ui-mark {\n  display: inline-flex; flex: none; align-items: center; gap: 3px; min-width: 0; color: inherit;\n  font-size: var(--orbit-ui-text-s); font-variant-numeric: tabular-nums; white-space: nowrap;\n}\nbody button.orbit-ui-mark {\n  height: 20px; margin: 0 -3px; padding: 0 3px; border: 0; border-radius: var(--orbit-ui-radius-xs); background: transparent; box-shadow: none;\n  font: inherit; font-size: var(--orbit-ui-text-s); cursor: pointer; transition: background-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-mark:hover { background: var(--orbit-ui-hover); color: var(--text-normal); }\nbody button.orbit-ui-mark:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }\nbody .orbit-ui-mark-icon { display: inline-flex; flex: none; }\nbody .orbit-ui-mark-icon > svg { width: 13px; height: 13px; }\nbody .orbit-ui-mark[data-tone=\"muted\"] { color: var(--text-muted); }\nbody .orbit-ui-mark[data-tone=\"accent\"] { color: var(--text-accent); }\nbody .orbit-ui-mark[data-tone=\"success\"] { color: rgb(var(--color-green-rgb)); }\nbody .orbit-ui-mark[data-tone=\"warning\"] { color: rgb(var(--color-orange-rgb)); }\nbody .orbit-ui-mark[data-tone=\"error\"] { color: var(--text-error); }\n\nbody .orbit-ui-action-bar { --no-tooltip: true; display: inline-flex; flex: none; align-items: center; gap: 1px; }\nbody .orbit-ui-action-bar > * { --no-tooltip: false; }\nbody .orbit-ui-action-bar[data-reveal=\"hover\"] { opacity: 0; transition: opacity var(--orbit-ui-fast) ease; }\nbody :is(:hover, :focus-within) > .orbit-ui-action-bar[data-reveal=\"hover\"], body .orbit-ui-action-bar[data-reveal=\"hover\"]:focus-within { opacity: 1; }\nbody .orbit-ui-action-host { position: relative; }\nbody .orbit-ui-action-bar.mod-float {\n  position: absolute; z-index: var(--orbit-ui-z-float); top: var(--orbit-ui-space-1); inset-inline-end: var(--orbit-ui-space-2); padding: var(--orbit-ui-space-1);\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-overlay-bg); box-shadow: var(--orbit-ui-elevation-2);\n}\n@media (hover: none) {\n  body .orbit-ui-action-bar[data-reveal=\"hover\"] { opacity: 1; }\n  body .orbit-ui-action-bar.mod-float { position: static; padding: 0; border-color: transparent; background: transparent; box-shadow: none; }\n}\n\nbody .orbit-ui-choices { --no-tooltip: true; display: flex; flex-direction: column; gap: var(--orbit-ui-space-3); min-width: 0; }\nbody button.orbit-ui-choice {\n  position: relative; display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: start; gap: var(--orbit-ui-space-5);\n  box-sizing: border-box; width: 100%; height: auto; min-width: 0; margin: 0; padding: var(--orbit-ui-space-4) var(--orbit-ui-space-6); overflow: hidden;\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;\n  color: var(--text-normal); font: 400 var(--orbit-ui-text-m) / 1.45 var(--font-interface); text-align: start; white-space: normal; cursor: pointer;\n  transition: border-color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-choice:hover:not(:disabled) { border-color: var(--orbit-ui-border-strong); background: var(--orbit-ui-hover); }\nbody button.orbit-ui-choice.is-selected { border-color: hsla(var(--interactive-accent-hsl), .6); background: hsla(var(--interactive-accent-hsl), .07); }\nbody button.orbit-ui-choice.is-selected:hover:not(:disabled) { border-color: var(--interactive-accent); background: hsla(var(--interactive-accent-hsl), .1); }\nbody button.orbit-ui-choice:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody button.orbit-ui-choice:disabled { opacity: 1; cursor: default; }\nbody button.orbit-ui-choice:disabled:not(.is-selected) { opacity: .6; }\nbody .orbit-ui-choice-mark {\n  box-sizing: border-box; width: 16px; height: 16px; margin-top: 1px; border: 1.5px solid var(--text-faint); border-radius: 50%; background: var(--orbit-ui-surface);\n  transition: border-color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease;\n}\nbody .orbit-ui-choices.mod-multiple .orbit-ui-choice-mark { border-radius: var(--orbit-ui-radius-xs); }\nbody .orbit-ui-choice.is-selected > .orbit-ui-choice-mark { border-color: var(--interactive-accent); background: var(--interactive-accent); box-shadow: inset 0 0 0 3px var(--orbit-ui-surface); }\nbody .orbit-ui-choices.mod-multiple .orbit-ui-choice.is-selected > .orbit-ui-choice-mark { box-shadow: inset 0 0 0 2px var(--orbit-ui-surface); }\nbody .orbit-ui-choice:disabled:not(.is-selected) > .orbit-ui-choice-mark { border-style: dashed; }\nbody .orbit-ui-choice-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }\nbody .orbit-ui-choice-title { color: var(--text-normal); font-weight: var(--orbit-ui-weight-medium); overflow-wrap: anywhere; }\nbody .orbit-ui-choice-help { color: var(--text-muted); font-size: var(--orbit-ui-text-s); line-height: 1.4; }\nbody .orbit-ui-choice-extra { display: inline-flex; align-items: center; align-self: center; gap: var(--orbit-ui-space-4); color: var(--text-muted); font-size: var(--orbit-ui-text-s); font-variant-numeric: tabular-nums; }\nbody .orbit-ui-choice-extra:empty { display: none; }\n\n@media (prefers-reduced-motion: reduce) {\n  body .orbit-ui-menu-option, body input.orbit-ui-menu-search, body button.orbit-ui-new-items, body button.orbit-ui-mark, body .orbit-ui-action-bar[data-reveal=\"hover\"],\n  body button.orbit-ui-choice, body .orbit-ui-choice-mark, body button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button > svg.orbit-ui-btn-trail,\n  body summary.orbit-ui-error-state-summary::after { transition: none; }\n  body button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"loading\"] > svg { animation-duration: 1.6s; }\n}\n\nbody :is(.orbit-ui-chip, .orbit-ui-dot, .orbit-ui-kind, .orbit-ui-menu-button-icon, .orbit-ui-menu, .orbit-ui-menu-list, .orbit-ui-menu-option, .orbit-ui-menu-option-icon,\n  .orbit-ui-menu-option-check, .orbit-ui-banner, .orbit-ui-banner-icon, .orbit-ui-banner-body, .orbit-ui-banner-actions, .orbit-ui-error-state, .orbit-ui-error-state-icon,\n  .orbit-ui-error-state-details, .orbit-ui-new-items-icon, .orbit-ui-person-chip, .orbit-ui-person-chip-avatar, .orbit-ui-mark, .orbit-ui-mark-icon, .orbit-ui-action-bar,\n  .orbit-ui-choices, .orbit-ui-choice-copy, .orbit-ui-choice-extra, .orbit-ui-chip-icon, .orbit-ui-agent-tags, button.orbit-ui-new-items, button.orbit-ui-choice, button.orbit-ui-mark, summary.orbit-ui-error-state-summary)[hidden] { display: none; }\n";
+module.exports = "body :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon) { --orbit-ui-tone: var(--mono-rgb-100, 120, 120, 120); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"blue\"] { --orbit-ui-tone: var(--color-blue-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"cyan\"] { --orbit-ui-tone: var(--color-cyan-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"green\"] { --orbit-ui-tone: var(--color-green-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"yellow\"] { --orbit-ui-tone: var(--color-yellow-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"orange\"] { --orbit-ui-tone: var(--color-orange-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"red\"] { --orbit-ui-tone: var(--color-red-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"purple\"] { --orbit-ui-tone: var(--color-purple-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"pink\"] { --orbit-ui-tone: var(--color-pink-rgb); }\n\nbody .orbit-ui-chip {\n  --orbit-ui-chip-ink: color-mix(in srgb, rgb(var(--orbit-ui-tone)) 55%, var(--text-normal));\n  --orbit-ui-chip-edge: rgba(var(--orbit-ui-tone), .35);\n  display: inline-flex; flex: none; align-items: center; gap: var(--orbit-ui-space-2); box-sizing: border-box;\n  min-width: 0; max-width: 100%; height: 20px; padding: 0 var(--orbit-ui-space-4); border-radius: var(--orbit-ui-radius-pill);\n  background: rgba(var(--orbit-ui-tone), .12); color: var(--orbit-ui-chip-ink);\n  font: var(--orbit-ui-weight-strong) var(--orbit-ui-text-xs) / 1 var(--font-interface); white-space: nowrap; vertical-align: middle;\n}\nbody .orbit-ui-chip:is([data-tone=\"gray\"], :not([data-tone])) { background: var(--orbit-ui-hover); color: var(--text-muted); }\nbody .orbit-ui-chip[data-tone=\"accent\"] {\n  --orbit-ui-chip-ink: var(--text-accent); --orbit-ui-chip-edge: hsla(var(--interactive-accent-hsl), .35);\n  background: hsla(var(--interactive-accent-hsl), .14); color: var(--orbit-ui-chip-ink);\n}\nbody .orbit-ui-chip[data-tone=\"hex\"] { --orbit-ui-chip-edge: color-mix(in srgb, var(--orbit-ui-chip-ink) 22%, transparent); box-shadow: inset 0 0 0 1px var(--orbit-ui-chip-edge); }\nbody .orbit-ui-chip.mod-outline[data-tone] { background: transparent; box-shadow: inset 0 0 0 1px var(--orbit-ui-chip-edge); }\nbody .orbit-ui-chip.mod-small { height: 18px; padding: 0 var(--orbit-ui-space-3); font-size: 11px; font-weight: var(--orbit-ui-weight-medium); }\nbody .orbit-ui-chip-icon { display: inline-flex; flex: none; }\nbody .orbit-ui-chip .orbit-ui-chip-icon > svg { width: var(--orbit-ui-icon-xs); height: var(--orbit-ui-icon-xs); }\nbody .orbit-ui-chip-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }\nbody .orbit-ui-agent-tags { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--orbit-ui-space-2); min-width: 0; max-width: 100%; vertical-align: middle; }\nbody :is(.orbit-ui-recipients, .orbit-ui-senders, .orbit-ui-participants) { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--orbit-ui-space-2); min-width: 0; max-width: 100%; vertical-align: middle; }\nbody .orbit-ui-recipients-arrow { flex: none; color: var(--text-faint); }\nbody .orbit-ui-recipients-more { flex: none; color: var(--text-faint); white-space: nowrap; }\nbody :where(.orbit-ui-agent-tags, .orbit-ui-recipients, .orbit-ui-senders, .orbit-ui-participants) .orbit-ui-chip { flex-shrink: 1; }\n@supports (color: oklch(from red l c h)) {\n  body .orbit-ui-chip { --orbit-ui-chip-ink: oklch(from rgb(var(--orbit-ui-tone)) min(l, .47) c h); }\n  body.theme-dark .orbit-ui-chip { --orbit-ui-chip-ink: oklch(from rgb(var(--orbit-ui-tone)) max(l, .78) c h); }\n  body .orbit-ui-chip[data-tone=\"accent\"] { --orbit-ui-chip-ink: oklch(from hsl(var(--interactive-accent-hsl)) min(l, .47) c h); }\n  body.theme-dark .orbit-ui-chip[data-tone=\"accent\"] { --orbit-ui-chip-ink: oklch(from hsl(var(--interactive-accent-hsl)) max(l, .78) c h); }\n}\n\nbody .orbit-ui-dot { display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 50%; background: rgb(var(--orbit-ui-tone)); }\nbody .orbit-ui-dot:is([data-tone=\"accent\"], :not([data-tone])) { background: var(--interactive-accent); }\nbody .orbit-ui-dot[data-tone=\"gray\"] { background: var(--text-faint); }\n\nbody .orbit-ui-kind {\n  display: inline-flex; flex: none; align-items: center; justify-content: center;\n  width: var(--orbit-ui-icon-m); height: var(--orbit-ui-icon-m); color: rgb(var(--orbit-ui-tone));\n}\nbody .orbit-ui-kind > svg { width: 15px; height: 15px; }\nbody .orbit-ui-kind[data-tone=\"gray\"] { color: var(--text-muted); }\nbody .orbit-ui-kind[data-tone=\"accent\"] { color: var(--interactive-accent); }\nbody .orbit-ui-kind[data-tone=\"red\"] { color: var(--text-error); }\nbody .orbit-ui-rows.mod-compact .orbit-ui-kind { width: var(--orbit-ui-icon-s); height: var(--orbit-ui-icon-s); }\nbody .orbit-ui-rows.mod-compact .orbit-ui-kind > svg { width: 13px; height: 13px; }\n\nbody button.orbit-ui-btn.orbit-ui-menu-button { justify-content: flex-start; max-width: 100%; }\nbody button.orbit-ui-btn.orbit-ui-menu-button.is-placeholder > .orbit-ui-btn-label { color: var(--text-faint); }\nhtml body button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button { color: var(--text-normal); font-weight: var(--orbit-ui-weight-medium); }\nbody button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button > svg.orbit-ui-btn-trail { opacity: 0; transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease), opacity var(--orbit-ui-feedback) ease; }\nbody button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button:is(:hover, :focus-visible, [aria-expanded=\"true\"]):not(:disabled) > svg.orbit-ui-btn-trail { opacity: 1; }\nbody button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button:disabled { opacity: 1; color: var(--text-normal); cursor: default; }\nbody .orbit-ui-menu-button-icon { display: inline-flex; flex: none; align-items: center; justify-content: center; color: var(--text-muted); }\nbody .orbit-ui-menu-button-icon > svg { width: var(--orbit-ui-icon-s); height: var(--orbit-ui-icon-s); }\nbody :is(.orbit-ui-menu-button-icon, .orbit-ui-menu-option-icon)[data-tone]:not([data-tone=\"gray\"]) { color: rgb(var(--orbit-ui-tone)); }\nbody :is(.orbit-ui-menu-button-icon, .orbit-ui-menu-option-icon)[data-tone=\"accent\"] { color: var(--interactive-accent); }\n\nbody .orbit-ui-menu { --no-tooltip: true; gap: var(--orbit-ui-space-1); min-width: max(180px, var(--orbit-ui-menu-anchor-width, 0px)); }\nbody input.orbit-ui-menu-search {\n  box-sizing: border-box; width: 100%; height: var(--orbit-ui-control); margin: 0 0 var(--orbit-ui-space-1); padding: 0 var(--orbit-ui-space-4);\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-raised); box-shadow: none;\n  color: var(--text-normal); font: 400 var(--orbit-ui-text-m) / 1 var(--font-interface);\n  transition: border-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease;\n}\nbody input.orbit-ui-menu-search::placeholder { color: var(--text-faint); }\nbody input.orbit-ui-menu-search::-webkit-search-cancel-button { display: none; -webkit-appearance: none; }\nbody input.orbit-ui-menu-search:focus-visible { border-color: var(--orbit-ui-focus-color); outline: none; box-shadow: var(--orbit-ui-focus-ring); }\nbody .orbit-ui-menu-list { display: flex; flex-direction: column; max-height: 320px; overflow-y: auto; overscroll-behavior: contain; }\nbody .orbit-ui-menu-option {\n  display: flex; align-items: center; gap: var(--orbit-ui-space-4); box-sizing: border-box; min-width: 0; min-height: var(--orbit-ui-control-l);\n  padding: 0 var(--orbit-ui-space-4); border-radius: var(--orbit-ui-radius-s); color: var(--text-normal);\n  font: 400 var(--orbit-ui-text-m) / 1.3 var(--font-interface); cursor: pointer; user-select: none;\n  transition: background-color var(--orbit-ui-feedback) ease;\n}\nbody .orbit-ui-menu-option.is-active { background-color: var(--orbit-ui-hover); }\nbody .orbit-ui-menu-option:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring-inset); }\nbody .orbit-ui-menu-option[aria-disabled=\"true\"] { opacity: .5; cursor: not-allowed; }\nbody .orbit-ui-menu-option-icon { display: inline-flex; flex: none; align-items: center; justify-content: center; width: var(--orbit-ui-icon-m); color: var(--text-muted); }\nbody .orbit-ui-menu-option-icon > svg { width: var(--orbit-ui-icon-m); height: var(--orbit-ui-icon-m); }\nbody .orbit-ui-menu-option-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\nbody .orbit-ui-menu-option-hint { flex: none; color: var(--text-faint); font-size: var(--orbit-ui-text-s); font-variant-numeric: tabular-nums; }\nbody .orbit-ui-menu-option-check { display: inline-flex; flex: none; color: var(--text-accent); opacity: 0; }\nbody .orbit-ui-menu-option-check > svg { width: var(--orbit-ui-icon-m); height: var(--orbit-ui-icon-m); }\nbody .orbit-ui-menu-option[aria-selected=\"true\"] > .orbit-ui-menu-option-check { opacity: 1; }\nbody .orbit-ui-menu-empty { padding: var(--orbit-ui-space-4); color: var(--text-muted); font-size: var(--orbit-ui-text-s); }\n\nbody .orbit-ui-banner {\n  --orbit-ui-tone: var(--color-blue-rgb);\n  display: flex; align-items: flex-start; gap: var(--orbit-ui-space-4); box-sizing: border-box; min-width: 0;\n  padding: var(--orbit-ui-space-4) var(--orbit-ui-inset); border-radius: var(--orbit-ui-radius-s);\n  background: rgba(var(--orbit-ui-tone), .08); box-shadow: inset 3px 0 0 rgba(var(--orbit-ui-tone), .7);\n  color: var(--text-normal); font-size: var(--orbit-ui-text-m); line-height: 1.45;\n}\nbody .orbit-ui-banner[data-tone=\"warning\"] { --orbit-ui-tone: var(--color-orange-rgb); }\nbody .orbit-ui-banner[data-tone=\"error\"] { --orbit-ui-tone: var(--color-red-rgb); }\nbody .orbit-ui-banner[data-tone=\"success\"] { --orbit-ui-tone: var(--color-green-rgb); }\nbody .orbit-ui-banner-icon { display: inline-flex; flex: none; margin-top: 1px; color: rgb(var(--orbit-ui-tone)); }\nbody .orbit-ui-banner-icon > svg { width: var(--orbit-ui-icon-m); height: var(--orbit-ui-icon-m); }\nbody .orbit-ui-banner-body { display: flex; flex: 1 1 auto; flex-direction: column; gap: var(--orbit-ui-space-1); min-width: 0; overflow-wrap: anywhere; }\nbody .orbit-ui-banner-line + .orbit-ui-banner-line, body .orbit-ui-banner-fix { color: var(--text-muted); font-size: var(--orbit-ui-text-s); }\nbody .orbit-ui-banner-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--orbit-ui-space-3); padding-top: var(--orbit-ui-space-2); }\nbody .orbit-ui-banner > button.orbit-ui-icon-btn.orbit-ui-banner-close { margin: -3px -6px -3px 0; }\n\nbody .orbit-ui-error-state {\n  display: flex; flex-direction: column; align-items: center; gap: var(--orbit-ui-space-4); box-sizing: border-box; min-width: 0;\n  padding: var(--orbit-ui-space-9) var(--orbit-ui-space-6); color: var(--text-muted); font-size: var(--orbit-ui-text-m); line-height: 1.5; text-align: center;\n}\nbody .orbit-ui-error-state-icon { display: inline-flex; color: var(--text-error); }\nbody .orbit-ui-error-state-icon > svg { width: 22px; height: 22px; }\nbody .orbit-ui-error-state-title { margin: 0; color: var(--text-normal); font-weight: var(--orbit-ui-weight-strong); }\nbody .orbit-ui-error-state-text { max-width: 32em; margin: 0; overflow-wrap: anywhere; }\nbody div.orbit-ui-error-state > button.orbit-ui-btn { margin-top: var(--orbit-ui-space-2); }\nbody .orbit-ui-error-state-details { max-width: min(100%, 40em); color: var(--text-muted); font-size: var(--orbit-ui-text-s); text-align: start; }\nbody summary.orbit-ui-error-state-summary {\n  display: inline-flex; align-items: center; padding: 0 var(--orbit-ui-space-2); border-radius: var(--orbit-ui-radius-xs);\n  color: var(--text-muted); font-size: var(--orbit-ui-text-s); list-style: none; cursor: pointer;\n}\nbody summary.orbit-ui-error-state-summary::-webkit-details-marker { display: none; }\nbody summary.orbit-ui-error-state-summary::after {\n  content: \"\"; box-sizing: border-box; width: 5px; height: 5px; margin-inline-start: var(--orbit-ui-space-3);\n  border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-1px) rotate(45deg);\n  transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\nbody details[open] > summary.orbit-ui-error-state-summary::after { transform: translateY(1px) rotate(225deg); }\nbody summary.orbit-ui-error-state-summary:hover { color: var(--text-normal); }\nbody summary.orbit-ui-error-state-summary:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody .orbit-ui-error-state-trace { margin-top: var(--orbit-ui-space-2); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }\n\nbody button.orbit-ui-icon-btn.orbit-ui-freshness > .orbit-ui-freshness-dot {\n  position: absolute; top: 4px; inset-inline-start: 18px; width: 6px; height: 6px; border-radius: 50%;\n  background: var(--text-faint); box-shadow: 0 0 0 2px var(--orbit-ui-badge-ring, var(--background-primary)); opacity: 0; pointer-events: none;\n}\nbody button.orbit-ui-icon-btn.mod-small.orbit-ui-freshness > .orbit-ui-freshness-dot { top: 3px; inset-inline-start: 15px; }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness:is([data-state=\"stale\"], [data-state=\"offline\"], [data-state=\"limited\"], [data-state=\"error\"], [data-state=\"waiting\"]) > .orbit-ui-freshness-dot { opacity: 1; }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"stale\"] > .orbit-ui-freshness-dot { background: rgb(var(--color-yellow-rgb)); }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"limited\"] > .orbit-ui-freshness-dot { background: rgb(var(--color-orange-rgb)); }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"error\"] > .orbit-ui-freshness-dot { background: var(--text-error); }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"waiting\"] > .orbit-ui-freshness-dot { background: rgb(var(--color-blue-rgb)); }\nhtml body button.orbit-ui-icon-btn.mod-expand.orbit-ui-freshness[data-state=\"error\"] { color: var(--text-error); }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"loading\"] { cursor: progress; }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"loading\"] > svg { transform-origin: center; animation: orbit-ui-spin 700ms linear var(--orbit-ui-busy-delay) infinite; }\n\nbody button.orbit-ui-new-items {\n  display: inline-flex; flex: none; align-items: center; gap: var(--orbit-ui-space-2); box-sizing: border-box; min-width: 0; height: 20px;\n  margin: 0; padding: 0 var(--orbit-ui-space-3); border: 0; border-radius: var(--orbit-ui-radius-xs);\n  background: var(--orbit-ui-accent-soft); box-shadow: none; color: var(--orbit-ui-new-items-ink, var(--text-accent));\n  font: var(--orbit-ui-weight-strong) var(--orbit-ui-text-xs) / 1 var(--font-interface); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer;\n  transition: background-color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-new-items:hover { background: var(--orbit-ui-accent-soft-hover); }\nbody button.orbit-ui-new-items:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody .orbit-ui-new-items-icon { display: inline-flex; flex: none; }\nbody .orbit-ui-new-items-icon > svg { width: var(--orbit-ui-icon-xs); height: var(--orbit-ui-icon-xs); }\n@supports (color: oklch(from red l c h)) {\n  body button.orbit-ui-new-items { --orbit-ui-new-items-ink: oklch(from hsl(var(--interactive-accent-hsl)) min(l, .47) c h); }\n  body.theme-dark button.orbit-ui-new-items { --orbit-ui-new-items-ink: oklch(from hsl(var(--interactive-accent-hsl)) max(l, .78) c h); }\n}\n\nbody .orbit-ui-person-chip {\n  display: inline-flex; align-items: center; gap: var(--orbit-ui-space-3); box-sizing: border-box; min-width: 0; max-width: 100%;\n  color: var(--text-normal); font: var(--orbit-ui-weight-medium) var(--orbit-ui-text-m) / 1.2 var(--font-interface); vertical-align: middle;\n}\nbody .orbit-ui-person-chip:not(.mod-action) { min-height: var(--orbit-ui-control); }\nbody .orbit-ui-person-chip.mod-removable { height: var(--orbit-ui-control); padding: 0 var(--orbit-ui-space-1) 0 3px; border-radius: var(--orbit-ui-radius-pill); background: var(--orbit-ui-hover); font-weight: 400; }\nbody .orbit-ui-person-chip-avatar { display: inline-flex; flex: none; }\nbody .orbit-ui-person-chip .orbit-ui-person-chip-avatar > * { width: 22px; height: 22px; min-width: 22px; font-size: 9px; }\nbody .orbit-ui-person-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\nbody .orbit-ui-person-chip-note { flex: none; color: var(--text-muted); font-size: var(--orbit-ui-text-s); font-weight: 400; }\nhtml body button.orbit-ui-btn.mod-quiet.orbit-ui-person-chip-open { gap: var(--orbit-ui-space-3); max-width: 100%; padding-inline: var(--orbit-ui-space-2) var(--orbit-ui-space-4); color: var(--text-normal); }\n\nbody .orbit-ui-mark {\n  display: inline-flex; flex: none; align-items: center; gap: 3px; min-width: 0; color: inherit;\n  font-size: var(--orbit-ui-text-s); font-variant-numeric: tabular-nums; white-space: nowrap;\n}\nbody button.orbit-ui-mark {\n  height: 20px; margin: 0 -3px; padding: 0 3px; border: 0; border-radius: var(--orbit-ui-radius-xs); background: transparent; box-shadow: none;\n  font: inherit; font-size: var(--orbit-ui-text-s); cursor: pointer; transition: background-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-mark:hover { background: var(--orbit-ui-hover); color: var(--text-normal); }\nbody button.orbit-ui-mark:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }\nbody .orbit-ui-mark-icon { display: inline-flex; flex: none; }\nbody .orbit-ui-mark-icon > svg { width: 13px; height: 13px; }\nbody .orbit-ui-mark[data-tone=\"muted\"] { color: var(--text-muted); }\nbody .orbit-ui-mark[data-tone=\"accent\"] { color: var(--text-accent); }\nbody .orbit-ui-mark[data-tone=\"success\"] { color: rgb(var(--color-green-rgb)); }\nbody .orbit-ui-mark[data-tone=\"warning\"] { color: rgb(var(--color-orange-rgb)); }\nbody .orbit-ui-mark[data-tone=\"error\"] { color: var(--text-error); }\n\nbody .orbit-ui-action-bar { --no-tooltip: true; display: inline-flex; flex: none; align-items: center; gap: 1px; }\nbody .orbit-ui-action-bar > * { --no-tooltip: false; }\nbody .orbit-ui-action-bar[data-reveal=\"hover\"] { opacity: 0; transition: opacity var(--orbit-ui-fast) ease; }\nbody :is(:hover, :focus-within) > .orbit-ui-action-bar[data-reveal=\"hover\"], body .orbit-ui-action-bar[data-reveal=\"hover\"]:focus-within { opacity: 1; }\nbody .orbit-ui-action-host { position: relative; }\nbody .orbit-ui-action-bar.mod-float {\n  position: absolute; z-index: var(--orbit-ui-z-float); top: var(--orbit-ui-space-1); inset-inline-end: var(--orbit-ui-space-2); padding: var(--orbit-ui-space-1);\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-overlay-bg); box-shadow: var(--orbit-ui-elevation-2);\n}\n@media (hover: none) {\n  body .orbit-ui-action-bar[data-reveal=\"hover\"] { opacity: 1; }\n  body .orbit-ui-action-bar.mod-float { position: static; padding: 0; border-color: transparent; background: transparent; box-shadow: none; }\n}\n\nbody .orbit-ui-choices { --no-tooltip: true; display: flex; flex-direction: column; gap: var(--orbit-ui-space-3); min-width: 0; }\nbody button.orbit-ui-choice {\n  position: relative; display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: start; gap: var(--orbit-ui-space-5);\n  box-sizing: border-box; width: 100%; height: auto; min-width: 0; margin: 0; padding: var(--orbit-ui-space-4) var(--orbit-ui-space-6); overflow: hidden;\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;\n  color: var(--text-normal); font: 400 var(--orbit-ui-text-m) / 1.45 var(--font-interface); text-align: start; white-space: normal; cursor: pointer;\n  transition: border-color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-choice:hover:not(:disabled) { border-color: var(--orbit-ui-border-strong); background: var(--orbit-ui-hover); }\nbody button.orbit-ui-choice.is-selected { border-color: hsla(var(--interactive-accent-hsl), .6); background: hsla(var(--interactive-accent-hsl), .07); }\nbody button.orbit-ui-choice.is-selected:hover:not(:disabled) { border-color: var(--interactive-accent); background: hsla(var(--interactive-accent-hsl), .1); }\nbody button.orbit-ui-choice:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody button.orbit-ui-choice:disabled { opacity: 1; cursor: default; }\nbody button.orbit-ui-choice:disabled:not(.is-selected) { opacity: .6; }\nbody .orbit-ui-choice-mark {\n  box-sizing: border-box; width: 16px; height: 16px; margin-top: 1px; border: 1.5px solid var(--text-faint); border-radius: 50%; background: var(--orbit-ui-surface);\n  transition: border-color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease;\n}\nbody .orbit-ui-choices.mod-multiple .orbit-ui-choice-mark { border-radius: var(--orbit-ui-radius-xs); }\nbody .orbit-ui-choice.is-selected > .orbit-ui-choice-mark { border-color: var(--interactive-accent); background: var(--interactive-accent); box-shadow: inset 0 0 0 3px var(--orbit-ui-surface); }\nbody .orbit-ui-choices.mod-multiple .orbit-ui-choice.is-selected > .orbit-ui-choice-mark { box-shadow: inset 0 0 0 2px var(--orbit-ui-surface); }\nbody .orbit-ui-choice:disabled:not(.is-selected) > .orbit-ui-choice-mark { border-style: dashed; }\nbody .orbit-ui-choice-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }\nbody .orbit-ui-choice-title { color: var(--text-normal); font-weight: var(--orbit-ui-weight-medium); overflow-wrap: anywhere; }\nbody .orbit-ui-choice-help { color: var(--text-muted); font-size: var(--orbit-ui-text-s); line-height: 1.4; }\nbody .orbit-ui-choice-extra { display: inline-flex; align-items: center; align-self: center; gap: var(--orbit-ui-space-4); color: var(--text-muted); font-size: var(--orbit-ui-text-s); font-variant-numeric: tabular-nums; }\nbody .orbit-ui-choice-extra:empty { display: none; }\n\n@media (prefers-reduced-motion: reduce) {\n  body .orbit-ui-menu-option, body input.orbit-ui-menu-search, body button.orbit-ui-new-items, body button.orbit-ui-mark, body .orbit-ui-action-bar[data-reveal=\"hover\"],\n  body button.orbit-ui-choice, body .orbit-ui-choice-mark, body button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button > svg.orbit-ui-btn-trail,\n  body summary.orbit-ui-error-state-summary::after { transition: none; }\n  body button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"loading\"] > svg { animation-duration: 1.6s; }\n}\n\nbody :is(.orbit-ui-chip, .orbit-ui-dot, .orbit-ui-kind, .orbit-ui-menu-button-icon, .orbit-ui-menu, .orbit-ui-menu-list, .orbit-ui-menu-option, .orbit-ui-menu-option-icon,\n  .orbit-ui-menu-option-check, .orbit-ui-banner, .orbit-ui-banner-icon, .orbit-ui-banner-body, .orbit-ui-banner-actions, .orbit-ui-error-state, .orbit-ui-error-state-icon,\n  .orbit-ui-error-state-details, .orbit-ui-new-items-icon, .orbit-ui-person-chip, .orbit-ui-person-chip-avatar, .orbit-ui-mark, .orbit-ui-mark-icon, .orbit-ui-action-bar,\n  .orbit-ui-choices, .orbit-ui-choice-copy, .orbit-ui-choice-extra, .orbit-ui-chip-icon, .orbit-ui-agent-tags, .orbit-ui-recipients, .orbit-ui-senders, .orbit-ui-participants, button.orbit-ui-new-items, button.orbit-ui-choice, button.orbit-ui-mark, summary.orbit-ui-error-state-summary)[hidden] { display: none; }\n";
 },
 "orbit-core/styles/overlay.css": (module, exports) => {
 module.exports = ".orbit-ui-overlay {\n  position: fixed;\n  z-index: var(--orbit-ui-z-overlay, var(--layer-menu, 65));\n  display: flex;\n  flex-direction: column;\n  box-sizing: border-box;\n  min-width: 180px;\n  max-width: calc(100vw - 16px);\n  max-height: calc(100vh - 16px);\n  padding: var(--orbit-ui-space-2, 4px);\n  overflow-y: auto;\n  overscroll-behavior: contain;\n  border: 1px solid var(--orbit-ui-border, var(--background-modifier-border));\n  border-radius: var(--orbit-ui-radius-m, 10px);\n  background-color: var(--orbit-ui-overlay-bg, var(--orbit-ui-pop-bg, var(--background-primary)));\n  box-shadow: var(--orbit-ui-elevation-3, var(--orbit-ui-shadow-pop));\n  color: var(--text-normal);\n  font: 400 var(--orbit-ui-text-m, 13px) / 1.4 var(--font-interface);\n  text-align: start;\n  transition: opacity var(--orbit-ui-fast) var(--orbit-ui-ease), transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\n.orbit-ui-overlay:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -2px; }\n.orbit-ui-overlay[data-kind=\"tooltip\"] {\n  z-index: var(--orbit-ui-z-tooltip, var(--layer-tooltip, 70));\n  min-width: 0;\n  max-width: 280px;\n  padding: var(--orbit-ui-space-2, 4px) var(--orbit-ui-space-4, 8px);\n  border-radius: var(--orbit-ui-radius-s, 6px);\n  font-size: var(--orbit-ui-text-s, 12px);\n  line-height: 1.3;\n  pointer-events: none;\n}\n.orbit-ui-overlay.orbit-ui-confirm {\n  gap: var(--orbit-ui-space-4, 8px);\n  min-width: 220px;\n  max-width: min(320px, calc(100vw - 16px));\n  padding: var(--orbit-ui-space-6, 12px);\n}\n.orbit-ui-confirm-title { color: var(--text-normal); font-weight: var(--orbit-ui-weight-strong, 600); }\n.orbit-ui-confirm-text { color: var(--text-muted); font-size: var(--orbit-ui-text-s, 12px); line-height: 1.45; }\n.orbit-ui-confirm-actions {\n  display: flex;\n  justify-content: flex-end;\n  gap: var(--orbit-ui-space-4, 8px);\n  margin-top: var(--orbit-ui-space-2, 4px);\n}\n.orbit-ui-toasts {\n  position: fixed;\n  inset-inline-end: var(--orbit-ui-space-7, 16px);\n  inset-block-end: var(--orbit-ui-space-10, 32px);\n  z-index: var(--layer-notice, 60);\n  display: flex;\n  flex-direction: column;\n  align-items: flex-end;\n  gap: var(--orbit-ui-space-4, 8px);\n  max-width: min(360px, calc(100vw - 32px));\n  pointer-events: none;\n}\n.orbit-ui-toast {\n  display: flex;\n  align-items: center;\n  gap: var(--orbit-ui-space-4, 8px);\n  box-sizing: border-box;\n  max-width: 100%;\n  min-height: var(--orbit-ui-control-l, 32px);\n  padding: var(--orbit-ui-space-2, 4px) var(--orbit-ui-space-2, 4px) var(--orbit-ui-space-2, 4px) var(--orbit-ui-space-6, 12px);\n  border: 1px solid var(--orbit-ui-border, var(--background-modifier-border));\n  border-radius: var(--orbit-ui-radius-m, 10px);\n  background-color: var(--orbit-ui-overlay-bg, var(--orbit-ui-pop-bg, var(--background-primary)));\n  box-shadow: var(--orbit-ui-elevation-2, var(--orbit-ui-shadow-pop));\n  color: var(--text-normal);\n  font: 400 var(--orbit-ui-text-m, 13px) / 1.4 var(--font-interface);\n  pointer-events: auto;\n  transition: opacity var(--orbit-ui-fast) var(--orbit-ui-ease), transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\n.orbit-ui-toast.is-leaving { opacity: 0; transform: translateY(4px); }\n.orbit-ui-toast-icon { display: inline-flex; flex: none; color: var(--text-muted); }\nbody .orbit-ui-toast-icon > svg { width: var(--orbit-ui-icon-m, 16px); height: var(--orbit-ui-icon-m, 16px); }\n.orbit-ui-toast[data-tone=\"success\"] > .orbit-ui-toast-icon { color: var(--color-green); }\n.orbit-ui-toast[data-tone=\"warning\"] > .orbit-ui-toast-icon { color: var(--color-orange); }\n.orbit-ui-toast[data-tone=\"error\"] > .orbit-ui-toast-icon { color: var(--text-error); }\n.orbit-ui-toast-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }\n@starting-style {\n  .orbit-ui-overlay { opacity: 0; transform: translateY(4px); }\n  .orbit-ui-overlay[data-side=\"top\"] { transform: translateY(-4px); }\n  .orbit-ui-toast { opacity: 0; transform: translateY(4px); }\n}\n@media (prefers-reduced-motion: reduce) {\n  .orbit-ui-overlay, .orbit-ui-toast { transition: none; }\n}\n:is(.orbit-ui-overlay, .orbit-ui-toasts, .orbit-ui-toast, .orbit-ui-toast-icon, .orbit-ui-confirm-actions)[hidden] { display: none; }\n";
@@ -2779,7 +2779,7 @@ module.exports = ".orbit-ui-card {\n  position: relative; min-width: 0; padding:
 module.exports = "body .modal.orbit-ui-modal {\n  display: flex; flex-direction: column; width: min(var(--orbit-ui-modal-width, 760px), calc(100vw - 48px));\n  max-width: none; max-height: min(88vh, 960px); padding: 0; overflow: hidden; border-radius: var(--orbit-ui-radius-l);\n}\n.modal.orbit-ui-modal.mod-narrow { --orbit-ui-modal-width: 520px; }\n.modal.orbit-ui-modal.mod-wide { --orbit-ui-modal-width: 920px; }\n.modal.orbit-ui-modal > :is(.modal-close-button, .modal-header-button) { top: 14px; inset-inline-end: 14px; }\n.modal.orbit-ui-modal > .modal-header, .modal.orbit-ui-modal > .modal-title { padding: 20px 56px 0 24px; margin: 0; }\n.modal.orbit-ui-modal .modal-title { font: 650 18px / 1.35 var(--font-interface); letter-spacing: -.01em; overflow-wrap: anywhere; }\n.modal.orbit-ui-modal > .modal-content { flex: 1 1 auto; min-height: 0; padding: 14px 24px 20px; overflow-y: auto; }\n.orbit-ui-modal-hero { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }\n.orbit-ui-modal-section { display: flex; flex-direction: column; gap: 8px; padding-top: var(--orbit-ui-section-gap); margin-top: var(--orbit-ui-section-gap); border-top: 1px solid var(--orbit-ui-border); }\n.orbit-ui-modal-section:first-child { padding-top: 0; margin-top: 0; border-top: 0; }\n.orbit-ui-modal-section-title { margin: 0; color: var(--text-muted); font: 600 12px / 1.3 var(--font-interface); letter-spacing: .02em; }\n.orbit-ui-modal-footer {\n  position: sticky; bottom: -20px; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px;\n  margin: 20px -24px -20px; padding: 12px 24px; border-top: 1px solid var(--orbit-ui-border); background: var(--orbit-ui-surface);\n}\n.orbit-ui-modal-footer > .orbit-ui-spacer { flex: 1 1 auto; }\n.orbit-ui-modal-footer > button.orbit-ui-btn.mod-quiet:first-child,\n.orbit-ui-modal-footer > :first-child > button.orbit-ui-btn.mod-quiet:first-child { margin-inline-start: -12px; }\n.orbit-ui-modal-footer > button.orbit-ui-btn.mod-quiet.mod-small:first-child,\n.orbit-ui-modal-footer > :first-child > button.orbit-ui-btn.mod-quiet.mod-small:first-child { margin-inline-start: -9px; }\n\n.orbit-ui-props { display: grid; grid-template-columns: var(--orbit-ui-label-width) minmax(0, 1fr); gap: 8px 12px; align-items: start; margin: 0; }\n.orbit-ui-props > dt { margin: 0; padding-block: calc((var(--orbit-ui-line) - 20px) / 2); color: var(--text-muted); font-size: 12.5px; line-height: 20px; overflow-wrap: anywhere; }\n.orbit-ui-props > dd { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; min-height: var(--orbit-ui-line); margin: 0; font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }\n.orbit-ui-prop-text { padding-block: calc((var(--orbit-ui-line) - 20px) / 2); line-height: 20px; overflow-wrap: anywhere; }\n.orbit-ui-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin: 0; }\n.orbit-ui-field-label { color: var(--text-muted); font: 600 12px / 1.3 var(--font-interface); }\n.orbit-ui-field-help { color: var(--text-faint); font-size: 12px; line-height: 1.4; }\nbody .orbit-ui-field input:not([type=\"checkbox\"]):not([type=\"radio\"]), .orbit-ui-field select, .orbit-ui-field textarea { width: 100%; min-height: 32px; margin: 0; border-radius: var(--orbit-ui-radius-s); }\n.orbit-ui-field textarea { min-height: 88px; resize: vertical; line-height: 1.5; }\n.orbit-ui-form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 16px; }\n.orbit-ui-form-grid > .is-wide { grid-column: 1 / -1; }\nbody :is(.modal.orbit-ui-modal, .orbit-ui-modal-hero, .orbit-ui-modal-section, .orbit-ui-modal-footer, .orbit-ui-props, .orbit-ui-field, .orbit-ui-form-grid)[hidden] { display: none; }\n";
 },
 "orbit-core/styles/panel.css": (module, exports) => {
-module.exports = "body button.orbit-ui-btn {\n  --orbit-ui-btn-h: var(--orbit-ui-control);\n  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 6px;\n  height: var(--orbit-ui-btn-h); min-width: 0; padding: 0 12px; margin: 0;\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s);\n  background: var(--orbit-ui-raised); color: var(--text-normal); box-shadow: var(--orbit-ui-shadow-xs);\n  font: 500 13px / 1 var(--font-interface); white-space: nowrap; cursor: pointer; -webkit-user-select: none; user-select: none;\n  transition: background-color var(--orbit-ui-feedback) ease, border-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease,\n    box-shadow var(--orbit-ui-feedback) ease, opacity var(--orbit-ui-feedback) ease, transform var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-btn:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-raised-hover); border-color: var(--orbit-ui-border-strong); }\nbody button.orbit-ui-btn:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-raised-active); box-shadow: none; transform: translateY(.5px); }\nbody button.orbit-ui-btn:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; }\nbody button.orbit-ui-btn:is(:disabled, [aria-disabled=\"true\"]) { opacity: .5; box-shadow: none; cursor: not-allowed; }\nbody button.orbit-ui-btn svg { flex: 0 0 auto; width: 14px; height: 14px; }\n.orbit-ui-btn-label { min-width: 0; overflow: hidden; line-height: 1.4; text-overflow: ellipsis; }\nbody button.orbit-ui-btn.mod-primary {\n  border-color: transparent; color: var(--text-on-accent); box-shadow: var(--orbit-ui-shadow-xs);\n  background: linear-gradient(color-mix(in srgb, var(--text-on-accent) 16%, transparent) 0 1px, transparent 1px) var(--interactive-accent);\n}\nbody button.orbit-ui-btn.mod-primary:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: color-mix(in srgb, var(--interactive-accent) 88%, var(--text-normal)); border-color: transparent; }\nbody button.orbit-ui-btn.mod-primary:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: color-mix(in srgb, var(--interactive-accent) 80%, var(--text-normal)); }\nbody button.orbit-ui-btn.mod-quiet { border-color: transparent; background: transparent; color: var(--text-muted); box-shadow: none; }\nbody button.orbit-ui-btn.mod-quiet:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-hover); border-color: transparent; color: var(--text-normal); }\nbody button.orbit-ui-btn.mod-quiet:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-press); }\nbody button.orbit-ui-btn.mod-danger { color: var(--text-error); }\nbody button.orbit-ui-btn.mod-danger:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: rgba(var(--color-red-rgb), .08); border-color: rgba(var(--color-red-rgb), .35); color: var(--text-error); }\nbody button.orbit-ui-btn.mod-danger:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: rgba(var(--color-red-rgb), .14); }\nbody button.orbit-ui-btn.mod-quiet.mod-danger:hover:not(:disabled, [aria-disabled=\"true\"]) { border-color: transparent; }\nbody button.orbit-ui-btn.mod-primary.mod-danger { background-color: rgb(var(--color-red-rgb)); color: var(--text-on-accent); }\nbody button.orbit-ui-btn.mod-primary.mod-danger:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: color-mix(in srgb, rgb(var(--color-red-rgb)) 88%, var(--text-normal)); border-color: transparent; color: var(--text-on-accent); }\nbody button.orbit-ui-btn.mod-primary.mod-danger:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: color-mix(in srgb, rgb(var(--color-red-rgb)) 80%, var(--text-normal)); }\nbody button.orbit-ui-btn:is(.mod-soft, [aria-pressed=\"true\"]:not(.mod-primary)) { border-color: transparent; background: var(--orbit-ui-accent-soft); color: var(--text-accent); box-shadow: none; }\nbody button.orbit-ui-btn:is(.mod-soft, [aria-pressed=\"true\"]:not(.mod-primary)):hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-accent-soft-hover); border-color: transparent; color: var(--text-accent); }\nbody button.orbit-ui-btn:is(.mod-soft, [aria-pressed=\"true\"]:not(.mod-primary)):active:not(:disabled, [aria-disabled=\"true\"]) { background-color: hsla(var(--interactive-accent-hsl), .24); }\nbody button.orbit-ui-btn.mod-link { height: auto; padding: 0; border: 0; border-radius: 3px; background: none; box-shadow: none; color: var(--text-accent); }\nbody button.orbit-ui-btn.mod-link:hover:not(:disabled, [aria-disabled=\"true\"]) { background: none; text-decoration: underline; text-underline-offset: 2px; }\nbody button.orbit-ui-btn.mod-link:active:not(:disabled, [aria-disabled=\"true\"]) { background: none; transform: none; }\nbody button.orbit-ui-btn.mod-small { --orbit-ui-btn-h: var(--orbit-ui-control-s); gap: 5px; padding: 0 9px; font-size: 12px; }\nbody button.orbit-ui-btn.mod-large { --orbit-ui-btn-h: var(--orbit-ui-control-l); gap: 8px; padding: 0 14px; }\nbody button.orbit-ui-btn.mod-large svg { width: 16px; height: 16px; }\nbody button.orbit-ui-btn.mod-link:is(.mod-small, .mod-large) { padding: 0; }\nbody button.orbit-ui-btn.mod-icon { width: var(--orbit-ui-btn-h); padding: 0; }\nbody button.orbit-ui-btn.mod-quiet.mod-flush { margin-inline-start: -12px; }\nbody button.orbit-ui-btn.mod-quiet.mod-small.mod-flush { margin-inline-start: -9px; }\nbody button.orbit-ui-btn.is-loading { cursor: progress; }\nbody :is(button.orbit-ui-btn, button.orbit-ui-icon-btn).is-loading > svg { display: none; }\nbody :is(button.orbit-ui-btn, button.orbit-ui-icon-btn).is-loading::before {\n  content: \"\"; position: static; flex: 0 0 auto; box-sizing: border-box; width: 12px; height: 12px; border-radius: 50%;\n  border: 1.5px solid color-mix(in srgb, currentColor 28%, transparent); border-top-color: currentColor; background: none;\n  transform-origin: center; animation: orbit-ui-spin 700ms linear infinite;\n}\n.orbit-ui-kbd {\n  display: inline-flex; flex: none; align-items: center; justify-content: center; box-sizing: border-box; min-width: 18px; height: 18px; padding: 0 4px;\n  border: 1px solid var(--orbit-ui-border); border-radius: 4px; background: var(--orbit-ui-raised); box-shadow: 0 1px 0 var(--orbit-ui-border);\n  color: var(--text-muted); font: 500 11px / 1 var(--font-interface); font-variant-numeric: tabular-nums; white-space: nowrap;\n}\nbody button.orbit-ui-btn > .orbit-ui-kbd { min-width: 16px; height: 16px; margin-inline: 2px -4px; border-color: transparent; background: var(--orbit-ui-well); box-shadow: none; color: var(--text-faint); }\nbody button.orbit-ui-btn.mod-primary > .orbit-ui-kbd { background: color-mix(in srgb, var(--text-on-accent) 20%, transparent); color: var(--text-on-accent); }\n.orbit-ui-btn-group { display: inline-flex; flex: none; align-items: center; }\nbody .orbit-ui-btn-group > button.orbit-ui-btn:not(:first-child) { margin-inline-start: -1px; border-start-start-radius: 0; border-end-start-radius: 0; }\nbody .orbit-ui-btn-group > button.orbit-ui-btn:not(:last-child) { border-start-end-radius: 0; border-end-end-radius: 0; }\nbody .orbit-ui-btn-group > button.orbit-ui-btn:is(:hover, :focus-visible) { z-index: 1; }\nbody .orbit-ui-btn-group > button.orbit-ui-btn.mod-primary + button.orbit-ui-btn.mod-primary { margin-inline-start: 0; border-inline-start-color: color-mix(in srgb, var(--text-on-accent) 30%, transparent); }\n\nbody button.orbit-ui-icon-btn {\n  position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center;\n  width: var(--orbit-ui-control); height: var(--orbit-ui-control); min-width: var(--orbit-ui-control); padding: 0; margin: 0;\n  border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;\n  color: var(--text-muted); cursor: pointer;\n  transition: background-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease, opacity var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-icon-btn:hover:not(:disabled) { background-color: var(--orbit-ui-hover); color: var(--text-normal); }\nbody button.orbit-ui-icon-btn:active:not(:disabled) { background-color: var(--orbit-ui-press); }\nbody button.orbit-ui-icon-btn:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody button.orbit-ui-icon-btn:disabled { opacity: .45; cursor: not-allowed; }\nbody button.orbit-ui-icon-btn:is([aria-pressed=\"true\"], .is-active) { background-color: var(--orbit-ui-accent-soft); color: var(--text-accent); }\nbody button.orbit-ui-icon-btn:is([aria-pressed=\"true\"], .is-active):hover:not(:disabled) { background-color: var(--orbit-ui-accent-soft-hover); color: var(--text-accent); }\nbody button.orbit-ui-icon-btn svg { flex: 0 0 auto; width: 16px; height: 16px; }\nbody button.orbit-ui-icon-btn.mod-small { width: var(--orbit-ui-control-s); height: var(--orbit-ui-control-s); min-width: var(--orbit-ui-control-s); }\nbody button.orbit-ui-icon-btn.mod-small svg { width: 14px; height: 14px; }\nbody button.orbit-ui-icon-btn.mod-flush { margin-inline-start: -6px; }\nbody button.orbit-ui-icon-btn.mod-small.mod-flush { margin-inline-start: -5px; }\n.orbit-ui-btn-badge {\n  position: absolute; top: 1px; inset-inline-end: 1px; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;\n  min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px; background: var(--interactive-accent); color: var(--text-on-accent);\n  box-shadow: 0 0 0 2px var(--orbit-ui-badge-ring, var(--background-primary)); font: 600 9.5px / 1 var(--font-interface); font-variant-numeric: tabular-nums; pointer-events: none;\n}\n.orbit-ui-btn-badge:empty { display: none; }\nbody button.orbit-ui-icon-btn.mod-expand {\n  display: inline-grid; grid-template-columns: 16px 0fr; align-items: center; justify-content: start; width: auto; padding: 0 6px;\n  transition: background-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-icon-btn.mod-expand.mod-small { grid-template-columns: 14px 0fr; padding: 0 5px; }\nbody button.orbit-ui-icon-btn.mod-expand > .orbit-ui-btn-label {\n  min-width: 0; overflow: hidden; color: inherit; font: 500 13px / 1.4 var(--font-interface); text-align: start; white-space: nowrap;\n  opacity: 0; transform: translateX(-4px); transition: opacity var(--orbit-ui-fast) var(--orbit-ui-ease), transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\nbody button.orbit-ui-icon-btn.mod-expand:dir(rtl):not(:hover, :focus-visible, [aria-expanded=\"true\"], .is-open, .has-value) > .orbit-ui-btn-label { transform: translateX(4px); }\nbody button.orbit-ui-icon-btn.mod-expand.mod-small > .orbit-ui-btn-label { font-size: 12px; }\nbody button.orbit-ui-icon-btn.mod-expand > .orbit-ui-btn-label::before { content: \"\"; display: inline-block; width: 6px; }\nbody button.orbit-ui-icon-btn.mod-expand > .orbit-ui-btn-label::after { content: \"\"; display: inline-block; width: 2px; }\nbody button.orbit-ui-icon-btn.mod-expand:is(:hover, :focus-visible, [aria-expanded=\"true\"], .is-open, .has-value) { grid-template-columns: 16px 1fr; }\nbody button.orbit-ui-icon-btn.mod-expand.mod-small:is(:hover, :focus-visible, [aria-expanded=\"true\"], .is-open, .has-value) { grid-template-columns: 14px 1fr; }\nbody button.orbit-ui-icon-btn.mod-expand:is(:hover, :focus-visible, [aria-expanded=\"true\"], .is-open, .has-value) > .orbit-ui-btn-label { opacity: 1; transform: none; }\nbody button.orbit-ui-icon-btn.mod-expand.has-value { background-color: var(--orbit-ui-accent-soft); color: var(--text-accent); }\nbody button.orbit-ui-icon-btn.mod-expand.has-value:hover:not(:disabled) { background-color: var(--orbit-ui-accent-soft-hover); color: var(--text-accent); }\n\nbody .orbit-ui-chip svg { width: 12px; height: 12px; }\n\n.orbit-ui-count {\n  display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 18px; padding: 0 6px;\n  border-radius: 999px; background: var(--orbit-ui-hover); color: var(--text-muted);\n  font: 600 11px / 1 var(--font-interface); font-variant-numeric: tabular-nums;\n}\n.orbit-ui-count.mod-accent { background: var(--interactive-accent); color: var(--text-on-accent); }\n.orbit-ui-count:empty { display: none; }\n\n.orbit-ui-segmented {\n  position: relative; isolation: isolate; display: inline-flex; flex: none; align-items: center; gap: 2px; max-width: 100%; padding: 2px;\n  border-radius: calc(var(--orbit-ui-radius-s) + 2px); background: var(--orbit-ui-well);\n}\n.orbit-ui-toolbar-start > .orbit-ui-segmented { flex: 0 1 auto; min-width: 0; }\n.orbit-ui-segmented.is-overflowing { overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: none; }\n.orbit-ui-segmented.is-overflowing::-webkit-scrollbar { display: none; }\n.orbit-ui-segmented-step { display: none; }\n.orbit-ui-segmented.is-overflowing > .orbit-ui-segmented-step {\n  position: sticky; z-index: 2; display: inline-flex; flex: none; align-self: stretch; align-items: center; justify-content: center; width: 20px;\n  color: var(--text-muted); cursor: pointer; opacity: 0; pointer-events: none; transition: opacity var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\n.orbit-ui-segmented.is-overflowing > .orbit-ui-segmented-step { background: linear-gradient(var(--orbit-ui-well), var(--orbit-ui-well)), var(--orbit-ui-step-backdrop, var(--background-primary)); }\n.orbit-ui-segmented.is-overflowing > .orbit-ui-segmented-step.mod-start { inset-inline-start: -2px; margin-inline-end: -22px; }\n.orbit-ui-segmented.is-overflowing > .orbit-ui-segmented-step.mod-end { inset-inline-end: -2px; margin-inline-start: -22px; }\n.orbit-ui-segmented-step::before { content: \"\"; position: absolute; top: 0; bottom: 0; width: 12px; pointer-events: none; }\n.orbit-ui-segmented-step.mod-start::before { inset-inline-start: 100%; background: linear-gradient(to right, var(--orbit-ui-well), transparent), linear-gradient(to right, var(--orbit-ui-step-backdrop, var(--background-primary)), transparent); }\n.orbit-ui-segmented-step.mod-end::before { inset-inline-end: 100%; background: linear-gradient(to left, var(--orbit-ui-well), transparent), linear-gradient(to left, var(--orbit-ui-step-backdrop, var(--background-primary)), transparent); }\n.orbit-ui-segmented.can-scroll-start > .orbit-ui-segmented-step.mod-start, .orbit-ui-segmented.can-scroll-end > .orbit-ui-segmented-step.mod-end { opacity: 1; pointer-events: auto; }\n.orbit-ui-segmented-step:hover { color: var(--text-normal); }\n.orbit-ui-segmented-step svg { width: 14px; height: 14px; }\nbody .orbit-ui-segmented.is-overflowing > button:focus-visible { outline-offset: -2px; }\n@media (prefers-reduced-motion: reduce) { .orbit-ui-segmented-step { transition: none; } }\nbody .orbit-ui-segmented > button {\n  position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px;\n  flex: none; height: calc(var(--orbit-ui-control) - 4px); min-width: 0; padding: 0 10px; margin: 0;\n  border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;\n  color: var(--text-muted); font: 500 13px / 1 var(--font-interface); white-space: nowrap; cursor: pointer;\n  transition: color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease;\n}\nbody .orbit-ui-segmented > button:hover:not(:disabled) { color: var(--text-normal); }\nbody .orbit-ui-segmented > button:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody .orbit-ui-segmented > button:disabled { opacity: .5; cursor: not-allowed; }\nbody .orbit-ui-segmented > button:is([aria-current=\"true\"], [aria-pressed=\"true\"], [aria-selected=\"true\"], [aria-checked=\"true\"], .is-active) {\n  background: var(--orbit-ui-thumb); color: var(--text-normal); box-shadow: var(--orbit-ui-shadow-xs), 0 0 0 1px var(--orbit-ui-border);\n}\n.orbit-ui-segmented.has-thumb::before {\n  content: \"\"; position: absolute; z-index: 0; top: 2px; bottom: 2px; left: 0; width: var(--orbit-ui-thumb-w, 0); transform: translateX(var(--orbit-ui-thumb-x, 0));\n  border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-thumb); box-shadow: var(--orbit-ui-shadow-xs), 0 0 0 1px var(--orbit-ui-border);\n  transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\nbody .orbit-ui-segmented.has-thumb > button:is([aria-current=\"true\"], [aria-pressed=\"true\"], [aria-selected=\"true\"], [aria-checked=\"true\"], .is-active) { background: transparent; box-shadow: none; }\nbody .orbit-ui-segmented > button svg { flex: 0 0 auto; width: 14px; height: 14px; }\nbody .orbit-ui-segmented.mod-icons > button { width: var(--orbit-ui-control); padding: 0; }\nbody .orbit-ui-segmented.mod-icons > button svg { width: 16px; height: 16px; }\n.orbit-ui-toolbar:has(.orbit-ui-segmented.mod-collapse) { container: orbit-ui-toolbar / inline-size; }\n@container orbit-ui-toolbar (max-width: 440px) {\n  body .orbit-ui-segmented.mod-collapse > button > .orbit-ui-segmented-label { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }\n}\n.orbit-ui-segmented .orbit-ui-count:not(.mod-accent) { min-width: 0; height: auto; padding: 0; background: none; color: var(--text-faint); font-weight: 500; }\nbody .orbit-ui-segmented > button:is([aria-current=\"true\"], [aria-pressed=\"true\"], [aria-selected=\"true\"], [aria-checked=\"true\"], .is-active) .orbit-ui-count:not(.mod-accent) { color: var(--text-muted); }\n\n.orbit-ui-toolbar { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; min-width: 0; height: 36px; }\n.orbit-ui-toolbar:not(:has(> .orbit-ui-toolbar-start, > .orbit-ui-toolbar-end)) { flex-wrap: wrap; gap: 8px; height: auto; }\n.orbit-ui-toolbar > .orbit-ui-spacer { flex: 1 1 0; min-width: 0; }\n.orbit-ui-toolbar-start, .orbit-ui-toolbar-end { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; min-width: 0; }\n.orbit-ui-toolbar-start { flex: 0 1 auto; overflow: clip; overflow-clip-margin: 4px; }\n.orbit-ui-toolbar-end { flex: none; }\n.orbit-ui-toolbar-end > :is(button.orbit-ui-btn:not(.mod-quiet, .mod-link), .orbit-ui-btn-group) { margin-inline-start: 4px; }\n.orbit-ui-toolbar .is-folded { display: none !important; }\n.orbit-ui-toolbar-title { min-width: 0; overflow: hidden; color: var(--text-normal); font: 600 14px / 1.3 var(--font-interface); text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-toolbar.mod-sub { height: 28px; }\n.orbit-ui-toolbar.mod-sub:not(:has(> :is(.orbit-ui-toolbar-start, .orbit-ui-toolbar-end) > :not([hidden]))) { display: none; }\n.orbit-ui-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; color: var(--text-muted); font-size: var(--orbit-ui-meta-size); line-height: 1.4; }\n.orbit-ui-meta > :is(:has(+ :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain, [hidden])), :has(+ [hidden] + :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain, [hidden])))::after {\n  content: \"\\2060\u00b7\"; margin-inline-start: 8px; color: var(--text-faint); font-style: normal; font-weight: 400;\n}\n.orbit-ui-meta > :is(.orbit-ui-chip, .orbit-person, .orbit-ui-btn):is(:has(+ :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain, [hidden])), :has(+ [hidden] + :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain, [hidden]))) {\n  position: relative; margin-inline-end: calc(8px + var(--orbit-ui-meta-size) * .3);\n}\n.orbit-ui-meta > :is(.orbit-ui-chip, .orbit-person, .orbit-ui-btn)::after {\n  position: absolute; top: 50%; inset-inline-start: 100%; transform: translateY(-50%); font: 400 var(--orbit-ui-meta-size) / 1 var(--font-interface); letter-spacing: normal;\n}\n.orbit-ui-meta > .orbit-ui-path::after { float: inline-end; }\n.orbit-ui-path { min-width: 0; overflow: hidden; color: var(--text-faint); font-size: var(--orbit-ui-meta-size); text-overflow: ellipsis; white-space: nowrap; }\n\n.orbit-ui-section { margin: 0; }\n.orbit-ui-section + .orbit-ui-section { margin-top: var(--orbit-ui-section-gap); }\n.orbit-ui-section-header {\n  display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 4px 0; margin-bottom: 8px;\n  list-style: none; cursor: pointer; user-select: none; color: var(--text-normal);\n}\n.orbit-ui-section-header::-webkit-details-marker { display: none; }\ndetails.orbit-ui-section > .orbit-ui-section-header::before {\n  content: \"\"; box-sizing: border-box; flex: 0 0 auto; width: 6px; height: 6px; margin-inline-end: calc(var(--orbit-ui-inset) - 14px);\n  border-right: 1.5px solid var(--text-faint); border-bottom: 1.5px solid var(--text-faint);\n  transform: rotate(-45deg); transition: transform var(--orbit-ui-fast) ease;\n}\ndetails.orbit-ui-section[open] > .orbit-ui-section-header::before { transform: translateX(1.5px) rotate(45deg); }\n.orbit-ui-section-header:focus-visible { outline: none; border-radius: var(--orbit-ui-radius-s); box-shadow: var(--orbit-ui-focus-ring); }\n.orbit-ui-section-title { margin: 0; font: 650 13px / 1.3 var(--font-interface); letter-spacing: .01em; color: var(--text-normal); }\n.orbit-ui-section-header .orbit-ui-count { margin-inline-start: 2px; }\n.orbit-ui-section-header > .orbit-ui-spacer { flex: 1 1 auto; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header { gap: 6px; min-height: 26px; padding: 0; margin-bottom: 0; }\n.orbit-ui-modal details.orbit-ui-section[open] > .orbit-ui-section-header { margin-bottom: 8px; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header > * { order: 2; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header > .orbit-ui-section-title { order: 0; color: var(--text-muted); font: 600 12px / 1.3 var(--font-interface); letter-spacing: .02em; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header:hover > .orbit-ui-section-title { color: var(--text-normal); }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header::before { content: none; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header::after {\n  content: \"\"; order: 1; flex: 0 0 auto; width: 5px; height: 5px; margin: -2px 2px 0; border-right: 1.5px solid var(--text-faint); border-bottom: 1.5px solid var(--text-faint);\n  transform: rotate(-45deg); transition: transform var(--orbit-ui-fast) ease;\n}\n.orbit-ui-modal details.orbit-ui-section[open] > .orbit-ui-section-header::after { margin-top: -5px; transform: rotate(45deg); }\n\n.orbit-ui-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 24px 12px; color: var(--text-muted); font-size: 13px; line-height: 1.5; text-align: center; }\n.orbit-ui-empty svg:not(.orbit-ui-btn svg) { width: 22px; height: 22px; color: var(--text-faint); }\n.orbit-ui-empty-icon { display: inline-flex; }\n.orbit-ui-empty-text { max-width: 32em; margin: 0; }\nbody .orbit-ui-empty > button.orbit-ui-btn { margin-top: 4px; }\nbody .orbit-ui-banner > svg { width: 16px; height: 16px; margin-top: 1px; flex: 0 0 auto; color: rgb(var(--orbit-ui-tone)); }\n\n.orbit-ui-search { --orbit-ui-search-width: 200px; position: relative; display: inline-flex; flex: none; align-items: center; width: 100%; height: var(--orbit-ui-control); }\n.orbit-ui-search.mod-expand { width: var(--orbit-ui-control); }\n.orbit-ui-search.mod-expand:is(:focus-within, .has-value) { width: var(--orbit-ui-search-width); }\n.orbit-ui-search-icon { position: absolute; z-index: 1; top: 50%; inset-inline-start: 6px; display: inline-flex; color: var(--text-muted); transform: translateY(-50%); pointer-events: none; }\nbody .orbit-ui-search-icon svg { width: 16px; height: 16px; }\nbody .orbit-ui-search > input.orbit-ui-search-input {\n  box-sizing: border-box; width: 100%; height: 100%; min-width: 0; margin: 0; padding: 0 26px 0 28px;\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-raised); box-shadow: none;\n  color: var(--text-normal); font: 400 13px / 1 var(--font-interface); cursor: text;\n  transition: border-color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease;\n}\nbody .orbit-ui-search > input.orbit-ui-search-input::placeholder { color: var(--text-faint); }\nbody .orbit-ui-search > input.orbit-ui-search-input::-webkit-search-cancel-button { display: none; -webkit-appearance: none; }\nbody .orbit-ui-search > input.orbit-ui-search-input:hover { border-color: var(--orbit-ui-border-strong); }\nbody .orbit-ui-search > input.orbit-ui-search-input:focus { border-color: hsla(var(--interactive-accent-hsl), .7); box-shadow: 0 0 0 3px hsla(var(--interactive-accent-hsl), .16); outline: none; }\nbody .orbit-ui-search.mod-expand:not(:focus-within, .has-value) > input.orbit-ui-search-input { padding: 0; border-color: transparent; background: transparent; color: transparent; cursor: pointer; }\nbody .orbit-ui-search.mod-expand:not(:focus-within, .has-value) > input.orbit-ui-search-input::placeholder { color: transparent; }\nbody .orbit-ui-search.mod-expand:not(:focus-within, .has-value):hover > input.orbit-ui-search-input { background: var(--orbit-ui-hover); }\n.orbit-ui-search.mod-expand:not(:focus-within, .has-value):hover > .orbit-ui-search-icon { color: var(--text-normal); }\nbody .orbit-ui-search > button.orbit-ui-search-clear { position: absolute; z-index: 1; top: 50%; inset-inline-end: 3px; width: 20px; height: 20px; min-width: 20px; transform: translateY(-50%); }\nbody .orbit-ui-search > button.orbit-ui-search-clear svg { width: 14px; height: 14px; }\n.orbit-ui-search:not(.has-value) > .orbit-ui-search-clear { display: none; }\n\n.orbit-ui-filter-chip {\n  display: inline-flex; flex: none; align-items: center; max-width: 280px; height: var(--orbit-ui-control-s);\n  border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-well); color: var(--text-normal);\n  font: 500 12px / 1 var(--font-interface); transition: background-color var(--orbit-ui-feedback) ease;\n}\n.orbit-ui-filter-chip:hover { background: var(--orbit-ui-press); }\nbody button.orbit-ui-filter-chip-open {\n  display: inline-flex; align-items: center; gap: 5px; height: 100%; min-width: 0; padding: 0 2px 0 8px; margin: 0;\n  border: 0; border-radius: 0; border-start-start-radius: var(--orbit-ui-radius-s); border-end-start-radius: var(--orbit-ui-radius-s);\n  background: transparent; box-shadow: none; color: inherit; font: inherit; cursor: pointer;\n}\nbody button.orbit-ui-filter-chip-open:disabled { opacity: 1; cursor: default; }\nbody button.orbit-ui-filter-chip-open svg { flex: none; width: 13px; height: 13px; color: var(--text-muted); }\n.orbit-ui-filter-chip-field { flex: none; color: var(--text-muted); }\n.orbit-ui-filter-chip-field::after { content: \":\"; }\n.orbit-ui-filter-chip-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\nbody button.orbit-ui-filter-chip-remove {\n  display: inline-flex; flex: none; align-items: center; justify-content: center; width: 20px; height: 20px; min-width: 0; padding: 0; margin: 0 2px 0 0;\n  border: 0; border-radius: 4px; background: transparent; box-shadow: none; color: var(--text-muted); cursor: pointer;\n}\nbody button.orbit-ui-filter-chip-remove:hover { background: var(--orbit-ui-press); color: var(--text-normal); }\nbody button.orbit-ui-filter-chip-remove svg { width: 12px; height: 12px; }\nbody :is(button.orbit-ui-filter-chip-open, button.orbit-ui-filter-chip-remove):focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }\n\nbody .orbit-ui-popover { min-width: 220px; }\n.orbit-ui-popover [hidden] { display: none !important; }\n.orbit-ui-pop-section { display: flex; flex-direction: column; min-width: 0; padding: 2px 0; }\n.orbit-ui-pop-section + .orbit-ui-pop-section { margin: 2px -4px 0; padding: 4px 4px 2px; border-top: var(--orbit-ui-hairline); }\n.orbit-ui-pop-title { padding: 6px 8px 4px; color: var(--text-muted); font: 500 12px / 1.3 var(--font-interface); }\n.orbit-ui-pop-row { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 32px; padding: 0 8px; border-radius: var(--orbit-ui-radius-s); color: var(--text-normal); }\nbody button.orbit-ui-pop-row {\n  box-sizing: border-box; justify-content: flex-start; width: 100%; height: auto; margin: 0; border: 0; background: transparent; box-shadow: none;\n  font: inherit; text-align: start; cursor: pointer; transition: background-color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-pop-row:hover:not(:disabled) { background: var(--orbit-ui-hover); }\nbody button.orbit-ui-pop-row:focus-visible { background: var(--orbit-ui-hover); outline: none; box-shadow: var(--orbit-ui-focus-ring-inset); }\nbody button.orbit-ui-pop-row:disabled { opacity: .5; cursor: not-allowed; }\n.orbit-ui-pop-row:has(.orbit-ui-switch:not(:disabled)) { cursor: pointer; }\n.orbit-ui-pop-icon { display: inline-flex; flex: none; color: var(--text-muted); }\nbody .orbit-ui-pop-icon svg { width: 16px; height: 16px; }\n.orbit-ui-pop-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-pop-hint { flex: none; color: var(--text-faint); font-size: 12px; font-variant-numeric: tabular-nums; }\n.orbit-ui-pop-control { display: inline-flex; flex: none; align-items: center; gap: 6px; margin-inline-start: auto; }\n.orbit-ui-pop-control:empty { display: none; }\n.orbit-ui-pop-check { width: 16px; height: 16px; color: var(--text-accent); opacity: 0; }\n.orbit-ui-pop-row:is([aria-pressed=\"true\"], [aria-checked=\"true\"]) .orbit-ui-pop-check { opacity: 1; }\n\nbody button.orbit-ui-switch {\n  position: relative; display: inline-block; flex: none; box-sizing: border-box; width: 28px; height: 16px; min-width: 0; padding: 0; margin: 0;\n  border: 0; border-radius: 999px; background: var(--orbit-ui-switch-off); box-shadow: none; cursor: pointer;\n  transition: background-color var(--orbit-ui-fast) ease;\n}\nbody button.orbit-ui-switch::after {\n  content: \"\"; position: absolute; top: 2px; inset-inline-start: 2px; width: 12px; height: 12px; border-radius: 50%;\n  background: var(--orbit-ui-switch-thumb); box-shadow: 0 1px 2px rgba(0, 0, 0, .2);\n  transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease), background-color var(--orbit-ui-fast) ease;\n}\nbody button.orbit-ui-switch:hover:not(:disabled) { background: color-mix(in srgb, var(--text-normal) 24%, transparent); }\nbody button.orbit-ui-switch[aria-checked=\"true\"] { background: var(--interactive-accent); }\nbody button.orbit-ui-switch[aria-checked=\"true\"]:hover:not(:disabled) { background: color-mix(in srgb, var(--interactive-accent) 88%, var(--text-normal)); }\nbody button.orbit-ui-switch[aria-checked=\"true\"]::after { background: var(--text-on-accent); transform: translateX(12px); }\nbody button.orbit-ui-switch[aria-checked=\"true\"]:dir(rtl)::after { transform: translateX(-12px); }\nbody button.orbit-ui-switch:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 2px; }\nbody button.orbit-ui-switch:disabled { opacity: .5; cursor: not-allowed; }\n.orbit-ui-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }\n\n.orbit-ui-rows { --orbit-ui-cols: minmax(0, 1fr); --orbit-ui-row-h: var(--orbit-ui-row); display: flex; flex-direction: column; min-width: 0; }\n.orbit-ui-rows.mod-compact { --orbit-ui-row-h: var(--orbit-ui-row-compact); }\n.orbit-ui-rows.mod-long > .orbit-ui-row { content-visibility: auto; contain-intrinsic-size: auto var(--orbit-ui-row-h); }\n.orbit-ui-row {\n  display: grid; grid-template-columns: var(--orbit-ui-cols); grid-template-rows: var(--orbit-ui-row-h); align-items: center; column-gap: 8px;\n  min-width: 0; padding-inline: 8px; border-radius: var(--orbit-ui-radius-s); color: var(--text-normal); font-size: 13px; line-height: 1.3;\n  transition: background-color var(--orbit-ui-feedback) ease;\n}\n.orbit-ui-row:is(:hover, :focus-within) { background-color: var(--orbit-ui-hover); }\n.orbit-ui-row.is-selected { background-color: var(--orbit-ui-accent-soft); }\n.orbit-ui-row.is-selected:is(:hover, :focus-within) { background-color: var(--orbit-ui-accent-soft-hover); }\n.orbit-ui-row.is-action { cursor: pointer; }\n.orbit-ui-row:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring-inset); }\n.orbit-ui-cell { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-cell.mod-title { color: var(--text-normal); font-size: 13px; font-weight: 450; }\n.orbit-ui-cell:is(.mod-meta, .mod-num) { color: var(--text-muted); font-size: 12px; }\n.orbit-ui-cell.mod-num { font-variant-numeric: tabular-nums; text-align: end; }\n.orbit-ui-cell:is(.mod-icon, .mod-actions) { display: flex; align-items: center; gap: 2px; overflow: visible; }\n.orbit-ui-cell.mod-chips { display: flex; align-items: center; gap: 4px; }\n.orbit-ui-cell.mod-end { justify-content: flex-end; }\n.orbit-ui-cell.mod-actions { justify-content: flex-end; opacity: 0; transition: opacity var(--orbit-ui-fast) ease; }\n.orbit-ui-row:is(:hover, :focus-within) > .orbit-ui-cell.mod-actions { opacity: 1; }\n@media (hover: none) { .orbit-ui-cell.mod-actions { opacity: 1; } }\n.orbit-ui-cell.mod-detail { grid-column: var(--orbit-ui-detail-col, 1 / -1); align-self: start; margin-top: -5px; padding-bottom: 7px; color: var(--text-muted); font-size: 12px; }\n\n.orbit-ui-group { display: flex; flex-direction: column; min-width: 0; }\n.orbit-ui-group-header { display: flex; align-items: center; gap: 4px; height: 28px; min-width: 0; border-bottom: var(--orbit-ui-hairline); }\nbody button.orbit-ui-group-toggle {\n  display: inline-flex; flex: 1 1 auto; align-items: center; justify-content: flex-start; gap: 6px; height: 24px; min-width: 0; padding: 0 6px 0 4px; margin: 0;\n  border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;\n  color: var(--text-muted); font: 600 12px / 1 var(--font-interface); text-align: start; cursor: pointer;\n  transition: color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-group-toggle:hover { background: transparent; color: var(--text-normal); }\nbody button.orbit-ui-group-toggle:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }\n.orbit-ui-group-chevron { display: inline-flex; flex: none; color: var(--text-faint); transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease); }\nbody .orbit-ui-group-chevron svg, body .orbit-ui-group-icon svg { width: 14px; height: 14px; }\n.orbit-ui-group.is-open .orbit-ui-group-chevron { transform: rotate(90deg); }\n.orbit-ui-group-icon { display: inline-flex; flex: none; color: var(--text-muted); }\n.orbit-ui-group-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-group-header .orbit-ui-count { min-width: 0; height: auto; padding: 0; background: none; color: var(--text-faint); font-weight: 500; }\n.orbit-ui-group-actions { display: inline-flex; flex: none; align-items: center; gap: 2px; opacity: 0; transition: opacity var(--orbit-ui-fast) ease; }\n.orbit-ui-group-header:is(:hover, :focus-within) > .orbit-ui-group-actions { opacity: 1; }\n@media (hover: none) { .orbit-ui-group-actions { opacity: 1; } }\n.orbit-ui-group-body { display: grid; grid-template-rows: 1fr; }\n.orbit-ui-group.mod-sticky > .orbit-ui-group-header { position: sticky; top: -14px; z-index: 1; background: var(--orbit-ui-surface); }\n.orbit-ui-group-header > .orbit-ui-segmented { flex: none; margin-inline: auto 8px; }\n.orbit-ui-group:not(.is-open) > .orbit-ui-group-body { grid-template-rows: 0fr; visibility: hidden; }\n.orbit-ui-group-inner { min-height: 0; overflow: clip; transition: opacity var(--orbit-ui-fast) var(--orbit-ui-ease), transform var(--orbit-ui-fast) var(--orbit-ui-ease); }\n.orbit-ui-group:not(.is-open) > .orbit-ui-group-body > .orbit-ui-group-inner { opacity: 0; transform: translateY(-4px); content-visibility: hidden; }\n\n.orbit-ui-thead {\n  position: sticky; top: 0; z-index: 2; display: grid; grid-template-columns: var(--orbit-ui-cols); align-items: center; column-gap: 8px;\n  height: 28px; padding-inline: 8px; border-bottom: var(--orbit-ui-hairline); background: var(--orbit-ui-thead-bg, var(--background-primary));\n  color: var(--text-muted); font: 500 12px / 1 var(--font-interface);\n}\n.orbit-ui-th { display: inline-flex; align-items: center; gap: 4px; justify-self: start; min-width: 0; max-width: 100%; overflow: hidden; white-space: nowrap; }\n.orbit-ui-th.mod-num { justify-self: end; }\nbody button.orbit-ui-th {\n  height: 22px; padding: 0 4px; margin: 0 -4px; border: 0; border-radius: 4px; background: transparent; box-shadow: none;\n  color: inherit; font: inherit; cursor: pointer; transition: color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-th:hover { background: var(--orbit-ui-hover); color: var(--text-normal); }\nbody button.orbit-ui-th:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }\n.orbit-ui-th:is([aria-sort=\"ascending\"], [aria-sort=\"descending\"]) { color: var(--text-normal); }\n.orbit-ui-th:is([aria-sort=\"ascending\"], [aria-sort=\"descending\"])::after {\n  content: \"\"; flex: none; box-sizing: border-box; width: 6px; height: 6px; margin: 0 2px;\n  border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-1.5px) rotate(45deg);\n}\n.orbit-ui-th[aria-sort=\"ascending\"]::after { transform: translateY(1.5px) rotate(-135deg); }\n\n.orbit-ui-status, .orbit-ui-priority { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 14px; height: 14px; color: var(--text-muted); }\nbody .orbit-ui-status svg, body .orbit-ui-priority svg { display: block; width: 14px; height: 14px; overflow: visible; }\n.orbit-ui-status:is([data-status=\"backlog\"], [data-status=\"canceled\"], [data-status=\"archived\"]), .orbit-ui-priority[data-priority=\"none\"] { color: var(--text-faint); }\n.orbit-ui-status[data-status=\"in-progress\"] { color: rgb(var(--color-yellow-rgb)); }\n.orbit-ui-status[data-status=\"in-review\"] { color: rgb(var(--color-green-rgb)); }\n.orbit-ui-status[data-status=\"done\"] { color: var(--interactive-accent); }\n.orbit-ui-priority[data-priority=\"urgent\"] { color: rgb(var(--color-orange-rgb)); }\n.orbit-ui-priority .is-off { opacity: .3; }\n:is(.orbit-ui-status, .orbit-ui-priority) .orbit-ui-icon-cut { stroke: var(--orbit-ui-icon-cut, var(--background-primary)); }\n:is(.orbit-ui-status, .orbit-ui-priority) .orbit-ui-icon-cut-fill { fill: var(--orbit-ui-icon-cut, var(--background-primary)); }\n\n.orbit-ui-avatars { display: inline-flex; flex: none; align-items: center; isolation: isolate; }\n.orbit-ui-avatars > .orbit-person { position: relative; z-index: 1; width: 20px; height: 20px; min-width: 20px; font-size: 8px; box-shadow: 0 0 0 2px var(--orbit-ui-avatar-ring, var(--background-primary)); }\n.orbit-ui-avatars > .orbit-person:nth-child(1) { z-index: 3; }\n.orbit-ui-avatars > .orbit-person:nth-child(2) { z-index: 2; }\n.orbit-ui-avatars > .orbit-person.orbit-person-cjk { font-size: 9.5px; }\n.orbit-ui-avatars > .orbit-person + .orbit-person { margin-inline-start: -6px; }\n.orbit-ui-avatars-more { margin-inline-start: 4px; color: var(--text-muted); font: 500 11px / 1 var(--font-interface); font-variant-numeric: tabular-nums; }\n\n.orbit-ui-spinner {\n  display: inline-block; flex: none; box-sizing: border-box; width: 14px; height: 14px; border-radius: 50%;\n  border: 1.5px solid color-mix(in srgb, currentColor 25%, transparent); border-top-color: currentColor; color: var(--text-muted);\n  animation: orbit-ui-spin 700ms linear infinite;\n}\n@keyframes orbit-ui-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }\n\nbody button.orbit-ui-btn > svg.orbit-ui-btn-trail { width: 12px; height: 12px; margin-inline-end: -2px; color: var(--text-muted); transition: transform var(--orbit-ui-fast) ease; }\nbody button.orbit-ui-btn:is(.mod-primary, .mod-soft, .mod-danger, .mod-link, [aria-pressed=\"true\"]) > svg.orbit-ui-btn-trail { color: inherit; }\nbody button.orbit-ui-btn[aria-expanded=\"true\"]:not(.mod-primary, .mod-soft, .mod-link, [aria-pressed=\"true\"]) { background-color: var(--orbit-ui-raised-active); border-color: var(--orbit-ui-border-strong); }\nbody button.orbit-ui-btn.mod-quiet[aria-expanded=\"true\"]:not([aria-pressed=\"true\"]) { background-color: var(--orbit-ui-press); border-color: transparent; color: var(--text-normal); }\nbody button.orbit-ui-btn[aria-expanded=\"true\"] > svg.orbit-ui-btn-chevron { transform: rotate(180deg); }\n.orbit-ui-link { color: var(--text-accent); font-weight: 500; cursor: pointer; border-radius: 2px; overflow-wrap: break-word; -webkit-box-decoration-break: clone; box-decoration-break: clone; }\n.orbit-ui-link:hover { text-decoration: underline; text-underline-offset: 2px; }\n.orbit-ui-link:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; }\n.orbit-ui-link[aria-disabled=\"true\"] { opacity: .5; cursor: not-allowed; text-decoration: none; }\n.orbit-ui-filter-chip > span.orbit-ui-filter-chip-open { display: inline-flex; align-items: center; gap: 5px; min-width: 0; height: 100%; padding: 0 2px 0 8px; }\n.orbit-ui-filter-chip > span.orbit-ui-filter-chip-open svg { flex: none; width: 13px; height: 13px; color: var(--text-muted); }\n.orbit-ui-filter-chip > .orbit-ui-filter-chip-open:last-child { padding-inline-end: 8px; }\n.orbit-ui-filter-chip.is-static:hover { background: var(--orbit-ui-well); }\n.orbit-ui-avatar-filter { display: inline-flex; flex: none; align-items: center; gap: 3px; }\nbody .orbit-ui-avatar-filter > .orbit-person { width: 24px; height: 24px; min-width: 24px; font-size: 9px; transition: opacity var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease; }\nbody .orbit-ui-avatar-filter > .orbit-person.orbit-person-cjk { font-size: 10.5px; }\n.orbit-ui-avatar-filter.is-filtered > .orbit-person:not([aria-pressed=\"true\"]) { opacity: .4; }\n.orbit-ui-avatar-filter.is-filtered > .orbit-person:not([aria-pressed=\"true\"]):hover { opacity: .75; }\nbody .orbit-ui-avatar-filter > .orbit-person[aria-pressed=\"true\"] { box-shadow: 0 0 0 2px var(--orbit-ui-avatar-ring, var(--background-primary)), 0 0 0 3.5px var(--interactive-accent); }\nbody .orbit-ui-avatar-filter > .orbit-person:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 2px; }\nbody .orbit-ui-avatar-filter > button.orbit-ui-btn { margin-inline-start: 2px; }\n\n@media (prefers-reduced-motion: reduce) {\n  body button.orbit-ui-btn, body button.orbit-ui-icon-btn, body button.orbit-ui-icon-btn.mod-expand, body button.orbit-ui-icon-btn.mod-expand > .orbit-ui-btn-label,\n  body .orbit-ui-segmented > button, .orbit-ui-segmented.has-thumb::before, body .orbit-ui-search > input.orbit-ui-search-input,\n  .orbit-ui-filter-chip, body button.orbit-ui-pop-row, body button.orbit-ui-switch, body button.orbit-ui-switch::after, .orbit-ui-row, .orbit-ui-cell.mod-actions,\n  body button.orbit-ui-group-toggle, .orbit-ui-group-chevron, .orbit-ui-group-actions, .orbit-ui-group-inner,\n  body button.orbit-ui-th,\n  .orbit-ui-card, details.orbit-ui-section > .orbit-ui-section-header::before, .orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header::after, .orbit-ui-card-actions { transition: none; }\n  body button.orbit-ui-btn:active:not(:disabled, [aria-disabled=\"true\"]) { transform: none; }\n  .orbit-ui-spinner, body :is(button.orbit-ui-btn, button.orbit-ui-icon-btn).is-loading::before { animation-duration: 1.6s; }\n}\n@media (prefers-reduced-motion: reduce) {\n  body button.orbit-ui-btn > svg.orbit-ui-btn-trail, body .orbit-ui-avatar-filter > .orbit-person { transition: none; }\n}\n\n.orbit-ui-panes { display: flex; flex-direction: column; min-height: 0; }\n.orbit-ui-pane { display: flex; flex: 1 1 0px; flex-direction: column; min-height: 104px; }\n.orbit-ui-pane.is-folded { flex: 0 0 auto; min-height: 0; }\n.orbit-ui-pane-header {\n  display: flex; flex: none; align-items: center; gap: 8px; min-height: 34px; padding: 4px 8px 4px 0; border-radius: var(--orbit-ui-radius-s);\n  color: var(--text-muted); font: 600 12px / 1.3 var(--font-interface); letter-spacing: .02em; cursor: pointer; user-select: none;\n}\n.orbit-ui-pane-header::before {\n  content: \"\"; box-sizing: border-box; flex: 0 0 auto; width: 6px; height: 6px; margin-inline-end: calc(var(--orbit-ui-inset) - 14px);\n  border-right: 1.5px solid var(--text-faint); border-bottom: 1.5px solid var(--text-faint); transform: rotate(-45deg); transition: transform var(--orbit-ui-fast) ease;\n}\n.orbit-ui-pane-header[aria-expanded=\"true\"]::before { transform: translateX(1.5px) rotate(45deg); }\n.orbit-ui-pane-header:hover { color: var(--text-normal); }\n.orbit-ui-pane-header:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring); }\n.orbit-ui-pane-header[aria-disabled=\"true\"] { cursor: default; opacity: .55; }\n.orbit-ui-pane-header[aria-disabled=\"true\"]:hover { color: var(--text-muted); }\n.orbit-ui-pane-header[aria-disabled=\"true\"]::before { opacity: .5; }\n.orbit-ui-pane-title { color: inherit; }\n.orbit-ui-pane-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }\n.orbit-ui-pane.is-folded > .orbit-ui-pane-body { display: none; }\n.orbit-ui-pane-divider { position: relative; z-index: 2; flex: none; height: 9px; margin: -4px 0; cursor: row-resize; touch-action: none; }\n.orbit-ui-pane-divider::after { content: \"\"; position: absolute; inset-inline: 0; top: 4px; height: 1px; background: var(--orbit-ui-border); transition: background-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease; }\n.orbit-ui-pane-divider:not(.is-inert):hover::after, .orbit-ui-pane-divider.is-dragging::after { background: var(--interactive-accent); box-shadow: 0 0 0 .5px var(--interactive-accent); }\n.orbit-ui-pane-divider:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -3px; }\n.orbit-ui-pane-divider.is-inert { cursor: default; }\n.orbit-ui-panes.is-resizing { cursor: row-resize; user-select: none; }\n.orbit-ui-panes.is-resizing .orbit-ui-pane-body { pointer-events: none; }\n@media (prefers-reduced-motion: reduce) { .orbit-ui-pane-header::before, .orbit-ui-pane-divider::after { transition: none; } }\n\nbody :is(button.orbit-ui-btn, button.orbit-ui-icon-btn, .orbit-ui-btn-badge, .orbit-ui-btn-group, .orbit-ui-kbd, .orbit-ui-count, .orbit-ui-segmented,\n  .orbit-ui-segmented > button, .orbit-ui-toolbar, .orbit-ui-toolbar-start, .orbit-ui-toolbar-end, .orbit-ui-meta, .orbit-ui-section-header,\n  .orbit-ui-empty, .orbit-ui-empty-icon, .orbit-ui-search, .orbit-ui-search-icon, .orbit-ui-filter-chip, .orbit-ui-filter-chip-open, button.orbit-ui-filter-chip-remove,\n  .orbit-ui-popover, .orbit-ui-pop-section, .orbit-ui-pop-row, .orbit-ui-pop-icon, .orbit-ui-pop-control, button.orbit-ui-switch, .orbit-ui-rows, .orbit-ui-row,\n  .orbit-ui-cell.mod-icon, .orbit-ui-cell.mod-actions, .orbit-ui-cell.mod-chips, .orbit-ui-group, .orbit-ui-group-header, button.orbit-ui-group-toggle,\n  .orbit-ui-group-chevron, .orbit-ui-group-icon, .orbit-ui-group-actions, .orbit-ui-group-body, .orbit-ui-thead, .orbit-ui-th, .orbit-ui-status,\n  .orbit-ui-priority, .orbit-ui-avatars, .orbit-ui-spinner, .orbit-ui-avatar-filter, .orbit-ui-link, .orbit-ui-panes, .orbit-ui-pane,\n  .orbit-ui-pane-header, .orbit-ui-segmented-step)[hidden] { display: none; }\n";
+module.exports = "body button.orbit-ui-btn {\n  --orbit-ui-btn-h: var(--orbit-ui-control);\n  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 6px;\n  height: var(--orbit-ui-btn-h); min-width: 0; padding: 0 12px; margin: 0;\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s);\n  background: var(--orbit-ui-raised); color: var(--text-normal); box-shadow: var(--orbit-ui-shadow-xs);\n  font: 500 13px / 1 var(--font-interface); white-space: nowrap; cursor: pointer; -webkit-user-select: none; user-select: none;\n  transition: background-color var(--orbit-ui-feedback) ease, border-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease,\n    box-shadow var(--orbit-ui-feedback) ease, opacity var(--orbit-ui-feedback) ease, transform var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-btn:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-raised-hover); border-color: var(--orbit-ui-border-strong); }\nbody button.orbit-ui-btn:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-raised-active); box-shadow: none; transform: translateY(.5px); }\nbody button.orbit-ui-btn:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; }\nbody button.orbit-ui-btn:is(:disabled, [aria-disabled=\"true\"]) { opacity: .5; box-shadow: none; cursor: not-allowed; }\nbody button.orbit-ui-btn svg { flex: 0 0 auto; width: 14px; height: 14px; }\n.orbit-ui-btn-label { min-width: 0; overflow: hidden; line-height: 1.4; text-overflow: ellipsis; }\nbody button.orbit-ui-btn.mod-primary {\n  border-color: transparent; color: var(--text-on-accent); box-shadow: var(--orbit-ui-shadow-xs);\n  background: linear-gradient(color-mix(in srgb, var(--text-on-accent) 16%, transparent) 0 1px, transparent 1px) var(--interactive-accent);\n}\nbody button.orbit-ui-btn.mod-primary:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: color-mix(in srgb, var(--interactive-accent) 88%, var(--text-normal)); border-color: transparent; }\nbody button.orbit-ui-btn.mod-primary:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: color-mix(in srgb, var(--interactive-accent) 80%, var(--text-normal)); }\nbody button.orbit-ui-btn.mod-quiet { border-color: transparent; background: transparent; color: var(--text-muted); box-shadow: none; }\nbody button.orbit-ui-btn.mod-quiet:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-hover); border-color: transparent; color: var(--text-normal); }\nbody button.orbit-ui-btn.mod-quiet:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-press); }\nbody button.orbit-ui-btn.mod-danger { color: var(--text-error); }\nbody button.orbit-ui-btn.mod-danger:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: rgba(var(--color-red-rgb), .08); border-color: rgba(var(--color-red-rgb), .35); color: var(--text-error); }\nbody button.orbit-ui-btn.mod-danger:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: rgba(var(--color-red-rgb), .14); }\nbody button.orbit-ui-btn.mod-quiet.mod-danger:hover:not(:disabled, [aria-disabled=\"true\"]) { border-color: transparent; }\nbody button.orbit-ui-btn.mod-primary.mod-danger { background-color: rgb(var(--color-red-rgb)); color: var(--text-on-accent); }\nbody button.orbit-ui-btn.mod-primary.mod-danger:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: color-mix(in srgb, rgb(var(--color-red-rgb)) 88%, var(--text-normal)); border-color: transparent; color: var(--text-on-accent); }\nbody button.orbit-ui-btn.mod-primary.mod-danger:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: color-mix(in srgb, rgb(var(--color-red-rgb)) 80%, var(--text-normal)); }\nbody button.orbit-ui-btn:is(.mod-soft, [aria-pressed=\"true\"]:not(.mod-primary)) { border-color: transparent; background: var(--orbit-ui-accent-soft); color: var(--text-accent); box-shadow: none; }\nbody button.orbit-ui-btn:is(.mod-soft, [aria-pressed=\"true\"]:not(.mod-primary)):hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-accent-soft-hover); border-color: transparent; color: var(--text-accent); }\nbody button.orbit-ui-btn:is(.mod-soft, [aria-pressed=\"true\"]:not(.mod-primary)):active:not(:disabled, [aria-disabled=\"true\"]) { background-color: hsla(var(--interactive-accent-hsl), .24); }\nbody button.orbit-ui-btn.mod-link { height: auto; padding: 0; border: 0; border-radius: 3px; background: none; box-shadow: none; color: var(--text-accent); }\nbody button.orbit-ui-btn.mod-link:hover:not(:disabled, [aria-disabled=\"true\"]) { background: none; text-decoration: underline; text-underline-offset: 2px; }\nbody button.orbit-ui-btn.mod-link:active:not(:disabled, [aria-disabled=\"true\"]) { background: none; transform: none; }\nbody button.orbit-ui-btn.mod-small { --orbit-ui-btn-h: var(--orbit-ui-control-s); gap: 5px; padding: 0 9px; font-size: 12px; }\nbody button.orbit-ui-btn.mod-large { --orbit-ui-btn-h: var(--orbit-ui-control-l); gap: 8px; padding: 0 14px; }\nbody button.orbit-ui-btn.mod-large svg { width: 16px; height: 16px; }\nbody button.orbit-ui-btn.mod-link:is(.mod-small, .mod-large) { padding: 0; }\nbody button.orbit-ui-btn.mod-icon { width: var(--orbit-ui-btn-h); padding: 0; }\nbody button.orbit-ui-btn.mod-quiet.mod-flush { margin-inline-start: -12px; }\nbody button.orbit-ui-btn.mod-quiet.mod-small.mod-flush { margin-inline-start: -9px; }\nbody button.orbit-ui-btn.is-loading { cursor: progress; }\nbody :is(button.orbit-ui-btn, button.orbit-ui-icon-btn).is-loading > svg { display: none; }\nbody :is(button.orbit-ui-btn, button.orbit-ui-icon-btn).is-loading::before {\n  content: \"\"; position: static; flex: 0 0 auto; box-sizing: border-box; width: 12px; height: 12px; border-radius: 50%;\n  border: 1.5px solid color-mix(in srgb, currentColor 28%, transparent); border-top-color: currentColor; background: none;\n  transform-origin: center; animation: orbit-ui-spin 700ms linear infinite;\n}\n.orbit-ui-kbd {\n  display: inline-flex; flex: none; align-items: center; justify-content: center; box-sizing: border-box; min-width: 18px; height: 18px; padding: 0 4px;\n  border: 1px solid var(--orbit-ui-border); border-radius: 4px; background: var(--orbit-ui-raised); box-shadow: 0 1px 0 var(--orbit-ui-border);\n  color: var(--text-muted); font: 500 11px / 1 var(--font-interface); font-variant-numeric: tabular-nums; white-space: nowrap;\n}\nbody button.orbit-ui-btn > .orbit-ui-kbd { min-width: 16px; height: 16px; margin-inline: 2px -4px; border-color: transparent; background: var(--orbit-ui-well); box-shadow: none; color: var(--text-faint); }\nbody button.orbit-ui-btn.mod-primary > .orbit-ui-kbd { background: color-mix(in srgb, var(--text-on-accent) 20%, transparent); color: var(--text-on-accent); }\n.orbit-ui-btn-group { display: inline-flex; flex: none; align-items: center; }\nbody .orbit-ui-btn-group > button.orbit-ui-btn:not(:first-child) { margin-inline-start: -1px; border-start-start-radius: 0; border-end-start-radius: 0; }\nbody .orbit-ui-btn-group > button.orbit-ui-btn:not(:last-child) { border-start-end-radius: 0; border-end-end-radius: 0; }\nbody .orbit-ui-btn-group > button.orbit-ui-btn:is(:hover, :focus-visible) { z-index: 1; }\nbody .orbit-ui-btn-group > button.orbit-ui-btn.mod-primary + button.orbit-ui-btn.mod-primary { margin-inline-start: 0; border-inline-start-color: color-mix(in srgb, var(--text-on-accent) 30%, transparent); }\n\nbody button.orbit-ui-icon-btn {\n  position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center;\n  width: var(--orbit-ui-control); height: var(--orbit-ui-control); min-width: var(--orbit-ui-control); padding: 0; margin: 0;\n  border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;\n  color: var(--text-muted); cursor: pointer;\n  transition: background-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease, opacity var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-icon-btn:hover:not(:disabled) { background-color: var(--orbit-ui-hover); color: var(--text-normal); }\nbody button.orbit-ui-icon-btn:active:not(:disabled) { background-color: var(--orbit-ui-press); }\nbody button.orbit-ui-icon-btn:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody button.orbit-ui-icon-btn:disabled { opacity: .45; cursor: not-allowed; }\nbody button.orbit-ui-icon-btn:is([aria-pressed=\"true\"], .is-active) { background-color: var(--orbit-ui-accent-soft); color: var(--text-accent); }\nbody button.orbit-ui-icon-btn:is([aria-pressed=\"true\"], .is-active):hover:not(:disabled) { background-color: var(--orbit-ui-accent-soft-hover); color: var(--text-accent); }\nbody button.orbit-ui-icon-btn svg { flex: 0 0 auto; width: 16px; height: 16px; }\nbody button.orbit-ui-icon-btn.mod-small { width: var(--orbit-ui-control-s); height: var(--orbit-ui-control-s); min-width: var(--orbit-ui-control-s); }\nbody button.orbit-ui-icon-btn.mod-small svg { width: 14px; height: 14px; }\nbody button.orbit-ui-icon-btn.mod-flush { margin-inline-start: -6px; }\nbody button.orbit-ui-icon-btn.mod-small.mod-flush { margin-inline-start: -5px; }\n.orbit-ui-btn-badge {\n  position: absolute; top: 1px; inset-inline-end: 1px; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;\n  min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px; background: var(--interactive-accent); color: var(--text-on-accent);\n  box-shadow: 0 0 0 2px var(--orbit-ui-badge-ring, var(--background-primary)); font: 600 9.5px / 1 var(--font-interface); font-variant-numeric: tabular-nums; pointer-events: none;\n}\n.orbit-ui-btn-badge:empty { display: none; }\nbody button.orbit-ui-icon-btn.mod-expand {\n  display: inline-grid; grid-template-columns: 16px 0fr; align-items: center; justify-content: start; width: auto; padding: 0 6px;\n  transition: background-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-icon-btn.mod-expand.mod-small { grid-template-columns: 14px 0fr; padding: 0 5px; }\nbody button.orbit-ui-icon-btn.mod-expand > .orbit-ui-btn-label {\n  min-width: 0; overflow: hidden; color: inherit; font: 500 13px / 1.4 var(--font-interface); text-align: start; white-space: nowrap;\n  opacity: 0; transform: translateX(-4px); transition: opacity var(--orbit-ui-fast) var(--orbit-ui-ease), transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\nbody button.orbit-ui-icon-btn.mod-expand:dir(rtl):not(:hover, :focus-visible, [aria-expanded=\"true\"], .is-open, .has-value) > .orbit-ui-btn-label { transform: translateX(4px); }\nbody button.orbit-ui-icon-btn.mod-expand.mod-small > .orbit-ui-btn-label { font-size: 12px; }\nbody button.orbit-ui-icon-btn.mod-expand > .orbit-ui-btn-label::before { content: \"\"; display: inline-block; width: 6px; }\nbody button.orbit-ui-icon-btn.mod-expand > .orbit-ui-btn-label::after { content: \"\"; display: inline-block; width: 2px; }\nbody button.orbit-ui-icon-btn.mod-expand:is(:hover, :focus-visible, [aria-expanded=\"true\"], .is-open, .has-value) { grid-template-columns: 16px 1fr; }\nbody button.orbit-ui-icon-btn.mod-expand.mod-small:is(:hover, :focus-visible, [aria-expanded=\"true\"], .is-open, .has-value) { grid-template-columns: 14px 1fr; }\nbody button.orbit-ui-icon-btn.mod-expand:is(:hover, :focus-visible, [aria-expanded=\"true\"], .is-open, .has-value) > .orbit-ui-btn-label { opacity: 1; transform: none; }\nbody button.orbit-ui-icon-btn.mod-expand.has-value { background-color: var(--orbit-ui-accent-soft); color: var(--text-accent); }\nbody button.orbit-ui-icon-btn.mod-expand.has-value:hover:not(:disabled) { background-color: var(--orbit-ui-accent-soft-hover); color: var(--text-accent); }\n\nbody .orbit-ui-chip svg { width: 12px; height: 12px; }\n\n.orbit-ui-count {\n  display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 18px; padding: 0 6px;\n  border-radius: 999px; background: var(--orbit-ui-hover); color: var(--text-muted);\n  font: 600 11px / 1 var(--font-interface); font-variant-numeric: tabular-nums;\n}\n.orbit-ui-count.mod-accent { background: var(--interactive-accent); color: var(--text-on-accent); }\n.orbit-ui-count:empty { display: none; }\n\n.orbit-ui-segmented {\n  position: relative; isolation: isolate; display: inline-flex; flex: none; align-items: center; gap: 2px; max-width: 100%; padding: 2px;\n  border-radius: calc(var(--orbit-ui-radius-s) + 2px); background: var(--orbit-ui-well);\n}\n.orbit-ui-toolbar-start > .orbit-ui-segmented { flex: 0 1 auto; min-width: 0; }\n.orbit-ui-segmented.is-overflowing { overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: none; }\n.orbit-ui-segmented.is-overflowing::-webkit-scrollbar { display: none; }\n.orbit-ui-segmented-step { display: none; }\n.orbit-ui-segmented.is-overflowing > .orbit-ui-segmented-step {\n  position: sticky; z-index: 2; display: inline-flex; flex: none; align-self: stretch; align-items: center; justify-content: center; width: 20px;\n  color: var(--text-muted); cursor: pointer; opacity: 0; pointer-events: none; transition: opacity var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\n.orbit-ui-segmented.is-overflowing > .orbit-ui-segmented-step { background: linear-gradient(var(--orbit-ui-well), var(--orbit-ui-well)), var(--orbit-ui-step-backdrop, var(--background-primary)); }\n.orbit-ui-segmented.is-overflowing > .orbit-ui-segmented-step.mod-start { inset-inline-start: -2px; margin-inline-end: -22px; }\n.orbit-ui-segmented.is-overflowing > .orbit-ui-segmented-step.mod-end { inset-inline-end: -2px; margin-inline-start: -22px; }\n.orbit-ui-segmented-step::before { content: \"\"; position: absolute; top: 0; bottom: 0; width: 12px; pointer-events: none; }\n.orbit-ui-segmented-step.mod-start::before { inset-inline-start: 100%; background: linear-gradient(to right, var(--orbit-ui-well), transparent), linear-gradient(to right, var(--orbit-ui-step-backdrop, var(--background-primary)), transparent); }\n.orbit-ui-segmented-step.mod-end::before { inset-inline-end: 100%; background: linear-gradient(to left, var(--orbit-ui-well), transparent), linear-gradient(to left, var(--orbit-ui-step-backdrop, var(--background-primary)), transparent); }\n.orbit-ui-segmented.can-scroll-start > .orbit-ui-segmented-step.mod-start, .orbit-ui-segmented.can-scroll-end > .orbit-ui-segmented-step.mod-end { opacity: 1; pointer-events: auto; }\n.orbit-ui-segmented-step:hover { color: var(--text-normal); }\n.orbit-ui-segmented-step svg { width: 14px; height: 14px; }\nbody .orbit-ui-segmented.is-overflowing > button:focus-visible { outline-offset: -2px; }\n@media (prefers-reduced-motion: reduce) { .orbit-ui-segmented-step { transition: none; } }\nbody .orbit-ui-segmented > button {\n  position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px;\n  flex: none; height: calc(var(--orbit-ui-control) - 4px); min-width: 0; padding: 0 10px; margin: 0;\n  border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;\n  color: var(--text-muted); font: 500 13px / 1 var(--font-interface); white-space: nowrap; cursor: pointer;\n  transition: color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease;\n}\nbody .orbit-ui-segmented > button:hover:not(:disabled) { color: var(--text-normal); }\nbody .orbit-ui-segmented > button:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody .orbit-ui-segmented > button:disabled { opacity: .5; cursor: not-allowed; }\nbody .orbit-ui-segmented > button:is([aria-current=\"true\"], [aria-pressed=\"true\"], [aria-selected=\"true\"], [aria-checked=\"true\"], .is-active) {\n  background: var(--orbit-ui-thumb); color: var(--text-normal); box-shadow: var(--orbit-ui-shadow-xs), 0 0 0 1px var(--orbit-ui-border);\n}\n.orbit-ui-segmented.has-thumb::before {\n  content: \"\"; position: absolute; z-index: 0; top: 2px; bottom: 2px; left: 0; width: var(--orbit-ui-thumb-w, 0); transform: translateX(var(--orbit-ui-thumb-x, 0));\n  border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-thumb); box-shadow: var(--orbit-ui-shadow-xs), 0 0 0 1px var(--orbit-ui-border);\n  transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\nbody .orbit-ui-segmented.has-thumb > button:is([aria-current=\"true\"], [aria-pressed=\"true\"], [aria-selected=\"true\"], [aria-checked=\"true\"], .is-active) { background: transparent; box-shadow: none; }\nbody .orbit-ui-segmented > button svg { flex: 0 0 auto; width: 14px; height: 14px; }\nbody .orbit-ui-segmented.mod-icons > button { width: var(--orbit-ui-control); padding: 0; }\nbody .orbit-ui-segmented.mod-icons > button svg { width: 16px; height: 16px; }\n.orbit-ui-segmented.mod-quiet { padding: 1px; background: transparent; box-shadow: inset 0 0 0 1px var(--orbit-ui-border); }\nbody .orbit-ui-segmented.mod-quiet > button { height: calc(var(--orbit-ui-control) - 8px); padding: 0 8px; font: 500 11px / 1 var(--font-interface); }\n.orbit-ui-segmented.mod-quiet.has-thumb::before { top: 1px; bottom: 1px; }\n.orbit-ui-toolbar:has(.orbit-ui-segmented.mod-collapse) { container: orbit-ui-toolbar / inline-size; }\n@container orbit-ui-toolbar (max-width: 440px) {\n  body .orbit-ui-segmented.mod-collapse > button > .orbit-ui-segmented-label { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }\n}\n.orbit-ui-segmented .orbit-ui-count:not(.mod-accent) { min-width: 0; height: auto; padding: 0; background: none; color: var(--text-faint); font-weight: 500; }\nbody .orbit-ui-segmented > button:is([aria-current=\"true\"], [aria-pressed=\"true\"], [aria-selected=\"true\"], [aria-checked=\"true\"], .is-active) .orbit-ui-count:not(.mod-accent) { color: var(--text-muted); }\n\n.orbit-ui-toolbar { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; min-width: 0; height: 36px; }\n.orbit-ui-toolbar:not(:has(> .orbit-ui-toolbar-start, > .orbit-ui-toolbar-end)) { flex-wrap: wrap; gap: 8px; height: auto; }\n.orbit-ui-toolbar > .orbit-ui-spacer { flex: 1 1 0; min-width: 0; }\n.orbit-ui-toolbar-start, .orbit-ui-toolbar-end { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; min-width: 0; }\n.orbit-ui-toolbar-start { flex: 0 1 auto; overflow: clip; overflow-clip-margin: 4px; }\n.orbit-ui-toolbar-end { flex: none; }\n.orbit-ui-toolbar-end > :is(button.orbit-ui-btn:not(.mod-quiet, .mod-link), .orbit-ui-btn-group) { margin-inline-start: 4px; }\n.orbit-ui-toolbar .is-folded { display: none !important; }\n.orbit-ui-toolbar-title { min-width: 0; overflow: hidden; color: var(--text-normal); font: 600 14px / 1.3 var(--font-interface); text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-toolbar.mod-sub { height: 28px; }\n.orbit-ui-toolbar.mod-sub:not(:has(> :is(.orbit-ui-toolbar-start, .orbit-ui-toolbar-end) > :not([hidden]))) { display: none; }\n.orbit-ui-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; color: var(--text-muted); font-size: var(--orbit-ui-meta-size); line-height: 1.4; }\n.orbit-ui-meta > :is(:has(+ :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain, [hidden])), :has(+ [hidden] + :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain, [hidden])))::after {\n  content: \"\\2060\u00b7\"; margin-inline-start: 8px; color: var(--text-faint); font-style: normal; font-weight: 400;\n}\n.orbit-ui-meta > :is(.orbit-ui-chip, .orbit-person, .orbit-ui-btn):is(:has(+ :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain, [hidden])), :has(+ [hidden] + :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain, [hidden]))) {\n  position: relative; margin-inline-end: calc(8px + var(--orbit-ui-meta-size) * .3);\n}\n.orbit-ui-meta > :is(.orbit-ui-chip, .orbit-person, .orbit-ui-btn)::after {\n  position: absolute; top: 50%; inset-inline-start: 100%; transform: translateY(-50%); font: 400 var(--orbit-ui-meta-size) / 1 var(--font-interface); letter-spacing: normal;\n}\n.orbit-ui-meta > .orbit-ui-path::after { float: inline-end; }\n.orbit-ui-path { min-width: 0; overflow: hidden; color: var(--text-faint); font-size: var(--orbit-ui-meta-size); text-overflow: ellipsis; white-space: nowrap; }\n\n.orbit-ui-section { margin: 0; }\n.orbit-ui-section + .orbit-ui-section { margin-top: var(--orbit-ui-section-gap); }\n.orbit-ui-section-header {\n  display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 4px 0; margin-bottom: 8px;\n  list-style: none; cursor: pointer; user-select: none; color: var(--text-normal);\n}\n.orbit-ui-section-header::-webkit-details-marker { display: none; }\ndetails.orbit-ui-section > .orbit-ui-section-header::before {\n  content: \"\"; box-sizing: border-box; flex: 0 0 auto; width: 6px; height: 6px; margin-inline-end: calc(var(--orbit-ui-inset) - 14px);\n  border-right: 1.5px solid var(--text-faint); border-bottom: 1.5px solid var(--text-faint);\n  transform: rotate(-45deg); transition: transform var(--orbit-ui-fast) ease;\n}\ndetails.orbit-ui-section[open] > .orbit-ui-section-header::before { transform: translateX(1.5px) rotate(45deg); }\n.orbit-ui-section-header:focus-visible { outline: none; border-radius: var(--orbit-ui-radius-s); box-shadow: var(--orbit-ui-focus-ring); }\n.orbit-ui-section-title { margin: 0; font: 650 13px / 1.3 var(--font-interface); letter-spacing: .01em; color: var(--text-normal); }\n.orbit-ui-section-header .orbit-ui-count { margin-inline-start: 2px; }\n.orbit-ui-section-header > .orbit-ui-spacer { flex: 1 1 auto; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header { gap: 6px; min-height: 26px; padding: 0; margin-bottom: 0; }\n.orbit-ui-modal details.orbit-ui-section[open] > .orbit-ui-section-header { margin-bottom: 8px; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header > * { order: 2; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header > .orbit-ui-section-title { order: 0; color: var(--text-muted); font: 600 12px / 1.3 var(--font-interface); letter-spacing: .02em; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header:hover > .orbit-ui-section-title { color: var(--text-normal); }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header::before { content: none; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header::after {\n  content: \"\"; order: 1; flex: 0 0 auto; width: 5px; height: 5px; margin: -2px 2px 0; border-right: 1.5px solid var(--text-faint); border-bottom: 1.5px solid var(--text-faint);\n  transform: rotate(-45deg); transition: transform var(--orbit-ui-fast) ease;\n}\n.orbit-ui-modal details.orbit-ui-section[open] > .orbit-ui-section-header::after { margin-top: -5px; transform: rotate(45deg); }\n\n.orbit-ui-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 24px 12px; color: var(--text-muted); font-size: 13px; line-height: 1.5; text-align: center; }\n.orbit-ui-empty svg:not(.orbit-ui-btn svg) { width: 22px; height: 22px; color: var(--text-faint); }\n.orbit-ui-empty-icon { display: inline-flex; }\n.orbit-ui-empty-text { max-width: 32em; margin: 0; }\nbody .orbit-ui-empty > button.orbit-ui-btn { margin-top: 4px; }\nbody .orbit-ui-banner > svg { width: 16px; height: 16px; margin-top: 1px; flex: 0 0 auto; color: rgb(var(--orbit-ui-tone)); }\n\n.orbit-ui-search { --orbit-ui-search-width: 200px; position: relative; display: inline-flex; flex: none; align-items: center; width: 100%; height: var(--orbit-ui-control); }\n.orbit-ui-search.mod-expand { width: var(--orbit-ui-control); }\n.orbit-ui-search.mod-expand:is(:focus-within, .has-value) { width: var(--orbit-ui-search-width); }\n.orbit-ui-search-icon { position: absolute; z-index: 1; top: 50%; inset-inline-start: 6px; display: inline-flex; color: var(--text-muted); transform: translateY(-50%); pointer-events: none; }\nbody .orbit-ui-search-icon svg { width: 16px; height: 16px; }\nbody .orbit-ui-search > input.orbit-ui-search-input {\n  box-sizing: border-box; width: 100%; height: 100%; min-width: 0; margin: 0; padding: 0 26px 0 28px;\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-raised); box-shadow: none;\n  color: var(--text-normal); font: 400 13px / 1 var(--font-interface); cursor: text;\n  transition: border-color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease;\n}\nbody .orbit-ui-search > input.orbit-ui-search-input::placeholder { color: var(--text-faint); }\nbody .orbit-ui-search > input.orbit-ui-search-input::-webkit-search-cancel-button { display: none; -webkit-appearance: none; }\nbody .orbit-ui-search > input.orbit-ui-search-input:hover { border-color: var(--orbit-ui-border-strong); }\nbody .orbit-ui-search > input.orbit-ui-search-input:focus { border-color: hsla(var(--interactive-accent-hsl), .7); box-shadow: 0 0 0 3px hsla(var(--interactive-accent-hsl), .16); outline: none; }\nbody .orbit-ui-search.mod-expand:not(:focus-within, .has-value) > input.orbit-ui-search-input { padding: 0; border-color: transparent; background: transparent; color: transparent; cursor: pointer; }\nbody .orbit-ui-search.mod-expand:not(:focus-within, .has-value) > input.orbit-ui-search-input::placeholder { color: transparent; }\nbody .orbit-ui-search.mod-expand:not(:focus-within, .has-value):hover > input.orbit-ui-search-input { background: var(--orbit-ui-hover); }\n.orbit-ui-search.mod-expand:not(:focus-within, .has-value):hover > .orbit-ui-search-icon { color: var(--text-normal); }\nbody .orbit-ui-search > button.orbit-ui-search-clear { position: absolute; z-index: 1; top: 50%; inset-inline-end: 3px; width: 20px; height: 20px; min-width: 20px; transform: translateY(-50%); }\nbody .orbit-ui-search > button.orbit-ui-search-clear svg { width: 14px; height: 14px; }\n.orbit-ui-search:not(.has-value) > .orbit-ui-search-clear { display: none; }\n\n.orbit-ui-filter-chip {\n  display: inline-flex; flex: none; align-items: center; max-width: 280px; height: var(--orbit-ui-control-s);\n  border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-well); color: var(--text-normal);\n  font: 500 12px / 1 var(--font-interface); transition: background-color var(--orbit-ui-feedback) ease;\n}\n.orbit-ui-filter-chip:hover { background: var(--orbit-ui-press); }\nbody button.orbit-ui-filter-chip-open {\n  display: inline-flex; align-items: center; gap: 5px; height: 100%; min-width: 0; padding: 0 2px 0 8px; margin: 0;\n  border: 0; border-radius: 0; border-start-start-radius: var(--orbit-ui-radius-s); border-end-start-radius: var(--orbit-ui-radius-s);\n  background: transparent; box-shadow: none; color: inherit; font: inherit; cursor: pointer;\n}\nbody button.orbit-ui-filter-chip-open:disabled { opacity: 1; cursor: default; }\nbody button.orbit-ui-filter-chip-open svg { flex: none; width: 13px; height: 13px; color: var(--text-muted); }\n.orbit-ui-filter-chip-field { flex: none; color: var(--text-muted); }\n.orbit-ui-filter-chip-field::after { content: \":\"; }\n.orbit-ui-filter-chip-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\nbody button.orbit-ui-filter-chip-remove {\n  display: inline-flex; flex: none; align-items: center; justify-content: center; width: 20px; height: 20px; min-width: 0; padding: 0; margin: 0 2px 0 0;\n  border: 0; border-radius: 4px; background: transparent; box-shadow: none; color: var(--text-muted); cursor: pointer;\n}\nbody button.orbit-ui-filter-chip-remove:hover { background: var(--orbit-ui-press); color: var(--text-normal); }\nbody button.orbit-ui-filter-chip-remove svg { width: 12px; height: 12px; }\nbody :is(button.orbit-ui-filter-chip-open, button.orbit-ui-filter-chip-remove):focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }\n\nbody .orbit-ui-popover { min-width: 220px; }\n.orbit-ui-popover [hidden] { display: none !important; }\n.orbit-ui-pop-section { display: flex; flex-direction: column; min-width: 0; padding: 2px 0; }\n.orbit-ui-pop-section + .orbit-ui-pop-section { margin: 2px -4px 0; padding: 4px 4px 2px; border-top: var(--orbit-ui-hairline); }\n.orbit-ui-pop-title { padding: 6px 8px 4px; color: var(--text-muted); font: 500 12px / 1.3 var(--font-interface); }\n.orbit-ui-pop-row { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 32px; padding: 0 8px; border-radius: var(--orbit-ui-radius-s); color: var(--text-normal); }\nbody button.orbit-ui-pop-row {\n  box-sizing: border-box; justify-content: flex-start; width: 100%; height: auto; margin: 0; border: 0; background: transparent; box-shadow: none;\n  font: inherit; text-align: start; cursor: pointer; transition: background-color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-pop-row:hover:not(:disabled) { background: var(--orbit-ui-hover); }\nbody button.orbit-ui-pop-row:focus-visible { background: var(--orbit-ui-hover); outline: none; box-shadow: var(--orbit-ui-focus-ring-inset); }\nbody button.orbit-ui-pop-row:disabled { opacity: .5; cursor: not-allowed; }\n.orbit-ui-pop-row:has(.orbit-ui-switch:not(:disabled)) { cursor: pointer; }\n.orbit-ui-pop-icon { display: inline-flex; flex: none; color: var(--text-muted); }\nbody .orbit-ui-pop-icon svg { width: 16px; height: 16px; }\n.orbit-ui-pop-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-pop-hint { flex: none; color: var(--text-faint); font-size: 12px; font-variant-numeric: tabular-nums; }\n.orbit-ui-pop-control { display: inline-flex; flex: none; align-items: center; gap: 6px; margin-inline-start: auto; }\n.orbit-ui-pop-control:empty { display: none; }\n.orbit-ui-pop-check { width: 16px; height: 16px; color: var(--text-accent); opacity: 0; }\n.orbit-ui-pop-row:is([aria-pressed=\"true\"], [aria-checked=\"true\"]) .orbit-ui-pop-check { opacity: 1; }\n\nbody button.orbit-ui-switch {\n  position: relative; display: inline-block; flex: none; box-sizing: border-box; width: 28px; height: 16px; min-width: 0; padding: 0; margin: 0;\n  border: 0; border-radius: 999px; background: var(--orbit-ui-switch-off); box-shadow: none; cursor: pointer;\n  transition: background-color var(--orbit-ui-fast) ease;\n}\nbody button.orbit-ui-switch::after {\n  content: \"\"; position: absolute; top: 2px; inset-inline-start: 2px; width: 12px; height: 12px; border-radius: 50%;\n  background: var(--orbit-ui-switch-thumb); box-shadow: 0 1px 2px rgba(0, 0, 0, .2);\n  transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease), background-color var(--orbit-ui-fast) ease;\n}\nbody button.orbit-ui-switch:hover:not(:disabled) { background: color-mix(in srgb, var(--text-normal) 24%, transparent); }\nbody button.orbit-ui-switch[aria-checked=\"true\"] { background: var(--interactive-accent); }\nbody button.orbit-ui-switch[aria-checked=\"true\"]:hover:not(:disabled) { background: color-mix(in srgb, var(--interactive-accent) 88%, var(--text-normal)); }\nbody button.orbit-ui-switch[aria-checked=\"true\"]::after { background: var(--text-on-accent); transform: translateX(12px); }\nbody button.orbit-ui-switch[aria-checked=\"true\"]:dir(rtl)::after { transform: translateX(-12px); }\nbody button.orbit-ui-switch:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 2px; }\nbody button.orbit-ui-switch:disabled { opacity: .5; cursor: not-allowed; }\n.orbit-ui-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }\n\n.orbit-ui-rows { --orbit-ui-cols: minmax(0, 1fr); --orbit-ui-row-h: var(--orbit-ui-row); display: flex; flex-direction: column; min-width: 0; }\n.orbit-ui-rows.mod-compact { --orbit-ui-row-h: var(--orbit-ui-row-compact); }\n.orbit-ui-rows.mod-long > .orbit-ui-row { content-visibility: auto; contain-intrinsic-size: auto var(--orbit-ui-row-h); }\n.orbit-ui-row {\n  display: grid; grid-template-columns: var(--orbit-ui-cols); grid-template-rows: var(--orbit-ui-row-h); align-items: center; column-gap: 8px;\n  min-width: 0; padding-inline: 8px; border-radius: var(--orbit-ui-radius-s); color: var(--text-normal); font-size: 13px; line-height: 1.3;\n  transition: background-color var(--orbit-ui-feedback) ease;\n}\n.orbit-ui-row:is(:hover, :focus-within) { background-color: var(--orbit-ui-hover); }\n.orbit-ui-row.is-selected { background-color: var(--orbit-ui-accent-soft); }\n.orbit-ui-row.is-selected:is(:hover, :focus-within) { background-color: var(--orbit-ui-accent-soft-hover); }\n.orbit-ui-row.is-action { cursor: pointer; }\n.orbit-ui-row:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring-inset); }\n.orbit-ui-cell { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-cell.mod-title { color: var(--text-normal); font-size: 13px; font-weight: 450; }\n.orbit-ui-cell:is(.mod-meta, .mod-num) { color: var(--text-muted); font-size: 12px; }\n.orbit-ui-cell.mod-num { font-variant-numeric: tabular-nums; text-align: end; }\n.orbit-ui-cell:is(.mod-icon, .mod-actions) { display: flex; align-items: center; gap: 2px; overflow: visible; }\n.orbit-ui-cell.mod-chips { display: flex; align-items: center; gap: 4px; }\n.orbit-ui-cell.mod-end { justify-content: flex-end; }\n.orbit-ui-cell.mod-actions { justify-content: flex-end; opacity: 0; transition: opacity var(--orbit-ui-fast) ease; }\n.orbit-ui-row:is(:hover, :focus-within) > .orbit-ui-cell.mod-actions { opacity: 1; }\n@media (hover: none) { .orbit-ui-cell.mod-actions { opacity: 1; } }\n.orbit-ui-cell.mod-detail { grid-column: var(--orbit-ui-detail-col, 1 / -1); align-self: start; margin-top: -5px; padding-bottom: 7px; color: var(--text-muted); font-size: 12px; }\n\n.orbit-ui-group { display: flex; flex-direction: column; min-width: 0; }\n.orbit-ui-group-header { display: flex; align-items: center; gap: 4px; height: 28px; min-width: 0; border-bottom: var(--orbit-ui-hairline); }\nbody button.orbit-ui-group-toggle {\n  display: inline-flex; flex: 1 1 auto; align-items: center; justify-content: flex-start; gap: 6px; height: 24px; min-width: 0; padding: 0 6px 0 4px; margin: 0;\n  border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;\n  color: var(--text-muted); font: 600 12px / 1 var(--font-interface); text-align: start; cursor: pointer;\n  transition: color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-group-toggle:hover { background: transparent; color: var(--text-normal); }\nbody button.orbit-ui-group-toggle:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }\n.orbit-ui-group-chevron { display: inline-flex; flex: none; color: var(--text-faint); transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease); }\nbody .orbit-ui-group-chevron svg, body .orbit-ui-group-icon svg { width: 14px; height: 14px; }\n.orbit-ui-group.is-open .orbit-ui-group-chevron { transform: rotate(90deg); }\n.orbit-ui-group-icon { display: inline-flex; flex: none; color: var(--text-muted); }\n.orbit-ui-group-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-group-header .orbit-ui-count { min-width: 0; height: auto; padding: 0; background: none; color: var(--text-faint); font-weight: 500; }\n.orbit-ui-group-actions { display: inline-flex; flex: none; align-items: center; gap: 2px; opacity: 0; transition: opacity var(--orbit-ui-fast) ease; }\n.orbit-ui-group-header:is(:hover, :focus-within) > .orbit-ui-group-actions { opacity: 1; }\n@media (hover: none) { .orbit-ui-group-actions { opacity: 1; } }\n.orbit-ui-group-body { display: grid; grid-template-rows: 1fr; }\n.orbit-ui-group.mod-sticky > .orbit-ui-group-header { position: sticky; top: -14px; z-index: 1; background: var(--orbit-ui-surface); }\n.orbit-ui-group-header > .orbit-ui-segmented { flex: none; margin-inline: auto 8px; }\n.orbit-ui-group:not(.is-open) > .orbit-ui-group-body { grid-template-rows: 0fr; visibility: hidden; }\n.orbit-ui-group-inner { min-height: 0; overflow: clip; transition: opacity var(--orbit-ui-fast) var(--orbit-ui-ease), transform var(--orbit-ui-fast) var(--orbit-ui-ease); }\n.orbit-ui-group:not(.is-open) > .orbit-ui-group-body > .orbit-ui-group-inner { opacity: 0; transform: translateY(-4px); content-visibility: hidden; }\n\n.orbit-ui-thead {\n  position: sticky; top: 0; z-index: 2; display: grid; grid-template-columns: var(--orbit-ui-cols); align-items: center; column-gap: 8px;\n  height: 28px; padding-inline: 8px; border-bottom: var(--orbit-ui-hairline); background: var(--orbit-ui-thead-bg, var(--background-primary));\n  color: var(--text-muted); font: 500 12px / 1 var(--font-interface);\n}\n.orbit-ui-th { display: inline-flex; align-items: center; gap: 4px; justify-self: start; min-width: 0; max-width: 100%; overflow: hidden; white-space: nowrap; }\n.orbit-ui-th.mod-num { justify-self: end; }\nbody button.orbit-ui-th {\n  height: 22px; padding: 0 4px; margin: 0 -4px; border: 0; border-radius: 4px; background: transparent; box-shadow: none;\n  color: inherit; font: inherit; cursor: pointer; transition: color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-th:hover { background: var(--orbit-ui-hover); color: var(--text-normal); }\nbody button.orbit-ui-th:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }\n.orbit-ui-th:is([aria-sort=\"ascending\"], [aria-sort=\"descending\"]) { color: var(--text-normal); }\n.orbit-ui-th:is([aria-sort=\"ascending\"], [aria-sort=\"descending\"])::after {\n  content: \"\"; flex: none; box-sizing: border-box; width: 6px; height: 6px; margin: 0 2px;\n  border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-1.5px) rotate(45deg);\n}\n.orbit-ui-th[aria-sort=\"ascending\"]::after { transform: translateY(1.5px) rotate(-135deg); }\n\n.orbit-ui-status, .orbit-ui-priority { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 14px; height: 14px; color: var(--text-muted); }\nbody .orbit-ui-status svg, body .orbit-ui-priority svg { display: block; width: 14px; height: 14px; overflow: visible; }\n.orbit-ui-status:is([data-status=\"backlog\"], [data-status=\"canceled\"], [data-status=\"archived\"]), .orbit-ui-priority[data-priority=\"none\"] { color: var(--text-faint); }\n.orbit-ui-status[data-status=\"in-progress\"] { color: rgb(var(--color-yellow-rgb)); }\n.orbit-ui-status[data-status=\"in-review\"] { color: rgb(var(--color-green-rgb)); }\n.orbit-ui-status[data-status=\"done\"] { color: var(--interactive-accent); }\n.orbit-ui-priority[data-priority=\"urgent\"] { color: rgb(var(--color-orange-rgb)); }\n.orbit-ui-priority .is-off { opacity: .3; }\n:is(.orbit-ui-status, .orbit-ui-priority) .orbit-ui-icon-cut { stroke: var(--orbit-ui-icon-cut, var(--background-primary)); }\n:is(.orbit-ui-status, .orbit-ui-priority) .orbit-ui-icon-cut-fill { fill: var(--orbit-ui-icon-cut, var(--background-primary)); }\n\n.orbit-ui-avatars { display: inline-flex; flex: none; align-items: center; isolation: isolate; }\n.orbit-ui-avatars > .orbit-person { position: relative; z-index: 1; width: 20px; height: 20px; min-width: 20px; font-size: 8px; box-shadow: 0 0 0 2px var(--orbit-ui-avatar-ring, var(--background-primary)); }\n.orbit-ui-avatars > .orbit-person:nth-child(1) { z-index: 3; }\n.orbit-ui-avatars > .orbit-person:nth-child(2) { z-index: 2; }\n.orbit-ui-avatars > .orbit-person.orbit-person-cjk { font-size: 9.5px; }\n.orbit-ui-avatars > .orbit-person + .orbit-person { margin-inline-start: -6px; }\n.orbit-ui-avatars-more { margin-inline-start: 4px; color: var(--text-muted); font: 500 11px / 1 var(--font-interface); font-variant-numeric: tabular-nums; }\n\n.orbit-ui-spinner {\n  display: inline-block; flex: none; box-sizing: border-box; width: 14px; height: 14px; border-radius: 50%;\n  border: 1.5px solid color-mix(in srgb, currentColor 25%, transparent); border-top-color: currentColor; color: var(--text-muted);\n  animation: orbit-ui-spin 700ms linear infinite;\n}\n@keyframes orbit-ui-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }\n\nbody button.orbit-ui-btn > svg.orbit-ui-btn-trail { width: 12px; height: 12px; margin-inline-end: -2px; color: var(--text-muted); transition: transform var(--orbit-ui-fast) ease; }\nbody button.orbit-ui-btn:is(.mod-primary, .mod-soft, .mod-danger, .mod-link, [aria-pressed=\"true\"]) > svg.orbit-ui-btn-trail { color: inherit; }\nbody button.orbit-ui-btn[aria-expanded=\"true\"]:not(.mod-primary, .mod-soft, .mod-link, [aria-pressed=\"true\"]) { background-color: var(--orbit-ui-raised-active); border-color: var(--orbit-ui-border-strong); }\nbody button.orbit-ui-btn.mod-quiet[aria-expanded=\"true\"]:not([aria-pressed=\"true\"]) { background-color: var(--orbit-ui-press); border-color: transparent; color: var(--text-normal); }\nbody button.orbit-ui-btn[aria-expanded=\"true\"] > svg.orbit-ui-btn-chevron { transform: rotate(180deg); }\n.orbit-ui-link { color: var(--text-accent); font-weight: 500; cursor: pointer; border-radius: 2px; overflow-wrap: break-word; -webkit-box-decoration-break: clone; box-decoration-break: clone; }\n.orbit-ui-link:hover { text-decoration: underline; text-underline-offset: 2px; }\n.orbit-ui-link:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; }\n.orbit-ui-link[aria-disabled=\"true\"] { opacity: .5; cursor: not-allowed; text-decoration: none; }\n.orbit-ui-filter-chip > span.orbit-ui-filter-chip-open { display: inline-flex; align-items: center; gap: 5px; min-width: 0; height: 100%; padding: 0 2px 0 8px; }\n.orbit-ui-filter-chip > span.orbit-ui-filter-chip-open svg { flex: none; width: 13px; height: 13px; color: var(--text-muted); }\n.orbit-ui-filter-chip > .orbit-ui-filter-chip-open:last-child { padding-inline-end: 8px; }\n.orbit-ui-filter-chip.is-static:hover { background: var(--orbit-ui-well); }\n.orbit-ui-avatar-filter { display: inline-flex; flex: none; align-items: center; gap: 3px; }\nbody .orbit-ui-avatar-filter > .orbit-person { width: 24px; height: 24px; min-width: 24px; font-size: 9px; transition: opacity var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease; }\nbody .orbit-ui-avatar-filter > .orbit-person.orbit-person-cjk { font-size: 10.5px; }\n.orbit-ui-avatar-filter.is-filtered > .orbit-person:not([aria-pressed=\"true\"]) { opacity: .4; }\n.orbit-ui-avatar-filter.is-filtered > .orbit-person:not([aria-pressed=\"true\"]):hover { opacity: .75; }\nbody .orbit-ui-avatar-filter > .orbit-person[aria-pressed=\"true\"] { box-shadow: 0 0 0 2px var(--orbit-ui-avatar-ring, var(--background-primary)), 0 0 0 3.5px var(--interactive-accent); }\nbody .orbit-ui-avatar-filter > .orbit-person:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 2px; }\nbody .orbit-ui-avatar-filter > button.orbit-ui-btn { margin-inline-start: 2px; }\n\n@media (prefers-reduced-motion: reduce) {\n  body button.orbit-ui-btn, body button.orbit-ui-icon-btn, body button.orbit-ui-icon-btn.mod-expand, body button.orbit-ui-icon-btn.mod-expand > .orbit-ui-btn-label,\n  body .orbit-ui-segmented > button, .orbit-ui-segmented.has-thumb::before, body .orbit-ui-search > input.orbit-ui-search-input,\n  .orbit-ui-filter-chip, body button.orbit-ui-pop-row, body button.orbit-ui-switch, body button.orbit-ui-switch::after, .orbit-ui-row, .orbit-ui-cell.mod-actions,\n  body button.orbit-ui-group-toggle, .orbit-ui-group-chevron, .orbit-ui-group-actions, .orbit-ui-group-inner,\n  body button.orbit-ui-th,\n  .orbit-ui-card, details.orbit-ui-section > .orbit-ui-section-header::before, .orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header::after, .orbit-ui-card-actions { transition: none; }\n  body button.orbit-ui-btn:active:not(:disabled, [aria-disabled=\"true\"]) { transform: none; }\n  .orbit-ui-spinner, body :is(button.orbit-ui-btn, button.orbit-ui-icon-btn).is-loading::before { animation-duration: 1.6s; }\n}\n@media (prefers-reduced-motion: reduce) {\n  body button.orbit-ui-btn > svg.orbit-ui-btn-trail, body .orbit-ui-avatar-filter > .orbit-person { transition: none; }\n}\n\n.orbit-ui-panes { display: flex; flex-direction: column; min-height: 0; }\n.orbit-ui-pane { display: flex; flex: 1 1 0px; flex-direction: column; min-height: 104px; }\n.orbit-ui-pane.is-folded { flex: 0 0 auto; min-height: 0; }\n.orbit-ui-pane-header {\n  display: flex; flex: none; align-items: center; gap: 8px; min-height: 34px; padding: 4px 8px 4px 0; border-radius: var(--orbit-ui-radius-s);\n  color: var(--text-muted); font: 600 12px / 1.3 var(--font-interface); letter-spacing: .02em; cursor: pointer; user-select: none;\n}\n.orbit-ui-pane-header::before {\n  content: \"\"; box-sizing: border-box; flex: 0 0 auto; width: 6px; height: 6px; margin-inline-end: calc(var(--orbit-ui-inset) - 14px);\n  border-right: 1.5px solid var(--text-faint); border-bottom: 1.5px solid var(--text-faint); transform: rotate(-45deg); transition: transform var(--orbit-ui-fast) ease;\n}\n.orbit-ui-pane-header[aria-expanded=\"true\"]::before { transform: translateX(1.5px) rotate(45deg); }\n.orbit-ui-pane-header:hover { color: var(--text-normal); }\n.orbit-ui-pane-header:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring); }\n.orbit-ui-pane-header[aria-disabled=\"true\"] { cursor: default; opacity: .55; }\n.orbit-ui-pane-header[aria-disabled=\"true\"]:hover { color: var(--text-muted); }\n.orbit-ui-pane-header[aria-disabled=\"true\"]::before { opacity: .5; }\n.orbit-ui-pane-title { color: inherit; }\n.orbit-ui-pane-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }\n.orbit-ui-pane.is-folded > .orbit-ui-pane-body { display: none; }\n.orbit-ui-pane-divider { position: relative; z-index: 2; flex: none; height: 9px; margin: -4px 0; cursor: row-resize; touch-action: none; }\n.orbit-ui-pane-divider::after { content: \"\"; position: absolute; inset-inline: 0; top: 4px; height: 1px; background: var(--orbit-ui-border); transition: background-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease; }\n.orbit-ui-pane-divider:not(.is-inert):hover::after, .orbit-ui-pane-divider.is-dragging::after { background: var(--interactive-accent); box-shadow: 0 0 0 .5px var(--interactive-accent); }\n.orbit-ui-pane-divider:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -3px; }\n.orbit-ui-pane-divider.is-inert { cursor: default; }\n.orbit-ui-panes.is-resizing { cursor: row-resize; user-select: none; }\n.orbit-ui-panes.is-resizing .orbit-ui-pane-body { pointer-events: none; }\n@media (prefers-reduced-motion: reduce) { .orbit-ui-pane-header::before, .orbit-ui-pane-divider::after { transition: none; } }\n\nbody :is(button.orbit-ui-btn, button.orbit-ui-icon-btn, .orbit-ui-btn-badge, .orbit-ui-btn-group, .orbit-ui-kbd, .orbit-ui-count, .orbit-ui-segmented,\n  .orbit-ui-segmented > button, .orbit-ui-toolbar, .orbit-ui-toolbar-start, .orbit-ui-toolbar-end, .orbit-ui-meta, .orbit-ui-section-header,\n  .orbit-ui-empty, .orbit-ui-empty-icon, .orbit-ui-search, .orbit-ui-search-icon, .orbit-ui-filter-chip, .orbit-ui-filter-chip-open, button.orbit-ui-filter-chip-remove,\n  .orbit-ui-popover, .orbit-ui-pop-section, .orbit-ui-pop-row, .orbit-ui-pop-icon, .orbit-ui-pop-control, button.orbit-ui-switch, .orbit-ui-rows, .orbit-ui-row,\n  .orbit-ui-cell.mod-icon, .orbit-ui-cell.mod-actions, .orbit-ui-cell.mod-chips, .orbit-ui-group, .orbit-ui-group-header, button.orbit-ui-group-toggle,\n  .orbit-ui-group-chevron, .orbit-ui-group-icon, .orbit-ui-group-actions, .orbit-ui-group-body, .orbit-ui-thead, .orbit-ui-th, .orbit-ui-status,\n  .orbit-ui-priority, .orbit-ui-avatars, .orbit-ui-spinner, .orbit-ui-avatar-filter, .orbit-ui-link, .orbit-ui-panes, .orbit-ui-pane,\n  .orbit-ui-pane-header, .orbit-ui-segmented-step)[hidden] { display: none; }\n";
 },
 "orbit-core/styles/tokens.css": (module, exports) => {
 module.exports = "body {\n  --orbit-ui-radius-s: 6px;\n  --orbit-ui-radius-m: 10px;\n  --orbit-ui-radius-l: 14px;\n  --orbit-ui-border: var(--background-modifier-border);\n  --orbit-ui-border-strong: var(--background-modifier-border-hover);\n  --orbit-ui-surface: var(--background-primary);\n  --orbit-ui-surface-alt: var(--background-secondary);\n  --orbit-ui-hover: var(--background-modifier-hover);\n  --orbit-ui-meta-size: 12px;\n  --orbit-ui-body-size: 14px;\n  --orbit-ui-focus: 0 0 0 2px hsla(var(--interactive-accent-hsl), .45);\n  --orbit-ui-inset: 12px;\n  --orbit-ui-section-gap: 16px;\n  --orbit-ui-label-width: 84px;\n  --orbit-ui-line: 28px;\n  --orbit-ui-avatar: 24px;\n  --orbit-ui-indent: 32px;\n  --orbit-ui-list-indent: 1.25em;\n  --orbit-ui-row: 34px;\n  --orbit-ui-row-compact: 28px;\n  --orbit-ui-control: 28px;\n  --orbit-ui-control-s: 24px;\n  --orbit-ui-control-l: 32px;\n  --orbit-ui-space-1: 2px;\n  --orbit-ui-space-2: 4px;\n  --orbit-ui-space-3: 6px;\n  --orbit-ui-space-4: 8px;\n  --orbit-ui-space-5: 10px;\n  --orbit-ui-space-6: 12px;\n  --orbit-ui-space-7: 16px;\n  --orbit-ui-space-8: 20px;\n  --orbit-ui-space-9: 24px;\n  --orbit-ui-space-10: 32px;\n  --orbit-ui-radius-xs: 4px;\n  --orbit-ui-radius-xl: 18px;\n  --orbit-ui-radius-pill: 999px;\n  --orbit-ui-text-2xs: 10.5px;\n  --orbit-ui-text-xs: 11.5px;\n  --orbit-ui-text-s: 12px;\n  --orbit-ui-text-m: 13px;\n  --orbit-ui-text-l: 14px;\n  --orbit-ui-text-xl: 17px;\n  --orbit-ui-text-2xl: 20px;\n  --orbit-ui-weight-medium: 500;\n  --orbit-ui-weight-strong: 600;\n  --orbit-ui-weight-title: 650;\n  --orbit-ui-icon-xs: 12px;\n  --orbit-ui-icon-s: 14px;\n  --orbit-ui-icon-m: 16px;\n  --orbit-ui-icon-l: 18px;\n  --orbit-ui-avatar-s: 18px;\n  --orbit-ui-avatar-m: 20px;\n  --orbit-ui-avatar-l: 24px;\n  --orbit-ui-elevation-1: 0 1px 1px rgba(0, 0, 0, .04), 0 1px 2px rgba(0, 0, 0, .06);\n  --orbit-ui-elevation-2: 0 2px 6px rgba(0, 0, 0, .08), 0 1px 2px rgba(0, 0, 0, .06);\n  --orbit-ui-elevation-3: 0 8px 24px rgba(0, 0, 0, .14), 0 2px 6px rgba(0, 0, 0, .08);\n  --orbit-ui-overlay-bg: var(--background-primary);\n  --orbit-ui-z-sticky: 3;\n  --orbit-ui-z-float: 5;\n  --orbit-ui-z-overlay: var(--layer-menu, 65);\n  --orbit-ui-z-tooltip: var(--layer-tooltip, 70);\n  --orbit-ui-feedback: 80ms;\n  --orbit-ui-fast: 100ms;\n  --orbit-ui-slow: var(--orbit-ui-fast);\n  --orbit-ui-ease: cubic-bezier(.2, .8, .2, 1);\n  --orbit-ui-ease-exit: cubic-bezier(.4, 0, 1, 1);\n  --orbit-ui-progress-delay: 120ms;\n  --orbit-ui-busy-delay: 400ms;\n  --orbit-ui-pulse: 1200ms;\n  --orbit-ui-shadow-xs: var(--orbit-ui-elevation-1);\n  --orbit-ui-shadow-pop: var(--orbit-ui-elevation-3);\n  --orbit-ui-skeleton: color-mix(in srgb, var(--text-normal) 7%, transparent);\n  --orbit-ui-hairline: 1px solid var(--orbit-ui-border);\n  --orbit-ui-accent-soft: hsla(var(--interactive-accent-hsl), .12);\n  --orbit-ui-accent-soft-hover: hsla(var(--interactive-accent-hsl), .18);\n  --orbit-ui-focus-color: hsla(var(--interactive-accent-hsl), .7);\n  --orbit-ui-focus-ring: 0 0 0 2px var(--orbit-ui-focus-color);\n  --orbit-ui-focus-ring-inset: inset 0 0 0 2px var(--orbit-ui-focus-color);\n  --orbit-ui-raised: var(--background-primary);\n  --orbit-ui-raised-hover: color-mix(in srgb, var(--background-primary) 95%, var(--text-normal));\n  --orbit-ui-raised-active: color-mix(in srgb, var(--background-primary) 90%, var(--text-normal));\n  --orbit-ui-press: color-mix(in srgb, var(--text-normal) 10%, transparent);\n  --orbit-ui-well: color-mix(in srgb, var(--text-normal) 5%, transparent);\n  --orbit-ui-thumb: var(--background-primary);\n  --orbit-ui-pop-bg: var(--orbit-ui-overlay-bg);\n  --orbit-ui-switch-off: color-mix(in srgb, var(--text-normal) 18%, transparent);\n  --orbit-ui-switch-thumb: var(--background-primary);\n}\n.theme-dark {\n  --orbit-ui-elevation-1: 0 1px 1px rgba(0, 0, 0, .18), 0 1px 2px rgba(0, 0, 0, .22);\n  --orbit-ui-elevation-2: 0 4px 12px rgba(0, 0, 0, .32), 0 1px 3px rgba(0, 0, 0, .24);\n  --orbit-ui-elevation-3: 0 12px 32px rgba(0, 0, 0, .44), 0 2px 8px rgba(0, 0, 0, .28);\n  --orbit-ui-overlay-bg: var(--background-secondary);\n  --orbit-ui-skeleton: color-mix(in srgb, var(--text-normal) 9%, transparent);\n  --orbit-ui-raised: color-mix(in srgb, var(--text-normal) 6%, transparent);\n  --orbit-ui-raised-hover: color-mix(in srgb, var(--text-normal) 10%, transparent);\n  --orbit-ui-raised-active: color-mix(in srgb, var(--text-normal) 14%, transparent);\n  --orbit-ui-thumb: color-mix(in srgb, var(--text-normal) 13%, transparent);\n  --orbit-ui-switch-thumb: var(--text-normal);\n}\n@media (prefers-reduced-motion: reduce) {\n  body {\n    --orbit-ui-feedback: 0ms;\n    --orbit-ui-fast: 0ms;\n    --orbit-ui-pulse: 0ms;\n  }\n}\n";
@@ -4453,7 +4453,7 @@ function renderPerson(parent, login, { label, onClick, size = "", emptyLabel = t
   ensureKitStyles(parent, "people");
   const node = parent.ownerDocument.createElement(onClick ? "button" : "span");
   const initials = login ? personInitials(label, login) : emptyInitials;
-  node.className = `orbit-person${mention ? " orbit-person-mention" : ""}${!mention && CJK.test(initials) ? " orbit-person-cjk" : ""} ${size}`; if (onClick) node.type = "button";
+  node.className = `orbit-person${mention ? " orbit-person-mention" : ""}${!mention && CJK.test(initials) ? " orbit-person-cjk" : ""}${!login && onClick ? " orbit-person-add" : ""} ${size}`; if (onClick) node.type = "button";
   node.textContent = mention ? `@${label || login}` : initials;
   node.dataset.initials = initials;
   node.style.setProperty("--orbit-person-hue", String(personColor(login, members)));
@@ -5818,8 +5818,8 @@ function readThenWrite(win, read, write) {
   };
 }
 
-function segmented(parent, { options = [], value, onChange, iconsOnly = false, label, collapse = false } = {}) {
-  const root = el(parent, "div", `orbit-ui-segmented${iconsOnly ? " mod-icons" : ""}${collapse ? " mod-collapse" : ""}`);
+function segmented(parent, { options = [], value, onChange, iconsOnly = false, label, collapse = false, quiet = false } = {}) {
+  const root = el(parent, "div", `orbit-ui-segmented${iconsOnly ? " mod-icons" : ""}${collapse ? " mod-collapse" : ""}${quiet ? " mod-quiet" : ""}`);
   root.setAttribute("role", "radiogroup");
   if (label) root.setAttribute("aria-label", label);
   const items = new Map();
@@ -5942,7 +5942,12 @@ function segmented(parent, { options = [], value, onChange, iconsOnly = false, l
   function setCount(id, value) {
     const item = items.get(id);
     if (!item || iconsOnly) return;
-    (item.querySelector(".orbit-ui-count") || el(item, "span", "orbit-ui-count")).textContent = countText(value);
+    const node = item.querySelector(".orbit-ui-count") || el(item, "span", "orbit-ui-count"), text = countText(value);
+    if (node.textContent === text) return;
+    node.textContent = text;
+    const order = [...items.keys()];
+    if (chosen && order.indexOf(id) <= order.indexOf(current)) reveal = true;
+    schedulePlace();
   }
   root.addEventListener("keydown", event => {
     const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
@@ -6085,7 +6090,9 @@ function toolbar(parent, { sub = false } = {}) {
     if (decision.more) {
       more ||= moreButton();
       more.hidden = false;
-      const last = [...end.children].filter(node => node !== more).at(-1), before = last?.matches(".orbit-ui-btn.mod-primary, .orbit-ui-btn-group") ? last : null;
+      const kids = [...end.children].filter(node => node !== more), lastFolded = kids.filter(node => decision.fold.has(node)).at(-1), last = kids.at(-1);
+      const after = lastFolded ? kids[kids.indexOf(lastFolded) + 1] || null : null;
+      const before = after?.matches?.(".orbit-ui-search") ? after : last?.matches(".orbit-ui-btn.mod-primary, .orbit-ui-btn-group") ? last : null;
       if (more.parentNode !== end || more.nextSibling !== before) end.insertBefore(more, before);
     } else if (more) more.hidden = true;
     const verify = unfoldedCached || measured.estimated || (decision.more && !widths.has(more));
@@ -6124,6 +6131,14 @@ function toolbar(parent, { sub = false } = {}) {
           if (option.parentNode !== node) continue;
           popRow(section, { label: nameOf(option), icon: option.querySelector("svg")?.cloneNode(true), checked: option.classList.contains("is-active"), choice: "radio",
             onClick: () => { close(); option.click(); } });
+        }
+      } else if (node.getAttribute("role") === "group") {
+        const section = popSection(panel, node.getAttribute("aria-label") || "");
+        section.setAttribute("role", "group");
+        if (node.getAttribute("aria-label")) section.setAttribute("aria-label", node.getAttribute("aria-label"));
+        for (const option of node.querySelectorAll("button")) {
+          const pressed = option.getAttribute("aria-pressed");
+          popRow(section, { label: nameOf(option), icon: option.querySelector("svg")?.cloneNode(true), ...(pressed === null ? {} : { checked: pressed === "true" }), onClick: () => { close(); option.click(); } });
         }
       } else popRow(actions, { label: nameOf(node), icon: node.querySelector("svg")?.cloneNode(true), onClick: () => { close(); node.click(); } });
     }
@@ -7335,6 +7350,7 @@ const HEADING = /^\s{0,3}#{1,6}(?:\s|$)/;
 const QUOTE = /^\s{0,3}>/;
 const DELIMITER_ROW = /^\s*\|?\s*:?-{1,}:?\s*(?:\|\s*:?-{1,}:?\s*)*\|?\s*$/;
 const ORBIT_MARKERS = /<!--\s*orbit-[\s\S]*?-->/g, ORBIT_BLOCK_ID = /\s+\^orbit-[A-Za-z0-9-]+\s*$/;
+const CALLOUT_HEAD = /^\s{0,3}>\s*\[![^\]\s]+\]/;
 const NOTE_MODEL_CACHE_ENTRIES = 4;
 const NOTE_MODEL_CACHE_MAX_CHARS = 2 * 1024 * 1024;
 
@@ -7489,7 +7505,9 @@ function excerptLines(text, start, end = start, { maxChars = MAX_CHARS } = {}) {
 }
 
 function inlineSpans(line) {
-  const spans = [], patterns = [/(`+)[\s\S]*?\1/g, /\$\$[\s\S]*?\$\$|(?<![\\$])\$(?!\s)(?:\\.|[^$\\\n])+?(?<!\s)\$(?!\d)/g, /!?\[\[[^\]]*\]\]/g, /!?\[[^\]]*\]\([^)]*\)/g, /==[^=\n]+==/g];
+  const spans = [], patterns = [/(`+)[\s\S]*?\1/g, /\$\$[\s\S]*?\$\$|(?<![\\$])\$(?!\s)(?:\\.|[^$\\\n])+?(?<!\s)\$(?!\d)/g, /!?\[\[[^\]]*\]\]/g, /!?\[[^\]]*\]\([^)]*\)/g, /==[^=\n]+==/g,
+    /(?<![*\\])\*\*(?![\s*])[^\n]*?[^\s\\*]\*\*(?!\*)/g, /(?<![_\w\\])__(?![\s_])[^\n]*?[^\s\\_]__(?![_\w])/g, /(?<![~\\])~~(?!\s)[^~\n]*?[^\s\\~]~~/g,
+    /(?<![*\\])\*(?![\s*])[^*\n]*?[^\s\\*]\*(?!\*)/g, /(?<![_\w\\])_(?![\s_])[^_\n]*?[^\s\\_]_(?![_\w])/g];
   for (const pattern of patterns) for (const match of line.matchAll(pattern)) spans.push([match.index, match.index + match[0].length]);
   return spans;
 }
@@ -7499,24 +7517,44 @@ function quoteMarkdown(text, from, to, { maxChars = MAX_CHARS } = {}) {
   const first = lineAt(starts, from), last = lineAt(starts, Math.max(from, to - 1));
   const grow = (line, offset, side) => {
     const base = starts[line], column = offset - base;
-    for (const [start, end] of inlineSpans(lines[line])) if (start < column && column < end) return base + (side < 0 ? start : end);
-    return offset;
+    let grown = column;
+    for (const [start, end] of inlineSpans(lines[line])) if (start < column && column < end) grown = side < 0 ? Math.min(grown, start) : Math.max(grown, end);
+    return base + grown;
   };
-  const start = grow(first, from, -1), end = grow(last, to, 1);
-  const owner = blocksOf(model).find(block => block.start <= first && block.end >= last && ["code", "math"].includes(block.type));
+  let start = grow(first, from, -1), end = grow(last, to, 1);
+  const parsed = blocksOf(model), owner = parsed.find(block => block.start <= first && block.end >= last && ["code", "math"].includes(block.type));
+  const tableAt = line => parsed.find(block => block.type === "table" && block.start <= line && block.end >= line) || null;
+  const quoteAt = line => parsed.find(block => block.type === "quote" && block.start <= line && block.end >= line) || null;
+  const head = [], startTable = tableAt(first), endTable = tableAt(last);
+  if (startTable) {
+    start = starts[first <= startTable.start + 1 ? startTable.start : first];
+    if (first > startTable.start + 1) head.push(lines[startTable.start], lines[startTable.start + 1]);
+  }
+  if (endTable) end = starts[last] + lines[last].length;
+  const startQuote = !startTable && !owner ? quoteAt(first) : null;
+  if (startQuote) {
+    const lead = lines[first].slice(0, start - starts[first]);
+    if (/^\s{0,3}(?:>\s?)*$/.test(lead)) start = starts[first];
+    if (first > startQuote.start && CALLOUT_HEAD.test(lines[startQuote.start])) head.push(lines[startQuote.start]);
+  }
   let body = source.slice(start, end).replace(ORBIT_MARKERS, "").split("\n").map(line => line.replace(ORBIT_BLOCK_ID, ""));
   if (owner?.type === "code" && owner.start < first && owner.end > last) {
     const fence = FENCE.exec(lines[owner.start]), info = lines[owner.start].slice(fence[0].length).trim();
     return cap(`${fence[2]}${info}\n${body.join("\n")}\n${fence[2]}`, maxChars);
   }
   if (owner?.type === "math" && owner.start < first && owner.end > last) return cap(`$$\n${body.join("\n").trim()}\n$$`, maxChars);
+  if (startQuote) {
+    const quoted = [...head, ...body.map((line, index) => index === 0 && !QUOTE.test(line) ? `> ${line.replace(/^\s+/, "")}` : line)];
+    return cap(balance(quoted.join("\n").replace(/\s+$/, "")), maxChars);
+  }
+  if (head.length) body = [...head, ...body];
   let rest = body.slice(1);
   if (rest.length) {
     if (rest.filter(line => !blank(line)).every(line => QUOTE.test(line))) rest = rest.map(line => line.replace(/^\s{0,3}>\s?/, ""));
     const indent = Math.min(...rest.filter(line => !blank(line)).map(columns));
     if (Number.isFinite(indent) && indent > 0) rest = rest.map(line => dedentLine(line, indent));
   }
-  body = [body[0].replace(/^\s{0,3}>\s?/, "").replace(/^\s+/, ""), ...rest];
+  body = [startTable ? body[0] : body[0].replace(/^\s{0,3}>\s?/, "").replace(/^\s+/, ""), ...rest];
   return cap(balance(body.join("\n").replace(/\s+$/, "")), maxChars);
 }
 
@@ -9510,6 +9548,7 @@ const PLACES = Object.freeze({
   releases: ["releases", "records/releases"],
   publications: ["publications", "records/publications"],
   notices: ["notices", "records/notices"],
+  noticeAddresses: ["notice-addresses", "records/notice-addresses"],
   events: ["events", "log/events"],
   history: ["history", "log/history"],
   packs: ["packs", "log/packs/events"],
@@ -9533,7 +9572,7 @@ const PLACES = Object.freeze({
 });
 
 const GROUPS = Object.freeze(["team", "records", "log", "state", "reports"]);
-const MONTHLY = Object.freeze(["events", "history", "admin", "documents", "lifecycle", "notices"]);
+const MONTHLY = Object.freeze(["events", "history", "admin", "documents", "lifecycle", "notices", "noticeAddresses"]);
 
 function within(path, folder) {
   if (typeof path !== "string" || typeof folder !== "string") return false;
@@ -11626,7 +11665,8 @@ async function sharedItems(plugin) {
 
 async function status(plugin) {
   const admin = plugin.isAdmin(plugin.getActor());
-  return { blocked: blocked(plugin), admin, device: await deviceItems(plugin), shared: admin ? await sharedItems(plugin) : [] };
+  const health = plugin.references?.monitorValue?.healthValue || null;
+  return { blocked: blocked(plugin), admin, device: await deviceItems(plugin), shared: admin ? await sharedItems(plugin) : [], lifecycle: health ? { state: health.state, at: health.at, needPerson: health.needPerson, line: plugin.references.monitorValue.healthLine() } : null };
 }
 
 async function remove(plugin, item) {
@@ -11842,6 +11882,8 @@ class MaintenanceModal extends ReportModal {
     const section = this.section(t("Document lifecycle"));
     section.dataset.section = "lifecycle";
     section.createDiv({ cls: "orbit-ui-field-help", text: t("Archives and deletions keep track of what belonged to the documents. Whatever a person wrote waits here for a decision; only derived data is collected.") });
+    const health = service.monitor?.()?.healthLine?.();
+    if (health) section.createDiv({ cls: "orbit-ui-field-help", text: health, attr: { "data-field": "lifecycle-health" } });
     const holder = section.createDiv();
     holder.createDiv({ cls: "orbit-ui-empty", text: t("Working\u2026") });
     void service.scan().then(report => {
@@ -12076,13 +12118,14 @@ function openImpactDialog(service, { action, paths, impact, to = "", mode = "imp
     };
     const groupWith = (body, key, title, list, { isAttachment = false, open = true, count = list.length } = {}) => {
       const group = kit.group(body, { key, title, icon: CATEGORY_ICON[key] || "circle", count, open });
-      group.el.classList.add("mod-sticky");
+      group.el.classList.add("mod-sticky", "orbit-identity-lifecycle-group");
       const choosable = isAttachment ? list : list.filter(item => !item.fixed && choicesFor(action, item).length > 1);
       if (!choosable.length) return group;
       const offered = isAttachment ? (action === "delete" ? ["keep", "archive", "delete"] : ["keep", "archive"])
         : ["keep", "archive", "delete"].filter(value => choosable.some(item => choicesFor(action, item).includes(value)));
       const values = new Set(choosable.map(item => isAttachment ? attachmentChoiceOf(item) : choiceOf(item)));
-      const control = kit.segmented(group.header, { options: offered.map(id => ({ id, label: t(CHOICE_TEXT[id]) })), value: values.size === 1 ? [...values][0] : undefined,
+      kit.el(group.header, "span", "orbit-identity-lifecycle-scope", t("Whole group")).setAttribute("aria-hidden", "true");
+      const control = kit.segmented(group.header, { quiet: true, options: offered.map(id => ({ id, label: t(CHOICE_TEXT[id]) })), value: values.size === 1 ? [...values][0] : undefined,
         label: t("Choice for every item in {group}", { group: title }), onChange: value => setAll(choosable, value, isAttachment) });
       control.el.dataset.field = "group-choice";
       control.el.dataset.group = key;
@@ -12292,7 +12335,7 @@ function openRestoreDialog(service, { path, plan }) {
         for (const [kind, list] of byKind) chip(line, { text: t(KIND_COUNT[kind] || "{count} item(s)", { count: list.length }), tone: "gray", icon: CATEGORY_ICON[KIND_CATEGORY[kind]] || "circle", size: "s" });
         if (attachments.length) chip(line, { text: t("{count} attachment(s)", { count: attachments.length }), tone: "gray", icon: "paperclip", size: "s" });
         const body = content.createDiv({ cls: "orbit-lifecycle-body" });
-        const group = (key, title, icon, count) => { const made = kit.group(body, { key, title, icon, count, open: true }); made.el.classList.add("mod-sticky"); return kit.rows(made.body, { cols: "auto minmax(0, 1fr)", long: count > 30 }); };
+        const group = (key, title, icon, count) => { const made = kit.group(body, { key, title, icon, count, open: true }); made.el.classList.add("mod-sticky", "orbit-identity-lifecycle-group"); return kit.rows(made.body, { cols: "auto minmax(0, 1fr)", long: count > 30 }); };
         const row = (rowsEl, mark, title, meta) => {
           const node = kit.row(rowsEl);
           mark(kit.cell(node, "mod-icon"));
@@ -15068,10 +15111,12 @@ function captureAnchor(path, raw, { from = 0, to = 0, documentKey = "" } = {}) {
 }
 
 const MAX_HITS = 200, SHORT_QUOTE = 12, MIN_CONTEXT = 4, CLEAR_LEAD = 3, SIMILAR = 0.5, LIKENESS = 24, MAX_PAIRS = 400, STRONG = 8;
+const EVIDENCE_MIN = 18, OWN_SHARE = 0.6, SPAN_SLACK = 3;
 const TAILS = [32, 24, 16, 12, 8, 6], SKIPS = [0, 8, 16];
 const HEADING_LINE = /(?:^|\n)[ \t]{0,3}#{1,6}(?=[ \t\n]|$)/, HEADING_INSIDE = /\n[ \t]{0,3}#{1,6}(?=[ \t\n]|$)/;
 const CJK = "\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\p{sc=Hangul}";
 const TOKEN = new RegExp(`[${CJK}]+|(?:(?![${CJK}])[\\p{L}\\p{N}_])+`, "gu"), CJK_RUN = new RegExp(`^[${CJK}]`, "u"), CJK_CHAR = new RegExp(`[${CJK}]`, "u");
+const OWN_UNIT = new RegExp(`[${CJK}]|(?:(?![${CJK}])[\\p{L}\\p{N}_])+`, "gu");
 function weightedLength(text) {
   const str = String(text || "");
   let score = 0;
@@ -15328,6 +15373,25 @@ function approximate(text, basis, quote, edge, forward) {
   if (!best || best.dice < SIMILAR) return null;
   return forward ? { from: edge, to: best.at, dice: best.dice } : { from: best.at, to: edge, dice: best.dice };
 }
+function ownUnits(text) {
+  const counts = new Map();
+  for (const match of String(text || "").matchAll(OWN_UNIT)) { const unit = match[0].toLowerCase(); counts.set(unit, (counts.get(unit) || 0) + 1); }
+  return counts;
+}
+function ownShare(quote, located) {
+  const want = ownUnits(quote), have = ownUnits(located);
+  let total = 0, shared = 0;
+  for (const [unit, count] of want) { total += count; shared += Math.min(count, have.get(unit) || 0); }
+  return total ? shared / total : 0;
+}
+function evidenced(text, item, quote) {
+  if (!quote || !quote.trim()) return true;
+  const located = text.slice(item.from, item.to);
+  if (located === quote) return true;
+  if (item.from === item.to) return Boolean(item.strong);
+  if (weightedLength(quote.trim()) < EVIDENCE_MIN || located.length > SPAN_SLACK * quote.length + 20) return false;
+  return ownShare(quote, located) >= OWN_SHARE;
+}
 function locateBasis(text, basis, matterEnd, memo) {
   const once = (kind, key, run) => { const id = `${kind}\0${key}`; if (!memo.has(id)) memo.set(id, run()); return memo.get(id); };
   let quoteBag = null;
@@ -15408,6 +15472,7 @@ function locateBasis(text, basis, matterEnd, memo) {
     if (item.exact || item.from > hit.from || item.to < hit.to) continue;
     candidates.delete(key); if (item.score > hit.score) { hit.score = item.score; hit.strong ||= item.strong; }
   }
+  for (const [key, item] of candidates) if (!evidenced(text, item, basis.quote)) candidates.delete(key);
   const ranked = [...candidates.values()].sort((a, b) => b.score - a.score);
   if (!ranked.length) return overflow ? { ambiguous: true } : null;
   const [best, second] = ranked;
@@ -15506,7 +15571,7 @@ function resolveAnchor(anchor, raw, hints = [], { strict = false, documentHash =
 function commentTopic(values) {
   return values.documentId ? { kind: "document", id: values.documentId } : values.decisionId ? { kind: "decision", id: values.decisionId } : { kind: "task", id: values.taskId };
 }
-module.exports = { DOC_CACHE_MAX_CHARS, captureAnchor, resolveAnchor, validateAnchor, commentPath, excludedNote, archivedNote, normalized, commentTopic, lineAt, anchorHash, canonical, commonPrefix, commonSuffix };
+module.exports = { DOC_CACHE_MAX_CHARS, EVIDENCE_MIN, OWN_SHARE, ownShare, weightedLength, captureAnchor, resolveAnchor, validateAnchor, commentPath, excludedNote, archivedNote, normalized, commentTopic, lineAt, anchorHash, canonical, commonPrefix, commonSuffix };
 
 },
 "orbit-core/comments/edition.js": (module, exports) => {
@@ -15695,6 +15760,7 @@ const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 const { pathKey, plan, scan, pointersOf } = __orbitUse("orbit-collab-core/reference-graph.js");
 const { createRegistry, builtInProviders, graphOf } = __orbitUse("orbit-collab-core/reference-providers.js");
 const ops = __orbitUse("orbit-collab-core/lifecycle-ops.js");
+const { LifecycleMonitor } = __orbitUse("orbit-collab-core/lifecycle-monitor.js");
 
 const READ_BATCH = 32;
 const SYNC_PAUSE_TIMEOUT_MS = 30000;
@@ -15757,6 +15823,12 @@ class LifecycleService {
     this.refs = [];
     this.timer = null;
     this.summaryValue = null;
+    this.monitorValue = null;
+  }
+
+  monitor() {
+    if (!this.monitorValue && !this.disposed) this.monitorValue = new LifecycleMonitor(this);
+    return this.monitorValue;
   }
 
   logger() { return this.plugin.logger || null; }
@@ -15775,6 +15847,7 @@ class LifecycleService {
         if (paths.some(path => storeWithin(path, place("lifecycle")))) { this.schedule(); return; }
         if (paths.some(path => inStore(path) || hiddenPath(path))) return;
         this.vaultTick++; this.factsCache = null; this.linkCache.clear(); this.tombIndex = null;
+        this.monitorValue?.touched(paths);
         if (name !== "modify") this.schedule();
         if (name === "rename" || name === "create" || name === "delete") this.announce();
       };
@@ -15783,6 +15856,7 @@ class LifecycleService {
     if (typeof this.app?.workspace?.on === "function") this.lifecycleRef = this.app.workspace.on("orbit-identity:lifecycle", () => { this.linkCache.clear(); this.tombIndex = null; this.announce(); });
     await this.load();
     await this.reconcile();
+    this.monitor()?.start();
   }
 
   schedule(delay = RECONCILE_DELAY_MS) {
@@ -16373,6 +16447,7 @@ class LifecycleService {
       const pending = !moved || items.some(item => !item.done) || attachments.some(entry => !entry.done) || current.documents.some(doc => !this.documentDone(current, doc));
       current = ops.validOperation({ ...current, items, attachments });
       current = ops.withState(current, pending || errors.length > op.errors.length ? "partial" : "applied", errors);
+      await this.monitor()?.finalize(current);
       await this.writeOp(current);
       if (errors.length > op.errors.length) this.logger()?.warn?.("lifecycle.apply-partial", { operation: current.id, failed: errors.length - op.errors.length, paths: errors.slice(op.errors.length, op.errors.length + 5).map(entry => entry.target) });
       return current;
@@ -16387,7 +16462,14 @@ class LifecycleService {
     if (!actor) return;
     for (const op of ops.pendingOn(this.operations(), device)) {
       if (this.disposed) return;
-      try { this.applying = this.run(op); await this.applying; } catch (error) { this.logger()?.warn?.("lifecycle.resume-failed", { operation: op.id, error: error?.name || "Error" }); } finally { this.applying = null; }
+      try {
+        this.applying = this.run(op);
+        const done = await this.applying;
+        await this.monitor()?.record({ action: "operation.resume", target: op.id, cause: "start",
+          summary: t("An {action} that stopped before it finished ran to its end: {state}.", { action: op.action, state: done?.state || "" }),
+          undo: op.action === "archive" ? t("document.restore with operationId {id}.", { id: op.id }) : t("Bring the pages back from the trash or from Git, then document.restore with operationId {id}.", { id: op.id }),
+          changes: [{ operation: op.id, state: done?.state || "", documents: op.documents.length }] });
+      } catch (error) { this.logger()?.warn?.("lifecycle.resume-failed", { operation: op.id, error: error?.name || "Error" }); } finally { this.applying = null; }
     }
     const facts = this.facts();
     const admin = Boolean(this.plugin.isAdmin?.(actor)), seen = this.revertSeen(actor), now = Date.now();
@@ -16404,8 +16486,11 @@ class LifecycleService {
       try {
         graph ||= (await this.graph()).graph;
         const paths = pending.map(doc => doc.path);
-        if (full) await this.undo(op, { documents: pending });
-        else await this.undo(op, { documents: pending, keys: this.itemsOf(op, paths, graph), linked: this.linkedFrom(paths) });
+        const undone = full ? await this.undo(op, { documents: pending }) : await this.undo(op, { documents: pending, keys: this.itemsOf(op, paths, graph), linked: this.linkedFrom(paths) });
+        await this.monitor()?.record({ action: "operation.revert", target: op.id, cause: "documents-back",
+          summary: t("{count} page(s) of an earlier {action} are live again, so what went with them came back.", { count: pending.length, action: op.action }),
+          undo: t("document.archive the pages again: {paths}.", { paths: paths.slice(0, 3).join(", ") }),
+          changes: [{ operation: op.id, restore: undone?.id || "", documents: paths.slice(0, 50) }] });
         await this.reviveElsewhere(paths, new Set([op.id]), graph);
       } catch (error) { this.logger()?.warn?.("lifecycle.restore-failed", { operation: op.id, error: error?.name || "Error" }); }
     }
@@ -16455,6 +16540,7 @@ class LifecycleService {
       documents: (documents || op.documents).map(doc => ({ path: doc.path, to: "", documentId: doc.documentId || "" })), items, attachments, restores: [op.id] });
     const written = ops.withState(restore, errors.length ? "partial" : "applied", errors);
     await this.writeOp(written);
+    await this.monitor()?.finalize(written, { parse: written.documents.map(doc => doc.path) });
     this.logger()?.info?.("lifecycle.restored", { operation: op.id, items: items.length, attachments: attachments.length, failed: errors.length });
     return written;
   }
@@ -16688,6 +16774,9 @@ class LifecycleService {
     }
     for (const path of temporary) { try { await this.app.vault.adapter.remove(path); removed++; } catch {} }
     this.logger()?.info?.("lifecycle.collect", { positions, temporary: removed, left: plan.kept });
+    if (positions || removed) await this.monitor()?.record({ action: "collect", target: place("lifecycle"), cause: "collect",
+      summary: t("Removed {positions} whiteboard position(s) of tasks that no longer exist and {temporary} unfinished temporary file(s).", { positions, temporary: removed }),
+      undo: t("Nothing to undo: positions of missing tasks and stale temporary files are derived."), changes: [{ positions: plan.positions.slice(0, 50), temporary: temporary.slice(0, 50) }] });
     return { dryRun: false, positions, temporary: removed, left: plan.kept };
   }
 
@@ -16744,6 +16833,7 @@ class LifecycleService {
   dispose() {
     this.disposed = true;
     clearTimeout(this.timer); clearTimeout(this.announceTimer);
+    this.monitorValue?.dispose();
     for (const ref of this.refs) this.app?.vault?.offref?.(ref);
     if (this.lifecycleRef) this.app?.workspace?.offref?.(this.lifecycleRef);
     this.refs = []; this.records.clear(); this.files.clear(); this.problems.clear(); this.linkCache.clear();
@@ -16751,6 +16841,1002 @@ class LifecycleService {
 }
 
 module.exports = { LifecycleService, topicOf, localDay };
+
+},
+"orbit-collab-core/lifecycle-monitor.js": (module, exports) => {
+"use strict";
+
+const { place, inStore } = __orbitUse("orbit-collab-core/store-layout.js");
+const { teamConfigPath, rootNames, resolveTop } = __orbitUse("orbit-collab-core/vault-paths.js");
+const { newId } = __orbitUse("orbit-core/runtime/ids.js");
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+const registries = __orbitUse("orbit-collab-core/lifecycle-registries.js");
+const actions = __orbitUse("orbit-collab-core/lifecycle-actions.js");
+
+const FIRST_PASS_MS = 30000;
+const EVENT_PASS_MS = 15000;
+const PULL_PASS_MS = 5000;
+const TRACE_EVERY_MS = 21600000;
+const TICK_MS = 600000;
+const IDLE_MS = 5000;
+const IDLE_RETRY_MS = 5000;
+const DIGEST_EVERY_MS = 86400000;
+const RESTORE_PARSE_MS = 604800000;
+const PARSE_MAX = 200;
+const HEALTH_SAMPLE = 20;
+const LOG_LIMIT = 100;
+const LOG_MAX = 500;
+const DIGEST_DAYS = 7;
+const AWAY_MS = 172800000;
+const PRESENCE_EVERY_MS = 600000;
+const SELF_WRITE_MS = 5000;
+const RETRY_MS = 15000;
+const RETRY_MAX_MS = 120000;
+const BULK_PULL = 50;
+const PERSON_TYPES = Object.freeze(["leak", "partial-operation", "forked", "orphan-attachment", "unreadable-operation", "registry-missing", "registry-changed", "registry-unregistered", "registry-unreadable", "expired-batch", "cycle", "dangling-record"]);
+const ACTION_TEXT = Object.freeze({
+  leak: "Settle what nothing keeps: lifecycle.settle, or Rebuild caches and clean up.",
+  "partial-operation": "Try the operation again: lifecycle.retry, or Rebuild caches and clean up.",
+  forked: "Delete the archived copy that a renamed page left behind, or restore it.",
+  "orphan-attachment": "Archive or delete the attachments that no page uses.",
+  "unreadable-operation": "Repair or remove the unreadable lifecycle records.",
+  "registry-missing": "Bring the files back or remove their rows from the registry.",
+  "registry-changed": "Keep each changed original as a new file.",
+  "registry-unregistered": "Sort the new attachments and register them.",
+  "registry-unreadable": "Repair the registry file so that it reads as JSON.",
+  "expired-batch": "Remove the archive batches past their retention in one commit.",
+  cycle: "Break the cycle of linked tasks or decisions.",
+  "dangling-record": "Remove the links to records that no longer exist.",
+});
+
+const text = value => typeof value === "string" ? value : "";
+const lower = value => String(value).toLowerCase();
+const messageOf = error => String(error?.message || error || "Error");
+const nameOf = path => text(path).split("/").at(-1) || "";
+const hiddenNote = path => text(path).split("/").some(part => part.startsWith("."));
+
+function buildRank(build) {
+  const [version = "", label = ""] = text(build).split("+");
+  const parts = version.split(".").map(part => Number.parseInt(part, 10) || 0);
+  const match = /^(\d{4})\.(\d{2})\.(\d{2})(?:-dev\.(\d+))?/.exec(label);
+  const day = match ? Number(match[1] + match[2] + match[3]) : 0;
+  const dev = match ? (match[4] === undefined ? Number.MAX_SAFE_INTEGER : Number(match[4])) : 0;
+  return [parts[0] || 0, parts[1] || 0, parts[2] || 0, day, dev];
+}
+
+function compareRank(a, b) {
+  for (let index = 0; index < Math.max(a.length, b.length); index++) if ((a[index] || 0) !== (b[index] || 0)) return (a[index] || 0) - (b[index] || 0);
+  return 0;
+}
+
+function lastSeenOf(record, seen) {
+  const at = Date.parse(record?.at || "");
+  return Math.max(Number.isFinite(at) ? at : 0, Number(seen?.get?.(record?.device)) || 0);
+}
+
+function electDevice(records, { admins = [], device = "", build = "", seen = new Map(), now = Date.now(), awayMs = AWAY_MS } = {}) {
+  const wanted = new Set(admins);
+  const candidates = new Map();
+  for (const record of Array.isArray(records) ? records : []) {
+    if (!record || !wanted.has(record.login) || typeof record.device !== "string" || !record.device) continue;
+    candidates.set(record.device, { rank: buildRank(record.build), seen: lastSeenOf(record, seen) });
+  }
+  if (device && !candidates.has(device)) candidates.set(device, { rank: buildRank(build), seen: Number(seen?.get?.(device)) || 0 });
+  const all = [...candidates];
+  const present = all.filter(([, entry]) => now - entry.seen <= awayMs);
+  const pool = present.length ? present : all;
+  const ranked = pool.sort((a, b) => compareRank(b[1].rank, a[1].rank) || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  return { device: ranked[0]?.[0] || "", candidates: all.length, present: present.length, away: all.filter(([, entry]) => now - entry.seen > awayMs).map(([id]) => id).sort() };
+}
+
+function lastStamp(text) {
+  const lines = typeof text === "string" ? text.trimEnd().split("\n") : [];
+  for (let index = lines.length - 1; index >= 0; index--) {
+    try { const value = Date.parse(JSON.parse(lines[index])?.ts || ""); if (Number.isFinite(value)) return value; } catch {}
+  }
+  return 0;
+}
+
+function digestOf(findings, { now = Date.now() } = {}) {
+  const counts = new Map();
+  for (const finding of findings) {
+    if (!PERSON_TYPES.includes(finding.type)) continue;
+    counts.set(finding.type, (counts.get(finding.type) || 0) + (Number.isInteger(finding.count) ? finding.count : 1));
+  }
+  if (!counts.size) return null;
+  const types = [...counts.keys()].sort();
+  const total = [...counts.values()].reduce((sum, value) => sum + value, 0);
+  const lines = types.map(type => "- " + t("{count} \u00d7 {type}: {action}", { count: counts.get(type), type, action: t(ACTION_TEXT[type] || "Look at the findings with lifecycle.health.") }));
+  const body = [t("The lifecycle check found {count} item(s) that need a person. Every other repair ran by itself and is in the action log (lifecycle.log).", { count: total }), "", ...lines, "", t("Agents read the details with lifecycle.health and lifecycle.scan.")].join("\n").slice(0, 1990);
+  const signature = types.map(type => type + "=" + counts.get(type)).join(",");
+  let hash = 0;
+  for (const character of signature) hash = (hash * 31 + character.codePointAt(0)) >>> 0;
+  const day = new Date(now).toISOString().slice(0, 10);
+  return { title: t("Lifecycle: {count} item(s) need a person", { count: total }), body, key: "lifecycle-digest-" + day + "-" + hash.toString(16).padStart(8, "0"), signature, total, counts: Object.fromEntries(counts) };
+}
+
+class LifecycleMonitor {
+  constructor(service) {
+    this.service = service;
+    this.plugin = service.plugin;
+    this.app = service.app;
+    this.timer = null;
+    this.tick = null;
+    this.running = null;
+    this.wanted = null;
+    this.lastInput = 0;
+    this.lastTrace = 0;
+    this.traceFindings = [];
+    this.traceCounts = {};
+    this.healthValue = null;
+    this.pending = new Map();
+    this.declarationCache = null;
+    this.dirtyNotes = new Set();
+    this.selfWrites = new Map();
+    this.presenceCache = { at: 0, files: new Map(), seen: new Map() };
+    this.runs = 0;
+    this.retryTimer = null;
+    this.retryMs = RETRY_MS;
+    this.retryStep = 0;
+    this.awaitingSync = false;
+    this.started = false;
+    this.disposed = false;
+    this.refs = [];
+  }
+
+  logger() { return this.service.logger(); }
+
+  start() {
+    if (this.started || this.disposed) return;
+    this.started = true;
+    const workspace = this.app?.workspace;
+    if (typeof workspace?.on === "function") {
+      this.refs.push(workspace.on("orbit-sync:pulled", detail => {
+        const changed = Array.isArray(detail?.changed) ? detail.changed.length : 0;
+        this.request("pull", PULL_PASS_MS, { trace: changed >= BULK_PULL });
+      }));
+      this.refs.push(workspace.on("orbit-moves:changed", () => this.request("moves", EVENT_PASS_MS)));
+      this.refs.push(workspace.on("orbit-sync:changed", () => { if (this.awaitingSync && this.syncState().ready) this.request("sync-ready", PULL_PASS_MS); }));
+    }
+    const host = globalThis.window;
+    if (host && typeof this.plugin.registerDomEvent === "function") {
+      const mark = () => { this.lastInput = Date.now(); };
+      for (const name of ["keydown", "pointerdown", "wheel"]) this.plugin.registerDomEvent(host, name, mark, { passive: true, capture: true });
+    }
+    this.tick = setInterval(() => { if (Date.now() - this.lastTrace >= TRACE_EVERY_MS) this.request("period", 0, { trace: true }); }, TICK_MS);
+    this.request("start", FIRST_PASS_MS, { trace: true });
+  }
+
+  touched(paths = []) {
+    if (!this.started) return;
+    const now = Date.now();
+    for (const [path, until] of this.selfWrites) if (until < now) this.selfWrites.delete(path);
+    if (paths.length && paths.every(path => this.selfWrites.has(path))) return;
+    for (const path of paths) if (typeof path === "string" && path.endsWith(".md") && this.dirtyNotes.size < PARSE_MAX) this.dirtyNotes.add(path);
+    this.request("vault", EVENT_PASS_MS);
+  }
+
+  request(reason, delay = EVENT_PASS_MS, { trace = false } = {}) {
+    if (this.disposed) return;
+    this.wanted = { reason: this.wanted ? this.wanted.reason : reason, trace: Boolean(this.wanted?.trace || trace), at: Math.min(this.wanted?.at ?? Infinity, Date.now() + delay) };
+    if (this.running) return;
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.fire(), Math.max(0, this.wanted.at - Date.now()));
+  }
+
+  idle() {
+    return Date.now() - this.lastInput >= IDLE_MS && !this.service.applying && !this.plugin.storeMoving;
+  }
+
+  fire() {
+    this.timer = null;
+    if (this.disposed || this.running || !this.wanted) return;
+    if (!this.idle()) { this.timer = setTimeout(() => this.fire(), IDLE_RETRY_MS); return; }
+    const wanted = this.wanted;
+    this.wanted = null;
+    void this.pass(wanted.reason, { trace: wanted.trace }).catch(() => {});
+  }
+
+  async pass(reason = "request", { trace = false } = {}) {
+    if (this.disposed) return this.healthValue;
+    if (this.running) {
+      this.wanted = { reason: this.wanted?.reason || reason, trace: Boolean(this.wanted?.trace || trace), at: Date.now() };
+      await this.running.catch(() => {});
+      return this.running ? this.running : this.healthValue;
+    }
+    this.running = this.run(reason, { trace });
+    try { return await this.running; }
+    finally {
+      this.running = null;
+      if (this.wanted && !this.disposed) { clearTimeout(this.timer); this.timer = setTimeout(() => this.fire(), Math.max(0, this.wanted.at - Date.now())); }
+    }
+  }
+
+  async run(reason, { trace }) {
+    const started = Date.now();
+    const errors = [];
+    this.runs++;
+    await this.presence().catch(() => null);
+    const election = this.election();
+    let registryReport = [];
+    const dirty = [...this.dirtyNotes];
+    try {
+      await this.service.load();
+      registryReport = await this.settleRegistries({ cause: "pass:" + reason, write: election.acting, gate: this.syncState(), parse: dirty });
+      for (const path of dirty) this.dirtyNotes.delete(path);
+    } catch (error) { errors.push("registries: " + messageOf(error)); }
+    if (trace || !this.lastTrace) {
+      try {
+        const report = await this.service.scan();
+        this.traceFindings = report.findings;
+        this.traceCounts = report.counts;
+        this.lastTrace = Date.now();
+      } catch (error) { errors.push("scan: " + messageOf(error)); }
+    }
+    let expired = [];
+    try { expired = await this.expired(); } catch (error) { errors.push("archive: " + messageOf(error)); }
+    const registryFindings = registryReport.flatMap(entry => entry.findings);
+    const folders = [resolveTop(rootNames(this.app), "attachments"), ...registryReport.map(entry => (this.declarationCache?.value?.registries || []).find(spec => spec.id === entry.id)?.files).filter(Boolean)];
+    const traced = this.traceFindings.map(finding => finding.type === "orphan-attachment" && !folders.some(folder => registries.within(finding.path, folder)) ? { ...finding, type: "unused-file", written: "derived" } : finding);
+    const findings = [...traced, ...registryFindings, ...expired.map(entry => ({ type: "expired-batch", operation: entry.operation, count: entry.count, paths: entry.paths, days: entry.days, written: "person" }))];
+    const counts = {};
+    for (const finding of findings) counts[finding.type] = (counts[finding.type] || 0) + 1;
+    const person = findings.filter(finding => PERSON_TYPES.includes(finding.type));
+    const health = Object.freeze({
+      at: new Date().toISOString(), reason, device: this.service.device(), actor: this.service.actor() || "", acting: election.acting, electedDevice: election.device,
+      state: errors.length ? "failed" : person.length ? "attention" : "ok", took: Date.now() - started,
+      counts, findings: findings.slice(0, HEALTH_SAMPLE), total: findings.length, needPerson: person.length,
+      registries: registryReport.map(({ findings: list, ...rest }) => ({ ...rest, findings: list.length })),
+      traced: this.lastTrace ? new Date(this.lastTrace).toISOString() : "", nextTrace: new Date((this.lastTrace || started) + TRACE_EVERY_MS).toISOString(), errors,
+    });
+    this.healthValue = health;
+    this.logger()?.info?.("lifecycle.health", { state: health.state, findings: health.total, person: health.needPerson, took: health.took, acting: health.acting, reason, registries: registryReport.length });
+    try { this.plugin.setIssue?.("lifecycle-monitor", errors.length ? new Error(t("The lifecycle check could not finish: {error}", { error: errors.join("; ") })) : null); } catch {}
+    this.scheduleRetry(election.acting && registryReport.some(entry => entry.state === "pending" && String(entry.reason || "").startsWith("sync-")));
+    if (election.acting && !errors.length) await this.digest(findings).catch(error => this.logger()?.warn?.("lifecycle.digest-failed", { error: error?.name || "Error" }));
+    this.app.workspace?.trigger?.("orbit-lifecycle:health", health);
+    return health;
+  }
+
+  election() {
+    const actor = this.service.actor(), device = this.service.device();
+    if (!actor || !device || !this.plugin.isAdmin?.(actor)) return { acting: false, device: "", candidates: 0 };
+    let records = [];
+    try { records = [...(this.plugin.devices?.values?.() || [])].map(entry => entry?.record || entry).filter(Boolean); } catch { records = []; }
+    let build = "";
+    try { build = this.plugin.suiteBuild?.() || ""; } catch { build = ""; }
+    const chosen = electDevice(records, { admins: this.plugin.admins?.() || [], device, build, seen: this.presenceCache.seen });
+    return { acting: chosen.device === device, device: chosen.device, candidates: chosen.candidates, away: chosen.away };
+  }
+
+  async presence() {
+    const now = Date.now();
+    if (now - this.presenceCache.at < PRESENCE_EVERY_MS && this.presenceCache.at) return this.presenceCache.seen;
+    const adapter = this.app?.vault?.adapter, admins = new Set(this.plugin.admins?.() || []), seen = new Map();
+    if (!adapter || !admins.size) return seen;
+    const months = [new Date(now).toISOString().slice(0, 7), new Date(Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth() - 1, 15)).toISOString().slice(0, 7)];
+    for (const month of months) {
+      const folder = place("diagnostics") + "/" + month;
+      let files = [];
+      try { files = await adapter.exists(folder) ? (await adapter.list(folder)).files : []; } catch { files = []; }
+      for (const path of files) {
+        const match = /^([A-Za-z0-9-]+)--([A-Za-z0-9-]+)\.jsonl$/.exec(nameOf(path));
+        if (!match || !admins.has(match[1])) continue;
+        let stamp = "";
+        try { const stat = await adapter.stat(path); stamp = stat ? stat.size + ":" + stat.mtime : ""; } catch { stamp = ""; }
+        let value = this.presenceCache.files.get(path);
+        if (!value || value.stamp !== stamp || !stamp) {
+          let text = "";
+          try { text = await adapter.read(path); } catch { text = ""; }
+          value = { stamp, seen: lastStamp(text) };
+          this.presenceCache.files.set(path, value);
+        }
+        seen.set(match[2], Math.max(seen.get(match[2]) || 0, value.seen));
+      }
+    }
+    this.presenceCache.at = now;
+    this.presenceCache.seen = seen;
+    return seen;
+  }
+
+  syncState() {
+    const sync = this.app.plugins?.plugins?.["orbit-sync"]?.api;
+    const open = { ready: true, reason: "", conflicts: new Set() };
+    if (typeof sync?.status !== "function") return open;
+    try {
+      const status = sync.status() || {};
+      let conflicts = [];
+      try { conflicts = Number(status.conflicts) > 0 && typeof sync.conflicts === "function" ? sync.conflicts() || [] : []; } catch { conflicts = []; }
+      const paths = new Set(conflicts.map(item => lower(item?.path || "")).filter(Boolean));
+      if (Number(status.behind) > 0) return { ready: false, reason: "sync-behind", conflicts: paths };
+      if (Array.isArray(status.waitingMerge) && status.waitingMerge.length > 0) return { ready: false, reason: "sync-waiting-merge", conflicts: paths };
+      return { ready: true, reason: "", conflicts: paths };
+    } catch { return open; }
+  }
+
+  scheduleRetry(pending) {
+    this.awaitingSync = pending;
+    if (!pending) { clearTimeout(this.retryTimer); this.retryTimer = null; this.retryStep = 0; return; }
+    if (this.disposed || this.retryTimer) return;
+    const delay = Math.min(this.retryMs * 2 ** this.retryStep, RETRY_MAX_MS);
+    this.retryStep++;
+    this.retryTimer = setTimeout(() => { this.retryTimer = null; this.request("retry", 0); }, delay);
+  }
+
+  async declarations() {
+    const adapter = this.app?.vault?.adapter;
+    const path = teamConfigPath(rootNames(this.app), registries.DECLARATION_FILE);
+    if (!adapter || !await adapter.exists(path)) { this.declarationCache = null; return { path, registries: [], retentionDays: registries.RETENTION_DAYS, errors: [] }; }
+    let stat = null;
+    try { stat = typeof adapter.stat === "function" ? await adapter.stat(path) : null; } catch { stat = null; }
+    const stamp = stat ? stat.size + ":" + stat.mtime : "";
+    if (stamp && this.declarationCache?.stamp === stamp) return this.declarationCache.value;
+    const value = { path, ...registries.parseDeclarations(await adapter.read(path)) };
+    if (stamp) this.declarationCache = { stamp, value };
+    if (value.errors.length) this.logger()?.warn?.("lifecycle.registries-invalid", { path, errors: value.errors.length });
+    return value;
+  }
+
+  operations() { try { return this.service.operations(); } catch { return []; } }
+
+  operationsWith(extra = []) {
+    const replaced = new Set(extra.map(op => op.id));
+    return [...this.operations().filter(op => !replaced.has(op.id)), ...extra];
+  }
+
+  forwardOf(list) {
+    const fromOps = registries.forwarder(registries.movesOfOperations(list));
+    return path => {
+      const viaOps = fromOps(path);
+      if (viaOps && this.service.exists(viaOps)) return this.service.fileAt(viaOps)?.path || viaOps;
+      const viaMoves = this.service.follow(path);
+      if (viaMoves && viaMoves !== path && this.service.exists(viaMoves)) return this.service.fileAt(viaMoves)?.path || viaMoves;
+      return viaOps || "";
+    };
+  }
+
+  filesUnder(folder) {
+    const out = [];
+    const root = this.service.fileAt(folder);
+    const stack = root && Array.isArray(root.children) ? [root] : [];
+    while (stack.length) {
+      const current = stack.pop();
+      for (const child of current.children || []) {
+        if (Array.isArray(child.children)) stack.push(child);
+        else out.push(child.path);
+      }
+    }
+    return out;
+  }
+
+  backlinks(paths) {
+    const wanted = new Set(paths.map(lower)), out = new Set();
+    const resolved = this.app.metadataCache?.resolvedLinks || {};
+    for (const [from, targets] of Object.entries(resolved)) for (const target of Object.keys(targets || {})) if (wanted.has(lower(target))) out.add(from);
+    return out;
+  }
+
+  restoredRecently() {
+    const now = Date.now(), out = new Set();
+    for (const op of this.operations()) {
+      if (op.action !== "restore" || !(op.state === "applied" || op.state === "partial") || now - Date.parse(op.at) > RESTORE_PARSE_MS) continue;
+      for (const doc of op.documents) out.add(doc.path);
+    }
+    return out;
+  }
+
+  async parse(notes, spec) {
+    const parsed = new Map();
+    const exists = path => this.service.exists(path);
+    let reads = 0;
+    for (const raw of notes) {
+      const expanded = this.service.fileAt(raw) && Array.isArray(this.service.fileAt(raw).children) ? this.filesUnder(raw) : [raw];
+      for (const note of expanded) {
+        if (reads >= PARSE_MAX || parsed.has(note) || !registries.countedNote(note, spec, { exists, configDir: this.app.vault.configDir || ".obsidian" })) continue;
+        const file = this.service.fileAt(note);
+        if (!file) continue;
+        reads++;
+        try { parsed.set(file.path, registries.noteTargets(file.path, await this.app.vault.cachedRead(file))); } catch {}
+      }
+    }
+    return parsed;
+  }
+
+  async settleRegistries({ cause = "", write = false, gate = { ready: true, reason: "", conflicts: new Set() }, extra = [], parse = [] } = {}) {
+    const declared = await this.declarations();
+    const report = [];
+    for (const spec of declared.registries) {
+      const entry = { id: spec.id, path: spec.path, rows: 0, state: "current", changes: 0, removed: 0, findings: [] };
+      report.push(entry);
+      if (inStore(spec.path) || inStore(spec.files)) { entry.state = "refused"; entry.findings = [{ type: "registry-unreadable", registry: spec.id, path: spec.path, reason: "inside the Orbit store", written: "person" }]; continue; }
+      const file = this.service.fileAt(spec.path);
+      if (!file) { entry.state = "absent"; continue; }
+      try {
+        const list = this.operationsWith(extra);
+        const forward = this.forwardOf(list);
+        const removals = registries.removalsOfOperations(list);
+        const format = registries.FORMATS[spec.format];
+        const configDir = this.app.vault.configDir || ".obsidian";
+        const counted = note => registries.countedNote(note, spec, { exists: path => this.service.exists(path) || hiddenNote(path), configDir });
+        const plan = async () => {
+          const before = await this.app.vault.adapter.read(file.path);
+          const manifest = registries.parseManifest(before, spec);
+          const rows = manifest[format.rows];
+          const movedRows = rows.filter(row => row && typeof row[format.path] === "string" && !this.service.exists(row[format.path]) && forward(row[format.path]));
+          const moved = movedRows.map(row => forward(row[format.path]));
+          const movedNotes = rows.flatMap(row => Array.isArray(row?.[format.notes]) ? row[format.notes] : []).filter(note => typeof note === "string" && !this.service.exists(note)).map(note => forward(note)).filter(Boolean);
+          const rowNotes = movedRows.flatMap(row => Array.isArray(row[format.notes]) ? row[format.notes] : []);
+          const candidates = new Set([...parse, ...this.restoredRecently(), ...movedNotes, ...rowNotes, ...(moved.length ? this.backlinks(moved) : [])].map(path => this.service.follow(path)));
+          const parsed = await this.parse([...candidates], spec);
+          const facts = {
+            exists: path => this.service.exists(path), size: path => { const found = this.service.fileAt(path); return Number.isInteger(found?.stat?.size) ? found.stat.size : null; },
+            forward, noteForward: forward, removed: path => removals.has(lower(path)), counted, parsed, files: this.filesUnder(spec.files),
+          };
+          return { before, manifest, planned: registries.planRegistry(manifest, spec, facts) };
+        };
+        let { before, manifest, planned } = await plan();
+        entry.rows = manifest[format.rows].length;
+        entry.findings = planned.findings;
+        if (!planned.changed) continue;
+        entry.changes = planned.changes.length;
+        entry.removed = planned.dropped.length;
+        const blocked = !write ? "not-acting" : !gate.ready ? gate.reason : gate.conflicts?.has(lower(file.path)) ? "sync-conflict" : "";
+        if (blocked) { entry.state = "pending"; entry.reason = blocked; this.pending.set(spec.id, { cause, changes: entry.changes, reason: blocked }); entry.findings = [...entry.findings, { type: "registry-pending", registry: spec.id, count: entry.changes + entry.removed, written: "derived" }]; continue; }
+        const current = await this.app.vault.adapter.read(file.path);
+        if (current !== before) ({ before, manifest, planned } = await plan());
+        if (!planned.changed) { entry.state = "current"; continue; }
+        const next = registries.serialize(planned.manifest);
+        this.selfWrites.set(file.path, Date.now() + SELF_WRITE_MS);
+        await this.app.vault.adapter.write(file.path, next);
+        this.pending.delete(spec.id);
+        entry.state = "updated";
+        await this.record({
+          action: "registry.update", target: file.path, cause,
+          summary: t("{path}: {moved} row(s) follow a move, {notes} row(s) list other notes, {removed} row(s) of deleted files leave.", { path: file.path, moved: planned.changes.filter(change => change.path).length, notes: planned.changes.filter(change => change.notes).length, removed: planned.dropped.length }),
+          undo: t("Put back the before values of each change (or revert the commit that holds them); a moved file brought back makes the next pass write them by itself."),
+          changes: [...planned.changes, ...planned.dropped.map(row => ({ row: row[format.path], removed: row }))],
+        });
+        this.logger()?.info?.("lifecycle.registry-updated", { registry: spec.id, changes: planned.changes.length, removed: planned.dropped.length });
+      } catch (error) {
+        entry.state = "unreadable";
+        entry.findings = [{ type: "registry-unreadable", registry: spec.id, path: spec.path, reason: messageOf(error).slice(0, 200), written: "person" }];
+        this.logger()?.warn?.("lifecycle.registry-failed", { registry: spec.id, error: error?.name || "Error" });
+      }
+    }
+    return report;
+  }
+
+  async finalize(op, { parse = [] } = {}) {
+    if (this.disposed || !op) return [];
+    const actor = this.service.actor();
+    const write = Boolean(actor && this.plugin.isAdmin?.(actor));
+    try {
+      const report = await this.settleRegistries({ cause: "operation:" + op.id, write, extra: [{ ...op, state: op.state === "planned" ? "applied" : op.state }], parse });
+      if (!write && report.some(entry => entry.state === "pending")) this.logger()?.info?.("lifecycle.registry-waits", { operation: op.id });
+      return report;
+    } catch (error) {
+      this.logger()?.warn?.("lifecycle.finalize-failed", { operation: op.id, error: error?.name || "Error" });
+      return [];
+    }
+  }
+
+  async expired() {
+    const declared = await this.declarations();
+    const facts = this.service.facts();
+    return registries.expiredBatches(this.operations(), { retentionDays: declared.retentionDays, exists: path => this.service.exists(path), reverted: facts.reverted });
+  }
+
+  async record({ action, target = "", cause = "", summary = "", undo = "", changes = [] }) {
+    const actor = this.service.actor(), device = this.service.device();
+    if (!actor || !device) return null;
+    const entry = actions.createAction({ id: newId(), at: new Date().toISOString(), device, actor, action, target, cause, summary, undo, changes });
+    const path = actions.actionFile(place("lifecycle"), device, entry.at);
+    const adapter = this.app.vault.adapter;
+    try {
+      await this.plugin.workspaceService?.ensureFolder?.(path.slice(0, path.lastIndexOf("/")));
+      const line = actions.actionLine(entry);
+      if (typeof adapter.append === "function" && await adapter.exists(path)) await adapter.append(path, line);
+      else await adapter.write(path, (await adapter.exists(path) ? await adapter.read(path) : "") + line);
+    } catch (error) { this.logger()?.warn?.("lifecycle.action-log-failed", { action, error: error?.name || "Error" }); }
+    this.logger()?.info?.("lifecycle.action", { action, target, cause });
+    return entry;
+  }
+
+  async log({ since = "", limit = LOG_LIMIT, device = "" } = {}) {
+    if (since !== "" && (typeof since !== "string" || !Number.isFinite(Date.parse(since)))) throw new Error(t("since is an ISO time."));
+    if (!Number.isInteger(limit) || limit < 1 || limit > LOG_MAX) throw new Error(t("limit is a whole number from 1 to 500."));
+    if (typeof device !== "string") throw new Error(t("device is a device ID."));
+    const adapter = this.app.vault.adapter, root = place("lifecycle"), out = [], problems = [];
+    if (!await adapter.exists(root)) return { entries: [], problems, operations: [] };
+    const folders = (await adapter.list(root)).folders.sort().reverse();
+    for (const folder of folders) {
+      if (since && nameOf(folder) < since.slice(0, 7)) break;
+      for (const path of (await adapter.list(folder)).files) {
+        const owner = actions.deviceOfFile(nameOf(path));
+        if (!owner || (device && owner !== device)) continue;
+        const parsed = actions.parseActions(await adapter.read(path));
+        for (const problem of parsed.problems) problems.push({ path, ...problem });
+        for (const entry of parsed.actions) if (!since || entry.at >= since) out.push(entry);
+      }
+      if (out.length >= limit * 4) break;
+    }
+    out.sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id));
+    const operations = this.operations().filter(op => !since || op.at >= since).slice().reverse().slice(0, limit).map(op => ({
+      id: op.id, action: op.action, actor: op.actor, device: op.device, at: op.at, state: op.state, ...(op.agent ? { agent: op.agent } : {}),
+      documents: op.documents.map(doc => ({ path: doc.path, to: doc.to })), attachments: op.attachments.map(entry => ({ path: entry.path, to: entry.to, choice: entry.choice, done: entry.done })), restores: op.restores,
+    }));
+    return { entries: out.slice(0, limit), problems: problems.slice(0, 20), operations };
+  }
+
+  async health({ refresh = false } = {}) {
+    if (typeof refresh !== "boolean") throw new Error(t("refresh is true or false."));
+    if (refresh || !this.healthValue) return this.pass(refresh ? "request" : "first", { trace: true });
+    return this.healthValue;
+  }
+
+  healthLine() {
+    const health = this.healthValue;
+    if (!health) return t("Lifecycle check: not run yet on this device.");
+    if (health.state === "failed") return t("Lifecycle check failed at {at}: {error}", { at: health.at, error: health.errors.join("; ") });
+    return health.needPerson
+      ? t("Lifecycle check at {at}: {count} item(s) need a person; repairs run on {device}.", { at: health.at, count: health.needPerson, device: health.electedDevice || "-" })
+      : t("Lifecycle check at {at}: healthy; repairs run on {device}.", { at: health.at, device: health.electedDevice || "-" });
+  }
+
+  async digest(findings) {
+    const digest = digestOf(findings);
+    if (!digest) return null;
+    const actor = this.service.actor();
+    const key = "orbit-lifecycle-digest:" + actor;
+    let last = null;
+    try { last = this.app.loadLocalStorage?.(key) || null; } catch { last = null; }
+    const now = Date.now();
+    if (last && last.signature === digest.signature && now - (Number(last.at) || 0) < DIGEST_EVERY_MS * DIGEST_DAYS) return null;
+    if (last && now - (Number(last.at) || 0) < DIGEST_EVERY_MS) return null;
+    const notify = this.app.plugins?.plugins?.["orbit-notify"]?.api;
+    const post = typeof notify?.postSystemNotice === "function" ? notify.postSystemNotice : typeof notify?.postNotice === "function" ? notify.postNotice : null;
+    if (!post) return null;
+    const admins = (this.plugin.admins?.() || []).filter(Boolean);
+    if (!admins.length) return null;
+    const result = await post.call(notify, { to: admins.slice(0, 50), title: digest.title, body: digest.body, key: digest.key, days: DIGEST_DAYS });
+    try { this.app.saveLocalStorage?.(key, { signature: digest.signature, at: now, notice: result?.notice?.id || "" }); } catch {}
+    this.logger()?.info?.("lifecycle.digest", { findings: digest.total, types: Object.keys(digest.counts).length });
+    return result;
+  }
+
+  dispose() {
+    this.disposed = true;
+    clearTimeout(this.timer);
+    clearTimeout(this.retryTimer);
+    clearInterval(this.tick);
+    for (const ref of this.refs) this.app?.workspace?.offref?.(ref);
+    this.refs = [];
+  }
+}
+
+module.exports = { LifecycleMonitor, electDevice, buildRank, compareRank, digestOf, lastStamp, PERSON_TYPES, TRACE_EVERY_MS, AWAY_MS };
+
+},
+"orbit-collab-core/lifecycle-actions.js": (module, exports) => {
+"use strict";
+
+const SCHEMA = 1;
+const ACTIONS = Object.freeze(["registry.update", "operation.resume", "operation.revert", "collect"]);
+const KEYS = Object.freeze(["schema", "id", "at", "device", "actor", "action", "target", "cause", "summary", "undo", "changes"]);
+const MAX_CHANGES = 200;
+const MAX_LINE = 262144;
+const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
+const DEVICE = /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/;
+const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+const CONTROL = /[\x00-\x1f\x7f]/;
+const FILE = /^([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)\.actions\.jsonl$/;
+
+const plain = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+const short = (value, max) => typeof value === "string" && value.length <= max && !CONTROL.test(value);
+
+function validAction(value) {
+  if (!plain(value) || Object.keys(value).sort().join(",") !== [...KEYS].sort().join(",")) throw new Error("unexpected keys in an action");
+  if (value.schema !== SCHEMA) throw new Error("unknown schema");
+  if (!short(value.id, 64) || !value.id) throw new Error("invalid ID");
+  if (typeof value.at !== "string" || !ISO.test(value.at) || !Number.isFinite(Date.parse(value.at))) throw new Error("invalid time");
+  if (typeof value.device !== "string" || value.device.length > 64 || !DEVICE.test(value.device)) throw new Error("invalid device");
+  if (typeof value.actor !== "string" || !LOGIN.test(value.actor)) throw new Error("invalid actor");
+  if (!ACTIONS.includes(value.action)) throw new Error("unknown action");
+  for (const key of ["target", "cause"]) if (!short(value[key], 1100)) throw new Error("invalid " + key);
+  for (const key of ["summary", "undo"]) if (!short(value[key], 600)) throw new Error("invalid " + key);
+  if (!Array.isArray(value.changes) || value.changes.length > MAX_CHANGES || value.changes.some(change => !plain(change))) throw new Error("invalid changes");
+  return value;
+}
+
+function createAction({ id, at, device, actor, action, target = "", cause = "", summary = "", undo = "", changes = [] }) {
+  const list = Array.isArray(changes) ? changes.slice(0, MAX_CHANGES).map(change => JSON.parse(JSON.stringify(change))) : [];
+  return validAction({ schema: SCHEMA, id, at, device, actor, action, target: String(target).slice(0, 1100), cause: String(cause).slice(0, 1100),
+    summary: String(summary).replace(/[\x00-\x1f\x7f]+/g, " ").slice(0, 600), undo: String(undo).replace(/[\x00-\x1f\x7f]+/g, " ").slice(0, 600), changes: list });
+}
+
+function actionLine(action) {
+  const text = JSON.stringify(Object.fromEntries(KEYS.map(key => [key, action[key]])));
+  if (text.length > MAX_LINE) return JSON.stringify(Object.fromEntries(KEYS.map(key => [key, key === "changes" ? [{ truncated: action.changes.length }] : action[key]]))) + "\n";
+  return text + "\n";
+}
+
+function parseActions(text) {
+  const actions = [], problems = [];
+  const lines = typeof text === "string" ? text.split("\n") : [];
+  lines.forEach((line, index) => {
+    if (!line.trim()) return;
+    try { actions.push(validAction(JSON.parse(line))); } catch (error) { problems.push({ line: index + 1, reason: String(error?.message || error) }); }
+  });
+  return { actions, problems };
+}
+
+function actionFile(folder, device, at) {
+  if (typeof device !== "string" || !DEVICE.test(device)) throw new Error("invalid device");
+  if (typeof at !== "string" || !ISO.test(at)) throw new Error("invalid time");
+  return folder + "/" + at.slice(0, 7) + "/" + device + ".actions.jsonl";
+}
+
+function deviceOfFile(name) {
+  const match = FILE.exec(String(name));
+  return match ? match[1] : "";
+}
+
+module.exports = { SCHEMA, ACTIONS, KEYS, validAction, createAction, actionLine, parseActions, actionFile, deviceOfFile };
+
+},
+"orbit-collab-core/lifecycle-registries.js": (module, exports) => {
+"use strict";
+
+const DECLARATION_VERSION = 1;
+const DECLARATION_FILE = "registries.json";
+const FORMATS = Object.freeze({
+  "teamhub-attachments": Object.freeze({ rows: "assets", path: "path", names: "original_names", notes: "related_notes", bytes: "bytes" }),
+});
+const DEFAULT_EXCLUDED = Object.freeze(["Archive", "\u79c1\u6709", "\u7cfb\u7edf/\u79c1\u6709"]);
+const RETENTION_DAYS = 30;
+const MAX_REGISTRIES = 8;
+const MAX_ROWS = 100000;
+const MAX_TEXT = 33554432;
+const MAX_STEPS = 32;
+const FINDING_SAMPLE = 5;
+const ID = /^[a-z][a-z0-9-]{0,31}$/;
+const CONTROL = /[\x00-\x1f\x7f]/;
+const PY_SPACE = "\t\n\x0b\x0c\r\x1c\x1d\x1e\x1f \x85\xa0\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}";
+const DESTINATION_START = new RegExp("\\]\\([" + PY_SPACE + "]*", "g");
+const ANGLE_DESTINATION = /<([^>\n]+)>/y;
+const ASCII_PUNCTUATION = "!\"#$%&'()*+,-./:;<=>?@[\\]^_\x60{|}~";
+const SCHEME_CHARS = /^[A-Za-z0-9+\-.]+$/;
+const URL_STRIP = /^[\x00-\x20]+/;
+
+const plain = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+const isSpace = character => PY_SPACE.includes(character);
+const lower = value => String(value).toLowerCase();
+const nameOf = path => String(path).split("/").at(-1) || "";
+const parentOf = path => { const at = String(path).lastIndexOf("/"); return at < 0 ? "" : String(path).slice(0, at); };
+
+function safeRelative(path) {
+  return typeof path === "string" && path.length > 0 && path.length <= 1024 && !CONTROL.test(path) && !path.startsWith("/")
+    && !path.includes("\\") && path.split("/").every(part => part && part !== "." && part !== ".." && !part.startsWith("."));
+}
+
+function within(path, folder) {
+  if (typeof path !== "string" || typeof folder !== "string" || !folder) return false;
+  const a = lower(path), b = lower(folder);
+  return a === b || a.startsWith(b + "/");
+}
+
+function codePointCompare(a, b) {
+  const left = String(a), right = String(b);
+  let i = 0, j = 0;
+  while (i < left.length && j < right.length) {
+    const x = left.codePointAt(i), y = right.codePointAt(j);
+    if (x !== y) return x < y ? -1 : 1;
+    i += x > 0xffff ? 2 : 1;
+    j += y > 0xffff ? 2 : 1;
+  }
+  const restLeft = left.length - i, restRight = right.length - j;
+  return restLeft === restRight ? 0 : restLeft < restRight ? -1 : 1;
+}
+
+function compareParts(a, b) {
+  const left = String(a).split("/"), right = String(b).split("/");
+  for (let index = 0; index < Math.min(left.length, right.length); index++) {
+    const order = codePointCompare(left[index], right[index]);
+    if (order) return order;
+  }
+  return left.length - right.length;
+}
+
+function parseDeclarations(text) {
+  const out = { version: DECLARATION_VERSION, registries: [], retentionDays: RETENTION_DAYS, errors: [] };
+  if (typeof text !== "string" || !text.trim()) return out;
+  let data = null;
+  try { data = JSON.parse(text); } catch { out.errors.push("not JSON"); return out; }
+  if (!plain(data) || data.version !== DECLARATION_VERSION) { out.errors.push("version is not 1"); return out; }
+  if (data.archive !== undefined) {
+    const days = plain(data.archive) ? data.archive.retentionDays : undefined;
+    if (Number.isInteger(days) && days >= 1 && days <= 3650) out.retentionDays = days;
+    else out.errors.push("archive.retentionDays is a whole number of days from 1 to 3650");
+  }
+  const list = Array.isArray(data.registries) ? data.registries : [];
+  if (!Array.isArray(data.registries)) out.errors.push("registries is a list");
+  const ids = new Set();
+  for (const entry of list.slice(0, MAX_REGISTRIES)) {
+    const problem = registryProblem(entry, ids);
+    if (problem) { out.errors.push(problem); continue; }
+    ids.add(entry.id);
+    out.registries.push(Object.freeze({
+      id: entry.id, path: entry.path, format: entry.format, files: entry.files || parentOf(entry.path),
+      excluded: Object.freeze([...(entry.excluded || DEFAULT_EXCLUDED)]),
+    }));
+  }
+  if (list.length > MAX_REGISTRIES) out.errors.push("at most " + MAX_REGISTRIES + " registries");
+  return out;
+}
+
+function registryProblem(entry, ids) {
+  if (!plain(entry)) return "a registry is an object";
+  const unknown = Object.keys(entry).filter(key => !["id", "path", "format", "files", "excluded"].includes(key));
+  if (unknown.length) return "unknown keys in a registry: " + unknown.join(", ");
+  if (typeof entry.id !== "string" || !ID.test(entry.id) || ids.has(entry.id)) return "a registry needs a unique id of lowercase letters, digits and dashes";
+  if (!safeRelative(entry.path) || !/\.json$/i.test(entry.path)) return entry.id + ": path is a vault path of a .json file outside hidden folders";
+  if (!Object.hasOwn(FORMATS, entry.format)) return entry.id + ": unknown format";
+  if (entry.files !== undefined && !safeRelative(entry.files)) return entry.id + ": files is a vault folder";
+  if (!parentOf(entry.path) || !within(entry.path, entry.files === undefined ? parentOf(entry.path) : entry.files)) return entry.id + ": the registry file lies inside the folder it covers";
+  if (entry.excluded !== undefined && (!Array.isArray(entry.excluded) || entry.excluded.length > 16 || entry.excluded.some(folder => !safeRelative(folder)))) return entry.id + ": excluded is a list of vault folders";
+  return "";
+}
+
+function serialize(manifest) {
+  return JSON.stringify(manifest, null, 2) + "\n";
+}
+
+function parseManifest(text, spec) {
+  if (typeof text !== "string" || text.length > MAX_TEXT) throw new Error("the registry file is missing or too large");
+  const data = JSON.parse(text);
+  const format = FORMATS[spec?.format];
+  if (!format) throw new Error("unknown registry format");
+  if (!plain(data) || !Array.isArray(data[format.rows])) throw new Error("the registry has no " + format.rows + " list");
+  if (data[format.rows].length > MAX_ROWS) throw new Error("the registry has too many rows");
+  return data;
+}
+
+function excludedPath(path, spec) {
+  return (spec?.excluded || DEFAULT_EXCLUDED).some(folder => within(path, folder));
+}
+
+function countedNote(path, spec, { exists = () => true, configDir = ".obsidian" } = {}) {
+  return typeof path === "string" && path.endsWith(".md") && !within(path, configDir) && !excludedPath(path, spec) && !within(path, spec.files) && exists(path);
+}
+
+function bareDestination(text, start) {
+  const characters = [];
+  let depth = 0, index = start;
+  while (index < text.length) {
+    const character = text[index];
+    if (isSpace(character)) break;
+    if (character === "\\" && index + 1 < text.length && ASCII_PUNCTUATION.includes(text[index + 1])) { characters.push(text[index + 1]); index += 2; continue; }
+    if (character === "(") depth++;
+    else if (character === ")") { if (!depth) break; depth--; }
+    characters.push(character);
+    index++;
+  }
+  const closed = index < text.length && ") \t".includes(text[index]);
+  if (depth || (text.slice(start, index).includes("(") && !closed)) {
+    let end = start;
+    while (end < text.length && !isSpace(text[end]) && text[end] !== ")") end++;
+    return [text.slice(start, end), end];
+  }
+  return [characters.join(""), index];
+}
+
+function markdownTargets(text) {
+  const out = [];
+  const source = typeof text === "string" ? text : "";
+  const starts = new RegExp(DESTINATION_START.source, "g");
+  const angle = new RegExp(ANGLE_DESTINATION.source, "y");
+  let position = 0;
+  for (;;) {
+    starts.lastIndex = position;
+    const match = starts.exec(source);
+    if (!match) return out;
+    const after = match.index + match[0].length;
+    angle.lastIndex = after;
+    const found = angle.exec(source);
+    const [target, end] = found ? [found[1], angle.lastIndex] : bareDestination(source, after);
+    if (target) { out.push(target); position = end; }
+    else position = match.index + 1;
+  }
+}
+
+function unquote(text) {
+  if (!text.includes("%")) return text;
+  return text.replace(/(?:%[0-9A-Fa-f]{2})+/g, run => {
+    const bytes = new Uint8Array(run.length / 3);
+    for (let index = 0; index < bytes.length; index++) bytes[index] = parseInt(run.slice(index * 3 + 1, index * 3 + 3), 16);
+    return new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+  });
+}
+
+function localPath(target) {
+  if (typeof target !== "string" || target.includes("{{") || target.includes("<%")) return "";
+  let url = target.replace(URL_STRIP, "").replace(/[\t\r\n]/g, "");
+  const colon = url.indexOf(":");
+  if (colon > 0 && /^[A-Za-z]$/.test(url[0]) && SCHEME_CHARS.test(url.slice(0, colon))) return "";
+  if (url.startsWith("//")) return "";
+  const hash = url.indexOf("#");
+  if (hash >= 0) url = url.slice(0, hash);
+  const query = url.indexOf("?");
+  if (query >= 0) url = url.slice(0, query);
+  return url ? unquote(url) : "";
+}
+
+function resolveFrom(note, path) {
+  if (typeof path !== "string" || !path || path.startsWith("/")) return "";
+  const parts = String(note).split("/").slice(0, -1);
+  for (const part of path.split("/")) {
+    if (!part || part === ".") continue;
+    if (part === "..") { if (!parts.length) return ""; parts.pop(); continue; }
+    parts.push(part);
+  }
+  return parts.join("/");
+}
+
+function noteTargets(note, text) {
+  const out = new Set();
+  for (const target of markdownTargets(text)) {
+    const path = localPath(target);
+    const resolved = path ? resolveFrom(note, path) : "";
+    if (resolved) out.add(lower(resolved));
+  }
+  return out;
+}
+
+function sortedNotes(list) {
+  return [...new Set(list)].sort(codePointCompare);
+}
+
+function sameList(a, b) {
+  return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((value, index) => value === b[index]);
+}
+
+function planRegistry(manifest, spec, facts = {}) {
+  const format = FORMATS[spec.format];
+  const exists = typeof facts.exists === "function" ? facts.exists : () => false;
+  const size = typeof facts.size === "function" ? facts.size : () => null;
+  const forward = typeof facts.forward === "function" ? facts.forward : () => "";
+  const removed = typeof facts.removed === "function" ? facts.removed : () => false;
+  const counted = typeof facts.counted === "function" ? facts.counted : () => false;
+  const noteForward = typeof facts.noteForward === "function" ? facts.noteForward : () => "";
+  const parsed = facts.parsed instanceof Map ? facts.parsed : new Map();
+  const rows = manifest[format.rows];
+  const registered = new Set(rows.filter(row => plain(row) && typeof row[format.path] === "string").map(row => lower(row[format.path])));
+  const changes = [], dropped = [], findings = [], next = [];
+  const missing = [], history = [], sized = [];
+  for (const row of rows) {
+    if (!plain(row) || typeof row[format.path] !== "string") { next.push(row); continue; }
+    const before = row[format.path];
+    let path = before;
+    if (!exists(before)) {
+      const target = forward(before);
+      const free = Boolean(target) && !registered.has(lower(target));
+      const fits = free && exists(target) && (size(target) === null || !Number.isInteger(row[format.bytes]) || size(target) === row[format.bytes]);
+      if (fits) { path = target; registered.add(lower(target)); }
+      else if (removed(before)) { dropped.push(row); continue; }
+      else (excludedPath(before, spec) ? history : missing).push(before);
+    } else {
+      const bytes = size(before);
+      if (bytes !== null && Number.isInteger(row[format.bytes]) && bytes !== row[format.bytes]) sized.push(before);
+    }
+    const out = { ...row, [format.path]: path };
+    if (path !== before && Array.isArray(row[format.names])) {
+      const names = [...row[format.names]];
+      for (const name of [nameOf(before), nameOf(path)]) if (!names.includes(name)) names.push(name);
+      out[format.names] = names;
+    }
+    if (Array.isArray(row[format.notes])) {
+      const keep = [];
+      for (const note of row[format.notes]) {
+        if (typeof note !== "string" || parsed.has(note)) continue;
+        if (counted(note)) { keep.push(note); continue; }
+        const moved = noteForward(note);
+        if (moved && moved !== note && counted(moved) && !parsed.has(moved)) keep.push(moved);
+      }
+      const key = lower(path);
+      for (const [note, targets] of parsed) if (counted(note) && targets.has(key)) keep.push(note);
+      out[format.notes] = sortedNotes(keep);
+    }
+    const change = {};
+    if (path !== before) change.path = [before, path];
+    if (Array.isArray(row[format.names]) && !sameList(out[format.names], row[format.names])) change.names = [row[format.names], out[format.names]];
+    if (Array.isArray(row[format.notes]) && !sameList(out[format.notes], row[format.notes])) change.notes = [row[format.notes], out[format.notes]];
+    if (Object.keys(change).length) changes.push({ row: before, ...change });
+    next.push(out);
+  }
+  next.sort((a, b) => plain(a) && plain(b) && typeof a[format.path] === "string" && typeof b[format.path] === "string" ? compareParts(a[format.path], b[format.path]) : 0);
+  const kept = rows.filter(row => !dropped.includes(row));
+  const reordered = kept.length === next.length && !kept.every((row, index) => !plain(row) || !plain(next[index]) || row[format.path] === next[index][format.path] || changes.some(change => change.row === row[format.path]));
+  const unregistered = (Array.isArray(facts.files) ? facts.files : []).filter(path => !registered.has(lower(path)) && lower(path) !== lower(spec.path) && !path.endsWith(".md") && !path.split("/").some(part => part.startsWith(".")));
+  const sample = list => list.slice(0, FINDING_SAMPLE);
+  if (missing.length) findings.push({ type: "registry-missing", registry: spec.id, count: missing.length, paths: sample(missing), written: "person" });
+  if (sized.length) findings.push({ type: "registry-changed", registry: spec.id, count: sized.length, paths: sample(sized), written: "person" });
+  if (unregistered.length) findings.push({ type: "registry-unregistered", registry: spec.id, count: unregistered.length, paths: sample(unregistered), written: "person" });
+  if (history.length) findings.push({ type: "registry-history", registry: spec.id, count: history.length, paths: sample(history), written: "derived" });
+  const result = { ...manifest, [format.rows]: next };
+  return { manifest: result, changed: changes.length > 0 || dropped.length > 0 || reordered, changes, dropped, findings };
+}
+
+function movesOfOperations(operations) {
+  const list = (Array.isArray(operations) ? operations : []).filter(op => op && (op.state === "applied" || op.state === "partial"))
+    .slice().sort((a, b) => String(a.at).localeCompare(String(b.at)) || String(a.id).localeCompare(String(b.id)));
+  const byId = new Map(list.map(op => [op.id, op]));
+  const moves = [];
+  for (const op of list) {
+    if (op.action === "archive") {
+      for (const doc of op.documents || []) if (doc.to && doc.to !== doc.path) moves.push({ from: doc.path, to: doc.to, at: op.at, op: op.id });
+      for (const entry of op.attachments || []) if (entry.choice === "archive" && entry.done && entry.to) moves.push({ from: entry.path, to: entry.to, at: op.at, op: op.id });
+    } else if (op.action === "restore") {
+      for (const id of op.restores || []) {
+        const origin = byId.get(id);
+        if (!origin) continue;
+        const back = new Set((op.documents || []).map(doc => doc.path));
+        for (const doc of origin.documents || []) if (doc.to && back.has(doc.path)) moves.push({ from: doc.to, to: doc.path, at: op.at, op: op.id });
+      }
+      for (const entry of op.attachments || []) if (entry.to && entry.done) moves.push({ from: entry.to, to: entry.path, at: op.at, op: op.id });
+    }
+  }
+  return moves;
+}
+
+function removalsOfOperations(operations) {
+  const out = new Set();
+  for (const op of Array.isArray(operations) ? operations : []) {
+    if (!op || op.action !== "delete" || !(op.state === "applied" || op.state === "partial")) continue;
+    for (const entry of op.attachments || []) if (entry.choice === "delete" && entry.done) out.add(lower(entry.path));
+  }
+  return out;
+}
+
+function forwarder(moves) {
+  const list = (Array.isArray(moves) ? moves : []).filter(entry => entry && typeof entry.from === "string" && typeof entry.to === "string" && entry.from && entry.to && lower(entry.from) !== lower(entry.to))
+    .slice().sort((a, b) => String(a.at).localeCompare(String(b.at)));
+  return path => {
+    let current = path, index = 0, steps = 0;
+    while (index < list.length && steps < MAX_STEPS) {
+      const at = list.findIndex((entry, position) => position >= index && (lower(entry.from) === lower(current) || within(current, entry.from)));
+      if (at < 0) break;
+      const move = list[at];
+      current = lower(move.from) === lower(current) ? move.to : move.to + current.slice(move.from.length);
+      index = at + 1;
+      steps++;
+    }
+    return current === path ? "" : current;
+  };
+}
+
+function expiredBatches(operations, { now = Date.now(), retentionDays = RETENTION_DAYS, exists = () => false, reverted = new Set() } = {}) {
+  const out = [];
+  for (const op of Array.isArray(operations) ? operations : []) {
+    if (!op || op.action !== "archive" || reverted.has(op.id) || !(op.state === "applied" || op.state === "partial")) continue;
+    const age = now - Date.parse(op.at);
+    if (!(age > retentionDays * 86400000)) continue;
+    const left = (op.documents || []).filter(doc => doc.to && exists(doc.to)).map(doc => doc.to);
+    if (left.length) out.push({ operation: op.id, at: op.at, actor: op.actor, days: Math.floor(age / 86400000), paths: left.slice(0, FINDING_SAMPLE), count: left.length });
+  }
+  return out;
+}
+
+module.exports = {
+  DECLARATION_VERSION, DECLARATION_FILE, FORMATS, DEFAULT_EXCLUDED, RETENTION_DAYS,
+  parseDeclarations, parseManifest, serialize, planRegistry, countedNote, excludedPath, noteTargets, markdownTargets, localPath, resolveFrom,
+  codePointCompare, compareParts, movesOfOperations, removalsOfOperations, forwarder, expiredBatches, within,
+};
+
+},
+"orbit-collab-core/vault-paths.js": (module, exports) => {
+"use strict";
+
+module.exports = __orbitUse("orbit-core/collab/vault-paths.js");
 
 },
 "orbit-collab-core/lifecycle-ops.js": (module, exports) => {
@@ -18487,12 +19573,6 @@ function linkState(graph, path) {
 module.exports = { CATEGORIES, DOCUMENT_STATES, RECORD_STATES, CHOICES, keyOf, pathKey, buildGraph, evaluate, plan, scan, stronglyConnected, expandPaths, pointersOf, linkState };
 
 },
-"orbit-collab-core/vault-paths.js": (module, exports) => {
-"use strict";
-
-module.exports = __orbitUse("orbit-core/collab/vault-paths.js");
-
-},
 "orbit-core/collab/changes-people.js": (module, exports) => {
 "use strict";
 
@@ -18544,6 +19624,7 @@ const { personColor } = __orbitUse("orbit-core/collab/person-style.js");
 const { AGENT_AUTHOR, agentTags, agentLabel, agentAuthored, memberAuthors } = __orbitUse("orbit-core/collab/agent-identity.js");
 const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+const { identityKey } = __orbitUse("orbit-core/collab/identities.js");
 
 const TAG_TONES = Object.freeze({ model: "blue", agent: "purple" });
 const OPERATOR_SATURATION = 58, OPERATOR_LIGHTNESS = 46;
@@ -18572,7 +19653,7 @@ function renderAgentTags(parent, { agent, authors = null, operator = "", members
   row.setAttribute("aria-label", agentTagsLabel(agent, source));
   parent.appendChild(row);
   for (const tag of tags) {
-    const options = tag.kind === "operator" ? { text: tag.text, size, hex: hueHex(personColor(tag.login, members)) } : { text: tag.text, size, tone: TAG_TONES[tag.kind], title: tag.kind === "model" ? tag.text : "" };
+    const options = tag.kind === "operator" ? { text: tag.text, size, hex: hueHex(personColor(tag.login, members)) } : { text: tag.text, size, tone: TAG_TONES[tag.kind] };
     const element = chip(row, options);
     element.dataset.agentTag = tag.kind;
     if (tag.kind === "operator") element.dataset.orbitLogin = tag.login;
@@ -18580,7 +19661,198 @@ function renderAgentTags(parent, { agent, authors = null, operator = "", members
   return row;
 }
 
-module.exports = { renderAgentTags, agentTagsLabel, hueHex };
+function identityLabel(identity, actor = "") {
+  if (!identity) return "";
+  if (identity.agent === null) return identity.login === "*" ? t("Everyone") : identity.login === actor ? t("Yourself") : `@${identity.login}`;
+  const agent = identity.agent === "*" ? "" : `${identity.agent.harness}/${identity.agent.model}`;
+  if (identity.login === "*") return agent ? t("Every {agent}", { agent }) : t("Every agent");
+  if (!agent) return identity.login === actor ? t("All your agents") : t("Every agent of @{login}", { login: identity.login });
+  return identity.login === actor ? t("Your agent {agent}", { agent }) : t("{agent} of @{login}", { agent, login: identity.login });
+}
+
+function renderIdentities(parent, list, { actor, members, shown, size, className, kind, label, arrow }) {
+  const entries = Array.isArray(list) ? list.filter(Boolean) : [];
+  if (!entries.length || !parent?.ownerDocument) return null;
+  const doc = parent.ownerDocument, names = entries.map(identity => identityLabel(identity, actor));
+  const group = doc.createElement("span");
+  group.className = [`orbit-ui-${kind}`, "orbit-ui-meta-plain", className].filter(Boolean).join(" ");
+  group.setAttribute("role", "group");
+  group.setAttribute("aria-label", t(label, { names: names.join(t(", ")) }));
+  parent.appendChild(group);
+  if (arrow) {
+    const mark = doc.createElement("span");
+    mark.className = "orbit-ui-recipients-arrow"; mark.textContent = "\u2192"; mark.setAttribute("aria-hidden", "true");
+    group.appendChild(mark);
+  }
+  entries.slice(0, shown).forEach((identity, index) => {
+    const member = identity.agent === null && identity.login !== "*";
+    const element = chip(group, { text: names[index], size, ...(member ? { hex: hueHex(personColor(identity.login, members)) } : { tone: identity.agent === null ? "accent" : TAG_TONES.agent }) });
+    element.dataset[kind === "senders" ? "sender" : kind === "participants" ? "participant" : "recipient"] = identityKey(identity);
+  });
+  if (entries.length > shown) {
+    const more = doc.createElement("span");
+    more.className = "orbit-ui-recipients-more"; more.textContent = t(kind === "recipients" ? "+{count} more recipients" : kind === "senders" ? "+{count} more senders" : "+{count} more participants", { count: entries.length - shown });
+    group.appendChild(more);
+  }
+  return group;
+}
+
+function renderRecipients(parent, recipients, { actor = "", members, shown = 3, size = "s", className = "" } = {}) {
+  return renderIdentities(parent, recipients, { actor, members, shown, size, className, kind: "recipients", label: "To {names}", arrow: true });
+}
+
+function renderSenders(parent, senders, { actor = "", members, shown = 3, size = "s", className = "" } = {}) {
+  return renderIdentities(parent, senders, { actor, members, shown, size, className, kind: "senders", label: "From {names}", arrow: false });
+}
+
+function renderParticipants(parent, people, { actor = "", members, shown = 4, size = "s", className = "" } = {}) {
+  return renderIdentities(parent, people, { actor, members, shown, size, className, kind: "participants", label: "Participants: {names}", arrow: false });
+}
+
+module.exports = { renderAgentTags, agentTagsLabel, hueHex, identityLabel, renderRecipients, renderSenders, renderParticipants };
+
+},
+"orbit-core/collab/identities.js": (module, exports) => {
+"use strict";
+
+const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
+const { AGENT_AUTHOR, normalizeAgent, normalizeAuthors, memberAuthors, agentAuthored, agentTags } = __orbitUse("orbit-core/collab/agent-identity.js");
+
+const ANY = "*";
+const SEPARATOR = "@";
+const IDENTITIES_MAX = 50;
+const IDENTITY_FIELDS = Object.freeze(["login", "agent", "harness", "model"]);
+const INVALID_IDENTITY = "Name an identity as a member login (\"bob\"), an agent of a member ({login, harness, model} or \"bob@Claude Code@Opus 5.5\"), every agent of a member (\"bob@*\"), one harness and model of any member (\"*@Claude Code@Opus 5.5\") or everyone (\"*\").";
+
+const plain = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+const fold = text => text.toLowerCase();
+
+function loginPart(value) {
+  if (value === ANY) return ANY;
+  if (typeof value !== "string") return null;
+  const login = value.trim().replace(/^@/, "").toLowerCase();
+  return login !== AGENT_AUTHOR && validLogin(login) ? login : null;
+}
+
+function agentPart(value) {
+  if (value === undefined || value === null) return null;
+  if (value === ANY) return ANY;
+  const agent = normalizeAgent(value);
+  return agent && agent.harness !== ANY && agent.model !== ANY ? agent : undefined;
+}
+
+function build(login, agent) {
+  return Object.freeze({ login, agent: agent === null || agent === ANY ? agent : Object.freeze({ harness: agent.harness, model: agent.model }) });
+}
+
+function parseKey(text) {
+  const value = text.trim().replace(/^@/, "");
+  if (!value) return null;
+  const parts = value.split(SEPARATOR);
+  const login = loginPart(parts[0]);
+  if (!login) return null;
+  if (parts.length === 1) return build(login, null);
+  if (parts.length === 2) return parts[1].trim() === ANY ? build(login, ANY) : null;
+  if (parts.length !== 3) return null;
+  const agent = agentPart({ harness: parts[1], model: parts[2] });
+  return agent ? build(login, agent) : null;
+}
+
+function parseIdentity(value) {
+  if (typeof value === "string") return parseKey(value);
+  if (!plain(value) || Object.keys(value).some(key => !IDENTITY_FIELDS.includes(key))) return null;
+  const flat = Object.hasOwn(value, "harness") || Object.hasOwn(value, "model");
+  if (flat && Object.hasOwn(value, "agent")) return null;
+  const login = loginPart(value.login);
+  if (!login) return null;
+  const agent = flat ? agentPart({ harness: value.harness, model: value.model }) : agentPart(value.agent);
+  return agent === undefined ? null : build(login, agent);
+}
+
+function validateIdentity(value) {
+  const identity = parseIdentity(value);
+  if (!identity) throw Object.assign(new Error(INVALID_IDENTITY), { code: "INVALID_ARGUMENT" });
+  return identity;
+}
+
+function parseIdentities(value, { max = IDENTITIES_MAX } = {}) {
+  const list = value === ANY ? [ANY] : value;
+  if (!Array.isArray(list) || !list.length || list.length > max) return null;
+  const out = [], seen = new Set();
+  for (const item of list) {
+    const identity = parseIdentity(item);
+    if (!identity) return null;
+    const id = identityId(identity);
+    if (!seen.has(id)) { seen.add(id); out.push(identity); }
+  }
+  return Object.freeze(out);
+}
+
+function identityKey(identity) {
+  if (!identity) return "";
+  const { login, agent } = identity;
+  if (agent === null) return login;
+  if (agent === ANY) return `${login}${SEPARATOR}${ANY}`;
+  return [login, agent.harness, agent.model].join(SEPARATOR);
+}
+
+const identityId = identity => fold(identityKey(identity));
+const sameIdentity = (a, b) => Boolean(a && b) && identityId(a) === identityId(b);
+const isPattern = identity => Boolean(identity) && (identity.login === ANY || identity.agent === ANY);
+const isAgentIdentity = identity => Boolean(identity) && identity.agent !== null;
+const isEveryone = identity => Boolean(identity) && identity.login === ANY && identity.agent === null;
+const memberIdentity = login => (loginPart(login) && login !== ANY ? build(loginPart(login), null) : null);
+
+function matchesIdentity(pattern, identity) {
+  if (!pattern || !identity || identity.login === ANY) return false;
+  if (pattern.login !== ANY && pattern.login !== identity.login) return false;
+  if (pattern.agent === null) return identity.agent === null;
+  if (pattern.agent === ANY) return identity.agent !== null;
+  return plain(identity.agent) && fold(identity.agent.harness) === fold(pattern.agent.harness) && fold(identity.agent.model) === fold(pattern.agent.model);
+}
+
+const addressedTo = (recipients, identity) => Array.isArray(recipients) && recipients.some(pattern => matchesIdentity(pattern, identity));
+
+function identityOfAuthors(authors, agent = null, fallback = "") {
+  const list = normalizeAuthors(authors);
+  const login = (list ? memberAuthors(list)[0] : null) || loginPart(fallback);
+  if (!login || login === ANY) return null;
+  const named = normalizeAgent(agent);
+  return (list ? agentAuthored(list) : Boolean(named)) ? build(login, named || ANY) : build(login, null);
+}
+
+function authorsOfIdentity(identity) {
+  if (!identity || identity.login === ANY) return null;
+  if (identity.agent === null) return Object.freeze({ authors: Object.freeze([identity.login]) });
+  return Object.freeze({ authors: Object.freeze([AGENT_AUTHOR, identity.login]), ...(plain(identity.agent) ? { agent: identity.agent } : {}) });
+}
+
+function identityTags(identity) {
+  if (!identity) return [];
+  if (identity.agent === null) return identity.login === ANY ? [{ kind: "everyone", text: "@all" }] : [{ kind: "member", text: `@${identity.login}`, login: identity.login }];
+  const tags = agentTags(plain(identity.agent) ? identity.agent : null, identity.login === ANY ? [AGENT_AUTHOR] : [AGENT_AUTHOR, identity.login]);
+  return identity.login === ANY ? [...tags, { kind: "everyone", text: "@all" }] : tags;
+}
+
+const identityText = identity => identityTags(identity).map(tag => tag.text).join(" ");
+
+function serializeIdentity(identity) {
+  if (!identity) return null;
+  if (identity.agent === null) return { login: identity.login };
+  return { login: identity.login, agent: identity.agent === ANY ? ANY : { harness: identity.agent.harness, model: identity.agent.model } };
+}
+
+function storedIdentity(value) {
+  if (!plain(value) || Object.keys(value).some(key => key !== "login" && key !== "agent") || !Object.hasOwn(value, "login")) return null;
+  if (Object.hasOwn(value, "agent") && (value.agent === null || value.agent === undefined)) return null;
+  return parseIdentity(value);
+}
+
+module.exports = {
+  ANY, SEPARATOR, IDENTITIES_MAX, INVALID_IDENTITY,
+  parseIdentity, validateIdentity, parseIdentities, identityKey, identityId, sameIdentity, isPattern, isAgentIdentity, isEveryone, memberIdentity,
+  matchesIdentity, addressedTo, identityOfAuthors, authorsOfIdentity, identityTags, identityText, serializeIdentity, storedIdentity,
+};
 
 },
 "orbit-collab-core/changes.js": (module, exports) => {
@@ -23621,6 +24893,12 @@ function commentsWith(commentsProvider, plugin, method) {
 
 const sameHeads = (left, right) => Array.isArray(left) && Array.isArray(right) && JSON.stringify([...left].sort()) === JSON.stringify([...right].sort());
 
+function lifecycleMonitor(plugin) {
+  const monitor = plugin.referencesService?.()?.monitor?.() || null;
+  if (!monitor) throw requestErrors().requestRefusal(t("The lifecycle service is not running on this device. Reload Orbit Identity."), "NOT_READY");
+  return monitor;
+}
+
 async function dispatchRequest(plugin, request, { commentsProvider, liveComments, topicSpec }) {
   plugin.assertActive();
   if (!request || typeof request !== "object" || Array.isArray(request)) throw requestErrors().requestRefusal(t("Provide a JSON request object."), "INVALID_ARGUMENT");
@@ -23778,6 +25056,8 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
     case "lifecycle.collect": return plugin.referencesService().collect({ dryRun: args.dryRun ?? true });
     case "lifecycle.retry": return plugin.referencesService().retry(args.operationId);
     case "lifecycle.settle": return plugin.referencesService().settle({ choices: args.choices ?? {}, dryRun: args.dryRun ?? true, agent: args.agent ?? null });
+    case "lifecycle.health": return lifecycleMonitor(plugin).health({ refresh: args.refresh ?? false });
+    case "lifecycle.log": return lifecycleMonitor(plugin).log({ since: args.since ?? "", limit: args.limit ?? 100, device: args.device ?? "" });
     case "document.archive": return plugin.referencesService().apply({ action: "archive", paths: args.paths, choices: args.choices ?? {}, to: args.to ?? "", dryRun: args.dryRun ?? true, agent: args.agent ?? null });
     case "document.delete": return plugin.referencesService().apply({ action: "delete", paths: args.paths, choices: args.choices ?? {}, dryRun: args.dryRun ?? true, agent: args.agent ?? null });
     case "document.restore": return plugin.referencesService().restore({ path: args.path ?? "", operation: args.operationId ?? "", dryRun: args.dryRun ?? true });
@@ -23850,6 +25130,8 @@ const OPERATION_FIELDS = Object.freeze({
   "lifecycle.collect": Object.freeze(["dryRun"]),
   "lifecycle.retry": Object.freeze(["operationId"]),
   "lifecycle.settle": Object.freeze(["choices", "dryRun", "agent"]),
+  "lifecycle.health": Object.freeze(["refresh"]),
+  "lifecycle.log": Object.freeze(["since", "limit", "device"]),
 });
 
 function unknownFields(operation, request) {
@@ -23880,6 +25162,7 @@ const PLACE_INFO = Object.freeze({
   releases: ["json", 1, "a maintainer, by hand, when a release is installed", "kept", "Release records <tool>-v<version>.json that give every member an update to-do."],
   publications: ["json", 1, "Orbit Projects on the publishing device, written once", "the newest record of a page is kept; the device that publishes the page again removes the earlier records", "Publication records <uuid>.json: {schema, id, at, by, page, repo, path, hash, pr}: which vault page was published to which repository path in which pull request, and the hash of the text that was sent; no page text."],
   notices: ["json", 1, "Notify on the sender's device (the message board, notify.notice, notify.review), written once", "shown until expires (30 days by default, at most 90); the sender's devices remove a notice 30 days after it expired, and the sender removes it at once with Withdraw", "Notices <uuid>.json in month folders <YYYY-MM>/: {schema, id, at, by, authors, agent?, to, title?, body, paths?, tasks?, decisions?, key?, expires}; the text a member or an agent wrote for the team, never credentials."],
+  noticeAddresses: ["json", 1, "Notify on the sender's device, written once with a notice that names agent identities", "removed with its notice (Withdraw, or 30 days after the notice expired); the sender's devices remove one whose notice is gone", "Recipient identities of a notice <uuid>.json in month folders <YYYY-MM>/: {schema, id, at, by, to}; each entry {login} (a member, \"*\" for everyone) with an optional agent ({harness, model}, or \"*\" for every agent of that member); no text."],
   events: ["json", 1, "every plugin through Identity's journal", "packed after they settle", "Immutable journal events <uuid>.json in month folders <YYYY-MM>/ (layout 2): comments, decisions, ballots, members, views."],
   history: ["json", 1, "Identity (index observations, action records)", "packed by the observing device after 30 days", "Append-only history records <uuid>.json in month folders: {schema, id, observedBy, at, action, actor, before, after, ids?, changes?, note}; changes: \"fields\" means before/after hold only the changed fields (0.1.0)."],
   packs: ["json", 1, "Identity (journal packing)", "kept", "Immutable packs of settled journal topics: <uuid>.json (body) and <uuid>.index.json."],
@@ -23898,7 +25181,7 @@ const PLACE_INFO = Object.freeze({
   catalog: ["json", CATALOG_SCHEMA, "Identity on the maintainers' devices, when it differs", "rewritten when the catalog changes", "This map of the store."],
   explorer: ["jsonl", 1, "Orbit Split View on each device, appended", "one file per device and month", "Orbit Split View's change history <YYYY-MM>/<device>.jsonl: one JSON object per line for a change of the shared sections, order or rules."],
   boards: ["jsonl", 1, "Board on each device, its own file", "rewritten by the device that owns it", "Whiteboard positions default/<login>--<device>.jsonl: one JSON Lines file per device; a device rewrites only its own."],
-  lifecycle: ["json", 1, "Identity (document lifecycle operations), the device that ran the operation", "kept", "Content-free lifecycle operations <uuid>.json in month folders: an archive, delete or restore of documents with the choice for every affected item and attachment, written before the operation changes anything and completed after it (Document references and lifecycle operations)."],
+  lifecycle: ["json", 1, "Identity (document lifecycle operations), the device that ran the operation", "kept", "Content-free lifecycle operations <uuid>.json in month folders: an archive, delete or restore of documents with the choice for every affected item and attachment, written before the operation changes anything and completed after it (Document references and lifecycle operations). From 0.1.0-dev.19 also one action log per device, <device>.actions.jsonl in the same month folders: one JSON line per automatic action of the lifecycle monitor, with what it did and how to undo it (lifecycle.log)."],
   staging: ["tmp", 0, "Identity's journal, the device that writes", "renamed into its place at once; a leftover of an interrupted write is removed after a day by the journal's packing pass", "Temporary files <kind>-<uuid>.json.tmp of journal writes (events, admin receipts, flags) before they are renamed into place, so an interrupted write never leaves a partial record where builds read."],
 });
 const LIFECYCLE = Object.freeze({
@@ -23933,6 +25216,7 @@ const LIFECYCLE = Object.freeze({
   boards: ["Board on each device", "task IDs", "IDs do not change", "positions of tasks that no longer exist leave at the device's next write", "kept while the task is archived", "as archive"],
   lifecycle: ["Identity, the device that ran the operation", "documents by path and orbit_document_id, items by kind and ID, attachments by path", "an operation keeps the paths of its time; documents are followed through Path moves", "an archive operation records the choices and is the document's archive mark", "a restore operation names the operations it undoes; an operation whose documents are all live again no longer applies", "a delete operation is the document's tombstone until Git records the deletion"],
   notices: ["Notify on the sender's device (the message board, notify.notice, notify.review)", "documents by path, tasks and decisions by ID, as the sender named them", "kept as written: a notice keeps the paths of its time", "unchanged: a notice that names an archived document stays until it expires", "unchanged", "the sender's devices remove a notice 30 days after it expired and Withdraw removes it at once; a deleted document leaves the notice as written"],
+  noticeAddresses: ["Notify on the sender's device", "the notice it addresses, by ID", "unchanged", "unchanged", "unchanged", "removed with its notice; a record whose notice is gone is removed by the sender's devices"],
   staging: ["Identity's journal, the device that writes", "one journal write (an event, an admin receipt or a flag) under its temporary name", "none: the file is renamed into its place at once", "never archived", "unchanged", "a leftover of an interrupted write is removed after a day by the journal's packing pass"],
 });
 const LIFECYCLE_KEYS = Object.freeze(["owner", "references", "rename", "archive", "restore", "delete"]);
@@ -26046,7 +27330,7 @@ const UNREAD_FOLD = DAY;
 const SEPARATE = new Set(["mention", "mention-all", "decision-request", "comment-mention", "comment-mention-all", "assigned-page", "assigned-task"]);
 const lasting = row => !SEPARATE.has(row.reason) && !["notice", "release", "message"].includes(row.kind);
 function cluster(rows, { foldMinutes = 30, threadMinutes = 5 } = {}) {
-  const sorted = [...rows].sort((a, b) => b.at - a.at || byCodeUnits(String(a.id), String(b.id))), last = new Map(), open = new Map(), edits = new Map(), out = [];
+  const sorted = [...rows].sort((a, b) => b.at - a.at || byCodeUnits(String(a.id), String(b.id))), last = new Map(), open = new Map(), edits = new Map(), threads = new Map(), out = [];
   const join = (entry, row) => { entry.rows.push(row); entry.oldest = row.at; entry.unread &&= row.read !== true && lasting(row); };
   for (const row of sorted) {
     const window = (String(row.group).startsWith("thread:") ? threadMinutes : foldMinutes) * MINUTE, solo = ["notice", "release", "message", "agent"].includes(row.kind);
@@ -26057,6 +27341,13 @@ function cluster(rows, { foldMinutes = 30, threadMinutes = 5 } = {}) {
       out.push(next); edits.set(row.path, next);
       continue;
     }
+    if (row.kind === "comment" && row.topicKind === "document" && row.topicId) {
+      const thread = threads.get(row.topicId);
+      if (thread) { join(thread, row); continue; }
+      const next = { rows: [row], oldest: row.at, newest: row.at, unread: row.read !== true && lasting(row), thread: true };
+      out.push(next); threads.set(row.topicId, next);
+      continue;
+    }
     const fold = row.kind === "comment" && row.topicId ? `${row.group}\n${row.topicKind || ""}:${row.topicId}` : row.group;
     const near = solo ? null : last.get(fold), entry = solo ? null : open.get(fold);
     if (near && near.oldest - row.at < window) { join(near, row); continue; }
@@ -26065,8 +27356,8 @@ function cluster(rows, { foldMinutes = 30, threadMinutes = 5 } = {}) {
     out.push(next);
     if (!solo) { last.set(fold, next); if (lasting(row)) open.set(fold, next); }
   }
-  return out.map(({ rows: members }) => {
-    const lead = members[0], best = members.reduce((top, row) => (rank(row.reason) > rank(top.reason) ? row : top), lead);
+  return out.map(({ rows: members, thread }) => {
+    const lead = members[0], best = thread ? lead : members.reduce((top, row) => (rank(row.reason) > rank(top.reason) ? row : top), lead);
     const entry = { ...lead, rows: members, count: members.reduce((sum, row) => sum + (row.count || 1), 0) };
     if (best !== lead) for (const key of HEADLINE) { if (Object.hasOwn(best, key)) entry[key] = best[key]; else delete entry[key]; }
     entry.senders = [...new Set(members.flatMap(row => row.senders || (row.sender ? [row.sender] : [])))].slice(0, 50);
@@ -31768,6 +33059,42 @@ module.exports = {
   "Comes back with its page": "\u968f\u9875\u9762\u4e00\u8d77\u6062\u590d",
   "Restore {count} page(s) with what went with them": "\u6062\u590d {count} \u7bc7\u9875\u9762\u53ca\u76f8\u5173\u5185\u5bb9",
   "Item": "\u6761\u76ee",
+  "{count} \u00d7 {type}: {action}": "{count} \u9879 {type}\uff1a{action}",
+  "Settle what nothing keeps: lifecycle.settle, or Rebuild caches and clean up.": "\u5904\u7406\u65e0\u4eba\u4fdd\u7559\u7684\u8bb0\u5f55\uff1alifecycle.settle\uff0c\u6216\u300c\u91cd\u5efa\u7f13\u5b58\u5e76\u6e05\u7406\u300d\u3002",
+  "Try the operation again: lifecycle.retry, or Rebuild caches and clean up.": "\u91cd\u8bd5\u8be5\u64cd\u4f5c\uff1alifecycle.retry\uff0c\u6216\u300c\u91cd\u5efa\u7f13\u5b58\u5e76\u6e05\u7406\u300d\u3002",
+  "Delete the archived copy that a renamed page left behind, or restore it.": "\u5220\u9664\u6539\u540d\u9875\u9762\u7559\u4e0b\u7684\u5f52\u6863\u526f\u672c\uff0c\u6216\u5c06\u5176\u6062\u590d\u3002",
+  "Archive or delete the attachments that no page uses.": "\u5f52\u6863\u6216\u5220\u9664\u6ca1\u6709\u9875\u9762\u4f7f\u7528\u7684\u9644\u4ef6\u3002",
+  "Repair or remove the unreadable lifecycle records.": "\u4fee\u590d\u6216\u79fb\u9664\u65e0\u6cd5\u8bfb\u53d6\u7684\u751f\u547d\u5468\u671f\u8bb0\u5f55\u3002",
+  "Bring the files back or remove their rows from the registry.": "\u627e\u56de\u8fd9\u4e9b\u6587\u4ef6\uff0c\u6216\u4ece\u767b\u8bb0\u8868\u4e2d\u79fb\u9664\u5b83\u4eec\u7684\u884c\u3002",
+  "Keep each changed original as a new file.": "\u5c06\u6bcf\u4e2a\u88ab\u6539\u52a8\u7684\u539f\u4ef6\u53e6\u5b58\u4e3a\u65b0\u6587\u4ef6\u3002",
+  "Sort the new attachments and register them.": "\u6574\u7406\u65b0\u9644\u4ef6\u5e76\u767b\u8bb0\u3002",
+  "Repair the registry file so that it reads as JSON.": "\u4fee\u590d\u767b\u8bb0\u8868\u6587\u4ef6\uff0c\u4f7f\u5176\u80fd\u6309 JSON \u8bfb\u53d6\u3002",
+  "Remove the archive batches past their retention in one commit.": "\u5728\u4e00\u6b21\u63d0\u4ea4\u4e2d\u79fb\u9664\u8d85\u8fc7\u4fdd\u7559\u671f\u7684\u5f52\u6863\u6279\u6b21\u3002",
+  "Break the cycle of linked tasks or decisions.": "\u62c6\u5f00\u4efb\u52a1\u6216\u51b3\u7b56\u4e4b\u95f4\u7684\u5faa\u73af\u5173\u8054\u3002",
+  "Remove the links to records that no longer exist.": "\u79fb\u9664\u6307\u5411\u5df2\u4e0d\u5b58\u5728\u8bb0\u5f55\u7684\u5173\u8054\u3002",
+  "Look at the findings with lifecycle.health.": "\u7528 lifecycle.health \u67e5\u770b\u68c0\u67e5\u7ed3\u679c\u3002",
+  "The lifecycle check found {count} item(s) that need a person. Every other repair ran by itself and is in the action log (lifecycle.log).": "\u751f\u547d\u5468\u671f\u68c0\u67e5\u53d1\u73b0 {count} \u9879\u9700\u8981\u4eba\u6765\u5904\u7406\u3002\u5176\u4f59\u4fee\u590d\u5df2\u81ea\u52a8\u5b8c\u6210\uff0c\u8bb0\u5f55\u5728\u64cd\u4f5c\u65e5\u5fd7\u4e2d\uff08lifecycle.log\uff09\u3002",
+  "Agents read the details with lifecycle.health and lifecycle.scan.": "Agent \u53ef\u7528 lifecycle.health \u548c lifecycle.scan \u8bfb\u53d6\u8be6\u60c5\u3002",
+  "Lifecycle: {count} item(s) need a person": "\u751f\u547d\u5468\u671f\uff1a{count} \u9879\u9700\u8981\u5904\u7406",
+  "The lifecycle check could not finish: {error}": "\u751f\u547d\u5468\u671f\u68c0\u67e5\u672a\u80fd\u5b8c\u6210\uff1a{error}",
+  "{path}: {moved} row(s) follow a move, {notes} row(s) list other notes, {removed} row(s) of deleted files leave.": "{path}\uff1a{moved} \u884c\u968f\u79fb\u52a8\u66f4\u65b0\u8def\u5f84\uff0c{notes} \u884c\u66f4\u65b0\u4e86\u5173\u8054\u7b14\u8bb0\uff0c{removed} \u884c\uff08\u6587\u4ef6\u5df2\u5220\u9664\uff09\u88ab\u79fb\u9664\u3002",
+  "Put back the before values of each change (or revert the commit that holds them); a moved file brought back makes the next pass write them by itself.": "\u5c06\u6bcf\u5904\u66f4\u6539\u6062\u590d\u4e3a\u66f4\u6539\u524d\u7684\u503c\uff08\u6216\u64a4\u9500\u5305\u542b\u5b83\u4eec\u7684\u63d0\u4ea4\uff09\uff1b\u6587\u4ef6\u79fb\u56de\u539f\u5904\u540e\uff0c\u4e0b\u4e00\u6b21\u68c0\u67e5\u4f1a\u81ea\u52a8\u5199\u56de\u3002",
+  "since is an ISO time.": "since \u987b\u4e3a ISO \u65f6\u95f4\u3002",
+  "limit is a whole number from 1 to 500.": "limit \u987b\u4e3a 1 \u5230 500 \u7684\u6574\u6570\u3002",
+  "device is a device ID.": "device \u987b\u4e3a\u8bbe\u5907 ID\u3002",
+  "refresh is true or false.": "refresh \u987b\u4e3a true \u6216 false\u3002",
+  "Lifecycle check: not run yet on this device.": "\u751f\u547d\u5468\u671f\u68c0\u67e5\uff1a\u6b64\u8bbe\u5907\u5c1a\u672a\u8fd0\u884c\u3002",
+  "Lifecycle check failed at {at}: {error}": "\u751f\u547d\u5468\u671f\u68c0\u67e5\u4e8e {at} \u5931\u8d25\uff1a{error}",
+  "Lifecycle check at {at}: {count} item(s) need a person; repairs run on {device}.": "\u751f\u547d\u5468\u671f\u68c0\u67e5\uff08{at}\uff09\uff1a{count} \u9879\u9700\u8981\u5904\u7406\uff1b\u81ea\u52a8\u4fee\u590d\u7531 {device} \u6267\u884c\u3002",
+  "Lifecycle check at {at}: healthy; repairs run on {device}.": "\u751f\u547d\u5468\u671f\u68c0\u67e5\uff08{at}\uff09\uff1a\u6b63\u5e38\uff1b\u81ea\u52a8\u4fee\u590d\u7531 {device} \u6267\u884c\u3002",
+  "An {action} that stopped before it finished ran to its end: {state}.": "\u4e00\u6b21\u4e2d\u9014\u505c\u6b62\u7684\u64cd\u4f5c\uff08{action}\uff09\u5df2\u6267\u884c\u5b8c\u6bd5\uff1a{state}\u3002",
+  "document.restore with operationId {id}.": "\u7528 document.restore \u5e76\u7ed9\u51fa operationId {id}\u3002",
+  "Bring the pages back from the trash or from Git, then document.restore with operationId {id}.": "\u5148\u4ece\u56de\u6536\u7ad9\u6216 Git \u627e\u56de\u9875\u9762\uff0c\u518d\u7528 document.restore \u5e76\u7ed9\u51fa operationId {id}\u3002",
+  "{count} page(s) of an earlier {action} are live again, so what went with them came back.": "\u5148\u524d\u64cd\u4f5c\uff08{action}\uff09\u4e2d\u7684 {count} \u7bc7\u9875\u9762\u5df2\u91cd\u65b0\u542f\u7528\uff0c\u968f\u4e4b\u5904\u7406\u7684\u5185\u5bb9\u4e5f\u5df2\u6062\u590d\u3002",
+  "document.archive the pages again: {paths}.": "\u7528 document.archive \u518d\u6b21\u5f52\u6863\u8fd9\u4e9b\u9875\u9762\uff1a{paths}\u3002",
+  "Removed {positions} whiteboard position(s) of tasks that no longer exist and {temporary} unfinished temporary file(s).": "\u5df2\u79fb\u9664 {positions} \u4e2a\u5df2\u4e0d\u5b58\u5728\u4efb\u52a1\u7684\u767d\u677f\u4f4d\u7f6e\u548c {temporary} \u4e2a\u672a\u5b8c\u6210\u7684\u4e34\u65f6\u6587\u4ef6\u3002",
+  "Nothing to undo: positions of missing tasks and stale temporary files are derived.": "\u65e0\u9700\u64a4\u9500\uff1a\u5df2\u4e0d\u5b58\u5728\u4efb\u52a1\u7684\u4f4d\u7f6e\u548c\u8fc7\u671f\u4e34\u65f6\u6587\u4ef6\u90fd\u662f\u6d3e\u751f\u6570\u636e\u3002",
+  "Whole group": "\u6574\u7ec4",
 };
 
 },
@@ -32442,6 +33769,17 @@ module.exports = {
   "Saves the current filters, grouping and sort for the whole team; @me means each reader.": "\u4e3a\u5168\u961f\u4fdd\u5b58\u5f53\u524d\u7684\u7b5b\u9009\u3001\u5206\u7ec4\u548c\u6392\u5e8f\uff1b@me \u6307\u6bcf\u4f4d\u67e5\u770b\u8005\u81ea\u5df1\u3002",
   "Announcements": "\u516c\u544a",
   "Messages to me": "\u7ed9\u6211\u7684\u7559\u8a00",
+  "Today": "\u4eca\u5929",
+  "Earlier this week": "\u672c\u5468\u65e9\u4e9b\u65f6\u5019",
+  "Earlier this month": "\u672c\u6708\u65e9\u4e9b\u65f6\u5019",
+  "Archive {count} read": "\u5f52\u6863 {count} \u6761\u5df2\u8bfb",
+  "No unread notices. Notices you read move to Archived.": "\u6ca1\u6709\u672a\u8bfb\u901a\u77e5\u3002\u8bfb\u8fc7\u7684\u901a\u77e5\u4f1a\u79fb\u5230\u300c\u5df2\u5f52\u6863\u300d\u3002",
+  "Open linked items": "\u6253\u5f00\u5173\u8054\u5185\u5bb9",
+  "Sent at": "\u53d1\u9001\u65f6\u95f4",
+  "Show notices": "\u663e\u793a\u7684\u901a\u77e5",
+  "To me": "\u53d1\u7ed9\u6211",
+  "To my agents": "\u53d1\u7ed9\u6211\u7684 Agent",
+  "From me": "\u6211\u53d1\u51fa\u7684",
   "Waiting for me": "\u7b49\u5f85\u6211\u5904\u7406",
   "Nothing waits for you here.": "\u8fd9\u91cc\u6ca1\u6709\u7b49\u5f85\u4f60\u5904\u7406\u7684\u4e8b\u9879\u3002",
   "In progress or waiting for others": "\u8fdb\u884c\u4e2d\u6216\u7b49\u5f85\u4ed6\u4eba",
@@ -32464,6 +33802,11 @@ module.exports = {
   "Open {name}": "\u6253\u5f00 {name}",
   "Newest first": "\u6700\u65b0\u5728\u524d",
   "New notice": "\u65b0\u5efa\u901a\u77e5",
+  "Every member": "\u6240\u6709\u6210\u5458",
+  "Agents": "\u667a\u80fd\u4f53",
+  "Also from (optional)": "\u5171\u540c\u53d1\u9001\u8005\uff08\u53ef\u9009\uff09",
+  "Name the members or agents who send this notice with you. You stay its first sender.": "\u9009\u62e9\u4e0e\u4f60\u4e00\u540c\u53d1\u9001\u8fd9\u6761\u901a\u77e5\u7684\u6210\u5458\u6216\u667a\u80fd\u4f53\uff1b\u4f60\u4ecd\u662f\u7b2c\u4e00\u53d1\u9001\u8005\u3002",
+  "Choose at least one recipient.": "\u8bf7\u81f3\u5c11\u9009\u62e9\u4e00\u4e2a\u6536\u4ef6\u4eba\u3002",
   "Open message board": "\u6253\u5f00\u7559\u8a00\u677f",
   "Search notices\u2026": "\u641c\u7d22\u901a\u77e5\u2026",
   "No notices match these filters.": "\u6ca1\u6709\u5339\u914d\u7684\u901a\u77e5\u3002",
@@ -34028,6 +35371,7 @@ module.exports = {
   "Sync is working": "\u540c\u6b65\u6b63\u5e38",
   "Orbit Sync saves and shares your changes every few seconds.": "Orbit Sync \u6bcf\u9694\u51e0\u79d2\u4fdd\u5b58\u5e76\u5171\u4eab\u4f60\u7684\u6539\u52a8\u3002",
   "Orbit Sync is not running on this device.": "\u672c\u8bbe\u5907\u6ca1\u6709\u8fd0\u884c Orbit Sync\u3002",
+  "The lifecycle service is not running on this device. Reload Orbit Identity.": "\u672c\u8bbe\u5907\u7684\u751f\u547d\u5468\u671f\u670d\u52a1\u6ca1\u6709\u8fd0\u884c\u3002\u8bf7\u91cd\u65b0\u52a0\u8f7d Orbit Identity\u3002",
   "Open sync status": "\u6253\u5f00\u540c\u6b65\u72b6\u6001",
   "Orbit tells you when someone mentions you or assigns you work.": "\u6709\u4eba\u63d0\u53ca\u4f60\u6216\u7ed9\u4f60\u5206\u914d\u5de5\u4f5c\u65f6\uff0cOrbit \u4f1a\u901a\u77e5\u4f60\u3002",
   "Send a test notification": "\u53d1\u9001\u6d4b\u8bd5\u901a\u77e5",
@@ -34231,6 +35575,26 @@ module.exports = Object.assign(
     "Written by the agent {agent}": "\u7531\u667a\u80fd\u4f53 {agent} \u64b0\u5199",
     "Written by an agent for @{login}": "Agent \u4ee3 @{login} \u64b0\u5199",
     "Written by an agent": "Agent \u64b0\u5199",
+    "Everyone": "\u6240\u6709\u4eba",
+    "Yourself": "\u4f60",
+    "Every {agent}": "\u6240\u6709 {agent}",
+    "Every agent": "\u6240\u6709\u667a\u80fd\u4f53",
+    "All your agents": "\u4f60\u7684\u6240\u6709\u667a\u80fd\u4f53",
+    "Every agent of @{login}": "@{login} \u7684\u6240\u6709\u667a\u80fd\u4f53",
+    "Your agent {agent}": "\u4f60\u7684\u667a\u80fd\u4f53 {agent}",
+    "{agent} of @{login}": "@{login} \u7684 {agent}",
+    "To {names}": "\u53d1\u7ed9 {names}",
+    ", ": "\u3001",
+    "+{count} more recipients": "\u53e6 {count} \u4f4d",
+    "Orbit": "Orbit",
+    "Keys that start with orbit: belong to Orbit's own notices.": "\u4ee5 orbit: \u5f00\u5934\u7684\u952e\u7559\u7ed9 Orbit \u81ea\u5df1\u7684\u901a\u77e5\u3002",
+    "From {names}": "\u6765\u81ea {names}",
+    "+{count} more senders": "\u53e6 {count} \u4f4d\u53d1\u9001\u8005",
+    "Participants: {names}": "\u53c2\u4e0e\u8005\uff1a{names}",
+    "+{count} more participants": "\u53e6 {count} \u4f4d\u53c2\u4e0e\u8005",
+    "Resolved": "\u5df2\u89e3\u51b3",
+    "Reopen": "\u91cd\u65b0\u6253\u5f00",
+    "Enable Orbit Comments to resolve.": "\u8bf7\u542f\u7528 Orbit Comments \u4ee5\u89e3\u51b3\u8bc4\u8bba\u3002",
     "Archive": "\u5f52\u6863",
     "Deleted": "\u5df2\u5220\u9664",
     "Restored": "\u5df2\u6062\u590d",
@@ -34708,6 +36072,7 @@ const { canEdit, assertCanEdit } = __orbitUse("orbit-collab-core/permissions.js"
 const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
 const { getLiveEditorFacet } = __orbitUse("orbit-core/ui/live-editor.js");
 const { ensureKitStyles } = __orbitUse("orbit-core/ui/kit-styles.js");
+const { fillIcon } = __orbitUse("orbit-core/ui/ui-kit.js");
 
 const STAGE_MILESTONES = Object.freeze({ journal: "identity:journal", workspace: "identity:workspace" });
 const STAGE_ISSUES = Object.freeze({ workspace: "workspace-start", join: "member-join" });
@@ -36168,8 +37533,10 @@ class IdentityExtension {
       const chip = parent.ownerDocument.createElement("span"); chip.className = "orbit-author-chip"; parent.appendChild(chip);
       renderPerson(chip, login, { label: field.label(login), members });
       if (!field.editable || !field.remove) continue;
-      const remove = parent.ownerDocument.createElement("button"); remove.type = "button"; remove.className = "orbit-author-remove"; remove.textContent = "\u00d7";
-      remove.title = t(field.removeLabel, { name: field.label(login) || login }); remove.setAttribute("aria-label", remove.title);
+      chip.classList.add("is-removable");
+      const remove = parent.ownerDocument.createElement("button"); remove.type = "button"; remove.className = "orbit-author-remove";
+      fillIcon(remove, "x");
+      remove.setAttribute("aria-label", t(field.removeLabel, { name: field.label(login) || login }));
       remove.addEventListener("click", event => { event.preventDefault(); event.stopPropagation(); field.keep?.(); void field.remove(login).catch(failed); });
       chip.appendChild(remove);
     }

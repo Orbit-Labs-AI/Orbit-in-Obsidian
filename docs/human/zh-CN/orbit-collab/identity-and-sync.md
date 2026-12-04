@@ -1,6 +1,6 @@
 ---
 added: 2026-11-15
-updated: 2026-12-03
+updated: 2026-12-04
 origin: agent
 status: review
 ---
@@ -10,7 +10,7 @@ status: review
 [English](../../en-US/orbit-collab/identity-and-sync.md) | 简体中文 · [架构与契约规范（英文）](../../../agent/orbit-collab/architecture-and-contracts.md) · [智能体桥接参考（英文）](../../../agent/orbit-collab/agent-bridge-reference.md)
 
 > [!CAUTION]
-> 本文由 Agent 根据已核实的 Orbit Collab 0.1.0-dev.9 源码整理撰写，已按 0.1.0-dev.12 更新，待人工审阅确认。
+> 本文由 Agent 根据已核实的 Orbit Collab 0.1.0-dev.9 源码整理撰写，已按 Orbit in Obsidian 团队协作版 0.1.0-dev.18 更新，待人工审阅确认。
 
 **Orbit Identity** 与 **Orbit Sync** 构成了 Orbit in Obsidian 团队协作版知识库的双重底座，共同解决多人协作最核心的两个问题：**每一处改动究竟出自谁手？多人与 Agent 的并发编辑如何在不打断写作的前提下安全汇聚到 Git？**
 
@@ -32,11 +32,11 @@ Orbit Identity 无需额外部署账号服务器、输入密码或跳转浏览�
 - **正式成员（Member）**：可在共享业务目录、个人记忆档案、任务看板、页边批注、文稿审阅与投票决策中正常读写。
 - **访客或停用账号（Guest / Inactive）**：完整保留历史文稿、批注与选票上的署名归属，但不再持有受限路径的写入权限。
 
-对于知识库内的每一篇 Markdown 文稿，**Orbit Identity** 均会记录初始创作者与后续贡献者，支持按需规范化头部属性字段，并自动区分人工原创页面与 Agent 起草页面（标记为 `origin: agent`）。
+对于知识库内的每一篇 Markdown 文稿，**Orbit Identity** 均会记录初始创作者与后续贡献者，支持按需规范化头部属性字段，并自动区分成员撰写的页面与 Agent 为成员撰写的页面（`Author` 中含 `agent`；0.1.0-dev.17 迁移之前标记为 `origin: agent`）。
 
-从开发版 0.1.0-dev.17 起，页面只显示七个属性：`added`、`updated`、`Author`（创建或编辑过页面的所有人；`agent` 表示 Agent 写给人看的页面）、`Owner`（唯一的负责人，由负责人或维护者转交）、`Agent`（Harness 和模型，例如 `Pi · Opus 5.5`）、`Reviewer`（人）和 `Types`（`State`、`Changelog`、`Log`、`Research`、`Summary`）。审阅进度体现为页面顶部提示框的颜色（红色等待审阅，黄色要求修改，蓝色已修改，绿色已通过）；其余状态由插件自己保存。维护者执行一次性迁移后，现有页面才会换成这种写法。
+从开发版 0.1.0-dev.17 起，页面只显示七个属性：`added`、`updated`、`Author`（创建或编辑过页面的所有人；`agent` 表示 Agent 写给人看的页面）、`Owner`（唯一的负责人，由负责人或维护者转交）、`Agent`（Harness 和模型，例如 `Pi · Opus 5.5`）、`Reviewer`（人）和 `Types`（`State`、`Changelog`、`Log`、`Research`、`Summary`）。审阅进度体现为页面顶部提示框的颜色（红色等待审阅，橙色要求修改，蓝色已修改，绿色已通过）；其余状态由插件自己保存。维护者执行一次性迁移后，现有页面才会换成这种写法。
 
-人员属性（`Author`、`Owner`、`Reviewer`）以名字显示成员。可以用鼠标选择，也可以在属性名上按 Enter 或 Tab，用键盘进入人员控件；选好后焦点回到这里，字段在原位更新而不会闪烁，同步带来他人的修改时也一样。
+人员属性（`Author`、`Owner`、`Reviewer`）以名字显示成员。可以用鼠标选择，也可以在属性名上按 Enter 或 Tab，用键盘进入人员控件；选好后焦点回到这里，字段在原位更新而不会闪烁，同步带来他人的修改时也一样。要移除一个人，把指针移到他的头像上，点头像边缘的小 ×；也可以用 Tab 移到它上面再按 Enter。它在指针悬停、键盘聚焦时出现，在触摸屏上一直显示，出现时不会挪动其他内容。虚线的 + 打开成员选择器（0.1.0-dev.19）。
 
 ### 首次启动：新手指南与导览
 

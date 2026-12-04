@@ -255,3 +255,7 @@ body .orbit-text-width.orbit-text-width[hidden] { display: none; }
 .orbit-tour-text { margin: 0 0 10px; color: var(--text-muted); font-size: var(--font-ui-small); line-height: 1.5; }
 .orbit-tour-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .orbit-tour-gap { flex: 1 1 auto; }
+.orbit-identity-lifecycle-group + .orbit-identity-lifecycle-group { margin-top: 14px; }
+.orbit-identity-lifecycle-group > .orbit-ui-group-body > .orbit-ui-group-inner { padding: 6px 0 2px 20px; }
+.orbit-identity-lifecycle-scope { flex: none; margin-inline-start: auto; color: var(--text-faint); font: 500 11px / 1 var(--font-interface); white-space: nowrap; }
+.orbit-identity-lifecycle-group > .orbit-ui-group-header > .orbit-identity-lifecycle-scope + .orbit-ui-segmented { margin-inline: 6px 8px; }

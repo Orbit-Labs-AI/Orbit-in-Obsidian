@@ -23,7 +23,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 "use strict";
-const __ORBIT_SUITE_BUILD__ = "0.0.9+2026.12.04-dev.18";
+const __ORBIT_SUITE_BUILD__ = "0.0.9+2026.12.04-dev.19";
 const __orbitModules = {
 "orbit-comments/src/plugin.js": (module, exports) => {
 "use strict";
@@ -41,6 +41,7 @@ const { TEAM_ADAPTER } = __orbitUse("orbit-comments/src/team-adapter.js");
 
 const changes = () => __orbitUse("orbit-collab-core/changes.js");
 const gitHistory = () => __orbitUse("orbit-collab-core/git-history.js");
+const { registerHistorySource } = __orbitUse("orbit-core/collab/history-source.js");
 
 const COMMENT_LOCAL_CATALOG = Object.freeze({
   "{field}: {value}": "{field}\uff1a{value}",
@@ -149,6 +150,13 @@ class OrbitCommentsPlugin extends CommentsCorePlugin {
   get historyShown() { return true; }
   watchChanges() {
     if (!this.active) return;
+    this.releaseHistory?.();
+    this.releaseHistory = registerHistorySource(this.app, { kind: "git", revision: () => this.changesHead || "", versions: async (path, basis, options) => {
+      const git = await this.changesGit();
+      if (!git) throw new Error("The note's Git history is not ready.");
+      if (this.gitSource?.git !== git) this.gitSource = { git, source: __orbitUse("orbit-collab-core/history-source-git.js").createGitHistorySource({ git }) };
+      return this.gitSource.source.versions(path, basis, options);
+    } });
     const root = this.app.vault.adapter?.getBasePath?.();
     if (!root) return;
     const { watchHead, useGitLogger } = gitHistory();
@@ -288,12 +296,14 @@ class OrbitCommentsPlugin extends CommentsCorePlugin {
     const open = new Set(this.app.workspace.getLeavesOfType("markdown").map(leaf => leaf.view?.file?.path).filter(Boolean));
     for (const path of [...this.visits.keys()]) if (!open.has(path)) this.visits.delete(path);
   }
-  async openNoteChanges(path) {
-    const since = this.changesSince(path), view = changes();
+  async openNoteChanges(path, { since: from } = {}) {
+    const since = Number.isFinite(from) ? from : this.changesSince(path), view = changes();
     view.registerChangesView(this);
     await view.openChanges(this.app, path, { since, onSeen: () => { this.visits?.set(path, Date.now()); this.changesShown(path); } });
   }
   stopHistory() {
+    try { this.releaseHistory?.(); } catch {}
+    this.releaseHistory = null;
     try { this.stopHead?.(); } catch {}
     this.stopHead = null;
     clearTimeout(this.changesTimer);
@@ -320,6 +330,1542 @@ class OrbitCommentsPlugin extends CommentsCorePlugin {
   }
 }
 module.exports = OrbitCommentsPlugin;
+
+},
+"orbit-collab-core/history-source-git.js": (module, exports) => {
+"use strict";
+
+const { digest } = __orbitUse("orbit-core/markdown/markdown.js");
+
+const MAX_BYTES = 2097152, LOG_MS = 60000, TEXTS_MAX = 512, NEAR_HASH = 24, NEAR_TIME = 5, WALK_BATCH = 16;
+const NUL = String.fromCharCode(0);
+const RAW = /^:\d{6} \d{6} ([0-9a-f]{40}|[0-9a-f]{64}) ([0-9a-f]{40}|[0-9a-f]{64}) ([ACDMRT])\d*$/;
+const zero = sha => /^0+$/.test(sha);
+
+function parseFileLog(text) {
+  const out = [];
+  let current = null;
+  for (const line of String(text || "").split("\n")) {
+    if (line.startsWith(NUL + "C")) { const parts = line.split(NUL); current = { sha: parts[1].slice(1), at: Number(parts[2]) * 1000, blob: null, deleted: false }; out.push(current); continue; }
+    const match = RAW.exec(line.split("\t")[0]);
+    if (!match || !current) continue;
+    const after = match[2], status = match[3];
+    if (status === "D" || zero(after)) { current.deleted = true; current.blob = null; } else { current.blob = after; current.deleted = false; }
+  }
+  return out.reverse();
+}
+
+function createGitHistorySource({ git }) {
+  if (!git || typeof git.run !== "function" || typeof git.blobs !== "function") throw new TypeError("A Git history source needs a GitHistory.");
+  const logs = new Map(), known = new Map();
+  const texts = async blobs => {
+    const wanted = [...new Set(blobs.filter(blob => blob && !known.has(blob)))];
+    const results = wanted.length ? await git.blobs(wanted, { maxBytes: MAX_BYTES }) : new Map();
+    for (const blob of wanted) { const entry = results.get(blob); known.set(blob, entry && typeof entry.text === "string" && !entry.truncated ? entry.text : undefined); }
+    const local = new Map();
+    for (const blob of blobs) if (blob && !local.has(blob)) { const value = known.get(blob); local.set(blob, value); known.delete(blob); known.set(blob, value); }
+    while (known.size > TEXTS_MAX) known.delete(known.keys().next().value);
+    return blob => local.get(blob);
+  };
+  const commitsOf = async path => {
+    let head = "";
+    try { head = String(await git.head() || ""); } catch { head = ""; }
+    const cached = logs.get(path);
+    if (cached && cached.head === head && (head || Date.now() - cached.at < LOG_MS)) return cached.promise;
+    const promise = git.run(["log", "--follow", "-M", "--no-merges", "--raw", "--no-abbrev", "--format=%x00C%H%x00%at", "HEAD", "--", path], { maxBuffer: 64 * 1024 * 1024 })
+      .then(({ stdout }) => parseFileLog(Buffer.isBuffer(stdout) ? stdout.toString("utf8") : stdout).filter((item, index, list) => item.blob || (item.deleted && index === list.length - 1)));
+    logs.set(path, { at: Date.now(), head, promise });
+    while (logs.size > 64) logs.delete(logs.keys().next().value);
+    promise.catch(() => logs.delete(path));
+    return promise;
+  };
+  const bind = async (commits, { blob, hash, at, quote, locate }, baseId) => {
+    if (baseId) { const index = commits.findIndex(item => item.sha === baseId && item.blob); if (index !== -1) return { index, nearest: false }; }
+    const byBlob = blob ? commits.findIndex(item => item.blob === blob) : -1;
+    if (byBlob !== -1) return { index: byBlob, nearest: false };
+    const timed = Number.isFinite(at), order = commits.map((item, index) => index).filter(index => commits[index].blob);
+    if (timed) order.sort((a, b) => Math.abs(commits[a].at - at) - Math.abs(commits[b].at - at));
+    if (hash) {
+      const near = order.slice(0, timed ? NEAR_HASH : order.length), read = await texts(near.map(index => commits[index].blob));
+      const found = near.find(index => typeof read(commits[index].blob) === "string" && digest(read(commits[index].blob)) === hash);
+      if (found !== undefined) return { index: found, nearest: false };
+    }
+    if (timed && quote) {
+      let before = -1;
+      for (let index = commits.length - 1; index >= 0; index--) if (commits[index].blob && commits[index].at <= at) { before = index; break; }
+      const near = Array.from({ length: NEAR_TIME + 1 }, (_, step) => before + step).filter(index => index >= 0 && index < commits.length && commits[index].blob);
+      const read = await texts(near.map(index => commits[index].blob));
+      for (const index of near) {
+        const body = read(commits[index].blob), found = typeof body === "string" ? body.indexOf(quote) : -1;
+        if (found !== -1 && body.indexOf(quote, found + 1) === -1) return { index, nearest: true };
+      }
+    }
+    if (typeof locate !== "function") return null;
+    for (let end = commits.length; end > 0; end -= WALK_BATCH) {
+      const batch = [];
+      for (let index = end - 1; index >= Math.max(0, end - WALK_BATCH); index--) if (commits[index].blob) batch.push(index);
+      const read = await texts(batch.map(index => commits[index].blob));
+      for (const index of batch) {
+        const body = read(commits[index].blob);
+        if (typeof body !== "string") continue;
+        let place = null;
+        try { place = locate(body); } catch { place = null; }
+        if (place && Number.isInteger(place.from) && Number.isInteger(place.to) && place.to > place.from) return { index, nearest: false, place };
+      }
+    }
+    return null;
+  };
+  return Object.freeze({
+    kind: "git",
+    git,
+    async versions(path, { blob = "", hash = "", at = null, quote = "", locate = null } = {}, { base: baseId = "", after = "", limit = Infinity } = {}) {
+      if (typeof path !== "string" || !path || (!blob && !hash && typeof locate !== "function")) return null;
+      const commits = await commitsOf(path);
+      if (!commits.length) return null;
+      const bound = await bind(commits, { blob, hash, at, quote, locate }, baseId);
+      if (!bound) return null;
+      const first = commits[bound.index], later = [];
+      for (const item of commits.slice(bound.index + 1)) { const previous = later.at(-1); if (previous && previous.blob === item.blob) continue; later.push(item); }
+      let next = 0, start = null;
+      if (after && after !== first.sha) { const found = later.findIndex(item => item.sha === after); if (found !== -1) { next = found + 1; start = later[found]; } }
+      else if (after) start = first;
+      const slice = later.slice(next, next + Math.max(0, limit));
+      const read = await texts([...(start ? [start] : [first]), ...slice].map(item => item.blob));
+      const text = item => item.deleted ? null : read(item.blob);
+      if (!start && typeof text(first) !== "string") return null;
+      const versions = [];
+      for (const item of slice) {
+        const body = text(item);
+        if (body === undefined) return null;
+        versions.push({ id: item.sha, at: item.at, blob: item.blob, text: body });
+      }
+      const base = { id: first.sha, at: first.at, blob: first.blob, nearest: bound.nearest, ...(start ? {} : { text: text(first) }), ...(bound.place ? { from: bound.place.from, to: bound.place.to } : {}) };
+      return { base, start: start ? { id: start.sha, at: start.at, text: start === first ? read(first.blob) : text(start) } : null, versions, more: next + slice.length < later.length, total: later.length };
+    },
+  });
+}
+
+module.exports = { createGitHistorySource, parseFileLog };
+
+},
+"orbit-core/markdown/markdown.js": (module, exports) => {
+"use strict";
+
+const { createHash } = require("node:crypto");
+const {
+  archivedPath,
+  hiddenPath,
+  protectedPath,
+  safePath,
+  assertPhysicalPath,
+  forgetPhysicalPaths,
+  within,
+} = __orbitUse("orbit-core/storage/vault-paths.js");
+const {
+  parseFenceOpen,
+  isFenceClose,
+  isMathFenceLine,
+  opensMathBlock,
+  closesMathBlock,
+  obsidianCommentMarks,
+  startsObsidianComment,
+} = __orbitUse("orbit-core/markdown/fences.js");
+const {
+  splitFrontmatter,
+  bodyEquivalent,
+  parseSimpleFrontmatterYaml,
+} = __orbitUse("orbit-core/markdown/frontmatter.js");
+
+const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const STATES = Object.freeze(["backlog", "todo", "in-progress", "in-review", "done", "canceled"]);
+const DEFAULT_SCOPE = Object.freeze({
+  version: 1,
+  watchedFolders: Object.freeze([""]),
+  excludedFolders: Object.freeze([]),
+  maxFiles: 5000,
+  maxFileBytes: 1048576,
+});
+
+function digest(text) {
+  return createHash("sha256").update(String(text ?? "")).digest("hex");
+}
+
+function stableId(text) {
+  const h = digest(text);
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
+
+function inScope(path, scope, { isStore = null } = {}) {
+  if (!safePath(path)) return false;
+  if (typeof isStore === "function" && isStore(path)) return false;
+  if ((scope?.excludedFolders || []).some(folder => within(path, folder))) return false;
+  return (scope?.watchedFolders || []).some(folder => within(path, folder));
+}
+
+function validateScope(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value) || value.version !== 1) {
+    throw new Error("Unsupported scan scope version.");
+  }
+  for (const name of ["watchedFolders", "excludedFolders"]) {
+    if (!Array.isArray(value[name]) || value[name].length > 100
+      || value[name].some(p => typeof p !== "string" || (p !== "" && !safePath(`${p}/scope.md`)))) {
+      throw new Error(`Invalid ${name}; use safe vault-relative folder paths.`);
+    }
+  }
+  return {
+    ...DEFAULT_SCOPE,
+    watchedFolders: [...new Set(value.watchedFolders)],
+    excludedFolders: [...new Set(value.excludedFolders)],
+  };
+}
+
+function splitTableCells(line) {
+  const raw = String(line ?? "").trim();
+  let start = raw.startsWith("|") ? 1 : 0;
+  let end = raw.endsWith("|") && !raw.endsWith("\\|") ? raw.length - 1 : raw.length;
+  const cells = [];
+  let current = "";
+  let inCode = false;
+  let tickLen = 0;
+
+  for (let i = start; i < end; i++) {
+    const ch = raw[i];
+    if (ch === "\\" && !inCode && i + 1 < end && raw[i + 1] === "|") {
+      current += "|";
+      i++;
+      continue;
+    }
+    if (ch === "`") {
+      let run = 1;
+      while (i + run < end && raw[i + run] === "`") run++;
+      if (!inCode) { inCode = true; tickLen = run; }
+      else if (run === tickLen) { inCode = false; tickLen = 0; }
+      current += raw.slice(i, i + run);
+      i += run - 1;
+      continue;
+    }
+    if (ch === "|" && !inCode) {
+      cells.push(current.trim());
+      current = "";
+      continue;
+    }
+    current += ch;
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+const GFM_TABLE_SEP = /^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$/;
+
+function isGfmTableStart(headerLine, sepLine) {
+  if (!headerLine || !sepLine) return false;
+  if (!String(headerLine).includes("|")) return false;
+  return GFM_TABLE_SEP.test(String(sepLine));
+}
+
+function calloutHeaderOf(line) {
+  const m = /^ {0,3}>\s*\[!([^\]\n]+)\]([+-]?)(?:\s+(.*))?$/.exec(String(line ?? ""));
+  if (!m) return null;
+  return { type: m[1].trim(), fold: m[2] || "", title: (m[3] || "").trim() };
+}
+
+const QUOTE_PREFIX = /^(?:\s{0,3}> ?)+/;
+const LIST_ITEM_PREFIX = /^(\s*(?:[-*+]|\d+[.)])\s+)(\[[^\]]\]\s+)?(.*)$/;
+
+function stripColumns(line, width) {
+  let col = 0;
+  let pos = 0;
+  const text = String(line ?? "");
+  while (pos < text.length && col < width) {
+    if (text[pos] === " ") {
+      col += 1;
+      pos += 1;
+    } else if (text[pos] === "\t") {
+      col += 4 - (col % 4);
+      pos += 1;
+    } else {
+      break;
+    }
+  }
+  return text.slice(pos);
+}
+
+function scanContainerProtection(blockLines) {
+  return containerProtection(blockLines, false);
+}
+
+function containerProtection(blockLines, wholeDocument) {
+  const rawLines = Array.isArray(blockLines) ? blockLines : String(blockLines ?? "").split(/\r?\n/);
+  if (!rawLines.length) return [];
+  const dequoted = rawLines.map(line => String(line ?? "").replace(QUOTE_PREFIX, ""));
+  const listHead = wholeDocument ? null : LIST_ITEM_PREFIX.exec(dequoted[0] || "");
+  const listWidth = listHead ? listHead[1].replace(/\t/g, "    ").length : 0;
+  const checkboxExtra = listHead?.[2] ? listHead[2].replace(/\t/g, "    ").length : 0;
+
+  const unwrapped = dequoted.map((line, index) => {
+    if (index === 0) return listHead ? listHead[3] : line;
+    return listWidth ? stripColumns(line, listWidth) : line;
+  });
+
+  const flags = new Array(rawLines.length);
+  let fence = null;
+  let fenceExtraIndent = 0;
+  let inComment = false;
+  let hidden = false;
+
+  for (let i = 0; i < unwrapped.length; i++) {
+    const line = unwrapped[i];
+    const flag = {
+      protected: false,
+      fenceOpen: false,
+      fenceClose: false,
+      comment: false,
+      hidden: false,
+      stripped: line,
+    };
+
+    if (fence) {
+      flag.protected = true;
+      if (fence.char === "$") {
+        if (closesMathBlock(line)) {
+          fence = null;
+          fenceExtraIndent = 0;
+          flag.fenceClose = true;
+        }
+      } else {
+        let closeCandidate = line;
+        if (!isFenceClose(closeCandidate, fence) && fenceExtraIndent > 0) {
+          closeCandidate = stripColumns(line, fenceExtraIndent);
+        }
+        if (isFenceClose(closeCandidate, fence)) {
+          fence = null;
+          fenceExtraIndent = 0;
+          flag.fenceClose = true;
+        }
+      }
+      flags[i] = flag;
+      continue;
+    }
+
+    if (inComment) {
+      flag.protected = true;
+      flag.comment = true;
+      if (line.includes("-->")) inComment = false;
+      flags[i] = flag;
+      continue;
+    }
+
+    if (hidden) {
+      flag.protected = true;
+      flag.comment = true;
+      flag.hidden = true;
+      if (obsidianCommentMarks(line) % 2) hidden = false;
+      flags[i] = flag;
+      continue;
+    }
+
+    if (/^\s*<!--/.test(line)) {
+      flag.protected = true;
+      flag.comment = true;
+      if (!line.includes("-->")) inComment = true;
+      flags[i] = flag;
+      continue;
+    }
+
+    let candidate = line;
+    let nextExtra = checkboxExtra;
+    if (!parseFenceOpen(candidate) && !isMathFenceLine(candidate)) {
+      const nestedList = i > 0 || wholeDocument ? LIST_ITEM_PREFIX.exec(line) : null;
+      if (nestedList) {
+        candidate = nestedList[3];
+        nextExtra = nestedList[1].replace(/\t/g, "    ").length + (nestedList[2] ? nestedList[2].replace(/\t/g, "    ").length : 0);
+      } else if (checkboxExtra > 0 && i > 0) {
+        const extraStripped = stripColumns(line, checkboxExtra);
+        if (parseFenceOpen(extraStripped) || isMathFenceLine(extraStripped)) {
+          candidate = extraStripped;
+        }
+      }
+    }
+
+    const open = parseFenceOpen(candidate);
+    if (open) {
+      flag.protected = true;
+      flag.fenceOpen = true;
+      fence = open;
+      fenceExtraIndent = nextExtra;
+      flags[i] = flag;
+      continue;
+    }
+
+    if (isMathFenceLine(candidate)) {
+      flag.protected = true;
+      if (opensMathBlock(candidate)) {
+        flag.fenceOpen = true;
+        fence = { char: "$", length: 2, marker: "$$" };
+        fenceExtraIndent = nextExtra;
+      } else {
+        flag.fenceClose = true;
+      }
+      flags[i] = flag;
+      continue;
+    }
+
+    if (obsidianCommentMarks(line) % 2) {
+      hidden = true;
+      if (startsObsidianComment(candidate)) {
+        flag.protected = true;
+        flag.comment = true;
+        flag.hidden = true;
+      }
+    }
+
+    flags[i] = flag;
+  }
+
+  return flags;
+}
+
+function hiddenLineMask(lines) {
+  if (!lines.some(line => String(line ?? "").includes("%%"))) return null;
+  return containerProtection(lines, true).map(flag => flag.hidden);
+}
+
+const CONFLICT_OURS = /^<<<<<<<(?:[ \t]|$)/;
+const CONFLICT_SEPARATOR = /^=======[ \t]*$/;
+const CONFLICT_THEIRS = /^>>>>>>>(?:[ \t]|$)/;
+
+function hasConflictMarkers(raw) {
+  const text = String(raw ?? "");
+  if (!text.includes("<<<<<<<")) return false;
+  let stage = 0;
+  for (const line of text.split(/\r?\n/)) {
+    if (CONFLICT_OURS.test(line)) stage = 1;
+    else if (stage === 1 && CONFLICT_SEPARATOR.test(line)) stage = 2;
+    else if (stage === 2 && CONFLICT_THEIRS.test(line)) return true;
+  }
+  return false;
+}
+
+function safeBlockAnchorIndex(blockLines, preferredIndex = blockLines.length - 1, allowedIndices = null) {
+  const flags = scanContainerProtection(blockLines);
+  const clamped = Math.max(0, Math.min(blockLines.length - 1, preferredIndex));
+  const isSafe = idx => {
+    if (idx < 0 || idx >= blockLines.length) return false;
+    if (allowedIndices && !allowedIndices.has(idx)) return false;
+    if (flags[idx]?.protected) return false;
+    const stripped = String(flags[idx]?.stripped ?? blockLines[idx] ?? "").trim();
+    if (!stripped) return false;
+    if (parseFenceOpen(stripped) || isMathFenceLine(stripped) || /^\s*<!--/.test(stripped)) return false;
+    return true;
+  };
+  if (isSafe(clamped)) return clamped;
+  for (let i = clamped - 1; i >= 0; i--) if (isSafe(i)) return i;
+  for (let i = clamped + 1; i < blockLines.length; i++) if (isSafe(i)) return i;
+  return -1;
+}
+
+function replaceWithValue(node, name, value) {
+  Object.defineProperty(node, name, { value, writable: true, enumerable: true, configurable: true });
+  return value;
+}
+
+function defineLazyAnchor(node, compute) {
+  Object.defineProperty(node, "anchorLine", {
+    configurable: true,
+    enumerable: true,
+    get() { return replaceWithValue(node, "anchorLine", compute()); },
+    set(value) { replaceWithValue(node, "anchorLine", value); },
+  });
+}
+
+const indentWidth = line => /^\s*/.exec(line)[0].replace(/\t/g, "    ").length;
+const listMarkerOf = line => /^( {0,3})([-*+]|\d+[.)])\s+(.*)$/.exec(line);
+const headingOf = line => /^ {0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/.exec(line);
+const isQuoteLine = line => /^ {0,3}> ?/.test(line);
+const isRemarkStart = line => /^\s*<!--/.test(line);
+const SETEXT_UNDERLINE = /^ {0,3}(?:=+|-+)\s*$/;
+const dropListIndent = (text, width) => {
+  let at = 0;
+  while (at < width && text[at] === " ") at++;
+  return at ? text.slice(at) : text;
+};
+
+function structuralBlocks(lines) {
+  const source = Array.from(lines);
+  const nodes = [];
+  const hidden = hiddenLineMask(source);
+  const blank = row => !row.text.trim() || (hidden !== null && hidden[row.line] === true);
+  const trimEnd = (rows, start, end) => {
+    while (end > start && blank(rows[end])) end--;
+    return end;
+  };
+  const richEnd = (rows, start) => {
+    const opening = parseFenceOpen(rows[start].text);
+    if (!opening && !opensMathBlock(rows[start].text)) return start;
+    for (let end = start + 1; end < rows.length; end++) {
+      if (opening ? isFenceClose(rows[end].text, opening) : closesMathBlock(rows[end].text)) return end;
+    }
+    return rows.length - 1;
+  };
+  const anchorOf = (node, firstPass) => {
+    const slice = source.slice(node.start, node.end + 1);
+    let preferred = slice.length - 1;
+    if (node.type === "list") preferred = 0;
+    else if (firstPass) {
+      const passLines = firstPass.rows.slice(firstPass.start, firstPass.end + 1).map(row => row.text);
+      const local = safeBlockAnchorIndex(passLines, passLines.length - 1);
+      preferred = (local >= 0 ? firstPass.rows[firstPass.start + local].line : firstPass.rows[firstPass.end].line) - node.start;
+    }
+    const local = safeBlockAnchorIndex(slice, preferred);
+    return local >= 0 ? node.start + local : node.end;
+  };
+
+  const parse = (rows, parent, insideList) => {
+    const headings = [];
+    let i = 0;
+    const context = () => headings.at(-1) || parent;
+    const add = (type, start, end, ownText, extra = {}) => {
+      const node = {
+        type,
+        start: rows[start].line,
+        end: rows[end].line,
+        anchorLine: rows[end].line,
+        ownText,
+        parent: context(),
+        ...extra,
+      };
+      const firstPass = insideList && type !== "list" ? { rows, start, end } : null;
+      defineLazyAnchor(node, () => anchorOf(node, firstPass));
+      nodes.push(node);
+      return node;
+    };
+
+    while (i < rows.length) {
+      const text = rows[i].text;
+      if (blank(rows[i])) { i++; continue; }
+      if (parseFenceOpen(text) || isMathFenceLine(text)) { i = richEnd(rows, i) + 1; continue; }
+      if (isRemarkStart(text)) {
+        while (!rows[i].text.includes("-->") && i + 1 < rows.length) i++;
+        i++;
+        continue;
+      }
+      if (indentWidth(text) >= 4) { i++; continue; }
+
+      const h = headingOf(text);
+      const setext = !h && i + 1 < rows.length && !blank(rows[i + 1]) && SETEXT_UNDERLINE.test(rows[i + 1].text)
+        && !listMarkerOf(text) && !isQuoteLine(text) && !isGfmTableStart(text, rows[i + 1].text);
+      if (h || setext) {
+        const level = h ? h[1].length : rows[i + 1].text.trim()[0] === "=" ? 1 : 2;
+        while (headings.length && headings.at(-1).level >= level) {
+          headings.pop().end = rows[Math.max(0, i - 1)].line;
+        }
+        const node = add("heading", i, rows.length - 1, h ? h[2] : text, { level });
+        headings.push(node);
+        i += setext ? 2 : 1;
+        continue;
+      }
+
+      if (i + 1 < rows.length && !blank(rows[i + 1]) && isGfmTableStart(text, rows[i + 1].text)) {
+        let end = i + 1;
+        while (end + 1 < rows.length) {
+          const next = rows[end + 1].text;
+          if (blank(rows[end + 1]) || !next.includes("|") || parseFenceOpen(next) || headingOf(next) || isQuoteLine(next) || listMarkerOf(next)) break;
+          end++;
+        }
+        const header = splitTableCells(text);
+        add("table", i, end, header.join(" | "), { columns: header.length });
+        i = end + 1;
+        continue;
+      }
+
+      if (isQuoteLine(text)) {
+        let end = i;
+        while (end + 1 < rows.length && (isQuoteLine(rows[end + 1].text)
+          || (blank(rows[end + 1]) && isQuoteLine(rows[end + 2]?.text || "")))) {
+          end++;
+        }
+        const callout = calloutHeaderOf(text);
+        const children = rows.slice(i, end + 1).map((row, idx) => ({
+          ...row,
+          text: idx === 0 && callout ? (callout.title || "") : row.text.replace(/^ {0,3}> ?/, ""),
+        }));
+        const node = add("blockquote", i, end, callout ? text.replace(/^ {0,3}> ?/, "") : children[0].text, {
+          callout: callout || null,
+        });
+        parse(callout ? children.slice(1) : children, node, insideList);
+        i = end + 1;
+        continue;
+      }
+
+      const marker = listMarkerOf(text);
+      if (marker) {
+        const width = marker[0].length - marker[3].length;
+        const base = marker[1].length;
+        let end = i;
+        while (end + 1 < rows.length) {
+          const next = rows[end + 1];
+          if (!blank(next) && indentWidth(next.text) <= base) break;
+          end++;
+        }
+        end = trimEnd(rows, i, end);
+        const node = add("list", i, end, marker[3], { checkbox: /^\[([^\]])\]\s+/.exec(marker[3])?.[1] ?? null });
+        const children = rows.slice(i + 1, end + 1).map(row => ({ ...row, text: dropListIndent(row.text, width) }));
+        const childStart = nodes.length;
+        const firstBody = marker[3].replace(/^\[[^\]]\]\s+/, "");
+        const openRich = parseFenceOpen(firstBody) || isMathFenceLine(firstBody);
+        parse(openRich ? [{ text: firstBody, line: rows[i].line }, ...children] : children, node, true);
+        for (let index = childStart; index < nodes.length; index++) {
+          const child = nodes[index];
+          if (child.parent === node && child.type === "paragraph") node.ownText += `\n${child.ownText}`;
+        }
+        i = end + 1;
+        continue;
+      }
+
+      let end = i;
+      while (end + 1 < rows.length
+        && !blank(rows[end + 1])
+        && !headingOf(rows[end + 1].text)
+        && !listMarkerOf(rows[end + 1].text)
+        && !isQuoteLine(rows[end + 1].text)
+        && !parseFenceOpen(rows[end + 1].text)
+        && !isMathFenceLine(rows[end + 1].text)
+        && !isRemarkStart(rows[end + 1].text)
+        && !SETEXT_UNDERLINE.test(rows[end + 1].text)
+        && !(end + 2 < rows.length && !blank(rows[end + 2]) && isGfmTableStart(rows[end + 1].text, rows[end + 2].text))
+        && indentWidth(rows[end + 1].text) < 4) {
+        end++;
+      }
+      const ownEnd = end;
+      while (end + 1 < rows.length) {
+        let next = end + 1;
+        if (blank(rows[next])) next++;
+        if (next >= rows.length || blank(rows[next]) || (!parseFenceOpen(rows[next].text) && !isMathFenceLine(rows[next].text))) break;
+        end = richEnd(rows, next);
+      }
+      add("paragraph", i, end, rows.slice(i, ownEnd + 1).map(row => row.text).join("\n"), { ownEnd: rows[ownEnd].line });
+      i = end + 1;
+    }
+  };
+
+  parse(source.map((text, line) => ({ text, line })), null, false);
+  for (const node of nodes) {
+    while (node.end > node.start && (!source[node.end].trim() || (hidden !== null && hidden[node.end] === true))) node.end--;
+  }
+  return nodes;
+}
+
+function checkState(checkbox) {
+  return checkbox === null
+    ? "backlog"
+    : /x/i.test(checkbox)
+      ? "done"
+      : checkbox === "-"
+        ? "canceled"
+        : checkbox === "/"
+          ? "in-progress"
+          : "todo";
+}
+
+const PRIORITY_EMOJI = [["\u{1f53a}", "urgent"], ["\u23eb", "high"], ["\u{1f53c}", "medium"], ["\u{1f53d}", "low"], ["\u23ec", "low"]];
+
+function emojiPriority(text) {
+  return PRIORITY_EMOJI.find(([emoji]) => text.includes(emoji))?.[1] || "";
+}
+
+const plainLine = text => text.replace(
+  /(`+)[^`]*?\1|<!--[\s\S]*?(?:-->|$)|\[\[[^\]]*\]\]|!?\[[^\]]*\]\([^)]*\)/g,
+  match => " ".repeat(match.length),
+);
+
+function todoRecords(path, body, offset, hashes) {
+  const lines = body.split(/\r?\n/);
+  const nodes = structuralBlocks(lines);
+  const records = [];
+  const provisional = [];
+  const duplicate = new Map();
+  const headingText = node => node.ownText
+    .replace(/<!--[\s\S]*?(?:-->|$)/g, " ")
+    .replace(/\s+\^[\w-]+\s*$/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  const nestedOf = new Map();
+  for (const other of nodes) {
+    if (!other.parent || (other.type !== "list" && other.type !== "blockquote")) continue;
+    const list = nestedOf.get(other.parent);
+    if (list) list.push(other);
+    else nestedOf.set(other.parent, [other]);
+  }
+
+  for (const node of nodes) {
+    if (node.type !== "list" || node.checkbox === null) continue;
+    const checkbox = node.checkbox;
+    const primary = lines[node.start];
+    const covered = new Uint8Array(node.end - node.start + 1);
+    for (const other of nestedOf.get(node) || []) {
+      for (let idx = Math.max(other.start, node.start); idx <= Math.min(other.end, node.end); idx++) covered[idx - node.start] = 1;
+    }
+    const sliceFlags = scanContainerProtection(lines.slice(node.start, node.end + 1));
+    let effectiveEnd = node.end;
+    let foundAnchor = "";
+    let foundAnchorLine = -1;
+    let foundMarkerId = null;
+    for (let idx = node.start; idx <= node.end; idx++) {
+      if (covered[idx - node.start] || sliceFlags[idx - node.start]?.protected) continue;
+      const lineText = lines[idx] || "";
+      const aHit = /(?:^|\s)\^([A-Za-z0-9-]+)\s*$/.exec(lineText);
+      if (aHit && !foundAnchor) {
+        foundAnchor = aHit[1];
+        foundAnchorLine = idx;
+      }
+      const idHit = /<!--\s*orbit-id:([0-9a-f-]{36})\s*-->/.exec(lineText);
+      if (idHit && !foundMarkerId) foundMarkerId = idHit[1];
+    }
+    if (!foundAnchor && !foundMarkerId) {
+      const nextStandalone = /^\s*\^([A-Za-z0-9-]+)\s*$/.exec(lines[node.end + 1] || "");
+      if (nextStandalone) {
+        foundAnchor = nextStandalone[1];
+        foundAnchorLine = node.end + 1;
+        effectiveEnd = node.end + 1;
+      }
+    }
+    const block = lines.slice(node.start, effectiveEnd + 1).join("\n");
+    const blockAnchorLine = foundAnchorLine >= 0 ? foundAnchorLine : (node.anchorLine ?? node.end);
+    const anchor = foundAnchor;
+    const markerId = foundMarkerId;
+    const explicit = anchor.startsWith("orbit-") && ID.test(anchor.slice(6))
+      ? anchor.slice(6)
+      : ID.test(markerId || "")
+        ? markerId
+        : null;
+    const clean = node.ownText
+      .replace(/^\[[^\]]\]\s+/, "")
+      .replace(/<!--\s*orbit-(?:status:[a-z-]+|id:[0-9a-f-]{36})\s*-->/g, "")
+      .replace(/\s+\^[\w-]+\s*$/, "");
+    const key = `${path}\0${anchor || clean.replace(/\s+/g, " ").trim()}`;
+    const nth = duplicate.get(key) || 0;
+    duplicate.set(key, nth + 1);
+    if (Buffer.byteLength(block, "utf8") > 65536) {
+      throw new Error("A checkbox block exceeds 64 KiB; split it before indexing.");
+    }
+    const inlineStatus = /<!--\s*orbit-status:([a-z-]+)\s*-->/.exec(primary)?.[1];
+    const checkStatus = checkState(checkbox);
+    const status = /x/i.test(checkbox) ? "done" : STATES.includes(inlineStatus) ? inlineStatus : checkStatus;
+    const title = clean.split("\n")[0].replace(/\s+\^[\w-]+\s*$/, "").replace(/\s+/g, " ").trim().slice(0, 300) || "Untitled";
+    const trail = [];
+    for (let parent = node.parent; parent; parent = parent.parent) {
+      if (parent.type === "heading") trail.unshift(parent);
+    }
+
+    const record = {
+      id: explicit || stableId(`${key}\0${nth}`),
+      kind: "task",
+      nativeKind: "todo",
+      parentId: "",
+      depth: 0,
+      values: {
+        title,
+        description: "",
+        status,
+        priority: emojiPriority(plainLine(primary)) || "none",
+        labels: [],
+        project: "",
+        cycle: "",
+        due: /\ud83d\udcc5\s*(\d{4}-\d\d-\d\d)/.exec(node.ownText)?.[1] || "",
+        note: path,
+        parentId: "",
+        blockedBy: [],
+        archived: false,
+        rank: offset + node.start,
+      },
+      source: {
+        path,
+        ...hashes,
+        line: offset + node.start,
+        primaryLine: offset + node.start,
+        anchorLine: offset + blockAnchorLine,
+        endLine: offset + effectiveEnd,
+        blockId: anchor,
+        text: block,
+        hash: digest(block),
+        checkbox,
+        checkStatus,
+        managed: false,
+        stable: Boolean(explicit),
+        structure: "list",
+        headings: trail.map(headingText).filter(Boolean),
+      },
+      heads: [hashes.documentHash],
+    };
+    node.record = record;
+    records.push(record);
+    if (!explicit) provisional.push({ record, key, nth });
+  }
+
+  const persistent = records.filter(record => record.source.stable).map(record => record.id);
+  const used = new Set(persistent);
+  if (used.size !== persistent.length) {
+    throw new Error("Duplicate task IDs or multiple primary anchors; keep both and resolve before editing.");
+  }
+  for (const entry of provisional) {
+    let { nth } = entry;
+    while (used.has(entry.record.id)) entry.record.id = stableId(`${entry.key}\0${++nth}`);
+    used.add(entry.record.id);
+  }
+
+  for (const node of nodes) {
+    if (!node.record) continue;
+    let parent = node.parent;
+    while (parent && !parent.record) parent = parent.parent;
+    node.record.parentId = node.record.values.parentId = parent?.record.id || "";
+    node.record.depth = parent ? parent.record.depth + 1 : 0;
+  }
+
+  return records;
+}
+
+function linkChildren(records) {
+  const TASK_KINDS = new Set(["task", "todo"]);
+  const byId = new Map(records.map(record => [record.id, record]));
+  for (const record of records) {
+    record.childIds = [];
+    record.progress = { done: 0, total: 0 };
+    record.relatedIds = [];
+  }
+  const relate = (record, id) => {
+    if (id !== record.id && !record.relatedIds.includes(id)) record.relatedIds.push(id);
+  };
+  for (const record of records) {
+    for (const id of Array.isArray(record.values.related) ? record.values.related : []) {
+      if (typeof id !== "string" || !id) continue;
+      relate(record, id);
+      const other = byId.get(id);
+      if (other && TASK_KINDS.has(other.nativeKind)) relate(other, record.id);
+    }
+  }
+  for (const record of records) {
+    const parent = byId.get(record.parentId || record.values.parentId || "");
+    if (!parent || parent === record) continue;
+    parent.childIds.push(record.id);
+    if (TASK_KINDS.has(record.nativeKind) && record.values.status !== "canceled" && !record.values.archived) {
+      parent.progress.total++;
+      if (record.values.status === "done") parent.progress.done++;
+    }
+  }
+  return records;
+}
+
+function scanMarkdown(path, raw, parseYaml = parseSimpleFrontmatterYaml, { taskRecords = null, isStore = null, skipKinds = [] } = {}) {
+  if (!safePath(path)) return [];
+  if (hasConflictMarkers(raw)) {
+    throw new Error("Conflict markers in source; no task edits or index overwrite allowed.");
+  }
+  const { properties, body, offset } = splitFrontmatter(raw, parseYaml);
+  if (/\.excalidraw\.md$/i.test(path) || Object.prototype.hasOwnProperty.call(properties, "excalidraw-plugin")) {
+    return [];
+  }
+  const hashes = {
+    documentHash: digest(raw),
+    editorHash: digest(String(raw).replace(/\r\n/g, "\n").replace(/^\uFEFF/, "")),
+  };
+  if (typeof taskRecords === "function") {
+    const custom = taskRecords(path, raw, properties, hashes);
+    if (Array.isArray(custom)) return linkChildren(custom);
+  }
+  if (skipKinds.includes(properties.orbit_kind)) return [];
+  if (typeof isStore === "function" && isStore(path)) return [];
+  return linkChildren(todoRecords(path, body, offset, hashes));
+}
+
+function patchBlock(raw, record, patch = {}) {
+  const eol = raw.includes("\r\n") ? "\r\n" : "\n";
+  const lines = raw.split(/\r?\n/);
+  const source = record.source;
+  if (digest(raw) !== source.documentHash) {
+    throw new Error("Source document changed. Refresh before editing; no other identical paragraph was selected.");
+  }
+  const actual = lines.slice(source.line, source.endLine + 1).join("\n");
+  if (actual !== source.text || digest(actual) !== source.hash) {
+    throw new Error("Source paragraph changed. Refresh and review before editing.");
+  }
+
+  const blockLines = actual.split("\n");
+  const primaryIndex = Math.max(0, Math.min(blockLines.length - 1, (source.primaryLine ?? source.line) - source.line));
+  const checkbox = /^((?:\s*>)*\s*(?:[-*+]|\d+[.)])\s+)\[[^\]]\]/;
+  const isCheckboxLine = checkbox.test(blockLines[primaryIndex]);
+
+  if (patch.title !== undefined || patch.status !== undefined) {
+    if (!isCheckboxLine) throw new Error("Source paragraph changed. Refresh and review before editing.");
+  }
+
+  if (isCheckboxLine) {
+    let block = blockLines[primaryIndex];
+    if (patch.title !== undefined && (typeof patch.title !== "string" || !patch.title.trim() || /[\r\n]/.test(patch.title))) {
+      throw new Error("Task titles must be one nonempty line.");
+    }
+    if (patch.title !== undefined && patch.title.trim() !== String(record.values?.title ?? "").trim()) {
+      const marker = /^((?:\s*>)*\s*(?:[-*+]|\d+[.)])\s+\[[^\]]\]\s+)/.exec(block)?.[1] || "";
+      const anchor = /\s+\^[\w-]+\s*$/.exec(block)?.[0] || "";
+      const annotations = [...block.matchAll(/\s*<!--[\s\S]*?-->/g)];
+      const visibleRaw = block
+        .slice(marker.length, block.length - anchor.length)
+        .replace(/\s*<!--[\s\S]*?-->/g, "")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (visibleRaw.length > 300) {
+        throw new Error("This checkbox is longer than its title shows. Edit it in its note.");
+      }
+      const preserved = annotations.map(m => m[0]).join("");
+      block = `${marker}${patch.title.trim()}${preserved}${anchor}`;
+    }
+    if (patch.status !== undefined) {
+      if (!STATES.includes(patch.status)) throw new Error("Unknown task status.");
+      block = block.replace(checkbox, `$1[${patch.status === "done" ? "x" : " "}]`).replace(/\s*<!--\s*orbit-status:[a-z-]+\s*-->/g, "");
+      if (!["todo", "done"].includes(patch.status)) {
+        const anchor = /\s+\^[\w-]+\s*$/.exec(block)?.[0] || "";
+        block = `${anchor ? block.slice(0, -anchor.length) : block} <!-- orbit-status:${patch.status} -->${anchor}`;
+      }
+    }
+    blockLines[primaryIndex] = block;
+  }
+
+  const preferredAnchor = source.anchorLine !== undefined
+    ? source.anchorLine - source.line
+    : isCheckboxLine ? primaryIndex : blockLines.length - 1;
+  const safeIdx = safeBlockAnchorIndex(blockLines, preferredAnchor);
+  const hasOwnIdAnchor = actual.includes(`^orbit-${record.id}`) || actual.includes(`orbit-id:${record.id}`);
+
+  if (safeIdx >= 0) {
+    let anchored = blockLines[safeIdx];
+    const existingAnchor = /(?:^|\s)\^([\w-]+)\s*$/.exec(anchored);
+    if (!existingAnchor && !hasOwnIdAnchor) {
+      anchored = `${anchored.trimEnd()} ^orbit-${record.id}`;
+    } else if (existingAnchor && existingAnchor[1] !== `orbit-${record.id}` && !hasOwnIdAnchor) {
+      const head = anchored.slice(0, existingAnchor.index).trimEnd();
+      const leadIndent = /^(\s*)/.exec(anchored)?.[1] || "";
+      anchored = head
+        ? `${head} <!-- orbit-id:${record.id} -->${existingAnchor[0]}`
+        : `${leadIndent}<!-- orbit-id:${record.id} --> ${existingAnchor[0].trimStart()}`;
+    }
+    blockLines[safeIdx] = anchored;
+  } else {
+    const trailing = blockLines.at(-1) || "";
+    const existingStandalone = /^\s*\^([\w-]+)\s*$/.exec(trailing);
+    if (!existingStandalone && !hasOwnIdAnchor) {
+      const listLead = (source.structure === "list" || isCheckboxLine)
+        ? /^(?=((?:\s{0,3}> ?)*))\1(\s*(?:[-*+]|\d+[.)])\s+)/.exec(blockLines[0] || "")
+        : null;
+      const prefix = listLead
+        ? `${listLead[1]}${" ".repeat(listLead[2].replace(/\t/g, "    ").length)}`
+        : "";
+      blockLines.push(`${prefix}^orbit-${record.id}`);
+    }
+  }
+
+  lines.splice(source.line, source.endLine - source.line + 1, ...blockLines);
+  return lines.join(eol);
+}
+
+module.exports = {
+  DEFAULT_SCOPE,
+  STATES,
+  digest,
+  stableId,
+  safePath,
+  archivedPath,
+  hiddenPath,
+  protectedPath,
+  assertPhysicalPath,
+  forgetPhysicalPaths,
+  within,
+  inScope,
+  validateScope,
+  splitFrontmatter,
+  bodyEquivalent,
+  splitTableCells,
+  isGfmTableStart,
+  calloutHeaderOf,
+  structuralBlocks,
+  scanContainerProtection,
+  hasConflictMarkers,
+  scanMarkdown,
+  patchBlock,
+  linkChildren,
+  emojiPriority,
+  checkState,
+};
+
+},
+"orbit-core/markdown/frontmatter.js": (module, exports) => {
+"use strict";
+
+const MAX_FRONTMATTER_LINE = 4096;
+
+function parseYamlKeyLine(line) {
+  const text = String(line ?? "");
+  if (!text || text.length > MAX_FRONTMATTER_LINE) return null;
+  if (/^\s*(?:#|$)/.test(text) || /^\s+-\s/.test(text)) return null;
+  const colon = text.indexOf(":");
+  if (colon <= 0) return null;
+  const rawKey = text.slice(0, colon);
+  if (/^\s/.test(rawKey)) return null;
+  const key = rawKey.trim().replace(/^["']|["']$/g, "");
+  if (!key) return null;
+  const rest = text.slice(colon + 1).trim();
+  return { key, rest };
+}
+
+function parseSimpleFrontmatterYaml(yamlText) {
+  const result = {};
+  const lines = String(yamlText ?? "").split(/\r?\n/);
+  let currentListKey = null;
+  for (const line of lines) {
+    if (line.length > MAX_FRONTMATTER_LINE) {
+      currentListKey = null;
+      continue;
+    }
+    const item = /^\s+-\s*(.*)$/.exec(line) || /^-(?:\s+(.*))?$/.exec(line);
+    if (item && currentListKey) {
+      const val = (item[1] || "").trim().replace(/^["']|["']$/g, "");
+      if (!Array.isArray(result[currentListKey])) result[currentListKey] = [];
+      result[currentListKey].push(val);
+      continue;
+    }
+    const kv = parseYamlKeyLine(line);
+    if (!kv) {
+      if (!/^\s*(?:#|$)/.test(line)) currentListKey = null;
+      continue;
+    }
+    const { key, rest } = kv;
+    if (rest === "" || rest === "[]") {
+      result[key] = [];
+      currentListKey = rest === "" ? key : null;
+      continue;
+    }
+    currentListKey = null;
+    if (rest === "true") result[key] = true;
+    else if (rest === "false") result[key] = false;
+    else if (rest === "null" || rest === "~") result[key] = null;
+    else if (/^-?\d+(?:\.\d+)?$/.test(rest)) result[key] = Number(rest);
+    else if (rest.startsWith("[") && rest.endsWith("]")) {
+      result[key] = rest
+        .slice(1, -1)
+        .split(",")
+        .map(part => part.trim().replace(/^["']|["']$/g, ""))
+        .filter(Boolean);
+    } else {
+      result[key] = rest.replace(/^["']|["']$/g, "");
+    }
+  }
+  return result;
+}
+
+function splitFrontmatter(raw, parseYaml = parseSimpleFrontmatterYaml) {
+  const source = String(raw ?? "");
+  const match = /^(?:\uFEFF)?---\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(source);
+  if (!match) {
+    const emptyMatch = /^(?:\uFEFF)?---\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(source);
+    if (!emptyMatch) {
+      return { properties: {}, frontmatter: "", hasFrontmatter: false, body: source, prefix: "", offset: 0 };
+    }
+    const body = source.slice(emptyMatch[0].length);
+    return {
+      properties: {},
+      frontmatter: "",
+      hasFrontmatter: true,
+      body,
+      prefix: emptyMatch[0],
+      offset: emptyMatch[0].split(/\r?\n/).length - 1,
+    };
+  }
+  const properties = typeof parseYaml === "function" ? parseYaml(match[1]) || {} : {};
+  if (!properties || Array.isArray(properties) || typeof properties !== "object") {
+    throw new Error("Frontmatter must be an object.");
+  }
+  const body = source.slice(match[0].length);
+  return {
+    properties,
+    frontmatter: match[1],
+    hasFrontmatter: true,
+    body,
+    prefix: match[0],
+    offset: match[0].split(/\r?\n/).length - 1,
+  };
+}
+
+function bodyEquivalent(a, b, parseYaml = null) {
+  const extract = text => {
+    const { body } = splitFrontmatter(text, parseYaml);
+    return body.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\n+$/, "");
+  };
+  return extract(a) === extract(b);
+}
+
+module.exports = {
+  MAX_FRONTMATTER_LINE,
+  parseYamlKeyLine,
+  parseSimpleFrontmatterYaml,
+  splitFrontmatter,
+  bodyEquivalent,
+};
+
+},
+"orbit-core/markdown/fences.js": (module, exports) => {
+"use strict";
+
+function parseFenceOpen(line) {
+  const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(String(line || ""));
+  if (!m) return null;
+  const char = m[1][0];
+  const info = m[2] || "";
+  if (char === "`" && info.includes("`")) return null;
+  return { char, length: m[1].length, info };
+}
+
+function isFenceClose(line, open) {
+  if (!open) return false;
+  const m = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(String(line || ""));
+  return Boolean(m && m[1][0] === open.char && m[1].length >= open.length);
+}
+
+function isMathFenceLine(line) {
+  return /^ {0,3}\$\$/.test(String(line || ""));
+}
+
+const UNESCAPED_MATH_DELIMITER = /(?:^|[^\\])\$\$/;
+const OBSIDIAN_COMMENT_SCAN_MAX_CHARS = 4096;
+
+function closesMathBlock(line) {
+  return UNESCAPED_MATH_DELIMITER.test(String(line ?? ""));
+}
+
+function opensMathBlock(line) {
+  const text = String(line ?? "");
+  const opener = /^ {0,3}\$\$/.exec(text);
+  return Boolean(opener) && !closesMathBlock(text.slice(opener[0].length));
+}
+
+function codeSpanEnd(text, start) {
+  let open = start;
+  while (open < text.length && text[open] === "`") open++;
+  const run = open - start;
+  for (let at = text.indexOf("`", open); at >= 0; at = text.indexOf("`", at)) {
+    let close = at;
+    while (close < text.length && text[close] === "`") close++;
+    if (close - at === run) return close;
+    at = close;
+  }
+  return open;
+}
+
+function obsidianCommentMarks(line) {
+  const text = String(line ?? "");
+  const first = text.indexOf("%%");
+  if (first < 0) return 0;
+  const skipsCode = text.includes("`") && text.length <= OBSIDIAN_COMMENT_SCAN_MAX_CHARS;
+  let count = 0;
+  for (let at = skipsCode ? 0 : first; at < text.length;) {
+    if (skipsCode && text[at] === "`") { at = codeSpanEnd(text, at); continue; }
+    if (text[at] === "%" && text[at + 1] === "%") { count++; at += 2; continue; }
+    at++;
+  }
+  return count;
+}
+
+function startsObsidianComment(line) {
+  return /^\s*%%/.test(String(line ?? ""));
+}
+
+function scanLineProtection(lines) {
+  const flags = Array.from({ length: lines.length }, () => ({
+    protected: false,
+    inFence: false,
+    inMath: false,
+    inComment: false,
+    isFenceEdge: false,
+  }));
+
+  let fence = null;
+  let inMath = false;
+  let inComment = false;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = String(lines[i] ?? "");
+    const f = flags[i];
+
+    if (fence) {
+      f.protected = true;
+      f.inFence = true;
+      if (isFenceClose(line, fence)) {
+        f.isFenceEdge = true;
+        fence = null;
+      }
+      continue;
+    }
+
+    if (inMath) {
+      f.protected = true;
+      f.inMath = true;
+      if (closesMathBlock(line)) {
+        f.isFenceEdge = true;
+        inMath = false;
+      }
+      continue;
+    }
+
+    if (inComment) {
+      f.protected = true;
+      f.inComment = true;
+      if (line.includes("-->")) inComment = false;
+      continue;
+    }
+
+    const opened = parseFenceOpen(line);
+    if (opened) {
+      f.protected = true;
+      f.inFence = true;
+      f.isFenceEdge = true;
+      fence = opened;
+      continue;
+    }
+
+    if (isMathFenceLine(line)) {
+      f.protected = true;
+      f.inMath = true;
+      f.isFenceEdge = true;
+      if (opensMathBlock(line)) inMath = true;
+      continue;
+    }
+
+    if (/^\s*<!--/.test(line)) {
+      f.protected = true;
+      f.inComment = true;
+      if (!line.includes("-->")) inComment = true;
+    }
+  }
+
+  return flags;
+}
+
+const QUOTE_PREFIX = /^(?:[ \t]{0,3}>[ \t]?)*/;
+const FENCE_MARKER = /^([ \t]*)(`{3,}|~{3,})(.*)$/;
+
+function unquoteFenceLine(line) {
+  const prefix = QUOTE_PREFIX.exec(String(line || ""))[0];
+  return { depth: (prefix.match(/>/g) || []).length, rest: String(line || "").slice(prefix.length) };
+}
+
+function fenceOpener(line) {
+  const { depth, rest } = unquoteFenceLine(line), match = FENCE_MARKER.exec(rest);
+  if (!match || (match[2][0] === "`" && match[3].includes("`"))) return null;
+  return { depth, indent: match[1].length, marker: match[2], info: match[3].trim() };
+}
+
+function fenceCloses(open, line) {
+  const { depth, rest } = unquoteFenceLine(line), match = FENCE_MARKER.exec(rest);
+  return depth === open.depth && Boolean(match) && match[2][0] === open.marker[0] && match[2].length >= open.marker.length && !match[3].trim();
+}
+
+const fenceLeft = (open, line) => unquoteFenceLine(line).depth < open.depth;
+
+function fencedBlocks(text) {
+  const lines = String(text ?? "").replace(/^\uFEFF/, "").split(/\r?\n/), blocks = [];
+  for (let index = 0; index < lines.length; index++) {
+    const open = fenceOpener(lines[index]);
+    if (!open) continue;
+    const body = [];
+    let end = index + 1;
+    for (; end < lines.length; end++) {
+      if (fenceLeft(open, lines[end])) { end--; break; }
+      if (fenceCloses(open, lines[end])) break;
+      const rest = unquoteFenceLine(lines[end]).rest, indent = /^[ \t]*/.exec(rest)[0].length;
+      body.push(rest.slice(Math.min(indent, open.indent)));
+    }
+    end = Math.min(end, lines.length - 1);
+    blocks.push({ line: index, end, info: open.info, body: body.join("\n") });
+    index = end;
+  }
+  return blocks;
+}
+
+module.exports = {
+  OBSIDIAN_COMMENT_SCAN_MAX_CHARS,
+  parseFenceOpen,
+  isFenceClose,
+  isMathFenceLine,
+  opensMathBlock,
+  closesMathBlock,
+  obsidianCommentMarks,
+  startsObsidianComment,
+  scanLineProtection,
+  fenceOpener,
+  fenceCloses,
+  fenceLeft,
+  fencedBlocks,
+};
+
+},
+"orbit-core/storage/vault-paths.js": (module, exports) => {
+"use strict";
+
+const PHYSICAL_TTL = 2000;
+const PHYSICAL_BACKSTOP = 600000;
+const PHYSICAL_MAX = 20000;
+const PATH_CHECKS_REGISTRY_KEY = Symbol.for("orbit.vaultPaths.v1");
+const BASE_REALPATHS_MAX = 256;
+const DIR_REALPATHS_MAX = 4096;
+
+function isPathCheckRegistry(value) {
+  return Boolean(value) && typeof value === "object"
+    && [value.checks, value.bases, value.dirs].every(map => map && typeof map.get === "function" && typeof map.delete === "function")
+    && Boolean(value.forgotten) && typeof value.forgotten.has === "function" && typeof value.forgotten.add === "function";
+}
+
+function pathCheckRegistry() {
+  const existing = globalThis[PATH_CHECKS_REGISTRY_KEY];
+  if (isPathCheckRegistry(existing)) return existing;
+  const registry = { checks: new Map(), bases: new Map(), dirs: new Map(), forgotten: new Set() };
+  try {
+    Object.defineProperty(globalThis, PATH_CHECKS_REGISTRY_KEY, { value: registry, configurable: true, enumerable: false, writable: false });
+  } catch {
+    globalThis[PATH_CHECKS_REGISTRY_KEY] = registry;
+  }
+  return registry;
+}
+
+function normalizePath(value) {
+  return String(value ?? "").replace(/\\/g, "/");
+}
+
+function within(target, folder) {
+  if (typeof target !== "string" || typeof folder !== "string") return false;
+  if (folder === "") return true;
+  return target === folder || target.startsWith(`${folder}/`);
+}
+
+const ARCHIVE_FOLDER_SEGMENT = /^(?:archive|archives|archived|\u5f52\u6863)$/i;
+const EXCLUDED_FOLDER_SEGMENT = /^(?:private|archive|archives|archived|\u79c1\u6709|\u79c1\u4eba|\u5f52\u6863)$/i;
+
+function archivedPath(path, app = null) {
+  if (typeof path !== "string" || !path) return false;
+  if (path.split("/").some(part => ARCHIVE_FOLDER_SEGMENT.test(part))) return true;
+  try { return app?.metadataCache?.isUserIgnored?.(path) === true; } catch { return false; }
+}
+
+function excludedFolderPath(path) {
+  return typeof path === "string" && path.split("/").some(part => EXCLUDED_FOLDER_SEGMENT.test(part));
+}
+
+function hiddenPath(path) {
+  return typeof path === "string" && path.split("/").some(part => part.startsWith("."));
+}
+
+function protectedPath(path, { extraProtectedPrefixes = [] } = {}) {
+  if (typeof path !== "string" || hiddenPath(path)) return true;
+  if (path.split("/").some(part => EXCLUDED_FOLDER_SEGMENT.test(part))) return true;
+  return extraProtectedPrefixes.some(prefix => within(path, prefix));
+}
+
+function safePath(path, extension = "md", { excluded } = {}) {
+  return typeof path === "string" && path.length > 0 && path.length <= 1024 && path === path.trim()
+    && (!extension || path.toLowerCase().endsWith(`.${extension}`))
+    && !/[\\:*?"<>|\u0000-\u001f\u007f#]/.test(path)
+    && path.split("/").every(part => part && part === part.trim() && !part.startsWith(".") && !part.endsWith(".")
+      && (excluded !== undefined || !EXCLUDED_FOLDER_SEGMENT.test(part)))
+    && !(typeof excluded === "function" && excluded(path));
+}
+
+function vaultRelative(path) {
+  return normalizePath(path).replace(/^\/+|\/+$/g, "");
+}
+
+function namedRelatives(paths) {
+  const list = typeof paths === "string" ? [paths] : Array.isArray(paths) ? paths : [];
+  const relatives = list.map(path => (typeof path === "string" ? vaultRelative(path) : ""));
+  return relatives.length && relatives.every(Boolean) ? relatives : null;
+}
+
+function forgetPhysicalPaths(paths) {
+  const registry = pathCheckRegistry();
+  const relatives = namedRelatives(paths);
+  if (relatives) {
+    for (const relative of relatives) registry.forgotten.add(relative);
+    return;
+  }
+  registry.forgotten.clear();
+  registry.checks.clear();
+  registry.bases.clear();
+  registry.dirs.clear();
+}
+
+function coveredByForgotten(forgotten, relative) {
+  if (forgotten.has(relative)) return true;
+  for (let slash = relative.indexOf("/"); slash >= 0; slash = relative.indexOf("/", slash + 1)) {
+    if (forgotten.has(relative.slice(0, slash))) return true;
+  }
+  return false;
+}
+
+function applyForgotten(registry) {
+  const { forgotten } = registry;
+  if (!forgotten.size) return;
+  for (const [key, entry] of registry.checks) {
+    if (coveredByForgotten(forgotten, entry.relative)) registry.checks.delete(key);
+  }
+  for (const [key, entry] of registry.dirs) {
+    if (coveredByForgotten(forgotten, entry.relDir)) registry.dirs.delete(key);
+  }
+  forgotten.clear();
+}
+
+function resolveBaseRealpath(fs, base, now) {
+  const { bases } = pathCheckRegistry();
+  const cached = bases.get(base);
+  if (cached && now - cached.at < PHYSICAL_TTL) return cached.root;
+  if (!fs.existsSync(base)) return null;
+  const root = fs.realpathSync(base);
+  if (bases.size >= BASE_REALPATHS_MAX) bases.clear();
+  bases.set(base, { at: now, root });
+  return root;
+}
+
+function resolveDirEntry(fs, paths, base, root, relDir, now) {
+  const { dirs } = pathCheckRegistry();
+  const key = `${base}\0${relDir}`;
+  const cached = dirs.get(key);
+  if (cached && now - cached.at < PHYSICAL_TTL) return cached;
+  const dirTarget = fs.realpathSync(paths.join(base, relDir));
+  const resolved = paths.relative(root, dirTarget);
+  const visible = resolved.split(paths.sep).join("/");
+  const outside = resolved === ".." || resolved.startsWith(`..${paths.sep}`) || paths.isAbsolute(resolved)
+    || Boolean(resolved && !safePath(`${visible}/probe.md`));
+  const entry = { at: now, visible, outside, relDir: vaultRelative(relDir) };
+  if (dirs.size >= DIR_REALPATHS_MAX) dirs.clear();
+  dirs.set(key, entry);
+  return entry;
+}
+
+function checkPhysicalPath(base, relative, allowHiddenRoots = []) {
+  let fs;
+  let paths;
+  try {
+    fs = require("node:fs");
+    paths = require("node:path");
+  } catch {
+    return;
+  }
+  if (!base) return;
+  const now = Date.now();
+  const root = resolveBaseRealpath(fs, base, now);
+  if (!root) return;
+  let candidate = paths.join(base, relative);
+  if (!allowHiddenRoots.length && typeof relative === "string" && relative && !relative.includes("\\")) {
+    try {
+      const stat = fs.lstatSync(candidate);
+      if (!stat.isSymbolicLink()) {
+        const slash = relative.lastIndexOf("/");
+        if (slash < 0) {
+          if (!safePath(`${relative}/probe.md`)) {
+            throw Object.assign(new Error("Source resolves outside the vault or into a protected path."), { physical: true });
+          }
+          return;
+        }
+        const relDir = relative.slice(0, slash);
+        const leaf = relative.slice(slash + 1);
+        const dirEntry = resolveDirEntry(fs, paths, base, root, relDir, now);
+        const fullVisible = dirEntry.visible ? `${dirEntry.visible}/${leaf}` : leaf;
+        if (dirEntry.outside || !safePath(`${fullVisible}/probe.md`)) {
+          throw Object.assign(new Error("Source resolves outside the vault or into a protected path."), { physical: true });
+        }
+        return;
+      }
+    } catch (error) {
+      if (error?.physical === true) throw error;
+      if (error.code !== "ENOENT") throw error;
+    }
+  }
+  while (true) {
+    try {
+      fs.lstatSync(candidate);
+      break;
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+      const parent = paths.dirname(candidate);
+      if (parent === candidate) break;
+      candidate = parent;
+    }
+  }
+  const target = fs.realpathSync(candidate);
+  const resolved = paths.relative(root, target);
+  let visible = resolved.split(paths.sep).join("/");
+  for (const prefix of allowHiddenRoots) {
+    if (within(visible, prefix)) {
+      visible = `Hidden${visible.slice(prefix.length)}`;
+      break;
+    }
+  }
+  if (resolved === ".." || resolved.startsWith(`..${paths.sep}`) || paths.isAbsolute(resolved)
+    || (resolved && !safePath(`${visible}/probe.md`))) {
+    throw Object.assign(new Error("Source resolves outside the vault or into a protected path."), { physical: true });
+  }
+}
+
+function assertPhysicalPath(base, relative, { allowHiddenRoots = [] } = {}) {
+  const registry = pathCheckRegistry();
+  applyForgotten(registry);
+  const { checks } = registry;
+  const key = `${base}\0${relative}\0${allowHiddenRoots.join("\0")}`;
+  const now = Date.now();
+  const cached = checks.get(key);
+  if (cached && now - cached.at < (hiddenPath(relative) ? PHYSICAL_TTL : PHYSICAL_BACKSTOP)) {
+    if (cached.outside) throw new Error("Source resolves outside the vault or into a protected path.");
+    return;
+  }
+  let outside = false;
+  try {
+    checkPhysicalPath(base, relative, allowHiddenRoots);
+  } catch (error) {
+    if (error?.physical !== true) throw error;
+    outside = true;
+  }
+  if (checks.size >= PHYSICAL_MAX) checks.clear();
+  checks.set(key, { at: now, outside, relative: vaultRelative(relative) });
+  if (outside) throw new Error("Source resolves outside the vault or into a protected path.");
+}
+
+function safeNotePath(path, excludedPattern = EXCLUDED_FOLDER_SEGMENT) {
+  return safePath(path, "md") && path.length > 3
+    && path.split("/").every(part => !excludedPattern.test(part));
+}
+
+function parentFolders(path) {
+  const parts = String(path || "").split("/").slice(0, -1);
+  const out = [];
+  for (let i = 0; i < parts.length; i++) {
+    out.push(parts.slice(0, i + 1).join("/"));
+  }
+  return out;
+}
+
+module.exports = {
+  ARCHIVE_FOLDER_SEGMENT,
+  EXCLUDED_FOLDER_SEGMENT,
+  PATH_CHECKS_REGISTRY_KEY,
+  BASE_REALPATHS_MAX,
+  DIR_REALPATHS_MAX,
+  normalizePath,
+  within,
+  archivedPath,
+  excludedFolderPath,
+  hiddenPath,
+  protectedPath,
+  safePath,
+  safeNotePath,
+  forgetPhysicalPaths,
+  assertPhysicalPath,
+  parentFolders,
+};
 
 },
 "orbit-comments/src/discussion.js": (module, exports) => {
@@ -2406,6 +3952,7 @@ const { personColor } = __orbitUse("orbit-core/collab/person-style.js");
 const { AGENT_AUTHOR, agentTags, agentLabel, agentAuthored, memberAuthors } = __orbitUse("orbit-core/collab/agent-identity.js");
 const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+const { identityKey } = __orbitUse("orbit-core/collab/identities.js");
 
 const TAG_TONES = Object.freeze({ model: "blue", agent: "purple" });
 const OPERATOR_SATURATION = 58, OPERATOR_LIGHTNESS = 46;
@@ -2434,7 +3981,7 @@ function renderAgentTags(parent, { agent, authors = null, operator = "", members
   row.setAttribute("aria-label", agentTagsLabel(agent, source));
   parent.appendChild(row);
   for (const tag of tags) {
-    const options = tag.kind === "operator" ? { text: tag.text, size, hex: hueHex(personColor(tag.login, members)) } : { text: tag.text, size, tone: TAG_TONES[tag.kind], title: tag.kind === "model" ? tag.text : "" };
+    const options = tag.kind === "operator" ? { text: tag.text, size, hex: hueHex(personColor(tag.login, members)) } : { text: tag.text, size, tone: TAG_TONES[tag.kind] };
     const element = chip(row, options);
     element.dataset.agentTag = tag.kind;
     if (tag.kind === "operator") element.dataset.orbitLogin = tag.login;
@@ -2442,7 +3989,319 @@ function renderAgentTags(parent, { agent, authors = null, operator = "", members
   return row;
 }
 
-module.exports = { renderAgentTags, agentTagsLabel, hueHex };
+function identityLabel(identity, actor = "") {
+  if (!identity) return "";
+  if (identity.agent === null) return identity.login === "*" ? t("Everyone") : identity.login === actor ? t("Yourself") : `@${identity.login}`;
+  const agent = identity.agent === "*" ? "" : `${identity.agent.harness}/${identity.agent.model}`;
+  if (identity.login === "*") return agent ? t("Every {agent}", { agent }) : t("Every agent");
+  if (!agent) return identity.login === actor ? t("All your agents") : t("Every agent of @{login}", { login: identity.login });
+  return identity.login === actor ? t("Your agent {agent}", { agent }) : t("{agent} of @{login}", { agent, login: identity.login });
+}
+
+function renderIdentities(parent, list, { actor, members, shown, size, className, kind, label, arrow }) {
+  const entries = Array.isArray(list) ? list.filter(Boolean) : [];
+  if (!entries.length || !parent?.ownerDocument) return null;
+  const doc = parent.ownerDocument, names = entries.map(identity => identityLabel(identity, actor));
+  const group = doc.createElement("span");
+  group.className = [`orbit-ui-${kind}`, "orbit-ui-meta-plain", className].filter(Boolean).join(" ");
+  group.setAttribute("role", "group");
+  group.setAttribute("aria-label", t(label, { names: names.join(t(", ")) }));
+  parent.appendChild(group);
+  if (arrow) {
+    const mark = doc.createElement("span");
+    mark.className = "orbit-ui-recipients-arrow"; mark.textContent = "\u2192"; mark.setAttribute("aria-hidden", "true");
+    group.appendChild(mark);
+  }
+  entries.slice(0, shown).forEach((identity, index) => {
+    const member = identity.agent === null && identity.login !== "*";
+    const element = chip(group, { text: names[index], size, ...(member ? { hex: hueHex(personColor(identity.login, members)) } : { tone: identity.agent === null ? "accent" : TAG_TONES.agent }) });
+    element.dataset[kind === "senders" ? "sender" : kind === "participants" ? "participant" : "recipient"] = identityKey(identity);
+  });
+  if (entries.length > shown) {
+    const more = doc.createElement("span");
+    more.className = "orbit-ui-recipients-more"; more.textContent = t(kind === "recipients" ? "+{count} more recipients" : kind === "senders" ? "+{count} more senders" : "+{count} more participants", { count: entries.length - shown });
+    group.appendChild(more);
+  }
+  return group;
+}
+
+function renderRecipients(parent, recipients, { actor = "", members, shown = 3, size = "s", className = "" } = {}) {
+  return renderIdentities(parent, recipients, { actor, members, shown, size, className, kind: "recipients", label: "To {names}", arrow: true });
+}
+
+function renderSenders(parent, senders, { actor = "", members, shown = 3, size = "s", className = "" } = {}) {
+  return renderIdentities(parent, senders, { actor, members, shown, size, className, kind: "senders", label: "From {names}", arrow: false });
+}
+
+function renderParticipants(parent, people, { actor = "", members, shown = 4, size = "s", className = "" } = {}) {
+  return renderIdentities(parent, people, { actor, members, shown, size, className, kind: "participants", label: "Participants: {names}", arrow: false });
+}
+
+module.exports = { renderAgentTags, agentTagsLabel, hueHex, identityLabel, renderRecipients, renderSenders, renderParticipants };
+
+},
+"orbit-core/collab/identities.js": (module, exports) => {
+"use strict";
+
+const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
+const { AGENT_AUTHOR, normalizeAgent, normalizeAuthors, memberAuthors, agentAuthored, agentTags } = __orbitUse("orbit-core/collab/agent-identity.js");
+
+const ANY = "*";
+const SEPARATOR = "@";
+const IDENTITIES_MAX = 50;
+const IDENTITY_FIELDS = Object.freeze(["login", "agent", "harness", "model"]);
+const INVALID_IDENTITY = "Name an identity as a member login (\"bob\"), an agent of a member ({login, harness, model} or \"bob@Claude Code@Opus 5.5\"), every agent of a member (\"bob@*\"), one harness and model of any member (\"*@Claude Code@Opus 5.5\") or everyone (\"*\").";
+
+const plain = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+const fold = text => text.toLowerCase();
+
+function loginPart(value) {
+  if (value === ANY) return ANY;
+  if (typeof value !== "string") return null;
+  const login = value.trim().replace(/^@/, "").toLowerCase();
+  return login !== AGENT_AUTHOR && validLogin(login) ? login : null;
+}
+
+function agentPart(value) {
+  if (value === undefined || value === null) return null;
+  if (value === ANY) return ANY;
+  const agent = normalizeAgent(value);
+  return agent && agent.harness !== ANY && agent.model !== ANY ? agent : undefined;
+}
+
+function build(login, agent) {
+  return Object.freeze({ login, agent: agent === null || agent === ANY ? agent : Object.freeze({ harness: agent.harness, model: agent.model }) });
+}
+
+function parseKey(text) {
+  const value = text.trim().replace(/^@/, "");
+  if (!value) return null;
+  const parts = value.split(SEPARATOR);
+  const login = loginPart(parts[0]);
+  if (!login) return null;
+  if (parts.length === 1) return build(login, null);
+  if (parts.length === 2) return parts[1].trim() === ANY ? build(login, ANY) : null;
+  if (parts.length !== 3) return null;
+  const agent = agentPart({ harness: parts[1], model: parts[2] });
+  return agent ? build(login, agent) : null;
+}
+
+function parseIdentity(value) {
+  if (typeof value === "string") return parseKey(value);
+  if (!plain(value) || Object.keys(value).some(key => !IDENTITY_FIELDS.includes(key))) return null;
+  const flat = Object.hasOwn(value, "harness") || Object.hasOwn(value, "model");
+  if (flat && Object.hasOwn(value, "agent")) return null;
+  const login = loginPart(value.login);
+  if (!login) return null;
+  const agent = flat ? agentPart({ harness: value.harness, model: value.model }) : agentPart(value.agent);
+  return agent === undefined ? null : build(login, agent);
+}
+
+function validateIdentity(value) {
+  const identity = parseIdentity(value);
+  if (!identity) throw Object.assign(new Error(INVALID_IDENTITY), { code: "INVALID_ARGUMENT" });
+  return identity;
+}
+
+function parseIdentities(value, { max = IDENTITIES_MAX } = {}) {
+  const list = value === ANY ? [ANY] : value;
+  if (!Array.isArray(list) || !list.length || list.length > max) return null;
+  const out = [], seen = new Set();
+  for (const item of list) {
+    const identity = parseIdentity(item);
+    if (!identity) return null;
+    const id = identityId(identity);
+    if (!seen.has(id)) { seen.add(id); out.push(identity); }
+  }
+  return Object.freeze(out);
+}
+
+function identityKey(identity) {
+  if (!identity) return "";
+  const { login, agent } = identity;
+  if (agent === null) return login;
+  if (agent === ANY) return `${login}${SEPARATOR}${ANY}`;
+  return [login, agent.harness, agent.model].join(SEPARATOR);
+}
+
+const identityId = identity => fold(identityKey(identity));
+const sameIdentity = (a, b) => Boolean(a && b) && identityId(a) === identityId(b);
+const isPattern = identity => Boolean(identity) && (identity.login === ANY || identity.agent === ANY);
+const isAgentIdentity = identity => Boolean(identity) && identity.agent !== null;
+const isEveryone = identity => Boolean(identity) && identity.login === ANY && identity.agent === null;
+const memberIdentity = login => (loginPart(login) && login !== ANY ? build(loginPart(login), null) : null);
+
+function matchesIdentity(pattern, identity) {
+  if (!pattern || !identity || identity.login === ANY) return false;
+  if (pattern.login !== ANY && pattern.login !== identity.login) return false;
+  if (pattern.agent === null) return identity.agent === null;
+  if (pattern.agent === ANY) return identity.agent !== null;
+  return plain(identity.agent) && fold(identity.agent.harness) === fold(pattern.agent.harness) && fold(identity.agent.model) === fold(pattern.agent.model);
+}
+
+const addressedTo = (recipients, identity) => Array.isArray(recipients) && recipients.some(pattern => matchesIdentity(pattern, identity));
+
+function identityOfAuthors(authors, agent = null, fallback = "") {
+  const list = normalizeAuthors(authors);
+  const login = (list ? memberAuthors(list)[0] : null) || loginPart(fallback);
+  if (!login || login === ANY) return null;
+  const named = normalizeAgent(agent);
+  return (list ? agentAuthored(list) : Boolean(named)) ? build(login, named || ANY) : build(login, null);
+}
+
+function authorsOfIdentity(identity) {
+  if (!identity || identity.login === ANY) return null;
+  if (identity.agent === null) return Object.freeze({ authors: Object.freeze([identity.login]) });
+  return Object.freeze({ authors: Object.freeze([AGENT_AUTHOR, identity.login]), ...(plain(identity.agent) ? { agent: identity.agent } : {}) });
+}
+
+function identityTags(identity) {
+  if (!identity) return [];
+  if (identity.agent === null) return identity.login === ANY ? [{ kind: "everyone", text: "@all" }] : [{ kind: "member", text: `@${identity.login}`, login: identity.login }];
+  const tags = agentTags(plain(identity.agent) ? identity.agent : null, identity.login === ANY ? [AGENT_AUTHOR] : [AGENT_AUTHOR, identity.login]);
+  return identity.login === ANY ? [...tags, { kind: "everyone", text: "@all" }] : tags;
+}
+
+const identityText = identity => identityTags(identity).map(tag => tag.text).join(" ");
+
+function serializeIdentity(identity) {
+  if (!identity) return null;
+  if (identity.agent === null) return { login: identity.login };
+  return { login: identity.login, agent: identity.agent === ANY ? ANY : { harness: identity.agent.harness, model: identity.agent.model } };
+}
+
+function storedIdentity(value) {
+  if (!plain(value) || Object.keys(value).some(key => key !== "login" && key !== "agent") || !Object.hasOwn(value, "login")) return null;
+  if (Object.hasOwn(value, "agent") && (value.agent === null || value.agent === undefined)) return null;
+  return parseIdentity(value);
+}
+
+module.exports = {
+  ANY, SEPARATOR, IDENTITIES_MAX, INVALID_IDENTITY,
+  parseIdentity, validateIdentity, parseIdentities, identityKey, identityId, sameIdentity, isPattern, isAgentIdentity, isEveryone, memberIdentity,
+  matchesIdentity, addressedTo, identityOfAuthors, authorsOfIdentity, identityTags, identityText, serializeIdentity, storedIdentity,
+};
+
+},
+"orbit-core/collab/agent-identity.js": (module, exports) => {
+"use strict";
+
+const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
+
+const AGENT_AUTHOR = "agent";
+const AGENT_TEXT_MAX = 40;
+const AGENT_KEYS = Object.freeze(["harness", "model"]);
+const REFUSED = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}@\u{FF20}\u{FE6B}]/u;
+const SPACES = /\p{Zs}+/gu;
+const INVALID_AGENT = "Name the agent as {harness, model}: two texts of 1 to 40 characters each, without line breaks, control characters or @.";
+const INVALID_AUTHORS = "Give authors as a list of member logins with at most one \"agent\" and at least one member.";
+const AUTHORS_MAX = 32;
+
+function agentText(value) {
+  if (typeof value !== "string" || REFUSED.test(value)) return null;
+  const text = value.normalize("NFC").replace(SPACES, " ").trim();
+  const length = [...text].length;
+  return length >= 1 && length <= AGENT_TEXT_MAX && !REFUSED.test(text) ? text : null;
+}
+
+function normalizeAgent(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const keys = Object.keys(value);
+  if (keys.length !== AGENT_KEYS.length || !AGENT_KEYS.every(key => Object.hasOwn(value, key))) return null;
+  const harness = agentText(value.harness), model = agentText(value.model);
+  return harness && model ? Object.freeze({ harness, model }) : null;
+}
+
+function validateAgent(value) {
+  const agent = normalizeAgent(value);
+  if (!agent) throw Object.assign(new Error(INVALID_AGENT), { code: "INVALID_ARGUMENT" });
+  return agent;
+}
+
+function agentLabel(agent) {
+  const known = normalizeAgent(agent);
+  return known ? `${known.harness}/${known.model}` : "";
+}
+
+function sameAgent(a, b) {
+  const left = normalizeAgent(a), right = normalizeAgent(b);
+  return Boolean(left && right && left.harness === right.harness && left.model === right.model);
+}
+
+function authorLogin(value) {
+  if (typeof value !== "string") return null;
+  const login = value.trim().replace(/^@/, "").toLowerCase();
+  return validLogin(login) ? login : null;
+}
+
+function normalizeAuthors(value) {
+  if (!Array.isArray(value) || !value.length || value.length > AUTHORS_MAX) return null;
+  const list = [];
+  for (const item of value) {
+    const login = authorLogin(item);
+    if (!login) return null;
+    if (!list.includes(login)) list.push(login);
+  }
+  return list.some(login => login !== AGENT_AUTHOR) ? Object.freeze(list) : null;
+}
+
+function validateAuthors(value) {
+  const authors = normalizeAuthors(value);
+  if (!authors) throw Object.assign(new Error(INVALID_AUTHORS), { code: "INVALID_ARGUMENT" });
+  return authors;
+}
+
+function authorsFor(operator, agent = null) {
+  if (!validLogin(operator) || operator === AGENT_AUTHOR) throw Object.assign(new Error("The operator must be a member's login."), { code: "INVALID_ARGUMENT" });
+  return Object.freeze(normalizeAgent(agent) ? [AGENT_AUTHOR, operator] : [operator]);
+}
+
+function authorsOf(authors, owner = "") {
+  const known = normalizeAuthors(authors);
+  if (known) return known;
+  return validLogin(owner) && owner !== AGENT_AUTHOR ? Object.freeze([owner]) : Object.freeze([]);
+}
+
+const agentAuthored = authors => Array.isArray(authors) && authors.includes(AGENT_AUTHOR);
+const memberAuthors = authors => (Array.isArray(authors) ? authors.filter(login => login !== AGENT_AUTHOR && validLogin(login)) : []);
+
+function agentTags(agent, operators = "") {
+  const known = normalizeAgent(agent);
+  if (!known && !agentAuthored(operators)) return [];
+  const tags = [...(known ? [{ kind: "model", text: `@${known.harness}/${known.model}` }] : []), { kind: "agent", text: "@Agent" }];
+  const people = Array.isArray(operators) ? memberAuthors(operators) : typeof operators === "string" && operators && validLogin(operators) && operators !== AGENT_AUTHOR ? [operators] : [];
+  for (const login of people) tags.push({ kind: "operator", text: `@${login}`, login });
+  return tags;
+}
+
+function agentLine(agent, operators = "") {
+  return agentTags(agent, operators).map(tag => tag.text).join(" ");
+}
+
+module.exports = { AGENT_AUTHOR, AGENT_TEXT_MAX, INVALID_AGENT, INVALID_AUTHORS, normalizeAgent, validateAgent, agentLabel, sameAgent, normalizeAuthors, validateAuthors, authorsFor, authorsOf, agentAuthored, memberAuthors, agentTags, agentLine };
+
+},
+"orbit-core/runtime/login.js": (module, exports) => {
+"use strict";
+
+const LOGIN_RE = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
+
+function validLogin(value) {
+  return typeof value === "string" && LOGIN_RE.test(value);
+}
+
+function loginFromEmail(email) {
+  if (typeof email !== "string") return null;
+  const match = /^(?:[0-9]+\+)?([a-z0-9-]+)@users\.noreply\.github\.com$/i.exec(email.trim());
+  const login = match?.[1]?.toLowerCase();
+  return login && validLogin(login) ? login : null;
+}
+
+module.exports = {
+  LOGIN_RE,
+  validLogin,
+  loginFromEmail,
+};
 
 },
 "orbit-core/runtime/i18n.js": (module, exports) => {
@@ -2620,127 +4479,6 @@ module.exports = {
   languageResolver,
   normalizeLanguage,
 };
-
-},
-"orbit-core/runtime/login.js": (module, exports) => {
-"use strict";
-
-const LOGIN_RE = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
-
-function validLogin(value) {
-  return typeof value === "string" && LOGIN_RE.test(value);
-}
-
-function loginFromEmail(email) {
-  if (typeof email !== "string") return null;
-  const match = /^(?:[0-9]+\+)?([a-z0-9-]+)@users\.noreply\.github\.com$/i.exec(email.trim());
-  const login = match?.[1]?.toLowerCase();
-  return login && validLogin(login) ? login : null;
-}
-
-module.exports = {
-  LOGIN_RE,
-  validLogin,
-  loginFromEmail,
-};
-
-},
-"orbit-core/collab/agent-identity.js": (module, exports) => {
-"use strict";
-
-const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
-
-const AGENT_AUTHOR = "agent";
-const AGENT_TEXT_MAX = 40;
-const AGENT_KEYS = Object.freeze(["harness", "model"]);
-const REFUSED = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}@\u{FF20}\u{FE6B}]/u;
-const SPACES = /\p{Zs}+/gu;
-const INVALID_AGENT = "Name the agent as {harness, model}: two texts of 1 to 40 characters each, without line breaks, control characters or @.";
-const INVALID_AUTHORS = "Give authors as a list of member logins with at most one \"agent\" and at least one member.";
-const AUTHORS_MAX = 32;
-
-function agentText(value) {
-  if (typeof value !== "string" || REFUSED.test(value)) return null;
-  const text = value.normalize("NFC").replace(SPACES, " ").trim();
-  const length = [...text].length;
-  return length >= 1 && length <= AGENT_TEXT_MAX && !REFUSED.test(text) ? text : null;
-}
-
-function normalizeAgent(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const keys = Object.keys(value);
-  if (keys.length !== AGENT_KEYS.length || !AGENT_KEYS.every(key => Object.hasOwn(value, key))) return null;
-  const harness = agentText(value.harness), model = agentText(value.model);
-  return harness && model ? Object.freeze({ harness, model }) : null;
-}
-
-function validateAgent(value) {
-  const agent = normalizeAgent(value);
-  if (!agent) throw Object.assign(new Error(INVALID_AGENT), { code: "INVALID_ARGUMENT" });
-  return agent;
-}
-
-function agentLabel(agent) {
-  const known = normalizeAgent(agent);
-  return known ? `${known.harness}/${known.model}` : "";
-}
-
-function sameAgent(a, b) {
-  const left = normalizeAgent(a), right = normalizeAgent(b);
-  return Boolean(left && right && left.harness === right.harness && left.model === right.model);
-}
-
-function authorLogin(value) {
-  if (typeof value !== "string") return null;
-  const login = value.trim().replace(/^@/, "").toLowerCase();
-  return validLogin(login) ? login : null;
-}
-
-function normalizeAuthors(value) {
-  if (!Array.isArray(value) || !value.length || value.length > AUTHORS_MAX) return null;
-  const list = [];
-  for (const item of value) {
-    const login = authorLogin(item);
-    if (!login) return null;
-    if (!list.includes(login)) list.push(login);
-  }
-  return list.some(login => login !== AGENT_AUTHOR) ? Object.freeze(list) : null;
-}
-
-function validateAuthors(value) {
-  const authors = normalizeAuthors(value);
-  if (!authors) throw Object.assign(new Error(INVALID_AUTHORS), { code: "INVALID_ARGUMENT" });
-  return authors;
-}
-
-function authorsFor(operator, agent = null) {
-  if (!validLogin(operator) || operator === AGENT_AUTHOR) throw Object.assign(new Error("The operator must be a member's login."), { code: "INVALID_ARGUMENT" });
-  return Object.freeze(normalizeAgent(agent) ? [AGENT_AUTHOR, operator] : [operator]);
-}
-
-function authorsOf(authors, owner = "") {
-  const known = normalizeAuthors(authors);
-  if (known) return known;
-  return validLogin(owner) && owner !== AGENT_AUTHOR ? Object.freeze([owner]) : Object.freeze([]);
-}
-
-const agentAuthored = authors => Array.isArray(authors) && authors.includes(AGENT_AUTHOR);
-const memberAuthors = authors => (Array.isArray(authors) ? authors.filter(login => login !== AGENT_AUTHOR && validLogin(login)) : []);
-
-function agentTags(agent, operators = "") {
-  const known = normalizeAgent(agent);
-  if (!known && !agentAuthored(operators)) return [];
-  const tags = [...(known ? [{ kind: "model", text: `@${known.harness}/${known.model}` }] : []), { kind: "agent", text: "@Agent" }];
-  const people = Array.isArray(operators) ? memberAuthors(operators) : typeof operators === "string" && operators && validLogin(operators) && operators !== AGENT_AUTHOR ? [operators] : [];
-  for (const login of people) tags.push({ kind: "operator", text: `@${login}`, login });
-  return tags;
-}
-
-function agentLine(agent, operators = "") {
-  return agentTags(agent, operators).map(tag => tag.text).join(" ");
-}
-
-module.exports = { AGENT_AUTHOR, AGENT_TEXT_MAX, INVALID_AGENT, INVALID_AUTHORS, normalizeAgent, validateAgent, agentLabel, sameAgent, normalizeAuthors, validateAuthors, authorsFor, authorsOf, agentAuthored, memberAuthors, agentTags, agentLine };
 
 },
 "orbit-core/collab/person-style.js": (module, exports) => {
@@ -4445,7 +6183,7 @@ module.exports = {
 module.exports = "@keyframes orbit-reveal-fade {\n  0%, 35% { background-color: color-mix(in srgb, var(--interactive-accent) 26%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--interactive-accent) 45%, transparent); }\n  100% { background-color: transparent; box-shadow: 0 0 0 2px transparent; }\n}\n.orbit-reveal-flash { animation: orbit-reveal-fade var(--orbit-reveal-ms, 1800ms) ease-out forwards; border-radius: var(--radius-s, 4px); }\n.cm-line.orbit-reveal-flash { border-radius: 0; }\n@keyframes orbit-change-fade {\n  0%, 40% { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .26); }\n  100% { background-color: transparent; }\n}\n.orbit-change-flash { animation: orbit-change-fade var(--orbit-reveal-ms, 6000ms) ease-out forwards; border-radius: 3px; }\n.cm-line.orbit-change-flash { border-radius: 0; box-shadow: inset 2px 0 0 rgba(var(--color-green-rgb, 8, 185, 78), .7); }\n.orbit-change-flash.is-word { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .34); animation-name: orbit-change-word; }\n@keyframes orbit-change-word {\n  0%, 50% { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .4); }\n  100% { background-color: transparent; }\n}\n@media (prefers-reduced-motion: reduce) {\n  .orbit-change-flash, .orbit-change-flash.is-word { animation: none; background-color: rgba(var(--color-green-rgb, 8, 185, 78), .22); }\n  .orbit-reveal-flash { animation: none; background-color: color-mix(in srgb, var(--interactive-accent) 20%, transparent); outline: 2px solid var(--interactive-accent); outline-offset: 1px; }\n  .cm-line.orbit-reveal-flash { outline: none; }\n}\n";
 },
 "orbit-core/styles/split-explorer.css": (module, exports) => {
-module.exports = ".split-explorer-label {\n  display: flex;\n  flex: 0 0 auto;\n  align-items: center;\n  gap: var(--size-4-1);\n  margin: 0 var(--size-4-2);\n  padding: var(--size-4-1) var(--size-4-2);\n  border-radius: var(--orbit-ui-radius-s, var(--radius-s));\n  color: var(--text-muted);\n  font-size: var(--font-ui-smaller);\n  font-weight: var(--font-semibold);\n  letter-spacing: 0.04em;\n  text-transform: uppercase;\n  user-select: none;\n}\n\n.split-explorer-label > * {\n  pointer-events: none;\n}\n\n.split-explorer-label-icon {\n  display: flex;\n  --icon-size: var(--icon-xs);\n  --icon-stroke: var(--icon-xs-stroke-width);\n}\n\n.split-explorer-label.is-drop-target {\n  background-color: var(--interactive-accent);\n  color: var(--text-on-accent);\n}\n\n.split-explorer-empty {\n  display: none;\n  flex: 0 0 auto;\n  padding: var(--size-4-2) var(--size-4-4);\n  color: var(--text-faint);\n  font-size: var(--font-ui-smaller);\n  line-height: var(--line-height-tight);\n}\n\n.split-explorer-is-empty > .split-explorer-empty {\n  display: block;\n}\n\n.split-explorer-unavailable {\n  padding: var(--size-4-4);\n  color: var(--text-muted);\n  font-size: var(--font-ui-small);\n}\n\n.split-explorer-rules {\n  flex-direction: column;\n  align-items: stretch;\n  gap: var(--size-4-2);\n}\n\n.split-explorer-rules .setting-item-control {\n  width: 100%;\n  flex-wrap: wrap;\n  justify-content: flex-start;\n}\n\n.split-explorer-rules textarea {\n  flex: 1 1 100%;\n  width: 100%;\n  min-height: 10em;\n  font-family: var(--font-monospace);\n  font-size: var(--font-ui-small);\n  white-space: pre;\n  overflow-x: auto;\n}\n\n.split-explorer-status {\n  width: 100%;\n  max-width: var(--setting-group-max-width);\n  margin: 0 auto var(--size-4-6);\n  padding: var(--size-4-3) var(--size-4-4);\n  border: var(--border-width) solid var(--background-modifier-border);\n  border-radius: var(--radius-l);\n  background-color: var(--background-secondary);\n}\n\n.split-explorer-status-head {\n  display: flex;\n  align-items: center;\n  gap: var(--size-4-2);\n  font-weight: var(--font-semibold);\n}\n\n.split-explorer-status-dot {\n  flex: none;\n  width: var(--size-4-2);\n  height: var(--size-4-2);\n  border-radius: 50%;\n  background-color: var(--text-faint);\n}\n\n.split-explorer-status-dot.is-on {\n  background-color: var(--color-green);\n}\n\n.split-explorer-stats {\n  display: flex;\n  flex-wrap: wrap;\n  gap: var(--size-4-2);\n  margin-top: var(--size-4-3);\n}\n\n.split-explorer-stat {\n  flex: 1 1 0;\n  min-width: 8em;\n  padding: var(--size-4-2) var(--size-4-3);\n  border-radius: var(--radius-m);\n  background-color: var(--background-primary);\n}\n\n.split-explorer-stat-value {\n  font-size: var(--font-ui-large);\n  font-weight: var(--font-semibold);\n  font-variant-numeric: tabular-nums;\n  line-height: var(--line-height-tight);\n}\n\n.split-explorer-stat-label,\n.split-explorer-small,\n.split-explorer-default {\n  color: var(--text-muted);\n  font-size: var(--font-ui-smaller);\n  line-height: var(--line-height-tight);\n}\n\n.split-explorer-status > .split-explorer-small {\n  margin-top: var(--size-4-3);\n}\n\n.split-explorer-small,\n.split-explorer-default {\n  margin-top: var(--size-4-1);\n}\n\n.split-explorer-core .setting-items {\n  border: var(--border-width) solid color-mix(in srgb, var(--interactive-accent) 45%, var(--background-modifier-border));\n  background-color: color-mix(in srgb, var(--interactive-accent) 4%, var(--setting-items-background));\n}\n\n.split-explorer-core .setting-item:not(.setting-item-heading) .setting-item-name {\n  font-size: calc(var(--font-ui-medium) * 1.1);\n  font-weight: var(--font-bold);\n}\n\n.split-explorer-core .setting-item:not(.setting-item-heading) .setting-item-description {\n  color: var(--text-normal);\n  font-size: var(--font-ui-small);\n  line-height: var(--line-height-normal);\n}\n\n.split-explorer-recent .setting-group,\n.split-explorer-recent + .setting-group {\n  margin-top: var(--size-4-6);\n}\n\n.split-explorer-footer {\n  width: 100%;\n  max-width: var(--setting-group-max-width);\n  margin: var(--size-4-6) auto 0;\n  border-top: var(--border-width) solid var(--background-modifier-border);\n}\n\n.split-explorer-footer .setting-item {\n  margin: 0;\n  padding: var(--size-4-3) var(--size-4-1) 0;\n  border: none;\n  background-color: transparent;\n}\n\n.split-explorer-footer .setting-item-name {\n  color: var(--text-muted);\n  font-size: var(--font-ui-small);\n}\n\n.split-explorer-text .setting-item-info {\n  width: 100%;\n}\n\n.split-explorer-text .setting-item-control:empty,\n.split-explorer-text .setting-item-name:empty {\n  display: none;\n}\n\n.split-explorer-help {\n  margin-top: var(--size-4-2);\n}\n\n.split-explorer-help summary {\n  cursor: pointer;\n  color: var(--text-accent);\n}\n\n.split-explorer-help table {\n  width: 100%;\n  margin-top: var(--size-4-2);\n  border-collapse: collapse;\n}\n\n.split-explorer-help td {\n  padding: var(--size-2-2) var(--size-4-2) var(--size-2-2) 0;\n  border-top: 1px solid var(--background-modifier-border);\n  vertical-align: top;\n}\n\n.split-explorer-help td:first-child {\n  white-space: nowrap;\n}\n\n.split-explorer-help code {\n  font-family: var(--font-monospace);\n  white-space: pre-wrap;\n}\n\n.split-explorer-rule-status {\n  flex: 1 1 auto;\n  text-align: start;\n  color: var(--text-muted);\n  font-size: var(--font-ui-smaller);\n}\n\n.split-explorer-warning {\n  color: var(--text-error);\n}\n\n.split-explorer-check-result {\n  margin-top: var(--size-4-1);\n  color: var(--text-normal);\n}\n\n.split-explorer-check-result:empty {\n  display: none;\n}\n\n.split-explorer-entry .setting-item-control {\n  flex-shrink: 0;\n}\n\n.split-explorer-history-modal {\n  width: min(760px, 90vw);\n}\n\n.split-explorer-history-list {\n  max-height: 60vh;\n  overflow-y: auto;\n}\n\n.split-explorer-notice-undo {\n  margin-inline-start: var(--size-4-2);\n  padding: 0 var(--size-4-2);\n  height: auto;\n  border-radius: var(--orbit-ui-radius-s, var(--radius-s));\n  font-size: var(--font-ui-small);\n}\n\n.split-explorer-row {\n  display: flex;\n  flex: 0 0 auto;\n  flex-wrap: nowrap;\n  align-items: center;\n  gap: var(--size-2-2);\n  min-width: 0;\n  overflow: hidden;\n  padding: var(--size-2-2) var(--size-4-2);\n}\n\n.split-explorer-row .split-explorer-switcher-wrap {\n  flex: 1 1 auto;\n  min-width: 0;\n  overflow: hidden;\n  display: flex;\n  align-items: center;\n  gap: 1px;\n  position: relative;\n}\n\n.split-explorer-row .split-explorer-switcher {\n  display: flex;\n  flex: 1 1 auto;\n  flex-wrap: nowrap;\n  align-items: center;\n  gap: 2px;\n  min-width: 0;\n  overflow-x: auto;\n  overflow-y: hidden;\n  scrollbar-width: none;\n}\n\n.split-explorer-row .split-explorer-switcher::-webkit-scrollbar {\n  display: none;\n}\n\n.split-explorer-row .split-explorer-switcher.has-overflow-left:not(.has-overflow-right) {\n  -webkit-mask-image: linear-gradient(to right, transparent, #000 12px);\n  mask-image: linear-gradient(to right, transparent, #000 12px);\n}\n\n.split-explorer-row .split-explorer-switcher.has-overflow-right:not(.has-overflow-left) {\n  -webkit-mask-image: linear-gradient(to left, transparent, #000 12px);\n  mask-image: linear-gradient(to left, transparent, #000 12px);\n}\n\n.split-explorer-row .split-explorer-switcher.has-overflow-left.has-overflow-right {\n  -webkit-mask-image: linear-gradient(to right, transparent, #000 12px, #000 calc(100% - 12px), transparent);\n  mask-image: linear-gradient(to right, transparent, #000 12px, #000 calc(100% - 12px), transparent);\n}\n\n.split-explorer-row .split-explorer-actions {\n  display: flex;\n  flex: 0 0 auto;\n  flex-wrap: nowrap;\n  align-items: center;\n  gap: 1px;\n  margin-inline-start: auto;\n  padding-inline-start: var(--size-2-2);\n  border-inline-start: var(--border-width) solid var(--background-modifier-border);\n}\n\n.split-explorer-row .clickable-icon {\n  flex: 0 0 auto;\n  width: 26px;\n  min-width: 26px;\n  height: 26px;\n  padding: 5px;\n  box-sizing: border-box;\n  --icon-size: var(--icon-s, 16px);\n  --icon-stroke: var(--icon-s-stroke-width, 1.75px);\n}\n\n.split-explorer-row .clickable-icon svg {\n  flex: 0 0 auto;\n  width: var(--icon-size, 16px);\n  height: var(--icon-size, 16px);\n}\n\n.split-explorer-row .split-explorer-action[data-count]:not([data-count=\"\"]),\n.split-explorer-row .split-explorer-review-button {\n  width: auto;\n  min-width: 26px;\n}\n\n.split-explorer-row .split-explorer-switcher-nav {\n  position: relative;\n  flex: 0 0 auto;\n  width: 22px;\n  min-width: 22px;\n  height: 26px;\n  padding: 3px;\n  color: var(--text-muted);\n  --icon-size: var(--icon-xs, 14px);\n}\n\n.split-explorer-row .split-explorer-switcher-nav > * {\n  pointer-events: none;\n}\n\n.split-explorer-row .split-explorer-switcher-nav.is-hidden {\n  display: none;\n}\n\n.split-explorer-row .split-explorer-switcher-nav.is-next[data-count]:not([data-count=\"\"])::after {\n  content: attr(data-count);\n  position: absolute;\n  top: 0;\n  inset-inline-end: 0;\n  min-width: 12px;\n  padding: 0 2px;\n  border-radius: 6px;\n  background-color: var(--background-modifier-border-hover);\n  color: var(--text-normal);\n  font-size: 9px;\n  line-height: 11px;\n  font-variant-numeric: tabular-nums;\n  text-align: center;\n  pointer-events: none;\n}\n\n.split-explorer-row .split-explorer-pane-mark {\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  color: var(--text-faint);\n  --icon-size: var(--icon-xs, 14px);\n  --icon-stroke: var(--icon-xs-stroke-width, 1.75px);\n}\n\n.split-explorer-pane > .nav-header > .nav-buttons-container {\n  display: none;\n}\n\n.split-explorer-pane-group > .workspace-tab-header-container {\n  display: none;\n}\n\n.split-explorer-switch {\n  position: relative;\n}\n\n.split-explorer-switch > * {\n  pointer-events: none;\n}\n\n.split-explorer-switch.is-active {\n  background-color: var(--background-modifier-active-hover);\n  color: var(--icon-color-active, var(--text-accent));\n}\n\n.split-explorer-switch.is-active::after {\n  content: \"\";\n  position: absolute;\n  inset-inline: 25%;\n  bottom: 0;\n  height: 2px;\n  border-radius: 1px;\n  background-color: var(--interactive-accent);\n}\n\n.split-explorer-switch.is-drop-target {\n  background-color: var(--interactive-accent);\n  color: var(--text-on-accent);\n}\n\n.split-explorer-mode-button.is-active {\n  background-color: var(--background-modifier-active-hover);\n  color: var(--icon-color-active, var(--text-accent));\n}\n\n.split-explorer-pane > .nav-header {\n  padding: 0;\n}\n\n.split-explorer-record,\n.split-explorer-audit {\n  --nav-item-color: var(--text-faint);\n}\n\n.split-explorer-record > .tree-item-self .tree-item-inner::after,\n.split-explorer-audit > .tree-item-self .tree-item-inner::after {\n  content: \"\u00b7\";\n  margin-inline-start: var(--size-2-2);\n  color: var(--text-faint);\n}\n\n.split-explorer-pane-folded {\n  flex: 0 0 var(--split-explorer-folded-height, 36px) !important;\n  height: var(--split-explorer-folded-height, 36px) !important;\n  min-height: var(--split-explorer-folded-height, 36px) !important;\n  max-height: var(--split-explorer-folded-height, 36px) !important;\n  overflow: hidden;\n}\n\n.split-explorer-pane-folded > .workspace-tab-container,\n.split-explorer-pane-folded .workspace-leaf,\n.split-explorer-pane-folded .workspace-leaf-content {\n  min-height: 0;\n}\n\n.split-explorer-pane-folded .nav-files-container,\n.split-explorer-pane-folded .split-explorer-empty,\n.split-explorer-pane-folded .nav-header {\n  display: none !important;\n}\n\n.split-explorer-pane-folded > .workspace-leaf-resize-handle,\n.workspace-tabs:has(+ .split-explorer-pane-folded) > .workspace-leaf-resize-handle {\n  display: none;\n}\n\n.split-explorer-pane-receiver {\n  flex-grow: var(--split-explorer-receiver-grow, 1) !important;\n}\n\n.workspace-leaf-resize-handle[data-action=\"resize-sections\"]:focus-visible {\n  outline: none;\n  background-color: var(--orbit-ui-focus-color);\n  border-color: var(--orbit-ui-focus-color);\n  box-shadow: var(--orbit-ui-focus-ring);\n}\n\n.split-explorer-pane-mark.is-active {\n  background-color: var(--background-modifier-active-hover);\n  color: var(--icon-color-active, var(--text-accent));\n}\n\nbody.split-explorer-unified .mod-left-split .split-explorer-unified-hidden {\n  display: none !important;\n}\n\nbody.split-explorer-unified .mod-left-split .split-explorer-unified-above > .workspace-leaf-resize-handle,\nbody.split-explorer-unified .mod-left-split .split-explorer-unified-hidden > .workspace-leaf-resize-handle,\nbody.split-explorer-unified .mod-left-split .workspace-tabs:has(+ .split-explorer-unified-hidden) > .workspace-leaf-resize-handle {\n  display: none;\n}\n\n.split-explorer-view-switch {\n  flex: 0 0 auto;\n}\n\n.split-explorer-view-switch.is-on .workspace-tab-header-inner-icon {\n  color: var(--icon-color-active, var(--text-accent));\n}\n\n.split-explorer-review-button {\n  position: relative;\n}\n\n.split-explorer-row .split-explorer-hidden {\n  display: none;\n}\n\n.split-explorer-review-button.is-empty:not(.is-active) {\n  opacity: 0.45;\n}\n\n.split-explorer-row .split-explorer-mode-button.is-disabled {\n  opacity: 0.35;\n  cursor: default;\n  background-color: transparent;\n}\n\n.split-explorer-review-button[data-count]:not([data-count=\"\"])::after {\n  content: attr(data-count);\n  position: absolute;\n  top: 0;\n  inset-inline-end: 0;\n  min-width: 12px;\n  padding: 0 2px;\n  border-radius: 6px;\n  background-color: var(--interactive-accent);\n  color: var(--text-on-accent);\n  font-size: 9px;\n  line-height: 12px;\n  font-variant-numeric: tabular-nums;\n  text-align: center;\n  pointer-events: none;\n}\n\n.split-explorer-reviewing > .nav-files-container,\n.split-explorer-reviewing > .nav-header {\n  display: none;\n}\n\n.split-explorer-review-list {\n  flex: 1 1 auto;\n  min-height: 0;\n  overflow-x: hidden;\n  overflow-y: auto;\n  padding: var(--size-4-1) var(--size-4-3) var(--size-4-6);\n}\n\n.split-explorer-review-list > .split-explorer-review-row {\n  align-items: center;\n  gap: var(--size-4-2);\n  padding-inline-start: var(--size-4-2);\n}\n\n.split-explorer-review-text {\n  display: flex;\n  flex: 1 1 auto;\n  flex-direction: column;\n  gap: 1px;\n  min-width: 0;\n}\n\n.split-explorer-review-text > * {\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.split-explorer-review-folder {\n  color: var(--text-faint);\n  font-size: var(--font-ui-smaller);\n}\n\n.split-explorer-review-row.is-active .split-explorer-review-folder {\n  color: var(--text-muted);\n}\n\n.split-explorer-review-steps {\n  display: flex;\n  flex: 0 0 auto;\n  align-items: center;\n  gap: 1px;\n}\n\n.split-explorer-review-step {\n  padding: var(--size-2-1) var(--size-2-2);\n  color: var(--text-faint);\n  --icon-size: var(--icon-xs);\n  --icon-stroke: var(--icon-xs-stroke-width);\n}\n\n.split-explorer-review-row:hover .split-explorer-review-step,\n.split-explorer-review-row.has-focus .split-explorer-review-step {\n  color: var(--icon-color);\n}\n\n.split-explorer-review-step:hover {\n  color: var(--icon-color-hover);\n}\n\n.split-explorer-review-step > * {\n  pointer-events: none;\n}\n\n.split-explorer-review-more {\n  height: 1px;\n}\n\n.split-explorer-label[hidden],\n.split-explorer-label-icon[hidden],\n.split-explorer-empty[hidden],\n.split-explorer-status-head[hidden],\n.split-explorer-stats[hidden],\n.split-explorer-row[hidden],\n.split-explorer-switcher-wrap[hidden],\n.split-explorer-switcher[hidden],\n.split-explorer-actions[hidden],\n.split-explorer-pane-mark[hidden],\n.split-explorer-review-text[hidden],\n.split-explorer-review-steps[hidden] {\n  display: none;\n}\n";
+module.exports = ".split-explorer-label {\n  display: flex;\n  flex: 0 0 auto;\n  align-items: center;\n  gap: var(--size-4-1);\n  margin: 0 var(--size-4-2);\n  padding: var(--size-4-1) var(--size-4-2);\n  border-radius: var(--orbit-ui-radius-s, var(--radius-s));\n  color: var(--text-muted);\n  font-size: var(--font-ui-smaller);\n  font-weight: var(--font-semibold);\n  letter-spacing: 0.04em;\n  text-transform: uppercase;\n  user-select: none;\n}\n\n.split-explorer-label > * {\n  pointer-events: none;\n}\n\n.split-explorer-label-icon {\n  display: flex;\n  --icon-size: var(--icon-xs);\n  --icon-stroke: var(--icon-xs-stroke-width);\n}\n\n.split-explorer-label.is-drop-target {\n  background-color: var(--interactive-accent);\n  color: var(--text-on-accent);\n}\n\n.split-explorer-empty {\n  display: none;\n  flex: 0 0 auto;\n  padding: var(--size-4-2) var(--size-4-4);\n  color: var(--text-faint);\n  font-size: var(--font-ui-smaller);\n  line-height: var(--line-height-tight);\n}\n\n.split-explorer-is-empty > .split-explorer-empty {\n  display: block;\n}\n\n.split-explorer-unavailable {\n  padding: var(--size-4-4);\n  color: var(--text-muted);\n  font-size: var(--font-ui-small);\n}\n\n.split-explorer-rules {\n  flex-direction: column;\n  align-items: stretch;\n  gap: var(--size-4-2);\n}\n\n.split-explorer-rules .setting-item-control {\n  width: 100%;\n  flex-wrap: wrap;\n  justify-content: flex-start;\n}\n\n.split-explorer-rules textarea {\n  flex: 1 1 100%;\n  width: 100%;\n  min-height: 10em;\n  font-family: var(--font-monospace);\n  font-size: var(--font-ui-small);\n  white-space: pre;\n  overflow-x: auto;\n}\n\n.split-explorer-status {\n  width: 100%;\n  max-width: var(--setting-group-max-width);\n  margin: 0 auto var(--size-4-6);\n  padding: var(--size-4-3) var(--size-4-4);\n  border: var(--border-width) solid var(--background-modifier-border);\n  border-radius: var(--radius-l);\n  background-color: var(--background-secondary);\n}\n\n.split-explorer-status-head {\n  display: flex;\n  align-items: center;\n  gap: var(--size-4-2);\n  font-weight: var(--font-semibold);\n}\n\n.split-explorer-status-dot {\n  flex: none;\n  width: var(--size-4-2);\n  height: var(--size-4-2);\n  border-radius: 50%;\n  background-color: var(--text-faint);\n}\n\n.split-explorer-status-dot.is-on {\n  background-color: var(--color-green);\n}\n\n.split-explorer-stats {\n  display: flex;\n  flex-wrap: wrap;\n  gap: var(--size-4-2);\n  margin-top: var(--size-4-3);\n}\n\n.split-explorer-stat {\n  flex: 1 1 0;\n  min-width: 8em;\n  padding: var(--size-4-2) var(--size-4-3);\n  border-radius: var(--radius-m);\n  background-color: var(--background-primary);\n}\n\n.split-explorer-stat-value {\n  font-size: var(--font-ui-large);\n  font-weight: var(--font-semibold);\n  font-variant-numeric: tabular-nums;\n  line-height: var(--line-height-tight);\n}\n\n.split-explorer-stat-label,\n.split-explorer-small,\n.split-explorer-default {\n  color: var(--text-muted);\n  font-size: var(--font-ui-smaller);\n  line-height: var(--line-height-tight);\n}\n\n.split-explorer-status > .split-explorer-small {\n  margin-top: var(--size-4-3);\n}\n\n.split-explorer-small,\n.split-explorer-default {\n  margin-top: var(--size-4-1);\n}\n\n.split-explorer-core .setting-items {\n  border: var(--border-width) solid color-mix(in srgb, var(--interactive-accent) 45%, var(--background-modifier-border));\n  background-color: color-mix(in srgb, var(--interactive-accent) 4%, var(--setting-items-background));\n}\n\n.split-explorer-core .setting-item:not(.setting-item-heading) .setting-item-name {\n  font-size: calc(var(--font-ui-medium) * 1.1);\n  font-weight: var(--font-bold);\n}\n\n.split-explorer-core .setting-item:not(.setting-item-heading) .setting-item-description {\n  color: var(--text-normal);\n  font-size: var(--font-ui-small);\n  line-height: var(--line-height-normal);\n}\n\n.split-explorer-recent .setting-group,\n.split-explorer-recent + .setting-group {\n  margin-top: var(--size-4-6);\n}\n\n.split-explorer-footer {\n  width: 100%;\n  max-width: var(--setting-group-max-width);\n  margin: var(--size-4-6) auto 0;\n  border-top: var(--border-width) solid var(--background-modifier-border);\n}\n\n.split-explorer-footer .setting-item {\n  margin: 0;\n  padding: var(--size-4-3) var(--size-4-1) 0;\n  border: none;\n  background-color: transparent;\n}\n\n.split-explorer-footer .setting-item-name {\n  color: var(--text-muted);\n  font-size: var(--font-ui-small);\n}\n\n.split-explorer-text .setting-item-info {\n  width: 100%;\n}\n\n.split-explorer-text .setting-item-control:empty,\n.split-explorer-text .setting-item-name:empty {\n  display: none;\n}\n\n.split-explorer-help {\n  margin-top: var(--size-4-2);\n}\n\n.split-explorer-help summary {\n  cursor: pointer;\n  color: var(--text-accent);\n}\n\n.split-explorer-help table {\n  width: 100%;\n  margin-top: var(--size-4-2);\n  border-collapse: collapse;\n}\n\n.split-explorer-help td {\n  padding: var(--size-2-2) var(--size-4-2) var(--size-2-2) 0;\n  border-top: 1px solid var(--background-modifier-border);\n  vertical-align: top;\n}\n\n.split-explorer-help td:first-child {\n  white-space: nowrap;\n}\n\n.split-explorer-help code {\n  font-family: var(--font-monospace);\n  white-space: pre-wrap;\n}\n\n.split-explorer-rule-status {\n  flex: 1 1 auto;\n  text-align: start;\n  color: var(--text-muted);\n  font-size: var(--font-ui-smaller);\n}\n\n.split-explorer-warning {\n  color: var(--text-error);\n}\n\n.split-explorer-check-result {\n  margin-top: var(--size-4-1);\n  color: var(--text-normal);\n}\n\n.split-explorer-check-result:empty {\n  display: none;\n}\n\n.split-explorer-entry .setting-item-control {\n  flex-shrink: 0;\n}\n\n.split-explorer-history-modal {\n  width: min(760px, 90vw);\n}\n\n.split-explorer-history-list {\n  max-height: 60vh;\n  overflow-y: auto;\n}\n\n.split-explorer-notice-undo {\n  margin-inline-start: var(--size-4-2);\n  padding: 0 var(--size-4-2);\n  height: auto;\n  border-radius: var(--orbit-ui-radius-s, var(--radius-s));\n  font-size: var(--font-ui-small);\n}\n\n.split-explorer-row {\n  display: flex;\n  flex: 0 0 auto;\n  flex-wrap: nowrap;\n  align-items: center;\n  gap: var(--size-2-2);\n  min-width: 0;\n  overflow: hidden;\n  padding: var(--size-2-2) var(--size-4-2);\n}\n\n.split-explorer-row .split-explorer-switcher-wrap {\n  flex: 1 1 auto;\n  min-width: 0;\n  margin-inline-start: calc(-1 * var(--size-4-2));\n  padding-inline-start: var(--size-4-2);\n  overflow: hidden;\n  display: flex;\n  align-items: center;\n  gap: 1px;\n  position: relative;\n}\n\n.split-explorer-row .split-explorer-switcher {\n  display: flex;\n  flex: 1 1 auto;\n  flex-wrap: nowrap;\n  align-items: center;\n  gap: 2px;\n  min-width: 0;\n  overflow-x: auto;\n  overflow-y: hidden;\n  scrollbar-width: none;\n}\n\n.split-explorer-row .split-explorer-switcher::-webkit-scrollbar {\n  display: none;\n}\n\n.split-explorer-row .split-explorer-switcher.has-overflow-left:not(.has-overflow-right) {\n  -webkit-mask-image: linear-gradient(to right, transparent, #000 12px);\n  mask-image: linear-gradient(to right, transparent, #000 12px);\n}\n\n.split-explorer-row .split-explorer-switcher.has-overflow-right:not(.has-overflow-left) {\n  -webkit-mask-image: linear-gradient(to left, transparent, #000 12px);\n  mask-image: linear-gradient(to left, transparent, #000 12px);\n}\n\n.split-explorer-row .split-explorer-switcher.has-overflow-left.has-overflow-right {\n  -webkit-mask-image: linear-gradient(to right, transparent, #000 12px, #000 calc(100% - 12px), transparent);\n  mask-image: linear-gradient(to right, transparent, #000 12px, #000 calc(100% - 12px), transparent);\n}\n\n.split-explorer-row .split-explorer-actions {\n  display: flex;\n  flex: 0 0 auto;\n  flex-wrap: nowrap;\n  align-items: center;\n  gap: 1px;\n  margin-inline-start: auto;\n  padding-inline-start: var(--size-2-2);\n  border-inline-start: var(--border-width) solid var(--background-modifier-border);\n}\n\n.split-explorer-row .clickable-icon {\n  flex: 0 0 auto;\n  width: 26px;\n  min-width: 26px;\n  height: 26px;\n  padding: 5px;\n  box-sizing: border-box;\n  --icon-size: var(--icon-s, 16px);\n  --icon-stroke: var(--icon-s-stroke-width, 1.75px);\n}\n\n.split-explorer-row .clickable-icon svg {\n  flex: 0 0 auto;\n  width: var(--icon-size, 16px);\n  height: var(--icon-size, 16px);\n}\n\n.split-explorer-row .split-explorer-action[data-count]:not([data-count=\"\"]),\n.split-explorer-row .split-explorer-review-button {\n  width: auto;\n  min-width: 26px;\n}\n\n.split-explorer-row .split-explorer-switcher-nav {\n  position: relative;\n  flex: 0 0 auto;\n  width: 22px;\n  min-width: 22px;\n  height: 26px;\n  padding: 3px;\n  color: var(--text-muted);\n  --icon-size: var(--icon-xs, 14px);\n}\n\n.split-explorer-row .split-explorer-switcher-nav > * {\n  pointer-events: none;\n}\n\n.split-explorer-row .split-explorer-switcher-nav.is-hidden {\n  display: none;\n}\n\n.split-explorer-row .split-explorer-switcher-nav.is-next[data-count]:not([data-count=\"\"])::after {\n  content: attr(data-count);\n  position: absolute;\n  top: 0;\n  inset-inline-end: 0;\n  min-width: 12px;\n  padding: 0 2px;\n  border-radius: 6px;\n  background-color: var(--background-modifier-border-hover);\n  color: var(--text-normal);\n  font-size: 9px;\n  line-height: 11px;\n  font-variant-numeric: tabular-nums;\n  text-align: center;\n  pointer-events: none;\n}\n\n.split-explorer-row .split-explorer-pane-mark {\n  position: relative;\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  color: var(--text-faint);\n  --icon-size: var(--icon-xs, 14px);\n  --icon-stroke: var(--icon-xs-stroke-width, 1.75px);\n  opacity: 0;\n  transition: opacity var(--orbit-ui-fast, 100ms) ease;\n}\n\n.split-explorer-row .split-explorer-pane-mark::after {\n  content: \"\";\n  position: absolute;\n  inset: 0 0 0 calc(-1 * var(--size-4-2));\n}\n\n.split-explorer-row .split-explorer-pane-mark:hover,\n.split-explorer-row .split-explorer-pane-mark:focus-visible,\n.split-explorer-row .split-explorer-pane-mark.is-active,\n.split-explorer-row .split-explorer-pane-mark[aria-expanded=\"false\"] {\n  opacity: 1;\n}\n\n@media (hover: none) {\n  .split-explorer-row .split-explorer-pane-mark { opacity: 1; }\n}\n\n@media (prefers-reduced-motion: reduce) {\n  .split-explorer-row .split-explorer-pane-mark { transition: none; }\n}\n\n.split-explorer-pane > .nav-header > .nav-buttons-container {\n  display: none;\n}\n\n.split-explorer-pane-group > .workspace-tab-header-container {\n  display: none;\n}\n\n.split-explorer-switch {\n  position: relative;\n}\n\n.split-explorer-switch > * {\n  pointer-events: none;\n}\n\n.split-explorer-switch.is-active {\n  background-color: var(--background-modifier-active-hover);\n  color: var(--icon-color-active, var(--text-accent));\n}\n\n.split-explorer-switch.is-active::after {\n  content: \"\";\n  position: absolute;\n  inset-inline: 25%;\n  bottom: 0;\n  height: 2px;\n  border-radius: 1px;\n  background-color: var(--interactive-accent);\n}\n\n.split-explorer-switch.is-drop-target {\n  background-color: var(--interactive-accent);\n  color: var(--text-on-accent);\n}\n\n.split-explorer-mode-button.is-active {\n  background-color: var(--background-modifier-active-hover);\n  color: var(--icon-color-active, var(--text-accent));\n}\n\n.split-explorer-pane > .nav-header {\n  padding: 0;\n}\n\n.split-explorer-record,\n.split-explorer-audit {\n  --nav-item-color: var(--text-faint);\n}\n\n.split-explorer-record > .tree-item-self .tree-item-inner::after,\n.split-explorer-audit > .tree-item-self .tree-item-inner::after {\n  content: \"\u00b7\";\n  margin-inline-start: var(--size-2-2);\n  color: var(--text-faint);\n}\n\n.split-explorer-pane-folded {\n  flex: 0 0 var(--split-explorer-folded-height, 36px) !important;\n  height: var(--split-explorer-folded-height, 36px) !important;\n  min-height: var(--split-explorer-folded-height, 36px) !important;\n  max-height: var(--split-explorer-folded-height, 36px) !important;\n  overflow: hidden;\n}\n\n.split-explorer-pane-folded > .workspace-tab-container,\n.split-explorer-pane-folded .workspace-leaf,\n.split-explorer-pane-folded .workspace-leaf-content {\n  min-height: 0;\n}\n\n.split-explorer-pane-folded .nav-files-container,\n.split-explorer-pane-folded .split-explorer-empty,\n.split-explorer-pane-folded .nav-header {\n  display: none !important;\n}\n\n.split-explorer-pane-folded > .workspace-leaf-resize-handle,\n.workspace-tabs:has(+ .split-explorer-pane-folded) > .workspace-leaf-resize-handle {\n  display: none;\n}\n\n.split-explorer-pane-receiver {\n  flex-grow: var(--split-explorer-receiver-grow, 1) !important;\n}\n\n.workspace-leaf-resize-handle[data-action=\"resize-sections\"]:focus-visible {\n  outline: none;\n  background-color: var(--orbit-ui-focus-color);\n  border-color: var(--orbit-ui-focus-color);\n  box-shadow: var(--orbit-ui-focus-ring);\n}\n\n.split-explorer-pane-mark.is-active {\n  background-color: var(--background-modifier-active-hover);\n  color: var(--icon-color-active, var(--text-accent));\n}\n\nbody.split-explorer-unified .mod-left-split .split-explorer-unified-hidden {\n  display: none !important;\n}\n\nbody.split-explorer-unified .mod-left-split .split-explorer-unified-above > .workspace-leaf-resize-handle,\nbody.split-explorer-unified .mod-left-split .split-explorer-unified-hidden > .workspace-leaf-resize-handle,\nbody.split-explorer-unified .mod-left-split .workspace-tabs:has(+ .split-explorer-unified-hidden) > .workspace-leaf-resize-handle {\n  display: none;\n}\n\n.split-explorer-view-switch {\n  flex: 0 0 auto;\n}\n\n.split-explorer-view-switch.is-on .workspace-tab-header-inner-icon {\n  color: var(--icon-color-active, var(--text-accent));\n}\n\n.split-explorer-review-button {\n  position: relative;\n}\n\n.split-explorer-row .split-explorer-hidden {\n  display: none;\n}\n\n.split-explorer-review-button.is-empty:not(.is-active) {\n  opacity: 0.45;\n}\n\n.split-explorer-row .split-explorer-mode-button.is-disabled {\n  opacity: 0.35;\n  cursor: default;\n  background-color: transparent;\n}\n\n.split-explorer-review-button[data-count]:not([data-count=\"\"])::after {\n  content: attr(data-count);\n  position: absolute;\n  top: 0;\n  inset-inline-end: 0;\n  min-width: 12px;\n  padding: 0 2px;\n  border-radius: 6px;\n  background-color: var(--interactive-accent);\n  color: var(--text-on-accent);\n  font-size: 9px;\n  line-height: 12px;\n  font-variant-numeric: tabular-nums;\n  text-align: center;\n  pointer-events: none;\n}\n\n.split-explorer-reviewing > .nav-files-container,\n.split-explorer-reviewing > .nav-header {\n  display: none;\n}\n\n.split-explorer-review-list {\n  flex: 1 1 auto;\n  min-height: 0;\n  overflow-x: hidden;\n  overflow-y: auto;\n  padding: var(--size-4-1) var(--size-4-3) var(--size-4-6);\n}\n\n.split-explorer-review-list > .split-explorer-review-row {\n  align-items: center;\n  gap: var(--size-4-2);\n  padding-inline-start: var(--size-4-2);\n}\n\n.split-explorer-review-text {\n  display: flex;\n  flex: 1 1 auto;\n  flex-direction: column;\n  gap: 1px;\n  min-width: 0;\n}\n\n.split-explorer-review-text > * {\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.split-explorer-review-folder {\n  color: var(--text-faint);\n  font-size: var(--font-ui-smaller);\n}\n\n.split-explorer-review-row.is-active .split-explorer-review-folder {\n  color: var(--text-muted);\n}\n\n.split-explorer-review-steps {\n  display: flex;\n  flex: 0 0 auto;\n  align-items: center;\n  gap: 1px;\n}\n\n.split-explorer-review-step {\n  padding: var(--size-2-1) var(--size-2-2);\n  color: var(--text-faint);\n  --icon-size: var(--icon-xs);\n  --icon-stroke: var(--icon-xs-stroke-width);\n}\n\n.split-explorer-review-row:hover .split-explorer-review-step,\n.split-explorer-review-row.has-focus .split-explorer-review-step {\n  color: var(--icon-color);\n}\n\n.split-explorer-review-step:hover {\n  color: var(--icon-color-hover);\n}\n\n.split-explorer-review-step > * {\n  pointer-events: none;\n}\n\n.split-explorer-review-more {\n  height: 1px;\n}\n\n.split-explorer-label[hidden],\n.split-explorer-label-icon[hidden],\n.split-explorer-empty[hidden],\n.split-explorer-status-head[hidden],\n.split-explorer-stats[hidden],\n.split-explorer-row[hidden],\n.split-explorer-switcher-wrap[hidden],\n.split-explorer-switcher[hidden],\n.split-explorer-actions[hidden],\n.split-explorer-pane-mark[hidden],\n.split-explorer-review-text[hidden],\n.split-explorer-review-steps[hidden] {\n  display: none;\n}\n";
 },
 "orbit-core/styles/timeline.css": (module, exports) => {
 module.exports = "body ol.orbit-ui-timeline {\n  --orbit-ui-entry-surface: var(--background-primary);\n  position: relative;\n  display: flex;\n  flex-direction: column;\n  gap: var(--orbit-ui-space-7, 16px);\n  min-width: 0;\n  margin: 0;\n  padding: 0;\n  list-style: none;\n}\n.workspace-split:is(.mod-left-split, .mod-right-split) ol.orbit-ui-timeline { --orbit-ui-entry-surface: var(--background-secondary); }\nol.orbit-ui-timeline::before {\n  content: \"\";\n  position: absolute;\n  inset-block: var(--orbit-ui-space-6, 12px);\n  inset-inline-start: calc(var(--orbit-ui-avatar) / 2 - .5px);\n  width: 1px;\n  background-color: var(--orbit-ui-border);\n  pointer-events: none;\n}\nol.orbit-ui-timeline > li.orbit-ui-entry {\n  position: relative;\n  display: grid;\n  grid-template-columns: var(--orbit-ui-avatar) minmax(0, 1fr);\n  column-gap: var(--orbit-ui-space-4, 8px);\n  align-items: start;\n  min-width: 0;\n  margin: 0;\n  padding: 0;\n  list-style: none;\n}\n.orbit-ui-entry-lead {\n  position: relative;\n  z-index: 1;\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  min-width: 0;\n  min-height: var(--orbit-ui-avatar-l, 24px);\n}\n.orbit-ui-entry-main { display: flex; flex-direction: column; gap: var(--orbit-ui-space-1, 2px); min-width: 0; }\n.orbit-ui-entry-head { display: flex; align-items: center; gap: var(--orbit-ui-space-3, 6px); min-width: 0; min-height: var(--orbit-ui-avatar-l, 24px); }\n.orbit-ui-entry-name {\n  flex: 0 1 auto;\n  min-width: 0;\n  overflow: hidden;\n  color: var(--text-normal);\n  font: var(--orbit-ui-weight-strong, 600) var(--orbit-ui-text-m, 13px) / 1.3 var(--font-interface);\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.orbit-ui-entry-name:empty { display: none; }\n.orbit-ui-meta.orbit-ui-entry-meta { flex: 0 1 auto; flex-wrap: nowrap; min-width: 0; overflow: hidden; white-space: nowrap; }\n.orbit-ui-entry-actions { display: inline-flex; flex: none; align-items: center; gap: var(--orbit-ui-space-1, 2px); margin-inline-start: auto; }\nbody li.orbit-ui-entry:is(:hover, :focus-within) .orbit-ui-entry-actions > .orbit-ui-action-bar[data-reveal=\"hover\"] { opacity: 1; }\n.orbit-ui-entry-body { min-width: 0; }\n.orbit-ui-entry-text { white-space: pre-wrap; }\nol.orbit-ui-timeline > li.orbit-ui-entry > .orbit-ui-mark-failed { grid-column: 2; padding-block-start: var(--orbit-ui-space-1, 2px); }\n.orbit-ui-entry-body > .orbit-ui-diff { margin-block: var(--orbit-ui-space-2, 4px); border: var(--orbit-ui-hairline); border-radius: var(--orbit-ui-radius-s); overflow: hidden; }\nol.orbit-ui-timeline > li.orbit-ui-entry.is-event { align-items: center; }\nol.orbit-ui-timeline > li.orbit-ui-entry.is-event > .orbit-ui-entry-lead { min-height: var(--orbit-ui-icon-m, 16px); }\nol.orbit-ui-timeline > li.orbit-ui-entry.is-event > .orbit-ui-entry-lead > * {\n  border-radius: 50%;\n  background-color: var(--orbit-ui-entry-surface);\n  box-shadow: 0 0 0 3px var(--orbit-ui-entry-surface);\n}\nli.orbit-ui-entry.is-event .orbit-ui-entry-head { min-height: var(--orbit-ui-icon-m, 16px); }\nli.orbit-ui-entry.is-event .orbit-ui-entry-name { color: var(--text-muted); font-weight: normal; font-size: var(--orbit-ui-text-s, 12px); white-space: normal; }\nli.orbit-ui-entry.is-event .orbit-ui-entry-body { color: var(--text-muted); font-size: var(--orbit-ui-text-s, 12px); }\n.orbit-ui-composer { display: flex; flex-direction: column; gap: var(--orbit-ui-space-3, 6px); min-width: 0; }\n.orbit-ui-composer-foot { display: flex; align-items: center; gap: var(--orbit-ui-space-4, 8px); min-width: 0; min-height: var(--orbit-ui-control); }\n.orbit-ui-composer-lead { display: inline-flex; flex: none; align-items: center; }\n.orbit-ui-composer-note { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--text-muted); font-size: var(--orbit-ui-text-s, 12px); text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-composer-spacer { flex: 1 1 auto; }\n.orbit-ui-composer-foot > .orbit-ui-btn-group, body .orbit-ui-composer-foot > button.orbit-ui-btn { flex: none; }\n:is(.orbit-ui-entry-lead, .orbit-ui-entry-main, .orbit-ui-entry-head, .orbit-ui-entry-actions, .orbit-ui-entry-body, .orbit-ui-composer, .orbit-ui-composer-foot, .orbit-ui-composer-lead)[hidden], .orbit-ui-meta.orbit-ui-entry-meta[hidden], ol.orbit-ui-timeline[hidden], ol.orbit-ui-timeline > li.orbit-ui-entry[hidden] { display: none; }\n";
@@ -4478,10 +6216,10 @@ module.exports = "body {\n  --orbit-ui-widget-min: 164px;\n  --orbit-ui-widget-r
 module.exports = ".orbit-ui-card-lead { display: inline-flex; flex: none; align-items: center; min-height: 20px; }\n.orbit-ui-card.mod-compact { padding: calc(var(--orbit-ui-space-4) - 1px); }\n.orbit-ui-card.mod-compact > .orbit-ui-card-header { gap: var(--orbit-ui-space-4); }\n.orbit-ui-card.mod-compact .orbit-ui-card-title { font-size: var(--orbit-ui-text-m); }\n.orbit-ui-card.mod-compact > .orbit-ui-card-body { margin-top: var(--orbit-ui-space-2); }\n.orbit-ui-card.is-toned[data-tone=\"accent\"] { --orbit-ui-card-bar: var(--interactive-accent); }\n.orbit-ui-card.is-toned[data-tone=\"gray\"] { --orbit-ui-card-bar: var(--text-faint); }\n.orbit-ui-card.is-toned[data-tone=\"blue\"] { --orbit-ui-card-bar: rgb(var(--color-blue-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"cyan\"] { --orbit-ui-card-bar: rgb(var(--color-cyan-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"green\"] { --orbit-ui-card-bar: rgb(var(--color-green-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"yellow\"] { --orbit-ui-card-bar: rgb(var(--color-yellow-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"orange\"] { --orbit-ui-card-bar: rgb(var(--color-orange-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"red\"] { --orbit-ui-card-bar: rgb(var(--color-red-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"purple\"] { --orbit-ui-card-bar: rgb(var(--color-purple-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"pink\"] { --orbit-ui-card-bar: rgb(var(--color-pink-rgb)); }\n.orbit-ui-card.is-toned[data-tone]::before {\n  content: \"\"; position: absolute; inset-block: var(--orbit-ui-space-5); inset-inline-start: -1px; width: 3px;\n  border-radius: 0 3px 3px 0; background-color: var(--orbit-ui-card-bar);\n}\n.orbit-ui-card.is-action { cursor: pointer; }\n.orbit-ui-card.is-action:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; }\n\n.modal.orbit-ui-modal .orbit-ui-dialog-title {\n  margin: 0; color: var(--text-normal); font: var(--orbit-ui-weight-title) var(--orbit-ui-text-2xl) / 1.3 var(--font-interface);\n  letter-spacing: -.01em; overflow-wrap: anywhere;\n}\n.modal.orbit-ui-modal.mod-narrow .orbit-ui-dialog-title { font-size: var(--orbit-ui-text-xl); }\n.modal.orbit-ui-modal .orbit-ui-dialog-lead { margin: 0; color: var(--text-muted); font-size: var(--orbit-ui-text-m); line-height: 1.5; }\n.orbit-ui-dialog-body { display: flex; flex-direction: column; min-width: 0; }\n.orbit-ui-dialog-status { margin-top: var(--orbit-ui-space-7); }\n.orbit-ui-dialog-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--orbit-ui-space-4); min-width: 0; }\n\n.orbit-ui-props > [hidden] { display: none; }\n.orbit-ui-field > .orbit-ui-field-help.is-error { color: var(--text-error); }\n.orbit-ui-field [aria-invalid=\"true\"]:not(:focus) { border-color: rgba(var(--color-red-rgb), .6); }\n.orbit-ui-form-grid.mod-columns { grid-template-columns: repeat(var(--orbit-ui-form-columns), minmax(0, 1fr)); }\n\n.orbit-ui-section-note {\n  min-width: 0; overflow: hidden; color: var(--text-muted); font: 400 var(--orbit-ui-meta-size) / 1.3 var(--font-interface);\n  text-overflow: ellipsis; white-space: nowrap;\n}\n.orbit-ui-section-body { min-width: 0; }\ndetails.orbit-ui-section.is-unfolding[open] > .orbit-ui-section-body { animation: orbit-ui-unfold var(--orbit-ui-fast) var(--orbit-ui-ease); }\n@keyframes orbit-ui-unfold { from { opacity: 0; transform: translateY(-4px); } }\n\n.orbit-ui-meta > .has-sep::after { content: \"\\2060\u00b7\"; margin-inline-start: var(--orbit-ui-space-4); color: var(--text-faint); font-style: normal; font-weight: 400; }\n.orbit-ui-meta > .has-sep.is-box { position: relative; margin-inline-end: calc(var(--orbit-ui-space-4) + var(--orbit-ui-meta-size) * .3); }\n.orbit-ui-meta > .has-sep.is-box::after {\n  position: absolute; top: 50%; inset-inline-start: 100%; transform: translateY(-50%);\n  font: 400 var(--orbit-ui-meta-size) / 1 var(--font-interface); letter-spacing: normal;\n}\n\n.orbit-ui-clamped { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }\n.orbit-ui-clamped > .orbit-ui-clamp { align-self: stretch; min-width: 0; }\n.orbit-ui-clamp.mod-lines { --orbit-ui-clamp-height: calc(var(--orbit-ui-clamp-lines) * 1lh); }\n.orbit-ui-clamp-ruler {\n  position: absolute; top: 0; inset-inline-start: 0; width: 0; height: var(--orbit-ui-clamp-height, 13.5em);\n  visibility: hidden; pointer-events: none;\n}\n\n.orbit-ui-list-wrap { display: flex; flex-direction: column; min-width: 0; }\n.orbit-ui-list-wrap > .orbit-ui-list-empty { padding-inline: 0; }\n.orbit-ui-list-error { margin: var(--orbit-ui-space-2) 0 0; color: var(--text-error); font-size: var(--orbit-ui-text-s); line-height: 1.4; }\n.orbit-ui-list-trail { display: inline-flex; flex: none; align-items: center; gap: var(--orbit-ui-space-1); }\n.orbit-ui-list .orbit-ui-list-grip:not(.is-placeholder) { touch-action: none; }\n.orbit-ui-list.is-sorting { cursor: grabbing; -webkit-user-select: none; user-select: none; }\n.orbit-ui-list > .orbit-ui-list-row.is-lifted {\n  position: relative; z-index: var(--orbit-ui-z-float); background-color: var(--orbit-ui-surface); box-shadow: var(--orbit-ui-elevation-2);\n  cursor: grabbing; will-change: transform;\n}\n.orbit-ui-list > .orbit-ui-drop-line { top: 0; will-change: transform; }\n.orbit-ui-list > .orbit-ui-drop-line[hidden] { display: none; }\n\n.orbit-ui-pane-bar { display: flex; flex: none; align-items: center; gap: var(--orbit-ui-space-2); min-width: 0; }\nbody .orbit-ui-pane-bar > button.orbit-ui-pane-header {\n  flex: 1 1 auto; justify-content: flex-start; width: auto; height: auto; min-width: 0; margin: 0;\n  padding: var(--orbit-ui-space-2) var(--orbit-ui-space-4) var(--orbit-ui-space-2) 0; border: 0; border-radius: var(--orbit-ui-radius-s);\n  background-color: transparent; box-shadow: none; color: var(--text-muted); font: 600 var(--orbit-ui-text-s) / 1.3 var(--font-interface);\n  letter-spacing: .02em; text-align: start; cursor: pointer; transition: color var(--orbit-ui-feedback) ease;\n}\nbody .orbit-ui-pane-bar > button.orbit-ui-pane-header:hover { background-color: transparent; color: var(--text-normal); }\nbody .orbit-ui-pane-bar > button.orbit-ui-pane-header:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -2px; box-shadow: none; }\nbody .orbit-ui-pane-bar > button.orbit-ui-pane-header[aria-disabled=\"true\"] { cursor: default; opacity: .55; }\nbody .orbit-ui-pane-bar > button.orbit-ui-pane-header[aria-disabled=\"true\"]:hover { color: var(--text-muted); }\n.orbit-ui-pane-header > .orbit-ui-pane-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-pane-actions { display: inline-flex; flex: none; align-items: center; gap: var(--orbit-ui-space-1); }\n.orbit-ui-pane-actions:empty { display: none; }\n.orbit-ui-panes > .orbit-ui-pane-divider:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -3px; }\n\n.orbit-ui-split { display: flex; min-width: 0; min-height: 0; height: 100%; }\n.orbit-ui-split-list { flex: none; width: var(--orbit-ui-split-width, 320px); min-width: 0; min-height: 0; overflow: auto; }\n.orbit-ui-split-detail { flex: 1 1 0; min-width: 0; min-height: 0; overflow: auto; }\n.orbit-ui-split-divider {\n  position: relative; z-index: var(--orbit-ui-z-sticky); flex: none; width: 9px; margin-inline: -4px; cursor: col-resize; touch-action: none;\n}\n.orbit-ui-split-divider::after {\n  content: \"\"; position: absolute; inset-block: 0; inset-inline-start: 4px; width: 1px; background-color: var(--orbit-ui-border);\n  transition: background-color var(--orbit-ui-feedback) ease;\n}\n.orbit-ui-split-divider:hover::after, .orbit-ui-split-divider.is-dragging::after { background-color: var(--interactive-accent); }\n.orbit-ui-split-divider:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -3px; }\n.orbit-ui-split.is-resizing { cursor: col-resize; -webkit-user-select: none; user-select: none; }\n.orbit-ui-split.is-resizing > :is(.orbit-ui-split-list, .orbit-ui-split-detail) { pointer-events: none; }\n.orbit-ui-split:not([data-mode=\"split\"]) > .orbit-ui-split-divider { display: none; }\n.orbit-ui-split[data-mode=\"list\"] > .orbit-ui-split-detail, .orbit-ui-split[data-mode=\"detail\"] > .orbit-ui-split-list { display: none; }\n.orbit-ui-split:is([data-mode=\"list\"], [data-mode=\"detail\"]) > :is(.orbit-ui-split-list, .orbit-ui-split-detail) { flex: 1 1 0; width: auto; }\n.orbit-ui-split.is-switching:is([data-mode=\"list\"], [data-mode=\"detail\"]) > :is(.orbit-ui-split-list, .orbit-ui-split-detail) {\n  animation: orbit-ui-crossfade var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\n@keyframes orbit-ui-crossfade { from { opacity: 0; } }\n\n:is(.orbit-ui-card-lead, .orbit-ui-dialog-body, .orbit-ui-dialog-actions, .orbit-ui-clamped, .orbit-ui-list-wrap, .orbit-ui-list-trail,\n  .orbit-ui-pane-bar, .orbit-ui-pane-actions, .orbit-ui-split)[hidden] { display: none; }\n\n@media (prefers-reduced-motion: reduce) {\n  details.orbit-ui-section.is-unfolding[open] > .orbit-ui-section-body,\n  .orbit-ui-split.is-switching:is([data-mode=\"list\"], [data-mode=\"detail\"]) > :is(.orbit-ui-split-list, .orbit-ui-split-detail) { animation: none; }\n  body .orbit-ui-pane-bar > button.orbit-ui-pane-header, .orbit-ui-split-divider::after { transition: none; }\n}\n";
 },
 "orbit-core/styles/collab-people.css": (module, exports) => {
-module.exports = ".orbit-person {\n  --orbit-person-hue: 215;\n  display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center;\n  width: 26px; height: 26px; min-width: 26px; padding: 0; border-radius: 50%;\n  border: 1px solid hsl(var(--orbit-person-hue) 45% 55% / 30%);\n  background: hsl(var(--orbit-person-hue) 55% 90%); color: hsl(var(--orbit-person-hue) 65% 24%);\n  box-shadow: none; font: 600 10px / 1 var(--font-interface); letter-spacing: .02em;\n  vertical-align: middle; user-select: none; text-decoration: none;\n}\n.theme-dark .orbit-person { background: hsl(var(--orbit-person-hue) 28% 26%); color: hsl(var(--orbit-person-hue) 65% 86%); }\nbutton.orbit-person { cursor: pointer; }\nbody button.orbit-person:hover { filter: brightness(1.08); box-shadow: 0 0 0 2px var(--background-modifier-border-hover); }\n.orbit-person:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 3px; }\n.orbit-person.is-selected { outline: 2px solid var(--interactive-accent); outline-offset: 3px; }\n.orbit-author-control { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-inline: 4px; }\n.orbit-author-chip { position: relative; display: inline-flex; align-items: center; }\n.orbit-author-remove {\n  display: inline-flex; align-items: center; justify-content: center;\n  width: 24px; height: 24px; min-width: 24px; padding: 0; margin-inline-start: -1px; border-radius: 50%; border: 1px solid transparent;\n  background: transparent; color: var(--text-faint); box-shadow: none; font: 600 14px / 1 var(--font-interface);\n  cursor: pointer; transition: color var(--orbit-ui-fast) ease;\n}\n.orbit-author-chip:hover .orbit-author-remove, .orbit-author-remove:focus-visible { color: var(--text-muted); }\n.orbit-author-remove:hover { color: var(--text-error); background: var(--background-modifier-hover); }\n.orbit-author-remove:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; }\n@media (prefers-reduced-motion: reduce) { .orbit-author-remove { transition: none; } }\n.orbit-author-control[hidden] { display: none !important; }\n.orbit-property-person .metadata-property-value > :not(.orbit-author-control) { display: none !important; }\n.orbit-property-person .metadata-property-value { min-height: 30px; }\n.orbit-mention .orbit-person-mention,\n.cm-content .orbit-mention-live {\n  display: inline; width: auto; height: auto; min-width: 0; padding: 0 6px;\n  border: 1px solid hsl(var(--orbit-person-hue) 45% 55% / 35%);\n  border-radius: 999px; vertical-align: baseline; line-height: inherit;\n  background: hsl(var(--orbit-person-hue) 60% 92%);\n  color: hsl(var(--orbit-person-hue) 65% 26%);\n  font: inherit; font-weight: 500; letter-spacing: normal;\n  white-space: normal; overflow-wrap: anywhere; box-decoration-break: clone; -webkit-box-decoration-break: clone;\n}\n.theme-dark .orbit-mention .orbit-person-mention,\n.theme-dark .cm-content .orbit-mention-live {\n  background: hsl(var(--orbit-person-hue) 30% 26%);\n  color: hsl(var(--orbit-person-hue) 70% 84%);\n}\n.orbit-mention .orbit-person-mention { user-select: text; }\n.cm-content .orbit-mention-pill { cursor: pointer; user-select: none; }\n.orbit-mention .orbit-person-mention:hover,\n.cm-content .orbit-mention-pill:hover { border-color: hsl(var(--orbit-person-hue) 55% 50% / 70%); filter: none; box-shadow: none; }\n.orbit-person-cjk { font-size: 12px; letter-spacing: 0; }\n.orbit-person:where(.orbit-person-large) { width: 40px; height: 40px; min-width: 40px; font-size: 15px; }\nbody .orbit-member-option { display: flex; align-items: center; gap: 10px; padding: 8px; }\n.orbit-member-option small { color: var(--text-muted); }\n\nbody .orbit-mention .orbit-person-mention.orbit-mention-all,\nbody .cm-content .orbit-mention-live.orbit-mention-all,\nbody .orbit-person.orbit-mention-all-avatar {\n  border-color: hsla(var(--interactive-accent-hsl), .45);\n  background: hsla(var(--interactive-accent-hsl), .15);\n  color: var(--text-accent);\n}\nbody .orbit-mention .orbit-person-mention.orbit-mention-all:hover,\nbody .cm-content .orbit-mention-pill.orbit-mention-all:hover { border-color: var(--interactive-accent); }\nbody .orbit-mention-all-avatar svg { width: 14px; height: 14px; }\nbody .orbit-ui-entry-lead > .orbit-person { width: var(--orbit-ui-avatar-l, 24px); height: var(--orbit-ui-avatar-l, 24px); min-width: var(--orbit-ui-avatar-l, 24px); font-size: calc(var(--orbit-ui-avatar-l, 24px) * .4); }\nbody .orbit-ui-entry-lead > .orbit-person.orbit-person-cjk { font-size: calc(var(--orbit-ui-avatar-l, 24px) * .44); }\nbody .orbit-ui-composer-lead > .orbit-person { width: var(--orbit-ui-avatar-m, 20px); height: var(--orbit-ui-avatar-m, 20px); min-width: var(--orbit-ui-avatar-m, 20px); font-size: calc(var(--orbit-ui-avatar-m, 20px) * .4); }\nbody .orbit-ui-composer-lead > .orbit-person.orbit-person-cjk { font-size: calc(var(--orbit-ui-avatar-m, 20px) * .475); }\nbody :is(.orbit-person, .orbit-author-chip, .orbit-author-remove, .orbit-mention .orbit-person-mention, .cm-content .orbit-mention-live, .orbit-member-option)[hidden] { display: none; }\n";
+module.exports = ".orbit-person {\n  --orbit-person-hue: 215;\n  display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center;\n  width: 26px; height: 26px; min-width: 26px; padding: 0; border-radius: 50%;\n  border: 1px solid hsl(var(--orbit-person-hue) 45% 55% / 30%);\n  background: hsl(var(--orbit-person-hue) 55% 90%); color: hsl(var(--orbit-person-hue) 65% 24%);\n  box-shadow: none; font: 600 10px / 1 var(--font-interface); letter-spacing: .02em;\n  vertical-align: middle; user-select: none; text-decoration: none;\n}\n.theme-dark .orbit-person { background: hsl(var(--orbit-person-hue) 28% 26%); color: hsl(var(--orbit-person-hue) 65% 86%); }\nbutton.orbit-person { cursor: pointer; }\nbody button.orbit-person:hover { filter: brightness(1.08); box-shadow: 0 0 0 2px var(--background-modifier-border-hover); }\n.orbit-person:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 3px; }\n.orbit-person.is-selected { outline: 2px solid var(--interactive-accent); outline-offset: 3px; }\n.orbit-author-control { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-inline: 4px; padding-block: 2px; }\n.orbit-author-chip { position: relative; display: inline-flex; align-items: center; }\n.orbit-author-chip.is-removable { margin-inline-end: 4px; }\nbody button.orbit-author-remove {\n  position: absolute; top: 50%; inset-inline-start: 14px; z-index: 1; display: block;\n  width: 24px; height: 24px; min-width: 24px; margin: -12px 0 0; padding: 0; border: 0; border-radius: 50%;\n  background: transparent; box-shadow: none; color: var(--text-muted); cursor: pointer;\n  opacity: 0; pointer-events: none; transition: opacity var(--orbit-ui-fast) ease;\n}\nbody button.orbit-author-remove::before {\n  content: \"\"; position: absolute; inset: 5px; border-radius: 50%;\n  background: var(--background-primary); box-shadow: 0 0 0 1px var(--background-modifier-border-hover);\n}\nbody button.orbit-author-remove > svg { position: absolute; inset: 7px; width: 10px; height: 10px; stroke-width: 2.5px; }\nbody .orbit-author-chip:hover > button.orbit-author-remove, body button.orbit-author-remove:focus-visible { opacity: 1; pointer-events: auto; }\nbody button.orbit-author-remove:hover { color: var(--text-normal); background: transparent; box-shadow: none; }\nbody button.orbit-author-remove:hover::before { box-shadow: 0 0 0 1px var(--background-modifier-border-focus); }\nbody button.orbit-author-remove:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -3px; box-shadow: none; }\n@media (hover: none) { body button.orbit-author-remove { opacity: 1; pointer-events: auto; } }\n@media (prefers-reduced-motion: reduce) { body button.orbit-author-remove { transition: none; } }\nbody button.orbit-person-add, body.theme-dark button.orbit-person-add {\n  border: 1px dashed var(--background-modifier-border-hover); background: transparent; box-shadow: none;\n  color: var(--text-muted); font-size: 15px; font-weight: 400;\n}\nbody button.orbit-person-add:hover { border-style: solid; border-color: var(--background-modifier-border-focus); background: var(--background-modifier-hover); color: var(--text-normal); box-shadow: none; filter: none; }\nbody .orbit-author-chip + button.orbit-person-add { margin-inline-start: 8px; }\nbody .orbit-author-chip.is-removable + button.orbit-person-add { margin-inline-start: 4px; }\n.orbit-author-control[hidden] { display: none !important; }\n.orbit-property-person .metadata-property-value > :not(.orbit-author-control) { display: none !important; }\n.orbit-property-person .metadata-property-value { min-height: 30px; }\n.orbit-mention .orbit-person-mention,\n.cm-content .orbit-mention-live {\n  display: inline; width: auto; height: auto; min-width: 0; padding: 0 6px;\n  border: 1px solid hsl(var(--orbit-person-hue) 45% 55% / 35%);\n  border-radius: 999px; vertical-align: baseline; line-height: inherit;\n  background: hsl(var(--orbit-person-hue) 60% 92%);\n  color: hsl(var(--orbit-person-hue) 65% 26%);\n  font: inherit; font-weight: 500; letter-spacing: normal;\n  white-space: normal; overflow-wrap: anywhere; box-decoration-break: clone; -webkit-box-decoration-break: clone;\n}\n.theme-dark .orbit-mention .orbit-person-mention,\n.theme-dark .cm-content .orbit-mention-live {\n  background: hsl(var(--orbit-person-hue) 30% 26%);\n  color: hsl(var(--orbit-person-hue) 70% 84%);\n}\n.orbit-mention .orbit-person-mention { user-select: text; }\n.cm-content .orbit-mention-pill { cursor: pointer; user-select: none; }\n.orbit-mention .orbit-person-mention:hover,\n.cm-content .orbit-mention-pill:hover { border-color: hsl(var(--orbit-person-hue) 55% 50% / 70%); filter: none; box-shadow: none; }\n.orbit-person-cjk { font-size: 12px; letter-spacing: 0; }\n.orbit-person:where(.orbit-person-large) { width: 40px; height: 40px; min-width: 40px; font-size: 15px; }\nbody .orbit-member-option { display: flex; align-items: center; gap: 10px; padding: 8px; }\n.orbit-member-option small { color: var(--text-muted); }\n\nbody .orbit-mention .orbit-person-mention.orbit-mention-all,\nbody .cm-content .orbit-mention-live.orbit-mention-all,\nbody .orbit-person.orbit-mention-all-avatar {\n  border-color: hsla(var(--interactive-accent-hsl), .45);\n  background: hsla(var(--interactive-accent-hsl), .15);\n  color: var(--text-accent);\n}\nbody .orbit-mention .orbit-person-mention.orbit-mention-all:hover,\nbody .cm-content .orbit-mention-pill.orbit-mention-all:hover { border-color: var(--interactive-accent); }\nbody .orbit-mention-all-avatar svg { width: 14px; height: 14px; }\nbody .orbit-ui-entry-lead > .orbit-person { width: var(--orbit-ui-avatar-l, 24px); height: var(--orbit-ui-avatar-l, 24px); min-width: var(--orbit-ui-avatar-l, 24px); font-size: calc(var(--orbit-ui-avatar-l, 24px) * .4); }\nbody .orbit-ui-entry-lead > .orbit-person.orbit-person-cjk { font-size: calc(var(--orbit-ui-avatar-l, 24px) * .44); }\nbody .orbit-ui-composer-lead > .orbit-person { width: var(--orbit-ui-avatar-m, 20px); height: var(--orbit-ui-avatar-m, 20px); min-width: var(--orbit-ui-avatar-m, 20px); font-size: calc(var(--orbit-ui-avatar-m, 20px) * .4); }\nbody .orbit-ui-composer-lead > .orbit-person.orbit-person-cjk { font-size: calc(var(--orbit-ui-avatar-m, 20px) * .475); }\nbody :is(.orbit-person, .orbit-author-chip, button.orbit-author-remove, .orbit-mention .orbit-person-mention, .cm-content .orbit-mention-live, .orbit-member-option)[hidden] { display: none; }\n";
 },
 "orbit-core/styles/controls.css": (module, exports) => {
-module.exports = "body :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon) { --orbit-ui-tone: var(--mono-rgb-100, 120, 120, 120); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"blue\"] { --orbit-ui-tone: var(--color-blue-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"cyan\"] { --orbit-ui-tone: var(--color-cyan-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"green\"] { --orbit-ui-tone: var(--color-green-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"yellow\"] { --orbit-ui-tone: var(--color-yellow-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"orange\"] { --orbit-ui-tone: var(--color-orange-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"red\"] { --orbit-ui-tone: var(--color-red-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"purple\"] { --orbit-ui-tone: var(--color-purple-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"pink\"] { --orbit-ui-tone: var(--color-pink-rgb); }\n\nbody .orbit-ui-chip {\n  --orbit-ui-chip-ink: color-mix(in srgb, rgb(var(--orbit-ui-tone)) 55%, var(--text-normal));\n  --orbit-ui-chip-edge: rgba(var(--orbit-ui-tone), .35);\n  display: inline-flex; flex: none; align-items: center; gap: var(--orbit-ui-space-2); box-sizing: border-box;\n  min-width: 0; max-width: 100%; height: 20px; padding: 0 var(--orbit-ui-space-4); border-radius: var(--orbit-ui-radius-pill);\n  background: rgba(var(--orbit-ui-tone), .12); color: var(--orbit-ui-chip-ink);\n  font: var(--orbit-ui-weight-strong) var(--orbit-ui-text-xs) / 1 var(--font-interface); white-space: nowrap; vertical-align: middle;\n}\nbody .orbit-ui-chip:is([data-tone=\"gray\"], :not([data-tone])) { background: var(--orbit-ui-hover); color: var(--text-muted); }\nbody .orbit-ui-chip[data-tone=\"accent\"] {\n  --orbit-ui-chip-ink: var(--text-accent); --orbit-ui-chip-edge: hsla(var(--interactive-accent-hsl), .35);\n  background: hsla(var(--interactive-accent-hsl), .14); color: var(--orbit-ui-chip-ink);\n}\nbody .orbit-ui-chip[data-tone=\"hex\"] { --orbit-ui-chip-edge: color-mix(in srgb, var(--orbit-ui-chip-ink) 22%, transparent); box-shadow: inset 0 0 0 1px var(--orbit-ui-chip-edge); }\nbody .orbit-ui-chip.mod-outline[data-tone] { background: transparent; box-shadow: inset 0 0 0 1px var(--orbit-ui-chip-edge); }\nbody .orbit-ui-chip.mod-small { height: 18px; padding: 0 var(--orbit-ui-space-3); font-size: 11px; font-weight: var(--orbit-ui-weight-medium); }\nbody .orbit-ui-chip-icon { display: inline-flex; flex: none; }\nbody .orbit-ui-chip .orbit-ui-chip-icon > svg { width: var(--orbit-ui-icon-xs); height: var(--orbit-ui-icon-xs); }\nbody .orbit-ui-chip-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }\nbody .orbit-ui-agent-tags { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--orbit-ui-space-2); min-width: 0; max-width: 100%; vertical-align: middle; }\n@supports (color: oklch(from red l c h)) {\n  body .orbit-ui-chip { --orbit-ui-chip-ink: oklch(from rgb(var(--orbit-ui-tone)) min(l, .47) c h); }\n  body.theme-dark .orbit-ui-chip { --orbit-ui-chip-ink: oklch(from rgb(var(--orbit-ui-tone)) max(l, .78) c h); }\n  body .orbit-ui-chip[data-tone=\"accent\"] { --orbit-ui-chip-ink: oklch(from hsl(var(--interactive-accent-hsl)) min(l, .47) c h); }\n  body.theme-dark .orbit-ui-chip[data-tone=\"accent\"] { --orbit-ui-chip-ink: oklch(from hsl(var(--interactive-accent-hsl)) max(l, .78) c h); }\n}\n\nbody .orbit-ui-dot { display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 50%; background: rgb(var(--orbit-ui-tone)); }\nbody .orbit-ui-dot:is([data-tone=\"accent\"], :not([data-tone])) { background: var(--interactive-accent); }\nbody .orbit-ui-dot[data-tone=\"gray\"] { background: var(--text-faint); }\n\nbody .orbit-ui-kind {\n  display: inline-flex; flex: none; align-items: center; justify-content: center;\n  width: var(--orbit-ui-icon-m); height: var(--orbit-ui-icon-m); color: rgb(var(--orbit-ui-tone));\n}\nbody .orbit-ui-kind > svg { width: 15px; height: 15px; }\nbody .orbit-ui-kind[data-tone=\"gray\"] { color: var(--text-muted); }\nbody .orbit-ui-kind[data-tone=\"accent\"] { color: var(--interactive-accent); }\nbody .orbit-ui-kind[data-tone=\"red\"] { color: var(--text-error); }\nbody .orbit-ui-rows.mod-compact .orbit-ui-kind { width: var(--orbit-ui-icon-s); height: var(--orbit-ui-icon-s); }\nbody .orbit-ui-rows.mod-compact .orbit-ui-kind > svg { width: 13px; height: 13px; }\n\nbody button.orbit-ui-btn.orbit-ui-menu-button { justify-content: flex-start; max-width: 100%; }\nbody button.orbit-ui-btn.orbit-ui-menu-button.is-placeholder > .orbit-ui-btn-label { color: var(--text-faint); }\nhtml body button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button { color: var(--text-normal); font-weight: var(--orbit-ui-weight-medium); }\nbody button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button > svg.orbit-ui-btn-trail { opacity: 0; transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease), opacity var(--orbit-ui-feedback) ease; }\nbody button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button:is(:hover, :focus-visible, [aria-expanded=\"true\"]):not(:disabled) > svg.orbit-ui-btn-trail { opacity: 1; }\nbody button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button:disabled { opacity: 1; color: var(--text-normal); cursor: default; }\nbody .orbit-ui-menu-button-icon { display: inline-flex; flex: none; align-items: center; justify-content: center; color: var(--text-muted); }\nbody .orbit-ui-menu-button-icon > svg { width: var(--orbit-ui-icon-s); height: var(--orbit-ui-icon-s); }\nbody :is(.orbit-ui-menu-button-icon, .orbit-ui-menu-option-icon)[data-tone]:not([data-tone=\"gray\"]) { color: rgb(var(--orbit-ui-tone)); }\nbody :is(.orbit-ui-menu-button-icon, .orbit-ui-menu-option-icon)[data-tone=\"accent\"] { color: var(--interactive-accent); }\n\nbody .orbit-ui-menu { --no-tooltip: true; gap: var(--orbit-ui-space-1); min-width: max(180px, var(--orbit-ui-menu-anchor-width, 0px)); }\nbody input.orbit-ui-menu-search {\n  box-sizing: border-box; width: 100%; height: var(--orbit-ui-control); margin: 0 0 var(--orbit-ui-space-1); padding: 0 var(--orbit-ui-space-4);\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-raised); box-shadow: none;\n  color: var(--text-normal); font: 400 var(--orbit-ui-text-m) / 1 var(--font-interface);\n  transition: border-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease;\n}\nbody input.orbit-ui-menu-search::placeholder { color: var(--text-faint); }\nbody input.orbit-ui-menu-search::-webkit-search-cancel-button { display: none; -webkit-appearance: none; }\nbody input.orbit-ui-menu-search:focus-visible { border-color: var(--orbit-ui-focus-color); outline: none; box-shadow: var(--orbit-ui-focus-ring); }\nbody .orbit-ui-menu-list { display: flex; flex-direction: column; max-height: 320px; overflow-y: auto; overscroll-behavior: contain; }\nbody .orbit-ui-menu-option {\n  display: flex; align-items: center; gap: var(--orbit-ui-space-4); box-sizing: border-box; min-width: 0; min-height: var(--orbit-ui-control-l);\n  padding: 0 var(--orbit-ui-space-4); border-radius: var(--orbit-ui-radius-s); color: var(--text-normal);\n  font: 400 var(--orbit-ui-text-m) / 1.3 var(--font-interface); cursor: pointer; user-select: none;\n  transition: background-color var(--orbit-ui-feedback) ease;\n}\nbody .orbit-ui-menu-option.is-active { background-color: var(--orbit-ui-hover); }\nbody .orbit-ui-menu-option:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring-inset); }\nbody .orbit-ui-menu-option[aria-disabled=\"true\"] { opacity: .5; cursor: not-allowed; }\nbody .orbit-ui-menu-option-icon { display: inline-flex; flex: none; align-items: center; justify-content: center; width: var(--orbit-ui-icon-m); color: var(--text-muted); }\nbody .orbit-ui-menu-option-icon > svg { width: var(--orbit-ui-icon-m); height: var(--orbit-ui-icon-m); }\nbody .orbit-ui-menu-option-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\nbody .orbit-ui-menu-option-hint { flex: none; color: var(--text-faint); font-size: var(--orbit-ui-text-s); font-variant-numeric: tabular-nums; }\nbody .orbit-ui-menu-option-check { display: inline-flex; flex: none; color: var(--text-accent); opacity: 0; }\nbody .orbit-ui-menu-option-check > svg { width: var(--orbit-ui-icon-m); height: var(--orbit-ui-icon-m); }\nbody .orbit-ui-menu-option[aria-selected=\"true\"] > .orbit-ui-menu-option-check { opacity: 1; }\nbody .orbit-ui-menu-empty { padding: var(--orbit-ui-space-4); color: var(--text-muted); font-size: var(--orbit-ui-text-s); }\n\nbody .orbit-ui-banner {\n  --orbit-ui-tone: var(--color-blue-rgb);\n  display: flex; align-items: flex-start; gap: var(--orbit-ui-space-4); box-sizing: border-box; min-width: 0;\n  padding: var(--orbit-ui-space-4) var(--orbit-ui-inset); border-radius: var(--orbit-ui-radius-s);\n  background: rgba(var(--orbit-ui-tone), .08); box-shadow: inset 3px 0 0 rgba(var(--orbit-ui-tone), .7);\n  color: var(--text-normal); font-size: var(--orbit-ui-text-m); line-height: 1.45;\n}\nbody .orbit-ui-banner[data-tone=\"warning\"] { --orbit-ui-tone: var(--color-orange-rgb); }\nbody .orbit-ui-banner[data-tone=\"error\"] { --orbit-ui-tone: var(--color-red-rgb); }\nbody .orbit-ui-banner[data-tone=\"success\"] { --orbit-ui-tone: var(--color-green-rgb); }\nbody .orbit-ui-banner-icon { display: inline-flex; flex: none; margin-top: 1px; color: rgb(var(--orbit-ui-tone)); }\nbody .orbit-ui-banner-icon > svg { width: var(--orbit-ui-icon-m); height: var(--orbit-ui-icon-m); }\nbody .orbit-ui-banner-body { display: flex; flex: 1 1 auto; flex-direction: column; gap: var(--orbit-ui-space-1); min-width: 0; overflow-wrap: anywhere; }\nbody .orbit-ui-banner-line + .orbit-ui-banner-line, body .orbit-ui-banner-fix { color: var(--text-muted); font-size: var(--orbit-ui-text-s); }\nbody .orbit-ui-banner-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--orbit-ui-space-3); padding-top: var(--orbit-ui-space-2); }\nbody .orbit-ui-banner > button.orbit-ui-icon-btn.orbit-ui-banner-close { margin: -3px -6px -3px 0; }\n\nbody .orbit-ui-error-state {\n  display: flex; flex-direction: column; align-items: center; gap: var(--orbit-ui-space-4); box-sizing: border-box; min-width: 0;\n  padding: var(--orbit-ui-space-9) var(--orbit-ui-space-6); color: var(--text-muted); font-size: var(--orbit-ui-text-m); line-height: 1.5; text-align: center;\n}\nbody .orbit-ui-error-state-icon { display: inline-flex; color: var(--text-error); }\nbody .orbit-ui-error-state-icon > svg { width: 22px; height: 22px; }\nbody .orbit-ui-error-state-title { margin: 0; color: var(--text-normal); font-weight: var(--orbit-ui-weight-strong); }\nbody .orbit-ui-error-state-text { max-width: 32em; margin: 0; overflow-wrap: anywhere; }\nbody div.orbit-ui-error-state > button.orbit-ui-btn { margin-top: var(--orbit-ui-space-2); }\nbody .orbit-ui-error-state-details { max-width: min(100%, 40em); color: var(--text-muted); font-size: var(--orbit-ui-text-s); text-align: start; }\nbody summary.orbit-ui-error-state-summary {\n  display: inline-flex; align-items: center; padding: 0 var(--orbit-ui-space-2); border-radius: var(--orbit-ui-radius-xs);\n  color: var(--text-muted); font-size: var(--orbit-ui-text-s); list-style: none; cursor: pointer;\n}\nbody summary.orbit-ui-error-state-summary::-webkit-details-marker { display: none; }\nbody summary.orbit-ui-error-state-summary::after {\n  content: \"\"; box-sizing: border-box; width: 5px; height: 5px; margin-inline-start: var(--orbit-ui-space-3);\n  border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-1px) rotate(45deg);\n  transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\nbody details[open] > summary.orbit-ui-error-state-summary::after { transform: translateY(1px) rotate(225deg); }\nbody summary.orbit-ui-error-state-summary:hover { color: var(--text-normal); }\nbody summary.orbit-ui-error-state-summary:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody .orbit-ui-error-state-trace { margin-top: var(--orbit-ui-space-2); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }\n\nbody button.orbit-ui-icon-btn.orbit-ui-freshness > .orbit-ui-freshness-dot {\n  position: absolute; top: 4px; inset-inline-start: 18px; width: 6px; height: 6px; border-radius: 50%;\n  background: var(--text-faint); box-shadow: 0 0 0 2px var(--orbit-ui-badge-ring, var(--background-primary)); opacity: 0; pointer-events: none;\n}\nbody button.orbit-ui-icon-btn.mod-small.orbit-ui-freshness > .orbit-ui-freshness-dot { top: 3px; inset-inline-start: 15px; }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness:is([data-state=\"stale\"], [data-state=\"offline\"], [data-state=\"limited\"], [data-state=\"error\"], [data-state=\"waiting\"]) > .orbit-ui-freshness-dot { opacity: 1; }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"stale\"] > .orbit-ui-freshness-dot { background: rgb(var(--color-yellow-rgb)); }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"limited\"] > .orbit-ui-freshness-dot { background: rgb(var(--color-orange-rgb)); }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"error\"] > .orbit-ui-freshness-dot { background: var(--text-error); }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"waiting\"] > .orbit-ui-freshness-dot { background: rgb(var(--color-blue-rgb)); }\nhtml body button.orbit-ui-icon-btn.mod-expand.orbit-ui-freshness[data-state=\"error\"] { color: var(--text-error); }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"loading\"] { cursor: progress; }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"loading\"] > svg { transform-origin: center; animation: orbit-ui-spin 700ms linear var(--orbit-ui-busy-delay) infinite; }\n\nbody button.orbit-ui-new-items {\n  display: inline-flex; flex: none; align-items: center; gap: var(--orbit-ui-space-2); box-sizing: border-box; min-width: 0; height: 20px;\n  margin: 0; padding: 0 var(--orbit-ui-space-3); border: 0; border-radius: var(--orbit-ui-radius-xs);\n  background: var(--orbit-ui-accent-soft); box-shadow: none; color: var(--orbit-ui-new-items-ink, var(--text-accent));\n  font: var(--orbit-ui-weight-strong) var(--orbit-ui-text-xs) / 1 var(--font-interface); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer;\n  transition: background-color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-new-items:hover { background: var(--orbit-ui-accent-soft-hover); }\nbody button.orbit-ui-new-items:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody .orbit-ui-new-items-icon { display: inline-flex; flex: none; }\nbody .orbit-ui-new-items-icon > svg { width: var(--orbit-ui-icon-xs); height: var(--orbit-ui-icon-xs); }\n@supports (color: oklch(from red l c h)) {\n  body button.orbit-ui-new-items { --orbit-ui-new-items-ink: oklch(from hsl(var(--interactive-accent-hsl)) min(l, .47) c h); }\n  body.theme-dark button.orbit-ui-new-items { --orbit-ui-new-items-ink: oklch(from hsl(var(--interactive-accent-hsl)) max(l, .78) c h); }\n}\n\nbody .orbit-ui-person-chip {\n  display: inline-flex; align-items: center; gap: var(--orbit-ui-space-3); box-sizing: border-box; min-width: 0; max-width: 100%;\n  color: var(--text-normal); font: var(--orbit-ui-weight-medium) var(--orbit-ui-text-m) / 1.2 var(--font-interface); vertical-align: middle;\n}\nbody .orbit-ui-person-chip:not(.mod-action) { min-height: var(--orbit-ui-control); }\nbody .orbit-ui-person-chip.mod-removable { height: var(--orbit-ui-control); padding: 0 var(--orbit-ui-space-1) 0 3px; border-radius: var(--orbit-ui-radius-pill); background: var(--orbit-ui-hover); font-weight: 400; }\nbody .orbit-ui-person-chip-avatar { display: inline-flex; flex: none; }\nbody .orbit-ui-person-chip .orbit-ui-person-chip-avatar > * { width: 22px; height: 22px; min-width: 22px; font-size: 9px; }\nbody .orbit-ui-person-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\nbody .orbit-ui-person-chip-note { flex: none; color: var(--text-muted); font-size: var(--orbit-ui-text-s); font-weight: 400; }\nhtml body button.orbit-ui-btn.mod-quiet.orbit-ui-person-chip-open { gap: var(--orbit-ui-space-3); max-width: 100%; padding-inline: var(--orbit-ui-space-2) var(--orbit-ui-space-4); color: var(--text-normal); }\n\nbody .orbit-ui-mark {\n  display: inline-flex; flex: none; align-items: center; gap: 3px; min-width: 0; color: inherit;\n  font-size: var(--orbit-ui-text-s); font-variant-numeric: tabular-nums; white-space: nowrap;\n}\nbody button.orbit-ui-mark {\n  height: 20px; margin: 0 -3px; padding: 0 3px; border: 0; border-radius: var(--orbit-ui-radius-xs); background: transparent; box-shadow: none;\n  font: inherit; font-size: var(--orbit-ui-text-s); cursor: pointer; transition: background-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-mark:hover { background: var(--orbit-ui-hover); color: var(--text-normal); }\nbody button.orbit-ui-mark:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }\nbody .orbit-ui-mark-icon { display: inline-flex; flex: none; }\nbody .orbit-ui-mark-icon > svg { width: 13px; height: 13px; }\nbody .orbit-ui-mark[data-tone=\"muted\"] { color: var(--text-muted); }\nbody .orbit-ui-mark[data-tone=\"accent\"] { color: var(--text-accent); }\nbody .orbit-ui-mark[data-tone=\"success\"] { color: rgb(var(--color-green-rgb)); }\nbody .orbit-ui-mark[data-tone=\"warning\"] { color: rgb(var(--color-orange-rgb)); }\nbody .orbit-ui-mark[data-tone=\"error\"] { color: var(--text-error); }\n\nbody .orbit-ui-action-bar { --no-tooltip: true; display: inline-flex; flex: none; align-items: center; gap: 1px; }\nbody .orbit-ui-action-bar > * { --no-tooltip: false; }\nbody .orbit-ui-action-bar[data-reveal=\"hover\"] { opacity: 0; transition: opacity var(--orbit-ui-fast) ease; }\nbody :is(:hover, :focus-within) > .orbit-ui-action-bar[data-reveal=\"hover\"], body .orbit-ui-action-bar[data-reveal=\"hover\"]:focus-within { opacity: 1; }\nbody .orbit-ui-action-host { position: relative; }\nbody .orbit-ui-action-bar.mod-float {\n  position: absolute; z-index: var(--orbit-ui-z-float); top: var(--orbit-ui-space-1); inset-inline-end: var(--orbit-ui-space-2); padding: var(--orbit-ui-space-1);\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-overlay-bg); box-shadow: var(--orbit-ui-elevation-2);\n}\n@media (hover: none) {\n  body .orbit-ui-action-bar[data-reveal=\"hover\"] { opacity: 1; }\n  body .orbit-ui-action-bar.mod-float { position: static; padding: 0; border-color: transparent; background: transparent; box-shadow: none; }\n}\n\nbody .orbit-ui-choices { --no-tooltip: true; display: flex; flex-direction: column; gap: var(--orbit-ui-space-3); min-width: 0; }\nbody button.orbit-ui-choice {\n  position: relative; display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: start; gap: var(--orbit-ui-space-5);\n  box-sizing: border-box; width: 100%; height: auto; min-width: 0; margin: 0; padding: var(--orbit-ui-space-4) var(--orbit-ui-space-6); overflow: hidden;\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;\n  color: var(--text-normal); font: 400 var(--orbit-ui-text-m) / 1.45 var(--font-interface); text-align: start; white-space: normal; cursor: pointer;\n  transition: border-color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-choice:hover:not(:disabled) { border-color: var(--orbit-ui-border-strong); background: var(--orbit-ui-hover); }\nbody button.orbit-ui-choice.is-selected { border-color: hsla(var(--interactive-accent-hsl), .6); background: hsla(var(--interactive-accent-hsl), .07); }\nbody button.orbit-ui-choice.is-selected:hover:not(:disabled) { border-color: var(--interactive-accent); background: hsla(var(--interactive-accent-hsl), .1); }\nbody button.orbit-ui-choice:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody button.orbit-ui-choice:disabled { opacity: 1; cursor: default; }\nbody button.orbit-ui-choice:disabled:not(.is-selected) { opacity: .6; }\nbody .orbit-ui-choice-mark {\n  box-sizing: border-box; width: 16px; height: 16px; margin-top: 1px; border: 1.5px solid var(--text-faint); border-radius: 50%; background: var(--orbit-ui-surface);\n  transition: border-color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease;\n}\nbody .orbit-ui-choices.mod-multiple .orbit-ui-choice-mark { border-radius: var(--orbit-ui-radius-xs); }\nbody .orbit-ui-choice.is-selected > .orbit-ui-choice-mark { border-color: var(--interactive-accent); background: var(--interactive-accent); box-shadow: inset 0 0 0 3px var(--orbit-ui-surface); }\nbody .orbit-ui-choices.mod-multiple .orbit-ui-choice.is-selected > .orbit-ui-choice-mark { box-shadow: inset 0 0 0 2px var(--orbit-ui-surface); }\nbody .orbit-ui-choice:disabled:not(.is-selected) > .orbit-ui-choice-mark { border-style: dashed; }\nbody .orbit-ui-choice-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }\nbody .orbit-ui-choice-title { color: var(--text-normal); font-weight: var(--orbit-ui-weight-medium); overflow-wrap: anywhere; }\nbody .orbit-ui-choice-help { color: var(--text-muted); font-size: var(--orbit-ui-text-s); line-height: 1.4; }\nbody .orbit-ui-choice-extra { display: inline-flex; align-items: center; align-self: center; gap: var(--orbit-ui-space-4); color: var(--text-muted); font-size: var(--orbit-ui-text-s); font-variant-numeric: tabular-nums; }\nbody .orbit-ui-choice-extra:empty { display: none; }\n\n@media (prefers-reduced-motion: reduce) {\n  body .orbit-ui-menu-option, body input.orbit-ui-menu-search, body button.orbit-ui-new-items, body button.orbit-ui-mark, body .orbit-ui-action-bar[data-reveal=\"hover\"],\n  body button.orbit-ui-choice, body .orbit-ui-choice-mark, body button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button > svg.orbit-ui-btn-trail,\n  body summary.orbit-ui-error-state-summary::after { transition: none; }\n  body button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"loading\"] > svg { animation-duration: 1.6s; }\n}\n\nbody :is(.orbit-ui-chip, .orbit-ui-dot, .orbit-ui-kind, .orbit-ui-menu-button-icon, .orbit-ui-menu, .orbit-ui-menu-list, .orbit-ui-menu-option, .orbit-ui-menu-option-icon,\n  .orbit-ui-menu-option-check, .orbit-ui-banner, .orbit-ui-banner-icon, .orbit-ui-banner-body, .orbit-ui-banner-actions, .orbit-ui-error-state, .orbit-ui-error-state-icon,\n  .orbit-ui-error-state-details, .orbit-ui-new-items-icon, .orbit-ui-person-chip, .orbit-ui-person-chip-avatar, .orbit-ui-mark, .orbit-ui-mark-icon, .orbit-ui-action-bar,\n  .orbit-ui-choices, .orbit-ui-choice-copy, .orbit-ui-choice-extra, .orbit-ui-chip-icon, .orbit-ui-agent-tags, button.orbit-ui-new-items, button.orbit-ui-choice, button.orbit-ui-mark, summary.orbit-ui-error-state-summary)[hidden] { display: none; }\n";
+module.exports = "body :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon) { --orbit-ui-tone: var(--mono-rgb-100, 120, 120, 120); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"blue\"] { --orbit-ui-tone: var(--color-blue-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"cyan\"] { --orbit-ui-tone: var(--color-cyan-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"green\"] { --orbit-ui-tone: var(--color-green-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"yellow\"] { --orbit-ui-tone: var(--color-yellow-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"orange\"] { --orbit-ui-tone: var(--color-orange-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"red\"] { --orbit-ui-tone: var(--color-red-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"purple\"] { --orbit-ui-tone: var(--color-purple-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"pink\"] { --orbit-ui-tone: var(--color-pink-rgb); }\n\nbody .orbit-ui-chip {\n  --orbit-ui-chip-ink: color-mix(in srgb, rgb(var(--orbit-ui-tone)) 55%, var(--text-normal));\n  --orbit-ui-chip-edge: rgba(var(--orbit-ui-tone), .35);\n  display: inline-flex; flex: none; align-items: center; gap: var(--orbit-ui-space-2); box-sizing: border-box;\n  min-width: 0; max-width: 100%; height: 20px; padding: 0 var(--orbit-ui-space-4); border-radius: var(--orbit-ui-radius-pill);\n  background: rgba(var(--orbit-ui-tone), .12); color: var(--orbit-ui-chip-ink);\n  font: var(--orbit-ui-weight-strong) var(--orbit-ui-text-xs) / 1 var(--font-interface); white-space: nowrap; vertical-align: middle;\n}\nbody .orbit-ui-chip:is([data-tone=\"gray\"], :not([data-tone])) { background: var(--orbit-ui-hover); color: var(--text-muted); }\nbody .orbit-ui-chip[data-tone=\"accent\"] {\n  --orbit-ui-chip-ink: var(--text-accent); --orbit-ui-chip-edge: hsla(var(--interactive-accent-hsl), .35);\n  background: hsla(var(--interactive-accent-hsl), .14); color: var(--orbit-ui-chip-ink);\n}\nbody .orbit-ui-chip[data-tone=\"hex\"] { --orbit-ui-chip-edge: color-mix(in srgb, var(--orbit-ui-chip-ink) 22%, transparent); box-shadow: inset 0 0 0 1px var(--orbit-ui-chip-edge); }\nbody .orbit-ui-chip.mod-outline[data-tone] { background: transparent; box-shadow: inset 0 0 0 1px var(--orbit-ui-chip-edge); }\nbody .orbit-ui-chip.mod-small { height: 18px; padding: 0 var(--orbit-ui-space-3); font-size: 11px; font-weight: var(--orbit-ui-weight-medium); }\nbody .orbit-ui-chip-icon { display: inline-flex; flex: none; }\nbody .orbit-ui-chip .orbit-ui-chip-icon > svg { width: var(--orbit-ui-icon-xs); height: var(--orbit-ui-icon-xs); }\nbody .orbit-ui-chip-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }\nbody .orbit-ui-agent-tags { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--orbit-ui-space-2); min-width: 0; max-width: 100%; vertical-align: middle; }\nbody :is(.orbit-ui-recipients, .orbit-ui-senders, .orbit-ui-participants) { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--orbit-ui-space-2); min-width: 0; max-width: 100%; vertical-align: middle; }\nbody .orbit-ui-recipients-arrow { flex: none; color: var(--text-faint); }\nbody .orbit-ui-recipients-more { flex: none; color: var(--text-faint); white-space: nowrap; }\nbody :where(.orbit-ui-agent-tags, .orbit-ui-recipients, .orbit-ui-senders, .orbit-ui-participants) .orbit-ui-chip { flex-shrink: 1; }\n@supports (color: oklch(from red l c h)) {\n  body .orbit-ui-chip { --orbit-ui-chip-ink: oklch(from rgb(var(--orbit-ui-tone)) min(l, .47) c h); }\n  body.theme-dark .orbit-ui-chip { --orbit-ui-chip-ink: oklch(from rgb(var(--orbit-ui-tone)) max(l, .78) c h); }\n  body .orbit-ui-chip[data-tone=\"accent\"] { --orbit-ui-chip-ink: oklch(from hsl(var(--interactive-accent-hsl)) min(l, .47) c h); }\n  body.theme-dark .orbit-ui-chip[data-tone=\"accent\"] { --orbit-ui-chip-ink: oklch(from hsl(var(--interactive-accent-hsl)) max(l, .78) c h); }\n}\n\nbody .orbit-ui-dot { display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 50%; background: rgb(var(--orbit-ui-tone)); }\nbody .orbit-ui-dot:is([data-tone=\"accent\"], :not([data-tone])) { background: var(--interactive-accent); }\nbody .orbit-ui-dot[data-tone=\"gray\"] { background: var(--text-faint); }\n\nbody .orbit-ui-kind {\n  display: inline-flex; flex: none; align-items: center; justify-content: center;\n  width: var(--orbit-ui-icon-m); height: var(--orbit-ui-icon-m); color: rgb(var(--orbit-ui-tone));\n}\nbody .orbit-ui-kind > svg { width: 15px; height: 15px; }\nbody .orbit-ui-kind[data-tone=\"gray\"] { color: var(--text-muted); }\nbody .orbit-ui-kind[data-tone=\"accent\"] { color: var(--interactive-accent); }\nbody .orbit-ui-kind[data-tone=\"red\"] { color: var(--text-error); }\nbody .orbit-ui-rows.mod-compact .orbit-ui-kind { width: var(--orbit-ui-icon-s); height: var(--orbit-ui-icon-s); }\nbody .orbit-ui-rows.mod-compact .orbit-ui-kind > svg { width: 13px; height: 13px; }\n\nbody button.orbit-ui-btn.orbit-ui-menu-button { justify-content: flex-start; max-width: 100%; }\nbody button.orbit-ui-btn.orbit-ui-menu-button.is-placeholder > .orbit-ui-btn-label { color: var(--text-faint); }\nhtml body button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button { color: var(--text-normal); font-weight: var(--orbit-ui-weight-medium); }\nbody button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button > svg.orbit-ui-btn-trail { opacity: 0; transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease), opacity var(--orbit-ui-feedback) ease; }\nbody button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button:is(:hover, :focus-visible, [aria-expanded=\"true\"]):not(:disabled) > svg.orbit-ui-btn-trail { opacity: 1; }\nbody button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button:disabled { opacity: 1; color: var(--text-normal); cursor: default; }\nbody .orbit-ui-menu-button-icon { display: inline-flex; flex: none; align-items: center; justify-content: center; color: var(--text-muted); }\nbody .orbit-ui-menu-button-icon > svg { width: var(--orbit-ui-icon-s); height: var(--orbit-ui-icon-s); }\nbody :is(.orbit-ui-menu-button-icon, .orbit-ui-menu-option-icon)[data-tone]:not([data-tone=\"gray\"]) { color: rgb(var(--orbit-ui-tone)); }\nbody :is(.orbit-ui-menu-button-icon, .orbit-ui-menu-option-icon)[data-tone=\"accent\"] { color: var(--interactive-accent); }\n\nbody .orbit-ui-menu { --no-tooltip: true; gap: var(--orbit-ui-space-1); min-width: max(180px, var(--orbit-ui-menu-anchor-width, 0px)); }\nbody input.orbit-ui-menu-search {\n  box-sizing: border-box; width: 100%; height: var(--orbit-ui-control); margin: 0 0 var(--orbit-ui-space-1); padding: 0 var(--orbit-ui-space-4);\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-raised); box-shadow: none;\n  color: var(--text-normal); font: 400 var(--orbit-ui-text-m) / 1 var(--font-interface);\n  transition: border-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease;\n}\nbody input.orbit-ui-menu-search::placeholder { color: var(--text-faint); }\nbody input.orbit-ui-menu-search::-webkit-search-cancel-button { display: none; -webkit-appearance: none; }\nbody input.orbit-ui-menu-search:focus-visible { border-color: var(--orbit-ui-focus-color); outline: none; box-shadow: var(--orbit-ui-focus-ring); }\nbody .orbit-ui-menu-list { display: flex; flex-direction: column; max-height: 320px; overflow-y: auto; overscroll-behavior: contain; }\nbody .orbit-ui-menu-option {\n  display: flex; align-items: center; gap: var(--orbit-ui-space-4); box-sizing: border-box; min-width: 0; min-height: var(--orbit-ui-control-l);\n  padding: 0 var(--orbit-ui-space-4); border-radius: var(--orbit-ui-radius-s); color: var(--text-normal);\n  font: 400 var(--orbit-ui-text-m) / 1.3 var(--font-interface); cursor: pointer; user-select: none;\n  transition: background-color var(--orbit-ui-feedback) ease;\n}\nbody .orbit-ui-menu-option.is-active { background-color: var(--orbit-ui-hover); }\nbody .orbit-ui-menu-option:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring-inset); }\nbody .orbit-ui-menu-option[aria-disabled=\"true\"] { opacity: .5; cursor: not-allowed; }\nbody .orbit-ui-menu-option-icon { display: inline-flex; flex: none; align-items: center; justify-content: center; width: var(--orbit-ui-icon-m); color: var(--text-muted); }\nbody .orbit-ui-menu-option-icon > svg { width: var(--orbit-ui-icon-m); height: var(--orbit-ui-icon-m); }\nbody .orbit-ui-menu-option-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\nbody .orbit-ui-menu-option-hint { flex: none; color: var(--text-faint); font-size: var(--orbit-ui-text-s); font-variant-numeric: tabular-nums; }\nbody .orbit-ui-menu-option-check { display: inline-flex; flex: none; color: var(--text-accent); opacity: 0; }\nbody .orbit-ui-menu-option-check > svg { width: var(--orbit-ui-icon-m); height: var(--orbit-ui-icon-m); }\nbody .orbit-ui-menu-option[aria-selected=\"true\"] > .orbit-ui-menu-option-check { opacity: 1; }\nbody .orbit-ui-menu-empty { padding: var(--orbit-ui-space-4); color: var(--text-muted); font-size: var(--orbit-ui-text-s); }\n\nbody .orbit-ui-banner {\n  --orbit-ui-tone: var(--color-blue-rgb);\n  display: flex; align-items: flex-start; gap: var(--orbit-ui-space-4); box-sizing: border-box; min-width: 0;\n  padding: var(--orbit-ui-space-4) var(--orbit-ui-inset); border-radius: var(--orbit-ui-radius-s);\n  background: rgba(var(--orbit-ui-tone), .08); box-shadow: inset 3px 0 0 rgba(var(--orbit-ui-tone), .7);\n  color: var(--text-normal); font-size: var(--orbit-ui-text-m); line-height: 1.45;\n}\nbody .orbit-ui-banner[data-tone=\"warning\"] { --orbit-ui-tone: var(--color-orange-rgb); }\nbody .orbit-ui-banner[data-tone=\"error\"] { --orbit-ui-tone: var(--color-red-rgb); }\nbody .orbit-ui-banner[data-tone=\"success\"] { --orbit-ui-tone: var(--color-green-rgb); }\nbody .orbit-ui-banner-icon { display: inline-flex; flex: none; margin-top: 1px; color: rgb(var(--orbit-ui-tone)); }\nbody .orbit-ui-banner-icon > svg { width: var(--orbit-ui-icon-m); height: var(--orbit-ui-icon-m); }\nbody .orbit-ui-banner-body { display: flex; flex: 1 1 auto; flex-direction: column; gap: var(--orbit-ui-space-1); min-width: 0; overflow-wrap: anywhere; }\nbody .orbit-ui-banner-line + .orbit-ui-banner-line, body .orbit-ui-banner-fix { color: var(--text-muted); font-size: var(--orbit-ui-text-s); }\nbody .orbit-ui-banner-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--orbit-ui-space-3); padding-top: var(--orbit-ui-space-2); }\nbody .orbit-ui-banner > button.orbit-ui-icon-btn.orbit-ui-banner-close { margin: -3px -6px -3px 0; }\n\nbody .orbit-ui-error-state {\n  display: flex; flex-direction: column; align-items: center; gap: var(--orbit-ui-space-4); box-sizing: border-box; min-width: 0;\n  padding: var(--orbit-ui-space-9) var(--orbit-ui-space-6); color: var(--text-muted); font-size: var(--orbit-ui-text-m); line-height: 1.5; text-align: center;\n}\nbody .orbit-ui-error-state-icon { display: inline-flex; color: var(--text-error); }\nbody .orbit-ui-error-state-icon > svg { width: 22px; height: 22px; }\nbody .orbit-ui-error-state-title { margin: 0; color: var(--text-normal); font-weight: var(--orbit-ui-weight-strong); }\nbody .orbit-ui-error-state-text { max-width: 32em; margin: 0; overflow-wrap: anywhere; }\nbody div.orbit-ui-error-state > button.orbit-ui-btn { margin-top: var(--orbit-ui-space-2); }\nbody .orbit-ui-error-state-details { max-width: min(100%, 40em); color: var(--text-muted); font-size: var(--orbit-ui-text-s); text-align: start; }\nbody summary.orbit-ui-error-state-summary {\n  display: inline-flex; align-items: center; padding: 0 var(--orbit-ui-space-2); border-radius: var(--orbit-ui-radius-xs);\n  color: var(--text-muted); font-size: var(--orbit-ui-text-s); list-style: none; cursor: pointer;\n}\nbody summary.orbit-ui-error-state-summary::-webkit-details-marker { display: none; }\nbody summary.orbit-ui-error-state-summary::after {\n  content: \"\"; box-sizing: border-box; width: 5px; height: 5px; margin-inline-start: var(--orbit-ui-space-3);\n  border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-1px) rotate(45deg);\n  transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\nbody details[open] > summary.orbit-ui-error-state-summary::after { transform: translateY(1px) rotate(225deg); }\nbody summary.orbit-ui-error-state-summary:hover { color: var(--text-normal); }\nbody summary.orbit-ui-error-state-summary:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody .orbit-ui-error-state-trace { margin-top: var(--orbit-ui-space-2); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }\n\nbody button.orbit-ui-icon-btn.orbit-ui-freshness > .orbit-ui-freshness-dot {\n  position: absolute; top: 4px; inset-inline-start: 18px; width: 6px; height: 6px; border-radius: 50%;\n  background: var(--text-faint); box-shadow: 0 0 0 2px var(--orbit-ui-badge-ring, var(--background-primary)); opacity: 0; pointer-events: none;\n}\nbody button.orbit-ui-icon-btn.mod-small.orbit-ui-freshness > .orbit-ui-freshness-dot { top: 3px; inset-inline-start: 15px; }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness:is([data-state=\"stale\"], [data-state=\"offline\"], [data-state=\"limited\"], [data-state=\"error\"], [data-state=\"waiting\"]) > .orbit-ui-freshness-dot { opacity: 1; }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"stale\"] > .orbit-ui-freshness-dot { background: rgb(var(--color-yellow-rgb)); }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"limited\"] > .orbit-ui-freshness-dot { background: rgb(var(--color-orange-rgb)); }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"error\"] > .orbit-ui-freshness-dot { background: var(--text-error); }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"waiting\"] > .orbit-ui-freshness-dot { background: rgb(var(--color-blue-rgb)); }\nhtml body button.orbit-ui-icon-btn.mod-expand.orbit-ui-freshness[data-state=\"error\"] { color: var(--text-error); }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"loading\"] { cursor: progress; }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"loading\"] > svg { transform-origin: center; animation: orbit-ui-spin 700ms linear var(--orbit-ui-busy-delay) infinite; }\n\nbody button.orbit-ui-new-items {\n  display: inline-flex; flex: none; align-items: center; gap: var(--orbit-ui-space-2); box-sizing: border-box; min-width: 0; height: 20px;\n  margin: 0; padding: 0 var(--orbit-ui-space-3); border: 0; border-radius: var(--orbit-ui-radius-xs);\n  background: var(--orbit-ui-accent-soft); box-shadow: none; color: var(--orbit-ui-new-items-ink, var(--text-accent));\n  font: var(--orbit-ui-weight-strong) var(--orbit-ui-text-xs) / 1 var(--font-interface); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer;\n  transition: background-color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-new-items:hover { background: var(--orbit-ui-accent-soft-hover); }\nbody button.orbit-ui-new-items:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody .orbit-ui-new-items-icon { display: inline-flex; flex: none; }\nbody .orbit-ui-new-items-icon > svg { width: var(--orbit-ui-icon-xs); height: var(--orbit-ui-icon-xs); }\n@supports (color: oklch(from red l c h)) {\n  body button.orbit-ui-new-items { --orbit-ui-new-items-ink: oklch(from hsl(var(--interactive-accent-hsl)) min(l, .47) c h); }\n  body.theme-dark button.orbit-ui-new-items { --orbit-ui-new-items-ink: oklch(from hsl(var(--interactive-accent-hsl)) max(l, .78) c h); }\n}\n\nbody .orbit-ui-person-chip {\n  display: inline-flex; align-items: center; gap: var(--orbit-ui-space-3); box-sizing: border-box; min-width: 0; max-width: 100%;\n  color: var(--text-normal); font: var(--orbit-ui-weight-medium) var(--orbit-ui-text-m) / 1.2 var(--font-interface); vertical-align: middle;\n}\nbody .orbit-ui-person-chip:not(.mod-action) { min-height: var(--orbit-ui-control); }\nbody .orbit-ui-person-chip.mod-removable { height: var(--orbit-ui-control); padding: 0 var(--orbit-ui-space-1) 0 3px; border-radius: var(--orbit-ui-radius-pill); background: var(--orbit-ui-hover); font-weight: 400; }\nbody .orbit-ui-person-chip-avatar { display: inline-flex; flex: none; }\nbody .orbit-ui-person-chip .orbit-ui-person-chip-avatar > * { width: 22px; height: 22px; min-width: 22px; font-size: 9px; }\nbody .orbit-ui-person-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\nbody .orbit-ui-person-chip-note { flex: none; color: var(--text-muted); font-size: var(--orbit-ui-text-s); font-weight: 400; }\nhtml body button.orbit-ui-btn.mod-quiet.orbit-ui-person-chip-open { gap: var(--orbit-ui-space-3); max-width: 100%; padding-inline: var(--orbit-ui-space-2) var(--orbit-ui-space-4); color: var(--text-normal); }\n\nbody .orbit-ui-mark {\n  display: inline-flex; flex: none; align-items: center; gap: 3px; min-width: 0; color: inherit;\n  font-size: var(--orbit-ui-text-s); font-variant-numeric: tabular-nums; white-space: nowrap;\n}\nbody button.orbit-ui-mark {\n  height: 20px; margin: 0 -3px; padding: 0 3px; border: 0; border-radius: var(--orbit-ui-radius-xs); background: transparent; box-shadow: none;\n  font: inherit; font-size: var(--orbit-ui-text-s); cursor: pointer; transition: background-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-mark:hover { background: var(--orbit-ui-hover); color: var(--text-normal); }\nbody button.orbit-ui-mark:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }\nbody .orbit-ui-mark-icon { display: inline-flex; flex: none; }\nbody .orbit-ui-mark-icon > svg { width: 13px; height: 13px; }\nbody .orbit-ui-mark[data-tone=\"muted\"] { color: var(--text-muted); }\nbody .orbit-ui-mark[data-tone=\"accent\"] { color: var(--text-accent); }\nbody .orbit-ui-mark[data-tone=\"success\"] { color: rgb(var(--color-green-rgb)); }\nbody .orbit-ui-mark[data-tone=\"warning\"] { color: rgb(var(--color-orange-rgb)); }\nbody .orbit-ui-mark[data-tone=\"error\"] { color: var(--text-error); }\n\nbody .orbit-ui-action-bar { --no-tooltip: true; display: inline-flex; flex: none; align-items: center; gap: 1px; }\nbody .orbit-ui-action-bar > * { --no-tooltip: false; }\nbody .orbit-ui-action-bar[data-reveal=\"hover\"] { opacity: 0; transition: opacity var(--orbit-ui-fast) ease; }\nbody :is(:hover, :focus-within) > .orbit-ui-action-bar[data-reveal=\"hover\"], body .orbit-ui-action-bar[data-reveal=\"hover\"]:focus-within { opacity: 1; }\nbody .orbit-ui-action-host { position: relative; }\nbody .orbit-ui-action-bar.mod-float {\n  position: absolute; z-index: var(--orbit-ui-z-float); top: var(--orbit-ui-space-1); inset-inline-end: var(--orbit-ui-space-2); padding: var(--orbit-ui-space-1);\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-overlay-bg); box-shadow: var(--orbit-ui-elevation-2);\n}\n@media (hover: none) {\n  body .orbit-ui-action-bar[data-reveal=\"hover\"] { opacity: 1; }\n  body .orbit-ui-action-bar.mod-float { position: static; padding: 0; border-color: transparent; background: transparent; box-shadow: none; }\n}\n\nbody .orbit-ui-choices { --no-tooltip: true; display: flex; flex-direction: column; gap: var(--orbit-ui-space-3); min-width: 0; }\nbody button.orbit-ui-choice {\n  position: relative; display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: start; gap: var(--orbit-ui-space-5);\n  box-sizing: border-box; width: 100%; height: auto; min-width: 0; margin: 0; padding: var(--orbit-ui-space-4) var(--orbit-ui-space-6); overflow: hidden;\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;\n  color: var(--text-normal); font: 400 var(--orbit-ui-text-m) / 1.45 var(--font-interface); text-align: start; white-space: normal; cursor: pointer;\n  transition: border-color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-choice:hover:not(:disabled) { border-color: var(--orbit-ui-border-strong); background: var(--orbit-ui-hover); }\nbody button.orbit-ui-choice.is-selected { border-color: hsla(var(--interactive-accent-hsl), .6); background: hsla(var(--interactive-accent-hsl), .07); }\nbody button.orbit-ui-choice.is-selected:hover:not(:disabled) { border-color: var(--interactive-accent); background: hsla(var(--interactive-accent-hsl), .1); }\nbody button.orbit-ui-choice:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody button.orbit-ui-choice:disabled { opacity: 1; cursor: default; }\nbody button.orbit-ui-choice:disabled:not(.is-selected) { opacity: .6; }\nbody .orbit-ui-choice-mark {\n  box-sizing: border-box; width: 16px; height: 16px; margin-top: 1px; border: 1.5px solid var(--text-faint); border-radius: 50%; background: var(--orbit-ui-surface);\n  transition: border-color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease;\n}\nbody .orbit-ui-choices.mod-multiple .orbit-ui-choice-mark { border-radius: var(--orbit-ui-radius-xs); }\nbody .orbit-ui-choice.is-selected > .orbit-ui-choice-mark { border-color: var(--interactive-accent); background: var(--interactive-accent); box-shadow: inset 0 0 0 3px var(--orbit-ui-surface); }\nbody .orbit-ui-choices.mod-multiple .orbit-ui-choice.is-selected > .orbit-ui-choice-mark { box-shadow: inset 0 0 0 2px var(--orbit-ui-surface); }\nbody .orbit-ui-choice:disabled:not(.is-selected) > .orbit-ui-choice-mark { border-style: dashed; }\nbody .orbit-ui-choice-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }\nbody .orbit-ui-choice-title { color: var(--text-normal); font-weight: var(--orbit-ui-weight-medium); overflow-wrap: anywhere; }\nbody .orbit-ui-choice-help { color: var(--text-muted); font-size: var(--orbit-ui-text-s); line-height: 1.4; }\nbody .orbit-ui-choice-extra { display: inline-flex; align-items: center; align-self: center; gap: var(--orbit-ui-space-4); color: var(--text-muted); font-size: var(--orbit-ui-text-s); font-variant-numeric: tabular-nums; }\nbody .orbit-ui-choice-extra:empty { display: none; }\n\n@media (prefers-reduced-motion: reduce) {\n  body .orbit-ui-menu-option, body input.orbit-ui-menu-search, body button.orbit-ui-new-items, body button.orbit-ui-mark, body .orbit-ui-action-bar[data-reveal=\"hover\"],\n  body button.orbit-ui-choice, body .orbit-ui-choice-mark, body button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button > svg.orbit-ui-btn-trail,\n  body summary.orbit-ui-error-state-summary::after { transition: none; }\n  body button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"loading\"] > svg { animation-duration: 1.6s; }\n}\n\nbody :is(.orbit-ui-chip, .orbit-ui-dot, .orbit-ui-kind, .orbit-ui-menu-button-icon, .orbit-ui-menu, .orbit-ui-menu-list, .orbit-ui-menu-option, .orbit-ui-menu-option-icon,\n  .orbit-ui-menu-option-check, .orbit-ui-banner, .orbit-ui-banner-icon, .orbit-ui-banner-body, .orbit-ui-banner-actions, .orbit-ui-error-state, .orbit-ui-error-state-icon,\n  .orbit-ui-error-state-details, .orbit-ui-new-items-icon, .orbit-ui-person-chip, .orbit-ui-person-chip-avatar, .orbit-ui-mark, .orbit-ui-mark-icon, .orbit-ui-action-bar,\n  .orbit-ui-choices, .orbit-ui-choice-copy, .orbit-ui-choice-extra, .orbit-ui-chip-icon, .orbit-ui-agent-tags, .orbit-ui-recipients, .orbit-ui-senders, .orbit-ui-participants, button.orbit-ui-new-items, button.orbit-ui-choice, button.orbit-ui-mark, summary.orbit-ui-error-state-summary)[hidden] { display: none; }\n";
 },
 "orbit-core/styles/overlay.css": (module, exports) => {
 module.exports = ".orbit-ui-overlay {\n  position: fixed;\n  z-index: var(--orbit-ui-z-overlay, var(--layer-menu, 65));\n  display: flex;\n  flex-direction: column;\n  box-sizing: border-box;\n  min-width: 180px;\n  max-width: calc(100vw - 16px);\n  max-height: calc(100vh - 16px);\n  padding: var(--orbit-ui-space-2, 4px);\n  overflow-y: auto;\n  overscroll-behavior: contain;\n  border: 1px solid var(--orbit-ui-border, var(--background-modifier-border));\n  border-radius: var(--orbit-ui-radius-m, 10px);\n  background-color: var(--orbit-ui-overlay-bg, var(--orbit-ui-pop-bg, var(--background-primary)));\n  box-shadow: var(--orbit-ui-elevation-3, var(--orbit-ui-shadow-pop));\n  color: var(--text-normal);\n  font: 400 var(--orbit-ui-text-m, 13px) / 1.4 var(--font-interface);\n  text-align: start;\n  transition: opacity var(--orbit-ui-fast) var(--orbit-ui-ease), transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\n.orbit-ui-overlay:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -2px; }\n.orbit-ui-overlay[data-kind=\"tooltip\"] {\n  z-index: var(--orbit-ui-z-tooltip, var(--layer-tooltip, 70));\n  min-width: 0;\n  max-width: 280px;\n  padding: var(--orbit-ui-space-2, 4px) var(--orbit-ui-space-4, 8px);\n  border-radius: var(--orbit-ui-radius-s, 6px);\n  font-size: var(--orbit-ui-text-s, 12px);\n  line-height: 1.3;\n  pointer-events: none;\n}\n.orbit-ui-overlay.orbit-ui-confirm {\n  gap: var(--orbit-ui-space-4, 8px);\n  min-width: 220px;\n  max-width: min(320px, calc(100vw - 16px));\n  padding: var(--orbit-ui-space-6, 12px);\n}\n.orbit-ui-confirm-title { color: var(--text-normal); font-weight: var(--orbit-ui-weight-strong, 600); }\n.orbit-ui-confirm-text { color: var(--text-muted); font-size: var(--orbit-ui-text-s, 12px); line-height: 1.45; }\n.orbit-ui-confirm-actions {\n  display: flex;\n  justify-content: flex-end;\n  gap: var(--orbit-ui-space-4, 8px);\n  margin-top: var(--orbit-ui-space-2, 4px);\n}\n.orbit-ui-toasts {\n  position: fixed;\n  inset-inline-end: var(--orbit-ui-space-7, 16px);\n  inset-block-end: var(--orbit-ui-space-10, 32px);\n  z-index: var(--layer-notice, 60);\n  display: flex;\n  flex-direction: column;\n  align-items: flex-end;\n  gap: var(--orbit-ui-space-4, 8px);\n  max-width: min(360px, calc(100vw - 32px));\n  pointer-events: none;\n}\n.orbit-ui-toast {\n  display: flex;\n  align-items: center;\n  gap: var(--orbit-ui-space-4, 8px);\n  box-sizing: border-box;\n  max-width: 100%;\n  min-height: var(--orbit-ui-control-l, 32px);\n  padding: var(--orbit-ui-space-2, 4px) var(--orbit-ui-space-2, 4px) var(--orbit-ui-space-2, 4px) var(--orbit-ui-space-6, 12px);\n  border: 1px solid var(--orbit-ui-border, var(--background-modifier-border));\n  border-radius: var(--orbit-ui-radius-m, 10px);\n  background-color: var(--orbit-ui-overlay-bg, var(--orbit-ui-pop-bg, var(--background-primary)));\n  box-shadow: var(--orbit-ui-elevation-2, var(--orbit-ui-shadow-pop));\n  color: var(--text-normal);\n  font: 400 var(--orbit-ui-text-m, 13px) / 1.4 var(--font-interface);\n  pointer-events: auto;\n  transition: opacity var(--orbit-ui-fast) var(--orbit-ui-ease), transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\n.orbit-ui-toast.is-leaving { opacity: 0; transform: translateY(4px); }\n.orbit-ui-toast-icon { display: inline-flex; flex: none; color: var(--text-muted); }\nbody .orbit-ui-toast-icon > svg { width: var(--orbit-ui-icon-m, 16px); height: var(--orbit-ui-icon-m, 16px); }\n.orbit-ui-toast[data-tone=\"success\"] > .orbit-ui-toast-icon { color: var(--color-green); }\n.orbit-ui-toast[data-tone=\"warning\"] > .orbit-ui-toast-icon { color: var(--color-orange); }\n.orbit-ui-toast[data-tone=\"error\"] > .orbit-ui-toast-icon { color: var(--text-error); }\n.orbit-ui-toast-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }\n@starting-style {\n  .orbit-ui-overlay { opacity: 0; transform: translateY(4px); }\n  .orbit-ui-overlay[data-side=\"top\"] { transform: translateY(-4px); }\n  .orbit-ui-toast { opacity: 0; transform: translateY(4px); }\n}\n@media (prefers-reduced-motion: reduce) {\n  .orbit-ui-overlay, .orbit-ui-toast { transition: none; }\n}\n:is(.orbit-ui-overlay, .orbit-ui-toasts, .orbit-ui-toast, .orbit-ui-toast-icon, .orbit-ui-confirm-actions)[hidden] { display: none; }\n";
@@ -4499,7 +6237,7 @@ module.exports = ".orbit-ui-card {\n  position: relative; min-width: 0; padding:
 module.exports = "body .modal.orbit-ui-modal {\n  display: flex; flex-direction: column; width: min(var(--orbit-ui-modal-width, 760px), calc(100vw - 48px));\n  max-width: none; max-height: min(88vh, 960px); padding: 0; overflow: hidden; border-radius: var(--orbit-ui-radius-l);\n}\n.modal.orbit-ui-modal.mod-narrow { --orbit-ui-modal-width: 520px; }\n.modal.orbit-ui-modal.mod-wide { --orbit-ui-modal-width: 920px; }\n.modal.orbit-ui-modal > :is(.modal-close-button, .modal-header-button) { top: 14px; inset-inline-end: 14px; }\n.modal.orbit-ui-modal > .modal-header, .modal.orbit-ui-modal > .modal-title { padding: 20px 56px 0 24px; margin: 0; }\n.modal.orbit-ui-modal .modal-title { font: 650 18px / 1.35 var(--font-interface); letter-spacing: -.01em; overflow-wrap: anywhere; }\n.modal.orbit-ui-modal > .modal-content { flex: 1 1 auto; min-height: 0; padding: 14px 24px 20px; overflow-y: auto; }\n.orbit-ui-modal-hero { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }\n.orbit-ui-modal-section { display: flex; flex-direction: column; gap: 8px; padding-top: var(--orbit-ui-section-gap); margin-top: var(--orbit-ui-section-gap); border-top: 1px solid var(--orbit-ui-border); }\n.orbit-ui-modal-section:first-child { padding-top: 0; margin-top: 0; border-top: 0; }\n.orbit-ui-modal-section-title { margin: 0; color: var(--text-muted); font: 600 12px / 1.3 var(--font-interface); letter-spacing: .02em; }\n.orbit-ui-modal-footer {\n  position: sticky; bottom: -20px; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px;\n  margin: 20px -24px -20px; padding: 12px 24px; border-top: 1px solid var(--orbit-ui-border); background: var(--orbit-ui-surface);\n}\n.orbit-ui-modal-footer > .orbit-ui-spacer { flex: 1 1 auto; }\n.orbit-ui-modal-footer > button.orbit-ui-btn.mod-quiet:first-child,\n.orbit-ui-modal-footer > :first-child > button.orbit-ui-btn.mod-quiet:first-child { margin-inline-start: -12px; }\n.orbit-ui-modal-footer > button.orbit-ui-btn.mod-quiet.mod-small:first-child,\n.orbit-ui-modal-footer > :first-child > button.orbit-ui-btn.mod-quiet.mod-small:first-child { margin-inline-start: -9px; }\n\n.orbit-ui-props { display: grid; grid-template-columns: var(--orbit-ui-label-width) minmax(0, 1fr); gap: 8px 12px; align-items: start; margin: 0; }\n.orbit-ui-props > dt { margin: 0; padding-block: calc((var(--orbit-ui-line) - 20px) / 2); color: var(--text-muted); font-size: 12.5px; line-height: 20px; overflow-wrap: anywhere; }\n.orbit-ui-props > dd { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; min-height: var(--orbit-ui-line); margin: 0; font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }\n.orbit-ui-prop-text { padding-block: calc((var(--orbit-ui-line) - 20px) / 2); line-height: 20px; overflow-wrap: anywhere; }\n.orbit-ui-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin: 0; }\n.orbit-ui-field-label { color: var(--text-muted); font: 600 12px / 1.3 var(--font-interface); }\n.orbit-ui-field-help { color: var(--text-faint); font-size: 12px; line-height: 1.4; }\nbody .orbit-ui-field input:not([type=\"checkbox\"]):not([type=\"radio\"]), .orbit-ui-field select, .orbit-ui-field textarea { width: 100%; min-height: 32px; margin: 0; border-radius: var(--orbit-ui-radius-s); }\n.orbit-ui-field textarea { min-height: 88px; resize: vertical; line-height: 1.5; }\n.orbit-ui-form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 16px; }\n.orbit-ui-form-grid > .is-wide { grid-column: 1 / -1; }\nbody :is(.modal.orbit-ui-modal, .orbit-ui-modal-hero, .orbit-ui-modal-section, .orbit-ui-modal-footer, .orbit-ui-props, .orbit-ui-field, .orbit-ui-form-grid)[hidden] { display: none; }\n";
 },
 "orbit-core/styles/panel.css": (module, exports) => {
-module.exports = "body button.orbit-ui-btn {\n  --orbit-ui-btn-h: var(--orbit-ui-control);\n  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 6px;\n  height: var(--orbit-ui-btn-h); min-width: 0; padding: 0 12px; margin: 0;\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s);\n  background: var(--orbit-ui-raised); color: var(--text-normal); box-shadow: var(--orbit-ui-shadow-xs);\n  font: 500 13px / 1 var(--font-interface); white-space: nowrap; cursor: pointer; -webkit-user-select: none; user-select: none;\n  transition: background-color var(--orbit-ui-feedback) ease, border-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease,\n    box-shadow var(--orbit-ui-feedback) ease, opacity var(--orbit-ui-feedback) ease, transform var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-btn:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-raised-hover); border-color: var(--orbit-ui-border-strong); }\nbody button.orbit-ui-btn:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-raised-active); box-shadow: none; transform: translateY(.5px); }\nbody button.orbit-ui-btn:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; }\nbody button.orbit-ui-btn:is(:disabled, [aria-disabled=\"true\"]) { opacity: .5; box-shadow: none; cursor: not-allowed; }\nbody button.orbit-ui-btn svg { flex: 0 0 auto; width: 14px; height: 14px; }\n.orbit-ui-btn-label { min-width: 0; overflow: hidden; line-height: 1.4; text-overflow: ellipsis; }\nbody button.orbit-ui-btn.mod-primary {\n  border-color: transparent; color: var(--text-on-accent); box-shadow: var(--orbit-ui-shadow-xs);\n  background: linear-gradient(color-mix(in srgb, var(--text-on-accent) 16%, transparent) 0 1px, transparent 1px) var(--interactive-accent);\n}\nbody button.orbit-ui-btn.mod-primary:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: color-mix(in srgb, var(--interactive-accent) 88%, var(--text-normal)); border-color: transparent; }\nbody button.orbit-ui-btn.mod-primary:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: color-mix(in srgb, var(--interactive-accent) 80%, var(--text-normal)); }\nbody button.orbit-ui-btn.mod-quiet { border-color: transparent; background: transparent; color: var(--text-muted); box-shadow: none; }\nbody button.orbit-ui-btn.mod-quiet:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-hover); border-color: transparent; color: var(--text-normal); }\nbody button.orbit-ui-btn.mod-quiet:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-press); }\nbody button.orbit-ui-btn.mod-danger { color: var(--text-error); }\nbody button.orbit-ui-btn.mod-danger:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: rgba(var(--color-red-rgb), .08); border-color: rgba(var(--color-red-rgb), .35); color: var(--text-error); }\nbody button.orbit-ui-btn.mod-danger:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: rgba(var(--color-red-rgb), .14); }\nbody button.orbit-ui-btn.mod-quiet.mod-danger:hover:not(:disabled, [aria-disabled=\"true\"]) { border-color: transparent; }\nbody button.orbit-ui-btn.mod-primary.mod-danger { background-color: rgb(var(--color-red-rgb)); color: var(--text-on-accent); }\nbody button.orbit-ui-btn.mod-primary.mod-danger:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: color-mix(in srgb, rgb(var(--color-red-rgb)) 88%, var(--text-normal)); border-color: transparent; color: var(--text-on-accent); }\nbody button.orbit-ui-btn.mod-primary.mod-danger:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: color-mix(in srgb, rgb(var(--color-red-rgb)) 80%, var(--text-normal)); }\nbody button.orbit-ui-btn:is(.mod-soft, [aria-pressed=\"true\"]:not(.mod-primary)) { border-color: transparent; background: var(--orbit-ui-accent-soft); color: var(--text-accent); box-shadow: none; }\nbody button.orbit-ui-btn:is(.mod-soft, [aria-pressed=\"true\"]:not(.mod-primary)):hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-accent-soft-hover); border-color: transparent; color: var(--text-accent); }\nbody button.orbit-ui-btn:is(.mod-soft, [aria-pressed=\"true\"]:not(.mod-primary)):active:not(:disabled, [aria-disabled=\"true\"]) { background-color: hsla(var(--interactive-accent-hsl), .24); }\nbody button.orbit-ui-btn.mod-link { height: auto; padding: 0; border: 0; border-radius: 3px; background: none; box-shadow: none; color: var(--text-accent); }\nbody button.orbit-ui-btn.mod-link:hover:not(:disabled, [aria-disabled=\"true\"]) { background: none; text-decoration: underline; text-underline-offset: 2px; }\nbody button.orbit-ui-btn.mod-link:active:not(:disabled, [aria-disabled=\"true\"]) { background: none; transform: none; }\nbody button.orbit-ui-btn.mod-small { --orbit-ui-btn-h: var(--orbit-ui-control-s); gap: 5px; padding: 0 9px; font-size: 12px; }\nbody button.orbit-ui-btn.mod-large { --orbit-ui-btn-h: var(--orbit-ui-control-l); gap: 8px; padding: 0 14px; }\nbody button.orbit-ui-btn.mod-large svg { width: 16px; height: 16px; }\nbody button.orbit-ui-btn.mod-link:is(.mod-small, .mod-large) { padding: 0; }\nbody button.orbit-ui-btn.mod-icon { width: var(--orbit-ui-btn-h); padding: 0; }\nbody button.orbit-ui-btn.mod-quiet.mod-flush { margin-inline-start: -12px; }\nbody button.orbit-ui-btn.mod-quiet.mod-small.mod-flush { margin-inline-start: -9px; }\nbody button.orbit-ui-btn.is-loading { cursor: progress; }\nbody :is(button.orbit-ui-btn, button.orbit-ui-icon-btn).is-loading > svg { display: none; }\nbody :is(button.orbit-ui-btn, button.orbit-ui-icon-btn).is-loading::before {\n  content: \"\"; position: static; flex: 0 0 auto; box-sizing: border-box; width: 12px; height: 12px; border-radius: 50%;\n  border: 1.5px solid color-mix(in srgb, currentColor 28%, transparent); border-top-color: currentColor; background: none;\n  transform-origin: center; animation: orbit-ui-spin 700ms linear infinite;\n}\n.orbit-ui-kbd {\n  display: inline-flex; flex: none; align-items: center; justify-content: center; box-sizing: border-box; min-width: 18px; height: 18px; padding: 0 4px;\n  border: 1px solid var(--orbit-ui-border); border-radius: 4px; background: var(--orbit-ui-raised); box-shadow: 0 1px 0 var(--orbit-ui-border);\n  color: var(--text-muted); font: 500 11px / 1 var(--font-interface); font-variant-numeric: tabular-nums; white-space: nowrap;\n}\nbody button.orbit-ui-btn > .orbit-ui-kbd { min-width: 16px; height: 16px; margin-inline: 2px -4px; border-color: transparent; background: var(--orbit-ui-well); box-shadow: none; color: var(--text-faint); }\nbody button.orbit-ui-btn.mod-primary > .orbit-ui-kbd { background: color-mix(in srgb, var(--text-on-accent) 20%, transparent); color: var(--text-on-accent); }\n.orbit-ui-btn-group { display: inline-flex; flex: none; align-items: center; }\nbody .orbit-ui-btn-group > button.orbit-ui-btn:not(:first-child) { margin-inline-start: -1px; border-start-start-radius: 0; border-end-start-radius: 0; }\nbody .orbit-ui-btn-group > button.orbit-ui-btn:not(:last-child) { border-start-end-radius: 0; border-end-end-radius: 0; }\nbody .orbit-ui-btn-group > button.orbit-ui-btn:is(:hover, :focus-visible) { z-index: 1; }\nbody .orbit-ui-btn-group > button.orbit-ui-btn.mod-primary + button.orbit-ui-btn.mod-primary { margin-inline-start: 0; border-inline-start-color: color-mix(in srgb, var(--text-on-accent) 30%, transparent); }\n\nbody button.orbit-ui-icon-btn {\n  position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center;\n  width: var(--orbit-ui-control); height: var(--orbit-ui-control); min-width: var(--orbit-ui-control); padding: 0; margin: 0;\n  border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;\n  color: var(--text-muted); cursor: pointer;\n  transition: background-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease, opacity var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-icon-btn:hover:not(:disabled) { background-color: var(--orbit-ui-hover); color: var(--text-normal); }\nbody button.orbit-ui-icon-btn:active:not(:disabled) { background-color: var(--orbit-ui-press); }\nbody button.orbit-ui-icon-btn:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody button.orbit-ui-icon-btn:disabled { opacity: .45; cursor: not-allowed; }\nbody button.orbit-ui-icon-btn:is([aria-pressed=\"true\"], .is-active) { background-color: var(--orbit-ui-accent-soft); color: var(--text-accent); }\nbody button.orbit-ui-icon-btn:is([aria-pressed=\"true\"], .is-active):hover:not(:disabled) { background-color: var(--orbit-ui-accent-soft-hover); color: var(--text-accent); }\nbody button.orbit-ui-icon-btn svg { flex: 0 0 auto; width: 16px; height: 16px; }\nbody button.orbit-ui-icon-btn.mod-small { width: var(--orbit-ui-control-s); height: var(--orbit-ui-control-s); min-width: var(--orbit-ui-control-s); }\nbody button.orbit-ui-icon-btn.mod-small svg { width: 14px; height: 14px; }\nbody button.orbit-ui-icon-btn.mod-flush { margin-inline-start: -6px; }\nbody button.orbit-ui-icon-btn.mod-small.mod-flush { margin-inline-start: -5px; }\n.orbit-ui-btn-badge {\n  position: absolute; top: 1px; inset-inline-end: 1px; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;\n  min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px; background: var(--interactive-accent); color: var(--text-on-accent);\n  box-shadow: 0 0 0 2px var(--orbit-ui-badge-ring, var(--background-primary)); font: 600 9.5px / 1 var(--font-interface); font-variant-numeric: tabular-nums; pointer-events: none;\n}\n.orbit-ui-btn-badge:empty { display: none; }\nbody button.orbit-ui-icon-btn.mod-expand {\n  display: inline-grid; grid-template-columns: 16px 0fr; align-items: center; justify-content: start; width: auto; padding: 0 6px;\n  transition: background-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-icon-btn.mod-expand.mod-small { grid-template-columns: 14px 0fr; padding: 0 5px; }\nbody button.orbit-ui-icon-btn.mod-expand > .orbit-ui-btn-label {\n  min-width: 0; overflow: hidden; color: inherit; font: 500 13px / 1.4 var(--font-interface); text-align: start; white-space: nowrap;\n  opacity: 0; transform: translateX(-4px); transition: opacity var(--orbit-ui-fast) var(--orbit-ui-ease), transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\nbody button.orbit-ui-icon-btn.mod-expand:dir(rtl):not(:hover, :focus-visible, [aria-expanded=\"true\"], .is-open, .has-value) > .orbit-ui-btn-label { transform: translateX(4px); }\nbody button.orbit-ui-icon-btn.mod-expand.mod-small > .orbit-ui-btn-label { font-size: 12px; }\nbody button.orbit-ui-icon-btn.mod-expand > .orbit-ui-btn-label::before { content: \"\"; display: inline-block; width: 6px; }\nbody button.orbit-ui-icon-btn.mod-expand > .orbit-ui-btn-label::after { content: \"\"; display: inline-block; width: 2px; }\nbody button.orbit-ui-icon-btn.mod-expand:is(:hover, :focus-visible, [aria-expanded=\"true\"], .is-open, .has-value) { grid-template-columns: 16px 1fr; }\nbody button.orbit-ui-icon-btn.mod-expand.mod-small:is(:hover, :focus-visible, [aria-expanded=\"true\"], .is-open, .has-value) { grid-template-columns: 14px 1fr; }\nbody button.orbit-ui-icon-btn.mod-expand:is(:hover, :focus-visible, [aria-expanded=\"true\"], .is-open, .has-value) > .orbit-ui-btn-label { opacity: 1; transform: none; }\nbody button.orbit-ui-icon-btn.mod-expand.has-value { background-color: var(--orbit-ui-accent-soft); color: var(--text-accent); }\nbody button.orbit-ui-icon-btn.mod-expand.has-value:hover:not(:disabled) { background-color: var(--orbit-ui-accent-soft-hover); color: var(--text-accent); }\n\nbody .orbit-ui-chip svg { width: 12px; height: 12px; }\n\n.orbit-ui-count {\n  display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 18px; padding: 0 6px;\n  border-radius: 999px; background: var(--orbit-ui-hover); color: var(--text-muted);\n  font: 600 11px / 1 var(--font-interface); font-variant-numeric: tabular-nums;\n}\n.orbit-ui-count.mod-accent { background: var(--interactive-accent); color: var(--text-on-accent); }\n.orbit-ui-count:empty { display: none; }\n\n.orbit-ui-segmented {\n  position: relative; isolation: isolate; display: inline-flex; flex: none; align-items: center; gap: 2px; max-width: 100%; padding: 2px;\n  border-radius: calc(var(--orbit-ui-radius-s) + 2px); background: var(--orbit-ui-well);\n}\n.orbit-ui-toolbar-start > .orbit-ui-segmented { flex: 0 1 auto; min-width: 0; }\n.orbit-ui-segmented.is-overflowing { overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: none; }\n.orbit-ui-segmented.is-overflowing::-webkit-scrollbar { display: none; }\n.orbit-ui-segmented-step { display: none; }\n.orbit-ui-segmented.is-overflowing > .orbit-ui-segmented-step {\n  position: sticky; z-index: 2; display: inline-flex; flex: none; align-self: stretch; align-items: center; justify-content: center; width: 20px;\n  color: var(--text-muted); cursor: pointer; opacity: 0; pointer-events: none; transition: opacity var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\n.orbit-ui-segmented.is-overflowing > .orbit-ui-segmented-step { background: linear-gradient(var(--orbit-ui-well), var(--orbit-ui-well)), var(--orbit-ui-step-backdrop, var(--background-primary)); }\n.orbit-ui-segmented.is-overflowing > .orbit-ui-segmented-step.mod-start { inset-inline-start: -2px; margin-inline-end: -22px; }\n.orbit-ui-segmented.is-overflowing > .orbit-ui-segmented-step.mod-end { inset-inline-end: -2px; margin-inline-start: -22px; }\n.orbit-ui-segmented-step::before { content: \"\"; position: absolute; top: 0; bottom: 0; width: 12px; pointer-events: none; }\n.orbit-ui-segmented-step.mod-start::before { inset-inline-start: 100%; background: linear-gradient(to right, var(--orbit-ui-well), transparent), linear-gradient(to right, var(--orbit-ui-step-backdrop, var(--background-primary)), transparent); }\n.orbit-ui-segmented-step.mod-end::before { inset-inline-end: 100%; background: linear-gradient(to left, var(--orbit-ui-well), transparent), linear-gradient(to left, var(--orbit-ui-step-backdrop, var(--background-primary)), transparent); }\n.orbit-ui-segmented.can-scroll-start > .orbit-ui-segmented-step.mod-start, .orbit-ui-segmented.can-scroll-end > .orbit-ui-segmented-step.mod-end { opacity: 1; pointer-events: auto; }\n.orbit-ui-segmented-step:hover { color: var(--text-normal); }\n.orbit-ui-segmented-step svg { width: 14px; height: 14px; }\nbody .orbit-ui-segmented.is-overflowing > button:focus-visible { outline-offset: -2px; }\n@media (prefers-reduced-motion: reduce) { .orbit-ui-segmented-step { transition: none; } }\nbody .orbit-ui-segmented > button {\n  position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px;\n  flex: none; height: calc(var(--orbit-ui-control) - 4px); min-width: 0; padding: 0 10px; margin: 0;\n  border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;\n  color: var(--text-muted); font: 500 13px / 1 var(--font-interface); white-space: nowrap; cursor: pointer;\n  transition: color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease;\n}\nbody .orbit-ui-segmented > button:hover:not(:disabled) { color: var(--text-normal); }\nbody .orbit-ui-segmented > button:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody .orbit-ui-segmented > button:disabled { opacity: .5; cursor: not-allowed; }\nbody .orbit-ui-segmented > button:is([aria-current=\"true\"], [aria-pressed=\"true\"], [aria-selected=\"true\"], [aria-checked=\"true\"], .is-active) {\n  background: var(--orbit-ui-thumb); color: var(--text-normal); box-shadow: var(--orbit-ui-shadow-xs), 0 0 0 1px var(--orbit-ui-border);\n}\n.orbit-ui-segmented.has-thumb::before {\n  content: \"\"; position: absolute; z-index: 0; top: 2px; bottom: 2px; left: 0; width: var(--orbit-ui-thumb-w, 0); transform: translateX(var(--orbit-ui-thumb-x, 0));\n  border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-thumb); box-shadow: var(--orbit-ui-shadow-xs), 0 0 0 1px var(--orbit-ui-border);\n  transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\nbody .orbit-ui-segmented.has-thumb > button:is([aria-current=\"true\"], [aria-pressed=\"true\"], [aria-selected=\"true\"], [aria-checked=\"true\"], .is-active) { background: transparent; box-shadow: none; }\nbody .orbit-ui-segmented > button svg { flex: 0 0 auto; width: 14px; height: 14px; }\nbody .orbit-ui-segmented.mod-icons > button { width: var(--orbit-ui-control); padding: 0; }\nbody .orbit-ui-segmented.mod-icons > button svg { width: 16px; height: 16px; }\n.orbit-ui-toolbar:has(.orbit-ui-segmented.mod-collapse) { container: orbit-ui-toolbar / inline-size; }\n@container orbit-ui-toolbar (max-width: 440px) {\n  body .orbit-ui-segmented.mod-collapse > button > .orbit-ui-segmented-label { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }\n}\n.orbit-ui-segmented .orbit-ui-count:not(.mod-accent) { min-width: 0; height: auto; padding: 0; background: none; color: var(--text-faint); font-weight: 500; }\nbody .orbit-ui-segmented > button:is([aria-current=\"true\"], [aria-pressed=\"true\"], [aria-selected=\"true\"], [aria-checked=\"true\"], .is-active) .orbit-ui-count:not(.mod-accent) { color: var(--text-muted); }\n\n.orbit-ui-toolbar { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; min-width: 0; height: 36px; }\n.orbit-ui-toolbar:not(:has(> .orbit-ui-toolbar-start, > .orbit-ui-toolbar-end)) { flex-wrap: wrap; gap: 8px; height: auto; }\n.orbit-ui-toolbar > .orbit-ui-spacer { flex: 1 1 0; min-width: 0; }\n.orbit-ui-toolbar-start, .orbit-ui-toolbar-end { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; min-width: 0; }\n.orbit-ui-toolbar-start { flex: 0 1 auto; overflow: clip; overflow-clip-margin: 4px; }\n.orbit-ui-toolbar-end { flex: none; }\n.orbit-ui-toolbar-end > :is(button.orbit-ui-btn:not(.mod-quiet, .mod-link), .orbit-ui-btn-group) { margin-inline-start: 4px; }\n.orbit-ui-toolbar .is-folded { display: none !important; }\n.orbit-ui-toolbar-title { min-width: 0; overflow: hidden; color: var(--text-normal); font: 600 14px / 1.3 var(--font-interface); text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-toolbar.mod-sub { height: 28px; }\n.orbit-ui-toolbar.mod-sub:not(:has(> :is(.orbit-ui-toolbar-start, .orbit-ui-toolbar-end) > :not([hidden]))) { display: none; }\n.orbit-ui-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; color: var(--text-muted); font-size: var(--orbit-ui-meta-size); line-height: 1.4; }\n.orbit-ui-meta > :is(:has(+ :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain, [hidden])), :has(+ [hidden] + :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain, [hidden])))::after {\n  content: \"\\2060\u00b7\"; margin-inline-start: 8px; color: var(--text-faint); font-style: normal; font-weight: 400;\n}\n.orbit-ui-meta > :is(.orbit-ui-chip, .orbit-person, .orbit-ui-btn):is(:has(+ :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain, [hidden])), :has(+ [hidden] + :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain, [hidden]))) {\n  position: relative; margin-inline-end: calc(8px + var(--orbit-ui-meta-size) * .3);\n}\n.orbit-ui-meta > :is(.orbit-ui-chip, .orbit-person, .orbit-ui-btn)::after {\n  position: absolute; top: 50%; inset-inline-start: 100%; transform: translateY(-50%); font: 400 var(--orbit-ui-meta-size) / 1 var(--font-interface); letter-spacing: normal;\n}\n.orbit-ui-meta > .orbit-ui-path::after { float: inline-end; }\n.orbit-ui-path { min-width: 0; overflow: hidden; color: var(--text-faint); font-size: var(--orbit-ui-meta-size); text-overflow: ellipsis; white-space: nowrap; }\n\n.orbit-ui-section { margin: 0; }\n.orbit-ui-section + .orbit-ui-section { margin-top: var(--orbit-ui-section-gap); }\n.orbit-ui-section-header {\n  display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 4px 0; margin-bottom: 8px;\n  list-style: none; cursor: pointer; user-select: none; color: var(--text-normal);\n}\n.orbit-ui-section-header::-webkit-details-marker { display: none; }\ndetails.orbit-ui-section > .orbit-ui-section-header::before {\n  content: \"\"; box-sizing: border-box; flex: 0 0 auto; width: 6px; height: 6px; margin-inline-end: calc(var(--orbit-ui-inset) - 14px);\n  border-right: 1.5px solid var(--text-faint); border-bottom: 1.5px solid var(--text-faint);\n  transform: rotate(-45deg); transition: transform var(--orbit-ui-fast) ease;\n}\ndetails.orbit-ui-section[open] > .orbit-ui-section-header::before { transform: translateX(1.5px) rotate(45deg); }\n.orbit-ui-section-header:focus-visible { outline: none; border-radius: var(--orbit-ui-radius-s); box-shadow: var(--orbit-ui-focus-ring); }\n.orbit-ui-section-title { margin: 0; font: 650 13px / 1.3 var(--font-interface); letter-spacing: .01em; color: var(--text-normal); }\n.orbit-ui-section-header .orbit-ui-count { margin-inline-start: 2px; }\n.orbit-ui-section-header > .orbit-ui-spacer { flex: 1 1 auto; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header { gap: 6px; min-height: 26px; padding: 0; margin-bottom: 0; }\n.orbit-ui-modal details.orbit-ui-section[open] > .orbit-ui-section-header { margin-bottom: 8px; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header > * { order: 2; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header > .orbit-ui-section-title { order: 0; color: var(--text-muted); font: 600 12px / 1.3 var(--font-interface); letter-spacing: .02em; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header:hover > .orbit-ui-section-title { color: var(--text-normal); }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header::before { content: none; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header::after {\n  content: \"\"; order: 1; flex: 0 0 auto; width: 5px; height: 5px; margin: -2px 2px 0; border-right: 1.5px solid var(--text-faint); border-bottom: 1.5px solid var(--text-faint);\n  transform: rotate(-45deg); transition: transform var(--orbit-ui-fast) ease;\n}\n.orbit-ui-modal details.orbit-ui-section[open] > .orbit-ui-section-header::after { margin-top: -5px; transform: rotate(45deg); }\n\n.orbit-ui-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 24px 12px; color: var(--text-muted); font-size: 13px; line-height: 1.5; text-align: center; }\n.orbit-ui-empty svg:not(.orbit-ui-btn svg) { width: 22px; height: 22px; color: var(--text-faint); }\n.orbit-ui-empty-icon { display: inline-flex; }\n.orbit-ui-empty-text { max-width: 32em; margin: 0; }\nbody .orbit-ui-empty > button.orbit-ui-btn { margin-top: 4px; }\nbody .orbit-ui-banner > svg { width: 16px; height: 16px; margin-top: 1px; flex: 0 0 auto; color: rgb(var(--orbit-ui-tone)); }\n\n.orbit-ui-search { --orbit-ui-search-width: 200px; position: relative; display: inline-flex; flex: none; align-items: center; width: 100%; height: var(--orbit-ui-control); }\n.orbit-ui-search.mod-expand { width: var(--orbit-ui-control); }\n.orbit-ui-search.mod-expand:is(:focus-within, .has-value) { width: var(--orbit-ui-search-width); }\n.orbit-ui-search-icon { position: absolute; z-index: 1; top: 50%; inset-inline-start: 6px; display: inline-flex; color: var(--text-muted); transform: translateY(-50%); pointer-events: none; }\nbody .orbit-ui-search-icon svg { width: 16px; height: 16px; }\nbody .orbit-ui-search > input.orbit-ui-search-input {\n  box-sizing: border-box; width: 100%; height: 100%; min-width: 0; margin: 0; padding: 0 26px 0 28px;\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-raised); box-shadow: none;\n  color: var(--text-normal); font: 400 13px / 1 var(--font-interface); cursor: text;\n  transition: border-color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease;\n}\nbody .orbit-ui-search > input.orbit-ui-search-input::placeholder { color: var(--text-faint); }\nbody .orbit-ui-search > input.orbit-ui-search-input::-webkit-search-cancel-button { display: none; -webkit-appearance: none; }\nbody .orbit-ui-search > input.orbit-ui-search-input:hover { border-color: var(--orbit-ui-border-strong); }\nbody .orbit-ui-search > input.orbit-ui-search-input:focus { border-color: hsla(var(--interactive-accent-hsl), .7); box-shadow: 0 0 0 3px hsla(var(--interactive-accent-hsl), .16); outline: none; }\nbody .orbit-ui-search.mod-expand:not(:focus-within, .has-value) > input.orbit-ui-search-input { padding: 0; border-color: transparent; background: transparent; color: transparent; cursor: pointer; }\nbody .orbit-ui-search.mod-expand:not(:focus-within, .has-value) > input.orbit-ui-search-input::placeholder { color: transparent; }\nbody .orbit-ui-search.mod-expand:not(:focus-within, .has-value):hover > input.orbit-ui-search-input { background: var(--orbit-ui-hover); }\n.orbit-ui-search.mod-expand:not(:focus-within, .has-value):hover > .orbit-ui-search-icon { color: var(--text-normal); }\nbody .orbit-ui-search > button.orbit-ui-search-clear { position: absolute; z-index: 1; top: 50%; inset-inline-end: 3px; width: 20px; height: 20px; min-width: 20px; transform: translateY(-50%); }\nbody .orbit-ui-search > button.orbit-ui-search-clear svg { width: 14px; height: 14px; }\n.orbit-ui-search:not(.has-value) > .orbit-ui-search-clear { display: none; }\n\n.orbit-ui-filter-chip {\n  display: inline-flex; flex: none; align-items: center; max-width: 280px; height: var(--orbit-ui-control-s);\n  border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-well); color: var(--text-normal);\n  font: 500 12px / 1 var(--font-interface); transition: background-color var(--orbit-ui-feedback) ease;\n}\n.orbit-ui-filter-chip:hover { background: var(--orbit-ui-press); }\nbody button.orbit-ui-filter-chip-open {\n  display: inline-flex; align-items: center; gap: 5px; height: 100%; min-width: 0; padding: 0 2px 0 8px; margin: 0;\n  border: 0; border-radius: 0; border-start-start-radius: var(--orbit-ui-radius-s); border-end-start-radius: var(--orbit-ui-radius-s);\n  background: transparent; box-shadow: none; color: inherit; font: inherit; cursor: pointer;\n}\nbody button.orbit-ui-filter-chip-open:disabled { opacity: 1; cursor: default; }\nbody button.orbit-ui-filter-chip-open svg { flex: none; width: 13px; height: 13px; color: var(--text-muted); }\n.orbit-ui-filter-chip-field { flex: none; color: var(--text-muted); }\n.orbit-ui-filter-chip-field::after { content: \":\"; }\n.orbit-ui-filter-chip-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\nbody button.orbit-ui-filter-chip-remove {\n  display: inline-flex; flex: none; align-items: center; justify-content: center; width: 20px; height: 20px; min-width: 0; padding: 0; margin: 0 2px 0 0;\n  border: 0; border-radius: 4px; background: transparent; box-shadow: none; color: var(--text-muted); cursor: pointer;\n}\nbody button.orbit-ui-filter-chip-remove:hover { background: var(--orbit-ui-press); color: var(--text-normal); }\nbody button.orbit-ui-filter-chip-remove svg { width: 12px; height: 12px; }\nbody :is(button.orbit-ui-filter-chip-open, button.orbit-ui-filter-chip-remove):focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }\n\nbody .orbit-ui-popover { min-width: 220px; }\n.orbit-ui-popover [hidden] { display: none !important; }\n.orbit-ui-pop-section { display: flex; flex-direction: column; min-width: 0; padding: 2px 0; }\n.orbit-ui-pop-section + .orbit-ui-pop-section { margin: 2px -4px 0; padding: 4px 4px 2px; border-top: var(--orbit-ui-hairline); }\n.orbit-ui-pop-title { padding: 6px 8px 4px; color: var(--text-muted); font: 500 12px / 1.3 var(--font-interface); }\n.orbit-ui-pop-row { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 32px; padding: 0 8px; border-radius: var(--orbit-ui-radius-s); color: var(--text-normal); }\nbody button.orbit-ui-pop-row {\n  box-sizing: border-box; justify-content: flex-start; width: 100%; height: auto; margin: 0; border: 0; background: transparent; box-shadow: none;\n  font: inherit; text-align: start; cursor: pointer; transition: background-color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-pop-row:hover:not(:disabled) { background: var(--orbit-ui-hover); }\nbody button.orbit-ui-pop-row:focus-visible { background: var(--orbit-ui-hover); outline: none; box-shadow: var(--orbit-ui-focus-ring-inset); }\nbody button.orbit-ui-pop-row:disabled { opacity: .5; cursor: not-allowed; }\n.orbit-ui-pop-row:has(.orbit-ui-switch:not(:disabled)) { cursor: pointer; }\n.orbit-ui-pop-icon { display: inline-flex; flex: none; color: var(--text-muted); }\nbody .orbit-ui-pop-icon svg { width: 16px; height: 16px; }\n.orbit-ui-pop-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-pop-hint { flex: none; color: var(--text-faint); font-size: 12px; font-variant-numeric: tabular-nums; }\n.orbit-ui-pop-control { display: inline-flex; flex: none; align-items: center; gap: 6px; margin-inline-start: auto; }\n.orbit-ui-pop-control:empty { display: none; }\n.orbit-ui-pop-check { width: 16px; height: 16px; color: var(--text-accent); opacity: 0; }\n.orbit-ui-pop-row:is([aria-pressed=\"true\"], [aria-checked=\"true\"]) .orbit-ui-pop-check { opacity: 1; }\n\nbody button.orbit-ui-switch {\n  position: relative; display: inline-block; flex: none; box-sizing: border-box; width: 28px; height: 16px; min-width: 0; padding: 0; margin: 0;\n  border: 0; border-radius: 999px; background: var(--orbit-ui-switch-off); box-shadow: none; cursor: pointer;\n  transition: background-color var(--orbit-ui-fast) ease;\n}\nbody button.orbit-ui-switch::after {\n  content: \"\"; position: absolute; top: 2px; inset-inline-start: 2px; width: 12px; height: 12px; border-radius: 50%;\n  background: var(--orbit-ui-switch-thumb); box-shadow: 0 1px 2px rgba(0, 0, 0, .2);\n  transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease), background-color var(--orbit-ui-fast) ease;\n}\nbody button.orbit-ui-switch:hover:not(:disabled) { background: color-mix(in srgb, var(--text-normal) 24%, transparent); }\nbody button.orbit-ui-switch[aria-checked=\"true\"] { background: var(--interactive-accent); }\nbody button.orbit-ui-switch[aria-checked=\"true\"]:hover:not(:disabled) { background: color-mix(in srgb, var(--interactive-accent) 88%, var(--text-normal)); }\nbody button.orbit-ui-switch[aria-checked=\"true\"]::after { background: var(--text-on-accent); transform: translateX(12px); }\nbody button.orbit-ui-switch[aria-checked=\"true\"]:dir(rtl)::after { transform: translateX(-12px); }\nbody button.orbit-ui-switch:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 2px; }\nbody button.orbit-ui-switch:disabled { opacity: .5; cursor: not-allowed; }\n.orbit-ui-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }\n\n.orbit-ui-rows { --orbit-ui-cols: minmax(0, 1fr); --orbit-ui-row-h: var(--orbit-ui-row); display: flex; flex-direction: column; min-width: 0; }\n.orbit-ui-rows.mod-compact { --orbit-ui-row-h: var(--orbit-ui-row-compact); }\n.orbit-ui-rows.mod-long > .orbit-ui-row { content-visibility: auto; contain-intrinsic-size: auto var(--orbit-ui-row-h); }\n.orbit-ui-row {\n  display: grid; grid-template-columns: var(--orbit-ui-cols); grid-template-rows: var(--orbit-ui-row-h); align-items: center; column-gap: 8px;\n  min-width: 0; padding-inline: 8px; border-radius: var(--orbit-ui-radius-s); color: var(--text-normal); font-size: 13px; line-height: 1.3;\n  transition: background-color var(--orbit-ui-feedback) ease;\n}\n.orbit-ui-row:is(:hover, :focus-within) { background-color: var(--orbit-ui-hover); }\n.orbit-ui-row.is-selected { background-color: var(--orbit-ui-accent-soft); }\n.orbit-ui-row.is-selected:is(:hover, :focus-within) { background-color: var(--orbit-ui-accent-soft-hover); }\n.orbit-ui-row.is-action { cursor: pointer; }\n.orbit-ui-row:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring-inset); }\n.orbit-ui-cell { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-cell.mod-title { color: var(--text-normal); font-size: 13px; font-weight: 450; }\n.orbit-ui-cell:is(.mod-meta, .mod-num) { color: var(--text-muted); font-size: 12px; }\n.orbit-ui-cell.mod-num { font-variant-numeric: tabular-nums; text-align: end; }\n.orbit-ui-cell:is(.mod-icon, .mod-actions) { display: flex; align-items: center; gap: 2px; overflow: visible; }\n.orbit-ui-cell.mod-chips { display: flex; align-items: center; gap: 4px; }\n.orbit-ui-cell.mod-end { justify-content: flex-end; }\n.orbit-ui-cell.mod-actions { justify-content: flex-end; opacity: 0; transition: opacity var(--orbit-ui-fast) ease; }\n.orbit-ui-row:is(:hover, :focus-within) > .orbit-ui-cell.mod-actions { opacity: 1; }\n@media (hover: none) { .orbit-ui-cell.mod-actions { opacity: 1; } }\n.orbit-ui-cell.mod-detail { grid-column: var(--orbit-ui-detail-col, 1 / -1); align-self: start; margin-top: -5px; padding-bottom: 7px; color: var(--text-muted); font-size: 12px; }\n\n.orbit-ui-group { display: flex; flex-direction: column; min-width: 0; }\n.orbit-ui-group-header { display: flex; align-items: center; gap: 4px; height: 28px; min-width: 0; border-bottom: var(--orbit-ui-hairline); }\nbody button.orbit-ui-group-toggle {\n  display: inline-flex; flex: 1 1 auto; align-items: center; justify-content: flex-start; gap: 6px; height: 24px; min-width: 0; padding: 0 6px 0 4px; margin: 0;\n  border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;\n  color: var(--text-muted); font: 600 12px / 1 var(--font-interface); text-align: start; cursor: pointer;\n  transition: color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-group-toggle:hover { background: transparent; color: var(--text-normal); }\nbody button.orbit-ui-group-toggle:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }\n.orbit-ui-group-chevron { display: inline-flex; flex: none; color: var(--text-faint); transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease); }\nbody .orbit-ui-group-chevron svg, body .orbit-ui-group-icon svg { width: 14px; height: 14px; }\n.orbit-ui-group.is-open .orbit-ui-group-chevron { transform: rotate(90deg); }\n.orbit-ui-group-icon { display: inline-flex; flex: none; color: var(--text-muted); }\n.orbit-ui-group-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-group-header .orbit-ui-count { min-width: 0; height: auto; padding: 0; background: none; color: var(--text-faint); font-weight: 500; }\n.orbit-ui-group-actions { display: inline-flex; flex: none; align-items: center; gap: 2px; opacity: 0; transition: opacity var(--orbit-ui-fast) ease; }\n.orbit-ui-group-header:is(:hover, :focus-within) > .orbit-ui-group-actions { opacity: 1; }\n@media (hover: none) { .orbit-ui-group-actions { opacity: 1; } }\n.orbit-ui-group-body { display: grid; grid-template-rows: 1fr; }\n.orbit-ui-group.mod-sticky > .orbit-ui-group-header { position: sticky; top: -14px; z-index: 1; background: var(--orbit-ui-surface); }\n.orbit-ui-group-header > .orbit-ui-segmented { flex: none; margin-inline: auto 8px; }\n.orbit-ui-group:not(.is-open) > .orbit-ui-group-body { grid-template-rows: 0fr; visibility: hidden; }\n.orbit-ui-group-inner { min-height: 0; overflow: clip; transition: opacity var(--orbit-ui-fast) var(--orbit-ui-ease), transform var(--orbit-ui-fast) var(--orbit-ui-ease); }\n.orbit-ui-group:not(.is-open) > .orbit-ui-group-body > .orbit-ui-group-inner { opacity: 0; transform: translateY(-4px); content-visibility: hidden; }\n\n.orbit-ui-thead {\n  position: sticky; top: 0; z-index: 2; display: grid; grid-template-columns: var(--orbit-ui-cols); align-items: center; column-gap: 8px;\n  height: 28px; padding-inline: 8px; border-bottom: var(--orbit-ui-hairline); background: var(--orbit-ui-thead-bg, var(--background-primary));\n  color: var(--text-muted); font: 500 12px / 1 var(--font-interface);\n}\n.orbit-ui-th { display: inline-flex; align-items: center; gap: 4px; justify-self: start; min-width: 0; max-width: 100%; overflow: hidden; white-space: nowrap; }\n.orbit-ui-th.mod-num { justify-self: end; }\nbody button.orbit-ui-th {\n  height: 22px; padding: 0 4px; margin: 0 -4px; border: 0; border-radius: 4px; background: transparent; box-shadow: none;\n  color: inherit; font: inherit; cursor: pointer; transition: color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-th:hover { background: var(--orbit-ui-hover); color: var(--text-normal); }\nbody button.orbit-ui-th:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }\n.orbit-ui-th:is([aria-sort=\"ascending\"], [aria-sort=\"descending\"]) { color: var(--text-normal); }\n.orbit-ui-th:is([aria-sort=\"ascending\"], [aria-sort=\"descending\"])::after {\n  content: \"\"; flex: none; box-sizing: border-box; width: 6px; height: 6px; margin: 0 2px;\n  border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-1.5px) rotate(45deg);\n}\n.orbit-ui-th[aria-sort=\"ascending\"]::after { transform: translateY(1.5px) rotate(-135deg); }\n\n.orbit-ui-status, .orbit-ui-priority { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 14px; height: 14px; color: var(--text-muted); }\nbody .orbit-ui-status svg, body .orbit-ui-priority svg { display: block; width: 14px; height: 14px; overflow: visible; }\n.orbit-ui-status:is([data-status=\"backlog\"], [data-status=\"canceled\"], [data-status=\"archived\"]), .orbit-ui-priority[data-priority=\"none\"] { color: var(--text-faint); }\n.orbit-ui-status[data-status=\"in-progress\"] { color: rgb(var(--color-yellow-rgb)); }\n.orbit-ui-status[data-status=\"in-review\"] { color: rgb(var(--color-green-rgb)); }\n.orbit-ui-status[data-status=\"done\"] { color: var(--interactive-accent); }\n.orbit-ui-priority[data-priority=\"urgent\"] { color: rgb(var(--color-orange-rgb)); }\n.orbit-ui-priority .is-off { opacity: .3; }\n:is(.orbit-ui-status, .orbit-ui-priority) .orbit-ui-icon-cut { stroke: var(--orbit-ui-icon-cut, var(--background-primary)); }\n:is(.orbit-ui-status, .orbit-ui-priority) .orbit-ui-icon-cut-fill { fill: var(--orbit-ui-icon-cut, var(--background-primary)); }\n\n.orbit-ui-avatars { display: inline-flex; flex: none; align-items: center; isolation: isolate; }\n.orbit-ui-avatars > .orbit-person { position: relative; z-index: 1; width: 20px; height: 20px; min-width: 20px; font-size: 8px; box-shadow: 0 0 0 2px var(--orbit-ui-avatar-ring, var(--background-primary)); }\n.orbit-ui-avatars > .orbit-person:nth-child(1) { z-index: 3; }\n.orbit-ui-avatars > .orbit-person:nth-child(2) { z-index: 2; }\n.orbit-ui-avatars > .orbit-person.orbit-person-cjk { font-size: 9.5px; }\n.orbit-ui-avatars > .orbit-person + .orbit-person { margin-inline-start: -6px; }\n.orbit-ui-avatars-more { margin-inline-start: 4px; color: var(--text-muted); font: 500 11px / 1 var(--font-interface); font-variant-numeric: tabular-nums; }\n\n.orbit-ui-spinner {\n  display: inline-block; flex: none; box-sizing: border-box; width: 14px; height: 14px; border-radius: 50%;\n  border: 1.5px solid color-mix(in srgb, currentColor 25%, transparent); border-top-color: currentColor; color: var(--text-muted);\n  animation: orbit-ui-spin 700ms linear infinite;\n}\n@keyframes orbit-ui-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }\n\nbody button.orbit-ui-btn > svg.orbit-ui-btn-trail { width: 12px; height: 12px; margin-inline-end: -2px; color: var(--text-muted); transition: transform var(--orbit-ui-fast) ease; }\nbody button.orbit-ui-btn:is(.mod-primary, .mod-soft, .mod-danger, .mod-link, [aria-pressed=\"true\"]) > svg.orbit-ui-btn-trail { color: inherit; }\nbody button.orbit-ui-btn[aria-expanded=\"true\"]:not(.mod-primary, .mod-soft, .mod-link, [aria-pressed=\"true\"]) { background-color: var(--orbit-ui-raised-active); border-color: var(--orbit-ui-border-strong); }\nbody button.orbit-ui-btn.mod-quiet[aria-expanded=\"true\"]:not([aria-pressed=\"true\"]) { background-color: var(--orbit-ui-press); border-color: transparent; color: var(--text-normal); }\nbody button.orbit-ui-btn[aria-expanded=\"true\"] > svg.orbit-ui-btn-chevron { transform: rotate(180deg); }\n.orbit-ui-link { color: var(--text-accent); font-weight: 500; cursor: pointer; border-radius: 2px; overflow-wrap: break-word; -webkit-box-decoration-break: clone; box-decoration-break: clone; }\n.orbit-ui-link:hover { text-decoration: underline; text-underline-offset: 2px; }\n.orbit-ui-link:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; }\n.orbit-ui-link[aria-disabled=\"true\"] { opacity: .5; cursor: not-allowed; text-decoration: none; }\n.orbit-ui-filter-chip > span.orbit-ui-filter-chip-open { display: inline-flex; align-items: center; gap: 5px; min-width: 0; height: 100%; padding: 0 2px 0 8px; }\n.orbit-ui-filter-chip > span.orbit-ui-filter-chip-open svg { flex: none; width: 13px; height: 13px; color: var(--text-muted); }\n.orbit-ui-filter-chip > .orbit-ui-filter-chip-open:last-child { padding-inline-end: 8px; }\n.orbit-ui-filter-chip.is-static:hover { background: var(--orbit-ui-well); }\n.orbit-ui-avatar-filter { display: inline-flex; flex: none; align-items: center; gap: 3px; }\nbody .orbit-ui-avatar-filter > .orbit-person { width: 24px; height: 24px; min-width: 24px; font-size: 9px; transition: opacity var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease; }\nbody .orbit-ui-avatar-filter > .orbit-person.orbit-person-cjk { font-size: 10.5px; }\n.orbit-ui-avatar-filter.is-filtered > .orbit-person:not([aria-pressed=\"true\"]) { opacity: .4; }\n.orbit-ui-avatar-filter.is-filtered > .orbit-person:not([aria-pressed=\"true\"]):hover { opacity: .75; }\nbody .orbit-ui-avatar-filter > .orbit-person[aria-pressed=\"true\"] { box-shadow: 0 0 0 2px var(--orbit-ui-avatar-ring, var(--background-primary)), 0 0 0 3.5px var(--interactive-accent); }\nbody .orbit-ui-avatar-filter > .orbit-person:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 2px; }\nbody .orbit-ui-avatar-filter > button.orbit-ui-btn { margin-inline-start: 2px; }\n\n@media (prefers-reduced-motion: reduce) {\n  body button.orbit-ui-btn, body button.orbit-ui-icon-btn, body button.orbit-ui-icon-btn.mod-expand, body button.orbit-ui-icon-btn.mod-expand > .orbit-ui-btn-label,\n  body .orbit-ui-segmented > button, .orbit-ui-segmented.has-thumb::before, body .orbit-ui-search > input.orbit-ui-search-input,\n  .orbit-ui-filter-chip, body button.orbit-ui-pop-row, body button.orbit-ui-switch, body button.orbit-ui-switch::after, .orbit-ui-row, .orbit-ui-cell.mod-actions,\n  body button.orbit-ui-group-toggle, .orbit-ui-group-chevron, .orbit-ui-group-actions, .orbit-ui-group-inner,\n  body button.orbit-ui-th,\n  .orbit-ui-card, details.orbit-ui-section > .orbit-ui-section-header::before, .orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header::after, .orbit-ui-card-actions { transition: none; }\n  body button.orbit-ui-btn:active:not(:disabled, [aria-disabled=\"true\"]) { transform: none; }\n  .orbit-ui-spinner, body :is(button.orbit-ui-btn, button.orbit-ui-icon-btn).is-loading::before { animation-duration: 1.6s; }\n}\n@media (prefers-reduced-motion: reduce) {\n  body button.orbit-ui-btn > svg.orbit-ui-btn-trail, body .orbit-ui-avatar-filter > .orbit-person { transition: none; }\n}\n\n.orbit-ui-panes { display: flex; flex-direction: column; min-height: 0; }\n.orbit-ui-pane { display: flex; flex: 1 1 0px; flex-direction: column; min-height: 104px; }\n.orbit-ui-pane.is-folded { flex: 0 0 auto; min-height: 0; }\n.orbit-ui-pane-header {\n  display: flex; flex: none; align-items: center; gap: 8px; min-height: 34px; padding: 4px 8px 4px 0; border-radius: var(--orbit-ui-radius-s);\n  color: var(--text-muted); font: 600 12px / 1.3 var(--font-interface); letter-spacing: .02em; cursor: pointer; user-select: none;\n}\n.orbit-ui-pane-header::before {\n  content: \"\"; box-sizing: border-box; flex: 0 0 auto; width: 6px; height: 6px; margin-inline-end: calc(var(--orbit-ui-inset) - 14px);\n  border-right: 1.5px solid var(--text-faint); border-bottom: 1.5px solid var(--text-faint); transform: rotate(-45deg); transition: transform var(--orbit-ui-fast) ease;\n}\n.orbit-ui-pane-header[aria-expanded=\"true\"]::before { transform: translateX(1.5px) rotate(45deg); }\n.orbit-ui-pane-header:hover { color: var(--text-normal); }\n.orbit-ui-pane-header:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring); }\n.orbit-ui-pane-header[aria-disabled=\"true\"] { cursor: default; opacity: .55; }\n.orbit-ui-pane-header[aria-disabled=\"true\"]:hover { color: var(--text-muted); }\n.orbit-ui-pane-header[aria-disabled=\"true\"]::before { opacity: .5; }\n.orbit-ui-pane-title { color: inherit; }\n.orbit-ui-pane-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }\n.orbit-ui-pane.is-folded > .orbit-ui-pane-body { display: none; }\n.orbit-ui-pane-divider { position: relative; z-index: 2; flex: none; height: 9px; margin: -4px 0; cursor: row-resize; touch-action: none; }\n.orbit-ui-pane-divider::after { content: \"\"; position: absolute; inset-inline: 0; top: 4px; height: 1px; background: var(--orbit-ui-border); transition: background-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease; }\n.orbit-ui-pane-divider:not(.is-inert):hover::after, .orbit-ui-pane-divider.is-dragging::after { background: var(--interactive-accent); box-shadow: 0 0 0 .5px var(--interactive-accent); }\n.orbit-ui-pane-divider:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -3px; }\n.orbit-ui-pane-divider.is-inert { cursor: default; }\n.orbit-ui-panes.is-resizing { cursor: row-resize; user-select: none; }\n.orbit-ui-panes.is-resizing .orbit-ui-pane-body { pointer-events: none; }\n@media (prefers-reduced-motion: reduce) { .orbit-ui-pane-header::before, .orbit-ui-pane-divider::after { transition: none; } }\n\nbody :is(button.orbit-ui-btn, button.orbit-ui-icon-btn, .orbit-ui-btn-badge, .orbit-ui-btn-group, .orbit-ui-kbd, .orbit-ui-count, .orbit-ui-segmented,\n  .orbit-ui-segmented > button, .orbit-ui-toolbar, .orbit-ui-toolbar-start, .orbit-ui-toolbar-end, .orbit-ui-meta, .orbit-ui-section-header,\n  .orbit-ui-empty, .orbit-ui-empty-icon, .orbit-ui-search, .orbit-ui-search-icon, .orbit-ui-filter-chip, .orbit-ui-filter-chip-open, button.orbit-ui-filter-chip-remove,\n  .orbit-ui-popover, .orbit-ui-pop-section, .orbit-ui-pop-row, .orbit-ui-pop-icon, .orbit-ui-pop-control, button.orbit-ui-switch, .orbit-ui-rows, .orbit-ui-row,\n  .orbit-ui-cell.mod-icon, .orbit-ui-cell.mod-actions, .orbit-ui-cell.mod-chips, .orbit-ui-group, .orbit-ui-group-header, button.orbit-ui-group-toggle,\n  .orbit-ui-group-chevron, .orbit-ui-group-icon, .orbit-ui-group-actions, .orbit-ui-group-body, .orbit-ui-thead, .orbit-ui-th, .orbit-ui-status,\n  .orbit-ui-priority, .orbit-ui-avatars, .orbit-ui-spinner, .orbit-ui-avatar-filter, .orbit-ui-link, .orbit-ui-panes, .orbit-ui-pane,\n  .orbit-ui-pane-header, .orbit-ui-segmented-step)[hidden] { display: none; }\n";
+module.exports = "body button.orbit-ui-btn {\n  --orbit-ui-btn-h: var(--orbit-ui-control);\n  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 6px;\n  height: var(--orbit-ui-btn-h); min-width: 0; padding: 0 12px; margin: 0;\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s);\n  background: var(--orbit-ui-raised); color: var(--text-normal); box-shadow: var(--orbit-ui-shadow-xs);\n  font: 500 13px / 1 var(--font-interface); white-space: nowrap; cursor: pointer; -webkit-user-select: none; user-select: none;\n  transition: background-color var(--orbit-ui-feedback) ease, border-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease,\n    box-shadow var(--orbit-ui-feedback) ease, opacity var(--orbit-ui-feedback) ease, transform var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-btn:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-raised-hover); border-color: var(--orbit-ui-border-strong); }\nbody button.orbit-ui-btn:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-raised-active); box-shadow: none; transform: translateY(.5px); }\nbody button.orbit-ui-btn:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; }\nbody button.orbit-ui-btn:is(:disabled, [aria-disabled=\"true\"]) { opacity: .5; box-shadow: none; cursor: not-allowed; }\nbody button.orbit-ui-btn svg { flex: 0 0 auto; width: 14px; height: 14px; }\n.orbit-ui-btn-label { min-width: 0; overflow: hidden; line-height: 1.4; text-overflow: ellipsis; }\nbody button.orbit-ui-btn.mod-primary {\n  border-color: transparent; color: var(--text-on-accent); box-shadow: var(--orbit-ui-shadow-xs);\n  background: linear-gradient(color-mix(in srgb, var(--text-on-accent) 16%, transparent) 0 1px, transparent 1px) var(--interactive-accent);\n}\nbody button.orbit-ui-btn.mod-primary:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: color-mix(in srgb, var(--interactive-accent) 88%, var(--text-normal)); border-color: transparent; }\nbody button.orbit-ui-btn.mod-primary:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: color-mix(in srgb, var(--interactive-accent) 80%, var(--text-normal)); }\nbody button.orbit-ui-btn.mod-quiet { border-color: transparent; background: transparent; color: var(--text-muted); box-shadow: none; }\nbody button.orbit-ui-btn.mod-quiet:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-hover); border-color: transparent; color: var(--text-normal); }\nbody button.orbit-ui-btn.mod-quiet:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-press); }\nbody button.orbit-ui-btn.mod-danger { color: var(--text-error); }\nbody button.orbit-ui-btn.mod-danger:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: rgba(var(--color-red-rgb), .08); border-color: rgba(var(--color-red-rgb), .35); color: var(--text-error); }\nbody button.orbit-ui-btn.mod-danger:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: rgba(var(--color-red-rgb), .14); }\nbody button.orbit-ui-btn.mod-quiet.mod-danger:hover:not(:disabled, [aria-disabled=\"true\"]) { border-color: transparent; }\nbody button.orbit-ui-btn.mod-primary.mod-danger { background-color: rgb(var(--color-red-rgb)); color: var(--text-on-accent); }\nbody button.orbit-ui-btn.mod-primary.mod-danger:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: color-mix(in srgb, rgb(var(--color-red-rgb)) 88%, var(--text-normal)); border-color: transparent; color: var(--text-on-accent); }\nbody button.orbit-ui-btn.mod-primary.mod-danger:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: color-mix(in srgb, rgb(var(--color-red-rgb)) 80%, var(--text-normal)); }\nbody button.orbit-ui-btn:is(.mod-soft, [aria-pressed=\"true\"]:not(.mod-primary)) { border-color: transparent; background: var(--orbit-ui-accent-soft); color: var(--text-accent); box-shadow: none; }\nbody button.orbit-ui-btn:is(.mod-soft, [aria-pressed=\"true\"]:not(.mod-primary)):hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-accent-soft-hover); border-color: transparent; color: var(--text-accent); }\nbody button.orbit-ui-btn:is(.mod-soft, [aria-pressed=\"true\"]:not(.mod-primary)):active:not(:disabled, [aria-disabled=\"true\"]) { background-color: hsla(var(--interactive-accent-hsl), .24); }\nbody button.orbit-ui-btn.mod-link { height: auto; padding: 0; border: 0; border-radius: 3px; background: none; box-shadow: none; color: var(--text-accent); }\nbody button.orbit-ui-btn.mod-link:hover:not(:disabled, [aria-disabled=\"true\"]) { background: none; text-decoration: underline; text-underline-offset: 2px; }\nbody button.orbit-ui-btn.mod-link:active:not(:disabled, [aria-disabled=\"true\"]) { background: none; transform: none; }\nbody button.orbit-ui-btn.mod-small { --orbit-ui-btn-h: var(--orbit-ui-control-s); gap: 5px; padding: 0 9px; font-size: 12px; }\nbody button.orbit-ui-btn.mod-large { --orbit-ui-btn-h: var(--orbit-ui-control-l); gap: 8px; padding: 0 14px; }\nbody button.orbit-ui-btn.mod-large svg { width: 16px; height: 16px; }\nbody button.orbit-ui-btn.mod-link:is(.mod-small, .mod-large) { padding: 0; }\nbody button.orbit-ui-btn.mod-icon { width: var(--orbit-ui-btn-h); padding: 0; }\nbody button.orbit-ui-btn.mod-quiet.mod-flush { margin-inline-start: -12px; }\nbody button.orbit-ui-btn.mod-quiet.mod-small.mod-flush { margin-inline-start: -9px; }\nbody button.orbit-ui-btn.is-loading { cursor: progress; }\nbody :is(button.orbit-ui-btn, button.orbit-ui-icon-btn).is-loading > svg { display: none; }\nbody :is(button.orbit-ui-btn, button.orbit-ui-icon-btn).is-loading::before {\n  content: \"\"; position: static; flex: 0 0 auto; box-sizing: border-box; width: 12px; height: 12px; border-radius: 50%;\n  border: 1.5px solid color-mix(in srgb, currentColor 28%, transparent); border-top-color: currentColor; background: none;\n  transform-origin: center; animation: orbit-ui-spin 700ms linear infinite;\n}\n.orbit-ui-kbd {\n  display: inline-flex; flex: none; align-items: center; justify-content: center; box-sizing: border-box; min-width: 18px; height: 18px; padding: 0 4px;\n  border: 1px solid var(--orbit-ui-border); border-radius: 4px; background: var(--orbit-ui-raised); box-shadow: 0 1px 0 var(--orbit-ui-border);\n  color: var(--text-muted); font: 500 11px / 1 var(--font-interface); font-variant-numeric: tabular-nums; white-space: nowrap;\n}\nbody button.orbit-ui-btn > .orbit-ui-kbd { min-width: 16px; height: 16px; margin-inline: 2px -4px; border-color: transparent; background: var(--orbit-ui-well); box-shadow: none; color: var(--text-faint); }\nbody button.orbit-ui-btn.mod-primary > .orbit-ui-kbd { background: color-mix(in srgb, var(--text-on-accent) 20%, transparent); color: var(--text-on-accent); }\n.orbit-ui-btn-group { display: inline-flex; flex: none; align-items: center; }\nbody .orbit-ui-btn-group > button.orbit-ui-btn:not(:first-child) { margin-inline-start: -1px; border-start-start-radius: 0; border-end-start-radius: 0; }\nbody .orbit-ui-btn-group > button.orbit-ui-btn:not(:last-child) { border-start-end-radius: 0; border-end-end-radius: 0; }\nbody .orbit-ui-btn-group > button.orbit-ui-btn:is(:hover, :focus-visible) { z-index: 1; }\nbody .orbit-ui-btn-group > button.orbit-ui-btn.mod-primary + button.orbit-ui-btn.mod-primary { margin-inline-start: 0; border-inline-start-color: color-mix(in srgb, var(--text-on-accent) 30%, transparent); }\n\nbody button.orbit-ui-icon-btn {\n  position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center;\n  width: var(--orbit-ui-control); height: var(--orbit-ui-control); min-width: var(--orbit-ui-control); padding: 0; margin: 0;\n  border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;\n  color: var(--text-muted); cursor: pointer;\n  transition: background-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease, opacity var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-icon-btn:hover:not(:disabled) { background-color: var(--orbit-ui-hover); color: var(--text-normal); }\nbody button.orbit-ui-icon-btn:active:not(:disabled) { background-color: var(--orbit-ui-press); }\nbody button.orbit-ui-icon-btn:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody button.orbit-ui-icon-btn:disabled { opacity: .45; cursor: not-allowed; }\nbody button.orbit-ui-icon-btn:is([aria-pressed=\"true\"], .is-active) { background-color: var(--orbit-ui-accent-soft); color: var(--text-accent); }\nbody button.orbit-ui-icon-btn:is([aria-pressed=\"true\"], .is-active):hover:not(:disabled) { background-color: var(--orbit-ui-accent-soft-hover); color: var(--text-accent); }\nbody button.orbit-ui-icon-btn svg { flex: 0 0 auto; width: 16px; height: 16px; }\nbody button.orbit-ui-icon-btn.mod-small { width: var(--orbit-ui-control-s); height: var(--orbit-ui-control-s); min-width: var(--orbit-ui-control-s); }\nbody button.orbit-ui-icon-btn.mod-small svg { width: 14px; height: 14px; }\nbody button.orbit-ui-icon-btn.mod-flush { margin-inline-start: -6px; }\nbody button.orbit-ui-icon-btn.mod-small.mod-flush { margin-inline-start: -5px; }\n.orbit-ui-btn-badge {\n  position: absolute; top: 1px; inset-inline-end: 1px; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;\n  min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px; background: var(--interactive-accent); color: var(--text-on-accent);\n  box-shadow: 0 0 0 2px var(--orbit-ui-badge-ring, var(--background-primary)); font: 600 9.5px / 1 var(--font-interface); font-variant-numeric: tabular-nums; pointer-events: none;\n}\n.orbit-ui-btn-badge:empty { display: none; }\nbody button.orbit-ui-icon-btn.mod-expand {\n  display: inline-grid; grid-template-columns: 16px 0fr; align-items: center; justify-content: start; width: auto; padding: 0 6px;\n  transition: background-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-icon-btn.mod-expand.mod-small { grid-template-columns: 14px 0fr; padding: 0 5px; }\nbody button.orbit-ui-icon-btn.mod-expand > .orbit-ui-btn-label {\n  min-width: 0; overflow: hidden; color: inherit; font: 500 13px / 1.4 var(--font-interface); text-align: start; white-space: nowrap;\n  opacity: 0; transform: translateX(-4px); transition: opacity var(--orbit-ui-fast) var(--orbit-ui-ease), transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\nbody button.orbit-ui-icon-btn.mod-expand:dir(rtl):not(:hover, :focus-visible, [aria-expanded=\"true\"], .is-open, .has-value) > .orbit-ui-btn-label { transform: translateX(4px); }\nbody button.orbit-ui-icon-btn.mod-expand.mod-small > .orbit-ui-btn-label { font-size: 12px; }\nbody button.orbit-ui-icon-btn.mod-expand > .orbit-ui-btn-label::before { content: \"\"; display: inline-block; width: 6px; }\nbody button.orbit-ui-icon-btn.mod-expand > .orbit-ui-btn-label::after { content: \"\"; display: inline-block; width: 2px; }\nbody button.orbit-ui-icon-btn.mod-expand:is(:hover, :focus-visible, [aria-expanded=\"true\"], .is-open, .has-value) { grid-template-columns: 16px 1fr; }\nbody button.orbit-ui-icon-btn.mod-expand.mod-small:is(:hover, :focus-visible, [aria-expanded=\"true\"], .is-open, .has-value) { grid-template-columns: 14px 1fr; }\nbody button.orbit-ui-icon-btn.mod-expand:is(:hover, :focus-visible, [aria-expanded=\"true\"], .is-open, .has-value) > .orbit-ui-btn-label { opacity: 1; transform: none; }\nbody button.orbit-ui-icon-btn.mod-expand.has-value { background-color: var(--orbit-ui-accent-soft); color: var(--text-accent); }\nbody button.orbit-ui-icon-btn.mod-expand.has-value:hover:not(:disabled) { background-color: var(--orbit-ui-accent-soft-hover); color: var(--text-accent); }\n\nbody .orbit-ui-chip svg { width: 12px; height: 12px; }\n\n.orbit-ui-count {\n  display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 18px; padding: 0 6px;\n  border-radius: 999px; background: var(--orbit-ui-hover); color: var(--text-muted);\n  font: 600 11px / 1 var(--font-interface); font-variant-numeric: tabular-nums;\n}\n.orbit-ui-count.mod-accent { background: var(--interactive-accent); color: var(--text-on-accent); }\n.orbit-ui-count:empty { display: none; }\n\n.orbit-ui-segmented {\n  position: relative; isolation: isolate; display: inline-flex; flex: none; align-items: center; gap: 2px; max-width: 100%; padding: 2px;\n  border-radius: calc(var(--orbit-ui-radius-s) + 2px); background: var(--orbit-ui-well);\n}\n.orbit-ui-toolbar-start > .orbit-ui-segmented { flex: 0 1 auto; min-width: 0; }\n.orbit-ui-segmented.is-overflowing { overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: none; }\n.orbit-ui-segmented.is-overflowing::-webkit-scrollbar { display: none; }\n.orbit-ui-segmented-step { display: none; }\n.orbit-ui-segmented.is-overflowing > .orbit-ui-segmented-step {\n  position: sticky; z-index: 2; display: inline-flex; flex: none; align-self: stretch; align-items: center; justify-content: center; width: 20px;\n  color: var(--text-muted); cursor: pointer; opacity: 0; pointer-events: none; transition: opacity var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\n.orbit-ui-segmented.is-overflowing > .orbit-ui-segmented-step { background: linear-gradient(var(--orbit-ui-well), var(--orbit-ui-well)), var(--orbit-ui-step-backdrop, var(--background-primary)); }\n.orbit-ui-segmented.is-overflowing > .orbit-ui-segmented-step.mod-start { inset-inline-start: -2px; margin-inline-end: -22px; }\n.orbit-ui-segmented.is-overflowing > .orbit-ui-segmented-step.mod-end { inset-inline-end: -2px; margin-inline-start: -22px; }\n.orbit-ui-segmented-step::before { content: \"\"; position: absolute; top: 0; bottom: 0; width: 12px; pointer-events: none; }\n.orbit-ui-segmented-step.mod-start::before { inset-inline-start: 100%; background: linear-gradient(to right, var(--orbit-ui-well), transparent), linear-gradient(to right, var(--orbit-ui-step-backdrop, var(--background-primary)), transparent); }\n.orbit-ui-segmented-step.mod-end::before { inset-inline-end: 100%; background: linear-gradient(to left, var(--orbit-ui-well), transparent), linear-gradient(to left, var(--orbit-ui-step-backdrop, var(--background-primary)), transparent); }\n.orbit-ui-segmented.can-scroll-start > .orbit-ui-segmented-step.mod-start, .orbit-ui-segmented.can-scroll-end > .orbit-ui-segmented-step.mod-end { opacity: 1; pointer-events: auto; }\n.orbit-ui-segmented-step:hover { color: var(--text-normal); }\n.orbit-ui-segmented-step svg { width: 14px; height: 14px; }\nbody .orbit-ui-segmented.is-overflowing > button:focus-visible { outline-offset: -2px; }\n@media (prefers-reduced-motion: reduce) { .orbit-ui-segmented-step { transition: none; } }\nbody .orbit-ui-segmented > button {\n  position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px;\n  flex: none; height: calc(var(--orbit-ui-control) - 4px); min-width: 0; padding: 0 10px; margin: 0;\n  border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;\n  color: var(--text-muted); font: 500 13px / 1 var(--font-interface); white-space: nowrap; cursor: pointer;\n  transition: color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease;\n}\nbody .orbit-ui-segmented > button:hover:not(:disabled) { color: var(--text-normal); }\nbody .orbit-ui-segmented > button:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody .orbit-ui-segmented > button:disabled { opacity: .5; cursor: not-allowed; }\nbody .orbit-ui-segmented > button:is([aria-current=\"true\"], [aria-pressed=\"true\"], [aria-selected=\"true\"], [aria-checked=\"true\"], .is-active) {\n  background: var(--orbit-ui-thumb); color: var(--text-normal); box-shadow: var(--orbit-ui-shadow-xs), 0 0 0 1px var(--orbit-ui-border);\n}\n.orbit-ui-segmented.has-thumb::before {\n  content: \"\"; position: absolute; z-index: 0; top: 2px; bottom: 2px; left: 0; width: var(--orbit-ui-thumb-w, 0); transform: translateX(var(--orbit-ui-thumb-x, 0));\n  border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-thumb); box-shadow: var(--orbit-ui-shadow-xs), 0 0 0 1px var(--orbit-ui-border);\n  transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\nbody .orbit-ui-segmented.has-thumb > button:is([aria-current=\"true\"], [aria-pressed=\"true\"], [aria-selected=\"true\"], [aria-checked=\"true\"], .is-active) { background: transparent; box-shadow: none; }\nbody .orbit-ui-segmented > button svg { flex: 0 0 auto; width: 14px; height: 14px; }\nbody .orbit-ui-segmented.mod-icons > button { width: var(--orbit-ui-control); padding: 0; }\nbody .orbit-ui-segmented.mod-icons > button svg { width: 16px; height: 16px; }\n.orbit-ui-segmented.mod-quiet { padding: 1px; background: transparent; box-shadow: inset 0 0 0 1px var(--orbit-ui-border); }\nbody .orbit-ui-segmented.mod-quiet > button { height: calc(var(--orbit-ui-control) - 8px); padding: 0 8px; font: 500 11px / 1 var(--font-interface); }\n.orbit-ui-segmented.mod-quiet.has-thumb::before { top: 1px; bottom: 1px; }\n.orbit-ui-toolbar:has(.orbit-ui-segmented.mod-collapse) { container: orbit-ui-toolbar / inline-size; }\n@container orbit-ui-toolbar (max-width: 440px) {\n  body .orbit-ui-segmented.mod-collapse > button > .orbit-ui-segmented-label { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }\n}\n.orbit-ui-segmented .orbit-ui-count:not(.mod-accent) { min-width: 0; height: auto; padding: 0; background: none; color: var(--text-faint); font-weight: 500; }\nbody .orbit-ui-segmented > button:is([aria-current=\"true\"], [aria-pressed=\"true\"], [aria-selected=\"true\"], [aria-checked=\"true\"], .is-active) .orbit-ui-count:not(.mod-accent) { color: var(--text-muted); }\n\n.orbit-ui-toolbar { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; min-width: 0; height: 36px; }\n.orbit-ui-toolbar:not(:has(> .orbit-ui-toolbar-start, > .orbit-ui-toolbar-end)) { flex-wrap: wrap; gap: 8px; height: auto; }\n.orbit-ui-toolbar > .orbit-ui-spacer { flex: 1 1 0; min-width: 0; }\n.orbit-ui-toolbar-start, .orbit-ui-toolbar-end { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; min-width: 0; }\n.orbit-ui-toolbar-start { flex: 0 1 auto; overflow: clip; overflow-clip-margin: 4px; }\n.orbit-ui-toolbar-end { flex: none; }\n.orbit-ui-toolbar-end > :is(button.orbit-ui-btn:not(.mod-quiet, .mod-link), .orbit-ui-btn-group) { margin-inline-start: 4px; }\n.orbit-ui-toolbar .is-folded { display: none !important; }\n.orbit-ui-toolbar-title { min-width: 0; overflow: hidden; color: var(--text-normal); font: 600 14px / 1.3 var(--font-interface); text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-toolbar.mod-sub { height: 28px; }\n.orbit-ui-toolbar.mod-sub:not(:has(> :is(.orbit-ui-toolbar-start, .orbit-ui-toolbar-end) > :not([hidden]))) { display: none; }\n.orbit-ui-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; color: var(--text-muted); font-size: var(--orbit-ui-meta-size); line-height: 1.4; }\n.orbit-ui-meta > :is(:has(+ :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain, [hidden])), :has(+ [hidden] + :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain, [hidden])))::after {\n  content: \"\\2060\u00b7\"; margin-inline-start: 8px; color: var(--text-faint); font-style: normal; font-weight: 400;\n}\n.orbit-ui-meta > :is(.orbit-ui-chip, .orbit-person, .orbit-ui-btn):is(:has(+ :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain, [hidden])), :has(+ [hidden] + :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain, [hidden]))) {\n  position: relative; margin-inline-end: calc(8px + var(--orbit-ui-meta-size) * .3);\n}\n.orbit-ui-meta > :is(.orbit-ui-chip, .orbit-person, .orbit-ui-btn)::after {\n  position: absolute; top: 50%; inset-inline-start: 100%; transform: translateY(-50%); font: 400 var(--orbit-ui-meta-size) / 1 var(--font-interface); letter-spacing: normal;\n}\n.orbit-ui-meta > .orbit-ui-path::after { float: inline-end; }\n.orbit-ui-path { min-width: 0; overflow: hidden; color: var(--text-faint); font-size: var(--orbit-ui-meta-size); text-overflow: ellipsis; white-space: nowrap; }\n\n.orbit-ui-section { margin: 0; }\n.orbit-ui-section + .orbit-ui-section { margin-top: var(--orbit-ui-section-gap); }\n.orbit-ui-section-header {\n  display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 4px 0; margin-bottom: 8px;\n  list-style: none; cursor: pointer; user-select: none; color: var(--text-normal);\n}\n.orbit-ui-section-header::-webkit-details-marker { display: none; }\ndetails.orbit-ui-section > .orbit-ui-section-header::before {\n  content: \"\"; box-sizing: border-box; flex: 0 0 auto; width: 6px; height: 6px; margin-inline-end: calc(var(--orbit-ui-inset) - 14px);\n  border-right: 1.5px solid var(--text-faint); border-bottom: 1.5px solid var(--text-faint);\n  transform: rotate(-45deg); transition: transform var(--orbit-ui-fast) ease;\n}\ndetails.orbit-ui-section[open] > .orbit-ui-section-header::before { transform: translateX(1.5px) rotate(45deg); }\n.orbit-ui-section-header:focus-visible { outline: none; border-radius: var(--orbit-ui-radius-s); box-shadow: var(--orbit-ui-focus-ring); }\n.orbit-ui-section-title { margin: 0; font: 650 13px / 1.3 var(--font-interface); letter-spacing: .01em; color: var(--text-normal); }\n.orbit-ui-section-header .orbit-ui-count { margin-inline-start: 2px; }\n.orbit-ui-section-header > .orbit-ui-spacer { flex: 1 1 auto; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header { gap: 6px; min-height: 26px; padding: 0; margin-bottom: 0; }\n.orbit-ui-modal details.orbit-ui-section[open] > .orbit-ui-section-header { margin-bottom: 8px; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header > * { order: 2; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header > .orbit-ui-section-title { order: 0; color: var(--text-muted); font: 600 12px / 1.3 var(--font-interface); letter-spacing: .02em; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header:hover > .orbit-ui-section-title { color: var(--text-normal); }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header::before { content: none; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header::after {\n  content: \"\"; order: 1; flex: 0 0 auto; width: 5px; height: 5px; margin: -2px 2px 0; border-right: 1.5px solid var(--text-faint); border-bottom: 1.5px solid var(--text-faint);\n  transform: rotate(-45deg); transition: transform var(--orbit-ui-fast) ease;\n}\n.orbit-ui-modal details.orbit-ui-section[open] > .orbit-ui-section-header::after { margin-top: -5px; transform: rotate(45deg); }\n\n.orbit-ui-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 24px 12px; color: var(--text-muted); font-size: 13px; line-height: 1.5; text-align: center; }\n.orbit-ui-empty svg:not(.orbit-ui-btn svg) { width: 22px; height: 22px; color: var(--text-faint); }\n.orbit-ui-empty-icon { display: inline-flex; }\n.orbit-ui-empty-text { max-width: 32em; margin: 0; }\nbody .orbit-ui-empty > button.orbit-ui-btn { margin-top: 4px; }\nbody .orbit-ui-banner > svg { width: 16px; height: 16px; margin-top: 1px; flex: 0 0 auto; color: rgb(var(--orbit-ui-tone)); }\n\n.orbit-ui-search { --orbit-ui-search-width: 200px; position: relative; display: inline-flex; flex: none; align-items: center; width: 100%; height: var(--orbit-ui-control); }\n.orbit-ui-search.mod-expand { width: var(--orbit-ui-control); }\n.orbit-ui-search.mod-expand:is(:focus-within, .has-value) { width: var(--orbit-ui-search-width); }\n.orbit-ui-search-icon { position: absolute; z-index: 1; top: 50%; inset-inline-start: 6px; display: inline-flex; color: var(--text-muted); transform: translateY(-50%); pointer-events: none; }\nbody .orbit-ui-search-icon svg { width: 16px; height: 16px; }\nbody .orbit-ui-search > input.orbit-ui-search-input {\n  box-sizing: border-box; width: 100%; height: 100%; min-width: 0; margin: 0; padding: 0 26px 0 28px;\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-raised); box-shadow: none;\n  color: var(--text-normal); font: 400 13px / 1 var(--font-interface); cursor: text;\n  transition: border-color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease;\n}\nbody .orbit-ui-search > input.orbit-ui-search-input::placeholder { color: var(--text-faint); }\nbody .orbit-ui-search > input.orbit-ui-search-input::-webkit-search-cancel-button { display: none; -webkit-appearance: none; }\nbody .orbit-ui-search > input.orbit-ui-search-input:hover { border-color: var(--orbit-ui-border-strong); }\nbody .orbit-ui-search > input.orbit-ui-search-input:focus { border-color: hsla(var(--interactive-accent-hsl), .7); box-shadow: 0 0 0 3px hsla(var(--interactive-accent-hsl), .16); outline: none; }\nbody .orbit-ui-search.mod-expand:not(:focus-within, .has-value) > input.orbit-ui-search-input { padding: 0; border-color: transparent; background: transparent; color: transparent; cursor: pointer; }\nbody .orbit-ui-search.mod-expand:not(:focus-within, .has-value) > input.orbit-ui-search-input::placeholder { color: transparent; }\nbody .orbit-ui-search.mod-expand:not(:focus-within, .has-value):hover > input.orbit-ui-search-input { background: var(--orbit-ui-hover); }\n.orbit-ui-search.mod-expand:not(:focus-within, .has-value):hover > .orbit-ui-search-icon { color: var(--text-normal); }\nbody .orbit-ui-search > button.orbit-ui-search-clear { position: absolute; z-index: 1; top: 50%; inset-inline-end: 3px; width: 20px; height: 20px; min-width: 20px; transform: translateY(-50%); }\nbody .orbit-ui-search > button.orbit-ui-search-clear svg { width: 14px; height: 14px; }\n.orbit-ui-search:not(.has-value) > .orbit-ui-search-clear { display: none; }\n\n.orbit-ui-filter-chip {\n  display: inline-flex; flex: none; align-items: center; max-width: 280px; height: var(--orbit-ui-control-s);\n  border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-well); color: var(--text-normal);\n  font: 500 12px / 1 var(--font-interface); transition: background-color var(--orbit-ui-feedback) ease;\n}\n.orbit-ui-filter-chip:hover { background: var(--orbit-ui-press); }\nbody button.orbit-ui-filter-chip-open {\n  display: inline-flex; align-items: center; gap: 5px; height: 100%; min-width: 0; padding: 0 2px 0 8px; margin: 0;\n  border: 0; border-radius: 0; border-start-start-radius: var(--orbit-ui-radius-s); border-end-start-radius: var(--orbit-ui-radius-s);\n  background: transparent; box-shadow: none; color: inherit; font: inherit; cursor: pointer;\n}\nbody button.orbit-ui-filter-chip-open:disabled { opacity: 1; cursor: default; }\nbody button.orbit-ui-filter-chip-open svg { flex: none; width: 13px; height: 13px; color: var(--text-muted); }\n.orbit-ui-filter-chip-field { flex: none; color: var(--text-muted); }\n.orbit-ui-filter-chip-field::after { content: \":\"; }\n.orbit-ui-filter-chip-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\nbody button.orbit-ui-filter-chip-remove {\n  display: inline-flex; flex: none; align-items: center; justify-content: center; width: 20px; height: 20px; min-width: 0; padding: 0; margin: 0 2px 0 0;\n  border: 0; border-radius: 4px; background: transparent; box-shadow: none; color: var(--text-muted); cursor: pointer;\n}\nbody button.orbit-ui-filter-chip-remove:hover { background: var(--orbit-ui-press); color: var(--text-normal); }\nbody button.orbit-ui-filter-chip-remove svg { width: 12px; height: 12px; }\nbody :is(button.orbit-ui-filter-chip-open, button.orbit-ui-filter-chip-remove):focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }\n\nbody .orbit-ui-popover { min-width: 220px; }\n.orbit-ui-popover [hidden] { display: none !important; }\n.orbit-ui-pop-section { display: flex; flex-direction: column; min-width: 0; padding: 2px 0; }\n.orbit-ui-pop-section + .orbit-ui-pop-section { margin: 2px -4px 0; padding: 4px 4px 2px; border-top: var(--orbit-ui-hairline); }\n.orbit-ui-pop-title { padding: 6px 8px 4px; color: var(--text-muted); font: 500 12px / 1.3 var(--font-interface); }\n.orbit-ui-pop-row { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 32px; padding: 0 8px; border-radius: var(--orbit-ui-radius-s); color: var(--text-normal); }\nbody button.orbit-ui-pop-row {\n  box-sizing: border-box; justify-content: flex-start; width: 100%; height: auto; margin: 0; border: 0; background: transparent; box-shadow: none;\n  font: inherit; text-align: start; cursor: pointer; transition: background-color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-pop-row:hover:not(:disabled) { background: var(--orbit-ui-hover); }\nbody button.orbit-ui-pop-row:focus-visible { background: var(--orbit-ui-hover); outline: none; box-shadow: var(--orbit-ui-focus-ring-inset); }\nbody button.orbit-ui-pop-row:disabled { opacity: .5; cursor: not-allowed; }\n.orbit-ui-pop-row:has(.orbit-ui-switch:not(:disabled)) { cursor: pointer; }\n.orbit-ui-pop-icon { display: inline-flex; flex: none; color: var(--text-muted); }\nbody .orbit-ui-pop-icon svg { width: 16px; height: 16px; }\n.orbit-ui-pop-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-pop-hint { flex: none; color: var(--text-faint); font-size: 12px; font-variant-numeric: tabular-nums; }\n.orbit-ui-pop-control { display: inline-flex; flex: none; align-items: center; gap: 6px; margin-inline-start: auto; }\n.orbit-ui-pop-control:empty { display: none; }\n.orbit-ui-pop-check { width: 16px; height: 16px; color: var(--text-accent); opacity: 0; }\n.orbit-ui-pop-row:is([aria-pressed=\"true\"], [aria-checked=\"true\"]) .orbit-ui-pop-check { opacity: 1; }\n\nbody button.orbit-ui-switch {\n  position: relative; display: inline-block; flex: none; box-sizing: border-box; width: 28px; height: 16px; min-width: 0; padding: 0; margin: 0;\n  border: 0; border-radius: 999px; background: var(--orbit-ui-switch-off); box-shadow: none; cursor: pointer;\n  transition: background-color var(--orbit-ui-fast) ease;\n}\nbody button.orbit-ui-switch::after {\n  content: \"\"; position: absolute; top: 2px; inset-inline-start: 2px; width: 12px; height: 12px; border-radius: 50%;\n  background: var(--orbit-ui-switch-thumb); box-shadow: 0 1px 2px rgba(0, 0, 0, .2);\n  transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease), background-color var(--orbit-ui-fast) ease;\n}\nbody button.orbit-ui-switch:hover:not(:disabled) { background: color-mix(in srgb, var(--text-normal) 24%, transparent); }\nbody button.orbit-ui-switch[aria-checked=\"true\"] { background: var(--interactive-accent); }\nbody button.orbit-ui-switch[aria-checked=\"true\"]:hover:not(:disabled) { background: color-mix(in srgb, var(--interactive-accent) 88%, var(--text-normal)); }\nbody button.orbit-ui-switch[aria-checked=\"true\"]::after { background: var(--text-on-accent); transform: translateX(12px); }\nbody button.orbit-ui-switch[aria-checked=\"true\"]:dir(rtl)::after { transform: translateX(-12px); }\nbody button.orbit-ui-switch:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 2px; }\nbody button.orbit-ui-switch:disabled { opacity: .5; cursor: not-allowed; }\n.orbit-ui-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }\n\n.orbit-ui-rows { --orbit-ui-cols: minmax(0, 1fr); --orbit-ui-row-h: var(--orbit-ui-row); display: flex; flex-direction: column; min-width: 0; }\n.orbit-ui-rows.mod-compact { --orbit-ui-row-h: var(--orbit-ui-row-compact); }\n.orbit-ui-rows.mod-long > .orbit-ui-row { content-visibility: auto; contain-intrinsic-size: auto var(--orbit-ui-row-h); }\n.orbit-ui-row {\n  display: grid; grid-template-columns: var(--orbit-ui-cols); grid-template-rows: var(--orbit-ui-row-h); align-items: center; column-gap: 8px;\n  min-width: 0; padding-inline: 8px; border-radius: var(--orbit-ui-radius-s); color: var(--text-normal); font-size: 13px; line-height: 1.3;\n  transition: background-color var(--orbit-ui-feedback) ease;\n}\n.orbit-ui-row:is(:hover, :focus-within) { background-color: var(--orbit-ui-hover); }\n.orbit-ui-row.is-selected { background-color: var(--orbit-ui-accent-soft); }\n.orbit-ui-row.is-selected:is(:hover, :focus-within) { background-color: var(--orbit-ui-accent-soft-hover); }\n.orbit-ui-row.is-action { cursor: pointer; }\n.orbit-ui-row:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring-inset); }\n.orbit-ui-cell { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-cell.mod-title { color: var(--text-normal); font-size: 13px; font-weight: 450; }\n.orbit-ui-cell:is(.mod-meta, .mod-num) { color: var(--text-muted); font-size: 12px; }\n.orbit-ui-cell.mod-num { font-variant-numeric: tabular-nums; text-align: end; }\n.orbit-ui-cell:is(.mod-icon, .mod-actions) { display: flex; align-items: center; gap: 2px; overflow: visible; }\n.orbit-ui-cell.mod-chips { display: flex; align-items: center; gap: 4px; }\n.orbit-ui-cell.mod-end { justify-content: flex-end; }\n.orbit-ui-cell.mod-actions { justify-content: flex-end; opacity: 0; transition: opacity var(--orbit-ui-fast) ease; }\n.orbit-ui-row:is(:hover, :focus-within) > .orbit-ui-cell.mod-actions { opacity: 1; }\n@media (hover: none) { .orbit-ui-cell.mod-actions { opacity: 1; } }\n.orbit-ui-cell.mod-detail { grid-column: var(--orbit-ui-detail-col, 1 / -1); align-self: start; margin-top: -5px; padding-bottom: 7px; color: var(--text-muted); font-size: 12px; }\n\n.orbit-ui-group { display: flex; flex-direction: column; min-width: 0; }\n.orbit-ui-group-header { display: flex; align-items: center; gap: 4px; height: 28px; min-width: 0; border-bottom: var(--orbit-ui-hairline); }\nbody button.orbit-ui-group-toggle {\n  display: inline-flex; flex: 1 1 auto; align-items: center; justify-content: flex-start; gap: 6px; height: 24px; min-width: 0; padding: 0 6px 0 4px; margin: 0;\n  border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;\n  color: var(--text-muted); font: 600 12px / 1 var(--font-interface); text-align: start; cursor: pointer;\n  transition: color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-group-toggle:hover { background: transparent; color: var(--text-normal); }\nbody button.orbit-ui-group-toggle:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }\n.orbit-ui-group-chevron { display: inline-flex; flex: none; color: var(--text-faint); transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease); }\nbody .orbit-ui-group-chevron svg, body .orbit-ui-group-icon svg { width: 14px; height: 14px; }\n.orbit-ui-group.is-open .orbit-ui-group-chevron { transform: rotate(90deg); }\n.orbit-ui-group-icon { display: inline-flex; flex: none; color: var(--text-muted); }\n.orbit-ui-group-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-group-header .orbit-ui-count { min-width: 0; height: auto; padding: 0; background: none; color: var(--text-faint); font-weight: 500; }\n.orbit-ui-group-actions { display: inline-flex; flex: none; align-items: center; gap: 2px; opacity: 0; transition: opacity var(--orbit-ui-fast) ease; }\n.orbit-ui-group-header:is(:hover, :focus-within) > .orbit-ui-group-actions { opacity: 1; }\n@media (hover: none) { .orbit-ui-group-actions { opacity: 1; } }\n.orbit-ui-group-body { display: grid; grid-template-rows: 1fr; }\n.orbit-ui-group.mod-sticky > .orbit-ui-group-header { position: sticky; top: -14px; z-index: 1; background: var(--orbit-ui-surface); }\n.orbit-ui-group-header > .orbit-ui-segmented { flex: none; margin-inline: auto 8px; }\n.orbit-ui-group:not(.is-open) > .orbit-ui-group-body { grid-template-rows: 0fr; visibility: hidden; }\n.orbit-ui-group-inner { min-height: 0; overflow: clip; transition: opacity var(--orbit-ui-fast) var(--orbit-ui-ease), transform var(--orbit-ui-fast) var(--orbit-ui-ease); }\n.orbit-ui-group:not(.is-open) > .orbit-ui-group-body > .orbit-ui-group-inner { opacity: 0; transform: translateY(-4px); content-visibility: hidden; }\n\n.orbit-ui-thead {\n  position: sticky; top: 0; z-index: 2; display: grid; grid-template-columns: var(--orbit-ui-cols); align-items: center; column-gap: 8px;\n  height: 28px; padding-inline: 8px; border-bottom: var(--orbit-ui-hairline); background: var(--orbit-ui-thead-bg, var(--background-primary));\n  color: var(--text-muted); font: 500 12px / 1 var(--font-interface);\n}\n.orbit-ui-th { display: inline-flex; align-items: center; gap: 4px; justify-self: start; min-width: 0; max-width: 100%; overflow: hidden; white-space: nowrap; }\n.orbit-ui-th.mod-num { justify-self: end; }\nbody button.orbit-ui-th {\n  height: 22px; padding: 0 4px; margin: 0 -4px; border: 0; border-radius: 4px; background: transparent; box-shadow: none;\n  color: inherit; font: inherit; cursor: pointer; transition: color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-th:hover { background: var(--orbit-ui-hover); color: var(--text-normal); }\nbody button.orbit-ui-th:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }\n.orbit-ui-th:is([aria-sort=\"ascending\"], [aria-sort=\"descending\"]) { color: var(--text-normal); }\n.orbit-ui-th:is([aria-sort=\"ascending\"], [aria-sort=\"descending\"])::after {\n  content: \"\"; flex: none; box-sizing: border-box; width: 6px; height: 6px; margin: 0 2px;\n  border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-1.5px) rotate(45deg);\n}\n.orbit-ui-th[aria-sort=\"ascending\"]::after { transform: translateY(1.5px) rotate(-135deg); }\n\n.orbit-ui-status, .orbit-ui-priority { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 14px; height: 14px; color: var(--text-muted); }\nbody .orbit-ui-status svg, body .orbit-ui-priority svg { display: block; width: 14px; height: 14px; overflow: visible; }\n.orbit-ui-status:is([data-status=\"backlog\"], [data-status=\"canceled\"], [data-status=\"archived\"]), .orbit-ui-priority[data-priority=\"none\"] { color: var(--text-faint); }\n.orbit-ui-status[data-status=\"in-progress\"] { color: rgb(var(--color-yellow-rgb)); }\n.orbit-ui-status[data-status=\"in-review\"] { color: rgb(var(--color-green-rgb)); }\n.orbit-ui-status[data-status=\"done\"] { color: var(--interactive-accent); }\n.orbit-ui-priority[data-priority=\"urgent\"] { color: rgb(var(--color-orange-rgb)); }\n.orbit-ui-priority .is-off { opacity: .3; }\n:is(.orbit-ui-status, .orbit-ui-priority) .orbit-ui-icon-cut { stroke: var(--orbit-ui-icon-cut, var(--background-primary)); }\n:is(.orbit-ui-status, .orbit-ui-priority) .orbit-ui-icon-cut-fill { fill: var(--orbit-ui-icon-cut, var(--background-primary)); }\n\n.orbit-ui-avatars { display: inline-flex; flex: none; align-items: center; isolation: isolate; }\n.orbit-ui-avatars > .orbit-person { position: relative; z-index: 1; width: 20px; height: 20px; min-width: 20px; font-size: 8px; box-shadow: 0 0 0 2px var(--orbit-ui-avatar-ring, var(--background-primary)); }\n.orbit-ui-avatars > .orbit-person:nth-child(1) { z-index: 3; }\n.orbit-ui-avatars > .orbit-person:nth-child(2) { z-index: 2; }\n.orbit-ui-avatars > .orbit-person.orbit-person-cjk { font-size: 9.5px; }\n.orbit-ui-avatars > .orbit-person + .orbit-person { margin-inline-start: -6px; }\n.orbit-ui-avatars-more { margin-inline-start: 4px; color: var(--text-muted); font: 500 11px / 1 var(--font-interface); font-variant-numeric: tabular-nums; }\n\n.orbit-ui-spinner {\n  display: inline-block; flex: none; box-sizing: border-box; width: 14px; height: 14px; border-radius: 50%;\n  border: 1.5px solid color-mix(in srgb, currentColor 25%, transparent); border-top-color: currentColor; color: var(--text-muted);\n  animation: orbit-ui-spin 700ms linear infinite;\n}\n@keyframes orbit-ui-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }\n\nbody button.orbit-ui-btn > svg.orbit-ui-btn-trail { width: 12px; height: 12px; margin-inline-end: -2px; color: var(--text-muted); transition: transform var(--orbit-ui-fast) ease; }\nbody button.orbit-ui-btn:is(.mod-primary, .mod-soft, .mod-danger, .mod-link, [aria-pressed=\"true\"]) > svg.orbit-ui-btn-trail { color: inherit; }\nbody button.orbit-ui-btn[aria-expanded=\"true\"]:not(.mod-primary, .mod-soft, .mod-link, [aria-pressed=\"true\"]) { background-color: var(--orbit-ui-raised-active); border-color: var(--orbit-ui-border-strong); }\nbody button.orbit-ui-btn.mod-quiet[aria-expanded=\"true\"]:not([aria-pressed=\"true\"]) { background-color: var(--orbit-ui-press); border-color: transparent; color: var(--text-normal); }\nbody button.orbit-ui-btn[aria-expanded=\"true\"] > svg.orbit-ui-btn-chevron { transform: rotate(180deg); }\n.orbit-ui-link { color: var(--text-accent); font-weight: 500; cursor: pointer; border-radius: 2px; overflow-wrap: break-word; -webkit-box-decoration-break: clone; box-decoration-break: clone; }\n.orbit-ui-link:hover { text-decoration: underline; text-underline-offset: 2px; }\n.orbit-ui-link:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; }\n.orbit-ui-link[aria-disabled=\"true\"] { opacity: .5; cursor: not-allowed; text-decoration: none; }\n.orbit-ui-filter-chip > span.orbit-ui-filter-chip-open { display: inline-flex; align-items: center; gap: 5px; min-width: 0; height: 100%; padding: 0 2px 0 8px; }\n.orbit-ui-filter-chip > span.orbit-ui-filter-chip-open svg { flex: none; width: 13px; height: 13px; color: var(--text-muted); }\n.orbit-ui-filter-chip > .orbit-ui-filter-chip-open:last-child { padding-inline-end: 8px; }\n.orbit-ui-filter-chip.is-static:hover { background: var(--orbit-ui-well); }\n.orbit-ui-avatar-filter { display: inline-flex; flex: none; align-items: center; gap: 3px; }\nbody .orbit-ui-avatar-filter > .orbit-person { width: 24px; height: 24px; min-width: 24px; font-size: 9px; transition: opacity var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease; }\nbody .orbit-ui-avatar-filter > .orbit-person.orbit-person-cjk { font-size: 10.5px; }\n.orbit-ui-avatar-filter.is-filtered > .orbit-person:not([aria-pressed=\"true\"]) { opacity: .4; }\n.orbit-ui-avatar-filter.is-filtered > .orbit-person:not([aria-pressed=\"true\"]):hover { opacity: .75; }\nbody .orbit-ui-avatar-filter > .orbit-person[aria-pressed=\"true\"] { box-shadow: 0 0 0 2px var(--orbit-ui-avatar-ring, var(--background-primary)), 0 0 0 3.5px var(--interactive-accent); }\nbody .orbit-ui-avatar-filter > .orbit-person:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 2px; }\nbody .orbit-ui-avatar-filter > button.orbit-ui-btn { margin-inline-start: 2px; }\n\n@media (prefers-reduced-motion: reduce) {\n  body button.orbit-ui-btn, body button.orbit-ui-icon-btn, body button.orbit-ui-icon-btn.mod-expand, body button.orbit-ui-icon-btn.mod-expand > .orbit-ui-btn-label,\n  body .orbit-ui-segmented > button, .orbit-ui-segmented.has-thumb::before, body .orbit-ui-search > input.orbit-ui-search-input,\n  .orbit-ui-filter-chip, body button.orbit-ui-pop-row, body button.orbit-ui-switch, body button.orbit-ui-switch::after, .orbit-ui-row, .orbit-ui-cell.mod-actions,\n  body button.orbit-ui-group-toggle, .orbit-ui-group-chevron, .orbit-ui-group-actions, .orbit-ui-group-inner,\n  body button.orbit-ui-th,\n  .orbit-ui-card, details.orbit-ui-section > .orbit-ui-section-header::before, .orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header::after, .orbit-ui-card-actions { transition: none; }\n  body button.orbit-ui-btn:active:not(:disabled, [aria-disabled=\"true\"]) { transform: none; }\n  .orbit-ui-spinner, body :is(button.orbit-ui-btn, button.orbit-ui-icon-btn).is-loading::before { animation-duration: 1.6s; }\n}\n@media (prefers-reduced-motion: reduce) {\n  body button.orbit-ui-btn > svg.orbit-ui-btn-trail, body .orbit-ui-avatar-filter > .orbit-person { transition: none; }\n}\n\n.orbit-ui-panes { display: flex; flex-direction: column; min-height: 0; }\n.orbit-ui-pane { display: flex; flex: 1 1 0px; flex-direction: column; min-height: 104px; }\n.orbit-ui-pane.is-folded { flex: 0 0 auto; min-height: 0; }\n.orbit-ui-pane-header {\n  display: flex; flex: none; align-items: center; gap: 8px; min-height: 34px; padding: 4px 8px 4px 0; border-radius: var(--orbit-ui-radius-s);\n  color: var(--text-muted); font: 600 12px / 1.3 var(--font-interface); letter-spacing: .02em; cursor: pointer; user-select: none;\n}\n.orbit-ui-pane-header::before {\n  content: \"\"; box-sizing: border-box; flex: 0 0 auto; width: 6px; height: 6px; margin-inline-end: calc(var(--orbit-ui-inset) - 14px);\n  border-right: 1.5px solid var(--text-faint); border-bottom: 1.5px solid var(--text-faint); transform: rotate(-45deg); transition: transform var(--orbit-ui-fast) ease;\n}\n.orbit-ui-pane-header[aria-expanded=\"true\"]::before { transform: translateX(1.5px) rotate(45deg); }\n.orbit-ui-pane-header:hover { color: var(--text-normal); }\n.orbit-ui-pane-header:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring); }\n.orbit-ui-pane-header[aria-disabled=\"true\"] { cursor: default; opacity: .55; }\n.orbit-ui-pane-header[aria-disabled=\"true\"]:hover { color: var(--text-muted); }\n.orbit-ui-pane-header[aria-disabled=\"true\"]::before { opacity: .5; }\n.orbit-ui-pane-title { color: inherit; }\n.orbit-ui-pane-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }\n.orbit-ui-pane.is-folded > .orbit-ui-pane-body { display: none; }\n.orbit-ui-pane-divider { position: relative; z-index: 2; flex: none; height: 9px; margin: -4px 0; cursor: row-resize; touch-action: none; }\n.orbit-ui-pane-divider::after { content: \"\"; position: absolute; inset-inline: 0; top: 4px; height: 1px; background: var(--orbit-ui-border); transition: background-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease; }\n.orbit-ui-pane-divider:not(.is-inert):hover::after, .orbit-ui-pane-divider.is-dragging::after { background: var(--interactive-accent); box-shadow: 0 0 0 .5px var(--interactive-accent); }\n.orbit-ui-pane-divider:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -3px; }\n.orbit-ui-pane-divider.is-inert { cursor: default; }\n.orbit-ui-panes.is-resizing { cursor: row-resize; user-select: none; }\n.orbit-ui-panes.is-resizing .orbit-ui-pane-body { pointer-events: none; }\n@media (prefers-reduced-motion: reduce) { .orbit-ui-pane-header::before, .orbit-ui-pane-divider::after { transition: none; } }\n\nbody :is(button.orbit-ui-btn, button.orbit-ui-icon-btn, .orbit-ui-btn-badge, .orbit-ui-btn-group, .orbit-ui-kbd, .orbit-ui-count, .orbit-ui-segmented,\n  .orbit-ui-segmented > button, .orbit-ui-toolbar, .orbit-ui-toolbar-start, .orbit-ui-toolbar-end, .orbit-ui-meta, .orbit-ui-section-header,\n  .orbit-ui-empty, .orbit-ui-empty-icon, .orbit-ui-search, .orbit-ui-search-icon, .orbit-ui-filter-chip, .orbit-ui-filter-chip-open, button.orbit-ui-filter-chip-remove,\n  .orbit-ui-popover, .orbit-ui-pop-section, .orbit-ui-pop-row, .orbit-ui-pop-icon, .orbit-ui-pop-control, button.orbit-ui-switch, .orbit-ui-rows, .orbit-ui-row,\n  .orbit-ui-cell.mod-icon, .orbit-ui-cell.mod-actions, .orbit-ui-cell.mod-chips, .orbit-ui-group, .orbit-ui-group-header, button.orbit-ui-group-toggle,\n  .orbit-ui-group-chevron, .orbit-ui-group-icon, .orbit-ui-group-actions, .orbit-ui-group-body, .orbit-ui-thead, .orbit-ui-th, .orbit-ui-status,\n  .orbit-ui-priority, .orbit-ui-avatars, .orbit-ui-spinner, .orbit-ui-avatar-filter, .orbit-ui-link, .orbit-ui-panes, .orbit-ui-pane,\n  .orbit-ui-pane-header, .orbit-ui-segmented-step)[hidden] { display: none; }\n";
 },
 "orbit-core/styles/tokens.css": (module, exports) => {
 module.exports = "body {\n  --orbit-ui-radius-s: 6px;\n  --orbit-ui-radius-m: 10px;\n  --orbit-ui-radius-l: 14px;\n  --orbit-ui-border: var(--background-modifier-border);\n  --orbit-ui-border-strong: var(--background-modifier-border-hover);\n  --orbit-ui-surface: var(--background-primary);\n  --orbit-ui-surface-alt: var(--background-secondary);\n  --orbit-ui-hover: var(--background-modifier-hover);\n  --orbit-ui-meta-size: 12px;\n  --orbit-ui-body-size: 14px;\n  --orbit-ui-focus: 0 0 0 2px hsla(var(--interactive-accent-hsl), .45);\n  --orbit-ui-inset: 12px;\n  --orbit-ui-section-gap: 16px;\n  --orbit-ui-label-width: 84px;\n  --orbit-ui-line: 28px;\n  --orbit-ui-avatar: 24px;\n  --orbit-ui-indent: 32px;\n  --orbit-ui-list-indent: 1.25em;\n  --orbit-ui-row: 34px;\n  --orbit-ui-row-compact: 28px;\n  --orbit-ui-control: 28px;\n  --orbit-ui-control-s: 24px;\n  --orbit-ui-control-l: 32px;\n  --orbit-ui-space-1: 2px;\n  --orbit-ui-space-2: 4px;\n  --orbit-ui-space-3: 6px;\n  --orbit-ui-space-4: 8px;\n  --orbit-ui-space-5: 10px;\n  --orbit-ui-space-6: 12px;\n  --orbit-ui-space-7: 16px;\n  --orbit-ui-space-8: 20px;\n  --orbit-ui-space-9: 24px;\n  --orbit-ui-space-10: 32px;\n  --orbit-ui-radius-xs: 4px;\n  --orbit-ui-radius-xl: 18px;\n  --orbit-ui-radius-pill: 999px;\n  --orbit-ui-text-2xs: 10.5px;\n  --orbit-ui-text-xs: 11.5px;\n  --orbit-ui-text-s: 12px;\n  --orbit-ui-text-m: 13px;\n  --orbit-ui-text-l: 14px;\n  --orbit-ui-text-xl: 17px;\n  --orbit-ui-text-2xl: 20px;\n  --orbit-ui-weight-medium: 500;\n  --orbit-ui-weight-strong: 600;\n  --orbit-ui-weight-title: 650;\n  --orbit-ui-icon-xs: 12px;\n  --orbit-ui-icon-s: 14px;\n  --orbit-ui-icon-m: 16px;\n  --orbit-ui-icon-l: 18px;\n  --orbit-ui-avatar-s: 18px;\n  --orbit-ui-avatar-m: 20px;\n  --orbit-ui-avatar-l: 24px;\n  --orbit-ui-elevation-1: 0 1px 1px rgba(0, 0, 0, .04), 0 1px 2px rgba(0, 0, 0, .06);\n  --orbit-ui-elevation-2: 0 2px 6px rgba(0, 0, 0, .08), 0 1px 2px rgba(0, 0, 0, .06);\n  --orbit-ui-elevation-3: 0 8px 24px rgba(0, 0, 0, .14), 0 2px 6px rgba(0, 0, 0, .08);\n  --orbit-ui-overlay-bg: var(--background-primary);\n  --orbit-ui-z-sticky: 3;\n  --orbit-ui-z-float: 5;\n  --orbit-ui-z-overlay: var(--layer-menu, 65);\n  --orbit-ui-z-tooltip: var(--layer-tooltip, 70);\n  --orbit-ui-feedback: 80ms;\n  --orbit-ui-fast: 100ms;\n  --orbit-ui-slow: var(--orbit-ui-fast);\n  --orbit-ui-ease: cubic-bezier(.2, .8, .2, 1);\n  --orbit-ui-ease-exit: cubic-bezier(.4, 0, 1, 1);\n  --orbit-ui-progress-delay: 120ms;\n  --orbit-ui-busy-delay: 400ms;\n  --orbit-ui-pulse: 1200ms;\n  --orbit-ui-shadow-xs: var(--orbit-ui-elevation-1);\n  --orbit-ui-shadow-pop: var(--orbit-ui-elevation-3);\n  --orbit-ui-skeleton: color-mix(in srgb, var(--text-normal) 7%, transparent);\n  --orbit-ui-hairline: 1px solid var(--orbit-ui-border);\n  --orbit-ui-accent-soft: hsla(var(--interactive-accent-hsl), .12);\n  --orbit-ui-accent-soft-hover: hsla(var(--interactive-accent-hsl), .18);\n  --orbit-ui-focus-color: hsla(var(--interactive-accent-hsl), .7);\n  --orbit-ui-focus-ring: 0 0 0 2px var(--orbit-ui-focus-color);\n  --orbit-ui-focus-ring-inset: inset 0 0 0 2px var(--orbit-ui-focus-color);\n  --orbit-ui-raised: var(--background-primary);\n  --orbit-ui-raised-hover: color-mix(in srgb, var(--background-primary) 95%, var(--text-normal));\n  --orbit-ui-raised-active: color-mix(in srgb, var(--background-primary) 90%, var(--text-normal));\n  --orbit-ui-press: color-mix(in srgb, var(--text-normal) 10%, transparent);\n  --orbit-ui-well: color-mix(in srgb, var(--text-normal) 5%, transparent);\n  --orbit-ui-thumb: var(--background-primary);\n  --orbit-ui-pop-bg: var(--orbit-ui-overlay-bg);\n  --orbit-ui-switch-off: color-mix(in srgb, var(--text-normal) 18%, transparent);\n  --orbit-ui-switch-thumb: var(--background-primary);\n}\n.theme-dark {\n  --orbit-ui-elevation-1: 0 1px 1px rgba(0, 0, 0, .18), 0 1px 2px rgba(0, 0, 0, .22);\n  --orbit-ui-elevation-2: 0 4px 12px rgba(0, 0, 0, .32), 0 1px 3px rgba(0, 0, 0, .24);\n  --orbit-ui-elevation-3: 0 12px 32px rgba(0, 0, 0, .44), 0 2px 8px rgba(0, 0, 0, .28);\n  --orbit-ui-overlay-bg: var(--background-secondary);\n  --orbit-ui-skeleton: color-mix(in srgb, var(--text-normal) 9%, transparent);\n  --orbit-ui-raised: color-mix(in srgb, var(--text-normal) 6%, transparent);\n  --orbit-ui-raised-hover: color-mix(in srgb, var(--text-normal) 10%, transparent);\n  --orbit-ui-raised-active: color-mix(in srgb, var(--text-normal) 14%, transparent);\n  --orbit-ui-thumb: color-mix(in srgb, var(--text-normal) 13%, transparent);\n  --orbit-ui-switch-thumb: var(--text-normal);\n}\n@media (prefers-reduced-motion: reduce) {\n  body {\n    --orbit-ui-feedback: 0ms;\n    --orbit-ui-fast: 0ms;\n    --orbit-ui-pulse: 0ms;\n  }\n}\n";
@@ -4693,8 +6431,8 @@ function readThenWrite(win, read, write) {
   };
 }
 
-function segmented(parent, { options = [], value, onChange, iconsOnly = false, label, collapse = false } = {}) {
-  const root = el(parent, "div", `orbit-ui-segmented${iconsOnly ? " mod-icons" : ""}${collapse ? " mod-collapse" : ""}`);
+function segmented(parent, { options = [], value, onChange, iconsOnly = false, label, collapse = false, quiet = false } = {}) {
+  const root = el(parent, "div", `orbit-ui-segmented${iconsOnly ? " mod-icons" : ""}${collapse ? " mod-collapse" : ""}${quiet ? " mod-quiet" : ""}`);
   root.setAttribute("role", "radiogroup");
   if (label) root.setAttribute("aria-label", label);
   const items = new Map();
@@ -4817,7 +6555,12 @@ function segmented(parent, { options = [], value, onChange, iconsOnly = false, l
   function setCount(id, value) {
     const item = items.get(id);
     if (!item || iconsOnly) return;
-    (item.querySelector(".orbit-ui-count") || el(item, "span", "orbit-ui-count")).textContent = countText(value);
+    const node = item.querySelector(".orbit-ui-count") || el(item, "span", "orbit-ui-count"), text = countText(value);
+    if (node.textContent === text) return;
+    node.textContent = text;
+    const order = [...items.keys()];
+    if (chosen && order.indexOf(id) <= order.indexOf(current)) reveal = true;
+    schedulePlace();
   }
   root.addEventListener("keydown", event => {
     const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
@@ -4960,7 +6703,9 @@ function toolbar(parent, { sub = false } = {}) {
     if (decision.more) {
       more ||= moreButton();
       more.hidden = false;
-      const last = [...end.children].filter(node => node !== more).at(-1), before = last?.matches(".orbit-ui-btn.mod-primary, .orbit-ui-btn-group") ? last : null;
+      const kids = [...end.children].filter(node => node !== more), lastFolded = kids.filter(node => decision.fold.has(node)).at(-1), last = kids.at(-1);
+      const after = lastFolded ? kids[kids.indexOf(lastFolded) + 1] || null : null;
+      const before = after?.matches?.(".orbit-ui-search") ? after : last?.matches(".orbit-ui-btn.mod-primary, .orbit-ui-btn-group") ? last : null;
       if (more.parentNode !== end || more.nextSibling !== before) end.insertBefore(more, before);
     } else if (more) more.hidden = true;
     const verify = unfoldedCached || measured.estimated || (decision.more && !widths.has(more));
@@ -4999,6 +6744,14 @@ function toolbar(parent, { sub = false } = {}) {
           if (option.parentNode !== node) continue;
           popRow(section, { label: nameOf(option), icon: option.querySelector("svg")?.cloneNode(true), checked: option.classList.contains("is-active"), choice: "radio",
             onClick: () => { close(); option.click(); } });
+        }
+      } else if (node.getAttribute("role") === "group") {
+        const section = popSection(panel, node.getAttribute("aria-label") || "");
+        section.setAttribute("role", "group");
+        if (node.getAttribute("aria-label")) section.setAttribute("aria-label", node.getAttribute("aria-label"));
+        for (const option of node.querySelectorAll("button")) {
+          const pressed = option.getAttribute("aria-pressed");
+          popRow(section, { label: nameOf(option), icon: option.querySelector("svg")?.cloneNode(true), ...(pressed === null ? {} : { checked: pressed === "true" }), onClick: () => { close(); option.click(); } });
         }
       } else popRow(actions, { label: nameOf(node), icon: node.querySelector("svg")?.cloneNode(true), onClick: () => { close(); node.click(); } });
     }
@@ -6686,10 +8439,12 @@ function captureAnchor(path, raw, { from = 0, to = 0, documentKey = "" } = {}) {
 }
 
 const MAX_HITS = 200, SHORT_QUOTE = 12, MIN_CONTEXT = 4, CLEAR_LEAD = 3, SIMILAR = 0.5, LIKENESS = 24, MAX_PAIRS = 400, STRONG = 8;
+const EVIDENCE_MIN = 18, OWN_SHARE = 0.6, SPAN_SLACK = 3;
 const TAILS = [32, 24, 16, 12, 8, 6], SKIPS = [0, 8, 16];
 const HEADING_LINE = /(?:^|\n)[ \t]{0,3}#{1,6}(?=[ \t\n]|$)/, HEADING_INSIDE = /\n[ \t]{0,3}#{1,6}(?=[ \t\n]|$)/;
 const CJK = "\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\p{sc=Hangul}";
 const TOKEN = new RegExp(`[${CJK}]+|(?:(?![${CJK}])[\\p{L}\\p{N}_])+`, "gu"), CJK_RUN = new RegExp(`^[${CJK}]`, "u"), CJK_CHAR = new RegExp(`[${CJK}]`, "u");
+const OWN_UNIT = new RegExp(`[${CJK}]|(?:(?![${CJK}])[\\p{L}\\p{N}_])+`, "gu");
 function weightedLength(text) {
   const str = String(text || "");
   let score = 0;
@@ -6946,6 +8701,25 @@ function approximate(text, basis, quote, edge, forward) {
   if (!best || best.dice < SIMILAR) return null;
   return forward ? { from: edge, to: best.at, dice: best.dice } : { from: best.at, to: edge, dice: best.dice };
 }
+function ownUnits(text) {
+  const counts = new Map();
+  for (const match of String(text || "").matchAll(OWN_UNIT)) { const unit = match[0].toLowerCase(); counts.set(unit, (counts.get(unit) || 0) + 1); }
+  return counts;
+}
+function ownShare(quote, located) {
+  const want = ownUnits(quote), have = ownUnits(located);
+  let total = 0, shared = 0;
+  for (const [unit, count] of want) { total += count; shared += Math.min(count, have.get(unit) || 0); }
+  return total ? shared / total : 0;
+}
+function evidenced(text, item, quote) {
+  if (!quote || !quote.trim()) return true;
+  const located = text.slice(item.from, item.to);
+  if (located === quote) return true;
+  if (item.from === item.to) return Boolean(item.strong);
+  if (weightedLength(quote.trim()) < EVIDENCE_MIN || located.length > SPAN_SLACK * quote.length + 20) return false;
+  return ownShare(quote, located) >= OWN_SHARE;
+}
 function locateBasis(text, basis, matterEnd, memo) {
   const once = (kind, key, run) => { const id = `${kind}\0${key}`; if (!memo.has(id)) memo.set(id, run()); return memo.get(id); };
   let quoteBag = null;
@@ -7026,6 +8800,7 @@ function locateBasis(text, basis, matterEnd, memo) {
     if (item.exact || item.from > hit.from || item.to < hit.to) continue;
     candidates.delete(key); if (item.score > hit.score) { hit.score = item.score; hit.strong ||= item.strong; }
   }
+  for (const [key, item] of candidates) if (!evidenced(text, item, basis.quote)) candidates.delete(key);
   const ranked = [...candidates.values()].sort((a, b) => b.score - a.score);
   if (!ranked.length) return overflow ? { ambiguous: true } : null;
   const [best, second] = ranked;
@@ -7124,7 +8899,7 @@ function resolveAnchor(anchor, raw, hints = [], { strict = false, documentHash =
 function commentTopic(values) {
   return values.documentId ? { kind: "document", id: values.documentId } : values.decisionId ? { kind: "decision", id: values.decisionId } : { kind: "task", id: values.taskId };
 }
-module.exports = { DOC_CACHE_MAX_CHARS, captureAnchor, resolveAnchor, validateAnchor, commentPath, excludedNote, archivedNote, normalized, commentTopic, lineAt, anchorHash, canonical, commonPrefix, commonSuffix };
+module.exports = { DOC_CACHE_MAX_CHARS, EVIDENCE_MIN, OWN_SHARE, ownShare, weightedLength, captureAnchor, resolveAnchor, validateAnchor, commentPath, excludedNote, archivedNote, normalized, commentTopic, lineAt, anchorHash, canonical, commonPrefix, commonSuffix };
 
 },
 "orbit-core/runtime/ids.js": (module, exports) => {
@@ -7144,1426 +8919,6 @@ module.exports = {
   newId,
   isUuid,
   UUID_RE,
-};
-
-},
-"orbit-core/storage/vault-paths.js": (module, exports) => {
-"use strict";
-
-const PHYSICAL_TTL = 2000;
-const PHYSICAL_BACKSTOP = 600000;
-const PHYSICAL_MAX = 20000;
-const PATH_CHECKS_REGISTRY_KEY = Symbol.for("orbit.vaultPaths.v1");
-const BASE_REALPATHS_MAX = 256;
-const DIR_REALPATHS_MAX = 4096;
-
-function isPathCheckRegistry(value) {
-  return Boolean(value) && typeof value === "object"
-    && [value.checks, value.bases, value.dirs].every(map => map && typeof map.get === "function" && typeof map.delete === "function")
-    && Boolean(value.forgotten) && typeof value.forgotten.has === "function" && typeof value.forgotten.add === "function";
-}
-
-function pathCheckRegistry() {
-  const existing = globalThis[PATH_CHECKS_REGISTRY_KEY];
-  if (isPathCheckRegistry(existing)) return existing;
-  const registry = { checks: new Map(), bases: new Map(), dirs: new Map(), forgotten: new Set() };
-  try {
-    Object.defineProperty(globalThis, PATH_CHECKS_REGISTRY_KEY, { value: registry, configurable: true, enumerable: false, writable: false });
-  } catch {
-    globalThis[PATH_CHECKS_REGISTRY_KEY] = registry;
-  }
-  return registry;
-}
-
-function normalizePath(value) {
-  return String(value ?? "").replace(/\\/g, "/");
-}
-
-function within(target, folder) {
-  if (typeof target !== "string" || typeof folder !== "string") return false;
-  if (folder === "") return true;
-  return target === folder || target.startsWith(`${folder}/`);
-}
-
-const ARCHIVE_FOLDER_SEGMENT = /^(?:archive|archives|archived|\u5f52\u6863)$/i;
-const EXCLUDED_FOLDER_SEGMENT = /^(?:private|archive|archives|archived|\u79c1\u6709|\u79c1\u4eba|\u5f52\u6863)$/i;
-
-function archivedPath(path, app = null) {
-  if (typeof path !== "string" || !path) return false;
-  if (path.split("/").some(part => ARCHIVE_FOLDER_SEGMENT.test(part))) return true;
-  try { return app?.metadataCache?.isUserIgnored?.(path) === true; } catch { return false; }
-}
-
-function excludedFolderPath(path) {
-  return typeof path === "string" && path.split("/").some(part => EXCLUDED_FOLDER_SEGMENT.test(part));
-}
-
-function hiddenPath(path) {
-  return typeof path === "string" && path.split("/").some(part => part.startsWith("."));
-}
-
-function protectedPath(path, { extraProtectedPrefixes = [] } = {}) {
-  if (typeof path !== "string" || hiddenPath(path)) return true;
-  if (path.split("/").some(part => EXCLUDED_FOLDER_SEGMENT.test(part))) return true;
-  return extraProtectedPrefixes.some(prefix => within(path, prefix));
-}
-
-function safePath(path, extension = "md", { excluded } = {}) {
-  return typeof path === "string" && path.length > 0 && path.length <= 1024 && path === path.trim()
-    && (!extension || path.toLowerCase().endsWith(`.${extension}`))
-    && !/[\\:*?"<>|\u0000-\u001f\u007f#]/.test(path)
-    && path.split("/").every(part => part && part === part.trim() && !part.startsWith(".") && !part.endsWith(".")
-      && (excluded !== undefined || !EXCLUDED_FOLDER_SEGMENT.test(part)))
-    && !(typeof excluded === "function" && excluded(path));
-}
-
-function vaultRelative(path) {
-  return normalizePath(path).replace(/^\/+|\/+$/g, "");
-}
-
-function namedRelatives(paths) {
-  const list = typeof paths === "string" ? [paths] : Array.isArray(paths) ? paths : [];
-  const relatives = list.map(path => (typeof path === "string" ? vaultRelative(path) : ""));
-  return relatives.length && relatives.every(Boolean) ? relatives : null;
-}
-
-function forgetPhysicalPaths(paths) {
-  const registry = pathCheckRegistry();
-  const relatives = namedRelatives(paths);
-  if (relatives) {
-    for (const relative of relatives) registry.forgotten.add(relative);
-    return;
-  }
-  registry.forgotten.clear();
-  registry.checks.clear();
-  registry.bases.clear();
-  registry.dirs.clear();
-}
-
-function coveredByForgotten(forgotten, relative) {
-  if (forgotten.has(relative)) return true;
-  for (let slash = relative.indexOf("/"); slash >= 0; slash = relative.indexOf("/", slash + 1)) {
-    if (forgotten.has(relative.slice(0, slash))) return true;
-  }
-  return false;
-}
-
-function applyForgotten(registry) {
-  const { forgotten } = registry;
-  if (!forgotten.size) return;
-  for (const [key, entry] of registry.checks) {
-    if (coveredByForgotten(forgotten, entry.relative)) registry.checks.delete(key);
-  }
-  for (const [key, entry] of registry.dirs) {
-    if (coveredByForgotten(forgotten, entry.relDir)) registry.dirs.delete(key);
-  }
-  forgotten.clear();
-}
-
-function resolveBaseRealpath(fs, base, now) {
-  const { bases } = pathCheckRegistry();
-  const cached = bases.get(base);
-  if (cached && now - cached.at < PHYSICAL_TTL) return cached.root;
-  if (!fs.existsSync(base)) return null;
-  const root = fs.realpathSync(base);
-  if (bases.size >= BASE_REALPATHS_MAX) bases.clear();
-  bases.set(base, { at: now, root });
-  return root;
-}
-
-function resolveDirEntry(fs, paths, base, root, relDir, now) {
-  const { dirs } = pathCheckRegistry();
-  const key = `${base}\0${relDir}`;
-  const cached = dirs.get(key);
-  if (cached && now - cached.at < PHYSICAL_TTL) return cached;
-  const dirTarget = fs.realpathSync(paths.join(base, relDir));
-  const resolved = paths.relative(root, dirTarget);
-  const visible = resolved.split(paths.sep).join("/");
-  const outside = resolved === ".." || resolved.startsWith(`..${paths.sep}`) || paths.isAbsolute(resolved)
-    || Boolean(resolved && !safePath(`${visible}/probe.md`));
-  const entry = { at: now, visible, outside, relDir: vaultRelative(relDir) };
-  if (dirs.size >= DIR_REALPATHS_MAX) dirs.clear();
-  dirs.set(key, entry);
-  return entry;
-}
-
-function checkPhysicalPath(base, relative, allowHiddenRoots = []) {
-  let fs;
-  let paths;
-  try {
-    fs = require("node:fs");
-    paths = require("node:path");
-  } catch {
-    return;
-  }
-  if (!base) return;
-  const now = Date.now();
-  const root = resolveBaseRealpath(fs, base, now);
-  if (!root) return;
-  let candidate = paths.join(base, relative);
-  if (!allowHiddenRoots.length && typeof relative === "string" && relative && !relative.includes("\\")) {
-    try {
-      const stat = fs.lstatSync(candidate);
-      if (!stat.isSymbolicLink()) {
-        const slash = relative.lastIndexOf("/");
-        if (slash < 0) {
-          if (!safePath(`${relative}/probe.md`)) {
-            throw Object.assign(new Error("Source resolves outside the vault or into a protected path."), { physical: true });
-          }
-          return;
-        }
-        const relDir = relative.slice(0, slash);
-        const leaf = relative.slice(slash + 1);
-        const dirEntry = resolveDirEntry(fs, paths, base, root, relDir, now);
-        const fullVisible = dirEntry.visible ? `${dirEntry.visible}/${leaf}` : leaf;
-        if (dirEntry.outside || !safePath(`${fullVisible}/probe.md`)) {
-          throw Object.assign(new Error("Source resolves outside the vault or into a protected path."), { physical: true });
-        }
-        return;
-      }
-    } catch (error) {
-      if (error?.physical === true) throw error;
-      if (error.code !== "ENOENT") throw error;
-    }
-  }
-  while (true) {
-    try {
-      fs.lstatSync(candidate);
-      break;
-    } catch (error) {
-      if (error.code !== "ENOENT") throw error;
-      const parent = paths.dirname(candidate);
-      if (parent === candidate) break;
-      candidate = parent;
-    }
-  }
-  const target = fs.realpathSync(candidate);
-  const resolved = paths.relative(root, target);
-  let visible = resolved.split(paths.sep).join("/");
-  for (const prefix of allowHiddenRoots) {
-    if (within(visible, prefix)) {
-      visible = `Hidden${visible.slice(prefix.length)}`;
-      break;
-    }
-  }
-  if (resolved === ".." || resolved.startsWith(`..${paths.sep}`) || paths.isAbsolute(resolved)
-    || (resolved && !safePath(`${visible}/probe.md`))) {
-    throw Object.assign(new Error("Source resolves outside the vault or into a protected path."), { physical: true });
-  }
-}
-
-function assertPhysicalPath(base, relative, { allowHiddenRoots = [] } = {}) {
-  const registry = pathCheckRegistry();
-  applyForgotten(registry);
-  const { checks } = registry;
-  const key = `${base}\0${relative}\0${allowHiddenRoots.join("\0")}`;
-  const now = Date.now();
-  const cached = checks.get(key);
-  if (cached && now - cached.at < (hiddenPath(relative) ? PHYSICAL_TTL : PHYSICAL_BACKSTOP)) {
-    if (cached.outside) throw new Error("Source resolves outside the vault or into a protected path.");
-    return;
-  }
-  let outside = false;
-  try {
-    checkPhysicalPath(base, relative, allowHiddenRoots);
-  } catch (error) {
-    if (error?.physical !== true) throw error;
-    outside = true;
-  }
-  if (checks.size >= PHYSICAL_MAX) checks.clear();
-  checks.set(key, { at: now, outside, relative: vaultRelative(relative) });
-  if (outside) throw new Error("Source resolves outside the vault or into a protected path.");
-}
-
-function safeNotePath(path, excludedPattern = EXCLUDED_FOLDER_SEGMENT) {
-  return safePath(path, "md") && path.length > 3
-    && path.split("/").every(part => !excludedPattern.test(part));
-}
-
-function parentFolders(path) {
-  const parts = String(path || "").split("/").slice(0, -1);
-  const out = [];
-  for (let i = 0; i < parts.length; i++) {
-    out.push(parts.slice(0, i + 1).join("/"));
-  }
-  return out;
-}
-
-module.exports = {
-  ARCHIVE_FOLDER_SEGMENT,
-  EXCLUDED_FOLDER_SEGMENT,
-  PATH_CHECKS_REGISTRY_KEY,
-  BASE_REALPATHS_MAX,
-  DIR_REALPATHS_MAX,
-  normalizePath,
-  within,
-  archivedPath,
-  excludedFolderPath,
-  hiddenPath,
-  protectedPath,
-  safePath,
-  safeNotePath,
-  forgetPhysicalPaths,
-  assertPhysicalPath,
-  parentFolders,
-};
-
-},
-"orbit-core/markdown/markdown.js": (module, exports) => {
-"use strict";
-
-const { createHash } = require("node:crypto");
-const {
-  archivedPath,
-  hiddenPath,
-  protectedPath,
-  safePath,
-  assertPhysicalPath,
-  forgetPhysicalPaths,
-  within,
-} = __orbitUse("orbit-core/storage/vault-paths.js");
-const {
-  parseFenceOpen,
-  isFenceClose,
-  isMathFenceLine,
-  opensMathBlock,
-  closesMathBlock,
-  obsidianCommentMarks,
-  startsObsidianComment,
-} = __orbitUse("orbit-core/markdown/fences.js");
-const {
-  splitFrontmatter,
-  bodyEquivalent,
-  parseSimpleFrontmatterYaml,
-} = __orbitUse("orbit-core/markdown/frontmatter.js");
-
-const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const STATES = Object.freeze(["backlog", "todo", "in-progress", "in-review", "done", "canceled"]);
-const DEFAULT_SCOPE = Object.freeze({
-  version: 1,
-  watchedFolders: Object.freeze([""]),
-  excludedFolders: Object.freeze([]),
-  maxFiles: 5000,
-  maxFileBytes: 1048576,
-});
-
-function digest(text) {
-  return createHash("sha256").update(String(text ?? "")).digest("hex");
-}
-
-function stableId(text) {
-  const h = digest(text);
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
-}
-
-function inScope(path, scope, { isStore = null } = {}) {
-  if (!safePath(path)) return false;
-  if (typeof isStore === "function" && isStore(path)) return false;
-  if ((scope?.excludedFolders || []).some(folder => within(path, folder))) return false;
-  return (scope?.watchedFolders || []).some(folder => within(path, folder));
-}
-
-function validateScope(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value) || value.version !== 1) {
-    throw new Error("Unsupported scan scope version.");
-  }
-  for (const name of ["watchedFolders", "excludedFolders"]) {
-    if (!Array.isArray(value[name]) || value[name].length > 100
-      || value[name].some(p => typeof p !== "string" || (p !== "" && !safePath(`${p}/scope.md`)))) {
-      throw new Error(`Invalid ${name}; use safe vault-relative folder paths.`);
-    }
-  }
-  return {
-    ...DEFAULT_SCOPE,
-    watchedFolders: [...new Set(value.watchedFolders)],
-    excludedFolders: [...new Set(value.excludedFolders)],
-  };
-}
-
-function splitTableCells(line) {
-  const raw = String(line ?? "").trim();
-  let start = raw.startsWith("|") ? 1 : 0;
-  let end = raw.endsWith("|") && !raw.endsWith("\\|") ? raw.length - 1 : raw.length;
-  const cells = [];
-  let current = "";
-  let inCode = false;
-  let tickLen = 0;
-
-  for (let i = start; i < end; i++) {
-    const ch = raw[i];
-    if (ch === "\\" && !inCode && i + 1 < end && raw[i + 1] === "|") {
-      current += "|";
-      i++;
-      continue;
-    }
-    if (ch === "`") {
-      let run = 1;
-      while (i + run < end && raw[i + run] === "`") run++;
-      if (!inCode) { inCode = true; tickLen = run; }
-      else if (run === tickLen) { inCode = false; tickLen = 0; }
-      current += raw.slice(i, i + run);
-      i += run - 1;
-      continue;
-    }
-    if (ch === "|" && !inCode) {
-      cells.push(current.trim());
-      current = "";
-      continue;
-    }
-    current += ch;
-  }
-  cells.push(current.trim());
-  return cells;
-}
-
-const GFM_TABLE_SEP = /^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$/;
-
-function isGfmTableStart(headerLine, sepLine) {
-  if (!headerLine || !sepLine) return false;
-  if (!String(headerLine).includes("|")) return false;
-  return GFM_TABLE_SEP.test(String(sepLine));
-}
-
-function calloutHeaderOf(line) {
-  const m = /^ {0,3}>\s*\[!([^\]\n]+)\]([+-]?)(?:\s+(.*))?$/.exec(String(line ?? ""));
-  if (!m) return null;
-  return { type: m[1].trim(), fold: m[2] || "", title: (m[3] || "").trim() };
-}
-
-const QUOTE_PREFIX = /^(?:\s{0,3}> ?)+/;
-const LIST_ITEM_PREFIX = /^(\s*(?:[-*+]|\d+[.)])\s+)(\[[^\]]\]\s+)?(.*)$/;
-
-function stripColumns(line, width) {
-  let col = 0;
-  let pos = 0;
-  const text = String(line ?? "");
-  while (pos < text.length && col < width) {
-    if (text[pos] === " ") {
-      col += 1;
-      pos += 1;
-    } else if (text[pos] === "\t") {
-      col += 4 - (col % 4);
-      pos += 1;
-    } else {
-      break;
-    }
-  }
-  return text.slice(pos);
-}
-
-function scanContainerProtection(blockLines) {
-  return containerProtection(blockLines, false);
-}
-
-function containerProtection(blockLines, wholeDocument) {
-  const rawLines = Array.isArray(blockLines) ? blockLines : String(blockLines ?? "").split(/\r?\n/);
-  if (!rawLines.length) return [];
-  const dequoted = rawLines.map(line => String(line ?? "").replace(QUOTE_PREFIX, ""));
-  const listHead = wholeDocument ? null : LIST_ITEM_PREFIX.exec(dequoted[0] || "");
-  const listWidth = listHead ? listHead[1].replace(/\t/g, "    ").length : 0;
-  const checkboxExtra = listHead?.[2] ? listHead[2].replace(/\t/g, "    ").length : 0;
-
-  const unwrapped = dequoted.map((line, index) => {
-    if (index === 0) return listHead ? listHead[3] : line;
-    return listWidth ? stripColumns(line, listWidth) : line;
-  });
-
-  const flags = new Array(rawLines.length);
-  let fence = null;
-  let fenceExtraIndent = 0;
-  let inComment = false;
-  let hidden = false;
-
-  for (let i = 0; i < unwrapped.length; i++) {
-    const line = unwrapped[i];
-    const flag = {
-      protected: false,
-      fenceOpen: false,
-      fenceClose: false,
-      comment: false,
-      hidden: false,
-      stripped: line,
-    };
-
-    if (fence) {
-      flag.protected = true;
-      if (fence.char === "$") {
-        if (closesMathBlock(line)) {
-          fence = null;
-          fenceExtraIndent = 0;
-          flag.fenceClose = true;
-        }
-      } else {
-        let closeCandidate = line;
-        if (!isFenceClose(closeCandidate, fence) && fenceExtraIndent > 0) {
-          closeCandidate = stripColumns(line, fenceExtraIndent);
-        }
-        if (isFenceClose(closeCandidate, fence)) {
-          fence = null;
-          fenceExtraIndent = 0;
-          flag.fenceClose = true;
-        }
-      }
-      flags[i] = flag;
-      continue;
-    }
-
-    if (inComment) {
-      flag.protected = true;
-      flag.comment = true;
-      if (line.includes("-->")) inComment = false;
-      flags[i] = flag;
-      continue;
-    }
-
-    if (hidden) {
-      flag.protected = true;
-      flag.comment = true;
-      flag.hidden = true;
-      if (obsidianCommentMarks(line) % 2) hidden = false;
-      flags[i] = flag;
-      continue;
-    }
-
-    if (/^\s*<!--/.test(line)) {
-      flag.protected = true;
-      flag.comment = true;
-      if (!line.includes("-->")) inComment = true;
-      flags[i] = flag;
-      continue;
-    }
-
-    let candidate = line;
-    let nextExtra = checkboxExtra;
-    if (!parseFenceOpen(candidate) && !isMathFenceLine(candidate)) {
-      const nestedList = i > 0 || wholeDocument ? LIST_ITEM_PREFIX.exec(line) : null;
-      if (nestedList) {
-        candidate = nestedList[3];
-        nextExtra = nestedList[1].replace(/\t/g, "    ").length + (nestedList[2] ? nestedList[2].replace(/\t/g, "    ").length : 0);
-      } else if (checkboxExtra > 0 && i > 0) {
-        const extraStripped = stripColumns(line, checkboxExtra);
-        if (parseFenceOpen(extraStripped) || isMathFenceLine(extraStripped)) {
-          candidate = extraStripped;
-        }
-      }
-    }
-
-    const open = parseFenceOpen(candidate);
-    if (open) {
-      flag.protected = true;
-      flag.fenceOpen = true;
-      fence = open;
-      fenceExtraIndent = nextExtra;
-      flags[i] = flag;
-      continue;
-    }
-
-    if (isMathFenceLine(candidate)) {
-      flag.protected = true;
-      if (opensMathBlock(candidate)) {
-        flag.fenceOpen = true;
-        fence = { char: "$", length: 2, marker: "$$" };
-        fenceExtraIndent = nextExtra;
-      } else {
-        flag.fenceClose = true;
-      }
-      flags[i] = flag;
-      continue;
-    }
-
-    if (obsidianCommentMarks(line) % 2) {
-      hidden = true;
-      if (startsObsidianComment(candidate)) {
-        flag.protected = true;
-        flag.comment = true;
-        flag.hidden = true;
-      }
-    }
-
-    flags[i] = flag;
-  }
-
-  return flags;
-}
-
-function hiddenLineMask(lines) {
-  if (!lines.some(line => String(line ?? "").includes("%%"))) return null;
-  return containerProtection(lines, true).map(flag => flag.hidden);
-}
-
-const CONFLICT_OURS = /^<<<<<<<(?:[ \t]|$)/;
-const CONFLICT_SEPARATOR = /^=======[ \t]*$/;
-const CONFLICT_THEIRS = /^>>>>>>>(?:[ \t]|$)/;
-
-function hasConflictMarkers(raw) {
-  const text = String(raw ?? "");
-  if (!text.includes("<<<<<<<")) return false;
-  let stage = 0;
-  for (const line of text.split(/\r?\n/)) {
-    if (CONFLICT_OURS.test(line)) stage = 1;
-    else if (stage === 1 && CONFLICT_SEPARATOR.test(line)) stage = 2;
-    else if (stage === 2 && CONFLICT_THEIRS.test(line)) return true;
-  }
-  return false;
-}
-
-function safeBlockAnchorIndex(blockLines, preferredIndex = blockLines.length - 1, allowedIndices = null) {
-  const flags = scanContainerProtection(blockLines);
-  const clamped = Math.max(0, Math.min(blockLines.length - 1, preferredIndex));
-  const isSafe = idx => {
-    if (idx < 0 || idx >= blockLines.length) return false;
-    if (allowedIndices && !allowedIndices.has(idx)) return false;
-    if (flags[idx]?.protected) return false;
-    const stripped = String(flags[idx]?.stripped ?? blockLines[idx] ?? "").trim();
-    if (!stripped) return false;
-    if (parseFenceOpen(stripped) || isMathFenceLine(stripped) || /^\s*<!--/.test(stripped)) return false;
-    return true;
-  };
-  if (isSafe(clamped)) return clamped;
-  for (let i = clamped - 1; i >= 0; i--) if (isSafe(i)) return i;
-  for (let i = clamped + 1; i < blockLines.length; i++) if (isSafe(i)) return i;
-  return -1;
-}
-
-function replaceWithValue(node, name, value) {
-  Object.defineProperty(node, name, { value, writable: true, enumerable: true, configurable: true });
-  return value;
-}
-
-function defineLazyAnchor(node, compute) {
-  Object.defineProperty(node, "anchorLine", {
-    configurable: true,
-    enumerable: true,
-    get() { return replaceWithValue(node, "anchorLine", compute()); },
-    set(value) { replaceWithValue(node, "anchorLine", value); },
-  });
-}
-
-const indentWidth = line => /^\s*/.exec(line)[0].replace(/\t/g, "    ").length;
-const listMarkerOf = line => /^( {0,3})([-*+]|\d+[.)])\s+(.*)$/.exec(line);
-const headingOf = line => /^ {0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/.exec(line);
-const isQuoteLine = line => /^ {0,3}> ?/.test(line);
-const isRemarkStart = line => /^\s*<!--/.test(line);
-const SETEXT_UNDERLINE = /^ {0,3}(?:=+|-+)\s*$/;
-const dropListIndent = (text, width) => {
-  let at = 0;
-  while (at < width && text[at] === " ") at++;
-  return at ? text.slice(at) : text;
-};
-
-function structuralBlocks(lines) {
-  const source = Array.from(lines);
-  const nodes = [];
-  const hidden = hiddenLineMask(source);
-  const blank = row => !row.text.trim() || (hidden !== null && hidden[row.line] === true);
-  const trimEnd = (rows, start, end) => {
-    while (end > start && blank(rows[end])) end--;
-    return end;
-  };
-  const richEnd = (rows, start) => {
-    const opening = parseFenceOpen(rows[start].text);
-    if (!opening && !opensMathBlock(rows[start].text)) return start;
-    for (let end = start + 1; end < rows.length; end++) {
-      if (opening ? isFenceClose(rows[end].text, opening) : closesMathBlock(rows[end].text)) return end;
-    }
-    return rows.length - 1;
-  };
-  const anchorOf = (node, firstPass) => {
-    const slice = source.slice(node.start, node.end + 1);
-    let preferred = slice.length - 1;
-    if (node.type === "list") preferred = 0;
-    else if (firstPass) {
-      const passLines = firstPass.rows.slice(firstPass.start, firstPass.end + 1).map(row => row.text);
-      const local = safeBlockAnchorIndex(passLines, passLines.length - 1);
-      preferred = (local >= 0 ? firstPass.rows[firstPass.start + local].line : firstPass.rows[firstPass.end].line) - node.start;
-    }
-    const local = safeBlockAnchorIndex(slice, preferred);
-    return local >= 0 ? node.start + local : node.end;
-  };
-
-  const parse = (rows, parent, insideList) => {
-    const headings = [];
-    let i = 0;
-    const context = () => headings.at(-1) || parent;
-    const add = (type, start, end, ownText, extra = {}) => {
-      const node = {
-        type,
-        start: rows[start].line,
-        end: rows[end].line,
-        anchorLine: rows[end].line,
-        ownText,
-        parent: context(),
-        ...extra,
-      };
-      const firstPass = insideList && type !== "list" ? { rows, start, end } : null;
-      defineLazyAnchor(node, () => anchorOf(node, firstPass));
-      nodes.push(node);
-      return node;
-    };
-
-    while (i < rows.length) {
-      const text = rows[i].text;
-      if (blank(rows[i])) { i++; continue; }
-      if (parseFenceOpen(text) || isMathFenceLine(text)) { i = richEnd(rows, i) + 1; continue; }
-      if (isRemarkStart(text)) {
-        while (!rows[i].text.includes("-->") && i + 1 < rows.length) i++;
-        i++;
-        continue;
-      }
-      if (indentWidth(text) >= 4) { i++; continue; }
-
-      const h = headingOf(text);
-      const setext = !h && i + 1 < rows.length && !blank(rows[i + 1]) && SETEXT_UNDERLINE.test(rows[i + 1].text)
-        && !listMarkerOf(text) && !isQuoteLine(text) && !isGfmTableStart(text, rows[i + 1].text);
-      if (h || setext) {
-        const level = h ? h[1].length : rows[i + 1].text.trim()[0] === "=" ? 1 : 2;
-        while (headings.length && headings.at(-1).level >= level) {
-          headings.pop().end = rows[Math.max(0, i - 1)].line;
-        }
-        const node = add("heading", i, rows.length - 1, h ? h[2] : text, { level });
-        headings.push(node);
-        i += setext ? 2 : 1;
-        continue;
-      }
-
-      if (i + 1 < rows.length && !blank(rows[i + 1]) && isGfmTableStart(text, rows[i + 1].text)) {
-        let end = i + 1;
-        while (end + 1 < rows.length) {
-          const next = rows[end + 1].text;
-          if (blank(rows[end + 1]) || !next.includes("|") || parseFenceOpen(next) || headingOf(next) || isQuoteLine(next) || listMarkerOf(next)) break;
-          end++;
-        }
-        const header = splitTableCells(text);
-        add("table", i, end, header.join(" | "), { columns: header.length });
-        i = end + 1;
-        continue;
-      }
-
-      if (isQuoteLine(text)) {
-        let end = i;
-        while (end + 1 < rows.length && (isQuoteLine(rows[end + 1].text)
-          || (blank(rows[end + 1]) && isQuoteLine(rows[end + 2]?.text || "")))) {
-          end++;
-        }
-        const callout = calloutHeaderOf(text);
-        const children = rows.slice(i, end + 1).map((row, idx) => ({
-          ...row,
-          text: idx === 0 && callout ? (callout.title || "") : row.text.replace(/^ {0,3}> ?/, ""),
-        }));
-        const node = add("blockquote", i, end, callout ? text.replace(/^ {0,3}> ?/, "") : children[0].text, {
-          callout: callout || null,
-        });
-        parse(callout ? children.slice(1) : children, node, insideList);
-        i = end + 1;
-        continue;
-      }
-
-      const marker = listMarkerOf(text);
-      if (marker) {
-        const width = marker[0].length - marker[3].length;
-        const base = marker[1].length;
-        let end = i;
-        while (end + 1 < rows.length) {
-          const next = rows[end + 1];
-          if (!blank(next) && indentWidth(next.text) <= base) break;
-          end++;
-        }
-        end = trimEnd(rows, i, end);
-        const node = add("list", i, end, marker[3], { checkbox: /^\[([^\]])\]\s+/.exec(marker[3])?.[1] ?? null });
-        const children = rows.slice(i + 1, end + 1).map(row => ({ ...row, text: dropListIndent(row.text, width) }));
-        const childStart = nodes.length;
-        const firstBody = marker[3].replace(/^\[[^\]]\]\s+/, "");
-        const openRich = parseFenceOpen(firstBody) || isMathFenceLine(firstBody);
-        parse(openRich ? [{ text: firstBody, line: rows[i].line }, ...children] : children, node, true);
-        for (let index = childStart; index < nodes.length; index++) {
-          const child = nodes[index];
-          if (child.parent === node && child.type === "paragraph") node.ownText += `\n${child.ownText}`;
-        }
-        i = end + 1;
-        continue;
-      }
-
-      let end = i;
-      while (end + 1 < rows.length
-        && !blank(rows[end + 1])
-        && !headingOf(rows[end + 1].text)
-        && !listMarkerOf(rows[end + 1].text)
-        && !isQuoteLine(rows[end + 1].text)
-        && !parseFenceOpen(rows[end + 1].text)
-        && !isMathFenceLine(rows[end + 1].text)
-        && !isRemarkStart(rows[end + 1].text)
-        && !SETEXT_UNDERLINE.test(rows[end + 1].text)
-        && !(end + 2 < rows.length && !blank(rows[end + 2]) && isGfmTableStart(rows[end + 1].text, rows[end + 2].text))
-        && indentWidth(rows[end + 1].text) < 4) {
-        end++;
-      }
-      const ownEnd = end;
-      while (end + 1 < rows.length) {
-        let next = end + 1;
-        if (blank(rows[next])) next++;
-        if (next >= rows.length || blank(rows[next]) || (!parseFenceOpen(rows[next].text) && !isMathFenceLine(rows[next].text))) break;
-        end = richEnd(rows, next);
-      }
-      add("paragraph", i, end, rows.slice(i, ownEnd + 1).map(row => row.text).join("\n"), { ownEnd: rows[ownEnd].line });
-      i = end + 1;
-    }
-  };
-
-  parse(source.map((text, line) => ({ text, line })), null, false);
-  for (const node of nodes) {
-    while (node.end > node.start && (!source[node.end].trim() || (hidden !== null && hidden[node.end] === true))) node.end--;
-  }
-  return nodes;
-}
-
-function checkState(checkbox) {
-  return checkbox === null
-    ? "backlog"
-    : /x/i.test(checkbox)
-      ? "done"
-      : checkbox === "-"
-        ? "canceled"
-        : checkbox === "/"
-          ? "in-progress"
-          : "todo";
-}
-
-const PRIORITY_EMOJI = [["\u{1f53a}", "urgent"], ["\u23eb", "high"], ["\u{1f53c}", "medium"], ["\u{1f53d}", "low"], ["\u23ec", "low"]];
-
-function emojiPriority(text) {
-  return PRIORITY_EMOJI.find(([emoji]) => text.includes(emoji))?.[1] || "";
-}
-
-const plainLine = text => text.replace(
-  /(`+)[^`]*?\1|<!--[\s\S]*?(?:-->|$)|\[\[[^\]]*\]\]|!?\[[^\]]*\]\([^)]*\)/g,
-  match => " ".repeat(match.length),
-);
-
-function todoRecords(path, body, offset, hashes) {
-  const lines = body.split(/\r?\n/);
-  const nodes = structuralBlocks(lines);
-  const records = [];
-  const provisional = [];
-  const duplicate = new Map();
-  const headingText = node => node.ownText
-    .replace(/<!--[\s\S]*?(?:-->|$)/g, " ")
-    .replace(/\s+\^[\w-]+\s*$/, "")
-    .replace(/\s+/g, " ")
-    .trim();
-
-  const nestedOf = new Map();
-  for (const other of nodes) {
-    if (!other.parent || (other.type !== "list" && other.type !== "blockquote")) continue;
-    const list = nestedOf.get(other.parent);
-    if (list) list.push(other);
-    else nestedOf.set(other.parent, [other]);
-  }
-
-  for (const node of nodes) {
-    if (node.type !== "list" || node.checkbox === null) continue;
-    const checkbox = node.checkbox;
-    const primary = lines[node.start];
-    const covered = new Uint8Array(node.end - node.start + 1);
-    for (const other of nestedOf.get(node) || []) {
-      for (let idx = Math.max(other.start, node.start); idx <= Math.min(other.end, node.end); idx++) covered[idx - node.start] = 1;
-    }
-    const sliceFlags = scanContainerProtection(lines.slice(node.start, node.end + 1));
-    let effectiveEnd = node.end;
-    let foundAnchor = "";
-    let foundAnchorLine = -1;
-    let foundMarkerId = null;
-    for (let idx = node.start; idx <= node.end; idx++) {
-      if (covered[idx - node.start] || sliceFlags[idx - node.start]?.protected) continue;
-      const lineText = lines[idx] || "";
-      const aHit = /(?:^|\s)\^([A-Za-z0-9-]+)\s*$/.exec(lineText);
-      if (aHit && !foundAnchor) {
-        foundAnchor = aHit[1];
-        foundAnchorLine = idx;
-      }
-      const idHit = /<!--\s*orbit-id:([0-9a-f-]{36})\s*-->/.exec(lineText);
-      if (idHit && !foundMarkerId) foundMarkerId = idHit[1];
-    }
-    if (!foundAnchor && !foundMarkerId) {
-      const nextStandalone = /^\s*\^([A-Za-z0-9-]+)\s*$/.exec(lines[node.end + 1] || "");
-      if (nextStandalone) {
-        foundAnchor = nextStandalone[1];
-        foundAnchorLine = node.end + 1;
-        effectiveEnd = node.end + 1;
-      }
-    }
-    const block = lines.slice(node.start, effectiveEnd + 1).join("\n");
-    const blockAnchorLine = foundAnchorLine >= 0 ? foundAnchorLine : (node.anchorLine ?? node.end);
-    const anchor = foundAnchor;
-    const markerId = foundMarkerId;
-    const explicit = anchor.startsWith("orbit-") && ID.test(anchor.slice(6))
-      ? anchor.slice(6)
-      : ID.test(markerId || "")
-        ? markerId
-        : null;
-    const clean = node.ownText
-      .replace(/^\[[^\]]\]\s+/, "")
-      .replace(/<!--\s*orbit-(?:status:[a-z-]+|id:[0-9a-f-]{36})\s*-->/g, "")
-      .replace(/\s+\^[\w-]+\s*$/, "");
-    const key = `${path}\0${anchor || clean.replace(/\s+/g, " ").trim()}`;
-    const nth = duplicate.get(key) || 0;
-    duplicate.set(key, nth + 1);
-    if (Buffer.byteLength(block, "utf8") > 65536) {
-      throw new Error("A checkbox block exceeds 64 KiB; split it before indexing.");
-    }
-    const inlineStatus = /<!--\s*orbit-status:([a-z-]+)\s*-->/.exec(primary)?.[1];
-    const checkStatus = checkState(checkbox);
-    const status = /x/i.test(checkbox) ? "done" : STATES.includes(inlineStatus) ? inlineStatus : checkStatus;
-    const title = clean.split("\n")[0].replace(/\s+\^[\w-]+\s*$/, "").replace(/\s+/g, " ").trim().slice(0, 300) || "Untitled";
-    const trail = [];
-    for (let parent = node.parent; parent; parent = parent.parent) {
-      if (parent.type === "heading") trail.unshift(parent);
-    }
-
-    const record = {
-      id: explicit || stableId(`${key}\0${nth}`),
-      kind: "task",
-      nativeKind: "todo",
-      parentId: "",
-      depth: 0,
-      values: {
-        title,
-        description: "",
-        status,
-        priority: emojiPriority(plainLine(primary)) || "none",
-        labels: [],
-        project: "",
-        cycle: "",
-        due: /\ud83d\udcc5\s*(\d{4}-\d\d-\d\d)/.exec(node.ownText)?.[1] || "",
-        note: path,
-        parentId: "",
-        blockedBy: [],
-        archived: false,
-        rank: offset + node.start,
-      },
-      source: {
-        path,
-        ...hashes,
-        line: offset + node.start,
-        primaryLine: offset + node.start,
-        anchorLine: offset + blockAnchorLine,
-        endLine: offset + effectiveEnd,
-        blockId: anchor,
-        text: block,
-        hash: digest(block),
-        checkbox,
-        checkStatus,
-        managed: false,
-        stable: Boolean(explicit),
-        structure: "list",
-        headings: trail.map(headingText).filter(Boolean),
-      },
-      heads: [hashes.documentHash],
-    };
-    node.record = record;
-    records.push(record);
-    if (!explicit) provisional.push({ record, key, nth });
-  }
-
-  const persistent = records.filter(record => record.source.stable).map(record => record.id);
-  const used = new Set(persistent);
-  if (used.size !== persistent.length) {
-    throw new Error("Duplicate task IDs or multiple primary anchors; keep both and resolve before editing.");
-  }
-  for (const entry of provisional) {
-    let { nth } = entry;
-    while (used.has(entry.record.id)) entry.record.id = stableId(`${entry.key}\0${++nth}`);
-    used.add(entry.record.id);
-  }
-
-  for (const node of nodes) {
-    if (!node.record) continue;
-    let parent = node.parent;
-    while (parent && !parent.record) parent = parent.parent;
-    node.record.parentId = node.record.values.parentId = parent?.record.id || "";
-    node.record.depth = parent ? parent.record.depth + 1 : 0;
-  }
-
-  return records;
-}
-
-function linkChildren(records) {
-  const TASK_KINDS = new Set(["task", "todo"]);
-  const byId = new Map(records.map(record => [record.id, record]));
-  for (const record of records) {
-    record.childIds = [];
-    record.progress = { done: 0, total: 0 };
-    record.relatedIds = [];
-  }
-  const relate = (record, id) => {
-    if (id !== record.id && !record.relatedIds.includes(id)) record.relatedIds.push(id);
-  };
-  for (const record of records) {
-    for (const id of Array.isArray(record.values.related) ? record.values.related : []) {
-      if (typeof id !== "string" || !id) continue;
-      relate(record, id);
-      const other = byId.get(id);
-      if (other && TASK_KINDS.has(other.nativeKind)) relate(other, record.id);
-    }
-  }
-  for (const record of records) {
-    const parent = byId.get(record.parentId || record.values.parentId || "");
-    if (!parent || parent === record) continue;
-    parent.childIds.push(record.id);
-    if (TASK_KINDS.has(record.nativeKind) && record.values.status !== "canceled" && !record.values.archived) {
-      parent.progress.total++;
-      if (record.values.status === "done") parent.progress.done++;
-    }
-  }
-  return records;
-}
-
-function scanMarkdown(path, raw, parseYaml = parseSimpleFrontmatterYaml, { taskRecords = null, isStore = null, skipKinds = [] } = {}) {
-  if (!safePath(path)) return [];
-  if (hasConflictMarkers(raw)) {
-    throw new Error("Conflict markers in source; no task edits or index overwrite allowed.");
-  }
-  const { properties, body, offset } = splitFrontmatter(raw, parseYaml);
-  if (/\.excalidraw\.md$/i.test(path) || Object.prototype.hasOwnProperty.call(properties, "excalidraw-plugin")) {
-    return [];
-  }
-  const hashes = {
-    documentHash: digest(raw),
-    editorHash: digest(String(raw).replace(/\r\n/g, "\n").replace(/^\uFEFF/, "")),
-  };
-  if (typeof taskRecords === "function") {
-    const custom = taskRecords(path, raw, properties, hashes);
-    if (Array.isArray(custom)) return linkChildren(custom);
-  }
-  if (skipKinds.includes(properties.orbit_kind)) return [];
-  if (typeof isStore === "function" && isStore(path)) return [];
-  return linkChildren(todoRecords(path, body, offset, hashes));
-}
-
-function patchBlock(raw, record, patch = {}) {
-  const eol = raw.includes("\r\n") ? "\r\n" : "\n";
-  const lines = raw.split(/\r?\n/);
-  const source = record.source;
-  if (digest(raw) !== source.documentHash) {
-    throw new Error("Source document changed. Refresh before editing; no other identical paragraph was selected.");
-  }
-  const actual = lines.slice(source.line, source.endLine + 1).join("\n");
-  if (actual !== source.text || digest(actual) !== source.hash) {
-    throw new Error("Source paragraph changed. Refresh and review before editing.");
-  }
-
-  const blockLines = actual.split("\n");
-  const primaryIndex = Math.max(0, Math.min(blockLines.length - 1, (source.primaryLine ?? source.line) - source.line));
-  const checkbox = /^((?:\s*>)*\s*(?:[-*+]|\d+[.)])\s+)\[[^\]]\]/;
-  const isCheckboxLine = checkbox.test(blockLines[primaryIndex]);
-
-  if (patch.title !== undefined || patch.status !== undefined) {
-    if (!isCheckboxLine) throw new Error("Source paragraph changed. Refresh and review before editing.");
-  }
-
-  if (isCheckboxLine) {
-    let block = blockLines[primaryIndex];
-    if (patch.title !== undefined && (typeof patch.title !== "string" || !patch.title.trim() || /[\r\n]/.test(patch.title))) {
-      throw new Error("Task titles must be one nonempty line.");
-    }
-    if (patch.title !== undefined && patch.title.trim() !== String(record.values?.title ?? "").trim()) {
-      const marker = /^((?:\s*>)*\s*(?:[-*+]|\d+[.)])\s+\[[^\]]\]\s+)/.exec(block)?.[1] || "";
-      const anchor = /\s+\^[\w-]+\s*$/.exec(block)?.[0] || "";
-      const annotations = [...block.matchAll(/\s*<!--[\s\S]*?-->/g)];
-      const visibleRaw = block
-        .slice(marker.length, block.length - anchor.length)
-        .replace(/\s*<!--[\s\S]*?-->/g, "")
-        .replace(/\s+/g, " ")
-        .trim();
-      if (visibleRaw.length > 300) {
-        throw new Error("This checkbox is longer than its title shows. Edit it in its note.");
-      }
-      const preserved = annotations.map(m => m[0]).join("");
-      block = `${marker}${patch.title.trim()}${preserved}${anchor}`;
-    }
-    if (patch.status !== undefined) {
-      if (!STATES.includes(patch.status)) throw new Error("Unknown task status.");
-      block = block.replace(checkbox, `$1[${patch.status === "done" ? "x" : " "}]`).replace(/\s*<!--\s*orbit-status:[a-z-]+\s*-->/g, "");
-      if (!["todo", "done"].includes(patch.status)) {
-        const anchor = /\s+\^[\w-]+\s*$/.exec(block)?.[0] || "";
-        block = `${anchor ? block.slice(0, -anchor.length) : block} <!-- orbit-status:${patch.status} -->${anchor}`;
-      }
-    }
-    blockLines[primaryIndex] = block;
-  }
-
-  const preferredAnchor = source.anchorLine !== undefined
-    ? source.anchorLine - source.line
-    : isCheckboxLine ? primaryIndex : blockLines.length - 1;
-  const safeIdx = safeBlockAnchorIndex(blockLines, preferredAnchor);
-  const hasOwnIdAnchor = actual.includes(`^orbit-${record.id}`) || actual.includes(`orbit-id:${record.id}`);
-
-  if (safeIdx >= 0) {
-    let anchored = blockLines[safeIdx];
-    const existingAnchor = /(?:^|\s)\^([\w-]+)\s*$/.exec(anchored);
-    if (!existingAnchor && !hasOwnIdAnchor) {
-      anchored = `${anchored.trimEnd()} ^orbit-${record.id}`;
-    } else if (existingAnchor && existingAnchor[1] !== `orbit-${record.id}` && !hasOwnIdAnchor) {
-      const head = anchored.slice(0, existingAnchor.index).trimEnd();
-      const leadIndent = /^(\s*)/.exec(anchored)?.[1] || "";
-      anchored = head
-        ? `${head} <!-- orbit-id:${record.id} -->${existingAnchor[0]}`
-        : `${leadIndent}<!-- orbit-id:${record.id} --> ${existingAnchor[0].trimStart()}`;
-    }
-    blockLines[safeIdx] = anchored;
-  } else {
-    const trailing = blockLines.at(-1) || "";
-    const existingStandalone = /^\s*\^([\w-]+)\s*$/.exec(trailing);
-    if (!existingStandalone && !hasOwnIdAnchor) {
-      const listLead = (source.structure === "list" || isCheckboxLine)
-        ? /^(?=((?:\s{0,3}> ?)*))\1(\s*(?:[-*+]|\d+[.)])\s+)/.exec(blockLines[0] || "")
-        : null;
-      const prefix = listLead
-        ? `${listLead[1]}${" ".repeat(listLead[2].replace(/\t/g, "    ").length)}`
-        : "";
-      blockLines.push(`${prefix}^orbit-${record.id}`);
-    }
-  }
-
-  lines.splice(source.line, source.endLine - source.line + 1, ...blockLines);
-  return lines.join(eol);
-}
-
-module.exports = {
-  DEFAULT_SCOPE,
-  STATES,
-  digest,
-  stableId,
-  safePath,
-  archivedPath,
-  hiddenPath,
-  protectedPath,
-  assertPhysicalPath,
-  forgetPhysicalPaths,
-  within,
-  inScope,
-  validateScope,
-  splitFrontmatter,
-  bodyEquivalent,
-  splitTableCells,
-  isGfmTableStart,
-  calloutHeaderOf,
-  structuralBlocks,
-  scanContainerProtection,
-  hasConflictMarkers,
-  scanMarkdown,
-  patchBlock,
-  linkChildren,
-  emojiPriority,
-  checkState,
-};
-
-},
-"orbit-core/markdown/frontmatter.js": (module, exports) => {
-"use strict";
-
-const MAX_FRONTMATTER_LINE = 4096;
-
-function parseYamlKeyLine(line) {
-  const text = String(line ?? "");
-  if (!text || text.length > MAX_FRONTMATTER_LINE) return null;
-  if (/^\s*(?:#|$)/.test(text) || /^\s+-\s/.test(text)) return null;
-  const colon = text.indexOf(":");
-  if (colon <= 0) return null;
-  const rawKey = text.slice(0, colon);
-  if (/^\s/.test(rawKey)) return null;
-  const key = rawKey.trim().replace(/^["']|["']$/g, "");
-  if (!key) return null;
-  const rest = text.slice(colon + 1).trim();
-  return { key, rest };
-}
-
-function parseSimpleFrontmatterYaml(yamlText) {
-  const result = {};
-  const lines = String(yamlText ?? "").split(/\r?\n/);
-  let currentListKey = null;
-  for (const line of lines) {
-    if (line.length > MAX_FRONTMATTER_LINE) {
-      currentListKey = null;
-      continue;
-    }
-    const item = /^\s+-\s*(.*)$/.exec(line) || /^-(?:\s+(.*))?$/.exec(line);
-    if (item && currentListKey) {
-      const val = (item[1] || "").trim().replace(/^["']|["']$/g, "");
-      if (!Array.isArray(result[currentListKey])) result[currentListKey] = [];
-      result[currentListKey].push(val);
-      continue;
-    }
-    const kv = parseYamlKeyLine(line);
-    if (!kv) {
-      if (!/^\s*(?:#|$)/.test(line)) currentListKey = null;
-      continue;
-    }
-    const { key, rest } = kv;
-    if (rest === "" || rest === "[]") {
-      result[key] = [];
-      currentListKey = rest === "" ? key : null;
-      continue;
-    }
-    currentListKey = null;
-    if (rest === "true") result[key] = true;
-    else if (rest === "false") result[key] = false;
-    else if (rest === "null" || rest === "~") result[key] = null;
-    else if (/^-?\d+(?:\.\d+)?$/.test(rest)) result[key] = Number(rest);
-    else if (rest.startsWith("[") && rest.endsWith("]")) {
-      result[key] = rest
-        .slice(1, -1)
-        .split(",")
-        .map(part => part.trim().replace(/^["']|["']$/g, ""))
-        .filter(Boolean);
-    } else {
-      result[key] = rest.replace(/^["']|["']$/g, "");
-    }
-  }
-  return result;
-}
-
-function splitFrontmatter(raw, parseYaml = parseSimpleFrontmatterYaml) {
-  const source = String(raw ?? "");
-  const match = /^(?:\uFEFF)?---\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(source);
-  if (!match) {
-    const emptyMatch = /^(?:\uFEFF)?---\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(source);
-    if (!emptyMatch) {
-      return { properties: {}, frontmatter: "", hasFrontmatter: false, body: source, prefix: "", offset: 0 };
-    }
-    const body = source.slice(emptyMatch[0].length);
-    return {
-      properties: {},
-      frontmatter: "",
-      hasFrontmatter: true,
-      body,
-      prefix: emptyMatch[0],
-      offset: emptyMatch[0].split(/\r?\n/).length - 1,
-    };
-  }
-  const properties = typeof parseYaml === "function" ? parseYaml(match[1]) || {} : {};
-  if (!properties || Array.isArray(properties) || typeof properties !== "object") {
-    throw new Error("Frontmatter must be an object.");
-  }
-  const body = source.slice(match[0].length);
-  return {
-    properties,
-    frontmatter: match[1],
-    hasFrontmatter: true,
-    body,
-    prefix: match[0],
-    offset: match[0].split(/\r?\n/).length - 1,
-  };
-}
-
-function bodyEquivalent(a, b, parseYaml = null) {
-  const extract = text => {
-    const { body } = splitFrontmatter(text, parseYaml);
-    return body.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\n+$/, "");
-  };
-  return extract(a) === extract(b);
-}
-
-module.exports = {
-  MAX_FRONTMATTER_LINE,
-  parseYamlKeyLine,
-  parseSimpleFrontmatterYaml,
-  splitFrontmatter,
-  bodyEquivalent,
-};
-
-},
-"orbit-core/markdown/fences.js": (module, exports) => {
-"use strict";
-
-function parseFenceOpen(line) {
-  const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(String(line || ""));
-  if (!m) return null;
-  const char = m[1][0];
-  const info = m[2] || "";
-  if (char === "`" && info.includes("`")) return null;
-  return { char, length: m[1].length, info };
-}
-
-function isFenceClose(line, open) {
-  if (!open) return false;
-  const m = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(String(line || ""));
-  return Boolean(m && m[1][0] === open.char && m[1].length >= open.length);
-}
-
-function isMathFenceLine(line) {
-  return /^ {0,3}\$\$/.test(String(line || ""));
-}
-
-const UNESCAPED_MATH_DELIMITER = /(?:^|[^\\])\$\$/;
-const OBSIDIAN_COMMENT_SCAN_MAX_CHARS = 4096;
-
-function closesMathBlock(line) {
-  return UNESCAPED_MATH_DELIMITER.test(String(line ?? ""));
-}
-
-function opensMathBlock(line) {
-  const text = String(line ?? "");
-  const opener = /^ {0,3}\$\$/.exec(text);
-  return Boolean(opener) && !closesMathBlock(text.slice(opener[0].length));
-}
-
-function codeSpanEnd(text, start) {
-  let open = start;
-  while (open < text.length && text[open] === "`") open++;
-  const run = open - start;
-  for (let at = text.indexOf("`", open); at >= 0; at = text.indexOf("`", at)) {
-    let close = at;
-    while (close < text.length && text[close] === "`") close++;
-    if (close - at === run) return close;
-    at = close;
-  }
-  return open;
-}
-
-function obsidianCommentMarks(line) {
-  const text = String(line ?? "");
-  const first = text.indexOf("%%");
-  if (first < 0) return 0;
-  const skipsCode = text.includes("`") && text.length <= OBSIDIAN_COMMENT_SCAN_MAX_CHARS;
-  let count = 0;
-  for (let at = skipsCode ? 0 : first; at < text.length;) {
-    if (skipsCode && text[at] === "`") { at = codeSpanEnd(text, at); continue; }
-    if (text[at] === "%" && text[at + 1] === "%") { count++; at += 2; continue; }
-    at++;
-  }
-  return count;
-}
-
-function startsObsidianComment(line) {
-  return /^\s*%%/.test(String(line ?? ""));
-}
-
-function scanLineProtection(lines) {
-  const flags = Array.from({ length: lines.length }, () => ({
-    protected: false,
-    inFence: false,
-    inMath: false,
-    inComment: false,
-    isFenceEdge: false,
-  }));
-
-  let fence = null;
-  let inMath = false;
-  let inComment = false;
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = String(lines[i] ?? "");
-    const f = flags[i];
-
-    if (fence) {
-      f.protected = true;
-      f.inFence = true;
-      if (isFenceClose(line, fence)) {
-        f.isFenceEdge = true;
-        fence = null;
-      }
-      continue;
-    }
-
-    if (inMath) {
-      f.protected = true;
-      f.inMath = true;
-      if (closesMathBlock(line)) {
-        f.isFenceEdge = true;
-        inMath = false;
-      }
-      continue;
-    }
-
-    if (inComment) {
-      f.protected = true;
-      f.inComment = true;
-      if (line.includes("-->")) inComment = false;
-      continue;
-    }
-
-    const opened = parseFenceOpen(line);
-    if (opened) {
-      f.protected = true;
-      f.inFence = true;
-      f.isFenceEdge = true;
-      fence = opened;
-      continue;
-    }
-
-    if (isMathFenceLine(line)) {
-      f.protected = true;
-      f.inMath = true;
-      f.isFenceEdge = true;
-      if (opensMathBlock(line)) inMath = true;
-      continue;
-    }
-
-    if (/^\s*<!--/.test(line)) {
-      f.protected = true;
-      f.inComment = true;
-      if (!line.includes("-->")) inComment = true;
-    }
-  }
-
-  return flags;
-}
-
-const QUOTE_PREFIX = /^(?:[ \t]{0,3}>[ \t]?)*/;
-const FENCE_MARKER = /^([ \t]*)(`{3,}|~{3,})(.*)$/;
-
-function unquoteFenceLine(line) {
-  const prefix = QUOTE_PREFIX.exec(String(line || ""))[0];
-  return { depth: (prefix.match(/>/g) || []).length, rest: String(line || "").slice(prefix.length) };
-}
-
-function fenceOpener(line) {
-  const { depth, rest } = unquoteFenceLine(line), match = FENCE_MARKER.exec(rest);
-  if (!match || (match[2][0] === "`" && match[3].includes("`"))) return null;
-  return { depth, indent: match[1].length, marker: match[2], info: match[3].trim() };
-}
-
-function fenceCloses(open, line) {
-  const { depth, rest } = unquoteFenceLine(line), match = FENCE_MARKER.exec(rest);
-  return depth === open.depth && Boolean(match) && match[2][0] === open.marker[0] && match[2].length >= open.marker.length && !match[3].trim();
-}
-
-const fenceLeft = (open, line) => unquoteFenceLine(line).depth < open.depth;
-
-function fencedBlocks(text) {
-  const lines = String(text ?? "").replace(/^\uFEFF/, "").split(/\r?\n/), blocks = [];
-  for (let index = 0; index < lines.length; index++) {
-    const open = fenceOpener(lines[index]);
-    if (!open) continue;
-    const body = [];
-    let end = index + 1;
-    for (; end < lines.length; end++) {
-      if (fenceLeft(open, lines[end])) { end--; break; }
-      if (fenceCloses(open, lines[end])) break;
-      const rest = unquoteFenceLine(lines[end]).rest, indent = /^[ \t]*/.exec(rest)[0].length;
-      body.push(rest.slice(Math.min(indent, open.indent)));
-    }
-    end = Math.min(end, lines.length - 1);
-    blocks.push({ line: index, end, info: open.info, body: body.join("\n") });
-    index = end;
-  }
-  return blocks;
-}
-
-module.exports = {
-  OBSIDIAN_COMMENT_SCAN_MAX_CHARS,
-  parseFenceOpen,
-  isFenceClose,
-  isMathFenceLine,
-  opensMathBlock,
-  closesMathBlock,
-  obsidianCommentMarks,
-  startsObsidianComment,
-  scanLineProtection,
-  fenceOpener,
-  fenceCloses,
-  fenceLeft,
-  fencedBlocks,
 };
 
 },
@@ -9994,8 +10349,23 @@ function attributeNames(node) {
   return [...URL_ATTRIBUTES].filter(name => node.getAttribute?.(name) != null);
 }
 
-function sanitizeCommentDom(root) {
+function vaultMediaBase(app) {
+  try {
+    const probe = String(app?.vault?.adapter?.getResourcePath?.("orbit-vault-probe") || "");
+    const at = probe.lastIndexOf("/orbit-vault-probe");
+    return at > 0 && URL_SCHEME.test(probe) ? probe.slice(0, at + 1) : "";
+  } catch { return ""; }
+}
+
+function sanitizeCommentDom(root, { keepMedia = null } = {}) {
   if (!root || (typeof root.querySelectorAll !== "function" && !root.children)) return sanitizeRenderedDom(root);
+  const held = [];
+  if (typeof keepMedia === "function") {
+    for (const node of collectElements(root)) {
+      const src = MEDIA_TAGS.has(String(node?.tagName || "").toUpperCase()) ? String(node.getAttribute?.("src") ?? "") : "";
+      if (src && !node.hasAttribute?.("srcset") && keepMedia(src)) { held.push([node, src]); node.removeAttribute?.("src"); }
+    }
+  }
   for (const node of collectElements(root)) {
     if (!node?.parentNode) continue;
     const tag = String(node.tagName || "").toUpperCase();
@@ -10012,10 +10382,12 @@ function sanitizeCommentDom(root) {
     }
     if (mediaOutsideVault) node.remove?.();
   }
-  return sanitizeRenderedDom(root);
+  const result = sanitizeRenderedDom(root);
+  for (const [node, src] of held) if (node.parentNode) node.setAttribute?.("src", src);
+  return result;
 }
 
-function liveMarkdown(app, owner, target, sourcePath = "") {
+function liveMarkdown(app, owner, target, sourcePath = "", { vaultMedia = false } = {}) {
   ensureKitStyles(target, "base");
   let current = null;
   let shown = null;
@@ -10041,7 +10413,8 @@ function liveMarkdown(app, owner, target, sourcePath = "") {
       const path = typeof sourcePath === "function" ? sourcePath() : sourcePath;
       const safeSource = escapeInlineHtml(text || "");
       await MarkdownRenderer.render(app, safeSource, job.target, path, job.component);
-      sanitizeCommentDom(job.target);
+      const base = vaultMedia ? vaultMediaBase(app) : "";
+      sanitizeCommentDom(job.target, base ? { keepMedia: url => url.startsWith(base) && !/(?:^|\/)\.\.?(?:\/|$)|%2e/i.test(url.slice(base.length).split("?")[0]) } : undefined);
       if (!alive || current !== job) {
         release(job);
         return false;
@@ -10265,6 +10638,26 @@ module.exports = Object.assign(
     "Written by the agent {agent}": "\u7531\u667a\u80fd\u4f53 {agent} \u64b0\u5199",
     "Written by an agent for @{login}": "Agent \u4ee3 @{login} \u64b0\u5199",
     "Written by an agent": "Agent \u64b0\u5199",
+    "Everyone": "\u6240\u6709\u4eba",
+    "Yourself": "\u4f60",
+    "Every {agent}": "\u6240\u6709 {agent}",
+    "Every agent": "\u6240\u6709\u667a\u80fd\u4f53",
+    "All your agents": "\u4f60\u7684\u6240\u6709\u667a\u80fd\u4f53",
+    "Every agent of @{login}": "@{login} \u7684\u6240\u6709\u667a\u80fd\u4f53",
+    "Your agent {agent}": "\u4f60\u7684\u667a\u80fd\u4f53 {agent}",
+    "{agent} of @{login}": "@{login} \u7684 {agent}",
+    "To {names}": "\u53d1\u7ed9 {names}",
+    ", ": "\u3001",
+    "+{count} more recipients": "\u53e6 {count} \u4f4d",
+    "Orbit": "Orbit",
+    "Keys that start with orbit: belong to Orbit's own notices.": "\u4ee5 orbit: \u5f00\u5934\u7684\u952e\u7559\u7ed9 Orbit \u81ea\u5df1\u7684\u901a\u77e5\u3002",
+    "From {names}": "\u6765\u81ea {names}",
+    "+{count} more senders": "\u53e6 {count} \u4f4d\u53d1\u9001\u8005",
+    "Participants: {names}": "\u53c2\u4e0e\u8005\uff1a{names}",
+    "+{count} more participants": "\u53e6 {count} \u4f4d\u53c2\u4e0e\u8005",
+    "Resolved": "\u5df2\u89e3\u51b3",
+    "Reopen": "\u91cd\u65b0\u6253\u5f00",
+    "Enable Orbit Comments to resolve.": "\u8bf7\u542f\u7528 Orbit Comments \u4ee5\u89e3\u51b3\u8bc4\u8bba\u3002",
     "Archive": "\u5f52\u6863",
     "Deleted": "\u5df2\u5220\u9664",
     "Restored": "\u5df2\u6062\u590d",
@@ -10853,7 +11246,25 @@ module.exports = {
   "Select text inside the note to comment on it.": "\u8bf7\u5728\u7b14\u8bb0\u4e2d\u9009\u4e2d\u6587\u5b57\u540e\u518d\u8bc4\u8bba\u3002",
   "Comment on a structure": "\u8bc4\u8bba\u4e00\u4e2a\u7ed3\u6784",
   "Structure selection": "\u7ed3\u6784\u9009\u62e9",
-  "Select a structure to comment on. Arrow keys move between structures, Shift with an arrow takes the next one too, Enter comments, Escape leaves.": "\u9009\u62e9\u8981\u8bc4\u8bba\u7684\u7ed3\u6784\u3002\u65b9\u5411\u952e\u5728\u7ed3\u6784\u4e4b\u95f4\u79fb\u52a8\uff0c\u6309\u4f4f Shift \u518d\u6309\u65b9\u5411\u952e\u53ef\u540c\u65f6\u9009\u4e2d\u76f8\u90bb\u7ed3\u6784\uff0cEnter \u8bc4\u8bba\uff0cEsc \u9000\u51fa\u3002",
+  "Select structures to comment on. Arrow keys move, Shift with an arrow adds the next structure, Left selects the enclosing structure, Right the first one inside, Enter comments, Tab reaches the comment button, Escape leaves.": "\u9009\u62e9\u8981\u8bc4\u8bba\u7684\u7ed3\u6784\u3002\u65b9\u5411\u952e\u79fb\u52a8\uff0cShift \u52a0\u65b9\u5411\u952e\u52a0\u5165\u76f8\u90bb\u7ed3\u6784\uff0c\u5de6\u65b9\u5411\u952e\u9009\u4e2d\u5916\u5c42\u7ed3\u6784\uff0c\u53f3\u65b9\u5411\u952e\u9009\u4e2d\u5176\u4e2d\u7b2c\u4e00\u4e2a\u7ed3\u6784\uff0cEnter \u8bc4\u8bba\uff0cTab \u5230\u8bc4\u8bba\u6309\u94ae\uff0cEsc \u9000\u51fa\u3002",
+  "Leave structure selection": "\u9000\u51fa\u7ed3\u6784\u9009\u62e9",
+  "Changed since the comment": "\u8bc4\u8bba\u540e\u5df2\u6539\u52a8",
+  "Following ended": "\u8ddf\u8e2a\u5df2\u7ed3\u675f",
+  "Its text was removed.": "\u6240\u8bc4\u8bba\u7684\u5185\u5bb9\u5df2\u88ab\u5220\u9664\u3002",
+  "Its structure was broken.": "\u6240\u8bc4\u8bba\u7684\u7ed3\u6784\u5df2\u88ab\u7834\u574f\u3002",
+  "Its note was deleted.": "\u6240\u5728\u7684\u7b14\u8bb0\u5df2\u88ab\u5220\u9664\u3002",
+  "Following ended at version {version}. {reason}": "\u8ddf\u8e2a\u5728\u7248\u672c {version} \u7ed3\u675f\u3002{reason}",
+  "Followed through the note's history since version {version}.": "\u81ea\u7248\u672c {version} \u8d77\u6cbf\u7b14\u8bb0\u5386\u53f2\u8ddf\u8e2a\u3002",
+  "The selected text was rewritten, so the comment now covers its whole block. Followed since version {version}.": "\u6240\u9009\u6587\u5b57\u5df2\u88ab\u6539\u5199\uff0c\u8bc4\u8bba\u6539\u4e3a\u8986\u76d6\u5b83\u6240\u5728\u7684\u6574\u4e2a\u5757\u3002\u81ea\u7248\u672c {version} \u8d77\u8ddf\u8e2a\u3002",
+  "It was replaced together with the text around it.": "\u5b83\u4e0e\u5468\u56f4\u7684\u5185\u5bb9\u4e00\u8d77\u88ab\u66ff\u6362\u4e86\u3002",
+  "At the comment": "\u8bc4\u8bba\u65f6",
+  "Now": "\u73b0\u5728",
+  "Last followed": "\u6700\u540e\u8ddf\u8e2a\u5230",
+  "Show changes": "\u67e5\u770b\u6539\u52a8",
+  "Edit history since then": "\u67e5\u770b\u6b64\u540e\u7684\u4fee\u6539\u8bb0\u5f55",
+  "The note of this comment no longer exists.": "\u8fd9\u6761\u8bc4\u8bba\u6240\u5728\u7684\u7b14\u8bb0\u5df2\u4e0d\u5b58\u5728\u3002",
+  "Show the whole passage": "\u5c55\u5f00\u5b8c\u6574\u5185\u5bb9",
+  "Fold the passage": "\u6536\u8d77\u5185\u5bb9",
   "{count} structures": "{count} \u4e2a\u7ed3\u6784",
   "This note has no structure to comment on yet.": "\u8fd9\u7bc7\u7b14\u8bb0\u8fd8\u6ca1\u6709\u53ef\u4ee5\u8bc4\u8bba\u7684\u7ed3\u6784\u3002",
   "Open a Markdown note first.": "\u8bf7\u5148\u6253\u5f00\u4e00\u7bc7 Markdown \u7b14\u8bb0\u3002"
@@ -11872,6 +12283,7 @@ const HEADING = /^\s{0,3}#{1,6}(?:\s|$)/;
 const QUOTE = /^\s{0,3}>/;
 const DELIMITER_ROW = /^\s*\|?\s*:?-{1,}:?\s*(?:\|\s*:?-{1,}:?\s*)*\|?\s*$/;
 const ORBIT_MARKERS = /<!--\s*orbit-[\s\S]*?-->/g, ORBIT_BLOCK_ID = /\s+\^orbit-[A-Za-z0-9-]+\s*$/;
+const CALLOUT_HEAD = /^\s{0,3}>\s*\[![^\]\s]+\]/;
 const NOTE_MODEL_CACHE_ENTRIES = 4;
 const NOTE_MODEL_CACHE_MAX_CHARS = 2 * 1024 * 1024;
 
@@ -12026,7 +12438,9 @@ function excerptLines(text, start, end = start, { maxChars = MAX_CHARS } = {}) {
 }
 
 function inlineSpans(line) {
-  const spans = [], patterns = [/(`+)[\s\S]*?\1/g, /\$\$[\s\S]*?\$\$|(?<![\\$])\$(?!\s)(?:\\.|[^$\\\n])+?(?<!\s)\$(?!\d)/g, /!?\[\[[^\]]*\]\]/g, /!?\[[^\]]*\]\([^)]*\)/g, /==[^=\n]+==/g];
+  const spans = [], patterns = [/(`+)[\s\S]*?\1/g, /\$\$[\s\S]*?\$\$|(?<![\\$])\$(?!\s)(?:\\.|[^$\\\n])+?(?<!\s)\$(?!\d)/g, /!?\[\[[^\]]*\]\]/g, /!?\[[^\]]*\]\([^)]*\)/g, /==[^=\n]+==/g,
+    /(?<![*\\])\*\*(?![\s*])[^\n]*?[^\s\\*]\*\*(?!\*)/g, /(?<![_\w\\])__(?![\s_])[^\n]*?[^\s\\_]__(?![_\w])/g, /(?<![~\\])~~(?!\s)[^~\n]*?[^\s\\~]~~/g,
+    /(?<![*\\])\*(?![\s*])[^*\n]*?[^\s\\*]\*(?!\*)/g, /(?<![_\w\\])_(?![\s_])[^_\n]*?[^\s\\_]_(?![_\w])/g];
   for (const pattern of patterns) for (const match of line.matchAll(pattern)) spans.push([match.index, match.index + match[0].length]);
   return spans;
 }
@@ -12036,24 +12450,44 @@ function quoteMarkdown(text, from, to, { maxChars = MAX_CHARS } = {}) {
   const first = lineAt(starts, from), last = lineAt(starts, Math.max(from, to - 1));
   const grow = (line, offset, side) => {
     const base = starts[line], column = offset - base;
-    for (const [start, end] of inlineSpans(lines[line])) if (start < column && column < end) return base + (side < 0 ? start : end);
-    return offset;
+    let grown = column;
+    for (const [start, end] of inlineSpans(lines[line])) if (start < column && column < end) grown = side < 0 ? Math.min(grown, start) : Math.max(grown, end);
+    return base + grown;
   };
-  const start = grow(first, from, -1), end = grow(last, to, 1);
-  const owner = blocksOf(model).find(block => block.start <= first && block.end >= last && ["code", "math"].includes(block.type));
+  let start = grow(first, from, -1), end = grow(last, to, 1);
+  const parsed = blocksOf(model), owner = parsed.find(block => block.start <= first && block.end >= last && ["code", "math"].includes(block.type));
+  const tableAt = line => parsed.find(block => block.type === "table" && block.start <= line && block.end >= line) || null;
+  const quoteAt = line => parsed.find(block => block.type === "quote" && block.start <= line && block.end >= line) || null;
+  const head = [], startTable = tableAt(first), endTable = tableAt(last);
+  if (startTable) {
+    start = starts[first <= startTable.start + 1 ? startTable.start : first];
+    if (first > startTable.start + 1) head.push(lines[startTable.start], lines[startTable.start + 1]);
+  }
+  if (endTable) end = starts[last] + lines[last].length;
+  const startQuote = !startTable && !owner ? quoteAt(first) : null;
+  if (startQuote) {
+    const lead = lines[first].slice(0, start - starts[first]);
+    if (/^\s{0,3}(?:>\s?)*$/.test(lead)) start = starts[first];
+    if (first > startQuote.start && CALLOUT_HEAD.test(lines[startQuote.start])) head.push(lines[startQuote.start]);
+  }
   let body = source.slice(start, end).replace(ORBIT_MARKERS, "").split("\n").map(line => line.replace(ORBIT_BLOCK_ID, ""));
   if (owner?.type === "code" && owner.start < first && owner.end > last) {
     const fence = FENCE.exec(lines[owner.start]), info = lines[owner.start].slice(fence[0].length).trim();
     return cap(`${fence[2]}${info}\n${body.join("\n")}\n${fence[2]}`, maxChars);
   }
   if (owner?.type === "math" && owner.start < first && owner.end > last) return cap(`$$\n${body.join("\n").trim()}\n$$`, maxChars);
+  if (startQuote) {
+    const quoted = [...head, ...body.map((line, index) => index === 0 && !QUOTE.test(line) ? `> ${line.replace(/^\s+/, "")}` : line)];
+    return cap(balance(quoted.join("\n").replace(/\s+$/, "")), maxChars);
+  }
+  if (head.length) body = [...head, ...body];
   let rest = body.slice(1);
   if (rest.length) {
     if (rest.filter(line => !blank(line)).every(line => QUOTE.test(line))) rest = rest.map(line => line.replace(/^\s{0,3}>\s?/, ""));
     const indent = Math.min(...rest.filter(line => !blank(line)).map(columns));
     if (Number.isFinite(indent) && indent > 0) rest = rest.map(line => dedentLine(line, indent));
   }
-  body = [body[0].replace(/^\s{0,3}>\s?/, "").replace(/^\s+/, ""), ...rest];
+  body = [startTable ? body[0] : body[0].replace(/^\s{0,3}>\s?/, "").replace(/^\s+/, ""), ...rest];
   return cap(balance(body.join("\n").replace(/\s+$/, "")), maxChars);
 }
 
@@ -12239,6 +12673,7 @@ const PLACES = Object.freeze({
   releases: ["releases", "records/releases"],
   publications: ["publications", "records/publications"],
   notices: ["notices", "records/notices"],
+  noticeAddresses: ["notice-addresses", "records/notice-addresses"],
   events: ["events", "log/events"],
   history: ["history", "log/history"],
   packs: ["packs", "log/packs/events"],
@@ -12262,7 +12697,7 @@ const PLACES = Object.freeze({
 });
 
 const GROUPS = Object.freeze(["team", "records", "log", "state", "reports"]);
-const MONTHLY = Object.freeze(["events", "history", "admin", "documents", "lifecycle", "notices"]);
+const MONTHLY = Object.freeze(["events", "history", "admin", "documents", "lifecycle", "notices", "noticeAddresses"]);
 
 function within(path, folder) {
   if (typeof path !== "string" || typeof folder !== "string") return false;
@@ -13217,6 +13652,17 @@ module.exports = {
   "Saves the current filters, grouping and sort for the whole team; @me means each reader.": "\u4e3a\u5168\u961f\u4fdd\u5b58\u5f53\u524d\u7684\u7b5b\u9009\u3001\u5206\u7ec4\u548c\u6392\u5e8f\uff1b@me \u6307\u6bcf\u4f4d\u67e5\u770b\u8005\u81ea\u5df1\u3002",
   "Announcements": "\u516c\u544a",
   "Messages to me": "\u7ed9\u6211\u7684\u7559\u8a00",
+  "Today": "\u4eca\u5929",
+  "Earlier this week": "\u672c\u5468\u65e9\u4e9b\u65f6\u5019",
+  "Earlier this month": "\u672c\u6708\u65e9\u4e9b\u65f6\u5019",
+  "Archive {count} read": "\u5f52\u6863 {count} \u6761\u5df2\u8bfb",
+  "No unread notices. Notices you read move to Archived.": "\u6ca1\u6709\u672a\u8bfb\u901a\u77e5\u3002\u8bfb\u8fc7\u7684\u901a\u77e5\u4f1a\u79fb\u5230\u300c\u5df2\u5f52\u6863\u300d\u3002",
+  "Open linked items": "\u6253\u5f00\u5173\u8054\u5185\u5bb9",
+  "Sent at": "\u53d1\u9001\u65f6\u95f4",
+  "Show notices": "\u663e\u793a\u7684\u901a\u77e5",
+  "To me": "\u53d1\u7ed9\u6211",
+  "To my agents": "\u53d1\u7ed9\u6211\u7684 Agent",
+  "From me": "\u6211\u53d1\u51fa\u7684",
   "Waiting for me": "\u7b49\u5f85\u6211\u5904\u7406",
   "Nothing waits for you here.": "\u8fd9\u91cc\u6ca1\u6709\u7b49\u5f85\u4f60\u5904\u7406\u7684\u4e8b\u9879\u3002",
   "In progress or waiting for others": "\u8fdb\u884c\u4e2d\u6216\u7b49\u5f85\u4ed6\u4eba",
@@ -13239,6 +13685,11 @@ module.exports = {
   "Open {name}": "\u6253\u5f00 {name}",
   "Newest first": "\u6700\u65b0\u5728\u524d",
   "New notice": "\u65b0\u5efa\u901a\u77e5",
+  "Every member": "\u6240\u6709\u6210\u5458",
+  "Agents": "\u667a\u80fd\u4f53",
+  "Also from (optional)": "\u5171\u540c\u53d1\u9001\u8005\uff08\u53ef\u9009\uff09",
+  "Name the members or agents who send this notice with you. You stay its first sender.": "\u9009\u62e9\u4e0e\u4f60\u4e00\u540c\u53d1\u9001\u8fd9\u6761\u901a\u77e5\u7684\u6210\u5458\u6216\u667a\u80fd\u4f53\uff1b\u4f60\u4ecd\u662f\u7b2c\u4e00\u53d1\u9001\u8005\u3002",
+  "Choose at least one recipient.": "\u8bf7\u81f3\u5c11\u9009\u62e9\u4e00\u4e2a\u6536\u4ef6\u4eba\u3002",
   "Open message board": "\u6253\u5f00\u7559\u8a00\u677f",
   "Search notices\u2026": "\u641c\u7d22\u901a\u77e5\u2026",
   "No notices match these filters.": "\u6ca1\u6709\u5339\u914d\u7684\u901a\u77e5\u3002",
@@ -13632,6 +14083,35 @@ module.exports = {
   "Written by an agent": "Agent \u64b0\u5199",
   "The note {path} is unavailable. It may have been moved or deleted.": "\u7b14\u8bb0 {path} \u4e0d\u53ef\u7528\uff0c\u53ef\u80fd\u5df2\u88ab\u79fb\u52a8\u6216\u5220\u9664\u3002"
 };
+
+},
+"orbit-core/collab/history-source.js": (module, exports) => {
+"use strict";
+
+const SOURCES = Symbol.for("orbit.history-sources.v1");
+
+function sourcesOf(app) {
+  if (!app || typeof app !== "object") return null;
+  if (!Array.isArray(app[SOURCES])) {
+    try { Object.defineProperty(app, SOURCES, { value: [], configurable: true }); } catch { return null; }
+  }
+  return app[SOURCES];
+}
+
+function registerHistorySource(app, source) {
+  if (!source || typeof source.versions !== "function") throw new TypeError("A history source gives versions(path, basis).");
+  const list = sourcesOf(app);
+  if (!list) return () => {};
+  list.push(source);
+  return () => { const at = list.indexOf(source); if (at !== -1) list.splice(at, 1); };
+}
+
+function historySource(app) {
+  const list = app && typeof app === "object" && Array.isArray(app[SOURCES]) ? app[SOURCES] : null;
+  return list && list.length ? list[list.length - 1] : null;
+}
+
+module.exports = { registerHistorySource, historySource };
 
 },
 "orbit-collab-core/git-history.js": (module, exports) => {
@@ -19728,6 +20208,7 @@ const { changeBus } = __orbitUse("orbit-core/runtime/change-bus.js");
 const { startupScheduler } = __orbitUse("orbit-core/runtime/startup.js");
 const { nextFrame } = __orbitUse("orbit-core/runtime/frame.js");
 const { leafVisible } = __orbitUse("orbit-core/runtime/visibility.js");
+const { useSidebarTabs } = __orbitUse("orbit-core/runtime/sidebar-tabs.js");
 const kit = __orbitUse("orbit-core/collab/ui-kit.js");
 const { useEdition, wordingOf, eventsOf, hostOf, archivedIn, hiddenIn } = __orbitUse("orbit-core/comments/edition.js");
 
@@ -19793,6 +20274,8 @@ class CommentsCorePlugin extends Plugin {
     } });
     this.registerView(SIDEBAR_VIEW, leaf => new (sidebar().CommentsSidebarView)(leaf, this));
     this.addCommand({ id: "show-sidebar", name: t("Show comments in the sidebar"), callback: () => { void this.run(() => this.showSidebar({ focus: true })); } });
+    this.addRibbonIcon?.("message-square", "Orbit Comments", () => { void this.run(() => this.showSidebar({ focus: true })); })?.setAttribute?.("aria-label", t("Show comments in the sidebar"));
+    useSidebarTabs(this, { defaultTab: SIDEBAR_VIEW });
     this.addCommand({ id: "comment-structure", name: t("Comment on a structure"), hotkeys: [{ modifiers: ["Mod", "Shift"], key: "k" }], callback: () => { void this.run(() => this.startStructureMode()); } });
     this.addCommand({ id: "toggle-margin", name: t("Show comments in the margin"), callback: () => {
       const view = this.activeMarkdown(), rail = view && this.railOf(view);
@@ -19819,6 +20302,7 @@ class CommentsCorePlugin extends Plugin {
       edit: (id, patch, options) => comments().edit(id, patch, options),
       remove: (id, options) => comments().remove(id, options),
       reveal: request => { this.ensureProvider(); return this.reveal(request); },
+      openThread: request => { this.ensureProvider(); return this.openThread(request); },
       displayQuote: topicId => comments().displayQuote(topicId),
       resolve: (id, resolved, options) => comments().resolve(id, resolved, options),
       reattach: (id, anchor, options) => comments().reattach(id, anchor, options),
@@ -19834,6 +20318,7 @@ class CommentsCorePlugin extends Plugin {
     void this.startup.schedule(() => this.startViews(), { priority: "visible", after: this.startAfter(), label: "orbit-comments:views", waitMs: VIEWS_START_WAIT_MS, signal }).catch(() => {});
     void this.startup.schedule(() => this.watchChanges(), { priority: "idle", label: "orbit-comments:changes", signal }).catch(() => {});
     this.registerEvent(this.app.workspace.on("layout-change", () => this.endVisits()));
+    this.registerEvent(this.app.workspace.on("orbit-comments:open-thread", request => { if (request && typeof request === "object") void this.run(() => this.openThread(request)); }));
     const [, data] = await Promise.all([
       Promise.resolve().then(() => this.followStore()).catch(() => null),
       Promise.resolve().then(() => this.readSettings()).catch(() => undefined),
@@ -19886,7 +20371,7 @@ class CommentsCorePlugin extends Plugin {
   changesSince(path) { return typeof this.adapter?.changesSince === "function" ? this.adapter.changesSince(path) : 0; }
   endVisits() {}
   stopHistory() {}
-  async openNoteChanges(path) { if (typeof this.adapter?.openHistory === "function") await this.adapter.openHistory(path); }
+  async openNoteChanges(path, options = {}) { if (typeof this.adapter?.openHistory === "function") await this.adapter.openHistory(path, options); }
   mainWindow() { return this.app.workspace?.containerEl?.ownerDocument?.defaultView || null; }
   subscribeChanges() {
     const workspace = this.app.workspace;
@@ -20013,13 +20498,19 @@ class CommentsCorePlugin extends Plugin {
     await __orbitUse("orbit-core/collab/reveal.js").revealInNote(this.app, { path, flash: false }, { focus });
     return { ok: true, status: "attached" };
   }
+  async openThread(request = {}) {
+    const { topicId = "", path = "", commentId = "", leaf = "" } = typeof request === "string" ? { topicId: request } : request || {};
+    if (typeof topicId !== "string" || !topicId) throw new Error("Document thread is unavailable.");
+    return this.reveal({ topicId, commentId: typeof commentId === "string" ? commentId : "", leaf, path: typeof path === "string" ? path : "", sidebar: true });
+  }
   async reveal(request = {}) {
     if (!this.active) throw new Error("Orbit Comments is disabled.");
-    const { topicId: given = "", commentId = "", leaf = "" } = typeof request === "string" ? { topicId: request } : request || {};
+    const { topicId: given = "", commentId = "", leaf = "", path: hint = "", sidebar = false } = typeof request === "string" ? { topicId: request } : request || {};
     if (leaf && !LEAVES.includes(leaf)) throw new Error("Choose where to open the note: tab, split, window or current.");
     const api = this.requireProvider();
     const topicId = given || api.get("comment", commentId)?.values.documentId || "";
-    const root = topicId ? api.get("comment", topicId) : null;
+    let root = topicId ? api.get("comment", topicId) : null;
+    if (!root && topicId && hint) { await api.comments.refresh({ scan: true }); root = api.get("comment", topicId); }
     if (!root || root.values.documentId !== topicId || root.values.parentId) throw new Error("Document thread is unavailable.");
     let location = api.comments.location(topicId);
     if (location.status === "attached") void Promise.resolve().then(() => api.comments.refresh()).catch(() => {});
@@ -20028,14 +20519,20 @@ class CommentsCorePlugin extends Plugin {
       location = api.comments.location(topicId);
       if (location.status === "pending") { await api.comments.refresh({ scan: true }); location = api.comments.location(topicId); }
     }
-    const anchor = root.values.anchor, whole = anchor.kind === "document", path = location.path || anchor.path;
+    const anchor = root.values.anchor, whole = anchor.kind === "document", known = location.path || anchor.path;
+    const path = !this.app.vault.getAbstractFileByPath?.(known) && hint && this.app.vault.getAbstractFileByPath?.(hint) ? hint : known;
     const attached = !whole && location.status === "attached";
     const status = whole || (attached && location.exact) ? "attached" : attached ? "moved" : "detached";
     const target = whole ? { path, flash: false } : attached ? { path, from: location.from, to: location.to, quote: location.quote, line: location.line, flash: false }
       : { path, line: Number.isInteger(location.lastLine) ? location.lastLine : undefined, quote: anchor.quote, flash: true };
+    if (!attached && !this.app.vault.getAbstractFileByPath?.(path)) {
+      if (sidebar) { const view = await this.showSidebar({ path, topicId, focus: false }); view?.revealThread?.(topicId, { commentId }); }
+      this.showThread(topicId, { commentId });
+      return sidebar ? { ok: true, status: "detached", topicId, path } : { ok: true, status: "detached" };
+    }
     await this.openAt(target, leaf);
-    await this.focusThread(topicId, { path, commentId, flash: attached });
-    return { ok: true, status };
+    await this.focusThread(topicId, { path, commentId, flash: attached, sidebar });
+    return sidebar ? { ok: true, status, topicId, path } : { ok: true, status };
   }
   async openAt(target, leaf) {
     if (leaf === "split" || leaf === "window") {
@@ -20052,7 +20549,13 @@ class CommentsCorePlugin extends Plugin {
     }
     await __orbitUse("orbit-core/collab/reveal.js").revealInNote(this.app, target, { focus: true, newLeaf: leaf === "tab" });
   }
-  async focusThread(topicId, { path = "", commentId = "", flash = true } = {}) {
+  async focusThread(topicId, { path = "", commentId = "", flash = true, sidebar = false } = {}) {
+    if (sidebar) {
+      if (flash) this.flashThread(topicId);
+      const view = await this.showSidebar({ path, topicId, focus: false });
+      view?.revealThread?.(topicId, { commentId });
+      return;
+    }
     const rail = await this.railFor(path);
     if (!this.active) return;
     if (flash) this.flashThread(topicId);
@@ -20124,12 +20627,10 @@ class CommentsCorePlugin extends Plugin {
     clearTimeout(this.flashTimer);
     this.flashTimer = setTimeout(() => { this.flashTimer = null; if (this.active) for (const redraw of this.readingRefresh || []) redraw(); }, FLASH_MS + FLASH_SETTLE_MS);
   }
-  passageMarkdown(anchor) {
-    if (anchor?.kind !== "range") return "";
-    const snapshot = this.sourceSnapshots.get(anchor.path);
-    const { quoteMarkdown } = __orbitUse("orbit-core/collab/excerpt.js");
-    if (snapshot && snapshot.hash === anchor.documentHash && snapshot.text.slice(anchor.from, anchor.to) === anchor.quote) return quoteMarkdown(snapshot.text, anchor.from, anchor.to) || anchor.quote;
-    return quoteMarkdown(anchor.quote, 0, anchor.quote.length) || anchor.quote;
+  passageMarkdown(anchor) { return this.passageQuote(anchor).markdown; }
+  passageQuote(anchor, location = null) {
+    if (anchor?.kind !== "range") return { markdown: "", full: "", source: "none" };
+    return __orbitUse("orbit-core/comments/quote-text.js").anchorQuote(anchor, this.sourceSnapshots.get(anchor.path), location);
   }
   hasBoard() {
     const board = this.app.plugins?.plugins?.["orbit-board"]?.api;
@@ -20192,7 +20693,16 @@ class CommentsCorePlugin extends Plugin {
     if (reattachId) return api.comments.changeRange(reattachId, capture.anchor);
     return api.comments.add({ topicKind: "document", anchor: capture.anchor, text, expectedSourceHash: capture.anchor.documentHash, expectedTopicHeads: [] });
   }
-  async stageCapture(anchor, api, actor, { view = null, kind = "editor", element = null, ref = null, geometry = null } = {}) {
+  composeEnded(capture) {
+    if (typeof capture?.onEnd !== "function") return;
+    setTimeout(() => {
+      if (typeof capture.onEnd !== "function" || this.popoverInstance?.current?.capture === capture) return;
+      for (const rail of this.rails || []) if (rail.alive && rail.draft?.capture === capture) return;
+      const end = capture.onEnd; capture.onEnd = null;
+      try { end(); } catch {}
+    }, 0);
+  }
+  async stageCapture(anchor, api, actor, { view = null, kind = "editor", element = null, ref = null, geometry = null, onEnd = null } = {}) {
     const reattach = this.reattaching, file = view?.file || this.app.vault.getAbstractFileByPath?.(anchor.path) || null;
     if (reattach && reattach.path === anchor.path) {
       if (anchor.kind !== "range") throw new Error("Select the new passage first.");
@@ -20201,17 +20711,21 @@ class CommentsCorePlugin extends Plugin {
       finally { this.rangeChanged(); }
       this.forgetCommentRange?.(reattach.id);
       await api.comments.refresh();
-      return this.reveal({ topicId: reattach.id });
+      try { return await this.reveal({ topicId: reattach.id }); }
+      finally { if (typeof onEnd === "function") { try { onEnd(); } catch {} } }
     }
+    const capture = { anchor, api, actor, file, ...(typeof onEnd === "function" ? { onEnd } : {}) };
     for (const rail of this.rails || []) {
       if (!rail.shown || rail.handedOff || rail.adapter.kind !== kind || !(element ? rail.contains(element) : rail.adapter.source() === view)) continue;
-      if (rail.compose({ anchor, api, actor, file }, ref)) return rail;
+      if (rail.compose(capture, ref)) return rail;
     }
-    return this.popover.compose({ anchor, api, actor, file }, geometry || element || view?.contentEl || null);
+    return this.popover.compose(capture, geometry || element || view?.contentEl || null);
   }
   startStructureMode(view = this.activeMarkdown()) {
     if (!view?.file) throw new Error("Open a Markdown note first.");
     this.structureMode?.exit();
+    const open = this.popoverInstance?.current;
+    if (open && !String(open.editor?.getValue?.() ?? "").trim()) this.popoverInstance.close();
     const { StructureMode } = __orbitUse("orbit-core/comments/structure-mode.js");
     this.structureMode = new StructureMode(this, view, { onExit: mode => { if (this.structureMode === mode) this.structureMode = null; } });
     return this.structureMode;
@@ -20265,7 +20779,7 @@ class CommentsCorePlugin extends Plugin {
     const normalizedOffset = offset => normalized(raw.slice(0, offset)).length;
     return this.captureOffsets(view, raw, normalizedOffset(from), normalizedOffset(to), rect);
   }
-  async captureOffsets(view, raw, from, to, geometry, expected = { file: view.file, path: view.file?.path }, mode = "text") {
+  async captureOffsets(view, raw, from, to, geometry, expected = { file: view.file, path: view.file?.path }, mode = "text", { onEnd = null } = {}) {
     const editor = view.editor, { file, path } = expected, api = this.requireProvider(), actor = api.getActor();
     const same = () => Boolean(file) && view.file === file && file.path === path && this.app.vault.getAbstractFileByPath(path) === file;
     const current = () => same() && editor?.getValue?.() === raw && this.provider() === api && api.getActor() === actor && this.active;
@@ -20284,7 +20798,7 @@ class CommentsCorePlugin extends Plugin {
     if (!documentOf(api.comments, path)) throw new Error("Save and reindex the document before capturing a comment.");
     const anchor = await api.comments.capture({ path, expectedHash: digest(saved), from, to, mode });
     if (!current()) throw new Error(CHANGED);
-    await this.stageCapture(anchor, api, actor, { view, kind: "editor", ref: from + (raw.startsWith("\uFEFF") ? 1 : 0), geometry });
+    await this.stageCapture(anchor, api, actor, { view, kind: "editor", ref: from + (raw.startsWith("\uFEFF") ? 1 : 0), geometry, onEnd });
   }
   async captureActive(selection = true) {
     const view = this.activeMarkdown();
@@ -20298,11 +20812,11 @@ class CommentsCorePlugin extends Plugin {
     if (this.provider() !== api || api.getActor() !== actor || view.file !== file || file.path !== path || this.app.vault.getAbstractFileByPath(path) !== file) throw new Error(CHANGED);
     await this.stageCapture(anchor, api, actor, { view, kind: "reading", geometry: view.contentEl });
   }
-  async captureReading(path, snapshot, from, to, geometry, container = null, mode = "text") {
+  async captureReading(path, snapshot, from, to, geometry, container = null, mode = "text", { onEnd = null } = {}) {
     const api = this.requireProvider(), actor = api.getActor();
     const anchor = await api.comments.capture({ path, expectedHash: snapshot.hash, from, to, mode });
     if (this.provider() !== api || api.getActor() !== actor || this.app.vault.getAbstractFileByPath(path) !== snapshot.file) throw new Error(CHANGED);
-    await this.stageCapture(anchor, api, actor, { kind: "reading", element: container, ref: container ? { element: container } : null, geometry });
+    await this.stageCapture(anchor, api, actor, { kind: "reading", element: container, ref: container ? { element: container } : null, geometry, onEnd });
   }
   async capturePassage(path, info, geometry = null, expectedFile = null) {
     const api = this.requireProvider(), actor = api.getActor();
@@ -20520,7 +21034,7 @@ class CommentsCorePlugin extends Plugin {
     return false;
   }
   onunload() {
-    this.api = undefined; this.active = false; this.popoverInstance?.close(); this.cancelViewsFrame(); clearTimeout(this.flashTimer);
+    this.api = undefined; this.active = false; this.structureMode?.exit(); this.structureMode = null; this.popoverInstance?.close(); this.cancelViewsFrame(); clearTimeout(this.flashTimer);
     const placeFrame = this.placeFrame; this.placeFrame = null; if (typeof placeFrame === "function") placeFrame();
     this.startupAbort?.abort();
     this.draftKeeper?.dispose();
@@ -20549,15 +21063,18 @@ module.exports = { CommentsCorePlugin };
 "use strict";
 
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
-const { nextFrame } = __orbitUse("orbit-core/runtime/frame.js");
+const { nextFrame, reportUncaught } = __orbitUse("orbit-core/runtime/frame.js");
 const { normalized } = __orbitUse("orbit-core/collab/comment-anchor.js");
 const { BLOCK_LABELS, BLOCK_ICONS } = __orbitUse("orbit-core/comments/block-labels.js");
 const { chip } = __orbitUse("orbit-core/ui/controls.js");
+const pick = __orbitUse("orbit-core/comments/structure-pick.js");
 
 const structures = () => __orbitUse("orbit-core/collab/structure.js");
 const readingMarks = () => __orbitUse("orbit-core/comments/reading-selection.js");
 const BOM = String.fromCharCode(0xfeff);
 const KEYS = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Enter", "Escape", "Home", "End"]);
+const STAND_OFF_X = 10, STAND_OFF_Y = 4, LABEL_GAP = 6, EDGE = 2;
+const FOREIGN = ".orbit-comments-margin, .orbit-comments-popover, .orbit-comment-selection, .orbit-comments-structure-label, .orbit-ui-overlay";
 
 function node(parent, tag, className, text) {
   const el = parent.ownerDocument.createElement(tag);
@@ -20570,77 +21087,297 @@ function node(parent, tag, className, text) {
 function describe(block) {
   if (!block) return "";
   const kind = t(BLOCK_LABELS[block.kind] || "Paragraph"), extent = structures().extentOf(block);
-  const where = [...block.headings, ...(block.kind === "heading" ? [block.title] : [])].join(" \u203a ");
+  const where = [...(block.headings || []), ...(block.kind === "heading" ? [block.title] : [])].join(" \u203a ");
   const lines = extent.endLine > extent.line ? t("Lines {from}\u2013{to}", { from: extent.line + 1, to: extent.endLine + 1 }) : t("Line {line}", { line: extent.line + 1 });
   return [kind, where, lines].filter(Boolean).join(" \u00b7 ");
+}
+
+function describeSpan(structure, span) {
+  if (!span) return "";
+  const single = pick.exactBlock(structure, span);
+  if (single) return describe(single);
+  const count = Math.max(2, pick.spanBlocks(structure, span).length);
+  const lines = span.endLine > span.line ? t("Lines {from}\u2013{to}", { from: span.line + 1, to: span.endLine + 1 }) : t("Line {line}", { line: span.line + 1 });
+  return [t("{count} structures", { count }), lines].join(" \u00b7 ");
 }
 
 class StructureMode {
   constructor(plugin, view, { onExit = () => {} } = {}) {
     this.plugin = plugin; this.view = view; this.file = view.file; this.path = view.file?.path || ""; this.onExit = onExit;
-    this.reading = view.getMode?.() === "preview"; this.alive = true; this.listeners = []; this.frame = null;
+    this.reading = view.getMode?.() === "preview"; this.alive = true; this.listeners = []; this.frame = null; this.composing = false; this.drag = null;
     this.doc = view.containerEl.ownerDocument; this.win = this.doc.defaultView;
     const snapshot = this.reading ? plugin.sourceSnapshots?.get(this.path) : null;
     const raw = this.reading ? snapshot?.text : view.editor?.getValue?.();
     if (typeof raw !== "string" || (this.reading && snapshot.file !== this.file)) throw new Error(t("Comments are not available for this note: it is outside the shared workspace."));
-    this.raw = raw; this.snapshot = snapshot; this.text = normalized(raw);
-    this.shift = !this.reading && raw.startsWith(BOM) ? 1 : 0;
-    this.parsed = structures().parseStructure(this.text);
-    this.blocks = this.parsed.blocks.filter(block => block.kind !== "frontmatter");
-    if (!this.blocks.length) throw new Error(t("This note has no structure to comment on yet."));
-    this.current = null; this.last = null;
-    const host = this.doc.body;
-    this.box = node(host, "div", "orbit-comments-structure-box"); this.box.setAttribute("aria-hidden", "true");
-    this.label = node(host, "div", "orbit-comments-structure-label"); this.label.setAttribute("aria-hidden", "true");
-    this.tag = null; this.tagKey = ""; this.tagText = ""; this.tagIcon = "pilcrow";
+    this.scroller = this.reading ? plugin.scrollerOf?.(view) || null : view.editor?.cm?.scrollDOM || null;
+    if (!this.scroller) throw new Error(t("Open a Markdown note first."));
+    this.useText(raw, snapshot);
+    if (!pick.basicBlocks(this.parsed).length) throw new Error(t("This note has no structure to comment on yet."));
+    this.span = null; this.hovered = null; this.drawn = new Map(); this.tag = null; this.tagKey = ""; this.labelWidth = 0;
+    try { this.enter(view, plugin); }
+    catch (error) { this.fail(error, "start"); throw error; }
+  }
+  enter(view, plugin) {
+    let positioned = true;
+    try { positioned = this.win.getComputedStyle(this.scroller).position !== "static"; } catch {}
+    this.hostClasses = ["orbit-comments-structure-host", ...(positioned ? [] : ["is-static"])];
+    this.scroller.classList.add(...this.hostClasses);
+    this.layer = node(this.scroller, "div", "orbit-comments-structure-layer"); this.layer.setAttribute("aria-hidden", "true");
+    this.box = node(this.layer, "div", "orbit-comments-structure-box is-selected"); this.box.hidden = true;
+    this.hover = node(this.layer, "div", "orbit-comments-structure-box is-candidate"); this.hover.hidden = true;
+    this.label = node(this.scroller, "div", "orbit-comments-structure-label"); this.label.setAttribute("aria-hidden", "true"); this.label.hidden = true;
     this.sink = node(view.containerEl, "div", "orbit-comments-structure-sink");
     this.sink.tabIndex = -1; this.sink.setAttribute("role", "application");
     this.sink.setAttribute("aria-roledescription", t("Structure selection"));
-    this.sink.setAttribute("aria-label", t("Select a structure to comment on. Arrow keys move between structures, Shift with an arrow takes the next one too, Enter comments, Escape leaves."));
+    this.sink.setAttribute("aria-label", t("Select structures to comment on. Arrow keys move, Shift with an arrow adds the next structure, Left selects the enclosing structure, Right the first one inside, Enter comments, Tab reaches the comment button, Escape leaves."));
     this.status = node(this.sink, "div", "orbit-comments-structure-status"); this.status.setAttribute("role", "status"); this.status.setAttribute("aria-live", "polite");
     this.doc.body.classList.add("orbit-comments-structure-mode");
     this.listen(this.win, "keydown", event => this.key(event), true);
-    this.listen(view.containerEl, "pointermove", event => this.hover(event), { passive: true });
-    this.listen(view.containerEl, "click", event => this.click(event), true);
-    this.listen(this.win, "resize", () => this.place(), { passive: true });
-    this.listen(this.doc, "scroll", () => this.place(), { capture: true, passive: true });
-    this.listen(this.sink, "blur", () => { this.win.setTimeout(() => { if (this.alive && !this.sink.contains(this.doc.activeElement) && this.doc.activeElement !== this.sink) this.exit(); }, 0); });
-    this.choose(this.startBlock());
+    for (const type of ["pointerdown", "mousedown"]) this.listen(this.scroller, type, event => this.press(event), true);
+    for (const type of ["click", "dblclick", "auxclick", "contextmenu"]) this.listen(this.scroller, type, event => this.swallow(event), true);
+    this.listen(this.scroller, "pointermove", event => this.moved(event), { passive: true });
+    this.listen(this.scroller, "pointerleave", () => { if (this.hovered && !this.drag) { this.hovered = null; this.schedule(); } }, { passive: true });
+    this.listen(this.win, "resize", () => this.schedule(), { passive: true });
+    const Observer = this.win.ResizeObserver;
+    if (Observer) {
+      this.resizer = new Observer(() => this.guard("resize", () => this.schedule()));
+      this.resizer.observe(this.scroller);
+      const inner = this.reading ? this.scroller.querySelector(".markdown-preview-sizer") : view.editor?.cm?.contentDOM;
+      if (inner) this.resizer.observe(inner);
+    }
+    const Mutations = this.win.MutationObserver;
+    if (this.reading && Mutations) {
+      const sizer = this.scroller.querySelector(".markdown-preview-sizer") || this.scroller;
+      this.mutations = new Mutations(() => this.guard("sections", () => this.schedule()));
+      this.mutations.observe(sizer, { childList: true });
+    }
+    const workspace = plugin.app.workspace;
+    for (const name of ["layout-change", "file-open"]) {
+      const ref = workspace.on(name, () => this.guard(name, () => this.check()));
+      this.listeners.push(() => workspace.offref(ref));
+    }
+    const start = this.startBlock();
+    if (start) this.select(start, start, { reveal: false });
     this.sink.focus({ preventScroll: true });
   }
-  listen(target, type, callback, options) { target.addEventListener(type, callback, options); this.listeners.push(() => target.removeEventListener(type, callback, options)); }
+  listen(target, type, callback, options) {
+    const guarded = event => this.guard(type, () => callback(event));
+    target.addEventListener(type, guarded, options); this.listeners.push(() => target.removeEventListener(type, guarded, options));
+  }
+  guard(phase, run) {
+    if (!this.alive) return undefined;
+    try { return run(); } catch (error) { this.fail(error, phase); return undefined; }
+  }
+  fail(error, phase) {
+    try { reportUncaught(this.win, error, "comments.structure-mode-failed", { phase: String(phase || "") }); } catch {}
+    this.exit();
+  }
+  useText(raw, snapshot = this.snapshot) {
+    this.raw = raw; this.snapshot = snapshot; this.text = normalized(raw);
+    this.shift = !this.reading && raw.startsWith(BOM) ? 1 : 0;
+    this.parsed = structures().parseStructure(this.text);
+  }
+  toolbar() { try { return this.plugin.toolbar(this.doc); } catch { return null; } }
   startBlock() {
     if (!this.reading) {
       const editor = this.view.editor, cursor = editor?.getCursor?.("from"), offset = cursor ? editor.posToOffset(cursor) - this.shift : 0;
-      return structures().blockAt(this.parsed, Math.max(0, offset)) || this.blocks[0];
+      return pick.hitBlock(this.parsed, Math.max(0, offset)) || pick.stepBlock(this.parsed, null, 1);
     }
-    const top = this.view.previewMode?.containerEl?.getBoundingClientRect?.().top ?? 0;
-    for (const block of this.blocks) { const rect = this.rectOf(block); if (rect && rect.bottom > top + 8) return block; }
-    return this.blocks[0];
+    const top = this.scroller.getBoundingClientRect().top;
+    for (const entry of this.sections()) {
+      const rect = entry.el.getBoundingClientRect();
+      if (rect.bottom > top + 8) { const block = pick.hitLine(this.parsed, entry.info.lineStart); if (block) return block; }
+    }
+    return pick.stepBlock(this.parsed, null, 1);
   }
-  siblings(block) { return (block.parent ? block.parent.children : this.parsed.root.children).filter(item => item.kind !== "frontmatter"); }
-  rectOf(block) {
-    if (!block) return null;
-    const extent = structures().extentOf(block);
+  sections() {
+    const entries = [...(this.plugin.readingSections?.get(this.path) || [])].filter(entry => entry.el?.isConnected && this.scroller.contains(entry.el));
+    return entries.sort((a, b) => a.info.lineStart - b.info.lineStart);
+  }
+  check() {
+    if (!this.alive) return;
+    const mode = this.view.getMode?.() === "preview";
+    if (!this.view.containerEl.isConnected || this.view.file !== this.file || mode !== this.reading || !this.scroller.isConnected) { this.exit(); return; }
+    this.schedule();
+  }
+  inside(event) {
+    const target = event.target;
+    if (!target || !this.scroller.contains(target) || target.closest?.(FOREIGN)) return false;
+    if (target === this.scroller && Number.isFinite(event.offsetX) && event.offsetX >= this.scroller.clientWidth) return false;
+    return true;
+  }
+  blockAt(event) {
+    if (!this.reading) {
+      const cm = this.view.editor?.cm;
+      if (!cm?.posAtCoords) return null;
+      const content = cm.contentDOM.getBoundingClientRect();
+      if (event.clientY < content.top || event.clientY > content.bottom) return null;
+      const pos = cm.posAtCoords({ x: event.clientX, y: event.clientY }, false);
+      return Number.isInteger(pos) ? pick.hitBlock(this.parsed, Math.max(0, pos - this.shift)) : null;
+    }
+    const target = event.target, entry = this.sections().find(item => item.el.contains(target));
+    if (!entry) return null;
+    const li = target.closest?.("li");
+    if (li && entry.el.contains(li)) {
+      const items = this.parsed.blocks.filter(block => block.kind === "item" && block.line >= entry.info.lineStart && block.endLine <= entry.info.lineEnd);
+      const found = items[[...entry.el.querySelectorAll("li")].indexOf(li)];
+      if (found) return found;
+    }
+    return pick.hitLine(this.parsed, entry.info.lineStart);
+  }
+  swallow(event) {
+    if (!this.alive || this.composing || !this.inside(event)) return;
+    event.preventDefault(); event.stopPropagation();
+    if (event.type === "click" && event.detail >= 2 && this.span && !this.drag) void this.comment();
+  }
+  press(event) {
+    if (!this.alive || this.composing || !this.inside(event)) return;
+    event.preventDefault(); event.stopPropagation();
+    if (event.type !== "pointerdown" || event.button !== 0) return;
+    this.focusSink();
+    const block = this.blockAt(event);
+    if (!block) return;
+    const extend = Boolean(this.span) && (event.shiftKey || event.metaKey || event.ctrlKey);
+    let anchor = block;
+    if (extend) { anchor = this.span.anchor; this.select(anchor, block, { button: false }); }
+    else if (!pick.covers(this.span, block)) this.select(block, block, { button: false });
+    this.drag = { anchor, from: block, last: block, moved: false };
+    const move = next => this.guard("pointermove", () => this.dragged(next)), up = () => this.guard("pointerup", () => this.dropped());
+    this.win.addEventListener("pointermove", move, true); this.win.addEventListener("pointerup", up, true); this.win.addEventListener("pointercancel", up, true);
+    this.drag.release = () => { this.win.removeEventListener("pointermove", move, true); this.win.removeEventListener("pointerup", up, true); this.win.removeEventListener("pointercancel", up, true); };
+    this.doc.body.classList.add("orbit-comments-structure-dragging");
+  }
+  dragged(event) {
+    const drag = this.drag;
+    if (!drag || !this.alive) return;
+    const block = this.blockAt(event);
+    if (!block || block === drag.last) return;
+    drag.last = block;
+    if (block === drag.from && !drag.moved) return;
+    drag.moved = true;
+    this.select(drag.anchor, block, { button: false });
+  }
+  dropped() {
+    const drag = this.drag;
+    if (!drag) return;
+    this.drag = null; drag.release?.();
+    this.doc.body.classList.remove("orbit-comments-structure-dragging");
+    if (this.alive) { this.focusSink(); this.showButton(); }
+  }
+  moved(event) {
+    if (!this.alive || this.composing || this.drag || event.buttons || !this.inside(event)) return;
+    const block = this.blockAt(event);
+    if (!block || block === this.hovered) return;
+    if (this.hovered && !pick.nestedIn(block, this.hovered) && pick.withinRect(this.clientRect(this.drawn.get(this.hover)), event.clientX, event.clientY)) return;
+    this.hovered = block; this.schedule();
+  }
+  focusSink() { if (this.alive && this.doc.activeElement !== this.sink) this.sink.focus({ preventScroll: true }); }
+  select(anchor, focus = anchor, { block = null, reveal = false, button = true } = {}) {
+    if (!anchor || !this.alive) return;
+    this.span = pick.spanOf(anchor, focus, block);
+    this.status.textContent = describeSpan(this.parsed, this.span);
+    this.schedule();
+    if (button) this.showButton();
+    if (reveal) this.reveal();
+  }
+  showButton() {
+    const toolbar = this.toolbar();
+    if (!toolbar) return;
+    if (!this.alive || this.composing || this.drag || !this.span) { toolbar.hide(this); return; }
+    const anchor = () => { if (!this.alive || this.box.hidden || !this.box.isConnected) return null; const rect = this.box.getBoundingClientRect(); return rect.width > 0 && rect.height > 0 ? rect : null; };
+    anchor.ownerDocument = this.doc;
+    toolbar.show({ source: this, path: this.path, anchor, title: this.status.textContent, activate: () => this.comment(), extra: { label: "Leave structure selection", icon: "x", alone: true, activate: () => this.exit() } });
+  }
+  reveal() {
+    const span = this.span;
+    if (!span) return;
+    let vertical = null;
+    try { vertical = this.verticalOf(span); } catch { vertical = null; }
+    const top = this.scroller.scrollTop, bottom = top + this.scroller.clientHeight;
+    if (vertical && vertical.top >= top + EDGE && vertical.bottom <= bottom - 2 * LABEL_GAP) return;
+    if (!this.reading) { try { this.view.editor.scrollIntoView({ from: { line: span.line, ch: 0 }, to: { line: span.endLine, ch: 0 } }, true); } catch {} }
+    else { try { this.view.previewMode?.applyScroll?.(span.line); } catch {} }
+    this.schedule();
+  }
+  schedule() {
+    if (this.frame !== null || !this.alive) return;
+    this.frame = nextFrame(this.win, () => { this.frame = null; this.guard("place", () => this.place()); });
+  }
+  syncSnapshot() {
+    if (!this.reading) return true;
+    const next = this.plugin.sourceSnapshots?.get(this.path);
+    if (!next || next === this.snapshot) return true;
+    if (next.file !== this.file) return false;
+    const before = this.span ? this.text.slice(this.span.from, this.span.to) : "";
+    const changed = normalized(next.text) !== this.text;
+    this.useText(next.text, next);
+    if (!changed || !this.span) return true;
+    const at = before ? this.text.indexOf(before) : -1, unique = at >= 0 && this.text.indexOf(before, at + 1) < 0;
+    const span = unique ? pick.remapSpan(this.parsed, at, at + before.length) : null;
+    this.span = span; this.hovered = null;
+    if (!span) this.toolbar()?.hide(this);
+    return true;
+  }
+  editorUpdate(cm, update) { this.guard("update", () => this.applyUpdate(cm, update)); }
+  applyUpdate(cm, update) {
+    if (!this.alive || this.reading || cm !== this.view.editor?.cm) return;
+    if (update.docChanged) {
+      const span = this.span, shift = this.shift, raw = cm.state.doc.toString();
+      const from = span ? update.changes.mapPos(span.from + shift, 1) : 0, to = span ? update.changes.mapPos(span.to + shift, -1) : 0;
+      this.useText(raw);
+      this.hovered = null;
+      if (span) {
+        const next = pick.remapSpan(this.parsed, Math.max(0, from - this.shift), Math.max(0, to - this.shift));
+        this.span = next;
+        if (next) this.status.textContent = describeSpan(this.parsed, next);
+        else this.toolbar()?.hide(this);
+      }
+    }
+    if (update.docChanged || update.geometryChanged || update.heightChanged || update.viewportChanged) this.schedule();
+  }
+  column() {
+    const scroller = this.scroller, box = scroller.getBoundingClientRect(), x = value => value - box.left + scroller.scrollLeft;
+    const min = scroller.scrollLeft + EDGE, max = scroller.scrollLeft + scroller.clientWidth - EDGE;
+    const target = this.reading ? scroller.querySelector(".markdown-preview-sizer") || scroller : this.view.editor.cm.contentDOM;
+    const rect = target.getBoundingClientRect();
+    let padLeft = 0, padRight = 0;
+    try { const style = this.win.getComputedStyle(target); padLeft = parseFloat(style.paddingLeft) || 0; padRight = parseFloat(style.paddingRight) || 0; } catch {}
+    let floor = min;
+    if (!this.reading) {
+      const gutters = this.view.editor.cm.dom.querySelector?.(".cm-gutters"), rectOfGutters = gutters?.getBoundingClientRect?.();
+      if (rectOfGutters && rectOfGutters.width > 0) floor = Math.max(floor, x(rectOfGutters.right) + EDGE);
+    }
+    return { left: x(rect.left) + padLeft, right: x(rect.right) - padRight, min: floor, max };
+  }
+  verticalOf(span) {
+    if (!span) return null;
+    const scroller = this.scroller, box = scroller.getBoundingClientRect();
     if (!this.reading) {
       const cm = this.view.editor?.cm, doc = cm?.state?.doc;
       if (!doc) return null;
-      const first = doc.line(Math.min(doc.lines, extent.line + 1)), last = doc.line(Math.min(doc.lines, extent.endLine + 1)), box = cm.contentDOM.getBoundingClientRect();
-      return { left: box.left, right: box.right, top: cm.documentTop + cm.lineBlockAt(first.from).top, bottom: cm.documentTop + cm.lineBlockAt(last.to).bottom };
+      const from = Math.min(doc.length, span.from + this.shift), to = Math.min(doc.length, Math.max(span.from, span.to) + this.shift);
+      const offset = cm.documentTop - box.top + scroller.scrollTop, first = cm.lineBlockAt(from), last = cm.lineBlockAt(to);
+      return { top: first.top + offset, bottom: last.bottom + offset };
     }
-    const entries = [...(this.plugin.readingSections?.get(this.path) || [])].filter(entry => entry.el?.isConnected && this.view.containerEl.contains(entry.el) && entry.info.lineEnd >= extent.line && entry.info.lineStart <= extent.endLine);
-    if (!entries.length) return null;
-    let targets = entries.map(entry => entry.el);
-    if ((block.kind === "item" || (block.kind === "list" && block.parent)) && entries.length === 1) {
-      const section = entries[0], selector = block.kind === "item" ? "li" : "ul, ol";
-      const peers = this.blocks.filter(item => item.kind === block.kind && item.line >= section.info.lineStart && item.endLine <= section.info.lineEnd), nodes = section.el.querySelectorAll(selector);
-      const index = peers.indexOf(block) + (block.kind === "list" ? 1 : 0);
-      if (nodes[index]) targets = [nodes[index]];
-    }
-    const inner = entries.length === 1 && targets[0] === entries[0].el ? this.innerRects(entries[0], extent) : null;
-    const rects = (inner || targets.map(el => el.getBoundingClientRect())).filter(rect => rect.width || rect.height);
+    const rects = this.readingRects(span);
     if (!rects.length) return null;
-    return { left: Math.min(...rects.map(rect => rect.left)), right: Math.max(...rects.map(rect => rect.right)), top: Math.min(...rects.map(rect => rect.top)), bottom: Math.max(...rects.map(rect => rect.bottom)) };
+    return { top: Math.min(...rects.map(rect => rect.top)) - box.top + scroller.scrollTop, bottom: Math.max(...rects.map(rect => rect.bottom)) - box.top + scroller.scrollTop };
+  }
+  readingRects(span) {
+    const out = [];
+    for (const entry of this.sections()) {
+      const { lineStart, lineEnd } = entry.info;
+      if (lineEnd < span.line || lineStart > span.endLine) continue;
+      if (lineStart >= span.line && lineEnd <= span.endLine) { out.push(entry.el.getBoundingClientRect()); continue; }
+      const items = this.parsed.blocks.filter(block => block.kind === "item" && block.line >= lineStart && block.endLine <= lineEnd);
+      const chosen = items.filter(block => block.line >= span.line && block.endLine <= span.endLine);
+      if (chosen.length) {
+        const nodes = [...entry.el.querySelectorAll("li")], rects = chosen.map(block => nodes[items.indexOf(block)]?.getBoundingClientRect()).filter(Boolean);
+        if (rects.length) { out.push(...rects); continue; }
+      }
+      out.push(...(this.innerRects(entry, span) || [entry.el.getBoundingClientRect()]));
+    }
+    return out.filter(rect => rect.width > 0 || rect.height > 0);
   }
   innerRects(entry, extent) {
     const snapshot = this.snapshot;
@@ -20657,138 +21394,123 @@ class StructureMode {
       return rects.length ? rects : null;
     } catch { return null; }
   }
-  blockAtPoint(x, y) {
-    if (!this.reading) {
-      const cm = this.view.editor?.cm, pos = cm?.posAtCoords?.({ x, y });
-      return Number.isInteger(pos) ? structures().blockAt(this.parsed, Math.max(0, pos - this.shift)) : null;
-    }
-    let found = null, area = Infinity;
-    for (const block of this.blocks) {
-      const rect = this.rectOf(block);
-      if (!rect || x < rect.left - 4 || x > rect.right + 4 || y < rect.top || y > rect.bottom) continue;
-      const size = (rect.right - rect.left) * (rect.bottom - rect.top);
-      if (size <= area) { found = block; area = size; }
-    }
-    return found;
+  frameOf(span, column) {
+    const vertical = this.verticalOf(span);
+    if (!vertical || !column) return null;
+    const left = Math.max(column.min, column.left - STAND_OFF_X), right = Math.min(column.max, column.right + STAND_OFF_X);
+    if (right - left < 8) return null;
+    return { left, top: vertical.top - STAND_OFF_Y, width: right - left, height: Math.max(8, vertical.bottom - vertical.top + 2 * STAND_OFF_Y) };
   }
-  choose(block, last = null) {
-    if (!block || !this.alive) return;
-    this.current = block; this.last = last && last !== block ? last : null;
-    const text = this.last ? `${describe(block)} \u2026 ${describe(this.last)}` : describe(block);
-    this.tagText = this.last ? t("{count} structures", { count: this.span().length }) : t(BLOCK_LABELS[block.kind] || "Paragraph");
-    this.tagIcon = this.last ? "layers" : BLOCK_ICONS[block.kind] || "pilcrow";
-    this.status.textContent = text;
-    this.place();
-    const rect = this.rectOf(block);
-    if (rect && (rect.top < 0 || rect.bottom > this.win.innerHeight)) this.reveal(block);
+  draw(el, rect) {
+    const key = rect ? [rect.left, rect.top, rect.width, rect.height].map(value => Math.round(value)).join(",") : "";
+    if (this.drawn.get(el)?.key === key) return;
+    this.drawn.set(el, rect ? { key, left: Math.round(rect.left), top: Math.round(rect.top), width: Math.round(rect.width), height: Math.round(rect.height) } : { key });
+    el.hidden = !rect;
+    if (!rect) return;
+    el.style.transform = `translate(${Math.round(rect.left)}px, ${Math.round(rect.top)}px)`;
+    el.style.width = `${Math.round(rect.width)}px`; el.style.height = `${Math.round(rect.height)}px`;
   }
-  span() {
-    if (!this.last) return [this.current];
-    const peers = this.siblings(this.current), from = peers.indexOf(this.current), to = peers.indexOf(this.last);
-    return from < 0 || to < 0 ? [this.current] : peers.slice(Math.min(from, to), Math.max(from, to) + 1);
-  }
-  reveal(block) {
-    const extent = structures().extentOf(block);
-    if (!this.reading) { try { this.view.editor.scrollIntoView({ from: { line: extent.line, ch: 0 }, to: { line: extent.endLine, ch: 0 } }, true); } catch {} }
-    else { try { this.view.previewMode?.applyScroll?.(extent.line); } catch {} }
-    this.place();
+  clientRect(drawn) {
+    if (!drawn || !Number.isFinite(drawn.left)) return null;
+    const box = this.scroller.getBoundingClientRect(), left = drawn.left - this.scroller.scrollLeft + box.left, top = drawn.top - this.scroller.scrollTop + box.top;
+    return { left, top, right: left + drawn.width, bottom: top + drawn.height };
   }
   place() {
-    if (this.frame !== null || !this.alive) return;
-    this.frame = nextFrame(this.win, () => {
-      this.frame = null;
-      const blocks = this.span(), rects = blocks.map(block => this.rectOf(block)).filter(Boolean);
-      if (!rects.length) { this.box.hidden = true; this.label.hidden = true; return; }
-      const rect = { left: Math.min(...rects.map(item => item.left)), right: Math.max(...rects.map(item => item.right)), top: Math.min(...rects.map(item => item.top)), bottom: Math.max(...rects.map(item => item.bottom)) };
-      this.box.hidden = false;
-      this.box.style.transform = `translate(${Math.round(rect.left - 6)}px, ${Math.round(rect.top - 4)}px)`;
-      this.box.style.width = `${Math.round(rect.right - rect.left + 12)}px`; this.box.style.height = `${Math.round(rect.bottom - rect.top + 8)}px`;
-      this.placeLabel(rect);
-    });
+    if (!this.alive) return;
+    if (!this.view.containerEl.isConnected || this.view.file !== this.file || !this.scroller.isConnected || !this.syncSnapshot()) { this.exit(); return; }
+    const column = this.span || this.hovered ? this.column() : null;
+    const frame = this.span ? this.frameOf(this.span, column) : null;
+    const candidate = this.hovered && !this.composing && !pick.covers(this.span, this.hovered) ? this.frameOf(pick.spanOf(this.hovered), column) : null;
+    this.draw(this.box, frame); this.draw(this.hover, candidate);
+    this.placeLabel(frame, column);
+    if (this.span && !this.composing && !this.drag) this.toolbar()?.schedulePlace?.();
   }
   drawTag(compact) {
-    const key = JSON.stringify([this.tagText, this.tagIcon, compact]);
+    const span = this.span, single = span ? pick.exactBlock(this.parsed, span) : null;
+    const text = single ? t(BLOCK_LABELS[single.kind] || "Paragraph") : t("{count} structures", { count: Math.max(2, pick.spanBlocks(this.parsed, span).length) });
+    const icon = single ? BLOCK_ICONS[single.kind] || "pilcrow" : "layers", key = JSON.stringify([text, icon, compact]);
     if (this.tag && key === this.tagKey) return this.tag;
     this.tag?.remove();
-    this.tag = chip(this.label, { text: compact ? "" : this.tagText, icon: this.tagIcon, tone: "accent", size: "s", title: this.tagText });
-    this.tagKey = key;
+    this.tag = chip(this.label, { text: compact ? "" : text, icon, tone: "accent", size: "s", title: text });
+    this.tagKey = key; this.labelWidth = 0;
     return this.tag;
   }
-  columnOf() {
-    const view = this.view, root = view.contentEl || view.containerEl, frame = root.getBoundingClientRect();
-    let left = frame.left, right = frame.right, column = null;
-    if (this.reading) column = view.containerEl.querySelector(".markdown-preview-view .markdown-preview-sizer");
-    else {
-      const cm = view.editor?.cm;
-      column = cm?.contentDOM || null;
-      const gutters = cm?.dom?.querySelector?.(".cm-gutters");
-      const rect = gutters?.getBoundingClientRect?.();
-      if (rect && rect.width > 0) left = Math.max(left, rect.right);
-      const scroller = cm?.scrollDOM;
-      if (scroller) right -= Math.max(0, scroller.offsetWidth - scroller.clientWidth);
+  placeLabel(frame, column) {
+    if (!frame || !column) { if (!this.label.hidden) this.label.hidden = true; this.drawn.delete(this.label); return; }
+    if (this.label.hidden) this.label.hidden = false;
+    const sizeKey = JSON.stringify([this.status.textContent, this.span?.from, this.span?.to]);
+    if (this.sizes?.key !== sizeKey) {
+      this.drawTag(false); const full = this.label.offsetWidth || 0;
+      this.drawTag(true); const compact = this.label.offsetWidth || 0;
+      this.sizes = { key: sizeKey, full, compact };
     }
-    const box = column?.getBoundingClientRect?.();
-    return { left, right, textLeft: box ? box.left : left, textRight: box ? box.right : right, top: frame.top, bottom: frame.bottom };
-  }
-  placeLabel(rect) {
-    const area = this.columnOf();
-    const spot = compact => {
-      const tag = this.drawTag(compact), width = tag.offsetWidth, height = tag.offsetHeight, gap = compact ? 2 : 6;
-      const x = area.textLeft - area.left >= width + 2 * gap ? area.textLeft - gap - width : area.right - area.textRight >= width + 2 * gap ? area.textRight + gap : null;
-      return x === null ? null : { x, height };
-    };
-    const place = spot(false) || spot(true);
-    this.label.hidden = !place;
-    if (!place) return;
-    const top = Math.max(Math.min(rect.top, rect.bottom - place.height), Math.min(area.top + 6, rect.bottom - place.height));
-    this.label.style.transform = `translate(${Math.round(place.x)}px, ${Math.round(top)}px)`;
-  }
-  hover(event) { const block = this.blockAtPoint(event.clientX, event.clientY); if (block && block !== this.current) this.choose(block); }
-  click(event) {
-    if (!this.alive || event.target?.closest?.(".orbit-comments-margin, .orbit-comments-popover")) return;
-    event.preventDefault(); event.stopPropagation();
-    const block = this.blockAtPoint(event.clientX, event.clientY);
-    if (block) { this.choose(block); if (event.detail >= 2) this.comment(); }
-    this.sink.focus({ preventScroll: true });
+    const spot = width => { const left = frame.left - LABEL_GAP - width, right = frame.left + frame.width + LABEL_GAP; return width && left >= column.min ? left : width && right + width <= column.max ? right : null; };
+    let x = spot(this.sizes.full), compact = false;
+    if (x === null) { x = spot(this.sizes.compact); compact = true; }
+    if (x === null) { this.label.hidden = true; this.drawn.delete(this.label); return; }
+    this.drawTag(compact);
+    const key = `${Math.round(x)},${Math.round(frame.top)}`;
+    if (this.drawn.get(this.label)?.key === key) return;
+    this.drawn.set(this.label, { key });
+    this.label.style.transform = `translate(${Math.round(x)}px, ${Math.round(frame.top)}px)`;
   }
   key(event) {
-    if (!this.alive || !KEYS.has(event.key) || event.isComposing) { if (this.alive && event.key === "Tab") this.exit(); return; }
+    if (!this.alive || event.isComposing) return;
+    const active = this.doc.activeElement, mine = active === this.sink, onButton = Boolean(active?.closest?.(".orbit-comment-selection"));
+    if (event.key === "Escape" && !this.composing && (mine || onButton)) { event.preventDefault(); event.stopPropagation(); this.exit(); return; }
+    if (!mine || this.composing) return;
+    if (event.key === "Tab" && !event.shiftKey && this.span) {
+      const control = this.toolbar()?.control;
+      if (control && !control.hidden) { event.preventDefault(); event.stopPropagation(); control.focus(); }
+      return;
+    }
+    if (!KEYS.has(event.key)) return;
     event.preventDefault(); event.stopPropagation();
-    const current = this.current, peers = this.siblings(this.last || current), at = peers.indexOf(this.last || current);
-    if (event.key === "Escape") return this.exit();
-    if (event.key === "Enter") return this.comment();
-    if (event.key === "Home") return this.choose(this.blocks[0]);
-    if (event.key === "End") return this.choose(this.blocks[this.blocks.length - 1]);
-    if (event.key === "ArrowLeft") return this.choose(current.parent || current);
-    if (event.key === "ArrowRight") return this.choose(current.children?.find(child => child.kind !== "frontmatter") || current);
-    const next = peers[at + (event.key === "ArrowDown" ? 1 : -1)];
+    const span = this.span, focus = span?.focus || null;
+    if (event.key === "Enter") { if (span) void this.comment(); return; }
+    if (event.key === "Home") { const first = pick.stepBlock(this.parsed, null, 1); return this.select(first, first, { reveal: true }); }
+    if (event.key === "End") { const last = pick.stepBlock(this.parsed, null, -1); return this.select(last, last, { reveal: true }); }
+    if (event.key === "ArrowLeft") { const grown = pick.growSpan(this.parsed, span); if (grown) this.select(grown.anchor, grown.focus, { block: grown.block, reveal: true }); return; }
+    if (event.key === "ArrowRight") { const inner = pick.shrinkSpan(this.parsed, span); if (inner) this.select(inner.anchor, inner.focus, { reveal: true }); return; }
+    const next = pick.stepBlock(this.parsed, focus, event.key === "ArrowDown" ? 1 : -1);
     if (!next) return;
-    if (event.shiftKey) this.choose(current, next);
-    else this.choose(next);
+    if (event.shiftKey && span) this.select(span.anchor, next, { reveal: true });
+    else this.select(next, next, { reveal: true });
   }
-  comment() {
-    const blocks = this.span(), first = structures().extentOf(blocks[0]), last = structures().extentOf(blocks[blocks.length - 1]);
-    const from = Math.min(first.from, last.from), to = Math.max(first.to, last.to), mode = blocks.length === 1 ? "structure" : "text";
-    const rect = this.rectOf(blocks[0]), anchor = () => rect;
+  async comment() {
+    if (!this.alive || !this.span || this.composing) return false;
+    const span = this.span, single = pick.exactBlock(this.parsed, span), mode = single ? "structure" : "text";
+    const anchor = () => { if (!this.alive || this.box.hidden || !this.box.isConnected) return null; const rect = this.box.getBoundingClientRect(); return rect.width > 0 && rect.height > 0 ? rect : null; };
     anchor.ownerDocument = this.doc;
-    const plugin = this.plugin, view = this.view, path = this.path, snapshot = this.snapshot, raw = this.raw, file = this.file, element = this.reading ? [...(plugin.readingSections?.get(path) || [])].find(entry => entry.info.lineStart <= first.line && entry.info.lineEnd >= first.line)?.el || null : null;
-    this.exit();
-    return plugin.run(() => this.reading ? plugin.captureReading(path, snapshot, from, to, anchor, element, mode) : plugin.captureOffsets(view, raw, from, to, anchor, { file, path }, mode));
+    const plugin = this.plugin, view = this.view, path = this.path, snapshot = this.snapshot, raw = this.raw, file = this.file;
+    const element = this.reading ? this.sections().find(entry => entry.info.lineStart <= span.line && entry.info.lineEnd >= span.line)?.el || null : null;
+    this.composing = true; this.hovered = null; this.toolbar()?.hide(this); this.schedule();
+    const onEnd = () => this.exit();
+    const ok = await plugin.run(() => this.reading ? plugin.captureReading(path, snapshot, span.from, span.to, anchor, element, mode, { onEnd })
+      : plugin.captureOffsets(view, raw, span.from, span.to, anchor, { file, path }, mode, { onEnd }));
+    if (!ok && this.alive) { this.composing = false; this.focusSink(); this.showButton(); this.schedule(); }
+    return ok;
   }
   exit() {
     if (!this.alive) return;
     this.alive = false;
     if (typeof this.frame === "function") this.frame();
-    for (const off of this.listeners) off();
+    this.frame = null;
+    if (this.drag) { try { this.drag.release?.(); } catch {} this.drag = null; }
+    for (const off of this.listeners) { try { off(); } catch {} }
     this.listeners.length = 0;
-    this.box.remove(); this.label.remove(); this.sink.remove();
-    this.doc.body.classList.remove("orbit-comments-structure-mode");
+    try { this.resizer?.disconnect(); this.mutations?.disconnect(); } catch {}
+    const focused = Boolean(this.sink) && this.doc.activeElement === this.sink;
+    try { this.toolbar()?.hide(this); } catch {}
+    for (const el of [this.layer, this.label, this.sink]) { try { el?.remove(); } catch {} }
+    try { if (this.hostClasses) this.scroller.classList.remove(...this.hostClasses); } catch {}
+    try { this.doc.body.classList.remove("orbit-comments-structure-mode", "orbit-comments-structure-dragging"); } catch {}
     try { this.onExit(this); } catch {}
-    if (!this.reading) { try { this.view.editor?.focus?.(); } catch {} }
+    if (focused && !this.reading) { try { this.view.editor?.focus?.(); } catch {} }
   }
 }
 
-module.exports = { StructureMode, describe };
+module.exports = { StructureMode, describe, describeSpan };
 
 },
 "orbit-core/comments/reading-selection.js": (module, exports) => {
@@ -22082,6 +22804,135 @@ function validateRange(value) {
 module.exports = { KINDS, MAX_HEADINGS, MAX_TITLE, SIGNATURE_SIZE, QUOTE_MAX, END_TEXT, MAX_OFFSET, AUTHORSHIP_FIELDS, PLACEMENT_FIELDS, ORIGIN_STATES, MODES, validateOrigin, validateRange };
 
 },
+"orbit-core/comments/structure-pick.js": (module, exports) => {
+"use strict";
+
+const { extentOf } = __orbitUse("orbit-core/collab/structure.js");
+
+const BASIC_KINDS = Object.freeze(["paragraph", "heading", "item", "code", "math", "table", "callout", "quote", "embed", "footnote", "html", "rule", "comment"]);
+const BASIC = new Set(BASIC_KINDS);
+const OPAQUE = new Set(["code", "math", "html", "comment"]);
+const HOVER_SLACK_PX = 6;
+
+function lineAt(structure, offset) {
+  const starts = structure.starts;
+  let low = 0, high = starts.length - 1;
+  while (low < high) { const middle = (low + high + 1) >> 1; if (starts[middle] <= offset) low = middle; else high = middle - 1; }
+  return low;
+}
+
+function basicBlocks(structure) { return (structure?.blocks || []).filter(block => BASIC.has(block.kind)); }
+
+function blockOnLine(structure, line) {
+  const text = structure.lines[line];
+  if (text === undefined) return null;
+  let found = null;
+  for (const block of structure.blocks) {
+    if (block.line > line) break;
+    if (BASIC.has(block.kind) && line >= block.line && line <= block.endLine) found = block;
+  }
+  if (!found || text.trim() || OPAQUE.has(found.kind)) return found;
+  return null;
+}
+
+function hitBlock(structure, offset) {
+  if (!structure?.blocks || !Number.isFinite(offset)) return null;
+  return blockOnLine(structure, lineAt(structure, Math.max(0, Math.min(Math.trunc(offset), structure.text.length))));
+}
+
+function hitLine(structure, line) {
+  if (!structure?.blocks || !Number.isInteger(line) || line < 0 || line >= structure.lines.length) return null;
+  return blockOnLine(structure, line);
+}
+
+function spanOf(anchor, focus = anchor, block = null) {
+  if (!anchor) return null;
+  const end = focus || anchor, a = extentOf(anchor), b = extentOf(end);
+  return Object.freeze({ anchor, focus: end, block: block || (anchor === end ? anchor : null), from: Math.min(a.from, b.from), to: Math.max(a.to, b.to), line: Math.min(a.line, b.line), endLine: Math.max(a.endLine, b.endLine) });
+}
+
+function nestedIn(inner, outer) {
+  if (!inner || !outer || inner === outer) return false;
+  const a = extentOf(inner), b = extentOf(outer);
+  return a.from >= b.from && a.to <= b.to && (a.from > b.from || a.to < b.to);
+}
+
+function covers(span, block) {
+  if (!span || !block) return false;
+  const extent = extentOf(block);
+  return extent.from >= span.from && extent.to <= span.to;
+}
+
+function exactBlock(structure, span) {
+  if (!span) return null;
+  if (span.block) return span.block;
+  for (const block of structure?.blocks || []) {
+    if (block.kind === "frontmatter") continue;
+    const extent = extentOf(block);
+    if (extent.from === span.from && extent.to === span.to) return block;
+  }
+  return null;
+}
+
+function spanBlocks(structure, span) {
+  if (!span) return [];
+  const taken = [];
+  for (const block of basicBlocks(structure)) {
+    const extent = extentOf(block), own = block.kind === "heading" ? { from: block.from, to: block.to } : extent;
+    if (own.from < span.from || own.to > span.to) continue;
+    const last = taken[taken.length - 1];
+    if (last && extentOf(last).from <= own.from && own.to <= extentOf(last).to) continue;
+    taken.push(block);
+  }
+  return taken;
+}
+
+function growSpan(structure, span) {
+  if (!span) return null;
+  let best = null, size = Infinity;
+  for (const block of structure?.blocks || []) {
+    if (block.kind === "frontmatter") continue;
+    const extent = extentOf(block);
+    if (extent.from > span.from || extent.to < span.to || (extent.from === span.from && extent.to === span.to)) continue;
+    const length = extent.to - extent.from;
+    if (length <= size) { best = block; size = length; }
+  }
+  return best ? spanOf(best, best, best) : null;
+}
+
+function shrinkSpan(structure, span) {
+  if (!span) return null;
+  const inside = basicBlocks(structure).filter(block => covers(span, block) && block !== span.block && block !== span.anchor);
+  const first = inside[0] || null;
+  return first ? spanOf(first) : null;
+}
+
+function stepBlock(structure, block, direction) {
+  const list = basicBlocks(structure);
+  if (!list.length) return null;
+  if (!block) return direction < 0 ? list[list.length - 1] : list[0];
+  const index = list.indexOf(block);
+  if (index >= 0) return list[index + (direction < 0 ? -1 : 1)] || null;
+  const extent = extentOf(block);
+  if (direction < 0) { for (let at = list.length - 1; at >= 0; at--) if (list[at].from < extent.from) return list[at]; return null; }
+  return list.find(item => item.from >= extent.to) || null;
+}
+
+function withinRect(rect, x, y, slack = HOVER_SLACK_PX) {
+  return Boolean(rect) && x >= rect.left - slack && x <= rect.right + slack && y >= rect.top - slack && y <= rect.bottom + slack;
+}
+
+function remapSpan(structure, from, to) {
+  if (!structure?.blocks || !Number.isFinite(from) || !Number.isFinite(to)) return null;
+  const first = hitBlock(structure, from) || basicBlocks(structure).find(block => block.from >= from && block.from < Math.max(from + 1, to));
+  if (!first) return null;
+  const last = hitBlock(structure, Math.max(from, to - 1)) || first;
+  return spanOf(first, extentOf(last).from >= extentOf(first).from ? last : first);
+}
+
+module.exports = { BASIC_KINDS, HOVER_SLACK_PX, lineAt, basicBlocks, hitBlock, hitLine, spanOf, nestedIn, covers, exactBlock, spanBlocks, growSpan, shrinkSpan, stepBlock, withinRect, remapSpan };
+
+},
 "orbit-core/comments/block-labels.js": (module, exports) => {
 "use strict";
 
@@ -22092,6 +22943,59 @@ const BLOCK_ICONS = Object.freeze({ paragraph: "pilcrow", list: "list", item: "l
   footnote: "footprints", html: "code", rule: "minus", comment: "eye-off", frontmatter: "list" });
 
 module.exports = { BLOCK_LABELS, BLOCK_ICONS };
+
+},
+"orbit-core/comments/quote-text.js": (module, exports) => {
+"use strict";
+
+const { quoteMarkdown, normalize } = __orbitUse("orbit-core/collab/excerpt.js");
+
+const FOLDED_QUOTE_CHARS = 4000, FULL_QUOTE_CHARS = 200000, CUT_MARK = "\n\u2026\n";
+
+function sameQuote(slice, quote) {
+  if (typeof slice !== "string" || typeof quote !== "string" || !quote) return false;
+  if (slice === quote) return true;
+  const cut = quote.indexOf(CUT_MARK);
+  if (cut <= 0) return false;
+  const head = quote.slice(0, cut), tail = quote.slice(cut + CUT_MARK.length);
+  return slice.length >= head.length + tail.length && slice.startsWith(head) && slice.endsWith(tail);
+}
+
+function markdownOf(text, from, to) {
+  const full = quoteMarkdown(text, from, to, { maxChars: FULL_QUOTE_CHARS });
+  if (full.length <= FOLDED_QUOTE_CHARS) return { markdown: full, full: "" };
+  return { markdown: quoteMarkdown(text, from, to, { maxChars: FOLDED_QUOTE_CHARS }), full };
+}
+
+function threadQuote(anchor, noteText = null) {
+  const shown = anchor?.quote || anchor?.original || "";
+  if (!anchor || anchor.mode === "document" || !shown) return { markdown: "", full: "", source: "none" };
+  const { from, to } = anchor;
+  const text = typeof noteText === "string" ? normalize(noteText) : null;
+  if (text !== null && anchor.quote && Number.isInteger(from) && Number.isInteger(to) && from >= 0 && to > from && to <= text.length && sameQuote(text.slice(from, to), anchor.quote)) {
+    const found = markdownOf(text, from, to);
+    if (found.markdown.trim()) return { ...found, source: "note" };
+  }
+  const found = markdownOf(shown, 0, shown.length);
+  return { markdown: found.markdown.trim() ? found.markdown : shown, full: found.full, source: anchor.quote ? "quote" : "original" };
+}
+
+function anchorQuote(anchor, snapshot = null, location = null) {
+  if (anchor?.kind !== "range" || typeof anchor.quote !== "string" || !anchor.quote) return { markdown: "", full: "", source: "none" };
+  const text = typeof snapshot?.text === "string" ? normalize(snapshot.text) : null, inside = (from, to) => Number.isInteger(from) && Number.isInteger(to) && from >= 0 && to > from && to <= text.length;
+  if (text !== null && location?.status === "attached" && snapshot.hash && snapshot.hash === location.documentHash && inside(location.from, location.to)) {
+    const found = markdownOf(text, location.from, location.to);
+    if (found.markdown.trim()) return { ...found, source: "note" };
+  }
+  if (text !== null && snapshot.hash === anchor.documentHash && inside(anchor.from, anchor.to) && sameQuote(text.slice(anchor.from, anchor.to), anchor.quote)) {
+    const found = markdownOf(text, anchor.from, anchor.to);
+    if (found.markdown.trim()) return { ...found, source: "note" };
+  }
+  const found = markdownOf(anchor.quote, 0, anchor.quote.length);
+  return { markdown: found.markdown.trim() ? found.markdown : anchor.quote, full: found.full, source: "quote" };
+}
+
+module.exports = { FOLDED_QUOTE_CHARS, FULL_QUOTE_CHARS, sameQuote, threadQuote, anchorQuote };
 
 },
 "orbit-core/comments/comment-selection.js": (module, exports) => {
@@ -22108,10 +23012,10 @@ class SelectionToolbar {
     this.label = doc.createElement("span"); this.label.className = "orbit-ui-btn-label"; this.label.textContent = t("Comment on selection"); this.control.appendChild(this.label);
     this.control.setAttribute("aria-label", t("Comment on selection (Mod+Shift+M)")); doc.body.appendChild(this.control);
     this.extra = doc.createElement("button"); this.extra.type = "button"; this.extra.className = "orbit-ui-btn orbit-comment-selection is-extra"; this.extra.hidden = true;
-    const extraGlyph = doc.createElement("span"); extraGlyph.className = "orbit-comment-selection-icon"; this.extra.appendChild(extraGlyph); icon(extraGlyph, "text-cursor-input");
+    const extraGlyph = this.extraGlyph = doc.createElement("span"); extraGlyph.className = "orbit-comment-selection-icon"; this.extra.appendChild(extraGlyph); icon(extraGlyph, "text-cursor-input"); this.extraIcon = "text-cursor-input";
     this.extraLabel = doc.createElement("span"); this.extraLabel.className = "orbit-ui-btn-label"; this.extra.appendChild(this.extraLabel); doc.body.appendChild(this.extra);
     for (const type of ["pointerdown", "mousedown"]) this.extra.addEventListener(type, event => event.preventDefault());
-    this.extra.addEventListener("click", () => { const action = this.extraAction; if (!action || !this.snapshot || this.disposed) return; action.activate(); this.activate(); });
+    this.extra.addEventListener("click", () => { const action = this.extraAction; if (!action || !this.snapshot || this.disposed) return; action.activate(); if (!action.alone) this.activate(); });
     this.control.addEventListener("pointerdown", event => event.preventDefault());
     this.control.addEventListener("mousedown", event => event.preventDefault());
     this.control.addEventListener("click", () => this.activate());
@@ -22127,7 +23031,7 @@ class SelectionToolbar {
       this.placeFrame = nextFrame(win, () => { this.placeFrame = null; this.place(); });
     };
     const reposition = () => this.schedulePlace();
-    const menu = () => { cancelPlace(); this.snapshot = null; this.control.hidden = true; this.extra.hidden = true; };
+    const menu = () => { if (this.snapshot?.extra?.alone) return; cancelPlace(); this.snapshot = null; this.control.hidden = true; this.extra.hidden = true; };
     doc.addEventListener?.("scroll", reposition, true); win?.addEventListener("resize", reposition); doc.addEventListener?.("contextmenu", menu, true);
     this.release = () => {
       cancelPlace();
@@ -22141,11 +23045,15 @@ class SelectionToolbar {
     this.snapshot = snapshot; this.control.hidden = false;
     this.label.textContent = t(snapshot.refused ? "Use source mode for exact selection" : this.owner?.selectionLabel?.(snapshot) || "Comment on selection");
     this.control.classList.toggle("is-refused", Boolean(snapshot.refused)); this.control.classList.toggle("mod-primary", !snapshot.refused);
+    if (snapshot.title) this.control.title = snapshot.title; else this.control.removeAttribute("title");
     let extra = null;
-    try { extra = snapshot.refused ? null : this.owner?.selectionExtra?.(snapshot) || null; } catch { extra = null; }
-    this.extraAction = extra; this.extraLabel.textContent = extra ? t(extra.label) : "";
+    try { extra = snapshot.refused ? null : snapshot.extra || this.owner?.selectionExtra?.(snapshot) || null; } catch { extra = null; }
+    this.extraAction = extra; this.extraLabel.textContent = extra && !extra.alone ? t(extra.label) : "";
+    const glyph = extra?.icon || "text-cursor-input";
+    if (glyph !== this.extraIcon) { this.extraGlyph.replaceChildren(); icon(this.extraGlyph, glyph); this.extraIcon = glyph; }
+    this.extra.classList.toggle("is-close", Boolean(extra?.alone));
     this.extra.hidden = !extra;
-    if (extra) this.extra.setAttribute("aria-label", t(extra.label));
+    if (extra) { this.extra.setAttribute("aria-label", t(extra.label)); this.extra.title = t(extra.label); } else this.extra.removeAttribute("title");
     this.schedulePlace();
   }
   place() {
@@ -22193,7 +23101,6 @@ class SelectionToolbar {
   }
 }
 module.exports = { SelectionToolbar };
-
 },
 "orbit-core/comments/popover.js": (module, exports) => {
 "use strict";
@@ -22260,10 +23167,16 @@ class CommentPopover {
       app: this.plugin.app, owner: this.plugin, onClose: () => { if (this.current === current) this.close(); } });
     return current;
   }
-  quote(parent, current, markdown, path, whole = false) {
+  passage(anchor, location = null) {
+    const plugin = this.plugin;
+    return typeof plugin.passageQuote === "function" ? plugin.passageQuote(anchor, location) : { markdown: plugin.passageMarkdown(anchor), full: "", source: "quote" };
+  }
+  quote(parent, current, passage, path, whole = false, missing = "The commented text was changed or removed.") {
     const box = node(parent, "div", `orbit-comments-popover-quote${whole ? " is-document" : ""}`);
-    if (whole || !markdown) { box.textContent = t(whole ? "Whole document" : "The commented text was changed or removed."); return box; }
-    void liveMarkdown(this.plugin.app, current.owner, box, path).update(markdown);
+    const { markdown = "", full = "" } = typeof passage === "string" ? { markdown: passage } : passage || {};
+    if (whole || !markdown) { box.textContent = t(whole ? "Whole document" : missing); return box; }
+    current.quoteView = __orbitUse("orbit-core/comments/quote-fold.js").quoteRenderer(this.plugin.app, current.owner, box, { sourcePath: path });
+    void current.quoteView.update(markdown, full);
     return box;
   }
   compose(capture, anchor) {
@@ -22272,7 +23185,7 @@ class CommentPopover {
     const key = typeof plugin.composeDraftKey === "function" ? plugin.composeDraftKey(capture.anchor) : path;
     const current = this.frame(anchor, "New comment", { capture }, { titled: true });
     const { content, owner } = current;
-    this.quote(content, current, plugin.passageMarkdown(capture.anchor), path, whole);
+    this.quote(content, current, this.passage(capture.anchor), path, whole);
     current.editor = createLiveEditor(plugin.app, content, { owner, value: kept.get(key) || "", placeholder: t("Comment\u2026 (Markdown and math supported)"), sourcePath: path,
       className: "orbit-discussion-live", inputClass: "orbit-discussion-input", previewClass: "orbit-discussion-preview",
       onChange: text => kept.set(key, text), onSubmit: () => { void post(); }, onEscape: () => this.close() });
@@ -22323,11 +23236,12 @@ class CommentPopover {
     const location = api.comments.location(topicId), path = location.path || root.values.anchor.path, whole = root.values.anchor.kind === "document";
     const current = this.frame(anchor, "Discussion", { topicId });
     const { content, owner } = current;
-    const quote = this.quote(content, current, whole ? "" : plugin.passageMarkdown(root.values.anchor), path, whole);
-    if (!whole) {
-      if (location.status === "attached" && location.deleted) quote.textContent = t("The commented text was deleted.");
-      else void Promise.resolve(api.comments.displayQuote?.(topicId)).then(markdown => { if (this.current === current && markdown) { quote.replaceChildren(); void liveMarkdown(plugin.app, owner, quote, path).update(markdown); } }, () => {});
-    }
+    const deleted = !whole && location.status === "attached" && Boolean(location.deleted), passage = whole || deleted ? null : this.passage(root.values.anchor, location);
+    this.quote(content, current, passage, path, whole, deleted ? "The commented text was deleted." : undefined);
+    if (passage && passage.source !== "note") void Promise.resolve(api.comments.displayQuote?.(topicId)).then(markdown => { if (this.current === current && markdown && current.quoteView) void current.quoteView.update(markdown); }, () => {});
+    if (!plugin.app.vault.getAbstractFileByPath?.(path)) node(content, "p", "orbit-comments-note-gone", "The note of this comment no longer exists.").setAttribute("role", "status");
+    const followed = __orbitUse("orbit-core/comments/passage-changes.js").followStatus(location.follow);
+    if (followed) node(content, "p", "orbit-comments-follow-line", followed.detail).setAttribute("role", "status");
     if (!whole) {
       const row = current.rangeRow = node(content, "div", "orbit-comments-popover-range");
       current.rangeText = node(row, "span", "");
@@ -22363,9 +23277,182 @@ class CommentPopover {
     current.probe.remove();
     this.plugin.removeChild(current.owner);
     if (focusInside && current.returnFocus?.isConnected) current.returnFocus.focus?.({ preventScroll: true });
+    if (current.capture) this.plugin.composeEnded?.(current.capture);
   }
 }
 module.exports = { CommentPopover, POPOVER_WIDTH_PX };
+
+},
+"orbit-core/comments/passage-changes.js": (module, exports) => {
+"use strict";
+
+const { wordRanges } = __orbitUse("orbit-core/ui/diff.js");
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+
+const REASONS = Object.freeze({ E1: "Its text was removed.", E2: "Its structure was broken.", E3: "Its note was deleted.", replaced: "It was replaced together with the text around it." });
+
+function followStatus(follow) {
+  if (!follow) return null;
+  if (follow.state === "ended") {
+    const version = String(follow.endedAt || "").slice(0, 8);
+    return { tone: "orange", label: "Following ended", detail: t("Following ended at version {version}. {reason}", { version: version || "?", reason: t(REASONS[follow.rule === "E1" && follow.reason === "replaced" ? "replaced" : follow.rule] || "Its text was removed.") }) };
+  }
+  if (follow.state === "followed" && follow.changed) {
+    const version = String(follow.since || "").slice(0, 8) || "?";
+    return { tone: "yellow", label: "Changed since the comment", detail: follow.widened ? t("The selected text was rewritten, so the comment now covers its whole block. Followed since version {version}.", { version }) : t("Followed through the note's history since version {version}.", { version }) };
+  }
+  return null;
+}
+
+function marked(parent, text, ranges, tag) {
+  const doc = parent.ownerDocument;
+  let at = 0;
+  for (const [from, to] of ranges) {
+    if (from > at) parent.appendChild(doc.createTextNode(text.slice(at, from)));
+    const mark = doc.createElement(tag); mark.textContent = text.slice(from, to); parent.appendChild(mark);
+    at = to;
+  }
+  if (at < text.length) parent.appendChild(doc.createTextNode(text.slice(at)));
+}
+
+function renderPassageChanges(parent, { before = "", after = "", ended = false } = {}) {
+  const doc = parent.ownerDocument, box = doc.createElement("div");
+  box.className = "orbit-comments-passage-changes";
+  const { removed, added } = wordRanges(before, after);
+  for (const [label, text, ranges, tag] of [["At the comment", before, removed, "del"], [ended ? "Last followed" : "Now", after, added, "ins"]]) {
+    const row = doc.createElement("div"); row.className = "orbit-comments-passage-version";
+    const name = doc.createElement("span"); name.className = "orbit-comments-passage-label"; name.textContent = t(label); row.appendChild(name);
+    const body = doc.createElement("span"); body.className = "orbit-comments-passage-text"; marked(body, String(text || ""), ranges, tag); row.appendChild(body);
+    box.appendChild(row);
+  }
+  parent.appendChild(box);
+  return box;
+}
+
+module.exports = { followStatus, renderPassageChanges };
+
+},
+"orbit-core/comments/quote-fold.js": (module, exports) => {
+"use strict";
+
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+const { nextFrame } = __orbitUse("orbit-core/runtime/frame.js");
+
+const kit = () => __orbitUse("orbit-core/collab/ui-kit.js");
+const liveMarkdown = (...args) => __orbitUse("orbit-core/collab/comment-render.js").liveMarkdown(...args);
+const INTERACTIVE = "a, button, input, textarea, select, summary, label, [contenteditable='true'], .copy-code-button, .callout-fold, .orbit-ui-agent-tags";
+const SLACK_PX = 2;
+let serial = 0;
+
+function foldQuote(box, { expanded: initial = false, onToggle = null } = {}) {
+  if (!box) return null;
+  if (box.orbitQuoteFold) return box.orbitQuoteFold;
+  const doc = box.ownerDocument, win = doc.defaultView;
+  let expanded = Boolean(initial), foldable = false, disposed = false, frame = null, toggleButton = null;
+  box.classList.add("orbit-comments-quote-fold");
+  box.classList.toggle("is-expanded", expanded);
+  if (!box.id) box.id = `orbit-comments-quote-${++serial}`;
+  const label = () => t(expanded ? "Fold the passage" : "Show the whole passage");
+  const sync = () => {
+    box.classList.toggle("is-foldable", foldable);
+    if (!toggleButton) return;
+    toggleButton.hidden = !foldable;
+    toggleButton.setAttribute("aria-expanded", String(expanded));
+    const text = toggleButton.querySelector(".orbit-ui-btn-label");
+    if (text && text.textContent !== label()) text.textContent = label();
+  };
+  const placeToggle = () => {
+    const parent = box.parentNode;
+    if (toggleButton || typeof parent?.insertBefore !== "function") return;
+    toggleButton = kit().button(parent, { label: label(), icon: "chevron-down", variant: "link", size: "small", onClick: event => { event.stopPropagation(); set(!expanded, true); } });
+    toggleButton.classList.add("orbit-comments-quote-toggle");
+    toggleButton.dataset.action = "quote-fold";
+    toggleButton.setAttribute("aria-controls", box.id);
+    parent.insertBefore(toggleButton, box.nextSibling);
+  };
+  const measure = () => {
+    frame = null;
+    if (disposed || !box.isConnected) return;
+    const on = expanded || box.scrollHeight > box.clientHeight + SLACK_PX;
+    if (on && !toggleButton) placeToggle();
+    if (on !== foldable || (toggleButton && toggleButton.hidden === on)) { foldable = on; sync(); }
+  };
+  const schedule = () => { if (!disposed && frame === null) frame = nextFrame(win, measure); };
+  const set = (on, user = false) => {
+    const next = Boolean(on), changed = next !== expanded;
+    expanded = next;
+    box.classList.toggle("is-expanded", expanded);
+    sync();
+    schedule();
+    if (changed) { try { onToggle?.(expanded, { user }); } catch {} }
+    return expanded;
+  };
+  const toggle = event => {
+    if (!foldable || event.target?.closest?.(INTERACTIVE)) return;
+    const selection = win?.getSelection?.();
+    if (selection && !selection.isCollapsed && box.contains(selection.anchorNode)) return;
+    event.preventDefault(); event.stopPropagation();
+    set(!expanded, true);
+  };
+  box.addEventListener("click", toggle);
+  box.addEventListener("load", schedule, true);
+  const Mutations = win?.MutationObserver, Resize = win?.ResizeObserver;
+  const mutations = Mutations ? new Mutations(schedule) : null, resize = Resize ? new Resize(schedule) : null;
+  mutations?.observe(box, { childList: true, subtree: true, characterData: true });
+  resize?.observe(box);
+  schedule();
+  const api = Object.freeze({
+    expand: on => set(on === undefined ? true : on),
+    get expanded() { return expanded; },
+    get foldable() { return foldable; },
+    get toggle() { return toggleButton; },
+    refresh: schedule,
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      if (typeof frame === "function") frame();
+      frame = null;
+      mutations?.disconnect(); resize?.disconnect();
+      box.removeEventListener("click", toggle); box.removeEventListener("load", schedule, true);
+      toggleButton?.remove(); toggleButton = null;
+      delete box.orbitQuoteFold;
+    },
+  });
+  box.orbitQuoteFold = api;
+  return api;
+}
+
+function quoteRenderer(app, owner, box, { sourcePath = "", markdown = "", full = "", expanded = false, onToggle = null } = {}) {
+  let text = String(markdown ?? ""), whole = String(full || ""), shown = null;
+  const preview = liveMarkdown(app, owner, box, sourcePath, { vaultMedia: true });
+  const wanted = () => ((fold.expanded || (shown !== null && shown === whole)) && whole && whole !== text ? whole : text);
+  const render = (force = false) => {
+    const next = wanted();
+    if (!force && next === shown) return Promise.resolve(box);
+    shown = next;
+    return Promise.resolve(preview.update(next)).then(() => { fold.refresh(); return box; }, () => box);
+  };
+  const fold = foldQuote(box, { expanded, onToggle: (on, info) => { void render(); onToggle?.(on, info); } });
+  if (owner?.register) owner.register(() => fold.dispose());
+  return {
+    fold,
+    update(nextMarkdown, nextFull = "") { text = String(nextMarkdown ?? ""); whole = String(nextFull || ""); return render(true); },
+    expand: on => fold.expand(on),
+    get expanded() { return fold.expanded; },
+    dispose() { fold.dispose(); },
+  };
+}
+
+function renderQuote(app, owner, parent, { markdown = "", full = "", sourcePath = "", className = "", expanded = false, onToggle = null } = {}) {
+  const box = parent.ownerDocument.createElement("div");
+  box.className = `orbit-comments-quote-box${className ? ` ${className}` : ""}`;
+  parent.appendChild(box);
+  const quote = quoteRenderer(app, owner, box, { sourcePath, markdown, full, expanded, onToggle });
+  void quote.update(markdown, full);
+  return { el: box, update: (text, fuller) => quote.update(text, fuller), expand: on => quote.expand(on), get expanded() { return quote.expanded; }, dispose: () => { quote.dispose(); box.remove(); } };
+}
+
+module.exports = { foldQuote, quoteRenderer, renderQuote };
 
 },
 "orbit-core/comments/send.js": (module, exports) => {
@@ -22632,7 +23719,7 @@ module.exports = {
 "orbit-core/comments/sidebar.js": (module, exports) => {
 "use strict";
 
-const { ItemView, MarkdownView, setIcon } = require("obsidian");
+const { Component, ItemView, MarkdownView, setIcon } = require("obsidian");
 const { eventsOf } = __orbitUse("orbit-core/comments/edition.js");
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 const { nextFrame } = __orbitUse("orbit-core/runtime/frame.js");
@@ -22646,7 +23733,9 @@ const STATE_TONES = Object.freeze({ open: "accent", resolved: "green", detached:
 const STATE_LABELS = Object.freeze({ open: "Unresolved", resolved: "Resolved", detached: "Detached", moved: "Passage moved" });
 const { BLOCK_LABELS } = __orbitUse("orbit-core/comments/block-labels.js");
 const discussion = () => __orbitUse("orbit-core/comments/discussion.js");
-const liveMarkdown = (...args) => __orbitUse("orbit-core/collab/comment-render.js").liveMarkdown(...args);
+const passageChanges = () => __orbitUse("orbit-core/comments/passage-changes.js");
+const quoteFold = () => __orbitUse("orbit-core/comments/quote-fold.js");
+const quoteText = () => __orbitUse("orbit-core/comments/quote-text.js");
 const agentTags = () => __orbitUse("orbit-core/collab/agent-tags.js");
 const documentState = () => __orbitUse("orbit-core/collab/document-state.js");
 const windowed = () => __orbitUse("orbit-core/ui/windowed-list.js");
@@ -22665,7 +23754,7 @@ const lines = anchor => anchor.startLine ? (anchor.endLine && anchor.endLine !==
 function stateOf(thread) {
   if (thread.state === "resolved") return "resolved";
   if (thread.anchor.detached) return "detached";
-  return thread.anchor.status === "moved" ? "moved" : "open";
+  return thread.anchor.status === "moved" && thread.anchor.follow?.state !== "followed" ? "moved" : "open";
 }
 
 function placeOf(thread) {
@@ -22680,6 +23769,7 @@ class CommentsSidebarView extends ItemView {
     super(leaf);
     this.plugin = plugin; this.path = ""; this.state = "open"; this.flags = new Set(); this.text = ""; this.threads = []; this.shown = [];
     this.cards = new Map(); this.revision = ""; this.timer = null; this.loading = 0; this.drawn = 0; this.focusId = ""; this.visible = false;
+    this.openQuotes = new Set(); this.readText = null;
   }
   getViewType() { return SIDEBAR_VIEW; }
   getDisplayText() { return t("Comments"); }
@@ -22694,17 +23784,18 @@ class CommentsSidebarView extends ItemView {
     this.addButton.dataset.action = "comment";
     this.structureButton = kit.iconButton(bar.end, { icon: "box-select", label: t("Comment on a structure"), size: "small", onClick: () => { void this.plugin.run(() => this.plugin.startStructureMode(this.plugin.lastMarkdown || undefined)); } });
     this.structureButton.dataset.action = "structure";
-    const filters = node(root, "div", "orbit-comments-sidebar-filters");
-    this.stateControl = kit.segmented(filters, { label: t("Filter"), value: this.state, options: [{ id: "open", label: t("Unresolved") }, { id: "resolved", label: t("Resolved") }, { id: "all", label: t("All") }], onChange: id => { this.state = id; if (id !== "open" && !this.thawed?.has(this.path)) { this.revision = ""; void this.reload(); } else this.render(); } });
+    const filters = this.filterBar = kit.toolbar(root, {});
+    filters.el.classList.add("orbit-comments-sidebar-filters");
+    this.stateControl = kit.segmented(filters.start, { label: t("Filter"), value: this.state, options: [{ id: "open", label: t("Unresolved") }, { id: "resolved", label: t("Resolved") }, { id: "all", label: t("All") }], onChange: id => { this.state = id; if (id !== "open" && !this.thawed?.has(this.path)) { this.revision = ""; void this.reload(); } else this.render(); } });
     this.stateControl.el.dataset.group = "state";
-    const chips = node(filters, "div", "orbit-comments-sidebar-chips");
-    chips.setAttribute("role", "group"); chips.setAttribute("aria-label", t("Show only"));
+    const chips = node(filters.end, "div", "orbit-comments-sidebar-chips");
+    chips.setAttribute("role", "group"); chips.setAttribute("aria-label", t("Show only")); chips.dataset.fold = "1";
     this.flagButtons = new Map();
     for (const [id, label, icon] of [["mine", "Mine", "user"], ["agents", "Agents", "bot"], ["detached", "Detached", "unlink"]]) {
-      const button = kit.button(chips, { label: t(label), icon, variant: "quiet", size: "small", pressed: false, onClick: () => { if (this.flags.has(id)) this.flags.delete(id); else this.flags.add(id); button.setAttribute("aria-pressed", String(this.flags.has(id))); this.render(); } });
-      button.dataset.filter = id; this.flagButtons.set(id, button);
+      const button = kit.iconButton(chips, { icon, label: t(label), size: "small", pressed: false, onClick: () => { if (this.flags.has(id)) this.flags.delete(id); else this.flags.add(id); button.setAttribute("aria-pressed", String(this.flags.has(id))); this.render(); } });
+      button.title = t(label); button.dataset.filter = id; this.flagButtons.set(id, button);
     }
-    const search = this.searchBox = kit.search(filters, { placeholder: t("Search comments"), onInput: value => { this.text = String(value || "").trim().toLowerCase(); this.render(); }, delay: 120 });
+    const search = this.searchBox = kit.search(filters.end, { placeholder: t("Search comments"), onInput: value => { this.text = String(value || "").trim().toLowerCase(); this.render(); }, delay: 120 });
     (search.el || search).classList?.add("orbit-comments-sidebar-search");
     this.status = node(root, "p", "orbit-comments-sidebar-status"); this.status.setAttribute("role", "status");
     this.list = node(root, "div", "orbit-comments-sidebar-list"); this.list.setAttribute("role", "list"); this.list.setAttribute("aria-label", t("Comments"));
@@ -22722,7 +23813,7 @@ class CommentsSidebarView extends ItemView {
     clearTimeout(this.timer); this.timer = null;
     this.observer?.disconnect(); this.observer = null;
     for (const card of this.cards.values()) card.dispose();
-    this.cards.clear(); this.more?.dispose?.(); this.bar?.destroy?.(); this.searchBox?.destroy?.();
+    this.cards.clear(); this.more?.dispose?.(); this.bar?.destroy?.(); this.filterBar?.destroy?.(); this.searchBox?.destroy?.();
     this.plugin.sidebarVisibility?.(this);
   }
   isShown() { return Boolean(this.contentEl?.isConnected) && leafVisible(this) && this.contentEl.clientWidth > 0; }
@@ -22746,10 +23837,23 @@ class CommentsSidebarView extends ItemView {
     catch (error) { if (ticket === this.loading) this.showStatus(error?.message || "The comments could not be read."); return; }
     if (ticket !== this.loading || path !== this.path) return;
     if (thaw) (this.thawed ||= new Set()).add(path);
+    if (typeof this.plugin?.sourceSnapshots?.get?.(path)?.text !== "string") {
+      let text = null;
+      try { const file = this.app.vault.getAbstractFileByPath(path); text = file && typeof this.app.vault.cachedRead === "function" ? await this.app.vault.cachedRead(file) : null; } catch { text = null; }
+      if (ticket !== this.loading || path !== this.path) return;
+      this.readText = typeof text === "string" ? { path, text } : null;
+    }
     this.revision = revision; this.threads = threads.sort((a, b) => placeOf(a) - placeOf(b) || String(a.createdAt).localeCompare(String(b.createdAt)));
     this.render();
+    this.applyWanted();
   }
   showStatus(text) { this.status.textContent = text ? t(text) : ""; this.status.hidden = !text; }
+  noteText() {
+    const snapshot = this.plugin?.sourceSnapshots?.get?.(this.path);
+    if (typeof snapshot?.text === "string") return snapshot.text;
+    return this.readText?.path === this.path ? this.readText.text : null;
+  }
+  quoteToggled(id, open) { if (open) this.openQuotes.add(id); else this.openQuotes.delete(id); }
   matches(thread, actor) {
     const state = stateOf(thread);
     if (this.state === "open" && thread.state !== "open") return false;
@@ -22818,14 +23922,42 @@ class CommentsSidebarView extends ItemView {
     if (card && scroll) card.el.scrollIntoView?.({ block: "nearest" });
     return Boolean(card);
   }
+  revealThread(topicId, { commentId = "" } = {}) {
+    if (!topicId) return false;
+    this.wanted = { topicId, commentId };
+    this.applyWanted();
+    return true;
+  }
+  applyWanted() {
+    const wanted = this.wanted;
+    if (!wanted || !this.list) return;
+    const thread = this.threads.find(item => item.id === wanted.topicId);
+    if (!thread) return;
+    if (!this.shown.some(item => item.id === wanted.topicId)) {
+      this.flags.clear(); for (const button of this.flagButtons?.values() || []) button.setAttribute("aria-pressed", "false");
+      if (this.text) { this.text = ""; this.searchBox?.set?.(""); }
+      if (!this.matches(thread, this.plugin.provider()?.getActor?.() || "")) { this.state = "all"; this.stateControl?.set?.("all"); }
+      this.wanted = null; this.focusId = wanted.topicId; this.render(); this.wanted = wanted;
+    }
+    this.wanted = null;
+    this.focusThread(wanted.topicId);
+    const card = this.cards.get(wanted.topicId);
+    if (!card) return;
+    try { card.discussion?.open?.({ focus: false, scroll: false }); } catch {}
+    if (wanted.commentId) setTimeout(() => { if (card.el.isConnected) this.plugin.flashComment?.(card.thread, wanted.commentId, card.discussion); }, 120);
+  }
   markFocus() { for (const [id, card] of this.cards) { const on = id === this.focusId; card.el.classList.toggle("is-active", on); if (on) card.el.setAttribute("aria-current", "true"); else card.el.removeAttribute("aria-current"); } }
 }
+
+let cardSerial = 0;
 
 class SidebarCard {
   constructor(view, id) {
     this.view = view; this.id = id; this.key = "";
+    this.owner = view.addChild(new Component());
     const el = this.el = view.list.ownerDocument.createElement("article");
     el.className = "orbit-comments-card"; el.dataset.topicId = id; el.setAttribute("role", "listitem"); el.tabIndex = 0;
+    this.name = node(el, "span", "orbit-comments-sr"); this.name.id = `orbit-comments-card-${++cardSerial}`; el.setAttribute("aria-labelledby", this.name.id);
     this.top = node(el, "div", "orbit-comments-card-top");
     this.quote = node(el, "div", "orbit-comments-card-quote orbit-ui-markdown");
     this.thread = node(el, "div", "orbit-comments-card-thread");
@@ -22834,8 +23966,20 @@ class SidebarCard {
     this.resolveButton.dataset.action = "resolve";
     this.reveal = kit.button(actions, { label: t("Show in the note"), icon: "locate", variant: "quiet", size: "small", onClick: () => this.open() });
     this.reveal.dataset.action = "reveal";
+    this.changesButton = kit.button(actions, { label: t("Show changes"), icon: "git-compare", variant: "quiet", size: "small", onClick: () => this.toggleChanges() });
+    this.changesButton.dataset.action = "passage-changes"; this.changesButton.hidden = true;
+    this.changesBox = node(el, "div", "orbit-comments-card-changes"); this.changesBox.hidden = true;
     el.addEventListener("click", event => { if (!interactive(event.target) && !event.defaultPrevented) this.open(); });
     el.addEventListener("keydown", event => { if (event.target === el && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); this.open(); } });
+  }
+  toggleChanges() {
+    const follow = this.thread_?.anchor?.follow;
+    if (!this.changesBox.hidden || !follow) { this.changesBox.hidden = true; this.changesBox.replaceChildren(); return; }
+    const ended = follow.state === "ended", plugin = this.view.plugin, path = this.thread_.path;
+    passageChanges().renderPassageChanges(this.changesBox, { before: follow.original || this.thread_.anchor.original, after: ended ? follow.last?.text || "" : this.thread_.anchor.quote || follow.last?.text || "", ended });
+    const history = kit.button(this.changesBox, { label: t("Edit history since then"), icon: "history", variant: "quiet", size: "small", onClick: () => { void plugin.run(() => plugin.openNoteChanges(path, { since: Number.isFinite(follow.sinceAt) ? follow.sinceAt - 1 : undefined })); } });
+    history.dataset.action = "history-since";
+    this.changesBox.hidden = false;
   }
   open() { this.view.focusId = this.id; this.view.markFocus(); void this.view.plugin.run(() => this.view.plugin.reveal({ topicId: this.id })); }
   toggleResolved() {
@@ -22852,35 +23996,46 @@ class SidebarCard {
   update(thread, api) {
     const root = thread.comments[0], state = stateOf(thread), members = api?.getMembers?.() || [], actor = api?.getActor?.() || "";
     this.thread_ = thread;
+    const offers = Boolean(passageChanges().followStatus(thread.anchor.follow));
+    this.changesButton.hidden = !offers;
+    if (!offers && !this.changesBox.hidden) { this.changesBox.hidden = true; this.changesBox.replaceChildren(); }
     const canResolve = Boolean(root && actor) && (root.author === actor || api?.isAdmin?.(actor) === true);
     const resolved = thread.state === "resolved";
     this.resolveButton.hidden = !canResolve || root?.conflicted;
     const resolveLabel = this.resolveButton.querySelector(".orbit-ui-btn-label");
     if (resolveLabel) resolveLabel.textContent = t(resolved ? "Reopen" : "Mark as resolved");
     this.resolveButton.setAttribute("aria-label", t(resolved ? "Reopen" : "Mark as resolved"));
-    const key = JSON.stringify([state, thread.anchor.quote, thread.anchor.original, thread.anchor.headings, thread.anchor.startLine, thread.anchor.endLine, thread.anchor.fallback, root?.authors, root?.agent, root?.author, root?.createdAt, thread.anchor.mode, documentState().documentStateKey(thread.document || {})]);
+    const quote = quoteText().threadQuote(thread.anchor, this.view.noteText());
+    const key = JSON.stringify([state, quote.markdown, quote.full.length, quote.source, thread.path, thread.anchor.headings, thread.anchor.startLine, thread.anchor.endLine, thread.anchor.fallback, root?.authors, root?.agent, root?.author, root?.createdAt, thread.anchor.mode, documentState().documentStateKey(thread.document || {}), thread.anchor.follow ? [thread.anchor.follow.state, thread.anchor.follow.rule, thread.anchor.follow.changed, thread.anchor.follow.endedAt] : null]);
     if (key !== this.key) {
       this.key = key;
       this.top.replaceChildren();
       const badge = chip(this.top, { text: t(STATE_LABELS[state]), tone: STATE_TONES[state], size: "s" });
       badge.dataset.state = state;
       if (thread.document) documentState().documentStateChip(this.top, thread.document);
+      const followed = passageChanges().followStatus(thread.anchor.follow);
+      if (followed) { const mark = chip(this.top, { text: t(followed.label), tone: followed.tone, size: "s", title: followed.detail }); mark.dataset.follow = thread.anchor.follow.state; }
       const meta = node(this.top, "span", "orbit-comments-card-meta");
       const parts = [thread.anchor.mode === "document" ? t("Whole document") : thread.anchor.headings.join(" \u203a "), lines(thread.anchor), thread.anchor.mode === "structure" && BLOCK_LABELS[thread.anchor.block] ? t(BLOCK_LABELS[thread.anchor.block]) : ""].filter(Boolean);
       meta.textContent = parts.join(" \u00b7 ");
       if (root?.createdAt) { const time = node(this.top, "time", "orbit-comments-card-time"); time.dateTime = root.createdAt; time.textContent = kit.relativeTime(Date.parse(root.createdAt)); time.title = new Date(root.createdAt).toLocaleString(); }
       const shown = thread.anchor.quote || thread.anchor.original;
-      this.quote.hidden = !shown;
-      this.quote.classList.toggle("is-original", !thread.anchor.quote && Boolean(thread.anchor.original));
-      if (shown) { this.preview ||= liveMarkdown(this.view.app, this.view, this.quote, thread.path); void this.preview.update(shown); }
+      this.quote.hidden = !quote.markdown;
+      this.quote.classList.toggle("is-original", quote.source === "original");
+      if (quote.markdown) {
+        this.quoteView ||= quoteFold().quoteRenderer(this.view.app, this.owner, this.quote, { sourcePath: thread.path, expanded: this.view.openQuotes.has(this.id), onToggle: open => this.view.quoteToggled(this.id, open) });
+        void this.quoteView.update(quote.markdown, quote.full);
+      }
       const who = root?.agent ? agentTags().agentTagsLabel(root.agent, root.authors) : discussion().labelOf(members, root?.author || "");
-      this.el.setAttribute("aria-label", [t(STATE_LABELS[state]), who, meta.textContent, shown ? shown.slice(0, 120) : ""].filter(Boolean).join(", "));
+      this.name.textContent = [t(STATE_LABELS[state]), who, meta.textContent, shown ? shown.slice(0, 120) : ""].filter(Boolean).join(", ");
     }
     if (!this.discussion) this.discussion = this.view.plugin.renderDiscussion(this.thread, { owner: this.view, topicKind: "document", topicId: this.id, sourcePath: thread.path, drafts: this.view.plugin.drafts, initiallyOpen: true, collapsed: true, peek: 2, pinRoot: true, foldStyle: "link" });
   }
   dispose() {
     try { if (typeof this.discussion === "function") this.discussion(); else this.discussion?.dispose?.(); } catch {}
-    this.discussion = null; this.preview = null; this.el.remove();
+    this.quoteView = null;
+    try { this.view.removeChild(this.owner); } catch {}
+    this.discussion = null; this.el.remove();
   }
 }
 
@@ -22997,6 +24152,254 @@ function documentStateChip(parent, info, { size = "s" } = {}) {
 const documentStateKey = info => (DOCUMENT_STATE_LOOKS[info?.state] ? `${info.state}:${info.path}` : "");
 
 module.exports = { DOCUMENT_STATE_LOOKS, RESTORED_SHOWN_MS, STATE_CLASS, documentStates, documentStateLabel, documentStateChip, documentStateKey };
+
+},
+"orbit-core/runtime/sidebar-tabs.js": (module, exports) => {
+"use strict";
+
+const SIDEBAR_TABS_KEY = "orbit-sidebar-tabs";
+const SIDEBAR_TABS_FORMAT = 1;
+const CLOSED_BY_DEFAULT = Object.freeze(["backlink", "outgoing-link", "outline", "footnotes", "tag"]);
+const DEFAULT_RIGHT_TABS = Object.freeze(["orbit-notify-inbox", "orbit-comments-sidebar"]);
+const DEVICE_TABS = Object.freeze([...CLOSED_BY_DEFAULT, ...DEFAULT_RIGHT_TABS]);
+const REGISTRY_KEY = Symbol.for("orbit.sidebarTabs.v1");
+
+const isObject = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+const names = value => (Array.isArray(value) ? [...new Set(value.filter(item => typeof item === "string" && item))] : []);
+const emptyRecord = () => ({ v: SIDEBAR_TABS_FORMAT, seeded: [], kept: [] });
+
+function readRecord(app) {
+  let value = null;
+  try { value = typeof app?.loadLocalStorage === "function" ? app.loadLocalStorage(SIDEBAR_TABS_KEY) : null; } catch { value = null; }
+  if (typeof value === "string") { try { value = JSON.parse(value); } catch { value = null; } }
+  if (!isObject(value) || value.v !== SIDEBAR_TABS_FORMAT) return emptyRecord();
+  return { v: SIDEBAR_TABS_FORMAT, seeded: names(value.seeded), kept: names(value.kept) };
+}
+
+function writeRecord(app, record) {
+  const next = { v: SIDEBAR_TABS_FORMAT, seeded: names(record?.seeded), kept: names(record?.kept) };
+  try { if (typeof app?.saveLocalStorage === "function") app.saveLocalStorage(SIDEBAR_TABS_KEY, next); } catch { return null; }
+  return next;
+}
+
+function closedTypes(record, closed = CLOSED_BY_DEFAULT) {
+  const kept = new Set(names(record?.kept));
+  return closed.filter(type => !kept.has(type));
+}
+
+function refusesSideLeaf(type, side, options, record, closed = CLOSED_BY_DEFAULT) {
+  if (side !== "right" || !closedTypes(record, closed).includes(type)) return false;
+  const { active = false, reveal = true, state } = isObject(options) ? options : {};
+  return !active && reveal === false && state === undefined;
+}
+
+function keptAfterActive(record, type, inRight, closed = CLOSED_BY_DEFAULT) {
+  const kept = names(record?.kept);
+  return inRight && closed.includes(type) && !kept.includes(type) ? [...kept, type] : kept;
+}
+
+function keptAfterLayout(record, rightTypes) {
+  const present = new Set(rightTypes);
+  return names(record?.kept).filter(type => present.has(type));
+}
+
+function seedDecision(type, record, presentTypes) {
+  if (names(record?.seeded).includes(type)) return "done";
+  return presentTypes.includes(type) ? "mark" : "add";
+}
+
+function leafType(node) {
+  return isObject(node) && node.type === "leaf" && isObject(node.state) && typeof node.state.type === "string" ? node.state.type : null;
+}
+
+function withoutTabs(node, types) {
+  if (!isObject(node)) return node;
+  const drop = new Set(types);
+  const walk = item => {
+    if (!isObject(item)) return item;
+    if (!Array.isArray(item.children)) return { ...item };
+    const children = item.children.filter(child => !drop.has(leafType(child))).map(walk);
+    const out = { ...item, children };
+    if (typeof out.currentTab === "number" && out.currentTab >= children.length) out.currentTab = Math.max(0, children.length - 1);
+    return out;
+  };
+  return walk(node);
+}
+
+function tabsOf(node, types) {
+  const wanted = new Set(types), found = [];
+  const walk = item => {
+    if (!isObject(item)) return;
+    if (wanted.has(leafType(item))) found.push(item);
+    for (const child of Array.isArray(item.children) ? item.children : []) walk(child);
+  };
+  walk(node);
+  return found;
+}
+
+function firstTabs(node) {
+  if (!isObject(node)) return null;
+  if (node.type === "tabs") return node;
+  for (const child of Array.isArray(node.children) ? node.children : []) { const found = firstTabs(child); if (found) return found; }
+  return null;
+}
+
+function withDeviceTabs(teamSide, ownSide, types = DEVICE_TABS) {
+  if (!isObject(teamSide)) return teamSide;
+  const next = withoutTabs(teamSide, types), own = tabsOf(ownSide, types);
+  if (!own.length) return next;
+  const group = firstTabs(next);
+  if (!group) return next;
+  group.children = [...group.children, ...own.map(leaf => JSON.parse(JSON.stringify(leaf)))];
+  return next;
+}
+
+function registry() {
+  const existing = globalThis[REGISTRY_KEY];
+  if (existing && existing.apps instanceof WeakMap) return existing;
+  const created = { apps: new WeakMap() };
+  globalThis[REGISTRY_KEY] = created;
+  return created;
+}
+
+function appState(app) {
+  const apps = registry().apps;
+  if (!apps.has(app)) apps.set(app, { guard: null, settled: false, watching: false });
+  return apps.get(app);
+}
+
+function rightLeaves(app) {
+  const split = app?.workspace?.rightSplit, leaves = [];
+  const walk = item => {
+    if (!item) return;
+    if (typeof item.getViewState === "function" && !Array.isArray(item.children)) { leaves.push(item); return; }
+    for (const child of Array.isArray(item.children) ? item.children : []) walk(child);
+  };
+  walk(split);
+  return leaves;
+}
+
+function typeOfLeaf(leaf) {
+  try { return leaf?.getViewState?.()?.type || leaf?.view?.getViewType?.() || ""; } catch { return ""; }
+}
+
+function inRight(app, leaf) {
+  return rightLeaves(app).includes(leaf);
+}
+
+function releaseGuard(app) {
+  const state = appState(app), entry = state.guard;
+  state.guard = null;
+  if (!entry || entry.ws.ensureSideLeaf !== entry.wrapper) return;
+  if (entry.own) entry.ws.ensureSideLeaf = entry.original;
+  else delete entry.ws.ensureSideLeaf;
+}
+
+function guardStartup(app) {
+  const ws = app?.workspace, state = appState(app);
+  if (!ws || ws.layoutReady || state.guard || typeof ws.ensureSideLeaf !== "function") return false;
+  const original = ws.ensureSideLeaf, own = Object.hasOwn(ws, "ensureSideLeaf");
+  const wrapper = function (type, side, options, ...rest) {
+    if (refusesSideLeaf(type, side, options, readRecord(app))) return Promise.resolve(null);
+    return original.call(this, type, side, options, ...rest);
+  };
+  ws.ensureSideLeaf = wrapper;
+  state.guard = { ws, wrapper, original, own };
+  return true;
+}
+
+function closeReAdded(app) {
+  const closed = closedTypes(readRecord(app));
+  let count = 0;
+  for (const leaf of rightLeaves(app)) {
+    if (!closed.includes(typeOfLeaf(leaf))) continue;
+    try { leaf.detach(); count += 1; } catch { continue; }
+  }
+  return count;
+}
+
+function settleStartup(app) {
+  const state = appState(app);
+  if (state.settled) return false;
+  state.settled = true;
+  closeReAdded(app);
+  state.watching = true;
+  return true;
+}
+
+async function seedDefaultTab(app, type) {
+  const ws = app?.workspace;
+  if (!ws || !type) return false;
+  const decision = seedDecision(type, readRecord(app), rightLeaves(app).map(typeOfLeaf).concat((ws.getLeavesOfType?.(type) || []).map(() => type)));
+  if (decision === "done") return false;
+  if (decision === "add") {
+    if (typeof ws.ensureSideLeaf === "function") await ws.ensureSideLeaf(type, "right", { reveal: false, active: false });
+    else await ws.getRightLeaf?.(false)?.setViewState?.({ type, active: false });
+  }
+  const latest = readRecord(app);
+  writeRecord(app, { ...latest, seeded: [...latest.seeded, type] });
+  return decision === "add";
+}
+
+function noteActiveLeaf(app, leaf) {
+  const state = appState(app);
+  if (!state.watching || !leaf) return false;
+  const record = readRecord(app), kept = keptAfterActive(record, typeOfLeaf(leaf), inRight(app, leaf));
+  if (kept.length === record.kept.length) return false;
+  writeRecord(app, { ...record, kept });
+  return true;
+}
+
+function noteLayout(app) {
+  const state = appState(app);
+  if (!state.watching) return false;
+  const record = readRecord(app), kept = keptAfterLayout(record, rightLeaves(app).map(typeOfLeaf));
+  if (kept.length === record.kept.length) return false;
+  writeRecord(app, { ...record, kept });
+  return true;
+}
+
+async function applyDefaults(app) {
+  const record = writeRecord(app, emptyRecord());
+  if (!record) return { closed: 0, added: 0 };
+  const closed = closeReAdded(app);
+  let added = 0;
+  for (const type of DEFAULT_RIGHT_TABS) {
+    if (!app?.viewRegistry?.getViewCreatorByType?.(type)) continue;
+    if (await seedDefaultTab(app, type)) added += 1;
+  }
+  return { closed, added };
+}
+
+function useSidebarTabs(plugin, { defaultTab = "" } = {}) {
+  const app = plugin?.app, ws = app?.workspace;
+  if (!ws) return false;
+  guardStartup(app);
+  if (typeof ws.on === "function") {
+    plugin.registerEvent?.(ws.on("active-leaf-change", leaf => noteActiveLeaf(app, leaf)));
+    plugin.registerEvent?.(ws.on("layout-change", () => noteLayout(app)));
+  }
+  const lifetime = new AbortController();
+  plugin.register?.(() => { lifetime.abort(); releaseGuard(app); });
+  const ready = () => { settleStartup(app); if (defaultTab) void seedDefaultTab(app, defaultTab).catch(() => false); };
+  const { startupScheduler } = __orbitUse("orbit-core/runtime/startup.js");
+  void startupScheduler(app).when("layout", { signal: lifetime.signal }).then(reached => { if (reached && !lifetime.signal.aborted) ready(); });
+  return true;
+}
+
+async function revealSideView(app, view) {
+  const leaf = view?.leaf;
+  if (!leaf) return null;
+  await app.workspace.revealLeaf?.(leaf);
+  app.workspace.setActiveLeaf?.(leaf, { focus: true });
+  return view;
+}
+
+module.exports = {
+  SIDEBAR_TABS_KEY, SIDEBAR_TABS_FORMAT, CLOSED_BY_DEFAULT, DEFAULT_RIGHT_TABS, DEVICE_TABS,
+  readRecord, writeRecord, closedTypes, refusesSideLeaf, keptAfterActive, keptAfterLayout, seedDecision, withoutTabs, withDeviceTabs,
+  guardStartup, releaseGuard, settleStartup, closeReAdded, seedDefaultTab, noteActiveLeaf, noteLayout, applyDefaults, useSidebarTabs, revealSideView,
+};
 
 },
 "orbit-core/comments/drafts.js": (module, exports) => {
@@ -23145,6 +24548,7 @@ const { nextFrame } = __orbitUse("orbit-core/runtime/frame.js");
 const discussion = () => __orbitUse("orbit-core/comments/discussion.js");
 const liveMarkdown = (...args) => __orbitUse("orbit-core/collab/comment-render.js").liveMarkdown(...args);
 const busy = () => __orbitUse("orbit-core/ui/loading.js");
+const pageButtons = () => __orbitUse("orbit-core/comments/page-buttons.js");
 const agentTags = () => __orbitUse("orbit-core/collab/agent-tags.js");
 function node(parent, tag, className, text) {
   const el = parent.ownerDocument.createElement(tag);
@@ -23381,7 +24785,11 @@ class DraftCard {
     el.style.setProperty("--orbit-person-hue", String(personColor(capture.actor)));
     const quote = node(el, "div", `orbit-comments-note-quote${this.document ? " is-document" : ""}`);
     if (this.document) node(quote, "span", "").textContent = t("Whole document");
-    else void liveMarkdown(rail.app, this.owner, node(quote, "div", "orbit-comments-quote-render"), path).update(rail.plugin.passageMarkdown(capture.anchor));
+    else {
+      const render = node(quote, "div", "orbit-comments-quote-render"), passage = rail.plugin.passageQuote?.(capture.anchor) || { markdown: rail.plugin.passageMarkdown(capture.anchor), full: "" };
+      const view = __orbitUse("orbit-core/comments/quote-fold.js").quoteRenderer(rail.app, this.owner, render, { sourcePath: path, onToggle: () => rail.invalidateHeight?.(DRAFT) });
+      void view.update(passage.markdown, passage.full).then(() => rail.invalidateHeight?.(DRAFT));
+    }
     this.editor = createLiveEditor(rail.app, el, { owner: this.owner, value: kept.get(draftKey) || "", placeholder: t("Comment\u2026 (Markdown and math supported)"), sourcePath: path,
       className: "orbit-discussion-live", inputClass: "orbit-discussion-input", previewClass: "orbit-discussion-preview",
       onChange: text => kept.set(draftKey, text), onSubmit: () => { void this.post(); }, onEscape: () => rail.cancelDraft() });
@@ -23433,6 +24841,7 @@ class DraftCard {
   destroy() {
     if (this.settling?.timer != null) this.rail.win?.clearTimeout?.(this.settling.timer);
     this.rail.unobserve(this.el); this.rail.cachedHeights?.delete(DRAFT); this.rail.dirtyHeights?.delete(DRAFT); this.rail.owner.removeChild(this.owner); this.el.remove();
+    this.rail.plugin?.composeEnded?.(this.capture);
   }
 }
 
@@ -23476,7 +24885,7 @@ class MarginRail {
     this.chip.setAttribute("aria-label", t("Show comments ({count})", { count: 0 }));
     setIcon(node(this.chip, "span", "orbit-comments-margin-chip-icon"), "message-square"); this.chipCount = node(this.chip, "span", "");
     this.chip.addEventListener("click", event => {
-      if (this.mode === "compact" || this.commentable === false) { void plugin.run(() => plugin.showSidebar?.({ path: this.notePath, focus: event.detail === 0 })); return; }
+      if (pageButtons().commentsButtonAction({ mode: this.mode, commentable: this.commentable, handedOff: this.handedOff }) === "sidebar") { void plugin.run(() => plugin.showSidebar?.({ path: this.notePath, focus: this.handedOff || event.detail === 0 })); return; }
       if (this.unfold() && event.detail === 0) this.focusInside();
     });
     this.changes = node(cap, "button", "orbit-comments-margin-changes"); this.changes.type = "button"; this.changes.hidden = true; this.changes.dataset.action = "history";
@@ -23512,7 +24921,7 @@ class MarginRail {
   get shown() { return this.alive && (this.mode === "wide" || this.mode === "reserve"); }
   get foldable() { return this.plugin.settings?.marginAutoFold !== false; }
   get isFolded() { return this.foldable && !this.unfolded; }
-  get markersShown() { return this.mode === "compact" || this.isFolded; }
+  get markersShown() { return pageButtons().buttonsShown({ mode: this.mode, folded: this.isFolded, handedOff: this.handedOff }); }
   get hasContent() { return Boolean(this.draft) || this.topics.length > 0 || this.openCount > 0 || this.coldCount > 0; }
   get followsText() { return this.items.length > 0 || this.changeCount > 0; }
   get thawing() { return Boolean(this.path) && Boolean(this.plugin.thawingThreads?.(this.path)); }
@@ -23801,7 +25210,7 @@ class MarginRail {
   }
   setOpen(open, { keep = "top" } = {}) {
     open = Boolean(open);
-    if (!this.foldable || open === this.unfolded) { this.applyState(); return; }
+    if (!this.foldable || open === this.unfolded || (open && this.handedOff)) { this.applyState(); return; }
     this.unfolded = open; this.clear("hot"); this.clear("fold");
     this.setHeader(false); this.pointer.moved = false;
     if (this.geometry) this.geometry = { ...this.geometry, railWidth: 0, bar: null };
@@ -23881,7 +25290,8 @@ class MarginRail {
     if (!g || !p.inside || p.x < g.left || p.x > g.right || p.y < g.top || p.y > g.bottom) return { hot: false, over: false, band: false };
     const left = g.left + (g.railLeft - g.scrollLeft) * (g.sx || 1), b = g.bar;
     const onBar = Boolean(b) && this.headerShown && p.x >= b.left && p.x <= b.right && p.y >= b.top && p.y <= b.bottom;
-    const edge = p.x >= g.right - HOT_ZONE, hot = edge && !onBar;
+    const edge = p.x >= g.right - HOT_ZONE, buttons = edge && this.markersShown && pageButtons().nearButtons(p, [this.chip, this.changes].filter(button => !button.hidden).map(button => button.getBoundingClientRect?.()));
+    const hot = edge && !onBar && pageButtons().edgeUnfolds({ foldable: this.foldable, handedOff: this.handedOff, gliding: Boolean(this.glide), nearButtons: buttons });
     const band = Boolean(b) && p.x >= b.left - BAR_BAND && p.x <= b.right + BAR_BAND && p.y <= b.bottom + BAR_BAND && (onBar || !(this.isFolded && edge));
     return { hot, over: !this.markersShown && p.x >= left && p.x <= left + g.railWidth * (g.sx || 1), band };
   }
@@ -23889,7 +25299,7 @@ class MarginRail {
     if (!this.alive) return;
     if (!this.shown) { this.clear("hot"); this.setHeader(false); return; }
     const near = this.near();
-    if (!this.foldable || this.glide) this.clear("hot");
+    if (!this.foldable || this.glide || this.handedOff) this.clear("hot");
     else if (!this.unfolded) {
       if (!near.hot || this.pointer.buttons || !this.hasContent) this.clear("hot");
       else if (this.timers.hot == null) this.timers.hot = this.later(HOT_DELAY, () => { this.timers.hot = null; if (!this.unfolded && !this.glide && this.near().hot && !this.pointer.buttons) this.setOpen(true); });
@@ -23909,7 +25319,7 @@ class MarginRail {
   }
   get headerShown() { return this.el.classList.contains("is-header-shown"); }
   setHeader(on) { if (!on) this.clear("bar"); this.el.classList.toggle("is-header-shown", Boolean(on)); }
-  get barAvailable() { return this.shown && Boolean(this.geometry?.bar) && !this.glide && !this.pendingGlide && (!this.isFolded || !this.chip.hidden || !this.changes.hidden); }
+  get barAvailable() { return this.shown && !this.handedOff && Boolean(this.geometry?.bar) && !this.glide && !this.pendingGlide && (!this.isFolded || !this.chip.hidden || !this.changes.hidden); }
   updateHeader(near = this.near()) {
     if (!this.barAvailable) { this.setHeader(false); return; }
     const shown = this.headerShown;
@@ -24184,6 +25594,32 @@ function readingRail(plugin, markdownView, scroller) {
   });
 }
 module.exports = { layoutNotes, pickThread, MarginRail, editorRail, readingRail };
+
+},
+"orbit-core/comments/page-buttons.js": (module, exports) => {
+"use strict";
+
+const BUTTON_BAND_PX = 24;
+
+function buttonsShown({ mode = "", folded = false, handedOff = false } = {}) {
+  return mode === "compact" || Boolean(folded) || Boolean(handedOff);
+}
+
+function nearButtons(point, rects, band = BUTTON_BAND_PX) {
+  if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return false;
+  return (rects || []).some(rect => Boolean(rect) && rect.width > 0 && rect.height > 0
+    && point.x >= rect.left - band && point.x <= rect.right + band && point.y >= rect.top - band && point.y <= rect.bottom + band);
+}
+
+function edgeUnfolds({ foldable = true, handedOff = false, gliding = false, nearButtons: near = false } = {}) {
+  return Boolean(foldable) && !handedOff && !gliding && !near;
+}
+
+function commentsButtonAction({ mode = "", commentable = true, handedOff = false } = {}) {
+  return mode === "compact" || commentable === false || handedOff ? "sidebar" : "margin";
+}
+
+module.exports = { BUTTON_BAND_PX, buttonsShown, nearButtons, edgeUnfolds, commentsButtonAction };
 
 },
 "orbit-core/comments/editor-extension.js": (module, exports) => {
@@ -24564,6 +26000,7 @@ function createCommentsExtension(plugin) {
     }
     update(update) {
       if (this.embedded) return;
+      plugin.structureMode?.editorUpdate?.(this.view, update);
       let refreshed = false, hovered = false;
       for (const tr of update.transactions) for (const effect of tr.effects) {
         if (effect.is(refresh)) refreshed = true;
@@ -24704,6 +26141,7 @@ const { discussionTopics, recentDeletion, adminAccess, adminsOf, UNDO_MS } = __o
 const agentIdentity = () => __orbitUse("orbit-collab-core/agent-identity.js");
 const documentStates = () => __orbitUse("orbit-core/collab/document-state.js");
 const origins = () => __orbitUse("orbit-collab-core/comment-origin.js");
+const anchorFollow = () => __orbitUse("orbit-core/collab/anchor-follow.js");
 const selectors = () => __orbitUse("orbit-collab-core/comment-selector.js");
 const readModel = () => __orbitUse("orbit-collab-core/comment-read-model.js");
 const LOCATION_CACHE_PLUGIN = "orbit-comments", LOCATION_CACHE_NAME = "comment-locations", LOCATION_CACHE_VERSION = 1;
@@ -24776,7 +26214,8 @@ function samePublishedLocation(a, b) {
     && a.from === b.from && a.to === b.to && a.line === b.line && a.lastLine === b.lastLine
     && a.exact === b.exact && a.strong === b.strong && a.deleted === b.deleted
     && a.quote === b.quote && a.at === b.at && a.by === b.by && a.via === b.via && a.mode === b.mode
-    && (a.fallback?.level || "") === (b.fallback?.level || "") && a.fallback?.line === b.fallback?.line && a.fallback?.from === b.fallback?.from && a.fallback?.to === b.fallback?.to;
+    && (a.fallback?.level || "") === (b.fallback?.level || "") && a.fallback?.line === b.fallback?.line && a.fallback?.from === b.fallback?.from && a.fallback?.to === b.fallback?.to
+    && anchorFollow().followKey(a.follow) === anchorFollow().followKey(b.follow);
 }
 
 class CommentsService {
@@ -25076,6 +26515,7 @@ class CommentsService {
         if (onScreen.length && elsewhere.length) this.publishLocations(pass, { partial: true });
         if (!await this.resolveThreads(elsewhere, pass)) return;
         const changed = this.publishLocations(pass, { partial: false });
+        this.follower?.retain(roots.map(root => root.id));
         this.keepShownTexts(pass, shown);
         for (const id of [...this.confirmations.keys()]) if (!pass.next.has(id)) this.clearConfirmation(id);
         for (const map of [this.lastLines, this.hintWritten, this.chosen]) for (const id of [...map.keys()]) if (!pass.next.has(id)) map.delete(id);
@@ -25105,12 +26545,17 @@ class CommentsService {
       return null;
     }
   }
+  followerOf() {
+    if (this.disposed) return null;
+    return this.follower ||= anchorFollow().createAnchorFollower(this.app, { onCaughtUp: () => this.schedule(), perf: (name, ms, data) => { if (ms >= 250) this.log().perf(name, ms, data); }, onError: (error, data) => this.log().error("comments.follow-failed", error, data) });
+  }
   async resolveThreads(threads, pass) {
+    const follower = threads.length ? this.followerOf() : null;
     for (const { root, doc } of threads) {
       if (this.disposed) return false;
       const path = doc.source.path, hash = doc.source.documentHash, anchor = root.values.anchor;
       if (pass.paths.has(path)) pass.paths.get(path).push(root.id); else pass.paths.set(path, [root.id]);
-      const extension = this.extensionOf(root), base = `${this.hintsKey(root.id)}:${pass.members}`;
+      const mark = follower ? follower.mark(root.id) : "", extension = this.extensionOf(root), base = `${this.hintsKey(root.id)}:${pass.members}${mark ? `:${mark}` : ""}`;
       const key = extension ? `${base}:${extension.key}` : base, anchorId = anchorIdentity(anchor), cached = this.locations.get(root.id);
       const waiting = extension && !extension.range && extension.key.startsWith("?");
       if (cached && cached.documentHash === hash && cached.path === path && cached.anchor === anchorId && (cached.key === key || (waiting && (cached.key === base || cached.key === `${base}:${extension.key.slice(1)}`)))) {
@@ -25121,7 +26566,8 @@ class CommentsService {
       const text = await this.noteText(doc, pass);
       if (!text || !this.healthy() || !this.validDocument(doc) || text.hash !== doc.source.documentHash) continue;
       const hints = this.hintsFor(root, doc, pass.memberSet);
-      const result = this.placeIn(root, text.raw, text.hash, hints, extension);
+      const result = await this.followed(root, doc, text, this.placeIn(root, text.raw, text.hash, hints, extension));
+      if (!this.healthy()) continue;
       if (result.status === "attached") this.lastLines.set(root.id, result.line);
       else result.lastLine = result.fallback ? result.fallback.line : this.lastLines.get(root.id) ?? lineAt(text.norm, anchor.from);
       this.confirm(root, result, doc, text.hash, pass.memberSet, hints);
@@ -25129,6 +26575,17 @@ class CommentsService {
       pass.rebuilt = true;
     }
     return !this.disposed;
+  }
+  async followed(root, doc, text, result) {
+    if (result.status === "attached" && result.exact) return result;
+    let follow = null;
+    try { follow = await this.followerOf()?.follow(root, { path: doc.source.path, raw: text.raw, hash: text.hash }); }
+    catch (error) { this.log().error("comments.follow-failed", error, { path: doc.source.path }); return result; }
+    if (!follow || follow.state === "pending") return result;
+    const { from, to, ...summary } = follow;
+    if (follow.state === "not-followed") return { ...result, follow: summary };
+    if (follow.state === "ended") return { status: "detached", follow: summary, ...(result.fallback ? { fallback: result.fallback } : {}) };
+    return { status: "attached", from, to, line: lineAt(text.norm, from), exact: follow.state === "unchanged" && result.exact === true, quote: text.norm.slice(from, to), strong: true, follow: summary };
   }
   extensionOf(root) {
     const anchor = root?.values?.anchor;
@@ -25902,6 +27359,8 @@ class CommentsService {
     if (this.disposed) return;
     if (this.locationCacheHandle) { try { void Promise.resolve(this.locationCacheHandle.dispose()).catch(() => {}); } catch {} }
     this.disposed = true; clearTimeout(this.timer);
+    try { this.follower?.dispose(); } catch {}
+    this.follower = null;
     for (const ref of this.refs || []) this.app.workspace.offref?.(ref);
     for (const ref of this.fileRefs || []) this.app.vault.offref?.(ref);
     for (const { timer } of this.hintQueue.values()) clearTimeout(timer);
@@ -26330,6 +27789,7 @@ function anchorModel(root, location, text, mode, key) {
     original: whole ? "" : excerpt(anchor.quote, 0, anchor.quote.length),
     lastLine: !whole && !attached && Number.isInteger(location?.lastLine) ? location.lastLine + 1 : null,
     fallback,
+    follow: !whole && location?.follow ? location.follow : null,
   };
 }
 
@@ -26654,6 +28114,468 @@ function resolveSelector(raw, selector) {
 }
 
 module.exports = { resolveSelector, SELECTOR_AMBIGUOUS: AMBIGUOUS, SELECTOR_NOT_FOUND: NOT_FOUND };
+
+},
+"orbit-core/collab/anchor-follow.js": (module, exports) => {
+"use strict";
+
+const { historySource } = __orbitUse("orbit-core/collab/history-source.js");
+const { trackAnchor } = __orbitUse("orbit-core/collab/anchor-track.js");
+const { normalized, resolveAnchor } = __orbitUse("orbit-core/collab/comment-anchor.js");
+
+const CACHE_MAX = 256, LAST_MAX = 600, TRAIL_MAX = 20, CHUNK = 32, SLICE_MS = 12, PAUSE_MS = 16, NOTIFY_MS = 1000, SAVE_MS = 2000;
+const STORE_KEY = "orbit-comments-anchor-follow", STORE_VERSION = 1, ENTRY_MAX = 32768, ENTRIES_MAX = 4096, HITS_MAX = 2000;
+const PENDING = Object.freeze({ state: "pending" });
+
+function remember(map, key, value) {
+  map.delete(key); map.set(key, value);
+  while (map.size > CACHE_MAX) map.delete(map.keys().next().value);
+  return value;
+}
+
+function step(item) {
+  const out = { version: item.version, rule: item.rule };
+  if (item.reason) out.reason = item.reason;
+  if (typeof item.selection === "string") out.selection = item.selection.slice(0, LAST_MAX);
+  return out;
+}
+
+function summary(result) {
+  if (!result) return null;
+  const last = result.last ? { text: String(result.last.text || "").slice(0, LAST_MAX), version: result.last.version || "" } : null;
+  return Object.freeze({ state: result.state, rule: result.rule || "", reason: result.reason || "", widened: Boolean(result.widened), changed: Boolean(result.changed), since: result.since || "", sinceAt: result.sinceAt ?? null,
+    endedAt: result.endedAt || "", last, trail: (result.trail || []).slice(-TRAIL_MAX).map(step), original: result.original ?? "" });
+}
+
+function followKey(follow) { return follow ? [follow.state, follow.rule, follow.reason || "", follow.widened ? 1 : 0, follow.changed, follow.endedAt, follow.since].join("|") : ""; }
+
+function basisOf(root) {
+  const anchor = root?.values?.anchor, origin = root?.values?.origin, range = root?.values?.range;
+  if (!anchor || anchor.kind !== "range") return null;
+  const placed = origin?.state === "range" && Number.isInteger(origin.from) && Number.isInteger(origin.to) && origin.to > origin.from;
+  return {
+    blob: typeof origin?.version?.blob === "string" ? origin.version.blob : "",
+    hash: typeof origin?.version?.hash === "string" ? origin.version.hash : typeof anchor.documentHash === "string" ? anchor.documentHash : "",
+    from: placed ? origin.from : anchor.from, to: placed ? origin.to : anchor.to,
+    mode: range?.mode === "structure" ? "structure" : "text",
+    at: Date.parse(root?.history?.[0]?.at || root?.values?.createdAt || "") || null,
+    quote: typeof anchor.quote === "string" ? anchor.quote : "",
+    kind: range?.structure?.kind || origin?.block || "paragraph",
+  };
+}
+
+const basisKey = basis => [basis.blob, basis.hash, basis.from, basis.to, basis.mode, basis.kind, basis.quote.length, basis.quote.slice(0, 64)].join("|");
+
+function standsIn(anchor) {
+  const quote = typeof anchor?.quote === "string" ? anchor.quote : "", prefix = typeof anchor?.prefix === "string" ? anchor.prefix : "", suffix = typeof anchor?.suffix === "string" ? anchor.suffix : "";
+  if (!quote) return null;
+  const place = Number.isInteger(anchor.from) ? anchor.from : 0;
+  return raw => {
+    const text = normalized(raw);
+    let best = -1, seen = 0;
+    for (let at = text.indexOf(quote); at !== -1 && seen < HITS_MAX; at = text.indexOf(quote, at + 1), seen++) {
+      if (text.slice(Math.max(0, at - prefix.length), at) !== prefix || text.slice(at + quote.length, at + quote.length + suffix.length) !== suffix) continue;
+      if (best === -1 || Math.abs(at - place) < Math.abs(best - place)) best = at;
+    }
+    return best === -1 ? null : { from: best, to: best + quote.length };
+  };
+}
+
+function placedIn(anchor, raw) {
+  try { const found = resolveAnchor(anchor, raw, []); return found.status === "attached" && found.to > found.from && raw.slice(found.from, found.to) === anchor.quote ? { from: found.from, to: found.to } : null; }
+  catch { return null; }
+}
+
+const revisionOf = source => { try { return String(source.revision?.() || ""); } catch { return ""; } };
+const pause = () => new Promise(resolve => setTimeout(resolve, PAUSE_MS));
+const lean = state => ({ ...state, trail: (state.trail || []).slice(-TRAIL_MAX) });
+
+function createAnchorFollower(app, { onCaughtUp = null, perf = null, onError = null } = {}) {
+  const results = new Map(), queue = new Map(), points = new Map(), walks = new Map(), tries = new Map();
+  let running = null, saveTimer = null, disposed = false, notifiedAt = 0, dirty = false;
+  try {
+    const stored = app?.loadLocalStorage?.(STORE_KEY);
+    if (stored?.v === STORE_VERSION && stored.items && typeof stored.items === "object") for (const [id, point] of Object.entries(stored.items)) if (point && typeof point.key === "string") points.set(id, point);
+  } catch {}
+  const save = () => {
+    clearTimeout(saveTimer); saveTimer = null;
+    try {
+      const items = {};
+      for (const [id, point] of [...points].slice(-ENTRIES_MAX)) if (JSON.stringify(point).length <= ENTRY_MAX) items[id] = point;
+      app?.saveLocalStorage?.(STORE_KEY, { v: STORE_VERSION, items });
+    } catch {}
+  };
+  const saveSoon = () => { if (!saveTimer && !disposed) saveTimer = setTimeout(save, SAVE_MS); };
+  const keep = (id, point) => { points.delete(id); points.set(id, point); };
+  const notify = force => {
+    if (!dirty || (!force && Date.now() - notifiedAt < NOTIFY_MS)) return;
+    dirty = false; notifiedAt = Date.now();
+    try { onCaughtUp?.(); } catch {}
+  };
+  const unreadable = (id, key, revision) => { keep(id, { key, unreadable: true, revision }); saveSoon(); return true; };
+  async function walk(id, { path, basis, key, anchor }) {
+    const source = historySource(app);
+    if (!source) return false;
+    const revision = revisionOf(source), probe = { blob: basis.blob, hash: basis.hash, at: basis.at, quote: basis.quote, locate: standsIn(anchor) };
+    let point = points.get(id);
+    if (point && (point.key !== key || point.unreadable)) point = null;
+    for (;;) {
+      if (disposed) return false;
+      const started = Date.now();
+      let history = await Promise.resolve().then(() => source.versions(path, probe, { base: point?.base || "", after: point?.version || "", limit: CHUNK })).catch(error => { try { onError?.(error, { path }); } catch {} return null; });
+      if (disposed) return false;
+      if (!history) return unreadable(id, key, revision);
+      if (point && !history.start) point = null;
+      let state, text, version;
+      if (point) { state = point.state; text = history.start.text === null ? null : normalized(history.start.text); version = history.start.id; }
+      else {
+        if (typeof history.base?.text !== "string") return unreadable(id, key, revision);
+        let baseText = normalized(history.base.text);
+        const given = Number.isInteger(history.base.from) && Number.isInteger(history.base.to) ? { from: history.base.from, to: history.base.to } : null;
+        let start = given || (!history.base.nearest && baseText.slice(basis.from, basis.to) === anchor.quote ? { from: basis.from, to: basis.to } : placedIn(anchor, baseText));
+        if (!start && !given && probe.locate) {
+          const stands = await Promise.resolve().then(() => source.versions(path, { locate: probe.locate }, { limit: CHUNK })).catch(() => null);
+          if (disposed) return false;
+          if (typeof stands?.base?.text === "string" && Number.isInteger(stands.base.from)) { history = stands; baseText = normalized(stands.base.text); start = { from: stands.base.from, to: stands.base.to }; }
+        }
+        if (!start) return unreadable(id, key, revision);
+        state = trackAnchor({ base: { id: history.base.id, text: baseText, from: start.from, to: start.to }, versions: [], kind: basis.kind, mode: basis.mode }).checkpoint;
+        text = baseText; version = history.base.id;
+        point = { key, base: history.base.id, baseAt: history.base.at ?? null, version, state: lean(state) };
+      }
+      let slice = Date.now(), longest = 0;
+      for (const next of history.versions) {
+        const after = next.text === null ? null : normalized(next.text), begun = Date.now();
+        state = trackAnchor({ base: { id: version, text }, versions: [{ id: next.id, text: after }], resume: state }).checkpoint;
+        longest = Math.max(longest, Date.now() - begun); text = after; version = next.id;
+        if (Date.now() - slice >= SLICE_MS) { point = { ...point, version, state: lean(state) }; keep(id, point); await pause(); slice = Date.now(); if (disposed) return false; }
+      }
+      point = { ...point, version, state: lean(state) }; keep(id, point);
+      try { perf?.("comments.follow-chunk", Date.now() - started, { versions: history.versions.length, total: history.total ?? null, step: longest }); } catch {}
+      if (!history.more || !history.versions.length) break;
+      await pause();
+    }
+    saveSoon();
+    return true;
+  }
+  function enqueue(id, job) {
+    if (disposed) return;
+    queue.set(id, job);
+    if (running) return;
+    running = (async () => {
+      while (queue.size && !disposed) {
+        const [next, task] = queue.entries().next().value;
+        queue.delete(next);
+        let moved = false;
+        try { moved = await walk(next, task); } catch (error) { try { onError?.(error, { path: task.path }); } catch {} moved = unreadable(next, task.key, ""); }
+        walks.set(next, (walks.get(next) || 0) + 1);
+        if (moved) dirty = true;
+        notify(queue.size === 0);
+        if (queue.size) await pause();
+      }
+    })().finally(() => { running = null; notify(true); });
+  }
+  return {
+    mark(id) {
+      const point = points.get(id), walked = walks.get(id) || 0;
+      if (!point) return walked ? ":" + walked : "";
+      if (!point.unreadable) return (point.version || "") + ":" + walked;
+      const source = historySource(app);
+      return "!" + (source ? revisionOf(source) : "") + ":" + walked;
+    },
+    async follow(root, { path, raw, hash = "" }) {
+      const basis = basisOf(root);
+      if (!basis || (!basis.blob && !basis.hash && !basis.quote)) return null;
+      const source = historySource(app);
+      if (!source) return null;
+      const key = basisKey(basis), point = points.get(root.id), revision = revisionOf(source), job = { path, basis, key, anchor: root.values.anchor };
+      const retry = () => {
+        const count = (tries.get(root.id) || 0) + 1;
+        tries.set(root.id, count);
+        if (count > 3) return summary({ state: "not-followed", rule: "E4" });
+        enqueue(root.id, job); return PENDING;
+      };
+      if (!point || point.key !== key) { enqueue(root.id, job); return PENDING; }
+      if (point.unreadable) {
+        if (point.revision === revision) return remember(results, [root.id, key, "!", revision].join("\n"), summary({ state: "not-followed", rule: "E4" }));
+        enqueue(root.id, job); return PENDING;
+      }
+      const current = normalized(raw), resultKey = [root.id, key, point.version, revision, path, hash || current.length].join("\n"), known = results.get(resultKey);
+      if (known) return known;
+      const history = await Promise.resolve().then(() => source.versions(path, { blob: basis.blob, hash: basis.hash, at: basis.at, quote: basis.quote }, { base: point.base, after: point.version, limit: 0 })).catch(error => { try { onError?.(error, { path }); } catch {} return null; });
+      if (!history || !history.start) return retry();
+      if (history.more) { enqueue(root.id, job); return PENDING; }
+      tries.delete(root.id);
+      const startText = history.start.text === null ? null : normalized(history.start.text);
+      const tracked = trackAnchor({ base: { id: history.start.id, text: startText }, versions: startText === current ? [] : [{ id: "", text: current }], resume: point.state });
+      return remember(results, resultKey, Object.freeze({ ...summary({ ...tracked, since: point.base, sinceAt: point.baseAt ?? null, original: String(point.state.original || "").slice(0, LAST_MAX) }), from: tracked.from, to: tracked.to }));
+    },
+    retain(ids) {
+      const live = new Set(ids);
+      let dropped = false;
+      for (const id of [...points.keys()]) if (!live.has(id)) { points.delete(id); dropped = true; }
+      if (dropped) saveSoon();
+    },
+    async idle() { while (running) await running; },
+    dispose() { disposed = true; queue.clear(); if (saveTimer) save(); results.clear(); },
+  };
+}
+
+module.exports = { createAnchorFollower, followKey, basisOf, standsIn };
+
+},
+"orbit-core/collab/anchor-track.js": (module, exports) => {
+"use strict";
+
+const { diffKeys } = __orbitUse("orbit-core/ui/diff.js");
+const { parseStructure, extentOf } = __orbitUse("orbit-core/collab/structure.js");
+const { ownShare, OWN_SHARE, EVIDENCE_MIN, weightedLength } = __orbitUse("orbit-core/collab/comment-anchor.js");
+
+const TRACK_RULES = Object.freeze({
+  C1: "Edits outside the passage shift it.",
+  C2: "Edits inside the passage keep it. When one hunk removes all of a structure's lines: if the hunk removed exactly its block, the lines the hunk inserted are the passage; if the hunk covers more, the hunk's removed and inserted blocks are paired in order, first by evidence (at least 60 % of a removed block's own units in an inserted block), then by position when both sides have the same number of blocks, and the partner is the passage.",
+  C3: "A followed structure grows or shrinks with its own block: items, rows and sentences added or removed stay part of it.",
+  C4: "A passage removed in one version and inserted elsewhere in the same version, with its exact text or with enough of its own characters, moves there.",
+  C5: "A renamed or moved note is followed through the history's renames.",
+  C6: "A block of text that changes its kind among paragraph, list item and quote stays the followed structure.",
+  C7: "A text selection whose own characters are gone while its enclosing block continues by the block rules is followed on that block: the scope widens from the selection to its block, and the selection stays in the trail.",
+  E1: "The passage is removed in one version and nothing of it is inserted elsewhere in that version (reason removed), or its block was replaced together with its surroundings and found no partner (reason replaced): following ends.",
+  E2: "The structure is broken: no block of its kind covers the followed lines any more (a table without its delimiter row, a code block or formula without its fence, a callout without its marker, an embed without its link, a list without its items, a section without its heading): following ends and its lines are still watched.",
+  E3: "The note is deleted: following ends.",
+  E4: "The history between the selection's version and now cannot be read: the comment is not followed, and the matcher places it or leaves it detached.",
+  R1: "After an end, the last followed text appears again exactly once in a later version: following resumes there.",
+  R2: "A broken structure is repaired around the lines that were still watched: following resumes.",
+  R3: "A deleted note comes back and its last followed text is found exactly once: following resumes.",
+});
+const TEXT_KINDS = new Set(["paragraph", "item", "quote"]);
+const STRICT_KINDS = new Set(["table", "code", "math", "callout", "embed", "list", "heading", "footnote", "html", "comment", "rule"]);
+const MAX_EDITS = 2000, CHAR_SHARE = 0.5;
+
+function lineStarts(text) { const starts = [0]; for (let at = text.indexOf("\n"); at !== -1; at = text.indexOf("\n", at + 1)) starts.push(at + 1); return starts; }
+
+function regionsBetween(a, b) {
+  if (a === b) return [];
+  const linesA = a.split("\n"), linesB = b.split("\n"), startsA = lineStarts(a), startsB = lineStarts(b);
+  const at = (starts, text, line) => line < starts.length ? starts[line] : text.length;
+  const out = [];
+  for (const hunk of diffKeys(linesA, linesB, MAX_EDITS)) {
+    let aFrom = at(startsA, a, hunk.a0), aTo = at(startsA, a, hunk.a1), bFrom = at(startsB, b, hunk.b0), bTo = at(startsB, b, hunk.b1);
+    while (aFrom < aTo && bFrom < bTo && a[aFrom] === b[bFrom]) { aFrom++; bFrom++; }
+    while (aTo > aFrom && bTo > bFrom && a[aTo - 1] === b[bTo - 1]) { aTo--; bTo--; }
+    if (aFrom === aTo && bFrom === bTo) continue;
+    out.push({ aFrom, aTo, bFrom, bTo });
+  }
+  return out;
+}
+
+function charRegions(a, b, region) {
+  const left = Array.from(a.slice(region.aFrom, region.aTo)), right = Array.from(b.slice(region.bFrom, region.bTo));
+  if (!left.length || !right.length || left.length + right.length > 20000) return [region];
+  const offsetsA = [0], offsetsB = [0];
+  for (const char of left) offsetsA.push(offsetsA[offsetsA.length - 1] + char.length);
+  for (const char of right) offsetsB.push(offsetsB[offsetsB.length - 1] + char.length);
+  return diffKeys(left, right, MAX_EDITS).map(hunk => ({ aFrom: region.aFrom + offsetsA[hunk.a0], aTo: region.aFrom + offsetsA[hunk.a1], bFrom: region.bFrom + offsetsB[hunk.b0], bTo: region.bFrom + offsetsB[hunk.b1] }));
+}
+
+function refined(regions, a, b, from, to) {
+  return regions.flatMap(region => region.aFrom < to && region.aTo > from ? charRegions(a, b, region) : [region]);
+}
+
+function mapPosition(position, regions, side, inner = false) {
+  let delta = 0;
+  for (const region of regions) {
+    if (position < region.aFrom || (position === region.aFrom && (side === "end" || region.aFrom < region.aTo))) return position + delta;
+    if (position >= region.aTo) { delta += (region.bTo - region.bFrom) - (region.aTo - region.aFrom); continue; }
+    return (side === "start") !== inner ? region.bFrom : region.bTo;
+  }
+  return position + delta;
+}
+
+function touched(from, to, regions) { return regions.some(region => region.aFrom < to && region.aTo > from || (region.aFrom === region.aTo && region.aFrom > from && region.aFrom < to)); }
+
+function movedTo(removed, regions, b) {
+  const own = removed.trim();
+  if (!own) return null;
+  let best = null;
+  for (const region of regions) {
+    if (region.bTo <= region.bFrom) continue;
+    const inserted = b.slice(region.bFrom, region.bTo), exact = inserted.indexOf(own);
+    if (exact !== -1 && inserted.indexOf(own, exact + 1) === -1) return { from: region.bFrom + exact, to: region.bFrom + exact + own.length, exact: true };
+    if (weightedLength(own) < EVIDENCE_MIN) continue;
+    const share = ownShare(own, inserted);
+    if (share >= OWN_SHARE && inserted.length <= 3 * own.length + 20 && (!best || share > best.share)) best = { from: region.bFrom, to: region.bTo, share, exact: false };
+  }
+  if (!best) return null;
+  const text = b.slice(best.from, best.to), lead = text.length - text.trimStart().length, tail = text.length - text.trimEnd().length;
+  return { from: best.from + lead, to: best.to - tail, exact: false };
+}
+
+function blockFor(text, from, to, kind, line = false) {
+  const parsed = parseStructure(text);
+  let best = null, overlap = 0;
+  for (const block of parsed.blocks) {
+    if (block.kind === "frontmatter" || block.kind === "document") continue;
+    const sameKind = block.kind === kind || (TEXT_KINDS.has(kind) && TEXT_KINDS.has(block.kind));
+    if (!sameKind) continue;
+    const extent = line && block.kind === "heading" ? block : extentOf(block), shared = Math.min(to, extent.to) - Math.max(from, extent.from);
+    if (shared > overlap || (shared === overlap && best && extent.to - extent.from < (line && best.kind === "heading" ? best : extentOf(best)).to - (line && best.kind === "heading" ? best : extentOf(best)).from)) { best = block; overlap = shared; }
+  }
+  return overlap > 0 ? best : null;
+}
+
+function exactlyOnce(text, needle) {
+  if (!needle || !needle.trim()) return -1;
+  const at = text.indexOf(needle);
+  return at !== -1 && text.indexOf(needle, at + 1) === -1 ? at : -1;
+}
+
+function lineHunks(a, b) {
+  if (a === b) return [];
+  const linesA = a.split("\n"), linesB = b.split("\n"), startsA = lineStarts(a), startsB = lineStarts(b);
+  const at = (starts, text, line) => line < starts.length ? starts[line] : text.length;
+  return diffKeys(linesA, linesB, MAX_EDITS).map(hunk => ({ ...hunk, aFrom: at(startsA, a, hunk.a0), aTo: at(startsA, a, hunk.a1), bFrom: at(startsB, b, hunk.b0), bTo: at(startsB, b, hunk.b1) }));
+}
+
+const BASIC = new Set(["paragraph", "heading", "item", "code", "math", "table", "callout", "quote", "embed", "footnote", "html", "rule", "comment"]);
+
+function blocksBetween(text, line0, line1) {
+  const out = [];
+  for (const block of parseStructure(text).blocks) {
+    if (!BASIC.has(block.kind)) continue;
+    const extent = block.kind === "heading" ? { from: block.from, to: block.to, line: block.line, endLine: block.endLine } : extentOf(block);
+    if (extent.line < line0 || extent.endLine >= line1) continue;
+    if (out.length && out[out.length - 1].line <= extent.line && extent.endLine <= out[out.length - 1].endLine) continue;
+    out.push({ kind: block.kind, ...extent, text: text.slice(extent.from, extent.to) });
+  }
+  return out;
+}
+
+function enclosing(text, offset) {
+  let found = null;
+  for (const block of parseStructure(text).blocks) {
+    if (!BASIC.has(block.kind)) continue;
+    const extent = block.kind === "heading" ? { from: block.from, to: block.to, line: block.line, endLine: block.endLine } : extentOf(block);
+    if (extent.from <= offset && offset < Math.max(extent.to, extent.from + 1)) found = { kind: block.kind, ...extent };
+  }
+  return found;
+}
+
+const blankLines = (text, from, to) => !text.slice(from, to).trim();
+
+function replaced(a, b, hunks, span, kind) {
+  const lineOf = offset => a.slice(0, offset).split("\n").length - 1;
+  const first = lineOf(span.from), last = lineOf(Math.max(span.from, span.to - 1));
+  const touching = hunks.filter(hunk => hunk.a0 <= last && hunk.a1 > first);
+  if (!touching.length) return null;
+  const a0 = Math.min(...touching.map(hunk => hunk.a0)), a1 = Math.max(...touching.map(hunk => hunk.a1));
+  if (a0 > first || a1 <= last) return null;
+  const merged = { a0, a1, b0: Math.min(...touching.map(hunk => hunk.b0)), b1: Math.max(...touching.map(hunk => hunk.b1)), aFrom: Math.min(...touching.map(hunk => hunk.aFrom)), aTo: Math.max(...touching.map(hunk => hunk.aTo)), bFrom: Math.min(...touching.map(hunk => hunk.bFrom)), bTo: Math.max(...touching.map(hunk => hunk.bTo)) };
+  if (blankLines(b, merged.bFrom, merged.bTo)) return { end: "removed" };
+  const exact = blankLines(a, merged.aFrom, span.from) && blankLines(a, span.to, merged.aTo);
+  if (exact) {
+    const inserted = b.slice(merged.bFrom, merged.bTo), lead = inserted.length - inserted.trimStart().length, tail = inserted.length - inserted.trimEnd().length;
+    return { from: merged.bFrom + lead, to: merged.bTo - tail, how: "exact" };
+  }
+  const removed = blocksBetween(a, merged.a0, merged.a1), added = blocksBetween(b, merged.b0, merged.b1);
+  const target = removed.find(block => block.from <= span.from && span.to <= Math.max(block.to, block.from + 1)) || removed.find(block => block.from < span.to && span.from < block.to);
+  if (!target) return { end: "replaced" };
+  const taken = new Set();
+  let partner = null, next = 0;
+  for (const block of removed) {
+    for (let index = next; index < added.length; index++) {
+      if (ownShare(block.text, added[index].text) >= OWN_SHARE) { taken.add(index); if (block === target) partner = added[index]; next = index + 1; break; }
+    }
+  }
+  const place = removed.indexOf(target);
+  if (!partner && removed.length === added.length && !taken.has(place)) partner = added[place];
+  if (!partner) return { end: "replaced" };
+  return { from: partner.from, to: partner.to, how: "paired", kind: partner.kind };
+}
+
+function startState({ base, kind, mode }) {
+  const text = String(base?.text ?? ""), from = Math.max(0, base?.from ?? 0), to = Math.min(text.length, base?.to ?? 0);
+  return { mode: mode === "structure" ? "structure" : "text", kind, from, to, state: "unchanged", ended: null, watch: null, widened: false, original: text.slice(from, to), last: { text: text.slice(from, to), version: base?.id ?? "" }, version: base?.id ?? "", trail: [] };
+}
+
+function trackAnchor({ base, versions = [], kind = "paragraph", mode = "text", resume = null } = {}) {
+  const s = resume ? { ...resume, trail: [...(resume.trail || [])] } : startState({ base, kind, mode });
+  let text = resume && base?.text === null ? null : String(base?.text ?? "");
+  const note = (id, rule, extra = {}) => { s.trail.push({ version: id, rule, ...extra }); if (s.trail.length > 200) s.trail.splice(0, s.trail.length - 200); };
+  const end = (id, rule, reason) => { if (!s.ended) { s.last = { text: text.slice(s.from, s.to), version: s.version }; s.ended = { rule, version: id, reason }; s.state = "ended"; note(id, rule, { reason }); } else if (s.ended.rule === "E2" && rule === "E1") { s.ended = { rule, version: id, reason }; note(id, rule, { reason }); } };
+  for (const next of versions) {
+    const id = next?.id ?? "", after = next?.text;
+    if (after === null || after === undefined) { end(id, "E3", "deleted"); text = null; s.version = id; continue; }
+    if (text === null) {
+      text = after; s.version = id;
+      const at = exactlyOnce(after, s.last.text);
+      if (at !== -1) { s.from = at; s.to = at + s.last.text.length; s.ended = null; s.state = "followed"; note(id, "R3"); }
+      continue;
+    }
+    if (s.ended && s.ended.rule !== "E2") {
+      const at = exactlyOnce(after, s.last.text);
+      if (at !== -1) { s.from = at; s.to = at + s.last.text.length; s.ended = null; s.state = "followed"; note(id, "R1"); }
+      text = after; s.version = id; continue;
+    }
+    const regions = regionsBetween(text, after);
+    if (!regions.length) { text = after; s.version = id; continue; }
+    const structure = s.mode === "structure", span = s.ended?.rule === "E2" ? s.watch : { from: s.from, to: s.to };
+    const hunks = lineHunks(text, after);
+    let nextFrom, nextTo, rule, gone = false, reason = "removed";
+    if (structure) {
+      const swap = replaced(text, after, hunks, span, s.kind);
+      if (swap?.end) { gone = true; reason = swap.end; }
+      else if (swap) { nextFrom = swap.from; nextTo = swap.to; rule = "C2"; }
+      else { nextFrom = mapPosition(span.from, regions, "start"); nextTo = mapPosition(span.to, regions, "end"); rule = touched(span.from, span.to, regions) ? "C2" : "C1"; }
+    } else {
+      const steps = refined(regions, text, after, span.from, span.to);
+      nextFrom = mapPosition(span.from, steps, "start", true); nextTo = mapPosition(span.to, steps, "end", true); rule = touched(span.from, span.to, steps) ? "C2" : "C1";
+      if (rule === "C2") {
+        const own = text.slice(span.from, span.to), placed = after.slice(nextFrom, nextTo);
+        const inPlace = steps.some(region => region.aFrom === span.from && region.aTo === span.to);
+        if (nextTo <= nextFrom || (!inPlace && ownShare(own, placed) < CHAR_SHARE)) gone = true;
+      }
+    }
+    if (!gone && rule === "C2") {
+      const own = text.slice(span.from, span.to), moved = weightedLength(own.trim()) >= EVIDENCE_MIN && !after.slice(nextFrom, nextTo).includes(own.trim()) ? movedTo(own, regions, after) : null;
+      if (moved?.exact) { nextFrom = moved.from; nextTo = moved.to; rule = "C4"; }
+    }
+    if (!gone && (nextTo <= nextFrom || !after.slice(nextFrom, nextTo).trim())) gone = true;
+    if (gone) {
+      const moved = movedTo(text.slice(span.from, span.to), regions, after);
+      if (moved) { nextFrom = moved.from; nextTo = moved.to; rule = "C4"; gone = false; }
+    }
+    if (gone && !structure && !s.ended) {
+      const block = enclosing(text, span.from);
+      const swap = block ? replaced(text, after, hunks, block, block.kind) : null;
+      if (block && !swap) { const mapped = { from: mapPosition(block.from, regions, "start"), to: mapPosition(block.to, regions, "end") }; if (mapped.to > mapped.from && after.slice(mapped.from, mapped.to).trim()) { nextFrom = mapped.from; nextTo = mapped.to; gone = false; } }
+      else if (swap && !swap.end) { nextFrom = swap.from; nextTo = swap.to; gone = false; }
+      else if (swap?.end) reason = swap.end;
+      if (!gone) { s.mode = "structure"; s.kind = block.kind; s.widened = true; rule = "C7"; note(id, "C7", { selection: text.slice(span.from, span.to).slice(0, 200) }); }
+    }
+    if (gone) { end(id, "E1", reason); text = after; s.version = id; continue; }
+    if (s.mode === "structure") {
+      const block = blockFor(after, nextFrom, nextTo, s.kind, s.widened);
+      if (block) {
+        const extent = s.widened && block.kind === "heading" ? { from: block.from, to: block.to } : extentOf(block);
+        if (block.kind !== s.kind) { note(id, "C6"); s.kind = block.kind; }
+        if (extent.to - extent.from !== nextTo - nextFrom && rule !== "C4" && rule !== "C7") rule = rule === "C1" ? "C3" : rule;
+        nextFrom = extent.from; nextTo = extent.to;
+        if (s.ended?.rule === "E2") { s.ended = null; s.state = "followed"; note(id, "R2"); }
+      } else if (STRICT_KINDS.has(s.kind)) {
+        end(id, "E2", "broken"); s.watch = { from: nextFrom, to: nextTo }; text = after; s.version = id; continue;
+      }
+    }
+    if (rule !== "C1" && rule !== "C7") note(id, rule);
+    s.from = nextFrom; s.to = nextTo; s.watch = null; text = after; s.version = id;
+  }
+  const passage = text === null ? "" : text.slice(s.from, s.to);
+  const checkpoint = { ...s, trail: s.trail.slice(-200) };
+  if (s.ended) return { state: "ended", rule: s.ended.rule, reason: s.ended.reason, endedAt: s.ended.version, from: null, to: null, kind: s.kind, widened: s.widened, last: s.last, changed: true, trail: s.trail, version: s.version, checkpoint };
+  const state = passage === s.original ? "unchanged" : "followed";
+  return { state, rule: s.trail.length ? s.trail[s.trail.length - 1].rule : "C1", reason: "", endedAt: null, from: s.from, to: s.to, kind: s.kind, widened: s.widened, last: { text: passage, version: s.version }, changed: passage !== s.original, trail: s.trail, version: s.version, checkpoint: { ...checkpoint, state, last: { text: passage, version: s.version } } };
+}
+
+module.exports = { TRACK_RULES, trackAnchor, regionsBetween, mapPosition };
 
 },
 "orbit-collab-core/comment-origin.js": (module, exports) => {

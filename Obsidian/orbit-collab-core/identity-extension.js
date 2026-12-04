@@ -15,6 +15,7 @@ const { canEdit, assertCanEdit } = require("./permissions");
 const { t, language } = require("../orbit-core/runtime/i18n");
 const { getLiveEditorFacet } = require("../orbit-core/ui/live-editor");
 const { ensureKitStyles } = require("../orbit-core/ui/kit-styles");
+const { fillIcon } = require("../orbit-core/ui/ui-kit");
 
 const STAGE_MILESTONES = Object.freeze({ journal: "identity:journal", workspace: "identity:workspace" });
 const STAGE_ISSUES = Object.freeze({ workspace: "workspace-start", join: "member-join" });
@@ -1475,8 +1476,10 @@ class IdentityExtension {
       const chip = parent.ownerDocument.createElement("span"); chip.className = "orbit-author-chip"; parent.appendChild(chip);
       renderPerson(chip, login, { label: field.label(login), members });
       if (!field.editable || !field.remove) continue;
-      const remove = parent.ownerDocument.createElement("button"); remove.type = "button"; remove.className = "orbit-author-remove"; remove.textContent = "×";
-      remove.title = t(field.removeLabel, { name: field.label(login) || login }); remove.setAttribute("aria-label", remove.title);
+      chip.classList.add("is-removable");
+      const remove = parent.ownerDocument.createElement("button"); remove.type = "button"; remove.className = "orbit-author-remove";
+      fillIcon(remove, "x");
+      remove.setAttribute("aria-label", t(field.removeLabel, { name: field.label(login) || login }));
       remove.addEventListener("click", event => { event.preventDefault(); event.stopPropagation(); field.keep?.(); void field.remove(login).catch(failed); });
       chip.appendChild(remove);
     }

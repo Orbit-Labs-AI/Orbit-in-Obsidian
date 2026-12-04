@@ -53,11 +53,11 @@ test("anchors retain UTF-16 offsets, normalized line endings, context and exact 
   assert.throws(() => captureAnchor("Notes/a.md", "x".repeat(5000), { from: 0, to: 5000 }), /Invalid/);
 });
 
-test("drift follows the passage through edits around and inside it, is ambiguous on identical copies and detached when gone", () => {
+test("drift follows the passage through edits around and inside it, is ambiguous on identical copies and detached when its own text is gone", () => {
   const raw = `${"a".repeat(80)}target${"b".repeat(80)}`;
   const anchor = captureAnchor("Notes/a.md", raw, { from: 80, to: 86 }), quoted = text => { const r = resolveAnchor(anchor, text); return r.status === "attached" ? text.slice(r.from, r.to) : r.status; };
   assert.equal(quoted(`New heading\n${raw}`), "target");
-  assert.equal(quoted(raw.replace("target", "gone")), "gone");
+  assert.equal(quoted(raw.replace("target", "gone")), "detached");
   assert.equal(quoted(raw.replace("atarget", "xtarget")), "target");
   assert.equal(quoted(`${raw}\ntarget`), "target");
   const prose = `Intro line.\n\nIt says the quick brown fox jumps over the lazy dog and more.\n`, at = prose.indexOf("the quick");

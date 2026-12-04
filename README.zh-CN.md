@@ -13,7 +13,7 @@ Orbit in Obsidian 是 [Orbit Labs](https://github.com/Orbit-Labs-AI) 的产品�
 | 版本 | 适用于 | 内容 |
 | --- | --- | --- |
 | **团队协作版**（Team） | 通过 Git 共享一个笔记库的团队 | 两个共享核心和十个插件：身份与权限、任务与看板、评论、决策、通知与团队动态、Git 同步、分栏文件浏览、图表、链接卡片和 GitHub 项目。内部名称和分支：`orbit-collab`。 |
-| **个人效率版**（Personal） | 一个人的笔记库 | 五个插件：任务与审阅、待办与动态、分栏文件浏览、导出 PDF，以及支撑它们的记录服务。不涉及任何成员，也不需要 Git。内部名称和分支：`orbit-personal`。 |
+| **个人效率版**（Personal） | 一个人的笔记库 | 五个插件：任务与审阅、待办与动态、评论和每篇笔记的历史、分栏文件浏览、导出 PDF，以及支撑它们的记录服务。不涉及任何成员，也不需要 Git。内部名称和分支：`orbit-personal`。 |
 
 一个笔记库只运行其中一个版本，不能同时使用两个。更新时每个插件都保留插件 ID、设置和记录。团队的各台设备通常可以先后更新；某个版本需要所有设备都先更新才能使用时，它的更新日志会首先说明，0.1.0-dev.18 就是如此。
 
@@ -22,10 +22,10 @@ Orbit in Obsidian 是 [Orbit Labs](https://github.com/Orbit-Labs-AI) 的产品�
 | 插件 | 作用 | 指南 |
 | --- | --- | --- |
 | Orbit Identity | 你在库中的身份、成员及其文件夹、文件夹负责人与权限、署名、提醒和新手指南 | [English](Obsidian/orbit-identity/README.md) · [简体中文](Obsidian/orbit-identity/README.zh-CN.md) |
-| Orbit Board | 带关系的任务，提供列表、表格、看板和白板布局，以及提及、审阅、决策和讨论 | [English](Obsidian/orbit-board/README.md) · [简体中文](Obsidian/orbit-board/README.zh-CN.md) |
+| Orbit Board | 带关系的任务，提供列表、表格、看板和白板布局，以及提及、审阅、决策、讨论和留言板 | [English](Obsidian/orbit-board/README.md) · [简体中文](Obsidian/orbit-board/README.zh-CN.md) |
 | Orbit Decisions | 笔记中的投票与决策 | [English](Obsidian/orbit-decisions/README.md) · [简体中文](Obsidian/orbit-decisions/README.zh-CN.md) |
-| Orbit Comments | 正文旁页边中的评论，支持讨论、表情回应和解决 | [English](Obsidian/orbit-comments/README.md) · [简体中文](Obsidian/orbit-comments/README.zh-CN.md) |
-| Orbit Notify | 系统横幅、收件箱、团队动态及其统计 | [English](Obsidian/orbit-notify/README.md) · [简体中文](Obsidian/orbit-notify/README.zh-CN.md) |
+| Orbit Comments | 针对文字和整个结构的评论，显示在页边和侧栏中，支持讨论、表情回应、解决、Agent 的评论，以及每个页面的修改记录 | [English](Obsidian/orbit-comments/README.md) · [简体中文](Obsidian/orbit-comments/README.zh-CN.md) |
+| Orbit Notify | 系统横幅、与看板对应的待办和动态、通知、团队动态及其统计 | [English](Obsidian/orbit-notify/README.md) · [简体中文](Obsidian/orbit-notify/README.zh-CN.md) |
 | Orbit Sync | 通过 Git 提交、合并和推送笔记库，并共享团队设置 | [English](Obsidian/orbit-sync/README.md) · [简体中文](Obsidian/orbit-sync/README.zh-CN.md) |
 | Orbit Split View | 分为三栏的文件浏览器，日志和 Agent 文档有各自的视图 | [English](Obsidian/split-explorer/README.md) · [简体中文](Obsidian/split-explorer/README.zh-CN.md) |
 | Diagrams | 采用主题配色的 Mermaid 图表、热力图和文件夹图 | [English](Obsidian/diagrams/README.md) · [简体中文](Obsidian/diagrams/README.zh-CN.md) |
@@ -36,7 +36,7 @@ Orbit in Obsidian 是 [Orbit Labs](https://github.com/Orbit-Labs-AI) 的产品�
 
 ## 个人效率版
 
-[个人效率版指南](Obsidian/orbit-personal/README.zh-CN.md)（[English](Obsidian/orbit-personal/README.md)）介绍各插件、它们在库中保存的内容（只有一个文件夹 `Orbit/`）、设置和限制；它的[设计](Obsidian/orbit-personal/docs/design.md)（英文）记录了产品规则。
+`orbit-personal` 分支上的[个人效率版指南](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-personal/Obsidian/orbit-personal/README.zh-CN.md)（[English](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-personal/Obsidian/orbit-personal/README.md)）介绍各插件、它们在库中保存的内容（只有一个文件夹 `Orbit/`）、设置和限制；它的[设计](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-personal/Obsidian/orbit-personal/docs/design.md)（英文）记录了产品规则。
 
 ## 安装
 

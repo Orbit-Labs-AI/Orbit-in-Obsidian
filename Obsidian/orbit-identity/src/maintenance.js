@@ -134,7 +134,8 @@ async function sharedItems(plugin) {
 
 async function status(plugin) {
   const admin = plugin.isAdmin(plugin.getActor());
-  return { blocked: blocked(plugin), admin, device: await deviceItems(plugin), shared: admin ? await sharedItems(plugin) : [] };
+  const health = plugin.references?.monitorValue?.healthValue || null;
+  return { blocked: blocked(plugin), admin, device: await deviceItems(plugin), shared: admin ? await sharedItems(plugin) : [], lifecycle: health ? { state: health.state, at: health.at, needPerson: health.needPerson, line: plugin.references.monitorValue.healthLine() } : null };
 }
 
 async function remove(plugin, item) {
@@ -350,6 +351,8 @@ class MaintenanceModal extends ReportModal {
     const section = this.section(t("Document lifecycle"));
     section.dataset.section = "lifecycle";
     section.createDiv({ cls: "orbit-ui-field-help", text: t("Archives and deletions keep track of what belonged to the documents. Whatever a person wrote waits here for a decision; only derived data is collected.") });
+    const health = service.monitor?.()?.healthLine?.();
+    if (health) section.createDiv({ cls: "orbit-ui-field-help", text: health, attr: { "data-field": "lifecycle-health" } });
     const holder = section.createDiv();
     holder.createDiv({ cls: "orbit-ui-empty", text: t("Working…") });
     void service.scan().then(report => {

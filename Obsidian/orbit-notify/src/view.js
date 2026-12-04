@@ -16,6 +16,7 @@ const loading = () => require("../../orbit-core/ui/loading");
 const keyed = () => require("../../orbit-core/ui/keyed-list");
 const snapshots = () => require("../../orbit-core/storage/view-snapshot");
 const agentTags = () => require("../../orbit-core/collab/agent-tags");
+const identities = () => require("../../orbit-core/collab/identities");
 const documentState = () => require("../../orbit-core/collab/document-state");
 const reviewState = () => require("../../orbit-core/collab/review-state");
 const HELD_TEXTS = { task: ["This task cannot be read on this device.", "A newer Orbit build changed this task. Update Orbit to show it."],
@@ -88,16 +89,18 @@ function commentRef(row) {
   const reminder = row?.reminder;
   return reminder?.kind === "document" && reminder.targetId && reminder.commentId ? { topicId: reminder.targetId, commentId: reminder.commentId } : null;
 }
-function glueTail(meta) {
-  const tags = [...meta.children].find(child => child.classList.contains("orbit-ui-agent-tags")), last = tags?.lastElementChild;
+function glueTail(meta, group = [...meta.children].find(child => child.classList.contains("orbit-ui-agent-tags"))) {
+  const last = group?.lastElementChild;
   if (!last) return;
-  const after = [];
-  for (let next = tags.nextElementSibling; next; next = next.nextElementSibling) if (!next.hidden) after.push(next);
-  if (!after.length || after.length > 3) return;
+  let time = group.nextElementSibling;
+  while (time && time.hidden) time = time.nextElementSibling;
+  if (!time?.classList.contains("orbit-notify-time")) return;
+  const after = [time];
   const glue = meta.ownerDocument.createElement("span");
   glue.className = "orbit-notify-glue";
-  tags.appendChild(glue);
+  group.appendChild(glue);
   glue.append(last, ...after);
+  for (const element of after) if (element.title) { element.setAttribute("aria-label", element.title); element.removeAttribute("title"); }
 }
 function textButton(parent, label, onClick, className = "") {
   const classes = className.split(/\s+/).filter(Boolean), variant = VARIANTS.filter(name => classes.includes(`mod-${name}`)).join(" ");
@@ -163,6 +166,8 @@ class ReminderView extends ItemView {
     this.alive = true; this.openedAt = Date.now(); this.contentEl.classList.add("orbit-notify-inbox");
     this.measureFrame = frameBatched(() => this.measureAll(), () => this.contentEl.ownerDocument?.defaultView);
     if (typeof ResizeObserver === "function") this.observer = new ResizeObserver(entries => { for (const entry of entries) this.measure(this.bodies.get(entry.target)); });
+    this.sized = new WeakMap();
+    if (typeof ResizeObserver === "function") this.sizes = new ResizeObserver(entries => { for (const entry of entries) this.sized.get(entry.target)?.(); });
     for (const name of [...EPOCH_EVENTS.filter(name => name !== "orbit-language:changed"), "orbit-notify:changed"]) {
       this.registerEvent(this.app.workspace.on(name, detail => { if (name === "orbit-workspace:changed" && workspaceQuiet(detail)) return; this.queue(); }));
     }
@@ -619,6 +624,7 @@ class ReminderView extends ItemView {
       body.id = `${this.uid}-pane-${id}`; header.element.setAttribute("aria-controls", body.id);
       const rows = node(body, "div", undefined, "orbit-notify-rows"); rows.setAttribute("role", "list"); rows.setAttribute("aria-labelledby", `${this.uid}-pane-title-${id}`);
       const pane = { id, tab, el, header, body, list: rows, count: PAGE, drawn: new Map(), rows: [], fresh: 0, end: null, near: null, keyed: null, total: 0 };
+      this.sized?.set(rows, () => this.floor(pane)); this.sizes?.observe(rows);
       const Observer = el.ownerDocument.defaultView?.IntersectionObserver;
       if (typeof Observer === "function") pane.near = new Observer(entries => {
         for (const entry of entries) { const item = this.slots.get(entry.target); if (!item) continue; item.near = entry.isIntersecting; if (item.near) this.fill(item); }
@@ -663,7 +669,7 @@ class ReminderView extends ItemView {
       }
       this.tabBoxes.clear();
     }
-    for (const pane of seenPanes) { pane.keyed?.dispose(); pane.keyed = null; pane.near?.disconnect(); pane.end?.disconnect(); }
+    for (const pane of seenPanes) { pane.keyed?.dispose(); pane.keyed = null; pane.near?.disconnect(); pane.end?.disconnect(); this.sizes?.unobserve(pane.list); }
     this.panes = new Map(); this.box = null;
   }
   reconcile(pane, rows, data, place = null, firstPaint = INBOX_FIRST_PAINT_ROWS) {
@@ -756,16 +762,26 @@ class ReminderView extends ItemView {
     if (!agentTags().renderAgentTags(meta, { agent: comment.agent, authors: comment.authors, members: data.roster })) node(meta, "strong", displayName(comment.author, data.roster), "orbit-notify-actor");
     this.time(meta, Date.parse(comment.createdAt || "") || row.at);
     glueTail(meta);
+    const people = [...new Map(thread.comments.filter(item => !item.deleted).map(item => identities().identityOfAuthors(item.authors, item.agent || null, item.author)).filter(Boolean).map(identity => [identities().identityId(identity), identity])).values()];
     const text = node(main, "p", plainText(comment.body, 600), "orbit-notify-comment-text"); main.insertBefore(text, error);
     const passage = anchor.quote || anchor.original || "";
     if (passage) { const quote = node(main, "blockquote", plainText(passage, 300), "orbit-notify-excerpt orbit-notify-comment-quote"); main.insertBefore(quote, error); }
     const headings = (anchor.headings || []).map(entry => (typeof entry === "string" ? entry : entry?.text || "")).filter(Boolean);
     const place = [headings.join(" › "), Number.isInteger(anchor.startLine) ? t("Line {line}", { line: anchor.startLine }) : ""].filter(Boolean).join(" · ");
     if (place) { const where = node(main, "div", place, "orbit-ui-meta orbit-notify-comment-place"); main.insertBefore(where, error); }
+    if (ids.length > 1 || people.length > 1) {
+      const line = node(main, "div", undefined, "orbit-ui-meta orbit-notify-thread-line"); main.insertBefore(line, error);
+      if (ids.length > 1) node(line, "span", t("+{count} more", { count: ids.length - 1 }), "orbit-notify-more");
+      if (people.length > 1) this.fitRow(line, agentTags().renderParticipants(line, people, { actor, members: data.roster, shown: people.length }));
+    }
     const bar = node(main, "div", undefined, "orbit-notify-todo-actions"); main.insertBefore(bar, error);
     textButton(bar, "Reply", () => this.openComposer(target, data, main, error, comment), "mod-primary").dataset.action = "reply";
     if (!row.read) textButton(bar, "Archive", archive).dataset.action = "archive";
-    this.overflow(main, [["Open", "arrow-up-right", () => open({}), "open"], row.read ? ["Mark as unread", "circle-dot", () => unread({}), "unread"] : ["Archive", "archive", () => archive({}), "archive"]], error);
+    const resolved = thread.state === "resolved", root = thread.comments[0], owner = Boolean(root && (root.author === actor || root.authors?.includes(actor)));
+    const resolve = this.rowAction(actor, api, error, () => plugin.resolveCommentThread(target, !resolved));
+    if (resolved) controls().chip(top, { text: t("Resolved"), tone: "green", size: "s" }).classList.add("orbit-notify-kind");
+    this.overflow(main, [["Open", "arrow-up-right", () => open({}), "open"], ...(owner ? [[resolved ? "Reopen" : "Resolve", resolved ? "rotate-ccw" : "check", () => resolve({}), resolved ? "reopen" : "resolve"]] : []),
+      row.read ? ["Mark as unread", "circle-dot", () => unread({}), "unread"] : ["Archive", "archive", () => archive({}), "archive"]], error);
     item.classList.add("has-overflow");
     this.clickable(item, open);
     if (plugin.replyDrafts?.has(comment.id)) this.openComposer(target, data, main, error, comment, { focus: false });
@@ -803,12 +819,14 @@ class ReminderView extends ItemView {
     const thread = this.commentThreadOf(row);
     if (thread) {
       const comment = thread.comments.find(item => item.id === commentRef(row).commentId), anchor = thread.anchor || {};
-      return JSON.stringify(["c", language(), data.dayStamp, row.id, Boolean(row.read), (rows || []).map(item => item.id), thread.path, comment.body, comment.author, comment.authors, comment.agent, comment.createdAt,
-        anchor.quote || anchor.original || "", anchor.headings || [], anchor.startLine ?? null, displayName(comment.author, data.roster), thread.document?.state || "", thread.document?.path || ""]);
+      return JSON.stringify(["c", language(), data.dayStamp, row.id, Boolean(row.read), (rows || []).map(item => item.id), thread.path, thread.state || "", comment.body, comment.author, comment.authors, comment.agent, comment.createdAt,
+        anchor.quote || anchor.original || "", anchor.headings || [], anchor.startLine ?? null, displayName(comment.author, data.roster), thread.document?.state || "", thread.document?.path || "",
+        thread.comments.map(item => [item.author, item.authors, item.agent, Boolean(item.deleted)])]);
     }
     const sender = reminder ? displayName(reminder.sender || facts.sender, data.roster, reminder.agent === true) : displayName(row.sender, data.roster, row.agent === true && row.kind !== "agent");
     const head = reminder ? "" : rows ? plugin.headRow(row)?.id || "" : row.id;
-    const notice = row.kind === "agent" ? plugin.noticeOfAgentRow(data.actor, row)?.id || "" : row.kind === "message" ? plugin.noticeOf(row)?.record.id || "" : "";
+    const noticeRecord = row.kind === "agent" ? plugin.noticeOfAgentRow(data.actor, row) : row.kind === "message" ? plugin.noticeOf(row)?.record || null : null;
+    const notice = noticeRecord ? [noticeRecord.id, plugin.noticeRecipientsOf(noticeRecord).map(identity => identities().identityKey(identity)), plugin.noticeSendersOf(noticeRecord).map(identity => identities().identityKey(identity))] : "";
     return JSON.stringify(["a", language(), data.dayStamp, fields, (rows || []).map(item => item.id), reminder || null, facts, sender, head, notice]);
   }
   todoSignature(row, data, facts) {
@@ -1053,18 +1071,25 @@ class ReminderView extends ItemView {
     if (target.held) item.classList.add("is-held");
     const meta = node(main, "div", undefined, "orbit-ui-meta orbit-notify-meta"); main.insertBefore(meta, error);
     const report = row.kind === "agent" ? plugin.noticeOfAgentRow(actor, row) : null;
-    if (report) agentTags().renderAgentTags(meta, { agent: report.agent, authors: report.authors, members: data.roster });
+    let people = null;
+    if (report) {
+      const senders = plugin.noticeSendersOf(report);
+      people = senders.length > 1 ? agentTags().renderSenders(meta, senders, { actor, members: data.roster }) : agentTags().renderAgentTags(meta, { agent: report.agent, authors: report.authors, members: data.roster });
+      people = agentTags().renderRecipients(meta, plugin.noticeRecipientsOf(report), { actor, members: data.roster }) || people;
+    }
     if (row.kind !== "notice") {
-      const phrase = node(meta, "span", undefined, "orbit-notify-phrase");
+      const phrase = report ? node(main, "div", undefined, "orbit-notify-summary") : node(meta, "span", undefined, "orbit-notify-phrase");
+      if (report) main.insertBefore(phrase, error);
       if (reminder) headline(phrase, reminderText(reminder, NAME, "", facts), displayName(reminder.sender || facts.sender, data.roster, reminder.agent === true), "");
       else headline(phrase, activityText(row, NAME, "", facts), displayName(row.sender, data.roster, row.agent === true && row.kind !== "agent"), "");
+      if (report) phrase.title = phrase.textContent;
     }
     this.time(meta, row.at);
     if (!reminder) this.context(meta, facts.context);
     if (row.count > 1 && row.kind !== "summary") node(meta, "span", t("+{count} more", { count: row.count - 1 }), "orbit-notify-more");
     if (gone) node(meta, "span", t("Content deleted"), "orbit-notify-gone");
     if (row.delivery === "failed") node(meta, "span", t("Banner not delivered"), "orbit-notify-warning");
-    if (report) glueTail(meta);
+    if (people) glueTail(meta, people);
     const slot = node(main, "div", undefined, "orbit-notify-excerpt-slot"); main.insertBefore(slot, error);
     const bar = node(main, "div", undefined, "orbit-notify-todo-actions"); main.insertBefore(bar, error);
     if (!row.read) textButton(bar, "Archive", archive, "mod-primary").dataset.action = "archive";
@@ -1116,11 +1141,13 @@ class ReminderView extends ItemView {
     controls().chip(top, { text: t(everyone ? "Announcement" : "Message"), tone: everyone ? "accent" : "blue" }).classList.add("orbit-notify-kind");
     const title = node(top, "span", notice ? notice.title || plainTitle(notice.body, 120) : t("Notice"), "orbit-notify-card-title"); this.label(item, title);
     const meta = node(main, "div", undefined, "orbit-ui-meta orbit-notify-meta"); main.insertBefore(meta, error);
-    if (!(notice && agentTags().renderAgentTags(meta, { agent: notice.agent, authors: notice.authors, members: data.roster }))) node(meta, "strong", displayName(row.sender, data.roster), "orbit-notify-actor");
-    const others = notice ? notice.to.filter(login => login !== actor).length : 0;
-    node(meta, "span", everyone ? t("To everyone") : others ? t("To you and {count} others", { count: others }) : t("To you"), "orbit-notify-phrase");
+    const system = Boolean(notice) && require("../../orbit-core/collab/notices").systemNotice(notice), senders = notice && !system ? plugin.noticeSendersOf(notice) : [];
+    let people = senders.length > 1 ? agentTags().renderSenders(meta, senders, { actor, members: data.roster }) : notice && !system ? agentTags().renderAgentTags(meta, { agent: notice.agent, authors: notice.authors, members: data.roster }) : null;
+    if (!people) node(meta, "strong", system ? t("Orbit") : displayName(row.sender, data.roster), "orbit-notify-actor");
+    if (notice) people = agentTags().renderRecipients(meta, plugin.noticeRecipientsOf(notice), { actor, members: data.roster }) || people;
+    else node(meta, "span", everyone ? t("To everyone") : t("To you"), "orbit-notify-phrase");
     this.time(meta, row.at);
-    glueTail(meta);
+    if (people) glueTail(meta, people);
     const slot = node(main, "div", undefined, "orbit-notify-excerpt-slot"); main.insertBefore(slot, error);
     const bar = node(main, "div", undefined, "orbit-notify-todo-actions"); main.insertBefore(bar, error);
     if (!row.read) textButton(bar, "Archive", archive, "mod-primary").dataset.action = "archive";
@@ -1393,6 +1420,34 @@ class ReminderView extends ItemView {
     const row = slot.closest(".orbit-notify-row"); if (row) row.dataset.source = entry.source;
   }
   measure(entry) { if (entry) { this.measuring.add(entry); this.measureFrame?.(); } }
+  floor(pane) {
+    if (!pane?.el?.isConnected) return;
+    const first = [...pane.list.children].find(row => !row.classList.contains("is-leaving")), head = pane.el.firstElementChild;
+    const height = (first ? first.getBoundingClientRect().height : 0) + (head && head !== pane.body ? head.getBoundingClientRect().height : 0) + 12;
+    const value = `${Math.ceil(height)}px`;
+    if (pane.el.style.getPropertyValue("--orbit-notify-pane-floor") !== value) pane.el.style.setProperty("--orbit-notify-pane-floor", value);
+  }
+  fitRow(line, group) {
+    if (!group) return;
+    const more = node(group, "span", "", "orbit-ui-recipients-more orbit-notify-fit-more"); more.hidden = true;
+    this.sized?.set(line, () => this.fit(line, group, more)); this.sizes?.observe(line);
+  }
+  fit(line, group, more) {
+    if (!line.isConnected) { this.sizes?.unobserve(line); return; }
+    const chips = [...group.querySelectorAll("[data-participant]")];
+    for (const chip of chips) chip.hidden = false;
+    more.hidden = true;
+    const gap = 4, others = [...line.children].filter(child => child !== group && !child.hidden).reduce((sum, child) => sum + child.getBoundingClientRect().width + 8, 0);
+    const room = line.clientWidth - others, reserve = 56;
+    let used = 0, shown = 0;
+    for (const chip of chips) {
+      const width = chip.getBoundingClientRect().width + gap, last = shown === chips.length - 1;
+      if (shown && used + width > room - (last ? 0 : reserve)) break;
+      used += width; shown++;
+    }
+    chips.forEach((chip, index) => { chip.hidden = index >= shown; });
+    if (shown < chips.length) { more.textContent = t("+{count} more participants", { count: chips.length - shown }); more.hidden = false; }
+  }
   measureAll() {
     const list = [...this.measuring].filter(entry => entry.box.isConnected); this.measuring.clear();
     for (const entry of list) if (!this.expanded.has(entry.id) || !entry.collapsed) entry.box.classList.remove("is-expanded");
@@ -1425,7 +1480,7 @@ class ReminderView extends ItemView {
     this.todoViewMemo = null; this.activityUnreadMemo = null; this.groupsMemo = null;
   }
   async onClose() {
-    this.alive = false; this.generation++; clearTimeout(this.timer); clearTimeout(this.retryTimer); this.sleep(); this.measureFrame?.cancel(); this.observer?.disconnect();
+    this.alive = false; this.generation++; clearTimeout(this.timer); clearTimeout(this.retryTimer); this.sleep(); this.measureFrame?.cancel(); this.observer?.disconnect(); this.sizes?.disconnect(); this.sizes = null;
     this.stopDrag?.(); this.loads?.destroy(); this.loads = null; this.endStart(); this.snapshotStore?.store.dispose(); this.snapshotStore = null;
     this.forget(); this.banners.clear(); this.shell = null; this.contentEl.replaceChildren();
   }

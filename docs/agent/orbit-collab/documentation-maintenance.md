@@ -1,6 +1,6 @@
 ---
 added: 2026-11-15
-updated: 2026-11-15
+updated: 2026-12-04
 ---
 
 # Documentation Maintenance Specification
@@ -37,8 +37,8 @@ Orbit in Obsidian Team maintains distinct documentation surfaces by audience. Ea
 
 ### 3.2 Public Repository Hygiene
 
-1. Files in `Orbit Tools` MUST NOT contain links, relative paths, or wiki links pointing to files inside a private or shared team vault. When a historical team decision is relevant, describe the rule in plain words without internal links.
-2. Human prose MUST use product names with spaces (`Orbit Tools`, `Orbit in Obsidian Team`, `Orbit Split View`, `Orbit Projects`, `Orbit Cards`) rather than directory slugs (`split-explorer`, `tweet-card`), except when naming a filesystem path, plugin ID, or CLI command.
+1. Files in this repository (`Orbit-Labs-AI/Orbit-in-Obsidian`) MUST NOT contain links, relative paths, or wiki links pointing to files inside a private or shared team vault. When a historical team decision is relevant, describe the rule in plain words without internal links.
+2. Human prose MUST use product names with spaces (`Orbit in Obsidian Team`, `Orbit in Obsidian Personal`, `Orbit Split View`, `Orbit Projects`, `Orbit Cards`) rather than directory slugs (`split-explorer`, `tweet-card`), except when naming a filesystem path, plugin ID, or CLI command.
 3. Human prose MUST keep inline backticks to actual commands, file paths, front-matter property keys, and literal syntax tokens. UI button labels and view names use bold text instead of backticks.
 4. Nested bullet lists MUST indent with tabs (`\t- `) rather than two spaces.
 
@@ -60,7 +60,7 @@ Use this matrix to identify every file that MUST update before finishing a code 
 | **Plugin UI control, menu item, view, or workflow** | Affected guide in `docs/human/{en-US,zh-CN}/orbit-collab/`, `Obsidian/<plugin>/README.md` + `README.zh-CN.md`, and `docs/agent/orbit-collab/architecture-and-contracts.md` if behavior contracts changed | Member usage guide for that workflow + refreshed UI screenshots when visual layout changed |
 | **Plugin setting or `sync.json` policy behavior** | Affected guide in `docs/human/{en-US,zh-CN}/orbit-collab/`, `Obsidian/<plugin>/README.md` + `README.zh-CN.md`, and `Obsidian/orbit-collab-core/CONTRACT.md` | Member guide or admin guide covering the setting |
 | **`agent.mjs` operation, input field, or error code** | `docs/agent/orbit-collab/agent-bridge-reference.md`, `Obsidian/orbit-collab-core/CONTRACT.md`, and `Obsidian/<plugin>/README.md` + `README.zh-CN.md` | Vault collaboration interface reference and agent guides |
-| **Shared `orbit-core` / `orbit-collab-core` boundary, bundler, or `app.orbit` capability** | `docs/agent/orbit-collab/architecture-and-contracts.md`, `docs/human/{en-US,zh-CN}/orbit-collab/architecture.md`, `Obsidian/orbit-core/README*.md`, `Obsidian/orbit-collab-core/README*.md` | Suite architecture / maintainer guide (`Guides/41-orbit-suite.md`) |
+| **Shared `orbit-core` / `orbit-collab-core` boundary, bundler, or `app.orbit` capability** | `docs/agent/orbit-collab/architecture-and-contracts.md`, `docs/human/{en-US,zh-CN}/orbit-collab/architecture.md`, `Obsidian/orbit-core/README*.md`, `Obsidian/orbit-collab-core/README*.md` | Suite architecture / the team's suite maintenance guide |
 | **New plugin or suite version bump** | `docs/human/{en-US,zh-CN}/orbit-collab/index.md`, root `README.md` + `README.zh-CN.md`, `AGENTS.md`, `docs/releases.md`, `Obsidian/orbit-collab-core/CHANGELOG.md` + `CHANGELOG.zh-CN.md`, and per-plugin `CHANGELOG`s | Member overview, installation/update guide, and changelog announcement |
 
 ## 5. Pre-Completion Verification Checklist
