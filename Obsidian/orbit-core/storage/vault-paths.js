@@ -1,13 +1,11 @@
 "use strict";
 
-const PHYSICAL_TTL = 2000;
-const PHYSICAL_BACKSTOP = 600000;
-const PHYSICAL_MAX = 20000;
+const PHYSICAL_TTL = 2000, PHYSICAL_BACKSTOP = 600000, PHYSICAL_MAX = 20000;
 const PATH_CHECKS_REGISTRY_KEY = Symbol.for("orbit.vaultPaths.v1");
-const BASE_REALPATHS_MAX = 256;
-const DIR_REALPATHS_MAX = 4096;
+const BASE_REALPATHS_MAX = 256, DIR_REALPATHS_MAX = 4096;
 const ARCHIVE_FOLDER_SEGMENT = /^(?:archive|archives|archived|归档)$/i;
 const EXCLUDED_FOLDER_SEGMENT = /^(?:private|archive|archives|archived|私有|私人|归档)$/i;
+const OUTSIDE_MSG = "Source resolves outside the vault or into a protected path.";
 
 function pathCheckRegistry() {
   const existing = globalThis[PATH_CHECKS_REGISTRY_KEY];
@@ -20,16 +18,15 @@ function pathCheckRegistry() {
 
 const normalizePath = value => String(value ?? "").replace(/\\/g, "/");
 const within = (target, folder) => typeof target === "string" && typeof folder === "string" && (folder === "" || target === folder || target.startsWith(`${folder}/`));
-
 function archivedPath(p, app = null) {
   if (typeof p !== "string" || !p) return false;
   if (p.split("/").some(part => ARCHIVE_FOLDER_SEGMENT.test(part))) return true;
   try { return app?.metadataCache?.isUserIgnored?.(p) === true; } catch { return false; }
 }
-
 const excludedFolderPath = p => typeof p === "string" && p.split("/").some(part => EXCLUDED_FOLDER_SEGMENT.test(part));
 const hiddenPath = p => typeof p === "string" && p.split("/").some(part => part.startsWith("."));
-const protectedPath = (p, { extraProtectedPrefixes = [], excludeSpecialFolders = true } = {}) => typeof p !== "string" || hiddenPath(p) || (excludeSpecialFolders && excludedFolderPath(p)) || extraProtectedPrefixes.some(pref => within(p, pref));
+const protectedPath = (p, { extraProtectedPrefixes = [], excludeSpecialFolders = true } = {}) =>
+  typeof p !== "string" || hiddenPath(p) || (excludeSpecialFolders && excludedFolderPath(p)) || extraProtectedPrefixes.some(pref => within(p, pref));
 
 function safePath(p, extension = "md", { excluded, excludeSpecialFolders = true } = {}) {
   return typeof p === "string" && p.length > 0 && p.length <= 1024 && p === p.trim()
@@ -39,22 +36,24 @@ function safePath(p, extension = "md", { excluded, excludeSpecialFolders = true 
       && (!excludeSpecialFolders || excluded !== undefined || !EXCLUDED_FOLDER_SEGMENT.test(part)))
     && !(typeof excluded === "function" && excluded(p));
 }
-
 const vaultRelative = p => normalizePath(p).replace(/^\/+|\/+$/g, "");
 
 function forgetPhysicalPaths(paths) {
-  const reg = pathCheckRegistry();
-  const list = typeof paths === "string" ? [paths] : Array.isArray(paths) ? paths : [];
+  const reg = pathCheckRegistry(), list = typeof paths === "string" ? [paths] : Array.isArray(paths) ? paths : [];
   const rels = list.map(p => (typeof p === "string" ? vaultRelative(p) : ""));
   if (rels.length && rels.every(Boolean)) { for (const r of rels) reg.forgotten.add(r); return; }
-  reg.forgotten.clear(); reg.checks.clear(); reg.bases.clear(); reg.dirs.clear();
+  reg.forgotten.clear();
+  reg.checks.clear();
+  reg.bases.clear();
+  reg.dirs.clear();
 }
-
 function coveredByForgotten(forgotten, relative) {
   if (forgotten.has(relative)) return true;
   for (let slash = relative.indexOf("/"); slash >= 0; slash = relative.indexOf("/", slash + 1)) if (forgotten.has(relative.slice(0, slash))) return true;
   return false;
 }
+const isOutside = (resolved, visible, paths) =>
+  resolved === ".." || resolved.startsWith(`..${paths.sep}`) || paths.isAbsolute(resolved) || Boolean(resolved && !safePath(`${visible}/probe.md`));
 
 function checkPhysicalPath(base, relative, allowHiddenRoots = []) {
   let fs, paths;
@@ -69,7 +68,7 @@ function checkPhysicalPath(base, relative, allowHiddenRoots = []) {
     if (reg.bases.size >= BASE_REALPATHS_MAX) reg.bases.clear();
     reg.bases.set(base, { at: now, root });
   }
-  const fail = () => { throw Object.assign(new Error("Source resolves outside the vault or into a protected path."), { physical: true }); };
+  const fail = () => { throw Object.assign(new Error(OUTSIDE_MSG), { physical: true }); };
   let candidate = paths.join(base, relative);
   if (!allowHiddenRoots.length && typeof relative === "string" && relative && !relative.includes("\\")) {
     try {
@@ -79,17 +78,15 @@ function checkPhysicalPath(base, relative, allowHiddenRoots = []) {
         const relDir = relative.slice(0, slash), leaf = relative.slice(slash + 1), dKey = `${base}\0${relDir}`;
         let d = reg.dirs.get(dKey);
         if (!d || now - d.at >= PHYSICAL_TTL) {
-          const resolved = paths.relative(root, fs.realpathSync(paths.join(base, relDir)));
-          const visible = resolved.split(paths.sep).join("/");
-          const outside = resolved === ".." || resolved.startsWith(`..${paths.sep}`) || paths.isAbsolute(resolved) || Boolean(resolved && !safePath(`${visible}/probe.md`));
-          d = { at: now, visible, outside, relDir: vaultRelative(relDir) };
+          const resolved = paths.relative(root, fs.realpathSync(paths.join(base, relDir))), visible = resolved.split(paths.sep).join("/");
+          d = { at: now, visible, outside: isOutside(resolved, visible, paths), relDir: vaultRelative(relDir) };
           if (reg.dirs.size >= DIR_REALPATHS_MAX) reg.dirs.clear();
           reg.dirs.set(dKey, d);
         }
         if (d.outside || !safePath(`${d.visible ? `${d.visible}/${leaf}` : leaf}/probe.md`)) fail();
         return;
       }
-    } catch (error) { if (error?.physical === true) throw error; if (error.code !== "ENOENT") throw error; }
+    } catch (error) { if (error?.physical === true || error.code !== "ENOENT") throw error; }
   }
   while (true) {
     try { fs.lstatSync(candidate); break; }
@@ -103,7 +100,7 @@ function checkPhysicalPath(base, relative, allowHiddenRoots = []) {
   const resolved = paths.relative(root, fs.realpathSync(candidate));
   let visible = resolved.split(paths.sep).join("/");
   for (const prefix of allowHiddenRoots) if (within(visible, prefix)) { visible = `Hidden${visible.slice(prefix.length)}`; break; }
-  if (resolved === ".." || resolved.startsWith(`..${paths.sep}`) || paths.isAbsolute(resolved) || (resolved && !safePath(`${visible}/probe.md`))) fail();
+  if (isOutside(resolved, visible, paths)) fail();
 }
 
 function assertPhysicalPath(base, relative, { allowHiddenRoots = [] } = {}) {
@@ -115,7 +112,7 @@ function assertPhysicalPath(base, relative, { allowHiddenRoots = [] } = {}) {
   }
   const key = `${base}\0${relative}\0${allowHiddenRoots.join("\0")}`, now = Date.now(), cached = reg.checks.get(key);
   if (cached && now - cached.at < (hiddenPath(relative) ? PHYSICAL_TTL : PHYSICAL_BACKSTOP)) {
-    if (cached.outside) throw new Error("Source resolves outside the vault or into a protected path.");
+    if (cached.outside) throw new Error(OUTSIDE_MSG);
     return;
   }
   let outside = false;
@@ -123,7 +120,7 @@ function assertPhysicalPath(base, relative, { allowHiddenRoots = [] } = {}) {
   catch (error) { if (error?.physical !== true) throw error; outside = true; }
   if (reg.checks.size >= PHYSICAL_MAX) reg.checks.clear();
   reg.checks.set(key, { at: now, outside, relative: vaultRelative(relative) });
-  if (outside) throw new Error("Source resolves outside the vault or into a protected path.");
+  if (outside) throw new Error(OUTSIDE_MSG);
 }
 
 const safeNotePath = (p, excludedPattern = EXCLUDED_FOLDER_SEGMENT) => safePath(p, "md") && p.length > 3 && p.split("/").every(part => !excludedPattern.test(part));

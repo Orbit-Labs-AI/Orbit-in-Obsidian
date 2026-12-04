@@ -85,19 +85,13 @@ function registerCapabilities(app, { mode = "", providerId = "", capabilities = 
   }
   if (mode) { state.mode = mode; state.modeOwner = token; state.modeProvider = { token, providerId: pid }; }
   const ownedKeys = [];
-  for (const [key, value] of additions) {
-    state.entries.set(key, { providerId: pid, token, value });
-    ownedKeys.push(key);
-  }
-  state.cachedMap = null;
-  state.cachedKeys = null;
+  for (const [key, value] of additions) { state.entries.set(key, { providerId: pid, token, value }); ownedKeys.push(key); }
+  const invalidate = () => { state.cachedMap = state.cachedKeys = null; };
+  invalidate();
   return function unregister() {
-    for (const key of ownedKeys) {
-      if (state.entries.get(key)?.token === token) state.entries.delete(key);
-    }
-    if (state.modeOwner === token) { state.modeOwner = null; state.modeProvider = null; state.mode = "standalone"; }
-    state.cachedMap = null;
-    state.cachedKeys = null;
+    for (const key of ownedKeys) if (state.entries.get(key)?.token === token) state.entries.delete(key);
+    if (state.modeOwner === token) { state.modeOwner = state.modeProvider = null; state.mode = "standalone"; }
+    invalidate();
   };
 }
 

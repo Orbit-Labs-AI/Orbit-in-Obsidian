@@ -15,8 +15,12 @@ const TYPES = Object.freeze({
 });
 const SET_KEYS = Object.freeze(["Author", "Agent", "Reviewer", "Types", "orbit_reviewers", "orbit_assignees", "orbit_editors", "orbit_notify_senders", "aliases", "tags", "cssclasses", "sources", "orbit_related"]);
 const LATEST_KEYS = Object.freeze(["updated"]);
-const HUMAN_OPTIONAL = Object.freeze(["created", "Owner", "Agent", "Reviewer", "Types", "orbit_kind", "orbit_permission", "orbit_editors", "orbit_assignees", "orbit_status", "orbit_priority", "orbit_due",
-  "orbit_decision", "orbit_document_id", "orbit_notify_round", "orbit_notify_senders", "orbit_notify_rewrites", "workspace", "aliases", "tags", "cssclasses", "sources", "editor-width", "orbit_related", "orbit_published"]);
+const HUMAN_OPTIONAL = Object.freeze([
+  "created", "Owner", "Agent", "Reviewer", "Types", "orbit_kind", "orbit_permission", "orbit_editors", "orbit_assignees",
+  "orbit_status", "orbit_priority", "orbit_due", "orbit_decision", "orbit_document_id", "orbit_notify_round",
+  "orbit_notify_senders", "orbit_notify_rewrites", "workspace", "aliases", "tags", "cssclasses", "sources",
+  "editor-width", "orbit_related", "orbit_published",
+]);
 const KINDS = Object.freeze({
   human: { required: ["added", "updated", "Author", "Owner", "Agent", "Reviewer", "Types"], optional: HUMAN_OPTIONAL },
   "member-board": { required: ["added", "updated", "Author", "Owner", "Agent", "Reviewer", "Types"], optional: ["orbit_kind", "orbit_owner", "orbit_member", "orbit_folder_token"] },
@@ -35,9 +39,7 @@ const FORBIDDEN_HUMAN_WRITE_KEYS = Object.freeze([
 const FORBIDDEN_WRITE_SET = new Set(FORBIDDEN_HUMAN_WRITE_KEYS);
 const COMPAT_PATCH_KEYS = new Set([...REVIEW_KEYS, "orbit_owner"]);
 const ORDER_RANK = new Map(ORDER.map((k, i) => [k, i]));
-const ORDER_SET = new Set(ORDER);
-const SET_KEY_SET = new Set(SET_KEYS);
-const LEGACY_KEY_SET = new Set(LEGACY_KEYS);
+const ORDER_SET = new Set(ORDER), SET_KEY_SET = new Set(SET_KEYS), LEGACY_KEY_SET = new Set(LEGACY_KEYS);
 const BAD_KEY_START = new Set(["#", "'", '"', "{", "}", "[", "]", ",", "?", "&", "*", "!", "|", ">", "%", "@", "`", ":"]);
 const PARSE_LRU_MAX = 512, PARSE_LRU_MAX_CHARS = 1048576, PARSE_LRU = new Map();
 let parseLruChars = 0;
@@ -49,7 +51,10 @@ const BOOLEAN_KEYS = new Set(["orbit_notify_rewrites"]);
 const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
 const MAX_LINES = 2000;
 const BOARD_FILE = /^(?:[^/]+\/)*[^/]+ \(@[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?\)\/(?:(任务与待办|已完成任务 \d{4} Q[1-4])|(个人看板))\.md$/i;
-const HARNESSES = Object.freeze({ "claude-code": "Claude Code", "claude code": "Claude Code", claudecode: "Claude Code", pi: "Pi", codex: "Codex", dsh: "DSH", antigravity: "Antigravity", agy: "Antigravity", gemini: "Gemini CLI", cursor: "Cursor", opencode: "OpenCode" });
+const HARNESSES = Object.freeze({
+  "claude-code": "Claude Code", "claude code": "Claude Code", claudecode: "Claude Code", pi: "Pi",
+  codex: "Codex", dsh: "DSH", antigravity: "Antigravity", agy: "Antigravity", gemini: "Gemini CLI", cursor: "Cursor", opencode: "OpenCode",
+});
 const MODEL_NAMES = Object.freeze([
   [/^claude-(opus|sonnet|haiku|fable)-(\d+)[-.](\d+)$/i, m => `${m[1][0].toUpperCase()}${m[1].slice(1).toLowerCase()} ${m[2]}.${m[3]}`],
   [/^gemini-\d+(?:\.\d+)?-([a-z]+)$/i, m => `${m[1][0].toUpperCase()}${m[1].slice(1).toLowerCase()}`],
@@ -61,9 +66,20 @@ const MODEL_NAMES = Object.freeze([
 
 const has = (o, k) => o != null && Object.prototype.hasOwnProperty.call(o, k);
 const listOf = v => (Array.isArray(v) ? v : v === undefined || v === null || v === "" ? [] : [v]);
-const login = v => { if (typeof v !== "string") return null; const id = v.trim().replace(/^@/, "").toLowerCase(); return LOGIN.test(id) ? id : null; };
-const person = v => { const id = login(v); return id && id !== AGENT_ID ? id : null; };
-const boardKindOf = (p, fm = null) => (BOARD_KINDS.includes(fm?.orbit_kind) ? fm.orbit_kind : (() => { const m = typeof p === "string" ? BOARD_FILE.exec(p) : null; return m ? (m[2] ? "personal-board" : "personal-tasks") : null; })());
+const login = v => {
+  if (typeof v !== "string") return null;
+  const id = v.trim().replace(/^@/, "").toLowerCase();
+  return LOGIN.test(id) ? id : null;
+};
+const person = v => {
+  const id = login(v);
+  return id && id !== AGENT_ID ? id : null;
+};
+function boardKindOf(p, fm = null) {
+  if (BOARD_KINDS.includes(fm?.orbit_kind)) return fm.orbit_kind;
+  const m = typeof p === "string" ? BOARD_FILE.exec(p) : null;
+  return m ? (m[2] ? "personal-board" : "personal-tasks") : null;
+}
 
 function agentLabel(value) {
   if (typeof value !== "string") return null;
@@ -109,7 +125,8 @@ function migrateTags(fm, changes, final) {
     else if (!/^people\//.test(text)) rest.push(tag);
   }
   if (rest.length === tags.length) return;
-  if (rest.length) fm.tags = rest; else delete fm.tags;
+  if (rest.length) fm.tags = rest;
+  else delete fm.tags;
   changes.push("tags");
   if (types.length) {
     const existing = listOf(fm.Types).map(pageType).filter(Boolean);
@@ -120,29 +137,48 @@ function migrateTags(fm, changes, final) {
 
 function migrate(frontmatter = {}, { kind = kindOf(frontmatter), location = null, final = false } = {}) {
   const fm = { ...frontmatter }, changes = [], kept = [];
-  const drop = k => { if (has(fm, k)) { delete fm[k]; changes.push(k); } };
+  const drop = k => {
+    if (!has(fm, k)) return;
+    delete fm[k];
+    changes.push(k);
+  };
   const fold = (target, sources, valid, canonical) => {
     const present = sources.filter(k => has(fm, k));
     if (!present.length) return;
     const values = present.flatMap(k => listOf(fm[k]));
-    if (values.some(v => !valid(v))) { kept.push(...present); return; }
+    if (values.some(v => !valid(v))) {
+      kept.push(...present);
+      return;
+    }
     const existing = has(fm, target) ? listOf(fm[target]) : null;
     const base = existing && existing.every(v => canonical(v)) ? existing.map(canonical) : existing || [];
     const merged = [...new Set([...base, ...values.map(canonical)])];
-    if (!existing || JSON.stringify(merged) !== JSON.stringify(existing)) { fm[target] = merged; changes.push(target); }
+    if (!existing || JSON.stringify(merged) !== JSON.stringify(existing)) {
+      fm[target] = merged;
+      changes.push(target);
+    }
     for (const k of present) drop(k);
   };
   if (kind === "agent-file") {
     for (const k of ["orbit_author", "author", "authors", "orbit_owner", ...BOARD_KEYS]) drop(k);
     for (const k of ["Author", "Owner"]) if (has(fm, k) && !listOf(fm[k]).length) drop(k);
   } else {
-    if (has(fm, "orbit_author") && !has(fm, "Author") && !has(fm, "Owner") && !has(fm, "orbit_owner") && person(fm.orbit_author)) { fm.Owner = person(fm.orbit_author); changes.push("Owner"); }
+    if (has(fm, "orbit_author") && !has(fm, "Author") && !has(fm, "Owner") && !has(fm, "orbit_owner") && person(fm.orbit_author)) {
+      fm.Owner = person(fm.orbit_author);
+      changes.push("Owner");
+    }
     fold("Author", ["orbit_author", "author", "authors"], v => Boolean(login(v)), login);
     if (final) {
       if (has(fm, "orbit_owner")) {
         const owner = person(fm.orbit_owner);
         if (!owner) kept.push("orbit_owner");
-        else { if (!has(fm, "Owner")) { fm.Owner = owner; changes.push("Owner"); } drop("orbit_owner"); }
+        else {
+          if (!has(fm, "Owner")) {
+            fm.Owner = owner;
+            changes.push("Owner");
+          }
+          drop("orbit_owner");
+        }
       }
       if (BOARD_KINDS.includes(fm.orbit_kind)) drop("orbit_kind");
       for (const k of BOARD_KEYS) drop(k);
@@ -151,19 +187,43 @@ function migrate(frontmatter = {}, { kind = kindOf(frontmatter), location = null
   }
   fold("Agent", ["agent", "agents"], v => typeof v === "string" && Boolean(v.trim()), v => agentLabel(v) || String(v).trim());
   if (final) {
-    if (kind === "agent-file") { for (const k of REVIEW_KEYS) if (k !== "status") drop(k); }
-    else {
+    if (kind === "agent-file") {
+      for (const k of REVIEW_KEYS) if (k !== "status") drop(k);
+    } else {
       if (has(fm, "orbit_reviewers")) {
-        const merged = [...new Set([...listOf(fm.Reviewer).map(person).filter(Boolean), ...listOf(fm.orbit_reviewers).map(person).filter(Boolean)])];
-        if (merged.length && JSON.stringify(merged) !== JSON.stringify(listOf(fm.Reviewer))) { fm.Reviewer = merged; changes.push("Reviewer"); }
+        const merged = [...new Set([
+          ...listOf(fm.Reviewer).map(person).filter(Boolean),
+          ...listOf(fm.orbit_reviewers).map(person).filter(Boolean),
+        ])];
+        if (merged.length && JSON.stringify(merged) !== JSON.stringify(listOf(fm.Reviewer))) {
+          fm.Reviewer = merged;
+          changes.push("Reviewer");
+        }
       }
-      if (fm.origin === "agent" && !listOf(fm.Author).length) { fm.Author = [AGENT_ID]; changes.push("Author"); }
+      if (fm.origin === "agent" && !listOf(fm.Author).length) {
+        fm.Author = [AGENT_ID];
+        changes.push("Author");
+      }
       for (const k of REVIEW_KEYS) drop(k);
-      for (const k of ["Author", "Agent", "Reviewer", "Types"]) if (!has(fm, k)) { fm[k] = []; changes.push(k); }
+      for (const k of ["Author", "Agent", "Reviewer", "Types"]) {
+        if (!has(fm, k)) {
+          fm[k] = [];
+          changes.push(k);
+        }
+      }
       const owner = person(fm.Owner) || listOf(fm.Author).map(person).find(Boolean);
-      if (!has(fm, "Owner") && owner) { fm.Owner = owner; changes.push("Owner"); }
-      if (!listOf(fm.Author).some(v => login(v)) && person(fm.Owner)) { fm.Author = [person(fm.Owner)]; changes.push("Author"); }
-      if (!listOf(fm.Reviewer).some(v => person(v)) && person(fm.Owner)) { fm.Reviewer = [person(fm.Owner)]; changes.push("Reviewer"); }
+      if (!has(fm, "Owner") && owner) {
+        fm.Owner = owner;
+        changes.push("Owner");
+      }
+      if (!listOf(fm.Author).some(v => login(v)) && person(fm.Owner)) {
+        fm.Author = [person(fm.Owner)];
+        changes.push("Author");
+      }
+      if (!listOf(fm.Reviewer).some(v => person(v)) && person(fm.Owner)) {
+        fm.Reviewer = [person(fm.Owner)];
+        changes.push("Reviewer");
+      }
     }
   }
   for (const k of ["reviewed_by", "reviewed_at", "review_basis"]) drop(k);
@@ -182,10 +242,8 @@ function validDate(text) {
 }
 function dateValue(value) {
   if (value instanceof Date && !Number.isNaN(value.getTime())) {
-    const utcMidnight = value.getUTCHours() === 0 && value.getUTCMinutes() === 0 && value.getUTCSeconds() === 0 && value.getUTCMilliseconds() === 0;
-    const y = utcMidnight ? value.getUTCFullYear() : value.getFullYear();
-    const mo = (utcMidnight ? value.getUTCMonth() : value.getMonth()) + 1;
-    const d = utcMidnight ? value.getUTCDate() : value.getDate();
+    const utc = value.getUTCHours() === 0 && value.getUTCMinutes() === 0 && value.getUTCSeconds() === 0 && value.getUTCMilliseconds() === 0;
+    const y = utc ? value.getUTCFullYear() : value.getFullYear(), mo = (utc ? value.getUTCMonth() : value.getMonth()) + 1, d = utc ? value.getUTCDate() : value.getDate();
     return `${String(y).padStart(4, "0")}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
   }
   if (typeof value !== "string") return undefined;
@@ -287,6 +345,7 @@ function scalarOf(text, flow = false) {
   return { value: plainValue(plain), rest: (comment < 0 ? "" : body.slice(comment)) + (end < 0 ? "" : text.slice(end)) };
 }
 const commentOnly = rest => /^[ \t]*#/.test(rest);
+const finishValue = (rest, value) => (commentOnly(rest) ? { comment: true } : rest.trim() ? {} : { value });
 function valueOf(inline, more) {
   const text = inline.trim();
   if (!text) {
@@ -297,8 +356,8 @@ function valueOf(inline, more) {
       if (!m) return {};
       const item = m[1] === undefined ? { value: null, rest: "" } : scalarOf(m[1]);
       if (!item) return {};
-      if (commentOnly(item.rest)) return { comment: true };
-      if (item.rest.trim()) return {};
+      const checked = finishValue(item.rest, item.value);
+      if (!has(checked, "value")) return checked;
       items.push(item.value);
     }
     return { value: items };
@@ -318,10 +377,10 @@ function valueOf(inline, more) {
       rest = rest.slice(1);
       break;
     }
-    return commentOnly(rest) ? { comment: true } : rest.trim() ? {} : { value: items };
+    return finishValue(rest, items);
   }
   const item = scalarOf(text);
-  return !item ? {} : commentOnly(item.rest) ? { comment: true } : item.rest.trim() ? {} : { value: item.value };
+  return item ? finishValue(item.rest, item.value) : {};
 }
 
 function cloneParsed(cached) {
@@ -363,7 +422,9 @@ function parse(text) {
     const entry = result.entries.at(-1);
     if (/^[ \t]/.test(line) || /^-(?:[ \t]|$)/.test(line)) {
       if (!entry) { result.refused = "syntax"; return finish(); }
-      entry.lines.push(...blank, line); blank = []; continue;
+      entry.lines.push(...blank, line);
+      blank = [];
+      continue;
     }
     blank = [];
     if (line.startsWith("#")) { result.refused = "comment"; return finish(); }
@@ -413,7 +474,10 @@ function entryLines(key, value) {
 }
 const serialize = (fm = {}) => `---\n${Object.entries(ordered(fm)).flatMap(([k, v]) => entryLines(k, v)).map(l => `${l}\n`).join("")}---\n`;
 
-const REFUSALS = Object.freeze({ duplicate: "a property appears twice", comment: "a comment among the properties", syntax: "a line that is not a property", value: "a value Orbit cannot read", drawing: "a drawing keeps its own properties", long: "properties too long to read" });
+const REFUSALS = Object.freeze({
+  duplicate: "a property appears twice", comment: "a comment among the properties", syntax: "a line that is not a property",
+  value: "a value Orbit cannot read", drawing: "a drawing keeps its own properties", long: "properties too long to read",
+});
 const drawing = (p, keys) => /\.excalidraw\.md$/i.test(p || "") || keys.includes("excalidraw-plugin");
 const patchable = k => ORDER_SET.has(k) || COMPAT_PATCH_KEYS.has(k);
 
@@ -431,7 +495,8 @@ function plan(text, { section = null, location = null, path = "", patch = null, 
     if (!patchable(key)) throw new Error(`Only standard properties can be patched: ${key}`);
     if (!allowLegacyWrite && patch[key] !== undefined && FORBIDDEN_WRITE_SET.has(key)) throw new Error(`Property ${key} belongs in the Orbit store, not in page frontmatter.`);
     const before = JSON.stringify(fm[key]);
-    if (patch[key] === undefined) delete fm[key]; else fm[key] = patch[key];
+    if (patch[key] === undefined) delete fm[key];
+    else fm[key] = patch[key];
     if (JSON.stringify(fm[key]) !== before && !changes.some(i => i.key === key)) changes.push({ key, what: "patch" });
   }
   const kind = kindOf(fm, { section, path });
@@ -464,7 +529,7 @@ function plan(text, { section = null, location = null, path = "", patch = null, 
 }
 
 module.exports = {
-  ORDER, TYPES, SET_KEYS, LATEST_KEYS, KINDS, LEGACY_KEYS, REVIEW_KEYS, FORBIDDEN_HUMAN_WRITE_KEYS, AGENT_ID, PAGE_TYPES,
+  ORDER, TYPES, SET_KEYS, LATEST_KEYS, KINDS, LEGACY_KEYS, REVIEW_KEYS, AGENT_ID, PAGE_TYPES,
   ordered, reorder, kindOf, migrate, missing, login, person, boardKindOf, agentLabel, pageType, pageProperties,
   normalizeValues, span, parse, serialize, plan, REFUSALS,
 };

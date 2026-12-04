@@ -126,7 +126,10 @@ function createChangeBus(app) {
           const t = timing.monotonicNow();
           if (sub.reportedAt !== null && t - sub.reportedAt < CHANGE_LISTENER_REPORT_INTERVAL_MS) { sub.suppressed += 1; continue; }
           if (app && typeof app === "object") {
-            try { const d = require("./diagnostics"); d.sinkOf(app).push({ plugin: "orbit", level: "error", event: "changes.listener-failed", data: { kind, suppressed: sub.suppressed, error: d.errorFields(error) } }); } catch {}
+            try {
+              const d = require("./diagnostics");
+              d.sinkOf(app).push({ plugin: "orbit", level: "error", event: "changes.listener-failed", data: { kind, suppressed: sub.suppressed, error: d.errorFields(error) } });
+            } catch {}
           }
           sub.reportedAt = t; sub.suppressed = 0;
         }
@@ -168,4 +171,4 @@ function changeBus(app) {
   return shared;
 }
 
-module.exports = { CHANGES_REGISTRY_KEY, CHANGES_REVISION, CHANGE_KINDS, CHANGE_BUS_FALLBACK_MS, CHANGE_LISTENER_REPORT_INTERVAL_MS, changeBus, createChangeBus };
+module.exports = { CHANGE_KINDS, CHANGE_BUS_FALLBACK_MS, CHANGE_LISTENER_REPORT_INTERVAL_MS, changeBus, createChangeBus };

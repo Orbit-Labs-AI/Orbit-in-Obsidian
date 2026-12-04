@@ -14,10 +14,12 @@ const LABEL = Object.freeze({ parent: "↳ 父任务", assignees: "负责", prio
 const PRIORITY_LABEL = Object.freeze({ low: "低", medium: "中", high: "高", urgent: "紧急" });
 const MANAGED_NOTICE = "> [!info] 由 Orbit 自动维护，请在看板中编辑任务。";
 const FENCE_RE = /^\s*(?:>\s*)*(`{3,}|~{3,})(.*)$/;
+const RESERVED_DELIM = /(?:^|\n)<!-- orbit-(?:tasks|task|content|comments):/;
 const MEMBER_FILE = name => new RegExp(`^(?:[^/]+/)*[^/]+ \\(@[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?\\)/${name}$`, "i");
 const TASK_FILE = MEMBER_FILE("任务与待办\\.md");
 const ROLLED_NAME = "已完成任务", ROLLED_FILE = MEMBER_FILE(`${ROLLED_NAME} \\d{4} Q[1-4]\\.md`);
 const PARSED_PERSONAL_CACHE_MAX = 16, PARSED_PERSONAL_CACHE_MAX_CHARACTERS = 1048576;
+const ARRAY_FIELDS = ["assignees", "editors", "labels", "blockedBy", "links", "mentions", "related"];
 const parsedPersonalCache = new Map();
 let parsedPersonalCacheCharacters = 0;
 
@@ -30,6 +32,7 @@ const isLiveTaskPath = p => typeof p === "string" && TASK_FILE.test(p);
 const isRolledTaskPath = p => typeof p === "string" && ROLLED_FILE.test(p);
 const isPersonalTaskPath = p => isLiveTaskPath(p) || isRolledTaskPath(p);
 const rolledTitle = p => p.slice(p.lastIndexOf("/") + 1).replace(/\.md$/i, "");
+const checkReserved = content => { if (RESERVED_DELIM.test(maskCodeFences(content))) throw new Error("Task content contains reserved managed delimiters."); };
 
 function rolledTaskPath(path, at, offsetMs = null) {
   const ms = Number(at), off = Number.isFinite(offsetMs) ? offsetMs : localOffsetMs(ms);
@@ -88,7 +91,9 @@ const noteLink = (label, p, fragment = "", from = "") => {
   const base = p ? (typeof from === "string" && from ? relativeNotePath(p, from) : p) : "";
   return `[${linkLabel(label)}](${linkDestination(fragment ? `${base}#${fragment}` : base)})`;
 };
-const parentPart = (parent, ctx, from) => (parent.blockId ? noteLink(parent.title, parent.path && parent.path !== ctx.path ? parent.path : "", `^${parent.blockId}`, from) : parent.path ? noteLink(parent.title, parent.path, "", from) : linkLabel(parent.title));
+const parentPart = (parent, ctx, from) => (parent.blockId
+  ? noteLink(parent.title, parent.path && parent.path !== ctx.path ? parent.path : "", `^${parent.blockId}`, from)
+  : parent.path ? noteLink(parent.title, parent.path, "", from) : linkLabel(parent.title));
 function sourcePart(data, from) {
   const heading = data.sourceHeading || "", name = data.note.split("/").at(-1).replace(/\.md$/i, "");
   const shown = heading.replace(/(^|\s)@(?:\{[^{}\r\n]*\}|[\p{L}\p{N}_-]+)/gu, "$1").replace(/\s+/g, " ").trim();
@@ -135,22 +140,35 @@ function stableJson(value) {
   return JSON.stringify(sorted(value)).replace(/</g, "\\u003c").replace(/>/g, "\\u003e");
 }
 
+function checkList(val, max, ok, msg, unique = false) {
+  if (!Array.isArray(val) || val.length > max || !val.every(v => ok(v)) || (unique && new Set(val).size !== val.length)) throw new Error(msg);
+}
 function validateMetadata(data) {
   if (!data || data.version !== 1 || !ID.test(data.id || "")) throw new Error("Personal task has an invalid orbit_id or metadata version.");
   if (!STATUSES.includes(data.status)) throw new Error("Personal task has an unsupported orbit_status.");
-  if (!LOGIN.test(data.owner || "") || typeof data.title !== "string" || !data.title.trim() || data.title.length > 300 || /[\r\n\0]/.test(data.title)) throw new Error("Invalid personal task owner or title.");
-  for (const f of ["assignees", "editors"]) if (!Array.isArray(data[f]) || data[f].length > 100 || data[f].some(l => !LOGIN.test(l))) throw new Error(`Invalid personal task ${f}.`);
-  if (!["team", "participants", "owner"].includes(data.permission) || !["none", "low", "medium", "high", "urgent"].includes(data.priority)) throw new Error("Invalid personal task priority or permission.");
+  if (!LOGIN.test(data.owner || "") || typeof data.title !== "string" || !data.title.trim() || data.title.length > 300 || /[\r\n\0]/.test(data.title)) {
+    throw new Error("Invalid personal task owner or title.");
+  }
+  for (const f of ["assignees", "editors"]) checkList(data[f], 100, l => LOGIN.test(l), `Invalid personal task ${f}.`);
+  if (!["team", "participants", "owner"].includes(data.permission) || !["none", "low", "medium", "high", "urgent"].includes(data.priority)) {
+    throw new Error("Invalid personal task priority or permission.");
+  }
   if (data.parentId !== undefined && (typeof data.parentId !== "string" || (data.parentId && !ID.test(data.parentId)))) throw new Error("Invalid personal task parentId.");
-  for (const f of ["project", "cycle", "due", "note", "decisionId", "sourceId", "sourceBlock", "sourceHeading"]) if (data[f] !== undefined && (typeof data[f] !== "string" || data[f].length > 1024 || data[f].includes("\0"))) throw new Error(`Invalid personal task ${f}.`);
+  for (const f of ["project", "cycle", "due", "note", "decisionId", "sourceId", "sourceBlock", "sourceHeading"]) {
+    if (data[f] !== undefined && (typeof data[f] !== "string" || data[f].length > 1024 || data[f].includes("\0"))) throw new Error(`Invalid personal task ${f}.`);
+  }
   for (const f of ["decisionId", "sourceId"]) if (data[f] && !ID.test(data[f])) throw new Error(`Invalid personal task ${f}.`);
-  for (const f of ["labels", "blockedBy"]) if (data[f] !== undefined && (!Array.isArray(data[f]) || data[f].length > 100 || data[f].some(v => typeof v !== "string" || v.length > 100 || (f === "blockedBy" && !ID.test(v))))) throw new Error(`Invalid personal task ${f}.`);
-  if (data.links !== undefined && (!Array.isArray(data.links) || data.links.length > 20 || data.links.some(p => !safeNotePath(p)) || new Set(data.links).size !== data.links.length)) throw new Error("Invalid personal task links.");
-  if (data.mentions !== undefined && (!Array.isArray(data.mentions) || data.mentions.length > 100 || data.mentions.some(id => !ID.test(id)) || new Set(data.mentions).size !== data.mentions.length)) throw new Error("Invalid personal task mentions.");
-  if (data.related !== undefined && (!Array.isArray(data.related) || data.related.length > 100 || data.related.some(id => !ID.test(id) || id === data.id) || new Set(data.related).size !== data.related.length)) throw new Error("Invalid personal task related tasks.");
+  for (const f of ["labels", "blockedBy"]) {
+    if (data[f] !== undefined) checkList(data[f], 100, v => typeof v === "string" && v.length <= 100 && (f !== "blockedBy" || ID.test(v)), `Invalid personal task ${f}.`);
+  }
+  if (data.links !== undefined) checkList(data.links, 20, safeNotePath, "Invalid personal task links.", true);
+  if (data.mentions !== undefined) checkList(data.mentions, 100, id => ID.test(id), "Invalid personal task mentions.", true);
+  if (data.related !== undefined) checkList(data.related, 100, id => ID.test(id) && id !== data.id, "Invalid personal task related tasks.", true);
   if (data.rank !== undefined && !Number.isFinite(data.rank)) throw new Error("Invalid personal task rank.");
   if (data.archived !== undefined && typeof data.archived !== "boolean") throw new Error("Invalid personal task archived value.");
-  for (const f of ["createdAt", "updatedAt"]) if (data[f] !== undefined && (typeof data[f] !== "string" || data[f].length > 40 || !Number.isFinite(Date.parse(data[f])))) throw new Error(`Invalid personal task ${f}.`);
+  for (const f of ["createdAt", "updatedAt"]) {
+    if (data[f] !== undefined && (typeof data[f] !== "string" || data[f].length > 40 || !Number.isFinite(Date.parse(data[f])))) throw new Error(`Invalid personal task ${f}.`);
+  }
   for (const f of ["createdBy", "updatedBy"]) if (data[f] !== undefined && !LOGIN.test(data[f])) throw new Error(`Invalid personal task ${f}.`);
 }
 
@@ -173,14 +191,20 @@ function uniqueLine(raw, text, required = true, masked = null) {
     }
     from = idx + 1;
   }
-  if (hitStart === -1) { if (required) throw new Error(`Missing or ambiguous managed delimiter: ${text}`); return null; }
+  if (hitStart === -1) {
+    if (required) throw new Error(`Missing or ambiguous managed delimiter: ${text}`);
+    return null;
+  }
   return { start: hitStart, end: lineEndAfter(raw, hitStart + tLen) };
 }
 
 function contentRange(block, masked = null) {
   const source = masked ?? maskCodeFences(block);
-  const begin = uniqueLine(block, "<!-- orbit-content:begin -->", false, source), end = uniqueLine(block, "<!-- orbit-content:end -->", false, source);
-  if (Boolean(begin) !== Boolean(end) || (begin && begin.end > end.start)) throw new Error("Invalid task content delimiters; preserve the manual text.");
+  const begin = uniqueLine(block, "<!-- orbit-content:begin -->", false, source);
+  const end = uniqueLine(block, "<!-- orbit-content:end -->", false, source);
+  if (Boolean(begin) !== Boolean(end) || (begin && begin.end > end.start)) {
+    throw new Error("Invalid task content delimiters; preserve the manual text.");
+  }
   return begin ? { start: begin.end, end: end.start } : null;
 }
 
@@ -190,17 +214,23 @@ function commentRange(block, id, masked = null) {
   const end = uniqueLine(block, `<!-- orbit-comments:end ${id} -->`, false, source);
   if (!openings.length && !end) return null;
   if (openings.length !== 1 || openings[0][1] !== id || !end) throw new Error("Invalid projected comment delimiters.");
-  const m = openings[0], start = m.index, from = start + m[0].length + (block[start + m[0].length] === "\n" ? 1 : 0), slice = block.slice(from, end.start);
-  if (from > end.start || (commentHash(slice) !== m[2] && hash(slice) !== m[2])) throw new Error("Projected comments were edited manually; preserve them and review before syncing.");
+  const m = openings[0], start = m.index;
+  const from = start + m[0].length + (block[start + m[0].length] === "\n" ? 1 : 0);
+  const slice = block.slice(from, end.start);
+  if (from > end.start || (commentHash(slice) !== m[2] && hash(slice) !== m[2])) {
+    throw new Error("Projected comments were edited manually; preserve them and review before syncing.");
+  }
   return { start, end: end.end, from, to: end.start };
 }
 
 function rememberParsed(raw, value) {
   if (parsedPersonalCache.has(raw)) parsedPersonalCacheCharacters -= raw.length;
-  parsedPersonalCache.set(raw, value); parsedPersonalCacheCharacters += raw.length;
+  parsedPersonalCache.set(raw, value);
+  parsedPersonalCacheCharacters += raw.length;
   for (const key of parsedPersonalCache.keys()) {
     if (parsedPersonalCache.size <= PARSED_PERSONAL_CACHE_MAX && parsedPersonalCacheCharacters <= PARSED_PERSONAL_CACHE_MAX_CHARACTERS) break;
-    parsedPersonalCache.delete(key); parsedPersonalCacheCharacters -= key.length;
+    parsedPersonalCache.delete(key);
+    parsedPersonalCacheCharacters -= key.length;
   }
 }
 function cloneParsedPersonal(p) {
@@ -209,7 +239,7 @@ function cloneParsedPersonal(p) {
     begin: { ...p.begin }, end: { ...p.end }, headings: p.headings.map(h => ({ ...h })),
     tasks: p.tasks.map(t => {
       const data = { ...t.data };
-      for (const k of ["assignees", "editors", "labels", "blockedBy", "links", "mentions", "related"]) if (Array.isArray(data[k])) data[k] = data[k].slice();
+      for (const k of ARRAY_FIELDS) if (Array.isArray(data[k])) data[k] = data[k].slice();
       return { ...t, data };
     }),
   };
@@ -219,35 +249,53 @@ function parsePersonalTasks(raw) {
   const cacheable = typeof raw === "string" && raw.length <= 262144;
   if (cacheable && parsedPersonalCache.has(raw)) {
     const cached = parsedPersonalCache.get(raw);
-    parsedPersonalCache.delete(raw); parsedPersonalCache.set(raw, cached);
+    parsedPersonalCache.delete(raw);
+    parsedPersonalCache.set(raw, cached);
     return cloneParsedPersonal(cached);
   }
-  const masked = maskCodeFences(raw), begin = uniqueLine(raw, BEGIN, false, masked), end = uniqueLine(raw, END, false, masked);
-  if (!begin && !end) { if (cacheable) rememberParsed(raw, null); return null; }
+  const masked = maskCodeFences(raw);
+  const begin = uniqueLine(raw, BEGIN, false, masked);
+  const end = uniqueLine(raw, END, false, masked);
+  if (!begin && !end) {
+    if (cacheable) rememberParsed(raw, null);
+    return null;
+  }
   if (!begin || !end || begin.end > end.start) throw new Error("Invalid personal task region; no text was rewritten.");
   const regionMasked = masked.slice(begin.end, end.start);
   const headings = [...regionMasked.matchAll(/^## [^\r\n]+ <!-- orbit-status-section:([a-z-]+) -->\r?$/gm)].map(m => {
     const s = begin.end + m.index, rawEnd = s + m[0].length;
     return { status: m[1], start: s, end: rawEnd + (raw[rawEnd] === "\n" ? 1 : 0) };
   });
-  if (headings.length !== STATUSES.length || headings.some((h, i) => h.status !== STATUSES[i])) throw new Error("Personal task status headings are missing, duplicated or out of order.");
-  const tasks = [], ids = new Set(), markers = [...regionMasked.matchAll(/^<!-- orbit-task:(\{[^\r\n]*\}) -->\r?$/gm)];
-  if ([...regionMasked.matchAll(/^<!-- orbit-task:(?!end )/gm)].length !== markers.length) throw new Error("Invalid personal task metadata delimiter.");
+  if (headings.length !== STATUSES.length || headings.some((h, i) => h.status !== STATUSES[i])) {
+    throw new Error("Personal task status headings are missing, duplicated or out of order.");
+  }
+  const tasks = [], ids = new Set();
+  const markers = [...regionMasked.matchAll(/^<!-- orbit-task:(\{[^\r\n]*\}) -->\r?$/gm)];
+  if ([...regionMasked.matchAll(/^<!-- orbit-task:(?!end )/gm)].length !== markers.length) {
+    throw new Error("Invalid personal task metadata delimiter.");
+  }
   const endings = [...regionMasked.matchAll(/^<!-- orbit-task:end ([^\r\n]+) -->\r?$/gm)];
-  const outsideEnd = /^<!-- orbit-task:end /m.test(masked.slice(0, begin.end)) || /^<!-- orbit-task:end /m.test(masked.slice(end.start));
+  const outsideEnd = /^<!-- orbit-task:end /m.test(masked.slice(0, begin.end))
+    || /^<!-- orbit-task:end /m.test(masked.slice(end.start));
   const closeById = new Map();
   if (!outsideEnd) {
     for (const m of endings) {
       const id = m[1];
-      if (closeById.has(id)) { closeById.set(id, null); continue; }
-      const cStart = begin.end + m.index, lineLen = m[0].endsWith("\r") ? m[0].length - 1 : m[0].length;
+      if (closeById.has(id)) {
+        closeById.set(id, null);
+        continue;
+      }
+      const cStart = begin.end + m.index;
+      const lineLen = m[0].endsWith("\r") ? m[0].length - 1 : m[0].length;
       closeById.set(id, { start: cStart, end: lineEndAfter(raw, cStart + lineLen) });
     }
   }
   let secIdx = 0;
   for (const m of markers) {
-    const data = JSON.parse(m[1]); validateMetadata(data);
-    if (ids.has(data.id)) throw new Error("Personal task has multiple primary anchors or duplicate IDs."); ids.add(data.id);
+    const data = JSON.parse(m[1]);
+    validateMetadata(data);
+    if (ids.has(data.id)) throw new Error("Personal task has multiple primary anchors or duplicate IDs.");
+    ids.add(data.id);
     const start = begin.end + m.index, rawEnd = start + m[0].length, metadataEnd = rawEnd + (raw[rawEnd] === "\n" ? 1 : 0);
     const close = closeById.get(data.id) || uniqueLine(raw, `<!-- orbit-task:end ${data.id} -->`, true, masked);
     if (close.start < metadataEnd || close.end > end.start || (tasks.length && start < tasks.at(-1).end)) throw new Error("Overlapping personal task blocks.");
@@ -262,33 +310,51 @@ function parsePersonalTasks(raw) {
       const hit = innerMasked.indexOf(anchorToken, searchPos);
       if (hit === -1) break;
       let p = hit + anchorToken.length;
-      while (p < innerMasked.length && (innerMasked.charCodeAt(p) === 32 || innerMasked.charCodeAt(p) === 9 || innerMasked.charCodeAt(p) === 13)) p++;
+      while (p < innerMasked.length && [32, 9, 13].includes(innerMasked.charCodeAt(p))) p++;
       if (p === innerMasked.length || innerMasked.charCodeAt(p) === 10) {
         if (anchorLineStart !== -1) throw new Error("Task has multiple primary anchors.");
         const prevNl = innerMasked.lastIndexOf("\n", hit - 1);
-        anchorLineStart = prevNl === -1 ? 0 : prevNl + 1; anchorLineEnd = p; searchPos = p + 1;
+        anchorLineStart = prevNl === -1 ? 0 : prevNl + 1;
+        anchorLineEnd = p;
+        searchPos = p + 1;
       } else searchPos = hit + 1;
     }
     if (anchorLineStart === -1) throw new Error("Task is missing its primary checkbox anchor.");
     const anchorLine = innerMasked.slice(anchorLineStart, anchorLineEnd), primary = /^- \[([^\]])\] (.*) \^orbit-[0-9a-f-]{36}\s*$/.exec(anchorLine);
     if (!primary) throw new Error("Task is missing its primary checkbox anchor.");
-    if (raw.slice(metadataEnd + anchorLineStart, metadataEnd + anchorLineEnd).replace(/\r$/, "") !== anchorLine.replace(/\r$/, "")) throw new Error(`Missing or ambiguous managed delimiter: ${anchorLine.replace(/\r$/, "")}`);
+    const rawLine = raw.slice(metadataEnd + anchorLineStart, metadataEnd + anchorLineEnd).replace(/\r$/, "");
+    if (rawLine !== anchorLine.replace(/\r$/, "")) throw new Error(`Missing or ambiguous managed delimiter: ${anchorLine.replace(/\r$/, "")}`);
     const content = contentRange(block, blockMasked), primaryOffset = metadataEnd + anchorLineStart - start;
     if (content && primaryOffset >= content.start && primaryOffset < content.end) throw new Error("The primary checkbox overlaps user-editable content.");
-    tasks.push({ data, start, end: close.end, metadataEnd, closeStart: close.start, section: section.status, text: block, primaryStart: metadataEnd + anchorLineStart, primaryEnd: metadataEnd + anchorLineStart + anchorLine.trimEnd().length, checkbox: primary[1], description: content ? block.slice(content.start, content.end).replace(/\r?\n$/, "") : "" });
+    tasks.push({
+      data, start, end: close.end, metadataEnd, closeStart: close.start, section: section.status, text: block,
+      primaryStart: metadataEnd + anchorLineStart, primaryEnd: metadataEnd + anchorLineStart + anchorLine.trimEnd().length,
+      checkbox: primary[1], description: content ? block.slice(content.start, content.end).replace(/\r?\n$/, "") : "",
+    });
   }
   if (endings.length !== tasks.length) throw new Error("Unmatched personal task delimiters; preserve all blocks.");
   const result = { begin, end, headings, tasks };
-  if (cacheable) { rememberParsed(raw, result); return cloneParsedPersonal(result); }
+  if (cacheable) {
+    rememberParsed(raw, result);
+    return cloneParsedPersonal(result);
+  }
   return result;
 }
 
-const emptyRegion = (eol = "\n") => `${BEGIN}${eol}${STATUSES.map((s, i) => `${eol}## ${SECTION_TITLES[i]} <!-- orbit-status-section:${s} -->${eol}${eol}`).join("")}${END}${eol}`;
-const metadataLine = data => { validateMetadata(data); return `<!-- orbit-task:${stableJson(data)} -->`; };
+const emptyRegion = (eol = "\n") =>
+  `${BEGIN}${eol}${STATUSES.map((s, i) => `${eol}## ${SECTION_TITLES[i]} <!-- orbit-status-section:${s} -->${eol}${eol}`).join("")}${END}${eol}`;
+const metadataLine = data => {
+  validateMetadata(data);
+  return `<!-- orbit-task:${stableJson(data)} -->`;
+};
 function taskBlock(data, content = "", eol = "\n", ctx = {}) {
-  if (/(?:^|\n)<!-- orbit-(?:tasks|task|content|comments):/.test(maskCodeFences(content))) throw new Error("Task content contains reserved managed delimiters.");
+  checkReserved(content);
   const meta = metaLine(data, ctx);
-  return `${metadataLine(data)}${eol}- [${data.status === "done" ? "x" : " "}] ${data.title} ^orbit-${data.id}${eol}${eol}${meta ? `${meta}${eol}` : ""}<!-- orbit-content:begin -->${eol}${content.replace(/\r?\n/g, eol)}${eol}<!-- orbit-content:end -->${eol}<!-- orbit-task:end ${data.id} -->${eol}`;
+  return [
+    metadataLine(data), `- [${data.status === "done" ? "x" : " "}] ${data.title} ^orbit-${data.id}`, "",
+    ...(meta ? [meta] : []), "<!-- orbit-content:begin -->", content.replace(/\r?\n/g, eol),
+    "<!-- orbit-content:end -->", `<!-- orbit-task:end ${data.id} -->`, "",
+  ].join(eol);
 }
 function insertBlock(raw, block, status, parsed = parsePersonalTasks(raw)) {
   const index = STATUSES.indexOf(status);
@@ -309,16 +375,20 @@ function updatePersonalTask(raw, id, patch, ctx = {}) {
   const parsed = parsePersonalTasks(raw), task = parsed?.tasks.find(i => i.data.id === id);
   if (!task) throw new Error("Personal task no longer exists.");
   const eol = eolOf(raw), data = { ...task.data, ...patch };
-  delete data.description; delete data.assignee;
+  delete data.description;
+  delete data.assignee;
   if (patch.assignee !== undefined && patch.assignees === undefined) data.assignees = patch.assignee ? [patch.assignee] : [];
   let block = task.text;
   const edits = [];
   if (patch.description !== undefined) {
-    if (/(?:^|\n)<!-- orbit-(?:tasks|task|content|comments):/.test(maskCodeFences(patch.description))) throw new Error("Task content contains reserved managed delimiters.");
-    const r = contentRange(block); if (!r) throw new Error("Task content region is missing; preserve its manual text.");
+    checkReserved(patch.description);
+    const r = contentRange(block);
+    if (!r) throw new Error("Task content region is missing; preserve its manual text.");
     edits.push({ ...r, text: patch.description.replace(/\r?\n/g, eol) + eol });
   }
-  if (patch.title !== undefined || patch.status !== undefined) edits.push({ start: task.primaryStart - task.start, end: task.primaryEnd - task.start, text: `- [${data.status === "done" ? "x" : " "}] ${data.title} ^orbit-${id}` });
+  if (patch.title !== undefined || patch.status !== undefined) {
+    edits.push({ start: task.primaryStart - task.start, end: task.primaryEnd - task.start, text: `- [${data.status === "done" ? "x" : " "}] ${data.title} ^orbit-${id}` });
+  }
   const meta = metaEdit(block, task, metaLine(data, parentContext(parsed, data, ctx)), eol);
   if (meta) edits.push(meta);
   edits.sort((a, b) => b.start - a.start || b.end - a.end);
@@ -339,20 +409,31 @@ function insertBlocks(raw, blocks) {
   if (!parsed) throw new Error("Missing task region or invalid status.");
   const known = new Set(parsed.tasks.map(t => t.data.id));
   if (blocks.some(b => known.has(b.data.id))) throw new Error("Task already exists; nothing was overwritten.");
-  if (blocks.some(b => b.text.includes("\r\n") !== (eolOf(raw) === "\r\n") && b.text.includes("\n"))) throw new Error("The two task notes use different line endings; nothing was moved.");
+  if (blocks.some(b => b.text.includes("\r\n") !== (eolOf(raw) === "\r\n") && b.text.includes("\n"))) {
+    throw new Error("The two task notes use different line endings; nothing was moved.");
+  }
   let next = raw;
   for (const b of [...blocks].reverse()) next = insertBlock(next, b.text, b.data.status);
   return next;
 }
 
-const createdAt = r => { const h = Array.isArray(r.history) ? r.history : []; const at = (h.find(e => Array.isArray(e.parents) && !e.parents.length) || h[0])?.at; return typeof at === "string" ? at : ""; };
-const teamTime = (at, offsetMs = null) => { const ms = Date.parse(at); return Number.isFinite(ms) ? new Date(ms + (Number.isFinite(offsetMs) ? offsetMs : localOffsetMs(ms))).toISOString().slice(0, 16).replace("T", " ") : ""; };
+const createdAt = r => {
+  const h = Array.isArray(r.history) ? r.history : [];
+  const at = (h.find(e => Array.isArray(e.parents) && !e.parents.length) || h[0])?.at;
+  return typeof at === "string" ? at : "";
+};
+const teamTime = (at, offsetMs = null) => {
+  const ms = Date.parse(at);
+  return Number.isFinite(ms) ? new Date(ms + (Number.isFinite(offsetMs) ? offsetMs : localOffsetMs(ms))).toISOString().slice(0, 16).replace("T", " ") : "";
+};
 function commentRows(text) {
   const rows = text.replace(/\r\n?/g, "\n").replace(/<!--/g, "&lt;!--").replace(/\^(orbit-[0-9a-f-]{36}[ \t]*)$/gm, "&#94;$1").split("\n");
   let fence = null;
   for (const row of rows) {
-    const m = /^\s*(`{3,}|~{3,})(.*)$/.exec(row); if (!m) continue;
-    if (!fence) fence = m[1]; else if (m[1][0] === fence[0] && m[1].length >= fence.length && !m[2].trim()) fence = null;
+    const m = /^\s*(`{3,}|~{3,})(.*)$/.exec(row);
+    if (!m) continue;
+    if (!fence) fence = m[1];
+    else if (m[1][0] === fence[0] && m[1].length >= fence.length && !m[2].trim()) fence = null;
   }
   if (fence) rows.push(fence);
   return rows;
@@ -361,12 +442,27 @@ function projectComments(comments, taskId, eol = "\n", offsetMs = null) {
   const items = comments.filter(r => r.values.taskId === taskId);
   if (items.some(r => Object.keys(r.conflicts || {}).length)) throw new Error("Resolve comment conflicts before projection.");
   const byId = new Map(items.map(r => [r.id, r]));
-  const depth = (r, seen = new Set()) => { if (seen.has(r.id)) throw new Error("Comment parents form a cycle."); seen.add(r.id); const p = r.values.parentId; if (!p) return 0; if (!byId.has(p)) throw new Error("Comment parent is missing or belongs to another task."); return 1 + depth(byId.get(p), seen); };
+  const depth = (r, seen = new Set()) => {
+    if (seen.has(r.id)) throw new Error("Comment parents form a cycle.");
+    seen.add(r.id);
+    const p = r.values.parentId;
+    if (!p) return 0;
+    if (!byId.has(p)) throw new Error("Comment parent is missing or belongs to another task.");
+    return 1 + depth(byId.get(p), seen);
+  };
   for (const r of items) depth(r);
   const children = new Map();
-  for (const r of items) { const p = r.values.parentId || ""; if (!children.has(p)) children.set(p, []); children.get(p).push(r); }
+  for (const r of items) {
+    const p = r.values.parentId || "";
+    if (!children.has(p)) children.set(p, []);
+    children.get(p).push(r);
+  }
   for (const list of children.values()) list.sort((a, b) => compareIsoTime(createdAt(a), createdAt(b)) || a.id.localeCompare(b.id));
-  const visible = new Map(), shown = r => { if (!visible.has(r.id)) visible.set(r.id, !r.values.deleted || (children.get(r.id) || []).some(shown)); return visible.get(r.id); };
+  const visible = new Map();
+  const shown = r => {
+    if (!visible.has(r.id)) visible.set(r.id, !r.values.deleted || (children.get(r.id) || []).some(shown));
+    return visible.get(r.id);
+  };
   const lines = [];
   const emit = (parent = "", level = 0) => {
     for (const r of children.get(parent) || []) {

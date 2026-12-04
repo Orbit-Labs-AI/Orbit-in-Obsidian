@@ -136,8 +136,12 @@ function thin(records) {
 
 function capWithSummary(records, limit) {
   if (records.length <= limit) return { batch: records, droppedCount: 0 };
-  const lastSummary = records.filter(r => r?.level === "perf" && r?.event === "perf.summary").at(-1) || null;
-  const regular = records.filter(r => !(r?.level === "perf" && r?.event === "perf.summary"));
+  let lastSummary = null;
+  const regular = [];
+  for (const r of records) {
+    if (r?.level === "perf" && r?.event === "perf.summary") lastSummary = r;
+    else regular.push(r);
+  }
   const batch = regular.slice(0, Math.max(0, limit - (lastSummary ? 1 : 0)));
   if (lastSummary) batch.push(lastSummary);
   return { batch, droppedCount: Math.max(0, records.length - batch.length) };
@@ -235,14 +239,24 @@ function createSink(options = {}) {
     summary.set(event, e);
   }
 
+  const sysEntry = (level, event, data, ts = now(), withActor = false) => ({
+    v: 1, ts: iso(ts), ...(withActor ? { login: login || undefined, device: device || undefined } : {}),
+    plugin: "orbit", level, event, data,
+  });
+  const resetHost = () => {
+    sink.host = null;
+    if ("orbitOwner" in sink) sink.orbitOwner = null;
+    sink.configure({});
+  };
+
   function noteWriteFailure(error, month) {
     if (error?.code === DIAGNOSTICS_FULL_CODE) {
       if (fullMonth === month) return;
       fullMonth = month;
-      remember({ v: 1, ts: iso(now()), plugin: "orbit", level: "warn", event: "diagnostics.file-full", data: { month } });
+      remember(sysEntry("warn", "diagnostics.file-full", { month }));
       return;
     }
-    remember({ v: 1, ts: iso(now()), plugin: "orbit", level: "warn", event: "diagnostics.write-failed", data: scrubDeep(errorFields(error), scrub) });
+    remember(sysEntry("warn", "diagnostics.write-failed", scrubDeep(errorFields(error), scrub)));
   }
 
   async function writeWith(fn, batch, requeueOnTransient = false) {
@@ -334,25 +348,14 @@ function createSink(options = {}) {
       sleepDetector?.stop?.(); sleepDetector = null;
       clearTimer();
       try { await sink.flush(); }
-      finally {
-        if (!attachments.size) {
-          sink.host = null;
-          if ("orbitOwner" in sink) sink.orbitOwner = null;
-          sink.configure({});
-          latestBuild = defaultSuiteBuild();
-        }
-      }
+      finally { if (!attachments.size) { resetHost(); latestBuild = defaultSuiteBuild(); } }
     },
     sleptWithin: ms => (sleepDetector ? sleepDetector(Number(ms) || 0) : false),
     async detachHost(host) {
       if (host && sink.host && sink.host !== host && sink.orbitOwner && sink.orbitOwner !== host) return 0;
       clearTimer();
       const flushed = await sink.flush().catch(() => 0);
-      if (!host || sink.host === host || sink.orbitOwner === host) {
-        sink.host = null;
-        if ("orbitOwner" in sink) sink.orbitOwner = null;
-        sink.configure({});
-      }
+      if (!host || sink.host === host || sink.orbitOwner === host) resetHost();
       return flushed;
     },
     async flush({ includePerf = false } = {}) {
@@ -365,7 +368,7 @@ function createSink(options = {}) {
           for (const [ev, e] of summary) data[ev] = { n: e.n, total: Math.round(e.total), max: Math.round(e.max) };
           summary.clear();
           const summaryBuild = waiting.find(r => r?.build)?.build || latestBuild || defaultSuiteBuild();
-          const rec = { v: 1, ts: iso(time), login: login || undefined, device: device || undefined, plugin: "orbit", level: "perf", event: "perf.summary", data };
+          const rec = sysEntry("perf", "perf.summary", data, time, true);
           if (summaryBuild) rec.build = summaryBuild;
           waiting.push(rec);
         }
@@ -386,7 +389,7 @@ function createSink(options = {}) {
           const { batch, droppedCount } = capWithSummary(sharedQueue, settings.maxPerFlush);
           dropped += droppedCount;
           if (dropped) {
-            batch.push({ v: 1, ts: iso(time), login: login || undefined, device: device || undefined, plugin: "orbit", level: "warn", event: "diagnostics.dropped", data: { count: dropped } });
+            batch.push(sysEntry("warn", "diagnostics.dropped", { count: dropped }, time, true));
             counts.dropped += dropped; dropped = 0;
           }
           writtenShared = await writeWith(writer, batch, true);
@@ -546,19 +549,20 @@ function fileWriter({ adapter, folder, login = "", device = "", check = () => {}
       try {
         const index = Number(month.slice(0, 4)) * 12 + Number(month.slice(5)) - 1 - KEEP_MONTHS;
         const oldest = `${String(Math.floor(index / 12)).padStart(4, "0")}-${String(index % 12 + 1).padStart(2, "0")}`;
+        const baseOf = p => p.slice(p.lastIndexOf("/") + 1);
         if (hasIdentity) {
           const ownPrefix = `${safeSegment(login, "user")}--`, ownSuffix = `--${safeSegment(device, "device")}.jsonl`;
           for (const dir of (await adapter.list(root)).folders || []) {
-            const folderName = dir.slice(dir.lastIndexOf("/") + 1);
+            const folderName = baseOf(dir);
             if (!MONTH.test(folderName) || folderName >= oldest) continue;
             for (const file of (await adapter.list(dir)).files || []) {
-              const name = file.slice(file.lastIndexOf("/") + 1);
+              const name = baseOf(file);
               if (name.startsWith(ownPrefix) && name.endsWith(ownSuffix)) { await check(file); await adapter.remove(file); }
             }
           }
         } else {
           for (const file of (await adapter.list(root)).files || []) {
-            const name = file.slice(file.lastIndexOf("/") + 1), m = /^(\d{4}-\d{2})\.jsonl$/.exec(name);
+            const name = baseOf(file), m = /^(\d{4}-\d{2})\.jsonl$/.exec(name);
             if (m && MONTH.test(m[1]) && m[1] < oldest) { const old = `${root}/${name}`; await check(old); await adapter.remove(old); }
           }
         }
@@ -569,6 +573,6 @@ function fileWriter({ adapter, folder, login = "", device = "", check = () => {}
 }
 
 module.exports = {
-  SINK_VERSION, DEFAULTS, LOCAL_TIER, DIAGNOSTICS_FULL_CODE, DIAGNOSTICS_WRITE_TIMEOUT_CODE, FILE_URGENT_RESERVE_BYTES,
+  SINK_VERSION, DEFAULTS, DIAGNOSTICS_FULL_CODE, DIAGNOSTICS_WRITE_TIMEOUT_CODE, FILE_URGENT_RESERVE_BYTES,
   sinkOf, createSink, createLogger, diagnosticsFile, errorFields, clean, thin, capWithSummary, sleepGuard, fileWriter, FILE_BYTES, KEEP_MONTHS,
 };

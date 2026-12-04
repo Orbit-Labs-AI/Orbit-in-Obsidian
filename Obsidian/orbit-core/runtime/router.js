@@ -12,52 +12,40 @@ const ROUTES = Object.freeze({
 });
 
 function createRouter() {
-  const handlers = new Map();
-  const byOwner = new Map();
-
-  function unregister(route, entry) {
+  const handlers = new Map(), byOwner = new Map();
+  const unregister = (route, entry) => {
     if (handlers.get(route) === entry) handlers.delete(route);
     const owned = byOwner.get(entry.owner);
-    if (owned) {
-      owned.delete(entry);
-      if (!owned.size) byOwner.delete(entry.owner);
-    }
-  }
-
+    if (owned) { owned.delete(entry); if (!owned.size) byOwner.delete(entry.owner); }
+  };
   return Object.freeze({
     routes: ROUTES,
     register(route, handler, owner = null) {
       const key = String(route || "").trim();
       if (!key) throw new TypeError("OrbitRouter.register requires a non-empty route.");
       if (typeof handler !== "function") throw new TypeError("OrbitRouter.register requires a handler function.");
-      const token = owner || Symbol(key);
-      const entry = { route: key, handler, owner: token };
+      const token = owner || Symbol(key), entry = { route: key, handler, owner: token };
       handlers.set(key, entry);
-      if (!byOwner.has(token)) byOwner.set(token, new Set());
-      byOwner.get(token).add(entry);
+      let owned = byOwner.get(token);
+      if (!owned) byOwner.set(token, (owned = new Set()));
+      owned.add(entry);
       return () => unregister(key, entry);
     },
-    has(route) {
-      return handlers.has(String(route || "").trim());
-    },
+    has: route => handlers.has(String(route || "").trim()),
     async open(route, payload = {}, options = {}) {
       const entry = handlers.get(String(route || "").trim());
-      if (!entry) return false;
-      const result = await entry.handler(payload, options);
-      return result !== false;
+      return entry ? (await entry.handler(payload, options)) !== false : false;
     },
     releaseOwner(owner) {
       const owned = byOwner.get(owner);
-      if (!owned) return;
-      for (const entry of [...owned]) unregister(entry.route, entry);
+      if (owned) for (const entry of [...owned]) unregister(entry.route, entry);
     },
   });
 }
 
 function getRouter(app) {
   const shared = getShared(app);
-  if (!shared.router) shared.router = createRouter();
-  return shared.router;
+  return (shared.router ||= createRouter());
 }
 
 module.exports = { ROUTES, createRouter, getRouter };

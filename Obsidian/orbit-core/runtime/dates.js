@@ -2,12 +2,8 @@
 
 function todayIso(now = Date.now()) {
   const d = now instanceof Date ? now : new Date(now);
-  const year = String(d.getFullYear()).padStart(4, "0");
-  const month = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
+  const p = (n, w = 2) => String(n).padStart(w, "0");
+  return `${p(d.getFullYear(), 4)}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
-module.exports = {
-  todayIso,
-};
+module.exports = { todayIso };

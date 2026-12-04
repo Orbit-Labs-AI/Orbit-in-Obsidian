@@ -287,7 +287,7 @@ async function followLayout(plugin, onSwitch = null) {
 const layoutReady = () => STATE.ready || Promise.resolve(STATE.active);
 
 module.exports = {
-  LEGACY_ROOT, ROOT, LAYOUTS, resolveStoreRoot, setStoreRoot, storeRootName, followRoot, markerPath, canonicalPath,
+  LEGACY_ROOT, ROOT, LAYOUTS, setStoreRoot, storeRootName, markerPath, canonicalPath,
   spelledLike, within, PLACES, GROUPS, MONTHLY, rootOf, storePath, monthOf, recordPath, monthFolder, layoutOf, layoutAt,
   inStore, inLayout, placeOf, migratedPath, currentLayout, setLayout, storeRoot, place, recordAt, recordName, recordFile,
   watchLayout, initLayout, followLayout, layoutReady,

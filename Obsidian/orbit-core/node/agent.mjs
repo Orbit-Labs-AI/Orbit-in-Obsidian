@@ -12,59 +12,84 @@ import { promisify } from 'node:util';
 const { stableCode } = createRequire(import.meta.url)('../runtime/request-errors.js');
 const defaultExecFile = promisify(run);
 const defaultSleep = ms => new Promise(res => setTimeout(res, ms));
-const WAIT = 120000, DEFER_CLEANUP_MS = 60000;
+const WAIT = 120000, DEFER_MS = 60000;
+const SHARED_ROUTES = [['notify.', 'orbit-notify'], ['projects.', 'orbit-projects'], ['cards.', 'orbit-tweet-card']];
+const COLLAB_ROUTES = [['decision.', 'orbit-decisions'], ['sync.', 'orbit-sync']];
+
 export const STAGING_SAFETY_WARNING = 'The host returned no protocol result. Inspect Obsidian; do not blindly repeat a write.';
-export const asciiJson = value => JSON.stringify(value).replace(/[^\x20-\x7e]/g, ch => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`);
+export const asciiJson = v => JSON.stringify(v).replace(/[^\x20-\x7e]/g, ch => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`);
 export const isAbsolutePathLine = line => typeof line === 'string' && Boolean(line) && (posix.isAbsolute(line) || win32.isAbsolute(line));
+export const bridgeError = (message, code, detail = '') => Object.assign(new Error(message), { code, ...(detail && detail !== code ? { detail } : {}) });
+export const normalizeFailureReason = err => (!err ? '' : err instanceof Error ? err.message || err.name : String(err));
 
 export function pluginIdForOperation(operation, mode = 'auto') {
   const op = String(operation || '');
-  if (op.startsWith('notify.')) return 'orbit-notify';
-  if (op.startsWith('projects.')) return 'orbit-projects';
-  if (op.startsWith('cards.')) return 'orbit-tweet-card';
+  const shared = SHARED_ROUTES.find(([p]) => op.startsWith(p));
+  if (shared) return shared[1];
   if (mode === 'personal') return 'orbit-personal';
-  if (op.startsWith('decision.')) return 'orbit-decisions';
-  if (op.startsWith('sync.')) return 'orbit-sync';
-  return 'orbit-identity';
+  return COLLAB_ROUTES.find(([p]) => op.startsWith(p))?.[1] || 'orbit-identity';
 }
 
-function resolveAutoFallbackExpr(operation, mode) {
-  if (mode !== 'auto') return JSON.stringify(pluginIdForOperation(operation, mode));
-  const op = String(operation || '');
-  if (op.startsWith('notify.')) return '"orbit-notify"';
-  if (op.startsWith('projects.')) return '"orbit-projects"';
-  if (op.startsWith('cards.')) return '"orbit-tweet-card"';
-  if (op.startsWith('decision.')) return '(plugins["orbit-decisions"] ? "orbit-decisions" : "orbit-personal")';
-  if (op.startsWith('sync.')) return '(plugins["orbit-sync"] ? "orbit-sync" : "orbit-personal")';
-  return '(plugins["orbit-identity"] ? "orbit-identity" : "orbit-personal")';
+function targetPluginExpr(operation, mode) {
+  const id = pluginIdForOperation(operation, mode);
+  if (mode !== 'auto' || SHARED_ROUTES.some(([, p]) => p === id)) return JSON.stringify(id);
+  return `(plugins[${JSON.stringify(id)}] ? ${JSON.stringify(id)} : "orbit-personal")`;
 }
 
 export function buildEvalCode({ operation, mode = 'auto', copyPath, resultPath, sha256, marker = '__ORBIT_RESULT__' }) {
-  const targetExpr = resolveAutoFallbackExpr(operation, mode);
-  return `(async () => { const fs = window.require("fs"); let payload; try { const plugins = app?.plugins?.plugins || {}; const id = ${targetExpr}; const api = plugins[id]?.api; if (!api?.request) throw Object.assign(new Error("Enable the current Orbit plugin version first."), { code: "PLUGIN_DISABLED" }); const bytes = await fs.promises.readFile(${asciiJson(copyPath)}); if (window.require("crypto").createHash("sha256").update(bytes).digest("hex") !== ${JSON.stringify(sha256)}) throw Object.assign(new Error("Obsidian read a different request than the bridge sent (SHA-256 mismatch); nothing was done."), { code: "damaged" }); payload = { ok: true, result: await api.request(JSON.parse(new TextDecoder().decode(bytes))) }; } catch (error) { const message = error instanceof Error ? error.message : String(error ?? "Unknown error"); const code = error && typeof error === "object" && typeof error.code === "string" ? error.code : ""; const detail = error && typeof error === "object" && typeof error.detail === "string" ? error.detail : ""; payload = { ok: false, error: message, code, detail }; } try { await fs.promises.writeFile(${asciiJson(`${resultPath}.part`)}, JSON.stringify(payload)); await fs.promises.rename(${asciiJson(`${resultPath}.part`)}, ${asciiJson(resultPath)}); } catch {} return ${JSON.stringify(marker)}; })()`;
+  return [
+    '(async () => {',
+    'const fs = window.require("fs"); let payload;',
+    `try { const plugins = app?.plugins?.plugins || {}; const id = ${targetPluginExpr(operation, mode)}; const api = plugins[id]?.api;`,
+    'if (!api?.request) throw Object.assign(new Error("Enable the current Orbit plugin version first."), { code: "PLUGIN_DISABLED" });',
+    `const bytes = await fs.promises.readFile(${asciiJson(copyPath)});`,
+    `if (window.require("crypto").createHash("sha256").update(bytes).digest("hex") !== ${JSON.stringify(sha256)})`,
+    'throw Object.assign(new Error("Obsidian read a different request than the bridge sent (SHA-256 mismatch); nothing was done."), { code: "damaged" });',
+    'payload = { ok: true, result: await api.request(JSON.parse(new TextDecoder().decode(bytes))) }; }',
+    'catch (error) { const message = error instanceof Error ? error.message : String(error ?? "Unknown error");',
+    'const code = error && typeof error === "object" && typeof error.code === "string" ? error.code : "";',
+    'const detail = error && typeof error === "object" && typeof error.detail === "string" ? error.detail : "";',
+    'payload = { ok: false, error: message, code, detail }; }',
+    `try { await fs.promises.writeFile(${asciiJson(`${resultPath}.part`)}, JSON.stringify(payload));`,
+    `await fs.promises.rename(${asciiJson(`${resultPath}.part`)}, ${asciiJson(resultPath)}); } catch {}`,
+    `return ${JSON.stringify(marker)}; })()`,
+  ].join(' ');
 }
 
-function scheduleDeferredCleanup(dir, delayMs = DEFER_CLEANUP_MS) {
+function scheduleDeferredCleanup(dir, delayMs = DEFER_MS) {
   if (!dir) return;
   try {
-    const child = spawn(process.execPath, ['--input-type=module', '-e', 'import { rm } from "node:fs/promises"; setTimeout(() => { rm(process.env.ORBIT_CLEANUP_DIR, { recursive: true, force: true }).catch(() => {}); }, Number(process.env.ORBIT_CLEANUP_DELAY_MS) || 60000);'], {
-      detached: true, stdio: 'ignore', env: { ...process.env, ORBIT_CLEANUP_DIR: dir, ORBIT_CLEANUP_DELAY_MS: String(delayMs) }, windowsHide: true,
+    const code = 'import { rm } from "node:fs/promises"; setTimeout(() => { rm(process.env.ORBIT_CLEANUP_DIR, { recursive: true, force: true }).catch(() => {}); }, Number(process.env.ORBIT_CLEANUP_DELAY_MS) || 60000);';
+    const child = spawn(process.execPath, ['--input-type=module', '-e', code], {
+      detached: true, stdio: 'ignore', windowsHide: true,
+      env: { ...process.env, ORBIT_CLEANUP_DIR: dir, ORBIT_CLEANUP_DELAY_MS: String(delayMs) },
     });
     child.unref?.();
   } catch {}
 }
 
 function helpText(defaultMode) {
-  return defaultMode === 'personal'
-    ? 'Usage: node agent.mjs --vault <registered-name> --path <absolute-vault-root> --input <request.json>\nObsidian must be running with its CLI and the Orbit plugins enabled. notify.* goes to Orbit Notify, projects.* to Orbit Projects, everything else to Orbit in Obsidian Personal. The request (UTF-8, at most 1 MiB) reaches Obsidian as a private temporary copy whose SHA-256 Obsidian checks, and the result returns as a file in the same folder; no request or result text passes through the CLI. Requests and results stay local.'
-    : 'Usage: node agent.mjs --vault <registered-name> --path <absolute-vault-root> --input <request.json> [--mode collab|personal|auto]\nObsidian must be running with its CLI and the Orbit plugins enabled. decision.* goes to Orbit Decisions, notify.* to Orbit Notify, sync.* to Orbit Sync, projects.* to Orbit Projects, everything else to Orbit Identity (or Orbit in Obsidian Personal in personal mode). The request (UTF-8, at most 1 MiB) reaches Obsidian as a private temporary copy whose SHA-256 Obsidian checks, and the result returns as a file in the same folder; no request or result text passes through the CLI. Requests and results stay local. See CONTRACT.md.';
+  const shared = 'The request (UTF-8, at most 1 MiB) reaches Obsidian as a private temporary copy whose SHA-256 Obsidian checks, '
+    + 'and the result returns as a file in the same folder; no request or result text passes through the CLI. Requests and results stay local.';
+  if (defaultMode === 'personal') {
+    return [
+      'Usage: node agent.mjs --vault <registered-name> --path <absolute-vault-root> --input <request.json>',
+      'Obsidian must be running with its CLI and the Orbit plugins enabled. notify.* goes to Orbit Notify, '
+        + `projects.* to Orbit Projects, everything else to Orbit in Obsidian Personal. ${shared}`,
+    ].join('\n');
+  }
+  return [
+    'Usage: node agent.mjs --vault <registered-name> --path <absolute-vault-root> --input <request.json> [--mode collab|personal|auto]',
+    'Obsidian must be running with its CLI and the Orbit plugins enabled. decision.* goes to Orbit Decisions, '
+      + 'notify.* to Orbit Notify, sync.* to Orbit Sync, projects.* to Orbit Projects, everything else to Orbit Identity '
+      + `(or Orbit in Obsidian Personal in personal mode). ${shared} See CONTRACT.md.`,
+  ].join('\n');
 }
 
-export const bridgeError = (message, code, detail = '') => Object.assign(new Error(message), { code, ...(detail && detail !== code ? { detail } : {}) });
-export const normalizeFailureReason = error => (!error ? '' : error instanceof Error ? error.message || error.name : String(error));
+const errCodeOf = e => (typeof e?.code === 'string' ? e.code : e?.killed ? 'ETIMEDOUT' : '');
 
 export async function runAgentBridge({
-  argv = process.argv.slice(2), defaultMode = 'auto', waitMs = WAIT, pollMs = 150, failureGraceMs = 2000, deferCleanupMs = DEFER_CLEANUP_MS,
+  argv = process.argv.slice(2), defaultMode = 'auto', waitMs = WAIT, pollMs = 150, failureGraceMs = 2000, deferCleanupMs = DEFER_MS,
   execFile = defaultExecFile, sleep = defaultSleep, readFileFn = readFile, writeFileFn = writeFile, mkdtempFn = mkdtemp,
   realpathFn = realpath, rmFn = rm, deferCleanup = null, log = line => console.log(line),
 } = {}) {
@@ -84,21 +109,20 @@ export async function runAgentBridge({
     if (bytes.length > 1048576) throw bridgeError('Request exceeds 1 MiB.', 'INVALID_ARGUMENT');
     let raw, request;
     try { raw = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { throw bridgeError('Request is not valid UTF-8; no request was sent.', 'INVALID_ARGUMENT'); }
-    try { request = JSON.parse(raw); } catch (error) { throw bridgeError(`The request is not JSON: ${normalizeFailureReason(error)}`, 'INVALID_ARGUMENT'); }
+    try { request = JSON.parse(raw); } catch (err) { throw bridgeError(`The request is not JSON: ${normalizeFailureReason(err)}`, 'INVALID_ARGUMENT'); }
     if (!request || typeof request.operation !== 'string') throw bridgeError('A JSON operation is required.', 'INVALID_ARGUMENT');
 
     const vault = `vault=${flags['--vault']}`;
     let info;
     try { ({ stdout: info } = await execFile('obsidian', [vault, 'vault', 'info=path'], { timeout: 15000, maxBuffer: 1048576 })); }
-    catch (error) { throw bridgeError(`The Obsidian CLI did not answer: ${normalizeFailureReason(error)}`, 'TRANSPORT_ERROR', typeof error?.code === 'string' ? error.code : error?.killed ? 'ETIMEDOUT' : ''); }
+    catch (err) { throw bridgeError(`The Obsidian CLI did not answer: ${normalizeFailureReason(err)}`, 'TRANSPORT_ERROR', errCodeOf(err)); }
 
     const safeReal = async t => { try { return await realpathFn(t); } catch { return win32.isAbsolute(t) ? win32.normalize(t) : resolve(t); } };
     const expected = await safeReal(flags['--path']);
     const found = String(info || '').split(/\r?\n/).map(l => l.trim()).filter(isAbsolutePathLine).at(-1);
     const actual = found ? await safeReal(found) : '';
-    if (!actual || !(actual === expected || (win32.isAbsolute(actual) && win32.isAbsolute(expected) && actual.toLowerCase() === expected.toLowerCase()))) {
-      throw bridgeError('Registered vault does not match --path; no request was sent.', 'INVALID_ARGUMENT');
-    }
+    const sameWin = win32.isAbsolute(actual) && win32.isAbsolute(expected) && actual.toLowerCase() === expected.toLowerCase();
+    if (!actual || !(actual === expected || sameWin)) throw bridgeError('Registered vault does not match --path; no request was sent.', 'INVALID_ARGUMENT');
 
     staging = await mkdtempFn(join(tmpdir(), 'orbit-agent-'));
     const copy = join(staging, 'request.json'), result = join(staging, 'result.json');
@@ -109,7 +133,7 @@ export async function runAgentBridge({
     let failure = null;
     evalDispatched = true;
     try { await execFile('obsidian', [vault, 'eval', `code=${code}`], { timeout: waitMs, maxBuffer: 16 * 1048576 }); }
-    catch (error) { failure = error; }
+    catch (err) { failure = err; }
 
     let text = null;
     const waitUntil = Date.now() + (failure ? failureGraceMs : waitMs);
@@ -120,14 +144,15 @@ export async function runAgentBridge({
 
     if (text === null) {
       const detail = normalizeFailureReason(failure);
-      const errCode = failure && typeof failure === 'object' && typeof failure.code === 'string' ? failure.code : failure?.killed ? 'ETIMEDOUT' : '';
-      throw Object.assign(bridgeError(detail ? `${STAGING_SAFETY_WARNING} (${detail})` : STAGING_SAFETY_WARNING, 'TRANSPORT_ERROR', errCode), { cause: failure || undefined });
+      const msg = detail ? `${STAGING_SAFETY_WARNING} (${detail})` : STAGING_SAFETY_WARNING;
+      throw Object.assign(bridgeError(msg, 'TRANSPORT_ERROR', errCodeOf(failure)), { cause: failure || undefined });
     }
     resultRead = true;
     const payload = JSON.parse(text);
     if (!payload.ok) {
       const orig = typeof payload.code === 'string' ? payload.code : '';
-      throw bridgeError(typeof payload.error === 'string' ? payload.error : String(payload.error ?? 'Unknown error'), stableCode(orig) || 'FAILED', typeof payload.detail === 'string' && payload.detail ? payload.detail : orig);
+      const msg = typeof payload.error === 'string' ? payload.error : String(payload.error ?? 'Unknown error');
+      throw bridgeError(msg, stableCode(orig) || 'FAILED', typeof payload.detail === 'string' && payload.detail ? payload.detail : orig);
     }
     const output = payload.result ?? null;
     log(JSON.stringify(output, null, 2));
@@ -144,9 +169,11 @@ export async function runAgentBridge({
 
 export async function runCli(defaultMode = 'auto') {
   try { await runAgentBridge({ defaultMode }); }
-  catch (error) {
-    const code = error && typeof error === 'object' && typeof error.code === 'string' && error.code ? ` [${error.code}${typeof error.detail === 'string' && error.detail ? `/${error.detail}` : ''}]` : '';
-    console.error(`Orbit agent request${code}: ${normalizeFailureReason(error)}`);
+  catch (err) {
+    const code = typeof err?.code === 'string' && err.code
+      ? ` [${err.code}${typeof err.detail === 'string' && err.detail ? `/${err.detail}` : ''}]`
+      : '';
+    console.error(`Orbit agent request${code}: ${normalizeFailureReason(err)}`);
     process.exitCode = 1;
   }
 }

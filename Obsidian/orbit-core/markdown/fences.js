@@ -6,18 +6,14 @@ const FENCE_MARKER = /^([ \t]*)(`{3,}|~{3,})(.*)$/;
 
 function parseFenceOpen(line) {
   const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(String(line || ""));
-  if (!m || (m[1][0] === "`" && (m[2] || "").includes("`"))) return null;
-  return { char: m[1][0], length: m[1].length, info: m[2] || "" };
+  return m && !(m[1][0] === "`" && (m[2] || "").includes("`")) ? { char: m[1][0], length: m[1].length, info: m[2] || "" } : null;
 }
-
 function isFenceClose(line, open) {
   if (!open) return false;
   const m = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(String(line || ""));
   return Boolean(m && m[1][0] === open.char && m[1].length >= open.length);
 }
-
 const isMathFenceLine = line => /^ {0,3}\$\$/.test(String(line || ""));
-
 function closesMathBlock(line) {
   const text = String(line ?? "");
   for (let i = text.indexOf("$$"); i >= 0; i = text.indexOf("$$", i + 2)) {
@@ -27,12 +23,10 @@ function closesMathBlock(line) {
   }
   return false;
 }
-
 function opensMathBlock(line) {
   const text = String(line ?? ""), opener = /^ {0,3}\$\$/.exec(text);
   return Boolean(opener) && !closesMathBlock(text.slice(opener[0].length));
 }
-
 function codeSpanEnd(text, start) {
   let open = start;
   while (open < text.length && text[open] === "`") open++;
@@ -45,7 +39,6 @@ function codeSpanEnd(text, start) {
   }
   return open;
 }
-
 function obsidianCommentMarks(line) {
   const text = String(line ?? ""), first = text.indexOf("%%");
   if (first < 0) return 0;
@@ -58,25 +51,18 @@ function obsidianCommentMarks(line) {
   }
   return count;
 }
-
 const startsObsidianComment = line => /^\s*%%/.test(String(line ?? ""));
 
 function htmlCommentLeavesOpen(line, alreadyOpen) {
   let pos = 0, open = alreadyOpen;
   while (pos < line.length) {
-    if (open) {
-      const end = line.indexOf("-->", pos);
-      if (end < 0) return true;
-      open = false; pos = end + 3;
-    } else {
-      const start = line.indexOf("<!--", pos);
-      if (start < 0) return false;
-      open = true; pos = start + 4;
-    }
+    const idx = line.indexOf(open ? "-->" : "<!--", pos);
+    if (idx < 0) return open;
+    pos = idx + (open ? 3 : 4);
+    open = !open;
   }
   return open;
 }
-
 function scanLineProtection(lines) {
   const flags = Array.from({ length: lines.length }, () => ({ protected: false, inFence: false, inMath: false, inComment: false, isFenceEdge: false }));
   let fence = null, inMath = false, inComment = false;
@@ -89,29 +75,23 @@ function scanLineProtection(lines) {
     if (opened) { f.protected = f.inFence = f.isFenceEdge = true; fence = opened; continue; }
     if (isMathFenceLine(line)) { f.protected = f.inMath = f.isFenceEdge = true; if (opensMathBlock(line)) inMath = true; continue; }
     if (/^\s*<!--/.test(line)) { f.protected = f.inComment = true; inComment = htmlCommentLeavesOpen(line, false); }
-    else if (line.includes("<!--") && !line.slice(0, line.indexOf("<!--")).includes("`")) { inComment = htmlCommentLeavesOpen(line, false); }
+    else if (line.includes("<!--") && !line.slice(0, line.indexOf("<!--")).includes("`")) inComment = htmlCommentLeavesOpen(line, false);
   }
   return flags;
 }
-
 function unquoteFenceLine(line) {
   const raw = String(line || ""), prefix = QUOTE_PREFIX.exec(raw)[0];
   return { depth: (prefix.match(/>/g) || []).length, rest: raw.slice(prefix.length) };
 }
-
 function fenceOpener(line) {
   const { depth, rest } = unquoteFenceLine(line), m = FENCE_MARKER.exec(rest);
-  if (!m || (m[2][0] === "`" && m[3].includes("`"))) return null;
-  return { depth, indent: m[1].length, marker: m[2], info: m[3].trim() };
+  return m && !(m[2][0] === "`" && m[3].includes("`")) ? { depth, indent: m[1].length, marker: m[2], info: m[3].trim() } : null;
 }
-
 function fenceCloses(open, line) {
   const { depth, rest } = unquoteFenceLine(line), m = FENCE_MARKER.exec(rest);
   return depth === open.depth && Boolean(m) && m[2][0] === open.marker[0] && m[2].length >= open.marker.length && !m[3].trim();
 }
-
 const fenceLeft = (open, line) => unquoteFenceLine(line).depth < open.depth;
-
 function fencedBlocks(text) {
   const lines = String(text ?? "").replace(/^\uFEFF/, "").split(/\r?\n/), blocks = [];
   for (let i = 0; i < lines.length; i++) {
@@ -134,5 +114,5 @@ function fencedBlocks(text) {
 
 module.exports = {
   OBSIDIAN_COMMENT_SCAN_MAX_CHARS, parseFenceOpen, isFenceClose, isMathFenceLine, opensMathBlock, closesMathBlock,
-  obsidianCommentMarks, startsObsidianComment, scanLineProtection, fenceOpener, fenceCloses, fenceLeft, fencedBlocks,
+  codeSpanEnd, obsidianCommentMarks, startsObsidianComment, scanLineProtection, fenceOpener, fenceCloses, fenceLeft, fencedBlocks,
 };

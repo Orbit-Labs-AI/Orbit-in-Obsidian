@@ -5,24 +5,19 @@ const { windowOf } = require("../runtime/visibility");
 let _uStore = null;
 const atomicWriteFile = (adapter, filePath, text, opts) => (_uStore ||= require("./unified-store")).atomicWriteFile(adapter, filePath, text, opts);
 
-const VIEW_SNAPSHOT_MAX_BYTES = 262144;
-const FILE_SNAPSHOT_MAX_BYTES = 4194304;
-const SNAPSHOT_IDLE_TIMEOUT_MS = 2000;
-const SNAPSHOT_FORMAT = 1;
-const VIEW_SNAPSHOT_KEY_PREFIX = "orbit-view-snapshot";
-const FILE_SNAPSHOT_FOLDER = "snapshots";
-const SAFE_FILE_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-const SNAP_KEY = Symbol.for("orbit.viewSnapshot.v1");
+const VIEW_SNAPSHOT_MAX_BYTES = 262144, FILE_SNAPSHOT_MAX_BYTES = 4194304, SNAPSHOT_IDLE_TIMEOUT_MS = 2000;
+const SNAPSHOT_FORMAT = 1, VIEW_SNAPSHOT_KEY_PREFIX = "orbit-view-snapshot", FILE_SNAPSHOT_FOLDER = "snapshots";
+const SAFE_FILE_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]*$/, SNAP_KEY = Symbol.for("orbit.viewSnapshot.v1");
 const storeHost = (globalThis[SNAP_KEY] ||= { byApp: new WeakMap(), detached: new Map() });
+const encoder = typeof TextEncoder === "function" ? new TextEncoder() : null;
 
 function storedRecord(app, id) {
   let records = app && typeof app === "object" ? storeHost.byApp.get(app) : storeHost.detached;
-  if (!records) { records = new Map(); storeHost.byApp.set(app, records); }
+  if (!records) storeHost.byApp.set(app, (records = new Map()));
   let rec = records.get(id);
-  if (!rec) { rec = { knownSig: undefined, chain: Promise.resolve() }; records.set(id, rec); }
+  if (!rec) records.set(id, (rec = { knownSig: undefined, chain: Promise.resolve() }));
   return rec;
 }
-
 function reportSnapshot(app, level, event, data, failure) {
   if (!app || typeof app !== "object") return;
   try {
@@ -30,31 +25,19 @@ function reportSnapshot(app, level, event, data, failure) {
     sinkOf(app).push({ plugin: data?.plugin || "orbit", level, event, data: level === "error" ? { ...data, error: errorFields(failure) } : data });
   } catch {}
 }
-
 function utf8Bytes(text) {
   if (typeof Buffer !== "undefined" && typeof Buffer.byteLength === "function") return Buffer.byteLength(text, "utf8");
-  let bytes = 0;
-  for (let i = 0; i < text.length; i++) {
-    const u = text.charCodeAt(i);
-    if (u < 0x80) bytes += 1;
-    else if (u < 0x800) bytes += 2;
-    else if (u >= 0xd800 && u <= 0xdbff && i + 1 < text.length && text.charCodeAt(i + 1) >= 0xdc00 && text.charCodeAt(i + 1) <= 0xdfff) { bytes += 4; i += 1; }
-    else bytes += 3;
-  }
-  return bytes;
+  return encoder ? encoder.encode(text).length : text.length * 3;
 }
-
 function signatureOf(text) {
   let h = 0x811c9dc5;
   for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193) >>> 0;
   return `${text.length}:${h.toString(16).padStart(8, "0")}`;
 }
-
 function versionText(v) {
   if (v === undefined || v === null || v === "") throw new TypeError("A snapshot needs the version of its model.");
   return String(v);
 }
-
 function readEnvelope(env, version, account, device) {
   if (!env || typeof env !== "object" || env.v !== SNAPSHOT_FORMAT || String(env.version) !== version) return null;
   if ((typeof env.account === "string" ? env.account : "") !== account) return null;
@@ -65,12 +48,13 @@ function readEnvelope(env, version, account, device) {
 function snapshotWriter(app, { maxBytes, describe, store, stored }) {
   const timing = windowTiming(windowOf(app));
   const state = { pending: false, model: undefined, at: 0, cancelIdle: null, disposed: false, warnedTooLarge: false };
-
   function flushPending() {
-    state.cancelIdle?.(); state.cancelIdle = null;
+    state.cancelIdle?.();
+    state.cancelIdle = null;
     if (!state.pending) return null;
     const model = state.model, at = state.at;
-    state.pending = false; state.model = undefined;
+    state.pending = false;
+    state.model = undefined;
     let modelText = null;
     try { const s = JSON.stringify(model); modelText = typeof s === "string" ? s : null; }
     catch (error) { reportSnapshot(app, "error", "snapshot.serialize-failed", describe(), error); return null; }
@@ -89,13 +73,14 @@ function snapshotWriter(app, { maxBytes, describe, store, stored }) {
     stored.knownSig = sig;
     return store({ model, at, sig, text, previousSig });
   }
-
   return {
     state, flushPending,
     write(model) {
       if (state.disposed) return;
       if (model === undefined) throw new TypeError("A snapshot model must be JSON data.");
-      state.pending = true; state.model = model; state.at = timing.wallNow();
+      state.pending = true;
+      state.model = model;
+      state.at = timing.wallNow();
       if (!state.cancelIdle) state.cancelIdle = timing.whenIdle(flushPending, SNAPSHOT_IDLE_TIMEOUT_MS);
     },
     pendingSnapshot: () => (state.pending ? { model: state.model, at: state.at } : null),
@@ -109,8 +94,7 @@ function viewSnapshot(app, { plugin, view, account = "", version, maxBytes = VIE
   const versionKey = versionText(version), accountKey = typeof account === "string" ? account : "";
   const limit = Number.isFinite(maxBytes) && maxBytes > 0 ? maxBytes : VIEW_SNAPSHOT_MAX_BYTES;
   const key = [VIEW_SNAPSHOT_KEY_PREFIX, plugin, view, ...(accountKey ? [accountKey] : [])].map(encodeURIComponent).join(":");
-  const describe = () => ({ plugin, view, version: versionKey, account: accountKey });
-  const stored = storedRecord(app, `view:${key}`);
+  const describe = () => ({ plugin, view, version: versionKey, account: accountKey }), stored = storedRecord(app, `view:${key}`);
   const writer = snapshotWriter(app, {
     maxBytes: limit, describe, stored,
     store({ model, at, sig, previousSig }) {
@@ -135,11 +119,12 @@ function viewSnapshot(app, { plugin, view, account = "", version, maxBytes = VIE
     },
     write: model => writer.write(model),
     clear() {
-      writer.dropPending(); stored.knownSig = null;
+      writer.dropPending();
+      stored.knownSig = null;
       try { app?.saveLocalStorage?.(key, null); } catch (error) { reportSnapshot(app, "error", "snapshot.clear-failed", describe(), error); }
     },
     flush: () => writer.flushPending(),
-    dispose() { if (writer.state.disposed) return; writer.flushPending(); writer.state.disposed = true; },
+    dispose() { if (!writer.state.disposed) { writer.flushPending(); writer.state.disposed = true; } },
   };
 }
 
@@ -150,9 +135,8 @@ function fileSnapshot(app, { plugin, name, version, account = "", device, maxByt
   const versionKey = versionText(version), accountKey = typeof account === "string" ? account : "";
   const limit = Number.isFinite(maxBytes) && maxBytes > 0 ? maxBytes : FILE_SNAPSHOT_MAX_BYTES;
   const configDir = typeof app?.vault?.configDir === "string" && app.vault.configDir ? app.vault.configDir : ".obsidian";
-  const folder = `${configDir}/plugins/${plugin}/${FILE_SNAPSHOT_FOLDER}`, path = `${folder}/${name}.${device}.json`;
-  const adapter = () => app?.vault?.adapter || null;
-  const describe = () => ({ plugin, name, version: versionKey, account: accountKey, device });
+  const path = `${configDir}/plugins/${plugin}/${FILE_SNAPSHOT_FOLDER}/${name}.${device}.json`;
+  const adapter = () => app?.vault?.adapter || null, describe = () => ({ plugin, name, version: versionKey, account: accountKey, device });
   const stored = storedRecord(app, `file:${path}`);
   const queue = step => (stored.chain = stored.chain.then(step).catch(error => reportSnapshot(app, "error", "snapshot.write-failed", describe(), error)));
   const writer = snapshotWriter(app, {
@@ -187,11 +171,11 @@ function fileSnapshot(app, { plugin, name, version, account = "", device, maxByt
     },
     write: model => writer.write(model),
     clear() {
-      writer.dropPending(); stored.knownSig = null;
+      writer.dropPending();
+      stored.knownSig = null;
       return queue(async () => {
         const files = adapter();
-        if (!files?.remove || (typeof files.exists === "function" && !(await files.exists(path)))) return;
-        await files.remove(path);
+        if (files?.remove && (typeof files.exists !== "function" || await files.exists(path))) await files.remove(path);
       });
     },
     flush() { writer.flushPending(); return stored.chain; },

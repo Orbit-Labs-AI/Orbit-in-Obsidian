@@ -72,7 +72,11 @@ function renderIdentities(parent, list, { actor, members, shown, size, className
   });
   if (entries.length > shown) {
     const more = doc.createElement("span");
-    more.className = "orbit-ui-recipients-more"; more.textContent = t(kind === "recipients" ? "+{count} more recipients" : kind === "senders" ? "+{count} more senders" : "+{count} more participants", { count: entries.length - shown });
+    more.className = "orbit-ui-recipients-more";
+    const moreKey = kind === "recipients"
+      ? "+{count} more recipients"
+      : kind === "senders" ? "+{count} more senders" : "+{count} more participants";
+    more.textContent = t(moreKey, { count: entries.length - shown });
     group.appendChild(more);
   }
   return group;

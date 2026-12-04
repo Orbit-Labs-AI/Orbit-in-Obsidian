@@ -17,7 +17,8 @@ const tallyCache = new Map(), stateCache = new Map();
 const CACHE_MAX = 256;
 
 const heldOf = (settings, id) => { try { return Number(settings?.heldBallots?.(id)) || 0; } catch { return 0; } };
-const heldBallotsOf = (held, decisionId) => (Array.isArray(held?.records) ? held.records : []).filter(e => (e.kind === "ballot" && String(e.id).startsWith(`${decisionId}--`)) || (e.kind === "decision" && e.id === decisionId)).length;
+const heldBallotsOf = (held, decisionId) => (Array.isArray(held?.records) ? held.records : [])
+  .filter(e => (e.kind === "ballot" && String(e.id).startsWith(`${decisionId}--`)) || (e.kind === "decision" && e.id === decisionId)).length;
 const fieldsKey = f => (f === RECHECK_FIELDS ? "R" : f === TALLY_FIELDS ? "T" : f === DEFINITION ? "D" : f.join(","));
 
 function validateBallot(decision, ballot, actor, at, deadline = decision.values.closesAt) {
@@ -26,7 +27,10 @@ function validateBallot(decision, ballot, actor, at, deadline = decision.values.
   ensure(!v.eligible.length || v.eligible.includes(actor), "This identity is not eligible for this decision.");
   ensure(!deadline || (Number.isFinite(Date.parse(at)) && Date.parse(at) <= Date.parse(deadline)), "The decision deadline has passed.");
   ensure(ballot.decisionId === decision.id, "Ballot references another decision.");
-  if (ballot.withdrawn) { ensure(ballot.choices.length === 0 && ballot.otherText === "", "A withdrawn ballot must have no choices or input."); return; }
+  if (ballot.withdrawn) {
+    ensure(ballot.choices.length === 0 && ballot.otherText === "", "A withdrawn ballot must have no choices or input.");
+    return;
+  }
   ensure(ballot.choices.length > 0 && (v.mode === "multiple" || ballot.choices.length === 1), "Choose the required number of options.");
   const allowed = new Set([...v.options.map(i => i.id), ...(v.allowOther ? ["other"] : [])]);
   ensure(ballot.choices.every(i => allowed.has(i)), "Unknown ballot option.");
@@ -36,7 +40,7 @@ function validateBallot(decision, ballot, actor, at, deadline = decision.values.
 function definitionChangedAt(decision, fields = RECHECK_FIELDS) {
   const events = decision?.history || [];
   if (events.length < 2) return "";
-  const lastEv = events[events.length - 1], fKey = fieldsKey(fields);
+  const lastEv = events.at(-1), fKey = fieldsKey(fields);
   let bucket = historyChangeCache.get(events);
   if (bucket && bucket.len === events.length && bucket.lastId === lastEv?.id && bucket.lastAt === lastEv?.at) {
     if (bucket.map.has(fKey)) return bucket.map.get(fKey);
@@ -68,8 +72,7 @@ function getBallotsForDecision(ballots, decisionId) {
   if (valid && !frozen) for (let i = 0; i < len; i++) if (cached.refs[i] !== ballots[i]) { valid = false; break; }
   if (!valid) {
     const byDecision = new Map(), push = (k, b) => { let l = byDecision.get(k); if (!l) byDecision.set(k, (l = [])); l.push(b); };
-    for (let i = 0; i < len; i++) {
-      const b = ballots[i];
+    for (const b of ballots) {
       if (!b) continue;
       const prefix = typeof b.id === "string" && b.id.includes("--") ? b.id.slice(0, b.id.indexOf("--")) : "";
       const dId = b.values?.decisionId || prefix;
@@ -96,11 +99,9 @@ function checkBallotFieldsCached(values) {
 }
 
 function latestBallotAt(history) {
-  if (!Array.isArray(history) || !history.length) return "";
   let latest = "";
-  for (let i = 0; i < history.length; i++) {
-    const at = history[i].at;
-    if (typeof at === "string" && (!latest || compareIsoTime(at, latest) > 0)) latest = at;
+  for (const ev of Array.isArray(history) ? history : []) {
+    if (typeof ev.at === "string" && (!latest || compareIsoTime(ev.at, latest) > 0)) latest = ev.at;
   }
   return latest;
 }
@@ -121,7 +122,10 @@ function ballotBucketSignature(bucket) {
   if (!bucket.length) return "[]";
   return JSON.stringify(bucket.map(b => {
     const v = b.values || {}, h = b.history || [];
-    return [b.id, b.heads || [], b.conflicts ? Object.keys(b.conflicts).length : 0, v.owner || "", v.decisionId || "", Boolean(v.withdrawn), Array.isArray(v.choices) ? v.choices : [], v.otherText || "", h.length, latestBallotAt(h)];
+    return [
+      b.id, b.heads || [], b.conflicts ? Object.keys(b.conflicts).length : 0, v.owner || "", v.decisionId || "",
+      Boolean(v.withdrawn), Array.isArray(v.choices) ? v.choices : [], v.otherText || "", h.length, latestBallotAt(h),
+    ];
   }));
 }
 
@@ -144,8 +148,10 @@ function tallyDecision(decision, ballots, now = Date.now(), { deadline, format =
     ? JSON.stringify([_decSig || decisionSignatureKey(decision), _balSig || ballotBucketSignature(bucket), ends || "", closedFlag, format]) : "";
   if (cacheKey) { const hit = lruGet(tallyCache, cacheKey, cloneTally); if (hit) return hit; }
 
-  const tally = { counts: {}, voters: 0, quorumMet: false, ballots: [], excluded: 0, closed: true, void: [], editedAt: "",
-    result: { kind: values?.mode === "multiple" ? "multiple" : "single", empty: true, belowQuorum: false } };
+  const tally = {
+    counts: {}, voters: 0, quorumMet: false, ballots: [], excluded: 0, closed: true, void: [], editedAt: "",
+    result: { kind: values?.mode === "multiple" ? "multiple" : "single", empty: true, belowQuorum: false },
+  };
   if (Object.keys(decision.conflicts).length) return tally;
   const allowedSet = new Set();
   for (const item of values.options) { tally.counts[item.id] = 0; allowedSet.add(item.id); }
@@ -169,12 +175,11 @@ function tallyDecision(decision, ballots, now = Date.now(), { deadline, format =
     const { choices, otherText, withdrawn } = ballot.values;
     if (withdrawn || !choices.length || (choices.includes("other") ? !otherText.trim() : otherText !== "")) { tally.excluded++; continue; }
     const atMs = Date.parse(at);
-    let reason = "";
-    if (eligibleSet && !eligibleSet.has(actor)) reason = "eligibility";
-    else if (ends && Number.isFinite(endsMs) && (!Number.isFinite(atMs) || atMs > endsMs)) reason = "deadline";
-    else if (choices.some(c => c !== "other" && !allowedSet.has(c))) reason = "option-removed";
-    else if (choices.includes("other") && !values.allowOther) reason = "other-disabled";
-    else if (values.mode !== "multiple" && choices.length > 1) reason = "mode";
+    const reason = eligibleSet && !eligibleSet.has(actor) ? "eligibility"
+      : ends && Number.isFinite(endsMs) && (!Number.isFinite(atMs) || atMs > endsMs) ? "deadline"
+      : choices.some(c => c !== "other" && !allowedSet.has(c)) ? "option-removed"
+      : choices.includes("other") && !values.allowOther ? "other-disabled"
+      : values.mode !== "multiple" && choices.length > 1 ? "mode" : "";
     if (reason) { tally.excluded++; tally.void.push({ actor, choices: [...choices], otherText, at, reason }); continue; }
     tally.voters++;
     for (const c of choices) tally.counts[c]++;
@@ -190,8 +195,7 @@ function tallyDecision(decision, ballots, now = Date.now(), { deadline, format =
     const order = [...values.options.map(i => i.id), ...(values.allowOther ? ["other"] : [])];
     const top = Math.max(...order.map(id => tally.counts[id])), leaders = order.filter(id => tally.counts[id] === top);
     const otherAnswers = leaders.includes("other")
-      ? new Set(tally.ballots.filter(b => b.choices.includes("other")).map(b => b.otherText.trim().replace(/\s+/g, " ")))
-      : null;
+      ? new Set(tally.ballots.filter(b => b.choices.includes("other")).map(b => b.otherText.trim().replace(/\s+/g, " "))) : null;
     if (leaders.length === 1 && leaders[0] === "other") {
       if (otherAnswers.size === 1) { result.winner = "other"; result.otherText = [...otherAnswers][0]; }
       else result.other = true;
@@ -203,8 +207,12 @@ function tallyDecision(decision, ballots, now = Date.now(), { deadline, format =
     }
   }
   if (held > 0) {
-    tally.held = held; tally.quorumMet = false;
-    delete result.winner; delete result.tied; delete result.other; delete result.otherText;
+    tally.held = held;
+    tally.quorumMet = false;
+    delete result.winner;
+    delete result.tied;
+    delete result.other;
+    delete result.otherText;
     result.incomplete = true;
   }
   return cacheKey ? lruSet(tallyCache, cacheKey, tally, cloneTally) : tally;
@@ -236,7 +244,8 @@ function voteDeadline(record, ballots, format, now, _bucket = null, _decSig = ""
   const values = record.values, closesAt = values.closesAt;
   if (!closesAt || format < DECISION_FORMAT) return { deadline: closesAt || "", extensions: 0, unanswered: "" };
   const bucket = _bucket || getBallotsForDecision(ballots, record.id);
-  const times = tallyDecision(record, bucket, now, { deadline: "", _bucket: bucket, _decSig, _balSig }).ballots.map(b => Date.parse(b.at)).filter(Number.isFinite).sort((a, b) => a - b);
+  const times = tallyDecision(record, bucket, now, { deadline: "", _bucket: bucket, _decSig, _balSig }).ballots
+    .map(b => Date.parse(b.at)).filter(Number.isFinite).sort((a, b) => a - b);
   const changed = Date.parse(definitionChangedAt(record, TALLY_FIELDS)), last = times.length ? times.at(-1) : -Infinity, length = EXTENSION_DAYS * DAY;
   const startAt = Date.parse(closesAt);
   let at = startAt, extensions = 0, unanswered = "", counted = 0;
@@ -244,7 +253,8 @@ function voteDeadline(record, ballots, format, now, _bucket = null, _decSig = ""
   if (persisted && persisted.extensions > 0 && Number.isFinite(Date.parse(persisted.deadline)) && startAt + VOTE_GRACE_MS <= now) {
     const capped = Math.min(persisted.extensions, MAX_EXTENSIONS), floorAt = Math.max(startAt + capped * length, Date.parse(persisted.deadline));
     if (floorAt > at) {
-      at = floorAt; extensions = capped;
+      at = floorAt;
+      extensions = capped;
       const priorWindowEnd = startAt + (extensions - 1) * length;
       while (counted < times.length && times[counted] <= priorWindowEnd) counted++;
       unanswered = persisted.reason || (counted ? "quorum" : "empty");
@@ -256,7 +266,8 @@ function voteDeadline(record, ballots, format, now, _bucket = null, _decSig = ""
     unanswered = counted ? "quorum" : "empty";
     if (extensions >= MAX_EXTENSIONS) break;
     const steps = Math.min(MAX_EXTENSIONS - extensions, at >= last ? Math.floor((now - VOTE_GRACE_MS - at) / length) + 1 : 1);
-    at += steps * length; extensions += steps;
+    at += steps * length;
+    extensions += steps;
   }
   return { deadline: new Date(changed > at ? changed : at).toISOString(), extensions, unanswered };
 }
@@ -269,7 +280,12 @@ function f2PhaseBucket(record, format, tMs) {
   if (format < DECISION_FORMAT) return tMs >= startAt ? "f1:1" : "f1:0";
   const length = EXTENSION_DAYS * DAY;
   let mask = 0, bit = 1;
-  const mark = base => { if (tMs >= base) mask |= bit; bit <<= 1; if (tMs >= base + VOTE_GRACE_MS) mask |= bit; bit <<= 1; };
+  const mark = base => {
+    if (tMs >= base) mask |= bit;
+    bit <<= 1;
+    if (tMs >= base + VOTE_GRACE_MS) mask |= bit;
+    bit <<= 1;
+  };
   for (let k = 0; k <= MAX_EXTENSIONS; k++) mark(startAt + k * length);
   const pAt = record.extension?.deadline ? Date.parse(record.extension.deadline) : NaN;
   if (Number.isFinite(pAt)) for (let j = 0; j <= MAX_EXTENSIONS; j++) mark(pAt + j * length);
@@ -285,7 +301,8 @@ function latestWith(history, field) {
   for (const ev of list) {
     if (!has(ev.patch || {}, field)) continue;
     const order = (depth.get(ev.id) ?? 0) - (latest ? depth.get(latest.id) ?? 0 : 0);
-    if (!latest || order > 0 || (order === 0 && (compareIsoTime(ev.at, latest.at) > 0 || (compareIsoTime(ev.at, latest.at) === 0 && ev.id > latest.id)))) latest = ev;
+    const cmp = latest ? compareIsoTime(ev.at, latest.at) : 1;
+    if (!latest || order > 0 || (order === 0 && (cmp > 0 || (cmp === 0 && ev.id > latest.id)))) latest = ev;
   }
   return latest;
 }
@@ -314,8 +331,10 @@ function decisionState(record, ballots = [], { team = null, now = Date.now(), he
   const cacheKey = tBucket !== null && !(held > 0) ? JSON.stringify([decSig, balSig, settings.decisionFormat, settings.tieBreaker || "", tBucket]) : "";
   if (cacheKey) { const hit = lruGet(stateCache, cacheKey, cloneDecisionState); if (hit) return hit; }
 
-  const state = { phase: "voting", deadline: typeof values.closesAt === "string" ? values.closesAt : "", extensions: 0, unanswered: "", tally: null, result: null,
-    outcome: "", decidedBy: "", waiting: "", counting: false, conflicted: Object.keys(record.conflicts || {}).length > 0 };
+  const state = {
+    phase: "voting", deadline: typeof values.closesAt === "string" ? values.closesAt : "", extensions: 0, unanswered: "",
+    tally: null, result: null, outcome: "", decidedBy: "", waiting: "", counting: false, conflicted: Object.keys(record.conflicts || {}).length > 0,
+  };
   if (state.conflicted || values.status === "draft") {
     state.tally = tallyDecision(record, bucket, time, { held, _bucket: bucket, _decSig: decSig, _balSig: balSig });
     state.result = state.tally.result;
@@ -333,10 +352,9 @@ function decisionState(record, ballots = [], { team = null, now = Date.now(), he
   else if (settings.decisionFormat >= DECISION_FORMAT && state.deadline && time >= Date.parse(state.deadline) && time < Date.parse(state.deadline) + VOTE_GRACE_MS) state.counting = true;
   else if (state.deadline && time >= Date.parse(state.deadline)) {
     state.phase = "ended";
-    if (result.empty || result.belowQuorum) state.waiting = "owner";
+    if (result.empty || result.belowQuorum || result.other) state.waiting = "owner";
     else if (result.kind === "multiple") state.decidedBy = "votes";
     else if (result.winner) Object.assign(state, { outcome: result.winner, decidedBy: "votes" });
-    else if (result.other) state.waiting = "owner";
     else if (record.tiebreak && (result.tied || []).includes(record.tiebreak.choice)) Object.assign(state, { outcome: record.tiebreak.choice, decidedBy: "tiebreak" });
     else state.waiting = "tiebreak";
   }
@@ -344,9 +362,9 @@ function decisionState(record, ballots = [], { team = null, now = Date.now(), he
 }
 
 function tiedAt(record, ballots, team, time) {
-  const { deadline } = voteDeadline(record, ballots, teamOf(team).decisionFormat, time);
+  const format = teamOf(team).decisionFormat, { deadline } = voteDeadline(record, ballots, format, time);
   if (!deadline || time < Date.parse(deadline)) return [];
-  const res = tallyDecision(record, ballots, time, { deadline, format: teamOf(team).decisionFormat }).result;
+  const res = tallyDecision(record, ballots, time, { deadline, format }).result;
   return res.other ? [] : res.tied || [];
 }
 

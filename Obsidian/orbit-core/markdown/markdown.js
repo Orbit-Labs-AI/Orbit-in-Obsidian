@@ -10,14 +10,14 @@ const safeSlice = (text, start, end) => (_docAst ||= require("./doc-ast")).safeS
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const STATES = Object.freeze(["backlog", "todo", "in-progress", "in-review", "done", "canceled"]);
 const DEFAULT_SCOPE = Object.freeze({ version: 1, watchedFolders: Object.freeze([""]), excludedFolders: Object.freeze([]), maxFiles: 5000, maxFileBytes: 1048576 });
-const QUOTE_PREFIX = /^(?:\s{0,3}> ?)+/;
-const LIST_ITEM_PREFIX = /^(\s*(?:[-*+]|\d+[.)])\s+)(\[[^\]]\]\s+)?(.*)$/;
+const QUOTE_PREFIX = /^(?:\s{0,3}> ?)+/, LIST_ITEM_PREFIX = /^(\s*(?:[-*+]|\d+[.)])\s+)(\[[^\]]\]\s+)?(.*)$/;
 const GFM_TABLE_SEP = /^\s*\|?(?:\s*:?-{2,}:?\s*\|)*\s*:?-{2,}:?\s*\|?\s*$/;
 const PRIORITY_EMOJI = [["🔺", "urgent"], ["⏫", "high"], ["🔼", "medium"], ["🔽", "low"], ["⏬", "low"]];
 
 const digest = text => createHash("sha256").update(String(text ?? "")).digest("hex");
 function stableId(text) { const h = digest(text); return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`; }
-const inScope = (p, scope, { isStore = null } = {}) => safePath(p) && !(typeof isStore === "function" && isStore(p)) && !(scope?.excludedFolders || []).some(f => within(p, f)) && (scope?.watchedFolders || []).some(f => within(p, f));
+const inScope = (p, scope, { isStore = null } = {}) => safePath(p) && !(typeof isStore === "function" && isStore(p))
+  && !(scope?.excludedFolders || []).some(f => within(p, f)) && (scope?.watchedFolders || []).some(f => within(p, f));
 
 function validateScope(value) {
   if (!value || typeof value !== "object" || Array.isArray(value) || value.version !== 1) throw new Error("Unsupported scan scope version.");
@@ -28,17 +28,14 @@ function validateScope(value) {
   }
   return { ...DEFAULT_SCOPE, watchedFolders: [...new Set(value.watchedFolders)], excludedFolders: [...new Set(value.excludedFolders)] };
 }
-
 function endsWithUnescapedPipe(raw) {
   if (!raw.endsWith("|")) return false;
   let slashes = 0;
   for (let i = raw.length - 2; i >= 0 && raw[i] === "\\"; i--) slashes++;
   return slashes % 2 === 0;
 }
-
 function splitTableCells(line) {
-  const raw = String(line ?? "").trim();
-  const start = raw.startsWith("|") ? 1 : 0, end = endsWithUnescapedPipe(raw) ? raw.length - 1 : raw.length;
+  const raw = String(line ?? "").trim(), start = raw.startsWith("|") ? 1 : 0, end = endsWithUnescapedPipe(raw) ? raw.length - 1 : raw.length;
   const cells = [];
   let cur = "", inCode = false, tickLen = 0;
   for (let i = start; i < end; i++) {
@@ -48,7 +45,9 @@ function splitTableCells(line) {
       let run = 1;
       while (i + run < end && raw[i + run] === "`") run++;
       if (!inCode) { inCode = true; tickLen = run; } else if (run === tickLen) { inCode = false; tickLen = 0; }
-      cur += raw.slice(i, i + run); i += run - 1; continue;
+      cur += raw.slice(i, i + run);
+      i += run - 1;
+      continue;
     }
     if (ch === "|" && !inCode) { cells.push(cur.trim()); cur = ""; continue; }
     cur += ch;
@@ -56,20 +55,17 @@ function splitTableCells(line) {
   cells.push(cur.trim());
   return cells;
 }
-
 const isGfmTableStart = (headerLine, sepLine) => Boolean(headerLine && sepLine && String(headerLine).includes("|") && GFM_TABLE_SEP.test(String(sepLine)));
-
 function calloutHeaderOf(line) {
   const m = /^ {0,3}>\s*\[!([^\]\n]+)\]([+-]?)(?:\s+(.*))?$/.exec(String(line ?? ""));
   return m ? { type: m[1].trim(), fold: m[2] || "", title: (m[3] || "").trim() } : null;
 }
-
 function stripColumns(line, width) {
   let col = 0, pos = 0;
   const text = String(line ?? "");
   while (pos < text.length && col < width) {
-    if (text[pos] === " ") { col += 1; pos += 1; }
-    else if (text[pos] === "\t") { col += 4 - (col % 4); pos += 1; }
+    if (text[pos] === " ") { col++; pos++; }
+    else if (text[pos] === "\t") { col += 4 - (col % 4); pos++; }
     else break;
   }
   return text.slice(pos);
@@ -85,14 +81,14 @@ function containerProtection(blockLines, wholeDocument) {
   const unwrapped = dequoted.map((l, idx) => (idx === 0 ? (listHead ? listHead[3] : l) : (listWidth ? stripColumns(l, listWidth) : l)));
   const flags = new Array(rawLines.length);
   let fence = null, fenceExtra = 0, inComment = false, hidden = false;
-
   for (let i = 0; i < unwrapped.length; i++) {
     const line = unwrapped[i], flag = { protected: false, fenceOpen: false, fenceClose: false, comment: false, hidden: false, stripped: line };
     if (fence) {
       flag.protected = true;
-      if (fence.char === "$") { if (closesMathBlock(line)) { fence = null; fenceExtra = 0; flag.fenceClose = true; } }
-      else if (isFenceClose(line, fence) || (fenceExtra > 0 && isFenceClose(stripColumns(line, fenceExtra), fence))) { fence = null; fenceExtra = 0; flag.fenceClose = true; }
-      flags[i] = flag; continue;
+      const closed = fence.char === "$" ? closesMathBlock(line) : isFenceClose(line, fence) || (fenceExtra > 0 && isFenceClose(stripColumns(line, fenceExtra), fence));
+      if (closed) { fence = null; fenceExtra = 0; flag.fenceClose = true; }
+      flags[i] = flag;
+      continue;
     }
     if (inComment) { flag.protected = flag.comment = true; if (line.includes("-->")) inComment = false; flags[i] = flag; continue; }
     if (hidden) { flag.protected = flag.comment = flag.hidden = true; if (obsidianCommentMarks(line) % 2) hidden = false; flags[i] = flag; continue; }
@@ -101,10 +97,7 @@ function containerProtection(blockLines, wholeDocument) {
     if (!parseFenceOpen(cand) && !isMathFenceLine(cand)) {
       const nested = i > 0 || wholeDocument ? LIST_ITEM_PREFIX.exec(line) : null;
       if (nested) { cand = nested[3]; nextExtra = nested[1].replace(/\t/g, "    ").length + (nested[2] ? nested[2].replace(/\t/g, "    ").length : 0); }
-      else if (checkboxExtra > 0 && i > 0) {
-        const extra = stripColumns(line, checkboxExtra);
-        if (parseFenceOpen(extra) || isMathFenceLine(extra)) cand = extra;
-      }
+      else if (checkboxExtra > 0 && i > 0) { const extra = stripColumns(line, checkboxExtra); if (parseFenceOpen(extra) || isMathFenceLine(extra)) cand = extra; }
     }
     const open = parseFenceOpen(cand);
     if (open) { flag.protected = flag.fenceOpen = true; fence = open; fenceExtra = nextExtra; flags[i] = flag; continue; }
@@ -112,17 +105,14 @@ function containerProtection(blockLines, wholeDocument) {
       flag.protected = true;
       if (opensMathBlock(cand)) { flag.fenceOpen = true; fence = { char: "$", length: 2, marker: "$$" }; fenceExtra = nextExtra; }
       else flag.fenceClose = true;
-      flags[i] = flag; continue;
+      flags[i] = flag;
+      continue;
     }
-    if (obsidianCommentMarks(line) % 2) {
-      hidden = true;
-      if (startsObsidianComment(cand)) { flag.protected = flag.comment = flag.hidden = true; }
-    }
+    if (obsidianCommentMarks(line) % 2) { hidden = true; if (startsObsidianComment(cand)) flag.protected = flag.comment = flag.hidden = true; }
     flags[i] = flag;
   }
   return flags;
 }
-
 const scanContainerProtection = blockLines => containerProtection(blockLines, false);
 
 function hasConflictMarkers(raw) {
@@ -136,10 +126,8 @@ function hasConflictMarkers(raw) {
   }
   return false;
 }
-
 function safeBlockAnchorIndex(blockLines, preferredIndex = blockLines.length - 1, allowedIndices = null, precomputed = null) {
-  const flags = precomputed || scanContainerProtection(blockLines);
-  const clamped = Math.max(0, Math.min(blockLines.length - 1, preferredIndex));
+  const flags = precomputed || scanContainerProtection(blockLines), clamped = Math.max(0, Math.min(blockLines.length - 1, preferredIndex));
   const isSafe = idx => {
     if (idx < 0 || idx >= blockLines.length || (allowedIndices && !allowedIndices.has(idx)) || flags[idx]?.protected) return false;
     const stripped = String(flags[idx]?.stripped ?? blockLines[idx] ?? "").trim();
@@ -195,6 +183,12 @@ function structuralBlocks(lines) {
       nodes.push(node);
       return node;
     };
+    const isParaStop = (idx) => {
+      const t = rows[idx].text;
+      return blank(rows[idx]) || headingOf(t) || listMarkerOf(t) || isQuoteLine(t) || parseFenceOpen(t) || isMathFenceLine(t)
+        || isRemarkStart(t) || SETEXT_UNDERLINE.test(t) || indentWidth(t) >= 4
+        || (idx + 1 < rows.length && !blank(rows[idx + 1]) && isGfmTableStart(t, rows[idx + 1].text));
+    };
 
     while (i < rows.length) {
       const text = rows[i].text;
@@ -209,7 +203,8 @@ function structuralBlocks(lines) {
         const level = h ? h[1].length : rows[i + 1].text.trim()[0] === "=" ? 1 : 2;
         while (headings.length && headings.at(-1).level >= level) headings.pop().end = rows[Math.max(0, i - 1)].line;
         headings.push(add("heading", i, rows.length - 1, h ? h[2] : text, { level }));
-        i += setext ? 2 : 1; continue;
+        i += setext ? 2 : 1;
+        continue;
       }
       if (i + 1 < rows.length && !blank(rows[i + 1]) && isGfmTableStart(text, rows[i + 1].text)) {
         let end = i + 1;
@@ -220,7 +215,8 @@ function structuralBlocks(lines) {
         }
         const header = splitTableCells(text);
         add("table", i, end, header.join(" | "), { columns: header.length });
-        i = end + 1; continue;
+        i = end + 1;
+        continue;
       }
       if (isQuoteLine(text)) {
         let end = i;
@@ -229,7 +225,8 @@ function structuralBlocks(lines) {
         const children = rows.slice(i, end + 1).map((r, idx) => ({ ...r, text: idx === 0 && callout ? (callout.title || "") : r.text.replace(/^ {0,3}> ?/, "") }));
         const node = add("blockquote", i, end, callout ? text.replace(/^ {0,3}> ?/, "") : children[0].text, { callout: callout || null });
         parse(callout ? children.slice(1) : children, node, insideList);
-        i = end + 1; continue;
+        i = end + 1;
+        continue;
       }
       const marker = listMarkerOf(text);
       if (marker) {
@@ -243,12 +240,11 @@ function structuralBlocks(lines) {
         const openRich = parseFenceOpen(firstBody) || isMathFenceLine(firstBody);
         parse(openRich ? [{ text: firstBody, line: rows[i].line }, ...children] : children, node, true);
         for (let idx = childStart; idx < nodes.length; idx++) if (nodes[idx].parent === node && nodes[idx].type === "paragraph") node.ownText += `\n${nodes[idx].ownText}`;
-        i = end + 1; continue;
+        i = end + 1;
+        continue;
       }
       let end = i;
-      while (end + 1 < rows.length && !blank(rows[end + 1]) && !headingOf(rows[end + 1].text) && !listMarkerOf(rows[end + 1].text) && !isQuoteLine(rows[end + 1].text)
-        && !parseFenceOpen(rows[end + 1].text) && !isMathFenceLine(rows[end + 1].text) && !isRemarkStart(rows[end + 1].text) && !SETEXT_UNDERLINE.test(rows[end + 1].text)
-        && !(end + 2 < rows.length && !blank(rows[end + 2]) && isGfmTableStart(rows[end + 1].text, rows[end + 2].text)) && indentWidth(rows[end + 1].text) < 4) end++;
+      while (end + 1 < rows.length && !isParaStop(end + 1)) end++;
       const ownEnd = end;
       while (end + 1 < rows.length) {
         let next = end + 1;
@@ -260,7 +256,6 @@ function structuralBlocks(lines) {
       i = end + 1;
     }
   };
-
   parse(source.map((text, line) => ({ text, line })), null, false);
   for (const node of nodes) while (node.end > node.start && (!source[node.end].trim() || (hidden !== null && hidden[node.end] === true))) node.end--;
   return nodes;
@@ -269,17 +264,23 @@ function structuralBlocks(lines) {
 const checkState = box => (box === null ? "backlog" : /x/i.test(box) ? "done" : box === "-" ? "canceled" : box === "/" ? "in-progress" : "todo");
 const emojiPriority = text => PRIORITY_EMOJI.find(([emoji]) => text.includes(emoji))?.[1] || "";
 const plainLine = text => text.replace(/(`+)[\s\S]*?\1|<!--[\s\S]*?(?:-->|$)|\[\[[^\]]*\]\]|!?\[[^\]]*\]\([^)]*\)/g, m => " ".repeat(m.length));
-
-function validIsoDate(text) {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(text || ""));
+function validIsoDate(value) {
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    const utc = value.getUTCHours() === 0 && value.getUTCMinutes() === 0
+      && value.getUTCSeconds() === 0 && value.getUTCMilliseconds() === 0;
+    const y = utc ? value.getUTCFullYear() : value.getFullYear();
+    const mo = (utc ? value.getUTCMonth() : value.getMonth()) + 1;
+    const d = utc ? value.getUTCDate() : value.getDate();
+    return `${String(y).padStart(4, "0")}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+  }
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(typeof value === "string" ? value : "");
   if (!m) return "";
-  const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]), dt = new Date(Date.UTC(y, mo - 1, d));
-  return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d ? m[0] : "";
+  const dt = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  return dt.getUTCFullYear() === +m[1] && dt.getUTCMonth() === +m[2] - 1 && dt.getUTCDate() === +m[3] ? m[0] : "";
 }
 
 function todoRecords(path, body, offset, hashes) {
-  const lines = body.split(/\r?\n/), nodes = structuralBlocks(lines);
-  const records = [], provisional = [], duplicate = new Map(), nestedOf = new Map();
+  const lines = body.split(/\r?\n/), nodes = structuralBlocks(lines), records = [], provisional = [], duplicate = new Map(), nestedOf = new Map();
   const headingText = node => node.ownText.replace(/<!--[\s\S]*?(?:-->|$)/g, " ").replace(/\s+\^[A-Za-z0-9-]+\s*$/, "").replace(/\s+/g, " ").trim();
   for (const other of nodes) {
     if (!other.parent || (other.type !== "list" && other.type !== "blockquote")) continue;
@@ -323,21 +324,28 @@ function todoRecords(path, body, offset, hashes) {
       id: explicit || stableId(`${key}\0${nth}`), kind: "task", nativeKind: "todo", parentId: "", depth: 0,
       values: {
         title, description: "", status, priority: emojiPriority(plainLine(primary)) || "none",
-        labels: [], project: "", cycle: "", due: validIsoDate(dueHit), note: path, parentId: "", blockedBy: [], archived: false, rank: offset + node.start,
+        labels: [], project: "", cycle: "", due: validIsoDate(dueHit), note: path,
+        parentId: "", blockedBy: [], archived: false, rank: offset + node.start,
       },
       source: {
-        path, ...hashes, line: offset + node.start, primaryLine: offset + node.start, anchorLine: offset + blockAnchorLine, endLine: offset + effectiveEnd,
-        blockId: foundAnchor, text: block, hash: digest(block), checkbox, checkStatus, managed: false, stable: Boolean(explicit), structure: "list",
-        headings: trail.map(headingText).filter(Boolean),
+        path, ...hashes, line: offset + node.start, primaryLine: offset + node.start,
+        anchorLine: offset + blockAnchorLine, endLine: offset + effectiveEnd, blockId: foundAnchor,
+        text: block, hash: digest(block), checkbox, checkStatus, managed: false,
+        stable: Boolean(explicit), structure: "list", headings: trail.map(headingText).filter(Boolean),
       },
       heads: [hashes.documentHash],
     };
-    node.record = record; records.push(record);
+    node.record = record;
+    records.push(record);
     if (!explicit) provisional.push({ record, key, nth });
   }
   const persistent = records.filter(r => r.source.stable).map(r => r.id), used = new Set(persistent);
   if (used.size !== persistent.length) throw new Error("Duplicate task IDs or multiple primary anchors; keep both and resolve before editing.");
-  for (const e of provisional) { let { nth } = e; while (used.has(e.record.id)) e.record.id = stableId(`${e.key}\0${++nth}`); used.add(e.record.id); }
+  for (const e of provisional) {
+    let { nth } = e;
+    while (used.has(e.record.id)) e.record.id = stableId(`${e.key}\0${++nth}`);
+    used.add(e.record.id);
+  }
   for (const node of nodes) {
     if (!node.record) continue;
     let p = node.parent;
@@ -350,13 +358,21 @@ function todoRecords(path, body, offset, hashes) {
 
 function linkChildren(records) {
   const TASK_KINDS = new Set(["task", "todo"]), byId = new Map(records.map(r => [r.id, r]));
-  for (const r of records) { r.childIds = []; r.progress = { done: 0, total: 0 }; r.relatedIds = []; }
-  const relate = (r, id) => { if (id !== r.id && !r.relatedIds.includes(id)) r.relatedIds.push(id); };
-  for (const r of records) for (const id of Array.isArray(r.values.related) ? r.values.related : []) {
-    if (typeof id !== "string" || !id) continue;
-    relate(r, id);
-    const other = byId.get(id);
-    if (other && TASK_KINDS.has(other.nativeKind)) relate(other, r.id);
+  for (const r of records) {
+    r.childIds = [];
+    r.progress = { done: 0, total: 0 };
+    r.relatedIds = [];
+  }
+  const relate = (r, id) => {
+    if (id !== r.id && !r.relatedIds.includes(id)) r.relatedIds.push(id);
+  };
+  for (const r of records) {
+    for (const id of Array.isArray(r.values.related) ? r.values.related : []) {
+      if (typeof id !== "string" || !id) continue;
+      relate(r, id);
+      const other = byId.get(id);
+      if (other && TASK_KINDS.has(other.nativeKind)) relate(other, r.id);
+    }
   }
   for (const r of records) {
     const p = byId.get(r.parentId || r.values.parentId || "");
@@ -376,7 +392,10 @@ function scanMarkdown(path, raw, parseYaml = parseSimpleFrontmatterYaml, { taskR
   const { properties, body, offset } = splitFrontmatter(raw, parseYaml);
   if (/\.excalidraw\.md$/i.test(path) || Object.prototype.hasOwnProperty.call(properties, "excalidraw-plugin")) return [];
   const hashes = { documentHash: digest(raw), editorHash: digest(String(raw).replace(/\r\n/g, "\n").replace(/^\uFEFF/, "")) };
-  if (typeof taskRecords === "function") { const custom = taskRecords(path, raw, properties, hashes); if (Array.isArray(custom)) return linkChildren(custom); }
+  if (typeof taskRecords === "function") {
+    const custom = taskRecords(path, raw, properties, hashes);
+    if (Array.isArray(custom)) return linkChildren(custom);
+  }
   if (skipKinds.includes(properties.orbit_kind) || (typeof isStore === "function" && isStore(path))) return [];
   return linkChildren(todoRecords(path, body, offset, hashes));
 }
@@ -396,11 +415,9 @@ function patchBlock(raw, record, patch = {}) {
     if (patch.title !== undefined && patch.title.trim() !== String(record.values?.title ?? "").trim()) {
       const marker = /^((?:\s*>)*\s*(?:[-*+]|\d+[.)])\s+\[[^\]]\]\s+)/.exec(block)?.[1] || "";
       const anchor = /\s+\^[A-Za-z0-9-]+\s*$/.exec(block)?.[0] || "";
-      const inner = block.slice(marker.length, block.length - anchor.length);
-      const masked = inner.replace(/(`+)[\s\S]*?\1/g, m => " ".repeat(m.length));
+      const inner = block.slice(marker.length, block.length - anchor.length), masked = inner.replace(/(`+)[\s\S]*?\1/g, m => " ".repeat(m.length));
       const annotations = [...masked.matchAll(/\s*<!--[\s\S]*?-->/g)].map(m => inner.slice(m.index, m.index + m[0].length));
-      const visibleRaw = masked.replace(/\s*<!--[\s\S]*?-->/g, "").replace(/\s+/g, " ").trim();
-      if (visibleRaw.length > 300) throw new Error("This checkbox is longer than its title shows. Edit it in its note.");
+      if (masked.replace(/\s*<!--[\s\S]*?-->/g, "").replace(/\s+/g, " ").trim().length > 300) throw new Error("This checkbox is longer than its title shows. Edit it in its note.");
       block = `${marker}${patch.title.trim()}${annotations.join("")}${anchor}`;
     }
     if (patch.status !== undefined) {
@@ -415,25 +432,20 @@ function patchBlock(raw, record, patch = {}) {
   }
 
   const preferred = source.anchorLine !== undefined ? source.anchorLine - source.line : (isCheckboxLine ? primaryIndex : blockLines.length - 1);
-  const safeIdx = safeBlockAnchorIndex(blockLines, preferred);
-  const idEsc = String(record.id).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const safeIdx = safeBlockAnchorIndex(blockLines, preferred), idEsc = String(record.id).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const hasOwnId = new RegExp(`(?:^|\\s)\\^orbit-${idEsc}(?:\\s|$)|<!--\\s*orbit-id:${idEsc}\\s*-->`).test(actual);
-
   if (safeIdx >= 0) {
     let anchored = blockLines[safeIdx];
-    const existingAnchor = /(?:^|\s)\^([A-Za-z0-9-]+)\s*$/.exec(anchored);
-    if (!existingAnchor && !hasOwnId) anchored = `${anchored.trimEnd()} ^orbit-${record.id}`;
-    else if (existingAnchor && existingAnchor[1] !== `orbit-${record.id}` && !hasOwnId) {
-      const head = anchored.slice(0, existingAnchor.index).trimEnd(), lead = /^(\s*)/.exec(anchored)?.[1] || "";
-      anchored = head ? `${head} <!-- orbit-id:${record.id} -->${existingAnchor[0]}` : `${lead}<!-- orbit-id:${record.id} --> ${existingAnchor[0].trimStart()}`;
+    const existing = /(?:^|\s)\^([A-Za-z0-9-]+)\s*$/.exec(anchored);
+    if (!existing && !hasOwnId) anchored = `${anchored.trimEnd()} ^orbit-${record.id}`;
+    else if (existing && existing[1] !== `orbit-${record.id}` && !hasOwnId) {
+      const head = anchored.slice(0, existing.index).trimEnd(), lead = /^(\s*)/.exec(anchored)?.[1] || "";
+      anchored = head ? `${head} <!-- orbit-id:${record.id} -->${existing[0]}` : `${lead}<!-- orbit-id:${record.id} --> ${existing[0].trimStart()}`;
     }
     blockLines[safeIdx] = anchored;
-  } else {
-    const trailing = blockLines.at(-1) || "";
-    if (!/^\s*\^([A-Za-z0-9-]+)\s*$/.test(trailing) && !hasOwnId) {
-      const listLead = (source.structure === "list" || isCheckboxLine) ? /^(?=((?:\s{0,3}> ?)*))\1(\s*(?:[-*+]|\d+[.)])\s+)/.exec(blockLines[0] || "") : null;
-      blockLines.push(`${listLead ? `${listLead[1]}${" ".repeat(listLead[2].replace(/\t/g, "    ").length)}` : ""}^orbit-${record.id}`);
-    }
+  } else if (!/^\s*\^([A-Za-z0-9-]+)\s*$/.test(blockLines.at(-1) || "") && !hasOwnId) {
+    const listLead = (source.structure === "list" || isCheckboxLine) ? /^(?=((?:\s{0,3}> ?)*))\1(\s*(?:[-*+]|\d+[.)])\s+)/.exec(blockLines[0] || "") : null;
+    blockLines.push(`${listLead ? `${listLead[1]}${" ".repeat(listLead[2].replace(/\t/g, "    ").length)}` : ""}^orbit-${record.id}`);
   }
   lines.splice(source.line, source.endLine - source.line + 1, ...blockLines);
   return lines.join(eol);
@@ -441,6 +453,6 @@ function patchBlock(raw, record, patch = {}) {
 
 module.exports = {
   DEFAULT_SCOPE, STATES, digest, stableId, safePath, archivedPath, hiddenPath, protectedPath, assertPhysicalPath, forgetPhysicalPaths,
-  within, inScope, validateScope, splitFrontmatter, bodyEquivalent, splitTableCells, isGfmTableStart, calloutHeaderOf, structuralBlocks,
-  scanContainerProtection, hasConflictMarkers, scanMarkdown, patchBlock, linkChildren, emojiPriority, checkState,
+  within, inScope, validateScope, splitFrontmatter, bodyEquivalent, splitTableCells, calloutHeaderOf, structuralBlocks,
+  scanContainerProtection, hasConflictMarkers, scanMarkdown, patchBlock, linkChildren, emojiPriority, checkState, validIsoDate,
 };
