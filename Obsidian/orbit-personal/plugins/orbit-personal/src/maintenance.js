@@ -25,7 +25,7 @@ class StatusModal extends Modal {
   onOpen() {
     this.plugin.dialogs.add(this);
     this.modalEl.addClass("orbit-ui-modal", "orbit-personal-dialog");
-    this.titleEl.setText("Orbit Personal");
+    this.titleEl.setText("Orbit in Obsidian Personal");
     this.render();
   }
   refresh() { if (!this.busy) this.render(); }

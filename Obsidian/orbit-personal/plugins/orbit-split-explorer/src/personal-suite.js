@@ -1,15 +1,16 @@
 'use strict';
 
-const { debounce } = require('obsidian');
+const { debounce, Notice } = require('obsidian');
 const { getCapability } = require('../../../../orbit-core/runtime/capabilities');
 const { createLogger, sinkOf } = require('../../../../orbit-core/runtime/diagnostics');
-const { CORE_MENU_SOURCES, HISTORY_DIR, PLUGIN_ID } = require('../../../../orbit-core/split-explorer/constants');
-const { CORE_PROPERTY_ORDER } = require('../../../../orbit-core/split-explorer/classifier');
+const { CORE_MENU_SOURCES, HISTORY_DIR, PLUGIN_ID, TAG_KINDS } = require('../../../../orbit-core/split-explorer/constants');
+const { kindOfTag, placeProperty } = require('../../../../orbit-core/split-explorer/classifier');
 const { errorInfo, inside } = require('../../../../orbit-core/split-explorer/disk-move');
 const { historyFile, historyFileInfo, parseHistory, storedEntry } = require('../../../../orbit-core/split-explorer/history');
 const { splitText } = require('../../../../orbit-core/split-explorer/rules');
 const { PERSONAL_SWITCHER_EXAMPLES, getT, isChinese } = require('./personal-strings');
 const { REVIEW_MENU, PersonalReviewController } = require('./personal-reviews');
+const { ORDER: PROPERTY_ORDER } = require('../../../core/property-order');
 
 const STORE_ROOT = 'Orbit';
 const STORE_MARKER = `${STORE_ROOT}/store.json`;
@@ -18,6 +19,21 @@ const RECORD_PLUGIN = 'orbit-personal';
 const HISTORY_PLACE = 'data/explorer';
 const HISTORY_KEEP_MONTHS = 24;
 const MENU_SOURCES = new Set([...CORE_MENU_SOURCES, REVIEW_MENU]);
+
+function setKindTags(frontmatter, kind, set, order = null) {
+  const keys = Object.keys(frontmatter);
+  const key = keys.find((name) => name.toLowerCase() === 'tags') ?? keys.find((name) => name.toLowerCase() === 'tag') ?? 'tags';
+  const raw = frontmatter[key];
+  const list = Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(/[,\s]+/).filter(Boolean) : raw == null ? [] : [raw];
+  const kept = list.filter((value) => {
+    const own = kindOfTag(value);
+    return !own || (set ? own === kind : own !== kind);
+  });
+  if (set && !kept.some((value) => kindOfTag(value) === kind)) kept.push(TAG_KINDS.find(([, each]) => each === kind)[0]);
+  if (kept.length) placeProperty(frontmatter, key, kept, order);
+  else delete frontmatter[key];
+  return frontmatter;
+}
 
 class PersonalSuite {
   constructor(plugin) {
@@ -120,7 +136,21 @@ class PersonalSuite {
     if (Array.isArray(capOrder) && capOrder.length) return capOrder;
     const svcOrder = this.recordService()?.properties?.order;
     if (Array.isArray(svcOrder) && svcOrder.length) return svcOrder;
-    return CORE_PROPERTY_ORDER;
+    return PROPERTY_ORDER;
+  }
+
+  async writeKindTag(file, kind, set) {
+    const plugin = this.plugin;
+    plugin.watchWindow();
+    try {
+      await this.app.fileManager.processFrontMatter(file, (frontmatter) => {
+        setKindTags(frontmatter, kind, set, plugin.propertyOrder());
+      });
+    } catch (error) {
+      console.error('Orbit Split View: could not update the tags of', file.path, error);
+      plugin.report('error', 'tag.write', undefined, { path: file.path, error: errorInfo(error) });
+      new Notice(getT().writeFailed(file.path));
+    }
   }
 
   registerCommands() {
@@ -304,4 +334,5 @@ module.exports = {
   STORE_MARKER,
   STORE_ROOT,
   PersonalSuite,
+  setKindTags,
 };

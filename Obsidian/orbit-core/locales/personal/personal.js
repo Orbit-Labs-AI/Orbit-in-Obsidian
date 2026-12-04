@@ -38,7 +38,7 @@ module.exports = {
   "Length of the status-bar slider in pixels (60–240).": "状态栏滑块的长度，单位为像素（60–240）。",
   "The width applies only while Obsidian's “Readable line length” is on (Settings → Editor). A note can set its own width with the property editor-width (0–100).": "只有在 Obsidian 的“缩减栏宽”（设置 → 编辑器）开启时，宽度才会生效。笔记可以用属性 editor-width（0–100）设置自己的宽度。",
   "{count} note(s) could not be read for tasks and are set aside, so their tasks may be out of date: {files}": "有 {count} 篇笔记无法读取任务，已暂时搁置，其中的任务可能不是最新的：{files}",
-  "Orbit Personal is not running. Enable the plugin and try again.": "Orbit Personal 没有运行。请启用这个插件后重试。",
+  "Orbit in Obsidian Personal is not running. Enable the plugin and try again.": "Orbit in Obsidian 个人效率版没有运行。请启用这个插件后重试。",
   "Unknown request operation.": "未知的请求操作。",
   "scope.set takes watchedFolders and excludedFolders, each a list of vault folders.": "scope.set 只接受 watchedFolders 和 excludedFolders，两者都是库中文件夹的列表。",
   "Orbit could not read its settings, so it uses the defaults: {error}": "Orbit 无法读取它的设置，暂用默认设置：{error}",

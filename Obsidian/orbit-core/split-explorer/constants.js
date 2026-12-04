@@ -55,6 +55,9 @@ const SPLIT_OFF_KEY = 'split-explorer-split-off';
 const LAYOUTS = Object.freeze(['panes', 'lists']);
 const UNIFIED_KEY = 'split-explorer-unified';
 const TAG_KINDS = Object.freeze([['orbit/log', 'record'], ['orbit/agent', 'audit']]);
+const TYPE_KINDS = Object.freeze([['Log', 'record'], ['Changelog', 'record'], ['Research', 'audit'], ['Summary', 'audit'],
+  ...['Guide', 'Plan', 'Design', 'Meeting', 'Report', 'Content', 'Board', 'Note', 'State'].map((type) => [type, 'none'])]);
+const DEFAULT_TYPES = Object.freeze({ record: 'Log', audit: 'Research' });
 const RELIST_MS = 120;
 const HOVER_OPEN_MS = 700;
 const YIELD_MS = 12;
@@ -154,6 +157,8 @@ module.exports = {
   LAYOUTS,
   UNIFIED_KEY,
   TAG_KINDS,
+  TYPE_KINDS,
+  DEFAULT_TYPES,
   RELIST_MS,
   HOVER_OPEN_MS,
   YIELD_MS,

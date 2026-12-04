@@ -24,7 +24,7 @@ function unloaded(Plugin, fields) {
 }
 
 const PLUGINS = [
-  ["Orbit Personal", () => unloaded(OrbitPersonalPlugin, { listeners: new Set(), dialogs: new Set() })],
+  ["Orbit in Obsidian Personal", () => unloaded(OrbitPersonalPlugin, { listeners: new Set(), dialogs: new Set() })],
   ["Orbit Board", () => unloaded(OrbitBoardPlugin, { modals: new Set(), subscribers: new Set() })],
   ["Orbit Notify", () => unloaded(OrbitNotifyPlugin, {})],
   ["Orbit PDF", () => unloaded(OrbitPdfPlugin, {})],

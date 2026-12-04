@@ -1,11 +1,13 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { getEventListeners } from "node:events";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { renderEnv } from "./helpers/render-dom.mjs";
 
 const require = createRequire(import.meta.url);
-const { keyedList, fadeOutRow, KEYED_LIST_FIRST_PAINT_ROWS, KEYED_LIST_SLICE_MS, KEYED_LIST_KEEP_ROWS, KEYED_LIST_EXIT_MS, KEYED_LIST_EXIT_KEYFRAMES } = require("../ui/keyed-list.js");
+const { keyedList, fadeOutRow, KEYED_LIST_FIRST_PAINT_ROWS, KEYED_LIST_SLICE_MS, KEYED_LIST_KEEP_ROWS, KEYED_LIST_EXIT_MS, KEYED_LIST_EXIT_KEYFRAMES, KEYED_LIST_MOTION, KEYED_LIST_EXIT_EASING, KEYED_LIST_GLIDE_EASING,
+  KEYED_LIST_TALL_EASING, KEYED_LIST_GLIDE_LONGEST_MS, glideTiming } = require("../ui/keyed-list.js");
 const { resetCatalogs } = require("../runtime/i18n.js");
 const keyedListCatalog = require("../locales/shared/keyed-list.js");
 
@@ -706,5 +708,247 @@ describe("keyedList windows, anchors, focus and disposal", () => {
     await finish(env, list.set(items(3)), list.append(items(3, "x")));
     assert.equal(container.childNodes.length, 0);
     assert.equal(list.size, 0);
+  });
+});
+
+function motionFixture(env, { followers = () => [] } = {}) {
+  const container = env.element("div", { className: "list", parent: env.doc.body });
+  const animations = [];
+  const list = keyedList(container, {
+    key: item => item.id,
+    sig: item => `${item.id}|${item.label}`,
+    create: item => {
+      const row = env.doc.createElement("div");
+      row.className = "row";
+      row.tabIndex = -1;
+      row.layoutHeight = 40;
+      row.textContent = item.label;
+      row.animate = (keyframes, options) => {
+        const animation = { row, keyframes, options, cancelled: false, onfinish: null, oncancel: null };
+        animation.cancel = () => { animation.cancelled = true; animation.oncancel?.(); };
+        animation.finish = () => animation.onfinish?.();
+        animations.push(animation);
+        return animation;
+      };
+      return row;
+    },
+    motion: { followers },
+  });
+  const of = (key, kind) => animations.filter(animation => animation.row.dataset.key === key && (!kind || kindOf(animation) === kind));
+  return { container, list, animations, of };
+}
+const kindOf = animation => (animation.keyframes[0].transform?.startsWith("translateY") ? "glide" : animation.keyframes[0].opacity === 1 ? "leave" : "enter");
+
+describe("keyedList motion", () => {
+  it("motion follows the kit's tokens: every phase lasts --orbit-ui-fast, with the kit's easing and exit easing", () => {
+    const tokens = readFileSync(new URL("../styles/tokens.css", import.meta.url), "utf8");
+    const token = name => new RegExp(`${name}:\\s*([^;]+);`).exec(tokens)?.[1].trim();
+    assert.equal(`${KEYED_LIST_MOTION.leaveMs}ms`, token("--orbit-ui-fast"));
+    assert.equal(KEYED_LIST_MOTION.glideMs, KEYED_LIST_MOTION.leaveMs);
+    assert.equal(KEYED_LIST_MOTION.enterMs, KEYED_LIST_MOTION.leaveMs);
+    assert.equal(KEYED_LIST_GLIDE_EASING, token("--orbit-ui-ease"));
+    assert.equal(KEYED_LIST_EXIT_EASING, token("--orbit-ui-ease-exit"));
+  });
+
+  it("a row that is put away slides sideways and fades in its place, and only after it has gone do the rows below glide up", async () => {
+    const env = renderEnv();
+    const { container, list, of } = motionFixture(env);
+    const data = items(4);
+    await finish(env, list.set(data));
+    const row = list.nodeOf("item-1");
+    env.resetCounts();
+    list.set(data.filter(item => item.id !== "item-1"));
+    assert.equal(env.counts.layoutReads, 0, "starting the exit reads no layout");
+    assert.equal(row.parentNode, container, "the row keeps its place while it fades");
+    assert.deepEqual(of("item-1", "leave").map(animation => animation.keyframes), [[{ opacity: 1, transform: "translateX(0)" }, { opacity: 0, transform: `translateX(${KEYED_LIST_MOTION.slide}px)` }]]);
+    assert.deepEqual(of("item-2"), [], "nothing below moves while it fades");
+    of("item-1", "leave")[0].finish();
+    assert.equal(row.parentNode, container, "it goes in the next frame, with the rows below");
+    env.frame();
+    assert.equal(row.parentNode, null);
+    for (const key of ["item-2", "item-3"]) assert.deepEqual(of(key, "glide").map(animation => animation.keyframes), [[{ transform: "translateY(40px)" }, { transform: "translateY(0)" }]], key);
+    assert.deepEqual(of("item-0"), [], "a row above does not move");
+    assert.equal(of("item-2", "glide")[0].options.duration, KEYED_LIST_MOTION.glideMs);
+  });
+
+  it("a new row waits until the rows below have glided down to open its gap, then slides in from the side while it fades in", async () => {
+    const env = renderEnv();
+    const { list, of } = motionFixture(env);
+    const data = items(3);
+    await finish(env, list.set(data));
+    list.set([data[0], { id: "new", label: "new" }, data[1], data[2]]);
+    await Promise.resolve();
+    for (const key of ["item-1", "item-2"]) assert.deepEqual(of(key, "glide").map(animation => animation.keyframes[0]), [{ transform: "translateY(-40px)" }], key);
+    const [entering] = of("new", "enter");
+    assert.deepEqual(entering.keyframes, [{ opacity: 0, transform: `translateX(${-KEYED_LIST_MOTION.slide}px)` }, { opacity: 1, transform: "translateX(0)" }]);
+    assert.equal(entering.options.delay, KEYED_LIST_MOTION.glideMs, "it starts once the gap is open");
+    assert.equal(entering.options.fill, "backwards", "it stays invisible until then");
+    assert.deepEqual(of("item-0"), []);
+  });
+
+  it("a row arriving at the end of a list moves nobody and slides in at once; the first drawing animates nothing", async () => {
+    const env = renderEnv();
+    const { list, animations, of } = motionFixture(env);
+    const data = items(2);
+    await finish(env, list.set(data));
+    assert.deepEqual(animations, []);
+    list.set([...data, { id: "last", label: "last" }]);
+    await Promise.resolve();
+    assert.equal(of("last", "enter")[0].options.delay, 0);
+    assert.deepEqual(animations.filter(animation => kindOf(animation) === "glide"), []);
+  });
+
+  it("rows the list knew but had not drawn yet are no arrivals: drawing them later reads no layout and moves or slides in nothing", async () => {
+    const env = renderEnv();
+    const { list, animations } = motionFixture(env);
+    await finish(env, list.set(items(2)));
+    const data = items(KEYED_LIST_FIRST_PAINT_ROWS + 6);
+    list.set(data);
+    await Promise.resolve();
+    assert.equal(list.nodeOf(data.at(-1).id), null, "the rows past the first paint wait for a later slice");
+    const seen = animations.length;
+    env.resetCounts();
+    list.set([...data]);
+    await Promise.resolve();
+    assert.ok(list.nodeOf(data.at(-1).id), "the next set() draws them");
+    assert.equal(env.counts.layoutReads, 0);
+    assert.deepEqual(animations.slice(seen).map(kindOf), []);
+  });
+
+  it("rows put away in quick succession each fade, and the rows that remain glide once for the frame in which they went", async () => {
+    const env = renderEnv();
+    const { list, of } = motionFixture(env);
+    const data = items(5);
+    await finish(env, list.set(data));
+    list.set(data.filter(item => item.id !== "item-1"));
+    list.set(data.filter(item => !["item-1", "item-2"].includes(item.id)));
+    of("item-1", "leave")[0].finish();
+    of("item-2", "leave")[0].finish();
+    env.frame();
+    assert.deepEqual(of("item-3", "glide").map(animation => animation.keyframes[0]), [{ transform: "translateY(80px)" }]);
+    assert.deepEqual(of("item-4", "glide").map(animation => animation.keyframes[0]), [{ transform: "translateY(80px)" }]);
+  });
+
+  it("a glide lasts as many frames as its distance needs: at 60 Hz no frame moves a row more than 40 px up to 240 px, it ends within 280 ms, and a short glide keeps the fast token", () => {
+    const FRAME = 1000 / 60;
+    const bezier = text => {
+      const [x1, y1, x2, y2] = /cubic-bezier\(([^)]+)\)/.exec(text)[1].split(",").map(Number);
+      const along = (a, b, t) => 3 * a * (1 - t) * (1 - t) * t + 3 * b * (1 - t) * t * t + t * t * t;
+      return x => {
+        if (x <= 0) return 0;
+        if (x >= 1) return 1;
+        let low = 0, high = 1;
+        for (let step = 0; step < 40; step++) { const mid = (low + high) / 2; if (along(x1, x2, mid) < x) low = mid; else high = mid; }
+        return along(y1, y2, (low + high) / 2);
+      };
+    };
+    for (let distance = 1; distance <= 240; distance++) {
+      const { duration, easing } = glideTiming(distance), curve = bezier(easing);
+      assert.ok(duration <= KEYED_LIST_GLIDE_LONGEST_MS, `${distance} px lasts ${duration} ms`);
+      let worst = 0;
+      for (let phase = 0; phase < FRAME; phase += FRAME / 8) {
+        let previous = 0;
+        for (let time = phase; time <= duration + FRAME; time += FRAME) { const at = distance * curve(Math.min(1, time / duration)); worst = Math.max(worst, at - previous); previous = at; }
+      }
+      assert.ok(worst <= 40, `${distance} px moves ${worst.toFixed(1)} px in one frame`);
+    }
+    assert.deepEqual(glideTiming(40), { duration: KEYED_LIST_MOTION.glideMs, easing: KEYED_LIST_GLIDE_EASING });
+    assert.ok(glideTiming(117).duration > KEYED_LIST_MOTION.glideMs, "a 117 px comment card glides longer than the fast token");
+    assert.deepEqual(glideTiming(1200), { duration: KEYED_LIST_GLIDE_LONGEST_MS, easing: KEYED_LIST_TALL_EASING });
+  });
+
+  it("rows that glide farther glide longer, together: two rows put away close an 80 px gap more slowly than one", async () => {
+    const env = renderEnv();
+    const { list, of } = motionFixture(env);
+    const data = items(5);
+    await finish(env, list.set(data));
+    list.set(data.filter(item => !["item-1", "item-2"].includes(item.id)));
+    of("item-1", "leave")[0].finish();
+    of("item-2", "leave")[0].finish();
+    env.frame();
+    const expected = glideTiming(80);
+    for (const key of ["item-3", "item-4"]) assert.deepEqual([of(key, "glide")[0].options.duration, of(key, "glide")[0].options.easing], [expected.duration, expected.easing], key);
+    assert.ok(expected.duration > KEYED_LIST_MOTION.glideMs);
+  });
+
+  it("thirty rows put away at once leave together and the rest glide in one batch", async () => {
+    const env = renderEnv();
+    const { container, list, of } = motionFixture(env);
+    const data = items(40);
+    await finish(env, list.set(data));
+    list.set(data.slice(30));
+    for (const item of data.slice(0, 30)) of(item.id, "leave")[0].finish();
+    env.frame();
+    assert.equal(container.children.filter(node => node.classList.contains("is-leaving")).length, 0);
+    assert.deepEqual(of("item-30", "glide").map(animation => animation.keyframes[0]), [{ transform: "translateY(1200px)" }]);
+    assert.equal(of("item-39", "glide").length, 1);
+  });
+
+  it("a glide that is still running when the next change comes starts again from where the row is", async () => {
+    const env = renderEnv();
+    const { list, of } = motionFixture(env);
+    const data = items(4);
+    await finish(env, list.set(data));
+    list.set(data.filter(item => item.id !== "item-0"));
+    of("item-0", "leave")[0].finish();
+    env.frame();
+    const first = of("item-3", "glide")[0];
+    list.set(data.filter(item => !["item-0", "item-1"].includes(item.id)));
+    of("item-1", "leave")[0].finish();
+    env.frame();
+    assert.equal(first.cancelled, true);
+    assert.equal(of("item-3", "glide").length, 2);
+  });
+
+  it("a row that holds the focus hands it to the next row before it fades out", async () => {
+    const env = renderEnv();
+    const { list } = motionFixture(env);
+    const data = items(3);
+    await finish(env, list.set(data));
+    list.nodeOf("item-1").focus();
+    const next = list.nodeOf("item-2");
+    list.set([data[0], data[2]]);
+    assert.equal(env.doc.activeElement, next);
+  });
+
+  it("elements after the list glide with its rows, so the next section follows a row that went", async () => {
+    const env = renderEnv();
+    let after = null;
+    const { list, of } = motionFixture(env, { followers: () => [after] });
+    after = env.element("div", { className: "next", parent: env.doc.body, height: 30 });
+    after.animate = (keyframes, options) => { after.glided = { keyframes, options }; return { cancel() {} }; };
+    const data = items(3);
+    await finish(env, list.set(data));
+    list.set([data[0], data[2]]);
+    of("item-1", "leave")[0].finish();
+    env.frame();
+    assert.deepEqual(after.glided.keyframes[0], { transform: "translateY(40px)" });
+  });
+
+  it("with reduced motion nothing animates: a row goes at once and a new row appears at once", async () => {
+    const env = renderEnv();
+    env.win.matchMedia = query => ({ matches: query.includes("reduce") });
+    const { container, list, animations } = motionFixture(env);
+    const data = items(3);
+    await finish(env, list.set(data));
+    const row = list.nodeOf("item-1");
+    list.set([data[0], data[2], { id: "new", label: "new" }]);
+    await Promise.resolve();
+    assert.equal(row.parentNode, null);
+    assert.ok(list.nodeOf("new").parentNode === container);
+    assert.deepEqual(animations, []);
+  });
+
+  it("dispose ends every glide and takes leaving rows away", async () => {
+    const env = renderEnv();
+    const { container, list, of } = motionFixture(env);
+    const data = items(3);
+    await finish(env, list.set(data));
+    list.set([data[0], { id: "new", label: "new" }, data[1], data[2]]);
+    await Promise.resolve();
+    list.set([data[0], data[1], data[2]]);
+    list.dispose();
+    assert.ok(of("item-1", "glide").every(animation => animation.cancelled));
+    assert.equal(container.children.filter(node => node.classList.contains("is-leaving")).length, 0);
   });
 });

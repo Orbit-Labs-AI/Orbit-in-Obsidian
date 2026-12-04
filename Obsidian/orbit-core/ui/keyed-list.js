@@ -14,6 +14,11 @@ const KEYED_LIST_EXIT_KEYFRAMES = Object.freeze([
   Object.freeze({ opacity: 0, transform: "translateY(4px)" }),
 ]);
 const KEYED_LIST_LEAVING_CLASS = "is-leaving";
+const KEYED_LIST_SLIDE_PX = 24;
+const KEYED_LIST_GLIDE_EASING = "cubic-bezier(.2, .8, .2, 1)";
+const KEYED_LIST_TALL_EASING = "cubic-bezier(.25, .5, .25, 1)";
+const KEYED_LIST_GLIDE_FRAME_MS = 1000 / 60, KEYED_LIST_GLIDE_STEP_PX = 40, KEYED_LIST_GLIDE_LONGEST_MS = 280, KEYED_LIST_GLIDE_SLOPE = 4.07;
+const KEYED_LIST_LEAVE_GRACE_MS = 120;
 const END_OF_LIST = Symbol("orbit.keyedList.end");
 
 function isElement(value) {
@@ -105,6 +110,16 @@ function fadeOutRow(node, done) {
   animation.oncancel = () => done();
 }
 
+const KEYED_LIST_MOTION = Object.freeze({ leaveMs: KEYED_LIST_EXIT_MS, glideMs: KEYED_LIST_EXIT_MS, enterMs: KEYED_LIST_EXIT_MS, slide: KEYED_LIST_SLIDE_PX,
+  ease: KEYED_LIST_GLIDE_EASING, exitEase: KEYED_LIST_EXIT_EASING });
+
+function glideTiming(distance) {
+  const span = Math.abs(Number(distance)) || 0, needed = Math.ceil(span * KEYED_LIST_GLIDE_SLOPE * KEYED_LIST_GLIDE_FRAME_MS / KEYED_LIST_GLIDE_STEP_PX);
+  if (needed <= KEYED_LIST_MOTION.glideMs) return { duration: KEYED_LIST_MOTION.glideMs, easing: KEYED_LIST_GLIDE_EASING };
+  if (needed <= KEYED_LIST_GLIDE_LONGEST_MS) return { duration: needed, easing: KEYED_LIST_GLIDE_EASING };
+  return { duration: KEYED_LIST_GLIDE_LONGEST_MS, easing: KEYED_LIST_TALL_EASING };
+}
+
 function windowOptions(more) {
   const options = more && typeof more === "object" ? more : {};
   return {
@@ -129,6 +144,7 @@ function keyedList(container, options = {}) {
     keep = KEYED_LIST_KEEP_ROWS,
     more = null,
     exit = null,
+    motion = null,
   } = options;
   if (typeof keyOf !== "function" || typeof create !== "function") throw new TypeError("keyedList needs key and create functions");
   const win = container.ownerDocument?.defaultView || null;
@@ -139,6 +155,9 @@ function keyedList(container, options = {}) {
   const detached = new Map();
   const leaving = new Map();
   const timing = windowTiming(win);
+  const followersOf = motion && typeof motion.followers === "function" ? motion.followers : () => [];
+  const glides = new Map();
+  let removals = null;
   let order = [];
   let target = windowed ? windowed.page : Infinity;
   let generation = 0;
@@ -215,6 +234,92 @@ function keyedList(container, options = {}) {
     return Boolean(active) && (active === node || node.contains(active));
   }
 
+  const timings = () => KEYED_LIST_MOTION;
+  const moving = () => Boolean(motion) && !prefersReducedMotion(win);
+
+  function watched() {
+    const nodes = [];
+    for (const child of container.children) if (!child.classList.contains(KEYED_LIST_LEAVING_CLASS)) nodes.push(child);
+    let followers = [];
+    try { followers = followersOf() || []; } catch (error) { report(error); }
+    for (const node of followers) if (isElement(node) && node.isConnected) nodes.push(node);
+    return nodes;
+  }
+
+  function measure(nodes) {
+    const tops = new Map();
+    for (const node of nodes) tops.set(node, node.getBoundingClientRect().top);
+    return tops;
+  }
+
+  function glideFrom(before) {
+    for (const node of before.keys()) glides.get(node)?.cancel();
+    const moves = [];
+    for (const [node, top] of before) {
+      if (!node.isConnected || node.classList.contains(KEYED_LIST_LEAVING_CLASS) || typeof node.animate !== "function") continue;
+      const delta = top - node.getBoundingClientRect().top;
+      if (Math.abs(delta) >= 0.5) moves.push([node, delta]);
+    }
+    const { duration, easing } = glideTiming(Math.max(0, ...moves.map(([, delta]) => Math.abs(delta))));
+    let moved = 0;
+    for (const [node, delta] of moves) {
+      let animation = null;
+      try { animation = node.animate([{ transform: `translateY(${delta}px)` }, { transform: "translateY(0)" }], { duration, easing }); } catch { continue; }
+      glides.set(node, animation);
+      moved += 1;
+      const clear = () => { if (glides.get(node) === animation) glides.delete(node); };
+      animation.onfinish = clear;
+      animation.oncancel = clear;
+    }
+    return { moved, duration };
+  }
+
+  function enter(entries, delay) {
+    const { enterMs, slide, ease } = timings();
+    for (const entry of entries) {
+      const node = entry.node;
+      if (!node || !entry.attached || typeof node.animate !== "function") continue;
+      try {
+        node.animate([{ opacity: 0, transform: `translateX(${-slide}px)` }, { opacity: 1, transform: "translateX(0)" }],
+          { duration: enterMs, delay, easing: ease, fill: "backwards" });
+      } catch (error) { report(error); }
+    }
+  }
+
+  function settle(before, arrivals) {
+    if (disposed) return;
+    const { moved, duration } = glideFrom(before);
+    enter(arrivals, moved > 0 ? duration : 0);
+  }
+
+  function flushRemovals() {
+    const batch = removals ? [...removals].filter(record => !record.finished) : [];
+    removals = null;
+    if (disposed || !batch.length) return;
+    const before = moving() ? measure(watched()) : null;
+    for (const record of batch) finishLeaving(record);
+    if (before) glideFrom(before);
+  }
+
+  function removeAfterLeave(record) {
+    if (record.finished) return;
+    if (!removals) {
+      removals = new Set();
+      timing.nextFrame(flushRemovals);
+    }
+    removals.add(record);
+  }
+
+  function focusAway(node) {
+    if (!holdsFocus(node)) return;
+    const shown = item => isElement(item) && item.parentNode === container && !item.classList.contains(KEYED_LIST_LEAVING_CLASS);
+    let target = node.nextElementSibling;
+    while (target && !shown(target)) target = target.nextElementSibling;
+    if (!target) { target = node.previousElementSibling; while (target && !shown(target)) target = target.previousElementSibling; }
+    if (target && target.tabIndex < 0 && !target.hasAttribute("tabindex")) target = null;
+    try { (target || container).focus({ preventScroll: true }); } catch {}
+  }
+
   function finishLeaving(record) {
     if (record.finished) return;
     record.finished = true;
@@ -231,9 +336,24 @@ function keyedList(container, options = {}) {
     entry.attached = false;
     const record = { key: entry.key, node, finished: false, cancelTimer: null };
     leaving.set(entry.key, record);
+    if (motion) focusAway(node);
     node.classList.add(KEYED_LIST_LEAVING_CLASS);
     node.inert = true;
     node.setAttribute("aria-hidden", "true");
+    if (motion) {
+      const { leaveMs, slide, exitEase } = timings();
+      let animation = null;
+      if (typeof node.animate === "function") {
+        try {
+          animation = node.animate([{ opacity: 1, transform: "translateX(0)" }, { opacity: 0, transform: `translateX(${slide}px)` }], { duration: leaveMs, easing: exitEase, fill: "forwards" });
+        } catch (error) { report(error); }
+      }
+      if (!animation) { removeAfterLeave(record); return; }
+      animation.onfinish = () => removeAfterLeave(record);
+      animation.oncancel = () => removeAfterLeave(record);
+      record.cancelTimer = timing.later(() => removeAfterLeave(record), leaveMs + KEYED_LIST_LEAVE_GRACE_MS);
+      return;
+    }
     record.cancelTimer = timing.later(() => finishLeaving(record), KEYED_LIST_EXIT_MS);
     try {
       exit(node, () => finishLeaving(record));
@@ -244,7 +364,9 @@ function keyedList(container, options = {}) {
   }
 
   function leavesAnimated(entry) {
-    return typeof exit === "function" && entry.attached && isElement(entry.node) && entry.node.parentNode === container && !holdsFocus(entry.node);
+    if (!entry.attached || !isElement(entry.node) || entry.node.parentNode !== container) return false;
+    if (motion) return moving();
+    return typeof exit === "function" && !holdsFocus(entry.node);
   }
 
   function returning(key) {
@@ -407,6 +529,7 @@ function keyedList(container, options = {}) {
     lastContext = callContext;
     generation += 1;
     const held = focusedWithin(container);
+    const shownBefore = motion ? order.filter(entry => entry.attached).map(entry => entry.key) : [];
     let slot = 0;
     for (const entry of order) entry.slot = entry.attached ? slot++ : -1;
     const next = [];
@@ -429,6 +552,14 @@ function keyedList(container, options = {}) {
       entry.stable = false;
       entry.ref = END_OF_LIST;
       next.push(entry);
+    }
+    let before = null, arrivals = [];
+    if (shownBefore.length && moving()) {
+      const known = new Set(order.map(entry => entry.key)), drawn = new Set(shownBefore), staying = new Set(next.map(entry => entry.key));
+      const shownLimit = Math.min(next.length, windowed ? Math.max(windowed.page, target) : Infinity);
+      arrivals = next.slice(0, shownLimit).filter(entry => !known.has(entry.key));
+      const kept = shownBefore.filter(key => staying.has(key)), now = next.filter(entry => drawn.has(entry.key)).map(entry => entry.key);
+      if (arrivals.length || JSON.stringify(kept) !== JSON.stringify(now)) before = measure(watched());
     }
     for (const entry of order) {
       if (entry.generation === generation) continue;
@@ -481,6 +612,10 @@ function keyedList(container, options = {}) {
         : { entry, create: true, ref: entry.ref, context: callContext });
     }
     refocus(container, held);
+    if (before) {
+      const shown = arrivals.filter(entry => entry.attached);
+      queueMicrotask(() => settle(before, shown));
+    }
     if (!queue.length) {
       end?.update(order.length - limit);
       return Promise.resolve();
@@ -582,6 +717,8 @@ function keyedList(container, options = {}) {
     disposed = true;
     if (pass) closePass(pass, true);
     end?.disconnect();
+    for (const animation of [...glides.values()]) animation.cancel();
+    glides.clear();
     for (const record of [...leaving.values()]) finishLeaving(record);
     for (const entry of order) {
       const node = entry.node;
@@ -617,6 +754,12 @@ module.exports = {
   KEYED_LIST_EXIT_EASING,
   KEYED_LIST_EXIT_KEYFRAMES,
   KEYED_LIST_LEAVING_CLASS,
+  KEYED_LIST_SLIDE_PX,
+  KEYED_LIST_GLIDE_EASING,
+  KEYED_LIST_MOTION,
+  KEYED_LIST_TALL_EASING,
+  KEYED_LIST_GLIDE_LONGEST_MS,
+  glideTiming,
   keyedList,
   fadeOutRow,
   placeRow,

@@ -14,6 +14,7 @@ module.exports = {
   "filled": "已补全",
   "property order": "属性顺序",
   "byte order mark": "字节顺序标记",
+  "review callout": "审阅提示框",
   "blank lines": "空行",
   "Working…": "处理中…",
   "{files} documents checked · {changed} to change · {missing} with missing properties · {kept} with values to look at · {refused} left alone": "已检查 {files} 篇文档 · {changed} 篇需要调整 · {missing} 篇缺少属性 · {kept} 篇有待人工查看的值 · {refused} 篇保持原样",

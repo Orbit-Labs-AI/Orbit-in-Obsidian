@@ -11,6 +11,8 @@ import vm from "node:vm";
 
 import { isAscii } from "../../orbit-core/build/ascii.mjs";
 import { KIT_STYLES_PATH, evaluateBundleTranslators, extractTranslationKeys, kitRulesInStylesheet, readKitStyleRules } from "../../orbit-core/build/bundler.mjs";
+import { PERSONAL_BANNED_WORDING } from "../../orbit-core/test/helpers/personal-wording.mjs";
+import { BANNED as BUILD_BANNED, PROCESS_MODULES, SHARED_COLLAB_MODULES, collabProblems, processProblems } from "../build.mjs";
 
 const execFileAsync = promisify(execFile);
 const testDir = path.dirname(fileURLToPath(import.meta.url));
@@ -80,7 +82,7 @@ const { place } = require("../core/store-layout.js");
 const { WorkspaceService } = require("../plugins/orbit-personal/src/workspace.js");
 const { ReplicatedState, utf8Bytes, validateStateFile } = require("../../orbit-core/storage/account-state.js");
 
-const BANNED = /\b(?:teams?|teammates?|collaborat\w*|members?|assignees?|assigned|owners?|authors?|mentions?|mentioned|permissions?|decisions?|votes?|voting|comments?|maintainers?|admins?)\b|团队|协作|成员|负责人|所有者|作者|提及|权限|决策|投票|评论|讨论|分配|与我相关|维护者|管理员/i;
+const BANNED = /\b(?:teams?|teammates?|collaborat\w*|members?|assignees?|assigned|owners?|authors?|mentions?|mentioned|permissions?|decisions?|votes?|voting|maintainers?|admins?)\b|团队|协作|成员|负责人|所有者|作者|提及|权限|决策|投票|讨论|分配|与我相关|维护者|管理员/i;
 
 function makeMemoryVault() {
   const files = new Map();
@@ -168,8 +170,25 @@ function makeMemoryVault() {
   };
 }
 
-describe("Orbit Personal build boundary & core checks", () => {
-  it("builds five one-byte bundles that carry the kit text once, need every catalog key they use, name no Collab module, and ship stylesheets with their own rules only", async () => {
+describe("Orbit in Obsidian Personal build boundary & core checks", () => {
+  it("allows the words comment and 评论 for the comment feature and keeps every other banned word banned, in the build and in the catalog check", () => {
+    for (const banned of [BUILD_BANNED, PERSONAL_BANNED_WORDING]) {
+      for (const allowed of ["Comment on the selection", "3 comments", "添加评论", "评论"]) assert.equal(banned.test(allowed), false, allowed);
+      for (const refused of ["team", "member", "assignee", "owner", "author", "mention", "permission", "decision", "vote", "maintainer", "admin", "团队", "成员", "作者", "讨论", "决策"]) assert.equal(banned.test(refused), true, refused);
+    }
+  });
+
+  it("lets only Orbit in Obsidian Personal's Git reader start a process, and only the listed Collab modules into a bundle", () => {
+    assert.deepEqual(PROCESS_MODULES, { "orbit-personal": ["orbit-core/node/git-history.js"] });
+    assert.deepEqual(processProblems("orbit-personal", [["orbit-core/node/git-history.js", "require('node:child_process')"], ["orbit-core/collab/changes.js", "require('../node/git-history')"]]), []);
+    assert.deepEqual(processProblems("orbit-personal", [["orbit-core/collab/journal.js", "require('node:child_process')"]]), ["orbit-core/collab/journal.js"]);
+    assert.deepEqual(processProblems("orbit-board", [["orbit-core/node/git-history.js", "require('node:child_process')"]]), ["orbit-core/node/git-history.js"]);
+    assert.deepEqual(collabProblems("orbit-personal", ["orbit-core/collab/changes-view.js", "orbit-core/runtime/i18n.js"]), []);
+    assert.deepEqual(collabProblems("orbit-personal", ["orbit-core/collab/journal.js", "orbit-core/locales/collab/changes.js"]), ["orbit-core/collab/journal.js", "orbit-core/locales/collab/changes.js"]);
+    assert.deepEqual(collabProblems("orbit-notify", ["orbit-core/collab/changes.js"]), ["orbit-core/collab/changes.js"]);
+  });
+
+  it("builds five one-byte bundles that carry the kit text once, need every catalog key they use, name only the Collab modules design.md lists as shared, and ship stylesheets with their own rules only", async () => {
     const checkRun = await execFileAsync(process.execPath, [path.join(rootDir, "build.mjs"), "--check"], { cwd: rootDir });
     assert.match(checkRun.stdout, /Verified 5 plugins/);
 
@@ -188,9 +207,9 @@ describe("Orbit Personal build boundary & core checks", () => {
         const bundle = await readFile(path.join(dist, id, "main.js"), "utf8");
         new vm.Script(bundle, { filename: `${id}/main.js` });
         assert.ok(isAscii(bundle), `${id}/main.js must hold only ASCII`);
-        assert.equal(bundle.includes("child_process"), false, `${id} bundle must not include child_process`);
+        assert.equal(bundle.includes("child_process"), Boolean(PROCESS_MODULES[id]?.length), `${id} bundle names child_process only when docs/design.md lets it read Git`);
         assert.equal(bundle.includes("orbit-collab-core"), false, `${id} bundle must not import orbit-collab-core`);
-        assert.deepEqual([...bundle.matchAll(/"(orbit-core\/(?:collab|locales\/collab)\/[^"]+)": \(module, exports\)/g)].map(match => match[1]), [], `${id} bundles a Collab module`);
+        assert.deepEqual([...bundle.matchAll(/"(orbit-core\/(?:collab|locales\/collab)\/[^"]+)": \(module, exports\)/g)].map(match => match[1]).sort(), [...(SHARED_COLLAB_MODULES[id] || [])].sort(), `${id} bundles exactly the Collab modules that docs/design.md lists as shared`);
         assert.equal(bundle.split(`"${KIT_STYLES_PATH}/tokens.css": (module, exports) => {`).length - 1, 1, `${id}/main.js carries the kit tokens once, as a string module`);
         const translators = await evaluateBundleTranslators(bundle, { instantiate: true });
         assert.deepEqual(extractTranslationKeys(bundle).filter(key => !translators.some(mod => mod.hasTranslation(key))), [], `${id}/main.js uses keys that no registered catalog holds`);

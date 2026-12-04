@@ -1,0 +1,147 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { requireWithObsidian } from "./helpers/obsidian.mjs";
+import { memoryApp, recordPlugin } from "./helpers/memory-vault.mjs";
+
+const require = requireWithObsidian(import.meta.url);
+const { CommentService } = require("../plugins/orbit-personal/src/comment-service.js");
+const { CommentInterface, personalAdapter } = require("../plugins/orbit-personal/src/comment-interface.js");
+const { useEdition } = require("../../orbit-core/comments/edition");
+const { digest } = require("../../orbit-core/markdown/markdown");
+const { normalized } = require("../../orbit-core/collab/comment-anchor");
+
+const AGENT = Object.freeze({ harness: "Claude Code", model: "Opus 5.5" });
+const NOTE = "Notes/Plan.md";
+const TEXT = "# Plan\n\nFirst paragraph about the budget.\n\nSecond paragraph about the timeline.\n\n```js\nconst total = 1;\n```\n";
+
+async function setup() {
+  const app = memoryApp();
+  app.vault.adapter.rename = async (from, to) => { app.files.set(to, app.files.get(from)); app.files.delete(from); };
+  app.put(NOTE, TEXT);
+  app.workspace.trigger ||= () => {};
+  app.workspace.getLeavesOfType ||= () => [];
+  const plugin = recordPlugin(app);
+  plugin.registerEvent ||= () => {};
+  plugin.commentService = new CommentService(plugin);
+  let now = Date.UTC(2026, 11, 3, 10);
+  plugin.commentService.store.now = () => new Date(now += 1000);
+  await plugin.commentService.start();
+  plugin.commentInterface = new CommentInterface(plugin);
+  return { app, plugin, ui: plugin.commentInterface, store: plugin.commentService.store };
+}
+const offsets = quote => { const text = normalized(TEXT), from = text.indexOf(quote); return { from, to: from + quote.length }; };
+const failure = async promise => { try { await promise; return "resolved"; } catch (error) { return error.code || error.message; } };
+
+describe("the comment interface of Orbit in Obsidian Personal (the core's comment API)", () => {
+  it("captures a selection and saves the person's comment with the passage's range and origin, naming only the person", async () => {
+    const { ui, store } = await setup();
+    const { from, to } = offsets("First paragraph about the budget.");
+    assert.equal(await failure(ui.capture({ path: NOTE, expectedHash: "0".repeat(64), from, to })), "Source changed before capturing the comment.");
+    const anchor = await ui.capture({ path: NOTE, expectedHash: digest(TEXT), from, to });
+    assert.equal(anchor.quote, "First paragraph about the budget.");
+    const { id } = await ui.add({ topicKind: "document", anchor, text: "The budget looks fine.", expectedSourceHash: digest(TEXT), expectedTopicHeads: [] });
+    const record = store.get(id);
+    assert.deepEqual(record.values.authors, ["me"]);
+    assert.equal(record.values.agent, undefined);
+    assert.equal(record.values.owner, "me");
+    assert.equal(record.values.range.mode, "text");
+    assert.equal(record.values.origin.state, "range");
+    assert.equal(ui.attribution(record), null);
+  });
+
+  it("places threads by note: document, location, topicsOn, query and the revision a write needs", async () => {
+    const { ui, plugin } = await setup();
+    const thread = await plugin.commentService.request("comment.post", { path: NOTE, selector: { quote: "Second paragraph about the timeline." }, text: "Is it final?", agent: AGENT });
+    assert.equal(ui.location(thread.id).status, "pending");
+    await ui.refresh();
+    assert.equal(ui.document(NOTE).documentHash, digest(TEXT));
+    const location = ui.location(thread.id);
+    assert.equal(location.status, "attached");
+    assert.equal(location.path, NOTE);
+    assert.equal(normalized(TEXT).slice(location.from, location.to), "Second paragraph about the timeline.");
+    assert.deepEqual(ui.topicsOn(NOTE), [thread.id]);
+    assert.deepEqual(ui.query({ path: NOTE }).map(topic => [topic.kind, topic.id, topic.resolved]), [["document", thread.id, false]]);
+    const revision = ui.revision("document", thread.id);
+    assert.deepEqual(revision.expectedTopicHeads, plugin.commentService.store.get(thread.id).heads);
+    assert.equal(revision.expectedSourceHash, digest(TEXT));
+    assert.equal(ui.canWrite("document", thread.id), true);
+    assert.equal(ui.canWrite("task", thread.id), false);
+    assert.deepEqual(ui.attribution(plugin.commentService.store.get(thread.id)), { authors: ["agent"], agent: AGENT }, "an agent's tags never carry the person");
+  });
+
+  it("replies, edits, resolves and deletes as the person with the heads it read, and refuses stale heads", async () => {
+    const { ui, store } = await setup();
+    assert.equal(await failure(ui.capture({ path: NOTE, expectedHash: digest(TEXT), ...offsets("const total = 1;"), mode: "structure" })), "Select a whole structure: a paragraph, a list, an item, a code block, a table, a callout, a heading with its section, an image or a formula.");
+    const anchor = await ui.capture({ path: NOTE, expectedHash: digest(TEXT), ...offsets("```js\nconst total = 1;\n```"), mode: "structure" });
+    const { id } = await ui.add({ topicKind: "document", anchor, text: "About the code.", expectedTopicHeads: [] });
+    assert.equal(store.get(id).values.range.mode, "structure");
+    const root = store.get(id);
+    assert.equal(await failure(ui.add({ topicKind: "document", topicId: id, text: "Late.", expectedTopicHeads: ["0".repeat(36)] })), "Document thread changed. Review it before replying.");
+    const reply = await ui.add({ topicKind: "document", topicId: id, parentId: id, text: "Agreed.", expectedTopicHeads: root.heads });
+    assert.deepEqual(store.get(reply.id).values.authors, ["me"]);
+    assert.equal(store.get(reply.id).values.parentId, id);
+    await ui.edit(reply.id, { text: "Agreed, thanks." }, { expectedHeads: store.get(reply.id).heads });
+    assert.equal(store.get(reply.id).values.text, "Agreed, thanks.");
+    assert.equal(await failure(ui.edit(reply.id, { text: "Again." }, { expectedHeads: reply.heads })), "CONFLICT");
+    assert.equal(await failure(ui.edit(reply.id, { resolved: true }, { expectedHeads: store.get(reply.id).heads })), "Comment edits support text and deleted only.");
+    await ui.resolve(id, true, { expectedHeads: store.get(id).heads });
+    assert.equal(store.get(id).values.resolved, true);
+    assert.equal(await failure(ui.resolve(reply.id, true, { expectedHeads: store.get(reply.id).heads })), "Resolve a root comment with explicit expectedHeads.");
+    await ui.remove(reply.id, { expectedHeads: store.get(reply.id).heads });
+    assert.equal(store.get(reply.id).values.deleted, true);
+    assert.deepEqual(store.get(reply.id).values.authors, ["me"]);
+  });
+
+  it("finds a thread again when its note comes back: a created file on a thread's path refreshes the places", async () => {
+    const { app, plugin, ui } = await setup();
+    const thread = await plugin.commentService.request("comment.post", { path: NOTE, selector: { quote: "First paragraph about the budget." }, text: "Final?", agent: AGENT });
+    await ui.refresh();
+    assert.equal(ui.location(thread.id).status, "attached");
+    await app.vault.delete(app.vault.getAbstractFileByPath(NOTE));
+    await ui.refresh();
+    assert.equal(ui.location(thread.id).status, "deleted");
+    assert.deepEqual(ui.topicsOn(NOTE), []);
+    app.put(NOTE, TEXT);
+    assert.equal(ui.created("Notes/Other.md"), false, "a note without threads changes nothing");
+    assert.equal(ui.created(NOTE), true);
+    await ui.refresh();
+    assert.equal(ui.location(thread.id).status, "attached");
+    assert.deepEqual(ui.topicsOn(NOTE), [thread.id]);
+    ui.dispose();
+  });
+
+  it("gives the core a Personal adapter: no people texts, no Board, the history page, settings under one key, hidden paths", async () => {
+    const { plugin } = await setup();
+    const saved = [];
+    plugin.settings = { comments: { margin: true } };
+    plugin.updateSettings = async patch => { saved.push(patch); };
+    plugin.openHistory = path => `history:${path}`;
+    const adapter = personalAdapter(plugin);
+    assert.equal(adapter.edition, "personal");
+    assert.equal(adapter.board, false);
+    assert.equal(adapter.purge, false, "a comment is never removed, so there is no permanent deletion");
+    assert.equal(adapter.text("replying-to"), "");
+    assert.equal(adapter.text("service-missing"), undefined, "the core's neutral default is kept");
+    assert.equal(adapter.can("edit", null, ""), true);
+    assert.equal(adapter.openHistory(NOTE), `history:${NOTE}`);
+    assert.deepEqual(adapter.loadSettings(), { margin: true });
+    await adapter.saveSettings({ margin: false, marginWidth: 320 });
+    assert.deepEqual(saved, [{ comments: { margin: false, marginWidth: 320 } }]);
+    assert.equal(adapter.store, "Orbit");
+    assert.equal("archived" in adapter || "excluded" in adapter, false, "the edition leaves the folder rules to the store folder");
+    const release = useEdition(adapter);
+    try {
+      assert.equal(adapter.hidden("Archive/Old.md"), false, "a personal Archive folder takes comments");
+      assert.equal(adapter.hidden("Private/Diary.md"), false);
+      assert.equal(adapter.hidden("Orbit/任务.md"), true);
+      assert.equal(adapter.hidden(NOTE), false);
+    } finally { release(); }
+    const api = adapter.service();
+    assert.equal(api.version, 1);
+    assert.equal(api.comments.version, 1);
+    assert.equal(api.getActor(), "me");
+    assert.deepEqual(api.list("task"), []);
+    plugin.disposed = true;
+    assert.equal(adapter.service(), null);
+  });
+});

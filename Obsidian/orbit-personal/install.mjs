@@ -18,7 +18,7 @@ const CARRIED = ['language', 'remindersEnabled', 'textWidthSlider', 'textWidthDe
 const OTHER_SUITE = ['orbit-sync', 'orbit-decisions', 'orbit-comments', 'orbit-projects'];
 const STORE = 'Orbit', MARKER = { schema: 1, store: 'orbit-personal', layout: 1 };
 const usage = 'Usage: node install.mjs <vault> [--from <build folder>] [--config <name>] [--projects <folder>] [--exclude <folder>]... [--enable]';
-const fail = message => { console.error(`Orbit Personal: ${message}`); process.exit(1); };
+const fail = message => { console.error(`Orbit in Obsidian Personal: ${message}`); process.exit(1); };
 
 async function statOrNull(target) {
   try { return await lstat(target); }
@@ -104,7 +104,7 @@ for (const id of IDS) for (const file of FILES) {
 }
 if (!['folder', null].includes(await kind(pluginsFolder))) fail('The plugins folder is a link or a file. Nothing was installed.');
 for (const id of OTHER_SUITE) {
-  if (await kind(path.join(pluginsFolder, id)) !== null) fail(`This vault has the plugin ${id}: it runs the Orbit suite for shared vaults, which Orbit Personal must not be mixed with. Nothing was installed.`);
+  if (await kind(path.join(pluginsFolder, id)) !== null) fail(`This vault has the plugin ${id}: it runs the Orbit suite for shared vaults, which Orbit in Obsidian Personal must not be mixed with. Nothing was installed.`);
 }
 const readJson = async file => { try { return JSON.parse(await readFile(file, 'utf8')); } catch (error) { if (error.code === 'ENOENT') return null; fail(`${path.relative(vault, file)} cannot be read as JSON (${error.message}). Nothing was installed.`); } };
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -116,7 +116,7 @@ let oldSettings = null;
 if (update) {
   for (const file of ['manifest.json', 'data.json']) if (!['file', null].includes(await kind(path.join(oldFolder, file)))) fail(`${OLD_ID}/${file} in the vault is not a regular file. Nothing was installed.`);
   const manifest = await readJson(path.join(oldFolder, 'manifest.json'));
-  if (!isObject(manifest) || manifest.id !== OLD_ID || manifest.name !== 'Orbit Personal') fail(`This vault has the plugin ${OLD_ID} of the Orbit suite for shared vaults, which Orbit Personal must not be mixed with. Nothing was installed.`);
+  if (!isObject(manifest) || manifest.id !== OLD_ID || manifest.name !== 'Orbit in Obsidian Personal') fail(`This vault has the plugin ${OLD_ID} of the Orbit suite for shared vaults, which Orbit in Obsidian Personal must not be mixed with. Nothing was installed.`);
   oldSettings = await readJson(path.join(oldFolder, 'data.json'));
   if (oldSettings !== null && !isObject(oldSettings)) fail(`${OLD_ID}/data.json is not a settings object. Nothing was installed.`);
 }
@@ -138,7 +138,7 @@ if (storeName) {
   const markerKind = await kind(path.join(store, 'store.json'));
   if (!['file', null].includes(markerKind)) fail(`${STORE}/store.json is not a regular file. Nothing was installed.`);
   const marker = markerKind === 'file' ? await readJson(path.join(store, 'store.json')) : null;
-  if (markerKind === 'file' && !(isObject(marker) && marker.schema === MARKER.schema && marker.store === MARKER.store && marker.layout === MARKER.layout)) fail(`${STORE}/store.json is not Orbit Personal's marker. Nothing was installed.`);
+  if (markerKind === 'file' && !(isObject(marker) && marker.schema === MARKER.schema && marker.store === MARKER.store && marker.layout === MARKER.layout)) fail(`${STORE}/store.json is not Orbit in Obsidian Personal's marker. Nothing was installed.`);
   if (markerKind === null) {
     for (const name of await readdir(store)) {
       if (name === '.DS_Store' || name === 'data') continue;
@@ -178,7 +178,7 @@ if (writeScope) {
   report.push(`Notes in ${allExcluded.join(', ')} are not read for checkboxes (${STORE}/data/scope.json).`);
 }
 if (projects !== null) await writeSettings('orbit-board', { ...(settings['orbit-board']), projectRoot: projects }, 'Set projectRoot');
-const manual = 'Turn the five plugins on in Settings → Community plugins, Orbit Personal first; reload them there after an update.';
+const manual = 'Turn the five plugins on in Settings → Community plugins, Orbit in Obsidian Personal first; reload them there after an update.';
 if (enabled !== null) {
   const kept = enabled.filter(id => id !== OLD_ID || !update), replaced = update && enabled.includes(OLD_ID) && !enabled.includes('orbit-personal');
   const next = options.enable ? [...kept.filter(id => !IDS.includes(id)), ...IDS] : replaced ? enabled.map(id => id === OLD_ID ? 'orbit-personal' : id) : kept;

@@ -63,7 +63,7 @@ const reviewsPanel = {
       dom.empty = kit.empty(this.board, { icon, text });
       dom.emptyKey = key;
     };
-    if (!reviews) { showEmpty("file-check-2", t("Enable Orbit Personal first.")); return; }
+    if (!reviews) { showEmpty("file-check-2", t("Enable Orbit in Obsidian Personal first.")); return; }
     let rows = [];
     try { rows = reviews.list(); } catch (error) { showEmpty("triangle-alert", errorText(error)); return; }
     const focus = this.focusReview || "", now = Date.now();

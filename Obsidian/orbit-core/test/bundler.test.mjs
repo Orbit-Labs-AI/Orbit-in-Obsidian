@@ -382,7 +382,7 @@ describe("shipped module text", () => {
   });
 
   it("refuses a shipped text whose meaning differs: another value, another pattern, a tagged template's raw text, or a lost line break", () => {
-    const accepts = (before, after) => assert.deepEqual(proveShippedJavaScript(before, after), { ok: true, problems: [], checks: ["tokens"] }, after);
+    const accepts = (before, after) => assert.deepEqual(proveShippedJavaScript(before, after), { ok: true, problems: [], checks: ["tokens", "v8"] }, after);
     const refuses = (before, after) => assert.equal(proveShippedJavaScript(before, after).ok, false, after);
     accepts(`x = "${CJK_MIDDLE}"; // note`, "x = \"\\u4e2d\";");
     accepts(`x = /${GRINNING}/u;`, "x = /\\ud83d\\ude00/u;");
@@ -548,6 +548,8 @@ describe("plugin stylesheets, kit text and generated outputs", () => {
     const root = await temporaryTree({
       "Pi/pi-notify/shared/notification.js": "\"use strict\";\n// how it works\nmodule.exports = 1;\n",
       "Obsidian/orbit-collab-core/core.js": "module.exports = {};\n",
+      "Obsidian/orbit-core/comments/styles.css": ".a { color: red; }\n",
+      "Obsidian/orbit-comments/manifest.json": "{}\n",
     });
     try {
       const obsidianRoot = path.join(root, "Obsidian");
@@ -558,7 +560,11 @@ describe("plugin stylesheets, kit text and generated outputs", () => {
         await readFile(path.join(obsidianRoot, "orbit-collab-core/native-notification.js"), "utf8"),
         "// Generated from Pi/pi-notify/shared/notification.js. Do not edit.\n\"use strict\";\nmodule.exports = 1;\n",
       );
-      assert.deepEqual(generatedFiles(obsidianRoot), ["orbit-collab-core/native-notification.js"]);
+      assert.equal(
+        await readFile(path.join(obsidianRoot, "orbit-comments/styles.css"), "utf8"),
+        "/* Generated from Obsidian/orbit-core/comments/styles.css. Do not edit. */\n.a { color: red; }\n",
+      );
+      assert.deepEqual(generatedFiles(obsidianRoot), ["orbit-collab-core/native-notification.js", "orbit-comments/styles.css"]);
       await writeFile(path.join(root, "Pi/pi-notify/shared/notification.js"), "\"use strict\";\nmodule.exports = 2;\n");
       await assert.rejects(build(["--check"]), /^Error: Stale generated mirror: orbit-collab-core\/native-notification\.js$/);
       await assert.rejects(build(["--out", path.join(root, "dist")]), /Stale generated mirror: orbit-collab-core\/native-notification\.js; run node build\.mjs first/);

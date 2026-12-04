@@ -260,7 +260,7 @@ class NotificationDelivery {
   }
   retry(rows) {
     return this.serial(async () => {
-      if (!this.current()) throw new Error(t("Orbit Personal is still starting. Try again in a moment."));
+      if (!this.current()) throw new Error(t("Orbit in Obsidian Personal is still starting. Try again in a moment."));
       const now = this.clock(), next = { ...this.state, receipts: { ...this.state.receipts } };
       for (const row of validRows(rows)) if (!row.acknowledged && next.receipts[row.id]?.status === "failed") delete next.receipts[row.id];
       for (const notice of next.notices) if (next.receipts[notice.id]?.status === "failed") next.receipts[notice.id] = receipt("pending", now);

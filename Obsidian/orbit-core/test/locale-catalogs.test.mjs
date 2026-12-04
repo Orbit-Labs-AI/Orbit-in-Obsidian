@@ -90,7 +90,7 @@ describe("locale catalogs", () => {
     ].join("\n")), ["Invalid blockedBy."]);
   });
 
-  it("Orbit Personal's catalogs hold no word that Orbit Personal bans, in any key or text", () => {
+  it("Orbit in Obsidian Personal's catalogs hold no word that Orbit in Obsidian Personal bans, in any key or text", () => {
     const found = suiteCatalogs("personal").flatMap(({ rel, catalog }) => bannedWordingIn(catalog).map(key => `${rel}: ${key}`));
     assert.deepEqual(found, []);
   });
@@ -135,7 +135,7 @@ describe("locale catalogs", () => {
     assert.ok(textIn(collab, "Owner only").includes("所有者"));
   });
 
-  it("Every reason the task graph gives for a refused relation reads in Chinese in Orbit Personal", () => {
+  it("Every reason the task graph gives for a refused relation reads in Chinese in Orbit in Obsidian Personal", () => {
     const { createTaskGraph } = require("../tasks/task-graph.js");
     const { REASONS } = createTaskGraph({ inlineReason: PERSONAL_INLINE_REASON });
     const personal = Object.assign({}, ...suiteCatalogs("personal").map(({ catalog }) => catalog));
@@ -153,11 +153,11 @@ describe("locale catalogs", () => {
     assert.equal(new Set(refusals).size, refusals.length);
     const collab = catalogAt("collab/ui-dialogs.js");
     const personal = catalogAt("personal/tasks.js");
-    assert.deepEqual(refusals.filter(message => !readsInChinese(collab, message)), [], "Orbit Collab");
-    assert.deepEqual(refusals.filter(message => !readsInChinese(personal, message)), [], "Orbit Personal");
+    assert.deepEqual(refusals.filter(message => !readsInChinese(collab, message)), [], "Orbit in Obsidian Team");
+    assert.deepEqual(refusals.filter(message => !readsInChinese(personal, message)), [], "Orbit in Obsidian Personal");
   });
 
-  it("Moving tasks between member task notes reports its refusals in Chinese in Orbit Collab", () => {
+  it("Moving tasks between member task notes reports its refusals in Chinese in Orbit in Obsidian Team", () => {
     const tasks = require("../collab/personal-tasks.js");
     const refusal = messageOf(() => tasks.insertBlocks(tasks.emptyRegion("\n"), [{ data: { id: UNIQUE_ID, status: "todo" }, text: "first line\r\nsecond line\r\n" }]));
     assert.ok(readsInChinese(catalogAt("collab/ui-dialogs.js"), refusal), refusal);

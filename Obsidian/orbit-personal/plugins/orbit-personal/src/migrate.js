@@ -157,7 +157,7 @@ async function migrate(app, workspace) {
   if (!store && !own.size && !strandedFolders(app, []).length) return null;
   let tasks = 0;
   if (sources.length) {
-    if (typeof workspace?.importLegacy !== "function") throw new Error("The workspace cannot bring over the tasks of Orbit Personal 0.0.1.");
+    if (typeof workspace?.importLegacy !== "function") throw new Error("The workspace cannot bring over the tasks of Orbit in Obsidian Personal 0.0.1.");
     tasks = (await workspace.importLegacy(sources.map(file => file.path)))?.tasks ?? 0;
   }
   const history = store ? await moveHistory(adapter, store) : 0;

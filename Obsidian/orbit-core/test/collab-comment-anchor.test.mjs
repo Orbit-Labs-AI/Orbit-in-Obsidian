@@ -118,3 +118,55 @@ describe("anchor revisions", () => {
     assert.match(anchors.anchorHash({ kind: "range" }), /^[0-9a-f]{64}$/);
   });
 });
+
+describe("a fuzzy place needs the quote's own text as evidence", () => {
+  const FRONT = "---\nadded: 2026-12-01\nOwner: maint\nTypes: []\n---\n";
+  const capture = (raw, quote) => { const from = raw.indexOf(quote); return anchors.captureAnchor("Notes/e.md", raw, { from, to: from + quote.length }); };
+  const placed = (anchor, raw) => { const result = anchors.resolveAnchor(anchor, raw); return result.status === "attached" ? raw.slice(result.from, result.to) : result.status; };
+
+  it("a short quote of a few Chinese characters whose text is gone has no place, though the text around it is unchanged", () => {
+    const raw = FRONT + "开头一句。\n\n我们需要持续改进流程，每周回顾一次结果。\n\n结尾一句。\n";
+    const anchor = capture(raw, "持续改进");
+    assert.equal(placed(anchor, raw.replace("持续改进流程", "把重点放在别处")), "detached");
+    assert.equal(placed(anchor, raw), "持续改进");
+  });
+
+  it("a passage fully replaced while the front matter before it is unchanged has no place", () => {
+    const raw = FRONT + "将被替换的一段话。\n";
+    const anchor = capture(raw, "将被替换的一段话。");
+    assert.equal(placed(anchor, FRONT + "完全不同的一段新内容，与原来没有任何共同之处。\n"), "detached");
+    assert.equal(placed(anchor, FRONT + "Entirely new English text replaced the passage.\n"), "detached");
+  });
+
+  it("a rewritten sentence that keeps few of the quote's own characters has no place", () => {
+    const raw = FRONT + "引言。\n\n工具一升级、流程一变，调好的配置往往要重做，成本很高。\n\n结语。\n";
+    const anchor = capture(raw, "工具一升级、流程一变，调好的配置往往要重做");
+    assert.equal(placed(anchor, raw.replace("工具一升级、流程一变，调好的配置往往要重做", "工具或流程，原来的配置还能不能用，也需要检查")), "detached");
+  });
+
+  it("lightly edited passages in the same spot keep their place: a word inserted, the first characters cut, punctuation and a few words changed", () => {
+    const raw = FRONT + "背景。\n\n旧的做法越来越慢，需要替换。模型负责通用的能力，我们负责剩下的部分。越来越专业，分散在文档、论坛和群聊里，很难找到。\n\n结尾。\n";
+    const inserted = capture(raw, "旧的做法越来越慢");
+    assert.equal(placed(inserted, raw.replace("旧的做法越来越慢", "旧的那些做法越来越慢")), "旧的那些做法越来越慢");
+    const cut = capture(raw, "模型负责通用的能力，我们负责剩下的部分。");
+    assert.equal(placed(cut, raw.replace("模型负责通用的能力", "负责通用的能力")), "负责通用的能力，我们负责剩下的部分。");
+    const reworded = capture(raw, "越来越专业，分散在文档、论坛和群聊里，");
+    const found = placed(reworded, raw.replace("越来越专业，分散在文档、论坛和群聊里，", "越来越专业。它们常常分散在文档、论坛和群聊里，"));
+    assert.ok(found !== "detached" && found.includes("分散在文档、论坛和群聊里"), found);
+  });
+
+  it("a thread that sits exactly on its stored text stays there, and its text found elsewhere is followed", () => {
+    const raw = FRONT + "第一段。\n\n被评论的一句话在这里。\n\n第二段。\n";
+    const anchor = capture(raw, "被评论的一句话在这里。");
+    const same = anchors.resolveAnchor(anchor, raw);
+    assert.equal(same.status, "attached"); assert.equal(same.exact, true);
+    assert.equal(placed(anchor, raw.replace("第二段。", "第二段。\n\n新增的一段。")), "被评论的一句话在这里。");
+    assert.equal(placed(anchor, FRONT + "新的开头。\n\n第一段。\n\n第二段。\n\n被评论的一句话在这里。\n"), "被评论的一句话在这里。");
+  });
+
+  it("the share of the quote's own characters counts Chinese characters one by one and other words as words", () => {
+    assert.equal(anchors.ownShare("持续改进", "持续改进"), 1);
+    assert.ok(anchors.ownShare("工具一升级、流程一变", "工具或流程") < anchors.OWN_SHARE);
+    assert.ok(anchors.ownShare("the quick brown fox", "the quick brwn fox") >= anchors.OWN_SHARE);
+  });
+});

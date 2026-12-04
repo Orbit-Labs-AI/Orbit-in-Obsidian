@@ -320,7 +320,7 @@ function taskLocation(record) {
 async function openTaskLocation(plugin, record) {
   if (!record?.source?.path) throw new Error("This task has no source document.");
   const api = plugin.provider();
-  if (!api) throw new Error("Enable Orbit Personal first.");
+  if (!api) throw new Error("Enable Orbit in Obsidian Personal first.");
   return api.workspace.openSource(record.id);
 }
 Object.assign(module.exports, { errorText, localDay, isOverdue, dueLabel, subtaskProgress, taskLocation, openTaskLocation });

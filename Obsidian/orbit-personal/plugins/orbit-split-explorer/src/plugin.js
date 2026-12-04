@@ -65,6 +65,7 @@ class SplitExplorerPlugin extends SplitExplorerCorePlugin {
   updateStore() { return this.suite.updateStore(); }
   moveHistory() { return this.suite.moveHistory(); }
   propertyOrder() { return this.suite.propertyOrder(); }
+  writeKindTag(file, kind, set) { return this.suite.writeKindTag(file, kind, set); }
 
   onunload() {
     super.onunload();

@@ -2,7 +2,9 @@
 const { ItemView, Menu } = require("obsidian");
 const kit = require("../../../../orbit-core/ui/ui-kit");
 const { plainTitle } = require("./notifications");
-const { TABS, todoSection, noticeSection } = require("./notify-sections");
+const { TABS, todoSection, noticeSection, commentSection } = require("./notify-sections");
+const { renderAgentTags } = require("../../../../orbit-core/collab/agent-tags");
+const { field } = require("../../../../orbit-core/ui/structures");
 const { stateChip, performStep, reviewsApi } = require("../../../../orbit-core/ui/trajectory");
 const { t, language } = require("../../../../orbit-core/runtime/i18n");
 const { relativeTime } = kit;
@@ -111,9 +113,12 @@ class NotifyView extends ItemView {
     catch (error) { todoError = error?.message || t("Your to-dos are unavailable."); }
     if (!this.alive || generation !== this.generation) return;
     const shell = this.shell?.list.isConnected ? this.shell : (this.shell = this.build());
+    const comments = await plugin.commentList();
+    if (!this.alive || generation !== this.generation) return;
     const lists = plugin.todoList(rows), notices = plugin.noticeList(), todo = sortTodos(lists.open, this.app);
-    const data = { tab: plugin.tab(), todoError, todo, archived: lists.archived, notices, epoch: plugin.epoch, generation,
-      todoUnread: todo.filter(row => !plugin.todoRead(row.id)).length, noticeUnread: notices.filter(notice => !notice.read).length, failed: plugin.failures(rows) };
+    const data = { tab: plugin.tab(), todoError, todo, archived: lists.archived, notices, comments, epoch: plugin.epoch, generation,
+      todoUnread: todo.filter(row => !plugin.todoRead(row.id)).length, noticeUnread: notices.filter(notice => !notice.read).length,
+      commentUnread: comments.filter(row => !row.read).length, failed: plugin.failures(rows) };
     this.renderHeader(shell, data); this.renderStatus(shell, data);
     if (!immediate && this.busy() > 0) { this.queue(this.busy()); return; }
     await this.depart(shell.list, data);
@@ -127,13 +132,16 @@ class NotifyView extends ItemView {
     const root = this.contentEl; root.replaceChildren();
     const header = node(root, "div", undefined, "orbit-notify-header"), bar = kit.toolbar(header);
     const tabs = kit.segmented(bar.start, { label: t("Notifications"), value: this.plugin.tab(), onChange: id => this.select(id),
-      options: [{ id: "todo", label: t("To-do"), count: "" }, { id: "notices", label: t("Notices"), count: "" }] });
+      options: [{ id: "todo", label: t("To-do"), count: "" }, { id: "notices", label: t("Notices"), count: "" }, { id: "comments", label: t("Comments"), count: "" }] });
     tabs.el.classList.add("orbit-notify-tabs");
     for (const element of tabs.el.querySelectorAll(":scope > button")) {
       element.dataset.tab = element.dataset.id; element.id = `${this.uid}-tab-${element.dataset.id}`; element.setAttribute("aria-controls", `${this.uid}-list`);
     }
     const action = (icon, label, run, fold, className = "") => { const element = iconButton(bar.end, icon, label, event => this.act(event.currentTarget, run), className); element.dataset.fold = fold; return element; };
-    const readAll = action("check-check", t("Mark all as read"), () => (this.plugin.tab() === "todo" ? this.plugin.markAllTodosRead() : this.plugin.markAllNoticesRead()), "4");
+    const readAll = action("check-check", t("Mark all as read"), () => {
+      const tab = this.plugin.tab();
+      return tab === "todo" ? this.plugin.markAllTodosRead() : tab === "comments" ? this.plugin.markAllCommentsRead() : this.plugin.markAllNoticesRead();
+    }, "4");
     const refresh = action("refresh-cw", t("Refresh"), () => this.plugin.refresh(), "3", "orbit-notify-refresh");
     action("activity", t("My activity"), () => this.plugin.openActivity({ focus: true }), "2", "orbit-notify-activity-button");
     action("settings", t("Notification settings"), () => this.plugin.openSettings(), "1");
@@ -176,9 +184,9 @@ class NotifyView extends ItemView {
     this.plugin.setTab(id); void this.render(true);
   }
   renderHeader(shell, data) {
-    if (!shell.readAll.classList.contains("is-loading")) shell.readAll.disabled = !(data.tab === "todo" ? data.todoUnread : data.noticeUnread);
+    if (!shell.readAll.classList.contains("is-loading")) shell.readAll.disabled = !(data.tab === "todo" ? data.todoUnread : data.tab === "comments" ? data.commentUnread : data.noticeUnread);
     shell.tabs.set(data.tab);
-    shell.tabs.setCount("todo", data.todoUnread || ""); shell.tabs.setCount("notices", data.noticeUnread || "");
+    shell.tabs.setCount("todo", data.todoUnread || ""); shell.tabs.setCount("notices", data.noticeUnread || ""); shell.tabs.setCount("comments", data.commentUnread || "");
     shell.list.setAttribute("aria-labelledby", `${this.uid}-tab-${data.tab}`);
     shell.bar.fit();
   }
@@ -255,6 +263,7 @@ class NotifyView extends ItemView {
   sections(data) {
     const map = new Map();
     if (data.tab === "todo") { for (const row of data.todo) map.set(row.id, todoSection(row)); for (const row of data.archived) map.set(row.id, "archived"); }
+    else if (data.tab === "comments") for (const row of data.comments) map.set(row.id, commentSection(row));
     else for (const notice of data.notices) map.set(notice.id, noticeSection(notice));
     return map;
   }
@@ -277,7 +286,8 @@ class NotifyView extends ItemView {
     list.querySelector(":scope > .orbit-notify-panes-empty")?.remove();
     if (!opened) {
       const box = node(list, "div", undefined, "orbit-notify-panes-empty"), any = [...groups.values()].some(rows => rows.length);
-      if (data.tab !== "todo") this.empty(box, "bell", any ? t("No unread notices.") : t("No notices yet: when an agent finishes a task and asks you to look at it, it appears here."));
+      if (data.tab === "comments") this.empty(box, "message-square", any ? t("No unread comments.") : t("No comments from agents yet: when an agent comments on one of your notes or answers you, it appears here."));
+      else if (data.tab !== "todo") this.empty(box, "bell", any ? t("No unread notices.") : t("No notices yet: when an agent finishes a task and asks you to look at it, it appears here."));
       else if (data.todoError) this.empty(box, "info", t(data.todoError));
       else this.empty(box, "circle-check", any ? t("Nothing to do. Archived to-dos stay below while they apply.") : t("Nothing to do: tasks due within three days and pages that wait for your review appear here."));
     }
@@ -291,6 +301,7 @@ class NotifyView extends ItemView {
   groups(data) {
     const { sections, last } = TABS[data.tab], groups = new Map([...sections, last].map(id => [id, []]));
     if (data.tab === "todo") { for (const row of data.todo) groups.get(todoSection(row)).push(row); groups.get(last).push(...data.archived); }
+    else if (data.tab === "comments") for (const row of data.comments) groups.get(commentSection(row)).push(row);
     else for (const notice of data.notices) groups.get(noticeSection(notice)).push(notice);
     return groups;
   }
@@ -351,7 +362,7 @@ class NotifyView extends ItemView {
   rowFor(pane, row, data) {
     const key = this.dataKey(row, data), old = pane.drawn.get(row.id);
     if (old && old.key === key) { this.settleRow(old); return old; }
-    const built = data.tab === "todo" ? this.todoRow(row) : this.noticeRow(row);
+    const built = data.tab === "todo" ? this.todoRow(row) : data.tab === "comments" ? this.commentRow(row) : this.noticeRow(row);
     const signature = built.outerHTML;
     if (old && old.signature === signature) { old.key = key; this.settleRow(old); return old; }
     if (old?.node.isConnected) old.node.replaceWith(built);
@@ -604,6 +615,58 @@ class NotifyView extends ItemView {
     item.classList.add("has-overflow");
     if (targets.length) this.clickable(item, open(null)); else item.classList.add("is-static");
     return item;
+  }
+  commentRow(row) {
+    const plugin = this.plugin, read = row.read;
+    const { item, lead, main } = this.row(row.id, `is-card is-comment ${read ? "is-read" : "is-unread"}`, commentSection(row));
+    item.dataset.kind = "comment"; item.dataset.thread = row.threadId;
+    if (!read) this.dot(lead);
+    const error = node(main, "p", undefined, "orbit-notify-row-error"); error.setAttribute("role", "alert");
+    const top = node(main, "div", undefined, "orbit-notify-card-top"); main.insertBefore(top, error);
+    renderAgentTags(top, { agent: row.agent, className: "orbit-notify-comment-who" });
+    const kind = node(top, "span", row.state === "resolved" ? t("Resolved") : row.first ? t("Comment") : t("Reply"), "orbit-ui-chip orbit-notify-kind");
+    kind.dataset.tone = row.state === "resolved" ? "green" : "accent";
+    const body = node(main, "p", plainTitle(row.text, 600) || t("Untitled"), "orbit-notify-comment-text"); main.insertBefore(body, error);
+    body.title = row.text; this.label(item, body);
+    if (row.quote) { const quote = node(main, "blockquote", plainTitle(row.quote, 300), "orbit-notify-comment-quote"); main.insertBefore(quote, error); }
+    const meta = node(main, "div", undefined, "orbit-ui-meta orbit-notify-meta"); main.insertBefore(meta, error);
+    this.time(meta, row.at);
+    const title = basename(row.path).replace(/\.md$/i, ""), heading = (row.headings || []).at(-1) || "";
+    const where = heading && heading !== title ? `${title} › ${heading}` : title;
+    const place = node(meta, "span", row.startLine ? t("{place}, line {line}", { place: where, line: row.startLine }) : where, "orbit-notify-comment-place");
+    place.title = row.path;
+    if (row.gone) node(meta, "span", t("Page no longer available"), "orbit-notify-gone");
+    const bar = node(main, "div", undefined, "orbit-notify-todo-actions"); main.insertBefore(bar, error);
+    if (row.state !== "resolved" && !row.gone) textButton(bar, t("Reply"), () => this.replyBox(main, error, row), "mod-quiet").dataset.action = "reply";
+    if (!row.gone) textButton(bar, row.state === "resolved" ? t("Reopen") : t("Resolve"), this.rowAction(error, () => plugin.resolveComment(row)), "mod-quiet").dataset.action = "resolve";
+    if (!read) textButton(bar, t("Mark as read"), () => plugin.markComments([row.id], true), "mod-quiet").dataset.action = "read";
+    this.overflow(main, [read ? [t("Mark as unread"), "circle-dot", () => plugin.markComments([row.id], false), "unread"] : [t("Mark as read"), "check", () => plugin.markComments([row.id], true), "read"]], error);
+    item.classList.add("has-overflow");
+    if (!row.gone) this.clickable(item, this.rowAction(error, () => plugin.openComment(row))); else item.classList.add("is-static");
+    return item;
+  }
+  replyBox(main, error, row) {
+    if (main.querySelector(".orbit-notify-reply")) { main.querySelector(".orbit-notify-reply textarea")?.focus(); return; }
+    const box = node(main, "div", undefined, "orbit-notify-reply"); main.insertBefore(box, error);
+    const input = field(box, { label: t("Your reply"), control: "textarea", field: "reply", wide: true }).control;
+    input.rows = 3;
+    const actions = node(box, "div", undefined, "orbit-notify-todo-actions");
+    const send = textButton(actions, t("Send"), this.rowAction(error, async () => {
+      const text = input.value.trim();
+      if (!text) throw new Error(t("Write the reply first."));
+      await this.plugin.replyComment(row, text);
+      box.remove();
+    }), "mod-primary");
+    send.dataset.action = "send";
+    const ready = () => { send.disabled = !input.value.trim(); };
+    input.addEventListener("input", ready);
+    ready();
+    textButton(actions, t("Cancel"), () => box.remove(), "mod-quiet").dataset.action = "cancel";
+    input.addEventListener("keydown", event => {
+      if (event.key === "Escape") { event.preventDefault(); box.remove(); }
+      else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); send.click(); }
+    });
+    input.focus();
   }
   targets(notice) {
     const api = this.plugin.provider();

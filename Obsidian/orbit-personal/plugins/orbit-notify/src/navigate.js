@@ -31,6 +31,25 @@ class Navigation {
     this.markNotices([notice.id], true);
     return result;
   }
+  requireComments() {
+    const api = this.commentsApi();
+    if (!api) throw new Error(t("Orbit in Obsidian Personal is still starting. Try again in a moment."));
+    return api;
+  }
+  async openComment(row) {
+    const api = this.requireComments();
+    this.markComments([row.id], true);
+    return api.reveal({ topicId: row.threadId, commentId: row.id });
+  }
+  async replyComment(row, text) {
+    const api = this.requireComments(), result = await api.reply({ threadId: row.threadId, parentId: row.id, text, expectedHeads: row.heads });
+    this.markComments([row.id], true);
+    return result;
+  }
+  async resolveComment(row) {
+    const api = this.requireComments();
+    return api.setState({ id: row.threadId, resolved: row.state !== "resolved", expectedHeads: row.threadHeads });
+  }
   async openTarget(id) {
     if (!id) return this.openInbox();
     const notice = this.noticeList().find(item => item.id === id);

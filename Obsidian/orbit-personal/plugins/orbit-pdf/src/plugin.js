@@ -99,7 +99,7 @@ module.exports = class OrbitPdfPlugin extends Plugin {
 
   openDialog(files, title) {
     if (!files?.length) { new Notice(t("There are no notes to export.")); return; }
-    if (!this.personalEnabled()) { new Notice(t("Turn on Orbit Personal to use Orbit PDF.")); return; }
+    if (!this.personalEnabled()) { new Notice(t("Turn on Orbit in Obsidian Personal to use Orbit PDF.")); return; }
     new (exportDialog().ExportDialog)(this, files, title || (files.length === 1 ? files[0].basename : t("{n} notes", { n: files.length }))).open();
   }
 
