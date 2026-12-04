@@ -207,7 +207,7 @@ it("a maintainer device not seen for 48 hours is skipped, so a retired device ne
     monitor.dispose();
   });
 
-  it("background repairs wait while Orbit Sync has commits to pull, a merge to finish or conflicts", async () => {
+  it("background repairs wait while Orbit Sync has commits to pull or a merge to finish", async () => {
     const { monitor, store } = setup({ findings: [] });
     const before = store.get("Attachments/清单.json");
     monitor.app.plugins.plugins["orbit-sync"] = { api: { status: () => ({ behind: 2, conflicts: 0, waitingMerge: [] }) } };
@@ -227,6 +227,39 @@ it("a maintainer device not seen for 48 hours is skipped, so a retired device ne
     assert.deepEqual([health.counts["orphan-attachment"], health.counts["unused-file"], health.needPerson], [1, 2, 1]);
     assert.equal(posted.length, 1);
     assert.match(posted[0].body, /1 × orphan-attachment/);
+    monitor.dispose();
+  });
+
+  it("a repair deferred while Orbit Sync is behind is written by itself once the sync is ready, with no vault event, and the log names the pass", async () => {
+    const { monitor, store } = setup({ findings: [] });
+    monitor.retryMs = 5;
+    let behind = 1;
+    monitor.app.plugins.plugins["orbit-sync"] = { api: { status: () => ({ behind, conflicts: 0, waitingMerge: [] }), conflicts: () => [] } };
+    const first = await monitor.pass("pull");
+    assert.deepEqual(first.registries.map(entry => [entry.state, entry.reason]), [["pending", "sync-behind"]]);
+    assert.equal(first.counts["registry-pending"], 1);
+    await new Promise(resolve => setTimeout(resolve, 40));
+    assert.equal(manifestPaths(store)[0][0], "Attachments/x.png");
+    behind = 0;
+    for (let waited = 0; manifestPaths(store)[0][0] !== ARCHIVED && waited < 3000; waited += 10) await new Promise(resolve => setTimeout(resolve, 10));
+    assert.deepEqual(manifestPaths(store), [[ARCHIVED, []]]);
+    for (let waited = 0; monitor.running && waited < 1000; waited += 10) await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal((await monitor.log({})).entries[0].cause, "pass:retry");
+    assert.deepEqual(monitor.healthValue.registries.map(entry => [entry.state, entry.reason]), [["updated", undefined]]);
+    assert.equal(monitor.retryTimer, null);
+    monitor.dispose();
+  });
+
+  it("a conflict on another file does not hold a registry repair; a conflict on the registry file itself does", async () => {
+    const { monitor, store } = setup({ findings: [] });
+    let conflicts = [{ path: "Attachments/清单.json" }];
+    monitor.app.plugins.plugins["orbit-sync"] = { api: { status: () => ({ behind: 0, conflicts: conflicts.length, waitingMerge: [] }), conflicts: () => conflicts } };
+    const held = await monitor.pass("test");
+    assert.deepEqual(held.registries.map(entry => [entry.state, entry.reason]), [["pending", "sync-conflict"]]);
+    conflicts = [{ path: "公司/别的页.md" }];
+    const written = await monitor.pass("test");
+    assert.deepEqual(written.registries.map(entry => entry.state), ["updated"]);
+    assert.deepEqual(manifestPaths(store), [[ARCHIVED, []]]);
     monitor.dispose();
   });
 
