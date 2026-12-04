@@ -5,7 +5,6 @@ const SIDEBAR_TABS_FORMAT = 1;
 const CLOSED_BY_DEFAULT = Object.freeze(["backlink", "outgoing-link", "outline", "footnotes", "tag"]);
 const DEFAULT_RIGHT_TABS = Object.freeze(["orbit-notify-inbox", "orbit-comments-sidebar"]);
 const DEVICE_TABS = Object.freeze([...CLOSED_BY_DEFAULT, ...DEFAULT_RIGHT_TABS]);
-const STARTUP_GUARD_MS = 5000;
 const REGISTRY_KEY = Symbol.for("orbit.sidebarTabs.v1");
 
 const isObject = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -108,7 +107,7 @@ function registry() {
 
 function appState(app) {
   const apps = registry().apps;
-  if (!apps.has(app)) apps.set(app, { guard: null, guardTimer: null, settled: false, watching: false });
+  if (!apps.has(app)) apps.set(app, { guard: null, settled: false, watching: false });
   return apps.get(app);
 }
 
@@ -133,8 +132,7 @@ function inRight(app, leaf) {
 
 function releaseGuard(app) {
   const state = appState(app), entry = state.guard;
-  clearTimeout(state.guardTimer);
-  state.guard = null; state.guardTimer = null;
+  state.guard = null;
   if (!entry || entry.ws.ensureSideLeaf !== entry.wrapper) return;
   if (entry.own) entry.ws.ensureSideLeaf = entry.original;
   else delete entry.ws.ensureSideLeaf;
@@ -169,7 +167,6 @@ function settleStartup(app) {
   state.settled = true;
   closeReAdded(app);
   state.watching = true;
-  state.guardTimer = setTimeout(() => { releaseGuard(app); closeReAdded(app); }, STARTUP_GUARD_MS);
   return true;
 }
 
@@ -221,12 +218,15 @@ function useSidebarTabs(plugin, { defaultTab = "" } = {}) {
   const app = plugin?.app, ws = app?.workspace;
   if (!ws) return false;
   guardStartup(app);
-  plugin.registerEvent?.(ws.on("active-leaf-change", leaf => noteActiveLeaf(app, leaf)));
-  plugin.registerEvent?.(ws.on("layout-change", () => noteLayout(app)));
-  plugin.register?.(() => { if (appState(app).guard) releaseGuard(app); });
+  if (typeof ws.on === "function") {
+    plugin.registerEvent?.(ws.on("active-leaf-change", leaf => noteActiveLeaf(app, leaf)));
+    plugin.registerEvent?.(ws.on("layout-change", () => noteLayout(app)));
+  }
+  const lifetime = new AbortController();
+  plugin.register?.(() => { lifetime.abort(); releaseGuard(app); });
   const ready = () => { settleStartup(app); if (defaultTab) void seedDefaultTab(app, defaultTab).catch(() => false); };
   const { startupScheduler } = require("./startup");
-  void startupScheduler(app).when("layout").then(reached => { if (reached) ready(); });
+  void startupScheduler(app).when("layout", { signal: lifetime.signal }).then(reached => { if (reached && !lifetime.signal.aborted) ready(); });
   return true;
 }
 
@@ -239,7 +239,7 @@ async function revealSideView(app, view) {
 }
 
 module.exports = {
-  SIDEBAR_TABS_KEY, SIDEBAR_TABS_FORMAT, CLOSED_BY_DEFAULT, DEFAULT_RIGHT_TABS, DEVICE_TABS, STARTUP_GUARD_MS,
+  SIDEBAR_TABS_KEY, SIDEBAR_TABS_FORMAT, CLOSED_BY_DEFAULT, DEFAULT_RIGHT_TABS, DEVICE_TABS,
   readRecord, writeRecord, closedTypes, refusesSideLeaf, keptAfterActive, keptAfterLayout, seedDecision, withoutTabs, withDeviceTabs,
   guardStartup, releaseGuard, settleStartup, closeReAdded, seedDefaultTab, noteActiveLeaf, noteLayout, applyDefaults, useSidebarTabs, revealSideView,
 };

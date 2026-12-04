@@ -79,7 +79,8 @@ describe("right-sidebar defaults: decisions", () => {
 describe("right-sidebar defaults: a start of the app", () => {
   it("a first start closes Obsidian's re-added tabs, refuses their re-creation and adds Notify and Comments once", async t => {
     const h = fakeApp({ types: ["orbit-notify-inbox", "backlink", "outgoing-link", "outline"] });
-    t.after(() => tabs.releaseGuard(h.app));
+    t.after(() => { for (const cleanup of h.plugin.cleanups.splice(0)) cleanup(); });
+    const own = h.app.workspace.ensureSideLeaf;
     tabs.useSidebarTabs(h.plugin, { defaultTab: "orbit-notify-inbox" });
     tabs.useSidebarTabs(h.plugin, { defaultTab: "orbit-comments-sidebar" });
     await h.app.workspace.ensureSideLeaf("tag", "right", { reveal: false });
@@ -91,6 +92,7 @@ describe("right-sidebar defaults: a start of the app", () => {
     await h.app.workspace.ensureSideLeaf("outline", "right", { active: true });
     h.fire("active-leaf-change", h.leaves.at(-1));
     assert.deepEqual(tabs.readRecord(h.app).kept, ["outline"]);
-    tabs.releaseGuard(h.app);
+    for (const cleanup of h.plugin.cleanups.splice(0)) cleanup();
+    assert.equal(h.app.workspace.ensureSideLeaf, own, "unloading the plugin puts Obsidian's own ensureSideLeaf back");
   });
 });
