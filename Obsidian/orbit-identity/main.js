@@ -2948,11 +2948,72 @@ function assertPhysicalPath(base, relative, { allowHiddenRoots = [] } = {}) {
 
 const safeNotePath = (p, excludedPattern = EXCLUDED_FOLDER_SEGMENT) => safePath(p, "md") && p.length > 3 && p.split("/").every(part => !excludedPattern.test(part));
 const parentFolders = p => { const parts = String(p || "").split("/").slice(0, -1); return parts.map((_, i) => parts.slice(0, i + 1).join("/")); };
+const WRITE_QUEUES = new Map();
+
+function statMtimeMs(info) {
+  if (!info || typeof info !== "object") return NaN;
+  if (typeof info.mtimeMs === "number" && Number.isFinite(info.mtimeMs)) return info.mtimeMs;
+  if (typeof info.mtime === "number" && Number.isFinite(info.mtime)) return info.mtime;
+  return info.mtime instanceof Date && Number.isFinite(info.mtime.getTime()) ? info.mtime.getTime() : NaN;
+}
+
+async function ensureParentDirs(adapter, filePath) {
+  const slash = filePath.lastIndexOf("/");
+  if (slash <= 0 || typeof adapter?.mkdir !== "function") return;
+  const folder = filePath.slice(0, slash);
+  if (typeof adapter.exists === "function" && await adapter.exists(folder)) return;
+  try { await adapter.mkdir(folder); return; } catch {}
+  const parts = folder.split("/");
+  for (let i = 1; i <= parts.length; i++) {
+    const dir = parts.slice(0, i).join("/");
+    if (typeof adapter.exists !== "function" || !(await adapter.exists(dir))) try { await adapter.mkdir(dir); } catch {}
+  }
+}
+
+function atomicWriteFile(adapter, filePath, content, { queueKey = "", allowHiddenRoots = [] } = {}) {
+  if (!adapter) return Promise.reject(new Error("atomicWriteFile requires an adapter."));
+  const key = queueKey || filePath, prev = WRITE_QUEUES.get(key);
+  const next = (async () => {
+    if (prev) await prev.catch(() => {});
+    const parts = String(filePath || "").split("/");
+    const matchedRoot = allowHiddenRoots.find(r => within(filePath, r));
+    const visibleParts = matchedRoot ? filePath.slice(matchedRoot.length).replace(/^\/+/, "").split("/").filter(Boolean) : parts;
+    if (!parts.length || parts.some(seg => !seg || seg === "." || seg === ".." || seg.includes("\\"))
+      || visibleParts.some(seg => seg.startsWith("."))) {
+      throw new Error(OUTSIDE_MSG);
+    }
+    const base = typeof adapter.getBasePath === "function" ? adapter.getBasePath() : "";
+    if (base) {
+      assertPhysicalPath(base, filePath, { allowHiddenRoots });
+      const fs = require("node:fs"), pathMod = require("node:path");
+      if (fs.existsSync(base)) {
+        const target = pathMod.join(base, ...filePath.split("/"));
+        await fs.promises.mkdir(pathMod.dirname(target), { recursive: true });
+        const tmp = `${target}.${process.pid}.${Math.random().toString(36).slice(2, 10)}.tmp`;
+        let moved = false;
+        try { await fs.promises.writeFile(tmp, content, "utf8"); await fs.promises.rename(tmp, target); moved = true; }
+        finally { if (!moved) await fs.promises.rm(tmp, { force: true }).catch(() => {}); }
+        return;
+      }
+    }
+    const slash = filePath.lastIndexOf("/");
+    if (slash > 0 && typeof adapter.mkdir === "function") {
+      const folder = filePath.slice(0, slash);
+      if (typeof adapter.exists !== "function" || !(await adapter.exists(folder))) {
+        try { await adapter.mkdir(folder); }
+        catch { await ensureParentDirs(adapter, filePath); }
+      }
+    }
+    await adapter.write(filePath, content);
+  })();
+  WRITE_QUEUES.set(key, next);
+  return next.finally(() => { if (WRITE_QUEUES.get(key) === next) WRITE_QUEUES.delete(key); });
+}
 
 module.exports = {
   ARCHIVE_FOLDER_SEGMENT, EXCLUDED_FOLDER_SEGMENT, PATH_CHECKS_REGISTRY_KEY, BASE_REALPATHS_MAX, DIR_REALPATHS_MAX,
   normalizePath, within, archivedPath, excludedFolderPath, hiddenPath, protectedPath, safePath, safeNotePath,
-  forgetPhysicalPaths, assertPhysicalPath, parentFolders,
+  forgetPhysicalPaths, assertPhysicalPath, parentFolders, statMtimeMs, ensureParentDirs, atomicWriteFile,
 };
 
 },
@@ -6212,155 +6273,116 @@ module.exports = { newId, isUuid, UUID_RE };
 "orbit-core/collab/excerpt.js": (module, exports) => {
 "use strict";
 
-const TAB = 4, MAX_CHARS = 4000;
-const LIST = /^(\s*)([-*+]|\d{1,9}[.)])(?=\s|$)/;
-const FENCE = /^(\s*(?:>\s*)*)(`{3,}|~{3,})/;
-const HEADING = /^\s{0,3}#{1,6}(?:\s|$)/;
-const QUOTE = /^\s{0,3}>/;
-const DELIMITER_ROW = /^\s*\|?\s*:?-{1,}:?\s*(?:\|\s*:?-{1,}:?\s*)*\|?\s*$/;
-const ORBIT_MARKERS = /<!--\s*orbit-[\s\S]*?-->/g, ORBIT_BLOCK_ID = /\s+\^orbit-[A-Za-z0-9-]+\s*$/;
-const CALLOUT_HEAD = /^\s{0,3}>\s*\[![^\]\s]+\]/;
-const NOTE_MODEL_CACHE_ENTRIES = 4;
-const NOTE_MODEL_CACHE_MAX_CHARS = 2 * 1024 * 1024;
+const TAB = 4, MAX_CHARS = 4000, NOTE_MODEL_CACHE_ENTRIES = 4, NOTE_MODEL_CACHE_MAX_CHARS = 2 * 1024 * 1024;
+const LIST = /^(\s*)([-*+]|\d{1,9}[.)])(?=\s|$)/, FENCE = /^(\s*(?:>\s*)*)(`{3,}|~{3,})/, HEADING = /^\s{0,3}#{1,6}(?:\s|$)/;
+const QUOTE = /^\s{0,3}>/, DELIM = /^\s*\|?\s*:?-{1,}:?\s*(?:\|\s*:?-{1,}:?\s*)*\|?\s*$/;
+const ORBIT_MARKERS = /<!--\s*orbit-[\s\S]*?-->/g, ORBIT_BLOCK_ID = /\s+\^orbit-[A-Za-z0-9-]+\s*$/, CALLOUT_HEAD = /^\s{0,3}>\s*\[![^\]\s]+\]/;
+const DISPLAY_MATH = /(?<!\\)\$\$/;
 
 const normalize = text => String(text ?? "").replace(/\r\n?/g, "\n").replace(/^\uFEFF/, "");
-const lineStarts = text => { const starts = [0]; for (let at = text.indexOf("\n"); at >= 0; at = text.indexOf("\n", at + 1)) starts.push(at + 1); return starts; };
+const lineStarts = text => { const s = [0]; for (let i = text.indexOf("\n"); i >= 0; i = text.indexOf("\n", i + 1)) s.push(i + 1); return s; };
 function lineAt(starts, offset) {
-  let low = 0, high = starts.length - 1;
-  while (low < high) { const middle = (low + high + 1) >> 1; if (starts[middle] <= offset) low = middle; else high = middle - 1; }
-  return low;
+  let lo = 0, hi = starts.length - 1;
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (starts[mid] <= offset) lo = mid; else hi = mid - 1; }
+  return lo;
 }
-function columns(line) {
-  let width = 0;
-  for (const char of line) { if (char === " ") width++; else if (char === "\t") width += TAB - (width % TAB); else break; }
-  return width;
-}
+function columns(line) { let w = 0; for (const c of line) { if (c === " ") w++; else if (c === "\t") w += TAB - (w % TAB); else break; } return w; }
 function dedentLine(line, count) {
-  let width = 0, index = 0;
-  while (index < line.length && width < count) {
-    const char = line[index];
-    if (char === " ") width++; else if (char === "\t") width += TAB - (width % TAB); else break;
-    index++;
-  }
-  return " ".repeat(Math.max(0, width - count)) + line.slice(index);
+  let w = 0, i = 0;
+  while (i < line.length && w < count) { const c = line[i]; if (c === " ") w++; else if (c === "\t") w += TAB - (w % TAB); else break; i++; }
+  return " ".repeat(Math.max(0, w - count)) + line.slice(i);
 }
 const blank = line => !line.trim();
 const mathOpens = line => /^\s*(?:>\s*)*\$\$/.test(line);
-const DISPLAY_MATH_DELIMITER = /(?<!\\)\$\$/;
-const mathClosedOnLine = line => DISPLAY_MATH_DELIMITER.test(line.replace(/^\s*(?:>\s*)*\$\$/, ""));
-const tableStart = (lines, i) => lines[i].includes("|") && i + 1 < lines.length && lines[i + 1].includes("-") && DELIMITER_ROW.test(lines[i + 1]);
+const mathClosedOnLine = line => DISPLAY_MATH.test(line.replace(/^\s*(?:>\s*)*\$\$/, ""));
+const tableStart = (lines, i) => lines[i].includes("|") && i + 1 < lines.length && lines[i + 1].includes("-") && DELIM.test(lines[i + 1]);
 const blockStart = (lines, i) => HEADING.test(lines[i]) || QUOTE.test(lines[i]) || FENCE.test(lines[i]) || mathOpens(lines[i]) || LIST.test(lines[i]) || tableStart(lines, i);
 
 function parseBlocks(lines) {
-  const result = [], n = lines.length;
-  let i = 0, lastItemIndent = -1;
-  const push = (type, start, end, extra = {}) => { result.push(Object.freeze({ type, start, end, ...extra })); i = end + 1; };
-  if (lines[0] === "---") {
-    let j = 1; while (j < n && lines[j] !== "---" && lines[j] !== "...") j++;
-    if (j < n) push("frontmatter", 0, j);
-  }
+  const out = [], n = lines.length;
+  let i = 0, itemIndent = -1;
+  const push = (type, start, end, extra) => { out.push(Object.freeze(extra ? { type, start, end, ...extra } : { type, start, end })); i = end + 1; };
+  const scanText = from => { let j = from; while (j + 1 < n && !blank(lines[j + 1]) && !blockStart(lines, j + 1)) j++; return j; };
+  if (lines[0] === "---") { let j = 1; while (j < n && lines[j] !== "---" && lines[j] !== "...") j++; if (j < n) push("frontmatter", 0, j); }
   while (i < n) {
     const line = lines[i];
     if (blank(line)) { i++; continue; }
     const fence = FENCE.exec(line);
     if (fence) {
-      const marker = fence[2], close = new RegExp(`^\\s*(?:>\\s*)*${marker[0] === "`" ? "`" : "~"}{${marker.length},}\\s*$`);
+      const m = fence[2], close = new RegExp(`^\\s*(?:>\\s*)*${m[0]}{${m.length},}\\s*$`);
       let j = i + 1; while (j < n && !close.test(lines[j])) j++;
       push("code", i, Math.min(j, n - 1)); continue;
     }
     if (mathOpens(line)) {
       if (mathClosedOnLine(line)) { push("math", i, i); continue; }
-      let j = i + 1; while (j < n && !DISPLAY_MATH_DELIMITER.test(lines[j])) j++;
+      let j = i + 1; while (j < n && !DISPLAY_MATH.test(lines[j])) j++;
       push("math", i, Math.min(j, n - 1)); continue;
     }
-    if (/^\s*<!--/.test(line) && !/-->/.test(line)) { let j = i + 1; while (j < n && !/-->/.test(lines[j])) j++; push("html", i, Math.min(j, n - 1)); continue; }
-    if (/^\s*%%/.test(line) && (line.match(/%%/g) || []).length % 2 === 1) { let j = i + 1; while (j < n && !/%%/.test(lines[j])) j++; push("comment", i, Math.min(j, n - 1)); continue; }
-    if (QUOTE.test(line)) { let j = i; while (j + 1 < n && QUOTE.test(lines[j + 1])) j++; lastItemIndent = -1; push("quote", i, j); continue; }
-    if (HEADING.test(line)) { lastItemIndent = -1; push("heading", i, i); continue; }
-    if (tableStart(lines, i)) { let j = i + 1; while (j + 1 < n && !blank(lines[j + 1]) && lines[j + 1].includes("|")) j++; lastItemIndent = -1; push("table", i, j); continue; }
+    if (/^\s*<!--/.test(line) && !line.includes("-->")) { let j = i + 1; while (j < n && !lines[j].includes("-->")) j++; push("html", i, Math.min(j, n - 1)); continue; }
+    if (/^\s*%%/.test(line) && (line.match(/%%/g) || []).length % 2 === 1) { let j = i + 1; while (j < n && !lines[j].includes("%%")) j++; push("comment", i, Math.min(j, n - 1)); continue; }
+    if (QUOTE.test(line)) { let j = i; while (j + 1 < n && QUOTE.test(lines[j + 1])) j++; itemIndent = -1; push("quote", i, j); continue; }
+    if (HEADING.test(line)) { itemIndent = -1; push("heading", i, i); continue; }
+    if (tableStart(lines, i)) { let j = i + 1; while (j + 1 < n && !blank(lines[j + 1]) && lines[j + 1].includes("|")) j++; itemIndent = -1; push("table", i, j); continue; }
     const item = LIST.exec(line);
-    if (item) {
-      const indent = columns(item[1]);
-      let j = i;
-      while (j + 1 < n && !blank(lines[j + 1]) && !blockStart(lines, j + 1)) j++;
-      lastItemIndent = indent; push("item", i, j, { indent }); continue;
-    }
-    const indent = columns(line);
-    if (lastItemIndent >= 0 && indent > lastItemIndent) {
-      let j = i; while (j + 1 < n && !blank(lines[j + 1]) && !blockStart(lines, j + 1)) j++;
-      push("continuation", i, j, { indent: lastItemIndent }); continue;
-    }
-    if (indent >= TAB) { let j = i; while (j + 1 < n && (blank(lines[j + 1]) ? j + 2 < n && columns(lines[j + 2]) >= TAB : columns(lines[j + 1]) >= TAB)) j++; push("indented", i, j); continue; }
-    lastItemIndent = -1;
-    let j = i; while (j + 1 < n && !blank(lines[j + 1]) && !blockStart(lines, j + 1)) j++;
-    push("paragraph", i, j);
+    if (item) { itemIndent = columns(item[1]); push("item", i, scanText(i), { indent: itemIndent }); continue; }
+    const ind = columns(line);
+    if (itemIndent >= 0 && ind > itemIndent) { push("continuation", i, scanText(i), { indent: itemIndent }); continue; }
+    if (ind >= TAB) { let j = i; while (j + 1 < n && (blank(lines[j + 1]) ? j + 2 < n && columns(lines[j + 2]) >= TAB : columns(lines[j + 1]) >= TAB)) j++; push("indented", i, j); continue; }
+    itemIndent = -1; push("paragraph", i, scanText(i));
   }
-  return Object.freeze(result);
+  return Object.freeze(out);
 }
 
 const noteModels = new Map();
 let noteModelChars = 0;
 function noteModel(text) {
-  const key = String(text ?? "");
-  const cached = noteModels.get(key);
-  if (cached) {
-    noteModels.delete(key);
-    noteModels.set(key, cached);
-    return cached;
-  }
-  const source = normalize(key);
-  const model = { source, lines: source.split("\n"), starts: null, blocks: null };
+  const key = String(text ?? ""), hit = noteModels.get(key);
+  if (hit) { noteModels.delete(key); noteModels.set(key, hit); return hit; }
+  const source = normalize(key), model = { source, lines: source.split("\n"), starts: null, blocks: null };
   if (key.length > NOTE_MODEL_CACHE_MAX_CHARS) return model;
-  noteModels.set(key, model);
-  noteModelChars += key.length;
+  noteModels.set(key, model); noteModelChars += key.length;
   for (const [oldest] of noteModels) {
     if (noteModels.size <= NOTE_MODEL_CACHE_ENTRIES && noteModelChars <= NOTE_MODEL_CACHE_MAX_CHARS) break;
-    noteModels.delete(oldest);
-    noteModelChars -= oldest.length;
+    noteModels.delete(oldest); noteModelChars -= oldest.length;
   }
   return model;
 }
-const startsOf = model => (model.starts ??= lineStarts(model.source));
-const blocksOf = model => (model.blocks ??= parseBlocks(model.lines));
-function blocks(text) {
-  return blocksOf(noteModel(text));
-}
+const startsOf = m => (m.starts ??= lineStarts(m.source));
+const blocksOf = m => (m.blocks ??= parseBlocks(m.lines));
+const blocks = text => blocksOf(noteModel(text));
 
 function widenModelLines(model, start, end = start) {
-  const list = blocksOf(model), from = Math.min(start, end), to = Math.max(start, end), hit = list.filter(block => block.end >= from && block.start <= to);
-  if (!hit.length) return null;
-  return { start: Math.min(...hit.map(block => block.start)), end: Math.max(...hit.map(block => block.end)), types: [...new Set(hit.map(block => block.type))] };
+  const from = Math.min(start, end), to = Math.max(start, end), hit = blocksOf(model).filter(b => b.end >= from && b.start <= to);
+  return hit.length ? { start: hit[0].start, end: hit[hit.length - 1].end, types: [...new Set(hit.map(b => b.type))] } : null;
 }
-function widenLines(text, start, end = start) {
-  return widenModelLines(noteModel(text), start, end);
-}
+const widenLines = (text, start, end = start) => widenModelLines(noteModel(text), start, end);
 
-function displayLines(lines, types = []) {
-  if (types.includes("frontmatter")) return "```yaml\n" + lines.filter(line => !/^(?:---|\.\.\.)$/.test(line)).join("\n") + "\n```";
-  let out = lines.map(line => line.replace(ORBIT_MARKERS, "").replace(ORBIT_BLOCK_ID, ""));
-  if (out.filter(line => !blank(line)).every(line => QUOTE.test(line))) {
-    out = out.map(line => line.replace(/^\s{0,3}>\s?/, ""));
-    out = out.map(line => line.replace(/^\[!([\w-]+)\][+-]?\s*(.*)$/, (match, kind, title) => `**${(title || kind).trim()}**`));
-  }
-  const indent = Math.min(...out.filter(line => !blank(line)).map(columns));
-  if (Number.isFinite(indent) && indent > 0) out = out.map(line => dedentLine(line, indent));
-  return balance(out.join("\n").replace(/\s+$/, ""));
-}
-function balance(markdown) {
+function balance(md) {
   let open = null, math = 0;
-  for (const line of markdown.split("\n")) {
-    const fence = FENCE.exec(line);
-    if (open) { if (fence && fence[2][0] === open[0] && fence[2].length >= open.length && !line.slice(fence[0].length).trim()) open = null; continue; }
-    if (fence) { open = fence[2]; continue; }
+  for (const line of md.split("\n")) {
+    const f = FENCE.exec(line);
+    if (open) { if (f && f[2][0] === open[0] && f[2].length >= open.length && !line.slice(f[0].length).trim()) open = null; continue; }
+    if (f) { open = f[2]; continue; }
     math += (line.replace(/\\\$/g, "").match(/\$\$/g) || []).length;
   }
-  if (open) return `${markdown}\n${open}`;
-  return math % 2 ? `${markdown}\n$$` : markdown;
+  return open ? `${md}\n${open}` : math % 2 ? `${md}\n$$` : md;
 }
-function cap(markdown, maxChars) {
-  if (markdown.length <= maxChars) return markdown;
-  const cut = markdown.lastIndexOf("\n", maxChars);
-  return `${balance(markdown.slice(0, cut > maxChars / 2 ? cut : maxChars).replace(/\s+$/, ""))}\n\n\u2026`;
+function cap(md, maxChars) {
+  if (md.length <= maxChars) return md;
+  const cut = md.lastIndexOf("\n", maxChars);
+  return `${balance(md.slice(0, cut > maxChars / 2 ? cut : maxChars).replace(/\s+$/, ""))}\n\n\u2026`;
+}
+function dedent(lines) {
+  const ind = Math.min(...lines.filter(l => !blank(l)).map(columns));
+  return Number.isFinite(ind) && ind > 0 ? lines.map(l => dedentLine(l, ind)) : lines;
+}
+function displayLines(lines, types = []) {
+  if (types.includes("frontmatter")) return "```yaml\n" + lines.filter(l => !/^(?:---|\.\.\.)$/.test(l)).join("\n") + "\n```";
+  let out = lines.map(l => l.replace(ORBIT_MARKERS, "").replace(ORBIT_BLOCK_ID, ""));
+  if (out.filter(l => !blank(l)).every(l => QUOTE.test(l))) {
+    out = out.map(l => l.replace(/^\s{0,3}>\s?/, "").replace(/^\[!([\w-]+)\][+-]?\s*(.*)$/, (_, k, t) => `**${(t || k).trim()}**`));
+  }
+  return balance(dedent(out).join("\n").replace(/\s+$/, ""));
 }
 
 function excerptLines(text, start, end = start, { maxChars = MAX_CHARS } = {}) {
@@ -6368,60 +6390,103 @@ function excerptLines(text, start, end = start, { maxChars = MAX_CHARS } = {}) {
   if (!Number.isInteger(start) || start < 0 || start >= lines.length) return null;
   const span = widenModelLines(model, start, Math.min(Math.max(end, start), lines.length - 1));
   if (!span) return null;
-  const markdown = cap(displayLines(lines.slice(span.start, span.end + 1), span.types), maxChars);
-  const starts = startsOf(model), from = starts[span.start];
-  return markdown.trim() ? { markdown, start: span.start, end: span.end, from, to: from + lines.slice(span.start, span.end + 1).join("\n").length, types: span.types } : null;
+  const slice = lines.slice(span.start, span.end + 1), markdown = cap(displayLines(slice, span.types), maxChars), from = startsOf(model)[span.start];
+  return markdown.trim() ? { markdown, start: span.start, end: span.end, from, to: from + slice.join("\n").length, types: span.types } : null;
 }
 
 function inlineSpans(line) {
-  const spans = [], patterns = [/(`+)[\s\S]*?\1/g, /\$\$[\s\S]*?\$\$|(?<![\\$])\$(?!\s)(?:\\.|[^$\\\n])+?(?<!\s)\$(?!\d)/g, /!?\[\[[^\]]*\]\]/g, /!?\[[^\]]*\]\([^)]*\)/g, /==[^=\n]+==/g,
-    /(?<![*\\])\*\*(?![\s*])[^\n]*?[^\s\\*]\*\*(?!\*)/g, /(?<![_\w\\])__(?![\s_])[^\n]*?[^\s\\_]__(?![_\w])/g, /(?<![~\\])~~(?!\s)[^~\n]*?[^\s\\~]~~/g,
-    /(?<![*\\])\*(?![\s*])[^*\n]*?[^\s\\*]\*(?!\*)/g, /(?<![_\w\\])_(?![\s_])[^_\n]*?[^\s\\_]_(?![_\w])/g];
-  for (const pattern of patterns) for (const match of line.matchAll(pattern)) spans.push([match.index, match.index + match[0].length]);
+  const spans = [], n = line.length, ws = c => !c || /\s/.test(c), word = c => /[\w]/.test(c || "");
+  for (let i = 0; i < n; i++) {
+    const ch = line[i];
+    if (ch === "\\") { i++; continue; }
+    if (ch === "`") {
+      let r = 1; while (line[i + r] === "`") r++;
+      for (let j = i + r; j <= n - r; j++) if (line[j] === "`") {
+        let m = 0; while (line[j + m] === "`") m++;
+        if (m === r) { spans.push([i, j + m]); i = j + m - 1; break; }
+        j += m - 1;
+      }
+      continue;
+    }
+    if (ch === "$") {
+      if (line[i + 1] === "$") {
+        const k = line.indexOf("$$", i + 2);
+        if (k > i + 1) { spans.push([i, k + 2]); i = k + 1; }
+      } else if (line[i - 1] !== "$" && !ws(line[i + 1])) {
+        for (let j = i + 1; j < n; j++) { if (line[j] === "\\") j++; else if (line[j] === "$" && !ws(line[j - 1]) && !/\d/.test(line[j + 1] || "")) { spans.push([i, j + 1]); i = j; break; } }
+      }
+      continue;
+    }
+    if (ch === "[" || (ch === "!" && line[i + 1] === "[")) {
+      const s = ch === "!" ? i + 1 : i;
+      if (line[s + 1] === "[") {
+        const k = line.indexOf("]]", s + 2);
+        if (k !== -1 && line.indexOf("]", s + 2) === k) { spans.push([i, k + 2]); i = k + 1; continue; }
+      } else {
+        const k = line.indexOf("]", s + 1);
+        if (k !== -1 && line[k + 1] === "(") { const p = line.indexOf(")", k + 2); if (p !== -1) { spans.push([i, p + 1]); i = p; continue; } }
+      }
+    }
+    if ((ch === "=" || ch === "~" || ch === "*" || ch === "_") && line[i + 1] === ch) {
+      if ((ch === "*" || ch === "_") && (line[i - 1] === ch || ws(line[i + 2]) || line[i + 2] === ch || (ch === "_" && word(line[i - 1])))) continue;
+      if (ch === "~" && ws(line[i + 2])) continue;
+      const tok = ch + ch;
+      let k = line.indexOf(tok, i + 2);
+      while (k !== -1 && (line[k - 1] === "\\" || (ch !== "=" && (ws(line[k - 1]) || line[k - 1] === ch)) || (ch === "*" && line[k + 2] === "*") || (ch === "_" && word(line[k + 2])))) k = line.indexOf(tok, k + 1);
+      if (k !== -1) { spans.push([i, k + 2]); continue; }
+    }
+    if ((ch === "*" || ch === "_") && line[i + 1] !== ch && line[i - 1] !== ch && !ws(line[i + 1]) && !(ch === "_" && word(line[i - 1]))) {
+      let k = line.indexOf(ch, i + 1);
+      while (k !== -1 && (line[k - 1] === "\\" || ws(line[k - 1]) || line[k + 1] === ch || (ch === "_" && word(line[k + 1])))) k = line.indexOf(ch, k + 1);
+      if (k !== -1) spans.push([i, k + 1]);
+    }
+  }
   return spans;
 }
+
 function quoteMarkdown(text, from, to, { maxChars = MAX_CHARS } = {}) {
   const model = noteModel(text), source = model.source, lines = model.lines, starts = startsOf(model);
   from = Math.max(0, Math.min(from, source.length)); to = Math.max(from, Math.min(to, source.length));
   const first = lineAt(starts, from), last = lineAt(starts, Math.max(from, to - 1));
-  const grow = (line, offset, side) => {
-    const base = starts[line], column = offset - base;
-    let grown = column;
-    for (const [start, end] of inlineSpans(lines[line])) if (start < column && column < end) grown = side < 0 ? Math.min(grown, start) : Math.max(grown, end);
-    return base + grown;
+  const grow = (line, off, side) => {
+    const base = starts[line], col = off - base;
+    let g = col;
+    for (const [s, e] of inlineSpans(lines[line])) if (s < col && col < e) g = side < 0 ? Math.min(g, s) : Math.max(g, e);
+    return base + g;
   };
   let start = grow(first, from, -1), end = grow(last, to, 1);
-  const parsed = blocksOf(model), owner = parsed.find(block => block.start <= first && block.end >= last && ["code", "math"].includes(block.type));
-  const tableAt = line => parsed.find(block => block.type === "table" && block.start <= line && block.end >= line) || null;
-  const quoteAt = line => parsed.find(block => block.type === "quote" && block.start <= line && block.end >= line) || null;
-  const head = [], startTable = tableAt(first), endTable = tableAt(last);
+  const parsed = blocksOf(model), owner = parsed.find(b => b.start <= first && b.end >= last && (b.type === "code" || b.type === "math"));
+  const findKind = (type, line) => parsed.find(b => b.type === type && b.start <= line && b.end >= line) || null;
+  const head = [], startTable = findKind("table", first), endTable = findKind("table", last);
   if (startTable) {
     start = starts[first <= startTable.start + 1 ? startTable.start : first];
     if (first > startTable.start + 1) head.push(lines[startTable.start], lines[startTable.start + 1]);
   }
   if (endTable) end = starts[last] + lines[last].length;
-  const startQuote = !startTable && !owner ? quoteAt(first) : null;
+  const startQuote = !startTable && !owner ? findKind("quote", first) : null;
   if (startQuote) {
-    const lead = lines[first].slice(0, start - starts[first]);
-    if (/^\s{0,3}(?:>\s?)*$/.test(lead)) start = starts[first];
+    if (/^\s{0,3}(?:>\s?)*$/.test(lines[first].slice(0, start - starts[first]))) start = starts[first];
     if (first > startQuote.start && CALLOUT_HEAD.test(lines[startQuote.start])) head.push(lines[startQuote.start]);
   }
-  let body = source.slice(start, end).replace(ORBIT_MARKERS, "").split("\n").map(line => line.replace(ORBIT_BLOCK_ID, ""));
-  if (owner?.type === "code" && owner.start < first && owner.end > last) {
-    const fence = FENCE.exec(lines[owner.start]), info = lines[owner.start].slice(fence[0].length).trim();
-    return cap(`${fence[2]}${info}\n${body.join("\n")}\n${fence[2]}`, maxChars);
+  let body = source.slice(start, end).replace(ORBIT_MARKERS, "").split("\n").map(l => l.replace(ORBIT_BLOCK_ID, ""));
+  if (owner && (owner.start < first || owner.end > last)) {
+    if (owner.type === "code") {
+      const f = FENCE.exec(lines[owner.start]), info = lines[owner.start].slice(f[0].length).trim();
+      const hasOpen = first === owner.start && FENCE.test(body[0]), hasClose = last === owner.end && body.length > (hasOpen ? 1 : 0) && FENCE.test(body[body.length - 1]);
+      return cap(`${hasOpen ? "" : `${f[2]}${info}\n`}${body.join("\n")}${hasClose ? "" : `\n${f[2]}`}`, maxChars);
+    }
+    const hasOpen = first === owner.start && mathOpens(body[0]), hasClose = last === owner.end && (body.length > 1 || mathClosedOnLine(body[0])) && DISPLAY_MATH.test(body[body.length - 1]);
+    return cap(`${hasOpen ? "" : "$$\n"}${hasOpen || hasClose ? body.join("\n") : body.join("\n").trim()}${hasClose ? "" : "\n$$"}`, maxChars);
   }
-  if (owner?.type === "math" && owner.start < first && owner.end > last) return cap(`$$\n${body.join("\n").trim()}\n$$`, maxChars);
   if (startQuote) {
-    const quoted = [...head, ...body.map((line, index) => index === 0 && !QUOTE.test(line) ? `> ${line.replace(/^\s+/, "")}` : line)];
+    const quoted = [...head, ...body.map((l, idx) => idx === 0 && !QUOTE.test(l) ? `> ${l.replace(/^\s+/, "")}` : l)];
     return cap(balance(quoted.join("\n").replace(/\s+$/, "")), maxChars);
   }
   if (head.length) body = [...head, ...body];
   let rest = body.slice(1);
   if (rest.length) {
-    if (rest.filter(line => !blank(line)).every(line => QUOTE.test(line))) rest = rest.map(line => line.replace(/^\s{0,3}>\s?/, ""));
-    const indent = Math.min(...rest.filter(line => !blank(line)).map(columns));
-    if (Number.isFinite(indent) && indent > 0) rest = rest.map(line => dedentLine(line, indent));
+    if (rest.filter(l => !blank(l)).every(l => QUOTE.test(l))) rest = rest.map(l => l.replace(/^\s{0,3}>\s?/, ""));
+    rest = dedent(rest);
   }
   body = [startTable ? body[0] : body[0].replace(/^\s{0,3}>\s?/, "").replace(/^\s+/, ""), ...rest];
   return cap(balance(body.join("\n").replace(/\s+$/, "")), maxChars);
@@ -9226,6 +9291,7 @@ const paths = require("node:path");
 const { randomUUID } = require("node:crypto");
 const { parseYaml } = require("obsidian");
 const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
+const { todayIso } = __orbitUse("orbit-core/runtime/dates.js");
 const { assertPhysicalPath, splitFrontmatter, hiddenPath } = __orbitUse("orbit-collab-core/markdown.js");
 const { place, inStore } = __orbitUse("orbit-collab-core/store-layout.js");
 const { MANAGED_NOTICE } = __orbitUse("orbit-collab-core/personal-tasks.js");
@@ -9235,405 +9301,366 @@ const { validateAlias } = __orbitUse("orbit-collab-core/people.js");
 const { assertCanEdit } = __orbitUse("orbit-collab-core/permissions.js");
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 
-function managedBoard(fm, text, token, login) {
-  if (Object.hasOwn(fm || {}, "orbit_folder_token") || Object.hasOwn(fm || {}, "orbit_member")) return fm.orbit_folder_token === token && fm.orbit_member === login;
-  return typeof text === "string" && text.includes(MANAGED_NOTICE);
-}
-
-const ROOTS = Object.freeze({ member: "\u56e2\u961f/\u6210\u5458\u4e0e\u5206\u5de5", weekly: "\u56e2\u961f/\u8fdb\u5c55\u6c47\u62a5/\u5468\u62a5" });
-const DEFAULT_LAYOUT = Object.freeze({ memberRoot: ROOTS.member, weeklyFolder: `${ROOTS.weekly}/{name}` });
-const KINDS = Object.freeze(["member", "weekly"]);
-const safeFolder = path => typeof path === "string" && path.length > 0 && path.length <= 512 && !/[\\:*?"<>|\u0000-\u001f]/.test(path)
-  && path.split("/").every(part => part && part === part.trim() && part !== "." && part !== ".." && !part.startsWith("."));
-function layoutOf(settings) {
-  const memberRoot = safeFolder(settings?.memberRoot) ? settings.memberRoot : DEFAULT_LAYOUT.memberRoot;
-  const pattern = typeof settings?.weeklyFolder === "string" ? settings.weeklyFolder : "";
-  const sample = pattern.replaceAll("{member}", `${memberRoot}/a (@a)`).replaceAll("{name}", "a (@a)");
-  const weeklyFolder = /\{(?:member|name)\}/.test(pattern) && safeFolder(sample) && sample !== `${memberRoot}/a (@a)` ? pattern : DEFAULT_LAYOUT.weeklyFolder;
-  return { memberRoot, weeklyFolder };
-}
-const parentOf = path => path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+const DEFAULT_LAYOUT = Object.freeze({ memberRoot: "\u56e2\u961f/\u6210\u5458\u4e0e\u5206\u5de5", weeklyFolder: "\u56e2\u961f/\u8fdb\u5c55\u6c47\u62a5/\u5468\u62a5/{name}" });
+const KINDS = ["member", "weekly"];
 const MAP_ROOT_OF = () => place("memberFolders");
 const MARKER = "orbit-member-folder.json";
-const TASK_NAME = "\u4efb\u52a1\u4e0e\u5f85\u529e.md";
-const BOARD_NAME = "\u4e2a\u4eba\u770b\u677f.md";
-const TASKS_LINK = `./${TASK_NAME}`;
-const LEGACY_TASKS_LINK = /^(- \[[^\]\r\n]*\]\()\u4efb\u52a1\u4e0e\u5f85\u529e\.md(\)\r?)$/m;
-const keyOf = value => String(value).normalize("NFKC").toLowerCase();
-const trimSlash = value => String(value).replace(/\/+$/, "");
-const under = (path, folder) => {
-  const f = keyOf(trimSlash(folder)), p = keyOf(trimSlash(path));
-  return Boolean(f) && (p === f || p.startsWith(`${f}/`));
+const TASK = "\u4efb\u52a1\u4e0e\u5f85\u529e.md", BOARD = "\u4e2a\u4eba\u770b\u677f.md", LINK = `./${TASK}`;
+const LEG_LINK = /^(- \[[^\]\r\n]*\]\()\u4efb\u52a1\u4e0e\u5f85\u529e\.md(\)\r?)$/m;
+const dirOf = p => { const i = p.lastIndexOf("/"); return i < 0 ? "" : p.slice(0, i); };
+const isDir = f => Array.isArray(f?.children);
+const safeDir = p => typeof p === "string" && p.length > 0 && p.length <= 512 && !/[\\:*?"<>|\u0000-\u001f]/.test(p)
+  && p.split("/").every(s => s && s === s.trim() && s !== "." && s !== ".." && s[0] !== ".");
+const kOf = v => String(v).normalize("NFKC").toLowerCase();
+const under = (p, f) => { const a = kOf(String(f).replace(/\/+$/, "")), b = kOf(String(p).replace(/\/+$/, "")); return Boolean(a) && (b === a || b.startsWith(`${a}/`)); };
+const nTxt = s => s.replace(/\r\n/g, "\n").replace(/^\uFEFF/, "");
+const die = m => { throw new Error(m); };
+const isBoard = (s, tok, l) => {
+  const fm = splitFrontmatter(s, parseYaml).properties;
+  return Object.hasOwn(fm || {}, "orbit_folder_token") || Object.hasOwn(fm || {}, "orbit_member")
+    ? fm.orbit_folder_token === tok && fm.orbit_member === l : typeof s === "string" && s.includes(MANAGED_NOTICE);
 };
-const normalizeText = text => text.replace(/\r\n/g, "\n").replace(/^\uFEFF/, "");
-function documentPermission(fm) { return documentPolicy(fm); }
-function folderPaths(login, label, layout = DEFAULT_LAYOUT) {
-  const name = `${label} (@${login})`, { memberRoot, weeklyFolder: pattern } = layoutOf(layout);
-  const memberFolder = `${memberRoot}/${name}`, weeklyFolder = pattern.replaceAll("{member}", memberFolder).replaceAll("{name}", name);
-  return { memberFolder, weeklyFolder, tasksPath: `${memberFolder}/${TASK_NAME}`, boardPath: `${memberFolder}/${BOARD_NAME}` };
+const E = {
+  map: () => t("Invalid member-folder ownership map. Preserve it and review before retrying."),
+  chg: () => t("Member-folder ownership changed. Refresh before retrying."),
+  own: p => t("Folder ownership cannot be proved. Existing handwritten folders are never adopted: {path}", { path: p }),
+  links: () => t("Enable Automatically update internal links in Obsidian before renaming member folders."),
+  unsaved: () => t("Save unsaved Markdown editors before renaming member folders."),
+  exists: p => t("The destination already exists; no folder was renamed: {path}", { path: p }),
+};
+
+function layoutOf(s) {
+  const memberRoot = safeDir(s?.memberRoot) ? s.memberRoot : DEFAULT_LAYOUT.memberRoot;
+  const pat = typeof s?.weeklyFolder === "string" ? s.weeklyFolder : "";
+  const ex = pat.replaceAll("{member}", `${memberRoot}/a (@a)`).replaceAll("{name}", "a (@a)");
+  return { memberRoot, weeklyFolder: /\{(?:member|name)\}/.test(pat) && safeDir(ex) && ex !== `${memberRoot}/a (@a)` ? pat : DEFAULT_LAYOUT.weeklyFolder };
 }
+function folderPaths(l, lbl, lay = DEFAULT_LAYOUT) {
+  const n = `${lbl} (@${l})`, { memberRoot, weeklyFolder: pat } = layoutOf(lay), mf = `${memberRoot}/${n}`;
+  return { memberFolder: mf, weeklyFolder: pat.replaceAll("{member}", mf).replaceAll("{name}", n), tasksPath: `${mf}/${TASK}`, boardPath: `${mf}/${BOARD}` };
+}
+
 class MemberFolders {
-  constructor(plugin) { this.plugin = plugin; this.app = plugin.app; this.queue = Promise.resolve(); }
-  layout() { return layoutOf(this.plugin.settings); }
-  paths(login, label) { return folderPaths(login, label, this.layout()); }
-  ensure(login) {
-    const pending = this.queue.then(() => this.ensureNow(login));
-    this.queue = pending.catch(() => {});
-    return pending;
+  constructor(plugin) {
+    Object.assign(this, { plugin, app: plugin.app, q: Promise.resolve(), ep: 0, refs: [] });
+    const mc = this.app?.metadataCache;
+    if (typeof mc?.on === "function") for (const ev of ["resolved", "changed"]) this.refs.push(mc.on(ev, () => { this.ep++; }));
   }
+  dispose() { this.refs.splice(0).forEach(r => this.app?.metadataCache?.offref?.(r)); }
+  paths(l, lbl) { return folderPaths(l, lbl, layoutOf(this.plugin.settings)); }
+  ensure(l) { const p = this.q.then(() => this.ensureNow(l)); this.q = p.catch(() => {}); return p; }
   actor() {
-    this.plugin.assertActive(); this.plugin.workspaceService.assertWrite();
-    const actor = this.plugin.getActor();
-    if (!validLogin(actor)) throw new Error(t("Refresh your own Git identity before managing member folders."));
-    return actor;
+    this.plugin.assertActive();
+    this.plugin.workspaceService.assertWrite();
+    const a = this.plugin.getActor();
+    if (!validLogin(a)) die(t("Refresh your own Git identity before managing member folders."));
+    return a;
   }
-  guard(actor, path, file = false) {
-    if (this.actor() !== actor) throw new Error(t("Identity changed before the member-folder operation."));
-    this.plugin.validateNotePath(file ? (/\.md$/i.test(path) ? path : `${path}.md`) : `${path}/orbit-check.md`);
-    if (!inStore(path) && (this.app.metadataCache?.isUserIgnored?.(path) || [...(this.plugin.settings.excludedFolders || []), ...(this.plugin.workspaceService.scope?.excludedFolders || [])].some(folder => under(path, folder)))) {
-      throw new Error(t("A member-folder path is excluded by the shared scope: {path}", { path }));
+  excl() { return [...(this.plugin.workspaceService.scope?.excludedFolders || []), ...(this.plugin.settings?.excludedFolders || [])]; }
+  guard(a, p, file = false) {
+    if (this.actor() !== a) die(t("Identity changed before the member-folder operation."));
+    this.plugin.validateNotePath(file ? (/\.md$/i.test(p) ? p : `${p}.md`) : `${p}/orbit-check.md`);
+    if (!inStore(p) && (this.app.metadataCache?.isUserIgnored?.(p) || this.excl().some(f => under(p, f)))) {
+      die(t("A member-folder path is excluded by the shared scope: {path}", { path: p }));
     }
-    const base = this.app.vault.adapter.getBasePath?.();
-    assertPhysicalPath(base, path);
-    if (base && fs.existsSync(base)) {
-      let current = base;
-      for (const segment of path.split("/")) {
-        current = paths.join(current, segment);
-        try { if (fs.lstatSync(current).isSymbolicLink()) throw new Error(t("Member-folder operations refuse symbolic links: {path}", { path })); }
-        catch (error) { if (error.code !== "ENOENT") throw error; }
+    const b = this.app.vault.adapter.getBasePath?.();
+    assertPhysicalPath(b, p);
+    if (b && fs.existsSync(b)) {
+      let c = b;
+      for (const s of p.split("/")) {
+        c = paths.join(c, s);
+        try { if (fs.lstatSync(c).isSymbolicLink()) die(t("Member-folder operations refuse symbolic links: {path}", { path: p })); }
+        catch (e) { if (e.code !== "ENOENT") throw e; }
       }
     }
   }
-  checkFile(actor, path) {
-    this.guard(actor, path, true);
-    if (/\.md$/i.test(path)) this.plugin.validateNotePath(path);
-    if (!inStore(path) && (this.plugin.workspaceService.scope?.excludedFolders || []).some(folder => under(path, folder))) throw new Error(t("A member-folder path is excluded by the shared scope: {path}", { path }));
-  }
-  exclusion(login, label) {
-    const paths = this.paths(login, label), rules = [...(this.plugin.workspaceService.scope?.excludedFolders || []), ...(this.plugin.settings?.excludedFolders || [])];
-    for (const path of [paths.memberFolder, paths.tasksPath, paths.boardPath]) {
-      const rule = rules.find(folder => under(path, folder));
-      if (rule) return rule;
-      if (this.app.metadataCache?.isUserIgnored?.(path)) return path;
+  checkFile(a, p) { this.guard(a, p, true); }
+  exclusion(l, lbl) {
+    const ps = this.paths(l, lbl), rs = this.excl();
+    for (const p of [ps.memberFolder, ps.tasksPath, ps.boardPath]) {
+      const r = rs.find(f => under(p, f));
+      if (r) return r;
+      if (this.app.metadataCache?.isUserIgnored?.(p)) return p;
     }
     return "";
   }
-  member(login, label) {
-    const record = this.plugin.journal.get("member", login);
-    if (record && Object.keys(record.conflicts || {}).length) throw new Error(t("Resolve member-card conflicts before managing folders."));
-    const member = this.plugin.getMembers().find(item => item.id === login);
-    if (!validLogin(login) || !member) throw new Error(t("Select a registered member."));
-    return validateAlias(label ?? member.label ?? login, login, this.plugin.getMembers());
+  member(l, lbl) {
+    const r = this.plugin.journal.get("member", l);
+    if (r && Object.keys(r.conflicts || {}).length) die(t("Resolve member-card conflicts before managing folders."));
+    const ms = this.plugin.getMembers(), m = ms.find(i => i.id === l);
+    if (!validLogin(l) || !m) die(t("Select a registered member."));
+    return validateAlias(lbl ?? m.label ?? l, l, ms);
   }
-  async lookup(path) {
-    const file = this.app.vault.getAbstractFileByPath(path);
-    const parentPath = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
-    const parent = this.app.vault.getAbstractFileByPath(parentPath);
-    const collision = parent?.children?.find(child => keyOf(child.path) === keyOf(path) && child.path !== path);
-    if (collision) throw new Error(t("A case-insensitive or Unicode-equivalent path already exists: {path}", { path: collision.path }));
-    if (!file && await this.app.vault.adapter.exists(path)) throw new Error(t("A path exists on disk but is not safely indexed by Obsidian: {path}", { path }));
-    return file;
+  async lookup(p) {
+    const v = this.app.vault, f = v.getAbstractFileByPath(p), pp = dirOf(p), par = pp ? v.getAbstractFileByPath(pp) : v.getRoot?.();
+    const h = par?.children?.find(c => kOf(c.path) === kOf(p) && c.path !== p);
+    if (h) die(t("A case-insensitive or Unicode-equivalent path already exists: {path}", { path: h.path }));
+    if (!f && await v.adapter.exists(p)) die(t("A path exists on disk but is not safely indexed by Obsidian: {path}", { path: p }));
+    return f;
   }
-  async ensureParents(actor, path) {
-    let current = "";
-    for (const segment of path.split("/")) {
-      current = current ? `${current}/${segment}` : segment;
-      this.guard(actor, current);
-      const file = await this.lookup(current);
-      if (file && !Array.isArray(file.children)) throw new Error(t("A file blocks the member-folder path: {path}", { path: current }));
-      if (!file) { this.guard(actor, current); await this.app.vault.createFolder(current); }
+  async ensureParents(a, p) {
+    let c = "";
+    for (const s of p.split("/")) {
+      c = c ? `${c}/${s}` : s;
+      this.guard(a, c);
+      const f = await this.lookup(c);
+      if (f && !isDir(f)) die(t("A file blocks the member-folder path: {path}", { path: c }));
+      if (!f) { this.guard(a, c); await this.app.vault.createFolder(c); }
     }
   }
-  validateMap(map, login) {
-    const validPath = (kind, path) => safeFolder(path) && path.split("/").some(part => part.endsWith(` (@${login})`));
-    if (map?.schema !== 1 || map.login !== login || !/^[a-f0-9-]{36}$/.test(map.token || "") || !map.folders) throw new Error(t("Invalid member-folder ownership map. Preserve it and review before retrying."));
-    for (const kind of KINDS) {
-      const entry = map.folders[kind];
-      if (!entry || (entry.path !== "" && !validPath(kind, entry.path)) || (entry.pending && (entry.pending.from !== entry.path || !validPath(kind, entry.pending.to)))) {
-        throw new Error(t("Invalid member-folder ownership map. Preserve it and review before retrying."));
-      }
+  async readMap(a, l) {
+    const p = `${MAP_ROOT_OF()}/${l}.json`;
+    this.guard(a, p, true);
+    const f = await this.lookup(p);
+    if (!f) return { path: p, file: null, raw: "", map: null };
+    if (isDir(f)) die(E.map());
+    const raw = await this.app.vault.read(f);
+    let m;
+    try { m = JSON.parse(raw); } catch { die(E.map()); }
+    const ok = x => safeDir(x) && x.split("/").some(s => s.endsWith(` (@${l})`));
+    const badK = k => { const e = m.folders[k]; return !e || (e.path !== "" && !ok(e.path)) || (e.pending && (e.pending.from !== e.path || !ok(e.pending.to))); };
+    if (m?.schema !== 1 || m.login !== l || !/^[a-f0-9-]{36}$/.test(m.token || "") || !m.folders || KINDS.some(badK)) die(E.map());
+    return { path: p, file: f, raw, map: m };
+  }
+  sameMap(st, prev) { return st.file && st.file.path === st.path && this.app.vault.getAbstractFileByPath(st.path) === st.file && prev === st.raw; }
+  async save(a, st) {
+    const raw = `${JSON.stringify(st.map, null, 2)}\n`, v = this.app.vault;
+    this.guard(a, st.path, true);
+    if (!st.file) {
+      await this.ensureParents(a, MAP_ROOT_OF());
+      if (await this.lookup(st.path)) die(E.chg());
+      this.guard(a, st.path, true);
+      st.file = await v.create(st.path, raw);
+    } else await v.process(st.file, prev => { this.guard(a, st.path, true); if (!this.sameMap(st, prev)) die(E.chg()); return raw; });
+    st.raw = raw;
+  }
+  async assertMap(a, st) {
+    this.guard(a, st.path, true);
+    if (!st.file || !this.sameMap(st, await this.app.vault.read(st.file))) die(E.chg());
+    this.guard(a, st.path, true);
+  }
+  async mkOk(mk, m, k) {
+    if (!mk || isDir(mk)) return false;
+    try { const d = JSON.parse(await this.app.vault.read(mk)); return d?.schema === 1 && d.login === m.login && d.token === m.token && d.kind === k; } catch { return false; }
+  }
+  async owned(a, p, m, k) {
+    this.guard(a, p);
+    const f = await this.lookup(p);
+    if (!isDir(f)) die(t("Managed member folder is missing or was replaced: {path}", { path: p }));
+    const mp = `${p}/${MARKER}`;
+    this.guard(a, mp, true);
+    if (!await this.mkOk(await this.lookup(mp), m, k)) die(E.own(p));
+    return f;
+  }
+  async bound(p, m, k) {
+    try { const v = this.app.vault; return Boolean(isDir(v.getAbstractFileByPath(p)) && await this.mkOk(v.getAbstractFileByPath(`${p}/${MARKER}`), m, k)); } catch { return false; }
+  }
+  syncT(fr, to) {
+    const ws = this.plugin.workspaceService;
+    if (fr) ws.personalPaths?.delete(`${fr}/${TASK}`);
+    ws.personalPaths?.add(`${to}/${TASK}`);
+    if (fr) ws.schedule?.();
+  }
+  async locate(a, st, k) {
+    const e = st.map?.folders?.[k];
+    if (!e?.path || e.pending || await this.bound(e.path, st.map, k)) return;
+    const fd = [];
+    for (const f of this.app.vault.getFiles?.() || []) {
+      if (f.name !== MARKER || hiddenPath(f.path)) continue;
+      const d = dirOf(f.path);
+      if (d && await this.bound(d, st.map, k)) fd.push(d);
     }
-    return map;
+    if (fd.length > 1) die(t("Two folders carry the same member-folder binding. Preserve both and resolve ownership before retrying."));
+    if (!fd.length) return;
+    await this.owned(a, fd[0], st.map, k);
+    const bef = e.path;
+    e.path = fd[0];
+    await this.save(a, st);
+    if (k === "member") this.syncT(bef, fd[0]);
   }
-  async readMap(actor, login) {
-    const path = `${MAP_ROOT_OF()}/${login}.json`; this.checkFile(actor, path);
-    const file = await this.lookup(path);
-    if (!file) return { path, file: null, raw: "", map: null };
-    if (Array.isArray(file.children)) throw new Error(t("Invalid member-folder ownership map. Preserve it and review before retrying."));
-    const raw = await this.app.vault.read(file);
-    try { return { path, file, raw, map: this.validateMap(JSON.parse(raw), login) }; }
-    catch { throw new Error(t("Invalid member-folder ownership map. Preserve it and review before retrying.")); }
+  tOf(k, e, des, lbl, l) {
+    if (!e?.path) return des[`${k}Folder`];
+    const pp = dirOf(e.path), n = e.path.slice(pp ? pp.length + 1 : 0);
+    return n.endsWith(` (@${l})`) ? `${pp ? `${pp}/` : ""}${lbl} (@${l})` : e.path;
   }
-  async save(actor, state) {
-    const raw = `${JSON.stringify(state.map, null, 2)}\n`;
-    this.checkFile(actor, state.path);
-    if (!state.file) {
-      await this.ensureParents(actor, MAP_ROOT_OF());
-      if (await this.lookup(state.path)) throw new Error(t("Member-folder ownership changed. Refresh before retrying."));
-      this.checkFile(actor, state.path); state.file = await this.app.vault.create(state.path, raw);
-    } else {
-      await this.app.vault.process(state.file, previous => {
-        this.checkFile(actor, state.path);
-        if (previous !== state.raw || state.file.path !== state.path || this.app.vault.getAbstractFileByPath(state.path) !== state.file) throw new Error(t("Member-folder ownership changed. Refresh before retrying."));
-        return raw;
-      });
-    }
-    state.raw = raw;
-  }
-  async assertMapCurrent(actor, state) {
-    this.checkFile(actor, state.path);
-    if (!state.file || state.file.path !== state.path || this.app.vault.getAbstractFileByPath(state.path) !== state.file || await this.app.vault.read(state.file) !== state.raw) throw new Error(t("Member-folder ownership changed. Refresh before retrying."));
-    this.checkFile(actor, state.path);
-  }
-  async owned(actor, path, map, kind) {
-    this.guard(actor, path); const folder = await this.lookup(path);
-    if (!folder || !Array.isArray(folder.children)) throw new Error(t("Managed member folder is missing or was replaced: {path}", { path }));
-    const markerPath = `${path}/${MARKER}`; this.checkFile(actor, markerPath);
-    const marker = await this.lookup(markerPath);
-    let data;
-    try { data = marker && JSON.parse(await this.app.vault.read(marker)); } catch {}
-    if (data?.schema !== 1 || data.login !== map.login || data.token !== map.token || data.kind !== kind) {
-      throw new Error(t("Folder ownership cannot be proved. Existing handwritten folders are never adopted: {path}", { path }));
-    }
-    return folder;
-  }
-  async bound(path, map, kind) {
-    try {
-      const folder = this.app.vault.getAbstractFileByPath(path);
-      const marker = folder && Array.isArray(folder.children) ? this.app.vault.getAbstractFileByPath(`${path}/${MARKER}`) : null;
-      if (!marker || Array.isArray(marker.children)) return false;
-      const data = JSON.parse(await this.app.vault.read(marker));
-      return data?.schema === 1 && data.login === map.login && data.token === map.token && data.kind === kind;
-    } catch { return false; }
-  }
-  async locate(actor, state, kind) {
-    const entry = state.map?.folders?.[kind];
-    if (!entry?.path || entry.pending || await this.bound(entry.path, state.map, kind)) return;
-    const found = [];
-    for (const file of this.app.vault.getFiles?.() || []) {
-      if (file.name !== MARKER || hiddenPath(file.path)) continue;
-      const folder = parentOf(file.path);
-      if (folder && await this.bound(folder, state.map, kind)) found.push(folder);
-    }
-    if (found.length > 1) throw new Error(t("Two folders carry the same member-folder binding. Preserve both and resolve ownership before retrying."));
-    if (!found.length) return;
-    this.guard(actor, found[0]); await this.owned(actor, found[0], state.map, kind);
-    const before = entry.path;
-    entry.path = found[0]; await this.save(actor, state);
-    if (kind === "member") {
-      this.plugin.workspaceService.personalPaths?.delete(`${before}/${TASK_NAME}`);
-      this.plugin.workspaceService.personalPaths?.add(`${found[0]}/${TASK_NAME}`);
-      this.plugin.workspaceService.schedule?.();
-    }
-  }
-  targetOf(kind, entry, desired, label, login) {
-    if (!entry?.path) return desired[`${kind}Folder`];
-    const parent = parentOf(entry.path), name = entry.path.slice(parent ? parent.length + 1 : 0);
-    return name.endsWith(` (@${login})`) ? `${parent ? `${parent}/` : ""}${label} (@${login})` : entry.path;
-  }
-  leaves() {
-    const leaves = [];
-    if (typeof this.app.workspace.iterateAllLeaves === "function") { this.app.workspace.iterateAllLeaves(leaf => leaves.push(leaf)); return leaves; }
-    if (this.app.vault.adapter.getBasePath?.()) throw new Error(t("Obsidian's open-file state is unavailable. Close files and reload before renaming folders."));
-    return this.app.workspace.getLeavesOfType?.("markdown") || [];
-  }
-  async settleEditors(actor) {
-    const snapshots = new Map(), editors = () => this.leaves().map(leaf => leaf.view).filter(view => view?.file?.extension === "md" && view.editor?.getValue);
-    let saved = false;
-    for (const view of editors()) {
-      const file = view.file;
-      try { this.checkFile(actor, file.path); } catch (error) { if (this.plugin.getActor() !== actor) throw error; continue; }
-      let raw = normalizeText(await this.app.vault.read(file));
-      if (normalizeText(view.editor.getValue()) !== raw && typeof view.save === "function") { await view.save(); saved = true; raw = normalizeText(await this.app.vault.read(file)); }
-      if (normalizeText(view.editor.getValue()) !== raw) throw new Error(t("Save unsaved Markdown editors before renaming member folders."));
-      snapshots.set(file, raw);
-    }
-    if (saved) throw Object.assign(new Error(t("Open notes were saved first; the folder rename continues automatically.")), { retryAfter: 2000 });
-    return () => {
-      for (const view of editors()) {
-        if (snapshots.has(view.file) && normalizeText(view.editor.getValue()) !== snapshots.get(view.file)) throw new Error(t("Save unsaved Markdown editors before renaming member folders."));
-      }
+  async settleEds(a) {
+    const ws = this.app.workspace, v = this.app.vault;
+    const eds = () => {
+      const r = [];
+      if (typeof ws.iterateAllLeaves === "function") ws.iterateAllLeaves(l => r.push(l));
+      else if (v.adapter.getBasePath?.()) die(t("Obsidian's open-file state is unavailable. Close files and reload before renaming folders."));
+      else r.push(...(ws.getLeavesOfType?.("markdown") || []));
+      return r.map(l => l.view).filter(x => x?.file?.extension === "md" && x.editor?.getValue);
     };
-  }
-  async renameStatic(actor, from, to, map, kind) {
-    if (actor !== map.login) throw new Error(t("Only the member can rename their managed folders after an alias change."));
-    this.guard(actor, to);
-    const folder = await this.owned(actor, from, map, kind);
-    if (await this.lookup(to)) throw new Error(t("The destination already exists; no folder was renamed: {path}", { path: to }));
-    return folder;
-  }
-  async renamePreflight(actor, from, to, map, kind) {
-    if (actor !== map.login) throw new Error(t("Only the member can rename their managed folders after an alias change."));
-    if (this.app.vault.getConfig?.("alwaysUpdateLinks") !== true || typeof this.app.fileManager?.renameFile !== "function") {
-      throw new Error(t("Enable Automatically update internal links in Obsidian before renaming member folders."));
+    const sn = new Map();
+    let sv = false;
+    for (const x of eds()) {
+      const f = x.file;
+      try { this.guard(a, f.path, true); } catch (e) { if (this.plugin.getActor() !== a) throw e; continue; }
+      let raw = nTxt(await v.read(f));
+      if (nTxt(x.editor.getValue()) !== raw && typeof x.save === "function") { await x.save(); sv = true; raw = nTxt(await v.read(f)); }
+      if (nTxt(x.editor.getValue()) !== raw) die(E.unsaved());
+      sn.set(f, raw);
     }
-    const folder = await this.renameStatic(actor, from, to, map, kind);
-    let count = 0;
-    const visit = node => {
-      if (++count > 5000) throw new Error(t("The managed folder is too large for a safe automatic rename. Review it manually."));
-      if (Array.isArray(node.children)) this.guard(actor, node.path); else this.checkFile(actor, node.path);
-      for (const child of node.children || []) if (!hiddenPath(child.path)) visit(child);
+    if (sv) throw Object.assign(new Error(t("Open notes were saved first; the folder rename continues automatically.")), { retryAfter: 2000 });
+    return () => { for (const x of eds()) if (sn.has(x.file) && nTxt(x.editor.getValue()) !== sn.get(x.file)) die(E.unsaved()); };
+  }
+  async renameStatic(a, fr, to, m, k) {
+    if (a !== m.login) die(t("Only the member can rename their managed folders after an alias change."));
+    this.guard(a, to);
+    const f = await this.owned(a, fr, m, k);
+    if (await this.lookup(to)) die(E.exists(to));
+    return f;
+  }
+  async renamePreflight(a, fr, to, m, k) {
+    const v = this.app.vault, mc = this.app.metadataCache;
+    const folder = await this.renameStatic(a, fr, to, m, k);
+    if (v.getConfig?.("alwaysUpdateLinks") !== true || typeof this.app.fileManager?.renameFile !== "function") die(E.links());
+    let cnt = 0;
+    const vis = n => {
+      if (++cnt > 5000) die(t("The managed folder is too large for a safe automatic rename. Review it manually."));
+      this.guard(a, n.path, !isDir(n));
+      for (const c of n.children || []) if (!hiddenPath(c.path)) vis(c);
     };
-    visit(folder);
-    const links = this.app.metadataCache?.resolvedLinks;
-    if (!links || typeof links !== "object") throw new Error(t("Obsidian's link index is unavailable. Wait for indexing before renaming folders."));
-    const checkEditors = await this.settleEditors(actor), linksRevision = JSON.stringify(links);
-    for (const [path, targets] of Object.entries(links)) {
-      if (hiddenPath(path) || !Object.keys(targets || {}).some(target => under(target, from))) continue;
-      this.checkFile(actor, path); const file = await this.lookup(path);
-      if (!file) throw new Error(t("A linking note is unavailable: {path}", { path }));
-      const fm = splitFrontmatter(await this.app.vault.read(file), parseYaml).properties;
-      assertCanEdit(documentPolicy(fm), actor);
+    vis(folder);
+    const links = mc?.resolvedLinks;
+    if (!links || typeof links !== "object") die(t("Obsidian's link index is unavailable. Wait for indexing before renaming folders."));
+    const chkE = await this.settleEds(a), ep = this.ep;
+    for (const [p, ts] of Object.entries(links)) if (!hiddenPath(p) && Object.keys(ts || {}).some(x => under(x, fr))) {
+      this.guard(a, p, true);
+      const f = await this.lookup(p);
+      if (!f) die(t("A linking note is unavailable: {path}", { path: p }));
+      assertCanEdit(documentPolicy(mc?.getFileCache?.(f)?.frontmatter || splitFrontmatter(await v.read(f), parseYaml).properties), a);
     }
     const assertCurrent = () => {
-      this.guard(actor, from); this.guard(actor, to); checkEditors();
-      if (this.app.vault.getConfig?.("alwaysUpdateLinks") !== true) throw new Error(t("Enable Automatically update internal links in Obsidian before renaming member folders."));
-      if (JSON.stringify(this.app.metadataCache.resolvedLinks) !== linksRevision || folder.path !== from || this.app.vault.getAbstractFileByPath(from) !== folder || this.app.vault.getAbstractFileByPath(to)) throw new Error(t("Member-folder ownership changed. Refresh before retrying."));
-      count = 0; visit(folder);
+      this.guard(a, fr);
+      this.guard(a, to);
+      chkE();
+      if (v.getConfig?.("alwaysUpdateLinks") !== true) die(E.links());
+      if (this.ep !== ep || mc.resolvedLinks !== links || folder.path !== fr || v.getAbstractFileByPath(fr) !== folder || v.getAbstractFileByPath(to)) die(E.chg());
+      cnt = 0;
+      vis(folder);
     };
-    assertCurrent(); return { folder, assertCurrent };
+    assertCurrent();
+    return { folder, assertCurrent, from: fr, to };
   }
-  async preflightAlias(login, label, { live = true } = {}) {
-    const actor = this.actor();
-    if (actor !== login) throw new Error(t("You can edit only your own member card."));
-    const alias = validateAlias(label, login, this.plugin.getMembers()), desired = this.paths(login, alias);
-    const state = await this.readMap(actor, login);
-    for (const kind of KINDS) {
-      const entry = state.map?.folders[kind];
-      if (live && entry?.path && !entry.pending && !await this.bound(entry.path, state.map, kind)) await this.locate(actor, state, kind);
-      const target = this.targetOf(kind, entry, desired, alias, login); this.guard(actor, target);
-      if (entry?.pending) throw new Error(t("A member-folder operation is unfinished. Retry folder setup before changing the alias again."));
-      if (entry?.path && entry.path !== target) await (live ? this.renamePreflight : this.renameStatic).call(this, actor, entry.path, target, state.map, kind);
-      else if (entry?.path) await this.owned(actor, entry.path, state.map, kind);
-      else if (await this.lookup(target)) throw new Error(t("Folder ownership cannot be proved. Existing handwritten folders are never adopted: {path}", { path: target }));
+  async preflightAlias(l, lbl, { live = true } = {}) {
+    const a = this.actor();
+    if (a !== l) die(t("You can edit only your own member card."));
+    const al = validateAlias(lbl, l, this.plugin.getMembers()), des = this.paths(l, al), st = await this.readMap(a, l);
+    for (const k of KINDS) {
+      if (live) await this.locate(a, st, k);
+      const e = st.map?.folders[k], tgt = this.tOf(k, e, des, al, l);
+      this.guard(a, tgt);
+      if (e?.pending) die(t("A member-folder operation is unfinished. Retry folder setup before changing the alias again."));
+      if (e?.path && e.path !== tgt) await (live ? this.renamePreflight : this.renameStatic).call(this, a, e.path, tgt, st.map, k);
+      else if (e?.path) await this.owned(a, e.path, st.map, k);
+      else if (await this.lookup(tgt)) die(E.own(tgt));
     }
   }
-  async recover(actor, state, kind) {
-    const entry = state.map.folders[kind], pending = entry.pending;
-    if (!pending) return;
-    this.guard(actor, pending.to);
-    const target = await this.lookup(pending.to);
-    if (!pending.from) {
-      if (!target) {
-        await this.ensureParents(actor, parentOf(pending.to));
-        await this.assertMapCurrent(actor, state);
-        this.guard(actor, pending.to);
-        await this.app.vault.createFolder(pending.to);
-        const markerPath = `${pending.to}/${MARKER}`; this.checkFile(actor, markerPath);
-        await this.app.vault.create(markerPath, `${JSON.stringify({ schema: 1, login: state.map.login, token: state.map.token, kind }, null, 2)}\n`);
+  async recover(a, st, k, pre = null) {
+    const e = st.map.folders[k], p = e.pending, v = this.app.vault;
+    if (!p) return;
+    this.guard(a, p.to);
+    const tgt = await this.lookup(p.to);
+    if (!p.from) {
+      if (!tgt) {
+        await this.ensureParents(a, dirOf(p.to));
+        await this.assertMap(a, st);
+        this.guard(a, p.to);
+        await v.createFolder(p.to);
+        const mp = `${p.to}/${MARKER}`;
+        this.guard(a, mp, true);
+        await v.create(mp, `${JSON.stringify({ schema: 1, login: st.map.login, token: st.map.token, kind: k }, null, 2)}\n`);
       }
-      await this.owned(actor, pending.to, state.map, kind);
     } else {
-      this.guard(actor, pending.from);
-      const source = await this.lookup(pending.from);
-      if (source && target) throw new Error(t("Both old and new member folders exist. Preserve both and resolve ownership before retrying."));
-      if (!source && target) await this.owned(actor, pending.to, state.map, kind);
-      else if (source) {
-        const { folder, assertCurrent } = await this.renamePreflight(actor, pending.from, pending.to, state.map, kind);
-        await this.assertMapCurrent(actor, state);
-        if (await this.lookup(pending.to)) throw new Error(t("The destination already exists; no folder was renamed: {path}", { path: pending.to }));
+      this.guard(a, p.from);
+      const src = await this.lookup(p.from);
+      if (src && tgt) die(t("Both old and new member folders exist. Preserve both and resolve ownership before retrying."));
+      if (src) {
+        const { folder, assertCurrent } = pre?.from === p.from && pre?.to === p.to ? pre : await this.renamePreflight(a, p.from, p.to, st.map, k);
+        await this.assertMap(a, st);
+        if (await this.lookup(p.to)) die(E.exists(p.to));
         assertCurrent();
-        await this.app.fileManager.renameFile(folder, pending.to);
-        await this.owned(actor, pending.to, state.map, kind);
-      } else throw new Error(t("Both managed folder locations are missing. Preserve the ownership map and review manually."));
+        await this.app.fileManager.renameFile(folder, p.to);
+      } else if (!tgt) die(t("Both managed folder locations are missing. Preserve the ownership map and review manually."));
     }
-    entry.path = pending.to; entry.pending = null; await this.save(actor, state);
-    if (kind === "member") {
-      if (pending.from) this.plugin.workspaceService.personalPaths?.delete(`${pending.from}/${TASK_NAME}`);
-      this.plugin.workspaceService.personalPaths?.add(`${pending.to}/${TASK_NAME}`);
-      if (pending.from) this.plugin.workspaceService.schedule?.();
-    }
+    await this.owned(a, p.to, st.map, k);
+    e.path = p.to;
+    e.pending = null;
+    await this.save(a, st);
+    if (k === "member") this.syncT(p.from, p.to);
   }
-  async ensureNow(login) {
+  async ensureNow(l) {
     this.renaming = false;
-    const actor = this.actor(), label = this.member(login), desired = this.paths(login, label);
-    const state = await this.readMap(actor, login);
-    for (const kind of KINDS) await this.locate(actor, state, kind);
-    const targetOf = kind => this.targetOf(kind, state.map?.folders[kind], desired, label, login);
-    this.renaming = KINDS.some(kind => { const entry = state.map?.folders[kind]; return !!entry?.pending?.from || (!!entry?.path && entry.path !== targetOf(kind)); });
-    for (const kind of KINDS) {
-      const target = targetOf(kind), entry = state.map?.folders[kind];
-      this.guard(actor, target);
-      if (!entry?.path && !entry?.pending && await this.lookup(target)) throw new Error(t("Folder ownership cannot be proved. Existing handwritten folders are never adopted: {path}", { path: target }));
-      if (entry?.path && !entry.pending && entry.path !== target) await this.renamePreflight(actor, entry.path, target, state.map, kind);
+    const a = this.actor(), lbl = this.member(l), des = this.paths(l, lbl), st = await this.readMap(a, l), pre = new Map();
+    for (const k of KINDS) await this.locate(a, st, k);
+    const tgtOf = k => this.tOf(k, st.map?.folders[k], des, lbl, l);
+    this.renaming = KINDS.some(k => { const e = st.map?.folders[k]; return Boolean(e?.pending?.from || (e?.path && e.path !== tgtOf(k))); });
+    for (const k of KINDS) {
+      const tgt = tgtOf(k), e = st.map?.folders[k];
+      this.guard(a, tgt);
+      if (!e?.path && !e?.pending && await this.lookup(tgt)) die(E.own(tgt));
+      if (e?.path && !e.pending && e.path !== tgt) pre.set(k, await this.renamePreflight(a, e.path, tgt, st.map, k));
     }
-    if (!state.map) {
-      state.map = { schema: 1, login, token: randomUUID(), folders: { member: { path: "", pending: null }, weekly: { path: "", pending: null } } };
-      await this.save(actor, state);
+    if (!st.map) {
+      st.map = { schema: 1, login: l, token: randomUUID(), folders: { member: { path: "", pending: null }, weekly: { path: "", pending: null } } };
+      await this.save(a, st);
     }
-    for (const kind of KINDS) {
-      await this.recover(actor, state, kind);
-      await this.locate(actor, state, kind);
-      const entry = state.map.folders[kind], target = this.targetOf(kind, entry, desired, label, login);
-      if (entry.path !== target) {
-        entry.pending = { from: entry.path, to: target }; await this.save(actor, state);
-        await this.recover(actor, state, kind);
-      } else await this.owned(actor, target, state.map, kind);
+    for (const k of KINDS) {
+      if (st.map.folders[k].pending) { await this.recover(a, st, k); await this.locate(a, st, k); }
+      const e = st.map.folders[k], tgt = tgtOf(k);
+      if (e.path !== tgt) { e.pending = { from: e.path, to: tgt }; await this.save(a, st); await this.recover(a, st, k, pre.get(k)); }
+      else await this.owned(a, tgt, st.map, k);
     }
-    await this.assertMapCurrent(actor, state);
-    const memberFolder = state.map.folders.member.path, actual = { memberFolder, weeklyFolder: state.map.folders.weekly.path,
-      tasksPath: `${memberFolder}/${TASK_NAME}`, boardPath: `${memberFolder}/${BOARD_NAME}` };
-    const path = actual.boardPath; this.checkFile(actor, path);
-    const board = await this.lookup(path);
-    if (board) {
-      const text = await this.app.vault.read(board), fm = splitFrontmatter(text, parseYaml).properties;
-      if (!managedBoard(fm, text, state.map.token, login)) throw new Error(t("The personal board path contains an unmanaged document. Nothing was overwritten: {path}", { path }));
-      await this.upgradeBoardLink(actor, board, text);
+    await this.assertMap(a, st);
+    const mf = st.map.folders.member.path, act = { memberFolder: mf, weeklyFolder: st.map.folders.weekly.path, tasksPath: `${mf}/${TASK}`, boardPath: `${mf}/${BOARD}` };
+    const bp = act.boardPath, v = this.app.vault;
+    this.guard(a, bp, true);
+    const b = await this.lookup(bp);
+    if (b) {
+      const s = await v.read(b);
+      if (!isBoard(s, st.map.token, l)) die(t("The personal board path contains an unmanaged document. Nothing was overwritten: {path}", { path: bp }));
+      await this.upBoard(a, b, s);
     } else {
-      const vault = this.app.vault.getName();
-      const url = `obsidian://orbit-board?vault=${encodeURIComponent(vault)}&member=${encodeURIComponent(login)}&panel=tasks`;
-      const now = new Date(), added = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-      const body = `${serialize({ added, updated: added, ...pageProperties(login) })}\n${MANAGED_NOTICE}\n\n# ${t("Personal board")}\n\n- [${t("Open personal tasks")}](${url})\n- [${t("Tasks and todos")}](${TASKS_LINK})\n`;
-      this.checkFile(actor, path); await this.app.vault.create(path, body);
+      const url = `obsidian://orbit-board?vault=${encodeURIComponent(v.getName())}&member=${encodeURIComponent(l)}&panel=tasks`, d = todayIso();
+      const props = serialize({ added: d, updated: d, ...pageProperties(l), Types: ["Board"] });
+      this.guard(a, bp, true);
+      await v.create(bp, `${props}\n${MANAGED_NOTICE}\n\n# ${t("Personal board")}\n\n- [${t("Open personal tasks")}](${url})\n- [${t("Tasks and todos")}](${LINK})\n`);
     }
-    this.plugin.workspaceService.personalPaths?.add(actual.tasksPath);
-    return actual;
+    this.plugin.workspaceService.personalPaths?.add(act.tasksPath);
+    return act;
   }
-  async upgradeBoardLink(actor, board, text) {
-    if (!LEGACY_TASKS_LINK.test(text)) return false;
-    const verdict = this.plugin.access?.can?.("edit", board.path, { actor });
-    if (verdict && verdict.ok === false && verdict.enforced) return false;
-    this.checkFile(actor, board.path);
-    await this.app.vault.process(board, current => current.replace(LEGACY_TASKS_LINK, `$1${TASKS_LINK}$2`));
+  async upBoard(a, b, s) {
+    if (!LEG_LINK.test(s)) return false;
+    const v = this.plugin.access?.can?.("edit", b.path, { actor: a });
+    if (v && v.ok === false && v.enforced) return false;
+    this.guard(a, b.path, true);
+    await this.app.vault.process(b, c => c.replace(LEG_LINK, `$1${LINK}$2`));
     return true;
   }
-  otherMapLogins(actor) {
-    const root = this.app.vault.getAbstractFileByPath(MAP_ROOT_OF());
-    return (root?.children || []).map(file => file.name).filter(name => /\.json$/i.test(name))
-      .map(name => name.slice(0, -5)).filter(login => validLogin(login) && login !== actor);
-  }
-  async upgradeMemberBoard(actor, map, login) {
-    const folder = map.folders.member;
-    const board = folder.path && !folder.pending ? this.app.vault.getAbstractFileByPath(`${folder.path}/${BOARD_NAME}`) : null;
-    if (!board || Array.isArray(board.children)) return false;
-    const text = await this.app.vault.read(board), fm = splitFrontmatter(text, parseYaml).properties;
-    const managed = managedBoard(fm, text, map.token, login);
-    return managed && this.upgradeBoardLink(actor, board, text);
-  }
-  async relocateMember(actor, login) {
-    const state = await this.readMap(actor, login);
-    if (!state.map) return { relocated: false, upgraded: false };
-    const paths = () => KINDS.map(kind => state.map.folders[kind].path).join("\n"), before = paths();
-    for (const kind of KINDS) await this.locate(actor, state, kind);
-    return { relocated: paths() !== before, upgraded: await this.upgradeMemberBoard(actor, state.map, login) };
-  }
-  async relocateMembers(actor) {
-    const result = { relocated: 0, upgraded: 0, failed: 0 };
-    if (this.actor() !== actor || !this.plugin.isAdmin?.(actor)) return result;
-    for (const login of this.otherMapLogins(actor)) {
-      try {
-        const done = await this.relocateMember(actor, login);
-        if (done.relocated) result.relocated++;
-        if (done.upgraded) result.upgraded++;
-      } catch (error) {
-        result.failed++;
-        this.plugin.logger?.warn?.("member-folders.relocate-failed", { login, error: error?.name || "Error" });
+  async relocateMembers(a) {
+    const res = { relocated: 0, upgraded: 0, failed: 0 }, v = this.app.vault;
+    if (this.actor() !== a || !this.plugin.isAdmin?.(a)) return res;
+    const ls = (v.getAbstractFileByPath(MAP_ROOT_OF())?.children || []).map(f => f.name)
+      .filter(n => /\.json$/i.test(n)).map(n => n.slice(0, -5)).filter(l => validLogin(l) && l !== a);
+    for (const l of ls) try {
+      const st = await this.readMap(a, l);
+      if (!st.map) continue;
+      const sn = () => KINDS.map(k => st.map.folders[k].path).join("\n"), bef = sn();
+      for (const k of KINDS) await this.locate(a, st, k);
+      if (sn() !== bef) res.relocated++;
+      const f = st.map.folders.member, b = f.path && !f.pending ? v.getAbstractFileByPath(`${f.path}/${BOARD}`) : null;
+      if (b && !isDir(b)) {
+        const s = await v.read(b);
+        if (isBoard(s, st.map.token, l) && await this.upBoard(a, b, s)) res.upgraded++;
       }
-    }
-    return result;
+    } catch { res.failed++; }
+    return res;
   }
 }
-module.exports = { MemberFolders, folderPaths, layoutOf, documentPermission, ROOTS, DEFAULT_LAYOUT, MARKER };
+
+module.exports = { MemberFolders, folderPaths, layoutOf, documentPermission: documentPolicy, DEFAULT_LAYOUT, MARKER };
 Object.defineProperty(module.exports, "MAP_ROOT", { get: MAP_ROOT_OF, enumerable: true });
 
 },
@@ -10381,7 +10408,7 @@ const CLEAN_OP_MS = 15000;
 const SILENT_DAYS = 180;
 
 const nameOf = p => p.slice(p.lastIndexOf("/") + 1);
-const statMtime = stat => __orbitUse("orbit-core/storage/unified-store.js").statMtimeMs(stat);
+const statMtime = stat => __orbitUse("orbit-core/storage/vault-paths.js").statMtimeMs(stat);
 const statOf = async (a, p) => { try { return typeof a.stat === "function" ? await a.stat(p) : null; } catch { return null; } };
 const listOf = async (a, dir) => { try { return await a.exists(dir) ? await a.list(dir) : { files: [], folders: [] }; } catch { return { files: [], folders: [] }; } };
 const walkSafe = async (a, dir) => { try { return await walk(a, dir); } catch { return { files: [] }; } };
@@ -10781,882 +10808,2061 @@ const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 const kit = __orbitUse("orbit-collab-core/ui-kit.js");
 const { chip } = __orbitUse("orbit-core/ui/controls.js");
 const { sentinel, nextCount } = __orbitUse("orbit-collab-core/windowed-list.js");
+const { CATEGORIES, _ } = __orbitUse("orbit-collab-core/reference-providers.js");
 
-const REPLAN_DELAY_MS = 120;
-const ROW_COLUMNS = "auto minmax(0, 1fr) var(--orbit-lifecycle-people, auto) var(--orbit-lifecycle-choice, auto)";
-const CATEGORY_ORDER = Object.freeze(["tasks", "chain", "decisions", "reviews", "comments", "mentions", "notifications", "reminders", "attachments", "background"]);
-const CATEGORY_TEXT = Object.freeze({
-  tasks: "Tasks", chain: "Follows the items below it", decisions: "Decisions", reviews: "Reviews", comments: "Comment threads",
-  mentions: "Mentions", notifications: "Notifications and to-dos", reminders: "Reminders", attachments: "Attachments", background: "History and background records",
-});
-const CATEGORY_ICON = Object.freeze({
-  tasks: "square-check", chain: "git-branch", decisions: "vote", reviews: "eye", comments: "message-square", mentions: "at-sign",
-  notifications: "bell", reminders: "alarm-clock", attachments: "paperclip", background: "history", shared: "link", links: "link-2",
-});
-const CHOICE_TEXT = Object.freeze({ keep: "Keep", archive: "Archive", delete: "Delete" });
-const CHOICE_LOOK = Object.freeze({ keep: ["shield-check", "green"], archive: ["archive", "blue"], delete: ["trash-2", "red"] });
-const DEPENDENT_TEXT = Object.freeze({ comment: "{count} replies", ballot: "{count} ballots", reaction: "{count} reactions", todo: "{count} to-dos", reminder: "{count} reminders", position: "{count} whiteboard positions", anchor: "{count} anchor hints" });
-const TASK_STATUS = Object.freeze({ backlog: "Backlog", todo: "To do", "in-progress": "In progress", "in-review": "In review", done: "Done", canceled: "Canceled" });
-const RECORD_STATE = Object.freeze({
+const COLS = "auto minmax(0, 1fr) var(--orbit-lifecycle-people, auto) var(--orbit-lifecycle-choice, auto)";
+const CAT = {
+  tasks: ["Tasks", "square-check"], chain: ["Follows the items below it", "git-branch"], decisions: ["Decisions", "vote"], reviews: ["Reviews", "eye"],
+  comments: ["Comment threads", "message-square"], mentions: ["Mentions", "at-sign"], notifications: ["Notifications and to-dos", "bell"],
+  reminders: ["Reminders", "alarm-clock"], attachments: ["Attachments", "paperclip"], background: ["History and background records", "history"],
+  shared: ["Still linked to other documents", "link"], links: ["Links from other notes", "link-2"], pages: ["Pages", "file-text"],
+};
+const CH = { keep: ["Keep", "shield-check", "green"], archive: ["Archive", "archive", "blue"], delete: ["Delete", "trash-2", "red"] };
+const ALL_C = Object.keys(CH), ARC_C = ["keep", "archive"];
+const TST = { backlog: "Backlog", todo: "To do", "in-progress": "In progress", "in-review": "In review", done: "Done", canceled: "Canceled" };
+const RST = {
   decision: { draft: ["Draft", "gray"], open: ["Voting", "yellow"], closed: ["Closed", "gray"] },
-  review: { requested: ["Waiting for review", "yellow"], "changes-requested": ["Changes requested", "orange"], approved: ["Approved", "green"], revised: ["Revised", "blue"], pending: ["Waiting for review", "yellow"] },
+  review: {
+    requested: ["Waiting for review", "yellow"], "changes-requested": ["Changes requested", "orange"],
+    approved: ["Approved", "green"], revised: ["Revised", "blue"], pending: ["Waiting for review", "yellow"],
+  },
   comment: { open: ["Open thread", "teal"], resolved: ["Resolved", "gray"] },
   mention: { "": ["Mention", "pink"] },
-});
+};
+const KCAT = { task: "tasks", decision: "decisions", comment: "comments", mention: "mentions", review: "reviews" };
+const esc = v => (globalThis.CSS?.escape ? CSS.escape(String(v)) : String(v).replace(/["\\]/g, "\\$&"));
+const tag = (p, text, tone, icon, ex) => chip(p, { text, tone, icon, size: "s", ...ex });
+const btn = (p, o, act) => { const b = kit.button(p, o); b.dataset.action = act; return b; };
+const ppl = i => (i.people?.length ? i.people : i.owner ? [i.owner] : []);
 
-const nameOf = path => String(path || "").split("/").at(-1) || "";
-const titleOf = path => nameOf(path).replace(/\.md$/i, "");
-
-function reasonText(item) {
-  if (item.locked) return t("Kept: only {person} may change it", { person: "@" + (item.incharge || "?") });
-  if (item.reason === "home") return item.kind === "mention" ? t("Written in this document; Keep turns it into a task first") : t("Lives in this document and goes with it");
-  if (item.reason === "chain") return item.via.length ? t("Follows {titles}", { titles: item.via.slice(0, 3).map(entry => entry.title || entry.key).join(t(", ")) }) : t("Follows the items it leads to");
-  if (item.before > 1) return t("Linked to {count} documents; none stays", { count: item.before });
-  return t("Linked only to this document");
+function reasonText(i) {
+  if (i.locked) return t("Kept: only {person} may change it", { person: "@" + (i.incharge || "?") });
+  if (i.reason === "home") {
+    return t(i.kind === "mention" ? "Written in this document; Keep turns it into a task first" : "Lives in this document and goes with it");
+  }
+  if (i.reason === "chain") {
+    return i.via.length
+      ? t("Follows {titles}", { titles: i.via.slice(0, 3).map(e => e.title || e.key).join(t(", ")) })
+      : t("Follows the items it leads to");
+  }
+  return i.before > 1 ? t("Linked to {count} documents; none stays", { count: i.before }) : t("Linked only to this document");
 }
 
-function dependentsText(dependents) {
-  return Object.entries(dependents || {}).filter(([kind]) => DEPENDENT_TEXT[kind]).map(([kind, count]) => t(DEPENDENT_TEXT[kind], { count })).join(" \u00b7 ");
+function choicesFor(a, i) {
+  const o = [];
+  if (i.may.keep || i.may.rescue) o.push("keep");
+  if (i.may.archive !== false) o.push("archive");
+  if (a === "delete" && i.may.delete) o.push("delete");
+  return o;
 }
 
-function choicesFor(action, item) {
-  const out = [];
-  if (item.may.keep || item.may.rescue) out.push("keep");
-  if (item.may.archive !== false) out.push("archive");
-  if (action === "delete" && item.may.delete) out.push("delete");
+function markOf(p, i) {
+  if (i.kind === "task") {
+    const s = TST[i.status] ? i.status : "todo";
+    return kit.statusIcon(p, s, { label: t(TST[s]) });
+  }
+  const st = RST[i.kind], [tx, tn] = st?.[i.status] || st?.[""] || [CAT[i.category]?.[0] || i.kind, "gray"];
+  return tag(p, t(tx), tn);
+}
+
+function drawRow(el, { key, mark, title, people, end, meta, svc }) {
+  const row = kit.row(el);
+  if (key) row.dataset.key = key;
+  mark(kit.cell(row, "mod-icon"));
+  kit.cell(row, "mod-title", title).setAttribute("title", title);
+  if (people !== undefined) {
+    const p = kit.cell(row, "mod-chips");
+    p.dataset.cell = "people";
+    for (const l of people.slice(0, 3)) {
+      try { svc.plugin.api?.renderPerson?.(p, l, { size: "s" }); } catch { kit.el(p, "span", "", "@" + l); }
+    }
+    if (people.length > 3) kit.el(p, "span", "orbit-ui-meta", "+" + (people.length - 3));
+  }
+  if (end) { const c = kit.cell(row, "mod-chips mod-end"); c.dataset.cell = "choice"; end(c); }
+  const d = kit.cell(row, "mod-detail"), ln = kit.el(d, "div", "orbit-ui-meta"), ps = (meta || []).filter(Boolean);
+  ps.forEach(x => kit.el(ln, "span", "", x));
+  if (ps.length) d.setAttribute("title", ps.join(" \u00b7 "));
+}
+
+function makeGroup(p, key, count, open = true) {
+  const [lbl, icon] = CAT[key] || [key, "circle"];
+  const g = kit.group(p, { key, title: t(lbl), icon, count, open });
+  g.el.classList.add("mod-sticky", "orbit-identity-lifecycle-group");
+  return { g, lbl };
+}
+
+function drawGroup(m, p, key, ls, draw, { cols = COLS, open = true, more = null, header = null } = {}) {
+  if (!ls.length) return;
+  const { g, lbl } = makeGroup(p, key, ls.length, open);
+  header?.(g.header, lbl);
+  const el = kit.rows(g.body, { cols, long: ls.length > 30 });
+  let n = 0;
+  const step = () => {
+    const nx = nextCount(n, ls.length);
+    for (; n < nx; n++) draw(el, ls[n]);
+    end.update(ls.length - n);
+  };
+  const end = sentinel(g.body, { root: m.contentEl, more: () => { step(); more?.(); }, label: left => t("Show {count} more", { count: left }) });
+  step();
+  m.ends.push(end);
+}
+
+function openShell(app, title, fb, { dialog, okOpts, onConfirm, leftBtns, render }) {
+  return new Promise(res => {
+    let done = false;
+    const fin = v => { if (!done) { done = true; res(v); } };
+    const m = new Modal(app);
+    m.ends = [];
+    m.onOpen = () => {
+      m.modalEl.addClass("orbit-ui-modal", "orbit-identity-dialog", "orbit-lifecycle-dialog", "mod-wide");
+      if (dialog) m.modalEl.dataset.dialog = dialog;
+      m.titleEl.setText(title);
+      m.titleEl.id ||= "orbit-lifecycle-" + Math.random().toString(36).slice(2, 10);
+      for (const [k, v] of [["role", "dialog"], ["aria-modal", "true"], ["aria-labelledby", m.titleEl.id]]) m.modalEl.setAttribute(k, v);
+      const c = m.contentEl, head = c.createDiv({ cls: "orbit-lifecycle-head" });
+      const body = c.createDiv({ cls: "orbit-lifecycle-body" }), ft = c.createDiv({ cls: "orbit-ui-modal-footer" });
+      leftBtns?.(ft);
+      ft.createDiv({ cls: "orbit-ui-spacer" });
+      btn(ft, { label: t("Cancel"), variant: "quiet", onClick: () => m.close() }, "cancel");
+      const ok = btn(ft, okOpts, "apply"), go = () => { void onConfirm(m, fin); };
+      ok.addEventListener("click", go);
+      c.addEventListener("keydown", e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.isComposing) { e.preventDefault(); go(); } });
+      void Promise.resolve().then(() => ok.focus());
+      render(m, head, body);
+    };
+    m.onClose = () => { m.ends.splice(0).forEach(e => e.disconnect()); m.contentEl.empty(); fin(fb); };
+    m.open();
+  });
+}
+
+const mkHero = (p, live = false) => {
+  const b = p.createDiv({ cls: "orbit-ui-modal-hero" });
+  b.dataset.section = "summary";
+  if (live) b.setAttribute("aria-live", "polite");
+  return [b, kit.el(b, "div", "orbit-ui-meta")];
+};
+
+function openImpactDialog(svc, { action, paths, impact, mode = "impact", to = "" }) {
+  const setl = mode === "settle", ch = new Map(), del = action === "delete", attC = del ? ALL_C : ARC_C;
+  impact.items.forEach(i => { if (!i.fixed) ch.set(i.key, i.choice); });
+  impact.attachments.collected.forEach(a => ch.set("attachment:" + a.key, a.choice));
+  if (setl && !impact.items.length && !impact.documents.length) return Promise.resolve(null);
+  let cur = impact, tm = null, pend = null, seq = 0, draw = () => {};
+  const subj = paths.length === 1 ? _.stem(paths[0]) : t("{count} documents", { count: cur.documents.length });
+  const title = setl ? t("Items whose documents are gone") : t(del ? "Delete {name}" : "Archive {name}", { name: subj });
+  const pick = i => (i.fixed ? (i.locked ? "keep" : "archive") : ch.get(i.key) || i.choice);
+  const attV = a => ch.get("attachment:" + a.key) || a.choice;
+  const runPlan = () => {
+    const id = ++seq, c = new Map(ch);
+    const fn = typeof svc.replanImpact === "function"
+      ? svc.replanImpact(impact, { action, paths, choices: c, mode })
+      : setl ? svc.settleImpact(c) : svc.impact({ action, paths, choices: c });
+    const p = Promise.resolve(fn).then(v => { if (id === seq) { cur = v; draw(); } }).catch(() => {}).finally(() => { if (pend === p) pend = null; });
+    return (pend = p);
+  };
+  const replan = () => { clearTimeout(tm); tm = setTimeout(() => { tm = null; void runPlan(); }, 120); };
+  const setOne = (k, v) => { ch.set(k, v); replan(); };
+  const setAll = (ls, v, att) => {
+    for (const e of ls) {
+      if (att ? (v !== "delete" || del) : (!e.fixed && choicesFor(action, e).includes(v))) ch.set(att ? "attachment:" + e.key : e.key, v);
+    }
+    draw();
+    replan();
+  };
+  return openShell(svc.app, title, null, {
+    okOpts: { label: setl ? t("Apply") : t(del ? "Delete" : "Archive"), icon: del ? "trash-2" : "archive", variant: del ? "primary danger" : "primary" },
+    leftBtns: ft => {
+      for (const [v, l, ic] of [["keep", "Keep all", "shield-check"], ["archive", "Archive all", "archive"], ...(del ? [["delete", "Delete all", "trash-2"]] : [])]) {
+        btn(ft, { label: t(l), icon: ic, variant: "quiet" }, "all-" + v).addEventListener("click", () => {
+          setAll(cur.items, v, false);
+          setAll(cur.attachments.collected, v, true);
+        });
+      }
+    },
+    onConfirm: async (m, fin) => {
+      if (tm) { clearTimeout(tm); tm = null; await runPlan(); } else if (pend) await pend;
+      fin(Object.fromEntries(ch));
+      m.close();
+    },
+    render: (m, head, body) => {
+      const seg = (el, opts, value, label, key, onChange, quiet = false) => {
+        const c = kit.segmented(el, { options: opts.map(id => ({ id, label: t(CH[id][0]) })), value, label, onChange, ...(quiet ? { quiet: true } : {}) });
+        c.el.dataset.field = quiet ? "group-choice" : "choice";
+        c.el.dataset[quiet ? "group" : "key"] = key;
+      };
+      const fit = () => {
+        const r = m.contentEl;
+        for (const [k, s] of [["--orbit-lifecycle-people", '[data-cell="people"]'], ["--orbit-lifecycle-choice", '[data-cell="choice"]']]) {
+          r.style.removeProperty(k);
+          const w = Math.ceil(Math.max(0, ...[...r.querySelectorAll(s)].map(n => n.getBoundingClientRect().width)));
+          if (w) r.style.setProperty(k, w + "px");
+        }
+      };
+      const grpHead = (key, ls, att) => (h, lbl) => {
+        const pk = att ? ls : ls.filter(i => !i.fixed && choicesFor(action, i).length > 1);
+        if (!pk.length) return;
+        const off = att ? attC : ALL_C.filter(v => pk.some(i => choicesFor(action, i).includes(v)));
+        const vs = new Set(pk.map(i => (att ? attV(i) : pick(i))));
+        kit.el(h, "span", "orbit-identity-lifecycle-scope", t("Whole group")).setAttribute("aria-hidden", "true");
+        seg(h, off, vs.size === 1 ? [...vs][0] : undefined, t("Choice for every item in {group}", { group: t(lbl) }), key, v => setAll(pk, v, att), true);
+      };
+      draw = () => {
+        const act = m.contentEl.ownerDocument.activeElement;
+        const fk = m.contentEl.contains(act) ? act.closest?.("[data-key], [data-group]")?.dataset : null;
+        const fid = act?.dataset?.id || "";
+        const open = head.querySelector("details")?.open === true;
+        m.ends.splice(0).forEach(e => e.disconnect());
+        head.empty();
+        body.empty();
+        const ic = { keep: 0, archive: 0, delete: 0 }, ac = { keep: 0, archive: 0, delete: 0 };
+        cur.items.forEach(i => ic[pick(i)]++);
+        cur.attachments.collected.forEach(a => ac[attV(a)]++);
+        const [box, ln] = mkHero(head, true);
+        const restHint = del
+          ? t("To restore, bring the page back from Obsidian's trash (.trash) or the system trash, or with Git; Orbit then brings back what went with it.")
+          : t("To restore, choose Restore with what went with it\u2026 in the archived page's menu, or run the command Restore this archived document; Orbit brings back what went with it.");
+        const docPill = setl
+          ? [t("Nothing moves"), "gray", "info", "documents"]
+          : [t(del ? "Delete {count} document(s)" : "Archive {count} document(s)", { count: cur.documents.length }), del ? "red" : "blue", del ? "trash-2" : "archive", "documents"];
+        const pills = [
+          docPill,
+          ...[["keep", "Keep {count}"], ["archive", "Archive {count}"], ["delete", "Delete {count}"]]
+            .filter(([v]) => ic[v]).map(([v, l]) => [t(l, { count: ic[v] }), CH[v][2], CH[v][1], v]),
+          cur.shared.length && [t("{count} stay linked elsewhere, each one document fewer", { count: cur.shared.length }), "gray", "link", "shared"],
+          cur.links.length && [t(del ? "{count} link(s) show Deleted" : "{count} link(s) show Archive", { count: cur.links.length }), del ? "red" : "gray", "link-2", "links"],
+          cur.attachments.collected.length && [t("Attachments: keep {keep} \u00b7 archive {archive} \u00b7 delete {delete}", ac), "gray", "paperclip", "attachments"],
+          [t("Restorable"), "green", "rotate-ccw", "restore", restHint],
+        ];
+        for (const p of pills) if (p) tag(ln, p[0], p[1], p[2], p[4] ? { title: p[4] } : undefined).dataset.summary = p[3];
+        const det = box.createEl("details", { cls: "orbit-lifecycle-details" });
+        det.createEl("summary", { cls: "orbit-ui-field-help", text: t("What will happen, in detail") });
+        const detail = text => det.createDiv({ cls: "orbit-ui-field-help", text });
+        if (setl) detail(t("Nothing moves: these documents were already archived or deleted elsewhere."));
+        else if (del) detail(t("{count} document(s) go to the trash.", { count: cur.documents.length }));
+        else if (to) detail(t("{count} document(s) move to {path}.", { count: cur.documents.length, path: to }));
+        else detail(t("{count} document(s) move into the archive.", { count: cur.documents.length }));
+        detail(t("Items: keep {keep}, archive {archive}, delete {delete}.", ic));
+        if (cur.shared.length) {
+          const msg = del
+            ? "{count} item(s) stay linked to other documents; their link to this one shows Deleted."
+            : "{count} item(s) stay linked to other documents; their link to this one shows Archive.";
+          detail(t(msg, { count: cur.shared.length }));
+        }
+        if (cur.attachments.collected.length) detail(t("Attachments: keep {keep}, archive {archive}, delete {delete}.", ac));
+        if (cur.links.length) {
+          const msg = del
+            ? "{count} note(s) link here; their links show a Deleted chip."
+            : "{count} note(s) link here; their links show an Archive chip.";
+          detail(t(msg, { count: cur.links.length }));
+        }
+        detail(restHint);
+        detail(t("History, logs and diagnostics keep their retention; nothing in them is deleted."));
+        if (open) det.open = true;
+        const byC = new Map();
+        cur.items.forEach(i => _.push(byC, i.category, i));
+        const noteGrp = (key, n, tx) => {
+          if (n) makeGroup(body, key, n, false).g.body.createEl("p", { cls: "orbit-ui-meta", text: t(tx) });
+        };
+        for (const cat of CATEGORIES) {
+          if (cat === "attachments") {
+            drawGroup(m, body, cat, cur.attachments.collected, (el, a) => drawRow(el, {
+              key: "attachment:" + a.key, title: _.base(a.path), people: [], svc,
+              mark: c => tag(c, t("Attachment"), "gray", "paperclip"),
+              meta: [a.path, t("Used only by {names}", { names: a.users.map(_.stem).join(t(", ")) })],
+              end: c => seg(c, attC, attV(a), _.base(a.path), "attachment:" + a.key, v => setOne("attachment:" + a.key, v)),
+            }), { more: fit, header: grpHead(cat, cur.attachments.collected, true) });
+            continue;
+          }
+          if (cat === "notifications") {
+            noteGrp(cat, cur.followers.filter(e => e.kind === "todo" || e.kind === "reminder").length, "To-dos and reminders end with their items; a kept item keeps them.");
+          }
+          const ls = byC.get(cat) || [];
+          drawGroup(m, body, cat, ls, (el, i) => drawRow(el, {
+            key: i.key, title: i.title || i.id, people: ppl(i), svc, mark: c => markOf(c, i),
+            meta: [reasonText(i), i.source && i.reason !== "home" ? _.stem(i.source) : "", Object.entries(i.dependents || {}).map(([k, n]) => `${n} ${k}`).join(" \u00b7 ")],
+            end: c => {
+              const opts = choicesFor(action, i);
+              if (i.fixed || opts.length < 2) {
+                const lbl = i.locked ? t("Kept") : i.reason === "home" ? t("Goes with the document") : t(CH[i.choice]?.[0] || "Archive");
+                tag(c, lbl, i.locked ? "gray" : "blue", undefined, { title: reasonText(i) });
+              } else seg(c, opts, i.kept && !ch.has(i.key) ? "keep" : pick(i), i.title || i.id, i.key, v => setOne(i.key, v));
+            },
+          }), { more: fit, header: grpHead(cat, ls, false) });
+        }
+        drawGroup(m, body, "shared", cur.shared, (el, i) => drawRow(el, {
+          key: i.key, title: i.title || i.id, people: ppl(i), svc, mark: c => markOf(c, { ...i, status: i.status || "" }),
+          end: c => tag(c, t("{before} \u2192 {after} documents", { before: i.before, after: i.after }), "gray", "link"),
+          meta: [t(del ? "Its link to this document shows Deleted" : "Its link to this document shows Archive")],
+        }), { more: fit });
+        drawGroup(m, body, "links", cur.links, (el, l) => drawRow(el, {
+          title: _.stem(l.from), people: [], svc, mark: c => tag(c, t("Note"), "gray", "file-text"),
+          end: c => tag(c, t(del ? "Deleted" : "Archive"), del ? "red" : "gray"),
+          meta: [t("links {name}", { name: _.stem(l.to) })],
+        }), { open: false, more: fit });
+        noteGrp("background", cur.followers.filter(e => e.category === "background").length, "History, logs and diagnostics keep their retention; nothing in them is deleted.");
+        fit();
+        if (fk) {
+          const h = m.contentEl.querySelector(fk.group ? `[data-group="${esc(fk.group)}"]` : `[data-key="${esc(fk.key)}"]`);
+          (h?.querySelector?.(fid ? `[data-id="${esc(fid)}"]` : "button") || h?.querySelector?.("button"))?.focus?.({ preventScroll: true });
+        }
+      };
+      draw();
+    },
+  });
+}
+
+function openRestoreDialog(svc, { path, plan }) {
+  const ops = svc.operations().filter(o => (plan?.operations || []).includes(o.id)), moves = _.A(plan?.moves);
+  const raw = Array.isArray(plan?.items) ? plan.items : ops.flatMap(o => o.items.filter(i => i.choice === "archive" || i.choice === "delete"));
+  const atts = Array.isArray(plan?.attachments) ? plan.attachments : ops.flatMap(o => o.attachments.filter(a => a.done && a.choice === "archive" && a.to));
+  const byK = new Map(), seen = new Set();
+  for (const i of raw) {
+    const k = i.kind + ":" + i.id;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    const r = _.safe(() => (["task", "decision", "comment"].includes(i.kind) ? svc.plugin.api?.get?.(i.kind, i.id) : svc.plugin.workspaceService?.get?.(i.id)), null);
+    const v = r?.values || {};
+    _.push(byK, i.kind, {
+      kind: i.kind, id: i.id, title: _.cut(i.kind === "comment" ? v.text : v.title) || t(CAT[KCAT[i.kind]]?.[0] || "Item"),
+      status: i.kind === "task" ? v.status || "todo" : v.status || (i.kind === "comment" ? (v.resolved ? "resolved" : "open") : ""), owner: v.owner || "",
+    });
+  }
+  const backMeta = (to, fr) => [t("Back to {path}", { path: to }), t("now in {path}", { path: fr })];
+  return openShell(svc.app, t("Restore {name}", { name: _.stem(path) || _.base(path) || path }), false, {
+    dialog: "restore",
+    okOpts: { label: t("Restore {count} page(s) with what went with them", { count: moves.length }), icon: "archive-restore", variant: "primary" },
+    onConfirm: (m, fin) => { fin(true); m.close(); },
+    render: (m, head, body) => {
+      const [, ln] = mkHero(head), ro = { cols: "auto minmax(0, 1fr)" };
+      tag(ln, t("{count} page(s) come back", { count: moves.length }), "green", "archive-restore");
+      for (const [k, l] of byK) {
+        const [tx, ic] = CAT[KCAT[k]] || [k, "circle"];
+        tag(ln, `${l.length} ${t(tx)}`, "gray", ic);
+      }
+      if (atts.length) tag(ln, t("{count} attachment(s)", { count: atts.length }), "gray", "paperclip");
+      drawGroup(m, body, "pages", moves, (el, x) => drawRow(el, {
+        title: _.stem(x.to) || _.base(x.to), mark: n => tag(n, t("Page"), "green", "file-text"), meta: backMeta(x.to, x.from),
+      }), ro);
+      for (const cat of CATEGORIES) {
+        const k = Object.keys(KCAT).find(x => KCAT[x] === cat), l = k ? byK.get(k) : null;
+        if (l) drawGroup(m, body, cat, l, (el, i) => drawRow(el, {
+          title: i.title, mark: n => markOf(n, { ...i, category: cat }),
+          meta: [i.owner ? "@" + i.owner : "", t("Comes back with its page")],
+        }), ro);
+      }
+      drawGroup(m, body, "attachments", atts, (el, a) => drawRow(el, {
+        title: _.base(a.path), mark: n => tag(n, t("Attachment"), "gray", "paperclip"), meta: backMeta(a.path, a.to),
+      }), ro);
+    },
+  });
+}
+
+module.exports = { openImpactDialog, openRestoreDialog };
+
+},
+"orbit-collab-core/reference-providers.js": (module, exports) => {
+"use strict";
+
+const { isReviewDecision } = __orbitUse("orbit-core/collab/core-constants.js");
+const { todayIso } = __orbitUse("orbit-core/runtime/dates.js");
+
+const F = Object.freeze;
+const S = s => s.split(" ");
+const CATEGORIES = F(S("tasks chain decisions reviews comments mentions notifications reminders attachments background"));
+const DSTATES = S("live archived deleted missing");
+const RSTATES = S("active archived hidden");
+const CHOICES = S("keep archive delete");
+const FOLLOWS = S("rename archive restore delete");
+const WR = ["person", "derived"];
+const KIND = /^[a-z][a-z-]{0,31}$/;
+const ISO0 = /^\d{4}-\d{2}-\d{2}T/;
+
+const T = v => (typeof v === "string" ? v : "");
+const O = v => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+const A = v => (Array.isArray(v) ? v : []);
+const nfc = p => (typeof p === "string" ? p.normalize("NFC") : "");
+const low = v => String(v).toLowerCase();
+const norm = p => nfc(String(p)).toLowerCase();
+const base = p => T(p).split("/").at(-1) || "";
+const dir = p => { const i = T(p).lastIndexOf("/"); return i < 0 ? "" : p.slice(0, i); };
+const stem = p => base(p).replace(/\.md$/i, "");
+const sub = (p, f) => p === f || p.startsWith(f + "/");
+const err = e => String(e?.message || e || "Error");
+const isMd = p => /\.md$/i.test(p);
+const isDir = f => Array.isArray(f?.children);
+const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+const iso = (a, b) => {
+  const x = String(a || ""), y = String(b || "");
+  if (ISO0.test(x) && ISO0.test(y)) { const d = Date.parse(x) - Date.parse(y); if (Number.isFinite(d)) return d; }
+  return cmp(x, y);
+};
+const byIso = (a, b) => iso(a.at, b.at) || cmp(a.id, b.id);
+const safe = (fn, d) => { try { return fn() ?? d; } catch { return d; } };
+const push = (m, k, v) => { const l = m.get(k); l ? l.push(v) : m.set(k, [v]); };
+const add = (m, k, v) => { const s = m.get(k); s ? s.add(v) : m.set(k, new Set([v])); };
+const cut = (v, m = 80) => {
+  const s = T(v).replace(/!?\[\[([^\]|]*)\|?([^\]]*)\]\]/g, (_, a, b) => b || a).replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[`*_~>#]+/g, "").replace(/\s+/g, " ").trim();
+  return s.length > m ? s.slice(0, m - 1) + "\u2026" : s;
+};
+const keyOf = (k, id) => k + ":" + id;
+const pathKey = nfc;
+const ref = v => (typeof v === "string" ? v : v?.kind && v.id ? keyOf(v.kind, v.id) : "");
+const uniq = (l, fn) => [...new Set(A(l).map(fn).filter(Boolean))];
+const pointersOf = n => (n.home?.subject ? [n.home.key, ...n.refs] : n.refs);
+const attUsers = (g, k, live) => [...(g.usersOf.get(k) || [])].filter(live).length;
+const allow = (n, c) => (c === "keep" ? n.may.keep || n.may.rescue : c === "delete" ? n.may.delete : n.may.archive);
+
+function buildGraph({ documents = [], records = [], links = [], uses = [] } = {}) {
+  const docs = new Map(), nodes = new Map();
+  for (const d of documents) {
+    const k = pathKey(d?.path);
+    if (k) docs.set(k, { key: k, path: d.path, state: DSTATES.includes(d.state) ? d.state : "missing", attachment: d.attachment === true, managed: d.managed === true });
+  }
+  for (const r of records) {
+    if (nodes.size >= 5e5 || !r || !T(r.kind) || !T(r.id)) continue;
+    const key = keyOf(r.kind, r.id);
+    if (nodes.has(key)) continue;
+    const hp = pathKey(r.home?.path), home = hp ? { key: hp, path: r.home.path, subject: r.home.subject !== false } : null, of = ref(r.of);
+    nodes.set(key, {
+      key, kind: r.kind, id: r.id, category: CATEGORIES.includes(r.category) ? r.category : "background", title: T(r.title), owner: T(r.owner),
+      people: uniq(r.people, T), state: RSTATES.includes(r.state) ? r.state : "active", status: T(r.status), written: WR.includes(r.written) ? r.written : "person",
+      home, refs: uniq(r.refs, pathKey).filter(x => !home?.subject || x !== home.key), chain: uniq(r.chain, ref).filter(x => x !== key),
+      of: of && of !== key ? of : "", pinned: r.pinned === true,
+      may: { keep: r.may?.keep !== false, archive: r.may?.archive !== false, delete: r.may?.delete === true, rescue: r.may?.rescue === true },
+      incharge: T(r.incharge), detail: O(r.detail) ? { ...r.detail } : null,
+    });
+  }
+  const downstream = new Map(), upstream = new Map(), dependents = new Map();
+  const linksIn = new Map(), usersOf = new Map(), usesOf = new Map();
+  for (const n of nodes.values()) {
+    for (const x of n.chain) { add(downstream, n.key, x); add(upstream, x, n.key); }
+    if (n.of) add(dependents, n.of, n.key);
+  }
+  for (const e of links) {
+    const a = pathKey(e?.from), b = pathKey(e?.to);
+    if (a && b && a !== b) add(linksIn, b, a);
+  }
+  for (const e of uses) {
+    const a = pathKey(e?.from), b = pathKey(e?.to);
+    if (a && b && a !== b) { add(usersOf, b, a); add(usesOf, a, b); }
+  }
+  return { docs, nodes, downstream, upstream, dependents, linksIn, usersOf, usesOf };
+}
+
+function evaluate(g, { removed = new Set(), pins = new Set(), archived = new Set() } = {}) {
+  const docLive = k => !removed.has(k) && g.docs.get(k)?.state === "live";
+  const live = new Map(), dead = new Map(), free = new Set();
+  const nbrs = k => [...(g.downstream.get(k) || []), ...(g.upstream.get(k) || [])].filter(x => g.nodes.has(x) && !g.nodes.get(x).of);
+  for (const n of g.nodes.values()) {
+    const ps = pointersOf(n);
+    if (n.state !== "active" || archived.has(n.key)) dead.set(n.key, "inactive");
+    else if (n.home && !docLive(n.home.key)) dead.set(n.key, "home");
+    else if (n.of) continue;
+    else if (n.pinned || pins.has(n.key)) live.set(n.key, "pinned");
+    else if (ps.length) { const ok = ps.some(docLive); (ok ? live : dead).set(n.key, ok ? "document" : "documents"); }
+    else if (!nbrs(n.key).length) live.set(n.key, "independent");
+    else free.add(n.key);
+  }
+  const done = new Set();
+  for (const s of free) if (!done.has(s)) {
+    const fam = [], anc = new Set(), q = [s];
+    done.add(s);
+    while (q.length) {
+      const k = q.pop();
+      fam.push(k);
+      for (const x of nbrs(k)) {
+        if (free.has(x)) { if (!done.has(x)) { done.add(x); q.push(x); } }
+        else anc.add(x);
+      }
+    }
+    const r = !anc.size ? "independent" : [...anc].some(k => live.has(k)) ? "downstream" : "";
+    for (const k of fam) (r ? live : dead).set(k, r || "chain");
+  }
+  const q = [...g.nodes.values()].filter(n => !n.of).map(n => n.key), seen = new Set();
+  for (let i = 0; i < q.length; i++) for (const c of g.dependents.get(q[i]) || []) {
+    if (seen.has(c)) continue;
+    seen.add(c);
+    q.push(c);
+    if (!dead.has(c)) (live.has(q[i]) ? live : dead).set(c, "owner");
+  }
+  for (const n of g.nodes.values()) if (!live.has(n.key) && !dead.has(n.key)) dead.set(n.key, "owner");
+  return { live, dead, docLive, livePointers: n => pointersOf(n).filter(docLive).length };
+}
+
+function plan(g, { action = "archive", paths = [], choices = new Map(), facts = {} } = {}) {
+  const rem = new Set();
+  for (const t of uniq(paths, pathKey)) {
+    if (g.docs.has(t)) rem.add(t);
+    else for (const k of g.docs.keys()) if (sub(k, t)) rem.add(k);
+  }
+  const exp = choices instanceof Map ? choices : new Map(Object.entries(choices || {}));
+  const p0 = new Set(facts.kept || []), a0 = new Set(facts.archived || []);
+  const bef = evaluate(g, { pins: p0, archived: a0 }), base = evaluate(g, { removed: rem, pins: p0, archived: a0 });
+  const lost = new Set([...bef.live.keys()].filter(k => !base.live.has(k))), pins = new Set(p0), arch = new Set(a0);
+  for (const k of lost) {
+    const n = g.nodes.get(k), r = base.dead.get(k) || "owner", v = exp.get(k);
+    if (r === "owner" || (r === "home" && !n.may.rescue)) continue;
+    if ((v === "archive" || v === "delete") && allow(n, v)) arch.add(k);
+    else if (!n.may.archive || (v === "keep" && n.may.keep)) pins.add(k);
+  }
+  const aft = evaluate(g, { removed: rem, pins, archived: arch }), dp = r => g.docs.get(r)?.path || r;
+  const items = [], shared = [], links = [], attachments = { collected: [], shared: [] };
+  for (const k of lost) {
+    const n = g.nodes.get(k), r = base.dead.get(k) || "owner", locked = !n.may.archive && r !== "home" && r !== "owner";
+    const v = exp.get(k), kept = aft.live.has(k);
+    const choice = r === "owner" ? (kept ? "keep" : "archive")
+      : r === "home" && !n.may.rescue ? "archive" : CHOICES.includes(v) && allow(n, v) ? v : kept || !n.may.archive ? "keep" : "archive";
+    const pick = r === "owner" ? false : r === "home" ? n.may.rescue : n.may.keep || n.may.delete;
+    const via = r === "chain" || r === "documents" ? [...new Set([...(g.downstream.get(k) || []), ...(g.upstream.get(k) || [])].filter(x => lost.has(x)))] : [];
+    items.push({
+      key: k, kind: n.kind, id: n.id, category: r === "chain" ? "chain" : n.category, reason: r, of: n.of,
+      before: bef.livePointers(n), after: base.livePointers(n), via, documents: pointersOf(n).filter(x => rem.has(x)).map(dp),
+      choice, kept, fixed: locked || !pick, locked, incharge: locked ? n.incharge || n.owner : "",
+    });
+  }
+  for (const k of bef.live.keys()) if (!lost.has(k)) {
+    const n = g.nodes.get(k), h = pointersOf(n).filter(x => rem.has(x) && bef.docLive(x));
+    if (h.length && base.livePointers(n)) shared.push({ key: k, kind: n.kind, id: n.id, category: n.category, before: bef.livePointers(n), after: base.livePointers(n), documents: h.map(dp) });
+  }
+  const tAtt = new Set();
+  for (const d of rem) {
+    for (const x of g.usesOf.get(d) || []) tAtt.add(x);
+    for (const f of g.linksIn.get(d) || []) if (!rem.has(f) && bef.docLive(f)) links.push({ from: dp(f), to: dp(d) });
+  }
+  for (const k of tAtt) {
+    const n = g.docs.get(k);
+    if (!n || n.state !== "live" || rem.has(k)) continue;
+    const ub = attUsers(g, k, bef.docLive), ua = attUsers(g, k, base.docLive);
+    if (!ub) continue;
+    const users = [...(g.usersOf.get(k) || [])].filter(u => rem.has(u)).map(dp);
+    if (ua) attachments.shared.push({ key: k, path: n.path, before: ub, after: ua, users });
+    else {
+      const v = exp.get("attachment:" + k);
+      attachments.collected.push({ key: k, path: n.path, before: ub, after: 0, users, choice: v === "keep" || v === "archive" || (v === "delete" && action === "delete") ? v : "archive" });
+    }
+  }
+  const counts = Object.fromEntries(CATEGORIES.map(c => [c, { items: 0, keep: 0, archive: 0, delete: 0 }]));
+  for (const i of items) if (!i.of) { counts[i.category].items++; counts[i.category][i.choice]++; }
+  for (const a of attachments.collected) { counts.attachments.items++; counts.attachments[a.choice]++; }
+  return {
+    action, documents: [...rem].map(k => g.docs.get(k)).filter(Boolean).map(({ path, state }) => ({ path, state })),
+    items, shared, attachments, links, counts, affected: items.length > 0 || attachments.collected.length > 0,
+  };
+}
+
+function scc(g, keys) {
+  const idx = new Map(), lo = new Map(), st = [], on = new Set(), out = [];
+  let c = 0;
+  const pushN = (wk, v) => {
+    idx.set(v, c);
+    lo.set(v, c++);
+    st.push(v);
+    on.add(v);
+    wk.push([v, [...(g.downstream.get(v) || [])].filter(x => keys.has(x)), 0]);
+  };
+  for (const r of keys) if (!idx.has(r)) {
+    const wk = [];
+    pushN(wk, r);
+    while (wk.length) {
+      const fr = wk.at(-1), nd = fr[0];
+      if (fr[2] < fr[1].length) {
+        const ch = fr[1][fr[2]++];
+        if (!idx.has(ch)) pushN(wk, ch);
+        else if (on.has(ch)) lo.set(nd, Math.min(lo.get(nd), idx.get(ch)));
+        continue;
+      }
+      wk.pop();
+      if (wk.length) lo.set(wk.at(-1)[0], Math.min(lo.get(wk.at(-1)[0]), lo.get(nd)));
+      if (lo.get(nd) === idx.get(nd)) {
+        const comp = [];
+        for (let it; (it = st.pop()) !== undefined;) { on.delete(it); comp.push(it); if (it === nd) break; }
+        if (comp.length > 1 || g.downstream.get(nd)?.has(nd)) out.push(comp.sort());
+      }
+    }
+  }
   return out;
 }
 
-function stateMark(parent, item) {
-  if (item.kind === "task") {
-    const status = TASK_STATUS[item.status] ? item.status : "todo";
-    return kit.statusIcon(parent, status, { label: t(TASK_STATUS[status]) });
-  }
-  const states = RECORD_STATE[item.kind];
-  const [text, tone] = states?.[item.status] || states?.[""] || [CATEGORY_TEXT[item.category] || item.kind, "gray"];
-  return chip(parent, { text: t(text), tone, size: "s" });
-}
-
-function metaLine(parent, parts) {
-  const line = kit.el(parent, "div", "orbit-ui-meta");
-  for (const part of parts) if (part) kit.el(line, "span", "", part);
-  return line;
-}
-
-class ImpactModal extends Modal {
-  constructor(app, { title, onOpen, onClose }) {
-    super(app);
-    this.heading = title; this.opened = onOpen; this.closedBy = onClose; this.ends = [];
-  }
-  onOpen() {
-    this.modalEl.addClass("orbit-ui-modal", "orbit-identity-dialog", "orbit-lifecycle-dialog", "mod-wide");
-    this.titleEl.setText(this.heading);
-    if (!this.titleEl.id) this.titleEl.id = "orbit-lifecycle-title-" + Math.random().toString(36).slice(2, 10);
-    this.modalEl.setAttribute("role", "dialog");
-    this.modalEl.setAttribute("aria-modal", "true");
-    this.modalEl.setAttribute("aria-labelledby", this.titleEl.id);
-    this.opened(this);
-  }
-  onClose() {
-    for (const end of this.ends.splice(0)) end.disconnect();
-    this.contentEl.empty();
-    this.closedBy(this);
-  }
-}
-
-function openImpactDialog(service, { action, paths, impact, to = "", mode = "impact" }) {
-  const settling = mode === "settle";
-  const app = service.app;
-  const choices = new Map();
-  for (const item of impact.items) if (!item.fixed) choices.set(item.key, item.choice);
-  for (const entry of impact.attachments.collected) choices.set("attachment:" + entry.key, entry.choice);
-  let current = impact, timer = null, replanning = null, settled = false, modal = null, parts = null;
-  return new Promise(resolve => {
-    const finish = value => { if (settled) return; settled = true; clearTimeout(timer); resolve(value); };
-    const subject = paths.length === 1 ? titleOf(paths[0]) : t("{count} documents", { count: current.documents.length });
-    if (settling && !current.items.length && !current.documents.length) { finish(null); return; }
-    const choiceOf = item => item.fixed ? (item.locked ? "keep" : "archive") : choices.get(item.key) || item.choice;
-    const attachmentChoiceOf = entry => choices.get("attachment:" + entry.key) || entry.choice;
-    const replan = () => {
-      clearTimeout(timer);
-      timer = setTimeout(() => {
-        const next = settling ? service.settleImpact(new Map(choices)) : service.impact({ action, paths, choices: new Map(choices) });
-        replanning = next.then(value => { current = value; draw(); }).catch(() => {}).finally(() => { replanning = null; });
-      }, REPLAN_DELAY_MS);
-    };
-    const setChoice = (key, value) => { choices.set(key, value); replan(); };
-    const setAll = (list, value, isAttachment) => {
-      for (const entry of list) {
-        if (isAttachment) { if (value !== "delete" || action === "delete") choices.set("attachment:" + entry.key, value); continue; }
-        if (!entry.fixed && choicesFor(action, entry).includes(value)) choices.set(entry.key, value);
-      }
-      draw(); replan();
-    };
-    const windowedRows = (body, list, drawRow) => {
-      const rowsEl = kit.rows(body, { cols: ROW_COLUMNS, long: list.length > 30 });
-      let drawn = 0;
-      const end = sentinel(body, { root: modal.contentEl, more: () => { const next = nextCount(drawn, list.length); for (; drawn < next; drawn++) drawRow(rowsEl, list[drawn]); end.update(list.length - drawn); fit(); }, label: left => t("Show {count} more", { count: left }) });
-      const first = nextCount(0, list.length);
-      for (; drawn < first; drawn++) drawRow(rowsEl, list[drawn]);
-      end.update(list.length - drawn);
-      modal.ends.push(end);
-    };
-    const peopleCell = (row, logins) => {
-      const people = kit.cell(row, "mod-chips");
-      people.dataset.cell = "people";
-      for (const login of logins.slice(0, 3)) {
-        try { service.plugin.api?.renderPerson?.(people, login, { size: "s" }); } catch { kit.el(people, "span", "", "@" + login); }
-      }
-      if (logins.length > 3) kit.el(people, "span", "orbit-ui-meta", "+" + (logins.length - 3));
-      return people;
-    };
-    const choiceControl = (cell, options, value, label, key, onChange) => {
-      const control = kit.segmented(cell, { options: options.map(id => ({ id, label: t(CHOICE_TEXT[id]) })), value, label, onChange });
-      control.el.dataset.field = "choice";
-      control.el.dataset.key = key;
-      return control;
-    };
-    const itemRow = (rowsEl, item) => {
-      const row = kit.row(rowsEl);
-      row.dataset.key = item.key;
-      stateMark(kit.cell(row, "mod-icon"), item);
-      kit.cell(row, "mod-title", item.title || item.id);
-      peopleCell(row, item.people?.length ? item.people : item.owner ? [item.owner] : []);
-      const actions = kit.cell(row, "mod-chips mod-end");
-      actions.dataset.cell = "choice";
-      metaLine(kit.cell(row, "mod-detail"), [reasonText(item), item.source && item.reason !== "home" ? titleOf(item.source) : "", dependentsText(item.dependents)]);
-      const options = choicesFor(action, item);
-      if (item.fixed || options.length < 2) {
-        chip(actions, { text: item.locked ? t("Kept") : item.reason === "home" ? t("Goes with the document") : t(CHOICE_TEXT[item.choice] || "Archive"), tone: item.locked ? "gray" : "blue", size: "s", title: reasonText(item) });
-        return;
-      }
-      const value = item.kept && !choices.has(item.key) ? "keep" : choiceOf(item);
-      choiceControl(actions, options, value, t("Choice for {title}", { title: item.title || item.id }), item.key, next => setChoice(item.key, next));
-    };
-    const attachmentRow = (rowsEl, entry) => {
-      const row = kit.row(rowsEl);
-      row.dataset.key = "attachment:" + entry.key;
-      chip(kit.cell(row, "mod-icon"), { text: t("Attachment"), tone: "gray", size: "s", icon: "paperclip" });
-      kit.cell(row, "mod-title", nameOf(entry.path));
-      kit.cell(row, "mod-chips").dataset.cell = "people";
-      const choiceCell = kit.cell(row, "mod-chips mod-end");
-      choiceCell.dataset.cell = "choice";
-      metaLine(kit.cell(row, "mod-detail"), [entry.path, t("Used only by {names}", { names: entry.users.map(titleOf).join(t(", ")) })]);
-      const options = action === "delete" ? ["keep", "archive", "delete"] : ["keep", "archive"];
-      choiceControl(choiceCell, options, attachmentChoiceOf(entry), t("Choice for {title}", { title: nameOf(entry.path) }), "attachment:" + entry.key, next => setChoice("attachment:" + entry.key, next));
-    };
-    const groupWith = (body, key, title, list, { isAttachment = false, open = true, count = list.length } = {}) => {
-      const group = kit.group(body, { key, title, icon: CATEGORY_ICON[key] || "circle", count, open });
-      group.el.classList.add("mod-sticky", "orbit-identity-lifecycle-group");
-      const choosable = isAttachment ? list : list.filter(item => !item.fixed && choicesFor(action, item).length > 1);
-      if (!choosable.length) return group;
-      const offered = isAttachment ? (action === "delete" ? ["keep", "archive", "delete"] : ["keep", "archive"])
-        : ["keep", "archive", "delete"].filter(value => choosable.some(item => choicesFor(action, item).includes(value)));
-      const values = new Set(choosable.map(item => isAttachment ? attachmentChoiceOf(item) : choiceOf(item)));
-      kit.el(group.header, "span", "orbit-identity-lifecycle-scope", t("Whole group")).setAttribute("aria-hidden", "true");
-      const control = kit.segmented(group.header, { quiet: true, options: offered.map(id => ({ id, label: t(CHOICE_TEXT[id]) })), value: values.size === 1 ? [...values][0] : undefined,
-        label: t("Choice for every item in {group}", { group: title }), onChange: value => setAll(choosable, value, isAttachment) });
-      control.el.dataset.field = "group-choice";
-      control.el.dataset.group = key;
-      return group;
-    };
-    const counts = () => {
-      const items = { keep: 0, archive: 0, delete: 0 }, files = { keep: 0, archive: 0, delete: 0 };
-      for (const item of current.items) items[choiceOf(item)]++;
-      for (const entry of current.attachments.collected) files[attachmentChoiceOf(entry)]++;
-      return { items, files };
-    };
-    const summary = (parent) => {
-      const { items, files } = counts();
-      const box = parent.createDiv({ cls: "orbit-ui-modal-hero" });
-      box.dataset.section = "summary";
-      box.setAttribute("aria-live", "polite");
-      const line = kit.el(box, "div", "orbit-ui-meta");
-      const add = (text, tone, icon, field, title = "") => { const element = chip(line, { text, tone, icon, size: "s", ...(title ? { title } : {}) }); element.dataset.summary = field; return element; };
-      if (settling) add(t("Nothing moves"), "gray", "info", "documents");
-      else add(action === "delete" ? t("Delete {count} document(s)", { count: current.documents.length }) : t("Archive {count} document(s)", { count: current.documents.length }), action === "delete" ? "red" : "blue", action === "delete" ? "trash-2" : "archive", "documents");
-      for (const value of ["keep", "archive", "delete"]) if (items[value]) add(t(value === "keep" ? "Keep {count}" : value === "archive" ? "Archive {count}" : "Delete {count}", { count: items[value] }), CHOICE_LOOK[value][1], CHOICE_LOOK[value][0], value);
-      if (current.shared.length) add(t("{count} stay linked elsewhere, each one document fewer", { count: current.shared.length }), "gray", "link", "shared");
-      if (current.links.length) add(action === "delete" ? t("{count} link(s) show Deleted", { count: current.links.length }) : t("{count} link(s) show Archive", { count: current.links.length }), action === "delete" ? "red" : "gray", "link-2", "links");
-      const attachments = current.attachments.collected.length;
-      if (attachments) add(t("Attachments: keep {keep} \u00b7 archive {archive} \u00b7 delete {delete}", files), "gray", "paperclip", "attachments");
-      add(t("Restorable"), "green", "rotate-ccw", "restore", action === "delete" ? t("To restore, bring the page back from Obsidian's trash (.trash) or the system trash, or with Git; Orbit then brings back what went with it.") : t("To restore, choose Restore with what went with it\u2026 in the archived page's menu, or run the command Restore this archived document; Orbit brings back what went with it."));
-      const details = box.createEl("details", { cls: "orbit-lifecycle-details" });
-      details.createEl("summary", { cls: "orbit-ui-field-help", text: t("What will happen, in detail") });
-      const detail = text => details.createDiv({ cls: "orbit-ui-field-help", text });
-      if (settling) detail(t("Nothing moves: these documents were already archived or deleted elsewhere."));
-      else detail(action === "delete" ? t("{count} document(s) go to the trash.", { count: current.documents.length }) : to ? t("{count} document(s) move to {path}.", { count: current.documents.length, path: to }) : t("{count} document(s) move into the archive.", { count: current.documents.length }));
-      detail(t("Items: keep {keep}, archive {archive}, delete {delete}.", items));
-      if (current.shared.length) detail(action === "delete" ? t("{count} item(s) stay linked to other documents; their link to this one shows Deleted.", { count: current.shared.length }) : t("{count} item(s) stay linked to other documents; their link to this one shows Archive.", { count: current.shared.length }));
-      if (attachments) detail(t("Attachments: keep {keep}, archive {archive}, delete {delete}.", files));
-      if (current.links.length) detail(action === "delete" ? t("{count} note(s) link here; their links show a Deleted chip.", { count: current.links.length }) : t("{count} note(s) link here; their links show an Archive chip.", { count: current.links.length }));
-      detail(action === "delete" ? t("To restore, bring the page back from Obsidian's trash (.trash) or the system trash, or with Git; Orbit then brings back what went with it.") : t("To restore, choose Restore with what went with it\u2026 in the archived page's menu, or run the command Restore this archived document; Orbit brings back what went with it."));
-      detail(t("History, logs and diagnostics keep their retention; nothing in them is deleted."));
-    };
-    function fit() {
-      const root = modal?.contentEl;
-      if (!root) return;
-      root.style.removeProperty("--orbit-lifecycle-people");
-      root.style.removeProperty("--orbit-lifecycle-choice");
-      const widest = selector => Math.ceil(Math.max(0, ...[...root.querySelectorAll(selector)].map(node => node.getBoundingClientRect().width)));
-      const people = widest('[data-cell="people"]'), choice = widest('[data-cell="choice"]');
-      if (people) root.style.setProperty("--orbit-lifecycle-people", people + "px");
-      if (choice) root.style.setProperty("--orbit-lifecycle-choice", choice + "px");
+function scan(g, { facts = {} } = {}) {
+  const st = evaluate(g, { pins: new Set(facts.kept || []), archived: new Set(facts.archived || []) }), out = [], cyc = new Set();
+  for (const n of g.nodes.values()) if (n.state === "active") {
+    const ps = pointersOf(n);
+    for (const r of n.home && !n.home.subject ? [...ps, n.home.key] : ps) {
+      const d = g.docs.get(r);
+      if (!d || d.state === "missing") out.push({ type: "dangling", key: n.key, kind: n.kind, id: n.id, path: d?.path || r, written: n.written });
     }
-    function draw() {
-      if (!parts) return;
-      const { head, body } = parts;
-      const active = modal.contentEl.ownerDocument.activeElement;
-      const focusKey = modal.contentEl.contains(active) ? active.closest?.("[data-key], [data-group]")?.dataset : null;
-      const focusId = active?.dataset?.id || "";
-      const open = parts.head.querySelector("details")?.open === true;
-      for (const end of modal.ends.splice(0)) end.disconnect();
-      head.empty(); body.empty();
-      summary(head);
-      if (open) head.querySelector("details").open = true;
-      const byCategory = new Map();
-      for (const item of current.items) {
-        const list = byCategory.get(item.category);
-        if (list) list.push(item); else byCategory.set(item.category, [item]);
-      }
-      for (const category of CATEGORY_ORDER) {
-        if (category === "attachments") {
-          if (!current.attachments.collected.length) continue;
-          const group = groupWith(body, "attachments", t(CATEGORY_TEXT.attachments), current.attachments.collected, { isAttachment: true });
-          windowedRows(group.body, current.attachments.collected, attachmentRow);
-          continue;
-        }
-        if (category === "notifications") {
-          const notices = current.followers.filter(entry => entry.kind === "todo" || entry.kind === "reminder");
-          if (notices.length) {
-            const group = groupWith(body, "notifications", t(CATEGORY_TEXT.notifications), [], { count: notices.length, open: false });
-            group.body.createEl("p", { cls: "orbit-ui-meta", text: t("To-dos and reminders end with their items; a kept item keeps them.") });
-          }
-        }
-        const list = byCategory.get(category);
-        if (!list?.length) continue;
-        const group = groupWith(body, category, t(CATEGORY_TEXT[category]), list);
-        windowedRows(group.body, list, itemRow);
-      }
-      if (current.shared.length) {
-        const group = groupWith(body, "shared", t("Still linked to other documents"), [], { count: current.shared.length });
-        windowedRows(group.body, current.shared, (rowsEl, item) => {
-          const row = kit.row(rowsEl);
-          row.dataset.key = item.key;
-          stateMark(kit.cell(row, "mod-icon"), { ...item, status: item.status || "" });
-          kit.cell(row, "mod-title", item.title || item.id);
-          peopleCell(row, item.people?.length ? item.people : item.owner ? [item.owner] : []);
-          const count = kit.cell(row, "mod-chips mod-end");
-          count.dataset.cell = "choice";
-          chip(count, { text: t("{before} \u2192 {after} documents", { before: item.before, after: item.after }), tone: "gray", size: "s", icon: "link" });
-          metaLine(kit.cell(row, "mod-detail"), [action === "delete" ? t("Its link to this document shows Deleted") : t("Its link to this document shows Archive")]);
-        });
-      }
-      if (current.links.length) {
-        const group = groupWith(body, "links", t("Links from other notes"), [], { count: current.links.length, open: false });
-        windowedRows(group.body, current.links, (rowsEl, link) => {
-          const row = kit.row(rowsEl);
-          chip(kit.cell(row, "mod-icon"), { text: t("Note"), tone: "gray", size: "s", icon: "file-text" });
-          kit.cell(row, "mod-title", titleOf(link.from));
-          kit.cell(row, "mod-chips").dataset.cell = "people";
-          const state = kit.cell(row, "mod-chips mod-end");
-          state.dataset.cell = "choice";
-          chip(state, action === "delete" ? { text: t("Deleted"), tone: "red", size: "s" } : { text: t("Archive"), tone: "gray", size: "s" });
-          metaLine(kit.cell(row, "mod-detail"), [t("links {name}", { name: titleOf(link.to) })]);
-        });
-      }
-      const backgroundCount = current.followers.filter(entry => entry.category === "background").length;
-      if (backgroundCount) {
-        const background = groupWith(body, "background", t(CATEGORY_TEXT.background), [], { count: backgroundCount, open: false });
-        background.body.createEl("p", { cls: "orbit-ui-meta", text: t("History, logs and diagnostics keep their retention; nothing in them is deleted.") });
-      }
-      fit();
-      if (focusKey) {
-        const selector = focusKey.group ? "[data-group=\"" + focusKey.group + "\"]" : "[data-key=\"" + focusKey.key + "\"]";
-        const holder = modal.contentEl.querySelector(selector);
-        const target = holder?.querySelector?.(focusId ? "[data-id=\"" + focusId + "\"]" : "button") || holder?.querySelector?.("button");
-        target?.focus?.({ preventScroll: true });
-      }
+    if (n.of && (!g.nodes.has(n.of) || (g.nodes.get(n.of).state !== "active" && n.written === "derived"))) {
+      out.push({ type: "orphan", key: n.key, kind: n.kind, id: n.id, owner: n.of, written: n.written });
     }
-    const primaryLabel = settling ? t("Apply") : action === "delete" ? t("Delete") : t("Archive");
-    modal = new ImpactModal(app, {
-      title: settling ? t("Items whose documents are gone") : action === "delete" ? t("Delete {name}", { name: subject }) : t("Archive {name}", { name: subject }),
-      onClose: () => finish(null),
-      onOpen: shell => {
-        const content = shell.contentEl;
-        const head = content.createDiv({ cls: "orbit-lifecycle-head" });
-        const body = content.createDiv({ cls: "orbit-lifecycle-body" });
-        const footer = content.createDiv({ cls: "orbit-ui-modal-footer" });
-        const add = (value, label, icon) => {
-          const button = kit.button(footer, { label, icon, variant: "quiet" });
-          button.dataset.action = "all-" + value;
-          button.addEventListener("click", () => {
-            for (const item of current.items) if (!item.fixed && choicesFor(action, item).includes(value)) choices.set(item.key, value);
-            for (const entry of current.attachments.collected) if (value !== "delete" || action === "delete") choices.set("attachment:" + entry.key, value);
-            draw(); replan();
-          });
-        };
-        add("keep", t("Keep all"), "shield-check");
-        add("archive", t("Archive all"), "archive");
-        if (action === "delete") add("delete", t("Delete all"), "trash-2");
-        footer.createDiv({ cls: "orbit-ui-spacer" });
-        const cancel = kit.button(footer, { label: t("Cancel"), variant: "quiet", onClick: () => shell.close() });
-        cancel.dataset.action = "cancel";
-        const primary = kit.button(footer, { label: primaryLabel, icon: action === "delete" ? "trash-2" : "archive", variant: action === "delete" ? "primary danger" : "primary" });
-        primary.dataset.action = "apply";
-        const confirm = async () => {
-          if (replanning) await replanning;
-          finish(Object.fromEntries(choices));
-          shell.close();
-        };
-        primary.addEventListener("click", () => { void confirm(); });
-        content.addEventListener("keydown", event => {
-          if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.isComposing) { event.preventDefault(); void confirm(); }
-        });
-        parts = { head, body };
-        draw();
-        void Promise.resolve().then(() => primary.focus());
-      },
-    });
-    modal.open();
-  });
+    for (const x of n.chain) if (!g.nodes.has(x)) out.push({ type: "dangling-record", key: n.key, kind: n.kind, id: n.id, target: x, written: n.written });
+    if (!n.of && !ps.length && n.chain.length && (!st.live.has(n.key) || st.live.get(n.key) === "independent")) cyc.add(n.key);
+  }
+  for (const keys of scc(g, cyc)) out.push({ type: "cycle", keys });
+  for (const [k, r] of st.dead) {
+    const n = g.nodes.get(k);
+    if (!n || n.state !== "active" || r === "inactive" || r === "owner" || r === "home") continue;
+    const ps = pointersOf(n);
+    if (!ps.length || !ps.every(x => !g.docs.has(x) || g.docs.get(x).state === "missing")) {
+      out.push({ type: "leak", key: k, kind: n.kind, id: n.id, reason: r, written: n.written, owner: n.owner || n.incharge });
+    }
+  }
+  for (const d of g.docs.values()) if (d.attachment && d.state === "live" && !d.managed && !attUsers(g, d.key, st.docLive)) {
+    out.push({ type: "orphan-attachment", path: d.path, users: [...(g.usersOf.get(d.key) || [])].map(u => g.docs.get(u)?.path || u) });
+  }
+  return out;
 }
 
-const KIND_COUNT = Object.freeze({ task: "{count} task(s)", decision: "{count} decision(s)", comment: "{count} comment thread(s)", mention: "{count} mention(s)", review: "{count} review(s)" });
-const KIND_CATEGORY = Object.freeze({ task: "tasks", decision: "decisions", comment: "comments", mention: "mentions", review: "reviews" });
-const plainExcerpt = (value, max = 80) => {
-  const plain = String(value || "").replace(/!?\[\[([^\]|]*)\|?([^\]]*)\]\]/g, (_, target, label) => label || target).replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[`*_~>#]+/g, "").replace(/\s+/g, " ").trim();
-  return plain.length > max ? plain.slice(0, max - 1) + "\u2026" : plain;
+const done = s => s === "done" || s === "canceled";
+const fol = (c, p) => (typeof p === "string" && p ? safe(() => c.resolve?.(p) || p, p) : "");
+const nat = c => A(c.native).filter(r => r && typeof r.id === "string");
+const nk = r => (r.nativeKind === "mention" || r.nativeKind === "request" ? "mention" : "task");
+const J = (c, k) => A(c.journal?.[k]);
+const canOwn = (c, own) => c.admin === true || (Boolean(T(c.actor)) && own === T(c.actor));
+const actNat = c => nat(c).filter(r => r.values?.archived !== true && !done(r.values?.status));
+const openDec = c => J(c, "decision").filter(r => !r.archived && r.values?.status === "open");
+const NK = { keep: false }, FL = ["follows", "follows", "follows", "follows"];
+const def = (kind, category, written, fn, f = FL) => ({
+  kind, category, written,
+  follows: { rename: f[0], archive: f[1], restore: f[2], delete: f[3] },
+  list: c => (fn(c) || []).map(r => ({ kind, category, written, ...r })),
+});
+
+function validProvider(p) {
+  if (!O(p)) throw new TypeError("provider");
+  for (const k of S("kind category written follows list")) if (!(k in p)) throw new TypeError(k);
+  if (typeof p.kind !== "string" || !KIND.test(p.kind) || typeof p.list !== "function") throw new TypeError("provider");
+  for (const k of FOLLOWS) if (typeof p.follows?.[k] !== "string" || !p.follows[k]) throw new TypeError(`${p.kind} follows a ${k}`);
+  return F({ ...p, follows: F({ ...p.follows }) });
+}
+
+function createRegistry(init = []) {
+  const m = new Map();
+  const reg = {
+    register(p) {
+      const v = validProvider(p);
+      if (m.has(v.kind)) throw new Error(v.kind + " exists already");
+      m.set(v.kind, v);
+      return () => { if (m.get(v.kind) === v) m.delete(v.kind); };
+    },
+    get: k => m.get(k) || null,
+    kinds: () => [...m.keys()],
+    declarations: () => [...m.values()].map(({ kind, category, written, follows }) => ({ kind, category, written, follows })),
+    records(c) {
+      const o = [];
+      for (const p of m.values()) try { o.push(...(p.list(c) || [])); } catch (e) { c?.onProviderError?.(p.kind, e); }
+      return o;
+    },
+  };
+  init.forEach(p => reg.register(p));
+  return reg;
+}
+
+function builtInProviders() {
+  const K = keyOf, ks = (k, xs) => A(xs).map(x => K(k, x));
+  return [
+    def("task", "tasks", "person", c => {
+      const all = nat(c), recs = all.filter(r => r.nativeKind === "task" || (!r.nativeKind && r.kind === "task"));
+      const seen = new Set(recs.map(r => r.id));
+      const dbs = A(c.tasksDb).filter(r => r && typeof r.id === "string" && !seen.has(r.id));
+      dbs.forEach(r => seen.add(r.id));
+      const jt = J(c, "task").filter(r => r && !seen.has(r.id)), kids = new Map();
+      for (const r of [...all, ...dbs, ...jt]) { const p = T(r.parentId || r.values?.parentId); if (p) push(kids, p, r.id); }
+      return [...recs, ...dbs, ...jt].map(r => {
+        const v = r.values || {}, src = T(r.source?.path), isN = Boolean(src), nt = isN && c.taskNotePath?.(src) === true;
+        return {
+          id: r.id, title: v.title, owner: v.owner, people: A(r.assignees).length ? r.assignees : v.assignee ? [v.assignee] : [],
+          state: v.archived === true ? "archived" : "active", status: v.status,
+          home: isN ? { path: src, subject: c.personalTaskPath?.(src) !== true && !nt } : null,
+          refs: [...A(v.links), ...(v.note && v.note !== src ? [v.note] : [])].map(l => fol(c, l)),
+          chain: [
+            ...ks("task", kids.get(r.id)), ...ks("task", v.related), ...ks("task", v.blockedBy),
+            ...(v.decisionId ? [K("decision", v.decisionId)] : []), ...ks("mention", v.mentions),
+          ],
+          may: { archive: !isN || safe(() => (c.canEdit ? c.canEdit(src) !== false : true), false) },
+          incharge: T(v.assignee) || T(v.owner),
+          detail: { step: isN && !nt ? "fact" : "field" },
+        };
+      });
+    }, ["moves", "fact/field", "revives", "archive"]),
+    def("mention", "mentions", "person", c => nat(c).filter(r => nk(r) === "mention").map(r => ({
+      id: r.id, title: [...A(r.assignees).map(l => "@" + l), cut(r.values?.title)].join(" ").trim(),
+      owner: r.values?.owner, people: r.assignees, state: r.values?.archived === true ? "archived" : "active", status: r.values?.status,
+      home: { path: T(r.source?.path) }, may: { keep: false, rescue: !done(r.values?.status) && A(r.assignees).length > 0 },
+      detail: { line: Number.isInteger(r.source?.line) ? r.source.line : -1 },
+    })), ["moves", "promote", "restores", "archive"]),
+    def("decision", "decisions", "person", c => J(c, "decision").map(r => {
+      const v = r.values || {}, own = T(v.owner || r.owner), ok = canOwn(c, own);
+      const m = isReviewDecision(v) ? /\[\[([^\]|#]+)/.exec(T(v.rationale))?.[1]?.trim() : "", pg = m ? (isMd(m) ? m : m + ".md") : "";
+      return {
+        id: r.id, category: pg ? "reviews" : "decisions", title: v.title, owner: own, people: v.eligible,
+        state: r.archived ? "archived" : "active", status: v.status,
+        refs: [...(pg ? [pg] : []), ...A(v.links).filter(l => l?.kind === "page").map(l => l.target), ...A(c.decisionHomes?.(r.id))].map(x => fol(c, x)),
+        chain: [...(v.taskId ? [K("task", v.taskId)] : []), ...A(v.links).filter(l => l?.kind === "task" || l?.kind === "decision").map(l => K(l.kind, l.target))],
+        may: { archive: ok, delete: ok }, incharge: own,
+      };
+    }), ["moves", "flag", "unflag", "purge"]),
+    def("review", "reviews", "derived", c => A(c.reviews).filter(r => r && T(r.path)).map(r => ({
+      id: r.path, title: r.title, owner: r.requester, people: r.reviewers, status: r.state,
+      home: { path: r.path }, chain: r.decisionId ? [K("decision", r.decisionId)] : [], may: NK,
+    }))),
+    def("comment", "comments", "person", c => J(c, "comment").map(r => {
+      const v = r.values || {}, own = T(v.owner || r.owner), rt = !v.parentId, dr = rt && v.documentId === r.id;
+      const p = dr ? fol(c, T(v.anchor?.path)) : "", q = dr ? cut(v.anchor?.quote || v.anchor?.exact || v.anchor?.text, 24) : "";
+      return {
+        id: r.id, title: [cut(v.text, 60), q ? `\u00b7 \u300c${q}\u300d` : ""].join(" ").trim(), owner: own, people: own ? [own] : [],
+        state: v.deleted === true || r.hidden ? "hidden" : "active", status: v.resolved ? "resolved" : "open",
+        home: dr && p ? { path: p } : null,
+        of: !rt ? K("comment", v.parentId) : v.taskId ? K("task", v.taskId) : v.decisionId ? K("decision", v.decisionId) : "",
+        may: { keep: dr && !v.resolved, delete: dr && canOwn(c, own), rescue: dr && !v.resolved },
+        incharge: own,
+      };
+    }), ["moves", "follows", "restores", "purge"]),
+    ...[
+      ["ballot", "decisions", "person", c => J(c, "ballot").map(r => ({ id: r.id, owner: r.values?.owner, of: K("decision", T(r.values?.decisionId)), may: NK }))],
+      ["reaction", "comments", "person", c => J(c, "reaction").map(r => ({ id: r.id, owner: r.values?.owner, of: K("comment", T(r.values?.commentId)), may: NK }))],
+      ["position", "background", "derived", c => A(c.boards).filter(n => n && T(n.id)).map(n => ({ id: n.id, of: K("task", n.id), may: NK }))],
+      ["anchor", "background", "derived", c => A(c.anchors).filter(e => e && T(e.topic)).map(e => ({ id: T(e.file) || e.topic, of: K("comment", e.topic), may: NK }))],
+    ].map(a => def(...a)),
+    def("todo", "notifications", "derived", c => {
+      const o = [];
+      const put = (k, id, ps) => {
+        for (const l of A(ps).slice(0, 50)) if (typeof l === "string" && l) o.push({ id: `${K(k, id)}>${l}`, owner: l, people: [l], of: K(k, id), may: NK });
+      };
+      for (const r of actNat(c)) put(nk(r), r.id, r.assignees);
+      for (const r of A(c.reviews)) if (r && T(r.path) && (r.state === "requested" || r.state === "changes-requested")) put("review", r.path, r.reviewers);
+      for (const r of openDec(c)) put("decision", r.id, r.values?.eligible);
+      return o;
+    }),
+    def("reminder", "reminders", "derived", c => [
+      ...actNat(c).filter(r => r.values?.due).map(r => ({ id: `${K(nk(r), r.id)}>due`, of: K(nk(r), r.id), people: r.assignees, may: NK })),
+      ...openDec(c).filter(r => r.values?.closesAt).map(r => ({ id: `${K("decision", r.id)}>due`, of: K("decision", r.id), people: r.values?.eligible, may: NK })),
+    ]),
+    def("packed", "background", "person", c => {
+      const o = [], seen = new Set(J(c, "comment").map(r => r.id));
+      for (const t of A(c.cold)) if (t?.kind === "thread" && T(t.path) && T(t.id) && !seen.has(t.id)) {
+        seen.add(t.id);
+        o.push({ id: t.id, home: { path: fol(c, T(t.path)) }, may: NK, detail: { packed: true } });
+      }
+      return o;
+    }),
+  ];
+}
+
+function graphOf(c, reg) {
+  const records = reg.records(c), docs = new Map(), links = [], uses = [];
+  const docSt = p => safe(() => {
+    const s = c.status?.(p)?.state;
+    if (s === "live") return c.archived?.(p) ? "archived" : "live";
+    if (s === "archived" || s === "deleted") return s;
+    const t = c.tombstone?.(p);
+    return t ? (t.action === "delete" ? "deleted" : "archived") : "missing";
+  }, "missing");
+  const note = (p, ex) => {
+    const k = pathKey(p);
+    if (k && !docs.has(k)) docs.set(k, { path: p, state: c.exists?.(p) === true ? (c.archived?.(p) ? "archived" : "live") : docSt(p), ...ex });
+  };
+  for (const f of A(c.files)) {
+    const p = T(f?.path);
+    if (p) docs.set(pathKey(p), { path: p, state: c.archived?.(p) ? "archived" : "live", attachment: f.attachment === true, managed: f.managed === true });
+  }
+  for (const r of records) {
+    if (r.home?.path) note(r.home.path);
+    for (const x of A(r.refs)) note(x);
+  }
+  for (const e of A(c.links)) if (e?.from && e.to) {
+    note(e.to, { attachment: e.attachment === true });
+    (e.attachment ? uses : links).push({ from: e.from, to: e.to });
+  }
+  return buildGraph({ documents: [...docs.values()], records, links, uses });
+}
+
+const _ = { T, O, A, nfc, low, norm, base, dir, stem, sub, err, isMd, isDir, cmp, iso, byIso, safe, push, add, cut, day: todayIso, KIND };
+
+module.exports = {
+  CATEGORIES, keyOf, pathKey, buildGraph, evaluate, plan, scan, pointersOf,
+  createRegistry, builtInProviders, validProvider, graphOf, _,
 };
 
-function restoredItem(service, item) {
-  let record = null;
-  try { record = ["task", "decision", "comment"].includes(item.kind) ? service.plugin.api?.get?.(item.kind, item.id) : service.plugin.workspaceService?.get?.(item.id); } catch { record = null; }
-  const values = record?.values || {};
-  const title = item.kind === "comment" ? plainExcerpt(values.text) : plainExcerpt(values.title);
-  return { kind: item.kind, id: item.id, title: title || t(CATEGORY_TEXT[KIND_CATEGORY[item.kind]] || "Item"), status: item.kind === "task" ? values.status || "todo" : values.status || (item.kind === "comment" ? (values.resolved ? "resolved" : "open") : ""), owner: values.owner || "" };
+},
+"orbit-core/collab/core-constants.js": (module, exports) => {
+"use strict";
+
+const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
+const { safePath, safeNotePath } = __orbitUse("orbit-core/storage/vault-paths.js");
+const { place, recordAt, monthFolder } = __orbitUse("orbit-core/collab/store-layout.js");
+const { PERMISSIONS, assertCanEdit, canEdit } = __orbitUse("orbit-core/collab/permissions.js");
+const { validateAnchor } = __orbitUse("orbit-core/collab/comment-anchor.js");
+const { OPTIONS: REVIEW_OPTIONS } = __orbitUse("orbit-core/collab/review-state.js");
+let _docAst = null;
+const compareIsoTime = (a, b) => (_docAst ||= __orbitUse("orbit-core/markdown/doc-ast.js")).compareIsoTime(a, b);
+const agentIdentity = () => __orbitUse("orbit-core/collab/agent-identity.js");
+const commentRecords = () => __orbitUse("orbit-core/collab/comment-records.js");
+
+const ROOT_OF = () => place("events");
+const LEGACY_ROOT = ".orbit-collab/events";
+const PURGED_OF = () => place("purged");
+const PURGEABLE = ["comment", "decision"];
+const FLAGS_OF = () => place("flags");
+const FLAGGABLE = Object.freeze({ archived: ["decision"], tiebreak: ["decision"] });
+const TEAM_OF = () => place("team");
+const DEVICES_OF = () => place("devices");
+const ADMIN_OF = () => place("admin");
+const PACKS_OF = () => place("packs");
+const DECISION_FORMAT = 2, VERSION = 1, DAY = 86400000;
+const EDITING_OFF = "Decision editing is not switched on for this team yet.";
+const TIEBREAK_IGNORED = "A tie-break record from someone other than the tie-breaker was ignored.";
+const ARCHIVED = "This decision is archived. Restore it before changing it, voting or commenting.";
+const ADMIN_WORDS = "Admins can change others' comments but never their words.";
+const ADMIN_RECEIPT_SKIPPED = "An admin receipt was skipped; the change it names shows its owner as author.";
+const PACK_MISSING = "A history pack is missing or unreadable; finish Git sync before writing.";
+const INVALID_PACK = "Invalid history pack.", INVALID_REQUEST = "Invalid request for older history.";
+const ACTIVE_FULL = "The shared log has reached 50,000 active entries. Resolve finished threads, close old decisions, or delete what you no longer need; "
+  + "Orbit then moves settled history into packs. If this keeps happening, look for a tool writing in a loop.";
+const RECORD_FULL = "This item has reached 1,000 changes and is now read-only. Copy it into a new item to continue.";
+const RECORD_LEFT_OUT = "An item has more than 5,000 changes and was left out; its files stay in the vault for review.";
+const PACK_SKIPPED = "A history pack file could not be read and was skipped; it stays in the vault for review.";
+const PACKS_IGNORED = () => "Git ignores the journal's pack folder, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.";
+const eventPath = ev => recordAt("events", ev.id, ev.at);
+const parentOf = p => p.slice(0, p.lastIndexOf("/"));
+
+const RECORD_TITLE_MAX_CHARS = 300;
+const DECISION_OPTIONS_MAX = 20;
+const OPTION_LABEL_MAX_CHARS = 200;
+const MAX_ACTIVE_EVENTS = 50000;
+const MAX_RECEIPT_ENTITIES = 10000;
+const MAX_RECORD_EVENTS = 1000;
+const MAX_SAFE_EVENTS = 5000;
+const MAX_BYTES = 65536;
+const MAX_PACK_EVENTS = 4000;
+const MAX_PACK_BYTES = 4 * 1048576;
+const MAX_INDEX_BYTES = 512 * 1024;
+const EXTENSION_DAYS = 3;
+const MAX_EXTENSIONS = 3;
+const VOTE_GRACE_MS = 120000;
+const MAX_LINKS = 50;
+const READ_BATCH = 32;
+const CACHE_SCHEMA = 1;
+const CACHE_WRITE_MS = 5000;
+const VERIFY_MS = 15000;
+const VERIFY_SAMPLE_FILES = 8;
+const VERIFY_SAMPLE_EVERY = 8;
+const NONE = Object.freeze([]);
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const OPTION_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
+const BUILD = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$/;
+const STATUSES = Object.freeze(["backlog", "todo", "in-progress", "in-review", "done", "canceled"]);
+const PRIORITIES = Object.freeze(["none", "low", "medium", "high", "urgent"]);
+const LINK_RELATIONS = Object.freeze({ task: ["link"], page: ["link"], decision: ["supersedes", "follows", "related"] });
+const ADMIN_KINDS = Object.freeze(["comment", "decision", "task"]);
+const DEFINITION = Object.freeze(["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt"]);
+const RECHECK_FIELDS = Object.freeze(["title", "options", "mode", "allowOther"]);
+const TALLY_FIELDS = Object.freeze(["options", "mode", "allowOther", "eligible", "quorum", "closesAt"]);
+const TEAM_KEYS = Object.freeze(["schema", "tieBreaker", "decisionFormat", "decisionFormatBy", "decisionFormatAt", "changedBy", "changedAt"]);
+const TEAM_DEFAULTS = Object.freeze({ tieBreaker: "", decisionFormat: 1, decisionFormatBy: "", decisionFormatAt: "", changedBy: "", changedAt: "" });
+const REVIEW_OPTION_IDS = REVIEW_OPTIONS.map(o => o.id).join(",");
+const REVIEW_TRANSITION_FIELDS = Object.freeze(["status", "outcome"]);
+const REVIEW_CLOSE_OUTCOMES = Object.freeze(["approve", "revise"]);
+const REVIEW_PROTECTED_METADATA = Object.freeze(["owner", "title", "options", "allowOther", "eligible", "permission", "editors"]);
+const FILTER_KEYS = ["assignee", "status", "priority", "label", "project", "cycle", "query"];
+
+const FIELDS = {
+  member: ["label", "aliases"],
+  task: ["title", "description", "status", "assignee", "priority", "labels", "project", "cycle", "due", "note", "decisionId", "blockedBy", "rank", "archived", "parentId", "permission", "editors"],
+  decision: ["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt", "status", "outcome", "rationale", "taskId", "priority", "permission", "editors", "links"],
+  ballot: ["decisionId", "choices", "otherText", "withdrawn"],
+  reaction: ["commentId", "value"],
+  comment: ["taskId", "text", "deleted", "decisionId", "parentId", "documentId", "anchor", "resolved", "authors", "agent", "origin", "range"],
+  view: ["name", "filters", "groupBy", "sortBy"],
+};
+const OPTIONAL = {
+  member: { aliases: [] },
+  task: { parentId: "", permission: "team", editors: [] },
+  decision: { priority: "none", permission: "team", editors: [], links: [] },
+  comment: { decisionId: "", parentId: "", documentId: "", anchor: null, resolved: false },
+};
+const FROZEN = { ballot: ["decisionId"], reaction: ["commentId"], comment: ["taskId", "decisionId", "documentId", "parentId", "origin"] };
+
+const isUuid = v => typeof v === "string" && UUID.test(v);
+const frozenFields = k => FROZEN[k] || [];
+const authorshipFields = k => (k === "comment" ? commentRecords().AUTHORSHIP_FIELDS : []);
+const sameList = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => v === b[i]);
+const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+const fieldValue = (k, v, f) => (has(v, f) ? v[f] : OPTIONAL[k]?.[f]);
+const clone = v => JSON.parse(JSON.stringify(v));
+function freeze(v) {
+  if (v === null || typeof v !== "object" || Object.isFrozen(v)) return v;
+  Object.freeze(v);
+  if (Array.isArray(v)) {
+    for (let i = 0; i < v.length; i++) freeze(v[i]);
+  } else {
+    for (const k in v) if (Object.prototype.hasOwnProperty.call(v, k)) freeze(v[k]);
+  }
+  return v;
+}
+const inBatches = async (items, size, work) => {
+  for (let at = 0; at < items.length; at += size) {
+    await Promise.all(items.slice(at, at + size).map(work));
+  }
+};
+const plain = v => v !== null && typeof v === "object" && !Array.isArray(v)
+  && (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null);
+const exactKeys = (v, expected) => plain(v) && Object.keys(v).sort().join(",") === expected;
+const ensure = (cond, msg) => {
+  if (!cond) throw Object.assign(new Error(msg), { code: "INVALID_ARGUMENT" });
+};
+const text = (v, max, name, nonempty = false) => ensure(
+  typeof v === "string" && v.length <= max && !v.includes("\0") && (!nonempty || v.trim().length > 0),
+  `Invalid ${name}.`,
+);
+const stable = v => {
+  if (Array.isArray(v)) return `[${v.map(stable).join(",")}]`;
+  if (plain(v)) return `{${Object.keys(v).sort().map(k => `${JSON.stringify(k)}:${stable(v[k])}`).join(",")}}`;
+  return JSON.stringify(v);
+};
+const array = (v, max, check, name) => ensure(
+  Array.isArray(v) && v.length <= max && v.every(check) && new Set(v.map(stable)).size === v.length,
+  `Invalid ${name}.`,
+);
+const MONTH_DAYS = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+const isDig = (s, i) => { const c = s.charCodeAt(i); return c >= 48 && c <= 57; };
+const dig2 = (s, i) => (s.charCodeAt(i) - 48) * 10 + (s.charCodeAt(i + 1) - 48);
+function validYmd(s) {
+  if (!isDig(s, 0) || !isDig(s, 1) || !isDig(s, 2) || !isDig(s, 3) || !isDig(s, 5) || !isDig(s, 6) || !isDig(s, 8) || !isDig(s, 9)) return false;
+  const y = dig2(s, 0) * 100 + dig2(s, 2), m = dig2(s, 5), d = dig2(s, 8);
+  if (m < 1 || m > 12 || d < 1) return false;
+  const maxD = m === 2 && (y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0)) ? 29 : MONTH_DAYS[m];
+  return d <= maxD;
+}
+function iso(v) {
+  if (typeof v !== "string" || v.length !== 24 || v.charCodeAt(4) !== 45 || v.charCodeAt(7) !== 45
+    || v.charCodeAt(10) !== 84 || v.charCodeAt(13) !== 58 || v.charCodeAt(16) !== 58
+    || v.charCodeAt(19) !== 46 || v.charCodeAt(23) !== 90) return false;
+  if (!validYmd(v)) return false;
+  if (!isDig(v, 11) || !isDig(v, 12) || !isDig(v, 14) || !isDig(v, 15) || !isDig(v, 17) || !isDig(v, 18)
+    || !isDig(v, 20) || !isDig(v, 21) || !isDig(v, 22)) return false;
+  return dig2(v, 11) <= 23 && dig2(v, 14) <= 59 && dig2(v, 17) <= 59;
+}
+const date = v => typeof v === "string" && v.length === 10 && v.charCodeAt(4) === 45 && v.charCodeAt(7) === 45 && validYmd(v);
+
+function stampAfter(...times) {
+  const now = Date.now();
+  let floor = now;
+  for (const tm of times) {
+    const ms = typeof tm === "number" ? tm : typeof tm === "string" && tm ? Date.parse(tm) : NaN;
+    if (Number.isFinite(ms) && ms + 1 > floor && ms <= now + DAY) floor = ms + 1;
+  }
+  return new Date(floor).toISOString();
+}
+function validId(kind, id) {
+  if (kind === "member") return validLogin(id);
+  if (kind === "ballot" || kind === "reaction") return typeof id === "string" && UUID.test(id.slice(0, 36)) && id.slice(36, 38) === "--" && validLogin(id.slice(38));
+  return isUuid(id);
 }
 
-function openRestoreDialog(service, { path, plan }) {
-  return new Promise(resolve => {
-    let settled = false;
-    const finish = value => { if (!settled) { settled = true; resolve(value); } };
-    const ops = service.operations().filter(op => (plan?.operations || []).includes(op.id));
-    const moves = Array.isArray(plan?.moves) ? plan.moves : [];
-    const byKind = new Map();
-    for (const op of ops) for (const item of op.items) {
-      if (item.choice !== "archive" && item.choice !== "delete") continue;
-      const list = byKind.get(item.kind) || [];
-      if (!list.some(entry => entry.id === item.id)) list.push(restoredItem(service, item));
-      byKind.set(item.kind, list);
+const boolField = (v, k) => ensure(typeof v === "boolean", `Invalid ${k}.`);
+const optUuid = (v, k, kind) => ensure((v === "" && kind !== "ballot") || isUuid(v), `Invalid ${k}.`);
+const FIELD_CHECKS = {
+  owner: v => ensure(validLogin(v), "Invalid owner."),
+  label: (v, k) => text(v, 120, k, true),
+  name: (v, k) => text(v, 120, k, true),
+  title: (v, k) => text(v, RECORD_TITLE_MAX_CHARS, k, true),
+  description: (v, k) => text(v, 10000, k),
+  text: (v, k) => text(v, 10000, k, true),
+  rationale: (v, k) => text(v, 10000, k),
+  otherText: (v, k) => text(v, 10000, k),
+  project: (v, k) => text(v, 120, k),
+  cycle: (v, k) => text(v, 120, k),
+  status: (v, _k, kind) => ensure((kind === "task" ? STATUSES : ["draft", "open", "closed"]).includes(v), "Invalid status."),
+  assignee: v => ensure(v === "" || validLogin(v), "Use a lowercase GitHub login for assignee."),
+  priority: v => ensure(PRIORITIES.includes(v), "Invalid priority."),
+  permission: v => ensure(PERMISSIONS.includes(v), "Invalid permission."),
+  editors: (v, k) => array(v, 100, validLogin, k),
+  aliases: (v, k) => array(v, 100, i => typeof i === "string" && i.trim() === i && i.length > 0 && i.length <= 120 && !/[\u0000-\u001f\u007f{}@\\/]/.test(i), k),
+  parentId: v => ensure(v === "" || isUuid(v), "Invalid parentId."),
+  labels: (v, k) => array(v, 30, i => typeof i === "string" && i.trim().length > 0 && i.length <= 60, k),
+  due: v => ensure(v === "" || date(v), "Invalid due date."),
+  note: v => ensure(v === "" || safeNotePath(v), "Unsafe linked note path."),
+  anchor: v => { if (v !== null) validateAnchor(v); },
+  authors: v => ensure(sameList(agentIdentity().normalizeAuthors(v), v), "Invalid comment authors."),
+  agent: v => { const a = agentIdentity().normalizeAgent(v); ensure(Boolean(a) && Object.keys(v).length === 2 && a.harness === v.harness && a.model === v.model, "Invalid comment agent."); },
+  origin: v => commentRecords().validateOrigin(v),
+  range: v => commentRecords().validateRange(v),
+  commentId: v => ensure(isUuid(v), "Invalid commentId."),
+  value: v => ensure(["like", "dislike", "neutral"].includes(v), "Invalid reaction value."),
+  taskId: optUuid,
+  decisionId: optUuid,
+  documentId: optUuid,
+  blockedBy: (v, k) => array(v, 100, isUuid, k),
+  rank: v => ensure(typeof v === "number" && Number.isFinite(v), "Invalid rank."),
+  archived: boolField,
+  allowOther: boolField,
+  withdrawn: boolField,
+  deleted: boolField,
+  resolved: boolField,
+  options: (v, k) => {
+    const ok = i => plain(i) && Object.keys(i).length === 2 && OPTION_ID.test(i.id) && i.id !== "other"
+      && typeof i.label === "string" && i.label.trim().length > 0 && i.label.length <= OPTION_LABEL_MAX_CHARS;
+    array(v, DECISION_OPTIONS_MAX, ok, k);
+    ensure(v.length >= 2 && new Set(v.map(i => i.id)).size === v.length, "Use 2\u201320 distinct options.");
+  },
+  mode: v => ensure(["single", "multiple"].includes(v), "Invalid voting mode."),
+  eligible: (v, k) => array(v, 500, validLogin, k),
+  quorum: v => ensure(Number.isInteger(v) && v >= 0 && v <= 10000, "Invalid quorum."),
+  closesAt: v => ensure(v === "" || iso(v), "Use an ISO UTC deadline."),
+  outcome: v => ensure(typeof v === "string" && (v === "" || OPTION_ID.test(v)), "Invalid outcome."),
+  choices: (v, k) => array(v, 21, i => typeof i === "string" && OPTION_ID.test(i), k),
+  links: (v, k) => {
+    const ok = l => exactKeys(l, "kind,relation,target") && typeof l.kind === "string" && has(LINK_RELATIONS, l.kind)
+      && LINK_RELATIONS[l.kind].includes(l.relation) && (l.kind === "page" ? safeNotePath(l.target) : isUuid(l.target));
+    array(v, MAX_LINKS, ok, k);
+    ensure(new Set(v.map(l => `${l.kind}:${l.target}`)).size === v.length, "Link each task, page or decision only once.");
+  },
+  groupBy: v => ensure(["status", "assignee"].includes(v), "Invalid grouping."),
+  sortBy: v => ensure(["rank", "priority", "due"].includes(v), "Invalid sorting."),
+  filters: v => {
+    ensure(plain(v) && Object.keys(v).every(n => FILTER_KEYS.includes(n)), "Invalid filters.");
+    Object.values(v).forEach(i => text(i, 300, "filter"));
+  },
+};
+
+function validateFields(kind, values, full = false) {
+  ensure(has(FIELDS, kind) && plain(values), "Unknown record kind or invalid fields.");
+  ensure(Object.keys(values).every(k => k === "owner" || FIELDS[kind].includes(k)), "Unknown record field. Update the plugin instead of dropping data.");
+  if (full) {
+    const skip = kind === "comment" ? [...commentRecords().AUTHORSHIP_FIELDS, ...commentRecords().PLACEMENT_FIELDS] : [];
+    const req = ["owner", ...FIELDS[kind].filter(k => !has(OPTIONAL[kind] || {}, k) && !skip.includes(k))];
+    ensure(req.every(k => has(values, k)), `Incomplete ${kind} record.`);
+  }
+  for (const [k, v] of Object.entries(values)) FIELD_CHECKS[k]?.(v, k, kind);
+  if (kind === "decision" && full) {
+    ensure(!values.outcome || values.options.some(i => i.id === values.outcome) || (values.allowOther && values.outcome === "other"), "Outcome is not an option.");
+  }
+  if (kind === "comment") {
+    ensure(!has(values, "agent") || has(values, "authors"), "An agent's comment names its authors.");
+    if (has(values, "authors")) {
+      const ai = agentIdentity(), w = values.authors.at(-1);
+      ensure(w !== ai.AGENT_AUTHOR && sameList(values.authors, ai.authorsFor(w, has(values, "agent") ? values.agent : null)), "Authors are the writer, with the agent first for agent content.");
     }
-    const attachments = ops.flatMap(op => op.attachments.filter(entry => entry.done && entry.choice === "archive" && entry.to));
-    const modal = new ImpactModal(service.app, {
-      title: t("Restore {name}", { name: titleOf(path) || nameOf(path) || path }),
-      onClose: () => finish(false),
-      onOpen: shell => {
-        shell.modalEl.dataset.dialog = "restore";
-        const content = shell.contentEl;
-        const box = content.createDiv({ cls: "orbit-ui-modal-hero" });
-        box.dataset.section = "summary";
-        const line = kit.el(box, "div", "orbit-ui-meta");
-        chip(line, { text: t("{count} page(s) come back", { count: moves.length }), tone: "green", icon: "archive-restore", size: "s" });
-        for (const [kind, list] of byKind) chip(line, { text: t(KIND_COUNT[kind] || "{count} item(s)", { count: list.length }), tone: "gray", icon: CATEGORY_ICON[KIND_CATEGORY[kind]] || "circle", size: "s" });
-        if (attachments.length) chip(line, { text: t("{count} attachment(s)", { count: attachments.length }), tone: "gray", icon: "paperclip", size: "s" });
-        const body = content.createDiv({ cls: "orbit-lifecycle-body" });
-        const group = (key, title, icon, count) => { const made = kit.group(body, { key, title, icon, count, open: true }); made.el.classList.add("mod-sticky", "orbit-identity-lifecycle-group"); return kit.rows(made.body, { cols: "auto minmax(0, 1fr)", long: count > 30 }); };
-        const row = (rowsEl, mark, title, meta) => {
-          const node = kit.row(rowsEl);
-          mark(kit.cell(node, "mod-icon"));
-          const name = kit.cell(node, "mod-title", title);
-          name.setAttribute("title", title);
-          const detail = kit.cell(node, "mod-detail");
-          metaLine(detail, meta);
-          detail.setAttribute("title", meta.filter(Boolean).join(" \u00b7 "));
-          return node;
-        };
-        if (moves.length) {
-          const rowsEl = group("pages", t("Pages"), "file-text", moves.length);
-          for (const move of moves) row(rowsEl, cell => chip(cell, { text: t("Page"), tone: "green", icon: "file-text", size: "s" }), titleOf(move.to) || nameOf(move.to), [t("Back to {path}", { path: move.to }), t("now in {path}", { path: move.from })]);
+    if (full) {
+      ensure([values.taskId, values.decisionId, values.documentId].filter(Boolean).length === 1, "A comment must belong to exactly one task, decision or document.");
+      ensure(!values.parentId || (!values.anchor && !values.resolved), "Only a root comment can have an anchor or resolved state.");
+      ensure(values.documentId && !values.parentId ? Boolean(values.anchor) : !values.anchor, "Only a document root must have an anchor.");
+      if (has(values, "authors")) ensure(values.authors.at(-1) === values.owner, "A comment's authors end with its writer.");
+      ensure(!has(values, "range") || (values.documentId && !values.parentId && values.anchor?.kind === "range"), "Only a document root with a range anchor has a range.");
+    }
+  }
+}
+
+const validateRecord = (kind, id, values) => {
+  if (kind === "decision") ensure(!(values.links || []).some(l => l.kind === "decision" && l.target === id), "A decision cannot link to itself.");
+};
+function adminReceiptEnvelope(r) {
+  const ok = exactKeys(r, "admin,at,entity,entityId,event,owner,schema") && r.schema === VERSION && UUID.test(r.event)
+    && ADMIN_KINDS.includes(r.entity) && validId(r.entity, r.entityId) && validLogin(r.admin) && validLogin(r.owner) && r.admin !== r.owner && iso(r.at);
+  ensure(ok, "Invalid admin receipt.");
+}
+function envelope(ev) {
+  const keys = plain(ev) && has(ev, "admin") ? "actor,admin,at,entity,entityId,id,parents,patch,schema" : "actor,at,entity,entityId,id,parents,patch,schema";
+  ensure(exactKeys(ev, keys) && (!has(ev, "admin") || ev.admin === true), "Invalid event envelope.");
+  ensure(ev.schema === VERSION && UUID.test(ev.id) && has(FIELDS, ev.entity) && validId(ev.entity, ev.entityId), "Unsupported schema or invalid event ID.");
+  ensure(validLogin(ev.actor) && iso(ev.at), "Invalid actor or event timestamp.");
+  array(ev.parents, MAX_RECORD_EVENTS, id => UUID.test(id) && id !== ev.id, "parents");
+  validateFields(ev.entity, ev.patch);
+  ensure(Object.keys(ev.patch).length > 0, "Empty events are not allowed.");
+}
+function receiptEnvelope(r) {
+  ensure(exactKeys(r, "actor,at,entities,id,schema") && r.schema === VERSION && isUuid(r.id) && validLogin(r.actor) && iso(r.at), "Invalid deletion receipt.");
+  array(r.entities, MAX_RECEIPT_ENTITIES, i => Array.isArray(i) && i.length === 2 && has(FIELDS, i[0]) && validId(i[0], i[1]), "deleted records");
+  ensure(r.entities.length > 0, "A deletion receipt must name at least one record.");
+}
+function flagEnvelope(f) {
+  const keys = plain(f) && f.flag === "tiebreak" ? "actor,at,choice,entities,flag,id,schema" : "actor,at,entities,flag,id,schema";
+  ensure(exactKeys(f, keys) && f.schema === VERSION && isUuid(f.id) && validLogin(f.actor) && iso(f.at) && typeof f.flag === "string" && has(FLAGGABLE, f.flag), "Invalid record flag.");
+  const target = Array.isArray(f.entities) && f.entities.length === 1 && Array.isArray(f.entities[0]) && f.entities[0].length === 2 ? f.entities[0] : null;
+  ensure(Boolean(target) && FLAGGABLE[f.flag].includes(target[0]) && validId(target[0], target[1]), "A flag must name exactly one record of a supported kind.");
+  if (f.flag === "tiebreak") ensure(typeof f.choice === "string" && OPTION_ID.test(f.choice), "Invalid record flag.");
+}
+function validateTeam(v) {
+  ensure(plain(v) && Object.keys(v).every(k => TEAM_KEYS.includes(k)) && ["schema", "tieBreaker", "decisionFormat"].every(k => has(v, k)) && v.schema === VERSION,
+    "Team settings need schema 1, tieBreaker and decisionFormat, and no other keys.");
+  ensure((v.tieBreaker === "" || validLogin(v.tieBreaker)) && (v.decisionFormat === 1 || v.decisionFormat === 2),
+    "Use a lowercase GitHub login or an empty text for tieBreaker, and 1 or 2 for decisionFormat.");
+  const by = has(v, "decisionFormatBy"), at = has(v, "decisionFormatAt"), changed = has(v, "changedBy");
+  ensure((v.decisionFormat === 2 ? by && at : by === at) && (!by || validLogin(v.decisionFormatBy)) && (!at || iso(v.decisionFormatAt)),
+    "Decision format 2 names who switched it on and when (decisionFormatBy, decisionFormatAt).");
+  ensure(changed === has(v, "changedAt") && (!changed || (validLogin(v.changedBy) && iso(v.changedAt))),
+    "Team settings name who changed them last and when together (changedBy, changedAt).");
+  return {
+    tieBreaker: v.tieBreaker, decisionFormat: v.decisionFormat,
+    decisionFormatBy: by ? v.decisionFormatBy : "", decisionFormatAt: at ? v.decisionFormatAt : "",
+    changedBy: changed ? v.changedBy : "", changedAt: changed ? v.changedAt : "",
+  };
+}
+const teamOf = v => { const t = plain(v) ? v : {}; return { tieBreaker: validLogin(t.tieBreaker) ? t.tieBreaker : "", decisionFormat: t.decisionFormat === 2 ? 2 : 1 }; };
+function validateDevice(v, file) {
+  const ok = exactKeys(v, "at,build,decisionFormat,device,login,schema") && v.schema === VERSION && validLogin(v.login) && isUuid(v.device)
+    && typeof v.build === "string" && BUILD.test(v.build) && Number.isSafeInteger(v.decisionFormat) && v.decisionFormat >= 1 && v.decisionFormat <= 1000 && iso(v.at);
+  ensure(ok, "Invalid device readiness record.");
+  ensure(file === `${v.login}--${v.device}.json`, "A device readiness file must be named <login>--<device>.json.");
+  return v;
+}
+
+const isReviewDecision = v => String(v?.title || "").startsWith("\u5ba1\u9605\uff1a") && (v?.options || []).map(o => o.id).join(",") === REVIEW_OPTION_IDS;
+function canTransitionReviewDecision(values, actor, patch, conflicts = {}) {
+  if (!values || !validLogin(actor) || !plain(patch) || REVIEW_PROTECTED_METADATA.some(f => has(conflicts, f)) || !isReviewDecision(values) || values.allowOther !== false) return false;
+  const keys = Object.keys(patch);
+  if (!keys.length || !keys.every(f => REVIEW_TRANSITION_FIELDS.includes(f))) return false;
+  const eligible = Array.isArray(values.eligible) && values.eligible.includes(actor);
+  if (patch.status === "closed") return REVIEW_CLOSE_OUTCOMES.includes(patch.outcome) && eligible;
+  return patch.status === "open" && (!has(patch, "outcome") || patch.outcome === "") && (eligible || canEdit({ values, conflicts: {} }, actor, { admin: false }));
+}
+function causalAncestors(ev, byIdMap) {
+  const seen = new Set(), q = [...ev.parents];
+  while (q.length) {
+    const p = byIdMap.get(q.pop());
+    if (!p || seen.has(p)) continue;
+    seen.add(p);
+    for (const pid of p.parents) q.push(pid);
+  }
+  return seen;
+}
+function reduceSnapshot(kind, ordered, children, include) {
+  const below = new Map();
+  for (let i = ordered.length - 1; i >= 0; i--) {
+    const cur = ordered[i], fields = new Set();
+    for (const ch of children.get(cur.id) || []) {
+      if (include && !include.has(ch)) continue;
+      for (const f of Object.keys(ch.patch)) fields.add(f);
+      for (const f of below.get(ch.id)) fields.add(f);
+    }
+    below.set(cur.id, fields);
+  }
+  const values = {}, conflicts = {};
+  for (const f of ["owner", ...FIELDS[kind]]) {
+    const latest = authorshipFields(kind).includes(f)
+      ? ordered.filter(e => !e.parents.length && has(e.patch, f))
+      : ordered.filter(e => has(e.patch, f) && !below.get(e.id).has(f));
+    const distinct = new Set(latest.map(e => stable(e.patch[f])));
+    if (distinct.size === 1) values[f] = clone(latest[0].patch[f]);
+    else if (distinct.size > 1) conflicts[f] = latest.sort((a, b) => a.id.localeCompare(b.id)).map(e => ({ value: clone(e.patch[f]), event: e.id, actor: e.actor, at: e.at }));
+  }
+  for (const [f, val] of Object.entries(OPTIONAL[kind] || {})) if (!has(values, f) && !has(conflicts, f)) values[f] = clone(val);
+  return { values, conflicts };
+}
+
+function project(kind, id, events) {
+  ensure(events.length <= MAX_SAFE_EVENTS, RECORD_LEFT_OUT);
+  const byIdMap = new Map(events.map(e => [e.id, e])), roots = events.filter(e => !e.parents.length).sort((a, b) => a.id.localeCompare(b.id));
+  ensure(roots.length > 0 && (roots.length === 1 || ["member", "ballot", "reaction"].includes(kind)), "Missing or ambiguous record creation.");
+  const root = roots[0], owner = root.actor;
+  for (const g of roots) {
+    ensure(g.patch.owner === g.actor && g.actor === owner, "Creation owner must equal its actor and agree across devices.");
+    validateFields(kind, g.patch, true);
+    if (kind === "comment" && g.patch.documentId) ensure(g.patch.parentId ? g.patch.documentId !== id : g.patch.documentId === id, "Document topic identity must reference its root comment.");
+    if (kind === "ballot") ensure(g.patch.decisionId === root.patch.decisionId, "Concurrent ballots must reference the same decision.");
+    if (kind === "reaction") ensure(g.patch.commentId === root.patch.commentId, "Concurrent reactions must reference the same comment.");
+  }
+  const children = new Map(), waiting = new Map();
+  for (const ev of events) {
+    for (const pid of ev.parents) {
+      ensure(byIdMap.has(pid), `Missing causal parent ${pid}. Finish Git sync before writing.`);
+      if (!children.has(pid)) children.set(pid, []);
+      children.get(pid).push(ev);
+    }
+    waiting.set(ev.id, ev.parents.length);
+  }
+  const order = [], ready = events.filter(e => !e.parents.length);
+  while (ready.length) {
+    const ev = ready.pop();
+    order.push(ev);
+    for (const ch of children.get(ev.id) || []) {
+      const left = waiting.get(ch.id) - 1;
+      waiting.set(ch.id, left);
+      if (!left) ready.push(ch);
+    }
+  }
+  ensure(order.length === events.length, "Cyclic event history.");
+  for (const ev of events) {
+    const admin = ev.admin === true;
+    if (admin) ensure(ev.parents.length > 0 && ADMIN_KINDS.includes(kind), "Invalid admin event.");
+    if (kind !== "task") {
+      if (kind === "decision" && ev.actor !== owner && !admin) {
+        const anc = causalAncestors(ev, byIdMap);
+        const snap = anc.size ? reduceSnapshot(kind, order.filter(i => anc.has(i)), children, anc) : { values: {}, conflicts: {} };
+        ensure(canTransitionReviewDecision(snap.values, ev.actor, ev.patch, snap.conflicts), `Only the owner may write ${kind} history.`);
+      } else {
+        const allowAdmin = admin
+          && (kind !== "comment" || Object.keys(ev.patch).every(f => f === "resolved" || authorshipFields(kind).includes(f)));
+        ensure(ev.actor === owner || allowAdmin, `Only the owner may write ${kind} history.`);
+      }
+    }
+    if (kind === "member") ensure(id === ev.actor, "Member identity mismatch.");
+    if (kind === "ballot") ensure(id === `${root.patch.decisionId}--${ev.actor}`, "Ballot identity mismatch.");
+    if (kind === "reaction") ensure(id === `${root.patch.commentId}--${ev.actor}`, "Reaction identity mismatch.");
+    if (ev.parents.length) {
+      ensure(!has(ev.patch, "owner"), "Owner is immutable.");
+      for (const f of frozenFields(kind)) {
+        if (has(ev.patch, f)) ensure(stable(ev.patch[f]) === stable(fieldValue(kind, root.patch, f)), `${f} is immutable.`);
+      }
+      if (kind === "task" && ["permission", "editors"].some(f => has(ev.patch, f))) {
+        ensure(ev.actor === owner || admin, "Only the owner can change permissions.");
+      }
+    }
+  }
+  const allParents = new Set(events.flatMap(e => e.parents));
+  const heads = events.filter(e => !allParents.has(e.id)).map(e => e.id).sort();
+  const { values, conflicts } = reduceSnapshot(kind, order, children, null);
+  if (!Object.keys(conflicts).length) {
+    validateFields(kind, values, true);
+    validateRecord(kind, id, values);
+  }
+  return {
+    kind, id, values, heads, conflicts,
+    history: [...events].sort((a, b) => compareIsoTime(a.at, b.at) || a.id.localeCompare(b.id)),
+  };
+}
+
+const byId = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+const keyOf = ev => `${ev.entity}/${ev.entityId}`;
+const splitKey = key => [key.slice(0, key.indexOf("/")), key.slice(key.indexOf("/") + 1)];
+const namesOf = v => (v === undefined ? [] : Array.isArray(v) ? v : [v]);
+function causalOrder(events) {
+  const index = new Map(events.map(e => [e.id, e])), done = new Set(), order = [];
+  for (const start of events) {
+    if (done.has(start.id)) continue;
+    done.add(start.id);
+    const stack = [{ event: start, next: 0 }];
+    while (stack.length) {
+      const top = stack.at(-1);
+      if (top.next < top.event.parents.length) {
+        const p = index.get(top.event.parents[top.next++]);
+        if (p && !done.has(p.id)) {
+          done.add(p.id);
+          stack.push({ event: p, next: 0 });
         }
-        for (const category of CATEGORY_ORDER) {
-          const kind = Object.keys(KIND_CATEGORY).find(entry => KIND_CATEGORY[entry] === category);
-          const list = kind ? byKind.get(kind) : null;
-          if (!list?.length) continue;
-          const rowsEl = group(category, t(CATEGORY_TEXT[category]), CATEGORY_ICON[category] || "circle", list.length);
-          for (const item of list) row(rowsEl, cell => stateMark(cell, { ...item, category }), item.title, [item.owner ? "@" + item.owner : "", t("Comes back with its page")]);
-        }
-        if (attachments.length) {
-          const rowsEl = group("attachments", t(CATEGORY_TEXT.attachments), "paperclip", attachments.length);
-          for (const entry of attachments) row(rowsEl, cell => chip(cell, { text: t("Attachment"), tone: "gray", icon: "paperclip", size: "s" }), nameOf(entry.path), [t("Back to {path}", { path: entry.path }), t("now in {path}", { path: entry.to })]);
-        }
-        const footer = content.createDiv({ cls: "orbit-ui-modal-footer" });
-        footer.createDiv({ cls: "orbit-ui-spacer" });
-        const cancel = kit.button(footer, { label: t("Cancel"), variant: "quiet", onClick: () => shell.close() });
-        cancel.dataset.action = "cancel";
-        const apply = kit.button(footer, { label: t("Restore {count} page(s) with what went with them", { count: moves.length }), icon: "archive-restore", variant: "primary" });
-        apply.dataset.action = "apply";
-        const confirm = () => { finish(true); shell.close(); };
-        apply.addEventListener("click", confirm);
-        content.addEventListener("keydown", event => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.isComposing) { event.preventDefault(); confirm(); } });
-        void Promise.resolve().then(() => apply.focus());
-      },
-    });
-    modal.open();
+      } else {
+        order.push(top.event);
+        stack.pop();
+      }
+    }
+  }
+  return order;
+}
+const retireOrder = events => causalOrder(events).reverse();
+
+module.exports = {
+  ROOT_OF, LEGACY_ROOT, PURGED_OF, PURGEABLE, FLAGS_OF, FLAGGABLE, TEAM_OF, DEVICES_OF, ADMIN_OF, PACKS_OF,
+  DECISION_FORMAT, EDITING_OFF, TIEBREAK_IGNORED, ARCHIVED, ADMIN_WORDS, ADMIN_RECEIPT_SKIPPED,
+  eventPath, parentOf, monthFolder, assertCanEdit, PERMISSIONS,
+  VERSION, RECORD_TITLE_MAX_CHARS, DECISION_OPTIONS_MAX, OPTION_LABEL_MAX_CHARS, MAX_ACTIVE_EVENTS, MAX_RECEIPT_ENTITIES, MAX_RECORD_EVENTS, MAX_SAFE_EVENTS, MAX_BYTES,
+  MAX_PACK_EVENTS, MAX_PACK_BYTES, MAX_INDEX_BYTES, DAY,
+  PACK_MISSING, INVALID_PACK, INVALID_REQUEST, ACTIVE_FULL, RECORD_FULL, RECORD_LEFT_OUT, PACK_SKIPPED, PACKS_IGNORED,
+  UUID, isUuid, STATUSES, PRIORITIES, FIELDS, OPTIONAL, DEFINITION, RECHECK_FIELDS, TALLY_FIELDS,
+  EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS, frozenFields, OPTION_ID, LINK_RELATIONS, MAX_LINKS,
+  has, fieldValue, clone, freeze, READ_BATCH, CACHE_SCHEMA, CACHE_WRITE_MS, VERIFY_MS, VERIFY_SAMPLE_FILES, VERIFY_SAMPLE_EVERY, NONE, inBatches,
+  plain, ensure, validLogin, text, array, iso, stampAfter, date, stable, validId, safeNotePath, safePath,
+  validateFields, validateRecord, ADMIN_KINDS, adminReceiptEnvelope, envelope, receiptEnvelope, flagEnvelope,
+  TEAM_KEYS, TEAM_DEFAULTS, validateTeam, teamOf, BUILD, validateDevice, project,
+  REVIEW_OPTION_IDS, isReviewDecision, canTransitionReviewDecision, byId, keyOf, splitKey, namesOf, causalOrder, retireOrder,
+};
+
+},
+"orbit-core/collab/comment-records.js": (module, exports) => {
+"use strict";
+
+const KINDS = Object.freeze(["frontmatter", "heading", "paragraph", "list", "item", "code", "math", "table", "callout", "quote", "embed", "rule", "footnote", "html", "comment"]);
+const MAX_HEADINGS = 6, MAX_TITLE = 120, SIGNATURE_SIZE = 16, QUOTE_MAX = 1000, END_TEXT = 48, MAX_OFFSET = 1048576;
+const ORIGIN_STATES = Object.freeze(["range", "document", "detached"]), MODES = Object.freeze(["text", "structure"]);
+const AUTHORSHIP_FIELDS = Object.freeze(["authors", "agent"]), PLACEMENT_FIELDS = Object.freeze(["origin", "range"]);
+const HASH = /^[0-9a-f]{64}$/, BLOB = /^[0-9a-f]{40}$/, BLOCKS = new Set([...KINDS, "document"]);
+
+const plain = v => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+const hasKeys = (v, ks) => plain(v) && Object.keys(v).sort().join(",") === ks;
+const offset = v => Number.isInteger(v) && v >= 0 && v <= MAX_OFFSET;
+const shortText = (v, max) => typeof v === "string" && v.length <= max && !v.includes("\0");
+const headingList = v => Array.isArray(v) && v.length <= MAX_HEADINGS && v.every(x => shortText(x, MAX_TITLE));
+
+function validateOrigin(v) {
+  if (!hasKeys(v, "block,endLine,from,headings,length,line,quote,state,to,version") || !hasKeys(v.version, "blob,hash")
+    || !HASH.test(v.version.hash) || !BLOB.test(v.version.blob) || !ORIGIN_STATES.includes(v.state)
+    || !shortText(v.quote, QUOTE_MAX + 2) || ![v.length, v.from, v.to, v.line, v.endLine].every(offset) || v.to < v.from || v.endLine < v.line
+    || !headingList(v.headings) || !BLOCKS.has(v.block)
+    || (v.state === "range" ? !v.quote || v.length < 1 : v.quote || v.length || v.from || v.to)) throw new Error("Invalid comment origin.");
+  return v;
+}
+
+const validEnd = v => hasKeys(v, "block,context,inner,line,offset,quote") && offset(v.offset) && offset(v.line) && offset(v.inner)
+  && shortText(v.quote, END_TEXT) && shortText(v.context, END_TEXT) && hasKeys(v.block, "headings,index,kind,ordinal")
+  && BLOCKS.has(v.block.kind) && headingList(v.block.headings) && offset(v.block.index) && offset(v.block.ordinal);
+
+const validStructure = v => hasKeys(v, "count,head,headings,index,info,kind,level,lines,ordinal,signature,size,tail")
+  && KINDS.includes(v.kind) && headingList(v.headings) && [v.index, v.count, v.ordinal, v.level, v.size, v.lines].every(offset)
+  && shortText(v.info, 40) && shortText(v.head, 64) && shortText(v.tail, 64) && Array.isArray(v.signature)
+  && (v.signature.length === 0 || v.signature.length === SIGNATURE_SIZE) && v.signature.every(x => Number.isInteger(x) && x >= 0 && x <= 0xffffffff);
+
+function validateRange(v) {
+  if (!hasKeys(v, "anchor,end,length,mode,start,structure") || !HASH.test(v.anchor) || !MODES.includes(v.mode) || !offset(v.length) || v.length < 1
+    || !validEnd(v.start) || !validEnd(v.end) || v.end.offset - v.start.offset !== v.length
+    || (v.mode === "structure" ? !validStructure(v.structure) : v.structure !== null)) throw new Error("Invalid comment range.");
+  return v;
+}
+
+module.exports = {
+  KINDS, MAX_HEADINGS, MAX_TITLE, SIGNATURE_SIZE, QUOTE_MAX, END_TEXT, MAX_OFFSET,
+  AUTHORSHIP_FIELDS, PLACEMENT_FIELDS, ORIGIN_STATES, MODES, validateOrigin, validateRange,
+};
+
+},
+"orbit-core/collab/agent-identity.js": (module, exports) => {
+"use strict";
+
+const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
+
+const AGENT_AUTHOR = "agent", AGENT_TEXT_MAX = 40, AUTHORS_MAX = 32;
+const AGENT_KEYS = Object.freeze(["harness", "model"]);
+const REFUSED = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}@\u{FF20}\u{FE6B}]/u;
+const SPACES = /\p{Zs}+/gu;
+const INVALID_AGENT = "Name the agent as {harness, model}: two texts of 1 to 40 characters each, without line breaks, control characters or @.";
+const INVALID_AUTHORS = "Give authors as a list of member logins with at most one \"agent\" and at least one member.";
+const badArg = msg => Object.assign(new Error(msg), { code: "INVALID_ARGUMENT" });
+
+function agentText(value) {
+  if (typeof value !== "string" || REFUSED.test(value)) return null;
+  const text = value.normalize("NFC").replace(SPACES, " ").trim(), len = [...text].length;
+  return len >= 1 && len <= AGENT_TEXT_MAX && !REFUSED.test(text) ? text : null;
+}
+
+function normalizeAgent(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const keys = Object.keys(value);
+  if (keys.length !== AGENT_KEYS.length || !AGENT_KEYS.every(k => Object.hasOwn(value, k))) return null;
+  const harness = agentText(value.harness), model = agentText(value.model);
+  return harness && model ? Object.freeze({ harness, model }) : null;
+}
+
+function validateAgent(value) {
+  const agent = normalizeAgent(value);
+  if (!agent) throw badArg(INVALID_AGENT);
+  return agent;
+}
+
+const agentLabel = agent => { const k = normalizeAgent(agent); return k ? `${k.harness}/${k.model}` : ""; };
+const sameAgent = (a, b) => {
+  const l = normalizeAgent(a), r = normalizeAgent(b);
+  return Boolean(l && r && l.harness === r.harness && l.model === r.model);
+};
+
+function authorLogin(value) {
+  if (typeof value !== "string") return null;
+  const login = value.trim().replace(/^@/, "").toLowerCase();
+  return validLogin(login) ? login : null;
+}
+
+function normalizeAuthors(value) {
+  if (!Array.isArray(value) || !value.length || value.length > AUTHORS_MAX) return null;
+  const list = [];
+  for (const item of value) {
+    const login = authorLogin(item);
+    if (!login) return null;
+    if (!list.includes(login)) list.push(login);
+  }
+  return list.some(l => l !== AGENT_AUTHOR) ? Object.freeze(list) : null;
+}
+
+function validateAuthors(value) {
+  const authors = normalizeAuthors(value);
+  if (!authors) throw badArg(INVALID_AUTHORS);
+  return authors;
+}
+
+function authorsFor(operator, agent = null) {
+  if (!validLogin(operator) || operator === AGENT_AUTHOR) throw badArg("The operator must be a member's login.");
+  return Object.freeze(normalizeAgent(agent) ? [AGENT_AUTHOR, operator] : [operator]);
+}
+
+function authorsOf(authors, owner = "") {
+  const known = normalizeAuthors(authors);
+  if (known) return known;
+  return validLogin(owner) && owner !== AGENT_AUTHOR ? Object.freeze([owner]) : Object.freeze([]);
+}
+
+const agentAuthored = authors => Array.isArray(authors) && authors.includes(AGENT_AUTHOR);
+const memberAuthors = authors => (Array.isArray(authors) ? authors.filter(l => l !== AGENT_AUTHOR && validLogin(l)) : []);
+
+function agentTags(agent, operators = "") {
+  const known = normalizeAgent(agent);
+  if (!known && !agentAuthored(operators)) return [];
+  const tags = [...(known ? [{ kind: "model", text: `@${known.harness}/${known.model}` }] : []), { kind: "agent", text: "@Agent" }];
+  const people = Array.isArray(operators)
+    ? memberAuthors(operators)
+    : typeof operators === "string" && operators && validLogin(operators) && operators !== AGENT_AUTHOR ? [operators] : [];
+  for (const login of people) tags.push({ kind: "operator", text: `@${login}`, login });
+  return tags;
+}
+
+const agentLine = (agent, operators = "") => agentTags(agent, operators).map(tag => tag.text).join(" ");
+
+module.exports = {
+  AGENT_AUTHOR, AGENT_TEXT_MAX, INVALID_AGENT, normalizeAgent, validateAgent, agentLabel, sameAgent,
+  normalizeAuthors, validateAuthors, authorsFor, authorsOf, agentAuthored, memberAuthors, agentTags, agentLine,
+};
+
+},
+"orbit-core/collab/review-state.js": (module, exports) => {
+"use strict";
+
+const { loginList } = __orbitUse("orbit-core/collab/mentions.js");
+const { documentAuthors } = __orbitUse("orbit-core/collab/document-metadata.js");
+const { span } = __orbitUse("orbit-core/collab/properties.js");
+let _docAst = null;
+const compareIsoTime = (a, b) => (_docAst ||= __orbitUse("orbit-core/markdown/doc-ast.js")).compareIsoTime(a, b);
+
+const STATES = Object.freeze(["pending", "changes-requested", "revised", "approved"]);
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const MARKER = "> [!danger] Agent \u64b0\u5199";
+const CALLOUT = /^> \[!(danger|warning|info|success)(?:\|orbit-review-([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}))?\][ \t]*Agent \u64b0\u5199/;
+const CALLOUT_TYPES = Object.freeze({ pending: "danger", "changes-requested": "warning", revised: "info", approved: "success" });
+const TYPE_STATES = Object.freeze({ danger: "pending", warning: "changes-requested", info: "revised", success: "approved" });
+const BANNERS = Object.freeze({
+  pending: w => `\u5f85 ${w} \u5ba1\u9605`, "changes-requested": w => `${w} \u8981\u6c42\u4fee\u6539`,
+  revised: w => `\u5df2\u4fee\u6539\uff0c\u5f85 ${w} \u590d\u5ba1`, approved: w => `${w} \u5df2\u5ba1\u9605\u901a\u8fc7`,
+});
+const OPTIONS = Object.freeze([{ id: "approve", label: "\u901a\u8fc7" }, { id: "revise", label: "\u9700\u4fee\u6539" }]);
+const HELD_VERDICT_TEXT = "One verdict cannot be read on this device; the review waits for it.";
+const MOVES = Object.freeze({
+  pending: ["approved", "changes-requested"], revised: ["approved", "changes-requested"],
+  "changes-requested": ["revised", "approved"], approved: ["pending"],
+});
+const VERDICTS = ["approved", "changes-requested", "pending"];
+const CLOSED_STATES = Object.freeze({ approve: "approved", revise: "changes-requested" });
+
+const legacyReview = fm => Boolean(fm) && fm.origin === "agent" && Object.hasOwn(fm, "orbit_reviewers");
+const calloutHeader = (state, id) =>
+  `> [!${CALLOUT_TYPES[state] || "danger"}${UUID.test(id || "") ? `|orbit-review-${id}` : ""}]`;
+
+function reviewersOf(fm) {
+  if (!fm) return [];
+  const own = Object.hasOwn(fm, "Reviewer") ? loginList(fm.Reviewer) : [];
+  return (own.length ? own : loginList(fm.orbit_reviewers)).filter(l => l !== "agent");
+}
+
+function bodyLead(raw) {
+  const front = span(raw), eol = front?.eol || (raw.includes("\r\n") ? "\r\n" : "\n");
+  const afterClose = front ? (raw.slice(front.to).match(/^\r?\n/)?.[0]?.length || 0) : 0;
+  const start = front ? front.to + afterClose : 0, body = raw.slice(start);
+  const lead = /^(?:[ \t]*\r?\n)*/.exec(body)[0], rest = body.slice(lead.length);
+  const end = rest.search(/\r?\n/), first = end < 0 ? rest : rest.slice(0, end);
+  return { front, eol, afterClose, start, lead, rest, first };
+}
+
+function readCallout(raw) {
+  if (typeof raw !== "string") return null;
+  const { first } = bodyLead(raw), m = CALLOUT.exec(first);
+  return m ? { type: m[1], state: TYPE_STATES[m[1]], decisionId: m[2] || "", line: first } : null;
+}
+
+function replay(decision, ballots = []) {
+  const steps = [];
+  for (const e of decision?.history || []) {
+    const p = e.patch || {};
+    if (!e.parents?.length) steps.push({ at: e.at, kind: "created" });
+    else if (p.status === "closed") steps.push({ at: e.at, kind: "closed", outcome: p.outcome || "" });
+    else if (p.status === "open") steps.push({ at: e.at, kind: "opened" });
+  }
+  for (const b of ballots) for (const e of b.history || []) {
+    if (!Object.hasOwn(e.patch || {}, "choices")) continue;
+    const choice = (e.patch.choices || [])[0] || "";
+    if (choice) steps.push({ at: e.at, kind: "ballot", choice });
+  }
+  steps.sort((a, b) => compareIsoTime(a.at, b.at));
+  let state = "pending", round = 1, start = "pending", since = "";
+  for (const s of steps) {
+    if (s.kind === "ballot" && s.choice === "revise" && state !== "approved") state = "changes-requested";
+    else if (s.kind === "closed") state = CLOSED_STATES[s.outcome] || state;
+    else if (s.kind === "opened") {
+      if (state === "approved") { state = "pending"; round += 1; since = s.at; }
+      else if (state === "changes-requested") { state = "revised"; round += 1; since = s.at; }
+      start = state;
+    }
+  }
+  if (decision?.values?.status === "closed" && decision.values.outcome === "approve") state = "approved";
+  return { state, round, start, since };
+}
+
+function roundAt(decision, ballots = [], at = Infinity) {
+  const limit = typeof at === "number" ? at : Date.parse(at);
+  const early = e => !(Date.parse(e?.at) > limit);
+  const d = { ...decision, values: {}, history: (decision?.history || []).filter(early) };
+  const bs = (ballots || []).map(b => ({ ...b, history: (b?.history || []).filter(early) }));
+  return replay(d, bs).round;
+}
+
+function reviewState(fm, { decision = null, ballots = [], callout = null, held = 0 } = {}) {
+  if (!fm) return null;
+  const reviewers = reviewersOf(fm);
+  if (!reviewers.length) return null;
+  const authors = documentAuthors(fm);
+  if (legacyReview(fm)) {
+    const declared = STATES.includes(fm.orbit_review) ? fm.orbit_review : "", open = fm.status === "review";
+    if (!open && !declared) return null;
+    const state = open ? (declared && declared !== "approved" ? declared : "pending") : "approved";
+    const decisionId = typeof fm.orbit_review_decision === "string" && UUID.test(fm.orbit_review_decision) ? fm.orbit_review_decision : "";
+    const round = Number.isSafeInteger(fm.orbit_review_round) && fm.orbit_review_round > 0 ? fm.orbit_review_round : 1;
+    return { state, reviewers, decisionId, round, authors };
+  }
+  if (decision) {
+    const { state, round, start, since } = replay(decision, ballots);
+    const begun = round > 1 && typeof since === "string" && since ? { since } : {};
+    const base = { reviewers, decisionId: decision.id, round, ...begun, authors };
+    return held > 0 ? { state: start, ...base, incomplete: true, held } : { state, ...base };
+  }
+  return callout?.state ? { state: callout.state, reviewers, decisionId: callout.decisionId || "", round: 1, authors } : null;
+}
+
+function reviewRequester(info, decision, ballot) {
+  if (!info || !decision?.values || decision.archived || Object.keys(decision.conflicts || {}).length) return "";
+  const owner = decision.values.owner;
+  if (typeof owner !== "string" || !owner) return "";
+  const tagged = /\s\u00b7\s@([a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?)$/.exec(String(decision.values.rationale || "").trim())?.[1] || "";
+  if ((tagged && tagged === owner) || !info.reviewers.includes(owner)) return owner;
+  const created = Date.parse(decision.history?.[0]?.at || ""), voted = Date.parse(ballot?.history?.[0]?.at || "");
+  return Number.isFinite(created) && (!Number.isFinite(voted) || voted - created > 60000) ? owner : "";
+}
+
+const waitsFor = (info, actor, requester = "") => __orbitUse("orbit-core/collab/review-waits.js").waitsFor(info, actor, requester);
+
+function canStepReview(info, to, actor, { requester = "", canEditPage = false } = {}) {
+  if (!info || !actor || !MOVES[info.state]?.includes(to)) return false;
+  if (to === "pending" && info.state === "approved") {
+    return info.reviewers.includes(actor) || info.authors.includes(actor)
+      || (!info.authors.length && Boolean(requester) && requester === actor) || Boolean(canEditPage);
+  }
+  if (to === "revised" && info.state === "changes-requested") {
+    return info.authors.includes(actor)
+      || (!info.authors.length && (requester ? requester === actor : Boolean(canEditPage)));
+  }
+  return info.reviewers.includes(actor);
+}
+
+function bannerLine(state, reviewers, actor = "", decisionId = "", { legacy = false } = {}) {
+  const who = ["pending", "revised"].includes(state) || !actor ? reviewers.join("\u3001") : actor;
+  if (legacy) return `${MARKER} \u00b7 ${BANNERS[state](who)}`;
+  return `${calloutHeader(state, decisionId)} Agent \u64b0\u5199 \u00b7 ${BANNERS[state](who)}`;
+}
+
+const legacyPatch = (state, round, decisionId) => ({
+  orbit_review: state,
+  ...(state === "revised" || state === "pending" ? { orbit_review_round: round + 1 } : {}),
+  ...(UUID.test(decisionId || "") ? { orbit_review_decision: decisionId } : {}),
+  status: state === "approved" ? undefined : "review",
+});
+
+function withBanner(raw, line) {
+  const { front, eol, afterClose, start, lead, rest, first } = bodyLead(raw);
+  if (CALLOUT.test(first)) return raw.slice(0, start) + lead + line + rest.slice(first.length);
+  return `${raw.slice(0, start)}${front && afterClose === 0 ? eol + eol : (lead || eol)}${line}${eol}${eol}${rest}`;
+}
+
+function recolor(raw, state, decisionId) {
+  const callout = readCallout(raw);
+  if (!callout || !CALLOUT_TYPES[state]) return raw;
+  return withBanner(raw, callout.line.replace(/^> \[![^\]]*\]/, calloutHeader(state, decisionId)));
+}
+
+module.exports = {
+  HELD_VERDICT_TEXT, reviewState, reviewersOf, legacyReview, readCallout, replay, roundAt,
+  reviewRequester, waitsFor, canStepReview, bannerLine, withBanner, legacyPatch, recolor,
+  STATES, MOVES, VERDICTS, MARKER, CALLOUT, OPTIONS,
+};
+
+},
+"orbit-core/collab/review-waits.js": (module, exports) => {
+"use strict";
+
+function waitsFor(info, actor, requester = "") {
+  if (!info || !actor) return false;
+  if (info.state === "pending" || info.state === "revised") return info.reviewers.includes(actor);
+  return info.state === "changes-requested" && (info.authors.includes(actor) || (!info.authors.length && requester === actor));
+}
+
+module.exports = { waitsFor };
+
+},
+"orbit-core/collab/comment-anchor.js": (module, exports) => {
+"use strict";
+
+const { digest } = __orbitUse("orbit-core/markdown/markdown.js");
+const { safePath, excludedFolderPath, archivedPath } = __orbitUse("orbit-core/storage/vault-paths.js");
+const editionRules = () => __orbitUse("orbit-core/comments/edition.js");
+const { UUID_RE: UUID } = __orbitUse("orbit-core/runtime/ids.js");
+
+const HASH = /^[0-9a-f]{64}$/;
+const ANCHOR_KEYS = ["documentHash", "documentKey", "from", "kind", "path", "prefix", "quote", "suffix", "textHash", "to"];
+const ANCHOR_KEY_STR = ANCHOR_KEYS.join(",");
+const MAX_HITS = 200, SHORT_QUOTE = 12, MIN_CONTEXT = 4, CLEAR_LEAD = 3, SIMILAR = 0.5, LIKENESS = 24, MAX_PAIRS = 400, STRONG = 8;
+const EVIDENCE_MIN = 18, OWN_SHARE = 0.6, SPAN_SLACK = 3, ALIGNED = 6, KEEP = 0.75;
+const TAILS = [32, 24, 16, 12, 8, 6], SKIPS = [0, 8, 16], EDGE = [24, 16, 12, 8, 6, 4, 3];
+const RANK = { selected: 3, mapped: 2, confirmed: 1 };
+const HEADING_LINE = /(?:^|\n)[ \t]{0,3}#{1,6}(?=[ \t\n]|$)/, HEADING_INSIDE = /\n[ \t]{0,3}#{1,6}(?=[ \t\n]|$)/;
+const CJK = "\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\p{sc=Hangul}";
+const TOKEN = new RegExp(`[${CJK}]+|(?:(?![${CJK}])[\\p{L}\\p{N}_])+`, "gu");
+const CJK_RUN = new RegExp(`^[${CJK}]`, "u"), CJK_CHAR = new RegExp(`[${CJK}]`, "u");
+const OWN_UNIT = new RegExp(`[${CJK}]|(?:(?![${CJK}])[\\p{L}\\p{N}_])+`, "gu");
+const DOC_CACHE_MAX = 32, DOC_CACHE_MAX_LEN = 262144, DOC_CACHE_MAX_CHARS = 4 * 1024 * 1024;
+const LARGE_DOC_MAX_LEN = 2 * 1024 * 1024, LARGE_DOC_CACHE_MAX = 4, ANCHOR_RES_CACHE_MAX = 512;
+
+const normalized = text => (text.indexOf("\r") === -1 && text.charCodeAt(0) !== 0xfeff ? text : text.replace(/\r\n?/g, "\n").replace(/^\uFEFF/, ""));
+const excludedNote = path => { const { edition, excludedIn } = editionRules(), ed = edition(); return ed ? excludedIn(path, ed) : excludedFolderPath(path); };
+const archivedNote = (path, app = null) => { const { edition, archivedIn } = editionRules(), ed = edition(); return ed ? archivedIn(path, app, ed) : archivedPath(path, app); };
+const commentPath = path => safePath(path, "md", { excluded: excludedNote });
+
+let nextAnchorId = 1;
+const validatedAnchors = new WeakMap();
+function getValidatedMeta(a) {
+  if (!a || typeof a !== "object" || Array.isArray(a)) return null;
+  const c = validatedAnchors.get(a);
+  return c && Object.keys(a).length === 10 && ANCHOR_KEYS.every(k => c[k] === a[k]) ? c : null;
+}
+
+function validateAnchor(a) {
+  if (getValidatedMeta(a)) return a;
+  if (!a || typeof a !== "object" || Array.isArray(a) || Object.keys(a).sort().join(",") !== ANCHOR_KEY_STR
+    || !commentPath(a.path) || !HASH.test(a.documentHash) || !HASH.test(a.textHash)
+    || !(a.documentKey === "" || UUID.test(a.documentKey)) || (a.kind !== "document" && a.kind !== "range")
+    || !Number.isInteger(a.from) || !Number.isInteger(a.to) || a.from < 0 || a.to < a.from || a.to > 1048576
+    || ["quote", "prefix", "suffix"].some(k => typeof a[k] !== "string" || a[k].includes("\0"))
+    || a.quote.length > 4000 || a.prefix.length > 64 || a.suffix.length > 64) throw new Error("Invalid document comment anchor.");
+  if (a.kind === "document" ? a.from || a.to || a.quote || a.prefix || a.suffix : !a.quote.trim() || a.to - a.from !== a.quote.length) throw new Error("Invalid document comment range.");
+  validatedAnchors.set(a, { id: nextAnchorId++, hash: "", ...a });
+  return a;
+}
+
+function captureAnchor(path, raw, { from = 0, to = 0, documentKey = "" } = {}) {
+  const text = normalized(raw), kind = from === to ? "document" : "range", r = kind === "range";
+  if (to > text.length) throw new Error("Selection is outside the saved document.");
+  return validateAnchor({
+    kind, path, documentKey, documentHash: digest(raw), textHash: digest(text),
+    from: r ? from : 0, to: r ? to : 0, quote: r ? text.slice(from, to) : "",
+    prefix: r ? text.slice(Math.max(0, from - 64), from) : "", suffix: r ? text.slice(to, to + 64) : "",
   });
 }
 
-module.exports = { openImpactDialog, openRestoreDialog, reasonText, choicesFor, CATEGORY_ORDER };
+function weightedLength(text) {
+  const s = String(text || "");
+  let score = 0;
+  for (let i = 0; i < s.length; i++) {
+    const code = s.charCodeAt(i);
+    if (code < 0x2e80) score++;
+    else if (code >= 0xd800 && code <= 0xdbff && i + 1 < s.length) { score += CJK_CHAR.test(s.slice(i, i + 2)) ? 3 : 1; i++; }
+    else score += CJK_CHAR.test(s[i]) ? 3 : 1;
+  }
+  return score;
+}
+
+function cjkSimilarity(a, b) {
+  const ca = Array.from(String(a || "").replace(/\s+/g, "")), cb = Array.from(String(b || "").replace(/\s+/g, ""));
+  if (!ca.length || !cb.length) return 0;
+  const counts = new Map();
+  for (const ch of ca) counts.set(ch, (counts.get(ch) || 0) + 1);
+  let shared = 0;
+  for (const ch of cb) { const n = counts.get(ch) || 0; if (n > 0) { shared++; counts.set(ch, n - 1); } }
+  return 2 * shared / (ca.length + cb.length);
+}
+
+const makeCache = max => ({ map: new Map(), chars: 0, max });
+const docCache = makeCache(DOC_CACHE_MAX), largeDocCache = makeCache(LARGE_DOC_CACHE_MAX), lineStartsCache = makeCache(DOC_CACHE_MAX);
+function cacheGet(c, key) { const v = c.map.get(key); if (v !== undefined) { c.map.delete(key); c.map.set(key, v); } return v; }
+function cacheSet(c, key, val) {
+  c.map.set(key, val); c.chars += key.length;
+  for (const old of c.map.keys()) {
+    if ((c.map.size <= c.max && c.chars <= DOC_CACHE_MAX_CHARS) || old === key) break;
+    c.map.delete(old); c.chars -= old.length;
+  }
+  return val;
+}
+
+function buildLineStarts(text) {
+  let n = 1; for (let i = text.indexOf("\n"); i !== -1; i = text.indexOf("\n", i + 1)) n++;
+  const arr = new Int32Array(n); let idx = 1;
+  for (let i = text.indexOf("\n"); i !== -1; i = text.indexOf("\n", i + 1)) arr[idx++] = i + 1;
+  return arr;
+}
+const getLineStarts = text => text.length > DOC_CACHE_MAX_LEN ? buildLineStarts(text) : cacheGet(lineStartsCache, text) ?? cacheSet(lineStartsCache, text, buildLineStarts(text));
+function makeDoc(raw, knownHash) {
+  const text = normalized(raw), hash = text === raw && HASH.test(knownHash) ? knownHash : digest(text);
+  return { raw, text, hash, matterEnd: frontMatterEnd(text), lineStarts: null, resolutions: new Map() };
+}
+function docOf(raw, knownHash = "") {
+  const small = raw.length <= DOC_CACHE_MAX_LEN;
+  if (!small && raw.length > LARGE_DOC_MAX_LEN) return makeDoc(raw, knownHash);
+  const c = small ? docCache : largeDocCache;
+  return cacheGet(c, raw) || cacheSet(c, raw, makeDoc(raw, knownHash));
+}
+
+const canonical = v => v && typeof v === "object" ? (Array.isArray(v) ? v.map(canonical) : Object.fromEntries(Object.keys(v).sort().map(k => [k, canonical(v[k])]))) : v;
+function anchorHash(a) {
+  let meta = getValidatedMeta(a);
+  if (!meta) { try { validateAnchor(a); meta = getValidatedMeta(a); } catch { meta = null; } }
+  if (meta) return (meta.hash ||= digest(JSON.stringify(canonical(a))));
+  return digest(JSON.stringify(canonical(a)));
+}
+function lineIndexIn(starts, len, offset) {
+  if (offset <= 0 || !len) return 0;
+  if (offset >= len) return starts.length - 1;
+  let lo = 0, hi = starts.length;
+  while (lo < hi) { const mid = (lo + hi) >>> 1; if (starts[mid] <= offset) lo = mid + 1; else hi = mid; }
+  return lo - 1;
+}
+const lineAt = (text, off) => off <= 0 || !text ? 0 : lineIndexIn(getLineStarts(text), text.length, off);
+const entryLineAt = (e, off) => off <= 0 || !e.text ? 0 : lineIndexIn((e.lineStarts ??= getLineStarts(e.text)), e.text.length, off);
+const commonSuffix = (a, b) => { let n = 0; while (n < a.length && n < b.length && a[a.length - 1 - n] === b[b.length - 1 - n]) n++; return n; };
+const commonPrefix = (a, b) => { let n = 0; while (n < a.length && n < b.length && a[n] === b[n]) n++; return n; };
+function frontMatterEnd(text) {
+  if (!text.startsWith("---\n")) return 0;
+  for (let pos = 4; pos <= text.length;) {
+    const nl = text.indexOf("\n", pos), end = nl === -1 ? text.length : nl, line = text.slice(pos, end);
+    if (line === "---" || line === "...") return end;
+    if (nl === -1) break;
+    pos = nl + 1;
+  }
+  return 0;
+}
+const plausibleGap = (text, from, to, basis, matterEnd) =>
+  !(matterEnd && from < matterEnd && to > matterEnd && !basis.quote.includes("\n---"))
+  && (!HEADING_INSIDE.test((from === 0 || text[from - 1] === "\n" ? "\n" : "") + text.slice(from, to)) || HEADING_LINE.test(basis.quote));
+
+function tokenList(text, base = 0) {
+  const out = [];
+  for (const m of text.matchAll(TOKEN)) {
+    const v = m[0], at = base + m.index;
+    if (!CJK_RUN.test(v)) { out.push({ value: v, from: at, to: at + v.length }); continue; }
+    const chars = Array.from(v);
+    if (chars.length === 1) { out.push({ value: v, from: at, to: at + v.length }); continue; }
+    for (let i = 0, off = at; i + 1 < chars.length; off += chars[i].length, i++) out.push({ value: chars[i] + chars[i + 1], from: off, to: off + chars[i].length + chars[i + 1].length });
+  }
+  return out;
+}
+const bag = tokens => { const counts = new Map(); for (const tk of tokens) counts.set(tk.value, (counts.get(tk.value) || 0) + 1); return { counts, size: tokens.length }; };
+function likeness(a, b) {
+  if (!a.size || !b.size) return 0;
+  let shared = 0;
+  for (const [v, c] of b.counts) shared += Math.min(c, a.counts.get(v) || 0);
+  return 2 * shared / (a.size + b.size);
+}
+function attached(entry, from, to, exact, strong = exact) {
+  const res = { status: "attached", from, to, line: entryLineAt(entry, from), exact, quote: entry.text.slice(from, to), strong };
+  if (to === from) res.deleted = true;
+  return res;
+}
+const validBasis = (b, hash) => Boolean(b) && typeof b === "object" && Number.isInteger(b.from) && Number.isInteger(b.to) && b.from >= 0 && b.to >= b.from
+  && ["quote", "prefix", "suffix", "textHash"].every(k => typeof b[k] === "string") && b.to - b.from === b.quote.length && (b.anchorHash === undefined || b.anchorHash === hash);
+
+function hitsOf(text, needle, keepLast) {
+  const hits = [];
+  for (let at = text.indexOf(needle); at !== -1 && hits.length < MAX_HITS; at = text.indexOf(needle, at + 1)) hits.push(at);
+  return { hits: hits.filter((at, i) => keepLast ? hits[i + 1] !== at + 1 : hits[i - 1] !== at - 1), overflow: hits.length >= MAX_HITS };
+}
+
+function contextEdges(text, edge, isPrefix) {
+  if (!edge) return { list: [{ at: isPrefix ? 0 : text.length, size: 0 }], overflow: false };
+  const tails = CJK_CHAR.test(edge) ? [...TAILS, 4] : TAILS;
+  for (const skip of SKIPS) for (const size of tails) {
+    if (size + skip > edge.length) continue;
+    const piece = isPrefix ? edge.slice(edge.length - size - skip, edge.length - skip) : edge.slice(skip, skip + size);
+    if (size < TAILS.at(-1) && weightedLength(piece) < SHORT_QUOTE) continue;
+    const found = hitsOf(text, piece, isPrefix);
+    if (found.overflow) return { list: [], overflow: false };
+    if (found.hits.length) {
+      const w = weightedLength(piece);
+      return { list: found.hits.map(at => ({ at: isPrefix ? at + size + skip : Math.max(0, at - skip), size: w })), overflow: false };
+    }
+  }
+  const ok = edge.length < tails.at(-1) && (isPrefix ? text.startsWith(edge) : text.endsWith(edge));
+  return { list: ok ? [{ at: isPrefix ? edge.length : text.length - edge.length, size: weightedLength(edge) }] : [], overflow: false };
+}
+
+function trimmed(text, from, to, quote) {
+  if (!/^\s/.test(quote)) while (from < to && /\s/.test(text[from])) from++;
+  if (!/\s$/.test(quote)) while (to > from && /\s/.test(text[to - 1])) to--;
+  return [from, to];
+}
+function aligned(text, from, to, quote) {
+  const gap = text.slice(from, to), keep = Math.ceil(quote.length * KEEP), cjk = CJK_CHAR.test(quote);
+  if (gap === quote || (!cjk && quote.length < ALIGNED) || quote.length < 2) return [from, to];
+  const edges = cjk ? [...EDGE, 2] : EDGE, minMatch = cjk ? 2 : ALIGNED;
+  let start = 0, end = gap.length;
+  const scan = (isEnd, common) => {
+    if (common >= minMatch) return;
+    for (const sz of edges) {
+      if (sz > quote.length) continue;
+      const piece = isEnd ? quote.slice(-sz) : quote.slice(0, sz);
+      if (sz < 3 && !CJK_CHAR.test(piece)) continue;
+      const at = isEnd ? gap.lastIndexOf(piece) : gap.indexOf(piece);
+      if (at === -1) continue;
+      if (isEnd) { if (at + sz < gap.length && at + sz - start >= keep) end = at + sz; }
+      else if (at > 0 && gap.length - at >= keep) start = at;
+      break;
+    }
+  };
+  scan(false, commonPrefix(gap, quote));
+  scan(true, commonSuffix(gap, quote));
+  return start === 0 && end === gap.length ? [from, to] : trimmed(text, from + start, from + end, quote);
+}
+
+function approximate(text, basis, quote, edge, forward) {
+  if (!quote.size) return null;
+  const cjkShort = CJK_CHAR.test(basis.quote) && basis.quote.trim().length < SHORT_QUOTE, reach = 2 * basis.quote.length + 200;
+  let region = forward ? text.slice(edge, edge + reach) : text.slice(Math.max(0, edge - reach), edge), base = forward ? edge : edge - region.length;
+  if (!HEADING_LINE.test(basis.quote)) {
+    if (forward) { const cut = region.search(HEADING_INSIDE); if (cut !== -1) region = region.slice(0, cut); }
+    else { let cut = -1; for (const m of region.matchAll(/(?:^|\n)[ \t]{0,3}#{1,6}(?:[ \t][^\n]*)?(?=\n|$)/g)) cut = m.index + m[0].length; if (cut !== -1) { base += cut; region = region.slice(cut); } }
+  }
+  const tokens = tokenList(region, base); if (!forward) tokens.reverse();
+  const seen = new Map(); let shared = 0, best = null;
+  for (let i = 0; i < tokens.length && i < 2 * quote.size + 8; i++) {
+    const v = tokens[i].value, c = seen.get(v) || 0;
+    if (c < (quote.counts.get(v) || 0)) shared++;
+    seen.set(v, c + 1);
+    let dice = 2 * shared / (quote.size + i + 1);
+    if (cjkShort) dice = Math.max(dice, cjkSimilarity(basis.quote, text.slice(forward ? edge : tokens[i].from, forward ? tokens[i].to : edge)));
+    if (!best || dice > best.dice) best = { dice, at: forward ? tokens[i].to : tokens[i].from };
+  }
+  return best && best.dice >= SIMILAR ? (forward ? { from: edge, to: best.at, dice: best.dice } : { from: best.at, to: edge, dice: best.dice }) : null;
+}
+
+function ownShare(quote, located) {
+  const countOf = s => { const m = new Map(); for (const x of String(s || "").matchAll(OWN_UNIT)) { const u = x[0].toLowerCase(); m.set(u, (m.get(u) || 0) + 1); } return m; };
+  const want = countOf(quote), have = countOf(located);
+  let total = 0, shared = 0;
+  for (const [u, c] of want) { total += c; shared += Math.min(c, have.get(u) || 0); }
+  return total ? shared / total : 0;
+}
+function evidenced(text, item, quote) {
+  if (!quote || !quote.trim()) return true;
+  const located = text.slice(item.from, item.to);
+  if (located === quote) return true;
+  if (item.from === item.to) return Boolean(item.strong);
+  return weightedLength(quote.trim()) >= EVIDENCE_MIN && located.length <= SPAN_SLACK * quote.length + 20 && ownShare(quote, located) >= OWN_SHARE;
+}
+
+function locateBasis(text, basis, matterEnd, memo) {
+  const once = (kind, key, run) => { const id = `${kind}\0${key}`; if (!memo.has(id)) memo.set(id, run()); return memo.get(id); };
+  let qBag = null; const getBag = () => (qBag ||= bag(tokenList(basis.quote)));
+  const cands = new Map(), short = weightedLength(basis.quote.trim()) < SHORT_QUOTE;
+  const cjkShort = CJK_CHAR.test(basis.quote) && basis.quote.trim().length < SHORT_QUOTE;
+  let overflow = false;
+  const offer = (from, to, score, strong, exact = false) => {
+    const key = `${from}:${to}`, old = cands.get(key);
+    if (!old || old.score < score) cands.set(key, { from, to, score, strong: strong || Boolean(old?.strong), exact: exact || Boolean(old?.exact) });
+    else if (exact) old.exact = true;
+  };
+  const edgeScore = (at, end) => {
+    const rb = commonSuffix(basis.prefix, text.slice(Math.max(0, at - basis.prefix.length), at));
+    const ra = commonPrefix(basis.suffix, text.slice(end, end + basis.suffix.length));
+    return [rb ? weightedLength(basis.prefix.slice(basis.prefix.length - rb)) : 0, ra ? weightedLength(basis.suffix.slice(0, ra)) : 0];
+  };
+  if (basis.quote) {
+    const found = once("quote", basis.quote, () => hitsOf(text, basis.quote, false)); overflow ||= found.overflow;
+    const pLen = TAILS.find(s => s <= basis.prefix.length), sLen = TAILS.find(s => s <= basis.suffix.length);
+    if (!overflow && found.hits.length === 1 && !short && pLen && sLen) {
+      const at = found.hits[0], end = at + basis.quote.length, pPos = at - pLen;
+      if (at >= basis.prefix.length && end + basis.suffix.length <= text.length
+        && text.startsWith(basis.prefix, at - basis.prefix.length) && text.startsWith(basis.suffix, end)) {
+        const pt = basis.prefix.slice(-pLen), sh = basis.suffix.slice(0, sLen);
+        if (text.indexOf(pt) === pPos && text.indexOf(pt, pPos + 1) === -1 && text.indexOf(sh) === end && text.indexOf(sh, end + 1) === -1) {
+          const ctx = weightedLength(basis.prefix) + weightedLength(basis.suffix);
+          return { found: { from: at, to: end, score: ctx + LIKENESS, strong: ctx >= 2 * STRONG, exact: true } };
+        }
+      }
+    }
+    for (const at of found.hits) {
+      const end = at + basis.quote.length, [b, a] = edgeScore(at, end), ctx = b + a;
+      if (!short || ctx >= MIN_CONTEXT) offer(at, end, ctx + LIKENESS, ctx >= 2 * STRONG, true);
+    }
+  }
+  const ends = once("ends", basis.prefix, () => contextEdges(text, basis.prefix, true));
+  const starts = once("starts", basis.suffix, () => contextEdges(text, basis.suffix, false));
+  const maxGap = 4 * basis.quote.length + 200, sorted = [...starts.list].sort((a, b) => a.at - b.at);
+  let pairs = 0;
+  for (const end of ends.list) {
+    let lo = 0, hi = sorted.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (sorted[mid].at < end.at - 8) lo = mid + 1; else hi = mid; }
+    for (let i = lo; i < sorted.length && sorted[i].at <= end.at + maxGap && pairs < MAX_PAIRS; i++, pairs++) {
+      const st = sorted[i];
+      let [from, to] = st.at < end.at ? [st.at, st.at] : trimmed(text, end.at, st.at, basis.quote);
+      if (to > from && basis.quote) [from, to] = aligned(text, from, to, basis.quote);
+      if (to > from && !plausibleGap(text, from, to, basis, matterEnd)) continue;
+      const [rb, ra] = edgeScore(end.at, st.at), before = Math.max(end.size, rb), after = Math.max(st.size, ra), gap = text.slice(from, to);
+      let like = basis.quote ? likeness(getBag(), bag(tokenList(gap))) : gap.trim() ? 0 : 1;
+      if (cjkShort && basis.quote && like < SIMILAR) like = Math.max(like, cjkSimilarity(basis.quote, gap));
+      offer(from, to, before + after + LIKENESS * like, Math.min(before, after) >= STRONG);
+    }
+  }
+  if (!cands.size && basis.quote) {
+    const qb = getBag();
+    for (const [list, fwd] of [[ends.list, true], [starts.list, false]]) for (const edge of list.slice(0, 20)) {
+      const found = approximate(text, basis, qb, edge.at, fwd);
+      if (!found) continue;
+      const [from, to] = aligned(text, ...trimmed(text, found.from, found.to, basis.quote), basis.quote);
+      if (to > from && plausibleGap(text, from, to, basis, matterEnd)) offer(from, to, edge.size + LIKENESS * found.dice, false);
+    }
+  }
+  if (!short && [...cands.values()].some(x => x.exact)) for (const [k, x] of cands) if (x.from === x.to) cands.delete(k);
+  for (const hit of [...cands.values()].filter(x => x.exact)) for (const [k, x] of cands) {
+    if (x.exact || x.from > hit.from || x.to < hit.to) continue;
+    cands.delete(k); if (x.score > hit.score) { hit.score = x.score; hit.strong ||= x.strong; }
+  }
+  for (const [k, x] of cands) if (!evidenced(text, x, basis.quote)) cands.delete(k);
+  const ranked = [...cands.values()].sort((a, b) => b.score - a.score);
+  if (!ranked.length) return overflow ? { ambiguous: true } : null;
+  if (overflow || (ranked[1] && ranked[0].score - ranked[1].score < CLEAR_LEAD)) return { ambiguous: true };
+  return { found: ranked[0] };
+}
+
+function strictly(entry, bases) {
+  const text = entry.text; let ambiguous = false;
+  for (const b of bases) {
+    if (!b.quote) continue;
+    const { hits, overflow } = hitsOf(text, b.quote, false);
+    if (hits.length > 1 || overflow) { ambiguous = true; continue; }
+    const at = hits[0]; if (at === undefined) continue;
+    const end = at + b.quote.length;
+    if (text.slice(Math.max(0, at - b.prefix.length), at) === b.prefix && text.slice(end, end + b.suffix.length) === b.suffix) return attached(entry, at, end, false, true);
+  }
+  return { status: ambiguous ? "ambiguous" : "detached" };
+}
+
+const placeOf = (text, hash, b) => (b.textHash === hash && b.to <= text.length && text.slice(b.from, b.to) === b.quote)
+  ? { from: b.from, to: b.to } : locateBasis(text, b, frontMatterEnd(text), new Map())?.found || null;
+const meets = (a, b) => a.from === a.to || b.from === b.to ? a.from <= b.to && b.from <= a.to : a.from < b.to && b.from < a.to;
+function afterChoice(text, hash, hints, chosen, order) {
+  const pick = hints.filter(h => h.source === "selected" && String(h.at || "") === chosen).sort(order)[0], span = placeOf(text, hash, pick);
+  return hints.filter(h => h === pick || (h.source !== "selected" && String(h.at || "") >= chosen
+    && ((h.writer === pick.writer && h.device === pick.device) || (span && (p => p && meets(p, span))(placeOf(text, hash, h))))));
+}
+const hintsCacheKey = hints => Array.isArray(hints) && hints.length
+  ? hints.map(h => h && typeof h === "object"
+    ? `${h.source || ""}:${h.at || ""}:${h.writer || ""}:${h.device || ""}:${h.anchorHash || ""}:${h.textHash || ""}:${h.from}:${h.to}:${h.quote?.length || 0}`
+    : "?").join(";")
+  : "";
+
+function resolveAnchor(anchor, raw, hints = [], { strict = false, documentHash = "" } = {}) {
+  validateAnchor(anchor);
+  if (anchor.kind === "document") return { status: "attached", from: 0, to: 0, line: 0, exact: true, quote: "", strong: true };
+  const entry = docOf(raw, documentHash), { text, hash, matterEnd, resolutions } = entry, meta = getValidatedMeta(anchor);
+  const resKey = meta ? `${meta.id}\0${strict ? 1 : 0}\0${hintsCacheKey(hints)}` : "";
+  const remember = res => {
+    if (resKey) { if (resolutions.size >= ANCHOR_RES_CACHE_MAX) resolutions.delete(resolutions.keys().next().value); resolutions.set(resKey, res); }
+    return { ...res };
+  };
+  if (resKey && resolutions.has(resKey)) return { ...resolutions.get(resKey) };
+  const rev = Array.isArray(hints) && hints.length ? anchorHash(anchor) : "";
+  const order = (a, b) => (RANK[b.source] || 0) - (RANK[a.source] || 0) || String(b.at || "").localeCompare(String(a.at || ""));
+  let valid = (Array.isArray(hints) ? hints : []).filter(h => validBasis(h, rev));
+  const chosen = valid.filter(h => h.source === "selected").map(h => String(h.at || "")).sort().at(-1);
+  if (chosen !== undefined) valid = afterChoice(text, hash, valid, chosen, order);
+  const bases = [...valid.sort(order), ...(chosen === undefined ? [anchor] : [])];
+  for (const b of bases) if (b.textHash === hash && b.to <= text.length && text.slice(b.from, b.to) === b.quote) return remember(attached(entry, b.from, b.to, true));
+  if (strict) return remember(strictly(entry, bases));
+  const memo = new Map(); let ambiguous = false, best = null, verbatim = null;
+  for (const b of bases) {
+    const found = locateBasis(text, b, matterEnd, memo);
+    if (found?.ambiguous) ambiguous = true;
+    else if (found && (!best || found.found.score > best.score)) best = found.found;
+    if (found?.found?.exact && found.found.to > found.found.from && (!verbatim || found.found.score > verbatim.score)) verbatim = found.found;
+    if (best && found?.found === best && best.to > best.from && best.score >= weightedLength(b.prefix) + weightedLength(b.suffix) + LIKENESS) break;
+  }
+  if (best && best.from === best.to && verbatim) best = verbatim;
+  return remember(best ? attached(entry, best.from, best.to, false, best.strong) : { status: ambiguous ? "ambiguous" : "detached" });
+}
+
+const commentTopic = v => v.documentId ? { kind: "document", id: v.documentId } : v.decisionId ? { kind: "decision", id: v.decisionId } : { kind: "task", id: v.taskId };
+
+module.exports = {
+  DOC_CACHE_MAX_CHARS, EVIDENCE_MIN, OWN_SHARE, ownShare, weightedLength, captureAnchor, resolveAnchor, validateAnchor,
+  commentPath, excludedNote, archivedNote, normalized, commentTopic, lineAt, anchorHash, canonical, commonPrefix, commonSuffix,
+};
+
+},
+"orbit-core/comments/edition.js": (module, exports) => {
+"use strict";
+
+const DEFAULT_TEXTS = Object.freeze({
+  "owner-only-edit": "This comment cannot be edited here.",
+  "owner-only-delete": "This comment cannot be deleted here.",
+  "deleter-only-restore": "These items cannot be restored here.",
+  "purge-one": "It will not be shown any more.",
+  "purge-many": "They will not be shown any more.",
+  "admin-resolve": "",
+  "replying-to": "\u21b3 {name}",
+  "history-unseen": "Edit history of this note (new changes)",
+  "service-missing": "Comments are not available yet.",
+  "attention": "Comments need attention. Review the diagnostics.",
+  "range-denied": "The range of this comment cannot be changed here.",
+});
+const DEFAULT_EVENTS = Object.freeze({
+  thread: Object.freeze(["orbit-comments:changed"]),
+  sidebar: Object.freeze(["orbit-comments:changed"]),
+  posted: Object.freeze(["orbit-comments:changed"]),
+});
+const holds = new Map(), loadedCatalogs = new WeakMap();
+let current = null;
+const call = (fn, fb) => { try { return fn(); } catch { return fb; } };
+
+function useEdition(adapter) {
+  if (!adapter || typeof adapter !== "object") return () => {};
+  current = adapter;
+  holds.set(adapter, (holds.get(adapter) || 0) + 1);
+  let held = true;
+  return () => {
+    if (!held) return;
+    held = false;
+    const n = (holds.get(adapter) || 1) - 1;
+    if (n > 0) { holds.set(adapter, n); return; }
+    holds.delete(adapter);
+    if (current === adapter) current = holds.size ? [...holds.keys()].pop() : null;
+  };
+}
+
+const edition = () => current;
+const serviceOf = (app, ad = current) => (typeof ad?.service === "function" ? call(() => ad.service(app) || null, null) : null);
+const allows = (action, record, actor, ad = current) => (typeof ad?.can === "function"
+  ? call(() => ad.can(action, record, actor) === true, false)
+  : Boolean(actor && record && !Object.keys(record.conflicts || {}).length));
+const wordingOf = (key, ad = current) => {
+  const v = typeof ad?.text === "function" ? call(() => ad.text(key), null) : null;
+  return typeof v === "string" ? v : (Object.hasOwn(DEFAULT_TEXTS, key) ? DEFAULT_TEXTS[key] : "");
+};
+const eventsOf = (view, ad = current) => (Array.isArray(ad?.events?.[view]) ? ad.events[view] : DEFAULT_EVENTS[view] || []);
+const hostOf = (ad = current) => (typeof ad?.host === "string" ? ad.host : "");
+const catalogsOf = (ad = current) => (Array.isArray(ad?.catalogs) ? ad.catalogs : []);
+const storeFoldersOf = (ad = current) => (Array.isArray(ad?.store) ? ad.store : [ad?.store]).filter(s => typeof s === "string" && s);
+const archivedIn = (path, app, ad = current) => call(() => Boolean(ad?.archived?.(path, app)), false);
+const hiddenIn = (path, ad = current) => call(() => Boolean(ad?.hidden?.(path)), false);
+
+function knownMessage(msg, ad = current) {
+  if (!ad || typeof msg !== "string") return false;
+  let list = loadedCatalogs.get(ad);
+  if (!list) loadedCatalogs.set(ad, (list = catalogsOf(ad).map(s => call(() => (typeof s === "function" ? s() : s), null)).filter(c => c && typeof c === "object")));
+  return list.some(c => Object.hasOwn(c, msg));
+}
+
+function excludedIn(path, ad = current) {
+  if (typeof path !== "string" || !path) return false;
+  if (typeof ad?.excluded === "function") return call(() => Boolean(ad.excluded(path)), true);
+  return storeFoldersOf(ad).some(f => path === f || path.startsWith(`${f}/`));
+}
+
+module.exports = {
+  DEFAULT_TEXTS, useEdition, edition, serviceOf, allows, wordingOf, eventsOf,
+  hostOf, catalogsOf, knownMessage, storeFoldersOf, excludedIn, archivedIn, hiddenIn,
+};
 
 },
 "orbit-collab-core/ui-kit.js": (module, exports) => {
 "use strict";
 
 module.exports = __orbitUse("orbit-core/collab/ui-kit.js");
-
-},
-"orbit-core/storage/unified-store.js": (module, exports) => {
-"use strict";
-
-const { createHash, randomUUID } = require("node:crypto");
-const { monthOf } = __orbitUse("orbit-core/storage/store-layout.js");
-const { assertPhysicalPath, within } = __orbitUse("orbit-core/storage/vault-paths.js");
-
-const TASK_DB_SCHEMA = 1;
-const TASK_STATUSES = Object.freeze(["todo", "doing", "in-review", "done", "cancelled"]);
-const TASK_PRIORITIES = Object.freeze(["urgent", "high", "medium", "low", "none"]);
-const TASK_EVENT_OPS = Object.freeze(["create", "update", "archive", "restore", "delete", "migrate"]);
-const STATUS_ALIASES = Object.freeze({ backlog: "todo", "in-progress": "doing", canceled: "cancelled" });
-const WRITE_QUEUES = new Map(), MAX_LINE_BYTES = 131072;
-const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/i;
-const MANAGED_START = /<!--\s*orbit-tasks:start\s*-->/i, MANAGED_END = /<!--\s*orbit-tasks:end\s*-->/i;
-
-function statMtimeMs(info) {
-  if (!info || typeof info !== "object") return NaN;
-  if (typeof info.mtimeMs === "number" && Number.isFinite(info.mtimeMs)) return info.mtimeMs;
-  if (typeof info.mtime === "number" && Number.isFinite(info.mtime)) return info.mtime;
-  return info.mtime instanceof Date && Number.isFinite(info.mtime.getTime()) ? info.mtime.getTime() : NaN;
-}
-function makeUuid(seed = "") {
-  if (seed) {
-    const h = createHash("sha256").update(String(seed)).digest("hex");
-    return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
-  }
-  return typeof randomUUID === "function" ? randomUUID() : makeUuid(`${Date.now()}:${Math.random()}`);
-}
-const cleanList = list => (Array.isArray(list) ? [...new Set(list.map(x => String(x || "").trim()).filter(Boolean))] : []);
-const str = (v, fb = "") => (typeof v === "string" ? v.trim() : fb);
-const validIso = (v, fb) => (typeof v === "string" && Number.isFinite(Date.parse(v)) ? v : fb);
-function validDateStr(value) {
-  const s = String(value || "").trim(), m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
-  if (!m) return "";
-  const dt = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
-  return dt.getUTCFullYear() === +m[1] && dt.getUTCMonth() === +m[2] - 1 && dt.getUTCDate() === +m[3] ? s : "";
-}
-const normStatus = v => { const s = STATUS_ALIASES[String(v || "todo").trim().toLowerCase()] || String(v || "todo").trim().toLowerCase(); return TASK_STATUSES.includes(s) ? s : "todo"; };
-const normPriority = v => { const s = String(v || "none").trim().toLowerCase(); return TASK_PRIORITIES.includes(s) ? s : "none"; };
-
-function normalizeTaskRecord(raw, { now = new Date().toISOString(), actor = "", device = "" } = {}) {
-  if (!raw || typeof raw !== "object") return null;
-  const title = String(raw.title ?? "").replace(/[\r\n]+/g, " ").trim().slice(0, 300);
-  if (!title && !raw.deleted) return null;
-  const status = normStatus(raw.status), updatedAt = validIso(raw.updatedAt, now);
-  const src = raw.source && typeof raw.source === "object" ? raw.source : {};
-  return Object.freeze({
-    schema: TASK_DB_SCHEMA, id: String(raw.id || "").trim() || makeUuid(), title: title || "Untitled",
-    body: typeof raw.body === "string" ? raw.body.slice(0, 32768) : "", status, priority: normPriority(raw.priority),
-    due: validDateStr(raw.due), tags: Object.freeze(cleanList(raw.tags)), note: str(raw.note), parentId: str(raw.parentId),
-    relatedIds: Object.freeze(cleanList(raw.relatedIds)), blockedBy: Object.freeze(cleanList(raw.blockedBy)),
-    assignees: Object.freeze(cleanList(raw.assignees)), owner: str(raw.owner), createdBy: str(raw.createdBy, String(actor || "")),
-    createdAt: validIso(raw.createdAt, now), updatedAt, completedAt: status === "done" ? validIso(raw.completedAt, updatedAt) : "",
-    archived: raw.archived === true, deleted: raw.deleted === true,
-    source: Object.freeze({
-      kind: ["db", "migrated-md", "project", "note"].includes(src.kind) ? src.kind : "db",
-      path: typeof src.path === "string" ? src.path : "", line: Number.isInteger(src.line) ? src.line : -1,
-      ref: typeof src.ref === "string" ? src.ref : "",
-    }),
-    rev: Number.isSafeInteger(raw.rev) && raw.rev > 0 ? raw.rev : 1,
-    device: typeof raw.device === "string" ? raw.device : String(device || ""),
-  });
-}
-
-function fastIsoCompare(a, b) {
-  if (typeof a === "string" && typeof b === "string" && a.length === 24 && b.length === 24
-    && a.charCodeAt(23) === 90 && b.charCodeAt(23) === 90 && a.charCodeAt(10) === 84 && b.charCodeAt(10) === 84) {
-    return a < b ? -1 : a > b ? 1 : 0;
-  }
-  const ta = Date.parse(a || "") || 0, tb = Date.parse(b || "") || 0;
-  return ta - tb;
-}
-
-function compareEventOrder(a, b) {
-  const dt = fastIsoCompare(a?.at, b?.at);
-  if (dt !== 0) return dt;
-  const sa = Number(a?.seq) || 0, sb = Number(b?.seq) || 0;
-  if (sa !== sb) return sa - sb;
-  const ia = String(a?.eventId || a?.id || ""), ib = String(b?.eventId || b?.id || "");
-  return ia < ib ? -1 : ia > ib ? 1 : 0;
-}
-
-function applyTaskEventTo(byId, ev) {
-  const id = String(ev.taskId || ev.patch?.id || ev.id || "").trim();
-  if (!id) return null;
-  const prev = byId.get(id), op = TASK_EVENT_OPS.includes(ev.op) ? ev.op : "update";
-  const merged = { ...(prev || {}), ...(ev.patch || {}), id, updatedAt: ev.at || prev?.updatedAt || new Date().toISOString(), rev: (prev?.rev || 0) + 1 };
-  if (op === "archive") merged.archived = true;
-  else if (op === "restore") { merged.archived = false; merged.deleted = false; }
-  else if (op === "delete") merged.deleted = true;
-  const rec = normalizeTaskRecord(merged, { now: ev.at || new Date().toISOString(), actor: ev.actor, device: ev.device });
-  if (rec) byId.set(id, rec);
-  return rec ? { id, prev, rec } : null;
-}
-
-function foldTaskEvents(eventsIterable) {
-  const byId = new Map();
-  for (const ev of [...(eventsIterable || [])].filter(e => e && typeof e === "object" && e.kind !== "doc-meta").sort(compareEventOrder)) {
-    applyTaskEventTo(byId, ev);
-  }
-  return byId;
-}
-
-function parseTaskJsonl(rawText) {
-  const events = [], text = String(rawText ?? "").replace(/^\uFEFF/, "");
-  let malformedLines = 0;
-  if (!text) return { events, malformedLines };
-  for (const rawLine of text.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line) continue;
-    if (Buffer.byteLength(line, "utf8") > MAX_LINE_BYTES) { malformedLines++; continue; }
-    try {
-      const parsed = JSON.parse(line);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) events.push(parsed);
-      else malformedLines++;
-    } catch { malformedLines++; }
-  }
-  return { events, malformedLines };
-}
-const serializeTaskEvent = event => `${JSON.stringify({ schema: TASK_DB_SCHEMA, ...event })}\n`;
-
-async function ensureParentDirs(adapter, filePath) {
-  const slash = filePath.lastIndexOf("/");
-  if (slash <= 0 || typeof adapter?.mkdir !== "function") return;
-  const folder = filePath.slice(0, slash);
-  if (typeof adapter.exists === "function" && await adapter.exists(folder)) return;
-  try { await adapter.mkdir(folder); return; } catch {}
-  const parts = folder.split("/");
-  for (let i = 1; i <= parts.length; i++) {
-    const dir = parts.slice(0, i).join("/");
-    if (typeof adapter.exists !== "function" || !(await adapter.exists(dir))) try { await adapter.mkdir(dir); } catch {}
-  }
-}
-
-function atomicWriteFile(adapter, filePath, content, { queueKey = "", allowHiddenRoots = [] } = {}) {
-  if (!adapter) return Promise.reject(new Error("atomicWriteFile requires an adapter."));
-  const key = queueKey || filePath, prev = WRITE_QUEUES.get(key);
-  const next = (async () => {
-    if (prev) await prev.catch(() => {});
-    const parts = String(filePath || "").split("/");
-    const matchedRoot = allowHiddenRoots.find(r => within(filePath, r));
-    const visibleParts = matchedRoot ? filePath.slice(matchedRoot.length).replace(/^\/+/, "").split("/").filter(Boolean) : parts;
-    if (!parts.length || parts.some(seg => !seg || seg === "." || seg === ".." || seg.includes("\\"))
-      || visibleParts.some(seg => seg.startsWith("."))) {
-      throw new Error("Source resolves outside the vault or into a protected path.");
-    }
-    const base = typeof adapter.getBasePath === "function" ? adapter.getBasePath() : "";
-    if (base) {
-      assertPhysicalPath(base, filePath, { allowHiddenRoots });
-      const fs = require("node:fs"), pathMod = require("node:path");
-      if (fs.existsSync(base)) {
-        const target = pathMod.join(base, ...filePath.split("/"));
-        await fs.promises.mkdir(pathMod.dirname(target), { recursive: true });
-        const tmp = `${target}.${process.pid}.${Math.random().toString(36).slice(2, 10)}.tmp`;
-        let moved = false;
-        try { await fs.promises.writeFile(tmp, content, "utf8"); await fs.promises.rename(tmp, target); moved = true; }
-        finally { if (!moved) await fs.promises.rm(tmp, { force: true }).catch(() => {}); }
-        return;
-      }
-    }
-    const slash = filePath.lastIndexOf("/");
-    if (slash > 0 && typeof adapter.mkdir === "function") {
-      const folder = filePath.slice(0, slash);
-      if (typeof adapter.exists !== "function" || !(await adapter.exists(folder))) {
-        try { await adapter.mkdir(folder); }
-        catch { await ensureParentDirs(adapter, filePath); }
-      }
-    }
-    await adapter.write(filePath, content);
-  })();
-  WRITE_QUEUES.set(key, next);
-  return next.finally(() => { if (WRITE_QUEUES.get(key) === next) WRITE_QUEUES.delete(key); });
-}
-
-function migrateMarkdownTasks(markdownText, { sourcePath = "", actor = "", device = "", now = new Date().toISOString() } = {}) {
-  const lines = String(markdownText ?? "").replace(/^\uFEFF/, "").split(/\r?\n/), tasks = [], keptLines = [], seenIds = new Set();
-  let inManaged = false, preservedBlocks = 0, skipped = 0;
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (MANAGED_START.test(line)) { inManaged = true; continue; }
-    if (MANAGED_END.test(line)) { inManaged = false; continue; }
-    const m = /^(\s*(?:[-*+]|\d+[.)])\s+)\[([^\]]?)\]\s+(.*)$/.exec(line);
-    if (!m) { if (!inManaged) { keptLines.push(line); if (line.trim()) preservedBlocks++; } continue; }
-    const box = m[2], body = m[3];
-    const explicitId = /(?:^|\s)\^orbit-([0-9a-f-]{36})\b/i.exec(body)?.[1] || /<!--\s*orbit-id:([0-9a-f-]{36})\s*-->/i.exec(body)?.[1] || UUID_RE.exec(body)?.[0] || "";
-    const statusHint = /<!--\s*orbit-status:([a-z-]+)\s*-->/i.exec(body)?.[1] || "";
-    const due = validDateStr(/\ud83d\udcc5\s*(\d{4}-\d{2}-\d{2})/.exec(body)?.[1] || "");
-    const priority = body.includes("\u{1f53a}") ? "urgent" : body.includes("\u23eb") ? "high" : body.includes("\u{1f53c}") ? "medium" : (body.includes("\u{1f53d}") || body.includes("\u23ec")) ? "low" : "none";
-    const status = /x/i.test(box) ? "done" : box === "-" ? "cancelled" : box === "/" ? "doing" : normStatus(statusHint || "todo");
-    const cleanTitle = body.replace(/<!--[\s\S]*?-->/g, "").replace(/(?:^|\s)\^[A-Za-z0-9-]+\s*$/g, "").replace(/\ud83d\udcc5\s*\d{4}-\d{2}-\d{2}/g, "").replace(/[\ud83d\udd3a\u23eb\ud83d\udd3c\ud83d\udd3d\u23ec]/g, "").replace(/\s+/g, " ").trim();
-    if (!cleanTitle) { skipped++; continue; }
-    const id = explicitId.toLowerCase() || makeUuid(`${sourcePath}\0${cleanTitle}\0${i}`);
-    if (seenIds.has(id)) { skipped++; continue; }
-    seenIds.add(id);
-    const rec = normalizeTaskRecord({
-      id, title: cleanTitle, status, priority, due, note: sourcePath, createdBy: actor, createdAt: now, updatedAt: now,
-      source: { kind: "migrated-md", path: sourcePath, line: i, ref: explicitId ? `^orbit-${explicitId}` : "" },
-    }, { now, actor, device });
-    if (rec) tasks.push(rec);
-  }
-  return { tasks, keptText: keptLines.join("\n").replace(/\n{3,}/g, "\n\n").trim(), stats: { imported: tasks.length, skipped, preservedBlocks } };
-}
-
-function createUnifiedStore({
-  adapter, folderOf, monthlyCollections = new Set(["tasksDb"]), actor = () => "", device = () => "local", cacheFile = "", onChange = () => {},
-} = {}) {
-  if (!adapter || typeof folderOf !== "function") throw new Error("createUnifiedStore requires adapter and folderOf.");
-  const fileCache = new Map();
-  let tasks = new Map(), docMeta = new Map(), byNoteIdx = new Map(), byStatusIdx = new Map();
-  let rev = 0, seq = 0, disposed = false, lastEvent = null;
-  const safeSeg = v => String(v || "local").trim().toLowerCase().replace(/[^a-z0-9._-]+/g, "-") || "local";
-  const idxPut = (map, k, id, rec) => { let b = map.get(k); if (!b) map.set(k, (b = new Map())); b.set(id, rec); };
-  const idxDel = (map, k, id) => { const b = map.get(k); if (b) { b.delete(id); if (!b.size) map.delete(k); } };
-  function indexTask(prev, rec) {
-    if (prev && !prev.deleted) {
-      if (prev.note && (rec.deleted || rec.note !== prev.note)) idxDel(byNoteIdx, prev.note, prev.id);
-      if (rec.deleted || rec.status !== prev.status) idxDel(byStatusIdx, prev.status, prev.id);
-    }
-    if (rec && !rec.deleted) {
-      if (rec.note) idxPut(byNoteIdx, rec.note, rec.id, rec);
-      idxPut(byStatusIdx, rec.status, rec.id, rec);
-    }
-  }
-  function applyIncremental(ev) {
-    if (ev.kind === "doc-meta") {
-      if (typeof ev.path !== "string" || !ev.path) return;
-      if (ev.op === "delete") docMeta.delete(ev.path);
-      else {
-        const prev = docMeta.get(ev.path) || {};
-        docMeta.set(ev.path, Object.freeze({ ...prev, ...(ev.patch || {}), path: ev.path, updatedAt: ev.at || prev.updatedAt || "" }));
-      }
-      return;
-    }
-    const res = applyTaskEventTo(tasks, ev);
-    if (res) indexTask(res.prev, res.rec);
-  }
-
-  function refoldAll() {
-    const allEvents = [];
-    for (const entry of fileCache.values()) allEvents.push(...entry.events);
-    allEvents.sort(compareEventOrder);
-    lastEvent = allEvents.length ? allEvents[allEvents.length - 1] : null;
-    tasks = new Map();
-    docMeta = new Map();
-    byNoteIdx = new Map();
-    byStatusIdx = new Map();
-    for (const ev of allEvents) if (ev && typeof ev === "object") applyIncremental(ev);
-  }
-  async function listJsonlFiles(root) {
-    const out = [];
-    if (!(await adapter.exists?.(root))) return out;
-    const walk = async dir => {
-      const listing = await adapter.list(dir);
-      for (const f of listing?.files || []) if (f.endsWith(".jsonl") || f.endsWith(".json")) out.push(f);
-      for (const sub of listing?.folders || []) await walk(sub);
-    };
-    await walk(root);
-    return out;
-  }
-  async function readOneFile(filePath) {
-    const st = typeof adapter.stat === "function" ? await adapter.stat(filePath).catch(() => null) : null;
-    const mtime = statMtimeMs(st), size = Number(st?.size), cached = fileCache.get(filePath);
-    if (cached && Number.isFinite(mtime) && cached.mtime === mtime && cached.size === size) return false;
-    const raw = await adapter.read(filePath);
-    let events = [];
-    if (filePath.endsWith(".jsonl")) events = parseTaskJsonl(raw).events;
-    else try { const p = JSON.parse(raw); events = Array.isArray(p?.events) ? p.events : Array.isArray(p) ? p : []; } catch {}
-    fileCache.set(filePath, { mtime, size, events });
-    return true;
-  }
-  async function load() {
-    if (disposed) return { revision: rev, count: tasks.size };
-    const files = await listJsonlFiles(folderOf("tasksDb")), present = new Set(files);
-    let changed = false;
-    for (const old of [...fileCache.keys()]) if (!present.has(old)) { fileCache.delete(old); changed = true; }
-    for (let i = 0; i < files.length; i += 32) {
-      const results = await Promise.all(files.slice(i, i + 32).map(f => readOneFile(f).catch(() => false)));
-      if (results.some(Boolean)) changed = true;
-    }
-    if (changed || rev === 0) { refoldAll(); rev++; }
-    return { revision: rev, count: tasks.size };
-  }
-  function ownWritePath(at) {
-    const root = folderOf("tasksDb"), name = `${safeSeg(actor())}--${safeSeg(device())}.jsonl`;
-    return monthlyCollections.has("tasksDb") ? `${root}/${monthOf(at) || monthOf(new Date().toISOString())}/${name}` : `${root}/${name}`;
-  }
-  async function appendBatch(events, { silent = false } = {}) {
-    if (!events.length) return;
-    const byFile = new Map(), changedIds = new Set();
-    let monotonic = true;
-    for (const ev of events) {
-      const p = ownWritePath(ev.at);
-      let list = byFile.get(p);
-      if (!list) byFile.set(p, (list = []));
-      list.push(ev);
-      changedIds.add(ev.id || ev.path || "");
-      if (monotonic && lastEvent && compareEventOrder(lastEvent, ev) > 0) monotonic = false;
-    }
-    for (const [filePath, list] of byFile) {
-      let payload = "";
-      for (let i = 0; i < list.length; i++) payload += serializeTaskEvent(list[i]);
-      await ensureParentDirs(adapter, filePath);
-      if (typeof adapter.append === "function" && await adapter.exists?.(filePath)) await adapter.append(filePath, payload);
-      else {
-        const existing = (await adapter.exists?.(filePath)) ? await adapter.read(filePath).catch(() => "") : "";
-        await atomicWriteFile(adapter, filePath, existing + payload);
-      }
-      let cached = fileCache.get(filePath);
-      if (!cached) fileCache.set(filePath, (cached = { mtime: NaN, size: NaN, events: [] }));
-      for (let i = 0; i < list.length; i++) cached.events.push(list[i]);
-      const st = typeof adapter.stat === "function" ? await adapter.stat(filePath).catch(() => null) : null;
-      cached.mtime = statMtimeMs(st);
-      cached.size = Number(st?.size);
-    }
-    if (monotonic) {
-      for (let i = 0; i < events.length; i++) {
-        applyIncremental(events[i]);
-        lastEvent = events[i];
-      }
-    } else refoldAll();
-    rev++;
-    if (!silent) onChange({ collection: "tasksDb", changedIds, revision: rev });
-  }
-  const appendEvent = (event, opts) => appendBatch([event], opts);
-  async function upsert(patch, { op = "", dryRun = false, silent = false } = {}) {
-    if (disposed) throw new Error("UnifiedStore is disposed.");
-    const now = new Date().toISOString(), id = String(patch?.id || "").trim() || makeUuid(), prev = tasks.get(id);
-    const resolvedOp = TASK_EVENT_OPS.includes(op) ? op : (prev ? "update" : "create");
-    const candidate = normalizeTaskRecord({ ...(prev || {}), ...patch, id, updatedAt: now, rev: (prev?.rev || 0) + 1 }, { now, actor: actor(), device: device() });
-    if (!candidate) throw new Error("Invalid task record.");
-    if (dryRun) return candidate;
-    await appendEvent({ eventId: makeUuid(), op: resolvedOp, id, at: now, seq: ++seq, actor: actor(), device: device(), patch: { ...patch, id } }, { silent });
-    return tasks.get(id) || candidate;
-  }
-  async function upsertMany(patches, { op = "", dryRun = false, silent = false } = {}) {
-    if (disposed) throw new Error("UnifiedStore is disposed.");
-    const list = Array.isArray(patches) ? patches : [];
-    if (!list.length) return [];
-    const now = new Date().toISOString(), who = actor(), dev = device(), events = [], preview = [], seen = new Map();
-    for (const patch of list) {
-      const id = String(patch?.id || "").trim() || makeUuid(), prev = seen.has(id) ? seen.get(id) : tasks.get(id);
-      const resolvedOp = TASK_EVENT_OPS.includes(op) ? op : (prev ? "update" : "create");
-      const candidate = normalizeTaskRecord({ ...(prev || {}), ...patch, id, updatedAt: now, rev: (prev?.rev || 0) + 1 }, { now, actor: who, device: dev });
-      if (!candidate) throw new Error("Invalid task record.");
-      seen.set(id, candidate);
-      preview.push(candidate);
-      events.push({ eventId: makeUuid(), op: resolvedOp, id, at: now, seq: ++seq, actor: who, device: dev, patch: { ...patch, id } });
-    }
-    if (dryRun) return preview;
-    await appendBatch(events, { silent });
-    return preview.map(c => tasks.get(c.id) || c);
-  }
-
-  return {
-    load, revision: () => rev,
-    list(filter = {}) {
-      const out = [], st = filter.status ? normStatus(filter.status) : "";
-      const source = !filter.includeDeleted
-        ? (filter.note ? (byNoteIdx.get(filter.note)?.values() || []) : st ? (byStatusIdx.get(st)?.values() || []) : tasks.values())
-        : tasks.values();
-      for (const rec of source) {
-        if ((rec.deleted && !filter.includeDeleted) || (rec.archived && !filter.includeArchived)) continue;
-        if ((st && rec.status !== st) || (filter.note && rec.note !== filter.note) || (filter.assignee && !rec.assignees.includes(filter.assignee))) continue;
-        out.push(rec);
-      }
-      return out;
-    },
-    get: id => { const r = tasks.get(String(id || "")); return r && !r.deleted ? r : null; },
-    byNote: notePath => [...(byNoteIdx.get(String(notePath || ""))?.values() || [])],
-    byStatus: status => [...(byStatusIdx.get(normStatus(status))?.values() || [])],
-    upsert, upsertMany,
-    archive: (id, opts = {}) => (tasks.has(id) ? upsert({ id, archived: true }, { ...opts, op: "archive" }) : Promise.resolve(null)),
-    restore: (id, opts = {}) => (tasks.has(id) ? upsert({ id, archived: false, deleted: false }, { ...opts, op: "restore" }) : Promise.resolve(null)),
-    remove: async (id, opts = {}) => (!tasks.has(id) ? false : (await upsert({ id, deleted: true }, { ...opts, op: "delete" }), true)),
-    getDocMeta: notePath => docMeta.get(String(notePath || "")) || null,
-    listDocMeta: () => [...docMeta.values()],
-    async setDocMeta(notePath, patch, { dryRun = false, silent = false } = {}) {
-      const p = String(notePath || "").trim();
-      if (!p) throw new Error("setDocMeta requires a note path.");
-      const now = new Date().toISOString(), next = Object.freeze({ ...(docMeta.get(p) || {}), ...patch, path: p, updatedAt: now });
-      if (dryRun) return next;
-      await appendEvent({ eventId: makeUuid(), kind: "doc-meta", op: "update", path: p, at: now, seq: ++seq, actor: actor(), device: device(), patch }, { silent });
-      return docMeta.get(p) || next;
-    },
-    async migrateFromMarkdown(sourcePath, raw, { dryRun = false, actor: mActor = actor(), device: mDevice = device() } = {}) {
-      const plan = migrateMarkdownTasks(raw, { sourcePath, actor: mActor, device: mDevice });
-      if (dryRun || !plan.tasks.length) return { ...plan, applied: false };
-      const pending = plan.tasks.filter(rec => !tasks.has(rec.id));
-      if (pending.length) await upsertMany(pending, { op: "migrate", silent: false });
-      return { ...plan, stats: { ...plan.stats, imported: pending.length }, applied: pending.length > 0 };
-    },
-    async invalidate(changedPaths = null) {
-      if (disposed) return { changedIds: new Set(), revision: rev };
-      const before = new Map(tasks), root = folderOf("tasksDb");
-      if (!Array.isArray(changedPaths) || !changedPaths.length) await load();
-      else {
-        let dirty = false;
-        for (const p of changedPaths) {
-          if (!within(p, root)) continue;
-          if (await adapter.exists?.(p)) { try { if (await readOneFile(p)) dirty = true; } catch {} }
-          else if (fileCache.delete(p)) dirty = true;
-        }
-        if (dirty) { refoldAll(); rev++; }
-      }
-      const changedIds = new Set();
-      for (const [id, rec] of tasks) if (before.get(id) !== rec) changedIds.add(id);
-      for (const id of before.keys()) if (!tasks.has(id)) changedIds.add(id);
-      if (changedIds.size) onChange({ collection: "tasksDb", changedIds, revision: rev });
-      return { changedIds, revision: rev };
-    },
-    async compact({ olderThanDays = 30 } = {}) {
-      const cutoff = Date.now() - Math.max(1, Number(olderThanDays) || 30) * 864e5, root = folderOf("tasksDb"), oldFiles = [], events = [];
-      for (const [f, entry] of fileCache) {
-        if (f.endsWith(".jsonl") && entry.events.length && entry.events.every(e => (Date.parse(e.at) || 0) < cutoff)) {
-          oldFiles.push(f);
-          events.push(...entry.events);
-        }
-      }
-      if (!oldFiles.length) return { packedFiles: 0, keptEvents: 0 };
-      const folded = [...foldTaskEvents(events).values()].map(rec => ({ eventId: makeUuid(), op: "update", id: rec.id, at: rec.updatedAt, actor: rec.createdBy, device: rec.device, patch: rec }));
-      const packPath = `${root}/packs/${makeUuid()}.json`;
-      await atomicWriteFile(adapter, packPath, `${JSON.stringify({ schema: TASK_DB_SCHEMA, events: folded })}\n`);
-      for (const f of oldFiles) { await adapter.remove?.(f).catch(() => {}); fileCache.delete(f); }
-      await readOneFile(packPath);
-      refoldAll();
-      rev++;
-      return { packedFiles: oldFiles.length, keptEvents: folded.length };
-    },
-    dispose() {
-      disposed = true;
-      lastEvent = null;
-      for (const m of [fileCache, tasks, docMeta, byNoteIdx, byStatusIdx]) m.clear();
-      void cacheFile;
-    },
-  };
-}
-
-module.exports = {
-  TASK_DB_SCHEMA, TASK_STATUSES, TASK_PRIORITIES, TASK_EVENT_OPS, createUnifiedStore, normalizeTaskRecord,
-  foldTaskEvents, migrateMarkdownTasks, parseTaskJsonl, serializeTaskEvent, atomicWriteFile, statMtimeMs,
-};
 
 },
 "orbit-identity/src/store-ops.js": (module, exports) => {
@@ -12205,1445 +13411,6 @@ module.exports = {
 "use strict";
 
 module.exports = __orbitUse("orbit-core/collab/vault-paths.js");
-
-},
-"orbit-core/collab/core-constants.js": (module, exports) => {
-"use strict";
-
-const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
-const { safePath, safeNotePath } = __orbitUse("orbit-core/storage/vault-paths.js");
-const { place, recordAt, monthFolder } = __orbitUse("orbit-core/collab/store-layout.js");
-const { PERMISSIONS, assertCanEdit, canEdit } = __orbitUse("orbit-core/collab/permissions.js");
-const { validateAnchor } = __orbitUse("orbit-core/collab/comment-anchor.js");
-const { OPTIONS: REVIEW_OPTIONS } = __orbitUse("orbit-core/collab/review-state.js");
-let _docAst = null;
-const compareIsoTime = (a, b) => (_docAst ||= __orbitUse("orbit-core/markdown/doc-ast.js")).compareIsoTime(a, b);
-const agentIdentity = () => __orbitUse("orbit-core/collab/agent-identity.js");
-const commentRecords = () => __orbitUse("orbit-core/collab/comment-records.js");
-
-const ROOT_OF = () => place("events");
-const LEGACY_ROOT = ".orbit-collab/events";
-const PURGED_OF = () => place("purged");
-const PURGEABLE = ["comment", "decision"];
-const FLAGS_OF = () => place("flags");
-const FLAGGABLE = Object.freeze({ archived: ["decision"], tiebreak: ["decision"] });
-const TEAM_OF = () => place("team");
-const DEVICES_OF = () => place("devices");
-const ADMIN_OF = () => place("admin");
-const PACKS_OF = () => place("packs");
-const DECISION_FORMAT = 2, VERSION = 1, DAY = 86400000;
-const EDITING_OFF = "Decision editing is not switched on for this team yet.";
-const TIEBREAK_IGNORED = "A tie-break record from someone other than the tie-breaker was ignored.";
-const ARCHIVED = "This decision is archived. Restore it before changing it, voting or commenting.";
-const ADMIN_WORDS = "Admins can change others' comments but never their words.";
-const ADMIN_RECEIPT_SKIPPED = "An admin receipt was skipped; the change it names shows its owner as author.";
-const PACK_MISSING = "A history pack is missing or unreadable; finish Git sync before writing.";
-const INVALID_PACK = "Invalid history pack.", INVALID_REQUEST = "Invalid request for older history.";
-const ACTIVE_FULL = "The shared log has reached 50,000 active entries. Resolve finished threads, close old decisions, or delete what you no longer need; "
-  + "Orbit then moves settled history into packs. If this keeps happening, look for a tool writing in a loop.";
-const RECORD_FULL = "This item has reached 1,000 changes and is now read-only. Copy it into a new item to continue.";
-const RECORD_LEFT_OUT = "An item has more than 5,000 changes and was left out; its files stay in the vault for review.";
-const PACK_SKIPPED = "A history pack file could not be read and was skipped; it stays in the vault for review.";
-const PACKS_IGNORED = () => "Git ignores the journal's pack folder, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.";
-const eventPath = ev => recordAt("events", ev.id, ev.at);
-const parentOf = p => p.slice(0, p.lastIndexOf("/"));
-
-const RECORD_TITLE_MAX_CHARS = 300;
-const DECISION_OPTIONS_MAX = 20;
-const OPTION_LABEL_MAX_CHARS = 200;
-const MAX_ACTIVE_EVENTS = 50000;
-const MAX_RECEIPT_ENTITIES = 10000;
-const MAX_RECORD_EVENTS = 1000;
-const MAX_SAFE_EVENTS = 5000;
-const MAX_BYTES = 65536;
-const MAX_PACK_EVENTS = 4000;
-const MAX_PACK_BYTES = 4 * 1048576;
-const MAX_INDEX_BYTES = 512 * 1024;
-const EXTENSION_DAYS = 3;
-const MAX_EXTENSIONS = 3;
-const VOTE_GRACE_MS = 120000;
-const MAX_LINKS = 50;
-const READ_BATCH = 32;
-const CACHE_SCHEMA = 1;
-const CACHE_WRITE_MS = 5000;
-const VERIFY_MS = 15000;
-const VERIFY_SAMPLE_FILES = 8;
-const VERIFY_SAMPLE_EVERY = 8;
-const NONE = Object.freeze([]);
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const OPTION_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
-const BUILD = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$/;
-const STATUSES = Object.freeze(["backlog", "todo", "in-progress", "in-review", "done", "canceled"]);
-const PRIORITIES = Object.freeze(["none", "low", "medium", "high", "urgent"]);
-const LINK_RELATIONS = Object.freeze({ task: ["link"], page: ["link"], decision: ["supersedes", "follows", "related"] });
-const ADMIN_KINDS = Object.freeze(["comment", "decision", "task"]);
-const DEFINITION = Object.freeze(["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt"]);
-const RECHECK_FIELDS = Object.freeze(["title", "options", "mode", "allowOther"]);
-const TALLY_FIELDS = Object.freeze(["options", "mode", "allowOther", "eligible", "quorum", "closesAt"]);
-const TEAM_KEYS = Object.freeze(["schema", "tieBreaker", "decisionFormat", "decisionFormatBy", "decisionFormatAt", "changedBy", "changedAt"]);
-const TEAM_DEFAULTS = Object.freeze({ tieBreaker: "", decisionFormat: 1, decisionFormatBy: "", decisionFormatAt: "", changedBy: "", changedAt: "" });
-const REVIEW_OPTION_IDS = REVIEW_OPTIONS.map(o => o.id).join(",");
-const REVIEW_TRANSITION_FIELDS = Object.freeze(["status", "outcome"]);
-const REVIEW_CLOSE_OUTCOMES = Object.freeze(["approve", "revise"]);
-const REVIEW_PROTECTED_METADATA = Object.freeze(["owner", "title", "options", "allowOther", "eligible", "permission", "editors"]);
-const FILTER_KEYS = ["assignee", "status", "priority", "label", "project", "cycle", "query"];
-
-const FIELDS = {
-  member: ["label", "aliases"],
-  task: ["title", "description", "status", "assignee", "priority", "labels", "project", "cycle", "due", "note", "decisionId", "blockedBy", "rank", "archived", "parentId", "permission", "editors"],
-  decision: ["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt", "status", "outcome", "rationale", "taskId", "priority", "permission", "editors", "links"],
-  ballot: ["decisionId", "choices", "otherText", "withdrawn"],
-  reaction: ["commentId", "value"],
-  comment: ["taskId", "text", "deleted", "decisionId", "parentId", "documentId", "anchor", "resolved", "authors", "agent", "origin", "range"],
-  view: ["name", "filters", "groupBy", "sortBy"],
-};
-const OPTIONAL = {
-  member: { aliases: [] },
-  task: { parentId: "", permission: "team", editors: [] },
-  decision: { priority: "none", permission: "team", editors: [], links: [] },
-  comment: { decisionId: "", parentId: "", documentId: "", anchor: null, resolved: false },
-};
-const FROZEN = { ballot: ["decisionId"], reaction: ["commentId"], comment: ["taskId", "decisionId", "documentId", "parentId", "origin"] };
-
-const isUuid = v => typeof v === "string" && UUID.test(v);
-const frozenFields = k => FROZEN[k] || [];
-const authorshipFields = k => (k === "comment" ? commentRecords().AUTHORSHIP_FIELDS : []);
-const sameList = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => v === b[i]);
-const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
-const fieldValue = (k, v, f) => (has(v, f) ? v[f] : OPTIONAL[k]?.[f]);
-const clone = v => JSON.parse(JSON.stringify(v));
-function freeze(v) {
-  if (v === null || typeof v !== "object" || Object.isFrozen(v)) return v;
-  Object.freeze(v);
-  if (Array.isArray(v)) {
-    for (let i = 0; i < v.length; i++) freeze(v[i]);
-  } else {
-    for (const k in v) if (Object.prototype.hasOwnProperty.call(v, k)) freeze(v[k]);
-  }
-  return v;
-}
-const inBatches = async (items, size, work) => {
-  for (let at = 0; at < items.length; at += size) {
-    await Promise.all(items.slice(at, at + size).map(work));
-  }
-};
-const plain = v => v !== null && typeof v === "object" && !Array.isArray(v)
-  && (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null);
-const exactKeys = (v, expected) => plain(v) && Object.keys(v).sort().join(",") === expected;
-const ensure = (cond, msg) => {
-  if (!cond) throw Object.assign(new Error(msg), { code: "INVALID_ARGUMENT" });
-};
-const text = (v, max, name, nonempty = false) => ensure(
-  typeof v === "string" && v.length <= max && !v.includes("\0") && (!nonempty || v.trim().length > 0),
-  `Invalid ${name}.`,
-);
-const stable = v => {
-  if (Array.isArray(v)) return `[${v.map(stable).join(",")}]`;
-  if (plain(v)) return `{${Object.keys(v).sort().map(k => `${JSON.stringify(k)}:${stable(v[k])}`).join(",")}}`;
-  return JSON.stringify(v);
-};
-const array = (v, max, check, name) => ensure(
-  Array.isArray(v) && v.length <= max && v.every(check) && new Set(v.map(stable)).size === v.length,
-  `Invalid ${name}.`,
-);
-const MONTH_DAYS = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-const isDig = (s, i) => { const c = s.charCodeAt(i); return c >= 48 && c <= 57; };
-const dig2 = (s, i) => (s.charCodeAt(i) - 48) * 10 + (s.charCodeAt(i + 1) - 48);
-function validYmd(s) {
-  if (!isDig(s, 0) || !isDig(s, 1) || !isDig(s, 2) || !isDig(s, 3) || !isDig(s, 5) || !isDig(s, 6) || !isDig(s, 8) || !isDig(s, 9)) return false;
-  const y = dig2(s, 0) * 100 + dig2(s, 2), m = dig2(s, 5), d = dig2(s, 8);
-  if (m < 1 || m > 12 || d < 1) return false;
-  const maxD = m === 2 && (y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0)) ? 29 : MONTH_DAYS[m];
-  return d <= maxD;
-}
-function iso(v) {
-  if (typeof v !== "string" || v.length !== 24 || v.charCodeAt(4) !== 45 || v.charCodeAt(7) !== 45
-    || v.charCodeAt(10) !== 84 || v.charCodeAt(13) !== 58 || v.charCodeAt(16) !== 58
-    || v.charCodeAt(19) !== 46 || v.charCodeAt(23) !== 90) return false;
-  if (!validYmd(v)) return false;
-  if (!isDig(v, 11) || !isDig(v, 12) || !isDig(v, 14) || !isDig(v, 15) || !isDig(v, 17) || !isDig(v, 18)
-    || !isDig(v, 20) || !isDig(v, 21) || !isDig(v, 22)) return false;
-  return dig2(v, 11) <= 23 && dig2(v, 14) <= 59 && dig2(v, 17) <= 59;
-}
-const date = v => typeof v === "string" && v.length === 10 && v.charCodeAt(4) === 45 && v.charCodeAt(7) === 45 && validYmd(v);
-
-function stampAfter(...times) {
-  const now = Date.now();
-  let floor = now;
-  for (const tm of times) {
-    const ms = typeof tm === "number" ? tm : typeof tm === "string" && tm ? Date.parse(tm) : NaN;
-    if (Number.isFinite(ms) && ms + 1 > floor && ms <= now + DAY) floor = ms + 1;
-  }
-  return new Date(floor).toISOString();
-}
-function validId(kind, id) {
-  if (kind === "member") return validLogin(id);
-  if (kind === "ballot" || kind === "reaction") return typeof id === "string" && UUID.test(id.slice(0, 36)) && id.slice(36, 38) === "--" && validLogin(id.slice(38));
-  return isUuid(id);
-}
-
-const boolField = (v, k) => ensure(typeof v === "boolean", `Invalid ${k}.`);
-const optUuid = (v, k, kind) => ensure((v === "" && kind !== "ballot") || isUuid(v), `Invalid ${k}.`);
-const FIELD_CHECKS = {
-  owner: v => ensure(validLogin(v), "Invalid owner."),
-  label: (v, k) => text(v, 120, k, true),
-  name: (v, k) => text(v, 120, k, true),
-  title: (v, k) => text(v, RECORD_TITLE_MAX_CHARS, k, true),
-  description: (v, k) => text(v, 10000, k),
-  text: (v, k) => text(v, 10000, k, true),
-  rationale: (v, k) => text(v, 10000, k),
-  otherText: (v, k) => text(v, 10000, k),
-  project: (v, k) => text(v, 120, k),
-  cycle: (v, k) => text(v, 120, k),
-  status: (v, _k, kind) => ensure((kind === "task" ? STATUSES : ["draft", "open", "closed"]).includes(v), "Invalid status."),
-  assignee: v => ensure(v === "" || validLogin(v), "Use a lowercase GitHub login for assignee."),
-  priority: v => ensure(PRIORITIES.includes(v), "Invalid priority."),
-  permission: v => ensure(PERMISSIONS.includes(v), "Invalid permission."),
-  editors: (v, k) => array(v, 100, validLogin, k),
-  aliases: (v, k) => array(v, 100, i => typeof i === "string" && i.trim() === i && i.length > 0 && i.length <= 120 && !/[\u0000-\u001f\u007f{}@\\/]/.test(i), k),
-  parentId: v => ensure(v === "" || isUuid(v), "Invalid parentId."),
-  labels: (v, k) => array(v, 30, i => typeof i === "string" && i.trim().length > 0 && i.length <= 60, k),
-  due: v => ensure(v === "" || date(v), "Invalid due date."),
-  note: v => ensure(v === "" || safeNotePath(v), "Unsafe linked note path."),
-  anchor: v => { if (v !== null) validateAnchor(v); },
-  authors: v => ensure(sameList(agentIdentity().normalizeAuthors(v), v), "Invalid comment authors."),
-  agent: v => { const a = agentIdentity().normalizeAgent(v); ensure(Boolean(a) && Object.keys(v).length === 2 && a.harness === v.harness && a.model === v.model, "Invalid comment agent."); },
-  origin: v => commentRecords().validateOrigin(v),
-  range: v => commentRecords().validateRange(v),
-  commentId: v => ensure(isUuid(v), "Invalid commentId."),
-  value: v => ensure(["like", "dislike", "neutral"].includes(v), "Invalid reaction value."),
-  taskId: optUuid,
-  decisionId: optUuid,
-  documentId: optUuid,
-  blockedBy: (v, k) => array(v, 100, isUuid, k),
-  rank: v => ensure(typeof v === "number" && Number.isFinite(v), "Invalid rank."),
-  archived: boolField,
-  allowOther: boolField,
-  withdrawn: boolField,
-  deleted: boolField,
-  resolved: boolField,
-  options: (v, k) => {
-    const ok = i => plain(i) && Object.keys(i).length === 2 && OPTION_ID.test(i.id) && i.id !== "other"
-      && typeof i.label === "string" && i.label.trim().length > 0 && i.label.length <= OPTION_LABEL_MAX_CHARS;
-    array(v, DECISION_OPTIONS_MAX, ok, k);
-    ensure(v.length >= 2 && new Set(v.map(i => i.id)).size === v.length, "Use 2\u201320 distinct options.");
-  },
-  mode: v => ensure(["single", "multiple"].includes(v), "Invalid voting mode."),
-  eligible: (v, k) => array(v, 500, validLogin, k),
-  quorum: v => ensure(Number.isInteger(v) && v >= 0 && v <= 10000, "Invalid quorum."),
-  closesAt: v => ensure(v === "" || iso(v), "Use an ISO UTC deadline."),
-  outcome: v => ensure(typeof v === "string" && (v === "" || OPTION_ID.test(v)), "Invalid outcome."),
-  choices: (v, k) => array(v, 21, i => typeof i === "string" && OPTION_ID.test(i), k),
-  links: (v, k) => {
-    const ok = l => exactKeys(l, "kind,relation,target") && typeof l.kind === "string" && has(LINK_RELATIONS, l.kind)
-      && LINK_RELATIONS[l.kind].includes(l.relation) && (l.kind === "page" ? safeNotePath(l.target) : isUuid(l.target));
-    array(v, MAX_LINKS, ok, k);
-    ensure(new Set(v.map(l => `${l.kind}:${l.target}`)).size === v.length, "Link each task, page or decision only once.");
-  },
-  groupBy: v => ensure(["status", "assignee"].includes(v), "Invalid grouping."),
-  sortBy: v => ensure(["rank", "priority", "due"].includes(v), "Invalid sorting."),
-  filters: v => {
-    ensure(plain(v) && Object.keys(v).every(n => FILTER_KEYS.includes(n)), "Invalid filters.");
-    Object.values(v).forEach(i => text(i, 300, "filter"));
-  },
-};
-
-function validateFields(kind, values, full = false) {
-  ensure(has(FIELDS, kind) && plain(values), "Unknown record kind or invalid fields.");
-  ensure(Object.keys(values).every(k => k === "owner" || FIELDS[kind].includes(k)), "Unknown record field. Update the plugin instead of dropping data.");
-  if (full) {
-    const skip = kind === "comment" ? [...commentRecords().AUTHORSHIP_FIELDS, ...commentRecords().PLACEMENT_FIELDS] : [];
-    const req = ["owner", ...FIELDS[kind].filter(k => !has(OPTIONAL[kind] || {}, k) && !skip.includes(k))];
-    ensure(req.every(k => has(values, k)), `Incomplete ${kind} record.`);
-  }
-  for (const [k, v] of Object.entries(values)) FIELD_CHECKS[k]?.(v, k, kind);
-  if (kind === "decision" && full) {
-    ensure(!values.outcome || values.options.some(i => i.id === values.outcome) || (values.allowOther && values.outcome === "other"), "Outcome is not an option.");
-  }
-  if (kind === "comment") {
-    ensure(!has(values, "agent") || has(values, "authors"), "An agent's comment names its authors.");
-    if (has(values, "authors")) {
-      const ai = agentIdentity(), w = values.authors.at(-1);
-      ensure(w !== ai.AGENT_AUTHOR && sameList(values.authors, ai.authorsFor(w, has(values, "agent") ? values.agent : null)), "Authors are the writer, with the agent first for agent content.");
-    }
-    if (full) {
-      ensure([values.taskId, values.decisionId, values.documentId].filter(Boolean).length === 1, "A comment must belong to exactly one task, decision or document.");
-      ensure(!values.parentId || (!values.anchor && !values.resolved), "Only a root comment can have an anchor or resolved state.");
-      ensure(values.documentId && !values.parentId ? Boolean(values.anchor) : !values.anchor, "Only a document root must have an anchor.");
-      if (has(values, "authors")) ensure(values.authors.at(-1) === values.owner, "A comment's authors end with its writer.");
-      ensure(!has(values, "range") || (values.documentId && !values.parentId && values.anchor?.kind === "range"), "Only a document root with a range anchor has a range.");
-    }
-  }
-}
-
-const validateRecord = (kind, id, values) => {
-  if (kind === "decision") ensure(!(values.links || []).some(l => l.kind === "decision" && l.target === id), "A decision cannot link to itself.");
-};
-function adminReceiptEnvelope(r) {
-  const ok = exactKeys(r, "admin,at,entity,entityId,event,owner,schema") && r.schema === VERSION && UUID.test(r.event)
-    && ADMIN_KINDS.includes(r.entity) && validId(r.entity, r.entityId) && validLogin(r.admin) && validLogin(r.owner) && r.admin !== r.owner && iso(r.at);
-  ensure(ok, "Invalid admin receipt.");
-}
-function envelope(ev) {
-  const keys = plain(ev) && has(ev, "admin") ? "actor,admin,at,entity,entityId,id,parents,patch,schema" : "actor,at,entity,entityId,id,parents,patch,schema";
-  ensure(exactKeys(ev, keys) && (!has(ev, "admin") || ev.admin === true), "Invalid event envelope.");
-  ensure(ev.schema === VERSION && UUID.test(ev.id) && has(FIELDS, ev.entity) && validId(ev.entity, ev.entityId), "Unsupported schema or invalid event ID.");
-  ensure(validLogin(ev.actor) && iso(ev.at), "Invalid actor or event timestamp.");
-  array(ev.parents, MAX_RECORD_EVENTS, id => UUID.test(id) && id !== ev.id, "parents");
-  validateFields(ev.entity, ev.patch);
-  ensure(Object.keys(ev.patch).length > 0, "Empty events are not allowed.");
-}
-function receiptEnvelope(r) {
-  ensure(exactKeys(r, "actor,at,entities,id,schema") && r.schema === VERSION && isUuid(r.id) && validLogin(r.actor) && iso(r.at), "Invalid deletion receipt.");
-  array(r.entities, MAX_RECEIPT_ENTITIES, i => Array.isArray(i) && i.length === 2 && has(FIELDS, i[0]) && validId(i[0], i[1]), "deleted records");
-  ensure(r.entities.length > 0, "A deletion receipt must name at least one record.");
-}
-function flagEnvelope(f) {
-  const keys = plain(f) && f.flag === "tiebreak" ? "actor,at,choice,entities,flag,id,schema" : "actor,at,entities,flag,id,schema";
-  ensure(exactKeys(f, keys) && f.schema === VERSION && isUuid(f.id) && validLogin(f.actor) && iso(f.at) && typeof f.flag === "string" && has(FLAGGABLE, f.flag), "Invalid record flag.");
-  const target = Array.isArray(f.entities) && f.entities.length === 1 && Array.isArray(f.entities[0]) && f.entities[0].length === 2 ? f.entities[0] : null;
-  ensure(Boolean(target) && FLAGGABLE[f.flag].includes(target[0]) && validId(target[0], target[1]), "A flag must name exactly one record of a supported kind.");
-  if (f.flag === "tiebreak") ensure(typeof f.choice === "string" && OPTION_ID.test(f.choice), "Invalid record flag.");
-}
-function validateTeam(v) {
-  ensure(plain(v) && Object.keys(v).every(k => TEAM_KEYS.includes(k)) && ["schema", "tieBreaker", "decisionFormat"].every(k => has(v, k)) && v.schema === VERSION,
-    "Team settings need schema 1, tieBreaker and decisionFormat, and no other keys.");
-  ensure((v.tieBreaker === "" || validLogin(v.tieBreaker)) && (v.decisionFormat === 1 || v.decisionFormat === 2),
-    "Use a lowercase GitHub login or an empty text for tieBreaker, and 1 or 2 for decisionFormat.");
-  const by = has(v, "decisionFormatBy"), at = has(v, "decisionFormatAt"), changed = has(v, "changedBy");
-  ensure((v.decisionFormat === 2 ? by && at : by === at) && (!by || validLogin(v.decisionFormatBy)) && (!at || iso(v.decisionFormatAt)),
-    "Decision format 2 names who switched it on and when (decisionFormatBy, decisionFormatAt).");
-  ensure(changed === has(v, "changedAt") && (!changed || (validLogin(v.changedBy) && iso(v.changedAt))),
-    "Team settings name who changed them last and when together (changedBy, changedAt).");
-  return {
-    tieBreaker: v.tieBreaker, decisionFormat: v.decisionFormat,
-    decisionFormatBy: by ? v.decisionFormatBy : "", decisionFormatAt: at ? v.decisionFormatAt : "",
-    changedBy: changed ? v.changedBy : "", changedAt: changed ? v.changedAt : "",
-  };
-}
-const teamOf = v => { const t = plain(v) ? v : {}; return { tieBreaker: validLogin(t.tieBreaker) ? t.tieBreaker : "", decisionFormat: t.decisionFormat === 2 ? 2 : 1 }; };
-function validateDevice(v, file) {
-  const ok = exactKeys(v, "at,build,decisionFormat,device,login,schema") && v.schema === VERSION && validLogin(v.login) && isUuid(v.device)
-    && typeof v.build === "string" && BUILD.test(v.build) && Number.isSafeInteger(v.decisionFormat) && v.decisionFormat >= 1 && v.decisionFormat <= 1000 && iso(v.at);
-  ensure(ok, "Invalid device readiness record.");
-  ensure(file === `${v.login}--${v.device}.json`, "A device readiness file must be named <login>--<device>.json.");
-  return v;
-}
-
-const isReviewDecision = v => String(v?.title || "").startsWith("\u5ba1\u9605\uff1a") && (v?.options || []).map(o => o.id).join(",") === REVIEW_OPTION_IDS;
-function canTransitionReviewDecision(values, actor, patch, conflicts = {}) {
-  if (!values || !validLogin(actor) || !plain(patch) || REVIEW_PROTECTED_METADATA.some(f => has(conflicts, f)) || !isReviewDecision(values) || values.allowOther !== false) return false;
-  const keys = Object.keys(patch);
-  if (!keys.length || !keys.every(f => REVIEW_TRANSITION_FIELDS.includes(f))) return false;
-  const eligible = Array.isArray(values.eligible) && values.eligible.includes(actor);
-  if (patch.status === "closed") return REVIEW_CLOSE_OUTCOMES.includes(patch.outcome) && eligible;
-  return patch.status === "open" && (!has(patch, "outcome") || patch.outcome === "") && (eligible || canEdit({ values, conflicts: {} }, actor, { admin: false }));
-}
-function causalAncestors(ev, byIdMap) {
-  const seen = new Set(), q = [...ev.parents];
-  while (q.length) {
-    const p = byIdMap.get(q.pop());
-    if (!p || seen.has(p)) continue;
-    seen.add(p);
-    for (const pid of p.parents) q.push(pid);
-  }
-  return seen;
-}
-function reduceSnapshot(kind, ordered, children, include) {
-  const below = new Map();
-  for (let i = ordered.length - 1; i >= 0; i--) {
-    const cur = ordered[i], fields = new Set();
-    for (const ch of children.get(cur.id) || []) {
-      if (include && !include.has(ch)) continue;
-      for (const f of Object.keys(ch.patch)) fields.add(f);
-      for (const f of below.get(ch.id)) fields.add(f);
-    }
-    below.set(cur.id, fields);
-  }
-  const values = {}, conflicts = {};
-  for (const f of ["owner", ...FIELDS[kind]]) {
-    const latest = authorshipFields(kind).includes(f)
-      ? ordered.filter(e => !e.parents.length && has(e.patch, f))
-      : ordered.filter(e => has(e.patch, f) && !below.get(e.id).has(f));
-    const distinct = new Set(latest.map(e => stable(e.patch[f])));
-    if (distinct.size === 1) values[f] = clone(latest[0].patch[f]);
-    else if (distinct.size > 1) conflicts[f] = latest.sort((a, b) => a.id.localeCompare(b.id)).map(e => ({ value: clone(e.patch[f]), event: e.id, actor: e.actor, at: e.at }));
-  }
-  for (const [f, val] of Object.entries(OPTIONAL[kind] || {})) if (!has(values, f) && !has(conflicts, f)) values[f] = clone(val);
-  return { values, conflicts };
-}
-
-function project(kind, id, events) {
-  ensure(events.length <= MAX_SAFE_EVENTS, RECORD_LEFT_OUT);
-  const byIdMap = new Map(events.map(e => [e.id, e])), roots = events.filter(e => !e.parents.length).sort((a, b) => a.id.localeCompare(b.id));
-  ensure(roots.length > 0 && (roots.length === 1 || ["member", "ballot", "reaction"].includes(kind)), "Missing or ambiguous record creation.");
-  const root = roots[0], owner = root.actor;
-  for (const g of roots) {
-    ensure(g.patch.owner === g.actor && g.actor === owner, "Creation owner must equal its actor and agree across devices.");
-    validateFields(kind, g.patch, true);
-    if (kind === "comment" && g.patch.documentId) ensure(g.patch.parentId ? g.patch.documentId !== id : g.patch.documentId === id, "Document topic identity must reference its root comment.");
-    if (kind === "ballot") ensure(g.patch.decisionId === root.patch.decisionId, "Concurrent ballots must reference the same decision.");
-    if (kind === "reaction") ensure(g.patch.commentId === root.patch.commentId, "Concurrent reactions must reference the same comment.");
-  }
-  const children = new Map(), waiting = new Map();
-  for (const ev of events) {
-    for (const pid of ev.parents) {
-      ensure(byIdMap.has(pid), `Missing causal parent ${pid}. Finish Git sync before writing.`);
-      if (!children.has(pid)) children.set(pid, []);
-      children.get(pid).push(ev);
-    }
-    waiting.set(ev.id, ev.parents.length);
-  }
-  const order = [], ready = events.filter(e => !e.parents.length);
-  while (ready.length) {
-    const ev = ready.pop();
-    order.push(ev);
-    for (const ch of children.get(ev.id) || []) {
-      const left = waiting.get(ch.id) - 1;
-      waiting.set(ch.id, left);
-      if (!left) ready.push(ch);
-    }
-  }
-  ensure(order.length === events.length, "Cyclic event history.");
-  for (const ev of events) {
-    const admin = ev.admin === true;
-    if (admin) ensure(ev.parents.length > 0 && ADMIN_KINDS.includes(kind), "Invalid admin event.");
-    if (kind !== "task") {
-      if (kind === "decision" && ev.actor !== owner && !admin) {
-        const anc = causalAncestors(ev, byIdMap);
-        const snap = anc.size ? reduceSnapshot(kind, order.filter(i => anc.has(i)), children, anc) : { values: {}, conflicts: {} };
-        ensure(canTransitionReviewDecision(snap.values, ev.actor, ev.patch, snap.conflicts), `Only the owner may write ${kind} history.`);
-      } else {
-        const allowAdmin = admin
-          && (kind !== "comment" || Object.keys(ev.patch).every(f => f === "resolved" || authorshipFields(kind).includes(f)));
-        ensure(ev.actor === owner || allowAdmin, `Only the owner may write ${kind} history.`);
-      }
-    }
-    if (kind === "member") ensure(id === ev.actor, "Member identity mismatch.");
-    if (kind === "ballot") ensure(id === `${root.patch.decisionId}--${ev.actor}`, "Ballot identity mismatch.");
-    if (kind === "reaction") ensure(id === `${root.patch.commentId}--${ev.actor}`, "Reaction identity mismatch.");
-    if (ev.parents.length) {
-      ensure(!has(ev.patch, "owner"), "Owner is immutable.");
-      for (const f of frozenFields(kind)) {
-        if (has(ev.patch, f)) ensure(stable(ev.patch[f]) === stable(fieldValue(kind, root.patch, f)), `${f} is immutable.`);
-      }
-      if (kind === "task" && ["permission", "editors"].some(f => has(ev.patch, f))) {
-        ensure(ev.actor === owner || admin, "Only the owner can change permissions.");
-      }
-    }
-  }
-  const allParents = new Set(events.flatMap(e => e.parents));
-  const heads = events.filter(e => !allParents.has(e.id)).map(e => e.id).sort();
-  const { values, conflicts } = reduceSnapshot(kind, order, children, null);
-  if (!Object.keys(conflicts).length) {
-    validateFields(kind, values, true);
-    validateRecord(kind, id, values);
-  }
-  return {
-    kind, id, values, heads, conflicts,
-    history: [...events].sort((a, b) => compareIsoTime(a.at, b.at) || a.id.localeCompare(b.id)),
-  };
-}
-
-const byId = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
-const keyOf = ev => `${ev.entity}/${ev.entityId}`;
-const splitKey = key => [key.slice(0, key.indexOf("/")), key.slice(key.indexOf("/") + 1)];
-const namesOf = v => (v === undefined ? [] : Array.isArray(v) ? v : [v]);
-function causalOrder(events) {
-  const index = new Map(events.map(e => [e.id, e])), done = new Set(), order = [];
-  for (const start of events) {
-    if (done.has(start.id)) continue;
-    done.add(start.id);
-    const stack = [{ event: start, next: 0 }];
-    while (stack.length) {
-      const top = stack.at(-1);
-      if (top.next < top.event.parents.length) {
-        const p = index.get(top.event.parents[top.next++]);
-        if (p && !done.has(p.id)) {
-          done.add(p.id);
-          stack.push({ event: p, next: 0 });
-        }
-      } else {
-        order.push(top.event);
-        stack.pop();
-      }
-    }
-  }
-  return order;
-}
-const retireOrder = events => causalOrder(events).reverse();
-
-module.exports = {
-  ROOT_OF, LEGACY_ROOT, PURGED_OF, PURGEABLE, FLAGS_OF, FLAGGABLE, TEAM_OF, DEVICES_OF, ADMIN_OF, PACKS_OF,
-  DECISION_FORMAT, EDITING_OFF, TIEBREAK_IGNORED, ARCHIVED, ADMIN_WORDS, ADMIN_RECEIPT_SKIPPED,
-  eventPath, parentOf, monthFolder, assertCanEdit, PERMISSIONS,
-  VERSION, RECORD_TITLE_MAX_CHARS, DECISION_OPTIONS_MAX, OPTION_LABEL_MAX_CHARS, MAX_ACTIVE_EVENTS, MAX_RECEIPT_ENTITIES, MAX_RECORD_EVENTS, MAX_SAFE_EVENTS, MAX_BYTES,
-  MAX_PACK_EVENTS, MAX_PACK_BYTES, MAX_INDEX_BYTES, DAY,
-  PACK_MISSING, INVALID_PACK, INVALID_REQUEST, ACTIVE_FULL, RECORD_FULL, RECORD_LEFT_OUT, PACK_SKIPPED, PACKS_IGNORED,
-  UUID, isUuid, STATUSES, PRIORITIES, FIELDS, OPTIONAL, DEFINITION, RECHECK_FIELDS, TALLY_FIELDS,
-  EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS, frozenFields, OPTION_ID, LINK_RELATIONS, MAX_LINKS,
-  has, fieldValue, clone, freeze, READ_BATCH, CACHE_SCHEMA, CACHE_WRITE_MS, VERIFY_MS, VERIFY_SAMPLE_FILES, VERIFY_SAMPLE_EVERY, NONE, inBatches,
-  plain, ensure, validLogin, text, array, iso, stampAfter, date, stable, validId, safeNotePath, safePath,
-  validateFields, validateRecord, ADMIN_KINDS, adminReceiptEnvelope, envelope, receiptEnvelope, flagEnvelope,
-  TEAM_KEYS, TEAM_DEFAULTS, validateTeam, teamOf, BUILD, validateDevice, project,
-  REVIEW_OPTION_IDS, isReviewDecision, canTransitionReviewDecision, byId, keyOf, splitKey, namesOf, causalOrder, retireOrder,
-};
-
-},
-"orbit-core/collab/comment-records.js": (module, exports) => {
-"use strict";
-
-const KINDS = Object.freeze(["frontmatter", "heading", "paragraph", "list", "item", "code", "math", "table", "callout", "quote", "embed", "rule", "footnote", "html", "comment"]);
-const MAX_HEADINGS = 6, MAX_TITLE = 120, SIGNATURE_SIZE = 16;
-const QUOTE_MAX = 1000, END_TEXT = 48, MAX_OFFSET = 1048576;
-const ORIGIN_STATES = Object.freeze(["range", "document", "detached"]);
-const MODES = Object.freeze(["text", "structure"]);
-const HASH = /^[0-9a-f]{64}$/, BLOB = /^[0-9a-f]{40}$/;
-const ORIGIN_KEYS = "block,endLine,from,headings,length,line,quote,state,to,version";
-const RANGE_KEYS = "anchor,end,length,mode,start,structure";
-const END_KEYS = "block,context,inner,line,offset,quote";
-const END_BLOCK_KEYS = "headings,index,kind,ordinal";
-const STRUCTURE_KEYS = "count,head,headings,index,info,kind,level,lines,ordinal,signature,size,tail";
-const BLOCKS = new Set([...KINDS, "document"]);
-const AUTHORSHIP_FIELDS = Object.freeze(["authors", "agent"]), PLACEMENT_FIELDS = Object.freeze(["origin", "range"]);
-
-const plain = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
-const keysOf = value => Object.keys(value).sort().join(",");
-const offset = value => Number.isInteger(value) && value >= 0 && value <= MAX_OFFSET;
-const shortText = (value, max) => typeof value === "string" && value.length <= max && !value.includes("\0");
-const headingList = value => Array.isArray(value) && value.length <= MAX_HEADINGS && value.every(item => shortText(item, MAX_TITLE));
-
-function validateOrigin(value) {
-  const fail = () => { throw new Error("Invalid comment origin."); };
-  if (!plain(value) || keysOf(value) !== ORIGIN_KEYS || !plain(value.version) || keysOf(value.version) !== "blob,hash") fail();
-  if (!HASH.test(value.version.hash) || !BLOB.test(value.version.blob) || !ORIGIN_STATES.includes(value.state)) fail();
-  if (!shortText(value.quote, QUOTE_MAX + 2) || ![value.length, value.from, value.to, value.line, value.endLine].every(offset) || value.to < value.from || value.endLine < value.line) fail();
-  if (!headingList(value.headings) || !BLOCKS.has(value.block)) fail();
-  if (value.state === "range" ? !value.quote || value.length < 1 : value.quote || value.length || value.from || value.to) fail();
-  return value;
-}
-
-function validEnd(value) {
-  return plain(value) && keysOf(value) === END_KEYS && offset(value.offset) && offset(value.line) && offset(value.inner) && shortText(value.quote, END_TEXT) && shortText(value.context, END_TEXT)
-    && plain(value.block) && keysOf(value.block) === END_BLOCK_KEYS && BLOCKS.has(value.block.kind) && headingList(value.block.headings) && offset(value.block.index) && offset(value.block.ordinal);
-}
-
-function validStructure(value) {
-  return plain(value) && keysOf(value) === STRUCTURE_KEYS && KINDS.includes(value.kind) && headingList(value.headings) && [value.index, value.count, value.ordinal, value.level, value.size, value.lines].every(offset)
-    && shortText(value.info, 40) && shortText(value.head, 64) && shortText(value.tail, 64) && Array.isArray(value.signature) && (value.signature.length === 0 || value.signature.length === SIGNATURE_SIZE)
-    && value.signature.every(item => Number.isInteger(item) && item >= 0 && item <= 0xffffffff);
-}
-
-function validateRange(value) {
-  if (!plain(value) || keysOf(value) !== RANGE_KEYS || !HASH.test(value.anchor) || !MODES.includes(value.mode) || !offset(value.length) || value.length < 1
-    || !validEnd(value.start) || !validEnd(value.end) || value.end.offset - value.start.offset !== value.length
-    || (value.mode === "structure" ? !validStructure(value.structure) : value.structure !== null)) throw new Error("Invalid comment range.");
-  return value;
-}
-
-module.exports = { KINDS, MAX_HEADINGS, MAX_TITLE, SIGNATURE_SIZE, QUOTE_MAX, END_TEXT, MAX_OFFSET, AUTHORSHIP_FIELDS, PLACEMENT_FIELDS, ORIGIN_STATES, MODES, validateOrigin, validateRange };
-
-},
-"orbit-core/collab/agent-identity.js": (module, exports) => {
-"use strict";
-
-const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
-
-const AGENT_AUTHOR = "agent", AGENT_TEXT_MAX = 40, AUTHORS_MAX = 32;
-const AGENT_KEYS = Object.freeze(["harness", "model"]);
-const REFUSED = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}@\u{FF20}\u{FE6B}]/u;
-const SPACES = /\p{Zs}+/gu;
-const INVALID_AGENT = "Name the agent as {harness, model}: two texts of 1 to 40 characters each, without line breaks, control characters or @.";
-const INVALID_AUTHORS = "Give authors as a list of member logins with at most one \"agent\" and at least one member.";
-const badArg = msg => Object.assign(new Error(msg), { code: "INVALID_ARGUMENT" });
-
-function agentText(value) {
-  if (typeof value !== "string" || REFUSED.test(value)) return null;
-  const text = value.normalize("NFC").replace(SPACES, " ").trim(), len = [...text].length;
-  return len >= 1 && len <= AGENT_TEXT_MAX && !REFUSED.test(text) ? text : null;
-}
-
-function normalizeAgent(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const keys = Object.keys(value);
-  if (keys.length !== AGENT_KEYS.length || !AGENT_KEYS.every(k => Object.hasOwn(value, k))) return null;
-  const harness = agentText(value.harness), model = agentText(value.model);
-  return harness && model ? Object.freeze({ harness, model }) : null;
-}
-
-function validateAgent(value) {
-  const agent = normalizeAgent(value);
-  if (!agent) throw badArg(INVALID_AGENT);
-  return agent;
-}
-
-const agentLabel = agent => { const k = normalizeAgent(agent); return k ? `${k.harness}/${k.model}` : ""; };
-const sameAgent = (a, b) => {
-  const l = normalizeAgent(a), r = normalizeAgent(b);
-  return Boolean(l && r && l.harness === r.harness && l.model === r.model);
-};
-
-function authorLogin(value) {
-  if (typeof value !== "string") return null;
-  const login = value.trim().replace(/^@/, "").toLowerCase();
-  return validLogin(login) ? login : null;
-}
-
-function normalizeAuthors(value) {
-  if (!Array.isArray(value) || !value.length || value.length > AUTHORS_MAX) return null;
-  const list = [];
-  for (const item of value) {
-    const login = authorLogin(item);
-    if (!login) return null;
-    if (!list.includes(login)) list.push(login);
-  }
-  return list.some(l => l !== AGENT_AUTHOR) ? Object.freeze(list) : null;
-}
-
-function validateAuthors(value) {
-  const authors = normalizeAuthors(value);
-  if (!authors) throw badArg(INVALID_AUTHORS);
-  return authors;
-}
-
-function authorsFor(operator, agent = null) {
-  if (!validLogin(operator) || operator === AGENT_AUTHOR) throw badArg("The operator must be a member's login.");
-  return Object.freeze(normalizeAgent(agent) ? [AGENT_AUTHOR, operator] : [operator]);
-}
-
-function authorsOf(authors, owner = "") {
-  const known = normalizeAuthors(authors);
-  if (known) return known;
-  return validLogin(owner) && owner !== AGENT_AUTHOR ? Object.freeze([owner]) : Object.freeze([]);
-}
-
-const agentAuthored = authors => Array.isArray(authors) && authors.includes(AGENT_AUTHOR);
-const memberAuthors = authors => (Array.isArray(authors) ? authors.filter(l => l !== AGENT_AUTHOR && validLogin(l)) : []);
-
-function agentTags(agent, operators = "") {
-  const known = normalizeAgent(agent);
-  if (!known && !agentAuthored(operators)) return [];
-  const tags = [...(known ? [{ kind: "model", text: `@${known.harness}/${known.model}` }] : []), { kind: "agent", text: "@Agent" }];
-  const people = Array.isArray(operators)
-    ? memberAuthors(operators)
-    : typeof operators === "string" && operators && validLogin(operators) && operators !== AGENT_AUTHOR ? [operators] : [];
-  for (const login of people) tags.push({ kind: "operator", text: `@${login}`, login });
-  return tags;
-}
-
-const agentLine = (agent, operators = "") => agentTags(agent, operators).map(tag => tag.text).join(" ");
-
-module.exports = {
-  AGENT_AUTHOR, AGENT_TEXT_MAX, INVALID_AGENT, normalizeAgent, validateAgent, agentLabel, sameAgent,
-  normalizeAuthors, validateAuthors, authorsFor, authorsOf, agentAuthored, memberAuthors, agentTags, agentLine,
-};
-
-},
-"orbit-core/collab/review-state.js": (module, exports) => {
-"use strict";
-
-const { loginList } = __orbitUse("orbit-core/collab/mentions.js");
-const { documentAuthors } = __orbitUse("orbit-core/collab/document-metadata.js");
-const { span } = __orbitUse("orbit-core/collab/properties.js");
-let _docAst = null;
-const compareIsoTime = (a, b) => (_docAst ||= __orbitUse("orbit-core/markdown/doc-ast.js")).compareIsoTime(a, b);
-
-const STATES = Object.freeze(["pending", "changes-requested", "revised", "approved"]);
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const MARKER = "> [!danger] Agent \u64b0\u5199";
-const CALLOUT = /^> \[!(danger|warning|info|success)(?:\|orbit-review-([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}))?\][ \t]*Agent \u64b0\u5199/;
-const CALLOUT_TYPES = Object.freeze({ pending: "danger", "changes-requested": "warning", revised: "info", approved: "success" });
-const TYPE_STATES = Object.freeze({ danger: "pending", warning: "changes-requested", info: "revised", success: "approved" });
-const BANNERS = Object.freeze({
-  pending: w => `\u5f85 ${w} \u5ba1\u9605`, "changes-requested": w => `${w} \u8981\u6c42\u4fee\u6539`,
-  revised: w => `\u5df2\u4fee\u6539\uff0c\u5f85 ${w} \u590d\u5ba1`, approved: w => `${w} \u5df2\u5ba1\u9605\u901a\u8fc7`,
-});
-const OPTIONS = Object.freeze([{ id: "approve", label: "\u901a\u8fc7" }, { id: "revise", label: "\u9700\u4fee\u6539" }]);
-const HELD_VERDICT_TEXT = "One verdict cannot be read on this device; the review waits for it.";
-const MOVES = Object.freeze({
-  pending: ["approved", "changes-requested"], revised: ["approved", "changes-requested"],
-  "changes-requested": ["revised", "approved"], approved: ["pending"],
-});
-const VERDICTS = ["approved", "changes-requested", "pending"];
-const CLOSED_STATES = Object.freeze({ approve: "approved", revise: "changes-requested" });
-
-const legacyReview = fm => Boolean(fm) && fm.origin === "agent" && Object.hasOwn(fm, "orbit_reviewers");
-const calloutHeader = (state, id) =>
-  `> [!${CALLOUT_TYPES[state] || "danger"}${UUID.test(id || "") ? `|orbit-review-${id}` : ""}]`;
-
-function reviewersOf(fm) {
-  if (!fm) return [];
-  const own = Object.hasOwn(fm, "Reviewer") ? loginList(fm.Reviewer) : [];
-  return (own.length ? own : loginList(fm.orbit_reviewers)).filter(l => l !== "agent");
-}
-
-function bodyLead(raw) {
-  const front = span(raw), eol = front?.eol || (raw.includes("\r\n") ? "\r\n" : "\n");
-  const afterClose = front ? (raw.slice(front.to).match(/^\r?\n/)?.[0]?.length || 0) : 0;
-  const start = front ? front.to + afterClose : 0, body = raw.slice(start);
-  const lead = /^(?:[ \t]*\r?\n)*/.exec(body)[0], rest = body.slice(lead.length);
-  const end = rest.search(/\r?\n/), first = end < 0 ? rest : rest.slice(0, end);
-  return { front, eol, afterClose, start, lead, rest, first };
-}
-
-function readCallout(raw) {
-  if (typeof raw !== "string") return null;
-  const { first } = bodyLead(raw), m = CALLOUT.exec(first);
-  return m ? { type: m[1], state: TYPE_STATES[m[1]], decisionId: m[2] || "", line: first } : null;
-}
-
-function replay(decision, ballots = []) {
-  const steps = [];
-  for (const e of decision?.history || []) {
-    const p = e.patch || {};
-    if (!e.parents?.length) steps.push({ at: e.at, kind: "created" });
-    else if (p.status === "closed") steps.push({ at: e.at, kind: "closed", outcome: p.outcome || "" });
-    else if (p.status === "open") steps.push({ at: e.at, kind: "opened" });
-  }
-  for (const b of ballots) for (const e of b.history || []) {
-    if (!Object.hasOwn(e.patch || {}, "choices")) continue;
-    const choice = (e.patch.choices || [])[0] || "";
-    if (choice) steps.push({ at: e.at, kind: "ballot", choice });
-  }
-  steps.sort((a, b) => compareIsoTime(a.at, b.at));
-  let state = "pending", round = 1, start = "pending", since = "";
-  for (const s of steps) {
-    if (s.kind === "ballot" && s.choice === "revise" && state !== "approved") state = "changes-requested";
-    else if (s.kind === "closed") state = CLOSED_STATES[s.outcome] || state;
-    else if (s.kind === "opened") {
-      if (state === "approved") { state = "pending"; round += 1; since = s.at; }
-      else if (state === "changes-requested") { state = "revised"; round += 1; since = s.at; }
-      start = state;
-    }
-  }
-  if (decision?.values?.status === "closed" && decision.values.outcome === "approve") state = "approved";
-  return { state, round, start, since };
-}
-
-function roundAt(decision, ballots = [], at = Infinity) {
-  const limit = typeof at === "number" ? at : Date.parse(at);
-  const early = e => !(Date.parse(e?.at) > limit);
-  const d = { ...decision, values: {}, history: (decision?.history || []).filter(early) };
-  const bs = (ballots || []).map(b => ({ ...b, history: (b?.history || []).filter(early) }));
-  return replay(d, bs).round;
-}
-
-function reviewState(fm, { decision = null, ballots = [], callout = null, held = 0 } = {}) {
-  if (!fm) return null;
-  const reviewers = reviewersOf(fm);
-  if (!reviewers.length) return null;
-  const authors = documentAuthors(fm);
-  if (legacyReview(fm)) {
-    const declared = STATES.includes(fm.orbit_review) ? fm.orbit_review : "", open = fm.status === "review";
-    if (!open && !declared) return null;
-    const state = open ? (declared && declared !== "approved" ? declared : "pending") : "approved";
-    const decisionId = typeof fm.orbit_review_decision === "string" && UUID.test(fm.orbit_review_decision) ? fm.orbit_review_decision : "";
-    const round = Number.isSafeInteger(fm.orbit_review_round) && fm.orbit_review_round > 0 ? fm.orbit_review_round : 1;
-    return { state, reviewers, decisionId, round, authors };
-  }
-  if (decision) {
-    const { state, round, start, since } = replay(decision, ballots);
-    const begun = round > 1 && typeof since === "string" && since ? { since } : {};
-    const base = { reviewers, decisionId: decision.id, round, ...begun, authors };
-    return held > 0 ? { state: start, ...base, incomplete: true, held } : { state, ...base };
-  }
-  return callout?.state ? { state: callout.state, reviewers, decisionId: callout.decisionId || "", round: 1, authors } : null;
-}
-
-function reviewRequester(info, decision, ballot) {
-  if (!info || !decision?.values || decision.archived || Object.keys(decision.conflicts || {}).length) return "";
-  const owner = decision.values.owner;
-  if (typeof owner !== "string" || !owner) return "";
-  const tagged = /\s\u00b7\s@([a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?)$/.exec(String(decision.values.rationale || "").trim())?.[1] || "";
-  if ((tagged && tagged === owner) || !info.reviewers.includes(owner)) return owner;
-  const created = Date.parse(decision.history?.[0]?.at || ""), voted = Date.parse(ballot?.history?.[0]?.at || "");
-  return Number.isFinite(created) && (!Number.isFinite(voted) || voted - created > 60000) ? owner : "";
-}
-
-const waitsFor = (info, actor, requester = "") => __orbitUse("orbit-core/collab/review-waits.js").waitsFor(info, actor, requester);
-
-function canStepReview(info, to, actor, { requester = "", canEditPage = false } = {}) {
-  if (!info || !actor || !MOVES[info.state]?.includes(to)) return false;
-  if (to === "pending" && info.state === "approved") {
-    return info.reviewers.includes(actor) || info.authors.includes(actor)
-      || (!info.authors.length && Boolean(requester) && requester === actor) || Boolean(canEditPage);
-  }
-  if (to === "revised" && info.state === "changes-requested") {
-    return info.authors.includes(actor)
-      || (!info.authors.length && (requester ? requester === actor : Boolean(canEditPage)));
-  }
-  return info.reviewers.includes(actor);
-}
-
-function bannerLine(state, reviewers, actor = "", decisionId = "", { legacy = false } = {}) {
-  const who = ["pending", "revised"].includes(state) || !actor ? reviewers.join("\u3001") : actor;
-  if (legacy) return `${MARKER} \u00b7 ${BANNERS[state](who)}`;
-  return `${calloutHeader(state, decisionId)} Agent \u64b0\u5199 \u00b7 ${BANNERS[state](who)}`;
-}
-
-const legacyPatch = (state, round, decisionId) => ({
-  orbit_review: state,
-  ...(state === "revised" || state === "pending" ? { orbit_review_round: round + 1 } : {}),
-  ...(UUID.test(decisionId || "") ? { orbit_review_decision: decisionId } : {}),
-  status: state === "approved" ? undefined : "review",
-});
-
-function withBanner(raw, line) {
-  const { front, eol, afterClose, start, lead, rest, first } = bodyLead(raw);
-  if (CALLOUT.test(first)) return raw.slice(0, start) + lead + line + rest.slice(first.length);
-  return `${raw.slice(0, start)}${front && afterClose === 0 ? eol + eol : (lead || eol)}${line}${eol}${eol}${rest}`;
-}
-
-function recolor(raw, state, decisionId) {
-  const callout = readCallout(raw);
-  if (!callout || !CALLOUT_TYPES[state]) return raw;
-  return withBanner(raw, callout.line.replace(/^> \[![^\]]*\]/, calloutHeader(state, decisionId)));
-}
-
-module.exports = {
-  HELD_VERDICT_TEXT, reviewState, reviewersOf, legacyReview, readCallout, replay, roundAt,
-  reviewRequester, waitsFor, canStepReview, bannerLine, withBanner, legacyPatch, recolor,
-  STATES, MOVES, VERDICTS, MARKER, CALLOUT, OPTIONS,
-};
-
-},
-"orbit-core/collab/review-waits.js": (module, exports) => {
-"use strict";
-
-function waitsFor(info, actor, requester = "") {
-  if (!info || !actor) return false;
-  if (info.state === "pending" || info.state === "revised") return info.reviewers.includes(actor);
-  return info.state === "changes-requested" && (info.authors.includes(actor) || (!info.authors.length && requester === actor));
-}
-
-module.exports = { waitsFor };
-
-},
-"orbit-core/collab/comment-anchor.js": (module, exports) => {
-"use strict";
-
-const { digest } = __orbitUse("orbit-core/markdown/markdown.js");
-const { safePath, excludedFolderPath, archivedPath } = __orbitUse("orbit-core/storage/vault-paths.js");
-const editionRules = () => __orbitUse("orbit-core/comments/edition.js");
-const { UUID_RE: UUID } = __orbitUse("orbit-core/runtime/ids.js");
-const HASH = /^[0-9a-f]{64}$/;
-const normalized = text => (text.indexOf("\r") === -1 && text.charCodeAt(0) !== 0xfeff
-  ? text
-  : text.replace(/\r\n/g, "\n").replace(/^\uFEFF/, ""));
-
-let nextAnchorId = 1;
-const validatedAnchors = new WeakMap();
-
-function getValidatedMeta(anchor) {
-  if (!anchor || typeof anchor !== "object" || Array.isArray(anchor)) return null;
-  const cached = validatedAnchors.get(anchor);
-  if (cached && cached.keyCount === Object.keys(anchor).length
-    && cached.kind === anchor.kind && cached.path === anchor.path
-    && cached.documentKey === anchor.documentKey && cached.documentHash === anchor.documentHash
-    && cached.textHash === anchor.textHash && cached.from === anchor.from && cached.to === anchor.to
-    && cached.quote === anchor.quote && cached.prefix === anchor.prefix && cached.suffix === anchor.suffix) {
-    return cached;
-  }
-  return null;
-}
-
-function excludedNote(path) {
-  const { edition, excludedIn } = editionRules(), installed = edition();
-  return installed ? excludedIn(path, installed) : excludedFolderPath(path);
-}
-function archivedNote(path, app = null) {
-  const { edition, archivedIn } = editionRules(), installed = edition();
-  return installed ? archivedIn(path, app, installed) : archivedPath(path, app);
-}
-function commentPath(path) { return safePath(path, "md", { excluded: excludedNote }); }
-
-function validateAnchor(anchor) {
-  if (getValidatedMeta(anchor)) return anchor;
-  if (!anchor || typeof anchor !== "object" || Array.isArray(anchor)
-    || Object.keys(anchor).sort().join(",") !== "documentHash,documentKey,from,kind,path,prefix,quote,suffix,textHash,to"
-    || !commentPath(anchor.path) || !HASH.test(anchor.documentHash) || !HASH.test(anchor.textHash)
-    || !(anchor.documentKey === "" || UUID.test(anchor.documentKey)) || !["document", "range"].includes(anchor.kind)
-    || !Number.isInteger(anchor.from) || !Number.isInteger(anchor.to) || anchor.from < 0 || anchor.to < anchor.from || anchor.to > 1048576
-    || ["quote", "prefix", "suffix"].some(key => typeof anchor[key] !== "string" || anchor[key].includes("\0"))
-    || anchor.quote.length > 4000 || anchor.prefix.length > 64 || anchor.suffix.length > 64) throw new Error("Invalid document comment anchor.");
-  if (anchor.kind === "document" ? anchor.from !== 0 || anchor.to !== 0 || anchor.quote || anchor.prefix || anchor.suffix
-    : !anchor.quote.trim() || anchor.to - anchor.from !== anchor.quote.length) throw new Error("Invalid document comment range.");
-  validatedAnchors.set(anchor, {
-    id: nextAnchorId++,
-    keyCount: 10,
-    kind: anchor.kind,
-    path: anchor.path,
-    documentKey: anchor.documentKey,
-    documentHash: anchor.documentHash,
-    textHash: anchor.textHash,
-    from: anchor.from,
-    to: anchor.to,
-    quote: anchor.quote,
-    prefix: anchor.prefix,
-    suffix: anchor.suffix,
-    hash: "",
-  });
-  return anchor;
-}
-function captureAnchor(path, raw, { from = 0, to = 0, documentKey = "" } = {}) {
-  const text = normalized(raw), kind = from === to ? "document" : "range";
-  if (to > text.length) throw new Error("Selection is outside the saved document.");
-  return validateAnchor({ kind, path, documentKey, documentHash: digest(raw), textHash: digest(text),
-    from: kind === "range" ? from : 0, to: kind === "range" ? to : 0,
-    quote: kind === "range" ? text.slice(from, to) : "", prefix: kind === "range" ? text.slice(Math.max(0, from - 64), from) : "",
-    suffix: kind === "range" ? text.slice(to, to + 64) : "" });
-}
-
-const MAX_HITS = 200, SHORT_QUOTE = 12, MIN_CONTEXT = 4, CLEAR_LEAD = 3, SIMILAR = 0.5, LIKENESS = 24, MAX_PAIRS = 400, STRONG = 8;
-const EVIDENCE_MIN = 18, OWN_SHARE = 0.6, SPAN_SLACK = 3;
-const TAILS = [32, 24, 16, 12, 8, 6], SKIPS = [0, 8, 16];
-const HEADING_LINE = /(?:^|\n)[ \t]{0,3}#{1,6}(?=[ \t\n]|$)/, HEADING_INSIDE = /\n[ \t]{0,3}#{1,6}(?=[ \t\n]|$)/;
-const CJK = "\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\p{sc=Hangul}";
-const TOKEN = new RegExp(`[${CJK}]+|(?:(?![${CJK}])[\\p{L}\\p{N}_])+`, "gu"), CJK_RUN = new RegExp(`^[${CJK}]`, "u"), CJK_CHAR = new RegExp(`[${CJK}]`, "u");
-const OWN_UNIT = new RegExp(`[${CJK}]|(?:(?![${CJK}])[\\p{L}\\p{N}_])+`, "gu");
-function weightedLength(text) {
-  const str = String(text || "");
-  let score = 0;
-  for (let i = 0; i < str.length; i++) {
-    const code = str.charCodeAt(i);
-    if (code < 0x2e80) {
-      score++;
-    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < str.length) {
-      const pair = str.slice(i, i + 2);
-      score += CJK_CHAR.test(pair) ? 3 : 1;
-      i++;
-    } else {
-      score += CJK_CHAR.test(str[i]) ? 3 : 1;
-    }
-  }
-  return score;
-}
-function cjkSimilarity(a, b) {
-  const ca = Array.from(String(a || "").replace(/\s+/g, "")), cb = Array.from(String(b || "").replace(/\s+/g, ""));
-  if (!ca.length || !cb.length) return 0;
-  const counts = new Map();
-  for (const ch of ca) counts.set(ch, (counts.get(ch) || 0) + 1);
-  let shared = 0;
-  for (const ch of cb) {
-    const left = counts.get(ch) || 0;
-    if (left > 0) { shared++; counts.set(ch, left - 1); }
-  }
-  return 2 * shared / (ca.length + cb.length);
-}
-const RANK = { selected: 3, mapped: 2, confirmed: 1 };
-const EDGE = [24, 16, 12, 8, 6, 4, 3], ALIGNED = 6, KEEP = 0.75;
-const DOC_CACHE_MAX = 32;
-const DOC_CACHE_MAX_LEN = 262144;
-const DOC_CACHE_MAX_CHARS = 4 * 1024 * 1024;
-const LARGE_DOC_CACHE_MAX = 2;
-const ANCHOR_RES_CACHE_MAX = 512;
-const docCache = new Map();
-const largeDocCache = new Map();
-const lineStartsCache = new Map();
-const cachedChars = new Map([[docCache, 0], [largeDocCache, 0], [lineStartsCache, 0]]);
-
-function touchCached(cache, key) {
-  const value = cache.get(key);
-  if (value === undefined) return undefined;
-  cache.delete(key);
-  cache.set(key, value);
-  return value;
-}
-function rememberCached(cache, key, value, maxEntries) {
-  cache.set(key, value);
-  cachedChars.set(cache, cachedChars.get(cache) + key.length);
-  for (const oldest of cache.keys()) {
-    if (cache.size <= maxEntries && cachedChars.get(cache) <= DOC_CACHE_MAX_CHARS) break;
-    if (oldest === key) break;
-    cache.delete(oldest);
-    cachedChars.set(cache, cachedChars.get(cache) - oldest.length);
-  }
-  return value;
-}
-
-function buildLineStartsArray(text) {
-  let count = 1;
-  for (let at = text.indexOf("\n"); at !== -1; at = text.indexOf("\n", at + 1)) count++;
-  const arr = new Int32Array(count);
-  let idx = 1;
-  for (let at = text.indexOf("\n"); at !== -1; at = text.indexOf("\n", at + 1)) arr[idx++] = at + 1;
-  return arr;
-}
-
-function getLineStartsFor(text) {
-  if (text.length > DOC_CACHE_MAX_LEN) return buildLineStartsArray(text);
-  return touchCached(lineStartsCache, text) ?? rememberCached(lineStartsCache, text, buildLineStartsArray(text), DOC_CACHE_MAX);
-}
-
-function docOf(raw, knownDocumentHash = "") {
-  const cache = raw.length <= DOC_CACHE_MAX_LEN ? docCache : largeDocCache;
-  const hit = touchCached(cache, raw);
-  if (hit) return hit;
-  const text = normalized(raw);
-  const hash = text === raw && HASH.test(knownDocumentHash) ? knownDocumentHash : digest(text);
-  const entry = { raw, text, hash, matterEnd: frontMatterEnd(text), lineStarts: null, resolutions: new Map() };
-  return rememberCached(cache, raw, entry, cache === docCache ? DOC_CACHE_MAX : LARGE_DOC_CACHE_MAX);
-}
-const canonical = value => value && typeof value === "object" ? Array.isArray(value) ? value.map(canonical) : Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
-function validatedMetaOf(anchor) {
-  const meta = getValidatedMeta(anchor);
-  if (meta) return meta;
-  try {
-    validateAnchor(anchor);
-  } catch {
-    return null;
-  }
-  return getValidatedMeta(anchor);
-}
-function anchorHash(anchor) {
-  const meta = validatedMetaOf(anchor);
-  if (meta) {
-    if (!meta.hash) meta.hash = digest(JSON.stringify(canonical(anchor)));
-    return meta.hash;
-  }
-  return digest(JSON.stringify(canonical(anchor)));
-}
-function lineIndexIn(starts, length, offset) {
-  if (offset <= 0 || !length) return 0;
-  if (offset >= length) return starts.length - 1;
-  let lo = 0, hi = starts.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (starts[mid] <= offset) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo - 1;
-}
-function lineAt(text, offset) {
-  if (offset <= 0 || !text) return 0;
-  return lineIndexIn(getLineStartsFor(text), text.length, offset);
-}
-function entryLineAt(entry, offset) {
-  if (offset <= 0 || !entry.text) return 0;
-  entry.lineStarts ??= getLineStartsFor(entry.text);
-  return lineIndexIn(entry.lineStarts, entry.text.length, offset);
-}
-function commonSuffix(a, b) { let n = 0; while (n < a.length && n < b.length && a[a.length - 1 - n] === b[b.length - 1 - n]) n++; return n; }
-function commonPrefix(a, b) { let n = 0; while (n < a.length && n < b.length && a[n] === b[n]) n++; return n; }
-function frontMatterEnd(text) {
-  if (!text.startsWith("---\n")) return 0;
-  const close = text.indexOf("\n---", 3);
-  return close === -1 ? 0 : close + 4;
-}
-function plausibleGap(text, from, to, basis, matterEnd) {
-  if (matterEnd && from < matterEnd && to > matterEnd && !basis.quote.includes("\n---")) return false;
-  const gap = (from === 0 || text[from - 1] === "\n" ? "\n" : "") + text.slice(from, to);
-  return !HEADING_INSIDE.test(gap) || HEADING_LINE.test(basis.quote);
-}
-function lastHeadingEnd(region) {
-  let end = -1;
-  for (const match of region.matchAll(/(?:^|\n)[ \t]{0,3}#{1,6}(?:[ \t][^\n]*)?(?=\n|$)/g)) end = match.index + match[0].length;
-  return end;
-}
-function tokenList(text, base = 0) {
-  const tokens = [];
-  for (const match of text.matchAll(TOKEN)) {
-    const value = match[0], at = base + match.index;
-    if (!CJK_RUN.test(value)) { tokens.push({ value, from: at, to: at + value.length }); continue; }
-    const chars = Array.from(value);
-    let offset = at;
-    if (chars.length === 1) { tokens.push({ value, from: at, to: at + value.length }); continue; }
-    for (let i = 0; i + 1 < chars.length; i++) { tokens.push({ value: chars[i] + chars[i + 1], from: offset, to: offset + chars[i].length + chars[i + 1].length }); offset += chars[i].length; }
-  }
-  return tokens;
-}
-function bag(tokens) { const counts = new Map(); for (const token of tokens) counts.set(token.value, (counts.get(token.value) || 0) + 1); return { counts, size: tokens.length }; }
-function likeness(a, b) {
-  if (!a.size || !b.size) return 0;
-  let shared = 0;
-  for (const [value, count] of b.counts) shared += Math.min(count, a.counts.get(value) || 0);
-  return 2 * shared / (a.size + b.size);
-}
-function attached(entry, from, to, exact, strong = exact) {
-  const result = { status: "attached", from, to, line: entryLineAt(entry, from), exact, quote: entry.text.slice(from, to), strong };
-  if (to === from) result.deleted = true;
-  return result;
-}
-function validBasis(basis, hash) {
-  return Boolean(basis) && typeof basis === "object" && Number.isInteger(basis.from) && Number.isInteger(basis.to) && basis.from >= 0 && basis.to >= basis.from
-    && ["quote", "prefix", "suffix", "textHash"].every(key => typeof basis[key] === "string") && basis.to - basis.from === basis.quote.length
-    && (basis.anchorHash === undefined || basis.anchorHash === hash);
-}
-function hitsOf(text, needle, keepLast) {
-  const hits = [];
-  for (let at = text.indexOf(needle); at !== -1 && hits.length < MAX_HITS; at = text.indexOf(needle, at + 1)) hits.push(at);
-  return { hits: hits.filter((at, i) => keepLast ? hits[i + 1] !== at + 1 : hits[i - 1] !== at - 1), overflow: hits.length >= MAX_HITS };
-}
-function contextEnds(text, prefix) {
-  if (!prefix) return { list: [{ at: 0, size: 0 }], overflow: false };
-  const tails = CJK_CHAR.test(prefix) ? [...TAILS, 4] : TAILS;
-  for (const skip of SKIPS) for (const size of tails) {
-    if (size + skip > prefix.length) continue;
-    const piece = prefix.slice(prefix.length - size - skip, prefix.length - skip);
-    if (size < TAILS.at(-1) && weightedLength(piece) < SHORT_QUOTE) continue;
-    const found = hitsOf(text, piece, true);
-    if (found.overflow) return { list: [], overflow: false };
-    if (found.hits.length) return { list: found.hits.map(at => ({ at: at + size + skip, size: weightedLength(piece) })), overflow: false };
-  }
-  return { list: prefix.length < tails.at(-1) && text.startsWith(prefix) ? [{ at: prefix.length, size: weightedLength(prefix) }] : [], overflow: false };
-}
-function contextStarts(text, suffix) {
-  if (!suffix) return { list: [{ at: text.length, size: 0 }], overflow: false };
-  const tails = CJK_CHAR.test(suffix) ? [...TAILS, 4] : TAILS;
-  for (const skip of SKIPS) for (const size of tails) {
-    if (size + skip > suffix.length) continue;
-    const piece = suffix.slice(skip, skip + size);
-    if (size < TAILS.at(-1) && weightedLength(piece) < SHORT_QUOTE) continue;
-    const found = hitsOf(text, piece, false);
-    if (found.overflow) return { list: [], overflow: false };
-    if (found.hits.length) return { list: found.hits.map(at => ({ at: Math.max(0, at - skip), size: weightedLength(piece) })), overflow: false };
-  }
-  return { list: suffix.length < tails.at(-1) && text.endsWith(suffix) ? [{ at: text.length - suffix.length, size: weightedLength(suffix) }] : [], overflow: false };
-}
-function trimmed(text, from, to, quote) {
-  if (!/^\s/.test(quote)) while (from < to && /\s/.test(text[from])) from++;
-  if (!/\s$/.test(quote)) while (to > from && /\s/.test(text[to - 1])) to--;
-  return [from, to];
-}
-function aligned(text, from, to, quote) {
-  const gap = text.slice(from, to), keep = Math.ceil(quote.length * KEEP), cjkQuote = CJK_CHAR.test(quote);
-  if (gap === quote || (!cjkQuote && quote.length < ALIGNED) || quote.length < 2) return [from, to];
-  const edges = cjkQuote ? [...EDGE, 2] : EDGE;
-  let start = 0, end = gap.length;
-  if (commonPrefix(gap, quote) < (cjkQuote ? 2 : ALIGNED)) for (const size of edges) {
-    if (size > quote.length) continue;
-    const head = quote.slice(0, size);
-    if (size < 3 && !CJK_CHAR.test(head)) continue;
-    const at = gap.indexOf(head);
-    if (at === -1) continue;
-    if (at > 0 && gap.length - at >= keep) start = at;
-    break;
-  }
-  if (commonSuffix(gap, quote) < (cjkQuote ? 2 : ALIGNED)) for (const size of edges) {
-    if (size > quote.length) continue;
-    const tail = quote.slice(-size);
-    if (size < 3 && !CJK_CHAR.test(tail)) continue;
-    const at = gap.lastIndexOf(tail);
-    if (at === -1) continue;
-    if (at + size < gap.length && at + size - start >= keep) end = at + size;
-    break;
-  }
-  return start === 0 && end === gap.length ? [from, to] : trimmed(text, from + start, from + end, quote);
-}
-function approximate(text, basis, quote, edge, forward) {
-  if (!quote.size) return null;
-  const cjkShort = CJK_CHAR.test(basis.quote) && basis.quote.trim().length < SHORT_QUOTE;
-  const reach = 2 * basis.quote.length + 200;
-  let region = forward ? text.slice(edge, edge + reach) : text.slice(Math.max(0, edge - reach), edge), base = forward ? edge : edge - region.length;
-  if (!HEADING_LINE.test(basis.quote)) {
-    if (forward) { const cut = region.search(HEADING_INSIDE); if (cut !== -1) region = region.slice(0, cut); }
-    else { const cut = lastHeadingEnd(region); if (cut !== -1) { base += cut; region = region.slice(cut); } }
-  }
-  const tokens = tokenList(region, base);
-  if (!forward) tokens.reverse();
-  const seen = new Map(); let shared = 0, best = null;
-  for (let i = 0; i < tokens.length && i < 2 * quote.size + 8; i++) {
-    const value = tokens[i].value, count = seen.get(value) || 0;
-    if (count < (quote.counts.get(value) || 0)) shared++;
-    seen.set(value, count + 1);
-    let dice = 2 * shared / (quote.size + i + 1);
-    if (cjkShort) {
-      const spanFrom = forward ? edge : tokens[i].from, spanTo = forward ? tokens[i].to : edge;
-      const charSim = cjkSimilarity(basis.quote, text.slice(spanFrom, spanTo));
-      if (charSim > dice) dice = charSim;
-    }
-    if (!best || dice > best.dice) best = { dice, at: forward ? tokens[i].to : tokens[i].from };
-  }
-  if (!best || best.dice < SIMILAR) return null;
-  return forward ? { from: edge, to: best.at, dice: best.dice } : { from: best.at, to: edge, dice: best.dice };
-}
-function ownUnits(text) {
-  const counts = new Map();
-  for (const match of String(text || "").matchAll(OWN_UNIT)) { const unit = match[0].toLowerCase(); counts.set(unit, (counts.get(unit) || 0) + 1); }
-  return counts;
-}
-function ownShare(quote, located) {
-  const want = ownUnits(quote), have = ownUnits(located);
-  let total = 0, shared = 0;
-  for (const [unit, count] of want) { total += count; shared += Math.min(count, have.get(unit) || 0); }
-  return total ? shared / total : 0;
-}
-function evidenced(text, item, quote) {
-  if (!quote || !quote.trim()) return true;
-  const located = text.slice(item.from, item.to);
-  if (located === quote) return true;
-  if (item.from === item.to) return Boolean(item.strong);
-  if (weightedLength(quote.trim()) < EVIDENCE_MIN || located.length > SPAN_SLACK * quote.length + 20) return false;
-  return ownShare(quote, located) >= OWN_SHARE;
-}
-function locateBasis(text, basis, matterEnd, memo) {
-  const once = (kind, key, run) => { const id = `${kind}\0${key}`; if (!memo.has(id)) memo.set(id, run()); return memo.get(id); };
-  let quoteBag = null;
-  const getQuoteBag = () => (quoteBag ||= bag(tokenList(basis.quote)));
-  const candidates = new Map(), short = weightedLength(basis.quote.trim()) < SHORT_QUOTE;
-  const cjkShort = CJK_CHAR.test(basis.quote) && basis.quote.trim().length < SHORT_QUOTE;
-  let overflow = false;
-  const offer = (from, to, score, strong, exact = false) => {
-    const key = `${from}:${to}`, old = candidates.get(key);
-    if (!old || old.score < score) candidates.set(key, { from, to, score, strong: strong || Boolean(old?.strong), exact: exact || Boolean(old?.exact) });
-    else if (exact) old.exact = true;
-  };
-  if (basis.quote) {
-    const found = once("quote", basis.quote, () => hitsOf(text, basis.quote, false)); overflow ||= found.overflow;
-    if (!overflow && found.hits.length === 1 && !short && basis.prefix.length >= TAILS[0] && basis.suffix.length >= TAILS[0]) {
-      const at = found.hits[0], end = at + basis.quote.length;
-      if (at >= basis.prefix.length && end + basis.suffix.length <= text.length
-        && text.startsWith(basis.prefix, at - basis.prefix.length)
-        && text.startsWith(basis.suffix, end)
-        && !CJK_CHAR.test(basis.prefix) && !CJK_CHAR.test(basis.suffix)) {
-        const pTail = basis.prefix.slice(basis.prefix.length - TAILS[0]);
-        const sHead = basis.suffix.slice(0, TAILS[0]);
-        const pPos = at - TAILS[0];
-        if (text.indexOf(pTail) === pPos && text.indexOf(pTail, pPos + 1) === -1
-          && text.indexOf(sHead) === end && text.indexOf(sHead, end + 1) === -1) {
-          const context = weightedLength(basis.prefix) + weightedLength(basis.suffix);
-          return { found: { from: at, to: end, score: context + LIKENESS, strong: context >= 2 * STRONG, exact: true } };
-        }
-      }
-    }
-    for (const at of found.hits) {
-      const end = at + basis.quote.length;
-      const rawBefore = commonSuffix(basis.prefix, text.slice(Math.max(0, at - basis.prefix.length), at));
-      const rawAfter = commonPrefix(basis.suffix, text.slice(end, end + basis.suffix.length));
-      const context = (rawBefore ? weightedLength(basis.prefix.slice(basis.prefix.length - rawBefore)) : 0) + (rawAfter ? weightedLength(basis.suffix.slice(0, rawAfter)) : 0);
-      if (!short || context >= MIN_CONTEXT) offer(at, end, context + LIKENESS, context >= 2 * STRONG, true);
-    }
-  }
-  const ends = once("ends", basis.prefix, () => contextEnds(text, basis.prefix)), starts = once("starts", basis.suffix, () => contextStarts(text, basis.suffix));
-  const maxGap = 4 * basis.quote.length + 200;
-  const sorted = [...starts.list].sort((a, b) => a.at - b.at);
-  let pairs = 0;
-  for (const end of ends.list) {
-    let low = 0, high = sorted.length;
-    while (low < high) { const mid = (low + high) >> 1; if (sorted[mid].at < end.at - 8) low = mid + 1; else high = mid; }
-    for (let i = low; i < sorted.length && sorted[i].at <= end.at + maxGap && pairs < MAX_PAIRS; i++, pairs++) {
-      const start = sorted[i];
-      let [from, to] = start.at < end.at ? [start.at, start.at] : trimmed(text, end.at, start.at, basis.quote);
-      if (to > from && basis.quote) [from, to] = aligned(text, from, to, basis.quote);
-      if (to > from && !plausibleGap(text, from, to, basis, matterEnd)) continue;
-      const rawBefore = commonSuffix(basis.prefix, text.slice(Math.max(0, end.at - basis.prefix.length), end.at));
-      const rawAfter = commonPrefix(basis.suffix, text.slice(start.at, start.at + basis.suffix.length));
-      const before = Math.max(end.size, rawBefore ? weightedLength(basis.prefix.slice(basis.prefix.length - rawBefore)) : 0);
-      const after = Math.max(start.size, rawAfter ? weightedLength(basis.suffix.slice(0, rawAfter)) : 0);
-      const gap = text.slice(from, to);
-      let like = basis.quote ? likeness(getQuoteBag(), bag(tokenList(gap))) : gap.trim() ? 0 : 1;
-      if (cjkShort && basis.quote && like < SIMILAR) like = Math.max(like, cjkSimilarity(basis.quote, gap));
-      offer(from, to, before + after + LIKENESS * like, Math.min(before, after) >= STRONG);
-    }
-  }
-  if (!candidates.size && basis.quote) {
-    const qBag = getQuoteBag();
-    for (const end of ends.list.slice(0, 20)) {
-      const found = approximate(text, basis, qBag, end.at, true);
-      if (!found) continue;
-      const [from, to] = aligned(text, ...trimmed(text, found.from, found.to, basis.quote), basis.quote);
-      if (to > from && plausibleGap(text, from, to, basis, matterEnd)) offer(from, to, end.size + LIKENESS * found.dice, false);
-    }
-    for (const start of starts.list.slice(0, 20)) {
-      const found = approximate(text, basis, qBag, start.at, false);
-      if (!found) continue;
-      const [from, to] = aligned(text, ...trimmed(text, found.from, found.to, basis.quote), basis.quote);
-      if (to > from && plausibleGap(text, from, to, basis, matterEnd)) offer(from, to, start.size + LIKENESS * found.dice, false);
-    }
-  }
-  if (!short && [...candidates.values()].some(item => item.exact)) for (const [key, item] of candidates) if (item.from === item.to) candidates.delete(key);
-  for (const hit of [...candidates.values()].filter(item => item.exact)) for (const [key, item] of candidates) {
-    if (item.exact || item.from > hit.from || item.to < hit.to) continue;
-    candidates.delete(key); if (item.score > hit.score) { hit.score = item.score; hit.strong ||= item.strong; }
-  }
-  for (const [key, item] of candidates) if (!evidenced(text, item, basis.quote)) candidates.delete(key);
-  const ranked = [...candidates.values()].sort((a, b) => b.score - a.score);
-  if (!ranked.length) return overflow ? { ambiguous: true } : null;
-  const [best, second] = ranked;
-  if (overflow || (second && best.score - second.score < CLEAR_LEAD)) return { ambiguous: true };
-  return { found: best };
-}
-function strictly(entry, bases) {
-  const text = entry.text;
-  let ambiguous = false;
-  for (const basis of bases) {
-    if (!basis.quote) continue;
-    const { hits, overflow } = hitsOf(text, basis.quote, false);
-    if (hits.length > 1 || overflow) { ambiguous = true; continue; }
-    const at = hits[0];
-    if (at === undefined) continue;
-    const end = at + basis.quote.length;
-    if (text.slice(Math.max(0, at - basis.prefix.length), at) === basis.prefix && text.slice(end, end + basis.suffix.length) === basis.suffix) return attached(entry, at, end, false, true);
-  }
-  return { status: ambiguous ? "ambiguous" : "detached" };
-}
-function placeOf(text, hash, basis) {
-  if (basis.textHash === hash && basis.to <= text.length && text.slice(basis.from, basis.to) === basis.quote) return { from: basis.from, to: basis.to };
-  return locateBasis(text, basis, frontMatterEnd(text), new Map())?.found || null;
-}
-const meets = (a, b) => a.from === a.to || b.from === b.to ? a.from <= b.to && b.from <= a.to : a.from < b.to && b.from < a.to;
-function afterChoice(text, hash, hints, chosen, order) {
-  const pick = hints.filter(hint => hint.source === "selected" && String(hint.at || "") === chosen).sort(order)[0];
-  const span = placeOf(text, hash, pick);
-  return hints.filter(hint => hint === pick || (hint.source !== "selected" && String(hint.at || "") >= chosen
-    && ((hint.writer === pick.writer && hint.device === pick.device) || (span && (place => place && meets(place, span))(placeOf(text, hash, hint))))));
-}
-function hintsCacheKey(hints) {
-  if (!Array.isArray(hints) || !hints.length) return "";
-  let out = "";
-  for (let i = 0; i < hints.length; i++) {
-    const h = hints[i];
-    if (!h || typeof h !== "object") { out += "?;"; continue; }
-    out += `${h.source || ""}:${h.at || ""}:${h.writer || ""}:${h.device || ""}:${h.anchorHash || ""}:${h.textHash || ""}:${h.from}:${h.to}:${h.quote?.length || 0};`;
-  }
-  return out;
-}
-
-function resolveAnchor(anchor, raw, hints = [], { strict = false, documentHash = "" } = {}) {
-  validateAnchor(anchor);
-  if (anchor.kind === "document") return { status: "attached", from: 0, to: 0, line: 0, exact: true, quote: "", strong: true };
-  const docEntry = docOf(raw, documentHash);
-  const { text, hash, matterEnd, resolutions } = docEntry;
-  const meta = getValidatedMeta(anchor);
-  const hKey = hintsCacheKey(hints);
-  const resKey = meta ? `${meta.id}\0${strict ? 1 : 0}\0${hKey}` : "";
-  if (resKey) {
-    const hit = resolutions.get(resKey);
-    if (hit) return { ...hit };
-  }
-  const revision = Array.isArray(hints) && hints.length ? anchorHash(anchor) : "";
-  const order = (a, b) => (RANK[b.source] || 0) - (RANK[a.source] || 0) || String(b.at || "").localeCompare(String(a.at || ""));
-  let valid = (Array.isArray(hints) ? hints : []).filter(hint => validBasis(hint, revision));
-  const chosen = valid.filter(hint => hint.source === "selected").map(hint => String(hint.at || "")).sort().at(-1);
-  if (chosen !== undefined) valid = afterChoice(text, hash, valid, chosen, order);
-  const bases = [...valid.sort(order), ...(chosen === undefined ? [anchor] : [])];
-  for (const basis of bases) {
-    if (basis.textHash === hash && basis.to <= text.length && text.slice(basis.from, basis.to) === basis.quote) {
-      const exactRes = attached(docEntry, basis.from, basis.to, true);
-      if (resKey) {
-        if (resolutions.size >= ANCHOR_RES_CACHE_MAX) resolutions.delete(resolutions.keys().next().value);
-        resolutions.set(resKey, exactRes);
-      }
-      return { ...exactRes };
-    }
-  }
-  if (strict) {
-    const strictRes = strictly(docEntry, bases);
-    if (resKey) {
-      if (resolutions.size >= ANCHOR_RES_CACHE_MAX) resolutions.delete(resolutions.keys().next().value);
-      resolutions.set(resKey, strictRes);
-    }
-    return { ...strictRes };
-  }
-  const memo = new Map();
-  let ambiguous = false, best = null, verbatim = null;
-  for (const basis of bases) {
-    const found = locateBasis(text, basis, matterEnd, memo);
-    if (found?.ambiguous) ambiguous = true;
-    else if (found && (!best || found.found.score > best.score)) best = found.found;
-    if (found?.found?.exact && found.found.to > found.found.from && (!verbatim || found.found.score > verbatim.score)) verbatim = found.found;
-    if (best && found?.found === best && best.to > best.from && best.score >= weightedLength(basis.prefix) + weightedLength(basis.suffix) + LIKENESS) break;
-  }
-  if (best && best.from === best.to && verbatim) best = verbatim;
-  const computed = best ? attached(docEntry, best.from, best.to, false, best.strong) : { status: ambiguous ? "ambiguous" : "detached" };
-  if (resKey) {
-    if (resolutions.size >= ANCHOR_RES_CACHE_MAX) resolutions.delete(resolutions.keys().next().value);
-    resolutions.set(resKey, computed);
-  }
-  return { ...computed };
-}
-function commentTopic(values) {
-  return values.documentId ? { kind: "document", id: values.documentId } : values.decisionId ? { kind: "decision", id: values.decisionId } : { kind: "task", id: values.taskId };
-}
-module.exports = { DOC_CACHE_MAX_CHARS, EVIDENCE_MIN, OWN_SHARE, ownShare, weightedLength, captureAnchor, resolveAnchor, validateAnchor, commentPath, excludedNote, archivedNote, normalized, commentTopic, lineAt, anchorHash, canonical, commonPrefix, commonSuffix };
-
-},
-"orbit-core/comments/edition.js": (module, exports) => {
-"use strict";
-
-const DEFAULT_TEXTS = Object.freeze({
-  "owner-only-edit": "This comment cannot be edited here.",
-  "owner-only-delete": "This comment cannot be deleted here.",
-  "deleter-only-restore": "These items cannot be restored here.",
-  "purge-one": "It will not be shown any more.",
-  "purge-many": "They will not be shown any more.",
-  "admin-resolve": "",
-  "replying-to": "\u21b3 {name}",
-  "history-unseen": "Edit history of this note (new changes)",
-  "service-missing": "Comments are not available yet.",
-  "attention": "Comments need attention. Review the diagnostics.",
-  "range-denied": "The range of this comment cannot be changed here.",
-});
-const DEFAULT_EVENTS = Object.freeze({ thread: Object.freeze(["orbit-comments:changed"]), sidebar: Object.freeze(["orbit-comments:changed"]), posted: Object.freeze(["orbit-comments:changed"]) });
-const holds = new Map();
-const loadedCatalogs = new WeakMap();
-let current = null;
-
-function useEdition(adapter) {
-  if (!adapter || typeof adapter !== "object") return () => {};
-  current = adapter;
-  holds.set(adapter, (holds.get(adapter) || 0) + 1);
-  let held = true;
-  return () => {
-    if (!held) return;
-    held = false;
-    const count = (holds.get(adapter) || 1) - 1;
-    if (count > 0) { holds.set(adapter, count); return; }
-    holds.delete(adapter);
-    if (current === adapter) current = holds.size ? [...holds.keys()].pop() : null;
-  };
-}
-function edition() { return current; }
-function serviceOf(app, adapter = current) {
-  if (typeof adapter?.service !== "function") return null;
-  try { return adapter.service(app) || null; } catch { return null; }
-}
-function allows(action, record, actor, adapter = current) {
-  if (typeof adapter?.can === "function") {
-    try { return adapter.can(action, record, actor) === true; } catch { return false; }
-  }
-  return Boolean(actor && record && !Object.keys(record.conflicts || {}).length);
-}
-function wordingOf(key, adapter = current) {
-  if (typeof adapter?.text === "function") {
-    try { const value = adapter.text(key); if (typeof value === "string") return value; } catch {}
-  }
-  return Object.hasOwn(DEFAULT_TEXTS, key) ? DEFAULT_TEXTS[key] : "";
-}
-function eventsOf(view, adapter = current) {
-  const list = adapter?.events?.[view];
-  return Array.isArray(list) ? list : DEFAULT_EVENTS[view] || [];
-}
-function hostOf(adapter = current) { return typeof adapter?.host === "string" ? adapter.host : ""; }
-function catalogsOf(adapter = current) { return Array.isArray(adapter?.catalogs) ? adapter.catalogs : []; }
-function knownMessage(message, adapter = current) {
-  if (!adapter || typeof message !== "string") return false;
-  let list = loadedCatalogs.get(adapter);
-  if (!list) {
-    list = catalogsOf(adapter).map(source => { try { return typeof source === "function" ? source() : source; } catch { return null; } }).filter(catalog => catalog && typeof catalog === "object");
-    loadedCatalogs.set(adapter, list);
-  }
-  return list.some(catalog => Object.hasOwn(catalog, message));
-}
-function storeFoldersOf(adapter = current) {
-  const store = adapter?.store;
-  return (Array.isArray(store) ? store : [store]).filter(folder => typeof folder === "string" && folder);
-}
-function excludedIn(path, adapter = current) {
-  if (typeof path !== "string" || !path) return false;
-  if (typeof adapter?.excluded === "function") {
-    try { return Boolean(adapter.excluded(path)); } catch { return true; }
-  }
-  return storeFoldersOf(adapter).some(folder => path === folder || path.startsWith(folder + "/"));
-}
-function archivedIn(path, app, adapter = current) {
-  try { return Boolean(adapter?.archived?.(path, app)); } catch { return false; }
-}
-function hiddenIn(path, adapter = current) {
-  try { return Boolean(adapter?.hidden?.(path)); } catch { return false; }
-}
-
-module.exports = { DEFAULT_TEXTS, useEdition, edition, serviceOf, allows, wordingOf, eventsOf, hostOf, catalogsOf, knownMessage, storeFoldersOf, excludedIn, archivedIn, hiddenIn };
 
 },
 "orbit-collab-core/store-catalog.js": (module, exports) => {
@@ -14429,9 +14196,7 @@ module.exports = { AccountState, reloadAccountStates, accountPath, deviceIdOf };
 "orbit-core/storage/account-state.js": (module, exports) => {
 "use strict";
 
-const { assertPhysicalPath, within } = __orbitUse("orbit-core/storage/vault-paths.js");
-let _uStore = null;
-const statMtimeMs = info => (_uStore ||= __orbitUse("orbit-core/storage/unified-store.js")).statMtimeMs(info);
+const { assertPhysicalPath, within, statMtimeMs } = __orbitUse("orbit-core/storage/vault-paths.js");
 
 const SCHEMA = 1;
 const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
@@ -14855,3548 +14620,2331 @@ module.exports = {
 },
 "orbit-collab-core/store-move.js": (module, exports) => {
 "use strict";
+
+const fs = require("node:fs");
+const nodePath = require("node:path");
 const { LEGACY_ROOT, rootOf, markerPath, storePath, placeOf, migratedPath, monthOf, MONTHLY, inLayout } = __orbitUse("orbit-collab-core/store-layout.js");
 const { generatedPage, prose } = __orbitUse("orbit-collab-core/store-pages.js");
 const { assertPhysicalPath } = __orbitUse("orbit-collab-core/markdown.js");
-const fs = require("node:fs");
-const nodePath = require("node:path");
 
-const isPage = place => Boolean(place?.key) && (place.key === "readme" || place.key === "tasksBase" || place.rest === "README.md");
-const PER_DEVICE = new Set(["accounts", "devices", "anchors"]);
-const DERIVED = new Set(["index", "members", "memberFolders"]);
-const IGNORED = new Set([".DS_Store", "Thumbs.db"]);
-const FOLLOW_LINKS = /\.(?:md|canvas|base)$/i;
-const MAX_JSON = 8 * 1048576;
+const PDEV = new Set(["accounts", "devices", "anchors"]);
+const DER = new Set(["index", "members", "memberFolders"]);
+const IGN = new Set([".DS_Store", "Thumbs.db"]);
+const MD_L = /\]\((<[^>\n]*>|(?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"\n]*")?\)/g;
+const WK_L = /\[\[(\.{1,2}\/[^\]|#^\n]+)/g;
+const NO_R = /^(?:[a-z][a-z0-9+.-]*:|[/#])/i;
+const base = p => p.split("/").at(-1) || "";
+const dir = p => { const i = p.lastIndexOf("/"); return i < 0 ? "" : p.slice(0, i); };
+const isPg = pl => Boolean(pl?.key) && (pl.key === "readme" || pl.key === "tasksBase" || pl.rest === "README.md");
+const rTxt = async (ad, p) => { try { return await ad.read(p); } catch { return null; } };
+const retgt = s => s.split(`file.inFolder("${storePath(1, "tasks")}")`).join(`file.inFolder("${storePath(2, "tasks")}")`);
+const isGen = (p, t, s) => typeof s === "string" && (generatedPage(1, p, s) || generatedPage(2, t, s));
+const errMsg = e => String(e?.message || e || "Error");
 
-const parentOf = path => path.slice(0, path.lastIndexOf("/"));
-const checkPlace = (base, path) => assertPhysicalPath(base, parentOf(path));
-const nameOf = path => path.slice(path.lastIndexOf("/") + 1);
+async function mkdir(ad, d) {
+  let c = "";
+  for (const s of d.split("/").filter(Boolean)) {
+    c = c ? `${c}/${s}` : s;
+    if (!await ad.exists(c)) try { await ad.mkdir(c); } catch (e) { if (!await ad.exists(c)) throw e; }
+  }
+}
 
-async function walk(adapter, root) {
+async function walk(ad, root) {
   const files = [], folders = [];
-  if (!await adapter.exists(root)) return { files, folders };
-  const queue = [root];
-  while (queue.length) {
-    const folder = queue.shift(), listing = await adapter.list(folder);
-    folders.push(folder);
-    files.push(...listing.files);
-    queue.push(...listing.folders);
+  if (!await ad.exists(root)) return { files, folders };
+  for (const q = [root]; q.length;) {
+    const d = q.shift(), l = await ad.list(d);
+    folders.push(d);
+    files.push(...l.files);
+    q.push(...l.folders);
   }
   return { files: files.sort(), folders: folders.sort((a, b) => b.length - a.length) };
 }
 
-async function recordTime(adapter, path) {
-  const stat = typeof adapter.stat === "function" ? await adapter.stat(path) : null;
-  if (stat && stat.size > MAX_JSON) return "";
-  try { const value = JSON.parse(await adapter.read(path)); return monthOf(value?.at) ? value.at : ""; } catch { return ""; }
+async function targetOf(ad, p) {
+  const pl = placeOf(p);
+  if (!pl || pl.layout !== 1) return { problem: "outside" };
+  let at = "";
+  if (MONTHLY.includes(pl.key) && /^[^/]+\.json$/.test(pl.rest)) {
+    const st = typeof ad.stat === "function" ? await ad.stat(p) : null;
+    if (!st || st.size <= 8388608) try { const v = JSON.parse(await ad.read(p)); if (monthOf(v?.at)) at = v.at; } catch {}
+    if (!at) return { key: pl.key, problem: "time" };
+  }
+  try { return { key: pl.key, rest: pl.rest, target: migratedPath(p, at) }; } catch { return { key: pl.key, problem: "time" }; }
 }
 
-async function targetOf(adapter, path) {
-  const place = placeOf(path);
-  if (!place || place.layout !== 1) return { problem: "outside" };
-  const monthly = MONTHLY.includes(place.key) && /^[^/]+\.json$/.test(place.rest);
-  const at = monthly ? await recordTime(adapter, path) : "";
-  if (monthly && !at) return { key: place.key, problem: "time" };
-  try { return { key: place.key, rest: place.rest, target: migratedPath(path, at) }; }
-  catch { return { key: place.key, problem: "time" }; }
-}
-
-async function same(adapter, a, b) {
+async function same(ad, a, b) {
   try {
-    if (typeof adapter.readBinary === "function") {
-      const [x, y] = await Promise.all([adapter.readBinary(a), adapter.readBinary(b)]);
+    if (typeof ad.readBinary === "function") {
+      const [x, y] = await Promise.all([ad.readBinary(a), ad.readBinary(b)]);
       return Buffer.from(x).equals(Buffer.from(y));
     }
-    return await adapter.read(a) === await adapter.read(b);
+    return await ad.read(a) === await ad.read(b);
   } catch { return false; }
 }
 
-async function readText(adapter, path) { try { return await adapter.read(path); } catch { return null; } }
-const retargeted = text => text.split(`file.inFolder("${storePath(1, "tasks")}")`).join(`file.inFolder("${storePath(2, "tasks")}")`);
-const written = (path, target, text) => typeof text === "string" && (generatedPage(1, path, text) || generatedPage(2, target, text));
-async function pageClash(adapter, path, target, key) {
-  const [text, other] = await Promise.all([readText(adapter, path), readText(adapter, target)]);
-  if (typeof text !== "string") return "keep";
-  if (written(path, target, text) || (typeof other === "string" && prose(key === "tasksBase" ? retargeted(text) : text) === prose(other))) return "remove";
-  return written(path, target, other) ? "replace" : "keep";
+async function vaultOp(app, fr, to = "") {
+  const ad = app.vault.adapter, b = ad.getBasePath?.();
+  assertPhysicalPath(b, dir(fr));
+  if (to) { assertPhysicalPath(b, dir(to)); await mkdir(ad, dir(to)); }
+  const f = !to || /\.(?:md|canvas|base)$/i.test(fr) ? app.vault.getAbstractFileByPath(fr) : null, fm = app.fileManager;
+  const isFile = f && !Array.isArray(f.children);
+  if (to) await (isFile && typeof fm?.renameFile === "function" ? fm.renameFile(f, to) : ad.rename(fr, to));
+  else await (isFile && typeof fm?.trashFile === "function" ? fm.trashFile(f) : ad.remove(fr));
 }
 
-async function newerThan(adapter, a, b) {
-  try { const [x, y] = await Promise.all([adapter.stat(a), adapter.stat(b)]); return Number(x?.mtime) > Number(y?.mtime); } catch { return false; }
-}
-
-async function ensureFolder(adapter, folder) {
-  const parts = folder.split("/");
-  for (let index = 1; index <= parts.length; index++) {
-    const path = parts.slice(0, index).join("/");
-    if (await adapter.exists(path)) continue;
-    try { await adapter.mkdir(path); } catch (error) { if (!await adapter.exists(path)) throw error; }
-  }
-}
-
-async function moveFile(app, from, to) {
-  const adapter = app.vault.adapter, base = adapter.getBasePath?.();
-  checkPlace(base, from); checkPlace(base, to);
-  await ensureFolder(adapter, parentOf(to));
-  const file = FOLLOW_LINKS.test(from) ? app.vault.getAbstractFileByPath(from) : null;
-  if (file && !Array.isArray(file.children) && typeof app.fileManager?.renameFile === "function") await app.fileManager.renameFile(file, to);
-  else await adapter.rename(from, to);
-}
-
-async function removeFile(app, path) {
-  const adapter = app.vault.adapter;
-  checkPlace(adapter.getBasePath?.(), path);
-  const file = app.vault.getAbstractFileByPath(path);
-  if (file && !Array.isArray(file.children) && typeof app.fileManager?.trashFile === "function") await app.fileManager.trashFile(file);
-  else await adapter.remove(path);
-}
-
-async function removeEmpty(app, folders) {
-  const adapter = app.vault.adapter, base = adapter.getBasePath?.();
-  let current = [];
-  try { current = (await walk(adapter, LEGACY_ROOT)).folders; } catch { current = []; }
-  const all = [...new Set([...folders, ...current])].sort((a, b) => b.length - a.length);
-  for (const folder of [...all, ...(await adapter.exists("Agent") ? ["Agent"] : [])]) {
-    try {
-      if (!await adapter.exists(folder)) continue;
-      const listing = await adapter.list(folder);
-      if (listing.folders.some(path => !path.split("/").pop().startsWith(".")) || listing.files.some(path => !IGNORED.has(nameOf(path)))) continue;
-      for (const path of listing.files) await adapter.remove(path);
-      if (base) await fs.promises.rmdir(nodePath.join(base, ...folder.split("/")));
-      else await adapter.rmdir(folder, false);
-    } catch {}
-  }
-}
-
-async function retargetBase(adapter, path) {
-  try {
-    const text = await adapter.read(path), next = retargeted(text);
-    if (next !== text) await adapter.write(path, next);
+async function rmEmpty(app, dirs) {
+  const ad = app.vault.adapter, b = ad.getBasePath?.(), top = dir(LEGACY_ROOT);
+  let cur = [];
+  try { cur = (await walk(ad, LEGACY_ROOT)).folders; } catch {}
+  const list = [...new Set([...dirs, ...cur])].sort((a, x) => x.length - a.length);
+  if (top && await ad.exists(top)) list.push(top);
+  for (const d of list) try {
+    if (!await ad.exists(d)) continue;
+    const l = await ad.list(d);
+    if (l.folders.some(p => base(p)[0] !== ".") || l.files.some(p => !IGN.has(base(p)))) continue;
+    for (const p of l.files) await ad.remove(p);
+    if (b) await fs.promises.rmdir(nodePath.join(b, ...d.split("/")));
+    else await ad.rmdir(d, false);
   } catch {}
 }
 
-const MARKDOWN_LINK = /\]\((<[^>\n]*>|(?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"\n]*")?\)/g;
-const WIKILINK = /\[\[(\.{1,2}\/[^\]|#^\n]+)/g;
-const NOT_RELATIVE = /^(?:[a-z][a-z0-9+.-]*:|[/#])/i;
-
-function linksOf(text) {
-  const masked = text.replace(/(`+)[\s\S]*?\1/g, code => code.replace(/[^\n]/g, " ")), links = [];
-  const add = (at, written, wiki, angle) => {
-    const folder = written.endsWith("/"), raw = folder ? written.slice(0, -1) : written;
-    let path = raw;
-    if (!wiki) { try { path = raw.split("/").map(decodeURIComponent).join("/"); } catch { path = raw; } }
-    if (path) links.push({ at, length: written.length, written, path, folder, wiki, angle, bare: !folder && !/\.[^/.]+$/.test(path) });
-  };
-  for (const match of masked.matchAll(MARKDOWN_LINK)) {
-    const angle = match[1].startsWith("<"), destination = angle ? match[1].slice(1, -1) : match[1];
-    if (destination && !NOT_RELATIVE.test(destination)) add(match.index + 2 + (angle ? 1 : 0), destination.split("#")[0], false, angle);
-  }
-  for (const match of masked.matchAll(WIKILINK)) add(match.index + 2, match[1].trimEnd(), true, false);
-  return links;
-}
-function resolveLink(folder, link) {
-  const parts = folder ? folder.split("/") : [];
-  for (const part of link.split("/")) {
-    if (part === "..") { if (!parts.length) return ""; parts.pop(); }
-    else if (part && part !== ".") parts.push(part);
-  }
-  return parts.join("/");
-}
-function linkFrom(folder, path) {
-  const from = folder ? folder.split("/") : [], to = path.split("/");
-  let common = 0;
-  while (common < from.length && common < to.length - 1 && from[common] === to[common]) common++;
-  return [...from.slice(common).map(() => ".."), ...to.slice(common)].join("/");
-}
-async function exists(adapter, path) { try { return Boolean(path) && await adapter.exists(path); } catch { return false; } }
-const namesOf = (link, path) => (!path ? [] : link.bare ? [`${path}.md`, path] : [path]);
-async function resolves(adapter, folder, link) {
-  for (const name of namesOf(link, resolveLink(folder, link.path))) if (await exists(adapter, name)) return true;
-  return false;
-}
-async function whereNow(adapter, link, from, to, planned) {
-  const now = resolveLink(parentOf(to), link.path), before = resolveLink(parentOf(from), link.path);
-  for (const path of [now, before]) {
-    for (const name of namesOf(link, path)) {
-      if (planned.has(name)) return planned.get(name);
-      if (inLayout(name, 1)) {
-        let next = "";
-        try { next = migratedPath(name); } catch { next = ""; }
-        if (await exists(adapter, next)) return next;
-      } else if (path === before && await exists(adapter, name)) return name;
-    }
-  }
-  return "";
-}
-function linkText(link, folder, path) {
-  const value = linkFrom(folder, link.bare && /\.md$/i.test(path) ? path.slice(0, -".md".length) : path) + (link.folder ? "/" : "");
-  if (link.wiki) return value.startsWith("../") ? value : `./${value}`;
-  return link.angle ? value : value.replace(/[ ()]/g, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
-}
-async function writeNote(app, path, text, next) {
-  const file = app.vault.getAbstractFileByPath(path);
-  if (file && !Array.isArray(file.children) && typeof app.vault.process === "function") {
-    let changed = false;
-    await app.vault.process(file, current => {
-      if (current !== text) return current;
-      changed = true;
-      return next;
-    });
-    return changed;
-  }
-  if (await app.vault.adapter.read(path) !== text) return false;
-  await app.vault.adapter.write(path, next);
-  return true;
-}
 async function relink(app, moves, planned) {
-  const adapter = app.vault.adapter, result = { relinked: 0, unresolved: [] };
-  for (const { from, to } of moves) {
-    try {
-      const text = await adapter.read(to), folder = parentOf(to), edits = [];
-      for (const link of linksOf(text)) {
-        if (await resolves(adapter, folder, link)) continue;
-        const target = await whereNow(adapter, link, from, to, planned), value = target ? linkText(link, folder, target) : "";
-        if (!target) result.unresolved.push({ path: to, link: link.written });
-        else if (value !== link.written) edits.push({ ...link, value });
+  const { maskBackticks, resolveFrom } = __orbitUse("orbit-collab-core/lifecycle-service.js");
+  const ad = app.vault.adapter, res = { relinked: 0, unresolved: [] };
+  const has = async p => { try { return Boolean(p) && await ad.exists(p); } catch { return false; } };
+  const rel = (d, p) => {
+    const a = d ? d.split("/") : [], b = p.split("/");
+    let c = 0;
+    while (c < a.length && c < b.length - 1 && a[c] === b[c]) c++;
+    return [...a.slice(c).map(() => ".."), ...b.slice(c)].join("/");
+  };
+  for (const { from, to } of moves) try {
+    const s = await ad.read(to), mk = maskBackticks(s), d = dir(to), ed = [];
+    const items = [...mk.matchAll(WK_L)].map(m => [m.index + 2, m[1].trimEnd(), true, false]);
+    for (const m of mk.matchAll(MD_L)) {
+      const ag = m[1][0] === "<", dst = ag ? m[1].slice(1, -1) : m[1];
+      if (dst && !NO_R.test(dst)) items.push([m.index + 2 + (ag ? 1 : 0), dst.split("#")[0], false, ag]);
+    }
+    for (const [at, w, wk, ag] of items) {
+      const fd = w.endsWith("/"), raw = fd ? w.slice(0, -1) : w;
+      let p = raw;
+      if (!wk) try { p = raw.split("/").map(decodeURIComponent).join("/"); } catch {}
+      if (!p) continue;
+      const bare = !fd && !/\.[^/.]+$/.test(p), ns = x => (!x ? [] : bare ? [x + ".md", x] : [x]);
+      const now = resolveFrom(to, p), bef = resolveFrom(from, p);
+      if ((await Promise.all(ns(now).map(has))).some(Boolean)) continue;
+      let t = "";
+      for (const x of [now, bef]) for (const n of ns(x)) {
+        if (t) break;
+        if (planned.has(n)) t = planned.get(n);
+        else if (inLayout(n, 1)) { let nx = ""; try { nx = migratedPath(n); } catch {} if (await has(nx)) t = nx; }
+        else if (x === bef && await has(n)) t = n;
       }
-      if (!edits.length) continue;
-      const next = edits.sort((a, b) => b.at - a.at).reduce((current, edit) => current.slice(0, edit.at) + edit.value + current.slice(edit.at + edit.length), text);
-      if (await writeNote(app, to, text, next)) result.relinked += edits.length;
-    } catch {}
-  }
-  return result;
+      if (!t) { res.unresolved.push({ path: to, link: w }); continue; }
+      const v = rel(d, bare && /\.md$/i.test(t) ? t.slice(0, -3) : t) + (fd ? "/" : "");
+      const val = wk ? (v.startsWith("../") ? v : "./" + v) : ag ? v : v.replace(/[ ()]/g, ch => "%" + ch.charCodeAt(0).toString(16).toUpperCase());
+      if (val !== w) ed.push({ at, len: w.length, val });
+    }
+    if (!ed.length) continue;
+    const nx = ed.sort((a, b) => b.at - a.at).reduce((c, e) => c.slice(0, e.at) + e.val + c.slice(e.at + e.len), s);
+    const f = app.vault.getAbstractFileByPath(to);
+    let ok = false;
+    if (f && !Array.isArray(f.children) && typeof app.vault.process === "function") await app.vault.process(f, c => (c === s ? (ok = true, nx) : c));
+    else if (await ad.read(to) === s) { await ad.write(to, nx); ok = true; }
+    if (ok) res.relinked += ed.length;
+  } catch {}
+  return res;
 }
 
-async function moveStore(app, { actor, at = new Date().toISOString(), progress = () => {} } = {}) {
-  const adapter = app.vault.adapter, result = { moved: 0, removed: 0, kept: [], failed: [], relinked: 0, unresolved: [], marker: false };
-  const { files, folders } = await walk(adapter, LEGACY_ROOT);
-  const work = files.filter(path => !IGNORED.has(nameOf(path))), moves = [];
-  const places = new Map();
-  for (const path of work) {
-    const place = await targetOf(adapter, path);
-    if (!place.problem) { try { checkPlace(adapter.getBasePath?.(), path); checkPlace(adapter.getBasePath?.(), place.target); } catch (error) { place.problem = error.message; } }
-    if (place.problem) result.failed.push({ path, reason: place.problem }); else places.set(path, place);
+async function migrate(app, { tidy = false, actor, at = new Date().toISOString(), progress = () => {} } = {}) {
+  const ad = app.vault.adapter;
+  const res = { moved: 0, removed: 0, kept: [], relinked: 0, unresolved: [], ...(tidy ? {} : { failed: [], marker: false }) };
+  if (tidy && !await ad.exists(markerPath())) return res;
+  const { files, folders } = await walk(ad, LEGACY_ROOT), work = files.filter(p => !IGN.has(base(p)));
+  const plM = new Map(), mvs = [], doneOps = [], toRm = [], baks = [];
+  const drop = async p => { if (tidy) { await vaultOp(app, p); res.removed++; } else toRm.push(p); };
+  if (!tidy) {
+    for (const p of work) {
+      const pl = await targetOf(ad, p);
+      if (!pl.problem) try { assertPhysicalPath(ad.getBasePath?.(), dir(p)); assertPhysicalPath(ad.getBasePath?.(), dir(pl.target)); } catch (e) { pl.problem = e.message; }
+      if (pl.problem) res.failed.push({ path: p, reason: pl.problem }); else plM.set(p, pl);
+    }
+    if (res.failed.length) return res;
   }
-  if (result.failed.length) return result;
   let done = 0;
-  for (const path of work) {
-    progress({ done, total: work.length, path });
-    done++;
+  for (const p of work) {
+    if (!tidy) progress({ done: done++, total: work.length, path: p });
     try {
-      const place = places.get(path), page = isPage(placeOf(path));
-      if ((path === storePath(1, "readme") || place.key === "tasksBase") && written(path, place.target, await readText(adapter, path))) { await removeFile(app, path); result.removed++; continue; }
-      if (await adapter.exists(place.target)) {
-        const outcome = await same(adapter, path, place.target) ? "remove" : page ? await pageClash(adapter, path, place.target, place.key) : "keep";
-        if (outcome === "remove") { await removeFile(app, path); result.removed++; continue; }
-        if (outcome === "keep") { result.kept.push({ path, target: place.target, reason: "clash" }); continue; }
-        await removeFile(app, place.target);
+      const fd = tidy ? await targetOf(ad, p) : plM.get(p);
+      if (fd.problem) { res.kept.push({ path: p, target: "", reason: fd.problem }); continue; }
+      if (tidy) plM.set(p, fd);
+      const pl = placeOf(p), k = fd.key || pl?.key || "", pg = isPg(pl);
+      if ((tidy ? pg : p === storePath(1, "readme") || k === "tasksBase") && isGen(p, fd.target, await rTxt(ad, p))) {
+        await drop(p); continue;
       }
-      await moveFile(app, path, place.target);
-      if (place.key === "tasksBase") await retargetBase(adapter, place.target);
-      if (/\.md$/i.test(path)) moves.push({ from: path, to: place.target });
-      result.moved++;
-    } catch (error) { result.failed.push({ path, reason: error?.message || String(error) }); }
-  }
-  progress({ done, total: work.length, path: "" });
-  Object.assign(result, await relink(app, moves, new Map([...places].map(([path, place]) => [path, place.target]))));
-  if (!result.failed.length) {
-    await ensureFolder(adapter, rootOf(2));
-    await adapter.write(markerPath(), `${JSON.stringify({ schema: 1, layout: 2, from: LEGACY_ROOT, movedBy: actor, movedAt: at }, null, 2)}\n`);
-    result.marker = true;
-    await removeEmpty(app, folders);
-  }
-  return result;
-}
-
-async function tidyLegacy(app) {
-  const adapter = app.vault.adapter, result = { moved: 0, removed: 0, kept: [], relinked: 0, unresolved: [] };
-  if (!await adapter.exists(markerPath())) return result;
-  const { files, folders } = await walk(adapter, LEGACY_ROOT), moves = [], planned = new Map();
-  for (const path of files) {
-    if (IGNORED.has(nameOf(path))) continue;
-    try {
-      const place = placeOf(path), key = place?.key || "", page = isPage(place);
-      const found = await targetOf(adapter, path);
-      if (found.problem) { result.kept.push({ path, target: "", reason: found.problem }); continue; }
-      planned.set(path, found.target);
-      if (page && written(path, found.target, await readText(adapter, path))) { await removeFile(app, path); result.removed++; continue; }
-      if (await adapter.exists(found.target)) {
-        const outcome = await same(adapter, path, found.target) ? "remove" : page ? await pageClash(adapter, path, found.target, key)
-          : DERIVED.has(key) || (PER_DEVICE.has(key) && !await newerThan(adapter, path, found.target)) ? "remove" : PER_DEVICE.has(key) ? "replace" : "keep";
-        if (outcome === "remove") { await removeFile(app, path); result.removed++; continue; }
-        if (outcome === "keep") { result.kept.push({ path, target: found.target, reason: "clash" }); continue; }
-        await removeFile(app, found.target);
-      }
-      await moveFile(app, path, found.target);
-      if (found.key === "tasksBase") await retargetBase(adapter, found.target);
-      if (/\.md$/i.test(path)) moves.push({ from: path, to: found.target });
-      result.moved++;
-    } catch (error) { result.kept.push({ path, target: "", reason: error?.message || String(error) }); }
-  }
-  Object.assign(result, await relink(app, moves, planned));
-  await removeEmpty(app, folders);
-  return result;
-}
-
-module.exports = { moveStore, tidyLegacy, walk };
-
-},
-"orbit-collab-core/store-pages.js": (module, exports) => {
-"use strict";
-const { GROUPS, rootOf, storePath } = __orbitUse("orbit-collab-core/store-layout.js");
-
-const GROUP_TEXT = {
-  team: "Team settings and people: team.json, the scan scope (scope.json), members.json and the member folder maps (folders/).",
-  records: "What people open: task notes (tasks/), decision drafts (decisions/), Canvas snapshots (canvases/) and suite release records (releases/).",
-  log: "The append-only log: journal events (events/) and history observations (history/) in one folder per month, their packs (packs/), deletion receipts (purged/) and flags (flags/).",
-  state: "What devices and accounts know: account state (accounts/), device records (devices/), comment anchor hints (anchors/) and sync conflict records (conflicts/).",
-  reports: "Agent run reports.",
-};
-function storeReadme(layout, root, folder) {
-  if (layout !== 2) {
-    if (folder === root) {
-      return [
-        "# Collaboration records",
-        "",
-        "[Tasks](tasks/README.md) \u00b7 [Decision drafts](decisions/README.md) \u00b7 [Indexes](index/README.md)"
-          + " \u00b7 [History](history/README.md) \u00b7 [Events](events/README.md) \u00b7 [Canvas snapshots](canvases/README.md)",
-        "",
-        "Markdown task notes are editable. Index snapshots are derived. History and journal events are append-only.",
-        "",
-      ].join("\n");
+      let bak = "";
+      if (await ad.exists(fd.target)) {
+        let out = await same(ad, p, fd.target) ? "remove" : "keep";
+        if (out === "keep" && pg) {
+          const [s, o] = await Promise.all([rTxt(ad, p), rTxt(ad, fd.target)]);
+          const eq = typeof o === "string" && prose(k === "tasksBase" ? retgt(s) : s) === prose(o);
+          out = typeof s !== "string" ? "keep" : isGen(p, fd.target, s) || eq ? "remove" : isGen(p, fd.target, o) ? "replace" : "keep";
+        } else if (tidy && out === "keep" && (DER.has(k) || PDEV.has(k))) {
+          let nw = false;
+          if (PDEV.has(k)) try { const [x, y] = await Promise.all([ad.stat(p), ad.stat(fd.target)]); nw = Number(x?.mtime) > Number(y?.mtime); } catch {}
+          out = DER.has(k) || !nw ? "remove" : "replace";
+        }
+        if (out === "remove") { await drop(p); continue; }
+        if (out === "keep") { res.kept.push({ path: p, target: fd.target, reason: "clash" }); continue; }
+        bak = fd.target + ".orbit-bak";
+        if (await ad.exists(bak)) await ad.remove(bak);
+        await ad.rename(fd.target, bak);
+        try {
+          await vaultOp(app, p, fd.target);
+          if (tidy) await ad.remove(bak).catch(() => {}); else baks.push(bak);
+        } catch (e) {
+          if (!await ad.exists(fd.target) && await ad.exists(bak)) await ad.rename(bak, fd.target).catch(() => {});
+          throw e;
+        }
+      } else await vaultOp(app, p, fd.target);
+      let orig = null;
+      if (k === "tasksBase") try { const s = await ad.read(fd.target), nx = retgt(s); if (nx !== s) { orig = s; await ad.write(fd.target, nx); } } catch {}
+      if (!tidy) doneOps.push({ from: p, to: fd.target, bak, orig });
+      if (/\.md$/i.test(p)) mvs.push({ from: p, to: fd.target });
+      res.moved++;
+    } catch (e) {
+      if (tidy) res.kept.push({ path: p, target: "", reason: errMsg(e) });
+      else { res.failed.push({ path: p, reason: errMsg(e) }); break; }
     }
-    return `# ${folder.split("/").at(-1)}\n\nManaged collaboration records. Keep originals and both sides of conflicts.\n\n[Collaboration index](../README.md)\n`;
   }
-  if (folder === root) {
-    return [
-      "# Collaboration records",
-      "",
-      "The Team edition of Orbit in Obsidian keeps its shared records here, grouped by what they are."
-        + " Markdown task notes are editable. Index snapshots are derived. History and journal events are append-only."
-        + " Keep originals and both sides of conflicts.",
-      "",
-      ...GROUPS.map(group => `- [${group}](${group}/README.md): ${GROUP_TEXT[group]}`),
-      "- `store.json`: the layout marker. Its presence tells every Orbit build to read this layout.",
-      "",
-    ].join("\n");
-  }
-  const relative = folder.slice(root.length + 1);
-  const depth = relative.split("/").length;
-  if (depth === 1) return `# ${relative}\n\n${GROUP_TEXT[relative] || "Managed collaboration records."}\n\n[Collaboration index](../README.md)\n`;
-  return `# ${folder.split("/").at(-1)}\n\nManaged collaboration records. Keep originals and both sides of conflicts.\n\n`
-    + `[${relative.split("/")[0]}](../README.md) \u00b7 [Collaboration index](${"../".repeat(depth)}README.md)\n`;
-}
-const packsReadme = layout => [
-  "# packs",
-  "",
-  "Immutable packs of settled history records: a body `<uuid>.json` with its index `<uuid>.index.json`."
-    + " Orbit reads them together with the loose records. Never edit or remove them.",
-  "",
-  `[History](${layout === 2 ? "../../history/README.md" : "../README.md"})`,
-  "",
-].join("\n");
-const legacyTasksBase = layout => [
-  "filters:",
-  "  and:",
-  `    - 'file.inFolder("${storePath(layout, "tasks")}")'`,
-  '    - \'orbit_kind == "task"\'',
-  "properties:",
-  "  note.orbit_title:",
-  "    displayName: Task",
-  "  note.orbit_assignees:",
-  "    displayName: Assigned to",
-  "  note.orbit_status:",
-  "    displayName: Status",
-  "views:",
-  "  - type: table",
-  "    name: Tasks",
-  "    order:",
-  "      - orbit_title",
-  "      - orbit_assignees",
-  "      - orbit_status",
-  "      - orbit_priority",
-  "      - orbit_due",
-  "      - orbit_project",
-  "      - orbit_decision",
-  "      - file.name",
-  "  - type: orbit-board",
-  "    name: Board",
-  "",
-].join("\n");
-function readmeFolders(layout) {
-  const root = rootOf(layout), places = ["tasks", "history", "decisions", "events", "canvases", "memberFolders"].map(key => storePath(layout, key));
-  return layout === 2 ? [root, ...GROUPS.map(group => `${root}/${group}`), ...places] : [root, ...places];
-}
-function pageText(layout, path) {
-  if (typeof path !== "string") return "";
-  if (path === `${storePath(layout, "historyPacks")}/README.md`) return packsReadme(layout);
-  const folder = path.endsWith("/README.md") ? path.slice(0, -"/README.md".length) : "";
-  return folder && (readmeFolders(layout).includes(folder) || folder === storePath(layout, "index")) ? storeReadme(layout, rootOf(layout), folder) : "";
-}
-const prose = text => String(text).replace(/\r\n?/g, "\n").replace(/^\uFEFF?---\n[\s\S]*?\n---(?:\n|$)/, "")
-  .replace(/\]\((?:<[^>\n]*>|(?:[^()\s]|\([^()\s]*\))*)(?:\s+"[^"\n]*")?\)/g, "]()").trim();
-function generatedPage(layout, path, text) {
-  const page = pageText(layout, path) || (path === storePath(layout, "tasksBase") ? legacyTasksBase(layout) : "");
-  return Boolean(page) && typeof text === "string" && prose(text) === prose(page);
-}
-
-module.exports = { storeReadme, packsReadme, readmeFolders, pageText, prose, generatedPage };
-
-},
-"orbit-collab-core/lifecycle-intercept.js": (module, exports) => {
-"use strict";
-
-const { archivedPath } = __orbitUse("orbit-collab-core/markdown.js");
-
-const PROMPTS = Object.freeze(["promptForDeletion", "promptForFileDeletion", "promptForFolderDeletion"]);
-const BATCH_MS = 5000;
-
-function installIntercept(app, { intercept, disposed = () => false } = {}) {
-  const fm = app?.fileManager;
-  const undo = [], originals = {}, passing = new Set();
-  const remove = () => { for (const step of undo.splice(0)) { try { step(); } catch {} } };
-  remove.originals = originals;
-  if (!fm || typeof intercept !== "function") return remove;
-  const wrap = (name, build) => {
-    const original = fm[name];
-    if (typeof original !== "function") return;
-    originals[name] = original;
-    const state = { inert: false };
-    const wrapper = build(original, state);
-    fm[name] = wrapper;
-    undo.push(() => { if (fm[name] === wrapper) fm[name] = original; else state.inert = true; });
-  };
-  const ask = async (action, files, options) => {
-    try { return await intercept(action, files, options); } catch { return "native"; }
-  };
-  const through = async (path, run) => {
-    passing.add(path);
-    try { return await run(); } finally { passing.delete(path); }
-  };
-  const selectionOf = file => {
-    let found = null;
-    try {
-      app.workspace?.iterateAllLeaves?.(leaf => {
-        const doms = leaf?.view?.tree?.selectedDoms;
-        if (found || !doms || doms.size < 2) return;
-        const files = [...doms].map(dom => dom?.file).filter(entry => entry && typeof entry.path === "string");
-        if (files.length > 1 && files.some(entry => entry.path === file.path)) found = files;
-      });
-    } catch {}
-    return found;
-  };
-  let batch = null;
-  for (const name of PROMPTS) {
-    wrap(name, (original, state) => async function prompt(file, ...rest) {
-      const path = file?.path;
-      if (state.inert || disposed() || typeof path !== "string" || passing.has(path)) return original.call(this, file, ...rest);
-      let outcome;
-      if (batch?.paths.has(path)) {
-        batch.paths.delete(path);
-        outcome = await batch.outcome;
-      } else {
-        const group = selectionOf(file);
-        if (group) {
-          const current = { paths: new Set(group.map(entry => entry.path).filter(entry => entry !== path)), outcome: ask("delete", group, {}) };
-          batch = current;
-          outcome = await current.outcome;
-          setTimeout(() => { if (batch === current) batch = null; }, BATCH_MS);
-        } else outcome = await ask("delete", [file], {});
-      }
-      if (outcome === "native") return through(path, () => original.call(this, file, ...rest));
-      return outcome === "applied";
-    });
-  }
-  wrap("trashFile", (original, state) => async function trashFile(file, ...rest) {
-    const path = file?.path;
-    if (state.inert || disposed() || typeof path !== "string" || passing.has(path) || archivedPath(path, app)) return original.call(this, file, ...rest);
-    const outcome = await ask("delete", [file], { quiet: true });
-    if (outcome === "native") return through(path, () => original.call(this, file, ...rest));
-    return undefined;
-  });
-  wrap("renameFile", (original, state) => async function renameFile(file, newPath, ...rest) {
-    if (state.inert || disposed()) return original.call(this, file, newPath, ...rest);
-    const from = file?.path;
-    if (typeof from === "string" && typeof newPath === "string" && !passing.has(from) && !archivedPath(from, app) && archivedPath(newPath, app)) {
-      const outcome = await ask("archive", [file], { to: newPath });
-      if (outcome !== "native") return undefined;
+  if (!tidy) {
+    progress({ done, total: work.length, path: "" });
+    if (res.failed.length) {
+      for (const op of [...doneOps].reverse()) try {
+        if (typeof op.orig === "string" && await ad.exists(op.to)) await ad.write(op.to, op.orig).catch(() => {});
+        if (await ad.exists(op.to)) await vaultOp(app, op.to, op.from);
+        if (op.bak && await ad.exists(op.bak) && !await ad.exists(op.to)) await ad.rename(op.bak, op.to);
+      } catch {}
+      res.moved = 0;
+      return res;
     }
-    return original.call(this, file, newPath, ...rest);
-  });
-  return remove;
+    for (const bk of baks) await ad.remove(bk).catch(() => {});
+    for (const p of toRm) try { await vaultOp(app, p); res.removed++; } catch (e) { res.kept.push({ path: p, target: "", reason: errMsg(e) }); }
+  }
+  Object.assign(res, await relink(app, mvs, new Map([...plM].map(([p, pl]) => [p, pl.target]))));
+  if (!tidy) {
+    await mkdir(ad, rootOf(2));
+    await ad.write(markerPath(), JSON.stringify({ schema: 1, layout: 2, from: LEGACY_ROOT, movedBy: actor, movedAt: at }, null, 2) + "\n");
+    res.marker = true;
+  }
+  await rmEmpty(app, folders);
+  return res;
 }
 
-module.exports = { installIntercept, PROMPTS };
+module.exports = { moveStore: (app, o) => migrate(app, { ...o, tidy: false }), tidyLegacy: app => migrate(app, { tidy: true }), walk };
 
 },
 "orbit-collab-core/lifecycle-service.js": (module, exports) => {
 "use strict";
 
+const fs = require("node:fs");
+const nodePath = require("node:path");
 const { archivedPath, hiddenPath } = __orbitUse("orbit-collab-core/markdown.js");
-const { place, recordAt, monthFolder, inStore, within: storeWithin } = __orbitUse("orbit-collab-core/store-layout.js");
+const { PLACES, place, recordAt, monthFolder, inStore, within: sWithin } = __orbitUse("orbit-collab-core/store-layout.js");
 const { isPersonalTaskPath } = __orbitUse("orbit-collab-core/personal-tasks.js");
-const { resolveTop, rootNames } = __orbitUse("orbit-collab-core/vault-paths.js");
-const { newId } = __orbitUse("orbit-core/runtime/ids.js");
+const { resolveTop, rootNames, teamConfigPath } = __orbitUse("orbit-collab-core/vault-paths.js");
+const { newId, isUuid } = __orbitUse("orbit-core/runtime/ids.js");
+const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
-const { pathKey, plan, scan, pointersOf } = __orbitUse("orbit-collab-core/reference-graph.js");
-const { createRegistry, builtInProviders, graphOf } = __orbitUse("orbit-collab-core/reference-providers.js");
-const ops = __orbitUse("orbit-collab-core/lifecycle-ops.js");
-const { LifecycleMonitor } = __orbitUse("orbit-collab-core/lifecycle-monitor.js");
+const { documentIdOf } = __orbitUse("orbit-collab-core/document-lifecycle.js");
+const { _p: { at } } = __orbitUse("orbit-collab-core/path-moves.js");
+const { pathKey, plan, scan, pointersOf, createRegistry, builtInProviders, graphOf, _ } = __orbitUse("orbit-collab-core/reference-providers.js");
 
-const READ_BATCH = 32;
-const SYNC_PAUSE_TIMEOUT_MS = 30000;
-const RECONCILE_DELAY_MS = 2000;
-const CANVAS_READ_MAX = 500;
-const CANVAS_MAX_BYTES = 2097152;
-const TOPIC_MAX_CHARS = 40;
-const LINK_CACHE_MAX = 5000;
-const STALE_PLANNED_MS = 7 * 86400000;
-const BACKGROUND_SCAN_MS = 86400000;
-const TMP_STALE_MS = 86400000;
-const ACTIONS = Object.freeze(["archive", "delete"]);
-const UNDO_STEPS = Object.freeze(["flag", "field", "purge"]);
-const TRASH_SETTLE_MS = 5000;
-const FORK_READ_MAX = 200;
-const UUID_TEXT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const ILLEGAL_NAME = /[\\/:*?"<>|#^[\]\x00-\x1f\x7f]+/g;
+const { T, O, A, nfc, low, norm, base, dir, stem, sub, err, isMd, isDir, cmp, iso, byIso, safe, push, add, cut, day: localDay, KIND } = _;
+const F = Object.freeze, S = s => s.split(" ");
+const DAY = 864e5, UNDO_TAKEOVER_MS = DAY, AWAY_MS = 1728e5, TRACE_MS = 216e5, MAX_E = 200;
+const ACTIONS = S("archive delete restore"), STATES = S("planned partial applied rolled-back");
+const IC = S("keep archive delete left restore"), STEPS = S("fact flag field purge promote none"), AC = S("keep archive delete");
+const KEYS = F(S("schema id action actor device at state documents items attachments supersedes restores errors"));
+const AK = S("registry.update operation.resume operation.revert collect");
+const AKEYS = S("schema id at device actor action target cause summary undo changes");
+const DEF_EX = ["Archive", "\u79c1\u6709", "\u7cfb\u7edf/\u79c1\u6709"];
+const PTYPES = S("leak partial-operation forked orphan-attachment unreadable-operation registry-missing registry-changed registry-unregistered registry-unreadable expired-batch cycle dangling-record");
+const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
+const DEV = /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/, ALOGIN = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
+const ACT_FILE = /^([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)\.actions\.jsonl$/, REG_ID = /^[a-z][a-z0-9-]{0,31}$/;
+const CTL = /[\x00-\x1f\x7f]/, CTLS = /[\x00-\x1f\x7f]+/g, SCHEME = /^[A-Za-z][A-Za-z0-9+\-.]*:/;
+const SP = /[\s\x1c-\x1f\x85]/, PUNCT = /[\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e]/;
+const WIKI = /!?\[\[([^\]|#^\n]+)(?:[#^][^\]|\n]*)?(?:\|[^\]\n]*)?\]\]/g;
+const iGraphs = new WeakMap();
 
-const text = value => typeof value === "string" ? value : "";
-const nameOf = path => text(path).split("/").at(-1) || "";
-const titleOf = path => nameOf(path).replace(/\.md$/i, "");
-const parentOf = path => { const at = text(path).lastIndexOf("/"); return at < 0 ? "" : path.slice(0, at); };
-const isFolder = file => Array.isArray(file?.children);
-const messageOf = error => String(error?.message || error || "Error");
+const live = o => o?.state === "applied" || o?.state === "partial";
+const st = (v, m) => typeof v === "string" && v.length <= m && !CTL.test(v);
+const pt = v => st(v, 1024) && v.length > 0 && v[0] !== "/" && !v.split("/").includes("..");
+const ik = i => i.kind + ":" + i.id;
+const chk = (ok, r = "invalid") => { if (!ok) throw new Error(r); };
+const keys = (v, ks) => chk(O(v) && Object.keys(v).sort().join() === [...ks].sort().join(), "unexpected keys");
+const pick = (o, ks) => Object.fromEntries(ks.map(k => [k, o[k]]));
+const isoOk = v => ISO.test(T(v)) && Number.isFinite(Date.parse(v));
+const hdrOk = v => v.schema === 1 && st(v.device, 64) && DEV.test(v.device) && isoOk(v.at);
+const statK = s => (s?.size !== undefined && s.mtime !== undefined ? s.size + ":" + s.mtime : "");
+const lsG = (app, k, d = null) => safe(() => app.loadLocalStorage?.(k), d);
+const lsS = (app, k, v) => { try { app.saveLocalStorage?.(k, v); } catch {} };
+const walk = (r, skip) => {
+  const o = [], q = isDir(r) ? [r] : [];
+  while (q.length) for (const c of q.pop().children || []) isDir(c) ? q.push(c) : !skip?.(c.path) && o.push(c.path);
+  return o;
+};
+const topicOf = ps => stem(ps[0]).replace(/[\\/:*?"<>|#^[\]\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 40).trim() || "archive";
+const meta = n => ({ title: n?.title || "", owner: n?.owner || "", people: [...(n?.people || [])], status: n?.status || "", source: n?.home?.path || "", written: n?.written || "person" });
 
-function localDay(at = Date.now()) {
-  const date = new Date(at);
-  return date.getFullYear() + "-" + String(date.getMonth() + 1).padStart(2, "0") + "-" + String(date.getDate()).padStart(2, "0");
+async function mkdir(app, d, v) {
+  const ad = app.vault.adapter;
+  let c = "";
+  for (const s of T(d).split("/").filter(Boolean)) {
+    c = c ? c + "/" + s : s;
+    if (!await ad.exists(c)) try { await (v ? app.vault.createFolder(c) : ad.mkdir(c)); } catch (e) { if (!await ad.exists(c)) throw e; }
+  }
 }
 
-function topicOf(paths) {
-  const first = text(paths[0]);
-  const name = titleOf(first).replace(ILLEGAL_NAME, " ").replace(/\s+/g, " ").trim().slice(0, TOPIC_MAX_CHARS).trim();
-  return name || "archive";
-}
-
-async function withTimeout(promise, ms, what) {
-  let timer = null;
+async function load(app, { root, dirs, files, records, problems, stamps, parse, onTmp, dead }) {
+  const ad = app?.vault?.adapter;
+  if (dead() || typeof ad?.list !== "function") return null;
+  let list;
   try {
-    return await Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(what + " timed out.")), ms); })]);
-  } finally { clearTimeout(timer); }
+    if (!await ad.exists(root)) {
+      const had = Boolean(records.size || problems.size);
+      for (const m of [records, files, problems, stamps]) m.clear();
+      return { changed: had };
+    }
+    list = dirs((await ad.list(root)).folders);
+  } catch { return null; }
+  const seen = new Set(), fresh = [], tmp = [];
+  for (const d of list) {
+    let fs0;
+    try {
+      const ch = app?.vault?.getAbstractFileByPath?.(d)?.children;
+      fs0 = Array.isArray(ch)
+        ? ch.filter(c => !isDir(c)).map(c => ({ path: c.path, size: c.stat?.size, mtime: c.stat?.mtime }))
+        : (await ad.list(d)).files.map(path => ({ path }));
+    } catch { continue; }
+    for (const f of fs0) {
+      const n = base(f.path);
+      if (onTmp && /\.json\.tmp$/.test(n)) { tmp.push(f); continue; }
+      if (!/\.json$/.test(n)) continue;
+      seen.add(f.path);
+      const sm = statK(f);
+      if (!sm || stamps.get(f.path) !== sm || (!files.has(f.path) && !problems.has(f.path))) fresh.push({ ...f, stamp: sm });
+    }
+  }
+  let ch = false;
+  for (let i = 0; i < fresh.length && !dead(); i += 32) {
+    await Promise.all(fresh.slice(i, i + 32).map(async f => {
+      try {
+        const res = await parse(f, ad);
+        if (res.changed) ch = true;
+        records.set(res.id, res.rec);
+        files.set(f.path, res.id);
+        problems.delete(f.path);
+        const sm = f.stamp || res.stamp;
+        if (sm) stamps.set(f.path, sm);
+      } catch (e) {
+        if (!problems.has(f.path)) ch = true;
+        problems.set(f.path, err(e));
+        stamps.delete(f.path);
+      }
+    }));
+  }
+  if (onTmp) for (const f of tmp) await onTmp(f);
+  for (const [m, delRec] of [[files, true], [problems, false]]) {
+    for (const p of [...m.keys()]) if (!seen.has(p)) { if (delRec) records.delete(m.get(p)); m.delete(p); stamps.delete(p); ch = true; }
+  }
+  return { changed: ch };
 }
+
+function validOperation(v, name = "") {
+  const hasAg = Object.hasOwn(v || {}, "agent");
+  keys(v, hasAg ? [...KEYS, "agent"] : KEYS);
+  if (hasAg) {
+    keys(v.agent, ["harness", "model"]);
+    for (const k of ["harness", "model"]) chk(st(v.agent[k], 40) && v.agent[k] && v.agent[k].trim() === v.agent[k] && !v.agent[k].includes("@"));
+  }
+  chk(hdrOk(v) && isUuid(v.id) && ACTIONS.includes(v.action) && validLogin(v.actor) && STATES.includes(v.state));
+  chk(!name || name === v.id + ".json", "file name");
+  const arr = (k, m, ks, fn) => { chk(Array.isArray(v[k]) && v[k].length <= m); for (const x of v[k]) { if (ks) keys(x, ks); fn(x); } return v[k]; };
+  chk(arr("documents", 5000, ["path", "to", "documentId"], d => {
+    chk(pt(d.path), "document path");
+    chk((!d.to || pt(d.to)) && (!d.documentId || isUuid(d.documentId)));
+  }).length > 0, "at least one document");
+  arr("items", 20000, S("kind id choice step done ref"), i =>
+    chk(KIND.test(i.kind) && st(i.id, 400) && i.id && IC.includes(i.choice) && STEPS.includes(i.step) && typeof i.done === "boolean" && st(i.ref, 400)));
+  arr("attachments", 5000, S("path to choice done"), a =>
+    chk(pt(a.path) && (!a.to || pt(a.to)) && AC.includes(a.choice) && typeof a.done === "boolean"));
+  for (const k of ["supersedes", "restores"]) arr(k, 1000, null, id => chk(isUuid(id) && id !== v.id));
+  chk(v.action === "restore" ? v.restores.length > 0 : !v.restores.length, "restore");
+  arr("errors", MAX_E, ["target", "error"], e => chk(st(e.target, 1100) && st(e.error, 300)));
+  return v;
+}
+
+const operationText = o => JSON.stringify(pick(o, Object.hasOwn(o, "agent") ? [...KEYS, "agent"] : KEYS), null, 2) + "\n";
+const parseOperation = (s, n = "") => { chk(typeof s === "string" && s.length <= 4194304, "too large"); return validOperation(JSON.parse(s), n); };
+
+function createOperation({ id, action, actor, device, at: tm, documents = [], items = [], attachments = [], supersedes = [], restores = [], agent = null }) {
+  return validOperation({
+    schema: 1, id, action, actor, device, at: tm, state: "planned",
+    documents: documents.map(({ path, to = "", documentId = "" }) => ({ path, to, documentId })),
+    items: items.map(({ kind, id: x, choice, step = "none", done, ref = "" }) => ({ kind, id: x, choice, step, done: done === true, ref })),
+    attachments: attachments.map(({ path, to = "", choice, done }) => ({ path, to, choice, done: done === true })),
+    supersedes: [...new Set(supersedes)], restores: [...new Set(restores)], errors: [],
+    ...(agent ? { agent: { harness: agent.harness, model: agent.model } } : {}),
+  });
+}
+
+const withState = (o, state, errors = o.errors) => validOperation({
+  ...o, state,
+  errors: errors.slice(0, MAX_E).map(e => ({ target: String(e.target).slice(0, 1100), error: String(e.error).replace(CTLS, " ").slice(0, 300) })),
+});
+
+function resolveFacts(list, { docLive = () => false, docBack = null, device = "" } = {}) {
+  const valid = A(list).filter(o => o && (live(o) || (o.state === "planned" && o.device === device)));
+  const isBack = typeof docBack === "function" ? docBack : d => docLive(d.path);
+  const recorded = new Map(), revived = new Map(), reverted = new Set(), returned = new Map(), byI = new Map(), tombstones = new Map();
+  for (const o of valid) if (o.action === "restore") for (const id of o.restores) {
+    o.documents.forEach(d => add(recorded, id, nfc(d.path)));
+    o.items.forEach(i => add(revived, id, ik(i)));
+  }
+  for (const o of valid) if (o.action !== "restore") {
+    const ds = recorded.get(o.id) || new Set(), hm = o.documents.filter(d => ds.has(nfc(d.path)) || isBack(d, o));
+    if (hm.length === o.documents.length) { reverted.add(o.id); continue; }
+    if (hm.length) returned.set(o.id, hm.map(d => d.path));
+    const bk = revived.get(o.id);
+    for (const i of o.items) if (i.choice !== "left" && i.choice !== "restore" && !bk?.has(ik(i))) push(byI, ik(i), { op: o, item: i });
+    for (const d of o.documents) {
+      const k = nfc(d.path);
+      if (docLive(d.path) || ds.has(k)) continue;
+      const pv = tombstones.get(k);
+      if (!pv || byIso(o, { at: pv.at, id: pv.op }) > 0) tombstones.set(k, { action: o.action, op: o.id, at: o.at, actor: o.actor, to: d.to });
+    }
+  }
+  const kept = new Set(), archived = new Set(), states = new Map();
+  for (const [k, es] of byI) {
+    const ids = new Set(es.map(e => e.op.id)), sup = new Set();
+    for (const { op } of es) for (const id of op.supersedes) if (ids.has(id) && id !== op.id) sup.add(id);
+    const hs = es.filter(e => !sup.has(e.op.id)), kp = hs.filter(e => e.item.choice === "keep");
+    const go = hs.filter(e => e.item.choice === "archive" || e.item.choice === "delete"), dc = kp.length ? kp : go;
+    if (!dc.length) continue;
+    const top = dc.reduce((a, b) => (byIso(a.op, b.op) > 0 ? a : b));
+    const st0 = kp.length ? "kept" : go.some(e => e.item.choice === "delete") ? "deleted" : "archived";
+    if (st0 === "kept") kept.add(k); else if (go.some(e => e.item.step === "fact")) archived.add(k);
+    states.set(k, { state: st0, ops: dc.map(e => e.op.id).sort(), at: top.op.at, actor: top.op.actor, concurrent: hs.length > 1 });
+  }
+  return { kept, archived, states, tombstones, reverted, returned, recorded, revived };
+}
+
+function undoDue(o, { actor = "", admin = false, now = Date.now(), firstSeen = 0, takeoverMs = UNDO_TAKEOVER_MS } = {}) {
+  if (!o || o.action === "restore") return { due: false, firstSeen };
+  if (o.actor === actor) return { due: true, firstSeen };
+  const s = admin ? (Number.isFinite(firstSeen) && firstSeen > 0 ? firstSeen : now) : firstSeen;
+  return { due: admin && now - s >= takeoverMs, firstSeen: s };
+}
+const pendingOn = (l, d) => A(l).filter(o => o?.state === "planned" && o.device === d);
+
+function validAction(v) {
+  keys(v, AKEYS);
+  chk(hdrOk(v) && st(v.id, 64) && v.id && ALOGIN.test(T(v.actor)) && AK.includes(v.action) && st(v.target, 1100) && st(v.cause, 1100)
+    && st(v.summary, 600) && st(v.undo, 600) && Array.isArray(v.changes) && v.changes.length <= MAX_E && v.changes.every(O));
+  return v;
+}
+const createAction = ({ id, at: tm, device, actor, action, target = "", cause = "", summary = "", undo = "", changes = [] }) => validAction({
+  schema: 1, id, at: tm, device, actor, action,
+  target: String(target).slice(0, 1100), cause: String(cause).slice(0, 1100),
+  summary: String(summary).replace(CTLS, " ").slice(0, 600), undo: String(undo).replace(CTLS, " ").slice(0, 600),
+  changes: JSON.parse(JSON.stringify(A(changes).slice(0, MAX_E))),
+});
+const actionLine = a => {
+  const l = JSON.stringify(pick(a, AKEYS)) + "\n";
+  return l.length > 262144 ? JSON.stringify(pick({ ...a, changes: [{ truncated: a.changes.length }] }, AKEYS)) + "\n" : l;
+};
+const actionFile = (d, dev, tm) => { chk(DEV.test(T(dev)) && ISO.test(T(tm))); return `${d}/${tm.slice(0, 7)}/${dev}.actions.jsonl`; };
+
+const relOk = p => st(p, 1024) && p.length > 0 && p[0] !== "/" && !p.includes("\\") && p.split("/").every(s => s && s !== "." && s !== ".." && s[0] !== ".");
+const within = (p, f) => typeof p === "string" && typeof f === "string" && Boolean(f) && sub(norm(p), norm(f));
+const exPath = (p, s) => (s?.excluded || DEF_EX).some(f => within(p, f));
+const countedNote = (p, s, { exists = () => true, configDir = ".obsidian" } = {}) =>
+  typeof p === "string" && isMd(p) && !within(p, configDir) && !exPath(p, s) && !within(p, s.files) && exists(p);
+const serialize = m => JSON.stringify(m, null, 2) + "\n";
+
+function codePointCompare(a, b) {
+  const l = [...String(a)], r = [...String(b)];
+  for (let i = 0; i < l.length && i < r.length; i++) if (l[i] !== r[i]) return l[i].codePointAt(0) - r[i].codePointAt(0);
+  return l.length - r.length;
+}
+function compareParts(a, b) {
+  const l = String(a).split("/"), r = String(b).split("/");
+  for (let i = 0; i < l.length && i < r.length; i++) { const d = codePointCompare(l[i], r[i]); if (d) return d; }
+  return l.length - r.length;
+}
+
+function parseDeclarations(s) {
+  const o = { version: 1, registries: [], retentionDays: 30, errors: [] };
+  if (typeof s !== "string" || !s.trim()) return o;
+  let d;
+  try { d = JSON.parse(s); } catch { o.errors.push("not JSON"); return o; }
+  if (!O(d) || d.version !== 1) { o.errors.push("version"); return o; }
+  if (d.archive !== undefined) {
+    const n = O(d.archive) ? d.archive.retentionDays : 0;
+    if (Number.isInteger(n) && n >= 1 && n <= 3650) o.retentionDays = n; else o.errors.push("retentionDays");
+  }
+  const ls = Array.isArray(d.registries) ? d.registries : (o.errors.push("registries"), []), ids = new Set();
+  for (const e of ls.slice(0, 8)) {
+    const dp = dir(e?.path), f = e?.files === undefined ? dp : e.files;
+    const bad = !O(e) || Object.keys(e).some(k => !S("id path format files excluded").includes(k))
+      || typeof e.id !== "string" || !REG_ID.test(e.id) || ids.has(e.id) || !relOk(e.path) || !/\.json$/i.test(e.path)
+      || e.format !== "teamhub-attachments" || (e.files !== undefined && !relOk(e.files)) || !dp || !within(e.path, f)
+      || (e.excluded !== undefined && (!Array.isArray(e.excluded) || e.excluded.length > 16 || e.excluded.some(x => !relOk(x))));
+    if (bad) { o.errors.push(String(e?.id || "registry")); continue; }
+    ids.add(e.id);
+    o.registries.push({ id: e.id, path: e.path, format: e.format, files: f, excluded: [...(e.excluded || DEF_EX)] });
+  }
+  if (ls.length > 8) o.errors.push("too many");
+  return o;
+}
+
+function maskBackticks(s) {
+  const v = T(s);
+  if (!v.includes("`")) return v;
+  let f = 0;
+  return v.split("\n").map(l => {
+    const m = /^[ \t]*(`{3,})/.exec(l);
+    if (!f && m && !l.slice(m[0].length).includes("`")) { f = m[1].length; return l.replace(/[^\r]/g, " "); }
+    if (f) { if (new RegExp(`^[ \\t]*\`{${f},}[ \\t]*\\r?$`).test(l)) f = 0; return l.replace(/[^\r]/g, " "); }
+    if (!l.includes("`")) return l;
+    const rs = [...l.matchAll(/`+/g)], out = [...l];
+    for (let i = 0; i < rs.length; i++) {
+      const j = rs.findIndex((x, k) => k > i && x[0].length === rs[i][0].length);
+      if (j > 0) { out.fill(" ", rs[i].index, rs[j].index + rs[j][0].length); i = j; }
+    }
+    return out.join("");
+  }).join("\n");
+}
+
+function markdownTargets(s) {
+  const o = [], src = T(s), st0 = /\]\([\s\x1c-\x1f\x85]*/g, ang = /<([^>\n]+)>/y;
+  for (let pos = 0;;) {
+    st0.lastIndex = pos;
+    const m = st0.exec(src);
+    if (!m) return o;
+    const p0 = m.index + m[0].length;
+    ang.lastIndex = p0;
+    const a = ang.exec(src);
+    let tgt, end;
+    if (a) { tgt = a[1]; end = ang.lastIndex; }
+    else {
+      const ch = [];
+      let d = 0, i = p0;
+      while (i < src.length && !SP.test(src[i])) {
+        const c = src[i];
+        if (c === "\\" && i + 1 < src.length && PUNCT.test(src[i + 1])) { ch.push(src[i + 1]); i += 2; continue; }
+        if (c === "(") d++; else if (c === ")") { if (!d) break; d--; }
+        ch.push(c);
+        i++;
+      }
+      if (d || (src.slice(p0, i).includes("(") && !(i < src.length && ") \t".includes(src[i])))) {
+        for (end = p0; end < src.length && !SP.test(src[end]) && src[end] !== ")"; end++);
+        tgt = src.slice(p0, end);
+      } else { tgt = ch.join(""); end = i; }
+    }
+    if (tgt) { o.push(tgt); pos = end; } else pos = m.index + 1;
+  }
+}
+
+function localPath(x, decode = true) {
+  if (typeof x !== "string" || x.includes("{{") || x.includes("<%")) return "";
+  let u = x.replace(/^[\x00-\x20]+/, "").replace(/[\t\r\n]/g, "");
+  if (SCHEME.test(u) || u.startsWith("//")) return "";
+  u = u.split("#")[0].split("?")[0];
+  return !decode || !u || !u.includes("%") ? u : u.replace(/(?:%[0-9A-Fa-f]{2})+/g, r => new TextDecoder().decode(Uint8Array.from(r.slice(1).split("%"), h => parseInt(h, 16))));
+}
+
+function resolveFrom(note, p) {
+  if (typeof p !== "string" || !p || p[0] === "/") return "";
+  const ps = String(note).split("/").slice(0, -1);
+  for (const s of p.split("/")) {
+    if (!s || s === ".") continue;
+    if (s === "..") { if (!ps.length) return ""; ps.pop(); } else ps.push(s);
+  }
+  return ps.join("/");
+}
+
+function noteTargets(note, s) {
+  const o = new Set(), mk = maskBackticks(s);
+  const addR = p => { const r = resolveFrom(note, p); if (r) o.add(norm(r)); };
+  for (const x of markdownTargets(mk)) addR(localPath(x, true));
+  WIKI.lastIndex = 0;
+  for (let m; (m = WIKI.exec(mk));) {
+    const p = localPath(m[1].replace(/\\$/, "").trim(), false);
+    if (p) { if (!p.startsWith("./") && !p.startsWith("../")) o.add(norm(p)); addR(p); }
+  }
+  return o;
+}
+
+const sameArr = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+
+function planRegistry(man, spec, facts = {}) {
+  const { exists: ex = () => false, size: sz = () => null, forward: fwd = () => "", removed: rm = () => false, counted: cnt = () => false, noteForward: nf = () => "" } = facts;
+  const parsed = facts.parsed instanceof Map ? [...facts.parsed] : [], pN = new Set(parsed.map(([n]) => nfc(n)));
+  const rows = man.assets, reg = new Set(rows.filter(r => O(r) && typeof r.path === "string").map(r => norm(r.path)));
+  const changes = [], dropped = [], findings = [], next = [], miss = [], hist = [], sized = [];
+  for (const r of rows) {
+    if (!O(r) || typeof r.path !== "string") { next.push(r); continue; }
+    const bef = r.path;
+    let p = bef;
+    if (!ex(bef)) {
+      const tgt = fwd(bef), pr = Boolean(tgt) && !reg.has(norm(tgt)) && ex(tgt);
+      const ts = pr ? sz(tgt) : null, bad = pr && ts !== null && Number.isInteger(r.bytes) && ts !== r.bytes;
+      if (pr && !bad) { p = tgt; reg.delete(norm(bef)); reg.add(norm(tgt)); }
+      else if (rm(bef)) { reg.delete(norm(bef)); dropped.push(r); continue; }
+      else { if (bad) sized.push(tgt); (exPath(bef, spec) ? hist : miss).push(bef); }
+    } else {
+      const b = sz(bef);
+      if (b !== null && Number.isInteger(r.bytes) && b !== r.bytes) sized.push(bef);
+    }
+    const out = { ...r, path: p }, ch = {};
+    if (p !== bef) {
+      ch.path = [bef, p];
+      if (Array.isArray(r.original_names)) {
+        out.original_names = [...new Set([...r.original_names, base(bef), base(p)])];
+        if (!sameArr(out.original_names, r.original_names)) ch.names = [r.original_names, out.original_names];
+      }
+    }
+    if (Array.isArray(r.related_notes)) {
+      const kp = [];
+      for (const n of r.related_notes) if (typeof n === "string" && !pN.has(nfc(n))) {
+        const x = cnt(n) ? n : nf(n);
+        if (x && (x === n || (cnt(x) && !pN.has(nfc(x))))) kp.push(x);
+      }
+      for (const [n, ts] of parsed) if (cnt(n) && ts.has(norm(p))) kp.push(n);
+      out.related_notes = [...new Set(kp)].sort(codePointCompare);
+      if (!sameArr(out.related_notes, r.related_notes)) ch.notes = [r.related_notes, out.related_notes];
+    }
+    if (Object.keys(ch).length) changes.push({ row: bef, ...ch });
+    next.push(out);
+  }
+  next.sort((a, b) => (O(a) && O(b) && typeof a.path === "string" && typeof b.path === "string" ? compareParts(a.path, b.path) : 0));
+  const changed = changes.length > 0 || dropped.length > 0 || rows.some((r, i) => O(r) && O(next[i]) && r.path !== next[i].path);
+  const unreg = A(facts.files).filter(p => !reg.has(norm(p)) && norm(p) !== norm(spec.path) && !isMd(p) && !p.split("/").some(s => s[0] === "."));
+  for (const [type, arr, written] of [["registry-missing", miss, "person"], ["registry-changed", sized, "person"], ["registry-unregistered", unreg, "person"], ["registry-history", hist, "derived"]]) {
+    if (arr.length) findings.push({ type, registry: spec.id, count: arr.length, paths: arr.slice(0, 5), written });
+  }
+  return { manifest: { ...man, assets: next }, changed, changes, dropped, findings };
+}
+
+function movesOfOperations(ops) {
+  const ls = A(ops).filter(live).sort(byIso), byId = new Map(ls.map(o => [o.id, o])), o = [];
+  for (const op of ls) {
+    if (op.action === "archive") {
+      for (const d of op.documents || []) if (d.to && d.to !== d.path) o.push({ from: d.path, to: d.to, at: op.at, op: op.id });
+      for (const a of op.attachments || []) if (a.choice === "archive" && a.done && a.to) o.push({ from: a.path, to: a.to, at: op.at, op: op.id });
+    } else if (op.action === "restore") {
+      const bk = new Set((op.documents || []).map(d => nfc(d.path)));
+      for (const id of op.restores || []) for (const d of byId.get(id)?.documents || []) if (d.to && bk.has(nfc(d.path))) o.push({ from: d.to, to: d.path, at: op.at, op: op.id });
+      for (const a of op.attachments || []) if (a.to && a.done) o.push({ from: a.to, to: a.path, at: op.at, op: op.id });
+    }
+  }
+  return o;
+}
+
+function removalsOfOperations(ops) {
+  const o = new Set();
+  for (const op of A(ops)) if (op?.action === "delete" && live(op)) {
+    for (const a of op.attachments || []) if (a.choice === "delete" && a.done) o.add(norm(a.path));
+  }
+  return o;
+}
+
+function forwarder(moves) {
+  const ls = A(moves).filter(e => e && typeof e.from === "string" && typeof e.to === "string" && e.from && e.to && norm(e.from) !== norm(e.to))
+    .sort((a, b) => iso(a.at, b.at));
+  const by = new Map();
+  ls.forEach((m, i) => push(by, norm(m.from), i));
+  return path => {
+    let c = path, ix = 0;
+    for (let s = 0; ix < ls.length && s < 32; s++) {
+      let best = ls.length;
+      const nc = nfc(c), lc = norm(nc);
+      for (let e = lc.length;;) {
+        const b = by.get(lc.slice(0, e));
+        if (b) for (const p of b) if (p >= ix) { if (p < best) best = p; break; }
+        const sl = lc.lastIndexOf("/", e - 1);
+        if (sl <= 0) break;
+        e = sl;
+      }
+      if (best >= ls.length) break;
+      const m = ls[best], nf = nfc(m.from);
+      c = norm(nf) === lc ? m.to : m.to + nc.slice(nf.length);
+      ix = best + 1;
+    }
+    return c === path ? "" : c;
+  };
+}
+
+function expiredBatches(ops, { now = Date.now(), retentionDays = 30, exists = () => false, reverted = new Set() } = {}) {
+  const o = [];
+  for (const op of A(ops)) {
+    if (!op || op.action !== "archive" || reverted.has(op.id) || !live(op)) continue;
+    const age = now - Date.parse(op.at);
+    if (!(age > retentionDays * DAY)) continue;
+    const left = (op.documents || []).filter(d => d.to && exists(d.to)).map(d => d.to);
+    if (left.length) o.push({ operation: op.id, at: op.at, actor: op.actor, days: Math.floor(age / DAY), paths: left.slice(0, 5), count: left.length });
+  }
+  return o;
+}
+
+function buildRank(b) {
+  const m = /^(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:\+(\d{4})\.(\d{2})\.(\d{2})(?:-dev\.(\d+))?)?/.exec(T(b));
+  return m ? [+m[1] || 0, +m[2] || 0, +m[3] || 0, m[4] ? Number(m[4] + m[5] + m[6]) : 0, m[4] ? (m[7] === undefined ? Number.MAX_SAFE_INTEGER : +m[7]) : 0] : [0, 0, 0, 0, 0];
+}
+const compareRank = (a, b) => {
+  for (let i = 0; i < Math.max(a.length, b.length); i++) if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) - (b[i] || 0);
+  return 0;
+};
+
+function electDevice(recs, { admins = [], device = "", build = "", seen = new Map(), now = Date.now(), awayMs = AWAY_MS } = {}) {
+  const w = new Set(admins.map(low)), c = new Map();
+  for (const r of A(recs)) {
+    if (!r || !w.has(low(r.login || "")) || typeof r.device !== "string" || !r.device) continue;
+    const tm = Date.parse(r.at || "");
+    c.set(r.device, { rank: buildRank(r.build), seen: Math.max(Number.isFinite(tm) ? tm : 0, Number(seen?.get?.(r.device)) || 0) });
+  }
+  if (device && !c.has(device)) c.set(device, { rank: buildRank(build), seen: Number(seen?.get?.(device)) || 0 });
+  const all = [...c], pres = all.filter(([, e]) => now - e.seen <= awayMs);
+  const pool = (pres.length ? pres : all).sort((a, b) => compareRank(b[1].rank, a[1].rank) || cmp(a[0], b[0]));
+  return { device: pool[0]?.[0] || "", candidates: all.length, present: pres.length, away: all.filter(([, e]) => now - e.seen > awayMs).map(([id]) => id).sort() };
+}
+
+function lastStamp(s) {
+  const ls = typeof s === "string" ? s.trimEnd().split("\n") : [];
+  for (let i = ls.length - 1; i >= 0; i--) try { const v = Date.parse(JSON.parse(ls[i])?.ts || ""); if (Number.isFinite(v)) return v; } catch {}
+  return 0;
+}
+
+function digestOf(fs0, { now = Date.now() } = {}) {
+  const c = new Map();
+  for (const f of fs0) if (PTYPES.includes(f.type)) c.set(f.type, (c.get(f.type) || 0) + (Number.isInteger(f.count) ? f.count : 1));
+  if (!c.size) return null;
+  const ts = [...c.keys()].sort(), total = [...c.values()].reduce((s, v) => s + v, 0), sig = ts.map(k => `${k}=${c.get(k)}`).join(",");
+  let h = 0;
+  for (const ch of sig) h = (h * 31 + ch.codePointAt(0)) >>> 0;
+  const title = t("Lifecycle: {count} item(s) need a person", { count: total });
+  return {
+    title, body: [title, ...ts.map(k => `- ${c.get(k)} \u00d7 ${k}`), "lifecycle.health / lifecycle.scan"].join("\n").slice(0, 1990),
+    key: `lifecycle-digest-${new Date(now).toISOString().slice(0, 10)}-${h.toString(16).padStart(8, "0")}`,
+    signature: sig, total, counts: Object.fromEntries(c),
+  };
+}
+
+class LifecycleMonitor {
+  constructor(service) {
+    Object.assign(this, {
+      service, plugin: service.plugin, app: service.app, healthValue: null, wanted: null, retryTimer: null, running: null,
+      inp: 0, lastTr: 0, trF: [], dirtyNotes: new Set(), selfW: new Map(), presC: { at: 0, fs: new Map(), seen: new Map() },
+      retryMs: 15000, rSt: 0, refs: [], lq: Promise.resolve(), rq: Promise.resolve(),
+    });
+  }
+  ser(k, fn) { const p = this[k].then(fn, fn); this[k] = p.catch(() => {}); return p; }
+  queue(reason, at, trace, imm) {
+    const w = this.wanted;
+    this.wanted = { reason: w?.reason || reason, trace: Boolean(w?.trace || trace), at, imm: Boolean(w?.imm || imm) };
+  }
+  start() {
+    if (this.started || this.disposed) return;
+    this.started = true;
+    const ws = this.app?.workspace, host = globalThis.window;
+    if (typeof ws?.on === "function") {
+      this.refs.push(
+        ws.on("orbit-sync:pulled", d => this.request("pull", 5000, { trace: A(d?.changed).length >= 50 })),
+        ws.on("orbit-moves:changed", () => this.request("moves", 15000)),
+        ws.on("orbit-sync:changed", () => { if (this.waitS && this.syncState().ready) this.request("sync-ready", 5000); }),
+      );
+    }
+    if (host && typeof this.plugin.registerDomEvent === "function") {
+      for (const n of ["keydown", "pointerdown", "wheel"]) this.plugin.registerDomEvent(host, n, () => { this.inp = Date.now(); }, { passive: true, capture: true });
+    }
+    this.tick = setInterval(() => { if (Date.now() - this.lastTr >= TRACE_MS) this.request("period", 0, { trace: true }); }, 6e5);
+    this.request("start", 3e4, { trace: true });
+  }
+  touched(ps = []) {
+    if (!this.started) return;
+    const now = Date.now();
+    for (const [p, u] of this.selfW) if (u < now) this.selfW.delete(p);
+    if (ps.length && ps.every(p => this.selfW.has(p))) return;
+    for (const p of ps) if (typeof p === "string" && isMd(p) && this.dirtyNotes.size < 5000) this.dirtyNotes.add(p);
+    this.request("vault", 15000);
+  }
+  arm() {
+    if (!this.wanted || this.running || this.disposed) return;
+    clearTimeout(this.tm);
+    this.tm = setTimeout(() => {
+      this.tm = null;
+      if (this.disposed || this.running || !this.wanted) return;
+      if (Date.now() - this.inp < 5000 || this.service.applying || this.plugin.storeMoving) { this.tm = setTimeout(() => this.arm(), 5000); return; }
+      const w = this.wanted;
+      this.wanted = null;
+      void this.pass(w.reason, { trace: w.trace }).catch(() => {});
+    }, Math.max(0, this.wanted.at - Date.now()));
+  }
+  request(reason, d = 15000, { trace = false } = {}) {
+    if (this.disposed) return;
+    this.queue(reason, Math.min(this.wanted?.at ?? Infinity, Date.now() + d), trace, false);
+    this.arm();
+  }
+  async pass(reason = "request", { trace = false } = {}) {
+    if (this.disposed) return this.healthValue;
+    if (this.running) {
+      this.queue(reason, Date.now(), trace, true);
+      await this.running.catch(() => {});
+      return this.running || this.healthValue;
+    }
+    this.running = (async () => {
+      for (let nx = { reason, trace }; nx && !this.disposed;) {
+        await this.run(nx.reason, { trace: nx.trace });
+        nx = !this.disposed && this.wanted && (this.wanted.imm || this.wanted.at <= Date.now()) ? this.wanted : null;
+        if (nx) this.wanted = null;
+      }
+      return this.healthValue;
+    })();
+    try { return await this.running; } finally { this.running = null; this.arm(); }
+  }
+  async run(reason, { trace }) {
+    const t0 = Date.now(), errs = [], dirty = [...this.dirtyNotes];
+    this.dirtyNotes.clear();
+    await this.presence().catch(() => null);
+    const el = this.election();
+    let reg = [], exp = [], dec = null;
+    try {
+      await this.service.load();
+      const s = await this.settleRegistries({ cause: "pass:" + reason, write: el.acting, gate: this.syncState(), parse: dirty, trackSkipped: true });
+      reg = s.report;
+      s.unparsed.forEach(p => this.dirtyNotes.add(p));
+      if (s.unparsed.length) this.request("more", 15000);
+    } catch (e) { dirty.forEach(p => this.dirtyNotes.add(p)); errs.push("registries: " + err(e)); }
+    if (trace || !this.lastTr) try { this.trF = (await this.service.scan()).findings; this.lastTr = Date.now(); } catch (e) { errs.push("scan: " + err(e)); }
+    try {
+      dec = await this.declarations();
+      exp = expiredBatches(this.ops(), { retentionDays: dec.retentionDays, exists: p => this.service.exists(p), reverted: this.service.facts().reverted });
+    } catch (e) { errs.push("archive: " + err(e)); }
+    const dirs = [resolveTop(rootNames(this.app), "attachments"), ...(dec?.registries || []).map(s => s.files)];
+    const findings = [
+      ...this.trF.map(f => (f.type === "orphan-attachment" && !dirs.some(d => within(f.path, d)) ? { ...f, type: "unused-file", written: "derived" } : f)),
+      ...reg.flatMap(e => e.findings),
+      ...exp.map(e => ({ type: "expired-batch", operation: e.operation, count: e.count, paths: e.paths, days: e.days, written: "person" })),
+    ];
+    const counts = {}, per = findings.filter(f => PTYPES.includes(f.type));
+    findings.forEach(f => { counts[f.type] = (counts[f.type] || 0) + 1; });
+    const h = F({
+      at: new Date().toISOString(), reason, device: this.service.device(), actor: this.service.actor() || "", acting: el.acting, electedDevice: el.device,
+      state: errs.length ? "failed" : per.length ? "attention" : "ok", took: Date.now() - t0, counts, findings: findings.slice(0, 20), total: findings.length,
+      needPerson: per.length, registries: reg.map(({ findings: l, ...r }) => ({ ...r, findings: l.length })),
+      traced: this.lastTr ? new Date(this.lastTr).toISOString() : "", nextTrace: new Date((this.lastTr || t0) + TRACE_MS).toISOString(), errors: errs,
+    });
+    this.healthValue = h;
+    try { this.plugin.setIssue?.("lifecycle-monitor", errs.length ? new Error(errs.join("; ")) : null); } catch {}
+    const wait = el.acting && reg.some(e => e.state === "pending" && String(e.reason || "").startsWith("sync-"));
+    this.waitS = wait;
+    if (!wait) { clearTimeout(this.retryTimer); this.retryTimer = null; this.rSt = 0; }
+    else if (!this.disposed && !this.retryTimer) {
+      this.retryTimer = setTimeout(() => { this.retryTimer = null; this.request("retry", 0); }, Math.min(this.retryMs * 2 ** this.rSt++, 12e4));
+    }
+    if (el.acting && !errs.length) await this.digest(findings).catch(() => {});
+    this.app?.workspace?.trigger?.("orbit-lifecycle:health", h);
+    return h;
+  }
+  election() {
+    const a = this.service.actor(), dev = this.service.device();
+    if (!a || !dev || !this.plugin.isAdmin?.(a)) return { acting: false, device: "", candidates: 0 };
+    const recs = safe(() => [...(this.plugin.devices?.values?.() || [])].map(e => e?.record || e).filter(Boolean), []);
+    const c = electDevice(recs, { admins: this.plugin.admins?.() || [], device: dev, build: safe(() => this.plugin.suiteBuild?.(), ""), seen: this.presC.seen });
+    return { acting: c.device === dev, device: c.device, candidates: c.candidates, away: c.away };
+  }
+  async presence() {
+    const now = Date.now(), pc = this.presC;
+    if (pc.at && now - pc.at < 6e5) return pc.seen;
+    const ad = this.app?.vault?.adapter, adms = new Set((this.plugin.admins?.() || []).map(low)), seen = new Map(), liveF = new Set();
+    if (!ad || !adms.size) return seen;
+    const d = new Date(now), baseP = ad.getBasePath?.();
+    const tail = async p => {
+      if (typeof baseP === "string" && baseP) {
+        let fh;
+        try {
+          fh = await fs.promises.open(nodePath.join(baseP, ...p.split("/")), "r");
+          const { size } = await fh.stat(), n = Math.min(size, 8192), buf = Buffer.allocUnsafe(n);
+          return n ? buf.subarray(0, (await fh.read(buf, 0, n, size - n)).bytesRead).toString("utf8") : "";
+        } catch {} finally { await fh?.close?.().catch(() => {}); }
+      }
+      return ad.read(p);
+    };
+    for (const m of [d, new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, 15))].map(x => x.toISOString().slice(0, 7))) {
+      const folder = place("diagnostics") + "/" + m;
+      let fs0 = [];
+      try { if (await ad.exists(folder)) fs0 = (await ad.list(folder)).files; } catch {}
+      for (const p of fs0) {
+        const h = /^([A-Za-z0-9-]+)--([A-Za-z0-9-]+)\.jsonl$/.exec(base(p));
+        if (!h || !adms.has(low(h[1]))) continue;
+        liveF.add(p);
+        let sm = "";
+        try { sm = statK(await ad.stat(p)); } catch {}
+        let v = pc.fs.get(p);
+        if (!v || !sm || v.sm !== sm) {
+          let raw = "";
+          try { raw = await tail(p); } catch {}
+          pc.fs.set(p, (v = { sm, seen: lastStamp(raw) }));
+        }
+        seen.set(h[2], Math.max(seen.get(h[2]) || 0, v.seen));
+      }
+    }
+    for (const k of [...pc.fs.keys()]) if (!liveF.has(k)) pc.fs.delete(k);
+    pc.at = now;
+    return (pc.seen = seen);
+  }
+  syncState() {
+    const s = this.app?.plugins?.plugins?.["orbit-sync"]?.api, open = { ready: true, reason: "", conflicts: new Set() };
+    if (typeof s?.status !== "function") return open;
+    return safe(() => {
+      const st0 = s.status() || {}, cs = Number(st0.conflicts) > 0 && typeof s.conflicts === "function" ? safe(() => s.conflicts(), []) : [];
+      const reason = Number(st0.behind) > 0 ? "sync-behind" : A(st0.waitingMerge).length ? "sync-waiting-merge" : "";
+      return { ready: !reason, reason, conflicts: new Set(cs.map(i => norm(i?.path || "")).filter(Boolean)) };
+    }, open);
+  }
+  async declarations() {
+    const ad = this.app?.vault?.adapter, p = teamConfigPath(rootNames(this.app), "registries.json");
+    if (!ad || !await ad.exists(p)) { this.decC = null; return { path: p, registries: [], retentionDays: 30, errors: [] }; }
+    let sm = "";
+    try { sm = typeof ad.stat === "function" ? statK(await ad.stat(p)) : ""; } catch {}
+    if (sm && this.decC?.sm === sm) return this.decC.v;
+    const v = { path: p, ...parseDeclarations(await ad.read(p)) };
+    if (sm) this.decC = { sm, v };
+    return v;
+  }
+  ops() { return safe(() => this.service.operations(), []); }
+  settleRegistries(opts = {}) { return this.ser("rq", () => this._settleRegistries(opts)); }
+  async _settleRegistries({ cause = "", write = false, gate = { ready: true, reason: "", conflicts: new Set() }, extra = [], parse = [], trackSkipped = false } = {}) {
+    const dec = await this.declarations(), report = [], unp = new Set(), sv = this.service, ad = this.app.vault.adapter;
+    const cntO = { exists: p => sv.exists(p), configDir: this.app.vault.configDir || ".obsidian" };
+    const resL = this.app.metadataCache?.resolvedLinks || {};
+    for (const sp of dec.registries) {
+      const e = { id: sp.id, path: sp.path, rows: 0, state: "current", changes: 0, removed: 0, findings: [] };
+      report.push(e);
+      if (inStore(sp.path) || inStore(sp.files)) {
+        e.state = "refused";
+        e.findings = [{ type: "registry-unreadable", registry: sp.id, path: sp.path, reason: "inside store", written: "person" }];
+        continue;
+      }
+      const f = sv.fileAt(sp.path);
+      if (!f) { e.state = "absent"; continue; }
+      try {
+        const ids = new Set(extra.map(o => o.id)), list = [...this.ops().filter(o => !ids.has(o.id)), ...extra];
+        const fromOps = forwarder(movesOfOperations(list)), rems = removalsOfOperations(list);
+        const fwd = p => {
+          const a = fromOps(p);
+          if (a && sv.exists(a)) return sv.fileAt(a)?.path || a;
+          const b = sv.follow(p);
+          return b && b !== p && sv.exists(b) ? sv.fileAt(b)?.path || b : a || "";
+        };
+        for (let pass = 0; pass < 2; pass++) {
+          const bef = await ad.read(f.path);
+          chk(typeof bef === "string" && bef.length <= 33554432 && sp.format === "teamhub-attachments");
+          const man = JSON.parse(bef), rows = man?.assets;
+          chk(O(man) && Array.isArray(rows) && rows.length <= 1e5);
+          const mvS = new Set(), cands = [...parse];
+          for (const o of this.ops()) if (o.action === "restore" && live(o) && Date.now() - Date.parse(o.at) <= 6048e5) cands.push(...o.documents.map(d => d.path));
+          for (const r of rows) if (O(r)) {
+            const to = typeof r.path === "string" && !sv.exists(r.path) ? fwd(r.path) : "";
+            if (to) { mvS.add(norm(to)); cands.push(...A(r.related_notes)); }
+            for (const n of A(r.related_notes)) if (typeof n === "string" && !sv.exists(n)) { const t2 = fwd(n); if (t2) cands.push(t2); }
+          }
+          if (mvS.size) for (const [fr, ts] of Object.entries(resL)) if (Object.keys(ts || {}).some(k => mvS.has(norm(k)))) cands.push(fr);
+          const parsed = new Map(), q = [], seen = new Set();
+          for (const raw of new Set(cands.map(p => sv.follow(p)))) {
+            const nf = sv.fileAt(raw);
+            for (const n of isDir(nf) ? walk(nf) : [raw]) {
+              const nk = nfc(n), fl = !seen.has(nk) && countedNote(n, sp, cntO) ? sv.fileAt(n) : null;
+              if (!fl) continue;
+              seen.add(nk);
+              if (q.length < 200) q.push(fl); else unp.add(fl.path);
+            }
+          }
+          for (let i = 0; i < q.length; i += 16) await Promise.all(q.slice(i, i + 16).map(async fl => {
+            try {
+              const ts = noteTargets(fl.path, await this.app.vault.cachedRead(fl));
+              for (const d of Object.keys(resL[fl.path] || {})) ts.add(norm(d));
+              parsed.set(fl.path, ts);
+            } catch {}
+          }));
+          const pl = planRegistry(man, sp, {
+            exists: cntO.exists, size: p => { const x = sv.fileAt(p); return Number.isInteger(x?.stat?.size) ? x.stat.size : null; },
+            forward: fwd, noteForward: fwd, removed: p => rems.has(norm(p)), counted: n => countedNote(n, sp, cntO), parsed, files: walk(sv.fileAt(sp.files)),
+          });
+          e.rows = rows.length;
+          e.findings = pl.findings;
+          if (!pl.changed) { e.state = "current"; break; }
+          e.changes = pl.changes.length;
+          e.removed = pl.dropped.length;
+          const blk = !write ? "not-acting" : !gate.ready ? gate.reason : gate.conflicts?.has(norm(f.path)) ? "sync-conflict" : "";
+          if (blk) {
+            e.state = "pending";
+            e.reason = blk;
+            e.findings = [...e.findings, { type: "registry-pending", registry: sp.id, count: e.changes + e.removed, written: "derived" }];
+            break;
+          }
+          if (!pass && await ad.read(f.path) !== bef) continue;
+          this.selfW.set(f.path, Date.now() + 5000);
+          await ad.write(f.path, serialize(pl.manifest));
+          e.state = "updated";
+          await this.record({
+            action: "registry.update", target: f.path, cause, summary: `${f.path}: ${pl.changes.length} updated, ${pl.dropped.length} removed`,
+            undo: "Restore before values or revert commit", changes: [...pl.changes, ...pl.dropped.map(r => ({ row: r.path, removed: r }))],
+          });
+          break;
+        }
+      } catch (er) {
+        e.state = "unreadable";
+        e.findings = [{ type: "registry-unreadable", registry: sp.id, path: sp.path, reason: err(er).slice(0, 200), written: "person" }];
+      }
+    }
+    return trackSkipped ? { report, unparsed: [...unp] } : report;
+  }
+  async finalize(op, { parse = [] } = {}) {
+    if (this.disposed || !op) return [];
+    const a = this.service.actor();
+    try {
+      return await this.settleRegistries({
+        cause: "operation:" + op.id, write: Boolean(a && this.plugin.isAdmin?.(a)), gate: this.syncState(),
+        extra: [{ ...op, state: op.state === "planned" ? "applied" : op.state }], parse,
+      });
+    } catch { return []; }
+  }
+  async record({ action, target = "", cause = "", summary = "", undo = "", changes = [] }) {
+    const actor = this.service.actor(), device = this.service.device();
+    if (!actor || !device) return null;
+    const entry = createAction({ id: newId(), at: new Date().toISOString(), device, actor, action, target, cause, summary, undo, changes });
+    const p = actionFile(place("lifecycle"), device, entry.at), ad = this.app.vault.adapter, ln = actionLine(entry);
+    await this.ser("lq", async () => {
+      try {
+        await this.plugin.workspaceService?.ensureFolder?.(dir(p));
+        if (typeof ad.append === "function" && await ad.exists(p)) await ad.append(p, ln);
+        else await ad.write(p, (await ad.exists(p) ? await ad.read(p) : "") + ln);
+      } catch {}
+    });
+    return entry;
+  }
+  async log({ since = "", limit = 100, device = "" } = {}) {
+    chk((!since || (typeof since === "string" && Number.isFinite(Date.parse(since)))) && Number.isInteger(limit) && limit >= 1 && limit <= 500 && typeof device === "string");
+    const sinceIso = since ? new Date(Date.parse(since)).toISOString() : "", sinceMonth = sinceIso ? sinceIso.slice(0, 7) : "";
+    const ad = this.app.vault.adapter, root = place("lifecycle"), out = [], probs = [];
+    if (!await ad.exists(root)) return { entries: [], problems: probs, operations: [] };
+    for (const folder of (await ad.list(root)).folders.sort().reverse()) {
+      const m = base(folder);
+      if (sinceMonth && /^\d{4}-\d{2}$/.test(m) && m < sinceMonth) break;
+      for (const p of (await ad.list(folder)).files) {
+        const own = ACT_FILE.exec(base(p))?.[1] || "";
+        if (!own || (device && own !== device)) continue;
+        T(await ad.read(p)).split("\n").forEach((l, i) => {
+          if (!l.trim()) return;
+          try { const e = validAction(JSON.parse(l)); if (!sinceIso || iso(e.at, sinceIso) >= 0) out.push(e); }
+          catch (er) { probs.push({ path: p, line: i + 1, reason: err(er) }); }
+        });
+      }
+      if (out.length >= limit * 4) break;
+    }
+    out.sort((a, b) => byIso(b, a));
+    const operations = this.ops().filter(o => !sinceIso || iso(o.at, sinceIso) >= 0).reverse().slice(0, limit).map(o => ({
+      ...pick(o, S("id action actor device at state restores")), ...(o.agent ? { agent: o.agent } : {}),
+      documents: o.documents.map(({ path, to }) => ({ path, to })),
+      attachments: o.attachments.map(({ path, to, choice, done }) => ({ path, to, choice, done })),
+    }));
+    return { entries: out.slice(0, limit), problems: probs.slice(0, 20), operations };
+  }
+  async health({ refresh = false } = {}) {
+    chk(typeof refresh === "boolean");
+    return refresh || !this.healthValue ? this.pass(refresh ? "request" : "first", { trace: true }) : this.healthValue;
+  }
+  healthLine() {
+    const h = this.healthValue;
+    if (!h) return t("Lifecycle check: not run yet on this device.");
+    if (h.state === "failed") return t("Lifecycle check failed at {at}: {error}", { at: h.at, error: h.errors.join("; ") });
+    return h.needPerson
+      ? t("Lifecycle check at {at}: {count} item(s) need a person; repairs run on {device}.", { at: h.at, count: h.needPerson, device: h.electedDevice || "-" })
+      : t("Lifecycle check at {at}: healthy; repairs run on {device}.", { at: h.at, device: h.electedDevice || "-" });
+  }
+  async digest(fs0) {
+    const d = digestOf(fs0);
+    if (!d) return null;
+    const k = "orbit-lifecycle-digest:" + this.service.actor(), now = Date.now(), last = lsG(this.app, k);
+    if (last && now - (Number(last.at) || 0) < DAY * (last.signature === d.signature ? 7 : 1)) return null;
+    const nt = this.app.plugins?.plugins?.["orbit-notify"]?.api, post = nt?.postSystemNotice || nt?.postNotice, adms = (this.plugin.admins?.() || []).filter(Boolean);
+    if (typeof post !== "function" || !adms.length) return null;
+    const res = await post.call(nt, { to: adms.slice(0, 50), title: d.title, body: d.body, key: d.key, days: 7 });
+    lsS(this.app, k, { signature: d.signature, at: now, notice: res?.notice?.id || "" });
+    return res;
+  }
+  dispose() {
+    this.disposed = true;
+    clearTimeout(this.tm);
+    clearTimeout(this.retryTimer);
+    clearInterval(this.tick);
+    this.refs.splice(0).forEach(r => this.app?.workspace?.offref?.(r));
+    for (const m of [this.dirtyNotes, this.selfW, this.presC.fs]) m.clear();
+  }
+}
+
+async function timeout(p, ms, w) {
+  let t0;
+  try { return await Promise.race([p, new Promise((_, j) => { t0 = setTimeout(() => j(new Error(w + " timed out.")), ms); })]); }
+  finally { clearTimeout(t0); }
+}
+
+const setArch = async (api, id, v) => { const r = api.get("task", id); if (r && (r.values?.archived === true) !== v) await api.mutate("task", id, { archived: v }, { expectedHeads: r.heads }); };
+const STEP_DO = {
+  flag: async (api, i) => { const r = api.get("decision", i.id); if (r && !r.archived) await api.archive("decision", i.id, { expectedHeads: r.heads }); return T(api.get("decision", i.id)?.archived?.flag); },
+  field: (api, i) => setArch(api, i.id, true),
+  purge: async (api, i) => {
+    const h = api.hidden(i.kind, i.id);
+    if (h) return T(h.receipt);
+    const r = api.get(i.kind, i.id);
+    if (r) await api.purge(i.kind, i.id, { expectedHeads: r.heads });
+    return T(api.hidden(i.kind, i.id)?.receipt);
+  },
+  promote: async (_api, i, pl) => { await pl.workspaceService.promote(i.id, {}); },
+};
+const STEP_UNDO = {
+  flag: async (api, i, op) => { const r = api.get("decision", i.id); if (r?.archived && (r.archived.flag === i.ref || (!i.ref && r.archived.actor === op.actor))) await api.unarchive("decision", i.id); },
+  field: (api, i) => setArch(api, i.id, false),
+  purge: async (api, i) => { if (i.ref && api.hidden(i.kind, i.id)) await api.restore(i.ref); },
+};
 
 class LifecycleService {
   constructor(plugin) {
-    this.plugin = plugin;
-    this.app = plugin.app;
-    this.registry = createRegistry(builtInProviders());
-    this.records = new Map();
-    this.files = new Map();
-    this.problems = new Map();
-    this.revision = 0;
-    this.vaultTick = 0;
-    this.factsCache = null;
-    this.linkCache = new Map();
-    this.tombIndex = null;
-    this.disposed = false;
-    this.started = false;
-    this.applying = null;
-    this.refs = [];
-    this.timer = null;
-    this.summaryValue = null;
-    this.monitorValue = null;
+    Object.assign(this, {
+      plugin, app: plugin.app, registry: createRegistry(builtInProviders()), records: new Map(), files: new Map(), problems: new Map(), stamps: new Map(),
+      rev: 0, tick: 0, lC: new Map(), idFb: new Map(), refs: [], monitorValue: null,
+    });
   }
-
-  monitor() {
-    if (!this.monitorValue && !this.disposed) this.monitorValue = new LifecycleMonitor(this);
-    return this.monitorValue;
-  }
-
-  logger() { return this.plugin.logger || null; }
+  monitor() { return this.disposed ? null : (this.monitorValue ||= new LifecycleMonitor(this)); }
   actor() { return this.plugin.getActor?.() || null; }
-  device() { try { return this.plugin.deviceId?.() || ""; } catch { return ""; } }
-  bump() { this.revision++; this.factsCache = null; this.linkCache.clear(); this.tombIndex = null; }
+  device() { return safe(() => this.plugin.deviceId?.(), ""); }
+  fileAt(p) { return at(this.app, p); }
+  exists(p) { return Boolean(this.fileAt(p)); }
+  docLive(p) { const f = this.fileAt(p); return Boolean(f && !archivedPath(f.path, this.app)); }
+  follow(p) { return safe(() => { const n = this.plugin.moves?.resolve?.(p); return typeof n === "string" && n ? n : p; }, p); }
+  can(a, p, o) { return safe(() => this.plugin.access?.can?.(a, p, { actor: this.actor(), ...o })?.ok !== false, false); }
+  held(k, id) { return safe(() => this.plugin.journal?.heldRecord?.(k, id), null); }
+  heldK(k) { const i = typeof k === "string" ? k.indexOf(":") : -1; return i > 0 && Boolean(this.held(k.slice(0, i), k.slice(i + 1))); }
+  bump() { this.rev++; this.fC = this.tIdx = null; this.lC.clear(); }
+  keepOp(op, p) { this.records.set(op.id, op); this.files.set(p, op.id); this.stamps.delete(p); this.bump(); }
+  async ensureLoaded() { if (!this.loaded && !this.disposed) await (this.loading ||= this.load().finally(() => { this.loaded = true; this.loading = null; })); }
 
   async start() {
     if (this.started || this.disposed) return;
     this.started = true;
-    const vault = this.app?.vault;
-    if (typeof vault?.on === "function") {
-      const touched = (name, file, old) => {
+    const v = this.app?.vault;
+    if (typeof v?.on === "function") {
+      this.refs = S("create delete rename modify").map(n => v.on(n, (f, o) => {
         if (this.disposed) return;
-        const paths = [file?.path, old].filter(path => typeof path === "string");
-        if (paths.some(path => storeWithin(path, place("lifecycle")))) { this.schedule(); return; }
-        if (paths.some(path => inStore(path) || hiddenPath(path))) return;
-        this.vaultTick++; this.factsCache = null; this.linkCache.clear(); this.tombIndex = null;
-        this.monitorValue?.touched(paths);
-        if (name !== "modify") this.schedule();
-        if (name === "rename" || name === "create" || name === "delete") this.announce();
-      };
-      this.refs = ["create", "delete", "rename", "modify"].map(name => vault.on(name, (file, old) => touched(name, file, name === "rename" ? old : null)));
+        const ps = [f?.path, n === "rename" ? o : null].filter(p => typeof p === "string");
+        if (ps.some(p => sWithin(p, place("lifecycle")))) return this.sched();
+        if (ps.some(p => inStore(p) || hiddenPath(p))) return;
+        if (n === "modify") { const r = ps.filter(p => /\.(md|json)$/i.test(p)); if (r.length) this.monitorValue?.touched(r); return; }
+        this.tick++;
+        this.fC = this.tIdx = null;
+        this.lC.clear();
+        this.monitorValue?.touched(ps);
+        this.sched();
+        this.announce();
+      }));
     }
-    if (typeof this.app?.workspace?.on === "function") this.lifecycleRef = this.app.workspace.on("orbit-identity:lifecycle", () => { this.linkCache.clear(); this.tombIndex = null; this.announce(); });
-    await this.load();
+    if (typeof this.app?.workspace?.on === "function") {
+      this.lRef = this.app.workspace.on("orbit-identity:lifecycle", () => { this.lC.clear(); this.tIdx = null; this.announce(); });
+    }
+    await this.ensureLoaded();
     await this.reconcile();
     this.monitor()?.start();
   }
-
-  schedule(delay = RECONCILE_DELAY_MS) {
+  sched(d = 2000) {
     if (this.disposed) return;
-    clearTimeout(this.timer);
-    this.timer = setTimeout(() => { this.timer = null; void this.load().then(() => this.reconcile()).catch(error => this.logger()?.warn?.("lifecycle.reconcile-failed", { error: error?.name || "Error" })); }, delay);
+    clearTimeout(this.tm);
+    this.tm = setTimeout(() => { this.tm = null; void this.load().then(() => this.reconcile()).catch(() => {}); }, d);
   }
-
   announce() {
-    if (this.disposed) return;
-    if (this.announceTimer) return;
-    this.announceTimer = setTimeout(() => { this.announceTimer = null; if (!this.disposed) this.app.workspace?.trigger?.("orbit-references:changed", { revision: this.revision }); }, 200);
-  }
-
-  async folderFiles(folder) {
-    const children = this.app?.vault?.getAbstractFileByPath?.(folder)?.children;
-    if (Array.isArray(children)) return children.filter(child => !isFolder(child)).map(child => ({ path: child.path, size: child.stat?.size, mtime: child.stat?.mtime }));
-    return (await this.app.vault.adapter.list(folder)).files.map(path => ({ path }));
+    if (this.disposed || this.aTm) return;
+    this.aTm = setTimeout(() => { this.aTm = null; if (!this.disposed) this.app.workspace?.trigger?.("orbit-references:changed", { revision: this.rev }); }, 200);
   }
 
   async load() {
-    const adapter = this.app?.vault?.adapter, root = place("lifecycle");
-    if (this.disposed || typeof adapter?.list !== "function") return;
-    let folders = [];
-    try {
-      if (!await adapter.exists(root)) {
-        if (this.records.size || this.problems.size) { this.records.clear(); this.files.clear(); this.problems.clear(); this.bump(); this.notice(); }
-        return;
-      }
-      folders = (await adapter.list(root)).folders.filter(folder => monthFolder(nameOf(folder)));
-    } catch { return; }
-    const seen = new Set(), fresh = [], temporary = [];
-    for (const folder of folders) {
-      let files = [];
-      try { files = await this.folderFiles(folder); } catch { continue; }
-      for (const file of files) {
-        const name = nameOf(file.path);
-        if (/\.json\.tmp$/.test(name)) { temporary.push(file); continue; }
-        if (!/\.json$/.test(name)) continue;
-        seen.add(file.path);
-        const known = this.files.get(file.path);
-        if (known && this.stamps?.get(file.path) === file.size + ":" + file.mtime) continue;
-        fresh.push(file);
-      }
+    const res = await load(this.app, {
+      root: place("lifecycle"), dirs: fs0 => fs0.filter(f => monthFolder(base(f))),
+      files: this.files, records: this.records, problems: this.problems, stamps: this.stamps, dead: () => this.disposed,
+      parse: async (f, ad) => {
+        const s = await ad.read(f.path), op = parseOperation(s, base(f.path));
+        chk(recordAt("lifecycle", op.id, op.at) === f.path);
+        return { id: op.id, rec: op, changed: !this.records.has(op.id) || operationText(this.records.get(op.id)) !== s };
+      },
+      onTmp: async f => {
+        const ad = this.app.vault.adapter, tgt = f.path.slice(0, -4);
+        try {
+          const s = await ad.read(f.path), op = parseOperation(s, base(tgt));
+          if (op.device !== this.device()) return;
+          const cur = this.records.get(op.id);
+          if (!await ad.exists(tgt) || (cur && STATES.indexOf(op.state) > STATES.indexOf(cur.state))) {
+            await this.putOpFile(f.path, tgt, s);
+            this.keepOp(op, tgt);
+          } else if (Date.now() - (f.mtime || 0) > DAY) await ad.remove(f.path);
+        } catch {}
+      },
+    });
+    if (!res) return;
+    this.loaded = true;
+    if (res.changed) {
+      this.bump();
+      this.announce();
+      const ps = [...this.problems.keys()];
+      try { this.plugin.setIssue?.("lifecycle-operations", ps.length ? new Error(`${ps.length} unreadable: ${ps.slice(0, 3).join(", ")}`) : null); } catch {}
     }
-    this.stamps ||= new Map();
-    let changed = false;
-    const read = async file => {
-      try {
-        const body = await adapter.read(file.path);
-        const op = ops.parseOperation(body, nameOf(file.path));
-        if (recordAt("lifecycle", op.id, op.at) !== file.path) throw new Error("filed under another month");
-        const before = this.records.get(op.id);
-        if (!before || ops.operationText(before) !== body) changed = true;
-        this.records.set(op.id, op); this.files.set(file.path, op.id); this.problems.delete(file.path);
-        this.stamps.set(file.path, file.size + ":" + file.mtime);
-      } catch (error) {
-        if (!this.problems.has(file.path)) changed = true;
-        this.problems.set(file.path, messageOf(error));
-      }
-    };
-    for (let at = 0; at < fresh.length && !this.disposed; at += READ_BATCH) await Promise.all(fresh.slice(at, at + READ_BATCH).map(read));
-    for (const file of temporary) await this.recoverTemporary(file);
-    for (const path of [...this.files.keys()]) if (!seen.has(path)) { this.records.delete(this.files.get(path)); this.files.delete(path); this.stamps.delete(path); changed = true; }
-    for (const path of [...this.problems.keys()]) if (!seen.has(path)) { this.problems.delete(path); changed = true; }
-    if (changed) { this.bump(); this.notice(); this.announce(); }
     this.notePartial();
   }
-
-  async recoverTemporary(file) {
-    const adapter = this.app.vault.adapter, target = file.path.slice(0, -".tmp".length);
-    try {
-      const body = await adapter.read(file.path);
-      const op = ops.parseOperation(body, nameOf(target));
-      if (op.device !== this.device()) return;
-      if (!await adapter.exists(target)) { await adapter.rename(file.path, target); this.records.set(op.id, op); this.files.set(target, op.id); this.bump(); return; }
-      const current = this.records.get(op.id);
-      if (current && ops.STATES.indexOf(op.state) > ops.STATES.indexOf(current.state)) { await adapter.remove(target); await adapter.rename(file.path, target); this.records.set(op.id, op); this.bump(); return; }
-      if (Date.now() - (file.mtime || 0) > TMP_STALE_MS) await adapter.remove(file.path);
-    } catch {}
-  }
-
-  notice() {
-    const problems = [...this.problems].map(([path, reason]) => ({ path, reason }));
-    try {
-      this.plugin.setIssue?.("lifecycle-operations", problems.length ? new Error(t("{count} lifecycle operation record(s) could not be read and are ignored: {files}", { count: problems.length, files: problems.slice(0, 3).map(item => item.path).join(", ") })) : null);
-    } catch {}
-  }
-
-  async writeOp(op) {
-    const adapter = this.app.vault.adapter, path = recordAt("lifecycle", op.id, op.at), body = ops.operationText(op);
-    await this.plugin.workspaceService.ensureFolder(parentOf(path));
-    if (!await adapter.exists(path)) await adapter.write(path, body);
-    else {
-      const temporary = path + ".tmp";
-      await adapter.write(temporary, body);
-      await adapter.remove(path);
-      await adapter.rename(temporary, path);
+  async putOpFile(tmp, tgt, body) {
+    const ad = this.app.vault.adapter, b = ad.getBasePath?.();
+    if (typeof b === "string" && b) {
+      await ad.write(tmp, body);
+      await fs.promises.rename(nodePath.join(b, ...tmp.split("/")), nodePath.join(b, ...tgt.split("/")));
+      return;
     }
-    this.records.set(op.id, op); this.files.set(path, op.id);
-    this.stamps ||= new Map(); this.stamps.delete(path);
-    this.bump(); this.announce();
+    await ad.write(tgt, body);
+    if (tmp !== tgt && await ad.exists(tmp)) await ad.remove(tmp).catch(() => {});
+  }
+  async writeOp(op) {
+    const p = recordAt("lifecycle", op.id, op.at);
+    await (this.plugin.workspaceService?.ensureFolder?.(dir(p)) || mkdir(this.app, dir(p)));
+    await this.putOpFile(p + ".tmp", p, operationText(op));
+    this.keepOp(op, p);
+    this.announce();
     return op;
   }
 
-  exists(path) {
-    if (typeof path !== "string" || !path) return false;
-    const vault = this.app?.vault;
-    try { return Boolean(vault?.getAbstractFileByPath?.(path) || vault?.getAbstractFileByPath?.(path.normalize("NFC"))); } catch { return false; }
+  docId(p) {
+    const f = this.fileAt(p);
+    if (!f || isDir(f)) return "";
+    const id = this.app.metadataCache?.getFileCache?.(f)?.frontmatter?.orbit_document_id || this.idFb.get(nfc(f.path)) || "";
+    return typeof id === "string" && isUuid(id.toLowerCase()) ? id.toLowerCase() : "";
   }
-  fileAt(path) {
-    const vault = this.app?.vault;
-    try { return vault?.getAbstractFileByPath?.(path) || vault?.getAbstractFileByPath?.(path.normalize("NFC")) || null; } catch { return null; }
+  archCopy(d) {
+    if (!d.to) return "";
+    if (this.exists(d.to)) return this.fileAt(d.to)?.path || d.to;
+    const mv = this.follow(d.to);
+    return mv && mv !== d.to && nfc(mv) !== nfc(d.path) && this.exists(mv) && archivedPath(mv, this.app) ? mv : "";
   }
-  docLive(path) { return this.exists(path) && !archivedPath(path, this.app); }
-  documentIdAt(path) {
-    try {
-      const file = this.fileAt(path), id = file ? this.app.metadataCache?.getFileCache?.(file)?.frontmatter?.orbit_document_id : "";
-      return typeof id === "string" && UUID_TEXT.test(id) ? id.toLowerCase() : "";
-    } catch { return ""; }
+  docBack(d, op) {
+    if (!this.docLive(d.path)) return false;
+    if (d.documentId && this.docId(d.path) !== d.documentId) return false;
+    return !(op.action === "archive" && this.archCopy(d));
   }
-  archivedCopy(doc) {
-    if (!doc.to) return "";
-    if (this.exists(doc.to)) return this.fileAt(doc.to)?.path || doc.to;
-    const moved = this.follow(doc.to);
-    return moved && moved !== doc.to && moved.normalize("NFC") !== doc.path.normalize("NFC") && this.exists(moved) && archivedPath(moved, this.app) ? moved : "";
-  }
-  docBack(doc, op) {
-    if (!this.docLive(doc.path)) return false;
-    if (doc.documentId && this.documentIdAt(doc.path) !== doc.documentId) return false;
-    return !(op.action === "archive" && this.archivedCopy(doc));
-  }
-  restoreTarget(path) {
-    const folder = parentOf(path);
-    if (!folder || this.exists(folder)) return path;
-    const moved = this.follow(folder);
-    return moved && moved !== folder && this.exists(moved) && !archivedPath(moved, this.app) ? moved + "/" + nameOf(path) : path;
-  }
-  itemsOf(op, paths, graph) {
-    const wanted = new Set(paths.filter(Boolean).map(path => pathKey(path)));
-    const inside = ref => { const key = pathKey(graph.docs.get(ref)?.path || ref); if (wanted.has(key)) return true; for (const folder of wanted) if (key.startsWith(folder + "/")) return true; return false; };
-    const keys = new Set(), going = op.items.filter(item => item.choice === "archive" || item.choice === "delete");
-    for (const item of going) {
-      const node = graph.nodes.get(ops.itemKey(item));
-      if (node && pointersOf(node).some(inside)) keys.add(ops.itemKey(item));
+  itemsOf(op, ps, g) {
+    const w = new Set(ps.filter(Boolean).map(pathKey));
+    const inW = r => { const k = pathKey(g.docs.get(r)?.path || r); return w.has(k) || [...w].some(f => k.startsWith(f + "/")); };
+    const ks = new Set(), go = op.items.filter(i => i.choice === "archive" || i.choice === "delete");
+    for (const i of go) { const n = g.nodes.get(ik(i)); if (n && pointersOf(n).some(inW)) ks.add(ik(i)); }
+    for (let ch = true; ch;) {
+      ch = false;
+      for (const i of go) { const k = ik(i); if (!ks.has(k) && [...(g.downstream.get(k) || [])].some(x => ks.has(x))) { ks.add(k); ch = true; } }
     }
-    for (let changed = true; changed;) {
-      changed = false;
-      for (const item of going) {
-        const key = ops.itemKey(item);
-        if (keys.has(key) || ![...(graph.downstream.get(key) || [])].some(next => keys.has(next))) continue;
-        keys.add(key); changed = true;
-      }
-    }
-    return keys;
+    return ks;
   }
-  async reviveElsewhere(paths, except, graph) {
-    const facts = this.facts();
-    for (const other of this.operations()) {
-      if (other.action === "restore" || except.has(other.id) || facts.reverted.has(other.id) || !(other.state === "applied" || other.state === "partial")) continue;
-      const revived = facts.revived?.get(other.id) || new Set();
-      const keys = new Set([...this.itemsOf(other, paths, graph)].filter(key => !revived.has(key)));
-      if (keys.size) await this.undo(other, { documents: paths.map(path => ({ path })), keys, linked: new Set() });
-    }
+  linkedFrom(ps) {
+    const o = new Set(), res = this.app.metadataCache?.resolvedLinks || {};
+    for (const p of ps) for (const d of Object.keys(res[p] || {})) o.add(d);
+    return o;
   }
-  linkedFrom(paths) {
-    const out = new Set(), resolved = this.app.metadataCache?.resolvedLinks || {};
-    for (const path of paths) for (const target of Object.keys(resolved[path] || {})) out.add(target);
-    return out;
-  }
-  partialOperations() {
-    const actor = this.actor(), admin = Boolean(actor && this.plugin.isAdmin?.(actor));
-    return this.operations().filter(op => op.state === "partial" && op.action !== "restore" && (op.actor === actor || admin));
+  partials() {
+    const a = this.actor(), adm = Boolean(a && this.plugin.isAdmin?.(a));
+    return this.operations().filter(o => o.state === "partial" && o.action !== "restore" && (o.actor === a || adm));
   }
   notePartial() {
-    const count = this.partialOperations().length;
-    try { this.plugin.setIssue?.("lifecycle-partial", count ? new Error(t("{count} archive or delete operation(s) ended with problems. Open Rebuild caches and clean up to see them and try again.", { count })) : null); } catch {}
-    return count;
+    const n = this.partials().length;
+    const msg = n ? new Error(t("{count} archive or delete operation(s) ended with problems. Open Rebuild caches and clean up to see them and try again.", { count: n })) : null;
+    try { this.plugin.setIssue?.("lifecycle-partial", msg); } catch {}
   }
-  async retry(id) {
-    const op = this.operations().find(entry => entry.id === id);
-    if (!op || op.state !== "partial" || op.action === "restore") throw new Error(t("Only an archive or deletion that ended with problems can be tried again."));
-    if (!this.partialOperations().some(entry => entry.id === id)) throw new Error(t("Only the member who ran it or a maintainer can try it again."));
-    this.plugin.workspaceService.assertWrite();
+  async withLock(fn) {
     if (this.applying) throw new Error(t("Orbit is already archiving or deleting documents. Please wait."));
-    this.applying = this.run(op);
-    try { return await this.applying; } finally { this.applying = null; this.notePartial(); }
+    const p = Promise.resolve().then(fn);
+    this.applying = p;
+    try { return await p; } finally { if (this.applying === p) this.applying = null; }
   }
-  heldRecord(kind, id) { try { return this.plugin.journal?.heldRecord?.(kind, id) || null; } catch { return null; } }
-  heldCount() { try { return this.plugin.journal?.held?.()?.records?.length || 0; } catch { return 0; } }
-  heldKey(key) { const at = typeof key === "string" ? key.indexOf(":") : -1; return at > 0 && Boolean(this.heldRecord(key.slice(0, at), key.slice(at + 1))); }
-  coldTopics() {
-    try { const listed = this.plugin.journal?.coldTopics?.({}); return Array.isArray(listed?.topics) ? listed.topics : []; } catch { return []; }
-  }
-  follow(path) {
-    try { const next = this.plugin.moves?.resolve?.(path); return typeof next === "string" && next ? next : path; } catch { return path; }
-  }
-  can(action, path, options = {}) {
-    try {
-      const verdict = this.plugin.access?.can?.(action, path, { actor: this.actor(), ...options });
-      return verdict ? verdict.ok !== false : true;
-    } catch { return false; }
-  }
-
-  facts() {
-    const key = this.revision + ":" + this.vaultTick;
-    if (this.factsCache?.key === key) return this.factsCache.value;
-    const value = ops.resolveFacts([...this.records.values()], { docLive: path => this.docLive(path), docBack: (doc, op) => this.docBack(doc, op), device: this.device() });
-    this.factsCache = { key, value };
-    return value;
-  }
-
-  operations() { return [...this.records.values()].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)); }
-
-  async canvasLinks() {
-    const out = [], vault = this.app.vault;
-    const canvases = (vault.getFiles?.() || []).filter(file => file.extension === "canvas" && !hiddenPath(file.path) && !inStore(file.path)).slice(0, CANVAS_READ_MAX);
-    for (const file of canvases) {
+  async withSync(fn) {
+    const s = this.app.plugins?.plugins?.["orbit-sync"]?.api;
+    let resume;
+    if (typeof s?.pause === "function" && typeof s?.resume === "function" && !s.status?.()?.paused) {
       try {
-        if (file.stat?.size > CANVAS_MAX_BYTES) continue;
-        const data = JSON.parse(await vault.cachedRead(file));
-        for (const node of Array.isArray(data?.nodes) ? data.nodes : []) {
-          if (node?.type !== "file" || typeof node.file !== "string" || !node.file) continue;
-          out.push({ from: file.path, to: node.file, attachment: !/\.(md|canvas)$/i.test(node.file) });
+        await timeout(s.pause(0), 3e4, "Orbit Sync pause");
+        for (const end = Date.now() + 3e4; !s.status?.()?.paused && Date.now() < end;) await new Promise(r => setTimeout(r, 250));
+        resume = async () => {
+          try { await timeout(s.resume(), 3e4, "Orbit Sync resume"); }
+          catch (e) { this.plugin.setIssue?.("store", new Error(t("Resume Orbit Sync by hand: {error}", { error: err(e) }))); }
+        };
+      } catch {}
+    }
+    try { return await fn(); } finally { await resume?.(); }
+  }
+
+  async retry(id) {
+    await this.ensureLoaded();
+    const op = this.operations().find(e => e.id === id);
+    chk(Boolean(op && op.state === "partial" && op.action !== "restore"), t("Only an archive or deletion that ended with problems can be tried again."));
+    chk(this.partials().some(e => e.id === id), t("Only the member who ran it or a maintainer can try it again."));
+    this.plugin.workspaceService.assertWrite();
+    try { return await this.withLock(() => this.run(op)); } finally { this.notePartial(); }
+  }
+  facts() {
+    const k = `${this.rev}:${this.tick}`;
+    if (this.fC?.k === k) return this.fC.v;
+    return (this.fC = { k, v: resolveFacts([...this.records.values()], { docLive: p => this.docLive(p), docBack: (d, o) => this.docBack(d, o), device: this.device() }) }).v;
+  }
+  operations() { return [...this.records.values()].sort(byIso); }
+  recordState(k, id) { return this.facts().states.get(k + ":" + id) || null; }
+
+  async graph() {
+    const pl = this.plugin, app = this.app, ws = pl.workspaceService, jn = pl.journal, a = this.actor(), fs0 = this.facts();
+    const files = [], links = [], anchors = [], homes = new Map(), isAtt = p => !/\.(md|canvas)$/i.test(p);
+    let canvases = 0, boards = [];
+    for (const f of app.vault.getFiles?.() || []) {
+      if (hiddenPath(f.path)) continue;
+      const ext = low(T(f.extension)), st0 = inStore(f.path);
+      if (!st0 || ext === "md") files.push({ path: f.path, attachment: ext !== "md" && ext !== "canvas", managed: st0 });
+      if (ext === "canvas" && !st0 && canvases++ < 500 && !(f.stat?.size > 2097152)) try {
+        for (const n of JSON.parse(await app.vault.cachedRead(f))?.nodes || []) {
+          if (n?.type === "file" && typeof n.file === "string" && n.file) links.push({ from: f.path, to: n.file, attachment: isAtt(n.file) });
         }
       } catch {}
     }
-    return out;
-  }
-
-  async anchorTopics() {
-    const adapter = this.app.vault.adapter, root = place("anchors"), out = [];
+    for (const [fr, ts] of Object.entries(app.metadataCache?.resolvedLinks || {})) if (!hiddenPath(fr) && !inStore(fr)) {
+      for (const to of Object.keys(ts || {})) if (to !== fr && !hiddenPath(to)) links.push({ from: fr, to, attachment: isAtt(to) });
+    }
     try {
-      if (!await adapter.exists(root)) return out;
-      for (const path of (await adapter.list(root)).files) {
-        const match = /^(.+?)--[^/]+--[^/]+\.json$/.exec(nameOf(path));
-        if (match) out.push({ topic: match[1], file: nameOf(path), path });
+      const ad = app.vault.adapter, r = place("anchors");
+      if (await ad.exists(r)) for (const p of (await ad.list(r)).files) {
+        const m = /^(.+?)--[^/]+--[^/]+\.json$/.exec(base(p));
+        if (m) anchors.push({ topic: m[1], file: base(p), path: p });
       }
     } catch {}
-    return out;
+    for (const [p, ids] of Object.entries(safe(() => app.plugins?.plugins?.["orbit-decisions"]?.api?.placements?.(), {}))) for (const id of A(ids)) push(homes, id, p);
+    try { boards = (await ws?.boardLayout?.())?.nodes || []; } catch {}
+    const dbPl = PLACES?.tasksDb ? place("tasksDb") : "";
+    return graphOf({
+      actor: a, admin: Boolean(a && pl.isAdmin?.(a)), files, links, native: safe(() => ws?.list?.(), []), tasksDb: safe(() => ws?.listTasksDb?.(), []),
+      journal: Object.fromEntries(S("task decision comment ballot reaction").map(k => [k, safe(() => jn?.list?.(k), [])])),
+      reviews: safe(() => pl.reviewService?.list?.(), []), boards, anchors, cold: safe(() => jn?.coldTopics?.({})?.topics, []),
+      exists: p => this.exists(p), archived: p => archivedPath(p, app), resolve: p => this.follow(p),
+      status: p => pl.lifecycle?.status?.(p) || null, tombstone: p => fs0.tombstones.get(pathKey(p)) || null,
+      canEdit: p => this.can("edit", p), personalTaskPath: isPersonalTaskPath,
+      taskNotePath: p => sWithin(p, place("tasks")) || (Boolean(dbPl) && sWithin(p, dbPl)), decisionHomes: id => homes.get(id) || [],
+    }, this.registry);
   }
 
-  placements() {
-    const homes = new Map();
-    try {
-      const listed = this.app.plugins?.plugins?.["orbit-decisions"]?.api?.placements?.() || {};
-      for (const [path, ids] of Object.entries(listed)) for (const id of Array.isArray(ids) ? ids : []) {
-        const entry = homes.get(id);
-        if (entry) entry.push(path); else homes.set(id, [path]);
-      }
-    } catch {}
-    return homes;
+  chMap(ch) {
+    if (ch instanceof Map) return ch;
+    const msg = t("Choices are an object of item keys and keep, archive or delete.");
+    chk(O(ch), msg);
+    const m = new Map();
+    for (const [k, v] of Object.entries(ch)) { chk(AC.includes(v), msg); m.set(k, v); }
+    return m;
   }
-
-  async context() {
-    const plugin = this.plugin, app = this.app, actor = this.actor(), facts = this.facts();
-    const files = [];
-    for (const file of app.vault.getFiles?.() || []) {
-      if (hiddenPath(file.path)) continue;
-      const extension = text(file.extension).toLowerCase(), store = inStore(file.path);
-      if (store && extension !== "md") continue;
-      files.push({ path: file.path, attachment: extension !== "md" && extension !== "canvas", managed: store });
-    }
-    const links = [];
-    for (const [from, targets] of Object.entries(app.metadataCache?.resolvedLinks || {})) {
-      if (hiddenPath(from) || inStore(from)) continue;
-      for (const to of Object.keys(targets || {})) {
-        if (to === from || hiddenPath(to)) continue;
-        links.push({ from, to, attachment: !/\.(md|canvas)$/i.test(to) });
-      }
-    }
-    links.push(...await this.canvasLinks());
-    const journal = {};
-    for (const kind of ["task", "decision", "comment", "ballot", "reaction"]) { try { journal[kind] = plugin.journal?.list?.(kind) || []; } catch { journal[kind] = []; } }
-    let native = [], reviews = [], boards = [];
-    try { native = plugin.workspaceService?.list?.() || []; } catch { native = []; }
-    try { reviews = plugin.reviewService?.list?.() || []; } catch { reviews = []; }
-    try { boards = (await plugin.workspaceService?.boardLayout?.())?.nodes || []; } catch { boards = []; }
-    const homes = this.placements();
-    return {
-      actor, admin: Boolean(actor && plugin.isAdmin?.(actor)), files, links, native, journal, reviews, boards, anchors: await this.anchorTopics(), cold: this.coldTopics(),
-      exists: path => this.exists(path), archived: path => archivedPath(path, app),
-      resolve: path => this.follow(path), status: path => plugin.lifecycle?.status?.(path) || null,
-      tombstone: path => facts.tombstones.get(pathKey(path)) || null,
-      canEdit: path => this.can("edit", path), personalTaskPath: isPersonalTaskPath, taskNotePath: path => storeWithin(path, place("tasks")),
-      decisionHomes: id => homes.get(id) || [],
-      onProviderError: (kind, error) => this.logger()?.warn?.("lifecycle.provider-failed", { kind, error: error?.name || "Error" }),
+  planDesc(g, tgt, action, choices) {
+    const f = this.facts(), res = plan(g, { action, paths: tgt.files, choices: this.chMap(choices), facts: { kept: f.kept, archived: f.archived } });
+    const fol = i => Boolean(i.of) || g.nodes.get(i.key)?.detail?.packed === true, deps = new Map();
+    for (const i of res.items) if (i.of) { const e = deps.get(i.of) || {}; e[i.kind] = (e[i.kind] || 0) + 1; deps.set(i.of, e); }
+    const desc = {
+      ...pick(res, S("action affected documents counts attachments links")), roots: tgt.roots.map(x => x.path),
+      items: res.items.filter(i => !fol(i)).map(i => {
+        const n = g.nodes.get(i.key);
+        return {
+          ...i, ...meta(n), may: { ...(n?.may || {}) },
+          via: (i.via || []).map(k => ({ key: k, title: g.nodes.get(k)?.title || k })), dependents: deps.get(i.key) || {}, others: Math.max(0, i.after || 0),
+        };
+      }),
+      followers: res.items.filter(fol).map(i => pick(i, S("key kind id of category"))),
+      shared: res.shared.map(i => ({ ...i, ...meta(g.nodes.get(i.key)) })),
     };
+    iGraphs.set(desc, { g, tgt });
+    return desc;
   }
-
-  async graph() {
-    const context = await this.context();
-    return { context, graph: graphOf(context, this.registry) };
-  }
-
-  targets(paths) {
-    const files = [], roots = [], missing = [];
-    for (const raw of Array.isArray(paths) ? paths : []) {
-      const path = text(raw).replace(/^\/+|\/+$/g, "");
-      const file = this.fileAt(path);
-      if (!file) { missing.push(path); continue; }
-      roots.push(file);
-      if (!isFolder(file)) { files.push(file.path); continue; }
-      const stack = [file];
-      while (stack.length) {
-        const folder = stack.pop();
-        for (const child of folder.children || []) {
-          if (isFolder(child)) stack.push(child);
-          else if (!hiddenPath(child.path)) files.push(child.path);
-        }
+  async _impact({ action = "archive", paths = [], choices = {} } = {}) {
+    chk(action === "archive" || action === "delete", t("Choose archive or delete."));
+    chk(Array.isArray(paths) && paths.length && !paths.some(p => typeof p !== "string"), t("Name the documents or folders as a list of vault paths."));
+    await this.ensureLoaded();
+    const files = [], roots = [], miss = [];
+    for (const raw of paths) {
+      const p = T(raw).replace(/^\/+|\/+$/g, ""), f = this.fileAt(p);
+      if (!f) miss.push(p); else { roots.push(f); files.push(...(isDir(f) ? walk(f, hiddenPath) : [f.path])); }
+    }
+    chk(!miss.length, t("No file or folder at {paths}.", { paths: miss.slice(0, 3).join(", ") }));
+    const tgt = { files: [...new Set(files)], roots }, g = await this.graph(), desc = this.planDesc(g, tgt, action, choices), byP = new Map();
+    for (const it of desc.items) {
+      const n = g.nodes.get(it.key), ln = n?.detail?.line;
+      if (it.kind === "mention" && n?.home?.path && Number.isInteger(ln) && ln >= 0) push(byP, n.home.path, { it, ln });
+    }
+    for (const [p, ls] of byP) {
+      let raw = [];
+      try { const fl = this.fileAt(p); raw = fl ? (await this.app.vault.cachedRead(fl)).split(/\r?\n/) : []; } catch {}
+      for (const { it, ln } of ls) {
+        const r = cut(String(raw[ln] || "").replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[.\]\s+)?/, "").replace(/\s+\^[\w-]+\s*$/, ""));
+        if (r) it.title = r;
       }
     }
-    return { files: [...new Set(files)], roots, missing };
+    return { desc, g, tgt };
+  }
+  async impact(o = {}) { return (await this._impact(o)).desc; }
+  replanImpact(baseDesc, { action = "archive", paths = [], choices = {}, mode = "impact" } = {}) {
+    const c = iGraphs.get(baseDesc);
+    if (!c) return mode === "settle" ? this.settleImpact(choices) : this.impact({ action, paths, choices });
+    if (mode === "settle") return Promise.resolve(this._settleFrom(c.g, choices, c.found));
+    const desc = this.planDesc(c.g, c.tgt, action, choices);
+    const prev = new Map((baseDesc.items || []).filter(i => i.kind === "mention").map(i => [i.key, i.title]));
+    desc.items.forEach(i => { if (i.kind === "mention" && prev.has(i.key)) i.title = prev.get(i.key); });
+    return Promise.resolve(desc);
   }
 
-  describe(result, graph) {
-    const title = key => {
-      const node = graph.nodes.get(key);
-      return node ? node.title || node.id : key;
-    };
-    const following = item => Boolean(item.of) || graph.nodes.get(item.key)?.detail?.packed === true;
-    const dependents = new Map();
-    for (const item of result.items) if (item.of) {
-      const entry = dependents.get(item.of) || {};
-      entry[item.kind] = (entry[item.kind] || 0) + 1;
-      dependents.set(item.of, entry);
-    }
-    const row = item => {
-      const node = graph.nodes.get(item.key);
-      const source = node?.home?.path || "";
-      return {
-        ...item, title: node?.title || "", owner: node?.owner || "", people: [...(node?.people || [])], status: node?.status || "",
-        source, written: node?.written || "person", may: { ...(node?.may || {}) },
-        via: (item.via || []).map(key => ({ key, title: title(key) })), dependents: dependents.get(item.key) || {},
-        others: Math.max(0, (item.after || 0)),
-      };
-    };
-    return {
-      action: result.action, affected: result.affected, documents: result.documents, counts: result.counts,
-      items: result.items.filter(item => !following(item)).map(row),
-      followers: result.items.filter(following).map(item => ({ key: item.key, kind: item.kind, id: item.id, of: item.of, category: item.category })),
-      shared: result.shared.map(item => ({ ...item, title: graph.nodes.get(item.key)?.title || "", owner: graph.nodes.get(item.key)?.owner || "", status: graph.nodes.get(item.key)?.status || "", people: [...(graph.nodes.get(item.key)?.people || [])] })),
-      attachments: result.attachments, links: result.links,
-    };
+  uniqPath(st0, ext, sep, taken = null) {
+    const busy = p => this.exists(p) || Boolean(taken?.has(p));
+    let c = st0 + ext;
+    for (let n = 2; busy(c) && n < 100; n++) c = `${st0}${sep}${n}${ext}`;
+    while (busy(c)) c = `${st0}${sep}${newId().slice(0, 8)}${ext}`;
+    taken?.add(c);
+    return c;
   }
-
-  checkAction(action) {
-    if (!ACTIONS.includes(action)) throw new Error(t("Choose archive or delete."));
+  archDest(roots, exp = "") {
+    if (exp) return roots.length === 1 && isDir(roots[0]) ? p => (p === roots[0].path ? exp : exp + p.slice(roots[0].path.length)) : () => exp;
+    const c = this.uniqPath(`${resolveTop(rootNames(this.app), "archive")}/${localDay()}-${topicOf(roots.map(f => f.path))}`, "", "-");
+    return p => `${c}/${p}`;
   }
-
-  async impact({ action = "archive", paths = [], choices = {} } = {}) {
-    this.checkAction(action);
-    if (!Array.isArray(paths) || !paths.length || paths.some(path => typeof path !== "string")) throw new Error(t("Name the documents or folders as a list of vault paths."));
-    const targets = this.targets(paths);
-    if (targets.missing.length) throw new Error(t("No file or folder at {paths}.", { paths: targets.missing.slice(0, 3).join(", ") }));
-    const { graph } = await this.graph(), facts = this.facts();
-    const result = plan(graph, { action, paths: targets.files, choices: this.choiceMap(choices), facts: { kept: facts.kept, archived: facts.archived } });
-    const described = this.describe(result, graph);
-    await this.quoteMentions(described.items, graph);
-    return { ...described, roots: targets.roots.map(file => file.path) };
+  opItem(i, n = null) {
+    const c = i.locked ? "left" : n && i.fixed && i.reason === "home" && !n.may?.rescue ? "archive" : i.choice;
+    const ds = n ? n.detail?.step : i.detailStep;
+    const step = c === "left" ? "none"
+      : c === "keep" ? (i.reason === "home" && i.kind === "mention" ? "promote" : "fact")
+      : c === "delete" ? (i.kind === "decision" || i.kind === "comment" ? "purge" : "fact")
+      : i.kind === "decision" ? "flag" : i.kind === "task" ? (ds === "field" ? "field" : "fact") : i.reason === "home" ? "none" : "fact";
+    return { kind: i.kind, id: i.id, choice: c, step, done: false, ref: "" };
   }
-
-  async quoteMentions(items, graph) {
-    const byPath = new Map();
-    for (const item of items) {
-      const node = graph.nodes.get(item.key), line = node?.detail?.line;
-      if (item.kind !== "mention" || !node?.home?.path || !Number.isInteger(line) || line < 0) continue;
-      if (!byPath.has(node.home.path)) byPath.set(node.home.path, []);
-      byPath.get(node.home.path).push({ item, line });
-    }
-    for (const [path, list] of byPath) {
-      let lines = [];
-      try { const file = this.fileAt(path); lines = file ? (await this.app.vault.cachedRead(file)).split(/\r?\n/) : []; } catch { lines = []; }
-      for (const { item, line } of list) {
-        const raw = String(lines[line] || "").replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[.\]\s+)?/, "").replace(/\s+\^[\w-]+\s*$/, "")
-          .replace(/!?\[\[([^\]|]*)\|?([^\]]*)\]\]/g, (_, target, label) => label || target).replace(/[`*_~]+/g, "").replace(/\s+/g, " ").trim();
-        if (raw) item.title = raw.length > 80 ? raw.slice(0, 79) + "\u2026" : raw;
-      }
-    }
-  }
-
-  choiceMap(choices) {
-    if (choices instanceof Map) return choices;
-    if (!choices || typeof choices !== "object" || Array.isArray(choices)) throw new Error(t("Choices are an object of item keys and keep, archive or delete."));
-    const map = new Map();
-    for (const [key, value] of Object.entries(choices)) {
-      if (!["keep", "archive", "delete"].includes(value)) throw new Error(t("Choices are an object of item keys and keep, archive or delete."));
-      map.set(key, value);
-    }
-    return map;
-  }
-
-  besideArchived(rootPath, explicit) {
-    const mirrored = explicit.endsWith("/" + rootPath), base = mirrored ? explicit.slice(0, explicit.length - rootPath.length - 1) : parentOf(explicit);
-    return path => (base ? base + "/" : "") + (mirrored ? path : nameOf(path));
-  }
-
-  freePath(path, taken = new Set()) {
-    const dot = path.lastIndexOf("."), slash = path.lastIndexOf("/"), stem = dot > slash ? path.slice(0, dot) : path, ext = dot > slash ? path.slice(dot) : "";
-    let candidate = path;
-    for (let n = 2; (this.exists(candidate) || taken.has(candidate)) && n < 100; n++) candidate = stem + " " + n + ext;
-    taken.add(candidate);
-    return candidate;
-  }
-
-  archiveDestination(roots, explicit = "") {
-    if (explicit) return () => explicit;
-    const top = resolveTop(rootNames(this.app), "archive");
-    let batch = top + "/" + localDay() + "-" + topicOf(roots.map(file => file.path));
-    for (let n = 2; this.exists(batch) && n < 100; n++) batch = top + "/" + localDay() + "-" + topicOf(roots.map(file => file.path)) + "-" + n;
-    return path => batch + "/" + path;
-  }
-
-  stepOf(item, choice) {
-    if (choice === "left") return "none";
-    if (choice === "keep") return item.reason === "home" ? (item.kind === "mention" ? "promote" : "fact") : "fact";
-    if (choice === "delete") return item.kind === "decision" || item.kind === "comment" ? "purge" : "fact";
-    if (item.kind === "decision") return "flag";
-    if (item.kind === "task") return item.detailStep === "field" ? "field" : "fact";
-    if (item.reason === "home") return "none";
-    return "fact";
-  }
-
-  async prepare({ action, paths, choices = {}, to = "", agent = null }) {
-    const actor = this.actor();
-    if (!actor) throw new Error(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
+  async commitOp({ action, docs, items, atts = [], agent = null, dryRun, impact, dirs = [] }) {
+    const a = this.actor();
+    chk(Boolean(a), t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
     this.plugin.workspaceService.assertWrite();
-    const impact = await this.impact({ action, paths, choices });
-    const targets = this.targets(paths);
-    const destination = action === "archive" ? this.archiveDestination(targets.roots, targets.roots.length === 1 ? to : "") : null;
-    for (const root of targets.roots) {
-      const verdict = action === "delete" ? this.can("delete", root.path) : this.can("move", root.path, { to: destination(root.path) });
-      if (!verdict) throw new Error(t("You may not {action} {path}; ask its owner.", { action: action === "delete" ? t("delete") : t("archive"), path: root.path }));
-    }
-    const { graph } = await this.graph();
-    const items = impact.items.map(item => {
-      const node = graph.nodes.get(item.key);
-      const choice = item.locked ? "left" : item.fixed && item.reason === "home" && !node?.may?.rescue ? "archive" : item.choice;
-      return { kind: item.kind, id: item.id, choice, step: this.stepOf({ ...item, detailStep: node?.detail?.step }, choice), done: false, ref: "" };
-    });
-    const documents = targets.roots.map(root => ({ path: root.path, to: destination ? destination(root.path) : "", documentId: this.documentIdAt(root.path) }));
-    const explicit = action === "archive" && targets.roots.length === 1 && typeof to === "string" && to ? to : "";
-    const attachmentBase = explicit ? this.besideArchived(targets.roots[0].path, explicit) : destination || this.archiveDestination(targets.roots, "");
-    const taken = new Set();
-    const attachments = impact.attachments.collected.map(entry => ({ path: entry.path, to: entry.choice === "archive" && attachmentBase ? this.freePath(attachmentBase(entry.path), taken) : "", choice: entry.choice, done: false }));
-    const named = new Set(items.map(item => item.kind + ":" + item.id));
-    const supersedes = this.operations().filter(op => ops.STATES.includes(op.state) && op.state !== "rolled-back" && op.items.some(item => named.has(item.kind + ":" + item.id))).map(op => op.id);
-    const op = ops.createOperation({ id: newId(), action, actor, device: this.device(), at: new Date().toISOString(), documents, items, attachments, supersedes, agent });
-    return { op, impact };
+    const ks = new Set(items.map(ik));
+    const sup = this.operations().filter(o => o.state !== "rolled-back" && o.items.some(i => ks.has(ik(i)))).map(o => o.id);
+    const op = createOperation({ id: newId(), action, actor: a, device: this.device(), at: new Date().toISOString(), documents: docs, items, attachments: atts, supersedes: sup, agent });
+    return dryRun ? { dryRun: true, operation: op, impact } : { dryRun: false, operation: await this.withLock(() => this.run(op, { writeBefore: true, dirs })), impact };
   }
-
   async apply({ action, paths, choices = {}, to = "", dryRun = false, agent = null } = {}) {
-    if (typeof dryRun !== "boolean") throw new Error(t("dryRun is true or false."));
-    const prepared = await this.prepare({ action, paths, choices, to, agent });
-    if (dryRun) return { dryRun: true, operation: prepared.op, impact: prepared.impact };
-    if (this.applying) throw new Error(t("Orbit is already archiving or deleting documents. Please wait."));
-    const span = this.logger()?.span?.("lifecycle.apply", { action, documents: prepared.op.documents.length, items: prepared.op.items.length, attachments: prepared.op.attachments.length });
-    this.applying = (async () => {
-      await this.writeOp(prepared.op);
-      return this.run(prepared.op);
-    })();
-    try {
-      const done = await this.applying;
-      span?.end?.({ state: done.state, errors: done.errors.length });
-      return { dryRun: false, operation: done, impact: prepared.impact };
-    } finally { this.applying = null; }
+    chk(typeof dryRun === "boolean", t("dryRun is true or false."));
+    const { desc: impact, g, tgt } = await this._impact({ action, paths, choices });
+    const dest = action === "archive" ? this.archDest(tgt.roots, tgt.roots.length === 1 ? to : "") : null;
+    for (const r of tgt.roots) {
+      const ok = action === "delete" ? this.can("delete", r.path) : this.can("move", r.path, { to: dest(r.path) });
+      chk(ok, t("You may not {action} {path}; ask its owner.", { action: action === "delete" ? t("delete") : t("archive"), path: r.path }));
+    }
+    const items = impact.items.map(i => this.opItem(i, g.nodes.get(i.key)));
+    const docs = tgt.roots.map(r => ({ path: r.path, to: dest ? dest(r.path) : "", documentId: this.docId(r.path) }));
+    const exp = action === "archive" && tgt.roots.length === 1 && typeof to === "string" && to ? to : "";
+    const attB = exp
+      ? p => { const rp = tgt.roots[0].path, mir = exp.endsWith("/" + rp), b = mir ? exp.slice(0, exp.length - rp.length - 1) : dir(exp); return (b ? b + "/" : "") + (mir ? p : base(p)); }
+      : dest || this.archDest(tgt.roots);
+    const taken = new Set();
+    const atts = impact.attachments.collected.map(e => {
+      const p = attB(e.path), d = p.lastIndexOf("."), s = p.lastIndexOf("/");
+      return { path: e.path, to: e.choice === "archive" ? this.uniqPath(d > s ? p.slice(0, d) : p, d > s ? p.slice(d) : "", " ", taken) : "", choice: e.choice, done: false };
+    });
+    return this.commitOp({ action, docs, items, atts, agent, dryRun, impact, dirs: tgt.roots.filter(isDir).map(f => f.path) });
   }
 
-  async pauseSync() {
-    const sync = this.app.plugins?.plugins?.["orbit-sync"]?.api;
-    if (typeof sync?.pause !== "function" || typeof sync?.resume !== "function" || sync.status?.()?.paused) return null;
-    try {
-      await withTimeout(sync.pause(0), SYNC_PAUSE_TIMEOUT_MS, "Orbit Sync pause");
-      const deadline = Date.now() + SYNC_PAUSE_TIMEOUT_MS;
-      while (!sync.status?.()?.paused && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 250));
-      return async () => { try { await withTimeout(sync.resume(), SYNC_PAUSE_TIMEOUT_MS, "Orbit Sync resume"); } catch (error) { this.plugin.setIssue?.("store", new Error(t("Resume Orbit Sync by hand: {error}", { error: messageOf(error) }))); } };
-    } catch (error) {
-      this.logger()?.warn?.("lifecycle.sync-pause-failed", { error: error?.name || "Error" });
-      return null;
+  async actFile(p, to = "") {
+    const f = this.fileAt(p);
+    if (!f) return;
+    const fm = this.app.fileManager, n = to ? "renameFile" : "trashFile", orig = this.plugin.lifecycleIntercept?.originals?.[n];
+    const fn = orig ? orig.bind(fm) : typeof fm?.[n] === "function" ? fm[n].bind(fm) : null;
+    if (to) {
+      chk(!this.exists(to), t("{path} exists already.", { path: to }));
+      await mkdir(this.app, dir(to), true);
+      await (fn ? fn(f, to) : this.app.vault.rename(f, to));
+    } else {
+      await (fn ? fn(f) : this.app.vault.trash(f, true));
+      for (let w = 0; this.exists(p) && w < 5000; w += 100) await new Promise(r => setTimeout(r, 100));
     }
   }
 
-  original(name) {
-    const fm = this.app.fileManager, inner = this.plugin.lifecycleIntercept?.originals?.[name];
-    return inner ? inner.bind(fm) : typeof fm?.[name] === "function" ? fm[name].bind(fm) : null;
-  }
-
-  async folderFor(path) {
-    const adapter = this.app.vault.adapter;
-    let prefix = "";
-    for (const part of parentOf(path).split("/").filter(Boolean)) {
-      prefix = prefix ? prefix + "/" + part : part;
-      if (await adapter.exists(prefix)) continue;
-      try { await this.app.vault.createFolder(prefix); } catch (error) { if (!await adapter.exists(prefix)) throw error; }
-    }
-  }
-
-  async move(path, to) {
-    const file = this.fileAt(path);
-    if (!file) return this.exists(to) ? "done" : "missing";
-    if (this.exists(to)) throw new Error(t("{path} exists already.", { path: to }));
-    await this.folderFor(to);
-    const rename = this.original("renameFile");
-    if (rename) await rename(file, to); else await this.app.vault.rename(file, to);
-    return "done";
-  }
-
-  async trash(path) {
-    const file = this.fileAt(path);
-    if (!file) return "done";
-    const trash = this.original("trashFile");
-    if (trash) await trash(file); else await this.app.vault.trash(file, true);
-    for (let waited = 0; this.exists(path) && waited < TRASH_SETTLE_MS; waited += 100) await new Promise(resolve => setTimeout(resolve, 100));
-    return "done";
-  }
-
-  async runItem(item) {
-    const api = this.plugin.api;
-    if (item.step === "flag") {
-      const record = api.get("decision", item.id);
-      if (!record || record.archived) return { ...item, done: true };
-      await api.archive("decision", item.id, { expectedHeads: record.heads });
-      return { ...item, done: true, ref: text(api.get("decision", item.id)?.archived?.flag) };
-    }
-    if (item.step === "field") {
-      const record = api.get("task", item.id);
-      if (!record || record.values?.archived === true) return { ...item, done: true };
-      await api.mutate("task", item.id, { archived: true }, { expectedHeads: record.heads });
-      return { ...item, done: true };
-    }
-    if (item.step === "purge") {
-      const hidden = api.hidden(item.kind, item.id);
-      if (hidden) return { ...item, done: true, ref: text(hidden.receipt) };
-      const record = api.get(item.kind, item.id);
-      if (!record) return { ...item, done: true };
-      await api.purge(item.kind, item.id, { expectedHeads: record.heads });
-      return { ...item, done: true, ref: text(api.hidden(item.kind, item.id)?.receipt) };
-    }
-    if (item.step === "promote") {
-      await this.plugin.workspaceService.promote(item.id, {});
-      return { ...item, done: true };
-    }
-    return { ...item, done: true };
-  }
-
-  async runItems(items, errors, wanted) {
-    const out = [];
-    for (const item of items) {
-      if (item.done || !wanted(item)) { out.push(item); continue; }
-      try { out.push(await this.runItem(item)); }
-      catch (error) { out.push(item); errors.push({ target: item.kind + ":" + item.id, error: messageOf(error) }); }
-    }
-    return out;
-  }
-
-  documentDone(op, doc) {
-    if (op.action === "archive" && !doc.to) return !this.docLive(doc.path);
-    return op.action === "archive" ? !this.exists(doc.path) && this.exists(doc.to) : !this.exists(doc.path);
-  }
-
-  async run(op) {
-    const errors = [...op.errors];
-    const resume = await this.pauseSync();
-    let current = op;
-    try {
-      let items = await this.runItems(current.items, errors, item => item.step === "promote");
-      let moved = true;
-      for (const doc of current.documents) {
-        if (this.documentDone(current, doc)) continue;
-        try {
-          if (current.action === "archive" && !doc.to) throw new Error(t("{path} is live again.", { path: doc.path }));
-          if (current.action === "archive") await this.move(doc.path, doc.to);
-          else await this.trash(doc.path);
-        } catch (error) { moved = false; errors.push({ target: doc.path, error: messageOf(error) }); }
-      }
-      const attachments = [];
-      if (moved) {
-        items = await this.runItems(items, errors, item => item.step !== "promote");
-        for (const entry of current.attachments) {
-          if (entry.done || entry.choice === "keep") { attachments.push({ ...entry, done: true }); continue; }
-          try {
-            if (entry.choice === "archive") await this.move(entry.path, entry.to);
-            else await this.trash(entry.path);
-            attachments.push({ ...entry, done: true });
-          } catch (error) { attachments.push(entry); errors.push({ target: entry.path, error: messageOf(error) }); }
+  async run(op, { writeBefore = false, dirs = [] } = {}) {
+    return this.withSync(async () => {
+      const errs = [], api = this.plugin.api, arch = op.action === "archive";
+      const docDone = d => (arch ? (d.to ? !this.exists(d.path) && this.exists(d.to) : !this.docLive(d.path)) : !this.exists(d.path));
+      const docReady = d => docDone(d) || (arch ? Boolean(d.to) && this.exists(d.path) && !this.exists(d.to) : this.exists(d.path));
+      const exec = async (ls, pred) => {
+        const o = [];
+        for (const i of ls) {
+          if (i.done || !pred(i)) o.push(i);
+          else try { const ref = await STEP_DO[i.step]?.(api, i, this.plugin); o.push({ ...i, done: true, ...(ref !== undefined ? { ref } : {}) }); }
+          catch (e) { o.push(i); errs.push({ target: ik(i), error: err(e) }); }
         }
-      } else attachments.push(...current.attachments);
-      const pending = !moved || items.some(item => !item.done) || attachments.some(entry => !entry.done) || current.documents.some(doc => !this.documentDone(current, doc));
-      current = ops.validOperation({ ...current, items, attachments });
-      current = ops.withState(current, pending || errors.length > op.errors.length ? "partial" : "applied", errors);
-      await this.monitor()?.finalize(current);
-      await this.writeOp(current);
-      if (errors.length > op.errors.length) this.logger()?.warn?.("lifecycle.apply-partial", { operation: current.id, failed: errors.length - op.errors.length, paths: errors.slice(op.errors.length, op.errors.length + 5).map(entry => entry.target) });
-      return current;
-    } finally {
-      await resume?.();
-    }
+        return o;
+      };
+      if (writeBefore) await this.writeOp(op);
+      const docByP = new Map(op.documents.map(d => [nfc(d.path), d])), allReady = op.documents.every(docReady);
+      let items = await exec(op.items, i => {
+        if (i.step !== "promote") return false;
+        const src = safe(() => this.plugin.workspaceService?.get?.(i.id)?.source?.path, ""), d = src ? docByP.get(nfc(src)) : null;
+        return d ? docReady(d) : allReady;
+      });
+      const doneDocs = [], failDocs = [];
+      let okD = 0, badD = 0;
+      for (const d of op.documents) {
+        if (docDone(d)) { okD++; doneDocs.push(d.path); continue; }
+        try {
+          if (arch) chk(Boolean(d.to), t("{path} is live again.", { path: d.path }));
+          await this.actFile(d.path, arch ? d.to : "");
+          okD++; doneDocs.push(d.path);
+        } catch (e) { badD++; failDocs.push(d.path); errs.push({ target: d.path, error: err(e) }); }
+      }
+      const isEmptyDir = async (d, f) => {
+        if (!isDir(f) || (f.children?.length || 0) > 0) return false;
+        const root = this.app.vault.adapter?.getBasePath?.();
+        if (root) {
+          try { return (await fs.promises.readdir(nodePath.join(root, ...d.split("/")))).length === 0; }
+          catch { return false; }
+        }
+        try {
+          const ls = await this.app.vault.adapter.list(d);
+          return !(ls.files?.length || ls.folders?.length);
+        } catch { return false; }
+      };
+      if (!badD) for (const d of dirs) { const f = this.fileAt(d); if (await isEmptyDir(d, f)) try { await this.actFile(d); } catch {} }
+      const atts = [];
+      if (okD > 0 || !op.documents.length) {
+        let okItems = null, blockedAtts = null;
+        if (badD > 0) {
+          const g = await this.graph();
+          const forOk = this.itemsOf(op, doneDocs, g), forBad = this.itemsOf(op, failDocs, g);
+          okItems = new Set([...forOk].filter(k => !forBad.has(k)));
+          blockedAtts = this.linkedFrom(failDocs);
+          for (const p of failDocs) for (const [ak, us] of g.usersOf) if (us.has(pathKey(p))) blockedAtts.add(ak);
+        }
+        items = await exec(items, i => i.step !== "promote" && (!okItems || okItems.has(ik(i))));
+        for (const a of op.attachments) {
+          if (a.done || a.choice === "keep") { atts.push({ ...a, done: true }); continue; }
+          if (blockedAtts && (blockedAtts.has(a.path) || blockedAtts.has(pathKey(a.path)))) { atts.push(a); continue; }
+          try { await this.actFile(a.path, a.choice === "archive" ? a.to : ""); atts.push({ ...a, done: true }); }
+          catch (e) { atts.push(a); errs.push({ target: a.path, error: err(e) }); }
+        }
+      } else atts.push(...op.attachments);
+      const pend = badD > 0 || items.some(i => !i.done) || atts.some(a => !a.done) || op.documents.some(d => !docDone(d));
+      const cur = withState(validOperation({ ...op, items, attachments: atts }), pend || errs.length ? "partial" : "applied", errs);
+      await this.monitor()?.finalize(cur);
+      await this.writeOp(cur);
+      return cur;
+    });
   }
 
   async reconcile() {
     if (this.disposed || this.applying) return;
-    const actor = this.actor(), device = this.device();
-    if (!actor) return;
-    for (const op of ops.pendingOn(this.operations(), device)) {
-      if (this.disposed) return;
+    const a = this.actor(), dev = this.device();
+    if (!a) return;
+    for (const op of pendingOn(this.operations(), dev)) {
+      if (this.disposed || this.applying) return;
       try {
-        this.applying = this.run(op);
-        const done = await this.applying;
-        await this.monitor()?.record({ action: "operation.resume", target: op.id, cause: "start",
-          summary: t("An {action} that stopped before it finished ran to its end: {state}.", { action: op.action, state: done?.state || "" }),
-          undo: op.action === "archive" ? t("document.restore with operationId {id}.", { id: op.id }) : t("Bring the pages back from the trash or from Git, then document.restore with operationId {id}.", { id: op.id }),
-          changes: [{ operation: op.id, state: done?.state || "", documents: op.documents.length }] });
-      } catch (error) { this.logger()?.warn?.("lifecycle.resume-failed", { operation: op.id, error: error?.name || "Error" }); } finally { this.applying = null; }
+        const d = await this.withLock(() => this.run(op));
+        await this.monitor()?.record({
+          action: "operation.resume", target: op.id, cause: "start", summary: `Resumed ${op.action}: ${d?.state}`,
+          undo: `document.restore ${op.id}`, changes: [{ operation: op.id, state: d?.state || "" }],
+        });
+      } catch {}
     }
-    const facts = this.facts();
-    const admin = Boolean(this.plugin.isAdmin?.(actor)), seen = this.revertSeen(actor), now = Date.now();
-    let seenChanged = false, graph = null;
+    for (const op of this.operations()) if (op.action !== "restore") for (const d of op.documents) {
+      if (!d.documentId || !this.docLive(d.path) || this.docId(d.path)) continue;
+      const fl = this.fileAt(d.path);
+      if (fl && !isDir(fl)) try {
+        const id = documentIdOf((await this.app.vault.cachedRead(fl)).slice(0, 4096));
+        if (id) this.idFb.set(nfc(fl.path), id);
+      } catch {}
+    }
+    this.fC = null;
+    const f = this.facts(), adm = Boolean(this.plugin.isAdmin?.(a)), now = Date.now(), key = "orbit-lifecycle-reverted:" + a;
+    const rawS = lsG(this.app, key), seen = O(rawS) ? { ...rawS } : {};
+    let dirty = false, g = null;
     for (const op of this.operations()) {
-      if (op.action === "restore") continue;
-      const recorded = facts.recorded?.get(op.id) || new Set();
-      const full = facts.reverted.has(op.id);
-      const pending = full || facts.returned?.has(op.id) ? op.documents.filter(doc => !recorded.has(doc.path.normalize("NFC")) && this.docBack(doc, op)) : [];
-      if (!pending.length) { if (seen[op.id]) { delete seen[op.id]; seenChanged = true; } continue; }
-      const verdict = ops.undoDue(op, { actor, admin, now, firstSeen: seen[op.id] || 0 });
-      if (verdict.firstSeen && seen[op.id] !== verdict.firstSeen && op.actor !== actor) { seen[op.id] = verdict.firstSeen; seenChanged = true; }
-      if (!verdict.due) continue;
+      if (op.action === "restore" || this.disposed) continue;
+      const rec = f.recorded?.get(op.id) || new Set(), full = f.reverted.has(op.id);
+      const pend = full || f.returned?.has(op.id) ? op.documents.filter(d => !rec.has(nfc(d.path)) && this.docBack(d, op)) : [];
+      if (!pend.length) { if (seen[op.id]) { delete seen[op.id]; dirty = true; } continue; }
+      const v = undoDue(op, { actor: a, admin: adm, now, firstSeen: seen[op.id] || 0 });
+      if (v.firstSeen && seen[op.id] !== v.firstSeen && op.actor !== a) { seen[op.id] = v.firstSeen; dirty = true; }
+      if (!v.due || this.applying) continue;
       try {
-        graph ||= (await this.graph()).graph;
-        const paths = pending.map(doc => doc.path);
-        const undone = full ? await this.undo(op, { documents: pending }) : await this.undo(op, { documents: pending, keys: this.itemsOf(op, paths, graph), linked: this.linkedFrom(paths) });
-        await this.monitor()?.record({ action: "operation.revert", target: op.id, cause: "documents-back",
-          summary: t("{count} page(s) of an earlier {action} are live again, so what went with them came back.", { count: pending.length, action: op.action }),
-          undo: t("document.archive the pages again: {paths}.", { paths: paths.slice(0, 3).join(", ") }),
-          changes: [{ operation: op.id, restore: undone?.id || "", documents: paths.slice(0, 50) }] });
-        await this.reviveElsewhere(paths, new Set([op.id]), graph);
-      } catch (error) { this.logger()?.warn?.("lifecycle.restore-failed", { operation: op.id, error: error?.name || "Error" }); }
+        await this.withLock(async () => {
+          g ||= await this.graph();
+          const ps = pend.map(d => d.path);
+          const u = await this.undo(op, full ? { docs: pend } : { docs: pend, keys: this.itemsOf(op, ps, g), linked: this.linkedFrom(ps) });
+          await this.monitor()?.record({
+            action: "operation.revert", target: op.id, cause: "documents-back", summary: `${pend.length} page(s) live again`,
+            undo: `Archive again: ${ps.slice(0, 3).join(", ")}`, changes: [{ operation: op.id, restore: u?.id || "", documents: ps.slice(0, 50) }],
+          });
+          await this.reviveMore(ps, new Set([op.id]), g);
+        });
+      } catch {}
     }
-    if (seenChanged) this.saveRevertSeen(actor, seen);
+    if (dirty) lsS(this.app, key, seen);
   }
 
-  revertSeen(actor) {
-    try { const value = this.app.loadLocalStorage?.("orbit-lifecycle-reverted:" + actor); return value && typeof value === "object" && !Array.isArray(value) ? { ...value } : {}; } catch { return {}; }
-  }
-
-  saveRevertSeen(actor, seen) {
-    try { this.app.saveLocalStorage?.("orbit-lifecycle-reverted:" + actor, seen); } catch {}
-  }
-
-  async undoItem(item, op) {
-    const api = this.plugin.api;
-    if (item.step === "flag") {
-      const record = api.get("decision", item.id);
-      if (record?.archived && (record.archived.flag === item.ref || (!item.ref && record.archived.actor === op.actor))) await api.unarchive("decision", item.id);
-    } else if (item.step === "field") {
-      const record = api.get("task", item.id);
-      if (record?.values?.archived === true) await api.mutate("task", item.id, { archived: false }, { expectedHeads: record.heads });
-    } else if (item.step === "purge" && item.ref) {
-      if (api.hidden(item.kind, item.id)) await api.restore(item.ref);
+  async reviveMore(ps, exc, g) {
+    const f = this.facts();
+    for (const o of this.operations()) if (o.action !== "restore" && !exc.has(o.id) && !f.reverted.has(o.id) && live(o)) {
+      const rev = f.revived?.get(o.id) || new Set(), ks = new Set([...this.itemsOf(o, ps, g)].filter(k => !rev.has(k)));
+      if (ks.size) await this.undo(o, { docs: ps.map(path => ({ path })), keys: ks, linked: new Set() });
     }
-    return { ...item, choice: "restore", step: item.step, done: true };
   }
-
-  async undo(op, { documents = null, keys = null, linked = null } = {}) {
-    const errors = [], items = [];
-    const revived = this.facts().revived?.get(op.id) || new Set();
-    const blocked = op.items.filter(item => item.done && UNDO_STEPS.includes(item.step) && !revived.has(ops.itemKey(item)) && (!keys || keys.has(ops.itemKey(item))) && this.heldRecord(item.kind, item.id));
-    if (blocked.length) throw new Error(t("{count} record(s) to bring back cannot be read on this device; Orbit tries again once they can be read.", { count: blocked.length }));
-    for (const item of op.items) {
-      const key = ops.itemKey(item);
-      if (revived.has(key) || (keys && !keys.has(key))) continue;
-      if (item.done && UNDO_STEPS.includes(item.step)) {
-        try { items.push(await this.undoItem(item, op)); } catch (error) { items.push({ ...item, choice: "restore", done: false }); errors.push({ target: key, error: messageOf(error) }); }
-      } else if (keys && (item.choice === "archive" || item.choice === "delete")) items.push({ ...item, choice: "restore", done: true });
+  undoPick(op, ks, linked) {
+    const rev = this.facts().revived?.get(op.id) || new Set();
+    const items = op.items.filter(i => !rev.has(ik(i)) && (!ks || ks.has(ik(i))));
+    const atts = op.attachments.filter(a => a.done && a.choice === "archive" && a.to && (!linked || linked.has(a.to)));
+    return { items, atts, blocked: items.filter(i => i.done && STEP_UNDO[i.step] && this.held(i.kind, i.id)) };
+  }
+  async undo(op, { docs = null, keys: ks = null, linked = null, parse = null } = {}) {
+    const api = this.plugin.api, errs = [], items = [], atts = [], sel = this.undoPick(op, ks, linked);
+    chk(!sel.blocked.length, t("{count} record(s) to bring back cannot be read on this device; Orbit tries again once they can be read.", { count: sel.blocked.length }));
+    for (const i of sel.items) {
+      if (i.done && STEP_UNDO[i.step]) {
+        try { await STEP_UNDO[i.step](api, i, op); items.push({ ...i, choice: "restore", done: true }); }
+        catch (e) { items.push({ ...i, choice: "restore", done: false }); errs.push({ target: ik(i), error: err(e) }); }
+      } else if (ks && (i.choice === "archive" || i.choice === "delete")) items.push({ ...i, choice: "restore", done: true });
     }
-    const attachments = [];
-    for (const entry of op.attachments.filter(item => item.done && item.choice === "archive" && item.to && (!linked || linked.has(item.to)))) {
-      try { if (this.exists(entry.to) && !this.exists(entry.path)) await this.move(entry.to, entry.path); attachments.push({ ...entry, choice: "archive", done: true }); }
-      catch (error) { attachments.push({ ...entry, done: false }); errors.push({ target: entry.path, error: messageOf(error) }); }
+    for (const a of sel.atts) {
+      try { if (this.exists(a.to) && !this.exists(a.path)) await this.actFile(a.to, a.path); atts.push({ ...a, choice: "archive", done: true }); }
+      catch (e) { atts.push({ ...a, done: false }); errs.push({ target: a.path, error: err(e) }); }
     }
-    const restore = ops.createOperation({ id: newId(), action: "restore", actor: this.actor(), device: this.device(), at: new Date().toISOString(),
-      documents: (documents || op.documents).map(doc => ({ path: doc.path, to: "", documentId: doc.documentId || "" })), items, attachments, restores: [op.id] });
-    const written = ops.withState(restore, errors.length ? "partial" : "applied", errors);
-    await this.writeOp(written);
-    await this.monitor()?.finalize(written, { parse: written.documents.map(doc => doc.path) });
-    this.logger()?.info?.("lifecycle.restored", { operation: op.id, items: items.length, attachments: attachments.length, failed: errors.length });
-    return written;
+    const w = withState(createOperation({
+      id: newId(), action: "restore", actor: this.actor(), device: this.device(), at: new Date().toISOString(),
+      documents: (docs || op.documents).map(d => ({ path: d.path, to: "", documentId: d.documentId || "" })), items, attachments: atts, restores: [op.id],
+    }), errs.length ? "partial" : "applied", errs);
+    await this.writeOp(w);
+    await this.monitor()?.finalize(w, { parse: parse || w.documents.map(d => d.path) });
+    return w;
   }
 
-  restoreMatcher(path) {
-    return doc => doc.path === path || doc.to === path || storeWithin(path, doc.to) || storeWithin(doc.path, path) || Boolean(doc.to && storeWithin(doc.to, path)) || Boolean(doc.to && this.follow(doc.to) === path);
+  rMatch(p) { return d => d.path === p || d.to === p || sWithin(p, d.to) || sWithin(d.path, p) || Boolean(d.to && (sWithin(d.to, p) || this.follow(d.to) === p)); }
+  restorable(p) {
+    if (typeof p !== "string" || !p || !archivedPath(p, this.app)) return false;
+    const f = this.facts(), m = this.rMatch(p);
+    return this.operations().some(o => o.action === "archive" && !f.reverted.has(o.id) && o.state !== "rolled-back" && o.documents.some(m));
   }
-
-  restorable(path) {
-    if (typeof path !== "string" || !path || !archivedPath(path, this.app)) return false;
-    const facts = this.facts(), matches = this.restoreMatcher(path);
-    return this.operations().some(op => op.action === "archive" && !facts.reverted.has(op.id) && op.state !== "rolled-back" && op.documents.some(matches));
-  }
-
   async restore({ path = "", operation = "", dryRun = false } = {}) {
-    const actor = this.actor();
-    if (!actor) throw new Error(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
-    const facts = this.facts(), list = this.operations().filter(op => op.action !== "restore" && !facts.reverted.has(op.id) && op.state !== "rolled-back");
-    const matches = this.restoreMatcher(path);
-    const wanted = operation ? list.filter(op => op.id === operation) : list.filter(op => op.documents.some(matches));
-    if (!wanted.length) throw new Error(t("No archive or deletion of {path} can be restored.", { path: operation || path }));
-    const moves = [], scope = new Map();
-    for (const op of wanted) {
-      const recorded = facts.recorded?.get(op.id) || new Set();
-      const docs = op.documents.filter(doc => !recorded.has(doc.path.normalize("NFC")) && (operation || matches(doc)));
-      scope.set(op.id, docs);
-      for (const doc of docs) {
-        const at = doc.to ? (this.exists(doc.to) ? doc.to : this.follow(doc.to)) : "";
-        const from = op.action === "archive" && at && at.normalize("NFC") !== doc.path.normalize("NFC") && this.exists(at) ? this.fileAt(at)?.path || at : "";
-        if (this.exists(doc.path)) {
-          if (from && (!doc.documentId || this.documentIdAt(doc.path) !== doc.documentId)) throw new Error(t("{path} is taken by another document. Rename or move that one first, then restore.", { path: doc.path }));
-          continue;
+    await this.ensureLoaded();
+    chk(Boolean(this.actor()), t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
+    const tgtOf = p => {
+      const d = dir(p);
+      if (!d || this.exists(d)) return p;
+      const parts = d.split("/");
+      for (let i = parts.length; i >= 1; i--) {
+        const pre = parts.slice(0, i).join("/"), mv = this.follow(pre);
+        if (mv && mv !== pre && this.exists(mv) && !archivedPath(mv, this.app)) return [mv, ...parts.slice(i), base(p)].join("/");
+      }
+      return p;
+    };
+    const buildPlan = async () => {
+      const f = this.facts(), m = this.rMatch(path);
+      const want = this.operations().filter(o => o.action !== "restore" && !f.reverted.has(o.id) && o.state !== "rolled-back" && (operation ? o.id === operation : o.documents.some(m)));
+      chk(want.length > 0, t("No archive or deletion of {path} can be restored.", { path: operation || path }));
+      const moves = [], plans = [], g = await this.graph();
+      for (const op of want) {
+        const rec = f.recorded?.get(op.id) || new Set(), docs = op.documents.filter(d => !rec.has(nfc(d.path)) && (operation || m(d))), ms = [];
+        for (const d of docs) {
+          const at0 = d.to ? (this.exists(d.to) ? d.to : this.follow(d.to)) : "";
+          const fr = op.action === "archive" && at0 && nfc(at0) !== nfc(d.path) && this.exists(at0) ? this.fileAt(at0)?.path || at0 : "";
+          const to = fr ? tgtOf(d.path) : d.path;
+          for (const checkPath of to === d.path ? [d.path] : [d.path, to]) {
+            if (!this.exists(checkPath)) continue;
+            chk(!fr || (d.documentId && this.docId(checkPath) === d.documentId), t("{path} is taken by another document. Rename or move that one first, then restore.", { path: checkPath }));
+            break;
+          }
+          if (this.exists(d.path) || (to !== d.path && this.exists(to))) continue;
+          const mv = fr ? { from: fr, to, op: op.id, path: d.path } : { from: "", to: d.path, op: op.id, missing: true };
+          ms.push(mv);
+          moves.push(mv);
         }
-        if (from) moves.push({ from, to: this.restoreTarget(doc.path), op: op.id, path: doc.path });
-        else moves.push({ from: "", to: doc.path, op: op.id, missing: true });
+        const full = rec.size + docs.length >= op.documents.length;
+        const ks = full ? null : this.itemsOf(op, [...docs.map(d => d.path), ...ms.flatMap(x => [x.from, x.to])], g);
+        const linked = full ? null : this.linkedFrom([...ms.map(x => x.from), ...docs.map(d => d.path)]);
+        const actual = new Map(ms.map(x => [nfc(x.path), x.to]));
+        const parse = docs.map(d => actual.get(nfc(d.path)) || d.path);
+        plans.push({ op, docs, keys: ks, linked, parse, sel: this.undoPick(op, ks, linked) });
       }
+      return { want, moves, plans, miss: moves.filter(x => x.missing) };
+    };
+    if (dryRun) {
+      const { want, moves, plans, miss } = await buildPlan(), seen = new Set(), items = [], attachments = [];
+      for (const { sel } of plans) {
+        for (const i of sel.items) if ((i.choice === "archive" || i.choice === "delete") && !seen.has(ik(i))) { seen.add(ik(i)); items.push(i); }
+        attachments.push(...sel.atts);
+      }
+      return { dryRun: true, operations: want.map(o => o.id), moves, missing: miss.map(x => x.to), items, attachments };
     }
-    const missing = moves.filter(move => move.missing);
-    if (dryRun) return { dryRun: true, operations: wanted.map(op => op.id), moves, missing: missing.map(move => move.to) };
-    if (missing.length) throw new Error(t("Restore {paths} from the trash or from Git first; Orbit then brings back what was archived with it.", { paths: missing.slice(0, 3).map(move => move.to).join(", ") }));
-    this.plugin.workspaceService.assertWrite();
-    for (const move of moves) if (!this.can("move", move.from, { to: move.to })) throw new Error(t("You may not {action} {path}; ask its owner.", { action: t("restore"), path: move.from }));
-    const { graph } = await this.graph();
-    const plans = wanted.map(op => {
-      const recorded = facts.recorded?.get(op.id) || new Set(), docs = scope.get(op.id) || [];
-      if (recorded.size + docs.length >= op.documents.length) return { op, docs, keys: null, linked: null };
-      const sources = moves.filter(move => move.op === op.id);
-      const paths = docs.map(doc => doc.path).concat(sources.flatMap(move => [move.from, move.to]));
-      return { op, docs, keys: this.itemsOf(op, paths, graph), linked: this.linkedFrom(sources.map(move => move.from).concat(docs.map(doc => doc.path))) };
-    });
-    const resume = await this.pauseSync();
-    const written = [];
-    try {
-      for (const move of moves) await this.move(move.from, move.to);
-      for (const entry of plans) written.push(await this.undo(entry.op, { documents: entry.docs, keys: entry.keys, linked: entry.linked }));
-      const back = new Set(moves.flatMap(move => [move.to, move.path]).concat([...scope.values()].flat().map(doc => doc.path)));
-      try { await this.reviveElsewhere([...back], new Set(wanted.map(op => op.id)), (await this.graph()).graph); }
-      catch (error) { this.logger()?.warn?.("lifecycle.revive-failed", { error: error?.name || "Error" }); }
-    } finally { await resume?.(); }
-    return { dryRun: false, operations: written };
-  }
-
-  tombstoneIndex() {
-    if (this.tombIndex) return this.tombIndex;
-    const index = new Map();
-    const add = (path, state) => {
-      const key = titleOf(path).normalize("NFC").toLowerCase();
-      if (!key) return;
-      const list = index.get(key);
-      const entry = { path, state };
-      if (list) list.push(entry); else index.set(key, [entry]);
-    };
-    for (const [path, tomb] of this.facts().tombstones) add(path, tomb.action === "delete" ? "deleted" : "archived");
-    try { for (const path of this.plugin.lifecycle?.deletedPaths?.() || []) if (!this.exists(path)) add(path, "deleted"); } catch {}
-    this.tombIndex = index;
-    return index;
-  }
-
-  linkState(linktext, sourcePath = "") {
-    const target = text(linktext).split("#")[0].split("|")[0].trim();
-    if (!target) return "live";
-    const key = target + "\0" + sourcePath;
-    if (this.linkCache.has(key)) return this.linkCache.get(key);
-    let state = "live";
-    try {
-      const file = this.app.metadataCache?.getFirstLinkpathDest?.(target, sourcePath) || null;
-      if (file) state = archivedPath(file.path, this.app) && !archivedPath(sourcePath, this.app) ? "archived" : "live";
-      else {
-        const candidates = this.tombstoneIndex().get(titleOf(target).normalize("NFC").toLowerCase()) || [];
-        const wanted = target.includes("/") ? candidates.filter(entry => entry.path.replace(/\.md$/i, "").toLowerCase().endsWith(target.replace(/\.md$/i, "").toLowerCase())) : candidates;
-        const states = new Set(wanted.map(entry => entry.state));
-        state = states.size === 1 ? [...states][0] : states.has("deleted") ? "deleted" : "live";
+    const operations = await this.withLock(() => this.withSync(async () => {
+      const { want, moves, plans, miss } = await buildPlan();
+      chk(!miss.length, t("Restore {paths} from the trash or from Git first; Orbit then brings back what was archived with it.", { paths: miss.slice(0, 3).map(x => x.to).join(", ") }));
+      this.plugin.workspaceService.assertWrite();
+      for (const x of moves) chk(this.can("move", x.from, { to: x.to }), t("You may not {action} {path}; ask its owner.", { action: t("restore"), path: x.from }));
+      const blk = plans.reduce((n, p) => n + p.sel.blocked.length, 0);
+      chk(!blk, t("{count} record(s) to bring back cannot be read on this device; Orbit tries again once they can be read.", { count: blk }));
+      const out = [], moved = [];
+      try {
+        for (const x of moves) { await this.actFile(x.from, x.to); moved.push(x); }
+        for (const p of plans) out.push(await this.undo(p.op, p));
+      } catch (e) {
+        if (!out.length) for (const x of moved.reverse()) try { await this.actFile(x.to, x.from); } catch {}
+        throw e;
       }
-    } catch { state = "live"; }
-    if (this.linkCache.size >= LINK_CACHE_MAX) this.linkCache.clear();
-    this.linkCache.set(key, state);
-    return state;
+      try {
+        const back = [...new Set([...moves.flatMap(x => [x.to, x.path]), ...plans.flatMap(p => p.docs.map(d => d.path))])];
+        await this.reviveMore(back, new Set(want.map(o => o.id)), await this.graph());
+      } catch {}
+      return out;
+    }));
+    return { dryRun: false, operations };
   }
 
-  async settleImpact(choices = {}) {
-    const explicit = this.choiceMap(choices);
-    const { graph } = await this.graph(), facts = this.facts();
-    const found = scan(graph, { facts: { kept: facts.kept, archived: facts.archived } });
-    const leaks = found.filter(finding => finding.type === "leak");
-    const gone = new Set(), items = [];
-    for (const finding of found) if (finding.type === "dangling" && finding.path && graph.nodes.get(finding.key)?.detail?.packed === true) gone.add(finding.path);
-    const deadOf = key => {
-      const node = graph.nodes.get(key), out = [];
-      if (!node) return out;
-      for (const ref of [...(node.home?.subject ? [node.home.key] : []), ...node.refs]) { const doc = graph.docs.get(ref); if (doc && doc.state !== "live") out.push(doc.path); }
-      return out;
-    };
-    for (const finding of leaks) {
-      const node = graph.nodes.get(finding.key);
-      if (!node) continue;
-      const seen = new Set([finding.key]), queue = [finding.key], docs = [];
-      while (queue.length && docs.length < 20) {
-        const key = queue.shift();
-        docs.push(...deadOf(key));
-        for (const next of graph.downstream.get(key) || []) if (!seen.has(next)) { seen.add(next); queue.push(next); }
+  linkState(linktext, src = "") {
+    const tgt = T(linktext).split("#")[0].split("|")[0].trim();
+    if (!tgt) return "live";
+    const key = `${tgt}\0${src}`;
+    if (this.lC.has(key)) return this.lC.get(key);
+    let st0 = "live";
+    try {
+      const f = this.app.metadataCache?.getFirstLinkpathDest?.(tgt, src) || null;
+      if (f) st0 = archivedPath(f.path, this.app) && !archivedPath(src, this.app) ? "archived" : "live";
+      else {
+        if (!this.tIdx) {
+          const idx = new Map(), put = (p, state) => { const k = norm(stem(p)); if (k) push(idx, k, { path: p, state }); };
+          for (const [p, t0] of this.facts().tombstones) put(p, t0.action === "delete" ? "deleted" : "archived");
+          for (const p of safe(() => this.plugin.lifecycle?.deletedPaths?.(), [])) if (!this.exists(p)) put(p, "deleted");
+          this.tIdx = idx;
+        }
+        const w = norm(tgt.replace(/\.md$/i, ""));
+        const cs = (this.tIdx.get(norm(stem(tgt))) || []).filter(e => {
+          if (!tgt.includes("/")) return true;
+          const s = norm(e.path.replace(/\.md$/i, ""));
+          return s === w || s.endsWith("/" + w);
+        });
+        const ss = new Set(cs.map(e => e.state));
+        st0 = ss.size === 1 ? [...ss][0] : ss.has("deleted") ? "deleted" : "live";
+      }
+    } catch {}
+    if (this.lC.size >= 5000) this.lC.delete(this.lC.keys().next().value);
+    this.lC.set(key, st0);
+    return st0;
+  }
+
+  _settleFrom(g, choices, found) {
+    const exp = this.chMap(choices), gone = new Set(), items = [], counts = {};
+    for (const f of found) if (f.type === "dangling" && f.path && g.nodes.get(f.key)?.detail?.packed === true) gone.add(f.path);
+    const deadOf = k => { const n = g.nodes.get(k); return n ? pointersOf(n).map(r => g.docs.get(r)).filter(d => d && d.state !== "live").map(d => d.path) : []; };
+    for (const f of found) {
+      if (f.type !== "leak") continue;
+      const n = g.nodes.get(f.key);
+      if (!n) continue;
+      const seen = new Set([f.key]), q = [f.key], docs = [];
+      while (q.length && docs.length < 20) {
+        const k = q.shift();
+        docs.push(...deadOf(k));
+        for (const x of g.downstream.get(k) || []) if (!seen.has(x)) { seen.add(x); q.push(x); }
       }
       if (!docs.length) continue;
-      for (const path of docs) gone.add(path);
-      const locked = !node.may.archive, value = explicit.get(finding.key);
-      const choice = locked ? "keep" : value === "keep" || value === "archive" ? value : "archive";
-      items.push({ key: finding.key, kind: node.kind, id: node.id, category: finding.reason === "chain" ? "chain" : node.category, reason: finding.reason, of: "",
-        before: 0, after: 0, via: [], documents: [...new Set(docs)], choice, kept: choice === "keep", fixed: locked, locked, incharge: locked ? node.incharge || node.owner : "",
-        title: node.title, owner: node.owner, people: [...node.people], status: node.status, source: node.home?.path || "", written: node.written, may: { ...node.may, delete: false }, dependents: {}, detailStep: node.detail?.step || "" });
+      docs.forEach(p => gone.add(p));
+      const locked = !n.may.archive, v = exp.get(f.key), choice = locked ? "keep" : v === "keep" || v === "archive" ? v : "archive";
+      const cat = f.reason === "chain" ? "chain" : n.category;
+      counts[cat] ||= { items: 0, keep: 0, archive: 0, delete: 0 };
+      counts[cat].items++;
+      counts[cat][choice]++;
+      items.push({
+        key: f.key, kind: n.kind, id: n.id, category: cat, reason: f.reason, of: "", before: 0, after: 0, via: [],
+        documents: [...new Set(docs)], choice, kept: choice === "keep", fixed: locked, locked, incharge: locked ? n.incharge || n.owner : "",
+        ...meta(n), may: { ...n.may, delete: false }, dependents: {}, detailStep: n.detail?.step || "",
+      });
     }
-    const counts = {};
-    for (const item of items) { counts[item.category] ||= { items: 0, keep: 0, archive: 0, delete: 0 }; counts[item.category].items++; counts[item.category][item.choice]++; }
-    const documents = [...gone].map(path => {
-      if (!this.exists(path)) return { path, to: "", state: "deleted" };
-      let origin = path;
-      try { const steps = this.plugin.moves?.history?.(path) || []; const first = steps[0]?.from; if (first && !archivedPath(first, this.app)) origin = first; } catch {}
-      return { path: origin, to: origin === path ? "" : path, state: "archived" };
+    const documents = [...gone].map(p => {
+      if (!this.exists(p)) return { path: p, to: "", state: "deleted" };
+      const f0 = safe(() => this.plugin.moves?.history?.(p)?.[0]?.from, ""), o = f0 && !archivedPath(f0, this.app) ? f0 : p;
+      return { path: o, to: o === p ? "" : p, state: "archived" };
     });
-    return { action: "archive", mode: "settle", affected: items.length > 0 || documents.length > 0, documents, counts,
-      items, followers: [], shared: [], attachments: { collected: [], shared: [] }, links: [], roots: [] };
+    const out = {
+      action: "archive", mode: "settle", affected: items.length > 0 || documents.length > 0, documents, counts, items,
+      followers: [], shared: [], attachments: { collected: [], shared: [] }, links: [], roots: [],
+    };
+    iGraphs.set(out, { g, found, mode: "settle" });
+    return out;
   }
-
+  async settleImpact(ch = {}) {
+    await this.ensureLoaded();
+    const g = await this.graph(), f = this.facts();
+    return this._settleFrom(g, ch, scan(g, { facts: { kept: f.kept, archived: f.archived } }));
+  }
   async settle({ choices = {}, dryRun = true, agent = null } = {}) {
-    if (typeof dryRun !== "boolean") throw new Error(t("dryRun is true or false."));
+    chk(typeof dryRun === "boolean", t("dryRun is true or false."));
     const impact = await this.settleImpact(choices);
     if (dryRun || (!impact.items.length && !impact.documents.length)) return { dryRun, impact, operation: null };
-    const actor = this.actor();
-    if (!actor) throw new Error(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
-    this.plugin.workspaceService.assertWrite();
-    const items = impact.items.map(item => {
-      const choice = item.locked ? "left" : item.choice;
-      return { kind: item.kind, id: item.id, choice, step: this.stepOf(item, choice), done: false, ref: "" };
+    return this.commitOp({
+      action: "archive", docs: impact.documents.slice(0, 5000).map(d => ({ path: d.path, to: d.to || "" })),
+      items: impact.items.map(i => this.opItem(i)), agent, dryRun: false, impact,
     });
-    const named = new Set(items.map(item => item.kind + ":" + item.id));
-    const supersedes = this.operations().filter(op => op.state !== "rolled-back" && op.items.some(item => named.has(item.kind + ":" + item.id))).map(op => op.id);
-    const op = ops.createOperation({ id: newId(), action: "archive", actor, device: this.device(), at: new Date().toISOString(),
-      documents: impact.documents.slice(0, 5000).map(doc => ({ path: doc.path, to: doc.to || "" })), items, supersedes, agent });
-    if (this.applying) throw new Error(t("Orbit is already archiving or deleting documents. Please wait."));
-    this.applying = (async () => { await this.writeOp(op); return this.run(op); })();
-    try { return { dryRun: false, impact, operation: await this.applying }; } finally { this.applying = null; }
-  }
-
-  recordState(kind, id) {
-    return this.facts().states.get(kind + ":" + id) || null;
   }
 
   async scan() {
-    const span = this.logger()?.span?.("lifecycle.scan");
-    const { graph } = await this.graph(), facts = this.facts();
-    const findings = scan(graph, { facts: { kept: facts.kept, archived: facts.archived } });
-    const now = Date.now();
-    for (const op of this.operations()) {
-      if (op.state === "planned" && now - Date.parse(op.at) > STALE_PLANNED_MS) findings.push({ type: "stale-operation", operation: op.id, device: op.device, at: op.at, written: "derived" });
-      if (op.state === "partial") findings.push({ type: "partial-operation", operation: op.id, device: op.device, at: op.at, errors: op.errors.length, written: "person" });
+    await this.ensureLoaded();
+    const g = await this.graph(), f = this.facts(), ops = this.operations(), fs0 = scan(g, { facts: { kept: f.kept, archived: f.archived } }), now = Date.now();
+    for (const o of ops) {
+      if (o.state === "planned" && now - Date.parse(o.at) > 7 * DAY) fs0.push({ type: "stale-operation", operation: o.id, device: o.device, at: o.at, written: "derived" });
+      if (o.state === "partial") fs0.push({ type: "partial-operation", operation: o.id, device: o.device, at: o.at, errors: o.errors.length, written: "person" });
     }
-    for (const [path, reason] of this.problems) findings.push({ type: "unreadable-operation", path, reason, written: "derived" });
-    findings.push(...await this.forkedCopies());
-    const held = this.heldCount();
-    if (held) findings.push({ type: "held-records", count: held, written: "derived" });
-    const counts = {};
-    for (const finding of findings) counts[finding.type] = (counts[finding.type] || 0) + 1;
-    span?.end?.({ findings: findings.length, ...counts });
-    const describeKey = key => { const node = graph.nodes.get(key); return node ? { title: node.title, owner: node.owner, source: node.home?.path || "", ...(node.detail?.packed === true ? { packed: true } : {}) } : {}; };
-    return { at: new Date(now).toISOString(), counts, findings: findings.map(finding => finding.key ? { ...finding, ...describeKey(finding.key) } : finding) };
-  }
-
-  async forkedCopies() {
-    const out = [], facts = this.facts(), moves = this.plugin.moves;
-    if (typeof moves?.departures !== "function") return out;
-    const read = async path => { try { const file = this.fileAt(path); return file ? (await this.app.vault.cachedRead(file)).replace(/\r\n/g, "\n").trim() : null; } catch { return null; } };
-    let reads = 0;
-    for (const op of this.operations()) {
-      if (op.action !== "archive" || facts.reverted.has(op.id) || !(op.state === "applied" || op.state === "partial")) continue;
-      for (const doc of op.documents) {
-        if (this.exists(doc.path) || reads >= FORK_READ_MAX) continue;
-        const copy = this.archivedCopy(doc);
-        if (!copy) continue;
-        let departures = [];
-        try { departures = moves.departures(doc.path) || []; } catch { departures = []; }
-        for (const move of departures) {
-          const live = typeof move?.target === "string" ? this.fileAt(move.target)?.path || "" : "";
-          if (!live || live === copy || !this.docLive(live)) continue;
+    for (const [p, reason] of this.problems) fs0.push({ type: "unreadable-operation", path: p, reason, written: "derived" });
+    const mvs = this.plugin.moves;
+    if (typeof mvs?.departures === "function") {
+      const rd = async p => { try { const fl = this.fileAt(p); return fl ? (await this.app.vault.cachedRead(fl)).replace(/\r\n/g, "\n").trim() : null; } catch { return null; } };
+      let reads = 0;
+      for (const o of ops) if (o.action === "archive" && !f.reverted.has(o.id) && live(o)) for (const d of o.documents) {
+        if (this.exists(d.path) || reads >= 200) continue;
+        const cp = this.archCopy(d);
+        if (!cp) continue;
+        for (const mv of safe(() => mvs.departures(d.path), [])) {
+          const lv = typeof mv?.target === "string" ? this.fileAt(mv.target)?.path || "" : "";
+          if (!lv || lv === cp || !this.docLive(lv)) continue;
           reads += 2;
-          const [a, b] = await Promise.all([read(copy), read(live)]);
-          if (a !== null && a === b) out.push({ type: "forked", operation: op.id, path: doc.path, copy, live, written: "person" });
+          const [a, b] = await Promise.all([rd(cp), rd(lv)]);
+          if (a !== null && a === b) fs0.push({ type: "forked", operation: o.id, path: d.path, copy: cp, live: lv, written: "person" });
         }
       }
     }
-    return out;
+    const held = safe(() => this.plugin.journal?.held?.()?.records?.length, 0);
+    if (held) fs0.push({ type: "held-records", count: held, written: "derived" });
+    const counts = {};
+    fs0.forEach(x => { counts[x.type] = (counts[x.type] || 0) + 1; });
+    return {
+      at: new Date(now).toISOString(), counts,
+      findings: fs0.map(x => {
+        const n = x.key ? g.nodes.get(x.key) : null;
+        return n ? { ...x, title: n.title, owner: n.owner, source: n.home?.path || "", ...(n.detail?.packed === true ? { packed: true } : {}) } : x;
+      }),
+    };
   }
 
-  async collect({ dryRun = true } = {}) {
-    if (typeof dryRun !== "boolean") throw new Error(t("lifecycle.collect takes dryRun (true or false)."));
-    const report = await this.scan();
-    const holding = this.plugin.workspaceService?.journalHolds?.() === true;
-    const archivedTask = key => { const id = typeof key === "string" && key.startsWith("task:") ? key.slice(5) : ""; return Boolean(id) && (this.plugin.workspaceService?.archivedIds?.has?.(id) === true || this.recordState("task", id)?.state === "archived"); };
-    const disposable = report.findings.filter(finding => finding.written === "derived" && ["orphan", "dangling", "stale-operation"].includes(finding.type) && ["position"].includes(finding.kind || "") && !this.heldKey(finding.owner) && !this.heldKey(finding.target) && !archivedTask(finding.owner));
-    const temporary = [];
+  async collect({ dryRun = true, report = null } = {}) {
+    chk(typeof dryRun === "boolean", t("lifecycle.collect takes dryRun (true or false)."));
+    const rep = report || await this.scan(), ws = this.plugin.workspaceService, hold = ws?.journalHolds?.() === true;
+    const archT = k => {
+      const id = typeof k === "string" && k.startsWith("task:") ? k.slice(5) : "";
+      return Boolean(id) && (ws?.archivedIds?.has?.(id) === true || this.recordState("task", id)?.state === "archived");
+    };
+    const disp = rep.findings.filter(f => f.written === "derived" && ["orphan", "dangling", "stale-operation"].includes(f.type)
+      && f.kind === "position" && !this.heldK(f.owner) && !this.heldK(f.target) && !archT(f.owner));
+    const tmp = [];
     try {
-      const root = place("lifecycle"), adapter = this.app.vault.adapter;
-      if (await adapter.exists(root)) for (const folder of (await adapter.list(root)).folders) for (const path of (await adapter.list(folder)).files) {
-        if (!/\.tmp$/.test(path)) continue;
-        const stat = await adapter.stat(path);
-        if (Date.now() - (stat?.mtime || 0) > TMP_STALE_MS) temporary.push(path);
+      const r = place("lifecycle"), ad = this.app.vault.adapter;
+      if (await ad.exists(r)) for (const folder of (await ad.list(r)).folders) for (const p of (await ad.list(folder)).files) {
+        if (/\.tmp$/.test(p) && Date.now() - ((await ad.stat(p))?.mtime || 0) > DAY) tmp.push(p);
       }
     } catch {}
-    const plan = { positions: disposable.map(finding => finding.id), temporary, kept: report.findings.filter(finding => !disposable.includes(finding)).length, ...(holding && disposable.length ? { positionsKept: t("The shared log holds records this device cannot read, so no whiteboard position is removed until it reads them all.") } : {}) };
-    if (dryRun) return { dryRun: true, ...plan, findings: report.counts };
+    const pl = { positions: disp.map(f => f.id), temporary: tmp, kept: rep.findings.length - disp.length, ...(hold && disp.length ? { positionsKept: "Held records block position cleanup." } : {}) };
+    if (dryRun) return { dryRun: true, ...pl, findings: rep.counts };
     let positions = 0, removed = 0;
-    if (plan.positions.length && !holding && typeof this.plugin.workspaceService?.setBoardLayout === "function") {
-      try { const result = await this.plugin.workspaceService.setBoardLayout({ nodes: [] }); positions = result?.changed ? plan.positions.length : 0; } catch {}
+    if (pl.positions.length && !hold && typeof ws?.setBoardLayout === "function") try {
+      const r = await ws.setBoardLayout({ nodes: [] }), want = new Set(pl.positions);
+      positions = Number.isInteger(r?.removed) ? r.removed
+        : typeof ws.boardLayout === "function" ? Math.max(0, pl.positions.length - ((await ws.boardLayout())?.nodes || []).filter(n => n?.id && want.has(n.id)).length)
+        : r?.changed ? pl.positions.length : 0;
+    } catch {}
+    for (const f of tmp) try { await this.app.vault.adapter.remove(f); removed++; } catch {}
+    if (positions || removed) {
+      await this.monitor()?.record({
+        action: "collect", target: place("lifecycle"), cause: "collect", summary: `Removed ${positions} position(s), ${removed} temp file(s)`,
+        undo: "Derived", changes: [{ positions: pl.positions.slice(0, 50), temporary: tmp.slice(0, 50) }],
+      });
     }
-    for (const path of temporary) { try { await this.app.vault.adapter.remove(path); removed++; } catch {} }
-    this.logger()?.info?.("lifecycle.collect", { positions, temporary: removed, left: plan.kept });
-    if (positions || removed) await this.monitor()?.record({ action: "collect", target: place("lifecycle"), cause: "collect",
-      summary: t("Removed {positions} whiteboard position(s) of tasks that no longer exist and {temporary} unfinished temporary file(s).", { positions, temporary: removed }),
-      undo: t("Nothing to undo: positions of missing tasks and stale temporary files are derived."), changes: [{ positions: plan.positions.slice(0, 50), temporary: temporary.slice(0, 50) }] });
-    return { dryRun: false, positions, temporary: removed, left: plan.kept };
+    return { dryRun: false, positions, temporary: removed, left: Math.max(0, rep.findings.length - positions) };
   }
-
   async backgroundScan() {
-    const key = "orbit-lifecycle-scan:" + (this.actor() || "");
-    let last = 0;
-    try { last = Number(this.app.loadLocalStorage?.(key)) || 0; } catch { last = 0; }
-    if (Date.now() - last < BACKGROUND_SCAN_MS) return null;
-    try { this.app.saveLocalStorage?.(key, String(Date.now())); } catch {}
-    this.summaryValue = null;
-    const summary = await this.summary();
-    const collected = await this.collect({ dryRun: false });
-    return { summary, collected };
-  }
-
-  async summary() {
-    if (this.summaryValue) return this.summaryValue;
-    const report = await this.scan();
-    this.summaryValue = { at: report.at, counts: report.counts };
-    this.logger()?.info?.("lifecycle.summary", report.counts);
-    return this.summaryValue;
+    const k = "orbit-lifecycle-scan:" + (this.actor() || "");
+    if (Date.now() - (Number(lsG(this.app, k, 0)) || 0) < DAY) return null;
+    lsS(this.app, k, String(Date.now()));
+    const rep = await this.scan();
+    return { summary: { at: rep.at, counts: rep.counts }, collected: await this.collect({ dryRun: false, report: rep }) };
   }
 
   async intercept(action, files, { to = "", quiet = false } = {}) {
     if (this.disposed || !this.actor() || this.plugin.storeMoving || this.applying) return "native";
     if (typeof this.plugin.startup?.reached === "function" && !this.plugin.startup.reached("identity:workspace")) return "native";
-    const paths = files.map(file => file?.path).filter(path => typeof path === "string" && path && !hiddenPath(path) && !inStore(path));
-    if (!paths.length) return "native";
-    let impact = null;
-    try { impact = await this.impact({ action, paths }); }
-    catch (error) { this.logger()?.warn?.("lifecycle.impact-failed", { action, documents: paths.length, error: error?.name || "Error" }); return "native"; }
+    const ps = files.map(f => f?.path).filter(p => typeof p === "string" && p && !hiddenPath(p) && !inStore(p));
+    if (!ps.length) return "native";
+    let impact;
+    try { impact = await this.impact({ action, paths: ps }); } catch { return "native"; }
     if (!impact.affected) return "native";
     if (quiet) {
-      const kept = Object.fromEntries(impact.attachments.collected.map(entry => ["attachment:" + entry.key, "keep"]));
-      try { await this.apply({ action, paths, choices: kept, to }); this.logger()?.info?.("lifecycle.quiet", { action, documents: paths.length, items: impact.items.length }); return "applied"; }
-      catch (error) { this.logger()?.warn?.("lifecycle.quiet-failed", { action, documents: paths.length, error: error?.name || "Error" }); return "native"; }
+      try { await this.apply({ action, paths: ps, choices: Object.fromEntries(impact.attachments.collected.map(e => ["attachment:" + e.key, "keep"])), to }); } catch {}
+      return "applied";
     }
-    const { openImpactDialog } = __orbitUse("orbit-collab-core/lifecycle-dialog.js");
-    const choices = await openImpactDialog(this, { action, paths, impact, to });
+    const choices = await __orbitUse("orbit-collab-core/lifecycle-dialog.js").openImpactDialog(this, { action, paths: ps, impact, to });
     if (!choices) return "cancelled";
     try {
-      const result = await this.apply({ action, paths, choices, to });
-      if (result.operation?.state === "partial") {
-        try { const { Notice } = require("obsidian"); new Notice(t("Done with problems: {errors}. Open Rebuild caches and clean up to try again.", { errors: result.operation.errors.slice(0, 3).map(entry => entry.target + ": " + entry.error).join("; ") }), 0); } catch {}
-      }
+      const res = await this.apply({ action, paths: ps, choices, to });
+      if (res.operation?.state === "partial") try {
+        const errors = res.operation.errors.slice(0, 3).map(e => `${e.target}: ${e.error}`).join("; ");
+        new (require("obsidian").Notice)(t("Done with problems: {errors}. Open Rebuild caches and clean up to try again.", { errors }), 0);
+      } catch {}
       return "applied";
-    } catch (error) {
-      this.logger()?.warn?.("lifecycle.apply-failed", { action, documents: paths.length, error: error?.name || "Error" });
-      try { const { Notice } = require("obsidian"); new Notice(messageOf(error)); } catch {}
-      return "cancelled";
-    }
+    } catch (e) { try { new (require("obsidian").Notice)(err(e)); } catch {} return "cancelled"; }
   }
-
   dispose() {
     this.disposed = true;
-    clearTimeout(this.timer); clearTimeout(this.announceTimer);
+    clearTimeout(this.tm);
+    clearTimeout(this.aTm);
     this.monitorValue?.dispose();
-    for (const ref of this.refs) this.app?.vault?.offref?.(ref);
-    if (this.lifecycleRef) this.app?.workspace?.offref?.(this.lifecycleRef);
-    this.refs = []; this.records.clear(); this.files.clear(); this.problems.clear(); this.linkCache.clear();
+    this.refs.splice(0).forEach(r => this.app?.workspace?.offref?.(r));
+    if (this.lRef) this.app?.workspace?.offref?.(this.lRef);
+    for (const m of [this.records, this.files, this.problems, this.stamps, this.lC, this.idFb]) m.clear();
   }
-}
-
-module.exports = { LifecycleService, topicOf, localDay };
-
-},
-"orbit-collab-core/lifecycle-monitor.js": (module, exports) => {
-"use strict";
-
-const { place, inStore } = __orbitUse("orbit-collab-core/store-layout.js");
-const { teamConfigPath, rootNames, resolveTop } = __orbitUse("orbit-collab-core/vault-paths.js");
-const { newId } = __orbitUse("orbit-core/runtime/ids.js");
-const { t } = __orbitUse("orbit-core/runtime/i18n.js");
-const registries = __orbitUse("orbit-collab-core/lifecycle-registries.js");
-const actions = __orbitUse("orbit-collab-core/lifecycle-actions.js");
-
-const FIRST_PASS_MS = 30000;
-const EVENT_PASS_MS = 15000;
-const PULL_PASS_MS = 5000;
-const TRACE_EVERY_MS = 21600000;
-const TICK_MS = 600000;
-const IDLE_MS = 5000;
-const IDLE_RETRY_MS = 5000;
-const DIGEST_EVERY_MS = 86400000;
-const RESTORE_PARSE_MS = 604800000;
-const PARSE_MAX = 200;
-const HEALTH_SAMPLE = 20;
-const LOG_LIMIT = 100;
-const LOG_MAX = 500;
-const DIGEST_DAYS = 7;
-const AWAY_MS = 172800000;
-const PRESENCE_EVERY_MS = 600000;
-const SELF_WRITE_MS = 5000;
-const RETRY_MS = 15000;
-const RETRY_MAX_MS = 120000;
-const BULK_PULL = 50;
-const PERSON_TYPES = Object.freeze(["leak", "partial-operation", "forked", "orphan-attachment", "unreadable-operation", "registry-missing", "registry-changed", "registry-unregistered", "registry-unreadable", "expired-batch", "cycle", "dangling-record"]);
-const ACTION_TEXT = Object.freeze({
-  leak: "Settle what nothing keeps: lifecycle.settle, or Rebuild caches and clean up.",
-  "partial-operation": "Try the operation again: lifecycle.retry, or Rebuild caches and clean up.",
-  forked: "Delete the archived copy that a renamed page left behind, or restore it.",
-  "orphan-attachment": "Archive or delete the attachments that no page uses.",
-  "unreadable-operation": "Repair or remove the unreadable lifecycle records.",
-  "registry-missing": "Bring the files back or remove their rows from the registry.",
-  "registry-changed": "Keep each changed original as a new file.",
-  "registry-unregistered": "Sort the new attachments and register them.",
-  "registry-unreadable": "Repair the registry file so that it reads as JSON.",
-  "expired-batch": "Remove the archive batches past their retention in one commit.",
-  cycle: "Break the cycle of linked tasks or decisions.",
-  "dangling-record": "Remove the links to records that no longer exist.",
-});
-
-const text = value => typeof value === "string" ? value : "";
-const lower = value => String(value).toLowerCase();
-const messageOf = error => String(error?.message || error || "Error");
-const nameOf = path => text(path).split("/").at(-1) || "";
-const hiddenNote = path => text(path).split("/").some(part => part.startsWith("."));
-
-function buildRank(build) {
-  const [version = "", label = ""] = text(build).split("+");
-  const parts = version.split(".").map(part => Number.parseInt(part, 10) || 0);
-  const match = /^(\d{4})\.(\d{2})\.(\d{2})(?:-dev\.(\d+))?/.exec(label);
-  const day = match ? Number(match[1] + match[2] + match[3]) : 0;
-  const dev = match ? (match[4] === undefined ? Number.MAX_SAFE_INTEGER : Number(match[4])) : 0;
-  return [parts[0] || 0, parts[1] || 0, parts[2] || 0, day, dev];
-}
-
-function compareRank(a, b) {
-  for (let index = 0; index < Math.max(a.length, b.length); index++) if ((a[index] || 0) !== (b[index] || 0)) return (a[index] || 0) - (b[index] || 0);
-  return 0;
-}
-
-function lastSeenOf(record, seen) {
-  const at = Date.parse(record?.at || "");
-  return Math.max(Number.isFinite(at) ? at : 0, Number(seen?.get?.(record?.device)) || 0);
-}
-
-function electDevice(records, { admins = [], device = "", build = "", seen = new Map(), now = Date.now(), awayMs = AWAY_MS } = {}) {
-  const wanted = new Set(admins);
-  const candidates = new Map();
-  for (const record of Array.isArray(records) ? records : []) {
-    if (!record || !wanted.has(record.login) || typeof record.device !== "string" || !record.device) continue;
-    candidates.set(record.device, { rank: buildRank(record.build), seen: lastSeenOf(record, seen) });
-  }
-  if (device && !candidates.has(device)) candidates.set(device, { rank: buildRank(build), seen: Number(seen?.get?.(device)) || 0 });
-  const all = [...candidates];
-  const present = all.filter(([, entry]) => now - entry.seen <= awayMs);
-  const pool = present.length ? present : all;
-  const ranked = pool.sort((a, b) => compareRank(b[1].rank, a[1].rank) || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
-  return { device: ranked[0]?.[0] || "", candidates: all.length, present: present.length, away: all.filter(([, entry]) => now - entry.seen > awayMs).map(([id]) => id).sort() };
-}
-
-function lastStamp(text) {
-  const lines = typeof text === "string" ? text.trimEnd().split("\n") : [];
-  for (let index = lines.length - 1; index >= 0; index--) {
-    try { const value = Date.parse(JSON.parse(lines[index])?.ts || ""); if (Number.isFinite(value)) return value; } catch {}
-  }
-  return 0;
-}
-
-function digestOf(findings, { now = Date.now() } = {}) {
-  const counts = new Map();
-  for (const finding of findings) {
-    if (!PERSON_TYPES.includes(finding.type)) continue;
-    counts.set(finding.type, (counts.get(finding.type) || 0) + (Number.isInteger(finding.count) ? finding.count : 1));
-  }
-  if (!counts.size) return null;
-  const types = [...counts.keys()].sort();
-  const total = [...counts.values()].reduce((sum, value) => sum + value, 0);
-  const lines = types.map(type => "- " + t("{count} \u00d7 {type}: {action}", { count: counts.get(type), type, action: t(ACTION_TEXT[type] || "Look at the findings with lifecycle.health.") }));
-  const body = [t("The lifecycle check found {count} item(s) that need a person. Every other repair ran by itself and is in the action log (lifecycle.log).", { count: total }), "", ...lines, "", t("Agents read the details with lifecycle.health and lifecycle.scan.")].join("\n").slice(0, 1990);
-  const signature = types.map(type => type + "=" + counts.get(type)).join(",");
-  let hash = 0;
-  for (const character of signature) hash = (hash * 31 + character.codePointAt(0)) >>> 0;
-  const day = new Date(now).toISOString().slice(0, 10);
-  return { title: t("Lifecycle: {count} item(s) need a person", { count: total }), body, key: "lifecycle-digest-" + day + "-" + hash.toString(16).padStart(8, "0"), signature, total, counts: Object.fromEntries(counts) };
-}
-
-class LifecycleMonitor {
-  constructor(service) {
-    this.service = service;
-    this.plugin = service.plugin;
-    this.app = service.app;
-    this.timer = null;
-    this.tick = null;
-    this.running = null;
-    this.wanted = null;
-    this.lastInput = 0;
-    this.lastTrace = 0;
-    this.traceFindings = [];
-    this.traceCounts = {};
-    this.healthValue = null;
-    this.pending = new Map();
-    this.declarationCache = null;
-    this.dirtyNotes = new Set();
-    this.selfWrites = new Map();
-    this.presenceCache = { at: 0, files: new Map(), seen: new Map() };
-    this.runs = 0;
-    this.retryTimer = null;
-    this.retryMs = RETRY_MS;
-    this.retryStep = 0;
-    this.awaitingSync = false;
-    this.started = false;
-    this.disposed = false;
-    this.refs = [];
-  }
-
-  logger() { return this.service.logger(); }
-
-  start() {
-    if (this.started || this.disposed) return;
-    this.started = true;
-    const workspace = this.app?.workspace;
-    if (typeof workspace?.on === "function") {
-      this.refs.push(workspace.on("orbit-sync:pulled", detail => {
-        const changed = Array.isArray(detail?.changed) ? detail.changed.length : 0;
-        this.request("pull", PULL_PASS_MS, { trace: changed >= BULK_PULL });
-      }));
-      this.refs.push(workspace.on("orbit-moves:changed", () => this.request("moves", EVENT_PASS_MS)));
-      this.refs.push(workspace.on("orbit-sync:changed", () => { if (this.awaitingSync && this.syncState().ready) this.request("sync-ready", PULL_PASS_MS); }));
-    }
-    const host = globalThis.window;
-    if (host && typeof this.plugin.registerDomEvent === "function") {
-      const mark = () => { this.lastInput = Date.now(); };
-      for (const name of ["keydown", "pointerdown", "wheel"]) this.plugin.registerDomEvent(host, name, mark, { passive: true, capture: true });
-    }
-    this.tick = setInterval(() => { if (Date.now() - this.lastTrace >= TRACE_EVERY_MS) this.request("period", 0, { trace: true }); }, TICK_MS);
-    this.request("start", FIRST_PASS_MS, { trace: true });
-  }
-
-  touched(paths = []) {
-    if (!this.started) return;
-    const now = Date.now();
-    for (const [path, until] of this.selfWrites) if (until < now) this.selfWrites.delete(path);
-    if (paths.length && paths.every(path => this.selfWrites.has(path))) return;
-    for (const path of paths) if (typeof path === "string" && path.endsWith(".md") && this.dirtyNotes.size < PARSE_MAX) this.dirtyNotes.add(path);
-    this.request("vault", EVENT_PASS_MS);
-  }
-
-  request(reason, delay = EVENT_PASS_MS, { trace = false } = {}) {
-    if (this.disposed) return;
-    this.wanted = { reason: this.wanted ? this.wanted.reason : reason, trace: Boolean(this.wanted?.trace || trace), at: Math.min(this.wanted?.at ?? Infinity, Date.now() + delay) };
-    if (this.running) return;
-    clearTimeout(this.timer);
-    this.timer = setTimeout(() => this.fire(), Math.max(0, this.wanted.at - Date.now()));
-  }
-
-  idle() {
-    return Date.now() - this.lastInput >= IDLE_MS && !this.service.applying && !this.plugin.storeMoving;
-  }
-
-  fire() {
-    this.timer = null;
-    if (this.disposed || this.running || !this.wanted) return;
-    if (!this.idle()) { this.timer = setTimeout(() => this.fire(), IDLE_RETRY_MS); return; }
-    const wanted = this.wanted;
-    this.wanted = null;
-    void this.pass(wanted.reason, { trace: wanted.trace }).catch(() => {});
-  }
-
-  async pass(reason = "request", { trace = false } = {}) {
-    if (this.disposed) return this.healthValue;
-    if (this.running) {
-      this.wanted = { reason: this.wanted?.reason || reason, trace: Boolean(this.wanted?.trace || trace), at: Date.now() };
-      await this.running.catch(() => {});
-      return this.running ? this.running : this.healthValue;
-    }
-    this.running = this.run(reason, { trace });
-    try { return await this.running; }
-    finally {
-      this.running = null;
-      if (this.wanted && !this.disposed) { clearTimeout(this.timer); this.timer = setTimeout(() => this.fire(), Math.max(0, this.wanted.at - Date.now())); }
-    }
-  }
-
-  async run(reason, { trace }) {
-    const started = Date.now();
-    const errors = [];
-    this.runs++;
-    await this.presence().catch(() => null);
-    const election = this.election();
-    let registryReport = [];
-    const dirty = [...this.dirtyNotes];
-    try {
-      await this.service.load();
-      registryReport = await this.settleRegistries({ cause: "pass:" + reason, write: election.acting, gate: this.syncState(), parse: dirty });
-      for (const path of dirty) this.dirtyNotes.delete(path);
-    } catch (error) { errors.push("registries: " + messageOf(error)); }
-    if (trace || !this.lastTrace) {
-      try {
-        const report = await this.service.scan();
-        this.traceFindings = report.findings;
-        this.traceCounts = report.counts;
-        this.lastTrace = Date.now();
-      } catch (error) { errors.push("scan: " + messageOf(error)); }
-    }
-    let expired = [];
-    try { expired = await this.expired(); } catch (error) { errors.push("archive: " + messageOf(error)); }
-    const registryFindings = registryReport.flatMap(entry => entry.findings);
-    const folders = [resolveTop(rootNames(this.app), "attachments"), ...registryReport.map(entry => (this.declarationCache?.value?.registries || []).find(spec => spec.id === entry.id)?.files).filter(Boolean)];
-    const traced = this.traceFindings.map(finding => finding.type === "orphan-attachment" && !folders.some(folder => registries.within(finding.path, folder)) ? { ...finding, type: "unused-file", written: "derived" } : finding);
-    const findings = [...traced, ...registryFindings, ...expired.map(entry => ({ type: "expired-batch", operation: entry.operation, count: entry.count, paths: entry.paths, days: entry.days, written: "person" }))];
-    const counts = {};
-    for (const finding of findings) counts[finding.type] = (counts[finding.type] || 0) + 1;
-    const person = findings.filter(finding => PERSON_TYPES.includes(finding.type));
-    const health = Object.freeze({
-      at: new Date().toISOString(), reason, device: this.service.device(), actor: this.service.actor() || "", acting: election.acting, electedDevice: election.device,
-      state: errors.length ? "failed" : person.length ? "attention" : "ok", took: Date.now() - started,
-      counts, findings: findings.slice(0, HEALTH_SAMPLE), total: findings.length, needPerson: person.length,
-      registries: registryReport.map(({ findings: list, ...rest }) => ({ ...rest, findings: list.length })),
-      traced: this.lastTrace ? new Date(this.lastTrace).toISOString() : "", nextTrace: new Date((this.lastTrace || started) + TRACE_EVERY_MS).toISOString(), errors,
-    });
-    this.healthValue = health;
-    this.logger()?.info?.("lifecycle.health", { state: health.state, findings: health.total, person: health.needPerson, took: health.took, acting: health.acting, reason, registries: registryReport.length });
-    try { this.plugin.setIssue?.("lifecycle-monitor", errors.length ? new Error(t("The lifecycle check could not finish: {error}", { error: errors.join("; ") })) : null); } catch {}
-    this.scheduleRetry(election.acting && registryReport.some(entry => entry.state === "pending" && String(entry.reason || "").startsWith("sync-")));
-    if (election.acting && !errors.length) await this.digest(findings).catch(error => this.logger()?.warn?.("lifecycle.digest-failed", { error: error?.name || "Error" }));
-    this.app.workspace?.trigger?.("orbit-lifecycle:health", health);
-    return health;
-  }
-
-  election() {
-    const actor = this.service.actor(), device = this.service.device();
-    if (!actor || !device || !this.plugin.isAdmin?.(actor)) return { acting: false, device: "", candidates: 0 };
-    let records = [];
-    try { records = [...(this.plugin.devices?.values?.() || [])].map(entry => entry?.record || entry).filter(Boolean); } catch { records = []; }
-    let build = "";
-    try { build = this.plugin.suiteBuild?.() || ""; } catch { build = ""; }
-    const chosen = electDevice(records, { admins: this.plugin.admins?.() || [], device, build, seen: this.presenceCache.seen });
-    return { acting: chosen.device === device, device: chosen.device, candidates: chosen.candidates, away: chosen.away };
-  }
-
-  async presence() {
-    const now = Date.now();
-    if (now - this.presenceCache.at < PRESENCE_EVERY_MS && this.presenceCache.at) return this.presenceCache.seen;
-    const adapter = this.app?.vault?.adapter, admins = new Set(this.plugin.admins?.() || []), seen = new Map();
-    if (!adapter || !admins.size) return seen;
-    const months = [new Date(now).toISOString().slice(0, 7), new Date(Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth() - 1, 15)).toISOString().slice(0, 7)];
-    for (const month of months) {
-      const folder = place("diagnostics") + "/" + month;
-      let files = [];
-      try { files = await adapter.exists(folder) ? (await adapter.list(folder)).files : []; } catch { files = []; }
-      for (const path of files) {
-        const match = /^([A-Za-z0-9-]+)--([A-Za-z0-9-]+)\.jsonl$/.exec(nameOf(path));
-        if (!match || !admins.has(match[1])) continue;
-        let stamp = "";
-        try { const stat = await adapter.stat(path); stamp = stat ? stat.size + ":" + stat.mtime : ""; } catch { stamp = ""; }
-        let value = this.presenceCache.files.get(path);
-        if (!value || value.stamp !== stamp || !stamp) {
-          let text = "";
-          try { text = await adapter.read(path); } catch { text = ""; }
-          value = { stamp, seen: lastStamp(text) };
-          this.presenceCache.files.set(path, value);
-        }
-        seen.set(match[2], Math.max(seen.get(match[2]) || 0, value.seen));
-      }
-    }
-    this.presenceCache.at = now;
-    this.presenceCache.seen = seen;
-    return seen;
-  }
-
-  syncState() {
-    const sync = this.app.plugins?.plugins?.["orbit-sync"]?.api;
-    const open = { ready: true, reason: "", conflicts: new Set() };
-    if (typeof sync?.status !== "function") return open;
-    try {
-      const status = sync.status() || {};
-      let conflicts = [];
-      try { conflicts = Number(status.conflicts) > 0 && typeof sync.conflicts === "function" ? sync.conflicts() || [] : []; } catch { conflicts = []; }
-      const paths = new Set(conflicts.map(item => lower(item?.path || "")).filter(Boolean));
-      if (Number(status.behind) > 0) return { ready: false, reason: "sync-behind", conflicts: paths };
-      if (Array.isArray(status.waitingMerge) && status.waitingMerge.length > 0) return { ready: false, reason: "sync-waiting-merge", conflicts: paths };
-      return { ready: true, reason: "", conflicts: paths };
-    } catch { return open; }
-  }
-
-  scheduleRetry(pending) {
-    this.awaitingSync = pending;
-    if (!pending) { clearTimeout(this.retryTimer); this.retryTimer = null; this.retryStep = 0; return; }
-    if (this.disposed || this.retryTimer) return;
-    const delay = Math.min(this.retryMs * 2 ** this.retryStep, RETRY_MAX_MS);
-    this.retryStep++;
-    this.retryTimer = setTimeout(() => { this.retryTimer = null; this.request("retry", 0); }, delay);
-  }
-
-  async declarations() {
-    const adapter = this.app?.vault?.adapter;
-    const path = teamConfigPath(rootNames(this.app), registries.DECLARATION_FILE);
-    if (!adapter || !await adapter.exists(path)) { this.declarationCache = null; return { path, registries: [], retentionDays: registries.RETENTION_DAYS, errors: [] }; }
-    let stat = null;
-    try { stat = typeof adapter.stat === "function" ? await adapter.stat(path) : null; } catch { stat = null; }
-    const stamp = stat ? stat.size + ":" + stat.mtime : "";
-    if (stamp && this.declarationCache?.stamp === stamp) return this.declarationCache.value;
-    const value = { path, ...registries.parseDeclarations(await adapter.read(path)) };
-    if (stamp) this.declarationCache = { stamp, value };
-    if (value.errors.length) this.logger()?.warn?.("lifecycle.registries-invalid", { path, errors: value.errors.length });
-    return value;
-  }
-
-  operations() { try { return this.service.operations(); } catch { return []; } }
-
-  operationsWith(extra = []) {
-    const replaced = new Set(extra.map(op => op.id));
-    return [...this.operations().filter(op => !replaced.has(op.id)), ...extra];
-  }
-
-  forwardOf(list) {
-    const fromOps = registries.forwarder(registries.movesOfOperations(list));
-    return path => {
-      const viaOps = fromOps(path);
-      if (viaOps && this.service.exists(viaOps)) return this.service.fileAt(viaOps)?.path || viaOps;
-      const viaMoves = this.service.follow(path);
-      if (viaMoves && viaMoves !== path && this.service.exists(viaMoves)) return this.service.fileAt(viaMoves)?.path || viaMoves;
-      return viaOps || "";
-    };
-  }
-
-  filesUnder(folder) {
-    const out = [];
-    const root = this.service.fileAt(folder);
-    const stack = root && Array.isArray(root.children) ? [root] : [];
-    while (stack.length) {
-      const current = stack.pop();
-      for (const child of current.children || []) {
-        if (Array.isArray(child.children)) stack.push(child);
-        else out.push(child.path);
-      }
-    }
-    return out;
-  }
-
-  backlinks(paths) {
-    const wanted = new Set(paths.map(lower)), out = new Set();
-    const resolved = this.app.metadataCache?.resolvedLinks || {};
-    for (const [from, targets] of Object.entries(resolved)) for (const target of Object.keys(targets || {})) if (wanted.has(lower(target))) out.add(from);
-    return out;
-  }
-
-  restoredRecently() {
-    const now = Date.now(), out = new Set();
-    for (const op of this.operations()) {
-      if (op.action !== "restore" || !(op.state === "applied" || op.state === "partial") || now - Date.parse(op.at) > RESTORE_PARSE_MS) continue;
-      for (const doc of op.documents) out.add(doc.path);
-    }
-    return out;
-  }
-
-  async parse(notes, spec) {
-    const parsed = new Map();
-    const exists = path => this.service.exists(path);
-    let reads = 0;
-    for (const raw of notes) {
-      const expanded = this.service.fileAt(raw) && Array.isArray(this.service.fileAt(raw).children) ? this.filesUnder(raw) : [raw];
-      for (const note of expanded) {
-        if (reads >= PARSE_MAX || parsed.has(note) || !registries.countedNote(note, spec, { exists, configDir: this.app.vault.configDir || ".obsidian" })) continue;
-        const file = this.service.fileAt(note);
-        if (!file) continue;
-        reads++;
-        try { parsed.set(file.path, registries.noteTargets(file.path, await this.app.vault.cachedRead(file))); } catch {}
-      }
-    }
-    return parsed;
-  }
-
-  async settleRegistries({ cause = "", write = false, gate = { ready: true, reason: "", conflicts: new Set() }, extra = [], parse = [] } = {}) {
-    const declared = await this.declarations();
-    const report = [];
-    for (const spec of declared.registries) {
-      const entry = { id: spec.id, path: spec.path, rows: 0, state: "current", changes: 0, removed: 0, findings: [] };
-      report.push(entry);
-      if (inStore(spec.path) || inStore(spec.files)) { entry.state = "refused"; entry.findings = [{ type: "registry-unreadable", registry: spec.id, path: spec.path, reason: "inside the Orbit store", written: "person" }]; continue; }
-      const file = this.service.fileAt(spec.path);
-      if (!file) { entry.state = "absent"; continue; }
-      try {
-        const list = this.operationsWith(extra);
-        const forward = this.forwardOf(list);
-        const removals = registries.removalsOfOperations(list);
-        const format = registries.FORMATS[spec.format];
-        const configDir = this.app.vault.configDir || ".obsidian";
-        const counted = note => registries.countedNote(note, spec, { exists: path => this.service.exists(path) || hiddenNote(path), configDir });
-        const plan = async () => {
-          const before = await this.app.vault.adapter.read(file.path);
-          const manifest = registries.parseManifest(before, spec);
-          const rows = manifest[format.rows];
-          const movedRows = rows.filter(row => row && typeof row[format.path] === "string" && !this.service.exists(row[format.path]) && forward(row[format.path]));
-          const moved = movedRows.map(row => forward(row[format.path]));
-          const movedNotes = rows.flatMap(row => Array.isArray(row?.[format.notes]) ? row[format.notes] : []).filter(note => typeof note === "string" && !this.service.exists(note)).map(note => forward(note)).filter(Boolean);
-          const rowNotes = movedRows.flatMap(row => Array.isArray(row[format.notes]) ? row[format.notes] : []);
-          const candidates = new Set([...parse, ...this.restoredRecently(), ...movedNotes, ...rowNotes, ...(moved.length ? this.backlinks(moved) : [])].map(path => this.service.follow(path)));
-          const parsed = await this.parse([...candidates], spec);
-          const facts = {
-            exists: path => this.service.exists(path), size: path => { const found = this.service.fileAt(path); return Number.isInteger(found?.stat?.size) ? found.stat.size : null; },
-            forward, noteForward: forward, removed: path => removals.has(lower(path)), counted, parsed, files: this.filesUnder(spec.files),
-          };
-          return { before, manifest, planned: registries.planRegistry(manifest, spec, facts) };
-        };
-        let { before, manifest, planned } = await plan();
-        entry.rows = manifest[format.rows].length;
-        entry.findings = planned.findings;
-        if (!planned.changed) continue;
-        entry.changes = planned.changes.length;
-        entry.removed = planned.dropped.length;
-        const blocked = !write ? "not-acting" : !gate.ready ? gate.reason : gate.conflicts?.has(lower(file.path)) ? "sync-conflict" : "";
-        if (blocked) { entry.state = "pending"; entry.reason = blocked; this.pending.set(spec.id, { cause, changes: entry.changes, reason: blocked }); entry.findings = [...entry.findings, { type: "registry-pending", registry: spec.id, count: entry.changes + entry.removed, written: "derived" }]; continue; }
-        const current = await this.app.vault.adapter.read(file.path);
-        if (current !== before) ({ before, manifest, planned } = await plan());
-        if (!planned.changed) { entry.state = "current"; continue; }
-        const next = registries.serialize(planned.manifest);
-        this.selfWrites.set(file.path, Date.now() + SELF_WRITE_MS);
-        await this.app.vault.adapter.write(file.path, next);
-        this.pending.delete(spec.id);
-        entry.state = "updated";
-        await this.record({
-          action: "registry.update", target: file.path, cause,
-          summary: t("{path}: {moved} row(s) follow a move, {notes} row(s) list other notes, {removed} row(s) of deleted files leave.", { path: file.path, moved: planned.changes.filter(change => change.path).length, notes: planned.changes.filter(change => change.notes).length, removed: planned.dropped.length }),
-          undo: t("Put back the before values of each change (or revert the commit that holds them); a moved file brought back makes the next pass write them by itself."),
-          changes: [...planned.changes, ...planned.dropped.map(row => ({ row: row[format.path], removed: row }))],
-        });
-        this.logger()?.info?.("lifecycle.registry-updated", { registry: spec.id, changes: planned.changes.length, removed: planned.dropped.length });
-      } catch (error) {
-        entry.state = "unreadable";
-        entry.findings = [{ type: "registry-unreadable", registry: spec.id, path: spec.path, reason: messageOf(error).slice(0, 200), written: "person" }];
-        this.logger()?.warn?.("lifecycle.registry-failed", { registry: spec.id, error: error?.name || "Error" });
-      }
-    }
-    return report;
-  }
-
-  async finalize(op, { parse = [] } = {}) {
-    if (this.disposed || !op) return [];
-    const actor = this.service.actor();
-    const write = Boolean(actor && this.plugin.isAdmin?.(actor));
-    try {
-      const report = await this.settleRegistries({ cause: "operation:" + op.id, write, extra: [{ ...op, state: op.state === "planned" ? "applied" : op.state }], parse });
-      if (!write && report.some(entry => entry.state === "pending")) this.logger()?.info?.("lifecycle.registry-waits", { operation: op.id });
-      return report;
-    } catch (error) {
-      this.logger()?.warn?.("lifecycle.finalize-failed", { operation: op.id, error: error?.name || "Error" });
-      return [];
-    }
-  }
-
-  async expired() {
-    const declared = await this.declarations();
-    const facts = this.service.facts();
-    return registries.expiredBatches(this.operations(), { retentionDays: declared.retentionDays, exists: path => this.service.exists(path), reverted: facts.reverted });
-  }
-
-  async record({ action, target = "", cause = "", summary = "", undo = "", changes = [] }) {
-    const actor = this.service.actor(), device = this.service.device();
-    if (!actor || !device) return null;
-    const entry = actions.createAction({ id: newId(), at: new Date().toISOString(), device, actor, action, target, cause, summary, undo, changes });
-    const path = actions.actionFile(place("lifecycle"), device, entry.at);
-    const adapter = this.app.vault.adapter;
-    try {
-      await this.plugin.workspaceService?.ensureFolder?.(path.slice(0, path.lastIndexOf("/")));
-      const line = actions.actionLine(entry);
-      if (typeof adapter.append === "function" && await adapter.exists(path)) await adapter.append(path, line);
-      else await adapter.write(path, (await adapter.exists(path) ? await adapter.read(path) : "") + line);
-    } catch (error) { this.logger()?.warn?.("lifecycle.action-log-failed", { action, error: error?.name || "Error" }); }
-    this.logger()?.info?.("lifecycle.action", { action, target, cause });
-    return entry;
-  }
-
-  async log({ since = "", limit = LOG_LIMIT, device = "" } = {}) {
-    if (since !== "" && (typeof since !== "string" || !Number.isFinite(Date.parse(since)))) throw new Error(t("since is an ISO time."));
-    if (!Number.isInteger(limit) || limit < 1 || limit > LOG_MAX) throw new Error(t("limit is a whole number from 1 to 500."));
-    if (typeof device !== "string") throw new Error(t("device is a device ID."));
-    const adapter = this.app.vault.adapter, root = place("lifecycle"), out = [], problems = [];
-    if (!await adapter.exists(root)) return { entries: [], problems, operations: [] };
-    const folders = (await adapter.list(root)).folders.sort().reverse();
-    for (const folder of folders) {
-      if (since && nameOf(folder) < since.slice(0, 7)) break;
-      for (const path of (await adapter.list(folder)).files) {
-        const owner = actions.deviceOfFile(nameOf(path));
-        if (!owner || (device && owner !== device)) continue;
-        const parsed = actions.parseActions(await adapter.read(path));
-        for (const problem of parsed.problems) problems.push({ path, ...problem });
-        for (const entry of parsed.actions) if (!since || entry.at >= since) out.push(entry);
-      }
-      if (out.length >= limit * 4) break;
-    }
-    out.sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id));
-    const operations = this.operations().filter(op => !since || op.at >= since).slice().reverse().slice(0, limit).map(op => ({
-      id: op.id, action: op.action, actor: op.actor, device: op.device, at: op.at, state: op.state, ...(op.agent ? { agent: op.agent } : {}),
-      documents: op.documents.map(doc => ({ path: doc.path, to: doc.to })), attachments: op.attachments.map(entry => ({ path: entry.path, to: entry.to, choice: entry.choice, done: entry.done })), restores: op.restores,
-    }));
-    return { entries: out.slice(0, limit), problems: problems.slice(0, 20), operations };
-  }
-
-  async health({ refresh = false } = {}) {
-    if (typeof refresh !== "boolean") throw new Error(t("refresh is true or false."));
-    if (refresh || !this.healthValue) return this.pass(refresh ? "request" : "first", { trace: true });
-    return this.healthValue;
-  }
-
-  healthLine() {
-    const health = this.healthValue;
-    if (!health) return t("Lifecycle check: not run yet on this device.");
-    if (health.state === "failed") return t("Lifecycle check failed at {at}: {error}", { at: health.at, error: health.errors.join("; ") });
-    return health.needPerson
-      ? t("Lifecycle check at {at}: {count} item(s) need a person; repairs run on {device}.", { at: health.at, count: health.needPerson, device: health.electedDevice || "-" })
-      : t("Lifecycle check at {at}: healthy; repairs run on {device}.", { at: health.at, device: health.electedDevice || "-" });
-  }
-
-  async digest(findings) {
-    const digest = digestOf(findings);
-    if (!digest) return null;
-    const actor = this.service.actor();
-    const key = "orbit-lifecycle-digest:" + actor;
-    let last = null;
-    try { last = this.app.loadLocalStorage?.(key) || null; } catch { last = null; }
-    const now = Date.now();
-    if (last && last.signature === digest.signature && now - (Number(last.at) || 0) < DIGEST_EVERY_MS * DIGEST_DAYS) return null;
-    if (last && now - (Number(last.at) || 0) < DIGEST_EVERY_MS) return null;
-    const notify = this.app.plugins?.plugins?.["orbit-notify"]?.api;
-    const post = typeof notify?.postSystemNotice === "function" ? notify.postSystemNotice : typeof notify?.postNotice === "function" ? notify.postNotice : null;
-    if (!post) return null;
-    const admins = (this.plugin.admins?.() || []).filter(Boolean);
-    if (!admins.length) return null;
-    const result = await post.call(notify, { to: admins.slice(0, 50), title: digest.title, body: digest.body, key: digest.key, days: DIGEST_DAYS });
-    try { this.app.saveLocalStorage?.(key, { signature: digest.signature, at: now, notice: result?.notice?.id || "" }); } catch {}
-    this.logger()?.info?.("lifecycle.digest", { findings: digest.total, types: Object.keys(digest.counts).length });
-    return result;
-  }
-
-  dispose() {
-    this.disposed = true;
-    clearTimeout(this.timer);
-    clearTimeout(this.retryTimer);
-    clearInterval(this.tick);
-    for (const ref of this.refs) this.app?.workspace?.offref?.(ref);
-    this.refs = [];
-  }
-}
-
-module.exports = { LifecycleMonitor, electDevice, buildRank, compareRank, digestOf, lastStamp, PERSON_TYPES, TRACE_EVERY_MS, AWAY_MS };
-
-},
-"orbit-collab-core/lifecycle-actions.js": (module, exports) => {
-"use strict";
-
-const SCHEMA = 1;
-const ACTIONS = Object.freeze(["registry.update", "operation.resume", "operation.revert", "collect"]);
-const KEYS = Object.freeze(["schema", "id", "at", "device", "actor", "action", "target", "cause", "summary", "undo", "changes"]);
-const MAX_CHANGES = 200;
-const MAX_LINE = 262144;
-const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
-const DEVICE = /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/;
-const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
-const CONTROL = /[\x00-\x1f\x7f]/;
-const FILE = /^([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)\.actions\.jsonl$/;
-
-const plain = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
-const short = (value, max) => typeof value === "string" && value.length <= max && !CONTROL.test(value);
-
-function validAction(value) {
-  if (!plain(value) || Object.keys(value).sort().join(",") !== [...KEYS].sort().join(",")) throw new Error("unexpected keys in an action");
-  if (value.schema !== SCHEMA) throw new Error("unknown schema");
-  if (!short(value.id, 64) || !value.id) throw new Error("invalid ID");
-  if (typeof value.at !== "string" || !ISO.test(value.at) || !Number.isFinite(Date.parse(value.at))) throw new Error("invalid time");
-  if (typeof value.device !== "string" || value.device.length > 64 || !DEVICE.test(value.device)) throw new Error("invalid device");
-  if (typeof value.actor !== "string" || !LOGIN.test(value.actor)) throw new Error("invalid actor");
-  if (!ACTIONS.includes(value.action)) throw new Error("unknown action");
-  for (const key of ["target", "cause"]) if (!short(value[key], 1100)) throw new Error("invalid " + key);
-  for (const key of ["summary", "undo"]) if (!short(value[key], 600)) throw new Error("invalid " + key);
-  if (!Array.isArray(value.changes) || value.changes.length > MAX_CHANGES || value.changes.some(change => !plain(change))) throw new Error("invalid changes");
-  return value;
-}
-
-function createAction({ id, at, device, actor, action, target = "", cause = "", summary = "", undo = "", changes = [] }) {
-  const list = Array.isArray(changes) ? changes.slice(0, MAX_CHANGES).map(change => JSON.parse(JSON.stringify(change))) : [];
-  return validAction({ schema: SCHEMA, id, at, device, actor, action, target: String(target).slice(0, 1100), cause: String(cause).slice(0, 1100),
-    summary: String(summary).replace(/[\x00-\x1f\x7f]+/g, " ").slice(0, 600), undo: String(undo).replace(/[\x00-\x1f\x7f]+/g, " ").slice(0, 600), changes: list });
-}
-
-function actionLine(action) {
-  const text = JSON.stringify(Object.fromEntries(KEYS.map(key => [key, action[key]])));
-  if (text.length > MAX_LINE) return JSON.stringify(Object.fromEntries(KEYS.map(key => [key, key === "changes" ? [{ truncated: action.changes.length }] : action[key]]))) + "\n";
-  return text + "\n";
-}
-
-function parseActions(text) {
-  const actions = [], problems = [];
-  const lines = typeof text === "string" ? text.split("\n") : [];
-  lines.forEach((line, index) => {
-    if (!line.trim()) return;
-    try { actions.push(validAction(JSON.parse(line))); } catch (error) { problems.push({ line: index + 1, reason: String(error?.message || error) }); }
-  });
-  return { actions, problems };
-}
-
-function actionFile(folder, device, at) {
-  if (typeof device !== "string" || !DEVICE.test(device)) throw new Error("invalid device");
-  if (typeof at !== "string" || !ISO.test(at)) throw new Error("invalid time");
-  return folder + "/" + at.slice(0, 7) + "/" + device + ".actions.jsonl";
-}
-
-function deviceOfFile(name) {
-  const match = FILE.exec(String(name));
-  return match ? match[1] : "";
-}
-
-module.exports = { SCHEMA, ACTIONS, KEYS, validAction, createAction, actionLine, parseActions, actionFile, deviceOfFile };
-
-},
-"orbit-collab-core/lifecycle-registries.js": (module, exports) => {
-"use strict";
-
-const DECLARATION_VERSION = 1;
-const DECLARATION_FILE = "registries.json";
-const FORMATS = Object.freeze({
-  "teamhub-attachments": Object.freeze({ rows: "assets", path: "path", names: "original_names", notes: "related_notes", bytes: "bytes" }),
-});
-const DEFAULT_EXCLUDED = Object.freeze(["Archive", "\u79c1\u6709", "\u7cfb\u7edf/\u79c1\u6709"]);
-const RETENTION_DAYS = 30;
-const MAX_REGISTRIES = 8;
-const MAX_ROWS = 100000;
-const MAX_TEXT = 33554432;
-const MAX_STEPS = 32;
-const FINDING_SAMPLE = 5;
-const ID = /^[a-z][a-z0-9-]{0,31}$/;
-const CONTROL = /[\x00-\x1f\x7f]/;
-const PY_SPACE = "\t\n\x0b\x0c\r\x1c\x1d\x1e\x1f \x85\xa0\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}";
-const DESTINATION_START = new RegExp("\\]\\([" + PY_SPACE + "]*", "g");
-const ANGLE_DESTINATION = /<([^>\n]+)>/y;
-const ASCII_PUNCTUATION = "!\"#$%&'()*+,-./:;<=>?@[\\]^_\x60{|}~";
-const SCHEME_CHARS = /^[A-Za-z0-9+\-.]+$/;
-const URL_STRIP = /^[\x00-\x20]+/;
-
-const plain = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
-const isSpace = character => PY_SPACE.includes(character);
-const lower = value => String(value).toLowerCase();
-const nameOf = path => String(path).split("/").at(-1) || "";
-const parentOf = path => { const at = String(path).lastIndexOf("/"); return at < 0 ? "" : String(path).slice(0, at); };
-
-function safeRelative(path) {
-  return typeof path === "string" && path.length > 0 && path.length <= 1024 && !CONTROL.test(path) && !path.startsWith("/")
-    && !path.includes("\\") && path.split("/").every(part => part && part !== "." && part !== ".." && !part.startsWith("."));
-}
-
-function within(path, folder) {
-  if (typeof path !== "string" || typeof folder !== "string" || !folder) return false;
-  const a = lower(path), b = lower(folder);
-  return a === b || a.startsWith(b + "/");
-}
-
-function codePointCompare(a, b) {
-  const left = String(a), right = String(b);
-  let i = 0, j = 0;
-  while (i < left.length && j < right.length) {
-    const x = left.codePointAt(i), y = right.codePointAt(j);
-    if (x !== y) return x < y ? -1 : 1;
-    i += x > 0xffff ? 2 : 1;
-    j += y > 0xffff ? 2 : 1;
-  }
-  const restLeft = left.length - i, restRight = right.length - j;
-  return restLeft === restRight ? 0 : restLeft < restRight ? -1 : 1;
-}
-
-function compareParts(a, b) {
-  const left = String(a).split("/"), right = String(b).split("/");
-  for (let index = 0; index < Math.min(left.length, right.length); index++) {
-    const order = codePointCompare(left[index], right[index]);
-    if (order) return order;
-  }
-  return left.length - right.length;
-}
-
-function parseDeclarations(text) {
-  const out = { version: DECLARATION_VERSION, registries: [], retentionDays: RETENTION_DAYS, errors: [] };
-  if (typeof text !== "string" || !text.trim()) return out;
-  let data = null;
-  try { data = JSON.parse(text); } catch { out.errors.push("not JSON"); return out; }
-  if (!plain(data) || data.version !== DECLARATION_VERSION) { out.errors.push("version is not 1"); return out; }
-  if (data.archive !== undefined) {
-    const days = plain(data.archive) ? data.archive.retentionDays : undefined;
-    if (Number.isInteger(days) && days >= 1 && days <= 3650) out.retentionDays = days;
-    else out.errors.push("archive.retentionDays is a whole number of days from 1 to 3650");
-  }
-  const list = Array.isArray(data.registries) ? data.registries : [];
-  if (!Array.isArray(data.registries)) out.errors.push("registries is a list");
-  const ids = new Set();
-  for (const entry of list.slice(0, MAX_REGISTRIES)) {
-    const problem = registryProblem(entry, ids);
-    if (problem) { out.errors.push(problem); continue; }
-    ids.add(entry.id);
-    out.registries.push(Object.freeze({
-      id: entry.id, path: entry.path, format: entry.format, files: entry.files || parentOf(entry.path),
-      excluded: Object.freeze([...(entry.excluded || DEFAULT_EXCLUDED)]),
-    }));
-  }
-  if (list.length > MAX_REGISTRIES) out.errors.push("at most " + MAX_REGISTRIES + " registries");
-  return out;
-}
-
-function registryProblem(entry, ids) {
-  if (!plain(entry)) return "a registry is an object";
-  const unknown = Object.keys(entry).filter(key => !["id", "path", "format", "files", "excluded"].includes(key));
-  if (unknown.length) return "unknown keys in a registry: " + unknown.join(", ");
-  if (typeof entry.id !== "string" || !ID.test(entry.id) || ids.has(entry.id)) return "a registry needs a unique id of lowercase letters, digits and dashes";
-  if (!safeRelative(entry.path) || !/\.json$/i.test(entry.path)) return entry.id + ": path is a vault path of a .json file outside hidden folders";
-  if (!Object.hasOwn(FORMATS, entry.format)) return entry.id + ": unknown format";
-  if (entry.files !== undefined && !safeRelative(entry.files)) return entry.id + ": files is a vault folder";
-  if (!parentOf(entry.path) || !within(entry.path, entry.files === undefined ? parentOf(entry.path) : entry.files)) return entry.id + ": the registry file lies inside the folder it covers";
-  if (entry.excluded !== undefined && (!Array.isArray(entry.excluded) || entry.excluded.length > 16 || entry.excluded.some(folder => !safeRelative(folder)))) return entry.id + ": excluded is a list of vault folders";
-  return "";
-}
-
-function serialize(manifest) {
-  return JSON.stringify(manifest, null, 2) + "\n";
-}
-
-function parseManifest(text, spec) {
-  if (typeof text !== "string" || text.length > MAX_TEXT) throw new Error("the registry file is missing or too large");
-  const data = JSON.parse(text);
-  const format = FORMATS[spec?.format];
-  if (!format) throw new Error("unknown registry format");
-  if (!plain(data) || !Array.isArray(data[format.rows])) throw new Error("the registry has no " + format.rows + " list");
-  if (data[format.rows].length > MAX_ROWS) throw new Error("the registry has too many rows");
-  return data;
-}
-
-function excludedPath(path, spec) {
-  return (spec?.excluded || DEFAULT_EXCLUDED).some(folder => within(path, folder));
-}
-
-function countedNote(path, spec, { exists = () => true, configDir = ".obsidian" } = {}) {
-  return typeof path === "string" && path.endsWith(".md") && !within(path, configDir) && !excludedPath(path, spec) && !within(path, spec.files) && exists(path);
-}
-
-function bareDestination(text, start) {
-  const characters = [];
-  let depth = 0, index = start;
-  while (index < text.length) {
-    const character = text[index];
-    if (isSpace(character)) break;
-    if (character === "\\" && index + 1 < text.length && ASCII_PUNCTUATION.includes(text[index + 1])) { characters.push(text[index + 1]); index += 2; continue; }
-    if (character === "(") depth++;
-    else if (character === ")") { if (!depth) break; depth--; }
-    characters.push(character);
-    index++;
-  }
-  const closed = index < text.length && ") \t".includes(text[index]);
-  if (depth || (text.slice(start, index).includes("(") && !closed)) {
-    let end = start;
-    while (end < text.length && !isSpace(text[end]) && text[end] !== ")") end++;
-    return [text.slice(start, end), end];
-  }
-  return [characters.join(""), index];
-}
-
-function markdownTargets(text) {
-  const out = [];
-  const source = typeof text === "string" ? text : "";
-  const starts = new RegExp(DESTINATION_START.source, "g");
-  const angle = new RegExp(ANGLE_DESTINATION.source, "y");
-  let position = 0;
-  for (;;) {
-    starts.lastIndex = position;
-    const match = starts.exec(source);
-    if (!match) return out;
-    const after = match.index + match[0].length;
-    angle.lastIndex = after;
-    const found = angle.exec(source);
-    const [target, end] = found ? [found[1], angle.lastIndex] : bareDestination(source, after);
-    if (target) { out.push(target); position = end; }
-    else position = match.index + 1;
-  }
-}
-
-function unquote(text) {
-  if (!text.includes("%")) return text;
-  return text.replace(/(?:%[0-9A-Fa-f]{2})+/g, run => {
-    const bytes = new Uint8Array(run.length / 3);
-    for (let index = 0; index < bytes.length; index++) bytes[index] = parseInt(run.slice(index * 3 + 1, index * 3 + 3), 16);
-    return new TextDecoder("utf-8", { fatal: false }).decode(bytes);
-  });
-}
-
-function localPath(target) {
-  if (typeof target !== "string" || target.includes("{{") || target.includes("<%")) return "";
-  let url = target.replace(URL_STRIP, "").replace(/[\t\r\n]/g, "");
-  const colon = url.indexOf(":");
-  if (colon > 0 && /^[A-Za-z]$/.test(url[0]) && SCHEME_CHARS.test(url.slice(0, colon))) return "";
-  if (url.startsWith("//")) return "";
-  const hash = url.indexOf("#");
-  if (hash >= 0) url = url.slice(0, hash);
-  const query = url.indexOf("?");
-  if (query >= 0) url = url.slice(0, query);
-  return url ? unquote(url) : "";
-}
-
-function resolveFrom(note, path) {
-  if (typeof path !== "string" || !path || path.startsWith("/")) return "";
-  const parts = String(note).split("/").slice(0, -1);
-  for (const part of path.split("/")) {
-    if (!part || part === ".") continue;
-    if (part === "..") { if (!parts.length) return ""; parts.pop(); continue; }
-    parts.push(part);
-  }
-  return parts.join("/");
-}
-
-function noteTargets(note, text) {
-  const out = new Set();
-  for (const target of markdownTargets(text)) {
-    const path = localPath(target);
-    const resolved = path ? resolveFrom(note, path) : "";
-    if (resolved) out.add(lower(resolved));
-  }
-  return out;
-}
-
-function sortedNotes(list) {
-  return [...new Set(list)].sort(codePointCompare);
-}
-
-function sameList(a, b) {
-  return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((value, index) => value === b[index]);
-}
-
-function planRegistry(manifest, spec, facts = {}) {
-  const format = FORMATS[spec.format];
-  const exists = typeof facts.exists === "function" ? facts.exists : () => false;
-  const size = typeof facts.size === "function" ? facts.size : () => null;
-  const forward = typeof facts.forward === "function" ? facts.forward : () => "";
-  const removed = typeof facts.removed === "function" ? facts.removed : () => false;
-  const counted = typeof facts.counted === "function" ? facts.counted : () => false;
-  const noteForward = typeof facts.noteForward === "function" ? facts.noteForward : () => "";
-  const parsed = facts.parsed instanceof Map ? facts.parsed : new Map();
-  const rows = manifest[format.rows];
-  const registered = new Set(rows.filter(row => plain(row) && typeof row[format.path] === "string").map(row => lower(row[format.path])));
-  const changes = [], dropped = [], findings = [], next = [];
-  const missing = [], history = [], sized = [];
-  for (const row of rows) {
-    if (!plain(row) || typeof row[format.path] !== "string") { next.push(row); continue; }
-    const before = row[format.path];
-    let path = before;
-    if (!exists(before)) {
-      const target = forward(before);
-      const free = Boolean(target) && !registered.has(lower(target));
-      const fits = free && exists(target) && (size(target) === null || !Number.isInteger(row[format.bytes]) || size(target) === row[format.bytes]);
-      if (fits) { path = target; registered.add(lower(target)); }
-      else if (removed(before)) { dropped.push(row); continue; }
-      else (excludedPath(before, spec) ? history : missing).push(before);
-    } else {
-      const bytes = size(before);
-      if (bytes !== null && Number.isInteger(row[format.bytes]) && bytes !== row[format.bytes]) sized.push(before);
-    }
-    const out = { ...row, [format.path]: path };
-    if (path !== before && Array.isArray(row[format.names])) {
-      const names = [...row[format.names]];
-      for (const name of [nameOf(before), nameOf(path)]) if (!names.includes(name)) names.push(name);
-      out[format.names] = names;
-    }
-    if (Array.isArray(row[format.notes])) {
-      const keep = [];
-      for (const note of row[format.notes]) {
-        if (typeof note !== "string" || parsed.has(note)) continue;
-        if (counted(note)) { keep.push(note); continue; }
-        const moved = noteForward(note);
-        if (moved && moved !== note && counted(moved) && !parsed.has(moved)) keep.push(moved);
-      }
-      const key = lower(path);
-      for (const [note, targets] of parsed) if (counted(note) && targets.has(key)) keep.push(note);
-      out[format.notes] = sortedNotes(keep);
-    }
-    const change = {};
-    if (path !== before) change.path = [before, path];
-    if (Array.isArray(row[format.names]) && !sameList(out[format.names], row[format.names])) change.names = [row[format.names], out[format.names]];
-    if (Array.isArray(row[format.notes]) && !sameList(out[format.notes], row[format.notes])) change.notes = [row[format.notes], out[format.notes]];
-    if (Object.keys(change).length) changes.push({ row: before, ...change });
-    next.push(out);
-  }
-  next.sort((a, b) => plain(a) && plain(b) && typeof a[format.path] === "string" && typeof b[format.path] === "string" ? compareParts(a[format.path], b[format.path]) : 0);
-  const kept = rows.filter(row => !dropped.includes(row));
-  const reordered = kept.length === next.length && !kept.every((row, index) => !plain(row) || !plain(next[index]) || row[format.path] === next[index][format.path] || changes.some(change => change.row === row[format.path]));
-  const unregistered = (Array.isArray(facts.files) ? facts.files : []).filter(path => !registered.has(lower(path)) && lower(path) !== lower(spec.path) && !path.endsWith(".md") && !path.split("/").some(part => part.startsWith(".")));
-  const sample = list => list.slice(0, FINDING_SAMPLE);
-  if (missing.length) findings.push({ type: "registry-missing", registry: spec.id, count: missing.length, paths: sample(missing), written: "person" });
-  if (sized.length) findings.push({ type: "registry-changed", registry: spec.id, count: sized.length, paths: sample(sized), written: "person" });
-  if (unregistered.length) findings.push({ type: "registry-unregistered", registry: spec.id, count: unregistered.length, paths: sample(unregistered), written: "person" });
-  if (history.length) findings.push({ type: "registry-history", registry: spec.id, count: history.length, paths: sample(history), written: "derived" });
-  const result = { ...manifest, [format.rows]: next };
-  return { manifest: result, changed: changes.length > 0 || dropped.length > 0 || reordered, changes, dropped, findings };
-}
-
-function movesOfOperations(operations) {
-  const list = (Array.isArray(operations) ? operations : []).filter(op => op && (op.state === "applied" || op.state === "partial"))
-    .slice().sort((a, b) => String(a.at).localeCompare(String(b.at)) || String(a.id).localeCompare(String(b.id)));
-  const byId = new Map(list.map(op => [op.id, op]));
-  const moves = [];
-  for (const op of list) {
-    if (op.action === "archive") {
-      for (const doc of op.documents || []) if (doc.to && doc.to !== doc.path) moves.push({ from: doc.path, to: doc.to, at: op.at, op: op.id });
-      for (const entry of op.attachments || []) if (entry.choice === "archive" && entry.done && entry.to) moves.push({ from: entry.path, to: entry.to, at: op.at, op: op.id });
-    } else if (op.action === "restore") {
-      for (const id of op.restores || []) {
-        const origin = byId.get(id);
-        if (!origin) continue;
-        const back = new Set((op.documents || []).map(doc => doc.path));
-        for (const doc of origin.documents || []) if (doc.to && back.has(doc.path)) moves.push({ from: doc.to, to: doc.path, at: op.at, op: op.id });
-      }
-      for (const entry of op.attachments || []) if (entry.to && entry.done) moves.push({ from: entry.to, to: entry.path, at: op.at, op: op.id });
-    }
-  }
-  return moves;
-}
-
-function removalsOfOperations(operations) {
-  const out = new Set();
-  for (const op of Array.isArray(operations) ? operations : []) {
-    if (!op || op.action !== "delete" || !(op.state === "applied" || op.state === "partial")) continue;
-    for (const entry of op.attachments || []) if (entry.choice === "delete" && entry.done) out.add(lower(entry.path));
-  }
-  return out;
-}
-
-function forwarder(moves) {
-  const list = (Array.isArray(moves) ? moves : []).filter(entry => entry && typeof entry.from === "string" && typeof entry.to === "string" && entry.from && entry.to && lower(entry.from) !== lower(entry.to))
-    .slice().sort((a, b) => String(a.at).localeCompare(String(b.at)));
-  return path => {
-    let current = path, index = 0, steps = 0;
-    while (index < list.length && steps < MAX_STEPS) {
-      const at = list.findIndex((entry, position) => position >= index && (lower(entry.from) === lower(current) || within(current, entry.from)));
-      if (at < 0) break;
-      const move = list[at];
-      current = lower(move.from) === lower(current) ? move.to : move.to + current.slice(move.from.length);
-      index = at + 1;
-      steps++;
-    }
-    return current === path ? "" : current;
-  };
-}
-
-function expiredBatches(operations, { now = Date.now(), retentionDays = RETENTION_DAYS, exists = () => false, reverted = new Set() } = {}) {
-  const out = [];
-  for (const op of Array.isArray(operations) ? operations : []) {
-    if (!op || op.action !== "archive" || reverted.has(op.id) || !(op.state === "applied" || op.state === "partial")) continue;
-    const age = now - Date.parse(op.at);
-    if (!(age > retentionDays * 86400000)) continue;
-    const left = (op.documents || []).filter(doc => doc.to && exists(doc.to)).map(doc => doc.to);
-    if (left.length) out.push({ operation: op.id, at: op.at, actor: op.actor, days: Math.floor(age / 86400000), paths: left.slice(0, FINDING_SAMPLE), count: left.length });
-  }
-  return out;
 }
 
 module.exports = {
-  DECLARATION_VERSION, DECLARATION_FILE, FORMATS, DEFAULT_EXCLUDED, RETENTION_DAYS,
-  parseDeclarations, parseManifest, serialize, planRegistry, countedNote, excludedPath, noteTargets, markdownTargets, localPath, resolveFrom,
-  codePointCompare, compareParts, movesOfOperations, removalsOfOperations, forwarder, expiredBatches, within,
+  LifecycleService, LifecycleMonitor, KEYS, UNDO_TAKEOVER_MS, AWAY_MS,
+  validOperation, operationText, parseOperation, createOperation, withState, resolveFacts, pendingOn, undoDue,
+  createAction, actionLine, actionFile, electDevice, buildRank, compareRank, digestOf, lastStamp,
+  parseDeclarations, serialize, planRegistry, countedNote, noteTargets, codePointCompare, compareParts,
+  movesOfOperations, removalsOfOperations, forwarder, expiredBatches, resolveFrom, maskBackticks,
+  _: { ..._, load, statK },
 };
 
 },
-"orbit-collab-core/lifecycle-ops.js": (module, exports) => {
+"orbit-collab-core/path-moves.js": (module, exports) => {
 "use strict";
 
-const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
-const { isUuid } = __orbitUse("orbit-core/runtime/ids.js");
+const { GitHistory, gitBinary, watchHead, movesOf } = __orbitUse("orbit-collab-core/git-history.js");
+const { hiddenPath } = __orbitUse("orbit-collab-core/markdown.js");
 
-const SCHEMA = 1;
-const ACTIONS = Object.freeze(["archive", "delete", "restore"]);
-const STATES = Object.freeze(["planned", "applied", "partial", "rolled-back"]);
-const ITEM_CHOICES = Object.freeze(["keep", "archive", "delete", "left", "restore"]);
-const STEPS = Object.freeze(["fact", "flag", "field", "purge", "promote", "none"]);
-const ATTACHMENT_CHOICES = Object.freeze(["keep", "archive", "delete"]);
-const KEYS = Object.freeze(["schema", "id", "action", "actor", "device", "at", "state", "documents", "items", "attachments", "supersedes", "restores", "errors"]);
-const UNDO_TAKEOVER_MS = 86400000;
-const MAX_BYTES = 4194304, MAX_DOCUMENTS = 5000, MAX_ITEMS = 20000, MAX_ATTACHMENTS = 5000, MAX_LINKS = 1000, MAX_ERRORS = 200;
-const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
-const KIND = /^[a-z][a-z-]{0,31}$/;
-const DEVICE = /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/;
-const CONTROL = /[\x00-\x1f\x7f]/;
-const CONTROL_RUNS = /[\x00-\x1f\x7f]+/g;
-
-const plain = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
-const pathText = value => typeof value === "string" && value.length > 0 && value.length <= 1024 && !CONTROL.test(value) && !value.startsWith("/") && !value.split("/").includes("..");
-const shortText = (value, max) => typeof value === "string" && value.length <= max && !CONTROL.test(value);
-const itemKey = item => item.kind + ":" + item.id;
-const nfc = path => String(path).normalize("NFC");
-
-function fail(reason) { throw new Error(reason); }
-
-function exactKeys(value, keys, what) {
-  if (!plain(value) || Object.keys(value).sort().join(",") !== [...keys].sort().join(",")) fail("unexpected keys in " + what);
-}
-
-function validDocument(doc) {
-  exactKeys(doc, ["path", "to", "documentId"], "a document");
-  if (!pathText(doc.path)) fail("invalid document path");
-  if (doc.to !== "" && !pathText(doc.to)) fail("invalid document target");
-  if (doc.documentId !== "" && !isUuid(doc.documentId)) fail("invalid document ID");
-}
-
-function validItem(item) {
-  exactKeys(item, ["kind", "id", "choice", "step", "done", "ref"], "an item");
-  if (!KIND.test(item.kind)) fail("invalid item kind");
-  if (!shortText(item.id, 400) || !item.id) fail("invalid item ID");
-  if (!ITEM_CHOICES.includes(item.choice)) fail("invalid item choice");
-  if (!STEPS.includes(item.step)) fail("invalid item step");
-  if (typeof item.done !== "boolean") fail("invalid item state");
-  if (!shortText(item.ref, 400)) fail("invalid item reference");
-}
-
-function validAttachment(entry) {
-  exactKeys(entry, ["path", "to", "choice", "done"], "an attachment");
-  if (!pathText(entry.path)) fail("invalid attachment path");
-  if (entry.to !== "" && !pathText(entry.to)) fail("invalid attachment target");
-  if (!ATTACHMENT_CHOICES.includes(entry.choice)) fail("invalid attachment choice");
-  if (typeof entry.done !== "boolean") fail("invalid attachment state");
-}
-
-function validError(entry) {
-  exactKeys(entry, ["target", "error"], "an error");
-  if (!shortText(entry.target, 1100) || !shortText(entry.error, 300)) fail("invalid error entry");
-}
-
-function validAgent(agent) {
-  exactKeys(agent, ["harness", "model"], "an agent");
-  for (const key of ["harness", "model"]) {
-    const value = agent[key];
-    if (typeof value !== "string" || !value.trim() || value !== value.trim() || value.length > 40 || CONTROL.test(value) || value.includes("@")) fail("invalid agent " + key);
-  }
-}
-
-function validOperation(value, name = "") {
-  exactKeys(value, Object.hasOwn(value || {}, "agent") ? [...KEYS, "agent"] : KEYS, "an operation");
-  if (Object.hasOwn(value, "agent")) validAgent(value.agent);
-  if (value.schema !== SCHEMA) fail("unknown schema");
-  if (!isUuid(value.id)) fail("invalid ID");
-  if (name && name !== value.id + ".json") fail("file name does not match the ID");
-  if (!ACTIONS.includes(value.action)) fail("unknown action");
-  if (!validLogin(value.actor)) fail("invalid actor");
-  if (typeof value.device !== "string" || value.device.length > 64 || !DEVICE.test(value.device)) fail("invalid device");
-  if (typeof value.at !== "string" || !ISO.test(value.at) || !Number.isFinite(Date.parse(value.at))) fail("invalid time");
-  if (!STATES.includes(value.state)) fail("unknown state");
-  const list = (key, max) => { if (!Array.isArray(value[key]) || value[key].length > max) fail("invalid " + key); return value[key]; };
-  const documents = list("documents", MAX_DOCUMENTS);
-  if (!documents.length) fail("an operation names at least one document");
-  documents.forEach(validDocument);
-  list("items", MAX_ITEMS).forEach(validItem);
-  list("attachments", MAX_ATTACHMENTS).forEach(validAttachment);
-  for (const key of ["supersedes", "restores"]) if (list(key, MAX_LINKS).some(id => !isUuid(id) || id === value.id)) fail("invalid " + key);
-  if (value.action === "restore" ? !value.restores.length : value.restores.length) fail("only a restore names the operations it restores");
-  list("errors", MAX_ERRORS).forEach(validError);
-  return value;
-}
-
-function operationText(op) {
-  const keys = Object.hasOwn(op, "agent") ? [...KEYS, "agent"] : KEYS;
-  return JSON.stringify(Object.fromEntries(keys.map(key => [key, op[key]])), null, 2) + "\n";
-}
-
-function parseOperation(text, name = "") {
-  if (typeof text !== "string" || text.length > MAX_BYTES) fail("too large");
-  return validOperation(JSON.parse(text), name);
-}
-
-function createOperation({ id, action, actor, device, at, documents = [], items = [], attachments = [], supersedes = [], restores = [], agent = null }) {
-  const op = {
-    schema: SCHEMA, id, action, actor, device, at, state: "planned",
-    documents: documents.map(doc => ({ path: doc.path, to: doc.to || "", documentId: doc.documentId || "" })),
-    items: items.map(item => ({ kind: item.kind, id: item.id, choice: item.choice, step: item.step || "none", done: item.done === true, ref: item.ref || "" })),
-    attachments: attachments.map(entry => ({ path: entry.path, to: entry.to || "", choice: entry.choice, done: entry.done === true })),
-    supersedes: [...new Set(supersedes)], restores: [...new Set(restores)], errors: [],
-  };
-  if (agent) op.agent = { harness: agent.harness, model: agent.model };
-  return validOperation(op);
-}
-
-function withState(op, state, errors = op.errors) {
-  const clean = errors.slice(0, MAX_ERRORS).map(entry => ({ target: String(entry.target).slice(0, 1100), error: String(entry.error).replace(CONTROL_RUNS, " ").slice(0, 300) }));
-  return validOperation({ ...op, state, errors: clean });
-}
-
-function inForce(op, device) {
-  if (op.state === "applied" || op.state === "partial") return true;
-  return op.state === "planned" && op.device === device;
-}
-
-function newer(a, b) {
-  return a.at > b.at || (a.at === b.at && a.id > b.id);
-}
-
-function resolveFacts(ops, { docLive = () => false, docBack = null, device = "" } = {}) {
-  const valid = (Array.isArray(ops) ? ops : []).filter(op => op && inForce(op, device));
-  const isBack = typeof docBack === "function" ? docBack : doc => docLive(doc.path);
-  const recorded = new Map(), revived = new Map();
-  for (const op of valid) if (op.action === "restore") for (const id of op.restores) {
-    const docs = recorded.get(id) || new Set();
-    for (const doc of op.documents) docs.add(nfc(doc.path));
-    recorded.set(id, docs);
-    const items = revived.get(id) || new Set();
-    for (const item of op.items) items.add(itemKey(item));
-    revived.set(id, items);
-  }
-  const reverted = new Set(), returned = new Map();
-  for (const op of valid) {
-    if (op.action === "restore") continue;
-    const docs = recorded.get(op.id) || new Set();
-    const home = op.documents.filter(doc => docs.has(nfc(doc.path)) || isBack(doc, op));
-    if (home.length === op.documents.length) reverted.add(op.id);
-    else if (home.length) returned.set(op.id, Object.freeze(home.map(doc => doc.path)));
-  }
-  const byItem = new Map();
-  for (const op of valid) {
-    if (op.action === "restore" || reverted.has(op.id)) continue;
-    const back = revived.get(op.id);
-    for (const item of op.items) {
-      if (item.choice === "left" || item.choice === "restore" || back?.has(itemKey(item))) continue;
-      const key = itemKey(item), list = byItem.get(key);
-      if (list) list.push({ op, item }); else byItem.set(key, [{ op, item }]);
-    }
-  }
-  const kept = new Set(), archived = new Set(), states = new Map();
-  for (const [key, entries] of byItem) {
-    const ids = new Set(entries.map(entry => entry.op.id)), superseded = new Set();
-    for (const { op } of entries) for (const id of op.supersedes) if (ids.has(id) && id !== op.id) superseded.add(id);
-    const heads = entries.filter(entry => !superseded.has(entry.op.id));
-    const keeping = heads.filter(entry => entry.item.choice === "keep");
-    const going = heads.filter(entry => entry.item.choice === "archive" || entry.item.choice === "delete");
-    const deciding = keeping.length ? keeping : going;
-    if (!deciding.length) continue;
-    const newest = deciding.reduce((a, b) => (newer(a.op, b.op) ? a : b));
-    const state = keeping.length ? "kept" : going.some(entry => entry.item.choice === "delete") ? "deleted" : "archived";
-    if (state === "kept") kept.add(key);
-    else if (going.some(entry => entry.item.step === "fact")) archived.add(key);
-    states.set(key, Object.freeze({ state, ops: Object.freeze(deciding.map(entry => entry.op.id).sort()), at: newest.op.at, actor: newest.op.actor, concurrent: heads.length > 1 }));
-  }
-  const tombstones = new Map();
-  for (const op of valid) {
-    if (op.action === "restore" || reverted.has(op.id)) continue;
-    for (const doc of op.documents) {
-      if (docLive(doc.path) || recorded.get(op.id)?.has(nfc(doc.path))) continue;
-      const key = nfc(doc.path), previous = tombstones.get(key);
-      if (previous && !newer(op, { at: previous.at, id: previous.op })) continue;
-      tombstones.set(key, Object.freeze({ action: op.action, op: op.id, at: op.at, actor: op.actor, to: doc.to }));
-    }
-  }
-  return { kept, archived, states, tombstones, reverted, returned, recorded, revived };
-}
-
-function undoDue(op, { actor = "", admin = false, now = Date.now(), firstSeen = 0, takeoverMs = UNDO_TAKEOVER_MS } = {}) {
-  if (!op || op.action === "restore") return { due: false, firstSeen };
-  if (op.actor === actor) return { due: true, firstSeen };
-  if (!admin) return { due: false, firstSeen };
-  const seen = Number.isFinite(firstSeen) && firstSeen > 0 ? firstSeen : now;
-  return { due: now - seen >= takeoverMs, firstSeen: seen };
-}
-
-function pendingOn(ops, device) {
-  return (Array.isArray(ops) ? ops : []).filter(op => op && op.state === "planned" && op.device === device);
-}
-
-module.exports = {
-  SCHEMA, ACTIONS, STATES, ITEM_CHOICES, STEPS, ATTACHMENT_CHOICES, KEYS, MAX_BYTES,
-  validOperation, operationText, parseOperation, createOperation, withState, resolveFacts, pendingOn, itemKey, undoDue, UNDO_TAKEOVER_MS,
+const SL = 1e6;
+const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const MOVES_INDEX_SAVE_COMMITS = 500;
+const nfc = p => (typeof p === "string" ? p.normalize("NFC") : "");
+const push = (m, k, v) => { const l = m.get(k); l ? l.push(v) : m.set(k, [v]); };
+const at = (app, p) => {
+  const v = app?.vault;
+  if (typeof p !== "string" || !p || !v?.getAbstractFileByPath) return null;
+  try { return v.getAbstractFileByPath(p) || v.getAbstractFileByPath(p.normalize("NFC")) || v.getAbstractFileByPath(p.normalize("NFD")) || null; } catch { return null; }
 };
+const has = (app, p) => Boolean(at(app, p));
+const swapPfx = (full, from, to) => (nfc(from) === full ? to : to + full.slice(nfc(from).length));
 
-},
-"orbit-collab-core/reference-providers.js": (module, exports) => {
-"use strict";
-
-const { keyOf, pathKey, buildGraph } = __orbitUse("orbit-collab-core/reference-graph.js");
-const { isReviewDecision } = __orbitUse("orbit-core/collab/core-constants.js");
-
-const PROVIDER_KEYS = Object.freeze(["kind", "category", "written", "follows", "list"]);
-const FOLLOWS = Object.freeze(["rename", "archive", "restore", "delete"]);
-const MAX_TODOS_PER_ITEM = 50;
-const REVIEW_LINK = /\[\[([^\]|#]+)/;
-
-const text = value => typeof value === "string" ? value : "";
-const list = value => Array.isArray(value) ? value : [];
-const done = status => status === "done" || status === "canceled";
-const excerpt = (value, max = 60) => {
-  const plain = text(value).replace(/!?\[\[([^\]|]*)\|?([^\]]*)\]\]/g, (_, target, label) => label || target).replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/[`*_~>#]+/g, "").replace(/\s+/g, " ").trim();
-  return plain.length > max ? plain.slice(0, max - 1) + "\u2026" : plain;
-};
-
-function validProvider(provider) {
-  if (!provider || typeof provider !== "object") throw new TypeError("A reference provider is an object.");
-  for (const key of PROVIDER_KEYS) if (!(key in provider)) throw new TypeError("A reference provider declares " + key + ".");
-  if (typeof provider.kind !== "string" || !/^[a-z][a-z-]{0,31}$/.test(provider.kind)) throw new TypeError("Invalid reference provider kind.");
-  if (typeof provider.list !== "function") throw new TypeError("A reference provider lists its records.");
-  for (const key of FOLLOWS) if (typeof provider.follows?.[key] !== "string" || !provider.follows[key]) throw new TypeError("A reference provider says how " + provider.kind + " follows a " + key + ".");
-  return Object.freeze({ ...provider, follows: Object.freeze({ ...provider.follows }) });
-}
-
-function createRegistry(initial = []) {
-  const providers = new Map();
-  const registry = {
-    register(provider) {
-      const checked = validProvider(provider);
-      if (providers.has(checked.kind)) throw new Error("A reference provider for " + checked.kind + " exists already.");
-      providers.set(checked.kind, checked);
-      return () => { if (providers.get(checked.kind) === checked) providers.delete(checked.kind); };
-    },
-    get: kind => providers.get(kind) || null,
-    kinds: () => [...providers.keys()],
-    declarations: () => [...providers.values()].map(provider => ({ kind: provider.kind, category: provider.category, written: provider.written, follows: provider.follows })),
-    records(context) {
-      const out = [];
-      for (const provider of providers.values()) {
-        let found = [];
-        try { found = provider.list(context) || []; } catch (error) { context?.onProviderError?.(provider.kind, error); continue; }
-        for (const record of found) out.push(record);
-      }
-      return out;
-    },
-  };
-  for (const provider of initial) registry.register(provider);
-  return registry;
-}
-
-function follow(context, path) {
-  if (typeof path !== "string" || !path) return "";
-  try { return context.resolve?.(path) || path; } catch { return path; }
-}
-
-function mayEdit(context, path) {
-  try { return context.canEdit ? context.canEdit(path) !== false : true; } catch { return false; }
-}
-
-function nativeRecords(context) {
-  return list(context.native).filter(record => record && typeof record.id === "string");
-}
-
-function childrenOf(records) {
-  const children = new Map();
-  for (const record of records) {
-    const parent = text(record.parentId || record.values?.parentId);
-    if (!parent) continue;
-    const entry = children.get(parent);
-    if (entry) entry.push(record.id); else children.set(parent, [record.id]);
+class PathMoves {
+  constructor({ app, actor = () => null, onChange = () => {}, git = null, index } = {}) {
+    Object.assign(this, { app, actor, onChange, git, iOpt: index, moves: [], ks: new Set(), rds: new Set(), head: null, gc: 0, sc: 0, uns: 0, pathIndex: null });
   }
-  return children;
-}
-
-function taskChain(record, children) {
-  const values = record.values || {};
-  const chain = [];
-  for (const id of children.get(record.id) || []) chain.push(keyOf("task", id));
-  for (const id of list(values.related)) chain.push(keyOf("task", id));
-  for (const id of list(values.blockedBy)) chain.push(keyOf("task", id));
-  if (values.decisionId) chain.push(keyOf("decision", values.decisionId));
-  for (const id of list(values.mentions)) chain.push(keyOf("mention", id));
-  return chain;
-}
-
-const nativeTasks = {
-  kind: "task", category: "tasks", written: "person",
-  follows: {
-    rename: "The task's note and links follow Path moves when they are read (workspace.follow); a task in a note moves with its note.",
-    archive: "A task in the archived note goes with it. A task elsewhere that links the note keeps a link marked Archive; when it loses its last live note it is listed in the impact dialog (keep, or archive as a lifecycle fact; task notes set orbit_archived).",
-    restore: "Bringing the note back revives what its operation archived and clears the link marks.",
-    delete: "As archive; a task is never deleted from Markdown by the lifecycle.",
-  },
-  list(context) {
-    const records = nativeRecords(context).filter(record => record.nativeKind === "task" || (!record.nativeKind && record.kind === "task"));
-    const journalTasks = list(context.journal?.task).filter(record => record && !records.some(item => item.id === record.id));
-    const all = [...records, ...journalTasks];
-    const children = childrenOf([...nativeRecords(context), ...journalTasks]);
-    return all.map(record => {
-      const values = record.values || {}, source = text(record.source?.path), native = Boolean(source);
-      const container = native && context.personalTaskPath?.(source) === true;
-      const refs = [];
-      for (const link of list(values.links)) refs.push(follow(context, link));
-      if (values.note && values.note !== source) refs.push(follow(context, values.note));
-      const taskNote = native && context.taskNotePath?.(source) === true;
-      const editable = native ? mayEdit(context, source) : true;
-      return {
-        kind: "task", id: record.id, category: "tasks", title: text(values.title),
-        owner: text(values.owner), people: list(record.assignees).length ? record.assignees : values.assignee ? [values.assignee] : [],
-        state: values.archived === true ? "archived" : "active", status: text(values.status), written: "person",
-        home: native ? { path: source, subject: !container && !taskNote } : null,
-        refs, chain: taskChain(record, children),
-        may: { keep: true, archive: editable, delete: false },
-        incharge: text(values.assignee) || text(values.owner),
-        detail: { step: native ? (taskNote ? "field" : "fact") : "field", due: text(values.due), native },
-      };
+  watch(r) {
+    const e = typeof r === "function" ? { ingest: r } : typeof r?.ingest === "function" ? r : null;
+    if (!e) return () => {};
+    this.rds.add(e);
+    return () => this.rds.delete(e);
+  }
+  async start() {
+    const r = this.app?.vault?.adapter?.getBasePath?.();
+    if (!this.git && typeof r === "string" && r) this.git = new GitHistory({ root: r, gitPath: await gitBinary(this.app), remember: true });
+    if (typeof this.app?.vault?.on === "function") this.ref = this.app.vault.on("rename", (f, o) => this.noteRename(o, f?.path, Array.isArray(f?.children)));
+    await this.restoreIndex();
+    if (this.dead) return;
+    if (r && this.git) this.stopW = watchHead({ root: r, app: this.app, onChange: () => this.refresh() });
+    await this.refresh();
+  }
+  add(m) {
+    const sk = `${m.from}\0${m.to}\0`, k = sk + (m.sha || "");
+    if (this.ks.has(k)) return false;
+    const h = m.sha && this.ks.has(sk) && this.moves.find(x => !x.sha && x.from === m.from && x.to === m.to && Math.abs(x.at - m.at) < 216e5);
+    if (h) {
+      if (Boolean(h.folder) !== Boolean(m.folder)) this.pathIndex = null;
+      Object.assign(h, m, { seq: ++this.gc * SL });
+      if (!this.moves.some(x => !x.sha && x.from === m.from && x.to === m.to)) this.ks.delete(sk);
+      this.ks.add(k);
+      return true;
+    }
+    m.seq = m.sha ? ++this.gc * SL : this.gc * SL + (++this.sc % SL || 1);
+    this.ks.add(k);
+    this.moves.push(m);
+    return true;
+  }
+  noteRename(f, t, dir = false) {
+    if (this.dead || typeof f !== "string" || typeof t !== "string" || !f || !t || f === t || (hiddenPath(f) && hiddenPath(t)) || /\.tmp$/i.test(f)) return;
+    if (this.add({ sha: null, login: this.actor?.() || null, email: "", at: Date.now(), from: f, to: t, folder: dir })) this.chg();
+  }
+  chg() { try { this.onChange(); } catch {} }
+  resetWith(ms) {
+    const ss = this.moves.filter(m => !m.sha).sort((x, y) => x.seq - y.seq);
+    this.moves = [];
+    this.ks = new Set();
+    this.gc = 0;
+    this.pathIndex = null;
+    let ch = false;
+    for (const m of ms) ch = this.add(m) || ch;
+    ss.forEach((m, i) => {
+      const k = `${m.from}\0${m.to}\0`;
+      if (!this.ks.has(k)) { this.ks.add(k); m.seq = this.gc * SL + i + 1; this.moves.push(m); }
     });
-  },
-};
-
-const mentions = {
-  kind: "mention", category: "mentions", written: "person",
-  follows: {
-    rename: "A mention is text in its note and moves with it.",
-    archive: "A mention goes with its note; the impact dialog can turn an open one into a task first (Keep).",
-    restore: "Bringing the note back brings the mention back.",
-    delete: "As archive.",
-  },
-  list(context) {
-    return nativeRecords(context).filter(record => record.nativeKind === "mention" || record.nativeKind === "request").map(record => ({
-      kind: "mention", id: record.id, category: "mentions", title: [...list(record.assignees).map(login => "@" + login), excerpt(record.values?.title, 80)].join(" ").trim(), owner: text(record.values?.owner),
-      people: list(record.assignees), state: record.values?.archived === true ? "archived" : "active", status: text(record.values?.status), written: "person",
-      home: { path: text(record.source?.path), subject: true }, refs: [], chain: [],
-      may: { keep: false, archive: true, delete: false, rescue: !done(record.values?.status) && list(record.assignees).length > 0 },
-      detail: { step: "none", request: record.nativeKind === "request", line: Number.isInteger(record.source?.line) ? record.source.line : -1 },
-    }));
-  },
-};
-
-function reviewPage(record) {
-  const values = record.values || {};
-  if (!isReviewDecision(values)) return "";
-  const link = REVIEW_LINK.exec(text(values.rationale))?.[1]?.trim();
-  return link ? (/\.md$/i.test(link) ? link : link + ".md") : "";
-}
-
-const decisions = {
-  kind: "decision", category: "decisions", written: "person",
-  follows: {
-    rename: "Page links and block placements follow Path moves when shown; under decision format 2 the owner's next edit stores the moved path.",
-    archive: "A decision placed or linked only in archived notes is listed in the impact dialog; Archive writes the existing archive flag (owner or admin).",
-    restore: "Bringing the note back removes the flag that the operation wrote.",
-    delete: "A deleted home page archives a document-bound decision by derivation (Decisions of deleted pages); Delete in the dialog purges it with a receipt (owner or admin).",
-  },
-  list(context) {
-    const actor = text(context.actor), admin = context.admin === true;
-    return list(context.journal?.decision).map(record => {
-      const values = record.values || {}, owner = text(values.owner || record.owner);
-      const refs = [];
-      const page = reviewPage(record);
-      if (page) refs.push(follow(context, page));
-      for (const link of list(values.links)) if (link?.kind === "page") refs.push(follow(context, link.target));
-      for (const home of list(context.decisionHomes?.(record.id))) refs.push(follow(context, home));
-      const chain = [];
-      if (values.taskId) chain.push(keyOf("task", values.taskId));
-      for (const link of list(values.links)) if (link?.kind === "task" || link?.kind === "decision") chain.push(keyOf(link.kind, link.target));
-      const permitted = admin || (Boolean(actor) && owner === actor);
-      return {
-        kind: "decision", id: record.id, category: page ? "reviews" : "decisions", title: text(values.title), owner,
-        people: list(values.eligible), state: record.archived ? "archived" : "active", status: text(values.status), written: "person",
-        home: null, refs, chain, may: { keep: true, archive: permitted, delete: permitted }, incharge: owner,
-        detail: { step: "flag", heads: list(record.heads), review: Boolean(page), closesAt: text(values.closesAt) },
-      };
-    });
-  },
-};
-
-const reviews = {
-  kind: "review", category: "reviews", written: "derived",
-  follows: {
-    rename: "A review is the page's front matter and its review decision; both follow the page.",
-    archive: "A review in flight settles with its page: archived pages are not reviewed and their review to-dos end.",
-    restore: "The page's review state comes back with the page.",
-    delete: "As archive.",
-  },
-  list(context) {
-    return list(context.reviews).filter(row => row && text(row.path)).map(row => ({
-      kind: "review", id: row.path, category: "reviews", title: text(row.title), owner: text(row.requester),
-      people: list(row.reviewers), state: "active", status: text(row.state), written: "derived",
-      home: { path: row.path, subject: true }, refs: [], chain: row.decisionId ? [keyOf("decision", row.decisionId)] : [],
-      may: { keep: false, archive: true, delete: false }, detail: { step: "none" },
-    }));
-  },
-};
-
-const comments = {
-  kind: "comment", category: "comments", written: "person",
-  follows: {
-    rename: "A document thread's anchor follows Path moves and the page's orbit_document_id (Anchor identity and states).",
-    archive: "A document thread goes with its page; Keep leaves an open thread listed as open.",
-    restore: "Bringing the page back brings its threads back.",
-    delete: "Threads of a deleted page are archived by derivation; Delete in the dialog purges a thread with a receipt (author or admin).",
-  },
-  list(context) {
-    const actor = text(context.actor), admin = context.admin === true;
-    return list(context.journal?.comment).map(record => {
-      const values = record.values || {}, author = text(values.owner || record.owner);
-      const root = !values.parentId;
-      const documentRoot = root && values.documentId === record.id;
-      const of = !root ? keyOf("comment", values.parentId)
-        : values.taskId ? keyOf("task", values.taskId) : values.decisionId ? keyOf("decision", values.decisionId) : "";
-      const path = documentRoot ? follow(context, text(values.anchor?.path)) : "";
-      const permitted = admin || (Boolean(actor) && author === actor);
-      return {
-        kind: "comment", id: record.id, category: "comments", title: [excerpt(values.text), documentRoot && excerpt(values.anchor?.quote || values.anchor?.exact || values.anchor?.text, 24) ? "\u00b7 \u300c" + excerpt(values.anchor?.quote || values.anchor?.exact || values.anchor?.text, 24) + "\u300d" : ""].join(" ").trim(), owner: author, people: author ? [author] : [],
-        state: values.deleted === true || record.hidden ? "hidden" : "active", status: values.resolved ? "resolved" : "open", written: "person",
-        home: documentRoot && path ? { path, subject: true } : null, refs: [], chain: [], of,
-        may: { keep: documentRoot && !values.resolved, archive: true, delete: documentRoot && permitted, rescue: documentRoot && !values.resolved },
-        incharge: author, detail: { step: documentRoot ? "none" : "none", heads: list(record.heads), thread: documentRoot },
-      };
-    });
-  },
-};
-
-const ballots = {
-  kind: "ballot", category: "decisions", written: "person",
-  follows: { rename: "A ballot names its decision only.", archive: "A ballot follows its decision.", restore: "A ballot follows its decision.", delete: "A ballot is purged with its decision." },
-  list(context) {
-    return list(context.journal?.ballot).map(record => ({
-      kind: "ballot", id: record.id, category: "decisions", owner: text(record.values?.owner), state: "active", written: "person",
-      of: keyOf("decision", text(record.values?.decisionId)), may: { keep: false, archive: true }, detail: { step: "none" },
-    }));
-  },
-};
-
-const reactions = {
-  kind: "reaction", category: "comments", written: "person",
-  follows: { rename: "A reaction names its comment only.", archive: "A reaction follows its comment.", restore: "A reaction follows its comment.", delete: "A reaction is purged with its comment." },
-  list(context) {
-    return list(context.journal?.reaction).map(record => ({
-      kind: "reaction", id: record.id, category: "comments", owner: text(record.values?.owner), state: "active", written: "person",
-      of: keyOf("comment", text(record.values?.commentId)), may: { keep: false, archive: true }, detail: { step: "none" },
-    }));
-  },
-};
-
-const positions = {
-  kind: "position", category: "background", written: "derived",
-  follows: {
-    rename: "A whiteboard position names a task ID, which a rename does not change.",
-    archive: "A position of a task that no longer exists leaves the device's file at its next write (Whiteboard positions).",
-    restore: "A position stays while its task is archived and shows again with it.",
-    delete: "As archive.",
-  },
-  list(context) {
-    return list(context.boards).filter(node => node && text(node.id)).map(node => ({
-      kind: "position", id: node.id, category: "background", state: "active", written: "derived",
-      of: keyOf("task", node.id), may: { keep: false, archive: true }, detail: { step: "none" },
-    }));
-  },
-};
-
-const anchors = {
-  kind: "anchor", category: "background", written: "derived",
-  follows: {
-    rename: "An anchor hint names a comment topic; the thread's anchor follows the page.",
-    archive: "Hints of threads that end are removed by Orbit Comments' rules (Store catalog: anchors).",
-    restore: "A hint stays while its thread is archived.",
-    delete: "As archive.",
-  },
-  list(context) {
-    return list(context.anchors).filter(entry => entry && text(entry.topic)).map(entry => ({
-      kind: "anchor", id: text(entry.file) || entry.topic, category: "background", state: "active", written: "derived",
-      of: keyOf("comment", entry.topic), may: { keep: false, archive: true }, detail: { step: "none", path: text(entry.path) },
-    }));
-  },
-};
-
-function todoRows(context) {
-  const rows = [];
-  const push = (kind, id, people, category) => {
-    for (const login of list(people).slice(0, MAX_TODOS_PER_ITEM)) {
-      if (typeof login !== "string" || !login) continue;
-      rows.push({ kind: "todo", id: keyOf(kind, id) + ">" + login, category, owner: login, people: [login], state: "active", written: "derived",
-        of: keyOf(kind, id), may: { keep: false, archive: true }, detail: { step: "none", login, item: keyOf(kind, id) } });
-    }
-  };
-  for (const record of nativeRecords(context)) {
-    if (record.values?.archived === true || done(record.values?.status)) continue;
-    if (record.nativeKind === "mention" || record.nativeKind === "request") push("mention", record.id, record.assignees, "notifications");
-    else push("task", record.id, record.assignees, "notifications");
+    return ch;
   }
-  for (const row of list(context.reviews)) if (row && text(row.path) && ["requested", "changes-requested"].includes(row.state)) push("review", row.path, row.reviewers, "notifications");
-  for (const record of list(context.journal?.decision)) {
-    if (record.archived || record.values?.status !== "open") continue;
-    push("decision", record.id, record.values?.eligible, "notifications");
+  refresh() {
+    if (this.dead || !this.git) return Promise.resolve(false);
+    if (this.run) { this.ag = true; return this.run; }
+    return (this.run = (async () => {
+      let ch = false;
+      do {
+        this.ag = false;
+        try {
+          if (!this.rdy && !(this.rdy = await this.git.available())) break;
+          const h = await this.git.head();
+          if (!h || (h === this.head && this.deliv)) continue;
+          const b = this.head && (this.head === h || await this.git.isAncestor(this.head, h)) ? this.head : null;
+          const cs = b === h ? [] : await this.git.changes(b, h), fm = movesOf(cs);
+          if (!b) ch = this.resetWith(fm) || ch;
+          else for (const m of fm) ch = this.add(m) || ch;
+          this.head = h;
+          this.deliv = true;
+          for (const r of [...this.rds]) try { r.ingest(cs, { full: !b, base: b, head: h, git: this.git, moves: fm }); } catch {}
+          this.uns += cs.length;
+          if (!b || this.uns >= MOVES_INDEX_SAVE_COMMITS) this.saveIndex();
+        } catch { this.rdy = false; break; }
+      } while (this.ag && !this.dead);
+      if (ch && !this.dead) this.chg();
+      return ch;
+    })().finally(() => { this.run = null; }));
   }
-  return rows;
-}
-
-const todos = {
-  kind: "todo", category: "notifications", written: "derived",
-  follows: {
-    rename: "A to-do is derived from its item and shows it at its current path.",
-    archive: "A to-do ends when its item is archived; a kept item keeps its to-dos.",
-    restore: "A to-do comes back with its item.",
-    delete: "As archive.",
-  },
-  list: todoRows,
-};
-
-const reminders = {
-  kind: "reminder", category: "reminders", written: "derived",
-  follows: {
-    rename: "A reminder is derived from its item.",
-    archive: "A reminder ends with its item; the device's receipts of it expire with account state.",
-    restore: "A reminder comes back with its item.",
-    delete: "As archive.",
-  },
-  list(context) {
-    const rows = [];
-    for (const record of nativeRecords(context)) {
-      if (!record.values?.due || done(record.values?.status) || record.values?.archived === true) continue;
-      const kind = record.nativeKind === "mention" || record.nativeKind === "request" ? "mention" : "task";
-      rows.push({ kind: "reminder", id: keyOf(kind, record.id) + ">due", category: "reminders", state: "active", written: "derived",
-        of: keyOf(kind, record.id), people: list(record.assignees), may: { keep: false, archive: true }, detail: { step: "none", due: record.values.due } });
-    }
-    for (const record of list(context.journal?.decision)) {
-      if (record.archived || record.values?.status !== "open" || !record.values?.closesAt) continue;
-      rows.push({ kind: "reminder", id: keyOf("decision", record.id) + ">due", category: "reminders", state: "active", written: "derived",
-        of: keyOf("decision", record.id), people: list(record.values?.eligible), may: { keep: false, archive: true }, detail: { step: "none", due: record.values.closesAt } });
-    }
-    return rows;
-  },
-};
-
-const packed = {
-  kind: "packed", category: "background", written: "person",
-  follows: {
-    rename: "A packed thread names its page by path; Path moves resolve it.",
-    archive: "Packed records go with their page; the pack is never rewritten.",
-    restore: "Bringing the page back brings its packed records back.",
-    delete: "Packed records of a deleted page stay in their pack until the journal's retention drops the pack.",
-  },
-  list(context) {
-    const out = [], seen = new Set(list(context.journal?.comment).map(record => record.id));
-    for (const topic of list(context.cold)) {
-      if (topic?.kind !== "thread" || !text(topic.path) || !text(topic.id) || seen.has(topic.id)) continue;
-      seen.add(topic.id);
-      out.push({
-        kind: "comment", id: topic.id, category: "background", title: "", owner: "", people: [], state: "active", status: "", written: "person",
-        home: { path: follow(context, text(topic.path)), subject: true }, refs: [], chain: [], of: "",
-        may: { keep: false, archive: true, delete: false, rescue: false }, incharge: "", detail: { step: "none", packed: true },
+  indexSnapshot() {
+    if (this.iSt !== undefined) return this.iSt;
+    if (this.iOpt !== undefined) return (this.iSt = this.iOpt);
+    try {
+      const { fileSnapshot } = __orbitUse("orbit-core/storage/view-snapshot.js"), { deviceIdOf } = __orbitUse("orbit-collab-core/account-state.js");
+      return (this.iSt = fileSnapshot(this.app, { plugin: "orbit-identity", name: "moves-index", version: 1, device: deviceIdOf(this.app), maxBytes: 33554432 }));
+    } catch { return (this.iSt = null); }
+  }
+  async restoreIndex() {
+    const st = this.indexSnapshot();
+    if (!st) return false;
+    try {
+      const m = (await st.read())?.model, ok = x => { if (!x) throw 0; };
+      if (this.dead || !m || typeof m !== "object" || Array.isArray(m) || !SHA.test(m.head || "")) return false;
+      const { paths, commits, moves } = m;
+      ok(Array.isArray(paths) && paths.every(p => typeof p === "string") && Array.isArray(commits) && Array.isArray(moves));
+      const cs = commits.map(r => {
+        ok(Array.isArray(r) && r.length === 4 && SHA.test(r[0]) && typeof r[1] === "string" && typeof r[2] === "string" && Number.isFinite(r[3]));
+        return { sha: r[0], login: r[1] || null, email: r[2], at: r[3] };
       });
+      const get = (a, i) => { ok(Number.isInteger(i) && i >= 0 && i < a.length); return a[i]; };
+      const dec = { path: i => get(paths, i), commit: i => get(cs, i) };
+      const ms = moves.map(r => {
+        ok(Array.isArray(r) && r.length === 4 && Number.isInteger(r[3]));
+        return { ...dec.commit(r[0]), from: dec.path(r[1]), to: dec.path(r[2]), ...(r[3] & 1 ? { inferred: true } : {}), ...(r[3] & 2 ? { folder: true } : {}) };
+      });
+      const ps = m.readers && typeof m.readers === "object" ? m.readers : {}, aps = [];
+      for (const r of this.rds) if (r.key && typeof r.restore === "function") {
+        const fn = r.restore(ps[r.key], dec, { head: m.head });
+        if (typeof fn !== "function") return false;
+        aps.push(fn);
+      }
+      this.resetWith(ms);
+      this.head = m.head;
+      aps.forEach(f => f());
+      this.chg();
+      return true;
+    } catch { return false; }
+  }
+  saveIndex() {
+    const st = this.indexSnapshot();
+    if (!st || !this.head || this.dead) return false;
+    try {
+      const paths = [], commits = [], pm = new Map(), cm = new Map(), readers = {};
+      const put = (m, a, k, v) => (m.has(k) ? m.get(k) : (m.set(k, a.length), a.push(v) - 1));
+      const enc = { path: p => put(pm, paths, p, p), commit: c => put(cm, commits, c.sha, [c.sha, c.login || "", c.email || "", Number.isFinite(c.at) ? c.at : 0]) };
+      const moves = this.moves.filter(m => m.sha).sort((a, b) => a.seq - b.seq)
+        .map(m => [enc.commit(m), enc.path(m.from), enc.path(m.to), (m.inferred ? 1 : 0) | (m.folder ? 2 : 0)]);
+      for (const r of this.rds) if (r.key && typeof r.snapshot === "function") readers[r.key] = r.snapshot(enc);
+      this.sav = Promise.resolve(st.write({ head: this.head, paths, commits, moves, readers })).catch(() => {});
+      this.uns = 0;
+      return true;
+    } catch { return false; }
+  }
+  clearIndex() { this.uns = 0; return Promise.resolve(this.indexSnapshot()?.clear?.()); }
+  departures(p, { after = null, since = null } = {}) {
+    const np = nfc(p);
+    return this.candidates("from", p)
+      .filter(m => (after === null || m.seq > after) && (since === null || m.at >= since))
+      .sort((a, b) => (after === null ? b.seq - a.seq : a.seq - b.seq))
+      .map(m => ({ ...m, target: swapPfx(np, m.from, m.to) }));
+  }
+  resolve(p, { since = null } = {}) {
+    if (typeof p !== "string" || !p) return null;
+    const hit = x => { const f = at(this.app, x); return f ? f.path || x : null; };
+    const top = hit(p);
+    if (top) return top;
+    const seen = new Set([nfc(p)]);
+    const go = (c, a, d) => {
+      if (d >= 64) return null;
+      for (const m of this.departures(c, d ? { after: a } : { since })) {
+        const nt = nfc(m.target);
+        if (seen.has(nt)) continue;
+        const h = hit(m.target);
+        if (h) return h;
+        seen.add(nt);
+        const f = go(m.target, m.seq, d + 1);
+        if (f) return f;
+      }
+      return null;
+    };
+    return go(p, null, 0);
+  }
+  history(p) {
+    const o = [], seen = new Set();
+    let c = p, bef = Infinity;
+    for (let s = 0; s < 64 && typeof c === "string" && !seen.has(nfc(c)); s++) {
+      const nc = nfc(c);
+      seen.add(nc);
+      const m = this.candidates("to", c).filter(i => i.seq < bef).sort((a, b) => b.seq - a.seq)[0];
+      if (!m) break;
+      bef = m.seq;
+      const from = swapPfx(nc, m.to, m.from);
+      o.unshift({ from, to: c, at: m.at, login: m.login || null, sha: m.sha || null });
+      c = from;
     }
-    return out;
-  },
-};
-
-function builtInProviders() {
-  return [nativeTasks, mentions, decisions, reviews, comments, ballots, reactions, positions, anchors, todos, reminders, packed];
+    return o;
+  }
+  candidates(side, p) {
+    const ms = this.moves;
+    if (this.pathIndex?.ms !== ms || this.pathIndex.length > ms.length) {
+      this.pathIndex = { ms, length: 0, from: new Map(), to: new Map(), ds: [], pos: new Map() };
+    }
+    const x = this.pathIndex;
+    for (; x.length < ms.length; x.length++) {
+      const m = ms[x.length];
+      x.pos.set(m, x.length);
+      if (m.folder) x.ds.push(m); else { push(x.from, nfc(m.from), m); push(x.to, nfc(m.to), m); }
+    }
+    const w = nfc(p), ex = x[side].get(w) || [];
+    const ds = x.ds.filter(m => { const f = nfc(m[side]); return w === f || w.startsWith(f + "/"); });
+    return ds.length ? [...ex, ...ds].sort((a, b) => x.pos.get(a) - x.pos.get(b)) : ex;
+  }
+  list() { return this.moves.slice().sort((a, b) => a.seq - b.seq).map(({ seq: _s, ...m }) => m); }
+  dispose() {
+    if (!this.dead && this.uns > 0) this.saveIndex();
+    this.dead = true;
+    this.stopW?.();
+    this.stopW = null;
+    if (this.ref) this.app?.vault?.offref?.(this.ref);
+    const st = this.iSt, p = this.sav;
+    this.sav = null;
+    if (st?.dispose) void (p ? p.finally(() => st.dispose()) : st.dispose());
+    this.git?.dispose?.();
+    this.moves = [];
+    this.pathIndex = null;
+    this.ks.clear();
+    this.rds.clear();
+  }
 }
 
-function documentState(context, path) {
-  try {
-    const status = context.status?.(path);
-    const state = status?.state;
-    if (state === "live") return context.archived?.(path) ? "archived" : "live";
-    if (state === "archived") return "archived";
-    if (state === "deleted") return "deleted";
-    const tomb = context.tombstone?.(path);
-    if (tomb) return tomb.action === "delete" ? "deleted" : "archived";
-    return "missing";
-  } catch { return "missing"; }
-}
-
-function graphOf(context, registry) {
-  const records = registry.records(context);
-  const documents = new Map();
-  const note = (path, extra = {}) => {
-    const key = pathKey(path);
-    if (!key || documents.has(key)) return;
-    const live = context.exists?.(path) === true;
-    const state = live ? (context.archived?.(path) ? "archived" : "live") : documentState(context, path);
-    documents.set(key, { path, state, ...extra });
-  };
-  for (const file of list(context.files)) {
-    const path = text(file?.path);
-    if (!path) continue;
-    const attachment = file.attachment === true;
-    documents.set(pathKey(path), { path, state: context.archived?.(path) ? "archived" : "live", attachment, managed: file.managed === true, owner: text(file.owner) });
-  }
-  for (const record of records) {
-    if (record.home?.path) note(record.home.path);
-    for (const ref of list(record.refs)) note(ref);
-  }
-  const links = [], uses = [];
-  for (const entry of list(context.links)) {
-    if (!entry || !entry.from || !entry.to) continue;
-    note(entry.to, { attachment: entry.attachment === true });
-    if (entry.attachment) uses.push({ from: entry.from, to: entry.to });
-    else links.push({ from: entry.from, to: entry.to });
-  }
-  return buildGraph({ documents: [...documents.values()], records, links, uses });
-}
-
-module.exports = { createRegistry, builtInProviders, validProvider, graphOf, documentState, reviewPage, FOLLOWS };
+module.exports = { PathMoves, MOVES_INDEX_SAVE_COMMITS, _p: { nfc, push, at, has, SHA } };
 
 },
-"orbit-collab-core/reference-graph.js": (module, exports) => {
+"orbit-core/storage/view-snapshot.js": (module, exports) => {
 "use strict";
 
-const CATEGORIES = Object.freeze(["tasks", "chain", "decisions", "reviews", "comments", "mentions", "notifications", "reminders", "attachments", "background"]);
-const DOCUMENT_STATES = Object.freeze(["live", "archived", "deleted", "missing"]);
-const RECORD_STATES = Object.freeze(["active", "archived", "hidden"]);
-const CHOICES = Object.freeze(["keep", "archive", "delete"]);
-const WRITTEN = Object.freeze(["person", "derived"]);
-const MAX_RECORDS = 500000;
+const { windowTiming } = __orbitUse("orbit-core/runtime/frame.js");
+const { windowOf } = __orbitUse("orbit-core/runtime/visibility.js");
+let _vp = null;
+const atomicWriteFile = (adapter, filePath, text, opts) => (_vp ||= __orbitUse("orbit-core/storage/vault-paths.js")).atomicWriteFile(adapter, filePath, text, opts);
 
-const keyOf = (kind, id) => kind + ":" + id;
-const pathKey = path => typeof path === "string" ? path.normalize("NFC") : "";
-const within = (path, folder) => path === folder || path.startsWith(folder + "/");
+const VIEW_SNAPSHOT_MAX_BYTES = 262144, FILE_SNAPSHOT_MAX_BYTES = 4194304, SNAPSHOT_IDLE_TIMEOUT_MS = 2000;
+const SNAPSHOT_FORMAT = 1, VIEW_SNAPSHOT_KEY_PREFIX = "orbit-view-snapshot", FILE_SNAPSHOT_FOLDER = "snapshots";
+const SAFE_FILE_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]*$/, SNAP_KEY = Symbol.for("orbit.viewSnapshot.v1");
+const storeHost = (globalThis[SNAP_KEY] ||= { byApp: new WeakMap(), detached: new Map() });
+const encoder = typeof TextEncoder === "function" ? new TextEncoder() : null;
 
-function add(map, key, value) {
-  const set = map.get(key);
-  if (set) set.add(value); else map.set(key, new Set([value]));
+function storedRecord(app, id) {
+  let records = app && typeof app === "object" ? storeHost.byApp.get(app) : storeHost.detached;
+  if (!records) storeHost.byApp.set(app, (records = new Map()));
+  let rec = records.get(id);
+  if (!rec) records.set(id, (rec = { knownSig: undefined, chain: Promise.resolve() }));
+  return rec;
+}
+function reportSnapshot(app, level, event, data, failure) {
+  if (!app || typeof app !== "object") return;
+  try {
+    const { sinkOf, errorFields } = __orbitUse("orbit-core/runtime/diagnostics.js");
+    sinkOf(app).push({ plugin: data?.plugin || "orbit", level, event, data: level === "error" ? { ...data, error: errorFields(failure) } : data });
+  } catch {}
+}
+function utf8Bytes(text) {
+  if (typeof Buffer !== "undefined" && typeof Buffer.byteLength === "function") return Buffer.byteLength(text, "utf8");
+  return encoder ? encoder.encode(text).length : text.length * 3;
+}
+function signatureOf(text) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193) >>> 0;
+  return `${text.length}:${h.toString(16).padStart(8, "0")}`;
+}
+function versionText(v) {
+  if (v === undefined || v === null || v === "") throw new TypeError("A snapshot needs the version of its model.");
+  return String(v);
+}
+function readEnvelope(env, version, account, device) {
+  if (!env || typeof env !== "object" || env.v !== SNAPSHOT_FORMAT || String(env.version) !== version) return null;
+  if ((typeof env.account === "string" ? env.account : "") !== account) return null;
+  if (device !== undefined && env.device !== device) return null;
+  return Number.isFinite(env.at) && Object.prototype.hasOwnProperty.call(env, "model") ? env : null;
 }
 
-function uniqueKeys(list, normalize) {
-  const out = [];
-  const seen = new Set();
-  for (const item of Array.isArray(list) ? list : []) {
-    const key = normalize(item);
-    if (!key || seen.has(key)) continue;
-    seen.add(key);
-    out.push(key);
+function snapshotWriter(app, { maxBytes, describe, store, stored }) {
+  const timing = windowTiming(windowOf(app));
+  const state = { pending: false, model: undefined, at: 0, cancelIdle: null, disposed: false, warnedTooLarge: false };
+  function flushPending() {
+    state.cancelIdle?.();
+    state.cancelIdle = null;
+    if (!state.pending) return null;
+    const model = state.model, at = state.at;
+    state.pending = false;
+    state.model = undefined;
+    let modelText = null;
+    try { const s = JSON.stringify(model); modelText = typeof s === "string" ? s : null; }
+    catch (error) { reportSnapshot(app, "error", "snapshot.serialize-failed", describe(), error); return null; }
+    if (modelText === null) return null;
+    const sig = signatureOf(modelText);
+    if (sig === stored.knownSig) return null;
+    const info = describe(), devField = info.device === undefined ? "" : `,"device":${JSON.stringify(info.device)}`;
+    const text = `{"v":${SNAPSHOT_FORMAT},"version":${JSON.stringify(info.version)},"account":${JSON.stringify(info.account)}${devField},"at":${JSON.stringify(at)},"sig":${JSON.stringify(sig)},"model":${modelText}}`;
+    const bytes = utf8Bytes(text);
+    if (bytes > maxBytes) {
+      if (!state.warnedTooLarge) reportSnapshot(app, "warn", "snapshot.too-large", { ...info, bytes, maxBytes });
+      state.warnedTooLarge = true;
+      return null;
+    }
+    const previousSig = stored.knownSig;
+    stored.knownSig = sig;
+    return store({ model, at, sig, text, previousSig });
   }
-  return out;
+  return {
+    state, flushPending,
+    write(model) {
+      if (state.disposed) return;
+      if (model === undefined) throw new TypeError("A snapshot model must be JSON data.");
+      state.pending = true;
+      state.model = model;
+      state.at = timing.wallNow();
+      if (!state.cancelIdle) state.cancelIdle = timing.whenIdle(flushPending, SNAPSHOT_IDLE_TIMEOUT_MS);
+    },
+    pendingSnapshot: () => (state.pending ? { model: state.model, at: state.at } : null),
+    dropPending() { state.cancelIdle?.(); state.cancelIdle = null; state.pending = false; state.model = undefined; },
+  };
 }
 
-function documentNode(doc) {
-  const key = pathKey(doc?.path);
-  if (!key) return null;
-  return Object.freeze({
-    key, path: doc.path, state: DOCUMENT_STATES.includes(doc.state) ? doc.state : "missing",
-    attachment: doc.attachment === true, title: typeof doc.title === "string" ? doc.title : "",
-    owner: typeof doc.owner === "string" ? doc.owner : "", managed: doc.managed === true,
+function viewSnapshot(app, { plugin, view, account = "", version, maxBytes = VIEW_SNAPSHOT_MAX_BYTES } = {}) {
+  if (typeof plugin !== "string" || !plugin) throw new TypeError("viewSnapshot needs the plugin id.");
+  if (typeof view !== "string" || !view) throw new TypeError("viewSnapshot needs the view name.");
+  const versionKey = versionText(version), accountKey = typeof account === "string" ? account : "";
+  const limit = Number.isFinite(maxBytes) && maxBytes > 0 ? maxBytes : VIEW_SNAPSHOT_MAX_BYTES;
+  const key = [VIEW_SNAPSHOT_KEY_PREFIX, plugin, view, ...(accountKey ? [accountKey] : [])].map(encodeURIComponent).join(":");
+  const describe = () => ({ plugin, view, version: versionKey, account: accountKey }), stored = storedRecord(app, `view:${key}`);
+  const writer = snapshotWriter(app, {
+    maxBytes: limit, describe, stored,
+    store({ model, at, sig, previousSig }) {
+      try {
+        if (typeof app?.saveLocalStorage !== "function") throw new Error("Local storage is unavailable.");
+        app.saveLocalStorage(key, { v: SNAPSHOT_FORMAT, version: versionKey, account: accountKey, at, sig, model });
+      } catch (error) { stored.knownSig = previousSig; reportSnapshot(app, "error", "snapshot.write-failed", describe(), error); }
+      return null;
+    },
   });
+  return {
+    key,
+    read() {
+      const pending = writer.pendingSnapshot();
+      if (pending) return pending;
+      let env = null;
+      try { env = typeof app?.loadLocalStorage === "function" ? app.loadLocalStorage(key) : null; } catch { return null; }
+      const valid = readEnvelope(env, versionKey, accountKey);
+      if (!valid) return null;
+      stored.knownSig = typeof valid.sig === "string" ? valid.sig : undefined;
+      return { model: valid.model, at: valid.at };
+    },
+    write: model => writer.write(model),
+    clear() {
+      writer.dropPending();
+      stored.knownSig = null;
+      try { app?.saveLocalStorage?.(key, null); } catch (error) { reportSnapshot(app, "error", "snapshot.clear-failed", describe(), error); }
+    },
+    flush: () => writer.flushPending(),
+    dispose() { if (!writer.state.disposed) { writer.flushPending(); writer.state.disposed = true; } },
+  };
 }
 
-function recordNode(record) {
-  if (!record || typeof record.kind !== "string" || !record.kind || typeof record.id !== "string" || !record.id) return null;
-  const key = keyOf(record.kind, record.id);
-  const home = record.home && pathKey(record.home.path) ? Object.freeze({ key: pathKey(record.home.path), path: record.home.path, subject: record.home.subject !== false }) : null;
-  const refs = uniqueKeys(record.refs, pathKey).filter(ref => !home || ref !== home.key || !home.subject);
-  const chain = uniqueKeys(record.chain, item => typeof item === "string" ? item : item && item.kind && item.id ? keyOf(item.kind, item.id) : "").filter(item => item !== key);
-  const of = typeof record.of === "string" ? record.of : record.of && record.of.kind && record.of.id ? keyOf(record.of.kind, record.of.id) : "";
-  return Object.freeze({
-    key, kind: record.kind, id: record.id,
-    category: CATEGORIES.includes(record.category) ? record.category : "background",
-    title: typeof record.title === "string" ? record.title : "",
-    owner: typeof record.owner === "string" ? record.owner : "",
-    people: Object.freeze(uniqueKeys(record.people, item => typeof item === "string" ? item : "")),
-    state: RECORD_STATES.includes(record.state) ? record.state : "active",
-    status: typeof record.status === "string" ? record.status : "",
-    written: WRITTEN.includes(record.written) ? record.written : "person",
-    home, refs: Object.freeze(refs), chain: Object.freeze(chain), of: of && of !== key ? of : "",
-    pinned: record.pinned === true,
-    may: Object.freeze({
-      keep: record.may?.keep !== false, archive: record.may?.archive !== false, delete: record.may?.delete === true,
-      rescue: record.may?.rescue === true,
-    }),
-    incharge: typeof record.incharge === "string" ? record.incharge : "",
-    detail: record.detail && typeof record.detail === "object" ? Object.freeze({ ...record.detail }) : null,
+function fileSnapshot(app, { plugin, name, version, account = "", device, maxBytes = FILE_SNAPSHOT_MAX_BYTES } = {}) {
+  if (typeof plugin !== "string" || !SAFE_FILE_SEGMENT.test(plugin)) throw new TypeError("fileSnapshot needs the plugin id.");
+  if (typeof name !== "string" || !SAFE_FILE_SEGMENT.test(name)) throw new TypeError("fileSnapshot needs a file name of letters, digits, dots, dashes or underscores.");
+  if (typeof device !== "string" || !SAFE_FILE_SEGMENT.test(device)) throw new TypeError("fileSnapshot needs this device's id, of letters, digits, dots, dashes or underscores.");
+  const versionKey = versionText(version), accountKey = typeof account === "string" ? account : "";
+  const limit = Number.isFinite(maxBytes) && maxBytes > 0 ? maxBytes : FILE_SNAPSHOT_MAX_BYTES;
+  const configDir = typeof app?.vault?.configDir === "string" && app.vault.configDir ? app.vault.configDir : ".obsidian";
+  const path = `${configDir}/plugins/${plugin}/${FILE_SNAPSHOT_FOLDER}/${name}.${device}.json`;
+  const adapter = () => app?.vault?.adapter || null, describe = () => ({ plugin, name, version: versionKey, account: accountKey, device });
+  const stored = storedRecord(app, `file:${path}`);
+  const queue = step => (stored.chain = stored.chain.then(step).catch(error => reportSnapshot(app, "error", "snapshot.write-failed", describe(), error)));
+  const writer = snapshotWriter(app, {
+    maxBytes: limit, describe, stored,
+    store({ text }) {
+      return queue(async () => {
+        try {
+          const files = adapter();
+          if (!files || typeof files.write !== "function") throw new Error("The vault adapter cannot write files.");
+          await atomicWriteFile(files, path, text, { allowHiddenRoots: [configDir] });
+        } catch (error) { stored.knownSig = undefined; throw error; }
+      });
+    },
   });
+  return {
+    path,
+    async read() {
+      const pending = writer.pendingSnapshot();
+      if (pending) return pending;
+      await stored.chain;
+      const files = adapter();
+      if (!files || typeof files.read !== "function") return null;
+      let env = null;
+      try {
+        if (typeof files.exists === "function" && !(await files.exists(path))) { if (!writer.state.pending) stored.knownSig = null; return null; }
+        env = JSON.parse(await files.read(path));
+      } catch { return null; }
+      const valid = readEnvelope(env, versionKey, accountKey, device);
+      if (!valid) return null;
+      if (!writer.state.pending) stored.knownSig = typeof valid.sig === "string" ? valid.sig : undefined;
+      return { model: valid.model, at: valid.at };
+    },
+    write: model => writer.write(model),
+    clear() {
+      writer.dropPending();
+      stored.knownSig = null;
+      return queue(async () => {
+        const files = adapter();
+        if (files?.remove && (typeof files.exists !== "function" || await files.exists(path))) await files.remove(path);
+      });
+    },
+    flush() { writer.flushPending(); return stored.chain; },
+    dispose() { if (!writer.state.disposed) { writer.flushPending(); writer.state.disposed = true; } return stored.chain; },
+  };
 }
 
-function buildGraph({ documents = [], records = [], links = [], uses = [] } = {}) {
-  const docs = new Map();
-  for (const doc of documents) {
-    const node = documentNode(doc);
-    if (node) docs.set(node.key, node);
-  }
-  const nodes = new Map();
-  for (const record of records) {
-    if (nodes.size >= MAX_RECORDS) break;
-    const node = recordNode(record);
-    if (node && !nodes.has(node.key)) nodes.set(node.key, node);
-  }
-  const pointersTo = new Map(), homesOf = new Map(), downstream = new Map(), upstream = new Map(), dependents = new Map();
-  for (const node of nodes.values()) {
-    if (node.home) add(homesOf, node.home.key, node.key);
-    for (const ref of pointersOf(node)) add(pointersTo, ref, node.key);
-    for (const next of node.chain) {
-      add(downstream, node.key, next);
-      add(upstream, next, node.key);
-    }
-    if (node.of) add(dependents, node.of, node.key);
-  }
-  const linksIn = new Map(), linksOut = new Map();
-  for (const link of links) {
-    const from = pathKey(link?.from), to = pathKey(link?.to);
-    if (!from || !to || from === to) continue;
-    add(linksIn, to, from);
-    add(linksOut, from, to);
-  }
-  const usersOf = new Map(), usesOf = new Map();
-  for (const use of uses) {
-    const from = pathKey(use?.from), to = pathKey(use?.to);
-    if (!from || !to || from === to) continue;
-    add(usersOf, to, from);
-    add(usesOf, from, to);
-  }
-  return Object.freeze({ docs, nodes, pointersTo, homesOf, downstream, upstream, dependents, linksIn, linksOut, usersOf, usesOf });
-}
-
-function pointersOf(node) {
-  return node.home && node.home.subject ? [node.home.key, ...node.refs] : node.refs;
-}
-
-function expandPaths(graph, paths) {
-  const wanted = uniqueKeys(paths, pathKey);
-  const out = new Set();
-  for (const target of wanted) {
-    if (graph.docs.has(target)) { out.add(target); continue; }
-    for (const key of graph.docs.keys()) if (within(key, target)) out.add(key);
-  }
-  return out;
-}
-
-function evaluate(graph, { removed = new Set(), pins = new Set(), archived = new Set() } = {}) {
-  const docLive = key => !removed.has(key) && graph.docs.get(key)?.state === "live";
-  const live = new Map(), dead = new Map(), free = new Set();
-  const linked = key => [...(graph.downstream.get(key) || []), ...(graph.upstream.get(key) || [])].filter(next => graph.nodes.has(next) && !graph.nodes.get(next).of);
-  for (const node of graph.nodes.values()) {
-    if (node.state !== "active" || archived.has(node.key)) { dead.set(node.key, "inactive"); continue; }
-    if (node.home && !docLive(node.home.key)) { dead.set(node.key, "home"); continue; }
-    if (node.of) continue;
-    if (node.pinned || pins.has(node.key)) { live.set(node.key, "pinned"); continue; }
-    const pointers = pointersOf(node);
-    if (pointers.length) { if (pointers.some(docLive)) live.set(node.key, "document"); else dead.set(node.key, "documents"); continue; }
-    if (!linked(node.key).length) { live.set(node.key, "independent"); continue; }
-    free.add(node.key);
-  }
-  const done = new Set();
-  for (const start of free) {
-    if (done.has(start)) continue;
-    const family = [], anchors = new Set(), queue = [start];
-    done.add(start);
-    while (queue.length) {
-      const key = queue.pop();
-      family.push(key);
-      for (const next of linked(key)) {
-        if (free.has(next)) { if (!done.has(next)) { done.add(next); queue.push(next); } }
-        else anchors.add(next);
-      }
-    }
-    const reason = !anchors.size ? "independent" : [...anchors].some(key => live.has(key)) ? "downstream" : "";
-    for (const key of family) if (reason) live.set(key, reason); else dead.set(key, "chain");
-  }
-  const owners = [...graph.nodes.values()].filter(node => !node.of).map(node => node.key);
-  const seen = new Set();
-  for (let at = 0; at < owners.length; at++) {
-    const owner = owners[at];
-    for (const child of graph.dependents.get(owner) || []) {
-      if (seen.has(child)) continue;
-      seen.add(child);
-      owners.push(child);
-      if (dead.has(child)) continue;
-      if (live.has(owner)) live.set(child, "owner"); else dead.set(child, "owner");
-    }
-  }
-  for (const node of graph.nodes.values()) if (!live.has(node.key) && !dead.has(node.key)) dead.set(node.key, "owner");
-  return { live, dead, docLive, livePointers: node => pointersOf(node).filter(docLive).length };
-}
-
-function attachmentUsers(graph, key, docLive) {
-  let count = 0;
-  for (const user of graph.usersOf.get(key) || []) if (docLive(user)) count++;
-  return count;
-}
-
-function followers(graph, key, collected) {
-  const out = [];
-  for (const next of [...(graph.downstream.get(key) || []), ...(graph.upstream.get(key) || [])]) if (collected.has(next) && !out.includes(next)) out.push(next);
-  return out;
-}
-
-function choiceMap(choices) {
-  return choices instanceof Map ? choices : new Map(Object.entries(choices || {}));
-}
-
-function plan(graph, { action = "archive", paths = [], choices = new Map(), facts = {} } = {}) {
-  const removed = expandPaths(graph, paths);
-  const explicit = choiceMap(choices);
-  const pinsBefore = new Set(facts.kept || []), archivedBefore = new Set(facts.archived || []);
-  const before = evaluate(graph, { pins: pinsBefore, archived: archivedBefore });
-  const baseline = evaluate(graph, { removed, pins: pinsBefore, archived: archivedBefore });
-  const lost = new Set();
-  for (const key of before.live.keys()) if (!baseline.live.has(key)) lost.add(key);
-  const pins = new Set(pinsBefore), archivedNow = new Set(archivedBefore);
-  for (const key of lost) {
-    const node = graph.nodes.get(key), reason = baseline.dead.get(key) || "owner", value = explicit.get(key);
-    if (reason === "owner" || (reason === "home" && !node.may.rescue)) continue;
-    if (value === "keep" && node.may.keep) pins.add(key);
-    else if ((value === "archive" || value === "delete") && allowed(node, value)) archivedNow.add(key);
-    else if (!node.may.archive) pins.add(key);
-  }
-  const after = evaluate(graph, { removed, pins, archived: archivedNow });
-  const items = [], shared = [];
-  for (const key of lost) {
-    const node = graph.nodes.get(key);
-    const reason = baseline.dead.get(key) || "owner";
-    const locked = !node.may.archive && reason !== "home" && reason !== "owner";
-    items.push(Object.freeze({
-      key, kind: node.kind, id: node.id, category: categoryOf(node, reason), reason, of: node.of,
-      before: before.livePointers(node), after: baseline.livePointers(node),
-      via: reason === "chain" || reason === "documents" ? followers(graph, key, lost) : [],
-      documents: pointersOf(node).filter(ref => removed.has(ref)).map(ref => graph.docs.get(ref)?.path || ref),
-      choice: chosen(node, reason, explicit.get(key), after.live.has(key)),
-      kept: after.live.has(key), fixed: locked || !choosable(node, reason), locked, incharge: locked ? node.incharge || node.owner : "",
-    }));
-  }
-  for (const key of before.live.keys()) {
-    if (lost.has(key)) continue;
-    const node = graph.nodes.get(key);
-    const touched = pointersOf(node).filter(ref => removed.has(ref) && before.docLive(ref));
-    if (!touched.length || !baseline.livePointers(node)) continue;
-    shared.push(Object.freeze({ key, kind: node.kind, id: node.id, category: node.category, before: before.livePointers(node), after: baseline.livePointers(node), documents: touched.map(ref => graph.docs.get(ref)?.path || ref) }));
-  }
-  const attachments = { collected: [], shared: [] };
-  const touchedAttachments = new Set();
-  for (const doc of removed) for (const target of graph.usesOf.get(doc) || []) touchedAttachments.add(target);
-  for (const key of touchedAttachments) {
-    const node = graph.docs.get(key);
-    if (!node || node.state !== "live" || removed.has(key)) continue;
-    const usersBefore = attachmentUsers(graph, key, before.docLive), usersAfter = attachmentUsers(graph, key, baseline.docLive);
-    if (!usersBefore) continue;
-    const users = [...(graph.usersOf.get(key) || [])].filter(user => removed.has(user)).map(user => graph.docs.get(user)?.path || user);
-    if (usersAfter) attachments.shared.push(Object.freeze({ key, path: node.path, before: usersBefore, after: usersAfter, users }));
-    else attachments.collected.push(Object.freeze({ key, path: node.path, before: usersBefore, after: 0, users, choice: attachmentChoice(explicit, key, action) }));
-  }
-  const links = [];
-  for (const doc of removed) for (const from of graph.linksIn.get(doc) || []) {
-    if (removed.has(from) || !before.docLive(from)) continue;
-    links.push(Object.freeze({ from: graph.docs.get(from)?.path || from, to: graph.docs.get(doc)?.path || doc }));
-  }
-  const documents = [...removed].map(key => graph.docs.get(key)).filter(Boolean).map(node => Object.freeze({ path: node.path, state: node.state }));
-  return summarize({ action, documents, items, shared, attachments, links });
-}
-
-function chosen(node, reason, value, keptNow) {
-  if (reason === "owner") return keptNow ? "keep" : "archive";
-  if (reason === "home" && !node.may.rescue) return "archive";
-  if (CHOICES.includes(value) && allowed(node, value)) return value;
-  if (keptNow || !node.may.archive) return "keep";
-  return "archive";
-}
-
-function allowed(node, choice) {
-  if (choice === "keep") return node.may.keep || node.may.rescue;
-  if (choice === "delete") return node.may.delete;
-  return node.may.archive;
-}
-
-function choosable(node, reason) {
-  if (reason === "owner") return false;
-  if (reason === "home") return node.may.rescue;
-  return node.may.keep || node.may.delete;
-}
-
-function categoryOf(node, reason) {
-  if (reason === "chain") return "chain";
-  return node.category;
-}
-
-function attachmentChoice(explicit, key, action) {
-  const value = explicit.get("attachment:" + key);
-  if (value === "keep" || value === "archive" || (value === "delete" && action === "delete")) return value;
-  return "archive";
-}
-
-function summarize(result) {
-  const counts = {};
-  for (const category of CATEGORIES) counts[category] = { items: 0, keep: 0, archive: 0, delete: 0 };
-  for (const item of result.items) {
-    if (item.of) continue;
-    const entry = counts[item.category];
-    entry.items++;
-    entry[item.choice]++;
-  }
-  for (const item of result.attachments.collected) {
-    counts.attachments.items++;
-    counts.attachments[item.choice]++;
-  }
-  const affected = result.items.length > 0 || result.attachments.collected.length > 0;
-  return Object.freeze({ ...result, counts, affected });
-}
-
-function stronglyConnected(graph, keys) {
-  const index = new Map(), low = new Map(), stack = [], onStack = new Set(), out = [];
-  let counter = 0;
-  for (const root of keys) {
-    if (index.has(root)) continue;
-    const work = [[root, 0]];
-    index.set(root, counter); low.set(root, counter); counter++;
-    stack.push(root); onStack.add(root);
-    while (work.length) {
-      const frame = work[work.length - 1];
-      const [node] = frame;
-      const next = [...(graph.downstream.get(node) || [])].filter(item => keys.has(item));
-      if (frame[1] < next.length) {
-        const child = next[frame[1]++];
-        if (!index.has(child)) {
-          index.set(child, counter); low.set(child, counter); counter++;
-          stack.push(child); onStack.add(child);
-          work.push([child, 0]);
-        } else if (onStack.has(child)) low.set(node, Math.min(low.get(node), index.get(child)));
-        continue;
-      }
-      work.pop();
-      if (work.length) {
-        const parent = work[work.length - 1][0];
-        low.set(parent, Math.min(low.get(parent), low.get(node)));
-      }
-      if (low.get(node) === index.get(node)) {
-        const component = [];
-        let item;
-        do { item = stack.pop(); onStack.delete(item); component.push(item); } while (item !== node);
-        if (component.length > 1 || (graph.downstream.get(node) || new Set()).has(node)) out.push(component.sort());
-      }
-    }
-  }
-  return out;
-}
-
-function scan(graph, { facts = {} } = {}) {
-  const state = evaluate(graph, { pins: new Set(facts.kept || []), archived: new Set(facts.archived || []) });
-  const findings = [];
-  for (const node of graph.nodes.values()) {
-    if (node.state !== "active") continue;
-    for (const ref of pointersOf(node).concat(node.home && !node.home.subject ? [node.home.key] : [])) {
-      const doc = graph.docs.get(ref);
-      if (!doc || doc.state === "missing") findings.push(Object.freeze({ type: "dangling", key: node.key, kind: node.kind, id: node.id, path: doc?.path || ref, written: node.written }));
-    }
-    if (node.of && !graph.nodes.has(node.of)) findings.push(Object.freeze({ type: "orphan", key: node.key, kind: node.kind, id: node.id, owner: node.of, written: node.written }));
-    else if (node.of && graph.nodes.get(node.of).state !== "active" && node.written === "derived") findings.push(Object.freeze({ type: "orphan", key: node.key, kind: node.kind, id: node.id, owner: node.of, written: node.written }));
-    for (const next of node.chain) if (!graph.nodes.has(next)) findings.push(Object.freeze({ type: "dangling-record", key: node.key, kind: node.kind, id: node.id, target: next, written: node.written }));
-  }
-  const dependentOnChain = new Set();
-  for (const node of graph.nodes.values()) if (node.state === "active" && !node.of && !pointersOf(node).length && node.chain.length && !state.live.has(node.key)) dependentOnChain.add(node.key);
-  for (const component of stronglyConnected(graph, dependentOnChain)) findings.push(Object.freeze({ type: "cycle", keys: Object.freeze(component) }));
-  for (const [key, reason] of state.dead) {
-    const node = graph.nodes.get(key);
-    if (!node || node.state !== "active" || reason === "inactive" || reason === "owner" || reason === "home") continue;
-    const refs = pointersOf(node);
-    if (refs.length && refs.every(ref => !graph.docs.has(ref) || graph.docs.get(ref).state === "missing")) continue;
-    findings.push(Object.freeze({ type: "leak", key, kind: node.kind, id: node.id, reason, written: node.written, owner: node.owner || node.incharge }));
-  }
-  for (const doc of graph.docs.values()) {
-    if (!doc.attachment || doc.state !== "live" || doc.managed) continue;
-    if (!attachmentUsers(graph, doc.key, state.docLive)) findings.push(Object.freeze({ type: "orphan-attachment", path: doc.path, users: [...(graph.usersOf.get(doc.key) || [])].map(user => graph.docs.get(user)?.path || user) }));
-  }
-  return findings;
-}
-
-function linkState(graph, path) {
-  const node = graph.docs.get(pathKey(path));
-  return node ? node.state : "missing";
-}
-
-module.exports = { CATEGORIES, DOCUMENT_STATES, RECORD_STATES, CHOICES, keyOf, pathKey, buildGraph, evaluate, plan, scan, stronglyConnected, expandPaths, pointersOf, linkState };
+module.exports = { VIEW_SNAPSHOT_MAX_BYTES, FILE_SNAPSHOT_MAX_BYTES, SNAPSHOT_IDLE_TIMEOUT_MS, SNAPSHOT_FORMAT, VIEW_SNAPSHOT_KEY_PREFIX, FILE_SNAPSHOT_FOLDER, viewSnapshot, fileSnapshot };
 
 },
 "orbit-core/runtime/visibility.js": (module, exports) => {
@@ -18535,6 +17083,2411 @@ function pollWhileVisible(work, { intervalMs, idleIntervalMs = 0, view = null, w
 }
 
 module.exports = { VISIBILITY_WORKSPACE_EVENTS, POLL_MIN_INTERVAL_MS, windowHidden, leafVisible, whenVisible, pollWhileVisible, windowOf, documentOf };
+
+},
+"orbit-collab-core/git-history.js": (module, exports) => {
+"use strict";
+
+module.exports = __orbitUse("orbit-core/node/git-history.js");
+
+},
+"orbit-core/node/git-history.js": (module, exports) => {
+"use strict";
+
+const childProcess = require("node:child_process");
+const fs = require("node:fs");
+const paths = require("node:path");
+const { StringDecoder } = require("node:string_decoder");
+const { loginFromEmail } = __orbitUse("orbit-core/runtime/login.js");
+const { yieldTurn } = __orbitUse("orbit-core/runtime/schedule.js");
+const { GIT_BINARY_MEMO_MS, gitBinary, gitEnv, resolveGitShim, trustedGit } = __orbitUse("orbit-core/node/git-binary.js");
+
+const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const RAW_RE = /^:(\d{6}) (\d{6}) ([0-9a-f]{40,64}) ([0-9a-f]{40,64}) ([ACDMRTUXB])\d*$/;
+const HDR_RE = /^([0-9a-f]{40}|[0-9a-f]{64}) (\S+) (\d+)$/;
+const MARK = "ORBIT//COMMIT";
+const FMT_BASE = `--format=%x00${MARK}%x00%H%x00%aE%x00%at`;
+const LOG_CLEAN = ["--no-color", "--no-show-signature"];
+const SMALL = 1048576, LARGE = 64 * 1048576, MAX_RANGES = 200, RENAME_LIMIT = 4000, PASTE_MS = 3600000;
+const STORE_EXCLUDES = Object.freeze(["Collaboration/**", "collaboration/**"]);
+const EMPTY_BLOBS = new Set(["e69de29bb2d1d6434b8b29ae775ad8c2e48c5391", "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813"]);
+const MARKDOWN = ":(glob,icase)**/*.md";
+const PATCH_LINES = 20000, PATCH_LINE = 20000, PATCH_QUEUE = 4 * 1048576, PATCH_HEADER = 1048576, PATCH_SLICE = 16;
+const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
+const MOVES_INDEX_VERSION = 1;
+const GIT_RESULTS_KEY = Symbol.for("orbit.gitHistory.results.v2");
+const GIT_RESULT_CACHE_MAX_BYTES = 16 * 1048576, GIT_RESULT_ENTRY_MAX_BYTES = 8 * 1048576;
+const HEAD_WATCHERS_KEY = Symbol.for("orbit.gitHistory.headWatchers.v2");
+const CHANGE_BUS_KEY = Symbol.for("orbit.changes.v1");
+const HEAD_SIGNATURES_KEY = Symbol.for("orbit.gitHistory.headSignatures.v1");
+const CONFIG_CACHE_KEY = Symbol.for("orbit.gitHistory.configCache.v1");
+const HEAD_POLL_ACTIVE_MS = 2000, HEAD_POLL_IDLE_MS = 16000, HEAD_POLL_IDLE_AFTER_MS = 30000, HEAD_POLL_MIN_MS = 100;
+const HEAD_OUTSIDE_GRACE_MS = 1500, HEAD_SIGNATURE_MAX_AGE_MS = 1000, BATCH_IDLE_MS = 30000;
+
+const revision = (v, head = true) => { if ((head && v === "HEAD") || (typeof v === "string" && SHA.test(v))) return v; throw new TypeError("Invalid Git revision."); };
+const repoPath = v => {
+  if (typeof v !== "string" || !v || v.length > 4096 || /[\0\r\n]/.test(v) || v.startsWith("/") || v.split("/").some(p => !p || p === "." || p === "..")) {
+    throw new TypeError("Invalid repository path.");
+  }
+  return v;
+};
+const excludePathspec = entry => {
+  if (typeof entry !== "string" || !entry || entry.length > 4096 || /[\0\r\n]/.test(entry) || entry.startsWith("/")) throw new TypeError("Invalid exclusion path.");
+  const clean = entry.replace(/\/+$/, "");
+  if (!clean || clean.split("/").some(p => !p || p === "." || p === "..")) throw new TypeError("Invalid exclusion path.");
+  return clean.includes("*") ? `:(exclude)${clean}` : `:(exclude,literal,icase)${clean}`;
+};
+const blobSpec = v => {
+  const at = typeof v === "string" ? v.indexOf(":") : -1;
+  if (at < 0) return revision(v, false);
+  const rev = v.slice(0, at);
+  revision(rev.endsWith("^") ? rev.slice(0, -1) : rev);
+  repoPath(v.slice(at + 1));
+  return v;
+};
+const litSpecs = list => [...new Set(Array.from(list || [], repoPath))].map(p => `:(literal)${p}`);
+const exclSpecs = list => [...new Set(Array.from(list || [], excludePathspec))];
+const statusOf = ch => (ch === "C" ? "A" : "ADMRT".includes(ch) ? ch : "");
+const zero = sha => (/^0+$/.test(sha) ? "" : sha);
+const isSigpipe = (err, stderr = "") => err?.signal === "SIGPIPE" || err?.code === "EPIPE" || err?.code === 141
+  || (Number.isInteger(err?.code) && err.code > 0 && /sigpipe|broken pipe/i.test(String(stderr || "")));
+const disposedErr = () => Object.assign(new Error("The Git history reader was disposed."), { code: "ORBIT_GIT_DISPOSED" });
+const abortedErr = () => Object.assign(new Error("The Git read was cancelled."), { code: "ORBIT_GIT_ABORTED" });
+const isAbort = err => err?.name === "AbortError" || err?.code === "ABORT_ERR";
+const unexpected = cmd => new Error(`Unexpected git ${cmd} output.`);
+const makeCommit = (sha, email = "", time = "") => {
+  if (!SHA.test(sha || "")) throw unexpected("log");
+  return { sha, email, login: loginFromEmail(email), at: /^\d+$/.test(time) ? Number(time) * 1000 : 0 };
+};
+
+function gitFailure(command, error, stderr = "") {
+  const detail = String(stderr || "").trim().split(/\r?\n/)[0].slice(0, 200);
+  let reason, timedOut = false;
+  if (error?.code === "ENOENT") reason = "could not start Git";
+  else if (error?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") reason = "exceeded its output limit";
+  else if (isSigpipe(error, stderr) && !error?.timedOut) reason = "ended early (SIGPIPE)";
+  else if (error?.timedOut || error?.killed) { reason = "timed out"; timedOut = true; }
+  else if (error?.signal) reason = `ended with signal ${error.signal}`;
+  else reason = `failed${Number.isInteger(error?.code) ? ` with exit code ${error.code}` : ""}`;
+  return Object.assign(new Error(`git ${command} ${reason}${detail ? `: ${detail}` : "."}`), { code: error?.code ?? null, signal: error?.signal ?? null, timedOut });
+}
+
+function onAbort(signal, stop) {
+  if (!signal || typeof signal.addEventListener !== "function") return () => {};
+  const fn = () => stop();
+  signal.addEventListener("abort", fn, { once: true });
+  return () => signal.removeEventListener("abort", fn);
+}
+
+function parseRawEntry(m, first, second, full = false) {
+  const two = "RC".includes(m[5]);
+  if (!first || second === undefined || (two && !second)) throw unexpected(full ? "diff" : "log");
+  if (full) {
+    const status = statusOf(m[5]), copy = m[5] === "C";
+    return status ? { status, path: two ? second : first, oldPath: status === "A" ? "" : first, oldMode: copy ? "000000" : m[1], newMode: m[2], oldBlob: copy ? "" : zero(m[3]), newBlob: zero(m[4]) } : null;
+  }
+  const letter = m[5] === "C" ? "A" : m[5];
+  return "ADR".includes(letter) ? { status: letter, path: two ? second : first, oldPath: letter === "A" ? "" : first, oldBlob: letter === "A" ? "" : zero(m[3]), newBlob: letter === "D" ? "" : zero(m[4]) } : null;
+}
+
+function parseMarkLog(text, extraCount, onHead, onToken) {
+  const tokens = text.split("\0"), out = [];
+  let cur = null;
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i].replace(/^\n+/, "");
+    if (!tok) continue;
+    if (tok === MARK) {
+      const fields = tokens.slice(i + 1, i + 4 + extraCount);
+      i += 3 + extraCount;
+      cur = onHead(fields);
+      out.push(cur);
+      continue;
+    }
+    i = onToken(tok, tokens, i, cur);
+  }
+  return out;
+}
+
+function parseLog(text, details = false) {
+  return parseMarkLog(text, details ? 2 : 0, ([sha, email, time, parents = "", message = ""]) => ({
+    ...makeCommit(sha, email, time), paths: [],
+    ...(details ? { parents: parents.split(" ").filter(p => SHA.test(p)), message: String(message).slice(0, 65536) } : {}),
+  }), (tok, tokens, i, cur) => {
+    const m = /^([ACDMRTUXB])\d*$/.exec(tok), two = m && "RC".includes(m[1]);
+    const first = tokens[++i], second = two ? tokens[++i] : "";
+    if (!m || !cur || !first || second === undefined || (two && !second)) throw unexpected("log");
+    const status = statusOf(m[1]);
+    if (status) cur.paths.push({ status, path: two ? second : first, oldPath: status === "A" ? "" : first });
+    return i;
+  });
+}
+
+function parseFileLog(text) {
+  return parseMarkLog(text, 2, ([sha, email, time, subject = "", body = ""]) => ({
+    ...makeCommit(sha, email, time), subject: subject.trim(), assisted: /^Assisted-by:/mi.test(body), path: "", oldPath: "",
+  }), (tok, tokens, i, cur) => {
+    const m = /^([ACDMRT])\d*$/.exec(tok);
+    if (!m || !cur) return i;
+    const two = "RC".includes(m[1]), first = tokens[++i] || "", second = two ? tokens[++i] || "" : "";
+    if (!cur.path) { cur.path = two ? second : first; cur.oldPath = two ? first : ""; }
+    return i;
+  });
+}
+
+function parseNumstat(text) {
+  const tokens = text.split("\0"), counts = new Map();
+  let sha = "";
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i].replace(/^\n+/, "");
+    if (tok === MARK) { sha = tokens[++i] || ""; continue; }
+    const m = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(tok);
+    if (!m || !SHA.test(sha)) continue;
+    if (!m[3]) i += 2;
+    if (!counts.has(sha)) counts.set(sha, { added: m[1] === "-" ? 0 : Number(m[1]), removed: m[2] === "-" ? 0 : Number(m[2]) });
+  }
+  return counts;
+}
+
+function parseRaw(text) {
+  const tokens = text.split("\0"), out = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i].replace(/^\n+/, "");
+    if (!tok) continue;
+    const m = RAW_RE.exec(tok);
+    if (!m) throw unexpected("diff");
+    const two = "RC".includes(m[5]), first = tokens[++i], second = two ? tokens[++i] : "";
+    const entry = parseRawEntry(m, first, second, true);
+    if (entry) out.push(entry);
+  }
+  return out;
+}
+
+function parseRawLog(text) {
+  return parseMarkLog(text, 0, ([sha, email, time]) => ({ ...makeCommit(sha, email, time), changes: [] }), (tok, tokens, i, cur) => {
+    const m = RAW_RE.exec(tok);
+    if (!m || !cur) throw unexpected("log");
+    const two = "RC".includes(m[5]), first = tokens[++i], second = two ? tokens[++i] : "";
+    const entry = parseRawEntry(m, first, second, false);
+    if (entry) cur.changes.push(entry);
+    return i;
+  });
+}
+
+function trackMoves(commits, state = null) {
+  const moves = [], open = new Map();
+  for (const [blob, items] of Array.isArray(state?.open) ? state.open : []) {
+    if (typeof blob === "string" && Array.isArray(items)) open.set(blob, items.map(x => ({ ...x })));
+  }
+  const offset = Number.isSafeInteger(state?.count) && state.count >= 0 ? state.count : 0;
+  commits.forEach((c, pos) => {
+    const index = offset + pos, added = new Map(), deleted = new Map();
+    for (const ch of c.changes) {
+      if (ch.status === "R" && ch.oldPath && ch.path && ch.oldPath !== ch.path) moves.push({ sha: c.sha, login: c.login, email: c.email, at: c.at, from: ch.oldPath, to: ch.path });
+      else if (ch.status === "A" && ch.newBlob && !EMPTY_BLOBS.has(ch.newBlob)) added.set(ch.newBlob, [...(added.get(ch.newBlob) || []), ch.path]);
+      else if (ch.status === "D" && ch.oldBlob && !EMPTY_BLOBS.has(ch.oldBlob)) deleted.set(ch.oldBlob, [...(deleted.get(ch.oldBlob) || []), ch.oldPath]);
+    }
+    for (const [blob, found] of added) {
+      const here = deleted.get(blob) || [];
+      const earlier = (open.get(blob) || []).filter(item => item.login && item.login === c.login && c.at - item.at <= PASTE_MS && c.at >= item.at - 60000);
+      let from = "";
+      if (here.length === 1 && found.length === 1) { from = here[0]; deleted.delete(blob); }
+      else if (!here.length && earlier.length === 1 && found.length === 1) { from = earlier[0].path; open.set(blob, open.get(blob).filter(item => item !== earlier[0])); }
+      if (from && from !== found[0]) moves.push({ sha: c.sha, login: c.login, email: c.email, at: c.at, from, to: found[0], inferred: true });
+    }
+    for (const [blob, found] of deleted) if (found.length === 1) open.set(blob, [...(open.get(blob) || []), { path: found[0], login: c.login, at: c.at, index }]);
+    if (index % 200 === 0) for (const [blob, items] of open) { const kept = items.filter(x => c.at - x.at <= PASTE_MS); if (kept.length) open.set(blob, kept); else open.delete(blob); }
+  });
+  return { moves, state: { open: [...open], count: offset + commits.length } };
+}
+const movesOf = commits => trackMoves(commits).moves;
+
+function createMovesIndex({ git, store = null }) {
+  let head = null, moves = [], state = null, loaded = null, fromStore = false, current = false;
+  const load = () => (loaded ||= (async () => {
+    try {
+      const v = await store?.read?.();
+      if (v && v.version === MOVES_INDEX_VERSION && SHA.test(v.head || "") && Array.isArray(v.moves) && v.state && Array.isArray(v.state.open) && Number.isSafeInteger(v.state.count)) {
+        const ok = v.moves.filter(m => m && SHA.test(m.sha || "") && typeof m.from === "string" && typeof m.to === "string");
+        if (ok.length === v.moves.length) { head = v.head; moves = ok; state = v.state; fromStore = true; }
+      }
+    } catch {}
+  })());
+  return {
+    async update(target = null) {
+      await load();
+      const first = !current; current = true;
+      const next = target || await git.head();
+      if (!next || next === head) return { restored: first && fromStore && Boolean(next), full: false, base: head, head: next, commits: [], added: [] };
+      const base = head && await git.isAncestor(head, next) ? head : null;
+      const commits = await git.changes(base, next);
+      const tracked = trackMoves(commits, base ? state : null);
+      moves = base ? moves.concat(tracked.moves) : tracked.moves;
+      head = next; state = tracked.state;
+      await Promise.resolve(store?.write?.({ version: MOVES_INDEX_VERSION, head, moves, state })).catch(() => null);
+      return { restored: first && Boolean(base), full: !base, base, head, commits, added: tracked.moves };
+    },
+    moves: () => moves,
+    head: () => head,
+  };
+}
+
+function windowArgs(since, until) {
+  const args = [];
+  if (Number.isSafeInteger(since) && since > 0) args.push(`--since=${Math.floor(since / 1000)}`);
+  if (Number.isSafeInteger(until) && until > 0) args.push(`--until=${Math.ceil(until / 1000)}`);
+  return args;
+}
+
+function unquote(text) {
+  if (!text.startsWith("\"")) return text;
+  const bytes = [], simple = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13 };
+  for (let i = 1; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === "\"") break;
+    if (ch !== "\\") {
+      const cp = text.codePointAt(i);
+      for (const b of Buffer.from(String.fromCodePoint(cp), "utf8")) bytes.push(b);
+      if (cp > 0xffff) i++;
+      continue;
+    }
+    const next = text[++i];
+    if (/[0-7]/.test(next || "")) { const d = /^[0-7]{1,3}/.exec(text.slice(i))[0]; bytes.push(parseInt(d, 8) & 255); i += d.length - 1; }
+    else if (next !== undefined) bytes.push(Object.hasOwn(simple, next) ? simple[next] : next.charCodeAt(0) & 255);
+  }
+  return Buffer.from(bytes).toString("utf8");
+}
+
+function headerPath(rest, prefix) {
+  const v = unquote(rest.replace(/\t$/, ""));
+  return v === "/dev/null" ? null : v.startsWith(prefix) ? v.slice(prefix.length) : v;
+}
+
+function diffGitPath(rest) {
+  if (rest.startsWith("\"")) { const m = /^("(?:[^"\\]|\\.)*")\s+("(?:[^"\\]|\\.)*"|\S.*)$/.exec(rest); return m ? headerPath(m[2], "b/") || "" : ""; }
+  const size = (rest.length - 5) / 2;
+  if (!Number.isInteger(size) || size < 1 || !rest.startsWith("a/")) return "";
+  const first = rest.slice(2, 2 + size);
+  return rest.slice(2 + size, 5 + size) === " b/" && first === rest.slice(5 + size) ? first : "";
+}
+
+function cloneCached(val) {
+  if (val instanceof Map) {
+    const out = new Map();
+    for (const [k, v] of val) out.set(k, Array.isArray(v) ? v.map(x => (x && typeof x === "object" ? { ...x } : x)) : v);
+    return out;
+  }
+  if (Array.isArray(val)) {
+    return val.map(x => (x && typeof x === "object"
+      ? { ...x, ...(Array.isArray(x.paths) ? { paths: x.paths.map(p => ({ ...p })) } : {}), ...(Array.isArray(x.changes) ? { changes: x.changes.map(c => ({ ...c })) } : {}) }
+      : x));
+  }
+  if (val && typeof val === "object" && Array.isArray(val.commits)) return { ...val, commits: cloneCached(val.commits) };
+  return val;
+}
+
+const createGitResultCache = () => ({ ring: new Map(), inflight: new Map(), toplevel: new Map(), bytes: 0 });
+function sharedResultCache(rootKey) {
+  const reg = (globalThis[GIT_RESULTS_KEY] ||= new Map());
+  let cache = reg.get(rootKey);
+  if (!cache) { if (reg.size >= 32) reg.clear(); cache = createGitResultCache(); reg.set(rootKey, cache); }
+  return cache;
+}
+function rememberResult(cache, key, value, bytes) {
+  const size = Number.isSafeInteger(bytes) && bytes > 0 ? bytes : 0;
+  if (size > GIT_RESULT_ENTRY_MAX_BYTES) return;
+  const prev = cache.ring.get(key);
+  if (prev) { cache.bytes -= prev.bytes; cache.ring.delete(key); }
+  cache.ring.set(key, { value, bytes: size });
+  cache.bytes += size;
+  for (const [oldest, entry] of cache.ring) {
+    if (cache.bytes <= GIT_RESULT_CACHE_MAX_BYTES) break;
+    cache.ring.delete(oldest); cache.bytes -= entry.bytes;
+  }
+}
+
+function createCatFileParser({ onHeader, onBody, maxHeader = 65536 }) {
+  let pending = null, body = null;
+  return {
+    hasBody: () => Boolean(body),
+    push(chunk) {
+      const data = pending ? Buffer.concat([pending, chunk]) : chunk;
+      pending = null;
+      let at = 0;
+      while (at < data.length) {
+        if (body) {
+          const n = Math.min(body.remaining, data.length - at);
+          const wanted = body.cap !== null && body.size > body.cap ? Math.max(0, Math.min(n, body.cap - body.kept)) : n;
+          if (body.keep && wanted) { body.parts.push(data.subarray(at, at + wanted)); body.kept += wanted; }
+          body.remaining -= n; at += n;
+          if (!body.remaining) { const done = body; body = null; onBody(done); }
+          continue;
+        }
+        const nl = data.indexOf(10, at);
+        if (nl < 0) {
+          pending = data.subarray(at);
+          if (pending.length > maxHeader) throw unexpected("cat-file");
+          return;
+        }
+        const header = data.toString("utf8", at, nl);
+        at = nl + 1;
+        body = onHeader(header) || null;
+      }
+    },
+  };
+}
+
+let gitLogger = null;
+const useGitLogger = logger => { gitLogger = logger || null; };
+const headIo = files => files.promises || { stat: async f => files.statSync(f), readFile: async (f, enc) => files.readFileSync(f, enc) };
+
+async function resolveGitDirs(root, io) {
+  const read = f => io.readFile(f, "utf8").catch(() => null);
+  const dot = paths.join(root, ".git");
+  let dir = null, worktree = false;
+  try { if ((await io.stat(dot)).isDirectory()) dir = dot; } catch { return null; }
+  if (!dir) {
+    const ptr = /^gitdir:\s*(.+?)\s*$/m.exec(await read(dot) || "")?.[1];
+    if (!ptr) return null;
+    dir = paths.resolve(root, ptr);
+    worktree = true;
+  }
+  const common = await read(paths.join(dir, "commondir"));
+  return { dir, commonDir: common?.trim() ? paths.resolve(dir, common.trim()) : dir, worktree };
+}
+
+async function readHeadState(root, io, { gitFallback = false } = {}) {
+  const read = f => io.readFile(f, "utf8").catch(() => null);
+  const stat = async f => { try { const i = await io.stat(f); return `${i.mtimeMs}:${i.size}`; } catch { return "-"; } };
+  const dirs = await resolveGitDirs(root, io);
+  if (!dirs) return { signature: "none", sha: "", ref: "", unborn: false, worktree: false, commonDir: "" };
+  const { dir, commonDir, worktree } = dirs, headFile = paths.join(dir, "HEAD"), head = await read(headFile);
+  const ref = /^ref:\s*(\S+)\s*$/.exec(head || "")?.[1] || "";
+  const safe = Boolean(ref) && /^refs\/[^\0\r\n\\]+$/.test(ref) && ref.split("/").every(p => p && p !== "." && p !== "..");
+  const parts = [dir, await stat(headFile), head];
+  let sha = SHA.test((head || "").trim()) ? head.trim() : "";
+  if (safe) {
+    for (const folder of new Set([dir, commonDir])) {
+      const f = paths.join(folder, ...ref.split("/")), content = await read(f);
+      parts.push(await stat(f), content);
+      if (!sha && SHA.test((content || "").trim())) sha = content.trim();
+    }
+  }
+  const packed = await stat(paths.join(commonDir, "packed-refs"));
+  const reftable = await stat(paths.join(commonDir, "reftable", "tables.list"));
+  parts.push(packed, reftable);
+  if (!sha && safe && packed !== "-") {
+    for (const line of String(await read(paths.join(commonDir, "packed-refs")) || "").split("\n")) {
+      const m = /^([0-9a-f]{40}|[0-9a-f]{64}) (\S+)$/.exec(line.trim());
+      if (m && m[2] === ref) {
+        sha = m[1];
+        break;
+      }
+    }
+  }
+  if (!sha && reftable !== "-" && gitFallback) {
+    try {
+      const out = await new Promise((res, rej) => childProcess.execFile(
+        resolveGitShim("git"), ["-C", root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
+        { encoding: "utf8", env: gitEnv(), timeout: 5000, windowsHide: true }, (e, s) => (e ? rej(e) : res(s)),
+      ));
+      if (SHA.test(String(out || "").trim())) sha = String(out).trim();
+    } catch {}
+  }
+  return { signature: JSON.stringify(parts), sha, ref, unborn: Boolean(ref && !sha), worktree, commonDir };
+}
+
+async function readHeadOid(repoDir) {
+  const { sha, ref, unborn, worktree, commonDir } = await readHeadState(repoDir, headIo(fs), { gitFallback: true });
+  return { sha, ref, unborn, worktree, commonDir };
+}
+
+async function readGitConfig(repoDir, keys = null) {
+  const io = headIo(fs), dirs = await resolveGitDirs(repoDir, io);
+  if (!dirs) return {};
+  const cfgPath = paths.join(dirs.commonDir, "config"), cache = (globalThis[CONFIG_CACHE_KEY] ||= new Map());
+  let stamp = "";
+  try { const st = await io.stat(cfgPath); stamp = `${st.mtimeMs}:${st.size}`; } catch { return {}; }
+  let parsed = cache.get(cfgPath);
+  if (!parsed || parsed.stamp !== stamp) {
+    const out = {};
+    let sec = "";
+    for (const rawLine of String(await io.readFile(cfgPath, "utf8").catch(() => "")).split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith("#") || line.startsWith(";")) continue;
+      const m = /^\[([A-Za-z0-9-]+)(?:\s+"([^"]+)")?\]$/.exec(line);
+      if (m) {
+        sec = m[2] ? `${m[1].toLowerCase()}.${m[2]}` : m[1].toLowerCase();
+        continue;
+      }
+      const eq = line.indexOf("=");
+      if (eq <= 0 || !sec) continue;
+      let val = line.slice(eq + 1).trim();
+      if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) val = val.slice(1, -1);
+      out[`${sec}.${line.slice(0, eq).trim().toLowerCase()}`] = val;
+    }
+    parsed = { stamp, map: out };
+    if (cache.size > 64) cache.clear();
+    cache.set(cfgPath, parsed);
+  }
+  if (!Array.isArray(keys) || !keys.length) return { ...parsed.map };
+  const picked = {};
+  for (const k of keys) {
+    const l = String(k || "").toLowerCase();
+    if (Object.hasOwn(parsed.map, l)) picked[k] = parsed.map[l];
+  }
+  return picked;
+}
+
+class GitHistory {
+  constructor({ root, gitPath = "", execFile = childProcess.execFile, spawn = childProcess.spawn, timeout = 15000, maxBlob = 1048576, logger = gitLogger, remember = false, shareCache = true, resultCache = null } = {}) {
+    Object.assign(this, {
+      root, gitPath: gitPath || resolveGitShim("git"), execFile, spawn, logger,
+      timeout: Number.isSafeInteger(timeout) && timeout > 0 ? timeout : 15000,
+      maxBlob: Number.isSafeInteger(maxBlob) && maxBlob >= 0 ? maxBlob : 1048576,
+      children: new Set(), streams: new Set(), disposed: false,
+      answers: remember ? new Map() : null,
+      shareCache: Boolean(shareCache && execFile === childProcess.execFile && spawn === childProcess.spawn),
+      resultCache, _resolvedRoot: null, _batch: null,
+    });
+  }
+
+  _rootKey() {
+    if (!this._resolvedRoot) {
+      try { this._resolvedRoot = fs.realpathSync(paths.resolve(this.root)); } catch { this._resolvedRoot = paths.resolve(String(this.root || "")); }
+    }
+    return this._resolvedRoot;
+  }
+  _results() { return this.resultCache || (this.shareCache ? sharedResultCache(this._rootKey()) : null); }
+  invalidateCache() {
+    const c = this._results();
+    if (!c) return;
+    c.ring.clear();
+    c.bytes = 0;
+  }
+
+  async _withHeadRing(kind, headArg, paramsKey, produce) {
+    const sha = SHA.test(headArg || "") ? headArg : await this.head(), cache = this._results();
+    if (!sha || !cache) return (await produce(sha || headArg))[0];
+    const key = `${kind}\0${sha}\0${paramsKey}`, hit = cache.ring.get(key);
+    if (hit) {
+      cache.ring.delete(key);
+      cache.ring.set(key, hit);
+      return cloneCached(hit.value);
+    }
+    const flight = cache.inflight.get(key);
+    if (flight && !flight.owner.disposed) {
+      try { return cloneCached(await flight.promise); }
+      catch (err) { if (this.disposed || err?.code !== "ORBIT_GIT_DISPOSED") throw err; }
+    }
+    const promise = (async () => {
+      const [value, bytes] = await produce(sha);
+      if (!this.disposed) rememberResult(cache, key, value, bytes);
+      return value;
+    })();
+    const entry = { promise, owner: this };
+    cache.inflight.set(key, entry);
+    try { return cloneCached(await promise); }
+    finally { if (cache.inflight.get(key) === entry) cache.inflight.delete(key); }
+  }
+
+  async remembered(name, a, b, ask) {
+    if (!this.answers || !SHA.test(a || "") || !SHA.test(b || "")) return ask();
+    const key = `${name}\0${a}\0${b}`;
+    if (this.answers.has(key)) return this.answers.get(key);
+    const ans = await ask();
+    if (this.answers.size >= 512) this.answers.clear();
+    this.answers.set(key, ans);
+    return ans;
+  }
+
+  ready() {
+    if (this.disposed) throw disposedErr();
+    if (typeof this.root !== "string" || !paths.isAbsolute(this.root)) throw new TypeError("The Git history root must be an absolute vault path.");
+    if (typeof this.gitPath !== "string" || !this.gitPath.trim() || /[\0\r\n]/.test(this.gitPath)) throw new TypeError("Invalid Git binary.");
+  }
+  argv(args) { return ["-C", this.root, "-c", "core.quotepath=off", ...args]; }
+
+  run(args, { maxBuffer = SMALL, codes = [], signal = null } = {}) {
+    return new Promise((resolve, reject) => {
+      try { this.ready(); } catch (err) { reject(err); return; }
+      if (signal?.aborted) {
+        reject(abortedErr());
+        return;
+      }
+      let child = null;
+      const started = Date.now();
+      const done = (error, stdout, stderr) => {
+        if (child) this.children.delete(child);
+        if (this.logger) {
+          this.logger.perf?.(`git.${args[0]}`, Date.now() - started);
+          if (error && !(Number.isInteger(error.code) && codes.includes(error.code)) && !this.disposed) {
+            this.logger.warn?.("git.failed", { command: args[0], code: error.code ?? null, signal: error.signal ?? null });
+          }
+        }
+        if (this.disposed) return reject(disposedErr());
+        if (isAbort(error) || (error && signal?.aborted)) return reject(abortedErr());
+        const output = Buffer.isBuffer(stdout) ? stdout : Buffer.from(String(stdout ?? ""));
+        if (!error) return resolve({ code: 0, stdout: output });
+        if (Number.isInteger(error.code) && codes.includes(error.code)) return resolve({ code: error.code, stdout: output });
+        reject(gitFailure(args[0], error, stderr));
+      };
+      try {
+        child = this.execFile(
+          this.gitPath, this.argv(args),
+          { encoding: "buffer", env: gitEnv(), maxBuffer, timeout: this.timeout, windowsHide: true, ...(signal ? { signal } : {}) },
+          done,
+        );
+      } catch (err) {
+        reject(gitFailure(args[0], err));
+        return;
+      }
+      if (child && !this.disposed) this.children.add(child);
+    });
+  }
+
+  async _shaCmd(args, codes = []) {
+    const { code, stdout } = await this.run(args, { codes });
+    const sha = code ? "" : stdout.toString("utf8").trim().split("\n")[0];
+    return SHA.test(sha) ? sha : null;
+  }
+
+  async available() {
+    this.ready();
+    try {
+      const cache = this._results();
+      if (cache?.toplevel.get(this.gitPath) !== true) {
+        const top = (await this.run(["rev-parse", "--show-toplevel"])).stdout.toString("utf8").trim();
+        if (!top || fs.realpathSync(paths.resolve(top)) !== this._rootKey()) return false;
+        cache?.toplevel.set(this.gitPath, true);
+      }
+      return Boolean(await this.head());
+    } catch (err) { if (this.disposed) throw err; return false; }
+  }
+
+  async head() {
+    if (this.run === GitHistory.prototype.run && this.execFile === childProcess.execFile && this.spawn === childProcess.spawn
+      && typeof this.root === "string" && paths.isAbsolute(this.root)) {
+      try { const s = await readHeadState(this.root, headIo(fs)); if (SHA.test(s.sha)) return s.sha; } catch {}
+    }
+    return this._shaCmd(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], [1]);
+  }
+  async exists(sha) { return (await this.run(["rev-parse", "--verify", "--quiet", `${revision(sha, false)}^{commit}`], { codes: [1] })).code === 0; }
+  async isAncestor(a, b) { return this.remembered("isAncestor", a, b, async () => (await this.run(["merge-base", "--is-ancestor", revision(a), revision(b)], { codes: [1] })).code === 0); }
+  async mergeBase(a, b) { return this.remembered("mergeBase", a, b, () => this._shaCmd(["merge-base", revision(a), revision(b)], [1])); }
+  async upstream() { return this._shaCmd(["rev-parse", "--verify", "--quiet", "@{upstream}^{commit}"], [1, 128]); }
+  async ignored(p) { return (await this.run(["check-ignore", "-q", "--", `./${repoPath(p)}`], { codes: [1] })).code === 0; }
+  async commitBefore(head, atMs) {
+    if (!Number.isSafeInteger(atMs) || atMs < 0) throw new TypeError("Invalid time.");
+    return this._shaCmd(["log", "-1", "--first-parent", ...LOG_CLEAN, `--before=${Math.floor(atMs / 1000)}`, "--format=%H", revision(head), "--"]);
+  }
+  async rootOf(head) {
+    const { stdout } = await this.run(["log", "--first-parent", "--max-parents=0", ...LOG_CLEAN, "--format=%H", revision(head), "--"]);
+    const sha = stdout.toString("utf8").trim().split("\n").at(-1);
+    return SHA.test(sha || "") ? sha : null;
+  }
+
+  async log(base, head, { details = false, paths: only = [] } = {}) {
+    const fmt = details ? `${FMT_BASE}%x00%P%x00%B` : FMT_BASE;
+    const args = ["log", "--no-merges", "--topo-order", "--reverse", "--name-status", "-z", "-M", ...LOG_CLEAN, fmt, `${revision(base)}..${revision(head)}`, "--", ...litSpecs(only)];
+    const { stdout } = await this.run(args, { maxBuffer: LARGE });
+    return parseLog(stdout.toString("utf8"), details);
+  }
+
+  async markdownLog({ base = null, head = "HEAD", since = 0, max = 2000 } = {}) {
+    const count = Number.isSafeInteger(max) && max > 0 ? Math.min(max, 20000) : 2000;
+    const rev = revision(head), from = base ? revision(base) : "";
+    return this._withHeadRing("markdownLog", rev, `${from}\0${since}\0${count}`, async sha => {
+      const after = Number.isSafeInteger(since) && since > 0 ? [`--since=${Math.floor(since / 1000)}`] : [];
+      const args = ["log", "--no-merges", "--name-status", "-z", "-M", ...LOG_CLEAN, `-n${count + 1}`, `${FMT_BASE}%x00%P%x00`, ...after, from ? `${from}..${sha}` : sha, "--", MARKDOWN];
+      const { stdout } = await this.run(args, { maxBuffer: LARGE });
+      const commits = parseLog(stdout.toString("utf8"), true);
+      return [{ commits: commits.slice(0, count).reverse(), more: commits.length > count }, stdout.length];
+    });
+  }
+
+  async graph(base, head) {
+    const { stdout } = await this.run(["rev-list", "--parents", "--topo-order", `${revision(base, false)}..${revision(head, false)}`, "--"], { maxBuffer: LARGE });
+    const g = new Map();
+    for (const line of stdout.toString("utf8").split("\n")) {
+      const [sha, ...ps] = line.trim().split(" ");
+      if (SHA.test(sha || "")) g.set(sha, ps.filter(p => SHA.test(p)));
+    }
+    return g;
+  }
+
+  async folderHistory(folder) {
+    const spec = repoPath(folder), prefix = `${spec}/`, out = new Map();
+    for (const [p, list] of await this.histories(spec)) if (p.startsWith(prefix)) out.set(p, list);
+    return out;
+  }
+
+  async histories(spec) {
+    return this._withHeadRing("histories", "HEAD", spec, async sha => {
+      const found = new Map(), add = (p, e) => { let l = found.get(p); if (!l) found.set(p, (l = [])); l.push(e); };
+      const tail = ["-z", "--no-renames", ...LOG_CLEAN, FMT_BASE, sha, "--", `:(literal)${spec}`];
+      const [plain, merges] = await Promise.all([
+        this.run(["log", "--no-merges", "--full-history", "--reverse", "--name-status", ...tail], { maxBuffer: LARGE }),
+        this.run(["log", "--merges", "--full-history", "--reverse", "--cc", "--name-only", ...tail], { maxBuffer: LARGE }),
+      ]);
+      for (const c of parseLog(plain.stdout.toString("utf8"))) for (const e of c.paths) add(e.path, { sha: c.sha, email: c.email, login: c.login, at: c.at, status: e.status || "" });
+      const merged = parseMarkLog(merges.stdout.toString("utf8"), 0, ([s, email, time]) => ({ ...makeCommit(s, email, time), paths: new Set() }), (tok, _t, i, cur) => { if (cur) cur.paths.add(tok); return i; });
+      for (const c of merged) for (const p of c.paths) add(p, { sha: c.sha, email: c.email, login: c.login, at: c.at, status: "merge" });
+      for (const l of found.values()) l.sort((a, b) => a.at - b.at);
+      return [found, plain.stdout.length + merges.stdout.length];
+    });
+  }
+
+  async changes(base, head, { firstParent = false, merges = false } = {}) {
+    const from = base ? revision(base) : "", to = revision(head);
+    const mode = firstParent && merges ? "fpm" : firstParent ? "fp" : merges ? "m" : "";
+    const modeFlags = firstParent && merges ? ["--first-parent", "-m"] : firstParent ? ["--first-parent", "--no-merges"] : merges ? ["-m"] : ["--no-merges"];
+    return this._withHeadRing("changes", to, mode ? `${from}\0${mode}` : from, async sha => {
+      const args = [
+        "log", ...modeFlags, "--topo-order", "--reverse", "--diff-filter=ADR", "-M", `-l${RENAME_LIMIT}`,
+        "--raw", "--no-abbrev", "-z", ...LOG_CLEAN, FMT_BASE, from ? `${from}..${sha}` : sha, "--",
+      ];
+      const { stdout } = await this.run(args, { maxBuffer: 4 * LARGE });
+      return [parseRawLog(stdout.toString("utf8")), stdout.length];
+    });
+  }
+  async renames(base, head) { return movesOf(await this.changes(base, head)); }
+
+  async reachable(base, head) {
+    const { stdout } = await this.run(["rev-list", "--no-merges", base ? `${revision(base)}..${revision(head)}` : revision(head), "--"], { maxBuffer: LARGE });
+    return new Set(stdout.toString("utf8").split("\n").map(l => l.trim()).filter(s => SHA.test(s)));
+  }
+
+  async fileLog(p, limit = 60) {
+    const file = repoPath(p), count = Number.isSafeInteger(limit) ? Math.min(200, Math.max(1, limit)) : 60;
+    const common = ["log", "--follow", `-n${count}`, "-M", "-z", ...LOG_CLEAN];
+    const [names, stats] = await Promise.all([
+      this.run([...common, "--name-status", `${FMT_BASE}%x00%s%x00%b`, "--", file], { maxBuffer: LARGE }),
+      this.run([...common, "--numstat", `--format=%x00${MARK}%x00%H`, "--", file], { maxBuffer: LARGE }),
+    ]);
+    const commits = parseFileLog(names.stdout.toString("utf8")), counts = parseNumstat(stats.stdout.toString("utf8"));
+    for (const c of commits) Object.assign(c, counts.get(c.sha) || { added: 0, removed: 0 });
+    return commits;
+  }
+
+  async noteLog(p, limit = 200, { moves = null } = {}) {
+    const file = repoPath(p), count = Number.isSafeInteger(limit) ? Math.min(500, Math.max(1, limit)) : 200;
+    const chain = Array.isArray(moves) ? moves.flatMap(m => { try { return m && SHA.test(m.sha || "") ? [{ from: repoPath(m.from), to: repoPath(m.to), sha: m.sha }] : []; } catch { return []; } }) : null;
+    const chainKey = chain ? chain.map(m => `${m.sha}:${m.from}>${m.to}`).join("\0") : "follow";
+    const fmt = `${FMT_BASE}%x00%P%x00%B`;
+    return this._withHeadRing("noteLog", "HEAD", `${file}\0${count}\0${chainKey}`, async sha => {
+      if (!chain) {
+        const { stdout } = await this.run(["log", "--follow", "--no-merges", `-n${count}`, "-M", "--name-status", "-z", ...LOG_CLEAN, fmt, sha, "--", file], { maxBuffer: LARGE });
+        return [parseLog(stdout.toString("utf8"), true).reverse(), stdout.length];
+      }
+      const newest = [];
+      let cur = file, rev = sha, rem = count, bytes = 0;
+      for (let step = 0; step < 8 && rem > 0; step++) {
+        const { stdout } = await this.run(["log", "--no-merges", `-n${rem}`, "-M", "--name-status", "-z", ...LOG_CLEAN, fmt, rev, "--", `:(literal)${cur}`], { maxBuffer: LARGE });
+        bytes += stdout.length;
+        const commits = parseLog(stdout.toString("utf8"), true);
+        newest.push(...commits); rem -= commits.length;
+        const oldest = commits.at(-1), entry = oldest?.paths.find(i => i.path === cur);
+        if (rem <= 0 || entry?.status !== "A" || !oldest.parents.length) break;
+        const move = chain.find(i => i.to === cur && i.sha === oldest.sha);
+        if (!move) break;
+        entry.status = "R"; entry.oldPath = move.from; rev = oldest.parents[0]; cur = move.from;
+      }
+      return [newest.reverse(), bytes];
+    });
+  }
+
+  async diff(base, head, only = []) {
+    const { stdout } = await this.run(["diff", "--raw", "--no-abbrev", "-z", "-M", "--no-ext-diff", "--no-textconv", "--no-color", revision(base), revision(head), "--", ...litSpecs(only)], { maxBuffer: LARGE });
+    return parseRaw(stdout.toString("utf8"));
+  }
+  async diffTree(fromSha, toSha, { only = [] } = {}) {
+    const { stdout } = await this.run(["diff-tree", "-r", "--raw", "--no-abbrev", "-z", "-M", "--no-color", revision(fromSha), revision(toSha), "--", ...litSpecs(only)], { maxBuffer: LARGE });
+    return parseRaw(stdout.toString("utf8"));
+  }
+
+  async ancestry(base, head) {
+    const from = revision(base, false), to = revision(head, false);
+    const { stdout } = await this.run(["log", "--ancestry-path", "--topo-order", "-z", ...LOG_CLEAN, "--format=%H %P", `${from}..${to}`, "--"], { maxBuffer: LARGE });
+    const parents = new Map();
+    for (const entry of stdout.toString("utf8").split("\0")) {
+      const [sha, ...rest] = entry.trim().split(" ");
+      if (SHA.test(sha || "")) parents.set(sha, rest.filter(p => SHA.test(p)));
+    }
+    const chain = [], seen = new Set();
+    let cur = to;
+    while (cur && cur !== from && parents.has(cur) && !seen.has(cur)) {
+      seen.add(cur); chain.push(cur);
+      cur = parents.get(cur).find(p => p === from || parents.has(p));
+    }
+    return cur === from ? chain.reverse() : [];
+  }
+
+  _ensureBatchWorker() {
+    if (this._batch && !this._batch.dead) return this._batch;
+    this.ready();
+    const child = this.spawn(this.gitPath, this.argv(["cat-file", "--batch"]), { env: gitEnv(), windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+    this.children.add(child);
+    const worker = { child, queue: [], dead: false, idle: null };
+    const kill = err => {
+      if (worker.dead) return;
+      worker.dead = true; clearTimeout(worker.idle); this.children.delete(child);
+      if (this._batch === worker) this._batch = null;
+      try { child.kill(); } catch {}
+      const pending = worker.queue.splice(0);
+      if (worker.curReq) { pending.unshift(worker.curReq); worker.curReq = null; }
+      for (const req of pending) req.reject(err || disposedErr());
+    };
+    const armIdle = () => {
+      clearTimeout(worker.idle);
+      if (!worker.queue.length && !worker.curReq) { worker.idle = setTimeout(() => kill(null), BATCH_IDLE_MS); worker.idle?.unref?.(); }
+    };
+    const parser = createCatFileParser({
+      onHeader: header => {
+        const req = worker.queue.shift();
+        if (!req) return null;
+        if (/ (?:missing|ambiguous)$/.test(header)) { req.resolve(null); armIdle(); return null; }
+        const m = HDR_RE.exec(header);
+        if (!m) { kill(unexpected("cat-file")); return null; }
+        const size = Number(m[3]);
+        worker.curReq = req;
+        return { req, type: m[2], size, remaining: size + 1, keep: m[2] === "blob" && size <= this.maxBlob, parts: [], cap: null, kept: 0 };
+      },
+      onBody: b => {
+        worker.curReq = null;
+        b.req.resolve(b.type === "blob" && b.keep ? Buffer.concat(b.parts).subarray(0, b.size) : null);
+        armIdle();
+      },
+    });
+    child.stdout.on("data", chunk => { try { parser.push(chunk); } catch (err) { kill(err); } });
+    child.stdin.on("error", () => {});
+    child.on("error", err => kill(gitFailure("cat-file", err)));
+    child.on("close", () => kill(gitFailure("cat-file", { code: 1 })));
+    worker.close = () => kill(disposedErr());
+    return (this._batch = worker);
+  }
+
+  readBlob(spec) {
+    const valid = blobSpec(spec), worker = this._ensureBatchWorker();
+    clearTimeout(worker.idle);
+    return new Promise((resolve, reject) => { worker.queue.push({ resolve, reject }); worker.child.stdin.write(`${valid}\n`); });
+  }
+  async readBlobs(specs) {
+    const list = [...new Set(Array.from(specs || [], blobSpec))], out = new Map();
+    if (!list.length) return out;
+    const bufs = await Promise.all(list.map(s => this.readBlob(s)));
+    list.forEach((s, i) => out.set(s, bufs[i]));
+    return out;
+  }
+
+  blobs(specs, { check = false, signal = null, maxBytes = null } = {}) {
+    return new Promise((resolve, reject) => {
+      let list;
+      try { this.ready(); list = [...new Set(Array.from(specs || [], blobSpec))]; } catch (err) { reject(err); return; }
+      if (signal?.aborted) { reject(abortedErr()); return; }
+      const results = new Map();
+      if (!list.length) { resolve(results); return; }
+      let child;
+      try { child = this.spawn(this.gitPath, this.argv(["cat-file", check ? "--batch-check" : "--batch", "--buffer"]), { env: gitEnv(), windowsHide: true, stdio: ["pipe", "pipe", "pipe"] }); }
+      catch (err) { reject(gitFailure("cat-file", err)); return; }
+      this.children.add(child);
+      let index = 0, stderr = "", settled = false, timer = null, release = () => {};
+      const finish = error => {
+        if (settled) return;
+        settled = true; clearTimeout(timer); this.children.delete(child); this.streams.delete(finish); release();
+        if (error) { try { child.kill(); } catch {} reject(error); } else resolve(results);
+      };
+      this.streams.add(finish);
+      release = onAbort(signal, () => finish(abortedErr()));
+      const arm = () => { clearTimeout(timer); timer = setTimeout(() => finish(gitFailure("cat-file", { timedOut: true, killed: true }, stderr)), this.timeout); };
+      const head = Number.isSafeInteger(maxBytes) && maxBytes >= 0 ? maxBytes : null;
+      const parser = createCatFileParser({
+        onHeader: header => {
+          if (index >= list.length) throw unexpected("cat-file");
+          const spec = list[index];
+          if (/ (?:missing|ambiguous)$/.test(header)) { results.set(spec, { missing: true }); index++; return null; }
+          const m = HDR_RE.exec(header);
+          if (!m) throw unexpected("cat-file");
+          const type = m[2], size = Number(m[3]);
+          if (check) { results.set(spec, type === "blob" ? { present: true, size, id: m[1] } : { missing: true }); index++; return null; }
+          return { spec, type, size, remaining: size + 1, keep: type === "blob" && (size <= this.maxBlob || (head !== null && size > head)), parts: [], cap: head, kept: 0 };
+        },
+        onBody: ({ spec, type, size, keep, parts }) => {
+          index++;
+          if (type !== "blob") results.set(spec, { missing: true });
+          else if (head !== null && size > head) results.set(spec, { text: new StringDecoder("utf8").write(Buffer.concat(parts).subarray(0, head)), truncated: true, size });
+          else results.set(spec, keep ? { text: Buffer.concat(parts).subarray(0, size).toString("utf8") } : { tooLarge: true, size });
+        },
+      });
+      child.stdout.on("data", chunk => { if (settled) return; arm(); try { parser.push(chunk); } catch (err) { finish(err); } });
+      child.stderr?.on("data", chunk => { if (stderr.length < 4096) stderr += chunk.toString("utf8"); });
+      child.on("error", err => finish(gitFailure("cat-file", err, stderr)));
+      child.on("close", (code, sig) => {
+        if (this.disposed) finish(disposedErr());
+        else if (index < list.length || parser.hasBody()) finish(gitFailure("cat-file", { code: Number.isInteger(code) && code ? code : null, signal: sig || null }, stderr));
+        else finish();
+      });
+      child.stdin.on("error", () => {});
+      arm();
+      child.stdin.end(`${list.join("\n")}\n`);
+    });
+  }
+
+  async dayIndex({ since = 0, until = 0, head = "HEAD", exclude = STORE_EXCLUDES } = {}) {
+    const rev = revision(head), skip = exclSpecs(exclude);
+    return this._withHeadRing("dayIndex", rev, `${since}\0${until}\0${skip.join(",")}`, async sha => {
+      const { stdout } = await this.run(["log", "--no-merges", "--full-history", ...LOG_CLEAN, "--format=%H %at", ...windowArgs(since, until), sha, "--", MARKDOWN, ...skip], { maxBuffer: LARGE });
+      const out = [];
+      for (const line of stdout.toString("utf8").split("\n")) {
+        const m = /^([0-9a-f]{40}|[0-9a-f]{64}) (\d+)$/.exec(line.trim());
+        if (m) out.push({ sha: m[1], at: Number(m[2]) * 1000 });
+      }
+      return [out, stdout.length];
+    });
+  }
+
+  _streamGit(args, { stdinText = "", signal = null, perfName = "log", onText, onEnd, onDrainReady = null }) {
+    return new Promise((resolve, reject) => {
+      let child;
+      try { child = this.spawn(this.gitPath, args, { env: gitEnv(), windowsHide: true, stdio: [stdinText ? "pipe" : "ignore", "pipe", "pipe"] }); }
+      catch (err) { reject(gitFailure("log", err)); return; }
+      this.children.add(child);
+      if (stdinText) { child.stdin.on("error", () => {}); child.stdin.end(stdinText); }
+      const started = Date.now(), decoder = new StringDecoder("utf8"), queue = [];
+      let queued = 0, paused = false, working = false, exit = null, settled = false, timer = null, stderr = "", slice = Date.now(), release = () => {};
+      const finish = (error, result) => {
+        if (settled) return;
+        settled = true; clearTimeout(timer); this.children.delete(child); this.streams.delete(finish); release();
+        if (this.logger) {
+          this.logger.perf?.(`git.${perfName}`, Date.now() - started);
+          if (error && !this.disposed && error.code !== "ORBIT_GIT_DISPOSED") this.logger.warn?.("git.failed", { command: perfName, code: error.code ?? null, signal: error.signal ?? null });
+        }
+        if (error) { try { child.kill(); } catch {} reject(this.disposed ? disposedErr() : error); }
+        else resolve(result);
+      };
+      this.streams.add(finish);
+      release = onAbort(signal, () => finish(abortedErr()));
+      const arm = () => { clearTimeout(timer); if (!settled && !paused) timer = setTimeout(() => finish(gitFailure("log", { timedOut: true, killed: true }, stderr)), this.timeout); };
+      const pace = async () => { if (Date.now() - slice >= PATCH_SLICE) { await yieldTurn(); slice = Date.now(); } if (!paused && !exit) arm(); };
+      const pump = async () => {
+        if (working || settled) return;
+        working = true;
+        try {
+          while (!settled && (queue.length || onDrainReady?.has())) {
+            if (onDrainReady?.has()) { clearTimeout(timer); await onDrainReady.next(); slice = Date.now(); await pace(); continue; }
+            const chunk = queue.shift(); queued -= chunk.length;
+            onText(decoder.write(chunk));
+            await pace();
+            if (paused && queued < PATCH_QUEUE / 4 && !settled) { paused = false; child.stdout.resume(); arm(); }
+          }
+          if (!settled && exit) {
+            if (this.disposed) return finish(disposedErr());
+            if (exit.code !== 0) return finish(gitFailure("log", { code: exit.code, signal: exit.signal, killed: false }, stderr));
+            onText(decoder.end());
+            const result = onEnd();
+            if (onDrainReady) while (!settled && onDrainReady.has()) { clearTimeout(timer); await onDrainReady.next(); slice = Date.now(); await pace(); }
+            finish(null, result);
+          }
+        } catch (err) { finish(err); } finally { working = false; }
+        if (!settled && (queue.length || onDrainReady?.has() || exit)) void pump();
+      };
+      child.stdout.on("data", chunk => {
+        if (settled) return;
+        queue.push(chunk); queued += chunk.length;
+        if (queued > PATCH_QUEUE && !paused) { paused = true; child.stdout.pause(); clearTimeout(timer); } else arm();
+        void pump();
+      });
+      child.stderr?.on("data", chunk => { if (stderr.length < 4096) stderr += chunk.toString("utf8"); });
+      child.on("error", err => finish(gitFailure("log", err, stderr)));
+      child.on("close", (code, sig) => { exit = { code: Number.isInteger(code) ? code : sig ? null : 0, signal: sig || null }; clearTimeout(timer); void pump(); });
+      arm();
+    });
+  }
+
+  patchLog({ since = 0, until = 0, head = "HEAD", commits = null, exclude = STORE_EXCLUDES, signal = null } = {}, onCommit) {
+    let args, listed = null;
+    try {
+      this.ready();
+      if (signal?.aborted) return Promise.reject(abortedErr());
+      if (typeof onCommit !== "function") throw new TypeError("patchLog needs a callback.");
+      if (commits !== null) listed = [...new Set(Array.from(commits || [], s => revision(s, false)))];
+      const skip = exclSpecs(exclude);
+      const flags = ["-p", "-U0", "-M", `-l${RENAME_LIMIT}`, "--full-index", "--no-merges", ...LOG_CLEAN, "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", `${FMT_BASE}%x00%B%x00`];
+      args = this.argv(listed ? ["log", "--no-walk", "--stdin", ...flags, "--", MARKDOWN, ...skip] : ["log", ...flags, "--full-history", ...windowArgs(since, until), revision(head), "--", MARKDOWN, ...skip]);
+    } catch (err) { return Promise.reject(err); }
+    if (listed && !listed.length) return Promise.resolve({ commits: 0 });
+    const ready = [];
+    let count = 0, partial = "", cutting = false, header = null, commit = null, file = null, hunk = null;
+    const closeFile = () => {
+      if (file && commit) {
+        const { kept: _k, ...entry } = file;
+        entry.path ||= entry.oldPath || "";
+        entry.oldPath = entry.status === "A" ? "" : entry.status === "R" ? entry.oldPath : entry.path;
+        if (entry.path) commit.files.push(entry);
+      }
+      file = hunk = null;
+    };
+    const closeCommit = () => { closeFile(); if (commit) { ready.push(commit); count++; } commit = null; };
+    const keepLine = (list, text, cut) => {
+      if (cut) file.cut = (file.cut || 0) + 1;
+      if (file.kept >= PATCH_LINES) { file.dropped = (file.dropped || 0) + 1; return; }
+      file.kept++; list.push(text);
+    };
+    const startHeader = f => { commit = { ...makeCommit(f[2], f[3], f[4]), message: (f[5] || "").slice(0, 65536), files: [] }; };
+    const line = (text, cut) => {
+      if (header !== null) {
+        header += `\n${text}`;
+        if (header.length > PATCH_HEADER) throw unexpected("log");
+        const f = header.split("\0");
+        if (f.length >= 7) { header = null; startHeader(f); }
+        return;
+      }
+      if (text.startsWith(`\0${MARK}\0`)) { closeCommit(); const f = text.split("\0"); if (f.length >= 7) startHeader(f); else header = text; return; }
+      if (!commit) return;
+      if (hunk && (hunk.rem > 0 || hunk.add > 0)) {
+        const s = text[0];
+        if (s === "-" && hunk.rem > 0) { hunk.rem--; keepLine(hunk.entry.removed, text.slice(1), cut); return; }
+        if (s === "+" && hunk.add > 0) { hunk.add--; keepLine(hunk.entry.added, text.slice(1), cut); return; }
+        if (s === "\\" || s === " ") return;
+        hunk = null;
+      }
+      if (text.startsWith("\\")) return;
+      if (text.startsWith("diff --git ")) { closeFile(); file = { path: diffGitPath(text.slice(11)), oldPath: "", status: "M", hunks: [], kept: 0 }; return; }
+      if (!file) return;
+      const m = HUNK.exec(text);
+      if (m) {
+        const entry = { start: Number(m[3]), oldStart: Number(m[1]), removed: [], added: [] };
+        file.hunks.push(entry);
+        hunk = { entry, rem: m[2] === undefined ? 1 : Number(m[2]), add: m[4] === undefined ? 1 : Number(m[4]) };
+        return;
+      }
+      if (text.startsWith("new file mode")) file.status = "A";
+      else if (text.startsWith("deleted file mode")) file.status = "D";
+      else if (text.startsWith("rename from ")) { file.status = "R"; file.oldPath = unquote(text.slice(12)); }
+      else if (text.startsWith("rename to ")) { file.status = "R"; file.path = unquote(text.slice(10)); }
+      else if (text.startsWith("index ")) { const b = /^index ([0-9a-f]{40,64})\.\.([0-9a-f]{40,64})(?: |$)/.exec(text); if (b) { file.oldBlob = zero(b[1]); file.newBlob = zero(b[2]); } }
+      else if (text.startsWith("Binary files ") || text.startsWith("GIT binary patch")) file.binary = true;
+      else if (text.startsWith("--- ")) { const p = headerPath(text.slice(4), "a/"); if (p && file.status !== "R") file.oldPath = p; if (p && !file.path) file.path = p; }
+      else if (text.startsWith("+++ ")) { const p = headerPath(text.slice(4), "b/"); if (p) file.path = p; else if (file.status !== "R") file.status = "D"; }
+    };
+    return this._streamGit(args, {
+      stdinText: listed ? `${listed.join("\n")}\n` : "", signal, perfName: "log-patch",
+      onDrainReady: { has: () => ready.length > 0, next: () => onCommit(ready.shift()) },
+      onText(text) {
+        for (let at = 0; at < text.length;) {
+          const nl = text.indexOf("\n", at), end = nl < 0 ? text.length : nl;
+          if (!cutting) {
+            partial += text.slice(at, end);
+            if (partial.length > PATCH_LINE + 1) {
+              if (header === null && partial.charCodeAt(0) !== 0) { partial = partial.slice(0, PATCH_LINE + 1); cutting = true; }
+              else if (partial.length > PATCH_HEADER) throw unexpected("log");
+            }
+          }
+          if (nl < 0) break;
+          const val = header === null && partial.endsWith("\r") ? partial.slice(0, -1) : partial, wasCut = cutting;
+          partial = ""; cutting = false; at = nl + 1;
+          line(val, wasCut);
+        }
+      },
+      onEnd() {
+        if (header !== null) throw unexpected("log");
+        if (partial) { const v = partial; partial = ""; line(v, cutting); }
+        closeCommit();
+        return { commits: count };
+      },
+    });
+  }
+
+  fileEvents({ since = 0, until = 0, head = "HEAD", exclude = STORE_EXCLUDES, signal = null } = {}) {
+    let args;
+    try {
+      this.ready();
+      if (signal?.aborted) return Promise.reject(abortedErr());
+      args = this.argv([
+        "log", "--no-merges", "--full-history", "--date-order", "--reverse", "--diff-filter=ADR", "-M",
+        `-l${RENAME_LIMIT}`, "--raw", "--no-abbrev", "-z", ...LOG_CLEAN, FMT_BASE,
+        ...windowArgs(since, until), revision(head), "--", ...exclSpecs(exclude),
+      ]);
+    } catch (err) { return Promise.reject(err); }
+    const commits = [];
+    let pending = "", cur = null, expected = null;
+    const pushToken = raw => {
+      if (expected) {
+        expected.buf.push(raw);
+        if (expected.buf.length < expected.need) return;
+        const { kind, buf } = expected; expected = null;
+        if (kind === "commit") { cur = { ...makeCommit(buf[0], buf[1], buf[2]), changes: [] }; commits.push(cur); }
+        else { const e = parseRawEntry(kind, buf[0], "RC".includes(kind[5]) ? buf[1] : "", false); if (e) cur.changes.push(e); }
+        return;
+      }
+      const tok = raw.replace(/^\n+/, "");
+      if (!tok) return;
+      if (tok === MARK) { expected = { kind: "commit", need: 3, buf: [] }; return; }
+      const m = RAW_RE.exec(tok);
+      if (!m || !cur) throw unexpected("log");
+      expected = { kind: m, need: "RC".includes(m[5]) ? 2 : 1, buf: [] };
+    };
+    return this._streamGit(args, {
+      signal, perfName: "file-events",
+      onText(text) {
+        for (let from = 0; from < text.length;) {
+          const nul = text.indexOf("\0", from);
+          if (nul < 0) { pending += text.slice(from); if (pending.length > PATCH_HEADER) throw unexpected("log"); break; }
+          const tok = pending + text.slice(from, nul); pending = ""; pushToken(tok); from = nul + 1;
+        }
+      },
+      onEnd() { if (pending) { pushToken(pending); pending = ""; } if (expected) throw unexpected("log"); return commits; },
+    });
+  }
+
+  async addedFiles({ since = 0, until = 0, head = "HEAD", exclude = STORE_EXCLUDES } = {}) {
+    const args = [
+      "log", "--no-merges", "--full-history", "--diff-filter=A", "-M", `-l${RENAME_LIMIT}`, "--name-only", "-z",
+      ...LOG_CLEAN, `${FMT_BASE}%x00`, ...windowArgs(since, until), revision(head), "--", ":(exclude,glob,icase)**/*.md", ...exclSpecs(exclude),
+    ];
+    const { stdout } = await this.run(args, { maxBuffer: 4 * LARGE });
+    const parsed = parseMarkLog(
+      stdout.toString("utf8"), 0,
+      ([sha, email, time]) => ({ ...makeCommit(sha, email, time), paths: [] }),
+      (tok, _t, i, cur) => { if (cur && !/\.md$/i.test(tok)) cur.paths.push(tok); return i; },
+    );
+    return parsed.filter(c => c.paths.length);
+  }
+
+  async blame(rev, p, lines) {
+    const target = revision(rev), file = repoPath(p), result = new Map();
+    const wanted = [...new Set(Array.from(lines || [], Number).filter(l => Number.isSafeInteger(l) && l > 0))].sort((a, b) => a - b);
+    if (!wanted.length) return result;
+    let ranges = [];
+    for (const l of wanted) { const last = ranges.at(-1); if (last && l === last[1] + 1) last[1] = l; else ranges.push([l, l]); }
+    if (ranges.length > MAX_RANGES) ranges = [[wanted[0], wanted.at(-1)]];
+    const { stdout } = await this.run(["blame", "--porcelain", "--no-textconv", ...ranges.flatMap(([a, b]) => ["-L", `${a},${b}`]), target, "--", file], { maxBuffer: LARGE });
+    const owners = new Map(), emails = new Map();
+    let cur = null;
+    for (const line of stdout.toString("utf8").split("\n")) {
+      if (line.startsWith("\t")) continue;
+      const h = /^([0-9a-f]{40}|[0-9a-f]{64}) \d+ (\d+)(?: \d+)?$/.exec(line);
+      if (h) {
+        cur = h[1];
+        owners.set(Number(h[2]), cur);
+      } else if (cur && line.startsWith("author-mail ")) {
+        emails.set(cur, line.slice(12).trim().replace(/^<|>$/g, ""));
+      }
+    }
+    for (const l of wanted) {
+      const sha = owners.get(l);
+      if (sha) {
+        const email = emails.get(sha) || "";
+        result.set(l, { sha, email, login: loginFromEmail(email) });
+      }
+    }
+    return result;
+  }
+
+  dispose() {
+    this.disposed = true;
+    this._batch?.close?.();
+    this._batch = null;
+    for (const finish of [...this.streams]) finish(disposedErr());
+    for (const child of this.children) try { child.kill(); } catch {}
+    this.children.clear();
+  }
+}
+
+const sysClock = Object.freeze({ setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id), now: () => Date.now() });
+const sigReg = () => (globalThis[HEAD_SIGNATURES_KEY] ||= new Map());
+const saveHead = (root, s, at) => sigReg().set(root, { ...(sigReg().get(root) || {}), value: s.signature, sha: s.sha, at });
+
+async function headSignature(root, { maxAgeMs = HEAD_SIGNATURE_MAX_AGE_MS, fs: files = fs, now = Date.now } = {}) {
+  if (typeof root !== "string" || !root) return "";
+  const reg = sigReg(), entry = reg.get(root);
+  if (entry?.value !== undefined && now() - entry.at <= maxAgeMs) return entry.value;
+  if (entry?.pending) return entry.pending;
+  const pending = readHeadState(root, headIo(files)).then(s => { saveHead(root, s, now()); return s.signature; })
+    .finally(() => { const cur = reg.get(root); if (cur?.pending === pending) delete cur.pending; });
+  reg.set(root, { ...entry, pending });
+  return pending;
+}
+
+function watchHead({ root, fs: files = fs, interval = HEAD_POLL_ACTIVE_MS, onChange, app = null, bus = null, timers = null }) {
+  const period = Number.isFinite(interval) && interval >= HEAD_POLL_MIN_MS ? interval : HEAD_POLL_ACTIVE_MS;
+  const shared = files === fs && !timers ? (globalThis[HEAD_WATCHERS_KEY] ||= new Map()) : null;
+  let watcher = shared?.get(root);
+  if (!watcher) {
+    const created = headPoller({ root, files, clock: timers || sysClock, onStop: () => { if (shared?.get(root) === created) shared.delete(root); } });
+    watcher = created;
+    shared?.set(root, watcher);
+  }
+  watcher.attach({ app, bus });
+  return watcher.subscribe(onChange, period);
+}
+
+function headPoller({ root, files, clock, onStop }) {
+  const io = headIo(files), subs = new Map(), announced = new Set(), detachers = [], outside = new Set(), channels = new Set(), apps = new Set();
+  let stopped = false, busy = false, again = false, last = null, lastSha = "", timer = null, fsDeb = null;
+  let base = HEAD_POLL_ACTIVE_MS, period = HEAD_POLL_ACTIVE_MS, quiet = clock.now(), pubTo = null;
+
+  const recalc = () => {
+    base = Math.min(HEAD_POLL_ACTIVE_MS, ...subs.values());
+    if (period > Math.max(HEAD_POLL_IDLE_MS, base) || period < base) period = base;
+  };
+  const remember = sha => {
+    if (!sha) return;
+    announced.delete(sha);
+    announced.add(sha);
+    if (announced.size > 64) announced.delete(announced.values().next().value);
+  };
+  const connect = () => {
+    if (pubTo || stopped) return;
+    const found = [...channels, ...[...apps].map(a => a?.[CHANGE_BUS_KEY])]
+      .find(c => typeof c?.subscribe === "function" && typeof c?.publish === "function");
+    if (!found) return;
+    pubTo = found;
+    detachers.push(found.subscribe("git.head", d => {
+      if (d?.after && announced.has(d.after)) return;
+      remember(d?.after);
+      wake();
+    }));
+  };
+  const hidden = () => { try { return typeof document !== "undefined" && document.hidden === true && last !== null; } catch { return false; } };
+  const schedule = () => {
+    if (timer !== null) clock.clearTimeout(timer);
+    timer = null;
+    if (stopped) return;
+    period = clock.now() - quiet >= HEAD_POLL_IDLE_AFTER_MS
+      ? Math.min(Math.max(period * 2, base), Math.max(HEAD_POLL_IDLE_MS, base))
+      : base;
+    timer = clock.setTimeout(() => {
+      timer = null;
+      void tick(false);
+    }, period);
+    timer?.unref?.();
+  };
+  const tick = async woken => {
+    if (stopped) return;
+    connect();
+    if (busy) {
+      again = true;
+      return;
+    }
+    if (!woken && hidden()) {
+      schedule();
+      return;
+    }
+    busy = true;
+    try {
+      const s = await readHeadState(root, io, { gitFallback: files === fs });
+      if (stopped) return;
+      if (files === fs) saveHead(root, s, clock.now());
+      const changed = last !== null && s.signature !== last, before = lastSha;
+      last = s.signature;
+      lastSha = s.sha;
+      if (changed) {
+        quiet = clock.now();
+        period = base;
+        const move = Object.freeze({ before, after: s.sha, own: false });
+        for (const fn of [...subs.keys()]) {
+          try {
+            const r = fn?.(move);
+            if (typeof r?.catch === "function") r.catch(() => {});
+          } catch {}
+        }
+        if (pubTo && s.sha && s.sha !== before) {
+          const id = clock.setTimeout(() => {
+            outside.delete(id);
+            if (stopped || announced.has(move.after)) return;
+            remember(move.after);
+            try { pubTo.publish("git.head", { before: move.before, after: move.after, own: false }); } catch {}
+          }, HEAD_OUTSIDE_GRACE_MS);
+          outside.add(id);
+        }
+      }
+    } catch {
+      schedule();
+      return;
+    } finally {
+      busy = false;
+    }
+    if (again && !stopped) {
+      again = false;
+      void tick(true);
+      return;
+    }
+    schedule();
+  };
+  const wake = () => {
+    if (stopped) return;
+    quiet = clock.now();
+    period = base;
+    void tick(true);
+  };
+  const listening = typeof document !== "undefined" && typeof document.addEventListener === "function";
+  const visible = () => { if (!document.hidden) wake(); };
+  if (listening) document.addEventListener("visibilitychange", visible);
+  if (files === fs && typeof fs.watch === "function") {
+    void resolveGitDirs(root, io).then(dirs => {
+      if (!dirs || stopped) return;
+      const trigger = () => {
+        if (stopped || fsDeb !== null) return;
+        fsDeb = clock.setTimeout(() => {
+          fsDeb = null;
+          wake();
+        }, 250);
+        fsDeb?.unref?.();
+      };
+      for (const wp of new Set([dirs.dir, paths.join(dirs.commonDir, "refs", "heads")])) {
+        try {
+          const w = fs.watch(wp, { persistent: false }, trigger);
+          w.on?.("error", () => {});
+          detachers.push(() => { try { w.close(); } catch {} });
+        } catch {}
+      }
+    }).catch(() => {});
+  }
+  void tick(true);
+  return {
+    attach({ app = null, bus = null } = {}) {
+      if (stopped) return;
+      if (bus) channels.add(bus);
+      if (app && !apps.has(app)) {
+        apps.add(app);
+        if (typeof app.workspace?.on === "function") {
+          const ref = app.workspace.on("orbit-sync:pulled", wake);
+          detachers.push(() => app.workspace.offref?.(ref));
+        }
+      }
+      connect();
+    },
+    subscribe(listener, wanted) {
+      subs.set(listener, wanted);
+      recalc();
+      if (!busy) schedule();
+      let done = false;
+      return () => {
+        if (done) return;
+        done = true;
+        subs.delete(listener);
+        if (subs.size) {
+          recalc();
+          if (!busy) schedule();
+          return;
+        }
+        stopped = true;
+        if (timer !== null) clock.clearTimeout(timer);
+        if (fsDeb !== null) clock.clearTimeout(fsDeb);
+        timer = fsDeb = null;
+        for (const id of outside) clock.clearTimeout(id);
+        outside.clear();
+        for (const d of detachers.splice(0)) try { d(); } catch {}
+        onStop?.();
+        if (listening) document.removeEventListener("visibilitychange", visible);
+      };
+    },
+  };
+}
+
+function getGitClient(appOrCwd, options = {}) {
+  const isApp = appOrCwd && typeof appOrCwd === "object" && appOrCwd.vault;
+  const repoDir = isApp ? appOrCwd.vault.adapter?.getBasePath?.() || "" : String(appOrCwd || "");
+  if (!repoDir) throw new Error("getGitClient requires a vault app or repository directory.");
+  const shared = isApp ? __orbitUse("orbit-core/runtime/shared.js").getShared(appOrCwd) : null;
+  const pool = shared ? shared.gitClients : (globalThis[Symbol.for("orbit.gitClients.v1")] ||= new Map());
+  const key = paths.resolve(repoDir);
+  let client = pool.get(key);
+  if (client && !client._history.disposed) return client;
+  const h = new GitHistory({ root: key, ...options });
+  client = {
+    _history: h, readHead: () => readHeadOid(key), readBlob: s => h.readBlob(s), readBlobs: s => h.readBlobs(s),
+    diffTree: (f, t, o) => h.diffTree(f, t, o), logFile: (p, o) => h.fileLog(p, o?.limit), config: ks => readGitConfig(key, ks),
+    watchHead: (l, o = {}) => watchHead({ root: key, onChange: l, app: isApp ? appOrCwd : null, ...o }),
+    dispose() { if (pool.get(key) === client) pool.delete(key); h.dispose(); },
+  };
+  pool.set(key, client);
+  return client;
+}
+
+module.exports = {
+  GIT_RESULT_CACHE_MAX_BYTES, GIT_RESULT_ENTRY_MAX_BYTES, HEAD_POLL_ACTIVE_MS, HEAD_POLL_IDLE_MS, HEAD_POLL_IDLE_AFTER_MS,
+  HEAD_OUTSIDE_GRACE_MS, HEAD_SIGNATURE_MAX_AGE_MS, GIT_BINARY_MEMO_MS, GitHistory, createGitResultCache, gitBinary,
+  resolveGitShim, gitEnv, trustedGit, useGitLogger, watchHead, headSignature, readHeadOid, readGitConfig, getGitClient,
+  MOVES_INDEX_VERSION, createMovesIndex, trackMoves, movesOf, parseRawLog, STORE_EXCLUDES,
+};
+
+},
+"orbit-core/runtime/shared.js": (module, exports) => {
+"use strict";
+
+const ORBIT_SHARED_KEY = Symbol.for("orbit.shared.v1");
+const RESERVED_SLOTS = new Set(["slots", "owners", "__proto__", "constructor", "prototype"]);
+
+const dropSlot = (shared, slot, owner) => {
+  if (shared.slots.get(slot)?.owner !== owner) return;
+  shared.slots.delete(slot);
+  if (!RESERVED_SLOTS.has(slot)) delete shared[slot];
+};
+
+function getShared(app) {
+  const host = app && typeof app === "object" ? app : globalThis;
+  const existing = host[ORBIT_SHARED_KEY];
+  if (existing && existing.slots instanceof Map) return existing;
+  const registry = {
+    layout: null, accountStates: new Set(), router: null, sidebarGuards: null, flash: null,
+    gitClients: new Map(), kitRuntime: Object.create(null), slots: new Map(), owners: new Map(),
+  };
+  try { Object.defineProperty(host, ORBIT_SHARED_KEY, { value: registry, configurable: true, enumerable: false, writable: false }); }
+  catch { host[ORBIT_SHARED_KEY] = registry; }
+  return registry;
+}
+
+function registerShared(app, slot, value, owner = null) {
+  const shared = getShared(app), token = owner || Symbol(String(slot));
+  shared.slots.set(slot, { value, owner: token });
+  if (!RESERVED_SLOTS.has(slot)) shared[slot] = value;
+  let owned = shared.owners.get(token);
+  if (!owned) shared.owners.set(token, (owned = new Set()));
+  owned.add(slot);
+  return () => {
+    dropSlot(shared, slot, token);
+    const held = shared.owners.get(token);
+    if (held) { held.delete(slot); if (!held.size) shared.owners.delete(token); }
+  };
+}
+
+function releaseSharedOwner(app, owner) {
+  if (!owner) return;
+  const shared = getShared(app), held = shared.owners.get(owner);
+  if (held) {
+    for (const slot of held) dropSlot(shared, slot, owner);
+    shared.owners.delete(owner);
+  }
+  shared.router?.releaseOwner?.(owner);
+}
+
+module.exports = { ORBIT_SHARED_KEY, getShared, registerShared, releaseSharedOwner };
+
+},
+"orbit-core/node/git-binary.js": (module, exports) => {
+"use strict";
+
+const fs = require("node:fs");
+const paths = require("node:path");
+
+const INHERITED_GIT_ENV = Object.freeze(["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE"]);
+const POSIX_PREFIXES = [
+  "/usr/bin/", "/usr/local/bin/", "/bin/", "/opt/homebrew/bin/", "/opt/homebrew/cellar/git/",
+  "/usr/local/cellar/git/", "/opt/local/bin/", "/library/developer/commandlinetools/",
+  "/applications/xcode.app/", "/run/current-system/sw/bin/", "/nix/store/", "/home/linuxbrew/.linuxbrew/",
+];
+const WIN_PREFIXES = [
+  /^[a-z]:\/program files(?: \(x86\))?\/git\//i,
+  /^[a-z]:\/programdata\/chocolatey\/bin\//i,
+  /^[a-z]:\/windows\/system32\//i,
+];
+const GIT_BINARY_MEMO_MS = 60000;
+const GIT_SHIM_PATH = "/usr/bin/git";
+const DARWIN_DEV_DIRS = Object.freeze(["/Applications/Xcode.app/Contents/Developer", "/Library/Developer/CommandLineTools"]);
+const GIT_SHIM_KEY = Symbol.for("orbit.gitHistory.gitShim.v1");
+const gitBinaryMemo = new WeakMap();
+
+function gitEnv() {
+  const env = { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1", LANG: "C" };
+  for (const name of INHERITED_GIT_ENV) delete env[name];
+  return env;
+}
+
+function inside(folder, target) {
+  const rel = paths.relative(paths.resolve(folder).toLowerCase(), paths.resolve(target).toLowerCase());
+  return !rel || (rel !== ".." && !rel.startsWith(`..${paths.sep}`) && !paths.isAbsolute(rel));
+}
+
+function isStandardGitLocation(target) {
+  const norm = String(target || "").replace(/\\/g, "/");
+  if (/^(?:\/\/|\\\\\?\\UNC\/)/i.test(norm) || /(?:^|\/)\.\.(?:$|\/)/.test(norm)) return false;
+  if (/^[a-z]:\//i.test(norm)) return WIN_PREFIXES.some(re => re.test(norm));
+  if (!norm.startsWith("/")) return false;
+  const lower = norm.toLowerCase();
+  return POSIX_PREFIXES.some(p => lower.startsWith(p));
+}
+
+function trustedGit(value, app) {
+  if (typeof value !== "string" || !value.trim() || /[\0\r\n]/.test(value)) return null;
+  const cand = value.trim();
+  if (/^(?:\\\\|\/\/)/.test(cand) || /^\\\\\?\\UNC\\/i.test(cand)) return null;
+  if (!/^git(?:\.exe)?$/i.test(cand.split(/[\\/]/).at(-1))) return null;
+  if (/^git(?:\.exe)?$/i.test(cand)) return cand;
+  if (!(paths.posix.isAbsolute(cand) || paths.win32.isAbsolute(cand)) || !isStandardGitLocation(cand)) return null;
+  let resolved = null;
+  try {
+    if (fs.existsSync(cand)) {
+      resolved = fs.realpathSync(cand);
+      if (!isStandardGitLocation(resolved)) return null;
+    }
+  } catch { return null; }
+  try {
+    const base = app?.vault?.adapter?.getBasePath?.();
+    if (typeof base === "string" && base) {
+      const real = e => { try { return fs.realpathSync(e); } catch { return e; } };
+      const targets = resolved ? [cand, resolved] : [cand];
+      if (targets.some(t => [base, real(base)].some(f => inside(f, t)))) return null;
+    }
+  } catch { return null; }
+  return cand;
+}
+
+const executable = (files, file) => { try { files.accessSync(file, files.constants?.X_OK ?? 1); return true; } catch { return false; } };
+
+function resolveGitShim(value, { platform = process.platform, env = process.env, files = fs, memo = (globalThis[GIT_SHIM_KEY] ||= new Map()) } = {}) {
+  if (platform !== "darwin" || (value !== "git" && value !== GIT_SHIM_PATH)) return value;
+  const once = (k, fn) => {
+    if (!memo.has(k)) { let f = null; try { f = fn(); } catch {} memo.set(k, f); }
+    return memo.get(k);
+  };
+  const pathHit = () => {
+    for (const f of String(env.PATH || "").split(":")) {
+      if (f && paths.posix.isAbsolute(f) && executable(files, paths.posix.join(f, "git"))) return paths.posix.join(f, "git");
+    }
+    return null;
+  };
+  const devHit = () => {
+    let dirs = typeof env.DEVELOPER_DIR === "string" && env.DEVELOPER_DIR ? [env.DEVELOPER_DIR] : null;
+    if (!dirs) try { dirs = [files.readlinkSync("/var/db/xcode_select_link")]; } catch { dirs = DARWIN_DEV_DIRS; }
+    for (const d of dirs) {
+      const c = paths.posix.join(d, "usr", "bin", "git");
+      if (isStandardGitLocation(c) && executable(files, c)) return c;
+    }
+    return null;
+  };
+  const shim = value === GIT_SHIM_PATH || once("path", pathHit) === GIT_SHIM_PATH;
+  return (shim && once("developer", devHit)) || value;
+}
+
+async function gitBinary(app, { now = Date.now, resolve = resolveGitShim } = {}) {
+  const key = app && typeof app === "object" ? app : null;
+  const cached = key ? gitBinaryMemo.get(key) : null;
+  if (cached && now() - cached.at <= GIT_BINARY_MEMO_MS) return cached.value;
+  const value = (async () => {
+    try {
+      let v = null;
+      try { v = app?.loadLocalStorage?.("obsidian-git:gitPath"); } catch {}
+      if (typeof v !== "string" || !v.trim()) {
+        const dir = app?.vault?.configDir, adapter = app?.vault?.adapter;
+        if (typeof dir === "string" && dir && typeof adapter?.read === "function") {
+          try { v = JSON.parse(await adapter.read(`${dir}/plugins/obsidian-git/data.json`))?.gitPath; } catch {}
+        }
+      }
+      return resolve((typeof v === "string" && v.trim() && trustedGit(v, app)) || "git");
+    } catch { return "git"; }
+  })();
+  if (key) gitBinaryMemo.set(key, { value, at: now() });
+  return value;
+}
+
+module.exports = { GIT_BINARY_MEMO_MS, INHERITED_GIT_ENV, gitBinary, gitEnv, isStandardGitLocation, resolveGitShim, trustedGit };
+
+},
+"orbit-collab-core/document-lifecycle.js": (module, exports) => {
+"use strict";
+
+const { stableId, archivedPath, hiddenPath, safePath } = __orbitUse("orbit-collab-core/markdown.js");
+const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
+const { isUuid } = __orbitUse("orbit-core/runtime/ids.js");
+const { place, recordAt, currentLayout, monthFolder, inStore } = __orbitUse("orbit-collab-core/store-layout.js");
+const { movesOf } = __orbitUse("orbit-collab-core/git-history.js");
+const { _p: { nfc, push, has, SHA } } = __orbitUse("orbit-collab-core/path-moves.js");
+
+const KEYS = ["schema", "id", "event", "path", "to", "documentId", "at", "by", "commit"];
+const KEY_SIG = "at,by,commit,documentId,event,id,path,schema,to";
+const REC = ["deleted", "restored", "moved"];
+const EV = ["created", "moved", "archived", "deleted", "restored"];
+const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
+const SINCE = Date.parse("2026-10-28T00:00:00.000Z");
+const page = p => typeof p === "string" && /\.md$/i.test(p) && !hiddenPath(p) && !inStore(p);
+const recordId = (c, e, p) => stableId(JSON.stringify([c, e, p]));
+const recordText = r => JSON.stringify(Object.fromEntries(KEYS.map(k => [k, r[k]])), null, 2) + "\n";
+
+function validRecord(v, n = "") {
+  if (!v || typeof v !== "object" || Array.isArray(v) || Object.keys(v).sort().join() !== KEY_SIG) throw new Error("unexpected keys");
+  const ok = v.schema === 1 && REC.includes(v.event) && safePath(v.path) && /\.md$/i.test(v.path)
+    && (v.event === "moved" ? safePath(v.to) && v.to !== v.path : !v.to)
+    && (!v.documentId || isUuid(v.documentId)) && typeof v.at === "string" && ISO.test(v.at) && Number.isFinite(Date.parse(v.at))
+    && (!v.by || validLogin(v.by)) && SHA.test(v.commit || "") && v.id === recordId(v.commit, v.event, v.path) && (!n || n === v.id + ".json");
+  if (!ok) throw new Error("invalid");
+  return v;
+}
+
+function documentIdOf(s) {
+  const fm = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(String(s || ""));
+  const m = fm && /^orbit_document_id:[ \t]*["']?([0-9a-f-]{36})["']?[ \t]*$/mi.exec(fm[1]);
+  return m && isUuid(m[1].toLowerCase()) ? m[1].toLowerCase() : "";
+}
+
+function eventsOf(cs, moves, { before = new Map(), archived = p => archivedPath(p) } = {}) {
+  const events = [], last = new Map([...before].map(([k, v]) => [nfc(k), v]));
+  const idx = new Map(cs.map((c, i) => [c.sha, i])), pend = new Map(), arr = new Map();
+  for (const m of moves) if (m.inferred) { push(pend, nfc(m.from), idx.get(m.sha) ?? -1); arr.set(m.sha + "\0" + nfc(m.to), m); }
+  const put = (c, event, path, ex) => { const it = { event, path, to: "", at: c.at, by: c.login || "", commit: c.sha, ...ex }; events.push(it); last.set(nfc(path), it); };
+  const mv = (a, b) => (archived(b) && !archived(a) ? "archived" : "moved");
+  cs.forEach((c, pos) => {
+    for (const { status: st, path: p, oldPath: o, oldBlob: ob, newBlob: nb } of c.changes) {
+      if (st === "R" && (page(o) || page(p))) {
+        put(c, mv(o, p), o, { to: p, blob: ob });
+        const nk = nfc(p);
+        if (!last.has(nk) || ["deleted", "moved", "archived"].includes(last.get(nk).event)) last.set(nk, { event: "arrived" });
+      } else if (st === "D" && page(o)) {
+        const l = pend.get(nfc(o)) || [], h = l.findIndex(a => a >= pos);
+        if (h >= 0) l.splice(h, 1); else put(c, "deleted", o, { blob: ob });
+      } else if (st === "A") {
+        const m = arr.get(c.sha + "\0" + nfc(p));
+        if (m && page(m.from)) put(c, mv(m.from, p), m.from, { to: p, blob: nb, inferred: true });
+        else if (page(p)) put(c, last.get(nfc(p))?.event === "deleted" ? "restored" : "created", p, { blob: nb });
+      }
+    }
+  });
+  return { events, last };
+}
+
+class DocumentLifecycle {
+  constructor({ app, moves = null, tracked = () => true, documents = () => new Map(), canWrite = () => false, ensureFolder = null, onChange = () => {}, onNotice = () => {} } = {}) {
+    Object.assign(this, {
+      app, moves, tracked, docsOf: documents, canWrite, ensureFolder, onChange, onNotice,
+      evs: [], last: new Map(), byP: new Map(), arr: new Map(), seq: 0, records: new Map(),
+      files: new Map(), problems: new Map(), wr: new Set(), st: new Map(), bids: new Map(),
+      dels: [], fc: 0, trk: new Map(), sig: "",
+    });
+    this.unw = moves?.watch?.({ key: "lifecycle", ingest: (c, i) => this.ingest(c, i), snapshot: e => this.snap(e), restore: (p, d) => this.rest(p, d) }) || null;
+  }
+  async start() {
+    if (this.on || this.dead) return;
+    this.on = true;
+    const v = this.app?.vault;
+    if (typeof v?.on === "function") {
+      this.refs = ["create", "delete", "rename", "modify"].map(n => v.on(n, (f, o) => {
+        if (this.dead) return;
+        const ps = [f?.path, n === "rename" ? o : null];
+        if (Array.isArray(f?.children) || ps.includes(place("scope"))) this.trk.clear();
+        if (ps.some(x => typeof x === "string" && x.startsWith(place("documents") + "/"))) return this.sched();
+        if (!ps.some(page)) return;
+        this.kIdx = null;
+        if (n !== "modify") { clearTimeout(this.cTm); this.cTm = setTimeout(() => { this.cache = this.kIdx = null; this.chg(); }, 500); }
+      }));
+    }
+    if (typeof this.app?.workspace?.on === "function") this.sRef = this.app.workspace.on("orbit-reviews:changed", () => this.trk.clear());
+    await this.loadRecords();
+    void this.persist();
+  }
+  retry() { if (this.blk && !this.busy) void this.persist(); }
+  layoutSwitched() { for (const m of [this.records, this.files, this.problems, this.wr, this.st]) m.clear(); this.sched(0); }
+  ingest(cs, { full = false, head = null, git = null, moves = null } = {}) {
+    if (this.dead) return;
+    if (git) this.git = git;
+    const rb = full || !this.gR;
+    if (full) { this.evs = []; this.last = new Map(); this.seq = 0; }
+    const { events, last } = eventsOf(cs, Array.isArray(moves) ? moves : movesOf(cs), { before: this.last, archived: p => archivedPath(p, this.app) });
+    for (const e of events) { e.seq = ++this.seq; this.evs.push(e); }
+    this.last = last;
+    this.gR = true;
+    this.head = head;
+    rb ? this.reindex() : this.idxEv(events);
+    void this.after();
+  }
+  reindex() { this.byP = new Map(); this.arr = new Map(); this.dels = []; this.fc = 0; this.idxEv(this.gR ? this.evs : this.recEvs()); }
+  idxEv(ev) {
+    for (const e of ev) {
+      push(this.byP, nfc(e.path), e);
+      if (e.to) push(this.arr, nfc(e.to), e);
+      if (e.event !== "created") this.fc++;
+      if (e.event === "deleted") this.dels.push(e);
+    }
+    this.cache = this.kIdx = null;
+  }
+  async after() {
+    try {
+      if (!this.git) return;
+      this.up = typeof this.git.upstream === "function" ? await this.git.upstream() : null;
+      const w = [...new Set(this.dels.filter(e => SHA.test(e.blob || "") && !this.bids.has(e.blob) && this.isTrk(e.path)).map(e => e.blob))];
+      for (let i = 0; i < w.length && !this.dead; i += 200) {
+        const s = w.slice(i, i + 200), r = await this.git.blobs(s, { maxBytes: 65536 });
+        for (const b of s) this.bids.set(b, documentIdOf(r.get(b)?.text || ""));
+      }
+      if (w.length) { this.cache = this.kIdx = null; this.moves?.saveIndex?.(); }
+    } catch {}
+    this.chg();
+    void this.persist();
+  }
+  isTrk(p) {
+    const now = Date.now(), m = this.trk.get(p);
+    if (m && now - m.at < 6e5) return m.v;
+    if (this.trk.size > 1e4) this.trk.clear();
+    let v = false;
+    try { v = Boolean(this.tracked(p)); } catch {}
+    this.trk.set(p, { v, at: now });
+    return v;
+  }
+  snap(enc) {
+    if (!this.gR) return null;
+    const pos = new Map(this.evs.map((e, i) => [e, i]));
+    return {
+      events: this.evs.map(e => [
+        enc.commit({ sha: e.commit, login: e.by, email: "", at: e.at }), EV.indexOf(e.event),
+        enc.path(e.path), e.to ? enc.path(e.to) : -1, e.event === "deleted" && SHA.test(e.blob || "") ? e.blob : "", e.inferred ? 1 : 0,
+      ]),
+      last: [...this.last].map(([p, e]) => [enc.path(p), pos.has(e) ? pos.get(e) : -1]),
+      blobs: [...this.bids],
+    };
+  }
+  rest(part, dec) {
+    if (!part || !Array.isArray(part.events) || !Array.isArray(part.last) || !Array.isArray(part.blobs)) return null;
+    const ok = x => { if (!x) throw 0; };
+    const evs = part.events.map((r, i) => {
+      ok(Array.isArray(r) && r.length === 6 && EV[r[1]] && typeof r[4] === "string" && (!r[4] || SHA.test(r[4])) && Number.isInteger(r[5]));
+      const c = dec.commit(r[0]);
+      return {
+        event: EV[r[1]], path: dec.path(r[2]), to: r[3] === -1 ? "" : dec.path(r[3]), at: c.at, by: c.login || "",
+        commit: c.sha, seq: i + 1, ...(r[4] ? { blob: r[4] } : {}), ...(r[5] & 1 ? { inferred: true } : {}),
+      };
+    });
+    const last = new Map(part.last.map(r => {
+      ok(Array.isArray(r) && r.length === 2 && Number.isInteger(r[1]) && r[1] >= -1 && r[1] < evs.length);
+      return [nfc(dec.path(r[0])), r[1] === -1 ? { event: "arrived" } : evs[r[1]]];
+    }));
+    const bids = new Map(part.blobs.map(r => {
+      ok(Array.isArray(r) && r.length === 2 && SHA.test(r[0]) && (r[1] === "" || isUuid(r[1])));
+      return r;
+    }));
+    return () => { if (!this.dead) { Object.assign(this, { evs, last, seq: evs.length, bids, gR: true }); this.reindex(); } };
+  }
+  sched(d = 1500) {
+    if (this.dead) return;
+    clearTimeout(this.rTm);
+    this.rTm = setTimeout(() => { void this.loadRecords().then(() => { if (!this.gR) { this.reindex(); this.chg(); } }).catch(() => {}); }, d);
+  }
+  async loadRecords() {
+    const { _ } = __orbitUse("orbit-collab-core/lifecycle-service.js"), root = place("documents");
+    const res = await _.load(this.app, {
+      root, dirs: fs => (currentLayout() === 2 ? fs.filter(f => monthFolder(_.base(f))) : [root]),
+      files: this.files, records: this.records, problems: this.problems, stamps: this.st, dead: () => this.dead,
+      parse: async (f, ad) => {
+        const st = Number.isFinite(f.size) ? { size: f.size } : await ad.stat?.(f.path);
+        if (st?.size > 8192) throw new Error("too large");
+        const s = await ad.read(f.path);
+        if (s.length > 8192) throw new Error("too large");
+        const r = validRecord(JSON.parse(s), _.base(f.path));
+        if (currentLayout() === 2 && recordAt("documents", r.id, r.at) !== f.path) throw new Error("wrong month");
+        this.wr.add(r.id);
+        return { id: r.id, rec: r, stamp: _.statK(st) };
+      },
+    });
+    if (res) try { this.onNotice([...this.problems].map(([path, reason]) => ({ path, reason }))); } catch {}
+  }
+  recEvs() {
+    const l = [...this.records.values()], mv = new Set(l.filter(r => r.event === "moved").map(r => r.commit + "\0" + r.path));
+    return l.filter(r => !(r.event === "deleted" && mv.has(r.commit + "\0" + r.path)))
+      .sort((a, b) => (Date.parse(a.at) - Date.parse(b.at)) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+      .map((r, i) => ({
+        event: r.event === "moved" && archivedPath(r.to, this.app) ? "archived" : r.event,
+        path: r.path, to: r.to, at: Date.parse(r.at), by: r.by, commit: r.commit, documentId: r.documentId, seq: i + 1,
+      }));
+  }
+  async persist() {
+    if (this.dead || !this.on) return;
+    if (this.busy) { this.ag = true; return; }
+    this.busy = true;
+    try {
+      do {
+        this.ag = this.blk = false;
+        if (!this.gR || !this.up || !this.git) break;
+        const ad = this.app.vault.adapter;
+        for (const e of this.dels) {
+          if (this.dead) break;
+          if (!(e.at >= SINCE) || (SHA.test(e.blob || "") && !this.bids.has(e.blob))) continue;
+          const id = recordId(e.commit, "moved", e.path), docId = e.documentId || this.bids.get(e.blob) || "";
+          const lv = !this.wr.has(id) ? this.liveId(docId, e.path) : "";
+          if (!lv || !this.isTrk(e.path)) continue;
+          if (!await this.git.isAncestor(e.commit, this.up).catch(() => false)) continue;
+          if (!this.canWrite()) { this.blk = true; break; }
+          const r = { schema: 1, id, event: "moved", path: e.path, to: lv, documentId: docId, at: new Date(e.at).toISOString(), by: validLogin(e.by) ? e.by : "", commit: e.commit };
+          try { validRecord(r); } catch { this.wr.add(id); continue; }
+          const p = recordAt("documents", id, r.at);
+          if (await ad.exists(p)) { this.wr.add(id); continue; }
+          await this.ensureFolder?.(p.slice(0, p.lastIndexOf("/")));
+          if (this.dead || !this.canWrite()) { this.blk = true; break; }
+          if (!await ad.exists(p)) await ad.write(p, recordText(r));
+          this.wr.add(id);
+          this.records.set(id, r);
+          this.files.set(p, id);
+        }
+      } while (this.ag && !this.dead && !this.blk);
+    } catch { this.blk = true; } finally { this.busy = false; }
+  }
+  liveId(k, exc = "") {
+    if (!k) return "";
+    try {
+      const ds = this.docsOf();
+      if (!ds?.size) return "";
+      const mk = () => {
+        const m = new Map();
+        for (const [p, d] of ds) if (d?.documentKey) m.set(d.documentKey, m.has(d.documentKey) ? null : p);
+        return (this.kIdx = { s: ds, n: ds.size, m });
+      };
+      let p = (this.kIdx?.s === ds && this.kIdx.n === ds.size ? this.kIdx : mk()).m.get(k);
+      if (p && ds.get?.(p)?.documentKey !== k) p = mk().m.get(k);
+      return p && p !== exc && has(this.app, p) && !archivedPath(p, this.app) ? p : "";
+    } catch { return ""; }
+  }
+  lat(p, a = 0) { const l = this.byP.get(nfc(p)) || []; for (let i = l.length - 1; i >= 0; i--) if (l[i].seq > a) return l[i]; return null; }
+  status(p) {
+    const fr = typeof p === "string" ? p : "", app = this.app;
+    const mk = (state, path, e = null) => ({ state, path, from: fr, at: Number.isFinite(e?.at) ? e.at : null, by: e?.by || null, commit: e?.commit || null });
+    const mvSt = x => (archivedPath(x, app) ? "archived" : "moved");
+    try {
+      if (!fr || this.dead) return mk("unknown", fr);
+      if (has(app, fr)) return mk("live", fr);
+      const inOf = t => (this.arr.get(nfc(t)) || []).at(-1) || null;
+      let res = null;
+      try { res = this.moves?.resolve?.(fr) ?? null; } catch {}
+      if (res && res !== fr) {
+        let s = null;
+        try { s = this.moves.history?.(res)?.at(-1) || null; } catch {}
+        return mk(mvSt(res), res, s ? { at: s.at, by: s.login || "", commit: s.sha || null } : inOf(res));
+      }
+      let c = fr, a = 0, f = null;
+      const seen = new Set();
+      for (let i = 0; i < 64; i++) {
+        const e = this.lat(c, a);
+        if (!e) return i && has(app, c) ? mk(mvSt(c), c, inOf(c)) : mk("unknown", fr);
+        if (e.event !== "moved" || seen.has(nfc(e.to))) { f = e; break; }
+        seen.add(nfc(c));
+        c = e.to;
+        a = e.seq;
+        if (has(app, c)) return mk(mvSt(c), c, e);
+      }
+      if (f?.event === "archived") return mk("archived", f.to, f);
+      if (f?.event === "deleted") {
+        const l = this.liveId(f.documentId || this.bids.get(f.blob) || "", f.path);
+        return l ? mk("moved", l, f) : this.isTrk(f.path) ? mk("deleted", f.path, f) : mk("unknown", fr);
+      }
+      return mk("unknown", fr);
+    } catch { return mk("unknown", fr); }
+  }
+  history(p) {
+    try {
+      if (typeof p !== "string" || !p) return [];
+      const st = this.status(p), o = [], seen = new Set();
+      let c = ["moved", "archived", "deleted"].includes(st.state) ? st.path : p, bef = Infinity;
+      for (let i = 0; i < 64 && !seen.has(nfc(c)); i++) {
+        const nc = nfc(c);
+        seen.add(nc);
+        const into = (this.arr.get(nc) || []).filter(e => e.seq < bef).at(-1) || null;
+        o.push(...(this.byP.get(nc) || []).filter(e => e.seq < bef && e.seq > (into?.seq ?? 0)).reverse());
+        if (!into) break;
+        o.push(into);
+        bef = into.seq;
+        c = into.path;
+      }
+      return o.reverse().map(e => ({
+        event: e.event, path: e.path, ...(e.to ? { to: e.to } : {}),
+        at: Number.isFinite(e.at) ? e.at : null, by: e.by || null, commit: e.commit || null,
+      }));
+    } catch { return []; }
+  }
+  deletedPaths() {
+    try {
+      if (!this.cache) {
+        const del = new Set(), q = [];
+        const add = p => { if (!del.has(p) && !has(this.app, p) && this.status(p).state === "deleted") { del.add(p); q.push(p); } };
+        for (const [p, l] of this.byP) if (l.at(-1)?.event === "deleted") add(p);
+        for (let i = 0; i < q.length && i < 1e5; i++) for (const m of this.arr.get(nfc(q[i])) || []) if (this.lat(m.path)?.seq === m.seq) add(m.path);
+        this.cache = del;
+      }
+      return [...this.cache];
+    } catch { return []; }
+  }
+  chg() {
+    if (this.dead) return;
+    this.cache = this.kIdx = null;
+    const s = JSON.stringify([this.deletedPaths().sort(), this.fc, this.records.size, this.bids.size]);
+    if (s !== this.sig) { this.sig = s; try { this.onChange(); } catch {} }
+  }
+  listDeletedRecordPaths() { return [...this.files].filter(([, id]) => this.records.get(id)?.event === "deleted").map(([p]) => p).sort(); }
+  dispose() {
+    this.dead = true;
+    clearTimeout(this.rTm);
+    clearTimeout(this.cTm);
+    this.unw?.();
+    (this.refs || []).forEach(r => this.app?.vault?.offref?.(r));
+    if (this.sRef) this.app?.workspace?.offref?.(this.sRef);
+    this.evs = [];
+    this.dels = [];
+    this.cache = this.kIdx = null;
+    for (const m of [this.last, this.byP, this.arr, this.records, this.files, this.problems, this.wr, this.bids, this.trk, this.st]) m.clear();
+  }
+}
+
+module.exports = { DocumentLifecycle, recordId, recordText, documentIdOf };
+
+},
+"orbit-collab-core/store-pages.js": (module, exports) => {
+"use strict";
+const { GROUPS, rootOf, storePath } = __orbitUse("orbit-collab-core/store-layout.js");
+
+const GROUP_TEXT = {
+  team: "Team settings and people: team.json, the scan scope (scope.json), members.json and the member folder maps (folders/).",
+  records: "What people open: task notes (tasks/), decision drafts (decisions/), Canvas snapshots (canvases/) and suite release records (releases/).",
+  log: "The append-only log: journal events (events/) and history observations (history/) in one folder per month, their packs (packs/), deletion receipts (purged/) and flags (flags/).",
+  state: "What devices and accounts know: account state (accounts/), device records (devices/), comment anchor hints (anchors/) and sync conflict records (conflicts/).",
+  reports: "Agent run reports.",
+};
+function storeReadme(layout, root, folder) {
+  if (layout !== 2) {
+    if (folder === root) {
+      return [
+        "# Collaboration records",
+        "",
+        "[Tasks](tasks/README.md) \u00b7 [Decision drafts](decisions/README.md) \u00b7 [Indexes](index/README.md)"
+          + " \u00b7 [History](history/README.md) \u00b7 [Events](events/README.md) \u00b7 [Canvas snapshots](canvases/README.md)",
+        "",
+        "Markdown task notes are editable. Index snapshots are derived. History and journal events are append-only.",
+        "",
+      ].join("\n");
+    }
+    return `# ${folder.split("/").at(-1)}\n\nManaged collaboration records. Keep originals and both sides of conflicts.\n\n[Collaboration index](../README.md)\n`;
+  }
+  if (folder === root) {
+    return [
+      "# Collaboration records",
+      "",
+      "The Team edition of Orbit in Obsidian keeps its shared records here, grouped by what they are."
+        + " Markdown task notes are editable. Index snapshots are derived. History and journal events are append-only."
+        + " Keep originals and both sides of conflicts.",
+      "",
+      ...GROUPS.map(group => `- [${group}](${group}/README.md): ${GROUP_TEXT[group]}`),
+      "- `store.json`: the layout marker. Its presence tells every Orbit build to read this layout.",
+      "",
+    ].join("\n");
+  }
+  const relative = folder.slice(root.length + 1);
+  const depth = relative.split("/").length;
+  if (depth === 1) return `# ${relative}\n\n${GROUP_TEXT[relative] || "Managed collaboration records."}\n\n[Collaboration index](../README.md)\n`;
+  return `# ${folder.split("/").at(-1)}\n\nManaged collaboration records. Keep originals and both sides of conflicts.\n\n`
+    + `[${relative.split("/")[0]}](../README.md) \u00b7 [Collaboration index](${"../".repeat(depth)}README.md)\n`;
+}
+const packsReadme = layout => [
+  "# packs",
+  "",
+  "Immutable packs of settled history records: a body `<uuid>.json` with its index `<uuid>.index.json`."
+    + " Orbit reads them together with the loose records. Never edit or remove them.",
+  "",
+  `[History](${layout === 2 ? "../../history/README.md" : "../README.md"})`,
+  "",
+].join("\n");
+const legacyTasksBase = layout => [
+  "filters:",
+  "  and:",
+  `    - 'file.inFolder("${storePath(layout, "tasks")}")'`,
+  '    - \'orbit_kind == "task"\'',
+  "properties:",
+  "  note.orbit_title:",
+  "    displayName: Task",
+  "  note.orbit_assignees:",
+  "    displayName: Assigned to",
+  "  note.orbit_status:",
+  "    displayName: Status",
+  "views:",
+  "  - type: table",
+  "    name: Tasks",
+  "    order:",
+  "      - orbit_title",
+  "      - orbit_assignees",
+  "      - orbit_status",
+  "      - orbit_priority",
+  "      - orbit_due",
+  "      - orbit_project",
+  "      - orbit_decision",
+  "      - file.name",
+  "  - type: orbit-board",
+  "    name: Board",
+  "",
+].join("\n");
+function readmeFolders(layout) {
+  const root = rootOf(layout), places = ["tasks", "history", "decisions", "events", "canvases", "memberFolders"].map(key => storePath(layout, key));
+  return layout === 2 ? [root, ...GROUPS.map(group => `${root}/${group}`), ...places] : [root, ...places];
+}
+function pageText(layout, path) {
+  if (typeof path !== "string") return "";
+  if (path === `${storePath(layout, "historyPacks")}/README.md`) return packsReadme(layout);
+  const folder = path.endsWith("/README.md") ? path.slice(0, -"/README.md".length) : "";
+  return folder && (readmeFolders(layout).includes(folder) || folder === storePath(layout, "index")) ? storeReadme(layout, rootOf(layout), folder) : "";
+}
+const prose = text => String(text).replace(/\r\n?/g, "\n").replace(/^\uFEFF?---\n[\s\S]*?\n---(?:\n|$)/, "")
+  .replace(/\]\((?:<[^>\n]*>|(?:[^()\s]|\([^()\s]*\))*)(?:\s+"[^"\n]*")?\)/g, "]()").trim();
+function generatedPage(layout, path, text) {
+  const page = pageText(layout, path) || (path === storePath(layout, "tasksBase") ? legacyTasksBase(layout) : "");
+  return Boolean(page) && typeof text === "string" && prose(text) === prose(page);
+}
+
+module.exports = { storeReadme, packsReadme, readmeFolders, pageText, prose, generatedPage };
+
+},
+"orbit-collab-core/lifecycle-intercept.js": (module, exports) => {
+"use strict";
+
+const { archivedPath } = __orbitUse("orbit-collab-core/markdown.js");
+
+const PROMPTS = ["promptForDeletion", "promptForFileDeletion", "promptForFolderDeletion"];
+
+function installIntercept(app, { intercept, disposed = () => false } = {}) {
+  const fm = app?.fileManager, undo = [], originals = {}, pass = new Map();
+  let batch = null, tm = null, ctx = { app, intercept, disposed };
+  const drop = c => { if (!c || batch === c) { batch = null; clearTimeout(tm); tm = null; } };
+  const rm = () => { drop(); pass.clear(); ctx = null; undo.splice(0).forEach(f => { try { f(); } catch {} }); };
+  rm.originals = originals;
+  if (!fm || typeof intercept !== "function") return rm;
+  const okP = p => { const e = pass.get(p); if (!e || Date.now() > e) { pass.delete(p); return false; } return true; };
+  const thru = async (p, fn, ttl = 0) => {
+    pass.set(p, Date.now() + (ttl || 3e4));
+    try { return await fn(); } finally { if (!ttl) pass.delete(p); }
+  };
+  const ask = async (a, fs, o) => { try { return await ctx.intercept(a, fs, o); } catch { return "native"; } };
+  const wrap = (n, fn) => {
+    const o = fm[n];
+    if (typeof o !== "function") return;
+    originals[n] = o;
+    const s = { off: false }, w = fn(o, s);
+    fm[n] = w;
+    undo.push(() => { if (fm[n] === w) fm[n] = o; else s.off = true; });
+  };
+  const sel = f => {
+    let hit = null;
+    try {
+      const ws = ctx.app.workspace, act = globalThis.document?.activeElement || null;
+      ws?.iterateAllLeaves?.(l => {
+        const ds = l?.view?.tree?.selectedDoms, c = l?.view?.containerEl;
+        if (hit || !ds || ds.size < 2 || (act && c?.contains && !c.contains(act) && l !== ws.activeLeaf)) return;
+        const fs = [...ds].map(d => d?.file).filter(e => typeof e?.path === "string");
+        if (fs.length > 1 && fs.some(e => e.path === f.path)) hit = fs;
+      });
+    } catch {}
+    return hit;
+  };
+  for (const n of PROMPTS) {
+    wrap(n, (o, s) => async function (f, ...r) {
+      const p = f?.path;
+      if (s.off || !ctx || ctx.disposed() || typeof p !== "string" || okP(p)) return o.call(this, f, ...r);
+      let out;
+      if (batch?.ps.has(p)) { batch.ps.delete(p); out = await batch.out; }
+      else {
+        const g = sel(f);
+        if (g) {
+          const c = { ps: new Set(g.map(e => e.path).filter(x => x !== p)), out: ask("delete", g, {}) };
+          batch = c;
+          out = await c.out;
+          if (out === "applied" || out === "native") { clearTimeout(tm); tm = setTimeout(() => drop(c), 5000); }
+          else drop(c);
+        } else out = await ask("delete", [f], {});
+      }
+      return out === "native" ? thru(p, () => o.call(this, f, ...r), 3e4) : out === "applied";
+    });
+  }
+  wrap("trashFile", (o, s) => async function (f, ...r) {
+    const p = f?.path;
+    if (s.off || !ctx || ctx.disposed() || typeof p !== "string" || archivedPath(p, ctx.app)) return o.call(this, f, ...r);
+    if (okP(p)) { pass.delete(p); return o.call(this, f, ...r); }
+    return (await ask("delete", [f], { quiet: true })) === "native" ? thru(p, () => o.call(this, f, ...r)) : undefined;
+  });
+  wrap("renameFile", (o, s) => async function (f, to, ...r) {
+    const p = f?.path;
+    if (!s.off && ctx && !ctx.disposed() && typeof p === "string" && typeof to === "string" && !okP(p)
+      && !archivedPath(p, ctx.app) && archivedPath(to, ctx.app) && await ask("archive", [f], { to }) !== "native") return undefined;
+    return o.call(this, f, to, ...r);
+  });
+  return rm;
+}
+
+module.exports = { installIntercept };
+
+},
+"orbit-core/storage/unified-store.js": (module, exports) => {
+"use strict";
+
+const { createHash, randomUUID } = require("node:crypto");
+const { monthOf } = __orbitUse("orbit-core/storage/store-layout.js");
+const { assertPhysicalPath, within, statMtimeMs, ensureParentDirs, atomicWriteFile } = __orbitUse("orbit-core/storage/vault-paths.js");
+
+const TASK_DB_SCHEMA = 1;
+const TASK_STATUSES = Object.freeze(["todo", "doing", "in-review", "done", "cancelled"]);
+const TASK_PRIORITIES = Object.freeze(["urgent", "high", "medium", "low", "none"]);
+const TASK_EVENT_OPS = Object.freeze(["create", "update", "archive", "restore", "delete", "migrate"]);
+const STATUS_ALIASES = Object.freeze({ backlog: "todo", "in-progress": "doing", canceled: "cancelled" });
+const MAX_LINE_BYTES = 131072;
+const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/i;
+const MANAGED_START = /<!--\s*orbit-tasks:start\s*-->/i, MANAGED_END = /<!--\s*orbit-tasks:end\s*-->/i;
+
+function makeUuid(seed = "") {
+  if (seed) {
+    const h = createHash("sha256").update(String(seed)).digest("hex");
+    return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
+  }
+  return typeof randomUUID === "function" ? randomUUID() : makeUuid(`${Date.now()}:${Math.random()}`);
+}
+const cleanList = list => (Array.isArray(list) ? [...new Set(list.map(x => String(x || "").trim()).filter(Boolean))] : []);
+const str = (v, fb = "") => (typeof v === "string" ? v.trim() : fb);
+const validIso = (v, fb) => (typeof v === "string" && Number.isFinite(Date.parse(v)) ? v : fb);
+function validDateStr(value) {
+  const s = String(value || "").trim(), m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (!m) return "";
+  const dt = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  return dt.getUTCFullYear() === +m[1] && dt.getUTCMonth() === +m[2] - 1 && dt.getUTCDate() === +m[3] ? s : "";
+}
+const normStatus = v => { const s = STATUS_ALIASES[String(v || "todo").trim().toLowerCase()] || String(v || "todo").trim().toLowerCase(); return TASK_STATUSES.includes(s) ? s : "todo"; };
+const normPriority = v => { const s = String(v || "none").trim().toLowerCase(); return TASK_PRIORITIES.includes(s) ? s : "none"; };
+
+function normalizeTaskRecord(raw, { now = new Date().toISOString(), actor = "", device = "" } = {}) {
+  if (!raw || typeof raw !== "object") return null;
+  const title = String(raw.title ?? "").replace(/[\r\n]+/g, " ").trim().slice(0, 300);
+  if (!title && !raw.deleted) return null;
+  const status = normStatus(raw.status), updatedAt = validIso(raw.updatedAt, now);
+  const src = raw.source && typeof raw.source === "object" ? raw.source : {};
+  return Object.freeze({
+    schema: TASK_DB_SCHEMA, id: String(raw.id || "").trim() || makeUuid(), title: title || "Untitled",
+    body: typeof raw.body === "string" ? raw.body.slice(0, 32768) : "", status, priority: normPriority(raw.priority),
+    due: validDateStr(raw.due), tags: Object.freeze(cleanList(raw.tags)), note: str(raw.note), parentId: str(raw.parentId),
+    relatedIds: Object.freeze(cleanList(raw.relatedIds)), blockedBy: Object.freeze(cleanList(raw.blockedBy)),
+    assignees: Object.freeze(cleanList(raw.assignees)), owner: str(raw.owner), createdBy: str(raw.createdBy, String(actor || "")),
+    createdAt: validIso(raw.createdAt, now), updatedAt, completedAt: status === "done" ? validIso(raw.completedAt, updatedAt) : "",
+    archived: raw.archived === true, deleted: raw.deleted === true,
+    source: Object.freeze({
+      kind: ["db", "migrated-md", "project", "note"].includes(src.kind) ? src.kind : "db",
+      path: typeof src.path === "string" ? src.path : "", line: Number.isInteger(src.line) ? src.line : -1,
+      ref: typeof src.ref === "string" ? src.ref : "",
+    }),
+    rev: Number.isSafeInteger(raw.rev) && raw.rev > 0 ? raw.rev : 1,
+    device: typeof raw.device === "string" ? raw.device : String(device || ""),
+  });
+}
+
+function fastIsoCompare(a, b) {
+  if (typeof a === "string" && typeof b === "string" && a.length === 24 && b.length === 24
+    && a.charCodeAt(23) === 90 && b.charCodeAt(23) === 90 && a.charCodeAt(10) === 84 && b.charCodeAt(10) === 84) {
+    return a < b ? -1 : a > b ? 1 : 0;
+  }
+  const ta = Date.parse(a || "") || 0, tb = Date.parse(b || "") || 0;
+  return ta - tb;
+}
+
+function compareEventOrder(a, b) {
+  const dt = fastIsoCompare(a?.at, b?.at);
+  if (dt !== 0) return dt;
+  const sa = Number(a?.seq) || 0, sb = Number(b?.seq) || 0;
+  if (sa !== sb) return sa - sb;
+  const ia = String(a?.eventId || a?.id || ""), ib = String(b?.eventId || b?.id || "");
+  return ia < ib ? -1 : ia > ib ? 1 : 0;
+}
+
+function applyTaskEventTo(byId, ev) {
+  const id = String(ev.taskId || ev.patch?.id || ev.id || "").trim();
+  if (!id) return null;
+  const prev = byId.get(id), op = TASK_EVENT_OPS.includes(ev.op) ? ev.op : "update";
+  const merged = { ...(prev || {}), ...(ev.patch || {}), id, updatedAt: ev.at || prev?.updatedAt || new Date().toISOString(), rev: (prev?.rev || 0) + 1 };
+  if (op === "archive") merged.archived = true;
+  else if (op === "restore") { merged.archived = false; merged.deleted = false; }
+  else if (op === "delete") merged.deleted = true;
+  const rec = normalizeTaskRecord(merged, { now: ev.at || new Date().toISOString(), actor: ev.actor, device: ev.device });
+  if (rec) byId.set(id, rec);
+  return rec ? { id, prev, rec } : null;
+}
+
+function foldTaskEvents(eventsIterable) {
+  const byId = new Map();
+  for (const ev of [...(eventsIterable || [])].filter(e => e && typeof e === "object" && e.kind !== "doc-meta").sort(compareEventOrder)) {
+    applyTaskEventTo(byId, ev);
+  }
+  return byId;
+}
+
+function parseTaskJsonl(rawText) {
+  const events = [], text = String(rawText ?? "").replace(/^\uFEFF/, "");
+  let malformedLines = 0;
+  if (!text) return { events, malformedLines };
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    if (Buffer.byteLength(line, "utf8") > MAX_LINE_BYTES) { malformedLines++; continue; }
+    try {
+      const parsed = JSON.parse(line);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) events.push(parsed);
+      else malformedLines++;
+    } catch { malformedLines++; }
+  }
+  return { events, malformedLines };
+}
+const serializeTaskEvent = event => `${JSON.stringify({ schema: TASK_DB_SCHEMA, ...event })}\n`;
+
+function migrateMarkdownTasks(markdownText, { sourcePath = "", actor = "", device = "", now = new Date().toISOString() } = {}) {
+  const lines = String(markdownText ?? "").replace(/^\uFEFF/, "").split(/\r?\n/), tasks = [], keptLines = [], seenIds = new Set();
+  let inManaged = false, preservedBlocks = 0, skipped = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (MANAGED_START.test(line)) { inManaged = true; continue; }
+    if (MANAGED_END.test(line)) { inManaged = false; continue; }
+    const m = /^(\s*(?:[-*+]|\d+[.)])\s+)\[([^\]]?)\]\s+(.*)$/.exec(line);
+    if (!m) { if (!inManaged) { keptLines.push(line); if (line.trim()) preservedBlocks++; } continue; }
+    const box = m[2], body = m[3];
+    const explicitId = /(?:^|\s)\^orbit-([0-9a-f-]{36})\b/i.exec(body)?.[1] || /<!--\s*orbit-id:([0-9a-f-]{36})\s*-->/i.exec(body)?.[1] || UUID_RE.exec(body)?.[0] || "";
+    const statusHint = /<!--\s*orbit-status:([a-z-]+)\s*-->/i.exec(body)?.[1] || "";
+    const due = validDateStr(/\ud83d\udcc5\s*(\d{4}-\d{2}-\d{2})/.exec(body)?.[1] || "");
+    const priority = body.includes("\u{1f53a}") ? "urgent" : body.includes("\u23eb") ? "high" : body.includes("\u{1f53c}") ? "medium" : (body.includes("\u{1f53d}") || body.includes("\u23ec")) ? "low" : "none";
+    const status = /x/i.test(box) ? "done" : box === "-" ? "cancelled" : box === "/" ? "doing" : normStatus(statusHint || "todo");
+    const cleanTitle = body.replace(/<!--[\s\S]*?-->/g, "").replace(/(?:^|\s)\^[A-Za-z0-9-]+\s*$/g, "").replace(/\ud83d\udcc5\s*\d{4}-\d{2}-\d{2}/g, "").replace(/[\ud83d\udd3a\u23eb\ud83d\udd3c\ud83d\udd3d\u23ec]/g, "").replace(/\s+/g, " ").trim();
+    if (!cleanTitle) { skipped++; continue; }
+    const id = explicitId.toLowerCase() || makeUuid(`${sourcePath}\0${cleanTitle}\0${i}`);
+    if (seenIds.has(id)) { skipped++; continue; }
+    seenIds.add(id);
+    const rec = normalizeTaskRecord({
+      id, title: cleanTitle, status, priority, due, note: sourcePath, createdBy: actor, createdAt: now, updatedAt: now,
+      source: { kind: "migrated-md", path: sourcePath, line: i, ref: explicitId ? `^orbit-${explicitId}` : "" },
+    }, { now, actor, device });
+    if (rec) tasks.push(rec);
+  }
+  return { tasks, keptText: keptLines.join("\n").replace(/\n{3,}/g, "\n\n").trim(), stats: { imported: tasks.length, skipped, preservedBlocks } };
+}
+
+function createUnifiedStore({
+  adapter, folderOf, monthlyCollections = new Set(["tasksDb"]), actor = () => "", device = () => "local", cacheFile = "", onChange = () => {},
+} = {}) {
+  if (!adapter || typeof folderOf !== "function") throw new Error("createUnifiedStore requires adapter and folderOf.");
+  const fileCache = new Map();
+  let tasks = new Map(), docMeta = new Map(), byNoteIdx = new Map(), byStatusIdx = new Map();
+  let rev = 0, seq = 0, disposed = false, lastEvent = null;
+  const safeSeg = v => String(v || "local").trim().toLowerCase().replace(/[^a-z0-9._-]+/g, "-") || "local";
+  const idxPut = (map, k, id, rec) => { let b = map.get(k); if (!b) map.set(k, (b = new Map())); b.set(id, rec); };
+  const idxDel = (map, k, id) => { const b = map.get(k); if (b) { b.delete(id); if (!b.size) map.delete(k); } };
+  function indexTask(prev, rec) {
+    if (prev && !prev.deleted) {
+      if (prev.note && (rec.deleted || rec.note !== prev.note)) idxDel(byNoteIdx, prev.note, prev.id);
+      if (rec.deleted || rec.status !== prev.status) idxDel(byStatusIdx, prev.status, prev.id);
+    }
+    if (rec && !rec.deleted) {
+      if (rec.note) idxPut(byNoteIdx, rec.note, rec.id, rec);
+      idxPut(byStatusIdx, rec.status, rec.id, rec);
+    }
+  }
+  function applyIncremental(ev) {
+    if (ev.kind === "doc-meta") {
+      if (typeof ev.path !== "string" || !ev.path) return;
+      if (ev.op === "delete") docMeta.delete(ev.path);
+      else {
+        const prev = docMeta.get(ev.path) || {};
+        docMeta.set(ev.path, Object.freeze({ ...prev, ...(ev.patch || {}), path: ev.path, updatedAt: ev.at || prev.updatedAt || "" }));
+      }
+      return;
+    }
+    const res = applyTaskEventTo(tasks, ev);
+    if (res) indexTask(res.prev, res.rec);
+  }
+
+  function refoldAll() {
+    const allEvents = [];
+    for (const entry of fileCache.values()) allEvents.push(...entry.events);
+    allEvents.sort(compareEventOrder);
+    lastEvent = allEvents.length ? allEvents[allEvents.length - 1] : null;
+    tasks = new Map();
+    docMeta = new Map();
+    byNoteIdx = new Map();
+    byStatusIdx = new Map();
+    for (const ev of allEvents) if (ev && typeof ev === "object") applyIncremental(ev);
+  }
+  async function listJsonlFiles(root) {
+    const out = [];
+    if (!(await adapter.exists?.(root))) return out;
+    const walk = async dir => {
+      const listing = await adapter.list(dir);
+      for (const f of listing?.files || []) if (f.endsWith(".jsonl") || f.endsWith(".json")) out.push(f);
+      for (const sub of listing?.folders || []) await walk(sub);
+    };
+    await walk(root);
+    return out;
+  }
+  async function readOneFile(filePath) {
+    const st = typeof adapter.stat === "function" ? await adapter.stat(filePath).catch(() => null) : null;
+    const mtime = statMtimeMs(st), size = Number(st?.size), cached = fileCache.get(filePath);
+    if (cached && Number.isFinite(mtime) && cached.mtime === mtime && cached.size === size) return false;
+    const raw = await adapter.read(filePath);
+    let events = [];
+    if (filePath.endsWith(".jsonl")) events = parseTaskJsonl(raw).events;
+    else try { const p = JSON.parse(raw); events = Array.isArray(p?.events) ? p.events : Array.isArray(p) ? p : []; } catch {}
+    fileCache.set(filePath, { mtime, size, events });
+    return true;
+  }
+  async function load() {
+    if (disposed) return { revision: rev, count: tasks.size };
+    const files = await listJsonlFiles(folderOf("tasksDb")), present = new Set(files);
+    let changed = false;
+    for (const old of [...fileCache.keys()]) if (!present.has(old)) { fileCache.delete(old); changed = true; }
+    for (let i = 0; i < files.length; i += 32) {
+      const results = await Promise.all(files.slice(i, i + 32).map(f => readOneFile(f).catch(() => false)));
+      if (results.some(Boolean)) changed = true;
+    }
+    if (changed || rev === 0) { refoldAll(); rev++; }
+    return { revision: rev, count: tasks.size };
+  }
+  function ownWritePath(at) {
+    const root = folderOf("tasksDb"), name = `${safeSeg(actor())}--${safeSeg(device())}.jsonl`;
+    return monthlyCollections.has("tasksDb") ? `${root}/${monthOf(at) || monthOf(new Date().toISOString())}/${name}` : `${root}/${name}`;
+  }
+  async function appendBatch(events, { silent = false } = {}) {
+    if (!events.length) return;
+    const byFile = new Map(), changedIds = new Set();
+    let monotonic = true;
+    for (const ev of events) {
+      const p = ownWritePath(ev.at);
+      let list = byFile.get(p);
+      if (!list) byFile.set(p, (list = []));
+      list.push(ev);
+      changedIds.add(ev.id || ev.path || "");
+      if (monotonic && lastEvent && compareEventOrder(lastEvent, ev) > 0) monotonic = false;
+    }
+    for (const [filePath, list] of byFile) {
+      let payload = "";
+      for (let i = 0; i < list.length; i++) payload += serializeTaskEvent(list[i]);
+      await ensureParentDirs(adapter, filePath);
+      if (typeof adapter.append === "function" && await adapter.exists?.(filePath)) await adapter.append(filePath, payload);
+      else {
+        const existing = (await adapter.exists?.(filePath)) ? await adapter.read(filePath).catch(() => "") : "";
+        await atomicWriteFile(adapter, filePath, existing + payload);
+      }
+      let cached = fileCache.get(filePath);
+      if (!cached) fileCache.set(filePath, (cached = { mtime: NaN, size: NaN, events: [] }));
+      for (let i = 0; i < list.length; i++) cached.events.push(list[i]);
+      const st = typeof adapter.stat === "function" ? await adapter.stat(filePath).catch(() => null) : null;
+      cached.mtime = statMtimeMs(st);
+      cached.size = Number(st?.size);
+    }
+    if (monotonic) {
+      for (let i = 0; i < events.length; i++) {
+        applyIncremental(events[i]);
+        lastEvent = events[i];
+      }
+    } else refoldAll();
+    rev++;
+    if (!silent) onChange({ collection: "tasksDb", changedIds, revision: rev });
+  }
+  const appendEvent = (event, opts) => appendBatch([event], opts);
+  async function upsert(patch, { op = "", dryRun = false, silent = false } = {}) {
+    if (disposed) throw new Error("UnifiedStore is disposed.");
+    const now = new Date().toISOString(), id = String(patch?.id || "").trim() || makeUuid(), prev = tasks.get(id);
+    const resolvedOp = TASK_EVENT_OPS.includes(op) ? op : (prev ? "update" : "create");
+    const candidate = normalizeTaskRecord({ ...(prev || {}), ...patch, id, updatedAt: now, rev: (prev?.rev || 0) + 1 }, { now, actor: actor(), device: device() });
+    if (!candidate) throw new Error("Invalid task record.");
+    if (dryRun) return candidate;
+    await appendEvent({ eventId: makeUuid(), op: resolvedOp, id, at: now, seq: ++seq, actor: actor(), device: device(), patch: { ...patch, id } }, { silent });
+    return tasks.get(id) || candidate;
+  }
+  async function upsertMany(patches, { op = "", dryRun = false, silent = false } = {}) {
+    if (disposed) throw new Error("UnifiedStore is disposed.");
+    const list = Array.isArray(patches) ? patches : [];
+    if (!list.length) return [];
+    const now = new Date().toISOString(), who = actor(), dev = device(), events = [], preview = [], seen = new Map();
+    for (const patch of list) {
+      const id = String(patch?.id || "").trim() || makeUuid(), prev = seen.has(id) ? seen.get(id) : tasks.get(id);
+      const resolvedOp = TASK_EVENT_OPS.includes(op) ? op : (prev ? "update" : "create");
+      const candidate = normalizeTaskRecord({ ...(prev || {}), ...patch, id, updatedAt: now, rev: (prev?.rev || 0) + 1 }, { now, actor: who, device: dev });
+      if (!candidate) throw new Error("Invalid task record.");
+      seen.set(id, candidate);
+      preview.push(candidate);
+      events.push({ eventId: makeUuid(), op: resolvedOp, id, at: now, seq: ++seq, actor: who, device: dev, patch: { ...patch, id } });
+    }
+    if (dryRun) return preview;
+    await appendBatch(events, { silent });
+    return preview.map(c => tasks.get(c.id) || c);
+  }
+
+  return {
+    load, revision: () => rev,
+    list(filter = {}) {
+      const out = [], st = filter.status ? normStatus(filter.status) : "";
+      const source = !filter.includeDeleted
+        ? (filter.note ? (byNoteIdx.get(filter.note)?.values() || []) : st ? (byStatusIdx.get(st)?.values() || []) : tasks.values())
+        : tasks.values();
+      for (const rec of source) {
+        if ((rec.deleted && !filter.includeDeleted) || (rec.archived && !filter.includeArchived)) continue;
+        if ((st && rec.status !== st) || (filter.note && rec.note !== filter.note) || (filter.assignee && !rec.assignees.includes(filter.assignee))) continue;
+        out.push(rec);
+      }
+      return out;
+    },
+    get: id => { const r = tasks.get(String(id || "")); return r && !r.deleted ? r : null; },
+    byNote: notePath => [...(byNoteIdx.get(String(notePath || ""))?.values() || [])],
+    byStatus: status => [...(byStatusIdx.get(normStatus(status))?.values() || [])],
+    upsert, upsertMany,
+    archive: (id, opts = {}) => (tasks.has(id) ? upsert({ id, archived: true }, { ...opts, op: "archive" }) : Promise.resolve(null)),
+    restore: (id, opts = {}) => (tasks.has(id) ? upsert({ id, archived: false, deleted: false }, { ...opts, op: "restore" }) : Promise.resolve(null)),
+    remove: async (id, opts = {}) => (!tasks.has(id) ? false : (await upsert({ id, deleted: true }, { ...opts, op: "delete" }), true)),
+    getDocMeta: notePath => docMeta.get(String(notePath || "")) || null,
+    listDocMeta: () => [...docMeta.values()],
+    async setDocMeta(notePath, patch, { dryRun = false, silent = false } = {}) {
+      const p = String(notePath || "").trim();
+      if (!p) throw new Error("setDocMeta requires a note path.");
+      const now = new Date().toISOString(), next = Object.freeze({ ...(docMeta.get(p) || {}), ...patch, path: p, updatedAt: now });
+      if (dryRun) return next;
+      await appendEvent({ eventId: makeUuid(), kind: "doc-meta", op: "update", path: p, at: now, seq: ++seq, actor: actor(), device: device(), patch }, { silent });
+      return docMeta.get(p) || next;
+    },
+    async migrateFromMarkdown(sourcePath, raw, { dryRun = false, actor: mActor = actor(), device: mDevice = device() } = {}) {
+      const plan = migrateMarkdownTasks(raw, { sourcePath, actor: mActor, device: mDevice });
+      if (dryRun || !plan.tasks.length) return { ...plan, applied: false };
+      const pending = plan.tasks.filter(rec => !tasks.has(rec.id));
+      if (pending.length) await upsertMany(pending, { op: "migrate", silent: false });
+      return { ...plan, stats: { ...plan.stats, imported: pending.length }, applied: pending.length > 0 };
+    },
+    async invalidate(changedPaths = null) {
+      if (disposed) return { changedIds: new Set(), revision: rev };
+      const before = new Map(tasks), root = folderOf("tasksDb");
+      if (!Array.isArray(changedPaths) || !changedPaths.length) await load();
+      else {
+        let dirty = false;
+        for (const p of changedPaths) {
+          if (!within(p, root)) continue;
+          if (await adapter.exists?.(p)) { try { if (await readOneFile(p)) dirty = true; } catch {} }
+          else if (fileCache.delete(p)) dirty = true;
+        }
+        if (dirty) { refoldAll(); rev++; }
+      }
+      const changedIds = new Set();
+      for (const [id, rec] of tasks) if (before.get(id) !== rec) changedIds.add(id);
+      for (const id of before.keys()) if (!tasks.has(id)) changedIds.add(id);
+      if (changedIds.size) onChange({ collection: "tasksDb", changedIds, revision: rev });
+      return { changedIds, revision: rev };
+    },
+    async compact({ olderThanDays = 30 } = {}) {
+      const cutoff = Date.now() - Math.max(1, Number(olderThanDays) || 30) * 864e5, root = folderOf("tasksDb"), oldFiles = [], events = [];
+      for (const [f, entry] of fileCache) {
+        if (f.endsWith(".jsonl") && entry.events.length && entry.events.every(e => (Date.parse(e.at) || 0) < cutoff)) {
+          oldFiles.push(f);
+          events.push(...entry.events);
+        }
+      }
+      if (!oldFiles.length) return { packedFiles: 0, keptEvents: 0 };
+      const folded = [...foldTaskEvents(events).values()].map(rec => ({ eventId: makeUuid(), op: "update", id: rec.id, at: rec.updatedAt, actor: rec.createdBy, device: rec.device, patch: rec }));
+      const packPath = `${root}/packs/${makeUuid()}.json`;
+      await atomicWriteFile(adapter, packPath, `${JSON.stringify({ schema: TASK_DB_SCHEMA, events: folded })}\n`);
+      for (const f of oldFiles) { await adapter.remove?.(f).catch(() => {}); fileCache.delete(f); }
+      await readOneFile(packPath);
+      refoldAll();
+      rev++;
+      return { packedFiles: oldFiles.length, keptEvents: folded.length };
+    },
+    dispose() {
+      disposed = true;
+      lastEvent = null;
+      for (const m of [fileCache, tasks, docMeta, byNoteIdx, byStatusIdx]) m.clear();
+      void cacheFile;
+    },
+  };
+}
+
+module.exports = {
+  TASK_DB_SCHEMA, TASK_STATUSES, TASK_PRIORITIES, TASK_EVENT_OPS, createUnifiedStore, normalizeTaskRecord,
+  foldTaskEvents, migrateMarkdownTasks, parseTaskJsonl, serializeTaskEvent, atomicWriteFile, statMtimeMs,
+};
 
 },
 "orbit-identity/src/settings-tab.js": (module, exports) => {
@@ -22616,1499 +23569,6 @@ module.exports = ".orbit-ui-diff {\n  --orbit-ui-diff-line: 20px; --orbit-ui-dif
 "orbit-core/styles/changes.css": (module, exports) => {
 module.exports = "body .orbit-changes-view.view-content {\n  --orbit-changes-rail: 264px; display: flex; flex-direction: column; padding: 0; overflow: hidden; container-type: inline-size;\n}\n.orbit-changes-head { flex: none; padding: 6px 12px; border-bottom: var(--orbit-ui-hairline); }\n.orbit-ui-toolbar-title.orbit-changes-title { flex: none; max-width: 40cqi; }\n.orbit-changes-people { margin-inline-end: 6px; }\n.orbit-changes-body {\n  flex: 1 1 auto; display: grid; grid-template-columns: var(--orbit-changes-rail) minmax(0, 1fr); min-height: 0;\n}\n.orbit-changes-rail {\n  min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 6px 6px 24px;\n  border-inline-end: var(--orbit-ui-hairline);\n  & > :is(.orbit-ui-load-content, .orbit-ui-load-empty) > .orbit-ui-empty { padding-top: 32px; }\n}\n.orbit-changes-notes { display: grid; gap: 4px; padding: 10px 8px 0; }\n.orbit-changes-note { margin: 0; }\n.orbit-changes-nodes {\n  position: relative; padding-inline-start: var(--orbit-changes-graph, 22px);\n  & > .orbit-ui-row {\n    grid-template-rows: 18px 16px; row-gap: 3px; align-content: center; height: var(--orbit-changes-row, 44px); column-gap: 6px;\n    padding-inline: 6px 8px; user-select: none;\n    & > .mod-icon { grid-row: 1; }\n    & .orbit-person {\n      width: 20px; height: 20px; min-width: 20px; font-size: 8px;\n      &.orbit-person-cjk { font-size: 9.5px; }\n    }\n    & > .mod-title { font-weight: 500; }\n    &.is-unseen > .mod-title { font-weight: 600; }\n    & > .mod-meta { font-variant-numeric: tabular-nums; }\n    & > .mod-detail {\n      grid-column: 2 / -1; display: flex; align-items: center; gap: 6px; margin: 0; padding: 0; line-height: 16px;\n      &:empty { display: block; }\n      & .orbit-ui-avatars > .orbit-person {\n        width: 16px; height: 16px; min-width: 16px; font-size: 7px; box-shadow: 0 0 0 1.5px var(--orbit-ui-surface);\n      }\n    }\n  }\n}\n.orbit-changes-graph { position: absolute; top: 0; inset-inline-start: 0; overflow: hidden; pointer-events: none; }\n.orbit-changes-detail-text, .orbit-changes-trail {\n  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;\n}\nbody .orbit-changes-nodes > .orbit-ui-row.is-dimmed > .orbit-ui-cell { opacity: .45; }\n.orbit-changes-since-icon {\n  display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%;\n  background: var(--orbit-ui-accent-soft); color: var(--text-accent);\n}\nbody .orbit-changes-since-icon svg { width: 12px; height: 12px; }\n.orbit-changes-stats {\n  display: inline-flex; gap: 4px; font: 500 11.5px / 1 var(--font-interface); font-variant-numeric: tabular-nums;\n  & > .is-added { color: rgb(var(--color-green-rgb)); }\n  & > .is-removed { color: rgb(var(--color-red-rgb)); }\n  &:empty { display: none; }\n}\n.orbit-changes-edge {\n  fill: none; stroke: var(--orbit-ui-border-strong); stroke-width: 2; stroke-linecap: round;\n  &.is-branch { stroke: hsl(var(--orbit-person-hue, 215) 52% 58%); }\n}\n.theme-dark .orbit-changes-edge.is-branch { stroke: hsl(var(--orbit-person-hue, 215) 45% 55%); }\n.orbit-changes-node {\n  --orbit-changes-ink: hsl(var(--orbit-person-hue, 215) 58% 46%); transition: opacity var(--orbit-ui-fast) ease;\n  &.is-unknown { --orbit-changes-ink: var(--text-faint); }\n  &.is-since { --orbit-changes-ink: var(--interactive-accent); }\n  &.is-seen .orbit-changes-mark { fill: var(--orbit-ui-surface); stroke: var(--orbit-changes-ink); stroke-width: 2; }\n  &.is-selected .orbit-changes-halo { opacity: 1; }\n  &.is-dimmed { opacity: .3; }\n}\n.theme-dark .orbit-changes-node { --orbit-changes-ink: hsl(var(--orbit-person-hue, 215) 62% 66%); }\n.orbit-changes-mark { fill: var(--orbit-changes-ink); stroke: var(--orbit-ui-surface); stroke-width: 2; }\n.orbit-changes-halo { fill: none; stroke: var(--interactive-accent); stroke-width: 1.5; opacity: 0; }\n.orbit-changes-diff {\n  min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 4px 0 48px; color: var(--text-normal);\n  font: 13px var(--font-text);\n  & > :is(.orbit-ui-load-content, .orbit-ui-load-empty) > .orbit-ui-empty { padding-top: 40px; }\n}\n.orbit-changes-caption { min-height: 32px; padding: 4px 16px 4px 18px; font-family: var(--font-interface); }\n.orbit-changes-caption-who {\n  display: inline-flex; align-items: center; gap: 6px;\n  & .orbit-person { width: 18px; height: 18px; min-width: 18px; font-size: 7.5px; }\n}\n.orbit-changes-caption-title { color: var(--text-normal); font-weight: 500; }\n.orbit-changes-props {\n  display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 16px 10px 18px;\n  border-bottom: var(--orbit-ui-hairline);\n}\n.orbit-changes-props-label {\n  margin-inline-end: 4px; color: var(--text-muted); font: 500 12px / 20px var(--font-interface);\n}\n.orbit-ui-chip.orbit-changes-prop { gap: 6px; max-width: 100%; font-weight: 500; }\n.orbit-changes-prop-key { color: var(--text-muted); }\n.orbit-changes-prop-value {\n  min-width: 0; overflow: hidden; color: var(--text-normal); text-overflow: ellipsis; font-variant-numeric: tabular-nums;\n}\n.orbit-changes-block {\n  margin-top: 6px;\n  &.is-pending {\n    background: repeating-linear-gradient(\n      transparent 0 var(--orbit-changes-line, 22px),\n      var(--orbit-ui-well) var(--orbit-changes-line, 22px) calc(var(--orbit-changes-line, 22px) + 1px)\n    );\n  }\n}\n.orbit-changes-context {\n  display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 16px 0 22px; color: var(--text-muted);\n  font: 500 12px / 1 var(--font-interface);\n  & > .orbit-ui-avatars { margin-inline-start: auto; }\n}\nbody .orbit-changes-context {\n  & > svg { flex: none; width: 13px; height: 13px; color: var(--text-faint); }\n  & > .orbit-ui-avatars > .orbit-person { width: 18px; height: 18px; min-width: 18px; font-size: 7.5px; }\n}\n.orbit-changes-line, .orbit-changes-half {\n  display: grid; grid-template-columns: 18px 40px minmax(0, 1fr); align-items: start; min-width: 0;\n  line-height: var(--orbit-changes-line, 22px);\n}\n.orbit-changes-sign, .orbit-changes-num {\n  color: var(--text-faint); font: 500 11.5px / var(--orbit-changes-line, 22px) var(--font-interface);\n  font-variant-numeric: tabular-nums; user-select: none;\n}\n.orbit-changes-sign { padding-inline-start: 4px; text-align: center; }\n.orbit-changes-num { padding-inline-end: 10px; text-align: end; }\n.orbit-changes-text {\n  min-width: 0; padding-inline-end: 16px; white-space: pre-wrap; overflow-wrap: anywhere;\n  & :is(ins, del) { padding: 1px 0; border-radius: 3px; color: inherit; text-decoration: none; }\n  & ins { background: rgba(var(--color-green-rgb), .28); }\n  & del { background: rgba(var(--color-red-rgb), .24); }\n}\n:is(.orbit-changes-line, .orbit-changes-half) {\n  &.is-added {\n    background: rgba(var(--color-green-rgb), .09); box-shadow: inset 3px 0 0 rgb(var(--color-green-rgb));\n    & > .orbit-changes-sign { color: rgb(var(--color-green-rgb)); }\n  }\n  &.is-removed {\n    background: rgba(var(--color-red-rgb), .08); box-shadow: inset 3px 0 0 rgb(var(--color-red-rgb));\n    & > .orbit-changes-sign { color: rgb(var(--color-red-rgb)); }\n  }\n}\n.theme-dark .orbit-changes-text {\n  & ins { background: rgba(var(--color-green-rgb), .32); }\n  & del { background: rgba(var(--color-red-rgb), .3); }\n}\n.orbit-changes-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }\n.orbit-changes-half {\n  & + .orbit-changes-half { border-inline-start: var(--orbit-ui-hairline); }\n  &.is-empty { background: var(--orbit-ui-well); }\n}\nbody button.orbit-changes-fold {\n  display: flex; align-items: center; justify-content: flex-start; gap: 8px; width: 100%; height: 26px; margin: 6px 0;\n  padding: 0 16px 0 22px; border: 0; border-radius: 0; background: var(--orbit-ui-well); box-shadow: none;\n  color: var(--text-muted); font: 500 12px / 1 var(--font-interface); cursor: pointer;\n  transition: background-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease;\n  &:hover { background: var(--orbit-ui-hover); color: var(--text-normal); }\n  &:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -2px; }\n  & > svg { flex: none; width: 14px; height: 14px; }\n}\n@container (max-width: 760px) { .orbit-changes-body { --orbit-changes-rail: 232px; } }\n@container (max-width: 560px) {\n  .orbit-changes-body {\n    grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(132px, 38%) minmax(0, 1fr);\n  }\n  .orbit-changes-rail { border-inline-end: 0; border-bottom: var(--orbit-ui-hairline); }\n}\nbody :is(\n  .orbit-changes-view.view-content, .orbit-changes-body, .orbit-changes-nodes > .orbit-ui-row > .mod-detail,\n  .orbit-changes-since-icon, .orbit-changes-stats, .orbit-changes-caption-who, .orbit-changes-props,\n  .orbit-changes-context, .orbit-changes-line, .orbit-changes-half, .orbit-changes-pair,\n  .orbit-changes-notes, button.orbit-changes-fold\n)[hidden] { display: none; }\n";
 },
-"orbit-core/node/git-history.js": (module, exports) => {
-"use strict";
-
-const childProcess = require("node:child_process");
-const fs = require("node:fs");
-const paths = require("node:path");
-const { StringDecoder } = require("node:string_decoder");
-const { loginFromEmail } = __orbitUse("orbit-core/runtime/login.js");
-const { yieldTurn } = __orbitUse("orbit-core/runtime/schedule.js");
-const { GIT_BINARY_MEMO_MS, gitBinary, gitEnv, resolveGitShim, trustedGit } = __orbitUse("orbit-core/node/git-binary.js");
-
-const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-const RAW_RE = /^:(\d{6}) (\d{6}) ([0-9a-f]{40,64}) ([0-9a-f]{40,64}) ([ACDMRTUXB])\d*$/;
-const HDR_RE = /^([0-9a-f]{40}|[0-9a-f]{64}) (\S+) (\d+)$/;
-const MARK = "ORBIT//COMMIT";
-const FMT_BASE = `--format=%x00${MARK}%x00%H%x00%aE%x00%at`;
-const LOG_CLEAN = ["--no-color", "--no-show-signature"];
-const SMALL = 1048576, LARGE = 64 * 1048576, MAX_RANGES = 200, RENAME_LIMIT = 4000, PASTE_MS = 3600000;
-const STORE_EXCLUDES = Object.freeze(["Collaboration/**", "collaboration/**"]);
-const EMPTY_BLOBS = new Set(["e69de29bb2d1d6434b8b29ae775ad8c2e48c5391", "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813"]);
-const MARKDOWN = ":(glob,icase)**/*.md";
-const PATCH_LINES = 20000, PATCH_LINE = 20000, PATCH_QUEUE = 4 * 1048576, PATCH_HEADER = 1048576, PATCH_SLICE = 16;
-const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
-const MOVES_INDEX_VERSION = 1;
-const GIT_RESULTS_KEY = Symbol.for("orbit.gitHistory.results.v2");
-const GIT_RESULT_CACHE_MAX_BYTES = 16 * 1048576, GIT_RESULT_ENTRY_MAX_BYTES = 8 * 1048576;
-const HEAD_WATCHERS_KEY = Symbol.for("orbit.gitHistory.headWatchers.v2");
-const CHANGE_BUS_KEY = Symbol.for("orbit.changes.v1");
-const HEAD_SIGNATURES_KEY = Symbol.for("orbit.gitHistory.headSignatures.v1");
-const CONFIG_CACHE_KEY = Symbol.for("orbit.gitHistory.configCache.v1");
-const HEAD_POLL_ACTIVE_MS = 2000, HEAD_POLL_IDLE_MS = 16000, HEAD_POLL_IDLE_AFTER_MS = 30000, HEAD_POLL_MIN_MS = 100;
-const HEAD_OUTSIDE_GRACE_MS = 1500, HEAD_SIGNATURE_MAX_AGE_MS = 1000, BATCH_IDLE_MS = 30000;
-
-const revision = (v, head = true) => { if ((head && v === "HEAD") || (typeof v === "string" && SHA.test(v))) return v; throw new TypeError("Invalid Git revision."); };
-const repoPath = v => {
-  if (typeof v !== "string" || !v || v.length > 4096 || /[\0\r\n]/.test(v) || v.startsWith("/") || v.split("/").some(p => !p || p === "." || p === "..")) {
-    throw new TypeError("Invalid repository path.");
-  }
-  return v;
-};
-const excludePathspec = entry => {
-  if (typeof entry !== "string" || !entry || entry.length > 4096 || /[\0\r\n]/.test(entry) || entry.startsWith("/")) throw new TypeError("Invalid exclusion path.");
-  const clean = entry.replace(/\/+$/, "");
-  if (!clean || clean.split("/").some(p => !p || p === "." || p === "..")) throw new TypeError("Invalid exclusion path.");
-  return clean.includes("*") ? `:(exclude)${clean}` : `:(exclude,literal,icase)${clean}`;
-};
-const blobSpec = v => {
-  const at = typeof v === "string" ? v.indexOf(":") : -1;
-  if (at < 0) return revision(v, false);
-  const rev = v.slice(0, at);
-  revision(rev.endsWith("^") ? rev.slice(0, -1) : rev);
-  repoPath(v.slice(at + 1));
-  return v;
-};
-const litSpecs = list => [...new Set(Array.from(list || [], repoPath))].map(p => `:(literal)${p}`);
-const exclSpecs = list => [...new Set(Array.from(list || [], excludePathspec))];
-const statusOf = ch => (ch === "C" ? "A" : "ADMRT".includes(ch) ? ch : "");
-const zero = sha => (/^0+$/.test(sha) ? "" : sha);
-const isSigpipe = (err, stderr = "") => err?.signal === "SIGPIPE" || err?.code === "EPIPE" || err?.code === 141
-  || (Number.isInteger(err?.code) && err.code > 0 && /sigpipe|broken pipe/i.test(String(stderr || "")));
-const disposedErr = () => Object.assign(new Error("The Git history reader was disposed."), { code: "ORBIT_GIT_DISPOSED" });
-const abortedErr = () => Object.assign(new Error("The Git read was cancelled."), { code: "ORBIT_GIT_ABORTED" });
-const isAbort = err => err?.name === "AbortError" || err?.code === "ABORT_ERR";
-const unexpected = cmd => new Error(`Unexpected git ${cmd} output.`);
-const makeCommit = (sha, email = "", time = "") => {
-  if (!SHA.test(sha || "")) throw unexpected("log");
-  return { sha, email, login: loginFromEmail(email), at: /^\d+$/.test(time) ? Number(time) * 1000 : 0 };
-};
-
-function gitFailure(command, error, stderr = "") {
-  const detail = String(stderr || "").trim().split(/\r?\n/)[0].slice(0, 200);
-  let reason, timedOut = false;
-  if (error?.code === "ENOENT") reason = "could not start Git";
-  else if (error?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") reason = "exceeded its output limit";
-  else if (isSigpipe(error, stderr) && !error?.timedOut) reason = "ended early (SIGPIPE)";
-  else if (error?.timedOut || error?.killed) { reason = "timed out"; timedOut = true; }
-  else if (error?.signal) reason = `ended with signal ${error.signal}`;
-  else reason = `failed${Number.isInteger(error?.code) ? ` with exit code ${error.code}` : ""}`;
-  return Object.assign(new Error(`git ${command} ${reason}${detail ? `: ${detail}` : "."}`), { code: error?.code ?? null, signal: error?.signal ?? null, timedOut });
-}
-
-function onAbort(signal, stop) {
-  if (!signal || typeof signal.addEventListener !== "function") return () => {};
-  const fn = () => stop();
-  signal.addEventListener("abort", fn, { once: true });
-  return () => signal.removeEventListener("abort", fn);
-}
-
-function parseRawEntry(m, first, second, full = false) {
-  const two = "RC".includes(m[5]);
-  if (!first || second === undefined || (two && !second)) throw unexpected(full ? "diff" : "log");
-  if (full) {
-    const status = statusOf(m[5]), copy = m[5] === "C";
-    return status ? { status, path: two ? second : first, oldPath: status === "A" ? "" : first, oldMode: copy ? "000000" : m[1], newMode: m[2], oldBlob: copy ? "" : zero(m[3]), newBlob: zero(m[4]) } : null;
-  }
-  const letter = m[5] === "C" ? "A" : m[5];
-  return "ADR".includes(letter) ? { status: letter, path: two ? second : first, oldPath: letter === "A" ? "" : first, oldBlob: letter === "A" ? "" : zero(m[3]), newBlob: letter === "D" ? "" : zero(m[4]) } : null;
-}
-
-function parseMarkLog(text, extraCount, onHead, onToken) {
-  const tokens = text.split("\0"), out = [];
-  let cur = null;
-  for (let i = 0; i < tokens.length; i++) {
-    const tok = tokens[i].replace(/^\n+/, "");
-    if (!tok) continue;
-    if (tok === MARK) {
-      const fields = tokens.slice(i + 1, i + 4 + extraCount);
-      i += 3 + extraCount;
-      cur = onHead(fields);
-      out.push(cur);
-      continue;
-    }
-    i = onToken(tok, tokens, i, cur);
-  }
-  return out;
-}
-
-function parseLog(text, details = false) {
-  return parseMarkLog(text, details ? 2 : 0, ([sha, email, time, parents = "", message = ""]) => ({
-    ...makeCommit(sha, email, time), paths: [],
-    ...(details ? { parents: parents.split(" ").filter(p => SHA.test(p)), message: String(message).slice(0, 65536) } : {}),
-  }), (tok, tokens, i, cur) => {
-    const m = /^([ACDMRTUXB])\d*$/.exec(tok), two = m && "RC".includes(m[1]);
-    const first = tokens[++i], second = two ? tokens[++i] : "";
-    if (!m || !cur || !first || second === undefined || (two && !second)) throw unexpected("log");
-    const status = statusOf(m[1]);
-    if (status) cur.paths.push({ status, path: two ? second : first, oldPath: status === "A" ? "" : first });
-    return i;
-  });
-}
-
-function parseFileLog(text) {
-  return parseMarkLog(text, 2, ([sha, email, time, subject = "", body = ""]) => ({
-    ...makeCommit(sha, email, time), subject: subject.trim(), assisted: /^Assisted-by:/mi.test(body), path: "", oldPath: "",
-  }), (tok, tokens, i, cur) => {
-    const m = /^([ACDMRT])\d*$/.exec(tok);
-    if (!m || !cur) return i;
-    const two = "RC".includes(m[1]), first = tokens[++i] || "", second = two ? tokens[++i] || "" : "";
-    if (!cur.path) { cur.path = two ? second : first; cur.oldPath = two ? first : ""; }
-    return i;
-  });
-}
-
-function parseNumstat(text) {
-  const tokens = text.split("\0"), counts = new Map();
-  let sha = "";
-  for (let i = 0; i < tokens.length; i++) {
-    const tok = tokens[i].replace(/^\n+/, "");
-    if (tok === MARK) { sha = tokens[++i] || ""; continue; }
-    const m = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(tok);
-    if (!m || !SHA.test(sha)) continue;
-    if (!m[3]) i += 2;
-    if (!counts.has(sha)) counts.set(sha, { added: m[1] === "-" ? 0 : Number(m[1]), removed: m[2] === "-" ? 0 : Number(m[2]) });
-  }
-  return counts;
-}
-
-function parseRaw(text) {
-  const tokens = text.split("\0"), out = [];
-  for (let i = 0; i < tokens.length; i++) {
-    const tok = tokens[i].replace(/^\n+/, "");
-    if (!tok) continue;
-    const m = RAW_RE.exec(tok);
-    if (!m) throw unexpected("diff");
-    const two = "RC".includes(m[5]), first = tokens[++i], second = two ? tokens[++i] : "";
-    const entry = parseRawEntry(m, first, second, true);
-    if (entry) out.push(entry);
-  }
-  return out;
-}
-
-function parseRawLog(text) {
-  return parseMarkLog(text, 0, ([sha, email, time]) => ({ ...makeCommit(sha, email, time), changes: [] }), (tok, tokens, i, cur) => {
-    const m = RAW_RE.exec(tok);
-    if (!m || !cur) throw unexpected("log");
-    const two = "RC".includes(m[5]), first = tokens[++i], second = two ? tokens[++i] : "";
-    const entry = parseRawEntry(m, first, second, false);
-    if (entry) cur.changes.push(entry);
-    return i;
-  });
-}
-
-function trackMoves(commits, state = null) {
-  const moves = [], open = new Map();
-  for (const [blob, items] of Array.isArray(state?.open) ? state.open : []) {
-    if (typeof blob === "string" && Array.isArray(items)) open.set(blob, items.map(x => ({ ...x })));
-  }
-  const offset = Number.isSafeInteger(state?.count) && state.count >= 0 ? state.count : 0;
-  commits.forEach((c, pos) => {
-    const index = offset + pos, added = new Map(), deleted = new Map();
-    for (const ch of c.changes) {
-      if (ch.status === "R" && ch.oldPath && ch.path && ch.oldPath !== ch.path) moves.push({ sha: c.sha, login: c.login, email: c.email, at: c.at, from: ch.oldPath, to: ch.path });
-      else if (ch.status === "A" && ch.newBlob && !EMPTY_BLOBS.has(ch.newBlob)) added.set(ch.newBlob, [...(added.get(ch.newBlob) || []), ch.path]);
-      else if (ch.status === "D" && ch.oldBlob && !EMPTY_BLOBS.has(ch.oldBlob)) deleted.set(ch.oldBlob, [...(deleted.get(ch.oldBlob) || []), ch.oldPath]);
-    }
-    for (const [blob, found] of added) {
-      const here = deleted.get(blob) || [];
-      const earlier = (open.get(blob) || []).filter(item => item.login && item.login === c.login && c.at - item.at <= PASTE_MS && c.at >= item.at - 60000);
-      let from = "";
-      if (here.length === 1 && found.length === 1) { from = here[0]; deleted.delete(blob); }
-      else if (!here.length && earlier.length === 1 && found.length === 1) { from = earlier[0].path; open.set(blob, open.get(blob).filter(item => item !== earlier[0])); }
-      if (from && from !== found[0]) moves.push({ sha: c.sha, login: c.login, email: c.email, at: c.at, from, to: found[0], inferred: true });
-    }
-    for (const [blob, found] of deleted) if (found.length === 1) open.set(blob, [...(open.get(blob) || []), { path: found[0], login: c.login, at: c.at, index }]);
-    if (index % 200 === 0) for (const [blob, items] of open) { const kept = items.filter(x => c.at - x.at <= PASTE_MS); if (kept.length) open.set(blob, kept); else open.delete(blob); }
-  });
-  return { moves, state: { open: [...open], count: offset + commits.length } };
-}
-const movesOf = commits => trackMoves(commits).moves;
-
-function createMovesIndex({ git, store = null }) {
-  let head = null, moves = [], state = null, loaded = null, fromStore = false, current = false;
-  const load = () => (loaded ||= (async () => {
-    try {
-      const v = await store?.read?.();
-      if (v && v.version === MOVES_INDEX_VERSION && SHA.test(v.head || "") && Array.isArray(v.moves) && v.state && Array.isArray(v.state.open) && Number.isSafeInteger(v.state.count)) {
-        const ok = v.moves.filter(m => m && SHA.test(m.sha || "") && typeof m.from === "string" && typeof m.to === "string");
-        if (ok.length === v.moves.length) { head = v.head; moves = ok; state = v.state; fromStore = true; }
-      }
-    } catch {}
-  })());
-  return {
-    async update(target = null) {
-      await load();
-      const first = !current; current = true;
-      const next = target || await git.head();
-      if (!next || next === head) return { restored: first && fromStore && Boolean(next), full: false, base: head, head: next, commits: [], added: [] };
-      const base = head && await git.isAncestor(head, next) ? head : null;
-      const commits = await git.changes(base, next);
-      const tracked = trackMoves(commits, base ? state : null);
-      moves = base ? moves.concat(tracked.moves) : tracked.moves;
-      head = next; state = tracked.state;
-      await Promise.resolve(store?.write?.({ version: MOVES_INDEX_VERSION, head, moves, state })).catch(() => null);
-      return { restored: first && Boolean(base), full: !base, base, head, commits, added: tracked.moves };
-    },
-    moves: () => moves,
-    head: () => head,
-  };
-}
-
-function windowArgs(since, until) {
-  const args = [];
-  if (Number.isSafeInteger(since) && since > 0) args.push(`--since=${Math.floor(since / 1000)}`);
-  if (Number.isSafeInteger(until) && until > 0) args.push(`--until=${Math.ceil(until / 1000)}`);
-  return args;
-}
-
-function unquote(text) {
-  if (!text.startsWith("\"")) return text;
-  const bytes = [], simple = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13 };
-  for (let i = 1; i < text.length; i++) {
-    const ch = text[i];
-    if (ch === "\"") break;
-    if (ch !== "\\") {
-      const cp = text.codePointAt(i);
-      for (const b of Buffer.from(String.fromCodePoint(cp), "utf8")) bytes.push(b);
-      if (cp > 0xffff) i++;
-      continue;
-    }
-    const next = text[++i];
-    if (/[0-7]/.test(next || "")) { const d = /^[0-7]{1,3}/.exec(text.slice(i))[0]; bytes.push(parseInt(d, 8) & 255); i += d.length - 1; }
-    else if (next !== undefined) bytes.push(Object.hasOwn(simple, next) ? simple[next] : next.charCodeAt(0) & 255);
-  }
-  return Buffer.from(bytes).toString("utf8");
-}
-
-function headerPath(rest, prefix) {
-  const v = unquote(rest.replace(/\t$/, ""));
-  return v === "/dev/null" ? null : v.startsWith(prefix) ? v.slice(prefix.length) : v;
-}
-
-function diffGitPath(rest) {
-  if (rest.startsWith("\"")) { const m = /^("(?:[^"\\]|\\.)*")\s+("(?:[^"\\]|\\.)*"|\S.*)$/.exec(rest); return m ? headerPath(m[2], "b/") || "" : ""; }
-  const size = (rest.length - 5) / 2;
-  if (!Number.isInteger(size) || size < 1 || !rest.startsWith("a/")) return "";
-  const first = rest.slice(2, 2 + size);
-  return rest.slice(2 + size, 5 + size) === " b/" && first === rest.slice(5 + size) ? first : "";
-}
-
-function cloneCached(val) {
-  if (val instanceof Map) {
-    const out = new Map();
-    for (const [k, v] of val) out.set(k, Array.isArray(v) ? v.map(x => (x && typeof x === "object" ? { ...x } : x)) : v);
-    return out;
-  }
-  if (Array.isArray(val)) {
-    return val.map(x => (x && typeof x === "object"
-      ? { ...x, ...(Array.isArray(x.paths) ? { paths: x.paths.map(p => ({ ...p })) } : {}), ...(Array.isArray(x.changes) ? { changes: x.changes.map(c => ({ ...c })) } : {}) }
-      : x));
-  }
-  if (val && typeof val === "object" && Array.isArray(val.commits)) return { ...val, commits: cloneCached(val.commits) };
-  return val;
-}
-
-const createGitResultCache = () => ({ ring: new Map(), inflight: new Map(), toplevel: new Map(), bytes: 0 });
-function sharedResultCache(rootKey) {
-  const reg = (globalThis[GIT_RESULTS_KEY] ||= new Map());
-  let cache = reg.get(rootKey);
-  if (!cache) { if (reg.size >= 32) reg.clear(); cache = createGitResultCache(); reg.set(rootKey, cache); }
-  return cache;
-}
-function rememberResult(cache, key, value, bytes) {
-  const size = Number.isSafeInteger(bytes) && bytes > 0 ? bytes : 0;
-  if (size > GIT_RESULT_ENTRY_MAX_BYTES) return;
-  const prev = cache.ring.get(key);
-  if (prev) { cache.bytes -= prev.bytes; cache.ring.delete(key); }
-  cache.ring.set(key, { value, bytes: size });
-  cache.bytes += size;
-  for (const [oldest, entry] of cache.ring) {
-    if (cache.bytes <= GIT_RESULT_CACHE_MAX_BYTES) break;
-    cache.ring.delete(oldest); cache.bytes -= entry.bytes;
-  }
-}
-
-function createCatFileParser({ onHeader, onBody, maxHeader = 65536 }) {
-  let pending = null, body = null;
-  return {
-    hasBody: () => Boolean(body),
-    push(chunk) {
-      const data = pending ? Buffer.concat([pending, chunk]) : chunk;
-      pending = null;
-      let at = 0;
-      while (at < data.length) {
-        if (body) {
-          const n = Math.min(body.remaining, data.length - at);
-          const wanted = body.cap !== null && body.size > body.cap ? Math.max(0, Math.min(n, body.cap - body.kept)) : n;
-          if (body.keep && wanted) { body.parts.push(data.subarray(at, at + wanted)); body.kept += wanted; }
-          body.remaining -= n; at += n;
-          if (!body.remaining) { const done = body; body = null; onBody(done); }
-          continue;
-        }
-        const nl = data.indexOf(10, at);
-        if (nl < 0) {
-          pending = data.subarray(at);
-          if (pending.length > maxHeader) throw unexpected("cat-file");
-          return;
-        }
-        const header = data.toString("utf8", at, nl);
-        at = nl + 1;
-        body = onHeader(header) || null;
-      }
-    },
-  };
-}
-
-let gitLogger = null;
-const useGitLogger = logger => { gitLogger = logger || null; };
-const headIo = files => files.promises || { stat: async f => files.statSync(f), readFile: async (f, enc) => files.readFileSync(f, enc) };
-
-async function resolveGitDirs(root, io) {
-  const read = f => io.readFile(f, "utf8").catch(() => null);
-  const dot = paths.join(root, ".git");
-  let dir = null, worktree = false;
-  try { if ((await io.stat(dot)).isDirectory()) dir = dot; } catch { return null; }
-  if (!dir) {
-    const ptr = /^gitdir:\s*(.+?)\s*$/m.exec(await read(dot) || "")?.[1];
-    if (!ptr) return null;
-    dir = paths.resolve(root, ptr);
-    worktree = true;
-  }
-  const common = await read(paths.join(dir, "commondir"));
-  return { dir, commonDir: common?.trim() ? paths.resolve(dir, common.trim()) : dir, worktree };
-}
-
-async function readHeadState(root, io, { gitFallback = false } = {}) {
-  const read = f => io.readFile(f, "utf8").catch(() => null);
-  const stat = async f => { try { const i = await io.stat(f); return `${i.mtimeMs}:${i.size}`; } catch { return "-"; } };
-  const dirs = await resolveGitDirs(root, io);
-  if (!dirs) return { signature: "none", sha: "", ref: "", unborn: false, worktree: false, commonDir: "" };
-  const { dir, commonDir, worktree } = dirs, headFile = paths.join(dir, "HEAD"), head = await read(headFile);
-  const ref = /^ref:\s*(\S+)\s*$/.exec(head || "")?.[1] || "";
-  const safe = Boolean(ref) && /^refs\/[^\0\r\n\\]+$/.test(ref) && ref.split("/").every(p => p && p !== "." && p !== "..");
-  const parts = [dir, await stat(headFile), head];
-  let sha = SHA.test((head || "").trim()) ? head.trim() : "";
-  if (safe) {
-    for (const folder of new Set([dir, commonDir])) {
-      const f = paths.join(folder, ...ref.split("/")), content = await read(f);
-      parts.push(await stat(f), content);
-      if (!sha && SHA.test((content || "").trim())) sha = content.trim();
-    }
-  }
-  const packed = await stat(paths.join(commonDir, "packed-refs"));
-  const reftable = await stat(paths.join(commonDir, "reftable", "tables.list"));
-  parts.push(packed, reftable);
-  if (!sha && safe && packed !== "-") {
-    for (const line of String(await read(paths.join(commonDir, "packed-refs")) || "").split("\n")) {
-      const m = /^([0-9a-f]{40}|[0-9a-f]{64}) (\S+)$/.exec(line.trim());
-      if (m && m[2] === ref) {
-        sha = m[1];
-        break;
-      }
-    }
-  }
-  if (!sha && reftable !== "-" && gitFallback) {
-    try {
-      const out = await new Promise((res, rej) => childProcess.execFile(
-        resolveGitShim("git"), ["-C", root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
-        { encoding: "utf8", env: gitEnv(), timeout: 5000, windowsHide: true }, (e, s) => (e ? rej(e) : res(s)),
-      ));
-      if (SHA.test(String(out || "").trim())) sha = String(out).trim();
-    } catch {}
-  }
-  return { signature: JSON.stringify(parts), sha, ref, unborn: Boolean(ref && !sha), worktree, commonDir };
-}
-
-async function readHeadOid(repoDir) {
-  const { sha, ref, unborn, worktree, commonDir } = await readHeadState(repoDir, headIo(fs), { gitFallback: true });
-  return { sha, ref, unborn, worktree, commonDir };
-}
-
-async function readGitConfig(repoDir, keys = null) {
-  const io = headIo(fs), dirs = await resolveGitDirs(repoDir, io);
-  if (!dirs) return {};
-  const cfgPath = paths.join(dirs.commonDir, "config"), cache = (globalThis[CONFIG_CACHE_KEY] ||= new Map());
-  let stamp = "";
-  try { const st = await io.stat(cfgPath); stamp = `${st.mtimeMs}:${st.size}`; } catch { return {}; }
-  let parsed = cache.get(cfgPath);
-  if (!parsed || parsed.stamp !== stamp) {
-    const out = {};
-    let sec = "";
-    for (const rawLine of String(await io.readFile(cfgPath, "utf8").catch(() => "")).split(/\r?\n/)) {
-      const line = rawLine.trim();
-      if (!line || line.startsWith("#") || line.startsWith(";")) continue;
-      const m = /^\[([A-Za-z0-9-]+)(?:\s+"([^"]+)")?\]$/.exec(line);
-      if (m) {
-        sec = m[2] ? `${m[1].toLowerCase()}.${m[2]}` : m[1].toLowerCase();
-        continue;
-      }
-      const eq = line.indexOf("=");
-      if (eq <= 0 || !sec) continue;
-      let val = line.slice(eq + 1).trim();
-      if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) val = val.slice(1, -1);
-      out[`${sec}.${line.slice(0, eq).trim().toLowerCase()}`] = val;
-    }
-    parsed = { stamp, map: out };
-    if (cache.size > 64) cache.clear();
-    cache.set(cfgPath, parsed);
-  }
-  if (!Array.isArray(keys) || !keys.length) return { ...parsed.map };
-  const picked = {};
-  for (const k of keys) {
-    const l = String(k || "").toLowerCase();
-    if (Object.hasOwn(parsed.map, l)) picked[k] = parsed.map[l];
-  }
-  return picked;
-}
-
-class GitHistory {
-  constructor({ root, gitPath = "", execFile = childProcess.execFile, spawn = childProcess.spawn, timeout = 15000, maxBlob = 1048576, logger = gitLogger, remember = false, shareCache = true, resultCache = null } = {}) {
-    Object.assign(this, {
-      root, gitPath: gitPath || resolveGitShim("git"), execFile, spawn, logger,
-      timeout: Number.isSafeInteger(timeout) && timeout > 0 ? timeout : 15000,
-      maxBlob: Number.isSafeInteger(maxBlob) && maxBlob >= 0 ? maxBlob : 1048576,
-      children: new Set(), streams: new Set(), disposed: false,
-      answers: remember ? new Map() : null,
-      shareCache: Boolean(shareCache && execFile === childProcess.execFile && spawn === childProcess.spawn),
-      resultCache, _resolvedRoot: null, _batch: null,
-    });
-  }
-
-  _rootKey() {
-    if (!this._resolvedRoot) {
-      try { this._resolvedRoot = fs.realpathSync(paths.resolve(this.root)); } catch { this._resolvedRoot = paths.resolve(String(this.root || "")); }
-    }
-    return this._resolvedRoot;
-  }
-  _results() { return this.resultCache || (this.shareCache ? sharedResultCache(this._rootKey()) : null); }
-  invalidateCache() {
-    const c = this._results();
-    if (!c) return;
-    c.ring.clear();
-    c.bytes = 0;
-  }
-
-  async _withHeadRing(kind, headArg, paramsKey, produce) {
-    const sha = SHA.test(headArg || "") ? headArg : await this.head(), cache = this._results();
-    if (!sha || !cache) return (await produce(sha || headArg))[0];
-    const key = `${kind}\0${sha}\0${paramsKey}`, hit = cache.ring.get(key);
-    if (hit) {
-      cache.ring.delete(key);
-      cache.ring.set(key, hit);
-      return cloneCached(hit.value);
-    }
-    const flight = cache.inflight.get(key);
-    if (flight && !flight.owner.disposed) {
-      try { return cloneCached(await flight.promise); }
-      catch (err) { if (this.disposed || err?.code !== "ORBIT_GIT_DISPOSED") throw err; }
-    }
-    const promise = (async () => {
-      const [value, bytes] = await produce(sha);
-      if (!this.disposed) rememberResult(cache, key, value, bytes);
-      return value;
-    })();
-    const entry = { promise, owner: this };
-    cache.inflight.set(key, entry);
-    try { return cloneCached(await promise); }
-    finally { if (cache.inflight.get(key) === entry) cache.inflight.delete(key); }
-  }
-
-  async remembered(name, a, b, ask) {
-    if (!this.answers || !SHA.test(a || "") || !SHA.test(b || "")) return ask();
-    const key = `${name}\0${a}\0${b}`;
-    if (this.answers.has(key)) return this.answers.get(key);
-    const ans = await ask();
-    if (this.answers.size >= 512) this.answers.clear();
-    this.answers.set(key, ans);
-    return ans;
-  }
-
-  ready() {
-    if (this.disposed) throw disposedErr();
-    if (typeof this.root !== "string" || !paths.isAbsolute(this.root)) throw new TypeError("The Git history root must be an absolute vault path.");
-    if (typeof this.gitPath !== "string" || !this.gitPath.trim() || /[\0\r\n]/.test(this.gitPath)) throw new TypeError("Invalid Git binary.");
-  }
-  argv(args) { return ["-C", this.root, "-c", "core.quotepath=off", ...args]; }
-
-  run(args, { maxBuffer = SMALL, codes = [], signal = null } = {}) {
-    return new Promise((resolve, reject) => {
-      try { this.ready(); } catch (err) { reject(err); return; }
-      if (signal?.aborted) {
-        reject(abortedErr());
-        return;
-      }
-      let child = null;
-      const started = Date.now();
-      const done = (error, stdout, stderr) => {
-        if (child) this.children.delete(child);
-        if (this.logger) {
-          this.logger.perf?.(`git.${args[0]}`, Date.now() - started);
-          if (error && !(Number.isInteger(error.code) && codes.includes(error.code)) && !this.disposed) {
-            this.logger.warn?.("git.failed", { command: args[0], code: error.code ?? null, signal: error.signal ?? null });
-          }
-        }
-        if (this.disposed) return reject(disposedErr());
-        if (isAbort(error) || (error && signal?.aborted)) return reject(abortedErr());
-        const output = Buffer.isBuffer(stdout) ? stdout : Buffer.from(String(stdout ?? ""));
-        if (!error) return resolve({ code: 0, stdout: output });
-        if (Number.isInteger(error.code) && codes.includes(error.code)) return resolve({ code: error.code, stdout: output });
-        reject(gitFailure(args[0], error, stderr));
-      };
-      try {
-        child = this.execFile(
-          this.gitPath, this.argv(args),
-          { encoding: "buffer", env: gitEnv(), maxBuffer, timeout: this.timeout, windowsHide: true, ...(signal ? { signal } : {}) },
-          done,
-        );
-      } catch (err) {
-        reject(gitFailure(args[0], err));
-        return;
-      }
-      if (child && !this.disposed) this.children.add(child);
-    });
-  }
-
-  async _shaCmd(args, codes = []) {
-    const { code, stdout } = await this.run(args, { codes });
-    const sha = code ? "" : stdout.toString("utf8").trim().split("\n")[0];
-    return SHA.test(sha) ? sha : null;
-  }
-
-  async available() {
-    this.ready();
-    try {
-      const cache = this._results();
-      if (cache?.toplevel.get(this.gitPath) !== true) {
-        const top = (await this.run(["rev-parse", "--show-toplevel"])).stdout.toString("utf8").trim();
-        if (!top || fs.realpathSync(paths.resolve(top)) !== this._rootKey()) return false;
-        cache?.toplevel.set(this.gitPath, true);
-      }
-      return Boolean(await this.head());
-    } catch (err) { if (this.disposed) throw err; return false; }
-  }
-
-  async head() {
-    if (this.run === GitHistory.prototype.run && this.execFile === childProcess.execFile && this.spawn === childProcess.spawn
-      && typeof this.root === "string" && paths.isAbsolute(this.root)) {
-      try { const s = await readHeadState(this.root, headIo(fs)); if (SHA.test(s.sha)) return s.sha; } catch {}
-    }
-    return this._shaCmd(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], [1]);
-  }
-  async exists(sha) { return (await this.run(["rev-parse", "--verify", "--quiet", `${revision(sha, false)}^{commit}`], { codes: [1] })).code === 0; }
-  async isAncestor(a, b) { return this.remembered("isAncestor", a, b, async () => (await this.run(["merge-base", "--is-ancestor", revision(a), revision(b)], { codes: [1] })).code === 0); }
-  async mergeBase(a, b) { return this.remembered("mergeBase", a, b, () => this._shaCmd(["merge-base", revision(a), revision(b)], [1])); }
-  async upstream() { return this._shaCmd(["rev-parse", "--verify", "--quiet", "@{upstream}^{commit}"], [1, 128]); }
-  async ignored(p) { return (await this.run(["check-ignore", "-q", "--", `./${repoPath(p)}`], { codes: [1] })).code === 0; }
-  async commitBefore(head, atMs) {
-    if (!Number.isSafeInteger(atMs) || atMs < 0) throw new TypeError("Invalid time.");
-    return this._shaCmd(["log", "-1", "--first-parent", ...LOG_CLEAN, `--before=${Math.floor(atMs / 1000)}`, "--format=%H", revision(head), "--"]);
-  }
-  async rootOf(head) {
-    const { stdout } = await this.run(["log", "--first-parent", "--max-parents=0", ...LOG_CLEAN, "--format=%H", revision(head), "--"]);
-    const sha = stdout.toString("utf8").trim().split("\n").at(-1);
-    return SHA.test(sha || "") ? sha : null;
-  }
-
-  async log(base, head, { details = false, paths: only = [] } = {}) {
-    const fmt = details ? `${FMT_BASE}%x00%P%x00%B` : FMT_BASE;
-    const args = ["log", "--no-merges", "--topo-order", "--reverse", "--name-status", "-z", "-M", ...LOG_CLEAN, fmt, `${revision(base)}..${revision(head)}`, "--", ...litSpecs(only)];
-    const { stdout } = await this.run(args, { maxBuffer: LARGE });
-    return parseLog(stdout.toString("utf8"), details);
-  }
-
-  async markdownLog({ base = null, head = "HEAD", since = 0, max = 2000 } = {}) {
-    const count = Number.isSafeInteger(max) && max > 0 ? Math.min(max, 20000) : 2000;
-    const rev = revision(head), from = base ? revision(base) : "";
-    return this._withHeadRing("markdownLog", rev, `${from}\0${since}\0${count}`, async sha => {
-      const after = Number.isSafeInteger(since) && since > 0 ? [`--since=${Math.floor(since / 1000)}`] : [];
-      const args = ["log", "--no-merges", "--name-status", "-z", "-M", ...LOG_CLEAN, `-n${count + 1}`, `${FMT_BASE}%x00%P%x00`, ...after, from ? `${from}..${sha}` : sha, "--", MARKDOWN];
-      const { stdout } = await this.run(args, { maxBuffer: LARGE });
-      const commits = parseLog(stdout.toString("utf8"), true);
-      return [{ commits: commits.slice(0, count).reverse(), more: commits.length > count }, stdout.length];
-    });
-  }
-
-  async graph(base, head) {
-    const { stdout } = await this.run(["rev-list", "--parents", "--topo-order", `${revision(base, false)}..${revision(head, false)}`, "--"], { maxBuffer: LARGE });
-    const g = new Map();
-    for (const line of stdout.toString("utf8").split("\n")) {
-      const [sha, ...ps] = line.trim().split(" ");
-      if (SHA.test(sha || "")) g.set(sha, ps.filter(p => SHA.test(p)));
-    }
-    return g;
-  }
-
-  async folderHistory(folder) {
-    const spec = repoPath(folder), prefix = `${spec}/`, out = new Map();
-    for (const [p, list] of await this.histories(spec)) if (p.startsWith(prefix)) out.set(p, list);
-    return out;
-  }
-
-  async histories(spec) {
-    return this._withHeadRing("histories", "HEAD", spec, async sha => {
-      const found = new Map(), add = (p, e) => { let l = found.get(p); if (!l) found.set(p, (l = [])); l.push(e); };
-      const tail = ["-z", "--no-renames", ...LOG_CLEAN, FMT_BASE, sha, "--", `:(literal)${spec}`];
-      const [plain, merges] = await Promise.all([
-        this.run(["log", "--no-merges", "--full-history", "--reverse", "--name-status", ...tail], { maxBuffer: LARGE }),
-        this.run(["log", "--merges", "--full-history", "--reverse", "--cc", "--name-only", ...tail], { maxBuffer: LARGE }),
-      ]);
-      for (const c of parseLog(plain.stdout.toString("utf8"))) for (const e of c.paths) add(e.path, { sha: c.sha, email: c.email, login: c.login, at: c.at, status: e.status || "" });
-      const merged = parseMarkLog(merges.stdout.toString("utf8"), 0, ([s, email, time]) => ({ ...makeCommit(s, email, time), paths: new Set() }), (tok, _t, i, cur) => { if (cur) cur.paths.add(tok); return i; });
-      for (const c of merged) for (const p of c.paths) add(p, { sha: c.sha, email: c.email, login: c.login, at: c.at, status: "merge" });
-      for (const l of found.values()) l.sort((a, b) => a.at - b.at);
-      return [found, plain.stdout.length + merges.stdout.length];
-    });
-  }
-
-  async changes(base, head, { firstParent = false, merges = false } = {}) {
-    const from = base ? revision(base) : "", to = revision(head);
-    const mode = firstParent && merges ? "fpm" : firstParent ? "fp" : merges ? "m" : "";
-    const modeFlags = firstParent && merges ? ["--first-parent", "-m"] : firstParent ? ["--first-parent", "--no-merges"] : merges ? ["-m"] : ["--no-merges"];
-    return this._withHeadRing("changes", to, mode ? `${from}\0${mode}` : from, async sha => {
-      const args = [
-        "log", ...modeFlags, "--topo-order", "--reverse", "--diff-filter=ADR", "-M", `-l${RENAME_LIMIT}`,
-        "--raw", "--no-abbrev", "-z", ...LOG_CLEAN, FMT_BASE, from ? `${from}..${sha}` : sha, "--",
-      ];
-      const { stdout } = await this.run(args, { maxBuffer: 4 * LARGE });
-      return [parseRawLog(stdout.toString("utf8")), stdout.length];
-    });
-  }
-  async renames(base, head) { return movesOf(await this.changes(base, head)); }
-
-  async reachable(base, head) {
-    const { stdout } = await this.run(["rev-list", "--no-merges", base ? `${revision(base)}..${revision(head)}` : revision(head), "--"], { maxBuffer: LARGE });
-    return new Set(stdout.toString("utf8").split("\n").map(l => l.trim()).filter(s => SHA.test(s)));
-  }
-
-  async fileLog(p, limit = 60) {
-    const file = repoPath(p), count = Number.isSafeInteger(limit) ? Math.min(200, Math.max(1, limit)) : 60;
-    const common = ["log", "--follow", `-n${count}`, "-M", "-z", ...LOG_CLEAN];
-    const [names, stats] = await Promise.all([
-      this.run([...common, "--name-status", `${FMT_BASE}%x00%s%x00%b`, "--", file], { maxBuffer: LARGE }),
-      this.run([...common, "--numstat", `--format=%x00${MARK}%x00%H`, "--", file], { maxBuffer: LARGE }),
-    ]);
-    const commits = parseFileLog(names.stdout.toString("utf8")), counts = parseNumstat(stats.stdout.toString("utf8"));
-    for (const c of commits) Object.assign(c, counts.get(c.sha) || { added: 0, removed: 0 });
-    return commits;
-  }
-
-  async noteLog(p, limit = 200, { moves = null } = {}) {
-    const file = repoPath(p), count = Number.isSafeInteger(limit) ? Math.min(500, Math.max(1, limit)) : 200;
-    const chain = Array.isArray(moves) ? moves.flatMap(m => { try { return m && SHA.test(m.sha || "") ? [{ from: repoPath(m.from), to: repoPath(m.to), sha: m.sha }] : []; } catch { return []; } }) : null;
-    const chainKey = chain ? chain.map(m => `${m.sha}:${m.from}>${m.to}`).join("\0") : "follow";
-    const fmt = `${FMT_BASE}%x00%P%x00%B`;
-    return this._withHeadRing("noteLog", "HEAD", `${file}\0${count}\0${chainKey}`, async sha => {
-      if (!chain) {
-        const { stdout } = await this.run(["log", "--follow", "--no-merges", `-n${count}`, "-M", "--name-status", "-z", ...LOG_CLEAN, fmt, sha, "--", file], { maxBuffer: LARGE });
-        return [parseLog(stdout.toString("utf8"), true).reverse(), stdout.length];
-      }
-      const newest = [];
-      let cur = file, rev = sha, rem = count, bytes = 0;
-      for (let step = 0; step < 8 && rem > 0; step++) {
-        const { stdout } = await this.run(["log", "--no-merges", `-n${rem}`, "-M", "--name-status", "-z", ...LOG_CLEAN, fmt, rev, "--", `:(literal)${cur}`], { maxBuffer: LARGE });
-        bytes += stdout.length;
-        const commits = parseLog(stdout.toString("utf8"), true);
-        newest.push(...commits); rem -= commits.length;
-        const oldest = commits.at(-1), entry = oldest?.paths.find(i => i.path === cur);
-        if (rem <= 0 || entry?.status !== "A" || !oldest.parents.length) break;
-        const move = chain.find(i => i.to === cur && i.sha === oldest.sha);
-        if (!move) break;
-        entry.status = "R"; entry.oldPath = move.from; rev = oldest.parents[0]; cur = move.from;
-      }
-      return [newest.reverse(), bytes];
-    });
-  }
-
-  async diff(base, head, only = []) {
-    const { stdout } = await this.run(["diff", "--raw", "--no-abbrev", "-z", "-M", "--no-ext-diff", "--no-textconv", "--no-color", revision(base), revision(head), "--", ...litSpecs(only)], { maxBuffer: LARGE });
-    return parseRaw(stdout.toString("utf8"));
-  }
-  async diffTree(fromSha, toSha, { only = [] } = {}) {
-    const { stdout } = await this.run(["diff-tree", "-r", "--raw", "--no-abbrev", "-z", "-M", "--no-color", revision(fromSha), revision(toSha), "--", ...litSpecs(only)], { maxBuffer: LARGE });
-    return parseRaw(stdout.toString("utf8"));
-  }
-
-  async ancestry(base, head) {
-    const from = revision(base, false), to = revision(head, false);
-    const { stdout } = await this.run(["log", "--ancestry-path", "--topo-order", "-z", ...LOG_CLEAN, "--format=%H %P", `${from}..${to}`, "--"], { maxBuffer: LARGE });
-    const parents = new Map();
-    for (const entry of stdout.toString("utf8").split("\0")) {
-      const [sha, ...rest] = entry.trim().split(" ");
-      if (SHA.test(sha || "")) parents.set(sha, rest.filter(p => SHA.test(p)));
-    }
-    const chain = [], seen = new Set();
-    let cur = to;
-    while (cur && cur !== from && parents.has(cur) && !seen.has(cur)) {
-      seen.add(cur); chain.push(cur);
-      cur = parents.get(cur).find(p => p === from || parents.has(p));
-    }
-    return cur === from ? chain.reverse() : [];
-  }
-
-  _ensureBatchWorker() {
-    if (this._batch && !this._batch.dead) return this._batch;
-    this.ready();
-    const child = this.spawn(this.gitPath, this.argv(["cat-file", "--batch"]), { env: gitEnv(), windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
-    this.children.add(child);
-    const worker = { child, queue: [], dead: false, idle: null };
-    const kill = err => {
-      if (worker.dead) return;
-      worker.dead = true; clearTimeout(worker.idle); this.children.delete(child);
-      if (this._batch === worker) this._batch = null;
-      try { child.kill(); } catch {}
-      const pending = worker.queue.splice(0);
-      if (worker.curReq) { pending.unshift(worker.curReq); worker.curReq = null; }
-      for (const req of pending) req.reject(err || disposedErr());
-    };
-    const armIdle = () => {
-      clearTimeout(worker.idle);
-      if (!worker.queue.length && !worker.curReq) { worker.idle = setTimeout(() => kill(null), BATCH_IDLE_MS); worker.idle?.unref?.(); }
-    };
-    const parser = createCatFileParser({
-      onHeader: header => {
-        const req = worker.queue.shift();
-        if (!req) return null;
-        if (/ (?:missing|ambiguous)$/.test(header)) { req.resolve(null); armIdle(); return null; }
-        const m = HDR_RE.exec(header);
-        if (!m) { kill(unexpected("cat-file")); return null; }
-        const size = Number(m[3]);
-        worker.curReq = req;
-        return { req, type: m[2], size, remaining: size + 1, keep: m[2] === "blob" && size <= this.maxBlob, parts: [], cap: null, kept: 0 };
-      },
-      onBody: b => {
-        worker.curReq = null;
-        b.req.resolve(b.type === "blob" && b.keep ? Buffer.concat(b.parts).subarray(0, b.size) : null);
-        armIdle();
-      },
-    });
-    child.stdout.on("data", chunk => { try { parser.push(chunk); } catch (err) { kill(err); } });
-    child.stdin.on("error", () => {});
-    child.on("error", err => kill(gitFailure("cat-file", err)));
-    child.on("close", () => kill(gitFailure("cat-file", { code: 1 })));
-    worker.close = () => kill(disposedErr());
-    return (this._batch = worker);
-  }
-
-  readBlob(spec) {
-    const valid = blobSpec(spec), worker = this._ensureBatchWorker();
-    clearTimeout(worker.idle);
-    return new Promise((resolve, reject) => { worker.queue.push({ resolve, reject }); worker.child.stdin.write(`${valid}\n`); });
-  }
-  async readBlobs(specs) {
-    const list = [...new Set(Array.from(specs || [], blobSpec))], out = new Map();
-    if (!list.length) return out;
-    const bufs = await Promise.all(list.map(s => this.readBlob(s)));
-    list.forEach((s, i) => out.set(s, bufs[i]));
-    return out;
-  }
-
-  blobs(specs, { check = false, signal = null, maxBytes = null } = {}) {
-    return new Promise((resolve, reject) => {
-      let list;
-      try { this.ready(); list = [...new Set(Array.from(specs || [], blobSpec))]; } catch (err) { reject(err); return; }
-      if (signal?.aborted) { reject(abortedErr()); return; }
-      const results = new Map();
-      if (!list.length) { resolve(results); return; }
-      let child;
-      try { child = this.spawn(this.gitPath, this.argv(["cat-file", check ? "--batch-check" : "--batch", "--buffer"]), { env: gitEnv(), windowsHide: true, stdio: ["pipe", "pipe", "pipe"] }); }
-      catch (err) { reject(gitFailure("cat-file", err)); return; }
-      this.children.add(child);
-      let index = 0, stderr = "", settled = false, timer = null, release = () => {};
-      const finish = error => {
-        if (settled) return;
-        settled = true; clearTimeout(timer); this.children.delete(child); this.streams.delete(finish); release();
-        if (error) { try { child.kill(); } catch {} reject(error); } else resolve(results);
-      };
-      this.streams.add(finish);
-      release = onAbort(signal, () => finish(abortedErr()));
-      const arm = () => { clearTimeout(timer); timer = setTimeout(() => finish(gitFailure("cat-file", { timedOut: true, killed: true }, stderr)), this.timeout); };
-      const head = Number.isSafeInteger(maxBytes) && maxBytes >= 0 ? maxBytes : null;
-      const parser = createCatFileParser({
-        onHeader: header => {
-          if (index >= list.length) throw unexpected("cat-file");
-          const spec = list[index];
-          if (/ (?:missing|ambiguous)$/.test(header)) { results.set(spec, { missing: true }); index++; return null; }
-          const m = HDR_RE.exec(header);
-          if (!m) throw unexpected("cat-file");
-          const type = m[2], size = Number(m[3]);
-          if (check) { results.set(spec, type === "blob" ? { present: true, size, id: m[1] } : { missing: true }); index++; return null; }
-          return { spec, type, size, remaining: size + 1, keep: type === "blob" && (size <= this.maxBlob || (head !== null && size > head)), parts: [], cap: head, kept: 0 };
-        },
-        onBody: ({ spec, type, size, keep, parts }) => {
-          index++;
-          if (type !== "blob") results.set(spec, { missing: true });
-          else if (head !== null && size > head) results.set(spec, { text: new StringDecoder("utf8").write(Buffer.concat(parts).subarray(0, head)), truncated: true, size });
-          else results.set(spec, keep ? { text: Buffer.concat(parts).subarray(0, size).toString("utf8") } : { tooLarge: true, size });
-        },
-      });
-      child.stdout.on("data", chunk => { if (settled) return; arm(); try { parser.push(chunk); } catch (err) { finish(err); } });
-      child.stderr?.on("data", chunk => { if (stderr.length < 4096) stderr += chunk.toString("utf8"); });
-      child.on("error", err => finish(gitFailure("cat-file", err, stderr)));
-      child.on("close", (code, sig) => {
-        if (this.disposed) finish(disposedErr());
-        else if (index < list.length || parser.hasBody()) finish(gitFailure("cat-file", { code: Number.isInteger(code) && code ? code : null, signal: sig || null }, stderr));
-        else finish();
-      });
-      child.stdin.on("error", () => {});
-      arm();
-      child.stdin.end(`${list.join("\n")}\n`);
-    });
-  }
-
-  async dayIndex({ since = 0, until = 0, head = "HEAD", exclude = STORE_EXCLUDES } = {}) {
-    const rev = revision(head), skip = exclSpecs(exclude);
-    return this._withHeadRing("dayIndex", rev, `${since}\0${until}\0${skip.join(",")}`, async sha => {
-      const { stdout } = await this.run(["log", "--no-merges", "--full-history", ...LOG_CLEAN, "--format=%H %at", ...windowArgs(since, until), sha, "--", MARKDOWN, ...skip], { maxBuffer: LARGE });
-      const out = [];
-      for (const line of stdout.toString("utf8").split("\n")) {
-        const m = /^([0-9a-f]{40}|[0-9a-f]{64}) (\d+)$/.exec(line.trim());
-        if (m) out.push({ sha: m[1], at: Number(m[2]) * 1000 });
-      }
-      return [out, stdout.length];
-    });
-  }
-
-  _streamGit(args, { stdinText = "", signal = null, perfName = "log", onText, onEnd, onDrainReady = null }) {
-    return new Promise((resolve, reject) => {
-      let child;
-      try { child = this.spawn(this.gitPath, args, { env: gitEnv(), windowsHide: true, stdio: [stdinText ? "pipe" : "ignore", "pipe", "pipe"] }); }
-      catch (err) { reject(gitFailure("log", err)); return; }
-      this.children.add(child);
-      if (stdinText) { child.stdin.on("error", () => {}); child.stdin.end(stdinText); }
-      const started = Date.now(), decoder = new StringDecoder("utf8"), queue = [];
-      let queued = 0, paused = false, working = false, exit = null, settled = false, timer = null, stderr = "", slice = Date.now(), release = () => {};
-      const finish = (error, result) => {
-        if (settled) return;
-        settled = true; clearTimeout(timer); this.children.delete(child); this.streams.delete(finish); release();
-        if (this.logger) {
-          this.logger.perf?.(`git.${perfName}`, Date.now() - started);
-          if (error && !this.disposed && error.code !== "ORBIT_GIT_DISPOSED") this.logger.warn?.("git.failed", { command: perfName, code: error.code ?? null, signal: error.signal ?? null });
-        }
-        if (error) { try { child.kill(); } catch {} reject(this.disposed ? disposedErr() : error); }
-        else resolve(result);
-      };
-      this.streams.add(finish);
-      release = onAbort(signal, () => finish(abortedErr()));
-      const arm = () => { clearTimeout(timer); if (!settled && !paused) timer = setTimeout(() => finish(gitFailure("log", { timedOut: true, killed: true }, stderr)), this.timeout); };
-      const pace = async () => { if (Date.now() - slice >= PATCH_SLICE) { await yieldTurn(); slice = Date.now(); } if (!paused && !exit) arm(); };
-      const pump = async () => {
-        if (working || settled) return;
-        working = true;
-        try {
-          while (!settled && (queue.length || onDrainReady?.has())) {
-            if (onDrainReady?.has()) { clearTimeout(timer); await onDrainReady.next(); slice = Date.now(); await pace(); continue; }
-            const chunk = queue.shift(); queued -= chunk.length;
-            onText(decoder.write(chunk));
-            await pace();
-            if (paused && queued < PATCH_QUEUE / 4 && !settled) { paused = false; child.stdout.resume(); arm(); }
-          }
-          if (!settled && exit) {
-            if (this.disposed) return finish(disposedErr());
-            if (exit.code !== 0) return finish(gitFailure("log", { code: exit.code, signal: exit.signal, killed: false }, stderr));
-            onText(decoder.end());
-            const result = onEnd();
-            if (onDrainReady) while (!settled && onDrainReady.has()) { clearTimeout(timer); await onDrainReady.next(); slice = Date.now(); await pace(); }
-            finish(null, result);
-          }
-        } catch (err) { finish(err); } finally { working = false; }
-        if (!settled && (queue.length || onDrainReady?.has() || exit)) void pump();
-      };
-      child.stdout.on("data", chunk => {
-        if (settled) return;
-        queue.push(chunk); queued += chunk.length;
-        if (queued > PATCH_QUEUE && !paused) { paused = true; child.stdout.pause(); clearTimeout(timer); } else arm();
-        void pump();
-      });
-      child.stderr?.on("data", chunk => { if (stderr.length < 4096) stderr += chunk.toString("utf8"); });
-      child.on("error", err => finish(gitFailure("log", err, stderr)));
-      child.on("close", (code, sig) => { exit = { code: Number.isInteger(code) ? code : sig ? null : 0, signal: sig || null }; clearTimeout(timer); void pump(); });
-      arm();
-    });
-  }
-
-  patchLog({ since = 0, until = 0, head = "HEAD", commits = null, exclude = STORE_EXCLUDES, signal = null } = {}, onCommit) {
-    let args, listed = null;
-    try {
-      this.ready();
-      if (signal?.aborted) return Promise.reject(abortedErr());
-      if (typeof onCommit !== "function") throw new TypeError("patchLog needs a callback.");
-      if (commits !== null) listed = [...new Set(Array.from(commits || [], s => revision(s, false)))];
-      const skip = exclSpecs(exclude);
-      const flags = ["-p", "-U0", "-M", `-l${RENAME_LIMIT}`, "--full-index", "--no-merges", ...LOG_CLEAN, "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", `${FMT_BASE}%x00%B%x00`];
-      args = this.argv(listed ? ["log", "--no-walk", "--stdin", ...flags, "--", MARKDOWN, ...skip] : ["log", ...flags, "--full-history", ...windowArgs(since, until), revision(head), "--", MARKDOWN, ...skip]);
-    } catch (err) { return Promise.reject(err); }
-    if (listed && !listed.length) return Promise.resolve({ commits: 0 });
-    const ready = [];
-    let count = 0, partial = "", cutting = false, header = null, commit = null, file = null, hunk = null;
-    const closeFile = () => {
-      if (file && commit) {
-        const { kept: _k, ...entry } = file;
-        entry.path ||= entry.oldPath || "";
-        entry.oldPath = entry.status === "A" ? "" : entry.status === "R" ? entry.oldPath : entry.path;
-        if (entry.path) commit.files.push(entry);
-      }
-      file = hunk = null;
-    };
-    const closeCommit = () => { closeFile(); if (commit) { ready.push(commit); count++; } commit = null; };
-    const keepLine = (list, text, cut) => {
-      if (cut) file.cut = (file.cut || 0) + 1;
-      if (file.kept >= PATCH_LINES) { file.dropped = (file.dropped || 0) + 1; return; }
-      file.kept++; list.push(text);
-    };
-    const startHeader = f => { commit = { ...makeCommit(f[2], f[3], f[4]), message: (f[5] || "").slice(0, 65536), files: [] }; };
-    const line = (text, cut) => {
-      if (header !== null) {
-        header += `\n${text}`;
-        if (header.length > PATCH_HEADER) throw unexpected("log");
-        const f = header.split("\0");
-        if (f.length >= 7) { header = null; startHeader(f); }
-        return;
-      }
-      if (text.startsWith(`\0${MARK}\0`)) { closeCommit(); const f = text.split("\0"); if (f.length >= 7) startHeader(f); else header = text; return; }
-      if (!commit) return;
-      if (hunk && (hunk.rem > 0 || hunk.add > 0)) {
-        const s = text[0];
-        if (s === "-" && hunk.rem > 0) { hunk.rem--; keepLine(hunk.entry.removed, text.slice(1), cut); return; }
-        if (s === "+" && hunk.add > 0) { hunk.add--; keepLine(hunk.entry.added, text.slice(1), cut); return; }
-        if (s === "\\" || s === " ") return;
-        hunk = null;
-      }
-      if (text.startsWith("\\")) return;
-      if (text.startsWith("diff --git ")) { closeFile(); file = { path: diffGitPath(text.slice(11)), oldPath: "", status: "M", hunks: [], kept: 0 }; return; }
-      if (!file) return;
-      const m = HUNK.exec(text);
-      if (m) {
-        const entry = { start: Number(m[3]), oldStart: Number(m[1]), removed: [], added: [] };
-        file.hunks.push(entry);
-        hunk = { entry, rem: m[2] === undefined ? 1 : Number(m[2]), add: m[4] === undefined ? 1 : Number(m[4]) };
-        return;
-      }
-      if (text.startsWith("new file mode")) file.status = "A";
-      else if (text.startsWith("deleted file mode")) file.status = "D";
-      else if (text.startsWith("rename from ")) { file.status = "R"; file.oldPath = unquote(text.slice(12)); }
-      else if (text.startsWith("rename to ")) { file.status = "R"; file.path = unquote(text.slice(10)); }
-      else if (text.startsWith("index ")) { const b = /^index ([0-9a-f]{40,64})\.\.([0-9a-f]{40,64})(?: |$)/.exec(text); if (b) { file.oldBlob = zero(b[1]); file.newBlob = zero(b[2]); } }
-      else if (text.startsWith("Binary files ") || text.startsWith("GIT binary patch")) file.binary = true;
-      else if (text.startsWith("--- ")) { const p = headerPath(text.slice(4), "a/"); if (p && file.status !== "R") file.oldPath = p; if (p && !file.path) file.path = p; }
-      else if (text.startsWith("+++ ")) { const p = headerPath(text.slice(4), "b/"); if (p) file.path = p; else if (file.status !== "R") file.status = "D"; }
-    };
-    return this._streamGit(args, {
-      stdinText: listed ? `${listed.join("\n")}\n` : "", signal, perfName: "log-patch",
-      onDrainReady: { has: () => ready.length > 0, next: () => onCommit(ready.shift()) },
-      onText(text) {
-        for (let at = 0; at < text.length;) {
-          const nl = text.indexOf("\n", at), end = nl < 0 ? text.length : nl;
-          if (!cutting) {
-            partial += text.slice(at, end);
-            if (partial.length > PATCH_LINE + 1) {
-              if (header === null && partial.charCodeAt(0) !== 0) { partial = partial.slice(0, PATCH_LINE + 1); cutting = true; }
-              else if (partial.length > PATCH_HEADER) throw unexpected("log");
-            }
-          }
-          if (nl < 0) break;
-          const val = header === null && partial.endsWith("\r") ? partial.slice(0, -1) : partial, wasCut = cutting;
-          partial = ""; cutting = false; at = nl + 1;
-          line(val, wasCut);
-        }
-      },
-      onEnd() {
-        if (header !== null) throw unexpected("log");
-        if (partial) { const v = partial; partial = ""; line(v, cutting); }
-        closeCommit();
-        return { commits: count };
-      },
-    });
-  }
-
-  fileEvents({ since = 0, until = 0, head = "HEAD", exclude = STORE_EXCLUDES, signal = null } = {}) {
-    let args;
-    try {
-      this.ready();
-      if (signal?.aborted) return Promise.reject(abortedErr());
-      args = this.argv([
-        "log", "--no-merges", "--full-history", "--date-order", "--reverse", "--diff-filter=ADR", "-M",
-        `-l${RENAME_LIMIT}`, "--raw", "--no-abbrev", "-z", ...LOG_CLEAN, FMT_BASE,
-        ...windowArgs(since, until), revision(head), "--", ...exclSpecs(exclude),
-      ]);
-    } catch (err) { return Promise.reject(err); }
-    const commits = [];
-    let pending = "", cur = null, expected = null;
-    const pushToken = raw => {
-      if (expected) {
-        expected.buf.push(raw);
-        if (expected.buf.length < expected.need) return;
-        const { kind, buf } = expected; expected = null;
-        if (kind === "commit") { cur = { ...makeCommit(buf[0], buf[1], buf[2]), changes: [] }; commits.push(cur); }
-        else { const e = parseRawEntry(kind, buf[0], "RC".includes(kind[5]) ? buf[1] : "", false); if (e) cur.changes.push(e); }
-        return;
-      }
-      const tok = raw.replace(/^\n+/, "");
-      if (!tok) return;
-      if (tok === MARK) { expected = { kind: "commit", need: 3, buf: [] }; return; }
-      const m = RAW_RE.exec(tok);
-      if (!m || !cur) throw unexpected("log");
-      expected = { kind: m, need: "RC".includes(m[5]) ? 2 : 1, buf: [] };
-    };
-    return this._streamGit(args, {
-      signal, perfName: "file-events",
-      onText(text) {
-        for (let from = 0; from < text.length;) {
-          const nul = text.indexOf("\0", from);
-          if (nul < 0) { pending += text.slice(from); if (pending.length > PATCH_HEADER) throw unexpected("log"); break; }
-          const tok = pending + text.slice(from, nul); pending = ""; pushToken(tok); from = nul + 1;
-        }
-      },
-      onEnd() { if (pending) { pushToken(pending); pending = ""; } if (expected) throw unexpected("log"); return commits; },
-    });
-  }
-
-  async addedFiles({ since = 0, until = 0, head = "HEAD", exclude = STORE_EXCLUDES } = {}) {
-    const args = [
-      "log", "--no-merges", "--full-history", "--diff-filter=A", "-M", `-l${RENAME_LIMIT}`, "--name-only", "-z",
-      ...LOG_CLEAN, `${FMT_BASE}%x00`, ...windowArgs(since, until), revision(head), "--", ":(exclude,glob,icase)**/*.md", ...exclSpecs(exclude),
-    ];
-    const { stdout } = await this.run(args, { maxBuffer: 4 * LARGE });
-    const parsed = parseMarkLog(
-      stdout.toString("utf8"), 0,
-      ([sha, email, time]) => ({ ...makeCommit(sha, email, time), paths: [] }),
-      (tok, _t, i, cur) => { if (cur && !/\.md$/i.test(tok)) cur.paths.push(tok); return i; },
-    );
-    return parsed.filter(c => c.paths.length);
-  }
-
-  async blame(rev, p, lines) {
-    const target = revision(rev), file = repoPath(p), result = new Map();
-    const wanted = [...new Set(Array.from(lines || [], Number).filter(l => Number.isSafeInteger(l) && l > 0))].sort((a, b) => a - b);
-    if (!wanted.length) return result;
-    let ranges = [];
-    for (const l of wanted) { const last = ranges.at(-1); if (last && l === last[1] + 1) last[1] = l; else ranges.push([l, l]); }
-    if (ranges.length > MAX_RANGES) ranges = [[wanted[0], wanted.at(-1)]];
-    const { stdout } = await this.run(["blame", "--porcelain", "--no-textconv", ...ranges.flatMap(([a, b]) => ["-L", `${a},${b}`]), target, "--", file], { maxBuffer: LARGE });
-    const owners = new Map(), emails = new Map();
-    let cur = null;
-    for (const line of stdout.toString("utf8").split("\n")) {
-      if (line.startsWith("\t")) continue;
-      const h = /^([0-9a-f]{40}|[0-9a-f]{64}) \d+ (\d+)(?: \d+)?$/.exec(line);
-      if (h) {
-        cur = h[1];
-        owners.set(Number(h[2]), cur);
-      } else if (cur && line.startsWith("author-mail ")) {
-        emails.set(cur, line.slice(12).trim().replace(/^<|>$/g, ""));
-      }
-    }
-    for (const l of wanted) {
-      const sha = owners.get(l);
-      if (sha) {
-        const email = emails.get(sha) || "";
-        result.set(l, { sha, email, login: loginFromEmail(email) });
-      }
-    }
-    return result;
-  }
-
-  dispose() {
-    this.disposed = true;
-    this._batch?.close?.();
-    this._batch = null;
-    for (const finish of [...this.streams]) finish(disposedErr());
-    for (const child of this.children) try { child.kill(); } catch {}
-    this.children.clear();
-  }
-}
-
-const sysClock = Object.freeze({ setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id), now: () => Date.now() });
-const sigReg = () => (globalThis[HEAD_SIGNATURES_KEY] ||= new Map());
-const saveHead = (root, s, at) => sigReg().set(root, { ...(sigReg().get(root) || {}), value: s.signature, sha: s.sha, at });
-
-async function headSignature(root, { maxAgeMs = HEAD_SIGNATURE_MAX_AGE_MS, fs: files = fs, now = Date.now } = {}) {
-  if (typeof root !== "string" || !root) return "";
-  const reg = sigReg(), entry = reg.get(root);
-  if (entry?.value !== undefined && now() - entry.at <= maxAgeMs) return entry.value;
-  if (entry?.pending) return entry.pending;
-  const pending = readHeadState(root, headIo(files)).then(s => { saveHead(root, s, now()); return s.signature; })
-    .finally(() => { const cur = reg.get(root); if (cur?.pending === pending) delete cur.pending; });
-  reg.set(root, { ...entry, pending });
-  return pending;
-}
-
-function watchHead({ root, fs: files = fs, interval = HEAD_POLL_ACTIVE_MS, onChange, app = null, bus = null, timers = null }) {
-  const period = Number.isFinite(interval) && interval >= HEAD_POLL_MIN_MS ? interval : HEAD_POLL_ACTIVE_MS;
-  const shared = files === fs && !timers ? (globalThis[HEAD_WATCHERS_KEY] ||= new Map()) : null;
-  let watcher = shared?.get(root);
-  if (!watcher) {
-    const created = headPoller({ root, files, clock: timers || sysClock, onStop: () => { if (shared?.get(root) === created) shared.delete(root); } });
-    watcher = created;
-    shared?.set(root, watcher);
-  }
-  watcher.attach({ app, bus });
-  return watcher.subscribe(onChange, period);
-}
-
-function headPoller({ root, files, clock, onStop }) {
-  const io = headIo(files), subs = new Map(), announced = new Set(), detachers = [], outside = new Set(), channels = new Set(), apps = new Set();
-  let stopped = false, busy = false, again = false, last = null, lastSha = "", timer = null, fsDeb = null;
-  let base = HEAD_POLL_ACTIVE_MS, period = HEAD_POLL_ACTIVE_MS, quiet = clock.now(), pubTo = null;
-
-  const recalc = () => {
-    base = Math.min(HEAD_POLL_ACTIVE_MS, ...subs.values());
-    if (period > Math.max(HEAD_POLL_IDLE_MS, base) || period < base) period = base;
-  };
-  const remember = sha => {
-    if (!sha) return;
-    announced.delete(sha);
-    announced.add(sha);
-    if (announced.size > 64) announced.delete(announced.values().next().value);
-  };
-  const connect = () => {
-    if (pubTo || stopped) return;
-    const found = [...channels, ...[...apps].map(a => a?.[CHANGE_BUS_KEY])]
-      .find(c => typeof c?.subscribe === "function" && typeof c?.publish === "function");
-    if (!found) return;
-    pubTo = found;
-    detachers.push(found.subscribe("git.head", d => {
-      if (d?.after && announced.has(d.after)) return;
-      remember(d?.after);
-      wake();
-    }));
-  };
-  const hidden = () => { try { return typeof document !== "undefined" && document.hidden === true && last !== null; } catch { return false; } };
-  const schedule = () => {
-    if (timer !== null) clock.clearTimeout(timer);
-    timer = null;
-    if (stopped) return;
-    period = clock.now() - quiet >= HEAD_POLL_IDLE_AFTER_MS
-      ? Math.min(Math.max(period * 2, base), Math.max(HEAD_POLL_IDLE_MS, base))
-      : base;
-    timer = clock.setTimeout(() => {
-      timer = null;
-      void tick(false);
-    }, period);
-    timer?.unref?.();
-  };
-  const tick = async woken => {
-    if (stopped) return;
-    connect();
-    if (busy) {
-      again = true;
-      return;
-    }
-    if (!woken && hidden()) {
-      schedule();
-      return;
-    }
-    busy = true;
-    try {
-      const s = await readHeadState(root, io, { gitFallback: files === fs });
-      if (stopped) return;
-      if (files === fs) saveHead(root, s, clock.now());
-      const changed = last !== null && s.signature !== last, before = lastSha;
-      last = s.signature;
-      lastSha = s.sha;
-      if (changed) {
-        quiet = clock.now();
-        period = base;
-        const move = Object.freeze({ before, after: s.sha, own: false });
-        for (const fn of [...subs.keys()]) {
-          try {
-            const r = fn?.(move);
-            if (typeof r?.catch === "function") r.catch(() => {});
-          } catch {}
-        }
-        if (pubTo && s.sha && s.sha !== before) {
-          const id = clock.setTimeout(() => {
-            outside.delete(id);
-            if (stopped || announced.has(move.after)) return;
-            remember(move.after);
-            try { pubTo.publish("git.head", { before: move.before, after: move.after, own: false }); } catch {}
-          }, HEAD_OUTSIDE_GRACE_MS);
-          outside.add(id);
-        }
-      }
-    } catch {
-      schedule();
-      return;
-    } finally {
-      busy = false;
-    }
-    if (again && !stopped) {
-      again = false;
-      void tick(true);
-      return;
-    }
-    schedule();
-  };
-  const wake = () => {
-    if (stopped) return;
-    quiet = clock.now();
-    period = base;
-    void tick(true);
-  };
-  const listening = typeof document !== "undefined" && typeof document.addEventListener === "function";
-  const visible = () => { if (!document.hidden) wake(); };
-  if (listening) document.addEventListener("visibilitychange", visible);
-  if (files === fs && typeof fs.watch === "function") {
-    void resolveGitDirs(root, io).then(dirs => {
-      if (!dirs || stopped) return;
-      const trigger = () => {
-        if (stopped || fsDeb !== null) return;
-        fsDeb = clock.setTimeout(() => {
-          fsDeb = null;
-          wake();
-        }, 250);
-        fsDeb?.unref?.();
-      };
-      for (const wp of new Set([dirs.dir, paths.join(dirs.commonDir, "refs", "heads")])) {
-        try {
-          const w = fs.watch(wp, { persistent: false }, trigger);
-          w.on?.("error", () => {});
-          detachers.push(() => { try { w.close(); } catch {} });
-        } catch {}
-      }
-    }).catch(() => {});
-  }
-  void tick(true);
-  return {
-    attach({ app = null, bus = null } = {}) {
-      if (stopped) return;
-      if (bus) channels.add(bus);
-      if (app && !apps.has(app)) {
-        apps.add(app);
-        if (typeof app.workspace?.on === "function") {
-          const ref = app.workspace.on("orbit-sync:pulled", wake);
-          detachers.push(() => app.workspace.offref?.(ref));
-        }
-      }
-      connect();
-    },
-    subscribe(listener, wanted) {
-      subs.set(listener, wanted);
-      recalc();
-      if (!busy) schedule();
-      let done = false;
-      return () => {
-        if (done) return;
-        done = true;
-        subs.delete(listener);
-        if (subs.size) {
-          recalc();
-          if (!busy) schedule();
-          return;
-        }
-        stopped = true;
-        if (timer !== null) clock.clearTimeout(timer);
-        if (fsDeb !== null) clock.clearTimeout(fsDeb);
-        timer = fsDeb = null;
-        for (const id of outside) clock.clearTimeout(id);
-        outside.clear();
-        for (const d of detachers.splice(0)) try { d(); } catch {}
-        onStop?.();
-        if (listening) document.removeEventListener("visibilitychange", visible);
-      };
-    },
-  };
-}
-
-function getGitClient(appOrCwd, options = {}) {
-  const isApp = appOrCwd && typeof appOrCwd === "object" && appOrCwd.vault;
-  const repoDir = isApp ? appOrCwd.vault.adapter?.getBasePath?.() || "" : String(appOrCwd || "");
-  if (!repoDir) throw new Error("getGitClient requires a vault app or repository directory.");
-  const shared = isApp ? __orbitUse("orbit-core/runtime/shared.js").getShared(appOrCwd) : null;
-  const pool = shared ? shared.gitClients : (globalThis[Symbol.for("orbit.gitClients.v1")] ||= new Map());
-  const key = paths.resolve(repoDir);
-  let client = pool.get(key);
-  if (client && !client._history.disposed) return client;
-  const h = new GitHistory({ root: key, ...options });
-  client = {
-    _history: h, readHead: () => readHeadOid(key), readBlob: s => h.readBlob(s), readBlobs: s => h.readBlobs(s),
-    diffTree: (f, t, o) => h.diffTree(f, t, o), logFile: (p, o) => h.fileLog(p, o?.limit), config: ks => readGitConfig(key, ks),
-    watchHead: (l, o = {}) => watchHead({ root: key, onChange: l, app: isApp ? appOrCwd : null, ...o }),
-    dispose() { if (pool.get(key) === client) pool.delete(key); h.dispose(); },
-  };
-  pool.set(key, client);
-  return client;
-}
-
-module.exports = {
-  GIT_RESULT_CACHE_MAX_BYTES, GIT_RESULT_ENTRY_MAX_BYTES, HEAD_POLL_ACTIVE_MS, HEAD_POLL_IDLE_MS, HEAD_POLL_IDLE_AFTER_MS,
-  HEAD_OUTSIDE_GRACE_MS, HEAD_SIGNATURE_MAX_AGE_MS, GIT_BINARY_MEMO_MS, GitHistory, createGitResultCache, gitBinary,
-  resolveGitShim, gitEnv, trustedGit, useGitLogger, watchHead, headSignature, readHeadOid, readGitConfig, getGitClient,
-  MOVES_INDEX_VERSION, createMovesIndex, trackMoves, movesOf, parseRawLog, STORE_EXCLUDES,
-};
-
-},
-"orbit-core/runtime/shared.js": (module, exports) => {
-"use strict";
-
-const ORBIT_SHARED_KEY = Symbol.for("orbit.shared.v1");
-const RESERVED_SLOTS = new Set(["slots", "owners", "__proto__", "constructor", "prototype"]);
-
-const dropSlot = (shared, slot, owner) => {
-  if (shared.slots.get(slot)?.owner !== owner) return;
-  shared.slots.delete(slot);
-  if (!RESERVED_SLOTS.has(slot)) delete shared[slot];
-};
-
-function getShared(app) {
-  const host = app && typeof app === "object" ? app : globalThis;
-  const existing = host[ORBIT_SHARED_KEY];
-  if (existing && existing.slots instanceof Map) return existing;
-  const registry = {
-    layout: null, accountStates: new Set(), router: null, sidebarGuards: null, flash: null,
-    gitClients: new Map(), kitRuntime: Object.create(null), slots: new Map(), owners: new Map(),
-  };
-  try { Object.defineProperty(host, ORBIT_SHARED_KEY, { value: registry, configurable: true, enumerable: false, writable: false }); }
-  catch { host[ORBIT_SHARED_KEY] = registry; }
-  return registry;
-}
-
-function registerShared(app, slot, value, owner = null) {
-  const shared = getShared(app), token = owner || Symbol(String(slot));
-  shared.slots.set(slot, { value, owner: token });
-  if (!RESERVED_SLOTS.has(slot)) shared[slot] = value;
-  let owned = shared.owners.get(token);
-  if (!owned) shared.owners.set(token, (owned = new Set()));
-  owned.add(slot);
-  return () => {
-    dropSlot(shared, slot, token);
-    const held = shared.owners.get(token);
-    if (held) { held.delete(slot); if (!held.size) shared.owners.delete(token); }
-  };
-}
-
-function releaseSharedOwner(app, owner) {
-  if (!owner) return;
-  const shared = getShared(app), held = shared.owners.get(owner);
-  if (held) {
-    for (const slot of held) dropSlot(shared, slot, owner);
-    shared.owners.delete(owner);
-  }
-  shared.router?.releaseOwner?.(owner);
-}
-
-module.exports = { ORBIT_SHARED_KEY, getShared, registerShared, releaseSharedOwner };
-
-},
-"orbit-core/node/git-binary.js": (module, exports) => {
-"use strict";
-
-const fs = require("node:fs");
-const paths = require("node:path");
-
-const INHERITED_GIT_ENV = Object.freeze(["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE"]);
-const POSIX_PREFIXES = [
-  "/usr/bin/", "/usr/local/bin/", "/bin/", "/opt/homebrew/bin/", "/opt/homebrew/cellar/git/",
-  "/usr/local/cellar/git/", "/opt/local/bin/", "/library/developer/commandlinetools/",
-  "/applications/xcode.app/", "/run/current-system/sw/bin/", "/nix/store/", "/home/linuxbrew/.linuxbrew/",
-];
-const WIN_PREFIXES = [
-  /^[a-z]:\/program files(?: \(x86\))?\/git\//i,
-  /^[a-z]:\/programdata\/chocolatey\/bin\//i,
-  /^[a-z]:\/windows\/system32\//i,
-];
-const GIT_BINARY_MEMO_MS = 60000;
-const GIT_SHIM_PATH = "/usr/bin/git";
-const DARWIN_DEV_DIRS = Object.freeze(["/Applications/Xcode.app/Contents/Developer", "/Library/Developer/CommandLineTools"]);
-const GIT_SHIM_KEY = Symbol.for("orbit.gitHistory.gitShim.v1");
-const gitBinaryMemo = new WeakMap();
-
-function gitEnv() {
-  const env = { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1", LANG: "C" };
-  for (const name of INHERITED_GIT_ENV) delete env[name];
-  return env;
-}
-
-function inside(folder, target) {
-  const rel = paths.relative(paths.resolve(folder).toLowerCase(), paths.resolve(target).toLowerCase());
-  return !rel || (rel !== ".." && !rel.startsWith(`..${paths.sep}`) && !paths.isAbsolute(rel));
-}
-
-function isStandardGitLocation(target) {
-  const norm = String(target || "").replace(/\\/g, "/");
-  if (/^(?:\/\/|\\\\\?\\UNC\/)/i.test(norm) || /(?:^|\/)\.\.(?:$|\/)/.test(norm)) return false;
-  if (/^[a-z]:\//i.test(norm)) return WIN_PREFIXES.some(re => re.test(norm));
-  if (!norm.startsWith("/")) return false;
-  const lower = norm.toLowerCase();
-  return POSIX_PREFIXES.some(p => lower.startsWith(p));
-}
-
-function trustedGit(value, app) {
-  if (typeof value !== "string" || !value.trim() || /[\0\r\n]/.test(value)) return null;
-  const cand = value.trim();
-  if (/^(?:\\\\|\/\/)/.test(cand) || /^\\\\\?\\UNC\\/i.test(cand)) return null;
-  if (!/^git(?:\.exe)?$/i.test(cand.split(/[\\/]/).at(-1))) return null;
-  if (/^git(?:\.exe)?$/i.test(cand)) return cand;
-  if (!(paths.posix.isAbsolute(cand) || paths.win32.isAbsolute(cand)) || !isStandardGitLocation(cand)) return null;
-  let resolved = null;
-  try {
-    if (fs.existsSync(cand)) {
-      resolved = fs.realpathSync(cand);
-      if (!isStandardGitLocation(resolved)) return null;
-    }
-  } catch { return null; }
-  try {
-    const base = app?.vault?.adapter?.getBasePath?.();
-    if (typeof base === "string" && base) {
-      const real = e => { try { return fs.realpathSync(e); } catch { return e; } };
-      const targets = resolved ? [cand, resolved] : [cand];
-      if (targets.some(t => [base, real(base)].some(f => inside(f, t)))) return null;
-    }
-  } catch { return null; }
-  return cand;
-}
-
-const executable = (files, file) => { try { files.accessSync(file, files.constants?.X_OK ?? 1); return true; } catch { return false; } };
-
-function resolveGitShim(value, { platform = process.platform, env = process.env, files = fs, memo = (globalThis[GIT_SHIM_KEY] ||= new Map()) } = {}) {
-  if (platform !== "darwin" || (value !== "git" && value !== GIT_SHIM_PATH)) return value;
-  const once = (k, fn) => {
-    if (!memo.has(k)) { let f = null; try { f = fn(); } catch {} memo.set(k, f); }
-    return memo.get(k);
-  };
-  const pathHit = () => {
-    for (const f of String(env.PATH || "").split(":")) {
-      if (f && paths.posix.isAbsolute(f) && executable(files, paths.posix.join(f, "git"))) return paths.posix.join(f, "git");
-    }
-    return null;
-  };
-  const devHit = () => {
-    let dirs = typeof env.DEVELOPER_DIR === "string" && env.DEVELOPER_DIR ? [env.DEVELOPER_DIR] : null;
-    if (!dirs) try { dirs = [files.readlinkSync("/var/db/xcode_select_link")]; } catch { dirs = DARWIN_DEV_DIRS; }
-    for (const d of dirs) {
-      const c = paths.posix.join(d, "usr", "bin", "git");
-      if (isStandardGitLocation(c) && executable(files, c)) return c;
-    }
-    return null;
-  };
-  const shim = value === GIT_SHIM_PATH || once("path", pathHit) === GIT_SHIM_PATH;
-  return (shim && once("developer", devHit)) || value;
-}
-
-async function gitBinary(app, { now = Date.now, resolve = resolveGitShim } = {}) {
-  const key = app && typeof app === "object" ? app : null;
-  const cached = key ? gitBinaryMemo.get(key) : null;
-  if (cached && now() - cached.at <= GIT_BINARY_MEMO_MS) return cached.value;
-  const value = (async () => {
-    try {
-      let v = null;
-      try { v = app?.loadLocalStorage?.("obsidian-git:gitPath"); } catch {}
-      if (typeof v !== "string" || !v.trim()) {
-        const dir = app?.vault?.configDir, adapter = app?.vault?.adapter;
-        if (typeof dir === "string" && dir && typeof adapter?.read === "function") {
-          try { v = JSON.parse(await adapter.read(`${dir}/plugins/obsidian-git/data.json`))?.gitPath; } catch {}
-        }
-      }
-      return resolve((typeof v === "string" && v.trim() && trustedGit(v, app)) || "git");
-    } catch { return "git"; }
-  })();
-  if (key) gitBinaryMemo.set(key, { value, at: now() });
-  return value;
-}
-
-module.exports = { GIT_BINARY_MEMO_MS, INHERITED_GIT_ENV, gitBinary, gitEnv, isStandardGitLocation, resolveGitShim, trustedGit };
-
-},
 "orbit-core/ui/diff.js": (module, exports) => {
 "use strict";
 
@@ -25158,12 +24618,6 @@ module.exports = { TRAILER, SESSION_IDLE_MS, HOLD_MS, STALE_MS, GROUP_GAP_MS, PR
 "use strict";
 
 module.exports = __orbitUse("orbit-core/collab/editing.js");
-
-},
-"orbit-collab-core/git-history.js": (module, exports) => {
-"use strict";
-
-module.exports = __orbitUse("orbit-core/node/git-history.js");
 
 },
 "orbit-collab-core/access.js": (module, exports) => {
@@ -30343,8 +29797,8 @@ const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 
 const HISTORY_ROOT_OF = () => place("history"), PACK_ROOT_OF = () => place("historyPacks");
 const baseName = file => file.slice(file.lastIndexOf("/") + 1);
-let _uStore = null;
-const mtimeOf = info => (_uStore ||= __orbitUse("orbit-core/storage/unified-store.js")).statMtimeMs(info);
+let _vp = null;
+const mtimeOf = info => (_vp ||= __orbitUse("orbit-core/storage/vault-paths.js")).statMtimeMs(info);
 let _docAst = null;
 const cmpTime = (a, b) => (_docAst ||= __orbitUse("orbit-core/markdown/doc-ast.js")).compareIsoTime(a, b);
 
@@ -31058,195 +30512,6 @@ function canvasData(records, { title = "Orbit tasks", actor = "" } = {}) {
 module.exports = { canvasData, MAX_CANVAS_ITEMS };
 
 },
-"orbit-core/storage/view-snapshot.js": (module, exports) => {
-"use strict";
-
-const { windowTiming } = __orbitUse("orbit-core/runtime/frame.js");
-const { windowOf } = __orbitUse("orbit-core/runtime/visibility.js");
-let _uStore = null;
-const atomicWriteFile = (adapter, filePath, text, opts) => (_uStore ||= __orbitUse("orbit-core/storage/unified-store.js")).atomicWriteFile(adapter, filePath, text, opts);
-
-const VIEW_SNAPSHOT_MAX_BYTES = 262144, FILE_SNAPSHOT_MAX_BYTES = 4194304, SNAPSHOT_IDLE_TIMEOUT_MS = 2000;
-const SNAPSHOT_FORMAT = 1, VIEW_SNAPSHOT_KEY_PREFIX = "orbit-view-snapshot", FILE_SNAPSHOT_FOLDER = "snapshots";
-const SAFE_FILE_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]*$/, SNAP_KEY = Symbol.for("orbit.viewSnapshot.v1");
-const storeHost = (globalThis[SNAP_KEY] ||= { byApp: new WeakMap(), detached: new Map() });
-const encoder = typeof TextEncoder === "function" ? new TextEncoder() : null;
-
-function storedRecord(app, id) {
-  let records = app && typeof app === "object" ? storeHost.byApp.get(app) : storeHost.detached;
-  if (!records) storeHost.byApp.set(app, (records = new Map()));
-  let rec = records.get(id);
-  if (!rec) records.set(id, (rec = { knownSig: undefined, chain: Promise.resolve() }));
-  return rec;
-}
-function reportSnapshot(app, level, event, data, failure) {
-  if (!app || typeof app !== "object") return;
-  try {
-    const { sinkOf, errorFields } = __orbitUse("orbit-core/runtime/diagnostics.js");
-    sinkOf(app).push({ plugin: data?.plugin || "orbit", level, event, data: level === "error" ? { ...data, error: errorFields(failure) } : data });
-  } catch {}
-}
-function utf8Bytes(text) {
-  if (typeof Buffer !== "undefined" && typeof Buffer.byteLength === "function") return Buffer.byteLength(text, "utf8");
-  return encoder ? encoder.encode(text).length : text.length * 3;
-}
-function signatureOf(text) {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193) >>> 0;
-  return `${text.length}:${h.toString(16).padStart(8, "0")}`;
-}
-function versionText(v) {
-  if (v === undefined || v === null || v === "") throw new TypeError("A snapshot needs the version of its model.");
-  return String(v);
-}
-function readEnvelope(env, version, account, device) {
-  if (!env || typeof env !== "object" || env.v !== SNAPSHOT_FORMAT || String(env.version) !== version) return null;
-  if ((typeof env.account === "string" ? env.account : "") !== account) return null;
-  if (device !== undefined && env.device !== device) return null;
-  return Number.isFinite(env.at) && Object.prototype.hasOwnProperty.call(env, "model") ? env : null;
-}
-
-function snapshotWriter(app, { maxBytes, describe, store, stored }) {
-  const timing = windowTiming(windowOf(app));
-  const state = { pending: false, model: undefined, at: 0, cancelIdle: null, disposed: false, warnedTooLarge: false };
-  function flushPending() {
-    state.cancelIdle?.();
-    state.cancelIdle = null;
-    if (!state.pending) return null;
-    const model = state.model, at = state.at;
-    state.pending = false;
-    state.model = undefined;
-    let modelText = null;
-    try { const s = JSON.stringify(model); modelText = typeof s === "string" ? s : null; }
-    catch (error) { reportSnapshot(app, "error", "snapshot.serialize-failed", describe(), error); return null; }
-    if (modelText === null) return null;
-    const sig = signatureOf(modelText);
-    if (sig === stored.knownSig) return null;
-    const info = describe(), devField = info.device === undefined ? "" : `,"device":${JSON.stringify(info.device)}`;
-    const text = `{"v":${SNAPSHOT_FORMAT},"version":${JSON.stringify(info.version)},"account":${JSON.stringify(info.account)}${devField},"at":${JSON.stringify(at)},"sig":${JSON.stringify(sig)},"model":${modelText}}`;
-    const bytes = utf8Bytes(text);
-    if (bytes > maxBytes) {
-      if (!state.warnedTooLarge) reportSnapshot(app, "warn", "snapshot.too-large", { ...info, bytes, maxBytes });
-      state.warnedTooLarge = true;
-      return null;
-    }
-    const previousSig = stored.knownSig;
-    stored.knownSig = sig;
-    return store({ model, at, sig, text, previousSig });
-  }
-  return {
-    state, flushPending,
-    write(model) {
-      if (state.disposed) return;
-      if (model === undefined) throw new TypeError("A snapshot model must be JSON data.");
-      state.pending = true;
-      state.model = model;
-      state.at = timing.wallNow();
-      if (!state.cancelIdle) state.cancelIdle = timing.whenIdle(flushPending, SNAPSHOT_IDLE_TIMEOUT_MS);
-    },
-    pendingSnapshot: () => (state.pending ? { model: state.model, at: state.at } : null),
-    dropPending() { state.cancelIdle?.(); state.cancelIdle = null; state.pending = false; state.model = undefined; },
-  };
-}
-
-function viewSnapshot(app, { plugin, view, account = "", version, maxBytes = VIEW_SNAPSHOT_MAX_BYTES } = {}) {
-  if (typeof plugin !== "string" || !plugin) throw new TypeError("viewSnapshot needs the plugin id.");
-  if (typeof view !== "string" || !view) throw new TypeError("viewSnapshot needs the view name.");
-  const versionKey = versionText(version), accountKey = typeof account === "string" ? account : "";
-  const limit = Number.isFinite(maxBytes) && maxBytes > 0 ? maxBytes : VIEW_SNAPSHOT_MAX_BYTES;
-  const key = [VIEW_SNAPSHOT_KEY_PREFIX, plugin, view, ...(accountKey ? [accountKey] : [])].map(encodeURIComponent).join(":");
-  const describe = () => ({ plugin, view, version: versionKey, account: accountKey }), stored = storedRecord(app, `view:${key}`);
-  const writer = snapshotWriter(app, {
-    maxBytes: limit, describe, stored,
-    store({ model, at, sig, previousSig }) {
-      try {
-        if (typeof app?.saveLocalStorage !== "function") throw new Error("Local storage is unavailable.");
-        app.saveLocalStorage(key, { v: SNAPSHOT_FORMAT, version: versionKey, account: accountKey, at, sig, model });
-      } catch (error) { stored.knownSig = previousSig; reportSnapshot(app, "error", "snapshot.write-failed", describe(), error); }
-      return null;
-    },
-  });
-  return {
-    key,
-    read() {
-      const pending = writer.pendingSnapshot();
-      if (pending) return pending;
-      let env = null;
-      try { env = typeof app?.loadLocalStorage === "function" ? app.loadLocalStorage(key) : null; } catch { return null; }
-      const valid = readEnvelope(env, versionKey, accountKey);
-      if (!valid) return null;
-      stored.knownSig = typeof valid.sig === "string" ? valid.sig : undefined;
-      return { model: valid.model, at: valid.at };
-    },
-    write: model => writer.write(model),
-    clear() {
-      writer.dropPending();
-      stored.knownSig = null;
-      try { app?.saveLocalStorage?.(key, null); } catch (error) { reportSnapshot(app, "error", "snapshot.clear-failed", describe(), error); }
-    },
-    flush: () => writer.flushPending(),
-    dispose() { if (!writer.state.disposed) { writer.flushPending(); writer.state.disposed = true; } },
-  };
-}
-
-function fileSnapshot(app, { plugin, name, version, account = "", device, maxBytes = FILE_SNAPSHOT_MAX_BYTES } = {}) {
-  if (typeof plugin !== "string" || !SAFE_FILE_SEGMENT.test(plugin)) throw new TypeError("fileSnapshot needs the plugin id.");
-  if (typeof name !== "string" || !SAFE_FILE_SEGMENT.test(name)) throw new TypeError("fileSnapshot needs a file name of letters, digits, dots, dashes or underscores.");
-  if (typeof device !== "string" || !SAFE_FILE_SEGMENT.test(device)) throw new TypeError("fileSnapshot needs this device's id, of letters, digits, dots, dashes or underscores.");
-  const versionKey = versionText(version), accountKey = typeof account === "string" ? account : "";
-  const limit = Number.isFinite(maxBytes) && maxBytes > 0 ? maxBytes : FILE_SNAPSHOT_MAX_BYTES;
-  const configDir = typeof app?.vault?.configDir === "string" && app.vault.configDir ? app.vault.configDir : ".obsidian";
-  const path = `${configDir}/plugins/${plugin}/${FILE_SNAPSHOT_FOLDER}/${name}.${device}.json`;
-  const adapter = () => app?.vault?.adapter || null, describe = () => ({ plugin, name, version: versionKey, account: accountKey, device });
-  const stored = storedRecord(app, `file:${path}`);
-  const queue = step => (stored.chain = stored.chain.then(step).catch(error => reportSnapshot(app, "error", "snapshot.write-failed", describe(), error)));
-  const writer = snapshotWriter(app, {
-    maxBytes: limit, describe, stored,
-    store({ text }) {
-      return queue(async () => {
-        try {
-          const files = adapter();
-          if (!files || typeof files.write !== "function") throw new Error("The vault adapter cannot write files.");
-          await atomicWriteFile(files, path, text, { allowHiddenRoots: [configDir] });
-        } catch (error) { stored.knownSig = undefined; throw error; }
-      });
-    },
-  });
-  return {
-    path,
-    async read() {
-      const pending = writer.pendingSnapshot();
-      if (pending) return pending;
-      await stored.chain;
-      const files = adapter();
-      if (!files || typeof files.read !== "function") return null;
-      let env = null;
-      try {
-        if (typeof files.exists === "function" && !(await files.exists(path))) { if (!writer.state.pending) stored.knownSig = null; return null; }
-        env = JSON.parse(await files.read(path));
-      } catch { return null; }
-      const valid = readEnvelope(env, versionKey, accountKey, device);
-      if (!valid) return null;
-      if (!writer.state.pending) stored.knownSig = typeof valid.sig === "string" ? valid.sig : undefined;
-      return { model: valid.model, at: valid.at };
-    },
-    write: model => writer.write(model),
-    clear() {
-      writer.dropPending();
-      stored.knownSig = null;
-      return queue(async () => {
-        const files = adapter();
-        if (files?.remove && (typeof files.exists !== "function" || await files.exists(path))) await files.remove(path);
-      });
-    },
-    flush() { writer.flushPending(); return stored.chain; },
-    dispose() { if (!writer.state.disposed) { writer.flushPending(); writer.state.disposed = true; } return stored.chain; },
-  };
-}
-
-module.exports = { VIEW_SNAPSHOT_MAX_BYTES, FILE_SNAPSHOT_MAX_BYTES, SNAPSHOT_IDLE_TIMEOUT_MS, SNAPSHOT_FORMAT, VIEW_SNAPSHOT_KEY_PREFIX, FILE_SNAPSHOT_FOLDER, viewSnapshot, fileSnapshot };
-
-},
 "orbit-collab-core/diagnostics.js": (module, exports) => {
 "use strict";
 
@@ -31261,700 +30526,6 @@ module.exports = {
   ...core,
   diagnosticsFile,
 };
-
-},
-"orbit-collab-core/document-lifecycle.js": (module, exports) => {
-"use strict";
-const { stableId, archivedPath, hiddenPath, safePath } = __orbitUse("orbit-collab-core/markdown.js");
-const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
-const { place, recordAt, currentLayout, monthFolder, inStore } = __orbitUse("orbit-collab-core/store-layout.js");
-const { movesOf } = __orbitUse("orbit-collab-core/git-history.js");
-
-const SCHEMA = 1, KEYS = ["schema", "id", "event", "path", "to", "documentId", "at", "by", "commit"];
-const RECORDED = Object.freeze(["deleted", "restored", "moved"]);
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
-const MAX_STEPS = 64, RECORD_BYTES = 8192, READ_BATCH = 32;
-const EVENT_CODES = Object.freeze(["created", "moved", "archived", "deleted", "restored"]);
-const EVENT_INFERRED = 1;
-const TRACKED_MEMO_MS = 600000;
-const DOCUMENT_ID_READ_MAX_BYTES = 65536;
-const RECORDS_SINCE = Date.parse("2026-10-28T00:00:00.000Z");
-const page = path => typeof path === "string" && /\.md$/i.test(path) && !hiddenPath(path) && !inStore(path);
-const nfc = path => (typeof path === "string" ? path.normalize("NFC") : path);
-
-const recordId = (commit, event, path) => stableId(JSON.stringify([commit, event, path]));
-function recordText(record) { return `${JSON.stringify(Object.fromEntries(KEYS.map(key => [key, record[key]])), null, 2)}\n`; }
-function validRecord(value, name = "") {
-  const fail = reason => { throw new Error(reason); };
-  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).sort().join(",") !== [...KEYS].sort().join(",")) fail("unexpected keys");
-  if (value.schema !== SCHEMA) fail("unknown schema");
-  if (!RECORDED.includes(value.event)) fail("unknown event");
-  if (!safePath(value.path) || !/\.md$/i.test(value.path)) fail("invalid path");
-  if (value.event === "moved" ? !safePath(value.to) || value.to === value.path : value.to !== "") fail("invalid target");
-  if (value.documentId !== "" && !UUID.test(value.documentId)) fail("invalid document ID");
-  if (typeof value.at !== "string" || !ISO.test(value.at) || !Number.isFinite(Date.parse(value.at))) fail("invalid time");
-  if (value.by !== "" && !validLogin(value.by)) fail("invalid login");
-  if (!SHA.test(value.commit || "")) fail("invalid commit");
-  if (value.id !== recordId(value.commit, value.event, value.path)) fail("ID does not match the fact");
-  if (name && name !== `${value.id}.json`) fail("file name does not match the ID");
-  return value;
-}
-function documentIdOf(text) {
-  const front = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(String(text || ""));
-  const match = front && /^orbit_document_id:[ \t]*["']?([0-9a-f-]{36})["']?[ \t]*$/m.exec(front[1]);
-  return match && UUID.test(match[1]) ? match[1] : "";
-}
-function eventsOf(commits, moves, { before = new Map(), archived = path => archivedPath(path) } = {}) {
-  const events = [], last = new Map(before), index = new Map(commits.map((commit, at) => [commit.sha, at]));
-  const pending = new Map(), arriving = new Map();
-  for (const move of moves) if (move.inferred) {
-    pending.set(move.from, [...(pending.get(move.from) || []), index.get(move.sha) ?? -1]);
-    arriving.set(`${move.sha}\0${move.to}`, move);
-  }
-  const push = (commit, event, path, extra = {}) => {
-    const item = { event, path, to: "", at: commit.at, by: commit.login || "", commit: commit.sha, ...extra };
-    events.push(item); last.set(path, item);
-    return item;
-  };
-  commits.forEach((commit, position) => {
-    for (const change of commit.changes) {
-      if (change.status === "R") {
-        if (!page(change.oldPath) && !page(change.path)) continue;
-        push(commit, archived(change.path) && !archived(change.oldPath) ? "archived" : "moved", change.oldPath, { to: change.path, blob: change.oldBlob });
-        if (!last.has(change.path) || ["deleted", "moved", "archived"].includes(last.get(change.path).event)) last.set(change.path, { event: "arrived" });
-      } else if (change.status === "D") {
-        if (!page(change.oldPath)) continue;
-        const later = (pending.get(change.oldPath) || []).findIndex(at => at >= position);
-        if (later >= 0) { pending.get(change.oldPath).splice(later, 1); continue; }
-        push(commit, "deleted", change.oldPath, { blob: change.oldBlob });
-      } else if (change.status === "A") {
-        const move = arriving.get(`${commit.sha}\0${change.path}`);
-        if (move && page(move.from)) { push(commit, archived(change.path) && !archived(move.from) ? "archived" : "moved", move.from, { to: change.path, blob: change.newBlob, inferred: true }); continue; }
-        if (!page(change.path)) continue;
-        push(commit, last.get(change.path)?.event === "deleted" ? "restored" : "created", change.path, { blob: change.newBlob });
-      }
-    }
-  });
-  return { events, last };
-}
-
-class DocumentLifecycle {
-  constructor({ app, moves = null, tracked = () => true, documents = () => new Map(), canWrite = () => false, ensureFolder = null, onChange = () => {}, onNotice = () => {} } = {}) {
-    Object.assign(this, { app, moves, tracked, documentsOf: documents, canWrite, ensureFolder, onChange, onNotice });
-    this.events = []; this.last = new Map(); this.byPath = new Map(); this.arrivals = new Map(); this.gitRead = false; this.seq = 0;
-    this.records = new Map(); this.files = new Map(); this.problems = new Map(); this.written = new Set();
-    this.upstream = null; this.git = null; this.blobIds = new Map();
-    this.signature = ""; this.cache = null; this.disposed = false; this.started = false;
-    this.deletions = []; this.factCount = 0; this.trackedMemo = new Map();
-    this.unwatch = moves?.watch?.({
-      key: "lifecycle",
-      ingest: (commits, info) => this.ingest(commits, info),
-      snapshot: encoder => this.indexPart(encoder),
-      restore: (part, decoder) => this.restorePart(part, decoder),
-    }) || null;
-  }
-  async start() {
-    if (this.started || this.disposed) return;
-    this.started = true;
-    const vault = this.app?.vault;
-    if (typeof vault?.on === "function") {
-      const touched = (name, path, old, folder) => {
-        if (this.disposed) return;
-        if (folder || [path, old].includes(place("scope"))) this.trackedMemo.clear();
-        if ([path, old].some(item => typeof item === "string" && item.startsWith(`${place("documents")}/`))) { this.scheduleRecords(); return; }
-        if (name !== "modify" && [path, old].some(page)) this.scheduleChange();
-      };
-      this.refs = ["create", "delete", "rename", "modify"].map(name => vault.on(name, (file, old) => touched(name, file?.path, name === "rename" ? old : null, Array.isArray(file?.children))));
-    }
-    if (typeof this.app?.workspace?.on === "function") this.scopeRef = this.app.workspace.on("orbit-reviews:changed", () => this.trackedMemo.clear());
-    await this.loadRecords();
-    void this.persist();
-  }
-  scheduleChange() {
-    clearTimeout(this.changeTimer);
-    this.changeTimer = setTimeout(() => { this.cache = null; this.changed(); }, 500);
-  }
-  retry() { if (this.blocked && !this.writing) void this.persist(); }
-  layoutSwitched() { this.records.clear(); this.files.clear(); this.problems.clear(); this.written.clear(); this.scheduleRecords(0); }
-  exists(path) {
-    try {
-      const vault = this.app?.vault;
-      if (typeof path !== "string" || !path) return false;
-      return Boolean(vault?.getAbstractFileByPath?.(path) || vault?.getAbstractFileByPath?.(path.normalize("NFC")) || vault?.getAbstractFileByPath?.(path.normalize("NFD")));
-    } catch { return false; }
-  }
-  isArchived(path) { return archivedPath(path, this.app); }
-
-  ingest(commits, { full = false, head = null, git = null, moves = null } = {}) {
-    if (this.disposed) return;
-    if (git) this.git = git;
-    const rebuild = full || !this.gitRead;
-    if (full) { this.events = []; this.last = new Map(); this.seq = 0; }
-    const { events, last } = eventsOf(commits, Array.isArray(moves) ? moves : movesOf(commits), { before: this.last, archived: path => this.isArchived(path) });
-    for (const event of events) { event.seq = ++this.seq; this.events.push(event); }
-    this.last = last; this.gitRead = true; this.head = head;
-    if (rebuild) this.reindex(); else this.indexEvents(events);
-    void this.afterIngest();
-  }
-  reindex() {
-    this.byPath = new Map(); this.arrivals = new Map(); this.deletions = []; this.factCount = 0;
-    this.indexEvents(this.gitRead ? this.events : this.recordEvents());
-  }
-  indexEvents(events) {
-    for (const event of events) {
-      const key = nfc(event.path), own = this.byPath.get(key);
-      if (own) own.push(event); else this.byPath.set(key, [event]);
-      if (event.to) { const target = nfc(event.to), into = this.arrivals.get(target); if (into) into.push(event); else this.arrivals.set(target, [event]); }
-      if (event.event !== "created") this.factCount++;
-      if (event.event === "deleted") this.deletions.push(event);
-    }
-    this.cache = null;
-  }
-  async afterIngest() {
-    try {
-      const git = this.git;
-      if (!git) return;
-      this.upstream = typeof git.upstream === "function" ? await git.upstream() : null;
-      if (await this.readDocumentIds()) this.moves?.saveIndex?.();
-    } catch {}
-    this.changed();
-    void this.persist();
-  }
-  isTracked(path) {
-    const now = Date.now(), memo = this.trackedMemo.get(path);
-    if (memo && now - memo.at < TRACKED_MEMO_MS) return memo.value;
-    let value = false;
-    try { value = Boolean(this.tracked(path)); } catch { value = false; }
-    this.trackedMemo.set(path, { value, at: now });
-    return value;
-  }
-  async readDocumentIds() {
-    const wanted = [...new Set(this.deletions.filter(event => SHA.test(event.blob || "") && !this.blobIds.has(event.blob) && this.isTracked(event.path)).map(event => event.blob))];
-    for (let at = 0; at < wanted.length && !this.disposed; at += 200) {
-      const results = await this.git.blobs(wanted.slice(at, at + 200), { maxBytes: DOCUMENT_ID_READ_MAX_BYTES });
-      for (const blob of wanted.slice(at, at + 200)) this.blobIds.set(blob, documentIdOf(results.get(blob)?.text || ""));
-    }
-    if (wanted.length) this.cache = null;
-    return wanted.length;
-  }
-  indexPart(encoder) {
-    if (!this.gitRead) return null;
-    const position = new Map(this.events.map((event, index) => [event, index]));
-    return {
-      events: this.events.map(event => [encoder.commit({ sha: event.commit, login: event.by, email: "", at: event.at }), EVENT_CODES.indexOf(event.event), encoder.path(event.path),
-        event.to ? encoder.path(event.to) : -1, event.event === "deleted" && SHA.test(event.blob || "") ? event.blob : "", event.inferred ? EVENT_INFERRED : 0]),
-      last: [...this.last].map(([path, event]) => [encoder.path(path), position.has(event) ? position.get(event) : -1]),
-      blobs: [...this.blobIds],
-    };
-  }
-  restorePart(part, decoder) {
-    if (!part || typeof part !== "object" || !Array.isArray(part.events) || !Array.isArray(part.last) || !Array.isArray(part.blobs)) return null;
-    const invalid = () => { throw new TypeError("Invalid document lifecycle state in the moves index."); };
-    const events = part.events.map((row, index) => {
-      if (!Array.isArray(row) || row.length !== 6 || !EVENT_CODES[row[1]] || typeof row[4] !== "string" || (row[4] && !SHA.test(row[4])) || !Number.isInteger(row[5])) invalid();
-      const commit = decoder.commit(row[0]);
-      const event = { event: EVENT_CODES[row[1]], path: decoder.path(row[2]), to: row[3] === -1 ? "" : decoder.path(row[3]), at: commit.at, by: commit.login || "", commit: commit.sha, seq: index + 1 };
-      if (row[4]) event.blob = row[4];
-      if (row[5] & EVENT_INFERRED) event.inferred = true;
-      return event;
-    });
-    const last = new Map(part.last.map(row => {
-      if (!Array.isArray(row) || row.length !== 2 || !Number.isInteger(row[1]) || row[1] < -1 || row[1] >= events.length) invalid();
-      return [decoder.path(row[0]), row[1] === -1 ? { event: "arrived" } : events[row[1]]];
-    }));
-    const blobIds = new Map(part.blobs.map(row => {
-      if (!Array.isArray(row) || row.length !== 2 || !SHA.test(row[0]) || (row[1] !== "" && !UUID.test(row[1]))) invalid();
-      return [row[0], row[1]];
-    }));
-    return () => {
-      if (this.disposed) return;
-      this.events = events; this.last = last; this.seq = events.length; this.blobIds = blobIds; this.gitRead = true;
-      this.reindex();
-    };
-  }
-  documentIdFor(event) { return event.documentId || this.blobIds.get(event.blob) || ""; }
-
-  scheduleRecords(delay = 1500) {
-    if (this.disposed) return;
-    clearTimeout(this.recordTimer);
-    this.recordTimer = setTimeout(() => { void this.loadRecords().then(() => { if (!this.gitRead) { this.reindex(); this.changed(); } }).catch(() => {}); }, delay);
-  }
-  async folderFiles(folder) {
-    const children = this.app?.vault?.getAbstractFileByPath?.(folder)?.children;
-    if (Array.isArray(children)) return children.filter(child => !Array.isArray(child.children)).map(child => ({ path: child.path, size: child.stat?.size }));
-    return (await this.app.vault.adapter.list(folder)).files.map(path => ({ path }));
-  }
-  async loadRecords() {
-    const adapter = this.app?.vault?.adapter, root = place("documents");
-    if (this.disposed || typeof adapter?.list !== "function") return;
-    let folders = [];
-    try {
-      if (!await adapter.exists(root)) { this.records.clear(); this.files.clear(); this.problems.clear(); this.notice(); return; }
-      const top = await adapter.list(root);
-      folders = currentLayout() === 2 ? top.folders.filter(folder => monthFolder(folder.split("/").at(-1))) : [root];
-    } catch { return; }
-    const seen = new Set(), fresh = [];
-    for (const folder of folders) {
-      let files = [];
-      try { files = await this.folderFiles(folder); } catch { continue; }
-      for (const file of files) {
-        if (!/\.json$/.test(file.path.split("/").at(-1))) continue;
-        seen.add(file.path);
-        if (!this.files.has(file.path) && !this.problems.has(file.path)) fresh.push(file);
-      }
-    }
-    const read = async ({ path, size }) => {
-      try {
-        const bytes = Number.isFinite(size) ? size : (await adapter.stat?.(path))?.size;
-        if (bytes > RECORD_BYTES) throw new Error("too large");
-        const text = await adapter.read(path);
-        if (text.length > RECORD_BYTES) throw new Error("too large");
-        const record = validRecord(JSON.parse(text), path.split("/").at(-1));
-        if (currentLayout() === 2 && recordAt("documents", record.id, record.at) !== path) throw new Error("filed under another month");
-        this.files.set(path, record.id); this.records.set(record.id, record); this.written.add(record.id);
-      } catch (error) { this.problems.set(path, error?.message || String(error)); }
-    };
-    for (let at = 0; at < fresh.length && !this.disposed; at += READ_BATCH) await Promise.all(fresh.slice(at, at + READ_BATCH).map(read));
-    for (const path of [...this.files.keys()]) if (!seen.has(path)) { this.records.delete(this.files.get(path)); this.files.delete(path); }
-    for (const path of [...this.problems.keys()]) if (!seen.has(path)) this.problems.delete(path);
-    this.notice();
-  }
-  notice() { try { this.onNotice([...this.problems].map(([path, reason]) => ({ path, reason }))); } catch {} }
-  recordEvents() {
-    const list = [...this.records.values()], moved = new Set(list.filter(record => record.event === "moved").map(record => `${record.commit}\0${record.path}`));
-    return list.filter(record => !(record.event === "deleted" && moved.has(`${record.commit}\0${record.path}`)))
-      .sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id))
-      .map((record, index) => ({ event: record.event === "moved" && this.isArchived(record.to) ? "archived" : record.event, path: record.path, to: record.to, at: Date.parse(record.at),
-        by: record.by, commit: record.commit, documentId: record.documentId, seq: index + 1 }));
-  }
-  pendingCandidates() {
-    if (!this.gitRead || !this.upstream) return [];
-    const out = [];
-    for (const event of this.deletions) {
-      if (!(event.at >= RECORDS_SINCE)) continue;
-      if (SHA.test(event.blob || "") && !this.blobIds.has(event.blob)) continue;
-      const id = recordId(event.commit, "moved", event.path);
-      if (this.written.has(id)) continue;
-      const live = this.liveWithId(this.documentIdFor(event), event.path);
-      if (!live || !this.isTracked(event.path)) continue;
-      out.push({ schema: SCHEMA, id, event: "moved", path: event.path, to: live, documentId: this.documentIdFor(event),
-        at: new Date(event.at).toISOString(), by: validLogin(event.by) ? event.by : "", commit: event.commit });
-    }
-    return out;
-  }
-  async pendingRecords() {
-    const candidates = this.pendingCandidates(), upstream = this.upstream, git = this.git, out = [];
-    for (const record of candidates) {
-      if (this.disposed || !git) break;
-      try { if (await git.isAncestor(record.commit, upstream)) out.push(record); } catch { continue; }
-    }
-    return out;
-  }
-  async persist() {
-    if (this.writing || this.disposed || !this.started) return;
-    this.writing = true; this.blocked = false;
-    try {
-      const adapter = this.app.vault.adapter;
-      for (const record of await this.pendingRecords()) {
-        if (this.disposed) break;
-        if (!this.canWrite()) { this.blocked = true; break; }
-        try { validRecord(record); } catch { this.written.add(record.id); continue; }
-        const path = recordAt("documents", record.id, record.at);
-        if (await adapter.exists(path)) { this.written.add(record.id); continue; }
-        await this.ensureFolder?.(path.slice(0, path.lastIndexOf("/")));
-        if (this.disposed || !this.canWrite()) { this.blocked = true; break; }
-        if (await adapter.exists(path)) { this.written.add(record.id); continue; }
-        await adapter.write(path, recordText(record));
-        this.written.add(record.id); this.records.set(record.id, record); this.files.set(path, record.id);
-      }
-    } catch { this.blocked = true; } finally { this.writing = false; }
-  }
-
-  liveWithId(key, except = "") {
-    if (!key) return "";
-    try {
-      const documents = this.documentsOf();
-      if (this.keyIndex?.source !== documents || this.keyIndex.size !== documents?.size) {
-        const map = new Map();
-        for (const [path, doc] of documents || []) if (doc?.documentKey) map.set(doc.documentKey, map.has(doc.documentKey) ? null : path);
-        this.keyIndex = { source: documents, size: documents?.size, map };
-      }
-      const path = this.keyIndex.map.get(key);
-      return path && path !== except && this.exists(path) && !this.isArchived(path) ? path : "";
-    } catch { return ""; }
-  }
-  latest(path, after = 0) { const list = this.byPath.get(nfc(path)) || []; for (let i = list.length - 1; i >= 0; i--) if (list[i].seq > after) return list[i]; return null; }
-  fate(path) {
-    let current = path, after = 0;
-    const seen = new Set();
-    for (let step = 0; step < MAX_STEPS; step++) {
-      const event = this.latest(current, after);
-      if (!event) return step ? { event: "arrived", path: current } : null;
-      if (event.event !== "moved" || seen.has(event.to)) return event;
-      seen.add(current); current = event.to; after = event.seq;
-      if (this.exists(current)) return { event: "arrived", path: current, via: event };
-    }
-    return null;
-  }
-  result(state, from, path, event = null) {
-    return { state, path, from, at: Number.isFinite(event?.at) ? event.at : null, by: event?.by || null, commit: event?.commit || null };
-  }
-  status(path) {
-    const from = typeof path === "string" ? path : "";
-    try {
-      if (!from || this.disposed) return this.result("unknown", from, from);
-      if (this.exists(from)) return this.result("live", from, from);
-      const lastMove = target => { const into = this.arrivals.get(nfc(target)) || []; return into[into.length - 1] || null; };
-      let resolved = null;
-      try { resolved = this.moves?.resolve?.(from) ?? null; } catch { resolved = null; }
-      if (resolved && resolved !== from) {
-        let info = null;
-        try { const step = this.moves.history?.(resolved)?.at(-1); if (step) info = { at: step.at, by: step.login || "", commit: step.sha || null }; } catch { info = null; }
-        return this.result(this.isArchived(resolved) ? "archived" : "moved", from, resolved, info || lastMove(resolved));
-      }
-      const fate = this.fate(from);
-      if (!fate) return this.result("unknown", from, from);
-      if (fate.event === "arrived") return this.exists(fate.path) ? this.result(this.isArchived(fate.path) ? "archived" : "moved", from, fate.path, fate.via || lastMove(fate.path)) : this.result("unknown", from, from);
-      if (fate.event === "archived") return this.result("archived", from, fate.to, fate);
-      if (fate.event === "deleted") {
-        const live = this.liveWithId(this.documentIdFor(fate), fate.path);
-        if (live) return this.result("moved", from, live, fate);
-        return this.isTracked(fate.path) ? this.result("deleted", from, fate.path, fate) : this.result("unknown", from, from);
-      }
-      return this.result("unknown", from, from);
-    } catch { return this.result("unknown", from, from); }
-  }
-  history(path) {
-    try {
-      if (typeof path !== "string" || !path) return [];
-      const state = this.status(path);
-      let current = ["moved", "archived", "deleted"].includes(state.state) ? state.path : path, before = Infinity;
-      const out = [], seen = new Set();
-      for (let step = 0; step < MAX_STEPS && !seen.has(nfc(current)); step++) {
-        seen.add(nfc(current));
-        const into = (this.arrivals.get(nfc(current)) || []).filter(event => event.seq < before).at(-1) || null;
-        const own = (this.byPath.get(nfc(current)) || []).filter(event => event.seq < before && event.seq > (into?.seq ?? 0));
-        out.push(...own.reverse());
-        if (!into) break;
-        out.push(into); before = into.seq; current = into.path;
-      }
-      return out.reverse().map(event => ({ event: event.event, path: event.path, ...(event.to ? { to: event.to } : {}), at: Number.isFinite(event.at) ? event.at : null, by: event.by || null, commit: event.commit || null }));
-    } catch { return []; }
-  }
-  deletedPaths() {
-    try {
-      if (!this.cache) {
-        const deleted = new Set(), queue = [];
-        for (const [path, list] of this.byPath) if (list[list.length - 1]?.event === "deleted" && !this.exists(path) && this.status(path).state === "deleted") { deleted.add(path); queue.push(path); }
-        for (let at = 0; at < queue.length && at < 100000; at++) {
-          const target = queue[at];
-          for (const move of this.arrivals.get(nfc(target)) || []) {
-            if (deleted.has(move.path) || this.exists(move.path) || this.latest(move.path)?.seq !== move.seq) continue;
-            if (this.status(move.path).state === "deleted") { deleted.add(move.path); queue.push(move.path); }
-          }
-        }
-        this.cache = { deleted };
-      }
-      return [...this.cache.deleted];
-    } catch { return []; }
-  }
-  changed() {
-    if (this.disposed) return;
-    this.cache = null;
-    const signature = JSON.stringify([this.deletedPaths().sort(), this.factCount, this.records.size, this.blobIds.size]);
-    if (signature === this.signature) return;
-    this.signature = signature;
-    try { this.onChange(); } catch {}
-  }
-  listDeletedRecordPaths() {
-    const paths = [];
-    for (const [path, id] of this.files) {
-      const record = this.records.get(id);
-      if (record && record.event === "deleted") paths.push(path);
-    }
-    return paths.sort();
-  }
-  dispose() {
-    this.disposed = true; clearTimeout(this.recordTimer); clearTimeout(this.changeTimer); this.unwatch?.();
-    for (const ref of this.refs || []) this.app?.vault?.offref?.(ref);
-    if (this.scopeRef) this.app?.workspace?.offref?.(this.scopeRef);
-    this.events = []; this.byPath.clear(); this.arrivals.clear(); this.records.clear(); this.files.clear();
-  }
-}
-
-module.exports = { DocumentLifecycle, eventsOf, recordId, recordText, validRecord, documentIdOf, SCHEMA };
-
-},
-"orbit-collab-core/path-moves.js": (module, exports) => {
-"use strict";
-const { GitHistory, gitBinary, watchHead, movesOf } = __orbitUse("orbit-collab-core/git-history.js");
-const { hiddenPath } = __orbitUse("orbit-collab-core/markdown.js");
-
-const MAX_STEPS = 64;
-const SESSION_SLOTS = 1e6;
-const within = (path, folder) => path === folder || path.startsWith(`${folder}/`);
-const nfc = path => (typeof path === "string" ? path.normalize("NFC") : path);
-const spellings = path => [...new Set([path, path.normalize("NFC"), path.normalize("NFD")])];
-const TEMPORARY = /\.tmp$/i;
-const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-const MOVES_INDEX_PLUGIN = "orbit-identity";
-const MOVES_INDEX_NAME = "moves-index";
-const MOVES_INDEX_VERSION = 1;
-const MOVES_INDEX_MAX_BYTES = 33554432;
-const MOVES_INDEX_SAVE_COMMITS = 500;
-const MOVE_INFERRED = 1;
-const MOVE_FOLDER = 2;
-
-function indexEncoder() {
-  const paths = [], commits = [], pathIndex = new Map(), commitIndex = new Map();
-  return {
-    path(path) {
-      let index = pathIndex.get(path);
-      if (index === undefined) { index = paths.length; paths.push(path); pathIndex.set(path, index); }
-      return index;
-    },
-    commit({ sha, login, email, at }) {
-      let index = commitIndex.get(sha);
-      if (index === undefined) { index = commits.length; commits.push([sha, login || "", email || "", Number.isFinite(at) ? at : 0]); commitIndex.set(sha, index); }
-      return index;
-    },
-    tables: () => ({ paths, commits }),
-  };
-}
-
-function indexDecoder({ paths, commits }) {
-  if (!Array.isArray(paths) || !paths.every(path => typeof path === "string") || !Array.isArray(commits)) return null;
-  const decoded = [];
-  for (const row of commits) {
-    if (!Array.isArray(row) || row.length !== 4 || !SHA.test(row[0]) || typeof row[1] !== "string" || typeof row[2] !== "string" || !Number.isFinite(row[3])) return null;
-    decoded.push({ sha: row[0], login: row[1] || null, email: row[2], at: row[3] });
-  }
-  const valid = (list, index) => Number.isInteger(index) && index >= 0 && index < list.length;
-  return {
-    path(index) { if (!valid(paths, index)) throw new RangeError("Unknown path in the moves index."); return paths[index]; },
-    commit(index) { if (!valid(decoded, index)) throw new RangeError("Unknown commit in the moves index."); return decoded[index]; },
-  };
-}
-
-function decodedMoves(rows, decoder) {
-  return rows.map(row => {
-    if (!Array.isArray(row) || row.length !== 4 || !Number.isInteger(row[3])) throw new TypeError("Invalid move in the moves index.");
-    const commit = decoder.commit(row[0]), move = { sha: commit.sha, login: commit.login, email: commit.email, at: commit.at, from: decoder.path(row[1]), to: decoder.path(row[2]) };
-    if (row[3] & MOVE_INFERRED) move.inferred = true;
-    if (row[3] & MOVE_FOLDER) move.folder = true;
-    return move;
-  });
-}
-
-function readerOf(reader) {
-  if (typeof reader === "function") return { ingest: reader };
-  return reader && typeof reader.ingest === "function" ? reader : null;
-}
-
-class PathMoves {
-  constructor({ app, actor = () => null, onChange = () => {}, git = null, index } = {}) {
-    this.app = app; this.actor = actor; this.onChange = onChange; this.git = git;
-    this.moves = []; this.keys = new Set(); this.head = null; this.disposed = false; this.running = null; this.again = false;
-    this.gitCount = 0; this.sessionCount = 0;
-    this.readers = new Set();
-    this.indexOption = index; this.indexStore = undefined; this.unsavedCommits = 0; this.delivered = false; this.gitReady = false;
-  }
-  watch(reader) {
-    const entry = readerOf(reader);
-    if (!entry) return () => {};
-    this.readers.add(entry);
-    return () => this.readers.delete(entry);
-  }
-  async start() {
-    const root = this.app?.vault?.adapter?.getBasePath?.();
-    if (!this.git && typeof root === "string" && root) this.git = new GitHistory({ root, gitPath: await gitBinary(this.app), remember: true });
-    if (typeof this.app?.vault?.on === "function") {
-      this.ref = this.app.vault.on("rename", (file, oldPath) => this.noteRename(oldPath, file?.path, Array.isArray(file?.children)));
-    }
-    await this.restoreIndex();
-    if (this.disposed) return;
-    if (root && this.git) this.stopWatch = watchHead({ root, app: this.app, onChange: () => this.refresh() });
-    await this.refresh();
-  }
-  add(move) {
-    const key = `${move.from}\0${move.to}\0${move.sha || ""}`, sessionKey = `${move.from}\0${move.to}\0`;
-    if (this.keys.has(key) || (move.sha && this.keys.has(sessionKey) && this.moves.some(item => !item.sha && item.from === move.from && item.to === move.to && Math.abs(item.at - move.at) < 6 * 3600000))) return false;
-    move.seq = move.sha ? ++this.gitCount * SESSION_SLOTS : this.gitCount * SESSION_SLOTS + (++this.sessionCount % SESSION_SLOTS || 1);
-    this.keys.add(key); this.moves.push(move); return true;
-  }
-  noteRename(from, to, folder = false) {
-    if (this.disposed || typeof from !== "string" || typeof to !== "string" || !from || !to || from === to || (hiddenPath(from) && hiddenPath(to)) || TEMPORARY.test(from)) return;
-    if (this.add({ sha: null, login: this.actor?.() || null, email: "", at: Date.now(), from, to, folder })) this.changed();
-  }
-  changed() { try { this.onChange(); } catch {} }
-  async gitAvailable() {
-    if (!this.gitReady) this.gitReady = await this.git.available();
-    return this.gitReady;
-  }
-  refresh() {
-    if (this.disposed || !this.git) return Promise.resolve(false);
-    if (this.running) { this.again = true; return this.running; }
-    this.running = (async () => {
-      let added = false;
-      do {
-        this.again = false;
-        try {
-          if (!(await this.gitAvailable())) break;
-          const head = await this.git.head();
-          if (!head || (head === this.head && this.delivered)) continue;
-          const base = this.head && (this.head === head || await this.git.isAncestor(this.head, head)) ? this.head : null;
-          const session = base ? null : this.moves.filter(move => !move.sha).sort((a, b) => a.seq - b.seq);
-          if (!base) { this.moves = [...session]; this.keys = new Set(this.moves.map(move => `${move.from}\0${move.to}\0`)); this.gitCount = 0; }
-          const commits = base === head ? [] : await this.git.changes(base, head);
-          const found = movesOf(commits);
-          for (const move of found) added = this.add(move) || added;
-          if (session) session.forEach((move, index) => { move.seq = this.gitCount * SESSION_SLOTS + index + 1; });
-          this.head = head; this.delivered = true;
-          for (const reader of [...this.readers]) { try { reader.ingest(commits, { full: !base, base, head, git: this.git, moves: found }); } catch {} }
-          this.noteRead(!base, commits.length);
-        } catch { this.gitReady = false; break; }
-      } while (this.again && !this.disposed);
-      if (added && !this.disposed) this.changed();
-      return added;
-    })().finally(() => { this.running = null; });
-    return this.running;
-  }
-  indexSnapshot() {
-    if (this.indexStore !== undefined) return this.indexStore;
-    if (this.indexOption !== undefined) return (this.indexStore = this.indexOption);
-    try {
-      const { fileSnapshot } = __orbitUse("orbit-core/storage/view-snapshot.js"), { deviceIdOf } = __orbitUse("orbit-collab-core/account-state.js");
-      this.indexStore = fileSnapshot(this.app, { plugin: MOVES_INDEX_PLUGIN, name: MOVES_INDEX_NAME, version: MOVES_INDEX_VERSION, device: deviceIdOf(this.app), maxBytes: MOVES_INDEX_MAX_BYTES });
-    } catch { this.indexStore = null; }
-    return this.indexStore;
-  }
-  async restoreIndex() {
-    const store = this.indexSnapshot();
-    if (!store) return false;
-    let saved = null;
-    try { saved = await store.read(); } catch { saved = null; }
-    const model = saved?.model;
-    if (this.disposed || !model || typeof model !== "object" || !SHA.test(model.head || "") || !Array.isArray(model.moves)) return false;
-    try {
-      const decoder = indexDecoder(model);
-      if (!decoder) return false;
-      const moves = decodedMoves(model.moves, decoder);
-      const parts = model.readers && typeof model.readers === "object" ? model.readers : {};
-      const appliers = [];
-      for (const reader of this.readers) {
-        if (!reader.key || typeof reader.restore !== "function") continue;
-        const apply = reader.restore(parts[reader.key], decoder, { head: model.head });
-        if (typeof apply !== "function") return false;
-        appliers.push(apply);
-      }
-      const session = this.moves.filter(move => !move.sha);
-      this.moves = []; this.keys = new Set(); this.gitCount = 0; this.pathIndex = null;
-      for (const move of moves) this.add(move);
-      for (const move of session) { this.keys.add(`${move.from}\0${move.to}\0`); this.moves.push(move); }
-      session.forEach((move, index) => { move.seq = this.gitCount * SESSION_SLOTS + index + 1; });
-      this.head = model.head;
-      for (const apply of appliers) apply();
-      this.changed();
-      return true;
-    } catch { return false; }
-  }
-  noteRead(full, commits) {
-    this.unsavedCommits += commits;
-    if (full || this.unsavedCommits >= MOVES_INDEX_SAVE_COMMITS) this.saveIndex();
-  }
-  saveIndex() {
-    const store = this.indexSnapshot();
-    if (!store || !this.head || this.disposed) return false;
-    try {
-      const encoder = indexEncoder();
-      const moves = this.moves.filter(move => move.sha).sort((a, b) => a.seq - b.seq)
-        .map(move => [encoder.commit(move), encoder.path(move.from), encoder.path(move.to), (move.inferred ? MOVE_INFERRED : 0) | (move.folder ? MOVE_FOLDER : 0)]);
-      const readers = {};
-      for (const reader of this.readers) if (reader.key && typeof reader.snapshot === "function") readers[reader.key] = reader.snapshot(encoder);
-      store.write({ head: this.head, ...encoder.tables(), moves, readers });
-      this.unsavedCommits = 0;
-      return true;
-    } catch { return false; }
-  }
-  clearIndex() {
-    this.unsavedCommits = 0;
-    return Promise.resolve(this.indexSnapshot()?.clear?.());
-  }
-  fileAt(path) {
-    if (typeof path !== "string" || !path) return null;
-    for (const spelled of spellings(path)) {
-      const file = this.app?.vault?.getAbstractFileByPath?.(spelled);
-      if (file) return file;
-    }
-    return null;
-  }
-  exists(path) { return Boolean(this.fileAt(path)); }
-  spelled(path) { const file = this.fileAt(path); return typeof file?.path === "string" ? file.path : path; }
-  departures(path, { after = null, since = null } = {}) {
-    return this.candidates("from", path)
-      .filter(move => (after === null || move.seq > after) && (since === null || move.at >= since)).sort((a, b) => after === null ? b.seq - a.seq : a.seq - b.seq)
-      .map(move => ({ ...move, target: nfc(move.from) === nfc(path) ? move.to : `${move.to}${nfc(path).slice(nfc(move.from).length)}` }));
-  }
-  resolve(path, { since = null } = {}) {
-    if (typeof path !== "string" || !path) return null;
-    if (this.exists(path)) return this.spelled(path);
-    const seen = new Set([nfc(path)]);
-    const follow = (current, after, depth) => {
-      if (depth >= MAX_STEPS) return null;
-      for (const move of this.departures(current, depth ? { after } : { since })) {
-        if (seen.has(nfc(move.target))) continue;
-        if (this.exists(move.target)) return this.spelled(move.target);
-        seen.add(nfc(move.target));
-        const found = follow(move.target, move.seq, depth + 1);
-        if (found) return found;
-      }
-      return null;
-    };
-    return follow(path, null, 0);
-  }
-  history(path) {
-    const chain = [], seen = new Set();
-    let current = path, before = Infinity;
-    for (let step = 0; step < MAX_STEPS && typeof current === "string" && !seen.has(current); step++) {
-      seen.add(current);
-      const move = this.candidates("to", current).filter(item => item.seq < before).sort((a, b) => b.seq - a.seq)[0];
-      if (!move) break;
-      before = move.seq;
-      const from = nfc(move.to) === nfc(current) ? move.from : `${move.from}${nfc(current).slice(nfc(move.to).length)}`;
-      chain.unshift({ from, to: current, at: move.at, login: move.login || null, sha: move.sha || null });
-      current = from;
-    }
-    return chain;
-  }
-  candidates(side, path) {
-    const moves = this.moves;
-    if (this.pathIndex?.moves !== moves || this.pathIndex.length > moves.length) {
-      this.pathIndex = { moves, length: 0, from: new Map(), to: new Map(), folders: [], position: new Map() };
-    }
-    const index = this.pathIndex;
-    for (; index.length < moves.length; index.length++) {
-      const move = moves[index.length];
-      index.position.set(move, index.length);
-      if (move.folder) { index.folders.push(move); continue; }
-      for (const key of ["from", "to"]) { const name = nfc(move[key]), list = index[key].get(name); if (list) list.push(move); else index[key].set(name, [move]); }
-    }
-    const wanted = nfc(path), { position } = index, exact = index[side].get(wanted) || [];
-    const folders = index.folders.filter(move => nfc(move[side]) === wanted || within(wanted, nfc(move[side])));
-    return folders.length ? [...exact, ...folders].sort((a, b) => position.get(a) - position.get(b)) : exact;
-  }
-  list() { return this.moves.slice().sort((a, b) => a.seq - b.seq).map(({ seq: _seq, ...move }) => move); }
-  dispose() {
-    if (!this.disposed && this.unsavedCommits > 0) this.saveIndex();
-    this.disposed = true; this.stopWatch?.(); this.stopWatch = null;
-    if (this.ref) this.app?.vault?.offref?.(this.ref);
-    void this.indexStore?.dispose?.();
-    this.git?.dispose?.(); this.moves = []; this.pathIndex = null; this.keys.clear(); this.readers.clear();
-  }
-}
-
-module.exports = { PathMoves, MOVES_INDEX_VERSION, MOVES_INDEX_SAVE_COMMITS, MOVES_INDEX_MAX_BYTES };
 
 },
 "orbit-identity/src/guide.js": (module, exports) => {
@@ -35284,135 +33855,115 @@ module.exports = {
 
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 const { chip } = __orbitUse("orbit-core/ui/controls.js");
-const { DOCUMENT_STATE_LOOKS } = __orbitUse("orbit-core/collab/document-state.js");
+const { DOCUMENT_STATE_LOOKS: DL } = __orbitUse("orbit-core/collab/document-state.js");
 
-const CHIP_CLASS = "orbit-link-state";
-const LOOKS = Object.freeze({ archived: DOCUMENT_STATE_LOOKS.archived, deleted: DOCUMENT_STATE_LOOKS.deleted });
-const WIKI_LINK = /(!?)\[\[([^\]|#^\n]+)(?:[#^][^\]|\n]*)?(?:\|[^\]\n]*)?\]\]/g;
-const MARKDOWN_LINK = /(!?)\[[^\]\n]*\]\((<[^>\n]+>|[^)\s]+)(?:\s+"[^"\n]*")?\)/g;
-const LITERAL_NODE = /code|math|comment|frontmatter|yaml|html|hashtag/i;
-const EXTERNAL = /^[a-z][a-z0-9+.-]*:/i;
+const CLS = "orbit-link-state";
+const LOOKS = { archived: DL.archived, deleted: DL.deleted };
+const RE = /!?\[\[([^\]|#^\n]+)(?:[#^][^\]|\n]*)?(?:\|[^\]\n]*)?\]\]|!?\[[^\]\n]*\]\((<[^>\n]+>|[^)\s]+)(?:\s+"[^"\n]*")?\)/g;
+const LIT = /code|math|comment|frontmatter|yaml|html|hashtag/i;
+const EXT = /^[a-z][a-z0-9+.-]*:/i;
+const dec = v => {
+  let s = String(v || "");
+  if (s[0] === "<" && s.at(-1) === ">") s = s.slice(1, -1);
+  try { return decodeURIComponent(s); } catch { return s; }
+};
 
-function linkTarget(node) {
-  return node.getAttribute?.("data-href") || node.getAttribute?.("src") || node.getAttribute?.("href") || "";
+function mk(p, st) {
+  const l = LOOKS[st], a = st === "archived";
+  const el = chip(p, { text: t(l.text), tone: l.tone, icon: l.icon, size: "s", title: t(a ? "This note is archived" : "This note was deleted") });
+  el.classList.add(CLS);
+  el.dataset.linkState = st;
+  el.setAttribute("aria-label", t(a ? "Linked note archived" : "Linked note deleted"));
+  return el;
 }
 
-function chipFor(parent, state) {
-  const look = LOOKS[state];
-  const element = chip(parent, { text: t(look.text), tone: look.tone, icon: look.icon, size: "s", title: state === "archived" ? t("This note is archived") : t("This note was deleted") });
-  element.classList.add(CHIP_CLASS);
-  element.dataset.linkState = state;
-  element.setAttribute("aria-label", state === "archived" ? t("Linked note archived") : t("Linked note deleted"));
-  return element;
-}
-
-function decorateRendered(root, sourcePath, stateOf) {
+function decorateRendered(root, src, stateOf) {
   if (!root?.querySelectorAll) return 0;
-  for (const old of root.querySelectorAll("." + CHIP_CLASS)) old.remove();
-  let count = 0;
-  for (const node of root.querySelectorAll("a.internal-link, .internal-embed")) {
-    const target = linkTarget(node);
-    if (!target || EXTERNAL.test(target)) continue;
-    let state = "live";
-    try { state = stateOf(decodeTarget(target), sourcePath); } catch { state = "live"; }
-    if (!LOOKS[state] || !node.parentElement) continue;
-    const element = chipFor(node.parentElement, state);
-    node.after(element);
-    count++;
+  root.querySelectorAll("." + CLS).forEach(n => n.remove());
+  let n = 0;
+  for (const el of root.querySelectorAll("a.internal-link, .internal-embed")) {
+    const tgt = el.getAttribute?.("data-href") || el.getAttribute?.("src") || el.getAttribute?.("href") || "";
+    if (!tgt || EXT.test(tgt) || !el.parentElement) continue;
+    let st = "live";
+    try { st = stateOf(dec(tgt), src); } catch {}
+    if (LOOKS[st]) { el.after(mk(el.parentElement, st)); n++; }
   }
-  return count;
-}
-
-function decodeTarget(target) {
-  let value = String(target || "");
-  if (value.startsWith("<") && value.endsWith(">")) value = value.slice(1, -1);
-  try { value = decodeURIComponent(value); } catch {}
-  return value;
+  return n;
 }
 
 function refreshRendered(app, stateOf) {
-  let count = 0;
-  for (const leaf of app?.workspace?.getLeavesOfType?.("markdown") || []) {
-    const view = leaf.view, path = view?.file?.path;
-    const root = view?.previewMode?.containerEl;
-    if (!path || !root) continue;
-    count += decorateRendered(root, path, stateOf);
+  let n = 0;
+  for (const l of app?.workspace?.getLeavesOfType?.("markdown") || []) {
+    const p = l.view?.file?.path, r = l.view?.previewMode?.containerEl;
+    if (p && r) n += decorateRendered(r, p, stateOf);
   }
-  return count;
-}
-
-function linksInLine(text) {
-  const found = [];
-  for (const pattern of [WIKI_LINK, MARKDOWN_LINK]) {
-    pattern.lastIndex = 0;
-    for (let match; (match = pattern.exec(text));) {
-      const target = decodeTarget(match[2]).trim();
-      if (!target || EXTERNAL.test(target)) continue;
-      found.push({ from: match.index, to: match.index + match[0].length, target });
-    }
-  }
-  return found.sort((a, b) => a.to - b.to);
+  return n;
 }
 
 function liveLinkExtension(host) {
-  let ViewPlugin, Decoration, WidgetType, StateEffect, syntaxTree, editorLivePreviewField, editorInfoField;
+  let VP, Dec, WT, SE, trOf, lp, info;
   try {
-    ({ ViewPlugin, Decoration, WidgetType } = require("@codemirror/view"));
-    ({ StateEffect } = require("@codemirror/state"));
-    ({ syntaxTree } = require("@codemirror/language"));
-    ({ editorLivePreviewField, editorInfoField } = require("obsidian"));
+    ({ ViewPlugin: VP, Decoration: Dec, WidgetType: WT } = require("@codemirror/view"));
+    ({ StateEffect: SE } = require("@codemirror/state"));
+    ({ syntaxTree: trOf } = require("@codemirror/language"));
+    ({ editorLivePreviewField: lp, editorInfoField: info } = require("obsidian"));
   } catch { return null; }
-  if (!ViewPlugin || !Decoration || !WidgetType || !StateEffect || !syntaxTree || !editorInfoField) return null;
-  const refresh = StateEffect.define();
-  const views = new Set();
-  class StateChip extends WidgetType {
-    constructor(state) { super(); this.state = state; }
-    eq(other) { return other.state === this.state; }
-    toDOM(view) {
-      const holder = view.dom.ownerDocument.createElement("span");
-      const element = chipFor(holder, this.state);
-      element.remove();
-      return element;
-    }
+  if (!VP || !Dec || !WT || !SE || !trOf || !info) return null;
+  const ref = SE.define(), views = new Set();
+  class W extends WT {
+    constructor(s) { super(); this.s = s; }
+    eq(o) { return o.s === this.s; }
+    toDOM(v) { const el = mk(v.dom.ownerDocument.createElement("span"), this.s); el.remove(); return el; }
     ignoreEvent() { return false; }
   }
-  const build = view => {
-    const state = view.state;
-    if (editorLivePreviewField && state.field(editorLivePreviewField, false) === false) return Decoration.none;
-    const source = state.field(editorInfoField, false)?.file?.path || "";
-    if (!source) return Decoration.none;
-    const tree = syntaxTree(state), ranges = [];
-    for (const { from, to } of view.visibleRanges) {
-      for (let line = state.doc.lineAt(from); ; line = state.doc.line(line.number + 1)) {
-        for (const link of linksInLine(line.text)) {
-          const at = line.from + link.from;
-          let literal = false;
-          try { literal = LITERAL_NODE.test(tree.resolveInner(at + 1, 1).name); } catch { literal = false; }
-          if (literal) continue;
-          let status = "live";
-          try { status = host.stateOf(link.target, source); } catch { status = "live"; }
-          if (LOOKS[status]) ranges.push(Decoration.widget({ widget: new StateChip(status), side: 1 }).range(line.from + link.to));
-        }
-        if (line.to >= to || line.number >= state.doc.lines) break;
+  const srcOf = st => (lp && st.field(lp, false) === false ? "" : st.field(info, false)?.file?.path || "");
+  const scan = (st, tr, src, a, b, o) => {
+    for (let ln = st.doc.lineAt(a); ; ln = st.doc.line(ln.number + 1)) {
+      RE.lastIndex = 0;
+      for (let m; (m = RE.exec(ln.text));) {
+        const tgt = (m[1] !== undefined ? m[1].replace(/\\$/, "") : dec(m[2])).trim();
+        if (!tgt || EXT.test(tgt)) continue;
+        try { if (LIT.test(tr.resolveInner(ln.from + m.index + 1, 1).name)) continue; } catch {}
+        let s = "live";
+        try { s = host.stateOf(tgt, src); } catch {}
+        if (LOOKS[s]) o.push(Dec.widget({ widget: new W(s), side: 1 }).range(ln.from + m.index + m[0].length));
       }
+      if (ln.to >= b || ln.number >= st.doc.lines) break;
     }
-    return Decoration.set(ranges, true);
   };
-  const plugin = ViewPlugin.fromClass(class {
-    constructor(view) { this.view = view; views.add(view); this.decorations = build(view); }
-    update(update) {
-      if (update.docChanged || update.viewportChanged || update.transactions.some(tr => tr.effects.some(effect => effect.is(refresh)))) this.decorations = build(update.view);
+  const build = v => {
+    const st = v.state, src = srcOf(st);
+    if (!src) return Dec.none;
+    const tr = trOf(st), o = [];
+    for (const r of v.visibleRanges) scan(st, tr, src, r.from, r.to, o);
+    return Dec.set(o, true);
+  };
+  const extension = VP.fromClass(class {
+    constructor(v) { this.view = v; views.add(v); this.decorations = build(v); }
+    update(u) {
+      if (u.viewportChanged || u.transactions.some(tr => tr.effects.some(e => e.is(ref)))) { this.decorations = build(u.view); return; }
+      if (!u.docChanged) return;
+      const st = u.state, src = srcOf(st), vis = u.view.visibleRanges;
+      if (!src || !vis.length) { this.decorations = Dec.none; return; }
+      const vf = vis[0].from, vt = vis.at(-1).to, sp = [];
+      u.changes.iterChangedRanges((_a, _b, f, t2) => {
+        if (t2 < vf || f > vt) return;
+        const a = st.doc.lineAt(Math.max(f, vf)).from, b = st.doc.lineAt(Math.min(t2, vt)).to;
+        if (sp.length && a <= sp.at(-1)[1] + 1) sp.at(-1)[1] = Math.max(sp.at(-1)[1], b);
+        else sp.push([a, b]);
+      });
+      const mp = this.decorations.map(u.changes);
+      if (!sp.length) { this.decorations = mp; return; }
+      const tr = trOf(st), add = [];
+      sp.forEach(([a, b]) => scan(st, tr, src, a, b, add));
+      this.decorations = mp.update({ filter: (f, t2) => !sp.some(([a, b]) => t2 >= a && f <= b), add, sort: true });
     }
     destroy() { views.delete(this.view); }
-  }, { decorations: value => value.decorations });
-  return {
-    extension: plugin,
-    refresh() { for (const view of views) { try { view.dispatch({ effects: refresh.of(null) }); } catch {} } },
-    views,
-  };
+  }, { decorations: v => v.decorations });
+  return { extension, refresh() { views.forEach(v => { try { v.dispatch({ effects: ref.of(null) }); } catch {} }); }, views };
 }
 
-module.exports = { decorateRendered, refreshRendered, liveLinkExtension, linksInLine, CHIP_CLASS };
+module.exports = { decorateRendered, refreshRendered, liveLinkExtension };
 
 },
 "orbit-core/collab/document-state.js": (module, exports) => {
@@ -37816,7 +36367,7 @@ const paths = require("node:path");
 const { newId, isUuid } = __orbitUse("orbit-core/runtime/ids.js");
 const { loginFromEmail } = __orbitUse("orbit-core/runtime/login.js");
 const { frameBatched } = __orbitUse("orbit-core/runtime/schedule.js");
-const { assertPhysicalPath } = __orbitUse("orbit-core/storage/vault-paths.js");
+const { assertPhysicalPath, statMtimeMs } = __orbitUse("orbit-core/storage/vault-paths.js");
 const { monthFolder } = __orbitUse("orbit-core/storage/store-layout.js");
 const { currentLayout, within, recordAt, recordName, place } = __orbitUse("orbit-core/collab/store-layout.js");
 const C = __orbitUse("orbit-core/collab/core-constants.js");
@@ -37827,9 +36378,9 @@ const { gitIgnores } = __orbitUse("orbit-core/node/git-ignores.js");
 
 const { has, plain, ensure, validLogin, iso, stable, validId, clone, freeze, inBatches, keyOf, splitKey, namesOf, byId } = C;
 const agentId = () => __orbitUse("orbit-core/collab/agent-identity.js");
-let _ast, _uStore, _git;
+let _ast, _git;
 const cmpTime = (a, b) => (_ast ||= __orbitUse("orbit-core/markdown/doc-ast.js")).compareIsoTime(a, b);
-const mtimeOf = info => (_uStore ||= __orbitUse("orbit-core/storage/unified-store.js")).statMtimeMs(info);
+const mtimeOf = statMtimeMs;
 const gitHist = () => (_git ||= __orbitUse("orbit-core/node/git-history.js"));
 
 const OPTS = new Set([
