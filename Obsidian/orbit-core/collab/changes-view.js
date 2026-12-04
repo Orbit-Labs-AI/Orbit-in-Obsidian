@@ -14,8 +14,17 @@ const {
 const { lineDiff, hunkWords } = require("../ui/diff");
 const { GitHistory, gitBinary, watchHead } = require("../node/git-history");
 const { sentinel, nextCount } = require("../ui/windowed-list");
-const { ensureKitStyles } = require("../ui/kit-styles");
 const { createLoadState } = require("../ui/load-state");
+function ensureKitStyles(target, layer) {
+  const rt = require("../ui/kit-styles-runtime");
+  if (!rt.KIT_LAYER_SOURCES.diff.length) {
+    rt.registerKitLayer("diff", [() => require("../styles/changes.css"), () => require("../styles/diff-view.css")]);
+  }
+  if (!rt.KIT_LAYER_SOURCES.people.length) {
+    rt.registerKitLayer("people", [() => require("../styles/collab-people.css")]);
+  }
+  return rt.ensureKitStyles(target, layer);
+}
 const { loadSurface, runBusy } = require("../ui/loading");
 const { sliceWork } = require("../runtime/frame");
 const { t, language } = require("../runtime/i18n");
@@ -994,12 +1003,13 @@ class ChangesView extends ItemView {
   }
   fold(host, seg) {
     const { diff } = this.model, holder = el(host, "div", "orbit-changes-fold-run");
-    const upper = el(holder, "div", "orbit-changes-unfolded"), btn = el(holder, "button", "orbit-changes-fold");
+    const upper = el(holder, "div", "orbit-changes-unfolded");
+    const btn = button(holder, { icon: "unfold-vertical", label: " ", variant: "quiet" });
     const lower = el(holder, "div", "orbit-changes-unfolded");
-    btn.type = "button";
+    btn.classList.add("orbit-changes-fold");
     btn.dataset.action = "unfold";
-    btn.appendChild(this.glyph("unfold-vertical"));
-    const label = el(btn, "span", "orbit-changes-fold-label");
+    const label = btn.lastChild;
+    label?.classList?.add("orbit-changes-fold-label");
     let from = seg.from, to = seg.to;
     const show = (p, s, e, before = null) => {
       const frag = p.ownerDocument.createDocumentFragment();

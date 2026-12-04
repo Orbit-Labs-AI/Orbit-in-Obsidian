@@ -257,11 +257,9 @@ try {
   foreach ($id in $Refuses) {
     if (Has (P $pluginsDir $id)) {
       $hint = if ($Edition -eq 'personal' -and $id -eq 'orbit-identity') { ' (orbit-identity is also the record service of Orbit Personal 0.0.1, whose own install.mjs updates such a vault)' } else { '' }
-      Stop-Install (
-        "This vault runs ${OtherProduct}: it has the plugin $id$hint. $Product is never installed beside $OtherProduct, " +
-        "and removing it here would delete plugins that both editions share. Nothing was changed. " +
+      $tail = "and removing it here would delete plugins that both editions share. Nothing was changed. " +
         "Keep $OtherProduct in this vault, or remove it first with its own installer (-Edition $OtherEdition -Uninstall) and run this one again."
-      )
+      Stop-Install "This vault runs ${OtherProduct}: it has the plugin $id$hint. $Product is never installed beside $OtherProduct, $tail"
     }
   }
   if ($teamReason) {

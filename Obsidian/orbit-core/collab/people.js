@@ -5,8 +5,14 @@ const { lineContext, archivedPath, protectedPath, BROADCAST_TOKENS, isBroadcastT
 const { validLogin } = require("../runtime/login");
 const { t } = require("../runtime/i18n");
 const kit = require("./ui-kit");
-const { ensureKitStyles } = require("../ui/kit-styles");
 const { personHue, personColor } = require("./person-style");
+function ensureKitStyles(target, layer) {
+  const rt = require("../ui/kit-styles-runtime");
+  if (!rt.KIT_LAYER_SOURCES.people.length) {
+    rt.registerKitLayer("people", [() => require("../styles/collab-people.css")]);
+  }
+  return rt.ensureKitStyles(target, layer);
+}
 
 const MAX_ALIAS_LENGTH = 60;
 const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;

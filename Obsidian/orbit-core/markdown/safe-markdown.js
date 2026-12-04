@@ -1,7 +1,7 @@
 "use strict";
 
 const { parseFenceOpen, isFenceClose, opensMathBlock, closesMathBlock, codeSpanEnd } = require("./fences");
-const { ensureKitStyles } = require("../ui/kit-styles");
+const ensureKitStyles = (doc, layer) => require("../ui/kit-styles-runtime").ensureKitStyles(doc, layer);
 
 const BLOCKED_TAGS = new Set([
   "SCRIPT", "IFRAME", "OBJECT", "EMBED", "APPLET", "FRAME", "FRAMESET", "FORM", "STYLE",

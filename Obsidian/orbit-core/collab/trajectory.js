@@ -3,8 +3,17 @@
 const { Modal, setIcon } = require("obsidian");
 const { t, language } = require("../runtime/i18n");
 const { button, el } = require("./ui-kit");
-const { ensureKitStyles } = require("../ui/kit-styles");
 const { DECISION_FORMAT, EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS, stable } = require("./core-constants");
+function ensureKitStyles(target, layer) {
+  const rt = require("../ui/kit-styles-runtime");
+  if (!rt.KIT_LAYER_SOURCES.review.length) {
+    rt.registerKitLayer("review", [() => require("../styles/trajectory.css")]);
+  }
+  if (!rt.KIT_LAYER_SOURCES.people.length) {
+    rt.registerKitLayer("people", [() => require("../styles/collab-people.css")]);
+  }
+  return rt.ensureKitStyles(target, layer);
+}
 const { decisionState, voteDeadline } = require("./decisions-tally");
 const { documentLifecycle, documentEvents, boundDecision, reviewPagePath } = require("./notification-links");
 let _docAst = null;

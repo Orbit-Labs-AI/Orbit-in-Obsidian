@@ -4,7 +4,14 @@ const FLASH_MS = 1800, CHANGE_MS = 6000;
 const FLASH = "orbit-reveal-flash", CHANGE = "orbit-change-flash";
 const FLASH_DURATION_PROPERTY = "--orbit-reveal-ms", FLASH_TIMER_PROPERTY = "__orbitRevealTimer", FLASH_LAYER = "flash";
 
-const ensureFlashStyle = doc => (doc && typeof doc.createElement === "function" ? require("../ui/kit-styles").ensureKitStyles(doc, FLASH_LAYER) : null);
+function ensureFlashStyle(doc) {
+  if (!doc || typeof doc.createElement !== "function") return null;
+  const rt = require("../ui/kit-styles-runtime");
+  if (!rt.KIT_LAYER_SOURCES[FLASH_LAYER].length) {
+    rt.registerKitLayer(FLASH_LAYER, [() => require("../styles/flash.css")]);
+  }
+  return rt.ensureKitStyles(doc, FLASH_LAYER);
+}
 
 function flashElement(element, { flashMs = FLASH_MS, scroll = true, block = "center", className = FLASH } = {}) {
   if (!element?.classList) return false;
