@@ -6,66 +6,58 @@ const { t } = require("../../orbit-core/runtime/i18n");
 const { STATUSES } = require("../../orbit-core/collab/core-constants");
 const { SMALL_EDIT_WORDS, LINK_WEIGHTS } = require("./stats-records");
 
-const RANKING_ROW_PX = 38;
-const RANKING_NOTE_PX = 26;
-const RANKING_LEGEND_LINE_PX = 22;
-const RANKING_LEGEND_ITEM_PX = 80;
-
+const RANKING_ROW_PX = 38, RANKING_NOTE_PX = 26, RANKING_LEGEND_LINE_PX = 22, RANKING_LEGEND_ITEM_PX = 80;
 function rankingLegendFits({ width, height, rows, notes, items }) {
   const perLine = Math.max(1, Math.floor((Number.isFinite(width) ? width : 0) / RANKING_LEGEND_ITEM_PX));
-  const legend = Math.ceil(items / perLine) * RANKING_LEGEND_LINE_PX;
-  return rows * RANKING_ROW_PX + notes * RANKING_NOTE_PX + legend <= (Number.isFinite(height) ? height : 0);
+  return rows * RANKING_ROW_PX + notes * RANKING_NOTE_PX + Math.ceil(items / perLine) * RANKING_LEGEND_LINE_PX <= (Number.isFinite(height) ? height : 0);
 }
-
-const VERSION = 1;
-const num = value => (Number.isFinite(value) ? value : 0);
-const round1 = value => Math.round(num(value) * 10) / 10;
-const hueColor = hue => `hsl(${Math.round(num(Number(hue)))} var(--orbit-ui-hue-s, 70%) var(--orbit-ui-hue-l, 42%))`;
-const shortBuild = build => String(build || "").replace(/\+\d{4}\.\d{2}\.\d{2}/, "");
-const plural = (count, one, many, values = {}) => t(Number(count) === 1 ? one : many, { count, ...values });
-const STATUS_COLORS = { backlog: "color-mix(in srgb, var(--text-faint) 45%, transparent)", todo: "var(--orbit-ui-data-muted)", "in-progress": "var(--orbit-ui-data-4)",
-  "in-review": "var(--orbit-ui-data-1)", done: "var(--orbit-ui-data-3)", canceled: "color-mix(in srgb, var(--text-faint) 25%, transparent)" };
-const STATUS_NAMES = { backlog: "Backlog", todo: "To do", "in-progress": "In progress", "in-review": "In review", done: "Done", canceled: "Canceled" };
+const num = v => (Number.isFinite(v) ? v : 0);
+const round1 = v => Math.round(num(v) * 10) / 10;
+const hueColor = h => `hsl(${Math.round(num(Number(h)))} var(--orbit-ui-hue-s, 70%) var(--orbit-ui-hue-l, 42%))`;
+const plural = (c, one, many, vals = {}) => t(Number(c) === 1 ? one : many, { count: c, ...vals });
+const STATUS_STYLE = {
+  backlog: ["Backlog", "color-mix(in srgb, var(--text-faint) 45%, transparent)"],
+  todo: ["To do", "var(--orbit-ui-data-muted)"],
+  "in-progress": ["In progress", "var(--orbit-ui-data-4)"],
+  "in-review": ["In review", "var(--orbit-ui-data-1)"],
+  done: ["Done", "var(--orbit-ui-data-3)"],
+  canceled: ["Canceled", "color-mix(in srgb, var(--text-faint) 25%, transparent)"],
+};
 
 function teamModel({ provider = () => null } = {}) {
   const api = () => { try { return provider(); } catch { return null; } };
-  const fmt = value => w.formatNumber(value);
+  const fmt = v => w.formatNumber(v);
   const face = id => parent => {
-    if (id === "") {
-      const mark = kit.el(parent, "span", "orbit-notify-stats-face mod-unknown");
-      try { setIcon(mark, "circle-help"); } catch {}
-      return mark;
-    }
-    const render = api()?.renderPerson;
-    if (typeof render !== "function") return null;
-    try { const chip = render(parent, id); chip?.removeAttribute?.("title"); return chip || null; } catch { return null; }
+    if (id === "") { const mark = kit.el(parent, "span", "orbit-notify-stats-face mod-unknown"); try { setIcon(mark, "circle-help"); } catch {} return mark; }
+    try { const chip = api()?.renderPerson?.(parent, id); chip?.removeAttribute?.("title"); return chip || null; } catch { return null; }
   };
   const made = draw => {
-    const holder = globalThis.activeDocument?.createElement?.("span") || globalThis.document?.createElement?.("span");
+    const holder = (globalThis.activeDocument || globalThis.document)?.createElement?.("span");
     if (!holder) return undefined;
     draw(holder);
-    const node = holder.firstElementChild;
-    node?.removeAttribute("title"); node?.removeAttribute("aria-label");
-    return node || undefined;
+    const el = holder.firstElementChild;
+    el?.removeAttribute("title"); el?.removeAttribute("aria-label");
+    return el || undefined;
   };
-  const metric = (label, extra = {}) => ({ label, ...extra });
   const words = t("words"), pages = t("pages");
   const KINDS = { mention: t("Mentions"), reply: t("Replies"), review: t("Reviews"), assign: t("Assignments"), vote: t("Votes"), coedit: t("Edited together") };
+  const fig = (id, metric, title, icon, describe, detail, extra) => ({ id, kind: "figure", metric, title, icon, describe, ...(detail ? { detail } : {}), ...extra });
+  const docDetail = k => m => plural(num(m[k]), "{count} doc", "{count} docs", { count: fmt(num(m[k])) });
 
   const model = {
-    version: VERSION,
-    metrics: {
-      pages: metric(t("Documents"), { unit: pages, icon: "file-text" }), created: metric(t("New documents"), { short: t("New") }), deleted: metric(t("Deleted documents")),
-      words: metric(t("Words"), { unit: words, icon: "pen-line" }), removed: metric(t("Words removed"), { short: t("Removed words"), good: "none" }),
-      agentPages: metric(t("Agent documents")), agentWords: metric(t("Agent words"), { unit: words, icon: "bot" }), agentRemoved: metric(t("Agent words removed"), { good: "none" }),
-      bulkPages: metric(t("Bulk documents")), bulkWords: metric(t("Bulk words"), { unit: words, icon: "package" }), bulkRemoved: metric(t("Bulk words removed"), { good: "none" }),
-      commits: metric(t("Commits"), { icon: "git-commit-horizontal" }), files: metric(t("Attachments"), { icon: "paperclip" }),
-      comments: metric(t("Comments"), { icon: "message-square" }), resolved: metric(t("Resolved")),
-      decisionsStarted: metric(t("Decisions started")), votes: metric(t("Votes")), decisionsClosed: metric(t("Decisions closed")), decisions: metric(t("Decisions"), { icon: "vote" }),
-      reviewRequests: metric(t("Review requests")), reviews: metric(t("Reviews")),
-      tasksCreated: metric(t("Tasks created")), tasksDone: metric(t("Tasks completed"), { icon: "list-checks" }), assigned: metric(t("Assignments")),
-      mentions: metric(t("Mentions")), mentioned: metric(t("Mentioned")), notices: metric(t("Notifications"), { icon: "bell" }), activeDays: metric(t("Active days")),
-    },
+    version: 1,
+    metrics: Object.fromEntries([
+      ["pages", t("Documents"), { unit: pages, icon: "file-text" }], ["created", t("New documents"), { short: t("New") }], ["deleted", t("Deleted documents")],
+      ["words", t("Words"), { unit: words, icon: "pen-line" }], ["removed", t("Words removed"), { short: t("Removed words"), good: "none" }],
+      ["agentPages", t("Agent documents")], ["agentWords", t("Agent words"), { unit: words, icon: "bot" }], ["agentRemoved", t("Agent words removed"), { good: "none" }],
+      ["bulkPages", t("Bulk documents")], ["bulkWords", t("Bulk words"), { unit: words, icon: "package" }], ["bulkRemoved", t("Bulk words removed"), { good: "none" }],
+      ["commits", t("Commits"), { icon: "git-commit-horizontal" }], ["files", t("Attachments"), { icon: "paperclip" }],
+      ["comments", t("Comments"), { icon: "message-square" }], ["resolved", t("Resolved")],
+      ["decisionsStarted", t("Decisions started")], ["votes", t("Votes")], ["decisionsClosed", t("Decisions closed")], ["decisions", t("Decisions"), { icon: "vote" }],
+      ["reviewRequests", t("Review requests")], ["reviews", t("Reviews")],
+      ["tasksCreated", t("Tasks created")], ["tasksDone", t("Tasks completed"), { icon: "list-checks" }], ["assigned", t("Assignments")],
+      ["mentions", t("Mentions")], ["mentioned", t("Mentioned")], ["notices", t("Notifications"), { icon: "bell" }], ["activeDays", t("Active days")],
+    ].map(([id, label, extra]) => [id, { label, ...extra }])),
     sources: [
       { id: "own", label: t("Member-written"), color: "var(--orbit-ui-data-1)", words: "words", removed: "removed", pages: "pages" },
       { id: "agent", label: t("Agent-written"), color: "var(--orbit-ui-data-2)", words: "agentWords", removed: "agentRemoved", pages: "agentPages" },
@@ -76,32 +68,22 @@ function teamModel({ provider = () => null } = {}) {
       discussion: { label: t("Discussion"), color: "var(--orbit-ui-data-3)" }, decisions: { label: t("Decisions"), color: "var(--orbit-ui-data-4)" },
       tasks: { label: t("Tasks"), color: "var(--orbit-ui-data-5)" }, rhythm: { label: t("Rhythm"), color: "var(--orbit-ui-data-7)" },
     },
-    statuses: STATUSES.map(id => ({ id, label: t(STATUS_NAMES[id] || id), color: STATUS_COLORS[id] || "var(--orbit-ui-data-muted)" })),
+    statuses: STATUSES.map(id => ({ id, label: t(STATUS_STYLE[id]?.[0] || id), color: STATUS_STYLE[id]?.[1] || "var(--orbit-ui-data-muted)" })),
     widgets: [
       { id: "score", title: t("Activity score"), icon: "activity", describe: t("Each member's share in writing, discussion, decisions, tasks and rhythm, from 0 to 100") },
-      { id: "words", kind: "figure", metric: "words", title: t("Words"), icon: "pen-line", describe: t("Words members wrote themselves"),
-        detail: m => t("Net {count}", { count: w.formatNumber(num(m.words) - num(m.removed)) }) },
-      { id: "pages", kind: "figure", metric: "pages", title: t("Documents"), icon: "file-text", describe: t("Documents with a change of their text"),
-        detail: m => t("{count} created", { count: fmt(num(m.created)) }) },
-      { id: "agent", kind: "figure", metric: "agentWords", title: t("Agent-written"), icon: "bot", describe: t("Words agents wrote, and in how many documents"),
-        detail: m => plural(num(m.agentPages), "{count} doc", "{count} docs", { count: fmt(num(m.agentPages)) }) },
-      { id: "bulk", kind: "figure", metric: "bulkWords", title: t("Bulk-written"), icon: "package", describe: t("Imports, scripts and large pastes"),
-        detail: m => plural(num(m.bulkPages), "{count} doc", "{count} docs", { count: fmt(num(m.bulkPages)) }) },
-      { id: "comments", kind: "figure", metric: "comments", title: t("Comments"), icon: "message-square", describe: t("Comment threads started and replies"),
-        detail: m => t("{count} resolved", { count: fmt(num(m.resolved)) }) },
-      { id: "decisions", kind: "figure", metric: "decisions", title: t("Decisions"), icon: "vote", describe: t("Decisions started, votes cast and decisions closed"),
-        detail: (m, ctx) => [plural(num(m.votes), "{count} vote", "{count} votes", { count: fmt(num(m.votes)) }), ...(ctx?.wide >= 2 ? [t("{count} started", { count: fmt(num(m.decisionsStarted)) })] : [])].join(" · ") },
-      { id: "tasks", kind: "figure", metric: "tasksDone", title: t("Tasks done"), icon: "list-checks", describe: t("Tasks completed and created"),
-        detail: m => t("{count} created", { count: fmt(num(m.tasksCreated)) }) },
-      { id: "notices", kind: "figure", metric: "notices", title: t("Notifications"), icon: "bell", good: "none", describe: t("Mentions, assignments, review requests, vote invitations, replies and verdicts received"),
-        detail: m => plural(num(m.mentioned), "{count} mention", "{count} mentions", { count: fmt(num(m.mentioned)) }) },
-      { id: "commits", kind: "figure", metric: "commits", title: t("Commits"), icon: "git-commit-horizontal", describe: t("Commits that changed documents"),
-        detail: m => plural(num(m.activeDays), "{count} active day", "{count} active days", { count: fmt(num(m.activeDays)) }) },
-      { id: "files", kind: "figure", metric: "files", title: t("Attachments"), icon: "paperclip", describe: t("Files other than documents that were added") },
+      fig("words", "words", t("Words"), "pen-line", t("Words members wrote themselves"), m => t("Net {count}", { count: fmt(num(m.words) - num(m.removed)) })),
+      fig("pages", "pages", t("Documents"), "file-text", t("Documents with a change of their text"), m => t("{count} created", { count: fmt(num(m.created)) })),
+      fig("agent", "agentWords", t("Agent-written"), "bot", t("Words agents wrote, and in how many documents"), docDetail("agentPages")),
+      fig("bulk", "bulkWords", t("Bulk-written"), "package", t("Imports, scripts and large pastes"), docDetail("bulkPages")),
+      fig("comments", "comments", t("Comments"), "message-square", t("Comment threads started and replies"), m => t("{count} resolved", { count: fmt(num(m.resolved)) })),
+      fig("decisions", "decisions", t("Decisions"), "vote", t("Decisions started, votes cast and decisions closed"), (m, ctx) => [plural(num(m.votes), "{count} vote", "{count} votes", { count: fmt(num(m.votes)) }), ...(ctx?.wide >= 2 ? [t("{count} started", { count: fmt(num(m.decisionsStarted)) })] : [])].join(" · ")),
+      fig("tasks", "tasksDone", t("Tasks done"), "list-checks", t("Tasks completed and created"), m => t("{count} created", { count: fmt(num(m.tasksCreated)) })),
+      fig("notices", "notices", t("Notifications"), "bell", t("Mentions, assignments, review requests, vote invitations, replies and verdicts received"), m => plural(num(m.mentioned), "{count} mention", "{count} mentions", { count: fmt(num(m.mentioned)) }), { good: "none" }),
+      fig("commits", "commits", t("Commits"), "git-commit-horizontal", t("Commits that changed documents"), m => plural(num(m.activeDays), "{count} active day", "{count} active days", { count: fmt(num(m.activeDays)) })),
+      fig("files", "files", t("Attachments"), "paperclip", t("Files other than documents that were added")),
       { id: "heatmap", title: t("Activity heatmap"), icon: "calendar-days", metrics: ["score", "words", "pages", "commits"], describe: t("Each day of the past year by its activity score") },
       { id: "trend", title: t("Trend"), icon: "chart-spline", metrics: ["score", "words", "pages", "comments", "decisions", "tasksDone"], describe: t("A metric day by day, one line per member") },
-      { id: "ranking", title: t("Member activity"), icon: "trophy", sizes: ["2x2", "2x3", "4x2"], fluid: true, draw: ranking, table: rankingTable, caption: ctx => ctx.range(),
-        describe: t("Members by their activity score, with its parts and change") },
+      { id: "ranking", title: t("Member activity"), icon: "trophy", sizes: ["2x2", "2x3", "4x2"], fluid: true, draw: ranking, table: rankingTable, caption: ctx => ctx.range(), describe: t("Members by their activity score, with its parts and change") },
       { id: "network", title: t("Collaboration"), icon: "waypoints", describe: t("Who works with whom: mentions, replies, reviews, assignments, votes and shared documents") },
       { id: "folders", title: t("Active folders"), icon: "folder-open", fluid: true, describe: t("Where the words went, by kind of writing") },
       { id: "keywords", title: t("Keywords"), icon: "hash", describe: t("The most frequent words of the range or of the focused day") },
@@ -109,29 +91,24 @@ function teamModel({ provider = () => null } = {}) {
       { id: "sources", title: t("Writing sources"), icon: "layers", describe: t("Member-written, agent-written and bulk-written words per day") },
       { id: "overview", title: t("Project overview"), icon: "layout-dashboard", describe: t("Version, documents, tasks by status, reviews and the newest release") },
       { id: "breakdown", title: t("How the score works"), icon: "sigma", describe: t("The open formula with this period's numbers") },
-      { id: "daily", title: t("Daily details"), icon: "table-2", fluid: true, metrics: ["score", "words", "removed", "pages", "created", "agentWords", "bulkWords", "comments", "decisions", "tasksDone", "notices", "commits"],
-        describe: t("Every day of the range in one table") },
+      { id: "daily", title: t("Daily details"), icon: "table-2", fluid: true, metrics: ["score", "words", "removed", "pages", "created", "agentWords", "bulkWords", "comments", "decisions", "tasksDone", "notices", "commits"], describe: t("Every day of the range in one table") },
     ],
     layout: [
-      { id: "score", size: "2x2" }, { id: "words", size: "1x1" }, { id: "pages", size: "1x1" }, { id: "agent", size: "1x1" }, { id: "bulk", size: "1x1" },
-      { id: "comments", size: "1x1" }, { id: "decisions", size: "1x1" }, { id: "tasks", size: "1x1" }, { id: "notices", size: "1x1" },
-      { id: "heatmap", size: "6x2" }, { id: "trend", size: "4x2" }, { id: "ranking", size: "2x2" },
-      { id: "network", size: "2x2" }, { id: "folders", size: "2x2" }, { id: "keywords", size: "2x2" },
-      { id: "hours", size: "2x2" }, { id: "sources", size: "4x2" }, { id: "overview", size: "2x2" }, { id: "breakdown", size: "4x2" }, { id: "daily", size: "6x3" },
-    ],
+      ["score", "2x2"], ["words", "1x1"], ["pages", "1x1"], ["agent", "1x1"], ["bulk", "1x1"], ["comments", "1x1"], ["decisions", "1x1"], ["tasks", "1x1"], ["notices", "1x1"],
+      ["heatmap", "6x2"], ["trend", "4x2"], ["ranking", "2x2"], ["network", "2x2"], ["folders", "2x2"], ["keywords", "2x2"], ["hours", "2x2"], ["sources", "4x2"], ["overview", "2x2"], ["breakdown", "4x2"], ["daily", "6x3"],
+    ].map(([id, size]) => ({ id, size })),
     overview: [
-      { id: "build", label: t("Version"), value: stats => shortBuild(stats.project?.build) },
-      { id: "pages", label: t("Documents"), value: stats => stats.project?.pages, format: fmt },
-      { id: "commits", label: t("Commits"), value: stats => stats.project?.commits, format: fmt },
-      { id: "contributors", label: t("Contributors"), value: stats => stats.project?.contributors, format: fmt },
+      { id: "build", label: t("Version"), value: s => String(s.project?.build || "").replace(/\+\d{4}\.\d{2}\.\d{2}/, "") },
+      { id: "pages", label: t("Documents"), value: s => s.project?.pages, format: fmt },
+      { id: "commits", label: t("Commits"), value: s => s.project?.commits, format: fmt },
+      { id: "contributors", label: t("Contributors"), value: s => s.project?.contributors, format: fmt },
     ],
-    overviewNotes: stats => [t("Waiting for review: {reviews} · Decisions in progress: {decisions}", { reviews: fmt(num(stats.project?.reviews?.waiting)), decisions: fmt(num(stats.project?.decisions?.open)) })],
+    overviewNotes: s => [t("Waiting for review: {reviews} · Decisions in progress: {decisions}", { reviews: fmt(num(s.project?.reviews?.waiting)), decisions: fmt(num(s.project?.decisions?.open)) })],
     scopeIcon: "users",
     texts: {
       board: t("Team statistics"), all: t("All members"), scopes: t("Members"), score: t("Activity score"), heatScore: t("Activity score"),
-      scoreNote: t("Activity shows how much someone took part, not the quality of the work."), overall: values => plural(values.count, "Average of {count} member", "Average of {count} members"),
-      rank: t("Rank {rank} of {count}"),
-      notCounted: t("Not in the average"), average: t("Member average"), total: t("Everyone"), root: t("Vault root"), tasks: t("Tasks"), seriesName: t("Member"),
+      scoreNote: t("Activity shows how much someone took part, not the quality of the work."), overall: v => plural(v.count, "Average of {count} member", "Average of {count} members"),
+      rank: t("Rank {rank} of {count}"), notCounted: t("Not in the average"), average: t("Member average"), total: t("Everyone"), root: t("Vault root"), tasks: t("Tasks"), seriesName: t("Member"),
       release: t("Latest release"), writtenRuleTitle: t("Who wrote a change"),
       writtenRule: [
         t("Typed: the commit names the page in an Orbit-Editing trailer, so the member typed it in Obsidian's editor."),
@@ -148,86 +125,68 @@ function teamModel({ provider = () => null } = {}) {
         t("Members' names and words of any subject, such as 可以 or 问题, are left out."),
       ].join("\n"),
     },
-    series(stats) {
-      return (Array.isArray(stats?.series) ? stats.series : []).map(item => ({ id: item.id, label: item.id === "" ? t("Unrecognized") : item.label || item.id,
-        color: item.id === "" ? "var(--orbit-ui-data-muted)" : hueColor(item.hue), icon: face(item.id), counted: item.roster === true, agent: item.agent === true }));
-    },
-    scopes(stats) {
-      return model.series(stats).filter(item => item.id !== "").map(item => ({ ...item, hint: String(Math.round(num(stats.scores?.series?.[item.id]?.score))) }));
-    },
+    series: stats => (Array.isArray(stats?.series) ? stats.series : []).map(i => ({ id: i.id, label: i.id === "" ? t("Unrecognized") : i.label || i.id, color: i.id === "" ? "var(--orbit-ui-data-muted)" : hueColor(i.hue), icon: face(i.id), counted: i.roster === true, agent: i.agent === true })),
+    scopes: stats => model.series(stats).filter(i => i.id !== "").map(i => ({ ...i, hint: String(Math.round(num(stats.scores?.series?.[i.id]?.score))) })),
     graph(stats, scope = null) {
-      const series = model.series(stats).filter(item => item.id !== "" && !item.agent);
-      const allowed = new Set(series.map(item => item.id));
+      const series = model.series(stats).filter(i => i.id !== "" && !i.agent), allowed = new Set(series.map(i => i.id));
       const kinds = Object.keys(LINK_WEIGHTS).map(id => ({ id, label: KINDS[id] || id }));
-      const links = (stats?.links || [])
-        .filter(link => link.a && link.b && link.a !== link.b && allowed.has(link.a) && allowed.has(link.b) && (!scope || link.a === scope || link.b === scope))
-        .map(link => ({ source: link.a, target: link.b, value: num(link.weight), parts: kinds.map(kind => ({ id: kind.id, label: kind.label, value: num(link.kinds?.[kind.id]) })) }));
-      const linked = new Set(links.flatMap(link => [link.source, link.target]));
-      const nodes = series.filter(item => (!scope ? (item.counted || linked.has(item.id)) : (item.id === scope || linked.has(item.id))))
-        .map(item => ({ id: item.id, label: item.label, value: num(stats.scores?.series?.[item.id]?.score), color: item.color, icon: made(item.icon) }));
+      const links = (stats?.links || []).filter(l => l.a && l.b && l.a !== l.b && allowed.has(l.a) && allowed.has(l.b) && (!scope || l.a === scope || l.b === scope))
+        .map(l => ({ source: l.a, target: l.b, value: num(l.weight), parts: kinds.map(k => ({ id: k.id, label: k.label, value: num(l.kinds?.[k.id]) })) }));
+      const linked = new Set(links.flatMap(l => [l.source, l.target]));
+      const nodes = series.filter(i => (!scope ? (i.counted || linked.has(i.id)) : (i.id === scope || linked.has(i.id)))).map(i => ({ id: i.id, label: i.label, value: num(stats.scores?.series?.[i.id]?.score), color: i.color, icon: made(i.icon) }));
       return { nodes, links, kinds };
     },
-    pick(id, ctx) { ctx.setScope(ctx.scope === id ? null : id); },
+    pick: (id, ctx) => ctx.setScope(ctx.scope === id ? null : id),
   };
 
-  function parts(stats, score) {
-    return (stats.scores?.table?.dimensions || []).map(dimension => ({ id: dimension.id, label: model.dimensions[dimension.id]?.label || dimension.id, color: model.dimensions[dimension.id]?.color,
-      value: num((score?.dimensions || []).find(item => item.id === dimension.id)?.points) }));
-  }
+  const parts = (stats, score) => (stats.scores?.table?.dimensions || []).map(d => ({ id: d.id, label: model.dimensions[d.id]?.label || d.id, color: model.dimensions[d.id]?.color, value: num((score?.dimensions || []).find(i => i.id === d.id)?.points) }));
   function ranking(ctx) {
     const list = model.series(ctx.stats), scores = ctx.stats.scores || {};
     if (!list.length) { ctx.tile.setEmpty(t("No data")); return; }
     let live = ctx;
     const rows = kit.rows(ctx.body, { cols: "20px minmax(0, 1fr) auto 52px" });
-    rows.classList.add("mod-compact", "orbit-notify-stats-rank");
+    rows.classList.add("mod-compact", "orbit-notify-stats-bars", "orbit-notify-stats-rank");
     rows.style.setProperty("--orbit-ui-detail-col", "2 / -1");
     const line = item => {
-      const score = scores.series?.[item.id], value = Math.round(num(score?.score)), before = scores.previous?.series?.[item.id], opens = item.id !== "";
-      const row = kit.row(rows, { selected: live.scope === item.id, onOpen: opens ? () => live.setScope(live.scope === item.id ? null : item.id) : undefined });
+      const score = scores.series?.[item.id], val = Math.round(num(score?.score)), before = scores.previous?.series?.[item.id];
+      const row = kit.row(rows, { selected: live.scope === item.id, onOpen: item.id !== "" ? () => live.setScope(live.scope === item.id ? null : item.id) : undefined });
       row.dataset.series = item.id;
       const chip = kit.cell(row, "mod-icon"), icon = made(item.icon);
       if (icon) chip.appendChild(icon);
       kit.cell(row, "mod-title", item.label);
-      kit.cell(row, "mod-num orbit-notify-stats-rank-score", String(value));
+      kit.cell(row, "mod-num orbit-notify-stats-rank-score", String(val));
       const change = kit.cell(row, "orbit-notify-stats-rank-delta");
-      if (Number.isFinite(before)) w.delta(change, { value: value - before, format: "number", against: live.against() });
-      const own = parts(live.stats, score), scored = own.reduce((sum, part) => sum + part.value, 0);
-      live.chart(w.segmentBar(kit.cell(row, "mod-detail"), { parts: [...own, { id: "", label: t("Not scored"), value: Math.max(0, 100 - scored), color: "var(--orbit-ui-heat-0)" }],
-        focusable: false, format: points => w.formatNumber(round1(points)), label: item.label }));
+      if (Number.isFinite(before)) w.delta(change, { value: val - before, format: "number", against: live.against() });
+      const own = parts(live.stats, score), scored = own.reduce((s, p) => s + p.value, 0);
+      live.chart(w.segmentBar(kit.cell(row, "mod-detail"), { parts: [...own, { id: "", label: t("Not scored"), value: Math.max(0, 100 - scored), color: "var(--orbit-ui-heat-0)" }], focusable: false, format: pts => fmt(round1(pts)), label: item.label }));
     };
-    list.filter(item => item.counted).forEach(line);
-    const others = list.filter(item => !item.counted);
-    if (others.length) {
-      const note = kit.el(rows, "div", "orbit-notify-stats-rank-note", t("Not in the average"));
-      note.setAttribute("role", "listitem");
-      others.forEach(line);
-    }
-    const legendItems = parts(ctx.stats, null).map(part => ({ id: part.id, label: part.label, color: part.color, shape: "square" }));
-    if (rankingLegendFits({ width: ctx.width?.(), height: ctx.height?.(), rows: list.length, notes: others.length ? 1 : 0, items: legendItems.length })) {
-      w.legend(ctx.body, { items: legendItems }).el.classList.add("orbit-notify-stats-legend");
-    }
+    list.filter(i => i.counted).forEach(line);
+    const others = list.filter(i => !i.counted);
+    if (others.length) { kit.el(rows, "div", "orbit-notify-stats-rank-note", t("Not in the average")).setAttribute("role", "listitem"); others.forEach(line); }
+    const legendItems = parts(ctx.stats, null).map(p => ({ id: p.id, label: p.label, color: p.color, shape: "square" }));
+    if (rankingLegendFits({ width: ctx.width?.(), height: ctx.height?.(), rows: list.length, notes: others.length ? 1 : 0, items: legendItems.length })) w.legend(ctx.body, { items: legendItems }).el.classList.add("orbit-notify-stats-legend");
     ctx.onUpdate?.(next => {
       if (next.stats !== live.stats) return false;
       live = next;
-      for (const rowEl of rows.querySelectorAll("[data-series]")) {
-        const selected = Boolean(rowEl.dataset.series && next.scope === rowEl.dataset.series);
-        rowEl.classList.toggle("is-selected", selected);
-        if (selected) rowEl.setAttribute("aria-current", "true"); else rowEl.removeAttribute("aria-current");
+      for (const el of rows.querySelectorAll("[data-series]")) {
+        const sel = Boolean(el.dataset.series && next.scope === el.dataset.series);
+        el.classList.toggle("is-selected", sel);
+        if (sel) el.setAttribute("aria-current", "true"); else el.removeAttribute("aria-current");
       }
       return true;
     });
   }
   function rankingTable(ctx) {
     const scores = ctx.stats.scores || {}, table = scores.table?.dimensions || [];
-    return { columns: [{ id: "label", label: t("Member"), width: "minmax(0, 1.6fr)" }, { id: "score", label: t("Activity score") }, { id: "change", label: t("Change from before"), format: value => (value === null ? "–" : w.formatNumber(value, { sign: true })) },
-      ...table.map(dimension => ({ id: dimension.id, label: model.dimensions[dimension.id]?.label || dimension.id }))],
-    rows: model.series(ctx.stats).map(item => {
-      const score = scores.series?.[item.id], before = scores.previous?.series?.[item.id], value = Math.round(num(score?.score));
-      return { label: item.counted ? item.label : `${item.label} (${t("Not in the average")})`, score: value, change: Number.isFinite(before) ? value - before : null,
-        ...Object.fromEntries(parts(ctx.stats, score).map(part => [part.id, round1(part.value)])) };
-    }), sort: { id: "score", dir: "desc" } };
+    return {
+      columns: [{ id: "label", label: t("Member"), width: "minmax(0, 1.6fr)" }, { id: "score", label: t("Activity score") }, { id: "change", label: t("Change from before"), format: v => (v === null ? "–" : w.formatNumber(v, { sign: true })) }, ...table.map(d => ({ id: d.id, label: model.dimensions[d.id]?.label || d.id }))],
+      rows: model.series(ctx.stats).map(item => {
+        const score = scores.series?.[item.id], before = scores.previous?.series?.[item.id], val = Math.round(num(score?.score));
+        return { label: item.counted ? item.label : `${item.label} (${t("Not in the average")})`, score: val, change: Number.isFinite(before) ? val - before : null, ...Object.fromEntries(parts(ctx.stats, score).map(p => [p.id, round1(p.value)])) };
+      }),
+      sort: { id: "score", dir: "desc" },
+    };
   }
   return model;
 }
-
-module.exports = { teamModel, rankingLegendFits, RANKING_ROW_PX, RANKING_NOTE_PX, RANKING_LEGEND_LINE_PX, RANKING_LEGEND_ITEM_PX };
+module.exports = { teamModel, rankingLegendFits, RANKING_ROW_PX, RANKING_LEGEND_LINE_PX, RANKING_LEGEND_ITEM_PX };
