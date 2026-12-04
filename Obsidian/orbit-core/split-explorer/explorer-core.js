@@ -282,6 +282,15 @@ class SplitExplorerCorePlugin extends Plugin {
     catch (e) { this.fail('history.store', 'could not find the store', e, undefined, 'warn'); return null; }
   }
 
+  addLocalizedCommand({ name, ...spec }) {
+    const label = name();
+    const added = this.addCommand({ ...spec, name: label });
+    if (added && typeof added.name === 'string' && added.name.endsWith(label)) {
+      this.localizedCommands.push({ command: added, prefix: added.name.slice(0, added.name.length - label.length), name });
+    }
+    return added;
+  }
+
   registerCommands() {
     const activeFile = () => this.app.workspace.getActiveFile();
     const specs = [
@@ -311,11 +320,7 @@ class SplitExplorerCorePlugin extends Plugin {
       ['save-split', () => getT().saveSplit, () => this.promptSnapshot()],
     ];
     for (const [id, name, fn] of specs) {
-      const label = name();
-      const added = this.addCommand({ id, name: label, ...(fn.length ? { checkCallback: fn } : { callback: fn }) });
-      if (added && typeof added.name === 'string' && added.name.endsWith(label)) {
-        this.localizedCommands.push({ command: added, prefix: added.name.slice(0, added.name.length - label.length), name });
-      }
+      this.addLocalizedCommand({ id, name, ...(fn.length ? { checkCallback: fn } : { callback: fn }) });
     }
     this.suite?.registerCommands?.();
   }

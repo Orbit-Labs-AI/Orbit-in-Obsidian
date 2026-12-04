@@ -58,7 +58,8 @@ class TweetCardPlugin extends Plugin {
       }],
       ['window-close', (w, o) => {
         const target = o || w?.win || w;
-        if (target) this.windowClosed(target);
+        const doc = o?.document || w?.doc || w?.document;
+        if (target || doc) this.windowClosed(target, doc);
       }],
       ['orbit-projects:changed', (d) => this.projectsChanged(d)],
       ['orbit-access:changed', () => this.refreshControls()],
@@ -79,28 +80,19 @@ class TweetCardPlugin extends Plugin {
   resizeCard(host, width) { return resizeCard(this, host, width); }
   fetchable(url) { return fetchable(url); }
 
-  cachePath() {
-    return `${this.manifest.dir || `${this.app.vault.configDir}/plugins/${this.manifest.id}`}/cache.json`;
-  }
+  cachePath() { return `${this.manifest.dir || `${this.app.vault.configDir}/plugins/${this.manifest.id}`}/cache.json`; }
 
   diagnose(level, event, ms, data) {
     const sink = this.app?.orbitDiagnostics;
     if (!sink || !(Number(sink.version) >= 1) || typeof sink.push !== 'function') return;
     const id = this.manifest?.id || 'orbit-tweet-card';
     try {
-      if (this.diagnosticsAttached !== sink) {
-        sink.attach?.(id);
-        this.diagnosticsAttached = sink;
-      }
+      if (this.diagnosticsAttached !== sink) { sink.attach?.(id); this.diagnosticsAttached = sink; }
       sink.push({ plugin: id, build: this.manifest?.version, level, event, ms, data });
-    } catch {
-      this.diagnosticsAttached = null;
-    }
+    } catch { this.diagnosticsAttached = null; }
   }
 
-  warn(event, err) {
-    this.diagnose('warn', event, undefined, { name: err?.name });
-  }
+  warn(event, err) { this.diagnose('warn', event, undefined, { name: err?.name }); }
 
   async hydrate() {
     const adapter = this.app.vault.adapter;
@@ -131,31 +123,20 @@ class TweetCardPlugin extends Plugin {
     void this.probeManagedVault();
   }
 
-  syncUi(scope) {
-    this.applySettings();
-    this.restyle();
-    if (scope) this.refreshViews(scope);
-    this.redrawSettings();
-  }
+  syncUi(scope) { this.applySettings(); this.restyle(); if (scope) this.refreshViews(scope); this.redrawSettings(); }
 
   writeCache() {
     if (!this.hydrated) return Promise.resolve();
     const run = async () => {
-      try {
-        await this.app.vault.adapter.write(this.cachePath(), this.store.serialize());
-      } catch (err) {
-        this.warn('tweet-card.cache-write', err);
-      }
+      try { await this.app.vault.adapter.write(this.cachePath(), this.store.serialize()); }
+      catch (err) { this.warn('tweet-card.cache-write', err); }
     };
     return (this.writeChain = (this.writeChain || Promise.resolve()).then(run, run));
   }
 
   scheduleHeightSave() {
     if (this.unloaded || this.heightTimer) return;
-    this.heightTimer = setTimeout(() => {
-      this.heightTimer = null;
-      if (!this.unloaded) this.saveCache();
-    }, 30e3);
+    this.heightTimer = setTimeout(() => { this.heightTimer = null; if (!this.unloaded) this.saveCache(); }, 30e3);
     this.heightTimer.unref?.();
   }
 
@@ -187,9 +168,7 @@ class TweetCardPlugin extends Plugin {
     return shared.length ? { shared, editable: info.editable !== false, maintainers: arr(info.maintainers) } : null;
   }
 
-  redrawSettings() {
-    if (this.settingTab?.containerEl?.isConnected) this.settingTab.display();
-  }
+  redrawSettings() { if (this.settingTab?.containerEl?.isConnected) this.settingTab.display(); }
 
   suiteChanged() {
     if (this.unloaded || !this.hydrated) return;
@@ -334,16 +313,9 @@ class TweetCardPlugin extends Plugin {
     } else Promise.resolve().then(load);
   }
 
-  remount(host, opts) {
-    const card = host.orbitCard;
-    if (card) this.mount(host, card.ref, card.onChange, card.where, card.width, opts);
-  }
+  remount(host, opts) { const c = host.orbitCard; if (c) this.mount(host, c.ref, c.onChange, c.where, c.width, opts); }
 
-  retry(host) {
-    if (!host.orbitCard) return;
-    this.store.failures.delete(host.orbitCard.ref.id);
-    this.remount(host, { force: true });
-  }
+  retry(host) { if (host.orbitCard) { this.store.failures.delete(host.orbitCard.ref.id); this.remount(host, { force: true }); } }
 
   whenNear(host, load) {
     const win = host?.ownerDocument?.defaultView;
@@ -365,18 +337,15 @@ class TweetCardPlugin extends Plugin {
     obs.observe(host);
   }
 
-  windowClosed(win) {
+  windowClosed(win, doc = win?.document) {
     this.nearObservers.get(win)?.disconnect();
     this.nearObservers.delete(win);
     for (const h of [...this.hosts, ...this.waiting.keys()]) {
-      if (h.ownerDocument?.defaultView === win) this.unwatch(h);
+      const d = h.ownerDocument;
+      if ((doc && d === doc) || (win && d?.defaultView === win) || d?.defaultView === null) this.unwatch(h);
     }
-    const doc = win?.document;
     const dispose = doc && this.listening.get(doc);
-    if (dispose) {
-      dispose();
-      this.listening.delete(doc);
-    }
+    if (dispose) { dispose(); this.listening.delete(doc); }
   }
 
   writeCacheWhenIdle() {
@@ -404,24 +373,15 @@ class TweetCardPlugin extends Plugin {
     return docs;
   }
 
-  restyle() {
-    for (const d of this.documents()) applyStyle(d, this.settings);
-  }
+  restyle() { for (const d of this.documents()) applyStyle(d, this.settings); }
 
   mountedHosts() {
     const found = new Set([...this.hosts].filter((h) => h.orbitCard));
-    for (const d of this.documents()) {
-      for (const h of d.querySelectorAll?.('.tweet-card-host') || []) {
-        if (h.orbitCard) found.add(h);
-      }
-    }
+    for (const d of this.documents()) for (const h of d.querySelectorAll?.('.tweet-card-host') || []) if (h.orbitCard) found.add(h);
     return [...found];
   }
 
-  refreshControls() {
-    if (this.unloaded) return;
-    for (const h of this.mountedHosts()) addControls(this, h);
-  }
+  refreshControls() { if (!this.unloaded) for (const h of this.mountedHosts()) addControls(this, h); }
 
   refreshViews(scope = 'content', providerId = null) {
     for (const id of Object.keys(this.epochs)) {
@@ -442,9 +402,7 @@ class TweetCardPlugin extends Plugin {
     }
   }
 
-  projectsConnected() {
-    return tryGet(() => pluginApi(this.app, 'orbit-projects')?.connected?.()) === true;
-  }
+  projectsConnected() { return tryGet(() => pluginApi(this.app, 'orbit-projects')?.connected?.()) === true; }
 
   projectsChanged(detail) {
     if (this.unloaded || !this.hydrated) return;

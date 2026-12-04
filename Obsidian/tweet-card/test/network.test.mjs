@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import http from "node:http";
 import test from "node:test";
+import zlib from "node:zlib";
 import * as fixtures from "./fixtures.mjs";
 import { installGlobals } from "./fake-dom.mjs";
 import { loadPlugin, network, response } from "./load-plugin.mjs";
@@ -149,4 +151,67 @@ test("a GitHub card that needs a connection is not requested again on every moun
   assert.equal((await store.load(ref)).state, "connect");
   assert.equal(store.peek(ref)?.state, "connect");
   assert.equal(provider.calls.fetch, 1);
+});
+
+test("singleHop decompresses gzip, deflate, and br responses from a real HTTP server without stream-closed race, and still rejects truncated streams", async () => {
+  const html = "<!doctype html><html><head><title>Compressed Page</title></head><body><p>" + "hello world ".repeat(400) + "</p></body></html>";
+  const srv = http.createServer((req, res) => {
+    if (req.url === "/gzip") {
+      const body = zlib.gzipSync(Buffer.from(html));
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Content-Encoding": "gzip", "Content-Length": String(body.length) });
+      res.end(body);
+      return;
+    }
+    if (req.url === "/deflate") {
+      const body = zlib.deflateSync(Buffer.from(html));
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Content-Encoding": "deflate", "Content-Length": String(body.length) });
+      res.end(body);
+      return;
+    }
+    if (req.url === "/br") {
+      const body = zlib.brotliCompressSync(Buffer.from(html));
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Content-Encoding": "br", "Content-Length": String(body.length) });
+      res.end(body);
+      return;
+    }
+    if (req.url === "/truncated") {
+      const body = zlib.gzipSync(Buffer.from(html));
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Content-Encoding": "gzip", "Content-Length": String(body.length) });
+      res.flushHeaders();
+      res.write(body.subarray(0, 12), () => setTimeout(() => res.socket?.destroy(), 10));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise((resolve) => srv.listen(0, "127.0.0.1", resolve));
+  const { port } = srv.address();
+  const { request, fetchable } = loadPlugin(["request", "fetchable"], {
+    overrides: {
+      "node:dns": { lookup: (_host, _opts, cb) => cb(null, [{ address: "93.184.216.34", family: 4 }]) },
+      "node:http": {
+        request: (opts, cb) => http.request({
+          method: opts.method, headers: opts.headers, hostname: "127.0.0.1", port, path: opts.path, signal: opts.signal,
+        }, cb),
+      },
+    },
+  });
+  const allowHttp = (u) => {
+    const parsed = new URL(u);
+    return fetchable(`https://${parsed.hostname}${parsed.pathname}${parsed.search}`);
+  };
+  try {
+    for (const path of ["/gzip", "/deflate", "/br"]) {
+      const res = await request(`http://public.example${path}`, { validateUrl: allowHttp });
+      assert.equal(res.status, 200, path);
+      assert.equal(res.text, html, path);
+    }
+    const headOnly = await request("http://public.example/gzip", { validateUrl: allowHttp, stopAtHead: true, truncate: true });
+    assert.equal(headOnly.status, 200);
+    assert.match(headOnly.text, /<title>Compressed Page<\/title>/);
+    await assert.rejects(() => request("http://public.example/truncated", { validateUrl: allowHttp }), /aborted|stream-closed|unexpected end/i);
+  } finally {
+    srv.closeAllConnections?.();
+    await new Promise((resolve) => srv.close(resolve));
+  }
 });

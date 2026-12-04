@@ -272,3 +272,50 @@ test("one near-view observer per window: a diagram of a popout window is watched
     env.restore();
   }
 });
+
+test("unwatch parks popout heatmaps and drops popout mountedHandles, and pruneDeferred drops disconnected mountedHandles", async () => {
+  const env = setUp();
+  try {
+    const app = createFakeApp();
+    const plugin = new env.DiagramsPlugin(app, { id: "orbit-diagrams", version: "x" });
+    await plugin.onload();
+    const popout = createDomHarness();
+    app.workspace.trigger("window-open", { doc: popout.doc, win: popout.win }, popout.win);
+
+    const mainHmDiv = diagramIn(env.dom.doc.body);
+    const mainHmHandle = new env.DiagramHandle(plugin, mainHmDiv, "heatmap\n  columns [A]\n  row R [1]", {});
+    const mainFlowDiv = diagramIn(env.dom.doc.body);
+    const mainFlowHandle = new env.DiagramHandle(plugin, mainFlowDiv, "flowchart LR\n  M1 --> M2", {});
+    const orphanFlowDiv = diagramIn(env.dom.doc.body);
+    const orphanFlowHandle = new env.DiagramHandle(plugin, orphanFlowDiv, "flowchart LR\n  O1 --> O2", {});
+
+    const popHmDiv = diagramIn(popout.doc.body);
+    const popHmHandle = new env.DiagramHandle(plugin, popHmDiv, "heatmap\n  columns [A]\n  row R [2]", {});
+    const popFlowDiv = diagramIn(popout.doc.body);
+    const popFlowHandle = new env.DiagramHandle(plugin, popFlowDiv, "flowchart LR\n  P1 --> P2", {});
+
+    assert.equal(plugin.heatmaps.size, 2);
+    assert.equal(plugin.mountedHandles.has(popHmHandle), true);
+    assert.equal(plugin.mountedHandles.has(popFlowHandle), true);
+    assert.equal(popHmHandle.inner.parked, undefined);
+
+    app.workspace.trigger("window-close", { doc: popout.doc, win: popout.win }, popout.win);
+    assert.equal(popHmHandle.inner.parked, true, "popout heatmap is parked on window close");
+    assert.equal(popHmHandle.inner.observer, null, "popout heatmap ResizeObserver is stopped");
+    assert.equal(plugin.heatmaps.size, 1, "only main heatmap stays tracked");
+    assert.equal(plugin.heatmaps.has(mainHmHandle.inner), true);
+    assert.equal(plugin.mountedHandles.has(popHmHandle), false);
+    assert.equal(plugin.mountedHandles.has(popFlowHandle), false);
+    assert.equal(plugin.mountedHandles.has(mainHmHandle), true);
+    assert.equal(plugin.mountedHandles.has(mainFlowHandle), true);
+
+    orphanFlowDiv.remove();
+    plugin.pruneDeferred();
+    assert.equal(plugin.mountedHandles.has(orphanFlowHandle), false, "disconnected handle is pruned from mountedHandles");
+    assert.equal(plugin.mountedHandles.has(mainFlowHandle), true, "connected handle stays in mountedHandles");
+
+    plugin.onunload();
+  } finally {
+    env.restore();
+  }
+});

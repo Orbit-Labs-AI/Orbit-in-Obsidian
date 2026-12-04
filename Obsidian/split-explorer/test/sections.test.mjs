@@ -229,3 +229,58 @@ test("the dividers and the pane marks leave the tab order while a dialog, a menu
     delete globalThis.document;
   }
 });
+
+test("disposing SectionLayout mid-drag removes is-grabbing and is-active classes and aborts pointer listeners", () => {
+  const { plugin, split } = fixture({ dims: [50, 50, 0] });
+  const makeClassEl = () => {
+    const classes = new Set();
+    return {
+      addClass: (...names) => names.forEach((n) => classes.add(n)),
+      removeClass: (...names) => names.forEach((n) => classes.delete(n)),
+      hasClass: (n) => classes.has(n),
+    };
+  };
+  const body = makeClassEl();
+  const winListeners = new Map();
+  const win = {
+    addEventListener(type, fn, opts) {
+      if (!winListeners.has(type)) winListeners.set(type, new Set());
+      winListeners.get(type).add(fn);
+      opts?.signal?.addEventListener("abort", () => winListeners.get(type)?.delete(fn), { once: true });
+    },
+    requestAnimationFrame: (fn) => { fn(); return 1; },
+    cancelAnimationFrame: () => {},
+  };
+  const doc = { body, defaultView: win };
+  const handle = { ...makeClassEl(), ownerDocument: doc, setPointerCapture: () => {} };
+  split.children[0].resizeHandleEl = handle;
+  for (let i = 0; i < split.children.length; i++) {
+    split.children[i].containerEl.getBoundingClientRect = () => ({ top: i * 300, height: 300 });
+  }
+  const layout = new SectionLayout(plugin);
+  layout.folded.clear();
+  let prevented = 0;
+  layout.onPointerDown({
+    button: 0,
+    clientY: 300,
+    pointerId: 1,
+    target: handle,
+    preventDefault: () => { prevented += 1; },
+    stopPropagation: () => {},
+    stopImmediatePropagation: () => {},
+  });
+  assert.equal(prevented, 1);
+  assert.ok(layout.drag);
+  assert.equal(handle.hasClass("is-active"), true);
+  assert.equal(body.hasClass("is-grabbing"), true);
+  assert.equal(winListeners.get("pointermove")?.size, 1);
+  assert.equal(winListeners.get("pointerup")?.size, 1);
+
+  layout.dispose();
+  assert.equal(layout.drag, null);
+  assert.equal(handle.hasClass("is-active"), false);
+  assert.equal(body.hasClass("is-grabbing"), false);
+  assert.equal(winListeners.get("pointermove")?.size, 0);
+  assert.equal(winListeners.get("pointerup")?.size, 0);
+  assert.equal(winListeners.get("pointercancel")?.size, 0);
+});
