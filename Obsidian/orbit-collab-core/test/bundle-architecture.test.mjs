@@ -228,4 +228,31 @@ describe("Wave 3.5 bundle architecture invariants (#115.3)", () => {
       await access(path.join(obsidianRoot, rel), constants.X_OK);
     }
   });
+
+  it("keeps reciprocal language links and valid local links/anchors in collaboration guides", async () => {
+    const slug = heading => heading.toLowerCase().replace(/<[^>]+>/g, "").replace(/[^\p{L}\p{N}_\-\s]/gu, "").replace(/\s/g, "-");
+    const dirs = ["orbit-comments", "orbit-collab-core", "orbit-identity", "orbit-board", "orbit-decisions"];
+    for (const dir of dirs) {
+      for (const name of ["README.md", "README.zh-CN.md", "CHANGELOG.md", "CHANGELOG.zh-CN.md"]) {
+        const file = path.join(obsidianRoot, dir, name);
+        const text = await readFile(file, "utf8");
+        assert.ok(text.includes(name.endsWith("zh-CN.md") ? `](${name.replace(".zh-CN", "")})` : `](${name.replace(".md", ".zh-CN.md")})`), file);
+        for (const match of text.matchAll(/\[[^\]\n]*\]\(([^\s)]+)\)/g)) {
+          const href = match[1];
+          if (/^[a-z][a-z0-9+.-]*:/i.test(href)) continue;
+          const [relative, anchor] = href.split("#");
+          const target = relative ? path.resolve(path.dirname(file), decodeURIComponent(relative)) : file;
+          assert.ok(existsSync(target), `${file}: ${href}`);
+          if (anchor && target.endsWith(".md")) {
+            const body = await readFile(target, "utf8");
+            assert.ok([...body.matchAll(/^#{1,6}\s+(.+)$/gm)].some(heading => slug(heading[1]) === decodeURIComponent(anchor)), `${file}: missing anchor ${href}`);
+          }
+        }
+      }
+    }
+    const en = await readFile(path.join(obsidianRoot, "orbit-comments/README.md"), "utf8");
+    const zh = await readFile(path.join(obsidianRoot, "orbit-comments/README.zh-CN.md"), "utf8");
+    const commands = text => [...text.matchAll(/```sh\n([\s\S]*?)```/g)].map(match => match[1]);
+    assert.deepEqual(commands(en), commands(zh));
+  });
 });

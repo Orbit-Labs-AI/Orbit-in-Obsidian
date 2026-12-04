@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { loadPlugin } from "./load-plugin.mjs";
 
-const { sanitizeSettings, DEFAULTS, matchLinkLine } = loadPlugin(["sanitizeSettings", "DEFAULTS", "matchLinkLine"]);
+const { sanitizeSettings, DEFAULTS, matchLinkLine, STRINGS } = loadPlugin(["sanitizeSettings", "DEFAULTS", "matchLinkLine", "STRINGS"]);
 
 test("missing or unknown settings fall back to the defaults", () => {
   assert.deepEqual({ ...sanitizeSettings(undefined) }, { ...DEFAULTS });
@@ -36,4 +36,9 @@ test("named links become cards only when the setting is on", () => {
   assert.deepEqual({ id: match.id, start: match.start, end: match.end }, { id: "42", start: 2, end: line.length });
   assert.equal(matchLinkLine("see [A post](https://x.com/a/status/42)", true), null, "still only alone on a line");
   assert.equal(matchLinkLine("[A post](https://example.com/status/42)", true), null);
+});
+
+test("every interface text of Orbit Cards has its Chinese and its English version", () => {
+  assert.deepEqual(Object.keys(STRINGS.zh).sort(), Object.keys(STRINGS.en).sort());
+  for (const key of Object.keys(STRINGS.en)) assert.equal(typeof STRINGS.zh[key], typeof STRINGS.en[key], key);
 });
