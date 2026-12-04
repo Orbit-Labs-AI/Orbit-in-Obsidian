@@ -172,4 +172,12 @@ module.exports = {
   "Page deleted": "页面已删除",
   "Restored": "已恢复",
   "Page restored": "页面已恢复",
+  "Everyone": "所有人",
+  "Yourself": "你",
+  "Every {agent}": "所有 {agent}",
+  "Every agent": "所有智能体",
+  "All your agents": "你的所有智能体",
+  "Every agent of @{login}": "@{login} 的所有智能体",
+  "Your agent {agent}": "你的智能体 {agent}",
+  "{agent} of @{login}": "@{login} 的 {agent}",
 };
