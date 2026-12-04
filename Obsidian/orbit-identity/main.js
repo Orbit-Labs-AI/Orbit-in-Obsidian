@@ -6451,11 +6451,18 @@ function parseDocument(raw, { key = "", maxCacheEntries = DEFAULT_CACHE_LIMIT } 
 
   const links = extractLinksFromLines(lines, lineStarts, lineMask);
   const terminator = fm.hasFrontmatter ? (fm.prefix.trimEnd().endsWith("...") ? "..." : "---") : "";
+  const fmData = Object.create(null);
+  if (fm.properties && typeof fm.properties === "object") {
+    for (const [k, v] of Object.entries(fm.properties)) {
+      if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
+      fmData[k] = v;
+    }
+  }
   const ast = Object.freeze({
     text, eol, hadBom, lines: Object.freeze(lines), lineStarts,
     frontmatter: Object.freeze({
       present: fm.hasFrontmatter, startLine: 0, endLine: fmEndLine, endOffset: fm.prefix.length,
-      terminator, raw: fm.frontmatter, data: fm.properties,
+      terminator, raw: fm.frontmatter, data: Object.freeze(fmData),
     }),
     lineMask,
     blocks: Object.freeze([]),
@@ -11266,7 +11273,7 @@ function foldTaskEvents(eventsIterable) {
   const ordered = [...(eventsIterable || [])].filter(e => e && typeof e === "object" && e.kind !== "doc-meta").sort(compareEventOrder);
   const byId = new Map();
   for (const ev of ordered) {
-    const id = String(ev.id || ev.patch?.id || "").trim();
+    const id = String(ev.taskId || ev.patch?.id || ev.id || "").trim();
     if (!id) continue;
     const prev = byId.get(id);
     const op = TASK_EVENT_OPS.includes(ev.op) ? ev.op : "update";
@@ -18632,6 +18639,7 @@ module.exports = { ROUTES, createRouter, getRouter };
 "use strict";
 
 const ORBIT_SHARED_KEY = Symbol.for("orbit.shared.v1");
+const RESERVED_SLOTS = new Set(["slots", "owners", "__proto__", "constructor", "prototype"]);
 
 function createRegistry() {
   return {
@@ -18664,11 +18672,15 @@ function registerShared(app, slot, value, owner = null) {
   const shared = getShared(app);
   const token = owner || Symbol(String(slot));
   shared.slots.set(slot, { value, owner: token });
+  if (!RESERVED_SLOTS.has(slot)) shared[slot] = value;
   if (!shared.owners.has(token)) shared.owners.set(token, new Set());
   shared.owners.get(token).add(slot);
   return () => {
     const entry = shared.slots.get(slot);
-    if (entry && entry.owner === token) shared.slots.delete(slot);
+    if (entry && entry.owner === token) {
+      shared.slots.delete(slot);
+      if (!RESERVED_SLOTS.has(slot)) delete shared[slot];
+    }
     const held = shared.owners.get(token);
     if (held) {
       held.delete(slot);
@@ -18684,7 +18696,10 @@ function releaseSharedOwner(app, owner) {
   if (held) {
     for (const slot of held) {
       const entry = shared.slots.get(slot);
-      if (entry && entry.owner === owner) shared.slots.delete(slot);
+      if (entry && entry.owner === owner) {
+        shared.slots.delete(slot);
+        if (!RESERVED_SLOTS.has(slot)) delete shared[slot];
+      }
     }
     shared.owners.delete(owner);
   }
@@ -24908,7 +24923,7 @@ function computeReminders({ actor, tasks = [], decisions = [], ballots = [], com
     else if (!rec.values.due) add("task", rec, "Deadline needs confirmation", assignKey, "assignment", undefined, since("assignment"));
     else if (rec.values.due <= soonKey) {
       const reason = rec.values.due < today ? "Overdue" : "Due soon";
-      add("task", rec, reason, [rec.id, reason, rec.values.due], "deadline", undefined, since("deadline"));
+      add("task", rec, reason, [rec.id, reason, rec.values.due, today], "deadline", undefined, since("deadline"));
     } else add("task", rec, "Assigned to you", assignKey, "assignment", undefined, since("assignment"));
   }
   for (const rec of decisions) {

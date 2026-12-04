@@ -110,7 +110,7 @@ function foldTaskEvents(eventsIterable) {
   const ordered = [...(eventsIterable || [])].filter(e => e && typeof e === "object" && e.kind !== "doc-meta").sort(compareEventOrder);
   const byId = new Map();
   for (const ev of ordered) {
-    const id = String(ev.id || ev.patch?.id || "").trim();
+    const id = String(ev.taskId || ev.patch?.id || ev.id || "").trim();
     if (!id) continue;
     const prev = byId.get(id);
     const op = TASK_EVENT_OPS.includes(ev.op) ? ev.op : "update";

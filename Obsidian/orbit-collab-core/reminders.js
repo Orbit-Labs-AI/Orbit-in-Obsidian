@@ -102,7 +102,7 @@ function computeReminders({ actor, tasks = [], decisions = [], ballots = [], com
     else if (!rec.values.due) add("task", rec, "Deadline needs confirmation", assignKey, "assignment", undefined, since("assignment"));
     else if (rec.values.due <= soonKey) {
       const reason = rec.values.due < today ? "Overdue" : "Due soon";
-      add("task", rec, reason, [rec.id, reason, rec.values.due], "deadline", undefined, since("deadline"));
+      add("task", rec, reason, [rec.id, reason, rec.values.due, today], "deadline", undefined, since("deadline"));
     } else add("task", rec, "Assigned to you", assignKey, "assignment", undefined, since("assignment"));
   }
   for (const rec of decisions) {

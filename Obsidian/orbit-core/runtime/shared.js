@@ -1,6 +1,7 @@
 "use strict";
 
 const ORBIT_SHARED_KEY = Symbol.for("orbit.shared.v1");
+const RESERVED_SLOTS = new Set(["slots", "owners", "__proto__", "constructor", "prototype"]);
 
 function createRegistry() {
   return {
@@ -33,11 +34,15 @@ function registerShared(app, slot, value, owner = null) {
   const shared = getShared(app);
   const token = owner || Symbol(String(slot));
   shared.slots.set(slot, { value, owner: token });
+  if (!RESERVED_SLOTS.has(slot)) shared[slot] = value;
   if (!shared.owners.has(token)) shared.owners.set(token, new Set());
   shared.owners.get(token).add(slot);
   return () => {
     const entry = shared.slots.get(slot);
-    if (entry && entry.owner === token) shared.slots.delete(slot);
+    if (entry && entry.owner === token) {
+      shared.slots.delete(slot);
+      if (!RESERVED_SLOTS.has(slot)) delete shared[slot];
+    }
     const held = shared.owners.get(token);
     if (held) {
       held.delete(slot);
@@ -53,7 +58,10 @@ function releaseSharedOwner(app, owner) {
   if (held) {
     for (const slot of held) {
       const entry = shared.slots.get(slot);
-      if (entry && entry.owner === owner) shared.slots.delete(slot);
+      if (entry && entry.owner === owner) {
+        shared.slots.delete(slot);
+        if (!RESERVED_SLOTS.has(slot)) delete shared[slot];
+      }
     }
     shared.owners.delete(owner);
   }

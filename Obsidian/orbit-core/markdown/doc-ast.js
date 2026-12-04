@@ -212,11 +212,18 @@ function parseDocument(raw, { key = "", maxCacheEntries = DEFAULT_CACHE_LIMIT } 
 
   const links = extractLinksFromLines(lines, lineStarts, lineMask);
   const terminator = fm.hasFrontmatter ? (fm.prefix.trimEnd().endsWith("...") ? "..." : "---") : "";
+  const fmData = Object.create(null);
+  if (fm.properties && typeof fm.properties === "object") {
+    for (const [k, v] of Object.entries(fm.properties)) {
+      if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
+      fmData[k] = v;
+    }
+  }
   const ast = Object.freeze({
     text, eol, hadBom, lines: Object.freeze(lines), lineStarts,
     frontmatter: Object.freeze({
       present: fm.hasFrontmatter, startLine: 0, endLine: fmEndLine, endOffset: fm.prefix.length,
-      terminator, raw: fm.frontmatter, data: fm.properties,
+      terminator, raw: fm.frontmatter, data: Object.freeze(fmData),
     }),
     lineMask,
     blocks: Object.freeze([]),
