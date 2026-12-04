@@ -45,7 +45,7 @@ Orbit in Obsidian 个人效率版的所有重要变更都记录在这里。版�
 - **面向开发者与 Agent**：Orbit in Obsidian 个人效率版只为读取笔记的历史启动一个程序：`git`，且只用读取命令；构建时会拒绝其他任何模块或插件包提到 `child_process`。评论界面来自共享的 `orbit-core/comments`，并配有个人版适配器；插件包恰好包含 `docs/design.md` 列出的共享模块。
 - **面向开发者与 Agent**：`comment.threads` 的 `path` 写的是笔记以前的路径（重命名或归档移动之前）时，也能找到它的评论，返回的是笔记当前的路径。
 - **面向开发者与 Agent**：共享核心从 Orbit in Obsidian 团队协作版合并后的代码树同步。离线测试从 64 个增加到 105 个，`e2e/` 中的隐藏端到端场景覆盖历史页面、评论、新手指南、评论栏、评论线程和从 0.0.8 升级。
-- **面向开发者与 Agent**：事件 `orbit-comments:open-thread`（参数 `{ topicId, path }`）会打开笔记中的讨论，并在评论侧栏中显示它的卡片；共享核心与 `orbit-collab` e4410577（Orbit in Obsidian 团队协作版 0.1.0-dev.19）相同，`orbit-core/collab/identities.js` 加入 `docs/design.md` 列出的共享模块。
+- **面向开发者与 Agent**：事件 `orbit-comments:open-thread`（参数 `{ topicId, path }`）会打开笔记中的讨论，并在评论侧栏中显示它的卡片；共享核心与 `orbit-collab` 9df24a1f（Orbit in Obsidian 团队协作版 0.1.0-dev.19）相同，`orbit-core/collab/identities.js` 加入 `docs/design.md` 列出的共享模块。
 - **面向开发者与 Agent**：`comment.thread` 和 `comment.threads` 在 `anchor.follow` 中给出跟踪结果（`state`、`rule`、`since`、`changed`、`widened`）；Orbit in Obsidian 个人效率版用自己的历史为共享接口 `registerHistorySource` 提供版本（`plugins/orbit-personal/src/history-source.js` 中的 `historyVersionSource`），共享的跟踪程序从每台设备为每条评论保存的检查点开始，每次最多读取 32 个版本；隐藏场景 `follow` 检查跨两个 Git 版本改写的段落。
 
 ### 说明
