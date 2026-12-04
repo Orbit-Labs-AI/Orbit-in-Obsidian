@@ -1084,16 +1084,6 @@ test("command names follow the language that the saved settings choose", async (
   assert.notEqual(getT().undoLast, chinese);
 });
 
-test("the legacy records key is cleared only where an old build left it", async () => {
-  const { SplitExplorerCorePlugin } = loadBundle();
-  const clean = sidebarFixture({ storage: new Map([["split-explorer-device", "aaaaaa"]]), settings: { layout: "panes" } });
-  await new SplitExplorerCorePlugin(clean.app, { id: "orbit-split-explorer", version: "test" }).onload();
-  assert.equal((clean.calls.storageWrites ?? []).includes("split-explorer-records"), false);
-  const legacy = sidebarFixture({ storage: new Map([["split-explorer-device", "aaaaaa"], ["split-explorer-records", "[]"]]), settings: { layout: "panes" } });
-  await new SplitExplorerCorePlugin(legacy.app, { id: "orbit-split-explorer", version: "test" }).onload();
-  assert.equal(legacy.storage.has("split-explorer-records"), false);
-});
-
 test("a store probe that throws leaves Split View loaded, with the history in its legacy place", async () => {
   const { SplitExplorerCorePlugin } = loadBundle();
   const fixture = sidebarFixture({ storage: new Map([["split-explorer-device", "aaaaaa"]]), settings: { layout: "panes" } });

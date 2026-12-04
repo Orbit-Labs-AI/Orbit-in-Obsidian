@@ -2,74 +2,197 @@
 
 const { Notice, TFile, TFolder, setTooltip } = require('obsidian');
 const { orbitOf } = require('../../../orbit-core/runtime/capabilities');
-const { loginFromEmail } = require('../../../orbit-core/runtime/login');
-const { rootNames, teamConfigPath } = require('../../../orbit-core/collab/vault-paths');
-const { YIELD_MS, cancelTimeout, scheduleTimeout, yieldToFrame } = require('../../../orbit-core/split-explorer/constants');
+const { CORE_MENU_SOURCES, PLUGIN_ID, YIELD_MS, cancelTimeout, scheduleTimeout, yieldToFrame } = require('../../../orbit-core/split-explorer/constants');
 const { inside } = require('../../../orbit-core/split-explorer/disk-move');
 const { isRoot } = require('../../../orbit-core/split-explorer/classifier');
-const { CORE_DEFAULTS, errorInfo, safeVaultPath, sanitizeCoreSettings } = require('../../../orbit-core/split-explorer/settings-core');
-const { getT } = require('../../../orbit-core/split-explorer/strings-core');
-const { ACCESS_NOTICE_MS, DEVICE_KEYS, IDENTITY_PLUGIN, MEMBER_MARKER, PROJECTS_PLUGIN, PROTECTION_FILE, SYNC_PLUGIN, TEAM_CONFIG, TEAM_CONFIG_RELOAD_MS } = require('./constants');
+const { CORE_DEFAULTS, addMenuItem, errorInfo, safeVaultPath, sanitizeCoreSettings } = require('../../../orbit-core/split-explorer/settings-core');
+const { STRINGS, extendStrings, getT } = require('../../../orbit-core/split-explorer/strings-core');
+const { REVIEW_MENU, ReviewController } = require('./reviews');
 
+const MENU_SOURCES = new Set([...CORE_MENU_SOURCES, REVIEW_MENU]);
+const PROTECTION_FILE = 'protection.json';
+const DEVICE_KEYS = ['author', 'history'];
+const MEMBER_MARKER = 'orbit-member-folder.json';
+const IDENTITY_PLUGIN = 'orbit-identity';
 const DEFAULTS = Object.freeze({ ...CORE_DEFAULTS, author: '', memberRoot: '团队' });
-const TEAM_SWITCHER = '公司 = building-2\n团队 = users\n知识与指南 = library\n\n产品与研发 = code\n市场与增长 = trending-up\n商务与销售 = handshake\n品牌与设计 = palette\n其他职能 = briefcase';
-const MENU_OPS = [['danger', 'lucide-trash-2', 'delete'], ['danger', 'lucide-edit-3', 'rename'], ['action', 'lucide-folder-tree', 'move'], ['action', 'lucide-files', 'copy'], ['action-primary', 'lucide-folder-plus', 'move']];
+const TEAM_SWITCHER = [
+  '公司 = building-2', '团队 = users', '知识与指南 = library', '',
+  '产品与研发 = code', '市场与增长 = trending-up', '商务与销售 = handshake',
+  '品牌与设计 = palette', '其他职能 = briefcase',
+].join('\n');
+const MENU_OPS = [
+  ['danger', 'lucide-trash-2', 'delete'],
+  ['danger', 'lucide-edit-3', 'rename'],
+  ['action', 'lucide-folder-tree', 'move'],
+  ['action', 'lucide-files', 'copy'],
+  ['action-primary', 'lucide-folder-plus', 'move'],
+];
+
+const storeLayout = () => require('../../../orbit-core/collab/store-layout');
+const maint = (en, zh) => [
+  (w) => (w ? `${en} managed by the maintainers; please contact ${w}` : `${en} managed by the maintainers.`),
+  (w) => (w ? `${zh}由维护者管理，请联系 ${w}` : `${zh}由维护者管理。`),
+];
+const charge = (w) => `${w} ${w.includes(',') ? 'are' : 'is'} in charge here`;
+
+const COLLAB_PAIRS = {
+  topOnly: maint('Top-level folders are', '一级文件夹'),
+  protectedOnly: maint('This place is', '这里'),
+  memberRoot: ['Member root', '成员根目录'],
+  memberRootDesc: ['Auto-expand your own member folders and fold others.', '自动展开你的个人文件夹并收起其他成员。'],
+  reviewButton: [
+    (n) => `To review: ${n ? `${n} ${n === 1 ? 'page waits' : 'pages wait'}` : 'no page waits'} for you`,
+    (n) => (n ? `待审阅：${n} 个页面等你审阅` : '待审阅：没有等你审阅的页面'),
+  ],
+  reviewCommand: ['Show the pages waiting for my review', '显示待我审阅的页面'],
+  reviewList: ['Pages waiting for your review', '等你审阅的页面'],
+  reviewEmpty: ['No page waits for your review.', '没有等你审阅的页面。'],
+  reviewBack: ['Back to the files', '返回文件列表'],
+  reviewChanges: ['Changes requested', '需修改'],
+  reviewRound: [(n) => `Round ${n}`, (n) => `第 ${n} 轮`],
+  accessOnly: [
+    (w) => (w ? `${charge(w)}; please contact ${w}` : 'Only folder owners may change this path.'),
+    (w) => (w ? `这里由 ${w} 负责，请联系 ${w}` : '仅文件夹负责人可修改此处。'),
+  ],
+  accessNotice: [
+    (w) => (w ? `${charge(w)}. Team permissions are advisory.` : 'Team permissions are advisory.'),
+    (w) => (w ? `这里由 ${w} 负责（当前仅提示）。` : '此处权限仅提示。'),
+  ],
+  ownersTip: [(w, d) => `Owners: ${w}${d ? ` · ${d}` : ''}`, (w, d) => `负责人：${w}${d ? ` · ${d}` : ''}`],
+  ownersFrom: [(w, f) => `${w} (inherited from ${f})`, (w, f) => `${w}（继承自 ${f}）`],
+  ownersSeparator: ['; ', '；'],
+  accessMenu: ['Owners and permissions…', '负责人与权限…'],
+  team: ['Team', '团队'],
+  teamTip: ['Shared team setting synced across members.', '团队共享设置，各成员保持一致。'],
+  teamIntro: [
+    (m) => `Team settings · managed by ${m || 'the maintainers'}. Marked settings sync via Orbit Sync.`,
+    (m) => `团队设置 · 由${m || '维护者'}管理，标有“团队”的设置经 Orbit Sync 同步。`,
+  ],
+  teamMaintainer: ['Team settings: marked edits sync via Orbit Sync.', '团队设置：标有“团队”的修改经 Orbit Sync 同步。'],
+  languageSuite: [
+    (n) => `Follows Orbit Identity: ${n}. Change it in Orbit Identity’s settings.`,
+    (n) => `跟随 Orbit Identity：${n}。请在 Orbit Identity 设置中修改。`,
+  ],
+  authorIdentity: [
+    (l) => `Recorded as ${l} from Orbit Identity; fallback below applies when Identity is off.`,
+    (l) => `更改记为 Orbit Identity 的 ${l}；下方名称仅在未启用时生效。`,
+  ],
+  author: ['Your name in the history', '你在历史中的名字'],
+  authorDesc: [(id) => `Shown next to changes from this device (defaults to ${id}).`, (id) => `显示在本设备更改旁（默认显示 ${id}）。`],
+  switcherTeamExample: ['Orbit Labs today', '今天的 Orbit Labs'],
+  historyIntro: [
+    'Stored per device and month in Collaboration/log/explorer (or .split-explorer-history); pruned after 3 months.',
+    '按设备和月份保存在协作存储或 .split-explorer-history，三个月后清理（命名快照保留）。',
+  ],
+};
+
+const COLLAB_EXPLAIN = {
+  store: [(s) => `${s}: shared collaboration store, always listed in ${s}.`, (s) => `${s}：协作存储目录，始终列在${s}区。`],
+  storeFolder: [(s, f) => `${s}, via folder ${f}: shared collaboration store.`, (s, f) => `${s}（跟随 ${f}）：协作存储目录。`],
+};
+
+const pickLang = (i) => ({
+  ...Object.fromEntries(Object.entries(COLLAB_PAIRS).map(([k, v]) => [k, v[i]])),
+  explain: Object.fromEntries(Object.entries(COLLAB_EXPLAIN).map(([k, v]) => [k, v[i]])),
+});
+
+extendStrings({ en: pickLang(0), zh: pickLang(1) });
+
 const switcherExamples = (t) => [[TEAM_SWITCHER, t.switcherTeamExample]];
 const memberLoginFromFolderName = (n) => /\(\s*@([^)\s/]+)\s*\)/.exec(String(n ?? ''))?.[1]?.toLowerCase() ?? null;
 const normLogin = (v) => (typeof v === 'string' && v.trim() ? v.trim().replace(/^@/, '').toLowerCase() : null);
 const trimStrs = (l) => (Array.isArray(l) ? l.filter((e) => typeof e === 'string' && e.trim()).map((e) => e.trim()) : []);
-const inProtection = (p, prot, login = null) => { const c = prot && typeof p === 'string' ? p.replace(/^\/+|\/+$/g, '') : ''; return c ? require('../../../orbit-core/collab/access').protectedFor(prot, login || '', c) : false; };
-const parseProtection = (d) => (!d || typeof d !== 'object' || d.schema !== 1 || !Array.isArray(d.paths) ? null : { paths: trimStrs(d.paths), allow: trimStrs(d.allow) });
+const cleanRoot = (v) => {
+  if (typeof v !== 'string') return null;
+  const r = v.trim().replace(/^\/+|\/+$/g, '');
+  return !r || (safeVaultPath(r) && !r.includes('/')) ? r : null;
+};
 
-const sanitizeSettings = (saved) => sanitizeCoreSettings(saved, DEFAULTS, (out, raw) => {
-  if (typeof raw?.author === 'string') out.author = raw.author.trim().slice(0, 100);
-  if (typeof raw?.memberRoot === 'string') { const r = raw.memberRoot.trim().replace(/^\/+|\/+$/g, ''); if (!r || (safeVaultPath(r) && !r.includes('/'))) out.memberRoot = r; }
-});
+function resolvePropertyOrder(app) {
+  const ord = orbitOf(app).capability('identity')?.properties?.order
+    ?? app?.plugins?.getPlugin?.(IDENTITY_PLUGIN)?.api?.properties?.order;
+  return Array.isArray(ord) && ord.length ? ord : require('../../../orbit-core/collab/property-order').ORDER;
+}
+
+function inProtection(path, prot, login = null) {
+  const clean = prot && typeof path === 'string' ? path.replace(/^\/+|\/+$/g, '') : '';
+  return clean ? require('../../../orbit-core/collab/access').protectedFor(prot, login || '', clean) : false;
+}
+
+function parseProtection(data) {
+  if (!data || typeof data !== 'object' || data.schema !== 1 || !Array.isArray(data.paths)) return null;
+  return { paths: trimStrs(data.paths), allow: trimStrs(data.allow) };
+}
+
+function sanitizeSettings(saved) {
+  return sanitizeCoreSettings(saved, DEFAULTS, (out, raw) => {
+    if (typeof raw?.author === 'string') out.author = raw.author.trim().slice(0, 100);
+    const root = cleanRoot(raw?.memberRoot);
+    if (root !== null) out.memberRoot = root;
+  });
+}
 
 function teamSharing(info) {
   if (!info || typeof info !== 'object' || !info.managed) return null;
-  const ls = (v) => (Array.isArray(v) ? v.filter((i) => typeof i === 'string') : null);
-  const local = ls(info.local) ?? DEVICE_KEYS, keys = info.policy === 'keys' ? ls(info.keys) ?? [] : Object.keys(DEFAULTS);
+  const strs = (v) => (Array.isArray(v) ? v.filter((i) => typeof i === 'string') : null);
+  const local = strs(info.local) ?? DEVICE_KEYS;
+  const keys = info.policy === 'keys' ? strs(info.keys) ?? [] : Object.keys(DEFAULTS);
   const shared = keys.filter((k) => Object.hasOwn(DEFAULTS, k) && !local.includes(k));
-  return shared.length ? { shared, editable: info.editable !== false, maintainers: ls(info.maintainers) ?? [] } : null;
+  return shared.length ? { shared, editable: info.editable !== false, maintainers: strs(info.maintainers) ?? [] } : null;
 }
 
 function gitConfigUserEmail(text) {
   if (typeof text !== 'string' || !text) return null;
-  let inU = false, email = null;
+  let inUser = false;
+  let email = null;
   for (const raw of text.split(/\r?\n/)) {
     const l = raw.trim();
     if (!l || l[0] === '#' || l[0] === ';') continue;
     const sec = /^\[([^\]]+)\]/.exec(l);
-    if (sec) { inU = sec[1].trim().toLowerCase() === 'user'; continue; }
-    const eq = inU ? l.indexOf('=') : -1;
-    if (eq < 0 || l.slice(0, eq).trim().toLowerCase() !== 'email') continue;
-    let v = l.slice(eq + 1).trim();
-    v = (v[0] === '"' || v[0] === "'") && v.includes(v[0], 1) ? v.slice(1, v.indexOf(v[0], 1)) : v.replace(/\s+[#;].*$/, '').trim();
-    if (v) email = v;
+    if (sec) {
+      inUser = sec[1].trim().toLowerCase() === 'user';
+      continue;
+    }
+    const m = inUser && /^email\s*=\s*(.+)$/i.exec(l);
+    if (!m) continue;
+    const v = m[1].trim();
+    const q = (v[0] === '"' || v[0] === "'") ? v.indexOf(v[0], 1) : -1;
+    const clean = q > 0 ? v.slice(1, q) : v.replace(/\s+[#;].*$/, '').trim();
+    if (clean) email = clean;
   }
   return email;
 }
 
-function obsidianMenuOperation(mi) {
-  const svg = mi?.iconEl?.querySelector?.('svg');
-  const icon = (svg?.classList ? [...svg.classList] : String(svg?.getAttribute?.('class') ?? '').split(/\s+/)).find((n) => n.startsWith('lucide-')) ?? null;
-  return MENU_OPS.find(([s, ic]) => s === mi?.section && ic === icon)?.[2] ?? (mi?.section === 'danger' ? 'delete' : null);
+function obsidianMenuOperation(item) {
+  const svg = item?.iconEl?.querySelector?.('svg');
+  const cls = svg?.classList ? [...svg.classList] : String(svg?.getAttribute?.('class') ?? '').split(/\s+/);
+  const icon = cls.find((n) => n.startsWith('lucide-')) ?? null;
+  return MENU_OPS.find(([s, ic]) => s === item?.section && ic === icon)?.[2] ?? (item?.section === 'danger' ? 'delete' : null);
 }
 
 class PolicyController {
   constructor(plugin, { onLoginResolved = null, report = null } = {}) {
-    this.plugin = plugin; this.onLoginResolved = onLoginResolved; this.reportTo = report;
-    this.maintainers = []; this.maintainersExplicit = false;
+    this.plugin = plugin;
+    this.onLoginResolved = onLoginResolved;
+    this.reportTo = report;
+    this.maintainers = [];
+    this.maintainersExplicit = false;
     this.protection = this.login = this.loginPromise = this.configTimer = null;
-    this.teamConfigReady = Promise.resolve(); this.memberShownLogin = new WeakMap(); this.memberGeneration = 0;
-    this.ownFolders = new Map(); this.memberMarkers = new Map(); this.accessNotices = new Map(); this.ownerTips = new Map();
+    this.teamConfigReady = Promise.resolve();
+    this.memberShownLogin = new WeakMap();
+    this.memberGeneration = 0;
+    for (const k of ['ownFolders', 'memberMarkers', 'accessNotices', 'ownerTips']) this[k] = new Map();
     this.owners = undefined;
   }
 
   get app() { return this.plugin.app; }
-  report(l, e, ms, d) { this.reportTo?.(l, e, ms, d); }
-  dispose() { cancelTimeout(this.configTimer); this.configTimer = null; this.memberMarkers.clear(); this.accessNotices.clear(); this.ownerTips.clear(); this.ownFolders.clear(); }
+  report(lvl, ev, ms, d) { this.reportTo?.(lvl, ev, ms, d); }
+
+  dispose() {
+    cancelTimeout(this.configTimer);
+    this.configTimer = null;
+    for (const k of ['memberMarkers', 'accessNotices', 'ownerTips', 'ownFolders']) this[k].clear();
+  }
 
   _plg(id, reqOn = false) {
     const en = this.app?.plugins?.enabledPlugins;
@@ -78,17 +201,27 @@ class PolicyController {
   }
 
   identityApi() { return orbitOf(this.app).capability('identity') ?? this._plg(IDENTITY_PLUGIN, true)?.api ?? null; }
-  syncPlugin() { return this._plg(SYNC_PLUGIN); }
+  syncPlugin() { return this._plg('orbit-sync'); }
   syncApi() { return this.syncPlugin()?.api ?? null; }
-  projectsApi() { return orbitOf(this.app).capability('projects') ?? this._plg(PROJECTS_PLUGIN)?.api ?? null; }
+  projectsApi() { return orbitOf(this.app).capability('projects') ?? this._plg('orbit-projects')?.api ?? null; }
   providers() { return [this.identityApi(), this.syncApi()]; }
-  _actor() { const s = this.identityApi() ?? this._plg(IDENTITY_PLUGIN, true); if (!s) return undefined; try { return normLogin(s.getActor?.()); } catch { return null; } }
-  actorLogin() { const a = this._actor(); return a === undefined ? this.login : a; }
+
+  _actor() {
+    const src = this.identityApi() ?? this._plg(IDENTITY_PLUGIN, true);
+    if (!src) return undefined;
+    try { return normLogin(src.getActor?.()); } catch { return null; }
+  }
+
+  actorLogin() {
+    const a = this._actor();
+    return a === undefined ? this.login : a;
+  }
 
   identityLanguage() {
-    let l = null; try { l = this.identityApi()?.preferences?.()?.language ?? null; } catch {}
-    if (typeof l !== 'string' || !l) l = this._plg(IDENTITY_PLUGIN, true)?.settings?.language ?? null;
-    return typeof l === 'string' && l ? l : null;
+    let lang = null;
+    try { lang = this.identityApi()?.preferences?.()?.language ?? null; } catch {}
+    if (typeof lang !== 'string' || !lang) lang = this._plg(IDENTITY_PLUGIN, true)?.settings?.language ?? null;
+    return typeof lang === 'string' && lang ? lang : null;
   }
 
   async refreshLogin() {
@@ -98,7 +231,10 @@ class PolicyController {
         login = null;
         try {
           const ad = this.app?.vault?.adapter;
-          if (typeof ad?.read === 'function' && (typeof ad.exists !== 'function' || await ad.exists('.git/config'))) login = normLogin(loginFromEmail(gitConfigUserEmail(await ad.read('.git/config'))));
+          if (typeof ad?.read === 'function' && (typeof ad.exists !== 'function' || await ad.exists('.git/config'))) {
+            const { loginFromEmail } = require('../../../orbit-core/runtime/login');
+            login = normLogin(loginFromEmail(gitConfigUserEmail(await ad.read('.git/config'))));
+          }
         } catch {}
       }
       this.login = this.plugin.login = login;
@@ -107,80 +243,166 @@ class PolicyController {
     })().finally(() => { this.loginPromise = null; }));
   }
 
-  _cfgPath(n) { return teamConfigPath(rootNames(this.app), n); }
-  loadConfigs() { this.teamConfigReady = this.loadTeamConfig(); void this._loadProtection(); return this.teamConfigReady; }
-  _dropMarkers(f) { if (!f?.path || !this.memberMarkers.size) return; if (f instanceof TFolder) { for (const p of [...this.memberMarkers.keys()]) if (inside(p, f.path)) this.memberMarkers.delete(p); } else if (f.path.endsWith(`/${MEMBER_MARKER}`)) this.memberMarkers.delete(f.path); }
-  onFileDeleted(f) { this._dropMarkers(f); }
-  onFileRenamed(f) { this._dropMarkers(f); }
+  _cfgPath(name) {
+    const { rootNames, teamConfigPath } = require('../../../orbit-core/collab/vault-paths');
+    return teamConfigPath(rootNames(this.app), name);
+  }
 
-  onRawPath(p) {
-    if (p.endsWith(`/${MEMBER_MARKER}`)) this.memberMarkers.delete(p);
-    const n = p.slice(p.lastIndexOf('/') + 1);
-    if ((n !== TEAM_CONFIG[1] && n !== PROTECTION_FILE) || p !== this._cfgPath(n)) return;
+  loadConfigs() {
+    this.teamConfigReady = this.loadTeamConfig();
+    void this._loadProtection();
+    return this.teamConfigReady;
+  }
+
+  _dropMarkers(file) {
+    if (!file?.path || !this.memberMarkers.size) return;
+    if (file instanceof TFolder) {
+      for (const p of [...this.memberMarkers.keys()]) if (inside(p, file.path)) this.memberMarkers.delete(p);
+    } else if (file.path.endsWith(`/${MEMBER_MARKER}`)) {
+      this.memberMarkers.delete(file.path);
+    }
+  }
+
+  onFileDeleted(file) {
+    this._dropMarkers(file);
+    this.reviews?.forgetReview(file);
+  }
+
+  onFileRenamed(file) {
+    this._dropMarkers(file);
+    this.reviews?.moveReview(file);
+  }
+
+  onRawPath(path) {
+    if (typeof path !== 'string' || !path) return;
+    if (path.endsWith(`/${MEMBER_MARKER}`)) this.memberMarkers.delete(path);
+    const name = path.slice(path.lastIndexOf('/') + 1);
+    if ((name !== 'sync.json' && name !== PROTECTION_FILE) || path !== this._cfgPath(name)) return;
     cancelTimeout(this.configTimer);
-    this.configTimer = scheduleTimeout(() => { this.configTimer = null; this.forgetOwners(); this.loadConfigs(); }, TEAM_CONFIG_RELOAD_MS);
+    this.configTimer = scheduleTimeout(() => {
+      this.configTimer = null;
+      this.forgetOwners();
+      this.loadConfigs();
+    }, 300);
   }
 
   async loadTeamConfig() {
     this.maintainersExplicit = false;
     const ad = this.app?.vault?.adapter;
     if (typeof ad?.read === 'function') {
-      for (const p of new Set([this._cfgPath(TEAM_CONFIG[1]), ...['Tools', 'tools'].map((r) => `${r}/${TEAM_CONFIG[0]}/${TEAM_CONFIG[1]}`)])) {
+      const vp = require('../../../orbit-core/collab/vault-paths');
+      const candidates = new Set([
+        this._cfgPath('sync.json'),
+        ...vp.AGENT_FOLDERS.tools.map((t) => `${t}/${vp.TEAM_CONFIG}/sync.json`),
+      ]);
+      for (const p of candidates) {
         try {
           if (typeof ad.exists === 'function' && !(await ad.exists(p))) continue;
-          const d = JSON.parse(await ad.read(p));
-          if (Array.isArray(d?.maintainers)) { this.maintainers = d.maintainers.map(normLogin).filter(Boolean); this.maintainersExplicit = true; return; }
-        } catch (e) { this.report('warn', 'maintainers.read', undefined, { path: p, error: errorInfo(e) }); }
+          const data = JSON.parse(await ad.read(p));
+          if (Array.isArray(data?.maintainers)) {
+            this.maintainers = data.maintainers.map(normLogin).filter(Boolean);
+            this.maintainersExplicit = true;
+            return;
+          }
+        } catch (e) {
+          this.report('warn', 'maintainers.read', undefined, { path: p, error: errorInfo(e) });
+        }
         break;
       }
     }
-    const t = this.teamSettings();
-    this.maintainers = t?.maintainers?.length ? [...t.maintainers] : [];
+    const team = this.teamSettings();
+    this.maintainers = team?.maintainers?.length ? [...team.maintainers] : [];
   }
 
   async _loadProtection() {
-    try { const { adapter } = this.app.vault, p = this._cfgPath(PROTECTION_FILE); if (await adapter.exists(p)) { this.protection = parseProtection(JSON.parse(await adapter.read(p))); return; } }
-    catch (e) { this.report('warn', 'protection.read', undefined, { error: errorInfo(e) }); }
-    this.protection = null;
+    try {
+      const ad = this.app.vault.adapter;
+      const p = this._cfgPath(PROTECTION_FILE);
+      this.protection = (await ad.exists(p)) ? parseProtection(JSON.parse(await ad.read(p))) : null;
+    } catch (e) {
+      this.report('warn', 'protection.read', undefined, { error: errorInfo(e) });
+      this.protection = null;
+    }
   }
 
-  _maintainers() { return this.maintainers.length ? this.maintainers : (!this.maintainersExplicit && this.teamSettings()?.maintainers?.length ? this.teamSettings().maintainers : []); }
-  isMaintainer() { const l = this.actorLogin(); return !l ? (!this.identityApi() && !this._plg(IDENTITY_PLUGIN, true) && !this.syncPlugin()) : this._maintainers().includes(l); }
+  _maintainers() {
+    if (this.maintainers.length) return this.maintainers;
+    return !this.maintainersExplicit && this.teamSettings()?.maintainers?.length ? this.teamSettings().maintainers : [];
+  }
+
+  isMaintainer() {
+    const login = this.actorLogin();
+    if (!login) return !this.identityApi() && !this._plg(IDENTITY_PLUGIN, true) && !this.syncPlugin();
+    return this._maintainers().includes(login);
+  }
+
   teamSettings() { return teamSharing(this.syncApi()?.teamSettings?.('orbit-split-explorer')); }
-  policyState() { const team = this.teamSettings(); return { team, shared: new Set(team?.shared ?? []), locked: Boolean(team && !team.editable), maintainers: !this.maintainersExplicit && team?.maintainers?.length ? team.maintainers : this._maintainers() }; }
+
+  policyState() {
+    const team = this.teamSettings();
+    const maintainers = !this.maintainersExplicit && team?.maintainers?.length ? team.maintainers : this._maintainers();
+    return { team, shared: new Set(team?.shared ?? []), locked: Boolean(team && !team.editable), maintainers };
+  }
 
   markSetting(s, pol, ...keys) {
     if (!pol?.team || !keys.some((k) => pol.shared.has(k))) return s;
-    const t = getT(), b = s.nameEl?.createSpan?.({ cls: 'flair split-explorer-team-badge', text: t.team });
-    if (b) setTooltip?.(b, t.teamTip);
+    const t = getT();
+    const badge = s.nameEl?.createSpan?.({ cls: 'flair split-explorer-team-badge', text: t.team });
+    if (badge) setTooltip?.(badge, t.teamTip);
     if (pol.locked) s.setDisabled?.(true);
     return s;
   }
 
-  renderStatusNote(card, pol) { if (pol?.team) card.createEl?.('p', { cls: 'split-explorer-team-note' })?.setText(pol.locked ? getT().teamIntro(pol.maintainers.join(', ')) : getT().teamMaintainer); }
+  renderStatusNote(card, pol) {
+    if (!pol?.team) return;
+    const t = getT();
+    card.createEl?.('p', { cls: 'split-explorer-team-note' })?.setText(
+      pol.locked ? t.teamIntro(pol.maintainers.join(', ')) : t.teamMaintainer,
+    );
+  }
 
   renderLanguageSetting(footer, Setting, markShared) {
     const lang = this.identityLanguage();
     if (!lang) return false;
-    const t = getT(), code = /^zh/i.test(lang) ? 'zh' : 'en';
-    const s = new Setting(footer).setName(t.language).setDesc(t.languageSuite(t.languageChoice?.[code] ?? lang)).addDropdown((d) => d.addOptions(t.languageChoice).setValue(code));
-    s.setDisabled(true); markShared(s, 'language');
+    const t = getT();
+    const code = /^zh/i.test(lang) ? 'zh' : 'en';
+    const s = new Setting(footer)
+      .setName(t.language)
+      .setDesc(t.languageSuite(t.languageChoice?.[code] ?? lang))
+      .addDropdown((d) => d.addOptions(t.languageChoice).setValue(code));
+    s.setDisabled(true);
+    markShared(s, 'language');
     return true;
   }
 
   renderHistoryActor(add, deferSave) {
-    const t = getT(), l = this.actorLogin();
-    if (l) { add((s) => s.setName(t.author).setDesc(t.authorIdentity(l))); return; }
-    add((s) => s.setName(t.author).setDesc(t.authorDesc(this.plugin.deviceId)).addText((x) => x.setValue(this.plugin.settings.author).onChange((v) => { this.plugin.settings.author = v.trim().slice(0, 100); deferSave(); })));
+    const t = getT();
+    const login = this.actorLogin();
+    add((s) => {
+      s.setName(t.author).setDesc(login ? t.authorIdentity(login) : t.authorDesc(this.plugin.deviceId));
+      if (!login) {
+        s.addText((x) => x.setValue(this.plugin.settings.author).onChange((v) => {
+          this.plugin.settings.author = v.trim().slice(0, 100);
+          deferSave();
+        }));
+      }
+    });
   }
 
   switcherExamples() { return switcherExamples(getT()); }
-  renderSwitchExtras(add, markShared, deferSave) { const t = getT(); add((s) => markShared(s.setName(t.memberRoot).setDesc(t.memberRootDesc).addText((x) => x.setValue(this.plugin.settings.memberRoot).onChange((v) => { if (this.setMemberRoot(v)) deferSave(); })), 'memberRoot')); }
+
+  renderSwitchExtras(add, markShared, deferSave) {
+    const t = getT();
+    add((s) => markShared(s.setName(t.memberRoot).setDesc(t.memberRootDesc).addText((x) => {
+      x.setValue(this.plugin.settings.memberRoot).onChange((v) => { if (this.setMemberRoot(v)) deferSave(); });
+    }), 'memberRoot'));
+  }
 
   setMemberRoot(val) {
-    const r = String(val ?? '').trim().replace(/^\/+|\/+$/g, '');
-    if ((r && !(safeVaultPath(r) && !r.includes('/'))) || r === this.plugin.settings.memberRoot) return false;
-    this.plugin.settings.memberRoot = r; this.memberShownLogin = new WeakMap();
+    const root = cleanRoot(String(val ?? ''));
+    if (root === null || root === this.plugin.settings.memberRoot) return false;
+    this.plugin.settings.memberRoot = root;
+    this.memberShownLogin = new WeakMap();
     void this.showMemberFolders().catch((e) => this.report('warn', 'member.folders', undefined, { error: errorInfo(e) }));
     return true;
   }
@@ -192,61 +414,109 @@ class PolicyController {
   protectedText() { return getT().protectedOnly(this._maintainers().join(', ')); }
 
   mayChange(op, from = null, to = null, opts = {}) {
-    const fp = typeof from === 'string' ? from : from?.path ?? '', tp = typeof to === 'string' ? to : to?.path ?? '';
-    if ((fp && !fp.includes('/') && from instanceof TFolder && !this.isMaintainer()) || (op === 'create' && tp === '' && !this.isMaintainer())) return { kind: 'top' };
+    const fp = typeof from === 'string' ? from : from?.path ?? '';
+    const tp = typeof to === 'string' ? to : to?.path ?? '';
+    if (((fp && !fp.includes('/') && from instanceof TFolder) || (op === 'create' && tp === '')) && !this.isMaintainer()) {
+      return { kind: 'top' };
+    }
     if ((fp && this.protects(fp)) || (tp && this.protects(tp))) return { kind: 'protected' };
-    const access = this.identityApi()?.access, target = tp || null, act = op === 'drop' || op === 'archive' ? 'move' : op;
+    const access = this.identityApi()?.access;
+    const target = tp || null;
+    const act = op === 'drop' || op === 'archive' ? 'move' : op;
     if (typeof access?.can !== 'function' || (!fp && !target)) return null;
     let v = null;
     try { v = access.can(act, fp || target, target && fp ? { to: target } : {}); }
     catch (e) { this.report('warn', 'access.can', undefined, { action: act, path: fp || target, error: errorInfo(e) }); return null; }
     if (!v || typeof v !== 'object') return null;
-    if (typeof v.then === 'function') { v.then(null, () => {}); return null; }
+    if (typeof v.then === 'function') {
+      v.then(null, () => {});
+      return null;
+    }
     if (v.ok || v.reason === 'unknown' || v.reason === 'loading') return null;
     if (v.reason === 'protected') return { kind: 'protected' };
     const who = (Array.isArray(v.owners) && v.owners.length ? v.owners : this._maintainers()).join(', ');
     if (v.enforced) return { kind: 'access', who, enforced: true };
     if (!opts.quiet) {
-      const p = fp || target, now = Date.now();
-      if (now - (this.accessNotices.get(p) ?? 0) >= ACCESS_NOTICE_MS) {
-        if (this.accessNotices.size > 64) for (const [k, ts] of this.accessNotices) if (now - ts >= ACCESS_NOTICE_MS) this.accessNotices.delete(k);
-        this.accessNotices.set(p, now); new Notice(getT().accessNotice(who));
+      const p = fp || target;
+      const now = Date.now();
+      if (now - (this.accessNotices.get(p) ?? 0) >= 5e3) {
+        if (this.accessNotices.size > 64) {
+          for (const [k, ts] of this.accessNotices) if (now - ts >= 5e3) this.accessNotices.delete(k);
+        }
+        this.accessNotices.set(p, now);
+        new Notice(getT().accessNotice(who));
       }
     }
     return null;
   }
 
-  refusalOf(op, items, toOf = () => null, opts = {}) { for (const i of items) { const r = this.mayChange(op, i, toOf(i), opts); if (r) return r; } return null; }
+  refusalOf(op, items, toOf = () => null, opts = {}) {
+    for (const i of items) {
+      const r = this.mayChange(op, i, toOf(i), opts);
+      if (r) return r;
+    }
+    return null;
+  }
 
   moveRefusal(items, target, archive = false, opts = {}) {
-    const base = !target ? '' : typeof target === 'string' ? (target === '/' ? '' : target) : isRoot(target) ? '' : (target.path ?? '');
+    const base = !target ? '' : typeof target === 'string'
+      ? (target === '/' ? '' : target)
+      : isRoot(target) ? '' : (target.path ?? '');
     if (!base && !this.isMaintainer() && !archive) return { kind: 'top' };
     const arch = archive ? (typeof archive === 'string' ? archive : (this.plugin.archivePath?.() || this.plugin.settings?.archive || '')) : '';
-    return this.refusalOf(archive ? 'archive' : 'drop', items, (i) => (arch && !inside(i.path, arch) ? `${arch}/${i.path}` : base ? `${base}/${i.name}` : i.name), opts);
+    return this.refusalOf(
+      archive ? 'archive' : 'drop',
+      items,
+      (i) => (arch && !inside(i.path, arch) ? `${arch}/${i.path}` : base ? `${base}/${i.name}` : i.name),
+      opts,
+    );
   }
 
   refusalText(r) {
     if (!r) return '';
-    if (r === 'top' || r?.kind === 'top') return this.topText();
-    if (r === 'protected' || r?.kind === 'protected') return this.protectedText();
-    if (r?.kind === 'access') return getT().accessOnly(r.who || this._maintainers().join(', '));
-    if (typeof r === 'string' && r.startsWith('access:')) return getT().accessOnly(r.slice(7).split(',').map((s) => s.trim()).filter(Boolean).join(', ') || this._maintainers().join(', '));
+    const k = typeof r === 'string' ? r : r.kind;
+    if (k === 'top') return this.topText();
+    if (k === 'protected') return this.protectedText();
+    if (k === 'access' || (typeof r === 'string' && r.startsWith('access:'))) {
+      const raw = typeof r === 'string' ? r.slice(7).split(',').map((s) => s.trim()).filter(Boolean).join(', ') : r.who;
+      return getT().accessOnly(raw || this._maintainers().join(', '));
+    }
     return String(r);
   }
 
-  noticeRefusal(r) { const tx = this.refusalText(r); if (tx) new Notice(tx); }
-  _markerFile(f) { const x = this.app.vault?.getAbstractFileByPath?.(`${f.path}/${MEMBER_MARKER}`); return x instanceof TFile ? x : null; }
-  _memberRoot() { const n = this.plugin.settings.memberRoot; if (!n) return null; const ex = this.app.vault?.getAbstractFileByPath?.(n); return ex instanceof TFolder ? ex : (this.app.vault?.getRoot?.()?.children ?? []).find((c) => c instanceof TFolder && c.name.toLowerCase() === n.toLowerCase()) ?? null; }
+  noticeRefusal(r) {
+    const txt = this.refusalText(r);
+    if (txt) new Notice(txt);
+  }
+
+  _markerHit(f) {
+    const mf = this.app.vault?.getAbstractFileByPath?.(`${f.path}/${MEMBER_MARKER}`);
+    if (!(mf instanceof TFile)) return { mf: null, owner: undefined };
+    const mt = mf.stat?.mtime ?? 0;
+    const hit = this.memberMarkers.get(mf.path);
+    return { mf, mt, owner: hit && hit.mtime === mt ? hit.login : undefined };
+  }
+
+  _memberRoot() {
+    const n = this.plugin.settings.memberRoot;
+    if (!n) return null;
+    const ex = this.app.vault?.getAbstractFileByPath?.(n);
+    if (ex instanceof TFolder) return ex;
+    return (this.app.vault?.getRoot?.()?.children ?? []).find((c) => c instanceof TFolder && c.name.toLowerCase() === n.toLowerCase()) ?? null;
+  }
 
   fallbackFolder() {
-    const login = this.actorLogin(), root = login ? this._memberRoot() : null;
+    const login = this.actorLogin();
+    const root = login ? this._memberRoot() : null;
     if (!root) return null;
-    for (const p of this.ownFolders.get(login) ?? []) { const f = this.app.vault?.getAbstractFileByPath?.(p); if (f instanceof TFolder) return f; }
+    for (const p of this.ownFolders.get(login) ?? []) {
+      const f = this.app.vault?.getAbstractFileByPath?.(p);
+      if (f instanceof TFolder) return f;
+    }
     for (const q = [root]; q.length;) {
       for (const c of q.shift().children ?? []) {
         if (!(c instanceof TFolder)) continue;
-        const mf = this._markerFile(c), cm = mf && this.memberMarkers.get(mf.path);
-        const owner = (cm && cm.mtime === (mf.stat?.mtime ?? 0) ? cm.login : null) ?? memberLoginFromFolderName(c.name);
+        const owner = this._markerHit(c).owner ?? memberLoginFromFolderName(c.name);
         if (owner === login) return c;
         if (!owner) q.push(c);
       }
@@ -255,27 +525,33 @@ class PolicyController {
   }
 
   async showMemberFolders() {
-    const { plugin } = this, login = this.actorLogin(), root = login && !plugin.unloading ? this._memberRoot() : null;
+    const { plugin } = this;
+    const login = this.actorLogin();
+    const root = login && !plugin.unloading ? this._memberRoot() : null;
     if (!root) return;
-    const gen = ++this.memberGeneration, owned = new Map(), q = [root];
+    const gen = ++this.memberGeneration;
+    const owned = new Map();
     let slice = performance.now();
-    while (q.length) {
+    for (const q = [root]; q.length;) {
       for (const c of q.shift().children ?? []) {
         if (!(c instanceof TFolder)) continue;
-        let owner = null;
-        const mf = this._markerFile(c);
-        if (mf) {
-          const mt = mf.stat?.mtime ?? 0, cm = this.memberMarkers.get(mf.path);
-          if (cm && cm.mtime === mt) owner = cm.login;
-          else {
-            let tx = ''; try { tx = typeof this.app.vault.cachedRead === 'function' ? await this.app.vault.cachedRead(mf) : await this.app.vault.adapter.read(mf.path); } catch {}
-            try { owner = normLogin(JSON.parse(tx)?.login); } catch { owner = null; }
-            this.memberMarkers.set(mf.path, { mtime: mt, login: owner });
-          }
+        let { mf, mt, owner } = this._markerHit(c);
+        if (mf && owner === undefined) {
+          let tx = '';
+          try {
+            const v = this.app.vault;
+            tx = typeof v.cachedRead === 'function' ? await v.cachedRead(mf) : await v.adapter.read(mf.path);
+          } catch {}
+          try { owner = normLogin(JSON.parse(tx)?.login); } catch { owner = null; }
+          this.memberMarkers.set(mf.path, { mtime: mt, login: owner });
         }
         owner ??= memberLoginFromFolderName(c.name);
-        if (owner) (owned.get(owner) ?? (owned.set(owner, []), owned.get(owner))).push(c); else q.push(c);
-        if (performance.now() - slice >= YIELD_MS) { await yieldToFrame(); slice = performance.now(); }
+        if (owner) (owned.get(owner) ?? owned.set(owner, []).get(owner)).push(c);
+        else q.push(c);
+        if (performance.now() - slice >= YIELD_MS) {
+          await yieldToFrame();
+          slice = performance.now();
+        }
         if (gen !== this.memberGeneration || plugin.unloading) return;
       }
     }
@@ -296,7 +572,10 @@ class PolicyController {
 
   onScopeChanged(v) { if (v) this.memberShownLogin.delete(v); }
   handles(ls) { return ls.map((l) => `@${String(l).replace(/^@/, '')}`).join(getT().ownersSeparator === '；' ? '、' : ', '); }
-  forgetOwners() { this.owners = undefined; this.ownerTips.clear(); }
+  forgetOwners() {
+    this.owners = undefined;
+    this.ownerTips.clear();
+  }
 
   _ownerRules() {
     if (this.owners !== undefined) return this.owners;
@@ -307,11 +586,15 @@ class PolicyController {
         this.owners = new Map();
         for (const [k, r] of Object.entries(rs)) {
           if (!k.endsWith('/') || !r || typeof r !== 'object') continue;
-          const owners = Array.isArray(r.owners) ? r.owners.filter((l) => typeof l === 'string' && l) : [], duty = typeof r.duty === 'string' ? r.duty.trim().slice(0, 200) : '';
+          const owners = Array.isArray(r.owners) ? r.owners.filter((l) => typeof l === 'string' && l) : [];
+          const duty = typeof r.duty === 'string' ? r.duty.trim().slice(0, 200) : '';
           if (owners.length || duty) this.owners.set(k.slice(0, -1).toLowerCase(), { owners, duty });
         }
       }
-    } catch (e) { this.owners = null; this.report('warn', 'access.rules', undefined, { error: errorInfo(e) }); }
+    } catch (e) {
+      this.owners = null;
+      this.report('warn', 'access.rules', undefined, { error: errorInfo(e) });
+    }
     return this.owners;
   }
 
@@ -320,20 +603,35 @@ class PolicyController {
     if (this.ownerTips.has(key)) return this.ownerTips.get(key);
     let tip = '';
     try {
-      const api = this.identityApi()?.access, rule = typeof api?.effective === 'function' ? api.effective(fp) : null;
+      const rule = this.identityApi()?.access?.effective?.(fp) ?? null;
       if (rule) {
-        const t = getT(), rs = this._ownerRules(), duty = typeof rule.duty === 'string' ? rule.duty.trim().slice(0, 200) : '', named = new Set(), groups = [];
+        const t = getT();
+        const rs = this._ownerRules();
+        const duty = typeof rule.duty === 'string' ? rule.duty.trim().slice(0, 200) : '';
+        const named = new Set();
+        const groups = [];
         const pairs = rs
-          ? [...(rule.sources?.owners ?? [])].reverse().map((s) => { const sp = String(s).replace(/\/$/, ''); return [sp, rs.get(sp.toLowerCase())?.owners ?? []]; })
-          : [[String(rule.sources?.owners?.at?.(-1) ?? '').replace(/\/$/, ''), Array.isArray(rule.owners) ? rule.owners.filter((l) => typeof l === 'string' && l) : []]];
+          ? [...(rule.sources?.owners ?? [])].reverse().map((s) => {
+            const sp = String(s).replace(/\/$/, '');
+            return [sp, rs.get(sp.toLowerCase())?.owners ?? []];
+          })
+          : [[
+            String(rule.sources?.owners?.at?.(-1) ?? '').replace(/\/$/, ''),
+            Array.isArray(rule.owners) ? rule.owners.filter((l) => typeof l === 'string' && l) : [],
+          ]];
         for (const [sp, ls] of pairs) {
           const add = ls.filter((l) => !named.has(l));
           for (const l of add) named.add(l);
-          if (add.length) { const who = this.handles(add); groups.push(sp && sp.toLowerCase() !== key ? t.ownersFrom(who, sp) : who); }
+          if (!add.length) continue;
+          const who = this.handles(add);
+          groups.push(sp && sp.toLowerCase() !== key ? t.ownersFrom(who, sp) : who);
         }
         if (groups.length || duty) tip = t.ownersTip(groups.join(t.ownersSeparator), duty);
       }
-    } catch (e) { tip = ''; this.report('warn', 'access.effective', undefined, { path: String(fp), error: errorInfo(e) }); }
+    } catch (e) {
+      tip = '';
+      this.report('warn', 'access.effective', undefined, { path: String(fp), error: errorInfo(e) });
+    }
     this.ownerTips.set(key, tip);
     return tip;
   }
@@ -344,29 +642,205 @@ class PolicyController {
     const tip = (typeof this.plugin.vaultItem === 'function' ? this.plugin.vaultItem(p) instanceof TFolder : true) ? this._ownerTip(p) : '';
     if ((row.dataset.orbitOwnersTip ?? '') === tip) return;
     row.dataset.orbitOwnersTip = tip;
-    if (tip) setTooltip?.(row, tip, { placement: 'right' }); else row.removeAttribute?.('aria-label');
+    if (tip) setTooltip?.(row, tip, { placement: 'right' });
+    else row.removeAttribute?.('aria-label');
   }
 
-  addSingleItemMenus(menu, item, own) {
-    const t = getT(), run = (tag, fn, data) => { try { fn()?.catch?.((e) => this.report('warn', tag, undefined, { ...data, error: errorInfo(e) })); } catch (e) { this.report('warn', tag, undefined, { ...data, error: errorInfo(e) }); } };
-    const access = this.identityApi()?.access, projApi = this.projectsApi();
-    if (typeof access?.openDialog === 'function') menu.addItem((mi) => own(mi).setSection('action').setTitle(t.accessMenu).setIcon('shield').onClick(() => run('access.dialog', () => access.openDialog(item.path), { path: item.path })));
-    const proj = item instanceof TFolder && typeof projApi?.projectOf === 'function' && typeof projApi?.open === 'function' ? (() => { try { return projApi.projectOf(item.path); } catch { return null; } })() : null;
+  addSingleItemMenus(menu, item) {
+    const t = getT();
+    const run = (tag, fn, data) => {
+      try { fn()?.catch?.((e) => this.report('warn', tag, undefined, { ...data, error: errorInfo(e) })); }
+      catch (e) { this.report('warn', tag, undefined, { ...data, error: errorInfo(e) }); }
+    };
+    const access = this.identityApi()?.access;
+    if (typeof access?.openDialog === 'function') {
+      addMenuItem(menu, t.accessMenu, 'shield', () => run('access.dialog', () => access.openDialog(item.path), { path: item.path }), { sec: 'action', own: true });
+    }
+    const projApi = this.projectsApi();
+    if (!(item instanceof TFolder) || typeof projApi?.projectOf !== 'function' || typeof projApi?.open !== 'function') return;
+    let proj = null;
+    try { proj = projApi.projectOf(item.path); } catch {}
     const bound = typeof proj?.folder === 'string' ? proj.folder.replace(/^\/+|\/+$/g, '') : '';
-    if (bound && bound.toLowerCase() === item.path.toLowerCase()) menu.addItem((mi) => own(mi).setSection('action').setTitle(t.projectMenu).setIcon('folder-git-2').onClick(() => run('projects.open', () => projApi.open({ project: typeof proj.id === 'string' ? proj.id : proj }))));
+    if (bound && bound.toLowerCase() === item.path.toLowerCase()) {
+      addMenuItem(menu, t.projectMenu, 'folder-git-2', () => run('projects.open', () => projApi.open({ project: typeof proj.id === 'string' ? proj.id : proj })), { sec: 'action', own: true });
+    }
   }
 
   guardMenu(menu, items) {
     if (!Array.isArray(menu?.items) || !items?.length) return;
-    const mem = new Map(), ref = (op) => mem.get(op) ?? (mem.set(op, Boolean(op === 'copy' ? items.some((i) => this.mayChange('create', null, i?.parent && !isRoot(i.parent) ? i.parent.path : '', { quiet: true })) : this.refusalOf(op, items, undefined, { quiet: true }))), mem.get(op));
-    for (const mi of menu.items) if (!mi.splitExplorerOwn) { const op = obsidianMenuOperation(mi); if (op && ref(op)) mi.setDisabled?.(true); }
+    const mem = new Map();
+    const ref = (op) => {
+      if (!mem.has(op)) {
+        const hit = op === 'copy'
+          ? items.some((i) => this.mayChange('create', null, i?.parent && !isRoot(i.parent) ? i.parent.path : '', { quiet: true }))
+          : this.refusalOf(op, items, undefined, { quiet: true });
+        mem.set(op, Boolean(hit));
+      }
+      return mem.get(op);
+    };
+    for (const mi of menu.items) {
+      if (mi.splitExplorerOwn) continue;
+      const op = obsidianMenuOperation(mi);
+      if (op && ref(op)) mi.setDisabled?.(true);
+    }
   }
 
-  actorField() { const v = this.actorLogin() || this.plugin.settings.author; return v ? { key: 'author', value: v } : null; }
+  actorField() {
+    const v = this.actorLogin() || this.plugin.settings.author;
+    return v ? { key: 'author', value: v } : null;
+  }
   entryActorName(e) { return e?.author || null; }
 }
 
+class CollabSuite extends PolicyController {
+  constructor(plugin) {
+    super(plugin, {
+      onLoginResolved: async () => {
+        plugin.applySections?.();
+        this.reviews.loadReviews();
+        await this.showMemberFolders();
+      },
+    });
+    this.policy = this;
+    this.providersCache = this.logger = null;
+    this.reviews = new ReviewController(plugin, this);
+  }
+
+  menuSources() { return MENU_SOURCES; }
+  syncsGit() { return Boolean(this.syncPlugin()); }
+  historyPlace() { return storeLayout().PLACES.explorer[1]; }
+  propertyOrder() { return resolvePropertyOrder(this.app); }
+  isHistoryPath(p) {
+    const s = this.plugin.historyStore;
+    return Boolean(s) && typeof p === 'string' && storeLayout().within(p, `${s}/${this.historyPlace()}`);
+  }
+  paintRowActions(v, _r, action) { this.reviews.paintRowActions(v, action); }
+
+  onLoad() {
+    this.logger = require('../../../orbit-core/runtime/diagnostics').createLogger(this.app, { plugin: PLUGIN_ID, build: this.plugin.manifest?.version ?? '' });
+  }
+
+  onStart() {
+    this.providersCache = this.providers();
+    this.loadConfigs();
+    this.refreshIdentity();
+  }
+
+  onUnload() {
+    this.reviews.dispose();
+    this.dispose();
+    const l = this.logger;
+    this.logger = null;
+    l?.dispose?.()?.catch?.(() => {});
+  }
+
+  onPluginEnabled() {
+    const next = this.providers();
+    if (this.providersCache && next.every((p, i) => p === this.providersCache[i])) return;
+    this.providersCache = next;
+    this.forgetOwners();
+    this.loadConfigs();
+    this.refreshIdentity();
+  }
+
+  refreshIdentity() {
+    this.refreshLogin().catch((e) => this.report('warn', 'identity.refresh', undefined, { error: errorInfo(e) }));
+  }
+
+  _followLang() {
+    this.forgetOwners();
+    if (this.plugin.applyLanguage()) this.plugin.refresh();
+    this.plugin.redrawSettings();
+  }
+
+  registerCommands() {
+    this.plugin.addCommand({
+      id: 'show-review',
+      name: getT().reviewCommand,
+      checkCallback: (chk) => {
+        const v = this.plugin.paneView(this.plugin.lastPane === 'agent' ? 'upper' : this.plugin.lastPane) ?? this.plugin.paneView('upper');
+        if (!v || !this.reviews.reviewable(v)) return false;
+        if (!chk) this.reviews.setReview(v, !this.plugin.modeOf(v).review);
+        return true;
+      },
+    });
+  }
+
+  attachEvents() {
+    const ws = this.app.workspace;
+    if (!ws?.on) return;
+    const onId = () => {
+      this._followLang();
+      this.refreshIdentity();
+    };
+    for (const [ev, fn] of [
+      ['orbit-identity:changed', onId],
+      ['orbit-identity:loaded', onId],
+      ['orbit-identity:preferences', () => this._followLang()],
+      ['orbit-language:changed', () => this._followLang()],
+      ['orbit-reviews:changed', (p) => this.reviews.onReviewEvent(p)],
+      ['orbit-collab:changed', () => this.reviews.onCollabChanged()],
+      ['orbit-access:changed', () => this.forgetOwners()],
+      ['orbit-sync:team-settings', () => {
+        this.forgetOwners();
+        this.loadConfigs();
+        this.plugin.redrawSettings();
+      }],
+      ['orbit-store:changed', () => void this._followStore()],
+    ]) this.plugin.registerEvent(ws.on(ev, fn));
+  }
+
+  report(lvl, ev, ms, d) {
+    const l = this.logger;
+    if (!l) return;
+    const n = String(ev || '');
+    try {
+      if (lvl === 'perf') l.perf(n, ms, d);
+      else if (lvl === 'error') l.error(n, d?.error, d);
+      else l[lvl === 'warn' ? 'warn' : 'info'](n, d);
+    } catch {}
+  }
+
+  pruneViews(vs) {
+    for (const v of [...this.reviews.reviewLists.keys()]) if (!vs.includes(v)) this.reviews.closeReviewList(v);
+  }
+
+  async findStore() {
+    try {
+      const sl = storeLayout();
+      return sl.layoutOf(this.app) === 2 || (await sl.layoutAt(this.app?.vault?.adapter)) === 2 ? sl.storeRootName() : null;
+    } catch (e) {
+      this.report('warn', 'history.store', undefined, { error: errorInfo(e) });
+      return null;
+    }
+  }
+
+  async _followStore() {
+    try {
+      const store = await this.findStore();
+      if (store === this.plugin.historyStore) return;
+      this.plugin.historyStore = store;
+      this.plugin.historyCache = null;
+      this.plugin.historyExists = await this.plugin.hasHistory();
+      this.plugin.notifyHistoryViews?.();
+    } catch (e) {
+      this.report('warn', 'history.store', undefined, { error: errorInfo(e) });
+    }
+  }
+}
+
+for (const [m, to] of [
+  ['suiteLanguage', 'identityLanguage'], ['historyActorField', 'actorField'], ['expandOwnFolders', 'showMemberFolders'],
+]) CollabSuite.prototype[m] = function (...a) { return this[to](...a); };
+
+for (const [m, to] of [
+  ['updateRowActions', 'updateRowActions'], ['isSpecialListOpen', 'isOpen'],
+  ['closeSpecialList', 'closeReview'], ['teardownSpecialList', 'closeReviewList'],
+  ['syncSpecialList', 'syncReviewList'], ['onFileOpen', 'markReviewActive'], ['onNoteMetadata', 'noteReview'],
+]) CollabSuite.prototype[m] = function (...a) { return this.reviews[to](...a); };
+
 module.exports = {
-  DEFAULTS, TEAM_SWITCHER, switcherExamples, sanitizeSettings, teamSharing,
-  gitConfigUserEmail, inProtection, parseProtection, memberLoginFromFolderName, obsidianMenuOperation, PolicyController,
+  STRINGS, DEFAULTS, TEAM_SWITCHER, switcherExamples, sanitizeSettings, teamSharing,
+  gitConfigUserEmail, inProtection, parseProtection, memberLoginFromFolderName,
+  obsidianMenuOperation, resolvePropertyOrder, PolicyController, CollabSuite,
 };

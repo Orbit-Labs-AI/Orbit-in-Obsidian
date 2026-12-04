@@ -5,7 +5,7 @@ import { loadPlugin } from "./load-plugin.mjs";
 const { sections } = loadPlugin(["sections"]);
 const {
   followLayers, SectionLayout, SECTIONS_KEY, SECTIONS_ACCOUNT_KEY, receiverOf, visibleSizes, receiverGrows, moveBoundary,
-  dimensionsFromVisible, unfoldDimensions, restoreDimensions, sameDimensions, sharesOf, mergeShares, readRecord, legacyAgentFolded,
+  dimensionsFromVisible, unfoldDimensions, restoreDimensions, sameDimensions, sharesOf, mergeShares, readRecord,
 } = sections;
 
 const close = (actual, expected, tolerance = 0.01) => assert.ok(actual.every((value, at) => Math.abs(value - expected[at]) <= tolerance), `${JSON.stringify(actual)} ≉ ${JSON.stringify(expected)}`);
@@ -99,12 +99,11 @@ test("a stored record is read only in its own version and shape; anything else i
   assert.equal(readRecord({ v: 1, sizes: { upper: 50 }, folded: [] }).sizes, null);
 });
 
-test("a device without the new record keeps the Agent pane's fold of the old build, and a new device starts with it folded", () => {
-  const load = (values) => (key) => values[key] ?? null;
-  assert.equal(legacyAgentFolded(load({})), true);
-  assert.equal(legacyAgentFolded(load({ "split-explorer-agent-folded": "0" })), false);
-  assert.equal(legacyAgentFolded(load({ "split-explorer-agent-folded": "1" })), true);
-  assert.equal(legacyAgentFolded(load({ "split-explorer-agent-height": "300" })), false);
+test("a new device starts with the Agent pane folded", () => {
+  const { plugin } = fixture();
+  const layout = new SectionLayout(plugin);
+  layout.load();
+  assert.deepEqual(layout.foldedKeys(), ["agent"]);
 });
 
 function fixture({ storage = new Map(), login = null, dims = [30, 25, 45] } = {}) {

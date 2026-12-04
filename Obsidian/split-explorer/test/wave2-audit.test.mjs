@@ -663,10 +663,8 @@ function loadCollabPolicyModules() {
     return origLoad.apply(this, arguments);
   };
   try {
-    const constants = require("../src/collab/constants.js");
     const policy = require("../src/collab/policy.js");
-    require("../src/collab/strings.js");
-    collabPolicyCache = { constants, policy, TFolder };
+    collabPolicyCache = { policy, TFolder };
     return collabPolicyCache;
   } finally {
     Module._load = origLoad;

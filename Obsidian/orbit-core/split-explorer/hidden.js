@@ -8,7 +8,9 @@ const parentOf = (p) => { const s = String(p).lastIndexOf('/'); return s < 0 ? '
 const parseShowList = (ls) => parseRules(ls.map((l) => String(l).trim().replace(/\/+$/, '')));
 
 function protectedPath(p, cfg) {
-  const parts = String(p).split('/'), low = String(p).toLowerCase(), c = cfg?.toLowerCase().replace(/\/+$/, '');
+  const parts = String(p).split('/');
+  const low = String(p).toLowerCase();
+  const c = cfg?.toLowerCase().replace(/\/+$/, '');
   if (parts.some((n) => NEVER_SHOWN.has(n.toLowerCase()))) return true;
   if (c && (low === c || low.startsWith(`${c}/`))) return true;
   const r = parts[0].toLowerCase();
@@ -18,7 +20,8 @@ function protectedPath(p, cfg) {
 function hiddenVisibility(p, rules, cfg, all = false) {
   if (!safeVaultPath(p)) return { shown: false, by: 'unsafe' };
   if (protectedPath(p, cfg)) return { shown: false, by: 'protected' };
-  const parts = p.split('/'), first = parts.findIndex((n) => n.startsWith('.'));
+  const parts = p.split('/');
+  const first = parts.findIndex((n) => n.startsWith('.'));
   if (first < 0) return { shown: true, by: 'shown' };
   for (let i = first; i < parts.length; i++) {
     const r = ruleMatch(rules, { path: parts.slice(0, i + 1).join('/'), name: parts[i], folder: true });
@@ -32,15 +35,24 @@ function linesForShow(ls, p, show) {
   const kept = ls.filter((l) => !isLiteralLineFor(l, p));
   if (show === null) return kept;
   const want = show ? AGENT : HUMAN;
-  return ruleSection(parseShowList(kept), { path: p, name: p.split('/').pop(), folder: true }) === want ? kept : [...kept, `${show ? '' : '!'}/${p}`];
+  return ruleSection(parseShowList(kept), { path: p, name: p.split('/').pop(), folder: true }) === want
+    ? kept
+    : [...kept, `${show ? '' : '!'}/${p}`];
 }
 
 function revealHidden(original, shows) {
-  const ok = (p) => { try { return Boolean(shows(p)); } catch (e) { console.error('Orbit Split View: could not decide whether to show', p, e); return false; } };
+  const ok = (p) => {
+    try { return Boolean(shows(p)); }
+    catch (e) { console.error('Orbit Split View: could not decide whether to show', p, e); return false; }
+  };
   return async function (real, p, ...rest) {
     if (typeof p === 'string' && isHiddenPath(p) && ok(p)) {
-      try { const res = await this.reconcileFileInternal(real, p); if (ok(p)) return res; }
-      catch (e) { if (e?.code !== 'ENOENT') console.error('Orbit Split View: could not read', p, e); }
+      try {
+        const res = await this.reconcileFileInternal(real, p);
+        if (ok(p)) return res;
+      } catch (e) {
+        if (e?.code !== 'ENOENT') console.error('Orbit Split View: could not read', p, e);
+      }
     }
     return original.call(this, real, p, ...rest);
   };
