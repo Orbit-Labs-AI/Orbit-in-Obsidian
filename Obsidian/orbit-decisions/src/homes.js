@@ -7,151 +7,91 @@ const { place } = require("../../orbit-core/collab/store-layout");
 const { decisionBlocks, DECISION_ID } = require("./fences");
 const { provider } = require("./providers");
 
-const HOMES_STORAGE_KEY = "orbit-decisions-homes";
-const HOMES_SCHEMA = 1;
-const HOMES_MAX_PATHS = 5000;
-const HOMES_MAX_STAMPS = 5000;
-const HOMES_MAX_CHECKED = 2000;
+const STORAGE_KEY = "orbit-decisions-homes";
 const HOMES_GIT_BATCH = 40;
-const HOMES_GIT_LOG_DEPTH = 3;
-const HOMES_READ_BATCH = 24;
-const HOMES_SAVE_DELAY_MS = 1000;
-const BLOCK_HOLDING_SECTIONS = Object.freeze(["code", "list", "callout", "blockquote"]);
-const DECISION_FENCE_WORD = "orbit-decision";
-
-const blockIds = text => {
-  const value = String(text ?? "");
-  return value.includes(DECISION_FENCE_WORD) ? [...new Set(decisionBlocks(value).map(block => block.id))] : [];
-};
-
-const stampOf = file => {
-  const stat = file?.stat;
-  return stat && Number.isFinite(stat.mtime) && Number.isFinite(stat.size) ? `${stat.mtime}:${stat.size}` : "";
-};
-
-function mayHoldBlocks(cache) {
-  const sections = cache?.sections;
-  return !Array.isArray(sections) || sections.some(section => BLOCK_HOLDING_SECTIONS.includes(section?.type));
-}
-
-const sameIds = (before, next) => before.size === next.size && [...next].every(id => before.has(id));
-const messageOf = error => error?.message || "Error";
-
-function listedDecisionIds(api) {
-  const ids = new Set();
-  for (const record of api.list("decision") || []) if (typeof record?.id === "string") ids.add(record.id.toLowerCase());
-  let cold = [];
-  try { cold = api.coldTopics?.({ kind: "decision" })?.topics || []; } catch { cold = []; }
-  for (const topic of cold) if (typeof topic?.id === "string") ids.add(topic.id.toLowerCase());
-  return ids;
-}
+const BLOCK_SECTIONS = new Set(["code", "list", "callout", "blockquote"]);
+const blockIds = text => { const s = String(text ?? ""); return s.includes("orbit-decision") ? [...new Set(decisionBlocks(s).map(b => b.id))] : []; };
+const stampOf = f => (Number.isFinite(f?.stat?.mtime) && Number.isFinite(f?.stat?.size) ? `${f.stat.mtime}:${f.stat.size}` : "");
+const mayHold = cache => Array.isArray(cache?.sections) && cache.sections.some(s => BLOCK_SECTIONS.has(s?.type));
+const msg = e => e?.message || "Error";
 
 class DecisionHomes {
   constructor(plugin) {
-    this.plugin = plugin;
-    this.app = plugin.app;
-    this.byPath = new Map();
-    this.stamps = new Map();
-    this.checked = new Set();
-    this.byId = null;
-    this.disposed = false;
-    this.scanned = false;
-    this.scanning = null;
-    this.backfill = null;
-    this.backfillAgain = false;
-    this.gitMissing = false;
-    this.saveTimer = null;
+    Object.assign(this, {
+      plugin, app: plugin.app, byPath: new Map(), stamps: new Map(), checked: new Set(),
+      byId: null, disposed: false, scanned: false, scanning: null, backfill: null, backfillAgain: false, gitMissing: false, saveTimer: null,
+    });
     this.load();
   }
 
   load() {
     let saved = null;
-    try { saved = typeof this.app.loadLocalStorage === "function" ? this.app.loadLocalStorage(HOMES_STORAGE_KEY) : null; } catch { saved = null; }
-    if (!saved || typeof saved !== "object" || saved.schema !== HOMES_SCHEMA) return;
-    for (const [path, ids] of Object.entries(saved.paths || {})) {
-      if (!safePath(path) || !Array.isArray(ids)) continue;
+    try { saved = this.app.loadLocalStorage?.(STORAGE_KEY) ?? null; } catch {}
+    if (!saved || typeof saved !== "object" || saved.schema !== 1) return;
+    for (const [p, ids] of Object.entries(saved.paths || {})) {
+      if (!safePath(p) || !Array.isArray(ids)) continue;
       const kept = ids.filter(id => typeof id === "string" && DECISION_ID.test(id)).map(id => id.toLowerCase());
-      if (kept.length) this.byPath.set(path, new Set(kept));
+      if (kept.length) this.byPath.set(p, new Set(kept));
     }
-    for (const path of Array.isArray(saved.checked) ? saved.checked : []) if (typeof path === "string") this.checked.add(path);
-    const stamps = saved.stamps && typeof saved.stamps === "object" && !Array.isArray(saved.stamps) ? saved.stamps : {};
-    for (const [path, stamp] of Object.entries(stamps)) if (safePath(path) && typeof stamp === "string" && stamp) this.stamps.set(path, stamp);
-  }
-
-  record() {
-    return {
-      schema: HOMES_SCHEMA,
-      paths: Object.fromEntries([...this.byPath].filter(([, ids]) => ids.size).slice(-HOMES_MAX_PATHS).map(([path, ids]) => [path, [...ids]])),
-      checked: [...this.checked].slice(-HOMES_MAX_CHECKED),
-      stamps: Object.fromEntries([...this.stamps].slice(-HOMES_MAX_STAMPS)),
-    };
+    for (const p of Array.isArray(saved.checked) ? saved.checked : []) if (typeof p === "string") this.checked.add(p);
+    if (saved.stamps && typeof saved.stamps === "object" && !Array.isArray(saved.stamps)) {
+      for (const [p, s] of Object.entries(saved.stamps)) if (safePath(p) && typeof s === "string" && s) this.stamps.set(p, s);
+    }
   }
 
   save() {
-    if (this.disposed || this.saveTimer !== null) return;
-    this.saveTimer = setTimeout(() => { this.saveTimer = null; this.flush(); }, HOMES_SAVE_DELAY_MS);
+    if (!this.disposed && this.saveTimer === null) this.saveTimer = setTimeout(() => { this.saveTimer = null; this.flush(); }, 1000);
   }
 
   flush() {
     if (typeof this.app.saveLocalStorage !== "function") return;
-    try { this.app.saveLocalStorage(HOMES_STORAGE_KEY, this.record()); }
-    catch (error) { this.plugin.logger?.warn?.("decisions.homes-save-failed", { paths: this.byPath.size, error: messageOf(error) }); }
-  }
-
-  restamp(path, stamp) {
-    if (!stamp) return this.stamps.delete(path);
-    if (this.stamps.get(path) === stamp) return false;
-    this.stamps.set(path, stamp);
-    return true;
+    try {
+      this.app.saveLocalStorage(STORAGE_KEY, {
+        schema: 1,
+        paths: Object.fromEntries([...this.byPath].filter(([, ids]) => ids.size).slice(-5000).map(([p, ids]) => [p, [...ids]])),
+        checked: [...this.checked].slice(-2000),
+        stamps: Object.fromEntries([...this.stamps].slice(-5000)),
+      });
+    } catch (e) { this.plugin.logger?.warn?.("decisions.homes-save-failed", { paths: this.byPath.size, error: msg(e) }); }
   }
 
   set(path, ids, stamp) {
     const before = this.byPath.get(path), next = new Set(ids);
-    const changed = before ? !sameIds(before, next) : next.size > 0;
+    const changed = before ? before.size !== next.size || [...next].some(id => !before.has(id)) : next.size > 0;
     if (changed) {
       if (next.size) this.byPath.set(path, next); else this.byPath.delete(path);
       this.byId = null;
     }
-    const restamped = stamp === undefined ? false : this.restamp(path, stamp);
+    let restamped = false;
+    if (stamp !== undefined) {
+      if (!stamp) restamped = this.stamps.delete(path);
+      else if (this.stamps.get(path) !== stamp) { this.stamps.set(path, stamp); restamped = true; }
+    }
     if (changed || restamped) this.save();
     return changed;
   }
 
-  indexable(file) {
-    return file instanceof TFile && file.extension === "md" && safePath(file.path);
-  }
+  indexable(file) { return file instanceof TFile && file.extension === "md" && safePath(file.path); }
 
   async readNote(file, stamp) {
-    let text = "";
-    try { text = await this.app.vault.cachedRead(file); }
-    catch (error) {
-      this.plugin.logger?.warn?.("decisions.homes-read-failed", { error: messageOf(error) });
-      return false;
-    }
-    if (this.disposed) return false;
-    return this.set(file.path, blockIds(text), stamp);
+    try {
+      const text = await this.app.vault.cachedRead(file);
+      return !this.disposed && this.set(file.path, blockIds(text), stamp);
+    } catch (e) { this.plugin.logger?.warn?.("decisions.homes-read-failed", { error: msg(e) }); return false; }
   }
 
   async index(file) {
     if (this.disposed || !this.indexable(file)) return false;
-    const stamp = stampOf(file);
-    if (!mayHoldBlocks(this.app.metadataCache.getFileCache(file))) return this.set(file.path, [], "");
-    return this.readNote(file, stamp);
+    const cache = this.app.metadataCache.getFileCache(file);
+    return !cache ? false : mayHold(cache) ? this.readNote(file, stampOf(file)) : this.set(file.path, [], "");
   }
 
   scan({ signal = null } = {}) {
-    if (!this.scanning) {
-      this.scanning = this.runScan(signal).then(changed => {
-        if (!this.disposed && !signal?.aborted) this.scanned = true;
-        else this.scanning = null;
-        return changed;
-      }, error => {
-        this.scanning = null;
-        this.plugin.logger?.warn?.("decisions.homes-scan-failed", { error: messageOf(error) });
-        return false;
-      });
-    }
-    return this.scanning;
+    return (this.scanning ||= this.runScan(signal).then(changed => {
+      if (!this.disposed && !signal?.aborted) this.scanned = true;
+      else this.scanning = null;
+      return changed;
+    }, e => { this.scanning = null; this.plugin.logger?.warn?.("decisions.homes-scan-failed", { error: msg(e) }); return false; }));
   }
 
   async runScan(signal) {
@@ -163,19 +103,29 @@ class DecisionHomes {
       seen.add(file.path);
       const stamp = stampOf(file);
       if (stamp && this.stamps.get(file.path) === stamp) continue;
-      if (!mayHoldBlocks(this.app.metadataCache.getFileCache(file))) { changed = this.set(file.path, [], "") || changed; continue; }
+      const cache = this.app.metadataCache.getFileCache(file);
+      if (!cache) continue;
+      if (!mayHold(cache)) { changed = this.set(file.path, [], "") || changed; continue; }
       pending.push([file, stamp]);
     }
-    for (let at = 0; at < pending.length; at += HOMES_READ_BATCH) {
+    for (let i = 0; i < pending.length; i += 24) {
       if (this.disposed || signal?.aborted) return changed;
-      const results = await Promise.all(pending.slice(at, at + HOMES_READ_BATCH).map(([file, stamp]) => this.readNote(file, stamp)));
-      changed = results.some(Boolean) || changed;
+      changed = (await Promise.all(pending.slice(i, i + 24).map(([f, s]) => this.readNote(f, s)))).some(Boolean) || changed;
     }
     let forgotten = false;
-    for (const path of [...this.stamps.keys()]) if (!seen.has(path)) forgotten = this.stamps.delete(path) || forgotten;
+    for (const p of [...this.stamps.keys()]) if (!seen.has(p)) forgotten = this.stamps.delete(p) || forgotten;
     if (forgotten) this.save();
     this.plugin.logger?.info?.("decisions.homes-scanned", { notes: seen.size, read: pending.length, placements: this.byPath.size });
     return changed;
+  }
+
+  remove(file) {
+    const path = typeof file === "string" ? file : file?.path;
+    if (!path) return false;
+    const had = this.byPath.delete(path), stamped = this.stamps.delete(path);
+    if (had) this.byId = null;
+    if (had || stamped) this.save();
+    return had;
   }
 
   rename(file, previous) {
@@ -183,8 +133,10 @@ class DecisionHomes {
     if (!ids && stamp === undefined) return;
     this.byPath.delete(previous);
     this.stamps.delete(previous);
-    if (ids) this.byPath.set(file.path, ids);
-    if (stamp !== undefined) this.stamps.set(file.path, stamp);
+    if (file?.path && safePath(file.path)) {
+      if (ids) this.byPath.set(file.path, ids);
+      if (stamp !== undefined) this.stamps.set(file.path, stamp);
+    }
     this.byId = null;
     this.save();
   }
@@ -192,93 +144,77 @@ class DecisionHomes {
   homelessDecisions() {
     const api = provider(this.app);
     if (!api) return null;
-    let listed;
-    try { listed = listedDecisionIds(api); } catch { return null; }
+    const ids = new Set();
+    try {
+      for (const r of [...(api.list("decision") || []), ...(api.coldTopics?.({ kind: "decision" })?.topics || [])]) if (typeof r?.id === "string") ids.add(r.id.toLowerCase());
+    } catch { return null; }
     const known = this.ids();
     let folder = "";
-    try { folder = place("decisions"); } catch { folder = ""; }
-    return [...listed].filter(id => !known.has(id) && !(folder && this.app.vault.getAbstractFileByPath(`${folder}/${id}.md`)));
+    try { folder = place("decisions"); } catch {}
+    return [...ids].filter(id => !known.has(id) && !(folder && this.app.vault.getAbstractFileByPath(`${folder}/${id}.md`)));
   }
 
   fromGit() {
-    if (this.backfill) {
-      this.backfillAgain = true;
-      return this.backfill;
-    }
+    if (this.backfill) { this.backfillAgain = true; return this.backfill; }
     const run = async () => {
       let learned = false;
-      do {
-        this.backfillAgain = false;
-        learned = (await this.backfillOnce()) || learned;
-      } while (this.backfillAgain && !this.disposed);
+      do { this.backfillAgain = false; learned = (await this.backfillOnce()) || learned; } while (this.backfillAgain && !this.disposed);
       return learned;
     };
-    this.backfill = run().finally(() => { this.backfill = null; });
-    return this.backfill;
+    return (this.backfill = run().finally(() => { this.backfill = null; }));
   }
 
   async backfillOnce() {
     if (this.disposed || this.gitMissing) return false;
-    const lifecycle = documentLifecycle(this.app);
-    if (!lifecycle || typeof lifecycle.deletedPaths !== "function") return false;
-    const homeless = this.homelessDecisions();
-    if (Array.isArray(homeless) && !homeless.length) return false;
+    const lifecycle = documentLifecycle(this.app), homeless = typeof lifecycle?.deletedPaths === "function" ? this.homelessDecisions() : [];
+    if (typeof lifecycle?.deletedPaths !== "function" || (Array.isArray(homeless) && !homeless.length)) return false;
     let deleted = [];
-    try { deleted = lifecycle.deletedPaths() || []; } catch { deleted = []; }
-    const wanted = deleted.filter(path => typeof path === "string" && /\.md$/i.test(path) && safePath(path) && !this.byPath.has(path) && !this.checked.has(path)).slice(0, HOMES_GIT_BATCH);
+    try { deleted = lifecycle.deletedPaths() || []; } catch {}
+    const wanted = deleted.filter(p => typeof p === "string" && /\.md$/i.test(p) && safePath(p) && !this.byPath.has(p) && !this.checked.has(p)).slice(0, HOMES_GIT_BATCH);
     const root = this.app.vault.adapter?.getBasePath?.();
     if (!wanted.length || !root) return false;
     let git = null, learned = false, failures = 0;
     try {
       const { GitHistory, gitBinary } = require("../../orbit-core/node/git-history");
       git = new GitHistory({ root, gitPath: await gitBinary(this.app) });
-      if (!await git.available()) {
-        this.gitMissing = true;
-        return false;
-      }
-      for (const path of wanted) {
+      if (!await git.available()) { this.gitMissing = true; return false; }
+      for (const p of wanted) {
         if (this.disposed) break;
-        const text = await this.lastText(git, path).catch(() => { failures += 1; return ""; });
-        this.checked.add(path);
+        const text = await this.lastText(git, p).catch(() => { failures += 1; return ""; });
+        this.checked.add(p);
         const ids = blockIds(text);
-        if (ids.length && !this.byPath.has(path)) learned = this.set(path, ids) || learned;
+        if (ids.length && !this.byPath.has(p)) learned = this.set(p, ids) || learned;
       }
       this.save();
-    } catch (error) {
-      this.plugin.logger?.warn?.("decisions.homes-git-failed", { paths: wanted.length, error: messageOf(error) });
-    } finally {
-      try { git?.dispose(); } catch { git = null; }
-    }
+    } catch (e) { this.plugin.logger?.warn?.("decisions.homes-git-failed", { paths: wanted.length, error: msg(e) }); }
+    finally { try { git?.dispose(); } catch {} }
     if (failures) this.plugin.logger?.warn?.("decisions.homes-git-reads-failed", { paths: wanted.length, failures });
     return learned;
   }
 
   async lastText(git, path) {
-    const commits = await git.fileLog(path, HOMES_GIT_LOG_DEPTH);
-    const specs = commits.filter(commit => commit.path).map(commit => `${commit.sha}:${commit.path}`);
+    const specs = (await git.fileLog(path, 3)).filter(c => c.path).map(c => `${c.sha}:${c.path}`);
     if (!specs.length) return "";
     const blobs = await git.blobs(specs);
-    return specs.map(spec => blobs.get(spec)?.text).find(value => typeof value === "string") || "";
+    return specs.map(s => blobs.get(s)?.text).find(v => typeof v === "string") || "";
   }
 
   ids() {
     if (this.byId) return this.byId;
     const map = new Map();
-    for (const [path, ids] of this.byPath) for (const id of ids) { if (!map.has(id)) map.set(id, []); map.get(id).push(path); }
+    for (const [p, ids] of this.byPath) for (const id of ids) (map.get(id) || map.set(id, []).get(id)).push(p);
     return (this.byId = map);
   }
 
   bound(id) {
     if (typeof id !== "string" || !DECISION_ID.test(id)) return null;
-    const lifecycle = documentLifecycle(this.app);
-    if (!lifecycle) return null;
-    const paths = this.ids().get(id.toLowerCase());
+    const lifecycle = documentLifecycle(this.app), paths = lifecycle && this.ids().get(id.toLowerCase());
     if (!paths?.length) return null;
     try { if (this.app.vault.getAbstractFileByPath(`${place("decisions")}/${id}.md`)) return null; } catch { return null; }
     let newest = null;
-    for (const path of paths) {
-      if (this.app.vault.getAbstractFileByPath(path)) return null;
-      const gone = deletedDocument(this.app, path, lifecycle);
+    for (const p of paths) {
+      if (this.app.vault.getAbstractFileByPath(p)) return null;
+      const gone = deletedDocument(this.app, p, lifecycle);
       if (!gone) return null;
       if (!newest || gone.at > newest.at) newest = gone;
     }
@@ -287,23 +223,9 @@ class DecisionHomes {
 
   dispose() {
     if (this.disposed) return;
-    if (this.saveTimer !== null) {
-      clearTimeout(this.saveTimer);
-      this.saveTimer = null;
-      this.flush();
-    }
+    if (this.saveTimer !== null) { clearTimeout(this.saveTimer); this.saveTimer = null; this.flush(); }
     this.disposed = true;
   }
 }
 
-module.exports = {
-  DecisionHomes,
-  mayHoldBlocks,
-  stampOf,
-  HOMES_STORAGE_KEY,
-  HOMES_SCHEMA,
-  HOMES_GIT_BATCH,
-  HOMES_READ_BATCH,
-  HOMES_SAVE_DELAY_MS,
-  BLOCK_HOLDING_SECTIONS,
-};
+module.exports = { DecisionHomes, HOMES_GIT_BATCH };
