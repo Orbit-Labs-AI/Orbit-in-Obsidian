@@ -7,9 +7,8 @@ import { createFakeGitHub, issue, pullRequest } from "./helpers/fake-github.mjs"
 installObsidianMock();
 const require = createRequire(import.meta.url);
 const auth = require("../src/auth.js");
-const { createProjectsData, CARD_REUSE_MS, MAX_LIST_ITEMS, MAX_SESSION_CARDS, PAGE_CONCURRENCY } = require("../src/data/index.js");
-const { deviceIdOf } = require("../src/data/store.js");
-const { LEGACY_IMPORT_STORAGE_KEY } = require("../src/data/legacy-cache.js");
+const github = require("../src/github.js");
+const { createProjectsData, deviceIdOf, CARD_REUSE_MS, MAX_LIST_ITEMS, MAX_SESSION_CARDS, PAGE_CONCURRENCY } = require("../../orbit-core/projects/engine.js");
 
 const BASE = "https://api.github.com";
 const PLUGIN_DIR = ".obsidian/plugins/orbit-projects";
@@ -21,7 +20,7 @@ function setup({ repos = {}, viewer = "alice", app = createMockApp(), now = unde
   app.secretStorage.setSecret(auth.secretKeyFor(viewer), JSON.stringify({ base: BASE, token: `ghp_token_of_${viewer}` }));
   const connection = auth.createConnection(app, { http: server.request, ...(now ? { now } : {}) });
   let current = { source: "token", apiBase: BASE, actor: viewer, expectedActor: "", requireActor: true };
-  const data = createProjectsData({ app, connection, session: () => current, http: server.request, pluginDir: PLUGIN_DIR, ...(now ? { now } : {}) });
+  const data = createProjectsData({ app, connection, session: () => current, http: server.request, pluginDir: PLUGIN_DIR, githubHelpers: github, ...(now ? { now } : {}) });
   const events = [];
   data.subscribe(event => events.push(event));
   return { app, fake: server, connection, data, events, setSession: next => { current = next; } };
@@ -393,35 +392,6 @@ test("cards: lookup never sends a request; fetchCard sends one per address and h
   await data.dispose();
 });
 
-test("the cache.json that the installed build wrote answers cards and lists after the update, is imported once and stays on disk", async () => {
-  const app = createMockApp();
-  const legacy = {
-    schema: 1,
-    entries: {
-      "full https://api.github.com/repos/o/r/issues/12": { etag: "\"i12\"", at: 5, body: { number: 12, title: "Old issue", state: "open", user: { login: "bob" }, html_url: "https://github.com/o/r/issues/12", updated_at: "2026-11-01T00:00:00Z" } },
-      "https://api.github.com/repos/o/r": { etag: "\"r\"", at: 6, body: { full_name: "o/r", description: "Repo", stargazers_count: 2, language: "Go", html_url: "https://github.com/o/r" } },
-      "https://api.github.com/repos/o/r/pulls?per_page=100&state=open": { etag: "\"p1\"", at: 7, body: [pullRequest("o/r", 31, { title: "Cached pull" })] },
-    },
-  };
-  const text = JSON.stringify(legacy);
-  app._configFiles.set(`${PLUGIN_DIR}/cache.json`, text);
-  const { data, fake } = setup({ app, repos: { "o/r": { pulls: [pullRequest("o/r", 31, { title: "Live pull" })] } } });
-  await data.client();
-  await data.preload(["o/r"]);
-  await turn();
-  assert.equal(data.lookup("https://github.com/o/r/issues/12")?.title, "Old issue");
-  assert.equal(data.lookup("https://github.com/o/r")?.text, "Repo");
-  assert.equal(data.lookup("https://github.com/o/r/pull/31")?.title, "Cached pull");
-  assert.deepEqual(data.list(PULLS).items.map(item => item.title), ["Cached pull"]);
-  assert.equal(app.loadLocalStorage(LEGACY_IMPORT_STORAGE_KEY), "1");
-  assert.equal(app._configFiles.get(`${PLUGIN_DIR}/cache.json`), text, "the old file is kept as it was");
-  fake.reset();
-  await data.loadList(PULLS);
-  assert.deepEqual(apiCalls(fake).map(entry => `${entry.page}:${entry.conditional}`), ["1:false"], "an imported page without links is fetched once in full");
-  assert.deepEqual(data.list(PULLS).items.map(item => item.title), ["Live pull"]);
-  await data.dispose();
-});
-
 test("remoteHead answers Orbit Sync from one conditional request and nothing while not connected or on another server", async () => {
   const { data, fake, setSession } = setup({ repos: { "o/r": {} } });
   fake.state.refs.set("o/r:collab", "a".repeat(40));
@@ -474,22 +444,6 @@ test("a start with stored cards sends no card request: fetchCard answers from th
   assert.equal((await second.data.fetchCard(url))?.title, "Pull 2000");
   assert.deepEqual(apiCalls(fake).map(entry => `${entry.path}:${entry.conditional}`), ["/repos/o/r/issues/2000:true"], "an older card revalidates with its ETag");
   await second.data.dispose();
-});
-
-test("a card imported from the installed build's cache.json is checked with GitHub at its first fetch, because its age is unknown", async () => {
-  const app = createMockApp();
-  const legacy = { schema: 1, entries: { "full https://api.github.com/repos/o/r/issues/12": { etag: "\"i12\"", at: 5, body: { number: 12, title: "Old issue", state: "open", user: { login: "bob" }, html_url: "https://github.com/o/r/issues/12", updated_at: "2026-11-01T00:00:00Z" } } } };
-  app._configFiles.set(`${PLUGIN_DIR}/cache.json`, JSON.stringify(legacy));
-  const { data, fake } = setup({ app, repos: { "o/r": { issues: [issue("o/r", 12, { title: "Live issue" })] } } });
-  await data.client();
-  await data.preload([]);
-  await turn();
-  const url = "https://github.com/o/r/issues/12";
-  assert.equal(data.lookup(url)?.title, "Old issue");
-  fake.reset();
-  assert.equal((await data.fetchCard(url))?.title, "Live issue");
-  assert.deepEqual(apiCalls(fake).map(entry => entry.path), ["/repos/o/r/issues/12"]);
-  await data.dispose();
 });
 
 test("pull requests that ask the member for a review come from one search per group of repositories and stay on the device", async () => {

@@ -1,263 +1,259 @@
 'use strict';
 
 const { requestUrl } = require('obsidian');
-const { fetchable, isPublicIP } = require('./policy');
+const { fetchable, ipFamily, isPublicIP } = require('./links');
 
-const REQUEST_TIMEOUT_MS = 15e3;
+const TIMEOUT_MS = 15e3;
 const MAX_REDIRECTS = 5;
-const DEFAULT_MAX_BYTES = 2 * 1024 * 1024;
-const REDIRECT_CODES = new Set([301, 302, 303, 307, 308]);
-const FIXED_API_HOSTS = new Set(['cdn.syndication.twimg.com', 'publish.x.com', 'api.github.com']);
-const REFUSAL_MESSAGES = new Set(['blocked-url', 'blocked-address', 'blocked-redirect']);
+const MAX_BYTES = 2 * 1024 * 1024;
+const REDIRECTS = new Set([301, 302, 303, 307, 308]);
+const FIXED_HOSTS = new Set(['cdn.syndication.twimg.com', 'publish.x.com', 'api.github.com']);
+const REFUSALS = new Set(['blocked-url', 'blocked-address', 'blocked-redirect']);
+const DECODERS = { gzip: 'createGunzip', 'x-gzip': 'createGunzip', deflate: 'createInflate', br: 'createBrotliDecompress' };
+
+const abortErr = (signal) => (signal.reason instanceof Error ? signal.reason : new Error('timeout'));
+const drop = (stream) => {
+  try {
+    stream?.destroy();
+  } catch {}
+};
+const isRefusal = (err) => REFUSALS.has(err?.message);
+const jsonOf = (res) => {
+  try {
+    return res.json;
+  } catch {
+    return null;
+  }
+};
+const headersOf = (res) => Object.fromEntries(
+  Object.entries(res?.headers || {}).map(([k, v]) => [k.toLowerCase(), String(v)]),
+);
+const posNum = (v, fallback, min = 1) => (Number.isFinite(v) && v >= min ? v : fallback);
 
 function nodeDeps() {
   try {
     const https = require('node:https');
-    const http = require('node:http');
     const dns = require('node:dns');
-    const net = require('node:net');
-    if (typeof https?.request === 'function' && typeof dns?.lookup === 'function') return { https, http, dns, net };
-  } catch {}
-  return null;
+    if (typeof https?.request !== 'function' || typeof dns?.lookup !== 'function') return null;
+    let zlib = null;
+    try {
+      zlib = require('node:zlib');
+    } catch {}
+    return { https, http: require('node:http'), dns, zlib };
+  } catch {
+    return null;
+  }
 }
 
-function abortReason(signal) {
-  return signal.reason instanceof Error ? signal.reason : new Error('timeout');
+function withTimeout(promise, ms) {
+  if (!(ms > 0)) return Promise.reject(new Error('timeout'));
+  const settled = Promise.resolve(promise);
+  settled.catch(() => {});
+  let timer;
+  return Promise.race([
+    settled,
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('timeout')), ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
 }
 
-function abortable(promise, signal) {
-  if (!signal) return promise;
-  if (signal.aborted) return Promise.reject(abortReason(signal));
-  return new Promise((resolve, reject) => {
-    const onAbort = () => reject(abortReason(signal));
-    signal.addEventListener('abort', onAbort, { once: true });
-    promise.then((value) => {
-      signal.removeEventListener('abort', onAbort);
-      resolve(value);
-    }, (error) => {
-      signal.removeEventListener('abort', onAbort);
-      reject(error);
+async function resolvePublicAddrs(host, dns, signal) {
+  const bare = host.replace(/^\[|\]$/g, '');
+  const kind = ipFamily(bare);
+  if (kind) {
+    if (!isPublicIP(bare)) throw new Error('blocked-address');
+    return [{ address: bare, family: kind }];
+  }
+  const records = await new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(abortErr(signal));
+    const onAbort = () => reject(abortErr(signal));
+    signal?.addEventListener('abort', onAbort, { once: true });
+    dns.lookup(bare, { all: true, verbatim: true }, (err, res) => {
+      signal?.removeEventListener('abort', onAbort);
+      if (err) reject(err);
+      else resolve(res);
     });
   });
-}
-
-function withTimeout(promise, timeoutMs) {
-  if (!(timeoutMs > 0)) return Promise.reject(new Error('timeout'));
-  const answer = Promise.resolve(promise);
-  answer.catch(() => {});
-  let timer;
-  const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), timeoutMs); });
-  return Promise.race([answer, timeout]).finally(() => clearTimeout(timer));
-}
-
-async function resolvePublicAddrs(hostname, dns, net, signal) {
-  const bare = hostname.replace(/^\[|\]$/g, '');
-  const ipKind = typeof net?.isIP === 'function' ? net.isIP(bare) : (bare.includes(':') ? 6 : /^\d+\.\d+\.\d+\.\d+$/.test(bare) ? 4 : 0);
-  if (ipKind) {
-    if (!isPublicIP(bare)) throw new Error('blocked-address');
-    return [{ address: bare, family: ipKind }];
-  }
-  const lookup = new Promise((resolve, reject) => {
-    dns.lookup(bare, { all: true, verbatim: true }, (err, res) => (err ? reject(err) : resolve(res)));
-  });
-  const records = await abortable(lookup, signal);
   const list = Array.isArray(records) ? records : records ? [records] : [];
-  if (!list.length || list.some((entry) => !isPublicIP(entry?.address))) throw new Error('blocked-address');
-  return list.map((entry) => ({ address: entry.address, family: entry.family || (entry.address.includes(':') ? 6 : 4) }));
+  if (!list.length || list.some((e) => !isPublicIP(e?.address))) throw new Error('blocked-address');
+  return list.map((e) => ({ address: e.address, family: e.family || (e.address.includes(':') ? 6 : 4) }));
 }
 
-function makeResponse(status, rawHeaders, buffer) {
-  const headers = rawHeaders || {};
-  const ab = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
-  let cachedText = null;
-  const textOf = () => (cachedText ??= new TextDecoder('utf-8').decode(buffer));
+function makeResponse(status, headers, buf) {
+  let text = null;
+  const decode = () => (text ??= new TextDecoder('utf-8').decode(buf));
   return {
     status,
-    headers,
-    arrayBuffer: ab,
-    get text() { return textOf(); },
-    get json() { return JSON.parse(textOf()); },
+    headers: headers || {},
+    arrayBuffer: buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength),
+    get text() { return decode(); },
+    get json() { return JSON.parse(decode()); },
   };
 }
 
-function sanitizeRedirectHeaders(headers, prevUrl, nextUrl) {
-  if (!headers) return undefined;
-  const prevOrigin = new URL(prevUrl).origin;
-  const nextOrigin = new URL(nextUrl).origin;
-  if (prevOrigin === nextOrigin) return headers;
-  const clean = {};
-  for (const [k, v] of Object.entries(headers)) {
-    if (!/^(?:authorization|cookie|proxy-authorization)$/i.test(k)) clean[k] = v;
-  }
-  return clean;
+function defaultHeaders(headers) {
+  const out = { ...headers };
+  const keys = new Set(Object.keys(out).map((k) => k.toLowerCase()));
+  if (!keys.has('user-agent')) out['User-Agent'] = 'OrbitCards/1.0 (+https://obsidian.md)';
+  if (!keys.has('accept-encoding')) out['Accept-Encoding'] = 'gzip, deflate, br';
+  return out;
 }
 
-function singleHop({ url, headers, addrs, maxBytes, truncate, signal, httpsRequest }) {
-  const parsed = new URL(url);
+function headComplete(chunks) {
+  const s = Buffer.concat(chunks).toString('latin1').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
+  return !/<script\b[^>]*>/i.test(s) && /(?:<\/head\s*>|<body[\s>])/i.test(s);
+}
+
+function singleHop({ url, headers, addrs, maxBytes, truncate, stopAtHead, signal, transport, zlib }) {
+  const u = new URL(url);
   return new Promise((resolve, reject) => {
-    let settled = false;
+    let done = false;
     let req = null;
-    let activeRes = null;
-    const finish = (err, value) => {
-      if (settled) return;
-      settled = true;
+    let res = null;
+    let dec = null;
+    const end = (err, val, close) => {
+      if (done) return;
+      done = true;
       signal?.removeEventListener('abort', onAbort);
-      if (err) {
-        try { activeRes?.destroy(); } catch {}
-        try { req?.destroy(); } catch {}
-        reject(err);
-      } else {
-        resolve(value);
-      }
+      if (err || close) [dec, res, req].forEach(drop);
+      if (err) reject(err);
+      else resolve(val);
     };
-    const onAbort = () => finish(signal.reason instanceof Error ? signal.reason : new Error('timeout'));
-    if (signal?.aborted) { onAbort(); return; }
+    const onAbort = () => end(abortErr(signal));
+    if (signal?.aborted) return onAbort();
     signal?.addEventListener('abort', onAbort, { once: true });
-
-    const reqOptions = {
-      protocol: parsed.protocol,
-      hostname: parsed.hostname.replace(/^\[|\]$/g, ''),
-      port: parsed.port || (parsed.protocol === 'http:' ? 80 : 443),
-      path: `${parsed.pathname}${parsed.search}`,
-      method: 'GET',
-      headers,
-      signal,
-      lookup: (_host, opts, cb) => {
-        if (typeof opts === 'function') return opts(null, addrs[0].address, addrs[0].family);
-        if (opts?.all) return cb(null, addrs);
-        return cb(null, addrs[0].address, addrs[0].family);
-      },
+    const lookup = (_host, opts, cb) => {
+      if (typeof opts === 'function') return opts(null, addrs[0].address, addrs[0].family);
+      return opts?.all ? cb(null, addrs) : cb(null, addrs[0].address, addrs[0].family);
     };
-
     try {
-      req = httpsRequest(reqOptions, (res) => {
-        activeRes = res;
-        const status = Number(res.statusCode) || 0;
-        if (REDIRECT_CODES.has(status)) {
-          res.destroy();
-          finish(null, { status, headers: res.headers || {}, buffer: Buffer.alloc(0) });
-          return;
+      req = transport({
+        protocol: u.protocol,
+        hostname: u.hostname.replace(/^\[|\]$/g, ''),
+        port: u.port || (u.protocol === 'http:' ? 80 : 443),
+        path: `${u.pathname}${u.search}`,
+        method: 'GET',
+        headers: defaultHeaders(headers),
+        signal,
+        lookup,
+      }, (response) => {
+        res = response;
+        const status = Number(response.statusCode) || 0;
+        const rawHeaders = response.headers || {};
+        if (REDIRECTS.has(status)) {
+          response.destroy();
+          return end(null, { status, headers: rawHeaders, buffer: Buffer.alloc(0) });
         }
         const chunks = [];
         let total = 0;
-        let overflowed = false;
-        res.on('data', (chunk) => {
-          if (settled || overflowed) return;
+        const reply = (close = false) => end(null, { status, headers: rawHeaders, buffer: Buffer.concat(chunks) }, close);
+        const onData = (chunk) => {
+          if (done) return;
           const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
           if (total + buf.length > maxBytes) {
-            overflowed = true;
-            if (truncate) {
-              const room = maxBytes - total;
-              if (room > 0) chunks.push(buf.subarray(0, room));
-              res.destroy();
-              finish(null, { status, headers: res.headers || {}, buffer: Buffer.concat(chunks) });
-            } else {
-              res.destroy(new Error('response-too-large'));
-              finish(new Error('response-too-large'));
-            }
-            return;
+            if (!truncate) return end(new Error('response-too-large'));
+            if (maxBytes > total) chunks.push(buf.subarray(0, maxBytes - total));
+            return reply(true);
           }
           chunks.push(buf);
           total += buf.length;
-        });
-        res.on('end', () => finish(null, { status, headers: res.headers || {}, buffer: Buffer.concat(chunks) }));
-        res.on('close', () => {
-          if (!settled && overflowed && truncate) {
-            finish(null, { status, headers: res.headers || {}, buffer: Buffer.concat(chunks) });
-          } else if (!settled) {
-            finish(new Error('stream-closed'));
-          }
-        });
-        res.on('error', (err) => {
-          if (overflowed && truncate) finish(null, { status, headers: res.headers || {}, buffer: Buffer.concat(chunks) });
-          else finish(err);
-        });
+          if (stopAtHead && headComplete(chunks)) reply(true);
+        };
+        const enc = String(rawHeaders['content-encoding'] || '').toLowerCase().trim();
+        dec = zlib?.[DECODERS[enc]]?.() || null;
+        const out = dec || response;
+        out.on('data', onData);
+        out.on('end', () => reply());
+        if (dec) {
+          dec.on('error', (err) => end(err));
+          response.on('data', (c) => { if (!done) dec.write(c); });
+          response.on('end', () => { if (!done) dec.end(); });
+        }
+        response.on('close', () => end(new Error('stream-closed')));
+        response.on('error', (err) => end(err));
       });
-      req.on('error', (err) => finish(err));
+      req.on('error', (err) => end(err));
       req.end();
     } catch (err) {
-      finish(err);
+      end(err);
     }
   });
 }
 
 async function nodeRequest(url, opts, deps) {
-  const { https, http, dns, net } = deps;
-  const validateUrl = typeof opts.validateUrl === 'function' ? opts.validateUrl : fetchable;
-  const timeoutMs = Number.isFinite(opts.timeout) && opts.timeout > 0 ? opts.timeout : REQUEST_TIMEOUT_MS;
-  const maxBytes = Number.isFinite(opts.maxBytes) && opts.maxBytes > 0 ? opts.maxBytes : DEFAULT_MAX_BYTES;
-  const maxRedirects = Number.isFinite(opts.maxRedirects) && opts.maxRedirects >= 0 ? opts.maxRedirects : MAX_REDIRECTS;
-  const truncate = Boolean(opts.truncate);
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(new Error('timeout')), timeoutMs);
-  let currentUrl = url;
+  const validate = typeof opts.validateUrl === 'function' ? opts.validateUrl : fetchable;
+  const ms = posNum(opts.timeout, TIMEOUT_MS);
+  const maxBytes = posNum(opts.maxBytes, MAX_BYTES);
+  const maxRedirects = posNum(opts.maxRedirects, MAX_REDIRECTS, 0);
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(new Error('timeout')), ms);
+  let cur = url;
   let headers = opts.headers;
   let hops = 0;
-
   try {
     while (true) {
-      if (!validateUrl(currentUrl)) throw new Error('blocked-url');
-      const parsed = new URL(currentUrl);
-      const transportRequest = parsed.protocol === 'http:' ? http?.request : https?.request;
-      if (typeof transportRequest !== 'function') throw new Error('node-http-unavailable');
-      const addrs = await resolvePublicAddrs(parsed.hostname, dns, net, controller.signal);
+      if (!validate(cur)) throw new Error('blocked-url');
+      const u = new URL(cur);
+      const transport = u.protocol === 'http:' ? deps.http?.request : deps.https?.request;
+      if (typeof transport !== 'function') throw new Error('node-http-unavailable');
+      const addrs = await resolvePublicAddrs(u.hostname, deps.dns, ctl.signal);
       const hop = await singleHop({
-        url: currentUrl,
+        url: cur,
         headers,
         addrs,
         maxBytes,
-        truncate,
-        signal: controller.signal,
-        httpsRequest: transportRequest,
+        truncate: Boolean(opts.truncate),
+        stopAtHead: Boolean(opts.stopAtHead),
+        signal: ctl.signal,
+        transport,
+        zlib: deps.zlib,
       });
-      if (!REDIRECT_CODES.has(hop.status)) return makeResponse(hop.status, hop.headers, hop.buffer);
-      const location = hop.headers?.location;
-      if (typeof location !== 'string' || !location.trim()) return makeResponse(hop.status, hop.headers, hop.buffer);
-      hops += 1;
-      if (hops > maxRedirects) throw new Error('too-many-redirects');
-      const nextUrl = new URL(location, currentUrl).href;
-      if (!validateUrl(nextUrl)) throw new Error('blocked-redirect');
-      headers = sanitizeRedirectHeaders(headers, currentUrl, nextUrl);
-      currentUrl = nextUrl;
+      if (!REDIRECTS.has(hop.status) || !String(hop.headers?.location || '').trim()) {
+        return makeResponse(hop.status, hop.headers, hop.buffer);
+      }
+      if (++hops > maxRedirects) throw new Error('too-many-redirects');
+      const next = new URL(hop.headers.location, cur).href;
+      if (!validate(next)) throw new Error('blocked-redirect');
+      if (headers && u.origin !== new URL(next).origin) {
+        const stripped = Object.entries(headers).filter(([k]) => !/^(?:authorization|cookie|proxy-authorization)$/i.test(k));
+        headers = Object.fromEntries(stripped);
+      }
+      cur = next;
     }
   } finally {
     clearTimeout(timer);
   }
 }
 
+const obsRequest = (url, headers, ms) => withTimeout(
+  requestUrl(headers ? { url, headers, throw: false } : { url, throw: false }),
+  ms,
+);
+
 async function request(url, opts = {}) {
   const deps = nodeDeps();
   if (deps) return nodeRequest(url, opts, deps);
-  const validateUrl = typeof opts.validateUrl === 'function' ? opts.validateUrl : fetchable;
-  if (!validateUrl(url)) throw new Error('blocked-url');
-  const timeoutMs = Number.isFinite(opts.timeout) && opts.timeout > 0 ? opts.timeout : REQUEST_TIMEOUT_MS;
-  const res = await withTimeout(requestUrl(opts.headers ? { url, headers: opts.headers, throw: false } : { url, throw: false }), timeoutMs);
-  if (opts.maxBytes && res?.arrayBuffer && res.arrayBuffer.byteLength > opts.maxBytes && !opts.truncate) throw new Error('response-too-large');
+  const validate = typeof opts.validateUrl === 'function' ? opts.validateUrl : fetchable;
+  if (!validate(url)) throw new Error('blocked-url');
+  const res = await obsRequest(url, opts.headers, posNum(opts.timeout, TIMEOUT_MS));
+  if (opts.maxBytes && res?.arrayBuffer?.byteLength > opts.maxBytes && !opts.truncate) {
+    throw new Error('response-too-large');
+  }
   return res;
 }
 
-function fixedHostRequest(url, { headers, timeout = REQUEST_TIMEOUT_MS } = {}) {
-  let parsed;
-  try { parsed = new URL(url); } catch { return Promise.reject(new Error('blocked-url')); }
-  if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port || !FIXED_API_HOSTS.has(parsed.hostname)) {
+function fixedHostRequest(url, { headers, timeout = TIMEOUT_MS } = {}) {
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
     return Promise.reject(new Error('blocked-url'));
   }
-  return withTimeout(requestUrl(headers ? { url, headers, throw: false } : { url, throw: false }), timeout);
+  if (u.protocol !== 'https:' || u.username || u.password || u.port || !FIXED_HOSTS.has(u.hostname)) {
+    return Promise.reject(new Error('blocked-url'));
+  }
+  return obsRequest(url, headers, timeout);
 }
 
-function isRefusal(error) {
-  return REFUSAL_MESSAGES.has(error?.message);
-}
-
-function jsonOf(response) {
-  try { return response.json; } catch { return null; }
-}
-
-function headersOf(response) {
-  const headers = {};
-  for (const [name, value] of Object.entries(response?.headers || {})) headers[name.toLowerCase()] = String(value);
-  return headers;
-}
-
-module.exports = { REQUEST_TIMEOUT_MS, MAX_REDIRECTS, DEFAULT_MAX_BYTES, request, fixedHostRequest, isRefusal, jsonOf, headersOf };
+module.exports = { request, fixedHostRequest, isRefusal, jsonOf, headersOf };

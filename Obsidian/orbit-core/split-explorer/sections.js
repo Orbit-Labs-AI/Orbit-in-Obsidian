@@ -1,246 +1,217 @@
 'use strict';
 
-const { AGENT, CORE_VIEW, MIDDLE_VIEW, AGENT_VIEW, FOLDED_ROW_HEIGHT, AGENT_FOLD_KEY, AGENT_HEIGHT_KEY } = require('./constants');
+const { AGENT, CORE_VIEW, MIDDLE_VIEW, AGENT_VIEW, FOLDED_ROW_HEIGHT } = require('./constants');
 
-const SECTION_KEYS = Object.freeze(['upper', 'middle', AGENT]);
-const VIEW_SECTIONS = Object.freeze([[CORE_VIEW, 'upper'], [MIDDLE_VIEW, 'middle'], [AGENT_VIEW, AGENT]]);
+const KEYS = Object.freeze(['upper', 'middle', AGENT]);
+const VIEWS = Object.freeze([[CORE_VIEW, 'upper'], [MIDDLE_VIEW, 'middle'], [AGENT_VIEW, AGENT]]);
 const SECTIONS_KEY = 'split-explorer-sections';
 const SECTIONS_ACCOUNT_KEY = 'split-explorer-sections-account';
 const ACCOUNT = /^[a-z\d](?:[a-z\d-]{0,38})$/;
-const SECTIONS_VERSION = 1;
-const MIN_SECTION_PX = 200;
-const KEY_STEP_PX = 16;
-const KEY_PAGE_PX = 96;
-const SIZE_TOLERANCE = 0.05;
-const MIN_HEAD_PX = 20;
-const HEAD_BORDER_PX = 2;
-const ANNOUNCE_MS = 500;
-const MAX_DIMENSION = 99.99;
-const MIN_DIMENSION = 0.01;
+const SEP_KEYS = Object.freeze([[[], 'ArrowUp'], [[], 'ArrowDown'], [['Shift'], 'ArrowUp'], [['Shift'], 'ArrowDown'], [[], 'PageUp'], [[], 'PageDown'], [[], 'Home'], [[], 'End']]);
+const MARK_KEYS = Object.freeze([[[], 'Enter'], [[], ' ']]);
+const OVERLAYS = ['modal-container', 'menu', 'suggestion-container', 'orbit-ui-overlay'];
+const LAYERS = OVERLAYS.map((c) => `:scope > .${c}`).join(', ');
+const BEHIND = '.workspace-leaf-resize-handle[data-action="resize-sections"], .split-explorer-pane-mark';
+const SEP_ATTRS = 'tabindex role aria-orientation aria-label aria-valuemin aria-valuemax aria-valuenow aria-valuetext data-action'.split(' ');
 
-const SEPARATOR_KEYS = Object.freeze([[[], 'ArrowUp'], [[], 'ArrowDown'], [['Shift'], 'ArrowUp'], [['Shift'], 'ArrowDown'], [[], 'PageUp'], [[], 'PageDown'], [[], 'Home'], [[], 'End']]);
+const sum = (vs) => vs.reduce((a, b) => a + b, 0);
+const growOf = (d) => (Number.isFinite(d) && d > 0 && d < 100 ? d : 1);
+const unfolded = (g, tot) => {
+  const a = sum(g);
+  return g.map((v) => (a > 0 ? (tot * v) / a : 0));
+};
+const toDims = (sz) => {
+  const a = sum(sz);
+  return a > 0 ? sz.map((v) => Math.min(99.99, Math.max(0.01, (100 * v) / a))) : null;
+};
+const rectOf = (el) => {
+  try {
+    const r = el?.getBoundingClientRect?.();
+    return r && Number.isFinite(r.top) && Number.isFinite(r.height) ? r : null;
+  } catch {
+    return null;
+  }
+};
+const shown = (el) => {
+  try { return Boolean(el?.isConnected) && (el.getClientRects?.().length ?? 0) > 0; }
+  catch { return false; }
+};
+const setVar = (el, name, val) => {
+  if (val != null) el.style?.setProperty?.(name, val);
+  else el.style?.removeProperty?.(name);
+};
 
-const sum = (values) => values.reduce((total, value) => total + value, 0);
-const growOf = (dimension) => (Number.isFinite(dimension) && dimension > 0 && dimension < 100 ? dimension : 1);
-
-function receiverOf(index, folded) {
-  for (let at = index + 1; at < folded.length; at += 1) if (!folded[at]) return at;
-  for (let at = index - 1; at >= 0; at -= 1) if (!folded[at]) return at;
-  return -1;
+function neighbors(f, idx) {
+  const ord = [];
+  for (let i = idx + 1; i < f.length; i++) if (!f[i]) ord.push(i);
+  for (let i = idx - 1; i >= 0; i--) if (!f[i]) ord.push(i);
+  return ord;
 }
 
-function unfoldedSizes(grows, total) {
-  const all = sum(grows);
-  return grows.map((grow) => (all > 0 ? (total * grow) / all : 0));
-}
+const receiverOf = (idx, f) => neighbors(f, idx)[0] ?? -1;
 
 function visibleSizes({ grows, folded, heads, total }) {
-  const unfolded = unfoldedSizes(grows, total);
-  const sizes = unfolded.slice();
-  for (let at = 0; at < folded.length; at += 1) {
-    if (!folded[at]) continue;
-    sizes[at] = heads[at];
-    const receiver = receiverOf(at, folded);
-    if (receiver >= 0) sizes[receiver] += unfolded[at] - heads[at];
-  }
-  return sizes;
+  const u = unfolded(grows, total);
+  const sz = u.slice();
+  folded.forEach((fd, i) => {
+    if (!fd) return;
+    sz[i] = heads[i];
+    const r = receiverOf(i, folded);
+    if (r >= 0) sz[r] += u[i] - heads[i];
+  });
+  return sz;
 }
 
 function receiverGrows({ grows, folded, heads, total }) {
   const out = grows.map(() => null);
-  if (!(total > 0)) return out;
   const all = sum(grows);
-  for (let at = 0; at < folded.length; at += 1) {
-    if (!folded[at]) continue;
-    const receiver = receiverOf(at, folded);
-    if (receiver < 0) continue;
-    out[receiver] = (out[receiver] ?? grows[receiver]) + grows[at] - (heads[at] * all) / total;
-  }
-  return out.map((grow) => (grow === null ? null : Math.max(0, grow)));
+  if (!(total > 0)) return out;
+  folded.forEach((fd, i) => {
+    const r = fd ? receiverOf(i, folded) : -1;
+    if (r >= 0) out[r] = (out[r] ?? grows[r]) + grows[i] - (heads[i] * all) / total;
+  });
+  return out.map((g) => (g === null ? null : Math.max(0, g)));
 }
 
-function moveBoundary({ sizes, folded, index, delta, min = MIN_SECTION_PX }) {
-  const next = sizes.slice();
-  const before = [];
-  const after = [];
-  for (let at = index; at >= 0; at -= 1) if (!folded[at]) before.push(at);
-  for (let at = index + 1; at < sizes.length; at += 1) if (!folded[at]) after.push(at);
-  if (!before.length || !after.length || !delta) return next;
-  const shrinking = delta > 0 ? after : before;
-  const growing = delta > 0 ? before[0] : after[0];
-  let left = Math.abs(delta);
+function takeFrom(sz, order, need, min) {
+  let left = need;
   let moved = 0;
-  for (const at of shrinking) {
+  for (const i of order) {
     if (left <= 0) break;
-    const take = Math.min(left, Math.max(0, next[at] - min));
-    next[at] -= take;
-    left -= take;
-    moved += take;
+    const t = Math.min(left, Math.max(0, sz[i] - min));
+    sz[i] -= t;
+    left -= t;
+    moved += t;
   }
-  next[growing] += moved;
+  return moved;
+}
+
+function moveBoundary({ sizes, folded, index, delta, min = 200 }) {
+  const next = sizes.slice();
+  const bef = [];
+  const aft = [];
+  for (let i = index; i >= 0; i--) if (!folded[i]) bef.push(i);
+  for (let i = index + 1; i < sizes.length; i++) if (!folded[i]) aft.push(i);
+  if (bef.length && aft.length && delta) {
+    next[delta > 0 ? bef[0] : aft[0]] += takeFrom(next, delta > 0 ? aft : bef, Math.abs(delta), min);
+  }
   return next;
 }
 
-function toDimensions(sizes) {
-  const all = sum(sizes);
-  if (!(all > 0)) return null;
-  return sizes.map((size) => Math.min(MAX_DIMENSION, Math.max(MIN_DIMENSION, (100 * size) / all)));
-}
-
 function dimensionsFromVisible({ visible, folded, heads, grows, total }) {
-  const remembered = unfoldedSizes(grows, total);
-  const sizes = visible.slice();
+  const mem = unfolded(grows, total);
+  const sz = visible.slice();
   const held = new Map();
-  for (let at = 0; at < folded.length; at += 1) {
-    if (!folded[at]) continue;
-    sizes[at] = remembered[at];
-    const receiver = receiverOf(at, folded);
-    if (receiver < 0) continue;
-    sizes[receiver] -= remembered[at] - heads[at];
-    held.set(receiver, [...(held.get(receiver) ?? []), at]);
-  }
-  for (const [receiver, sources] of held) {
-    let short = heads[receiver] - sizes[receiver];
-    if (short <= 0) continue;
-    sizes[receiver] = heads[receiver];
-    for (const at of sources.sort((a, b) => Math.abs(a - receiver) - Math.abs(b - receiver))) {
-      const take = Math.min(short, Math.max(0, sizes[at] - heads[at]));
-      sizes[at] -= take;
-      short -= take;
-      if (short <= 0) break;
+  folded.forEach((fd, i) => {
+    if (!fd) return;
+    sz[i] = mem[i];
+    const r = receiverOf(i, folded);
+    if (r >= 0) {
+      sz[r] -= mem[i] - heads[i];
+      (held.get(r) ?? held.set(r, []).get(r)).push(i);
+    }
+  });
+  for (const [r, srcs] of held) {
+    let sh = heads[r] - sz[r];
+    if (sh <= 0) continue;
+    sz[r] = heads[r];
+    for (const i of srcs.sort((a, b) => Math.abs(a - r) - Math.abs(b - r))) {
+      const t = Math.min(sh, Math.max(0, sz[i] - heads[i]));
+      sz[i] -= t;
+      if ((sh -= t) <= 0) break;
     }
   }
-  return toDimensions(sizes);
+  return toDims(sz);
 }
 
-function unfoldDimensions({ grows, folded, index, total, head = 0, min = MIN_SECTION_PX }) {
+function unfoldDimensions({ grows, folded, index, total, head = 0, min = 200 }) {
   if (!(total > 0) || folded[index]) return null;
-  const sizes = unfoldedSizes(grows, total);
-  if (sizes[index] > head + 1) return null;
-  const target = Math.max(min, total / Math.max(1, sizes.length));
-  let left = target - sizes[index];
-  const order = [];
-  for (let at = index + 1; at < sizes.length; at += 1) if (!folded[at]) order.push(at);
-  for (let at = index - 1; at >= 0; at -= 1) if (!folded[at]) order.push(at);
-  let gained = 0;
-  for (const at of order) {
-    if (left <= 0) break;
-    const take = Math.min(left, Math.max(0, sizes[at] - min));
-    sizes[at] -= take;
-    left -= take;
-    gained += take;
-  }
-  if (gained <= 0) return null;
-  sizes[index] += gained;
-  return toDimensions(sizes);
+  const sz = unfolded(grows, total);
+  if (sz[index] > head + 1) return null;
+  const g = takeFrom(sz, neighbors(folded, index), Math.max(min, total / Math.max(1, sz.length)) - sz[index], min);
+  if (!(g > 0)) return null;
+  sz[index] += g;
+  return toDims(sz);
 }
 
 function sharesOf(keys, grows) {
-  const shares = {};
-  let total = 0;
-  keys.forEach((key, at) => {
-    if (!key) return;
-    shares[key] = grows[at];
-    total += grows[at];
+  const out = {};
+  let tot = 0;
+  keys.forEach((k, i) => {
+    if (k) {
+      out[k] = grows[i];
+      tot += grows[i];
+    }
   });
-  if (!(total > 0) || Object.keys(shares).length < 2) return null;
-  for (const key of Object.keys(shares)) shares[key] = Math.round((10000 * shares[key]) / total) / 100;
-  return shares;
+  if (!(tot > 0) || Object.keys(out).length < 2) return null;
+  for (const k of Object.keys(out)) out[k] = Math.round((10000 * out[k]) / tot) / 100;
+  return out;
 }
 
 function restoreDimensions({ keys, grows, stored }) {
   if (!stored) return null;
-  const known = [];
-  keys.forEach((key, at) => {
-    if (key && Number.isFinite(stored[key]) && stored[key] > 0) known.push(at);
-  });
-  if (known.length < 2) return null;
+  const kn = [];
+  keys.forEach((k, i) => { if (k && Number.isFinite(stored[k]) && stored[k] > 0) kn.push(i); });
+  if (kn.length < 2) return null;
   const all = sum(grows);
-  const knownShare = sum(known.map((at) => grows[at])) / all;
-  const storedTotal = sum(known.map((at) => stored[keys[at]]));
-  const sizes = grows.map((grow) => (100 * grow) / all);
-  for (const at of known) sizes[at] = (100 * knownShare * stored[keys[at]]) / storedTotal;
-  return toDimensions(sizes);
+  const ks = sum(kn.map((i) => grows[i])) / all;
+  const st = sum(kn.map((i) => stored[keys[i]]));
+  const sz = grows.map((g) => (100 * g) / all);
+  for (const i of kn) sz[i] = (100 * ks * stored[keys[i]]) / st;
+  return toDims(sz);
 }
 
-function sameDimensions(left, right, tolerance = SIZE_TOLERANCE) {
-  if (!left || !right || left.length !== right.length) return false;
-  const a = toDimensions(left);
-  const b = toDimensions(right);
-  return Boolean(a && b) && a.every((value, at) => Math.abs(value - b[at]) <= tolerance);
+function sameDimensions(l, r, tol = 0.05) {
+  if (!l || !r || l.length !== r.length) return false;
+  const a = toDims(l);
+  const b = toDims(r);
+  return Boolean(a && b) && a.every((v, i) => Math.abs(v - b[i]) <= tol);
 }
 
 function readRecord(raw) {
-  let value = raw;
-  if (typeof value === 'string') {
-    try { value = JSON.parse(value); } catch { return null; }
+  let v = raw;
+  if (typeof v === 'string') {
+    try { v = JSON.parse(v); } catch { return null; }
   }
-  if (!value || typeof value !== 'object' || value.v !== SECTIONS_VERSION) return null;
+  if (!v || typeof v !== 'object' || v.v !== 1) return null;
   const sizes = {};
-  for (const key of SECTION_KEYS) {
-    const size = value.sizes?.[key];
-    if (Number.isFinite(size) && size > 0 && size <= 100) sizes[key] = size;
+  for (const k of KEYS) {
+    const s = v.sizes?.[k];
+    if (Number.isFinite(s) && s > 0 && s <= 100) sizes[k] = s;
   }
-  const folded = new Set((Array.isArray(value.folded) ? value.folded : []).filter((key) => SECTION_KEYS.includes(key)));
+  const folded = new Set((Array.isArray(v.folded) ? v.folded : []).filter((k) => KEYS.includes(k)));
   return { sizes: Object.keys(sizes).length >= 2 ? sizes : null, folded };
 }
 
-function legacyAgentFolded(load) {
-  const folded = load(AGENT_FOLD_KEY);
-  return folded === '1' || (folded == null && load(AGENT_HEIGHT_KEY) == null);
-}
-
-function mergeShares(stored, current) {
-  if (!current) return stored;
-  if (!stored) return current;
-  const present = Object.keys(current);
-  const kept = Object.keys(stored).filter((key) => !present.includes(key));
-  const room = 100 - sum(kept.map((key) => stored[key]));
-  if (!kept.length || room <= 0) return current;
-  const merged = {};
-  for (const key of SECTION_KEYS) {
-    if (key in current) merged[key] = Math.round(current[key] * room) / 100;
-    else if (key in stored) merged[key] = stored[key];
+function mergeShares(stored, cur) {
+  if (!cur || !stored) return cur ?? stored;
+  const kept = Object.keys(stored).filter((k) => !(k in cur));
+  const room = 100 - sum(kept.map((k) => stored[k]));
+  if (!kept.length || room <= 0) return cur;
+  const out = {};
+  for (const k of KEYS) {
+    if (k in cur) out[k] = Math.round(cur[k] * room) / 100;
+    else if (k in stored) out[k] = stored[k];
   }
-  return merged;
+  return out;
 }
 
-function sameShares(current, stored) {
-  if (!current || !stored) return false;
-  const keys = SECTION_KEYS.filter((key) => key in current);
-  return sameDimensions(keys.map((key) => current[key]), keys.map((key) => stored[key] ?? 0));
+function sameShares(c, s) {
+  if (!c || !s) return false;
+  const ks = KEYS.filter((k) => k in c);
+  return sameDimensions(ks.map((k) => c[k]), ks.map((k) => s[k] ?? 0));
 }
 
-function rectOf(el) {
-  try {
-    const rect = el?.getBoundingClientRect?.();
-    return rect && Number.isFinite(rect.top) && Number.isFinite(rect.height) ? rect : null;
-  } catch {
-    return null;
-  }
-}
-
-function shown(el) {
-  try { return Boolean(el?.isConnected) && (el.getClientRects?.().length ?? 0) > 0; } catch { return false; }
-}
-
-function keyScope(app, el, keys = SEPARATOR_KEYS) {
-  let Scope = null;
-  try { ({ Scope } = require('obsidian')); } catch { Scope = null; }
-  const keymap = app?.keymap;
-  if (typeof Scope !== 'function' || typeof keymap?.pushScope !== 'function' || !app.scope) return () => {};
-  const scope = new Scope(app.scope);
-  for (const [modifiers, key] of keys) scope.register(modifiers, key, () => true);
-  let pushed = false;
-  const push = () => {
-    if (pushed) return;
-    try { keymap.pushScope(scope); pushed = true; } catch { pushed = false; }
-  };
-  const pop = () => {
-    if (!pushed) return;
-    pushed = false;
-    try { keymap.popScope(scope); } catch { pushed = false; }
-  };
+function keyScope(app, el, keys = SEP_KEYS) {
+  let Scope;
+  try { ({ Scope } = require('obsidian')); } catch {}
+  const km = app?.keymap;
+  if (typeof Scope !== 'function' || typeof km?.pushScope !== 'function' || !app.scope) return () => {};
+  const sc = new Scope(app.scope);
+  for (const [m, k] of keys) sc.register(m, k, () => true);
+  let on = false;
+  const push = () => { if (!on) try { km.pushScope(sc); on = true; } catch { on = false; } };
+  const pop = () => { if (on) { on = false; try { km.popScope(sc); } catch {} } };
   el.addEventListener('focusin', push);
   el.addEventListener('focusout', pop);
   return () => {
@@ -250,164 +221,115 @@ function keyScope(app, el, keys = SEPARATOR_KEYS) {
   };
 }
 
-const MARK_KEYS = Object.freeze([[[], 'Enter'], [[], ' ']]);
-const LAYERS = ':scope > .modal-container, :scope > .menu, :scope > .suggestion-container, :scope > .orbit-ui-overlay';
-const BEHIND = '.workspace-leaf-resize-handle[data-action="resize-sections"], .split-explorer-pane-mark';
-
-function layerOpen(doc) {
-  try { return Boolean(doc?.body?.querySelector?.(LAYERS)); } catch { return false; }
-}
+const markKeyScope = (app, el) => keyScope(app, el, MARK_KEYS);
 
 function followLayers(doc, nodes = doc?.querySelectorAll?.(BEHIND) ?? []) {
-  const behind = layerOpen(doc);
-  for (const node of nodes) if (node.inert !== behind) node.inert = behind;
+  let behind = false;
+  try { behind = Boolean(doc?.body?.querySelector?.(LAYERS)); } catch {}
+  for (const n of nodes) if (n.inert !== behind) n.inert = behind;
   return behind;
 }
 
-function markKeyScope(app, el) {
-  return keyScope(app, el, MARK_KEYS);
-}
+const hasOverlay = (ms) => !Array.isArray(ms) || !ms.length
+  || ms.some((m) => [...(m.addedNodes ?? []), ...(m.removedNodes ?? [])].some((n) => n?.classList && OVERLAYS.some((c) => n.classList.contains(c))));
 
 class SectionLayout {
   constructor(plugin, { strings } = {}) {
     this.plugin = plugin;
     this.strings = strings;
     this.folded = new Set();
-    this.sizes = null;
-    this.key = null;
-    this.lastAccount = '';
-    this.seen = null;
     this.painted = new Set();
     this.separators = new Map();
-    this.split = null;
-    this.watchAbort = null;
-    this.observer = null;
-    this.drag = null;
-    this.cancelFrame = null;
-    this.live = null;
-    this.announceTimer = null;
+    for (const k of 'sizes key seen split watchAbort observer drag cancelFrame live announceTimer announceWin layers'.split(' ')) this[k] = null;
+    this.lastAccount = '';
     this.disposed = false;
   }
 
-  get app() {
-    return this.plugin.app;
-  }
-
+  get app() { return this.plugin.app; }
   login() {
-    const login = typeof this.plugin.login === 'string' ? this.plugin.login.toLowerCase() : '';
-    return ACCOUNT.test(login) ? login : '';
+    const l = typeof this.plugin.login === 'string' ? this.plugin.login.toLowerCase() : '';
+    return ACCOUNT.test(l) ? l : '';
   }
-
   storageKey() {
-    const account = this.login() || this.lastAccount;
-    return account ? `${SECTIONS_KEY}:${account}` : SECTIONS_KEY;
+    const a = this.login() || this.lastAccount;
+    return a ? `${SECTIONS_KEY}:${a}` : SECTIONS_KEY;
   }
+  isFolded(k) { return this.folded.has(k); }
+  foldedKeys() { return [...this.folded].sort(); }
+  active() { return !this.disposed && !this.plugin.unloading && Boolean(this.plugin.splitActive) && !this.plugin.isUnified?.(); }
+  foldable(g, k) { return Boolean(k && this.plugin.isPanes?.()) && (k === 'upper' || (g?.children?.length ?? 1) === 1); }
+  nameOf(k) { return this.strings?.()?.sectionName?.[k] ?? k ?? ''; }
 
   load() {
-    const load = (name) => this.app.loadLocalStorage?.(name) ?? null;
-    const last = load(SECTIONS_ACCOUNT_KEY);
+    const get = (n) => this.app.loadLocalStorage?.(n) ?? null;
+    const last = get(SECTIONS_ACCOUNT_KEY);
     this.lastAccount = typeof last === 'string' && ACCOUNT.test(last) ? last : '';
-    const key = this.storageKey();
-    this.key = key;
-    const record = readRecord(load(key)) ?? (key !== SECTIONS_KEY ? readRecord(load(SECTIONS_KEY)) : null);
-    if (record) {
-      this.sizes = record.sizes;
-      this.folded = record.folded;
-      return;
-    }
-    this.sizes = null;
-    this.folded = new Set(legacyAgentFolded(load) ? [AGENT] : []);
+    this.key = this.storageKey();
+    const rec = readRecord(get(this.key)) ?? (this.key !== SECTIONS_KEY ? readRecord(get(SECTIONS_KEY)) : null);
+    this.sizes = rec ? rec.sizes : null;
+    this.folded = rec ? rec.folded : new Set([AGENT]);
   }
 
   save() {
     if (this.disposed) return;
-    const record = { v: SECTIONS_VERSION, folded: [...this.folded].sort() };
-    if (this.sizes) record.sizes = { ...this.sizes };
-    const login = this.login();
-    if (login && login !== this.lastAccount) {
-      this.lastAccount = login;
-      this.app.saveLocalStorage?.(SECTIONS_ACCOUNT_KEY, login);
+    const rec = { v: 1, folded: this.foldedKeys(), ...(this.sizes ? { sizes: { ...this.sizes } } : {}) };
+    const l = this.login();
+    if (l && l !== this.lastAccount) {
+      this.lastAccount = l;
+      this.app.saveLocalStorage?.(SECTIONS_ACCOUNT_KEY, l);
     }
-    this.key = this.storageKey();
-    this.app.saveLocalStorage?.(this.key, record);
-  }
-
-  isFolded(key) {
-    return this.folded.has(key);
-  }
-
-  foldedKeys() {
-    return [...this.folded].sort();
-  }
-
-  active() {
-    const plugin = this.plugin;
-    return !this.disposed && !plugin.unloading && Boolean(plugin.splitActive) && !plugin.isUnified?.();
-  }
-
-  foldable(group, key) {
-    if (!key || !this.plugin.isPanes?.()) return false;
-    return key === 'upper' || (group?.children?.length ?? 1) === 1;
-  }
-
-  sectionGroups() {
-    const workspace = this.app.workspace;
-    const groups = new Map();
-    for (const [type, key] of VIEW_SECTIONS) {
-      for (const leaf of workspace?.getLeavesOfType?.(type) ?? []) {
-        const group = leaf?.parent;
-        if (group && !groups.has(group)) groups.set(group, key);
-      }
-    }
-    return groups;
-  }
-
-  findSplit(groups) {
-    for (const type of [AGENT, 'middle', 'upper']) {
-      for (const [group, key] of groups) {
-        if (key !== type) continue;
-        const split = group.parent;
-        if (Array.isArray(split?.children) && split.children.includes(group)) return split;
-      }
-    }
-    return null;
+    this.app.saveLocalStorage?.((this.key = this.storageKey()), rec);
   }
 
   read() {
-    const groups = this.sectionGroups();
-    const split = this.findSplit(groups);
-    const children = Array.isArray(split?.children) ? split.children.slice() : [];
-    if (children.length < 2) return null;
+    const ws = this.app.workspace;
+    const groups = new Map();
+    for (const [type, k] of VIEWS) {
+      for (const l of ws?.getLeavesOfType?.(type) ?? []) if (l?.parent && !groups.has(l.parent)) groups.set(l.parent, k);
+    }
+    let split = null;
+    for (const tgt of [AGENT, 'middle', 'upper']) {
+      for (const [g, k] of groups) {
+        if (k === tgt && Array.isArray(g.parent?.children) && g.parent.children.includes(g)) {
+          split = g.parent;
+          break;
+        }
+      }
+      if (split) break;
+    }
+    const ch = Array.isArray(split?.children) ? split.children.slice() : [];
+    if (ch.length < 2) return null;
     const seen = new Set();
-    const keys = children.map((group) => {
-      const key = groups.get(group) ?? null;
-      if (!key || seen.has(key)) return null;
-      seen.add(key);
-      return key;
+    const keys = ch.map((g) => {
+      const k = groups.get(g) ?? null;
+      return !k || seen.has(k) ? null : (seen.add(k), k);
     });
     if (keys.filter(Boolean).length < 2) return null;
-    const grows = children.map((group) => growOf(group.dimension));
-    const folded = children.map((group, at) => this.foldable(group, keys[at]) && this.folded.has(keys[at]));
-    return { split, children, keys, grows, folded };
+    return {
+      split,
+      children: ch,
+      keys,
+      grows: ch.map((g) => growOf(g.dimension)),
+      folded: ch.map((g, i) => this.foldable(g, keys[i]) && this.folded.has(keys[i])),
+    };
   }
 
-  headOf(group) {
-    const top = rectOf(group?.containerEl)?.top;
+  headOf(g) {
+    const top = rectOf(g?.containerEl)?.top;
     if (!Number.isFinite(top)) return FOLDED_ROW_HEIGHT;
-    const current = group.children?.[group.currentTab ?? 0] ?? group.children?.[0];
-    const row = current?.view ? this.plugin.rows?.get?.(current.view) : null;
-    let bottom = null;
-    if (row && shown(row)) bottom = rectOf(row)?.bottom ?? null;
-    if (bottom === null && shown(group.tabHeaderContainerEl)) bottom = rectOf(group.tabHeaderContainerEl)?.bottom ?? null;
-    const height = bottom === null ? 0 : Math.ceil(bottom - top);
-    return height >= MIN_HEAD_PX ? height + HEAD_BORDER_PX : FOLDED_ROW_HEIGHT;
+    const cur = g.children?.[g.currentTab ?? 0] ?? g.children?.[0];
+    const row = cur?.view ? this.plugin.rows?.get?.(cur.view) : null;
+    const bot = (row && shown(row) ? rectOf(row)?.bottom : null)
+      ?? (shown(g.tabHeaderContainerEl) ? rectOf(g.tabHeaderContainerEl)?.bottom : null);
+    const h = bot == null ? 0 : Math.ceil(bot - top);
+    return h >= 20 ? h + 2 : FOLDED_ROW_HEIGHT;
   }
 
-  measure(layout) {
-    const heads = layout.children.map((group) => this.headOf(group));
-    const heights = layout.children.map((group) => rectOf(group.containerEl)?.height ?? 0);
-    const total = layout.folded.every(Boolean) ? 0 : Math.round(sum(heights) * 100) / 100;
-    return { heads, total };
+  measure(l) {
+    return {
+      heads: l.children.map((g) => this.headOf(g)),
+      total: l.folded.every(Boolean) ? 0 : Math.round(sum(l.children.map((g) => rectOf(g.containerEl)?.height ?? 0)) * 100) / 100,
+    };
   }
 
   apply() {
@@ -419,242 +341,221 @@ class SectionLayout {
       this.load();
       this.seen = null;
     }
-    const layout = this.read();
-    if (!layout) {
+    const l = this.read();
+    if (!l) {
       this.clear();
       return;
     }
-    this.watch(layout.split);
-    if (!this.drag) this.settle(layout);
-    this.paint(this.read() ?? layout);
+    this.watch(l.split);
+    if (!this.drag) {
+      const same = this.seen?.length === l.children.length && this.seen.every((g, i) => g === l.children[i]);
+      this.seen = l.children.slice();
+      const cur = sharesOf(l.keys, l.grows);
+      if (!this.sizes) {
+        if (cur) {
+          this.sizes = cur;
+          this.save();
+        }
+      } else if (same) {
+        if (cur && !sameShares(cur, this.sizes)) {
+          this.sizes = mergeShares(this.sizes, cur);
+          this.save();
+        }
+      } else {
+        const nx = restoreDimensions({ keys: l.keys, grows: l.grows, stored: this.sizes });
+        if (nx && !sameDimensions(l.grows, nx)) this.setDimensions(l, nx);
+      }
+    }
+    this.paint(this.read() ?? l);
   }
 
-  settle(layout) {
-    const same = this.seen && this.seen.length === layout.children.length && this.seen.every((group, at) => group === layout.children[at]);
-    this.seen = layout.children.slice();
-    const current = sharesOf(layout.keys, layout.grows);
-    if (!this.sizes) {
-      if (current) {
-        this.sizes = current;
-        this.save();
-      }
-      return;
-    }
-    if (same) {
-      if (current && !sameShares(current, this.sizes)) {
-        this.sizes = mergeShares(this.sizes, current);
-        this.save();
-      }
-      return;
-    }
-    const next = restoreDimensions({ keys: layout.keys, grows: layout.grows, stored: this.sizes });
-    if (next && !sameDimensions(layout.grows, next)) this.setDimensions(layout, next);
-  }
-
-  setDimensions(layout, dimensions) {
-    layout.children.forEach((group, at) => {
-      if (typeof group.setDimension === 'function') group.setDimension(dimensions[at]);
-      else group.dimension = dimensions[at];
-    });
-    layout.grows = layout.children.map((group) => growOf(group.dimension));
+  setDimensions(l, dims) {
+    l.children.forEach((g, i) => (typeof g.setDimension === 'function' ? g.setDimension(dims[i]) : (g.dimension = dims[i])));
+    l.grows = l.children.map((g) => growOf(g.dimension));
     this.app.workspace?.requestSaveLayout?.();
   }
 
-  remember(layout) {
-    const shares = sharesOf(layout.keys, layout.grows);
-    if (!shares) return;
-    this.sizes = mergeShares(this.sizes, shares);
-    this.save();
+  remember(l) {
+    const sh = sharesOf(l.keys, l.grows);
+    if (sh) {
+      this.sizes = mergeShares(this.sizes, sh);
+      this.save();
+    }
   }
 
-  paint(layout) {
-    const { heads, total } = this.measure(layout);
-    const grows = receiverGrows({ grows: layout.grows, folded: layout.folded, heads, total });
-    const visible = total > 0 ? visibleSizes({ grows: layout.grows, folded: layout.folded, heads, total }) : null;
+  paint(l) {
+    const { heads, total } = this.measure(l);
+    const grows = receiverGrows({ grows: l.grows, folded: l.folded, heads, total });
+    const vis = total > 0 ? visibleSizes({ grows: l.grows, folded: l.folded, heads, total }) : null;
     const live = new Set();
-    layout.children.forEach((group, at) => {
-      const el = group.containerEl;
+    l.children.forEach((g, i) => {
+      const el = g.containerEl;
       if (!el) return;
       live.add(el);
       this.painted.add(el);
-      const key = layout.keys[at];
-      if (el.dataset && key) el.dataset.splitSection = key;
-      else if (el.dataset) delete el.dataset.splitSection;
-      const folded = layout.folded[at];
-      el.toggleClass?.('split-explorer-pane-folded', folded);
-      if (folded) el.style?.setProperty?.('--split-explorer-folded-height', `${heads[at]}px`);
-      else el.style?.removeProperty?.('--split-explorer-folded-height');
-      const grow = grows[at];
-      el.toggleClass?.('split-explorer-pane-receiver', grow !== null);
-      if (grow !== null) el.style?.setProperty?.('--split-explorer-receiver-grow', String(Math.round(grow * 10000) / 10000));
-      else el.style?.removeProperty?.('--split-explorer-receiver-grow');
+      if (el.dataset) {
+        if (l.keys[i]) el.dataset.splitSection = l.keys[i];
+        else delete el.dataset.splitSection;
+      }
+      const f = l.folded[i];
+      const gr = grows[i];
+      el.toggleClass?.('split-explorer-pane-folded', f);
+      setVar(el, '--split-explorer-folded-height', f ? `${heads[i]}px` : null);
+      el.toggleClass?.('split-explorer-pane-receiver', gr !== null);
+      setVar(el, '--split-explorer-receiver-grow', gr !== null ? String(Math.round(gr * 10000) / 10000) : null);
     });
     for (const el of [...this.painted]) {
-      if (live.has(el)) continue;
-      this.strip(el);
-      this.painted.delete(el);
+      if (!live.has(el)) {
+        this.strip(el);
+        this.painted.delete(el);
+      }
     }
-    this.paintSeparators(layout, visible);
+    this.paintSeparators(l, vis);
   }
 
   strip(el) {
     el.removeClass?.('split-explorer-pane-folded', 'split-explorer-pane-receiver');
-    el.style?.removeProperty?.('--split-explorer-folded-height');
-    el.style?.removeProperty?.('--split-explorer-receiver-grow');
+    setVar(el, '--split-explorer-folded-height', null);
+    setVar(el, '--split-explorer-receiver-grow', null);
     if (el.dataset) delete el.dataset.splitSection;
-  }
-
-  nameOf(key) {
-    return this.strings?.()?.sectionName?.[key] ?? key ?? '';
   }
 
   watchLayers() {
     if (this.layers || this.disposed) return;
-    const doc = globalThis.document, Observer = globalThis.MutationObserver;
-    if (!doc?.body || typeof Observer !== 'function') return;
-    this.layers = new Observer(() => followLayers(doc));
+    const doc = globalThis.document;
+    const Obs = globalThis.MutationObserver;
+    if (!doc?.body || typeof Obs !== 'function') return;
+    const sync = () => followLayers(doc, (this.split?.isConnected ? this.split : doc).querySelectorAll?.(BEHIND) ?? []);
+    this.layers = new Obs((ms) => { if (hasOverlay(ms)) sync(); });
     this.layers.observe(doc.body, { childList: true });
-    followLayers(doc);
+    sync();
   }
 
-  paintSeparators(layout, visible) {
+  paintSeparators(l, vis) {
     this.watchLayers();
     const live = new Set();
-    for (let at = 0; at < layout.children.length - 1; at += 1) {
-      const handle = layout.children[at].resizeHandleEl;
-      if (!handle) continue;
-      if (layout.folded[at] || layout.folded[at + 1]) continue;
-      live.add(handle);
-      if (!this.separators.has(handle)) {
-        const onKey = (event) => this.onSeparatorKey(event, handle);
-        handle.addEventListener('keydown', onKey);
-        this.separators.set(handle, { onKey, release: keyScope(this.app, handle) });
-        handle.setAttribute('tabindex', '0');
-        handle.setAttribute('role', 'separator');
-        handle.setAttribute('aria-orientation', 'horizontal');
-        handle.setAttribute('data-action', 'resize-sections');
-        followLayers(handle.ownerDocument, [handle]);
+    const t = this.strings?.();
+    for (let i = 0; i < l.children.length - 1; i++) {
+      const h = l.children[i].resizeHandleEl;
+      if (!h || l.folded[i] || l.folded[i + 1]) continue;
+      live.add(h);
+      if (!this.separators.has(h)) {
+        const onKey = (e) => this.onSeparatorKey(e, h);
+        h.addEventListener('keydown', onKey);
+        this.separators.set(h, { onKey, release: keyScope(this.app, h) });
+        for (const [k, v] of [
+          ['tabindex', '0'], ['role', 'separator'], ['aria-orientation', 'horizontal'],
+          ['data-action', 'resize-sections'], ['aria-valuemin', '0'], ['aria-valuemax', '100'],
+        ]) h.setAttribute(k, v);
+        followLayers(h.ownerDocument, [h]);
       }
-      const t = this.strings?.();
-      const above = this.nameOf(layout.keys[at]) || t?.sectionOther || '';
-      const below = this.nameOf(layout.keys[at + 1]) || t?.sectionOther || '';
-      handle.setAttribute('aria-label', t?.sectionResize?.(above, below) ?? `${above} / ${below}`);
-      handle.setAttribute('aria-valuemin', '0');
-      handle.setAttribute('aria-valuemax', '100');
-      if (visible) {
-        const all = sum(visible);
-        const position = all > 0 ? Math.round((100 * sum(visible.slice(0, at + 1))) / all) : 0;
-        handle.setAttribute('aria-valuenow', String(position));
-        const text = t?.sectionSizes?.(above, Math.round(visible[at]), below, Math.round(visible[at + 1]));
-        if (text) handle.setAttribute('aria-valuetext', text);
+      const a = this.nameOf(l.keys[i]) || t?.sectionOther || '';
+      const b = this.nameOf(l.keys[i + 1]) || t?.sectionOther || '';
+      h.setAttribute('aria-label', t?.sectionResize?.(a, b) ?? `${a} / ${b}`);
+      if (vis) {
+        const all = sum(vis);
+        const txt = t?.sectionSizes?.(a, Math.round(vis[i]), b, Math.round(vis[i + 1]));
+        h.setAttribute('aria-valuenow', String(all > 0 ? Math.round((100 * sum(vis.slice(0, i + 1))) / all) : 0));
+        if (txt) h.setAttribute('aria-valuetext', txt);
       }
-      handle.dataset.splitBoundary = String(at);
+      h.dataset.splitBoundary = String(i);
     }
-    for (const [handle, entry] of [...this.separators]) {
-      if (live.has(handle)) continue;
-      this.releaseSeparator(handle, entry);
-    }
+    for (const [h, e] of [...this.separators]) if (!live.has(h)) this.releaseSeparator(h, e);
   }
 
-  releaseSeparator(handle, { onKey, release }) {
-    handle.removeEventListener('keydown', onKey);
+  releaseSeparator(h, { onKey, release }) {
+    h.removeEventListener('keydown', onKey);
     release();
-    handle.inert = false;
-    for (const name of ['tabindex', 'role', 'aria-orientation', 'aria-label', 'aria-valuemin', 'aria-valuemax', 'aria-valuenow', 'aria-valuetext', 'data-action']) handle.removeAttribute?.(name);
-    if (handle.dataset) delete handle.dataset.splitBoundary;
-    this.separators.delete(handle);
+    h.inert = false;
+    for (const a of SEP_ATTRS) h.removeAttribute?.(a);
+    if (h.dataset) delete h.dataset.splitBoundary;
+    this.separators.delete(h);
   }
 
-  boundaryOf(layout, handle) {
-    return layout.children.findIndex((group) => group.resizeHandleEl === handle);
+  _resizeDims(l, vis, grows, heads, total, index, delta) {
+    return dimensionsFromVisible({
+      visible: moveBoundary({ sizes: vis, folded: l.folded, index, delta }),
+      folded: l.folded,
+      heads,
+      grows,
+      total,
+    });
   }
 
-  resizeBy(layout, index, delta) {
-    const { heads, total } = this.measure(layout);
-    if (!(total > 0) || index < 0 || index >= layout.children.length - 1) return false;
-    const visible = visibleSizes({ grows: layout.grows, folded: layout.folded, heads, total });
-    const moved = moveBoundary({ sizes: visible, folded: layout.folded, index, delta });
-    const dimensions = dimensionsFromVisible({ visible: moved, folded: layout.folded, heads, grows: layout.grows, total });
-    if (!dimensions || sameDimensions(layout.grows, dimensions, 0.001)) return false;
-    this.setDimensions(layout, dimensions);
-    return true;
+  onSeparatorKey(e, h) {
+    if (!this.active() || e.altKey || e.ctrlKey || e.metaKey) return;
+    const l = this.read();
+    const idx = l ? l.children.findIndex((g) => g.resizeHandleEl === h) : -1;
+    const step = e.shiftKey ? 96 : 16;
+    const d = { ArrowUp: -step, ArrowDown: step, PageUp: -96, PageDown: 96, Home: -1e5, End: 1e5 }[e.key];
+    if (idx < 0 || d === undefined) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const { heads, total } = this.measure(l);
+    if (!(total > 0) || idx >= l.children.length - 1) return;
+    const vis = visibleSizes({ grows: l.grows, folded: l.folded, heads, total });
+    const dims = this._resizeDims(l, vis, l.grows, heads, total, idx, d);
+    if (!dims || sameDimensions(l.grows, dims, 0.001)) return;
+    this.setDimensions(l, dims);
+    const nx = this.read() ?? l;
+    this.remember(nx);
+    this.paint(nx);
+    const txt = h.getAttribute?.('aria-valuetext');
+    if (txt) this.announce(txt);
   }
 
-  onSeparatorKey(event, handle) {
-    if (!this.active() || event.altKey || event.ctrlKey || event.metaKey) return;
-    const layout = this.read();
-    if (!layout) return;
-    const index = this.boundaryOf(layout, handle);
-    if (index < 0) return;
-    const step = event.shiftKey ? KEY_PAGE_PX : KEY_STEP_PX;
-    const far = 100000;
-    const delta = { ArrowUp: -step, ArrowDown: step, PageUp: -KEY_PAGE_PX, PageDown: KEY_PAGE_PX, Home: -far, End: far }[event.key];
-    if (delta === undefined) return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (!this.resizeBy(layout, index, delta)) return;
-    this.remember(this.read() ?? layout);
-    this.paint(this.read() ?? layout);
-    const text = handle.getAttribute?.('aria-valuetext');
-    if (text) this.announce(text);
-  }
-
-  onPointerDown(event) {
-    if (event.button !== 0 || this.drag || !this.active()) return;
-    const layout = this.read();
-    if (!layout) return;
-    const handle = event.target;
-    const index = this.boundaryOf(layout, handle);
-    if (index < 0 || index >= layout.children.length - 1) return;
-    event.preventDefault();
-    event.stopPropagation();
-    event.stopImmediatePropagation?.();
-    if (layout.folded[index] || layout.folded[index + 1]) return;
-    const { heads, total } = this.measure(layout);
+  onPointerDown(e) {
+    if (e.button !== 0 || this.drag || !this.active()) return;
+    const l = this.read();
+    const h = e.target;
+    const idx = l ? l.children.findIndex((g) => g.resizeHandleEl === h) : -1;
+    if (idx < 0 || idx >= l.children.length - 1) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation?.();
+    if (l.folded[idx] || l.folded[idx + 1]) return;
+    const { heads, total } = this.measure(l);
     if (!(total > 0)) return;
-    const visible = visibleSizes({ grows: layout.grows, folded: layout.folded, heads, total });
-    const doc = handle.ownerDocument ?? globalThis.document;
+    const vis = visibleSizes({ grows: l.grows, folded: l.folded, heads, total });
+    const doc = h.ownerDocument ?? globalThis.document;
     const win = doc?.defaultView ?? globalThis;
-    const controller = new AbortController();
-    const drag = { controller, layout, index, heads, total, visible, startY: event.clientY, lastY: event.clientY, grows: layout.grows.slice() };
-    this.drag = drag;
-    try { handle.setPointerCapture?.(event.pointerId); } catch { drag.captured = false; }
-    handle.addClass?.('is-active');
+    const ctrl = new AbortController();
+    const drag = (this.drag = { ctrl, startY: e.clientY, lastY: e.clientY, grows: l.grows.slice() });
+    try { h.setPointerCapture?.(e.pointerId); } catch {}
+    h.addClass?.('is-active');
     doc?.body?.addClass?.('is-grabbing');
     const step = () => {
       this.cancelFrame = null;
       if (this.drag !== drag) return;
-      const moved = moveBoundary({ sizes: visible, folded: layout.folded, index, delta: drag.lastY - drag.startY });
-      const dimensions = dimensionsFromVisible({ visible: moved, folded: layout.folded, heads, grows: drag.grows, total });
-      if (!dimensions) return;
-      layout.children.forEach((group, at) => group.setDimension?.(dimensions[at]));
-      layout.grows = layout.children.map((group) => growOf(group.dimension));
-      this.paint(layout);
+      const dims = this._resizeDims(l, vis, drag.grows, heads, total, idx, drag.lastY - drag.startY);
+      if (!dims) return;
+      l.children.forEach((g, i) => g.setDimension?.(dims[i]));
+      l.grows = l.children.map((g) => growOf(g.dimension));
+      this.paint(l);
     };
-    const { frameScheduler } = require('../runtime/frame');
-    const frames = frameScheduler(win);
-    const move = (moveEvent) => {
-      drag.lastY = moveEvent.clientY;
-      moveEvent.preventDefault?.();
+    const frames = require('../runtime/frame').frameScheduler(win);
+    const move = (ev) => {
+      drag.lastY = ev.clientY;
+      ev.preventDefault?.();
       if (!this.cancelFrame) this.cancelFrame = frames.write(step);
     };
     const end = () => {
-      controller.abort();
+      ctrl.abort();
       this.cancelFrame?.();
       this.cancelFrame = null;
       step();
-      handle.removeClass?.('is-active');
+      h.removeClass?.('is-active');
       doc?.body?.removeClass?.('is-grabbing');
       this.drag = null;
-      const settled = this.read() ?? layout;
-      this.seen = settled.children.slice();
-      this.remember(settled);
+      const s = this.read() ?? l;
+      this.seen = s.children.slice();
+      this.remember(s);
       this.app.workspace?.requestSaveLayout?.();
-      this.paint(settled);
+      this.paint(s);
     };
-    win.addEventListener('pointermove', move, { signal: controller.signal });
-    win.addEventListener('pointerup', end, { signal: controller.signal });
-    win.addEventListener('pointercancel', end, { signal: controller.signal });
+    for (const tp of ['pointermove', 'pointerup', 'pointercancel']) {
+      win.addEventListener(tp, tp === 'pointermove' ? move : end, { signal: ctrl.signal });
+    }
   }
 
   watch(split) {
@@ -662,15 +563,15 @@ class SectionLayout {
     if (!el || this.split === el) return;
     this.unwatch();
     this.split = el;
-    const controller = new AbortController();
-    this.watchAbort = controller;
-    el.addEventListener?.('pointerdown', (event) => this.onPointerDown(event), { capture: true, signal: controller.signal });
-    const Observer = (el.ownerDocument?.defaultView ?? globalThis).ResizeObserver;
-    if (typeof Observer === 'function') {
-      this.observer = new Observer(() => {
-        if (this.drag || !this.active()) return;
-        const layout = this.read();
-        if (layout) this.paint(layout);
+    const ctrl = (this.watchAbort = new AbortController());
+    const Obs = (el.ownerDocument?.defaultView ?? globalThis).ResizeObserver;
+    el.addEventListener?.('pointerdown', (e) => this.onPointerDown(e), { capture: true, signal: ctrl.signal });
+    if (typeof Obs === 'function') {
+      this.observer = new Obs(() => {
+        if (!this.drag && this.active()) {
+          const l = this.read();
+          if (l) this.paint(l);
+        }
       });
       this.observer.observe(el);
     }
@@ -678,43 +579,40 @@ class SectionLayout {
 
   unwatch() {
     this.watchAbort?.abort();
-    this.watchAbort = null;
     this.observer?.disconnect();
-    this.observer = null;
-    this.split = null;
+    this.watchAbort = this.observer = this.split = null;
   }
 
-  setFolded(key, folded) {
-    if (!SECTION_KEYS.includes(key)) return false;
-    const next = Boolean(folded);
-    if (this.folded.has(key) === next) {
+  setFolded(k, f) {
+    if (!KEYS.includes(k)) return false;
+    const nx = Boolean(f);
+    if (this.folded.has(k) === nx) {
       this.apply();
       return false;
     }
-    if (next) this.folded.add(key);
-    else this.folded.delete(key);
-    const layout = this.active() ? this.read() : null;
-    if (!next && layout) {
-      const index = layout.keys.indexOf(key);
-      const { heads, total } = this.measure(layout);
-      const dimensions = index >= 0 ? unfoldDimensions({ grows: layout.grows, folded: layout.folded, index, total, head: heads[index] }) : null;
-      if (dimensions) {
-        this.setDimensions(layout, dimensions);
-        this.sizes = mergeShares(this.sizes, sharesOf(layout.keys, layout.grows));
+    if (nx) this.folded.add(k);
+    else this.folded.delete(k);
+    const l = this.active() ? this.read() : null;
+    if (!nx && l) {
+      const i = l.keys.indexOf(k);
+      const { heads, total } = this.measure(l);
+      const dims = i >= 0 ? unfoldDimensions({ grows: l.grows, folded: l.folded, index: i, total, head: heads[i] }) : null;
+      if (dims) {
+        this.setDimensions(l, dims);
+        this.sizes = mergeShares(this.sizes, sharesOf(l.keys, l.grows));
       }
     }
     this.save();
     this.apply();
-    const t = this.strings?.();
-    const text = t?.sectionFoldedNotice?.[next ? 'fold' : 'unfold']?.(this.nameOf(key));
-    if (text) this.announce(text);
+    const txt = this.strings?.()?.sectionFoldedNotice?.[nx ? 'fold' : 'unfold']?.(this.nameOf(k));
+    if (txt) this.announce(txt);
     return true;
   }
 
-  announce(text) {
+  announce(txt) {
     const doc = this.split?.ownerDocument ?? globalThis.document;
     if (!doc?.body || typeof doc.createElement !== 'function') return;
-    if (!this.live || !this.live.isConnected) {
+    if (!this.live?.isConnected) {
       this.live = doc.createElement('div');
       this.live.className = 'orbit-ui-sr split-explorer-sections-live';
       this.live.setAttribute('aria-live', 'polite');
@@ -723,60 +621,40 @@ class SectionLayout {
     }
     const live = this.live;
     const win = doc.defaultView ?? globalThis;
-    win.clearTimeout?.(this.announceTimer);
+    (this.announceWin ?? win).clearTimeout?.(this.announceTimer);
+    this.announceWin = win;
     this.announceTimer = win.setTimeout?.(() => {
       this.announceTimer = null;
-      live.textContent = text;
-    }, ANNOUNCE_MS) ?? null;
+      live.textContent = txt;
+    }, 500) ?? null;
   }
 
   clear() {
     for (const el of this.painted) this.strip(el);
     this.painted.clear();
-    for (const [handle, entry] of [...this.separators]) this.releaseSeparator(handle, entry);
+    for (const [h, e] of [...this.separators]) this.releaseSeparator(h, e);
     this.unwatch();
     this.seen = null;
   }
 
   dispose() {
-    this.drag?.controller?.abort();
-    this.drag = null;
+    this.drag?.ctrl?.abort();
     this.cancelFrame?.();
-    this.cancelFrame = null;
+    this.drag = this.cancelFrame = null;
     this.clear();
-    const win = globalThis;
-    win.clearTimeout?.(this.announceTimer);
-    this.announceTimer = null;
+    (this.announceWin ?? globalThis).clearTimeout?.(this.announceTimer);
+    this.announceTimer = this.announceWin = null;
     this.live?.remove?.();
     this.live = null;
     this.layers?.disconnect?.();
     this.layers = null;
-    for (const node of globalThis.document?.querySelectorAll?.(BEHIND) ?? []) node.inert = false;
+    for (const n of globalThis.document?.querySelectorAll?.(BEHIND) ?? []) n.inert = false;
     this.disposed = true;
   }
 }
 
 module.exports = {
-  SECTION_KEYS,
-  SECTIONS_KEY,
-  SECTIONS_ACCOUNT_KEY,
-  SECTIONS_VERSION,
-  MIN_SECTION_PX,
-  KEY_STEP_PX,
-  KEY_PAGE_PX,
-  SectionLayout,
-  markKeyScope,
-  followLayers,
-  receiverOf,
-  visibleSizes,
-  receiverGrows,
-  moveBoundary,
-  dimensionsFromVisible,
-  unfoldDimensions,
-  restoreDimensions,
-  sameDimensions,
-  sharesOf,
-  mergeShares,
-  readRecord,
-  legacyAgentFolded,
+  SECTIONS_KEY, SECTIONS_ACCOUNT_KEY, SectionLayout, markKeyScope, followLayers, receiverOf,
+  visibleSizes, receiverGrows, moveBoundary, dimensionsFromVisible, unfoldDimensions,
+  restoreDimensions, sameDimensions, sharesOf, mergeShares, readRecord,
 };

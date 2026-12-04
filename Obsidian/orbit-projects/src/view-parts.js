@@ -2,240 +2,195 @@
 
 const { t } = require("../../orbit-core/runtime/i18n");
 const kit = require("../../orbit-core/collab/ui-kit");
-const { httpsUrl } = require("./safe-html");
+const { createLoadState } = require("../../orbit-core/ui/load-state");
+const { httpsUrl } = require("../../orbit-core/projects/safe-gfm");
+const { FAILED_CONCLUSIONS, SKIPPED_CONCLUSIONS } = require("../../orbit-core/projects/entities");
 const { isGitHubCom } = require("./github");
 
-const STALE_AFTER_MS = 5 * 60 * 1000;
+const STALE_AFTER_MS = 300000;
 const MAX_ROW_LABELS = 3;
 const MAX_ROW_PEOPLE = 3;
 const GITHUB_WEB = "https://github.com";
 
-const PULL_KINDS = Object.freeze({
-  open: Object.freeze({ icon: "git-pull-request", tone: "green" }),
-  draft: Object.freeze({ icon: "git-pull-request-draft", tone: "gray" }),
-  merged: Object.freeze({ icon: "git-merge", tone: "purple" }),
-  closed: Object.freeze({ icon: "git-pull-request-closed", tone: "red" }),
-});
-const ISSUE_KINDS = Object.freeze({
-  open: Object.freeze({ icon: "circle-dot", tone: "green" }),
-  closed: Object.freeze({ icon: "circle-check", tone: "purple" }),
-  "not-planned": Object.freeze({ icon: "circle-slash", tone: "gray" }),
-});
-const CHECK_KINDS = Object.freeze({
-  success: Object.freeze({ icon: "circle-check", tone: "green", label: "Checks passed" }),
-  failure: Object.freeze({ icon: "circle-x", tone: "red", label: "Checks failed" }),
-  pending: Object.freeze({ icon: "circle-dot", tone: "yellow", label: "Checks running" }),
-});
-const RUN_KINDS = Object.freeze({
-  success: Object.freeze({ icon: "circle-check", tone: "green", label: "Passed" }),
-  failure: Object.freeze({ icon: "circle-x", tone: "red", label: "Failed" }),
-  pending: Object.freeze({ icon: "circle-dot", tone: "yellow", label: "Running" }),
-  skipped: Object.freeze({ icon: "circle-slash", tone: "gray", label: "Skipped" }),
-});
-const FAILED_CONCLUSIONS = new Set(["failure", "timed_out", "cancelled", "action_required", "startup_failure", "stale", "error"]);
-const SKIPPED_CONCLUSIONS = new Set(["skipped", "neutral"]);
-const STATE_KEY_PREFIX = "GitHub state: ";
-const STATE_WORDS = Object.freeze({
-  Open: () => t("GitHub state: Open"),
-  Closed: () => t("GitHub state: Closed"),
-});
+const PULL_KINDS = {
+  open: ["git-pull-request", "green"], draft: ["git-pull-request-draft", "gray"],
+  merged: ["git-merge", "purple"], closed: ["git-pull-request-closed", "red"],
+};
+const ISSUE_KINDS = { open: ["circle-dot", "green"], closed: ["circle-check", "purple"], "not-planned": ["circle-slash", "gray"] };
+const STATUS_ICONS = {
+  success: ["circle-check", "green"], failure: ["circle-x", "red"],
+  pending: ["circle-dot", "yellow"], skipped: ["circle-slash", "gray"],
+};
+const CHECK_LABELS = { success: () => t("Checks passed"), failure: () => t("Checks failed"), pending: () => t("Checks running") };
+const RUN_LABELS = { success: () => t("Passed"), failure: () => t("Failed"), pending: () => t("Running"), skipped: () => t("Skipped") };
+const REVIEW_TEXTS = {
+  changes_requested: [() => t("Changes requested"), "red"],
+  approved: [() => t("Approved"), "green"],
+  review_required: [() => t("Awaiting review"), "gray"],
+};
+const STATE_WORDS = { Open: () => t("GitHub state: Open"), Closed: () => t("GitHub state: Closed") };
 
-const lower = value => String(value || "").toLowerCase();
+const lower = v => String(v || "").toLowerCase();
 const searchTexts = new WeakMap();
 const rowSignatures = new WeakMap();
 
-function stateWord(word) {
-  const text = STATE_WORDS[word]?.() ?? word;
-  return text.startsWith(STATE_KEY_PREFIX) ? word : text;
+const stateWord = w => {
+  const s = STATE_WORDS[w]?.() ?? w;
+  return s.startsWith("GitHub state: ") ? w : s;
+};
+
+function stateOf(e) {
+  if (!e) return "open";
+  if (e.kind === "pull") return e.state === "merged" ? "merged" : e.state === "closed" ? "closed" : e.draft ? "draft" : "open";
+  return e.state === "closed" || e.state === "merged" ? (e.stateReason === "not_planned" ? "not-planned" : "closed") : "open";
 }
 
-function stateOf(entity) {
-  if (!entity) return "open";
-  if (entity.kind === "pull") {
-    if (entity.state === "merged") return "merged";
-    if (entity.state === "closed") return "closed";
-    return entity.draft ? "draft" : "open";
-  }
-  if (entity.state === "closed" || entity.state === "merged") return entity.stateReason === "not_planned" ? "not-planned" : "closed";
-  return "open";
+function stateKindOf(e) {
+  const s = stateOf(e);
+  const [icon, tone] = (e?.kind === "pull" ? PULL_KINDS[s] : ISSUE_KINDS[s]) || ISSUE_KINDS.open;
+  const label = s === "merged" ? t("Merged") : s === "draft" ? t("Draft") : s === "not-planned" ? t("Not planned") : stateWord(s === "open" ? "Open" : "Closed");
+  return { icon, tone, label };
 }
 
-function stateLabel(state) {
-  if (state === "merged") return t("Merged");
-  if (state === "draft") return t("Draft");
-  if (state === "not-planned") return t("Not planned");
-  return stateWord(state === "open" ? "Open" : "Closed");
+function reviewDecisionOf(r) {
+  if (!r) return null;
+  if (r.decision) return r.decision;
+  const s = Object.values(r.latest || {});
+  if (s.includes("CHANGES_REQUESTED")) return "changes_requested";
+  if (s.includes("APPROVED")) return "approved";
+  return r.requested?.length || r.requestedTeams?.length ? "review_required" : null;
 }
 
-function stateKindOf(entity) {
-  const state = stateOf(entity);
-  const preset = (entity?.kind === "pull" ? PULL_KINDS[state] : ISSUE_KINDS[state]) || ISSUE_KINDS.open;
-  return { icon: preset.icon, tone: preset.tone, label: stateLabel(state) };
-}
-
-function reviewDecisionOf(review) {
-  if (!review) return null;
-  if (review.decision) return review.decision;
-  const states = Object.values(review.latest || {});
-  if (states.includes("CHANGES_REQUESTED")) return "changes_requested";
-  if (states.includes("APPROVED")) return "approved";
-  return (review.requested || []).length || (review.requestedTeams || []).length ? "review_required" : null;
-}
-
-function reviewChipOf(entity, viewer) {
-  if (entity?.kind !== "pull" || entity.state !== "open") return null;
+function reviewChipOf(e, viewer) {
+  if (e?.kind !== "pull" || e.state !== "open") return null;
   const me = lower(viewer);
-  if (me && (entity.requested || []).some(login => lower(login) === me)) return { text: t("Review requested"), tone: "orange" };
-  const decision = entity.review ? reviewDecisionOf(entity.review) : (entity.requested || []).length || (entity.requestedTeams || []).length ? "review_required" : null;
-  if (decision === "changes_requested") return { text: t("Changes requested"), tone: "red" };
-  if (decision === "approved") return { text: t("Approved"), tone: "green" };
-  if (decision === "review_required") return { text: t("Awaiting review"), tone: "gray" };
-  return null;
+  if (me && (e.requested || []).some(l => lower(l) === me)) return { text: t("Review requested"), tone: "orange" };
+  const d = e.review ? reviewDecisionOf(e.review) : (e.requested?.length || e.requestedTeams?.length ? "review_required" : null);
+  const spec = REVIEW_TEXTS[d];
+  return spec ? { text: spec[0](), tone: spec[1] } : null;
 }
 
-function checksKindOf(checks) {
-  const preset = checks ? CHECK_KINDS[checks.state] : null;
-  if (!preset) return null;
-  return { icon: preset.icon, tone: checks.stale ? "gray" : preset.tone, label: t(preset.label) };
-}
+const checksKindOf = c => {
+  const p = c ? STATUS_ICONS[c.state] : null;
+  return p && CHECK_LABELS[c.state] ? { icon: p[0], tone: c.stale ? "gray" : p[1], label: CHECK_LABELS[c.state]() } : null;
+};
+const checksNote = c => (c?.total ? t("{passed} passed · {failed} failed · {running} running", { passed: c.passed || 0, failed: c.failed || 0, running: c.running || 0 }) : "");
+const runStateOf = r => (r?.status !== "completed" ? "pending" : FAILED_CONCLUSIONS.includes(r.conclusion) ? "failure" : SKIPPED_CONCLUSIONS.includes(r.conclusion) ? "skipped" : "success");
+const runKindOf = r => {
+  const s = runStateOf(r);
+  const [icon, tone] = STATUS_ICONS[s];
+  return { icon, tone, label: RUN_LABELS[s]() };
+};
 
-function checksNote(checks) {
-  if (!checks || !checks.total) return "";
-  return t("{passed} passed · {failed} failed · {running} running", { passed: checks.passed || 0, failed: checks.failed || 0, running: checks.running || 0 });
-}
-
-function runStateOf(run) {
-  if (run?.status !== "completed") return "pending";
-  if (FAILED_CONCLUSIONS.has(run.conclusion)) return "failure";
-  if (SKIPPED_CONCLUSIONS.has(run.conclusion)) return "skipped";
-  return "success";
-}
-
-function runKindOf(run) {
-  const preset = RUN_KINDS[runStateOf(run)];
-  return { icon: preset.icon, tone: preset.tone, label: t(preset.label) };
-}
-
-function involves(entity, viewer) {
+function involves(e, viewer) {
   const me = lower(viewer);
-  if (!me || !entity) return false;
-  if (lower(entity.author) === me) return true;
-  for (const list of [entity.assignees, entity.requested]) if ((list || []).some(login => lower(login) === me)) return true;
-  return Boolean(entity.review?.latest && Object.hasOwn(entity.review.latest, me));
+  if (!me || !e) return false;
+  return lower(e.author) === me
+    || [e.assignees, e.requested].some(list => (list || []).some(l => lower(l) === me))
+    || Boolean(e.review?.latest && Object.hasOwn(e.review.latest, me));
 }
 
-function searchTextOf(entity) {
-  let text = searchTexts.get(entity);
-  if (text === undefined) {
-    text = lower(`#${entity.number} ${entity.title} ${entity.author} ${(entity.labels || []).map(label => label.name).join(" ")}`);
-    searchTexts.set(entity, text);
+function searchTextOf(e) {
+  let s = searchTexts.get(e);
+  if (s === undefined) {
+    s = lower(`#${e.number} ${e.title} ${e.author} ${(e.labels || []).map(l => l.name).join(" ")}`);
+    searchTexts.set(e, s);
   }
-  return text;
+  return s;
 }
 
-function filterWords(filter) {
-  const text = lower(filter).trim();
-  return text ? text.split(/\s+/) : [];
-}
+const filterWords = f => { const s = lower(f).trim(); return s ? s.split(/\s+/) : []; };
+const matchesWords = (s, w) => w.every(x => s.includes(x));
 
-function matchesWords(text, words) {
-  for (const word of words) if (!text.includes(word)) return false;
-  return true;
-}
-
-function peopleOf(entity) {
-  const seen = new Set(), people = [];
-  for (const login of [entity?.author, ...(entity?.assignees || [])]) {
-    const key = lower(login);
-    if (!key || seen.has(key)) continue;
-    seen.add(key);
-    people.push(login);
-    if (people.length >= MAX_ROW_PEOPLE) break;
+function peopleOf(e) {
+  const seen = new Set();
+  const out = [];
+  for (const l of [e?.author, ...(e?.assignees || [])]) {
+    const k = lower(l);
+    if (!k || seen.has(k)) continue;
+    seen.add(k);
+    out.push(l);
+    if (out.length >= MAX_ROW_PEOPLE) break;
   }
-  return people;
+  return out;
 }
 
-function rowSignature(entity) {
-  let signature = rowSignatures.get(entity);
-  if (signature === undefined) {
-    const review = entity.review ? `${entity.review.decision || ""}:${Object.entries(entity.review.latest || {}).map(([login, state]) => `${login}=${state}`).join(",")}` : "";
-    const checks = entity.checks ? `${entity.checks.state || ""}:${entity.checks.passed}/${entity.checks.failed}/${entity.checks.running}:${entity.checks.stale ? 1 : 0}` : "";
-    signature = [entity.number, entity.title, entity.state, entity.stateReason || "", entity.draft ? 1 : 0, entity.updatedAt, entity.comments ?? "", entity.author,
-      (entity.assignees || []).join(","), (entity.requested || []).join(","), (entity.requestedTeams || []).join(","),
-      (entity.labels || []).map(label => `${label.name}#${label.color}`).join(","), review, checks].join("\u0001");
-    rowSignatures.set(entity, signature);
+function rowSignature(e) {
+  let s = rowSignatures.get(e);
+  if (s === undefined) {
+    const rev = e.review ? `${e.review.decision || ""}:${Object.entries(e.review.latest || {}).map(([k, v]) => `${k}=${v}`).join(",")}` : "";
+    const chk = e.checks ? `${e.checks.state || ""}:${e.checks.passed}/${e.checks.failed}/${e.checks.running}:${e.checks.stale ? 1 : 0}` : "";
+    s = [
+      e.number, e.title, e.state, e.stateReason || "", e.draft ? 1 : 0, e.updatedAt, e.comments ?? "", e.author,
+      e.additions ?? "", e.deletions ?? "", (e.assignees || []).join(","), (e.requested || []).join(","),
+      (e.requestedTeams || []).join(","), (e.labels || []).map(l => `${l.name}#${l.color}`).join(","), rev, chk,
+    ].join("\u0001");
+    rowSignatures.set(e, s);
   }
-  return signature;
+  return s;
 }
 
-function webBase(apiBase) {
-  try { return isGitHubCom(apiBase) ? GITHUB_WEB : new URL(apiBase).origin; } catch { return GITHUB_WEB; }
-}
-
-function itemUrl(entity, apiBase) {
-  if (httpsUrl(entity?.url)) return entity.url;
-  if (!entity?.repo || !entity.number) return "";
-  return `${webBase(apiBase)}/${entity.repo}/${entity.kind === "pull" ? "pull" : "issues"}/${entity.number}`;
-}
+const webBase = b => { try { return isGitHubCom(b) ? GITHUB_WEB : new URL(b).origin; } catch { return GITHUB_WEB; } };
+const itemUrl = (e, b) => httpsUrl(e?.url) || (e?.repo && e.number ? `${webBase(b)}/${e.repo}/${e.kind === "pull" ? "pull" : "issues"}/${e.number}` : "");
 
 function person(plugin, parent, login) {
   const id = lower(login);
   try {
-    const api = plugin.identity?.();
-    if (id && typeof api?.renderPerson === "function") {
-      const drawn = api.renderPerson(parent, id);
-      if (drawn) return drawn;
-    }
-  } catch (error) {
-    plugin.logger?.warn?.("projects.person-failed", { code: error?.code || error?.name || "error" });
+    const d = id && plugin.identity?.()?.renderPerson?.(parent, id);
+    if (d) return d;
+  } catch (err) {
+    plugin.logger?.warn?.("projects.person-failed", { code: err?.code || err?.name || "error" });
   }
-  return kit.el(parent, "span", "orbit-projects-login", `@${login}`);
+  return kit.el(parent, "span", "op-muted", `@${login}`);
 }
 
 function openExternal(win, href) {
-  const url = httpsUrl(href);
-  if (!url) return false;
-  (win || globalThis.window)?.open?.(url, "_blank");
+  const u = httpsUrl(href);
+  if (!u) return false;
+  (win || globalThis.window)?.open?.(u, "_blank");
   return true;
 }
 
 function copyText(win, text) {
-  const clipboard = (win || globalThis.window)?.navigator?.clipboard || globalThis.navigator?.clipboard;
-  if (typeof clipboard?.writeText !== "function") return Promise.resolve(false);
-  return clipboard.writeText(String(text)).then(() => true, () => false);
+  const cb = (win || globalThis.window)?.navigator?.clipboard || globalThis.navigator?.clipboard;
+  return typeof cb?.writeText === "function" ? cb.writeText(String(text)).then(() => true, () => false) : Promise.resolve(false);
 }
 
-function errorText(error) {
-  if (error?.code === "rate" && Number.isFinite(error.reset) && error.reset > 0) {
-    return t("GitHub's rate limit is reached until {time}.", { time: new Date(error.reset).toLocaleTimeString() });
+const errorText = err => (err?.code === "rate" && err.reset > 0
+  ? t("GitHub's rate limit is reached until {time}.", { time: new Date(err.reset).toLocaleTimeString() })
+  : (typeof err?.message === "string" && err.message.trim()) || t("GitHub could not be reached."));
+
+function popupMenu(event, items) {
+  const { Menu } = require("obsidian");
+  const menu = new Menu();
+  for (const it of items) {
+    if (it === "-") menu.addSeparator?.();
+    else if (it) menu.addItem(m => m.setTitle(it[0]).setIcon(it[1]).onClick(it[2]));
   }
-  const message = typeof error?.message === "string" ? error.message.trim() : "";
-  return message || t("GitHub could not be reached.");
+  const box = (event?.currentTarget || event?.target)?.getBoundingClientRect?.();
+  if (box && typeof menu.showAtPosition === "function") menu.showAtPosition({ x: box.left, y: box.bottom });
+  else menu.showAtMouseEvent?.(event);
 }
+
+const makeLoader = (view, win) => createLoadState({ onChange: () => view.invalidate(), setTimer: (r, ms) => win.setTimeout(r, ms), clearTimer: h => win.clearTimeout(h) });
+const markAction = (box, action) => { const c = box?.querySelector("button"); if (c) c.dataset.action = action; };
+const actionButton = (parent, icon, label, action, onClick) => {
+  const c = kit.iconButton(parent, { icon, label, size: "small", onClick });
+  c.dataset.action = action;
+  return c;
+};
+function onceKey(bag, slot, key, el, fn) {
+  if (bag[slot] === key) return false;
+  bag[slot] = key;
+  el?.replaceChildren();
+  fn?.();
+  return true;
+}
+function destroyAll(obj, keys) { for (const k of keys) { obj[k]?.dispose?.(); obj[k]?.destroy?.(); } }
 
 module.exports = {
-  STALE_AFTER_MS,
-  MAX_ROW_LABELS,
-  MAX_ROW_PEOPLE,
-  stateWord,
-  stateOf,
-  stateKindOf,
-  reviewDecisionOf,
-  reviewChipOf,
-  checksKindOf,
-  checksNote,
-  runStateOf,
-  runKindOf,
-  involves,
-  searchTextOf,
-  filterWords,
-  matchesWords,
-  peopleOf,
-  rowSignature,
-  webBase,
-  itemUrl,
-  person,
-  openExternal,
-  copyText,
-  errorText,
+  STALE_AFTER_MS, MAX_ROW_LABELS, MAX_ROW_PEOPLE, stateWord, stateOf, stateKindOf, reviewDecisionOf, reviewChipOf,
+  checksKindOf, checksNote, runStateOf, runKindOf, involves, searchTextOf, filterWords, matchesWords, peopleOf,
+  rowSignature, webBase, itemUrl, person, openExternal, copyText, errorText, popupMenu,
+  makeLoader, markAction, actionButton, onceKey, destroyAll,
 };

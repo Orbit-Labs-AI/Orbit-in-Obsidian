@@ -2,235 +2,224 @@
 
 const { lang } = require('../strings');
 const { safeUrl, postIdOf } = require('../links');
-const { icon, link, image, formatCount, formatNumber, formatTime, cleanText } = require('../render');
+const {
+  icon, link, image, makeButton, markBusy, retryButton, skeletonLines,
+  formatCount, formatNumber, formatTime, cleanText,
+} = require('../render');
 
 const SCHEMA = 2;
 const X_FETCH_BUDGET_MS = 15e3;
-const HANDLE_RE = /^[A-Za-z0-9_]{1,30}$/;
-const cleanHandle = (value) => {
-  const s = String(value || '').trim().replace(/^@/, '');
-  return HANDLE_RE.test(s) ? s : '';
-};
-
-const statusUrl = (id, handle) => `https://x.com/${handle || 'i'}/status/${id}`;
-const profileUrl = (handle) => `https://x.com/${handle}`;
-
 const IMAGE_HOSTS = ['pbs.twimg.com', 'abs.twimg.com'];
 const VIDEO_HOSTS = ['video.twimg.com'];
 const X_HOSTS = ['x.com', 'twitter.com'];
+const ENTITIES = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'" };
+const CARD_IMGS = 'photo_image_full_size_large summary_photo_image_large player_image_large thumbnail_image_large thumbnail_image'.split(' ');
 
-function syndicationToken(id) {
-  return ((Number(id) / 1e15) * Math.PI).toString(36).replace(/(0+|\.)/g, '');
-}
+const tc = (s) => `tweet-card__${s}`;
+const div = (p, c, opts) => p.createDiv({ cls: tc(c), ...opts });
+const cleanHandle = (v) => {
+  const s = String(v || '').trim().replace(/^@/, '');
+  return /^[A-Za-z0-9_]{1,30}$/.test(s) ? s : '';
+};
+const statusUrl = (id, h) => `https://x.com/${h || 'i'}/status/${id}`;
+const profileUrl = (h) => `https://x.com/${h}`;
+const syndicationToken = (id) => ((Number(id) / 1e15) * Math.PI).toString(36).replace(/(0+|\.)/g, '');
+const decodeText = (t) => t.replace(/&(?:amp|lt|gt|quot|#39);/g, (e) => ENTITIES[e]);
+const count = (v) => (typeof v === 'number' && v >= 0 ? v : null);
+const unwrap = (raw) => (raw?.__typename === 'TweetWithVisibilityResults' && raw.tweet ? raw.tweet : raw);
+const badgeOf = (u) => (
+  u.verified_type === 'Business' ? 'gold'
+    : u.verified_type === 'Government' ? 'gray'
+    : u.is_blue_verified || u.verified ? 'blue' : ''
+);
+const emptyPost = (id, url) => ({
+  v: SCHEMA, id, url, lang: '', created: '',
+  user: { name: '', handle: '', avatar: '', square: false, badge: '' },
+  replyTo: [], segments: [], note: false, sensitive: false, media: [],
+  card: null, article: null, quote: null, communityNote: null,
+  edited: false, latest: null, replies: null, likes: null,
+});
 
-function http() {
-  return require('../fetch');
+async function fetchX(url, deadlineAt) {
+  const { fixedHostRequest, jsonOf } = require('../fetch');
+  const res = await fixedHostRequest(url, { timeout: deadlineAt - Date.now() });
+  return { status: res.status, json: res.status === 200 ? jsonOf(res) : null };
 }
 
 async function fetchPost(id, deadlineAt = Date.now() + X_FETCH_BUDGET_MS) {
-  const { fixedHostRequest, jsonOf } = http();
-  const response = await fixedHostRequest(`https://cdn.syndication.twimg.com/tweet-result?id=${id}&lang=en&token=${syndicationToken(id)}`, { timeout: deadlineAt - Date.now() });
-  if (response.status === 404) return { state: 'gone' };
-  const raw = unwrap(response.status === 200 ? jsonOf(response) : null);
+  const url = `https://cdn.syndication.twimg.com/tweet-result?id=${id}&lang=en&token=${syndicationToken(id)}`;
+  const { status, json } = await fetchX(url, deadlineAt);
+  if (status === 404) return { state: 'gone' };
+  const raw = unwrap(json);
   if (raw?.__typename === 'TweetTombstone' || raw?.tombstone) return { state: 'gone' };
   if (raw?.id_str && raw.user) return { state: 'ok', post: prunePost(raw) };
   const fallback = await fetchOEmbed(id, deadlineAt).catch(() => null);
   if (fallback) return fallback;
-  throw new Error(`syndication HTTP ${response.status}`);
+  throw new Error(`syndication HTTP ${status}`);
 }
 
 async function fetchOEmbed(id, deadlineAt) {
-  const { fixedHostRequest, jsonOf } = http();
-  const target = encodeURIComponent(statusUrl(id));
-  const response = await fixedHostRequest(`https://publish.x.com/oembed?omit_script=1&dnt=true&url=${target}`, { timeout: deadlineAt - Date.now() });
-  if (response.status === 404) return { state: 'gone' };
-  const data = response.status === 200 ? jsonOf(response) : null;
-  if (!data || typeof data.html !== 'string') return null;
+  const url = `https://publish.x.com/oembed?omit_script=1&dnt=true&url=${encodeURIComponent(statusUrl(id))}`;
+  const { status, json: data } = await fetchX(url, deadlineAt);
+  if (status === 404) return { state: 'gone' };
+  if (typeof data?.html !== 'string') return null;
   const doc = new DOMParser().parseFromString(data.html, 'text/html');
-  const paragraph = doc.querySelector('blockquote p');
-  if (!paragraph) return null;
-  paragraph.querySelectorAll('br').forEach((br) => br.replaceWith('\n'));
-  paragraph.querySelectorAll('a').forEach((a) => { if (/^pic\.(twitter|x)\.com\//i.test(a.textContent.trim())) a.remove(); });
+  const p = doc.querySelector('blockquote p');
+  if (!p) return null;
+  p.querySelectorAll('br').forEach((br) => br.replaceWith('\n'));
+  p.querySelectorAll('a').forEach((a) => {
+    if (/^pic\.(twitter|x)\.com\//i.test(a.textContent.trim())) a.remove();
+  });
   const links = doc.querySelectorAll('blockquote > a');
-  const date = links.length ? new Date(links[links.length - 1].textContent) : null;
-  const handle = cleanHandle(/\/([^/?#]+)\/?$/.exec(String(data.author_url || ''))?.[1]);
-  const post = emptyPost(id, safeUrl(data.url, X_HOSTS) || statusUrl(id));
-  post.lang = paragraph.getAttribute('lang') || '';
-  post.created = date && !isNaN(date)
-    ? `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+  const dt = links.length ? new Date(links[links.length - 1].textContent) : null;
+  const created = dt && !isNaN(dt)
+    ? [dt.getFullYear(), dt.getMonth() + 1, dt.getDate()].map((n) => String(n).padStart(2, '0')).join('-')
     : '';
-  post.user = { name: cleanText(data.author_name || handle, 100), handle, avatar: '', square: false, badge: '' };
-  post.segments = [{ text: paragraph.textContent.replace(/[ \t]+\n/g, '\n').trim() }];
+  const handle = cleanHandle(/\/([^/?#]+)\/?$/.exec(String(data.author_url || ''))?.[1]);
+  const post = Object.assign(emptyPost(id, safeUrl(data.url, X_HOSTS) || statusUrl(id)), {
+    lang: p.getAttribute('lang') || '',
+    created,
+    user: { name: cleanText(data.author_name || handle, 100), handle, avatar: '', square: false, badge: '' },
+    segments: [{ text: p.textContent.replace(/[ \t]+\n/g, '\n').trim() }],
+  });
   return { state: 'ok', post, partial: true };
 }
 
-const ENTITIES = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'" };
-const decodeText = (text) => text.replace(/&(?:amp|lt|gt|quot|#39);/g, (entity) => ENTITIES[entity]);
-const count = (value) => (typeof value === 'number' && value >= 0 ? value : null);
-
-function unwrap(raw) {
-  return raw?.__typename === 'TweetWithVisibilityResults' && raw.tweet ? raw.tweet : raw;
-}
-
-function emptyPost(id, url) {
-  return {
-    v: SCHEMA, id, url, lang: '', created: '',
-    user: { name: '', handle: '', avatar: '', square: false, badge: '' },
-    replyTo: [], segments: [], note: false, sensitive: false, media: [],
-    card: null, article: null, quote: null, communityNote: null,
-    edited: false, latest: null, replies: null, likes: null,
-  };
-}
-
-function badgeOf(user) {
-  if (user.verified_type === 'Business') return 'gold';
-  if (user.verified_type === 'Government') return 'gray';
-  return user.is_blue_verified || user.verified ? 'blue' : '';
-}
-
 function splitAtMarks(marks, start, end, plain, linked) {
-  const segments = [];
+  const segs = [];
   let cursor = start;
-  for (const mark of marks.sort((a, b) => a.from - b.from)) {
-    if (mark.from < cursor || !mark.href) continue;
-    if (mark.from > cursor) segments.push({ text: plain(cursor, mark.from) });
-    segments.push(linked(mark));
-    cursor = mark.to;
+  for (const m of marks.sort((a, b) => a.from - b.from)) {
+    if (m.from < cursor || !m.href) continue;
+    if (m.from > cursor) segs.push({ text: plain(cursor, m.from) });
+    segs.push(linked(m));
+    cursor = m.to;
   }
-  if (end > cursor) segments.push({ text: plain(cursor, end) });
-  return segments;
+  if (end > cursor) segs.push({ text: plain(cursor, end) });
+  return segs;
+}
+
+function visibleSegments(segments, shown) {
+  const out = segments.filter((s) => !s.shownAs || !shown[s.shownAs]).map((s) => ({ ...s }));
+  while (out.length && !out[out.length - 1].href && !out[out.length - 1].text.trim()) out.pop();
+  const tail = out[out.length - 1];
+  if (tail && !tail.href) tail.text = tail.text.replace(/\s+$/, '');
+  return out;
 }
 
 function textSegments(raw, hidden) {
   const chars = Array.from(String(raw.text || ''));
-  const entities = raw.entities || {};
-  const range = Array.isArray(raw.display_text_range) ? raw.display_text_range : [0, chars.length];
-  const start = Math.min(Math.max(range[0] | 0, 0), chars.length);
-  let end = Math.min(Math.max(Number.isFinite(range[1]) ? range[1] : chars.length, start), chars.length);
-  for (const media of entities.media || []) {
-    if (media.indices?.[0] >= start) end = Math.min(end, media.indices[0]);
+  const ent = raw.entities || {};
+  const rng = Array.isArray(raw.display_text_range) ? raw.display_text_range : [0, chars.length];
+  const start = Math.min(Math.max(rng[0] | 0, 0), chars.length);
+  let end = Math.min(Math.max(Number.isFinite(rng[1]) ? rng[1] : chars.length, start), chars.length);
+  for (const m of ent.media || []) {
+    if (m.indices?.[0] >= start) end = Math.min(end, m.indices[0]);
   }
-
   const marks = [];
-  const collect = (list, accept) => {
-    for (const entity of list || []) {
-      const [from, to] = entity.indices || [];
+  const tagSpec = (prefix) => (e, sl) => sl.slice(1) === e.text && { text: sl, href: `https://x.com/${prefix}${encodeURIComponent(e.text)}` };
+  const specs = [
+    [ent.urls, (e, sl) => sl === e.url && {
+      text: e.display_url || e.expanded_url || e.url,
+      href: safeUrl(e.expanded_url) || safeUrl(e.url),
+      hidden: hidden(e),
+    }],
+    [ent.user_mentions, (e, sl) => sl.slice(1).toLowerCase() === String(e.screen_name).toLowerCase() && {
+      text: sl,
+      href: profileUrl(e.screen_name),
+    }],
+    [ent.hashtags, tagSpec('hashtag/')],
+    [ent.symbols, tagSpec('search?q=%24')],
+  ];
+  for (const [list, accept] of specs) {
+    for (const e of list || []) {
+      const [from, to] = e.indices || [];
       if (!(from >= start && to <= end && from < to)) continue;
-      const mark = accept(entity, chars.slice(from, to).join(''));
-      if (mark) marks.push(Object.assign(mark, { from, to }));
+      const mark = accept(e, chars.slice(from, to).join(''));
+      if (mark) marks.push({ ...mark, from, to });
     }
-  };
-  collect(entities.urls, (e, slice) => slice === e.url && {
-    text: e.display_url || e.expanded_url || e.url,
-    href: safeUrl(e.expanded_url) || safeUrl(e.url),
-    hidden: hidden(e),
-  });
-  collect(entities.user_mentions, (e, slice) => slice.slice(1).toLowerCase() === String(e.screen_name).toLowerCase() && {
-    text: slice, href: profileUrl(e.screen_name),
-  });
-  collect(entities.hashtags, (e, slice) => slice.slice(1) === e.text && {
-    text: slice, href: `https://x.com/hashtag/${encodeURIComponent(e.text)}`,
-  });
-  collect(entities.symbols, (e, slice) => slice.slice(1) === e.text && {
-    text: slice, href: `https://x.com/search?q=%24${encodeURIComponent(e.text)}`,
-  });
-  const segments = splitAtMarks(marks, start, end, (from, to) => decodeText(chars.slice(from, to).join('')),
-    (mark) => ({ text: mark.text, href: mark.href, hidden: mark.hidden }));
-
-  for (let i = segments.length - 1; i >= 0; i -= 1) {
-    const segment = segments[i];
-    if (segment.href ? !segment.hidden : segment.text.trim()) break;
-    if (segment.href) segment.shownAs = segment.hidden;
   }
-  segments.forEach((segment) => delete segment.hidden);
-  if (segments.length && !segments[0].href) segments[0].text = segments[0].text.replace(/^\s+/, '');
-  return visibleSegments(segments.filter((segment) => segment.text), {});
-}
-
-function visibleSegments(segments, shown) {
-  const visible = segments.filter((segment) => !segment.shownAs || !shown[segment.shownAs]).map((segment) => ({ ...segment }));
-  const last = () => visible[visible.length - 1];
-  while (visible.length && !last().href && !last().text.trim()) visible.pop();
-  const tail = last();
-  if (tail && !tail.href) tail.text = tail.text.replace(/\s+$/, '');
-  return visible;
+  const segs = splitAtMarks(
+    marks,
+    start,
+    end,
+    (a, b) => decodeText(chars.slice(a, b).join('')),
+    (m) => ({ text: m.text, href: m.href, hidden: m.hidden }),
+  );
+  for (let i = segs.length - 1; i >= 0; i -= 1) {
+    if (segs[i].href ? !segs[i].hidden : segs[i].text.trim()) break;
+    if (segs[i].href) segs[i].shownAs = segs[i].hidden;
+  }
+  segs.forEach((s) => delete s.hidden);
+  if (segs.length && !segs[0].href) segs[0].text = segs[0].text.replace(/^\s+/, '');
+  return visibleSegments(segs.filter((s) => s.text), {});
 }
 
 function pruneMedia(item) {
+  const src = safeUrl(item.media_url_https, IMAGE_HOSTS);
+  if (!src) return null;
   const info = item.original_info || {};
   const kind = item.type === 'photo' ? 'photo' : item.type === 'animated_gif' ? 'gif' : 'video';
-  const media = {
+  const m = {
     kind,
-    src: safeUrl(item.media_url_https, IMAGE_HOSTS),
+    src,
     href: safeUrl(item.expanded_url, X_HOSTS),
     alt: String(item.ext_alt_text || ''),
     w: info.width || 0,
     h: info.height || 0,
   };
-  if (!media.src) return null;
   if (kind !== 'photo') {
-    const video = item.video_info || {};
-    const mp4 = (video.variants || [])
+    const vid = item.video_info || {};
+    const mp4 = (vid.variants || [])
       .filter((v) => v.content_type === 'video/mp4' && safeUrl(v.url, VIDEO_HOSTS))
       .sort((a, b) => (a.bitrate || 0) - (b.bitrate || 0));
-    const pick = mp4.filter((v) => (v.bitrate || 0) <= 2500000).pop() || mp4[0];
-    media.video = pick ? pick.url : '';
-    media.duration = video.duration_millis || 0;
-    if ((!media.w || !media.h) && Array.isArray(video.aspect_ratio)) [media.w, media.h] = video.aspect_ratio;
+    m.video = (mp4.filter((v) => (v.bitrate || 0) <= 2500000).pop() || mp4[0])?.url || '';
+    m.duration = vid.duration_millis || 0;
+    if ((!m.w || !m.h) && Array.isArray(vid.aspect_ratio)) [m.w, m.h] = vid.aspect_ratio;
   }
-  return media;
+  return m;
 }
 
 function pruneCard(card, urls) {
-  const values = card.binding_values || {};
-  const text = (key) => values[key]?.string_value || '';
-  const imageOf = (key) => values[key]?.image_value || null;
+  const vals = card.binding_values || {};
+  const str = (k) => vals[k]?.string_value || '';
+  const imgOf = (k) => vals[k]?.image_value || null;
   const name = String(card.name || '');
   const poll = /^poll(\d)choice/.exec(name);
   if (poll) {
-    const choices = [];
-    for (let i = 1; i <= Number(poll[1]); i += 1) {
-      const image = imageOf(`choice${i}_image`);
-      choices.push({
-        label: cleanText(text(`choice${i}_label`), 120),
-        votes: Number(text(`choice${i}_count`)) || 0,
-        image: (image && safeUrl(image.url, IMAGE_HOSTS)) || '',
-      });
-    }
-    const final = values.counts_are_final?.boolean_value === true;
-    return { kind: 'poll', choices, final };
+    const choices = Array.from({ length: Number(poll[1]) }, (_, idx) => ({
+      label: cleanText(str(`choice${idx + 1}_label`), 120),
+      votes: Number(str(`choice${idx + 1}_count`)) || 0,
+      image: safeUrl(imgOf(`choice${idx + 1}_image`)?.url, IMAGE_HOSTS) || '',
+    }));
+    return { kind: 'poll', choices, final: vals.counts_are_final?.boolean_value === true };
   }
   if (!/(^|:)(summary|summary_large_image|player)$/.test(name)) return null;
-  const large = /summary_large_image|player/.test(name);
-  const keys = large
-    ? ['photo_image_full_size_large', 'summary_photo_image_large', 'player_image_large', 'thumbnail_image_large', 'thumbnail_image']
-    : ['thumbnail_image_large', 'thumbnail_image', 'summary_photo_image_large', 'photo_image_full_size_large'];
-  const image = keys.map(imageOf).find((value) => value && value.url) || {};
-  const target = urls.find((u) => u.url === card.url);
-  const href = safeUrl(target?.expanded_url) || safeUrl(card.url);
+  const href = safeUrl(urls.find((u) => u.url === card.url)?.expanded_url) || safeUrl(card.url);
   if (!href) return null;
+  const large = /summary_large_image|player/.test(name);
+  const order = large ? CARD_IMGS : [CARD_IMGS[3], CARD_IMGS[4], CARD_IMGS[1], CARD_IMGS[0]];
+  const img = order.map(imgOf).find((v) => v?.url) || {};
   return {
     kind: large ? 'large' : 'small',
     player: /(^|:)player$/.test(name),
     href,
-    image: safeUrl(image.url, IMAGE_HOSTS) || '',
-    w: image.width || 0,
-    h: image.height || 0,
-    domain: cleanText(text('vanity_url') || text('domain'), 120),
-    title: cleanText(text('title'), 240),
-    description: cleanText(text('description'), 500),
+    image: safeUrl(img.url, IMAGE_HOSTS) || '',
+    w: img.width || 0,
+    h: img.height || 0,
+    domain: cleanText(str('vanity_url') || str('domain'), 120),
+    title: cleanText(str('title'), 240),
+    description: cleanText(str('description'), 500),
   };
 }
 
-function pruneArticle(article) {
-  if (!article || !article.title) return null;
-  const info = article.cover_media?.media_info || {};
-  const title = cleanText(article.title, 240);
+function pruneArticle(a) {
+  const title = a?.title && cleanText(a.title, 240);
   if (!title) return null;
+  const info = a.cover_media?.media_info || {};
   return {
-    id: /^\d+$/.test(String(article.rest_id)) ? String(article.rest_id) : '',
+    id: /^\d+$/.test(String(a.rest_id)) ? String(a.rest_id) : '',
     title,
-    text: cleanText(article.preview_text || '', 500),
+    text: cleanText(a.preview_text || '', 500),
     image: safeUrl(info.original_img_url, IMAGE_HOSTS) || '',
     w: info.original_img_width || 0,
     h: info.original_img_height || 0,
@@ -238,116 +227,107 @@ function pruneArticle(article) {
 }
 
 function pruneCommunityNote(pivot) {
-  const subtitle = pivot?.subtitle;
-  if (!subtitle?.text) return null;
-  const text = String(subtitle.text);
-  const points = Array.from(text);
-  const edge = (char) => !char || /[\s\p{P}\p{S}]/u.test(char);
-  const looksLikeLink = (before, slice, after) => /^[\p{L}\p{N}]\S*$/u.test(slice) && /[./]/.test(slice) && edge(before) && edge(after);
+  const sub = pivot?.subtitle;
+  if (!sub?.text) return null;
+  const text = String(sub.text);
+  const pts = Array.from(text);
+  const offs = [0];
+  for (const c of pts) offs.push(offs[offs.length - 1] + c.length);
+  const edge = (c) => !c || /[\s\p{P}\p{S}]/u.test(c);
+  const isLink = (b, sl, a) => /^[\p{L}\p{N}]\S*$/u.test(sl) && /[./]/.test(sl) && edge(b) && edge(a);
   const marks = [];
-  for (const entity of subtitle.entities || []) {
-    const href = safeUrl(entity.ref?.url?.url);
-    const { fromIndex: from, toIndex: to } = entity;
+  for (const e of sub.entities || []) {
+    const href = safeUrl(e.ref?.url?.url);
+    const { fromIndex: from, toIndex: to } = e;
     if (!href || !(from >= 0 && to > from)) continue;
-    const before = Array.from(text.slice(0, from)).pop();
-    const after = Array.from(text.slice(to, to + 2))[0];
-    if (to <= text.length && looksLikeLink(before, text.slice(from, to), after)) marks.push({ from, to, href });
-    else if (to <= points.length && looksLikeLink(points[from - 1], points.slice(from, to).join(''), points[to])) {
-      marks.push({ from: points.slice(0, from).join('').length, to: points.slice(0, to).join('').length, href });
+    for (const pair of [[from, to], to <= pts.length && [offs[from], offs[to]]]) {
+      if (!pair || pair[1] > text.length) continue;
+      const [a, b] = pair;
+      if (isLink(Array.from(text.slice(0, a)).pop(), text.slice(a, b), Array.from(text.slice(b, b + 2))[0])) {
+        marks.push({ from: a, to: b, href });
+        break;
+      }
     }
   }
-  const segments = splitAtMarks(marks, 0, text.length, (from, to) => text.slice(from, to),
-    (mark) => ({ text: text.slice(mark.from, mark.to), href: mark.href }));
   return {
     title: cleanText(pivot.shorttitle || pivot.title || '', 160),
     href: safeUrl(pivot.destinationUrl, X_HOSTS),
-    segments,
+    segments: splitAtMarks(marks, 0, text.length, (a, b) => text.slice(a, b), (m) => ({ text: text.slice(m.from, m.to), href: m.href })),
   };
 }
 
 function prunePost(raw, quoted) {
   const user = raw.user || {};
-  const entities = raw.entities || {};
+  const ent = raw.entities || {};
   const handle = cleanHandle(user.screen_name);
-  const post = emptyPost(raw.id_str, statusUrl(raw.id_str, handle));
-  const quotedRaw = !quoted && unwrap(raw.quoted_tweet);
-  post.quote = quotedRaw ? (quotedRaw.user && quotedRaw.id_str ? prunePost(quotedRaw, true) : { unavailable: true }) : null;
-  post.card = !quoted && raw.card ? pruneCard(raw.card, entities.urls || []) : null;
-  post.article = pruneArticle(raw.article);
-  post.communityNote = pruneCommunityNote(raw.birdwatch_pivot);
-  const { card, quote, article } = post;
+  const qRaw = !quoted && unwrap(raw.quoted_tweet);
+  const quote = qRaw ? (qRaw.user && qRaw.id_str ? prunePost(qRaw, true) : { unavailable: true }) : null;
+  const card = !quoted && raw.card ? pruneCard(raw.card, ent.urls || []) : null;
+  const article = pruneArticle(raw.article);
   const hidden = (e) => {
-    const target = String(e.expanded_url || '');
+    const t = String(e.expanded_url || '');
     if (card && card.kind !== 'poll' && e.url === raw.card.url) return 'card';
-    if (quote && quote.id && target.includes(`/status/${quote.id}`)) return 'quote';
-    if (article && article.id && target.includes(`/i/article/${article.id}`)) return 'article';
+    if (quote?.id && t.includes(`/status/${quote.id}`)) return 'quote';
+    if (article?.id && t.includes(`/i/article/${article.id}`)) return 'article';
     return '';
   };
   const start = Array.isArray(raw.display_text_range) ? raw.display_text_range[0] : 0;
-  post.replyTo = (entities.user_mentions || [])
+  const replyTo = (ent.user_mentions || [])
     .filter((m) => m.indices?.[1] <= start)
     .map((m) => cleanHandle(m.screen_name))
     .filter(Boolean);
-  if (!post.replyTo.length && raw.in_reply_to_screen_name && start > 0) {
-    const replyHandle = cleanHandle(raw.in_reply_to_screen_name);
-    if (replyHandle) post.replyTo.push(replyHandle);
+  if (!replyTo.length && raw.in_reply_to_screen_name && start > 0) {
+    const rh = cleanHandle(raw.in_reply_to_screen_name);
+    if (rh) replyTo.push(rh);
   }
-  post.lang = raw.lang || '';
-  post.created = raw.created_at || '';
-  post.user = {
-    name: cleanText(user.name || handle, 100),
-    handle,
-    avatar: safeUrl(user.profile_image_url_https, IMAGE_HOSTS) || '',
-    square: user.profile_image_shape === 'Square',
-    badge: badgeOf(user),
-  };
-  post.segments = textSegments(raw, hidden);
-  post.note = Boolean(raw.note_tweet);
-  post.sensitive = Boolean(raw.possibly_sensitive);
-  post.media = (raw.mediaDetails || []).map(pruneMedia).filter(Boolean).slice(0, 4);
-  post.edited = Boolean(raw.isEdited);
   const edits = raw.edit_control?.edit_tweet_ids || [];
-  const latest = edits[edits.length - 1];
-  post.latest = raw.isStaleEdit && /^\d+$/.test(String(latest)) && latest !== raw.id_str ? String(latest) : null;
-  post.replies = count(raw.conversation_count);
-  post.likes = count(raw.favorite_count);
-  return post;
+  const lastEdit = edits[edits.length - 1];
+  return {
+    v: SCHEMA,
+    id: raw.id_str,
+    url: statusUrl(raw.id_str, handle),
+    lang: raw.lang || '',
+    created: raw.created_at || '',
+    user: {
+      name: cleanText(user.name || handle, 100),
+      handle,
+      avatar: safeUrl(user.profile_image_url_https, IMAGE_HOSTS) || '',
+      square: user.profile_image_shape === 'Square',
+      badge: badgeOf(user),
+    },
+    replyTo,
+    segments: textSegments(raw, hidden),
+    note: Boolean(raw.note_tweet),
+    sensitive: Boolean(raw.possibly_sensitive),
+    media: (raw.mediaDetails || []).map(pruneMedia).filter(Boolean).slice(0, 4),
+    card,
+    article,
+    quote,
+    communityNote: pruneCommunityNote(raw.birdwatch_pivot),
+    edited: Boolean(raw.isEdited),
+    latest: raw.isStaleEdit && /^\d+$/.test(String(lastEdit)) && lastEdit !== raw.id_str ? String(lastEdit) : null,
+    replies: count(raw.conversation_count),
+    likes: count(raw.favorite_count),
+  };
 }
 
-const ROW_TARGET = 0.45;
-const HEIGHT_CAP = 0.85;
-
-function ratioOf(media) {
-  return media.w > 0 && media.h > 0 ? media.w / media.h : 16 / 9;
-}
-
-function growOf(share) {
-  return String(Math.round(share * 10000));
-}
-
-function compositions(n) {
-  if (n === 0) return [[]];
-  const out = [];
-  for (let first = 1; first <= n; first += 1) {
-    for (const rest of compositions(n - first)) out.push([first, ...rest]);
-  }
-  return out;
-}
+const ratioOf = (m) => (m.w > 0 && m.h > 0 ? m.w / m.h : 16 / 9);
+const growOf = (share) => String(Math.round(share * 10000));
+const compositions = (n) => (
+  n === 0 ? [[]] : Array.from({ length: n }, (_, i) => i + 1).flatMap((f) => compositions(n - f).map((r) => [f, ...r]))
+);
 
 function mediaLayout(items) {
-  const ratios = items.map(ratioOf);
+  const rs = items.map(ratioOf);
   let best = null;
-  for (const rows of compositions(ratios.length)) {
-    let index = 0;
-    const heights = rows.map((size) => {
-      const sum = ratios.slice(index, index + size).reduce((total, ratio) => total + ratio, 0);
-      index += size;
-      return 1 / sum;
-    });
-    const total = heights.reduce((sum, height) => sum + height, 0);
-    const fit = Math.min(1, HEIGHT_CAP / total);
-    const cost = heights.reduce((sum, height) => sum + Math.log((fit * height) / ROW_TARGET) ** 2, 0)
-      + 2 * Math.log(fit) ** 2 + 0.1 * (rows.length - 1);
+  for (const rows of compositions(rs.length)) {
+    let idx = 0;
+    const heights = rows.map((sz) => 1 / rs.slice(idx, (idx += sz)).reduce((a, b) => a + b, 0));
+    const total = heights.reduce((a, b) => a + b, 0);
+    const fit = Math.min(1, 0.85 / total);
+    const cost = heights.reduce((a, h) => a + Math.log((fit * h) / 0.45) ** 2, 0)
+      + 2 * Math.log(fit) ** 2
+      + 0.1 * (rows.length - 1);
     if (!best || cost < best.cost) best = { cost, rows, heights, aspect: 1 / total };
   }
   return best;
@@ -355,305 +335,274 @@ function mediaLayout(items) {
 
 function sized(src, name) {
   try {
-    const url = new URL(src);
-    if (url.protocol !== 'https:') return src;
-    url.searchParams.set('name', name);
-    return url.href;
+    const u = new URL(src);
+    if (u.protocol !== 'https:') return src;
+    u.searchParams.set('name', name);
+    return u.href;
   } catch {
     return src;
   }
 }
 
 function formatDuration(ms) {
-  const total = Math.round((ms || 0) / 1000);
-  const hours = Math.floor(total / 3600);
-  const minutes = Math.floor(total / 60) % 60;
-  const seconds = String(total % 60).padStart(2, '0');
-  return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${seconds}` : `${minutes}:${seconds}`;
+  const t = Math.round((ms || 0) / 1000);
+  const h = Math.floor(t / 3600);
+  const m = Math.floor(t / 60) % 60;
+  const s = String(t % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
 }
 
-function langAttr(lang) {
-  return /^[a-z]{2,3}(-[a-z0-9]{2,8})*$/i.test(lang) && !/^(und|zxx|art|q[a-z]{2})$/i.test(lang) ? lang : null;
-}
+const langAttr = (l) => (
+  /^[a-z]{2,3}(-[a-z0-9]{2,8})*$/i.test(l) && !/^(und|zxx|art|q[a-z]{2})$/i.test(l) ? l : null
+);
 
-function avatar(parent, user) {
-  const cls = `tweet-card__avatar-img${user.square ? ' is-square' : ''}`;
-  if (!user.avatar) {
-    return parent.createSpan({ cls: `${cls} is-initial`, text: (Array.from(user.name || user.handle)[0] || '?').toUpperCase() });
+function avatar(parent, u) {
+  const cls = `${tc('avatar-img')}${u.square ? ' is-square' : ''}`;
+  if (!u.avatar) {
+    return parent.createSpan({ cls: `${cls} is-initial`, text: (Array.from(u.name || u.handle)[0] || '?').toUpperCase() });
   }
-  const img = image(parent, user.avatar.replace('_normal.', '_x96.'), '', cls);
-  img.addEventListener('error', () => { if (img.src !== user.avatar) img.src = user.avatar; }, { once: true });
+  const img = image(parent, u.avatar.replace('_normal.', '_x96.'), '', cls);
+  img.addEventListener('error', () => {
+    if (img.src !== u.avatar) img.src = u.avatar;
+  }, { once: true });
   return img;
 }
 
-function badge(parent, user) {
-  if (user.badge) icon(parent, 'badge', `tweet-card__badge tweet-card__badge--${user.badge}`, lang.T.verified);
-}
+const badge = (parent, u) => {
+  if (u.badge) icon(parent, 'badge', `${tc('badge')} is-${u.badge}`, lang.T.verified);
+};
 
-function renderSegments(parent, segments, linked) {
-  for (const segment of segments) {
-    if (!segment.href) parent.appendText(segment.text);
-    else if (linked) link(parent, segment.href, 'tweet-card__entity', segment.text);
-    else parent.createSpan({ cls: 'tweet-card__entity', text: segment.text });
+function renderSegments(parent, segs, linked) {
+  for (const s of segs) {
+    if (!s.href) parent.appendText(s.text);
+    else if (linked) link(parent, s.href, tc('entity'), s.text);
+    else parent.createSpan({ cls: tc('entity'), text: s.text });
   }
 }
 
-function playVideo(cell, media) {
-  cell.empty();
-  const video = cell.createEl('video', { attr: { src: media.video, poster: media.src, playsinline: '', preload: 'auto' } });
-  if (media.kind === 'gif') {
-    video.loop = true;
-    video.muted = true;
-  } else {
-    video.controls = true;
+function renderText(parent, post, shown, linked) {
+  const segs = visibleSegments(post.segments, shown);
+  if (!segs.length && (!linked || !post.note)) return;
+  const tx = div(parent, 'text', { attr: { dir: 'auto', lang: langAttr(post.lang) } });
+  renderSegments(tx, segs, linked);
+  if (post.note) {
+    tx.appendText(linked ? '… ' : '…');
+    if (linked) link(tx, post.url, tc('more'), lang.T.showMore);
   }
-  video.play().catch(() => { video.controls = true; });
-}
-
-function renderMediaItem(row, media, post, interactive, opts, single) {
-  const playable = interactive && opts.playInline && media.kind !== 'photo' && media.video;
-  const cell = interactive && !playable
-    ? link(row, media.href || post.url, 'tweet-card__media-item')
-    : row.createDiv({ cls: 'tweet-card__media-item' });
-  cell.addClass(`tweet-card__media-item--${media.kind}`);
-  cell.style.flexGrow = growOf(ratioOf(media));
-  image(cell, sized(media.src, single ? 'medium' : 'small'), media.alt);
-  if (media.kind === 'photo') return;
-  cell.createSpan({ cls: 'tweet-card__media-tag', text: media.kind === 'gif' ? 'GIF' : formatDuration(media.duration) });
-  if (!playable) return;
-  const play = cell.createEl('button', { cls: 'tweet-card__play', attr: { 'aria-label': lang.T.play } });
-  icon(play, 'play');
-  cell.addEventListener('click', (event) => {
-    if (cell.querySelector('video')) return;
-    event.preventDefault();
-    playVideo(cell, media);
-  });
 }
 
 function renderMedia(parent, post, interactive, opts) {
   const items = post.media;
-  const layout = mediaLayout(items);
-  const box = parent.createDiv({ cls: 'tweet-card__media' });
-  box.style.setProperty('--tc-aspect', layout.aspect.toFixed(4));
+  const lay = mediaLayout(items);
+  const box = div(parent, 'media');
+  box.style.setProperty('--tc-aspect', lay.aspect.toFixed(4));
   if (post.sensitive && opts.blurSensitive) {
     box.addClass('is-sensitive');
     if (interactive) {
-      const veil = box.createEl('button', { cls: 'tweet-card__veil', text: lang.T.sensitive });
-      veil.addEventListener('click', (event) => {
-        event.preventDefault();
+      const veil = makeButton(box, { cls: tc('veil'), text: lang.T.sensitive });
+      veil.addEventListener('click', (e) => {
+        e.preventDefault();
         box.removeClass('is-sensitive');
         veil.remove();
       });
     }
   }
-  let index = 0;
-  layout.rows.forEach((size, row) => {
-    const rowEl = box.createDiv({ cls: 'tweet-card__media-row' });
-    rowEl.style.flexGrow = growOf(layout.heights[row]);
-    for (const media of items.slice(index, index + size)) renderMediaItem(rowEl, media, post, interactive, opts, items.length === 1);
-    index += size;
+  let idx = 0;
+  lay.rows.forEach((sz, r) => {
+    const rowEl = box.createDiv();
+    rowEl.style.flexGrow = growOf(lay.heights[r]);
+    for (const m of items.slice(idx, idx + sz)) {
+      const play = interactive && opts.playInline && m.kind !== 'photo' && m.video;
+      const cell = interactive && !play ? link(rowEl, m.href || post.url, '') : rowEl.createDiv();
+      cell.style.flexGrow = growOf(ratioOf(m));
+      image(cell, sized(m.src, items.length === 1 ? 'medium' : 'small'), m.alt);
+      if (m.kind === 'photo') continue;
+      cell.createSpan({ text: m.kind === 'gif' ? 'GIF' : formatDuration(m.duration) });
+      if (!play) continue;
+      icon(makeButton(cell, { cls: tc('play'), attr: { 'aria-label': lang.T.play } }), 'play');
+      cell.addEventListener('click', (e) => {
+        if (cell.querySelector('video')) return;
+        e.preventDefault();
+        cell.empty();
+        const v = cell.createEl('video', { attr: { src: m.video, poster: m.src, playsinline: '', preload: 'auto' } });
+        if (m.kind === 'gif') Object.assign(v, { loop: true, muted: true });
+        else v.controls = true;
+        v.play().catch(() => {
+          v.controls = true;
+        });
+      });
+    }
+    idx += sz;
   });
 }
 
-function renderPoll(parent, card) {
-  const box = parent.createDiv({ cls: 'tweet-card__poll' });
-  const total = card.choices.reduce((sum, choice) => sum + choice.votes, 0);
-  const top = Math.max(...card.choices.map((choice) => choice.votes));
-  for (const choice of card.choices) {
-    const share = total ? Math.round((choice.votes / total) * 100) : 0;
-    const row = box.createDiv({ cls: 'tweet-card__poll-row' });
-    if (card.final && total && choice.votes === top) row.addClass('is-winner');
-    row.createDiv({ cls: 'tweet-card__poll-bar' }).style.width = `${share}%`;
-    if (choice.image) image(row, sized(choice.image, 'small'), '', 'tweet-card__poll-image');
-    row.createSpan({ cls: 'tweet-card__poll-label', text: choice.label });
-    row.createSpan({ cls: 'tweet-card__poll-share', text: `${share}%` });
-  }
-  const meta = lang.T.votes(formatNumber(total)) + (card.final ? ` · ${lang.T.final}` : '');
-  box.createDiv({ cls: 'tweet-card__poll-meta', text: meta });
-}
-
-function renderPreview(parent, card) {
-  if (card.kind === 'poll') {
-    renderPoll(parent, card);
+function renderEmbed(parent, kind, item, fallbackUrl, linked = true) {
+  if (kind === 'preview' && item.kind === 'poll') {
+    const box = div(parent, 'poll');
+    const total = item.choices.reduce((a, c) => a + c.votes, 0);
+    const top = Math.max(...item.choices.map((c) => c.votes));
+    for (const c of item.choices) {
+      const share = total ? Math.round((c.votes / total) * 100) : 0;
+      const row = box.createDiv();
+      if (item.final && total && c.votes === top) row.addClass('is-winner');
+      row.createDiv().style.width = `${share}%`;
+      if (c.image) image(row, sized(c.image, 'small'), '');
+      row.createSpan({ text: c.label });
+      row.createSpan({ text: `${share}%` });
+    }
+    box.createDiv({ text: lang.T.votes(formatNumber(total)) + (item.final ? ` · ${lang.T.final}` : '') });
     return;
   }
-  const box = link(parent, card.href, `tweet-card__preview tweet-card__preview--${card.kind}`);
-  if (card.image) {
-    const media = box.createDiv({ cls: 'tweet-card__preview-media' });
-    if (card.kind === 'large' && card.w > 0 && card.h > 0) media.style.setProperty('--tc-aspect', (card.w / card.h).toFixed(4));
-    image(media, card.image, '');
-    if (card.player) icon(media.createSpan({ cls: 'tweet-card__preview-play' }), 'play');
+  const isArt = kind === 'article';
+  const cls = `${tc('preview')} is-${isArt ? 'article' : item.kind}`;
+  const href = isArt ? (item.id ? `https://x.com/i/article/${item.id}` : fallbackUrl) : item.href;
+  const box = linked ? link(parent, href, cls) : parent.createDiv({ cls });
+  if (item.image) {
+    const med = box.createDiv();
+    if ((isArt || item.kind === 'large') && item.w > 0 && item.h > 0) {
+      med.style.setProperty('--tc-aspect', (item.w / item.h).toFixed(4));
+    }
+    image(med, isArt ? sized(item.image, 'medium') : item.image, '');
+    if (!isArt && item.player) icon(med.createSpan(), 'play');
   }
-  const body = box.createDiv({ cls: 'tweet-card__preview-body' });
-  if (card.domain) body.createDiv({ cls: 'tweet-card__preview-domain', text: card.domain });
-  if (card.title) body.createDiv({ cls: 'tweet-card__preview-title', text: card.title });
-  if (card.description) body.createDiv({ cls: 'tweet-card__preview-text', text: card.description });
+  const body = box.createDiv();
+  if (isArt || item.domain) body.createEl('small', { text: isArt ? lang.T.article : item.domain });
+  if (item.title) body.createEl('strong', { text: item.title });
+  const desc = isArt ? item.text : item.description;
+  if (desc) body.createEl('p', { text: desc });
 }
 
-function renderArticle(parent, article, fallbackUrl, linked = true) {
-  const box = linked
-    ? link(parent, article.id ? `https://x.com/i/article/${article.id}` : fallbackUrl, 'tweet-card__article')
-    : parent.createDiv({ cls: 'tweet-card__article' });
-  if (article.image) {
-    const media = box.createDiv({ cls: 'tweet-card__article-media' });
-    if (article.w > 0 && article.h > 0) media.style.setProperty('--tc-aspect', (article.w / article.h).toFixed(4));
-    image(media, sized(article.image, 'medium'), '');
+function renderAttachments(box, item, opts, interactive) {
+  if (interactive && item.media.length && opts.showMedia) renderMedia(box, item, true, opts);
+  if (interactive && item.card && opts.showPreviews) renderEmbed(box, 'preview', item.card, item.url);
+  if (item.article && opts.showPreviews) renderEmbed(box, 'article', item.article, item.url, interactive);
+  if (!interactive && item.media.length && opts.showMedia) renderMedia(box, item, false, opts);
+  if (interactive && item.quote && opts.showQuotes) renderQuote(box, item.quote, opts);
+  if (item.communityNote && opts.showNotes) {
+    const note = item.communityNote;
+    const wrap = div(box, 'community-note');
+    const title = interactive && note.href ? link(wrap, note.href, '') : wrap.createDiv();
+    icon(title, 'people');
+    title.appendText(note.title || lang.T.communityNote);
+    renderSegments(wrap.createDiv({ attr: { dir: 'auto' } }), note.segments, interactive);
   }
-  const body = box.createDiv({ cls: 'tweet-card__article-body' });
-  body.createDiv({ cls: 'tweet-card__article-label', text: lang.T.article });
-  body.createDiv({ cls: 'tweet-card__article-title', text: article.title });
-  if (article.text) body.createDiv({ cls: 'tweet-card__article-text', text: article.text });
 }
 
-function renderCommunityNote(parent, note, linked) {
-  const box = parent.createDiv({ cls: 'tweet-card__community-note' });
-  const title = linked && note.href
-    ? link(box, note.href, 'tweet-card__community-note-title')
-    : box.createDiv({ cls: 'tweet-card__community-note-title' });
-  icon(title, 'people');
-  title.appendText(note.title || lang.T.communityNote);
-  const text = box.createDiv({ cls: 'tweet-card__community-note-text', attr: { dir: 'auto' } });
-  renderSegments(text, note.segments, linked);
-}
-
-function renderQuote(parent, quote, opts) {
-  if (quote.unavailable) {
-    parent.createDiv({ cls: 'tweet-card__quote is-unavailable', text: lang.T.quoteUnavailable });
+function renderQuote(parent, q, opts) {
+  if (q.unavailable) {
+    parent.createDiv({ cls: `${tc('quote')} is-unavailable`, text: lang.T.quoteUnavailable });
     return;
   }
-  const box = link(parent, quote.url, 'tweet-card__quote');
-  const header = box.createDiv({ cls: 'tweet-card__quote-header' });
-  avatar(header, quote.user);
-  header.createSpan({ cls: 'tweet-card__quote-name', text: quote.user.name });
-  badge(header, quote.user);
-  header.createSpan({ cls: 'tweet-card__quote-handle', text: `@${quote.user.handle}` });
-  const segments = visibleSegments(quote.segments, { article: Boolean(quote.article && opts.showPreviews) });
-  if (segments.length) {
-    const text = box.createDiv({ cls: 'tweet-card__quote-text', attr: { dir: 'auto', lang: langAttr(quote.lang) } });
-    renderSegments(text, segments, false);
-    if (quote.note) text.appendText('…');
-  }
-  if (quote.article && opts.showPreviews) renderArticle(box, quote.article, quote.url, false);
-  if (quote.media.length && opts.showMedia) renderMedia(box, quote, false, opts);
-  if (quote.communityNote && opts.showNotes) renderCommunityNote(box, quote.communityNote, false);
+  const box = link(parent, q.url, tc('quote'));
+  const hd = div(box, 'header');
+  avatar(hd, q.user);
+  hd.createEl('strong', { text: q.user.name });
+  badge(hd, q.user);
+  hd.createSpan({ text: `@${q.user.handle}` });
+  renderText(box, q, { article: Boolean(q.article && opts.showPreviews) }, false);
+  renderAttachments(box, q, opts, false);
 }
 
 function renderPost(host, post, opts) {
   host.empty();
-  const { user } = post;
-  const profile = user.handle ? profileUrl(user.handle) : post.url;
+  const { user: u } = post;
+  const prof = u.handle ? profileUrl(u.handle) : post.url;
   const card = host.createEl('article', {
-    cls: 'tweet-card', attr: { 'data-tweet-id': post.id, 'aria-label': `${user.name} @${user.handle}` },
+    cls: 'tweet-card',
+    attr: { 'data-tweet-id': post.id, 'aria-label': `${u.name} @${u.handle}` },
   });
-
-  const header = card.createDiv({ cls: 'tweet-card__header' });
-  avatar(link(header, profile, 'tweet-card__avatar'), user);
-  const author = header.createDiv({ cls: 'tweet-card__author' });
-  const name = link(author, profile, 'tweet-card__name');
-  name.createSpan({ cls: 'tweet-card__name-text', text: user.name });
-  badge(name, user);
-  if (user.handle) link(author, profile, 'tweet-card__handle', `@${user.handle}`);
-  icon(link(header, post.url, 'tweet-card__logo'), 'x', '', lang.T.viewOnX);
-
+  const hd = div(card, 'header');
+  avatar(link(hd, prof, ''), u);
+  const au = hd.createDiv();
+  const nm = link(au, prof, '');
+  nm.createSpan({ text: u.name });
+  badge(nm, u);
+  if (u.handle) link(au, prof, '', `@${u.handle}`);
+  icon(link(hd, post.url, ''), 'x', '', lang.T.viewOnX);
   if (post.replyTo.length && opts.showReplyTo) {
-    const reply = card.createDiv({ cls: 'tweet-card__reply', text: `${lang.T.replyingTo} ` });
-    post.replyTo.forEach((handle, index) => {
-      if (index) reply.appendText(' ');
-      link(reply, profileUrl(handle), 'tweet-card__entity', `@${handle}`);
+    const rep = div(card, 'reply', { text: `${lang.T.replyingTo} ` });
+    post.replyTo.forEach((h, i) => {
+      if (i) rep.appendText(' ');
+      link(rep, profileUrl(h), tc('entity'), `@${h}`);
     });
   }
-
-  const segments = visibleSegments(post.segments, {
+  renderText(card, post, {
     card: Boolean(post.card && opts.showPreviews),
     article: Boolean(post.article && opts.showPreviews),
     quote: Boolean(post.quote && opts.showQuotes),
+  }, true);
+  renderAttachments(card, post, opts, true);
+  if (post.latest) link(card.createEl('small'), statusUrl(post.latest, u.handle), tc('entity'), lang.T.newerVersion);
+  const ft = card.createEl('footer');
+  const tm = link(ft, post.url, '');
+  tm.createEl('time', {
+    text: formatTime(post.created, opts.dateStyle === 'date') || lang.T.viewOnX,
+    attr: { datetime: post.created || null },
   });
-  if (segments.length || post.note) {
-    const text = card.createDiv({ cls: 'tweet-card__text', attr: { dir: 'auto', lang: langAttr(post.lang) } });
-    renderSegments(text, segments, true);
-    if (post.note) {
-      text.appendText('… ');
-      link(text, post.url, 'tweet-card__more', lang.T.showMore);
-    }
-  }
-  if (post.media.length && opts.showMedia) renderMedia(card, post, true, opts);
-  if (post.card && opts.showPreviews) renderPreview(card, post.card);
-  if (post.article && opts.showPreviews) renderArticle(card, post.article, post.url);
-  if (post.quote && opts.showQuotes) renderQuote(card, post.quote, opts);
-  if (post.communityNote && opts.showNotes) renderCommunityNote(card, post.communityNote, true);
-  if (post.latest) {
-    const notice = card.createDiv({ cls: 'tweet-card__notice' });
-    link(notice, statusUrl(post.latest, user.handle), 'tweet-card__entity', lang.T.newerVersion);
-  }
-
-  const footer = card.createDiv({ cls: 'tweet-card__footer' });
-  const time = link(footer, post.url, 'tweet-card__time');
-  time.createEl('time', { text: formatTime(post.created, opts.dateStyle === 'date') || lang.T.viewOnX, attr: { datetime: post.created || null } });
-  if (post.edited) time.appendText(` · ${lang.T.edited}`);
+  if (post.edited) tm.appendText(` · ${lang.T.edited}`);
   if (!opts.showMetrics) return;
-  const stats = footer.createDiv({ cls: 'tweet-card__stats' });
-  for (const [kind, value, label] of [['reply', post.replies, lang.T.replies], ['like', post.likes, lang.T.likes]]) {
-    if (value === null || value === undefined) continue;
-    const stat = link(stats, post.url, `tweet-card__stat tweet-card__stat--${kind}`);
-    stat.setAttr('aria-label', `${label} ${value}`);
-    icon(stat, kind);
-    stat.createSpan({ text: formatCount(value) });
+  const stats = ft.createDiv();
+  for (const [k, v, lbl] of [['reply', post.replies, lang.T.replies], ['like', post.likes, lang.T.likes]]) {
+    if (v == null) continue;
+    const st = link(stats, post.url, `is-${k}`);
+    st.setAttr('aria-label', `${lbl} ${v}`);
+    icon(st, k);
+    st.createSpan({ text: formatCount(v) });
   }
 }
 
 function renderLoading(host) {
   host.empty();
-  const card = host.createEl('article', { cls: 'tweet-card tweet-card--loading', attr: { 'aria-busy': 'true' } });
-  const header = card.createDiv({ cls: 'tweet-card__header' });
-  header.createDiv({ cls: 'tweet-card__skeleton tweet-card__skeleton--avatar' });
-  const author = header.createDiv({ cls: 'tweet-card__author' });
-  author.createDiv({ cls: 'tweet-card__skeleton tweet-card__skeleton--name' });
-  author.createDiv({ cls: 'tweet-card__skeleton tweet-card__skeleton--handle' });
-  icon(header, 'x', 'tweet-card__logo');
-  card.createDiv({ cls: 'tweet-card__skeleton tweet-card__skeleton--line' });
-  card.createDiv({ cls: 'tweet-card__skeleton tweet-card__skeleton--line is-short' });
+  const card = host.createEl('article', { cls: 'tweet-card tweet-card--loading' });
+  markBusy(card);
+  const hd = div(card, 'header');
+  hd.createDiv({ cls: `${tc('skeleton')} is-avatar` });
+  const au = hd.createDiv();
+  for (const k of ['name', 'handle']) au.createDiv({ cls: `${tc('skeleton')} is-${k}` });
+  icon(hd, 'x');
+  skeletonLines(card);
 }
 
 function renderStatus(host, state, url, retry) {
   host.empty();
-  const card = host.createEl('article', { cls: `tweet-card tweet-card--status tweet-card--${state}` });
-  icon(card, 'x', 'tweet-card__status-logo');
-  const body = card.createDiv({ cls: 'tweet-card__status-body' });
-  body.createDiv({ cls: 'tweet-card__status-text', text: state === 'gone' ? lang.T.unavailable : state === 'offline' ? lang.T.offlineCard : lang.T.failed });
-  const actions = body.createDiv({ cls: 'tweet-card__status-actions' });
-  link(actions, url, 'tweet-card__status-link', lang.T.openOnX);
-  if (retry) {
-    actions.createEl('button', { cls: 'tweet-card__retry', text: lang.T.retry }).addEventListener('click', (event) => {
-      event.preventDefault();
-      retry();
-    });
-  }
+  const card = host.createEl('article', { cls: 'tweet-card tweet-card--status' });
+  icon(card, 'x');
+  const body = card.createDiv();
+  const text = state === 'gone' ? lang.T.unavailable : state === 'offline' ? lang.T.offlineCard : lang.T.failed;
+  body.createDiv({ text });
+  const act = body.createDiv();
+  link(act, url, '', lang.T.openOnX);
+  retryButton(act, retry);
 }
 
-function shortText(key, url) {
+function shortText(_key, url) {
   let parts;
-  try { parts = new URL(url).pathname.split('/').filter(Boolean); } catch { return ''; }
-  const index = parts.findIndex((part) => /^status(es)?$/i.test(part));
-  const handle = cleanHandle(index > 0 ? parts[index - 1] : '');
-  return handle && !/^(i|web)$/i.test(handle) ? `X @${handle}` : '';
+  try {
+    parts = new URL(url).pathname.split('/').filter(Boolean);
+  } catch {
+    return '';
+  }
+  const idx = parts.findIndex((p) => /^status(es)?$/i.test(p));
+  const h = cleanHandle(idx > 0 ? parts[idx - 1] : '');
+  return h && !/^(i|web)$/i.test(h) ? `X @${h}` : '';
 }
 
 const provider = {
   id: 'x',
   minWidth: 280,
-  match: (url) => postIdOf(url),
-  valid: (data) => data?.v === SCHEMA,
+  match: postIdOf,
+  valid: (d) => d?.v === SCHEMA,
   async fetch(ref) {
-    const result = await fetchPost(ref.key);
-    return result.state === 'ok' ? { state: 'ok', data: result.post, partial: result.partial } : result;
+    const r = await fetchPost(ref.key);
+    return r.state === 'ok' ? { state: 'ok', data: r.post, partial: r.partial } : r;
   },
-  render: (host, data, settings) => renderPost(host, data, settings),
-  renderLoading: (host) => renderLoading(host),
-  renderStatus: (host, state, ref, retry) => renderStatus(host, state, ref.url, retry),
+  render: renderPost,
+  renderLoading,
+  renderStatus: (host, st, ref, retry) => renderStatus(host, st, ref.url, retry),
   shortText,
 };
 
 module.exports = {
-  provider, SCHEMA, X_FETCH_BUDGET_MS, syndicationToken, fetchPost, emptyPost, visibleSegments, prunePost, compositions,
-  mediaLayout, formatDuration, langAttr, renderPost,
+  provider, SCHEMA, X_FETCH_BUDGET_MS, syndicationToken, fetchPost, emptyPost,
+  visibleSegments, prunePost, compositions, mediaLayout, formatDuration, langAttr, renderPost,
 };

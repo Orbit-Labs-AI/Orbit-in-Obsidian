@@ -1,63 +1,25 @@
 'use strict';
 
-const { editorLivePreviewField, editorInfoField } = require('obsidian');
+const { MarkdownRenderChild, editorLivePreviewField, editorInfoField } = require('obsidian');
 const { Decoration, ViewPlugin, WidgetType } = require('@codemirror/view');
 const { RangeSetBuilder, StateEffect } = require('@codemirror/state');
 const { syntaxTree } = require('@codemirror/language');
-const { matchLinkLine } = require('./links');
-const { resolve } = require('./registry');
+const { LINE_PREFIX, postIdOf, parseLinkLine, isCard, matchLinkLine, escapeLabel, linkMarkdown, sameUrl, sectionDigest } = require('./links');
 const { setCardWidth } = require('./render');
+const { refusalOf } = require('./controls');
 
 const refreshCards = StateEffect.define();
 const CODE_NODE = /codeblock|inline-code|math|comment|frontmatter/i;
-const DOC_CACHE = new WeakMap();
-const LINE_CACHE_MAX_LINES = 200000;
+const PREFIX_ONLY = new RegExp(`^${LINE_PREFIX}$`);
+const LINE_EXTRAS = '.list-bullet, .list-collapse-indicator, .collapse-indicator, .task-list-item-checkbox';
+let lastNote = { text: null, lines: [], digest: '' };
 
-function mayMatchCardLine(lineText) {
-  const len = lineText.length;
-  if (len < 12 || lineText.indexOf('://') === -1) return false;
-  for (let i = 0; i < len; i += 1) {
-    const c = lineText.charCodeAt(i);
-    if (c === 32 || c === 9) continue;
-    if (c < 0x80) {
-      return (
-        c === 104 || c === 72 || c === 91 || c === 60 ||
-        c === 62 || c === 45 || c === 42 || c === 43 ||
-        (c >= 48 && c <= 57) || (c >= 11 && c <= 13)
-      );
-    }
-    if (
-      c === 0x00a0 || c === 0x1680 || (c >= 0x2000 && c <= 0x200a) ||
-      c === 0x2028 || c === 0x2029 || c === 0x202f || c === 0x205f ||
-      c === 0x3000 || c === 0xfeff
-    ) {
-      continue;
-    }
-    return false;
-  }
-  return false;
-}
+const mayMatch = (s) => s.length >= 12 && s.includes('://') && /^\s*(?:h|[<>\-*+\d[])/i.test(s);
+const hitsLine = (ranges, from, to) => ranges.some((r) => r.from <= to && r.to >= from);
 
-function docModeCache(doc, named) {
-  if (!doc || typeof doc !== 'object') return null;
-  let pair = DOC_CACHE.get(doc);
-  if (!pair) {
-    pair = [null, null];
-    DOC_CACHE.set(doc, pair);
-  }
-  const slot = named ? 1 : 0;
-  let cache = pair[slot];
-  if (!cache) {
-    const count = doc.lines;
-    cache = Number.isInteger(count) && count > 0 && count <= LINE_CACHE_MAX_LINES ? { state: new Int8Array(count + 1), cards: new Map() } : { state: null, cards: null };
-    pair[slot] = cache;
-  }
-  return cache;
-}
-
-function insideCode(tree, pos) {
-  for (let node = tree.resolveInner(pos, 1); node; node = node.parent) {
-    if (CODE_NODE.test(node.type.name)) return true;
+function matchSyntax(node, pattern) {
+  for (let cur = node; cur; cur = cur.parent) {
+    if (pattern.test(cur.type.name)) return true;
   }
   return false;
 }
@@ -65,11 +27,7 @@ function insideCode(tree, pos) {
 class CardWidget extends WidgetType {
   constructor(plugin, ref, width, settle = false) {
     super();
-    this.plugin = plugin;
-    this.ref = ref;
-    this.width = width;
-    this.settle = settle;
-    this.epoch = plugin.epochs[ref.provider.id];
+    Object.assign(this, { plugin, ref, width, settle, epoch: plugin.epochs[ref.provider.id] });
   }
 
   get key() {
@@ -85,8 +43,12 @@ class CardWidget extends WidgetType {
   }
 
   measure(view, host) {
-    const key = this.key, store = this.plugin.store;
-    view.requestMeasure({ key: host, read: () => (host.isConnected ? host.offsetHeight : 0), write: (height) => store.recordHeight(key, height) });
+    const { key, plugin } = this;
+    view.requestMeasure({
+      key: host,
+      read: () => (host.isConnected ? host.offsetHeight : 0),
+      write: (h) => plugin.store.recordHeight(key, h),
+    });
   }
 
   toDOM(view) {
@@ -107,128 +69,61 @@ class CardWidget extends WidgetType {
   }
 }
 
-function editingKey(state, lines) {
-  const n = lines.length;
-  if (n === 0) return '';
-  const ranges = state.selection.ranges;
-  const r0 = ranges.length === 1 ? ranges[0] : null;
-  let key = '';
-  for (let i = 0; i < n; i += 1) {
-    const line = lines[i], from = line[0], to = line[1];
-    const hit = r0 ? (r0.from <= to && r0.to >= from) : ranges.some((r) => r.from <= to && r.to >= from);
-    if (hit) key += `${from},`;
-  }
-  return key;
-}
+const editingKey = (state, lines) => lines
+  .filter(([f, t]) => hitsLine(state.selection.ranges, f, t))
+  .map(([f]) => f)
+  .join(',');
 
 function cardDecorations(plugin, view) {
   const { state } = view;
+  const empty = { decorations: Decoration.none, lines: [], pending: false };
   if (!plugin.hydrated) {
     plugin.renderedBeforeReady = true;
-    return { decorations: Decoration.none, lines: [], pending: false };
+    return empty;
   }
-  if (!plugin.settings.livePreview || !state.field(editorLivePreviewField, false)) {
-    return { decorations: Decoration.none, lines: [], pending: false };
-  }
-  if (plugin.skips(state.field(editorInfoField, false)?.file?.path)) {
-    return { decorations: Decoration.none, lines: [], pending: false };
-  }
-  let builder = null, cardLineDeco = null, hideLinkDeco = null;
+  if (!plugin.settings.livePreview || !state.field(editorLivePreviewField, false)) return empty;
+  if (plugin.skips(state.field(editorInfoField, false)?.file?.path)) return empty;
+  let builder = null;
+  let lineDeco = null;
+  let hideDeco = null;
+  let tree = null;
+  let resolve = null;
+  let pending = false;
+  let nextPos = 0;
   const lines = [];
   const named = plugin.settings.namedLinks;
   const doc = state.doc;
-  const modeCache = docModeCache(doc, named);
-  const lineStates = modeCache?.state || null;
-  const lineCards = modeCache?.cards || null;
-  const selRanges = state.selection.ranges;
-  const sel0 = selRanges.length === 1 ? selRanges[0] : null;
-  let tree = null, pending = false, nextPos = 0;
-
-  const emitCard = (entry) => {
-    const { lineFrom, lineTo, start, end, width, ref } = entry;
-    tree ??= syntaxTree(state);
-    if (lineTo > tree.length) pending = true;
-    if (insideCode(tree, lineFrom + start)) return;
-    builder ??= new RangeSetBuilder();
-    lines.push([lineFrom, lineTo]);
-    const editing = sel0 ? (sel0.from <= lineTo && sel0.to >= lineFrom) : selRanges.some((r) => r.from <= lineTo && r.to >= lineFrom);
-    if (!editing) {
-      cardLineDeco ??= Decoration.line({ class: 'tweet-card-line' });
-      hideLinkDeco ??= Decoration.replace({});
-      builder.add(lineFrom, lineFrom, cardLineDeco);
-      builder.add(lineFrom + start, lineFrom + end, hideLinkDeco);
-    }
-    const epoch = plugin.epochs[ref.provider.id];
-    if (entry.plugin !== plugin || entry.epoch !== epoch) {
-      entry.plugin = plugin;
-      entry.epoch = epoch;
-      entry.widgetDeco = Decoration.widget({ widget: new CardWidget(plugin, ref, width, editing), side: 1 });
-    }
-    builder.add(lineTo, lineTo, entry.widgetDeco);
-  };
-
-  const scanLine = (lineText, lineFrom, lineTo) => {
-    if (!mayMatchCardLine(lineText)) return null;
-    const match = matchLinkLine(lineText, named);
-    const ref = match && resolve(match.url, match.title === 'card');
-    if (!ref) return null;
-    return { lineFrom, lineTo, start: match.start, end: match.end, width: match.width, ref, plugin: null, epoch: -1, widgetDeco: null };
-  };
+  const ranges = state.selection.ranges;
 
   for (const { from, to } of view.visibleRanges) {
     const startPos = Math.max(from, nextPos);
     if (startPos > to) continue;
-    const firstLine = doc.lineAt(startPos);
-    const lastLine = to <= firstLine.to ? firstLine : doc.lineAt(to);
-    const firstNum = firstLine.number;
-    const lastNum = lastLine.number;
-    if (lineStates && lastNum < lineStates.length) {
-      let allCached = true;
-      for (let ln = firstNum; ln <= lastNum; ln += 1) {
-        if (lineStates[ln] === 0) { allCached = false; break; }
-      }
-      if (allCached) {
-        for (let ln = firstNum; ln <= lastNum; ln += 1) {
-          if (lineStates[ln] === 1) emitCard(lineCards.get(ln));
-        }
-        nextPos = lastLine.to + 1;
-        continue;
-      }
-      let lineFrom = firstLine.from;
-      let ln = firstNum;
-      const iter = doc.iterLines(firstNum, lastNum + 1);
-      while (!iter.next().done) {
-        const lineText = iter.value;
-        const lineTo = lineFrom + lineText.length;
-        const cachedState = lineStates[ln];
-        if (cachedState === 0) {
-          const entry = scanLine(lineText, lineFrom, lineTo);
-          if (entry) {
-            lineStates[ln] = 1;
-            lineCards.set(ln, entry);
-            emitCard(entry);
-          } else {
-            lineStates[ln] = -1;
-          }
-        } else if (cachedState === 1) {
-          emitCard(lineCards.get(ln));
-        }
-        lineFrom = lineTo + 1;
-        ln += 1;
-      }
-      nextPos = lastLine.to + 1;
-      continue;
-    }
-    let lineFrom = firstLine.from;
-    const iter = doc.iterLines(firstNum, lastNum + 1);
+    const first = doc.lineAt(startPos);
+    const last = to <= first.to ? first : doc.lineAt(to);
+    let lineFrom = first.from;
+    const iter = doc.iterLines(first.number, last.number + 1);
     while (!iter.next().done) {
-      const lineText = iter.value;
-      const lineTo = lineFrom + lineText.length;
-      const entry = scanLine(lineText, lineFrom, lineTo);
-      if (entry) emitCard(entry);
+      const lineTo = lineFrom + iter.value.length;
+      const m = mayMatch(iter.value) && matchLinkLine(iter.value, named);
+      const ref = m && (resolve ||= require('./registry').resolve)(m.url, m.title === 'card');
+      if (ref) {
+        tree ??= syntaxTree(state);
+        if (lineTo > tree.length) pending = true;
+        if (!matchSyntax(tree.resolveInner(lineFrom + m.start, 1), CODE_NODE)) {
+          builder ??= new RangeSetBuilder();
+          lines.push([lineFrom, lineTo]);
+          const editing = hitsLine(ranges, lineFrom, lineTo);
+          if (!editing) {
+            builder.add(lineFrom, lineFrom, (lineDeco ||= Decoration.line({ class: 'tweet-card-line' })));
+            builder.add(lineFrom + m.start, lineFrom + m.end, (hideDeco ||= Decoration.replace({})));
+          }
+          const widget = new CardWidget(plugin, ref, m.width, editing);
+          builder.add(lineTo, lineTo, Decoration.widget({ widget, side: 1 }));
+        }
+      }
       lineFrom = lineTo + 1;
     }
-    nextPos = lastLine.to + 1;
+    nextPos = last.to + 1;
   }
   return { decorations: builder ? builder.finish() : Decoration.none, lines, pending };
 }
@@ -238,26 +133,158 @@ function editorExtension(plugin) {
     constructor(view) {
       this.build(view);
     }
-
     build(view) {
-      const { decorations, lines, pending } = cardDecorations(plugin, view);
-      this.decorations = decorations;
-      this.lines = lines;
-      this.pending = pending;
-      this.editing = editingKey(view.state, lines);
+      Object.assign(this, cardDecorations(plugin, view));
+      this.editing = editingKey(view.state, this.lines);
     }
-
-    update(update) {
-      const modeChanged = update.startState.field(editorLivePreviewField, false) !== update.state.field(editorLivePreviewField, false);
-      const refreshed = update.transactions.some((tr) => tr.effects.some((effect) => effect.is(refreshCards)));
-      const parsed = this.pending && syntaxTree(update.startState) !== syntaxTree(update.state);
-      if (update.docChanged || update.viewportChanged || modeChanged || refreshed || parsed) {
-        this.build(update.view);
-      } else if (update.selectionSet && editingKey(update.state, this.lines) !== this.editing) {
-        this.build(update.view);
-      }
+    update(u) {
+      const mode = u.startState.field(editorLivePreviewField, false) !== u.state.field(editorLivePreviewField, false);
+      const refreshed = u.transactions.some((tr) => tr.effects.some((ef) => ef.is(refreshCards)));
+      const parsed = this.pending && syntaxTree(u.startState) !== syntaxTree(u.state);
+      const sel = u.selectionSet && editingKey(u.state, this.lines) !== this.editing;
+      if (u.docChanged || u.viewportChanged || mode || refreshed || parsed || sel) this.build(u.view);
     }
-  }, { decorations: (value) => value.decorations });
+  }, { decorations: (v) => v.decorations });
 }
 
-module.exports = { refreshCards, CardWidget, editorExtension };
+function lineEdge(node, next) {
+  const step = next ? 'nextSibling' : 'previousSibling';
+  for (let cur = node[step]; cur; cur = cur[step]) {
+    if (cur.nodeType === Node.TEXT_NODE) {
+      if (cur.textContent.trim()) return null;
+    } else if (cur.nodeType === Node.ELEMENT_NODE) {
+      if (cur.tagName === 'BR' || cur.tagName === 'UL' || cur.tagName === 'OL') return cur;
+      if (!cur.matches(LINE_EXTRAS)) return null;
+    }
+  }
+  return node;
+}
+
+function noteSource(text) {
+  if (lastNote.text !== text) {
+    const norm = text.replace(/\r\n?/g, '\n');
+    lastNote = { text, lines: norm.split('\n'), digest: sectionDigest(norm) };
+  }
+  return lastNote;
+}
+
+function renderLinks(plugin, el, ctx) {
+  if (!plugin.hydrated) {
+    plugin.renderedBeforeReady = true;
+    return;
+  }
+  if (!plugin.settings.readingView || plugin.skips(ctx?.sourcePath)) return;
+  const anchors = el.querySelectorAll('a.external-link');
+  if (!anchors.length) return;
+  const info = typeof ctx?.getSectionInfo === 'function' ? ctx.getSectionInfo(el) : null;
+  let section = null;
+  const rawLinks = [];
+  if (typeof info?.text === 'string') {
+    const { lines, digest } = noteSource(info.text);
+    const start = Number.isFinite(info.lineStart) ? Math.max(0, info.lineStart) : 0;
+    const end = Math.min(lines.length - 1, Number.isFinite(info.lineEnd) ? info.lineEnd : lines.length - 1);
+    for (let i = start; i <= end; i += 1) {
+      const link = parseLinkLine(lines[i]);
+      if (link && isCard(link, plugin.settings.namedLinks)) rawLinks.push(link);
+    }
+    section = { lineStart: start, lineEnd: end, digest };
+  }
+  const { resolve } = require('./registry');
+  const where = { sourcePath: ctx?.sourcePath || '', ...(section ? { section } : {}) };
+  const hosts = [];
+  for (const anchor of anchors) {
+    const href = anchor.getAttribute('href') || '';
+    const title = anchor.getAttribute('title') || anchor.getAttribute('aria-label') || '';
+    if (title === 'nocard') continue;
+    const id = title !== 'card' ? postIdOf(href) : null;
+    const allow = id && (postIdOf(anchor.textContent) === id || plugin.settings.namedLinks);
+    const ref = title === 'card' ? resolve(href, true) : (allow ? resolve(href, false) : null);
+    const parent = ref && anchor.parentElement;
+    if (!parent || (parent.tagName !== 'P' && parent.tagName !== 'LI') || !lineEdge(anchor, false)) continue;
+    const after = lineEdge(anchor, true);
+    if (!after) continue;
+    const idx = rawLinks.findIndex((l) => sameUrl(l.url, href) || sameUrl(l.url, ref.url));
+    const width = idx >= 0 ? rawLinks.splice(idx, 1)[0].width : null;
+    const host = createDiv({ cls: 'tweet-card-host' });
+    anchor.replaceWith(host);
+    if (after.tagName === 'BR') after.remove();
+    hosts.push(host);
+    plugin.mount(host, ref, null, where, width);
+  }
+  if (hosts.length && typeof ctx?.addChild === 'function' && typeof MarkdownRenderChild === 'function') {
+    const child = new MarkdownRenderChild(el);
+    child.onunload = () => {
+      for (const h of hosts) plugin.unwatch?.(h);
+      hosts.length = 0;
+    };
+    ctx.addChild(child);
+  }
+}
+
+function unquoteLine(line) {
+  const s = String(line || '');
+  const prefix = /^(?:[ \t]{0,3}>[ \t]?)*/.exec(s)[0];
+  return { depth: (prefix.match(/>/g) || []).length, rest: s.slice(prefix.length) };
+}
+
+function insideBlock(editor, lineNo) {
+  const { fenceOpener, fenceCloses, fenceLeft, opensMathBlock, closesMathBlock } = require('../../orbit-core/markdown/fences');
+  let open = null;
+  for (let i = 0; i < lineNo; i += 1) {
+    const text = editor.getLine(i);
+    if (i === 0 && /^---\s*$/.test(text)) {
+      let end = 1;
+      while (end < lineNo && !/^(---|\.\.\.)\s*$/.test(editor.getLine(end))) end += 1;
+      if (end >= lineNo) return true;
+      i = end;
+      continue;
+    }
+    if (open) {
+      if (open.math) {
+        const { depth, rest } = unquoteLine(text);
+        if (depth < open.depth || (depth === open.depth && closesMathBlock(rest))) open = null;
+      } else if (fenceLeft(open, text) || fenceCloses(open, text)) {
+        open = null;
+      }
+      continue;
+    }
+    const fence = fenceOpener(text);
+    if (fence) {
+      open = fence;
+      continue;
+    }
+    const { depth, rest } = unquoteLine(text);
+    if (opensMathBlock(rest)) open = { math: true, depth };
+  }
+  return Boolean(open);
+}
+
+function pasteLink(plugin, evt, editor, info) {
+  if (evt.defaultPrevented || !plugin.settings.pasteLinks || plugin.skips(info?.file?.path)) return false;
+  const url = evt.clipboardData?.getData('text/plain')?.trim() || '';
+  if (!/^https?:\/\/[^\s<>]+$/i.test(url)) return false;
+  try {
+    new URL(url);
+  } catch {
+    return false;
+  }
+  if (editor.listSelections().length !== 1 || editor.somethingSelected() || refusalOf(plugin, info?.file?.path)) {
+    return false;
+  }
+  const cur = editor.getCursor();
+  const state = editor.cm?.state;
+  if (!state || insideBlock(editor, cur.line)) return false;
+  const tree = syntaxTree(state);
+  const pos = editor.posToOffset(cur);
+  const blocked = matchSyntax(tree.resolveInner(pos, -1), CODE_NODE)
+    || matchSyntax(tree.resolveInner(pos, 1), CODE_NODE)
+    || matchSyntax(tree.resolveInner(pos, 0), /link|url/i);
+  if (blocked) return false;
+  const line = editor.getLine(cur.line);
+  const title = PREFIX_ONLY.test(line.slice(0, cur.ch)) && !line.slice(cur.ch).trim() ? 'card' : '';
+  evt.preventDefault();
+  editor.replaceSelection(linkMarkdown(escapeLabel(require('./registry').shortText(url)), url, title));
+  return true;
+}
+
+module.exports = { refreshCards, CardWidget, editorExtension, noteSource, renderLinks, pasteLink, insideBlock };

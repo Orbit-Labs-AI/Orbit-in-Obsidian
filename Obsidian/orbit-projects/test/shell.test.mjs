@@ -15,8 +15,8 @@ const auth = require("../src/auth.js");
 const settings = require("../src/settings.js");
 const catalog = require("../src/catalog.js");
 const { createCollab, REVIEW_PROVIDER_ID, NEWS_PROVIDER_ID, REVIEW_POLL_INTERVAL_MS } = require("../src/collab.js");
-const { createRepoStates } = require("../src/repo-state.js");
-const { createLinks } = require("../src/links.js");
+const { createRepoStates } = require("../../orbit-core/projects/engine.js");
+const { createLinks } = require("../../orbit-core/projects/smart-bind.js");
 const { startupScheduler } = require("../../orbit-core/runtime/startup.js");
 const { t } = require("../../orbit-core/runtime/i18n.js");
 
