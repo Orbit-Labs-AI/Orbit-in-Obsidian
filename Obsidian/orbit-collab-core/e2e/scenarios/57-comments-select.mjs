@@ -5,7 +5,9 @@ const FRONT = ['---', 'added: 2026-12-01', 'updated: 2026-12-01', 'Author:', '  
 const LONG = Array.from({ length: 14 }, (_, index) => '第 ' + (index + 1) + ' 段：这是一段用于测量滚动与长内容折叠的文字，内容足够长，可以在评论卡片里换行显示，并且需要折叠。');
 const BODY = [...FRONT, '# 结构选择', '开头的一段话，含 **加粗**、[[结构选择|链接]] 和 `代码`。', '', '## 列表', '- 第一项', '- 第二项', '  - 子项', '- 第三项', '',
   '## 表格', '| 列一 | 列二 |', '| --- | --- |', '| 甲 | 乙 |', '| 丙 | 丁 |', '', '> [!note] 提示', '> 标注里的第一行', '> 标注里的第二行', '',
-  '```js', 'const alpha = 1;', 'const beta = 2;', '```', '', '$$', 'e^{i\\pi} + 1 = 0', '$$', '', ...LONG.flatMap(line => [line, '']), '结尾的一段话。', ''].join('\n');
+  '```js', 'const alpha = 1;', 'const beta = 2;', '```', '', '$$', 'e^{i\\pi} + 1 = 0', '$$', '', ...LONG.flatMap(line => [line, '']), '- 甲级', '  - 乙级', '    - 丙级', '', '![[嵌入目标]]', '', '结尾的一段话。', ''].join('\n');
+const EMBED = '产品与研发/评论测试/嵌入目标.md';
+const LOST = '产品与研发/评论测试/脱离测试.md';
 const KEY_CODES = { ArrowDown: 40, ArrowUp: 38, ArrowLeft: 37, ArrowRight: 39, Enter: 13, Escape: 27, Tab: 9 };
 const SHIFT = 8;
 const press = async (host, key, modifiers = 0) => { for (const type of ['keyDown', 'keyUp']) await host.cdp.send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: KEY_CODES[key] || 0, modifiers }); };
@@ -109,6 +111,8 @@ export default {
   async run(ctx) {
     const maint = ctx.hosts.maint;
     await waitSynced(maint);
+    await writeNote(maint, EMBED, [...FRONT, '被嵌入的一段话。', ''].join('\n'));
+    await writeNote(maint, LOST, [...FRONT, '保留的一段话。', '', '将被删除的一段话。', ''].join('\n'));
     await writeNote(maint, NOTE, BODY);
     await maint.eval(async () => { await window.app.plugins.plugins['orbit-identity'].api.request({ operation: 'workspace.scan' }); return true; });
     await maint.eval(() => { window.app.workspace.detachLeavesOfType('orbit-comments-sidebar'); return true; });
@@ -179,6 +183,38 @@ export default {
     await ctx.shot(maint, 'select-math-dark');
     await maint.eval(() => { document.body.classList.replace('theme-dark', 'theme-light'); return true; });
 
+    await open(maint, NOTE, 'source', false); await sleep(400);
+    await runCommand(maint, 'orbit-comments:comment-structure'); await sleep(250);
+    const third = await maint.eval(pointAt, NOTE, '丙级');
+    if (third) { await click(maint, third); await sleep(200); }
+    const deep = await maint.eval(state);
+    await press(maint, 'ArrowLeft'); await sleep(120);
+    const deepUp = await maint.eval(state);
+    await press(maint, 'ArrowLeft'); await sleep(120);
+    const deepTop = await maint.eval(state);
+    await press(maint, 'ArrowLeft'); await sleep(120);
+    const deepList = await maint.eval(state);
+    ctx.check('three-level nesting: a click picks the third-level item and Left climbs to the second-level item, then the first-level item with the whole list (same lines), then the section', /列表项/.test(deep.status) && /列表项/.test(deepUp.status) && deepUp.status !== deep.status && /列表项/.test(deepTop.status) && deepTop.status !== deepUp.status && /^章节 /.test(deepList.status) && deep.box.height < deepUp.box.height && deepUp.box.height < deepTop.box.height, { deep: deep.status, up: deepUp.status, top: deepTop.status, list: deepList.status });
+    await press(maint, 'Escape'); await sleep(150);
+    await runCommand(maint, 'orbit-comments:comment-structure'); await sleep(250);
+    const embedPoint = await maint.eval(pointAt, NOTE, '被嵌入', '.internal-embed, .markdown-embed', '![[嵌入目标]]');
+    if (embedPoint) { await click(maint, embedPoint); await sleep(250); }
+    const embed = await maint.eval(state);
+    ctx.check('a note embed is selected as one structure with the comment button', embed.active && /嵌入|Embed/.test(embed.status) && Boolean(embed.button), { point: embedPoint, status: embed.status, button: Boolean(embed.button) });
+    await ctx.shot(maint, 'select-embed-light');
+    const item = await maint.eval(pointAt, NOTE, '第二项');
+    if (item) { await click(maint, item); await sleep(200); }
+    const beforeResize = await maint.eval(blockOffset, NOTE, '第二项');
+    await maint.eval(() => { const split = window.app.workspace.leftSplit; split.collapsed ? split.expand() : split.collapse(); return true; }); await sleep(500);
+    const afterResize = await maint.eval(blockOffset, NOTE, '第二项');
+    const splitDone = await maint.eval(async path => { const leaf = window.__e2eSplitLeaf = window.app.workspace.getLeaf('split', 'vertical'); await leaf.openFile(window.app.vault.getAbstractFileByPath(path.replace("结构选择.md", "嵌入目标.md")), { active: false }); return true; }, NOTE);
+    await sleep(600);
+    const afterSplit = await maint.eval(blockOffset, NOTE, '第二项');
+    const held = await maint.eval(state);
+    ctx.check('a pane resize and a split during a selection keep the selection and its frame on its block', Boolean(beforeResize && afterResize && afterSplit) && held.active && /列表项/.test(held.status) && beforeResize.before.dy === afterResize.before.dy && afterResize.before.dy === afterSplit.before.dy && afterResize.before.dx === afterSplit.before.dx, { beforeResize: beforeResize?.before, afterResize: afterResize?.before, afterSplit: afterSplit?.before, status: held.status, splitDone });
+    await ctx.shot(maint, 'select-after-split-light');
+    await maint.eval(() => { window.__e2eSplitLeaf?.detach(); window.__e2eSplitLeaf = null; const split = window.app.workspace.leftSplit; if (split.collapsed) split.expand(); return true; }); await sleep(300);
+    await press(maint, 'Escape'); await sleep(150);
     const fromPara = await maint.eval(pointAt, NOTE, '开头的一段话');
     await click(maint, fromPara); await sleep(200);
     const toCallout = await maint.eval(pointAt, NOTE, '标注里的第一行', '.callout');
@@ -279,6 +315,26 @@ export default {
     await open(maint, NOTE, 'source', false); await sleep(900);
     const lines = await maint.eval(() => [...document.querySelectorAll('.orbit-comment-structure-line')].slice(0, 3).map(line => ({ shadow: getComputedStyle(line).boxShadow, text: line.textContent.slice(0, 8) })));
     ctx.check('a saved structure comment draws its bar outside the text, never as an inset over the first characters', lines.length === 0 || lines.every(line => !/inset/.test(line.shadow)), lines);
+    const lostThread = await maint.eval(async (path, front) => {
+      const vault = window.app.vault, file = vault.getAbstractFileByPath(path), api = window.app.plugins.plugins['orbit-comments'].api, identity = window.app.plugins.plugins['orbit-identity'].api;
+      await identity.comments.refresh({ scan: true });
+      const raw = await vault.read(file), doc = identity.comments.document(path), from = raw.indexOf('将被删除的一段话。');
+      const anchor = await api.capture({ path, expectedHash: doc.documentHash, from, to: from + '将被删除的一段话。'.length });
+      const { id } = await api.add({ topicKind: 'document', anchor, text: '这段会被删掉。', expectedSourceHash: anchor.documentHash, expectedTopicHeads: [] });
+      await vault.delete(file);
+      await new Promise(resolve => setTimeout(resolve, 600));
+      await identity.comments.refresh({ scan: true });
+      window.app.workspace.detachLeavesOfType('orbit-comments-sidebar');
+      try {
+        const result = await api.openThread({ topicId: id, path });
+        await new Promise(resolve => setTimeout(resolve, 900));
+        const card = document.querySelector('.orbit-comments-card.is-active[data-topic-id="' + id + '"]');
+        const popover = [...document.querySelectorAll('.orbit-comments-popover')].find(el => el.getClientRects().length);
+        return { result, card: Boolean(card), chip: card?.querySelector('[data-state]')?.dataset.state || '', popover: Boolean(popover), said: popover?.querySelector('.orbit-comments-popover-gone')?.textContent || '', quote: popover?.querySelector('.orbit-comments-popover-quote')?.textContent.slice(0, 20) || '' };
+      } catch (error) { return { error: String(error?.message || error) }; }
+    }, LOST, FRONT);
+    ctx.check('a thread whose note was deleted still opens through openThread: status detached, the thread shows with its passage and says that the note no longer exists', lostThread?.result?.ok === true && lostThread.result.status === 'detached' && lostThread.popover && /已不存在/.test(lostThread.said) && /将被删除/.test(lostThread.quote), lostThread);
+    await ctx.shot(maint, 'select-detached-thread-light');
     const errors = await ctx.consoleErrors(maint, /orbit-comments|structure|comment/i);
     ctx.check('no console error from comments', errors.length === 0, errors.slice(0, 3));
   },

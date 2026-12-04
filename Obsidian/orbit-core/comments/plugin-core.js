@@ -328,6 +328,11 @@ class CommentsCorePlugin extends Plugin {
     const status = whole || (attached && location.exact) ? "attached" : attached ? "moved" : "detached";
     const target = whole ? { path, flash: false } : attached ? { path, from: location.from, to: location.to, quote: location.quote, line: location.line, flash: false }
       : { path, line: Number.isInteger(location.lastLine) ? location.lastLine : undefined, quote: anchor.quote, flash: true };
+    if (!attached && !this.app.vault.getAbstractFileByPath?.(path)) {
+      if (sidebar) { const view = await this.showSidebar({ path, topicId, focus: false }); view?.revealThread?.(topicId, { commentId }); }
+      this.showThread(topicId, { commentId });
+      return sidebar ? { ok: true, status: "detached", topicId, path } : { ok: true, status: "detached" };
+    }
     await this.openAt(target, leaf);
     await this.focusThread(topicId, { path, commentId, flash: attached, sidebar });
     return sidebar ? { ok: true, status, topicId, path } : { ok: true, status };
