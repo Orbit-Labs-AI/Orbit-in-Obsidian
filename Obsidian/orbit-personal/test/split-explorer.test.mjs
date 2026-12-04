@@ -76,7 +76,8 @@ const SplitExplorerPlugin = require("../plugins/orbit-split-explorer/src/plugin.
 const { AGENT, HUMAN, BULK_CONCURRENCY, runBounded } = require("../../orbit-core/split-explorer/constants.js");
 const { ORDER: PERSONAL_PROPERTY_ORDER } = require("../plugins/orbit-personal/src/properties.js");
 const { CORE_PROPERTY_ORDER, Classifier, placeProperty } = require("../../orbit-core/split-explorer/classifier.js");
-const { setKindTags } = require("../plugins/orbit-split-explorer/src/personal-suite.js");
+const { setKindTags, STORE_ROOT, STORE_MARKER, HISTORY_PLACE } = require("../plugins/orbit-split-explorer/src/personal-suite.js");
+const { place } = require("../core/store-layout.js");
 const { relinkMoved } = require("../../orbit-core/split-explorer/disk-move.js");
 const { registerCapabilities } = require("../../orbit-core/runtime/capabilities.js");
 const { T, setLanguage } = require("../plugins/orbit-split-explorer/src/personal-strings.js");
@@ -568,5 +569,218 @@ describe("Orbit Split Explorer incremental cache & unified pane chrome (PERF-09,
       globalThis.document = prevDocument;
       globalThis.window = prevWindow;
     }
+  });
+});
+
+describe("Orbit Split Explorer MED-3 review alignment & Personal folder/lifecycle menus", () => {
+  it("uses core/store-layout, filters archived reviews in API and fallback paths, handles boolean ready(), and relabels show-review live", async () => {
+    assert.equal(STORE_ROOT, place("root"));
+    assert.equal(STORE_MARKER, place("marker"));
+    assert.equal(HISTORY_PLACE, place("explorer").slice(place("root").length + 1));
+
+    const activePending = new MockTFile("Projects/Active.md");
+    const activeRevised = new MockTFile("Projects/Revised.md");
+    const approvedNote = new MockTFile("Projects/Done.md");
+    const archivedNote = new MockTFile("Archive/Old.md");
+    const ignoredNote = new MockTFile("Projects/Ignored.md");
+    const customArchived = new MockTFile("VaultArchive/Hidden.md");
+    const allFiles = [activePending, activeRevised, approvedNote, archivedNote, ignoredNote, customArchived];
+    const byPath = new Map(allFiles.map(f => [f.path, f]));
+    const fmMap = new Map([
+      [activePending, { status: "review", orbit_review: "pending" }],
+      [activeRevised, { status: "review", orbit_review: "revised" }],
+      [approvedNote, { status: "active", orbit_review: "approved" }],
+      [archivedNote, { status: "review", orbit_review: "pending" }],
+      [ignoredNote, { status: "review", orbit_review: "pending" }],
+      [customArchived, { status: "review", orbit_review: "pending" }],
+    ]);
+
+    let storeReady = true;
+    let settleCalls = 0;
+    let transitions = [];
+    let rev = 1;
+    let lang = "zh-CN";
+    const wsListeners = new Map();
+    const localizedCmds = [];
+
+    const app = {
+      plugins: {
+        plugins: {
+          "orbit-personal": {
+            settings: { get language() { return lang; } },
+            api: {
+              ready: () => storeReady,
+              settle: async () => { settleCalls++; storeReady = true; },
+              reviews: {
+                version: 1,
+                revision: () => rev,
+                list: () => [
+                  { path: activePending.path, state: "pending", waiting: true },
+                  { path: activeRevised.path, state: "revised", waiting: true },
+                  { path: approvedNote.path, state: "approved", waiting: false },
+                  { path: archivedNote.path, state: "pending", waiting: true },
+                  { path: ignoredNote.path, state: "pending", waiting: true },
+                  { path: customArchived.path, state: "pending", waiting: true },
+                ],
+                transition: async (p, to) => { transitions.push([p, to]); },
+              },
+            },
+          },
+        },
+      },
+      vault: {
+        getRoot: () => new MockTFolder(""),
+        getMarkdownFiles: () => allFiles,
+        getAbstractFileByPath: p => byPath.get(p) || null,
+        on: () => ({}),
+      },
+      metadataCache: {
+        getFileCache: f => ({ frontmatter: fmMap.get(f) }),
+        isUserIgnored: p => p === ignoredNote.path,
+      },
+      workspace: {
+        on: (n, fn) => { (wsListeners.get(n) ?? wsListeners.set(n, []).get(n)).push(fn); return { n, fn }; },
+        trigger: (n, ...args) => { for (const fn of wsListeners.get(n) || []) fn(...args); },
+        onLayoutReady() {},
+        getLeavesOfType: () => [],
+      },
+    };
+
+    const plugin = new SplitExplorerPlugin(app, { id: "orbit-split-explorer", version: "0.0.9" });
+    Object.assign(plugin, {
+      settings: { layout: "panes", switcher: "", newestFirst: false, language: "auto" },
+      classifier: { generation: 0 },
+      paneTops: () => new Set(["Projects", "Archive", "VaultArchive"]),
+      archivePath: () => "VaultArchive",
+      explorerViews: () => [],
+      paneLeaves: () => [],
+      paintTopSwitch() {},
+      redrawSettings() {},
+      refresh() {},
+      registerEvent() {},
+    });
+
+    const apiPages = plugin.suite.reviewPages("upper").map(x => `${x.file.path}:${x.state}`);
+    assert.deepEqual(apiPages, ["Projects/Active.md:pending", "Projects/Revised.md:revised"]);
+
+    storeReady = false;
+    const fallbackPages = plugin.suite.reviewPages("upper").map(x => `${x.file.path}:${x.state}`);
+    assert.deepEqual(fallbackPages, ["Projects/Active.md:pending", "Projects/Revised.md:revised"]);
+
+    await plugin.reviewStep(activePending, "approved");
+    assert.equal(settleCalls, 1);
+    assert.deepEqual(transitions, [["Projects/Active.md", "approved"]]);
+
+    await plugin.reviewStep(activeRevised, "changes-requested");
+    assert.equal(settleCalls, 1);
+    assert.deepEqual(transitions[1], ["Projects/Revised.md", "changes-requested"]);
+
+    plugin.addCommand = cmd => { localizedCmds.push(cmd); return cmd; };
+    plugin.suite.registerCommands();
+    plugin.suite.attachEvents();
+    assert.equal(localizedCmds.length, 1);
+    assert.equal(localizedCmds[0].id, "show-review");
+    setLanguage("zh-CN");
+    plugin.relabelCommands();
+    assert.equal(localizedCmds[0].name, "显示待我审阅的页面");
+
+    lang = "en";
+    app.workspace.trigger("orbit-language:changed");
+    assert.equal(localizedCmds[0].name, "Show the pages waiting for my review");
+
+    let painted = 0;
+    const view = {};
+    plugin.explorerViews = () => [view];
+    plugin.rows.set(view, {});
+    plugin.paintRow = () => { painted++; };
+    app.workspace.trigger("orbit-reviews:changed");
+    app.workspace.trigger("orbit-personal:changed");
+    assert.equal(painted, 2);
+  });
+
+  it("adds orbit-projects bind/edit/open menus on folders and orbit-personal safe-archive menu on single and multi-select", async () => {
+    const bindCalls = [];
+    const openCalls = [];
+    const lifecycleCalls = [];
+    const bound = { id: "proj-1", folder: "Projects/App", repo: "orbit/app" };
+
+    const app = {
+      plugins: {
+        plugins: {
+          "orbit-projects": {
+            api: {
+              projectOf: p => (p === "Projects/App" ? bound : null),
+              openBindModal: arg => bindCalls.push(arg),
+              open: arg => openCalls.push(arg),
+            },
+          },
+          "orbit-personal": {
+            api: {
+              lifecycle: {
+                apply: async req => { lifecycleCalls.push(req); return { ok: true }; },
+              },
+            },
+          },
+        },
+      },
+      vault: { getRoot: () => new MockTFolder("") },
+      metadataCache: { getFileCache: () => null, isUserIgnored: () => false },
+      workspace: { onLayoutReady() {}, getLeavesOfType: () => [], trigger() {} },
+    };
+
+    const plugin = new SplitExplorerPlugin(app, { id: "orbit-split-explorer", version: "0.0.9" });
+    plugin.archivePath = () => "";
+    setLanguage("en");
+
+    const collectMenu = () => {
+      const items = [];
+      const menu = {
+        addItem(fn) {
+          const item = {
+            setSection(s) { this.section = s; return this; },
+            setTitle(t) { this.title = t; return this; },
+            setIcon(ic) { this.icon = ic; return this; },
+            onClick(cb) { this.cb = cb; return this; },
+          };
+          fn(item);
+          items.push(item);
+        },
+      };
+      return { menu, items };
+    };
+
+    const unboundDir = new MockTFolder("Projects/Fresh");
+    const m1 = collectMenu();
+    plugin.suite.addSingleItemMenus(m1.menu, unboundDir);
+    assert.deepEqual(m1.items.map(i => i.title), ["Bind GitHub repository…", "Archive safely…"]);
+    m1.items[0].cb();
+    assert.deepEqual(bindCalls, [{ folder: "Projects/Fresh" }]);
+
+    const boundDir = new MockTFolder("Projects/App");
+    const m2 = collectMenu();
+    plugin.suite.addSingleItemMenus(m2.menu, boundDir);
+    assert.deepEqual(m2.items.map(i => i.title), ["Edit repository binding…", "Open project workspace", "Archive safely…"]);
+    m2.items[0].cb();
+    m2.items[1].cb();
+    await m2.items[2].cb();
+    assert.deepEqual(bindCalls[1], { folder: "Projects/App", existing: bound });
+    assert.deepEqual(openCalls, [{ project: "proj-1", repo: "orbit/app" }]);
+    assert.deepEqual(lifecycleCalls, [{ action: "archive", paths: ["Projects/App"] }]);
+
+    const storeDir = new MockTFolder(STORE_ROOT);
+    const m3 = collectMenu();
+    plugin.suite.addSingleItemMenus(m3.menu, storeDir);
+    assert.equal(m3.items.length, 0);
+
+    const m4 = collectMenu();
+    plugin.suite.addLifecycleMenu(m4.menu, [
+      new MockTFile("Notes/One.md"),
+      new MockTFile("Orbit/store.json"),
+      new MockTFile("Archive/Old.md"),
+      new MockTFile("Notes/Two.md"),
+    ]);
+    assert.deepEqual(m4.items.map(i => i.title), ["Archive safely…"]);
+    await m4.items[0].cb();
+    assert.deepEqual(lifecycleCalls[1], { action: "archive", paths: ["Notes/One.md", "Notes/Two.md"] });
   });
 });

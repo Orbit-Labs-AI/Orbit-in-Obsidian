@@ -1,10 +1,11 @@
 "use strict";
-const { Plugin, Notice, MarkdownView, TFile, TFolder } = require("obsidian");
-const fs = require("fs");
-const nodePath = require("path");
+const obs = require("obsidian");
+const { Plugin, PluginSettingTab, Setting, Notice, MarkdownView, TFile, TFolder, debounce } = obs;
+const fs = require("fs"), path = require("path");
 const { t, configureI18n, registerCatalogs } = require("../../../../orbit-core/runtime/i18n");
 const { releaseKitStyles } = require("../../../../orbit-core/ui/kit-styles");
-const { PAPER, DEFAULT_SETTINGS, PLUGIN_KEYS, clamp, computeGeometry, parsePageRange } = require("./model");
+const { closeOverlays } = require("../../../../orbit-core/ui/floating");
+const P = require("./print-document");
 
 registerCatalogs([
   require("../../../../orbit-core/locales/personal/common"),
@@ -12,197 +13,154 @@ registerCatalogs([
   require("../../../../orbit-core/locales/personal/pdf"),
 ]);
 
-const sanitizeFileName = (basename) => String(basename).replace(/[\\/:*?"<>|]/g, " ").trim() || "export";
-const sanitizeFolder = (folder) => {
-  const directory = nodePath.normalize(String(folder ?? ""));
-  if (!nodePath.isAbsolute(directory)) throw new Error("The folder dialog is not available.");
-  return directory;
+const cleanName = s => `${s}`.replace(/[\\/:*?"<>|]/g, " ").trim() || "export";
+const titleOf = (fsList, title) => title || (fsList.length === 1 ? fsList[0].basename : t("{n} notes", { n: fsList.length }));
+const resolveLang = app => {
+  for (const id of ["orbit-personal", "orbit-identity"]) { const v = app?.plugins?.plugins?.[id]?.settings?.language; if (typeof v === "string" && v && v !== "auto") return v; }
+  try { const v = globalThis.window?.localStorage?.getItem?.("language"); if (v) return v; } catch {}
+  return (obs.moment || globalThis.moment)?.locale?.() || "zh-CN";
 };
 
-const printDocument = () => require("./print-document");
-const exportDialog = () => require("./dialog");
+class PdfSettingsTab extends PluginSettingTab {
+  constructor(app, plugin) { super(app, plugin); this.plugin = plugin; }
+  display() {
+    const p = this.plugin, el = this.containerEl, sv = debounce(() => { void p.saveSettings(); }, 400, true);
+    el.empty(); el.addClass("op-set");
+    new Setting(el).setName(t("Replace Obsidian's own export"))
+      .setDesc(t("Export to PDF in a note's menu, in the File menu and in the command list opens Orbit PDF. When off, those open Obsidian's export and Orbit PDF has a menu entry of its own."))
+      .addToggle(c => c.setValue(p.settings.replaceBuiltin).onChange(v => { p.settings.replaceBuiltin = v; sv(); }));
+    const css = new Setting(el).setName(t("Extra CSS for the PDF")).setDesc(t("Added after all other styles. It applies to exported files only, never to the app."));
+    css.settingEl.addClass("op-css");
+    css.addTextArea(a => { a.inputEl.rows = 6; a.inputEl.spellcheck = false; a.setValue(p.settings.customCss).onChange(v => { p.settings.customCss = v; sv(); }); });
+    el.createEl("p", { cls: "op-snote", text: t("Paper, content, header, footer and fonts are chosen in the export dialog. The dialog remembers what you used last.") });
+  }
+}
 
 module.exports = class OrbitPdfPlugin extends Plugin {
   async onload() {
-    configureI18n(() => this.app.plugins?.plugins?.["orbit-personal"]?.settings?.language || "zh-CN");
-    Object.defineProperty(this, "internals", {
-      enumerable: false,
-      get: () => {
-        const { sheetCss, rewriteCssText } = require("./stylesheets");
-        return { PrintDocument: printDocument().PrintDocument, computeGeometry, parsePageRange, sheetCss, rewriteCssText, cjkFallbackFonts: require("./fonts").cjkFallbackFonts };
-      },
-    });
-    this.cssCache = new Map();
-    this.dialogs = new Set();
-    this.register(() => { for (const dialog of [...this.dialogs]) dialog.close(); });
+    configureI18n(() => resolveLang(this.app));
+    Object.defineProperty(this, "internals", { enumerable: false, get: () => P });
+    Object.assign(this, { cssCache: new Map(), cssVersion: 0, dialogs: new Set(), localized: [] });
+    this.register(() => { for (const d of [...this.dialogs]) d.close(); });
     await this.loadSettings();
-    const { PdfSettingsTab } = require("./settings-tab");
-    this.addSettingTab(new PdfSettingsTab(this.app, this));
+    this.addSettingTab(this.settingTab = new PdfSettingsTab(this.app, this));
     this.patchBuiltinExport();
-
-    this.addCommand({
-      id: "export", name: t("Export the current note to PDF"),
-      checkCallback: checking => { const file = this.currentNote(); if (!file) return false; if (!checking) this.openDialog([file]); return true; },
-    });
-    this.addCommand({
-      id: "quick-export", name: t("Export the current note to PDF with the last options"),
-      checkCallback: checking => { const file = this.currentNote(); if (!file) return false; if (!checking) void this.quickExport(file); return true; },
-    });
-
-    const entry = (menu, title, run) => menu.addItem(item => item.setSection("action").setTitle(title).setIcon("lucide-file-down").onClick(run));
-    this.registerEvent(this.app.workspace.on("file-menu", (menu, file, source, leaf) => {
-      if (file instanceof TFolder) { entry(menu, t("Export the folder to PDF…"), () => this.openDialog(this.notesIn(file), file.isRoot() ? this.app.vault.getName() : file.name)); return; }
-      if (!(file instanceof TFile) || file.extension !== "md") return;
-      const inNoteMenu = Boolean(leaf) && leaf.view instanceof MarkdownView && (source === "more-options" || source === "tab-header" || source === "sidebar-context-menu");
-      if (inNoteMenu && this.builtinPatched && this.settings.replaceBuiltin && this.personalEnabled()) return;
-      entry(menu, inNoteMenu ? t("Export to PDF with Orbit…") : t("Export to PDF…"), () => this.openDialog([file]));
+    this.ribbonEl = this.addRibbonIcon?.("lucide-file-down", t("Export to PDF"), () => {
+      const f = this.currentNote(); if (f) this.openDialog([f]); else new Notice(t("There are no notes to export."));
+    }) || null;
+    for (const [id, key, run] of [["export", "Export the current note to PDF", f => this.openDialog([f])], ["quick-export", "Export the current note to PDF with the last options", f => { void this.quickExport(f); }]]) {
+      const lbl = t(key), a = this.addCommand({ id, name: lbl, checkCallback: ch => { const f = this.currentNote(); return Boolean(f) && (ch || run(f), true); } });
+      if (a && typeof a.name === "string" && a.name.endsWith(lbl)) this.localized.push([a, a.name.slice(0, a.name.length - lbl.length), key]);
+    }
+    const ws = this.app.workspace, add = (m, title, run) => m.addItem(i => i.setSection("action").setTitle(title).setIcon("lucide-file-down").onClick(run));
+    this.registerEvent(ws.on("css-change", () => { this.cssCache.clear(); this.cssVersion++; }));
+    this.registerEvent(ws.on("orbit-language:changed", () => this.relabel()));
+    this.registerEvent(ws.on("file-menu", (m, f, src, leaf) => {
+      if (f instanceof TFolder) return add(m, t("Export the folder to PDF…"), () => this.openDialog(this.notesIn(f), f.isRoot() ? this.app.vault.getName() : f.name));
+      if (!(f instanceof TFile) || f.extension !== "md") return;
+      const inNote = leaf?.view instanceof MarkdownView && ["more-options", "tab-header", "sidebar-context-menu"].includes(src);
+      if (!(inNote && this.builtinPatched && this.settings.replaceBuiltin)) add(m, inNote ? t("Export to PDF with Orbit…") : t("Export to PDF…"), () => this.openDialog([f]));
     }));
-    this.registerEvent(this.app.workspace.on("files-menu", (menu, files) => {
-      const notes = new Set();
-      for (const file of files) {
-        if (file instanceof TFile && file.extension === "md") notes.add(file);
-        else if (file instanceof TFolder) for (const note of this.notesIn(file)) notes.add(note);
-      }
-      if (notes.size) entry(menu, t("Export {n} notes to PDF…", { n: notes.size }), () => this.openDialog([...notes]));
+    this.registerEvent(ws.on("files-menu", (m, list) => {
+      const ns = new Set();
+      for (const f of list) if (f instanceof TFile && f.extension === "md") ns.add(f); else if (f instanceof TFolder) for (const n of this.notesIn(f)) ns.add(n);
+      if (ns.size) add(m, t("Export {n} notes to PDF…", { n: ns.size }), () => this.openDialog([...ns]));
     }));
   }
 
-  personalEnabled() { return Boolean(this.app.plugins?.plugins?.["orbit-personal"]); }
+  relabel() {
+    for (const [c, pfx, key] of this.localized || []) c.name = `${pfx}${t(key)}`;
+    if (this.ribbonEl) { const tip = t("Export to PDF"); this.ribbonEl.setAttribute?.("aria-label", tip); obs.setTooltip?.(this.ribbonEl, tip); }
+    if (this.settingTab && (this.settingTab.containerEl?.isConnected || this.app?.setting?.activeTab === this.settingTab)) this.settingTab.display();
+  }
 
   patchBuiltinExport() {
-    const proto = MarkdownView.prototype, original = proto.printToPdf, plugin = this;
-    this.builtinPatched = false;
-    if (typeof original !== "function") return;
-    const replacement = function () {
-      if (plugin.settings.replaceBuiltin && this.file && plugin.personalEnabled()) { plugin.openDialog([this.file]); return undefined; }
-      return original.apply(this, arguments);
-    };
-    proto.printToPdf = replacement;
-    this.builtinPatched = true;
-    this.register(() => { if (proto.printToPdf === replacement) proto.printToPdf = original; });
+    const pr = MarkdownView.prototype, orig = pr.printToPdf, p = this;
+    if (!(this.builtinPatched = typeof orig === "function")) return;
+    const rep = function () { return p.settings.replaceBuiltin && this.file ? (p.openDialog([this.file]), undefined) : orig.apply(this, arguments); };
+    pr.printToPdf = rep;
+    this.register(() => { if (pr.printToPdf === rep) pr.printToPdf = orig; });
   }
 
-  currentNote() {
-    const view = this.app.workspace.getActiveViewOfType(MarkdownView);
-    return view?.file || null;
-  }
+  currentNote() { return this.app.workspace.getActiveViewOfType(MarkdownView)?.file || null; }
 
   notesIn(folder) {
-    const notes = [];
-    const walk = item => {
-      if (item instanceof TFile) { if (item.extension === "md") notes.push(item); }
-      else if (item instanceof TFolder) for (const child of item.children) walk(child);
-    };
+    const out = [], walk = x => { if (x instanceof TFile) { if (x.extension === "md") out.push(x); } else if (x instanceof TFolder) for (const c of x.children) walk(c); };
     walk(folder);
-    return notes.sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true }));
+    return out.sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true }));
   }
 
   openDialog(files, title) {
-    if (!files?.length) { new Notice(t("There are no notes to export.")); return; }
-    if (!this.personalEnabled()) { new Notice(t("Turn on Orbit in Obsidian Personal to use Orbit PDF.")); return; }
-    new (exportDialog().ExportDialog)(this, files, title || (files.length === 1 ? files[0].basename : t("{n} notes", { n: files.length }))).open();
+    if (!files?.length) return new Notice(t("There are no notes to export."));
+    new (require("./dialog").ExportDialog)(this, files, titleOf(files, title)).open();
   }
 
   async exportFile(input, target, overrides, title) {
-    const files = (Array.isArray(input) ? input : [input])
-      .map(item => (typeof item === "string" ? this.app.vault.getAbstractFileByPath(item) : item))
-      .filter(item => item instanceof TFile && item.extension === "md");
+    const files = (Array.isArray(input) ? input : [input]).map(x => (typeof x === "string" ? this.app.vault.getAbstractFileByPath(x) : x)).filter(x => x instanceof TFile && x.extension === "md");
     if (!files.length) throw new Error("There are no notes to export.");
-    const settings = Object.assign({}, this.settings, overrides || {});
-    const job = new (printDocument().PrintDocument)(this, files, title || (files.length === 1 ? files[0].basename : t("{n} notes", { n: files.length })));
-    try {
-      await job.build(settings);
-      await job.apply(settings);
-      return { path: target, size: await job.print(target, settings, false) };
-    } finally {
-      job.destroy();
-    }
+    const s = { ...this.settings, ...overrides }, job = new P.PrintDocument(this, files, titleOf(files, title));
+    try { await job.build(s); await job.apply(s); return { path: target, size: await job.print(target, s, false) }; }
+    finally { job.destroy(); }
   }
 
   async quickExport(file) {
     try {
-      const target = await this.pickSavePath(file.basename);
-      if (!target) return;
-      await this.exportFile(file, target);
-      await this.rememberSettings(null, nodePath.dirname(target));
-      new Notice(t("PDF saved: {path}", { path: target }));
-      if (this.settings.openAfterExport) this.openPath(target);
-    } catch (error) {
-      console.error("Orbit PDF", error);
-      new Notice(t("The PDF could not be made: {error}", { error: error?.message ? t(error.message) : String(error) }));
-    }
+      const dst = await this.pickSavePath(file.basename); if (!dst) return;
+      await this.exportFile(file, dst); await this.rememberSettings(null, path.dirname(dst));
+      new Notice(t("PDF saved: {path}", { path: dst }));
+      if (this.settings.openAfterExport) this.openPath(dst);
+    } catch (e) { console.error("Orbit PDF", e); new Notice(t("The PDF could not be made: {error}", { error: e?.message ? t(e.message) : `${e}` })); }
   }
 
-  async exportSeparately(files, settings, folder, onProgress) {
-    const used = new Set(), directory = sanitizeFolder(folder);
-    let count = 0;
+  async exportSeparately(files, s, folder, onProg) {
+    const dir = path.normalize(`${folder ?? ""}`);
+    if (!path.isAbsolute(dir)) throw new Error("The folder dialog is not available.");
+    const used = new Set(); let count = 0;
     for (let i = 0; i < files.length; i++) {
-      const file = files[i];
-      onProgress?.(i + 1, files.length);
-      const base = sanitizeFileName(file.basename);
-      let name = base;
-      for (let n = 2; used.has(name.toLowerCase()); n++) name = `${base} ${n}`;
-      used.add(name.toLowerCase());
-      await this.exportFile(file, nodePath.join(directory, `${name}.pdf`), settings);
-      count++;
+      onProg?.(i + 1, files.length);
+      const base = cleanName(files[i].basename); let nm = base;
+      for (let n = 2; used.has(nm.toLowerCase()); n++) nm = `${base} ${n}`;
+      used.add(nm.toLowerCase());
+      await this.exportFile(files[i], path.join(dir, `${nm}.pdf`), s); count++;
     }
     return count;
   }
 
-  remote() { return require("electron").remote || null; }
-
-  async pickSavePath(basename) {
-    const remote = this.remote();
-    if (!remote) throw new Error("The save dialog is not available.");
-    const name = sanitizeFileName(basename);
-    const dir = this.settings.lastDir && fs.existsSync(this.settings.lastDir) ? this.settings.lastDir : "";
-    const result = await remote.dialog.showSaveDialog(remote.getCurrentWindow(), {
-      defaultPath: dir ? nodePath.join(dir, `${name}.pdf`) : `${name}.pdf`,
-      filters: [{ name: "PDF", extensions: ["pdf"] }],
-      properties: ["showOverwriteConfirmation", "createDirectory"],
-    });
-    if (result.canceled || !result.filePath) return null;
-    return /\.pdf$/i.test(result.filePath) ? result.filePath : `${result.filePath}.pdf`;
-  }
-
-  async pickFolder() {
-    const remote = this.remote();
-    if (!remote) throw new Error("The folder dialog is not available.");
+  async pick(isSave, base) {
+    const r = require("electron").remote || null;
+    if (!r) throw new Error(isSave ? "The save dialog is not available." : "The folder dialog is not available.");
     const dir = this.settings.lastDir && fs.existsSync(this.settings.lastDir) ? this.settings.lastDir : undefined;
-    const result = await remote.dialog.showOpenDialog(remote.getCurrentWindow(), { defaultPath: dir, properties: ["openDirectory", "createDirectory"] });
-    return result.canceled || !result.filePaths?.length ? null : result.filePaths[0];
+    if (isSave) {
+      const nm = `${cleanName(base)}.pdf`, res = await r.dialog.showSaveDialog(r.getCurrentWindow(), { defaultPath: dir ? path.join(dir, nm) : nm, filters: [{ name: "PDF", extensions: ["pdf"] }], properties: ["showOverwriteConfirmation", "createDirectory"] });
+      return res.canceled || !res.filePath ? null : (/\.pdf$/i.test(res.filePath) ? res.filePath : `${res.filePath}.pdf`);
+    }
+    const res = await r.dialog.showOpenDialog(r.getCurrentWindow(), { defaultPath: dir, properties: ["openDirectory", "createDirectory"] });
+    return res.canceled || !res.filePaths?.length ? null : res.filePaths[0];
   }
+  pickSavePath(base) { return this.pick(true, base); }
+  pickFolder() { return this.pick(false); }
+  openPath(dst) { try { require("electron").shell.openPath(dst); } catch (e) { console.error("Orbit PDF", e); } }
 
-  openPath(target) {
-    try { require("electron").shell.openPath(target); } catch (error) { console.error("Orbit PDF", error); }
-  }
-
-  async rememberSettings(settings, dir) {
-    if (settings) for (const key of Object.keys(DEFAULT_SETTINGS)) if (!PLUGIN_KEYS.includes(key) && settings[key] !== undefined) this.settings[key] = settings[key];
+  async rememberSettings(s, dir) {
+    if (s) for (const k in P.DEFAULT_SETTINGS) if (!P.PLUGIN_KEYS.includes(k) && s[k] !== undefined) this.settings[k] = s[k];
     if (dir) this.settings.lastDir = dir;
     await this.saveSettings();
   }
 
   async loadSettings() {
-    const stored = await this.loadData();
-    this.settings = Object.assign({}, DEFAULT_SETTINGS, stored || {});
-    for (const key of Object.keys(this.settings)) if (!(key in DEFAULT_SETTINGS)) delete this.settings[key];
-    if (stored) return;
+    const st = await this.loadData(), s = this.settings = { ...P.DEFAULT_SETTINGS, ...st };
+    for (const k in s) if (!(k in P.DEFAULT_SETTINGS)) delete s[k];
+    if (st) return;
     try {
-      const builtin = this.app.vault.getConfig("pdfExportSettings");
-      if (!builtin || typeof builtin !== "object") return;
-      if (PAPER[builtin.pageSize]) this.settings.pageSize = builtin.pageSize;
-      if (typeof builtin.landscape === "boolean") this.settings.landscape = builtin.landscape;
-      if (typeof builtin.includeName === "boolean") this.settings.includeTitle = builtin.includeName;
-      if (Number.isFinite(builtin.downscalePercent)) this.settings.scale = clamp(builtin.downscalePercent, 30, 200);
-      if (builtin.margin === "1") this.settings.margin = "none"; else if (builtin.margin === "2") this.settings.margin = "narrow";
+      const b = this.app.vault.getConfig("pdfExportSettings"); if (!b || typeof b !== "object") return;
+      if (P.PAPER[b.pageSize]) s.pageSize = b.pageSize;
+      if (typeof b.landscape === "boolean") s.landscape = b.landscape;
+      if (typeof b.includeName === "boolean") s.includeTitle = b.includeName;
+      if (Number.isFinite(b.downscalePercent)) s.scale = P.clamp(b.downscalePercent, 30, 200);
+      if (b.margin === "1" || b.margin === "2") s.margin = b.margin === "1" ? "none" : "narrow";
     } catch {}
   }
 
-  async saveSettings() { await this.saveData(this.settings); }
-
-  onunload() {
-    require("../../../../orbit-core/ui/floating").closeOverlays(this);
-    releaseKitStyles(this);
-  }
+  saveSettings() { return this.saveData(this.settings); }
+  onunload() { this.cssCache?.clear(); closeOverlays(this); releaseKitStyles(this); }
 };
