@@ -9,6 +9,7 @@ const { mayResend, mentionText } = require("../../orbit-collab-core/activity");
 const { configurePermissions } = require("../../orbit-collab-core/permissions");
 const { decisionState } = require("../../orbit-core/collab/decisions-tally");
 const { validLogin } = require("../../orbit-core/runtime/login");
+const { useSidebarTabs, revealSideView } = require("../../orbit-core/runtime/sidebar-tabs");
 const requestErrors = () => require("../../orbit-core/runtime/request-errors");
 const { inStore, place, placeOf, recordFile, followLayout } = require("../../orbit-collab-core/store-layout");
 const { teamConfigPath, rootNames } = require("../../orbit-collab-core/vault-paths");
@@ -280,10 +281,11 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       report: (step, provider, error) => this.logger?.warn("notify.provider-failed", { step, provider, error: error?.message || "Error" }) });
     this.registerView(VIEW, leaf => new ReminderView(leaf, this));
     this.registerView(BULLETIN, leaf => new BulletinView(leaf, this));
+    useSidebarTabs(this, { defaultTab: VIEW });
     require("../../orbit-collab-core/changes").registerChangesView(this);
     this.registerHoverLinkSource?.(VIEW, { display: t("Orbit notifications"), defaultMod: true });
     this.settingsTab = new NotifySettings(this.app, this); this.addSettingTab(this.settingsTab);
-    this.ribbon = this.addRibbonIcon("bell", RIBBON_TITLE, () => { void this.run(() => this.openInbox()); });
+    this.ribbon = this.addRibbonIcon("bell", RIBBON_TITLE, () => { void this.run(async () => revealSideView(this.app, await this.openInbox())); });
     this.labelRibbon();
     this.registerCommands();
     this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => {
