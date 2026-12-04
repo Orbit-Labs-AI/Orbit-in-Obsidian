@@ -1,6 +1,6 @@
 import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -49,7 +49,7 @@ describe("Notify's change log at start", () => {
     for (const cleanup of cleanups.reverse()) cleanup();
   });
 
-  it("pairs files moved while Obsidian was closed with work in proportion to the number of files", () => {
+  it("pairs files moved while Obsidian was closed with work in proportion to the number of files", async () => {
     const root = temporary(), folder = path.join(root, "log");
     mkdirSync(folder, { recursive: true });
     const before = {}, now = [];
@@ -59,11 +59,19 @@ describe("Notify's change log at start", () => {
     }
     writeFileSync(path.join(folder, "snapshot.json"), JSON.stringify({ at: 1, excluded: ["Orbit"], files: before }));
     const log = new ChangeLog({ app: vaultApp(root, now), folder, root, clock: () => 1_700_000_000_000 });
-    log.load();
+    await log.load();
     const { visits } = countVisits(() => log.reconcile());
     const changes = log.entries.flatMap(entry => entry.changes);
     assert.equal(changes.filter(change => change[0] === "R").length, MOVED_FILES);
     assert.ok(visits <= VISITS_PER_FILE_MAX * MOVED_FILES, `${visits} visits for ${MOVED_FILES} moved files`);
+    await log.dispose();
+    const saved = JSON.parse(readFileSync(path.join(folder, "snapshot.json"), "utf8"));
+    assert.equal(Object.keys(saved.files).length, MOVED_FILES);
+  });
+
+  it("uses only asynchronous filesystem I/O in change-log.js", () => {
+    const src = readFileSync(new URL("../plugins/orbit-notify/src/change-log.js", import.meta.url), "utf8");
+    assert.equal(/\b(?:readFileSync|writeFileSync|appendFileSync|statSync|mkdirSync|renameSync|unlinkSync|existsSync)\b/.test(src), false);
   });
 });
 

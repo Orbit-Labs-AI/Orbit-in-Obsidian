@@ -200,7 +200,7 @@ const tasksPanel = {
     for (const g of groups) this.fillLane(list.lanes.get(g.key), snap);
   },
   fillLane(e, snap) {
-    this.fillPage(e, e.cards, it => this.cardSignature(it, snap), (it, s) => { const c = u.el(e.body, "article", "ob-card orbit-ui-card"); this.bindItem(c); return this.fillCard(c, it, snap, s); }, (c, it, s) => this.fillCard(c, it, snap, s));
+    this.fillPage(e, e.cards, it => this.cardSignature(it, snap), (it, s) => { const c = u.el(e.body, "article", "ob-card orbit-ui-card"); this.bindItem(c); this.fillCard(c, it, snap, s); return c; }, (c, it, s) => this.fillCard(c, it, snap, s));
     if (!e.group.items.length) { if (!e.emptyEl?.isConnected) e.emptyEl = u.el(e.body, "div", "ob-drop-zone", "Drop here"); e.body.appendChild(e.emptyEl); }
     else if (e.emptyEl) { e.emptyEl.remove(); e.emptyEl = null; }
   },

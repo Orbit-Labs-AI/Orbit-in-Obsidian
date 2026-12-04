@@ -18,6 +18,10 @@ require.cache[MOCK_OBSIDIAN] = {
   loaded: true,
   exports: {
     Plugin: class Plugin { constructor(app, manifest) { this.app = app; this.manifest = manifest; } register() {} registerEvent() {} },
+    PluginSettingTab: class PluginSettingTab {},
+    Setting: class Setting {},
+    Component: class Component {},
+    TFile: class TFile {},
     ItemView: class ItemView {},
     Modal: class Modal {},
     Menu: class Menu { addItem() { return this; } showAtMouseEvent() {} },
@@ -41,6 +45,10 @@ const { whiteboardPanel } = require("../plugins/orbit-board/src/whiteboard-panel
 const { SCORE, buildStats, dayMetrics, Stats } = require("../plugins/orbit-notify/src/stats-data.js");
 const { createStatsBoard } = require("../plugins/orbit-notify/src/stats-view.js");
 const { ownModel } = require("../plugins/orbit-notify/src/stats-own.js");
+const { plainText, isTableSep, Lists } = require("../plugins/orbit-notify/src/todos.js");
+const { todoSection } = require("../plugins/orbit-notify/src/notify-sections.js");
+const { NotifyView } = require("../plugins/orbit-notify/src/view.js");
+const { detailPane } = require("../plugins/orbit-board/src/detail-pane.js");
 const { dayRange, addDays, scoreOf } = require("../../orbit-core/stats/stats.js");
 const { yieldTurn } = require("../../orbit-core/runtime/schedule.js");
 
@@ -413,5 +421,145 @@ describe("Orbit Notify Personal fixes (PERF-01, PERF-13)", () => {
 
     const turned = await yieldTurn();
     assert.equal(turned, undefined);
+  });
+});
+
+describe("Phase 2 Personal Board & Notify regressions", () => {
+  it("parses table separators linearly without catastrophic backtracking (BUG-279)", () => {
+    assert.equal(isTableSep("| --- | :--- | ---: |"), true);
+    assert.equal(isTableSep("| -- | --- |"), false);
+    const t0 = performance.now();
+    const out = plainText(`${"-".repeat(40000)}!`, 40);
+    assert.ok(performance.now() - t0 < 250);
+    assert.ok(out.length <= 40);
+  });
+
+  it("updates waiting review count when reviews change while workspace revision is unchanged (BUG-285)", async () => {
+    let rev = 1;
+    let list = [{ waiting: true }];
+    const fakeCollector = {
+      revision: 1,
+      start: async () => {},
+      settle: async () => {},
+      coverage: () => ({ from: "2026-11-01", wordsFrom: "2026-11-01", ready: true }),
+      totals: () => ({ notes: 1, words: 100 }),
+      readView: () => [],
+    };
+    const host = Object.assign(Object.create(Stats.prototype), {
+      startedLog: async () => ({ opened: async () => {} }),
+      changeStats: fakeCollector,
+      provider: () => ({ workspace: { revision: 5 }, list: () => [], reviews: { revision: () => rev, list: () => list } }),
+      current: () => true,
+      manifest: { version: "0.0.9" },
+      epoch: 1,
+    });
+    const first = await host.statsData({ days: 7 });
+    assert.equal(first.project.reviews.waiting, 1);
+    rev = 2;
+    list = [{ waiting: true }, { waiting: true }];
+    const second = await host.statsData({ days: 7 });
+    assert.equal(second.project.reviews.waiting, 2);
+  });
+
+  it("allows Archive and Private folders in Personal Notify while rejecting hidden/unsafe paths (BUG-291)", () => {
+    const OrbitNotifyPlugin = require("../plugins/orbit-notify/src/plugin.js");
+    const plugin = Object.assign(Object.create(OrbitNotifyPlugin.prototype), {
+      app: { metadataCache: { isUserIgnored: p => p.startsWith("Ignored/") } },
+    });
+    assert.equal(plugin.allowed("Archive/Old.md"), true);
+    assert.equal(plugin.allowed("Private/Diary.md"), true);
+    assert.equal(plugin.allowed("私有/笔记.md"), true);
+    assert.equal(plugin.allowed("Ignored/Secret.md"), false);
+    assert.equal(plugin.allowed(".obsidian/config.md"), false);
+    assert.equal(plugin.allowed("../outside.md"), false);
+  });
+
+  it("supports OC-38 ProvidedRows with 200-item cap, zero people keys, and provided section routing", () => {
+    const store = { get: () => undefined, has: () => false, stamp: () => 0, touch() {}, set() {}, setMany() {} };
+    const host = Object.assign(Object.create(Lists.prototype), { store: () => store, changed() {} });
+    const items = [
+      { id: "bad", section: "todo", title: "Bad", sender: "alice" },
+      ...Array.from({ length: 205 }, (_, i) => ({ id: `p-${i}`, section: "todo", title: `Item ${i}`, reason: "Check" })),
+    ];
+    const off = host.provide("custom-plugin", { list: () => items });
+    const rows = host.providedRows("todo");
+    assert.equal(rows.length, 200);
+    assert.equal(todoSection(rows[0]), "provided");
+    assert.equal(rows.some(r => r.rawId === "bad"), false);
+    off();
+    assert.equal(host.providedRows("todo").length, 0);
+  });
+
+  it("routes openTask through OrbitRouter and falls back to workspace.openSource when Board is disabled (OC-39)", async () => {
+    const OrbitNotifyPlugin = require("../plugins/orbit-notify/src/plugin.js");
+    const routed = [];
+    const openedSource = [];
+    const app = {
+      [Symbol.for("orbit.shared.v1")]: {
+        router: { open: async (route, payload) => { routed.push([route, payload.id]); return true; } },
+      },
+      plugins: { plugins: {} },
+    };
+    const notify = Object.assign(Object.create(OrbitNotifyPlugin.prototype), {
+      app,
+      provider: () => ({ get: () => ({ id: "t-1" }), workspace: { openSource: async id => { openedSource.push(id); return true; } } }),
+    });
+    assert.equal(await notify.openTask("t-1"), true);
+    assert.deepEqual(routed, [["board.openTask", "t-1"]]);
+    app[Symbol.for("orbit.shared.v1")] = {};
+    assert.equal(await notify.openTask("t-1"), true);
+    assert.deepEqual(openedSource, ["t-1"]);
+  });
+
+  it("refreshes Board Reviews when status: review is removed and clears review timers on close (BUG-284, BUG-299)", async () => {
+    const OrbitBoardPlugin = require("../plugins/orbit-board/src/plugin.js");
+    let changedCalls = 0;
+    const board = Object.assign(Object.create(OrbitBoardPlugin.prototype), {
+      active: true,
+      app: {},
+      reviewSignatures: new Map(),
+      changed(src) { if (src === "reviews") changedCalls++; },
+    });
+    board.seedReviewSignatures([{ path: "Notes/Spec.md", state: "pending", reviewed: "" }]);
+    board.reviewPageChanged("Notes/Spec.md", { status: "draft" });
+    await new Promise(r => setTimeout(r, 150));
+    assert.equal(changedCalls, 1);
+    let fired = false;
+    const view = Object.assign(Object.create(null), detailPane);
+    view.trackReviewTimer(() => { fired = true; }, 30);
+    view.cleanupReviews();
+    await new Promise(r => setTimeout(r, 50));
+    assert.equal(fired, false);
+  });
+
+  it("skips commentList when rendering NotifyView on the todo tab", async () => {
+    let commentCalls = 0;
+    const env = renderEnv();
+    const root = env.element("div", { parent: env.doc.body });
+    const plugin = {
+      tab: () => "todo",
+      ensureStore: async () => {},
+      snapshot: async () => ({ rows: [] }),
+      commentList: async () => { commentCalls++; return []; },
+      todoList: () => ({ open: [], archived: [] }),
+      noticeList: () => [],
+      todoRead: () => false,
+      failures: () => 0,
+      paneOpen: () => true,
+      updateCount() {},
+      delivery: { config: { enabled: false } },
+    };
+    const view = Object.assign(Object.create(NotifyView.prototype), {
+      app: { vault: { getAbstractFileByPath: () => null } },
+      contentEl: root,
+      plugin,
+      alive: true,
+      gen: 0,
+      shell: null,
+      viewError: "",
+      panes: new Map(),
+    });
+    await view.render();
+    assert.equal(commentCalls, 0);
   });
 });

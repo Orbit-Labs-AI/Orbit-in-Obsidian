@@ -16,7 +16,7 @@ const tCase = v => (v === "in-progress" ? "In progress" : v === "in-review" ? "I
 const fr = v => String(v ?? "").replace(/\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b|\b[0-9a-f]{40,64}\b/gi, t("Reference"));
 const plainTitle = r => (fr(r?.values?.title) || t("Untitled task")).replace(/!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (_m, a, b) => b || a).replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\*\*|__|~~|==|`/g, "").trim();
 const noteName = p => fr(String(p).split("/").at(-1).replace(/\.md$/i, ""));
-const docLinks = r => (r?.source?.personal ? [...(r.values.links || [])] : []);
+const docLinks = r => (holdsRel(r) ? [...(r.values.links || [])] : []);
 const srcMd = r => String(r?.source?.text || r?.values?.description || r?.values?.title || "").replace(/<!--\s*orbit-[\s\S]*?-->/g, "").replace(/\s+\^orbit-[\w-]+(?=\s|$)/g, "").trim();
 const same = (a, b) => a === b || (Boolean(a && b && typeof a === "object" && typeof b === "object") && JSON.stringify(a) === JSON.stringify(b));
 const qText = v => String(v || "").trim().toLocaleLowerCase();
@@ -29,7 +29,7 @@ function getRouter(app) {
   return (s.router = {
     register(r, h, o) { if (typeof r !== "string" || typeof h !== "function") return () => {}; const e = { handler: h, owner: o }; m.set(r, e); return () => { if (m.get(r) === e) m.delete(r); }; },
     has: r => m.has(r),
-    async open(r, p, o) { const e = m.get(r); if (!e) return false; await e.handler(p, o); return true; },
+    async open(r, p, o) { const e = m.get(r); return e ? (await e.handler(p, o), true) : false; },
   });
 }
 
@@ -95,28 +95,27 @@ const newer = (a, b) => (Date.parse(b.values?.createdAt || "") || 0) - (Date.par
 function compareTasks(by, upd, dir) {
   const col = by === "title" ? collator() : null, s = dir && NAT[by] && dir !== NAT[by] ? -1 : 1;
   return (a, b) => {
-    let o = 0;
-    if (by === "priority") { const pa = PRIORITIES.indexOf(a.values.priority), pb = PRIORITIES.indexOf(b.values.priority); o = Number(pa <= 0) - Number(pb <= 0) || s * (pb - pa); }
-    else if (by === "due") o = Number(!a.values.due) - Number(!b.values.due) || s * String(a.values.due || "").localeCompare(String(b.values.due || ""));
-    else if (by === "updated" && upd) o = s * (upd(b) - upd(a));
-    else if (by === "rank") o = rank(a) - rank(b);
-    else if (col) o = s * col.compare(fr(a.values.title), fr(b.values.title));
-    else if (by === "created") o = s * newer(a, b);
+    const va = a.values, vb = b.values;
+    const o = by === "priority" ? (Number(PRIORITIES.indexOf(va.priority) <= 0) - Number(PRIORITIES.indexOf(vb.priority) <= 0) || s * (PRIORITIES.indexOf(vb.priority) - PRIORITIES.indexOf(va.priority)))
+      : by === "due" ? (Number(!va.due) - Number(!vb.due) || s * String(va.due || "").localeCompare(String(vb.due || "")))
+      : by === "updated" && upd ? s * (upd(b) - upd(a))
+      : by === "rank" ? rank(a) - rank(b)
+      : col ? s * col.compare(fr(va.title), fr(vb.title))
+      : by === "created" ? s * newer(a, b) : 0;
     return o || newer(a, b) || a.id.localeCompare(b.id);
   };
 }
 
-const between = (a, b) => { const lo = a ? rank(a) : null, hi = b ? rank(b) : null, v = lo === null ? (hi === null ? 1024 : hi - 1024) : hi === null ? lo + 1024 : lo / 2 + hi / 2; if (!Number.isFinite(v) || (lo !== null && v <= lo) || (hi !== null && v >= hi)) throw new Error("Ranks full."); return v; };
-const nextRank = ts => between({ values: { rank: ts.reduce((v, r) => Math.max(v, rank(r)), 0) } }, null);
-const firstRank = ts => between(null, { values: { rank: ts.reduce((v, r) => Math.min(v, rank(r)), 0) } });
+const between = (a, b) => { const lo = a ? rank(a) : null, hi = b ? rank(b) : null, v = lo === null ? (hi === null ? 1024 : hi - 1024) : hi === null ? lo + 1024 : (lo + hi) / 2; if (!Number.isFinite(v) || (lo !== null && v <= lo) || (hi !== null && v >= hi)) throw new Error("Ranks full."); return v; };
+const nextRank = ts => between({ values: { rank: Math.max(0, ...ts.map(rank)) } }, null);
+const firstRank = ts => between(null, { values: { rank: Math.min(0, ...ts.map(rank)) } });
 const assertUnchanged = (base, cur, fs) => { const ch = fs.filter(f => !same(base[f], cur[f])); if (ch.length) throw new Error(t("Changed elsewhere: {fields}. Your inputs are kept. Review the latest values and explicitly reload before saving.", { fields: ch.map(f => t(tCase(f))).join(", ") })); };
 const errorText = e => { const s = e instanceof Error ? e.message : "The action could not be completed.", m = t(s, e instanceof Error && e.values && typeof e.values === "object" ? e.values : {}); return fr(m !== s || language() === "en" || /[㐀-鿿]/u.test(m) ? m : t("The action could not be completed.")); };
 const openSrc = async (p, r) => { if (!r?.source?.path) throw new Error("No source."); const a = p.provider(); if (!a) throw new Error(NO_API); return a.workspace.openSource(r.id); };
 
 function openMenu(p, es, ev, anc, view = null) {
   if (typeof Menu !== "function") return null;
-  const menu = new Menu();
-  let sep = true;
+  const menu = new Menu(); let sep = true;
   for (const e of es) {
     if (e === "separator") { if (!sep) menu.addSeparator(); sep = true; continue; }
     sep = false;
@@ -132,19 +131,18 @@ const relCk = ts => {
   const prep = graph.prepare(ts), { byId } = relIdx(ts);
   return (k, a, b) => {
     const r = prep.refusal(k, a, b);
-    if (r) return t(r);
-    if (k !== "related") return "";
+    if (r || k !== "related") return r ? t(r) : "";
     const ta = byId.get(a), tb = byId.get(b);
-    return graph.relatedOf(ta).includes(b) || graph.relatedOf(tb).includes(a) || [ta, tb].some(holdsRel) ? "" : t("Checkboxes of notes cannot hold related tasks.");
+    return graph.relatedOf(ta).includes(b) || graph.relatedOf(tb).includes(a) || holdsRel(ta) || holdsRel(tb) ? "" : t("Checkboxes of notes cannot hold related tasks.");
   };
 };
 const relationRefusal = (snap, k, a, b, ts = snap.tasks) => relCk(ts)(k, a, b);
-const pickerReasons = (ts, k, ends, row) => { const ck = relCk(ts); return x => { const [a, b] = ends(x), r = ck(k, a, b); return r ? { ...row(x), disabled: true, hint: r } : row(x); }; };
+const pickerReasons = (ts, k, ends, row) => { const ck = relCk(ts); return x => { const r = ck(k, ...ends(x)); return r ? { ...row(x), disabled: true, hint: r } : row(x); }; };
 
 async function modRel(p, add, k, a, b) {
   const snap = p.snapshot(), { byId } = relIdx(snap.tasks);
   if (add) { const ref = relationRefusal(snap, k, a, b); if (ref) throw new Error(ref); }
-  const id = k === "related" ? (add ? [[a, b], [b, a]].find(([x]) => holdsRel(byId.get(x)))?.[0] : ((byId.get(a)?.values?.related || []).includes(b) ? a : b)) : b;
+  const id = k === "related" ? (add ? (holdsRel(byId.get(a)) ? a : holdsRel(byId.get(b)) ? b : "") : ((byId.get(a)?.values?.related || []).includes(b) ? a : b)) : b;
   if (!id) throw new Error(t("Checkboxes of notes cannot hold related tasks."));
   const f = k === "parent" ? "parentId" : k === "blocks" ? "blockedBy" : "related", ot = id === a ? b : a, api = await p.readyProvider(true), r = api.get("task", id);
   if (!r) throw new Error(NO_TASK);
@@ -159,16 +157,16 @@ function reconcile(body, map, items, { idOf, sigOf, make, fill, before }) {
   items.forEach((it, i) => {
     const id = idOf(it), sig = sigOf(it);
     let n = map.get(id);
-    if (!n) { n = make(it, sig); map.set(id, n); }
+    if (!n) map.set(id, (n = make(it, sig)));
     else if (n.dataset.sig !== sig) fill(n, it, sig);
     else n.orbitItem = it;
     if (body.children[i] !== n) body.insertBefore(n, body.children[i] || before || null);
   });
 }
 
-const mkList = (p, cols, compact, cls = "") => { const l = kit.rows(p, { cols }); l.classList.add("ob-rows"); if (cls) l.classList.add(cls); l.classList.toggle("mod-compact", Boolean(compact)); return l; };
-const mkRow = (l, onOpen, cls = "") => { const r = kit.row(l, { onOpen }); r.classList.add("ob-row"); if (cls) r.classList.add(cls); return r; };
-const ico = (p, ic, tone = "") => { const b = kit.el(p, "span", "ob-kind"); if (typeof ic === "string") setIcon(b, ic); else if (ic) b.appendChild(ic); if (tone) b.dataset.tone = tone; return b; };
+const mkList = (p, cols, compact, cls = "") => { const l = kit.rows(p, { cols }); l.classList.add("ob-rows", ...(cls ? [cls] : [])); l.classList.toggle("mod-compact", Boolean(compact)); return l; };
+const mkRow = (l, onOpen, cls = "") => { const r = kit.row(l, { onOpen }); r.classList.add("ob-row", ...(cls ? [cls] : [])); return r; };
+const ico = (p, ic, tone = "") => { const b = kit.el(p, "span", "ob-kind"); typeof ic === "string" ? setIcon(b, ic) : ic && b.appendChild(ic); if (tone) b.dataset.tone = tone; return b; };
 const tCell = (r, at) => { const ms = typeof at === "number" ? at : Date.parse(at || ""); kit.cell(r, "mod-num", ms > 0 ? kit.relativeTime(ms) : ""); };
 
 module.exports = { VIEW_TYPE, DRAG_TYPE, CLOSED, NO_API, NO_TASK, DEF_TASK, isTodo, holdsRel, getRouter, el, inp, sel, btn, tCase, same, fr, qText, srcMd, renderMarkdown, hierarchy, matches, rank, compareTasks, collator, between, nextRank, firstRank, assertUnchanged, errorText, day, isOverdue, dueLabel, relIdx, subProg, blockersOf, relTasks, descOf, docLinks, noteName, openSrc, chip, openMenu, selIn, relationRefusal, pickerReasons, modRel, plainTitle, reconcile, mkList, mkRow, ico, tCell };

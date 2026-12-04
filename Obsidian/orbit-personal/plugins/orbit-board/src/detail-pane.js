@@ -78,12 +78,12 @@ const detailPane = {
     }, { placement: "bottom-end", width: 280 });
   },
 
-  openTaskPane(id = null, d = {}) { if (this.mode !== "tasks") this.selectTab("tasks"); this.detail = { kind: "task", id, d }; this.renderDetail(true); this.renderData(true); },
-  openChoicePane(id = null, d = {}) { if (this.mode !== "choices") this.selectTab("choices"); this.detail = { kind: "choice", id, d }; this.renderDetail(true); this.renderData(true); },
+  openDet(tab, kind, id = null, d = {}) { if (this.mode !== tab) this.selectTab(tab); this.detail = { kind, id, d }; this.renderDetail(true); this.renderData(true); },
+  openTaskPane(id = null, d = {}) { this.openDet("tasks", "task", id, d); },
+  openChoicePane(id = null, d = {}) { this.openDet("choices", "choice", id, d); },
   closeDetail() {
     if (!this.detail) return;
-    this.detail = null;
-    this.detailSig = "";
+    this.detail = null; this.detailSig = "";
     if (this.detailOwner) { this.removeChild(this.detailOwner); this.detailOwner = null; }
     if (this.detailEl) { this.detailEl.replaceChildren(); this.detailEl.hidden = true; }
     this.renderData(true);
@@ -189,19 +189,20 @@ const detailPane = {
 
   renderChoices() {
     const api = this.plugin.provider()?.choices;
-    if (!api) { kit.empty(this.board, { icon: "scale", text: t("No choices yet.") }); return; }
+    if (!api) return kit.empty(this.board, { icon: "scale", text: t("No choices yet.") });
     const qf = u.el(this.board, "form", "ob-quick"), qi = Object.assign(u.inp(qf), { placeholder: t("Quick add choice…") });
     u.btn(qf, "New choice", null, "soft").type = "submit";
     qf.addEventListener("submit", e => { e.preventDefault(); const title = qi.value.trim(); if (title) void this.runTask("New choice", async () => { const c = await api.create({ title }); qi.value = ""; c?.id ? this.openChoicePane(c.id) : this.renderData(true); }); });
     const sc = this.opt("choiceScope", "choices") || "open", q = u.qText(this.state.filters.query), all = this.choiceRows().filter(c => c && !c.deleted);
     const sh = all.filter(c => (sc === "all" || c.status === sc) && (!q || `${c.title} ${c.context} ${c.rationale}`.toLocaleLowerCase().includes(q))), nm = u.collator();
     sh.sort(this.sortFor("choices") === "title" ? (a, b) => nm.compare(a.title || "", b.title || "") : (a, b) => Date.parse(b.updatedAt || b.createdAt || 0) - Date.parse(a.updatedAt || a.createdAt || 0));
-    if (!sh.length) { kit.empty(this.board, { icon: "scale", text: t(all.length ? "No choices match these filters." : "No choices yet.") }); return; }
+    if (!sh.length) return kit.empty(this.board, { icon: "scale", text: t(all.length ? "No choices match these filters." : "No choices yet.") });
     const list = u.mkList(this.board, "20px minmax(0,1fr) 112px 76px", this.opt("density", "choices") === "compact");
     for (const c of sh) {
+      const tn = CTONE[c.status] || "accent";
       this.simpleRow(list, {
         onOpen: () => this.openChoicePane(c.id), cls: this.detail?.kind === "choice" && this.detail.id === c.id ? "is-selected" : "",
-        ic: c.status === "settled" ? "circle-check" : c.status === "archived" ? "archive" : "scale", tone: CTONE[c.status] || "accent", title: u.fr(c.title) || t("Untitled choice"),
+        ic: c.status === "settled" ? "circle-check" : c.status === "archived" ? "archive" : "scale", tone: tn, title: u.fr(c.title) || t("Untitled choice"),
         chips: [[u.tCase(c.status || "open"), CTONE[c.status] || "gray"], ...(PRIORITY_TONES[c.priority] ? [[u.tCase(c.priority), PRIORITY_TONES[c.priority]]] : [])],
         meta: c.revisitAt ? t("Revisit {date}", { date: u.dueLabel(c.revisitAt) }) : "", at: c.updatedAt || c.createdAt,
       }).dataset.choiceId = c.id;
@@ -213,21 +214,21 @@ const detailPane = {
     const sig = id ? JSON.stringify(["c", id, c]) : "c:n";
     if (!force && sig === this.detailSig) return;
     this.detailSig = sig;
-    if (!api || (id && !c)) { kit.empty(this.detShell(c ? "Choices" : "New choice", null).w, { icon: api ? "circle-alert" : "scale", text: t(api ? "Choice unavailable" : "No choices yet.") }); return; }
-    const d = c || { title: "", context: "", options: [], chosenId: "", rationale: "", status: "open", priority: "none", revisitAt: "", links: { tasks: [], notes: [], choices: [] }, history: [] };
+    if (!api || (id && !c)) return kit.empty(this.detShell(c ? "Choices" : "New choice", null).w, { icon: api ? "circle-alert" : "scale", text: t(api ? "Choice unavailable" : "No choices yet.") });
+    const d = c || { title: "", context: "", options: [], chosenId: "", rationale: "", status: "open", priority: "none", revisitAt: "", links: { tasks: [], notes: [], choices: [] } };
     const { w, fm, tIn, g } = this.detShell(c ? "Choices" : "New choice", d.title, "Title", false), prS = sFld(g, "Priority", PRIOS, d.priority || "none");
     let rev = d.revisitAt || "", opts = [...(d.options || [])], lTs = [...(d.links?.tasks || [])], lNs = [...(d.links?.notes || [])];
     fld(g, "Revisit date", f => dateField(f, { value: rev, label: t("Revisit date"), onChange: v => { rev = v; } }));
     const getCtx = mdBox(this.app, fm, d.context || "", "Context", "", this.detailOwner);
     const os = u.el(fm, "div", "ob-sec"), ol = (u.el(os, "h4", "ob-sub", "Options"), u.el(os, "div", "ob-opts"));
+    const refresh = () => { this.renderDetail(true); this.renderData(true); };
     const drawOpts = () => {
       ol.replaceChildren();
       if (!opts.length) u.el(ol, "p", "ob-empty", "No options yet.");
       for (const o of opts) {
         const ch = d.chosenId === o.id, cd = u.el(ol, "div", `ob-opt${ch ? " is-chosen" : ""}`), hd = u.el(cd, "div", "ob-hd");
-        u.el(hd, "strong", "").textContent = o.label;
-        kit.el(hd, "span", "orbit-ui-spacer");
-        if (c) this.act(hd, ch ? "Chosen" : "Pick option", async () => { await api.conclude(c.id, o.id, rat.value.trim()); this.renderDetail(true); this.renderData(true); }, ch ? "primary" : "quiet");
+        u.el(hd, "strong", "").textContent = o.label; kit.el(hd, "span", "orbit-ui-spacer");
+        if (c) this.act(hd, ch ? "Chosen" : "Pick option", async () => { await api.conclude(c.id, o.id, rat.value.trim()); refresh(); }, ch ? "primary" : "quiet");
         kit.iconButton(hd, { icon: "x", label: t("Remove"), size: "small", onClick: () => { opts = opts.filter(x => x.id !== o.id); drawOpts(); } });
         for (const [k, l] of [["pros", "Pros"], ["cons", "Cons"]]) if (o[k]) u.el(cd, "div", "ob-empty").textContent = `${t(l)}: ${o[k]}`;
       }
@@ -245,15 +246,12 @@ const detailPane = {
     this.formActs(fm, {
       saveLbl: c ? "Save" : "New choice", extra: Boolean(c), arc: c?.status === "archived",
       onSave: async () => {
-        const title = tIn.value.trim();
-        if (!title) throw new Error("Enter a title.");
+        const title = tIn.value.trim(); if (!title) throw new Error("Enter a title.");
         const patch = { title, context: getCtx(), options: opts, rationale: rat.value.trim(), priority: prS.value, revisitAt: rev, links: { tasks: lTs, notes: lNs, choices: d.links?.choices || [] } };
         if (!c) { const cr = await api.create(patch); this.detail = { kind: "choice", id: cr?.id || null, d: {} }; } else await api.update(c.id, patch);
-        this.showStatus(t("Saved"), "success");
-        this.renderDetail(true);
-        this.renderData(true);
+        this.showStatus(t("Saved"), "success"); refresh();
       },
-      onArch: async () => { await api.archive(c.id, c.status !== "archived"); this.renderDetail(true); this.renderData(true); },
+      onArch: async () => { await api.archive(c.id, c.status !== "archived"); refresh(); },
       onDel: async () => { await api.remove(c.id); this.closeDetail(); },
     });
     if (c?.history?.length) histSec(w, "Timeline", [...c.history].reverse().map(h => ({ at: h.at, text: h.summary || h.type || "" })));
@@ -264,15 +262,14 @@ const detailPane = {
   cleanupReviews() { for (const id of this.reviewTimers || []) clearTimeout(id); this.reviewTimers?.clear(); },
   trackReviewTimer(fn, ms) { const s = (this.reviewTimers ||= new Set()), id = setTimeout(() => { s.delete(id); fn(); }, ms); s.add(id); return id; },
   renderReviews() {
-    const api = reviewsApi(this.app);
-    this.reviewCards = new Map();
-    if (!api) { kit.empty(this.board, { icon: "file-check-2", text: t(u.NO_API) }); return; }
+    const api = reviewsApi(this.app); this.reviewCards = new Map();
+    if (!api) return kit.empty(this.board, { icon: "file-check-2", text: t(u.NO_API) });
     let rows = [];
-    try { rows = api.list(); this.plugin.seedReviewSignatures?.(rows); } catch (e) { kit.empty(this.board, { icon: "triangle-alert", text: u.errorText(e) }); return; }
+    try { rows = api.list(); this.plugin.seedReviewSignatures?.(rows); } catch (e) { return kit.empty(this.board, { icon: "triangle-alert", text: u.errorText(e) }); }
     const foc = this.focusReview || "", wOnly = this.opt("waiting", "reviews") !== false, q = u.qText(this.state.filters.query);
     const sh = rows.filter(r => r.path === foc || ((!wOnly || r.waiting) && (!q || `${r.title} ${r.path}`.toLocaleLowerCase().includes(q)))), nm = u.collator();
     const ord = this.sortFor?.("reviews") === "title" ? (a, b) => nm.compare(a.title, b.title) : (a, b) => b.updated - a.updated;
-    if (!sh.length) { kit.empty(this.board, { icon: "file-check-2", text: t(rows.length ? "No reviews match these filters." : "No pages are under review.") }); return; }
+    if (!sh.length) return kit.empty(this.board, { icon: "file-check-2", text: t(rows.length ? "No reviews match these filters." : "No pages are under review.") });
     const list = u.mkList(this.board, "20px minmax(0,1fr) 144px 76px", this.opt("density", "reviews") === "compact", "is-reviews");
     for (const [st, ic, tone] of RGRPS) {
       const its = sh.filter(r => r.state === st && (st !== "approved" || Date.now() - r.updated <= 30 * 86400000 || r.path === foc)).sort(ord);
@@ -281,26 +278,24 @@ const detailPane = {
       const h = kit.group(list, { key: k, title: t(REVIEW_STATES[st].lane), icon: u.ico(list.ownerDocument.createElement("span"), ic, tone), count: its.length, open: !cl, onToggle: open => this.setFolded(k, !open, "reviews") });
       for (const r of its) {
         const n = this.simpleRow(h.body, { onOpen: () => void this.runTask("Open document", () => this.plugin.openNote(r.path)), ic, tone, title: u.fr(r.title), meta: r.path.split("/").slice(0, -1).filter(Boolean).slice(-2).map(u.fr).join(" › "), at: r.updated });
-        Object.assign(n.dataset, { path: r.path, state: r.state });
-        this.reviewCards.set(r.path, n);
+        Object.assign(n.dataset, { path: r.path, state: r.state }); this.reviewCards.set(r.path, n);
         stateChip(kit.el(n.querySelector(".is-title"), "span", "ob-marks"), r.state);
         if (r.next?.length) reviewSteps(kit.cell(n, "mod-actions"), r, { app: this.app, focusKey: `r:${r.path}`, report: (tx, tn) => tx && this.showStatus?.(tx, tn === "error" ? "error" : "success"), onDone: () => { this.flashReview = { path: r.path, until: Date.now() + 5000 }; this.refreshSafely?.(true); } });
       }
     }
-    const fl = this.flashReview;
-    this.focusReview = "";
+    const fl = this.flashReview; this.focusReview = "";
     if (fl && Date.now() > fl.until) this.flashReview = null;
     for (const n of [fl && this.reviewCards.get(fl.path), foc && this.reviewCards.get(foc)].filter(Boolean)) { n.classList.add("is-flash"); this.trackReviewTimer(() => n.classList.remove("is-flash"), 1800); }
   },
 
   renderComments() {
     const api = this.plugin.provider()?.comments, gen = (this.cGen = (this.cGen || 0) + 1);
-    if (!api?.threads) { kit.empty(this.board, { icon: "message-square", text: t("No comments yet.") }); return; }
+    if (!api?.threads) return kit.empty(this.board, { icon: "message-square", text: t("No comments yet.") });
     void Promise.resolve(api.threads({ limit: 80 })).then(pg => {
       if (gen !== this.cGen || this.mode !== "comments" || !this.board?.isConnected) return;
       const q = u.qText(this.state.filters.query), ths = (pg?.threads || []).filter(th => !q || `${th.path} ${th.anchor?.quote || ""} ${(th.comments || []).map(c => c.body).join(" ")}`.toLocaleLowerCase().includes(q));
       this.board.replaceChildren();
-      if (!ths.length) { kit.empty(this.board, { icon: "message-square", text: t("No comments yet.") }); return; }
+      if (!ths.length) return kit.empty(this.board, { icon: "message-square", text: t("No comments yet.") });
       const list = u.mkList(this.board, "20px minmax(0,1fr) 144px 76px", this.opt("density", "comments") === "compact");
       for (const th of ths) {
         const lst = (th.comments || []).at(-1);

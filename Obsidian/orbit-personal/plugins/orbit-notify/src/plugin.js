@@ -1,536 +1,293 @@
 "use strict";
-const { Plugin, PluginSettingTab, Setting, Notice, TFile } = require("obsidian");
+
+const { Plugin, PluginSettingTab, Setting, Notice } = require("obsidian");
 const { createNotifier } = require("./native-notification");
-const { NotificationDelivery, readData, stateFrom, validRows, noticeId, noticeGroup, KINDS, SUMMARY_CHARS, LIST_MAX, PATH_CHARS, ID_CHARS } = require("./notifications");
-const { DeliveryFile, deliveryFile } = require("./delivery-file");
+const { Lists, Delivery, isObj, validRows, noticeId, HASH, DAY } = require("./todos");
 const { TABS, todoSection, noticeSection } = require("./notify-sections");
 const { ReplicatedState } = require("../../../../orbit-core/storage/account-state");
 const { validDeviceId } = require("../../../../orbit-core/storage/store-layout");
 const { place } = require("../../../core/store-layout");
+const { openPlace, clickMode } = require("../../../core/reveal");
 const { t, configureI18n, registerCatalogs } = require("../../../../orbit-core/runtime/i18n");
-const { createLogger } = require("../../../../orbit-core/runtime/diagnostics");
 const { frameBatched } = require("../../../../orbit-core/runtime/schedule");
 const { startupScheduler } = require("../../../../orbit-core/runtime/startup");
 const { releaseKitStyles } = require("../../../../orbit-core/ui/kit-styles");
 const { getCapability } = require("../../../../orbit-core/runtime/capabilities");
 const { useSidebarTabs, revealSideView } = require("../../../../orbit-core/runtime/sidebar-tabs");
-const { VIEW, DEVICE, SHARE_MIN, SHARE_MAX, PANE_ID, HASH, SETTINGS_URL, OPEN_IN, node, basename, platform, record, dueText, priorityChip, bannerNeeds, bannerSteps, notifierText } = require("./common");
-const { NotifyView } = require("./view");
-const { Lists } = require("./todos");
-const { Navigation } = require("./navigate");
+const { NotifyView, VIEW, recOf } = require("./view");
 const { ActivityView, Activity, ACTIVITY, activityState } = require("./activity-view");
-const { open: openChangeLog } = require("./change-log");
-const { open: openChangeStats } = require("./change-stats");
+const { open: openChangeLog, openStats: openChangeStats, safePath } = require("./change-log");
 const { Stats } = require("./stats-data");
 
 registerCatalogs([
-  require("../../../../orbit-core/locales/personal/common"),
-  require("../../../../orbit-core/locales/personal/notify"),
-  require("../../../../orbit-core/locales/personal/comments"),
-  require("../../../../orbit-core/locales/shared/structures"),
-  require("../../../../orbit-core/locales/shared/controls"),
-  require("../../../../orbit-core/locales/personal/stats"),
-  require("../../../../orbit-core/locales/personal/tasks"),
-  require("../../../../orbit-core/locales/personal/reviews"),
-  require("../../../../orbit-core/locales/personal/ui-dialogs"),
-  require("../../../../orbit-core/locales/personal/ui-widgets"),
+  () => require("./catalog"),
+  () => require("../../../../orbit-core/locales/personal/common"),
+  () => require("../../../../orbit-core/locales/personal/notify"),
+  () => require("../../../../orbit-core/locales/personal/comments"),
+  () => require("../../../../orbit-core/locales/shared/controls"),
+  () => require("../../../../orbit-core/locales/shared/loading"),
+  () => require("../../../../orbit-core/locales/personal/stats"),
+  () => require("../../../../orbit-core/locales/personal/tasks"),
+  () => require("../../../../orbit-core/locales/personal/reviews"),
+  () => require("../../../../orbit-core/locales/personal/ui-dialogs"),
+  () => require("../../../../orbit-core/locales/personal/ui-widgets"),
 ]);
 
-function deviceIdOf(app) {
-  let id = "";
-  try { id = getCapability(app, "store")?.deviceId?.() || ""; } catch { id = ""; }
-  if (validDeviceId(id)) return id;
-  try { id = app?.plugins?.plugins?.["orbit-personal"]?.api?.deviceId?.() || ""; } catch { id = ""; }
-  if (validDeviceId(id)) return id;
-  try {
-    const raw = typeof app?.loadLocalStorage === "function"
-      ? app.loadLocalStorage("orbit-personal-device")
-      : globalThis.localStorage?.getItem(`${app?.appId || ""}-orbit-personal-device`);
-    id = typeof raw === "string" ? raw : "";
-  } catch { id = ""; }
-  return validDeviceId(id) ? id : "";
-}
+const DEV = "orbit-notify-device", plug = (a, id) => a?.plugins?.plugins?.[id];
+const OPEN_OPTS = [["reuse", "Go to the tab that shows it, else use the current tab"], ["current", "Open in the current tab"], ["tab", "Open in a new tab"]];
+const EV_SYNC = ["orbit-workspace:changed", "orbit-personal:changed", "orbit-personal:loaded", "orbit-reviews:changed", "orbit-choices:changed", "orbit-personal:comments"];
+const WAIT = () => t("Orbit in Obsidian Personal is still starting. Try again in a moment.");
+const BAN_ERR = () => t("The system could not show the banner. Check the notification settings of Obsidian and of your system.");
+const normTab = x => (x === "notices" || x === "comments" ? x : "todo");
 
-const SNAPSHOT_MS = 30000;
-const notReady = message => Object.assign(new Error(message), { notReady: true });
-const REVIEW_FIELDS = Object.freeze(["operation", "summary", "paths", "tasks", "key"]);
-
-function memoryStore() {
-  const values = new Map(), stamps = new Map();
-  const put = (key, value, at = Date.now()) => { if (value === null) values.delete(key); else values.set(key, value); stamps.set(key, at); };
-  return { memory: true, load: async () => {}, get: key => values.get(key), has: key => values.has(key), stamp: key => stamps.get(key) || 0,
-    entries: (prefix = "") => new Map([...values].filter(([key]) => key.startsWith(prefix)).map(([key, value]) => [key, { value, at: stamps.get(key), device: "" }])),
-    set: (key, value, at) => { put(key, value, at); return true; }, setMany: (object, at) => { for (const [key, value] of Object.entries(object)) put(key, value, at); return true; },
-    delete: key => { put(key, null); return true; }, touch: () => false, flush: async () => {}, dispose: async () => {} };
-}
-function accessText(status) {
-  if (status === "granted") return t("Allowed. If no banner appears, check the notification settings of your system.");
-  if (status === "denied") return t("Blocked. Allow Obsidian in your system notification settings.");
-  if (status === "default") return t("Not on yet.");
-  return t("System notifications are unavailable on this device.");
+function memStore() {
+  const m = new Map(), set = (k, v) => (v === null ? m.delete(k) : m.set(k, v), true);
+  return { memory: true, touch: () => false, get: k => m.get(k), has: k => m.has(k), stamp: () => 0, set, setMany: o => { for (const [k, v] of Object.entries(o)) set(k, v); return true; } };
 }
 
 class NotifySettings extends PluginSettingTab {
-  constructor(app, plugin) { super(app, plugin); this.plugin = plugin; }
-  run(action) {
-    this.errorEl.textContent = "";
-    void (async () => { try { await action(); } catch (error) { this.errorEl.textContent = error?.message ? t(error.message) : t("Orbit notifications are unavailable."); } })();
-  }
   display() {
-    const container = this.containerEl, plugin = this.plugin;
-    container.replaceChildren(); container.classList.add("orbit-notify-settings");
-    this.errorEl = node(container, "p", "", "orbit-notify-settings-error"); this.errorEl.setAttribute("role", "alert");
-    if (!plugin.delivery) { this.errorEl.textContent = plugin.lastError || t("Notification state is unavailable."); return; }
-    const state = plugin.delivery.config, save = patch => this.run(async () => { await plugin.delivery.settings(patch); plugin.changed(); plugin.schedule(); });
-    const toggle = (name, description, value, onChange) => new Setting(container).setName(name).setDesc(description).addToggle(control => control.setValue(value).onChange(onChange));
-    new Setting(container).setName(t("System banners")).setHeading();
-    toggle(t("Show system banners"), t("On by default. Banners appear in the system notification center. When off, to-dos and notices still arrive in the panel; new ones raise one banner when you turn this on again."),
-      state.enabled, value => save({ enabled: value }));
-    this.check = new Setting(container).setName(t("Banner test")); this.renderCheck();
-    const status = plugin.permissionState(), access = new Setting(container).setName(t("System notifications")).setDesc(accessText(status));
-    if (status === "default") access.addButton(control => control.setButtonText(t("Enable system notifications")).onClick(() => this.run(async () => { await plugin.requestPermission(); this.display(); })));
-    new Setting(container).setName(t("When you click a notification")).setDesc(t("Cmd/Ctrl-click or a middle click always opens a new tab."))
-      .addDropdown(control => {
-        control.addOption("reuse", t("Go to the tab that shows it, else use the current tab")).addOption("current", t("Open in the current tab")).addOption("tab", t("Open in a new tab"));
-        control.setValue(plugin.device.openIn || "reuse").onChange(value => plugin.saveDevice({ openIn: OPEN_IN.includes(value) ? value : "reuse" }, { quiet: true }));
-      });
-    toggle(t("Show previews in banners"), t("Off by default. Banners always name the task or page; this adds the start of an agent's notice as plain text. Previews can appear on the lock screen."),
-      state.previews, value => save({ previews: value }));
-    new Setting(container).setName(t("Notify me about")).setHeading();
-    toggle(t("Page reviews"), t("A banner when a page starts to wait for your review, or waits again after a revision. The to-do shows in the panel either way."),
-      state.kinds.review, value => save({ kinds: { review: value } }));
-    toggle(t("Agent notices"), t("A banner when an agent finishes a task and asks you to look at it. The notice shows in the panel either way."),
-      state.kinds.agent, value => save({ kinds: { agent: value } }));
-    new Setting(container).setName(t("My activity")).setHeading();
-    new Setting(container).setName(t("Show my activity on start"))
-      .setDesc(t("Off by default. After Obsidian starts, My activity opens as a tab when the vault changed since your last visit (with the filters you chose there)."))
-      .addToggle(control => control.setValue(plugin.device.activityOnStart === true).onChange(value => plugin.saveDevice({ activityOnStart: Boolean(value) }, { quiet: true })));
+    const c = this.containerEl, p = this.plugin, st = p.delivery?.config; c.replaceChildren();
+    if (!st) return;
+    const sv = pt => void p.run(async () => { await p.delivery.settings(pt); p.changed(); p.schedule(); });
+    for (const [n, v, k, sub] of [["Show system banners", st.enabled, "enabled"], ["Show previews in banners", st.previews, "previews"], ["Page reviews", st.kinds.review, "review", 1], ["Agent notices", st.kinds.agent, "agent", 1]]) new Setting(c).setName(t(n)).addToggle(x => x.setValue(v).onChange(val => sv(sub ? { kinds: { [k]: val } } : { [k]: val })));
+    new Setting(c).setName(t("Banner test")).addButton(b => b.setButtonText(t("Send test banner")).setCta().onClick(() => void p.run(() => p.sendTest())));
+    new Setting(c).setName(t("When you click a notification")).addDropdown(d => {
+      for (const [k, l] of OPEN_OPTS) d.addOption(k, t(l));
+      d.setValue(p.device.openIn || "reuse").onChange(v => p.saveDevice({ openIn: OPEN_OPTS.some(([k]) => k === v) ? v : "reuse" }, true));
+    });
   }
-  refresh() { if (this.containerEl?.isConnected && this.containerEl.childElementCount) this.display(); }
-  renderCheck() {
-    const setting = this.check, plugin = this.plugin, os = platform(), check = plugin.device.check;
-    setting.controlEl.replaceChildren();
-    setting.setDesc(check === "seen" ? t("You confirmed that banners appear on this device.") : check === "pending" ? t("Test banner sent. Did you see it?") : check === "missed" ? bannerSteps(os) : bannerNeeds(os));
-    const add = (label, action, cta = false) => setting.addButton(control => { control.setButtonText(label).onClick(() => this.run(async () => { await action(); this.renderCheck(); })); if (cta) control.setCta(); });
-    if (check === "pending") { add(t("I saw it"), () => plugin.confirmBanner(true), true); add(t("I did not"), () => plugin.confirmBanner(false)); }
-    else add(check === "missed" ? t("Test again") : t("Send test banner"), () => plugin.sendTest(), check !== "seen");
-    if (SETTINGS_URL[os]) add(t("Open System Settings"), () => plugin.openSystemSettings());
+}
+
+class Navigation {
+  openMode(ev = null) { return clickMode(ev, this.device?.openIn || "reuse"); }
+  allowed(p) { try { return typeof p === "string" && safePath(p, "md", { excluded: false }) && !this.app?.metadataCache?.isUserIgnored?.(p); } catch { return false; } }
+  async openPage(p, ev = null) {
+    if (!this.allowed(p) || this.app.vault.getAbstractFileByPath(p)?.extension !== "md") throw new Error(t("This page is no longer available."));
+    return openPlace(this.app, { path: p }, { mode: this.openMode(ev) });
+  }
+  async openBoard(fn, id, fb, msg) {
+    const rt = this.app?.[Symbol.for("orbit.shared.v1")]?.router, bd = plug(this.app, "orbit-board")?.api;
+    if (rt?.open && (await rt.open(`board.${fn}`, { id }))) return true;
+    if (bd?.version === 1 && bd[fn]) return bd[fn](id);
+    if (fb) return fb();
+    throw new Error(t(msg));
+  }
+  openTask(id) { const a = this.provider(); return this.openBoard("openTask", id, a?.workspace?.openSource && a.get?.("task", id) ? () => a.workspace.openSource(id) : null, "Enable Orbit Board to open this task."); }
+  openChoice(id) { return this.openBoard("openChoice", id, null, "Enable Orbit Board to open this choice."); }
+  async openTodo(r, ev = null) {
+    const res = await (r.kind === "provided" ? r.open?.({ app: this.app, event: ev }) : r.kind === "choice" ? this.openChoice(r.targetId) : r.kind === "page" ? this.openPage(r.targetId, ev) : this.openTask(r.targetId));
+    return (this.markTodos([r.id], true), res);
+  }
+  async openNotice(n, tg = null, ev = null) {
+    const g = tg || (n.paths[0] ? { kind: "page", id: n.paths[0] } : n.tasks[0] ? { kind: "task", id: n.tasks[0] } : null);
+    const res = g ? await (g.kind === "page" ? this.openPage(g.id, ev) : this.openTask(g.id)) : null;
+    return (this.markNotices([n.id], true), res);
+  }
+  needComments() { const a = this.commentsApi(); if (!a) throw new Error(WAIT()); return a; }
+  async openComment(r) { const res = await this.needComments().reveal({ topicId: r.threadId, commentId: r.id }); return (this.markComments([r.id], true), res); }
+  async openTarget(id) {
+    const n = id && this.noticeList().find(x => x.id === id);
+    if (n) return this.openNotice(n);
+    const r = id && this.todoList((await this.snapshot()).rows).open.find(x => x.id === id);
+    return r ? this.openTodo(r) : this.openInbox();
+  }
+  async openInbox(tab = null) {
+    if (!this.active) return null;
+    if (tab && TABS[tab]) this.setTab(tab);
+    const ws = this.app.workspace;
+    let lf = ws.getLeavesOfType(VIEW)[0];
+    if (!lf) { lf = ws.getRightLeaf(false); if (!lf) throw new Error(t("The right sidebar is unavailable.")); await lf.setViewState({ type: VIEW, active: true }); }
+    return (await ws.revealLeaf(lf), lf.view);
   }
 }
 
 module.exports = class OrbitNotifyPlugin extends Plugin {
   async onload() {
-    this.logger = createLogger(this.app, { plugin: this.manifest?.id || "orbit-notify", build: this.manifest?.version });
-    this.active = true; this.lastError = ""; this.device = this.loadDevice(); this.epoch = 0; this.listedPages = new Set();
-    this.logStart = new Promise(resolve => { this.logStarted = resolve; });
+    Object.assign(this, { active: true, lastError: "", device: this.loadDevice(), epoch: 0, listedPages: new Set(), providers: new Map() });
+    this.logStart = new Promise(r => { this.logStarted = r; });
     this.announce = frameBatched(() => { if (this.active) this.app.workspace.trigger("orbit-notify:changed"); });
-    configureI18n(() => getCapability(this.app, "store")?.preferences?.()?.language
-      || this.app.plugins?.plugins?.["orbit-personal"]?.settings?.language
-      || "zh-CN");
-    this.notifier = createNotifier({ Notification: globalThis.Notification, onError: result => { if (this.active) { this.lastError = notifierText(result); this.changed(); } } });
-    try { this.deliveryFile = deliveryFile(this); } catch (error) { this.deliveryFile = new DeliveryFile(""); this.logger?.warn("notify.state-unplaced", { error: error?.message || "Error" }); }
-    let unreadable = false, keep = false;
-    const [data, stored] = await Promise.all([
-      this.loadData().catch(error => { this.logger?.warn("notify.settings-unreadable", { error: error?.message || "Error" }); return null; }),
-      this.deliveryFile.read().catch(error => { unreadable = true; this.logger?.warn("notify.state-unreadable", { error: error?.code || error?.name || "Error" }); return undefined; }),
-    ]);
-    const { settings, state: carried, rewrite } = readData(data);
-    let state = stateFrom(stored);
-    if (carried && (stored === undefined || unreadable)) {
-      state = carried;
-      if (unreadable) keep = true;
-      else try { await this.deliveryFile.write(state); } catch (error) { keep = true; this.logger?.warn("notify.state-unwritten", { error: error?.code || error?.name || "Error" }); }
-    }
-    if (rewrite && !keep) { try { await this.saveData(settings); } catch (error) { this.logger?.warn("notify.settings-unwritten", { error: error?.code || error?.name || "Error" }); } }
-    this.delivery = new NotificationDelivery({ settings, state, saveSettings: value => this.saveData(value), saveState: value => this.deliveryFile.write(value),
-      notify: input => this.notifier.notify(input), current: () => this.current(), facts: (row, notice) => this.bannerFacts(row, notice), preview: (row, notice) => (notice ? row.summary : ""),
-      open: id => this.run(() => this.openTarget(id)), report: text => { this.lastError = text; this.changed(); },
-      shared: {
-        seen: (id, notice) => { const store = this.store(); return store.get(`b:${id}`) === 1 || store.get(`${notice ? "r" : "t"}:${id}`) === 1; },
-        snooze: row => this.snoozeOf(row),
-        deliveredAt: id => (this.store().get(`b:${id}`) === 1 ? this.store().stamp(`b:${id}`) : 0),
-        delivered: ids => { try { this.store().setMany(Object.fromEntries(ids.map(id => [`b:${id}`, 1]))); } catch {} },
-        archived: row => this.archivedAt(row) !== undefined,
-      } });
+    configureI18n(() => getCapability(this.app, "store")?.preferences?.()?.language || plug(this.app, "orbit-personal")?.settings?.language || "zh-CN");
+    this.notifier = createNotifier({ Notification: globalThis.Notification, onError: () => { if (this.active) { this.lastError = BAN_ERR(); this.changed(); } } });
+    this.delivery = new Delivery(this, await this.loadData().catch(() => null));
     void this.ensureStore();
-    this.registerView(VIEW, leaf => new NotifyView(leaf, this));
-    this.registerView(ACTIVITY, leaf => new ActivityView(leaf, this));
+    this.registerView(VIEW, lf => new NotifyView(lf, this));
+    this.registerView(ACTIVITY, lf => new ActivityView(lf, this));
     useSidebarTabs(this, { defaultTab: VIEW });
-    this.settingsTab = new NotifySettings(this.app, this); this.addSettingTab(this.settingsTab);
-    this.addRibbonIcon("bell", t("Orbit notifications"), () => { void this.run(async () => revealSideView(this.app, await this.openInbox())); });
+    this.addSettingTab((this.settingsTab = new NotifySettings(this.app, this)));
+    this.addRibbonIcon("bell", t("Orbit notifications"), () => void this.run(async () => revealSideView(this.app, await this.openInbox())));
     this.registerCommands();
-    for (const name of ["orbit-workspace:changed", "orbit-personal:changed", "orbit-personal:loaded", "orbit-reviews:changed", "orbit-personal:comments"]) this.registerEvent(this.app.workspace.on(name, () => { this.epoch++; this.schedule(); }));
-    this.registerEvent(this.app.workspace.on("orbit-language:changed", () => {
-      this.epoch++; this.registerCommands(); this.settingsTab?.refresh(); this.changed();
-      for (const leaf of this.app.workspace.getLeavesOfType(ACTIVITY)) if (leaf.view instanceof ActivityView) void leaf.view.relabel().catch(() => {});
+    const { workspace: ws, metadataCache: mc, vault } = this.app, bump = () => { this.epoch++; this.changed(); this.schedule(); };
+    for (const n of EV_SYNC) this.registerEvent(ws.on(n, bump));
+    this.registerEvent(ws.on("orbit-language:changed", () => {
+      this.epoch++; this.registerCommands(); this.settingsTab?.containerEl?.isConnected && this.settingsTab.display(); this.changed();
+      for (const l of ws.getLeavesOfType(ACTIVITY)) l.view instanceof ActivityView && void l.view.relabel().catch(() => {});
     }));
-    this.registerEvent(this.app.metadataCache.on("changed", (file, _data, cache) => { if (this.reviewRelevant(file?.path, cache?.frontmatter)) { this.epoch++; this.schedule(); } }));
-    for (const name of ["delete", "rename"]) this.registerEvent(this.app.vault.on(name, (file, oldPath) => { if (this.listedPages.has(file?.path) || this.listedPages.has(oldPath)) { this.epoch++; this.schedule(); } }));
+    this.registerEvent(mc.on("changed", (fl, _d, c) => { const fm = c?.frontmatter; if (this.listedPages.has(fl?.path) || fm?.status === "review" || (fm && "orbit_review" in fm)) bump(); }));
+    for (const n of ["delete", "rename"]) this.registerEvent(vault.on(n, (fl, old) => (this.listedPages.has(fl?.path) || this.listedPages.has(old)) && bump()));
     this.registerInterval(window.setInterval(() => this.schedule(), 60000));
     this.registerDomEvent(window, "focus", () => this.schedule());
-    this.api = Object.freeze({ version: 1, open: () => this.openInbox(), request: input => this.request(input), refresh: () => this.refresh() });
-    this.startCount();
-    this.changed();
-    this.app.workspace.onLayoutReady(() => this.layoutReady());
+    this.api = Object.freeze({
+      version: 1, open: tab => this.openInbox(tab), openActivity: tab => this.openActivity({ focus: true, tab }),
+      request: x => this.request(x), refresh: () => this.refresh(),
+      unreadCount: () => (this.lastCount?.unread || 0) + this.noticeList().filter(n => !n.read).length + (this._commentUnread || 0),
+      markRead: (ids, read = true) => this.markReadIds(ids, read), provide: (id, prov) => this.provide(id, prov), withdraw: id => this.withdraw(id),
+    });
+    const el = this.countEl = this.addStatusBarItem();
+    el.classList.add("orbit-notify-status", "mod-clickable"); el.hidden = true;
+    this.registerDomEvent(el, "click", () => void this.run(() => this.openInbox("todo")));
+    this.changed(); ws.trigger("orbit-notify:loaded"); ws.onLayoutReady(() => this.layoutReady());
   }
+
   layoutReady() {
     if (!this.active) { this.logStarted(); return; }
     void this.openActivityLog().finally(() => this.logStarted());
     this.schedule();
-    void this.adoptOldTabs();
-    this.activityOnStart();
   }
+
   openActivityLog() {
-    const openLog = () => {
-      if (!this.active) return;
-      try { this.changeLog = openChangeLog(this); }
-      catch (error) { this.changeLogError = error; this.logger?.warn("notify.change-log", { error: error?.message || "Error" }); }
-    };
-    const openStats = () => {
-      if (!this.active || !this.changeLog) return;
-      try { this.changeStats = openChangeStats(this, this.changeLog); }
-      catch (error) { this.changeStatsError = error; this.logger?.warn("notify.change-stats", { error: error?.message || "Error" }); }
-    };
-    return Promise.resolve()
-      .then(() => {
-        const startup = startupScheduler(this.app);
-        return startup.schedule(openLog, { priority: "background", label: "notify:change-log" })
-          .then(() => startup.schedule(openStats, { priority: "background", label: "notify:change-stats" }));
-      })
-      .catch(error => { this.changeLogError ||= error; this.logger?.warn("notify.change-log", { error: error?.message || "Error" }); });
+    const st = startupScheduler(this.app), bg = (label, fn) => st.schedule(fn, { priority: "background", label });
+    return bg("notify:change-log", async () => { if (this.active) try { this.changeLog = openChangeLog(this); await this.changeLog.ready; } catch (e) { this.changeLogError = e; } })
+      .then(() => bg("notify:change-stats", () => { if (this.active && this.changeLog) try { this.changeStats = openChangeStats(this, this.changeLog); } catch (e) { this.changeStatsError = e; } }))
+      .catch(e => { this.changeLogError ||= e; });
   }
+
   registerCommands() {
-    this.addCommand({ id: "open-inbox", name: t("Open notifications"), callback: () => { void this.run(() => this.openInbox()); } });
-    this.addCommand({ id: "open-activity", name: t("Open my activity"), callback: () => { void this.run(() => this.openActivity({ focus: true })); } });
-    this.addCommand({ id: "enable-system-notifications", name: t("Enable system notifications"), callback: () => { void this.run(() => this.requestPermission()); } });
-    this.addCommand({ id: "send-test-banner", name: t("Send test banner"), callback: () => { void this.run(() => this.sendTest()); } });
-    this.addCommand({ id: "retry-banners", name: t("Retry failed banners"), callback: () => { void this.run(() => this.retry()); } });
-    this.addCommand({ id: "mark-notices-read", name: t("Mark all notices as read"), callback: () => { void this.run(() => this.markAllNoticesRead()); } });
+    for (const [id, name, fn] of [
+      ["open-inbox", "Open notifications", () => this.openInbox()], ["open-activity", "Open my activity", () => this.openActivity({ focus: true })],
+      ["send-test-banner", "Send test banner", () => this.sendTest()], ["mark-notices-read", "Mark all notices as read", () => this.markAll("notices")],
+    ]) this.addCommand({ id, name: t(name), callback: () => void this.run(fn) });
   }
-  async onExternalSettingsChange() {
-    if (!this.active || !this.delivery) return;
-    let saved = null;
-    try { saved = await this.loadData(); } catch { return; }
-    if (!saved || typeof saved !== "object" || Array.isArray(saved)) return;
-    const config = this.delivery.config, patch = {}, kinds = {};
-    for (const key of ["enabled", "previews"]) if (typeof saved[key] === "boolean" && saved[key] !== config[key]) patch[key] = saved[key];
-    for (const kind of KINDS) if (typeof saved.kinds?.[kind] === "boolean" && saved.kinds[kind] !== config.kinds[kind]) kinds[kind] = saved.kinds[kind];
-    if (Object.keys(kinds).length) patch.kinds = kinds;
-    if (!Object.keys(patch).length) return;
-    try { await this.delivery.settings(patch, { save: false }); } catch (error) { this.lastError = error?.message || t("Invalid notification preferences."); }
-    this.settingsTab?.refresh(); this.changed(); this.schedule();
-  }
+
   async startedLog() {
     await this.logStart;
     if (!this.active) throw new Error(t("The change log is closed."));
     if (!this.changeLog) throw new Error(this.changeLogError?.message || t("The change log starts once Obsidian has loaded the vault."));
     return this.changeLog;
   }
-  provider() { const api = this.app.plugins?.plugins?.["orbit-personal"]?.api; return this.active && api?.version === 1 ? api : null; }
-  current(api = this.provider()) { try { return Boolean(this.active && api && api === this.provider() && api.ready()); } catch { return false; } }
-  startFailure(api = this.provider()) {
-    try {
-      const status = typeof api?.status === "function" ? api.status() : null;
-      return status?.state === "failed" && typeof status.message === "string" ? status.message : "";
-    } catch { return ""; }
+
+  provider() { const a = plug(this.app, "orbit-personal")?.api; return this.active && a?.version === 1 ? a : null; }
+  current(a = this.provider()) { try { return Boolean(this.active && a && a === this.provider() && a.ready()); } catch { return false; } }
+  snoozedUntil(r) { const v = this.store().get(`z:${this.todoKey(r)}`); return Number.isSafeInteger(v) ? v : 0; }
+
+  snapshot(fresh = false) {
+    const api = this.provider(), m = this.snapshotMemo;
+    if (!fresh && m && m.api === api && m.epoch === this.epoch && Date.now() - m.at < 30000) return m.promise;
+    const e = { api, epoch: this.epoch, at: Date.now() };
+    e.promise = this.takeSnapshot(api).catch(err => { if (this.snapshotMemo === e) this.snapshotMemo = null; throw err; });
+    return (this.snapshotMemo = e).promise;
   }
-  reviewRelevant(path, frontmatter) {
-    return this.listedPages.has(path) || Boolean(frontmatter && (frontmatter.status === "review" || Object.hasOwn(frontmatter, "orbit_review")));
-  }
-  snapshot({ fresh = false } = {}) {
-    const api = this.provider(), memo = this.snapshotMemo;
-    if (!fresh && memo && memo.api === api && memo.epoch === this.epoch && Date.now() - memo.at < SNAPSHOT_MS) return memo.promise;
-    const entry = { api, epoch: this.epoch, at: Date.now(), promise: null };
-    entry.promise = this.takeSnapshot(api).catch(error => { if (this.snapshotMemo === entry) this.snapshotMemo = null; throw error; });
-    this.snapshotMemo = entry;
-    return entry.promise;
-  }
+
   async takeSnapshot(api) {
     if (!this.current(api)) {
-      const failure = this.startFailure(api);
-      throw failure ? new Error(failure) : notReady(t("Orbit in Obsidian Personal is still starting. Your to-dos appear once it is ready."));
+      let s = null; try { s = api?.status?.(); } catch {}
+      if (s?.state === "failed" && typeof s.message === "string") throw new Error(s.message);
+      throw Object.assign(new Error(t("Orbit in Obsidian Personal is still starting. Your to-dos appear once it is ready.")), { notReady: true });
     }
     await this.ensureStore(api);
     let listed;
-    try { listed = await api.request({ operation: "reminders.list" }); }
-    catch (error) { if (error?.name === "Error") error.notReady = true; throw error; }
+    try { listed = await api.request({ operation: "reminders.list" }); } catch (e) { if (e?.name === "Error") e.notReady = true; throw e; }
     const rows = validRows(listed);
-    this.listedPages = new Set(rows.filter(row => row.kind === "page").map(row => row.targetId));
-    const signature = JSON.stringify(rows.map(row => [row.id, row.acknowledged === true, row.title, row.reason, row.due || "", row.review || ""]));
-    return { api, rows, signature };
+    this.listedPages = new Set(rows.filter(r => r.kind === "page").map(r => r.targetId));
+    return { api, rows };
   }
-  changed() { if (this.active) this.announce(); }
-  schedule() {
-    if (!this.active) return;
-    clearTimeout(this.timer); this.timer = setTimeout(() => { void this.run(() => this.refresh(), false); }, 1000);
+
+  changed() { this.active && this.announce(); }
+  schedule() { if (this.active) { clearTimeout(this.timer); this.timer = setTimeout(() => void this.run(() => this.refresh(), false), 1000); } }
+  async run(fn, show = true) {
+    try { return await fn(); }
+    catch (e) { if (this.active && (show || e?.notReady !== true)) { this.lastError = e?.message || t("Orbit notifications are unavailable."); if (show) new Notice(t(this.lastError)); this.changed(); } }
   }
-  async run(action, showError = true) {
-    try { return await action(); }
-    catch (error) {
-      if (!this.active) return;
-      const message = error?.message || t("Orbit notifications are unavailable.");
-      if (!showError && error?.notReady === true) return;
-      if (message !== this.lastError) this.logger?.warn("notify.failed", { error: message });
-      this.lastError = message; if (showError) new Notice(t(message)); this.changed();
-    }
-  }
+
   loadDevice() {
-    let value = null;
-    try { value = typeof this.app.loadLocalStorage === "function" ? this.app.loadLocalStorage(DEVICE) : JSON.parse(globalThis.localStorage?.getItem(`${this.app.appId}-${DEVICE}`) || "null"); }
-    catch { value = null; }
-    const panes = {};
-    for (const tab of Object.keys(TABS)) {
-      const item = value?.panes?.[tab], open = {}, shares = {}, fields = name => (item?.[name] && typeof item[name] === "object" && !Array.isArray(item[name]) ? item[name] : {});
-      for (const [id, flag] of Object.entries(fields("open"))) if (PANE_ID.test(id) && typeof flag === "boolean") open[id] = flag;
-      for (const [id, share] of Object.entries(fields("shares"))) if (PANE_ID.test(id) && Number.isFinite(share) && share >= SHARE_MIN && share <= SHARE_MAX) shares[id] = share;
-      panes[tab] = { open, shares };
-    }
-    return { check: ["untested", "pending", "seen", "missed"].includes(value?.check) ? value.check : "untested", at: Number.isSafeInteger(value?.at) ? value.at : 0,
-      openIn: OPEN_IN.includes(value?.openIn) ? value.openIn : "reuse", activityOnStart: value?.activityOnStart === true, activity: activityState(value?.activity), panes };
+    let v = null; try { v = this.app.loadLocalStorage?.(DEV); } catch {}
+    return { openIn: OPEN_OPTS.some(([k]) => k === v?.openIn) ? v.openIn : "reuse", activity: activityState(v?.activity), panes: isObj(v?.panes) ? { ...v.panes } : {} };
   }
-  saveDevice(patch, { quiet = false } = {}) {
-    this.device = { ...this.device, ...patch };
-    try {
-      if (typeof this.app.saveLocalStorage === "function") this.app.saveLocalStorage(DEVICE, this.device);
-      else globalThis.localStorage?.setItem(`${this.app.appId}-${DEVICE}`, JSON.stringify(this.device));
-    } catch {}
-    if (!quiet) this.changed();
-  }
-  store() { return this.stateStore?.store || (this.memory ||= memoryStore()); }
+  saveDevice(p, quiet = false) { this.device = { ...this.device, ...p }; try { this.app.saveLocalStorage?.(DEV, this.device); } catch {} if (!quiet) this.changed(); }
+  store() { return this.stateStore?.store || (this.memory ||= memStore()); }
   ensureStore(api = this.provider()) {
     if (this.stateStore) return this.stateStore.ready;
-    let device = null;
-    try { device = api?.deviceId?.() || null; } catch { device = null; }
-    device ||= deviceIdOf(this.app);
-    if (!device) return Promise.resolve(this.store());
-    let store;
+    const dev = [api?.deviceId?.(), getCapability(this.app, "store")?.deviceId?.(), this.app?.loadLocalStorage?.("orbit-personal-device")].find(validDeviceId);
+    if (!dev) return Promise.resolve(this.store());
     try {
-      store = new ReplicatedState(this.app, { namespace: "notify", device, folder: () => place("state"),
-        retentionDays: { default: 180, prefixes: { "r:": 30, "b:": 30, "z:": 31, "t:": 60 } }, forever: ["visit:"],
-        onChange: () => { this.changed(); this.schedule(); }, onError: () => this.changed() });
-    } catch (error) { this.logger?.warn("notify.state-failed", { error: error?.message || "Error" }); return Promise.resolve(this.store()); }
-    const entry = { store, ready: null };
-    entry.ready = store.load().catch(() => {}).then(() => { this.changed(); return store; });
-    this.stateStore = entry;
-    return entry.ready;
+      const st = new ReplicatedState(this.app, { namespace: "notify", device: dev, folder: () => place("state"), retentionDays: { default: 180, prefixes: { "r:": 30, "b:": 30, "z:": 31, "t:": 60 } }, forever: ["visit:"], onChange: () => { this.changed(); this.schedule(); }, onError: () => this.changed() });
+      return (this.stateStore = { store: st, ready: st.load().catch(() => {}).then(() => (this.changed(), st)) }).ready;
+    } catch { return Promise.resolve(this.store()); }
   }
-  tab() { const tab = this.store().get("ui:tab"); return tab === "notices" || tab === "comments" ? tab : "todo"; }
-  setTab(id) { this.store().set("ui:tab", id === "notices" || id === "comments" ? id : "todo"); this.changed(); }
-  paneOpen(tab, id, last = false) { const value = this.device.panes?.[tab]?.open?.[id]; return typeof value === "boolean" ? value : !last; }
-  setPaneOpen(tab, id, open) { this.savePanes(tab, item => ({ ...item, open: { ...item.open, [id]: Boolean(open) } })); }
-  paneShare(tab, id) { const value = this.device.panes?.[tab]?.shares?.[id]; return Number.isFinite(value) ? value : 1; }
-  setPaneShares(tab, shares) {
-    const clean = Object.fromEntries(Object.entries(shares).filter(([id, value]) => PANE_ID.test(id) && Number.isFinite(value)).map(([id, value]) => [id, Math.min(Math.max(value, SHARE_MIN), SHARE_MAX)]));
-    this.savePanes(tab, item => ({ ...item, shares: { ...item.shares, ...clean } }));
-  }
-  savePanes(tab, change) {
-    if (!Object.hasOwn(TABS, tab)) return;
-    const panes = this.device.panes || {}, item = panes[tab] || { open: {}, shares: {} };
-    this.saveDevice({ panes: { ...panes, [tab]: change(item) } }, { quiet: true });
-  }
-  startCount() {
-    const el = this.countEl = this.addStatusBarItem();
-    el.classList.add("orbit-notify-status", "mod-clickable"); el.hidden = true;
-    el.setAttribute("role", "button"); el.setAttribute("tabindex", "0"); el.setAttribute("data-tooltip-position", "top");
-    const open = () => { void this.run(async () => { if (this.tab() !== "todo") this.setTab("todo"); await this.openInbox(); }); };
-    this.registerDomEvent(el, "click", open);
-    this.registerDomEvent(el, "keydown", event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(); } });
-    for (const name of ["orbit-notify:changed", "orbit-personal:changed", "orbit-workspace:changed", "orbit-language:changed"]) this.registerEvent(this.app.workspace.on(name, () => this.queueCount()));
-  }
-  queueCount() { if (!this.active || !this.countEl) return; clearTimeout(this.countTimer); this.countTimer = setTimeout(() => { void this.renderCount(); }, 250); }
-  async renderCount() {
-    const el = this.countEl, generation = (this.countGeneration = (this.countGeneration || 0) + 1);
-    let open = 0, unread = 0;
-    try {
-      const { rows } = await this.snapshot(), list = this.todoList(rows).open;
-      open = list.length; unread = list.filter(row => !this.todoRead(row.id)).length; this.lastCount = { open, unread };
-    } catch {
-      ({ open, unread } = this.provider() && this.lastCount ? this.lastCount : { open: 0, unread: 0 });
-    }
-    if (!this.active || el !== this.countEl || generation !== this.countGeneration) return;
-    el.hidden = !open; el.classList.toggle("is-unread", unread > 0);
-    el.textContent = t("To-do {count}", { count: open });
-    el.setAttribute("aria-label", t("{open} open to-dos, {unread} unread", { open, unread }));
-  }
+
+  tab() { return normTab(this.store().get("ui:tab")); }
+  setTab(id) { this.store().set("ui:tab", normTab(id)); this.changed(); }
+  paneOpen(tb, id, last = false) { const v = this.device.panes?.[`${tb}:${id}`]; return typeof v === "boolean" ? v : !last; }
+  setPaneOpen(tb, id, op) { if (TABS[tb]) this.saveDevice({ panes: { ...this.device.panes, [`${tb}:${id}`]: Boolean(op) } }, true); }
+  updateCount(open, unread) { this.lastCount = { open, unread }; if (this.countEl && this.active) { this.countEl.hidden = !open; this.countEl.textContent = t("To-do {count}", { count: open }); } }
+
   async refresh() {
     if (!this.delivery) throw new Error(this.lastError || t("Notification state is unavailable."));
-    if (this.refreshing) { this.refreshPending = true; return this.refreshing; }
-    const span = this.logger?.span("notify.refresh");
-    this.refreshing = (async () => {
-      const state = this.delivery.state, error = this.lastError;
-      let changed = false;
-      do {
-        this.refreshPending = false;
-        const snapshot = await this.snapshot({ fresh: true });
-        if (snapshot.signature !== this.lastSignature) {
-          this.lastSignature = snapshot.signature; this.epoch++; changed = true;
-          if (this.snapshotMemo?.api === snapshot.api) this.snapshotMemo.epoch = this.epoch;
-        }
-        this.todoList(snapshot.rows, { record: true });
-        this.lastError = "";
-        await this.delivery.refresh({ reminders: snapshot.rows });
-      } while (this.refreshPending && this.active);
-      if (changed || this.delivery.state !== state || error !== this.lastError) this.changed();
-    })().finally(() => { this.refreshing = null; span?.end(); });
-    return this.refreshing;
+    return (this.refreshing ||= (async () => {
+      const { rows } = await this.snapshot(true), open = this.todoList(rows, true).open;
+      this.updateCount(open.length, open.filter(r => !this.todoRead(r.id)).length);
+      this.lastError = ""; await this.delivery.refresh(rows); this.changed();
+    })().finally(() => { this.refreshing = null; }));
   }
-  failures(rows = []) {
-    const receipts = this.delivery?.state.receipts || {};
-    return [...rows.map(row => row.id), ...(this.delivery?.state.notices || []).map(notice => notice.id)].filter(id => receipts[id]?.status === "failed").length;
-  }
-  permissionState() {
-    const host = globalThis.Notification;
-    return typeof host === "function" && ["granted", "denied", "default"].includes(host.permission) ? host.permission : "unsupported";
-  }
-  bannerState() {
-    if (!this.delivery) return "unavailable";
-    if (!this.delivery.config.enabled) return "off";
-    const access = this.permissionState(), check = this.device.check;
-    return access !== "granted" ? access : check === "seen" ? "confirmed" : ["pending", "missed"].includes(check) ? check : "untested";
-  }
-  async requestPermission() {
-    const result = await this.notifier.requestPermission();
-    if (!result.ok) throw new Error(notifierText(result));
-    this.lastError = "";
-    try { await this.retry(); } catch {}
-  }
-  async sendTest() {
-    if (this.permissionState() === "default") { const granted = await this.notifier.requestPermission(); if (!granted.ok) throw new Error(notifierText(granted)); }
-    const result = this.notifier.notify({ title: "Orbit", body: t("This is a test banner from Orbit. If you can read it, banners work on this device."), tag: "orbit-test" });
-    if (!result.ok) throw new Error(notifierText(result));
-    this.saveDevice({ check: "pending", at: Date.now() });
-  }
-  confirmBanner(seen) { this.saveDevice({ check: seen ? "seen" : "missed", at: Date.now() }); }
-  openSystemSettings() {
-    const url = SETTINGS_URL[platform()];
-    if (!url) throw new Error(t("Allow Obsidian in your system notification settings."));
-    let shell = null;
-    try { shell = require("electron")?.shell; } catch { shell = null; }
-    if (typeof shell?.openExternal === "function") return shell.openExternal(url);
-    window.open(url);
-  }
-  openSettings() {
-    const settings = this.app.setting;
-    if (typeof settings?.open !== "function") throw new Error(t("Open Settings → Orbit Notify."));
-    settings.open(); settings.openTabById?.(this.manifest.id);
-  }
-  async retry() {
-    if (!this.delivery) throw new Error(this.lastError || t("Notification state is unavailable."));
-    const { rows } = await this.snapshot();
-    await this.delivery.retry(rows); await this.refresh();
-  }
-  async snooze(id, milliseconds) {
-    if (!this.delivery) throw new Error(this.lastError || t("Notification state is unavailable."));
-    const { rows } = await this.snapshot();
-    const until = await this.delivery.snooze(id, milliseconds, rows), row = rows.find(item => item.id === id);
-    if (row) this.store().set(`z:${this.todoKey(row)}`, until);
-    this.changed();
-  }
+
+  failures(rows = []) { const rc = this.delivery?.receipts || {}; return [...rows, ...(this.delivery?.list || [])].filter(x => rc[x.id] === "failed").length; }
+  async requestPermission() { if (!(await this.notifier.requestPermission()).ok) throw new Error(BAN_ERR()); this.lastError = ""; try { await this.delivery?.retry(); await this.refresh(); } catch {} }
+  async sendTest() { if (globalThis.Notification?.permission === "default") await this.requestPermission(); if (!this.notifier.notify({ title: "Orbit", body: t("This is a test banner from Orbit. If you can read it, banners work on this device."), tag: "orbit-test" }).ok) throw new Error(BAN_ERR()); }
+  openSettings() { const s = this.app.setting; s?.open?.(); s?.openTabById?.(this.manifest.id); }
+  async snooze(r, ms = DAY) { this.store().set(`z:${this.todoKey(r)}`, Date.now() + ms); this.changed(); }
   async completeTask(id) {
-    const api = this.provider();
-    if (!this.current(api)) throw new Error(t("Orbit in Obsidian Personal is still starting. Try again in a moment."));
-    const task = record(api, "task", id);
-    if (!task) throw new Error(t("This task is no longer available."));
-    await api.request({ operation: "task.update", id, patch: { status: "done" }, expectedHeads: task.heads });
+    const a = this.provider(), tk = this.current(a) ? recOf(a, "task", id) : null;
+    if (!this.current(a)) throw new Error(WAIT());
+    if (!tk) throw new Error(t("This task is no longer available."));
+    await a.request({ operation: "task.update", id, patch: { status: "done" }, expectedHeads: tk.heads });
   }
-  bannerFacts(row, notice) {
-    const api = this.provider();
-    if (notice) {
-      const first = row.paths[0], task = !first && row.tasks[0] ? record(api, "task", row.tasks[0]) : null, more = row.paths.length + row.tasks.length - 1;
-      return { item: first ? basename(first) : task?.values?.title || "", context: more > 0 ? [{ text: t("+{count} more", { count: more }) }] : [] };
-    }
-    if (row.kind === "page") return { item: row.title, context: [] };
-    const values = record(api, "task", row.targetId)?.values || {}, context = [];
-    if (row.due) context.push({ text: t("Due {date}", { date: dueText(row.due) }) });
-    const priority = priorityChip(values.priority);
-    if (priority) context.push({ text: priority.text });
-    return { item: values.title || row.title, context };
-  }
-  async request(input) {
-    if (!input || typeof input !== "object" || Array.isArray(input) || typeof input.operation !== "string") throw new Error("Provide a JSON request object with an operation.");
-    const fields = allowed => {
-      const unknown = Object.keys(input).filter(key => !allowed.includes(key));
-      if (unknown.length) throw new Error(`Unknown ${input.operation} fields: ${unknown.join(", ")}.`);
+
+  async request(x) {
+    const op = isObj(x) ? x.operation : "";
+    if (op === "notify.review") return this.reviewRequest(x);
+    if (op === "notify.read") return this.markReadIds(x.ids, x.read !== false);
+    if (op === "notify.stats") return this.statsRequest(x);
+    if (op !== "notify.list") throw new Error(`Unknown operation: ${op}`);
+    let rows = [], error = ""; try { ({ rows } = await this.snapshot()); } catch (e) { error = e?.message || "Unavailable"; }
+    const rc = this.delivery?.receipts || {}, ls = this.todoList(rows);
+    return {
+      todo: [...ls.open, ...ls.archived].map(r => { const a = r.archivedAt !== undefined; return { ...r, section: a ? "archived" : todoSection(r), read: this.todoRead(r.id), archived: a, delivery: rc[r.id] || "" }; }),
+      notices: this.noticeList().map(n => ({ ...n, section: noticeSection(n) })), ...(error ? { error } : {}),
     };
-    switch (input.operation) {
-      case "notify.review": fields(REVIEW_FIELDS); return this.reviewRequest(input);
-      case "notify.list": fields(["operation"]); return this.listRequest();
-      case "notify.read":
-        fields(["operation", "ids", "read"]);
-        if (input.read !== undefined && typeof input.read !== "boolean") throw new Error("read must be true or false.");
-        return this.markReadIds(input.ids, input.read !== false);
-      case "notify.stats": fields(["operation", "days", "keywords"]); return this.statsRequest(input);
-      default: throw new Error(`Unknown Orbit Notify operation: ${input.operation}`);
-    }
   }
-  async reviewRequest(input) {
-    if (!this.delivery) throw new Error("Orbit Notify is not loaded, so no notice was recorded.");
-    const api = this.provider();
-    if (!this.current(api)) throw new Error("Orbit in Obsidian Personal is not ready yet, so no notice was recorded. Try again in a moment.");
-    const summary = typeof input.summary === "string" ? input.summary.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").trim() : "";
-    if (!summary || summary.length > SUMMARY_CHARS) throw new Error(`summary must be 1–${SUMMARY_CHARS} characters.`);
-    const list = (name, max) => {
-      const value = input[name] ?? [];
-      if (!Array.isArray(value) || value.length > LIST_MAX || value.some(item => typeof item !== "string" || !item || item.length > max) || new Set(value).size !== value.length) {
-        throw new Error(`${name} must be a list of at most ${LIST_MAX} unique, non-empty strings.`);
-      }
-      return [...value];
-    };
-    const paths = list("paths", PATH_CHARS), tasks = list("tasks", ID_CHARS);
-    for (const path of paths) {
-      const file = this.app.vault.getAbstractFileByPath(path);
-      if (!(file instanceof TFile) || file.extension !== "md" || file.path !== path || !this.allowed(path)) throw new Error(`Page is missing or not a page Orbit opens: ${path}`);
-    }
-    for (const id of tasks) if (!api.get("task", id)) throw new Error(`Task not found: ${id}`);
-    if (input.key !== undefined && (typeof input.key !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(input.key))) throw new Error("key must be 1–128 characters from A–Z, a–z, 0–9, '.', '_', ':' and '-'.");
-    const id = noticeId(input.key !== undefined ? ["key", input.key] : [paths, tasks, summary]);
-    const result = await this.delivery.ingest({ id, group: noticeGroup(id, paths), at: Date.now(), summary, paths, tasks });
-    if (result.status === "duplicate") return { id, status: "duplicate" };
-    this.changed();
-    try { await this.refresh(); } catch {}
-    const status = this.delivery.receipt(id)?.status;
-    return { id, status: ["submitted", "folded", "failed"].includes(status) ? status : this.delivery.config.enabled ? "pending" : "disabled" };
+
+  async reviewRequest(x) {
+    const a = this.provider(), s = typeof x.summary === "string" ? x.summary.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").trim() : "", bad = () => { throw new Error(t("Invalid notice.")); };
+    if (!this.delivery || !this.current(a) || !s || s.length > 200) bad();
+    const ls = (k, m) => { const v = x[k] ?? []; if (!Array.isArray(v) || v.length > 20 || v.some(i => typeof i !== "string" || !i || i.length > m)) bad(); return [...new Set(v)]; };
+    const ps = ls("paths", 1024), ts = ls("tasks", 256);
+    for (const p of ps) if (this.app.vault.getAbstractFileByPath(p)?.extension !== "md" || !this.allowed(p)) throw new Error(`Page not found: ${p}`);
+    for (const id of ts) if (!a.get("task", id)) throw new Error(`Task not found: ${id}`);
+    const id = noticeId(x.key ? ["key", String(x.key)] : [ps, ts, s]);
+    if ((await this.delivery.ingest({ id, at: Date.now(), summary: s, paths: ps, tasks: ts })) === "duplicate") return { id, status: "duplicate" };
+    this.changed(); try { await this.refresh(); } catch {}
+    return { id, status: this.delivery.receipt(id) || "pending" };
   }
-  async listRequest() {
-    let rows = [], error = "";
-    try { ({ rows } = await this.snapshot()); } catch (failure) { error = failure?.message || "The to-dos are unavailable."; }
-    const receipts = this.delivery?.state.receipts || {}, lists = this.todoList(rows), now = Date.now();
-    const todo = [...lists.open, ...lists.archived].map(row => {
-      const receipt = receipts[row.id], archived = row.archivedAt !== undefined;
-      return { id: row.id, kind: row.kind, targetId: row.targetId, category: row.category || "", reason: row.reason, due: row.due || "", ...(row.review ? { review: row.review } : {}),
-        section: archived ? "archived" : todoSection(row), read: this.todoRead(row.id), archived, delivery: receipt?.status || "",
-        ...(receipt?.status === "snoozed" && receipt.until > now ? { snoozedUntil: receipt.until } : {}) };
-    });
-    const notices = this.noticeList().map(notice => ({ id: notice.id, at: notice.at, paths: notice.paths, tasks: notice.tasks, section: noticeSection(notice), read: notice.read, delivery: notice.delivery }));
-    return { todo, notices, ...(error ? { error } : {}) };
-  }
+
   async markReadIds(ids, read = true) {
-    if (!Array.isArray(ids) || !ids.length || ids.length > 500 || ids.some(id => typeof id !== "string" || !HASH.test(id))) throw new Error("ids must be a list of 1–500 to-do or notice IDs.");
-    let rows = [];
-    try { ({ rows } = await this.snapshot()); } catch { rows = []; }
-    const wanted = [...new Set(ids)], notices = new Map(this.noticeList().map(notice => [notice.id, notice])), lists = this.todoList(rows);
-    const todos = new Set([...lists.open, ...lists.archived].map(row => row.id));
-    const noticeIds = wanted.filter(id => notices.has(id) && notices.get(id).read !== read), todoIds = wanted.filter(id => todos.has(id) && this.todoRead(id) !== read);
-    if (noticeIds.length) this.markNotices(noticeIds, read);
-    if (todoIds.length) this.markTodos(todoIds, read);
-    return { updated: noticeIds.length + todoIds.length };
+    if (!Array.isArray(ids) || !ids.length || ids.length > 500 || ids.some(id => !HASH.test(String(id)))) throw new Error("Invalid ids.");
+    let rows = []; try { ({ rows } = await this.snapshot()); } catch {}
+    const w = [...new Set(ids)], ls = this.todoList(rows), hit = xs => { const s = new Set(xs.map(x => x.id)); return w.filter(id => s.has(id)); };
+    const nIds = hit(this.noticeList()), tIds = hit([...ls.open, ...ls.archived]);
+    nIds.length && this.markNotices(nIds, read);
+    tIds.length && this.markTodos(tIds, read);
+    return { updated: nIds.length + tIds.length };
   }
-  unload() {
-    this.unloading = true;
-    try { this.changeStats?.finish(); } catch (error) { this.logger?.warn("notify.change-stats", { error: error?.name || "Error" }); }
-    return super.unload();
-  }
+
+  unload() { this.unloading = true; try { void this.changeStats?.finish(); } catch {} return super.unload(); }
   onunload() {
-    void this.logger?.dispose().catch(() => {});
-    this.active = false; clearTimeout(this.timer); clearTimeout(this.countTimer); this.countEl = null;
-    this.logStarted?.();
+    this.active = false; clearTimeout(this.timer); this.countEl = null; this.logStarted?.();
+    for (const id of [...(this.providers?.keys() || [])]) this.withdraw(id);
     this.delivery?.dispose(); this.notifier?.dispose(); this.announce?.cancel(); this.api = undefined;
     void this.stateStore?.store?.dispose?.(); this.stateStore = null;
     require("../../../../orbit-core/ui/floating").closeOverlays(this);
-    releaseKitStyles(this);
-    this.app.workspace.trigger("orbit-notify:changed");
+    releaseKitStyles(this); this.app.workspace.trigger("orbit-notify:changed");
   }
 };
-for (const part of [Lists, Navigation, Activity, Stats]) {
-  for (const name of Object.getOwnPropertyNames(part.prototype)) if (name !== "constructor") Object.defineProperty(module.exports.prototype, name, Object.getOwnPropertyDescriptor(part.prototype, name));
-}
+
+for (const part of [Lists, Navigation, Activity, Stats]) for (const k of Object.getOwnPropertyNames(part.prototype)) if (k !== "constructor") Object.defineProperty(module.exports.prototype, k, Object.getOwnPropertyDescriptor(part.prototype, k));

@@ -5,6 +5,7 @@ import { requireWithObsidian } from "./helpers/obsidian.mjs";
 const require = requireWithObsidian(import.meta.url);
 const { Lists, commentRows } = require("../plugins/orbit-notify/src/todos.js");
 const { TABS, commentSection } = require("../plugins/orbit-notify/src/notify-sections.js");
+const OrbitNotifyPlugin = require("../plugins/orbit-notify/src/plugin.js");
 
 const AGENT = { harness: "Claude Code", model: "Opus 5.5" };
 const id = n => `${String(n).padStart(8, "0")}-0000-4000-8000-000000000000`;
@@ -42,5 +43,27 @@ describe("Notify's rows of comments by agents", () => {
     assert.equal(values.size, 0);
     assert.deepEqual(TABS.comments, { sections: ["unread"], last: "read" });
     assert.equal(commentSection({ read: true }), "read");
+  });
+
+  it("marks a comment read only after reveal resolves (BUG-290)", async () => {
+    const values = new Map();
+    const store = { get: key => values.get(key), setMany(patch) { for (const [key, value] of Object.entries(patch)) { if (value === null) values.delete(key); else values.set(key, value); } } };
+    let shouldFail = true;
+    const plugin = Object.assign(Object.create(OrbitNotifyPlugin.prototype), {
+      store: () => store,
+      changed() {},
+      commentsApi: () => ({
+        async reveal() {
+          if (shouldFail) throw new Error("Missing passage");
+          return true;
+        },
+      }),
+    });
+    const row = { id: id(7), threadId: id(1) };
+    await assert.rejects(() => plugin.openComment(row), /Missing passage/);
+    assert.equal(plugin.commentRead(row.id), false);
+    shouldFail = false;
+    await plugin.openComment(row);
+    assert.equal(plugin.commentRead(row.id), true);
   });
 });

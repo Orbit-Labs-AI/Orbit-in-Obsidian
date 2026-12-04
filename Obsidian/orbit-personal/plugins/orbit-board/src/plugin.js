@@ -1,6 +1,6 @@
 "use strict";
 
-const { Plugin, ItemView, Notice, TFile } = require("obsidian");
+const { Plugin, ItemView, Notice } = require("obsidian");
 const kit = require("../../../../orbit-core/ui/ui-kit");
 const { t, configureI18n, registerCatalogs, language } = require("../../../../orbit-core/runtime/i18n");
 const { createLogger } = require("../../../../orbit-core/runtime/diagnostics");
@@ -152,8 +152,8 @@ class OrbitBoardPlugin extends Plugin {
     }));
     try { this.seedReviewSignatures(reviewsApi(this.app)?.list?.() || []); } catch {}
     const mc = this.app.metadataCache, vt = this.app.vault;
-    if (typeof mc?.on === "function") this.registerEvent(mc.on("changed", (f, _d, m) => this.reviewPageChanged(f?.path, m?.frontmatter)));
-    if (typeof vt?.on === "function") {
+    if (mc?.on) this.registerEvent(mc.on("changed", (f, _d, m) => this.reviewPageChanged(f?.path, m?.frontmatter)));
+    if (vt?.on) {
       this.registerEvent(vt.on("delete", f => this.reviewPageChanged(f?.path, null)));
       this.registerEvent(vt.on("rename", (f, prev) => { this.reviewPageChanged(prev, null); this.reviewPageChanged(f?.path, mc?.getFileCache?.(f)?.frontmatter); }));
     }
@@ -194,7 +194,7 @@ class OrbitBoardPlugin extends Plugin {
     if (a && !provs.has(a)) provs.set(a, ++pSeq);
     r.provider = a ? provs.get(a) : 0;
     try { if (Number.isFinite(a?.workspace?.revision)) r.workspace = `r${a.workspace.revision}`; } catch {}
-    for (const k of ["reviews", "choices"]) try { if (typeof a?.[k]?.revision === "function") r[k] = `r${a[k].revision()}`; } catch {}
+    for (const k of ["reviews", "choices"]) try { if (a?.[k]?.revision) r[k] = `r${a[k].revision()}`; } catch {}
     return r;
   }
   snapshot() {
@@ -217,7 +217,7 @@ class OrbitBoardPlugin extends Plugin {
     if (!this.active) throw new Error("Orbit Board inactive.");
     const a = this.provider();
     if (!a) throw new Error(u.NO_API);
-    if (!rescan && typeof a.settle === "function") await a.settle(); else await a.refresh();
+    await (!rescan && a.settle ? a.settle() : a.refresh());
     if (!this.active || this.provider() !== a) throw new Error("Provider reloaded.");
     if (write && !a.ready()) throw new Error(STARTING);
     const p = write ? a.errors() || [] : [];
@@ -226,7 +226,7 @@ class OrbitBoardPlugin extends Plugin {
   }
   rescanProvider() { return this.readyProvider(false, { rescan: true }); }
   subscribe(cb) { this.subscribers.add(cb); return () => this.subscribers.delete(cb); }
-  notify() { (this.notifySoon ||= frameBatched(() => { if (this.active) for (const cb of this.subscribers || []) { try { cb(); } catch (e) { console.error("orbit-board:", e); } } }))(); }
+  notify() { (this.notifySoon ||= frameBatched(() => { if (this.active) for (const cb of this.subscribers || []) try { cb(); } catch (e) { console.error("orbit-board:", e); } }))(); }
   async run(label, fn, ctrl, view = null) {
     if (ctrl?.dataset.busy === "true") return false;
     const dis = ctrl?.disabled, tg = view || this.app?.workspace?.getActiveViewOfType?.(OrbitBoardView);
@@ -243,8 +243,8 @@ class OrbitBoardPlugin extends Plugin {
     let lf = this.app.workspace.getLeavesOfType(u.VIEW_TYPE)[0];
     if (!lf) { lf = this.app.workspace.getLeaf("tab"); await lf.setViewState({ type: u.VIEW_TYPE, active: true }); }
     await this.app.workspace.revealLeaf(lf);
-    if (typeof lf.loadIfDeferred === "function") await lf.loadIfDeferred();
-    return typeof lf.view?.selectTab === "function" ? lf.view : null;
+    await lf.loadIfDeferred?.();
+    return lf.view?.selectTab ? lf.view : null;
   }
   async openSection(sec = "tasks") {
     const v = await this.openBoard();
@@ -267,8 +267,9 @@ class OrbitBoardPlugin extends Plugin {
     try { const st = fm ? reviewState(fm) : null; sig = st ? `${st.state}|${st.reviewed || ""}` : ""; } catch {}
     const had = this.reviewSignatures.has(p), prev = this.reviewSignatures.get(p) || "";
     if (sig === prev && (sig || !had)) {
-      if (!sig && !had) { let ls = []; try { ls = reviewsApi(this.app)?.list?.() || []; } catch {} if (!ls.some(r => r.path === p)) return; }
-      else return;
+      if (sig || had) return;
+      let ls = []; try { ls = reviewsApi(this.app)?.list?.() || []; } catch {}
+      if (!ls.some(r => r.path === p)) return;
     }
     sig ? this.reviewSignatures.set(p, sig) : this.reviewSignatures.delete(p);
     clearTimeout(this.reviewTimer);
@@ -276,7 +277,7 @@ class OrbitBoardPlugin extends Plugin {
   }
   async openTask(id) {
     const a = await this.readyProvider();
-    if (typeof id !== "string" || (typeof a.workspace.has === "function" ? !a.workspace.has(id) : !a.get?.("task", id))) throw new Error(u.NO_TASK);
+    if (typeof id !== "string" || (a.workspace.has ? !a.workspace.has(id) : !a.get?.("task", id))) throw new Error(u.NO_TASK);
     const v = await this.openBoard();
     v?.openTaskPane(id);
     return v;
@@ -284,19 +285,14 @@ class OrbitBoardPlugin extends Plugin {
   async openChoice(id) { const v = await this.openBoard(); v?.openChoicePane(id || null); return v; }
   async openNote(p) {
     const f = typeof p === "string" && /\.md$/i.test(p) ? this.app.vault.getAbstractFileByPath(p) : null;
-    if (!(f instanceof TFile) || f.extension.toLowerCase() !== "md") throw new Error("Missing note.");
+    if (!f || f.extension?.toLowerCase() !== "md") throw new Error("Missing note.");
     await this.app.workspace.getLeaf(false).openFile(f);
   }
   onunload() {
-    this.active = false;
-    this.notifySoon?.cancel();
+    this.active = false; this.notifySoon?.cancel(); clearTimeout(this.reviewTimer);
     void this.logger?.dispose().catch(() => {});
-    clearTimeout(this.reviewTimer);
-    for (const off of this.routeUnsubs || []) { try { off(); } catch {} }
-    this.routeUnsubs = [];
-    this.api = undefined;
-    this.dragged = null;
-    this.subscribers?.clear();
+    for (const off of this.routeUnsubs || []) try { off(); } catch {}
+    this.routeUnsubs = []; this.api = undefined; this.dragged = null; this.subscribers?.clear();
     require("../../../../orbit-core/ui/floating").closeOverlays(this);
     releaseKitStyles(this);
   }
