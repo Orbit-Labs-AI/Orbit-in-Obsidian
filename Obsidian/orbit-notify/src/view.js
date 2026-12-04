@@ -1141,9 +1141,9 @@ class ReminderView extends ItemView {
     controls().chip(top, { text: t(everyone ? "Announcement" : "Message"), tone: everyone ? "accent" : "blue" }).classList.add("orbit-notify-kind");
     const title = node(top, "span", notice ? notice.title || plainTitle(notice.body, 120) : t("Notice"), "orbit-notify-card-title"); this.label(item, title);
     const meta = node(main, "div", undefined, "orbit-ui-meta orbit-notify-meta"); main.insertBefore(meta, error);
-    const senders = notice ? plugin.noticeSendersOf(notice) : [];
-    let people = senders.length > 1 ? agentTags().renderSenders(meta, senders, { actor, members: data.roster }) : notice ? agentTags().renderAgentTags(meta, { agent: notice.agent, authors: notice.authors, members: data.roster }) : null;
-    if (!people) node(meta, "strong", displayName(row.sender, data.roster), "orbit-notify-actor");
+    const system = Boolean(notice) && require("../../orbit-core/collab/notices").systemNotice(notice), senders = notice && !system ? plugin.noticeSendersOf(notice) : [];
+    let people = senders.length > 1 ? agentTags().renderSenders(meta, senders, { actor, members: data.roster }) : notice && !system ? agentTags().renderAgentTags(meta, { agent: notice.agent, authors: notice.authors, members: data.roster }) : null;
+    if (!people) node(meta, "strong", system ? t("Orbit") : displayName(row.sender, data.roster), "orbit-notify-actor");
     if (notice) people = agentTags().renderRecipients(meta, plugin.noticeRecipientsOf(notice), { actor, members: data.roster }) || people;
     else node(meta, "span", everyone ? t("To everyone") : t("To you"), "orbit-notify-phrase");
     this.time(meta, row.at);

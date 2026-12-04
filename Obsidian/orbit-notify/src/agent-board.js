@@ -73,14 +73,14 @@ class AgentBoard {
     for (const { path, record: notice, addresses } of this.noticesMemo?.list || []) {
       if (N.shownUntil(notice) <= now) continue;
       const recipients = N.noticeRecipients(notice, addresses || null), senders = N.noticeSenders(notice, addresses || null), sender = senders[0];
-      const toMember = I.addressedTo(recipients, me), toAgents = N.toAgentsOf(recipients, actor), byMember = notice.by === actor || N.sentByMember(notice, actor, addresses || null);
+      const system = N.systemNotice(notice), toMember = I.addressedTo(recipients, me), toAgents = N.toAgentsOf(recipients, actor), byMember = !system && (notice.by === actor || N.sentByMember(notice, actor, addresses || null));
       if (!toMember && !toAgents && !byMember) continue;
-      const sent = agent ? N.sentByIdentity(notice, identity, addresses || null) : byMember;
+      const sent = !system && (agent ? N.sentByIdentity(notice, identity, addresses || null) : byMember);
       const scopes = new Set([...(agent ? (I.addressedTo(recipients, identity) ? ["mine"] : []) : (toMember ? ["mine"] : [])), ...(toMember ? ["member"] : []), ...(sent ? ["sent"] : [])]);
       const row = agent ? null : this.noticeRowOf(actor, path, notice, recipients);
       const read = sent || readFor(notice.id, () => (row ? this.activityRead({ id: row.id, at: row.at }, store) : true));
       entries.push({ id: notice.id, time: Date.parse(notice.at), scopes, paths: notice.paths || [], thread: "", row: row?.id || "", notice, recipients,
-        out: { id: notice.id, source: "notice", kind: N.forEveryone(notice) ? "announcement" : "message", at: notice.at, from: identityOut(sender), ...(senders.length > 1 ? { senders: senders.map(identityOut) } : {}), to: recipients.map(identityOut),
+        out: { id: notice.id, source: "notice", kind: N.forEveryone(notice) ? "announcement" : "message", at: notice.at, from: system ? SYSTEM_SENDER : identityOut(sender), ...(!system && senders.length > 1 ? { senders: senders.map(identityOut) } : {}), to: recipients.map(identityOut),
           title: notice.title || "", summary: oneLine(notice.title || notice.body, SUMMARY_MAX), ...(notice.paths?.length ? { paths: [...notice.paths] } : {}),
           ...(notice.tasks?.length ? { tasks: [...notice.tasks] } : {}), ...(notice.decisions?.length ? { decisions: [...notice.decisions] } : {}), expires: notice.expires || "", read } });
     }

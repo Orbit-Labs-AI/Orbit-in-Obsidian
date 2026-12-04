@@ -90,6 +90,15 @@ export default {
     const has = (answer) => Boolean(answer.value?.items?.some(item => item.id === posted.value?.notice));
     ctx.check('scope sent counts the notice for each sender: bob and his Codex/GPT-6, not his Pi agent', has(sentBob) && has(sentCodex) && !has(sentPi), JSON.stringify([sentBob.value?.total, sentCodex.value?.total, sentPi.value?.total]));
 
+    const system = await maint.eval(async () => {
+      const api = window.app.plugins.plugins['orbit-notify'].api, input = { to: ['maint'], title: 'Lifecycle: 1 item(s) need a person', body: '1 × leak', key: 'lifecycle-digest-2026-12-04-e2e00001', days: 7 };
+      const first = await api.postSystemNotice(input), second = await api.postSystemNotice(input);
+      await api.refresh();
+      const items = (api.notices()?.items || []).filter(item => item.record?.key === 'orbit:' + input.key);
+      return { first: first.notice.id, duplicate: second.duplicate === true && second.notice.id === first.notice.id, items: items.length, system: items[0]?.system === true, mine: items[0]?.mine, row: Boolean(items[0]?.row) };
+    });
+    const digestRow = await pollUntil(() => maint.eval(id => window.app.plugins.plugins['orbit-notify'].activity('maint').some(row => row.kind === 'message' && row.group === 'message:' + id), system.first), { tries: 20, waitMs: 500 });
+    ctx.check('a notice from Orbit to the only maintainer reaches that maintainer, whose device posted it, as one inbox row, and a second post of its key is a no-op', system.duplicate && system.items === 1 && system.system && system.mine === false && system.row && Boolean(digestRow), { ...system, digestRow });
     const opened = await maint.eval(async () => {
       await window.app.plugins.plugins['orbit-board'].openBoard();
       const view = window.app.workspace.getLeavesOfType('orbit-board')[0]?.view;

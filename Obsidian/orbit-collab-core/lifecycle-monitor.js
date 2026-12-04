@@ -524,10 +524,11 @@ class LifecycleMonitor {
     if (last && last.signature === digest.signature && now - (Number(last.at) || 0) < DIGEST_EVERY_MS * DIGEST_DAYS) return null;
     if (last && now - (Number(last.at) || 0) < DIGEST_EVERY_MS) return null;
     const notify = this.app.plugins?.plugins?.["orbit-notify"]?.api;
-    if (typeof notify?.postNotice !== "function") return null;
+    const post = typeof notify?.postSystemNotice === "function" ? notify.postSystemNotice : typeof notify?.postNotice === "function" ? notify.postNotice : null;
+    if (!post) return null;
     const admins = (this.plugin.admins?.() || []).filter(Boolean);
     if (!admins.length) return null;
-    const result = await notify.postNotice({ to: admins.slice(0, 50), title: digest.title, body: digest.body, key: digest.key, days: DIGEST_DAYS });
+    const result = await post.call(notify, { to: admins.slice(0, 50), title: digest.title, body: digest.body, key: digest.key, days: DIGEST_DAYS });
     try { this.app.saveLocalStorage?.(key, { signature: digest.signature, at: now, notice: result?.notice?.id || "" }); } catch {}
     this.logger()?.info?.("lifecycle.digest", { findings: digest.total, types: Object.keys(digest.counts).length });
     return result;

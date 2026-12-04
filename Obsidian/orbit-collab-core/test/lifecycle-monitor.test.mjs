@@ -14,7 +14,7 @@ const row = (path, notes) => ({ path, sha256: "00", bytes: 3, kind: "original", 
 const archiveOp = { schema: 1, id: "11111111-1111-4111-8111-111111111111", action: "archive", actor: "bob", device: "dev-b", at: "2026-12-04T01:00:00.000Z", state: "applied",
   documents: [{ path: "页.md", to: "Archive/2026-12-04-页/页.md", documentId: "" }], items: [], attachments: [{ path: "Attachments/x.png", to: ARCHIVED, choice: "archive", done: true }], supersedes: [], restores: [], errors: [] };
 
-function setup({ actor = "maint", device = "dev-a", admins = ["maint"], devices = [], ops = [archiveOp], findings = [], files = null } = {}) {
+function setup({ actor = "maint", device = "dev-a", admins = ["maint"], devices = [], ops = [archiveOp], findings = [], files = null, olderNotify = false } = {}) {
   const store = new Map(files || [
     ["Tools/obsidian/registries.json", DECLARATION],
     ["Attachments/清单.json", R.serialize({ version: 1, assets: [row("Attachments/x.png", ["页.md"])] })],
@@ -47,7 +47,8 @@ function setup({ actor = "maint", device = "dev-a", admins = ["maint"], devices 
     metadataCache: { resolvedLinks: {} },
     workspace: { on: () => ({}), offref: () => {}, trigger: () => {} },
     loadLocalStorage: key => local.get(key) ?? null, saveLocalStorage: (key, value) => local.set(key, value),
-    plugins: { plugins: { "orbit-notify": { api: { postNotice: async notice => { posted.push(notice); return { notice: { id: "n" + posted.length } }; } } } } },
+    plugins: { plugins: { "orbit-notify": { api: { postNotice: async notice => { posted.push({ ...notice, from: "member" }); return { notice: { id: "n" + posted.length } }; },
+      ...(olderNotify ? {} : { postSystemNotice: async notice => { posted.push({ ...notice, from: "orbit" }); return { notice: { id: "n" + posted.length } }; } }) } } } },
   };
   const plugin = { app, isAdmin: login => admins.includes(login), admins: () => admins, devices: new Map(devices.map(record => ["Collaboration/state/devices/" + record.login + "--" + record.device + ".json", { stat: "1:1", record, problem: "" }])), suiteBuild: () => "0.1.0+2026.12.04-dev.19", workspaceService: { ensureFolder: async () => {} }, setIssue: (key, error) => issues.push([key, error?.message || null]) };
   let scans = 0, active = 0, most = 0;
@@ -105,6 +106,8 @@ describe("the lifecycle monitor", () => {
     assert.ok(log.entries[0].undo.length > 0);
     assert.equal(posted.length, 1);
     assert.deepEqual(posted[0].to, ["maint"]);
+    assert.equal(posted[0].from, "orbit", "the digest comes from Orbit itself, so the one maintainer whose device posts it receives it too");
+    assert.match(posted[0].key, /^lifecycle-digest-\d{4}-\d\d-\d\d-[0-9a-f]{8}$/, "with the key that makes a second post of the same digest a no-op on every device");
     const again = await monitor.pass("test", { trace: true });
     assert.deepEqual(again.registries.map(entry => entry.state), ["current"]);
     assert.equal((await monitor.log({})).entries.length, 1);
@@ -248,5 +251,14 @@ it("a maintainer device not seen for 48 hours is skipped, so a retired device ne
     await assert.rejects(monitor.log({ limit: 0 }));
     await assert.rejects(monitor.log({ since: "yesterday" }));
     await assert.rejects(monitor.health({ refresh: "yes" }));
+  });
+
+  it("with an older Notify that has no Orbit notices the digest still goes out as before, with its key", async () => {
+    const { monitor, posted } = setup({ olderNotify: true, findings: [{ type: "leak", written: "person" }] });
+    await monitor.pass("test", { trace: true });
+    assert.equal(posted.length, 1);
+    assert.equal(posted[0].from, "member");
+    assert.match(posted[0].key, /^lifecycle-digest-/);
+    monitor.dispose();
   });
 });

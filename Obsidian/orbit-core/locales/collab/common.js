@@ -123,6 +123,8 @@ module.exports = Object.assign(
     "To {names}": "发给 {names}",
     ", ": "、",
     "+{count} more recipients": "另 {count} 位",
+    "Orbit": "Orbit",
+    "Keys that start with orbit: belong to Orbit's own notices.": "以 orbit: 开头的键留给 Orbit 自己的通知。",
     "From {names}": "来自 {names}",
     "+{count} more senders": "另 {count} 位发送者",
     "Participants: {names}": "参与者：{names}",
