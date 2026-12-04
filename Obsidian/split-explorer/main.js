@@ -12984,14 +12984,13 @@ class SplitExplorerCorePlugin extends Plugin {
     catch (err) { this.report('warn', 'settings.publish', undefined, { error: errorInfo(err) }); }
   }
 
-  saveSwitcherEdit(v, exp) { return this.settings.switcher !== exp ? (new Notice(getT().staleDraft), Promise.resolve(false)) : this.updateSettings({ switcher: v }); }
-  saveHiddenEdit(v, exp) { return !sameLines(this.settings.hidden, exp) ? (new Notice(getT().staleDraft), Promise.resolve(false)) : this.updateSettings({ hidden: cleanLines(v.split('\n')) }); }
+  rulesOf(s) { return s === 'vault' ? this.vaultText : [...this.settings.rules]; }
+  _stale() { new Notice(getT().staleDraft); return false; }
+  async saveSwitcherEdit(v, exp) { return this.settings.switcher === exp ? this.updateSettings({ switcher: v }) : this._stale(); }
+  async saveHiddenEdit(v, exp) { return sameLines(this.settings.hidden, exp) ? this.updateSettings({ hidden: cleanLines(v.split('\n')) }) : this._stale(); }
 
   async saveRulesEdit(scope, val, exp) {
-    if (!sameValue(scope === 'vault' ? this.vaultText : [...this.settings.rules], exp)) {
-      new Notice(getT().staleDraft);
-      return false;
-    }
+    if (!sameValue(this.rulesOf(scope), exp)) return this._stale();
     const ch = this.beginChange();
     if (scope === 'vault') {
       const text = val.trim() ? `${val.replace(/\s+$/, '')}\n` : '';
