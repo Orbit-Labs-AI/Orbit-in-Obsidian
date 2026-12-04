@@ -710,4 +710,4 @@ const whiteboardPanel = {
   connectTasks(kind, from, to) { return editCard(this, to, () => addRelation(this.plugin, kind, from, to)); },
 };
 
-module.exports = { whiteboardPanel, CARD, stampAfter, sameLayoutMap, unsupportedLayoutError };
+module.exports = { whiteboardPanel };

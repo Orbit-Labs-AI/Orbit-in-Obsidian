@@ -34,7 +34,7 @@ const {
 const { breadcrumb, fileName, coldRecord, retryCold, linkedDecisions, decisionState } = require("./panels");
 
 const docState = () => require("../../orbit-core/collab/document-state");
-const ACTIVITY_DEADLINE_MS = 15000, ACTIVITY_SKELETON_ROWS = 3, MAX_LINKS = 20;
+const ACTIVITY_DEADLINE_MS = 15000, MAX_LINKS = 20;
 const PRIORITY_ORDER = ["none", "urgent", "high", "medium", "low"];
 const CONVERT_FIELDS = new Set(["title", "description", "status", "assignee", "priority", "due", "labels", "project", "cycle"]);
 const INLINE_FIELDS = new Set(["title", "status", "assignee"]);
@@ -376,7 +376,7 @@ async function renderActivity(plugin, app, id, list, current) {
   list.replaceChildren();
   const holder = { load: null };
   const surface = loadSurface(list, {
-    skeleton: { shape: "rows", count: ACTIVITY_SKELETON_ROWS, avatar: true },
+    skeleton: { shape: "rows", count: 3, avatar: true },
     label: t("Loading history…"),
     render: (host, entries) => {
       const api = plugin.provider();
@@ -673,6 +673,7 @@ class TaskEditorModal extends BoardModal {
     for (const fn of [this.renderDocs, this.renderParent, this.renderDecision, this.renderBlocked, this.renderRelated, this.renderChildren]) fn.call(this);
   }
   clearBox(box) { for (const c of [...box.children]) if (!c.classList.contains("orbit-ui-field-label")) c.remove(); }
+  runAttempt = (l, a, c) => this.attempt(l, a, c);
   draftRelations() {
     return draftTasks(this.plugin.snapshot().tasks, {
       id: this.id, values: { parentId: this.parentValue ?? this.base.parentId ?? "", blockedBy: [...(this.blockedBy || [])], related: [...(this.related || [])] },
@@ -685,7 +686,7 @@ class TaskEditorModal extends BoardModal {
     renderDocList(this.plugin, this.app, this.docsBox, {
       links: this.links, single: this.singleDoc, editable: !this.locked, focusKey: "editor-doc",
       exclude: [...this.links, this.record?.source?.path || this.candidate?.source?.path].filter(Boolean),
-      run: (l, a, c) => this.attempt(l, a, c),
+      run: this.runAttempt,
       openDoc: async target => {
         const file = this.app.vault.getAbstractFileByPath(target);
         if (!file || typeof file.extension !== "string") throw new Error("The linked Markdown note does not exist. No file was created.");
@@ -721,7 +722,7 @@ class TaskEditorModal extends BoardModal {
     const byId = taskRelations(this.plugin.snapshot()).byId;
     sortableList(this.plugin, this.childrenBox, {
       rows: this.children.map((c, i) => c.id ? taskListRow(byId.get(c.id), c.id, null) : { id: `new:${i}`, icon: "plus-circle", title: c.title, meta: t("New subtask") }),
-      focusKey: "editor-child", removeLabel: "Remove subtask", empty: this.locked ? t("None") : "", run: (l, a, c) => this.attempt(l, a, c),
+      focusKey: "editor-child", removeLabel: "Remove subtask", empty: this.locked ? t("None") : "", run: this.runAttempt,
       onRemove: this.locked ? null : id => { this.children = this.children.filter((c, i) => (c.id || `new:${i}`) !== id); this.renderChildren(); },
     });
     if (this.locked) return;
@@ -771,7 +772,7 @@ class TaskEditorModal extends BoardModal {
     });
     sortableList(this.plugin, this.relatedBox, {
       rows: [...ownRows, ...inRows], focusKey: "editor-related", removeLabel: "Remove related task", empty: locked ? t("None") : "",
-      run: (l, a, c) => this.attempt(l, a, c),
+      run: this.runAttempt,
       onRemove: locked ? null : id => { this.related = this.related.filter(i => i !== id); this.touch("related"); this.renderRelated(); },
     });
     if (this.locked) return;
@@ -810,7 +811,7 @@ class TaskEditorModal extends BoardModal {
     const byId = taskRelations(this.plugin.snapshot()).byId;
     sortableList(this.plugin, this.blockedBox, {
       rows: this.blockedBy.map(id => taskListRow(byId.get(id), id, null)), empty: this.locked ? t("None") : "", focusKey: "editor-blocked", removeLabel: "Remove prerequisite",
-      run: (l, a, c) => this.attempt(l, a, c),
+      run: this.runAttempt,
       onMove: this.locked ? null : order => { this.blockedBy = order; this.touch("blockedBy"); this.renderBlocked(); },
       onRemove: this.locked ? null : id => { this.blockedBy = this.blockedBy.filter(i => i !== id); this.touch("blockedBy"); this.renderBlocked(); },
     });
@@ -1070,8 +1071,13 @@ class TaskDetailPane {
   openTask(id) { return this.host.openTask ? this.host.openTask(id) : this.plugin.openTask(id); }
   openDecision(id) { return this.host.openDecision ? this.host.openDecision(id) : this.plugin.openDecision(id); }
   attempt(label, action, ctrl) { return this.host.attempt(label, action, ctrl); }
+  runAttempt = (l, a, c) => this.attempt(l, a, c);
+  act(l, fn, ctrl) { return () => { void this.attempt(l, fn, typeof ctrl === "function" ? ctrl() : ctrl); }; }
+  openTaskOf(id) { return () => this.openThenClose(() => this.openTask(id)); }
+  list(box, opts) { return sortableList(this.plugin, box, { run: this.runAttempt, ...opts }); }
   async openThenClose(fn) { await fn(); if (!this.embedded) this.close(); }
   enqueueSave(action) { const run = (this.saveQueue || Promise.resolve()).then(action); this.saveQueue = run.catch(() => {}); return run; }
+  guardedSave(id, check, fn) { return this.enqueueSave(async () => fn(await guardTaskWrite(this.plugin, this.app, id, { check }))); }
   setPrimary(btn) { this.primary = btn; this.host.onPrimary?.(btn); return btn; }
 
   focusComment(commentId) {
@@ -1228,7 +1234,7 @@ class TaskDetailPane {
     const path = rec.source?.path || v.note, sourceGone = v.note && v.note !== rec.source?.path ? deletedDocument(this.app, v.note) : null;
     if (sourceGone) chip(this.chips, v.sourceId ? "Source deleted" : "Document deleted", "gray");
     if (path && !(sourceGone && path === v.note)) {
-      kit.button(this.meta, { label: friendly(path.replace(/\.md$/i, "")), variant: "link", onClick: () => { void this.attempt("Open source", () => this.openThenClose(() => openTaskLocation(this.plugin, rec))); } });
+      kit.button(this.meta, { label: friendly(path.replace(/\.md$/i, "")), variant: "link", onClick: this.act("Open source", () => this.openThenClose(() => openTaskLocation(this.plugin, rec))) });
     } else if (path) {
       const gone = element(this.meta, "del", "orbit-board-deleted-path");
       gone.textContent = friendly(path.replace(/\.md$/i, ""));
@@ -1270,7 +1276,7 @@ class TaskDetailPane {
     renderDocList(this.plugin, this.app, this.documents, {
       links, single: !personal, editable, focusKey: "doc", empty: t("No related documents yet."), addParent: hdr, addFocus: "documents-add",
       exclude: [...links, rec.source?.path, rec.values.note].filter(Boolean),
-      run: (l, a, c) => this.attempt(l, a, c),
+      run: this.runAttempt,
       openDoc: target => this.openThenClose(() => this.plugin.openNote(target)),
       onMove: editable && personal ? order => this.saveField("links", order, null, rec, "Change order") : null,
       onRemove: editable ? p => { this.pendingFocus = "documents-add"; this.saveField(personal ? "links" : "note", personal ? links.filter(l => l !== p) : "", null, rec); } : null,
@@ -1299,40 +1305,33 @@ class TaskDetailPane {
     }
     const api = this.plugin.provider?.() || null, owner = this.sectionOwners.get("subtasks") || this.sectionOwner("subtasks");
     const editable = tk => snap.canWrite && !conflicted(tk) && !isQuarantinedTask(snap, tk) && canWriteTask(tk, snap.actor, false, api, this.app);
-    sortableList(this.plugin, this.subtasks, {
+    this.list(this.subtasks, {
       rows: children.map(tk => ({
         id: tk.id, title: plainTitleOf(tk), status: tk.values.status,
         render: node => renderMarkdown(this.app, node, richText(tk), tk.source?.path || tk.values.note, owner),
         check: {
           checked: tk.values.status === "done", disabled: !editable(tk), label: t("Toggle {title}", { title: taskTitle(tk) }),
-          onChange: () => this.enqueueSave(async () => {
-            const { api: liveApi, current } = await guardTaskWrite(this.plugin, this.app, tk.id, { check: c => c.values.status === tk.values.status });
-            if (current.source) await liveApi.workspace.toggleTask(tk.id, current.heads);
-            else await liveApi.mutate("task", tk.id, { status: current.values.status === "done" ? "todo" : "done" }, { expectedHeads: current.heads });
-          }),
+          onChange: () => this.guardedSave(tk.id, c => c.values.status === tk.values.status, ({ api: a, current: c }) => (
+            c.source ? a.workspace.toggleTask(tk.id, c.heads) : a.mutate("task", tk.id, { status: c.values.status === "done" ? "todo" : "done" }, { expectedHeads: c.heads })
+          )),
         },
-        onOpen: () => this.openThenClose(() => this.openTask(tk.id)), hint: t("Open details"),
+        onOpen: this.openTaskOf(tk.id), hint: t("Open details"),
         chip: conflicted(tk) ? { text: t("Conflict"), tone: "red" } : statusChip(tk), people: assigneesOf(tk),
         sortable: editable(tk) && !isInlineTask(tk), removable: editable(tk) && !isInlineTask(tk),
       })),
-      focusKey: "subtask", empty: t("No subtasks yet."), removeLabel: "Remove from parent", run: (l, a, c) => this.attempt(l, a, c),
+      focusKey: "subtask", empty: t("No subtasks yet."), removeLabel: "Remove from parent",
       onMove: writable || children.some(editable) ? (order, id) => this.rankSubtask(children, order, id) : null,
       onRemove: id => {
         const tk = children.find(i => i.id === id);
-        if (!tk) return;
-        return this.enqueueSave(async () => {
-          const { api: liveApi, current } = await guardTaskWrite(this.plugin, this.app, tk.id, { check: c => (c.values.parentId || "") === (tk.values.parentId || "") });
-          await liveApi.mutate("task", tk.id, { parentId: "" }, { expectedHeads: current.heads });
-        });
+        if (tk) return this.guardedSave(tk.id, c => (c.values.parentId || "") === (tk.values.parentId || ""), ({ api: a, current: c }) => a.mutate("task", tk.id, { parentId: "" }, { expectedHeads: c.heads }));
       },
     });
   }
 
   async rankSubtask(children, order, id) {
     const byId = new Map(children.map(tk => [tk.id, tk])), idx = order.indexOf(id);
-    const write = (tk, value, guarded = true) => this.enqueueSave(async () => {
-      const { api, current } = await guardTaskWrite(this.plugin, this.app, tk.id, { check: c => !guarded || rank(c) === rank(tk) });
-      if (rank(current) !== value) await api.mutate("task", tk.id, { rank: value }, { expectedHeads: current.heads });
+    const write = (tk, value, guarded = true) => this.guardedSave(tk.id, c => !guarded || rank(c) === rank(tk), ({ api: a, current: c }) => {
+      if (rank(c) !== value) return a.mutate("task", tk.id, { rank: value }, { expectedHeads: c.heads });
     });
     let value = null;
     try { value = between(byId.get(order[idx - 1]), byId.get(order[idx + 1])); } catch {}
@@ -1358,13 +1357,12 @@ class TaskDetailPane {
         },
       }), { focus: "related-add" });
     }
-    const open = id => () => this.openThenClose(() => this.openTask(id));
-    sortableList(this.plugin, this.relatedSection, {
+    this.list(this.relatedSection, {
       rows: links.map(([id, link]) => {
-        const row = { ...taskListRow(rel.byId.get(id), id, rel.byId.get(id) ? open(id) : null), removable: true };
+        const row = { ...taskListRow(rel.byId.get(id), id, rel.byId.get(id) ? this.openTaskOf(id) : null), removable: true };
         return link.canRemove ? row : { ...row, removeDisabled: true, removeHint: link.reason, hint: row.hint ? `${row.hint} · ${link.reason}` : link.reason };
       }),
-      focusKey: "related", empty: t("None"), removeLabel: "Remove related task", run: (l, a, c) => this.attempt(l, a, c),
+      focusKey: "related", empty: t("None"), removeLabel: "Remove related task",
       onRemove: !native && links.some(([, l]) => l.canRemove) ? id => {
         this.pendingFocus = editable ? "related-add" : "related";
         return this.enqueueSave(() => removeRelation(this.plugin, "related", rec.id, id));
@@ -1384,16 +1382,15 @@ class TaskDetailPane {
         onApply: ids => { this.pendingFocus = "blocked-add"; this.saveField("blockedBy", mergeOrder(blockedBy, ids), null, rec); },
       }), { focus: "blocked-add" });
     }
-    const open = id => () => this.openThenClose(() => this.openTask(id)), run = (l, a, c) => this.attempt(l, a, c);
-    sortableList(this.plugin, this.prerequisites, {
-      rows: blockedBy.map(id => taskListRow(rel.byId.get(id), id, rel.byId.get(id) ? open(id) : null)),
-      focusKey: "blocked", run, empty: editable ? "" : t("None"), removeLabel: "Remove prerequisite",
+    this.list(this.prerequisites, {
+      rows: blockedBy.map(id => taskListRow(rel.byId.get(id), id, rel.byId.get(id) ? this.openTaskOf(id) : null)),
+      focusKey: "blocked", empty: editable ? "" : t("None"), removeLabel: "Remove prerequisite",
       onMove: editable ? order => this.saveField("blockedBy", order, null, rec, "Change order") : null,
       onRemove: editable ? id => { this.pendingFocus = "blocked-add"; this.saveField("blockedBy", blockedBy.filter(i => i !== id), null, rec); } : null,
     });
     if (!blocking.length) return;
     element(this.prerequisites, "h4", "orbit-board-subheading", "Blocking");
-    sortableList(this.plugin, this.prerequisites, { rows: blocking.map(tk => taskListRow(tk, tk.id, open(tk.id))), focusKey: "blocking", run });
+    this.list(this.prerequisites, { rows: blocking.map(tk => taskListRow(tk, tk.id, this.openTaskOf(tk.id))), focusKey: "blocking" });
   }
 
   renderLinkedMentions(rec, _s, writable, native, rel) {
@@ -1402,7 +1399,7 @@ class TaskDetailPane {
     if (this.mentions.hidden) return;
     const editable = writable && !rec.conflicts?.mentions;
     this.sectionHeader(this.mentions, "Linked mentions", ids.length);
-    sortableList(this.plugin, this.mentions, {
+    this.list(this.mentions, {
       rows: ids.map(id => {
         const m = rel.byId.get(id);
         if (!m) return { id, icon: "at-sign", title: t("Unavailable mention"), unavailable: true, hint: t("The mention was edited away or its note is gone.") };
@@ -1412,15 +1409,14 @@ class TaskDetailPane {
           hint: t("Open source"), openLabel: "Open source", onOpen: () => this.openThenClose(() => openSourceById(this.plugin, id)),
         };
       }),
-      focusKey: "mention", removeLabel: "Unlink mention", run: (l, a, c) => this.attempt(l, a, c),
+      focusKey: "mention", removeLabel: "Unlink mention",
       onMove: editable ? order => this.saveField("mentions", order, null, rec, "Change order") : null,
       onRemove: editable ? id => this.unlinkMention(rec, id) : null,
     });
   }
 
   unlinkMention(rec, id) {
-    return this.enqueueSave(async () => {
-      const { api, current } = await guardTaskWrite(this.plugin, this.app, rec.id, { check: c => same(c.values?.mentions || [], rec.values.mentions || []) });
+    return this.guardedSave(rec.id, c => same(c.values?.mentions || [], rec.values.mentions || []), async ({ api, current }) => {
       await api.workspace.linkMention(id, rec.id, current.heads, false);
       this.plugin.notify();
     });
@@ -1488,7 +1484,7 @@ class TaskDetailPane {
           const item = rel.byId.get(v.parentId) || { id: v.parentId };
           const link = kit.button(cell, {
             label: item.values ? plainTitleOf(item) : t("Unavailable task"), variant: "quiet", disabled: !item.values,
-            onClick: () => { void this.attempt("Task details", () => this.openThenClose(() => this.openTask(item.id))); },
+            onClick: this.act("Task details", this.openTaskOf(item.id)),
           });
           link.classList.add("orbit-board-relation");
           if (item.values) { const st = statusChip(item); chip(link, st.text, st.tone, true); }
@@ -1514,7 +1510,7 @@ class TaskDetailPane {
           note.setAttribute("role", "status");
           if (cold.error) { note.title = cold.error; qBtn(line, "Retry", () => retryCold(this.plugin, "decision", entry.id), { icon: "", focus: "decision-retry" }); }
         } else {
-          const link = kit.button(line, { label: fieldValue("decisionId", entry.id, snap), variant: "quiet", onClick: () => { void this.attempt("Open decision", () => this.openDecision(entry.id)); } });
+          const link = kit.button(line, { label: fieldValue("decisionId", entry.id, snap), variant: "quiet", onClick: this.act("Open decision", () => this.openDecision(entry.id)) });
           link.classList.add("orbit-board-relation");
           link.dataset.focusKey = `prop-decision-${entry.id}`;
           if (entry.record) {
@@ -1529,7 +1525,7 @@ class TaskDetailPane {
       qBtn(cell, "Link decision", () => pickDecision(this.app, {
         decisions: this.plugin.snapshot().decisions, onApply: id => { this.pendingFocus = "prop-decision"; this.saveField("decisionId", id, null, rec); },
       }), { icon: "vote", mods: ["quiet", "small", "flush"], focus: "prop-decision" });
-      qBtn(cell, "Propose decision", () => { void this.attempt("Propose decision", () => this.plugin.propose(rec.id)); });
+      qBtn(cell, "Propose decision", this.act("Propose decision", () => this.plugin.propose(rec.id)));
     });
     if (editable && (v.owner === snap.actor || adminState(this.app).admin)) row("permission", "Permissions", picker("permission", permEntries(), v.permission || "team"));
     else if (v.permission && v.permission !== "team") row("permission", "Permissions", cell => text(cell, fieldValue("permission", v.permission)));
@@ -1543,31 +1539,27 @@ class TaskDetailPane {
       : (Array.isArray(tk?.values?.[k]) || ["labels", "blockedBy", "related", "links", "assignees"].includes(k))
         ? (tk?.values?.[k] || [])
         : (tk?.values?.[k] ?? "");
-    void this.attempt(label || SAVE_LABELS[name] || "Save task", () => this.enqueueSave(async () => {
-      const { api, current } = await guardTaskWrite(this.plugin, this.app, this.id, { check: c => !Object.keys(patch).some(k => !same(shown(c, k), shown(rec, k))) });
-      await api.mutate("task", this.id, patch, { expectedHeads: current.heads });
-    }), ctrl);
+    void this.attempt(label || SAVE_LABELS[name] || "Save task", () => this.guardedSave(
+      this.id, c => !Object.keys(patch).some(k => !same(shown(c, k), shown(rec, k))),
+      ({ api, current }) => api.mutate("task", this.id, patch, { expectedHeads: current.heads }),
+    ), ctrl);
   }
 
   renderFooter(rec, snap, _w, native, rel) {
     if (taskLocation(rec) && !(taskLocation(rec) === "note" && deletedDocument(this.app, rec.values.note))) {
-      kitButton(this.footerStart, "Open source", () => { void this.attempt("Open source", () => this.openThenClose(() => openTaskLocation(this.plugin, rec))); }, { icon: "file-text" });
+      kitButton(this.footerStart, "Open source", this.act("Open source", () => this.openThenClose(() => openTaskLocation(this.plugin, rec))), { icon: "file-text" });
     }
-    const link = kitButton(this.footerStart, "Copy link", () => { void this.attempt("Copy link", () => this.copyLink(rec, link), link); }, { icon: "link", mods: ["quiet"] });
+    const link = kitButton(this.footerStart, "Copy link", this.act("Copy link", () => this.copyLink(rec, link), () => link), { icon: "link", mods: ["quiet"] });
     if (native) {
       const target = rel.converted.get(rec.id) || rel.holders.get(rec.id);
       if (target) {
         const label = rel.converted.get(rec.id) ? "Open the created task" : "Open the linked task";
-        this.setPrimary(kitButton(this.footerEnd, label, () => {
-          void this.attempt("Open task", () => this.openThenClose(() => this.openTask(target.id)));
-        }, { icon: "circle-check", mods: ["primary"] }));
+        this.setPrimary(kitButton(this.footerEnd, label, this.act("Open task", this.openTaskOf(target.id)), { icon: "circle-check", mods: ["primary"] }));
         return;
       }
-      const linkBtn = kitButton(this.footerEnd, "Link to task", () => { void this.attempt("Link to task", () => this.plugin.linkMention(rec), linkBtn); }, { icon: "link" });
+      const linkBtn = kitButton(this.footerEnd, "Link to task", this.act("Link to task", () => this.plugin.linkMention(rec), () => linkBtn), { icon: "link" });
       linkBtn.disabled = !snap.canWrite;
-      const promote = this.setPrimary(kitButton(this.footerEnd, "Create personal task", () => {
-        void this.attempt("Create personal task", () => this.plugin.promote(rec), promote);
-      }, { icon: "list-plus", mods: ["primary"] }));
+      const promote = this.setPrimary(kitButton(this.footerEnd, "Create personal task", this.act("Create personal task", () => this.plugin.promote(rec), () => promote), { icon: "list-plus", mods: ["primary"] }));
       promote.disabled = !snap.canWrite || conversionPending(this.plugin, rec.id);
       return;
     }
@@ -1618,12 +1610,8 @@ class TaskDetailModal extends BoardModal {
   constructor(plugin, id, opts = {}) { super(plugin); this.id = id; this.options = opts; this.pane = null; }
   onOpen() {
     this.mount("Task details", "wide");
-    this.pane = new TaskDetailPane(this.plugin, this.id, {
-      app: this.app, contentEl: this.contentEl, hero: this.hero, heading: this.heading, renderOwner: this.renderOwner,
-      footer: p => this.footer(p), statusLine: p => this.statusLine(p), setStatus: (n, m, tone) => this.setStatus(n, m, tone),
-      attempt: (l, a, c) => this.attempt(l, a, c), watch: cb => this.watch(cb), close: () => this.close(),
-      onPrimary: btn => { this.primary = btn; },
-    }, this.options);
+    this.onPrimary = btn => { this.primary = btn; };
+    this.pane = new TaskDetailPane(this.plugin, this.id, this, this.options);
     this.showError = msg => { if (this.pane) { this.pane.error = msg; this.pane.update(); } };
     this.pane.mount();
     for (const k of DETAIL_ELS) this[k] = this.pane[k];
@@ -1634,13 +1622,10 @@ class TaskDetailModal extends BoardModal {
   set pendingFocus(v) { if (this.pane) this.pane.pendingFocus = v; }
   get error() { return this.pane?.error ?? ""; }
   set error(v) { if (this.pane) this.pane.error = v; }
-  update() { return this.pane?.update(); }
-  copyLink(rec, ctrl) { return this.pane?.copyLink(rec, ctrl); }
-  focusComment(id) { return this.pane?.focusComment(id); }
-  loadActivity() { return this.pane?.loadActivity(); }
-  saveField(...args) { return this.pane?.saveField(...args); }
-  unlinkMention(...args) { return this.pane?.unlinkMention(...args); }
   onClose() { this.pane?.dispose(); this.pane = null; super.onClose(); }
+}
+for (const m of ["update", "copyLink", "focusComment", "loadActivity", "saveField", "unlinkMention"]) {
+  TaskDetailModal.prototype[m] = function(...a) { return this.pane?.[m](...a); };
 }
 
 function announce(plugin, text, tone = "success", action = null) {
@@ -1678,4 +1663,4 @@ function openConvertTask(plugin, record) {
   return conv.promise;
 }
 
-module.exports = { TaskEditorModal, TaskDetailModal, TaskDetailPane, openConvertTask, renderActivity, documentControls, ACTIVITY_DEADLINE_MS, ACTIVITY_SKELETON_ROWS };
+module.exports = { TaskEditorModal, TaskDetailModal, TaskDetailPane, openConvertTask, renderActivity, documentControls, ACTIVITY_DEADLINE_MS };

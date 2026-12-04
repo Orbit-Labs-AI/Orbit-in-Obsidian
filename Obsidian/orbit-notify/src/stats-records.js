@@ -1,12 +1,12 @@
 "use strict";
-const { lineDelta, hiddenLines, visibleKey, termCounts, dayTerms, pathKey, dayKey } = require("../../orbit-collab-core/stats");
-const { parseTrailers } = require("../../orbit-collab-core/editing");
-const { mentionSpans, hiddenPath, protectedPath, archivedPath, splitFrontmatter, digest } = require("../../orbit-collab-core/markdown");
+const { lineDelta, hiddenLines, visibleKey, termCounts, dayTerms, pathKey, dayKey } = require("../../orbit-core/stats/stats");
+const { parseTrailers } = require("../../orbit-core/collab/editing");
+const { mentionSpans, hiddenPath, protectedPath, archivedPath, splitFrontmatter, digest } = require("../../orbit-core/collab/markdown");
 const { inStore } = require("../../orbit-collab-core/store-layout");
-const { isPersonalTaskPath, MEMBER_FILE } = require("../../orbit-collab-core/personal-tasks");
+const { isPersonalTaskPath, MEMBER_FILE } = require("../../orbit-core/collab/personal-tasks");
 const { agentFolderOf } = require("../../orbit-collab-core/vault-paths");
-const { reviewRequester, roundAt } = require("../../orbit-collab-core/review-state");
-const { agentAuthored } = require("../../orbit-collab-core/document-metadata");
+const { reviewRequester, roundAt } = require("../../orbit-core/collab/review-state");
+const { agentAuthored } = require("../../orbit-core/collab/document-metadata");
 const { freeze } = require("../../orbit-core/collab/core-constants");
 const { mentionTokens } = require("../../orbit-core/collab/mentions");
 const { validLogin } = require("../../orbit-core/runtime/login");

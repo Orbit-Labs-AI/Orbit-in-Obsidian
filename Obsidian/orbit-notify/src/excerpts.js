@@ -1,7 +1,7 @@
 "use strict";
-const { normalize, lineStarts, excerptLines, displayLines, widenLines } = require("../../orbit-collab-core/excerpt");
-const { resolveTarget, keyText } = require("../../orbit-collab-core/reveal");
-const { diffKeys } = require("../../orbit-collab-core/activity");
+const { normalize, lineStarts, excerptLines, displayLines, widenLines } = require("../../orbit-core/collab/excerpt");
+const { resolveTarget, keyText } = require("../../orbit-core/collab/reveal");
+const { diffKeys } = require("../../orbit-core/collab/activity");
 const { plainText } = require("../../orbit-collab-core/notifications");
 
 const CJK = "\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}";

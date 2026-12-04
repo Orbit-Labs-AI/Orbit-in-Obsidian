@@ -1599,4 +1599,4 @@ const tasksPanel = {
   },
 };
 
-module.exports = { tasksPanel, TASK_VIEW_FIRST_PAINT_ROWS, TASK_LIST_CACHE_LIMIT, TASK_EDIT_TIMEOUT_MS, TASK_DETACHED_ROWS_PER_GROUP };
+module.exports = { tasksPanel, TASK_LIST_CACHE_LIMIT };

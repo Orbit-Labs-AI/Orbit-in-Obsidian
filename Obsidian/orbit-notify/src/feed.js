@@ -1,5 +1,5 @@
 "use strict";
-const { archivedPath, safePath } = require("../../orbit-collab-core/markdown");
+const { archivedPath, safePath } = require("../../orbit-core/collab/markdown");
 const { inStore } = require("../../orbit-collab-core/store-layout");
 const { rowId, FEED } = require("../../orbit-collab-core/notifications");
 const { DAY, headSigOf } = require("./common");
@@ -38,7 +38,7 @@ class ActivityFeed {
   held(actor, path) { return this.memory.actor === actor && this.memory.held.has(path); }
   hasHeld(actor) { return this.memory.actor === actor && this.memory.held.size > 0; }
   heldPaths(actor) { return this.memory.actor === actor ? [...this.memory.held] : []; }
-  modules() { return { ...require("../../orbit-collab-core/git-history"), ...require("../../orbit-collab-core/activity") }; }
+  modules() { return { ...require("../../orbit-collab-core/git-history"), ...require("../../orbit-core/collab/activity") }; }
   root() { return this.app.vault.adapter?.getBasePath?.() || ""; }
   healthy(actor) { return !this.disposed && this.status.state === "ok" && this.clock() >= this.status.freshUntil && this.status.actor === actor && Boolean(this.delivery.cursor(actor)); }
   allowed(p, api) { try { return Boolean(api.workspace?.allowedSource?.(p)) && !archivedPath(p, this.app); } catch { return false; } }
@@ -182,12 +182,21 @@ class ActivityFeed {
     }
     const waiting = units.filter(u => u.finished && u.sender !== actor && !mem.done.has(doneKey(u)));
     mem.held = new Set(units.filter(u => u.type === "change" && !u.finished && u.sender !== actor).flatMap(u => u.paths));
-    let rows = [], notices = [], remove = [], next = 0, more = false, dirty = false;
+    let rows = [], notices = [], remove = [], pendingDone = [], next = 0, more = false, dirty = false;
+    const pendingRemembered = new Map();
     const flush = async () => {
-      if (!rows.length && !notices.length && !remove.length && !dirty) return;
-      const batch = { rows, notices, remove, quiet, recent: [...remembered.values()].filter(e => now - e.at < 21600000).slice(-300) };
-      rows = []; notices = []; remove = []; dirty = false;
+      if (!rows.length && !notices.length && !remove.length && !pendingRemembered.size) {
+        for (const k of pendingDone) mem.done.add(k);
+        pendingDone = []; dirty = false;
+        return;
+      }
+      const merged = new Map(remembered);
+      for (const [k, v] of pendingRemembered) { merged.delete(k); merged.set(k, v); }
+      const batch = { rows, notices, remove, quiet, recent: [...merged.values()].filter(e => now - e.at < 21600000).slice(-300) };
       await this.ingest(actor, api, batch);
+      for (const k of pendingDone) mem.done.add(k);
+      for (const [k, v] of pendingRemembered) { remembered.delete(k); remembered.set(k, v); }
+      rows = []; notices = []; remove = []; pendingDone = []; pendingRemembered.clear(); dirty = false;
     };
     const one = async (unit, pending) => {
       if (!unit.base) return null;
@@ -237,11 +246,11 @@ class ActivityFeed {
           if (drop?.size) rows = rows.filter(r => !drop.has(r.id));
           rows.push(...addRows); notices.push(...addNotices); remove.push(...gone);
         }
-        mem.done.add(doneKey(u));
+        pendingDone.push(doneKey(u));
         if (u.type === "change" && u.base) {
           const k = idOf(u);
-          remembered.delete(k);
-          remembered.set(k, { key: u.key, sender: u.sender, paths: u.paths.slice(0, 8), base: u.base, at: u.at, firstAt: u.firstAt || u.at, session: u.session || "" });
+          pendingRemembered.delete(k);
+          pendingRemembered.set(k, { key: u.key, sender: u.sender, paths: u.paths.slice(0, 8), base: u.base, at: u.at, firstAt: u.firstAt || u.at, session: u.session || "" });
         }
         dirty = true;
       }

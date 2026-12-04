@@ -3,7 +3,7 @@ const { ACCEPTANCE, plainTitle } = require("../../orbit-collab-core/notification
 const sections = require("../../orbit-collab-core/notify-sections");
 const { validLogin } = require("../../orbit-core/runtime/login");
 const { t, language } = require("../../orbit-core/runtime/i18n");
-const kit = () => require("../../orbit-collab-core/ui-kit");
+const kit = () => require("../../orbit-core/collab/ui-kit");
 
 const { TODO_SECTIONS, ACTIVITY_SECTIONS, MENTION_CATEGORIES, NEWS_CATEGORIES } = sections;
 const COLLAB_SECTIONS = sections.COLLAB_SECTIONS || Object.freeze(["tasks", "decisions", "reviews", "mentions", "discussions", "notices"]);
@@ -61,7 +61,7 @@ const fileOf = (app, p) => (typeof p === "string" && p ? app?.vault?.getAbstract
 const mdFile = (app, p) => { const f = fileOf(app, p); return f && f.extension === "md" && f.path === p ? f : null; };
 const platform = () => { const p = safely(() => require("obsidian").Platform); return p?.isMacOS ? "mac" : p?.isWin ? "windows" : "other"; };
 const record = (api, kind, id) => (id ? safely(() => api?.get?.(kind, id) || null) : null);
-const reviewUi = () => require("../../orbit-collab-core/trajectory");
+const reviewUi = () => require("../../orbit-core/collab/trajectory");
 const quietDelta = p => isObj(p) && ["changed", "removed"].every(k => Array.isArray(p[k]) && !p[k].length);
 const workspaceQuiet = d => isObj(d) && quietDelta(d.records) && quietDelta(d.documents);
 const sameDeps = (a, b) => Array.isArray(a) && a.length === b.length && a.every((v, i) => v === b[i]);
@@ -75,7 +75,7 @@ const dayIso = at => {
 };
 const hasMentionFor = (text, actor, members) => (
   typeof text === "string" && text.includes("@")
-  && require("../../orbit-collab-core/markdown").mentionSpans(text, members).some(sp => sp.all || sp.login === actor)
+  && require("../../orbit-core/collab/markdown").mentionSpans(text, members).some(sp => sp.all || sp.login === actor)
 );
 const attrs = (el, map) => {
   for (const [k, v] of Object.entries(map)) if (v === null || v === undefined) el.removeAttribute(k); else el.setAttribute(k, String(v));

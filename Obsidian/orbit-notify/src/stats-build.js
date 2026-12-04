@@ -2,9 +2,9 @@
 const {
   rankTerms, pathKey, dayKey, addDays, dayRange, weekdayOf,
   emptyMetrics, addMetrics, scoreOf, dayScoreOf, linkWeight, capOf, curveOf, shareOf,
-} = require("../../orbit-collab-core/stats");
+} = require("../../orbit-core/stats/stats");
 const { agentFolderOf } = require("../../orbit-collab-core/vault-paths");
-const { personColor } = require("../../orbit-collab-core/person-style");
+const { personColor } = require("../../orbit-core/collab/person-style");
 const { mentionSpans } = require("../../orbit-core/collab/mentions");
 const { validLogin } = require("../../orbit-core/runtime/login");
 const {

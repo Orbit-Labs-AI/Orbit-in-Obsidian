@@ -61,10 +61,11 @@ const POLL_INTERVAL_MS = 60000, POLL_MAX_INTERVAL_MS = 600000, MORE_DELAY_MS = 1
 const FOCUS_REFRESH_AFTER_MS = 30000, HELD_RECHECK_MS = 15000, SNOOZE_TIMER_MAX_MS = 86400000;
 const MAINTAINERS_MAX_AGE_MS = 600000, BALLOTS_MAX_AGE_MS = 1000;
 
-const mdMod = () => __orbitUse("orbit-collab-core/markdown.js");
-const ptMod = () => __orbitUse("orbit-collab-core/personal-tasks.js");
-const actMod = () => __orbitUse("orbit-collab-core/activity.js");
+const mdMod = () => __orbitUse("orbit-core/collab/markdown.js");
+const ptMod = () => __orbitUse("orbit-core/collab/personal-tasks.js");
+const actMod = () => __orbitUse("orbit-core/collab/activity.js");
 const reqErr = () => __orbitUse("orbit-core/runtime/request-errors.js");
+const refuse = (m, c = "INVALID_ARGUMENT") => reqErr().requestRefusal(m, c);
 const feedMod = () => __orbitUse("orbit-notify/src/feed.js");
 const viewMod = () => __orbitUse("orbit-notify/src/view.js");
 const todosMod = () => __orbitUse("orbit-notify/src/todos.js");
@@ -212,8 +213,9 @@ class NotifySettings extends PluginSettingTab {
     if (!p.delivery) { this.errorEl.textContent = t(p.lastError || "Notification state is unavailable. Preserve local data and review it before restarting."); return; }
     const st = p.delivery.state, team = p.teamSettings(), locked = Boolean(team?.managed && team.editable === false);
     const save = patch => this.run(async () => { await p.delivery.settings(patch); p.publishSettings(); await p.refresh(); });
-    const head = name => new Setting(c).setName(t(name)).setHeading();
-    const toggle = (name, desc, val, onChange, disabled = locked) => new Setting(c).setName(t(name)).setDesc(t(desc)).addToggle(ctrl => ctrl.setValue(val).setDisabled(disabled).onChange(onChange));
+    const set = (name, desc) => { const s = new Setting(c).setName(t(name)); return desc ? s.setDesc(t(desc)) : s; };
+    const head = name => set(name).setHeading();
+    const toggle = (name, desc, val, onChange, disabled = locked) => set(name, desc).addToggle(ctrl => ctrl.setValue(val).setDisabled(disabled).onChange(onChange));
     if (team?.managed) {
       const names = (Array.isArray(team.maintainers) ? team.maintainers : []).filter(validLogin).map(l => `@${l}`).join("\u3001");
       const note = node(c, "div", undefined, "orbit-notify-team");
@@ -230,11 +232,11 @@ class NotifySettings extends PluginSettingTab {
       "On by default. Banners appear in the system notification center. When off, notifications still arrive here; new ones raise one banner when you turn this on again.",
       st.enabled, v => save({ enabled: v }),
     );
-    this.check = new Setting(c).setName(t("Banner test"));
+    this.check = set("Banner test");
     this.renderCheck();
-    const perm = p.permissionState(), access = new Setting(c).setName(t("System notification permission")).setDesc(t(PERMISSION[perm]));
+    const perm = p.permissionState(), access = set("System notification permission", PERMISSION[perm]);
     if (perm === "default") access.addButton(ctrl => ctrl.setButtonText(t("Enable system notifications")).onClick(() => this.run(async () => { await p.permission(); this.display(); })));
-    new Setting(c).setName(t("When you click a notification")).setDesc(t("Cmd/Ctrl-click or a middle click always opens a new tab.")).addDropdown(ctrl => {
+    set("When you click a notification", "Cmd/Ctrl-click or a middle click always opens a new tab.").addDropdown(ctrl => {
       for (const v of OPEN_IN) ctrl.addOption(v, t(OPEN_IN_LABELS[v]));
       ctrl.setValue(p.device.openIn || "reuse").onChange(v => p.saveDevice({ openIn: OPEN_IN.includes(v) ? v : "reuse" }, { quiet: true }));
     });
@@ -254,15 +256,13 @@ class NotifySettings extends PluginSettingTab {
       if (held(k)) s.descEl.createDiv({ text: t("You can turn this off once every member runs Orbit Collab 0.0.6 or later (waiting: {members}).", { members: waiting.map(l => `@${l}`).join("\u3001") }) });
     }
     head("Grouping");
-    new Setting(c)
-      .setName(t("Fold window (minutes)"))
-      .setDesc(t("Further updates from the same person on the same page within this window join the earlier notification instead of raising a new banner. Comment threads fold for five minutes."))
+    set("Fold window (minutes)", "Further updates from the same person on the same page within this window join the earlier notification instead of raising a new banner. Comment threads fold for five minutes.")
       .addSlider(sl => sl.setLimits(5, 240, 5).setValue(st.foldMinutes).setDynamicTooltip().setDisabled(locked).onChange(v => {
         clearTimeout(this.foldTimer);
         this.foldTimer = setTimeout(() => save({ foldMinutes: v }), 400);
       }));
     head("Git activity");
-    new Setting(c).setName(t((FEED_STATUS[p.feed?.status?.state] || FEED_STATUS.idle)[0])).setDesc(p.feedDetails())
+    set((FEED_STATUS[p.feed?.status?.state] || FEED_STATUS.idle)[0]).setDesc(p.feedDetails())
       .addExtraButton(ctrl => ctrl.setIcon("refresh-cw").setTooltip(t("Refresh")).onClick(() => this.run(async () => { await p.refresh({ force: true }); this.display(); })));
     node(
       c, "p",
@@ -316,7 +316,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       lifetime: new AbortController(), startup: startupScheduler(this.app),
     });
     this.announce = frameBatched(() => { if (this.active) this.app.workspace.trigger("orbit-notify:changed"); });
-    configurePermissions?.({ isAdmin: l => safely(() => this.app.plugins?.plugins?.["orbit-identity"]?.api?.isAdmin?.(l) === true, false) });
+    configurePermissions?.({ isAdmin: l => safely(() => pluginApi(this.app, "orbit-identity")?.isAdmin?.(l) === true, false) });
     configureI18n(languageResolver(this.app, { preferredBy: "orbit-identity" }));
     this.cycles = cycleRunner(() => this.cycle());
     this.edge = leadingEdge(() => { void this.run(() => this.cycles.request(), false); });
@@ -328,7 +328,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     this.registerView(VIEW, leaf => new (viewMod().ReminderView)(leaf, this));
     this.registerView(BULLETIN, leaf => new (bulletinMod().BulletinView)(leaf, this));
     useSidebarTabs(this, { defaultTab: VIEW });
-    __orbitUse("orbit-collab-core/changes.js").registerChangesView(this);
+    __orbitUse("orbit-core/collab/changes.js").registerChangesView(this);
     this.registerHoverLinkSource?.(VIEW, { display: t("Orbit notifications"), defaultMod: true });
     this.addSettingTab(this.settingsTab = new NotifySettings(this.app, this));
     this.ribbon = this.addRibbonIcon("bell", "Orbit Notify", () => { void this.run(async () => revealSideView(this.app, await this.openInbox())); });
@@ -424,17 +424,15 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     catch (e) { this.logger?.warn("notify.ribbon-label-failed", { error: e?.name || "Error" }); }
   }
   registerWorkspaceEvents() {
-    const ws = this.app.workspace;
-    for (const n of REFRESH_EVENTS) {
-      this.registerEvent(ws.on(n, d => { if (n === "orbit-workspace:changed" && !this.workspaceMoved(d)) return; this.epoch++; this.schedule(); }));
-    }
-    for (const n of REDRAW_EVENTS) this.registerEvent(ws.on(n, () => { this.epoch++; }));
-    this.registerEvent(ws.on("orbit-language:changed", () => { this.labelRibbon(); this.registerCommands(); this.settingsTab?.refreshTeam?.(); }));
-    this.registerEvent(ws.on("orbit-sync:changed", i => this.onSyncChanged(i)));
-    this.registerEvent(ws.on("orbit-sync:pulled", i => { void this.onSyncPulled(i); }));
+    const ws = this.app.workspace, on = (ev, fn) => this.registerEvent(ws.on(ev, fn));
+    for (const n of REFRESH_EVENTS) on(n, d => { if (n === "orbit-workspace:changed" && !this.workspaceMoved(d)) return; this.epoch++; this.schedule(); });
+    for (const n of REDRAW_EVENTS) on(n, () => { this.epoch++; });
+    on("orbit-language:changed", () => { this.labelRibbon(); this.registerCommands(); this.settingsTab?.refreshTeam?.(); });
+    on("orbit-sync:changed", i => this.onSyncChanged(i));
+    on("orbit-sync:pulled", i => { void this.onSyncPulled(i); });
     this.register(changeBus(this.app).subscribe(["git.head"], d => { void this.noteHeadMove(headMoveOf(d)); }));
-    this.registerEvent(ws.on("orbit-sync:team-settings", () => this.settingsTab?.refreshTeam?.()));
-    this.registerEvent(ws.on("orbit-references:changed", () => this.registerNoticeReferences()));
+    on("orbit-sync:team-settings", () => this.settingsTab?.refreshTeam?.());
+    on("orbit-references:changed", () => this.registerNoticeReferences());
     this.registerNoticeReferences();
     this.registerEvent(this.app.metadataCache.on("changed", (file, _d, cache) => {
       if (typeof file?.path !== "string" || mdMod().protectedPath(file.path) || mdMod().archivedPath(file.path, this.app) || !cache?.frontmatter) return;
@@ -452,7 +450,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     return !prev || prev.records !== next.records || prev.documents !== next.documents;
   }
   reviewFieldsMoved(path, fm) {
-    const seen = (this.reviewDigests ||= new Map()), rv = __orbitUse("orbit-collab-core/review-state.js");
+    const seen = (this.reviewDigests ||= new Map()), rv = __orbitUse("orbit-core/collab/review-state.js");
     const now = Object.hasOwn(fm, "orbit_reviewers") || Object.hasOwn(fm, "Reviewer") ? JSON.stringify([rv.reviewersOf(fm), rv.reviewState(fm) || {}]) : "";
     const before = seen.get(path) ?? "";
     if (now) seen.set(path, now); else seen.delete(path);
@@ -1014,21 +1012,22 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     s.openTabById?.(this.manifest.id);
   }
   failures(actor) { const b = this.delivery?.state.actors[actor]; return b ? Object.values(b.receipts).filter(e => e.status === "failed").length : 0; }
-  async retry() {
+  needSnapshot() {
     if (!this.delivery) throw new Error(ERR.receipts);
-    const { actor, api, rows } = await this.snapshot();
+    return this.snapshot();
+  }
+  async retry() {
+    const { actor, api, rows } = await this.needSnapshot();
     await this.delivery.retry(actor, this.reminderRows(rows), api);
     await this.refresh();
   }
   async markAllRead() {
-    if (!this.delivery) throw new Error(ERR.receipts);
-    const { actor, api, rows } = await this.snapshot();
+    const { actor, api, rows } = await this.needSnapshot();
     const ids = this.activityEntries(actor, api, rows).flatMap(e => e.rows).filter(r => !r.read).map(r => r.id);
     if (ids.length) this.markActivity(ids, true, actor);
   }
   async snooze(id, ms, expectedActor) {
-    if (!this.delivery) throw new Error(ERR.receipts);
-    const { actor, api, rows } = await this.snapshot();
+    const { actor, api, rows } = await this.needSnapshot();
     if (expectedActor && actor !== expectedActor) throw new Error("Identity changed before snoozing.");
     await this.delivery.snooze(actor, id, ms, this.reminderRows(rows), api);
     this.store(actor).set(`z:${id}`, Date.now() + ms);
@@ -1045,7 +1044,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   analyzed(path) {
     if (!path || inStore(path) || ptMod().isPersonalTaskPath(path)) return false;
-    return safely(() => { const f = fileOf(this.app, path); return !__orbitUse("orbit-collab-core/properties.js").boardKindOf(path, f && this.app.metadataCache.getFileCache(f)?.frontmatter); }, false);
+    return safely(() => { const f = fileOf(this.app, path); return !__orbitUse("orbit-core/collab/properties.js").boardKindOf(path, f && this.app.metadataCache.getFileCache(f)?.frontmatter); }, false);
   }
   syncConfigPath() { return safely(() => teamConfigPath(rootNames(this.app), "sync.json"), ""); }
   maintainerLogins() {
@@ -1098,7 +1097,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   registerNoticeReferences() {
     if (!this.active) return;
-    const refs = safely(() => this.app.plugins?.plugins?.["orbit-identity"]?.api?.references || null);
+    const refs = safely(() => pluginApi(this.app, "orbit-identity")?.references || null);
     if (refs?.version !== 1 || typeof refs.register !== "function") return;
     if (safely(() => (refs.declarations?.() || []).some(e => e?.kind === NOTICE_REFERENCES.kind), true)) return;
     this.noticeReferences = safely(() => refs.register({ ...NOTICE_REFERENCES, list: () => this.noticeReferenceRecords() }));
@@ -1340,7 +1339,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (row.kind !== "mention") return target;
     const lines = text.replace(/\r\n?/g, "\n").split("\n"), actor = api?.getActor?.(), members = memberList(api);
     if (row.lineKey || row.blockKey) {
-      const found = __orbitUse("orbit-collab-core/reveal.js").resolveTarget(text, target);
+      const found = __orbitUse("orbit-core/collab/reveal.js").resolveTarget(text, target);
       if (found.found === "key") {
         const slice = lines.slice(Math.max(0, found.line), Math.max(found.line, found.endLine) + 1);
         if (!actor || slice.some(s => hasMentionFor(s, actor, members))) return { ...target, line: found.line, endLine: found.endLine };
@@ -1419,7 +1418,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   completeTask(a, api, id) { return this.updateTask(a, api, id, { status: "done" }); }
   submitTask(a, api, id) { return this.updateTask(a, api, id, { status: "in-review" }); }
   setDue(a, api, id, due) { return this.updateTask(a, api, id, { due }); }
-  pickDue(anchor, row, onPick) { __orbitUse("orbit-collab-core/date-picker.js").openDatePicker(anchor, { value: row.due || "", onPick }); }
+  pickDue(anchor, row, onPick) { __orbitUse("orbit-core/ui/date-picker.js").openDatePicker(anchor, { value: row.due || "", onPick }); }
   async castVote(actor, api, id, choices) {
     if (!this.current(actor, api)) throw new Error(ERR.changed);
     const dec = this.decisionsApi();
@@ -1444,7 +1443,6 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     catch (e) { throw reqErr().requestError(e); }
   }
   async handleRequest(input) {
-    const refuse = (m, c = "INVALID_ARGUMENT") => reqErr().requestRefusal(m, c);
     if (!isObj(input) || typeof input.operation !== "string") throw refuse("Provide a JSON request object with an operation.");
     const fields = Object.hasOwn(reqFields().NOTIFY_REQUEST_FIELDS, input.operation) ? reqFields().NOTIFY_REQUEST_FIELDS[input.operation] : null;
     if (!fields) throw refuse(`Unknown Orbit Notify operation: ${input.operation}`, "UNKNOWN_OPERATION");
@@ -1470,7 +1468,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   checkIds(ids) {
     if (!Array.isArray(ids) || !ids.length || ids.length > 500 || ids.some(id => typeof id !== "string" || !HASH.test(id))) {
-      throw reqErr().requestRefusal("Invalid notification IDs.", "INVALID_ARGUMENT");
+      throw refuse("Invalid notification IDs.");
     }
     return [...new Set(ids)];
   }
@@ -1480,7 +1478,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     return { updated: fn(list, actor, api, rows, this.activityMap(actor, api, rows)) };
   }
   markReadIds(ids, read = true) {
-    if (typeof read !== "boolean") return Promise.reject(reqErr().requestRefusal("read must be true or false.", "INVALID_ARGUMENT"));
+    if (typeof read !== "boolean") return Promise.reject(refuse("read must be true or false."));
     return this.batchIds(ids, (list, actor, _api, _rows, act) => {
       const notices = new Map((this.noticeBoard(actor)?.items || []).filter(i => i.row).map(i => [i.row, i]));
       const rows = list.filter(id => (act.has(id) ? act.get(id).read !== read : notices.has(id) && notices.get(id).read !== read));
@@ -1512,13 +1510,12 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   menuActions(id) { return (this.menuView()?.menus?.get(id) || []).map(({ action, label }) => ({ action, label })); }
   runMenuAction(id, action) {
     const entry = this.menuView()?.menus?.get(id)?.find(i => i.action === action);
-    if (!entry) throw reqErr().requestRefusal("This action is not available for that to-do.", "CONFLICT");
+    if (!entry) throw refuse("This action is not available for that to-do.", "CONFLICT");
     entry.run();
     return { ran: action };
   }
   async reviewRequest(input) { return this.noticeRequest(input, { review: true }); }
   async noticeRequest(input, { review = false } = {}) {
-    const refuse = (m, c = "INVALID_ARGUMENT") => reqErr().requestRefusal(m, c);
     if (!this.delivery) throw refuse("Notification state is unavailable. Review Orbit Notify before sending a notice.", "NOT_READY");
     const api = this.provider(), actor = api?.getActor();
     if (!actor || !this.current(actor, api)) {
@@ -1618,43 +1615,42 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
 };
 
-const lazyMix = (load, prop, names) => {
+for (const [load, prop, names] of [
+  [noticesMod, "Notices", `
+    invalidateNotices notices readNotices noticeRecipientsOf noticeSendersOf noticeOf noticeRowOf noticeOfAgentRow
+    noticeRows noticeShown visibleNotices ingestNotices pruneNotices postNotice ensureFolders withdrawNotice noticeBoard noticeItemOf
+  `],
+  [agentBoardMod, "AgentBoard", `
+    requestIdentity identityHash agentReadKey rememberIdentity boardContext boardEntries boardRequest getRequest
+    threadOut ackRequest collectAgents knownIdentities identitiesRequest
+  `],
+  [bulletinMod, "Bulletin", `
+    bulletinState saveBulletin bulletinChecks requireActor bulletinData readBulletin bulletinEvents bulletinRecords
+    bulletinPending checkBulletinRows settleBulletinRow bulletinShows markVisit openBulletinItem openBulletinChanges openBulletin bulletinStart
+  `],
+  [todosMod, "Lists", `
+    actorOf arrivals activityRead deletedSubject activity activityEntries providedEntries mentionRows mentionEntries
+    mentionTimes livePath liveRow markActivity noteSince todoRead markTodos markAllTodosRead archiveTodos restoreTodo
+    pageTarget priorPageIds archivedAt snapshotRow todoList deleteConfirmed endState todos
+  `],
+  [navMod, "Navigation", `
+    routeBoard sameIdentity requireSame openMode headRow nearNote noted openHistory landed openConflict openTarget
+    openMention openProvided requirePage editSpan openActivity thawed goActivity openNotice openEditHistory openTopic
+    openPath openPlaceRecord openRecord openDecision openTask openReminder
+  `],
+  [releasesMod, "Releases", `
+    invalidateReleases releases readReleases trustedReleases upToDate releaseRows ingestReleases releaseOf openRelease
+    releasePrompt copyReleasePrompt restartObsidian
+  `],
+  [statsMod, "Stats", "statsEngine statsData statsBackfill dropStats statsRequest"],
+]) {
   for (const name of names.trim().split(/\s+/)) {
     Object.defineProperty(module.exports.prototype, name, {
       configurable: true, writable: true,
       value(...args) { return load()[prop].prototype[name].apply(this, args); },
     });
   }
-};
-lazyMix(noticesMod, "Notices", `
-  invalidateNotices notices readNotices noticeRecipientsOf noticeSendersOf noticeOf noticeRowOf noticeOfAgentRow
-  noticeRows noticeShown visibleNotices ingestNotices pruneNotices postNotice ensureFolders withdrawNotice
-  noticeBoard noticeItemOf
-`);
-lazyMix(agentBoardMod, "AgentBoard", `
-  requestIdentity identityHash agentReadKey rememberIdentity boardContext boardEntries boardRequest getRequest
-  threadOut ackRequest collectAgents knownIdentities identitiesRequest
-`);
-lazyMix(bulletinMod, "Bulletin", `
-  bulletinState saveBulletin bulletinChecks requireActor bulletinData readBulletin bulletinEvents bulletinRecords
-  bulletinPending checkBulletinRows settleBulletinRow bulletinShows markVisit openBulletinItem openBulletinChanges
-  openBulletin bulletinStart
-`);
-lazyMix(todosMod, "Lists", `
-  actorOf arrivals activityRead deletedSubject activity activityEntries providedEntries mentionRows mentionEntries
-  mentionTimes livePath liveRow markActivity noteSince todoRead markTodos markAllTodosRead archiveTodos restoreTodo
-  pageTarget priorPageIds archivedAt snapshotRow todoList deleteConfirmed endState todos
-`);
-lazyMix(navMod, "Navigation", `
-  routeBoard sameIdentity requireSame openMode headRow nearNote noted openHistory landed openConflict openTarget
-  openMention openProvided requirePage editSpan openActivity thawed goActivity openNotice openEditHistory openTopic
-  openPath openPlaceRecord openRecord openDecision openTask openReminder
-`);
-lazyMix(releasesMod, "Releases", `
-  invalidateReleases releases readReleases trustedReleases upToDate releaseRows ingestReleases releaseOf openRelease
-  releasePrompt copyReleasePrompt restartObsidian
-`);
-lazyMix(statsMod, "Stats", "statsEngine statsData statsBackfill dropStats statsRequest");
+}
 module.exports.ACCOUNT_RETENTION = ACCOUNT_RETENTION;
 module.exports.COLLAB_SECTIONS = COLLAB_SECTIONS;
 
@@ -3432,12 +3428,6 @@ module.exports = {
 };
 
 },
-"orbit-collab-core/date-picker.js": (module, exports) => {
-"use strict";
-
-module.exports = __orbitUse("orbit-core/ui/date-picker.js");
-
-},
 "orbit-core/ui/date-picker.js": (module, exports) => {
 "use strict";
 const { Platform } = require("obsidian");
@@ -4791,12 +4781,6 @@ module.exports = {
   languageResolver,
   normalizeLanguage,
 };
-
-},
-"orbit-collab-core/reveal.js": (module, exports) => {
-"use strict";
-
-module.exports = __orbitUse("orbit-core/collab/reveal.js");
 
 },
 "orbit-core/collab/reveal.js": (module, exports) => {
@@ -10147,12 +10131,6 @@ function editRefusal(verdict, { managed = false } = {}) {
 module.exports = { EDIT_REFUSAL_REASONS, editRefusal };
 
 },
-"orbit-collab-core/properties.js": (module, exports) => {
-"use strict";
-
-module.exports = __orbitUse("orbit-core/collab/properties.js");
-
-},
 "orbit-collab-core/native-notification.js": (module, exports) => {
 "use strict";
 
@@ -10265,18 +10243,6 @@ function createNotifier({ Notification: Host, onError, focusWindow } = {}) {
 }
 
 module.exports = { createNotifier, LIMITS };
-
-},
-"orbit-collab-core/review-state.js": (module, exports) => {
-"use strict";
-
-module.exports = __orbitUse("orbit-core/collab/review-state.js");
-
-},
-"orbit-collab-core/changes.js": (module, exports) => {
-"use strict";
-
-module.exports = __orbitUse("orbit-core/collab/changes.js");
 
 },
 "orbit-core/collab/changes.js": (module, exports) => {
@@ -19059,9 +19025,9 @@ module.exports = {
 },
 "orbit-notify/src/excerpts.js": (module, exports) => {
 "use strict";
-const { normalize, lineStarts, excerptLines, displayLines, widenLines } = __orbitUse("orbit-collab-core/excerpt.js");
-const { resolveTarget, keyText } = __orbitUse("orbit-collab-core/reveal.js");
-const { diffKeys } = __orbitUse("orbit-collab-core/activity.js");
+const { normalize, lineStarts, excerptLines, displayLines, widenLines } = __orbitUse("orbit-core/collab/excerpt.js");
+const { resolveTarget, keyText } = __orbitUse("orbit-core/collab/reveal.js");
+const { diffKeys } = __orbitUse("orbit-core/collab/activity.js");
 const { plainText } = __orbitUse("orbit-collab-core/notifications.js");
 
 const CJK = "\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}";
@@ -19873,12 +19839,6 @@ module.exports = {
   documentArchived,
   deletedThread,
 };
-
-},
-"orbit-collab-core/activity.js": (module, exports) => {
-"use strict";
-
-module.exports = __orbitUse("orbit-core/collab/activity.js");
 
 },
 "orbit-core/collab/activity.js": (module, exports) => {
@@ -21901,12 +21861,6 @@ module.exports = {
 };
 
 },
-"orbit-collab-core/excerpt.js": (module, exports) => {
-"use strict";
-
-module.exports = __orbitUse("orbit-core/collab/excerpt.js");
-
-},
 "orbit-core/collab/document-state.js": (module, exports) => {
 "use strict";
 
@@ -22189,18 +22143,18 @@ module.exports = { NOTIFY_REQUEST_FIELDS };
 "orbit-notify/src/bulletin.js": (module, exports) => {
 "use strict";
 const { ItemView, Notice, setIcon } = require("obsidian");
-const kit = __orbitUse("orbit-collab-core/ui-kit.js");
+const kit = __orbitUse("orbit-core/collab/ui-kit.js");
 const { displayName, plainText, plainTitle, reviewPagePath, documentLifecycle } = __orbitUse("orbit-collab-core/notifications.js");
-const { archivedPath, protectedPath, safePath, hiddenPath } = __orbitUse("orbit-collab-core/markdown.js");
+const { archivedPath, protectedPath, safePath, hiddenPath } = __orbitUse("orbit-core/collab/markdown.js");
 const { inStore } = __orbitUse("orbit-collab-core/store-layout.js");
-const { isPersonalTaskPath } = __orbitUse("orbit-collab-core/personal-tasks.js");
-const { boardKindOf } = __orbitUse("orbit-collab-core/properties.js");
-const { sameText } = __orbitUse("orbit-collab-core/activity.js");
+const { isPersonalTaskPath } = __orbitUse("orbit-core/collab/personal-tasks.js");
+const { boardKindOf } = __orbitUse("orbit-core/collab/properties.js");
+const { sameText } = __orbitUse("orbit-core/collab/activity.js");
 const { decisionState } = __orbitUse("orbit-core/collab/decisions-tally.js");
 const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
-const { openPlace } = __orbitUse("orbit-collab-core/reveal.js");
+const { openPlace } = __orbitUse("orbit-core/collab/reveal.js");
 const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
-const { PAGE, sentinel } = __orbitUse("orbit-collab-core/windowed-list.js");
+const { PAGE, sentinel } = __orbitUse("orbit-core/ui/windowed-list.js");
 const { BULLETIN, DAY, ERR, memberList, fileOf, ballotsByDecision, outcomeText, bulletinState, safely, BoundedMap } = __orbitUse("orbit-notify/src/common.js");
 const feed = __orbitUse("orbit-notify/src/team-feed.js");
 
@@ -22287,9 +22241,7 @@ class BulletinView extends ItemView {
     this.bar?.destroy?.();
     this.sub?.destroy?.();
     this.bar = this.sub = null;
-    this.feedMemo.clear();
-    this.countsMemo.clear();
-    this.rowNodes.clear();
+    for (const m of [this.feedMemo, this.countsMemo, this.rowNodes]) m.clear();
     this.disposeFeedLoading();
     this.stopStats();
     if (this.plugin.unloading || !this.plugin.active || this.range !== "visit" || !this.shownHead || this.activeMs < 5000) return;
@@ -22727,15 +22679,14 @@ class BulletinView extends ItemView {
       if (row.topic?.kind !== "document") Object.assign(out, { item: rec(row.topic?.title), folder: "" });
       if (k !== "resolved") out.detail = plainText(row.text || "", 160);
       if (k === "reply" && row.count > 1) out.stats = t("{count} replies", { count: row.count });
-    } else if (k === "decision" || k === "closed" || k === "vote") {
+    } else if (["decision", "closed", "vote", "task", "assigned", "completed", "release"].includes(k)) {
       Object.assign(out, { item: rec(row.title), folder: "" });
       if (k === "closed" && (row.outcome?.label || row.outcome?.id)) out.detail = t("Outcome: {option}", { option: optText(row.outcome) });
-      if (k === "vote") out.values.option = (row.options || []).map(optText).join("\u3001");
-    } else if (k === "task" || k === "assigned" || k === "completed") {
-      Object.assign(out, { item: rec(row.title), folder: "" });
-      if (k === "assigned") out.values.name = name(row.assignee);
-      if (k === "task" && row.assignee && row.assignee !== row.login) out.detail = t("Assignee: {name}", { name: name(row.assignee) });
-    } else if (k === "release") Object.assign(out, { item: rec(row.title), folder: "", detail: plainTitle(row.summary || "", 160) });
+      else if (k === "vote") out.values.option = (row.options || []).map(optText).join("\u3001");
+      else if (k === "assigned") out.values.name = name(row.assignee);
+      else if (k === "task" && row.assignee && row.assignee !== row.login) out.detail = t("Assignee: {name}", { name: name(row.assignee) });
+      else if (k === "release") out.detail = plainTitle(row.summary || "", 160);
+    }
     return out;
   }
   drawRow(parent, row, { sub = false } = {}) {
@@ -22793,7 +22744,7 @@ class BulletinView extends ItemView {
       if (after.trim()) span("orbit-notify-feed-verb", after.trim());
       const isAgent = row.type !== "files" && row.type !== "attachment" && row.path && safely(() => {
         const f = fileOf(this.app, row.path);
-        return Boolean(f && __orbitUse("orbit-collab-core/document-metadata.js").agentAuthored(this.app.metadataCache.getFileCache(f)?.frontmatter));
+        return Boolean(f && __orbitUse("orbit-core/collab/document-metadata.js").agentAuthored(this.app.metadataCache.getFileCache(f)?.frontmatter));
       }, false);
       if (isAgent) {
         const mark = span("orbit-notify-feed-agent");
@@ -23110,7 +23061,7 @@ class Bulletin {
   }
   async openBulletinChanges(row, since) {
     if (!fileOf(this.app, row.path)) throw new Error(ERR.page);
-    return __orbitUse("orbit-collab-core/changes.js").openChanges(this.app, row.path, Number.isSafeInteger(since) && since > 0 ? { since } : {});
+    return __orbitUse("orbit-core/collab/changes.js").openChanges(this.app, row.path, Number.isSafeInteger(since) && since > 0 ? { since } : {});
   }
   async openBulletin({ focus = true } = {}) {
     if (!this.active) return null;
@@ -23362,23 +23313,29 @@ module.exports = { MENTION_KINDS, isMention, assigneesOf, taskRelated, mentionRe
 module.exports = __orbitUse("orbit-core/collab/store-layout.js");
 
 },
+"orbit-collab-core/reveal.js": (module, exports) => {
+"use strict";
+
+module.exports = __orbitUse("orbit-core/collab/reveal.js");
+
+},
+"orbit-collab-core/review-state.js": (module, exports) => {
+"use strict";
+
+module.exports = __orbitUse("orbit-core/collab/review-state.js");
+
+},
 "orbit-collab-core/markdown.js": (module, exports) => {
 "use strict";
 
 module.exports = __orbitUse("orbit-core/collab/markdown.js");
 
 },
-"orbit-collab-core/document-metadata.js": (module, exports) => {
-"use strict";
-
-module.exports = __orbitUse("orbit-core/collab/document-metadata.js");
-
-},
 "orbit-notify/src/stats-team.js": (module, exports) => {
 "use strict";
 const { setIcon } = require("obsidian");
-const kit = __orbitUse("orbit-collab-core/ui-kit.js");
-const w = __orbitUse("orbit-collab-core/ui-widgets.js");
+const kit = __orbitUse("orbit-core/collab/ui-kit.js");
+const w = __orbitUse("orbit-core/ui/ui-widgets.js");
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 const { STATUSES } = __orbitUse("orbit-core/collab/core-constants.js");
 const { SMALL_EDIT_WORDS, LINK_WEIGHTS, num } = __orbitUse("orbit-notify/src/stats-records.js");
@@ -23431,88 +23388,89 @@ function teamModel({ provider = () => null } = {}) {
     assign: t("Assignments"), vote: t("Votes"), coedit: t("Edited together"),
   };
   const fig = (id, metric, title, icon, describe, detail, extra) => (
-    { id, kind: "figure", metric, title, icon, describe, ...(detail ? { detail } : {}), ...extra }
+    { id, kind: "figure", metric, title: t(title), icon, describe: t(describe), ...(detail ? { detail } : {}), ...extra }
   );
-  const tile = (id, title, icon, describe, extra) => ({ id, title, icon, describe, ...extra });
-  const docDetail = k => m => plural(num(m[k]), "{count} doc", "{count} docs", { count: fmt(num(m[k])) });
+  const tile = (id, title, icon, describe, extra) => ({ id, title, icon, describe: t(describe), ...extra });
+  const docDetail = k => m => pluralFmt(m[k], "{count} doc", "{count} docs");
+  const pluralFmt = (v, one, many) => plural(num(v), one, many, { count: fmt(num(v)) });
   const cnt = (tpl, k) => m => t(tpl, { count: fmt(num(m[k])) });
   const toggleScope = (ctx, id) => ctx.setScope(ctx.scope === id ? null : id);
 
   const model = {
     version: 1,
     metrics: Object.fromEntries([
-      ["pages", t("Documents"), { unit: pages, icon: "file-text" }],
-      ["created", t("New documents"), { short: t("New") }],
-      ["deleted", t("Deleted documents")],
-      ["words", t("Words"), { unit: words, icon: "pen-line" }],
-      ["removed", t("Words removed"), { short: t("Removed words"), good: "none" }],
-      ["agentPages", t("Agent documents")],
-      ["agentWords", t("Agent words"), { unit: words, icon: "bot" }],
-      ["agentRemoved", t("Agent words removed"), { good: "none" }],
-      ["bulkPages", t("Bulk documents")],
-      ["bulkWords", t("Bulk words"), { unit: words, icon: "package" }],
-      ["bulkRemoved", t("Bulk words removed"), { good: "none" }],
-      ["commits", t("Commits"), { icon: "git-commit-horizontal" }],
-      ["files", t("Attachments"), { icon: "paperclip" }],
-      ["comments", t("Comments"), { icon: "message-square" }],
-      ["resolved", t("Resolved")],
-      ["decisionsStarted", t("Decisions started")],
-      ["votes", t("Votes")],
-      ["decisionsClosed", t("Decisions closed")],
-      ["decisions", t("Decisions"), { icon: "vote" }],
-      ["reviewRequests", t("Review requests")],
-      ["reviews", t("Reviews")],
-      ["tasksCreated", t("Tasks created")],
-      ["tasksDone", t("Tasks completed"), { icon: "list-checks" }],
-      ["assigned", t("Assignments")],
-      ["mentions", t("Mentions")],
-      ["mentioned", t("Mentioned")],
-      ["notices", t("Notifications"), { icon: "bell" }],
-      ["activeDays", t("Active days")],
-    ].map(([id, label, extra]) => [id, { label, ...extra }])),
+      ["pages", "Documents", { unit: pages, icon: "file-text" }],
+      ["created", "New documents", { short: t("New") }],
+      ["deleted", "Deleted documents"],
+      ["words", "Words", { unit: words, icon: "pen-line" }],
+      ["removed", "Words removed", { short: t("Removed words"), good: "none" }],
+      ["agentPages", "Agent documents"],
+      ["agentWords", "Agent words", { unit: words, icon: "bot" }],
+      ["agentRemoved", "Agent words removed", { good: "none" }],
+      ["bulkPages", "Bulk documents"],
+      ["bulkWords", "Bulk words", { unit: words, icon: "package" }],
+      ["bulkRemoved", "Bulk words removed", { good: "none" }],
+      ["commits", "Commits", { icon: "git-commit-horizontal" }],
+      ["files", "Attachments", { icon: "paperclip" }],
+      ["comments", "Comments", { icon: "message-square" }],
+      ["resolved", "Resolved"],
+      ["decisionsStarted", "Decisions started"],
+      ["votes", "Votes"],
+      ["decisionsClosed", "Decisions closed"],
+      ["decisions", "Decisions", { icon: "vote" }],
+      ["reviewRequests", "Review requests"],
+      ["reviews", "Reviews"],
+      ["tasksCreated", "Tasks created"],
+      ["tasksDone", "Tasks completed", { icon: "list-checks" }],
+      ["assigned", "Assignments"],
+      ["mentions", "Mentions"],
+      ["mentioned", "Mentioned"],
+      ["notices", "Notifications", { icon: "bell" }],
+      ["activeDays", "Active days"],
+    ].map(([id, label, extra]) => [id, { label: t(label), ...extra }])),
     sources: [
-      ["own", t("Member-written"), 1, "words", "removed", "pages"],
-      ["agent", t("Agent-written"), 2, "agentWords", "agentRemoved", "agentPages"],
-      ["bulk", t("Bulk-written"), "muted", "bulkWords", "bulkRemoved", "bulkPages"],
-    ].map(([id, label, c, wordsKey, removed, pagesKey]) => ({ id, label, color: dataVar(c), words: wordsKey, removed, pages: pagesKey })),
+      ["own", "Member-written", 1, "words", "removed", "pages"],
+      ["agent", "Agent-written", 2, "agentWords", "agentRemoved", "agentPages"],
+      ["bulk", "Bulk-written", "muted", "bulkWords", "bulkRemoved", "bulkPages"],
+    ].map(([id, label, c, wordsKey, removed, pagesKey]) => ({ id, label: t(label), color: dataVar(c), words: wordsKey, removed, pages: pagesKey })),
     dimensions: Object.fromEntries([
-      ["writing", t("Writing"), 1], ["agent", "Agent", 2], ["discussion", t("Discussion"), 3],
-      ["decisions", t("Decisions"), 4], ["tasks", t("Tasks"), 5], ["rhythm", t("Rhythm"), 7],
-    ].map(([id, label, c]) => [id, { label, color: dataVar(c) }])),
+      ["writing", "Writing", 1], ["agent", "Agent", 2], ["discussion", "Discussion", 3],
+      ["decisions", "Decisions", 4], ["tasks", "Tasks", 5], ["rhythm", "Rhythm", 7],
+    ].map(([id, label, c]) => [id, { label: id === "agent" ? label : t(label), color: dataVar(c) }])),
     statuses: STATUSES.map(id => ({ id, label: t(STATUS_STYLE[id]?.[0] || id), color: STATUS_STYLE[id]?.[1] || dataVar("muted") })),
     widgets: [
-      tile("score", t("Activity score"), "activity", t("Each member's share in writing, discussion, decisions, tasks and rhythm, from 0 to 100")),
-      fig("words", "words", t("Words"), "pen-line", t("Words members wrote themselves"), m => t("Net {count}", { count: fmt(num(m.words) - num(m.removed)) })),
-      fig("pages", "pages", t("Documents"), "file-text", t("Documents with a change of their text"), cnt("{count} created", "created")),
-      fig("agent", "agentWords", t("Agent-written"), "bot", t("Words agents wrote, and in how many documents"), docDetail("agentPages")),
-      fig("bulk", "bulkWords", t("Bulk-written"), "package", t("Imports, scripts and large pastes"), docDetail("bulkPages")),
-      fig("comments", "comments", t("Comments"), "message-square", t("Comment threads started and replies"), cnt("{count} resolved", "resolved")),
-      fig("decisions", "decisions", t("Decisions"), "vote", t("Decisions started, votes cast and decisions closed"), (m, ctx) => [
-        plural(num(m.votes), "{count} vote", "{count} votes", { count: fmt(num(m.votes)) }),
+      tile("score", "Activity score", "activity", "Each member's share in writing, discussion, decisions, tasks and rhythm, from 0 to 100"),
+      fig("words", "words", "Words", "pen-line", "Words members wrote themselves", m => t("Net {count}", { count: fmt(num(m.words) - num(m.removed)) })),
+      fig("pages", "pages", "Documents", "file-text", "Documents with a change of their text", cnt("{count} created", "created")),
+      fig("agent", "agentWords", "Agent-written", "bot", "Words agents wrote, and in how many documents", docDetail("agentPages")),
+      fig("bulk", "bulkWords", "Bulk-written", "package", "Imports, scripts and large pastes", docDetail("bulkPages")),
+      fig("comments", "comments", "Comments", "message-square", "Comment threads started and replies", cnt("{count} resolved", "resolved")),
+      fig("decisions", "decisions", "Decisions", "vote", "Decisions started, votes cast and decisions closed", (m, ctx) => [
+        pluralFmt(m.votes, "{count} vote", "{count} votes"),
         ...(ctx?.wide >= 2 ? [t("{count} started", { count: fmt(num(m.decisionsStarted)) })] : []),
       ].join(" \u00b7 ")),
-      fig("tasks", "tasksDone", t("Tasks done"), "list-checks", t("Tasks completed and created"), cnt("{count} created", "tasksCreated")),
+      fig("tasks", "tasksDone", "Tasks done", "list-checks", "Tasks completed and created", cnt("{count} created", "tasksCreated")),
       fig(
-        "notices", "notices", t("Notifications"), "bell",
-        t("Mentions, assignments, review requests, vote invitations, replies and verdicts received"),
-        m => plural(num(m.mentioned), "{count} mention", "{count} mentions", { count: fmt(num(m.mentioned)) }),
+        "notices", "notices", "Notifications", "bell",
+        "Mentions, assignments, review requests, vote invitations, replies and verdicts received",
+        m => pluralFmt(m.mentioned, "{count} mention", "{count} mentions"),
         { good: "none" },
       ),
-      fig("commits", "commits", t("Commits"), "git-commit-horizontal", t("Commits that changed documents"), m => plural(num(m.activeDays), "{count} active day", "{count} active days", { count: fmt(num(m.activeDays)) })),
-      fig("files", "files", t("Attachments"), "paperclip", t("Files other than documents that were added")),
-      tile("heatmap", t("Activity heatmap"), "calendar-days", t("Each day of the past year by its activity score"), { metrics: ["score", "words", "pages", "commits"] }),
-      tile("trend", t("Trend"), "chart-spline", t("A metric day by day, one line per member"), { metrics: ["score", "words", "pages", "comments", "decisions", "tasksDone"] }),
-      tile("ranking", t("Member activity"), "trophy", t("Members by their activity score, with its parts and change"), {
+      fig("commits", "commits", "Commits", "git-commit-horizontal", "Commits that changed documents", m => pluralFmt(m.activeDays, "{count} active day", "{count} active days")),
+      fig("files", "files", "Attachments", "paperclip", "Files other than documents that were added"),
+      tile("heatmap", t("Activity heatmap"), "calendar-days", "Each day of the past year by its activity score", { metrics: ["score", "words", "pages", "commits"] }),
+      tile("trend", t("Trend"), "chart-spline", "A metric day by day, one line per member", { metrics: ["score", "words", "pages", "comments", "decisions", "tasksDone"] }),
+      tile("ranking", t("Member activity"), "trophy", "Members by their activity score, with its parts and change", {
         sizes: ["2x2", "2x3", "4x2"], fluid: true, draw: ranking, table: rankingTable, caption: ctx => ctx.range(),
       }),
-      tile("network", t("Collaboration"), "waypoints", t("Who works with whom: mentions, replies, reviews, assignments, votes and shared documents")),
-      tile("folders", t("Active folders"), "folder-open", t("Where the words went, by kind of writing"), { fluid: true }),
-      tile("keywords", t("Keywords"), "hash", t("The most frequent words of the range or of the focused day")),
-      tile("hours", t("Active hours"), "clock", t("Commits by weekday and hour")),
-      tile("sources", t("Writing sources"), "layers", t("Member-written, agent-written and bulk-written words per day")),
-      tile("overview", t("Project overview"), "layout-dashboard", t("Version, documents, tasks by status, reviews and the newest release")),
-      tile("breakdown", t("How the score works"), "sigma", t("The open formula with this period's numbers")),
-      tile("daily", t("Daily details"), "table-2", t("Every day of the range in one table"), {
+      tile("network", t("Collaboration"), "waypoints", "Who works with whom: mentions, replies, reviews, assignments, votes and shared documents"),
+      tile("folders", t("Active folders"), "folder-open", "Where the words went, by kind of writing", { fluid: true }),
+      tile("keywords", t("Keywords"), "hash", "The most frequent words of the range or of the focused day"),
+      tile("hours", t("Active hours"), "clock", "Commits by weekday and hour"),
+      tile("sources", t("Writing sources"), "layers", "Member-written, agent-written and bulk-written words per day"),
+      tile("overview", t("Project overview"), "layout-dashboard", "Version, documents, tasks by status, reviews and the newest release"),
+      tile("breakdown", t("How the score works"), "sigma", "The open formula with this period's numbers"),
+      tile("daily", t("Daily details"), "table-2", "Every day of the range in one table", {
         fluid: true, metrics: ["score", "words", "removed", "pages", "created", "agentWords", "bulkWords", "comments", "decisions", "tasksDone", "notices", "commits"],
       }),
     ],
@@ -23659,14 +23617,14 @@ module.exports = { teamModel, rankingLegendFits, RANKING_ROW_PX, RANKING_LEGEND_
 },
 "orbit-notify/src/stats-records.js": (module, exports) => {
 "use strict";
-const { lineDelta, hiddenLines, visibleKey, termCounts, dayTerms, pathKey, dayKey } = __orbitUse("orbit-collab-core/stats.js");
-const { parseTrailers } = __orbitUse("orbit-collab-core/editing.js");
-const { mentionSpans, hiddenPath, protectedPath, archivedPath, splitFrontmatter, digest } = __orbitUse("orbit-collab-core/markdown.js");
+const { lineDelta, hiddenLines, visibleKey, termCounts, dayTerms, pathKey, dayKey } = __orbitUse("orbit-core/stats/stats.js");
+const { parseTrailers } = __orbitUse("orbit-core/collab/editing.js");
+const { mentionSpans, hiddenPath, protectedPath, archivedPath, splitFrontmatter, digest } = __orbitUse("orbit-core/collab/markdown.js");
 const { inStore } = __orbitUse("orbit-collab-core/store-layout.js");
-const { isPersonalTaskPath, MEMBER_FILE } = __orbitUse("orbit-collab-core/personal-tasks.js");
+const { isPersonalTaskPath, MEMBER_FILE } = __orbitUse("orbit-core/collab/personal-tasks.js");
 const { agentFolderOf } = __orbitUse("orbit-collab-core/vault-paths.js");
-const { reviewRequester, roundAt } = __orbitUse("orbit-collab-core/review-state.js");
-const { agentAuthored } = __orbitUse("orbit-collab-core/document-metadata.js");
+const { reviewRequester, roundAt } = __orbitUse("orbit-core/collab/review-state.js");
+const { agentAuthored } = __orbitUse("orbit-core/collab/document-metadata.js");
 const { freeze } = __orbitUse("orbit-core/collab/core-constants.js");
 const { mentionTokens } = __orbitUse("orbit-core/collab/mentions.js");
 const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
@@ -24069,24 +24027,6 @@ module.exports = {
 "use strict";
 
 module.exports = __orbitUse("orbit-core/collab/vault-paths.js");
-
-},
-"orbit-collab-core/personal-tasks.js": (module, exports) => {
-"use strict";
-
-module.exports = __orbitUse("orbit-core/collab/personal-tasks.js");
-
-},
-"orbit-collab-core/editing.js": (module, exports) => {
-"use strict";
-
-module.exports = __orbitUse("orbit-core/collab/editing.js");
-
-},
-"orbit-collab-core/stats.js": (module, exports) => {
-"use strict";
-
-module.exports = __orbitUse("orbit-core/stats/stats.js");
 
 },
 "orbit-core/stats/stats.js": (module, exports) => {
@@ -25201,12 +25141,6 @@ module.exports = {
 };
 
 },
-"orbit-collab-core/ui-widgets.js": (module, exports) => {
-"use strict";
-
-module.exports = __orbitUse("orbit-core/ui/ui-widgets.js");
-
-},
 "orbit-core/ui/ui-widgets.js": (module, exports) => {
 "use strict";
 const { setIcon } = require("obsidian");
@@ -26151,12 +26085,6 @@ function widget(target, { id, title = "", icon, size = "2x2", sizes, caption, to
 module.exports = {
   formatNumber, formatPercent, widgetGrid, widget, stat, delta, barList, segmentBar, meter, legend, chartTip, tipRow, tipTitle, dataTable,
 };
-
-},
-"orbit-collab-core/ui-kit.js": (module, exports) => {
-"use strict";
-
-module.exports = __orbitUse("orbit-core/collab/ui-kit.js");
 
 },
 "orbit-notify/src/stats-view.js": (module, exports) => {
@@ -29093,7 +29021,7 @@ module.exports = { CHART_RESIZE_REDRAW_MS, CHART_RESIZE_BURST_DRAWS, CHART_LEGEN
 "orbit-notify/src/team-feed.js": (module, exports) => {
 "use strict";
 const { plainText } = __orbitUse("orbit-collab-core/notifications.js");
-const { splitFrontmatter } = __orbitUse("orbit-collab-core/markdown.js");
+const { splitFrontmatter } = __orbitUse("orbit-core/collab/markdown.js");
 const { basename, dayIso: dayKey, mapGet } = __orbitUse("orbit-notify/src/common.js");
 
 const TYPES = [
@@ -29426,7 +29354,7 @@ const { ACCEPTANCE, plainTitle } = __orbitUse("orbit-collab-core/notifications.j
 const sections = __orbitUse("orbit-collab-core/notify-sections.js");
 const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
 const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
-const kit = () => __orbitUse("orbit-collab-core/ui-kit.js");
+const kit = () => __orbitUse("orbit-core/collab/ui-kit.js");
 
 const { TODO_SECTIONS, ACTIVITY_SECTIONS, MENTION_CATEGORIES, NEWS_CATEGORIES } = sections;
 const COLLAB_SECTIONS = sections.COLLAB_SECTIONS || Object.freeze(["tasks", "decisions", "reviews", "mentions", "discussions", "notices"]);
@@ -29484,7 +29412,7 @@ const fileOf = (app, p) => (typeof p === "string" && p ? app?.vault?.getAbstract
 const mdFile = (app, p) => { const f = fileOf(app, p); return f && f.extension === "md" && f.path === p ? f : null; };
 const platform = () => { const p = safely(() => require("obsidian").Platform); return p?.isMacOS ? "mac" : p?.isWin ? "windows" : "other"; };
 const record = (api, kind, id) => (id ? safely(() => api?.get?.(kind, id) || null) : null);
-const reviewUi = () => __orbitUse("orbit-collab-core/trajectory.js");
+const reviewUi = () => __orbitUse("orbit-core/collab/trajectory.js");
 const quietDelta = p => isObj(p) && ["changed", "removed"].every(k => Array.isArray(p[k]) && !p[k].length);
 const workspaceQuiet = d => isObj(d) && quietDelta(d.records) && quietDelta(d.documents);
 const sameDeps = (a, b) => Array.isArray(a) && a.length === b.length && a.every((v, i) => v === b[i]);
@@ -29498,7 +29426,7 @@ const dayIso = at => {
 };
 const hasMentionFor = (text, actor, members) => (
   typeof text === "string" && text.includes("@")
-  && __orbitUse("orbit-collab-core/markdown.js").mentionSpans(text, members).some(sp => sp.all || sp.login === actor)
+  && __orbitUse("orbit-core/collab/markdown.js").mentionSpans(text, members).some(sp => sp.all || sp.login === actor)
 );
 const attrs = (el, map) => {
   for (const [k, v] of Object.entries(map)) if (v === null || v === undefined) el.removeAttribute(k); else el.setAttribute(k, String(v));
@@ -29657,12 +29585,6 @@ module.exports = {
 "use strict";
 
 module.exports = __orbitUse("orbit-core/node/git-history.js");
-
-},
-"orbit-collab-core/trajectory.js": (module, exports) => {
-"use strict";
-
-module.exports = __orbitUse("orbit-core/collab/trajectory.js");
 
 },
 "orbit-core/collab/trajectory.js": (module, exports) => {
@@ -30861,12 +30783,6 @@ const groupStarts = (key = "tab") => CATEGORIES.filter((entry, index) => index >
 module.exports = { CATEGORY_GROUPS, CATEGORIES, BOARD_TABS, categoryOf, categoryOfTab, categoryOfSection, inCategoryOrder, groupStarts };
 
 },
-"orbit-collab-core/windowed-list.js": (module, exports) => {
-"use strict";
-
-module.exports = __orbitUse("orbit-core/ui/windowed-list.js");
-
-},
 "orbit-notify/src/agent-board.js": (module, exports) => {
 "use strict";
 const { createHash } = require("crypto");
@@ -31131,7 +31047,7 @@ class AgentBoard {
   }
 }
 
-module.exports = { AgentBoard, BOARD_BYTES_MAX, decodeCursor, pageOf, boardQuery, filterItems };
+module.exports = { AgentBoard, decodeCursor, pageOf, boardQuery };
 
 },
 "orbit-notify/src/notices.js": (module, exports) => {
@@ -31663,7 +31579,7 @@ class Stats {
     this.statsRuntime = null;
     if (!engine) return;
     engine.dispose();
-    __orbitUse("orbit-collab-core/stats.js").releaseTermIndexes();
+    __orbitUse("orbit-core/stats/stats.js").releaseTermIndexes();
   }
   async statsRequest(input) {
     const { validLogin } = __orbitUse("orbit-core/runtime/login.js"), refuse = msg => requestErrors().requestRefusal(msg, "INVALID_ARGUMENT");
@@ -31684,9 +31600,9 @@ module.exports = { Stats };
 const {
   rankTerms, pathKey, dayKey, addDays, dayRange, weekdayOf,
   emptyMetrics, addMetrics, scoreOf, dayScoreOf, linkWeight, capOf, curveOf, shareOf,
-} = __orbitUse("orbit-collab-core/stats.js");
+} = __orbitUse("orbit-core/stats/stats.js");
 const { agentFolderOf } = __orbitUse("orbit-collab-core/vault-paths.js");
-const { personColor } = __orbitUse("orbit-collab-core/person-style.js");
+const { personColor } = __orbitUse("orbit-core/collab/person-style.js");
 const { mentionSpans } = __orbitUse("orbit-core/collab/mentions.js");
 const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
 const {
@@ -32102,25 +32018,20 @@ function statsView(result, { series = null, keywords = true } = {}) {
 module.exports = { buildStats, statsView };
 
 },
-"orbit-collab-core/person-style.js": (module, exports) => {
-"use strict";
-
-module.exports = __orbitUse("orbit-core/collab/person-style.js");
-
-},
 "orbit-notify/src/stats-engine.js": (module, exports) => {
 "use strict";
-const { addDays, dayKey, dayRange, dayStart } = __orbitUse("orbit-collab-core/stats.js");
+const { addDays, dayKey, dayRange, dayStart } = __orbitUse("orbit-core/stats/stats.js");
 const { yieldTurn } = __orbitUse("orbit-collab-core/schedule.js");
-const { digest, hiddenPath, protectedPath, archivedPath } = __orbitUse("orbit-collab-core/markdown.js");
+const { digest, hiddenPath, protectedPath, archivedPath } = __orbitUse("orbit-core/collab/markdown.js");
 const { inStore } = __orbitUse("orbit-collab-core/store-layout.js");
 const { agentFolderOf, spellAs, rootNames } = __orbitUse("orbit-collab-core/vault-paths.js");
-const { personColor } = __orbitUse("orbit-collab-core/person-style.js");
+const { personColor } = __orbitUse("orbit-core/collab/person-style.js");
 const { reviewPagePath } = __orbitUse("orbit-collab-core/notifications.js");
-const { agentAuthored } = __orbitUse("orbit-collab-core/document-metadata.js");
-const { boardKindOf } = __orbitUse("orbit-collab-core/properties.js");
+const { agentAuthored } = __orbitUse("orbit-core/collab/document-metadata.js");
+const { boardKindOf } = __orbitUse("orbit-core/collab/properties.js");
 const { decisionState } = __orbitUse("orbit-core/collab/decisions-tally.js");
 const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
+const { safely } = __orbitUse("orbit-notify/src/common.js");
 const { LOOKBACK_MS, skipPage, skipFile, frontMatterInfo, copiesOf, dayBuilder, recordFacts, mapGet } = __orbitUse("orbit-notify/src/stats-records.js");
 const { buildStats } = __orbitUse("orbit-notify/src/stats-build.js");
 const { createStatsCache } = __orbitUse("orbit-notify/src/stats-cache.js");
@@ -32141,7 +32052,6 @@ const PUBLIC_MESSAGES = new Set([
   "Orbit Notify is unloading.", "Git activity needs a desktop vault folder.", "days must be 7, 30, 90 or 365.",
 ]);
 
-const safely = (read, fallback) => { try { return read(); } catch { return fallback; } };
 const errName = e => e?.name || "Error";
 const resolveMove = (api, p) => { const m = safely(() => api?.moves?.resolve?.(p), null); return typeof m === "string" && m ? m : ""; };
 const chunksOf = days => days.reduce((out, d) => {
@@ -32642,7 +32552,7 @@ module.exports = { STATS_PREEMPTED_CODE, STATS_STOPPED_CODE, createStatsLock, ab
 },
 "orbit-notify/src/stats-index.js": (module, exports) => {
 "use strict";
-const { addDays, dayKey, dayRange, dayStart } = __orbitUse("orbit-collab-core/stats.js");
+const { addDays, dayKey, dayRange, dayStart } = __orbitUse("orbit-core/stats/stats.js");
 const { inStore } = __orbitUse("orbit-collab-core/store-layout.js");
 const { dayKeys, DAY_KEY, mapGet } = __orbitUse("orbit-notify/src/stats-records.js");
 const { abortReason } = __orbitUse("orbit-notify/src/stats-lock.js");
@@ -32769,8 +32679,8 @@ module.exports = { STATS_GIT_WINDOW_MARGIN_MS, createDayIndex };
 },
 "orbit-notify/src/stats-cache.js": (module, exports) => {
 "use strict";
-const { addDays, dayKey } = __orbitUse("orbit-collab-core/stats.js");
-const { digest } = __orbitUse("orbit-collab-core/markdown.js");
+const { addDays, dayKey } = __orbitUse("orbit-core/stats/stats.js");
+const { digest } = __orbitUse("orbit-core/collab/markdown.js");
 const { AGENT_FOLDERS, rootNames } = __orbitUse("orbit-collab-core/vault-paths.js");
 const { ARCHIVE_FOLDER_SEGMENT, EXCLUDED_FOLDER_SEGMENT } = __orbitUse("orbit-core/storage/vault-paths.js");
 const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
@@ -32780,11 +32690,12 @@ const { createDayIndex } = __orbitUse("orbit-notify/src/stats-index.js");
 const STATS_CACHE_VERSION = 4, LEGACY_VERSION = 3, RETENTION_DAYS = 400, STATS_CACHE_SAVE_DELAY_MS = 10000;
 const CACHE_FILE = Object.freeze(["plugins", "orbit-notify", "stats-cache", "days-v1.json"]);
 const RULE_SEGMENTS = ["archive", "archives", "Archived", "\u5f52\u6863", "private", "Private", "\u79c1\u6709", "\u79c1\u4eba", "Notes"];
+const SAMPLE_DIR = "\u56e2\u961f/\u6210\u5458/Alice (@alice)/";
 const RULE_PAGES = [
-  ".hidden/Page.md", "Notes/Drawing.excalidraw.md", "\u56e2\u961f/\u6210\u5458/Alice (@alice)/\u4efb\u52a1\u4e0e\u5f85\u529e.md",
-  "\u56e2\u961f/\u6210\u5458/Alice (@alice)/\u4e2a\u4eba\u770b\u677f.md", "\u56e2\u961f/\u6210\u5458/Alice (@alice)/\u5df2\u5b8c\u6210\u4efb\u52a1 2026 Q1.md",
+  ".hidden/Page.md", "Notes/Drawing.excalidraw.md", `${SAMPLE_DIR}\u4efb\u52a1\u4e0e\u5f85\u529e.md`,
+  `${SAMPLE_DIR}\u4e2a\u4eba\u770b\u677f.md`, `${SAMPLE_DIR}\u5df2\u5b8c\u6210\u4efb\u52a1 2026 Q1.md`,
 ];
-const RULE_FILES = [".hidden/image.png", "\u56e2\u961f/\u6210\u5458/Alice (@alice)/orbit-member-folder.json", "Notes/data.json"];
+const RULE_FILES = [".hidden/image.png", `${SAMPLE_DIR}orbit-member-folder.json`, "Notes/data.json"];
 const deviceOffset = () => -new Date().getTimezoneOffset();
 const deviceZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { return ""; } };
 const userIgnoreFilters = app => { try { const raw = app?.vault?.getConfig?.("userIgnoreFilters"); return Array.isArray(raw) ? raw.map(String) : []; } catch { return []; } };
@@ -32835,20 +32746,35 @@ function readDays(val) {
   for (const [day, rec] of Object.entries(val?.days && typeof val.days === "object" ? val.days : {})) if (validRecord(day, rec)) days.set(day, rec);
   return days;
 }
+const ACTIVE_TMPS = new Set(), WRITE_CHAINS = new Map();
+let tmpSeq = 0;
+
 function createStatsCache({ app, gitReader, logger = null, fs = require("node:fs"), paths = require("node:path"), now = () => Date.now(), setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
-  let generation = null, serial = 0, loading = null, saveTimer = null, writing = null;
+  let generation = null, serial = 0, loading = null, saveTimer = null, writing = null, resolvedFile = "";
   let writes = 0, ignored = null, ignoreCheck = null, reportedNotIgnored = false, lastFailure = "", disposed = false;
   const stats = { reads: 0, writes: 0, wiped: 0, migrated: 0, removedTemporaries: 0, ignoreChecks: 0 };
   const clearSave = () => { if (saveTimer !== null) { clearTimer(saveTimer); saveTimer = null; } };
   const canFlush = cur => Boolean(!writing && cur && cur.dirty && !cur.pending && cur.writable);
-  const trackWrite = p => { const t = p.finally(() => { if (writing === t) writing = null; }); return (writing = t); };
+  const runWrite = (cur, forceDisposing = false) => {
+    const key = resolvedFile;
+    const prev = (key && WRITE_CHAINS.get(key)) || writing || Promise.resolve();
+    const t = prev.catch(() => {}).then(() => writeAsync(cur, forceDisposing)).finally(() => {
+      if (writing === t) writing = null;
+      if (key && WRITE_CHAINS.get(key) === t) WRITE_CHAINS.delete(key);
+    });
+    writing = t;
+    if (key) WRITE_CHAINS.set(key, t);
+    return t;
+  };
   async function cacheFile() {
     try {
       const base = app?.vault?.adapter?.getBasePath?.();
       if (typeof base !== "string" || !base) return "";
       const home = paths.join(base, ...String(app.vault.configDir || ".obsidian").split("/"), ...CACHE_FILE.slice(0, 2));
       await fs.promises.stat(home);
-      return paths.join(home, ...CACHE_FILE.slice(2));
+      const file = paths.join(home, ...CACHE_FILE.slice(2));
+      resolvedFile = file;
+      return file;
     } catch { return ""; }
   }
   const isIgnored = () => (ignored === true ? Promise.resolve(true) : (ignoreCheck ||= (async () => {
@@ -32865,10 +32791,16 @@ function createStatsCache({ app, gitReader, logger = null, fs = require("node:fs
   async function load(zone, tz, key, rules) {
     const base = { key, zone, tz, rules }, file = await cacheFile();
     if (!file || !(await isIgnored())) return newGen(base);
+    const inFlight = WRITE_CHAINS.get(file);
+    if (inFlight) await inFlight.catch(() => {});
     try {
       const folder = paths.dirname(file), name = paths.basename(file);
       for (const e of await fs.promises.readdir(folder)) {
-        if (e !== name && e.startsWith(`${name}.`) && e.endsWith(".tmp")) { await fs.promises.rm(paths.join(folder, e), { force: true }); stats.removedTemporaries++; }
+        const full = paths.join(folder, e);
+        if (e !== name && e.startsWith(`${name}.`) && e.endsWith(".tmp") && !ACTIVE_TMPS.has(full)) {
+          await fs.promises.rm(full, { force: true });
+          stats.removedTemporaries++;
+        }
       }
     } catch {}
     let val = null;
@@ -32927,36 +32859,64 @@ function createStatsCache({ app, gitReader, logger = null, fs = require("node:fs
       index: current.index.snapshot(), days: Object.fromEntries([...current.days].sort((a, b) => (a[0] < b[0] ? -1 : 1))),
     });
   }
+  const onWriteOk = () => { writes++; stats.writes++; lastFailure = ""; };
+  const onWriteErr = (cur, err) => {
+    cur.dirty = true;
+    const code = err?.code || err?.name || "Error";
+    if (code !== lastFailure) { lastFailure = code; logger?.warn?.("notify.stats-cache-write-failed", { error: code }); }
+  };
+  const tempOf = file => `${file}.${process.pid}.${++tmpSeq}.tmp`;
   async function writeAsync(current, forceDisposing = false) {
     if (!current || !current.dirty || current.pending || (!forceDisposing && current !== generation)) return;
     if (!current.writable) { current.writable = await isIgnored(); if (!current.writable || (!forceDisposing && current !== generation)) return; }
     const file = await cacheFile();
     if (!file) return;
     current.dirty = false;
-    const text = serialize(current), temp = `${file}.tmp`;
+    const text = serialize(current), temp = tempOf(file);
+    ACTIVE_TMPS.add(temp);
     try {
       await fs.promises.mkdir(paths.dirname(file), { recursive: true });
       await fs.promises.writeFile(temp, text, "utf8");
       await fs.promises.rename(temp, file);
-      writes++;
-      stats.writes++;
-      lastFailure = "";
+      onWriteOk();
     } catch (err) {
-      current.dirty = true;
-      const code = err?.code || err?.name || "Error";
-      if (code !== lastFailure) { lastFailure = code; logger?.warn?.("notify.stats-cache-write-failed", { error: code }); }
+      await fs.promises.rm(temp, { force: true }).catch(() => {});
+      onWriteErr(current, err);
+    } finally {
+      ACTIVE_TMPS.delete(temp);
     }
   }
-  function save() { clearSave(); const cur = generation; return trackWrite((writing || Promise.resolve()).catch(() => {}).then(() => writeAsync(cur))); }
+  function save() { clearSave(); return runWrite(generation); }
   function schedule(cur) { if (!cur || disposed) return; cur.dirty = true; if (saveTimer === null) saveTimer = setTimer(() => { saveTimer = null; void save(); }, STATS_CACHE_SAVE_DELAY_MS); }
-  function flushSync() { clearSave(); if (!canFlush(generation)) return false; void save(); return true; }
+  function flushSync() {
+    clearSave();
+    const cur = generation;
+    if (!canFlush(cur) || !resolvedFile || WRITE_CHAINS.has(resolvedFile) || typeof fs.writeFileSync !== "function" || typeof fs.renameSync !== "function") return false;
+    cur.dirty = false;
+    const text = serialize(cur), temp = tempOf(resolvedFile);
+    ACTIVE_TMPS.add(temp);
+    try {
+      fs.mkdirSync?.(paths.dirname(resolvedFile), { recursive: true });
+      fs.writeFileSync(temp, text, "utf8");
+      fs.renameSync(temp, resolvedFile);
+      onWriteOk();
+      return true;
+    } catch (err) {
+      try { fs.rmSync?.(temp, { force: true }); } catch {}
+      onWriteErr(cur, err);
+      return false;
+    } finally {
+      ACTIVE_TMPS.delete(temp);
+    }
+  }
   function dispose() {
-    if (disposed) return;
+    if (disposed) return writing || Promise.resolve();
     clearSave();
     const cur = generation;
     disposed = true;
     generation = loading = null;
-    if (canFlush(cur)) trackWrite(writeAsync(cur, true));
+    if (cur && cur.dirty && !cur.pending && cur.writable) return runWrite(cur, true);
+    return writing || Promise.resolve();
   }
   return {
     open, changed(cur) { cur.revision++; schedule(cur); }, schedule, save, flushSync, dispose,
@@ -32964,7 +32924,7 @@ function createStatsCache({ app, gitReader, logger = null, fs = require("node:fs
     get timerPending() { return saveTimer !== null; }, get stats() { return { ...stats, writes }; },
   };
 }
-module.exports = { STATS_CACHE_VERSION, STATS_CACHE_SAVE_DELAY_MS, createStatsCache, rulesDigest, legacyRulesDigest, validRecord };
+module.exports = { STATS_CACHE_VERSION, STATS_CACHE_SAVE_DELAY_MS, createStatsCache, rulesDigest, legacyRulesDigest };
 
 },
 "orbit-collab-core/schedule.js": (module, exports) => {
@@ -32977,10 +32937,10 @@ module.exports = __orbitUse("orbit-core/runtime/schedule.js");
 "use strict";
 const { Modal, ButtonComponent } = require("obsidian");
 const { rowId } = __orbitUse("orbit-collab-core/notifications.js");
-const { archivedPath, protectedPath, safePath, digest } = __orbitUse("orbit-collab-core/markdown.js");
+const { archivedPath, protectedPath, safePath, digest } = __orbitUse("orbit-core/collab/markdown.js");
 const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
 const { place } = __orbitUse("orbit-collab-core/store-layout.js");
-const { openPlace } = __orbitUse("orbit-collab-core/reveal.js");
+const { openPlace } = __orbitUse("orbit-core/collab/reveal.js");
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 const { HASH, ERR, isObj, mdFile, safely, readJsonCached, readLocal, writeLocal } = __orbitUse("orbit-notify/src/common.js");
 
@@ -33160,14 +33120,14 @@ module.exports = { Releases, compareVersions, trustedRelease, validRelease };
 },
 "orbit-notify/src/navigate.js": (module, exports) => {
 "use strict";
-const { openPlace, clickMode } = __orbitUse("orbit-collab-core/reveal.js");
+const { openPlace, clickMode } = __orbitUse("orbit-core/collab/reveal.js");
 const { PROVIDED_KIND } = __orbitUse("orbit-notify/src/providers.js");
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 const { isNews, CANDIDATES, ERR, basename, fileOf, mdFile, record, reviewUi, safely, isObj, rowIds } = __orbitUse("orbit-notify/src/common.js");
 
 const SHARED_KEY = Symbol.for("orbit.shared.v1");
 const nav = () => __orbitUse("orbit-collab-core/reminder-targets.js");
-const changeViews = () => __orbitUse("orbit-collab-core/changes.js");
+const changeViews = () => __orbitUse("orbit-core/collab/changes.js");
 const boardRoute = kind => (kind === "decision" ? "board.openDecision" : "board.openTask");
 
 class Navigation {
@@ -33329,7 +33289,13 @@ class Navigation {
     return tk ? nav().openTaskPlace(this.app, tk, opts) : this.openTask(id);
   }
   async openRecord(kind, id, options = {}) {
-    const routed = await this.routeBoard(boardRoute(kind), { id, ...(options?.commentId ? { focusCommentId: options.commentId } : {}) }, options);
+    const payload = {
+      id,
+      ...(options?.ballot ? { ballot: true } : {}),
+      ...(options?.discussion ? { discussion: true } : {}),
+      ...(options?.commentId ? { focusCommentId: options.commentId } : {}),
+    };
+    const routed = await this.routeBoard(boardRoute(kind), payload, options);
     if (routed !== undefined) return routed;
     const api = this.provider();
     if (kind === "decision") {
@@ -33463,8 +33429,8 @@ module.exports = { ProvidedRows, PROVIDED_KIND };
 "orbit-notify/src/todos.js": (module, exports) => {
 "use strict";
 const { documentLifecycle, deletedDocument, deletedThread, boundDecision, rowId, cluster } = __orbitUse("orbit-collab-core/notifications.js");
-const { notifyRound, mentionText } = __orbitUse("orbit-collab-core/activity.js");
-const { digest, archivedPath, protectedPath } = __orbitUse("orbit-collab-core/markdown.js");
+const { notifyRound, mentionText } = __orbitUse("orbit-core/collab/activity.js");
+const { digest, archivedPath, protectedPath } = __orbitUse("orbit-core/collab/markdown.js");
 const { DAY, SEEN_MAX, isMention, isNews, isAcceptance, SNAPSHOT_MAX, HASH, CANDIDATES, basename, fileOf, record, snapshotOf, shareable, isObj, safely, mapGet, sameDeps } = __orbitUse("orbit-notify/src/common.js");
 
 const ARCHIVE_KEEP = 30 * DAY;
@@ -33907,16 +33873,16 @@ module.exports = { Lists };
 "orbit-notify/src/view.js": (module, exports) => {
 "use strict";
 const { ItemView, Menu, Component, MarkdownRenderer, Keymap } = require("obsidian");
-const kit = __orbitUse("orbit-collab-core/ui-kit.js");
+const kit = __orbitUse("orbit-core/collab/ui-kit.js");
 const { sanitizeRenderedDom, escapeHtmlOutsideCode } = __orbitUse("orbit-core/markdown/safe-markdown.js");
 const { displayName, activityText, reminderText, plainText, plainTitle } = __orbitUse("orbit-collab-core/notifications.js");
 const { MENTION_CATEGORIES, MENTION_REASONS, SECTION_INFO, todoSection, activitySection } = __orbitUse("orbit-collab-core/notify-sections.js");
-const { mentionSpans } = __orbitUse("orbit-collab-core/markdown.js");
+const { mentionSpans } = __orbitUse("orbit-core/collab/markdown.js");
 const { inStore } = __orbitUse("orbit-collab-core/store-layout.js");
-const { isPersonalTaskPath } = __orbitUse("orbit-collab-core/personal-tasks.js");
+const { isPersonalTaskPath } = __orbitUse("orbit-core/collab/personal-tasks.js");
 const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
 const { frameBatched } = __orbitUse("orbit-collab-core/schedule.js");
-const { PAGE, nextCount, sentinel } = __orbitUse("orbit-collab-core/windowed-list.js");
+const { PAGE, nextCount, sentinel } = __orbitUse("orbit-core/ui/windowed-list.js");
 const {
   VIEW, HOUR, DAY, SHARE_MIN, PANES, SETTINGS_URL, NEEDS, STEPS, FEED_STATUS,
   EPOCH_EVENTS, ERR, workspaceQuiet, node, glyph, memberList, basename, fileOf, platform, record, reviewUi,
@@ -34299,37 +34265,37 @@ class ReminderView extends ItemView {
   wire(list) {
     const src = el => el.closest?.(".orbit-notify-row")?.dataset.source || "";
     const linkOf = e => e.target.closest?.("a.internal-link"), linkHref = el => el.dataset.href || el.getAttribute("href") || "";
-    const moved = () => { this.scrolled = Date.now(); };
+    const moved = () => { this.scrolled = Date.now(); }, on = (ev, fn, o) => list.addEventListener(ev, fn, o);
     const release = () => { if (this.gripping) { this.gripping = false; moved(); } };
-    for (const n of ["wheel", "scroll", "touchmove"]) list.addEventListener(n, moved, { capture: true, passive: true });
-    list.addEventListener("touchstart", () => { this.gripping = true; moved(); }, { passive: true });
-    for (const n of ["touchend", "touchcancel"]) list.addEventListener(n, release, { passive: true });
-    list.addEventListener("mousedown", e => { if (e.button === 1 && e.target.closest?.(".orbit-notify-row")) e.preventDefault(); });
-    list.addEventListener("pointerdown", () => {
+    for (const n of ["wheel", "scroll", "touchmove"]) on(n, moved, { capture: true, passive: true });
+    on("touchstart", () => { this.gripping = true; moved(); }, { passive: true });
+    for (const n of ["touchend", "touchcancel"]) on(n, release, { passive: true });
+    on("mousedown", e => { if (e.button === 1 && e.target.closest?.(".orbit-notify-row")) e.preventDefault(); });
+    on("pointerdown", () => {
       this.pressSelection = selectionText(list);
       this.pressing = true;
       moved();
       this.trackDocUp(list.ownerDocument, () => { this.defer(() => { this.pressing = false; }, 0); });
     }, { capture: true });
-    list.addEventListener("pointerdown", e => {
+    on("pointerdown", e => {
       const box = e.target;
       if (typeof box?.matches !== "function" || !box.matches(".orbit-ui-pane-body, .orbit-notify-list") || e.offsetX < box.clientWidth) return;
       this.gripping = true;
       moved();
       this.trackDocUp(list.ownerDocument, release);
     });
-    list.addEventListener("click", e => {
+    on("click", e => {
       const link = linkOf(e);
       if (!link) return;
       e.preventDefault();
       e.stopPropagation();
       void this.app.workspace.openLinkText(linkHref(link), src(link), Keymap?.isModEvent?.(e) || false);
     });
-    list.addEventListener("mouseover", e => {
+    on("mouseover", e => {
       const link = linkOf(e);
       if (link) this.app.workspace.trigger("hover-link", { event: e, source: VIEW, hoverParent: this, targetEl: link, linktext: linkHref(link), sourcePath: src(link) });
     });
-    list.addEventListener("keydown", e => {
+    on("keydown", e => {
       const row = e.target.closest?.(".orbit-notify-row");
       if (!row || e.target !== row || !["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
       const rows = visRows(list), idx = rows.indexOf(row);
@@ -34638,13 +34604,9 @@ class ReminderView extends ItemView {
   clearPane(pane) {
     void pane.keyed?.set([]);
     pane.drawn.clear();
-    pane.rows = [];
-    pane.count = PAGE;
-    pane.lastItems = null;
-    pane.fresh = 0;
     pane.header.fresh.set(0);
     pane.end?.disconnect();
-    pane.end = null;
+    Object.assign(pane, { rows: [], count: PAGE, lastItems: null, fresh: 0, end: null });
   }
   resetPanes() {
     const seen = new Set(this.panes.values());
@@ -35449,10 +35411,7 @@ class ReminderView extends ItemView {
   forget() {
     for (const k of [...this.excerpts.keys()]) this.dropExcerpt(k);
     this.resetPanes();
-    this.excerpts.clear();
-    this.byRow.clear();
-    this.texts.clear();
-    this.expanded.clear();
+    for (const m of [this.excerpts, this.byRow, this.texts, this.expanded]) m.clear();
     this.viewError = this.viewNote = "";
     this.shownApi = this.data = this.todoViewMemo = this.activityUnreadMemo = this.groupsMemo = null;
     this.stalled = 0;
@@ -37101,7 +37060,7 @@ module.exports = {
 },
 "orbit-notify/src/feed.js": (module, exports) => {
 "use strict";
-const { archivedPath, safePath } = __orbitUse("orbit-collab-core/markdown.js");
+const { archivedPath, safePath } = __orbitUse("orbit-core/collab/markdown.js");
 const { inStore } = __orbitUse("orbit-collab-core/store-layout.js");
 const { rowId, FEED } = __orbitUse("orbit-collab-core/notifications.js");
 const { DAY, headSigOf } = __orbitUse("orbit-notify/src/common.js");
@@ -37140,7 +37099,7 @@ class ActivityFeed {
   held(actor, path) { return this.memory.actor === actor && this.memory.held.has(path); }
   hasHeld(actor) { return this.memory.actor === actor && this.memory.held.size > 0; }
   heldPaths(actor) { return this.memory.actor === actor ? [...this.memory.held] : []; }
-  modules() { return { ...__orbitUse("orbit-collab-core/git-history.js"), ...__orbitUse("orbit-collab-core/activity.js") }; }
+  modules() { return { ...__orbitUse("orbit-collab-core/git-history.js"), ...__orbitUse("orbit-core/collab/activity.js") }; }
   root() { return this.app.vault.adapter?.getBasePath?.() || ""; }
   healthy(actor) { return !this.disposed && this.status.state === "ok" && this.clock() >= this.status.freshUntil && this.status.actor === actor && Boolean(this.delivery.cursor(actor)); }
   allowed(p, api) { try { return Boolean(api.workspace?.allowedSource?.(p)) && !archivedPath(p, this.app); } catch { return false; } }
@@ -37284,12 +37243,21 @@ class ActivityFeed {
     }
     const waiting = units.filter(u => u.finished && u.sender !== actor && !mem.done.has(doneKey(u)));
     mem.held = new Set(units.filter(u => u.type === "change" && !u.finished && u.sender !== actor).flatMap(u => u.paths));
-    let rows = [], notices = [], remove = [], next = 0, more = false, dirty = false;
+    let rows = [], notices = [], remove = [], pendingDone = [], next = 0, more = false, dirty = false;
+    const pendingRemembered = new Map();
     const flush = async () => {
-      if (!rows.length && !notices.length && !remove.length && !dirty) return;
-      const batch = { rows, notices, remove, quiet, recent: [...remembered.values()].filter(e => now - e.at < 21600000).slice(-300) };
-      rows = []; notices = []; remove = []; dirty = false;
+      if (!rows.length && !notices.length && !remove.length && !pendingRemembered.size) {
+        for (const k of pendingDone) mem.done.add(k);
+        pendingDone = []; dirty = false;
+        return;
+      }
+      const merged = new Map(remembered);
+      for (const [k, v] of pendingRemembered) { merged.delete(k); merged.set(k, v); }
+      const batch = { rows, notices, remove, quiet, recent: [...merged.values()].filter(e => now - e.at < 21600000).slice(-300) };
       await this.ingest(actor, api, batch);
+      for (const k of pendingDone) mem.done.add(k);
+      for (const [k, v] of pendingRemembered) { remembered.delete(k); remembered.set(k, v); }
+      rows = []; notices = []; remove = []; pendingDone = []; pendingRemembered.clear(); dirty = false;
     };
     const one = async (unit, pending) => {
       if (!unit.base) return null;
@@ -37339,11 +37307,11 @@ class ActivityFeed {
           if (drop?.size) rows = rows.filter(r => !drop.has(r.id));
           rows.push(...addRows); notices.push(...addNotices); remove.push(...gone);
         }
-        mem.done.add(doneKey(u));
+        pendingDone.push(doneKey(u));
         if (u.type === "change" && u.base) {
           const k = idOf(u);
-          remembered.delete(k);
-          remembered.set(k, { key: u.key, sender: u.sender, paths: u.paths.slice(0, 8), base: u.base, at: u.at, firstAt: u.firstAt || u.at, session: u.session || "" });
+          pendingRemembered.delete(k);
+          pendingRemembered.set(k, { key: u.key, sender: u.sender, paths: u.paths.slice(0, 8), base: u.base, at: u.at, firstAt: u.firstAt || u.at, session: u.session || "" });
         }
         dirty = true;
       }

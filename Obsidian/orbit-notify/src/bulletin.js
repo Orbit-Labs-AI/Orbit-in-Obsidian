@@ -1,17 +1,17 @@
 "use strict";
 const { ItemView, Notice, setIcon } = require("obsidian");
-const kit = require("../../orbit-collab-core/ui-kit");
+const kit = require("../../orbit-core/collab/ui-kit");
 const { displayName, plainText, plainTitle, reviewPagePath, documentLifecycle } = require("../../orbit-collab-core/notifications");
-const { archivedPath, protectedPath, safePath, hiddenPath } = require("../../orbit-collab-core/markdown");
+const { archivedPath, protectedPath, safePath, hiddenPath } = require("../../orbit-core/collab/markdown");
 const { inStore } = require("../../orbit-collab-core/store-layout");
-const { isPersonalTaskPath } = require("../../orbit-collab-core/personal-tasks");
-const { boardKindOf } = require("../../orbit-collab-core/properties");
-const { sameText } = require("../../orbit-collab-core/activity");
+const { isPersonalTaskPath } = require("../../orbit-core/collab/personal-tasks");
+const { boardKindOf } = require("../../orbit-core/collab/properties");
+const { sameText } = require("../../orbit-core/collab/activity");
 const { decisionState } = require("../../orbit-core/collab/decisions-tally");
 const { validLogin } = require("../../orbit-core/runtime/login");
-const { openPlace } = require("../../orbit-collab-core/reveal");
+const { openPlace } = require("../../orbit-core/collab/reveal");
 const { t, language } = require("../../orbit-core/runtime/i18n");
-const { PAGE, sentinel } = require("../../orbit-collab-core/windowed-list");
+const { PAGE, sentinel } = require("../../orbit-core/ui/windowed-list");
 const { BULLETIN, DAY, ERR, memberList, fileOf, ballotsByDecision, outcomeText, bulletinState, safely, BoundedMap } = require("./common");
 const feed = require("./team-feed");
 
@@ -98,9 +98,7 @@ class BulletinView extends ItemView {
     this.bar?.destroy?.();
     this.sub?.destroy?.();
     this.bar = this.sub = null;
-    this.feedMemo.clear();
-    this.countsMemo.clear();
-    this.rowNodes.clear();
+    for (const m of [this.feedMemo, this.countsMemo, this.rowNodes]) m.clear();
     this.disposeFeedLoading();
     this.stopStats();
     if (this.plugin.unloading || !this.plugin.active || this.range !== "visit" || !this.shownHead || this.activeMs < 5000) return;
@@ -538,15 +536,14 @@ class BulletinView extends ItemView {
       if (row.topic?.kind !== "document") Object.assign(out, { item: rec(row.topic?.title), folder: "" });
       if (k !== "resolved") out.detail = plainText(row.text || "", 160);
       if (k === "reply" && row.count > 1) out.stats = t("{count} replies", { count: row.count });
-    } else if (k === "decision" || k === "closed" || k === "vote") {
+    } else if (["decision", "closed", "vote", "task", "assigned", "completed", "release"].includes(k)) {
       Object.assign(out, { item: rec(row.title), folder: "" });
       if (k === "closed" && (row.outcome?.label || row.outcome?.id)) out.detail = t("Outcome: {option}", { option: optText(row.outcome) });
-      if (k === "vote") out.values.option = (row.options || []).map(optText).join("、");
-    } else if (k === "task" || k === "assigned" || k === "completed") {
-      Object.assign(out, { item: rec(row.title), folder: "" });
-      if (k === "assigned") out.values.name = name(row.assignee);
-      if (k === "task" && row.assignee && row.assignee !== row.login) out.detail = t("Assignee: {name}", { name: name(row.assignee) });
-    } else if (k === "release") Object.assign(out, { item: rec(row.title), folder: "", detail: plainTitle(row.summary || "", 160) });
+      else if (k === "vote") out.values.option = (row.options || []).map(optText).join("、");
+      else if (k === "assigned") out.values.name = name(row.assignee);
+      else if (k === "task" && row.assignee && row.assignee !== row.login) out.detail = t("Assignee: {name}", { name: name(row.assignee) });
+      else if (k === "release") out.detail = plainTitle(row.summary || "", 160);
+    }
     return out;
   }
   drawRow(parent, row, { sub = false } = {}) {
@@ -604,7 +601,7 @@ class BulletinView extends ItemView {
       if (after.trim()) span("orbit-notify-feed-verb", after.trim());
       const isAgent = row.type !== "files" && row.type !== "attachment" && row.path && safely(() => {
         const f = fileOf(this.app, row.path);
-        return Boolean(f && require("../../orbit-collab-core/document-metadata").agentAuthored(this.app.metadataCache.getFileCache(f)?.frontmatter));
+        return Boolean(f && require("../../orbit-core/collab/document-metadata").agentAuthored(this.app.metadataCache.getFileCache(f)?.frontmatter));
       }, false);
       if (isAgent) {
         const mark = span("orbit-notify-feed-agent");
@@ -921,7 +918,7 @@ class Bulletin {
   }
   async openBulletinChanges(row, since) {
     if (!fileOf(this.app, row.path)) throw new Error(ERR.page);
-    return require("../../orbit-collab-core/changes").openChanges(this.app, row.path, Number.isSafeInteger(since) && since > 0 ? { since } : {});
+    return require("../../orbit-core/collab/changes").openChanges(this.app, row.path, Number.isSafeInteger(since) && since > 0 ? { since } : {});
   }
   async openBulletin({ focus = true } = {}) {
     if (!this.active) return null;

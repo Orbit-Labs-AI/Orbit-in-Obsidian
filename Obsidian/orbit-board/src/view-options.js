@@ -817,4 +817,4 @@ const viewOptions = {
   },
 };
 
-module.exports = { viewOptions, TABS, SORTS, NATURAL, FIELDS, DEFAULTS, POST_KINDS, DUE, NOTICE_AUDIENCES, REFRESH_DEADLINE_MS, teamPrefsFrom, projectRootOf, tabPrefs, readDevice, deviceKey };
+module.exports = { viewOptions, TABS, NATURAL, FIELDS, teamPrefsFrom, projectRootOf };

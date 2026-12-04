@@ -334,29 +334,31 @@ class CreateDecisionModal extends Modal {
 
   summarize() {
     if (!this.summaryEl) return;
+    const val = k => this[k]?.value;
     let dl = "";
-    try { if (this.deadlineInput?.value) dl = t("Closes {date}", { date: V.dateLabel(V.deadlineIso(this.deadlineInput.value, this.deadlineTime?.value)) }); } catch {}
-    const p = this.priorityInput?.value, perm = this.permissionInput?.value, q = this.quorumInput?.value.trim();
+    try { if (val("deadlineInput")) dl = t("Closes {date}", { date: V.dateLabel(V.deadlineIso(val("deadlineInput"), val("deadlineTime"))) }); } catch {}
+    const p = val("priorityInput"), perm = val("permissionInput"), q = val("quorumInput")?.trim();
     const parts = [
-      this.modeInput?.value === "multiple" && t("Multiple choices"), dl,
+      val("modeInput") === "multiple" && t("Multiple choices"), dl,
       this.eligible?.length && t("{count} can vote", { count: this.eligible.length }),
       p && p !== "none" && t(V.PRIORITY_LABELS[p]),
       this.quorumInput && q !== "1" && t("Quorum: {count}", { count: q || "0" }),
-      this.taskInput?.value && t("Linked task"),
+      val("taskInput") && t("Linked task"),
       perm && perm !== "team" && t(V.PERMISSION_LABELS[perm] || perm),
       this.otherInput && !this.otherInput.checked && t("No Other"),
-      this.rationaleInput?.value?.trim() && t("Context"),
+      val("rationaleInput")?.trim() && t("Context"),
     ].filter(Boolean);
     Object.assign(this.summaryEl, { textContent: parts.join(" · "), hidden: !parts.length });
   }
 
   definition() {
+    const val = k => this[k]?.value;
     return decisionDefinition({
-      title: this.titleInput.value, labels: this.optionsInput.value.split(/\r?\n/), preset: this.presetInput?.value,
-      mode: this.modeInput.value, allowOther: this.otherInput.checked, eligible: this.eligible, quorum: this.quorumInput.value,
-      deadline: this.deadlineInput.value, time: this.deadlineTime?.value, open: !!this.openNow,
-      priority: this.priorityInput?.value ?? "none", permission: this.permissionInput?.value ?? "team",
-      rationale: this.rationaleInput?.value?.trim?.() || "", taskId: this.taskInput.value,
+      title: val("titleInput"), labels: val("optionsInput").split(/\r?\n/), preset: val("presetInput"),
+      mode: val("modeInput"), allowOther: this.otherInput.checked, eligible: this.eligible, quorum: val("quorumInput"),
+      deadline: val("deadlineInput"), time: val("deadlineTime"), open: !!this.openNow,
+      priority: val("priorityInput") ?? "none", permission: val("permissionInput") ?? "team",
+      rationale: val("rationaleInput")?.trim?.() || "", taskId: val("taskInput"),
     }, { api: P.provider(this.plugin?.app || {}) });
   }
 
