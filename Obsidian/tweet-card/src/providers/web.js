@@ -16,70 +16,83 @@ function match(url) {
 }
 
 function hostOf(url) {
-  try { return new URL(url).hostname.replace(/^www\./i, ''); } catch { return ''; }
+  try {
+    return new URL(url).hostname.replace(/^www\./i, '');
+  } catch {
+    return '';
+  }
 }
 
 function hostText(href) {
-  let url;
-  try { url = new URL(href); } catch { return href; }
-  const host = url.hostname.replace(/^www\./i, '');
-  const segment = url.pathname.split('/').filter(Boolean).pop() || '';
-  let tail = segment;
-  try { tail = decodeURIComponent(segment); } catch {}
-  tail = cleanText(tail, 60);
-  return tail ? `${host} › ${tail}` : host;
+  let parsed;
+  try {
+    parsed = new URL(href);
+  } catch {
+    return href;
+  }
+  const host = parsed.hostname.replace(/^www\./i, '');
+  const seg = parsed.pathname.split('/').filter(Boolean).pop() || '';
+  let tail = seg;
+  try {
+    tail = decodeURIComponent(seg);
+  } catch {}
+  const cleaned = cleanText(tail, 60);
+  return cleaned ? `${host} › ${cleaned}` : host;
 }
 
 function decode(bytes, type) {
   const head = new TextDecoder('latin1').decode(bytes.subarray(0, 1024));
-  const label = /charset=["']?([\w-]+)/i.exec(type)?.[1] || /<meta[^>]+charset=["']?([\w-]+)/i.exec(head)?.[1] || 'utf-8';
-  try { return new TextDecoder(label).decode(bytes); } catch { return new TextDecoder('utf-8').decode(bytes); }
+  const label = /charset=["']?([\w-]+)/i.exec(type)?.[1]
+    || /<meta[^>]+charset=["']?([\w-]+)/i.exec(head)?.[1]
+    || 'utf-8';
+  try {
+    return new TextDecoder(label).decode(bytes);
+  } catch {
+    return new TextDecoder('utf-8').decode(bytes);
+  }
 }
 
 async function fetchPage(ref) {
   if (!fetchable(ref.key)) return { state: 'gone' };
   const { request, headersOf, isRefusal } = require('../fetch');
-  const accept = lang.T === STRINGS.zh ? 'zh-CN,zh;q=0.9,en;q=0.8' : 'en;q=0.9,*;q=0.5';
-  let response;
+  let res;
   try {
-    response = await request(ref.key, {
-      headers: { Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.1', 'Accept-Language': accept },
+    res = await request(ref.key, {
+      headers: {
+        Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.1',
+        'Accept-Language': lang.T === STRINGS.zh ? 'zh-CN,zh;q=0.9,en;q=0.8' : 'en;q=0.9,*;q=0.5',
+      },
       maxBytes: MAX_BYTES,
       truncate: true,
+      stopAtHead: true,
       validateUrl: fetchable,
     });
-  } catch (error) {
-    if (isRefusal(error)) return { state: 'refused', reason: error.message };
-    throw error;
+  } catch (err) {
+    if (isRefusal(err)) return { state: 'refused', reason: err.message };
+    throw err;
   }
-  if (response.status === 404 || response.status === 410) return { state: 'gone' };
-  if (response.status !== 200) throw new Error(`HTTP ${response.status}`);
+  if (res.status === 404 || res.status === 410) return { state: 'gone' };
+  if (res.status !== 200) throw new Error(`HTTP ${res.status}`);
   const host = hostOf(ref.url);
-  const type = headersOf(response)['content-type'] || '';
-  if (!/text\/html|application\/xhtml\+xml/i.test(type)) return { state: 'ok', data: { v: DATA, site: host, title: '', text: '' } };
-  const html = decode(new Uint8Array(response.arrayBuffer).subarray(0, MAX_BYTES), type);
-  const bodyStart = html.search(/<body[\s>]/i);
-  const headEnd = html.search(/<\/head\s*>/i);
-  const cut = bodyStart >= 0 ? bodyStart : headEnd;
+  const type = headersOf(res)['content-type'] || '';
+  if (!/text\/html|application\/xhtml\+xml/i.test(type)) {
+    return { state: 'ok', data: { v: DATA, site: host, title: '', text: '' } };
+  }
+  const html = decode(new Uint8Array(res.arrayBuffer).subarray(0, MAX_BYTES), type);
+  const bodyIdx = html.search(/<body[\s>]/i);
+  const headIdx = html.search(/<\/head\s*>/i);
+  const cut = bodyIdx >= 0 ? bodyIdx : headIdx;
   const doc = new DOMParser().parseFromString(cut >= 0 ? html.slice(0, cut) : html, 'text/html');
-  const metaValues = new Map();
+  const values = new Map();
   for (const el of doc.querySelectorAll('meta')) {
     const content = el.getAttribute('content');
-    if (!content || !content.trim()) continue;
+    if (!content?.trim()) continue;
     for (const attr of ['property', 'name', 'itemprop']) {
-      const rawKey = el.getAttribute(attr);
-      if (!rawKey) continue;
-      const key = rawKey.trim().toLowerCase();
-      if (key && !metaValues.has(key)) metaValues.set(key, content);
+      const key = el.getAttribute(attr)?.trim().toLowerCase();
+      if (key && !values.has(key)) values.set(key, content);
     }
   }
-  const meta = (...names) => {
-    for (const name of names) {
-      const value = metaValues.get(name.toLowerCase());
-      if (value) return value;
-    }
-    return '';
-  };
+  const meta = (...names) => names.map((name) => values.get(name)).find(Boolean) || '';
   return {
     state: 'ok',
     data: {
@@ -92,7 +105,14 @@ async function fetchPage(ref) {
 }
 
 function frame(ref, data) {
-  return { provider: 'web', icon: 'globe', site: data?.site || hostOf(ref.url), title: data?.title || hostText(ref.url), text: data?.text, url: ref.url };
+  return {
+    provider: 'web',
+    icon: 'globe',
+    site: data?.site || hostOf(ref.url),
+    title: data?.title || hostText(ref.url),
+    text: data?.text,
+    url: ref.url,
+  };
 }
 
 const provider = {
@@ -102,10 +122,10 @@ const provider = {
   valid: (data) => data?.v === DATA,
   ttl: () => TTL,
   fetch: fetchPage,
-  render: (host, data, settings, ref) => renderLinkCard(host, frame(ref, data)),
+  render: (host, data, _settings, ref) => renderLinkCard(host, frame(ref, data)),
   renderLoading: (host, ref) => renderLinkLoading(host, frame(ref)),
   renderStatus: (host, state, ref, retry) => renderLinkStatus(host, state, frame(ref), retry),
-  shortText: (key, url) => hostText(url),
+  shortText: (_key, url) => hostText(url),
 };
 
 module.exports = { provider };

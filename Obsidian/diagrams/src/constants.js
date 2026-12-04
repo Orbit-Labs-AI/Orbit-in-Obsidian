@@ -1,55 +1,80 @@
 'use strict';
 
-const FONT_SIZE = 14;
-const CROP_PAD = 10;
-const FRAME_PAD = 14;
-const REDRAW_SHIFT = 0.06;
-const MIN_CHART = 200;
-const RECENT_MS = 5000;
-const SOURCE_LIMIT = 400;
-const CHECK_ID = 'mcheck';
-const WIDTH_DRIVEN = new Set(['gantt', 'xychart', 'sankey', 'packet', 'heatmap']);
 const LIVE = Symbol.for('orbit-diagrams.live');
-const IDENTITY_PLUGIN = 'orbit-identity';
-const SYNC_PLUGIN = 'orbit-sync';
-const PICTURES = new Set(['pie', 'quadrantChart', 'radar', 'venn']);
-const PICTURE_FLOOR = 0.5;
-const SOFT_FLOOR = 0.9;
-const NO_GROW = new Set(['pie', 'quadrantChart', 'radar', 'venn', 'xychart', 'sankey', 'gantt', 'packet', 'heatmap', 'treemap', 'journey', 'timeline', 'kanban', 'architecture', 'c4', 'gitGraph']);
-const TABLEAU = ['#4e79a7', '#f28e2c', '#e15759', '#76b7b2', '#59a14f', '#edc949', '#af7aa1', '#ff9da7', '#9c755f', '#bab0ab'];
-const PELE_CONFIG = Object.freeze({ sequence: Object.freeze({ mirrorActors: false }) });
-const ZOOM_STYLES = ['width', 'height', 'max-width', 'margin', 'display', 'cursor', 'user-select', 'touch-action', 'outline', 'opacity'];
-const BODY_CLASSES = ['orbit-diagrams', 'orbit-diagrams-theme', 'orbit-diagrams-fit', 'orbit-diagrams-pele', 'orbit-diagrams-full'];
 const SVG_NS = 'http://www.w3.org/2000/svg';
-const THEME_DELAY = 120;
-const RESIZE_SETTLE = 250;
+const ID_TOKEN = '\0oid\0';
 const LAZY_MARGIN = '300px 0px';
-const CACHE_CHARS = 4e6;
-const CACHE_ITEM = 4e5;
-const ID_TOKEN = '\u0000orbit-id\u0000';
-const SLOW_MS = 100;
-const PELE_FIRST_API_VERSION = '1.15.0';
 const FOLDER_MAP = 'orbit-folders';
-const SPLIT_PLUGIN = 'orbit-split-explorer';
-const MAP_DELAY_MS = 400;
-const FOLDER_MAP_TEXT_CACHE_LIMIT = 64;
-const DIAGNOSTICS_SINK_MIN_VERSION = 1;
+const WIDTH_DRIVEN = new Set(['gantt', 'xychart', 'sankey', 'packet', 'heatmap']);
+const BODY_CLASSES = [
+  'orbit-diagrams',
+  'orbit-diagrams-theme',
+  'orbit-diagrams-fit',
+  'orbit-diagrams-pele',
+  'orbit-diagrams-full',
+];
 
-function acceptsDiagnostics(sink) {
-  return Boolean(sink) && Number(sink.version) >= DIAGNOSTICS_SINK_MIN_VERSION && typeof sink.push === 'function';
+function hashKey(input) {
+  const str = String(input ?? '');
+  let a = 2166136261;
+  let b = 2654435769;
+  for (let i = 0; i < str.length; i += 1) {
+    const code = str.charCodeAt(i);
+    a = Math.imul(a ^ code, 16777619);
+    b = Math.imul(b ^ (code + i), 2246822519);
+  }
+  return `${(a >>> 0).toString(36)}-${(b >>> 0).toString(36)}-${str.length}`;
+}
+
+const winOf = (el) => el?.ownerDocument?.defaultView || window;
+
+function lruGet(map, key) {
+  const value = map.get(key);
+  if (value !== undefined) {
+    map.delete(key);
+    map.set(key, value);
+  }
+  return value;
+}
+
+function lruSet(map, key, value, limit) {
+  map.delete(key);
+  map.set(key, value);
+  if (map.size > limit) map.delete(map.keys().next().value);
+}
+
+function byteLruPut(cache, key, entry, len) {
+  if (!len || len > 4e5) return;
+  const old = cache.map.get(key);
+  if (old) cache.bytes -= old.len;
+  cache.map.delete(key);
+  cache.map.set(key, { ...entry, len });
+  cache.bytes += len;
+  for (const [entryKey, entryVal] of cache.map) {
+    if (cache.bytes <= 4e6) break;
+    cache.map.delete(entryKey);
+    cache.bytes -= entryVal.len;
+  }
 }
 
 function diagnose(plugin, level, event, ms, data) {
   const sink = plugin?.app?.orbitDiagnostics;
-  if (!acceptsDiagnostics(sink)) return;
+  if (!sink || Number(sink.version) < 1 || typeof sink.push !== 'function') return;
+  const id = plugin.manifest?.id || 'orbit-diagrams';
   try {
-    if (!plugin.diagnosticsAttached && !plugin.unloaded) { sink.attach?.(diagnosticsName(plugin)); plugin.diagnosticsAttached = sink; }
-    sink.push({ plugin: diagnosticsName(plugin), build: plugin.manifest?.version, level, event, ms, data });
+    if (!plugin.diagnosticsAttached && !plugin.unloaded) {
+      sink.attach?.(id);
+      plugin.diagnosticsAttached = sink;
+    }
+    sink.push({ plugin: id, build: plugin.manifest?.version, level, event, ms, data });
   } catch {}
 }
 
-function diagnosticsName(plugin) {
-  return plugin.manifest?.id || 'orbit-diagrams';
+const warn = (plugin, event, data) => diagnose(plugin, 'warn', `diagrams.${event}`, undefined, data);
+
+function perf(plugin, event, t0, data) {
+  const ms = performance.now() - t0;
+  if (ms >= 100) diagnose(plugin, 'perf', `diagrams.${event}`, ms, data);
 }
 
 function releaseDiagnostics(plugin) {
@@ -57,46 +82,25 @@ function releaseDiagnostics(plugin) {
   if (!sink) return;
   plugin.diagnosticsAttached = null;
   try {
-    Promise.resolve(sink.detach?.(diagnosticsName(plugin))).catch(() => {});
+    Promise.resolve(sink.detach?.(plugin.manifest?.id || 'orbit-diagrams')).catch(() => {});
   } catch {}
 }
 
 module.exports = {
-  FONT_SIZE,
-  CROP_PAD,
-  FRAME_PAD,
-  REDRAW_SHIFT,
-  MIN_CHART,
-  RECENT_MS,
-  SOURCE_LIMIT,
-  CHECK_ID,
-  WIDTH_DRIVEN,
   LIVE,
-  IDENTITY_PLUGIN,
-  SYNC_PLUGIN,
-  PICTURES,
-  PICTURE_FLOOR,
-  SOFT_FLOOR,
-  NO_GROW,
-  TABLEAU,
-  PELE_CONFIG,
-  ZOOM_STYLES,
-  BODY_CLASSES,
   SVG_NS,
-  THEME_DELAY,
-  RESIZE_SETTLE,
-  LAZY_MARGIN,
-  CACHE_CHARS,
-  CACHE_ITEM,
   ID_TOKEN,
-  SLOW_MS,
-  PELE_FIRST_API_VERSION,
+  LAZY_MARGIN,
   FOLDER_MAP,
-  SPLIT_PLUGIN,
-  MAP_DELAY_MS,
-  FOLDER_MAP_TEXT_CACHE_LIMIT,
-  DIAGNOSTICS_SINK_MIN_VERSION,
-  acceptsDiagnostics,
+  WIDTH_DRIVEN,
+  BODY_CLASSES,
+  hashKey,
+  winOf,
+  lruGet,
+  lruSet,
+  byteLruPut,
   diagnose,
+  warn,
+  perf,
   releaseDiagnostics,
 };

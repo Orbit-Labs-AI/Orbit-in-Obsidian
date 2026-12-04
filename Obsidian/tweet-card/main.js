@@ -32,104 +32,105 @@ const { MarkdownView, Plugin, debounce } = require('obsidian');
 const { lang, setLanguage } = __orbitUse("tweet-card/src/strings.js");
 const { applyStyle, setCardWidth } = __orbitUse("tweet-card/src/render.js");
 const { matchLinkLine } = __orbitUse("tweet-card/src/links.js");
-const { fetchable } = __orbitUse("tweet-card/src/policy.js");
 const { PROVIDERS, resolve } = __orbitUse("tweet-card/src/registry.js");
 const { CardStore } = __orbitUse("tweet-card/src/store.js");
 const { DEFAULTS, DETECT_KEYS, sanitizeSettings, TweetCardSettingTab } = __orbitUse("tweet-card/src/settings.js");
 const { refreshCards, editorExtension } = __orbitUse("tweet-card/src/live-preview.js");
 const { renderLinks } = __orbitUse("tweet-card/src/reading-view.js");
 const { pasteLink } = __orbitUse("tweet-card/src/paste.js");
-const { MANAGED_MARKERS, switchCard, resizeCard, lineMenu, toggleLine, switchNoteLine, resizeNoteLine } = __orbitUse("tweet-card/src/menu.js");
+const { managedMarkers, lineMenu, toggleLine, switchNoteLine, resizeNoteLine } = __orbitUse("tweet-card/src/menu.js");
 const { addControls, listen } = __orbitUse("tweet-card/src/controls.js");
 
-const IDENTITY_PLUGIN = 'orbit-identity';
-const SYNC_PLUGIN = 'orbit-sync';
-const PROJECTS_PLUGIN = 'orbit-projects';
-const NEAR_VIEW_MARGIN = '600px 0px';
-const SLOW_FETCH_MS = 3000;
-const CACHE_WRITE_DEBOUNCE_MS = 2000;
-const CACHE_WRITE_IDLE_MS = 5000;
-const LIVE_PREVIEW_SETTLE_MS = 500;
-const HOUR_MS = 3600e3;
-const AGENT_WIDTH_RANGE_PX = Object.freeze([100, 4000]);
-const CACHE_FILE = 'cache.json';
+const NEAR_MARGIN = '600px 0px';
 const OFFLINE_KEY = 'orbit-tweet-card-offline';
-const REPORTABLE_FETCH_ERROR = /^(timeout|rate-limited|projects-miss|(syndication )?HTTP \d+)$/;
-const RETRYABLE_STATES = new Set(['error', 'refused']);
-const COMMAND_LABELS = Object.freeze([['refresh-cards', 'refresh'], ['toggle-line-card', 'toggleLine'], ['line-card-menu', 'lineMenu']]);
+const RETRYABLE = new Set(['error', 'refused']);
+const REPORT_ERR = /^(timeout|rate-limited|projects-miss|(syndication )?HTTP \d+)$/;
+const CMD_LABELS = [
+  ['refresh-cards', 'refresh'],
+  ['toggle-line-card', 'toggleLine'],
+  ['line-card-menu', 'lineMenu'],
+];
+const PROJECTS_REASONS = new Set(['cards', 'items', 'lists']);
+
+const agentErr = (msg, code) => Object.assign(new Error(msg), { code });
+const sameAnswer = (a, b) => b?.state === 'ok' && JSON.stringify(a.data) === JSON.stringify(b.data);
 
 function diagnose(plugin, level, event, ms, data) {
   const sink = plugin?.app?.orbitDiagnostics;
   if (!sink || !(Number(sink.version) >= 1) || typeof sink.push !== 'function') return;
-  const name = plugin.manifest?.id || 'orbit-tweet-card';
+  const id = plugin.manifest?.id || 'orbit-tweet-card';
   try {
     if (plugin.diagnosticsAttached !== sink) {
-      sink.attach?.(name);
+      sink.attach?.(id);
       plugin.diagnosticsAttached = sink;
     }
-    sink.push({ plugin: name, build: plugin.manifest?.version, level, event, ms, data });
+    sink.push({ plugin: id, build: plugin.manifest?.version, level, event, ms, data });
   } catch {
     plugin.diagnosticsAttached = null;
   }
 }
 
-function agentError(message, code) {
-  return Object.assign(new Error(message), { code });
-}
-
-function sameAnswer(answer, shown) {
-  return shown?.state === 'ok' && JSON.stringify(answer.data) === JSON.stringify(shown.data);
-}
-
 class TweetCardPlugin extends Plugin {
   onload() {
-    this.settings = sanitizeSettings(null);
-    this.hydrated = false;
-    this.renderedBeforeReady = false;
-    this.epochs = Object.fromEntries(PROVIDERS.map((provider) => [provider.id, 0]));
-    this.waiting = new Map();
-    this.hosts = new Set();
-    this.nearObservers = new Map();
-    this.listening = new Map();
-    this.timers = new Set();
-    this._managedVault = false;
-    this.saveCache = debounce(() => this.writeCacheWhenIdle(), CACHE_WRITE_DEBOUNCE_MS, true);
-    this.store = new CardStore(null, () => this.saveCache());
+    Object.assign(this, {
+      settings: sanitizeSettings(null),
+      hydrated: false,
+      renderedBeforeReady: false,
+      _managedVault: false,
+      epochs: Object.fromEntries(PROVIDERS.map((p) => [p.id, 0])),
+      waiting: new Map(),
+      hosts: new Set(),
+      nearObservers: new Map(),
+      listening: new Map(),
+      timers: new Set(),
+      writeChain: Promise.resolve(),
+      heightTimer: null,
+    });
+    this.saveCache = debounce(() => this.writeCacheWhenIdle(), 2000, true);
+    this.store = new CardStore(null, () => this.saveCache(), undefined, () => this.scheduleHeightSave());
     this.store.app = this.app;
-    this.store.report = (ms, state, error, provider) => this.reportFetch(ms, state, error, provider);
+    this.store.report = (ms, st, err, prov) => this.reportFetch(ms, st, err, prov);
     this.heights = this.store.heights;
-    this.offline = this.readOffline();
-    this.commandLabels = COMMAND_LABELS.map(([id, label]) => [this.addCommand({ id, name: lang.T[label], ...this.commandCallbacks(id) }), label]);
+    const savedOffline = this.app.loadLocalStorage?.(OFFLINE_KEY);
+    this.offline = savedOffline === true || savedOffline === 'true';
+    this.commandLabels = CMD_LABELS.map(([id, lbl]) => [
+      this.addCommand({
+        id,
+        name: lang.T[lbl],
+        ...(id === 'refresh-cards'
+          ? { callback: () => this.refreshCardsOf(this.app.workspace.getActiveViewOfType(MarkdownView)?.getViewData() ?? '') }
+          : id === 'toggle-line-card'
+            ? { editorCheckCallback: (c, ed, info) => toggleLine(this, c, ed, info) }
+            : { editorCheckCallback: (c, ed) => lineMenu(this, c, ed) }),
+      }),
+      lbl,
+    ]);
+    const ws = this.app.workspace;
+    const on = (ev, fn) => this.registerEvent(ws.on(ev, fn));
     this.registerEditorExtension(editorExtension(this));
     this.registerMarkdownPostProcessor((el, ctx) => renderLinks(this, el, ctx));
-    this.registerEvent(this.app.workspace.on('editor-paste', (evt, editor, info) => this.paste(evt, editor, info)));
+    on('editor-paste', (e, ed, info) => pasteLink(this, e, ed, info));
     this.addSettingTab(this.settingTab = new TweetCardSettingTab(this.app, this));
-    this.registerEvent(this.app.workspace.on('window-open', (win, windowObj) => {
-      const doc = windowObj?.document || win?.doc || win?.document;
-      if (!doc) return;
-      applyStyle(doc, this.settings);
-      listen(this, doc);
-    }));
-    this.registerEvent(this.app.workspace.on('window-close', (win, windowObj) => {
-      const targetWin = windowObj || win?.win || win;
-      if (targetWin) this.windowClosed(targetWin);
-    }));
-    for (const name of ['orbit-identity:preferences', 'orbit-language:changed', 'orbit-identity:loaded', 'orbit-identity:changed', 'orbit-sync:team-settings']) {
-      this.registerEvent(this.app.workspace.on(name, () => this.suiteChanged()));
+    on('window-open', (w, o) => {
+      const d = o?.document || w?.doc || w?.document;
+      if (!d) return;
+      applyStyle(d, this.settings);
+      listen(this, d);
+    });
+    on('window-close', (w, o) => {
+      const target = o || w?.win || w;
+      if (target) this.windowClosed(target);
+    });
+    for (const ev of ['identity:preferences', 'language:changed', 'identity:loaded', 'identity:changed', 'sync:team-settings']) {
+      on(`orbit-${ev}`, () => this.suiteChanged());
     }
-    this.registerEvent(this.app.workspace.on('orbit-projects:changed', (detail) => this.projectsChanged(detail)));
-    this.registerEvent(this.app.workspace.on('orbit-access:changed', () => this.refreshControls()));
+    on('orbit-projects:changed', (d) => this.projectsChanged(d));
+    on('orbit-access:changed', () => this.refreshControls());
     this.api = { request: (input) => this.agentRequest(input) };
     this.applySettings();
     this.restyle();
-    for (const doc of this.documents()) listen(this, doc);
+    for (const d of this.documents()) listen(this, d);
     this.ready = this.hydrate();
-  }
-
-  commandCallbacks(id) {
-    if (id === 'refresh-cards') return { callback: () => this.refetch() };
-    if (id === 'toggle-line-card') return { editorCheckCallback: (checking, editor, info) => toggleLine(this, checking, editor, info) };
-    return { editorCheckCallback: (checking, editor) => lineMenu(this, checking, editor) };
   }
 
   async hydrate() {
@@ -153,55 +154,62 @@ class TweetCardPlugin extends Plugin {
   async readSettings() {
     try {
       return { data: (await this.loadData()) || {}, failed: false };
-    } catch (error) {
-      diagnose(this, 'warn', 'tweet-card.settings-read', undefined, { name: error?.name });
+    } catch (err) {
+      diagnose(this, 'warn', 'tweet-card.settings-read', undefined, { name: err?.name });
       return { data: {}, failed: true };
     }
   }
 
   cachePath() {
-    return `${this.manifest.dir || `${this.app.vault.configDir}/plugins/${this.manifest.id}`}/${CACHE_FILE}`;
+    return `${this.manifest.dir || `${this.app.vault.configDir}/plugins/${this.manifest.id}`}/cache.json`;
   }
 
   async readCacheFile() {
-    const adapter = this.app.vault.adapter, path = this.cachePath();
+    const adapter = this.app.vault.adapter;
+    const path = this.cachePath();
     try {
       if (!(await adapter.exists(path))) return { saved: null, missing: true };
       return { saved: JSON.parse(await adapter.read(path)), missing: false };
-    } catch (error) {
-      diagnose(this, 'warn', 'tweet-card.cache-read', undefined, { name: error?.name });
+    } catch (err) {
+      diagnose(this, 'warn', 'tweet-card.cache-read', undefined, { name: err?.name });
       return { saved: null, missing: false };
     }
   }
 
   async moveCache(data) {
     try {
-      await this.app.vault.adapter.write(this.cachePath(), this.store.serialize());
+      await this.writeCache();
       const { cache: _cache, ...rest } = data;
       await this.saveData(rest);
-    } catch (error) {
-      diagnose(this, 'warn', 'tweet-card.cache-move', undefined, { name: error?.name });
+    } catch (err) {
+      diagnose(this, 'warn', 'tweet-card.cache-move', undefined, { name: err?.name });
     }
   }
 
-  async writeCache() {
-    if (!this.hydrated) return;
-    try {
-      await this.app.vault.adapter.write(this.cachePath(), this.store.serialize());
-    } catch (error) {
-      diagnose(this, 'warn', 'tweet-card.cache-write', undefined, { name: error?.name });
-    }
+  writeCache() {
+    if (!this.hydrated) return Promise.resolve();
+    const run = async () => {
+      try {
+        await this.app.vault.adapter.write(this.cachePath(), this.store.serialize());
+      } catch (err) {
+        diagnose(this, 'warn', 'tweet-card.cache-write', undefined, { name: err?.name });
+      }
+    };
+    return (this.writeChain = (this.writeChain || Promise.resolve()).then(run, run));
+  }
+
+  scheduleHeightSave() {
+    if (this.unloaded || this.heightTimer) return;
+    this.heightTimer = setTimeout(() => {
+      this.heightTimer = null;
+      if (!this.unloaded) this.saveCache();
+    }, 30e3);
+    this.heightTimer.unref?.();
   }
 
   async saveSettings() {
     await this.ready;
-    if (this.settingsUnreadable || this.unloaded) return;
-    await this.saveData({ settings: this.settings });
-  }
-
-  readOffline() {
-    const value = this.app.loadLocalStorage?.(OFFLINE_KEY);
-    return value === true || value === 'true';
+    if (!this.settingsUnreadable && !this.unloaded) await this.saveData({ settings: this.settings });
   }
 
   setOffline(on) {
@@ -212,28 +220,31 @@ class TweetCardPlugin extends Plugin {
   }
 
   identityLanguage() {
-    let language;
-    try { language = this.app.plugins?.plugins?.[IDENTITY_PLUGIN]?.api?.preferences?.()?.language; } catch { return null; }
-    return typeof language === 'string' && language ? (/^zh/i.test(language) ? 'zh' : 'en') : null;
+    try {
+      const l = this.app.plugins?.plugins?.['orbit-identity']?.api?.preferences?.()?.language;
+      return typeof l === 'string' && l ? (/^zh/i.test(l) ? 'zh' : 'en') : null;
+    } catch {
+      return null;
+    }
   }
 
   teamSettings() {
     let info;
-    try { info = this.app.plugins?.plugins?.[SYNC_PLUGIN]?.api?.teamSettings?.(this.manifest.id); } catch { return null; }
-    if (!info || typeof info !== 'object' || !info.managed) return null;
-    const list = (value) => (Array.isArray(value) ? value.filter((item) => typeof item === 'string') : []);
-    const names = (key) => ['settings', `settings.${key}`];
-    const local = list(info.local), keys = info.policy === 'keys' ? list(info.keys) : null;
-    const shared = Object.keys(DEFAULTS).filter((key) => (!keys || names(key).some((name) => keys.includes(name)))
-      && !names(key).some((name) => local.includes(name)));
-    return shared.length ? { shared, editable: info.editable !== false, maintainers: list(info.maintainers) } : null;
+    try { info = this.app.plugins?.plugins?.['orbit-sync']?.api?.teamSettings?.(this.manifest.id); } catch { return null; }
+    if (!info?.managed) return null;
+    const arr = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []);
+    const loc = arr(info.local);
+    const ks = info.policy === 'keys' ? arr(info.keys) : null;
+    const has = (l, k) => l.includes('settings') || l.includes(`settings.${k}`);
+    const shared = Object.keys(DEFAULTS).filter((k) => (!ks || has(ks, k)) && !has(loc, k));
+    return shared.length ? { shared, editable: info.editable !== false, maintainers: arr(info.maintainers) } : null;
   }
 
   suiteChanged() {
     if (this.unloaded || !this.hydrated) return;
-    const before = lang.locale;
+    const prev = lang.locale;
     this.applySettings();
-    if (lang.locale !== before) this.refreshViews('content');
+    if (lang.locale !== prev) this.refreshViews('content');
     this.redrawSettings();
   }
 
@@ -245,40 +256,47 @@ class TweetCardPlugin extends Plugin {
     await this.ready;
     if (this.unloaded || !this.hydrated) return;
     let saved;
-    try { saved = await this.loadData(); } catch (error) { console.error('[Tweet Card] could not read the settings', error); return; }
+    try { saved = await this.loadData(); } catch (err) { console.error('[Tweet Card] settings read failed', err); return; }
     const next = sanitizeSettings(saved?.settings);
-    const changed = Object.keys(next).filter((key) => next[key] !== this.settings[key]);
+    const changed = Object.keys(next).filter((k) => next[k] !== this.settings[k]);
     if (!changed.length) return;
     this.settings = next;
     this.applySettings();
     this.restyle();
-    this.refreshViews(changed.some((key) => DETECT_KEYS.includes(key)) ? 'detect' : 'content');
+    this.refreshViews(changed.some((k) => DETECT_KEYS.includes(k)) ? 'detect' : 'content');
     this.redrawSettings();
   }
 
   skips(path) {
     if (!this.settings.skipArchive || typeof path !== 'string' || !path) return false;
-    return path.split('/').some((part) => /^archive$/i.test(part)) || this.app.metadataCache?.isUserIgnored?.(path) === true;
+    return path.split('/').some((p) => /^archive$/i.test(p)) || this.app.metadataCache?.isUserIgnored?.(path) === true;
   }
 
   onunload() {
     this.unloaded = true;
     this.unloading = true;
+    if (this.heightTimer) {
+      clearTimeout(this.heightTimer);
+      this.heightTimer = null;
+      this.saveCache?.();
+    }
     this.saveCache?.run?.();
     if (this.idleWrite) {
-      this.cancelIdleWrite();
+      const { win, handle } = this.idleWrite;
+      this.idleWrite = null;
+      win.cancelIdleCallback?.(handle);
       void this.writeCache();
     }
     this.store?.dispose();
-    for (const timer of this.timers || []) clearTimeout(timer);
+    for (const t of this.timers || []) clearTimeout(t);
     this.timers?.clear();
-    for (const observer of this.nearObservers?.values() || []) observer.disconnect();
+    for (const o of this.nearObservers?.values() || []) o.disconnect();
     this.nearObservers?.clear();
     this.waiting?.clear();
     this.hosts?.clear();
-    for (const dispose of this.listening?.values() || []) dispose();
+    for (const d of this.listening?.values() || []) d();
     this.listening?.clear();
-    for (const doc of this.documents()) applyStyle(doc, null);
+    for (const d of this.documents()) applyStyle(d, null);
     const sink = this.diagnosticsAttached;
     this.diagnosticsAttached = null;
     if (sink) Promise.resolve().then(() => sink.detach?.(this.manifest?.id || 'orbit-tweet-card')).catch(() => {});
@@ -286,10 +304,10 @@ class TweetCardPlugin extends Plugin {
 
   async probeManagedVault() {
     const adapter = this.app?.vault?.adapter;
-    if (!adapter || typeof adapter.exists !== 'function') return;
-    for (const path of MANAGED_MARKERS) {
+    if (typeof adapter?.exists !== 'function') return;
+    for (const path of managedMarkers()) {
       let found = false;
-      try { found = await adapter.exists(path); } catch { found = false; }
+      try { found = await adapter.exists(path); } catch {}
       if (this.unloaded) return;
       if (!found) continue;
       if (!this._managedVault) {
@@ -302,71 +320,76 @@ class TweetCardPlugin extends Plugin {
 
   applySettings() {
     setLanguage(this.identityLanguage() ?? this.settings.language);
-    const previousLimit = this.store.limit;
+    const prev = this.store.limit;
     this.store.limit = this.settings.cacheSize;
-    this.store.staleAfter = this.settings.refreshHours * HOUR_MS;
+    this.store.staleAfter = this.settings.refreshHours * 3600e3;
     this.store.offline = this.offline;
     this.store.trim();
-    if (this.hydrated && this.store.limit < previousLimit) this.saveCache();
-    this.relabelCommands();
-  }
-
-  relabelCommands() {
+    if (this.hydrated && this.store.limit < prev) this.saveCache();
     const prefix = this.manifest?.name ? `${this.manifest.name}: ` : '';
-    for (const [command, label] of this.commandLabels || []) if (command) command.name = `${prefix}${lang.T[label]}`;
+    for (const [cmd, lbl] of this.commandLabels || []) {
+      if (cmd) cmd.name = `${prefix}${lang.T[lbl]}`;
+    }
   }
 
-  reportFetch(ms, state, error, provider) {
-    if (state === 'error') diagnose(this, 'warn', 'tweet-card.fetch-error', ms, { provider, name: error?.name, message: REPORTABLE_FETCH_ERROR.test(error?.message) ? error.message : undefined });
-    else if (state === 'refused') diagnose(this, 'info', 'tweet-card.fetch-refused', ms, { provider });
-    else if (ms >= SLOW_FETCH_MS) diagnose(this, 'perf', 'tweet-card.fetch', ms, { provider, state });
+  reportFetch(ms, state, err, provider) {
+    if (state === 'error') {
+      diagnose(this, 'warn', 'tweet-card.fetch-error', ms, {
+        provider,
+        name: err?.name,
+        message: REPORT_ERR.test(err?.message) ? err.message : undefined,
+      });
+    } else if (state === 'refused') {
+      diagnose(this, 'info', 'tweet-card.fetch-refused', ms, { provider });
+    } else if (ms >= 3000) {
+      diagnose(this, 'perf', 'tweet-card.fetch', ms, { provider, state });
+    }
   }
 
   unwatch(host) {
     if (!host) return;
-    for (const observer of this.nearObservers.values()) observer.unobserve(host);
+    for (const o of this.nearObservers.values()) o.unobserve(host);
     this.waiting.delete(host);
     this.hosts.delete(host);
   }
 
-  mount(host, ref, onChange, where, width = null, options = {}) {
+  mount(host, ref, onChange, where, width = null, opts = {}) {
     const card = { ref, where, width, onChange, shown: null };
     host.orbitCard = card;
     this.waiting.delete(host);
     setCardWidth(host, width, ref.provider.minWidth);
     if (!where?.view) this.hosts.add(host);
-    const force = Boolean(options?.force);
+    const force = Boolean(opts?.force);
     const { provider } = ref;
     const current = () => host.orbitCard === card && !this.unloaded;
-    const show = (result) => {
+    const show = (res) => {
       if (!current()) return;
-      card.shown = result;
-      if (!result) provider.renderLoading(host, ref);
-      else if (result.state === 'ok') provider.render(host, result.data, this.settings, ref);
-      else provider.renderStatus(host, result.state, ref, RETRYABLE_STATES.has(result.state) ? () => this.retry(host) : null);
+      card.shown = res;
+      if (!res) provider.renderLoading(host, ref);
+      else if (res.state === 'ok') provider.render(host, res.data, this.settings, ref);
+      else provider.renderStatus(host, res.state, ref, RETRYABLE.has(res.state) ? () => this.retry(host) : null);
       addControls(this, host);
       card.onChange?.();
     };
-    const kept = force && options?.keep?.state === 'ok' ? options.keep : null;
-    const localHit = !force ? provider.local?.(ref, this.app) : null;
-    const known = force ? kept : (localHit || this.store.peek(ref) || (this.offline ? { state: 'offline' } : null));
+    const kept = force && opts?.keep?.state === 'ok' ? opts.keep : null;
+    const known = force ? kept : (provider.local?.(ref, this.app) || this.store.peek(ref) || (this.offline ? { state: 'offline' } : null));
     if (kept) card.shown = kept;
     else show(known);
     if (!force && known && !known.stale) return;
     const load = () => {
       if (!current() || (where?.view && !host.isConnected)) return;
-      this.store.load(ref, { force }).then((result) => {
-        if (!known || result.state === 'ok') show(result);
+      this.store.load(ref, { force }).then((res) => {
+        if (!known || res.state === 'ok') show(res);
       });
     };
     if (!where?.view) this.whenNear(host, load);
-    else if (where.settle && !force) this.later(load, LIVE_PREVIEW_SETTLE_MS);
+    else if (where.settle && !force) this.later(load, 500);
     else Promise.resolve().then(load);
   }
 
-  remount(host, options) {
+  remount(host, opts) {
     const card = host.orbitCard;
-    if (card) this.mount(host, card.ref, card.onChange, card.where, card.width, options);
+    if (card) this.mount(host, card.ref, card.onChange, card.where, card.width, opts);
   }
 
   retry(host) {
@@ -385,38 +408,29 @@ class TweetCardPlugin extends Plugin {
   }
 
   whenNear(host, load) {
-    const observers = this.nearObserversFor(host);
-    if (!observers.length) {
-      load();
-      return;
-    }
+    const obs = this.nearObserversFor(host);
+    if (!obs.length) return load();
     this.waiting.set(host, load);
-    for (const observer of observers) observer.observe(host);
+    for (const o of obs) o.observe(host);
   }
 
   nearObserversFor(host) {
-    const windows = new Set();
-    const own = host.ownerDocument?.defaultView;
-    if (own) windows.add(own);
-    if (!host.isConnected) for (const doc of this.documents()) if (doc?.defaultView) windows.add(doc.defaultView);
-    const observers = [];
-    for (const win of windows) {
-      let observer = this.nearObservers.get(win);
-      if (!observer && typeof win.IntersectionObserver === 'function') {
-        observer = new win.IntersectionObserver((entries) => this.nearViewChanged(entries), { rootMargin: NEAR_VIEW_MARGIN, scrollMargin: NEAR_VIEW_MARGIN });
-        this.nearObservers.set(win, observer);
-      }
-      if (observer) observers.push(observer);
+    const win = host?.ownerDocument?.defaultView;
+    if (!win) return [];
+    let obs = this.nearObservers.get(win);
+    if (!obs && typeof win.IntersectionObserver === 'function') {
+      obs = new win.IntersectionObserver((es) => this.nearViewChanged(es), { rootMargin: NEAR_MARGIN, scrollMargin: NEAR_MARGIN });
+      this.nearObservers.set(win, obs);
     }
-    return observers;
+    return obs ? [obs] : [];
   }
 
   nearViewChanged(entries) {
-    for (const entry of entries) {
-      if (!entry.isIntersecting) continue;
-      const load = this.waiting.get(entry.target);
-      for (const observer of this.nearObservers.values()) observer.unobserve(entry.target);
-      this.waiting.delete(entry.target);
+    for (const e of entries) {
+      if (!e.isIntersecting) continue;
+      const load = this.waiting.get(e.target);
+      for (const o of this.nearObservers.values()) o.unobserve(e.target);
+      this.waiting.delete(e.target);
       load?.();
     }
   }
@@ -424,29 +438,15 @@ class TweetCardPlugin extends Plugin {
   windowClosed(win) {
     this.nearObservers.get(win)?.disconnect();
     this.nearObservers.delete(win);
-    for (const host of [...this.hosts, ...this.waiting.keys()]) if (host.ownerDocument?.defaultView === win) this.unwatch(host);
+    for (const h of [...this.hosts, ...this.waiting.keys()]) {
+      if (h.ownerDocument?.defaultView === win) this.unwatch(h);
+    }
     const doc = win?.document;
     const dispose = doc && this.listening.get(doc);
     if (dispose) {
       dispose();
       this.listening.delete(doc);
     }
-  }
-
-  paste(evt, editor, info) {
-    return pasteLink(this, evt, editor, info);
-  }
-
-  switchCard(host, on) {
-    return switchCard(this, host, on);
-  }
-
-  resizeCard(host, width) {
-    return resizeCard(this, host, width);
-  }
-
-  fetchable(url) {
-    return fetchable(url);
   }
 
   writeCacheWhenIdle() {
@@ -456,64 +456,63 @@ class TweetCardPlugin extends Plugin {
       return;
     }
     if (this.idleWrite) return;
-    this.idleWrite = { win, handle: win.requestIdleCallback(() => {
-      this.idleWrite = null;
-      void this.writeCache();
-    }, { timeout: CACHE_WRITE_IDLE_MS }) };
-  }
-
-  cancelIdleWrite() {
-    const { win, handle } = this.idleWrite;
-    this.idleWrite = null;
-    win.cancelIdleCallback?.(handle);
+    this.idleWrite = {
+      win,
+      handle: win.requestIdleCallback(() => {
+        this.idleWrite = null;
+        void this.writeCache();
+      }, { timeout: 5000 }),
+    };
   }
 
   documents() {
     const docs = new Set([document]);
-    this.app.workspace.iterateAllLeaves((leaf) => {
-      const doc = leaf.view?.containerEl?.ownerDocument;
-      if (doc) docs.add(doc);
+    this.app.workspace.iterateAllLeaves((l) => {
+      const d = l.view?.containerEl?.ownerDocument;
+      if (d) docs.add(d);
     });
     return docs;
   }
 
   restyle() {
-    for (const doc of this.documents()) applyStyle(doc, this.settings);
+    for (const d of this.documents()) applyStyle(d, this.settings);
   }
 
   mountedHosts() {
     const found = new Set();
-    for (const doc of this.documents()) {
-      for (const host of doc.querySelectorAll?.('.tweet-card-host') || []) if (host.orbitCard) found.add(host);
+    for (const d of this.documents()) {
+      for (const h of d.querySelectorAll?.('.tweet-card-host') || []) if (h.orbitCard) found.add(h);
     }
-    for (const host of this.hosts) if (host.orbitCard) found.add(host);
+    for (const h of this.hosts) if (h.orbitCard) found.add(h);
     return [...found];
   }
 
   refreshControls() {
     if (this.unloaded) return;
-    for (const host of this.mountedHosts()) addControls(this, host);
+    for (const h of this.mountedHosts()) addControls(this, h);
   }
 
   refreshViews(scope = 'content', providerId = null) {
-    for (const id of Object.keys(this.epochs)) if (!providerId || id === providerId) this.epochs[id] += 1;
-    this.app.workspace.iterateAllLeaves((leaf) => {
-      const view = leaf.view;
-      if (!view || view.getViewType?.() !== 'markdown') return;
-      view.editor?.cm?.dispatch({ effects: refreshCards.of(null) });
-      if (scope === 'detect') view.previewMode?.rerender(true);
+    for (const id of Object.keys(this.epochs)) {
+      if (!providerId || id === providerId) this.epochs[id] += 1;
+    }
+    this.app.workspace.iterateAllLeaves((l) => {
+      const v = l.view;
+      if (v?.getViewType?.() !== 'markdown') return;
+      v.editor?.cm?.dispatch({ effects: refreshCards.of(null) });
+      if (scope === 'detect') v.previewMode?.rerender(true);
     });
     if (scope === 'detect') {
-      for (const host of [...this.hosts, ...this.waiting.keys()]) this.unwatch(host);
+      for (const h of [...this.hosts, ...this.waiting.keys()]) this.unwatch(h);
       return;
     }
-    for (const host of [...this.hosts]) {
-      if (!providerId || host.orbitCard?.ref.provider.id === providerId) this.remount(host);
+    for (const h of [...this.hosts]) {
+      if (!providerId || h.orbitCard?.ref.provider.id === providerId) this.remount(h);
     }
   }
 
   projectsConnected() {
-    try { return this.app.plugins?.plugins?.[PROJECTS_PLUGIN]?.api?.connected?.() === true; } catch { return false; }
+    try { return this.app.plugins?.plugins?.['orbit-projects']?.api?.connected?.() === true; } catch { return false; }
   }
 
   projectsChanged(detail) {
@@ -523,29 +522,27 @@ class TweetCardPlugin extends Plugin {
     const flipped = connected !== this.projectsConnection;
     this.projectsConnection = connected;
     if (reason === 'connection' || (!reason && flipped)) {
-      this.githubConnectionChanged();
+      for (const id of [...this.store.failures.keys()]) if (id.startsWith('github:')) this.store.failures.delete(id);
+      this.refreshViews('content', 'github');
       return;
     }
-    if (reason && reason !== 'cards') return;
-    const keys = reason && Array.isArray(detail.keys) && detail.keys.length ? new Set(detail.keys.map((key) => String(key).toLowerCase())) : null;
-    for (const host of this.mountedHosts()) {
-      const { ref, shown } = host.orbitCard;
+    if (reason && !PROJECTS_REASONS.has(reason)) return;
+    const keys = reason && Array.isArray(detail.keys) && detail.keys.length
+      ? new Set(detail.keys.map((k) => String(k).toLowerCase()))
+      : null;
+    for (const h of this.mountedHosts()) {
+      const { ref, shown } = h.orbitCard;
       if (ref.provider.id !== 'github' || (keys && !keys.has(ref.key.slice(ref.key.indexOf(':') + 1)))) continue;
-      const answer = ref.provider.local?.(ref, this.app);
-      if (answer && !sameAnswer(answer, shown)) this.remount(host);
+      const ans = ref.provider.local?.(ref, this.app);
+      if (ans && !sameAnswer(ans, shown)) this.remount(h);
     }
-  }
-
-  githubConnectionChanged() {
-    for (const id of [...this.store.failures.keys()]) if (id.startsWith('github:')) this.store.failures.delete(id);
-    this.refreshViews('content', 'github');
   }
 
   cardIdsOf(text) {
     const ids = new Set();
     for (const line of String(text).split('\n')) {
-      const match = matchLinkLine(line, this.settings.namedLinks);
-      const ref = match && resolve(match.url, match.title === 'card');
+      const m = matchLinkLine(line, this.settings.namedLinks);
+      const ref = m && resolve(m.url, m.title === 'card');
       if (ref) ids.add(ref.id);
     }
     return ids;
@@ -554,44 +551,40 @@ class TweetCardPlugin extends Plugin {
   refreshCardsOf(text) {
     const ids = this.cardIdsOf(text);
     this.store.forget([...ids]);
-    for (const host of this.mountedHosts()) if (ids.has(host.orbitCard.ref.id)) this.remount(host, { force: true, keep: host.orbitCard.shown });
+    for (const h of this.mountedHosts()) {
+      if (ids.has(h.orbitCard.ref.id)) this.remount(h, { force: true, keep: h.orbitCard.shown });
+    }
     return ids.size;
-  }
-
-  refetch() {
-    const view = this.app.workspace.getActiveViewOfType(MarkdownView);
-    this.refreshCardsOf(view?.getViewData() ?? '');
   }
 
   async agentRequest(input) {
     if (!input || typeof input !== 'object' || Array.isArray(input) || typeof input.operation !== 'string') {
-      throw agentError('Provide a JSON request object with an operation.', 'invalid');
+      throw agentErr('Provide a request object with operation.', 'invalid');
     }
     const { CARDS_REQUEST_FIELDS } = __orbitUse("tweet-card/src/request-fields.js");
     const fields = Object.hasOwn(CARDS_REQUEST_FIELDS, input.operation) ? CARDS_REQUEST_FIELDS[input.operation] : null;
-    if (!fields) throw agentError('Unknown Orbit Cards operation. Use cards.switch, cards.resize or cards.refresh.', 'UNKNOWN_OPERATION');
-    const unknown = Object.keys(input).filter((key) => !fields.includes(key));
-    if (unknown.length) throw agentError(`Unknown ${input.operation} fields: ${unknown.join(', ')}.`, 'invalid');
-    if (typeof input.path !== 'string' || !/\.md$/i.test(input.path)) throw agentError('Give the path of a Markdown note in the vault.', 'invalid');
+    if (!fields) throw agentErr('Unknown operation.', 'UNKNOWN_OPERATION');
+    const unknown = Object.keys(input).filter((k) => !fields.includes(k));
+    if (unknown.length) throw agentErr(`Unknown fields: ${unknown.join(', ')}.`, 'invalid');
+    if (typeof input.path !== 'string' || !/\.md$/i.test(input.path)) throw agentErr('Invalid Markdown path.', 'invalid');
     await this.ready;
     if (input.operation === 'cards.refresh') {
       const file = this.app.vault.getAbstractFileByPath(input.path);
-      if (!file || !('extension' in file)) throw agentError('No note at this path.', 'not-found');
+      if (!file || !('extension' in file)) throw agentErr('No note at this path.', 'not-found');
       return { cards: this.refreshCardsOf(await this.app.vault.cachedRead(file)) };
     }
-    if (!Number.isInteger(input.line) || input.line < 1) throw agentError('Give line as a line number from 1.', 'invalid');
+    if (!Number.isInteger(input.line) || input.line < 1) throw agentErr('Invalid line.', 'invalid');
     if (input.operation === 'cards.switch') {
-      if (typeof input.card !== 'boolean') throw agentError('Give card as true (show as a card) or false (show as a link).', 'invalid');
+      if (typeof input.card !== 'boolean') throw agentErr('Invalid card flag.', 'invalid');
       return { changed: await switchNoteLine(this, input.path, input.line, input.card) };
     }
     if (input.operation === 'cards.resize') {
-      const [min, max] = AGENT_WIDTH_RANGE_PX;
-      if (input.width !== null && !(Number.isInteger(input.width) && input.width >= min && input.width <= max)) {
-        throw agentError(`Give width as whole pixels from ${min} to ${max}, or null for the default width.`, 'invalid');
+      if (input.width !== null && !(Number.isInteger(input.width) && input.width >= 100 && input.width <= 4000)) {
+        throw agentErr('Invalid width.', 'invalid');
       }
       return { changed: await resizeNoteLine(this, input.path, input.line, input.width) };
     }
-    throw agentError('Unknown Orbit Cards operation.', 'UNKNOWN_OPERATION');
+    throw agentErr('Unknown operation.', 'UNKNOWN_OPERATION');
   }
 }
 
@@ -601,12 +594,12 @@ module.exports = TweetCardPlugin;
 "tweet-card/src/request-fields.js": (module, exports) => {
 'use strict';
 
-const field = (list) => Object.freeze(['operation', ...list]);
+const fields = (list) => Object.freeze(['operation', ...list]);
 
 const CARDS_REQUEST_FIELDS = Object.freeze({
-  'cards.switch': field(['path', 'line', 'card']),
-  'cards.resize': field(['path', 'line', 'width']),
-  'cards.refresh': field(['path']),
+  'cards.switch': fields(['path', 'line', 'card']),
+  'cards.resize': fields(['path', 'line', 'width']),
+  'cards.refresh': fields(['path']),
 });
 
 module.exports = { CARDS_REQUEST_FIELDS };
@@ -622,31 +615,43 @@ const { resizable, refusal, resizeCard, openMenu } = __orbitUse("tweet-card/src/
 
 const DEAD_ZONE = 3;
 
-function ownControls(host, cls) {
-  return Array.from(host.children || []).filter((child) => child.classList?.contains(cls));
+const own = (host, cls) => Array.from(host.children || []).filter((el) => el.classList?.contains(cls));
+
+function stop(event) {
+  event.preventDefault();
+  event.stopPropagation();
 }
 
 function addControls(plugin, host) {
-  if (!ownControls(host, 'tweet-card-menu').length) {
-    const button = host.createEl('button', { cls: 'tweet-card-menu clickable-icon', attr: { type: 'button', 'aria-label': lang.T.cardMenu } });
+  if (!own(host, 'tweet-card-menu').length) {
+    const button = host.createEl('button', {
+      cls: 'tweet-card-menu clickable-icon',
+      attr: { type: 'button', 'aria-label': lang.T.cardMenu },
+    });
     setIcon(button, 'more-horizontal');
   }
-  const handles = ownControls(host, 'tweet-card-resize');
+  const handles = own(host, 'tweet-card-resize');
   if (!resizable(host) || refusal(plugin, host)) {
     for (const handle of handles) handle.remove();
     return;
   }
-  if (handles.length) return;
-  for (const edge of ['start', 'end']) host.createDiv({ cls: `tweet-card-resize mod-${edge}`, attr: { 'aria-hidden': 'true' } });
+  if (!handles.length) {
+    for (const edge of ['start', 'end']) {
+      host.createDiv({
+        cls: `tweet-card-resize mod-${edge}`,
+        attr: { 'aria-hidden': 'true' },
+      });
+    }
+  }
 }
 
 function listen(plugin, doc) {
   if (plugin.listening.has(doc)) return;
   const added = [];
-  const on = (type, handle) => {
+  const on = (type, fn) => {
     const listener = (event) => {
       const host = typeof event.target?.closest === 'function' ? event.target.closest('.tweet-card-host') : null;
-      if (host?.orbitCard) handle(event, host);
+      if (host?.orbitCard) fn(event, host);
     };
     doc.addEventListener(type, listener, { capture: true });
     added.push([type, listener]);
@@ -672,20 +677,14 @@ function listen(plugin, doc) {
     stop(event);
     openMenu(plugin, host, event);
   });
-  on('mousedown', moveCursor);
-}
-
-function stop(event) {
-  event.preventDefault();
-  event.stopPropagation();
-}
-
-function moveCursor(event, host) {
-  const view = host.orbitCard.where?.view;
-  if (!view || event.button !== 0 || !host.isConnected || event.target.closest('a, button, .tweet-card__media, .tweet-card-resize')) return;
-  event.preventDefault();
-  view.dispatch({ selection: { anchor: view.state.doc.lineAt(view.posAtDOM(host)).to } });
-  view.focus();
+  on('mousedown', (event, host) => {
+    const view = host.orbitCard.where?.view;
+    if (!view || event.button !== 0 || !host.isConnected) return;
+    if (event.target.closest('a, button, .tweet-card__media, .tweet-card-resize')) return;
+    event.preventDefault();
+    view.dispatch({ selection: { anchor: view.state.doc.lineAt(view.posAtDOM(host)).to } });
+    view.focus();
+  });
 }
 
 function startResize(plugin, event, host, handle) {
@@ -696,37 +695,53 @@ function startResize(plugin, event, host, handle) {
     new Notice(denied);
     return;
   }
-  const doc = host.ownerDocument, win = doc.defaultView, card = host.orbitCard;
+  const doc = host.ownerDocument;
+  const win = doc.defaultView;
+  const card = host.orbitCard;
   const { min, max, now } = widthRange(host);
   const sign = (handle.classList.contains('mod-start') ? -1 : 1) * (doc.body.classList.contains('tweet-card-centered') ? 2 : 1);
-  let width = now, moved = false, frame = 0;
+  let width = now;
+  let moved = false;
+  let frame = 0;
+
   const draw = () => {
     frame = 0;
     host.style.setProperty('--tweet-card-width', `${width}px`);
   };
-  const move = (e) => {
-    if (e.pointerId !== event.pointerId || (!moved && Math.abs(e.clientX - event.clientX) < DEAD_ZONE)) return;
+
+  const move = (next) => {
+    if (next.pointerId !== event.pointerId) return;
+    if (!moved && Math.abs(next.clientX - event.clientX) < DEAD_ZONE) return;
     moved = true;
-    width = Math.round(Math.min(Math.max(now + (e.clientX - event.clientX) * sign, min), max));
+    width = Math.round(Math.min(Math.max(now + (next.clientX - event.clientX) * sign, min), max));
     if (!frame) frame = win.requestAnimationFrame(draw);
   };
-  const finish = (e) => {
-    if (e.type === 'keydown' ? e.key !== 'Escape' : e.pointerId !== event.pointerId) return;
-    if (e.type === 'keydown') stop(e);
+
+  const finish = (next) => {
+    if (next.type === 'keydown' ? next.key !== 'Escape' : next.pointerId !== event.pointerId) return;
+    if (next.type === 'keydown') stop(next);
     for (const [type, listener] of listeners) doc.removeEventListener(type, listener, true);
     if (frame) win.cancelAnimationFrame(frame);
     host.removeClass('is-resizing');
     doc.body.removeClass('tweet-card-resizing');
-    if (e.type === 'pointerup' && moved && width !== now) {
+    if (next.type === 'pointerup' && moved && width !== now) {
       draw();
       resizeCard(plugin, host, width);
     } else {
       setCardWidth(host, card.width, card.ref.provider.minWidth);
     }
   };
-  const listeners = [['pointermove', move], ['pointerup', finish], ['pointercancel', finish], ['keydown', finish]];
+
+  const listeners = [
+    ['pointermove', move],
+    ['pointerup', finish],
+    ['pointercancel', finish],
+    ['keydown', finish],
+  ];
   for (const [type, listener] of listeners) doc.addEventListener(type, listener, true);
-  try { handle.setPointerCapture(event.pointerId); } catch {}
+  try {
+    handle.setPointerCapture(event.pointerId);
+  } catch {}
   host.addClass('is-resizing');
   doc.body.addClass('tweet-card-resizing');
 }
@@ -744,83 +759,83 @@ const { shortText } = __orbitUse("tweet-card/src/registry.js");
 const { setCardWidth, widthRange } = __orbitUse("tweet-card/src/render.js");
 
 const STEP = 80;
-const IDENTITY_PLUGIN = 'orbit-identity';
-const SYNC_PLUGIN = 'orbit-sync';
-const UNREADABLE_VERDICT = Object.freeze({ reason: 'loading', owners: Object.freeze([]), pending: true });
-const MANAGED_MARKERS = [
-  'Tools/obsidian/access.json',
-  'tools/obsidian/access.json',
-  'Tools/obsidian/sync.json',
-  'tools/obsidian/sync.json',
-  'Collaboration/team.json',
-  'collaboration/team.json',
-];
+const UNREADABLE = Object.freeze({ reason: 'loading', owners: Object.freeze([]), pending: true });
 
-function attempt(call) {
-  try { return call(); } catch { return null; }
+function attempt(fn) {
+  try {
+    return fn();
+  } catch {
+    return null;
+  }
 }
 
-function lf(text) {
-  return String(text).replace(/\r\n?/g, '\n');
+const lf = (str) => String(str).replace(/\r\n?/g, '\n');
+
+function managedMarkers() {
+  const { AGENT_FOLDERS, TEAM_CONFIG } = __orbitUse("orbit-core/collab/vault-paths.js");
+  return [
+    ...AGENT_FOLDERS.tools.flatMap((tools) => [
+      `${tools}/${TEAM_CONFIG}/access.json`,
+      `${tools}/${TEAM_CONFIG}/sync.json`,
+    ]),
+    ...AGENT_FOLDERS.store.map((store) => `${store}/team.json`),
+  ];
 }
 
 function isManagedVault(plugin) {
   if (plugin?._managedVault) return true;
   const app = plugin?.app;
-  if (app?.orbit?.isCollab?.()) return true;
-  if (app?.plugins?.enabledPlugins?.has?.(IDENTITY_PLUGIN) || app?.plugins?.enabledPlugins?.has?.(SYNC_PLUGIN)) return true;
-  if (app?.plugins?.plugins?.[IDENTITY_PLUGIN] || app?.plugins?.plugins?.[SYNC_PLUGIN]) return true;
+  const plugins = app?.plugins;
+  if (
+    app?.orbit?.isCollab?.()
+    || plugins?.enabledPlugins?.has?.('orbit-identity')
+    || plugins?.enabledPlugins?.has?.('orbit-sync')
+    || plugins?.plugins?.['orbit-identity']
+    || plugins?.plugins?.['orbit-sync']
+  ) return true;
   const vault = app?.vault;
-  if (vault && typeof vault.getAbstractFileByPath === 'function') {
-    for (const rel of MANAGED_MARKERS) if (vault.getAbstractFileByPath(rel)) return true;
-  }
-  return false;
+  return Boolean(typeof vault?.getAbstractFileByPath === 'function' && managedMarkers().some((p) => vault.getAbstractFileByPath(p)));
 }
 
-function resizable(host) {
-  const where = host.orbitCard?.where;
-  return Boolean(where?.view || /\.md$/i.test(where?.sourcePath || ''));
-}
+const resizable = (host) => Boolean(host.orbitCard?.where?.view || /\.md$/i.test(host.orbitCard?.where?.sourcePath || ''));
 
 function notePath(host) {
   const where = host.orbitCard?.where;
-  return (where?.view ? attempt(() => where.view.state.field(editorInfoField, false)?.file?.path) : where?.sourcePath) || '';
-}
-
-function verdictRefusal(plugin, access, path) {
-  const verdict = attempt(() => access?.can?.('edit', path));
-  const managed = isManagedVault(plugin);
-  try {
-    return __orbitUse("orbit-core/collab/edit-refusal.js").editRefusal(verdict, { managed });
-  } catch {
-    return UNREADABLE_VERDICT;
-  }
-}
-
-function offeredRefusal(access, path) {
-  if (typeof access?.editRefusal !== 'function') return undefined;
-  try {
-    const offered = access.editRefusal(path);
-    return offered === null || (offered && typeof offered === 'object' && typeof offered.pending === 'boolean') ? offered : undefined;
-  } catch {
-    return undefined;
-  }
+  if (!where) return '';
+  if (where.view) return attempt(() => where.view.state.field(editorInfoField, false)?.file?.path) || '';
+  return where.sourcePath || '';
 }
 
 function refusalOf(plugin, path) {
   if (!path) return null;
-  const access = plugin?.app?.plugins?.plugins?.[IDENTITY_PLUGIN]?.api?.access;
-  const offered = offeredRefusal(access, path);
-  const refused = offered !== undefined ? offered : verdictRefusal(plugin, access, path);
+  const access = plugin?.app?.plugins?.plugins?.['orbit-identity']?.api?.access;
+  let offered;
+  if (typeof access?.editRefusal === 'function') {
+    try {
+      const value = access.editRefusal(path);
+      if (value === null || (value && typeof value === 'object' && typeof value.pending === 'boolean')) {
+        offered = value;
+      }
+    } catch {}
+  }
+  let refused = offered;
+  if (refused === undefined) {
+    try {
+      const { editRefusal } = __orbitUse("orbit-core/collab/edit-refusal.js");
+      refused = editRefusal(attempt(() => access?.can?.('edit', path)), { managed: isManagedVault(plugin) });
+    } catch {
+      refused = UNREADABLE;
+    }
+  }
   if (!refused) return null;
   if (refused.pending) return refused.reason === 'unknown' ? lang.T.accountUnknown : lang.T.rulesLoading;
-  const owners = (Array.isArray(refused.owners) ? refused.owners : []).map((login) => `@${login}`);
-  return lang.T.noEditRight(owners.join(lang.T === STRINGS.zh ? '\u3001' : ', '));
+  const list = (Array.isArray(refused.owners) ? refused.owners : [])
+    .map((login) => `@${login}`)
+    .join(lang.T === STRINGS.zh ? '\u3001' : ', ');
+  return lang.T.noEditRight(list);
 }
 
-function refusal(plugin, host) {
-  return refusalOf(plugin, notePath(host));
-}
+const refusal = (plugin, host) => refusalOf(plugin, notePath(host));
 
 async function editLine(plugin, host, accept, edit) {
   const { ref, where } = host.orbitCard || {};
@@ -830,42 +845,46 @@ async function editLine(plugin, host, accept, edit) {
     new Notice(denied);
     return false;
   }
-  let change = null, stale = false;
+  let change = null;
+  let stale = false;
   if (where?.view) {
     const { view } = where;
     const line = attempt(() => view.state.doc.lineAt(view.posAtDOM(host)));
     const link = line && parseLinkLine(line.text);
-    change = link && sameUrl(link.url, ref.url) && accept(link) ? edit(line.text) : null;
-    if (change) view.dispatch({ changes: { from: line.from + change.from, to: line.from + change.to, insert: change.insert }, userEvent: 'input' });
+    if (link && sameUrl(link.url, ref.url) && accept(link)) {
+      change = edit(line.text);
+      if (change) {
+        view.dispatch({
+          changes: { from: line.from + change.from, to: line.from + change.to, insert: change.insert },
+          userEvent: 'input',
+        });
+      }
+    }
   } else {
     const file = plugin.app.vault.getAbstractFileByPath(where?.sourcePath || '');
-    const savedSection = where?.section || attempt(() => where?.ctx?.getSectionInfo?.(where.el));
+    const sec = where?.section || attempt(() => where?.ctx?.getSectionInfo?.(where.el));
     if (file && 'extension' in file) {
       await plugin.app.vault.process(file, (text) => {
-        const normalized = lf(text);
-        const current = Boolean(savedSection) && (
-          typeof savedSection.text === 'string'
-            ? normalized === lf(savedSection.text)
-            : sectionDigest(normalized) === savedSection.digest
-        );
-        stale = Boolean(savedSection) && !current;
+        const norm = lf(text);
+        const cur = Boolean(sec) && (typeof sec.text === 'string' ? norm === lf(sec.text) : sectionDigest(norm) === sec.digest);
+        stale = Boolean(sec) && !cur;
         const lines = text.split('\n');
-        const last = current ? Math.min(savedSection.lineEnd, lines.length - 1) : lines.length - 1;
+        const last = cur ? Math.min(sec.lineEnd, lines.length - 1) : lines.length - 1;
         const found = [];
-        for (let i = current ? savedSection.lineStart : 0; i <= last; i += 1) {
+        for (let i = cur ? sec.lineStart : 0; i <= last; i += 1) {
           const link = parseLinkLine(lines[i]);
           if (link && sameUrl(link.url, ref.url) && accept(link)) found.push(i);
         }
         change = found.length === 1 ? edit(lines[found[0]]) : null;
         if (!change) return text;
-        const index = found[0];
-        lines[index] = lines[index].slice(0, change.from) + change.insert + lines[index].slice(change.to);
-        const nextText = lines.join('\n');
-        if (savedSection && current) {
-          if (typeof savedSection.text === 'string') savedSection.text = nextText;
-          if (typeof savedSection.digest === 'string') savedSection.digest = sectionDigest(lf(nextText));
+        const idx = found[0];
+        lines[idx] = lines[idx].slice(0, change.from) + change.insert + lines[idx].slice(change.to);
+        const next = lines.join('\n');
+        if (sec && cur) {
+          if (typeof sec.text === 'string') sec.text = next;
+          if (typeof sec.digest === 'string') sec.digest = sectionDigest(lf(next));
         }
-        return nextText;
+        return next;
       }).catch(() => { change = null; });
     }
   }
@@ -873,34 +892,37 @@ async function editLine(plugin, host, accept, edit) {
   return Boolean(change);
 }
 
-async function rewriteNoteLine(plugin, path, lineNumber, accept, edit) {
+async function rewriteNoteLine(plugin, path, lineNo, accept, edit) {
   const file = plugin.app.vault.getAbstractFileByPath(path);
-  if (!file || !('extension' in file)) throw Object.assign(new Error('No note at this path.'), { code: 'not-found' });
+  if (!file || !('extension' in file)) {
+    throw Object.assign(new Error('No note at this path.'), { code: 'not-found' });
+  }
   const denied = refusalOf(plugin, path);
   if (denied) throw Object.assign(new Error(denied), { code: 'refused' });
-  let found = false, change = null;
+  let found = false;
+  let change = null;
   await plugin.app.vault.process(file, (text) => {
     const lines = text.split('\n');
-    const line = lines[lineNumber - 1];
+    const line = lines[lineNo - 1];
     const link = typeof line === 'string' ? parseLinkLine(line) : null;
     found = Boolean(link);
     change = link && accept(link) ? edit(line) : null;
     if (!change) return text;
-    lines[lineNumber - 1] = line.slice(0, change.from) + change.insert + line.slice(change.to);
+    lines[lineNo - 1] = line.slice(0, change.from) + change.insert + line.slice(change.to);
     return lines.join('\n');
   });
   if (!found) throw Object.assign(new Error('No link stands alone on this line.'), { code: 'not-found' });
   return Boolean(change);
 }
 
-function switchNoteLine(plugin, path, lineNumber, on) {
+function switchNoteLine(plugin, path, lineNo, on) {
   const named = plugin.settings.namedLinks;
-  return rewriteNoteLine(plugin, path, lineNumber, (link) => isCard(link, named) !== on, (text) => switchLink(text, on, named, shortText));
+  return rewriteNoteLine(plugin, path, lineNo, (link) => isCard(link, named) !== on, (text) => switchLink(text, on, named, shortText));
 }
 
-function resizeNoteLine(plugin, path, lineNumber, width) {
+function resizeNoteLine(plugin, path, lineNo, width) {
   const named = plugin.settings.namedLinks;
-  return rewriteNoteLine(plugin, path, lineNumber, (link) => isCard(link, named) && link.width !== width, (text) => resizeLink(text, width, shortText));
+  return rewriteNoteLine(plugin, path, lineNo, (link) => isCard(link, named) && link.width !== width, (text) => resizeLink(text, width, shortText));
 }
 
 function switchCard(plugin, host, on) {
@@ -911,12 +933,15 @@ function switchCard(plugin, host, on) {
 async function resizeCard(plugin, host, width) {
   const card = host.orbitCard;
   if (!card) return false;
-  const value = width === null ? null : Math.round(width);
+  const val = width === null ? null : Math.round(width);
   const named = plugin.settings.namedLinks;
-  const changed = value !== card.width && await editLine(plugin, host,
+  const changed = val !== card.width && await editLine(
+    plugin,
+    host,
     (link) => isCard(link, named) && (Boolean(card.where?.view) || link.width === card.width),
-    (text) => resizeLink(text, value, shortText));
-  if (changed) card.width = value;
+    (text) => resizeLink(text, val, shortText),
+  );
+  if (changed) card.width = val;
   setCardWidth(host, card.width, card.ref.provider.minWidth);
   return changed;
 }
@@ -924,22 +949,29 @@ async function resizeCard(plugin, host, width) {
 function openMenu(plugin, host, event) {
   const card = host.orbitCard;
   if (!card) return;
-  const T = lang.T, href = safeUrl(card.ref.url), menu = new Menu(), denied = refusal(plugin, host);
-  if (denied) menu.addItem((item) => item.setTitle(denied).setIcon('lock').setDisabled(true));
-  menu.addItem((item) => item.setTitle(T.showAsLink).setIcon('link').setDisabled(Boolean(denied)).onClick(() => switchCard(plugin, host, false)));
+  const T = lang.T;
+  const href = safeUrl(card.ref.url);
+  const menu = new Menu();
+  const denied = refusal(plugin, host);
+  const add = (title, icon, fn, disabled = false) => {
+    menu.addItem((item) => {
+      item.setTitle(title).setIcon(icon);
+      if (disabled) item.setDisabled(true);
+      if (fn) item.onClick(fn);
+    });
+  };
+  if (denied) add(denied, 'lock', null, true);
+  add(T.showAsLink, 'link', () => switchCard(plugin, host, false), Boolean(denied));
   if (resizable(host)) {
     const { min, max, now } = widthRange(host);
     menu.addSeparator();
-    menu.addItem((item) => item.setTitle(T.wider).setIcon('chevrons-left-right').setDisabled(Boolean(denied) || now >= max)
-      .onClick(() => resizeCard(plugin, host, Math.min(now + STEP, max))));
-    menu.addItem((item) => item.setTitle(T.narrower).setIcon('chevrons-right-left').setDisabled(Boolean(denied) || now <= min)
-      .onClick(() => resizeCard(plugin, host, Math.max(now - STEP, min))));
-    menu.addItem((item) => item.setTitle(T.defaultWidth).setIcon('rotate-ccw').setDisabled(Boolean(denied) || card.width === null)
-      .onClick(() => resizeCard(plugin, host, null)));
+    add(T.wider, 'chevrons-left-right', () => resizeCard(plugin, host, Math.min(now + STEP, max)), Boolean(denied) || now >= max);
+    add(T.narrower, 'chevrons-right-left', () => resizeCard(plugin, host, Math.max(now - STEP, min)), Boolean(denied) || now <= min);
+    add(T.defaultWidth, 'rotate-ccw', () => resizeCard(plugin, host, null), Boolean(denied) || card.width === null);
     menu.addSeparator();
   }
-  menu.addItem((item) => item.setTitle(T.copyLink).setIcon('copy').onClick(() => navigator.clipboard?.writeText(card.ref.url)));
-  if (href) menu.addItem((item) => item.setTitle(T.openInBrowser).setIcon('external-link').onClick(() => window.open(href, '_blank')));
+  add(T.copyLink, 'copy', () => navigator.clipboard?.writeText(card.ref.url));
+  if (href) add(T.openInBrowser, 'external-link', () => window.open(href, '_blank'));
   if (event && (event.type === 'contextmenu' || event.detail)) {
     menu.showAtMouseEvent(event);
     return;
@@ -949,16 +981,19 @@ function openMenu(plugin, host, event) {
 }
 
 function lineMenu(plugin, checking, editor) {
-  const view = editor.cm, number = editor.getCursor().line + 1;
-  const host = view && Array.from(view.contentDOM.querySelectorAll('.tweet-card-host'))
-    .find((el) => el.orbitCard && attempt(() => view.state.doc.lineAt(view.posAtDOM(el)).number) === number);
+  const view = editor.cm;
+  const lineNo = editor.getCursor().line + 1;
+  const host = view && [...view.contentDOM.querySelectorAll('.tweet-card-host')].find(
+    (el) => el.orbitCard && attempt(() => view.state.doc.lineAt(view.posAtDOM(el)).number) === lineNo,
+  );
   if (!host) return false;
   if (!checking) openMenu(plugin, host, null);
   return true;
 }
 
 function toggleLine(plugin, checking, editor, info) {
-  const lineNo = editor.getCursor().line, text = editor.getLine(lineNo);
+  const lineNo = editor.getCursor().line;
+  const text = editor.getLine(lineNo);
   const link = parseLinkLine(text);
   if (!link) return false;
   if (checking) return true;
@@ -974,8 +1009,18 @@ function toggleLine(plugin, checking, editor, info) {
 }
 
 module.exports = {
-  STEP, MANAGED_MARKERS, resizable, refusalOf, refusal, switchCard, resizeCard, switchNoteLine, resizeNoteLine,
-  openMenu, lineMenu, toggleLine,
+  STEP,
+  managedMarkers,
+  resizable,
+  refusalOf,
+  refusal,
+  switchCard,
+  resizeCard,
+  switchNoteLine,
+  resizeNoteLine,
+  openMenu,
+  lineMenu,
+  toggleLine,
 };
 
 },
@@ -1028,6 +1073,118 @@ module.exports = {
 };
 
 },
+"orbit-core/collab/vault-paths.js": (module, exports) => {
+"use strict";
+
+const AGENT_FOLDERS = Object.freeze({
+  archive: Object.freeze(["Archive"]),
+  attachments: Object.freeze(["Attachments", "attachments"]),
+  store: Object.freeze(["Collaboration", "collaboration"]),
+  guides: Object.freeze(["Guides", "guides", "materials"]),
+  memory: Object.freeze(["Memory", "memory"]),
+  templates: Object.freeze(["Templates", "templates"]),
+  tools: Object.freeze(["Tools", "tools"]),
+});
+
+const TEAM_CONFIG = "obsidian";
+const ATTACHMENT_INBOX = Object.freeze(["Inbox", "inbox"]);
+const PRIVATE_ROOT_FOLDER = "\u79c1\u6709";
+const ROOT_FOLDERS_NEVER_MAPPED = Object.freeze([...AGENT_FOLDERS.archive, PRIVATE_ROOT_FOLDER]);
+
+const lower = value => String(value).toLowerCase();
+const firstSegment = path => String(path || "").split("/")[0];
+
+function namesOf(key) {
+  const names = AGENT_FOLDERS[key];
+  if (!names) throw new Error(`Unknown agent folder ${key}.`);
+  return names;
+}
+
+function resolveTop(rootNamesList, key) {
+  const names = namesOf(key);
+  const exact = new Set();
+  const folded = new Map();
+  for (const name of rootNamesList || []) {
+    if (typeof name !== "string" || !name) continue;
+    exact.add(name);
+    if (!folded.has(lower(name))) folded.set(lower(name), name);
+  }
+  for (const name of names) {
+    if (exact.has(name)) return name;
+  }
+  for (const name of names) {
+    if (folded.has(lower(name))) return folded.get(lower(name));
+  }
+  return names[0];
+}
+
+function rootNames(app) {
+  const children = app?.vault?.getRoot?.()?.children;
+  return Array.isArray(children) ? children.map(child => child?.name).filter(name => typeof name === "string") : [];
+}
+
+function teamConfigFolder(rootNamesList) { return `${resolveTop(rootNamesList, "tools")}/${TEAM_CONFIG}`; }
+function teamConfigPath(rootNamesList, file) { return `${teamConfigFolder(rootNamesList)}/${file}`; }
+function attachmentInbox(rootNamesList) {
+  const top = resolveTop(rootNamesList, "attachments");
+  return `${top}/${top === "attachments" ? ATTACHMENT_INBOX[1] : ATTACHMENT_INBOX[0]}`;
+}
+
+const AGENT_KEYS = new Map();
+for (const [key, names] of Object.entries(AGENT_FOLDERS)) {
+  for (const name of names) {
+    if (!AGENT_KEYS.has(lower(name))) AGENT_KEYS.set(lower(name), key);
+  }
+}
+
+function agentFolderOf(path) {
+  const top = lower(firstSegment(path));
+  if (!top) return null;
+  return AGENT_KEYS.get(top) ?? null;
+}
+
+function within(path, folder) {
+  if (typeof path !== "string" || typeof folder !== "string" || !folder) return false;
+  const [pathTop, ...pathRest] = path.split("/");
+  const [folderTop, ...folderRest] = folder.split("/");
+  if (lower(pathTop) !== lower(folderTop)) return false;
+  const rest = pathRest.join("/");
+  const wanted = folderRest.join("/");
+  return !wanted || rest === wanted || rest.startsWith(`${wanted}/`);
+}
+
+function isNeverMappedPath(path) {
+  const parts = String(path ?? "").split("/").filter(Boolean);
+  if (!parts.length) return false;
+  return parts.some(part => part.startsWith(".")) || ROOT_FOLDERS_NEVER_MAPPED.some(name => lower(name) === lower(parts[0]));
+}
+
+function spellAs(path, rootNamesList) {
+  const key = agentFolderOf(path);
+  if (!key) return path;
+  const segments = String(path).split("/");
+  segments[0] = resolveTop(rootNamesList, key);
+  return segments.join("/");
+}
+
+module.exports = {
+  AGENT_FOLDERS,
+  TEAM_CONFIG,
+  ATTACHMENT_INBOX,
+  PRIVATE_ROOT_FOLDER,
+  ROOT_FOLDERS_NEVER_MAPPED,
+  isNeverMappedPath,
+  resolveTop,
+  rootNames,
+  teamConfigFolder,
+  teamConfigPath,
+  attachmentInbox,
+  agentFolderOf,
+  within,
+  spellAs,
+};
+
+},
 "tweet-card/src/render.js": (module, exports) => {
 'use strict';
 
@@ -1046,6 +1203,7 @@ const ICONS = {
 
 function icon(parent, name, cls, label) {
   const svg = document.createElementNS(SVG_NS, 'svg');
+  const path = document.createElementNS(SVG_NS, 'path');
   svg.setAttribute('viewBox', '0 0 24 24');
   svg.setAttribute('class', `tweet-card__icon${cls ? ` ${cls}` : ''}`);
   if (label) {
@@ -1054,68 +1212,79 @@ function icon(parent, name, cls, label) {
   } else {
     svg.setAttribute('aria-hidden', 'true');
   }
-  const path = document.createElementNS(SVG_NS, 'path');
   path.setAttribute('d', ICONS[name]);
   svg.appendChild(path);
   parent.appendChild(svg);
   return svg;
 }
 
-function link(parent, href, cls, text) {
-  return parent.createEl('a', { cls, text, href, attr: { target: '_blank', rel: 'noopener noreferrer' } });
-}
+const link = (parent, href, cls, text) => parent.createEl('a', {
+  cls,
+  text,
+  href,
+  attr: { target: '_blank', rel: 'noopener noreferrer' },
+});
 
-function image(parent, src, alt, cls) {
-  return parent.createEl('img', {
-    cls, attr: { src, alt: alt || '', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer', draggable: 'false' },
-  });
-}
+const image = (parent, src, alt, cls) => parent.createEl('img', {
+  cls,
+  attr: {
+    src,
+    alt: alt || '',
+    loading: 'lazy',
+    decoding: 'async',
+    referrerpolicy: 'no-referrer',
+    draggable: 'false',
+  },
+});
 
-const DAY_FORMAT = Object.freeze({ year: 'numeric', month: 'short', day: 'numeric' });
-const FORMATS = Object.freeze({
+const DAY = { year: 'numeric', month: 'short', day: 'numeric' };
+const FMTS = {
   count: (locale) => new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 1 }),
   number: (locale) => new Intl.NumberFormat(locale),
-  calendarDay: (locale) => new Intl.DateTimeFormat(locale, { ...DAY_FORMAT, timeZone: 'UTC' }),
-  day: (locale) => new Intl.DateTimeFormat(locale, DAY_FORMAT),
-  dayAndTime: (locale) => new Intl.DateTimeFormat(locale, { ...DAY_FORMAT, hour: 'numeric', minute: '2-digit' }),
-});
-const formatters = new Map();
+  cal: (locale) => new Intl.DateTimeFormat(locale, { ...DAY, timeZone: 'UTC' }),
+  day: (locale) => new Intl.DateTimeFormat(locale, DAY),
+  dt: (locale) => new Intl.DateTimeFormat(locale, { ...DAY, hour: 'numeric', minute: '2-digit' }),
+};
+const fmts = new Map();
 
-function formatter(kind) {
-  const key = `${lang.locale}\u0000${kind}`;
-  let found = formatters.get(key);
-  if (!found) {
-    try { found = FORMATS[kind](lang.locale); } catch { found = FORMATS[kind]('en'); }
-    formatters.set(key, found);
+function fmt(kind) {
+  const key = `${lang.locale}\0${kind}`;
+  let formatter = fmts.get(key);
+  if (!formatter) {
+    try {
+      formatter = FMTS[kind](lang.locale);
+    } catch {
+      formatter = FMTS[kind]('en');
+    }
+    fmts.set(key, formatter);
   }
-  return found;
+  return formatter;
 }
 
-function formatCount(value) {
-  return formatter('count').format(value);
-}
-
-function formatNumber(value) {
-  return formatter('number').format(value);
-}
+const formatCount = (value) => fmt('count').format(value);
+const formatNumber = (value) => fmt('number').format(value);
 
 function formatTime(iso, dateOnly) {
   const date = new Date(iso);
   if (!iso || isNaN(date)) return '';
-  const kind = /^\d{4}-\d{2}-\d{2}$/.test(iso) ? 'calendarDay' : dateOnly ? 'day' : 'dayAndTime';
-  return formatter(kind).format(date);
+  const kind = /^\d{4}-\d{2}-\d{2}$/.test(iso) ? 'cal' : dateOnly ? 'day' : 'dt';
+  return fmt(kind).format(date);
 }
 
 function cleanText(value, max) {
-  const text = String(value ?? '').replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '')
-    .replace(/[\u0000-\u001f\u007f-\u009f\s]+/g, ' ').trim();
-  const chars = Array.from(text);
-  return chars.length > max ? `${chars.slice(0, max - 1).join('')}\u2026` : text;
+  const str = String(value ?? '')
+    .replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '')
+    .replace(/[\u0000-\u001f\u007f-\u009f\s]+/g, ' ')
+    .trim();
+  const chars = Array.from(str);
+  return chars.length > max ? `${chars.slice(0, max - 1).join('')}\u2026` : str;
 }
 
 function linkCardBox(host, card, extra) {
   host.empty();
-  const box = host.createEl('article', { cls: `tweet-card link-card link-card--${card.provider}${extra ? ` ${extra}` : ''}` });
+  const box = host.createEl('article', {
+    cls: `tweet-card link-card link-card--${card.provider}${extra ? ` ${extra}` : ''}`,
+  });
   const site = box.createDiv({ cls: 'link-card__site' });
   setIcon(site.createSpan({ cls: 'link-card__site-icon' }), card.icon || 'globe');
   site.createSpan({ cls: 'link-card__site-name', text: card.site });
@@ -1142,16 +1311,23 @@ function renderLinkLoading(host, card) {
 
 function renderLinkStatus(host, state, card, retry) {
   const box = linkCardBox(host, card, `link-card--status is-${state}`);
-  link(box, card.url, 'link-card__title', card.title);
   const T = lang.T;
-  const text = { gone: T.linkUnavailable, offline: T.offlineCard, connect: T.connectGitHub, refused: T.linkRefused }[state] || T.linkFailed;
+  link(box, card.url, 'link-card__title', card.title);
   const row = box.createDiv({ cls: 'link-card__meta' });
-  row.createSpan({ cls: 'link-card__status-text', text });
-  if (!retry) return;
-  row.createEl('button', { cls: 'tweet-card__retry', text: T.retry }).addEventListener('click', (event) => {
-    event.preventDefault();
-    retry();
-  });
+  const labels = {
+    gone: T.linkUnavailable,
+    offline: T.offlineCard,
+    connect: T.connectGitHub,
+    refused: T.linkRefused,
+  };
+  row.createSpan({ cls: 'link-card__status-text', text: labels[state] || T.linkFailed });
+  if (retry) {
+    const button = row.createEl('button', { cls: 'tweet-card__retry', text: T.retry });
+    button.addEventListener('click', (event) => {
+      event.preventDefault();
+      retry();
+    });
+  }
 }
 
 function setCardWidth(host, width, min) {
@@ -1160,40 +1336,51 @@ function setCardWidth(host, width, min) {
 }
 
 function widthRange(host) {
-  const minWidth = host.orbitCard?.ref?.provider?.minWidth || 240;
+  const minW = host.orbitCard?.ref?.provider?.minWidth || 240;
   const parent = host.parentElement;
   const win = host.ownerDocument?.defaultView || (typeof window !== 'undefined' ? window : null);
   const style = parent && win?.getComputedStyle ? win.getComputedStyle(parent) : null;
-  const pad = (parseFloat(style?.paddingLeft) || 0) + (parseFloat(style?.paddingRight) || 0);
-  const rawMax = parent ? Math.floor((parent.clientWidth || 0) - pad) : 0;
-  const measuredNow = Math.round(host.getBoundingClientRect?.().width || 0) || host.orbitCard?.width || minWidth;
-  const max = rawMax > 0 ? rawMax : Math.max(minWidth, measuredNow);
-  return { min: Math.min(minWidth, max), max, now: measuredNow };
+  const raw = parent
+    ? Math.floor((parent.clientWidth || 0) - (parseFloat(style?.paddingLeft) || 0) - (parseFloat(style?.paddingRight) || 0))
+    : 0;
+  const now = Math.round(host.getBoundingClientRect?.().width || 0) || host.orbitCard?.width || minW;
+  const max = raw > 0 ? raw : Math.max(minW, now);
+  return { min: Math.min(minW, max), max, now };
 }
 
-const BODY_VARIABLES = {
-  '--tweet-card-width': (settings) => `${settings.width}px`,
-  '--tweet-card-media-height': (settings) => `${settings.mediaHeight}px`,
-};
-const BODY_CLASSES = {
-  'tweet-card-centered': (settings) => settings.align === 'center',
-  'tweet-card-compact': (settings) => settings.density === 'compact',
-  'tweet-card-light': (settings) => settings.scheme === 'light',
-  'tweet-card-dark': (settings) => settings.scheme === 'dark',
-};
-
 function applyStyle(doc, settings) {
-  const { body } = doc;
-  for (const [name, value] of Object.entries(BODY_VARIABLES)) {
-    if (settings) body.style.setProperty(name, value(settings));
-    else body.style.removeProperty(name);
+  const body = doc.body;
+  const vars = [
+    ['--tweet-card-width', settings && `${settings.width}px`],
+    ['--tweet-card-media-height', settings && `${settings.mediaHeight}px`],
+  ];
+  for (const [key, value] of vars) {
+    if (settings) body.style.setProperty(key, value);
+    else body.style.removeProperty(key);
   }
-  for (const [cls, on] of Object.entries(BODY_CLASSES)) body.classList.toggle(cls, Boolean(settings && on(settings)));
+  const classes = [
+    ['tweet-card-centered', settings?.align === 'center'],
+    ['tweet-card-compact', settings?.density === 'compact'],
+    ['tweet-card-light', settings?.scheme === 'light'],
+    ['tweet-card-dark', settings?.scheme === 'dark'],
+  ];
+  for (const [cls, on] of classes) body.classList.toggle(cls, Boolean(on));
 }
 
 module.exports = {
-  icon, link, image, formatCount, formatNumber, formatTime, cleanText, renderLinkCard, renderLinkLoading, renderLinkStatus,
-  setCardWidth, widthRange, applyStyle,
+  icon,
+  link,
+  image,
+  formatCount,
+  formatNumber,
+  formatTime,
+  cleanText,
+  renderLinkCard,
+  renderLinkLoading,
+  renderLinkStatus,
+  setCardWidth,
+  widthRange,
+  applyStyle,
 };
 
 },
@@ -1205,106 +1392,87 @@ const { moment } = require('obsidian');
 const STRINGS = {
   en: {
     viewOnX: 'View on X', openOnX: 'Open on X', replyingTo: 'Replying to', showMore: 'Show more',
-    verified: 'Verified account', play: 'Play video', replies: 'Replies', likes: 'Likes',
-    unavailable: 'This post is unavailable. It may have been deleted or made private.',
-    failed: 'Couldn\u2019t load this post right now.', retry: 'Retry',
-    sensitive: 'Sensitive content \u2014 click to view', votes: (n) => `${n} votes`, final: 'Final results',
+    verified: 'Verified', play: 'Play video', replies: 'Replies', likes: 'Likes',
+    unavailable: 'Post unavailable.', failed: 'Could not load post.', retry: 'Retry',
+    sensitive: 'Sensitive \u2014 click to view', votes: (n) => `${n} votes`, final: 'Final',
     article: 'Article', communityNote: 'Readers added context', edited: 'Edited',
-    newerVersion: 'There\u2019s a newer version of this post.', quoteUnavailable: 'This quoted post is unavailable.',
-    refresh: 'Refresh cards in this note',
-    sample: 'Sample post', sampleText: 'This is how cards look with these settings. Paste an X post link on its own line to get one.',
+    newerVersion: 'Newer version available.', quoteUnavailable: 'Quoted post unavailable.',
+    refresh: 'Refresh cards in this note', sample: 'Sample post', sampleText: 'Preview of your card settings.',
     display: 'Display', content: 'Content', data: 'Data',
-    livePreview: 'Cards in Live Preview', livePreviewDesc: 'Show cards while editing.',
-    readingView: 'Cards in Reading view', readingViewDesc: 'Also covers embeds, callouts and hover previews.',
-    namedLinks: 'Cards for named links', namedLinksDesc: 'Also turn [text](post link) into a card when it is alone on a line.',
-    skipArchive: 'Skip archived notes', skipArchiveDesc: 'No cards and no network requests in a folder named Archive or in Obsidian\u2019s excluded files (Files and links).',
-    width: 'Default card width', widthDesc: (n) => `In pixels, for cards without a width of their own: drag a card\u2019s edge to give it one. Narrow panes shrink cards further. Default ${n}.`,
-    mediaHeight: 'Media height limit', mediaHeightDesc: (n) => `Taller images and videos are scaled down whole, never cropped. Default ${n}.`,
+    livePreview: 'Live Preview', livePreviewDesc: 'Show cards while editing.',
+    readingView: 'Reading view', readingViewDesc: 'Also embeds, callouts and previews.',
+    namedLinks: 'Named links', namedLinksDesc: 'Turn standalone [text](post) into cards.',
+    skipArchive: 'Skip Archive', skipArchiveDesc: 'Skip Archive and excluded files.',
+    width: 'Card width', widthDesc: (n) => `Default ${n}px. Drag edges to resize.`,
+    mediaHeight: 'Media max height', mediaHeightDesc: (n) => `Default ${n}px.`,
     align: 'Alignment', alignLeft: 'Left', alignCenter: 'Center',
-    scheme: 'Colours', schemeAuto: 'Follow the theme', schemeLight: 'Always light', schemeDark: 'Always dark',
+    scheme: 'Colours', schemeAuto: 'Follow theme', schemeLight: 'Light', schemeDark: 'Dark',
     density: 'Density', comfortable: 'Comfortable', compact: 'Compact',
-    language: 'Language', languageDesc: 'Words on cards and in these settings.', languageAuto: 'Follow Obsidian',
-    languageSuite: (name) => `Follows Orbit Identity: ${name}. Change it in Orbit Identity\u2019s settings.`,
-    team: 'Team', teamTip: 'The team shares this setting: every member gets the same value.',
-    teamIntro: (maintainers) => `Team settings \u00b7 managed by ${maintainers}. Settings marked Team are the same for every member and can only be changed by them; Orbit Sync applies them on this device.`,
-    teamMaintainer: 'Team settings: the settings marked Team are the same for every member, and as a maintainer your changes reach everyone through Orbit Sync.',
-    dateStyle: 'Date', dateTime: 'Date and time', dateOnly: 'Date only',
-    showMedia: 'Photos and videos', playInline: 'Play videos in the card', playInlineDesc: 'When off, clicking a video opens it on X.',
-    blurSensitive: 'Blur sensitive media', showQuotes: 'Quoted posts',
-    showPreviews: 'Link previews, polls and articles', showNotes: 'Community Notes',
-    showReplyTo: 'Reply context', showReplyToDesc: 'The \u201cReplying to @\u2026\u201d line.', showMetrics: 'Reply and like counts',
-    refreshHours: 'Refresh counts after', refreshHoursDesc: (n) => `Hours before a cached post is downloaded again in the background. Default ${n}.`,
-    cacheSize: 'Cards kept on this device', cacheSizeDesc: (n) => `Saved in the plugin\u2019s cache.json so cards show offline; 0 keeps nothing between sessions. Default ${n}.`,
-    cached: (n) => `Cached cards: ${n}`, cachedDesc: 'Remove every cached card from this device.', clear: 'Clear',
-    reset: 'Reset settings', resetDesc: 'Restore every option on this page to its default.', resetButton: 'Reset',
-    pasteLinks: 'Short links on paste',
-    pasteLinksDesc: 'Pasting one URL inserts [short text](URL). On an empty line the link gets the title "card" and shows as a card.',
-    offline: 'No network requests on this device', offlineDesc: 'Cards show only what is cached; nothing is fetched.',
-    offlineCard: 'Network requests are off on this device.',
-    linkUnavailable: 'This page is unavailable. It may have been deleted or made private.',
-    linkFailed: 'Couldn\u2019t load this link right now.', connectGitHub: 'Connect GitHub to show details',
-    linkRefused: 'Not loaded: this address leads into a private or reserved network range, which cards never request. A proxy with fake-IP DNS does this.',
-    rulesLoading: 'The team\u2019s editing rules are still loading. Try again in a moment.',
-    accountUnknown: 'Orbit Identity does not know your GitHub account yet, so you cannot change cards here. Try again in a moment, or set your Git email to your GitHub noreply address.',
+    language: 'Language', languageDesc: 'Card and settings language.', languageAuto: 'Follow Obsidian',
+    languageSuite: (n) => `Follows Orbit Identity: ${n}.`,
+    team: 'Team', teamTip: 'Shared across the team.',
+    teamIntro: (m) => `Managed by ${m} via Orbit Sync.`, teamMaintainer: 'Maintainer changes sync via Orbit Sync.',
+    dateStyle: 'Date', dateTime: 'Date & time', dateOnly: 'Date only',
+    showMedia: 'Photos & videos', playInline: 'Play inline', playInlineDesc: 'When off, opens on X.',
+    blurSensitive: 'Blur sensitive', showQuotes: 'Quoted posts', showPreviews: 'Previews, polls & articles',
+    showNotes: 'Community Notes', showReplyTo: 'Reply context', showReplyToDesc: 'Replying to line.', showMetrics: 'Counts',
+    refreshHours: 'Refresh interval', refreshHoursDesc: (n) => `Hours before refresh (default ${n}).`,
+    cacheSize: 'Cached cards limit', cacheSizeDesc: (n) => `Saved in cache.json (default ${n}).`,
+    cached: (n) => `Cached cards: ${n}`, cachedDesc: 'Clear device cache.', clear: 'Clear',
+    reset: 'Reset settings', resetDesc: 'Restore defaults.', resetButton: 'Reset',
+    pasteLinks: 'Short links on paste', pasteLinksDesc: 'Paste URL as short link or card on empty line.',
+    offline: 'Offline mode', offlineDesc: 'Use cache only.', offlineCard: 'Network requests are off.',
+    linkUnavailable: 'Page unavailable.', linkFailed: 'Could not load link.', connectGitHub: 'Connect GitHub for details',
+    linkRefused: 'Blocked: private or reserved address (e.g. fake-IP DNS).',
+    rulesLoading: 'Editing rules are loading.', accountUnknown: 'Orbit Identity has not identified your GitHub account.',
     showAsLink: 'Show as link', copyLink: 'Copy link', openInBrowser: 'Open in browser',
-    cardMenu: 'Card menu', toggleLine: 'Show the link on this line as a card / link',
-    lineMenu: 'Open the menu of the card on this line',
+    cardMenu: 'Card menu', toggleLine: 'Toggle line card / link', lineMenu: 'Open line card menu',
     wider: 'Wider', narrower: 'Narrower', defaultWidth: 'Default width',
-    lineNotFound: 'The line with this link was not found; the note is unchanged.',
-    noteChanged: 'The note changed meanwhile, so nothing was saved. Try again.',
-    noEditRight: (owners) => (owners ? `You cannot edit this page, so you cannot change its cards. In charge: ${owners}.` : 'You cannot edit this page, so you cannot change its cards.'),
+    lineNotFound: 'Link line not found.', noteChanged: 'Note changed; try again.',
+    noEditRight: (o) => (o ? `Cannot edit this page. Owners: ${o}.` : 'Cannot edit this page.'),
     ghOpen: 'Open', ghClosed: 'Closed', ghMerged: 'Merged', ghDraft: 'Draft',
-    ghIssue: 'Issue', ghPull: 'Pull request', ghCommit: 'Commit', ghRepo: 'Repository', ghStars: (n) => `${n} stars`,
+    ghIssue: 'Issue', ghPull: 'PR', ghCommit: 'Commit', ghRepo: 'Repo', ghStars: (n) => `${n} stars`,
   },
   zh: {
-    viewOnX: '\u5728 X \u4e0a\u67e5\u770b', openOnX: '\u5728 X \u4e0a\u6253\u5f00', replyingTo: '\u56de\u590d', showMore: '\u663e\u793a\u66f4\u591a',
+    viewOnX: '\u5728 X \u67e5\u770b', openOnX: '\u5728 X \u6253\u5f00', replyingTo: '\u56de\u590d', showMore: '\u5c55\u5f00',
     verified: '\u8ba4\u8bc1\u8d26\u53f7', play: '\u64ad\u653e\u89c6\u9891', replies: '\u56de\u590d', likes: '\u559c\u6b22',
-    unavailable: '\u6b64\u5e16\u5b50\u4e0d\u53ef\u7528\uff0c\u53ef\u80fd\u5df2\u5220\u9664\u6216\u8bbe\u4e3a\u4e0d\u516c\u5f00\u3002', failed: '\u6682\u65f6\u65e0\u6cd5\u52a0\u8f7d\u6b64\u5e16\u5b50\u3002', retry: '\u91cd\u8bd5',
-    sensitive: '\u53ef\u80fd\u5305\u542b\u654f\u611f\u5185\u5bb9\uff0c\u70b9\u51fb\u67e5\u770b', votes: (n) => `${n} \u7968`, final: '\u6700\u7ec8\u7ed3\u679c',
-    article: '\u6587\u7ae0', communityNote: '\u8bfb\u8005\u8865\u5145\u4e86\u80cc\u666f\u4fe1\u606f', edited: '\u5df2\u7f16\u8f91',
-    newerVersion: '\u6b64\u5e16\u5b50\u6709\u66f4\u65b0\u7684\u7248\u672c\u3002', quoteUnavailable: '\u88ab\u5f15\u7528\u7684\u5e16\u5b50\u4e0d\u53ef\u7528\u3002',
-    refresh: '\u5237\u65b0\u5f53\u524d\u7b14\u8bb0\u7684\u5361\u7247',
-    sample: '\u793a\u4f8b\u5e16\u5b50', sampleText: '\u8fd9\u662f\u5361\u7247\u5728\u5f53\u524d\u8bbe\u7f6e\u4e0b\u7684\u6837\u5b50\u3002\u628a X \u5e16\u5b50\u94fe\u63a5\u5355\u72ec\u7c98\u8d34\u6210\u4e00\u884c\u5373\u53ef\u751f\u6210\u5361\u7247\u3002',
+    unavailable: '\u5e16\u5b50\u4e0d\u53ef\u7528\u3002', failed: '\u6682\u65f6\u65e0\u6cd5\u52a0\u8f7d\u3002', retry: '\u91cd\u8bd5',
+    sensitive: '\u654f\u611f\u5185\u5bb9\uff0c\u70b9\u51fb\u67e5\u770b', votes: (n) => `${n} \u7968`, final: '\u6700\u7ec8\u7ed3\u679c',
+    article: '\u6587\u7ae0', communityNote: '\u8bfb\u8005\u8865\u5145\u80cc\u666f', edited: '\u5df2\u7f16\u8f91',
+    newerVersion: '\u6709\u66f4\u65b0\u7248\u672c\u3002', quoteUnavailable: '\u5f15\u7528\u5e16\u5b50\u4e0d\u53ef\u7528\u3002',
+    refresh: '\u5237\u65b0\u5f53\u524d\u7b14\u8bb0\u7684\u5361\u7247', sample: '\u793a\u4f8b\u5e16\u5b50', sampleText: '\u5f53\u524d\u8bbe\u7f6e\u7684\u5361\u7247\u9884\u89c8\u3002',
     display: '\u663e\u793a', content: '\u5185\u5bb9', data: '\u6570\u636e',
-    livePreview: '\u5728\u5b9e\u65f6\u9884\u89c8\u4e2d\u663e\u793a\u5361\u7247', livePreviewDesc: '\u7f16\u8f91\u65f6\u4e5f\u663e\u793a\u5361\u7247\u3002',
-    readingView: '\u5728\u9605\u8bfb\u89c6\u56fe\u4e2d\u663e\u793a\u5361\u7247', readingViewDesc: '\u4e5f\u5305\u62ec\u5d4c\u5165\u3001\u6807\u6ce8\u5757\u548c\u60ac\u505c\u9884\u89c8\u3002',
-    namedLinks: '\u4e3a\u5e26\u6587\u5b57\u7684\u94fe\u63a5\u751f\u6210\u5361\u7247', namedLinksDesc: '\u5355\u72ec\u6210\u884c\u7684 [\u6587\u5b57](\u5e16\u5b50\u94fe\u63a5) \u4e5f\u663e\u793a\u4e3a\u5361\u7247\u3002',
-    skipArchive: '\u8df3\u8fc7\u5f52\u6863\u7b14\u8bb0', skipArchiveDesc: '\u540d\u4e3a Archive \u7684\u6587\u4ef6\u5939\u548c Obsidian \u6392\u9664\u6587\u4ef6\uff08\u6587\u4ef6\u4e0e\u94fe\u63a5\uff09\u4e2d\u7684\u7b14\u8bb0\u4e0d\u663e\u793a\u5361\u7247\uff0c\u4e5f\u4e0d\u53d1\u9001\u7f51\u7edc\u8bf7\u6c42\u3002',
-    width: '\u9ed8\u8ba4\u5361\u7247\u5bbd\u5ea6', widthDesc: (n) => `\u672a\u5355\u72ec\u8c03\u6574\u5bbd\u5ea6\u7684\u5361\u7247\u4f7f\u7528\u6b64\u5bbd\u5ea6\uff08\u50cf\u7d20\uff09\uff1b\u62d6\u52a8\u5361\u7247\u8fb9\u7f18\u5373\u53ef\u5355\u72ec\u8c03\u6574\u3002\u7a84\u7a97\u53e3\u4e2d\u4f1a\u7ee7\u7eed\u7f29\u5c0f\u3002\u9ed8\u8ba4 ${n}\u3002`,
-    mediaHeight: '\u56fe\u7247\u4e0e\u89c6\u9891\u7684\u6700\u5927\u9ad8\u5ea6', mediaHeightDesc: (n) => `\u8d85\u51fa\u65f6\u6574\u4f53\u7b49\u6bd4\u7f29\u5c0f\uff0c\u7edd\u4e0d\u88c1\u5207\u3002\u9ed8\u8ba4 ${n}\u3002`,
+    livePreview: '\u5b9e\u65f6\u9884\u89c8', livePreviewDesc: '\u7f16\u8f91\u65f6\u663e\u793a\u5361\u7247\u3002',
+    readingView: '\u9605\u8bfb\u89c6\u56fe', readingViewDesc: '\u542b\u5d4c\u5165\u3001\u6807\u6ce8\u4e0e\u60ac\u505c\u9884\u89c8\u3002',
+    namedLinks: '\u5e26\u6587\u5b57\u94fe\u63a5', namedLinksDesc: '\u5355\u72ec\u6210\u884c\u7684 [\u6587\u5b57](\u5e16\u5b50) \u663e\u793a\u4e3a\u5361\u7247\u3002',
+    skipArchive: '\u8df3\u8fc7\u5f52\u6863', skipArchiveDesc: '\u8df3\u8fc7 Archive \u4e0e\u6392\u9664\u6587\u4ef6\u3002',
+    width: '\u5361\u7247\u5bbd\u5ea6', widthDesc: (n) => `\u9ed8\u8ba4 ${n}px\uff0c\u62d6\u52a8\u8fb9\u7f18\u53ef\u8c03\u3002`,
+    mediaHeight: '\u5a92\u4f53\u6700\u5927\u9ad8\u5ea6', mediaHeightDesc: (n) => `\u9ed8\u8ba4 ${n}px\u3002`,
     align: '\u5bf9\u9f50', alignLeft: '\u5de6\u5bf9\u9f50', alignCenter: '\u5c45\u4e2d',
-    scheme: '\u914d\u8272', schemeAuto: '\u8ddf\u968f\u4e3b\u9898', schemeLight: '\u59cb\u7ec8\u6d45\u8272', schemeDark: '\u59cb\u7ec8\u6df1\u8272',
+    scheme: '\u914d\u8272', schemeAuto: '\u8ddf\u968f\u4e3b\u9898', schemeLight: '\u6d45\u8272', schemeDark: '\u6df1\u8272',
     density: '\u5bc6\u5ea6', comfortable: '\u8212\u9002', compact: '\u7d27\u51d1',
-    language: '\u8bed\u8a00', languageDesc: '\u5361\u7247\u548c\u672c\u8bbe\u7f6e\u9875\u4f7f\u7528\u7684\u8bed\u8a00\u3002', languageAuto: '\u8ddf\u968f Obsidian',
-    languageSuite: (name) => `\u8ddf\u968f Orbit Identity\uff1a${name}\u3002\u8bf7\u5728 Orbit Identity \u7684\u8bbe\u7f6e\u4e2d\u4fee\u6539\u3002`,
-    team: '\u56e2\u961f', teamTip: '\u8fd9\u662f\u56e2\u961f\u5171\u4eab\u7684\u8bbe\u7f6e\uff1a\u6bcf\u4f4d\u6210\u5458\u7684\u503c\u90fd\u76f8\u540c\u3002',
-    teamIntro: (maintainers) => `\u56e2\u961f\u8bbe\u7f6e \u00b7 \u7531 ${maintainers} \u7edf\u4e00\u7ba1\u7406\u3002\u6807\u6709\u201c\u56e2\u961f\u201d\u7684\u8bbe\u7f6e\u5bf9\u6bcf\u4f4d\u6210\u5458\u90fd\u76f8\u540c\uff0c\u53ea\u80fd\u7531\u7ef4\u62a4\u8005\u4fee\u6539\uff0cOrbit Sync \u4f1a\u628a\u5b83\u4eec\u5e94\u7528\u5230\u672c\u8bbe\u5907\u3002`,
-    teamMaintainer: '\u56e2\u961f\u8bbe\u7f6e\uff1a\u6807\u6709\u201c\u56e2\u961f\u201d\u7684\u8bbe\u7f6e\u5bf9\u6bcf\u4f4d\u6210\u5458\u90fd\u76f8\u540c\u3002\u4f60\u662f\u7ef4\u62a4\u8005\uff0c\u4f60\u7684\u4fee\u6539\u4f1a\u901a\u8fc7 Orbit Sync \u540c\u6b65\u7ed9\u6240\u6709\u4eba\u3002',
-    dateStyle: '\u65e5\u671f', dateTime: '\u65e5\u671f\u548c\u65f6\u95f4', dateOnly: '\u4ec5\u65e5\u671f',
-    showMedia: '\u56fe\u7247\u548c\u89c6\u9891', playInline: '\u5728\u5361\u7247\u5185\u64ad\u653e\u89c6\u9891', playInlineDesc: '\u5173\u95ed\u540e\uff0c\u70b9\u51fb\u89c6\u9891\u4f1a\u5728 X \u4e0a\u6253\u5f00\u3002',
-    blurSensitive: '\u6a21\u7cca\u654f\u611f\u5185\u5bb9', showQuotes: '\u5f15\u7528\u7684\u5e16\u5b50',
-    showPreviews: '\u94fe\u63a5\u9884\u89c8\u3001\u6295\u7968\u548c\u6587\u7ae0', showNotes: '\u793e\u533a\u7b14\u8bb0',
-    showReplyTo: '\u56de\u590d\u5bf9\u8c61', showReplyToDesc: '\u201c\u56de\u590d @\u2026\u201d\u8fd9\u4e00\u884c\u3002', showMetrics: '\u56de\u590d\u6570\u548c\u559c\u6b22\u6570',
-    refreshHours: '\u6570\u5b57\u5237\u65b0\u95f4\u9694', refreshHoursDesc: (n) => `\u7f13\u5b58\u7684\u5e16\u5b50\u8d85\u8fc7\u8fd9\u4e48\u591a\u5c0f\u65f6\u540e\u4f1a\u5728\u540e\u53f0\u91cd\u65b0\u4e0b\u8f7d\u3002\u9ed8\u8ba4 ${n}\u3002`,
-    cacheSize: '\u672c\u673a\u4fdd\u7559\u7684\u5361\u7247\u6570', cacheSizeDesc: (n) => `\u4fdd\u5b58\u5728\u63d2\u4ef6\u7684 cache.json \u4e2d\uff0c\u79bb\u7ebf\u65f6\u4e5f\u80fd\u663e\u793a\uff1b\u8bbe\u4e3a 0 \u5219\u4e0d\u8de8\u4f1a\u8bdd\u4fdd\u7559\u3002\u9ed8\u8ba4 ${n}\u3002`,
-    cached: (n) => `\u5df2\u7f13\u5b58\u5361\u7247\uff1a${n}`, cachedDesc: '\u4ece\u672c\u8bbe\u5907\u5220\u9664\u6240\u6709\u7f13\u5b58\u7684\u5361\u7247\u3002', clear: '\u6e05\u9664',
-    reset: '\u6062\u590d\u9ed8\u8ba4\u8bbe\u7f6e', resetDesc: '\u628a\u672c\u9875\u6240\u6709\u9009\u9879\u6062\u590d\u4e3a\u9ed8\u8ba4\u503c\u3002', resetButton: '\u6062\u590d',
-    pasteLinks: '\u7c98\u8d34\u65f6\u751f\u6210\u77ed\u94fe\u63a5',
-    pasteLinksDesc: '\u7c98\u8d34\u5355\u4e2a\u7f51\u5740\u65f6\u63d2\u5165 [\u7b80\u77ed\u6587\u5b57](\u7f51\u5740)\u3002\u5728\u7a7a\u884c\u7c98\u8d34\u65f6\uff0c\u94fe\u63a5\u5e26\u4e0a\u6807\u9898 "card"\uff0c\u663e\u793a\u4e3a\u5361\u7247\u3002',
-    offline: '\u672c\u8bbe\u5907\u4e0d\u53d1\u9001\u7f51\u7edc\u8bf7\u6c42', offlineDesc: '\u5361\u7247\u53ea\u663e\u793a\u5df2\u7f13\u5b58\u7684\u5185\u5bb9\uff0c\u4e0d\u518d\u8054\u7f51\u83b7\u53d6\u3002',
-    offlineCard: '\u672c\u8bbe\u5907\u5df2\u5173\u95ed\u7f51\u7edc\u8bf7\u6c42\u3002',
-    linkUnavailable: '\u6b64\u9875\u9762\u4e0d\u53ef\u7528\uff0c\u53ef\u80fd\u5df2\u5220\u9664\u6216\u8bbe\u4e3a\u4e0d\u516c\u5f00\u3002',
-    linkFailed: '\u6682\u65f6\u65e0\u6cd5\u52a0\u8f7d\u6b64\u94fe\u63a5\u3002', connectGitHub: '\u8fde\u63a5 GitHub \u540e\u663e\u793a\u8be6\u60c5',
-    linkRefused: '\u672a\u52a0\u8f7d\uff1a\u8fd9\u4e2a\u5730\u5740\u6307\u5411\u79c1\u6709\u6216\u4fdd\u7559\u7f51\u6bb5\uff0c\u5361\u7247\u4e0d\u4f1a\u8bf7\u6c42\u8fd9\u7c7b\u5730\u5740\u3002\u4f7f\u7528 fake-IP DNS \u7684\u4ee3\u7406\u4f1a\u9020\u6210\u8fd9\u79cd\u60c5\u51b5\u3002',
-    rulesLoading: '\u56e2\u961f\u7684\u7f16\u8f91\u89c4\u5219\u4ecd\u5728\u52a0\u8f7d\uff0c\u8bf7\u7a0d\u540e\u518d\u8bd5\u3002',
-    accountUnknown: 'Orbit Identity \u8fd8\u4e0d\u77e5\u9053\u4f60\u7684 GitHub \u8d26\u53f7\uff0c\u6682\u65f6\u4e0d\u80fd\u6539\u52a8\u8fd9\u91cc\u7684\u5361\u7247\u3002\u8bf7\u7a0d\u540e\u518d\u8bd5\uff0c\u6216\u628a Git \u90ae\u7bb1\u8bbe\u4e3a GitHub noreply \u5730\u5740\u3002',
-    showAsLink: '\u663e\u793a\u4e3a\u94fe\u63a5', copyLink: '\u590d\u5236\u94fe\u63a5', openInBrowser: '\u5728\u6d4f\u89c8\u5668\u6253\u5f00',
-    cardMenu: '\u5361\u7247\u83dc\u5355', toggleLine: '\u628a\u5f53\u524d\u884c\u7684\u94fe\u63a5\u663e\u793a\u4e3a\u5361\u7247 / \u94fe\u63a5',
-    lineMenu: '\u6253\u5f00\u5f53\u524d\u884c\u5361\u7247\u7684\u83dc\u5355',
-    wider: '\u52a0\u5bbd', narrower: '\u53d8\u7a84', defaultWidth: '\u6062\u590d\u9ed8\u8ba4\u5bbd\u5ea6',
-    lineNotFound: '\u627e\u4e0d\u5230\u8fd9\u4e2a\u94fe\u63a5\u6240\u5728\u7684\u884c\uff0c\u7b14\u8bb0\u672a\u6539\u52a8\u3002',
-    noteChanged: '\u7b14\u8bb0\u521a\u521a\u6709\u6539\u52a8\uff0c\u672c\u6b21\u672a\u4fdd\u5b58\uff0c\u8bf7\u518d\u8bd5\u4e00\u6b21\u3002',
-    noEditRight: (owners) => (owners ? `\u4f60\u6ca1\u6709\u8fd9\u4e2a\u9875\u9762\u7684\u7f16\u8f91\u6743\u9650\uff0c\u4e0d\u80fd\u6539\u52a8\u5361\u7247\u3002\u8d1f\u8d23\u4eba\uff1a${owners}\u3002` : '\u4f60\u6ca1\u6709\u8fd9\u4e2a\u9875\u9762\u7684\u7f16\u8f91\u6743\u9650\uff0c\u4e0d\u80fd\u6539\u52a8\u5361\u7247\u3002'),
+    language: '\u8bed\u8a00', languageDesc: '\u754c\u9762\u4e0e\u5361\u7247\u8bed\u8a00\u3002', languageAuto: '\u8ddf\u968f Obsidian',
+    languageSuite: (n) => `\u8ddf\u968f Orbit Identity\uff1a${n}\u3002`,
+    team: '\u56e2\u961f', teamTip: '\u56e2\u961f\u5171\u4eab\u3002',
+    teamIntro: (m) => `\u7531 ${m} \u901a\u8fc7 Orbit Sync \u7ba1\u7406\u3002`, teamMaintainer: '\u7ef4\u62a4\u8005\u4fee\u6539\u81ea\u52a8\u540c\u6b65\u3002',
+    dateStyle: '\u65e5\u671f', dateTime: '\u65e5\u671f\u4e0e\u65f6\u95f4', dateOnly: '\u4ec5\u65e5\u671f',
+    showMedia: '\u56fe\u7247\u4e0e\u89c6\u9891', playInline: '\u5361\u5185\u64ad\u653e', playInlineDesc: '\u5173\u95ed\u540e\u5728 X \u6253\u5f00\u3002',
+    blurSensitive: '\u6a21\u7cca\u654f\u611f\u5185\u5bb9', showQuotes: '\u5f15\u7528\u5e16\u5b50', showPreviews: '\u9884\u89c8\u3001\u6295\u7968\u4e0e\u6587\u7ae0',
+    showNotes: '\u793e\u533a\u7b14\u8bb0', showReplyTo: '\u56de\u590d\u5bf9\u8c61', showReplyToDesc: '\u56de\u590d\u884c\u3002', showMetrics: '\u4e92\u52a8\u6570',
+    refreshHours: '\u5237\u65b0\u95f4\u9694', refreshHoursDesc: (n) => `\u540e\u53f0\u5237\u65b0\u5c0f\u65f6\u6570\uff08\u9ed8\u8ba4 ${n}\uff09\u3002`,
+    cacheSize: '\u7f13\u5b58\u4e0a\u9650', cacheSizeDesc: (n) => `\u5b58\u4e8e cache.json\uff08\u9ed8\u8ba4 ${n}\uff09\u3002`,
+    cached: (n) => `\u5df2\u7f13\u5b58\uff1a${n}`, cachedDesc: '\u6e05\u9664\u672c\u673a\u7f13\u5b58\u3002', clear: '\u6e05\u9664',
+    reset: '\u6062\u590d\u9ed8\u8ba4', resetDesc: '\u6062\u590d\u5168\u90e8\u9ed8\u8ba4\u9879\u3002', resetButton: '\u6062\u590d',
+    pasteLinks: '\u7c98\u8d34\u77ed\u94fe\u63a5', pasteLinksDesc: '\u7c98\u8d34\u7f51\u5740\u751f\u6210\u77ed\u94fe\uff0c\u7a7a\u884c\u751f\u6210\u5361\u7247\u3002',
+    offline: '\u79bb\u7ebf\u6a21\u5f0f', offlineDesc: '\u4ec5\u663e\u793a\u7f13\u5b58\u3002', offlineCard: '\u5df2\u5173\u95ed\u7f51\u7edc\u8bf7\u6c42\u3002',
+    linkUnavailable: '\u9875\u9762\u4e0d\u53ef\u7528\u3002', linkFailed: '\u65e0\u6cd5\u52a0\u8f7d\u94fe\u63a5\u3002', connectGitHub: '\u8fde\u63a5 GitHub \u67e5\u770b\u8be6\u60c5',
+    linkRefused: '\u5df2\u62d2\u7edd\uff1a\u79c1\u6709\u6216\u4fdd\u7559\u5730\u5740\uff08\u5982 fake-IP DNS\uff09\u3002',
+    rulesLoading: '\u7f16\u8f91\u89c4\u5219\u52a0\u8f7d\u4e2d\u3002', accountUnknown: 'Orbit Identity \u5c1a\u672a\u8bc6\u522b\u4f60\u7684 GitHub \u8d26\u53f7\u3002',
+    showAsLink: '\u663e\u793a\u4e3a\u94fe\u63a5', copyLink: '\u590d\u5236\u94fe\u63a5', openInBrowser: '\u6d4f\u89c8\u5668\u6253\u5f00',
+    cardMenu: '\u5361\u7247\u83dc\u5355', toggleLine: '\u5207\u6362\u5361\u7247 / \u94fe\u63a5', lineMenu: '\u6253\u5f00\u5361\u7247\u83dc\u5355',
+    wider: '\u52a0\u5bbd', narrower: '\u53d8\u7a84', defaultWidth: '\u9ed8\u8ba4\u5bbd\u5ea6',
+    lineNotFound: '\u672a\u627e\u5230\u94fe\u63a5\u884c\u3002', noteChanged: '\u7b14\u8bb0\u5df2\u53d8\u52a8\uff0c\u8bf7\u91cd\u8bd5\u3002',
+    noEditRight: (o) => (o ? `\u65e0\u7f16\u8f91\u6743\u9650\u3002\u8d1f\u8d23\u4eba\uff1a${o}\u3002` : '\u65e0\u7f16\u8f91\u6743\u9650\u3002'),
     ghOpen: '\u5f00\u653e', ghClosed: '\u5df2\u5173\u95ed', ghMerged: '\u5df2\u5408\u5e76', ghDraft: '\u8349\u7a3f',
     ghIssue: 'Issue', ghPull: 'PR', ghCommit: '\u63d0\u4ea4', ghRepo: '\u4ed3\u5e93', ghStars: (n) => `${n} \u661f\u6807`,
   },
@@ -1331,7 +1499,7 @@ const github = __orbitUse("tweet-card/src/providers/github.js").provider;
 const web = __orbitUse("tweet-card/src/providers/web.js").provider;
 
 const PROVIDERS = [x, github, web];
-const byId = new Map(PROVIDERS.map((provider) => [provider.id, provider]));
+const byId = new Map(PROVIDERS.map((p) => [p.id, p]));
 
 function resolve(url, titled) {
   for (const provider of titled ? PROVIDERS : [x]) {
@@ -1372,70 +1540,83 @@ function match(url) {
 }
 
 function hostOf(url) {
-  try { return new URL(url).hostname.replace(/^www\./i, ''); } catch { return ''; }
+  try {
+    return new URL(url).hostname.replace(/^www\./i, '');
+  } catch {
+    return '';
+  }
 }
 
 function hostText(href) {
-  let url;
-  try { url = new URL(href); } catch { return href; }
-  const host = url.hostname.replace(/^www\./i, '');
-  const segment = url.pathname.split('/').filter(Boolean).pop() || '';
-  let tail = segment;
-  try { tail = decodeURIComponent(segment); } catch {}
-  tail = cleanText(tail, 60);
-  return tail ? `${host} \u203a ${tail}` : host;
+  let parsed;
+  try {
+    parsed = new URL(href);
+  } catch {
+    return href;
+  }
+  const host = parsed.hostname.replace(/^www\./i, '');
+  const seg = parsed.pathname.split('/').filter(Boolean).pop() || '';
+  let tail = seg;
+  try {
+    tail = decodeURIComponent(seg);
+  } catch {}
+  const cleaned = cleanText(tail, 60);
+  return cleaned ? `${host} \u203a ${cleaned}` : host;
 }
 
 function decode(bytes, type) {
   const head = new TextDecoder('latin1').decode(bytes.subarray(0, 1024));
-  const label = /charset=["']?([\w-]+)/i.exec(type)?.[1] || /<meta[^>]+charset=["']?([\w-]+)/i.exec(head)?.[1] || 'utf-8';
-  try { return new TextDecoder(label).decode(bytes); } catch { return new TextDecoder('utf-8').decode(bytes); }
+  const label = /charset=["']?([\w-]+)/i.exec(type)?.[1]
+    || /<meta[^>]+charset=["']?([\w-]+)/i.exec(head)?.[1]
+    || 'utf-8';
+  try {
+    return new TextDecoder(label).decode(bytes);
+  } catch {
+    return new TextDecoder('utf-8').decode(bytes);
+  }
 }
 
 async function fetchPage(ref) {
   if (!fetchable(ref.key)) return { state: 'gone' };
   const { request, headersOf, isRefusal } = __orbitUse("tweet-card/src/fetch.js");
-  const accept = lang.T === STRINGS.zh ? 'zh-CN,zh;q=0.9,en;q=0.8' : 'en;q=0.9,*;q=0.5';
-  let response;
+  let res;
   try {
-    response = await request(ref.key, {
-      headers: { Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.1', 'Accept-Language': accept },
+    res = await request(ref.key, {
+      headers: {
+        Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.1',
+        'Accept-Language': lang.T === STRINGS.zh ? 'zh-CN,zh;q=0.9,en;q=0.8' : 'en;q=0.9,*;q=0.5',
+      },
       maxBytes: MAX_BYTES,
       truncate: true,
+      stopAtHead: true,
       validateUrl: fetchable,
     });
-  } catch (error) {
-    if (isRefusal(error)) return { state: 'refused', reason: error.message };
-    throw error;
+  } catch (err) {
+    if (isRefusal(err)) return { state: 'refused', reason: err.message };
+    throw err;
   }
-  if (response.status === 404 || response.status === 410) return { state: 'gone' };
-  if (response.status !== 200) throw new Error(`HTTP ${response.status}`);
+  if (res.status === 404 || res.status === 410) return { state: 'gone' };
+  if (res.status !== 200) throw new Error(`HTTP ${res.status}`);
   const host = hostOf(ref.url);
-  const type = headersOf(response)['content-type'] || '';
-  if (!/text\/html|application\/xhtml\+xml/i.test(type)) return { state: 'ok', data: { v: DATA, site: host, title: '', text: '' } };
-  const html = decode(new Uint8Array(response.arrayBuffer).subarray(0, MAX_BYTES), type);
-  const bodyStart = html.search(/<body[\s>]/i);
-  const headEnd = html.search(/<\/head\s*>/i);
-  const cut = bodyStart >= 0 ? bodyStart : headEnd;
+  const type = headersOf(res)['content-type'] || '';
+  if (!/text\/html|application\/xhtml\+xml/i.test(type)) {
+    return { state: 'ok', data: { v: DATA, site: host, title: '', text: '' } };
+  }
+  const html = decode(new Uint8Array(res.arrayBuffer).subarray(0, MAX_BYTES), type);
+  const bodyIdx = html.search(/<body[\s>]/i);
+  const headIdx = html.search(/<\/head\s*>/i);
+  const cut = bodyIdx >= 0 ? bodyIdx : headIdx;
   const doc = new DOMParser().parseFromString(cut >= 0 ? html.slice(0, cut) : html, 'text/html');
-  const metaValues = new Map();
+  const values = new Map();
   for (const el of doc.querySelectorAll('meta')) {
     const content = el.getAttribute('content');
-    if (!content || !content.trim()) continue;
+    if (!content?.trim()) continue;
     for (const attr of ['property', 'name', 'itemprop']) {
-      const rawKey = el.getAttribute(attr);
-      if (!rawKey) continue;
-      const key = rawKey.trim().toLowerCase();
-      if (key && !metaValues.has(key)) metaValues.set(key, content);
+      const key = el.getAttribute(attr)?.trim().toLowerCase();
+      if (key && !values.has(key)) values.set(key, content);
     }
   }
-  const meta = (...names) => {
-    for (const name of names) {
-      const value = metaValues.get(name.toLowerCase());
-      if (value) return value;
-    }
-    return '';
-  };
+  const meta = (...names) => names.map((name) => values.get(name)).find(Boolean) || '';
   return {
     state: 'ok',
     data: {
@@ -1448,7 +1629,14 @@ async function fetchPage(ref) {
 }
 
 function frame(ref, data) {
-  return { provider: 'web', icon: 'globe', site: data?.site || hostOf(ref.url), title: data?.title || hostText(ref.url), text: data?.text, url: ref.url };
+  return {
+    provider: 'web',
+    icon: 'globe',
+    site: data?.site || hostOf(ref.url),
+    title: data?.title || hostText(ref.url),
+    text: data?.text,
+    url: ref.url,
+  };
 }
 
 const provider = {
@@ -1458,10 +1646,10 @@ const provider = {
   valid: (data) => data?.v === DATA,
   ttl: () => TTL,
   fetch: fetchPage,
-  render: (host, data, settings, ref) => renderLinkCard(host, frame(ref, data)),
+  render: (host, data, _settings, ref) => renderLinkCard(host, frame(ref, data)),
   renderLoading: (host, ref) => renderLinkLoading(host, frame(ref)),
   renderStatus: (host, state, ref, retry) => renderLinkStatus(host, state, frame(ref), retry),
-  shortText: (key, url) => hostText(url),
+  shortText: (_key, url) => hostText(url),
 };
 
 module.exports = { provider };
@@ -1476,9 +1664,10 @@ const { fetchable, isPublicIP } = __orbitUse("tweet-card/src/policy.js");
 const REQUEST_TIMEOUT_MS = 15e3;
 const MAX_REDIRECTS = 5;
 const DEFAULT_MAX_BYTES = 2 * 1024 * 1024;
-const REDIRECT_CODES = new Set([301, 302, 303, 307, 308]);
-const FIXED_API_HOSTS = new Set(['cdn.syndication.twimg.com', 'publish.x.com', 'api.github.com']);
-const REFUSAL_MESSAGES = new Set(['blocked-url', 'blocked-address', 'blocked-redirect']);
+const REDIRECTS = new Set([301, 302, 303, 307, 308]);
+const FIXED_HOSTS = new Set(['cdn.syndication.twimg.com', 'publish.x.com', 'api.github.com']);
+const REFUSALS = new Set(['blocked-url', 'blocked-address', 'blocked-redirect']);
+const DEFAULT_UA = 'OrbitCards/1.0 (+https://obsidian.md)';
 
 function nodeDeps() {
   try {
@@ -1486,210 +1675,276 @@ function nodeDeps() {
     const http = require('node:http');
     const dns = require('node:dns');
     const net = require('node:net');
-    if (typeof https?.request === 'function' && typeof dns?.lookup === 'function') return { https, http, dns, net };
+    let zlib = null;
+    try {
+      zlib = require('node:zlib');
+    } catch {}
+    if (typeof https?.request === 'function' && typeof dns?.lookup === 'function') {
+      return { https, http, dns, net, zlib };
+    }
   } catch {}
   return null;
 }
 
-function abortReason(signal) {
-  return signal.reason instanceof Error ? signal.reason : new Error('timeout');
-}
+const abortErr = (signal) => (signal.reason instanceof Error ? signal.reason : new Error('timeout'));
 
 function abortable(promise, signal) {
   if (!signal) return promise;
-  if (signal.aborted) return Promise.reject(abortReason(signal));
+  if (signal.aborted) return Promise.reject(abortErr(signal));
   return new Promise((resolve, reject) => {
-    const onAbort = () => reject(abortReason(signal));
+    const onAbort = () => reject(abortErr(signal));
     signal.addEventListener('abort', onAbort, { once: true });
-    promise.then((value) => {
-      signal.removeEventListener('abort', onAbort);
-      resolve(value);
-    }, (error) => {
-      signal.removeEventListener('abort', onAbort);
-      reject(error);
-    });
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      },
+    );
   });
 }
 
-function withTimeout(promise, timeoutMs) {
-  if (!(timeoutMs > 0)) return Promise.reject(new Error('timeout'));
-  const answer = Promise.resolve(promise);
-  answer.catch(() => {});
+function withTimeout(promise, ms) {
+  if (!(ms > 0)) return Promise.reject(new Error('timeout'));
+  const settled = Promise.resolve(promise);
+  settled.catch(() => {});
   let timer;
-  const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), timeoutMs); });
-  return Promise.race([answer, timeout]).finally(() => clearTimeout(timer));
+  return Promise.race([
+    settled,
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('timeout')), ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
 }
 
-async function resolvePublicAddrs(hostname, dns, net, signal) {
-  const bare = hostname.replace(/^\[|\]$/g, '');
-  const ipKind = typeof net?.isIP === 'function' ? net.isIP(bare) : (bare.includes(':') ? 6 : /^\d+\.\d+\.\d+\.\d+$/.test(bare) ? 4 : 0);
-  if (ipKind) {
+async function resolvePublicAddrs(host, dns, net, signal) {
+  const bare = host.replace(/^\[|\]$/g, '');
+  const kind = typeof net?.isIP === 'function'
+    ? net.isIP(bare)
+    : (bare.includes(':') ? 6 : /^\d+\.\d+\.\d+\.\d+$/.test(bare) ? 4 : 0);
+  if (kind) {
     if (!isPublicIP(bare)) throw new Error('blocked-address');
-    return [{ address: bare, family: ipKind }];
+    return [{ address: bare, family: kind }];
   }
-  const lookup = new Promise((resolve, reject) => {
-    dns.lookup(bare, { all: true, verbatim: true }, (err, res) => (err ? reject(err) : resolve(res)));
-  });
-  const records = await abortable(lookup, signal);
+  const records = await abortable(
+    new Promise((resolve, reject) => {
+      dns.lookup(bare, { all: true, verbatim: true }, (err, res) => (err ? reject(err) : resolve(res)));
+    }),
+    signal,
+  );
   const list = Array.isArray(records) ? records : records ? [records] : [];
-  if (!list.length || list.some((entry) => !isPublicIP(entry?.address))) throw new Error('blocked-address');
-  return list.map((entry) => ({ address: entry.address, family: entry.family || (entry.address.includes(':') ? 6 : 4) }));
+  if (!list.length || list.some((entry) => !isPublicIP(entry?.address))) {
+    throw new Error('blocked-address');
+  }
+  return list.map((entry) => ({
+    address: entry.address,
+    family: entry.family || (entry.address.includes(':') ? 6 : 4),
+  }));
 }
 
-function makeResponse(status, rawHeaders, buffer) {
-  const headers = rawHeaders || {};
-  const ab = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
-  let cachedText = null;
-  const textOf = () => (cachedText ??= new TextDecoder('utf-8').decode(buffer));
+function makeResponse(status, rawHeaders, buf) {
+  let decoded = null;
+  const textOf = () => (decoded ??= new TextDecoder('utf-8').decode(buf));
   return {
     status,
-    headers,
-    arrayBuffer: ab,
+    headers: rawHeaders || {},
+    arrayBuffer: buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength),
     get text() { return textOf(); },
     get json() { return JSON.parse(textOf()); },
   };
 }
 
-function sanitizeRedirectHeaders(headers, prevUrl, nextUrl) {
-  if (!headers) return undefined;
-  const prevOrigin = new URL(prevUrl).origin;
-  const nextOrigin = new URL(nextUrl).origin;
-  if (prevOrigin === nextOrigin) return headers;
-  const clean = {};
-  for (const [k, v] of Object.entries(headers)) {
-    if (!/^(?:authorization|cookie|proxy-authorization)$/i.test(k)) clean[k] = v;
-  }
-  return clean;
+function defaultHeaders(headers) {
+  const out = { ...(headers || {}) };
+  const keys = new Set(Object.keys(out).map((k) => k.toLowerCase()));
+  if (!keys.has('user-agent')) out['User-Agent'] = DEFAULT_UA;
+  if (!keys.has('accept-encoding')) out['Accept-Encoding'] = 'gzip, deflate, br';
+  return out;
 }
 
-function singleHop({ url, headers, addrs, maxBytes, truncate, signal, httpsRequest }) {
+function headComplete(chunks) {
+  const stripped = Buffer.concat(chunks)
+    .toString('latin1')
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
+  return !/<script\b[^>]*>/i.test(stripped) && /(?:<\/head\s*>|<body[\s>])/i.test(stripped);
+}
+
+function decoderFor(encoding, zlib) {
+  const name = String(encoding || '').toLowerCase().trim();
+  if (!zlib || !name || name === 'identity') return null;
+  if (name === 'gzip' || name === 'x-gzip') return zlib.createGunzip?.() || null;
+  if (name === 'deflate') return zlib.createInflate?.() || null;
+  if (name === 'br') return zlib.createBrotliDecompress?.() || null;
+  return null;
+}
+
+function destroyQuietly(stream) {
+  try {
+    stream?.destroy();
+  } catch {}
+}
+
+function singleHop({ url, headers, addrs, maxBytes, truncate, stopAtHead, signal, transport, zlib }) {
   const parsed = new URL(url);
   return new Promise((resolve, reject) => {
-    let settled = false;
+    let done = false;
     let req = null;
-    let activeRes = null;
-    const finish = (err, value) => {
-      if (settled) return;
-      settled = true;
+    let res = null;
+    let dec = null;
+
+    const end = (err, value) => {
+      if (done) return;
+      done = true;
       signal?.removeEventListener('abort', onAbort);
       if (err) {
-        try { activeRes?.destroy(); } catch {}
-        try { req?.destroy(); } catch {}
+        destroyQuietly(dec);
+        destroyQuietly(res);
+        destroyQuietly(req);
         reject(err);
       } else {
         resolve(value);
       }
     };
-    const onAbort = () => finish(signal.reason instanceof Error ? signal.reason : new Error('timeout'));
-    if (signal?.aborted) { onAbort(); return; }
+
+    const onAbort = () => end(abortErr(signal));
+    if (signal?.aborted) return onAbort();
     signal?.addEventListener('abort', onAbort, { once: true });
 
-    const reqOptions = {
-      protocol: parsed.protocol,
-      hostname: parsed.hostname.replace(/^\[|\]$/g, ''),
-      port: parsed.port || (parsed.protocol === 'http:' ? 80 : 443),
-      path: `${parsed.pathname}${parsed.search}`,
-      method: 'GET',
-      headers,
-      signal,
-      lookup: (_host, opts, cb) => {
-        if (typeof opts === 'function') return opts(null, addrs[0].address, addrs[0].family);
-        if (opts?.all) return cb(null, addrs);
-        return cb(null, addrs[0].address, addrs[0].family);
-      },
-    };
-
     try {
-      req = httpsRequest(reqOptions, (res) => {
-        activeRes = res;
-        const status = Number(res.statusCode) || 0;
-        if (REDIRECT_CODES.has(status)) {
-          res.destroy();
-          finish(null, { status, headers: res.headers || {}, buffer: Buffer.alloc(0) });
-          return;
+      req = transport({
+        protocol: parsed.protocol,
+        hostname: parsed.hostname.replace(/^\[|\]$/g, ''),
+        port: parsed.port || (parsed.protocol === 'http:' ? 80 : 443),
+        path: `${parsed.pathname}${parsed.search}`,
+        method: 'GET',
+        headers: defaultHeaders(headers),
+        signal,
+        lookup: (_host, opts, cb) => {
+          if (typeof opts === 'function') return opts(null, addrs[0].address, addrs[0].family);
+          if (opts?.all) return cb(null, addrs);
+          return cb(null, addrs[0].address, addrs[0].family);
+        },
+      }, (response) => {
+        res = response;
+        const status = Number(response.statusCode) || 0;
+        const rawHeaders = response.headers || {};
+        if (REDIRECTS.has(status)) {
+          response.destroy();
+          return end(null, { status, headers: rawHeaders, buffer: Buffer.alloc(0) });
         }
         const chunks = [];
         let total = 0;
-        let overflowed = false;
-        res.on('data', (chunk) => {
-          if (settled || overflowed) return;
+        let stopped = false;
+
+        const finishEarly = () => {
+          stopped = true;
+          destroyQuietly(dec);
+          destroyQuietly(response);
+          destroyQuietly(req);
+          end(null, { status, headers: rawHeaders, buffer: Buffer.concat(chunks) });
+        };
+
+        const onData = (chunk) => {
+          if (done || stopped) return;
           const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
           if (total + buf.length > maxBytes) {
-            overflowed = true;
             if (truncate) {
               const room = maxBytes - total;
               if (room > 0) chunks.push(buf.subarray(0, room));
-              res.destroy();
-              finish(null, { status, headers: res.headers || {}, buffer: Buffer.concat(chunks) });
-            } else {
-              res.destroy(new Error('response-too-large'));
-              finish(new Error('response-too-large'));
+              return finishEarly();
             }
-            return;
+            stopped = true;
+            response.destroy(new Error('response-too-large'));
+            return end(new Error('response-too-large'));
           }
           chunks.push(buf);
           total += buf.length;
-        });
-        res.on('end', () => finish(null, { status, headers: res.headers || {}, buffer: Buffer.concat(chunks) }));
-        res.on('close', () => {
-          if (!settled && overflowed && truncate) {
-            finish(null, { status, headers: res.headers || {}, buffer: Buffer.concat(chunks) });
-          } else if (!settled) {
-            finish(new Error('stream-closed'));
-          }
-        });
-        res.on('error', (err) => {
-          if (overflowed && truncate) finish(null, { status, headers: res.headers || {}, buffer: Buffer.concat(chunks) });
-          else finish(err);
-        });
+          if (stopAtHead && headComplete(chunks)) finishEarly();
+        };
+
+        const onEnd = () => end(null, { status, headers: rawHeaders, buffer: Buffer.concat(chunks) });
+        const onClose = () => {
+          if (done) return;
+          if (stopped && truncate) onEnd();
+          else end(new Error('stream-closed'));
+        };
+        const onErr = (err) => {
+          if (stopped && truncate) onEnd();
+          else end(err);
+        };
+
+        dec = decoderFor(rawHeaders['content-encoding'], zlib);
+        if (dec) {
+          dec.on('data', onData);
+          dec.on('end', onEnd);
+          dec.on('error', onErr);
+          response.on('data', (chunk) => {
+            if (!done && !stopped) dec.write(chunk);
+          });
+          response.on('end', () => {
+            if (!done && !stopped) dec.end();
+          });
+          response.on('close', onClose);
+          response.on('error', onErr);
+        } else {
+          response.on('data', onData);
+          response.on('end', onEnd);
+          response.on('close', onClose);
+          response.on('error', onErr);
+        }
       });
-      req.on('error', (err) => finish(err));
+      req.on('error', (err) => end(err));
       req.end();
     } catch (err) {
-      finish(err);
+      end(err);
     }
   });
 }
 
 async function nodeRequest(url, opts, deps) {
-  const { https, http, dns, net } = deps;
-  const validateUrl = typeof opts.validateUrl === 'function' ? opts.validateUrl : fetchable;
-  const timeoutMs = Number.isFinite(opts.timeout) && opts.timeout > 0 ? opts.timeout : REQUEST_TIMEOUT_MS;
+  const validate = typeof opts.validateUrl === 'function' ? opts.validateUrl : fetchable;
+  const ms = Number.isFinite(opts.timeout) && opts.timeout > 0 ? opts.timeout : REQUEST_TIMEOUT_MS;
   const maxBytes = Number.isFinite(opts.maxBytes) && opts.maxBytes > 0 ? opts.maxBytes : DEFAULT_MAX_BYTES;
   const maxRedirects = Number.isFinite(opts.maxRedirects) && opts.maxRedirects >= 0 ? opts.maxRedirects : MAX_REDIRECTS;
-  const truncate = Boolean(opts.truncate);
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(new Error('timeout')), timeoutMs);
-  let currentUrl = url;
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(new Error('timeout')), ms);
+  let cur = url;
   let headers = opts.headers;
   let hops = 0;
 
   try {
     while (true) {
-      if (!validateUrl(currentUrl)) throw new Error('blocked-url');
-      const parsed = new URL(currentUrl);
-      const transportRequest = parsed.protocol === 'http:' ? http?.request : https?.request;
-      if (typeof transportRequest !== 'function') throw new Error('node-http-unavailable');
-      const addrs = await resolvePublicAddrs(parsed.hostname, dns, net, controller.signal);
+      if (!validate(cur)) throw new Error('blocked-url');
+      const parsed = new URL(cur);
+      const transport = parsed.protocol === 'http:' ? deps.http?.request : deps.https?.request;
+      if (typeof transport !== 'function') throw new Error('node-http-unavailable');
+      const addrs = await resolvePublicAddrs(parsed.hostname, deps.dns, deps.net, ctl.signal);
       const hop = await singleHop({
-        url: currentUrl,
+        url: cur,
         headers,
         addrs,
         maxBytes,
-        truncate,
-        signal: controller.signal,
-        httpsRequest: transportRequest,
+        truncate: Boolean(opts.truncate),
+        stopAtHead: Boolean(opts.stopAtHead),
+        signal: ctl.signal,
+        transport,
+        zlib: deps.zlib,
       });
-      if (!REDIRECT_CODES.has(hop.status)) return makeResponse(hop.status, hop.headers, hop.buffer);
-      const location = hop.headers?.location;
-      if (typeof location !== 'string' || !location.trim()) return makeResponse(hop.status, hop.headers, hop.buffer);
-      hops += 1;
-      if (hops > maxRedirects) throw new Error('too-many-redirects');
-      const nextUrl = new URL(location, currentUrl).href;
-      if (!validateUrl(nextUrl)) throw new Error('blocked-redirect');
-      headers = sanitizeRedirectHeaders(headers, currentUrl, nextUrl);
-      currentUrl = nextUrl;
+      if (!REDIRECTS.has(hop.status) || typeof hop.headers?.location !== 'string' || !hop.headers.location.trim()) {
+        return makeResponse(hop.status, hop.headers, hop.buffer);
+      }
+      if (++hops > maxRedirects) throw new Error('too-many-redirects');
+      const next = new URL(hop.headers.location, cur).href;
+      if (!validate(next)) throw new Error('blocked-redirect');
+      if (headers && new URL(cur).origin !== new URL(next).origin) {
+        headers = Object.fromEntries(
+          Object.entries(headers).filter(([k]) => !/^(?:authorization|cookie|proxy-authorization)$/i.test(k)),
+        );
+      }
+      cur = next;
     }
   } finally {
     clearTimeout(timer);
@@ -1699,140 +1954,159 @@ async function nodeRequest(url, opts, deps) {
 async function request(url, opts = {}) {
   const deps = nodeDeps();
   if (deps) return nodeRequest(url, opts, deps);
-  const validateUrl = typeof opts.validateUrl === 'function' ? opts.validateUrl : fetchable;
-  if (!validateUrl(url)) throw new Error('blocked-url');
-  const timeoutMs = Number.isFinite(opts.timeout) && opts.timeout > 0 ? opts.timeout : REQUEST_TIMEOUT_MS;
-  const res = await withTimeout(requestUrl(opts.headers ? { url, headers: opts.headers, throw: false } : { url, throw: false }), timeoutMs);
-  if (opts.maxBytes && res?.arrayBuffer && res.arrayBuffer.byteLength > opts.maxBytes && !opts.truncate) throw new Error('response-too-large');
+  const validate = typeof opts.validateUrl === 'function' ? opts.validateUrl : fetchable;
+  if (!validate(url)) throw new Error('blocked-url');
+  const ms = Number.isFinite(opts.timeout) && opts.timeout > 0 ? opts.timeout : REQUEST_TIMEOUT_MS;
+  const req = opts.headers ? { url, headers: opts.headers, throw: false } : { url, throw: false };
+  const res = await withTimeout(requestUrl(req), ms);
+  if (opts.maxBytes && res?.arrayBuffer && res.arrayBuffer.byteLength > opts.maxBytes && !opts.truncate) {
+    throw new Error('response-too-large');
+  }
   return res;
 }
 
 function fixedHostRequest(url, { headers, timeout = REQUEST_TIMEOUT_MS } = {}) {
   let parsed;
-  try { parsed = new URL(url); } catch { return Promise.reject(new Error('blocked-url')); }
-  if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port || !FIXED_API_HOSTS.has(parsed.hostname)) {
+  try {
+    parsed = new URL(url);
+  } catch {
     return Promise.reject(new Error('blocked-url'));
   }
-  return withTimeout(requestUrl(headers ? { url, headers, throw: false } : { url, throw: false }), timeout);
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port || !FIXED_HOSTS.has(parsed.hostname)) {
+    return Promise.reject(new Error('blocked-url'));
+  }
+  const req = headers ? { url, headers, throw: false } : { url, throw: false };
+  return withTimeout(requestUrl(req), timeout);
 }
 
-function isRefusal(error) {
-  return REFUSAL_MESSAGES.has(error?.message);
+const isRefusal = (err) => REFUSALS.has(err?.message);
+
+function jsonOf(res) {
+  try {
+    return res.json;
+  } catch {
+    return null;
+  }
 }
 
-function jsonOf(response) {
-  try { return response.json; } catch { return null; }
-}
+const headersOf = (res) => Object.fromEntries(
+  Object.entries(res?.headers || {}).map(([k, v]) => [k.toLowerCase(), String(v)]),
+);
 
-function headersOf(response) {
-  const headers = {};
-  for (const [name, value] of Object.entries(response?.headers || {})) headers[name.toLowerCase()] = String(value);
-  return headers;
-}
-
-module.exports = { REQUEST_TIMEOUT_MS, MAX_REDIRECTS, DEFAULT_MAX_BYTES, request, fixedHostRequest, isRefusal, jsonOf, headersOf };
+module.exports = {
+  REQUEST_TIMEOUT_MS,
+  MAX_REDIRECTS,
+  DEFAULT_MAX_BYTES,
+  request,
+  fixedHostRequest,
+  isRefusal,
+  jsonOf,
+  headersOf,
+};
 
 },
 "tweet-card/src/policy.js": (module, exports) => {
 'use strict';
 
 const LOCAL_NAME = /(^|\.)(localhost|local|lan|internal|home\.arpa)$/i;
-const IPV4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
 
 function privateIPv4(a, b, c = 0) {
-  return a === 0 || a === 10 || a === 127 || a >= 224
+  return (
+    a === 0 || a === 10 || a === 127 || a >= 224
     || (a === 100 && b >= 64 && b <= 127)
     || (a === 169 && b === 254)
     || (a === 172 && b >= 16 && b <= 31)
+    || (a === 192 && b === 168)
     || (a === 192 && b === 0 && (c === 0 || c === 2))
     || (a === 192 && b === 88 && c === 99)
-    || (a === 192 && b === 168)
     || (a === 198 && (b === 18 || b === 19))
     || (a === 198 && b === 51 && c === 100)
-    || (a === 203 && b === 0 && c === 113);
+    || (a === 203 && b === 0 && c === 113)
+  );
 }
 
 function parseIPv4(host) {
-  const m = IPV4.exec(host);
-  if (!m) return null;
-  const parts = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])];
-  if (parts.some((n) => n > 255)) return null;
-  return parts;
+  const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!match) return null;
+  const parts = [Number(match[1]), Number(match[2]), Number(match[3]), Number(match[4])];
+  return parts.some((n) => n > 255) ? null : parts;
 }
 
 function parseIPv6(raw) {
   if (typeof raw !== 'string') return null;
-  let s = raw.trim().toLowerCase();
-  if (s.startsWith('[') && s.endsWith(']')) s = s.slice(1, -1);
-  if (!s || s.includes('%')) return null;
-
-  const lastColon = s.lastIndexOf(':');
-  if (lastColon === -1) return null;
-  const tail = s.slice(lastColon + 1);
-  let tailGroups = [];
-  if (tail.includes('.')) {
-    const v4 = parseIPv4(tail);
+  let str = raw.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!str || str.includes('%')) return null;
+  const lastColon = str.lastIndexOf(':');
+  if (lastColon < 0) return null;
+  let tail = [];
+  if (str.slice(lastColon + 1).includes('.')) {
+    const v4 = parseIPv4(str.slice(lastColon + 1));
     if (!v4) return null;
-    tailGroups = [(v4[0] << 8) | v4[1], (v4[2] << 8) | v4[3]];
-    s = s.slice(0, lastColon);
-    if (s.endsWith(':')) s += ':';
+    tail = [(v4[0] << 8) | v4[1], (v4[2] << 8) | v4[3]];
+    str = str.slice(0, lastColon);
+    if (str.endsWith(':')) str += ':';
   }
-
-  const dbl = s.indexOf('::');
-  if (dbl !== -1 && s.indexOf('::', dbl + 2) !== -1) return null;
-  const parseSide = (part) => {
+  const dbl = str.indexOf('::');
+  if (dbl >= 0 && str.indexOf('::', dbl + 2) >= 0) return null;
+  const parsePart = (part) => {
     if (!part) return [];
-    const groups = part.split(':');
     const out = [];
-    for (const g of groups) {
-      if (!/^[0-9a-f]{1,4}$/.test(g)) return null;
-      out.push(parseInt(g, 16));
+    for (const group of part.split(':')) {
+      if (!/^[0-9a-f]{1,4}$/.test(group)) return null;
+      out.push(parseInt(group, 16));
     }
     return out;
   };
-
-  let hextets;
-  if (dbl !== -1) {
-    const left = parseSide(s.slice(0, dbl));
-    const right = parseSide(s.slice(dbl + 2));
-    if (!left || !right) return null;
-    const missing = 8 - (left.length + right.length + tailGroups.length);
-    if (missing < 1) return null;
-    hextets = [...left, ...new Array(missing).fill(0), ...right, ...tailGroups];
+  let groups;
+  if (dbl >= 0) {
+    const left = parsePart(str.slice(0, dbl));
+    const right = parsePart(str.slice(dbl + 2));
+    const missing = left && right ? 8 - (left.length + right.length + tail.length) : 0;
+    if (!left || !right || missing < 1) return null;
+    groups = [...left, ...new Array(missing).fill(0), ...right, ...tail];
   } else {
-    const groups = parseSide(s);
-    if (!groups) return null;
-    hextets = [...groups, ...tailGroups];
+    const parsed = parsePart(str);
+    if (!parsed) return null;
+    groups = [...parsed, ...tail];
   }
-  return hextets.length === 8 ? hextets : null;
+  return groups.length === 8 ? groups : null;
 }
 
-function isPublicIPv6(h) {
-  if ((h[0] & 0xe000) !== 0x2000) return false;
-  if (h[0] === 0x2002) return false;
-  if (h[0] === 0x2001 && h[1] === 0x0000) return false;
-  if (h[0] === 0x2001 && h[1] === 0x0002 && h[2] === 0x0000) return false;
-  if (h[0] === 0x2001 && (h[1] & 0xfff0) === 0x0010) return false;
-  if (h[0] === 0x2001 && (h[1] & 0xfff0) === 0x0020) return false;
-  if (h[0] === 0x2001 && h[1] === 0x0db8) return false;
-  return true;
+function isPublicIPv6(groups) {
+  return (
+    (groups[0] & 0xe000) === 0x2000
+    && groups[0] !== 0x2002
+    && !(
+      groups[0] === 0x2001
+      && (
+        groups[1] === 0
+        || (groups[1] === 2 && groups[2] === 0)
+        || (groups[1] & 0xfff0) === 0x10
+        || (groups[1] & 0xfff0) === 0x20
+        || groups[1] === 0x0db8
+      )
+    )
+  );
 }
 
-function isPublicIP(address) {
-  if (typeof address !== 'string') return false;
-  const host = address.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+function isPublicIP(addr) {
+  if (typeof addr !== 'string') return false;
+  const host = addr.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
   const v4 = parseIPv4(host);
   if (v4) return !privateIPv4(v4[0], v4[1], v4[2]);
   const v6 = parseIPv6(host);
-  if (v6) return isPublicIPv6(v6);
-  return false;
+  return Boolean(v6 && isPublicIPv6(v6));
 }
 
 function fetchable(href) {
-  let url;
-  try { url = new URL(href); } catch { return false; }
-  if (url.protocol !== 'https:' || url.username || url.password || url.port) return false;
-  const host = url.hostname.toLowerCase().replace(/\.$/, '');
+  let parsed;
+  try {
+    parsed = new URL(href);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port) return false;
+  const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
   const v4 = parseIPv4(host);
   if (v4) return !privateIPv4(v4[0], v4[1], v4[2]);
   if (host.startsWith('[') || host.includes(':')) {
@@ -1851,28 +2125,45 @@ module.exports = { fetchable, isPublicIP };
 const { lang } = __orbitUse("tweet-card/src/strings.js");
 const { cleanText, formatCount, formatTime, renderLinkCard, renderLinkLoading, renderLinkStatus } = __orbitUse("tweet-card/src/render.js");
 
-const PROJECTS = 'orbit-projects';
-const API = 'https://api.github.com';
 const DATA = 1;
 const HOUR = 3600e3;
-const RESERVED = new Set(['about', 'account', 'apps', 'codespaces', 'collections', 'customer-stories', 'dashboard', 'enterprise',
-  'events', 'explore', 'features', 'issues', 'login', 'logout', 'marketplace', 'new', 'notifications', 'orgs', 'organizations',
-  'pricing', 'pulls', 'search', 'security', 'settings', 'signup', 'site', 'sponsors', 'stars', 'team', 'topics', 'trending', 'users']);
 const NAME = /^[A-Za-z0-9_.-]{1,100}$/;
-const limit = { until: 0 };
+const RESERVED = new Set([
+  'about', 'account', 'apps', 'codespaces', 'collections', 'customer-stories', 'dashboard', 'enterprise',
+  'events', 'explore', 'features', 'issues', 'login', 'logout', 'marketplace', 'new', 'notifications',
+  'orgs', 'organizations', 'pricing', 'pulls', 'search', 'security', 'settings', 'signup', 'site',
+  'sponsors', 'stars', 'team', 'topics', 'trending', 'users',
+]);
+const STATES = { open: 'ghOpen', closed: 'ghClosed', merged: 'ghMerged', draft: 'ghDraft' };
+const KINDS = { issue: 'ghIssue', pr: 'ghPull', commit: 'ghCommit', repo: 'ghRepo' };
+const limits = new WeakMap();
+
+const attempt = (fn) => {
+  try { return fn(); } catch { return null; }
+};
+
+function limitFor(ctx) {
+  const key = ctx?.store || ctx?.app;
+  if (!key || typeof key !== 'object') return { until: 0 };
+  let state = limits.get(key);
+  if (!state) limits.set(key, state = { until: 0 });
+  return state;
+}
 
 function target(href) {
-  let url;
-  try { url = new URL(href); } catch { return null; }
-  if (!/^https?:$/.test(url.protocol) || url.port || !/^(www\.)?github\.com$/i.test(url.hostname)) return null;
-  const [owner, name, kind, ref, ...rest] = url.pathname.split('/').filter(Boolean);
-  const repo = String(name || '').replace(/\.git$/i, '');
+  let u;
+  try { u = new URL(href); } catch { return null; }
+  if (!/^https?:$/.test(u.protocol) || u.port || !/^(www\.)?github\.com$/i.test(u.hostname)) return null;
+  const [owner, rawRepo, kind, ref, ...rest] = u.pathname.split('/').filter(Boolean);
+  const repo = String(rawRepo || '').replace(/\.git$/i, '');
   if (!NAME.test(owner || '') || !NAME.test(repo) || RESERVED.has(owner.toLowerCase())) return null;
   if (!kind) return { kind: 'repo', owner, repo };
   if ((kind === 'issues' || kind === 'pull') && /^\d{1,9}$/.test(ref) && (kind === 'pull' || !rest.length)) {
     return { kind: kind === 'pull' ? 'pr' : 'issue', owner, repo, number: Number(ref) };
   }
-  if (kind === 'commit' && /^[0-9a-f]{7,40}$/i.test(ref) && !rest.length) return { kind: 'commit', owner, repo, sha: ref.toLowerCase() };
+  if (kind === 'commit' && /^[0-9a-f]{7,40}$/i.test(ref) && !rest.length) {
+    return { kind: 'commit', owner, repo, sha: ref.toLowerCase() };
+  }
   return null;
 }
 
@@ -1883,7 +2174,7 @@ function match(url) {
   return t.kind === 'repo' ? `repo:${base}` : t.kind === 'commit' ? `commit:${base}@${t.sha}` : `${t.kind}:${base}#${t.number}`;
 }
 
-function shortText(key, url) {
+function shortText(_key, url) {
   const t = target(url);
   if (!t) return '';
   const base = `${t.owner}/${t.repo}`;
@@ -1891,123 +2182,120 @@ function shortText(key, url) {
 }
 
 function projects(app) {
-  const api = app?.plugins?.plugins?.[PROJECTS]?.api;
+  const api = app?.plugins?.plugins?.['orbit-projects']?.api;
   const usable = api && typeof api.lookup === 'function' && typeof api.fetchCard === 'function' ? api : null;
-  return { enabled: Boolean(usable) || app?.plugins?.enabledPlugins?.has?.(PROJECTS) === true, api: usable };
+  return { enabled: Boolean(usable) || app?.plugins?.enabledPlugins?.has?.('orbit-projects') === true, api: usable };
 }
 
-function attempt(call) {
-  try { return call(); } catch { return null; }
-}
-
-function fromProjects(hit, t) {
-  const repo = cleanText(hit.repo || `${t.owner}/${t.repo}`, 140);
-  if (hit.kind === 'repo') {
-    return { v: DATA, kind: 'repo', repo, title: cleanText(hit.title || repo, 200), text: cleanText(hit.text, 400), stars: Number(hit.stars) || 0, language: cleanText(hit.language, 40) };
+function buildItem(t, src, fromApi) {
+  const fallbackRepo = `${t.owner}/${t.repo}`;
+  const repo = cleanText((fromApi ? src.full_name : src.repo) || fallbackRepo, 140);
+  const kind = fromApi
+    ? (t.kind === 'pr' || src.pull_request ? 'pr' : t.kind)
+    : (src.kind === 'repo' || src.kind === 'commit' ? src.kind : /pull|pr/i.test(String(src.kind)) ? 'pr' : t.kind);
+  if (kind === 'repo') {
+    return {
+      v: DATA, kind, repo,
+      title: cleanText((fromApi ? src.full_name : src.title) || repo, 200),
+      text: cleanText(fromApi ? src.description : src.text, 400),
+      stars: Number(fromApi ? src.stargazers_count : src.stars) || 0,
+      language: cleanText(src.language, 40),
+    };
   }
-  if (hit.kind === 'commit') {
-    return { v: DATA, kind: 'commit', repo, sha: String(hit.sha || t.sha).slice(0, 40), title: cleanText(hit.title, 200), author: cleanText(hit.author, 60), updated: String(hit.updated || '') };
+  if (kind === 'commit') {
+    return {
+      v: DATA, kind, repo,
+      sha: String(src.sha || t.sha).slice(0, 40),
+      title: cleanText(fromApi ? String(src.commit?.message || '').split('\n')[0] : src.title, 200),
+      author: cleanText(fromApi ? (src.author?.login || src.commit?.author?.name) : src.author, 60),
+      updated: String((fromApi ? src.commit?.author?.date : (src.updated || src.updatedAt)) || ''),
+    };
   }
-  const kind = /pull|pr/i.test(String(hit.kind)) ? 'pr' : t.kind;
-  const rawState = String(hit.state || '').toLowerCase();
-  const state = hit.merged === true || rawState === 'merged'
+  const rawState = String(src.state || '').toLowerCase();
+  const state = (fromApi ? Boolean(src.merged_at) : (src.merged === true || rawState === 'merged'))
     ? 'merged'
-    : hit.draft && rawState === 'open'
-      ? 'draft'
-      : rawState;
+    : (src.draft && rawState === 'open' ? 'draft' : rawState);
   return {
-    v: DATA, kind, repo, number: Number(hit.number) || t.number || null,
-    title: cleanText(hit.title, 200), state, author: cleanText(hit.author, 60), updated: String(hit.updated || ''),
+    v: DATA, kind, repo,
+    number: fromApi ? t.number : (Number(src.number) || t.number || null),
+    title: cleanText(src.title, 200),
+    state,
+    author: cleanText(fromApi ? src.user?.login : src.author, 60),
+    updated: String((fromApi ? src.updated_at : (src.updated || src.updatedAt)) || ''),
   };
 }
 
-function fromApi(t, json) {
-  const repo = `${t.owner}/${t.repo}`;
-  if (t.kind === 'repo') {
-    return {
-      v: DATA, kind: 'repo', repo: cleanText(json.full_name || repo, 140), title: cleanText(json.full_name || repo, 200),
-      text: cleanText(json.description, 400), stars: Number(json.stargazers_count) || 0, language: cleanText(json.language, 40),
-    };
-  }
-  if (t.kind === 'commit') {
-    return {
-      v: DATA, kind: 'commit', repo, sha: String(json.sha || t.sha).slice(0, 40), title: cleanText(String(json.commit?.message || '').split('\n')[0], 200),
-      author: cleanText(json.author?.login || json.commit?.author?.name, 60), updated: String(json.commit?.author?.date || ''),
-    };
-  }
-  const kind = t.kind === 'pr' || json.pull_request ? 'pr' : 'issue';
-  const state = json.merged_at ? 'merged' : json.draft && json.state === 'open' ? 'draft' : String(json.state || '');
-  return {
-    v: DATA, kind, repo, number: t.number, title: cleanText(json.title, 200), state,
-    author: cleanText(json.user?.login, 60), updated: String(json.updated_at || ''),
-  };
-}
-
-async function publicFetch(t, previous, { suggestConnect = false } = {}) {
-  if (Date.now() < limit.until) {
-    if (suggestConnect) return { state: 'connect' };
+async function publicFetch(t, prev, ctx, suggest) {
+  const lim = limitFor(ctx);
+  if (Date.now() < lim.until) {
+    if (suggest) return { state: 'connect' };
     throw new Error('rate-limited');
   }
   const { fixedHostRequest, jsonOf, headersOf } = __orbitUse("tweet-card/src/fetch.js");
-  const path = { repo: '', issue: `/issues/${t.number}`, pr: `/pulls/${t.number}`, commit: `/commits/${t.sha}` }[t.kind];
+  const sub = { repo: '', issue: `/issues/${t.number}`, pr: `/pulls/${t.number}`, commit: `/commits/${t.sha}` }[t.kind];
   const headers = { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' };
-  if (previous?.etag) headers['If-None-Match'] = previous.etag;
-  const response = await fixedHostRequest(`${API}/repos/${encodeURIComponent(t.owner)}/${encodeURIComponent(t.repo)}${path}`, { headers });
-  const head = headersOf(response);
-  if (response.status === 304 && previous) return { state: 'same' };
-  if (response.status === 404 || response.status === 410) return suggestConnect ? { state: 'connect' } : { state: 'gone' };
-  if ((response.status === 403 || response.status === 429) && (head['x-ratelimit-remaining'] === '0' || head['retry-after'])) {
-    const reset = Number(head['x-ratelimit-reset']) * 1000, wait = Number(head['retry-after']) * 1000;
-    limit.until = reset > Date.now() ? reset : Date.now() + (wait > 0 ? wait : 60e3);
-    if (suggestConnect && response.status === 403) return { state: 'connect' };
+  if (prev?.etag) headers['If-None-Match'] = prev.etag;
+  const res = await fixedHostRequest(
+    `https://api.github.com/repos/${encodeURIComponent(t.owner)}/${encodeURIComponent(t.repo)}${sub}`,
+    { headers },
+  );
+  const head = headersOf(res);
+  if (res.status === 304 && prev) return { state: 'same' };
+  if (res.status === 404 || res.status === 410) return suggest ? { state: 'connect' } : { state: 'gone' };
+  if ((res.status === 403 || res.status === 429) && (head['x-ratelimit-remaining'] === '0' || head['retry-after'])) {
+    const reset = Number(head['x-ratelimit-reset']) * 1000;
+    const wait = Number(head['retry-after']) * 1000;
+    lim.until = reset > Date.now() ? reset : Date.now() + (wait > 0 ? wait : 60e3);
+    if (suggest && res.status === 403) return { state: 'connect' };
     throw new Error('rate-limited');
   }
-  if (response.status === 403 && suggestConnect) return { state: 'connect' };
-  const json = response.status === 200 ? jsonOf(response) : null;
-  if (!json || typeof json !== 'object') throw new Error(`HTTP ${response.status}`);
-  return { state: 'ok', data: fromApi(t, json), etag: head.etag || undefined };
+  if (res.status === 403 && suggest) return { state: 'connect' };
+  const json = res.status === 200 ? jsonOf(res) : null;
+  if (!json || typeof json !== 'object') throw new Error(`HTTP ${res.status}`);
+  return { state: 'ok', data: buildItem(t, json, true), etag: head.etag || undefined };
 }
+
+const ttl = (key) => (key.startsWith('commit:') ? 365 * 24 * HOUR : key.startsWith('repo:') ? 24 * HOUR : HOUR);
 
 function local(ref, app) {
   const { enabled, api } = projects(app);
-  if (!enabled) return null;
-  const hit = api && attempt(() => api.lookup(ref.url));
-  if (hit && typeof hit === 'object') return { state: 'ok', data: fromProjects(hit, target(ref.url)) };
-  return null;
+  const hit = enabled && api && attempt(() => api.lookup(ref.url));
+  if (!hit || typeof hit !== 'object') return null;
+  const fetchedAt = Number.isFinite(hit.fetchedAt) ? hit.fetchedAt : Number.isFinite(hit.checkedAt) ? hit.checkedAt : null;
+  const stale = Boolean(hit.stale) || (fetchedAt !== null && Date.now() - fetchedAt > ttl(ref.key));
+  return { state: 'ok', data: buildItem(target(ref.url), hit, false), stale, ...(fetchedAt !== null ? { fetchedAt } : {}) };
 }
 
-async function fetchCard(ref, ctx) {
+async function fetchCard(ref, ctx = {}) {
   const t = target(ref.url);
   const { enabled, api } = projects(ctx.app);
   const connected = Boolean(api && attempt(() => api.connected?.()) === true);
-  if (!enabled || !connected) {
-    return publicFetch(t, ctx.previous, { suggestConnect: enabled && !connected });
-  }
+  if (!enabled || !connected) return publicFetch(t, ctx.previous, ctx, enabled && !connected);
   const hit = !ctx.force ? attempt(() => api.lookup(ref.url)) : null;
-  if (hit && typeof hit === 'object') return { state: 'ok', data: fromProjects(hit, t) };
+  if (hit && typeof hit === 'object' && !hit.stale) return { state: 'ok', data: buildItem(t, hit, false) };
   let answer;
   try {
     answer = await api.fetchCard(ref.url, ctx.force ? { force: true, status: true } : { status: true });
-  } catch (error) {
-    if (error && (error.status === 404 || error.status === 410)) return { state: 'gone' };
-    throw error instanceof Error ? error : new Error('projects-miss');
+  } catch (err) {
+    if (err && (err.status === 404 || err.status === 410)) return { state: 'gone' };
+    throw err instanceof Error ? err : new Error('projects-miss');
   }
   if (answer && typeof answer === 'object') {
     if (answer.state === 'gone' || answer.status === 404 || answer.status === 410) return { state: 'gone' };
-    if (answer.state === 'mismatch') return publicFetch(t, ctx.previous, { suggestConnect: false });
-    if (typeof answer.repo === 'string' || typeof answer.title === 'string') return { state: 'ok', data: fromProjects(answer, t) };
+    if (answer.state === 'mismatch') return publicFetch(t, ctx.previous, ctx, false);
+    if (typeof answer.repo === 'string' || typeof answer.title === 'string') {
+      return { state: 'ok', data: buildItem(t, answer, false) };
+    }
   }
   throw new Error('projects-miss');
 }
 
-const STATES = { open: 'ghOpen', closed: 'ghClosed', merged: 'ghMerged', draft: 'ghDraft' };
-const KINDS = { issue: 'ghIssue', pr: 'ghPull', commit: 'ghCommit', repo: 'ghRepo' };
-
 function frame(ref) {
-  return { provider: 'github', icon: 'github', site: `GitHub \u00b7 ${shortText(ref.key, ref.url).replace(/[#@].*$/, '')}`, title: shortText(ref.key, ref.url), url: ref.url };
+  const short = shortText(ref.key, ref.url);
+  return { provider: 'github', icon: 'github', site: `GitHub \u00b7 ${short.replace(/[#@].*$/, '')}`, title: short, url: ref.url };
 }
 
-function render(host, data, settings, ref) {
+function render(host, data, _settings, ref) {
   const T = lang.T;
   const date = formatTime(data.updated, true);
   const meta = data.kind === 'repo'
@@ -2016,8 +2304,12 @@ function render(host, data, settings, ref) {
       ? [T.ghCommit, String(data.sha || '').slice(0, 7), data.author, date]
       : [`${T[KINDS[data.kind]]} #${data.number}`, data.author ? `@${data.author}` : '', date];
   renderLinkCard(host, {
-    ...frame(ref), site: `GitHub \u00b7 ${data.repo}`, title: data.title || shortText(ref.key, ref.url), text: data.text,
-    state: STATES[data.state] ? { kind: data.state, label: T[STATES[data.state]] } : null, meta,
+    ...frame(ref),
+    site: `GitHub \u00b7 ${data.repo}`,
+    title: data.title || shortText(ref.key, ref.url),
+    text: data.text,
+    state: STATES[data.state] ? { kind: data.state, label: T[STATES[data.state]] } : null,
+    meta,
   });
 }
 
@@ -2026,7 +2318,7 @@ const provider = {
   minWidth: 240,
   match,
   valid: (data) => data?.v === DATA,
-  ttl: (key) => (key.startsWith('commit:') ? 365 * 24 * HOUR : key.startsWith('repo:') ? 24 * HOUR : HOUR),
+  ttl,
   local,
   fetch: fetchCard,
   render,
@@ -2047,160 +2339,150 @@ const { icon, link, image, formatCount, formatNumber, formatTime, cleanText } = 
 
 const SCHEMA = 2;
 const X_FETCH_BUDGET_MS = 15e3;
-const HANDLE_RE = /^[A-Za-z0-9_]{1,30}$/;
-const cleanHandle = (value) => {
-  const s = String(value || '').trim().replace(/^@/, '');
-  return HANDLE_RE.test(s) ? s : '';
-};
-
-const statusUrl = (id, handle) => `https://x.com/${handle || 'i'}/status/${id}`;
-const profileUrl = (handle) => `https://x.com/${handle}`;
-
 const IMAGE_HOSTS = ['pbs.twimg.com', 'abs.twimg.com'];
 const VIDEO_HOSTS = ['video.twimg.com'];
 const X_HOSTS = ['x.com', 'twitter.com'];
+const ENTITIES = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'" };
 
-function syndicationToken(id) {
-  return ((Number(id) / 1e15) * Math.PI).toString(36).replace(/(0+|\.)/g, '');
-}
-
-function http() {
-  return __orbitUse("tweet-card/src/fetch.js");
-}
+const cleanHandle = (value) => {
+  const s = String(value || '').trim().replace(/^@/, '');
+  return /^[A-Za-z0-9_]{1,30}$/.test(s) ? s : '';
+};
+const statusUrl = (id, handle) => `https://x.com/${handle || 'i'}/status/${id}`;
+const profileUrl = (handle) => `https://x.com/${handle}`;
+const syndicationToken = (id) => ((Number(id) / 1e15) * Math.PI).toString(36).replace(/(0+|\.)/g, '');
+const decodeText = (text) => text.replace(/&(?:amp|lt|gt|quot|#39);/g, (e) => ENTITIES[e]);
+const count = (value) => (typeof value === 'number' && value >= 0 ? value : null);
+const unwrap = (raw) => (raw?.__typename === 'TweetWithVisibilityResults' && raw.tweet ? raw.tweet : raw);
+const badgeOf = (user) => (
+  user.verified_type === 'Business' ? 'gold'
+    : user.verified_type === 'Government' ? 'gray'
+    : user.is_blue_verified || user.verified ? 'blue' : ''
+);
+const emptyPost = (id, url) => ({
+  v: SCHEMA, id, url, lang: '', created: '',
+  user: { name: '', handle: '', avatar: '', square: false, badge: '' },
+  replyTo: [], segments: [], note: false, sensitive: false, media: [],
+  card: null, article: null, quote: null, communityNote: null,
+  edited: false, latest: null, replies: null, likes: null,
+});
 
 async function fetchPost(id, deadlineAt = Date.now() + X_FETCH_BUDGET_MS) {
-  const { fixedHostRequest, jsonOf } = http();
-  const response = await fixedHostRequest(`https://cdn.syndication.twimg.com/tweet-result?id=${id}&lang=en&token=${syndicationToken(id)}`, { timeout: deadlineAt - Date.now() });
-  if (response.status === 404) return { state: 'gone' };
-  const raw = unwrap(response.status === 200 ? jsonOf(response) : null);
+  const { fixedHostRequest, jsonOf } = __orbitUse("tweet-card/src/fetch.js");
+  const res = await fixedHostRequest(
+    `https://cdn.syndication.twimg.com/tweet-result?id=${id}&lang=en&token=${syndicationToken(id)}`,
+    { timeout: deadlineAt - Date.now() },
+  );
+  if (res.status === 404) return { state: 'gone' };
+  const raw = unwrap(res.status === 200 ? jsonOf(res) : null);
   if (raw?.__typename === 'TweetTombstone' || raw?.tombstone) return { state: 'gone' };
   if (raw?.id_str && raw.user) return { state: 'ok', post: prunePost(raw) };
   const fallback = await fetchOEmbed(id, deadlineAt).catch(() => null);
   if (fallback) return fallback;
-  throw new Error(`syndication HTTP ${response.status}`);
+  throw new Error(`syndication HTTP ${res.status}`);
 }
 
 async function fetchOEmbed(id, deadlineAt) {
-  const { fixedHostRequest, jsonOf } = http();
-  const target = encodeURIComponent(statusUrl(id));
-  const response = await fixedHostRequest(`https://publish.x.com/oembed?omit_script=1&dnt=true&url=${target}`, { timeout: deadlineAt - Date.now() });
-  if (response.status === 404) return { state: 'gone' };
-  const data = response.status === 200 ? jsonOf(response) : null;
+  const { fixedHostRequest, jsonOf } = __orbitUse("tweet-card/src/fetch.js");
+  const res = await fixedHostRequest(
+    `https://publish.x.com/oembed?omit_script=1&dnt=true&url=${encodeURIComponent(statusUrl(id))}`,
+    { timeout: deadlineAt - Date.now() },
+  );
+  if (res.status === 404) return { state: 'gone' };
+  const data = res.status === 200 ? jsonOf(res) : null;
   if (!data || typeof data.html !== 'string') return null;
   const doc = new DOMParser().parseFromString(data.html, 'text/html');
-  const paragraph = doc.querySelector('blockquote p');
-  if (!paragraph) return null;
-  paragraph.querySelectorAll('br').forEach((br) => br.replaceWith('\n'));
-  paragraph.querySelectorAll('a').forEach((a) => { if (/^pic\.(twitter|x)\.com\//i.test(a.textContent.trim())) a.remove(); });
+  const p = doc.querySelector('blockquote p');
+  if (!p) return null;
+  p.querySelectorAll('br').forEach((br) => br.replaceWith('\n'));
+  p.querySelectorAll('a').forEach((a) => {
+    if (/^pic\.(twitter|x)\.com\//i.test(a.textContent.trim())) a.remove();
+  });
   const links = doc.querySelectorAll('blockquote > a');
-  const date = links.length ? new Date(links[links.length - 1].textContent) : null;
+  const dt = links.length ? new Date(links[links.length - 1].textContent) : null;
   const handle = cleanHandle(/\/([^/?#]+)\/?$/.exec(String(data.author_url || ''))?.[1]);
-  const post = emptyPost(id, safeUrl(data.url, X_HOSTS) || statusUrl(id));
-  post.lang = paragraph.getAttribute('lang') || '';
-  post.created = date && !isNaN(date)
-    ? `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
-    : '';
-  post.user = { name: cleanText(data.author_name || handle, 100), handle, avatar: '', square: false, badge: '' };
-  post.segments = [{ text: paragraph.textContent.replace(/[ \t]+\n/g, '\n').trim() }];
+  const post = Object.assign(emptyPost(id, safeUrl(data.url, X_HOSTS) || statusUrl(id)), {
+    lang: p.getAttribute('lang') || '',
+    created: dt && !isNaN(dt)
+      ? `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`
+      : '',
+    user: { name: cleanText(data.author_name || handle, 100), handle, avatar: '', square: false, badge: '' },
+    segments: [{ text: p.textContent.replace(/[ \t]+\n/g, '\n').trim() }],
+  });
   return { state: 'ok', post, partial: true };
 }
 
-const ENTITIES = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'" };
-const decodeText = (text) => text.replace(/&(?:amp|lt|gt|quot|#39);/g, (entity) => ENTITIES[entity]);
-const count = (value) => (typeof value === 'number' && value >= 0 ? value : null);
-
-function unwrap(raw) {
-  return raw?.__typename === 'TweetWithVisibilityResults' && raw.tweet ? raw.tweet : raw;
-}
-
-function emptyPost(id, url) {
-  return {
-    v: SCHEMA, id, url, lang: '', created: '',
-    user: { name: '', handle: '', avatar: '', square: false, badge: '' },
-    replyTo: [], segments: [], note: false, sensitive: false, media: [],
-    card: null, article: null, quote: null, communityNote: null,
-    edited: false, latest: null, replies: null, likes: null,
-  };
-}
-
-function badgeOf(user) {
-  if (user.verified_type === 'Business') return 'gold';
-  if (user.verified_type === 'Government') return 'gray';
-  return user.is_blue_verified || user.verified ? 'blue' : '';
-}
-
 function splitAtMarks(marks, start, end, plain, linked) {
-  const segments = [];
+  const segs = [];
   let cursor = start;
   for (const mark of marks.sort((a, b) => a.from - b.from)) {
     if (mark.from < cursor || !mark.href) continue;
-    if (mark.from > cursor) segments.push({ text: plain(cursor, mark.from) });
-    segments.push(linked(mark));
+    if (mark.from > cursor) segs.push({ text: plain(cursor, mark.from) });
+    segs.push(linked(mark));
     cursor = mark.to;
   }
-  if (end > cursor) segments.push({ text: plain(cursor, end) });
-  return segments;
+  if (end > cursor) segs.push({ text: plain(cursor, end) });
+  return segs;
+}
+
+function visibleSegments(segments, shown) {
+  const out = segments.filter((s) => !s.shownAs || !shown[s.shownAs]).map((s) => ({ ...s }));
+  while (out.length && !out[out.length - 1].href && !out[out.length - 1].text.trim()) out.pop();
+  const tail = out[out.length - 1];
+  if (tail && !tail.href) tail.text = tail.text.replace(/\s+$/, '');
+  return out;
 }
 
 function textSegments(raw, hidden) {
   const chars = Array.from(String(raw.text || ''));
-  const entities = raw.entities || {};
-  const range = Array.isArray(raw.display_text_range) ? raw.display_text_range : [0, chars.length];
-  const start = Math.min(Math.max(range[0] | 0, 0), chars.length);
-  let end = Math.min(Math.max(Number.isFinite(range[1]) ? range[1] : chars.length, start), chars.length);
-  for (const media of entities.media || []) {
-    if (media.indices?.[0] >= start) end = Math.min(end, media.indices[0]);
+  const ent = raw.entities || {};
+  const rng = Array.isArray(raw.display_text_range) ? raw.display_text_range : [0, chars.length];
+  const start = Math.min(Math.max(rng[0] | 0, 0), chars.length);
+  let end = Math.min(Math.max(Number.isFinite(rng[1]) ? rng[1] : chars.length, start), chars.length);
+  for (const m of ent.media || []) {
+    if (m.indices?.[0] >= start) end = Math.min(end, m.indices[0]);
   }
-
   const marks = [];
   const collect = (list, accept) => {
-    for (const entity of list || []) {
-      const [from, to] = entity.indices || [];
+    for (const e of list || []) {
+      const [from, to] = e.indices || [];
       if (!(from >= start && to <= end && from < to)) continue;
-      const mark = accept(entity, chars.slice(from, to).join(''));
+      const mark = accept(e, chars.slice(from, to).join(''));
       if (mark) marks.push(Object.assign(mark, { from, to }));
     }
   };
-  collect(entities.urls, (e, slice) => slice === e.url && {
+  collect(ent.urls, (e, slice) => slice === e.url && {
     text: e.display_url || e.expanded_url || e.url,
     href: safeUrl(e.expanded_url) || safeUrl(e.url),
     hidden: hidden(e),
   });
-  collect(entities.user_mentions, (e, slice) => slice.slice(1).toLowerCase() === String(e.screen_name).toLowerCase() && {
+  collect(ent.user_mentions, (e, slice) => slice.slice(1).toLowerCase() === String(e.screen_name).toLowerCase() && {
     text: slice, href: profileUrl(e.screen_name),
   });
-  collect(entities.hashtags, (e, slice) => slice.slice(1) === e.text && {
+  collect(ent.hashtags, (e, slice) => slice.slice(1) === e.text && {
     text: slice, href: `https://x.com/hashtag/${encodeURIComponent(e.text)}`,
   });
-  collect(entities.symbols, (e, slice) => slice.slice(1) === e.text && {
+  collect(ent.symbols, (e, slice) => slice.slice(1) === e.text && {
     text: slice, href: `https://x.com/search?q=%24${encodeURIComponent(e.text)}`,
   });
-  const segments = splitAtMarks(marks, start, end, (from, to) => decodeText(chars.slice(from, to).join('')),
-    (mark) => ({ text: mark.text, href: mark.href, hidden: mark.hidden }));
-
-  for (let i = segments.length - 1; i >= 0; i -= 1) {
-    const segment = segments[i];
-    if (segment.href ? !segment.hidden : segment.text.trim()) break;
-    if (segment.href) segment.shownAs = segment.hidden;
+  const segs = splitAtMarks(
+    marks, start, end,
+    (a, b) => decodeText(chars.slice(a, b).join('')),
+    (m) => ({ text: m.text, href: m.href, hidden: m.hidden }),
+  );
+  for (let i = segs.length - 1; i >= 0; i -= 1) {
+    if (segs[i].href ? !segs[i].hidden : segs[i].text.trim()) break;
+    if (segs[i].href) segs[i].shownAs = segs[i].hidden;
   }
-  segments.forEach((segment) => delete segment.hidden);
-  if (segments.length && !segments[0].href) segments[0].text = segments[0].text.replace(/^\s+/, '');
-  return visibleSegments(segments.filter((segment) => segment.text), {});
-}
-
-function visibleSegments(segments, shown) {
-  const visible = segments.filter((segment) => !segment.shownAs || !shown[segment.shownAs]).map((segment) => ({ ...segment }));
-  const last = () => visible[visible.length - 1];
-  while (visible.length && !last().href && !last().text.trim()) visible.pop();
-  const tail = last();
-  if (tail && !tail.href) tail.text = tail.text.replace(/\s+$/, '');
-  return visible;
+  segs.forEach((s) => delete s.hidden);
+  if (segs.length && !segs[0].href) segs[0].text = segs[0].text.replace(/^\s+/, '');
+  return visibleSegments(segs.filter((s) => s.text), {});
 }
 
 function pruneMedia(item) {
   const info = item.original_info || {};
   const kind = item.type === 'photo' ? 'photo' : item.type === 'animated_gif' ? 'gif' : 'video';
-  const media = {
+  const m = {
     kind,
     src: safeUrl(item.media_url_https, IMAGE_HOSTS),
     href: safeUrl(item.expanded_url, X_HOSTS),
@@ -2208,70 +2490,63 @@ function pruneMedia(item) {
     w: info.width || 0,
     h: info.height || 0,
   };
-  if (!media.src) return null;
+  if (!m.src) return null;
   if (kind !== 'photo') {
-    const video = item.video_info || {};
-    const mp4 = (video.variants || [])
+    const vid = item.video_info || {};
+    const mp4 = (vid.variants || [])
       .filter((v) => v.content_type === 'video/mp4' && safeUrl(v.url, VIDEO_HOSTS))
       .sort((a, b) => (a.bitrate || 0) - (b.bitrate || 0));
-    const pick = mp4.filter((v) => (v.bitrate || 0) <= 2500000).pop() || mp4[0];
-    media.video = pick ? pick.url : '';
-    media.duration = video.duration_millis || 0;
-    if ((!media.w || !media.h) && Array.isArray(video.aspect_ratio)) [media.w, media.h] = video.aspect_ratio;
+    m.video = (mp4.filter((v) => (v.bitrate || 0) <= 2500000).pop() || mp4[0])?.url || '';
+    m.duration = vid.duration_millis || 0;
+    if ((!m.w || !m.h) && Array.isArray(vid.aspect_ratio)) [m.w, m.h] = vid.aspect_ratio;
   }
-  return media;
+  return m;
 }
 
 function pruneCard(card, urls) {
-  const values = card.binding_values || {};
-  const text = (key) => values[key]?.string_value || '';
-  const imageOf = (key) => values[key]?.image_value || null;
+  const vals = card.binding_values || {};
+  const str = (k) => vals[k]?.string_value || '';
+  const imgOf = (k) => vals[k]?.image_value || null;
   const name = String(card.name || '');
   const poll = /^poll(\d)choice/.exec(name);
   if (poll) {
     const choices = [];
     for (let i = 1; i <= Number(poll[1]); i += 1) {
-      const image = imageOf(`choice${i}_image`);
       choices.push({
-        label: cleanText(text(`choice${i}_label`), 120),
-        votes: Number(text(`choice${i}_count`)) || 0,
-        image: (image && safeUrl(image.url, IMAGE_HOSTS)) || '',
+        label: cleanText(str(`choice${i}_label`), 120),
+        votes: Number(str(`choice${i}_count`)) || 0,
+        image: safeUrl(imgOf(`choice${i}_image`)?.url, IMAGE_HOSTS) || '',
       });
     }
-    const final = values.counts_are_final?.boolean_value === true;
-    return { kind: 'poll', choices, final };
+    return { kind: 'poll', choices, final: vals.counts_are_final?.boolean_value === true };
   }
   if (!/(^|:)(summary|summary_large_image|player)$/.test(name)) return null;
   const large = /summary_large_image|player/.test(name);
-  const keys = large
-    ? ['photo_image_full_size_large', 'summary_photo_image_large', 'player_image_large', 'thumbnail_image_large', 'thumbnail_image']
-    : ['thumbnail_image_large', 'thumbnail_image', 'summary_photo_image_large', 'photo_image_full_size_large'];
-  const image = keys.map(imageOf).find((value) => value && value.url) || {};
-  const target = urls.find((u) => u.url === card.url);
-  const href = safeUrl(target?.expanded_url) || safeUrl(card.url);
+  const ks = ['photo_image_full_size_large', 'summary_photo_image_large', 'player_image_large', 'thumbnail_image_large', 'thumbnail_image'];
+  const img = (large ? ks : [ks[3], ks[4], ks[1], ks[0]]).map(imgOf).find((v) => v?.url) || {};
+  const href = safeUrl(urls.find((u) => u.url === card.url)?.expanded_url) || safeUrl(card.url);
   if (!href) return null;
   return {
     kind: large ? 'large' : 'small',
     player: /(^|:)player$/.test(name),
     href,
-    image: safeUrl(image.url, IMAGE_HOSTS) || '',
-    w: image.width || 0,
-    h: image.height || 0,
-    domain: cleanText(text('vanity_url') || text('domain'), 120),
-    title: cleanText(text('title'), 240),
-    description: cleanText(text('description'), 500),
+    image: safeUrl(img.url, IMAGE_HOSTS) || '',
+    w: img.width || 0,
+    h: img.height || 0,
+    domain: cleanText(str('vanity_url') || str('domain'), 120),
+    title: cleanText(str('title'), 240),
+    description: cleanText(str('description'), 500),
   };
 }
 
-function pruneArticle(article) {
-  if (!article || !article.title) return null;
-  const info = article.cover_media?.media_info || {};
-  const title = cleanText(article.title, 240);
+function pruneArticle(a) {
+  const title = a?.title && cleanText(a.title, 240);
   if (!title) return null;
+  const info = a.cover_media?.media_info || {};
   return {
-    id: /^\d+$/.test(String(article.rest_id)) ? String(article.rest_id) : '',
+    id: /^\d+$/.test(String(a.rest_id)) ? String(a.rest_id) : '',
     title,
-    text: cleanText(article.preview_text || '', 500),
+    text: cleanText(a.preview_text || '', 500),
     image: safeUrl(info.original_img_url, IMAGE_HOSTS) || '',
     w: info.original_img_width || 0,
     h: info.original_img_height || 0,
@@ -2279,116 +2554,100 @@ function pruneArticle(article) {
 }
 
 function pruneCommunityNote(pivot) {
-  const subtitle = pivot?.subtitle;
-  if (!subtitle?.text) return null;
-  const text = String(subtitle.text);
-  const points = Array.from(text);
-  const edge = (char) => !char || /[\s\p{P}\p{S}]/u.test(char);
-  const looksLikeLink = (before, slice, after) => /^[\p{L}\p{N}]\S*$/u.test(slice) && /[./]/.test(slice) && edge(before) && edge(after);
+  const sub = pivot?.subtitle;
+  if (!sub?.text) return null;
+  const text = String(sub.text);
+  const pts = Array.from(text);
+  const edge = (c) => !c || /[\s\p{P}\p{S}]/u.test(c);
+  const isLink = (b, sl, a) => /^[\p{L}\p{N}]\S*$/u.test(sl) && /[./]/.test(sl) && edge(b) && edge(a);
   const marks = [];
-  for (const entity of subtitle.entities || []) {
-    const href = safeUrl(entity.ref?.url?.url);
-    const { fromIndex: from, toIndex: to } = entity;
+  for (const e of sub.entities || []) {
+    const href = safeUrl(e.ref?.url?.url);
+    const { fromIndex: from, toIndex: to } = e;
     if (!href || !(from >= 0 && to > from)) continue;
-    const before = Array.from(text.slice(0, from)).pop();
-    const after = Array.from(text.slice(to, to + 2))[0];
-    if (to <= text.length && looksLikeLink(before, text.slice(from, to), after)) marks.push({ from, to, href });
-    else if (to <= points.length && looksLikeLink(points[from - 1], points.slice(from, to).join(''), points[to])) {
-      marks.push({ from: points.slice(0, from).join('').length, to: points.slice(0, to).join('').length, href });
+    if (to <= text.length && isLink(Array.from(text.slice(0, from)).pop(), text.slice(from, to), Array.from(text.slice(to, to + 2))[0])) {
+      marks.push({ from, to, href });
+    } else if (to <= pts.length && isLink(pts[from - 1], pts.slice(from, to).join(''), pts[to])) {
+      marks.push({ from: pts.slice(0, from).join('').length, to: pts.slice(0, to).join('').length, href });
     }
   }
-  const segments = splitAtMarks(marks, 0, text.length, (from, to) => text.slice(from, to),
-    (mark) => ({ text: text.slice(mark.from, mark.to), href: mark.href }));
   return {
     title: cleanText(pivot.shorttitle || pivot.title || '', 160),
     href: safeUrl(pivot.destinationUrl, X_HOSTS),
-    segments,
+    segments: splitAtMarks(marks, 0, text.length, (a, b) => text.slice(a, b), (m) => ({ text: text.slice(m.from, m.to), href: m.href })),
   };
 }
 
 function prunePost(raw, quoted) {
   const user = raw.user || {};
-  const entities = raw.entities || {};
+  const ent = raw.entities || {};
   const handle = cleanHandle(user.screen_name);
   const post = emptyPost(raw.id_str, statusUrl(raw.id_str, handle));
-  const quotedRaw = !quoted && unwrap(raw.quoted_tweet);
-  post.quote = quotedRaw ? (quotedRaw.user && quotedRaw.id_str ? prunePost(quotedRaw, true) : { unavailable: true }) : null;
-  post.card = !quoted && raw.card ? pruneCard(raw.card, entities.urls || []) : null;
+  const qRaw = !quoted && unwrap(raw.quoted_tweet);
+  post.quote = qRaw ? (qRaw.user && qRaw.id_str ? prunePost(qRaw, true) : { unavailable: true }) : null;
+  post.card = !quoted && raw.card ? pruneCard(raw.card, ent.urls || []) : null;
   post.article = pruneArticle(raw.article);
   post.communityNote = pruneCommunityNote(raw.birdwatch_pivot);
-  const { card, quote, article } = post;
   const hidden = (e) => {
-    const target = String(e.expanded_url || '');
-    if (card && card.kind !== 'poll' && e.url === raw.card.url) return 'card';
-    if (quote && quote.id && target.includes(`/status/${quote.id}`)) return 'quote';
-    if (article && article.id && target.includes(`/i/article/${article.id}`)) return 'article';
+    const t = String(e.expanded_url || '');
+    if (post.card && post.card.kind !== 'poll' && e.url === raw.card.url) return 'card';
+    if (post.quote?.id && t.includes(`/status/${post.quote.id}`)) return 'quote';
+    if (post.article?.id && t.includes(`/i/article/${post.article.id}`)) return 'article';
     return '';
   };
   const start = Array.isArray(raw.display_text_range) ? raw.display_text_range[0] : 0;
-  post.replyTo = (entities.user_mentions || [])
+  post.replyTo = (ent.user_mentions || [])
     .filter((m) => m.indices?.[1] <= start)
     .map((m) => cleanHandle(m.screen_name))
     .filter(Boolean);
   if (!post.replyTo.length && raw.in_reply_to_screen_name && start > 0) {
-    const replyHandle = cleanHandle(raw.in_reply_to_screen_name);
-    if (replyHandle) post.replyTo.push(replyHandle);
+    const rh = cleanHandle(raw.in_reply_to_screen_name);
+    if (rh) post.replyTo.push(rh);
   }
-  post.lang = raw.lang || '';
-  post.created = raw.created_at || '';
-  post.user = {
-    name: cleanText(user.name || handle, 100),
-    handle,
-    avatar: safeUrl(user.profile_image_url_https, IMAGE_HOSTS) || '',
-    square: user.profile_image_shape === 'Square',
-    badge: badgeOf(user),
-  };
-  post.segments = textSegments(raw, hidden);
-  post.note = Boolean(raw.note_tweet);
-  post.sensitive = Boolean(raw.possibly_sensitive);
-  post.media = (raw.mediaDetails || []).map(pruneMedia).filter(Boolean).slice(0, 4);
-  post.edited = Boolean(raw.isEdited);
   const edits = raw.edit_control?.edit_tweet_ids || [];
-  const latest = edits[edits.length - 1];
-  post.latest = raw.isStaleEdit && /^\d+$/.test(String(latest)) && latest !== raw.id_str ? String(latest) : null;
-  post.replies = count(raw.conversation_count);
-  post.likes = count(raw.favorite_count);
-  return post;
+  const lastEdit = edits[edits.length - 1];
+  return Object.assign(post, {
+    lang: raw.lang || '',
+    created: raw.created_at || '',
+    user: {
+      name: cleanText(user.name || handle, 100),
+      handle,
+      avatar: safeUrl(user.profile_image_url_https, IMAGE_HOSTS) || '',
+      square: user.profile_image_shape === 'Square',
+      badge: badgeOf(user),
+    },
+    segments: textSegments(raw, hidden),
+    note: Boolean(raw.note_tweet),
+    sensitive: Boolean(raw.possibly_sensitive),
+    media: (raw.mediaDetails || []).map(pruneMedia).filter(Boolean).slice(0, 4),
+    edited: Boolean(raw.isEdited),
+    latest: raw.isStaleEdit && /^\d+$/.test(String(lastEdit)) && lastEdit !== raw.id_str ? String(lastEdit) : null,
+    replies: count(raw.conversation_count),
+    likes: count(raw.favorite_count),
+  });
 }
 
-const ROW_TARGET = 0.45;
-const HEIGHT_CAP = 0.85;
-
-function ratioOf(media) {
-  return media.w > 0 && media.h > 0 ? media.w / media.h : 16 / 9;
-}
-
-function growOf(share) {
-  return String(Math.round(share * 10000));
-}
-
-function compositions(n) {
-  if (n === 0) return [[]];
-  const out = [];
-  for (let first = 1; first <= n; first += 1) {
-    for (const rest of compositions(n - first)) out.push([first, ...rest]);
-  }
-  return out;
-}
+const ratioOf = (m) => (m.w > 0 && m.h > 0 ? m.w / m.h : 16 / 9);
+const growOf = (share) => String(Math.round(share * 10000));
+const compositions = (n) => (
+  n === 0 ? [[]] : Array.from({ length: n }, (_, i) => i + 1).flatMap((f) => compositions(n - f).map((r) => [f, ...r]))
+);
 
 function mediaLayout(items) {
-  const ratios = items.map(ratioOf);
+  const rs = items.map(ratioOf);
   let best = null;
-  for (const rows of compositions(ratios.length)) {
-    let index = 0;
-    const heights = rows.map((size) => {
-      const sum = ratios.slice(index, index + size).reduce((total, ratio) => total + ratio, 0);
-      index += size;
+  for (const rows of compositions(rs.length)) {
+    let idx = 0;
+    const heights = rows.map((sz) => {
+      const sum = rs.slice(idx, idx + sz).reduce((a, b) => a + b, 0);
+      idx += sz;
       return 1 / sum;
     });
-    const total = heights.reduce((sum, height) => sum + height, 0);
-    const fit = Math.min(1, HEIGHT_CAP / total);
-    const cost = heights.reduce((sum, height) => sum + Math.log((fit * height) / ROW_TARGET) ** 2, 0)
-      + 2 * Math.log(fit) ** 2 + 0.1 * (rows.length - 1);
+    const total = heights.reduce((a, b) => a + b, 0);
+    const fit = Math.min(1, 0.85 / total);
+    const cost = heights.reduce((a, h) => a + Math.log((fit * h) / 0.45) ** 2, 0)
+      + 2 * Math.log(fit) ** 2
+      + 0.1 * (rows.length - 1);
     if (!best || cost < best.cost) best = { cost, rows, heights, aspect: 1 / total };
   }
   return best;
@@ -2396,263 +2655,238 @@ function mediaLayout(items) {
 
 function sized(src, name) {
   try {
-    const url = new URL(src);
-    if (url.protocol !== 'https:') return src;
-    url.searchParams.set('name', name);
-    return url.href;
+    const u = new URL(src);
+    if (u.protocol !== 'https:') return src;
+    u.searchParams.set('name', name);
+    return u.href;
   } catch {
     return src;
   }
 }
 
 function formatDuration(ms) {
-  const total = Math.round((ms || 0) / 1000);
-  const hours = Math.floor(total / 3600);
-  const minutes = Math.floor(total / 60) % 60;
-  const seconds = String(total % 60).padStart(2, '0');
-  return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${seconds}` : `${minutes}:${seconds}`;
+  const t = Math.round((ms || 0) / 1000);
+  const h = Math.floor(t / 3600);
+  const m = Math.floor(t / 60) % 60;
+  const s = String(t % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
 }
 
-function langAttr(lang) {
-  return /^[a-z]{2,3}(-[a-z0-9]{2,8})*$/i.test(lang) && !/^(und|zxx|art|q[a-z]{2})$/i.test(lang) ? lang : null;
-}
+const langAttr = (l) => (/^[a-z]{2,3}(-[a-z0-9]{2,8})*$/i.test(l) && !/^(und|zxx|art|q[a-z]{2})$/i.test(l) ? l : null);
 
-function avatar(parent, user) {
-  const cls = `tweet-card__avatar-img${user.square ? ' is-square' : ''}`;
-  if (!user.avatar) {
-    return parent.createSpan({ cls: `${cls} is-initial`, text: (Array.from(user.name || user.handle)[0] || '?').toUpperCase() });
+function avatar(parent, u) {
+  const cls = `tweet-card__avatar-img${u.square ? ' is-square' : ''}`;
+  if (!u.avatar) {
+    return parent.createSpan({ cls: `${cls} is-initial`, text: (Array.from(u.name || u.handle)[0] || '?').toUpperCase() });
   }
-  const img = image(parent, user.avatar.replace('_normal.', '_x96.'), '', cls);
-  img.addEventListener('error', () => { if (img.src !== user.avatar) img.src = user.avatar; }, { once: true });
+  const img = image(parent, u.avatar.replace('_normal.', '_x96.'), '', cls);
+  img.addEventListener('error', () => { if (img.src !== u.avatar) img.src = u.avatar; }, { once: true });
   return img;
 }
 
-function badge(parent, user) {
-  if (user.badge) icon(parent, 'badge', `tweet-card__badge tweet-card__badge--${user.badge}`, lang.T.verified);
-}
+const badge = (parent, u) => {
+  if (u.badge) icon(parent, 'badge', `tweet-card__badge tweet-card__badge--${u.badge}`, lang.T.verified);
+};
 
-function renderSegments(parent, segments, linked) {
-  for (const segment of segments) {
-    if (!segment.href) parent.appendText(segment.text);
-    else if (linked) link(parent, segment.href, 'tweet-card__entity', segment.text);
-    else parent.createSpan({ cls: 'tweet-card__entity', text: segment.text });
+function renderSegments(parent, segs, linked) {
+  for (const s of segs) {
+    if (!s.href) parent.appendText(s.text);
+    else if (linked) link(parent, s.href, 'tweet-card__entity', s.text);
+    else parent.createSpan({ cls: 'tweet-card__entity', text: s.text });
   }
-}
-
-function playVideo(cell, media) {
-  cell.empty();
-  const video = cell.createEl('video', { attr: { src: media.video, poster: media.src, playsinline: '', preload: 'auto' } });
-  if (media.kind === 'gif') {
-    video.loop = true;
-    video.muted = true;
-  } else {
-    video.controls = true;
-  }
-  video.play().catch(() => { video.controls = true; });
-}
-
-function renderMediaItem(row, media, post, interactive, opts, single) {
-  const playable = interactive && opts.playInline && media.kind !== 'photo' && media.video;
-  const cell = interactive && !playable
-    ? link(row, media.href || post.url, 'tweet-card__media-item')
-    : row.createDiv({ cls: 'tweet-card__media-item' });
-  cell.addClass(`tweet-card__media-item--${media.kind}`);
-  cell.style.flexGrow = growOf(ratioOf(media));
-  image(cell, sized(media.src, single ? 'medium' : 'small'), media.alt);
-  if (media.kind === 'photo') return;
-  cell.createSpan({ cls: 'tweet-card__media-tag', text: media.kind === 'gif' ? 'GIF' : formatDuration(media.duration) });
-  if (!playable) return;
-  const play = cell.createEl('button', { cls: 'tweet-card__play', attr: { 'aria-label': lang.T.play } });
-  icon(play, 'play');
-  cell.addEventListener('click', (event) => {
-    if (cell.querySelector('video')) return;
-    event.preventDefault();
-    playVideo(cell, media);
-  });
 }
 
 function renderMedia(parent, post, interactive, opts) {
   const items = post.media;
-  const layout = mediaLayout(items);
+  const lay = mediaLayout(items);
   const box = parent.createDiv({ cls: 'tweet-card__media' });
-  box.style.setProperty('--tc-aspect', layout.aspect.toFixed(4));
+  box.style.setProperty('--tc-aspect', lay.aspect.toFixed(4));
   if (post.sensitive && opts.blurSensitive) {
     box.addClass('is-sensitive');
     if (interactive) {
       const veil = box.createEl('button', { cls: 'tweet-card__veil', text: lang.T.sensitive });
-      veil.addEventListener('click', (event) => {
-        event.preventDefault();
+      veil.addEventListener('click', (e) => {
+        e.preventDefault();
         box.removeClass('is-sensitive');
         veil.remove();
       });
     }
   }
-  let index = 0;
-  layout.rows.forEach((size, row) => {
+  let idx = 0;
+  lay.rows.forEach((sz, r) => {
     const rowEl = box.createDiv({ cls: 'tweet-card__media-row' });
-    rowEl.style.flexGrow = growOf(layout.heights[row]);
-    for (const media of items.slice(index, index + size)) renderMediaItem(rowEl, media, post, interactive, opts, items.length === 1);
-    index += size;
+    rowEl.style.flexGrow = growOf(lay.heights[r]);
+    for (const m of items.slice(idx, idx + sz)) {
+      const play = interactive && opts.playInline && m.kind !== 'photo' && m.video;
+      const cell = interactive && !play
+        ? link(rowEl, m.href || post.url, 'tweet-card__media-item')
+        : rowEl.createDiv({ cls: 'tweet-card__media-item' });
+      cell.addClass(`tweet-card__media-item--${m.kind}`);
+      cell.style.flexGrow = growOf(ratioOf(m));
+      image(cell, sized(m.src, items.length === 1 ? 'medium' : 'small'), m.alt);
+      if (m.kind === 'photo') continue;
+      cell.createSpan({ cls: 'tweet-card__media-tag', text: m.kind === 'gif' ? 'GIF' : formatDuration(m.duration) });
+      if (!play) continue;
+      icon(cell.createEl('button', { cls: 'tweet-card__play', attr: { 'aria-label': lang.T.play } }), 'play');
+      cell.addEventListener('click', (e) => {
+        if (cell.querySelector('video')) return;
+        e.preventDefault();
+        cell.empty();
+        const v = cell.createEl('video', { attr: { src: m.video, poster: m.src, playsinline: '', preload: 'auto' } });
+        if (m.kind === 'gif') {
+          v.loop = true;
+          v.muted = true;
+        } else {
+          v.controls = true;
+        }
+        v.play().catch(() => { v.controls = true; });
+      });
+    }
+    idx += sz;
   });
 }
 
-function renderPoll(parent, card) {
-  const box = parent.createDiv({ cls: 'tweet-card__poll' });
-  const total = card.choices.reduce((sum, choice) => sum + choice.votes, 0);
-  const top = Math.max(...card.choices.map((choice) => choice.votes));
-  for (const choice of card.choices) {
-    const share = total ? Math.round((choice.votes / total) * 100) : 0;
-    const row = box.createDiv({ cls: 'tweet-card__poll-row' });
-    if (card.final && total && choice.votes === top) row.addClass('is-winner');
-    row.createDiv({ cls: 'tweet-card__poll-bar' }).style.width = `${share}%`;
-    if (choice.image) image(row, sized(choice.image, 'small'), '', 'tweet-card__poll-image');
-    row.createSpan({ cls: 'tweet-card__poll-label', text: choice.label });
-    row.createSpan({ cls: 'tweet-card__poll-share', text: `${share}%` });
-  }
-  const meta = lang.T.votes(formatNumber(total)) + (card.final ? ` \u00b7 ${lang.T.final}` : '');
-  box.createDiv({ cls: 'tweet-card__poll-meta', text: meta });
-}
-
-function renderPreview(parent, card) {
-  if (card.kind === 'poll') {
-    renderPoll(parent, card);
+function renderEmbed(parent, kind, item, fallbackUrl, linked = true) {
+  if (kind === 'preview' && item.kind === 'poll') {
+    const box = parent.createDiv({ cls: 'tweet-card__poll' });
+    const total = item.choices.reduce((a, c) => a + c.votes, 0);
+    const top = Math.max(...item.choices.map((c) => c.votes));
+    for (const c of item.choices) {
+      const share = total ? Math.round((c.votes / total) * 100) : 0;
+      const row = box.createDiv({ cls: 'tweet-card__poll-row' });
+      if (item.final && total && c.votes === top) row.addClass('is-winner');
+      row.createDiv({ cls: 'tweet-card__poll-bar' }).style.width = `${share}%`;
+      if (c.image) image(row, sized(c.image, 'small'), '', 'tweet-card__poll-image');
+      row.createSpan({ cls: 'tweet-card__poll-label', text: c.label });
+      row.createSpan({ cls: 'tweet-card__poll-share', text: `${share}%` });
+    }
+    box.createDiv({ cls: 'tweet-card__poll-meta', text: lang.T.votes(formatNumber(total)) + (item.final ? ` \u00b7 ${lang.T.final}` : '') });
     return;
   }
-  const box = link(parent, card.href, `tweet-card__preview tweet-card__preview--${card.kind}`);
-  if (card.image) {
-    const media = box.createDiv({ cls: 'tweet-card__preview-media' });
-    if (card.kind === 'large' && card.w > 0 && card.h > 0) media.style.setProperty('--tc-aspect', (card.w / card.h).toFixed(4));
-    image(media, card.image, '');
-    if (card.player) icon(media.createSpan({ cls: 'tweet-card__preview-play' }), 'play');
+  const isArt = kind === 'article';
+  const pre = isArt ? 'article' : 'preview';
+  const cls = isArt ? 'tweet-card__article' : `tweet-card__preview tweet-card__preview--${item.kind}`;
+  const href = isArt ? (item.id ? `https://x.com/i/article/${item.id}` : fallbackUrl) : item.href;
+  const box = linked ? link(parent, href, cls) : parent.createDiv({ cls });
+  if (item.image) {
+    const med = box.createDiv({ cls: `tweet-card__${pre}-media` });
+    if ((isArt || item.kind === 'large') && item.w > 0 && item.h > 0) {
+      med.style.setProperty('--tc-aspect', (item.w / item.h).toFixed(4));
+    }
+    image(med, isArt ? sized(item.image, 'medium') : item.image, '');
+    if (!isArt && item.player) icon(med.createSpan({ cls: 'tweet-card__preview-play' }), 'play');
   }
-  const body = box.createDiv({ cls: 'tweet-card__preview-body' });
-  if (card.domain) body.createDiv({ cls: 'tweet-card__preview-domain', text: card.domain });
-  if (card.title) body.createDiv({ cls: 'tweet-card__preview-title', text: card.title });
-  if (card.description) body.createDiv({ cls: 'tweet-card__preview-text', text: card.description });
+  const body = box.createDiv({ cls: `tweet-card__${pre}-body` });
+  if (isArt) body.createDiv({ cls: 'tweet-card__article-label', text: lang.T.article });
+  else if (item.domain) body.createDiv({ cls: 'tweet-card__preview-domain', text: item.domain });
+  if (item.title) body.createDiv({ cls: `tweet-card__${pre}-title`, text: item.title });
+  const desc = isArt ? item.text : item.description;
+  if (desc) body.createDiv({ cls: `tweet-card__${pre}-text`, text: desc });
 }
 
-function renderArticle(parent, article, fallbackUrl, linked = true) {
-  const box = linked
-    ? link(parent, article.id ? `https://x.com/i/article/${article.id}` : fallbackUrl, 'tweet-card__article')
-    : parent.createDiv({ cls: 'tweet-card__article' });
-  if (article.image) {
-    const media = box.createDiv({ cls: 'tweet-card__article-media' });
-    if (article.w > 0 && article.h > 0) media.style.setProperty('--tc-aspect', (article.w / article.h).toFixed(4));
-    image(media, sized(article.image, 'medium'), '');
-  }
-  const body = box.createDiv({ cls: 'tweet-card__article-body' });
-  body.createDiv({ cls: 'tweet-card__article-label', text: lang.T.article });
-  body.createDiv({ cls: 'tweet-card__article-title', text: article.title });
-  if (article.text) body.createDiv({ cls: 'tweet-card__article-text', text: article.text });
-}
-
-function renderCommunityNote(parent, note, linked) {
+function renderNote(parent, note, linked) {
   const box = parent.createDiv({ cls: 'tweet-card__community-note' });
   const title = linked && note.href
     ? link(box, note.href, 'tweet-card__community-note-title')
     : box.createDiv({ cls: 'tweet-card__community-note-title' });
   icon(title, 'people');
   title.appendText(note.title || lang.T.communityNote);
-  const text = box.createDiv({ cls: 'tweet-card__community-note-text', attr: { dir: 'auto' } });
-  renderSegments(text, note.segments, linked);
+  renderSegments(box.createDiv({ cls: 'tweet-card__community-note-text', attr: { dir: 'auto' } }), note.segments, linked);
 }
 
-function renderQuote(parent, quote, opts) {
-  if (quote.unavailable) {
+function renderAttachments(box, item, opts, interactive) {
+  if (interactive && item.media.length && opts.showMedia) renderMedia(box, item, true, opts);
+  if (interactive && item.card && opts.showPreviews) renderEmbed(box, 'preview', item.card, item.url);
+  if (item.article && opts.showPreviews) renderEmbed(box, 'article', item.article, item.url, interactive);
+  if (!interactive && item.media.length && opts.showMedia) renderMedia(box, item, false, opts);
+  if (interactive && item.quote && opts.showQuotes) renderQuote(box, item.quote, opts);
+  if (item.communityNote && opts.showNotes) renderNote(box, item.communityNote, interactive);
+}
+
+function renderQuote(parent, q, opts) {
+  if (q.unavailable) {
     parent.createDiv({ cls: 'tweet-card__quote is-unavailable', text: lang.T.quoteUnavailable });
     return;
   }
-  const box = link(parent, quote.url, 'tweet-card__quote');
-  const header = box.createDiv({ cls: 'tweet-card__quote-header' });
-  avatar(header, quote.user);
-  header.createSpan({ cls: 'tweet-card__quote-name', text: quote.user.name });
-  badge(header, quote.user);
-  header.createSpan({ cls: 'tweet-card__quote-handle', text: `@${quote.user.handle}` });
-  const segments = visibleSegments(quote.segments, { article: Boolean(quote.article && opts.showPreviews) });
-  if (segments.length) {
-    const text = box.createDiv({ cls: 'tweet-card__quote-text', attr: { dir: 'auto', lang: langAttr(quote.lang) } });
-    renderSegments(text, segments, false);
-    if (quote.note) text.appendText('\u2026');
+  const box = link(parent, q.url, 'tweet-card__quote');
+  const hd = box.createDiv({ cls: 'tweet-card__quote-header' });
+  avatar(hd, q.user);
+  hd.createSpan({ cls: 'tweet-card__quote-name', text: q.user.name });
+  badge(hd, q.user);
+  hd.createSpan({ cls: 'tweet-card__quote-handle', text: `@${q.user.handle}` });
+  const segs = visibleSegments(q.segments, { article: Boolean(q.article && opts.showPreviews) });
+  if (segs.length) {
+    const tx = box.createDiv({ cls: 'tweet-card__quote-text', attr: { dir: 'auto', lang: langAttr(q.lang) } });
+    renderSegments(tx, segs, false);
+    if (q.note) tx.appendText('\u2026');
   }
-  if (quote.article && opts.showPreviews) renderArticle(box, quote.article, quote.url, false);
-  if (quote.media.length && opts.showMedia) renderMedia(box, quote, false, opts);
-  if (quote.communityNote && opts.showNotes) renderCommunityNote(box, quote.communityNote, false);
+  renderAttachments(box, q, opts, false);
 }
 
 function renderPost(host, post, opts) {
   host.empty();
-  const { user } = post;
-  const profile = user.handle ? profileUrl(user.handle) : post.url;
+  const { user: u } = post;
+  const prof = u.handle ? profileUrl(u.handle) : post.url;
   const card = host.createEl('article', {
-    cls: 'tweet-card', attr: { 'data-tweet-id': post.id, 'aria-label': `${user.name} @${user.handle}` },
+    cls: 'tweet-card',
+    attr: { 'data-tweet-id': post.id, 'aria-label': `${u.name} @${u.handle}` },
   });
-
-  const header = card.createDiv({ cls: 'tweet-card__header' });
-  avatar(link(header, profile, 'tweet-card__avatar'), user);
-  const author = header.createDiv({ cls: 'tweet-card__author' });
-  const name = link(author, profile, 'tweet-card__name');
-  name.createSpan({ cls: 'tweet-card__name-text', text: user.name });
-  badge(name, user);
-  if (user.handle) link(author, profile, 'tweet-card__handle', `@${user.handle}`);
-  icon(link(header, post.url, 'tweet-card__logo'), 'x', '', lang.T.viewOnX);
-
+  const hd = card.createDiv({ cls: 'tweet-card__header' });
+  avatar(link(hd, prof, 'tweet-card__avatar'), u);
+  const au = hd.createDiv({ cls: 'tweet-card__author' });
+  const nm = link(au, prof, 'tweet-card__name');
+  nm.createSpan({ cls: 'tweet-card__name-text', text: u.name });
+  badge(nm, u);
+  if (u.handle) link(au, prof, 'tweet-card__handle', `@${u.handle}`);
+  icon(link(hd, post.url, 'tweet-card__logo'), 'x', '', lang.T.viewOnX);
   if (post.replyTo.length && opts.showReplyTo) {
-    const reply = card.createDiv({ cls: 'tweet-card__reply', text: `${lang.T.replyingTo} ` });
-    post.replyTo.forEach((handle, index) => {
-      if (index) reply.appendText(' ');
-      link(reply, profileUrl(handle), 'tweet-card__entity', `@${handle}`);
+    const rep = card.createDiv({ cls: 'tweet-card__reply', text: `${lang.T.replyingTo} ` });
+    post.replyTo.forEach((h, i) => {
+      if (i) rep.appendText(' ');
+      link(rep, profileUrl(h), 'tweet-card__entity', `@${h}`);
     });
   }
-
-  const segments = visibleSegments(post.segments, {
+  const segs = visibleSegments(post.segments, {
     card: Boolean(post.card && opts.showPreviews),
     article: Boolean(post.article && opts.showPreviews),
     quote: Boolean(post.quote && opts.showQuotes),
   });
-  if (segments.length || post.note) {
-    const text = card.createDiv({ cls: 'tweet-card__text', attr: { dir: 'auto', lang: langAttr(post.lang) } });
-    renderSegments(text, segments, true);
+  if (segs.length || post.note) {
+    const tx = card.createDiv({ cls: 'tweet-card__text', attr: { dir: 'auto', lang: langAttr(post.lang) } });
+    renderSegments(tx, segs, true);
     if (post.note) {
-      text.appendText('\u2026 ');
-      link(text, post.url, 'tweet-card__more', lang.T.showMore);
+      tx.appendText('\u2026 ');
+      link(tx, post.url, 'tweet-card__more', lang.T.showMore);
     }
   }
-  if (post.media.length && opts.showMedia) renderMedia(card, post, true, opts);
-  if (post.card && opts.showPreviews) renderPreview(card, post.card);
-  if (post.article && opts.showPreviews) renderArticle(card, post.article, post.url);
-  if (post.quote && opts.showQuotes) renderQuote(card, post.quote, opts);
-  if (post.communityNote && opts.showNotes) renderCommunityNote(card, post.communityNote, true);
+  renderAttachments(card, post, opts, true);
   if (post.latest) {
-    const notice = card.createDiv({ cls: 'tweet-card__notice' });
-    link(notice, statusUrl(post.latest, user.handle), 'tweet-card__entity', lang.T.newerVersion);
+    link(card.createDiv({ cls: 'tweet-card__notice' }), statusUrl(post.latest, u.handle), 'tweet-card__entity', lang.T.newerVersion);
   }
-
-  const footer = card.createDiv({ cls: 'tweet-card__footer' });
-  const time = link(footer, post.url, 'tweet-card__time');
-  time.createEl('time', { text: formatTime(post.created, opts.dateStyle === 'date') || lang.T.viewOnX, attr: { datetime: post.created || null } });
-  if (post.edited) time.appendText(` \u00b7 ${lang.T.edited}`);
+  const ft = card.createDiv({ cls: 'tweet-card__footer' });
+  const tm = link(ft, post.url, 'tweet-card__time');
+  tm.createEl('time', { text: formatTime(post.created, opts.dateStyle === 'date') || lang.T.viewOnX, attr: { datetime: post.created || null } });
+  if (post.edited) tm.appendText(` \u00b7 ${lang.T.edited}`);
   if (!opts.showMetrics) return;
-  const stats = footer.createDiv({ cls: 'tweet-card__stats' });
-  for (const [kind, value, label] of [['reply', post.replies, lang.T.replies], ['like', post.likes, lang.T.likes]]) {
-    if (value === null || value === undefined) continue;
-    const stat = link(stats, post.url, `tweet-card__stat tweet-card__stat--${kind}`);
-    stat.setAttr('aria-label', `${label} ${value}`);
-    icon(stat, kind);
-    stat.createSpan({ text: formatCount(value) });
+  const stats = ft.createDiv({ cls: 'tweet-card__stats' });
+  for (const [k, v, lbl] of [['reply', post.replies, lang.T.replies], ['like', post.likes, lang.T.likes]]) {
+    if (v == null) continue;
+    const st = link(stats, post.url, `tweet-card__stat tweet-card__stat--${k}`);
+    st.setAttr('aria-label', `${lbl} ${v}`);
+    icon(st, k);
+    st.createSpan({ text: formatCount(v) });
   }
 }
 
 function renderLoading(host) {
   host.empty();
   const card = host.createEl('article', { cls: 'tweet-card tweet-card--loading', attr: { 'aria-busy': 'true' } });
-  const header = card.createDiv({ cls: 'tweet-card__header' });
-  header.createDiv({ cls: 'tweet-card__skeleton tweet-card__skeleton--avatar' });
-  const author = header.createDiv({ cls: 'tweet-card__author' });
-  author.createDiv({ cls: 'tweet-card__skeleton tweet-card__skeleton--name' });
-  author.createDiv({ cls: 'tweet-card__skeleton tweet-card__skeleton--handle' });
-  icon(header, 'x', 'tweet-card__logo');
-  card.createDiv({ cls: 'tweet-card__skeleton tweet-card__skeleton--line' });
-  card.createDiv({ cls: 'tweet-card__skeleton tweet-card__skeleton--line is-short' });
+  const hd = card.createDiv({ cls: 'tweet-card__header' });
+  hd.createDiv({ cls: 'tweet-card__skeleton tweet-card__skeleton--avatar' });
+  const au = hd.createDiv({ cls: 'tweet-card__author' });
+  for (const cls of ['name', 'handle']) au.createDiv({ cls: `tweet-card__skeleton tweet-card__skeleton--${cls}` });
+  icon(hd, 'x', 'tweet-card__logo');
+  for (const extra of ['', ' is-short']) card.createDiv({ cls: `tweet-card__skeleton tweet-card__skeleton--line${extra}` });
 }
 
 function renderStatus(host, state, url, retry) {
@@ -2660,43 +2894,46 @@ function renderStatus(host, state, url, retry) {
   const card = host.createEl('article', { cls: `tweet-card tweet-card--status tweet-card--${state}` });
   icon(card, 'x', 'tweet-card__status-logo');
   const body = card.createDiv({ cls: 'tweet-card__status-body' });
-  body.createDiv({ cls: 'tweet-card__status-text', text: state === 'gone' ? lang.T.unavailable : state === 'offline' ? lang.T.offlineCard : lang.T.failed });
-  const actions = body.createDiv({ cls: 'tweet-card__status-actions' });
-  link(actions, url, 'tweet-card__status-link', lang.T.openOnX);
+  body.createDiv({
+    cls: 'tweet-card__status-text',
+    text: state === 'gone' ? lang.T.unavailable : state === 'offline' ? lang.T.offlineCard : lang.T.failed,
+  });
+  const act = body.createDiv({ cls: 'tweet-card__status-actions' });
+  link(act, url, 'tweet-card__status-link', lang.T.openOnX);
   if (retry) {
-    actions.createEl('button', { cls: 'tweet-card__retry', text: lang.T.retry }).addEventListener('click', (event) => {
-      event.preventDefault();
+    act.createEl('button', { cls: 'tweet-card__retry', text: lang.T.retry }).addEventListener('click', (e) => {
+      e.preventDefault();
       retry();
     });
   }
 }
 
-function shortText(key, url) {
+function shortText(_key, url) {
   let parts;
   try { parts = new URL(url).pathname.split('/').filter(Boolean); } catch { return ''; }
-  const index = parts.findIndex((part) => /^status(es)?$/i.test(part));
-  const handle = cleanHandle(index > 0 ? parts[index - 1] : '');
-  return handle && !/^(i|web)$/i.test(handle) ? `X @${handle}` : '';
+  const idx = parts.findIndex((p) => /^status(es)?$/i.test(p));
+  const h = cleanHandle(idx > 0 ? parts[idx - 1] : '');
+  return h && !/^(i|web)$/i.test(h) ? `X @${h}` : '';
 }
 
 const provider = {
   id: 'x',
   minWidth: 280,
-  match: (url) => postIdOf(url),
-  valid: (data) => data?.v === SCHEMA,
+  match: postIdOf,
+  valid: (d) => d?.v === SCHEMA,
   async fetch(ref) {
-    const result = await fetchPost(ref.key);
-    return result.state === 'ok' ? { state: 'ok', data: result.post, partial: result.partial } : result;
+    const r = await fetchPost(ref.key);
+    return r.state === 'ok' ? { state: 'ok', data: r.post, partial: r.partial } : r;
   },
-  render: (host, data, settings) => renderPost(host, data, settings),
-  renderLoading: (host) => renderLoading(host),
-  renderStatus: (host, state, ref, retry) => renderStatus(host, state, ref.url, retry),
+  render: renderPost,
+  renderLoading,
+  renderStatus: (host, st, ref, retry) => renderStatus(host, st, ref.url, retry),
   shortText,
 };
 
 module.exports = {
-  provider, SCHEMA, X_FETCH_BUDGET_MS, syndicationToken, fetchPost, emptyPost, visibleSegments, prunePost, compositions,
-  mediaLayout, formatDuration, langAttr, renderPost,
+  provider, SCHEMA, X_FETCH_BUDGET_MS, syndicationToken, fetchPost, emptyPost,
+  visibleSegments, prunePost, compositions, mediaLayout, formatDuration, langAttr, renderPost,
 };
 
 },
@@ -2704,96 +2941,83 @@ module.exports = {
 'use strict';
 
 const POST_URL = /^https?:\/\/(?:(?:www|mobile|m)\.)?(?:x|twitter|fxtwitter|vxtwitter|fixupx|fixvx)\.com\/(?:#!\/)?(?:i\/web|i|\w{1,20})\/status(?:es)?\/(\d{1,20})(?:[/?#]\S*)?$/i;
-
 const LINE_PREFIX = String.raw`(\s*(?:>\s*)*(?:(?:[-*+]|\d{1,9}[.)])\s+(?:\[.\]\s+)?)?)`;
 const PREFIX_RE = new RegExp(`^${LINE_PREFIX}`);
 const LINK_LINE = new RegExp(String.raw`^${LINE_PREFIX}(<?)(https?:\/\/[^\s<>]+)(>?)\s*$`);
-const CARD_HINT = /\/status|card/i;
+const MATCH_CACHE = new Map();
 
-function postIdOf(url) {
-  const match = POST_URL.exec(String(url).trim());
-  return match ? match[1] : null;
-}
+const postIdOf = (url) => POST_URL.exec(String(url).trim())?.[1] || null;
 
 function splitWidth(label) {
   const match = /\|(\d{2,4})$/.exec(label);
   if (!match) return { name: label, width: null };
   let slashes = 0;
   for (let i = match.index - 1; i >= 0 && label[i] === '\\'; i -= 1) slashes += 1;
-  if (slashes % 2 === 1) return { name: label, width: null };
+  if (slashes % 2) return { name: label, width: null };
   return { name: label.slice(0, match.index), width: Number(match[1]) };
 }
 
-function parseNamedAt(text, pos) {
-  if (text[pos] !== '[') return null;
+function parseNamedAt(str, pos) {
+  if (str[pos] !== '[') return null;
   let i = pos + 1;
-  let bracketDepth = 1;
-  while (i < text.length && bracketDepth > 0) {
-    const ch = text[i];
+  let depth = 1;
+  while (i < str.length && depth > 0) {
+    const ch = str[i];
     if (ch === '\\') {
       i += 2;
       continue;
     }
     if (ch === '\n' || ch === '\r') return null;
-    if (ch === '[') bracketDepth += 1;
-    else if (ch === ']') bracketDepth -= 1;
+    if (ch === '[') depth += 1;
+    else if (ch === ']') depth -= 1;
     i += 1;
   }
-  if (bracketDepth !== 0 || text[i] !== '(') return null;
-  const label = text.slice(pos + 1, i - 1);
+  if (depth || str[i] !== '(') return null;
+  const label = str.slice(pos + 1, i - 1);
   i += 1;
-
   let url = '';
-  if (text[i] === '<') {
-    i += 1;
-    const urlStart = i;
-    while (i < text.length && text[i] !== '>' && !/[\s<]/.test(text[i])) i += 1;
-    if (text[i] !== '>') return null;
-    url = text.slice(urlStart, i);
-    i += 1;
+  if (str[i] === '<') {
+    const start = ++i;
+    while (i < str.length && str[i] !== '>' && !/[\s<]/.test(str[i])) i += 1;
+    if (str[i] !== '>') return null;
+    url = str.slice(start, i++);
   } else {
-    const urlStart = i;
-    let parenDepth = 0;
-    while (i < text.length) {
-      const ch = text[i];
-      if (ch === '\\' && i + 1 < text.length) {
+    const start = i;
+    let parens = 0;
+    while (i < str.length) {
+      const ch = str[i];
+      if (ch === '\\' && i + 1 < str.length) {
         i += 2;
         continue;
       }
       if (/[\s<>]/.test(ch)) break;
-      if (ch === '(') parenDepth += 1;
-      else if (ch === ')') {
-        if (parenDepth === 0) break;
-        parenDepth -= 1;
+      if (ch === '(') {
+        parens += 1;
+      } else if (ch === ')') {
+        if (!parens) break;
+        parens -= 1;
       }
       i += 1;
     }
-    if (parenDepth !== 0) return null;
-    url = text.slice(urlStart, i);
+    if (parens) return null;
+    url = str.slice(start, i);
   }
   if (!/^https?:\/\/\S+$/i.test(url)) return null;
-
   let title = null;
   const spaceStart = i;
-  while (i < text.length && (text[i] === ' ' || text[i] === '\t')) i += 1;
-  if (text[i] === '"' || text[i] === "'") {
+  while (i < str.length && (str[i] === ' ' || str[i] === '\t')) i += 1;
+  if (str[i] === '"' || str[i] === "'") {
     if (i === spaceStart) return null;
-    const quote = text[i];
-    i += 1;
-    const titleStart = i;
-    while (i < text.length && text[i] !== quote && text[i] !== '\n' && text[i] !== '\r') {
-      if (text[i] === '\\' && i + 1 < text.length) { i += 2; continue; }
-      i += 1;
+    const quote = str[i++];
+    const start = i;
+    while (i < str.length && str[i] !== quote && str[i] !== '\n' && str[i] !== '\r') {
+      i += str[i] === '\\' && i + 1 < str.length ? 2 : 1;
     }
-    if (text[i] !== quote) return null;
-    title = text.slice(titleStart, i);
-    i += 1;
-    while (i < text.length && (text[i] === ' ' || text[i] === '\t')) i += 1;
+    if (str[i] !== quote) return null;
+    title = str.slice(start, i++);
+    while (i < str.length && (str[i] === ' ' || str[i] === '\t')) i += 1;
   }
-
-  if (text[i] !== ')') return null;
-  i += 1;
-  if (text.slice(i).trim()) return null;
+  if (str[i] !== ')' || str.slice(++i).trim()) return null;
   return { end: i, label, url, title };
 }
 
@@ -2802,61 +3026,70 @@ function parseLinkLine(text) {
   if (bare) {
     if ((bare[2] === '<') !== (bare[4] === '>')) return null;
     const start = bare[1].length;
-    return { url: bare[3], start, end: start + bare[2].length + bare[3].length + bare[4].length, bare: true, label: null, name: null, width: null, title: null, id: postIdOf(bare[3]) };
+    return {
+      url: bare[3],
+      start,
+      end: start + bare[2].length + bare[3].length + bare[4].length,
+      bare: true,
+      label: null,
+      name: null,
+      width: null,
+      title: null,
+      id: postIdOf(bare[3]),
+    };
   }
   const prefix = PREFIX_RE.exec(text);
-  if (!prefix) return null;
-  const start = prefix[1].length;
-  const named = parseNamedAt(text, start);
+  const start = prefix?.[1].length;
+  const named = prefix && parseNamedAt(text, start);
   if (!named) return null;
-  return { url: named.url, start, end: named.end, bare: false, label: named.label, ...splitWidth(named.label), title: named.title, id: postIdOf(named.url) };
+  return {
+    url: named.url,
+    start,
+    end: named.end,
+    bare: false,
+    label: named.label,
+    ...splitWidth(named.label),
+    title: named.title,
+    id: postIdOf(named.url),
+  };
 }
 
-function sectionDigest(text) {
+function sectionDigest(str) {
   let h1 = 0x811c9dc5;
   let h2 = 0x9e3779b1;
-  for (let i = 0; i < text.length; i += 1) {
-    const code = text.charCodeAt(i);
+  for (let i = 0; i < str.length; i += 1) {
+    const code = str.charCodeAt(i);
     h1 = Math.imul(h1 ^ code, 0x01000193) >>> 0;
     h2 = Math.imul(h2 ^ (code + i), 0x85ebca6b) >>> 0;
   }
-  return `${text.length}:${h1.toString(36)}:${h2.toString(36)}`;
+  return `${str.length}:${h1.toString(36)}:${h2.toString(36)}`;
 }
 
-function isCard(link, named) {
-  if (!link || link.title === 'nocard') return false;
-  return link.title === 'card' || Boolean(link.id && (link.bare || named));
-}
-
-const MATCH_CACHE = new Map();
-const MATCH_CACHE_LIMIT = 512;
+const isCard = (link, named) => Boolean(
+  link && link.title !== 'nocard' && (link.title === 'card' || (link.id && (link.bare || named))),
+);
 
 function matchLinkLine(text, named) {
   if (typeof text !== 'string' || text.length < 12) return null;
-  if (text.indexOf('http') === -1 && (text.indexOf('://') === -1 || !/https?:\/\//i.test(text))) return null;
-  if (!CARD_HINT.test(text)) return null;
-  const cacheKey = text.length <= 512 ? `${named ? 1 : 0}\0${text}` : '';
-  if (cacheKey) {
-    const cached = MATCH_CACHE.get(cacheKey);
+  if (text.indexOf('http') === -1 && !/https?:\/\//i.test(text)) return null;
+  if (!/\/status|card/i.test(text)) return null;
+  const key = text.length <= 512 ? `${named ? 1 : 0}\0${text}` : '';
+  if (key) {
+    const cached = MATCH_CACHE.get(key);
     if (cached !== undefined) return cached ? { ...cached } : null;
   }
   const link = parseLinkLine(text);
   const hit = isCard(link, named) ? link : null;
-  if (cacheKey) {
-    if (MATCH_CACHE.size >= MATCH_CACHE_LIMIT) MATCH_CACHE.delete(MATCH_CACHE.keys().next().value);
-    MATCH_CACHE.set(cacheKey, hit || false);
+  if (key) {
+    if (MATCH_CACHE.size >= 512) MATCH_CACHE.delete(MATCH_CACHE.keys().next().value);
+    MATCH_CACHE.set(key, hit || false);
   }
   return hit ? { ...hit } : null;
 }
 
-function escapeLabel(text) {
-  return String(text).replace(/[\\[\]`*|]/g, (char) => `\\${char}`);
-}
+const escapeLabel = (str) => String(str).replace(/[\\[\]`*|]/g, '\\$&');
 
-function linkMarkdown(label, url, title) {
-  const target = /[\s()<>]/.test(url) ? `<${url}>` : url;
-  return `[${label}](${target}${title ? ` "${title}"` : ''})`;
-}
+const linkMarkdown = (label, url, title) => `[${label}](${/[\s()<>]/.test(url) ? `<${url}>` : url}${title ? ` "${title}"` : ''})`;
 
 function switchLink(text, on, named, short) {
   const link = parseLinkLine(text);
@@ -2870,27 +3103,56 @@ function resizeLink(text, width, short) {
   const link = parseLinkLine(text);
   if (!link) return null;
   const size = width ? `|${width}` : '';
-  if (link.bare) return { from: link.start, to: link.end, insert: linkMarkdown(`${escapeLabel(short(link.url))}${size}`, link.url, 'card'), url: link.url };
-  return { from: link.start + 1, to: link.start + 1 + link.label.length, insert: `${link.name}${size}`, url: link.url };
+  if (link.bare) {
+    return {
+      from: link.start,
+      to: link.end,
+      insert: linkMarkdown(`${escapeLabel(short(link.url))}${size}`, link.url, 'card'),
+      url: link.url,
+    };
+  }
+  return {
+    from: link.start + 1,
+    to: link.start + 1 + link.label.length,
+    insert: `${link.name}${size}`,
+    url: link.url,
+  };
 }
 
 function sameUrl(a, b) {
-  try { return new URL(a).href === new URL(b).href; } catch { return a === b; }
+  try {
+    return new URL(a).href === new URL(b).href;
+  } catch {
+    return a === b;
+  }
 }
 
 function safeUrl(value, hosts) {
   try {
-    const url = new URL(value);
-    if (hosts ? url.protocol !== 'https:' || !hosts.includes(url.hostname) : !/^https?:$/.test(url.protocol)) return null;
-    return url.href;
+    const parsed = new URL(value);
+    const ok = hosts
+      ? parsed.protocol === 'https:' && hosts.includes(parsed.hostname)
+      : /^https?:$/.test(parsed.protocol);
+    return ok ? parsed.href : null;
   } catch {
     return null;
   }
 }
 
 module.exports = {
-  LINE_PREFIX, postIdOf, splitWidth, parseLinkLine, isCard, matchLinkLine, escapeLabel, linkMarkdown, switchLink, resizeLink,
-  sameUrl, safeUrl, sectionDigest,
+  LINE_PREFIX,
+  postIdOf,
+  splitWidth,
+  parseLinkLine,
+  isCard,
+  matchLinkLine,
+  escapeLabel,
+  linkMarkdown,
+  switchLink,
+  resizeLink,
+  sameUrl,
+  safeUrl,
+  sectionDigest,
 };
 
 },
@@ -2902,30 +3164,33 @@ const { LINE_PREFIX, escapeLabel, linkMarkdown } = __orbitUse("tweet-card/src/li
 const { shortText } = __orbitUse("tweet-card/src/registry.js");
 const { refusalOf } = __orbitUse("tweet-card/src/menu.js");
 
-const URL_ONLY = /^https?:\/\/[^\s<>]+$/i;
-const PREFIX_ONLY = new RegExp(String.raw`^${LINE_PREFIX}$`);
+const PREFIX_ONLY = new RegExp(`^${LINE_PREFIX}$`);
 const AROUND = /codeblock|inline-code|math|comment|frontmatter/i;
-const INSIDE = /link|url/i;
-const QUOTE_PREFIX = /^((?: {0,3}> ?)*)/;
-const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/;
-const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
-const MATH_OPEN = /^ {0,3}\$\$/;
-
-function quoteParts(line) {
-  const prefix = QUOTE_PREFIX.exec(String(line || ''))?.[1] || '';
-  return { depth: (prefix.match(/>/g) || []).length, rest: String(line || '').slice(prefix.length) };
-}
 
 function insideSyntax(state, pos) {
   const tree = syntaxTree(state);
-  const hits = (node, pattern) => {
-    for (; node; node = node.parent) if (pattern.test(node.type.name)) return true;
+  const hit = (node, pattern) => {
+    for (let cur = node; cur; cur = cur.parent) {
+      if (pattern.test(cur.type.name)) return true;
+    }
     return false;
   };
-  return hits(tree.resolveInner(pos, -1), AROUND) || hits(tree.resolveInner(pos, 1), AROUND) || hits(tree.resolveInner(pos, 0), INSIDE);
+  return (
+    hit(tree.resolveInner(pos, -1), AROUND)
+    || hit(tree.resolveInner(pos, 1), AROUND)
+    || hit(tree.resolveInner(pos, 0), /link|url/i)
+  );
 }
 
 function insideBlock(editor, lineNo) {
+  const {
+    fenceOpener,
+    fenceCloses,
+    fenceLeft,
+    opensMathBlock,
+    closesMathBlock,
+    unquoteFenceLine,
+  } = __orbitUse("orbit-core/markdown/fences.js");
   let open = null;
   for (let i = 0; i < lineNo; i += 1) {
     const text = editor.getLine(i);
@@ -2936,28 +3201,22 @@ function insideBlock(editor, lineNo) {
       i = end;
       continue;
     }
-    const { depth, rest } = quoteParts(text);
-    if (open && depth < open.depth) open = null;
     if (open) {
-      if (open.char === '$') {
-        if (depth === open.depth && /^\s*\$\$\s*$/.test(rest)) open = null;
-        continue;
+      if (open.math) {
+        const { depth, rest } = unquoteFenceLine(text);
+        if (depth < open.depth || (depth === open.depth && closesMathBlock(rest))) open = null;
+      } else if (fenceLeft(open, text) || fenceCloses(open, text)) {
+        open = null;
       }
-      const close = FENCE_CLOSE.exec(rest)?.[1];
-      if (close && depth === open.depth && close[0] === open.char && close.length >= open.length) open = null;
       continue;
     }
-    const fence = FENCE_OPEN.exec(rest);
+    const fence = fenceOpener(text);
     if (fence) {
-      const char = fence[1][0];
-      if (char === '`' && fence[2].includes('`')) continue;
-      open = { char, length: fence[1].length, depth };
+      open = fence;
       continue;
     }
-    if (MATH_OPEN.test(rest)) {
-      const trimmed = rest.trim();
-      if (!(trimmed.length > 2 && trimmed.endsWith('$$'))) open = { char: '$', length: 2, depth };
-    }
+    const { depth, rest } = unquoteFenceLine(text);
+    if (opensMathBlock(rest)) open = { math: true, depth };
   }
   return Boolean(open);
 }
@@ -2965,21 +3224,221 @@ function insideBlock(editor, lineNo) {
 function pasteLink(plugin, evt, editor, info) {
   if (evt.defaultPrevented || !plugin.settings.pasteLinks || plugin.skips(info?.file?.path)) return false;
   const url = evt.clipboardData?.getData('text/plain')?.trim() || '';
-  if (!URL_ONLY.test(url)) return false;
-  try { new URL(url); } catch { return false; }
-  if (editor.listSelections().length !== 1 || editor.somethingSelected()) return false;
-  if (refusalOf(plugin, info?.file?.path)) return false;
-  const cursor = editor.getCursor();
+  if (!/^https?:\/\/[^\s<>]+$/i.test(url)) return false;
+  try {
+    new URL(url);
+  } catch {
+    return false;
+  }
+  if (editor.listSelections().length !== 1 || editor.somethingSelected() || refusalOf(plugin, info?.file?.path)) {
+    return false;
+  }
+  const cur = editor.getCursor();
   const state = editor.cm?.state;
-  if (!state || insideBlock(editor, cursor.line) || insideSyntax(state, editor.posToOffset(cursor))) return false;
-  const line = editor.getLine(cursor.line);
-  const alone = PREFIX_ONLY.test(line.slice(0, cursor.ch)) && !line.slice(cursor.ch).trim();
+  if (!state || insideBlock(editor, cur.line) || insideSyntax(state, editor.posToOffset(cur))) return false;
+  const line = editor.getLine(cur.line);
+  const title = PREFIX_ONLY.test(line.slice(0, cur.ch)) && !line.slice(cur.ch).trim() ? 'card' : '';
   evt.preventDefault();
-  editor.replaceSelection(linkMarkdown(escapeLabel(shortText(url)), url, alone ? 'card' : ''));
+  editor.replaceSelection(linkMarkdown(escapeLabel(shortText(url)), url, title));
   return true;
 }
 
 module.exports = { pasteLink, insideBlock };
+
+},
+"orbit-core/markdown/fences.js": (module, exports) => {
+"use strict";
+
+function parseFenceOpen(line) {
+  const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(String(line || ""));
+  if (!m) return null;
+  const char = m[1][0];
+  const info = m[2] || "";
+  if (char === "`" && info.includes("`")) return null;
+  return { char, length: m[1].length, info };
+}
+
+function isFenceClose(line, open) {
+  if (!open) return false;
+  const m = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(String(line || ""));
+  return Boolean(m && m[1][0] === open.char && m[1].length >= open.length);
+}
+
+function isMathFenceLine(line) {
+  return /^ {0,3}\$\$/.test(String(line || ""));
+}
+
+const UNESCAPED_MATH_DELIMITER = /(?:^|[^\\])\$\$/;
+const OBSIDIAN_COMMENT_SCAN_MAX_CHARS = 4096;
+
+function closesMathBlock(line) {
+  return UNESCAPED_MATH_DELIMITER.test(String(line ?? ""));
+}
+
+function opensMathBlock(line) {
+  const text = String(line ?? "");
+  const opener = /^ {0,3}\$\$/.exec(text);
+  return Boolean(opener) && !closesMathBlock(text.slice(opener[0].length));
+}
+
+function codeSpanEnd(text, start) {
+  let open = start;
+  while (open < text.length && text[open] === "`") open++;
+  const run = open - start;
+  for (let at = text.indexOf("`", open); at >= 0; at = text.indexOf("`", at)) {
+    let close = at;
+    while (close < text.length && text[close] === "`") close++;
+    if (close - at === run) return close;
+    at = close;
+  }
+  return open;
+}
+
+function obsidianCommentMarks(line) {
+  const text = String(line ?? "");
+  const first = text.indexOf("%%");
+  if (first < 0) return 0;
+  const skipsCode = text.includes("`") && text.length <= OBSIDIAN_COMMENT_SCAN_MAX_CHARS;
+  let count = 0;
+  for (let at = skipsCode ? 0 : first; at < text.length;) {
+    if (skipsCode && text[at] === "`") { at = codeSpanEnd(text, at); continue; }
+    if (text[at] === "%" && text[at + 1] === "%") { count++; at += 2; continue; }
+    at++;
+  }
+  return count;
+}
+
+function startsObsidianComment(line) {
+  return /^\s*%%/.test(String(line ?? ""));
+}
+
+function scanLineProtection(lines) {
+  const flags = Array.from({ length: lines.length }, () => ({
+    protected: false,
+    inFence: false,
+    inMath: false,
+    inComment: false,
+    isFenceEdge: false,
+  }));
+
+  let fence = null;
+  let inMath = false;
+  let inComment = false;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = String(lines[i] ?? "");
+    const f = flags[i];
+
+    if (fence) {
+      f.protected = true;
+      f.inFence = true;
+      if (isFenceClose(line, fence)) {
+        f.isFenceEdge = true;
+        fence = null;
+      }
+      continue;
+    }
+
+    if (inMath) {
+      f.protected = true;
+      f.inMath = true;
+      if (closesMathBlock(line)) {
+        f.isFenceEdge = true;
+        inMath = false;
+      }
+      continue;
+    }
+
+    if (inComment) {
+      f.protected = true;
+      f.inComment = true;
+      if (line.includes("-->")) inComment = false;
+      continue;
+    }
+
+    const opened = parseFenceOpen(line);
+    if (opened) {
+      f.protected = true;
+      f.inFence = true;
+      f.isFenceEdge = true;
+      fence = opened;
+      continue;
+    }
+
+    if (isMathFenceLine(line)) {
+      f.protected = true;
+      f.inMath = true;
+      f.isFenceEdge = true;
+      if (opensMathBlock(line)) inMath = true;
+      continue;
+    }
+
+    if (/^\s*<!--/.test(line)) {
+      f.protected = true;
+      f.inComment = true;
+      if (!line.includes("-->")) inComment = true;
+    }
+  }
+
+  return flags;
+}
+
+const QUOTE_PREFIX = /^(?:[ \t]{0,3}>[ \t]?)*/;
+const FENCE_MARKER = /^([ \t]*)(`{3,}|~{3,})(.*)$/;
+
+function unquoteFenceLine(line) {
+  const prefix = QUOTE_PREFIX.exec(String(line || ""))[0];
+  return { depth: (prefix.match(/>/g) || []).length, rest: String(line || "").slice(prefix.length) };
+}
+
+function fenceOpener(line) {
+  const { depth, rest } = unquoteFenceLine(line), match = FENCE_MARKER.exec(rest);
+  if (!match || (match[2][0] === "`" && match[3].includes("`"))) return null;
+  return { depth, indent: match[1].length, marker: match[2], info: match[3].trim() };
+}
+
+function fenceCloses(open, line) {
+  const { depth, rest } = unquoteFenceLine(line), match = FENCE_MARKER.exec(rest);
+  return depth === open.depth && Boolean(match) && match[2][0] === open.marker[0] && match[2].length >= open.marker.length && !match[3].trim();
+}
+
+const fenceLeft = (open, line) => unquoteFenceLine(line).depth < open.depth;
+
+function fencedBlocks(text) {
+  const lines = String(text ?? "").replace(/^\uFEFF/, "").split(/\r?\n/), blocks = [];
+  for (let index = 0; index < lines.length; index++) {
+    const open = fenceOpener(lines[index]);
+    if (!open) continue;
+    const body = [];
+    let end = index + 1;
+    for (; end < lines.length; end++) {
+      if (fenceLeft(open, lines[end])) { end--; break; }
+      if (fenceCloses(open, lines[end])) break;
+      const rest = unquoteFenceLine(lines[end]).rest, indent = /^[ \t]*/.exec(rest)[0].length;
+      body.push(rest.slice(Math.min(indent, open.indent)));
+    }
+    end = Math.min(end, lines.length - 1);
+    blocks.push({ line: index, end, info: open.info, body: body.join("\n") });
+    index = end;
+  }
+  return blocks;
+}
+
+module.exports = {
+  OBSIDIAN_COMMENT_SCAN_MAX_CHARS,
+  parseFenceOpen,
+  isFenceClose,
+  isMathFenceLine,
+  opensMathBlock,
+  closesMathBlock,
+  obsidianCommentMarks,
+  startsObsidianComment,
+  scanLineProtection,
+  fenceOpener,
+  fenceCloses,
+  fenceLeft,
+  fencedBlocks,
+};
 
 },
 "tweet-card/src/reading-view.js": (module, exports) => {
@@ -2990,42 +3449,26 @@ const { postIdOf, parseLinkLine, isCard, sameUrl, sectionDigest } = __orbitUse("
 const { resolve } = __orbitUse("tweet-card/src/registry.js");
 
 const LINE_EXTRAS = '.list-bullet, .list-collapse-indicator, .collapse-indicator, .task-list-item-checkbox';
+let lastNote = { text: null, lines: [], digest: '' };
 
-function lineEdge(node, step) {
-  const advance = (current) => (step === 'nextSibling' ? current.nextSibling : current.previousSibling);
-  for (let current = advance(node); current; current = advance(current)) {
-    if (current.nodeType === Node.TEXT_NODE) {
-      if (current.textContent.trim()) return null;
-    } else if (current.nodeType === Node.ELEMENT_NODE) {
-      if (['BR', 'UL', 'OL'].includes(current.tagName)) return current;
-      if (!current.matches(LINE_EXTRAS)) return null;
+function lineEdge(node, next) {
+  for (let cur = next ? node.nextSibling : node.previousSibling; cur; cur = next ? cur.nextSibling : cur.previousSibling) {
+    if (cur.nodeType === Node.TEXT_NODE) {
+      if (cur.textContent.trim()) return null;
+    } else if (cur.nodeType === Node.ELEMENT_NODE) {
+      if (cur.tagName === 'BR' || cur.tagName === 'UL' || cur.tagName === 'OL') return cur;
+      if (!cur.matches(LINE_EXTRAS)) return null;
     }
   }
   return node;
 }
 
-let lastNote = { text: null, lines: [], digest: '' };
-
 function noteSource(text) {
   if (lastNote.text !== text) {
-    const normalized = text.replace(/\r\n?/g, '\n');
-    lastNote = { text, lines: normalized.split('\n'), digest: sectionDigest(normalized) };
+    const norm = text.replace(/\r\n?/g, '\n');
+    lastNote = { text, lines: norm.split('\n'), digest: sectionDigest(norm) };
   }
   return lastNote;
-}
-
-function extractSection(ctx, el, namedLinks) {
-  const info = typeof ctx?.getSectionInfo === 'function' ? ctx.getSectionInfo(el) : null;
-  if (!info || typeof info.text !== 'string') return { meta: null, links: [] };
-  const { lines, digest } = noteSource(info.text);
-  const start = Number.isFinite(info.lineStart) ? Math.max(0, info.lineStart) : 0;
-  const end = Math.min(lines.length - 1, Number.isFinite(info.lineEnd) ? info.lineEnd : lines.length - 1);
-  const links = [];
-  for (let i = start; i <= end; i += 1) {
-    const link = parseLinkLine(lines[i]);
-    if (link && isCard(link, namedLinks)) links.push(link);
-  }
-  return { meta: { lineStart: start, lineEnd: end, digest }, links };
 }
 
 function renderLinks(plugin, el, ctx) {
@@ -3036,37 +3479,46 @@ function renderLinks(plugin, el, ctx) {
   if (!plugin.settings.readingView || plugin.skips(ctx?.sourcePath)) return;
   const anchors = el.querySelectorAll('a.external-link');
   if (!anchors.length) return;
-  const { meta, links: rawLinks } = extractSection(ctx, el, plugin.settings.namedLinks);
+  const info = typeof ctx?.getSectionInfo === 'function' ? ctx.getSectionInfo(el) : null;
+  let meta = null;
+  const rawLinks = [];
+  if (info && typeof info.text === 'string') {
+    const { lines, digest } = noteSource(info.text);
+    const start = Number.isFinite(info.lineStart) ? Math.max(0, info.lineStart) : 0;
+    const end = Math.min(lines.length - 1, Number.isFinite(info.lineEnd) ? info.lineEnd : lines.length - 1);
+    for (let i = start; i <= end; i += 1) {
+      const link = parseLinkLine(lines[i]);
+      if (link && isCard(link, plugin.settings.namedLinks)) rawLinks.push(link);
+    }
+    meta = { lineStart: start, lineEnd: end, digest };
+  }
   const where = { sourcePath: ctx?.sourcePath || '', ...(meta ? { section: meta } : {}) };
   const hosts = [];
-
   for (const anchor of anchors) {
     const href = anchor.getAttribute('href') || '';
     const title = anchor.getAttribute('title') || anchor.getAttribute('aria-label') || '';
     if (title === 'nocard') continue;
-    let ref;
-    if (title === 'card') ref = resolve(href, true);
-    else {
+    let ref = null;
+    if (title === 'card') {
+      ref = resolve(href, true);
+    } else {
       const id = postIdOf(href);
-      if (!id || (postIdOf(anchor.textContent) !== id && !plugin.settings.namedLinks)) continue;
-      ref = resolve(href, false);
+      if (id && (postIdOf(anchor.textContent) === id || plugin.settings.namedLinks)) {
+        ref = resolve(href, false);
+      }
     }
-    if (!ref) continue;
-    const parent = anchor.parentElement;
-    if (!parent || !['P', 'LI'].includes(parent.tagName)) continue;
-    const before = lineEdge(anchor, 'previousSibling');
-    const after = lineEdge(anchor, 'nextSibling');
-    if (!before || !after) continue;
-
-    const rawIndex = rawLinks.findIndex((link) => sameUrl(link.url, href) || sameUrl(link.url, ref.url));
-    const width = rawIndex >= 0 ? rawLinks.splice(rawIndex, 1)[0].width : null;
+    const parent = ref && anchor.parentElement;
+    if (!parent || (parent.tagName !== 'P' && parent.tagName !== 'LI') || !lineEdge(anchor, false)) continue;
+    const after = lineEdge(anchor, true);
+    if (!after) continue;
+    const idx = rawLinks.findIndex((link) => sameUrl(link.url, href) || sameUrl(link.url, ref.url));
+    const width = idx >= 0 ? rawLinks.splice(idx, 1)[0].width : null;
     const host = createDiv({ cls: 'tweet-card-host' });
     anchor.replaceWith(host);
     if (after.tagName === 'BR') after.remove();
     hosts.push(host);
     plugin.mount(host, ref, null, where, width);
   }
-
   if (hosts.length && typeof ctx?.addChild === 'function' && typeof MarkdownRenderChild === 'function') {
     const child = new MarkdownRenderChild(el);
     child.onunload = () => {
@@ -3094,34 +3546,25 @@ const { setCardWidth } = __orbitUse("tweet-card/src/render.js");
 const refreshCards = StateEffect.define();
 const CODE_NODE = /codeblock|inline-code|math|comment|frontmatter/i;
 const DOC_CACHE = new WeakMap();
-const LINE_CACHE_MAX_LINES = 200000;
 
-function mayMatchCardLine(lineText) {
-  const len = lineText.length;
-  if (len < 12 || lineText.indexOf('://') === -1) return false;
-  for (let i = 0; i < len; i += 1) {
-    const c = lineText.charCodeAt(i);
-    if (c === 32 || c === 9) continue;
-    if (c < 0x80) {
-      return (
-        c === 104 || c === 72 || c === 91 || c === 60 ||
-        c === 62 || c === 45 || c === 42 || c === 43 ||
-        (c >= 48 && c <= 57) || (c >= 11 && c <= 13)
-      );
-    }
+function mayMatch(str) {
+  if (str.length < 12 || str.indexOf('://') === -1) return false;
+  for (let i = 0; i < str.length; i += 1) {
+    const c = str.charCodeAt(i);
     if (
-      c === 0x00a0 || c === 0x1680 || (c >= 0x2000 && c <= 0x200a) ||
-      c === 0x2028 || c === 0x2029 || c === 0x202f || c === 0x205f ||
-      c === 0x3000 || c === 0xfeff
-    ) {
-      continue;
-    }
-    return false;
+      c === 32 || c === 9 || (c >= 0x2000 && c <= 0x200a)
+      || c === 0xa0 || c === 0x1680 || c === 0x2028 || c === 0x2029
+      || c === 0x202f || c === 0x205f || c === 0x3000 || c === 0xfeff
+    ) continue;
+    return c < 0x80 && (
+      c === 104 || c === 72 || c === 91 || c === 60 || c === 62
+      || c === 45 || c === 42 || c === 43 || (c >= 48 && c <= 57) || (c >= 11 && c <= 13)
+    );
   }
   return false;
 }
 
-function docModeCache(doc, named) {
+function docCache(doc, named) {
   if (!doc || typeof doc !== 'object') return null;
   let pair = DOC_CACHE.get(doc);
   if (!pair) {
@@ -3129,13 +3572,13 @@ function docModeCache(doc, named) {
     DOC_CACHE.set(doc, pair);
   }
   const slot = named ? 1 : 0;
-  let cache = pair[slot];
-  if (!cache) {
-    const count = doc.lines;
-    cache = Number.isInteger(count) && count > 0 && count <= LINE_CACHE_MAX_LINES ? { state: new Int8Array(count + 1), cards: new Map() } : { state: null, cards: null };
-    pair[slot] = cache;
+  if (!pair[slot]) {
+    const lines = doc.lines;
+    pair[slot] = Number.isInteger(lines) && lines > 0 && lines <= 2e5
+      ? { state: new Int8Array(lines + 1), cards: new Map() }
+      : { state: null, cards: null };
   }
-  return cache;
+  return pair[slot];
 }
 
 function insideCode(tree, pos) {
@@ -3168,8 +3611,13 @@ class CardWidget extends WidgetType {
   }
 
   measure(view, host) {
-    const key = this.key, store = this.plugin.store;
-    view.requestMeasure({ key: host, read: () => (host.isConnected ? host.offsetHeight : 0), write: (height) => store.recordHeight(key, height) });
+    const key = this.key;
+    const store = this.plugin.store;
+    view.requestMeasure({
+      key: host,
+      read: () => (host.isConnected ? host.offsetHeight : 0),
+      write: (height) => store.recordHeight(key, height),
+    });
   }
 
   toDOM(view) {
@@ -3191,14 +3639,14 @@ class CardWidget extends WidgetType {
 }
 
 function editingKey(state, lines) {
-  const n = lines.length;
-  if (n === 0) return '';
+  if (!lines.length) return '';
   const ranges = state.selection.ranges;
-  const r0 = ranges.length === 1 ? ranges[0] : null;
+  const single = ranges.length === 1 ? ranges[0] : null;
   let key = '';
-  for (let i = 0; i < n; i += 1) {
-    const line = lines[i], from = line[0], to = line[1];
-    const hit = r0 ? (r0.from <= to && r0.to >= from) : ranges.some((r) => r.from <= to && r.to >= from);
+  for (const [from, to] of lines) {
+    const hit = single
+      ? single.from <= to && single.to >= from
+      : ranges.some((r) => r.from <= to && r.to >= from);
     if (hit) key += `${from},`;
   }
   return key;
@@ -3206,113 +3654,117 @@ function editingKey(state, lines) {
 
 function cardDecorations(plugin, view) {
   const { state } = view;
+  const empty = { decorations: Decoration.none, lines: [], pending: false };
   if (!plugin.hydrated) {
     plugin.renderedBeforeReady = true;
-    return { decorations: Decoration.none, lines: [], pending: false };
+    return empty;
   }
-  if (!plugin.settings.livePreview || !state.field(editorLivePreviewField, false)) {
-    return { decorations: Decoration.none, lines: [], pending: false };
-  }
-  if (plugin.skips(state.field(editorInfoField, false)?.file?.path)) {
-    return { decorations: Decoration.none, lines: [], pending: false };
-  }
-  let builder = null, cardLineDeco = null, hideLinkDeco = null;
+  if (!plugin.settings.livePreview || !state.field(editorLivePreviewField, false)) return empty;
+  if (plugin.skips(state.field(editorInfoField, false)?.file?.path)) return empty;
+
+  let builder = null;
+  let lineDeco = null;
+  let hideDeco = null;
+  let tree = null;
+  let pending = false;
+  let nextPos = 0;
   const lines = [];
   const named = plugin.settings.namedLinks;
   const doc = state.doc;
-  const modeCache = docModeCache(doc, named);
-  const lineStates = modeCache?.state || null;
-  const lineCards = modeCache?.cards || null;
-  const selRanges = state.selection.ranges;
-  const sel0 = selRanges.length === 1 ? selRanges[0] : null;
-  let tree = null, pending = false, nextPos = 0;
+  const cache = docCache(doc, named);
+  const st = cache?.state;
+  const cards = cache?.cards;
+  const ranges = state.selection.ranges;
+  const single = ranges.length === 1 ? ranges[0] : null;
 
-  const emitCard = (entry) => {
-    const { lineFrom, lineTo, start, end, width, ref } = entry;
+  const emit = (entry) => {
     tree ??= syntaxTree(state);
-    if (lineTo > tree.length) pending = true;
-    if (insideCode(tree, lineFrom + start)) return;
+    if (entry.lineTo > tree.length) pending = true;
+    if (insideCode(tree, entry.lineFrom + entry.start)) return;
     builder ??= new RangeSetBuilder();
-    lines.push([lineFrom, lineTo]);
-    const editing = sel0 ? (sel0.from <= lineTo && sel0.to >= lineFrom) : selRanges.some((r) => r.from <= lineTo && r.to >= lineFrom);
+    lines.push([entry.lineFrom, entry.lineTo]);
+    const editing = single
+      ? single.from <= entry.lineTo && single.to >= entry.lineFrom
+      : ranges.some((r) => r.from <= entry.lineTo && r.to >= entry.lineFrom);
     if (!editing) {
-      cardLineDeco ??= Decoration.line({ class: 'tweet-card-line' });
-      hideLinkDeco ??= Decoration.replace({});
-      builder.add(lineFrom, lineFrom, cardLineDeco);
-      builder.add(lineFrom + start, lineFrom + end, hideLinkDeco);
+      builder.add(entry.lineFrom, entry.lineFrom, lineDeco ||= Decoration.line({ class: 'tweet-card-line' }));
+      builder.add(entry.lineFrom + entry.start, entry.lineFrom + entry.end, hideDeco ||= Decoration.replace({}));
     }
-    const epoch = plugin.epochs[ref.provider.id];
+    const epoch = plugin.epochs[entry.ref.provider.id];
     if (entry.plugin !== plugin || entry.epoch !== epoch) {
       entry.plugin = plugin;
       entry.epoch = epoch;
-      entry.widgetDeco = Decoration.widget({ widget: new CardWidget(plugin, ref, width, editing), side: 1 });
+      entry.widgetDeco = Decoration.widget({
+        widget: new CardWidget(plugin, entry.ref, entry.width, editing),
+        side: 1,
+      });
     }
-    builder.add(lineTo, lineTo, entry.widgetDeco);
+    builder.add(entry.lineTo, entry.lineTo, entry.widgetDeco);
   };
 
-  const scanLine = (lineText, lineFrom, lineTo) => {
-    if (!mayMatchCardLine(lineText)) return null;
-    const match = matchLinkLine(lineText, named);
+  const scan = (text, lineFrom, lineTo) => {
+    if (!mayMatch(text)) return null;
+    const match = matchLinkLine(text, named);
     const ref = match && resolve(match.url, match.title === 'card');
     if (!ref) return null;
-    return { lineFrom, lineTo, start: match.start, end: match.end, width: match.width, ref, plugin: null, epoch: -1, widgetDeco: null };
+    return {
+      lineFrom,
+      lineTo,
+      start: match.start,
+      end: match.end,
+      width: match.width,
+      ref,
+      plugin: null,
+      epoch: -1,
+      widgetDeco: null,
+    };
   };
 
   for (const { from, to } of view.visibleRanges) {
     const startPos = Math.max(from, nextPos);
     if (startPos > to) continue;
-    const firstLine = doc.lineAt(startPos);
-    const lastLine = to <= firstLine.to ? firstLine : doc.lineAt(to);
-    const firstNum = firstLine.number;
-    const lastNum = lastLine.number;
-    if (lineStates && lastNum < lineStates.length) {
+    const first = doc.lineAt(startPos);
+    const last = to <= first.to ? first : doc.lineAt(to);
+    const f = first.number;
+    const l = last.number;
+    const useCache = Boolean(st && l < st.length);
+    if (useCache) {
       let allCached = true;
-      for (let ln = firstNum; ln <= lastNum; ln += 1) {
-        if (lineStates[ln] === 0) { allCached = false; break; }
+      for (let ln = f; ln <= l; ln += 1) {
+        if (st[ln] === 0) {
+          allCached = false;
+          break;
+        }
       }
       if (allCached) {
-        for (let ln = firstNum; ln <= lastNum; ln += 1) {
-          if (lineStates[ln] === 1) emitCard(lineCards.get(ln));
+        for (let ln = f; ln <= l; ln += 1) {
+          if (st[ln] === 1) emit(cards.get(ln));
         }
-        nextPos = lastLine.to + 1;
+        nextPos = last.to + 1;
         continue;
       }
-      let lineFrom = firstLine.from;
-      let ln = firstNum;
-      const iter = doc.iterLines(firstNum, lastNum + 1);
-      while (!iter.next().done) {
-        const lineText = iter.value;
-        const lineTo = lineFrom + lineText.length;
-        const cachedState = lineStates[ln];
-        if (cachedState === 0) {
-          const entry = scanLine(lineText, lineFrom, lineTo);
-          if (entry) {
-            lineStates[ln] = 1;
-            lineCards.set(ln, entry);
-            emitCard(entry);
-          } else {
-            lineStates[ln] = -1;
-          }
-        } else if (cachedState === 1) {
-          emitCard(lineCards.get(ln));
-        }
-        lineFrom = lineTo + 1;
-        ln += 1;
-      }
-      nextPos = lastLine.to + 1;
-      continue;
     }
-    let lineFrom = firstLine.from;
-    const iter = doc.iterLines(firstNum, lastNum + 1);
+    let lineFrom = first.from;
+    let ln = f;
+    const iter = doc.iterLines(f, l + 1);
     while (!iter.next().done) {
-      const lineText = iter.value;
-      const lineTo = lineFrom + lineText.length;
-      const entry = scanLine(lineText, lineFrom, lineTo);
-      if (entry) emitCard(entry);
+      const lineTo = lineFrom + iter.value.length;
+      if (useCache && st[ln] !== 0) {
+        if (st[ln] === 1) emit(cards.get(ln));
+      } else {
+        const entry = scan(iter.value, lineFrom, lineTo);
+        if (useCache) {
+          st[ln] = entry ? 1 : -1;
+          if (entry) cards.set(ln, entry);
+        }
+        if (entry) emit(entry);
+      }
       lineFrom = lineTo + 1;
+      ln += 1;
     }
-    nextPos = lastLine.to + 1;
+    nextPos = last.to + 1;
   }
+
   return { decorations: builder ? builder.finish() : Decoration.none, lines, pending };
 }
 
@@ -3323,20 +3775,19 @@ function editorExtension(plugin) {
     }
 
     build(view) {
-      const { decorations, lines, pending } = cardDecorations(plugin, view);
-      this.decorations = decorations;
-      this.lines = lines;
-      this.pending = pending;
-      this.editing = editingKey(view.state, lines);
+      const next = cardDecorations(plugin, view);
+      this.decorations = next.decorations;
+      this.lines = next.lines;
+      this.pending = next.pending;
+      this.editing = editingKey(view.state, next.lines);
     }
 
     update(update) {
-      const modeChanged = update.startState.field(editorLivePreviewField, false) !== update.state.field(editorLivePreviewField, false);
-      const refreshed = update.transactions.some((tr) => tr.effects.some((effect) => effect.is(refreshCards)));
+      const mode = update.startState.field(editorLivePreviewField, false) !== update.state.field(editorLivePreviewField, false);
+      const refreshed = update.transactions.some((tr) => tr.effects.some((ef) => ef.is(refreshCards)));
       const parsed = this.pending && syntaxTree(update.startState) !== syntaxTree(update.state);
-      if (update.docChanged || update.viewportChanged || modeChanged || refreshed || parsed) {
-        this.build(update.view);
-      } else if (update.selectionSet && editingKey(update.state, this.lines) !== this.editing) {
+      const selChanged = update.selectionSet && editingKey(update.state, this.lines) !== this.editing;
+      if (update.docChanged || update.viewportChanged || mode || refreshed || parsed || selChanged) {
         this.build(update.view);
       }
     }
@@ -3354,32 +3805,13 @@ const { STRINGS, lang } = __orbitUse("tweet-card/src/strings.js");
 const { emptyPost, renderPost } = __orbitUse("tweet-card/src/providers/x.js");
 
 const DEFAULTS = Object.freeze({
-  livePreview: true,
-  readingView: true,
-  namedLinks: false,
-  skipArchive: true,
-  pasteLinks: true,
-  width: 550,
-  mediaHeight: 440,
-  align: 'left',
-  scheme: 'auto',
-  density: 'comfortable',
-  language: 'zh',
-  dateStyle: 'datetime',
-  showMedia: true,
-  playInline: true,
-  blurSensitive: true,
-  showQuotes: true,
-  showPreviews: true,
-  showNotes: true,
-  showReplyTo: true,
-  showMetrics: true,
-  refreshHours: 12,
-  cacheSize: 300,
+  livePreview: true, readingView: true, namedLinks: false, skipArchive: true, pasteLinks: true,
+  width: 550, mediaHeight: 440, align: 'left', scheme: 'auto', density: 'comfortable', language: 'zh', dateStyle: 'datetime',
+  showMedia: true, playInline: true, blurSensitive: true, showQuotes: true, showPreviews: true, showNotes: true, showReplyTo: true, showMetrics: true,
+  refreshHours: 12, cacheSize: 300,
 });
 
 const DETECT_KEYS = ['livePreview', 'readingView', 'namedLinks', 'skipArchive'];
-
 const LIMITS = { width: [320, 800], mediaHeight: [160, 900], refreshHours: [1, 168], cacheSize: [0, 1000] };
 const CHOICES = {
   align: ['left', 'center'],
@@ -3388,31 +3820,17 @@ const CHOICES = {
   language: ['auto', 'en', 'zh'],
   dateStyle: ['datetime', 'date'],
 };
+const SAMPLE_IMG = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='1600' height='900'><defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='%231d9bf0'/><stop offset='1' stop-color='%237856ff'/></linearGradient></defs><rect width='1600' height='900' fill='url(%23g)'/></svg>";
 
 function sanitizeSettings(saved) {
-  const settings = { ...DEFAULTS };
-  for (const key of Object.keys(DEFAULTS)) {
-    const value = saved?.[key];
-    if (typeof DEFAULTS[key] === 'boolean' && typeof value === 'boolean') settings[key] = value;
-    else if (LIMITS[key] && Number.isFinite(value)) settings[key] = Math.round(Math.min(Math.max(value, LIMITS[key][0]), LIMITS[key][1]));
-    else if (CHOICES[key] && CHOICES[key].includes(value)) settings[key] = value;
+  const out = { ...DEFAULTS };
+  for (const key in DEFAULTS) {
+    const val = saved?.[key];
+    if (typeof DEFAULTS[key] === 'boolean' && typeof val === 'boolean') out[key] = val;
+    else if (LIMITS[key] && Number.isFinite(val)) out[key] = Math.round(Math.min(Math.max(val, LIMITS[key][0]), LIMITS[key][1]));
+    else if (CHOICES[key]?.includes(val)) out[key] = val;
   }
-  return settings;
-}
-
-const SAMPLE_IMAGE = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='1600' height='900'>"
-  + "<defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='%231d9bf0'/>"
-  + "<stop offset='1' stop-color='%237856ff'/></linearGradient></defs><rect width='1600' height='900' fill='url(%23g)'/></svg>";
-
-function samplePost() {
-  const post = emptyPost('0', 'https://x.com');
-  post.created = new Date().toISOString();
-  post.user = { name: lang.T.sample, handle: 'sample', avatar: '', square: false, badge: 'blue' };
-  post.segments = [{ text: lang.T.sampleText }];
-  post.media = [{ kind: 'photo', src: SAMPLE_IMAGE, href: '', alt: '', w: 1600, h: 900 }];
-  post.replies = 12;
-  post.likes = 345;
-  return post;
+  return out;
 }
 
 class TweetCardSettingTab extends PluginSettingTab {
@@ -3422,109 +3840,123 @@ class TweetCardSettingTab extends PluginSettingTab {
   }
 
   display() {
-    const { containerEl, plugin } = this;
+    const { containerEl: el, plugin } = this;
     if (plugin.hydrated === false) {
-      containerEl.empty();
-      plugin.ready?.then(() => { if (containerEl.isConnected) this.display(); });
+      el.empty();
+      plugin.ready?.then(() => {
+        if (el.isConnected) this.display();
+      });
       return;
     }
-    const settings = plugin.settings;
+    const s = plugin.settings;
+    const T = lang.T;
     const team = plugin.teamSettings();
-    const scroll = containerEl.scrollTop;
-    containerEl.empty();
-    containerEl.addClass('tweet-card-settings');
+    const top = el.scrollTop;
+    el.empty();
+    el.addClass('tweet-card-settings');
+
     if (team) {
-      const who = team.maintainers.map((login) => `@${login}`).join(lang.T === STRINGS.zh ? '\u3001' : ', ') || lang.T.team;
-      containerEl.createDiv({ cls: 'tweet-card-settings__team-note', text: team.editable ? lang.T.teamMaintainer : lang.T.teamIntro(who) });
+      const who = team.maintainers.map((l) => `@${l}`).join(T === STRINGS.zh ? '\u3001' : ', ') || T.team;
+      el.createDiv({ cls: 'tweet-card-settings__team-note', text: team.editable ? T.teamMaintainer : T.teamIntro(who) });
     }
-    this.previewEl = containerEl.createDiv({ cls: 'tweet-card-settings__preview' });
+    this.previewEl = el.createDiv({ cls: 'tweet-card-settings__preview' });
     this.drawPreview();
 
     const mark = (setting, ...keys) => {
-      if (!team || !keys.some((key) => team.shared.includes(key))) return setting;
-      setTooltip(setting.nameEl.createSpan({ cls: 'tweet-card-settings__team', text: lang.T.team }), lang.T.teamTip);
+      if (!team || !keys.some((k) => team.shared.includes(k))) return setting;
+      setTooltip(setting.nameEl.createSpan({ cls: 'tweet-card-settings__team', text: T.team }), T.teamTip);
       if (!team.editable) {
         setting.setDisabled(true);
         setting.settingEl.addClass('tweet-card-settings__locked');
       }
       return setting;
     };
-    const heading = (name) => new Setting(containerEl).setName(name).setHeading();
-    const toggle = (key, name, desc, apply) => mark(new Setting(containerEl).setName(name).setDesc(desc || '')
-      .addToggle((control) => control.setValue(settings[key]).onChange((value) => this.change(key, value, apply))), key);
-    const slider = (key, name, desc, step, apply) => mark(new Setting(containerEl).setName(name).setDesc(desc(DEFAULTS[key]))
-      .addSlider((control) => control.setLimits(LIMITS[key][0], LIMITS[key][1], step).setValue(settings[key])
-        .setDynamicTooltip().onChange((value) => this.change(key, value, apply))), key);
-    const dropdown = (key, name, desc, labels, apply) => mark(new Setting(containerEl).setName(name).setDesc(desc || '')
-      .addDropdown((control) => control.addOptions(Object.fromEntries(CHOICES[key].map((value, i) => [value, labels[i]])))
-        .setValue(settings[key]).onChange((value) => this.change(key, value, apply))), key);
+    const heading = (name) => new Setting(el).setName(name).setHeading();
+    const toggle = (k, name, desc, action) => mark(
+      new Setting(el).setName(name).setDesc(desc || '').addToggle((c) => c.setValue(s[k]).onChange((v) => this.change(k, v, action))),
+      k,
+    );
+    const slider = (k, name, desc, step, action) => mark(
+      new Setting(el).setName(name).setDesc(desc(DEFAULTS[k]))
+        .addSlider((c) => c.setLimits(LIMITS[k][0], LIMITS[k][1], step).setValue(s[k]).setDynamicTooltip().onChange((v) => this.change(k, v, action))),
+      k,
+    );
+    const dropdown = (k, name, labels, action) => mark(
+      new Setting(el).setName(name)
+        .addDropdown((c) => c.addOptions(Object.fromEntries(CHOICES[k].map((val, i) => [val, labels[i]]))).setValue(s[k]).onChange((v) => this.change(k, v, action))),
+      k,
+    );
 
-    heading(lang.T.display);
-    toggle('livePreview', lang.T.livePreview, lang.T.livePreviewDesc);
-    toggle('readingView', lang.T.readingView, lang.T.readingViewDesc);
-    toggle('namedLinks', lang.T.namedLinks, lang.T.namedLinksDesc);
-    toggle('skipArchive', lang.T.skipArchive, lang.T.skipArchiveDesc);
-    toggle('pasteLinks', lang.T.pasteLinks, lang.T.pasteLinksDesc, 'data');
-    slider('width', lang.T.width, lang.T.widthDesc, 10, 'style');
-    slider('mediaHeight', lang.T.mediaHeight, lang.T.mediaHeightDesc, 20, 'style');
-    dropdown('align', lang.T.align, '', [lang.T.alignLeft, lang.T.alignCenter], 'style');
-    dropdown('scheme', lang.T.scheme, '', [lang.T.schemeAuto, lang.T.schemeLight, lang.T.schemeDark], 'style');
-    dropdown('density', lang.T.density, '', [lang.T.comfortable, lang.T.compact], 'style');
+    heading(T.display);
+    for (const [k, d, a] of [
+      ['livePreview', T.livePreviewDesc],
+      ['readingView', T.readingViewDesc],
+      ['namedLinks', T.namedLinksDesc],
+      ['skipArchive', T.skipArchiveDesc],
+      ['pasteLinks', T.pasteLinksDesc, 'data'],
+    ]) toggle(k, T[k], d, a);
+    slider('width', T.width, T.widthDesc, 10, 'style');
+    slider('mediaHeight', T.mediaHeight, T.mediaHeightDesc, 20, 'style');
+    dropdown('align', T.align, [T.alignLeft, T.alignCenter], 'style');
+    dropdown('scheme', T.scheme, [T.schemeAuto, T.schemeLight, T.schemeDark], 'style');
+    dropdown('density', T.density, [T.comfortable, T.compact], 'style');
     const suite = plugin.identityLanguage();
-    const names = { auto: lang.T.languageAuto, en: 'English', zh: '\u7b80\u4f53\u4e2d\u6587' };
-    const language = new Setting(containerEl).setName(lang.T.language).setDesc(suite ? lang.T.languageSuite(names[suite]) : lang.T.languageDesc)
-      .addDropdown((control) => control.addOptions(names).setValue(suite ?? settings.language).setDisabled(Boolean(suite))
-        .onChange((value) => this.change('language', value)));
-    if (!suite) mark(language, 'language');
-    dropdown('dateStyle', lang.T.dateStyle, '', [lang.T.dateTime, lang.T.dateOnly]);
+    const names = { auto: T.languageAuto, en: 'English', zh: '\u7b80\u4f53\u4e2d\u6587' };
+    const langSetting = new Setting(el).setName(T.language).setDesc(suite ? T.languageSuite(names[suite]) : T.languageDesc)
+      .addDropdown((c) => c.addOptions(names).setValue(suite ?? s.language).setDisabled(Boolean(suite)).onChange((v) => this.change('language', v)));
+    if (!suite) mark(langSetting, 'language');
+    dropdown('dateStyle', T.dateStyle, [T.dateTime, T.dateOnly]);
 
-    heading(lang.T.content);
-    toggle('showMedia', lang.T.showMedia);
-    toggle('playInline', lang.T.playInline, lang.T.playInlineDesc);
-    toggle('blurSensitive', lang.T.blurSensitive);
-    toggle('showQuotes', lang.T.showQuotes);
-    toggle('showPreviews', lang.T.showPreviews);
-    toggle('showNotes', lang.T.showNotes);
-    toggle('showReplyTo', lang.T.showReplyTo, lang.T.showReplyToDesc);
-    toggle('showMetrics', lang.T.showMetrics);
+    heading(T.content);
+    for (const [k, d] of [
+      ['showMedia'], ['playInline', T.playInlineDesc], ['blurSensitive'], ['showQuotes'],
+      ['showPreviews'], ['showNotes'], ['showReplyTo', T.showReplyToDesc], ['showMetrics'],
+    ]) toggle(k, T[k], d);
 
-    heading(lang.T.data);
-    slider('refreshHours', lang.T.refreshHours, lang.T.refreshHoursDesc, 1, 'data');
-    slider('cacheSize', lang.T.cacheSize, lang.T.cacheSizeDesc, 50, 'data');
+    heading(T.data);
+    slider('refreshHours', T.refreshHours, T.refreshHoursDesc, 1, 'data');
+    slider('cacheSize', T.cacheSize, T.cacheSizeDesc, 50, 'data');
     if (typeof plugin.app.loadLocalStorage === 'function') {
-      new Setting(containerEl).setName(lang.T.offline).setDesc(lang.T.offlineDesc)
-        .addToggle((control) => control.setValue(plugin.offline).onChange((value) => plugin.setOffline(value)));
+      new Setting(el).setName(T.offline).setDesc(T.offlineDesc).addToggle((c) => c.setValue(plugin.offline).onChange((v) => plugin.setOffline(v)));
     }
-    new Setting(containerEl).setName(lang.T.cached(plugin.store.entries.size)).setDesc(lang.T.cachedDesc)
-      .addButton((button) => button.setButtonText(lang.T.clear).onClick(() => {
-        plugin.store.clear();
-        this.display();
-      }));
-    mark(new Setting(containerEl).setName(lang.T.reset).setDesc(lang.T.resetDesc)
-      .addButton((button) => button.setButtonText(lang.T.resetButton).setWarning().onClick(() => {
+    new Setting(el).setName(T.cached(plugin.store.entries.size)).setDesc(T.cachedDesc).addButton((btn) => btn.setButtonText(T.clear).onClick(() => {
+      plugin.store.clear();
+      this.display();
+    }));
+    mark(
+      new Setting(el).setName(T.reset).setDesc(T.resetDesc).addButton((btn) => btn.setButtonText(T.resetButton).setWarning().onClick(() => {
         plugin.settings = { ...DEFAULTS };
         plugin.applySettings();
         plugin.restyle();
         plugin.refreshViews('detect');
         plugin.saveSettings();
         this.display();
-      })), ...Object.keys(DEFAULTS));
-    containerEl.scrollTop = scroll;
+      })),
+      ...Object.keys(DEFAULTS),
+    );
+    el.scrollTop = top;
   }
 
   drawPreview() {
     this.previewEl.empty();
-    const host = this.previewEl.createDiv({ cls: 'tweet-card-host' });
-    renderPost(host, samplePost(), this.plugin.settings);
+    const post = Object.assign(emptyPost('0', 'https://x.com'), {
+      created: new Date().toISOString(),
+      user: { name: lang.T.sample, handle: 'sample', avatar: '', square: false, badge: 'blue' },
+      segments: [{ text: lang.T.sampleText }],
+      media: [{ kind: 'photo', src: SAMPLE_IMG, href: '', alt: '', w: 1600, h: 900 }],
+      replies: 12,
+      likes: 345,
+    });
+    renderPost(this.previewEl.createDiv({ cls: 'tweet-card-host' }), post, this.plugin.settings);
   }
 
-  change(key, value, apply) {
-    const { plugin } = this;
-    plugin.settings[key] = value;
-    plugin.saveSettings();
-    plugin.applySettings();
-    if (apply === 'style') plugin.restyle();
-    else if (apply !== 'data') plugin.refreshViews(DETECT_KEYS.includes(key) ? 'detect' : 'content');
+  change(key, value, action) {
+    const p = this.plugin;
+    p.settings[key] = value;
+    p.saveSettings();
+    p.applySettings();
+    if (action === 'style') p.restyle();
+    else if (action !== 'data') p.refreshViews(DETECT_KEYS.includes(key) ? 'detect' : 'content');
     if (key === 'language') this.display();
     else this.drawPreview();
   }
@@ -3558,17 +3990,13 @@ function retryAfter(failure) {
   return Math.min(RETRY_AFTER * 2 ** ((failure.count || 1) - 1), RETRY_MAX);
 }
 
-function savedSection(saved, name) {
-  const section = saved?.v === CACHE_VERSION ? saved[name] : null;
-  return section && typeof section === 'object' && !Array.isArray(section) ? section : {};
-}
-
-function deadlineError() {
-  return new Error('timeout');
+function savedSection(saved, key) {
+  const val = saved?.v === CACHE_VERSION ? saved[key] : null;
+  return val && typeof val === 'object' && !Array.isArray(val) ? val : {};
 }
 
 class CardStore {
-  constructor(saved, persist, providers = byId) {
+  constructor(saved, persist, providers = byId, persistHeights = null) {
     this.providers = providers;
     this.entries = new Map();
     this.heights = new Map();
@@ -3578,6 +4006,7 @@ class CardStore {
     this.active = 0;
     this.deadlines = new Set();
     this.persist = persist;
+    this.persistHeights = persistHeights;
     this.limit = DEFAULTS.cacheSize;
     this.staleAfter = DEFAULTS.refreshHours * 3600e3;
     this.offline = false;
@@ -3587,20 +4016,32 @@ class CardStore {
   }
 
   hydrate(saved) {
-    const entries = Object.entries(savedSection(saved, 'entries'));
-    for (const [id, entry] of entries) if (!this.entries.has(id) && this.valid(id, entry)) this.entries.set(id, entry);
-    this.savedCount = entries.length;
+    const list = Object.entries(savedSection(saved, 'entries'));
+    const fresh = list
+      .filter(([id, entry]) => !this.entries.has(id) && this.valid(id, entry))
+      .sort((a, b) => (a[1].used || 0) - (b[1].used || 0));
+    const existing = [...this.entries.entries()];
+    this.entries.clear();
+    for (const [id, entry] of fresh) this.entries.set(id, entry);
+    for (const [id, entry] of existing) this.entries.set(id, entry);
+    this.savedCount = list.length;
     for (const [key, height] of Object.entries(savedSection(saved, 'heights'))) {
       if (!this.heights.has(key) && Number.isFinite(height) && height > 0) this.heights.set(key, height);
     }
-    while (this.heights.size > MAX_REMEMBERED_HEIGHTS) this.heights.delete(this.heights.keys().next().value);
+    while (this.heights.size > MAX_REMEMBERED_HEIGHTS) {
+      this.heights.delete(this.heights.keys().next().value);
+    }
   }
 
   static migrate(cache) {
     const entries = {};
     for (const [id, entry] of Object.entries(cache && typeof cache === 'object' ? cache : {})) {
       if (/^\d{1,20}$/.test(id) && entry?.post?.v === SCHEMA && Number.isFinite(entry.fetched)) {
-        entries[`x:${id}`] = { data: entry.post, fetched: entry.fetched, used: Number(entry.used) || entry.fetched };
+        entries[`x:${id}`] = {
+          data: entry.post,
+          fetched: entry.fetched,
+          used: Number(entry.used) || entry.fetched,
+        };
       }
     }
     return { v: CACHE_VERSION, entries };
@@ -3622,74 +4063,90 @@ class CardStore {
 
   peek(ref) {
     const entry = this.entries.get(ref.id);
-    if (entry) {
-      entry.used = Date.now();
-      const stale = !this.offline && Date.now() - entry.fetched > this.ttl(ref) && !this.recentFailure(ref.id);
-      return { state: 'ok', data: entry.data, stale };
-    }
-    return this.recentFailure(ref.id);
+    if (!entry) return this.recentFailure(ref.id);
+    entry.used = Date.now();
+    this.entries.delete(ref.id);
+    this.entries.set(ref.id, entry);
+    const stale = !this.offline
+      && Date.now() - entry.fetched > this.ttl(ref)
+      && !this.recentFailure(ref.id);
+    return { state: 'ok', data: entry.data, stale };
   }
 
-  load(ref, options = {}) {
+  load(ref, opts = {}) {
     if (this.offline) return Promise.resolve({ state: 'offline' });
-    const force = Boolean(options?.force);
+    const force = Boolean(opts?.force);
     if (force) this.failures.delete(ref.id);
     if (this.loading.has(ref.id)) return this.loading.get(ref.id);
     const previous = this.entries.get(ref.id) || null;
-    const job = this.schedule(() => this.timed(ref, () => ref.provider.fetch(ref, { app: this.app, previous, force })), ref)
-      .then((result) => this.settle(ref, result), () => this.fail(ref, 'error'))
+    const job = this.schedule(
+      () => this.timed(ref, () => ref.provider.fetch(ref, { app: this.app, store: this, previous, force })),
+      ref,
+    )
+      .then((res) => this.settle(ref, res), () => this.fail(ref, 'error'))
       .finally(() => this.loading.delete(ref.id));
     this.loading.set(ref.id, job);
     return job;
   }
 
-  settle(ref, result) {
-    const { id } = ref, now = Date.now(), entry = this.entries.get(id);
-    if (result.state === 'connect' || result.state === 'refused') return this.fail(ref, result.state);
-    if (result.state === 'gone') {
+  settle(ref, res) {
+    const { id } = ref;
+    const now = Date.now();
+    const entry = this.entries.get(id);
+    if (res.state === 'connect' || res.state === 'refused') return this.fail(ref, res.state);
+    if (res.state === 'gone') {
       if (entry) {
         this.entries.delete(id);
         this.persist();
       }
       return this.fail(ref, 'gone');
     }
-    if (result.state === 'same' && entry) {
+    if (res.state === 'same' && entry) {
       entry.fetched = now;
+      entry.used = now;
+      this.entries.delete(id);
+      this.entries.set(id, entry);
       this.failures.delete(id);
       this.persist();
       return { state: 'ok', data: entry.data };
     }
-    if (result.state !== 'ok') return this.fail(ref, 'error');
-    if (result.partial && entry && !entry.partial) {
+    if (res.state !== 'ok') return this.fail(ref, 'error');
+    if (res.partial && entry && !entry.partial) {
       this.fail(ref, 'error');
       return { state: 'ok', data: entry.data };
     }
-    const saved = { data: result.data, fetched: now, used: now };
-    if (result.partial) saved.partial = true;
-    if (result.etag) saved.etag = result.etag;
+    const saved = {
+      data: res.data,
+      fetched: now,
+      used: now,
+      ...(res.partial ? { partial: true } : {}),
+      ...(res.etag ? { etag: res.etag } : {}),
+    };
+    this.entries.delete(id);
     this.entries.set(id, saved);
     this.failures.delete(id);
     this.trim();
     this.persist();
-    return { state: 'ok', data: result.data };
+    return { state: 'ok', data: res.data };
   }
 
   fail(ref, state) {
-    const previous = this.failures.get(ref.id);
-    const failure = { state, at: Date.now(), count: previous?.state === state ? previous.count + 1 : 1 };
+    const prev = this.failures.get(ref.id);
+    const failure = { state, at: Date.now(), count: prev?.state === state ? prev.count + 1 : 1 };
+    this.failures.delete(ref.id);
     this.failures.set(ref.id, failure);
     return failure;
   }
 
-  async timed(ref, fetch) {
-    const started = Date.now();
+  async timed(ref, fn) {
+    const t0 = Date.now();
     try {
-      const result = await fetch();
-      this.report?.(Date.now() - started, result.state, null, ref.provider.id);
-      return result;
-    } catch (error) {
-      this.report?.(Date.now() - started, 'error', error, ref.provider.id);
-      throw error;
+      const res = await fn();
+      this.report?.(Date.now() - t0, res.state, null, ref.provider.id);
+      return res;
+    } catch (err) {
+      this.report?.(Date.now() - t0, 'error', err, ref.provider.id);
+      throw err;
     }
   }
 
@@ -3716,35 +4173,39 @@ class CardStore {
       };
       const deadline = setTimeout(() => {
         if (!release()) return;
-        const error = deadlineError();
-        if (job.ref) this.report?.(FETCH_JOB_DEADLINE_MS, 'error', error, job.ref.provider.id);
-        job.reject(error);
+        const err = new Error('timeout');
+        if (job.ref) this.report?.(FETCH_JOB_DEADLINE_MS, 'error', err, job.ref.provider.id);
+        job.reject(err);
       }, FETCH_JOB_DEADLINE_MS);
       this.deadlines.add(deadline);
-      Promise.resolve().then(job.task).then((value) => { if (release()) job.resolve(value); }, (error) => { if (release()) job.reject(error); });
+      Promise.resolve()
+        .then(job.task)
+        .then(
+          (val) => {
+            if (release()) job.resolve(val);
+          },
+          (err) => {
+            if (release()) job.reject(err);
+          },
+        );
     }
   }
 
   dispose() {
     this.disposed = true;
-    for (const deadline of this.deadlines) clearTimeout(deadline);
+    for (const timer of this.deadlines) clearTimeout(timer);
     this.deadlines.clear();
     this.queue.length = 0;
   }
 
-  recent() {
-    return [...this.entries.entries()].sort((a, b) => b[1].used - a[1].used);
-  }
-
   trim() {
     const keep = Math.max(this.limit, MIN_ENTRIES_IN_MEMORY);
-    if (this.entries.size > keep) this.recent().slice(keep).forEach(([id]) => this.entries.delete(id));
+    while (this.entries.size > keep) this.entries.delete(this.entries.keys().next().value);
     const now = Date.now();
-    for (const [id, failure] of this.failures) if (now - failure.at >= retryAfter(failure)) this.failures.delete(id);
-    if (this.failures.size > MAX_FAILURES) {
-      [...this.failures.entries()].sort((a, b) => a[1].at - b[1].at).slice(0, this.failures.size - MAX_FAILURES)
-        .forEach(([id]) => this.failures.delete(id));
+    for (const [id, failure] of this.failures) {
+      if (now - failure.at >= retryAfter(failure)) this.failures.delete(id);
     }
+    while (this.failures.size > MAX_FAILURES) this.failures.delete(this.failures.keys().next().value);
   }
 
   forget(ids) {
@@ -3764,18 +4225,24 @@ class CardStore {
     if (!(height > 0) || this.heights.get(key) === height) return;
     this.heights.delete(key);
     this.heights.set(key, height);
-    if (this.heights.size > MAX_REMEMBERED_HEIGHTS) this.heights.delete(this.heights.keys().next().value);
-    this.persist();
+    if (this.heights.size > MAX_REMEMBERED_HEIGHTS) {
+      this.heights.delete(this.heights.keys().next().value);
+    }
+    if (this.persistHeights) this.persistHeights();
+    else this.persist();
   }
 
   serialize() {
     const parts = [];
+    const all = [...this.entries.entries()];
     let size = 0;
-    for (const [id, entry] of this.recent().slice(0, this.limit)) {
-      const part = `${JSON.stringify(id)}:${JSON.stringify(entry)}`;
+    let count = 0;
+    for (let i = all.length - 1; i >= 0 && count < this.limit; i -= 1) {
+      const part = `${JSON.stringify(all[i][0])}:${JSON.stringify(all[i][1])}`;
       if (size + part.length > CACHE_FILE_MAX_CHARS) break;
       size += part.length + 1;
       parts.push(part);
+      count += 1;
     }
     return `{"v":${CACHE_VERSION},"entries":{${parts.join(',')}},"heights":${JSON.stringify(Object.fromEntries(this.heights))}}`;
   }
@@ -3786,8 +4253,19 @@ class CardStore {
 }
 
 module.exports = {
-  CACHE_VERSION, RETRY_AFTER, RETRY_MAX, GONE_AFTER, CONNECT_RECHECK_MS, MAX_PARALLEL, MAX_FAILURES, FETCH_JOB_DEADLINE_MS,
-  CACHE_FILE_MAX_CHARS, MIN_ENTRIES_IN_MEMORY, MAX_REMEMBERED_HEIGHTS, retryAfter, CardStore,
+  CACHE_VERSION,
+  RETRY_AFTER,
+  RETRY_MAX,
+  GONE_AFTER,
+  CONNECT_RECHECK_MS,
+  MAX_PARALLEL,
+  MAX_FAILURES,
+  FETCH_JOB_DEADLINE_MS,
+  CACHE_FILE_MAX_CHARS,
+  MIN_ENTRIES_IN_MEMORY,
+  MAX_REMEMBERED_HEIGHTS,
+  retryAfter,
+  CardStore,
 };
 
 }

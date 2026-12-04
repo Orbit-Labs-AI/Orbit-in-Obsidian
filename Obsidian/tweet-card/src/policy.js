@@ -1,102 +1,104 @@
 'use strict';
 
 const LOCAL_NAME = /(^|\.)(localhost|local|lan|internal|home\.arpa)$/i;
-const IPV4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
 
 function privateIPv4(a, b, c = 0) {
-  return a === 0 || a === 10 || a === 127 || a >= 224
+  return (
+    a === 0 || a === 10 || a === 127 || a >= 224
     || (a === 100 && b >= 64 && b <= 127)
     || (a === 169 && b === 254)
     || (a === 172 && b >= 16 && b <= 31)
+    || (a === 192 && b === 168)
     || (a === 192 && b === 0 && (c === 0 || c === 2))
     || (a === 192 && b === 88 && c === 99)
-    || (a === 192 && b === 168)
     || (a === 198 && (b === 18 || b === 19))
     || (a === 198 && b === 51 && c === 100)
-    || (a === 203 && b === 0 && c === 113);
+    || (a === 203 && b === 0 && c === 113)
+  );
 }
 
 function parseIPv4(host) {
-  const m = IPV4.exec(host);
-  if (!m) return null;
-  const parts = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])];
-  if (parts.some((n) => n > 255)) return null;
-  return parts;
+  const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!match) return null;
+  const parts = [Number(match[1]), Number(match[2]), Number(match[3]), Number(match[4])];
+  return parts.some((n) => n > 255) ? null : parts;
 }
 
 function parseIPv6(raw) {
   if (typeof raw !== 'string') return null;
-  let s = raw.trim().toLowerCase();
-  if (s.startsWith('[') && s.endsWith(']')) s = s.slice(1, -1);
-  if (!s || s.includes('%')) return null;
-
-  const lastColon = s.lastIndexOf(':');
-  if (lastColon === -1) return null;
-  const tail = s.slice(lastColon + 1);
-  let tailGroups = [];
-  if (tail.includes('.')) {
-    const v4 = parseIPv4(tail);
+  let str = raw.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!str || str.includes('%')) return null;
+  const lastColon = str.lastIndexOf(':');
+  if (lastColon < 0) return null;
+  let tail = [];
+  if (str.slice(lastColon + 1).includes('.')) {
+    const v4 = parseIPv4(str.slice(lastColon + 1));
     if (!v4) return null;
-    tailGroups = [(v4[0] << 8) | v4[1], (v4[2] << 8) | v4[3]];
-    s = s.slice(0, lastColon);
-    if (s.endsWith(':')) s += ':';
+    tail = [(v4[0] << 8) | v4[1], (v4[2] << 8) | v4[3]];
+    str = str.slice(0, lastColon);
+    if (str.endsWith(':')) str += ':';
   }
-
-  const dbl = s.indexOf('::');
-  if (dbl !== -1 && s.indexOf('::', dbl + 2) !== -1) return null;
-  const parseSide = (part) => {
+  const dbl = str.indexOf('::');
+  if (dbl >= 0 && str.indexOf('::', dbl + 2) >= 0) return null;
+  const parsePart = (part) => {
     if (!part) return [];
-    const groups = part.split(':');
     const out = [];
-    for (const g of groups) {
-      if (!/^[0-9a-f]{1,4}$/.test(g)) return null;
-      out.push(parseInt(g, 16));
+    for (const group of part.split(':')) {
+      if (!/^[0-9a-f]{1,4}$/.test(group)) return null;
+      out.push(parseInt(group, 16));
     }
     return out;
   };
-
-  let hextets;
-  if (dbl !== -1) {
-    const left = parseSide(s.slice(0, dbl));
-    const right = parseSide(s.slice(dbl + 2));
-    if (!left || !right) return null;
-    const missing = 8 - (left.length + right.length + tailGroups.length);
-    if (missing < 1) return null;
-    hextets = [...left, ...new Array(missing).fill(0), ...right, ...tailGroups];
+  let groups;
+  if (dbl >= 0) {
+    const left = parsePart(str.slice(0, dbl));
+    const right = parsePart(str.slice(dbl + 2));
+    const missing = left && right ? 8 - (left.length + right.length + tail.length) : 0;
+    if (!left || !right || missing < 1) return null;
+    groups = [...left, ...new Array(missing).fill(0), ...right, ...tail];
   } else {
-    const groups = parseSide(s);
-    if (!groups) return null;
-    hextets = [...groups, ...tailGroups];
+    const parsed = parsePart(str);
+    if (!parsed) return null;
+    groups = [...parsed, ...tail];
   }
-  return hextets.length === 8 ? hextets : null;
+  return groups.length === 8 ? groups : null;
 }
 
-function isPublicIPv6(h) {
-  if ((h[0] & 0xe000) !== 0x2000) return false;
-  if (h[0] === 0x2002) return false;
-  if (h[0] === 0x2001 && h[1] === 0x0000) return false;
-  if (h[0] === 0x2001 && h[1] === 0x0002 && h[2] === 0x0000) return false;
-  if (h[0] === 0x2001 && (h[1] & 0xfff0) === 0x0010) return false;
-  if (h[0] === 0x2001 && (h[1] & 0xfff0) === 0x0020) return false;
-  if (h[0] === 0x2001 && h[1] === 0x0db8) return false;
-  return true;
+function isPublicIPv6(groups) {
+  return (
+    (groups[0] & 0xe000) === 0x2000
+    && groups[0] !== 0x2002
+    && !(
+      groups[0] === 0x2001
+      && (
+        groups[1] === 0
+        || (groups[1] === 2 && groups[2] === 0)
+        || (groups[1] & 0xfff0) === 0x10
+        || (groups[1] & 0xfff0) === 0x20
+        || groups[1] === 0x0db8
+      )
+    )
+  );
 }
 
-function isPublicIP(address) {
-  if (typeof address !== 'string') return false;
-  const host = address.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+function isPublicIP(addr) {
+  if (typeof addr !== 'string') return false;
+  const host = addr.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
   const v4 = parseIPv4(host);
   if (v4) return !privateIPv4(v4[0], v4[1], v4[2]);
   const v6 = parseIPv6(host);
-  if (v6) return isPublicIPv6(v6);
-  return false;
+  return Boolean(v6 && isPublicIPv6(v6));
 }
 
 function fetchable(href) {
-  let url;
-  try { url = new URL(href); } catch { return false; }
-  if (url.protocol !== 'https:' || url.username || url.password || url.port) return false;
-  const host = url.hostname.toLowerCase().replace(/\.$/, '');
+  let parsed;
+  try {
+    parsed = new URL(href);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port) return false;
+  const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
   const v4 = parseIPv4(host);
   if (v4) return !privateIPv4(v4[0], v4[1], v4[2]);
   if (host.startsWith('[') || host.includes(':')) {

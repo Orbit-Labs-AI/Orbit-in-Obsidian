@@ -12,18 +12,25 @@ const DEFAULTS = Object.freeze({
   language: 'zh',
 });
 
-const LIMITS = { grow: [100, 160], maxHeight: [40, 100], minFont: [8, 14] };
-const CHOICES = { language: ['auto', 'en', 'zh'] };
+const LIMITS = {
+  grow: [100, 160],
+  maxHeight: [40, 100],
+  minFont: [8, 14],
+};
 
 function sanitizeSettings(saved) {
-  const settings = { ...DEFAULTS };
-  for (const key of Object.keys(DEFAULTS)) {
-    const value = saved?.[key];
-    if (typeof DEFAULTS[key] === 'boolean' && typeof value === 'boolean') settings[key] = value;
-    else if (LIMITS[key] && Number.isFinite(value)) settings[key] = Math.round(Math.min(Math.max(value, LIMITS[key][0]), LIMITS[key][1]));
-    else if (CHOICES[key] && CHOICES[key].includes(value)) settings[key] = value;
+  const out = { ...DEFAULTS };
+  for (const key in DEFAULTS) {
+    const val = saved?.[key];
+    if (typeof DEFAULTS[key] === 'boolean' && typeof val === 'boolean') {
+      out[key] = val;
+    } else if (LIMITS[key] && Number.isFinite(val)) {
+      out[key] = Math.round(Math.min(Math.max(val, LIMITS[key][0]), LIMITS[key][1]));
+    } else if (key === 'language' && (val === 'auto' || val === 'en' || val === 'zh')) {
+      out[key] = val;
+    }
   }
-  return settings;
+  return out;
 }
 
-module.exports = { DEFAULTS, LIMITS, CHOICES, sanitizeSettings };
+module.exports = { DEFAULTS, LIMITS, sanitizeSettings };

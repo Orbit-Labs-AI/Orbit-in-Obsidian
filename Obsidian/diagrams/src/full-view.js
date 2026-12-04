@@ -2,10 +2,12 @@
 
 const { Modal, setIcon } = require('obsidian');
 const { isolateIds, renameCopy } = require('./ids');
-const { peleResetCopySvg } = require('./pele');
+const { validViewBox, peleResetCopySvg } = require('./pele');
 const { nextFrame } = require('../../orbit-core/runtime/frame');
 
 let copyCount = 0;
+
+const clamp = (scale) => (Number.isFinite(scale) && scale > 0 ? Math.min(8, Math.max(0.1, scale)) : 1);
 
 class FullView extends Modal {
   constructor(plugin, svg) {
@@ -16,82 +18,109 @@ class FullView extends Modal {
 
   onOpen() {
     const t = this.plugin.t();
+    const stage = this.stage = this.contentEl.createDiv({ cls: 'orbit-diagrams-stage' });
+    const svg = this.view = this.svg.cloneNode(true);
     this.modalEl.addClass('orbit-diagrams-modal');
-    const stage = this.contentEl.createDiv({ cls: 'orbit-diagrams-stage' });
-    const svg = this.svg.cloneNode(true);
     if (!svg.id) svg.id = `orbit-diagrams-copy-${++copyCount}`;
     isolateIds(svg, `${svg.id}-full`);
     renameCopy(svg, '-full');
-    if (this.plugin.peleMode && (this.svg.classList.contains('pele') || !svg.viewBox?.baseVal?.width)) {
-      this.size = peleResetCopySvg(svg, this.svg);
+    const vb = validViewBox(this.svg);
+    let size;
+    if (this.plugin.peleMode && (this.svg.classList.contains('pele') || !validViewBox(svg))) {
+      size = peleResetCopySvg(svg, this.svg);
     } else {
-      const box = this.svg.viewBox.baseVal;
-      this.size = { w: box.width || this.svg.clientWidth, h: box.height || this.svg.clientHeight };
       svg.removeAttribute('style');
+      size = { w: vb?.w || this.svg.clientWidth, h: vb?.h || this.svg.clientHeight };
     }
-    this.size = {
-      w: Math.max(1, Number(this.size?.w) || 1),
-      h: Math.max(1, Number(this.size?.h) || 1),
-    };
+    this.size = { w: Math.max(1, Number(size?.w) || 1), h: Math.max(1, Number(size?.h) || 1) };
     svg.setAttribute('width', String(this.size.w));
     svg.setAttribute('height', String(this.size.h));
     stage.appendChild(svg);
-    this.stage = stage;
-    this.view = svg;
+
     const bar = this.contentEl.createDiv({ cls: 'orbit-diagrams-zoombar' });
-    const button = (icon, label, run) => {
-      const b = bar.createEl('button', { cls: 'orbit-diagrams-icon-btn', attr: { type: 'button', 'aria-label': label } });
-      setIcon(b, icon);
-      b.addEventListener('click', run);
+    const buttons = [
+      ['zoom-out', t.zoomOut, () => this.zoom(0.8)],
+      ['maximize', t.fit, () => this.fitView()],
+      ['scan', t.actual, () => this.place(1)],
+      ['zoom-in', t.zoomIn, () => this.zoom(1.25)],
+    ];
+    for (const [iconName, label, action] of buttons) {
+      const btn = bar.createEl('button', {
+        cls: 'orbit-diagrams-icon-btn',
+        attr: { type: 'button', 'aria-label': label },
+      });
+      setIcon(btn, iconName);
+      btn.addEventListener('click', action);
+    }
+
+    this.scale = 1;
+    this.x = 0;
+    this.y = 0;
+    const pts = new Map();
+    const on = (event, fn, opts) => stage.addEventListener(event, fn, opts);
+    let drag = null;
+    let pinch = null;
+
+    const sync = () => {
+      const [a, b] = [...pts.values()];
+      drag = pts.size === 1 ? { x: a.x - this.x, y: a.y - this.y } : null;
+      pinch = pts.size === 2 ? { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, s: this.scale } : null;
     };
-    button('zoom-out', t.zoomOut, () => this.zoom(1 / 1.25));
-    button('maximize', t.fit, () => this.fitView());
-    button('scan', t.actual, () => this.place(1));
-    button('zoom-in', t.zoomIn, () => this.zoom(1.25));
-    this.scale = 1; this.x = 0; this.y = 0;
-    stage.addEventListener('wheel', (e) => {
-      e.preventDefault();
-      const r = stage.getBoundingClientRect();
-      this.zoom(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0025)), e.clientX - r.left, e.clientY - r.top);
+
+    on('wheel', (event) => {
+      event.preventDefault();
+      const rect = stage.getBoundingClientRect();
+      this.zoom(Math.exp(-event.deltaY * (event.ctrlKey ? 0.01 : 0.0025)), event.clientX - rect.left, event.clientY - rect.top);
     }, { passive: false });
-    const pointers = new Map();
-    let drag = null, pinch = null;
-    const start = () => {
-      const [a, b] = [...pointers.values()];
-      drag = pointers.size === 1 ? { x: a.x - this.x, y: a.y - this.y } : null;
-      pinch = pointers.size === 2 ? { distance: Math.hypot(a.x - b.x, a.y - b.y) || 1, scale: this.scale } : null;
-    };
-    stage.addEventListener('pointerdown', (e) => {
-      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      stage.setPointerCapture(e.pointerId);
+
+    on('pointerdown', (event) => {
+      pts.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      try {
+        stage.setPointerCapture?.(event.pointerId);
+      } catch {}
       stage.addClass('is-dragging');
-      start();
+      sync();
     });
-    stage.addEventListener('pointermove', (e) => {
-      if (!pointers.has(e.pointerId)) return;
-      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (pinch && pointers.size === 2) {
-        const [a, b] = [...pointers.values()];
-        const r = stage.getBoundingClientRect();
-        const factor = pinch.scale * (Math.hypot(a.x - b.x, a.y - b.y) / pinch.distance) / this.scale;
-        this.zoom(factor, (a.x + b.x) / 2 - r.left, (a.y + b.y) / 2 - r.top);
+
+    on('pointermove', (event) => {
+      if (!pts.has(event.pointerId)) return;
+      pts.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (pinch && pts.size === 2) {
+        const [a, b] = [...pts.values()];
+        const rect = stage.getBoundingClientRect();
+        const factor = (pinch.s * (Math.hypot(a.x - b.x, a.y - b.y) / pinch.d)) / this.scale;
+        this.zoom(factor, (a.x + b.x) / 2 - rect.left, (a.y + b.y) / 2 - rect.top);
       } else if (drag) {
-        this.x = e.clientX - drag.x; this.y = e.clientY - drag.y; this.apply();
+        this.x = event.clientX - drag.x;
+        this.y = event.clientY - drag.y;
+        this.apply();
       }
     });
-    const end = (e) => {
-      pointers.delete(e.pointerId);
-      start();
-      if (!pointers.size) stage.removeClass('is-dragging');
+
+    const end = (event) => {
+      pts.delete(event.pointerId);
+      sync();
+      if (!pts.size) stage.removeClass('is-dragging');
     };
-    stage.addEventListener('pointerup', end);
-    stage.addEventListener('pointercancel', end);
-    stage.addEventListener('dblclick', () => (Math.abs(this.scale - 1) < 0.01 ? this.fitView() : this.place(1)));
-    this.scope.register([], '=', () => { this.zoom(1.25); return false; });
-    this.scope.register(['Shift'], '=', () => { this.zoom(1.25); return false; });
-    this.scope.register([], '+', () => { this.zoom(1.25); return false; });
-    this.scope.register([], '-', () => { this.zoom(1 / 1.25); return false; });
-    this.scope.register([], '0', () => { this.fitView(); return false; });
+    on('pointerup', end);
+    on('pointercancel', end);
+    on('dblclick', () => (Math.abs(this.scale - 1) < 0.01 ? this.fitView() : this.place(1)));
+
+    const shortcuts = [
+      [[], '='],
+      [['Shift'], '='],
+      [[], '+'],
+      [[], '-', 0.8],
+      [[], '0', 0],
+    ];
+    for (const [mods, key, action] of shortcuts) {
+      this.scope.register(mods, key, () => {
+        if (action === 0) this.fitView();
+        else this.zoom(action || 1.25);
+        return false;
+      });
+    }
+
     this.cancelFit = nextFrame(stage.ownerDocument?.defaultView, () => {
       this.cancelFit = null;
       this.fitView();
@@ -99,32 +128,29 @@ class FullView extends Modal {
   }
 
   fitView() {
-    const r = this.stage.getBoundingClientRect();
-    const availW = r.width - 32;
-    const availH = r.height - 32;
-    const target = availW > 0 && availH > 0
-      ? Math.min(availW / this.size.w, availH / this.size.h, 2)
-      : 1;
-    this.place(target);
+    const rect = this.stage.getBoundingClientRect();
+    const w = rect.width - 32;
+    const h = rect.height - 32;
+    this.place(w > 0 && h > 0 ? Math.min(w / this.size.w, h / this.size.h, 2) : 1);
   }
 
   place(scale) {
-    const r = this.stage.getBoundingClientRect();
-    const safe = Number.isFinite(scale) && scale > 0 ? Math.min(8, Math.max(0.1, scale)) : 1;
-    this.scale = safe;
-    this.x = (r.width - this.size.w * safe) / 2;
-    this.y = (r.height - this.size.h * safe) / 2;
+    const rect = this.stage.getBoundingClientRect();
+    this.scale = clamp(scale);
+    this.x = (rect.width - this.size.w * this.scale) / 2;
+    this.y = (rect.height - this.size.h * this.scale) / 2;
     this.apply();
   }
 
   zoom(factor, cx, cy) {
     if (!Number.isFinite(factor) || factor <= 0) return;
-    const r = this.stage.getBoundingClientRect();
-    cx ??= r.width / 2; cy ??= r.height / 2;
-    const base = Number.isFinite(this.scale) && this.scale > 0 ? this.scale : 1;
-    const next = Math.min(8, Math.max(0.1, base * factor));
-    this.x = cx - (cx - this.x) * (next / base);
-    this.y = cy - (cy - this.y) * (next / base);
+    const rect = this.stage.getBoundingClientRect();
+    const before = clamp(this.scale);
+    const next = clamp(before * factor);
+    const ox = cx ?? rect.width / 2;
+    const oy = cy ?? rect.height / 2;
+    this.x = ox - (ox - this.x) * (next / before);
+    this.y = oy - (oy - this.y) * (next / before);
     this.scale = next;
     this.apply();
   }

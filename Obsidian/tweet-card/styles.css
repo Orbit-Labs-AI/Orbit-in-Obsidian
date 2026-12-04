@@ -5,120 +5,366 @@
   max-width: var(--tweet-card-width, 550px);
   margin: 0.75em 0;
   container-type: inline-size;
-}
-
-.tweet-card-centered .tweet-card-host {
-  clear: both;
-  margin-inline: auto;
-}
-
-.tweet-card-host--editor {
-  display: inline-block;
-  vertical-align: top;
-  margin: 0.3em 0;
-  white-space: normal;
-  text-indent: 0;
-  line-height: normal;
-  cursor: default;
-}
-
-.tweet-card-centered .tweet-card-host--editor {
-  display: block;
-  margin: 0.3em auto;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 180px;
+  .tweet-card-centered & {
+    clear: both;
+    margin-inline: auto;
+  }
+  &.is-resizing {
+    content-visibility: visible;
+  }
+  &.tweet-card-host--editor {
+    display: inline-block;
+    vertical-align: top;
+    margin: 0.3em 0;
+    white-space: normal;
+    text-indent: 0;
+    line-height: normal;
+    cursor: default;
+    .tweet-card-centered & {
+      display: block;
+      margin: 0.3em auto;
+    }
+  }
+  &:has(.link-card) .tweet-card-menu {
+    inset-inline-end: 10px;
+  }
+  &:hover .tweet-card-menu,
+  .tweet-card-menu:focus-visible,
+  &:hover .tweet-card-resize,
+  &.is-resizing .tweet-card-resize {
+    opacity: 1;
+  }
+  .tweet-card-menu {
+    position: absolute;
+    top: 10px;
+    inset-inline-end: 44px;
+    z-index: 1;
+    display: flex;
+    width: auto;
+    height: auto;
+    padding: 4px;
+    border-radius: var(--radius-s);
+    background-color: var(--background-primary);
+    color: var(--text-muted);
+    box-shadow: none;
+    opacity: 0;
+    transition: opacity var(--orbit-ui-fast, 100ms) ease;
+  }
+  .tweet-card-resize {
+    position: absolute;
+    top: 50%;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    box-sizing: border-box;
+    width: 20px;
+    height: 56px;
+    max-height: calc(100% - 24px);
+    padding-inline-end: 5px;
+    transform: translateY(-50%);
+    cursor: ew-resize;
+    opacity: 0;
+    touch-action: none;
+    user-select: none;
+    transition: opacity var(--orbit-ui-fast, 100ms) ease;
+    &.mod-end {
+      inset-inline-end: 0;
+    }
+    &.mod-start {
+      inset-inline-start: 0;
+      display: none;
+      justify-content: flex-start;
+      padding-inline: 5px 0;
+      .tweet-card-centered & {
+        display: flex;
+      }
+    }
+    &::after {
+      content: "";
+      width: 4px;
+      height: 100%;
+      max-height: 36px;
+      border-radius: 999px;
+      background-color: var(--text-faint);
+      box-shadow: 0 0 0 1px var(--background-primary);
+      transition: background-color var(--orbit-ui-feedback, 80ms) ease;
+    }
+    &:hover::after {
+      background-color: var(--interactive-accent);
+    }
+  }
+  &.is-resizing .tweet-card-resize::after {
+    background-color: var(--interactive-accent);
+  }
+  .tweet-card {
+    --tc-bg: var(--background-primary);
+    --tc-fg: var(--text-normal);
+    --tc-muted: var(--text-muted);
+    --tc-border: var(--background-modifier-border);
+    --tc-soft: var(--background-secondary);
+    --tc-hover: var(--background-modifier-hover);
+    --tc-blue: #1d9bf0;
+    --tc-pink: #f91880;
+    --tc-gap: 10px;
+    --tc-avatar: 40px;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    gap: var(--tc-gap);
+    width: 100%;
+    margin: 0;
+    padding: 14px 16px;
+    border: 1px solid var(--tc-border);
+    border-radius: 16px;
+    background: var(--tc-bg);
+    color: var(--tc-fg);
+    font: 400 15px/1.4 var(--font-interface);
+    text-align: start;
+    overflow-wrap: anywhere;
+    transition: border-color var(--orbit-ui-feedback, 80ms) ease, box-shadow var(--orbit-ui-feedback, 80ms) ease;
+    .tweet-card-light & {
+      --tc-bg: #fff;
+      --tc-fg: #0f1419;
+      --tc-muted: #536471;
+      --tc-border: #cfd9de;
+      --tc-soft: #f7f9f9;
+      --tc-hover: rgb(15 20 25 / 0.05);
+    }
+    .tweet-card-dark & {
+      --tc-bg: #000;
+      --tc-fg: #e7e9ea;
+      --tc-muted: #71767b;
+      --tc-border: #2f3336;
+      --tc-soft: #16181c;
+      --tc-hover: rgb(231 233 234 / 0.07);
+    }
+    .tweet-card-compact & {
+      --tc-gap: 8px;
+      --tc-avatar: 32px;
+      padding: 10px 12px;
+      font-size: 14px;
+    }
+    &:hover {
+      border-color: var(--background-modifier-border-hover);
+      box-shadow: var(--shadow-s);
+    }
+    * {
+      box-sizing: border-box;
+    }
+    a {
+      color: inherit;
+      text-decoration: none;
+      background: none;
+      padding: 0;
+    }
+    img {
+      display: block;
+      max-width: none;
+      margin: 0;
+      border: 0;
+      border-radius: 0;
+      box-shadow: none;
+    }
+    button {
+      height: auto;
+      margin: 0;
+      border: 0;
+      box-shadow: none;
+      font: inherit;
+      cursor: pointer;
+    }
+    &.tweet-card--status {
+      flex-direction: row;
+      align-items: center;
+      gap: 14px;
+    }
+    .tweet-card__avatar-img {
+      width: 100%;
+      height: 100%;
+      border-radius: 50%;
+      object-fit: cover;
+      background: var(--tc-soft);
+      &.is-square {
+        border-radius: 6px;
+      }
+      &.is-initial {
+        display: grid;
+        place-items: center;
+        background: var(--interactive-accent);
+        color: var(--text-on-accent);
+        font-weight: 700;
+      }
+    }
+    .tweet-card__handle {
+      color: var(--tc-muted);
+    }
+    a:is(.tweet-card__entity, .tweet-card__more) {
+      color: var(--tc-blue);
+      &:hover {
+        text-decoration: underline;
+      }
+    }
+    .tweet-card__media-item {
+      position: relative;
+      display: block;
+      flex: 1 1 0;
+      min-width: 0;
+      min-height: 0;
+      overflow: hidden;
+      background: var(--tc-soft);
+      cursor: pointer;
+      :is(img, video) {
+        display: block;
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+      }
+      video {
+        background: #000;
+      }
+    }
+    .tweet-card__play {
+      width: 54px;
+      height: 54px;
+      padding: 0;
+      border: 3px solid #fff;
+      background: var(--tc-blue);
+      box-shadow: 0 2px 10px rgb(0 0 0 / 0.3);
+      .tweet-card__icon {
+        width: 24px;
+        height: 24px;
+        margin-left: 3px;
+      }
+    }
+    .tweet-card__veil {
+      position: absolute;
+      inset: 0;
+      z-index: 1;
+      display: grid;
+      place-items: center;
+      width: 100%;
+      height: 100%;
+      padding: 16px;
+      border-radius: 0;
+      background: rgb(0 0 0 / 0.35);
+      color: #fff;
+      font-weight: 600;
+    }
+    :is(.tweet-card__preview, .tweet-card__article, .tweet-card__quote, .tweet-card__community-note) {
+      border: 1px solid var(--tc-border);
+      border-radius: 14px;
+    }
+    :is(.tweet-card__preview, .tweet-card__article) {
+      display: block;
+      overflow: hidden;
+    }
+    a:is(.tweet-card__preview, .tweet-card__article, .tweet-card__quote):hover {
+      background: var(--tc-hover);
+    }
+    :is(.tweet-card__preview-media, .tweet-card__article-media) img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+    }
+    .tweet-card__preview--small {
+      display: flex;
+    }
+    .tweet-card__poll-image {
+      position: relative;
+      width: 28px;
+      height: 28px;
+      border-radius: 4px;
+      background: var(--tc-soft);
+      object-fit: contain;
+    }
+    .tweet-card__quote {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 10px 12px;
+      font-size: 14px;
+      &.is-unavailable {
+        color: var(--tc-muted);
+      }
+      .tweet-card__quote-header .tweet-card__avatar-img {
+        flex: none;
+        width: 20px;
+        height: 20px;
+        margin-right: 2px;
+      }
+    }
+    .tweet-card__community-note-title {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-weight: 700;
+      .tweet-card__icon {
+        width: 18px;
+        height: 18px;
+      }
+    }
+    :is(a.tweet-card__status-link, .tweet-card__retry) {
+      padding: 0;
+      background: none;
+      color: var(--tc-blue);
+      font-weight: 600;
+      &:hover {
+        text-decoration: underline;
+      }
+    }
+    a.link-card__title {
+      color: var(--tc-fg);
+      font-weight: 700;
+      &:hover {
+        text-decoration: underline;
+      }
+    }
+  }
+  .tweet-card__avatar {
+    flex: none;
+    width: var(--tc-avatar);
+    height: var(--tc-avatar);
+  }
+  .tweet-card__name {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    min-width: 0;
+    font-weight: 700;
+    &:hover .tweet-card__name-text {
+      text-decoration: underline;
+    }
+  }
+  .tweet-card__logo {
+    flex: none;
+    align-self: flex-start;
+  }
+  .tweet-card__time {
+    min-width: 0;
+    &:hover {
+      text-decoration: underline;
+    }
+  }
+  .tweet-card__stat {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    &.tweet-card__stat--reply:hover {
+      color: var(--tc-blue);
+    }
+    &.tweet-card__stat--like:hover {
+      color: var(--tc-pink);
+    }
+  }
 }
 
 .tweet-card-line .external-link {
   display: none;
-}
-
-.tweet-card-host .tweet-card {
-  --tc-bg: var(--background-primary);
-  --tc-fg: var(--text-normal);
-  --tc-muted: var(--text-muted);
-  --tc-border: var(--background-modifier-border);
-  --tc-soft: var(--background-secondary);
-  --tc-hover: var(--background-modifier-hover);
-  --tc-blue: #1d9bf0;
-  --tc-pink: #f91880;
-  --tc-gap: 10px;
-  --tc-avatar: 40px;
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  gap: var(--tc-gap);
-  width: 100%;
-  margin: 0;
-  padding: 14px 16px;
-  border: 1px solid var(--tc-border);
-  border-radius: 16px;
-  background: var(--tc-bg);
-  color: var(--tc-fg);
-  font-family: var(--font-interface);
-  font-size: 15px;
-  font-weight: 400;
-  line-height: 1.4;
-  text-align: start;
-  overflow-wrap: anywhere;
-  transition: border-color var(--orbit-ui-feedback, 80ms) ease, box-shadow var(--orbit-ui-feedback, 80ms) ease;
-}
-
-.tweet-card-light .tweet-card-host .tweet-card {
-  --tc-bg: #ffffff;
-  --tc-fg: #0f1419;
-  --tc-muted: #536471;
-  --tc-border: #cfd9de;
-  --tc-soft: #f7f9f9;
-  --tc-hover: rgba(15, 20, 25, 0.05);
-}
-
-.tweet-card-dark .tweet-card-host .tweet-card {
-  --tc-bg: #000000;
-  --tc-fg: #e7e9ea;
-  --tc-muted: #71767b;
-  --tc-border: #2f3336;
-  --tc-soft: #16181c;
-  --tc-hover: rgba(231, 233, 234, 0.07);
-}
-
-.tweet-card-compact .tweet-card-host .tweet-card {
-  --tc-gap: 8px;
-  --tc-avatar: 32px;
-  padding: 10px 12px;
-  font-size: 14px;
-}
-
-.tweet-card-host .tweet-card:hover {
-  border-color: var(--background-modifier-border-hover);
-  box-shadow: var(--shadow-s);
-}
-
-.tweet-card-host .tweet-card * {
-  box-sizing: border-box;
-}
-
-.tweet-card-host .tweet-card a {
-  color: inherit;
-  text-decoration: none;
-  background: none;
-  padding: 0;
-}
-
-.tweet-card-host .tweet-card img {
-  display: block;
-  max-width: none;
-  margin: 0;
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
-}
-
-.tweet-card-host .tweet-card button {
-  height: auto;
-  margin: 0;
-  border: 0;
-  box-shadow: none;
-  font: inherit;
-  cursor: pointer;
 }
 
 .tweet-card__icon {
@@ -135,32 +381,6 @@
   min-width: 0;
 }
 
-.tweet-card-host .tweet-card__avatar {
-  flex: none;
-  width: var(--tc-avatar);
-  height: var(--tc-avatar);
-}
-
-.tweet-card-host .tweet-card .tweet-card__avatar-img {
-  width: 100%;
-  height: 100%;
-  border-radius: 50%;
-  object-fit: cover;
-  background: var(--tc-soft);
-}
-
-.tweet-card-host .tweet-card .tweet-card__avatar-img.is-square {
-  border-radius: 6px;
-}
-
-.tweet-card-host .tweet-card .tweet-card__avatar-img.is-initial {
-  display: grid;
-  place-items: center;
-  background: var(--interactive-accent);
-  color: var(--text-on-accent);
-  font-weight: 700;
-}
-
 .tweet-card__author {
   display: flex;
   flex: 1;
@@ -169,46 +389,27 @@
   line-height: 1.3;
 }
 
-.tweet-card-host .tweet-card__name {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  min-width: 0;
-  font-weight: 700;
-}
-
 .tweet-card__name-text,
-.tweet-card-host .tweet-card__handle {
+.tweet-card__handle,
+.tweet-card__quote-name,
+.tweet-card__quote-handle,
+.tweet-card__time,
+.link-card__site-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.tweet-card-host .tweet-card .tweet-card__handle {
-  color: var(--tc-muted);
-}
-
-.tweet-card-host .tweet-card__name:hover .tweet-card__name-text {
-  text-decoration: underline;
 }
 
 .tweet-card__badge {
   width: 18px;
   height: 18px;
   color: var(--tc-blue);
-}
-
-.tweet-card__badge--gold {
-  color: #e2b719;
-}
-
-.tweet-card__badge--gray {
-  color: #829aab;
-}
-
-.tweet-card-host .tweet-card__logo {
-  flex: none;
-  align-self: flex-start;
+  &.tweet-card__badge--gold {
+    color: #e2b719;
+  }
+  &.tweet-card__badge--gray {
+    color: #829aab;
+  }
 }
 
 .tweet-card__logo .tweet-card__icon,
@@ -223,18 +424,9 @@
   font-size: 14px;
 }
 
-.tweet-card__text {
+.tweet-card__text,
+.tweet-card__community-note-text {
   white-space: pre-wrap;
-}
-
-.tweet-card-host .tweet-card a.tweet-card__entity,
-.tweet-card-host .tweet-card a.tweet-card__more {
-  color: var(--tc-blue);
-}
-
-.tweet-card-host .tweet-card a.tweet-card__entity:hover,
-.tweet-card-host .tweet-card a.tweet-card__more:hover {
-  text-decoration: underline;
 }
 
 .tweet-card__more {
@@ -253,6 +445,10 @@
   border: 1px solid var(--tc-border);
   border-radius: 14px;
   background: var(--tc-soft);
+  &.is-sensitive img {
+    filter: blur(28px);
+    transform: scale(1.1);
+  }
 }
 
 .tweet-card__media-row {
@@ -262,101 +458,41 @@
   min-height: 0;
 }
 
-.tweet-card-host .tweet-card .tweet-card__media-item {
-  position: relative;
-  display: block;
-  flex: 1 1 0;
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-  background: var(--tc-soft);
-  cursor: pointer;
-}
-
-.tweet-card-host .tweet-card .tweet-card__media-item img,
-.tweet-card__media-item video {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-}
-
-.tweet-card__media-item video {
-  background: #000;
-}
-
-.tweet-card__media.is-sensitive img {
-  filter: blur(28px);
-  transform: scale(1.1);
-}
-
 .tweet-card__media-tag {
   position: absolute;
   bottom: 8px;
   left: 8px;
   padding: 1px 6px;
   border-radius: 4px;
-  background: rgba(0, 0, 0, 0.72);
+  background: rgb(0 0 0 / 0.72);
   color: #fff;
-  font-size: 12px;
-  font-weight: 700;
-  line-height: 16px;
+  font: 700 12px/16px var(--font-interface);
   pointer-events: none;
 }
 
-.tweet-card-host .tweet-card .tweet-card__play {
+:is(.tweet-card__play, .tweet-card__preview-play) {
   position: absolute;
   inset: 0;
   display: grid;
   place-items: center;
-  width: 54px;
-  height: 54px;
   margin: auto;
-  padding: 0;
-  border: 3px solid #fff;
   border-radius: 50%;
-  background: var(--tc-blue);
   color: #fff;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
 }
 
-.tweet-card__play .tweet-card__icon {
-  width: 24px;
-  height: 24px;
-  margin-left: 3px;
+.tweet-card__preview-play {
+  width: 48px;
+  height: 48px;
+  background: rgb(0 0 0 / 0.6);
+  pointer-events: none;
+  .tweet-card__icon {
+    width: 22px;
+    height: 22px;
+    margin-left: 2px;
+  }
 }
 
-.tweet-card-host .tweet-card .tweet-card__veil {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  display: grid;
-  place-items: center;
-  width: 100%;
-  height: 100%;
-  padding: 16px;
-  border-radius: 0;
-  background: rgba(0, 0, 0, 0.35);
-  color: #fff;
-  font-weight: 600;
-}
-
-.tweet-card-host .tweet-card .tweet-card__preview,
-.tweet-card-host .tweet-card .tweet-card__article {
-  display: block;
-  overflow: hidden;
-  border: 1px solid var(--tc-border);
-  border-radius: 14px;
-}
-
-.tweet-card-host .tweet-card a.tweet-card__preview:hover,
-.tweet-card-host .tweet-card a.tweet-card__article:hover,
-.tweet-card-host .tweet-card a.tweet-card__quote:hover {
-  background: var(--tc-hover);
-}
-
-.tweet-card__preview-media,
-.tweet-card__article-media {
+:is(.tweet-card__preview-media, .tweet-card__article-media) {
   position: relative;
   aspect-ratio: var(--tc-aspect, 1.91);
   max-height: var(--tweet-card-media-height, 440px);
@@ -364,35 +500,7 @@
   background: var(--tc-soft);
 }
 
-.tweet-card-host .tweet-card .tweet-card__preview-media img,
-.tweet-card-host .tweet-card .tweet-card__article-media img {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-}
-
-.tweet-card__preview-play {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  width: 48px;
-  height: 48px;
-  margin: auto;
-  border-radius: 50%;
-  background: rgba(0, 0, 0, 0.6);
-  color: #fff;
-  pointer-events: none;
-}
-
-.tweet-card__preview-play .tweet-card__icon {
-  width: 22px;
-  height: 22px;
-  margin-left: 2px;
-}
-
-.tweet-card__preview-body,
-.tweet-card__article-body {
+:is(.tweet-card__preview-body, .tweet-card__article-body) {
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -402,14 +510,19 @@
   line-height: 1.35;
 }
 
-.tweet-card__preview-domain,
-.tweet-card__preview-text,
-.tweet-card__article-text {
+:is(
+  .tweet-card__preview-domain,
+  .tweet-card__preview-text,
+  .tweet-card__article-text,
+  .tweet-card__quote-handle,
+  .tweet-card__status-text,
+  .tweet-card--loading .tweet-card__logo,
+  .link-card__text
+) {
   color: var(--tc-muted);
 }
 
-.tweet-card__preview-title,
-.tweet-card__article-title {
+:is(.tweet-card__preview-title, .tweet-card__article-title, .tweet-card__quote-name) {
   font-weight: 700;
 }
 
@@ -419,15 +532,20 @@
 
 .tweet-card__article-label {
   color: var(--tc-muted);
-  font-size: 12px;
-  font-weight: 700;
+  font: 700 12px/1.3 var(--font-interface);
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
 
-.tweet-card__preview-title,
-.tweet-card__preview-text,
-.tweet-card__article-title {
+:is(
+  .tweet-card__preview-title,
+  .tweet-card__preview-text,
+  .tweet-card__article-title,
+  .tweet-card__article-text,
+  .tweet-card__quote-text,
+  .link-card__title,
+  .link-card__text
+) {
   display: -webkit-box;
   overflow: hidden;
   -webkit-box-orient: vertical;
@@ -435,28 +553,28 @@
   line-clamp: 2;
 }
 
-.tweet-card__article-text {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
+:is(.tweet-card__article-text, .link-card__title, .link-card__text) {
   -webkit-line-clamp: 3;
   line-clamp: 3;
 }
 
-.tweet-card-host .tweet-card .tweet-card__preview--small {
-  display: flex;
+.tweet-card__quote-text {
+  white-space: pre-wrap;
+  -webkit-line-clamp: 6;
+  line-clamp: 6;
 }
 
-.tweet-card__preview--small .tweet-card__preview-media {
-  flex: none;
-  width: 104px;
-  aspect-ratio: 1;
-  border-right: 1px solid var(--tc-border);
-  border-bottom: 0;
-}
-
-.tweet-card__preview--small .tweet-card__preview-body {
-  justify-content: center;
+.tweet-card__preview--small {
+  .tweet-card__preview-media {
+    flex: none;
+    width: 104px;
+    aspect-ratio: 1;
+    border-right: 1px solid var(--tc-border);
+    border-bottom: 0;
+  }
+  .tweet-card__preview-body {
+    justify-content: center;
+  }
 }
 
 .tweet-card__poll {
@@ -474,6 +592,12 @@
   overflow: hidden;
   border-radius: 6px;
   font-size: 14px;
+  &.is-winner {
+    font-weight: 700;
+    .tweet-card__poll-bar {
+      background: color-mix(in srgb, var(--tc-blue) 28%, transparent);
+    }
+  }
 }
 
 .tweet-card__poll-bar {
@@ -481,23 +605,6 @@
   inset: 0 auto 0 0;
   border-radius: 6px;
   background: var(--tc-hover);
-}
-
-.tweet-card__poll-row.is-winner {
-  font-weight: 700;
-}
-
-.tweet-card__poll-row.is-winner .tweet-card__poll-bar {
-  background: color-mix(in srgb, var(--tc-blue) 28%, transparent);
-}
-
-.tweet-card-host .tweet-card .tweet-card__poll-image {
-  position: relative;
-  width: 28px;
-  height: 28px;
-  border-radius: 4px;
-  background: var(--tc-soft);
-  object-fit: contain;
 }
 
 .tweet-card__poll-label {
@@ -514,20 +621,6 @@
   font-size: 13px;
 }
 
-.tweet-card-host .tweet-card .tweet-card__quote {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 10px 12px;
-  border: 1px solid var(--tc-border);
-  border-radius: 14px;
-  font-size: 14px;
-}
-
-.tweet-card-host .tweet-card .tweet-card__quote.is-unavailable {
-  color: var(--tc-muted);
-}
-
 .tweet-card__quote-header {
   display: flex;
   align-items: center;
@@ -535,48 +628,23 @@
   min-width: 0;
 }
 
-.tweet-card-host .tweet-card .tweet-card__quote-header .tweet-card__avatar-img {
-  flex: none;
-  width: 20px;
-  height: 20px;
-  margin-right: 2px;
-}
-
-.tweet-card__quote-name {
-  overflow: hidden;
-  font-weight: 700;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.tweet-card__quote-handle {
-  overflow: hidden;
-  color: var(--tc-muted);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.tweet-card__quote .tweet-card__badge {
-  width: 16px;
-  height: 16px;
-}
-
-.tweet-card__quote-text {
-  display: -webkit-box;
-  overflow: hidden;
-  white-space: pre-wrap;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 6;
-  line-clamp: 6;
-}
-
-.tweet-card__quote .tweet-card__entity {
-  color: var(--tc-blue);
-}
-
-.tweet-card__quote .tweet-card__media {
-  --tc-media-height: min(calc(var(--tweet-card-media-height, 440px) / 2), 50vh);
-  border-radius: 10px;
+.tweet-card__quote {
+  .tweet-card__badge {
+    width: 16px;
+    height: 16px;
+  }
+  .tweet-card__entity {
+    color: var(--tc-blue);
+  }
+  .tweet-card__media {
+    --tc-media-height: min(calc(var(--tweet-card-media-height, 440px) / 2), 50vh);
+    border-radius: 10px;
+  }
+  .tweet-card__community-note {
+    padding: 8px 10px;
+    border-radius: 10px;
+    font-size: 13px;
+  }
 }
 
 .tweet-card__community-note {
@@ -584,32 +652,8 @@
   flex-direction: column;
   gap: 4px;
   padding: 10px 12px;
-  border: 1px solid var(--tc-border);
-  border-radius: 14px;
   background: var(--tc-soft);
   font-size: 14px;
-}
-
-.tweet-card__quote .tweet-card__community-note {
-  padding: 8px 10px;
-  border-radius: 10px;
-  font-size: 13px;
-}
-
-.tweet-card-host .tweet-card .tweet-card__community-note-title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-weight: 700;
-}
-
-.tweet-card__community-note-title .tweet-card__icon {
-  width: 18px;
-  height: 18px;
-}
-
-.tweet-card__community-note-text {
-  white-space: pre-wrap;
 }
 
 .tweet-card__notice {
@@ -627,30 +671,11 @@
   font-size: 14px;
 }
 
-.tweet-card-host .tweet-card__time {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.tweet-card-host .tweet-card__time:hover {
-  text-decoration: underline;
-}
-
 .tweet-card__stats {
   display: flex;
   flex: none;
   align-items: center;
   gap: 16px;
-}
-
-.tweet-card-host .tweet-card__stat {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
 }
 
 .tweet-card__stat .tweet-card__icon {
@@ -662,54 +687,31 @@
   color: var(--tc-pink);
 }
 
-.tweet-card-host .tweet-card__stat--reply:hover {
-  color: var(--tc-blue);
-}
-
-.tweet-card-host .tweet-card__stat--like:hover {
-  color: var(--tc-pink);
-}
-
 .tweet-card__skeleton {
   border-radius: 6px;
-  background-color: var(--tc-soft);
+  background: var(--tc-soft);
   animation: orbit-ui-pulse var(--orbit-ui-pulse, 1200ms) ease-in-out infinite;
-}
-
-.tweet-card__skeleton--avatar {
-  flex: none;
-  width: var(--tc-avatar);
-  height: var(--tc-avatar);
-  border-radius: 50%;
-}
-
-.tweet-card__skeleton--name {
-  width: 40%;
-  height: 14px;
-}
-
-.tweet-card__skeleton--handle {
-  width: 25%;
-  height: 12px;
-  margin-top: 6px;
-}
-
-.tweet-card__skeleton--line {
-  height: 14px;
-}
-
-.tweet-card__skeleton--line.is-short {
-  width: 60%;
-}
-
-.tweet-card--loading .tweet-card__logo {
-  color: var(--tc-muted);
-}
-
-.tweet-card-host .tweet-card--status {
-  flex-direction: row;
-  align-items: center;
-  gap: 14px;
+  &.tweet-card__skeleton--avatar {
+    flex: none;
+    width: var(--tc-avatar);
+    height: var(--tc-avatar);
+    border-radius: 50%;
+  }
+  &.tweet-card__skeleton--name {
+    width: 40%;
+    height: 14px;
+  }
+  &.tweet-card__skeleton--handle {
+    width: 25%;
+    height: 12px;
+    margin-top: 6px;
+  }
+  &.tweet-card__skeleton--line {
+    height: 14px;
+    &.is-short {
+      width: 60%;
+    }
+  }
 }
 
 .tweet-card__status-logo.tweet-card__icon {
@@ -725,115 +727,10 @@
   min-width: 0;
 }
 
-.tweet-card__status-text {
-  color: var(--tc-muted);
-}
-
 .tweet-card__status-actions {
   display: flex;
   align-items: center;
   gap: 16px;
-}
-
-.tweet-card-host .tweet-card a.tweet-card__status-link,
-.tweet-card-host .tweet-card .tweet-card__retry {
-  padding: 0;
-  background: none;
-  color: var(--tc-blue);
-  font-weight: 600;
-}
-
-.tweet-card-host .tweet-card a.tweet-card__status-link:hover,
-.tweet-card-host .tweet-card .tweet-card__retry:hover {
-  text-decoration: underline;
-}
-
-.tweet-card-host .tweet-card-menu {
-  position: absolute;
-  top: 10px;
-  inset-inline-end: 44px;
-  z-index: 1;
-  display: flex;
-  width: auto;
-  height: auto;
-  padding: 4px;
-  border-radius: var(--radius-s);
-  background-color: var(--background-primary);
-  color: var(--text-muted);
-  box-shadow: none;
-  opacity: 0;
-  transition: opacity var(--orbit-ui-fast, 100ms) ease;
-}
-
-.tweet-card-host:has(.link-card) .tweet-card-menu {
-  inset-inline-end: 10px;
-}
-
-.tweet-card-host:hover .tweet-card-menu,
-.tweet-card-host .tweet-card-menu:focus-visible {
-  opacity: 1;
-}
-
-@media (hover: none) {
-  .tweet-card-host .tweet-card-menu {
-    opacity: 1;
-  }
-}
-
-.tweet-card-host .tweet-card-resize {
-  position: absolute;
-  top: 50%;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  box-sizing: border-box;
-  width: 20px;
-  padding-inline-end: 5px;
-  height: 56px;
-  max-height: calc(100% - 24px);
-  transform: translateY(-50%);
-  cursor: ew-resize;
-  opacity: 0;
-  touch-action: none;
-  user-select: none;
-  transition: opacity var(--orbit-ui-fast, 100ms) ease;
-}
-
-.tweet-card-host .tweet-card-resize.mod-end {
-  inset-inline-end: 0;
-}
-
-.tweet-card-host .tweet-card-resize.mod-start {
-  inset-inline-start: 0;
-  display: none;
-  justify-content: flex-start;
-  padding-inline: 5px 0;
-}
-
-.tweet-card-centered .tweet-card-host .tweet-card-resize.mod-start {
-  display: flex;
-}
-
-.tweet-card-resize::after {
-  content: "";
-  width: 4px;
-  height: 100%;
-  max-height: 36px;
-  border-radius: 999px;
-  background-color: var(--text-faint);
-  box-shadow: 0 0 0 1px var(--background-primary);
-  transition: background-color var(--orbit-ui-feedback, 80ms) ease;
-}
-
-.tweet-card-host:hover .tweet-card-resize,
-.tweet-card-host.is-resizing .tweet-card-resize {
-  opacity: 1;
-}
-
-.tweet-card-resize:hover::after,
-.tweet-card-host.is-resizing .tweet-card-resize::after {
-  background-color: var(--interactive-accent);
 }
 
 body.tweet-card-resizing.tweet-card-resizing,
@@ -855,40 +752,10 @@ body.tweet-card-resizing.tweet-card-resizing.tweet-card-resizing * {
 .link-card__site-icon {
   display: inline-flex;
   flex: none;
-}
-
-.link-card__site-icon .svg-icon {
-  width: 14px;
-  height: 14px;
-}
-
-.link-card__site-name {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.tweet-card-host .tweet-card a.link-card__title {
-  display: -webkit-box;
-  overflow: hidden;
-  color: var(--tc-fg);
-  font-weight: 700;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  line-clamp: 3;
-}
-
-.tweet-card-host .tweet-card a.link-card__title:hover {
-  text-decoration: underline;
-}
-
-.link-card__text {
-  display: -webkit-box;
-  overflow: hidden;
-  color: var(--tc-muted);
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  line-clamp: 3;
+  .svg-icon {
+    width: 14px;
+    height: 14px;
+  }
 }
 
 .link-card__meta {
@@ -904,30 +771,57 @@ body.tweet-card-resizing.tweet-card-resizing.tweet-card-resizing * {
   padding: 0 8px;
   border-radius: 999px;
   background: #1a7f37;
-  color: #ffffff;
+  color: #fff;
   font-weight: 600;
   line-height: 1.6;
-}
-
-.link-card__state.is-closed {
-  background: #cf222e;
-}
-
-.link-card__state.is-merged {
-  background: #8250df;
-}
-
-.link-card__state.is-draft {
-  background: #6e7781;
+  &.is-closed {
+    background: #cf222e;
+  }
+  &.is-merged {
+    background: #8250df;
+  }
+  &.is-draft {
+    background: #6e7781;
+  }
 }
 
 .tweet-card-settings__preview {
   padding: 4px 0 12px;
   border-bottom: 1px solid var(--background-modifier-border);
+  .tweet-card-host {
+    margin-block: 0;
+  }
 }
 
-.tweet-card-settings__preview .tweet-card-host {
-  margin-block: 0;
+.tweet-card-settings__team {
+  display: inline-flex;
+  align-items: center;
+  margin-inline-start: 8px;
+  padding: 0 8px;
+  border-radius: var(--orbit-ui-radius-s, var(--radius-s, 6px));
+  background: color-mix(in srgb, var(--interactive-accent) 14%, transparent);
+  color: var(--text-accent);
+  font-size: var(--font-ui-smaller);
+  font-weight: 500;
+  line-height: 1.6;
+}
+
+.tweet-card-settings__team-note {
+  margin-bottom: 12px;
+  padding-bottom: 8px;
+  border-bottom: var(--border-width, 1px) solid var(--orbit-ui-border, var(--background-modifier-border));
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
+.tweet-card-settings__locked .setting-item-control {
+  opacity: 0.6;
+}
+
+@media (hover: none) {
+  .tweet-card-host .tweet-card-menu {
+    opacity: 1;
+  }
 }
 
 @container (max-width: 380px) {
@@ -937,11 +831,9 @@ body.tweet-card-resizing.tweet-card-resizing.tweet-card-resizing * {
     padding: 12px;
     font-size: 14px;
   }
-
   .tweet-card__stats {
     gap: 10px;
   }
-
   .tweet-card__preview--small .tweet-card__preview-media {
     width: 84px;
   }
@@ -951,9 +843,7 @@ body.tweet-card-resizing.tweet-card-resizing.tweet-card-resizing * {
   .tweet-card__skeleton {
     animation: none;
   }
-
-  .tweet-card-host .tweet-card,
-  .tweet-card-host .tweet-card-resize,
+  .tweet-card-host :is(.tweet-card, .tweet-card-resize),
   .tweet-card-resize::after {
     transition: none;
   }
@@ -964,31 +854,4 @@ body.tweet-card-resizing.tweet-card-resizing.tweet-card-resizing * {
     break-inside: avoid;
     box-shadow: none;
   }
-}
-
-.tweet-card-settings__team {
-  display: inline-flex;
-  align-items: center;
-  margin-inline-start: var(--size-4-2);
-  padding: 0 var(--size-4-2);
-  border-radius: var(--orbit-ui-radius-s, var(--radius-s, 6px));
-  background-color: color-mix(in srgb, var(--interactive-accent) 14%, transparent);
-  color: var(--text-accent);
-  font-size: var(--font-ui-smaller);
-  font-weight: var(--font-medium);
-  line-height: 1.6;
-  vertical-align: middle;
-}
-
-.tweet-card-settings__team-note {
-  margin-bottom: var(--size-4-3);
-  padding-bottom: var(--size-4-2);
-  border-bottom: var(--border-width, 1px) solid var(--orbit-ui-border, var(--background-modifier-border));
-  color: var(--text-muted);
-  font-size: var(--font-ui-smaller);
-  line-height: var(--line-height-tight);
-}
-
-.tweet-card-settings__locked .setting-item-control {
-  opacity: 0.6;
 }
