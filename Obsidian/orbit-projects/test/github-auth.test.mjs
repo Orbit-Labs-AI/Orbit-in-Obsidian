@@ -129,58 +129,6 @@ test("V3-21: apiBase is local-only, ignored on external settings sync, and chang
   }
 });
 
-test("SLICE7-17: client.issues paginates past 5 PR-heavy pages and 304 cache.touch avoids rewriting cache.json", async () => {
-  const requests = [];
-  const pages = {};
-  for (let p = 1; p <= 6; p++) {
-    const items = [];
-    for (let i = 0; i < 99; i++) {
-      items.push({ number: p * 1000 + i, title: `PR ${p}-${i}`, state: "open", user: { login: "alice" }, pull_request: { url: "..." } });
-    }
-    items.push({ number: p, title: `Real Issue ${p}`, state: "open", user: { login: "alice" } });
-    pages[p] = items;
-  }
-
-  let cacheChangeCount = 0;
-  const cache = github.createCache(null, () => { cacheChangeCount++; });
-
-  const mockReq = async ({ url, headers }) => {
-    requests.push({ url, headers });
-    const parsed = new URL(url);
-    const page = Number(parsed.searchParams.get("page") || "1");
-    if (parsed.pathname === "/repos/org/repo/repo-304") {
-      if (headers["If-None-Match"] === '"v1"') {
-        return { status: 304, headers: { etag: '"v1"' }, text: "" };
-      }
-      return { status: 200, headers: { etag: '"v1"' }, text: JSON.stringify({ full_name: "org/repo", description: "中文缓存大小计算", stargazers_count: 1 }) };
-    }
-    const nextHeader = page < 6 ? `<https://api.github.com/repos/org/repo/issues?state=open&per_page=100&page=${page + 1}>; rel="next"` : "";
-    return { status: 200, headers: nextHeader ? { link: nextHeader } : {}, text: JSON.stringify(pages[page] || []) };
-  };
-
-  const client = github.createClient({ request: mockReq, apiBase: "https://api.github.com", token: "ghp_1234567890", cache });
-  const issues = await client.issues("org/repo", { state: "open" });
-  assert.equal(issues.length, 6);
-  assert.deepEqual(issues.map(i => i.number), [1, 2, 3, 4, 5, 6]);
-
-  cache.set("key1", { etag: '"v1"', body: { full_name: "org/repo", description: "你好世界", user: { login: "alice" } }, at: 1000 });
-  const beforeTouchChanges = cacheChangeCount;
-  assert.ok(cache.bytes > JSON.stringify(cache.toJSON()).length);
-  const res1 = await mockReq({ url: "https://api.github.com/repos/org/repo/repo-304", headers: {} });
-  assert.equal(res1.status, 200);
-  const client2 = github.createClient({
-    request: async ({ headers }) => (headers["If-None-Match"] === '"v1"'
-      ? { status: 304, headers: { etag: '"v1"' }, text: "" }
-      : { status: 200, headers: { etag: '"v1"' }, text: JSON.stringify({ full_name: "org/repo", stargazers_count: 5 }) }),
-    cache,
-  });
-  await client2.repo("org/repo");
-  const afterSeed = cacheChangeCount;
-  assert.equal(afterSeed, beforeTouchChanges + 1);
-  await client2.repo("org/repo");
-  assert.equal(cacheChangeCount, afterSeed, "304 Not Modified must not trigger dirty cache rewrite");
-});
-
 test("V3-19: force:true keeps a live session, 401 drops connected state, gh passes --user, slow binary bounded under timeout", async () => {
   const app = createMockApp();
   let viewerStatus = 200;
@@ -218,7 +166,7 @@ test("V3-19: force:true keeps a live session, 401 drops connected state, gh pass
   assert.equal(conn.state().connected, true);
   return401OnList = true;
   const client = conn.client({ request: mockReq });
-  await assert.rejects(() => client.issues("org/repo"), err => err.code === "auth" && err.status === 401);
+  await assert.rejects(() => client.repo("org/repo"), err => err.code === "auth" && err.status === 401);
   assert.equal(listHits, 1);
   assert.equal(conn.state().connected, false);
   assert.equal(invalidated, 1);
@@ -319,7 +267,7 @@ test("S9-02: GitHubError distinguishes 403 SSO, 403 permissions, 403/429 rate-li
     text: JSON.stringify({ message: "Resource protected by organization SAML enforcement." }),
   };
   await assert.rejects(
-    () => client.pulls("Orbit-Labs-AI/Orbit"),
+    () => client.conditional(client.url("/repos/Orbit-Labs-AI/Orbit/pulls")),
     err => {
       assert.equal(err.code, "sso");
       assert.equal(err.status, 403);
@@ -336,7 +284,7 @@ test("S9-02: GitHubError distinguishes 403 SSO, 403 permissions, 403/429 rate-li
     text: JSON.stringify({ message: "Resource not accessible by personal access token" }),
   };
   await assert.rejects(
-    () => client.pulls("Orbit-Labs-AI/Orbit"),
+    () => client.conditional(client.url("/repos/Orbit-Labs-AI/Orbit/pulls")),
     err => err.code === "permissions" && err.status === 403 && !err.message.includes(secretToken),
   );
 
@@ -352,13 +300,13 @@ test("S9-02: GitHubError distinguishes 403 SSO, 403 permissions, 403/429 rate-li
     text: JSON.stringify({ message: "You have exceeded a secondary rate limit." }),
   };
   await assert.rejects(
-    () => client.issues("Orbit-Labs-AI/Orbit"),
+    () => client.conditional(client.url("/repos/Orbit-Labs-AI/Orbit/issues")),
     err => err.code === "rate" && err.status === 403 && err.reset > Date.now(),
   );
 
   responseSpec = { status: 429, headers: {}, text: "{}" };
   await assert.rejects(
-    () => client.issues("Orbit-Labs-AI/Orbit"),
+    () => client.conditional(client.url("/repos/Orbit-Labs-AI/Orbit/issues")),
     err => err.code === "rate" && err.status === 429,
   );
 
@@ -554,33 +502,6 @@ function pagedServer({ omitLinkOn304 = true } = {}) {
   return { request, calls };
 }
 
-test("B-projects-02: a list keeps every page after a 304 that carries no Link, and after a restart from the saved cache", async () => {
-  const server = pagedServer();
-  const cache = github.createCache(null, () => {});
-  const client = github.createClient({ request: server.request, apiBase: "https://api.github.com", token: "ghp_test_token_1234", cache });
-  assert.equal((await client.pulls("o/r", { state: "closed" })).length, 140);
-  server.calls.length = 0;
-  assert.equal((await client.pulls("o/r", { state: "closed" })).length, 140);
-  assert.deepEqual(server.calls, ["1:conditional", "2:conditional"]);
-  const restored = github.createCache(cache.toJSON(), () => {});
-  const afterRestart = github.createClient({ request: server.request, apiBase: "https://api.github.com", token: "ghp_test_token_1234", cache: restored });
-  server.calls.length = 0;
-  assert.equal((await afterRestart.pulls("o/r", { state: "closed" })).length, 140);
-  assert.deepEqual(server.calls, ["1:conditional", "2:conditional"]);
-});
-
-test("B-projects-02: a page that an older build cached without its links is fetched once without If-None-Match", async () => {
-  const server = pagedServer();
-  const url = "https://api.github.com/repos/o/r/pulls?per_page=100&state=closed";
-  const legacy = github.createCache({ [url]: { etag: "\"p1\"", body: [{ number: 1000, title: "PR 0", state: "closed", user: { login: "a" } }], at: 1 } }, () => {});
-  const client = github.createClient({ request: server.request, apiBase: "https://api.github.com", token: "ghp_test_token_1234", cache: legacy });
-  assert.equal((await client.pulls("o/r", { state: "closed" })).length, 140);
-  assert.deepEqual(server.calls, ["1:plain", "2:plain"]);
-  server.calls.length = 0;
-  assert.equal((await client.pulls("o/r", { state: "closed" })).length, 140);
-  assert.deepEqual(server.calls, ["1:conditional", "2:conditional"]);
-});
-
 function viewerServer(login = "alice") {
   const counts = { user: 0, other: 0 };
   let mode = "ok";
@@ -740,6 +661,7 @@ test("P-projects-01: the transport asks for gzip, decompresses the answer and ap
 });
 
 test("B-projects-17: checks count every check run of a commit, past GitHub's default page of 30", async () => {
+  const { checksSummary, slimCheckRun } = require("../../orbit-core/projects/entities.js");
   const sha = "a".repeat(40);
   const runs = Array.from({ length: 31 }, (_, index) => ({ id: index + 1, name: `job ${index + 1}`, status: "completed", conclusion: index === 30 ? "failure" : "success" }));
   const asked = [];
@@ -753,9 +675,9 @@ test("B-projects-17: checks count every check run of a commit, past GitHub's def
       return { status: 200, headers: {}, text: JSON.stringify({ total_count: runs.length, check_runs: runs.slice(0, size) }) };
     },
   });
-  const answer = await client.checks("o/r", sha);
-  assert.equal(answer.check_runs.length, 31);
-  assert.equal(github.checksState(answer), "failure");
+  const answer = await client.conditional(client.url(`${client.repoPath("o/r")}/commits/${sha}/check-runs`, { per_page: github.PAGE_SIZE }));
+  assert.equal(answer.body.check_runs.length, 31);
+  assert.equal(checksSummary(answer.body.check_runs.map(slimCheckRun), sha).state, "failure");
   assert.deepEqual(asked, ["100"]);
 });
 

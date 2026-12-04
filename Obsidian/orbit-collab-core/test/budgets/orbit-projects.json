@@ -1,8 +1,8 @@
 {
   "startup": {
     "bytes": {
-      "main": 1168437,
-      "styles": 4807
+      "main": 1127150,
+      "styles": 4413
     },
     "evaluation": {
       "ratio": 1.31,
@@ -17,7 +17,7 @@
       "synchronousFileCalls": 0,
       "fileWrites": 0,
       "mermaidLoads": 0,
-      "modulesEvaluated": 16
+      "modulesEvaluated": 15
     },
     "bootModules": [
       "orbit-core/collab/vault-paths.js",
@@ -33,8 +33,7 @@
       "orbit-projects/src/catalog.js",
       "orbit-projects/src/github.js",
       "orbit-projects/src/plugin.js",
-      "orbit-projects/src/settings.js",
-      "orbit-projects/src/view-type.js"
+      "orbit-projects/src/settings.js"
     ]
   },
   "resources": {

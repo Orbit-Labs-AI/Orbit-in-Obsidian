@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { depthOf, elementsOf, miniDocument, replayParser, textsOf } from "./helpers/mini-dom.mjs";
 
 const require = createRequire(import.meta.url);
-const safe = require("../src/safe-html.js");
+const safe = require("../../orbit-core/projects/safe-gfm.js");
 const fixtures = JSON.parse(fs.readFileSync(new URL("./fixtures/html-trees.json", import.meta.url), "utf8"));
 const parse = replayParser(fixtures);
 
