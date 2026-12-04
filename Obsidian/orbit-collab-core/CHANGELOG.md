@@ -14,7 +14,7 @@ Version 0.1.0 is in development: these are the changes since 0.0.9 (2026-10-29),
 
 | Build | Date | Published | What it brought |
 | --- | --- | --- | --- |
-| dev.19 | 2026-12-04 | [pre-release](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases/tag/orbit-collab-v0.1.0-dev.19) | Notices with several senders and recipients, agents included, structure selections that combine blocks and hold still, a lifecycle that checks and repairs by itself, the reworked message board, Notify and Comments in the right sidebar by default, and the new repository. |
+| dev.19 | 2026-12-04 | [pre-release](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases/tag/orbit-collab-v0.1.0-dev.19) | Notices with several senders and recipients, agents included, structure selections that combine blocks and hold still, comment quotes that render and open in place, comments that stay off unrelated text, a lifecycle that checks and repairs by itself, the reworked message board, Notify and Comments in the right sidebar by default, and the new repository. |
 | dev.18 | 2026-12-04 | [pre-release](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases/tag/orbit-collab-v0.1.0-dev.18) | Comments with agents and the Comments sidebar, archiving and restoring a document with what belongs to it, the message board, the one-step installers and the guided tour; every device needs it before it reads comments. |
 | dev.17 | 2026-12-03 | [pre-release](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.1.0-dev.17) | The page property model: seven properties, people pickers and `Owner`. |
 | dev.16 | 2026-12-03 | [pre-release](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.1.0-dev.16) | Refused web cards are recorded as information; the released `main` merged back. |
@@ -48,7 +48,7 @@ The changes of this round, which members receive with this build; when the next 
 - **Orbit Board**: A click, Enter or Space opens a notice of the message board in place, with its whole text rendered as Markdown, who sent it, to whom and when; the jump to its page, task or decision is a button that appears on hover or focus (dev.19).
 - **Orbit Board**: The message board groups unread notices by day and keeps the ones you read folded under **Archived**, the same set as Orbit Notify's **Read**; **Archive**, **Archive N read** and **Mark as unread** move them (dev.19).
 - **Orbit Board**: The toggles **To me**, **To my agents** and **From me** narrow the message board (dev.19).
-- **Orbit Board**: **New notice** addresses members, known agents and every agent of a member, several at once, and can name co-senders (dev.19).
+- **Orbit Board**: **New notice** addresses members, known agents and every agent of a member, several at once, and can name co-senders, in a picker with the kit's quiet look (dev.19).
 - **Orbit Notify**: Every notice names its senders and its recipients, members or agents of members (a member with a harness and a model); one notice goes to several identities at once, can have several senders with the poster first, and its card reads "A, B → X, Y" (dev.19).
 - **Orbit Notify**: Agents read the board as themselves with `notify.board`, `notify.get`, `notify.ack` and `notify.identities`, in pages that skip nothing (dev.19).
 - **Orbit Notify**: The owner of a comment thread resolves or reopens it from its card (dev.19).
@@ -59,11 +59,14 @@ The changes of this round, which members receive with this build; when the next 
 - **Orbit Identity**: Removing a person from **Author**, **Reviewer** and the other people fields is a small badge on the avatar that appears on hover or keyboard focus and moves nothing, and the add button is a quiet dashed circle in the theme's colours (dev.19).
 - **Orbit Identity**: In the archive and delete dialogs a group's choice is a smaller switch for the whole group, with its rows indented below it and the groups spaced apart (dev.19).
 - **Orbit Identity**: **Rebuild caches and clean up** shows the last lifecycle check (dev.19).
+- **Orbit Identity**: When the device chosen for the lifecycle's repairs has not been seen for two days, another maintainer device takes over (dev.19).
 - **Orbit Board**: The tabs run **Tasks**, **Decisions**, **Reviews**, then **Mentions**, **Discussions** and **Message board**, in the order of Orbit Notify's sections, with a gap between the two groups (dev.19).
 - **Orbit Board**: A notice you read on the message board stays where it is until you archive it or leave the tab (dev.19).
-- **Orbit Comments**: The structure frame stays put while the page scrolls, rests or resizes, and the comment button appears after every structure selection (dev.19).
+- **Orbit Comments**: The structure frame stays put while the page scrolls, rests, resizes or splits, the comment button appears after every structure selection, and a note embed or a third-level list item is selected as one structure (dev.19).
 - **Orbit Comments**: The frame stands off the text with a thin border and a calm tint, and the bar of a commented structure sits beside the text instead of over it (dev.19).
-- **Orbit Notify**: A comment thread is one card, led by its newest comment and listing its participants, which opens the thread directly in Orbit Comments and shows when it is resolved (dev.19).
+- **Orbit Comments**: The head of the Comments sidebar is two rows: the note's title, then the state filter, the toggles **Mine**, **Agents** and **Detached** and a search that opens in place; in a narrow sidebar the toggles move into the ⋯ menu (dev.19).
+- **Orbit Comments**: A quote in a comment card renders from the note's current text, so a table keeps its header, a callout its title and a long passage shows whole, and a long quote opens in place with a click or **Show the whole passage**, also beyond 4,000 characters, and stays open while the list redraws (dev.19).
+- **Orbit Notify**: A comment thread is one card that shows the newest comment and its quote first, then one line with the count of the other comments and the participants; it opens the thread directly in Orbit Comments and shows when it is resolved (dev.19).
 - **Orbit Notify**: Each identity keeps its own read marks, and each comment of a thread keeps its own (dev.19).
 - **Orbit Split View**: The button that folds a pane is hidden until the pointer nears the left of the pane's head or it has keyboard focus, and stays shown on a folded pane (dev.19).
 
@@ -72,9 +75,15 @@ The changes of this round, which members receive with this build; when the next 
 - **Suite**: Backlinks, Outgoing links and Outline no longer come back to the right sidebar at every start; one that you open on purpose stays (dev.19).
 - **Suite**: The overview says that the one-step installer refuses a team vault unless a maintainer passes `--team-vault` (dev.19).
 - **Orbit Identity**: The large boxed cross and the pink ring in **Author** and the other people fields are gone (dev.19).
+- **Orbit Identity**: The lifecycle's digest no longer counts tool, code and settings files outside the attachment folders as unused attachments (dev.19).
 - **Orbit Identity**, **Orbit Board**: Their guides no longer say that a review keeps its state in the page's properties; since 0.1.0-dev.17 the review decision and the banner hold it (dev.19).
+- **Orbit Board**: On the message board the tags of a hovered or an open notice are no longer covered by the row's buttons, the filter labels never shorten, and the count of the chosen tab stays whole when counts change (dev.19).
 - **Orbit Comments**: A click no longer ends structure selection; it ends with Escape, the close control, a new selection, or when the comment is sent or cancelled (dev.19).
-- **Orbit Notify**: In a narrow sidebar a card no longer draws the time over the summary, the time stays inside the card down to a width of 240 px, and a tag shows one tooltip (dev.19).
+- **Orbit Comments**: A comment whose passage was rewritten or removed shows as detached with its original passage, instead of being placed on nearby unrelated text (dev.19).
+- **Orbit Comments**: A thread whose note no longer exists opens with its stored passage and says that the note is gone, instead of failing (dev.19).
+- **Orbit Comments**: With the Comments sidebar open, the page's **Edit history** and **Comments** buttons no longer vanish when the pointer comes near them, and the Comments button then opens the sidebar (dev.19).
+- **Orbit Comments**: Images in a quoted passage show in comment cards, a quote cut inside bold, struck or slanted text shows no stray markers, and hovering a card in the Comments sidebar no longer shows a large tooltip over the list (dev.19).
+- **Orbit Notify**: A card is never cut off by its section at any sidebar width, since the inbox scrolls instead; in a narrow sidebar the time no longer covers the summary and stays inside the card down to 240 px, a tag shows one tooltip, and the separator "·" never stands alone at the start or the end of a line (dev.19).
 
 #### Process
 
@@ -86,10 +95,12 @@ The changes of this round, which members receive with this build; when the next 
 - **Suite**: `orbit-collab-core/categories.js` holds the one order, the names, icons and tones of the kinds that Board's tabs and Orbit Notify's sections share, and `notify-sections.js` derives its order from it (dev.19).
 - **Suite**: The kit's segmented control takes `quiet` for a choice that acts on a whole group (dev.19).
 - **Suite**: The agent bridge reference has step-by-step workflows for comments, reviews, notices, the document lifecycle and the sync (dev.19).
-- **Suite**: New hidden scenarios `comments-select`, `board-message-board`, `sidebar-defaults` and `split-fold-button`; `comments-select` measures the frame's stability over 20 rounds of select, comment and reopen (dev.19).
+- **Suite**: New hidden scenarios `comments-select`, `comments-chrome`, `board-message-board`, `sidebar-defaults` and `split-fold-button`; `comments-select` measures the frame's stability over 20 rounds of select, comment and reopen (dev.19).
 - **Orbit Identity**: The requests `lifecycle.health` and `lifecycle.log` return the health record, every automatic action with how to undo it, and the archive batch records (dev.19).
 - **Orbit Identity**: Its README lists the commands that archive a document with what belongs to it and restore it with what went with it (dev.19).
 - **Orbit Comments**: Other plugins open a thread with `api.openThread({ topicId, path })` or the event `orbit-comments:open-thread`, which open the note, the passage and the sidebar card together, and `structure-pick.js` holds the pure selection rules (dev.19).
+- **Orbit Comments**: `orbit-core/comments/quote-fold.js` (`renderQuote`, `quoteRenderer`, `foldQuote`) and `quote-text.js` (`threadQuote`, `anchorQuote`) render and fold a quote, `liveMarkdown` takes `{ vaultMedia }`, and the kit toolbar's **More** lists a folded toggle group (dev.19).
+- **Orbit Comments**: The anchor matcher (`orbit-core/collab/comment-anchor.js`) places a short quote only on its exact text and a longer one only where at least 60% of its units are found, and leaves the thread detached otherwise; records and formats do not change (dev.19).
 - **Orbit Notify**: A notice to agent identities also writes `records/notice-addresses/<YYYY-MM>/<id>.json` while the notice keeps the format that 0.1.0-dev.18 reads; `notify.notice` takes `with`, `notify.board` with the scope `sent` lists a notice for every sender, and `api.identities()` lists the known identities (dev.19).
 - **Orbit Board**: Message board rows carry `data-audience`, `data-place` and `aria-expanded` (dev.19).
 
