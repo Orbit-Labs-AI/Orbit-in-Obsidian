@@ -340,4 +340,147 @@ describe("Orbit Diagrams (Personal offline core)", () => {
       globalThis.document = prevDoc;
     }
   });
+
+  it("covers P1-5 renderId rewriting, P1-6 modal/popout/error/fallback/fonts, and P2-2 empty columns & reversed scale", async () => {
+    assert.deepEqual(heatmap.splitList("", 1), []);
+    assert.deepEqual(heatmap.splitList("   ", 1), []);
+    assert.throws(() => heatmap.parseHeatmap("heatmap\ncolumns []\nrow A [1]"), /requires columns/i);
+    assert.throws(() => heatmap.parseHeatmap("heatmap\ncolumns [A, ]\nrow R [1, 2]"), /empty column/i);
+    assert.throws(() => heatmap.parseHeatmap("heatmap\ncolumns [A]\nrow R [1]\nscale 100 --> 0"), /min must be less than max/i);
+    assert.throws(() => heatmap.parseHeatmap("heatmap\ncolumns [A]\nrow R [1]\nscale 5 --> 5"), /min must be less than max/i);
+
+    const env = renderEnv();
+    const popEnv = renderEnv();
+    const prevDoc = globalThis.document;
+    const prevWin = globalThis.window;
+    globalThis.document = env.doc;
+    globalThis.window = {};
+    try {
+      const p = new OrbitDiagramsPlugin({ workspace: { on: () => ({}), trigger: () => {} }, plugins: { plugins: {} } }, { id: "orbit-diagrams" });
+      p.settings = { theme: true, fit: true, fullView: true };
+      p.cache = new OrbitDiagramsPlugin.SvgLruCache(1024 * 1024);
+      p.signature = "sig1";
+      let renders = 0;
+      const engine = {
+        render: async id => {
+          renders++;
+          return {
+            svg: `<svg id="${id}"><style>#${id} .node{fill:#fff}#${id}_arr{stroke:#000}</style><defs><marker id="${id}_arr"/></defs><path marker-end="url(#${id}_arr)"/><use href="#${id}"/></svg>`,
+          };
+        },
+      };
+      p.wrapRenderer(engine, "mermaid");
+      const r1 = await engine.render("m1", "graph TD; A-->B");
+      const r2 = await engine.render("m2", "graph TD; A-->B");
+      assert.equal(renders, 1);
+      assert.ok(r1.svg.includes('id="m1"'));
+      assert.ok(r2.svg.includes('id="m2"'));
+      assert.ok(r2.svg.includes("#m2 .node{fill:#fff}"));
+      assert.ok(r2.svg.includes('href="#m2"'));
+      assert.equal(r2.svg.includes('id="m1"'), false);
+      assert.match(r2.svg, /id="od\d+-m1_arr"/);
+      assert.match(r2.svg, /url\(#od\d+-m1_arr\)/);
+
+      const errHost = env.doc.createElement("div");
+      p.renderHeatmapBlock("heatmap\ncolumns []\nrow A [1]", errHost);
+      assert.ok(errHost.querySelector(".orbit-diagrams-error"), "invalid heatmap must render readable error");
+
+      let roDisconnected = 0;
+      let capturedPid = null;
+      const prevRO = env.doc.defaultView.ResizeObserver;
+      env.doc.defaultView.ResizeObserver = class {
+        constructor(cb) { this.cb = cb; }
+        observe() {}
+        disconnect() { roDisconnected++; }
+      };
+      try {
+        const tinySvg = env.doc.createElement("svg");
+        tinySvg.setAttribute("viewBox", "0 0 400 300");
+        tinySvg.cloneNode = () => env.doc.createElement("svg");
+        const modal = new OrbitDiagramsPlugin.FullViewModal({ app: makeApp(), copy: () => ({ zoomOut: "-", fit: "F", actual: "1:1", zoomIn: "+" }) }, tinySvg);
+        modal.contentEl = env.doc.createElement("div");
+        modal.onOpen();
+        modal.stage.getBoundingClientRect = () => ({ width: 20, height: 20, left: 0, top: 0 });
+        modal.stage.setPointerCapture = pid => { capturedPid = pid; };
+        modal.fitView();
+        assert.ok(modal.scale >= 0.1, "fitView must clamp scale >= 0.1 when stage is tiny");
+        modal.zoom(1.5);
+        assert.ok(Number.isFinite(modal.scale) && Number.isFinite(modal.x) && Number.isFinite(modal.y));
+
+        const xBefore = modal.x;
+        modal.stage.dispatchEvent(Object.assign(env.event("pointerdown"), { clientX: 10, clientY: 10, pointerId: 7 }));
+        assert.equal(capturedPid, 7);
+        env.doc.dispatchEvent(Object.assign(env.event("pointermove"), { clientX: 40, clientY: 25 }));
+        assert.equal(modal.x, xBefore + 30);
+        env.doc.dispatchEvent(env.event("pointerup"));
+        env.doc.dispatchEvent(Object.assign(env.event("pointermove"), { clientX: 99, clientY: 99 }));
+        assert.equal(modal.x, xBefore + 30, "pointerup on document must end drag");
+        modal.onClose();
+        assert.equal(roDisconnected, 1, "ResizeObserver must disconnect on onClose");
+      } finally {
+        env.doc.defaultView.ResizeObserver = prevRO;
+      }
+
+      let resolveFonts;
+      env.doc.fonts = { ready: new Promise(r => { resolveFonts = r; }) };
+      let postChanges = 0;
+      const app = makeApp();
+      const origTrigger = app.workspace.trigger;
+      app.workspace.trigger = (evt, ...a) => {
+        if (evt === "post-processor-change") postChanges++;
+        return origTrigger(evt, ...a);
+      };
+      obsidianStub.loadPele = async () => { throw new Error("pele failed"); };
+      let mermaidUsed = 0;
+      obsidianStub.loadMermaid = async () => ({
+        initialize() {},
+        registerExternalDiagrams() {},
+        detectType: () => "flowchart",
+        render: async () => { mermaidUsed++; return { svg: "<svg></svg>" }; },
+      });
+      const pFall = attachPluginMocks(new OrbitDiagramsPlugin(app, { id: "orbit-diagrams" }));
+      await pFall.onload();
+      await new Promise(r => setImmediate(r));
+      assert.equal(pFall.api.engine(), "mermaid", "failed loadPele must fall back to mermaid");
+      const chk = await pFall.api.check("graph TD\nA-->B");
+      assert.equal(chk.failed, 0);
+      assert.ok(mermaidUsed >= 1);
+
+      app.emit("window-open", {}, { document: popEnv.doc });
+      assert.equal(popEnv.doc.body.classList.contains("orbit-diagrams"), true);
+      const popSvg = popEnv.doc.createElement("svg");
+      popSvg.setAttribute("id", "pop-hm-1");
+      popEnv.doc.body.appendChild(popSvg);
+      const def = OrbitDiagramsPlugin.heatmapDefinition();
+      const loadedDef = await def.loader();
+      await loadedDef.diagram.parser.parse("heatmap\ncolumns [A]\nrow R [3]");
+      loadedDef.diagram.renderer.draw("", "pop-hm-1");
+      assert.equal(popSvg.querySelectorAll(".orbit-heatmap-cell").length, 1, "heatmapDefinition must find SVGs in popout windows");
+
+      const sigBeforeFonts = pFall.signature;
+      resolveFonts();
+      await new Promise(r => setImmediate(r));
+      assert.equal(pFall.fontsReady, true);
+      assert.notEqual(pFall.signature, sigBeforeFonts, "fontsReady must update signature");
+      assert.ok(postChanges >= 1, "fonts.ready must trigger post-processor-change");
+
+      pFall.onunload();
+      assert.equal(popEnv.doc.body.classList.contains("orbit-diagrams"), false, "onunload must clean popout window classes");
+
+      let resolveEarlyData;
+      const earlyApp = makeApp();
+      const pEarly = attachPluginMocks(new OrbitDiagramsPlugin(earlyApp, { id: "orbit-diagrams" }));
+      pEarly.loadData = () => new Promise(r => { resolveEarlyData = r; });
+      const earlyLoad = pEarly.onload();
+      pEarly.onunload();
+      resolveEarlyData({ theme: true });
+      await earlyLoad;
+      assert.equal(env.doc.body.classList.contains("orbit-diagrams"), false, "early unload during loadData must not mutate body classes");
+    } finally {
+      delete obsidianStub.loadPele;
+      delete obsidianStub.loadMermaid;
+      globalThis.document = prevDoc;
+      globalThis.window = prevWin;
+    }
+  });
 });

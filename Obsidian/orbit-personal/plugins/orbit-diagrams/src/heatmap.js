@@ -91,10 +91,23 @@ function mermaidConfig(p) {
 const obsidianConfig = () => ({ startOnLoad: false, securityLevel: "strict", themeVariables: { fontFamily: "var(--font-mermaid)" },
   flowchart: { useMaxWidth: false }, sequence: { useMaxWidth: false } });
 function splitList(body, line) {
-  const out = []; let cur = "", q = false, any = false;
+  if (!String(body ?? "").trim()) return [];
+  const out = [];
+  let cur = "";
+  let q = false;
+  let any = false;
   for (const ch of body) {
-    if (ch === "\"") { q = !q; any = true; continue; }
-    if (ch === "," && !q) { out.push(any ? cur : cur.trim()); cur = ""; any = false; continue; }
+    if (ch === "\"") {
+      q = !q;
+      any = true;
+      continue;
+    }
+    if (ch === "," && !q) {
+      out.push(any ? cur : cur.trim());
+      cur = "";
+      any = false;
+      continue;
+    }
     if (!q && !any && !cur && /\s/.test(ch)) continue;
     cur += ch;
   }
@@ -113,10 +126,26 @@ function parseHeatmap(text) {
     if (!started) { if (!/^heatmap\b/i.test(line)) throw new Error(`Heatmap line ${n}: expected "heatmap".`); started = true; return; }
     let m;
     if ((m = /^title\s+(.+)$/i.exec(line))) model.title = unquote(m[1]);
-    else if ((m = /^columns\s*\[(.*)\]$/i.exec(line))) model.columns = splitList(m[1], n);
-    else if ((m = /^row\s+("[^"]*"|\S+)\s*\[(.*)\]$/i.exec(line))) model.rows.push({ label: unquote(m[1]), values: splitList(m[2], n).map(v => { if (!v || v === "-") return null; const x = Number(v); if (!Number.isFinite(x)) throw new Error(`Heatmap line ${n}: "${v}" is not a number.`); return x; }) });
-    else if ((m = scaleRe.exec(line))) model.scale = [+m[1], +m[2]];
-    else if ((m = /^colors\s+(sequential|diverging|risk)$/i.exec(line))) model.colors = m[1].toLowerCase();
+    else if ((m = /^columns\s*\[(.*)\]$/i.exec(line))) {
+      const cols = splitList(m[1], n);
+      if (cols.some(c => !c.trim())) throw new Error(`Heatmap line ${n}: empty column name.`);
+      model.columns = cols;
+    } else if ((m = /^row\s+("[^"]*"|\S+)\s*\[(.*)\]$/i.exec(line))) {
+      model.rows.push({
+        label: unquote(m[1]),
+        values: splitList(m[2], n).map(v => {
+          if (!v || v === "-") return null;
+          const x = Number(v);
+          if (!Number.isFinite(x)) throw new Error(`Heatmap line ${n}: "${v}" is not a number.`);
+          return x;
+        }),
+      });
+    } else if ((m = scaleRe.exec(line))) {
+      const lo = +m[1];
+      const hi = +m[2];
+      if (!(lo < hi)) throw new Error(`Heatmap line ${n}: scale min must be less than max.`);
+      model.scale = [lo, hi];
+    } else if ((m = /^colors\s+(sequential|diverging|risk)$/i.exec(line))) model.colors = m[1].toLowerCase();
     else if ((m = centerRe.exec(line))) model.center = +m[1];
     else if ((m = /^values\s+(on|off)$/i.exec(line))) model.values = m[1].toLowerCase() === "on";
     else if ((m = /^unit\s+(.+)$/i.exec(line))) model.unit = unquote(m[1]);
@@ -127,46 +156,136 @@ function parseHeatmap(text) {
   return model;
 }
 function drawHeatmap(model, svg, p, width = 600) {
-  const doc = svg.ownerDocument || globalThis.document, cols = model.columns.length;
+  const doc = svg.ownerDocument || globalThis.document;
+  const cols = model.columns.length;
   const add = (parent, tag, attrs, text) => {
     const e = doc.createElementNS ? doc.createElementNS(SVG_NS, tag) : doc.createElement(tag);
     for (const [k, v] of Object.entries(attrs || {})) e.setAttribute(k, String(v));
     if (text !== undefined) e.textContent = text;
     parent.appendChild(e);
     return e;
-    };
-  let lo = Infinity, hi = -Infinity;
-  for (const r of model.rows) for (const v of r.values) if (v !== null) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
-  if (model.scale) [lo, hi] = model.scale; else if (lo > hi) [lo, hi] = [0, 1];
+  };
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const r of model.rows) {
+    for (const v of r.values) {
+      if (v !== null) {
+        lo = Math.min(lo, v);
+        hi = Math.max(hi, v);
+      }
+    }
+  }
+  if (model.scale) [lo, hi] = model.scale;
+  else if (lo > hi) [lo, hi] = [0, 1];
   if (!model.scale && lo > 0 && model.colors !== "diverging") lo = 0;
   if (hi === lo) hi = lo + 1;
-  const center = model.colors === "diverging" ? (model.center ?? (lo < 0 && hi > 0 ? 0 : (lo + hi) / 2)) : null, stops = p[model.colors] || p.sequential;
-  const pos = v => (center === null ? (v - lo) / (hi - lo) : (v < center ? 0.5 - 0.5 * (center - v) / Math.max(center - lo,
-    1e-9) : 0.5 + 0.5 * (v - center) / Math.max(hi - center, 1e-9)));
-  const rowW = Math.min(width * 0.36, Math.max(64, Math.max(...model.rows.map(r => r.label.length * 8)) + 16));
-  const cellW = Math.max(26, Math.min(88, (width - rowW - 8) / cols)), cellH = Math.round(Math.max(26, Math.min(38, cellW * 0.6)));
-  const top = (model.title ? 28 : 0) + 24, totalW = Math.ceil(Math.max(rowW + cellW * cols + 4, 220)), totalH = Math.ceil(top + cellH * model.rows.length + 34);
+  const center = model.colors === "diverging"
+    ? (model.center ?? (lo < 0 && hi > 0 ? 0 : (lo + hi) / 2))
+    : null;
+  const stops = p[model.colors] || p.sequential;
+  const pos = v => (
+    center === null
+      ? (v - lo) / (hi - lo)
+      : (v < center
+        ? 0.5 - 0.5 * (center - v) / Math.max(center - lo, 1e-9)
+        : 0.5 + 0.5 * (v - center) / Math.max(hi - center, 1e-9))
+  );
+  const maxLabel = Math.max(...model.rows.map(r => r.label.length * 8));
+  const rowW = Math.min(width * 0.36, Math.max(64, maxLabel + 16));
+  const cellW = Math.max(26, Math.min(88, (width - rowW - 8) / cols));
+  const cellH = Math.round(Math.max(26, Math.min(38, cellW * 0.6)));
+  const top = (model.title ? 28 : 0) + 24;
+  const totalW = Math.ceil(Math.max(rowW + cellW * cols + 4, 220));
+  const totalH = Math.ceil(top + cellH * model.rows.length + 34);
   svg.setAttribute("viewBox", `0 0 ${totalW} ${totalH}`);
   svg.setAttribute("width", String(totalW));
   svg.setAttribute("height", String(totalH));
-  const g = add(svg, "g", { class: "orbit-heatmap" }), showValues = model.values ?? (cellW >= 30 && cols <= 16);
-  if (model.title) add(g, "text", { x: totalW / 2, y: 18, "text-anchor": "middle", fill: p.ink, "font-size": 15, "font-weight": 600, "font-family": p.font }, model.title);
-  model.columns.forEach((c, i) => add(g, "text", { x: rowW + cellW * (i + 0.5), y: top - 7, "text-anchor": "middle", fill: p.ink2, "font-size": 12, "font-family": p.font }, c));
+  const g = add(svg, "g", { class: "orbit-heatmap" });
+  const showValues = model.values ?? (cellW >= 30 && cols <= 16);
+  if (model.title) {
+    add(g, "text", {
+      x: totalW / 2,
+      y: 18,
+      "text-anchor": "middle",
+      fill: p.ink,
+      "font-size": 15,
+      "font-weight": 600,
+      "font-family": p.font,
+    }, model.title);
+  }
+  model.columns.forEach((c, i) => {
+    add(g, "text", {
+      x: rowW + cellW * (i + 0.5),
+      y: top - 7,
+      "text-anchor": "middle",
+      fill: p.ink2,
+      "font-size": 12,
+      "font-family": p.font,
+    }, c);
+  });
   model.rows.forEach((row, r) => {
     const y = top + cellH * r;
-    add(g, "text", { x: rowW - 8, y: y + cellH / 2, "text-anchor": "end", "dominant-baseline": "central", fill: p.ink, "font-size": 13, "font-family": p.font }, row.label);
+    add(g, "text", {
+      x: rowW - 8,
+      y: y + cellH / 2,
+      "text-anchor": "end",
+      "dominant-baseline": "central",
+      fill: p.ink,
+      "font-size": 13,
+      "font-family": p.font,
+    }, row.label);
     row.values.forEach((v, c) => {
-      const x = rowW + cellW * c, fill = v === null ? mixHex(p.bg, p.ink, 0.04) : ramp(stops, pos(v)), label = v === null ? "-" : `${Math.round(v * 100) / 100}${model.unit}`;
-      add(add(g, "rect", { x: x + 1, y: y + 1, width: cellW - 2, height: cellH - 2, rx: 3, fill, class: "orbit-heatmap-cell" }), "title", {},
-        `${row.label} · ${model.columns[c]}: ${label}`);
-      if (showValues) add(g, "text", { x: x + cellW / 2, y: y + cellH / 2, "text-anchor": "middle", "dominant-baseline": "central", fill: v === null
-        ? p.ink3 : inkOn(fill, "#111111", "#ffffff"), "font-size": 12, "font-family": p.font }, label);
+      const x = rowW + cellW * c;
+      const fill = v === null ? mixHex(p.bg, p.ink, 0.04) : ramp(stops, pos(v));
+      const label = v === null ? "-" : `${Math.round(v * 100) / 100}${model.unit}`;
+      const rect = add(g, "rect", {
+        x: x + 1,
+        y: y + 1,
+        width: cellW - 2,
+        height: cellH - 2,
+        rx: 3,
+        fill,
+        class: "orbit-heatmap-cell",
+      });
+      add(rect, "title", {}, `${row.label} · ${model.columns[c]}: ${label}`);
+      if (showValues) {
+        add(g, "text", {
+          x: x + cellW / 2,
+          y: y + cellH / 2,
+          "text-anchor": "middle",
+          "dominant-baseline": "central",
+          fill: v === null ? p.ink3 : inkOn(fill, "#111111", "#ffffff"),
+          "font-size": 12,
+          "font-family": p.font,
+        }, label);
+      }
     });
   });
   const ly = top + cellH * model.rows.length + 14;
-  stops.forEach((c, i) => add(g, "rect", { x: rowW + i * 18, y: ly, width: 16, height: 10, rx: 2, fill: c }));
-  add(g, "text", { x: rowW + stops.length * 18 + 6, y: ly + 9, fill: p.ink2, "font-size": 11, "font-family": p.font }, `${lo}${model.unit} – ${hi}${model.unit}`);
+  stops.forEach((c, i) => {
+    add(g, "rect", { x: rowW + i * 18, y: ly, width: 16, height: 10, rx: 2, fill: c });
+  });
+  add(g, "text", {
+    x: rowW + stops.length * 18 + 6,
+    y: ly + 9,
+    fill: p.ink2,
+    "font-size": 11,
+    "font-family": p.font,
+  }, `${lo}${model.unit} – ${hi}${model.unit}`);
   return svg;
 }
 module.exports = {
-  SVG_NS, parseColor, mixHex, ramp, inkOn, readTheme, buildPalette, themeCss, mermaidConfig, obsidianConfig, parseHeatmap, drawHeatmap };
+  SVG_NS,
+  parseColor,
+  mixHex,
+  ramp,
+  inkOn,
+  readTheme,
+  buildPalette,
+  themeCss,
+  mermaidConfig,
+  obsidianConfig,
+  splitList,
+  parseHeatmap,
+  drawHeatmap,
+};

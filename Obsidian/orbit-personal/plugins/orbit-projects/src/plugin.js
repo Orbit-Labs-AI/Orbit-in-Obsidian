@@ -14,12 +14,32 @@ class BindProjectModal extends Modal {
   constructor(app, plugin, opts = {}) { super(app); this.plugin = plugin; this.opts = opts; }
   onOpen() {
     ensureKitStyles(this.contentEl, "base", this.plugin);
-    let repo = this.opts.existing?.repo || "", folder = this.opts.folder ?? this.opts.existing?.folder ?? "";
+    let repo = this.opts.existing?.repo || "";
+    let folder = this.opts.folder ?? this.opts.existing?.folder ?? "";
     this.contentEl.textContent = "";
-    new Setting(this.contentEl).setName(t("Repository (account/repo)")).addText(c => c.setValue(repo).onChange(v => { repo = v; }));
-    new Setting(this.contentEl).setName(t("Vault folder")).addText(c => c.setValue(folder).onChange(v => { folder = v; }));
-    new Setting(this.contentEl).addButton(b => b.setButtonText(t("Cancel")).onClick(() => this.close())).addButton(b => b.setButtonText(t("Save binding")).setCta().onClick(async () => { await this.plugin.bindProject({ repo,
-      folder }); new Notice(t("Project binding saved.")); this.close(); }));
+    new Setting(this.contentEl)
+      .setName(t("Repository (account/repo)"))
+      .addText(c => c.setValue(repo).onChange(v => { repo = v; }));
+    new Setting(this.contentEl)
+      .setName(t("Vault folder"))
+      .addText(c => c.setValue(folder).onChange(v => { folder = v; }));
+    new Setting(this.contentEl)
+      .addButton(b => b.setButtonText(t("Cancel")).onClick(() => this.close()))
+      .addButton(b => b.setButtonText(t("Save binding")).setCta().onClick(async () => {
+        try {
+          await this.plugin.bindProject({
+            repo,
+            folder,
+            previousId: this.opts.existing?.id,
+            previousRepo: this.opts.existing?.repo,
+            previousFolder: this.opts.existing?.folder,
+          });
+          new Notice(t("Project binding saved."));
+          this.close();
+        } catch (err) {
+          new Notice(String(err?.message || err));
+        }
+      }));
   }
   onClose() { if (this.contentEl) this.contentEl.textContent = ""; }
 }
@@ -48,9 +68,13 @@ class OrbitProjectsPlugin extends Plugin {
       this.refreshViews();
     }));
     this.registerEvent(this.app.workspace.on("orbit-notify:loaded", () => this.registerNotifyProviders()));
-    this.boundProjects = await loadBindings(this.app.vault); this.publications = await loadPublications(this.app.vault);
+    this.boundProjects = await loadBindings(this.app.vault);
+    this.publications = await loadPublications(this.app.vault);
     if (this.unloaded) return;
-    this.auth = await resolveAuth(this.app); this.registerNotifyProviders();
+    this.refreshViews();
+    this.auth = await resolveAuth(this.app);
+    if (this.unloaded) return;
+    this.registerNotifyProviders();
     this.registerRouter();
   }
   ensureRouter() {
@@ -78,10 +102,10 @@ class OrbitProjectsPlugin extends Plugin {
     this.dropRoute = this.ensureRouter()?.register("projects.openItem", p => this.open(p), this) || null;
   }
   onunload() { this.unloaded = true; this.withdrawNotifyProviders(); this.dropRoute?.(); this.github?.dispose(); releaseKitStyles(this); }
-  projects() { return this.boundProjects.map(p => ({ ...p })); }
-  projectOf(vaultPath) { return matchProject(this.boundProjects, vaultPath); }
+  projects() { return (this.boundProjects || []).map(p => ({ ...p })); }
+  projectOf(vaultPath) { return matchProject(this.boundProjects || [], vaultPath); }
   connected() { return Boolean(this.auth?.token); }
-  itemsOf(repo) { return this.repoCache.get(repo) || { pulls: [], issues: [] }; }
+  itemsOf(repo) { return this.repoCache?.get(repo) || { pulls: [], issues: [] }; }
   emitChanged(reason, keys = []) {
     for (const cb of this.notifyListeners) {
       try {
@@ -94,6 +118,7 @@ class OrbitProjectsPlugin extends Plugin {
   refreshViews() { for (const leaf of this.app.workspace?.getLeavesOfType?.(VIEW_TYPE) || []) leaf.view?.render?.(); }
   registerNotifyProviders() {
     this.withdrawNotifyProviders();
+    if (this.unloaded) return;
     const notify = this.app?.plugins?.plugins?.["orbit-notify"]?.api;
     if (typeof notify?.provide !== "function") return;
     const sub = cb => { this.notifyListeners.add(cb); return () => this.notifyListeners.delete(cb); };
@@ -133,21 +158,63 @@ class OrbitProjectsPlugin extends Plugin {
   }
   async open(opts = {}) {
     let leaf = this.app.workspace?.getLeavesOfType?.(VIEW_TYPE)?.[0];
-    if (!leaf) { leaf = this.app.workspace?.getLeaf?.(true); await leaf?.setViewState?.({ type: VIEW_TYPE, active: true }); }
-    if (leaf?.view && opts?.repo) { leaf.view.activeRepo = opts.repo; leaf.view.render(); }
+    if (!leaf) {
+      leaf = this.app.workspace?.getLeaf?.(true);
+      await leaf?.setViewState?.({ type: VIEW_TYPE, active: true });
+    } else {
+      await this.app.workspace?.revealLeaf?.(leaf);
+    }
+    if (leaf?.view && opts?.repo) {
+      leaf.view.activeRepo = opts.repo;
+      leaf.view.render();
+    }
     if (leaf?.view && opts?.number && opts?.repo) {
       const item = [...this.itemsOf(opts.repo).pulls, ...this.itemsOf(opts.repo).issues].find(x => x.number === opts.number);
       if (item) await leaf.view.openItem(item);
-      }
+    }
     return true;
   }
   openBindModal(opts = {}) { new BindProjectModal(this.app, this, opts).open(); }
-  async bindProject({ repo, folder = "", name = "", branch = "main", isDefault = false, remove = false }) {
+  async bindProject({
+    repo,
+    folder = "",
+    name = "",
+    branch = "main",
+    isDefault = false,
+    remove = false,
+    previousId = "",
+    previousRepo = "",
+    previousFolder = undefined,
+  }) {
     const cleanRepo = normalizeRepo(repo);
     if (!cleanRepo) throw requestRefusal("Invalid repository format (expected account/repo).", "INVALID_ARGUMENT");
-    const cleanFolder = normalizeFolder(folder), next = this.boundProjects.filter(p => !(p.repo === cleanRepo && p.folder === cleanFolder));
-    if (!remove) next.push({ id: `${cleanRepo}:${cleanFolder}`, repo: cleanRepo, folder: cleanFolder, name: name || cleanRepo.split("/")[1], branch, host: "github.com", isDefault });
-    this.boundProjects = await saveBindings(this.app.vault, next); this.emitChanged("bindings", [cleanRepo]); return this.projects();
+    const cleanFolder = normalizeFolder(folder);
+    const prevId = typeof previousId === "string" ? previousId.trim() : "";
+    const prevRepo = previousRepo ? normalizeRepo(previousRepo) : "";
+    const hasPrevFolder = previousFolder !== undefined && previousFolder !== null;
+    const prevFolder = hasPrevFolder ? normalizeFolder(previousFolder) : null;
+    const next = this.boundProjects.filter(p => {
+      if (p.repo === cleanRepo && p.folder === cleanFolder) return false;
+      if (prevId && p.id === prevId) return false;
+      if (prevRepo && hasPrevFolder && p.repo === prevRepo && p.folder === prevFolder) return false;
+      if (!prevRepo && hasPrevFolder && p.folder === prevFolder) return false;
+      if (prevRepo && !hasPrevFolder && p.repo === prevRepo) return false;
+      return true;
+    });
+    if (!remove) {
+      next.push({
+        id: `${cleanRepo}:${cleanFolder}`,
+        repo: cleanRepo,
+        folder: cleanFolder,
+        name: name || cleanRepo.split("/")[1],
+        branch,
+        host: "github.com",
+        isDefault,
+      });
+    }
+    this.boundProjects = await saveBindings(this.app.vault, next);
+    this.emitChanged("bindings", [cleanRepo]);
+    return this.projects();
   }
   async publishActiveNote() {
     const file = this.app.workspace?.getActiveViewOfType?.(MarkdownView)?.file; if (!file) return null;
@@ -180,4 +247,5 @@ class OrbitProjectsPlugin extends Plugin {
     throw requestRefusal(`Unknown operation: ${op}`, "UNKNOWN_OPERATION");
   }
 }
+OrbitProjectsPlugin.BindProjectModal = BindProjectModal;
 module.exports = OrbitProjectsPlugin;

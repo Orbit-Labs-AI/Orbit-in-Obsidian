@@ -54,7 +54,8 @@ class ProjectsView extends ItemView {
     this.selected = null;
     this.detail = null;
     this.activeRepo = "";
-    }
+    this.detailToken = 0;
+  }
   getViewType() { return VIEW_TYPE; }
   getDisplayText() { return t("Orbit Projects"); }
   getIcon() { return "git-pull-request"; }
@@ -67,7 +68,7 @@ class ProjectsView extends ItemView {
   async onClose() { this.contentEl?.removeEventListener?.("keydown", this.onKey); if (this.contentEl) this.contentEl.textContent = ""; }
   visibleItems() {
     const q = this.filter.trim().toLowerCase();
-    const src = this.tab === "published" ? this.plugin.publications.filter(x => !this.activeRepo
+    const src = this.tab === "published" ? (this.plugin.publications || []).filter(x => !this.activeRepo
       || x.repo === this.activeRepo) : this.plugin.itemsOf(this.activeRepo)[this.tab === "pr" ? "pulls" : "issues"] || [];
     return q ? src.filter(x => `${x.number || ""} ${x.title || ""} ${x.handle || ""} ${(x.labels || []).join(" ")}`.toLowerCase().includes(q)) : src;
   }
@@ -77,13 +78,15 @@ class ProjectsView extends ItemView {
       if (this.selected) {
         this.selected = null;
         this.detail = null;
-        this.render();
+        this.detailToken++;
+        this.renderBody();
       } else if (this.filter) {
         this.filter = "";
         if (this.filterEl) this.filterEl.value = "";
         this.renderBody();
-      } return;
       }
+      return;
+    }
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
     const rows = this.visibleItems();
     if (e.key === "j" && rows.length) { this.selectedIdx = Math.min(rows.length - 1, this.selectedIdx + 1); this.renderBody(); }
@@ -93,26 +96,65 @@ class ProjectsView extends ItemView {
     else if (e.key === "r") void this.plugin.refreshRepo(this.activeRepo).then(() => this.renderBody()).catch(err => new Notice(String(err?.message || err)));
   }
   async openItem(item) {
-    this.selected = item; this.subTab = "conversation"; this.detail = null; this.renderBody();
+    const token = ++this.detailToken;
+    this.selected = item;
+    this.subTab = "conversation";
+    this.detail = null;
+    this.renderBody();
     if (item.number && item.repo) {
-      try { this.detail = await this.plugin.loadDetail(item.repo, item.number, item.kind); }
-      catch (err) { new Notice(String(err?.message || err)); }
+      try {
+        const detail = await this.plugin.loadDetail(item.repo, item.number, item.kind);
+        if (token !== this.detailToken) return;
+        this.detail = detail;
+      } catch (err) {
+        if (token !== this.detailToken) return;
+        new Notice(String(err?.message || err));
+      }
       this.renderBody();
     }
   }
   render() {
-    const doc = this.contentEl.ownerDocument || globalThis.document, root = this.contentEl;
-    root.textContent = ""; root.className = "orbit-proj-root";
-    const head = mk(doc, root, "div", "orbit-proj-header"), sel = mk(doc, head, "select", "orbit-proj-select");
-    for (const p of this.plugin.projects()) {
+    const doc = this.contentEl.ownerDocument || globalThis.document;
+    const root = this.contentEl;
+    const projects = this.plugin.projects();
+    if (!this.activeRepo || !projects.some(p => p.repo === this.activeRepo)) {
+      const nextRepo = projects[0]?.repo || "";
+      if (this.activeRepo !== nextRepo) {
+        this.activeRepo = nextRepo;
+        this.selected = null;
+        this.detail = null;
+        this.selectedIdx = -1;
+        this.detailToken++;
+      }
+    }
+    root.textContent = "";
+    root.className = "orbit-proj-root";
+    const head = mk(doc, root, "div", "orbit-proj-header");
+    const sel = mk(doc, head, "select", "orbit-proj-select");
+    for (const p of projects) {
       const o = mk(doc, sel, "option", "", p.repo, { value: p.repo });
       if (p.repo === this.activeRepo) o.selected = true;
-      }
-    sel.addEventListener("change", () => { this.activeRepo = sel.value; this.selected = null; this.selectedIdx = -1; this.renderBody(); });
+    }
+    sel.addEventListener("change", () => {
+      this.activeRepo = sel.value;
+      this.selected = null;
+      this.detail = null;
+      this.selectedIdx = -1;
+      this.detailToken++;
+      this.renderBody();
+    });
     const tabs = mk(doc, head, "div", "orbit-proj-tabs");
-    for (const [k, lbl] of [["pr", t("Pull requests")], ["issue", t("Issues")], ["published", t("Published")]]) mk(doc, tabs, "button",
-      `orbit-proj-tab${this.tab === k
-      ? " is-active" : ""}`, lbl).addEventListener("click", () => { this.tab = k; this.selected = null; this.selectedIdx = -1; this.render(); });
+    for (const [k, lbl] of [["pr", t("Pull requests")], ["issue", t("Issues")], ["published", t("Published")]]) {
+      const tabCls = `orbit-proj-tab${this.tab === k ? " is-active" : ""}`;
+      mk(doc, tabs, "button", tabCls, lbl).addEventListener("click", () => {
+        this.tab = k;
+        this.selected = null;
+        this.detail = null;
+        this.selectedIdx = -1;
+        this.detailToken++;
+        this.render();
+      });
+    }
     this.filterEl = mk(doc, head, "input", "orbit-proj-filter", "", { type: "search", placeholder: t("Filter items..."), value: this.filter });
     this.filterEl.addEventListener("input", () => { this.filter = this.filterEl.value; this.renderBody(); });
     mk(doc, head, "button", "orbit-proj-tab", t("Refresh")).addEventListener("click", () => void this.plugin.refreshRepo(this.activeRepo).then(() => this.renderBody()).catch(err => new Notice(String(err?.message || err))));
@@ -173,32 +215,82 @@ class ProjectsView extends ItemView {
     else if (this.subTab === "files") for (const f of d.files) mk(doc, content, "div", "orbit-proj-tier2", `${f.filename} (+${f.additions}/-${f.deletions})`);
     else if (this.subTab === "checks") for (const c of d.checks) mk(doc, content, "div", "orbit-proj-tier2", `${c.name}: ${c.status}`);
     else for (const c of d.commits) mk(doc, content, "div", "orbit-proj-tier2", `${c.sha} ${c.message}`);
-    const actions = mk(doc, pane, "div", "orbit-proj-detail__actions"), input = mk(doc, actions, "input", "orbit-proj-filter", "", { placeholder: t("Write a comment...") });
+    const actions = mk(doc, pane, "div", "orbit-proj-detail__actions");
+    const input = mk(doc, actions, "input", "orbit-proj-filter", "", { placeholder: t("Write a comment...") });
     const runAct = async fn => {
+      const token = ++this.detailToken;
       try {
         await fn();
-        if (item.number && item.repo) this.detail = await this.plugin.loadDetail(item.repo, item.number, item.kind);
+        if (token !== this.detailToken) return;
+        if (item.repo && item.number) {
+          const cached = this.plugin.itemsOf(item.repo);
+          const pool = item.kind === "pr"
+            ? (cached.pulls || [])
+            : (cached.issues || []);
+          const fresh = pool.find(x => x.number === item.number)
+            || [...(cached.pulls || []), ...(cached.issues || [])].find(x => x.number === item.number);
+          if (fresh) this.selected = fresh;
+          const detail = await this.plugin.loadDetail(item.repo, item.number, item.kind);
+          if (token !== this.detailToken) return;
+          this.detail = detail;
+        }
         this.renderBody();
-      } catch (err) { new Notice(String(err?.message || err)); }
+      } catch (err) {
+        if (token !== this.detailToken) return;
+        new Notice(String(err?.message || err));
+      }
     };
-    mk(doc, actions, "button", "orbit-proj-tab", t("Comment")).addEventListener("click",
-      () => { const text = input.value.trim(); if (text) void runAct(async () => { await this.plugin.act("comment", item, { body: text }); input.value = ""; }); });
+    mk(doc, actions, "button", "orbit-proj-tab", t("Comment")).addEventListener("click", () => {
+      const text = String(input.value || "").trim();
+      if (!text) return;
+      void runAct(async () => {
+        await this.plugin.act("comment", item, { body: text });
+        input.value = "";
+      });
+    });
     if (item.kind === "pr") {
-      mk(doc, actions, "button", "orbit-proj-tab", t("Approve")).addEventListener("click", () => void runAct(() => this.plugin.act("review", item, { event: "APPROVE" })));
-      mk(doc, actions, "button", "orbit-proj-tab", t("Request changes")).addEventListener("click", () => void runAct(() => this.plugin.act("review", item, { event: "REQUEST_CHANGES" })));
+      mk(doc, actions, "button", "orbit-proj-tab", t("Approve")).addEventListener("click", () => {
+        const text = String(input.value || "").trim();
+        void runAct(async () => {
+          await this.plugin.act("review", item, { event: "APPROVE", body: text });
+          if (text) input.value = "";
+        });
+      });
+      mk(doc, actions, "button", "orbit-proj-tab", t("Request changes")).addEventListener("click", () => {
+        const text = String(input.value || "").trim();
+        if (!text) {
+          new Notice(t("Enter a comment before requesting changes."));
+          input.focus?.();
+          return;
+        }
+        void runAct(async () => {
+          await this.plugin.act("review", item, { event: "REQUEST_CHANGES", body: text });
+          input.value = "";
+        });
+      });
     }
-    mk(doc, actions, "button", "orbit-proj-tab", t("Labels")).addEventListener("click",
-      () => { const tags = input.value.split(",").map(s => s.trim()).filter(Boolean); if (tags.length) void runAct(() => this.plugin.act("labels", item, { labels: tags })); });
-    mk(doc, actions, "button", "orbit-proj-tab", item.state === "closed" ? t("Reopen") : t("Close")).addEventListener("click",
-      () => void runAct(() => this.plugin.act("state", item, { state: item.state === "closed" ? "open" : "closed" })));
+    mk(doc, actions, "button", "orbit-proj-tab", t("Labels")).addEventListener("click", () => {
+      const tags = String(input.value || "").split(",").map(s => s.trim()).filter(Boolean);
+      if (tags.length) void runAct(() => this.plugin.act("labels", item, { labels: tags }));
+    });
+    mk(doc, actions, "button", "orbit-proj-tab", item.state === "closed" ? t("Reopen") : t("Close")).addEventListener("click", () => {
+      const nextState = item.state === "closed" ? "open" : "closed";
+      void runAct(() => this.plugin.act("state", item, { state: nextState }));
+    });
     mk(doc, actions, "button", "orbit-proj-tab", t("Create task")).addEventListener("click", async () => {
       try {
         const ws = this.app?.plugins?.plugins?.["orbit-personal"]?.api?.workspace;
         if (typeof ws?.createTask === "function") {
-          await ws.createTask({ title: `${item.repo}#${item.number}: ${item.title}`, body: safeUrl || "", status: "todo" });
+          await ws.createTask({
+            title: `${item.repo}#${item.number}: ${item.title}`,
+            description: safeUrl || "",
+            status: "todo",
+          });
           new Notice(t("Task created on Board."));
         }
-      } catch (err) { new Notice(String(err?.message || err)); }
+      } catch (err) {
+        new Notice(String(err?.message || err));
+      }
     });
   }
 }
