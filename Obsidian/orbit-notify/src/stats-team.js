@@ -56,11 +56,13 @@ function teamModel({ provider = () => null } = {}) {
   const fig = (id, metric, title, icon, describe, detail, extra) => (
     { id, kind: "figure", metric, title: t(title), icon, describe: t(describe), ...(detail ? { detail } : {}), ...extra }
   );
-  const tile = (id, title, icon, describe, extra) => ({ id, title, icon, describe: t(describe), ...extra });
+  const tile = (id, title, icon, describe, extra) => ({ id, title: t(title), icon, describe: t(describe), ...extra });
   const docDetail = k => m => pluralFmt(m[k], "{count} doc", "{count} docs");
   const pluralFmt = (v, one, many) => plural(num(v), one, many, { count: fmt(num(v)) });
   const cnt = (tpl, k) => m => t(tpl, { count: fmt(num(m[k])) });
   const toggleScope = (ctx, id) => ctx.setScope(ctx.scope === id ? null : id);
+  const scoreOf = (s, id) => s.scores?.series?.[id];
+  const prevOf = (s, id) => s.scores?.previous?.series?.[id];
 
   const model = {
     version: 1,
@@ -124,19 +126,19 @@ function teamModel({ provider = () => null } = {}) {
       ),
       fig("commits", "commits", "Commits", "git-commit-horizontal", "Commits that changed documents", m => pluralFmt(m.activeDays, "{count} active day", "{count} active days")),
       fig("files", "files", "Attachments", "paperclip", "Files other than documents that were added"),
-      tile("heatmap", t("Activity heatmap"), "calendar-days", "Each day of the past year by its activity score", { metrics: ["score", "words", "pages", "commits"] }),
-      tile("trend", t("Trend"), "chart-spline", "A metric day by day, one line per member", { metrics: ["score", "words", "pages", "comments", "decisions", "tasksDone"] }),
-      tile("ranking", t("Member activity"), "trophy", "Members by their activity score, with its parts and change", {
+      tile("heatmap", "Activity heatmap", "calendar-days", "Each day of the past year by its activity score", { metrics: ["score", "words", "pages", "commits"] }),
+      tile("trend", "Trend", "chart-spline", "A metric day by day, one line per member", { metrics: ["score", "words", "pages", "comments", "decisions", "tasksDone"] }),
+      tile("ranking", "Member activity", "trophy", "Members by their activity score, with its parts and change", {
         sizes: ["2x2", "2x3", "4x2"], fluid: true, draw: ranking, table: rankingTable, caption: ctx => ctx.range(),
       }),
-      tile("network", t("Collaboration"), "waypoints", "Who works with whom: mentions, replies, reviews, assignments, votes and shared documents"),
-      tile("folders", t("Active folders"), "folder-open", "Where the words went, by kind of writing", { fluid: true }),
-      tile("keywords", t("Keywords"), "hash", "The most frequent words of the range or of the focused day"),
-      tile("hours", t("Active hours"), "clock", "Commits by weekday and hour"),
-      tile("sources", t("Writing sources"), "layers", "Member-written, agent-written and bulk-written words per day"),
-      tile("overview", t("Project overview"), "layout-dashboard", "Version, documents, tasks by status, reviews and the newest release"),
-      tile("breakdown", t("How the score works"), "sigma", "The open formula with this period's numbers"),
-      tile("daily", t("Daily details"), "table-2", "Every day of the range in one table", {
+      tile("network", "", "waypoints", "Who works with whom: mentions, replies, reviews, assignments, votes and shared documents", { title: t("Collaboration") }),
+      tile("folders", "Active folders", "folder-open", "Where the words went, by kind of writing", { fluid: true }),
+      tile("keywords", "Keywords", "hash", "The most frequent words of the range or of the focused day"),
+      tile("hours", "Active hours", "clock", "Commits by weekday and hour"),
+      tile("sources", "Writing sources", "layers", "Member-written, agent-written and bulk-written words per day"),
+      tile("overview", "Project overview", "layout-dashboard", "Version, documents, tasks by status, reviews and the newest release"),
+      tile("breakdown", "How the score works", "sigma", "The open formula with this period's numbers"),
+      tile("daily", "Daily details", "table-2", "Every day of the range in one table", {
         fluid: true, metrics: ["score", "words", "removed", "pages", "created", "agentWords", "bulkWords", "comments", "decisions", "tasksDone", "notices", "commits"],
       }),
     ],
@@ -185,22 +187,16 @@ function teamModel({ provider = () => null } = {}) {
       color: i.id === "" ? dataVar("muted") : hueColor(i.hue),
       icon: face(i.id), counted: i.roster === true, agent: i.agent === true,
     })),
-    scopes: stats => model.series(stats).filter(i => i.id !== "")
-      .map(i => ({ ...i, hint: String(Math.round(num(stats.scores?.series?.[i.id]?.score))) })),
+    scopes: stats => model.series(stats).filter(i => i.id !== "").map(i => ({ ...i, hint: String(Math.round(num(scoreOf(stats, i.id)?.score))) })),
     graph(stats, scope = null) {
-      const series = model.series(stats).filter(i => i.id !== "" && !i.agent);
-      const allowed = new Set(series.map(i => i.id));
+      const series = model.series(stats).filter(i => i.id !== "" && !i.agent), allowed = new Set(series.map(i => i.id));
       const kinds = Object.keys(LINK_WEIGHTS).map(id => ({ id, label: KINDS[id] || id }));
       const links = (stats?.links || [])
         .filter(l => l.a && l.b && l.a !== l.b && allowed.has(l.a) && allowed.has(l.b) && (!scope || l.a === scope || l.b === scope))
-        .map(l => ({
-          source: l.a, target: l.b, value: num(l.weight),
-          parts: kinds.map(k => ({ id: k.id, label: k.label, value: num(l.kinds?.[k.id]) })),
-        }));
+        .map(l => ({ source: l.a, target: l.b, value: num(l.weight), parts: kinds.map(k => ({ id: k.id, label: k.label, value: num(l.kinds?.[k.id]) })) }));
       const linked = new Set(links.flatMap(l => [l.source, l.target]));
-      const nodes = series
-        .filter(i => (!scope ? (i.counted || linked.has(i.id)) : (i.id === scope || linked.has(i.id))))
-        .map(i => ({ id: i.id, label: i.label, value: num(stats.scores?.series?.[i.id]?.score), color: i.color, icon: made(i.icon) }));
+      const nodes = series.filter(i => (!scope ? (i.counted || linked.has(i.id)) : (i.id === scope || linked.has(i.id))))
+        .map(i => ({ id: i.id, label: i.label, value: num(scoreOf(stats, i.id)?.score), color: i.color, icon: made(i.icon) }));
       return { nodes, links, kinds };
     },
     pick: (id, ctx) => toggleScope(ctx, id),
@@ -211,15 +207,14 @@ function teamModel({ provider = () => null } = {}) {
     value: num((score?.dimensions || []).find(i => i.id === d.id)?.points),
   }));
   function ranking(ctx) {
-    const list = model.series(ctx.stats), scores = ctx.stats.scores || {};
+    const list = model.series(ctx.stats);
     if (!list.length) { ctx.tile.setEmpty(t("No data")); return; }
     let live = ctx;
     const rows = kit.rows(ctx.body, { cols: "20px minmax(0, 1fr) auto 52px" });
     rows.classList.add("mod-compact", "orbit-notify-stats-bars", "orbit-notify-stats-rank");
     rows.style.setProperty("--orbit-ui-detail-col", "2 / -1");
     const line = item => {
-      const score = scores.series?.[item.id], val = Math.round(num(score?.score));
-      const before = scores.previous?.series?.[item.id];
+      const score = scoreOf(ctx.stats, item.id), val = Math.round(num(score?.score)), before = prevOf(ctx.stats, item.id);
       const row = kit.row(rows, { selected: live.scope === item.id, onOpen: item.id !== "" ? () => toggleScope(live, item.id) : undefined });
       row.dataset.series = item.id;
       const chip = kit.cell(row, "mod-icon"), icon = made(item.icon);
@@ -236,10 +231,7 @@ function teamModel({ provider = () => null } = {}) {
     };
     list.filter(i => i.counted).forEach(line);
     const others = list.filter(i => !i.counted);
-    if (others.length) {
-      kit.el(rows, "div", "orbit-notify-stats-rank-note", t("Not in the average")).setAttribute("role", "listitem");
-      others.forEach(line);
-    }
+    if (others.length) { kit.el(rows, "div", "orbit-notify-stats-rank-note", t("Not in the average")).setAttribute("role", "listitem"); others.forEach(line); }
     const legendItems = parts(ctx.stats, null).map(p => ({ id: p.id, label: p.label, color: p.color, shape: "square" }));
     if (rankingLegendFits({ width: ctx.width?.(), height: ctx.height?.(), rows: list.length, notes: others.length ? 1 : 0, items: legendItems.length })) {
       w.legend(ctx.body, { items: legendItems }).el.classList.add("orbit-notify-stats-legend");
@@ -256,17 +248,15 @@ function teamModel({ provider = () => null } = {}) {
     });
   }
   function rankingTable(ctx) {
-    const scores = ctx.stats.scores || {}, table = scores.table?.dimensions || [];
+    const table = ctx.stats.scores?.table?.dimensions || [];
     return {
       columns: [
-        { id: "label", label: t("Member"), width: "minmax(0, 1.6fr)" },
-        { id: "score", label: t("Activity score") },
+        { id: "label", label: t("Member"), width: "minmax(0, 1.6fr)" }, { id: "score", label: t("Activity score") },
         { id: "change", label: t("Change from before"), format: v => (v === null ? "–" : w.formatNumber(v, { sign: true })) },
         ...table.map(d => ({ id: d.id, label: model.dimensions[d.id]?.label || d.id })),
       ],
       rows: model.series(ctx.stats).map(item => {
-        const score = scores.series?.[item.id], before = scores.previous?.series?.[item.id];
-        const val = Math.round(num(score?.score));
+        const score = scoreOf(ctx.stats, item.id), before = prevOf(ctx.stats, item.id), val = Math.round(num(score?.score));
         return {
           label: item.counted ? item.label : `${item.label} (${t("Not in the average")})`,
           score: val, change: Number.isFinite(before) ? val - before : null,

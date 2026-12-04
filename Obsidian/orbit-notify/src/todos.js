@@ -4,11 +4,10 @@ const { notifyRound, mentionText } = require("../../orbit-core/collab/activity")
 const { digest, archivedPath, protectedPath } = require("../../orbit-core/collab/markdown");
 const { DAY, SEEN_MAX, isMention, isNews, isAcceptance, SNAPSHOT_MAX, HASH, CANDIDATES, basename, fileOf, record, snapshotOf, shareable, isObj, safely, mapGet, sameDeps } = require("./common");
 
-const ARCHIVE_KEEP = 30 * DAY;
-
+const ARCHIVE_KEEP = 30 * DAY, isInt = Number.isSafeInteger, isArr = Array.isArray;
 const sortedJson = v => (isObj(v) ? JSON.stringify(Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]]))) : JSON.stringify(v ?? null));
 const sinceOf = r => { const t = Date.parse(r?.since || ""); return Number.isFinite(t) ? t : NaN; };
-const holds = (t, since) => Number.isSafeInteger(t) && !(t < since);
+const holds = (t, since) => isInt(t) && !(t < since);
 const subjectKey = r => (
   r && (r.kind === "task" || r.kind === "decision") && typeof r.targetId === "string" && r.targetId
     ? digest(JSON.stringify([r.kind, r.targetId, r.category || "", ...(isAcceptance(r) ? ["acceptance"] : [])])) : ""
@@ -28,9 +27,9 @@ class Lists {
     let hasNew = false;
     for (const row of rows) {
       let at = seen[row.id];
-      if (!Number.isSafeInteger(at)) {
+      if (!isInt(at)) {
         const rc = this.delivery?.receipt(actor, row.id)?.at;
-        at = Number.isSafeInteger(rc) && rc <= now ? rc : now;
+        at = isInt(rc) && rc <= now ? rc : now;
         added[row.id] = at;
         hasNew = true;
       }
@@ -49,7 +48,7 @@ class Lists {
     const mark = store.get(`r:${row.id}`);
     if (mark === 1 || mark === 0) return mark === 1;
     const before = store.get("feed:readBefore");
-    return (Number.isSafeInteger(before) && row.at <= before) || row.read === true;
+    return (isInt(before) && row.at <= before) || row.read === true;
   }
   deletedSubject(row, api = this.provider()) {
     const lc = documentLifecycle(this.app);
@@ -145,7 +144,7 @@ class Lists {
       const c = r.commentId ? record(api, "comment", r.commentId) : null, written = Date.parse(c?.history?.[0]?.at || "");
       const at = Number.isFinite(written) ? written : times.get(r.id), mark = store.get(`r:${r.id}`);
       const read = mark === 1 || mark === 0 ? mark === 1
-        : this.todoRead(r.id) || this.archivedAt(r, store) !== undefined || this.delivery?.receipt(actor, r.id)?.status === "baseline" || (Number.isSafeInteger(before) && at <= before);
+        : this.todoRead(r.id) || this.archivedAt(r, store) !== undefined || this.delivery?.receipt(actor, r.id)?.status === "baseline" || (isInt(before) && at <= before);
       const isC = r.category === "comment-mention" || Boolean(r.commentId), news = !isMention(r);
       const item = {
         id: r.id, group: `reminder:${r.id}`, kind: news ? r.kind : isC ? "comment" : "mention",
@@ -160,7 +159,7 @@ class Lists {
     const times = new Map();
     safely(() => {
       const api = this.provider(), actor = api?.getActor?.();
-      if (!actor || !Array.isArray(ids) || !ids.length) return;
+      if (!actor || !isArr(ids) || !ids.length) return;
       const memo = this.timesMemo?.actor === actor && this.timesMemo.api === api
         ? this.timesMemo : (this.timesMemo = { actor, api, values: new Map(), index: this.mentionRows(actor) });
       const { index, values } = memo, pages = new Map(), sources = new Map();
@@ -207,7 +206,7 @@ class Lists {
         if (!Number.isFinite(at)) {
           const rem = this.reminderIds?.actor === actor ? this.reminderIds.map.get(id) : null;
           const seen = rem ? this.device.seen?.[rem] : undefined, rc = rem ? this.delivery?.receipt(actor, rem)?.at : undefined;
-          at = Number.isSafeInteger(seen) ? seen : Number.isSafeInteger(rc) ? rc : undefined;
+          at = isInt(seen) ? seen : isInt(rc) ? rc : undefined;
         }
         values.set(id, Number.isFinite(at) ? at : null);
       }
@@ -224,13 +223,13 @@ class Lists {
   }
   liveRow(row, api) {
     if (!row || ["notice", "release", "message"].includes(row.kind)) return row;
-    const p = this.livePath(row.path, api), paths = Array.isArray(row.paths) ? row.paths.map(x => this.livePath(x, api)) : row.paths;
-    if (p === row.path && (!Array.isArray(paths) || paths.every((x, i) => x === row.paths[i]))) return row;
-    const next = { ...row, origin: row.origin || row.path, path: p, ...(Array.isArray(paths) ? { paths } : {}) };
+    const p = this.livePath(row.path, api), paths = isArr(row.paths) ? row.paths.map(x => this.livePath(x, api)) : row.paths;
+    if (p === row.path && (!isArr(paths) || paths.every((x, i) => x === row.paths[i]))) return row;
+    const next = { ...row, origin: row.origin || row.path, path: p, ...(isArr(paths) ? { paths } : {}) };
     for (const pre of ["doc:", "thread:document:"]) {
       if (p !== row.path && String(row.group).startsWith(`${pre}${row.path}:`)) next.group = `${pre}${p}${row.group.slice(pre.length + row.path.length)}`;
     }
-    if (row.kind === "agent" && Array.isArray(paths) && row.group === `agent:page:${row.paths[0]}`) next.group = `agent:page:${paths[0]}`;
+    if (row.kind === "agent" && isArr(paths) && row.group === `agent:page:${row.paths[0]}`) next.group = `agent:page:${paths[0]}`;
     return next;
   }
   markActivity(ids, read, actor) {
@@ -295,7 +294,7 @@ class Lists {
     const tag = row.category === "page-revise" ? "page-changes" : row.category === "page-rereview" ? "page-revised" : "page";
     const hist = safely(() => api?.moves?.history?.(row.targetId) || [], []), round = row.round > 1 || tag !== "page" ? [row.round || 1] : [];
     const seen = new Set(), out = [];
-    for (const m of Array.isArray(hist) ? hist : []) {
+    for (const m of isArr(hist) ? hist : []) {
       if (typeof m?.from !== "string" || !m.from || m.from === row.targetId || seen.has(m.from)) continue;
       seen.add(m.from);
       out.push(digest(JSON.stringify([actor, tag, m.from, ...round])));
