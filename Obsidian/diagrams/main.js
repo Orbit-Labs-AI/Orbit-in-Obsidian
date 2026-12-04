@@ -92,9 +92,7 @@ function unquote(str) {
 
 function sanitizeSettings(saved) {
   const out = { ...DEFAULTS };
-  for (const key of ['theme', 'fit', 'fullView']) {
-    if (typeof saved?.[key] === 'boolean') out[key] = saved[key];
-  }
+  for (const k of ['theme', 'fit', 'fullView']) if (typeof saved?.[k] === 'boolean') out[k] = saved[k];
   if (/^(auto|en|zh)$/.test(saved?.language)) out.language = saved.language;
   return out;
 }
@@ -112,12 +110,9 @@ function hashKey(input) {
 }
 
 function lruGet(map, key) {
-  const val = map.get(key);
-  if (val !== undefined) {
-    map.delete(key);
-    map.set(key, val);
-  }
-  return val;
+  const v = map.get(key);
+  if (v !== undefined) { map.delete(key); map.set(key, v); }
+  return v;
 }
 
 function lruSet(map, key, val, limit) {
@@ -129,47 +124,43 @@ function lruSet(map, key, val, limit) {
 function createByteLru() {
   const map = new Map();
   const cache = {
-    map,
-    bytes: 0,
-    get: (key) => lruGet(map, key)?.value ?? null,
-    put(key, value, len) {
+    map, bytes: 0,
+    get: (k) => lruGet(map, k)?.value ?? null,
+    put(k, value, len) {
       if (!len || len > 4e5) return;
-      const old = map.get(key);
+      const old = map.get(k);
       if (old) cache.bytes -= old.len;
-      map.delete(key);
-      map.set(key, { value, len });
+      map.delete(k);
+      map.set(k, { value, len });
       cache.bytes += len;
-      for (const [k, v] of map) {
+      for (const [ek, v] of map) {
         if (cache.bytes <= 4e6) break;
-        map.delete(k);
+        map.delete(ek);
         cache.bytes -= v.len;
       }
     },
-    clear() {
-      map.clear();
-      cache.bytes = 0;
-    },
+    clear() { map.clear(); cache.bytes = 0; },
   };
   return cache;
 }
 
 function parseSvg(doc, html) {
   if (typeof DOMParser === 'undefined' || !doc?.importNode) return null;
-  const node = new DOMParser().parseFromString(html, 'text/html').body?.firstElementChild;
-  return node ? doc.importNode(node, true) : null;
+  const n = new DOMParser().parseFromString(html, 'text/html').body?.firstElementChild;
+  return n ? doc.importNode(n, true) : null;
 }
 
 function showErr(el, err) {
-  const box = el.ownerDocument.createElement('div');
-  box.className = 'pele pele-error';
-  box.textContent = String(err?.message || err);
-  el.replaceChildren(box);
+  const b = el.ownerDocument.createElement('div');
+  b.className = 'pele pele-error';
+  b.textContent = String(err?.message || err);
+  el.replaceChildren(b);
 }
 
 function heatmapSource(text) {
   const head = FRONT_MATTER.exec(text);
   const body = head ? text.slice(head[0].length) : text;
-  const first = body.split(/\r?\n/).find((line) => line.trim() && !/^\s*%%/.test(line));
+  const first = body.split(/\r?\n/).find((l) => l.trim() && !/^\s*%%/.test(l));
   if (!first || !/^\s*heatmap\b/i.test(first)) return null;
   const title = head ? /^\s*title\s*:\s*(.+?)\s*$/m.exec(head[0])?.[1] : '';
   return { body, title: title ? unquote(title) : '' };
@@ -180,46 +171,27 @@ function diagnose(plugin, level, event, ms, data) {
   if (!sink || Number(sink.version) < 1 || typeof sink.push !== 'function') return;
   const id = plugin.manifest?.id || 'orbit-diagrams';
   try {
-    if (!plugin.diagnosticsAttached && !plugin.unloaded) {
-      sink.attach?.(id);
-      plugin.diagnosticsAttached = sink;
-    }
+    if (!plugin.diagnosticsAttached && !plugin.unloaded) { sink.attach?.(id); plugin.diagnosticsAttached = sink; }
     sink.push({ plugin: id, build: plugin.manifest?.version, level, event, ms, data });
   } catch {}
 }
 
-const warn = (plugin, event, data) => diagnose(plugin, 'warn', `diagrams.${event}`, undefined, data);
-const perf = (plugin, event, t0, data) => {
-  const ms = performance.now() - t0;
-  if (ms >= 100) diagnose(plugin, 'perf', `diagrams.${event}`, ms, data);
-};
+const warn = (p, ev, data) => diagnose(p, 'warn', `diagrams.${ev}`, undefined, data);
+const perf = (p, ev, t0, data) => { const ms = performance.now() - t0; if (ms >= 100) diagnose(p, 'perf', `diagrams.${ev}`, ms, data); };
 
 function releaseDiagnostics(plugin) {
   const sink = plugin.diagnosticsAttached;
   if (!sink) return;
   plugin.diagnosticsAttached = null;
-  try {
-    Promise.resolve(sink.detach?.(plugin.manifest?.id || 'orbit-diagrams')).catch(() => {});
-  } catch {}
+  try { Promise.resolve(sink.detach?.(plugin.manifest?.id || 'orbit-diagrams')).catch(() => {}); } catch {}
 }
 
-function peleKey(plugin, text, opts) {
-  const cfg = opts?.config ? JSON.stringify(opts.config) : '';
-  return hashKey(`p\0${Number(Boolean(plugin.settings?.theme))}\0${opts?.fontSize || ''}\0${cfg}\0${text}`);
-}
-
-function onScreen(el) {
-  const r = el.getBoundingClientRect();
-  return r.width > 0 && r.bottom > 0 && r.top < (el.ownerDocument.defaultView?.innerHeight || 0);
-}
+const peleKey = (p, text, opts) => hashKey(`p\0${Number(Boolean(p.settings?.theme))}\0${opts?.fontSize || ''}\0${opts?.config ? JSON.stringify(opts.config) : ''}\0${text}`);
+const onScreen = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.bottom > 0 && r.top < (el.ownerDocument.defaultView?.innerHeight || 0); };
 
 function isPele() {
   if (isPeleRenderer(globalThis.pele)) return true;
-  try {
-    return requireApiVersion?.('1.15.0') === true;
-  } catch {
-    return false;
-  }
+  try { return requireApiVersion?.('1.15.0') === true; } catch { return false; }
 }
 
 function installPeleWrapper(plugin, pele) {
@@ -243,7 +215,7 @@ function installPeleWrapper(plugin, pele) {
     if (plugin.unloaded || !canCache(text, opts)) return pele.render(text, opts);
     const key = peleKey(plugin, text, opts);
     const hit = plugin.svgLru.get(key);
-    if (hit) return { ...hit };
+    if (hit) return { ...hit, svg: __orbitUse("diagrams/src/full-view.js").isolateSvgText(hit.svg) };
     const result = pele.render(text, opts);
     if (typeof result?.svg === 'string' && result.svg) plugin.svgLru.put(key, { ...result }, result.svg.length);
     return result;
@@ -295,11 +267,7 @@ class DiagramHandle {
     return {
       ...opts,
       onRender(result) {
-        try {
-          plugin.decorate(element);
-        } catch (err) {
-          warn(plugin, 'tools-error', { name: err?.name });
-        }
+        try { plugin.decorate(element); } catch (err) { warn(plugin, 'tools-error', { name: err?.name }); }
         opts.onRender?.(result);
       },
     };
@@ -324,8 +292,9 @@ class DiagramHandle {
       const hit = cacheKey && opts.zoom === false && plugin.svgLru.get(cacheKey);
       const node = hit && parseSvg(el.ownerDocument, hit.svg);
       if (node) {
+        __orbitUse("diagrams/src/full-view.js").isolateCopy(node);
         el.replaceChildren(node);
-        const result = { ...hit };
+        const result = { ...hit, svg: node.outerHTML || hit.svg };
         opts.onRender?.(result);
         this.inner = {
           source: text,
@@ -366,18 +335,10 @@ class DiagramHandle {
     }
   }
 
-  get result() {
-    return this.inner?.result;
-  }
-  get source() {
-    return this.inner ? this.inner.source : this.pending;
-  }
-  get error() {
-    return this.inner ? this.inner.error : this.failure;
-  }
-  get zoom() {
-    return this.inner?.zoom;
-  }
+  get result() { return this.inner?.result; }
+  get source() { return this.inner ? this.inner.source : this.pending; }
+  get error() { return this.inner ? this.inner.error : this.failure; }
+  get zoom() { return this.inner?.zoom; }
 
   update(text, opts) {
     const plugin = this.plugin;
@@ -607,46 +568,15 @@ class DiagramsPlugin extends Plugin {
     }
   }
 
-  mc() {
-    return (this._mc ||= __orbitUse("diagrams/src/mermaid-config.js"));
-  }
-
-  pluginApi(id) {
-    try {
-      return this.app.plugins?.plugins?.[id]?.api ?? null;
-    } catch {
-      return null;
-    }
-  }
-
-  claim() {
-    if (!this.unloaded && this.purge({ unknownOnly: true })) this.app.workspace.trigger('post-processor-change');
-  }
-
-  scan(root) {
-    for (const div of root?.getElementsByClassName?.('mermaid') || []) this.queue(div);
-  }
-
-  sig() {
-    return JSON.stringify([this.paletteFor(document).palette, this.settings.theme, this.settings.fit]);
-  }
-
-  attachPele(pele) {
-    if (!this.unloaded && !this.peleOriginal && installPeleWrapper(this, pele) && this.layoutStarted) this.claim();
-  }
-
-  foldersChanged() {
-    this.folderRevision += 1;
-    this.redrawFolderMaps();
-  }
-
-  folderMapText(src) {
-    return __orbitUse("diagrams/src/folder-map.js").folderMapTextFor(this, src);
-  }
-
-  check(path) {
-    return __orbitUse("diagrams/src/folder-map.js").runCheck(this, path);
-  }
+  mc() { return (this._mc ||= __orbitUse("diagrams/src/mermaid-config.js")); }
+  pluginApi(id) { try { return this.app.plugins?.plugins?.[id]?.api ?? null; } catch { return null; } }
+  claim() { if (!this.unloaded && this.purge({ unknownOnly: true })) this.app.workspace.trigger('post-processor-change'); }
+  scan(root) { for (const div of root?.getElementsByClassName?.('mermaid') || []) this.queue(div); }
+  sig() { return JSON.stringify([this.paletteFor(document).palette, this.settings.theme, this.settings.fit]); }
+  attachPele(pele) { if (!this.unloaded && !this.peleOriginal && installPeleWrapper(this, pele) && this.layoutStarted) this.claim(); }
+  foldersChanged() { this.folderRevision += 1; this.redrawFolderMaps(); }
+  folderMapText(src) { return __orbitUse("diagrams/src/folder-map.js").folderMapTextFor(this, src); }
+  check(path) { return __orbitUse("diagrams/src/folder-map.js").runCheck(this, path); }
 
   watchFonts(doc) {
     const fonts = doc?.fonts;
@@ -717,14 +647,13 @@ class DiagramsPlugin extends Plugin {
   }
 
   t() {
-    const choice = this.settings.language;
-    const code = this.identityLanguage() ?? (choice === 'auto' ? (moment.locale().startsWith('zh') ? 'zh' : 'en') : choice);
-    return STRINGS[code] || STRINGS.en;
+    const ch = this.settings.language;
+    return STRINGS[this.identityLanguage() ?? (ch === 'auto' ? (moment.locale().startsWith('zh') ? 'zh' : 'en') : ch)] || STRINGS.en;
   }
 
   identityLanguage() {
-    const lang = this.pluginApi('orbit-identity')?.preferences?.()?.language;
-    return typeof lang === 'string' && lang ? (/^zh/i.test(lang) ? 'zh' : 'en') : null;
+    const l = this.pluginApi('orbit-identity')?.preferences?.()?.language;
+    return typeof l === 'string' && l ? (/^zh/i.test(l) ? 'zh' : 'en') : null;
   }
 
   suiteChanged() {
@@ -755,11 +684,7 @@ class DiagramsPlugin extends Plugin {
   async onExternalSettingsChange() {
     if (this.unloaded || !this.settings) return;
     let data;
-    try {
-      data = await this.loadData();
-    } catch {
-      return;
-    }
+    try { data = await this.loadData(); } catch { return; }
     const next = sanitizeSettings(data);
     if (JSON.stringify(next) === JSON.stringify(this.settings)) return;
     const prev = this.settings;
@@ -809,6 +734,7 @@ class DiagramsPlugin extends Plugin {
   defer(handle) {
     const el = handle.element;
     if (!el.isConnected) return;
+    this.mountedHandles.add(handle);
     const win = winOf(el);
     let obs = this.lazyObservers.get(win);
     if (!obs) {
@@ -838,30 +764,20 @@ class DiagramsPlugin extends Plugin {
   inSlices(win, handles, step) {
     if (this.unloaded || !handles.length) return Promise.resolve();
     const fail = (err) => warn(this, 'mount-error', { engine: 'pele', name: err?.name });
-    return frame().sliceWork(handles, (handle) => {
-      try {
-        step(handle);
-      } catch (err) {
-        fail(err);
-      }
-    }, { win, signal: this.lifetime.signal }).catch(fail);
+    return frame().sliceWork(handles, (h) => { try { step(h); } catch (err) { fail(err); } }, { win, signal: this.lifetime.signal }).catch(fail);
   }
 
   pruneSoon() {
     if (this.pruneQueued || this.unloaded) return;
     this.pruneQueued = true;
-    frame().frameScheduler(window).task(() => {
-      this.pruneQueued = false;
-      this.pruneDeferred();
-    }, { priority: 'background', signal: this.lifetime.signal }).catch((err) => {
-      if (err?.name !== 'AbortError') warn(this, 'mount-error', { engine: 'pele', name: err?.name });
-    }).finally(() => {
-      this.pruneQueued = false;
-    });
+    frame().frameScheduler(window).task(() => { this.pruneQueued = false; this.pruneDeferred(); }, { priority: 'background', signal: this.lifetime.signal })
+      .catch((err) => { if (err?.name !== 'AbortError') warn(this, 'mount-error', { engine: 'pele', name: err?.name }); })
+      .finally(() => { this.pruneQueued = false; });
   }
 
   pruneDeferred() {
     for (const [el, handle] of [...this.deferred]) if (!el.isConnected) this.undefer(handle);
+    for (const h of [...this.mountedHandles]) if (!this.deferred.has(h.element) && !h.element?.isConnected) this.mountedHandles.delete(h);
   }
 
   undefer(handle) {
@@ -904,6 +820,8 @@ class DiagramsPlugin extends Plugin {
     this.lazyObservers.get(win)?.disconnect();
     this.lazyObservers.delete(win);
     for (const el of [...this.deferred.keys()]) if (el.ownerDocument === doc) this.deferred.delete(el);
+    for (const hm of [...this.heatmaps]) if (hm.element?.ownerDocument === doc) hm.park();
+    for (const h of [...this.mountedHandles]) if (h.element?.ownerDocument === doc) this.mountedHandles.delete(h);
   }
 
   queue(div) {
@@ -1023,11 +941,7 @@ class DiagramsPlugin extends Plugin {
   }
 
   refreshHeatmap(hm, force = false) {
-    try {
-      hm.refresh(force);
-    } catch (err) {
-      warn(this, 'heatmap-error', { engine: 'pele', name: err?.name });
-    }
+    try { hm.refresh(force); } catch (err) { warn(this, 'heatmap-error', { engine: 'pele', name: err?.name }); }
   }
 
   purge({ unknownOnly = false } = {}) {
@@ -1118,9 +1032,7 @@ function isolateIds(svg, tag) {
   }
 }
 
-function renameCopy(svg, suffix) {
-  const prefix = `${svg.id}${suffix}`;
-  const root = svg.id;
+function renameCopy(svg, suffix, prefix = `${svg.id}${suffix}`) {
   const names = new Map();
   for (const el of [svg, ...svg.querySelectorAll('[id]')]) {
     if (el.id && !el.id.startsWith(prefix)) {
@@ -1129,12 +1041,37 @@ function renameCopy(svg, suffix) {
     }
   }
   for (const el of [svg, ...svg.querySelectorAll('[aria-labelledby],[aria-describedby]')]) {
-    for (const attr of ['aria-labelledby', 'aria-describedby']) {
-      const val = el.getAttribute(attr);
-      if (val) el.setAttribute(attr, val.split(/\s+/).map((id) => names.get(id) || id).join(' '));
+    for (const a of ['aria-labelledby', 'aria-describedby']) {
+      const v = el.getAttribute(a);
+      if (v) el.setAttribute(a, v.split(/\s+/).map((id) => names.get(id) || id).join(' '));
     }
   }
-  for (const style of svg.querySelectorAll('style')) style.textContent = subId(style.textContent, root, names.get(root));
+  for (const s of svg.querySelectorAll('style')) for (const [f, t] of names) s.textContent = subId(s.textContent, f, t);
+}
+
+function isolateCopy(svg, suffix = `-c${++copyCount}`) {
+  const tag = `${svg.id || 'orbit-diagrams'}${suffix}`;
+  isolateIds(svg, tag);
+  renameCopy(svg, suffix, tag);
+}
+
+function isolateSvgText(svg, tag = `orbit-diagrams-c${++copyCount}`) {
+  const map = new Map();
+  const out = svg.replace(/(<[^>]*?\s)id=(["'])([^"']+)\2/g, (m, pre, q, id) => {
+    const next = id.startsWith(`${tag}-`) ? id : `${tag}-${id}`;
+    map.set(id, next);
+    return `${pre}id=${q}${next}${q}`;
+  });
+  if (!map.size) return svg;
+  return out
+    .replace(URL_RE, (m, id) => (map.has(id) ? `url(#${map.get(id)})` : m))
+    .replace(/(\b(?:xlink:)?href=["'])#([^"']+)(["'])/g, (m, a, id, b) => (map.has(id) ? `${a}#${map.get(id)}${b}` : m))
+    .replace(/(\baria-(?:labelledby|describedby)=["'])([^"']+)(["'])/g, (_, a, v, b) => `${a}${v.split(/\s+/).map((id) => map.get(id) || id).join(' ')}${b}`)
+    .replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi, (_, a, css, b) => {
+      let s = css;
+      for (const [f, t] of map) s = subId(s, f, t);
+      return `${a}${s}${b}`;
+    });
 }
 
 function validViewBox(el) {
@@ -1162,15 +1099,8 @@ function peleResetCopySvg(svg, src) {
 }
 
 class FullView extends Modal {
-  constructor(plugin, svg) {
-    super(plugin.app);
-    this.plugin = plugin;
-    this.svg = svg;
-  }
-
-  rect() {
-    return this.stage.getBoundingClientRect();
-  }
+  constructor(plugin, svg) { super(plugin.app); this.plugin = plugin; this.svg = svg; }
+  rect() { return this.stage.getBoundingClientRect(); }
 
   onOpen() {
     const t = this.plugin.t();
@@ -1178,8 +1108,7 @@ class FullView extends Modal {
     const svg = this.view = this.svg.cloneNode(true);
     this.modalEl.addClass('orbit-diagrams-modal');
     if (!svg.id) svg.id = `orbit-diagrams-copy-${++copyCount}`;
-    isolateIds(svg, `${svg.id}-full`);
-    renameCopy(svg, '-full');
+    isolateCopy(svg, '-full');
     const vb = validViewBox(this.svg);
     let size;
     if (this.plugin.peleMode && (this.svg.classList.contains('pele') || !validViewBox(svg))) {
@@ -1223,9 +1152,7 @@ class FullView extends Modal {
 
     on('pointerdown', (e) => {
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      try {
-        stage.setPointerCapture?.(e.pointerId);
-      } catch {}
+      try { stage.setPointerCapture?.(e.pointerId); } catch {}
       stage.addClass('is-dragging');
       sync();
     });
@@ -1234,37 +1161,20 @@ class FullView extends Modal {
       if (!pts.has(e.pointerId)) return;
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (pinch && pts.size === 2) {
-        const [a, b] = [...pts.values()];
-        const box = this.rect();
-        const factor = (pinch.s * (Math.hypot(a.x - b.x, a.y - b.y) / pinch.d)) / this.scale;
-        this.zoom(factor, (a.x + b.x) / 2 - box.left, (a.y + b.y) / 2 - box.top);
-      } else if (drag) {
-        this.x = e.clientX - drag.x;
-        this.y = e.clientY - drag.y;
-        this.apply();
-      }
+        const [a, b] = [...pts.values()], box = this.rect();
+        this.zoom((pinch.s * (Math.hypot(a.x - b.x, a.y - b.y) / pinch.d)) / this.scale, (a.x + b.x) / 2 - box.left, (a.y + b.y) / 2 - box.top);
+      } else if (drag) { this.x = e.clientX - drag.x; this.y = e.clientY - drag.y; this.apply(); }
     });
 
-    const end = (e) => {
-      pts.delete(e.pointerId);
-      sync();
-      if (!pts.size) stage.removeClass('is-dragging');
-    };
+    const end = (e) => { pts.delete(e.pointerId); sync(); if (!pts.size) stage.removeClass('is-dragging'); };
     for (const ev of ['pointerup', 'pointercancel']) on(ev, end);
     on('dblclick', () => (Math.abs(this.scale - 1) < 0.01 ? this.fitView() : this.place(1)));
 
     for (const [mods, key, action] of [[[], '='], [['Shift'], '='], [[], '+'], [[], '-', 0.8], [[], '0', 0]]) {
-      this.scope.register(mods, key, () => {
-        if (action === 0) this.fitView();
-        else this.zoom(action || 1.25);
-        return false;
-      });
+      this.scope.register(mods, key, () => { action === 0 ? this.fitView() : this.zoom(action || 1.25); return false; });
     }
 
-    this.cancelFit = nextFrame(stage.ownerDocument?.defaultView, () => {
-      this.cancelFit = null;
-      this.fitView();
-    });
+    this.cancelFit = nextFrame(stage.ownerDocument?.defaultView, () => { this.cancelFit = null; this.fitView(); });
   }
 
   fitView() {
@@ -1293,18 +1203,12 @@ class FullView extends Modal {
     this.apply();
   }
 
-  apply() {
-    this.view.style.transform = `translate(${this.x}px, ${this.y}px) scale(${this.scale})`;
-  }
+  apply() { this.view.style.transform = `translate(${this.x}px, ${this.y}px) scale(${this.scale})`; }
 
-  onClose() {
-    this.cancelFit?.();
-    this.cancelFit = null;
-    this.contentEl.empty();
-  }
+  onClose() { this.cancelFit?.(); this.cancelFit = null; this.contentEl.empty(); }
 }
 
-module.exports = { isolateIds, FullView };
+module.exports = { isolateIds, isolateCopy, isolateSvgText, FullView };
 
 },
 "orbit-core/runtime/frame.js": (module, exports) => {
@@ -1838,34 +1742,20 @@ function parseColor(css) {
     : { r: 0, g: 0, b: 0, a: 1 };
 }
 
-const rgbOf = (color) => (typeof color === 'string' ? parseColor(color) : color);
-
-function mix(a, b, t) {
-  const x = rgbOf(a);
-  const y = rgbOf(b);
-  return toHex({ r: x.r + (y.r - x.r) * t, g: x.g + (y.g - x.g) * t, b: x.b + (y.b - x.b) * t });
-}
-
-function flatten(color, bg) {
-  const rgb = rgbOf(color);
-  return mix(bg, rgb, rgb.a ?? 1);
-}
-
+const rgbOf = (c) => (typeof c === 'string' ? parseColor(c) : c);
+const mix = (a, b, t) => { const x = rgbOf(a), y = rgbOf(b); return toHex({ r: x.r + (y.r - x.r) * t, g: x.g + (y.g - x.g) * t, b: x.b + (y.b - x.b) * t }); };
+const flatten = (c, bg) => { const r = rgbOf(c); return mix(bg, r, r.a ?? 1); };
 function inkOn(fill, dark, light) {
   const lin = (v) => (v / 255 <= 0.04045 ? v / 3294.6 : ((v / 255 + 0.055) / 1.055) ** 2.4);
-  const lum = (c) => {
-    const { r, g, b } = rgbOf(c);
-    return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
-  };
+  const lum = (c) => { const { r, g, b } = rgbOf(c); return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b); };
   const ratio = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
   const f = lum(fill);
   return ratio(f, lum(dark)) >= ratio(f, lum(light)) ? dark : light;
 }
-
 function ramp(stops, t) {
-  const scaled = (Number.isFinite(t) ? Math.min(1, Math.max(0, t)) : 0) * (stops.length - 1);
-  const idx = Math.min(stops.length - 2, Math.floor(scaled));
-  return mix(stops[idx], stops[idx + 1], scaled - idx);
+  const s = (Number.isFinite(t) ? Math.min(1, Math.max(0, t)) : 0) * (stops.length - 1);
+  const i = Math.min(stops.length - 2, Math.floor(s));
+  return mix(stops[i], stops[i + 1], s - i);
 }
 
 function readTheme(doc) {
@@ -1927,20 +1817,11 @@ function stripComment(str) {
 function splitList(body, line) {
   if (!String(body || '').trim()) return [];
   const out = [];
-  let cur = '';
-  let quoted = false;
-  let any = false;
+  let cur = '', quoted = false, any = false;
   for (const ch of body) {
-    if (ch === '"') {
-      quoted = !quoted;
-      any = true;
-    } else if (ch === ',' && !quoted) {
-      out.push((any ? cur : cur.trim()).replace(/\s+$/, ''));
-      cur = '';
-      any = false;
-    } else if (quoted || any || cur || !/\s/.test(ch)) {
-      cur += ch;
-    }
+    if (ch === '"') { quoted = !quoted; any = true; }
+    else if (ch === ',' && !quoted) { out.push((any ? cur : cur.trim()).replace(/\s+$/, '')); cur = ''; any = false; }
+    else if (quoted || any || cur || !/\s/.test(ch)) cur += ch;
   }
   if (quoted) throw new Error(`L${line}: quote`);
   out.push((any ? cur : cur.trim()).replace(/\s+$/, ''));
@@ -1962,41 +1843,34 @@ function applyDir(model, name, val, lineNo) {
 }
 
 function parseHeatmap(text) {
-  const key = String(text ?? '');
-  const hit = C.lruGet(PARSE_CACHE, key);
+  const key = String(text ?? ''), hit = C.lruGet(PARSE_CACHE, key);
   if (hit) return structuredClone(hit);
-  const model = {
-    title: '', accTitle: '', accDescr: '', columns: null, rows: [],
-    scale: null, colors: 'sequential', center: null, values: null, unit: '',
-  };
+  const model = { title: '', accTitle: '', accDescr: '', columns: null, rows: [], scale: null, colors: 'sequential', center: null, values: null, unit: '' };
   let started = false;
   key.split(/\r?\n/).forEach((raw, idx) => {
-    const lineNo = idx + 1;
-    const line = stripComment(raw);
+    const n = idx + 1, line = stripComment(raw);
     if (!line) return;
     if (!started) {
-      if (!/^heatmap\b/i.test(line)) throw new Error(`L${lineNo}: heatmap`);
+      if (!/^heatmap\b/i.test(line)) throw new Error(`L${n}: heatmap`);
       started = true;
       return;
     }
     const dir = /^(title|unit|colors|center|values|scale|columns|accTitle|accDescr)(?:\s*:\s*|\s+)(.+)$/i.exec(line);
-    if (dir && applyDir(model, dir[1].toLowerCase(), dir[2].trim(), lineNo)) return;
+    if (dir && applyDir(model, dir[1].toLowerCase(), dir[2].trim(), n)) return;
     const row = /^row\s+(?:"([^"]*)"|([^"[\]]+?))\s*\[(.*)\]$/i.exec(line);
     const label = row ? (row[1] ?? row[2].trim()) : null;
-    if (!row || (row[1] === undefined && !label)) throw new Error(`L${lineNo}: ${line}`);
-    const values = splitList(row[3], lineNo).map((item) => {
+    if (!row || (row[1] === undefined && !label)) throw new Error(`L${n}: ${line}`);
+    const values = splitList(row[3], n).map((item) => {
       if (!item || item === '-') return null;
       const num = Number(item);
-      if (!Number.isFinite(num)) throw new Error(`L${lineNo}: ${item}`);
+      if (!Number.isFinite(num)) throw new Error(`L${n}: ${item}`);
       return num;
     });
     model.rows.push({ label, values });
   });
   if (!model.columns?.length || model.columns.every((c) => !c.trim())) throw new Error('No columns');
   if (!model.rows.length) throw new Error('No rows');
-  for (const row of model.rows) {
-    if (row.values.length !== model.columns.length) throw new Error(`Row ${row.label}`);
-  }
+  for (const row of model.rows) if (row.values.length !== model.columns.length) throw new Error(`Row ${row.label}`);
   C.lruSet(PARSE_CACHE, key, structuredClone(model), 128);
   return model;
 }
@@ -2031,18 +1905,11 @@ const forgetTextWidths = () => WIDTH_CACHE.clear();
 
 function fitText(text, font, width) {
   if (textWidth(text, font) <= width) return text;
-  let lo = 1;
-  let hi = Math.max(1, text.length - 1);
-  let best = text[0];
+  let lo = 1, hi = Math.max(1, text.length - 1), best = text[0];
   while (lo <= hi) {
     const mid = (lo + hi) >>> 1;
     const cand = text.slice(0, mid);
-    if (measure(`${cand}\u2026`, font) <= width) {
-      best = cand;
-      lo = mid + 1;
-    } else {
-      hi = mid - 1;
-    }
+    if (measure(`${cand}\u2026`, font) <= width) { best = cand; lo = mid + 1; } else hi = mid - 1;
   }
   return `${best}\u2026`;
 }
@@ -2054,9 +1921,7 @@ function fmt(val) {
 }
 
 function setAttrs(el, attrs) {
-  for (const key in attrs) {
-    if (attrs[key] !== undefined && attrs[key] !== '') el.setAttribute(key, String(attrs[key]));
-  }
+  for (const k in attrs) if (attrs[k] !== undefined && attrs[k] !== '') el.setAttribute(k, String(attrs[k]));
   return el;
 }
 
@@ -2072,15 +1937,8 @@ function drawHeatmap(model, svg, palette, width) {
   const labelFont = `13px ${font}`;
   const smallFont = `12px ${font}`;
   const cols = model.columns.length;
-  let lo = Infinity;
-  let hi = -Infinity;
-  for (const row of model.rows) {
-    for (const val of row.values) {
-      if (val === null) continue;
-      if (val < lo) lo = val;
-      if (val > hi) hi = val;
-    }
-  }
+  let lo = Infinity, hi = -Infinity;
+  for (const row of model.rows) for (const val of row.values) if (val !== null) { if (val < lo) lo = val; if (val > hi) hi = val; }
   const empty = lo > hi;
   if (model.scale) [lo, hi] = model.scale;
   else if (empty) [lo, hi] = [0, 1];
@@ -2179,8 +2037,7 @@ function heatmapDefinition() {
     getAccDescription: () => db.accDescr || db.model?.accDescr || '',
   };
   const diagram = {
-    db,
-    styles: () => '',
+    db, styles: () => '',
     parser: {
       parse: async (text) => {
         const model = parseHeatmap(text);
@@ -2221,42 +2078,23 @@ class HeatmapMount {
     const { plugin, element: el } = this;
     if (plugin.unloaded) return;
     const win = C.winOf(el);
-    if (this.parked) {
-      this.parked = false;
-      plugin.heatmaps.add(this);
-    }
+    if (this.parked) { this.parked = false; plugin.heatmaps.add(this); }
     if (win === this.win || !win.ResizeObserver) return;
     this.observer?.disconnect();
     this.win = win;
-    this.observer = new win.ResizeObserver((entries) => {
-      if (el.isConnected) this.refresh(false, entries?.[entries.length - 1]?.contentRect?.width);
-      else this.park();
-    });
+    this.observer = new win.ResizeObserver((es) => (el.isConnected ? this.refresh(false, es?.[es.length - 1]?.contentRect?.width) : this.park()));
     this.observer.observe(el);
   }
 
-  stop() {
-    this.observer?.disconnect();
-    this.observer = this.win = null;
-    this.plugin.heatmaps.delete(this);
-  }
-
-  park() {
-    this.stop();
-    this.parked = true;
-  }
+  stop() { this.observer?.disconnect(); this.observer = this.win = null; this.plugin.heatmaps.delete(this); }
+  park() { this.stop(); this.parked = true; }
 
   draw() {
     if (this.destroyed) return;
     const { plugin, element: el } = this;
     const width = roomOf(el);
-    if (!width) {
-      this.drawn = null;
-      return;
-    }
-    const doc = el.ownerDocument;
-    const t0 = performance.now();
-    const { palette, key } = plugin.paletteFor(doc);
+    if (!width) { this.drawn = null; return; }
+    const doc = el.ownerDocument, t0 = performance.now(), { palette, key } = plugin.paletteFor(doc);
     const cacheKey = C.hashKey(`hm\0${plugin.fontEpoch || 0}\0${key}\0${Math.max(200, Math.round(width))}\0${this.source}`);
     const finish = (svg) => {
       svg.style.maxWidth = '100%';
@@ -2265,14 +2103,8 @@ class HeatmapMount {
       this.error = undefined;
       this.drawn = { width, palette: key };
       const result = {
-        width: Number(svg.getAttribute('width')),
-        height: Number(svg.getAttribute('height')),
-        type: 'heatmap',
-        mermaidType: 'heatmap',
-        links: [],
-        get svg() {
-          return svg.outerHTML;
-        },
+        width: Number(svg.getAttribute('width')), height: Number(svg.getAttribute('height')),
+        type: 'heatmap', mermaidType: 'heatmap', links: [], get svg() { return svg.outerHTML; },
       };
       this.result = result;
       this.options.onRender?.(result);
@@ -2327,10 +2159,7 @@ class HeatmapMount {
     this.draw();
   }
 
-  destroy() {
-    this.destroyed = true;
-    this.stop();
-  }
+  destroy() { this.destroyed = true; this.stop(); }
 }
 
 module.exports = {
@@ -2351,47 +2180,37 @@ let order = null;
 const collator = () => (order ||= new Intl.Collator('zh-CN', { numeric: true }));
 const mapLabel = (name) => String(name).replace(/"/g, "'").replace(/</g, '\u2039').replace(/>/g, '\u203a').replace(/[\r\n]+/g, ' ');
 const firstLine = (err) => String(err?.message || err).split('\n')[0];
-const mappable = (folder) => Boolean(folder)
-  && !folder.name.startsWith('.')
-  && !(folder.parent?.isRoot?.() && isNeverMappedPath(folder.name))
-  && !folder.path.split('/').some((part) => part.startsWith('.'));
+const mappable = (f) => Boolean(f) && !f.name.startsWith('.') && !(f.parent?.isRoot?.() && isNeverMappedPath(f.name)) && !f.path.split('/').some((p) => p.startsWith('.'));
 
 function scanMapSource(src, strict, vault) {
   const opts = { root: '', depth: Infinity, agent: 'top' };
-  let rootFolder = null;
-  let noneLine = 0;
-  const fail = (lineNo, msg) => {
-    if (strict) throw new Error(`L${lineNo}: ${msg}`);
-  };
+  let rootFolder = null, noneLine = 0;
+  const fail = (n, msg) => { if (strict) throw new Error(`L${n}: ${msg}`); };
   String(src ?? '').split(/\r?\n/).forEach((raw, idx) => {
-    const lineNo = idx + 1;
-    const line = raw.trim();
+    const n = idx + 1, line = raw.trim();
     if (!line || line[0] === '#' || line.startsWith('%%')) return;
-    const match = /^([a-z]+)\s*:\s*(.*?)\s*$/i.exec(line);
-    if (!match) return fail(lineNo, 'bad key');
-    const key = match[1].toLowerCase();
-    const val = match[2];
+    const m = /^([a-z]+)\s*:\s*(.*?)\s*$/i.exec(line);
+    if (!m) return fail(n, 'bad key');
+    const key = m[1].toLowerCase(), val = m[2];
     if (key === 'root') {
-      const path = val.replace(/^\/+|\/+$/g, '');
-      if (isNeverMappedPath(path)) fail(lineNo, `"${path}" never mapped`);
-      if (strict && path && vault) {
-        const target = vault.get(path);
-        if (!target || !Array.isArray(target.children)) fail(lineNo, `"${path}" not found`);
-        if (isNeverMappedPath(target.path)) fail(lineNo, `"${path}" never mapped`);
+      const p = val.replace(/^\/+|\/+$/g, '');
+      if (isNeverMappedPath(p)) fail(n, `"${p}" never mapped`);
+      if (strict && p && vault) {
+        const target = vault.get(p);
+        if (!target || !Array.isArray(target.children)) fail(n, `"${p}" not found`);
+        if (isNeverMappedPath(target.path)) fail(n, `"${p}" never mapped`);
         rootFolder = target;
       }
-      opts.root = path;
+      opts.root = p;
     } else if (key === 'depth') {
       const all = /^all$/i.test(val);
-      if (!all && (!/^\d+$/.test(val) || +val < 1 || +val > 20)) fail(lineNo, 'depth');
+      if (!all && (!/^\d+$/.test(val) || +val < 1 || +val > 20)) fail(n, 'depth');
       opts.depth = all ? Infinity : Math.max(1, Math.min(20, +val || 1));
     } else if (key === 'agent') {
-      if (!/^(top|none|all)$/i.test(val)) return fail(lineNo, 'agent');
+      if (!/^(top|none|all)$/i.test(val)) return fail(n, 'agent');
       opts.agent = val.toLowerCase();
-      if (opts.agent === 'none') noneLine = lineNo;
-    } else {
-      fail(lineNo, 'unknown');
-    }
+      if (opts.agent === 'none') noneLine = n;
+    } else fail(n, 'unknown');
   });
   if (rootFolder && noneLine && agentFolderOf(rootFolder.path) !== null) fail(noneLine, 'agent: none');
   return opts;
@@ -2426,13 +2245,7 @@ function folderMapText(vault, opts, split, labels) {
     if (!ids.has(folder.path)) ids.set(folder.path, `f${seq++}`);
     return ids.get(folder.path);
   };
-  const ask = (method, arg) => {
-    try {
-      return split?.[method]?.(arg) ?? null;
-    } catch {
-      return null;
-    }
-  };
+  const ask = (m, a) => { try { return split?.[m]?.(a) ?? null; } catch { return null; } };
   const isAgent = (folder) => {
     const section = split && ask('sectionOf', folder.path);
     return section === 'agent' ? true : section === 'human' ? false : agentFolderOf(folder.path) !== null;
@@ -2556,11 +2369,7 @@ class FolderMap extends MarkdownRenderChild {
     const old = host.firstElementChild;
     const handle = this.drawn && plugin.peleMode && plugin.handles.get(old?.querySelector('.mermaid'));
     if (handle) {
-      try {
-        handle.update(text);
-      } catch (err) {
-        C.warn(plugin, 'folder-map-error', { name: err?.name });
-      }
+      try { handle.update(text); } catch (err) { C.warn(plugin, 'folder-map-error', { name: err?.name }); }
       return C.perf(plugin, 'folder-map', t0, { folders: (text.match(/\["/g) || []).length });
     }
     const next = host.createDiv({ cls: 'orbit-folder-map-body' });
@@ -2568,25 +2377,12 @@ class FolderMap extends MarkdownRenderChild {
     if (old) next.addClass('is-pending');
     comp.load();
     let failed = false;
-    try {
-      await MarkdownRenderer.render(plugin.app, `\`\`\`mermaid\n${text}\n\`\`\``, next, this.sourcePath, comp);
-    } catch (err) {
-      failed = true;
-      C.warn(plugin, 'folder-map-error', { name: err?.name });
-    }
-    const drop = () => {
-      comp.unload();
-      next.remove();
-    };
-    const forget = () => {
-      this.text = null;
-      this.stale = true;
-    };
+    try { await MarkdownRenderer.render(plugin.app, `\`\`\`mermaid\n${text}\n\`\`\``, next, this.sourcePath, comp); }
+    catch (err) { failed = true; C.warn(plugin, 'folder-map-error', { name: err?.name }); }
+    const drop = () => { comp.unload(); next.remove(); };
+    const forget = () => { this.text = null; this.stale = true; };
     if (dead() || ver !== this.version) return drop();
-    if (!host.isConnected) {
-      drop();
-      return forget();
-    }
+    if (!host.isConnected) { drop(); return forget(); }
     if (old) {
       const { nextFrame } = __orbitUse("orbit-core/runtime/frame.js");
       const win = host.ownerDocument?.defaultView;
@@ -2639,13 +2435,7 @@ async function validateChart(plugin, src, line, count, isFile) {
       }
       rec = { eng, ok: true, type };
     } catch (err) {
-      rec = {
-        eng,
-        ok: false,
-        error: peleErrorText(err),
-        rl: Number.isInteger(err?.line) ? err.line : 0,
-        rc: Number.isInteger(err?.column) ? err.column : 0,
-      };
+      rec = { eng, ok: false, error: peleErrorText(err), rl: Number.isInteger(err?.line) ? err.line : 0, rc: Number.isInteger(err?.column) ? err.column : 0 };
     }
   } else {
     const tmp = document.body.createDiv({ cls: 'mermaid orbit-diagrams-temp' });
@@ -2656,9 +2446,7 @@ async function validateChart(plugin, src, line, count, isFile) {
       rec = { eng, ok: true, type };
     } catch (err) {
       rec = { eng, ok: false, error: String(err?.message || err).split('\n').slice(0, 3).join(' ') };
-    } finally {
-      tmp.remove();
-    }
+    } finally { tmp.remove(); }
   }
   C.lruSet(cache, key, rec, 256);
   return toEntry(rec, line, count, isFile);
@@ -2709,13 +2497,7 @@ function runCheck(plugin, pathOrText) {
         results.push({ line: block.line, ok: false, type: C.FOLDER_MAP, error: firstLine(err) });
       }
     }
-    return finish({
-      path: file ? file.path : null,
-      engine: plugin.peleMode ? 'pele' : 'mermaid',
-      blocks: results.length,
-      failed: results.filter((r) => !r.ok).length,
-      results,
-    });
+    return finish({ path: file ? file.path : null, engine: plugin.peleMode ? 'pele' : 'mermaid', blocks: results.length, failed: results.filter((r) => !r.ok).length, results });
   };
 
   const settled = () => run().catch((err) => fail(firstLine(err)));
@@ -2983,12 +2765,7 @@ function stopWatch(state) {
 }
 
 function pruneWatch(state) {
-  for (const [el, obs] of [...state.containers]) {
-    if (!el.isConnected) {
-      obs.disconnect();
-      state.containers.delete(el);
-    }
-  }
+  for (const [el, obs] of [...state.containers]) if (!el.isConnected) { obs.disconnect(); state.containers.delete(el); }
 }
 
 function observeContainer(plugin, doc, state, el) {

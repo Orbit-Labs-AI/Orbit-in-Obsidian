@@ -102,7 +102,7 @@ function searchTextOf(e) {
 const filterWords = f => { const s = lower(f).trim(); return s ? s.split(/\s+/) : []; };
 const matchesWords = (s, w) => w.every(x => s.includes(x));
 
-function peopleOf(e) {
+function peopleOf(e, limit = MAX_ROW_PEOPLE) {
   const seen = new Set();
   const out = [];
   for (const l of [e?.author, ...(e?.assignees || [])]) {
@@ -110,7 +110,7 @@ function peopleOf(e) {
     if (!k || seen.has(k)) continue;
     seen.add(k);
     out.push(l);
-    if (out.length >= MAX_ROW_PEOPLE) break;
+    if (limit > 0 && out.length >= limit) break;
   }
   return out;
 }

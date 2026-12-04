@@ -162,6 +162,45 @@ test("a closed pop-out window keeps no listener of Orbit Cards on its document",
   }
 });
 
+test("closing a pop-out window whose document.defaultView is already null still cleans up its hosts, waiting entries, and listeners", async () => {
+  const restore = installGlobals();
+  try {
+    const plugin = await startPlugin(OrbitCardsPlugin, makeApp());
+    const popout = fakeWindow();
+    const popoutDoc = popout.document;
+    plugin.app.workspace.trigger("window-open", { win: popout, doc: popoutDoc }, popout);
+    const mainHost = globalThis.document.createElement("div");
+    const popoutHost = popoutDoc.createElement("div");
+    const waitingHost = popoutDoc.createElement("div");
+    plugin.hosts.add(mainHost);
+    plugin.hosts.add(popoutHost);
+    plugin.whenNear(waitingHost, () => {});
+    assert.equal(plugin.hosts.has(popoutHost), true);
+    assert.equal(plugin.waiting.has(waitingHost), true);
+    assert.equal(plugin.nearObservers.has(popout), true);
+    assert.equal(plugin.listening.has(popoutDoc), true);
+
+    popoutDoc.defaultView = null;
+    plugin.app.workspace.trigger("window-close", { win: popout, doc: popoutDoc }, popout);
+    assert.equal(plugin.hosts.has(popoutHost), false);
+    assert.equal(plugin.waiting.has(waitingHost), false);
+    assert.equal(plugin.nearObservers.has(popout), false);
+    assert.equal(plugin.listening.has(popoutDoc), false);
+    assert.equal(plugin.hosts.has(mainHost), true);
+
+    const orphan = popoutDoc.createElement("div");
+    plugin.hosts.add(orphan);
+    plugin.waiting.set(orphan, () => {});
+    plugin.windowClosed({ document: null });
+    assert.equal(plugin.hosts.has(orphan), false);
+    assert.equal(plugin.waiting.has(orphan), false);
+    assert.equal(plugin.hosts.has(mainHost), true);
+    plugin.onunload();
+  } finally {
+    restore();
+  }
+});
+
 test("the commands' names follow a later change of the interface language", async () => {
   const restore = installGlobals();
   try {

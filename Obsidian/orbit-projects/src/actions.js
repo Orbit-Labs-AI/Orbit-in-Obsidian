@@ -46,23 +46,24 @@ function lookupQuery({ logins, label }) {
 
 function failureOf(errors) {
   const types = (errors || []).map(e => String(e?.type || "").toUpperCase());
+  if (types.includes("RATE_LIMITED")) return new GitHubError("rate", 429);
   if (types.includes("FORBIDDEN")) return new GitHubError("permissions", 403);
   if (types.includes("NOT_FOUND")) return new GitHubError("access", 404);
   return new GitHubError("invalid", 422);
 }
 
-async function runAction(plugin, { project, number, action, logins = [], label = "", anchor = null }) {
+async function runAction(plugin, { project, number, action, logins = [], label = "", anchor = null, confirmed = false }) {
   if (!ONE_STEP_ACTIONS.includes(action)) throw new Error(t("Unknown action."));
   const repo = REPO_RE.exec(String(project?.repo || ""));
   if (!repo || !Number.isInteger(number) || number < 1) throw new GitHubError("invalid");
   const wanted = action === "request-review"
-    ? [...new Set((Array.isArray(logins) ? logins : []).map(String).filter(l => LOGIN_RE.test(l)))].slice(0, MAX_REQUESTED_REVIEWERS)
+    ? [...new Set((Array.isArray(logins) ? logins : []).map(l => String(l).trim().replace(/^@/, "")).filter(l => LOGIN_RE.test(l)))].slice(0, MAX_REQUESTED_REVIEWERS)
     : [];
   if (action === "request-review" && !wanted.length) throw new Error(t("Choose who should review."));
   const labelName = action === "add-label" || action === "remove-label" ? String(label || "").trim().slice(0, MAX_LABEL_LENGTH) : "";
   if ((action === "add-label" || action === "remove-label") && !labelName) throw new Error(t("Choose a label."));
   const known = plugin.data.item({ repo: project.repo, number });
-  if (!(await plugin.confirmGitHub({ anchor, label: actionLabel(action, known?.kind || null) }))) return false;
+  if (!confirmed && !(await plugin.confirmGitHub({ anchor, label: actionLabel(action, known?.kind || null) }))) return false;
   const gh = await plugin.data.client();
   if (!gh) throw new Error(t("Connect GitHub first."));
   const lookup = await gh.graphql(lookupQuery({ logins: wanted, label: labelName }), {
@@ -79,11 +80,15 @@ async function runAction(plugin, { project, number, action, logins = [], label =
   if (action === "ready" && !target.isDraft) return true;
   const vars = { id: target.id };
   if (action === "assign-me") vars.users = [lookup.data?.viewer?.id].filter(Boolean);
-  if (action === "request-review") vars.users = wanted.map((_, i) => lookup.data?.[`u${i}`]?.id).filter(Boolean);
-  if (labelName) vars.labels = [lookup.data?.repository?.label?.id].filter(Boolean);
-  if ((vars.users && !vars.users.length) || (vars.labels && !vars.labels.length)) {
-    throw failureOf(lookup.errors.length ? lookup.errors : [{ type: "NOT_FOUND" }]);
+  if (action === "request-review") {
+    vars.users = wanted.map((_, i) => lookup.data?.[`u${i}`]?.id).filter(Boolean);
+    if (!vars.users.length) throw new Error(t("GitHub user not found."));
   }
+  if (labelName) {
+    vars.labels = [lookup.data?.repository?.label?.id].filter(Boolean);
+    if (!vars.labels.length) throw new Error(t("Label not found in this repository."));
+  }
+  if (vars.users && !vars.users.length) throw failureOf(lookup.errors);
   const key = action === "close" || action === "reopen" ? `${action}-${isPull ? "pull" : "issue"}` : action;
   const [field, inKey, extraDecl, extraArg] = MUT_SPECS[key];
   const answer = await gh.graphql(`mutation($id: ID!${extraDecl}) { ${field}(input: { ${inKey}: $id${extraArg} }) { clientMutationId } }`, vars);
@@ -93,8 +98,8 @@ async function runAction(plugin, { project, number, action, logins = [], label =
   return true;
 }
 
-async function mergePull(plugin, { project, number, method = "squash", anchor = null }) {
-  if (!(await plugin.confirmGitHub({ anchor, label: t("Merge pull request") }))) return false;
+async function mergePull(plugin, { project, number, method = "squash", anchor = null, confirmed = false }) {
+  if (!confirmed && !(await plugin.confirmGitHub({ anchor, label: t("Merge pull request") }))) return false;
   const gh = await plugin.data.client();
   if (!gh || typeof gh.mergePull !== "function") throw new Error(t("Connect GitHub first."));
   await gh.mergePull(project.repo, number, { method });
@@ -103,10 +108,18 @@ async function mergePull(plugin, { project, number, method = "squash", anchor = 
   return true;
 }
 
-async function toggleReaction(plugin, { project, number, content }) {
+async function toggleReaction(plugin, { project, number, content, rest = "", reacted = false, nodeId = "" }) {
   const gh = await plugin.data.client();
-  if (!gh || typeof gh.addReaction !== "function") return false;
-  await gh.addReaction(project.repo, number, content);
+  if (!gh) return false;
+  if (nodeId && content && typeof gh.graphql === "function") {
+    const op = reacted ? "removeReaction" : "addReaction";
+    const ans = await gh.graphql(`mutation($id:ID!,$c:ReactionContent!){${op}(input:{subjectId:$id,content:$c}){reaction{content}}}`, { id: nodeId, c: content });
+    if (!ans.data?.[op]) throw failureOf(ans.errors);
+  } else if (rest && !reacted && typeof gh.addReaction === "function") {
+    await gh.addReaction(project.repo, number, rest);
+  } else {
+    return false;
+  }
   await plugin.data.loadExtras?.({ repo: project.repo, number });
   return true;
 }
@@ -115,7 +128,8 @@ async function resolveThread(plugin, { project, number, threadId, resolved }) {
   const gh = await plugin.data.client();
   if (!gh || typeof gh.graphql !== "function" || !threadId) return false;
   const op = resolved ? "unresolveReviewThread" : "resolveReviewThread";
-  await gh.graphql(`mutation($id: ID!) { ${op}(input: { threadId: $id }) { thread { isResolved } } }`, { id: threadId });
+  const ans = await gh.graphql(`mutation($id: ID!) { ${op}(input: { threadId: $id }) { thread { isResolved } } }`, { id: threadId });
+  if (!ans.data?.[op]) throw failureOf(ans.errors);
   await plugin.data.loadExtras?.({ repo: project.repo, number });
   return true;
 }

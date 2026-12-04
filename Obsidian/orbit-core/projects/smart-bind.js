@@ -46,35 +46,57 @@ async function suggestBindings({ app, existing = {}, forbidden = [], workspaceFi
   };
   const folders = (app?.vault?.getAllLoadedFiles?.() || []).filter(f => Array.isArray(f?.children) && f.path && !isForbidden(f.path, forbidden));
   const adapter = app?.vault?.adapter;
+  const arr = v => (Array.isArray(v) ? v : []);
   if (workspaceFile && typeof adapter?.read === "function") {
     try {
       if (typeof adapter.exists !== "function" || (await adapter.exists(workspaceFile))) {
         const ws = JSON.parse(await adapter.read(workspaceFile));
         const org = String(ws?.organization || "").trim();
-        const excl = new Set([...(ws?.excluded_repositories || []), ...(ws?.archived_repositories || [])].map(r => String(r).toLowerCase()));
+        const excl = new Set([
+          ...arr(ws?.excluded_repositories),
+          ...arr(ws?.archived_repositories),
+          ...arr(ws?.inactive_repositories),
+        ].map(r => String(r).toLowerCase()));
         if (org) {
-          for (const rn of new Set([...(ws?.default_repositories || []), ...(ws?.optional_repositories || [])])) {
+          for (const rn of new Set([...arr(ws?.default_repositories), ...arr(ws?.optional_repositories)])) {
             if (!rn || excl.has(String(rn).toLowerCase())) continue;
-            const aliases = new Set([normName(rn), normName(ws?.local_directories?.[rn] || "")].filter(Boolean));
-            for (const f of folders) if (aliases.has(normName(f.name || f.path.split("/").pop()))) add(f.path, `${org}/${rn}`, "workspace", 0.95);
+            const rawAlias = ws?.local_directory_aliases?.[rn];
+            const extraAliases = Array.isArray(rawAlias) ? rawAlias : rawAlias ? [rawAlias] : [];
+            const aliases = new Set([
+              normName(rn),
+              normName(ws?.local_directories?.[rn] || ""),
+              ...extraAliases.map(normName),
+            ].filter(Boolean));
+            if (!aliases.size) continue;
+            for (const f of folders) {
+              const fn = normName(f.name || f.path.split("/").pop());
+              if (fn && aliases.has(fn)) add(f.path, `${org}/${rn}`, "workspace", 0.95);
+            }
           }
         }
       }
     } catch {}
   }
   if (Array.isArray(remoteRepos) && remoteRepos.length) {
-    const byNorm = new Map(remoteRepos.map(cleanRepo).filter(Boolean).map(r => [normName(r.split("/")[1]), r]));
+    const byNorm = new Map();
+    for (const raw of remoteRepos) {
+      const r = cleanRepo(raw);
+      const k = r ? normName(r.split("/")[1]) : "";
+      if (k && !byNorm.has(k)) byNorm.set(k, r);
+    }
     for (const f of folders) {
-      const hit = byNorm.get(normName(f.name || f.path.split("/").pop()));
+      const fn = normName(f.name || f.path.split("/").pop());
+      const hit = fn ? byNorm.get(fn) : null;
       if (hit) add(f.path, hit, "github", 0.7);
     }
   }
   return out.sort((a, b) => b.confidence - a.confidence || a.folder.localeCompare(b.folder));
 }
 
-function createLinkIndex({ app }) {
+function createLinkIndex({ app, now = () => Date.now(), scanTtlMs = 5000 }) {
   const byPath = new Map();
   const inverted = new Map();
+  const scanned = new Map();
   const detach = fp => {
     for (const ref of byPath.get(fp)?.refs || []) {
       const s = inverted.get(ref);
@@ -86,34 +108,57 @@ function createLinkIndex({ app }) {
   return {
     async notesFor(folder, repo, number) {
       if (!folder || !repo || !number) return [];
-      const files = folderNotes(app, folder);
-      const seen = new Set();
-      for (const file of files) {
-        seen.add(file.path);
-        const st = file.stat || {};
-        const stamp = Number.isFinite(st.mtime) ? `${st.mtime}:${st.size || 0}` : "";
-        if (stamp && byPath.get(file.path)?.stamp === stamp) continue;
-        let raw = "";
-        try { raw = await app.vault.cachedRead(file); } catch { continue; }
-        const refs = new Set([...String(raw).matchAll(ITEM_URL_RE)].map(m => `${m[2].toLowerCase()}/${m[3].toLowerCase()}#${Number(m[4])}`));
-        detach(file.path);
-        byPath.set(file.path, { stamp, refs });
-        for (const r of refs) {
-          const s = inverted.get(r) || new Set();
-          s.add(file.path);
-          inverted.set(r, s);
+      const clean = cleanPath(folder);
+      const fKey = clean.toLowerCase();
+      if (!fKey) return [];
+      const lastScan = scanned.get(fKey) || 0;
+      if (!lastScan || now() - lastScan >= scanTtlMs) {
+        const files = folderNotes(app, clean);
+        const seen = new Set();
+        for (const file of files) {
+          seen.add(file.path);
+          const st = file.stat || {};
+          const stamp = Number.isFinite(st.mtime) ? `${st.mtime}:${st.size || 0}` : "";
+          const cur = byPath.get(file.path);
+          if (stamp && cur?.stamp === stamp) { cur.file = file; continue; }
+          let raw = "";
+          try { raw = await app.vault.cachedRead(file); } catch { continue; }
+          const refs = new Set([...String(raw).matchAll(ITEM_URL_RE)].map(m => `${m[2].toLowerCase()}/${m[3].toLowerCase()}#${Number(m[4])}`));
+          detach(file.path);
+          byPath.set(file.path, { stamp, refs, file });
+          for (const r of refs) {
+            const s = inverted.get(r) || new Set();
+            s.add(file.path);
+            inverted.set(r, s);
+          }
         }
+        const pfx = `${fKey}/`;
+        for (const p of [...byPath.keys()]) if (p.toLowerCase().startsWith(pfx) && !seen.has(p)) detach(p);
+        scanned.set(fKey, now());
       }
-      const pfx = `${cleanPath(folder)}/`;
-      for (const p of [...byPath.keys()]) if (p.startsWith(pfx) && !seen.has(p)) detach(p);
       const hits = inverted.get(`${String(repo).toLowerCase()}#${number}`);
       if (!hits?.size) return [];
-      const byFile = new Map(files.map(f => [f.path, f]));
-      return [...hits].map(p => byFile.get(p)).filter(Boolean)
-        .map(f => ({ path: f.path, title: f.basename || f.path.split("/").pop().replace(/\.md$/i, ""), file: f }))
-        .sort((a, b) => a.path.localeCompare(b.path));
+      const pfx = `${fKey}/`;
+      const out = [];
+      for (const p of hits) {
+        if (!p.toLowerCase().startsWith(pfx)) continue;
+        const file = byPath.get(p)?.file;
+        if (file) out.push({ path: file.path, title: file.basename || file.path.split("/").pop().replace(/\.md$/i, ""), file });
+      }
+      return out.sort((a, b) => a.path.localeCompare(b.path));
     },
-    forget(fp) { if (fp) detach(fp); else { byPath.clear(); inverted.clear(); } },
+    forget(fp) {
+      if (!fp) { byPath.clear(); inverted.clear(); scanned.clear(); return; }
+      detach(fp);
+      const c = cleanPath(fp);
+      if (!c) return;
+      const cLow = c.toLowerCase();
+      const pfx = `${cLow}/`;
+      for (const k of [...byPath.keys()]) if (k.toLowerCase().startsWith(pfx)) detach(k);
+      for (const fKey of [...scanned.keys()]) {
+        if (cLow === fKey || cLow.startsWith(`${fKey}/`) || fKey.startsWith(pfx)) scanned.delete(fKey);
+      }
+    },
   };
 }
 

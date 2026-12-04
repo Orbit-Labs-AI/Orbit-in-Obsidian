@@ -535,40 +535,52 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
     }
   }
 
-  async function getCond(gh, repo, url, { accept, fresh = false, group = `detail:${repo}` } = {}) {
+  async function getCond(gh, repo, url, { accept, fresh = false, group = `detail:${repo}`, commitValidator = true, signal } = {}) {
     const etag = fresh ? "" : db.rp(repo, false)?.validators.get(url)?.etag || "";
-    const a = await guarded(() => gh.conditional(url, { etag, ...(accept ? { accept } : {}) }), group);
-    if (a.etag) db.setValidator(repo, url, a.etag);
+    const a = await guarded(() => gh.conditional(url, { etag, ...(accept ? { accept } : {}), ...(signal ? { signal } : {}) }), group);
+    if (commitValidator && a.etag) db.setValidator(repo, url, a.etag);
     return a;
   }
 
-  async function fetchChecks(gh, repo, sha, { group, fresh = false, safe = false } = {}) {
+  async function fetchChecks(gh, repo, sha, { group, fresh = false, safe = false, cachedRuns = null } = {}) {
     if (!sha) return null;
     const rp = gh.repoPath(repo);
-    const ask = u => (safe ? getCond(gh, repo, u, { fresh, group }).catch(() => null) : getCond(gh, repo, u, { fresh, group }));
-    const [r1, r2] = await Promise.all([
-      ask(gh.url(`${rp}/commits/${sha}/check-runs`, { per_page: PAGE_SIZE })),
-      ask(gh.url(`${rp}/commits/${sha}/status`)),
-    ]);
-    const runs = [
-      ...(r1?.status === 200 && Array.isArray(r1.body?.check_runs) ? r1.body.check_runs.map(entities.slimCheckRun) : []),
-      ...(r2?.status === 200 && Array.isArray(r2.body?.statuses) ? r2.body.statuses.map(entities.slimStatus) : []),
-    ].filter(Boolean);
-    return { notMod: r1?.status === 304 && r2?.status === 304, runs };
+    const u1 = gh.url(`${rp}/commits/${sha}/check-runs`, { per_page: PAGE_SIZE });
+    const u2 = gh.url(`${rp}/commits/${sha}/status`);
+    const ask = (u, forceFresh = fresh) => {
+      const p = getCond(gh, repo, u, { fresh: forceFresh, group });
+      return safe ? p.catch(() => null) : p;
+    };
+    let [r1, r2] = await Promise.all([ask(u1), ask(u2)]);
+    if (r1?.status === 304 && r2?.status === 304) return { notMod: true, runs: Array.isArray(cachedRuns) ? cachedRuns : [] };
+    if (r1?.status === 304 && !cachedRuns) r1 = await ask(u1, true);
+    if (r2?.status === 304 && !cachedRuns) r2 = await ask(u2, true);
+    const prevRuns = Array.isArray(cachedRuns) ? cachedRuns : [];
+    const checkRuns = r1?.status === 304
+      ? prevRuns.filter(r => !String(r?.id || "").startsWith("status:"))
+      : (r1?.status === 200 && Array.isArray(r1.body?.check_runs) ? r1.body.check_runs.map(entities.slimCheckRun).filter(Boolean) : []);
+    const statuses = r2?.status === 304
+      ? prevRuns.filter(r => String(r?.id || "").startsWith("status:"))
+      : (r2?.status === 200 && Array.isArray(r2.body?.statuses) ? r2.body.statuses.map(entities.slimStatus).filter(Boolean) : []);
+    return { notMod: false, runs: [...checkRuns, ...statuses] };
   }
 
   async function fetchPages(gh, repo, startUrl, maxPages, { accept, background, fresh } = {}) {
     const out = [];
+    const pendingValidators = [];
     let url = startUrl;
-    let changed = false;
     for (let pg = 0; url && pg < maxPages; pg++) {
       gate("core", { background, group: `detail:${repo}` });
-      const ans = await getCond(gh, repo, url, { accept, fresh });
-      if (ans.status === 304) return { notModified: pg === 0 && !changed, items: null };
-      changed = true;
+      let ans = await getCond(gh, repo, url, { accept, fresh: fresh || pg > 0, commitValidator: false });
+      if (ans.status === 304) {
+        if (pg === 0) return { notModified: true, items: null };
+        ans = await getCond(gh, repo, url, { accept, fresh: true, commitValidator: false });
+      }
+      if (ans.etag) pendingValidators.push([url, ans.etag]);
       if (Array.isArray(ans.body)) out.push(...ans.body);
       url = ans.links?.next || "";
     }
+    for (const [u, etag] of pendingValidators) db.setValidator(repo, u, etag);
     return { notModified: false, items: out };
   }
 
@@ -596,7 +608,7 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
     return { items, fetchedAt: stored.fetchedAt || 0, complete: Boolean(stored.complete), loading, error };
   }
 
-  function loadList({ repo, kind = "pulls", state = "open" } = {}, { fresh = false, background = false, onChunk = null } = {}) {
+  function loadList({ repo, kind = "pulls", state = "open" } = {}, { fresh = false, background = false, onChunk = null, signal } = {}) {
     checkRepo(repo);
     if (!LIST_KINDS.includes(kind) || !LIST_STATES.includes(state)) throw new GitHubError("invalid");
     syncAccount();
@@ -615,7 +627,7 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
         const fetchPage = async (idx, url) => {
           const prev = prevPages[idx]?.url === url ? prevPages[idx] : null;
           gate("core", { background, group: `list:${repo}` });
-          const ans = await guarded(() => gh.conditional(url, { etag: fresh ? "" : prev?.etag || "" }), `list:${repo}`);
+          const ans = await guarded(() => gh.conditional(url, { etag: fresh ? "" : prev?.etag || "", ...(signal ? { signal } : {}) }), `list:${repo}`);
           const notMod = ans.status === 304 && Boolean(prev);
           const links = notMod ? (ans.links?.next || ans.links?.last ? ans.links : prev.links) : ans.links;
           let ids;
@@ -639,7 +651,7 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
           db.putQuery(repo, kind, state, { pages: pages.filter(Boolean), fetchedAt: now(), complete: false });
           emit("lists", lk);
         }
-        if (p1.rows.length) onChunk?.(p1.rows, { page: 1, total: est });
+        if (p1.rows.length) onChunk?.(p1.rows, { page: 1, done: 1, total: est });
 
         const total = kind === "pulls" ? Math.min(MAX_LIST_PAGES, lastPg || MAX_LIST_PAGES) : maxPages;
         let nextUrl = p1.links?.next || "";
@@ -650,7 +662,7 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
           pg += batch.length;
           const resList = await Promise.all(batch.map(async ([n, u]) => [n, await fetchPage(n - 1, u)]));
           for (const [n, rec] of resList) {
-            if (rec.rows.length) onChunk?.(rec.rows, { page: n, total: Math.max(n, kind === "pulls" ? total : est) });
+            if (rec.rows.length) onChunk?.(rec.rows, { page: n, done: n, total: Math.max(n, kind === "pulls" ? total : est) });
             nextUrl = rec.links?.next || "";
             if (!nextUrl) { complete = true; break; }
           }
@@ -663,11 +675,7 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
           if (p.ids.length <= budget) { trimmed.push(p); budget -= p.ids.length; }
           else { trimmed.push({ ...p, ids: p.ids.slice(0, budget) }); budget = 0; complete = false; }
         }
-        if (stored && stored.complete === complete && sameValue(trimmed.map(p => p.ids), prevPages.map(p => p.ids))) {
-          stored.fetchedAt = now();
-        } else {
-          db.putQuery(repo, kind, state, { pages: trimmed, fetchedAt: now(), complete });
-        }
+        db.putQuery(repo, kind, state, { pages: trimmed, fetchedAt: now(), complete });
         listErrors.delete(lk);
         emit("lists", lk);
         if (changedCards.length) emit("cards", [...new Set(changedCards)]);
@@ -694,14 +702,18 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
         requestedTeams: s.review.requestedTeams,
         review: s.review,
         checks: s.checks,
-        merge: s.merge,
+        ...(s.state === "open" ? { closedAt: null, mergedAt: null } : {}),
       };
       for (const k of ["mergedAt", "closedAt", "comments", "additions", "deletions", "changedFiles"]) {
         if (s[k] !== undefined && s[k] !== null) patch[k] = s[k];
       }
-      if (db.patchEntity(repo, n, p => ({ ...p, ...patch, ...(s.headSha ? { head: { ...(p.head || { ref: "" }), sha: s.headSha } } : {}) }))) {
-        changed.push(itemKey(repo, n));
-      }
+      const ok = db.patchEntity(repo, n, p => ({
+        ...p,
+        ...patch,
+        merge: { behind: null, state: null, ...(p.merge || {}), ...(s.merge || {}) },
+        ...(s.headSha ? { head: { ...(p.head || { ref: "" }), sha: s.headSha } } : {}),
+      }));
+      if (ok) changed.push(itemKey(repo, n));
     }
     if (changed.length) emit("items", changed);
     return states;
@@ -710,55 +722,76 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
   function pullStates({ repo, numbers = [] } = {}, { background = true } = {}) {
     checkRepo(repo);
     syncAccount();
-    const wanted = [...new Set(numbers)].filter(n => Number.isInteger(n) && n > 0).slice(0, entities.PULL_STATE_BATCH);
-    if (!wanted.length) return Promise.resolve(new Map());
-    return dedupe(running, `S:${repoKey(repo)}|${wanted.join(",")}`, async () => {
+    const allWanted = [...new Set(numbers)].filter(n => Number.isInteger(n) && n > 0);
+    if (!allWanted.length) return Promise.resolve(new Map());
+    return dedupe(running, `S:${repoKey(repo)}|${allWanted.join(",")}`, async () => {
       await db.ready(repo);
       const gh = await client();
       if (!gh) return new Map();
-      const at = now();
+      const combined = new Map();
       const group = `states:${repo}`;
-      if (graphqlState !== "unavailable") {
-        const ask = async v => {
-          gate("graphql", { background, group });
-          const q = entities.pullStateQuery(repo, wanted, v);
-          return { q, res: await guarded(() => gh.graphql(q.query, q.variables), group) };
-        };
-        for (const variant of graphqlState === "rollup" ? ["rollup"] : ["counts", "rollup"]) {
-          try {
-            const { q, res } = await ask(variant);
-            if (variant === "counts" && entities.isSchemaError(res.errors)) { graphqlState = "rollup"; continue; }
-            if (graphqlState === "unknown") graphqlState = "available";
-            return applyStates(repo, entities.parsePullStates(res.data, q.numbers, at));
-          } catch (e) {
-            if (e?.status === 404 || e?.code === "access") { graphqlState = "unavailable"; break; }
-            if (variant === "counts" && (entities.isSchemaError(e?.graphqlErrors) || e?.code === "invalid")) { graphqlState = "rollup"; continue; }
-            throw e;
+      for (let i = 0; i < allWanted.length; i += entities.PULL_STATE_BATCH) {
+        const wanted = allWanted.slice(i, i + entities.PULL_STATE_BATCH);
+        const at = now();
+        let batchStates = null;
+        if (graphqlState !== "unavailable") {
+          const ask = async v => {
+            gate("graphql", { background, group });
+            const q = entities.pullStateQuery(repo, wanted, v);
+            return { q, res: await guarded(() => gh.graphql(q.query, q.variables), group) };
+          };
+          for (const variant of graphqlState === "rollup" ? ["rollup"] : ["counts", "rollup"]) {
+            try {
+              const { q, res } = await ask(variant);
+              if (res.data?.repository == null && res.errors?.length) {
+                const types = res.errors.map(e => String(e?.type || "").toUpperCase());
+                if (types.includes("RATE_LIMITED")) {
+                  const err = new GitHubError("rate", 429);
+                  tracker.noteRateError(err, group);
+                  emit("status");
+                  throw err;
+                }
+                if (types.includes("FORBIDDEN")) throw new GitHubError("permissions", 403);
+              }
+              if (variant === "counts" && entities.isSchemaError(res.errors)) { graphqlState = "rollup"; continue; }
+              if (graphqlState === "unknown") graphqlState = "available";
+              batchStates = entities.parsePullStates(res.data, q.numbers, at);
+              break;
+            } catch (e) {
+              if (e?.status === 404 || e?.code === "access") { graphqlState = "unavailable"; break; }
+              if (variant === "counts" && (entities.isSchemaError(e?.graphqlErrors) || e?.code === "invalid")) { graphqlState = "rollup"; continue; }
+              throw e;
+            }
           }
         }
+        if (!batchStates) {
+          batchStates = new Map();
+          await runPool(wanted, 4, async n => {
+            const e = entityOf(repo, n);
+            const sha = e?.head?.sha || "";
+            const cachedChecks = detailOf(repo, n)?.checks;
+            gate("core", { background, group });
+            const [revR, chk] = await Promise.all([
+              getCond(gh, repo, gh.url(`${gh.repoPath(repo)}/pulls/${n}/reviews`, { per_page: PAGE_SIZE }), { group }).catch(() => null),
+              fetchChecks(gh, repo, sha, { group, safe: true, cachedRuns: cachedChecks?.sha === sha ? cachedChecks.runs : null }),
+            ]);
+            const revs = revR?.status === 200 && Array.isArray(revR.body) ? revR.body.map(entities.slimReview).filter(Boolean) : null;
+            const reqMeta = { requested: e?.requested || [], requestedTeams: e?.requestedTeams || [], at };
+            batchStates.set(n, {
+              draft: Boolean(e?.draft),
+              state: e?.state || "open",
+              updatedAt: e?.updatedAt || "",
+              headSha: sha,
+              review: revs ? entities.reviewSummary(revs, reqMeta) : (e?.review || entities.reviewSummary([], reqMeta)),
+              checks: chk?.runs?.length ? entities.checksSummary(chk.runs, sha, at) : (e?.checks || entities.checksSummary([], sha, at)),
+              merge: e?.merge || { mergeable: "UNKNOWN", behind: null, state: null },
+            });
+          });
+        }
+        applyStates(repo, batchStates);
+        for (const [k, v] of batchStates) combined.set(k, v);
       }
-      const states = new Map();
-      await runPool(wanted, 4, async n => {
-        const e = entityOf(repo, n);
-        const sha = e?.head?.sha || "";
-        gate("core", { background, group });
-        const [revR, chk] = await Promise.all([
-          getCond(gh, repo, gh.url(`${gh.repoPath(repo)}/pulls/${n}/reviews`, { per_page: PAGE_SIZE }), { group }).catch(() => null),
-          fetchChecks(gh, repo, sha, { group, safe: true }),
-        ]);
-        const revs = revR?.status === 200 && Array.isArray(revR.body) ? revR.body.map(entities.slimReview).filter(Boolean) : null;
-        const reqMeta = { requested: e?.requested || [], requestedTeams: e?.requestedTeams || [], at };
-        states.set(n, {
-          draft: Boolean(e?.draft),
-          state: e?.state || "open",
-          updatedAt: e?.updatedAt || "",
-          headSha: sha,
-          review: revs ? entities.reviewSummary(revs, reqMeta) : (e?.review || entities.reviewSummary([], reqMeta)),
-          checks: chk?.runs?.length ? entities.checksSummary(chk.runs, sha, at) : (e?.checks || entities.checksSummary([], sha, at)),
-          merge: e?.merge || { mergeable: "UNKNOWN", behind: null, state: null },
-        });
-      });
-      return applyStates(repo, states);
+      return combined;
     });
   }
 
@@ -803,18 +836,24 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
     const key = itemKey(repo, number);
     setSec(key, sec, "loading");
     if (sec === "files") emit("detail", key);
-    const res = await fetchPages(gh, repo, gh.url(`${gh.repoPath(repo)}${path}`, { per_page: PAGE_SIZE }), maxPages, { accept, background, fresh });
-    if (!res.notModified && res.items) {
-      const arr = res.items.map(slimFn).filter(Boolean);
-      db.putDetail(repo, number, { [sec]: arr });
-      onData?.(arr);
-    } else if (!detailOf(repo, number)?.[sec]) {
-      db.putDetail(repo, number, { [sec]: [] });
+    try {
+      const res = await fetchPages(gh, repo, gh.url(`${gh.repoPath(repo)}${path}`, { per_page: PAGE_SIZE }), maxPages, { accept, background, fresh });
+      if (!res.notModified && res.items) {
+        const arr = res.items.map(slimFn).filter(Boolean);
+        db.putDetail(repo, number, { [sec]: arr });
+        onData?.(arr);
+      } else if (!detailOf(repo, number)?.[sec]) {
+        db.putDetail(repo, number, { [sec]: [] });
+      }
+      setSec(key, sec, "ready");
+      emit("detail", key);
+      onDone?.(sec);
+      return detailOf(repo, number)?.[sec] || [];
+    } catch (e) {
+      setSec(key, sec, "error");
+      emit("detail", key);
+      throw e;
     }
-    setSec(key, sec, "ready");
-    emit("detail", key);
-    onDone?.(sec);
-    return detailOf(repo, number)?.[sec] || [];
   }
 
   function loadDetail({ repo, number, kind } = {}, { fresh = false, background = false, onSection = null } = {}) {
@@ -870,26 +909,37 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
       const loadChecks = async sha => {
         if (!sha) { done("checks"); return; }
         setSec(key, "checks", "loading");
-        const chk = await fetchChecks(gh, repo, sha, { group: `detail:${repo}`, fresh });
-        if (chk && !(chk.notMod && detailOf(repo, number)?.checks)) {
-          const summary = entities.checksSummary(chk.runs, sha, now());
-          db.putDetail(repo, number, { checks: { sha, summary, runs: chk.runs } });
-          db.patchEntity(repo, number, e => ({ ...e, checks: summary }));
-          emit("items", key);
+        try {
+          const prevChecks = detailOf(repo, number)?.checks;
+          const chk = await fetchChecks(gh, repo, sha, {
+            group: `detail:${repo}`,
+            fresh,
+            cachedRuns: prevChecks?.sha === sha ? prevChecks.runs : null,
+          });
+          if (chk && !(chk.notMod && prevChecks)) {
+            const summary = entities.checksSummary(chk.runs, sha, now());
+            db.putDetail(repo, number, { checks: { sha, summary, runs: chk.runs } });
+            db.patchEntity(repo, number, e => ({ ...e, checks: summary }));
+            emit("items", key);
+          }
+          done("checks");
+        } catch (e) {
+          done("checks", "error");
+          throw e;
         }
-        done("checks");
       };
 
+      const startedAsPull = resolved === "pull";
       const itemP = loadItem();
       const tasks = [
         itemP,
         loadSection(gh, repo, number, "comments", `/issues/${number}/comments`, entities.slimComment, { accept: HTML_TYPE, background, fresh, onDone: onSection }),
       ];
-      if (resolved === "pull") {
+      if (startedAsPull) {
         tasks.push(loadReviews(), known?.head?.sha ? loadChecks(known.head.sha) : itemP.then(e => loadChecks(e?.head?.sha || "")));
       }
       const outcomes = await Promise.allSettled(tasks);
-      if (resolved !== "pull" && entityOf(repo, number)?.kind === "pull") {
+      if (!startedAsPull && entityOf(repo, number)?.kind === "pull") {
         await Promise.allSettled([loadReviews(), loadChecks(entityOf(repo, number)?.head?.sha || "")]);
       }
       if (outcomes[0].status === "rejected") { done("item", "error"); throw outcomes[0].reason; }
@@ -1278,7 +1328,11 @@ function createRepoStates({ plugin, now = () => Date.now() }) {
     const kept = new Set(Object.keys(model.repos));
     for (const u of Object.keys(model.validators)) {
       const m = /\/repos\/([^/]+)\/([^/?]+)/.exec(u);
-      if (!m || !kept.has(`${decodeURIComponent(m[1])}/${decodeURIComponent(m[2])}`.toLowerCase())) delete model.validators[u];
+      const rk = m ? `${decodeURIComponent(m[1])}/${decodeURIComponent(m[2])}`.toLowerCase() : "";
+      const cm = /\/commits\/([0-9a-f]{40})\//i.exec(u);
+      if (!rk || !kept.has(rk) || (cm && cm[1].toLowerCase() !== String(model.repos[rk]?.head?.sha || "").toLowerCase())) {
+        delete model.validators[u];
+      }
     }
     snap?.write(model);
     if (!prev || !sameValue(norm(prev), norm(state))) plugin.changed("repos", [key]);

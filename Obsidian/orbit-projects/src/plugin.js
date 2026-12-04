@@ -127,7 +127,23 @@ class OrbitProjectsPlugin extends Plugin {
     this.registerEvent(this.app.workspace.on("file-menu", (m, f) => this.onFileMenu(m, f)));
     const touched = (f, old, kind) => {
       if (kind !== "modify") { this._projectsList = null; this.projectsEpoch++; }
-      if (this.linkIndex) { if (f?.path) this.linkIndex.forget(f.path); if (old) this.linkIndex.forget(old); }
+      const repos = new Set();
+      for (const fp of [f?.path, old]) {
+        if (!fp) continue;
+        this.linkIndex?.forget(fp);
+        const proj = this.projectOf(fp);
+        if (proj && (fp.endsWith(".md") || kind !== "modify")) repos.add(proj.repo.toLowerCase());
+      }
+      if (repos.size) {
+        this._pendingLinkRepos ||= new Set();
+        for (const r of repos) this._pendingLinkRepos.add(r);
+        clearTimeout(this.linksTimer);
+        this.linksTimer = setTimeout(() => {
+          const ks = [...(this._pendingLinkRepos || [])];
+          this._pendingLinkRepos?.clear();
+          if (this.active && ks.length) this.changed("links", ks);
+        }, 120);
+      }
       if (isBindingsFile(f?.path) || isBindingsFile(old)) {
         clearTimeout(this.bindingsTimer);
         this.bindingsTimer = setTimeout(() => { void this.loadBindings(); }, BINDINGS_RELOAD_DEBOUNCE_MS);
@@ -292,7 +308,8 @@ class OrbitProjectsPlugin extends Plugin {
       if (!splitHandles && !dup) add(openLabel, VIEW_ICON, () => { void this.run(() => this.open({ project: bound.id })); });
     }
     if (this.isMaintainer() && bindings.safeFolder(file.path)) {
-      const direct = this.projects().find(p => p.folder === file.path) || null;
+      const fLow = String(file.path || "").toLowerCase();
+      const direct = this.projects().find(p => p.folder.toLowerCase() === fLow) || null;
       add(direct ? t("Edit repository binding…") : t("Bind GitHub repository…"), "git-branch", () => this.openBindModal(direct ? { existing: direct } : { folder: file.path }));
     }
   }
@@ -592,6 +609,7 @@ class OrbitProjectsPlugin extends Plugin {
     this.api = undefined;
     this.lifetime?.abort();
     clearTimeout(this.bindingsTimer);
+    clearTimeout(this.linksTimer);
     if (this.reviewTimer !== undefined) this.reviewTimers?.clearInterval?.(this.reviewTimer);
     this.unregRouter?.();
     this.unregRouter = null;

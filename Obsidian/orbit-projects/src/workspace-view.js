@@ -115,7 +115,7 @@ class ProjectsView extends ItemView {
     const content = this.contentEl;
     this.builtLanguage = language();
     content.classList.add("orbit-projects-view");
-    this.headerEl = kit.el(content, "div", "orbit-projects-header");
+    this.headerEl = kit.el(content, "div", "orbit-projects-header op-hd");
     this.bar = kit.toolbar(this.headerEl);
     this.bar.el.classList.add("op-bar");
     this.switcher = controls.menuButton(this.bar.start, {
@@ -483,7 +483,11 @@ class ProjectsView extends ItemView {
 
   onContentClick(e) {
     const pre = e.target?.closest?.(".orbit-projects-html pre");
-    if (pre && this.contentEl.contains(pre) && !e.target?.closest?.("a")) { void this.copyText(pre.textContent || "", t("Link copied.")); return; }
+    if (pre && this.contentEl.contains(pre) && !e.target?.closest?.("a")) {
+      if (this.contentEl.ownerDocument.defaultView?.getSelection?.()?.toString()) return;
+      void this.copyText(pre.textContent || "", t("Code copied."));
+      return;
+    }
     const link = e.target?.closest?.("a.external-link");
     if (link && this.contentEl.contains(link)) { e.preventDefault(); this.openExternal(link.getAttribute("href")); }
   }
@@ -492,14 +496,14 @@ class ProjectsView extends ItemView {
     if (e.defaultPrevented || e.isComposing || e.metaKey || e.ctrlKey) return;
     const typing = e.target?.closest?.("input, textarea, select, [contenteditable='true'], .orbit-ui-composer");
     if (this.detail) {
-      if ((e.key === "Escape" && !typing) || (e.key === "ArrowLeft" && e.altKey)) { e.preventDefault(); this.closeDetail(); }
+      if (!typing && (e.key === "Escape" || (e.key === "ArrowLeft" && e.altKey))) { e.preventDefault(); this.closeDetail(); }
       else if (!typing && !e.altKey && !e.shiftKey) {
         const map = { c: () => this.item?.composer?.focus?.(), r: () => { void this.refresh(true); }, x: () => this.openExternal(this.item?.url()) };
         if (map[e.key]) { e.preventDefault(); map[e.key](); }
       }
       return;
     }
-    if (typing || e.altKey || e.shiftKey) return;
+    if (this.mode() !== "list" || typing || e.altKey || e.shiftKey) return;
     const listKeys = {
       "/": () => this.search.input.focus(),
       r: () => { void this.refresh(true); },

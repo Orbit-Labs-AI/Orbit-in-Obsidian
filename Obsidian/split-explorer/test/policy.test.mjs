@@ -128,6 +128,45 @@ test("Split View's language follows Identity's preferences and switches live", a
   assert.equal(refreshed, 1);
 });
 
+test("addLocalizedCommand keeps core commands, show-review, and custom suite commands updated on language switch", async () => {
+  const { plugin, identity, workspace } = await teamPlugin({ language: "en" });
+  const strings = plugin.constructor.__exports;
+  const commands = [];
+  plugin.addCommand = (cmd) => {
+    const added = { ...cmd, name: `Orbit Split View: ${cmd.name}` };
+    commands.push(added);
+    return added;
+  };
+  plugin.suite.attachEvents();
+  plugin.refresh = () => {};
+  plugin.redrawSettings = () => {};
+  plugin.applyLanguage();
+  plugin.registerCommands();
+  const custom = plugin.addLocalizedCommand({
+    id: "custom-localized",
+    name: () => strings.getT().saveSplit,
+    callback: () => {},
+  });
+  const review = commands.find((c) => c.id === "show-review");
+  const showAgent = commands.find((c) => c.id === "show-agent-section");
+  assert.ok(review);
+  assert.ok(showAgent);
+  assert.equal(review.name, `Orbit Split View: ${strings.STRINGS.en.reviewCommand}`);
+  assert.equal(showAgent.name, `Orbit Split View: ${strings.STRINGS.en.showAgent}`);
+  assert.equal(custom.name, `Orbit Split View: ${strings.STRINGS.en.saveSplit}`);
+
+  identity.state.language = "zh-CN";
+  workspace.trigger("orbit-identity:preferences", { language: "zh-CN" });
+  assert.equal(review.name, `Orbit Split View: ${strings.STRINGS.zh.reviewCommand}`);
+  assert.equal(showAgent.name, `Orbit Split View: ${strings.STRINGS.zh.showAgent}`);
+  assert.equal(custom.name, `Orbit Split View: ${strings.STRINGS.zh.saveSplit}`);
+
+  identity.state.language = "en";
+  workspace.trigger("orbit-language:changed", "en");
+  assert.equal(review.name, `Orbit Split View: ${strings.STRINGS.en.reviewCommand}`);
+  assert.equal(custom.name, `Orbit Split View: ${strings.STRINGS.en.saveSplit}`);
+});
+
 test("with Identity, the language setting says it follows Identity and is disabled; without it, Split View draws its own", async () => {
   class FakeSetting {
     constructor() { this.disabled = false; FakeSetting.made.push(this); }

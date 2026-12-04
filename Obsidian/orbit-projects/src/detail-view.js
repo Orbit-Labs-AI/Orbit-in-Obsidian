@@ -28,11 +28,11 @@ class ItemPanel {
   constructor(view, parent, project, number) {
     Object.assign(this, {
       view, project, repo: project.repo, number, disposed: false, drawn: {},
-      threadKeys: new Set(), authorNodes: new Map(), checksPoll: null,
+      threadKeys: new Set(), authorNodes: new Map(), posting: new Set(), checksPoll: null,
       checks: null, files: null, commitsSec: null, diff: null, composer: null, links: null,
       checksOpened: false, linksRequested: false, extrasRequested: false,
     });
-    this.el = kit.el(parent, "section", "orbit-projects-item orbit-projects-detail op-col");
+    this.el = kit.el(parent, "section", "orbit-projects-item orbit-projects-detail op-item op-col");
     this.el.dataset.item = String(number);
     this.buildToolbar();
     this.deniedEl = kit.el(this.el, "div", "");
@@ -61,7 +61,7 @@ class ItemPanel {
     this.bar.el.classList.add("op-ibar");
     kit.iconButton(this.bar.start, { icon: "arrow-left", label: t("Back to the list"), onClick: () => view.closeDetail() }).dataset.action = "back";
     this.mark = controls.kind(this.bar.start, { icon: "circle-dashed", tone: "gray" });
-    this.titleEl = kit.el(this.bar.start, "h2", "orbit-projects-item-title");
+    this.titleEl = kit.el(this.bar.start, "h2", "orbit-projects-item-title op-it");
     this.titleText = kit.el(this.titleEl, "span", "op-trunc");
     kit.el(this.titleEl, "span", "op-no op-num", `#${this.number}`);
     this.freshness = controls.freshness(this.bar.end, { label: t("Refresh the item"), onRefresh: () => { void this.load({ force: true }); } });
@@ -89,6 +89,26 @@ class ItemPanel {
     }).open();
   }
 
+  openMergeDialog() {
+    const { Setting } = require("obsidian");
+    let method = "squash";
+    dialog(this.view.app, {
+      title: t("Merge pull request"), size: "narrow", cancel: true,
+      primary: {
+        label: t("Merge pull request"), action: "merge-confirm",
+        run: () => require("./actions").mergePull(this.view.plugin, { project: this.project, number: this.number, method, confirmed: true }),
+      },
+      onOpen: h => {
+        new Setting(h.body).setName(t("Merge method")).addDropdown(d => d
+          .addOption("squash", t("Squash and merge"))
+          .addOption("merge", t("Create a merge commit"))
+          .addOption("rebase", t("Rebase and merge"))
+          .setValue(method)
+          .onChange(v => { method = v; }));
+      },
+    }).open();
+  }
+
   openActions(event) {
     const mod = require("./actions");
     const e = this.entity();
@@ -104,13 +124,15 @@ class ItemPanel {
       for (const a of oneStep) items.push([mod.actionLabel(a, e.kind), ACTION_ICONS[a] || "circle", () => { void this.runAction(a, anchor); }]);
       if (e.kind === "pull" && open) {
         items.push([mod.actionLabel("request-review", "pull"), "user-plus", () => this.promptInput(
-          t("Request review"), "github-login", v => (v ? this.runAction("request-review", anchor, { logins: v.split(/[\s,]+/).filter(Boolean) }) : false)
+          t("Request review"), "github-login",
+          v => (v ? this.view.plugin.runAction(this.project, this.number, "request-review", { logins: v.split(/[\s,]+/).filter(Boolean), confirmed: true }) : false)
         )]);
-        if (!e.draft) {
-          items.push([t("Merge pull request"), "git-merge", () => { void this.view.plugin.run(() => mod.mergePull(this.view.plugin, { project: this.project, number: this.number, anchor })); }]);
-        }
+        if (!e.draft) items.push([t("Merge pull request"), "git-merge", () => this.openMergeDialog()]);
       }
-      items.push([mod.actionLabel("add-label", e.kind), "tag", () => this.promptInput(t("Add label"), "bug", v => (v ? this.runAction("add-label", anchor, { label: v }) : false))]);
+      items.push([mod.actionLabel("add-label", e.kind), "tag", () => this.promptInput(
+        t("Add label"), "bug",
+        v => (v ? this.view.plugin.runAction(this.project, this.number, "add-label", { label: v, confirmed: true }) : false)
+      )]);
       for (const l of (e.labels || []).slice(0, 5)) items.push([`${t("Remove label")}: ${l.name}`, "x", () => { void this.runAction("remove-label", anchor, { label: l.name }); }]);
     }
     items.push([t("Copy link"), "link", () => { void this.view.copyLink(this.url()); }]);
@@ -131,7 +153,7 @@ class ItemPanel {
     return this.loader.request(async () => {
       if (force) await data.client({ force: true });
       const res = await data.loadDetail({ repo: this.repo, number: this.number, kind }, { background: quiet });
-      if (!quiet && !this.extrasRequested && data.connected()) {
+      if (!quiet && (force || !this.extrasRequested) && data.connected()) {
         this.extrasRequested = true;
         void data.loadExtras?.({ repo: this.repo, number: this.number }).catch(() => null);
       }
@@ -210,8 +232,11 @@ class ItemPanel {
     const reactions = detail?.reactions || null;
     parts.onceKey(this.drawn, "reactions", reactions, this.reactionsEl, () => {
       if (reactions?.length) {
+        const nodeId = detail?.extras?.nodeId || "";
         reactionsBar(this.reactionsEl, reactions, r => {
-          void this.view.plugin.run(() => require("./actions").toggleReaction(this.view.plugin, { project: this.project, number: this.number, content: r.content }));
+          void this.view.plugin.run(() => require("./actions").toggleReaction(this.view.plugin, {
+            project: this.project, number: this.number, content: r.content, rest: r.rest, reacted: r.reacted, nodeId,
+          }));
         });
       }
     });
@@ -475,10 +500,15 @@ class ItemPanel {
         moreLabel: t("Review"),
         note: offline ? t("Offline: showing the saved list.") : (viewer ? t("Posting to GitHub as @{login}", { login: viewer }) : ""),
         draftKey: `orbit-projects:${this.view.data().account() || ""}:${this.repo.toLowerCase()}#${this.number}`,
-        confirm: (act, _, anchor) => (this.view.data().status().offline ? false : this.confirmPost(act, anchor)),
+        confirm: (act, _, anchor) => (this.view.data().status().offline || this.posting.has(act) ? false : this.confirmPost(act, anchor)),
         onSubmit: (act, text) => { void this.post(act, text); },
       });
-      if (offline) { const b = this.replyEl.querySelector('[data-action="comment"]'); if (b) b.disabled = true; }
+      if (offline) {
+        for (const sel of ['[data-action="comment"]', '[data-action="more"]']) {
+          const b = this.replyEl.querySelector(sel);
+          if (b) b.disabled = true;
+        }
+      }
     });
   }
 
@@ -486,10 +516,12 @@ class ItemPanel {
     return this.view.plugin.confirmGitHub({ anchor: anchor?.isConnected ? anchor : this.replyEl, label: (ACTION_LABELS[act] || ACTION_LABELS.comment)() });
   }
   post(act, text) {
+    if (this.posting.has(act)) return Promise.resolve(false);
+    this.posting.add(act);
     return this.view.plugin.postToGitHub(this.project, this.number, { action: act, body: String(text || "") }).then(() => true, err => {
       this.view.plugin.logger?.warn?.("projects.post-failed", { code: err?.code || err?.name || "error" });
       return false;
-    });
+    }).finally(() => { this.posting.delete(act); });
   }
   async retryPost(e, h) {
     const act = actionOfFailed(e);

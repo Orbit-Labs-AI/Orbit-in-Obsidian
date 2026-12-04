@@ -134,18 +134,10 @@ const rectOf = (el) => {
   try {
     const r = el?.getBoundingClientRect?.();
     return r && Number.isFinite(r.top) && Number.isFinite(r.height) ? r : null;
-  } catch {
-    return null;
-  }
+  } catch { return null; }
 };
-const shown = (el) => {
-  try { return Boolean(el?.isConnected) && (el.getClientRects?.().length ?? 0) > 0; }
-  catch { return false; }
-};
-const setVar = (el, name, val) => {
-  if (val != null) el.style?.setProperty?.(name, val);
-  else el.style?.removeProperty?.(name);
-};
+const shown = (el) => { try { return Boolean(el?.isConnected) && (el.getClientRects?.().length ?? 0) > 0; } catch { return false; } };
+const setVar = (el, k, v) => (v != null ? el.style?.setProperty?.(k, v) : el.style?.removeProperty?.(k));
 
 function neighbors(f, idx) {
   const ord = [];
@@ -193,14 +185,10 @@ function takeFrom(sz, order, need, min) {
 }
 
 function moveBoundary({ sizes, folded, index, delta, min = 200 }) {
-  const next = sizes.slice();
-  const bef = [];
-  const aft = [];
+  const next = sizes.slice(), bef = [], aft = [];
   for (let i = index; i >= 0; i--) if (!folded[i]) bef.push(i);
   for (let i = index + 1; i < sizes.length; i++) if (!folded[i]) aft.push(i);
-  if (bef.length && aft.length && delta) {
-    next[delta > 0 ? bef[0] : aft[0]] += takeFrom(next, delta > 0 ? aft : bef, Math.abs(delta), min);
-  }
+  if (bef.length && aft.length && delta) next[delta > 0 ? bef[0] : aft[0]] += takeFrom(next, delta > 0 ? aft : bef, Math.abs(delta), min);
   return next;
 }
 
@@ -243,12 +231,7 @@ function unfoldDimensions({ grows, folded, index, total, head = 0, min = 200 }) 
 function sharesOf(keys, grows) {
   const out = {};
   let tot = 0;
-  keys.forEach((k, i) => {
-    if (k) {
-      out[k] = grows[i];
-      tot += grows[i];
-    }
-  });
+  keys.forEach((k, i) => { if (k) { out[k] = grows[i]; tot += grows[i]; } });
   if (!(tot > 0) || Object.keys(out).length < 2) return null;
   for (const k of Object.keys(out)) out[k] = Math.round((10000 * out[k]) / tot) / 100;
   return out;
@@ -320,11 +303,7 @@ function keyScope(app, el, keys = SEP_KEYS) {
   const pop = () => { if (on) { on = false; try { km.popScope(sc); } catch {} } };
   el.addEventListener('focusin', push);
   el.addEventListener('focusout', pop);
-  return () => {
-    pop();
-    el.removeEventListener('focusin', push);
-    el.removeEventListener('focusout', pop);
-  };
+  return () => { pop(); el.removeEventListener('focusin', push); el.removeEventListener('focusout', pop); };
 }
 
 const markKeyScope = (app, el) => keyScope(app, el, MARK_KEYS);
@@ -439,34 +418,19 @@ class SectionLayout {
   }
 
   apply() {
-    if (!this.active()) {
-      this.clear();
-      return;
-    }
-    if (this.key !== null && this.key !== this.storageKey()) {
-      this.load();
-      this.seen = null;
-    }
+    if (!this.active()) return this.clear();
+    if (this.key !== null && this.key !== this.storageKey()) { this.load(); this.seen = null; }
     const l = this.read();
-    if (!l) {
-      this.clear();
-      return;
-    }
+    if (!l) return this.clear();
     this.watch(l.split);
     if (!this.drag) {
       const same = this.seen?.length === l.children.length && this.seen.every((g, i) => g === l.children[i]);
       this.seen = l.children.slice();
       const cur = sharesOf(l.keys, l.grows);
       if (!this.sizes) {
-        if (cur) {
-          this.sizes = cur;
-          this.save();
-        }
+        if (cur) { this.sizes = cur; this.save(); }
       } else if (same) {
-        if (cur && !sameShares(cur, this.sizes)) {
-          this.sizes = mergeShares(this.sizes, cur);
-          this.save();
-        }
+        if (cur && !sameShares(cur, this.sizes)) { this.sizes = mergeShares(this.sizes, cur); this.save(); }
       } else {
         const nx = restoreDimensions({ keys: l.keys, grows: l.grows, stored: this.sizes });
         if (nx && !sameDimensions(l.grows, nx)) this.setDimensions(l, nx);
@@ -626,7 +590,12 @@ class SectionLayout {
     const doc = h.ownerDocument ?? globalThis.document;
     const win = doc?.defaultView ?? globalThis;
     const ctrl = new AbortController();
-    const drag = (this.drag = { ctrl, startY: e.clientY, lastY: e.clientY, grows: l.grows.slice() });
+    const cleanup = () => {
+      ctrl.abort();
+      h.removeClass?.('is-active');
+      doc?.body?.removeClass?.('is-grabbing');
+    };
+    const drag = (this.drag = { ctrl, cleanup, startY: e.clientY, lastY: e.clientY, grows: l.grows.slice() });
     try { h.setPointerCapture?.(e.pointerId); } catch {}
     h.addClass?.('is-active');
     doc?.body?.addClass?.('is-grabbing');
@@ -646,12 +615,10 @@ class SectionLayout {
       if (!this.cancelFrame) this.cancelFrame = frames.write(step);
     };
     const end = () => {
-      ctrl.abort();
+      cleanup();
       this.cancelFrame?.();
       this.cancelFrame = null;
       step();
-      h.removeClass?.('is-active');
-      doc?.body?.removeClass?.('is-grabbing');
       this.drag = null;
       const s = this.read() ?? l;
       this.seen = s.children.slice();
@@ -744,16 +711,14 @@ class SectionLayout {
   }
 
   dispose() {
-    this.drag?.ctrl?.abort();
+    this.drag?.cleanup?.();
     this.cancelFrame?.();
     this.drag = this.cancelFrame = null;
     this.clear();
     (this.announceWin ?? globalThis).clearTimeout?.(this.announceTimer);
-    this.announceTimer = this.announceWin = null;
     this.live?.remove?.();
-    this.live = null;
     this.layers?.disconnect?.();
-    this.layers = null;
+    this.announceTimer = this.announceWin = this.live = this.layers = null;
     for (const n of globalThis.document?.querySelectorAll?.(BEHIND) ?? []) n.inert = false;
     this.disposed = true;
   }
@@ -8687,14 +8652,12 @@ class CollabSuite extends PolicyController {
   }
 
   registerCommands() {
-    this.plugin.addCommand({
+    this.plugin.addLocalizedCommand({
       id: 'show-review',
-      name: getT().reviewCommand,
-      checkCallback: (chk) => {
+      name: () => getT().reviewCommand,
+      checkCallback: (c) => {
         const v = this.plugin.paneView(this.plugin.lastPane === 'agent' ? 'upper' : this.plugin.lastPane) ?? this.plugin.paneView('upper');
-        if (!v || !this.reviews.reviewable(v)) return false;
-        if (!chk) this.reviews.setReview(v, !this.plugin.modeOf(v).review);
-        return true;
+        return Boolean(v && this.reviews.reviewable(v)) && (!c && this.reviews.setReview(v, !this.plugin.modeOf(v).review), true);
       },
     });
   }
@@ -10456,6 +10419,15 @@ class SplitExplorerCorePlugin extends Plugin {
     catch (e) { this.fail('history.store', 'could not find the store', e, undefined, 'warn'); return null; }
   }
 
+  addLocalizedCommand({ name, ...spec }) {
+    const label = name();
+    const added = this.addCommand({ ...spec, name: label });
+    if (added && typeof added.name === 'string' && added.name.endsWith(label)) {
+      this.localizedCommands.push({ command: added, prefix: added.name.slice(0, added.name.length - label.length), name });
+    }
+    return added;
+  }
+
   registerCommands() {
     const activeFile = () => this.app.workspace.getActiveFile();
     const specs = [
@@ -10485,11 +10457,7 @@ class SplitExplorerCorePlugin extends Plugin {
       ['save-split', () => getT().saveSplit, () => this.promptSnapshot()],
     ];
     for (const [id, name, fn] of specs) {
-      const label = name();
-      const added = this.addCommand({ id, name: label, ...(fn.length ? { checkCallback: fn } : { callback: fn }) });
-      if (added && typeof added.name === 'string' && added.name.endsWith(label)) {
-        this.localizedCommands.push({ command: added, prefix: added.name.slice(0, added.name.length - label.length), name });
-      }
+      this.addLocalizedCommand({ id, name, ...(fn.length ? { checkCallback: fn } : { callback: fn }) });
     }
     this.suite?.registerCommands?.();
   }

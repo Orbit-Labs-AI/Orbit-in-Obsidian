@@ -278,7 +278,8 @@ const webProvider = linkProvider({
     if (!/text\/html|application\/xhtml\+xml/i.test(type)) {
       return { state: 'ok', data: { v: 1, site: host, title: '', text: '' } };
     }
-    const html = decodeHtml(new Uint8Array(res.arrayBuffer).subarray(0, MAX_WEB_BYTES), type);
+    const html = decodeHtml(new Uint8Array(res.arrayBuffer).subarray(0, MAX_WEB_BYTES), type)
+      .replace(/<script\b[^>]*>[\s\S]*?(?:<\/script\s*>|$)/gi, '');
     const bodyIdx = html.search(/<body[\s>]/i);
     const cut = bodyIdx >= 0 ? bodyIdx : html.search(/<\/head\s*>/i);
     const doc = new DOMParser().parseFromString(cut >= 0 ? html.slice(0, cut) : html, 'text/html');

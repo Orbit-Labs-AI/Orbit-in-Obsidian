@@ -50,9 +50,7 @@ function isolateIds(svg, tag) {
   }
 }
 
-function renameCopy(svg, suffix) {
-  const prefix = `${svg.id}${suffix}`;
-  const root = svg.id;
+function renameCopy(svg, suffix, prefix = `${svg.id}${suffix}`) {
   const names = new Map();
   for (const el of [svg, ...svg.querySelectorAll('[id]')]) {
     if (el.id && !el.id.startsWith(prefix)) {
@@ -61,12 +59,37 @@ function renameCopy(svg, suffix) {
     }
   }
   for (const el of [svg, ...svg.querySelectorAll('[aria-labelledby],[aria-describedby]')]) {
-    for (const attr of ['aria-labelledby', 'aria-describedby']) {
-      const val = el.getAttribute(attr);
-      if (val) el.setAttribute(attr, val.split(/\s+/).map((id) => names.get(id) || id).join(' '));
+    for (const a of ['aria-labelledby', 'aria-describedby']) {
+      const v = el.getAttribute(a);
+      if (v) el.setAttribute(a, v.split(/\s+/).map((id) => names.get(id) || id).join(' '));
     }
   }
-  for (const style of svg.querySelectorAll('style')) style.textContent = subId(style.textContent, root, names.get(root));
+  for (const s of svg.querySelectorAll('style')) for (const [f, t] of names) s.textContent = subId(s.textContent, f, t);
+}
+
+function isolateCopy(svg, suffix = `-c${++copyCount}`) {
+  const tag = `${svg.id || 'orbit-diagrams'}${suffix}`;
+  isolateIds(svg, tag);
+  renameCopy(svg, suffix, tag);
+}
+
+function isolateSvgText(svg, tag = `orbit-diagrams-c${++copyCount}`) {
+  const map = new Map();
+  const out = svg.replace(/(<[^>]*?\s)id=(["'])([^"']+)\2/g, (m, pre, q, id) => {
+    const next = id.startsWith(`${tag}-`) ? id : `${tag}-${id}`;
+    map.set(id, next);
+    return `${pre}id=${q}${next}${q}`;
+  });
+  if (!map.size) return svg;
+  return out
+    .replace(URL_RE, (m, id) => (map.has(id) ? `url(#${map.get(id)})` : m))
+    .replace(/(\b(?:xlink:)?href=["'])#([^"']+)(["'])/g, (m, a, id, b) => (map.has(id) ? `${a}#${map.get(id)}${b}` : m))
+    .replace(/(\baria-(?:labelledby|describedby)=["'])([^"']+)(["'])/g, (_, a, v, b) => `${a}${v.split(/\s+/).map((id) => map.get(id) || id).join(' ')}${b}`)
+    .replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi, (_, a, css, b) => {
+      let s = css;
+      for (const [f, t] of map) s = subId(s, f, t);
+      return `${a}${s}${b}`;
+    });
 }
 
 function validViewBox(el) {
@@ -94,15 +117,8 @@ function peleResetCopySvg(svg, src) {
 }
 
 class FullView extends Modal {
-  constructor(plugin, svg) {
-    super(plugin.app);
-    this.plugin = plugin;
-    this.svg = svg;
-  }
-
-  rect() {
-    return this.stage.getBoundingClientRect();
-  }
+  constructor(plugin, svg) { super(plugin.app); this.plugin = plugin; this.svg = svg; }
+  rect() { return this.stage.getBoundingClientRect(); }
 
   onOpen() {
     const t = this.plugin.t();
@@ -110,8 +126,7 @@ class FullView extends Modal {
     const svg = this.view = this.svg.cloneNode(true);
     this.modalEl.addClass('orbit-diagrams-modal');
     if (!svg.id) svg.id = `orbit-diagrams-copy-${++copyCount}`;
-    isolateIds(svg, `${svg.id}-full`);
-    renameCopy(svg, '-full');
+    isolateCopy(svg, '-full');
     const vb = validViewBox(this.svg);
     let size;
     if (this.plugin.peleMode && (this.svg.classList.contains('pele') || !validViewBox(svg))) {
@@ -155,9 +170,7 @@ class FullView extends Modal {
 
     on('pointerdown', (e) => {
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      try {
-        stage.setPointerCapture?.(e.pointerId);
-      } catch {}
+      try { stage.setPointerCapture?.(e.pointerId); } catch {}
       stage.addClass('is-dragging');
       sync();
     });
@@ -166,37 +179,20 @@ class FullView extends Modal {
       if (!pts.has(e.pointerId)) return;
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (pinch && pts.size === 2) {
-        const [a, b] = [...pts.values()];
-        const box = this.rect();
-        const factor = (pinch.s * (Math.hypot(a.x - b.x, a.y - b.y) / pinch.d)) / this.scale;
-        this.zoom(factor, (a.x + b.x) / 2 - box.left, (a.y + b.y) / 2 - box.top);
-      } else if (drag) {
-        this.x = e.clientX - drag.x;
-        this.y = e.clientY - drag.y;
-        this.apply();
-      }
+        const [a, b] = [...pts.values()], box = this.rect();
+        this.zoom((pinch.s * (Math.hypot(a.x - b.x, a.y - b.y) / pinch.d)) / this.scale, (a.x + b.x) / 2 - box.left, (a.y + b.y) / 2 - box.top);
+      } else if (drag) { this.x = e.clientX - drag.x; this.y = e.clientY - drag.y; this.apply(); }
     });
 
-    const end = (e) => {
-      pts.delete(e.pointerId);
-      sync();
-      if (!pts.size) stage.removeClass('is-dragging');
-    };
+    const end = (e) => { pts.delete(e.pointerId); sync(); if (!pts.size) stage.removeClass('is-dragging'); };
     for (const ev of ['pointerup', 'pointercancel']) on(ev, end);
     on('dblclick', () => (Math.abs(this.scale - 1) < 0.01 ? this.fitView() : this.place(1)));
 
     for (const [mods, key, action] of [[[], '='], [['Shift'], '='], [[], '+'], [[], '-', 0.8], [[], '0', 0]]) {
-      this.scope.register(mods, key, () => {
-        if (action === 0) this.fitView();
-        else this.zoom(action || 1.25);
-        return false;
-      });
+      this.scope.register(mods, key, () => { action === 0 ? this.fitView() : this.zoom(action || 1.25); return false; });
     }
 
-    this.cancelFit = nextFrame(stage.ownerDocument?.defaultView, () => {
-      this.cancelFit = null;
-      this.fitView();
-    });
+    this.cancelFit = nextFrame(stage.ownerDocument?.defaultView, () => { this.cancelFit = null; this.fitView(); });
   }
 
   fitView() {
@@ -225,15 +221,9 @@ class FullView extends Modal {
     this.apply();
   }
 
-  apply() {
-    this.view.style.transform = `translate(${this.x}px, ${this.y}px) scale(${this.scale})`;
-  }
+  apply() { this.view.style.transform = `translate(${this.x}px, ${this.y}px) scale(${this.scale})`; }
 
-  onClose() {
-    this.cancelFit?.();
-    this.cancelFit = null;
-    this.contentEl.empty();
-  }
+  onClose() { this.cancelFit?.(); this.cancelFit = null; this.contentEl.empty(); }
 }
 
-module.exports = { isolateIds, FullView };
+module.exports = { isolateIds, isolateCopy, isolateSvgText, FullView };
