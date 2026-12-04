@@ -126,6 +126,9 @@ function createAnchorFollower(app, { onCaughtUp = null, perf = null, onError = n
     try { onCaughtUp?.(); } catch {}
   };
   const unreadable = (id, key, revision) => { keep(id, { key, unreadable: true, revision }); saveSoon(); return true; };
+  const fetchVersions = (source, path, probe, opts, report = true) => Promise.resolve()
+    .then(() => source.versions(path, probe, opts))
+    .catch(error => { if (report) { try { onError?.(error, { path }); } catch {} } return null; });
 
   async function walk(id, { path, basis, key, anchor }) {
     const source = historySource(app);
@@ -137,7 +140,7 @@ function createAnchorFollower(app, { onCaughtUp = null, perf = null, onError = n
     for (;;) {
       if (disposed) return false;
       const started = Date.now();
-      let history = await Promise.resolve().then(() => source.versions(path, probe, { base: point?.base || "", after: point?.version || "", limit: CHUNK })).catch(error => { try { onError?.(error, { path }); } catch {} return null; });
+      let history = await fetchVersions(source, path, probe, { base: point?.base || "", after: point?.version || "", limit: CHUNK });
       if (disposed) return false;
       if (!history) return unreadable(id, key, revision);
       if (point && !history.start) point = null;
@@ -149,7 +152,7 @@ function createAnchorFollower(app, { onCaughtUp = null, perf = null, onError = n
         const given = Number.isInteger(history.base.from) && Number.isInteger(history.base.to) ? { from: history.base.from, to: history.base.to } : null;
         let start = given || (!history.base.nearest && baseText.slice(basis.from, basis.to) === anchor.quote ? { from: basis.from, to: basis.to } : placedIn(anchor, baseText));
         if (!start && !given && probe.locate) {
-          const stands = await Promise.resolve().then(() => source.versions(path, { locate: probe.locate }, { limit: CHUNK })).catch(() => null);
+          const stands = await fetchVersions(source, path, { locate: probe.locate }, { limit: CHUNK }, false);
           if (disposed) return false;
           if (typeof stands?.base?.text === "string" && Number.isInteger(stands.base.from)) { history = stands; baseText = normalized(stands.base.text); start = { from: stands.base.from, to: stands.base.to }; }
         }
@@ -227,13 +230,14 @@ function createAnchorFollower(app, { onCaughtUp = null, perf = null, onError = n
       }
       const current = normalized(raw), currentSig = hash || fastKey(current), resultKey = [root.id, key, point.version, revision, path, currentSig].join("\n"), known = results.get(resultKey);
       if (known) return known;
-      const history = await Promise.resolve().then(() => source.versions(path, { blob: basis.blob, hash: basis.hash, at: basis.at, quote: basis.quote }, { base: point.base, after: point.version, limit: 0 })).catch(error => { try { onError?.(error, { path }); } catch {} return null; });
+      const history = await fetchVersions(source, path, { blob: basis.blob, hash: basis.hash, at: basis.at, quote: basis.quote }, { base: point.base, after: point.version, limit: 0 });
       if (!history || !history.start) return retry();
       if (history.more) { enqueue(root.id, job); return PENDING; }
       tries.delete(root.id);
       const startText = history.start.text === null ? null : normalized(history.start.text);
       const tracked = trackAnchor({ base: { id: history.start.id, blob: history.start.blob || "", text: startText }, versions: startText === current ? [] : [{ id: "", text: current }], resume: point.state });
-      return remember(results, resultKey, Object.freeze({ ...summary({ ...tracked, since: point.base, sinceAt: point.baseAt ?? null, original: String(point.state.original || "").slice(0, LAST_MAX) }), from: tracked.from, to: tracked.to }));
+      const info = summary({ ...tracked, since: point.base, sinceAt: point.baseAt ?? null, original: String(point.state.original || "").slice(0, LAST_MAX) });
+      return remember(results, resultKey, Object.freeze({ ...info, from: tracked.from, to: tracked.to }));
     },
     retain(ids) {
       const live = new Set(ids);

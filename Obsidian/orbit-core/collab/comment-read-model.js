@@ -18,12 +18,18 @@ function originModel(record, genesis) {
   const o = record.values.origin, at = genesis?.at || null;
   if (o) {
     const placed = o.state !== "document";
-    return { at, recorded: true, version: { hash: o.version.hash, blob: o.version.blob }, state: o.state, quote: o.quote, length: o.length,
-      startLine: placed ? o.line + 1 : null, endLine: o.state === "range" ? o.endLine + 1 : placed ? o.line + 1 : null, headings: [...o.headings], block: o.block === "document" ? null : o.block };
+    return {
+      at, recorded: true, version: { hash: o.version.hash, blob: o.version.blob }, state: o.state, quote: o.quote, length: o.length,
+      startLine: placed ? o.line + 1 : null, endLine: o.state === "range" ? o.endLine + 1 : placed ? o.line + 1 : null,
+      headings: [...o.headings], block: o.block === "document" ? null : o.block,
+    };
   }
   const a = record.values.parentId ? null : record.values.anchor;
-  if (a) return { at, recorded: false, version: { hash: a.documentHash, blob: null }, state: a.kind === "range" ? "range" : "document", quote: excerpt(a.quote, 0, a.quote.length), length: a.quote.length, startLine: null, endLine: null, headings: [], block: null };
-  return { at, recorded: false, version: null, state: null, quote: "", length: 0, startLine: null, endLine: null, headings: [], block: null };
+  if (!a) return { at, recorded: false, version: null, state: null, quote: "", length: 0, startLine: null, endLine: null, headings: [], block: null };
+  return {
+    at, recorded: false, version: { hash: a.documentHash, blob: null }, state: a.kind === "range" ? "range" : "document",
+    quote: excerpt(a.quote, 0, a.quote.length), length: a.quote.length, startLine: null, endLine: null, headings: [], block: null,
+  };
 }
 
 function changesOf(record) {
@@ -53,8 +59,12 @@ function commentModel(record, depth, { reactionsOf }) {
 
 function heldComment(record, depth) {
   const e = record.held, actor = e.actor || "";
-  return { id: record.id, parentId: record.values.parentId || null, depth, author: actor || null, authors: actor ? [actor] : [], agent: null, createdAt: e.at || null, editedAt: null,
-    body: "", deleted: false, conflicted: false, heads: [], reactions: { like: 0, dislike: 0 }, origin: null, changes: [], held: { state: e.hold === "newer" ? "newer" : "repair", reason: String(e.reason || "") } };
+  return {
+    id: record.id, parentId: record.values.parentId || null, depth, author: actor || null, authors: actor ? [actor] : [],
+    agent: null, createdAt: e.at || null, editedAt: null, body: "", deleted: false, conflicted: false, heads: [],
+    reactions: { like: 0, dislike: 0 }, origin: null, changes: [],
+    held: { state: e.hold === "newer" ? "newer" : "repair", reason: String(e.reason || "") },
+  };
 }
 
 function orderedReplies(rootId, replies) {
@@ -86,11 +96,13 @@ function threadModel(root, replies, { path, location, text, textKey = "", mode =
   const stubs = (held || []).filter(e => !known.has(e.id)).map(e => ({ id: e.id, values: { parentId: e.parentId || "", owner: e.actor || "" }, history: [{ at: e.at || "" }], held: e }));
   const comments = [commentModel(root, 0, opts), ...orderedReplies(root.id, [...replies, ...stubs]).map(([r, d]) => r.held ? heldComment(r, d) : commentModel(r, d, opts))];
   const times = [root, ...replies].flatMap(r => (r.history || []).map(e => String(e?.at || ""))).filter(Boolean).sort();
+  const doc = document
+    ? { state: document.state, path: document.path || path, at: document.at || null, by: document.by || null, kept: Boolean(document.kept) }
+    : { state: "unknown", path, at: null, by: null, kept: false };
   return {
-    id: root.id, path, state: root.values.resolved ? "resolved" : "open", deleted: Boolean(root.values.deleted), conflicted: conflicted(root), heads: [...(root.heads || [])],
-    createdAt: comments[0].createdAt, lastActivity: times.length ? times[times.length - 1] : comments[0].createdAt,
-    anchor: anchorModel(root, location, text, mode, textKey), comments,
-    document: document ? { state: document.state, path: document.path || path, at: document.at || null, by: document.by || null, kept: Boolean(document.kept) } : { state: "unknown", path, at: null, by: null, kept: false },
+    id: root.id, path, state: root.values.resolved ? "resolved" : "open", deleted: Boolean(root.values.deleted), conflicted: conflicted(root),
+    heads: [...(root.heads || [])], createdAt: comments[0].createdAt, lastActivity: times.length ? times[times.length - 1] : comments[0].createdAt,
+    anchor: anchorModel(root, location, text, mode, textKey), comments, document: doc,
   };
 }
 

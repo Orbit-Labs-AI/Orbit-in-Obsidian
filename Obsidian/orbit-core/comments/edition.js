@@ -13,10 +13,14 @@ const DEFAULT_TEXTS = Object.freeze({
   "attention": "Comments need attention. Review the diagnostics.",
   "range-denied": "The range of this comment cannot be changed here.",
 });
-const DEFAULT_EVENTS = Object.freeze({ thread: Object.freeze(["orbit-comments:changed"]), sidebar: Object.freeze(["orbit-comments:changed"]), posted: Object.freeze(["orbit-comments:changed"]) });
-const holds = new Map();
-const loadedCatalogs = new WeakMap();
+const DEFAULT_EVENTS = Object.freeze({
+  thread: Object.freeze(["orbit-comments:changed"]),
+  sidebar: Object.freeze(["orbit-comments:changed"]),
+  posted: Object.freeze(["orbit-comments:changed"]),
+});
+const holds = new Map(), loadedCatalogs = new WeakMap();
 let current = null;
+const call = (fn, fb) => { try { return fn(); } catch { return fb; } };
 
 function useEdition(adapter) {
   if (!adapter || typeof adapter !== "object") return () => {};
@@ -26,60 +30,43 @@ function useEdition(adapter) {
   return () => {
     if (!held) return;
     held = false;
-    const count = (holds.get(adapter) || 1) - 1;
-    if (count > 0) { holds.set(adapter, count); return; }
+    const n = (holds.get(adapter) || 1) - 1;
+    if (n > 0) { holds.set(adapter, n); return; }
     holds.delete(adapter);
     if (current === adapter) current = holds.size ? [...holds.keys()].pop() : null;
   };
 }
-function edition() { return current; }
-function serviceOf(app, adapter = current) {
-  if (typeof adapter?.service !== "function") return null;
-  try { return adapter.service(app) || null; } catch { return null; }
-}
-function allows(action, record, actor, adapter = current) {
-  if (typeof adapter?.can === "function") {
-    try { return adapter.can(action, record, actor) === true; } catch { return false; }
-  }
-  return Boolean(actor && record && !Object.keys(record.conflicts || {}).length);
-}
-function wordingOf(key, adapter = current) {
-  if (typeof adapter?.text === "function") {
-    try { const value = adapter.text(key); if (typeof value === "string") return value; } catch {}
-  }
-  return Object.hasOwn(DEFAULT_TEXTS, key) ? DEFAULT_TEXTS[key] : "";
-}
-function eventsOf(view, adapter = current) {
-  const list = adapter?.events?.[view];
-  return Array.isArray(list) ? list : DEFAULT_EVENTS[view] || [];
-}
-function hostOf(adapter = current) { return typeof adapter?.host === "string" ? adapter.host : ""; }
-function catalogsOf(adapter = current) { return Array.isArray(adapter?.catalogs) ? adapter.catalogs : []; }
-function knownMessage(message, adapter = current) {
-  if (!adapter || typeof message !== "string") return false;
-  let list = loadedCatalogs.get(adapter);
-  if (!list) {
-    list = catalogsOf(adapter).map(source => { try { return typeof source === "function" ? source() : source; } catch { return null; } }).filter(catalog => catalog && typeof catalog === "object");
-    loadedCatalogs.set(adapter, list);
-  }
-  return list.some(catalog => Object.hasOwn(catalog, message));
-}
-function storeFoldersOf(adapter = current) {
-  const store = adapter?.store;
-  return (Array.isArray(store) ? store : [store]).filter(folder => typeof folder === "string" && folder);
-}
-function excludedIn(path, adapter = current) {
-  if (typeof path !== "string" || !path) return false;
-  if (typeof adapter?.excluded === "function") {
-    try { return Boolean(adapter.excluded(path)); } catch { return true; }
-  }
-  return storeFoldersOf(adapter).some(folder => path === folder || path.startsWith(folder + "/"));
-}
-function archivedIn(path, app, adapter = current) {
-  try { return Boolean(adapter?.archived?.(path, app)); } catch { return false; }
-}
-function hiddenIn(path, adapter = current) {
-  try { return Boolean(adapter?.hidden?.(path)); } catch { return false; }
+
+const edition = () => current;
+const serviceOf = (app, ad = current) => (typeof ad?.service === "function" ? call(() => ad.service(app) || null, null) : null);
+const allows = (action, record, actor, ad = current) => (typeof ad?.can === "function"
+  ? call(() => ad.can(action, record, actor) === true, false)
+  : Boolean(actor && record && !Object.keys(record.conflicts || {}).length));
+const wordingOf = (key, ad = current) => {
+  const v = typeof ad?.text === "function" ? call(() => ad.text(key), null) : null;
+  return typeof v === "string" ? v : (Object.hasOwn(DEFAULT_TEXTS, key) ? DEFAULT_TEXTS[key] : "");
+};
+const eventsOf = (view, ad = current) => (Array.isArray(ad?.events?.[view]) ? ad.events[view] : DEFAULT_EVENTS[view] || []);
+const hostOf = (ad = current) => (typeof ad?.host === "string" ? ad.host : "");
+const catalogsOf = (ad = current) => (Array.isArray(ad?.catalogs) ? ad.catalogs : []);
+const storeFoldersOf = (ad = current) => (Array.isArray(ad?.store) ? ad.store : [ad?.store]).filter(s => typeof s === "string" && s);
+const archivedIn = (path, app, ad = current) => call(() => Boolean(ad?.archived?.(path, app)), false);
+const hiddenIn = (path, ad = current) => call(() => Boolean(ad?.hidden?.(path)), false);
+
+function knownMessage(msg, ad = current) {
+  if (!ad || typeof msg !== "string") return false;
+  let list = loadedCatalogs.get(ad);
+  if (!list) loadedCatalogs.set(ad, (list = catalogsOf(ad).map(s => call(() => (typeof s === "function" ? s() : s), null)).filter(c => c && typeof c === "object")));
+  return list.some(c => Object.hasOwn(c, msg));
 }
 
-module.exports = { DEFAULT_TEXTS, useEdition, edition, serviceOf, allows, wordingOf, eventsOf, hostOf, catalogsOf, knownMessage, storeFoldersOf, excludedIn, archivedIn, hiddenIn };
+function excludedIn(path, ad = current) {
+  if (typeof path !== "string" || !path) return false;
+  if (typeof ad?.excluded === "function") return call(() => Boolean(ad.excluded(path)), true);
+  return storeFoldersOf(ad).some(f => path === f || path.startsWith(`${f}/`));
+}
+
+module.exports = {
+  DEFAULT_TEXTS, useEdition, edition, serviceOf, allows, wordingOf, eventsOf,
+  hostOf, catalogsOf, knownMessage, storeFoldersOf, excludedIn, archivedIn, hiddenIn,
+};

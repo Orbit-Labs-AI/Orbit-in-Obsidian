@@ -12,11 +12,15 @@ const fail = (code, msg, cands = []) => Object.assign(new Error(cands.length ? `
 const occurrenceOf = v => v === undefined ? 0 : Number.isInteger(v) && v >= 1 ? v : -1;
 const textOf = (v, max) => typeof v === "string" && v.length <= max;
 const endsWith = (p, tail) => tail.length <= p.length && tail.every((x, i) => p[p.length - tail.length + i] === x);
-const cand = (text, from, to, occ) => ({ occurrence: occ, line: lineAt(text, from) + 1, before: text.slice(Math.max(0, from - CONTEXT), from), text: text.slice(from, Math.min(to, from + CONTEXT)), after: text.slice(to, to + CONTEXT) });
+const cand = (text, from, to, occ) => ({
+  occurrence: occ, line: lineAt(text, from) + 1, before: text.slice(Math.max(0, from - CONTEXT), from),
+  text: text.slice(from, Math.min(to, from + CONTEXT)), after: text.slice(to, to + CONTEXT),
+});
+const onlyKeys = (keys, allowed) => keys.every(k => allowed.includes(k));
 
 function pick(text, spec, label) {
   if (!plain(spec) || !textOf(spec.quote, MAX_QUOTE) || !spec.quote.trim()) throw fail(INVALID, `Give ${label} as a non-empty quote of the document's text.`);
-  if (Object.keys(spec).some(k => !["quote", "prefix", "suffix", "occurrence"].includes(k))) throw fail(INVALID, `${label} takes quote, prefix, suffix and occurrence.`);
+  if (!onlyKeys(Object.keys(spec), ["quote", "prefix", "suffix", "occurrence"])) throw fail(INVALID, `${label} takes quote, prefix, suffix and occurrence.`);
   if ((spec.prefix !== undefined && !textOf(spec.prefix, 400)) || (spec.suffix !== undefined && !textOf(spec.suffix, 400))) throw fail(INVALID, "prefix and suffix are texts of at most 400 characters.");
   const occ = occurrenceOf(spec.occurrence);
   if (occ < 0) throw fail(INVALID, "occurrence counts matches from 1.");
@@ -35,7 +39,9 @@ function pick(text, spec, label) {
 }
 
 function headingList(v) {
-  if (!Array.isArray(v) || !v.length || v.length > MAX_HEADINGS || !v.every(x => typeof x === "string" && x.trim() && x.length <= MAX_TITLE)) throw fail(INVALID, "Give heading as a list of heading titles, outermost first.");
+  if (!Array.isArray(v) || !v.length || v.length > MAX_HEADINGS || !v.every(x => typeof x === "string" && x.trim() && x.length <= MAX_TITLE)) {
+    throw fail(INVALID, "Give heading as a list of heading titles, outermost first.");
+  }
   return v.map(x => x.replace(/\s+/g, " ").trim());
 }
 
@@ -52,21 +58,26 @@ function resolveSelector(raw, selector) {
   if (selector === undefined || selector === null) return { mode: "document", from: 0, to: 0 };
   if (!plain(selector)) throw fail(INVALID, "Give the selector as an object.");
   const keys = Object.keys(selector);
-  if (keys.some(k => !SELECTOR_KEYS.includes(k))) throw fail(INVALID, `A selector takes ${SELECTOR_KEYS.join(", ")}.`);
-  if (selector.document === true) { if (keys.length !== 1) throw fail(INVALID, "A whole-document selector takes document: true only."); return { mode: "document", from: 0, to: 0 }; }
+  if (!onlyKeys(keys, SELECTOR_KEYS)) throw fail(INVALID, `A selector takes ${SELECTOR_KEYS.join(", ")}.`);
+  if (selector.document === true) {
+    if (keys.length !== 1) throw fail(INVALID, "A whole-document selector takes document: true only.");
+    return { mode: "document", from: 0, to: 0 };
+  }
   if (selector.quote !== undefined) {
-    if (keys.some(k => !["quote", "prefix", "suffix", "occurrence"].includes(k))) throw fail(INVALID, "A quote selector takes quote, prefix, suffix and occurrence.");
+    if (!onlyKeys(keys, ["quote", "prefix", "suffix", "occurrence"])) throw fail(INVALID, "A quote selector takes quote, prefix, suffix and occurrence.");
     return { mode: "text", ...pick(text, selector, "the selection") };
   }
   if (selector.start !== undefined || selector.end !== undefined) {
-    if (keys.some(k => !["start", "end"].includes(k))) throw fail(INVALID, "A start and end selector takes start and end.");
+    if (!onlyKeys(keys, ["start", "end"])) throw fail(INVALID, "A start and end selector takes start and end.");
     const s = pick(text, selector.start, "start"), e = pick(text, selector.end, "end");
     if (e.to <= s.from) throw fail(NOT_FOUND, "The end quote must come after the start quote.");
     return { mode: "text", from: s.from, to: e.to };
   }
   if (selector.lines !== undefined) {
     const l = selector.lines, total = text.split("\n").length;
-    if (keys.length !== 1 || !plain(l) || !Number.isInteger(l.from) || !Number.isInteger(l.to) || l.from < 1 || l.to < l.from) throw fail(INVALID, "Give lines as {from, to}: line numbers from 1, inclusive.");
+    if (keys.length !== 1 || !plain(l) || !Number.isInteger(l.from) || !Number.isInteger(l.to) || l.from < 1 || l.to < l.from) {
+      throw fail(INVALID, "Give lines as {from, to}: line numbers from 1, inclusive.");
+    }
     if (l.to > total) throw fail(NOT_FOUND, `The document has ${total} lines.`);
     let from = 0; for (let n = 1; n < l.from; n++) from = text.indexOf("\n", from) + 1;
     let to = from; for (let n = l.from; n <= l.to; n++) { const e = text.indexOf("\n", to); to = e === -1 ? text.length : n === l.to ? e : e + 1; }
@@ -75,19 +86,22 @@ function resolveSelector(raw, selector) {
   }
   const st = parseStructure(text);
   if (selector.heading !== undefined) {
-    if (keys.some(k => !["heading", "occurrence"].includes(k))) throw fail(INVALID, "A heading selector takes heading and occurrence.");
+    if (!onlyKeys(keys, ["heading", "occurrence"])) throw fail(INVALID, "A heading selector takes heading and occurrence.");
     const path = headingList(selector.heading), occ = occurrenceOf(selector.occurrence);
     if (occ < 0) throw fail(INVALID, "occurrence counts matches from 1.");
-    const ext = extentOf(chooseBlock(text, st.blocks.filter(b => b.kind === "heading" && b.title === path.at(-1) && endsWith(b.headings, path.slice(0, -1))), occ, "headings"));
+    const hits = st.blocks.filter(b => b.kind === "heading" && b.title === path.at(-1) && endsWith(b.headings, path.slice(0, -1)));
+    const ext = extentOf(chooseBlock(text, hits, occ, "headings"));
     return { mode: "structure", from: ext.from, to: ext.to };
   }
   if (selector.block !== undefined) {
     const sp = selector.block;
-    if (keys.length !== 1 || !plain(sp) || !KINDS.includes(sp.kind) || sp.kind === "frontmatter" || Object.keys(sp).some(k => !["kind", "heading", "occurrence"].includes(k)))
+    if (keys.length !== 1 || !plain(sp) || !KINDS.includes(sp.kind) || sp.kind === "frontmatter" || !onlyKeys(Object.keys(sp), ["kind", "heading", "occurrence"])) {
       throw fail(INVALID, `Give block as {kind, heading?, occurrence?} with a kind of ${KINDS.filter(k => k !== "frontmatter").join(", ")}.`);
+    }
     const path = sp.heading === undefined ? null : headingList(sp.heading), occ = occurrenceOf(sp.occurrence);
     if (occ < 0) throw fail(INVALID, "occurrence counts matches from 1.");
-    const ext = extentOf(chooseBlock(text, st.blocks.filter(b => b.kind === sp.kind && (!path || endsWith(b.kind === "heading" ? [...b.headings, b.title] : b.headings, path))), occ, `${sp.kind} blocks`));
+    const hits = st.blocks.filter(b => b.kind === sp.kind && (!path || endsWith(b.kind === "heading" ? [...b.headings, b.title] : b.headings, path)));
+    const ext = extentOf(chooseBlock(text, hits, occ, `${sp.kind} blocks`));
     return { mode: "structure", from: ext.from, to: ext.to };
   }
   throw fail(INVALID, "Give a selector: quote, start and end, lines, heading, block or document.");

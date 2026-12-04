@@ -17,7 +17,8 @@ const CJK = "\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\p{sc=Hangul}";
 const TOKEN = new RegExp(`[${CJK}]+|(?:(?![${CJK}])[\\p{L}\\p{N}_])+`, "gu");
 const CJK_RUN = new RegExp(`^[${CJK}]`, "u"), CJK_CHAR = new RegExp(`[${CJK}]`, "u");
 const OWN_UNIT = new RegExp(`[${CJK}]|(?:(?![${CJK}])[\\p{L}\\p{N}_])+`, "gu");
-const DOC_CACHE_MAX = 32, DOC_CACHE_MAX_LEN = 262144, DOC_CACHE_MAX_CHARS = 4 * 1024 * 1024, LARGE_DOC_MAX_LEN = 2 * 1024 * 1024, LARGE_DOC_CACHE_MAX = 4, ANCHOR_RES_CACHE_MAX = 512;
+const DOC_CACHE_MAX = 32, DOC_CACHE_MAX_LEN = 262144, DOC_CACHE_MAX_CHARS = 4 * 1024 * 1024;
+const LARGE_DOC_MAX_LEN = 2 * 1024 * 1024, LARGE_DOC_CACHE_MAX = 4, ANCHOR_RES_CACHE_MAX = 512;
 
 const normalized = text => (text.indexOf("\r") === -1 && text.charCodeAt(0) !== 0xfeff ? text : text.replace(/\r\n?/g, "\n").replace(/^\uFEFF/, ""));
 const excludedNote = path => { const { edition, excludedIn } = editionRules(), ed = edition(); return ed ? excludedIn(path, ed) : excludedFolderPath(path); };
@@ -96,16 +97,15 @@ function buildLineStarts(text) {
   return arr;
 }
 const getLineStarts = text => text.length > DOC_CACHE_MAX_LEN ? buildLineStarts(text) : cacheGet(lineStartsCache, text) ?? cacheSet(lineStartsCache, text, buildLineStarts(text));
+function makeDoc(raw, knownHash) {
+  const text = normalized(raw), hash = text === raw && HASH.test(knownHash) ? knownHash : digest(text);
+  return { raw, text, hash, matterEnd: frontMatterEnd(text), lineStarts: null, resolutions: new Map() };
+}
 function docOf(raw, knownHash = "") {
   const small = raw.length <= DOC_CACHE_MAX_LEN;
-  if (!small && raw.length > LARGE_DOC_MAX_LEN) {
-    const text = normalized(raw), hash = text === raw && HASH.test(knownHash) ? knownHash : digest(text);
-    return { raw, text, hash, matterEnd: frontMatterEnd(text), lineStarts: null, resolutions: new Map() };
-  }
+  if (!small && raw.length > LARGE_DOC_MAX_LEN) return makeDoc(raw, knownHash);
   const c = small ? docCache : largeDocCache;
-  const hit = cacheGet(c, raw); if (hit) return hit;
-  const text = normalized(raw), hash = text === raw && HASH.test(knownHash) ? knownHash : digest(text);
-  return cacheSet(c, raw, { raw, text, hash, matterEnd: frontMatterEnd(text), lineStarts: null, resolutions: new Map() });
+  return cacheGet(c, raw) || cacheSet(c, raw, makeDoc(raw, knownHash));
 }
 
 const canonical = v => v && typeof v === "object" ? (Array.isArray(v) ? v.map(canonical) : Object.fromEntries(Object.keys(v).sort().map(k => [k, canonical(v[k])]))) : v;
@@ -200,18 +200,21 @@ function aligned(text, from, to, quote) {
   if (gap === quote || (!cjk && quote.length < ALIGNED) || quote.length < 2) return [from, to];
   const edges = cjk ? [...EDGE, 2] : EDGE, minMatch = cjk ? 2 : ALIGNED;
   let start = 0, end = gap.length;
-  if (commonPrefix(gap, quote) < minMatch) for (const sz of edges) {
-    if (sz > quote.length) continue;
-    const h = quote.slice(0, sz); if (sz < 3 && !CJK_CHAR.test(h)) continue;
-    const at = gap.indexOf(h); if (at === -1) continue;
-    if (at > 0 && gap.length - at >= keep) start = at; break;
-  }
-  if (commonSuffix(gap, quote) < minMatch) for (const sz of edges) {
-    if (sz > quote.length) continue;
-    const tl = quote.slice(-sz); if (sz < 3 && !CJK_CHAR.test(tl)) continue;
-    const at = gap.lastIndexOf(tl); if (at === -1) continue;
-    if (at + sz < gap.length && at + sz - start >= keep) end = at + sz; break;
-  }
+  const scan = (isEnd, common) => {
+    if (common >= minMatch) return;
+    for (const sz of edges) {
+      if (sz > quote.length) continue;
+      const piece = isEnd ? quote.slice(-sz) : quote.slice(0, sz);
+      if (sz < 3 && !CJK_CHAR.test(piece)) continue;
+      const at = isEnd ? gap.lastIndexOf(piece) : gap.indexOf(piece);
+      if (at === -1) continue;
+      if (isEnd) { if (at + sz < gap.length && at + sz - start >= keep) end = at + sz; }
+      else if (at > 0 && gap.length - at >= keep) start = at;
+      break;
+    }
+  };
+  scan(false, commonPrefix(gap, quote));
+  scan(true, commonSuffix(gap, quote));
   return start === 0 && end === gap.length ? [from, to] : trimmed(text, from + start, from + end, quote);
 }
 
@@ -346,7 +349,10 @@ function afterChoice(text, hash, hints, chosen, order) {
     && ((h.writer === pick.writer && h.device === pick.device) || (span && (p => p && meets(p, span))(placeOf(text, hash, h))))));
 }
 const hintsCacheKey = hints => Array.isArray(hints) && hints.length
-  ? hints.map(h => h && typeof h === "object" ? `${h.source || ""}:${h.at || ""}:${h.writer || ""}:${h.device || ""}:${h.anchorHash || ""}:${h.textHash || ""}:${h.from}:${h.to}:${h.quote?.length || 0}` : "?").join(";") : "";
+  ? hints.map(h => h && typeof h === "object"
+    ? `${h.source || ""}:${h.at || ""}:${h.writer || ""}:${h.device || ""}:${h.anchorHash || ""}:${h.textHash || ""}:${h.from}:${h.to}:${h.quote?.length || 0}`
+    : "?").join(";")
+  : "";
 
 function resolveAnchor(anchor, raw, hints = [], { strict = false, documentHash = "" } = {}) {
   validateAnchor(anchor);
@@ -380,4 +386,7 @@ function resolveAnchor(anchor, raw, hints = [], { strict = false, documentHash =
 
 const commentTopic = v => v.documentId ? { kind: "document", id: v.documentId } : v.decisionId ? { kind: "decision", id: v.decisionId } : { kind: "task", id: v.taskId };
 
-module.exports = { DOC_CACHE_MAX_CHARS, EVIDENCE_MIN, OWN_SHARE, ownShare, weightedLength, captureAnchor, resolveAnchor, validateAnchor, commentPath, excludedNote, archivedNote, normalized, commentTopic, lineAt, anchorHash, canonical, commonPrefix, commonSuffix };
+module.exports = {
+  DOC_CACHE_MAX_CHARS, EVIDENCE_MIN, OWN_SHARE, ownShare, weightedLength, captureAnchor, resolveAnchor, validateAnchor,
+  commentPath, excludedNote, archivedNote, normalized, commentTopic, lineAt, anchorHash, canonical, commonPrefix, commonSuffix,
+};

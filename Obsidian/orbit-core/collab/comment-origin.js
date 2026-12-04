@@ -24,7 +24,11 @@ function captureOrigin(raw, { state = "range", from = 0, to = 0, line = 0, struc
   const text = normalized(raw), version = versionOf(raw);
   if (state === "range" && to > from && to <= text.length) {
     const parsed = structure || parseStructure(text), block = blockAt(parsed, from);
-    return { version, state, quote: excerpt(text, from, to), length: to - from, from, to, line: lineAt(text, from), endLine: lineAt(text, Math.max(from, to - 1)), headings: headingsAt(parsed, from), block: block ? block.kind : "document" };
+    return {
+      version, state, quote: excerpt(text, from, to), length: to - from, from, to,
+      line: lineAt(text, from), endLine: lineAt(text, Math.max(from, to - 1)),
+      headings: headingsAt(parsed, from), block: block ? block.kind : "document",
+    };
   }
   const kept = state === "detached" && Number.isInteger(line) && line >= 0 ? line : 0;
   return { version, state: state === "detached" ? "detached" : "document", quote: "", length: 0, from: 0, to: 0, line: kept, endLine: kept, headings: [], block: "document" };
@@ -47,7 +51,11 @@ function captureRange(raw, anchor, { from, to, mode = "text", structure = null }
   const parsed = structure || parseStructure(text);
   const block = mode === "structure" ? parsed.blocks.find(b => { const e = extentOf(b); return e.from === from && e.to === to; }) || null : null;
   if (mode === "structure" && !block) throw new Error("Select a whole structure: a paragraph, a list, an item, a code block, a table, a callout, a heading with its section, an image or a formula.");
-  return validateRange({ anchor: anchorHash(anchor), mode, length: to - from, start: captureEnd(text, parsed, from, "start"), end: captureEnd(text, parsed, to, "end"), structure: block ? structureAnchor(parsed, block) : null });
+  return validateRange({
+    anchor: anchorHash(anchor), mode, length: to - from,
+    start: captureEnd(text, parsed, from, "start"), end: captureEnd(text, parsed, to, "end"),
+    structure: block ? structureAnchor(parsed, block) : null,
+  });
 }
 
 const sameList = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
@@ -94,7 +102,11 @@ function resolveRange(range, raw, legacy, { key = "" } = {}) {
   const truncated = range.length > (legacy.quote?.length || 0) && legacy.status === "attached";
   if ((legacy.status === "attached" && !truncated) || legacy.status === "ambiguous") return { ...legacy, via: legacy.via || "text" };
   const ends = resolveEnds(range, text, parsed);
-  if (legacy.status === "attached") return ends && ends.from <= legacy.from + END_TEXT && ends.to > legacy.to ? attachedAt(text, legacy.from, ends.to, legacy.exact && ends.exact, legacy.strong, "ends") : { ...legacy, via: "text" };
+  if (legacy.status === "attached") {
+    return ends && ends.from <= legacy.from + END_TEXT && ends.to > legacy.to
+      ? attachedAt(text, legacy.from, ends.to, legacy.exact && ends.exact, legacy.strong, "ends")
+      : { ...legacy, via: "text" };
+  }
   return ends ? attachedAt(text, ends.from, ends.to, false, ends.strong, "ends") : { ...legacy, fallback: fallbackLocation(parsed, range), via: "text" };
 }
 

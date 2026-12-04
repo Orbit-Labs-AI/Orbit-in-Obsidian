@@ -3,6 +3,7 @@
 const { diffKeys, lineDiff } = require("../ui/diff");
 const { parseStructure, extentOf } = require("./structure");
 const { ownShare, OWN_SHARE, EVIDENCE_MIN, weightedLength } = require("./comment-anchor");
+const { lineStarts, lineAt: lineAtStarts } = require("./excerpt");
 
 const TRACK_RULES = Object.freeze({
   C1: "Edits outside the passage shift it.",
@@ -67,17 +68,7 @@ function parsedOf(text, oid = "") {
   return lruSet(structCache, key, { text: oid ? "" : text, parsed }, STRUCT_CACHE_MAX).parsed;
 }
 
-function lineStarts(text) {
-  const starts = [0];
-  for (let at = text.indexOf("\n"); at !== -1; at = text.indexOf("\n", at + 1)) starts.push(at + 1);
-  return starts;
-}
-
-function lineAtStarts(starts, offset) {
-  let lo = 0, hi = starts.length - 1;
-  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (starts[mid] <= offset) lo = mid; else hi = mid - 1; }
-  return lo;
-}
+const blockExtent = (b, line = true) => (line && b.kind === "heading" ? { from: b.from, to: b.to, line: b.line, endLine: b.endLine } : extentOf(b));
 
 function stepDiff(a, b, oidA = "", oidB = "", keyA = "", keyB = "") {
   if (a === b) return { hunks: [], regions: [], startsA: null };
@@ -141,14 +132,12 @@ function movedTo(removed, regions, b) {
 }
 
 function blockFor(text, from, to, kind, line = false, oid = "") {
-  let best = null, overlap = 0;
+  let best = null, bestLen = Infinity, overlap = 0;
   for (const block of parsedOf(text, oid).blocks) {
     if (block.kind === "frontmatter" || block.kind === "document") continue;
     if (block.kind !== kind && !(TEXT_KINDS.has(kind) && TEXT_KINDS.has(block.kind))) continue;
-    const ext = line && block.kind === "heading" ? block : extentOf(block), shared = Math.min(to, ext.to) - Math.max(from, ext.from);
-    if (shared > overlap || (shared === overlap && best && ext.to - ext.from < (line && best.kind === "heading" ? best : extentOf(best)).to - (line && best.kind === "heading" ? best : extentOf(best)).from)) {
-      best = block; overlap = shared;
-    }
+    const ext = blockExtent(block, line), shared = Math.min(to, ext.to) - Math.max(from, ext.from), len = ext.to - ext.from;
+    if (shared > overlap || (shared === overlap && best && len < bestLen)) { best = block; bestLen = len; overlap = shared; }
   }
   return overlap > 0 ? best : null;
 }
@@ -163,7 +152,7 @@ function blocksBetween(text, line0, line1, oid = "") {
   const out = [];
   for (const block of parsedOf(text, oid).blocks) {
     if (!BASIC.has(block.kind)) continue;
-    const ext = block.kind === "heading" ? { from: block.from, to: block.to, line: block.line, endLine: block.endLine } : extentOf(block);
+    const ext = blockExtent(block);
     if (ext.line < line0 || ext.endLine >= line1) continue;
     if (out.length && out[out.length - 1].line <= ext.line && ext.endLine <= out[out.length - 1].endLine) continue;
     out.push({ kind: block.kind, ...ext, text: text.slice(ext.from, ext.to) });
@@ -177,7 +166,7 @@ function enclosing(text, from, to = from, oid = "") {
   let found = null;
   for (const block of parsedOf(text, oid).blocks) {
     if (!BASIC.has(block.kind)) continue;
-    const ext = block.kind === "heading" ? { from: block.from, to: block.to, line: block.line, endLine: block.endLine } : extentOf(block);
+    const ext = blockExtent(block);
     if (ext.from <= offset && offset < Math.max(ext.to, ext.from + 1)) found = { kind: block.kind, ...ext };
   }
   return found;
@@ -223,17 +212,27 @@ function sameOriginal(s, passage) {
 }
 
 function startState({ base, kind, mode }) {
-  const text = String(base?.text ?? ""), from = Math.max(0, base?.from ?? 0), to = Math.min(text.length, base?.to ?? 0), quote = text.slice(from, to);
-  return { mode: mode === "structure" ? "structure" : "text", kind, from, to, state: "unchanged", ended: null, watch: null, widened: false, original: quote, last: { text: quote, version: base?.id ?? "" }, version: base?.id ?? "", trail: [] };
+  const text = String(base?.text ?? ""), from = Math.max(0, base?.from ?? 0), to = Math.min(text.length, base?.to ?? 0);
+  const quote = text.slice(from, to), id = base?.id ?? "";
+  return {
+    mode: mode === "structure" ? "structure" : "text", kind, from, to, state: "unchanged",
+    ended: null, watch: null, widened: false, original: quote, last: { text: quote, version: id }, version: id, trail: [],
+  };
 }
 
 function trackAnchor({ base, versions = [], kind = "paragraph", mode = "text", resume = null } = {}) {
   const s = resume ? { ...resume, trail: [...(resume.trail || [])] } : startState({ base, kind, mode });
   let text = resume && base?.text === null ? null : String(base?.text ?? ""), prevOid = typeof base?.blob === "string" ? base.blob : "";
+  let prevKey = text === null ? "" : textKey(text, base);
+  const advance = (t, oid, key, id) => { text = t; prevOid = oid; prevKey = key; s.version = id; };
   const note = (id, rule, extra = {}) => { s.trail.push({ version: id, rule, ...extra }); if (s.trail.length > 200) s.trail.splice(0, s.trail.length - 200); };
   const end = (id, rule, reason) => {
-    if (!s.ended) { s.last = { text: text === null ? (s.last?.text || "") : text.slice(s.from, s.to), version: s.version }; s.ended = { rule, version: id, reason }; s.state = "ended"; s.watch = null; note(id, rule, { reason }); }
-    else if (s.ended.rule === "E2" && (rule === "E1" || rule === "E3")) { s.ended = { rule, version: id, reason }; s.watch = null; note(id, rule, { reason }); }
+    if (!s.ended) {
+      s.last = { text: text === null ? (s.last?.text || "") : text.slice(s.from, s.to), version: s.version };
+      s.ended = { rule, version: id, reason }; s.state = "ended"; s.watch = null; note(id, rule, { reason });
+    } else if (s.ended.rule === "E2" && (rule === "E1" || rule === "E3")) {
+      s.ended = { rule, version: id, reason }; s.watch = null; note(id, rule, { reason });
+    }
   };
   const tryResume = (after, oid, id, rule) => {
     const at = exactlyOnce(after, s.last.text);
@@ -243,15 +242,14 @@ function trackAnchor({ base, versions = [], kind = "paragraph", mode = "text", r
     s.from = at; s.to = to; s.ended = null; s.watch = null; s.state = "followed"; note(id, rule);
     return true;
   };
-  let prevKey = text === null ? "" : textKey(text, base);
   for (const next of versions) {
     const id = next?.id ?? "", after = next?.text, nextOid = typeof next?.blob === "string" ? next.blob : "";
-    if (after === null || after === undefined) { end(id, "E3", "deleted"); text = null; prevOid = ""; prevKey = ""; s.version = id; continue; }
+    if (after === null || after === undefined) { end(id, "E3", "deleted"); advance(null, "", "", id); continue; }
     const nextKey = nextOid ? "" : textKey(after, next);
-    if (text === null) { text = after; prevOid = nextOid; prevKey = nextKey; s.version = id; tryResume(after, nextOid, id, "R3"); continue; }
-    if (s.ended && s.ended.rule !== "E2") { tryResume(after, nextOid, id, "R1"); text = after; prevOid = nextOid; prevKey = nextKey; s.version = id; continue; }
+    if (text === null) { advance(after, nextOid, nextKey, id); tryResume(after, nextOid, id, "R3"); continue; }
+    if (s.ended && s.ended.rule !== "E2") { tryResume(after, nextOid, id, "R1"); advance(after, nextOid, nextKey, id); continue; }
     const step = stepDiff(text, after, prevOid, nextOid, prevKey, nextKey);
-    if (!step.regions.length) { text = after; prevOid = nextOid; prevKey = nextKey; s.version = id; continue; }
+    if (!step.regions.length) { advance(after, nextOid, nextKey, id); continue; }
     const { hunks, regions, startsA } = step, structure = s.mode === "structure", span = s.ended?.rule === "E2" ? s.watch : { from: s.from, to: s.to };
     let nextFrom, nextTo, rule, gone = false, reason = "removed";
     if (structure) {
@@ -289,26 +287,32 @@ function trackAnchor({ base, versions = [], kind = "paragraph", mode = "text", r
       else if (swap?.end) reason = swap.end;
       if (!gone) { s.mode = "structure"; s.kind = block.kind; s.widened = true; rule = "C7"; note(id, "C7", { selection: text.slice(span.from, span.to).slice(0, 200) }); }
     }
-    if (gone) { end(id, "E1", reason); text = after; prevOid = nextOid; prevKey = nextKey; s.version = id; continue; }
+    if (gone) { end(id, "E1", reason); advance(after, nextOid, nextKey, id); continue; }
     if (s.mode === "structure") {
       const block = blockFor(after, nextFrom, nextTo, s.kind, s.widened, nextOid);
       if (block) {
-        const ext = s.widened && block.kind === "heading" ? { from: block.from, to: block.to } : extentOf(block);
+        const ext = blockExtent(block, s.widened);
         if (block.kind !== s.kind) { note(id, "C6"); s.kind = block.kind; }
         if (ext.to - ext.from !== nextTo - nextFrom && rule !== "C4" && rule !== "C7") rule = rule === "C1" ? "C3" : rule;
         nextFrom = ext.from; nextTo = ext.to;
         if (s.ended?.rule === "E2") { s.ended = null; s.state = "followed"; note(id, "R2"); }
       } else if (STRICT_KINDS.has(s.kind)) {
-        end(id, "E2", "broken"); s.watch = { from: nextFrom, to: nextTo }; text = after; prevOid = nextOid; prevKey = nextKey; s.version = id; continue;
+        end(id, "E2", "broken"); s.watch = { from: nextFrom, to: nextTo }; advance(after, nextOid, nextKey, id); continue;
       }
     }
     if (rule !== "C1" && rule !== "C7") note(id, rule);
-    s.from = nextFrom; s.to = nextTo; s.watch = null; text = after; prevOid = nextOid; prevKey = nextKey; s.version = id;
+    s.from = nextFrom; s.to = nextTo; s.watch = null; advance(after, nextOid, nextKey, id);
   }
   const passage = text === null ? "" : text.slice(s.from, s.to), checkpoint = { ...s, trail: s.trail.slice(-200) };
-  if (s.ended) return { state: "ended", rule: s.ended.rule, reason: s.ended.reason, endedAt: s.ended.version, from: null, to: null, kind: s.kind, widened: s.widened, last: s.last, changed: true, trail: s.trail, version: s.version, checkpoint };
-  const unchanged = sameOriginal(s, passage), state = unchanged ? "unchanged" : "followed";
-  return { state, rule: s.trail.length ? s.trail[s.trail.length - 1].rule : "C1", reason: "", endedAt: null, from: s.from, to: s.to, kind: s.kind, widened: s.widened, last: { text: passage, version: s.version }, changed: !unchanged, trail: s.trail, version: s.version, checkpoint: { ...checkpoint, state, last: { text: passage, version: s.version } } };
+  if (s.ended) return {
+    state: "ended", rule: s.ended.rule, reason: s.ended.reason, endedAt: s.ended.version, from: null, to: null,
+    kind: s.kind, widened: s.widened, last: s.last, changed: true, trail: s.trail, version: s.version, checkpoint,
+  };
+  const unchanged = sameOriginal(s, passage), state = unchanged ? "unchanged" : "followed", last = { text: passage, version: s.version };
+  return {
+    state, rule: s.trail.length ? s.trail[s.trail.length - 1].rule : "C1", reason: "", endedAt: null, from: s.from, to: s.to,
+    kind: s.kind, widened: s.widened, last, changed: !unchanged, trail: s.trail, version: s.version, checkpoint: { ...checkpoint, state, last },
+  };
 }
 
 function clearTrackCaches() { structCache.clear(); stepCache.clear(); }

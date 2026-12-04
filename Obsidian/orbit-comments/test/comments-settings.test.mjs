@@ -10,7 +10,7 @@ function storage(initial = {}) {
 }
 
 test("Each account keeps its own choice of showing resolved threads, and the installed build's choice is its first default", () => {
-  const settings = loadLocal(path.join(srcDir, "settings.js"), host);
+  const settings = loadLocal(path.join(srcDir, "plugin.js"), host);
   const { app, stored } = storage({ "orbit-comments-show-resolved": true });
   assert.equal(settings.deviceSettings(app, null, "alice").showResolved, true);
   settings.saveDeviceSettings(app, { showResolved: false }, "alice");
@@ -37,7 +37,9 @@ test("Under team settings the shared controls are read-only and this device's ow
     }
   }
   const obsidian = { ...host, Setting, PluginSettingTab: class {} };
-  const { displaySettings } = loadLocal(path.join(srcDir, "settings-tab.js"), obsidian);
+  const i18n = loadLocal(path.join(srcDir, "../../orbit-core/runtime/i18n.js"), host);
+  i18n.configureI18n({ language: () => "en" });
+  const { displaySettings } = loadLocal(path.join(srcDir, "plugin.js"), obsidian, { overrides: { "../../orbit-core/runtime/i18n": i18n } });
   const doc = documentFixture(), containerEl = doc.createElement("div");
   containerEl.createEl = (tag, { cls, text }) => { const el = doc.createElement(tag); el.className = cls; el.textContent = text; containerEl.appendChild(el); return el; };
   const plugin = {
