@@ -92,9 +92,10 @@ function commentRef(row) {
 function glueTail(meta, group = [...meta.children].find(child => child.classList.contains("orbit-ui-agent-tags"))) {
   const last = group?.lastElementChild;
   if (!last) return;
-  const after = [];
-  for (let next = group.nextElementSibling; next; next = next.nextElementSibling) if (!next.hidden) after.push(next);
-  if (!after.length || after.length > 3) return;
+  let time = group.nextElementSibling;
+  while (time && time.hidden) time = time.nextElementSibling;
+  if (!time?.classList.contains("orbit-notify-time")) return;
+  const after = [time];
   const glue = meta.ownerDocument.createElement("span");
   glue.className = "orbit-notify-glue";
   group.appendChild(glue);
@@ -757,7 +758,10 @@ class ReminderView extends ItemView {
     const meta = node(main, "div", undefined, "orbit-ui-meta orbit-notify-meta"); main.insertBefore(meta, error);
     if (!agentTags().renderAgentTags(meta, { agent: comment.agent, authors: comment.authors, members: data.roster })) node(meta, "strong", displayName(comment.author, data.roster), "orbit-notify-actor");
     this.time(meta, Date.parse(comment.createdAt || "") || row.at);
+    if (ids.length > 1) node(meta, "span", t("+{count} more", { count: ids.length - 1 }), "orbit-notify-more");
     glueTail(meta);
+    const people = [...new Map(thread.comments.filter(item => !item.deleted).map(item => identities().identityOfAuthors(item.authors, item.agent || null, item.author)).filter(Boolean).map(identity => [identities().identityId(identity), identity])).values()];
+    if (people.length > 1) { const line = node(main, "div", undefined, "orbit-ui-meta orbit-notify-participants"); main.insertBefore(line, error); agentTags().renderParticipants(line, people, { actor, members: data.roster }); }
     const text = node(main, "p", plainText(comment.body, 600), "orbit-notify-comment-text"); main.insertBefore(text, error);
     const passage = anchor.quote || anchor.original || "";
     if (passage) { const quote = node(main, "blockquote", plainText(passage, 300), "orbit-notify-excerpt orbit-notify-comment-quote"); main.insertBefore(quote, error); }
@@ -810,12 +814,13 @@ class ReminderView extends ItemView {
     if (thread) {
       const comment = thread.comments.find(item => item.id === commentRef(row).commentId), anchor = thread.anchor || {};
       return JSON.stringify(["c", language(), data.dayStamp, row.id, Boolean(row.read), (rows || []).map(item => item.id), thread.path, thread.state || "", comment.body, comment.author, comment.authors, comment.agent, comment.createdAt,
-        anchor.quote || anchor.original || "", anchor.headings || [], anchor.startLine ?? null, displayName(comment.author, data.roster), thread.document?.state || "", thread.document?.path || ""]);
+        anchor.quote || anchor.original || "", anchor.headings || [], anchor.startLine ?? null, displayName(comment.author, data.roster), thread.document?.state || "", thread.document?.path || "",
+        thread.comments.map(item => [item.author, item.authors, item.agent, Boolean(item.deleted)])]);
     }
     const sender = reminder ? displayName(reminder.sender || facts.sender, data.roster, reminder.agent === true) : displayName(row.sender, data.roster, row.agent === true && row.kind !== "agent");
     const head = reminder ? "" : rows ? plugin.headRow(row)?.id || "" : row.id;
     const noticeRecord = row.kind === "agent" ? plugin.noticeOfAgentRow(data.actor, row) : row.kind === "message" ? plugin.noticeOf(row)?.record || null : null;
-    const notice = noticeRecord ? [noticeRecord.id, plugin.noticeRecipientsOf(noticeRecord).map(identity => identities().identityKey(identity))] : "";
+    const notice = noticeRecord ? [noticeRecord.id, plugin.noticeRecipientsOf(noticeRecord).map(identity => identities().identityKey(identity)), plugin.noticeSendersOf(noticeRecord).map(identity => identities().identityKey(identity))] : "";
     return JSON.stringify(["a", language(), data.dayStamp, fields, (rows || []).map(item => item.id), reminder || null, facts, sender, head, notice]);
   }
   todoSignature(row, data, facts) {
@@ -1062,7 +1067,8 @@ class ReminderView extends ItemView {
     const report = row.kind === "agent" ? plugin.noticeOfAgentRow(actor, row) : null;
     let people = null;
     if (report) {
-      people = agentTags().renderAgentTags(meta, { agent: report.agent, authors: report.authors, members: data.roster });
+      const senders = plugin.noticeSendersOf(report);
+      people = senders.length > 1 ? agentTags().renderSenders(meta, senders, { actor, members: data.roster }) : agentTags().renderAgentTags(meta, { agent: report.agent, authors: report.authors, members: data.roster });
       people = agentTags().renderRecipients(meta, plugin.noticeRecipientsOf(report), { actor, members: data.roster }) || people;
     }
     if (row.kind !== "notice") {
@@ -1129,7 +1135,8 @@ class ReminderView extends ItemView {
     controls().chip(top, { text: t(everyone ? "Announcement" : "Message"), tone: everyone ? "accent" : "blue" }).classList.add("orbit-notify-kind");
     const title = node(top, "span", notice ? notice.title || plainTitle(notice.body, 120) : t("Notice"), "orbit-notify-card-title"); this.label(item, title);
     const meta = node(main, "div", undefined, "orbit-ui-meta orbit-notify-meta"); main.insertBefore(meta, error);
-    let people = notice ? agentTags().renderAgentTags(meta, { agent: notice.agent, authors: notice.authors, members: data.roster }) : null;
+    const senders = notice ? plugin.noticeSendersOf(notice) : [];
+    let people = senders.length > 1 ? agentTags().renderSenders(meta, senders, { actor, members: data.roster }) : notice ? agentTags().renderAgentTags(meta, { agent: notice.agent, authors: notice.authors, members: data.roster }) : null;
     if (!people) node(meta, "strong", displayName(row.sender, data.roster), "orbit-notify-actor");
     if (notice) people = agentTags().renderRecipients(meta, plugin.noticeRecipientsOf(notice), { actor, members: data.roster }) || people;
     else node(meta, "span", everyone ? t("To everyone") : t("To you"), "orbit-notify-phrase");

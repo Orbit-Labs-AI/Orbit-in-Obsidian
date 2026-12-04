@@ -70,7 +70,8 @@ function boardHost({ list, actor = "bob" }) {
 function addressed(id, at, to, extra = {}) {
   const recipients = ids.parseIdentities(to);
   const notice = notices.createNotice({ id, at, by: extra.by || "dave", agent: extra.agent === undefined ? { harness: "Codex", model: "GPT-6" } : extra.agent, to: notices.loginsOf(recipients), body: `Body of ${id}` });
-  const addresses = notices.needsAddresses(recipients) ? notices.createAddresses({ id, at, by: notice.by, to: recipients }).valid : null;
+  const from = [notices.noticeSender(notice), ...(extra.with ? ids.parseIdentities(extra.with) : [])];
+  const addresses = notices.needsAddresses(recipients, from) ? notices.createAddresses({ id, at, by: notice.by, from, to: recipients }).valid : null;
   return { path: `Collaboration/records/notices/2026-12/${id}.json`, record: notice, ...(addresses ? { addresses } : {}) };
 }
 
@@ -107,4 +108,19 @@ test("an agent identity reads and acknowledges its notices for itself: its membe
   const one = await host.getRequest({ operation: "notify.get", agent: opus, id: list[0].record.id });
   assert.equal(one.body, `Body of ${list[0].record.id}`);
   await assert.rejects(host.getRequest({ operation: "notify.get", agent: fable, id: list[1].record.id + "x" }), error => error.code === "NOT_FOUND" || error.code === "INVALID_ARGUMENT");
+});
+
+test("a notice with several senders counts as sent for every one of them, and its item lists them, the poster first", async () => {
+  const now = Date.now(), at = offset => new Date(now - offset).toISOString();
+  const list = [addressed("4b8f1e2a-3c4d-4e5f-8a6b-7c8d9e0f1a2b", at(1000), ["alice"], { by: "dave", with: ["bob", "bob@Claude Code@Opus 5.5"] })];
+  const { host } = boardHost({ list });
+  const asBob = await host.boardRequest({ operation: "notify.board", scope: "sent" });
+  assert.deepEqual(asBob.items.map(entry => entry.id), [list[0].record.id], "bob, a co-sender, finds it under sent");
+  assert.deepEqual(asBob.items[0].senders.map(entry => entry.key), ["dave@Codex@GPT-6", "bob", "bob@Claude Code@Opus 5.5"]);
+  assert.equal(asBob.items[0].from.key, "dave@Codex@GPT-6");
+  assert.equal(asBob.items[0].read, true, "a sender never has it unread");
+  const asOpus = await host.boardRequest({ operation: "notify.board", agent: { harness: "Claude Code", model: "Opus 5.5" }, scope: "sent" });
+  assert.equal(asOpus.items.length, 1, "bob's Claude Code/Opus 5.5 is a sender too");
+  const asFable = await host.boardRequest({ operation: "notify.board", agent: { harness: "Claude Code", model: "Fable 5.2" }, scope: "sent" });
+  assert.equal(asFable.items.length, 0, "another agent of bob is not");
 });

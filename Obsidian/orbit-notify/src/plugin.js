@@ -304,7 +304,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       notices: () => this.noticeBoard(),
       openActivity: id => this.openActivity(this.provider()?.getActor?.(), id, this.provider()),
       openItem: id => this.openTarget(this.provider()?.getActor?.(), id, this.provider()),
-      postNotice: input => this.postNotice({ to: input?.to, title: input?.title, body: input?.body, paths: input?.paths, days: input?.days }),
+      postNotice: input => this.postNotice({ to: input?.to, with: input?.with, title: input?.title, body: input?.body, paths: input?.paths, days: input?.days }),
+      identities: () => this.knownIdentities(),
       withdrawNotice: id => this.withdrawNotice(id),
       testBanner: () => this.sendTest(),
       provide: (id, provider) => this.provided.provide(id, provider), withdraw: id => this.provided.withdraw(id) });
@@ -1533,9 +1534,10 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     }
     const key = input.key || (review ? `c-${digest(JSON.stringify([paths, decisions, tasks, summary])).slice(0, 32)}` : undefined);
     const body = typeof input.body === "string" && input.body.trim() ? input.body : summary;
-    const posted = await this.postNotice({ to, title: input.title, body, paths, tasks, decisions, key, days: input.days, agent: input.agent ?? null, byAgent: true });
+    if (review && input.with !== undefined) throw requestErrors().requestRefusal("notify.review names no co-senders; use notify.notice.", "INVALID_ARGUMENT");
+    const posted = await this.postNotice({ to, with: input.with, title: input.title, body, paths, tasks, decisions, key, days: input.days, agent: input.agent ?? null, byAgent: true });
     const local = this.noticeRowOf(actor, posted.path, posted.notice, posted.recipients || undefined);
-    const addressed = posted.recipients ? { recipients: posted.recipients.map(identity => identitiesModule().identityKey(identity)) } : {};
+    const addressed = posted.recipients ? { recipients: posted.recipients.map(identity => identitiesModule().identityKey(identity)), ...(posted.senders?.length > 1 ? { senders: posted.senders.map(identity => identitiesModule().identityKey(identity)) } : {}) } : {};
     if (!local) return { notice: posted.notice.id, status: posted.duplicate ? "duplicate" : "posted", ...addressed };
     const ingested = await this.delivery.ingest(actor, { rows: [local] }, api);
     if (ingested.status === "unavailable") throw requestErrors().requestRefusal("Identity changed while recording the notice.", "CONFLICT");
@@ -1574,10 +1576,10 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     releaseKitStyles(this);
   }
 };
-for (const name of ["invalidateNotices", "notices", "readNotices", "noticeRecipientsOf", "noticeOf", "noticeRowOf", "noticeOfAgentRow", "noticeRows", "noticeShown", "ingestNotices", "pruneNotices", "postNotice", "ensureFolders", "withdrawNotice", "noticeBoard", "noticeItemOf"]) {
+for (const name of ["invalidateNotices", "notices", "readNotices", "noticeRecipientsOf", "noticeSendersOf", "noticeOf", "noticeRowOf", "noticeOfAgentRow", "noticeRows", "noticeShown", "ingestNotices", "pruneNotices", "postNotice", "ensureFolders", "withdrawNotice", "noticeBoard", "noticeItemOf"]) {
   Object.defineProperty(module.exports.prototype, name, { configurable: true, writable: true, value(...args) { return noticesModule().Notices.prototype[name].apply(this, args); } });
 }
-for (const name of ["requestIdentity", "identityHash", "agentReadKey", "rememberIdentity", "boardContext", "boardEntries", "boardRequest", "getRequest", "threadOut", "ackRequest", "identitiesRequest"]) {
+for (const name of ["requestIdentity", "identityHash", "agentReadKey", "rememberIdentity", "boardContext", "boardEntries", "boardRequest", "getRequest", "threadOut", "ackRequest", "knownIdentities", "identitiesRequest"]) {
   Object.defineProperty(module.exports.prototype, name, { configurable: true, writable: true, value(...args) { return agentBoardModule().AgentBoard.prototype[name].apply(this, args); } });
 }
 for (const part of [Lists, Navigation, Releases, Bulletin, Stats]) {

@@ -28,10 +28,10 @@ body .orbit-ui-chip-icon { display: inline-flex; flex: none; }
 body .orbit-ui-chip .orbit-ui-chip-icon > svg { width: var(--orbit-ui-icon-xs); height: var(--orbit-ui-icon-xs); }
 body .orbit-ui-chip-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 body .orbit-ui-agent-tags { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--orbit-ui-space-2); min-width: 0; max-width: 100%; vertical-align: middle; }
-body .orbit-ui-recipients { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--orbit-ui-space-2); min-width: 0; max-width: 100%; vertical-align: middle; }
+body :is(.orbit-ui-recipients, .orbit-ui-senders, .orbit-ui-participants) { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--orbit-ui-space-2); min-width: 0; max-width: 100%; vertical-align: middle; }
 body .orbit-ui-recipients-arrow { flex: none; color: var(--text-faint); }
 body .orbit-ui-recipients-more { flex: none; color: var(--text-faint); white-space: nowrap; }
-body :where(.orbit-ui-agent-tags, .orbit-ui-recipients) .orbit-ui-chip { min-width: 0; max-width: 100%; }
+body :where(.orbit-ui-agent-tags, .orbit-ui-recipients, .orbit-ui-senders, .orbit-ui-participants) .orbit-ui-chip { flex-shrink: 1; }
 @supports (color: oklch(from red l c h)) {
   body .orbit-ui-chip { --orbit-ui-chip-ink: oklch(from rgb(var(--orbit-ui-tone)) min(l, .47) c h); }
   body.theme-dark .orbit-ui-chip { --orbit-ui-chip-ink: oklch(from rgb(var(--orbit-ui-tone)) max(l, .78) c h); }
@@ -248,4 +248,4 @@ body .orbit-ui-choice-extra:empty { display: none; }
 body :is(.orbit-ui-chip, .orbit-ui-dot, .orbit-ui-kind, .orbit-ui-menu-button-icon, .orbit-ui-menu, .orbit-ui-menu-list, .orbit-ui-menu-option, .orbit-ui-menu-option-icon,
   .orbit-ui-menu-option-check, .orbit-ui-banner, .orbit-ui-banner-icon, .orbit-ui-banner-body, .orbit-ui-banner-actions, .orbit-ui-error-state, .orbit-ui-error-state-icon,
   .orbit-ui-error-state-details, .orbit-ui-new-items-icon, .orbit-ui-person-chip, .orbit-ui-person-chip-avatar, .orbit-ui-mark, .orbit-ui-mark-icon, .orbit-ui-action-bar,
-  .orbit-ui-choices, .orbit-ui-choice-copy, .orbit-ui-choice-extra, .orbit-ui-chip-icon, .orbit-ui-agent-tags, .orbit-ui-recipients, button.orbit-ui-new-items, button.orbit-ui-choice, button.orbit-ui-mark, summary.orbit-ui-error-state-summary)[hidden] { display: none; }
+  .orbit-ui-choices, .orbit-ui-choice-copy, .orbit-ui-choice-extra, .orbit-ui-chip-icon, .orbit-ui-agent-tags, .orbit-ui-recipients, .orbit-ui-senders, .orbit-ui-participants, button.orbit-ui-new-items, button.orbit-ui-choice, button.orbit-ui-mark, summary.orbit-ui-error-state-summary)[hidden] { display: none; }

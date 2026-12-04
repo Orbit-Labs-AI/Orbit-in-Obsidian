@@ -182,27 +182,11 @@ class NoticeModal extends BoardModal {
     this.mount("New notice", "narrow");
     element(this.hero, "p", "orbit-board-dialog-lead", "A notice reaches every member you choose in Orbit Notify, with a system banner, and stays on the message board for 30 days.");
     const snapshot = this.plugin.snapshot(), actor = snapshot.actor, model = noticeModel();
-    const members = (snapshot.members || []).filter(member => member.id && member.id !== actor);
     const form = element(this.contentEl, "form", "orbit-board-dialog-form");
     form.addEventListener("submit", event => { event.preventDefault(); this.primary?.click(); });
-    this.to = "everyone";
-    const toField = element(form, "div", "orbit-ui-field");
-    toField.dataset.field = "to";
-    element(toField, "span", "orbit-ui-field-label", "To");
-    kit.segmented(toField, { label: t("To"), value: "everyone", onChange: id => { this.to = id; this.chosenBox.hidden = id !== "members"; this.check(); },
-      options: [{ id: "everyone", label: t("Everyone") }, { id: "members", label: t("Chosen members") }] });
-    this.chosenBox = element(form, "fieldset", "orbit-board-check-list");
-    this.chosenBox.hidden = true;
-    element(this.chosenBox, "legend", "orbit-ui-field-label", "Members");
-    this.chosen = new Map();
-    for (const member of members) {
-      const row = element(this.chosenBox, "label", "orbit-board-check-row");
-      const box = input(row, "checkbox", false);
-      box.dataset.login = member.id;
-      box.addEventListener("change", () => this.check());
-      element(row, "span").textContent = member.values?.label ? `${member.values.label} (@${member.id})` : `@${member.id}`;
-      this.chosen.set(member.id, box);
-    }
+    let known = [];
+    try { known = typeof this.api.identities === "function" ? this.api.identities()?.agents || [] : []; } catch { known = []; }
+    this.addressing = require("./notice-addressing").renderNoticeAddressing(form, { actor, members: snapshot.members || [], agents: known, onChange: () => this.check() });
     this.title = kitField(form, "Title (optional)", wrap => input(wrap, "text", ""), { field: "title" });
     this.title.maxLength = model.NOTICE_TITLE_MAX;
     this.body = kitField(form, "Text", wrap => element(wrap, "textarea", "orbit-board-notice-body"), { field: "body", wide: true });
@@ -219,24 +203,22 @@ class NoticeModal extends BoardModal {
     this.body.focus();
   }
 
-  recipients() {
-    if (this.to === "everyone") return ["*"];
-    return [...this.chosen].filter(([, box]) => box.checked).map(([login]) => login);
-  }
+  recipients() { return this.addressing.recipients(); }
 
   check() {
     const length = this.body.value.trim().length, model = noticeModel();
     this.counter.textContent = t("{count}/{max} characters", { count: length, max: model.NOTICE_BODY_MAX });
     const ready = length > 0 && length <= model.NOTICE_BODY_MAX && this.recipients().length > 0;
     this.primary.disabled = !ready;
-    this.setStatus(this.status, this.to === "members" && !this.recipients().length ? "Choose at least one member." : "", "info");
+    this.setStatus(this.status, this.addressing.problem(), "info");
     return ready;
   }
 
   async send() {
     if (!this.check()) return;
     await this.attempt("Send", async () => {
-      await this.api.postNotice({ to: this.recipients(), title: this.title.value, body: this.body.value });
+      const senders = this.addressing.senders();
+      await this.api.postNotice({ to: this.recipients(), ...(senders.length ? { with: senders } : {}), title: this.title.value, body: this.body.value });
       this.close();
     }, this.primary);
   }

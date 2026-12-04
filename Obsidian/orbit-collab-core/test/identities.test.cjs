@@ -137,3 +137,24 @@ test("an address record that does not fit its notice is ignored, and the notice 
   }
   assert.equal(notices.validAddresses({ schema: 1, id: ID, at: AT, by: "bob", to: [{ login: "alice" }] }, "other.json"), null);
 });
+
+test("a notice may name several senders in its address record, the posting identity first, and 0.1.0-dev.18 still reads it as the poster's", () => {
+  const notice = notices.createNotice({ id: ID, at: AT, by: "bob", agent: { harness: "Codex", model: "GPT-6" }, to: ["alice"], body: "Shipped together" });
+  const from = ids.parseIdentities(["bob@Codex@GPT-6", "bob", "carol"]);
+  assert.equal(notices.needsAddresses(ids.parseIdentities(["alice"]), from), true, "co-senders alone need the address record");
+  assert.equal(notices.needsAddresses(ids.parseIdentities(["alice"]), from.slice(0, 1)), false);
+  const { record: stored, valid } = notices.createAddresses({ id: ID, at: AT, by: "bob", from, to: ids.parseIdentities(["alice"]) });
+  assert.deepEqual(stored.from, [{ login: "bob", agent: { harness: "Codex", model: "GPT-6" } }, { login: "bob" }, { login: "carol" }]);
+  assert.ok(notices.validNotice(JSON.parse(JSON.stringify(notice)), `${ID}.json`), "the notice itself is unchanged");
+  assert.deepEqual(notices.noticeSenders(notice, valid).map(ids.identityKey), ["bob@Codex@GPT-6", "bob", "carol"]);
+  assert.deepEqual(notices.noticeSenders(notice).map(ids.identityKey), ["bob@Codex@GPT-6"], "without the address record only the poster");
+  assert.equal(notices.sentByMember(notice, "carol", valid), true);
+  assert.equal(notices.sentByIdentity(notice, ids.parseIdentity("bob"), valid), true);
+  assert.equal(notices.sentByIdentity(notice, ids.parseIdentity("bob@Pi@Opus 5.5"), valid), false);
+  const reordered = notices.validAddresses({ ...stored, from: [{ login: "carol" }, { login: "bob", agent: { harness: "Codex", model: "GPT-6" } }] }, `${ID}.json`);
+  assert.deepEqual(notices.noticeSenders(notice, reordered).map(ids.identityKey), ["bob@Codex@GPT-6"], "a list that does not start with the poster is ignored");
+  for (const from of [[{ login: "bob", agent: { harness: "Codex", model: "GPT-6" } }], [{ login: "bob", agent: { harness: "Codex", model: "GPT-6" } }, { login: "*" }], [{ login: "bob", agent: { harness: "Codex", model: "GPT-6" } }, { login: "carol", agent: "*" }],
+    [{ login: "bob", agent: { harness: "Codex", model: "GPT-6" } }, { login: "carol" }, { login: "carol" }], Array.from({ length: 11 }, (_, index) => ({ login: `m${index}` }))]) {
+    assert.equal(notices.validAddresses({ ...stored, from }, `${ID}.json`), null, JSON.stringify(from));
+  }
+});
