@@ -36,6 +36,15 @@ function stateOf(thread) {
   return thread.anchor.status === "moved" ? "moved" : "open";
 }
 
+function displayMarkdown(plugin, thread, shown) {
+  const { quoteMarkdown } = require("../collab/excerpt"), anchor = thread.anchor || {};
+  try {
+    const snapshot = plugin?.sourceSnapshots?.get?.(thread.path);
+    if (snapshot && shown === anchor.quote && Number.isInteger(anchor.from) && Number.isInteger(anchor.to) && snapshot.text.slice(anchor.from, anchor.to) === shown) return quoteMarkdown(snapshot.text, anchor.from, anchor.to) || shown;
+    return quoteMarkdown(shown, 0, shown.length) || shown;
+  } catch { return shown; }
+}
+
 function placeOf(thread) {
   if (thread.anchor.mode === "document") return -1;
   if (Number.isInteger(thread.anchor.from)) return thread.anchor.from;
@@ -69,8 +78,8 @@ class CommentsSidebarView extends ItemView {
     chips.setAttribute("role", "group"); chips.setAttribute("aria-label", t("Show only"));
     this.flagButtons = new Map();
     for (const [id, label, icon] of [["mine", "Mine", "user"], ["agents", "Agents", "bot"], ["detached", "Detached", "unlink"]]) {
-      const button = kit.button(chips, { label: t(label), icon, variant: "quiet", size: "small", pressed: false, onClick: () => { if (this.flags.has(id)) this.flags.delete(id); else this.flags.add(id); button.setAttribute("aria-pressed", String(this.flags.has(id))); this.render(); } });
-      button.dataset.filter = id; this.flagButtons.set(id, button);
+      const button = kit.iconButton(chips, { icon, label: t(label), size: "small", pressed: false, onClick: () => { if (this.flags.has(id)) this.flags.delete(id); else this.flags.add(id); button.setAttribute("aria-pressed", String(this.flags.has(id))); this.render(); } });
+      button.title = t(label); button.dataset.filter = id; this.flagButtons.set(id, button);
     }
     const search = this.searchBox = kit.search(filters, { placeholder: t("Search comments"), onInput: value => { this.text = String(value || "").trim().toLowerCase(); this.render(); }, delay: 120 });
     (search.el || search).classList?.add("orbit-comments-sidebar-search");
@@ -116,6 +125,7 @@ class CommentsSidebarView extends ItemView {
     if (thaw) (this.thawed ||= new Set()).add(path);
     this.revision = revision; this.threads = threads.sort((a, b) => placeOf(a) - placeOf(b) || String(a.createdAt).localeCompare(String(b.createdAt)));
     this.render();
+    this.applyWanted();
   }
   showStatus(text) { this.status.textContent = text ? t(text) : ""; this.status.hidden = !text; }
   matches(thread, actor) {
@@ -186,6 +196,30 @@ class CommentsSidebarView extends ItemView {
     if (card && scroll) card.el.scrollIntoView?.({ block: "nearest" });
     return Boolean(card);
   }
+  revealThread(topicId, { commentId = "" } = {}) {
+    if (!topicId) return false;
+    this.wanted = { topicId, commentId };
+    this.applyWanted();
+    return true;
+  }
+  applyWanted() {
+    const wanted = this.wanted;
+    if (!wanted || !this.list) return;
+    const thread = this.threads.find(item => item.id === wanted.topicId);
+    if (!thread) return;
+    if (!this.shown.some(item => item.id === wanted.topicId)) {
+      this.flags.clear(); for (const button of this.flagButtons?.values() || []) button.setAttribute("aria-pressed", "false");
+      if (this.text) { this.text = ""; this.searchBox?.set?.(""); }
+      if (!this.matches(thread, this.plugin.provider()?.getActor?.() || "")) { this.state = "all"; this.stateControl?.set?.("all"); }
+      this.wanted = null; this.focusId = wanted.topicId; this.render(); this.wanted = wanted;
+    }
+    this.wanted = null;
+    this.focusThread(wanted.topicId);
+    const card = this.cards.get(wanted.topicId);
+    if (!card) return;
+    try { card.discussion?.open?.({ focus: false, scroll: false }); } catch {}
+    if (wanted.commentId) setTimeout(() => { if (card.el.isConnected) this.plugin.flashComment?.(card.thread, wanted.commentId, card.discussion); }, 120);
+  }
   markFocus() { for (const [id, card] of this.cards) { const on = id === this.focusId; card.el.classList.toggle("is-active", on); if (on) card.el.setAttribute("aria-current", "true"); else card.el.removeAttribute("aria-current"); } }
 }
 
@@ -240,7 +274,11 @@ class SidebarCard {
       const shown = thread.anchor.quote || thread.anchor.original;
       this.quote.hidden = !shown;
       this.quote.classList.toggle("is-original", !thread.anchor.quote && Boolean(thread.anchor.original));
-      if (shown) { this.preview ||= liveMarkdown(this.view.app, this.view, this.quote, thread.path); void this.preview.update(shown); }
+      if (shown) {
+        this.preview ||= liveMarkdown(this.view.app, this.view, this.quote, thread.path);
+        this.fold ||= require("./quote-fold").foldQuote(this.quote);
+        void Promise.resolve(this.preview.update(displayMarkdown(this.view.plugin, thread, shown))).then(() => this.fold?.refresh(), () => {});
+      }
       const who = root?.agent ? agentTags().agentTagsLabel(root.agent, root.authors) : discussion().labelOf(members, root?.author || "");
       this.el.setAttribute("aria-label", [t(STATE_LABELS[state]), who, meta.textContent, shown ? shown.slice(0, 120) : ""].filter(Boolean).join(", "));
     }
@@ -248,6 +286,7 @@ class SidebarCard {
   }
   dispose() {
     try { if (typeof this.discussion === "function") this.discussion(); else this.discussion?.dispose?.(); } catch {}
+    this.fold?.dispose(); this.fold = null;
     this.discussion = null; this.preview = null; this.el.remove();
   }
 }

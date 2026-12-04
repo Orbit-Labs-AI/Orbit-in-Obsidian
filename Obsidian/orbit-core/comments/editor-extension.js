@@ -375,6 +375,7 @@ function createCommentsExtension(plugin) {
     }
     update(update) {
       if (this.embedded) return;
+      plugin.structureMode?.editorUpdate?.(this.view, update);
       let refreshed = false, hovered = false;
       for (const tr of update.transactions) for (const effect of tr.effects) {
         if (effect.is(refresh)) refreshed = true;

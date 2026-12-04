@@ -84,7 +84,7 @@ export default {
     ctx.check('ArrowLeft walks to the parent structure', parent.status !== start.status && /章节|列表/.test(parent.status), parent);
     let found = null;
     for (let step = 0; step < 6 && !found; step++) { await press(maint, 'ArrowDown'); await sleep(120); const state = await maint.eval(modeState); if (/代码块/.test(state.status)) found = state; }
-    ctx.check('ArrowDown walks sibling by sibling to the code block', Boolean(found), found);
+    ctx.check('ArrowDown walks structure by structure to the code block', Boolean(found), found);
     await press(maint, 'ArrowDown', 8); await sleep(120);
     const extended = await maint.eval(modeState);
     ctx.check('Shift with an arrow takes the neighbouring structure too', /2/.test(extended.tag), extended);
@@ -96,7 +96,8 @@ export default {
     await maint.eval(() => { document.body.classList.replace('theme-dark', 'theme-light'); return true; });
     await press(maint, 'Enter'); await sleep(900);
     const composer = await maint.eval(() => { const editor = document.querySelector('.orbit-comments-note.is-draft .cm-content, .orbit-comments-popover .cm-content'); editor?.focus?.(); return Boolean(editor); });
-    ctx.check('Enter leaves the mode and opens a composer for the chosen structure', composer && !(await maint.eval(modeState)).active, { composer });
+    const composing = await maint.eval(modeState);
+    ctx.check('Enter opens a composer for the chosen structure and the frame stays until the comment is sent or cancelled', composer && composing.active && composing.shown, { composer, composing });
     await maint.type('请固定依赖版本。'); await sleep(200);
     await press(maint, 'Tab'); await sleep(150);
     const tabbed = await maint.eval(() => { const editor = document.querySelector('.orbit-comments-note.is-draft .cm-content, .orbit-comments-popover .cm-content'); const active = document.activeElement; return { left: Boolean(editor) && !editor.contains(active), onControl: active?.tagName || '', text: editor?.textContent || '' }; });
@@ -104,6 +105,8 @@ export default {
     await clickElement(maint, '.orbit-comments-note.is-draft [data-action="send"], .orbit-comments-popover [data-action="send"]');
     const posted = await pollUntil(async () => { const result = await request(maint, { operation: 'comment.threads', path: NOTE }); return result.ok && result.value.threads.find(thread => thread.comments[0].body === '请固定依赖版本。') || null; }, { tries: 10, waitMs: 700 });
     ctx.check('the comment is anchored to the code block as a structure', Boolean(posted) && posted.anchor.mode === 'structure' && posted.anchor.block === 'code' && posted.anchor.quote.includes('npm install'), posted ? posted.anchor : 'not posted');
+    const ended = await pollUntil(async () => !(await maint.eval(modeState)).active || null, { tries: 10, waitMs: 300 });
+    ctx.check('sending the comment ends the structure selection', Boolean(ended), await maint.eval(modeState));
     const boxed = await pollUntil(async () => { const lines = await maint.eval(() => document.querySelectorAll('.orbit-comment-structure-line').length); return lines >= 4 ? lines : null; }, { tries: 8, waitMs: 500 });
     ctx.check('the editor draws the commented structure as an outlined box, line by line', Boolean(boxed), { lines: boxed });
     await runCommand(maint, 'orbit-comments:comment-structure'); await sleep(200);
