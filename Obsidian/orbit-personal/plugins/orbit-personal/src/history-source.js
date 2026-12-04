@@ -5,6 +5,8 @@ const kit = require("../../../../orbit-core/ui/ui-kit");
 const { t } = require("../../../../orbit-core/runtime/i18n");
 const { timeOf } = require("../../../../orbit-core/collab/changes");
 const { normalize } = require("../../../../orbit-core/collab/excerpt");
+const { blobId } = require("../../../../orbit-core/collab/comment-origin");
+const { digest } = require("../../../../orbit-core/markdown/markdown");
 const { GitSource, GIT, WORKING } = require("./history-git");
 const { SyncSource, SYNC } = require("./history-sync");
 const { RecoverySource, RECOVERY } = require("./history-recovery");
@@ -175,4 +177,55 @@ function historyCapability({ threads = null, reveal = null } = {}) {
   });
 }
 
-module.exports = { historyCapability, HistorySession, sourceLanes, validChange, reasonsOf, notesOf, renderEmpty, SOURCES };
+const FOLLOW_LIMIT = 400, FOLLOW_VERSIONS = 120, NEAREST_AFTER = 5;
+
+function snapshotsOf(changes) {
+  const ordered = (Array.isArray(changes) ? changes : []).filter(validChange).sort((a, b) => timeOf(a.at) - timeOf(b.at));
+  const out = [], seen = new Set();
+  const add = (id, path, at) => { if (!id || id.startsWith(`${WORKING}:`) || seen.has(id)) return; seen.add(id); out.push({ id, path, at }); };
+  const first = ordered[0];
+  if (first) add(first.base, typeof first.oldPath === "string" && first.oldPath ? first.oldPath : first.path, timeOf(first.at) - 1);
+  for (const change of ordered) add(change.head, change.path, timeOf(change.at));
+  return out;
+}
+
+function baseIndex(texts, snapshots, { blob, hash, at, quote }) {
+  let index = blob ? texts.findIndex(text => text !== null && blobId(text) === blob) : -1;
+  if (index === -1 && hash) index = texts.findIndex(text => text !== null && digest(text) === hash);
+  if (index !== -1 || !Number.isFinite(at) || !quote) return { index, nearest: false };
+  let before = -1;
+  for (let at2 = snapshots.length - 1; at2 >= 0; at2--) if (texts[at2] !== null && snapshots[at2].at <= at) { before = at2; break; }
+  for (let near = Math.max(0, before); near <= before + NEAREST_AFTER && near < texts.length; near++) {
+    const text = texts[near], first = typeof text === "string" ? text.indexOf(quote) : -1;
+    if (first !== -1 && text.indexOf(quote, first + 1) === -1) return { index: near, nearest: true };
+  }
+  return { index: -1, nearest: false };
+}
+
+function historyVersionSource(app, { open = () => new HistorySession(app) } = {}) {
+  return Object.freeze({
+    kind: "personal",
+    async versions(path, { blob = "", hash = "", at = null, quote = "" } = {}) {
+      if (typeof path !== "string" || !path || (!blob && !hash)) return null;
+      const session = open();
+      try {
+        const snapshots = snapshotsOf((await session.history(path, { limit: FOLLOW_LIMIT }))?.changes);
+        if (!snapshots.length) return null;
+        const found = await session.versionTexts(snapshots.map(item => ({ key: item.id, id: item.id, path: item.path })));
+        const texts = snapshots.map(item => { const entry = found.get(item.id); return typeof entry?.text === "string" ? entry.text : null; });
+        const { index, nearest } = baseIndex(texts, snapshots, { blob, hash, at, quote });
+        if (index === -1) return null;
+        const versions = [];
+        for (let next = index + 1; next < snapshots.length; next++) {
+          const text = texts[next];
+          if (text === null || text === (versions.length ? versions[versions.length - 1].text : texts[index])) continue;
+          versions.push({ id: snapshots[next].id, at: snapshots[next].at, text });
+        }
+        if (versions.length > FOLLOW_VERSIONS) return null;
+        return { base: { id: snapshots[index].id, at: snapshots[index].at, text: texts[index], nearest }, versions };
+      } finally { session.dispose(); }
+    },
+  });
+}
+
+module.exports = { historyCapability, HistorySession, historyVersionSource, snapshotsOf, sourceLanes, validChange, reasonsOf, notesOf, renderEmpty, SOURCES };

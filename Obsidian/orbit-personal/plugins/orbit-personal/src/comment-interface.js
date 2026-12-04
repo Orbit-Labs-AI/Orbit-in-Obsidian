@@ -243,7 +243,7 @@ function personalAdapter(plugin) {
     hidden: path => !commentable(path),
     loadSettings: () => ({ ...(plugin.settings?.comments || {}) }),
     saveSettings: values => plugin.updateSettings({ comments: values }),
-    openHistory: path => plugin.openHistory(path),
+    openHistory: (path, options) => plugin.openHistory(path, options),
     settingsTab: () => null,
   });
 }

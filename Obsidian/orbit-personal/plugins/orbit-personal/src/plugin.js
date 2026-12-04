@@ -16,7 +16,8 @@ const { messageOf } = require("./ui");
 const { PersonalSettingsTab } = require("./settings-tab");
 const { releaseKitStyles } = require("../../../../orbit-core/ui/kit-styles");
 const changes = require("../../../../orbit-core/collab/changes");
-const { historyCapability } = require("./history-source");
+const { historyCapability, historyVersionSource } = require("./history-source");
+const { registerHistorySource } = require("../../../../orbit-core/collab/history-source");
 const { CommentService } = require("./comment-service");
 const { GuideService, GUIDE_VALUES } = require("./guide");
 const { CommentInterface, PersonalComments, personalAdapter } = require("./comment-interface");
@@ -120,6 +121,7 @@ class OrbitPersonalPlugin extends Plugin {
       },
     });
     changes.registerChangesView(this);
+    this.register(registerHistorySource(this.app, historyVersionSource(this.app)));
 
     this.createStatus();
     if (this.localValue(textWidth.STORAGE_KEY) === null) {
@@ -441,8 +443,8 @@ class OrbitPersonalPlugin extends Plugin {
     this.addCommand({ id: "text-width-narrower", name: t("Make text narrower"), callback: () => this.textWidth?.step(-textWidth.STEP) });
     this.addCommand({ id: "text-width-reset", name: t("Reset text width"), callback: () => this.textWidth?.reset() });
   }
-  async openHistory(path) {
-    try { await changes.openChanges(this.app, path); }
+  async openHistory(path, options = {}) {
+    try { await changes.openChanges(this.app, path, options); }
     catch (error) { new Notice(messageOf(error)); }
   }
 

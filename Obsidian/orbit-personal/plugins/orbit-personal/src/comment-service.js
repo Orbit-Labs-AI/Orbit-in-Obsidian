@@ -10,6 +10,7 @@ const { inStore } = require("../../../core/store-layout");
 const { revealInNote } = require("../../../core/reveal");
 const { newId } = require("../../../core/constants");
 const { CommentStore, PERSON, coded } = require("./comment-store");
+const { createAnchorFollower } = require("../../../../orbit-core/collab/anchor-follow");
 
 const OPERATIONS = Object.freeze({
   "comment.threads": ["path", "state", "writer", "since", "limit", "cursor", "author"],
@@ -80,13 +81,25 @@ class CommentService {
     const location = range ? resolveRange(range, raw, legacy, { key: root.values.anchor.path }) : legacy;
     return { location, mode: range?.mode === "structure" ? "structure" : "text" };
   }
+  async followed(root, path, raw, location) {
+    if (raw === null || root.values.anchor.kind === "document" || (location.status === "attached" && location.exact)) return location;
+    let follow = null;
+    try { follow = await (this.follower ||= createAnchorFollower(this.app)).follow(root, { path, raw, hash: versionOf(raw).hash }); } catch { return location; }
+    if (!follow) return location;
+    const { from, to, ...summary } = follow;
+    if (follow.state === "not-followed") return { ...location, follow: summary };
+    if (follow.state === "ended") return { status: "detached", follow: summary, ...(location.fallback ? { fallback: location.fallback } : {}) };
+    const text = normalized(raw);
+    return { status: "attached", from, to, line: lineAt(text, from), exact: follow.state === "unchanged" && location.exact === true, quote: text.slice(from, to), strong: true, follow: summary };
+  }
   async models(roots) {
     const byPath = new Map(), out = [];
     for (const root of roots) { const path = this.pathOf(root); if (!byPath.has(path)) byPath.set(path, []); byPath.get(path).push(root); }
     for (const [path, list] of byPath) {
       const raw = await this.rawOf(path), text = raw === null ? null : normalized(raw);
       for (const root of list) {
-        const { location, mode } = this.locate(root, raw);
+        const { location: placed, mode } = this.locate(root, raw);
+        const location = await this.followed(root, path, raw, placed);
         out.push(threadModel(root, this.repliesOf(root.id), { path, location, text, textKey: path, mode, document: { state: raw === null ? "deleted" : "live", path } }));
       }
     }
