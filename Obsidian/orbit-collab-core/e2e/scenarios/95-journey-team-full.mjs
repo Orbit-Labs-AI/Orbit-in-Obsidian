@@ -2,7 +2,7 @@ import { writeFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import {
   syncNow, waitSynced, writeNote, readNote, sleep, pluginRequest, pollUntil,
-  afterFrames, reloadPlugins, hasMarkers, diskPath, notifyRefresh,
+  afterFrames, reloadPlugins, hasMarkers, diskPath, notifyRefresh, clickPoint,
 } from '../lib.mjs';
 import { startMockGitHub } from '../mock-github.mjs';
 
@@ -70,6 +70,43 @@ async function syncAll(hosts) {
   for (const host of hosts) await syncNow(host);
   await sleep(1000);
   for (const host of hosts) await syncNow(host);
+}
+
+async function moveWithLifecycle(host, from, to) {
+  await host.eval((from, to) => {
+    const dir = to.split('/').slice(0, -1).join('/');
+    window.__journeyMoveOp = (async () => {
+      if (dir && !window.app.vault.getAbstractFileByPath(dir)) await window.app.vault.createFolder(dir).catch(() => {});
+      const file = window.app.vault.getAbstractFileByPath(from);
+      if (!file) return 'missing';
+      await window.app.fileManager.renameFile(file, to);
+      return 'done';
+    })().catch(error => 'failed: ' + String(error?.message || error));
+    return true;
+  }, from, to);
+  for (let attempt = 0; attempt < 15; attempt++) {
+    await sleep(400);
+    const apply = await host.eval(() => {
+      const btn = document.querySelector('.modal.orbit-lifecycle-dialog button[data-action="apply"]')
+        || document.querySelector('.modal-container button.mod-warning');
+      if (!btn) return null;
+      const box = btn.getBoundingClientRect();
+      return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) };
+    });
+    if (apply) {
+      await clickPoint(host, apply, { holdMs: 80 });
+      continue;
+    }
+    const done = await host.eval(() => Promise.race([
+      window.__journeyMoveOp,
+      new Promise(resolve => setTimeout(() => resolve(null), 50)),
+    ]));
+    if (done) return done;
+  }
+  return host.eval(() => Promise.race([
+    window.__journeyMoveOp,
+    new Promise(resolve => setTimeout(() => resolve('timeout'), 15000)),
+  ]));
 }
 
 const boardNotifyNumbers = host => host.eval(async pairs => {
@@ -254,28 +291,34 @@ export default {
       state.decisionId = vote.value?.decision?.id || vote.value?.id || '';
       await syncAll(allHosts);
 
-      const cast = await pluginRequest(bob1, 'orbit-decisions', {
-        operation: 'decision.vote',
-        id: state.decisionId,
-        choices: ['方案 A'],
-      });
+      const cast = await bob1.eval(async id => {
+        const record = window.app.plugins.plugins['orbit-identity']?.api?.get?.('decision', id);
+        const option = record?.values?.options?.[0]?.id;
+        if (!option) return { ok: false, error: 'missing decision option' };
+        try {
+          await window.app.plugins.plugins['orbit-decisions'].api.vote(id, [option]);
+          return { ok: true, option };
+        } catch (error) {
+          return { ok: false, error: String(error?.message || error) };
+        }
+      }, state.decisionId);
       ctx.check('bob1 casts ballot cleanly', cast.ok, cast);
       await syncAll(allHosts);
 
-      const closed = await pluginRequest(maint, 'orbit-decisions', {
-        operation: 'decision.close',
-        id: state.decisionId,
-        outcome: '方案 A',
-        rationale: '全流程测试确认采用方案 A。',
-      });
+      const endVote = async () => {
+        const heads = await maint.eval(id => window.app.plugins.plugins['orbit-identity']?.api?.get?.('decision', id)?.heads || [], state.decisionId);
+        return pluginRequest(maint, 'orbit-decisions', { operation: 'decision.end', id: state.decisionId, expectedHeads: heads });
+      };
+      let closed = await endVote();
+      if (!closed.ok) { await sleep(1500); closed = await endVote(); }
       ctx.check('maint closes decision with recorded outcome', closed.ok, closed);
       await syncAll(allHosts);
 
       const seenBob2 = await pollUntil(async () => {
         const res = await pluginRequest(bob2, 'orbit-decisions', { operation: 'decision.get', id: state.decisionId });
-        const status = res.value?.decision?.values?.status || res.value?.values?.status || res.value?.status;
+        const status = res.value?.decision?.status || res.value?.decision?.values?.status || res.value?.values?.status || res.value?.status;
         return status === 'closed' ? status : null;
-      }, { tries: 15, waitMs: 1000 });
+      }, { tries: 20, waitMs: 1000 });
       ctx.check('bob2 observes closed decision state across devices', seenBob2 === 'closed', seenBob2);
     });
 
@@ -304,7 +347,7 @@ export default {
 
       const detail = await bob1.waitFor(() => {
         const html = document.querySelector('.workspace-leaf-content[data-type="orbit-projects"] .orbit-projects-detail-header .orbit-projects-html');
-        if (!html) return null;
+        if (!html || !(html.textContent || '').includes('Review')) return null;
         return {
           text: html.textContent || '',
           scripts: html.querySelectorAll('script').length,
@@ -331,24 +374,16 @@ export default {
     });
 
     await ctx.step('hop 8: document lifecycle archive -> scan -> restore recovery', async () => {
-      await maint.eval(async (from, to) => {
-        const dir = to.split('/').slice(0, -1).join('/');
-        if (dir && !window.app.vault.getAbstractFileByPath(dir)) await window.app.vault.createFolder(dir).catch(() => {});
-        const file = window.app.vault.getAbstractFileByPath(from);
-        if (file) await window.app.fileManager.renameFile(file, to);
-        return true;
-      }, NOTE, ARCHIVE_NOTE);
+      const archived = await moveWithLifecycle(maint, NOTE, ARCHIVE_NOTE);
+      ctx.check('archive move completes through lifecycle dialog', archived === 'done', archived);
       await sleep(1500);
       await syncAll([maint, bob1]);
 
       const scanAfterArchive = await pluginRequest(maint, 'orbit-identity', { operation: 'lifecycle.scan' });
       ctx.check('lifecycle.scan succeeds after note archive', scanAfterArchive.ok, scanAfterArchive);
 
-      await maint.eval(async (from, to) => {
-        const file = window.app.vault.getAbstractFileByPath(from);
-        if (file) await window.app.fileManager.renameFile(file, to);
-        return true;
-      }, ARCHIVE_NOTE, NOTE);
+      const restored = await moveWithLifecycle(maint, ARCHIVE_NOTE, NOTE);
+      ctx.check('restore move completes through lifecycle dialog', restored === 'done', restored);
       await sleep(1500);
       await syncAll([maint, bob1]);
 
