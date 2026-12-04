@@ -31,7 +31,12 @@ function safeSlice(text, start = 0, end = undefined) {
   if (b > a && b < len && s.charCodeAt(b - 1) >= 0xd800 && s.charCodeAt(b - 1) <= 0xdbff && s.charCodeAt(b) >= 0xdc00 && s.charCodeAt(b) <= 0xdfff) b--;
   return s.slice(a, b);
 }
+function isFastIsoUtc(s) {
+  return typeof s === "string" && s.length === 24 && s.charCodeAt(23) === 90 && s.charCodeAt(10) === 84
+    && s.charCodeAt(4) === 45 && s.charCodeAt(7) === 45 && s.charCodeAt(0) >= 48 && s.charCodeAt(0) <= 57;
+}
 function compareIsoTime(a, b) {
+  if (isFastIsoUtc(a) && isFastIsoUtc(b)) return a < b ? -1 : a > b ? 1 : 0;
   const ta = typeof a === "number" ? a : Date.parse(String(a ?? "")), tb = typeof b === "number" ? b : Date.parse(String(b ?? ""));
   const fa = Number.isFinite(ta), fb = Number.isFinite(tb);
   if (fa && fb) return ta - tb;

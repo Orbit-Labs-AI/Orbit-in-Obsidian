@@ -13,6 +13,10 @@ const ROSTER_MENTION = /(?<=^|[^\p{L}\p{N}_@/\\.+-]|[\p{Script=Han}\p{Script=Hir
 const LOGIN_MENTION = /(?<=^|[^\w@/])@([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?)(?![\w-]|\.[\p{L}\p{N}])/gu;
 const BROADCAST_MENTION = /(?<=^|[^\w@/])@(?=\{([^{}\r\n]+)\}|([\p{L}\p{N}_-]+)(?![\p{L}\p{N}_-]|\.[\p{L}\p{N}]))/gu;
 const INLINE_SPACE = /[ \t]/;
+const HAS_LITERAL = /[`<[\]\\$~]|%%|https?:\/\//;
+const LINE_BLOCK_HINT = /[`~$]/;
+const INLINE_HIT = /[`\\$]|<!--|%%|https?:\/\/|!?\[/g;
+const MASK_CACHE = new Map(), MASK_CACHE_MAX = 32;
 
 const voteFenceLine = line => VOTE_FENCE.test(String(line ?? ""));
 const ownVoteLine = text => String(text ?? "").split("\n").some((line, i) => i > 0 && voteFenceLine(line));
@@ -55,7 +59,10 @@ function createInlineScanner(text) {
   };
   return function nextInline(from, lineEnd) {
     const len = text.length;
-    for (let i = from; i < lineEnd; i++) {
+    INLINE_HIT.lastIndex = from;
+    for (let hit; (hit = INLINE_HIT.exec(text));) {
+      const i = hit.index;
+      if (i >= lineEnd) return null;
       const ch = text[i];
       if (ch === "`") {
         let k = 1;
@@ -72,14 +79,14 @@ function createInlineScanner(text) {
           }
           failTicks.add(k);
         }
-        i += k - 1;
-      } else if (ch === "<" && text.startsWith("<!--", i)) {
+        INLINE_HIT.lastIndex = i + k;
+      } else if (ch === "<") {
         const close = text.indexOf("-->", i + 4);
         return { index: i, end: close < 0 ? len : close + 3, openComment: close < 0 };
-      } else if (ch === "%" && text[i + 1] === "%") {
+      } else if (ch === "%") {
         const close = text.indexOf("%%", i + 2);
         return { index: i, end: close < 0 ? len : close + 2, openComment: close < 0 };
-      } else if (ch === "h" && (text.startsWith("https://", i) || text.startsWith("http://", i))) {
+      } else if (ch === "h") {
         let j = i + 7;
         while (j < lineEnd && !/\s/.test(text[j])) j++;
         return { index: i, end: j, openComment: false };
@@ -87,12 +94,19 @@ function createInlineScanner(text) {
         let j = i + 2;
         while (j < lineEnd && text[j] !== "[" && text[j] !== "]") j++;
         if (j + 1 < lineEnd && text[j] === "]" && text[j + 1] === "]") return { index: i, end: j + 2, openComment: false };
-      } else if (ch === "[" || (ch === "!" && text[i + 1] === "[")) {
+        const rb = text.indexOf("]", i + 1);
+        if (rb >= 0 && rb < lineEnd && text[rb + 1] === "(") {
+          const rp = text.indexOf(")", rb + 2);
+          if (rp >= 0 && rp < lineEnd) return { index: i, end: rp + 1, openComment: false };
+        }
+        INLINE_HIT.lastIndex = i + 1;
+      } else if (ch === "[" || ch === "!") {
         const rb = text.indexOf("]", (ch === "!" ? i + 1 : i) + 1);
         if (rb >= 0 && rb < lineEnd && text[rb + 1] === "(") {
           const rp = text.indexOf(")", rb + 2);
           if (rp >= 0 && rp < lineEnd) return { index: i, end: rp + 1, openComment: false };
         }
+        INLINE_HIT.lastIndex = i + 1;
       } else if (ch === "\\") {
         const next = text[i + 1];
         if (next === "@") return { index: i, end: i + 2, openComment: false };
@@ -107,6 +121,7 @@ function createInlineScanner(text) {
             noBMath = true;
           }
         }
+        INLINE_HIT.lastIndex = i + 1;
       } else if (ch === "$" && !oddBackslashes(text, i) && text[i - 1] !== "$") {
         if (text[i + 1] === "$") {
           if (text[i + 2] !== "$") {
@@ -117,7 +132,9 @@ function createInlineScanner(text) {
               noDMath = true;
             }
           }
-          while (i + 1 < lineEnd && text[i + 1] === "$") i++;
+          let k = i + 1;
+          while (k < lineEnd && text[k] === "$") k++;
+          INLINE_HIT.lastIndex = k;
         } else if (i + 1 < lineEnd && !/\s/.test(text[i + 1])) {
           for (let j = i + 1; j < lineEnd; j++) {
             if (text[j] === "\\") { j++; continue; }
@@ -128,8 +145,9 @@ function createInlineScanner(text) {
               break;
             }
           }
-        }
-      }
+          INLINE_HIT.lastIndex = i + 1;
+        } else INLINE_HIT.lastIndex = i + 1;
+      } else INLINE_HIT.lastIndex = i + 1;
     }
     return null;
   };
@@ -150,14 +168,17 @@ function literalLayout(text) {
       if (close >= 0) state.math = false;
       at = close < 0 ? end : close + 2;
     } else {
-      const line = stripCr(text.slice(start, end)), lead = CONTAINER_LEAD.exec(line)[0].length, rest = line.slice(lead);
-      const fence = fenceOpener(rest);
-      if (fence) { state.fence = fence; masks.push([start, end]); at = end; }
-      else if (DISPLAY_MATH_OPEN.test(rest)) {
-        const close = displayMathClose(text, text.indexOf("$$", start + lead) + 2, end);
-        masks.push([start, close < 0 ? end : close + 2]);
-        if (close < 0) state.math = true;
-        at = close < 0 ? end : close + 2;
+      const line = stripCr(text.slice(start, end));
+      if (LINE_BLOCK_HINT.test(line)) {
+        const lead = CONTAINER_LEAD.exec(line)[0].length, rest = line.slice(lead);
+        const fence = fenceOpener(rest);
+        if (fence) { state.fence = fence; masks.push([start, end]); at = end; }
+        else if (DISPLAY_MATH_OPEN.test(rest)) {
+          const close = displayMathClose(text, text.indexOf("$$", start + lead) + 2, end);
+          masks.push([start, close < 0 ? end : close + 2]);
+          if (close < 0) state.math = true;
+          at = close < 0 ? end : close + 2;
+        }
       }
     }
     while (at < end) {
@@ -175,13 +196,27 @@ function literalLayout(text) {
 }
 
 function maskLiterals(text) {
-  const source = String(text ?? ""), { masks } = literalLayout(source);
-  if (!masks.length) return source;
-  const parts = [];
-  let last = 0;
-  for (const [from, to] of masks) { parts.push(source.slice(last, from), source.slice(from, to).replace(/[^\r\n]/g, " ")); last = to; }
-  parts.push(source.slice(last));
-  return parts.join("");
+  const source = String(text ?? "");
+  if (!source || !HAS_LITERAL.test(source)) return source;
+  const cacheable = source.length <= 65536;
+  if (cacheable) {
+    const hit = MASK_CACHE.get(source);
+    if (hit !== undefined) { MASK_CACHE.delete(source); MASK_CACHE.set(source, hit); return hit; }
+  }
+  const { masks } = literalLayout(source);
+  let out = source;
+  if (masks.length) {
+    const parts = [];
+    let last = 0;
+    for (const [from, to] of masks) { parts.push(source.slice(last, from), source.slice(from, to).replace(/[^\r\n]/g, " ")); last = to; }
+    parts.push(source.slice(last));
+    out = parts.join("");
+  }
+  if (cacheable) {
+    if (MASK_CACHE.size >= MASK_CACHE_MAX) MASK_CACHE.delete(MASK_CACHE.keys().next().value);
+    MASK_CACHE.set(source, out);
+  }
+  return out;
 }
 
 function literalContextAtEnd(text) {
@@ -219,11 +254,28 @@ function rosterFields(members) {
   }
   return f;
 }
+function rosterMatches(list, fields) {
+  let idx = 0;
+  for (let i = 0; i < list.length; i++) {
+    const m = list[i];
+    if (fields[idx++] !== m) return false;
+    if (!m || typeof m !== "object") continue;
+    const a = Array.isArray(m.aliases) ? m.aliases : null;
+    if (fields[idx++] !== m.id || fields[idx++] !== m.login || fields[idx++] !== m.label || fields[idx++] !== m.alias || fields[idx++] !== a) return false;
+    if (a) {
+      if (fields[idx++] !== a.length) return false;
+      for (let j = 0; j < a.length; j++) if (fields[idx++] !== a[j]) return false;
+    }
+  }
+  return idx === fields.length;
+}
 function rosterIndex(members = []) {
-  const list = Array.isArray(members) ? members : [], cached = rostersByList.get(list), fields = rosterFields(list);
-  if (cached && cached.fields.length === fields.length && cached.fields.every((v, i) => v === fields[i])) return cached.roster;
-  const roster = buildRoster(list);
-  rostersByList.set(list, { fields, roster });
+  if (members && !Array.isArray(members) && members.names instanceof Map && Array.isArray(members.everyone)) return members;
+  const list = Array.isArray(members) ? members : [], cached = rostersByList.get(list);
+  if (cached && (cached.frozen || rosterMatches(list, cached.fields))) return cached.roster;
+  const fields = rosterFields(list), roster = buildRoster(list);
+  const frozen = Object.isFrozen(list) && list.every(m => !m || typeof m !== "object" || (Object.isFrozen(m) && (!Array.isArray(m.aliases) || Object.isFrozen(m.aliases))));
+  rostersByList.set(list, { fields, roster, frozen });
   return roster;
 }
 
@@ -249,6 +301,7 @@ function resolveUnbracedPrefix(token, roster) {
 }
 
 function spansOfMasked(masked, roster) {
+  if (!masked || !masked.includes("@")) return [];
   const result = [];
   if (roster.size > 0) {
     ROSTER_MENTION.lastIndex = 0;
@@ -303,7 +356,7 @@ function mentionTokens(text) {
   return tokens;
 }
 
-const mentionSpans = (text, members = []) => spansOfMasked(maskLiterals(text), rosterIndex(members));
+const mentionSpans = (text, members = []) => (typeof text === "string" && text.includes("@") ? spansOfMasked(maskLiterals(text), rosterIndex(members)) : []);
 const loginsOfSpans = (spans, roster) => [...new Set(spans.flatMap(s => (s.all ? roster.everyone : [s.login])))];
 function ownPeopleOfSpans(spans) {
   const logins = [];
@@ -311,7 +364,7 @@ function ownPeopleOfSpans(spans) {
   for (const s of spans) { if (s.all) all = true; else if (!logins.includes(s.login)) logins.push(s.login); }
   return { logins, all };
 }
-const mentions = (text, members = []) => loginsOfSpans(mentionSpans(text, members), rosterIndex(members));
+const mentions = (text, members = []) => (typeof text === "string" && text.includes("@") ? loginsOfSpans(mentionSpans(text, members), rosterIndex(members)) : []);
 const ownPeople = (text, members = []) => ownPeopleOfSpans(mentionSpans(text, members));
 const assignmentLogin = token => { const id = token.normalize("NFKC").toLowerCase(); return LOGIN.test(id) ? id : null; };
 const entriesOf = v => (Array.isArray(v) ? v : typeof v === "string" ? v.split(/,\s*/) : []);
@@ -356,9 +409,11 @@ function removedSpan(text, from, to) {
 
 function replaceMentions(text, members, roster = []) {
   let result = text;
-  for (const span of mentionSpans(text, roster).reverse()) {
-    const [from, to] = removedSpan(result, span.from, span.to);
-    result = result.slice(0, from) + result.slice(to);
+  if (typeof text === "string" && text.includes("@")) {
+    for (const span of mentionSpans(text, roster).reverse()) {
+      const [from, to] = removedSpan(result, span.from, span.to);
+      result = result.slice(0, from) + result.slice(to);
+    }
   }
   const suffix = /\s+\^[A-Za-z0-9-]+\s*$/.exec(result)?.[0] || "";
   if (suffix) result = result.slice(0, -suffix.length);

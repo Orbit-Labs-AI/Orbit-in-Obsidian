@@ -15,7 +15,14 @@ const DELIMITER = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]
 const EMBED = /^[ \t]*!\[\[[^\]\n]+\]\][ \t]*$|^[ \t]*!\[[^\]\n]*\]\([^)\n]*\)[ \t]*$/;
 const COMMENT = /^[ \t]*%%/;
 const HTML = /^ {0,3}<(?:[a-zA-Z][a-zA-Z0-9-]*|!--)/;
-const EDGE = 32, CACHE_MAX = 4;
+const EDGE = 32, CACHE_MAX = 32;
+const fpCache = new WeakMap();
+function fastKey(text) {
+  let h = 0x811c9dc5;
+  const len = text.length, step = len > 512 ? Math.max(1, (len / 256) | 0) : 1;
+  for (let i = 0; i < len; i += step) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193) >>> 0;
+  return `${len}:${h}:${text.slice(0, 16)}:${text.slice(-16)}`;
+}
 const CJK = "\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\p{sc=Hangul}";
 const TOKEN = new RegExp(`[${CJK}]+|[\\p{L}\\p{N}_]+`, "gu");
 const CJK_RUN = new RegExp(`^[${CJK}]`, "u");
@@ -33,11 +40,23 @@ function indentOf(line) {
   }
   return w;
 }
-const blank = l => l.trim() === "";
+const blank = l => l.length === 0 || ((l.charCodeAt(0) <= 32) && l.trim() === "");
 const squash = s => s.replace(/\s+/g, " ").trim();
 const headingTitle = r => squash(r.replace(/[ \t]+#+[ \t]*$/, "").replace(/^#+$/, "")).slice(0, MAX_TITLE);
-const startsBlock = l => FENCE.test(l) || HEADING.test(l) || QUOTE.test(l) || MATH.test(l)
-  || RULE.test(l) || ITEM.test(l) || EMBED.test(l) || COMMENT.test(l) || FOOTNOTE.test(l) || HTML.test(l);
+const BLOCK_CHAR = new Set(["`", "~", "#", ">", "$", "-", "*", "_", "+", "!", "%", "[", "<", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]);
+function firstNonSpace(l) {
+  for (let i = 0; i < l.length; i++) {
+    const c = l.charCodeAt(i);
+    if (c !== 32 && c !== 9) return l[i];
+  }
+  return "";
+}
+const startsBlock = l => {
+  const ch = firstNonSpace(l);
+  if (!ch || !BLOCK_CHAR.has(ch)) return false;
+  return FENCE.test(l) || HEADING.test(l) || QUOTE.test(l) || MATH.test(l)
+    || RULE.test(l) || ITEM.test(l) || EMBED.test(l) || COMMENT.test(l) || FOOTNOTE.test(l) || HTML.test(l);
+};
 const closingFence = (l, m) => {
   const h = /^[ \t]*(`{3,}|~{3,})[ \t]*$/.exec(l);
   return Boolean(h) && h[1][0] === m[0] && h[1].length >= m.length;
@@ -53,13 +72,10 @@ const nearestOf = (list, ord) => list.reduce(
 );
 
 function linesOf(text) {
-  const lines = [], starts = [];
-  for (let at = 0;;) {
-    const end = text.indexOf("\n", at);
-    starts.push(at);
-    if (end === -1) { lines.push(text.slice(at)); break; }
-    lines.push(text.slice(at, end));
-    at = end + 1;
+  const lines = text.split("\n"), starts = new Int32Array(lines.length);
+  for (let i = 1, at = lines[0].length + 1; i < lines.length; i++) {
+    starts[i] = at;
+    at += lines[i].length + 1;
   }
   return { lines, starts };
 }
@@ -73,81 +89,88 @@ function parseRange(src, first, last) {
   for (let i = first; i <= last;) {
     const line = lines[i];
     if (blank(line)) { i++; continue; }
-    const fence = FENCE.exec(line);
-    if (fence) {
-      const e = scanUntil(i + 1, l => closingFence(l, fence[2]));
-      out.push(make("code", i, e, { info: squash(fence[3]).split(" ")[0].slice(0, 40) }));
-      i = e + 1;
-      continue;
-    }
-    if (MATH.test(line)) {
-      const inline = /^[ \t]*\$\$.*\S.*\$\$[ \t]*$/.test(line) && line.trim().length > 4;
-      const e = inline ? i : scanUntil(i + 1, l => /\$\$[ \t]*$/.test(l));
-      out.push(make("math", i, e));
-      i = e + 1;
-      continue;
-    }
-    if (COMMENT.test(line)) {
-      const trimmed = line.trim();
-      const inline = /%%.*%%/.test(trimmed.slice(2)) || (trimmed.length > 2 && trimmed.endsWith("%%"));
-      const e = inline ? i : scanUntil(i + 1, l => /%%/.test(l));
-      out.push(make("comment", i, e));
-      i = e + 1;
-      continue;
-    }
-    const h = HEADING.exec(line);
-    if (h) { out.push(make("heading", i, i, { level: h[1].length, title: headingTitle(h[2]) })); i++; continue; }
-    if (RULE.test(line) && !ITEM.test(line)) { out.push(make("rule", i, i)); i++; continue; }
-    if (QUOTE.test(line)) {
-      const e = scan(i, l => QUOTE.test(l)), c = CALLOUT.exec(line);
-      out.push(make(c ? "callout" : "quote", i, e, c ? { info: c[1].toLowerCase().slice(0, 40) } : {}));
-      i = e + 1;
-      continue;
-    }
-    const item = ITEM.exec(line);
-    if (item) {
-      const li = indentOf(item[1]), items = [];
-      const sibling = m => Boolean(m) && indentOf(m[1]) <= li + 1 && indentOf(m[1]) >= li - 1;
-      let e = i, cur = null;
-      for (let at = i; at <= last; at++) {
-        const tx = lines[at], m = ITEM.exec(tx);
-        if (at === i) { items.push((cur = { line: at, endLine: at })); continue; }
-        if (sibling(m)) { cur.endLine = e; items.push((cur = { line: at, endLine: at })); e = at; continue; }
-        if (blank(tx)) {
-          let n = at + 1;
-          while (n <= last && blank(lines[n])) n++;
-          if (n <= last && (indentOf(lines[n]) > li || sibling(ITEM.exec(lines[n])))) { at = n - 1; continue; }
+    const ch = firstNonSpace(line);
+    if (BLOCK_CHAR.has(ch)) {
+      if (ch === "`" || ch === "~") {
+        const fence = FENCE.exec(line);
+        if (fence) {
+          const e = scanUntil(i + 1, l => closingFence(l, fence[2]));
+          out.push(make("code", i, e, { info: squash(fence[3]).split(" ")[0].slice(0, 40) }));
+          i = e + 1;
+          continue;
+        }
+      }
+      if (ch === "$" && MATH.test(line)) {
+        const inline = /^[ \t]*\$\$.*\S.*\$\$[ \t]*$/.test(line) && line.trim().length > 4;
+        const e = inline ? i : scanUntil(i + 1, l => /\$\$[ \t]*$/.test(l));
+        out.push(make("math", i, e));
+        i = e + 1;
+        continue;
+      }
+      if (ch === "%" && COMMENT.test(line)) {
+        const trimmed = line.trim();
+        const inline = /%%.*%%/.test(trimmed.slice(2)) || (trimmed.length > 2 && trimmed.endsWith("%%"));
+        const e = inline ? i : scanUntil(i + 1, l => /%%/.test(l));
+        out.push(make("comment", i, e));
+        i = e + 1;
+        continue;
+      }
+      if (ch === "#") {
+        const h = HEADING.exec(line);
+        if (h) { out.push(make("heading", i, i, { level: h[1].length, title: headingTitle(h[2]) })); i++; continue; }
+      }
+      if ((ch === "-" || ch === "*" || ch === "_") && RULE.test(line) && !ITEM.test(line)) { out.push(make("rule", i, i)); i++; continue; }
+      if (ch === ">" && QUOTE.test(line)) {
+        const e = scan(i, l => QUOTE.test(l)), c = CALLOUT.exec(line);
+        out.push(make(c ? "callout" : "quote", i, e, c ? { info: c[1].toLowerCase().slice(0, 40) } : {}));
+        i = e + 1;
+        continue;
+      }
+      const item = (ch === "-" || ch === "*" || ch === "+" || (ch >= "0" && ch <= "9")) ? ITEM.exec(line) : null;
+      if (item) {
+        const li = indentOf(item[1]), items = [];
+        const sibling = m => Boolean(m) && indentOf(m[1]) <= li + 1 && indentOf(m[1]) >= li - 1;
+        let e = i, cur = null;
+        for (let at = i; at <= last; at++) {
+          const tx = lines[at], m = ITEM.exec(tx);
+          if (at === i) { items.push((cur = { line: at, endLine: at })); continue; }
+          if (sibling(m)) { cur.endLine = e; items.push((cur = { line: at, endLine: at })); e = at; continue; }
+          if (blank(tx)) {
+            let n = at + 1;
+            while (n <= last && blank(lines[n])) n++;
+            if (n <= last && (indentOf(lines[n]) > li || sibling(ITEM.exec(lines[n])))) { at = n - 1; continue; }
+            break;
+          }
+          if (indentOf(tx) > li || (!startsBlock(tx) && !blank(lines[at - 1]))) { e = at; continue; }
           break;
         }
-        if (indentOf(tx) > li || (!startsBlock(tx) && !blank(lines[at - 1]))) { e = at; continue; }
-        break;
+        cur.endLine = e;
+        const children = items.map(en => {
+          const ib = make("item", en.line, Math.min(en.endLine, e), { children: [] });
+          if (ib.endLine > ib.line) ib.children = parseRange(src, ib.line + 1, ib.endLine);
+          return ib;
+        });
+        out.push(make("list", i, e, { ordered: /\d/.test(item[2]), children }));
+        i = e + 1;
+        continue;
       }
-      cur.endLine = e;
-      const children = items.map(en => {
-        const ib = make("item", en.line, Math.min(en.endLine, e), { children: [] });
-        if (ib.endLine > ib.line) ib.children = parseRange(src, ib.line + 1, ib.endLine);
-        return ib;
-      });
-      out.push(make("list", i, e, { ordered: /\d/.test(item[2]), children }));
-      i = e + 1;
-      continue;
-    }
-    if (EMBED.test(line)) { out.push(make("embed", i, i)); i++; continue; }
-    if (FOOTNOTE.test(line.trimStart())) {
-      const e = scan(i, l => !blank(l) && !FOOTNOTE.test(l.trimStart()));
-      out.push(make("footnote", i, e));
-      i = e + 1;
-      continue;
+      if (ch === "!" && EMBED.test(line)) { out.push(make("embed", i, i)); i++; continue; }
+      if (ch === "[" && FOOTNOTE.test(line.trimStart())) {
+        const e = scan(i, l => !blank(l) && !FOOTNOTE.test(l.trimStart()));
+        out.push(make("footnote", i, e));
+        i = e + 1;
+        continue;
+      }
+      if (ch === "<" && HTML.test(line)) {
+        const e = scan(i, l => !blank(l));
+        out.push(make("html", i, e));
+        i = e + 1;
+        continue;
+      }
     }
     if (line.includes("|") && i + 1 <= last && DELIMITER.test(lines[i + 1]) && lines[i + 1].includes("-")) {
       const e = scan(i + 1, l => !blank(l) && l.includes("|"));
       out.push(make("table", i, e));
-      i = e + 1;
-      continue;
-    }
-    if (HTML.test(line)) {
-      const e = scan(i, l => !blank(l));
-      out.push(make("html", i, e));
       i = e + 1;
       continue;
     }
@@ -191,8 +214,8 @@ function settle(src, node, headings, all) {
 }
 
 function parseStructure(text, key = "") {
-  const k = key || null;
-  if (k && cache.has(k)) {
+  const k = key ? `k:${key}` : `h:${fastKey(text)}`;
+  if (cache.has(k)) {
     const hit = cache.get(k);
     if (hit.text === text) { cache.delete(k); cache.set(k, hit); return hit.structure; }
   }
@@ -213,10 +236,8 @@ function parseStructure(text, key = "") {
   settle(src, root, [], all);
   all.sort((a, b) => a.from - b.from || b.to - a.to);
   const structure = Object.freeze({ text, lines: src.lines, starts: src.starts, root, blocks: all });
-  if (k) {
-    cache.set(k, { text, structure });
-    while (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value);
-  }
+  cache.set(k, { text, structure });
+  while (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value);
   return structure;
 }
 
@@ -279,9 +300,18 @@ function fingerprint(text) {
   };
 }
 
+function blockFingerprint(s, b) {
+  let fp = fpCache.get(b);
+  if (!fp) {
+    fp = fingerprint(blockText(s, b));
+    fpCache.set(b, fp);
+  }
+  return fp;
+}
+
 const structureAnchor = (s, b) => ({
   kind: b.kind, headings: [...b.headings], index: b.index, count: b.count,
-  ordinal: b.ordinal, level: b.level || 0, info: b.info || "", ...fingerprint(blockText(s, b)),
+  ordinal: b.ordinal, level: b.level || 0, info: b.info || "", ...blockFingerprint(s, b),
 });
 
 function fallbackFor(anchor, s) {
@@ -309,7 +339,7 @@ function resolveStructure(anchor, text, { structure = null, key = "" } = {}) {
   const s = structure || parseStructure(text, key), found = [];
   for (const b of s.blocks) {
     if (b.kind !== anchor.kind || (anchor.kind === "heading" && b.level !== anchor.level && b.title !== anchor.head)) continue;
-    const p = fingerprint(blockText(s, b)), sim = similarity(anchor.signature, p.signature);
+    const p = blockFingerprint(s, b), sim = similarity(anchor.signature, p.signature);
     const head = p.head === anchor.head, tail = p.tail === anchor.tail;
     const samePath = sameList(b.headings, anchor.headings);
     const nearPath = !samePath && b.headings.length > 0 && b.headings.at(-1) === anchor.headings.at(-1);

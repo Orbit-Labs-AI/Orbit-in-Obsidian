@@ -5833,6 +5833,7 @@ function taskBlockHead(fm, blockText) {
 function documentHashes(raw, known) {
   const documentHash = SHA256_HEX.test(known?.documentHash ?? "") ? known.documentHash : digest(raw);
   if (SHA256_HEX.test(known?.editorHash ?? "")) return { documentHash, editorHash: known.editorHash };
+  if (!raw.includes("\r") && raw.charCodeAt(0) !== 0xfeff) return { documentHash, editorHash: documentHash };
   const editorText = raw.replace(/\r\n/g, "\n").replace(/^\uFEFF/, "");
   return { documentHash, editorHash: editorText === raw ? documentHash : digest(editorText) };
 }
@@ -5842,7 +5843,8 @@ function scanMarkdown(path, raw, parseYaml, members = [], known = null) {
   if (hasConflictMarkers(raw)) throw new Error("Git conflict markers in source; no task edits or index overwrite allowed.");
   const { properties: fm, body, offset } = splitFrontmatter(raw, parseYaml);
   if (/\.excalidraw\.md$/i.test(path) || Object.prototype.hasOwnProperty.call(fm, "excalidraw-plugin")) return [];
-  const lines = body.split(/\r?\n/), records = [], provisional = [], duplicate = new Map();
+  const normBody = body.includes("\r") ? body.replace(/\r\n/g, "\n") : body;
+  const lines = normBody.split("\n"), records = [], provisional = [], duplicate = new Map();
   const { documentHash, editorHash } = documentHashes(raw, known), own = documentOwner(fm);
   const managed = fm.orbit_kind === "task", documentTask = fm.orbit_kind === "document-task";
   if (managed && !ID.test(fm.orbit_id || "")) throw new Error("Task note has an invalid orbit_id; preserve its source and repair the identity.");
@@ -5885,17 +5887,24 @@ function scanMarkdown(path, raw, parseYaml, members = [], known = null) {
     for (let i = Math.max(0, lineOf(personal.begin.start) - offset), end = lineOf(personal.end.start) - offset; i <= end && i < lines.length; i++) lines[i] = "";
   }
 
-  const nodes = structuralBlocks(lines), roster = rosterIndex(members), maskedBody = maskLiterals(lines.join("\n"));
-  let pos = 0;
-  const assignmentLines = lines.map(l => {
-    const m = maskedBody.slice(pos, pos + l.length);
-    pos += l.length + 1;
-    return m;
-  });
+  const nodes = structuralBlocks(lines), roster = rosterIndex(members);
+  const bodyForMask = personal ? lines.join("\n") : normBody;
+  const needMask = bodyForMask.includes("@") || bodyForMask.includes("#") || bodyForMask.includes("\u{1f4c5}") || /[\ud83d\udd3a\u23eb\ud83d\udd3c\ud83d\udd3d\u23ec]/.test(bodyForMask);
+  const maskedBody = needMask ? maskLiterals(bodyForMask) : bodyForMask;
+  let assignmentLines;
+  if (maskedBody === bodyForMask) assignmentLines = lines;
+  else {
+    let pos = 0;
+    assignmentLines = lines.map(l => {
+      const m = maskedBody.slice(pos, pos + l.length);
+      pos += l.length + 1;
+      return m;
+    });
+  }
   const assignedDocument = resolveAssignments(fm.orbit_assignees, members), firstLine = lines.findIndex(l => l.trim());
   const declaration = lines[firstLine] || "", declarationSpans = firstLine >= 0 ? spansOfMasked(assignmentLines[firstLine], roster) : [];
   const declared = loginsOfSpans(declarationSpans, roster);
-  const isDeclaration = !managed && !personal && declared.length && /^[\s,\uff0c;\uff1b\u3001]*$/.test(replaceMentions(declaration, [], members));
+  const isDeclaration = !managed && !personal && declared.length && /^[\s,\uff0c;\uff1b\u3001]*$/.test(replaceMentions(declaration, [], roster));
   if (isDeclaration) assignedDocument.push(...declared.filter(l => !assignedDocument.includes(l)));
   const documentOwn = ownAssignments(fm.orbit_assignees, members);
   if (isDeclaration) {
@@ -5916,12 +5925,15 @@ function scanMarkdown(path, raw, parseYaml, members = [], known = null) {
 
   for (const n of nodes) n.lines = n.type === "document" ? [] : (n.type === "paragraph" || n.type === "table") ? Array.from({ length: n.end - n.start + 1 }, (_, i) => n.start + i) : [n.start];
   for (const n of nodes) if (n.type === "paragraph" && n.parent?.type === "list") n.parent.lines.push(...n.lines);
-  const textOf = nums => nums.map(l => assignmentLines[l]).join("\n");
+  const textOf = nums => (nums.length === 0 ? "" : nums.length === 1 ? assignmentLines[nums[0]] : nums.map(l => assignmentLines[l]).join("\n"));
   const claimed = (n, l) => { for (let p = n.parent; p; p = p.parent) if (p.lines.includes(l)) return true; return false; };
   const headingTexts = new Map();
   const headingLink = n => n.ownText.replace(/<!--[\s\S]*?(?:-->|$)/g, " ").replace(/\s+\^[\w-]+\s*$/, "").replace(/\s+/g, " ").trim();
   const headingText = n => {
-    if (!headingTexts.has(n)) headingTexts.set(n, replaceMentions(headingLink(n), [], members).replace(/\s+/g, " ").trim());
+    if (!headingTexts.has(n)) {
+      const link = headingLink(n);
+      headingTexts.set(n, (link.includes("@") ? replaceMentions(link, [], roster) : link).replace(/\s+/g, " ").trim());
+    }
     return headingTexts.get(n);
   };
 
@@ -5930,8 +5942,11 @@ function scanMarkdown(path, raw, parseYaml, members = [], known = null) {
 
   for (const node of nodes) {
     const inherited = node.parent?.assigned || assignedDocument, assignmentText = textOf(node.lines);
-    const ownText = textOf(node.lines.filter(l => !claimed(node, l))), assignmentSpans = spansOfMasked(assignmentText, roster);
-    let ownSpans = null;
+    let hasClaimed = false;
+    for (let i = 0; i < node.lines.length; i++) if (claimed(node, node.lines[i])) { hasClaimed = true; break; }
+    const ownText = hasClaimed ? textOf(node.lines.filter(l => !claimed(node, l))) : assignmentText;
+    const assignmentSpans = spansOfMasked(assignmentText, roster);
+    let ownSpans = hasClaimed ? null : assignmentSpans;
     const ownSpansOf = () => (ownSpans ??= spansOfMasked(ownText, roster));
     const assigned = [...new Set([...inherited, ...loginsOfSpans(assignmentSpans, roster)])];
     node.assigned = assigned;
@@ -6032,7 +6047,8 @@ function scanMarkdown(path, raw, parseYaml, members = [], known = null) {
     const inlineStatus = /<!--\s*orbit-status:([a-z-]+)\s*-->/.exec(primary)?.[1], checkStatus = checkState(checkbox), wholeTask = documentTask && node.type === "document";
     let status = (managed || wholeTask) && STATES.includes(fm.orbit_status) ? fm.orbit_status : STATES.includes(inlineStatus) ? inlineStatus : checkStatus;
     if (!managed && checkbox !== null && /x/i.test(checkbox)) status = "done";
-    let lead = replaceMentions(clean.split("\n")[0].replace(/\s+\^[\w-]+\s*$/, ""), [], members);
+    const cleanLead = clean.split("\n")[0].replace(/\s+\^[\w-]+\s*$/, "");
+    let lead = cleanLead.includes("@") ? replaceMentions(cleanLead, [], roster) : cleanLead;
     if (node.type === "blockquote" || node.parent?.type === "blockquote") lead = lead.replace(/^\s*\[![^\]\s]+\][+-]?\s*(?=\S)/, "");
     const title = safeSlice(String(managed ? fm.orbit_title || clean : lead.replace(/^[\s:\uff1a,\uff0c;\uff1b\u3001]+/, "")).replace(/\s+/g, " ").trim(), 0, 300) || "Assignment";
     const trail = [];
@@ -6447,7 +6463,12 @@ function safeSlice(text, start = 0, end = undefined) {
   if (b > a && b < len && s.charCodeAt(b - 1) >= 0xd800 && s.charCodeAt(b - 1) <= 0xdbff && s.charCodeAt(b) >= 0xdc00 && s.charCodeAt(b) <= 0xdfff) b--;
   return s.slice(a, b);
 }
+function isFastIsoUtc(s) {
+  return typeof s === "string" && s.length === 24 && s.charCodeAt(23) === 90 && s.charCodeAt(10) === 84
+    && s.charCodeAt(4) === 45 && s.charCodeAt(7) === 45 && s.charCodeAt(0) >= 48 && s.charCodeAt(0) <= 57;
+}
 function compareIsoTime(a, b) {
+  if (isFastIsoUtc(a) && isFastIsoUtc(b)) return a < b ? -1 : a > b ? 1 : 0;
   const ta = typeof a === "number" ? a : Date.parse(String(a ?? "")), tb = typeof b === "number" ? b : Date.parse(String(b ?? ""));
   const fa = Number.isFinite(ta), fb = Number.isFinite(tb);
   if (fa && fb) return ta - tb;
@@ -6654,16 +6675,42 @@ function parseSimpleFrontmatterYaml(yamlText) {
   return result;
 }
 function splitFrontmatter(raw, parseYaml = parseSimpleFrontmatterYaml) {
-  const source = String(raw ?? ""), clean = source.charCodeAt(0) === 0xfeff ? source.slice(1) : source;
-  const openMatch = /^---[ \t]*\r?\n/.exec(clean);
-  if (!openMatch) return { properties: {}, frontmatter: "", hasFrontmatter: false, body: clean, prefix: "", offset: 0 };
-  const bomLen = source.length - clean.length, lines = clean.split(/\r?\n/);
-  const closeIdx = lines.findIndex((l, idx) => idx > 0 && /^(?:---|\.\.\.)[ \t]*$/.test(l));
-  if (closeIdx < 0) return { properties: {}, frontmatter: "", hasFrontmatter: false, body: clean, prefix: "", offset: 0 };
-  const fmText = lines.slice(1, closeIdx).join("\n");
-  let prefixEnd = openMatch[0].length;
-  for (let i = 1; i <= closeIdx; i++) { const nl = clean.indexOf("\n", prefixEnd); prefixEnd = nl >= 0 ? nl + 1 : clean.length; }
-  const prefix = source.slice(0, bomLen + prefixEnd), body = source.slice(bomLen + prefixEnd), offset = closeIdx + 1;
+  const source = String(raw ?? ""), bomLen = source.charCodeAt(0) === 0xfeff ? 1 : 0;
+  if (source.charCodeAt(bomLen) !== 45 || source.charCodeAt(bomLen + 1) !== 45 || source.charCodeAt(bomLen + 2) !== 45) {
+    return { properties: {}, frontmatter: "", hasFrontmatter: false, body: bomLen ? source.slice(1) : source, prefix: "", offset: 0 };
+  }
+  const firstNl = source.indexOf("\n", bomLen);
+  if (firstNl < 0) return { properties: {}, frontmatter: "", hasFrontmatter: false, body: bomLen ? source.slice(1) : source, prefix: "", offset: 0 };
+  let firstEnd = firstNl;
+  if (firstEnd > bomLen && source.charCodeAt(firstEnd - 1) === 13) firstEnd--;
+  for (let i = bomLen + 3; i < firstEnd; i++) {
+    const c = source.charCodeAt(i);
+    if (c !== 32 && c !== 9) return { properties: {}, frontmatter: "", hasFrontmatter: false, body: bomLen ? source.slice(1) : source, prefix: "", offset: 0 };
+  }
+  let at = firstNl + 1, lineIdx = 1, closeStart = -1, prefixEnd = -1;
+  while (at <= source.length) {
+    const nl = source.indexOf("\n", at), end = nl < 0 ? source.length : nl;
+    let trimEnd = end;
+    if (trimEnd > at && source.charCodeAt(trimEnd - 1) === 13) trimEnd--;
+    if (trimEnd - at >= 3) {
+      const c0 = source.charCodeAt(at);
+      if ((c0 === 45 && source.charCodeAt(at + 1) === 45 && source.charCodeAt(at + 2) === 45)
+        || (c0 === 46 && source.charCodeAt(at + 1) === 46 && source.charCodeAt(at + 2) === 46)) {
+        let onlyWs = true;
+        for (let i = at + 3; i < trimEnd; i++) { const c = source.charCodeAt(i); if (c !== 32 && c !== 9) { onlyWs = false; break; } }
+        if (onlyWs) { closeStart = at; prefixEnd = nl < 0 ? source.length : nl + 1; break; }
+      }
+    }
+    if (nl < 0) break;
+    at = nl + 1;
+    lineIdx++;
+  }
+  if (closeStart < 0) return { properties: {}, frontmatter: "", hasFrontmatter: false, body: bomLen ? source.slice(1) : source, prefix: "", offset: 0 };
+  let fmSlice = source.slice(firstNl + 1, closeStart);
+  if (fmSlice.endsWith("\n")) fmSlice = fmSlice.slice(0, -1);
+  if (fmSlice.endsWith("\r")) fmSlice = fmSlice.slice(0, -1);
+  const fmText = fmSlice.includes("\r") ? fmSlice.replace(/\r\n/g, "\n") : fmSlice;
+  const prefix = source.slice(0, prefixEnd), body = source.slice(prefixEnd), offset = lineIdx + 1;
   if (!fmText) return { properties: {}, frontmatter: "", hasFrontmatter: true, body, prefix, offset };
   const properties = typeof parseYaml === "function" ? parseYaml(fmText) || {} : {};
   if (!properties || Array.isArray(properties) || typeof properties !== "object") throw new Error("Frontmatter must be an object.");
@@ -7275,6 +7322,10 @@ const ROSTER_MENTION = /(?<=^|[^\p{L}\p{N}_@/\\.+-]|[\p{Script=Han}\p{Script=Hir
 const LOGIN_MENTION = /(?<=^|[^\w@/])@([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?)(?![\w-]|\.[\p{L}\p{N}])/gu;
 const BROADCAST_MENTION = /(?<=^|[^\w@/])@(?=\{([^{}\r\n]+)\}|([\p{L}\p{N}_-]+)(?![\p{L}\p{N}_-]|\.[\p{L}\p{N}]))/gu;
 const INLINE_SPACE = /[ \t]/;
+const HAS_LITERAL = /[`<[\]\\$~]|%%|https?:\/\//;
+const LINE_BLOCK_HINT = /[`~$]/;
+const INLINE_HIT = /[`\\$]|<!--|%%|https?:\/\/|!?\[/g;
+const MASK_CACHE = new Map(), MASK_CACHE_MAX = 32;
 
 const voteFenceLine = line => VOTE_FENCE.test(String(line ?? ""));
 const ownVoteLine = text => String(text ?? "").split("\n").some((line, i) => i > 0 && voteFenceLine(line));
@@ -7317,7 +7368,10 @@ function createInlineScanner(text) {
   };
   return function nextInline(from, lineEnd) {
     const len = text.length;
-    for (let i = from; i < lineEnd; i++) {
+    INLINE_HIT.lastIndex = from;
+    for (let hit; (hit = INLINE_HIT.exec(text));) {
+      const i = hit.index;
+      if (i >= lineEnd) return null;
       const ch = text[i];
       if (ch === "`") {
         let k = 1;
@@ -7334,14 +7388,14 @@ function createInlineScanner(text) {
           }
           failTicks.add(k);
         }
-        i += k - 1;
-      } else if (ch === "<" && text.startsWith("<!--", i)) {
+        INLINE_HIT.lastIndex = i + k;
+      } else if (ch === "<") {
         const close = text.indexOf("-->", i + 4);
         return { index: i, end: close < 0 ? len : close + 3, openComment: close < 0 };
-      } else if (ch === "%" && text[i + 1] === "%") {
+      } else if (ch === "%") {
         const close = text.indexOf("%%", i + 2);
         return { index: i, end: close < 0 ? len : close + 2, openComment: close < 0 };
-      } else if (ch === "h" && (text.startsWith("https://", i) || text.startsWith("http://", i))) {
+      } else if (ch === "h") {
         let j = i + 7;
         while (j < lineEnd && !/\s/.test(text[j])) j++;
         return { index: i, end: j, openComment: false };
@@ -7349,12 +7403,19 @@ function createInlineScanner(text) {
         let j = i + 2;
         while (j < lineEnd && text[j] !== "[" && text[j] !== "]") j++;
         if (j + 1 < lineEnd && text[j] === "]" && text[j + 1] === "]") return { index: i, end: j + 2, openComment: false };
-      } else if (ch === "[" || (ch === "!" && text[i + 1] === "[")) {
+        const rb = text.indexOf("]", i + 1);
+        if (rb >= 0 && rb < lineEnd && text[rb + 1] === "(") {
+          const rp = text.indexOf(")", rb + 2);
+          if (rp >= 0 && rp < lineEnd) return { index: i, end: rp + 1, openComment: false };
+        }
+        INLINE_HIT.lastIndex = i + 1;
+      } else if (ch === "[" || ch === "!") {
         const rb = text.indexOf("]", (ch === "!" ? i + 1 : i) + 1);
         if (rb >= 0 && rb < lineEnd && text[rb + 1] === "(") {
           const rp = text.indexOf(")", rb + 2);
           if (rp >= 0 && rp < lineEnd) return { index: i, end: rp + 1, openComment: false };
         }
+        INLINE_HIT.lastIndex = i + 1;
       } else if (ch === "\\") {
         const next = text[i + 1];
         if (next === "@") return { index: i, end: i + 2, openComment: false };
@@ -7369,6 +7430,7 @@ function createInlineScanner(text) {
             noBMath = true;
           }
         }
+        INLINE_HIT.lastIndex = i + 1;
       } else if (ch === "$" && !oddBackslashes(text, i) && text[i - 1] !== "$") {
         if (text[i + 1] === "$") {
           if (text[i + 2] !== "$") {
@@ -7379,7 +7441,9 @@ function createInlineScanner(text) {
               noDMath = true;
             }
           }
-          while (i + 1 < lineEnd && text[i + 1] === "$") i++;
+          let k = i + 1;
+          while (k < lineEnd && text[k] === "$") k++;
+          INLINE_HIT.lastIndex = k;
         } else if (i + 1 < lineEnd && !/\s/.test(text[i + 1])) {
           for (let j = i + 1; j < lineEnd; j++) {
             if (text[j] === "\\") { j++; continue; }
@@ -7390,8 +7454,9 @@ function createInlineScanner(text) {
               break;
             }
           }
-        }
-      }
+          INLINE_HIT.lastIndex = i + 1;
+        } else INLINE_HIT.lastIndex = i + 1;
+      } else INLINE_HIT.lastIndex = i + 1;
     }
     return null;
   };
@@ -7412,14 +7477,17 @@ function literalLayout(text) {
       if (close >= 0) state.math = false;
       at = close < 0 ? end : close + 2;
     } else {
-      const line = stripCr(text.slice(start, end)), lead = CONTAINER_LEAD.exec(line)[0].length, rest = line.slice(lead);
-      const fence = fenceOpener(rest);
-      if (fence) { state.fence = fence; masks.push([start, end]); at = end; }
-      else if (DISPLAY_MATH_OPEN.test(rest)) {
-        const close = displayMathClose(text, text.indexOf("$$", start + lead) + 2, end);
-        masks.push([start, close < 0 ? end : close + 2]);
-        if (close < 0) state.math = true;
-        at = close < 0 ? end : close + 2;
+      const line = stripCr(text.slice(start, end));
+      if (LINE_BLOCK_HINT.test(line)) {
+        const lead = CONTAINER_LEAD.exec(line)[0].length, rest = line.slice(lead);
+        const fence = fenceOpener(rest);
+        if (fence) { state.fence = fence; masks.push([start, end]); at = end; }
+        else if (DISPLAY_MATH_OPEN.test(rest)) {
+          const close = displayMathClose(text, text.indexOf("$$", start + lead) + 2, end);
+          masks.push([start, close < 0 ? end : close + 2]);
+          if (close < 0) state.math = true;
+          at = close < 0 ? end : close + 2;
+        }
       }
     }
     while (at < end) {
@@ -7437,13 +7505,27 @@ function literalLayout(text) {
 }
 
 function maskLiterals(text) {
-  const source = String(text ?? ""), { masks } = literalLayout(source);
-  if (!masks.length) return source;
-  const parts = [];
-  let last = 0;
-  for (const [from, to] of masks) { parts.push(source.slice(last, from), source.slice(from, to).replace(/[^\r\n]/g, " ")); last = to; }
-  parts.push(source.slice(last));
-  return parts.join("");
+  const source = String(text ?? "");
+  if (!source || !HAS_LITERAL.test(source)) return source;
+  const cacheable = source.length <= 65536;
+  if (cacheable) {
+    const hit = MASK_CACHE.get(source);
+    if (hit !== undefined) { MASK_CACHE.delete(source); MASK_CACHE.set(source, hit); return hit; }
+  }
+  const { masks } = literalLayout(source);
+  let out = source;
+  if (masks.length) {
+    const parts = [];
+    let last = 0;
+    for (const [from, to] of masks) { parts.push(source.slice(last, from), source.slice(from, to).replace(/[^\r\n]/g, " ")); last = to; }
+    parts.push(source.slice(last));
+    out = parts.join("");
+  }
+  if (cacheable) {
+    if (MASK_CACHE.size >= MASK_CACHE_MAX) MASK_CACHE.delete(MASK_CACHE.keys().next().value);
+    MASK_CACHE.set(source, out);
+  }
+  return out;
 }
 
 function literalContextAtEnd(text) {
@@ -7481,11 +7563,28 @@ function rosterFields(members) {
   }
   return f;
 }
+function rosterMatches(list, fields) {
+  let idx = 0;
+  for (let i = 0; i < list.length; i++) {
+    const m = list[i];
+    if (fields[idx++] !== m) return false;
+    if (!m || typeof m !== "object") continue;
+    const a = Array.isArray(m.aliases) ? m.aliases : null;
+    if (fields[idx++] !== m.id || fields[idx++] !== m.login || fields[idx++] !== m.label || fields[idx++] !== m.alias || fields[idx++] !== a) return false;
+    if (a) {
+      if (fields[idx++] !== a.length) return false;
+      for (let j = 0; j < a.length; j++) if (fields[idx++] !== a[j]) return false;
+    }
+  }
+  return idx === fields.length;
+}
 function rosterIndex(members = []) {
-  const list = Array.isArray(members) ? members : [], cached = rostersByList.get(list), fields = rosterFields(list);
-  if (cached && cached.fields.length === fields.length && cached.fields.every((v, i) => v === fields[i])) return cached.roster;
-  const roster = buildRoster(list);
-  rostersByList.set(list, { fields, roster });
+  if (members && !Array.isArray(members) && members.names instanceof Map && Array.isArray(members.everyone)) return members;
+  const list = Array.isArray(members) ? members : [], cached = rostersByList.get(list);
+  if (cached && (cached.frozen || rosterMatches(list, cached.fields))) return cached.roster;
+  const fields = rosterFields(list), roster = buildRoster(list);
+  const frozen = Object.isFrozen(list) && list.every(m => !m || typeof m !== "object" || (Object.isFrozen(m) && (!Array.isArray(m.aliases) || Object.isFrozen(m.aliases))));
+  rostersByList.set(list, { fields, roster, frozen });
   return roster;
 }
 
@@ -7511,6 +7610,7 @@ function resolveUnbracedPrefix(token, roster) {
 }
 
 function spansOfMasked(masked, roster) {
+  if (!masked || !masked.includes("@")) return [];
   const result = [];
   if (roster.size > 0) {
     ROSTER_MENTION.lastIndex = 0;
@@ -7565,7 +7665,7 @@ function mentionTokens(text) {
   return tokens;
 }
 
-const mentionSpans = (text, members = []) => spansOfMasked(maskLiterals(text), rosterIndex(members));
+const mentionSpans = (text, members = []) => (typeof text === "string" && text.includes("@") ? spansOfMasked(maskLiterals(text), rosterIndex(members)) : []);
 const loginsOfSpans = (spans, roster) => [...new Set(spans.flatMap(s => (s.all ? roster.everyone : [s.login])))];
 function ownPeopleOfSpans(spans) {
   const logins = [];
@@ -7573,7 +7673,7 @@ function ownPeopleOfSpans(spans) {
   for (const s of spans) { if (s.all) all = true; else if (!logins.includes(s.login)) logins.push(s.login); }
   return { logins, all };
 }
-const mentions = (text, members = []) => loginsOfSpans(mentionSpans(text, members), rosterIndex(members));
+const mentions = (text, members = []) => (typeof text === "string" && text.includes("@") ? loginsOfSpans(mentionSpans(text, members), rosterIndex(members)) : []);
 const ownPeople = (text, members = []) => ownPeopleOfSpans(mentionSpans(text, members));
 const assignmentLogin = token => { const id = token.normalize("NFKC").toLowerCase(); return LOGIN.test(id) ? id : null; };
 const entriesOf = v => (Array.isArray(v) ? v : typeof v === "string" ? v.split(/,\s*/) : []);
@@ -7618,9 +7718,11 @@ function removedSpan(text, from, to) {
 
 function replaceMentions(text, members, roster = []) {
   let result = text;
-  for (const span of mentionSpans(text, roster).reverse()) {
-    const [from, to] = removedSpan(result, span.from, span.to);
-    result = result.slice(0, from) + result.slice(to);
+  if (typeof text === "string" && text.includes("@")) {
+    for (const span of mentionSpans(text, roster).reverse()) {
+      const [from, to] = removedSpan(result, span.from, span.to);
+      result = result.slice(0, from) + result.slice(to);
+    }
   }
   const suffix = /\s+\^[A-Za-z0-9-]+\s*$/.exec(result)?.[0] || "";
   if (suffix) result = result.slice(0, -suffix.length);
@@ -9822,6 +9924,15 @@ function canonicalValue(key, value) {
   if (BOOLEAN_KEYS.has(key)) return value === true || value === "true" ? true : value === false || value === "false" ? false : undefined;
   return typeof value === "string" && !/[\x00-\x1f]/.test(value) ? value : undefined;
 }
+function samePropVal(a, b) {
+  if (a === b) return true;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+  }
+  return false;
+}
 function normalizeValues(frontmatter = {}, { kind = kindOf(frontmatter) } = {}) {
   const fm = { ...frontmatter }, changes = [], kept = [], required = new Set(KINDS[kind]?.required || []);
   for (const key of Object.keys(fm)) {
@@ -9830,24 +9941,35 @@ function normalizeValues(frontmatter = {}, { kind = kindOf(frontmatter) } = {}) 
     if (next === undefined) { kept.push(key); continue; }
     if ((next === null || (Array.isArray(next) && !next.length)) && !required.has(key)) { delete fm[key]; changes.push({ key, what: "removed" }); continue; }
     if (next === null) { kept.push(key); continue; }
-    if (JSON.stringify(next) !== JSON.stringify(fm[key])) { fm[key] = next; changes.push({ key, what: "value" }); }
+    if (!samePropVal(next, fm[key])) { fm[key] = next; changes.push({ key, what: "value" }); }
   }
   return { frontmatter: fm, changes, kept };
 }
 
 function frontMatterScan(text) {
   if (typeof text !== "string") return { block: null, overLimit: false };
-  const bom = text.startsWith("\uFEFF") ? 1 : 0, open = /^---(\r?\n)/.exec(text.slice(bom));
-  if (!open) return { block: null, overLimit: false };
+  const bom = text.charCodeAt(0) === 0xFEFF ? 1 : 0;
+  if (text.charCodeAt(bom) !== 45 || text.charCodeAt(bom + 1) !== 45 || text.charCodeAt(bom + 2) !== 45) return { block: null, overLimit: false };
+  const c3 = text.charCodeAt(bom + 3);
+  let eol, start;
+  if (c3 === 10) { eol = "\n"; start = bom + 4; }
+  else if (c3 === 13 && text.charCodeAt(bom + 4) === 10) { eol = "\r\n"; start = bom + 5; }
+  else return { block: null, overLimit: false };
   const lines = [];
-  for (let at = bom + open[0].length, count = 0; count <= MAX_LINES; count++) {
+  for (let at = start, count = 0; count <= MAX_LINES; count++) {
     let end = text.indexOf("\n", at);
     const last = end < 0;
     if (last) end = text.length;
-    const line = text.slice(at, end).replace(/\r$/, "");
-    if (line === "---" || line === "...") return { block: { bom: Boolean(bom), eol: open[1], to: at + 3, lines }, overLimit: false };
+    const lineEnd = end > at && text.charCodeAt(end - 1) === 13 ? end - 1 : end;
+    if (lineEnd - at === 3) {
+      const c0 = text.charCodeAt(at);
+      if ((c0 === 45 && text.charCodeAt(at + 1) === 45 && text.charCodeAt(at + 2) === 45)
+        || (c0 === 46 && text.charCodeAt(at + 1) === 46 && text.charCodeAt(at + 2) === 46)) {
+        return { block: { bom: Boolean(bom), eol, to: at + 3, lines }, overLimit: false };
+      }
+    }
     if (last) return { block: null, overLimit: false };
-    lines.push(line);
+    lines.push(text.slice(at, lineEnd));
     at = end + 1;
   }
   return { block: null, overLimit: true };
@@ -11157,39 +11279,43 @@ function normalizeTaskRecord(raw, { now = new Date().toISOString(), actor = "", 
   });
 }
 
+function fastIsoCompare(a, b) {
+  if (typeof a === "string" && typeof b === "string" && a.length === 24 && b.length === 24
+    && a.charCodeAt(23) === 90 && b.charCodeAt(23) === 90 && a.charCodeAt(10) === 84 && b.charCodeAt(10) === 84) {
+    return a < b ? -1 : a > b ? 1 : 0;
+  }
+  const ta = Date.parse(a || "") || 0, tb = Date.parse(b || "") || 0;
+  return ta - tb;
+}
+
 function compareEventOrder(a, b) {
-  const ta = Date.parse(a?.at || "") || 0, tb = Date.parse(b?.at || "") || 0;
-  if (ta !== tb) return ta - tb;
+  const dt = fastIsoCompare(a?.at, b?.at);
+  if (dt !== 0) return dt;
   const sa = Number(a?.seq) || 0, sb = Number(b?.seq) || 0;
   if (sa !== sb) return sa - sb;
   const ia = String(a?.eventId || a?.id || ""), ib = String(b?.eventId || b?.id || "");
   return ia < ib ? -1 : ia > ib ? 1 : 0;
 }
 
+function applyTaskEventTo(byId, ev) {
+  const id = String(ev.taskId || ev.patch?.id || ev.id || "").trim();
+  if (!id) return null;
+  const prev = byId.get(id), op = TASK_EVENT_OPS.includes(ev.op) ? ev.op : "update";
+  const merged = { ...(prev || {}), ...(ev.patch || {}), id, updatedAt: ev.at || prev?.updatedAt || new Date().toISOString(), rev: (prev?.rev || 0) + 1 };
+  if (op === "archive") merged.archived = true;
+  else if (op === "restore") { merged.archived = false; merged.deleted = false; }
+  else if (op === "delete") merged.deleted = true;
+  const rec = normalizeTaskRecord(merged, { now: ev.at || new Date().toISOString(), actor: ev.actor, device: ev.device });
+  if (rec) byId.set(id, rec);
+  return rec ? { id, prev, rec } : null;
+}
+
 function foldTaskEvents(eventsIterable) {
   const byId = new Map();
   for (const ev of [...(eventsIterable || [])].filter(e => e && typeof e === "object" && e.kind !== "doc-meta").sort(compareEventOrder)) {
-    const id = String(ev.taskId || ev.patch?.id || ev.id || "").trim();
-    if (!id) continue;
-    const prev = byId.get(id), op = TASK_EVENT_OPS.includes(ev.op) ? ev.op : "update";
-    const merged = { ...(prev || {}), ...(ev.patch || {}), id, updatedAt: ev.at || prev?.updatedAt || new Date().toISOString(), rev: (prev?.rev || 0) + 1 };
-    if (op === "archive") merged.archived = true;
-    else if (op === "restore") { merged.archived = false; merged.deleted = false; }
-    else if (op === "delete") merged.deleted = true;
-    const rec = normalizeTaskRecord(merged, { now: ev.at || new Date().toISOString(), actor: ev.actor, device: ev.device });
-    if (rec) byId.set(id, rec);
+    applyTaskEventTo(byId, ev);
   }
   return byId;
-}
-
-function foldDocMetaEvents(eventsIterable) {
-  const byPath = new Map();
-  for (const ev of [...(eventsIterable || [])].filter(e => e && e.kind === "doc-meta" && typeof e.path === "string" && e.path).sort(compareEventOrder)) {
-    const prev = byPath.get(ev.path) || {};
-    if (ev.op === "delete") byPath.delete(ev.path);
-    else byPath.set(ev.path, Object.freeze({ ...prev, ...(ev.patch || {}), path: ev.path, updatedAt: ev.at || prev.updatedAt || "" }));
-  }
-  return byPath;
 }
 
 function parseTaskJsonl(rawText) {
@@ -11290,22 +11416,45 @@ function createUnifiedStore({
 } = {}) {
   if (!adapter || typeof folderOf !== "function") throw new Error("createUnifiedStore requires adapter and folderOf.");
   const fileCache = new Map();
-  let tasks = new Map(), docMeta = new Map(), byNoteIdx = new Map(), byStatusIdx = new Map(), rev = 0, seq = 0, disposed = false;
+  let tasks = new Map(), docMeta = new Map(), byNoteIdx = new Map(), byStatusIdx = new Map();
+  let rev = 0, seq = 0, disposed = false, lastEvent = null;
   const safeSeg = v => String(v || "local").trim().toLowerCase().replace(/[^a-z0-9._-]+/g, "-") || "local";
-  const push = (map, k, v) => { let a = map.get(k); if (!a) map.set(k, (a = [])); a.push(v); };
+  const idxPut = (map, k, id, rec) => { let b = map.get(k); if (!b) map.set(k, (b = new Map())); b.set(id, rec); };
+  const idxDel = (map, k, id) => { const b = map.get(k); if (b) { b.delete(id); if (!b.size) map.delete(k); } };
+  function indexTask(prev, rec) {
+    if (prev && !prev.deleted) {
+      if (prev.note && (rec.deleted || rec.note !== prev.note)) idxDel(byNoteIdx, prev.note, prev.id);
+      if (rec.deleted || rec.status !== prev.status) idxDel(byStatusIdx, prev.status, prev.id);
+    }
+    if (rec && !rec.deleted) {
+      if (rec.note) idxPut(byNoteIdx, rec.note, rec.id, rec);
+      idxPut(byStatusIdx, rec.status, rec.id, rec);
+    }
+  }
+  function applyIncremental(ev) {
+    if (ev.kind === "doc-meta") {
+      if (typeof ev.path !== "string" || !ev.path) return;
+      if (ev.op === "delete") docMeta.delete(ev.path);
+      else {
+        const prev = docMeta.get(ev.path) || {};
+        docMeta.set(ev.path, Object.freeze({ ...prev, ...(ev.patch || {}), path: ev.path, updatedAt: ev.at || prev.updatedAt || "" }));
+      }
+      return;
+    }
+    const res = applyTaskEventTo(tasks, ev);
+    if (res) indexTask(res.prev, res.rec);
+  }
 
   function refoldAll() {
     const allEvents = [];
     for (const entry of fileCache.values()) allEvents.push(...entry.events);
-    tasks = foldTaskEvents(allEvents);
-    docMeta = foldDocMetaEvents(allEvents);
+    allEvents.sort(compareEventOrder);
+    lastEvent = allEvents.length ? allEvents[allEvents.length - 1] : null;
+    tasks = new Map();
+    docMeta = new Map();
     byNoteIdx = new Map();
     byStatusIdx = new Map();
-    for (const rec of tasks.values()) {
-      if (rec.deleted) continue;
-      if (rec.note) push(byNoteIdx, rec.note, rec);
-      push(byStatusIdx, rec.status, rec);
-    }
+    for (const ev of allEvents) if (ev && typeof ev === "object") applyIncremental(ev);
   }
   async function listJsonlFiles(root) {
     const out = [];
@@ -11334,7 +11483,10 @@ function createUnifiedStore({
     const files = await listJsonlFiles(folderOf("tasksDb")), present = new Set(files);
     let changed = false;
     for (const old of [...fileCache.keys()]) if (!present.has(old)) { fileCache.delete(old); changed = true; }
-    for (const f of files) try { if (await readOneFile(f)) changed = true; } catch {}
+    for (let i = 0; i < files.length; i += 32) {
+      const results = await Promise.all(files.slice(i, i + 32).map(f => readOneFile(f).catch(() => false)));
+      if (results.some(Boolean)) changed = true;
+    }
     if (changed || rev === 0) { refoldAll(); rev++; }
     return { revision: rev, count: tasks.size };
   }
@@ -11342,24 +11494,44 @@ function createUnifiedStore({
     const root = folderOf("tasksDb"), name = `${safeSeg(actor())}--${safeSeg(device())}.jsonl`;
     return monthlyCollections.has("tasksDb") ? `${root}/${monthOf(at) || monthOf(new Date().toISOString())}/${name}` : `${root}/${name}`;
   }
-  async function appendEvent(event, { silent = false } = {}) {
-    const filePath = ownWritePath(event.at), line = serializeTaskEvent(event);
-    await ensureParentDirs(adapter, filePath);
-    if (typeof adapter.append === "function" && await adapter.exists?.(filePath)) await adapter.append(filePath, line);
-    else {
-      const existing = (await adapter.exists?.(filePath)) ? await adapter.read(filePath).catch(() => "") : "";
-      await atomicWriteFile(adapter, filePath, existing + line);
+  async function appendBatch(events, { silent = false } = {}) {
+    if (!events.length) return;
+    const byFile = new Map(), changedIds = new Set();
+    let monotonic = true;
+    for (const ev of events) {
+      const p = ownWritePath(ev.at);
+      let list = byFile.get(p);
+      if (!list) byFile.set(p, (list = []));
+      list.push(ev);
+      changedIds.add(ev.id || ev.path || "");
+      if (monotonic && lastEvent && compareEventOrder(lastEvent, ev) > 0) monotonic = false;
     }
-    const cached = fileCache.get(filePath) || { mtime: NaN, size: NaN, events: [] };
-    cached.events = [...cached.events, event];
-    const st = typeof adapter.stat === "function" ? await adapter.stat(filePath).catch(() => null) : null;
-    cached.mtime = statMtimeMs(st);
-    cached.size = Number(st?.size);
-    fileCache.set(filePath, cached);
-    refoldAll();
+    for (const [filePath, list] of byFile) {
+      let payload = "";
+      for (let i = 0; i < list.length; i++) payload += serializeTaskEvent(list[i]);
+      await ensureParentDirs(adapter, filePath);
+      if (typeof adapter.append === "function" && await adapter.exists?.(filePath)) await adapter.append(filePath, payload);
+      else {
+        const existing = (await adapter.exists?.(filePath)) ? await adapter.read(filePath).catch(() => "") : "";
+        await atomicWriteFile(adapter, filePath, existing + payload);
+      }
+      let cached = fileCache.get(filePath);
+      if (!cached) fileCache.set(filePath, (cached = { mtime: NaN, size: NaN, events: [] }));
+      for (let i = 0; i < list.length; i++) cached.events.push(list[i]);
+      const st = typeof adapter.stat === "function" ? await adapter.stat(filePath).catch(() => null) : null;
+      cached.mtime = statMtimeMs(st);
+      cached.size = Number(st?.size);
+    }
+    if (monotonic) {
+      for (let i = 0; i < events.length; i++) {
+        applyIncremental(events[i]);
+        lastEvent = events[i];
+      }
+    } else refoldAll();
     rev++;
-    if (!silent) onChange({ collection: "tasksDb", changedIds: new Set([event.id || event.path || ""]), revision: rev });
+    if (!silent) onChange({ collection: "tasksDb", changedIds, revision: rev });
   }
+  const appendEvent = (event, opts) => appendBatch([event], opts);
   async function upsert(patch, { op = "", dryRun = false, silent = false } = {}) {
     if (disposed) throw new Error("UnifiedStore is disposed.");
     const now = new Date().toISOString(), id = String(patch?.id || "").trim() || makeUuid(), prev = tasks.get(id);
@@ -11370,22 +11542,43 @@ function createUnifiedStore({
     await appendEvent({ eventId: makeUuid(), op: resolvedOp, id, at: now, seq: ++seq, actor: actor(), device: device(), patch: { ...patch, id } }, { silent });
     return tasks.get(id) || candidate;
   }
+  async function upsertMany(patches, { op = "", dryRun = false, silent = false } = {}) {
+    if (disposed) throw new Error("UnifiedStore is disposed.");
+    const list = Array.isArray(patches) ? patches : [];
+    if (!list.length) return [];
+    const now = new Date().toISOString(), who = actor(), dev = device(), events = [], preview = [], seen = new Map();
+    for (const patch of list) {
+      const id = String(patch?.id || "").trim() || makeUuid(), prev = seen.has(id) ? seen.get(id) : tasks.get(id);
+      const resolvedOp = TASK_EVENT_OPS.includes(op) ? op : (prev ? "update" : "create");
+      const candidate = normalizeTaskRecord({ ...(prev || {}), ...patch, id, updatedAt: now, rev: (prev?.rev || 0) + 1 }, { now, actor: who, device: dev });
+      if (!candidate) throw new Error("Invalid task record.");
+      seen.set(id, candidate);
+      preview.push(candidate);
+      events.push({ eventId: makeUuid(), op: resolvedOp, id, at: now, seq: ++seq, actor: who, device: dev, patch: { ...patch, id } });
+    }
+    if (dryRun) return preview;
+    await appendBatch(events, { silent });
+    return preview.map(c => tasks.get(c.id) || c);
+  }
 
   return {
     load, revision: () => rev,
     list(filter = {}) {
-      const out = [];
-      for (const rec of tasks.values()) {
+      const out = [], st = filter.status ? normStatus(filter.status) : "";
+      const source = !filter.includeDeleted
+        ? (filter.note ? (byNoteIdx.get(filter.note)?.values() || []) : st ? (byStatusIdx.get(st)?.values() || []) : tasks.values())
+        : tasks.values();
+      for (const rec of source) {
         if ((rec.deleted && !filter.includeDeleted) || (rec.archived && !filter.includeArchived)) continue;
-        if ((filter.status && rec.status !== normStatus(filter.status)) || (filter.note && rec.note !== filter.note) || (filter.assignee && !rec.assignees.includes(filter.assignee))) continue;
+        if ((st && rec.status !== st) || (filter.note && rec.note !== filter.note) || (filter.assignee && !rec.assignees.includes(filter.assignee))) continue;
         out.push(rec);
       }
       return out;
     },
     get: id => { const r = tasks.get(String(id || "")); return r && !r.deleted ? r : null; },
-    byNote: notePath => [...(byNoteIdx.get(String(notePath || "")) || [])],
-    byStatus: status => [...(byStatusIdx.get(normStatus(status)) || [])],
-    upsert,
+    byNote: notePath => [...(byNoteIdx.get(String(notePath || ""))?.values() || [])],
+    byStatus: status => [...(byStatusIdx.get(normStatus(status))?.values() || [])],
+    upsert, upsertMany,
     archive: (id, opts = {}) => (tasks.has(id) ? upsert({ id, archived: true }, { ...opts, op: "archive" }) : Promise.resolve(null)),
     restore: (id, opts = {}) => (tasks.has(id) ? upsert({ id, archived: false, deleted: false }, { ...opts, op: "restore" }) : Promise.resolve(null)),
     remove: async (id, opts = {}) => (!tasks.has(id) ? false : (await upsert({ id, deleted: true }, { ...opts, op: "delete" }), true)),
@@ -11402,10 +11595,9 @@ function createUnifiedStore({
     async migrateFromMarkdown(sourcePath, raw, { dryRun = false, actor: mActor = actor(), device: mDevice = device() } = {}) {
       const plan = migrateMarkdownTasks(raw, { sourcePath, actor: mActor, device: mDevice });
       if (dryRun || !plan.tasks.length) return { ...plan, applied: false };
-      let imported = 0;
-      for (const rec of plan.tasks) { if (!tasks.has(rec.id)) { await upsert(rec, { op: "migrate", silent: true }); imported++; } }
-      if (imported > 0) onChange({ collection: "tasksDb", changedIds: new Set(plan.tasks.map(t => t.id)), revision: rev });
-      return { ...plan, stats: { ...plan.stats, imported }, applied: imported > 0 };
+      const pending = plan.tasks.filter(rec => !tasks.has(rec.id));
+      if (pending.length) await upsertMany(pending, { op: "migrate", silent: false });
+      return { ...plan, stats: { ...plan.stats, imported: pending.length }, applied: pending.length > 0 };
     },
     async invalidate(changedPaths = null) {
       if (disposed) return { changedIds: new Set(), revision: rev };
@@ -11446,6 +11638,7 @@ function createUnifiedStore({
     },
     dispose() {
       disposed = true;
+      lastEvent = null;
       for (const m of [fileCache, tasks, docMeta, byNoteIdx, byStatusIdx]) m.clear();
       void cacheFile;
     },
@@ -12111,13 +12304,16 @@ const sameList = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === 
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const fieldValue = (k, v, f) => (has(v, f) ? v[f] : OPTIONAL[k]?.[f]);
 const clone = v => JSON.parse(JSON.stringify(v));
-const freeze = v => {
-  if (v !== null && typeof v === "object" && !Object.isFrozen(v)) {
-    Object.freeze(v);
-    for (const i of Array.isArray(v) ? v : Object.values(v)) freeze(i);
+function freeze(v) {
+  if (v === null || typeof v !== "object" || Object.isFrozen(v)) return v;
+  Object.freeze(v);
+  if (Array.isArray(v)) {
+    for (let i = 0; i < v.length; i++) freeze(v[i]);
+  } else {
+    for (const k in v) if (Object.prototype.hasOwnProperty.call(v, k)) freeze(v[k]);
   }
   return v;
-};
+}
 const inBatches = async (items, size, work) => {
   for (let at = 0; at < items.length; at += size) {
     await Promise.all(items.slice(at, at + size).map(work));
@@ -12142,14 +12338,26 @@ const array = (v, max, check, name) => ensure(
   Array.isArray(v) && v.length <= max && v.every(check) && new Set(v.map(stable)).size === v.length,
   `Invalid ${name}.`,
 );
-const iso = v => {
-  try { return typeof v === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(v) && new Date(v).toISOString() === v; }
-  catch { return false; }
-};
-const date = v => {
-  try { return /^\d{4}-\d\d-\d\d$/.test(v) && new Date(`${v}T00:00:00.000Z`).toISOString().slice(0, 10) === v; }
-  catch { return false; }
-};
+const MONTH_DAYS = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+const isDig = (s, i) => { const c = s.charCodeAt(i); return c >= 48 && c <= 57; };
+const dig2 = (s, i) => (s.charCodeAt(i) - 48) * 10 + (s.charCodeAt(i + 1) - 48);
+function validYmd(s) {
+  if (!isDig(s, 0) || !isDig(s, 1) || !isDig(s, 2) || !isDig(s, 3) || !isDig(s, 5) || !isDig(s, 6) || !isDig(s, 8) || !isDig(s, 9)) return false;
+  const y = dig2(s, 0) * 100 + dig2(s, 2), m = dig2(s, 5), d = dig2(s, 8);
+  if (m < 1 || m > 12 || d < 1) return false;
+  const maxD = m === 2 && (y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0)) ? 29 : MONTH_DAYS[m];
+  return d <= maxD;
+}
+function iso(v) {
+  if (typeof v !== "string" || v.length !== 24 || v.charCodeAt(4) !== 45 || v.charCodeAt(7) !== 45
+    || v.charCodeAt(10) !== 84 || v.charCodeAt(13) !== 58 || v.charCodeAt(16) !== 58
+    || v.charCodeAt(19) !== 46 || v.charCodeAt(23) !== 90) return false;
+  if (!validYmd(v)) return false;
+  if (!isDig(v, 11) || !isDig(v, 12) || !isDig(v, 14) || !isDig(v, 15) || !isDig(v, 17) || !isDig(v, 18)
+    || !isDig(v, 20) || !isDig(v, 21) || !isDig(v, 22)) return false;
+  return dig2(v, 11) <= 23 && dig2(v, 14) <= 59 && dig2(v, 17) <= 59;
+}
+const date = v => typeof v === "string" && v.length === 10 && v.charCodeAt(4) === 45 && v.charCodeAt(7) === 45 && validYmd(v);
 
 function stampAfter(...times) {
   const now = Date.now();
@@ -23925,7 +24133,7 @@ function trimTrailingSpace(line) {
 
 function fastTextHash(str) {
   let h1 = 0x811c9dc5, h2 = 0x01000193;
-  const len = str.length, step = len > 4096 ? Math.max(1, (len / 2048) | 0) : 1;
+  const len = str.length, step = len > 128 ? Math.max(1, (len / 64) | 0) : 1;
   for (let i = 0; i < len; i += step) {
     const c = str.charCodeAt(i);
     h1 = Math.imul(h1 ^ c, 0x01000193);
@@ -24010,7 +24218,7 @@ function diffKeys(a, b, maxEdits = MAX_EDITS, keyOf = null) {
   const n = endA - start, m = endB - start;
   if (!n && !m) return [];
   const whole = [{ a0: start, a1: endA, b0: start, b1: endB }];
-  if (!n || !m || maxEdits <= 0) return whole;
+  if (!n || !m || (n === 1 && m === 1) || maxEdits <= 0) return whole;
   const limit = Math.min(n + m, maxEdits), off = Math.ceil(limit / 2) + 1, vLen = 2 * off + 3;
   const use = !sBusy;
   if (use) sBusy = true;
@@ -24054,7 +24262,15 @@ const WORD = new RegExp([
   `${EMOJI_PART}(?:\\u200D${EMOJI_PART})*`,
   "[^\\s\\p{L}\\p{N}_\\p{M}]\\p{M}*",
 ].join("|"), "gu");
-const words = text => String(text ?? "").match(WORD) || [];
+const ASCII_WORD = /[A-Za-z0-9_]+|\s+|[^\sA-Za-z0-9_]/g;
+function isAscii(s) {
+  for (let i = 0; i < s.length; i++) if (s.charCodeAt(i) > 127) return false;
+  return true;
+}
+const words = text => {
+  const s = String(text ?? "");
+  return s ? (isAscii(s) ? s.match(ASCII_WORD) : s.match(WORD)) || [] : [];
+};
 
 function wordRanges(a, b, maxEdits = 400) {
   const sA = String(a ?? ""), sB = String(b ?? "");
@@ -24100,9 +24316,9 @@ function rememberDiff(key, entry) {
 
 const lineDiffCacheUsage = () => ({ entries: cache.size, chars: cacheChars });
 
-function lineDiff(before, after, { words: computeWords = true, oidA = "", oidB = "" } = {}) {
+function lineDiff(before, after, { words: computeWords = true, oidA = "", oidB = "", cache: useCache = true } = {}) {
   const sA = String(before ?? ""), sB = String(after ?? ""), byBlob = Boolean(oidA && oidB);
-  const key = sA.length + sB.length <= MAX_CACHE_CHARS
+  const key = useCache && sA.length + sB.length <= MAX_CACHE_CHARS
     ? (byBlob ? `oid:${oidA}\0${oidB}` : `txt:${sA.length}:${sB.length}:${fastTextHash(sA)}:${fastTextHash(sB)}`)
     : "";
   if (key) {
@@ -29880,7 +30096,7 @@ const { observedItem, changedPair, stable, entryOf, packChunks, PACK_LIMITS } = 
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 
 const OBSERVATIONS = new Set(["source-observation", "initial-index"]);
-const HOUR_MS = 36e5, READ_BATCH = 16;
+const HOUR_MS = 36e5, READ_BATCH = 64;
 const plain = v => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 let _docAst = null;
@@ -29904,17 +30120,28 @@ function compactRecord(record) {
   if (!OBSERVATIONS.has(record.action) || (record.before === undefined && record.after === undefined)) return record;
   const before = sideOf(record.before), after = sideOf(record.after);
   if (!before || !after) return record;
-  const left = [], right = []; let pairs = false;
+  const left = [], right = [];
+  let pairs = false, changed = false;
   for (const id of new Set([...before.keys(), ...after.keys()])) {
-    const old = before.has(id) ? observedItem(before.get(id)) : null, next = after.has(id) ? observedItem(after.get(id)) : null;
+    const rawOld = before.has(id) ? before.get(id) : null, rawNext = after.has(id) ? after.get(id) : null;
+    const old = rawOld ? observedItem(rawOld) : null, next = rawNext ? observedItem(rawNext) : null;
     if (old && next) {
       const [l, r] = changedPair(old, next);
-      if (Object.keys(l).length === 1 && Object.keys(r).length === 1) continue;
+      if (Object.keys(l).length === 1 && Object.keys(r).length === 1) { changed = true; continue; }
       left.push(l); right.push(r); pairs = true;
-    } else if (old) left.push(old); else right.push(next);
+      if (!changed && (Object.keys(l).length !== Object.keys(rawOld).length || Object.keys(r).length !== Object.keys(rawNext).length)) changed = true;
+    } else if (old) {
+      left.push(old);
+      if (!changed && old !== rawOld && Object.keys(old).length !== Object.keys(rawOld).length) changed = true;
+    } else {
+      right.push(next);
+      if (!changed && next !== rawNext && Object.keys(next).length !== Object.keys(rawNext).length) changed = true;
+    }
   }
+  if (pairs && record.changes !== "fields") changed = true;
   const compact = { ...record, before: left, after: right };
   if (pairs) compact.changes = "fields";
+  if (changed) return compact;
   return stable(compact) === stable(record) ? record : compact;
 }
 
@@ -29957,18 +30184,20 @@ function compactHistory(store, { dryRun = false, now = Date.now(), prepare = asy
     const summary = { dryRun: Boolean(dryRun), records: { loose: 0, kept: 0, rewritten: 0, unchanged: 0, empty: 0, duplicate: 0, duplicateItems: 0, skipped: 0 }, bytes: { before: 0, after: 0 }, packs: [], removed: 0 };
     const span = store.logger?.span?.("history.compact");
     try {
-      await store.refresh();
+      const keepBodies = new Map();
+      await store.refresh({ keepBodies });
       const files = [...store.loose].filter(([, e]) => e).map(([f]) => f);
       summary.records.skipped = store.loose.size - files.length;
       const packed = new Map();
       for (const p of store.packs.values()) if (p) p.entries.forEach((e, i) => { if (!packed.has(e.id)) packed.set(e.id, { pack: p, index: i }); });
       const plans = [];
       for (let s = 0; s < files.length; s += READ_BATCH) await Promise.all(files.slice(s, s + READ_BATCH).map(async file => {
-        const read = await store.readLooseSized(file);
+        const read = keepBodies.get(file) ?? await store.readLooseSized(file);
         if (!read) { if (read === null) summary.records.skipped++; return; }
-        const { record, bytes } = read, compact = compactRecord(record);
-        plans.push({ file, id: record.id, at: record.at, bytes, compact, digest: digest(stable(compact)), changed: compact !== record });
+        const { record, bytes, raw } = read, compact = compactRecord(record);
+        plans.push({ file, id: record.id, at: record.at, bytes, raw, record, compact, digest: "", changed: compact !== record });
       }));
+      keepBodies.clear();
       plans.sort((a, b) => cmpTime(a.at, b.at) || cmp(a.id, b.id));
       summary.records.loose = plans.length;
       for (const p of plans) summary.bytes.before += p.bytes;
@@ -30027,25 +30256,47 @@ function compactHistory(store, { dryRun = false, now = Date.now(), prepare = asy
         summary.bytes.after += w.pack.bytes + (w.indexBytes ?? Buffer.byteLength(await store.read(w.pack.file)));
         for (const r of w.records) stored.set(r.id, r);
       }
+      const toRemove = [];
       for (const p of plans) {
         if (loose.has(p.id)) { summary.bytes.after += p.bytes; continue; }
-        await check();
-        const cur = await store.readLoose(p.file);
-        if (cur === undefined) { store.loose.delete(p.file); continue; }
-        if (!cur || digest(stable(compactRecord(cur))) !== p.digest) throw new Error(`History record ${p.file} changed while it was compacted; the remaining loose files are kept.`);
+        toRemove.push(p);
+      }
+      const verifyRemove = async p => {
+        let curRaw;
+        try { curRaw = await store.read(p.file); }
+        catch (err) {
+          if (!await store.adapter.exists(p.file)) { store.loose.delete(p.file); return; }
+          throw err;
+        }
+        let cur = p.record;
+        if (p.raw === undefined || curRaw !== p.raw) {
+          cur = null;
+          try { cur = JSON.parse(curRaw); } catch {}
+          if (!cur || digest(stable(compactRecord(cur))) !== (p.digest ||= digest(stable(p.compact)))) {
+            throw new Error(`History record ${p.file} changed while it was compacted; the remaining loose files are kept.`);
+          }
+        }
         const earlier = packed.get(p.id);
         if (earlier) {
           const copy = await store.copy(earlier);
           if (!copy || !compactedFrom(copy, cur)) throw new Error(`History record ${p.file} differs from its packed copy; both are kept for review.`);
           await guard(earlier.pack);
-        } else if (kept.has(p.id) && stable(stored.get(p.id)) !== stable(kept.get(p.id))) {
-          throw new Error(`History record ${p.file} is missing from the new packs; the remaining loose files are kept.`);
+        } else if (kept.has(p.id)) {
+          const saved = stored.get(p.id), want = kept.get(p.id);
+          if (saved !== want && stable(saved) !== stable(want)) {
+            throw new Error(`History record ${p.file} is missing from the new packs; the remaining loose files are kept.`);
+          }
         }
         assertPhysicalPath(store.adapter.getBasePath?.(), p.file);
         await store.adapter.remove(p.file);
+        p.raw = "";
         store.loose.delete(p.file);
         store.indexDirty = true;
         summary.removed++;
+      };
+      for (let s = 0; s < toRemove.length; s += READ_BATCH) {
+        await check();
+        await Promise.all(toRemove.slice(s, s + READ_BATCH).map(verifyRemove));
       }
       store.saveCacheSoon();
       return summary;
@@ -30301,7 +30552,7 @@ class HistoryStore {
     let record = null; try { record = JSON.parse(raw); } catch {}
     const prob = recordProblem(record, baseName(file).slice(0, -5));
     if (prob) { this.problems.set(file, prob); return null; }
-    return { record, bytes: Buffer.byteLength(raw) };
+    return { record, bytes: Buffer.byteLength(raw), raw };
   }
   ensureItemIndex() {
     if (!this.indexDirty && this.itemIndex) return this.itemIndex;
@@ -30325,7 +30576,7 @@ class HistoryStore {
     this.indexDirty = false;
     return idx;
   }
-  async refresh({ reuse = false } = {}) {
+  async refresh({ reuse = false, keepBodies = null } = {}) {
     const adapter = this.adapter;
     if (reuse && !this.stale && Date.now() - this.listedAt < LISTING_REUSE_MS) return;
     this.stale = false;
@@ -30346,8 +30597,10 @@ class HistoryStore {
       return false;
     });
     const span = fresh.length ? this.logger?.span?.("history.load") : null;
-    for (let s = 0; s < fresh.length; s += 16) await Promise.all(fresh.slice(s, s + 16).map(async f => {
-      const r = await this.readLoose(f);
+    for (let s = 0; s < fresh.length; s += 64) await Promise.all(fresh.slice(s, s + 64).map(async f => {
+      const sized = keepBodies ? await this.readLooseSized(f) : null;
+      const r = keepBodies ? (sized ? sized.record : sized) : await this.readLoose(f);
+      if (keepBodies && sized) keepBodies.set(f, sized);
       if (r !== undefined) { this.loose.set(f, r && { ...entryOf(r), observedBy: r.observedBy, file: f }); changed = true; }
     }));
     span?.end({ read: fresh.length, reused, files: files.length });
@@ -32710,8 +32963,9 @@ const {
 const HELD_VOTE_TEXT = "One vote cannot be read on this device; the result waits for it.";
 const DECISION_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const historyChangeCache = new WeakMap(), ballotsIndexCache = new WeakMap(), validBallotValuesCache = new WeakMap();
+const tallyWeak = new WeakMap(), stateWeak = new WeakMap();
 const tallyCache = new Map(), stateCache = new Map();
-const CACHE_MAX = 256;
+const CACHE_MAX = 4096;
 
 const heldOf = (settings, id) => { try { return Number(settings?.heldBallots?.(id)) || 0; } catch { return 0; } };
 const heldBallotsOf = (held, decisionId) => (Array.isArray(held?.records) ? held.records : [])
@@ -32803,47 +33057,87 @@ function latestBallotAt(history) {
   return latest;
 }
 
+function allFrozen(bucket) {
+  for (let i = 0; i < bucket.length; i++) if (!Object.isFrozen(bucket[i])) return false;
+  return true;
+}
+function sameRefs(a, b) {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+function freezeTally(t) {
+  Object.freeze(t.counts);
+  for (const b of t.ballots) { Object.freeze(b.choices); Object.freeze(b); }
+  Object.freeze(t.ballots);
+  for (const v of t.void) { Object.freeze(v.choices); Object.freeze(v); }
+  Object.freeze(t.void);
+  if (t.result.tied) Object.freeze(t.result.tied);
+  Object.freeze(t.result);
+  return Object.freeze(t);
+}
+function freezeState(s) {
+  if (s.tally && !Object.isFrozen(s.tally)) freezeTally(s.tally);
+  return Object.freeze(s);
+}
+function weakGet(wmap, rec, key, bucket) {
+  const m = wmap.get(rec), hit = m?.get(key);
+  return hit && sameRefs(hit.bucket, bucket) ? hit.value : null;
+}
+function weakSet(wmap, rec, key, bucket, value) {
+  let m = wmap.get(rec);
+  if (!m) wmap.set(rec, (m = new Map()));
+  else if (m.size >= 16) m.clear();
+  m.set(key, { bucket: bucket.slice(), value });
+  return value;
+}
+
 function decisionSignatureKey(d) {
   const v = d.values || {}, hist = d.history || [], lastEv = hist.at(-1);
-  return JSON.stringify([
-    d.id, d.heads || [], d.conflicts ? Object.keys(d.conflicts).sort() : [], hist.length, lastEv?.id || "", lastEv?.at || "",
-    v.status || "", v.outcome || "", v.mode || "", Boolean(v.allowOther), v.quorum ?? null, v.closesAt || "", v.owner || "",
-    Array.isArray(v.options) ? v.options.map(o => [o?.id || "", o?.label || ""]) : [],
-    Array.isArray(v.eligible) ? v.eligible : [],
-    d.tiebreak ? [d.tiebreak.choice, d.tiebreak.actor, d.tiebreak.at, d.tiebreak.flag] : null,
-    d.extension ? [d.extension.extensions, d.extension.deadline, d.extension.since, d.extension.reason] : null,
-  ]);
+  const cKeys = d.conflicts ? Object.keys(d.conflicts) : [];
+  if (cKeys.length > 1) cKeys.sort();
+  let opts = "";
+  if (Array.isArray(v.options)) {
+    for (let i = 0; i < v.options.length; i++) opts += `${i ? "," : ""}${v.options[i]?.id || ""}:${v.options[i]?.label || ""}`;
+  }
+  const elig = Array.isArray(v.eligible) ? v.eligible.join(",") : "";
+  const tb = d.tiebreak ? `${d.tiebreak.choice}|${d.tiebreak.actor}|${d.tiebreak.at}|${d.tiebreak.flag}` : "";
+  const ex = d.extension ? `${d.extension.extensions}|${d.extension.deadline}|${d.extension.since}|${d.extension.reason}` : "";
+  const heads = Array.isArray(d.heads) ? d.heads.join(",") : "";
+  return `${d.id}\x1f${heads}\x1f${cKeys.join(",")}\x1f${hist.length}\x1f${lastEv?.id || ""}\x1f${lastEv?.at || ""}\x1f`
+    + `${v.status || ""}\x1f${v.outcome || ""}\x1f${v.mode || ""}\x1f${v.allowOther ? 1 : 0}\x1f${v.quorum ?? ""}\x1f`
+    + `${v.closesAt || ""}\x1f${v.owner || ""}\x1f${opts}\x1f${elig}\x1f${tb}\x1f${ex}`;
 }
 
 function ballotBucketSignature(bucket) {
-  if (!bucket.length) return "[]";
-  return JSON.stringify(bucket.map(b => {
-    const v = b.values || {}, h = b.history || [];
-    return [
-      b.id, b.heads || [], b.conflicts ? Object.keys(b.conflicts).length : 0, v.owner || "", v.decisionId || "",
-      Boolean(v.withdrawn), Array.isArray(v.choices) ? v.choices : [], v.otherText || "", h.length, latestBallotAt(h),
-    ];
-  }));
+  if (!bucket.length) return "";
+  let out = "";
+  for (let i = 0; i < bucket.length; i++) {
+    const b = bucket[i], v = b.values || {}, h = b.history || [];
+    const heads = Array.isArray(b.heads) ? b.heads.join(",") : "";
+    const cc = b.conflicts ? Object.keys(b.conflicts).length : 0;
+    const ch = Array.isArray(v.choices) ? v.choices.join(",") : "";
+    out += `${i ? "\x1d" : ""}${b.id}\x1f${heads}\x1f${cc}\x1f${v.owner || ""}\x1f${v.decisionId || ""}\x1f`
+      + `${v.withdrawn ? 1 : 0}\x1f${ch}\x1f${v.otherText || ""}\x1f${h.length}\x1f${latestBallotAt(h)}`;
+  }
+  return out;
 }
 
-const cloneTally = t => ({
-  counts: { ...t.counts }, voters: t.voters, quorumMet: t.quorumMet,
-  ballots: t.ballots.map(b => ({ ...b, choices: [...b.choices] })), excluded: t.excluded, closed: t.closed,
-  void: t.void.map(v => ({ ...v, choices: [...v.choices] })), editedAt: t.editedAt,
-  result: { ...t.result, ...(t.result.tied ? { tied: [...t.result.tied] } : {}) },
-});
-const cloneDecisionState = s => { const tally = s.tally ? cloneTally(s.tally) : null; return { ...s, tally, result: tally ? tally.result : null }; };
-const lruGet = (map, key, clone) => { const hit = map.get(key); if (!hit) return null; map.delete(key); map.set(key, hit); return clone(hit); };
-const lruSet = (map, key, value, clone) => { map.set(key, value); if (map.size > CACHE_MAX) map.delete(map.keys().next().value); return clone(value); };
+const lruGet = (map, key) => { const hit = map.get(key); if (!hit) return null; map.delete(key); map.set(key, hit); return hit; };
+const lruSet = (map, key, value) => { map.set(key, value); if (map.size > CACHE_MAX) map.delete(map.keys().next().value); return value; };
 
-function tallyDecision(decision, ballots, now = Date.now(), { deadline, format = 1, held = 0, _bucket = null, _decSig = "", _balSig = "" } = {}) {
+function tallyDecision(decision, ballots, now = Date.now(), { deadline, format = 1, held = 0, _bucket = null, _decSig = "", _balSig = "", _frozen = null } = {}) {
   const values = decision.values, ends = deadline === undefined ? values?.closesAt : deadline;
   const endsMs = ends ? Date.parse(ends) : NaN, nowNum = now instanceof Date ? now.getTime() : Number(now);
   const closedFlag = values?.status !== "open" || Boolean(ends && Number.isFinite(endsMs) && nowNum >= endsMs);
   const bucket = _bucket || getBallotsForDecision(ballots, decision.id);
-  const cacheKey = (!ends || Number.isFinite(endsMs)) && !(held > 0)
-    ? JSON.stringify([_decSig || decisionSignatureKey(decision), _balSig || ballotBucketSignature(bucket), ends || "", closedFlag, format]) : "";
-  if (cacheKey) { const hit = lruGet(tallyCache, cacheKey, cloneTally); if (hit) return hit; }
+  const cacheable = (!ends || Number.isFinite(endsMs)) && !(held > 0);
+  const useWeak = cacheable && (_frozen !== null ? _frozen : Object.isFrozen(decision) && allFrozen(bucket));
+  const weakKey = useWeak ? `${ends || ""}\x1f${closedFlag ? 1 : 0}\x1f${format}` : "";
+  if (weakKey) { const hit = weakGet(tallyWeak, decision, weakKey, bucket); if (hit) return hit; }
+  const cacheKey = cacheable && !useWeak
+    ? `${_decSig || decisionSignatureKey(decision)}\x1e${_balSig || ballotBucketSignature(bucket)}\x1e${ends || ""}\x1e${closedFlag ? 1 : 0}\x1e${format}` : "";
+  if (cacheKey) { const hit = lruGet(tallyCache, cacheKey); if (hit) return hit; }
 
   const tally = {
     counts: {}, voters: 0, quorumMet: false, ballots: [], excluded: 0, closed: true, void: [], editedAt: "",
@@ -32912,7 +33206,8 @@ function tallyDecision(decision, ballots, now = Date.now(), { deadline, format =
     delete result.otherText;
     result.incomplete = true;
   }
-  return cacheKey ? lruSet(tallyCache, cacheKey, tally, cloneTally) : tally;
+  if (weakKey) return weakSet(tallyWeak, decision, weakKey, bucket, freezeTally(tally));
+  return cacheKey ? lruSet(tallyCache, cacheKey, freezeTally(tally)) : tally;
 }
 
 const laterIso = (a, b) => (!a ? b : !b ? a : compareIsoTime(a, b) >= 0 ? a : b);
@@ -32937,11 +33232,11 @@ function extensionOf(record, flags = []) {
   return best;
 }
 
-function voteDeadline(record, ballots, format, now, _bucket = null, _decSig = "", _balSig = "") {
+function voteDeadline(record, ballots, format, now, _bucket = null, _decSig = "", _balSig = "", _frozen = null) {
   const values = record.values, closesAt = values.closesAt;
   if (!closesAt || format < DECISION_FORMAT) return { deadline: closesAt || "", extensions: 0, unanswered: "" };
   const bucket = _bucket || getBallotsForDecision(ballots, record.id);
-  const times = tallyDecision(record, bucket, now, { deadline: "", _bucket: bucket, _decSig, _balSig }).ballots
+  const times = tallyDecision(record, bucket, now, { deadline: "", _bucket: bucket, _decSig, _balSig, _frozen }).ballots
     .map(b => Date.parse(b.at)).filter(Number.isFinite).sort((a, b) => a - b);
   const changed = Date.parse(definitionChangedAt(record, TALLY_FIELDS)), last = times.length ? times.at(-1) : -Infinity, length = EXTENSION_DAYS * DAY;
   const startAt = Date.parse(closesAt);
@@ -33024,26 +33319,33 @@ function stateTimeBucket(record, settings, time) {
 function decisionState(record, ballots = [], { team = null, now = Date.now(), heldBallots = null } = {}) {
   const settings = { ...teamOf(team), heldBallots }, time = now instanceof Date ? now.getTime() : Number(now), values = record.values;
   const held = heldOf(settings, record.id), bucket = getBallotsForDecision(ballots, record.id);
-  const tBucket = stateTimeBucket(record, settings, time), decSig = decisionSignatureKey(record), balSig = ballotBucketSignature(bucket);
-  const cacheKey = tBucket !== null && !(held > 0) ? JSON.stringify([decSig, balSig, settings.decisionFormat, settings.tieBreaker || "", tBucket]) : "";
-  if (cacheKey) { const hit = lruGet(stateCache, cacheKey, cloneDecisionState); if (hit) return hit; }
+  const tBucket = stateTimeBucket(record, settings, time), cacheable = tBucket !== null && !(held > 0);
+  const useWeak = cacheable && Object.isFrozen(record) && allFrozen(bucket);
+  const weakKey = useWeak ? `${settings.decisionFormat}\x1f${settings.tieBreaker || ""}\x1f${tBucket}` : "";
+  if (weakKey) { const hit = weakGet(stateWeak, record, weakKey, bucket); if (hit) return hit; }
+  const decSig = !useWeak && cacheable ? decisionSignatureKey(record) : "";
+  const balSig = !useWeak && cacheable ? ballotBucketSignature(bucket) : "";
+  const cacheKey = cacheable && !useWeak ? `${decSig}\x1e${balSig}\x1e${settings.decisionFormat}\x1e${settings.tieBreaker || ""}\x1e${tBucket}` : "";
+  if (cacheKey) { const hit = lruGet(stateCache, cacheKey); if (hit) return hit; }
+  const store = st => (weakKey ? weakSet(stateWeak, record, weakKey, bucket, freezeState(st))
+    : cacheKey ? lruSet(stateCache, cacheKey, freezeState(st)) : st);
 
   const state = {
     phase: "voting", deadline: typeof values.closesAt === "string" ? values.closesAt : "", extensions: 0, unanswered: "",
     tally: null, result: null, outcome: "", decidedBy: "", waiting: "", counting: false, conflicted: Object.keys(record.conflicts || {}).length > 0,
   };
   if (state.conflicted || values.status === "draft") {
-    state.tally = tallyDecision(record, bucket, time, { held, _bucket: bucket, _decSig: decSig, _balSig: balSig });
+    state.tally = tallyDecision(record, bucket, time, { held, _bucket: bucket, _decSig: decSig, _balSig: balSig, _frozen: useWeak });
     state.result = state.tally.result;
     if (values.status === "draft") state.phase = "draft";
     else if (values.status === "closed") state.phase = "closed";
     else if (state.deadline && time >= Date.parse(state.deadline)) state.phase = "ended";
     if (state.conflicted) state.waiting = "owner";
-    return cacheKey ? lruSet(stateCache, cacheKey, state, cloneDecisionState) : state;
+    return store(state);
   }
   const closedAt = values.status === "closed" ? Date.parse(latestWith(record.history, "status")?.at || "") : NaN;
-  Object.assign(state, voteDeadline(record, bucket, settings.decisionFormat, closedAt < time ? closedAt : time, bucket, decSig, balSig));
-  state.tally = tallyDecision(record, bucket, time, { deadline: state.deadline, format: settings.decisionFormat, held, _bucket: bucket, _decSig: decSig, _balSig: balSig });
+  Object.assign(state, voteDeadline(record, bucket, settings.decisionFormat, closedAt < time ? closedAt : time, bucket, decSig, balSig, useWeak));
+  state.tally = tallyDecision(record, bucket, time, { deadline: state.deadline, format: settings.decisionFormat, held, _bucket: bucket, _decSig: decSig, _balSig: balSig, _frozen: useWeak });
   const result = state.result = state.tally.result;
   if (values.status === "closed") Object.assign(state, { phase: "closed", outcome: values.outcome || "", decidedBy: "owner" });
   else if (settings.decisionFormat >= DECISION_FORMAT && state.deadline && time >= Date.parse(state.deadline) && time < Date.parse(state.deadline) + VOTE_GRACE_MS) state.counting = true;
@@ -33055,7 +33357,7 @@ function decisionState(record, ballots = [], { team = null, now = Date.now(), he
     else if (record.tiebreak && (result.tied || []).includes(record.tiebreak.choice)) Object.assign(state, { outcome: record.tiebreak.choice, decidedBy: "tiebreak" });
     else state.waiting = "tiebreak";
   }
-  return cacheKey ? lruSet(stateCache, cacheKey, state, cloneDecisionState) : state;
+  return store(state);
 }
 
 function tiedAt(record, ballots, team, time) {
@@ -33172,11 +33474,42 @@ const rowsKey = rows => rows.map(r => `${r.id}:${r.reason}`).join(",");
 const receiptKeys = keys => !keys || typeof keys[Symbol.iterator] !== "function" || [...keys].some(k => typeof k !== "string" || k.startsWith("reminder."));
 const workspaceMatters = d => !d || typeof d !== "object" || d.records === null || d.documents === null || Boolean(d.records?.changed?.length || d.records?.removed?.length || d.documents?.removed?.length);
 
+const REMINDER_ID_CACHE = new Map(), REMINDER_ID_MAX = 8192, COMMENT_MENTIONS = new WeakMap();
+function reminderId(actor, key) {
+  let k = typeof actor === "string" && !actor.includes("\x1f") ? actor : null;
+  if (k !== null) {
+    for (let i = 0; i < key.length; i++) {
+      const part = key[i];
+      if (typeof part === "string" && !part.includes("\x1f")) k += `\x1fs:${part}`;
+      else if (typeof part === "number" && Number.isFinite(part)) k += `\x1fn:${part}`;
+      else { k = null; break; }
+    }
+  }
+  if (k !== null) {
+    const hit = REMINDER_ID_CACHE.get(k);
+    if (hit) return hit;
+    const id = digest(JSON.stringify([actor, ...key]));
+    if (REMINDER_ID_CACHE.size >= REMINDER_ID_MAX) REMINDER_ID_CACHE.clear();
+    REMINDER_ID_CACHE.set(k, id);
+    return id;
+  }
+  return digest(JSON.stringify([actor, ...key]));
+}
+function membersSignature(members) {
+  let out = "";
+  for (let i = 0; i < members.length; i++) {
+    const m = members[i];
+    out += `${i ? "\x1e" : ""}${m?.id || ""}\x1f${m?.label || ""}\x1f${Array.isArray(m?.aliases) ? m.aliases.join(",") : ""}`;
+  }
+  return out;
+}
+
 function computeReminders({
   actor, tasks = [], decisions = [], ballots = [], comments = [], members = [],
   documentTopic = () => null, pages = [], team = {}, bound = () => null, history = () => null, now = new Date(),
 }) {
   if (!actor) return { rows: [], nextChangeAt: Infinity };
+  const rst = restarts(), mSig = membersSignature(members);
   const today = dateKey(now), soon = new Date(now); soon.setDate(soon.getDate() + 3);
   const soonKey = dateKey(soon), nowMs = now.getTime();
   let nextChangeAt = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime();
@@ -33198,7 +33531,7 @@ function computeReminders({
   const reviewDecs = new Set(reviews.map(({ info }) => info.decisionId).filter(Boolean));
   const isRevDec = r => reviewDecs.has(r.id) || isReviewDecision(r.values);
   const add = (kind, rec, reason, key, category, title = rec.values.title, extra = {}) => rows.push({
-    id: digest(JSON.stringify([actor, ...key])), kind, targetId: rec.id, reason, category,
+    id: reminderId(actor, key), kind, targetId: rec.id, reason, category,
     title: title || t("Untitled"), sourcePath: rec.source?.path || rec.values.note || "", due: rec.values.due || "", ...extra,
   });
 
@@ -33212,8 +33545,8 @@ function computeReminders({
     const since = cat => {
       if (cand) return {};
       const list = Array.isArray(rec.history) && rec.history.length ? null : history(rec.id);
-      starts ||= restarts().taskStartsOf(rec, actor, list);
-      return restarts().sinceField(restarts().taskSince(starts, cat));
+      starts ||= rst.taskStartsOf(rec, actor, list);
+      return rst.sinceField(rst.taskSince(starts, cat));
     };
     if (submitted && (owner === actor || createdBy === actor)) add("task", rec, ACCEPTANCE, [rec.id, "acceptance"], "assignment", undefined, since("assignment"));
     if (!cand && !assigned.includes(actor)) continue;
@@ -33239,16 +33572,22 @@ function computeReminders({
     if (!clean(rec) || rec.archived || isRevDec(rec) || bound(rec)) continue;
     const v = rec.values, st = v.status === "open" ? decisionState(rec, ballotsByDec.get(rec.id) || [], { team, now }) : null;
     if (st) changesAt(Date.parse(st.deadline || "") + (st.counting ? VOTE_GRACE_MS : 0));
-    const start = restarts().decisionStart(rec);
+    const start = rst.decisionStart(rec);
     for (const todo of decisionTodos(rec, st, actor, { team, memberIds, ballot: ballotsById.get(`${rec.id}--${actor}`) || null })) {
-      const reason = decisionReason(todo, st, team, v), since = restarts().sinceField(restarts().decisionSince(start, todo.category, st?.tally?.editedAt));
+      const reason = decisionReason(todo, st, team, v), since = rst.sinceField(rst.decisionSince(start, todo.category, st?.tally?.editedAt));
       add("decision", rec, reason, [rec.id, ...todo.key], todo.category, v.title, todo.category === "draft" || todo.category === "decision-close" ? since
         : { due: todo.due, ...(todo.category === "decision-edited" && v.owner !== actor ? { sender: v.owner } : {}), ...since });
     }
   }
   for (const rec of comments) {
     const text = rec?.values?.text || "";
-    if (!clean(rec) || rec.values.deleted || rec.values.owner === actor || !text.includes("@") || !mentions(text, members).includes(actor)) continue;
+    if (!clean(rec) || rec.values.deleted || rec.values.owner === actor || !text.includes("@")) continue;
+    let mentioned = COMMENT_MENTIONS.get(rec);
+    if (!mentioned || mentioned.text !== text || (mentioned.members !== members && mentioned.mSig !== mSig)) {
+      mentioned = { text, members, mSig, ids: mentions(text, members) };
+      COMMENT_MENTIONS.set(rec, mentioned);
+    }
+    if (!mentioned.ids.includes(actor)) continue;
     const dec = rec.values.decisionId ? decsById.get(rec.values.decisionId) : undefined;
     const task = rec.values.taskId ? tasksById.get(rec.values.taskId) : undefined;
     const doc = rec.values.documentId ? documentTopic(rec) : null;
@@ -33262,17 +33601,17 @@ function computeReminders({
     const base = { kind: "page", targetId: page.path, title, sourcePath: page.path, due: "", review: info.state, round: info.round, ...(info.round > 1 && info.since ? { since: info.since } : {}) };
     if (info.reviewers.includes(actor) && info.state === "pending") {
       rows.push({
-        id: digest(JSON.stringify([actor, "page", page.path, ...(info.round > 1 ? [info.round] : [])])),
+        id: reminderId(actor, ["page", page.path, ...(info.round > 1 ? [info.round] : [])]),
         reason: "Agent page waits for your review", category: "page-review", ...base, agent: true,
       });
     } else if (info.reviewers.includes(actor) && info.state === "revised") {
       rows.push({
-        id: digest(JSON.stringify([actor, "page-revised", page.path, info.round])),
+        id: reminderId(actor, ["page-revised", page.path, info.round]),
         reason: "Revised page waits for your re-review", category: "page-rereview", ...base, agent: true,
       });
     } else if (info.state === "changes-requested" && waitsFor(info, actor, reqOf(info))) {
       rows.push({
-        id: digest(JSON.stringify([actor, "page-changes", page.path, info.round])),
+        id: reminderId(actor, ["page-changes", page.path, info.round]),
         reason: "Changes were requested on your page", category: "page-revise", ...base,
       });
     }
@@ -33941,9 +34280,16 @@ const ordered = list => (Array.isArray(list) ? list : []).filter(plain)
   .sort((a, b) => cmpTime(a.at, b.at) || String(a.id || "").localeCompare(String(b.id || "")));
 const itemIn = (list, id) => (Array.isArray(list) ? list.find(i => plain(i) && i.id === id) : undefined);
 
+const EMPTY_STARTS = Object.freeze({ reopened: NaN, assigned: NaN, moved: NaN });
+const decStartCache = new WeakMap(), journalStepCache = new WeakMap();
+
 function decisionStart(record) {
+  const hist = record?.history;
+  if (!Array.isArray(hist) || hist.length < 2) return NaN;
+  const last = hist[hist.length - 1], cached = decStartCache.get(hist);
+  if (cached && cached.len === hist.length && cached.lastId === last?.id && cached.lastAt === last?.at) return cached.start;
   let status = null, closesAt = "", start = NaN;
-  for (const ev of ordered(record?.history)) {
+  for (const ev of ordered(hist)) {
     const p = plain(ev.patch) ? ev.patch : {}, at = timeOf(ev.at), first = status === null;
     const next = has(p, "status") ? p.status : first ? "open" : status;
     const dl = has(p, "closesAt") ? p.closesAt : closesAt;
@@ -33952,6 +34298,7 @@ function decisionStart(record) {
     status = next;
     closesAt = typeof dl === "string" ? dl : "";
   }
+  decStartCache.set(hist, { len: hist.length, lastId: last?.id, lastAt: last?.at, start });
   return start;
 }
 
@@ -33975,7 +34322,15 @@ function itemState(item, full) {
   return s;
 }
 
-const journalSteps = rec => ordered(rec?.history).map(e => patchStep(plain(e.patch) ? e.patch : {}, timeOf(e.at)));
+function journalSteps(rec) {
+  const hist = rec?.history;
+  if (!Array.isArray(hist) || !hist.length) return [];
+  const last = hist[hist.length - 1], cached = journalStepCache.get(hist);
+  if (cached && cached.len === hist.length && cached.lastId === last?.id && cached.lastAt === last?.at) return cached.steps;
+  const steps = ordered(hist).map(e => patchStep(plain(e.patch) ? e.patch : {}, timeOf(e.at)));
+  journalStepCache.set(hist, { len: hist.length, lastId: last?.id, lastAt: last?.at, steps });
+  return steps;
+}
 
 function historySteps(records, id) {
   const list = ordered(records), steps = [];
@@ -34019,7 +34374,15 @@ function taskStarts(steps, actor) {
   return { reopened, assigned, moved };
 }
 
-const taskStartsOf = (rec, actor, records) => taskStarts(Array.isArray(rec?.history) && rec.history.length ? journalSteps(rec) : historySteps(records, rec?.id), actor);
+function taskStartsOf(rec, actor, records) {
+  const hist = rec?.history;
+  if (Array.isArray(hist) && hist.length) {
+    if (hist.length < 2) return EMPTY_STARTS;
+    return taskStarts(journalSteps(rec), actor);
+  }
+  if (!Array.isArray(records) || !records.length) return EMPTY_STARTS;
+  return taskStarts(historySteps(records, rec?.id), actor);
+}
 const taskSince = (starts, cat) => (!starts ? NaN : cat === "deadline" ? latest(starts.reopened, starts.assigned, starts.moved) : latest(starts.reopened, starts.assigned));
 const decisionSince = (start, cat, editedAt) => (SINCE_EDIT.has(cat) ? latest(start, timeOf(editedAt)) : start);
 const sinceField = time => (Number.isFinite(time) ? { since: new Date(time).toISOString() } : {});
@@ -37640,6 +38003,7 @@ class Journal {
   }
 
   serialize(fn) { return this._chain("_q", fn); }
+  get stats() { return this._stats; }
   errors() { return clone(this.diagnostics); }
   held() { return clone(this._held); }
   heldRecord(kind, id) {
@@ -37654,7 +38018,19 @@ class Journal {
   }
   teamSettings() { try { return C.teamOf(this.team()); } catch { return C.teamOf(null); } }
   notices() { return clone([...this.notes, ...this.passNotes]); }
-  list(kind) { return (this._idx("_byKind", this.records, r => r.kind).get(kind) || C.NONE).map(r => this.attributed(r)); }
+  list(kind) {
+    const cache = this._byKindAttr;
+    if (cache && cache.r === this.records && cache.a === this.adminReceipts) {
+      return cache.m.get(kind) || C.NONE;
+    }
+    const by = this._idx("_byKind", this.records, r => r.kind), m = new Map();
+    const hasAdmin = this.adminReceipts.size > 0;
+    for (const [k, arr] of by) {
+      m.set(k, Object.freeze(hasAdmin ? arr.map(r => this.attributed(r)) : arr.map(r => (Object.isFrozen(r) ? r : freeze(r)))));
+    }
+    this._byKindAttr = { r: this.records, a: this.adminReceipts, m };
+    return m.get(kind) || C.NONE;
+  }
   revision() {
     if (this._rev?.r !== this.records || this._rev.a !== this.adminReceipts) {
       this._rev = { r: this.records, a: this.adminReceipts, v: (this._rev?.v || 0) + 1 };
@@ -37662,7 +38038,9 @@ class Journal {
     return this._rev.v;
   }
   attributed(rec) {
-    const recs = this.adminReceipts.size ? (this._idx("_recIdx", this.adminReceipts, r => `${r.entity}/${r.entityId}`).get(`${rec.kind}/${rec.id}`) || C.NONE) : C.NONE;
+    if (!this.adminReceipts.size) return Object.isFrozen(rec) ? rec : freeze(rec);
+    const recs = this._idx("_recIdx", this.adminReceipts, r => `${r.entity}/${r.entityId}`).get(`${rec.kind}/${rec.id}`) || C.NONE;
+    if (!recs.length) return Object.isFrozen(rec) ? rec : freeze(rec);
     const authors = recs.map(r => {
       const ev = this.loaded.get(r.event);
       if (!ev || ev.admin === true || !ev.parents.length || r.entity !== ev.entity || r.entityId !== ev.entityId || r.at !== ev.at || r.owner !== ev.actor) return "";
@@ -37849,7 +38227,9 @@ class Journal {
           this._cGroups.clear();
           this._cListed = false;
         }
-        if (Array.isArray(req?.paths) && this._inc()) listing = await this._listingWith(req.paths);
+        if (Array.isArray(req?.paths) && (this._inc() || (req.trustListing && this._lastList?.key === layout))) {
+          listing = await this._listingWith(req.paths);
+        }
         if (listing) mode = "paths";
         else {
           this._links = new Set();
@@ -38259,7 +38639,7 @@ class Journal {
   async _cachedRead(path, load, opts) {
     const {
       map = this._metaF, key = "value", gen = "meta", limit, tooLarge, check,
-      cacheable = true, failMap = null, info: given, onCheckErr = null, bumpContent = false,
+      cacheable = true, failMap = null, info: given, onCheckErr = null, bumpContent = false, expectedFile = "",
     } = opts;
     const forced = Boolean(this._forced?.has(path)), hit = map.get(path);
     if (this._forced && !forced && hit) {
@@ -38280,7 +38660,7 @@ class Journal {
       let val, unver = false;
       if (cached) {
         try {
-          val = check(cached[2], null);
+          val = check(cached[2], null, expectedFile);
           unver = true;
         } catch {
           unver = false;
@@ -38291,7 +38671,7 @@ class Journal {
         try { text = await this._readFile(path, limit, tooLarge, info); }
         catch (err) { throw onCheckErr ? Object.assign(heldErr(err?.message || String(err), "invalid"), { transient: true }) : err; }
         try { raw = JSON.parse(text); } catch (err) { throw onCheckErr ? heldErr(err.message, "invalid") : err; }
-        try { val = check(raw, text); } catch (err) {
+        try { val = check(raw, text, expectedFile); } catch (err) {
           if (onCheckErr) onCheckErr(err, raw);
           throw err;
         }
@@ -38492,6 +38872,18 @@ class Journal {
     for (const f of new Set(pending.map(i => C.parentOf(i.path)))) {
       await this._cacheGroup(f, f === C.LEGACY_ROOT ? "legacy" : f === C.ROOT_OF() ? "events" : baseName(f));
     }
+    const onLooseErr = (err, val) => {
+      const prob = fileProblem(err, val, false);
+      let refs = [];
+      try { refs = plain(val) && plain(val.patch) ? P.references(val) : []; } catch {}
+      throw Object.assign(heldErr(prob.reason, prob.kind, prob.key, prob.actor, prob.creation), { refs });
+    };
+    const checkLoose = (ev, _text, expectedFile) => {
+      ensure(plain(ev) && typeof ev.id === "string" && Array.isArray(ev.parents) && ev.parents.every(x => typeof x === "string"), "Invalid event envelope.");
+      C.envelope(ev);
+      ensure(expectedFile === `${ev.id}.json`, "Event ID does not match filename.");
+      return ev;
+    };
     await inBatches(pending, C.READ_BATCH, async ({ root, path: p, info }) => {
       try {
         const file = root === C.LEGACY_ROOT ? relName(p, root) : recordName("events", p);
@@ -38499,19 +38891,7 @@ class Journal {
         if (this._links.has(p)) assertPhysicalPath(this._base(), p, LEGACY_OPT);
         await this._cachedRead(p, load, {
           map: this.looseFiles, key: "event", gen: "loose", limit: C.MAX_BYTES, tooLarge: "Event is too large.",
-          failMap: this._failF, info, bumpContent: true,
-          check: ev => {
-            ensure(plain(ev) && typeof ev.id === "string" && Array.isArray(ev.parents) && ev.parents.every(x => typeof x === "string"), "Invalid event envelope.");
-            C.envelope(ev);
-            ensure(file === `${ev.id}.json`, "Event ID does not match filename.");
-            return ev;
-          },
-          onCheckErr: (err, val) => {
-            const prob = fileProblem(err, val, false);
-            let refs = [];
-            try { refs = plain(val) && plain(val.patch) ? P.references(val) : []; } catch {}
-            throw Object.assign(heldErr(prob.reason, prob.kind, prob.key, prob.actor, prob.creation), { refs });
-          },
+          failMap: this._failF, info, bumpContent: true, expectedFile: file, check: checkLoose, onCheckErr: onLooseErr,
         });
         kept++;
       } catch (err) {
@@ -38520,7 +38900,11 @@ class Journal {
       }
     });
     if (kept !== this.looseFiles.size) this._sweep(this.looseFiles, load, "loose");
-    for (const p of this._failF.keys()) if (!listed.some(l => l.includes(p))) this._failF.delete(p);
+    if (this._failF.size) {
+      const listedSet = new Set();
+      for (const l of listed) for (const p of l) listedSet.add(p);
+      for (const p of this._failF.keys()) if (!listedSet.has(p)) this._failF.delete(p);
+    }
     failures.sort((a, b) => a.path.localeCompare(b.path));
     const failKey = stable(failures);
     const noteFailures = res => {
@@ -39444,6 +39828,7 @@ class Journal {
       const actor = this.actor(), base = this._base();
       if (!validLogin(actor)) return { ...summary, reason: "identity" };
       if (typeof this.adapter.remove !== "function") return { ...summary, reason: "unsupported" };
+      const touched = [];
       try {
         for (const [folder, pat] of [[place("staging"), /^(?:event|receipt|flag)-[0-9a-f-]{36}\.json\.tmp$/], [C.PACKS_OF(), P_TMP]]) {
           if (!await this.adapter.exists(folder)) continue;
@@ -39462,23 +39847,49 @@ class Journal {
         if (!plan) return summary.repaired || summary.healed || summary.temporary ? summary : { ...summary, reason: "not-ready" };
         const written = [];
         for (const pack of plan.packs) written.push(await this._writePack(pack, actor));
-        for (const pack of written) { summary.packs.push(pack.id); summary.events += pack.events.length; }
+        for (const pack of written) {
+          summary.packs.push(pack.id);
+          summary.events += pack.events.length;
+          touched.push(...pack.files);
+        }
         const files = [...written.flatMap(p => p.files), ...[...plan.holders].flatMap(id => [`${C.PACKS_OF()}/${id}.json`, `${C.PACKS_OF()}/${id}.index.json`])];
         let ignored = false;
         try { ignored = (await this._checkIgnore(files)) === true; } catch {}
         this.passNotes = ignored ? [{ path: `${C.PACKS_OF()}/`, message: C.PACKS_IGNORED() }] : [];
         if (ignored) return { ...summary, reason: "ignored" };
-        for (const ev of C.retireOrder([...written.flatMap(p => p.events), ...plan.packed])) {
+        const ordered = C.retireOrder([...written.flatMap(p => p.events), ...plan.packed]);
+        const byEntity = new Map();
+        for (const ev of ordered) {
+          const k = `${ev.entity}/${ev.entityId}`;
+          let chain = byEntity.get(k);
+          if (!chain) byEntity.set(k, (chain = []));
+          chain.push(ev);
+        }
+        const retireOne = async ev => {
           const p = this._rootP.get(ev.id) || C.eventPath(ev);
           assertPhysicalPath(base, p);
-          if (!await this.adapter.exists(p)) continue;
-          ensure(stable(JSON.parse(await this.adapter.read(p))) === stable(ev), DISAGREE);
+          let body;
+          try { body = await this.adapter.read(p); }
+          catch (err) {
+            if (!await this.adapter.exists(p)) return;
+            throw err;
+          }
+          ensure(stable(JSON.parse(body)) === stable(ev), DISAGREE);
           await this.adapter.remove(p);
+          touched.push(p);
           summary.removed++;
-        }
+        };
+        await inBatches([...byEntity.values()], C.READ_BATCH, async chain => {
+          for (const ev of chain) await retireOne(ev);
+        });
         summary.topics = plan.topics;
         return summary;
-      } finally { try { await this.load(); } catch {} }
+      } finally {
+        if (touched.length || summary.healed || summary.repaired) {
+          const fast = touched.length && !summary.healed && !summary.repaired ? { paths: touched, trustListing: true } : null;
+          try { await this.load(fast); } catch {}
+        }
+      }
     });
   }
 }

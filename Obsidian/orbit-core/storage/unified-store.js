@@ -62,39 +62,43 @@ function normalizeTaskRecord(raw, { now = new Date().toISOString(), actor = "", 
   });
 }
 
+function fastIsoCompare(a, b) {
+  if (typeof a === "string" && typeof b === "string" && a.length === 24 && b.length === 24
+    && a.charCodeAt(23) === 90 && b.charCodeAt(23) === 90 && a.charCodeAt(10) === 84 && b.charCodeAt(10) === 84) {
+    return a < b ? -1 : a > b ? 1 : 0;
+  }
+  const ta = Date.parse(a || "") || 0, tb = Date.parse(b || "") || 0;
+  return ta - tb;
+}
+
 function compareEventOrder(a, b) {
-  const ta = Date.parse(a?.at || "") || 0, tb = Date.parse(b?.at || "") || 0;
-  if (ta !== tb) return ta - tb;
+  const dt = fastIsoCompare(a?.at, b?.at);
+  if (dt !== 0) return dt;
   const sa = Number(a?.seq) || 0, sb = Number(b?.seq) || 0;
   if (sa !== sb) return sa - sb;
   const ia = String(a?.eventId || a?.id || ""), ib = String(b?.eventId || b?.id || "");
   return ia < ib ? -1 : ia > ib ? 1 : 0;
 }
 
+function applyTaskEventTo(byId, ev) {
+  const id = String(ev.taskId || ev.patch?.id || ev.id || "").trim();
+  if (!id) return null;
+  const prev = byId.get(id), op = TASK_EVENT_OPS.includes(ev.op) ? ev.op : "update";
+  const merged = { ...(prev || {}), ...(ev.patch || {}), id, updatedAt: ev.at || prev?.updatedAt || new Date().toISOString(), rev: (prev?.rev || 0) + 1 };
+  if (op === "archive") merged.archived = true;
+  else if (op === "restore") { merged.archived = false; merged.deleted = false; }
+  else if (op === "delete") merged.deleted = true;
+  const rec = normalizeTaskRecord(merged, { now: ev.at || new Date().toISOString(), actor: ev.actor, device: ev.device });
+  if (rec) byId.set(id, rec);
+  return rec ? { id, prev, rec } : null;
+}
+
 function foldTaskEvents(eventsIterable) {
   const byId = new Map();
   for (const ev of [...(eventsIterable || [])].filter(e => e && typeof e === "object" && e.kind !== "doc-meta").sort(compareEventOrder)) {
-    const id = String(ev.taskId || ev.patch?.id || ev.id || "").trim();
-    if (!id) continue;
-    const prev = byId.get(id), op = TASK_EVENT_OPS.includes(ev.op) ? ev.op : "update";
-    const merged = { ...(prev || {}), ...(ev.patch || {}), id, updatedAt: ev.at || prev?.updatedAt || new Date().toISOString(), rev: (prev?.rev || 0) + 1 };
-    if (op === "archive") merged.archived = true;
-    else if (op === "restore") { merged.archived = false; merged.deleted = false; }
-    else if (op === "delete") merged.deleted = true;
-    const rec = normalizeTaskRecord(merged, { now: ev.at || new Date().toISOString(), actor: ev.actor, device: ev.device });
-    if (rec) byId.set(id, rec);
+    applyTaskEventTo(byId, ev);
   }
   return byId;
-}
-
-function foldDocMetaEvents(eventsIterable) {
-  const byPath = new Map();
-  for (const ev of [...(eventsIterable || [])].filter(e => e && e.kind === "doc-meta" && typeof e.path === "string" && e.path).sort(compareEventOrder)) {
-    const prev = byPath.get(ev.path) || {};
-    if (ev.op === "delete") byPath.delete(ev.path);
-    else byPath.set(ev.path, Object.freeze({ ...prev, ...(ev.patch || {}), path: ev.path, updatedAt: ev.at || prev.updatedAt || "" }));
-  }
-  return byPath;
 }
 
 function parseTaskJsonl(rawText) {
@@ -195,22 +199,45 @@ function createUnifiedStore({
 } = {}) {
   if (!adapter || typeof folderOf !== "function") throw new Error("createUnifiedStore requires adapter and folderOf.");
   const fileCache = new Map();
-  let tasks = new Map(), docMeta = new Map(), byNoteIdx = new Map(), byStatusIdx = new Map(), rev = 0, seq = 0, disposed = false;
+  let tasks = new Map(), docMeta = new Map(), byNoteIdx = new Map(), byStatusIdx = new Map();
+  let rev = 0, seq = 0, disposed = false, lastEvent = null;
   const safeSeg = v => String(v || "local").trim().toLowerCase().replace(/[^a-z0-9._-]+/g, "-") || "local";
-  const push = (map, k, v) => { let a = map.get(k); if (!a) map.set(k, (a = [])); a.push(v); };
+  const idxPut = (map, k, id, rec) => { let b = map.get(k); if (!b) map.set(k, (b = new Map())); b.set(id, rec); };
+  const idxDel = (map, k, id) => { const b = map.get(k); if (b) { b.delete(id); if (!b.size) map.delete(k); } };
+  function indexTask(prev, rec) {
+    if (prev && !prev.deleted) {
+      if (prev.note && (rec.deleted || rec.note !== prev.note)) idxDel(byNoteIdx, prev.note, prev.id);
+      if (rec.deleted || rec.status !== prev.status) idxDel(byStatusIdx, prev.status, prev.id);
+    }
+    if (rec && !rec.deleted) {
+      if (rec.note) idxPut(byNoteIdx, rec.note, rec.id, rec);
+      idxPut(byStatusIdx, rec.status, rec.id, rec);
+    }
+  }
+  function applyIncremental(ev) {
+    if (ev.kind === "doc-meta") {
+      if (typeof ev.path !== "string" || !ev.path) return;
+      if (ev.op === "delete") docMeta.delete(ev.path);
+      else {
+        const prev = docMeta.get(ev.path) || {};
+        docMeta.set(ev.path, Object.freeze({ ...prev, ...(ev.patch || {}), path: ev.path, updatedAt: ev.at || prev.updatedAt || "" }));
+      }
+      return;
+    }
+    const res = applyTaskEventTo(tasks, ev);
+    if (res) indexTask(res.prev, res.rec);
+  }
 
   function refoldAll() {
     const allEvents = [];
     for (const entry of fileCache.values()) allEvents.push(...entry.events);
-    tasks = foldTaskEvents(allEvents);
-    docMeta = foldDocMetaEvents(allEvents);
+    allEvents.sort(compareEventOrder);
+    lastEvent = allEvents.length ? allEvents[allEvents.length - 1] : null;
+    tasks = new Map();
+    docMeta = new Map();
     byNoteIdx = new Map();
     byStatusIdx = new Map();
-    for (const rec of tasks.values()) {
-      if (rec.deleted) continue;
-      if (rec.note) push(byNoteIdx, rec.note, rec);
-      push(byStatusIdx, rec.status, rec);
-    }
+    for (const ev of allEvents) if (ev && typeof ev === "object") applyIncremental(ev);
   }
   async function listJsonlFiles(root) {
     const out = [];
@@ -239,7 +266,10 @@ function createUnifiedStore({
     const files = await listJsonlFiles(folderOf("tasksDb")), present = new Set(files);
     let changed = false;
     for (const old of [...fileCache.keys()]) if (!present.has(old)) { fileCache.delete(old); changed = true; }
-    for (const f of files) try { if (await readOneFile(f)) changed = true; } catch {}
+    for (let i = 0; i < files.length; i += 32) {
+      const results = await Promise.all(files.slice(i, i + 32).map(f => readOneFile(f).catch(() => false)));
+      if (results.some(Boolean)) changed = true;
+    }
     if (changed || rev === 0) { refoldAll(); rev++; }
     return { revision: rev, count: tasks.size };
   }
@@ -247,24 +277,44 @@ function createUnifiedStore({
     const root = folderOf("tasksDb"), name = `${safeSeg(actor())}--${safeSeg(device())}.jsonl`;
     return monthlyCollections.has("tasksDb") ? `${root}/${monthOf(at) || monthOf(new Date().toISOString())}/${name}` : `${root}/${name}`;
   }
-  async function appendEvent(event, { silent = false } = {}) {
-    const filePath = ownWritePath(event.at), line = serializeTaskEvent(event);
-    await ensureParentDirs(adapter, filePath);
-    if (typeof adapter.append === "function" && await adapter.exists?.(filePath)) await adapter.append(filePath, line);
-    else {
-      const existing = (await adapter.exists?.(filePath)) ? await adapter.read(filePath).catch(() => "") : "";
-      await atomicWriteFile(adapter, filePath, existing + line);
+  async function appendBatch(events, { silent = false } = {}) {
+    if (!events.length) return;
+    const byFile = new Map(), changedIds = new Set();
+    let monotonic = true;
+    for (const ev of events) {
+      const p = ownWritePath(ev.at);
+      let list = byFile.get(p);
+      if (!list) byFile.set(p, (list = []));
+      list.push(ev);
+      changedIds.add(ev.id || ev.path || "");
+      if (monotonic && lastEvent && compareEventOrder(lastEvent, ev) > 0) monotonic = false;
     }
-    const cached = fileCache.get(filePath) || { mtime: NaN, size: NaN, events: [] };
-    cached.events = [...cached.events, event];
-    const st = typeof adapter.stat === "function" ? await adapter.stat(filePath).catch(() => null) : null;
-    cached.mtime = statMtimeMs(st);
-    cached.size = Number(st?.size);
-    fileCache.set(filePath, cached);
-    refoldAll();
+    for (const [filePath, list] of byFile) {
+      let payload = "";
+      for (let i = 0; i < list.length; i++) payload += serializeTaskEvent(list[i]);
+      await ensureParentDirs(adapter, filePath);
+      if (typeof adapter.append === "function" && await adapter.exists?.(filePath)) await adapter.append(filePath, payload);
+      else {
+        const existing = (await adapter.exists?.(filePath)) ? await adapter.read(filePath).catch(() => "") : "";
+        await atomicWriteFile(adapter, filePath, existing + payload);
+      }
+      let cached = fileCache.get(filePath);
+      if (!cached) fileCache.set(filePath, (cached = { mtime: NaN, size: NaN, events: [] }));
+      for (let i = 0; i < list.length; i++) cached.events.push(list[i]);
+      const st = typeof adapter.stat === "function" ? await adapter.stat(filePath).catch(() => null) : null;
+      cached.mtime = statMtimeMs(st);
+      cached.size = Number(st?.size);
+    }
+    if (monotonic) {
+      for (let i = 0; i < events.length; i++) {
+        applyIncremental(events[i]);
+        lastEvent = events[i];
+      }
+    } else refoldAll();
     rev++;
-    if (!silent) onChange({ collection: "tasksDb", changedIds: new Set([event.id || event.path || ""]), revision: rev });
+    if (!silent) onChange({ collection: "tasksDb", changedIds, revision: rev });
   }
+  const appendEvent = (event, opts) => appendBatch([event], opts);
   async function upsert(patch, { op = "", dryRun = false, silent = false } = {}) {
     if (disposed) throw new Error("UnifiedStore is disposed.");
     const now = new Date().toISOString(), id = String(patch?.id || "").trim() || makeUuid(), prev = tasks.get(id);
@@ -275,22 +325,43 @@ function createUnifiedStore({
     await appendEvent({ eventId: makeUuid(), op: resolvedOp, id, at: now, seq: ++seq, actor: actor(), device: device(), patch: { ...patch, id } }, { silent });
     return tasks.get(id) || candidate;
   }
+  async function upsertMany(patches, { op = "", dryRun = false, silent = false } = {}) {
+    if (disposed) throw new Error("UnifiedStore is disposed.");
+    const list = Array.isArray(patches) ? patches : [];
+    if (!list.length) return [];
+    const now = new Date().toISOString(), who = actor(), dev = device(), events = [], preview = [], seen = new Map();
+    for (const patch of list) {
+      const id = String(patch?.id || "").trim() || makeUuid(), prev = seen.has(id) ? seen.get(id) : tasks.get(id);
+      const resolvedOp = TASK_EVENT_OPS.includes(op) ? op : (prev ? "update" : "create");
+      const candidate = normalizeTaskRecord({ ...(prev || {}), ...patch, id, updatedAt: now, rev: (prev?.rev || 0) + 1 }, { now, actor: who, device: dev });
+      if (!candidate) throw new Error("Invalid task record.");
+      seen.set(id, candidate);
+      preview.push(candidate);
+      events.push({ eventId: makeUuid(), op: resolvedOp, id, at: now, seq: ++seq, actor: who, device: dev, patch: { ...patch, id } });
+    }
+    if (dryRun) return preview;
+    await appendBatch(events, { silent });
+    return preview.map(c => tasks.get(c.id) || c);
+  }
 
   return {
     load, revision: () => rev,
     list(filter = {}) {
-      const out = [];
-      for (const rec of tasks.values()) {
+      const out = [], st = filter.status ? normStatus(filter.status) : "";
+      const source = !filter.includeDeleted
+        ? (filter.note ? (byNoteIdx.get(filter.note)?.values() || []) : st ? (byStatusIdx.get(st)?.values() || []) : tasks.values())
+        : tasks.values();
+      for (const rec of source) {
         if ((rec.deleted && !filter.includeDeleted) || (rec.archived && !filter.includeArchived)) continue;
-        if ((filter.status && rec.status !== normStatus(filter.status)) || (filter.note && rec.note !== filter.note) || (filter.assignee && !rec.assignees.includes(filter.assignee))) continue;
+        if ((st && rec.status !== st) || (filter.note && rec.note !== filter.note) || (filter.assignee && !rec.assignees.includes(filter.assignee))) continue;
         out.push(rec);
       }
       return out;
     },
     get: id => { const r = tasks.get(String(id || "")); return r && !r.deleted ? r : null; },
-    byNote: notePath => [...(byNoteIdx.get(String(notePath || "")) || [])],
-    byStatus: status => [...(byStatusIdx.get(normStatus(status)) || [])],
-    upsert,
+    byNote: notePath => [...(byNoteIdx.get(String(notePath || ""))?.values() || [])],
+    byStatus: status => [...(byStatusIdx.get(normStatus(status))?.values() || [])],
+    upsert, upsertMany,
     archive: (id, opts = {}) => (tasks.has(id) ? upsert({ id, archived: true }, { ...opts, op: "archive" }) : Promise.resolve(null)),
     restore: (id, opts = {}) => (tasks.has(id) ? upsert({ id, archived: false, deleted: false }, { ...opts, op: "restore" }) : Promise.resolve(null)),
     remove: async (id, opts = {}) => (!tasks.has(id) ? false : (await upsert({ id, deleted: true }, { ...opts, op: "delete" }), true)),
@@ -307,10 +378,9 @@ function createUnifiedStore({
     async migrateFromMarkdown(sourcePath, raw, { dryRun = false, actor: mActor = actor(), device: mDevice = device() } = {}) {
       const plan = migrateMarkdownTasks(raw, { sourcePath, actor: mActor, device: mDevice });
       if (dryRun || !plan.tasks.length) return { ...plan, applied: false };
-      let imported = 0;
-      for (const rec of plan.tasks) { if (!tasks.has(rec.id)) { await upsert(rec, { op: "migrate", silent: true }); imported++; } }
-      if (imported > 0) onChange({ collection: "tasksDb", changedIds: new Set(plan.tasks.map(t => t.id)), revision: rev });
-      return { ...plan, stats: { ...plan.stats, imported }, applied: imported > 0 };
+      const pending = plan.tasks.filter(rec => !tasks.has(rec.id));
+      if (pending.length) await upsertMany(pending, { op: "migrate", silent: false });
+      return { ...plan, stats: { ...plan.stats, imported: pending.length }, applied: pending.length > 0 };
     },
     async invalidate(changedPaths = null) {
       if (disposed) return { changedIds: new Set(), revision: rev };
@@ -351,6 +421,7 @@ function createUnifiedStore({
     },
     dispose() {
       disposed = true;
+      lastEvent = null;
       for (const m of [fileCache, tasks, docMeta, byNoteIdx, byStatusIdx]) m.clear();
       void cacheFile;
     },

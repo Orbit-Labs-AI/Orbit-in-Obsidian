@@ -273,6 +273,15 @@ function canonicalValue(key, value) {
   if (BOOLEAN_KEYS.has(key)) return value === true || value === "true" ? true : value === false || value === "false" ? false : undefined;
   return typeof value === "string" && !/[\x00-\x1f]/.test(value) ? value : undefined;
 }
+function samePropVal(a, b) {
+  if (a === b) return true;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+  }
+  return false;
+}
 function normalizeValues(frontmatter = {}, { kind = kindOf(frontmatter) } = {}) {
   const fm = { ...frontmatter }, changes = [], kept = [], required = new Set(KINDS[kind]?.required || []);
   for (const key of Object.keys(fm)) {
@@ -281,24 +290,35 @@ function normalizeValues(frontmatter = {}, { kind = kindOf(frontmatter) } = {}) 
     if (next === undefined) { kept.push(key); continue; }
     if ((next === null || (Array.isArray(next) && !next.length)) && !required.has(key)) { delete fm[key]; changes.push({ key, what: "removed" }); continue; }
     if (next === null) { kept.push(key); continue; }
-    if (JSON.stringify(next) !== JSON.stringify(fm[key])) { fm[key] = next; changes.push({ key, what: "value" }); }
+    if (!samePropVal(next, fm[key])) { fm[key] = next; changes.push({ key, what: "value" }); }
   }
   return { frontmatter: fm, changes, kept };
 }
 
 function frontMatterScan(text) {
   if (typeof text !== "string") return { block: null, overLimit: false };
-  const bom = text.startsWith("\uFEFF") ? 1 : 0, open = /^---(\r?\n)/.exec(text.slice(bom));
-  if (!open) return { block: null, overLimit: false };
+  const bom = text.charCodeAt(0) === 0xFEFF ? 1 : 0;
+  if (text.charCodeAt(bom) !== 45 || text.charCodeAt(bom + 1) !== 45 || text.charCodeAt(bom + 2) !== 45) return { block: null, overLimit: false };
+  const c3 = text.charCodeAt(bom + 3);
+  let eol, start;
+  if (c3 === 10) { eol = "\n"; start = bom + 4; }
+  else if (c3 === 13 && text.charCodeAt(bom + 4) === 10) { eol = "\r\n"; start = bom + 5; }
+  else return { block: null, overLimit: false };
   const lines = [];
-  for (let at = bom + open[0].length, count = 0; count <= MAX_LINES; count++) {
+  for (let at = start, count = 0; count <= MAX_LINES; count++) {
     let end = text.indexOf("\n", at);
     const last = end < 0;
     if (last) end = text.length;
-    const line = text.slice(at, end).replace(/\r$/, "");
-    if (line === "---" || line === "...") return { block: { bom: Boolean(bom), eol: open[1], to: at + 3, lines }, overLimit: false };
+    const lineEnd = end > at && text.charCodeAt(end - 1) === 13 ? end - 1 : end;
+    if (lineEnd - at === 3) {
+      const c0 = text.charCodeAt(at);
+      if ((c0 === 45 && text.charCodeAt(at + 1) === 45 && text.charCodeAt(at + 2) === 45)
+        || (c0 === 46 && text.charCodeAt(at + 1) === 46 && text.charCodeAt(at + 2) === 46)) {
+        return { block: { bom: Boolean(bom), eol, to: at + 3, lines }, overLimit: false };
+      }
+    }
     if (last) return { block: null, overLimit: false };
-    lines.push(line);
+    lines.push(text.slice(at, lineEnd));
     at = end + 1;
   }
   return { block: null, overLimit: true };

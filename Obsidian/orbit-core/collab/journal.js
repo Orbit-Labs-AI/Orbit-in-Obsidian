@@ -198,6 +198,7 @@ class Journal {
   }
 
   serialize(fn) { return this._chain("_q", fn); }
+  get stats() { return this._stats; }
   errors() { return clone(this.diagnostics); }
   held() { return clone(this._held); }
   heldRecord(kind, id) {
@@ -212,7 +213,19 @@ class Journal {
   }
   teamSettings() { try { return C.teamOf(this.team()); } catch { return C.teamOf(null); } }
   notices() { return clone([...this.notes, ...this.passNotes]); }
-  list(kind) { return (this._idx("_byKind", this.records, r => r.kind).get(kind) || C.NONE).map(r => this.attributed(r)); }
+  list(kind) {
+    const cache = this._byKindAttr;
+    if (cache && cache.r === this.records && cache.a === this.adminReceipts) {
+      return cache.m.get(kind) || C.NONE;
+    }
+    const by = this._idx("_byKind", this.records, r => r.kind), m = new Map();
+    const hasAdmin = this.adminReceipts.size > 0;
+    for (const [k, arr] of by) {
+      m.set(k, Object.freeze(hasAdmin ? arr.map(r => this.attributed(r)) : arr.map(r => (Object.isFrozen(r) ? r : freeze(r)))));
+    }
+    this._byKindAttr = { r: this.records, a: this.adminReceipts, m };
+    return m.get(kind) || C.NONE;
+  }
   revision() {
     if (this._rev?.r !== this.records || this._rev.a !== this.adminReceipts) {
       this._rev = { r: this.records, a: this.adminReceipts, v: (this._rev?.v || 0) + 1 };
@@ -220,7 +233,9 @@ class Journal {
     return this._rev.v;
   }
   attributed(rec) {
-    const recs = this.adminReceipts.size ? (this._idx("_recIdx", this.adminReceipts, r => `${r.entity}/${r.entityId}`).get(`${rec.kind}/${rec.id}`) || C.NONE) : C.NONE;
+    if (!this.adminReceipts.size) return Object.isFrozen(rec) ? rec : freeze(rec);
+    const recs = this._idx("_recIdx", this.adminReceipts, r => `${r.entity}/${r.entityId}`).get(`${rec.kind}/${rec.id}`) || C.NONE;
+    if (!recs.length) return Object.isFrozen(rec) ? rec : freeze(rec);
     const authors = recs.map(r => {
       const ev = this.loaded.get(r.event);
       if (!ev || ev.admin === true || !ev.parents.length || r.entity !== ev.entity || r.entityId !== ev.entityId || r.at !== ev.at || r.owner !== ev.actor) return "";
@@ -407,7 +422,9 @@ class Journal {
           this._cGroups.clear();
           this._cListed = false;
         }
-        if (Array.isArray(req?.paths) && this._inc()) listing = await this._listingWith(req.paths);
+        if (Array.isArray(req?.paths) && (this._inc() || (req.trustListing && this._lastList?.key === layout))) {
+          listing = await this._listingWith(req.paths);
+        }
         if (listing) mode = "paths";
         else {
           this._links = new Set();
@@ -817,7 +834,7 @@ class Journal {
   async _cachedRead(path, load, opts) {
     const {
       map = this._metaF, key = "value", gen = "meta", limit, tooLarge, check,
-      cacheable = true, failMap = null, info: given, onCheckErr = null, bumpContent = false,
+      cacheable = true, failMap = null, info: given, onCheckErr = null, bumpContent = false, expectedFile = "",
     } = opts;
     const forced = Boolean(this._forced?.has(path)), hit = map.get(path);
     if (this._forced && !forced && hit) {
@@ -838,7 +855,7 @@ class Journal {
       let val, unver = false;
       if (cached) {
         try {
-          val = check(cached[2], null);
+          val = check(cached[2], null, expectedFile);
           unver = true;
         } catch {
           unver = false;
@@ -849,7 +866,7 @@ class Journal {
         try { text = await this._readFile(path, limit, tooLarge, info); }
         catch (err) { throw onCheckErr ? Object.assign(heldErr(err?.message || String(err), "invalid"), { transient: true }) : err; }
         try { raw = JSON.parse(text); } catch (err) { throw onCheckErr ? heldErr(err.message, "invalid") : err; }
-        try { val = check(raw, text); } catch (err) {
+        try { val = check(raw, text, expectedFile); } catch (err) {
           if (onCheckErr) onCheckErr(err, raw);
           throw err;
         }
@@ -1050,6 +1067,18 @@ class Journal {
     for (const f of new Set(pending.map(i => C.parentOf(i.path)))) {
       await this._cacheGroup(f, f === C.LEGACY_ROOT ? "legacy" : f === C.ROOT_OF() ? "events" : baseName(f));
     }
+    const onLooseErr = (err, val) => {
+      const prob = fileProblem(err, val, false);
+      let refs = [];
+      try { refs = plain(val) && plain(val.patch) ? P.references(val) : []; } catch {}
+      throw Object.assign(heldErr(prob.reason, prob.kind, prob.key, prob.actor, prob.creation), { refs });
+    };
+    const checkLoose = (ev, _text, expectedFile) => {
+      ensure(plain(ev) && typeof ev.id === "string" && Array.isArray(ev.parents) && ev.parents.every(x => typeof x === "string"), "Invalid event envelope.");
+      C.envelope(ev);
+      ensure(expectedFile === `${ev.id}.json`, "Event ID does not match filename.");
+      return ev;
+    };
     await inBatches(pending, C.READ_BATCH, async ({ root, path: p, info }) => {
       try {
         const file = root === C.LEGACY_ROOT ? relName(p, root) : recordName("events", p);
@@ -1057,19 +1086,7 @@ class Journal {
         if (this._links.has(p)) assertPhysicalPath(this._base(), p, LEGACY_OPT);
         await this._cachedRead(p, load, {
           map: this.looseFiles, key: "event", gen: "loose", limit: C.MAX_BYTES, tooLarge: "Event is too large.",
-          failMap: this._failF, info, bumpContent: true,
-          check: ev => {
-            ensure(plain(ev) && typeof ev.id === "string" && Array.isArray(ev.parents) && ev.parents.every(x => typeof x === "string"), "Invalid event envelope.");
-            C.envelope(ev);
-            ensure(file === `${ev.id}.json`, "Event ID does not match filename.");
-            return ev;
-          },
-          onCheckErr: (err, val) => {
-            const prob = fileProblem(err, val, false);
-            let refs = [];
-            try { refs = plain(val) && plain(val.patch) ? P.references(val) : []; } catch {}
-            throw Object.assign(heldErr(prob.reason, prob.kind, prob.key, prob.actor, prob.creation), { refs });
-          },
+          failMap: this._failF, info, bumpContent: true, expectedFile: file, check: checkLoose, onCheckErr: onLooseErr,
         });
         kept++;
       } catch (err) {
@@ -1078,7 +1095,11 @@ class Journal {
       }
     });
     if (kept !== this.looseFiles.size) this._sweep(this.looseFiles, load, "loose");
-    for (const p of this._failF.keys()) if (!listed.some(l => l.includes(p))) this._failF.delete(p);
+    if (this._failF.size) {
+      const listedSet = new Set();
+      for (const l of listed) for (const p of l) listedSet.add(p);
+      for (const p of this._failF.keys()) if (!listedSet.has(p)) this._failF.delete(p);
+    }
     failures.sort((a, b) => a.path.localeCompare(b.path));
     const failKey = stable(failures);
     const noteFailures = res => {
@@ -2002,6 +2023,7 @@ class Journal {
       const actor = this.actor(), base = this._base();
       if (!validLogin(actor)) return { ...summary, reason: "identity" };
       if (typeof this.adapter.remove !== "function") return { ...summary, reason: "unsupported" };
+      const touched = [];
       try {
         for (const [folder, pat] of [[place("staging"), /^(?:event|receipt|flag)-[0-9a-f-]{36}\.json\.tmp$/], [C.PACKS_OF(), P_TMP]]) {
           if (!await this.adapter.exists(folder)) continue;
@@ -2020,23 +2042,49 @@ class Journal {
         if (!plan) return summary.repaired || summary.healed || summary.temporary ? summary : { ...summary, reason: "not-ready" };
         const written = [];
         for (const pack of plan.packs) written.push(await this._writePack(pack, actor));
-        for (const pack of written) { summary.packs.push(pack.id); summary.events += pack.events.length; }
+        for (const pack of written) {
+          summary.packs.push(pack.id);
+          summary.events += pack.events.length;
+          touched.push(...pack.files);
+        }
         const files = [...written.flatMap(p => p.files), ...[...plan.holders].flatMap(id => [`${C.PACKS_OF()}/${id}.json`, `${C.PACKS_OF()}/${id}.index.json`])];
         let ignored = false;
         try { ignored = (await this._checkIgnore(files)) === true; } catch {}
         this.passNotes = ignored ? [{ path: `${C.PACKS_OF()}/`, message: C.PACKS_IGNORED() }] : [];
         if (ignored) return { ...summary, reason: "ignored" };
-        for (const ev of C.retireOrder([...written.flatMap(p => p.events), ...plan.packed])) {
+        const ordered = C.retireOrder([...written.flatMap(p => p.events), ...plan.packed]);
+        const byEntity = new Map();
+        for (const ev of ordered) {
+          const k = `${ev.entity}/${ev.entityId}`;
+          let chain = byEntity.get(k);
+          if (!chain) byEntity.set(k, (chain = []));
+          chain.push(ev);
+        }
+        const retireOne = async ev => {
           const p = this._rootP.get(ev.id) || C.eventPath(ev);
           assertPhysicalPath(base, p);
-          if (!await this.adapter.exists(p)) continue;
-          ensure(stable(JSON.parse(await this.adapter.read(p))) === stable(ev), DISAGREE);
+          let body;
+          try { body = await this.adapter.read(p); }
+          catch (err) {
+            if (!await this.adapter.exists(p)) return;
+            throw err;
+          }
+          ensure(stable(JSON.parse(body)) === stable(ev), DISAGREE);
           await this.adapter.remove(p);
+          touched.push(p);
           summary.removed++;
-        }
+        };
+        await inBatches([...byEntity.values()], C.READ_BATCH, async chain => {
+          for (const ev of chain) await retireOne(ev);
+        });
         summary.topics = plan.topics;
         return summary;
-      } finally { try { await this.load(); } catch {} }
+      } finally {
+        if (touched.length || summary.healed || summary.repaired) {
+          const fast = touched.length && !summary.healed && !summary.repaired ? { paths: touched, trustListing: true } : null;
+          try { await this.load(fast); } catch {}
+        }
+      }
     });
   }
 }

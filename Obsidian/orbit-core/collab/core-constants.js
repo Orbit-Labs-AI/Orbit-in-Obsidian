@@ -102,13 +102,16 @@ const sameList = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === 
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const fieldValue = (k, v, f) => (has(v, f) ? v[f] : OPTIONAL[k]?.[f]);
 const clone = v => JSON.parse(JSON.stringify(v));
-const freeze = v => {
-  if (v !== null && typeof v === "object" && !Object.isFrozen(v)) {
-    Object.freeze(v);
-    for (const i of Array.isArray(v) ? v : Object.values(v)) freeze(i);
+function freeze(v) {
+  if (v === null || typeof v !== "object" || Object.isFrozen(v)) return v;
+  Object.freeze(v);
+  if (Array.isArray(v)) {
+    for (let i = 0; i < v.length; i++) freeze(v[i]);
+  } else {
+    for (const k in v) if (Object.prototype.hasOwnProperty.call(v, k)) freeze(v[k]);
   }
   return v;
-};
+}
 const inBatches = async (items, size, work) => {
   for (let at = 0; at < items.length; at += size) {
     await Promise.all(items.slice(at, at + size).map(work));
@@ -133,14 +136,26 @@ const array = (v, max, check, name) => ensure(
   Array.isArray(v) && v.length <= max && v.every(check) && new Set(v.map(stable)).size === v.length,
   `Invalid ${name}.`,
 );
-const iso = v => {
-  try { return typeof v === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(v) && new Date(v).toISOString() === v; }
-  catch { return false; }
-};
-const date = v => {
-  try { return /^\d{4}-\d\d-\d\d$/.test(v) && new Date(`${v}T00:00:00.000Z`).toISOString().slice(0, 10) === v; }
-  catch { return false; }
-};
+const MONTH_DAYS = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+const isDig = (s, i) => { const c = s.charCodeAt(i); return c >= 48 && c <= 57; };
+const dig2 = (s, i) => (s.charCodeAt(i) - 48) * 10 + (s.charCodeAt(i + 1) - 48);
+function validYmd(s) {
+  if (!isDig(s, 0) || !isDig(s, 1) || !isDig(s, 2) || !isDig(s, 3) || !isDig(s, 5) || !isDig(s, 6) || !isDig(s, 8) || !isDig(s, 9)) return false;
+  const y = dig2(s, 0) * 100 + dig2(s, 2), m = dig2(s, 5), d = dig2(s, 8);
+  if (m < 1 || m > 12 || d < 1) return false;
+  const maxD = m === 2 && (y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0)) ? 29 : MONTH_DAYS[m];
+  return d <= maxD;
+}
+function iso(v) {
+  if (typeof v !== "string" || v.length !== 24 || v.charCodeAt(4) !== 45 || v.charCodeAt(7) !== 45
+    || v.charCodeAt(10) !== 84 || v.charCodeAt(13) !== 58 || v.charCodeAt(16) !== 58
+    || v.charCodeAt(19) !== 46 || v.charCodeAt(23) !== 90) return false;
+  if (!validYmd(v)) return false;
+  if (!isDig(v, 11) || !isDig(v, 12) || !isDig(v, 14) || !isDig(v, 15) || !isDig(v, 17) || !isDig(v, 18)
+    || !isDig(v, 20) || !isDig(v, 21) || !isDig(v, 22)) return false;
+  return dig2(v, 11) <= 23 && dig2(v, 14) <= 59 && dig2(v, 17) <= 59;
+}
+const date = v => typeof v === "string" && v.length === 10 && v.charCodeAt(4) === 45 && v.charCodeAt(7) === 45 && validYmd(v);
 
 function stampAfter(...times) {
   const now = Date.now();
