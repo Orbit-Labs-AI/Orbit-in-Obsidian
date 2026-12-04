@@ -14,7 +14,7 @@
 
 | 开发版 | 日期 | 发布 | 带来了什么 |
 | --- | --- | --- | --- |
-| dev.20 | 2026-12-04 | —（准备中） | 统一中央协作库与结构化任务库（`records/tasks-db/`）、从通知直达看板内嵌任务/决策详情视图、维护者专属 `.gitattributes` 保护、Orbit Projects 智能绑定与 PR/议题详情全面升级、个人效率版扩展（6 离线核心 + 2 可选联网插件、独立 Orbit PDF、选择记录）、中英文功能全景手册、深度代码瘦身、性能优化，以及 300+ 项实证问题修复。 |
+| dev.20 | 2026-12-04 | [预发布](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases/tag/orbit-collab-v0.1.0-dev.20) | 统一中央协作库与结构化任务库（`records/tasks-db/`）、从通知直达看板内嵌任务/决策详情视图、维护者专属 `.gitattributes` 保护、Orbit Projects 智能绑定与 PR/议题详情全面升级、个人效率版扩展（6 离线核心 + 2 可选联网插件、独立 Orbit PDF、选择记录）、中英文功能全景手册、深度代码瘦身、性能优化，以及 368 项团队实证问题修复（另含个人版 68 项修复）。 |
 | dev.19 | 2026-12-04 | [预发布](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases/tag/orbit-collab-v0.1.0-dev.19) | 可有多位发送者和收件人（包括 Agent）的通知、可组合多个块且保持稳定的结构选择、就地渲染和展开的评论引文、沿笔记历史跟踪所评论内容的评论、自动检查和修复的生命周期、改进的留言板、右侧栏默认显示 Notify 和 Comments，以及新仓库。 |
 | dev.18 | 2026-12-04 | [预发布](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases/tag/orbit-collab-v0.1.0-dev.18) | 支持 Agent 的评论和评论侧栏、连同所属内容归档和恢复文档、留言板、一步安装程序和引导游览；每台设备都要先装上它，才能读取评论。 |
 | dev.17 | 2026-12-03 | [预发布](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.1.0-dev.17) | 页面属性模型：七个属性、成员选择器和 `Owner`。 |
@@ -45,7 +45,7 @@
 - **Orbit Board、Orbit Notify、Orbit Decisions**：从 Orbit Board 或 Orbit Notify 点击任意任务或决策时，直接在 Orbit Board 内展开嵌入式主从详情面板，不再跳转到原始 Markdown 行；**与我相关**与通知收件箱六大核心分区严格保持 1:1 数量一致，同时 Orbit Notify 保留独立的**修改**（直达修改记录视图）与**冲突与升级**分区（`OC-37 B`、`OC-38 B`、`OC-39`）（dev.20）。
 - **Orbit Projects**：基于双端共享引擎（`orbit-core/projects/`）全面重塑项目工作区与渲染体验，提供四级智能目录 ↔ 仓库绑定（含最长前缀嵌套仓库匹配 `OC-94`）、40 px 紧凑顶栏、带渐进披露微组件（健康绿点、差异微条、悬停 CI 进度）的舒朗卡片行、粘性 PR/议题详情页（对话、变更文件、检查项、提交清单）、防 XSS 安全 GFM 渲染、行内 Diff 评审线程、表情回应、标签/审阅人/合并操作与完整键盘导航（dev.20）。
 - **Orbit Sync**：仓库根目录及子目录的 `.gitattributes` 正式纳入维护者专属权威路径（与 `sync.json`、`protection.json`、`access.json` 同级）：成员本机修改自动备份至 `.git/orbit-sync/kept/` 并还原维护者版本，拉取时忽略非维护者对 `.gitattributes` 的修改，同时补齐 `filter` 过滤属性防线（`OC-34 B`）（dev.20）。
-- **套件**：在零功能损失与严格保留所有已上线保护策略的前提下，完成共享核心与全套件插件的深度架构精简与热路径性能优化 `[PENDING: final benchmark & commit metrics]`（dev.20）。
+- **套件**：在零功能损失与严格保留所有已上线保护策略的前提下，完成共享核心与全套件插件的深度架构精简与性能优化：十个插件 `main.js` 总包体从 `14.26 MB` 降至 `12.13 MB`（`-2.13 MB / -14.9%`），`styles.css` 从 `212.8 KB` 降至 `145.9 KB`（`-31.4%`），`bootModules` 减少 `64.9%`，`onload` 模块减少 `45.3%`，启动解析与求值提速 `1.47` 倍（`221.7 → 150.4 ms`，堆内存 `-20.6%`），`0/10` 个插件再打包完整版 `kit-styles.js`，卸载泄漏清零（dev.20）。
 
 #### 新功能
 
@@ -57,11 +57,11 @@
 
 - **套件**：清理 7 份过时的前置草案、旧版手工验证日志与独立插件历史开发记录，将 22 份团队插件 README 精简 96% 以上以消除陈旧重复，并全面更新仓库文档目录至 `0.1.0-dev.20`（dev.20）。
 - **Orbit Sync**：减少后台保存时的 Git 子进程派生次数，将三路合并切换为线性空间 Myers 差异算法（`orbit-core/ui/diff.js`），并移除 1.5 秒启动预加载阻塞等待（dev.20）。
-- **Orbit Comments**：按文档路径批处理评论历史锚点回溯、改用紧凑持久化检查点并复用单遍文档 AST，大幅缩短后台锚点跟踪耗时 `[PENDING: final benchmark & commit metrics]`（dev.20）。
+- **Orbit Comments**：按文档路径批处理评论历史锚点回溯、改用紧凑持久化检查点并复用单遍文档 AST，热缓存 `resolveAnchor` 提速 `365` 倍（`51.12 → 0.14 ms`，堆内存 `-99.8%`），唯一文档冷路径提速 `18–29` 倍，`resolveStructure` 提速 `23.0` 倍，`50×100` 版本批处理提速 `15.9` 倍（`400.20 → 25.17 ms`，CPU `-85%`，堆内存 `-81%`）（dev.20）。
 - **Orbit Split View**：将巨型资源管理器核心拆分为按需加载的模块化组件（`pane-layout`、`switcher`、`dnd-moves`、`history-ops`），建立 O(1) 增量待审阅索引并消除同步布局测量回流（dev.20）。
 - **Orbit Board、Orbit Notify**：消除窄侧栏卡片强制回流与实验性 `calc-size()` 兼容风险，将统计缓存写入改为异步原子落盘，消除 O(D×B) 与 O(B²) 全表扫描，并将看板视图布局/筛选偏好严格保留在设备本地存储（`orbit-board-view:<login>`）（dev.20）。
 - **Diagrams、Orbit Cards**：Diagrams 新增 4 MB 内容哈希 SVG LRU 缓存（按 `OC-17` 保留轻量化按需加载的 Obsidian 1.14 Mermaid 回退）；Orbit Cards 新增 `gzip`/`deflate`/`br` 流式解压、遇 `</head>` 即刻早停与 O(1) Map LRU 缓存（按 `OC-09 A` 保持默认拒绝 `198.18.0.0/15` 网段）（dev.20）。
-- **Orbit Core**：引入运行期共享宿主注册表 `app.orbit.shared`、单遍 OID 缓存 `doc-ast`、持久化池化 `git cat-file --batch` 与 `fs.watch` 监听、64×32 位图词云碰撞布局与滑动窗口统计桶 `[PENDING: final benchmark & commit metrics]`（dev.20）。
+- **Orbit Core**：引入运行期共享宿主注册表 `app.orbit.shared`、单遍 OID 缓存 `doc-ast`（5k 笔记提速 `10.0` 倍）、持久化池化 `git cat-file --batch`（对照 `catBlobs` 提速 `3.73` 倍、对照逐个 `git show` 约 `45` 倍）、直接读盘 Git HEAD（同步 `245` 倍 / 异步 `108` 倍，零子进程派生）、事件驱动 `Journal` 刷新（`47.2` 倍，I/O `-100%`）、`UnifiedStore` 批量写入 `upsertMany`（`41.1` 倍）与 1k JSONL 冷/热加载（`11.2` 倍 / `21.9` 倍，I/O `-99.8%`）、`smart-bind` 反向链接索引（`58.1` 倍，堆内存 `-97.9%`）、`store.query.10k`（`3.28` 倍，堆内存 `-97.7%`）、`reminders.5k`（`2.86` 倍）与 `history.compact.2k`（`2.39` 倍）（dev.20）。
 
 #### 问题修复
 
@@ -76,12 +76,12 @@
 
 #### 流程与规范
 
-- **套件**：建立五层自动化验证体系，新增确定性种子形式化状态机模型检测套件（`formal-*.test.mjs`）、对抗性边界场景套件（`corner-cases.test.mjs`）、万级记录压力与性能门禁（`stress-perf.test.mjs`），以及十跳全链路隐藏 Obsidian 端到端旅程测试（`95-journey-team-full.mjs`）`[PENDING: final benchmark & commit metrics]`（dev.20）。
+- **套件**：建立五层自动化验证体系，新增确定性种子形式化状态机模型检测套件（`formal-*.test.mjs`）、对抗性边界场景套件（`corner-cases.test.mjs`）、万级记录压力与性能门禁（`stress-perf.test.mjs`），以及十跳全链路隐藏 Obsidian 端到端旅程测试（`95-journey-team-full.mjs`）：离线测试 `3,905 / 3,905` 全部通过（365 个套件，`ORBIT_REQUIRE_DEV20=1`），`32 / 32` 发布策略测试通过，`10 / 10` `build.mjs --check` 通过（启用动态 `require` 静态门禁），952 个文件零注释；隐藏真实 Obsidian 端到端测试覆盖 56 场景基线与第 4/5/5B 轮定向复测，全部 8 类实测根因与 9 项精修 100% 通过（累计验证 `43 / 43` 个团队端到端场景，含十跳 `journey-team-full` `26/26`、`split-view` `81/81`、`board` `72/72`、`kit` `61/61`、`notify-senders` `15/15`、`board-tabs` `12/12`、`board-message-board` `30/30`、`comments-sidebar` `15/15`、`qa-visual`、`qa-bridge`，并重采 `9 / 9` 张《新手指南》截图）（dev.20）。
 
 #### 面向开发者与 Agent
 
 - **套件**：新增 `orbit-core/storage/unified-store.js`（`OrbitStore`）、`orbit-core/markdown/doc-ast.js`、`orbit-core/runtime/shared.js`（`Symbol.for("orbit.shared.v1")`）、`orbit-core/runtime/router.js`（`OrbitRouter`）、`orbit-core/projects/` 与 `orbit-core/test/kit/` 共享测试夹具；`child_process` 严格收口在 `orbit-core/node/git-history.js` 以兼容个人版 `PROCESS_MODULES` 门禁（dev.20）。
-- **套件**：集成后最终代码量、打包体积、测试通过数及对照 `0.1.0-dev.19` 基线的量化性能对比：`[PENDING: final benchmark & commit metrics]`（dev.20）。
+- **套件**：对照 `0.1.0-dev.19`（`9df24a1f`）的实测体量与修复汇总：生产源码 `531 → 461` 文件（`-12.6%` LOC、`-13.9%` 非空白字节，`>220` 行片段 `827 → 78 / -90.6%`），22 份团队插件 README 精简 `96.3%`（`1.27 MB → 46.8 KB`），豁免白名单减少 `132` 项，`0` 项预算上调；团队版累计修复 368 项缺陷（第一阶段 305 项 + 第二轮 53 项 + 端到端 10 项根因与回归），个人效率版同步修复 68 项缺陷（`180 / 180` 离线测试、`7 / 7` 场景 `82 / 82` 隐藏端到端通过）（dev.20）。
 
 ### 重大更新
 
