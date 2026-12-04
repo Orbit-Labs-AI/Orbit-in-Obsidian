@@ -173,7 +173,8 @@ const noticesPanel = {
     const record = item.record, open = this.noticeVisit().open.has(item.id);
     return JSON.stringify([item.id, item.kind || "", item.read, area, open, noticeTitle(item), open ? noticeBody(item) : plainLine(noticeBody(item)), record?.to || [], record?.authors || [], record?.agent || null,
       (record?.to || []).map(label), label(record?.by || item.by || ""), record ? "" : item.at, item.open === true, item.mine === true, Boolean(item.row),
-      record?.paths || item.paths || [], record?.tasks || [], record?.decisions || [], (item.recipients || []).map(identity => JSON.stringify(identity)), actor, compact, lang]);
+      record?.paths || item.paths || [], record?.tasks || [], record?.decisions || [], (item.recipients || []).map(identity => JSON.stringify(identity)),
+      (item.senders || []).map(identity => JSON.stringify(identity)), actor, compact, lang]);
   },
 
   renderNoticeRow(body, item, { actor, label, members, area }) {
@@ -231,7 +232,9 @@ const noticesPanel = {
   },
 
   renderNoticeSender(meta, item, { actor, label, members }) {
-    const record = item.record;
+    const record = item.record, tags = agentTags();
+    if (Array.isArray(item.senders) && item.senders.length > 1 && typeof tags.renderSenders === "function"
+      && tags.renderSenders(meta, item.senders, { actor, members, shown: 3, size: "s", className: "orbit-board-notice-from" })) return;
     if (agentTags().renderAgentTags(meta, record ? { agent: record.agent, authors: record.authors, members } : { agent: null, authors: item.kind === "report" ? ["agent", actor] : [], members })) return;
     const name = senderName(item, label), from = kit.el(meta, "span", "orbit-board-notice-from", name);
     from.setAttribute("aria-label", t("{field}: {value}", { field: t("From"), value: name }));
@@ -257,9 +260,11 @@ const noticesPanel = {
       kit.el(row, "span", "orbit-board-notice-field", `${t(field)}${language() === "en" ? ":" : "："}`);
       kit.el(row, "span", "orbit-board-notice-value", value);
     };
-    const tags = agentTags(), agent = record?.agent;
-    line("From", item.from && typeof tags.identityLabel === "function" ? tags.identityLabel(item.from, actor) : agent ? `${agent.harness}/${agent.model} · ${senderName(item, label)}` : senderName(item, label));
-    line("To", recipientNames(item, actor, label).join(language() === "en" ? ", " : "、"));
+    const tags = agentTags(), agent = record?.agent, separator = language() === "en" ? ", " : "、";
+    const senders = Array.isArray(item.senders) && item.senders.length ? item.senders : item.from ? [item.from] : [];
+    line("From", senders.length && typeof tags.identityLabel === "function" ? senders.map(identity => tags.identityLabel(identity, actor)).join(separator)
+      : agent ? `${agent.harness}/${agent.model} · ${senderName(item, label)}` : senderName(item, label));
+    line("To", recipientNames(item, actor, label).join(separator));
     const ms = noticeTime(item);
     if (ms) line("Sent at", new Date(ms).toLocaleString(language()));
     const previous = state.owners.get(item.id);

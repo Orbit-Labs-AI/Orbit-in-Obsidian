@@ -185,3 +185,13 @@ test("To me, To my agents and From me narrow the message board to the notices th
   f.view.selectTab("notices", "@me");
   assert.deepEqual(listed(), ["n1", "n3"], "the choice stays while the member works elsewhere");
 });
+
+test("several senders of one notice come from Notify's identities when it gives them; without them the row names the poster as before", async t => {
+  const item = { ...notice("n1", { by: "bob", to: ["alice"] }), senders: [{ login: "bob", agent: null }, { login: "carol", agent: null }], from: { login: "bob", agent: null } };
+  const f = await boardWith(t, [item]);
+  const row = rowOf(f, "n1");
+  assert.ok(row, "the row draws");
+  assert.match(row.textContent, /bob/i);
+  row.click(); await tick();
+  assert.match(rowOf(f, "n1").querySelector(".orbit-board-notice-people").textContent, /bob/i);
+});
