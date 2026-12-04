@@ -299,10 +299,16 @@ body .orbit-ui-segmented.mod-quiet > button { height: calc(var(--orbit-ui-contro
 .orbit-ui-meta {
   display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; color: var(--text-muted);
   font-size: var(--orbit-ui-meta-size); line-height: 1.4;
-  & > :not(.has-sep, [hidden]):has(~ :not(.orbit-ui-chip, .orbit-ui-kind, .orbit-person, .orbit-ui-meta-plain, [hidden]))::after {
+  & > :not(.has-sep, [hidden]):is(
+    :has(+ :not(.orbit-ui-chip, .orbit-ui-kind, .orbit-person, .orbit-ui-meta-plain, [hidden])),
+    :has(+ [hidden] + :not(.orbit-ui-chip, .orbit-ui-kind, .orbit-person, .orbit-ui-meta-plain, [hidden]))
+  )::after {
     content: "\2060·"; margin-inline-start: 8px; color: var(--text-faint); font-style: normal; font-weight: 400;
   }
-  & > :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-person, .orbit-ui-btn):not(.has-sep, [hidden]):has(~ :not(.orbit-ui-chip, .orbit-ui-kind, .orbit-person, .orbit-ui-meta-plain, [hidden])) {
+  & > :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-person, .orbit-ui-btn):not(.has-sep, [hidden]):is(
+    :has(+ :not(.orbit-ui-chip, .orbit-ui-kind, .orbit-person, .orbit-ui-meta-plain, [hidden])),
+    :has(+ [hidden] + :not(.orbit-ui-chip, .orbit-ui-kind, .orbit-person, .orbit-ui-meta-plain, [hidden]))
+  ) {
     position: relative; margin-inline-end: calc(8px + var(--orbit-ui-meta-size) * .3);
   }
   & > :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-person, .orbit-ui-btn):not(.has-sep)::after {

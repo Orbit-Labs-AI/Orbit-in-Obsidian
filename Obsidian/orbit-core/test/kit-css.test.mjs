@@ -200,4 +200,12 @@ describe("kit layers: the rules of the kit stylesheet as checks", () => {
     assert.ok(baseChip && shrinkRule);
     assert.ok(compareSpecificity(specificity(shrinkRule.selectors[0]), specificity("body .orbit-ui-chip")) >= 0);
   });
+
+  it("meta separator rules match immediate next visible sibling instead of general ~ sibling", () => {
+    const panel = SHEETS.find(sheet => sheet.name === "panel.css");
+    const metaSelectors = panel.rules.flatMap(rule => rule.selectors).filter(s => s.includes(".orbit-ui-meta") && s.includes(":has("));
+    assert.ok(metaSelectors.length >= 2);
+    assert.equal(metaSelectors.some(s => s.includes(":has(~")), false);
+    assert.ok(metaSelectors.every(s => s.includes(":has(+ :not(") && s.includes(":has(+ [hidden] + :not(")));
+  });
 });
