@@ -1,11 +1,11 @@
 {
   "startup": {
     "bytes": {
-      "main": 2246643,
-      "styles": 17234
+      "main": 2318348,
+      "styles": 18310
     },
     "evaluation": {
-      "ratio": 3.99,
+      "ratio": 4.19,
       "nodeMajor": 26,
       "arch": "arm64"
     },
@@ -17,11 +17,12 @@
       "synchronousFileCalls": 0,
       "fileWrites": 0,
       "mermaidLoads": 0,
-      "modulesEvaluated": 85
+      "modulesEvaluated": 87
     },
     "bootModules": [
       "orbit-collab-core/account-state.js",
       "orbit-collab-core/activity.js",
+      "orbit-collab-core/categories.js",
       "orbit-collab-core/diagnostics.js",
       "orbit-collab-core/git-history.js",
       "orbit-collab-core/markdown.js",
@@ -73,6 +74,7 @@
       "orbit-core/runtime/ids.js",
       "orbit-core/runtime/login.js",
       "orbit-core/runtime/schedule.js",
+      "orbit-core/runtime/sidebar-tabs.js",
       "orbit-core/runtime/startup.js",
       "orbit-core/runtime/visibility.js",
       "orbit-core/storage/account-state.js",
