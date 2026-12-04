@@ -330,16 +330,17 @@ test("a notice from Orbit itself reaches every member it names, the member whose
   await assert.rejects(() => first.plugin.postNotice({ to: ["alice"], body: "x", key: "orbit:forged" }), /belong to Orbit's own notices/);
 });
 
-test("a member posts through the bridge with co-senders and no agent as themself; an agent that does not name its harness and model is told so", async () => {
+test("a notice through the bridge always names its agent, with or without co-senders; a member names co-senders through Board's dialog", async () => {
   const vault = memoryVault(), bob = device("bob", vault);
-  const posted = await bob.plugin.request({ operation: "notify.notice", with: ["carol"], to: ["alice"], body: "From bob and carol." });
-  assert.deepEqual(posted.senders, ["bob", "carol"]);
-  const record = (await bob.plugin.notices({ force: true })).find(item => item.record.id === posted.notice).record;
-  assert.deepEqual([...record.authors], ["bob"], "the member themself is the poster");
+  await assert.rejects(() => bob.plugin.request({ operation: "notify.notice", with: ["carol"], to: ["alice"], body: "No agent named" }), /agent is required: name the agent that sends the notice as \{ harness, model \}/);
+  await assert.rejects(() => bob.plugin.request({ operation: "notify.notice", body: "No agent and no co-senders" }), /agent is required/);
   for (const agent of [null, {}, { harness: "Claude Code" }]) {
     await assert.rejects(() => bob.plugin.request({ operation: "notify.notice", agent, with: ["carol"], body: "x" }), /Name the agent as \{harness, model\}/, JSON.stringify(agent));
   }
-  await assert.rejects(() => bob.plugin.request({ operation: "notify.notice", body: "No agent and no co-senders" }), /agent is required/);
+  const posted = await bob.plugin.request({ operation: "notify.notice", agent: { harness: "Codex", model: "GPT-6" }, with: ["carol"], to: ["alice"], body: "From bob's Codex and carol." });
+  assert.deepEqual(posted.senders, ["bob@Codex@GPT-6", "carol"]);
+  const dialog = await bob.plugin.postNotice({ to: ["alice"], with: ["carol"], body: "From bob and carol." });
+  assert.deepEqual(dialog.senders.map(identity => identity.login + (identity.agent ? "@agent" : "")), ["bob", "carol"], "the member themself posts with co-senders through Board's dialog");
   await assert.rejects(() => bob.plugin.request({ operation: "notify.notice", agent: { harness: "Claude Code", model: "Opus 5.5" }, key: "orbit:x", body: "x" }), /belong to Orbit's own notices/);
 });
 

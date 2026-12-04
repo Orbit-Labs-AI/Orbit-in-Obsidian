@@ -1514,8 +1514,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (!this.delivery) throw requestErrors().requestRefusal("Notification state is unavailable. Review Orbit Notify before sending a notice.", "NOT_READY");
     const api = this.provider(), actor = api?.getActor();
     if (!actor || !this.current(actor, api)) throw requestErrors().requestRefusal(`No current Orbit identity: enable Orbit Identity with the operator's Git identity and resolve its diagnostics before ${input.operation}.`, "NOT_READY");
-    const member = !review && input.agent === undefined && input.with !== undefined;
-    if (!review && input.agent === undefined && !member) throw requestErrors().requestRefusal("agent is required: { harness, model } names the agent session that sends the notice.", "INVALID_ARGUMENT");
+    if (!review && input.agent === undefined) throw requestErrors().requestRefusal("agent is required: name the agent that sends the notice as { harness, model }, with or without co-senders.", "INVALID_ARGUMENT");
     if (!review && input.agent !== undefined && !require("../../orbit-core/collab/agent-identity").normalizeAgent(input.agent)) throw requestErrors().requestRefusal(require("../../orbit-core/collab/agent-identity").INVALID_AGENT, "INVALID_ARGUMENT");
     if (typeof input.key === "string" && input.key.startsWith("orbit:")) throw requestErrors().requestRefusal("Keys that start with orbit: belong to Orbit's own notices.", "INVALID_ARGUMENT");
     const summary = typeof input.summary === "string" ? input.summary.replace(/[\x00-\x1f\x7f-\x9f]/g, " ").trim() : "";
@@ -1542,7 +1541,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const key = input.key || (review ? `c-${digest(JSON.stringify([paths, decisions, tasks, summary])).slice(0, 32)}` : undefined);
     const body = typeof input.body === "string" && input.body.trim() ? input.body : summary;
     if (review && input.with !== undefined) throw requestErrors().requestRefusal("notify.review names no co-senders; use notify.notice.", "INVALID_ARGUMENT");
-    const posted = await this.postNotice({ to, with: input.with, title: input.title, body, paths, tasks, decisions, key, days: input.days, agent: member ? null : input.agent ?? null, byAgent: !member });
+    const posted = await this.postNotice({ to, with: input.with, title: input.title, body, paths, tasks, decisions, key, days: input.days, agent: input.agent ?? null, byAgent: true });
     const local = this.noticeRowOf(actor, posted.path, posted.notice, posted.recipients || undefined);
     const addressed = posted.recipients ? { recipients: posted.recipients.map(identity => identitiesModule().identityKey(identity)), ...(posted.senders?.length > 1 ? { senders: posted.senders.map(identity => identitiesModule().identityKey(identity)) } : {}) } : {};
     if (!local) return { notice: posted.notice.id, status: posted.duplicate ? "duplicate" : "posted", ...addressed };
