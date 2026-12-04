@@ -321,7 +321,7 @@ body .orbit-discussion button.orbit-ui-btn.orbit-discussion-start:hover .orbit-d
 .orbit-comments-card-thread .orbit-discussion-composer { margin-block-start: var(--orbit-ui-space-3, 6px); }
 @media (prefers-reduced-motion: reduce) { .orbit-comments-card { transition: none; } }
 .orbit-comments-structure-host { isolation: isolate; }
-.orbit-comments-popover-gone { margin: 0; color: var(--text-muted); font-size: var(--font-ui-small); }
+.orbit-comments-note-gone { margin: 0; color: var(--text-muted); font-size: var(--font-ui-small); }
 .orbit-comments-structure-host.is-static { position: relative; }
 .orbit-comments-structure-layer { position: absolute; top: 0; left: 0; z-index: -1; width: 0; height: 0; overflow: visible; pointer-events: none; }
 .orbit-comments-structure-box { position: absolute; top: 0; left: 0; box-sizing: border-box; border-radius: var(--radius-m, 8px); pointer-events: none; }

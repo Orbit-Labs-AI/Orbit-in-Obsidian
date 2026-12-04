@@ -330,7 +330,7 @@ export default {
         await new Promise(resolve => setTimeout(resolve, 900));
         const card = document.querySelector('.orbit-comments-card.is-active[data-topic-id="' + id + '"]');
         const popover = [...document.querySelectorAll('.orbit-comments-popover')].find(el => el.getClientRects().length);
-        return { result, card: Boolean(card), chip: card?.querySelector('[data-state]')?.dataset.state || '', popover: Boolean(popover), said: popover?.querySelector('.orbit-comments-popover-gone')?.textContent || '', quote: popover?.querySelector('.orbit-comments-popover-quote')?.textContent.slice(0, 20) || '' };
+        return { result, card: Boolean(card), chip: card?.querySelector('[data-state]')?.dataset.state || '', popover: Boolean(popover), said: popover?.querySelector('.orbit-comments-note-gone')?.textContent || '', quote: popover?.querySelector('.orbit-comments-popover-quote')?.textContent.slice(0, 20) || '' };
       } catch (error) { return { error: String(error?.message || error) }; }
     }, LOST, FRONT);
     ctx.check('a thread whose note was deleted still opens through openThread: status detached, the thread shows with its passage and says that the note no longer exists', lostThread?.result?.ok === true && lostThread.result.status === 'detached' && lostThread.popover && /已不存在/.test(lostThread.said) && /将被删除/.test(lostThread.quote), lostThread);
