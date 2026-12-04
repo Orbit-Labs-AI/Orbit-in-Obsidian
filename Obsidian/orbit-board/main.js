@@ -265,12 +265,12 @@ class OrbitBoardView extends ItemView {
     this.diagnosticBody = element(this.diagnostics, "pre", "orbit-board-plain");
     this.diagnosticErrors = undefined;
     this.conflicts = element(root, "section", "orbit-board-conflict-list orbit-ui-banner");
-    this.conflicts.dataset.tone = "warning"; this.conflicts.hidden = true;
-    this.splitEl = element(root, "div", "orbit-board-split");
-    this.board = element(this.splitEl, "div", "orbit-board-columns is-scroll");
+    this.conflicts.dataset.tone = "warning";
+    this.conflicts.hidden = true;
+    this.splitEl = null;
+    this.detailEl = null;
+    this.board = element(root, "div", "orbit-board-columns is-scroll");
     this.board.setAttribute("role", "region");
-    this.detailEl = element(this.splitEl, "aside", "orbit-board-detail");
-    this.detailEl.hidden = true;
     this.registerDomEvent(this.board, "compositionend", () => {
       if (this.renderDeferred) setTimeout(() => { if (this.renderDeferred) this.refreshSafely(); }, 60);
     });
@@ -278,18 +278,25 @@ class OrbitBoardView extends ItemView {
   }
 
   openDetail(kind, id, options = {}) {
-    if (!this.detailEl || !id) return false;
+    if (!this.board || !id) return false;
     this.closeDetail();
-    this.detailEl.hidden = false;
-    this.splitEl?.classList.add("has-detail");
+    const doc = this.board.ownerDocument;
+    const split = this.splitEl = doc.createElement("div");
+    split.className = "orbit-board-split has-detail";
+    this.board.before(split);
+    split.appendChild(this.board);
+    this.detailEl = element(split, "aside", "orbit-board-detail");
     const head = element(this.detailEl, "div", "orbit-board-detail-head");
     element(head, "span", "orbit-board-detail-kind", kind === "decision" ? "Decision" : "Task");
     element(head, "span", "orbit-ui-spacer");
-    kit.iconButton(head, { icon: "external-link", label: t("Pop out"), size: "small", onClick: () => {
-      this.closeDetail();
-      if (kind === "decision") void this.plugin.run("Open decision", () => this.plugin.openDecision(id, { modal: true }), null, this);
-      else void this.plugin.run("Open task", () => this.plugin.openTask(id, { modal: true }), null, this);
-    } });
+    kit.iconButton(head, {
+      icon: "external-link", label: t("Pop out"), size: "small",
+      onClick: () => {
+        this.closeDetail();
+        if (kind === "decision") void this.plugin.run("Open decision", () => this.plugin.openDecision(id, { modal: true }), null, this);
+        else void this.plugin.run("Open task", () => this.plugin.openTask(id, { modal: true }), null, this);
+      },
+    });
     kit.iconButton(head, { icon: "x", label: t("Close"), size: "small", onClick: () => this.closeDetail() });
     const body = element(this.detailEl, "div", "orbit-board-detail-body");
     const { createDetailHost } = __orbitUse("orbit-board/src/modals.js");
@@ -308,7 +315,14 @@ class OrbitBoardView extends ItemView {
     } else if (kind === "decision") {
       const decApi = pluginApi(this.app || this.plugin.app, "orbit-decisions");
       if (decApi?.version === 1 && typeof decApi.mountDecisionDetail === "function") {
-        cleanup = decApi.mountDecisionDetail(body, id, { embedded: true, ballot: Boolean(options?.ballot), commentId: options?.commentId, onClose: () => this.closeDetail() });
+        const mounted = decApi.mountDecisionDetail(body, id, {
+          embedded: true,
+          ballot: Boolean(options?.ballot),
+          discussion: Boolean(options?.discussion),
+          commentId: options?.commentId || "",
+          close: () => this.closeDetail(),
+        });
+        cleanup = typeof mounted === "function" ? mounted : () => mounted?.destroy?.();
       } else {
         const host = createDetailHost(this.plugin, body, { ...hostOpts, title: "Linked decision" });
         host.chips = element(host.hero, "div", "orbit-board-dialog-chips");
@@ -331,9 +345,13 @@ class OrbitBoardView extends ItemView {
   closeDetail() {
     try { this.activeDetail?.cleanup?.(); } catch {}
     this.activeDetail = null;
-    this.detailEl?.replaceChildren();
-    if (this.detailEl) this.detailEl.hidden = true;
-    this.splitEl?.classList.remove("has-detail");
+    this.detailEl?.remove();
+    this.detailEl = null;
+    if (this.splitEl) {
+      if (this.board?.parentNode === this.splitEl) this.splitEl.before(this.board);
+      this.splitEl.remove();
+      this.splitEl = null;
+    }
   }
 
   startLoad() {
@@ -864,7 +882,9 @@ class OrbitBoardView extends ItemView {
     );
     const retainedFocus = activeInBoard && [...this.discussions.values()].some(e => inside(active, e.host)) ? active : null;
     const selection = retainedFocus?.tagName === "TEXTAREA" ? [retainedFocus.selectionStart, retainedFocus.selectionEnd, retainedFocus.selectionDirection] : null;
-    const scrollLeft = board.scrollLeft, scrollTop = board.scrollTop;
+    const saveScroll = !keep && board.children.length > 0;
+    const scrollLeft = saveScroll ? board.scrollLeft : 0;
+    const scrollTop = saveScroll ? board.scrollTop : 0;
     const laneBodies = () => board.classList.contains("is-lanes")
       ? [...board.children].filter(n => n.classList?.contains("orbit-board-lane")).map((l, i) => [l.dataset.group ?? String(i), [...l.children].find(n => n.classList?.contains("orbit-board-lane-body"))])
       : [];
@@ -878,7 +898,8 @@ class OrbitBoardView extends ItemView {
         for (let p = e.host; p; p = p.parentNode) if (roots.has(p)) { kept = true; break; }
         if (!kept) { e.cleanup(); this.discussions.delete(k); }
       }
-      if (!keep) { board.scrollLeft = scrollLeft; board.scrollTop = scrollTop; for (const [k, b] of laneBodies()) if (b && laneScroll.get(k)) b.scrollTop = laneScroll.get(k); }
+      if (saveScroll) { board.scrollLeft = scrollLeft; board.scrollTop = scrollTop; }
+      if (!keep) { for (const [k, b] of laneBodies()) if (b && laneScroll.get(k)) b.scrollTop = laneScroll.get(k); }
       if (retainedFocus && inside(retainedFocus, board) && doc.activeElement !== retainedFocus) { retainedFocus.focus({ preventScroll: true }); if (selection) retainedFocus.setSelectionRange(...selection); }
       this.focusTargets = [];
     };
@@ -20445,10 +20466,18 @@ const whiteboardPanel = {
     return wb.rect;
   },
 
+  wbApplyZoom(zoom, px, py) {
+    const wb = this.wb;
+    const next = clamp(zoom, MIN_Z, MAX_Z);
+    wb.x = px - (px - wb.x) * next / wb.zoom;
+    wb.y = py - (py - wb.y) * next / wb.zoom;
+    wb.zoom = next;
+  },
+
   wbZoom(zoom, cx, cy) {
-    const wb = this.wb, rect = wb.rect || this.wbMeasure(), next = clamp(zoom, MIN_Z, MAX_Z);
-    const px = cx ?? rect.width / 2, py = cy ?? rect.height / 2;
-    wb.x = px - (px - wb.x) * next / wb.zoom; wb.y = py - (py - wb.y) * next / wb.zoom; wb.zoom = next;
+    const wb = this.wb;
+    const rect = wb.rect || this.wbMeasure();
+    this.wbApplyZoom(zoom, cx ?? rect.width / 2, cy ?? rect.height / 2);
     this.wbCamera();
   },
 
@@ -20479,11 +20508,11 @@ const whiteboardPanel = {
     if (!wb?.layer) return;
     const wheel = wb.wheel; wb.wheel = null;
     if (wheel) {
-      wb.x -= wheel.dx; wb.y -= wheel.dy;
+      wb.x -= wheel.dx;
+      wb.y -= wheel.dy;
       if (wheel.zoom !== 1) {
-        const rect = wb.rect || this.wbMeasure(), next = clamp(wb.zoom * wheel.zoom, MIN_Z, MAX_Z);
-        const px = wheel.clientX - rect.left, py = wheel.clientY - rect.top;
-        wb.x = px - (px - wb.x) * next / wb.zoom; wb.y = py - (py - wb.y) * next / wb.zoom; wb.zoom = next;
+        const rect = wb.rect || this.wbMeasure();
+        this.wbApplyZoom(wb.zoom * wheel.zoom, wheel.clientX - rect.left, wheel.clientY - rect.top);
       }
     }
     this.wbWriteCamera();
@@ -25609,7 +25638,7 @@ const kit = __orbitUse("orbit-collab-core/ui-kit.js");
 const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
 const { formatFrequency } = __orbitUse("orbit-collab-core/pickers.js");
 const { STATUSES, PRIORITIES } = __orbitUse("orbit-core/collab/core-constants.js");
-const { friendly, titleCase, conflicted, display, openMenu, memberEntries, MENTION_KINDS, kitLoading } = __orbitUse("orbit-board/src/ui.js");
+const { pluginApi, friendly, titleCase, conflicted, display, openMenu, memberEntries, MENTION_KINDS, kitLoading } = __orbitUse("orbit-board/src/ui.js");
 const { INVOLVED } = __orbitUse("orbit-board/src/reviews-panel.js");
 const { BOARD_TABS: TABS, categoryOfTab, groupStarts } = __orbitUse("orbit-collab-core/categories.js");
 
@@ -25847,7 +25876,7 @@ const viewOptions = {
 
   primaryFor(mode) {
     if (mode === "tasks") return { label: "New task", action: "new-task", run: () => new (__orbitUse("orbit-board/src/task-modals.js").TaskEditorModal)(this.plugin).open() };
-    const decisions = (this.app || this.plugin.app)?.plugins?.plugins?.["orbit-decisions"]?.api;
+    const decisions = pluginApi(this.app || this.plugin.app, "orbit-decisions");
     if (mode === "decisions" && typeof decisions?.create === "function") return { label: "New decision", action: "new-decision", run: () => { void this.plugin.run("New decision", () => decisions.create(), this.primaryButton, this); } };
     if (mode === "notices" && __orbitUse("orbit-board/src/notices-panel.js").notifyApi(this.app || this.plugin.app)) return { label: "New notice", action: "new-notice", run: () => { void this.plugin.run("New notice", () => this.composeNotice(), this.primaryButton, this); } };
     return null;
@@ -25856,8 +25885,10 @@ const viewOptions = {
   heldCount(mode) {
     const kind = mode === "tasks" ? "task" : mode === "decisions" ? "decision" : "";
     if (!kind) return 0;
-    try { const held = (this.app || this.plugin.app)?.plugins?.plugins?.["orbit-identity"]?.api?.held?.(); return (Array.isArray(held?.records) ? held.records : []).filter(e => e?.kind === kind).length; }
-    catch { return 0; }
+    try {
+      const held = pluginApi(this.app || this.plugin.app, "orbit-identity")?.held?.();
+      return (Array.isArray(held?.records) ? held.records : []).filter(e => e?.kind === kind).length;
+    } catch { return 0; }
   },
 
   renderHeader(snapshot, revisions) {
@@ -25895,12 +25926,9 @@ const viewOptions = {
     const workload = tasksMode ? this.visibleTasks(snapshot, "tasks", scope, { display: false }).filter(task => !MENTION_KINDS.includes(task.nativeKind) && task.values.status !== "backlog" && task.values.status !== "canceled") : [];
     const done = workload.filter(task => task.values.status === "done").length;
     const progressText = t("{done} / {count} complete", { done, count: workload.length });
-    if (this.progress.dataset.text !== progressText) {
-      this.progress.dataset.text = progressText;
-      this.progress.replaceChildren();
-      kit.el(this.progress, "span", "orbit-board-progress-label", progressText);
-      const track = kit.el(this.progress, "span", "orbit-board-bar-track");
-      kit.el(track, "span", "orbit-board-bar-fill").style.width = `${workload.length ? Math.round(done * 100 / workload.length) : 0}%`;
+    if (this.progress.textContent !== progressText) {
+      this.progress.textContent = progressText;
+      this.progress.style.setProperty("--orbit-board-pct", `${workload.length ? Math.round(done * 100 / workload.length) : 0}%`);
     }
     this.progress.hidden = !tasksMode || whiteboard || !workload.length;
     this.wbBar.hidden = !whiteboard;
@@ -25989,79 +26017,196 @@ const viewOptions = {
     this.state.filters.cycle = ""; this.setOpt("filters", {}, this.mode); this.renderData(); this.filterButton.focus();
   },
 
+  addChevron(row) {
+    const chev = kit.el(row.control, "span", "orbit-board-pop-chevron");
+    setIcon(chev, "chevron-right");
+    chev.setAttribute("aria-hidden", "true");
+    return row;
+  },
+
   openDisplay(anchor) {
     const mode = this.mode;
     let page = null;
     kit.popover(anchor, panel => {
       const draw = (next = page) => {
-        const doc = panel.ownerDocument, turned = next !== page;
-        const focused = !turned && panel.contains(doc.activeElement) ? doc.activeElement.closest?.("[data-key]")?.dataset.key : turned ? page && `${page}` : null;
-        page = next; panel.replaceChildren();
+        const doc = panel.ownerDocument;
+        const turned = next !== page;
+        const focused = !turned && panel.contains(doc.activeElement)
+          ? doc.activeElement.closest?.("[data-key]")?.dataset.key
+          : turned ? page && `${page}` : null;
+        page = next;
+        panel.replaceChildren();
         if (page) this.buildDisplayChoices(panel, mode, page, () => draw(null));
         else this.buildDisplay(panel, mode, draw);
-        (focused ? [...panel.querySelectorAll("[data-key]")].find(n => n.dataset.key === focused) : turned ? panel.querySelector("button.orbit-ui-pop-row") : null)?.focus({ preventScroll: true });
+        const target = focused
+          ? [...panel.querySelectorAll("[data-key]")].find(n => n.dataset.key === focused)
+          : turned ? panel.querySelector("button.orbit-ui-pop-row") : null;
+        target?.focus({ preventScroll: true });
       };
       draw(null);
     }, { placement: "bottom-end", width: 284 });
   },
 
   buildDisplayChoices(panel, mode, which, back) {
-    const row = (sec, key, opts) => { const n = kit.popRow(sec, opts); n.dataset.key = key; return n; };
-    row(kit.popSection(panel), "back", { label: t(which === "group" ? "Group by" : "Sort"), icon: "chevron-left", onClick: back });
-    const list = kit.popSection(panel), items = which === "group" ? GROUPS : (SORTS[mode] || []), cur = which === "group" ? this.state.groupBy : this.opt("sort", mode);
+    const row = (sec, key, opts) => {
+      const n = kit.popRow(sec, opts);
+      n.dataset.key = key;
+      return n;
+    };
+    const isGroup = which === "group";
+    row(kit.popSection(panel), "back", { label: t(isGroup ? "Group by" : "Sort"), icon: "chevron-left", onClick: back });
+    const list = kit.popSection(panel);
+    const items = isGroup ? GROUPS : (SORTS[mode] || []);
+    const cur = isGroup ? this.state.groupBy : this.opt("sort", mode);
     for (const [id, label] of items) {
-      row(list, `${which}:${id}`, { label: t(label), checked: cur === id, onClick: () => { this.setOpt(which === "group" ? "groupBy" : "sort", id, which === "group" ? "tasks" : mode); this.renderData(); back(); } });
+      row(list, `${which}:${id}`, {
+        label: t(label),
+        checked: cur === id,
+        onClick: () => {
+          this.setOpt(isGroup ? "groupBy" : "sort", id, isGroup ? "tasks" : mode);
+          this.renderData();
+          back();
+        },
+      });
     }
   },
 
   buildDisplay(panel, mode, redraw) {
-    const row = (sec, key, opts) => { const n = kit.popRow(sec, opts); n.dataset.key = key; return n; };
+    const row = (sec, key, opts) => {
+      const n = kit.popRow(sec, opts);
+      n.dataset.key = key;
+      return n;
+    };
     const opener = (sec, key, label, val) => {
       const n = row(sec, key, { label: t(label), hint: val, onClick: () => redraw(key) });
       n.setAttribute("aria-haspopup", "true");
-      const chev = kit.el(n.control, "span", "orbit-board-pop-chevron"); setIcon(chev, "chevron-right"); chev.setAttribute("aria-hidden", "true");
+      this.addChevron(n);
     };
-    const tasks = mode === "tasks", layout = this.layout, top = kit.popSection(panel);
+    const tasks = mode === "tasks";
+    const layout = this.layout;
+    const top = kit.popSection(panel);
     if (tasks) {
-      const sw = kit.segmented(row(top, "layout", { label: t("Layout") }).control, { iconsOnly: true, label: t("Layout"), value: layout, options: LAYOUTS.map(([id, label, icon]) => ({ id, label: t(label), icon })), onChange: id => { this.setLayout(id); redraw(); } });
+      const sw = kit.segmented(row(top, "layout", { label: t("Layout") }).control, {
+        iconsOnly: true,
+        label: t("Layout"),
+        value: layout,
+        options: LAYOUTS.map(([id, label, icon]) => ({ id, label: t(label), icon })),
+        onChange: id => { this.setLayout(id); redraw(); },
+      });
       for (const opt of sw.el.children) opt.dataset.layout = opt.dataset.id;
-      if (layout === "list" || layout === "board") opener(top, "group", "Group by", t(GROUPS.find(([id]) => id === this.state.groupBy)?.[1] || "Status"));
+      if (layout === "list" || layout === "board") {
+        opener(top, "group", "Group by", t(GROUPS.find(([id]) => id === this.state.groupBy)?.[1] || "Status"));
+      }
     }
-    const sorts = SORTS[mode] || [], cur = this.opt("sort", mode);
+    const sorts = SORTS[mode] || [];
+    const cur = this.opt("sort", mode);
     if (sorts.length > 1 && !(tasks && layout === "whiteboard")) {
       opener(top, "sort", "Sort", t(sorts.find(([id]) => id === cur)?.[1] || sorts[0][1]));
-      if (tasks && cur !== "rank") kit.segmented(row(top, "direction", { label: t("Order") }).control, { label: t("Order"), value: this.direction(), options: [{ id: "asc", label: t("Ascending") }, { id: "desc", label: t("Descending") }], onChange: id => { this.setOpt("dir", id, "tasks"); this.renderData(); } });
+      if (tasks && cur !== "rank") {
+        kit.segmented(row(top, "direction", { label: t("Order") }).control, {
+          label: t("Order"),
+          value: this.direction(),
+          options: [{ id: "asc", label: t("Ascending") }, { id: "desc", label: t("Descending") }],
+          onChange: id => { this.setOpt("dir", id, "tasks"); this.renderData(); },
+        });
+      }
     }
     if (!top.childElementCount) top.remove();
     if (tasks && layout !== "whiteboard") {
-      const sec = kit.popSection(panel, t("Fields")), shown = this.opt("fields", "tasks");
+      const sec = kit.popSection(panel, t("Fields"));
+      const shown = this.opt("fields", "tasks");
       const order = layout === "table" ? [...shown, ...FIELDS.map(([id]) => id).filter(id => !shown.includes(id))] : FIELDS.map(([id]) => id);
       order.forEach((id, idx) => {
-        const [, label, icon] = FIELDS.find(([k]) => k === id), on = shown.includes(id), line = row(sec, `field:${id}`, { label: t(label), icon });
+        const [, label, icon] = FIELDS.find(([k]) => k === id);
+        const on = shown.includes(id);
+        const line = row(sec, `field:${id}`, { label: t(label), icon });
         if (layout === "table" && on && idx > 0) {
-          kit.iconButton(line.control, { icon: "arrow-up", label: t("Move up"), size: "small", onClick: e => { e.stopPropagation(); const n = [...shown]; n.splice(idx, 1); n.splice(idx - 1, 0, id); this.setOpt("fields", n, "tasks"); this.renderData(); redraw(); } }).dataset.key = `up:${id}`;
+          kit.iconButton(line.control, {
+            icon: "arrow-up",
+            label: t("Move up"),
+            size: "small",
+            onClick: e => {
+              e.stopPropagation();
+              const n = [...shown];
+              n.splice(idx, 1);
+              n.splice(idx - 1, 0, id);
+              this.setOpt("fields", n, "tasks");
+              this.renderData();
+              redraw();
+            },
+          }).dataset.key = `up:${id}`;
         }
-        kit.switchControl(line.control, { value: on, label: t(label), onChange: v => { this.setOpt("fields", v ? [...this.opt("fields", "tasks"), id] : this.opt("fields", "tasks").filter(i => i !== id), "tasks"); this.renderData(); if (layout === "table") redraw(); } });
+        kit.switchControl(line.control, {
+          value: on,
+          label: t(label),
+          onChange: v => {
+            const prev = this.opt("fields", "tasks");
+            this.setOpt("fields", v ? [...prev, id] : prev.filter(i => i !== id), "tasks");
+            this.renderData();
+            if (layout === "table") redraw();
+          },
+        });
       });
     }
     const tail = kit.popSection(panel);
-    if (!(tasks && layout === "whiteboard")) kit.segmented(row(tail, "density", { label: t("Density") }).control, { label: t("Density"), value: this.opt("density", mode), options: DENSITIES.map(([id, label]) => ({ id, label: t(label) })), onChange: id => { this.setOpt("density", id, mode); this.renderData(); } });
-    if (tasks) for (const [k, l] of [["showDone", "Show done"], ["showCanceled", "Show canceled"]]) kit.switchControl(row(tail, k, { label: t(l) }).control, { value: this.opt(k, "tasks"), label: t(l), onChange: v => { this.setOpt(k, v, "tasks"); this.renderData(); } });
-    if (mode === "posts") kit.segmented(row(tail, "state", { label: t("Thread state") }).control, { label: t("Thread state"), value: this.opt("state", "posts"), options: POST_STATES.map(([id, label]) => ({ id, label: t(label) })), onChange: id => { this.setOpt("state", id, "posts"); this.renderData(); } });
+    if (!(tasks && layout === "whiteboard")) {
+      kit.segmented(row(tail, "density", { label: t("Density") }).control, {
+        label: t("Density"),
+        value: this.opt("density", mode),
+        options: DENSITIES.map(([id, label]) => ({ id, label: t(label) })),
+        onChange: id => { this.setOpt("density", id, mode); this.renderData(); },
+      });
+    }
+    if (tasks) {
+      for (const [k, l] of [["showDone", "Show done"], ["showCanceled", "Show canceled"]]) {
+        kit.switchControl(row(tail, k, { label: t(l) }).control, {
+          value: this.opt(k, "tasks"),
+          label: t(l),
+          onChange: v => { this.setOpt(k, v, "tasks"); this.renderData(); },
+        });
+      }
+    }
+    if (mode === "posts") {
+      kit.segmented(row(tail, "state", { label: t("Thread state") }).control, {
+        label: t("Thread state"),
+        value: this.opt("state", "posts"),
+        options: POST_STATES.map(([id, label]) => ({ id, label: t(label) })),
+        onChange: id => { this.setOpt("state", id, "posts"); this.renderData(); },
+      });
+    }
     if (!tail.childElementCount) tail.remove();
     if (this.plugin.teamEditable?.()) {
-      const save = row(kit.popSection(panel), "team", { label: t("Save as team default"), icon: "users", onClick: () => { void this.plugin.run("Save as team default", () => busy(save, () => this.plugin.saveTeamPrefs(this.teamData())), null, this).then(ok => { if (ok) this.showStatus(t("Saved as the team's default view."), "success"); }); } });
+      const save = row(kit.popSection(panel), "team", {
+        label: t("Save as team default"),
+        icon: "users",
+        onClick: () => {
+          void this.plugin.run("Save as team default", () => busy(save, () => this.plugin.saveTeamPrefs(this.teamData())), null, this)
+            .then(ok => { if (ok) this.showStatus(t("Saved as the team's default view."), "success"); });
+        },
+      });
       save.dataset.action = "save-team-default";
     }
   },
 
   teamData() {
-    const kinds = this.filtersOf("posts").kind || [], showCanceled = this.opt("showCanceled", "tasks");
+    const kinds = this.filtersOf("posts").kind || [];
+    const showCanceled = this.opt("showCanceled", "tasks");
     return {
-      layout: this.layout, groupBy: this.state.groupBy, sorts: Object.fromEntries(Object.keys(SORTS).map(tab => [tab, this.opt("sort", tab)])),
-      ...(this.opt("dir", "tasks") ? { directions: { tasks: this.opt("dir", "tasks") } } : {}), fields: [...this.opt("fields", "tasks")], density: this.opt("density", "tasks"),
-      showDone: this.opt("showDone", "tasks"), showCanceled, showSecondary: showCanceled, compactMentions: true, includeBroadcast: this.includeBroadcast,
-      archivedOpen: !this.isFolded(ARCHIVED_GROUP, "decisions", true), postsKind: kinds.length === 1 ? kinds[0] : "all", postsStatus: this.opt("state", "posts"), projectRoot: this.plugin.prefs?.projectRoot,
+      layout: this.layout,
+      groupBy: this.state.groupBy,
+      sorts: Object.fromEntries(Object.keys(SORTS).map(tab => [tab, this.opt("sort", tab)])),
+      ...(this.opt("dir", "tasks") ? { directions: { tasks: this.opt("dir", "tasks") } } : {}),
+      fields: [...this.opt("fields", "tasks")],
+      density: this.opt("density", "tasks"),
+      showDone: this.opt("showDone", "tasks"),
+      showCanceled,
+      showSecondary: showCanceled,
+      compactMentions: true,
+      includeBroadcast: this.includeBroadcast,
+      archivedOpen: !this.isFolded(ARCHIVED_GROUP, "decisions", true),
+      postsKind: kinds.length === 1 ? kinds[0] : "all",
+      postsStatus: this.opt("state", "posts"),
+      projectRoot: this.plugin.prefs?.projectRoot,
     };
   },
 
@@ -26079,32 +26224,54 @@ const viewOptions = {
   },
 
   buildFilterFields(panel, mode, draw) {
-    const filters = this.filtersOf(mode), sec = kit.popSection(panel);
+    const filters = this.filtersOf(mode);
+    const sec = kit.popSection(panel);
     for (const f of FILTERS[mode] || []) {
-      const [label, icon] = FILTER_DEFS[f], count = filters[f]?.length || 0;
-      const row = kit.popRow(sec, { label: t(label), icon, hint: count ? String(count) : "", onClick: () => draw(f) });
-      const chev = kit.el(row.control, "span", "orbit-board-pop-chevron"); setIcon(chev, "chevron-right"); chev.setAttribute("aria-hidden", "true");
+      const [label, icon] = FILTER_DEFS[f];
+      const count = filters[f]?.length || 0;
+      this.addChevron(kit.popRow(sec, { label: t(label), icon, hint: count ? String(count) : "", onClick: () => draw(f) }));
     }
-    if (this.activeFilters(mode)) kit.popRow(kit.popSection(panel), { label: t("Clear filters"), icon: "x", onClick: () => { this.clearFilters(); draw(null); } });
+    if (this.activeFilters(mode)) {
+      kit.popRow(kit.popSection(panel), { label: t("Clear filters"), icon: "x", onClick: () => { this.clearFilters(); draw(null); } });
+    }
   },
 
   buildFilterValues(panel, mode, field, back) {
-    const snap = this.plugin.snapshot(), selected = new Set(this.filtersOf(mode)[field] || []), choices = this.filterChoices(mode, field, snap);
+    const snap = this.plugin.snapshot();
+    const selected = new Set(this.filtersOf(mode)[field] || []);
+    const choices = this.filterChoices(mode, field, snap);
     if (back) kit.popRow(kit.popSection(panel), { label: t(FILTER_DEFS[field][0]), icon: "chevron-left", onClick: back });
-    const list = kit.popSection(panel), rows = [];
+    const list = kit.popSection(panel);
+    const rows = [];
     for (const c of choices) {
-      const row = kit.popRow(list, { label: c.label, icon: c.icon, hint: c.hint, checked: selected.has(c.id), onClick: () => {
-        selected.has(c.id) ? selected.delete(c.id) : selected.add(c.id);
-        row.setAttribute("aria-pressed", String(selected.has(c.id)));
-        this.setFilter(field, choices.map(i => i.id).filter(id => selected.has(id)), mode);
-        this.renderData();
-      } });
-      row.dataset.search = c.label.toLocaleLowerCase(); rows.push(row);
+      const row = kit.popRow(list, {
+        label: c.label,
+        icon: c.icon,
+        hint: c.hint,
+        checked: selected.has(c.id),
+        onClick: () => {
+          if (selected.has(c.id)) selected.delete(c.id);
+          else selected.add(c.id);
+          row.setAttribute("aria-pressed", String(selected.has(c.id)));
+          this.setFilter(field, choices.map(i => i.id).filter(id => selected.has(id)), mode);
+          this.renderData();
+        },
+      });
+      row.dataset.search = c.label.toLocaleLowerCase();
+      rows.push(row);
     }
     if (!choices.length) kit.el(list, "p", "orbit-board-pop-empty", t("Nothing to choose yet."));
     if (choices.length > 8) {
-      const s = kit.search(panel, { placeholder: t("Search\u2026"), onInput: text => { const q = text.trim().toLocaleLowerCase(); for (const r of rows) r.hidden = Boolean(q) && !r.dataset.search.includes(q); } });
-      s.el.classList.remove("mod-expand"); s.el.classList.add("orbit-board-pop-search"); panel.insertBefore(s.el, list);
+      const s = kit.search(panel, {
+        placeholder: t("Search\u2026"),
+        onInput: text => {
+          const q = text.trim().toLocaleLowerCase();
+          for (const r of rows) r.hidden = Boolean(q) && !r.dataset.search.includes(q);
+        },
+      });
+      s.el.classList.remove("mod-expand");
+      s.el.classList.add("orbit-board-pop-search");
+      panel.insertBefore(s.el, list);
     }
   },
 

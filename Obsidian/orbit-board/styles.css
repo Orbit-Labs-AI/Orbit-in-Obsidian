@@ -10,8 +10,7 @@ body :is(.orbit-board.orbit-board, .orbit-board-modal.orbit-board-modal) [hidden
 .orbit-board-members .orbit-person { width: 22px; height: 22px; min-width: 22px; font-size: 9px; }
 .orbit-board-chips { display: flex; align-items: center; gap: 4px; min-width: 0; margin-inline-start: 6px; overflow-x: auto; scrollbar-width: none; }
 .orbit-board-progress, .orbit-board-wb-zoom { color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.orbit-board-bar-track { display: inline-block; width: 44px; height: 5px; margin-inline-start: 6px; border-radius: 99px; background: var(--background-modifier-border); vertical-align: middle; overflow: hidden; }
-.orbit-board-bar-fill { display: block; height: 100%; background: var(--interactive-accent); }
+.orbit-board-progress::after { content: ""; display: inline-block; width: 44px; height: 5px; margin-inline-start: 6px; border-radius: 99px; vertical-align: middle; background: linear-gradient(to right, var(--interactive-accent) var(--orbit-board-pct, 0%), var(--background-modifier-border) 0); }
 .orbit-board-wb-notice { margin-inline-end: 6px; color: var(--text-warning); font-size: 12px; }
 .orbit-board-pop-chevron { display: inline-flex; }
 .orbit-board-pop-chevron svg, .orbit-board-cell-empty svg, .orbit-board-lane-icon svg { width: 14px; height: 14px; }
@@ -24,6 +23,7 @@ body :is(.orbit-board.orbit-board, .orbit-board-modal.orbit-board-modal) [hidden
 .orbit-board-conflict-list, .orbit-board-conflict-actions, .orbit-board-people, .orbit-board-card-meta, .orbit-board-notice-people { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .orbit-board-conflict-text, .orbit-board-detail, .orbit-board-lane, .orbit-board-lane-body, .orbit-board-property { display: flex; flex-direction: column; }
 .orbit-board-conflict-text { gap: 2px; flex: 1 1 260px; min-width: 0; }
+.orbit-board > .orbit-board-columns { flex: 1 1 auto; min-height: 0; margin: 0 calc(-1 * var(--orbit-gutter)); padding: 4px var(--orbit-gutter) 40px; }
 .orbit-board-split { display: flex; flex: 1 1 auto; min-height: 0; margin: 0 calc(-1 * var(--orbit-gutter)); overflow: hidden; }
 .orbit-board-split > .orbit-board-columns { flex: 1 1 auto; min-width: 0; padding: 4px var(--orbit-gutter) 40px; }
 .orbit-board-detail { flex: 0 0 clamp(320px, 38%, 520px); min-width: 0; border-inline-start: 1px solid var(--background-modifier-border); }
