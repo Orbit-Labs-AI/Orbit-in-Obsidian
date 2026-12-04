@@ -114,7 +114,7 @@ module.exports = Object.assign(
     "Written by an agent": "Agent 撰写",
     "Everyone": "所有人",
     "Yourself": "你",
-    "{agent} of every member": "每位成员的 {agent}",
+    "Every {agent}": "所有 {agent}",
     "Every agent": "所有智能体",
     "All your agents": "你的所有智能体",
     "Every agent of @{login}": "@{login} 的所有智能体",
