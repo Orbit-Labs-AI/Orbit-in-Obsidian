@@ -1,6 +1,6 @@
 ---
 added: 2026-11-15
-updated: 2026-12-03
+updated: 2026-12-04
 origin: agent
 status: review
 ---
@@ -10,7 +10,7 @@ status: review
 English | [简体中文](../../zh-CN/orbit-collab/identity-and-sync.md) · [Architecture & contracts](../../../agent/orbit-collab/architecture-and-contracts.md) · [Agent bridge reference](../../../agent/orbit-collab/agent-bridge-reference.md)
 
 > [!CAUTION]
-> This guide was drafted by an agent from the verified Orbit Collab 0.1.0-dev.9 source code, updated for 0.1.0-dev.12, and is open for team review.
+> This guide was drafted by an agent from the verified Orbit Collab 0.1.0-dev.9 source code, updated for Orbit in Obsidian Team 0.1.0-dev.18, and is open for team review.
 
 **Orbit Identity** and **Orbit Sync** form the foundation of an Orbit in Obsidian Team vault. Together they answer two questions every team faces on day one: *who is making this change, and how do everyone's edits converge safely in Git without interrupting active writing?*
 
@@ -32,11 +32,11 @@ Maintainers manage the active roster through **Orbit Identity** settings or the 
 - **Members** have full read/write access across shared domain folders, personal memory files, tasks, comments, reviews, and votes.
 - **Guests** or inactive accounts retain historical attribution on past notes, comments, and ballots without holding write permissions on restricted paths.
 
-For every Markdown note, **Orbit Identity** tracks both the original creator and subsequent contributors, normalizing YAML metadata cleanly when asked while distinguishing human-authored pages from agent-drafted pages (`origin: agent`).
+For every Markdown note, **Orbit Identity** tracks both the original creator and subsequent contributors, normalizing YAML metadata cleanly when asked while telling pages that people wrote from pages that an agent wrote for people (`agent` in `Author`; before the 0.1.0-dev.17 migration, `origin: agent`).
 
-From development build 0.1.0-dev.17, a page shows seven properties only: `added`, `updated`, `Author` (everyone who created or edited it; `agent` marks a page an agent wrote for people), `Owner` (the one person in charge, handed on by the owner or a maintainer), `Agent` (the harness and model, such as `Pi · Opus 5.5`), `Reviewer` (people) and `Types` (`State`, `Changelog`, `Log`, `Research`, `Summary`). Review progress shows as the color of the callout at the top of the page (red waiting, yellow changes requested, blue revised, green approved); the plugins keep the rest of their state to themselves. Existing pages switch to this form when a maintainer runs the one-time migration.
+From development build 0.1.0-dev.17, a page shows seven properties only: `added`, `updated`, `Author` (everyone who created or edited it; `agent` marks a page an agent wrote for people), `Owner` (the one person in charge, handed on by the owner or a maintainer), `Agent` (the harness and model, such as `Pi · Opus 5.5`), `Reviewer` (people) and `Types` (`State`, `Changelog`, `Log`, `Research`, `Summary`). Review progress shows as the color of the callout at the top of the page (red waiting, orange changes requested, blue revised, green approved); the plugins keep the rest of their state to themselves. Existing pages switch to this form when a maintainer runs the one-time migration.
 
-The people properties (`Author`, `Owner`, `Reviewer`) show members by name. Choose people with the mouse, or press Enter or Tab on the property's name to reach its people control by keyboard; after a choice the focus returns there, and the field changes in place without flashing, also while a sync brings someone else's change.
+The people properties (`Author`, `Owner`, `Reviewer`) show members by name. Choose people with the mouse, or press Enter or Tab on the property's name to reach its people control by keyboard; after a choice the focus returns there, and the field changes in place without flashing, also while a sync brings someone else's change. To remove a person, point at their avatar and choose the small × on its edge, or Tab to it and press Enter; it shows on hover, on keyboard focus and always on touch screens, and nothing moves when it appears. The dashed + opens the member picker (0.1.0-dev.19).
 
 ### First Start: the Getting Started Guide and the Tour
 

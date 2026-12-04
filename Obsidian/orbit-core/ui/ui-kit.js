@@ -280,7 +280,12 @@ function segmented(parent, { options = [], value, onChange, iconsOnly = false, l
   function setCount(id, value) {
     const item = items.get(id);
     if (!item || iconsOnly) return;
-    (item.querySelector(".orbit-ui-count") || el(item, "span", "orbit-ui-count")).textContent = countText(value);
+    const node = item.querySelector(".orbit-ui-count") || el(item, "span", "orbit-ui-count"), text = countText(value);
+    if (node.textContent === text) return;
+    node.textContent = text;
+    const order = [...items.keys()];
+    if (chosen && order.indexOf(id) <= order.indexOf(current)) reveal = true;
+    schedulePlace();
   }
   root.addEventListener("keydown", event => {
     const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
@@ -423,7 +428,9 @@ function toolbar(parent, { sub = false } = {}) {
     if (decision.more) {
       more ||= moreButton();
       more.hidden = false;
-      const last = [...end.children].filter(node => node !== more).at(-1), before = last?.matches(".orbit-ui-btn.mod-primary, .orbit-ui-btn-group") ? last : null;
+      const kids = [...end.children].filter(node => node !== more), lastFolded = kids.filter(node => decision.fold.has(node)).at(-1), last = kids.at(-1);
+      const after = lastFolded ? kids[kids.indexOf(lastFolded) + 1] || null : null;
+      const before = after?.matches?.(".orbit-ui-search") ? after : last?.matches(".orbit-ui-btn.mod-primary, .orbit-ui-btn-group") ? last : null;
       if (more.parentNode !== end || more.nextSibling !== before) end.insertBefore(more, before);
     } else if (more) more.hidden = true;
     const verify = unfoldedCached || measured.estimated || (decision.more && !widths.has(more));
@@ -462,6 +469,14 @@ function toolbar(parent, { sub = false } = {}) {
           if (option.parentNode !== node) continue;
           popRow(section, { label: nameOf(option), icon: option.querySelector("svg")?.cloneNode(true), checked: option.classList.contains("is-active"), choice: "radio",
             onClick: () => { close(); option.click(); } });
+        }
+      } else if (node.getAttribute("role") === "group") {
+        const section = popSection(panel, node.getAttribute("aria-label") || "");
+        section.setAttribute("role", "group");
+        if (node.getAttribute("aria-label")) section.setAttribute("aria-label", node.getAttribute("aria-label"));
+        for (const option of node.querySelectorAll("button")) {
+          const pressed = option.getAttribute("aria-pressed");
+          popRow(section, { label: nameOf(option), icon: option.querySelector("svg")?.cloneNode(true), ...(pressed === null ? {} : { checked: pressed === "true" }), onClick: () => { close(); option.click(); } });
         }
       } else popRow(actions, { label: nameOf(node), icon: node.querySelector("svg")?.cloneNode(true), onClick: () => { close(); node.click(); } });
     }

@@ -73,13 +73,15 @@ bash install.sh /absolute/path/to/test-vault .custom-obsidian
 | **打开新手指南**（`Open the getting started guide`） | 打开 **新手指南**：介绍 Orbit in Obsidian 团队协作版是什么、已安装了哪些插件，以及会自动打勾的步骤，每步一个操作按钮。为还没有维护者的仓库做初始设置的人看到：身份、**共享这个库，或者先一个人使用**（选择 **先一个人使用** 后不再显示团队相关的步骤）、**邀请你的团队**、导览和第一个任务；加入不满一天的成员看到：身份、同步、通知（Orbit Notify 提供测试时）、导览和第一个任务；其他人还会看到第一条评论和团队动态。团队设置 `guidePage` 指向存在的笔记时显示 **完整指南**。新成员（成员卡不满一天）在本次会话首次同步后、以及为还没有维护者的仓库做初始设置的人，会在主窗口中自动看到它；关闭之前，下次启动时会再次打开；一旦关闭，就不会再自动出现。有插件更新在等待时，指南会提示，关闭指南后更新随即安装。也可在 **设置 → Orbit Identity → 新成员 → 新手指南** 中打开。 |
 | **带我看看：界面导览**（`Show me around: a tour of the interface`） | 依次指向界面上真实控件的导览：分栏视图的各栏、看板、通知、评论和决策。每一处都有 **下一步**（Enter）、**上一步**、一个动手试试的按钮（例如 **打开看板**）和 **结束导览**（Esc）；控件不存在时（例如插件未启用）跳过这一处。看过的位置按设备和账号保存，因此导览会从上次停下的地方继续；选择 **先一个人使用** 后，只保留不需要团队的位置。指南和 Identity 设置中的 **带我看看** 也会打开它。 |
 | **本笔记的负责人与权限**（`Owners and permissions of this note`） | 为当前笔记打开 **负责人与权限**（见[负责人与权限](#负责人与权限)）。 |
+| **归档此文档（连同关联内容）**（`Archive this document with what belongs to it`） | 针对当前笔记：如果任务、决策、审阅、评论、提及、通知或附件会因此失去它，对话框按类别列出这些条目，每一项、每个分组和全部都可以选择处理方式；然后把笔记移到带日期的归档文件夹，并记下原来的路径。文件菜单和多选菜单里也有 **归档（连同关联内容）…**（见[归档与删除文档](../../docs/human/zh-CN/orbit-collab/collaboration-workflows.md#归档与删除文档)）。 |
+| **恢复此已归档文档（连同一起处理的内容）**（`Restore this archived document with what went with it`） | 针对当前打开的已归档笔记：对话框按类别列出会回来的内容，以及每篇页面回到哪里；确认后，页面连同随它归档的内容一起回来。已归档页面或文件夹的文件菜单里也有 **恢复（连同一起处理的内容）…**。 |
 | **规范文档属性**（`Normalize document properties`） | 针对当前笔记：把遗留字段并入标准字段（`orbit_author`、`author`、`authors` 中的有效登录名并入 `Author`；移除 `reviewed_by`、`reviewed_at`、`review_basis`、`status: approved` 和 `people/<login>` 标签），用 `added` 补上 `updated`（Agent 页面另补 `Author: []`），并把属性写成规范形式（统一顺序、Obsidian 自身的格式、规范的值，见[文档属性](#文档属性)）。通知会说明是否有改动，并列出仍缺少的必需属性；绝不猜测日期或人员。Excalidraw 绘图保持不变；Orbit Split View 仍在加载时会提示稍后再试。 |
 | **加宽正文** / **收窄正文**（`Make text wider` / `Make text narrower`） | 把本机的[正文宽度](#正文宽度)调宽或调窄 5 级（50 px），范围 0–100。 |
 | **恢复默认正文宽度**（`Reset text width`） | 让本机恢复为团队默认的[正文宽度](#正文宽度)。 |
 
 ## 人员与笔记署名
 
-本地操作者始终来自 Git，而不是选中的成员或名册条目。**`Author` 是规范的 GitHub 贡献者列表**，例如 `Author: [alice, bob]`。凡是笔记的文档策略允许编辑的人（没有 `orbit_permission` 时即整个团队），都可以在 `Author` 属性行（或笔记标题栏）添加和移除贡献者：每位贡献者是一个带小 × 的头像（**从文档作者中移除 {name}**；悬停或获得焦点时显示，触屏设备上始终显示），“+”圆形按钮打开多选的**选择文档作者**（Choose document authors）选择器，点击**应用**即设定列表。新加入的贡献者必须是已登记成员；已有的贡献者可以保留。保存期间选择器保持打开，被拒绝时直接在其中显示原因。这些都是明确、记入历史的编辑，不是切换操作者；所有权、权限和编辑者仍只由所有者修改。Obsidian 自带的 `Author` 列表编辑器保持隐藏；在源码模式中仍可直接编辑 YAML。Agent `document.author` 追加一位成员且不产生重复项，`document.authors` 可以添加、移除或设定整个列表。
+本地操作者始终来自 Git，而不是选中的成员或名册条目。**`Author` 是规范的 GitHub 贡献者列表**，例如 `Author: [alice, bob]`。凡是笔记的文档策略允许编辑的人（没有 `orbit_permission` 时即整个团队），都可以在 `Author` 属性行（或笔记标题栏）添加和移除贡献者：每位贡献者是一个头像，移除它的小 ×（**从文档作者中移除 {name}**）是头像边缘一个 14 像素的标记，位于 24 像素的点击区域内，悬停或键盘聚焦时显示，触屏设备上始终显示，出现时不挪动其他内容（0.1.0-dev.19）；与主题颜色协调的虚线“+”圆形按钮打开多选的**选择文档作者**（Choose document authors）选择器，点击**应用**即设定列表。新加入的贡献者必须是已登记成员；已有的贡献者可以保留。保存期间选择器保持打开，被拒绝时直接在其中显示原因。这些都是明确、记入历史的编辑，不是切换操作者；所有权、权限和编辑者仍只由所有者修改。Obsidian 自带的 `Author` 列表编辑器保持隐藏；在源码模式中仍可直接编辑 YAML。Agent `document.author` 追加一位成员且不产生重复项，`document.authors` 可以添加、移除或设定整个列表。
 
 **`orbit_owner` 表示独立、明确的所有权**，界面称为“所有者”。列入 `Author` 绝不授予所有权或修改权限策略的资格。旧标量 `orbit_author` 仅在 `Author` 缺失时作为读取兼容回退；还须缺少 `orbit_owner` 才提供旧所有权。显式 **`Author: []`** 表示没有署名贡献者，阻止自动用操作者署名，也不会回退到 `orbit_author`。已有的小写 `author`／`authors` 同样阻止自动署名，但不是规范贡献者字段。不进行批量作者迁移。
 
@@ -207,19 +209,30 @@ Identity 管理套件共用的 **ReminderService**。运行 **Orbit Identity: �
 
 JSON 请求 **`reminders.list`** 和 **`reminders.ack`** 访问同一个收件箱。列表 `kind` 为 `task`、`decision`、`document` 或 `page`；文档／选区评论提及使用 `document`，Agent 页面审阅使用 `page`，整篇文档任务／审阅提醒仍使用 `task`。每行还带有 `category`（例如 `assignment`、`comment-mention`、`page-review`、`page-rereview`、`page-revise`、`decision-tie`、`decision-unanswered` 或 `decision-edited`），审阅行还带有 `review`（状态）和 `round`（轮次）。提醒 ID 按对象保持稳定：每项任务指派、文档审阅、投票、草稿和评论提及各一个，审阅页面按页面、状态和轮次各一个，平票或无人回应的投票按决策和截止时间各一个，受修改影响的选票按决策和修改各一个，因此状态、截止日期或共同负责人变化不会再次触发提醒；只有即将到期、已逾期及到期决策提醒每日更新。已转为任务或已被决策关联的提及／请求、已归档的决策和审阅决策，不再单独产生提醒。本次升级一次性改变了提醒 ID，因此升级前已确认的条目可能再出现一次。已展示／已确认回执仅存于 **`<config>/plugins/orbit-identity/reminders.json`**，不写入共享历史。`shown` 记录新条目状态提示，不证明收件箱条目已读。确认只在本机消除该版本提醒，不接受工作、不完成任务、不投票、不解决编辑审阅，也不证明他人收到了提醒。每日截止提醒或记录变化可产生新条目。请将回执排除在 Git／同步之外；重置回执可能让提醒重新出现。**不提供推送、邮件或离线远程投递，尚未验证多设备投递／验收。**
 
+## 自动运行的生命周期
+
+从 0.1.0-dev.19 起，文档生命周期会自己检查，不需要任何人手动启动扫描或修补记录（见 [CONTRACT](../orbit-collab-core/CONTRACT.md#document-references-and-lifecycle-operations)，英文）。
+
+- **何时运行。** 凡是可能新增、去掉或移动链接的变化（新建、编辑、改名或删除，生命周期操作，Orbit Sync 的拉取）都会请求一次检查。检查要等设备空闲（5 秒内没有键盘、指针或滚轮输入，也没有正在进行的操作）才开始，而且不会同时运行两次。完整追踪全部引用的检查在启动 30 秒后、一次拉取了 50 个或更多文件后，以及每 6 小时运行一次。
+- **自动修复什么。** 只修复派生的、可以撤销的内容：库所声明的登记表中，各行跟随记录在案的移动指向文件的新位置，每行列出的笔记按发生变化的页面里的链接重新读取。凡是会移动或删除他人内容、或需要人来选择的事，都会成为一条附带一步处理操作的发现（`lifecycle.settle`、`lifecycle.retry`）；过期的归档批次只报告，不删除。
+- **登记表。** 由团队设置 `Tools/obsidian/registries.json` 声明，例如 `{"version": 1, "archive": {"retentionDays": 30}, "registries": [{"id": "attachments", "path": "Attachments/清单.json", "format": "teamhub-attachments"}]}`。Orbit 写出的清单与 TeamHub 的 `attachments` 命令逐字节一致，所以通过生命周期归档、恢复、改名或删除之后，该命令的检查照样通过。没有这个文件时，一切照旧。
+- **哪台设备执行。** 维护者自己执行的生命周期操作会在同一次操作中更新登记表。后台修复只在一台维护者设备上运行，每台设备选出的都是同一台（版本最高者，其次设备 ID 最小者）；其他设备只做检查，并报告有待处理的修复。一台设备最后一次出现的时间，取它的设备记录和诊断记录最后一行中较晚的那个；被选出的设备两天没有出现时，由下一台维护者设备接替。
+- **成员看到什么。** 有需要人工处理的发现时，被选出的设备每天最多给维护者发一条通知，列出每类发现、数量和处理方法；附件文件夹和登记表文件夹以外、没有被引用的文件只记在健康记录里，不算待处理事项。**重建缓存并清理**的“文档生命周期”部分显示最近一次检查的结果。每个自动操作都连同撤销方法写入日志，每台设备一个文件，位于存储的 `log/lifecycle/<YYYY-MM>/<device>.actions.jsonl`。
+- **Agent** 读取 `lifecycle.health`（`refresh: true` 立即重新检查）和 `lifecycle.log`（`since`、`limit`、`device`）。
+
 ## Agent 页面审阅
 
-Agent 撰写、等待审阅的页面在 front matter 中带有 `origin: agent` 和 `orbit_reviewers: [<login>]`（从 0.1.0-dev.17 起，迁移之后为 `Author: [agent]` 和 `Reviewer: [<login>]`，状态保存在审阅决策中，并体现为提示框的颜色和钩子 `> [!<类型>|orbit-review-<决策 ID>]`）。Identity 的审阅服务把页面的审阅状态保存在其 front matter 和正文首行的红色横幅 `> [!danger] Agent 撰写 · …` 中，人和 Agent 读到的是同一个信号。横幅和决策中的文字固定为中文，与界面语言无关。
+Agent 撰写、等待审阅的页面在 front matter 中带有 `origin: agent` 和 `orbit_reviewers: [<login>]`（从 0.1.0-dev.17 起，迁移之后为 `Author: [agent]` 和 `Reviewer: [<login>]`，状态保存在审阅决策中，并体现为提示框的颜色和钩子 `> [!<类型>|orbit-review-<决策 ID>]`）。Identity 的审阅服务把页面的审阅状态保存在审阅决策和正文首行的横幅 `> [!danger] Agent 撰写 · …` 中，横幅颜色随状态变化，人和 Agent 读到的是同一个信号；下表的 front matter 一列只适用于 0.1.0-dev.17 迁移尚未处理的页面。横幅和决策中的文字固定为中文，与界面语言无关。
 
-| 状态 | front matter | “Agent 撰写 · ”之后的横幅文字 | 下一步 |
+| 状态 | 0.1.0-dev.17 迁移之前的 front matter | “Agent 撰写 · ”之后的横幅文字 | 下一步 |
 | --- | --- | --- | --- |
 | 待审阅 | `status: review` | `待 {reviewers} 审阅` | 审阅人：**通过**或**需修改**。 |
 | 需修改 | `status: review`、`orbit_review: changes-requested` | `{reviewer} 要求修改` | 页面作者及任何有权编辑该页面的人：**已修改**。审阅人仍可直接通过。 |
 | 已修改·待复审 | `status: review`、`orbit_review: revised`、下一轮的 `orbit_review_round` | `已修改，待 {reviewers} 复审` | 审阅人：**通过**或**需修改**。 |
 | 已通过 | 移除 `status`，`orbit_review: approved` | `{reviewer} 已审阅通过` | 审阅人可**重新审阅**，开始新的一轮。 |
 
-- 页面的审阅决策名为“审阅：{标题}”，选项为“通过”和“需修改”，只有审阅人可以投票，其 ID 记录在 `orbit_review_decision` 中；决策投票中时，每次审阅意见都是审阅人在其中的一张选票。它不提醒投票，因为页面自身的审阅提醒就是这次审阅唯一的待办（见[本地提醒](#本地提醒)）。请求审阅时（`review.request`，或 Notify 针对该页面的 `notify.review`）或第一次给出审阅意见时创建该决策；审阅决策被删除或归档后，会换成一项新的决策。
-- `api.reviews`（版本 1；Identity 卸载期间为 `null`）提供 `list()`（扫描范围内所有审阅页面，最近变化在前，包括已通过的页面）、`get(path)`、`transition(path, to, {expected})`、`timeline(path)`、`ensureDecision(path)`，以及从 0.1.0-dev.6 起的 `request(path)`（请求审阅：确保审阅决策存在，并让已通过的页面回到“待审阅”、进入新的一轮；页面的审阅人和所有可以编辑该页面的人都可以使用）。从 0.1.0-dev.6 起，各行还带有 `requester` 和 `waiting`。请把界面上显示的状态作为 `expected` 传入：页面在此期间已变化时，操作会被拒绝并提示“审阅状态刚刚变化。请重新查看页面后再选择。”每一步依次更新决策、front matter 和横幅，并触发 `orbit-reviews:changed`。
+- 页面的审阅决策名为“审阅：{标题}”，选项为“通过”和“需修改”，只有审阅人可以投票，其 ID 记录在横幅的钩子中（迁移之前记录在 `orbit_review_decision` 中）；决策投票中时，每次审阅意见都是审阅人在其中的一张选票。它不提醒投票，因为页面自身的审阅提醒就是这次审阅唯一的待办（见[本地提醒](#本地提醒)）。请求审阅时（`review.request`，或 Notify 针对该页面的 `notify.review`）或第一次给出审阅意见时创建该决策；审阅决策被删除或归档后，会换成一项新的决策。
+- `api.reviews`（版本 1；Identity 卸载期间为 `null`）提供 `list()`（扫描范围内所有审阅页面，最近变化在前，包括已通过的页面）、`get(path)`、`transition(path, to, {expected})`、`timeline(path)`、`ensureDecision(path)`，以及从 0.1.0-dev.6 起的 `request(path)`（请求审阅：确保审阅决策存在，并让已通过的页面回到“待审阅”、进入新的一轮；页面的审阅人和所有可以编辑该页面的人都可以使用）。从 0.1.0-dev.6 起，各行还带有 `requester` 和 `waiting`。请把界面上显示的状态作为 `expected` 传入：页面在此期间已变化时，操作会被拒绝并提示“审阅状态刚刚变化。请重新查看页面后再选择。”每一步依次更新决策和横幅（迁移尚未处理的页面还会更新 front matter），并触发 `orbit-reviews:changed`。
 - `timeline(path)` 汇集页面最近 80 次 Git 提交（带 `Assisted-by` 标记的提交表示有 Agent 协助）、每次提交留下的审阅状态、审阅决策的各个步骤、每次审阅意见以及页面上的文档评论。Git 只读不写。Board、Decisions 和 Notify 把它绘制为[审阅轨迹](../orbit-board/README.zh-CN.md#审阅)。
 - Agent 使用 `review.list`、`review.timeline`、`review.request`，并在改完“需修改”的页面后使用 `review.revised`。从 0.1.0-dev.6 起，Agent 修改已通过的页面后再次使用 `review.request`：页面回到“待审阅”并进入新的一轮。Agent 从不通过审阅或要求修改。
 

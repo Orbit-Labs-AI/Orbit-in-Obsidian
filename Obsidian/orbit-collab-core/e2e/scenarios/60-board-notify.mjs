@@ -78,7 +78,7 @@ export default {
     ctx.check('every Board tab on Related to me shows the number of its Notify section', agree(first), JSON.stringify(first));
     await closeDialogs(bob);
     await selectTab(bob, 'notices'); await afterFrames(bob, 3);
-    const board = await bob.eval(() => [...document.querySelectorAll('.orbit-board-notice')].map(row => ({ id: row.dataset.notice, group: row.closest('.orbit-ui-group')?.dataset.group || '', unread: row.classList.contains('is-unread'),
+    const board = await bob.eval(() => [...document.querySelectorAll('.orbit-board-notice')].map(row => ({ id: row.dataset.notice, group: row.dataset.audience || '', unread: row.classList.contains('is-unread'),
       tags: [...row.querySelectorAll('.orbit-ui-agent-tags .orbit-ui-chip')].map(chip => chip.textContent) })));
     ctx.check('the message board shows the announcement and the agent\'s message, the latter under its three tags', board.some(row => row.group === 'everyone') && board.some(row => row.group === 'direct' && JSON.stringify(row.tags) === JSON.stringify(['@Claude Code/Opus 5.5', '@Agent', '@maint'])), JSON.stringify(board));
     ctx.defer(() => narrowBoard(bob, 0));
@@ -111,10 +111,10 @@ export default {
     ctx.check('the accessibility tree names the message board tab and its New notice button', names.some(name => name.includes('留言板') || name.includes('Message board')) && names.some(name => name.includes('新建通知') || name.includes('New notice')), names.filter(name => /留言|通知|notice/i.test(name)).slice(0, 8).join(' | '));
     const directRow = board.find(row => row.group === 'direct');
     await closeDialogs(bob);
-    await clickElement(bob, `.orbit-board-notice[data-notice="${directRow?.id}"] [data-action="read"]`);
+    await clickElement(bob, `.orbit-board-notice[data-notice="${directRow?.id}"] [data-action="archive"]`);
     const readHere = await pollUntil(() => bob.eval(id => !document.querySelector(`.orbit-board-notice[data-notice="${id}"]`)?.classList.contains('is-unread'), directRow?.id), { tries: 10, waitMs: 500 });
-    if (!readHere) ctx.note(`read state: ${await bob.eval(id => { const item = window.app.plugins.plugins['orbit-notify'].api.notices()?.items.find(entry => entry.id === id); return JSON.stringify({ row: item?.row, read: item?.read, button: Boolean(document.querySelector(`.orbit-board-notice[data-notice="${id}"] [data-action="read"]`)), modals: document.querySelectorAll('.modal-container').length }); }, directRow?.id)}`);
-    ctx.check('Mark as read on the message board marks the notice read', Boolean(readHere));
+    if (!readHere) ctx.note(`read state: ${await bob.eval(id => { const item = window.app.plugins.plugins['orbit-notify'].api.notices()?.items.find(entry => entry.id === id); return JSON.stringify({ row: item?.row, read: item?.read, button: Boolean(document.querySelector(`.orbit-board-notice[data-notice="${id}"] [data-action="archive"]`)), modals: document.querySelectorAll('.modal-container').length }); }, directRow?.id)}`);
+    ctx.check('Archive on the message board marks the notice read and moves it under Archived', Boolean(readHere));
     await bob.eval(async () => { await window.app.plugins.plugins['orbit-notify'].store().flush(); return true; });
     await syncNow(bob); await sleep(1500); await syncNow(other); await syncNow(other);
     const readThere = await pollUntil(() => other.eval(async id => {

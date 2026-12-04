@@ -18,9 +18,9 @@ body .workspace-leaf-content .view-content.orbit-notify-inbox { padding: 0; over
 .orbit-notify-attention:empty { display: none; }
 
 .orbit-notify-list { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 4px 12px 32px; }
-.orbit-notify-panes { flex: 1 1 0px; }
+.orbit-notify-panes { flex: 1 0 auto; }
 .orbit-notify-panes.is-collapsed { flex: none; }
-.orbit-notify-pane:not(.is-folded) { max-height: max-content; min-height: calc-size(max-content, min(size, 104px)); }
+.orbit-notify-pane:not(.is-folded) { max-height: max-content; min-height: calc-size(max-content, min(size, max(104px, var(--orbit-notify-pane-floor, 0px)))); }
 .orbit-notify-list > .orbit-ui-empty:only-child { flex: 1 1 auto; }
 .orbit-notify-panes-empty { display: flex; flex: 1000 1 auto; flex-direction: column; justify-content: center; min-height: 120px; }
 .orbit-notify-pane-body { padding-bottom: 8px; }
@@ -58,6 +58,13 @@ body .workspace-leaf-content .view-content.orbit-notify-inbox { padding: 0; over
 .orbit-notify-comment-place { margin-top: 2px; }
 .orbit-notify-composer { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
 .orbit-notify-glue { display: inline-flex; flex-wrap: nowrap; align-items: center; min-width: 0; max-width: 100%; white-space: nowrap; }
+.orbit-notify-glue > .orbit-notify-time { flex: none; }
+.orbit-notify-row .orbit-notify-meta > :is(.orbit-ui-agent-tags, .orbit-ui-recipients, .orbit-ui-senders, .orbit-ui-participants)::after { content: none; }
+.orbit-notify-row .orbit-notify-meta > :is(.orbit-ui-agent-tags, .orbit-ui-recipients, .orbit-ui-senders, .orbit-ui-participants) + :not(.orbit-ui-chip, .orbit-ui-meta-plain, [hidden])::before { content: "\2060·"; margin-inline-end: 8px; color: var(--text-faint); font-style: normal; font-weight: 400; }
+.orbit-notify-thread-line { flex-wrap: nowrap; min-width: 0; }
+.orbit-notify-thread-line > .orbit-notify-more { flex: none; }
+.orbit-notify-thread-line > .orbit-ui-participants { flex-wrap: nowrap; flex: 0 1 auto; min-width: 0; }
+.orbit-notify-summary { display: -webkit-box; margin: 0; overflow: hidden; color: var(--text-muted); font-size: var(--orbit-ui-meta-size, 12px); line-height: 1.45; overflow-wrap: anywhere; white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 .orbit-notify-glue > * + *::before { content: "\2060·"; margin-inline: 8px; color: var(--text-faint); font-style: normal; font-weight: 400; }
 .orbit-notify-composer-input { width: 100%; resize: vertical; }
 body .orbit-notify-row button.orbit-ui-more { align-self: flex-start; margin: 0 0 0 -6px; }
@@ -102,7 +109,7 @@ body .orbit-notify-todo-actions button.orbit-ui-btn.is-current { border-color: v
 .orbit-notify-card-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-normal); font-size: 13.5px; font-weight: 600; }
 .orbit-notify-row.is-card.is-read .orbit-notify-card-title { font-weight: 500; }
 .orbit-notify-row.is-card:not(.is-todo).is-read .orbit-notify-card-title { color: var(--text-muted); }
-.orbit-notify-row.is-card .orbit-notify-phrase { flex: 0 1 auto; color: var(--text-muted); }
+.orbit-notify-row.is-card .orbit-notify-phrase { flex: 0 1 auto; color: var(--text-muted); white-space: normal; }
 .orbit-notify-row.has-overflow > .orbit-notify-main { position: relative; }
 .orbit-notify-row.has-overflow .orbit-notify-card-top { padding-inline-end: 26px; }
 body .orbit-notify-row button.orbit-notify-overflow { position: absolute; top: -3px; inset-inline-end: -6px; flex: none; opacity: .55; }

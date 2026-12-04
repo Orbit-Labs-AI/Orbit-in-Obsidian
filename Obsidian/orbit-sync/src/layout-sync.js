@@ -1,6 +1,7 @@
 "use strict";
 
 const { t } = require("../../orbit-core/runtime/i18n");
+const sidebarTabs = () => require("../../orbit-core/runtime/sidebar-tabs");
 
 const LAYOUT_FILE = "tools/obsidian/layout.json";
 const LAYOUT_SCHEMA = 1;
@@ -76,7 +77,7 @@ function governedNode(node) {
   return out;
 }
 
-const structureKey = node => JSON.stringify(canonical(governedNode(node)));
+const structureKey = (node, side = "") => JSON.stringify(canonical(governedNode(side === "right" ? sidebarTabs().withoutTabs(node, sidebarTabs().DEVICE_TABS) : node)));
 const ribbonOf = layout => (isObject(layout?.["left-ribbon"]?.hiddenItems) ? layout["left-ribbon"].hiddenItems : null);
 const ribbonKey = id => (Object.hasOwn(RIBBON_ID_ALIASES, id) ? RIBBON_ID_ALIASES[id] : id);
 
@@ -110,7 +111,7 @@ function teamRibbonView(device, team) {
 
 function sameTeamLayout(layout, team) {
   if (!isObject(team)) return true;
-  for (const side of SIDES) if (isObject(team[side]) && structureKey(layout?.[side]) !== structureKey(team[side])) return false;
+  for (const side of SIDES) if (isObject(team[side]) && structureKey(layout?.[side], side) !== structureKey(team[side], side)) return false;
   const teamRibbon = ribbonOf(team);
   if (!teamRibbon) return true;
   const device = canonicalRibbon(ribbonOf(layout)), listed = canonicalRibbon(teamRibbon);
@@ -119,7 +120,7 @@ function sameTeamLayout(layout, team) {
 
 function captureKey(layout) {
   const ribbon = withoutReplacedIds(ribbonOf(layout));
-  return JSON.stringify([structureKey(layout?.left), structureKey(layout?.right), ribbon ? Object.keys(ribbon).map(id => [id, ribbon[id] === true]) : null]);
+  return JSON.stringify([structureKey(layout?.left, "left"), structureKey(layout?.right, "right"), ribbon ? Object.keys(ribbon).map(id => [id, ribbon[id] === true]) : null]);
 }
 
 function mergeRibbon(device, team) {
@@ -163,9 +164,9 @@ function withTeamLayout(layout, team) {
   const base = isObject(layout) ? layout : {};
   const next = { ...base };
   for (const side of SIDES) {
-    if (!isObject(team?.[side]) || structureKey(base[side]) === structureKey(team[side])) continue;
+    if (!isObject(team?.[side]) || structureKey(base[side], side) === structureKey(team[side], side)) continue;
     const own = isObject(base[side]) ? base[side] : {};
-    const sidebar = keepOwnSizes(clone(team[side]), own);
+    const sidebar = keepOwnSizes(side === "right" ? sidebarTabs().withDeviceTabs(clone(team[side]), own) : clone(team[side]), own);
     if (own.width !== undefined) sidebar.width = own.width;
     if (own.collapsed !== undefined) sidebar.collapsed = own.collapsed; else delete sidebar.collapsed;
     next[side] = sidebar;
@@ -287,6 +288,11 @@ class LayoutSync {
       const verified = readVerifiedLayout(this.app);
       if (verified && !sameTeamLayout(layout, verified)) { merged = withTeamLayout(layout, verified); team = true; }
     } catch { merged = layout; }
+    let closed = false;
+    try {
+      const right = sidebarTabs().withoutTabs(merged.right, sidebarTabs().closedTypes(sidebarTabs().readRecord(this.app)));
+      if (JSON.stringify(right) !== JSON.stringify(merged.right)) { merged = { ...merged, right }; closed = true; }
+    } catch { closed = false; }
     const newest = await withinWait(this.newestAccountTabs(storeReady), PRELOAD_WAIT_MS);
     if (newest && !this.stopped) {
       merged = { ...merged, main: newest.main };
@@ -295,7 +301,8 @@ class LayoutSync {
       tabs = true;
     }
     this.preloaded = { team, tabs };
-    if (team || tabs) this.note("sync.layout-preloaded", { team, tabs });
+    this.preloadClosedTabs = closed;
+    if (team || tabs || closed) this.note("sync.layout-preloaded", { team, tabs, closed });
     return merged;
   }
   async newestAccountTabs(storeReady = null) {
@@ -420,6 +427,7 @@ class LayoutSync {
   async captureTeam(layout) {
     const config = this.config, sidebars = sidebarsOf(layout);
     if (config.role !== "maintainer" || !config.sync || !sidebars || this.pendingTeam || hasGhostLeaf(sidebars)) return;
+    sidebars.right = sidebarTabs().withoutTabs(sidebars.right, sidebarTabs().CLOSED_BY_DEFAULT);
     const key = captureKey(sidebars), file = this.layoutPath();
     let exists;
     try { exists = await this.app.vault.adapter.exists(file); } catch (error) { this.report("sync.layout-capture-failed", error); return; }
@@ -541,6 +549,7 @@ class LayoutSync {
     if (!team) block("There is no team layout yet.");
     rememberVerifiedLayout(this.app, team);
     await this.apply(team);
+    await settled(sidebarTabs().applyDefaults(this.app));
     this.blocked = "";
     await this.refreshTeam();
     if (this.pendingTeam) block("The team layout could not be applied; Obsidian refused the layout change.");

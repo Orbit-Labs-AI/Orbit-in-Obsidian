@@ -277,7 +277,7 @@ class OrbitBoardView extends ItemView {
 
   selectTab(mode, member, reset = false) {
     if (!isTab(mode)) return;
-    if (mode !== this.mode) { this.memberByTab.set(this.mode, this.state.filters.assignee); this.endVisit(this.mode); }
+    if (mode !== this.mode) { this.memberByTab.set(this.mode, this.state.filters.assignee); this.endVisit(this.mode); if (this.mode === "notices") this.endNoticeVisit?.(); }
     this.mode = mode;
     if (reset) {
       this.state.filters = defaultFilters(); this.setSearch("");
@@ -471,7 +471,7 @@ class OrbitBoardView extends ItemView {
 
   notifyCount(tab, snapshot) {
     const { BOARD_PANELS, TODO_SECTIONS } = notifySections(), section = BOARD_PANELS[tab];
-    if (!section || this.tabMember(tab) !== DEFAULT_MEMBER || this.state.filters.query.trim() || this.activeFilters(tab) > 0 || (tab === "mentions" && !this.includeBroadcast)) return null;
+    if (!section || this.tabMember(tab) !== DEFAULT_MEMBER || this.state.filters.query.trim() || this.activeFilters(tab) > 0 || (tab === "mentions" && !this.includeBroadcast) || (tab === "notices" && this.noticeAudience().length)) return null;
     const api = this.app?.plugins?.plugins?.["orbit-notify"]?.api;
     let counts = null;
     try { counts = api?.version === 1 && typeof api.sections === "function" ? api.sections() : null; } catch { counts = null; }
@@ -486,6 +486,7 @@ class OrbitBoardView extends ItemView {
       : tab === "mentions" ? this.includeBroadcast === true
       : tab === "posts" ? [this.opt("state", "posts"), filters.here?.length ? this.plugin.lastNote || "" : ""]
       : tab === "decisions" ? this.decisionContext(snapshot).epoch
+      : tab === "notices" ? this.noticeAudience()
       : null;
     const sources = revisions ? (TAB_DATA[tab] || []).map(name => revisions[name]) : (this.countSerial = (this.countSerial || 0) + 1);
     const notified = this.notifyCount(tab, snapshot);

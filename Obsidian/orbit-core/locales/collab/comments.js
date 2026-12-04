@@ -121,7 +121,11 @@ module.exports = {
   "Select text inside the note to comment on it.": "请在笔记中选中文字后再评论。",
   "Comment on a structure": "评论一个结构",
   "Structure selection": "结构选择",
-  "Select a structure to comment on. Arrow keys move between structures, Shift with an arrow takes the next one too, Enter comments, Escape leaves.": "选择要评论的结构。方向键在结构之间移动，按住 Shift 再按方向键可同时选中相邻结构，Enter 评论，Esc 退出。",
+  "Select structures to comment on. Arrow keys move, Shift with an arrow adds the next structure, Left selects the enclosing structure, Right the first one inside, Enter comments, Tab reaches the comment button, Escape leaves.": "选择要评论的结构。方向键移动，Shift 加方向键加入相邻结构，左方向键选中外层结构，右方向键选中其中第一个结构，Enter 评论，Tab 到评论按钮，Esc 退出。",
+  "Leave structure selection": "退出结构选择",
+  "The note of this comment no longer exists.": "这条评论所在的笔记已不存在。",
+  "Show the whole passage": "展开完整内容",
+  "Fold the passage": "收起内容",
   "{count} structures": "{count} 个结构",
   "This note has no structure to comment on yet.": "这篇笔记还没有可以评论的结构。",
   "Open a Markdown note first.": "请先打开一篇 Markdown 笔记。"

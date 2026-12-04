@@ -1,6 +1,6 @@
 ---
 added: 2026-11-15
-updated: 2026-11-22
+updated: 2026-12-04
 origin: agent
 status: review
 ---
@@ -10,7 +10,7 @@ status: review
 English | [简体中文](../../zh-CN/orbit-collab/collaboration-workflows.md) · [Agent bridge reference](../../../agent/orbit-collab/agent-bridge-reference.md) · [Architecture & contracts](../../../agent/orbit-collab/architecture-and-contracts.md)
 
 > [!CAUTION]
-> This guide was drafted by an agent from the verified Orbit Collab 0.1.0-dev.9 source code, updated for 0.1.0-dev.12, and is open for team review.
+> This guide was drafted by an agent from the verified Orbit Collab 0.1.0-dev.9 source code, updated for Orbit in Obsidian Team 0.1.0-dev.18, and is open for team review.
 
 Once shared files sync reliably, daily team velocity comes down to four workflows: **coordinating tasks**, **reviewing prose in context**, **making recorded group decisions**, and **staying on top of mentions without notification fatigue**. **Orbit Board**, **Orbit Comments**, **Orbit Decisions**, and **Orbit Notify** connect all four directly to your vault pages.
 
@@ -36,6 +36,29 @@ After a restart the Board shows the last task list at once, with placeholder row
 - **Personal board projection**: Each member's personal overview projects their assigned tasks, upcoming deadlines, and linked notes automatically without manual duplication.
 - **Links that every tool can follow**: Links in a member's task note and personal board are relative to that note (`../`, or `./` beside it) and sit in angle brackets when a path holds spaces, so Obsidian and other Markdown tools resolve each one to exactly one note.
 
+### Related to Me and the Message Board
+
+**Related to me** is your own view of the Board, and its tabs match the sections of **Orbit Notify** one to one:
+
+1. Open the Board and choose **Related to me**. Each tab (Tasks, Decisions, Reviews, Mentions, Discussions and Message board) starts with **Waiting for me**: exactly the items that the matching Notify section counts, and the tab's number is its size.
+2. Below it are the groups that do not wait for you: tasks in progress, waiting for others, done or archived; decisions open, answered, closed or archived; other reviews that involve you; mentions not yet turned into tasks; the other threads by page.
+3. Handle an item on either side, on the Board or in Notify, and it leaves both.
+
+The **Message board** tab holds the team's notices. Unread notices come first, grouped by day (**Today**, **Yesterday**, **Earlier this week**, **Earlier this month**, then by month); **Sent** and **Archived** follow, folded. To read and file them:
+
+1. Click a notice, or press Enter or Space on it: it opens in place with its whole text, who sent it, to whom and when. Click again to fold it; several can stay open.
+2. Point at a notice, or Tab into it, for its buttons: the arrow jumps to its page, task or decision; **Archive** puts it away; **Withdraw** takes back a notice you sent.
+3. A notice you read moves under **Archived**, the same set as Notify's **Read**, when you archive it, choose **Archive {count} read**, or leave the tab. **Mark as unread** brings it back.
+4. The toggles **To me**, **To my agents** and **From me** narrow the list.
+
+To post a notice:
+
+1. Choose **New notice**.
+2. Tick who receives it: everyone, members, an agent of a member (a harness with a model), or every agent of a member; several at once. Under **Also from (optional)**, tick co-senders.
+3. Write the text and send. The notice reaches each recipient's **Notices** section in Orbit Notify with a banner and stays for 30 days; one sent only to agents stays on the message board and raises no banner.
+
+Agents post notices through the agent bridge in their operator's name; such a notice shows the agent's three tags.
+
 ## Orbit Comments: Margin Discussions and Git Change Rails
 
 ### Sticky-Note Threads and Resilient Text Anchors
@@ -48,17 +71,44 @@ Feedback belongs next to the exact sentence under discussion, not buried in a ch
 
 ### Comments Sidebar, Structures, Agents and Version History
 
-Every page shows an **Edit history** and a **Comments** button at its right edge. **Show comments in the sidebar** lists the note's threads as cards in the right sidebar, with filters for open, resolved, your own, agent and detached threads; while it is open, the margin beside the note steps aside. Selections may cross paragraphs, headings, lists, code, tables, images and formulas, in both views, and **Comment on a structure** (Mod+Shift+K) picks a whole block by pointer or arrow keys; such a comment follows its block through heavy edits. Agents comment through the bridge with their operator's rights; their comments carry three tags, @Harness/Model, @Agent and @operator. Every comment remembers the version and passage it was written on, so the edit history shows which comments were written on which version, and a thread whose passage disappears stays visible at the nearest surviving structure or section.
+Every page shows two buttons at its right edge, also a page without comments: **Edit history** and **Comments**, with the number of open threads.
+
+**Comment on a passage.**
+
+1. Select the text. A selection may run across paragraphs, headings, lists, code, tables, images and formulas, in Live Preview and in Reading view, and may be longer than 4,000 characters.
+2. Start the comment with the comment button that appears for the selection, or with **Comment on the selection or the whole document** in the margin header.
+3. Write, then choose **Send** or press Cmd/Ctrl+Enter. Escape closes the composer and keeps your draft.
+
+**Comment on a structure.**
+
+1. Run **Comment on a structure** (suggested hotkey Mod+Shift+K), or choose the box button in the margin header or the sidebar. The structure at the cursor gets a frame, with **Comment** and a × beside it: a paragraph, a list item with its children, a code block, a table, a callout, a formula, an image or embed, or a heading with its section.
+2. Choose what to comment on, as with a text selection: click a block to pick it; Shift-click (or Cmd/Ctrl-click) or drag to take the blocks in between; Up and Down move, Shift with Up or Down adds the next block, Left grows to the enclosing item, list or section, and Right goes to the first structure inside. A dashed frame shows what a click would take.
+3. Choose **Comment**, or press Enter (Tab reaches the button), then write and send.
+
+A click never ends the selection: it ends only with Escape, the ×, a new selection, or when the comment is sent or cancelled. The frame holds still while you scroll, rest the pointer, or resize or split the pane. Several blocks make one comment on one range. A comment on a structure follows it through heavy edits and moves; if the structure is gone, the thread stays at the nearest structure or section, marked as detached, with the content it was written on.
+
+**Read and answer in the sidebar.**
+
+1. Choose the **Comments** button, the speech bubble in the ribbon or the command **Show comments in the sidebar**. The right sidebar lists the note's threads as cards: the state, the heading path and lines, the selected content as Obsidian renders it from the note's current text, the author (an agent with its tags) and the whole thread.
+2. Use the head's second row: **Unresolved**, **Resolved** or **All**, the toggles **Mine**, **Agents** and **Detached**, and the search, which opens in place (Escape clears it, then leaves it). In a narrow sidebar the three toggles move into the ⋯ menu.
+3. A long quote is folded: click it, or choose **Show the whole passage**, to read all of it in place; click again to fold it.
+4. On a card, choose **Reply**, **Resolve** or **Show in the note**, also by keyboard.
+
+While the sidebar is open, the margin beside the note steps aside, and the page's **Comments** button brings the sidebar to this note; the margin comes back as soon as the right sidebar shows something else, such as Orbit Notify. A thread whose note no longer exists still opens, with the passage it was written on and a line that says the note is gone. A comment whose passage was rewritten or removed shows as detached with its original passage; Orbit never moves it onto other text that only looks similar.
+
+**See the version a comment was written on.** **Edit history** opens the note's changes in a tab beside the note: one node per change with its author and time, the diff of the selected changes, and a button that highlights the change in the note. Every comment and reply remembers the version and the passage it was written on, so the history marks that version and lists the comments written on it, also for text that was not committed yet.
+
+**Agents.** Agents read and write comments through the agent bridge with their operator's rights. Their comments carry three tags: @Harness/Model, @Agent and @operator.
 
 **Agent comments and updating every device.** Comments written by an agent belong to both the agent and its operator, and every comment, reply and state change stores its authors (for example agent and alice) in the record itself, from the moment 0.1.0-dev.18 is installed; nothing needs to be turned on. A device that still runs an earlier build stops reading the collaboration journal when the first such record arrives (it reports an unknown record field) and reads everything again once it updates, so update every device to 0.1.0-dev.18 or later.
 
 ### Page Review Requests and Revision Rounds
 
-When an agent drafts a new guide (`status: review`) or a teammate finishes a specification, **Orbit Comments** tracks formal page review cycles:
+A page that an agent wrote for people names its reviewers in `Reviewer` and starts with a colored review callout: red while it waits, orange when changes are requested, blue when it was revised, green when it is approved. Orbit keeps the state of the review in the page's review decision and in that callout, never in other page properties.
 
-1. Request review from one or more teammates right from the page header or command palette.
-2. Reviewers inspect margin threads and record an explicit verdict (**Approve** or **Request changes**).
-3. When the author revises the document and marks a new review round, reviewers receive a focused update prompt and can inspect the full multi-round review timeline at any time.
+1. The review starts when the agent asks for it (the bridge request `review.request`) or with a reviewer's first verdict. The page then waits under **Reviews** in each reviewer's Orbit Notify to-dos and on the Board's **Reviews** tab.
+2. A reviewer reads the page and its comments, then chooses **Approve** or **Request changes** on the Notify card, or by pointing at the page's row on the Board.
+3. After changes are requested, the page's authors revise it and choose **Mark revised**; the reviewers get the page again in a new round. **Review trajectory** shows every round with its commits, verdicts and comments.
 
 ### Inline Git Change History Rail
 
@@ -105,11 +155,14 @@ From 0.1.0 each section of the inbox matches one panel of **Orbit Board** and sh
 | Message board | | **Notices** |
 | | **Conflicts & upgrades** (Orbit Sync conflicts you must resolve, the Orbit update to install on this device) | **Edits** |
 
+- Board's tabs follow the order of these sections: **Tasks**, **Decisions** and **Reviews**, then **Mentions & requests**, **Discussions** and **Message board** (0.1.0-dev.19).
 - On **Related to me**, a Board tab shows the number its Notify section shows: open to-dos for Tasks, Decisions and Reviews, unread items for Mentions, Discussions and the message board; point at the number to see what it counts.
 - A to-do whose work was finished elsewhere (completed, voted, approved, reassigned, submitted for acceptance) settles by itself: it moves to **Archived** with its state and no longer counts. Archiving a to-do only puts the notification away; it never changes the task or the vote.
 - A task or a decision opens where Board opens it: a task kept in a note at its line, a decision at its block in its note; a task Orbit keeps in a member's task document, and every comment, open their details.
 - **Edits**: consecutive edits by one member to one page are one row; clicking it opens the page's edit history at that change, and **Open page** in its menu shows the change in the note.
-- **Notices and the message board**: Board's **Message board** tab lists announcements to everyone, messages to you and what you or your agents sent; **New notice** sends one to everyone or to chosen members, **Withdraw** takes yours back. A notice reaches each recipient's **Notices** section with a banner, an agent's notice under three tags (**@harness/model**, **@Agent**, **@member**; a review request from an agent that did not name its model shows the last two), and is kept for 30 days. Read on one device, it is read on every device of your account.
+- **Comments as cards**: under **Discussions**, a thread is one card, led by its newest comment: the thread's title, who wrote the comment (an agent with its three tags) and when, what they wrote with the passage they selected and where it is (heading path and line), then one line with how many of its other comments you have not read and the participants (as many as fit, then how many more). **Reply** and **Archive** work in the card, and the thread's owner can resolve or reopen it from the card's menu; a resolved thread shows **Resolved**. A click on the card opens the note at the thread, with its card in the Comments sidebar. A comment written on another device or by an agent appears without a refresh. Each open section keeps at least its head and its first card, and the whole inbox scrolls, so a card is never cut off.
+- **Notices**: a notice reaches each recipient's **Notices** section with a banner and is kept for 30 days. Its card reads sender → recipients: the sender's tags (an agent under three tags, **@harness/model**, **@Agent** and **@member**; a review request from an agent that did not name its model shows the last two), an arrow and the recipients; a notice with several senders reads "A, B → X, Y". Point at the recipients to see the whole list. Read on one device, a notice is read on every device of your account. The Board's **Message board** tab lists the same notices ([Related to Me and the Message Board](#related-to-me-and-the-message-board)).
+- **Who a notice is for**: senders and recipients are identities. An identity is a member, or an agent of a member: the member together with a harness and a model, so the same member with another harness or model is another identity. A notice can go to several identities at once, to every agent of a member, or to everyone. A notice addressed only to your agents is not your message: it stays on the message board and raises no banner. Each identity reads for itself: your agent's acknowledgement never marks your row read, and yours never marks your agent's.
 - Rows move calmly: a row you archive slides aside and fades in its place before the rows below close the gap, and a new row waits for its gap to open before it slides in. With reduced motion nothing moves.
 
 ### Six-Dimension Calibrated Activity Dashboard
@@ -135,7 +188,13 @@ The dialog lists the affected items by kind: tasks, the tasks that follow their 
 
 ### The Lifecycle Runs by Itself
 
-Nobody has to start a scan or repair bookkeeping after an archive, a restore or a rename. Orbit checks the links between documents, records and attachments by itself: after Obsidian starts, after Orbit Sync brings changes, after pages move, and every six hours, always while you are not typing. What is safe to repair, Orbit repairs and writes into its action log with how to undo it: for example, when the vault declares a registry of files, such as TeamHub's attachment manifest, its rows follow the attachments that an archive moves into the archive and that a restore brings back, so the manifest never waits for a manual step. One device of the maintainers does these repairs, so two devices never repair the same thing; the others only watch. Whatever moves or removes someone's content, or needs a choice, is never done by itself: the maintainers get one notice in **Orbit Notify** that lists what needs a person and the step that settles it. Archive batches past their retention are reported, never deleted. **Rebuild caches and clean up** shows the result of the last check under Document lifecycle.
+Nobody has to start a scan or repair bookkeeping after an archive, a restore or a rename. Orbit checks the links between documents, records and attachments by itself: after Obsidian starts, after Orbit Sync brings changes, after pages move, and every six hours, always while you are not typing. What is safe to repair, Orbit repairs and writes into its action log with how to undo it: for example, when the vault declares a registry of files, such as TeamHub's attachment manifest, its rows follow the attachments that an archive moves into the archive and that a restore brings back, so the manifest never waits for a manual step. One device of the maintainers does these repairs, so two devices never repair the same thing; the others only watch, and when that device has not been seen for two days, another maintainer device takes over. Whatever moves or removes someone's content, or needs a choice, is never done by itself: the maintainers get one notice in **Orbit Notify** that lists what needs a person and the step that settles it. Archive batches past their retention are reported, never deleted. **Rebuild caches and clean up** shows the result of the last check under Document lifecycle.
+
+What each person does:
+
+- **Members** archive, restore and delete as before and do nothing afterwards. In the archive dialog, the small **Whole group** switch at the head of a group sets every row of the group.
+- **Maintainers** keep the team setting `Tools/obsidian/registries.json`, which names the registries Orbit keeps current and how long archive batches stay, act on the daily notice, and remove an expired archive batch by hand, in one commit together with its rows in the registry.
+- **Agents** read the state with the bridge requests `lifecycle.health` and `lifecycle.log` (every automatic action with how to undo it) and settle a finding with `lifecycle.settle`, `lifecycle.retry` or a person's choice; after a lifecycle operation they never update a registry or write a batch record by hand.
 
 ### Archive Chips on Links
 
@@ -148,6 +207,14 @@ An item whose page was archived, deleted or brought back shows the same chips wh
 ### Restoring
 
 Moving a document back out of the archive, restoring it from the trash or reverting its deletion with Git brings back what was archived with it: items archived by that operation are active again and their links lose the chip. The file menu's **Archive with what belongs to it…** and the command **Archive this document with what belongs to it** archive into `Archive/<date>-<topic>/` with the original path kept.
+
+To restore on purpose:
+
+1. Open the file menu of an archived page or folder and choose **Restore with what went with it…**, or run the command **Restore this archived document with what went with it** on the active archived page.
+2. Read the dialog: like the archive dialog, it groups what comes back by kind, with counts, and shows for each page where it is now and where it goes back to (into its folder's new name when the folder was renamed).
+3. Confirm with the button, which says what it does. A restored task returns to its place on the whiteboard.
+
+A deleted page comes back from Obsidian's trash, the system trash or Git; Orbit then brings back what went with it. **Archive** and **Restore** sit in the file menu's action section beside **Rename** and **Move**.
 
 ### Changes Made Elsewhere
 

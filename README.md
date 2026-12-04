@@ -13,7 +13,7 @@ Orbit in Obsidian is a product of [Orbit Labs](https://github.com/Orbit-Labs-AI)
 | Edition | For | What it is |
 | --- | --- | --- |
 | **Team** (团队协作版) | A team that shares one vault through Git | Two shared cores and ten plugins: identity and permissions, tasks and boards, comments, decisions, notifications and team activity, Git sync, a split file explorer, diagrams, link cards and GitHub projects. Internal name and branch: `orbit-collab`. |
-| **Personal** (个人效率版) | One person's vault | Five plugins: tasks and reviews, to-dos and activity, the split file explorer, an export to PDF and the record service behind them. Nothing names a person, nothing needs Git. Internal name and branch: `orbit-personal`. |
+| **Personal** (个人效率版) | One person's vault | Five plugins: tasks and reviews, to-dos and activity, comments and the history of each note, the split file explorer, an export to PDF and the record service behind them. Nothing names a person, nothing needs Git. Internal name and branch: `orbit-personal`. |
 
 A vault runs one edition, never both. Each plugin keeps its plugin ID, settings and records when you update. The devices of a team usually update one after another; when a build needs every device updated before it is used, its changelog says so first, as 0.1.0-dev.18 does.
 
@@ -22,10 +22,10 @@ A vault runs one edition, never both. Each plugin keeps its plugin ID, settings 
 | Plugin | What it does | Guide |
 | --- | --- | --- |
 | Orbit Identity | Who you are in the vault, members and their folders, folder owners and permissions, attribution, reminders and the getting started guide | [English](Obsidian/orbit-identity/README.md) · [简体中文](Obsidian/orbit-identity/README.zh-CN.md) |
-| Orbit Board | Tasks with relations in list, table, board and whiteboard layouts, mentions, reviews, decisions and discussions | [English](Obsidian/orbit-board/README.md) · [简体中文](Obsidian/orbit-board/README.zh-CN.md) |
+| Orbit Board | Tasks with relations in list, table, board and whiteboard layouts, mentions, reviews, decisions, discussions and the message board | [English](Obsidian/orbit-board/README.md) · [简体中文](Obsidian/orbit-board/README.zh-CN.md) |
 | Orbit Decisions | Votes and decisions inside notes | [English](Obsidian/orbit-decisions/README.md) · [简体中文](Obsidian/orbit-decisions/README.zh-CN.md) |
-| Orbit Comments | Comments in the margin beside the text, with threads, reactions and resolution | [English](Obsidian/orbit-comments/README.md) · [简体中文](Obsidian/orbit-comments/README.zh-CN.md) |
-| Orbit Notify | System banners, the inbox, team activity and its statistics | [English](Obsidian/orbit-notify/README.md) · [简体中文](Obsidian/orbit-notify/README.zh-CN.md) |
+| Orbit Comments | Comments on passages and whole structures, in the margin and in a sidebar, with threads, reactions, resolution, agents' comments and the edit history of every page | [English](Obsidian/orbit-comments/README.md) · [简体中文](Obsidian/orbit-comments/README.zh-CN.md) |
+| Orbit Notify | System banners, to-dos and activity that match the Board, notices, team activity and its statistics | [English](Obsidian/orbit-notify/README.md) · [简体中文](Obsidian/orbit-notify/README.zh-CN.md) |
 | Orbit Sync | Commits, merges and pushes the vault through Git and shares the team's settings | [English](Obsidian/orbit-sync/README.md) · [简体中文](Obsidian/orbit-sync/README.zh-CN.md) |
 | Orbit Split View | The file explorer in three panes, with logs and agent docs in views of their own | [English](Obsidian/split-explorer/README.md) · [简体中文](Obsidian/split-explorer/README.zh-CN.md) |
 | Diagrams | Mermaid diagrams in the theme's colours, heatmaps and folder maps | [English](Obsidian/diagrams/README.md) · [简体中文](Obsidian/diagrams/README.zh-CN.md) |
@@ -36,7 +36,7 @@ They work together over [`Obsidian/orbit-core`](Obsidian/orbit-core/README.md), 
 
 ## The Personal edition
 
-The [Personal guide](Obsidian/orbit-personal/README.md) ([简体中文](Obsidian/orbit-personal/README.zh-CN.md)) covers its plugins, what they keep in a vault (one folder, `Orbit/`), their settings and limits; its [design](Obsidian/orbit-personal/docs/design.md) holds the product's rules.
+The [Personal guide](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-personal/Obsidian/orbit-personal/README.md) ([简体中文](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-personal/Obsidian/orbit-personal/README.zh-CN.md)) on the `orbit-personal` branch covers its plugins, what they keep in a vault (one folder, `Orbit/`), their settings and limits; its [design](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-personal/Obsidian/orbit-personal/docs/design.md) holds the product's rules.
 
 ## Install
 

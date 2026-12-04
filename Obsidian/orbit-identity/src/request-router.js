@@ -56,6 +56,12 @@ function commentsWith(commentsProvider, plugin, method) {
 
 const sameHeads = (left, right) => Array.isArray(left) && Array.isArray(right) && JSON.stringify([...left].sort()) === JSON.stringify([...right].sort());
 
+function lifecycleMonitor(plugin) {
+  const monitor = plugin.referencesService?.()?.monitor?.() || null;
+  if (!monitor) throw requestErrors().requestRefusal(t("The lifecycle service is not running on this device. Reload Orbit Identity."), "NOT_READY");
+  return monitor;
+}
+
 async function dispatchRequest(plugin, request, { commentsProvider, liveComments, topicSpec }) {
   plugin.assertActive();
   if (!request || typeof request !== "object" || Array.isArray(request)) throw requestErrors().requestRefusal(t("Provide a JSON request object."), "INVALID_ARGUMENT");
@@ -213,8 +219,8 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
     case "lifecycle.collect": return plugin.referencesService().collect({ dryRun: args.dryRun ?? true });
     case "lifecycle.retry": return plugin.referencesService().retry(args.operationId);
     case "lifecycle.settle": return plugin.referencesService().settle({ choices: args.choices ?? {}, dryRun: args.dryRun ?? true, agent: args.agent ?? null });
-    case "lifecycle.health": return plugin.referencesService().monitor().health({ refresh: args.refresh ?? false });
-    case "lifecycle.log": return plugin.referencesService().monitor().log({ since: args.since ?? "", limit: args.limit ?? 100, device: args.device ?? "" });
+    case "lifecycle.health": return lifecycleMonitor(plugin).health({ refresh: args.refresh ?? false });
+    case "lifecycle.log": return lifecycleMonitor(plugin).log({ since: args.since ?? "", limit: args.limit ?? 100, device: args.device ?? "" });
     case "document.archive": return plugin.referencesService().apply({ action: "archive", paths: args.paths, choices: args.choices ?? {}, to: args.to ?? "", dryRun: args.dryRun ?? true, agent: args.agent ?? null });
     case "document.delete": return plugin.referencesService().apply({ action: "delete", paths: args.paths, choices: args.choices ?? {}, dryRun: args.dryRun ?? true, agent: args.agent ?? null });
     case "document.restore": return plugin.referencesService().restore({ path: args.path ?? "", operation: args.operationId ?? "", dryRun: args.dryRun ?? true });
