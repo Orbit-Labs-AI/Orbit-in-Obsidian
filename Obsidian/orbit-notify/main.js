@@ -329,6 +329,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       openReviewRequest: id => this.openReviewRequest(id),
       notices: () => this.noticeBoard(),
       openActivity: id => this.openActivity(this.provider()?.getActor?.(), id, this.provider()),
+      openItem: id => this.openTarget(this.provider()?.getActor?.(), id, this.provider()),
       postNotice: input => this.postNotice({ to: input?.to, title: input?.title, body: input?.body, paths: input?.paths, days: input?.days }),
       withdrawNotice: id => this.withdrawNotice(id),
       testBanner: () => this.sendTest(),
@@ -795,7 +796,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       const { rows, api, actor } = await this.snapshot();
       const lists = this.todoList(rows, api, actor, Date.now(), { record: false }), list = lists.open;
       open = list.length; unread = list.filter(row => !this.todoRead(row.id)).length; this.lastCount = { actor, open, unread };
-      this.publishSections(actor, list, this.activityEntries(actor, api, rows, { record: false }));
+      this.publishSections(actor, list, this.activityEntries(actor, api, rows, { record: false }), api);
     } catch {
       const actor = this.provider()?.getActor?.();
       if (actor && this.lastCount?.actor === actor) { ({ open, unread } = this.lastCount); } else { open = 0; unread = 0; }
@@ -806,24 +807,43 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const tip = t("{open} open to-dos, {unread} unread", { open, unread });
     el.setAttribute("aria-label", tip);
   }
-  publishSections(actor, todo, activity) {
+  publishSections(actor, todo, activity, api = null) {
     const todoCounts = Object.fromEntries(TODO_SECTIONS.map(id => [id, 0])), activityCounts = Object.fromEntries(ACTIVITY_SECTIONS.map(id => [id, 0]));
     const keys = Object.fromEntries([...TODO_SECTIONS, ...ACTIVITY_SECTIONS].map(id => [id, new Set()])), rows = Object.fromEntries(ACTIVITY_SECTIONS.map(id => [id, {}]));
-    for (const row of todo) { const section = todoSection(row) || "tasks"; todoCounts[section] += 1; keys[section].add(sectionKeyOf(row)); }
+    const entries = Object.fromEntries([...TODO_SECTIONS, ...ACTIVITY_SECTIONS].map(id => [id, []]));
+    let roster = [];
+    try { roster = api?.getMembers?.() || []; } catch { roster = []; }
+    for (const row of todo) { const section = todoSection(row) || "tasks", key = sectionKeyOf(row); todoCounts[section] += 1; keys[section].add(key); entries[section].push(this.sectionEntry(row, false, api, [key], roster)); }
     for (const entry of activity) {
       if (entry.read) continue;
-      const section = activitySection(entry);
+      const section = activitySection(entry), found = new Set();
       activityCounts[section] += 1;
-      for (const row of entry.rows || [entry]) for (const key of activityKeysOf(row)) { keys[section].add(key); (rows[section][key] ||= []).push(row.id); }
+      for (const row of entry.rows || [entry]) for (const key of activityKeysOf(row)) { keys[section].add(key); found.add(key); (rows[section][key] ||= []).push(row.id); }
+      entries[section].push(this.sectionEntry(entry, true, api, [...found], roster));
     }
     const requests = Object.freeze(todo.filter(row => row.kind === PROVIDED_KIND && row.category === "review-request")
       .map(row => Object.freeze({ id: row.id, title: row.title || "", reason: row.reason || "", sender: row.sender || "" })));
     const next = Object.freeze({ actor, todo: Object.freeze(todoCounts), activity: Object.freeze(activityCounts), reviewRequests: requests,
+      entries: Object.freeze(Object.fromEntries(Object.entries(entries).map(([id, list]) => [id, Object.freeze(list)]))),
       keys: Object.freeze(Object.fromEntries(Object.entries(keys).map(([id, set]) => [id, Object.freeze([...set].sort())]))),
       rows: Object.freeze(Object.fromEntries(Object.entries(rows).map(([id, map]) => [id, Object.freeze(Object.fromEntries(Object.entries(map).sort(([a], [b]) => a.localeCompare(b)).map(([key, ids]) => [key, Object.freeze([...new Set(ids)].sort())])))]))) });
     if (JSON.stringify(next) === JSON.stringify(this.sectionCounts || null)) return;
     this.sectionCounts = next;
     if (this.active) this.app.workspace.trigger("orbit-notify:counts", next);
+  }
+  sectionEntry(item, activity, api, keys, roster) {
+    const { displayName, activityText, reminderText } = __orbitUse("orbit-collab-core/notifications.js");
+    const reminder = activity ? item.reminder || null : item, row = reminder || item, provided = row.kind === PROVIDED_KIND;
+    let facts = {};
+    if (!provided) { try { facts = (reminder ? this.facts(reminder, false, api) : this.facts(item, true, api)) || {}; } catch { facts = {}; } }
+    const sender = row.sender || facts.sender || "";
+    let text = "";
+    try {
+      text = provided ? row.reason || "" : reminder ? reminderText(reminder, displayName(sender, roster, reminder.agent === true), "", facts)
+        : activityText(item, displayName(sender, roster, item.agent === true && item.kind !== "agent"), "", facts);
+    } catch { text = ""; }
+    return Object.freeze({ id: row.id, keys: Object.freeze([...new Set(keys)].sort()), kind: row.kind || "", title: plainTitle(facts.item || facts.title || row.title || item.title || "", 120),
+      text: plainTitle(text, 200), sender, at: Number.isSafeInteger(item.at) ? item.at : 0 });
   }
   sections() {
     const actor = this.provider()?.getActor?.();
@@ -5233,6 +5253,2143 @@ module.exports = {
   LOGIN_RE,
   validLogin,
   loginFromEmail,
+};
+
+},
+"orbit-collab-core/notifications.js": (module, exports) => {
+"use strict";
+
+module.exports = __orbitUse("orbit-core/collab/notifications.js");
+
+},
+"orbit-core/collab/notifications.js": (module, exports) => {
+"use strict";
+
+const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
+const { digest } = __orbitUse("orbit-core/markdown/markdown.js");
+const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
+const HASH = /^[a-f0-9]{64}$/, SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/, REASON = /^[a-z][a-z0-9-]{0,63}$/;
+const LIMIT = 20000, INBOX = 500, MINUTE = 60000, DAY = 86400000, RETENTION = 30 * DAY, FOLD_MAX = 240, PAGE_GRACE = 2 * MINUTE;
+const CAP = 15000, RECENT = 300;
+const ITEM_CHARS = 40, EXCERPT_CHARS = 120;
+const KINDS = Object.freeze(["mention", "comment", "edit", "decision", "review", "agent", "task"]), LEGACY_KINDS = KINDS.slice(0, 6);
+const STATUSES = ["baseline", "pending", "submitted", "folded", "snoozed", "failed"];
+const ROW_KINDS = ["mention", "comment", "edit", "decision", "assignment", "summary", "notice", "agent", "release", "task", "message"];
+const FEED = 2;
+const CATEGORIES = ["assignment", "mention-candidate", "decision-request-candidate", "deadline", "document-review", "vote", "draft", "expired", "comment-mention", "page-review",
+  "page-rereview", "page-revise", "decision-tie", "decision-unanswered", "decision-edited", "decision-ended", "sync-conflict", "release-update", "decision-close"];
+const REMINDER_KINDS = ["task", "decision", "document", "page", "sync", "release"];
+const DECISION_REASONS = new Set(["expired", "decision-tie", "decision-unanswered", "decision-edited"]);
+const TASK_REMINDERS = new Set(["assignment", "deadline"]);
+const QUIET = new Set(["mention-candidate", "decision-request-candidate", "comment-mention"]);
+const ACTIVITY_KIND = { mention: "mention", assignment: "mention", comment: "comment", edit: "edit", summary: "edit", decision: "decision", agent: "agent", release: "release", task: "task", message: "agent" };
+const REMINDER_KIND = { "mention-candidate": "mention", "decision-request-candidate": "mention", "comment-mention": "comment", "page-review": "review", "decision-ended": "decision" };
+const ACCEPTANCE = "Waiting for your acceptance";
+const REASONS = [
+  ["bulk-change", ["{name} changed {count} pages, including {item}", "{name} changed {count} pages, including yours"]],
+  ["edited-your-page", ["{name} edited your page {item}", "{name} edited your page"]],
+  ["edited-your-text", ["{name} edited your text in {item}", "{name} edited your text"]],
+  ["replied-in-thread", ["{name} replied in a thread you joined on {item}", "{name} replied in a thread you joined"], "thread-reply"],
+  ["commented-your-decision", ["{name} commented on your decision {item}", "{name} commented on your decision"], "comment-your-decision"],
+  ["commented-your-task", ["{name} commented on your task {item}", "{name} commented on your task"], "comment-your-task"],
+  ["commented-your-document", ["{name} commented on your page {item}", "{name} commented on your page"], "comment-your-page"],
+  ["commented-your-text", ["{name} commented on your text in {item}", "{name} commented on your text"], "comment-your-text"],
+  ["replied-to-you", ["{name} replied to your comment on {item}", "{name} replied to your comment"], "reply"],
+  ["assigned-page", ["{name} assigned the page {item} to you", "{name} assigned this page to you"]],
+  ["assigned-task", ["{name} assigned you the task {item}", "{name} assigned you this task"]],
+  ["mention-all", ["{name} mentioned everyone in {item}", "{name} mentioned everyone"]],
+  ["comment-mention-all", ["{name} mentioned everyone in a comment on {item}", "{name} mentioned everyone in a comment"]],
+  ["mention", ["{name} mentioned you in {item}", "{name} mentioned you"]],
+  ["comment-mention", ["{name} mentioned you in a comment on {item}", "{name} mentioned you in a comment"]],
+  ["decision-request", ["{name} asked for your decision in {item}", "{name} asked for your decision"]],
+  ["decision-edited", ["{name} edited the decision {item}: please review it and vote again", "{name} edited this decision: please review it and vote again"]],
+  ["decision-result", ["Decision {item} closed: {outcome}", "Decision closed: {outcome}"]],
+  ["agent-finished", ["Your agent asks you to review {item}", "Your agent finished a task: please review"]],
+  ["release-published", ["{name} released {item}", "{name} released {title}"]],
+  ["completed-your-task", ["{name} completed your task {item}", "{name} completed your task"]],
+  ["notice-you", ["{name} left you a message: {item}", "{name} left you a message"]],
+  ["notice-everyone", ["{name} posted a notice for everyone: {item}", "{name} posted a notice for everyone"]],
+];
+const TEMPLATES = Object.fromEntries(REASONS.flatMap(([code, pair, alias]) => [[code, pair], ...(alias ? [[alias, pair]] : [])]));
+const UPDATED = ["{name} updated {item}", "{name} updated something that concerns you"], CLOSED = ["Decision {item} closed", "Decision closed"];
+const RANK = Object.fromEntries(REASONS.flatMap(([code, , alias], order) => [[code, order], ...(alias ? [[alias, order]] : [])]));
+const REVIEW = [["{name} asked you to review {item}", "{name} asked you to review this page"], ["{item} waits for your review", "An agent page waits for your review"]];
+const REMINDERS = {
+  "page-review": REVIEW, "document-review": REVIEW,
+  "page-rereview": [["{name} revised {item}: please review it again", "{name} revised this page: please review it again"], ["{item} was revised: please review it again", "Revised page waits for your re-review"]],
+  "page-revise": [["{name} requested changes to {item}", "{name} requested changes to your page"], ["Changes were requested to {item}", "Changes were requested on your page"]],
+  assignment: [["{name} assigned you the task {item}", "{name} assigned you this task"], ["Your task {item}", "Your task"]],
+  deadline: [null, ["Task {item} is due soon", "This task is due soon"]], overdue: [null, ["Task {item} is overdue", "This task is overdue"]],
+  "mention-candidate": [null, ["You were mentioned in {item}", "You were mentioned on a page"]],
+  "decision-request-candidate": [null, ["Your decision is requested in {item}", "Your decision is requested on a page"]],
+  vote: [null, ["Decision {item} awaits your vote", "This decision awaits your vote"]],
+  draft: [null, ["Your draft decision {item} has not started voting", "Your draft decision has not started voting"]],
+  "comment-mention": [["{name} mentioned you in a comment on {item}", "{name} mentioned you in a comment"], ["You were mentioned in a comment on {item}", "You were mentioned in a comment"]],
+  "sync-conflict": [["Sync conflict in {item} with {name}", "Sync conflict with {name}"], ["Sync conflict in {item}", "Sync conflict on a page"]],
+  "release-update": [["{name} released an update: {item}", "{name} released an update"], ["Update to {item}", "Update Orbit"]],
+  "decision-edited": [["{name} edited the decision {item}: please review it and vote again", "{name} edited this decision: please review it and vote again"], null],
+  "decision-ended": [null, ["Voting on {item} has ended: open it to see the result", "This vote has ended: open it to see the result"]],
+  "decision-close": [null, ["Everyone voted on {item}: end the vote to record the result", "Everyone voted: end the vote to record the result"]],
+  acceptance: [null, ["Task {item} waits for your acceptance", "This task waits for your acceptance"]],
+};
+const rank = reason => (Object.hasOwn(RANK, reason) ? RANK[reason] : -1);
+const HEADLINE = ["kind", "reason", "line", "endLine", "lineKey", "blockKey", "base", "eventId", "commentId", "topicKind", "topicId", "decisionId", "request", "head"];
+const NOTICES = {
+  "history-rewritten": "Git history changed; activity between {from} and {to} may be incomplete",
+  "feed-unavailable": "Git activity failed three times in a row. Reminders still arrive; the status above shows the reason.",
+  "file-too-large": "A changed file is over 1 MiB, so its activity was not analyzed.",
+  "event-unreadable": "A collaboration event file could not be read, so its activity was not analyzed.",
+  "git-failed": "Git could not read a changed file, so its activity was not analyzed.",
+};
+const clone = value => JSON.parse(JSON.stringify(value));
+const object = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+const stamp = value => Number.isSafeInteger(value) && value >= 0;
+const text = max => value => typeof value === "string" && value.length <= max;
+const strings = max => value => Array.isArray(value) && value.length <= 20 && value.every(text(max));
+const minutes = min => value => Number.isSafeInteger(value) && value >= min && value <= FOLD_MAX;
+const receipt = (status, at, until = 0) => Object.freeze({ status, at, until });
+const emptyActor = () => ({ receipts: {}, folds: {}, cursor: null, inbox: [], rebaseline: true, feed: FEED, recent: [] });
+const PRUNE_INTERVAL_MS = 10 * MINUTE;
+const BANNER_FACTS_TIMEOUT_MS = 10000;
+const PREFERENCE_KEYS = Object.freeze(["enabled", "previews", "foldMinutes", "threadFoldMinutes", "kinds"]);
+const BUCKET_PARTS = Object.freeze(["receipts", "folds", "cursor", "inbox", "rebaseline", "feed", "recent"]);
+const STATE_KEYS = Object.freeze(["actors", "enabled", "foldMinutes", "kinds", "previews", "schema", "threadFoldMinutes"]);
+const BUCKET_KEYS = Object.freeze(["cursor", "feed", "folds", "inbox", "rebaseline", "receipts", "recent"]);
+const RECEIPT_KEYS = Object.freeze(["at", "status", "until"]);
+const NO_ROWS = Object.freeze([]);
+const exactKeys = (value, keys) => { const own = Object.keys(value); return own.length === keys.length && keys.every(key => Object.hasOwn(value, key)); };
+const validReceipt = (id, entry) => HASH.test(id) && object(entry) && exactKeys(entry, RECEIPT_KEYS) && STATUSES.includes(entry.status) && stamp(entry.at) && stamp(entry.until);
+const validFold = (group, time) => FIELDS.group(group) && stamp(time);
+const sameCursor = (a, b) => (a === null || b === null ? a === b : a.head === b.head && a.at === b.at);
+function frozenRow(row) {
+  for (const value of Object.values(row)) if (value && typeof value === "object") Object.freeze(value);
+  return Object.freeze(row);
+}
+const copiedRow = row => frozenRow(Object.fromEntries(Object.entries(row).map(([key, value]) => [key, Array.isArray(value) ? [...value] : object(value) ? { ...value } : value])));
+const copiedRecent = entry => Object.freeze({ ...entry, paths: Object.freeze([...entry.paths]) });
+const byCodeUnits = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+class BucketDraft {
+  constructor(base, created = false) {
+    this.base = base; this.created = created; this.parts = new Set(created ? BUCKET_PARTS : []);
+    this.receiptIds = new Set(); this.foldGroups = new Set();
+    for (const part of BUCKET_PARTS) this[part] = base[part];
+  }
+  get changed() { return this.parts.size > 0; }
+  ownReceipts() { if (this.receipts === this.base.receipts) this.receipts = { ...this.base.receipts }; this.parts.add("receipts"); return this.receipts; }
+  ownFolds() { if (this.folds === this.base.folds) this.folds = { ...this.base.folds }; this.parts.add("folds"); return this.folds; }
+  setReceipt(id, entry) { this.ownReceipts()[id] = entry; this.receiptIds.add(id); }
+  dropReceipt(id) { if (!Object.hasOwn(this.receipts, id)) return; delete this.ownReceipts()[id]; this.receiptIds.add(id); }
+  setFold(group, time) { this.ownFolds()[group] = time; this.foldGroups.add(group); }
+  dropFold(group) { if (!Object.hasOwn(this.folds, group)) return; delete this.ownFolds()[group]; this.foldGroups.add(group); }
+  restoreFold(group, time) { if (time === undefined) this.dropFold(group); else this.setFold(group, time); }
+  set(part, value) { if (this[part] === value) return; this[part] = value; this.parts.add(part); }
+  check(actor) {
+    const parts = this.parts, kept = parts.has("inbox") && !this.created ? new Set(this.base.inbox) : new Set();
+    if (!validLogin(actor) || typeof this.rebaseline !== "boolean" || !Number.isSafeInteger(this.feed) || this.feed < 1 || !validCursor(this.cursor)
+      || (parts.has("recent") && (!Array.isArray(this.recent) || this.recent.length > RECENT || !this.recent.every(validRecent)))
+      || (parts.has("inbox") && (!Array.isArray(this.inbox) || this.inbox.length > INBOX || new Set(this.inbox.map(row => row.id)).size !== this.inbox.length
+        || !this.inbox.every(row => kept.has(row) || validRow(row))))) throw new Error("Invalid notification recipient state.");
+    if (parts.has("folds") && ([...this.foldGroups].some(group => Object.hasOwn(this.folds, group) && !validFold(group, this.folds[group])) || Object.keys(this.folds).length > LIMIT)) throw new Error("Invalid notification fold times.");
+    for (const id of this.receiptIds) if (Object.hasOwn(this.receipts, id) && !validReceipt(id, this.receipts[id])) throw new Error("Invalid notification receipt.");
+  }
+  build() {
+    if (!this.changed) return this.base;
+    return Object.freeze({ receipts: this.receipts, folds: this.folds, cursor: this.cursor, inbox: Object.freeze(this.inbox), rebaseline: this.rebaseline, feed: this.feed, recent: Object.freeze(this.recent) });
+  }
+}
+const SHA_TEXT = value => typeof value === "string" && SHA.test(value);
+function validRecent(entry) {
+  return object(entry) && Object.keys(entry).sort().join(",") === "at,base,firstAt,key,paths,sender,session" && typeof entry.key === "string" && /^[scb]:[0-9a-f]{12,64}$/.test(entry.key)
+    && typeof entry.sender === "string" && entry.sender.length > 0 && entry.sender.length <= 330 && strings(1024)(entry.paths) && entry.paths.length >= 1 && entry.paths.length <= 8
+    && SHA_TEXT(entry.base) && stamp(entry.at) && stamp(entry.firstAt) && typeof entry.session === "string" && /^(?:[0-9a-f]{12})?$/.test(entry.session);
+}
+const rowId = (actor, ...parts) => digest(JSON.stringify([actor, ...parts]));
+const FIELDS = {
+  id: value => typeof value === "string" && HASH.test(value), group: value => typeof value === "string" && value.length > 0 && value.length <= 1600,
+  kind: value => ROW_KINDS.includes(value), reason: value => typeof value === "string" && REASON.test(value),
+  sender: value => value === "" || validLogin(value), senders: value => Array.isArray(value) && value.length <= 50 && value.every(validLogin),
+  path: text(1024), line: value => Number.isSafeInteger(value) && value >= 0, eventId: text(256), commentId: text(256), topicKind: text(32), topicId: text(256), decisionId: text(256),
+  agent: value => typeof value === "boolean", request: value => typeof value === "boolean", at: stamp, count: value => Number.isSafeInteger(value) && value >= 1 && value <= 1e6,
+  head: value => value === "" || (typeof value === "string" && SHA.test(value)), base: value => value === "" || (typeof value === "string" && SHA.test(value)),
+  paths: strings(1024), decisions: strings(256), tasks: strings(256), summary: text(200), read: value => typeof value === "boolean",
+  added: value => Number.isSafeInteger(value) && value >= 0 && value <= 1e6, removed: value => Number.isSafeInteger(value) && value >= 0 && value <= 1e6,
+  endLine: value => Number.isSafeInteger(value) && value >= 0, lineKey: value => typeof value === "string" && /^[0-9a-f]{16}$/.test(value),
+  blockKey: value => typeof value === "string" && /^[0-9a-f]{16}$/.test(value),
+  change: value => validChange(value),
+};
+function validChange(value) {
+  return object(value) && Object.keys(value).sort().join(",") === "at,base,editor,head,path" && typeof value.path === "string" && value.path.length > 0 && value.path.length <= 1024
+    && (value.base === "" || SHA_TEXT(value.base)) && SHA_TEXT(value.head) && validLogin(value.editor) && typeof value.at === "string" && Number.isFinite(Date.parse(value.at)) && value.at.length <= 40;
+}
+const REQUIRED = ["id", "group", "kind", "reason", "at", "count", "read"];
+const SETTINGS = { enabled: value => typeof value === "boolean", previews: value => typeof value === "boolean", foldMinutes: minutes(5), threadFoldMinutes: minutes(1),
+  kinds: value => object(value) && Object.entries(value).every(([kind, on]) => KINDS.includes(kind) && typeof on === "boolean") };
+const storedKinds = kinds => { const copy = { ...kinds }; if (copy.task !== false) delete copy.task; return copy; };
+const withKinds = kinds => ({ ...Object.fromEntries(KINDS.map(kind => [kind, true])), ...kinds });
+function initialState() {
+  return { schema: 3, enabled: true, previews: false, foldMinutes: 30, threadFoldMinutes: 5, kinds: Object.fromEntries(KINDS.map(kind => [kind, true])), actors: {} };
+}
+function validRow(row) {
+  return object(row) && REQUIRED.every(key => Object.hasOwn(row, key)) && Object.entries(row).every(([key, value]) => Object.hasOwn(FIELDS, key) && FIELDS[key](value));
+}
+function validCursor(value) {
+  return value === null || (object(value) && Object.keys(value).sort().join(",") === "at,head" && typeof value.head === "string" && SHA.test(value.head) && stamp(value.at));
+}
+function checkPreferences(value) {
+  if (!object(value) || !exactKeys(value, STATE_KEYS) || value.schema !== 3
+    || !SETTINGS.enabled(value.enabled) || !SETTINGS.previews(value.previews) || !SETTINGS.foldMinutes(value.foldMinutes) || !SETTINGS.threadFoldMinutes(value.threadFoldMinutes)
+    || !SETTINGS.kinds(value.kinds) || !LEGACY_KINDS.every(kind => Object.hasOwn(value.kinds, kind)) || !object(value.actors)) throw new Error("Invalid notification state. Preserve data.json and repair it before enabling delivery.");
+}
+function validateBucket(actor, bucket) {
+  if (!validLogin(actor) || !object(bucket) || !exactKeys(bucket, BUCKET_KEYS) || typeof bucket.rebaseline !== "boolean"
+    || !Number.isSafeInteger(bucket.feed) || bucket.feed < 1 || !Array.isArray(bucket.recent) || bucket.recent.length > RECENT || !bucket.recent.every(validRecent)
+    || !object(bucket.receipts) || !object(bucket.folds) || !validCursor(bucket.cursor) || !Array.isArray(bucket.inbox) || bucket.inbox.length > INBOX
+    || !bucket.inbox.every(validRow) || new Set(bucket.inbox.map(row => row.id)).size !== bucket.inbox.length) throw new Error("Invalid notification recipient state.");
+  const folds = Object.entries(bucket.folds);
+  if (folds.length > LIMIT || folds.some(([group, time]) => !validFold(group, time))) throw new Error("Invalid notification fold times.");
+  for (const id in bucket.receipts) if (!validReceipt(id, bucket.receipts[id])) throw new Error("Invalid notification receipt.");
+}
+function checkState(value) {
+  checkPreferences(value);
+  for (const [actor, bucket] of Object.entries(value.actors)) validateBucket(actor, bucket);
+}
+function validateState(value) {
+  checkState(value);
+  const result = clone(value); result.kinds = withKinds(result.kinds);
+  return result;
+}
+function withBucketDefaults(bucket) {
+  if (!object(bucket) || (Object.hasOwn(bucket, "feed") && Object.hasOwn(bucket, "recent"))) return bucket;
+  return { ...bucket, ...(Object.hasOwn(bucket, "feed") ? {} : { feed: 1 }), ...(Object.hasOwn(bucket, "recent") ? {} : { recent: [] }) };
+}
+function upgradeSchemaOne(value) {
+  if (Object.keys(value).sort().join(",") !== "actors,enabled,previews,schema" || typeof value.enabled !== "boolean" || typeof value.previews !== "boolean" || !object(value.actors)) throw new Error("Invalid notification state. Preserve data.json and repair it before enabling delivery.");
+  const next = { ...initialState(), enabled: value.enabled, previews: value.previews };
+  for (const [actor, receipts] of Object.entries(value.actors)) {
+    if (!validLogin(actor) || !object(receipts)) throw new Error("Invalid notification recipient receipts.");
+    next.actors[actor] = { ...emptyActor(), receipts };
+  }
+  return next;
+}
+function publishedBucket(bucket) {
+  return Object.freeze({ receipts: bucket.receipts, folds: bucket.folds, cursor: bucket.cursor && Object.freeze({ ...bucket.cursor }), inbox: Object.freeze(bucket.inbox.map(copiedRow)),
+    rebaseline: bucket.rebaseline, feed: bucket.feed, recent: Object.freeze(bucket.recent.map(copiedRecent)) });
+}
+function adoptState(value) {
+  const source = object(value) && value.schema === 1 ? upgradeSchemaOne(value) : value;
+  const upgradable = object(source) && [2, 3].includes(source.schema) && object(source.actors);
+  const candidate = upgradable ? { ...source, schema: 3, actors: Object.fromEntries(Object.entries(source.actors).map(([actor, bucket]) => [actor, withBucketDefaults(bucket)])) } : source;
+  checkState(candidate);
+  const actors = Object.fromEntries(Object.entries(candidate.actors).map(([actor, bucket]) => [actor, publishedBucket(bucket)]));
+  return Object.freeze({ ...candidate, kinds: Object.freeze(withKinds(candidate.kinds)), actors: Object.freeze(actors) });
+}
+function migrateState(value) { return clone(adoptState(value)); }
+function validRows(rows) {
+  if (!Array.isArray(rows) || rows.length > LIMIT || rows.some(row => !object(row) || !HASH.test(row.id) || !REMINDER_KINDS.includes(row.kind) || typeof row.targetId !== "string"
+    || typeof row.title !== "string" || typeof row.reason !== "string" || (row.sender !== undefined && !validLogin(row.sender)) || (row.acknowledged !== undefined && typeof row.acknowledged !== "boolean")
+    || (row.category !== undefined && !CATEGORIES.includes(row.category)) || (row.sourcePath !== undefined && typeof row.sourcePath !== "string"))) throw new Error("Invalid reminder inbox. Update matching Orbit plugins before delivery.");
+  return [...new Map(rows.map(row => [row.id, row])).values()];
+}
+
+function inboxRow(input, now) {
+  if (!object(input) || !FIELDS.id(input.id)) return null;
+  const row = { id: input.id, group: FIELDS.group(input.group) ? input.group : `row:${input.id}`, kind: FIELDS.kind(input.kind) ? input.kind : "notice",
+    reason: FIELDS.reason(input.reason) ? input.reason : "activity", at: stamp(input.at) ? input.at : now, count: FIELDS.count(input.count) ? input.count : 1, read: false };
+  for (const key of Object.keys(FIELDS)) {
+    if (Object.hasOwn(row, key) || (key === "summary" && row.kind !== "agent")) continue;
+    let value = input[key];
+    if (key === "senders" && Array.isArray(value)) value = [...new Set(value.filter(validLogin))].slice(0, 50);
+    if (value === undefined || value === null || value === "" || value === false || value === 0 || (Array.isArray(value) && !value.length) || !FIELDS[key](value)) continue;
+    row[key] = Array.isArray(value) ? [...value] : object(value) ? clone(value) : value;
+  }
+  return frozenRow(row);
+}
+const UNREAD_FOLD = DAY;
+const SEPARATE = new Set(["mention", "mention-all", "decision-request", "comment-mention", "comment-mention-all", "assigned-page", "assigned-task"]);
+const lasting = row => !SEPARATE.has(row.reason) && !["notice", "release", "message"].includes(row.kind);
+function cluster(rows, { foldMinutes = 30, threadMinutes = 5 } = {}) {
+  const sorted = [...rows].sort((a, b) => b.at - a.at || byCodeUnits(String(a.id), String(b.id))), last = new Map(), open = new Map(), edits = new Map(), out = [];
+  const join = (entry, row) => { entry.rows.push(row); entry.oldest = row.at; entry.unread &&= row.read !== true && lasting(row); };
+  for (const row of sorted) {
+    const window = (String(row.group).startsWith("thread:") ? threadMinutes : foldMinutes) * MINUTE, solo = ["notice", "release", "message", "agent"].includes(row.kind);
+    if (row.kind === "edit" && row.path) {
+      const previous = edits.get(row.path);
+      if (previous && row.sender && previous.sender === row.sender && (previous.oldest - row.at < window || previous.unread === (row.read !== true))) { join(previous, row); continue; }
+      const next = { rows: [row], oldest: row.at, newest: row.at, unread: row.read !== true && lasting(row), sender: row.sender || "" };
+      out.push(next); edits.set(row.path, next);
+      continue;
+    }
+    const fold = row.kind === "comment" && row.topicId ? `${row.group}\n${row.topicKind || ""}:${row.topicId}` : row.group;
+    const near = solo ? null : last.get(fold), entry = solo ? null : open.get(fold);
+    if (near && near.oldest - row.at < window) { join(near, row); continue; }
+    if (entry && row.read !== true && lasting(row) && entry.unread && entry.newest - row.at < UNREAD_FOLD) { join(entry, row); continue; }
+    const next = { rows: [row], oldest: row.at, newest: row.at, unread: row.read !== true && lasting(row) };
+    out.push(next);
+    if (!solo) { last.set(fold, next); if (lasting(row)) open.set(fold, next); }
+  }
+  return out.map(({ rows: members }) => {
+    const lead = members[0], best = members.reduce((top, row) => (rank(row.reason) > rank(top.reason) ? row : top), lead);
+    const entry = { ...lead, rows: members, count: members.reduce((sum, row) => sum + (row.count || 1), 0) };
+    if (best !== lead) for (const key of HEADLINE) { if (Object.hasOwn(best, key)) entry[key] = best[key]; else delete entry[key]; }
+    entry.senders = [...new Set(members.flatMap(row => row.senders || (row.sender ? [row.sender] : [])))].slice(0, 50);
+    for (const key of ["added", "removed"]) { const sum = members.reduce((total, row) => total + (row[key] || 0), 0); if (sum) entry[key] = Math.min(1e6, sum); else delete entry[key]; }
+    return entry;
+  });
+}
+function prune(bucket, rows, now) {
+  const keep = new Set([...rows.map(row => row.id), ...bucket.inbox.map(row => row.id)]);
+  const needed = (id, entry) => keep.has(id) || (entry.status === "snoozed" && entry.until > now);
+  for (const [id, entry] of Object.entries(bucket.receipts)) if (!needed(id, entry) && now - entry.at > RETENTION) bucket.dropReceipt(id);
+  const all = Object.entries(bucket.receipts);
+  if (all.length > CAP) for (const [id] of all.filter(([id, entry]) => !needed(id, entry)).sort((a, b) => a[1].at - b[1].at).slice(0, all.length - CAP)) bucket.dropReceipt(id);
+  for (const [group, time] of Object.entries(bucket.folds)) if (now - time >= FOLD_MAX * MINUTE) bucket.dropFold(group);
+}
+function members(context) { try { const list = context?.getMembers?.(); return Array.isArray(list) ? list : []; } catch { return []; } }
+function plainText(markdown, limit = 160) {
+  const kept = [], keep = value => `\u0000${kept.push(String(value).trim()) - 1}\u0000`;
+  let text = String(markdown ?? "").replace(/\u0000/g, "").replace(/\r\n?/g, "\n").replace(/<!--[\s\S]*?(?:-->|$)/g, " ").replace(/%%[\s\S]*?(?:%%|$)/g, " ")
+    .replace(/(^|\n)(`{3,}|~{3,})[^\n]*\n([\s\S]*?)(?:\n\2[^\n]*(?=\n|$)|(?![\s\S]))/g, (_, lead, fence, code) => lead + keep(code))
+    .replace(/(?<!`)(`+)(?!`)([\s\S]*?[^`])\1(?!`)/g, (_, ticks, code) => keep(code)).replace(/\\\$/g, () => keep("$"))
+    .replace(/\$\$([\s\S]+?)\$\$/g, (_, tex) => keep(tex))
+    .replace(/(^|[^\\$])\$(?=\S)((?:\\.|[^$\\\n])+?)(?<!\s)\$(?!\d)/g, (_, lead, tex) => lead + keep(tex))
+    .replace(/\\([\\`*_{}[\]()#+\-.!|~=<>])/g, (_, character) => keep(character));
+  const page = target => target.replace(/\.md(?=#|$)/i, "").split("/").at(-1).replace(/#\^?/g, " > ");
+  text = text.replace(/!\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/g, (_, target) => page(target)).replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, "$2").replace(/\[\[([^\]]+)\]\]/g, (_, target) => page(target))
+    .replace(/\[([^\]]+)\]\((?:[^()\s]|\([^)]*\))*(?:\s+"[^"]*")?\)/g, "$1").replace(/\[\^[^\]]+\]/g, "")
+    .replace(/^[ \t]{0,3}>[ \t]?\[![^\]]*\][+-]?[ \t]*/gm, "").replace(/^[ \t]{0,3}(?:>[ \t]?)+/gm, "").replace(/^[ \t]{0,3}#{1,6}[ \t]+/gm, "")
+    .replace(/^[ \t]*(?:[-*+]|\d+[.)])[ \t]+(?:\[.\][ \t]+)?/gm, "").replace(/^[ \t]*\|?[ \t]*:?-{3,}(?!-)(?:(?::[ \t]*(?:\|[ \t]*)?:?|[ \t]+(?:\|[ \t]*)?:?|\|[ \t]*:?)-{3,}(?!-))*:?[ \t]*\|?[ \t]*$/gm, " ")
+    .replace(/^[ \t]*\|(.*)$/gm, (_, row) => row.replace(/\|/g, " "))
+    .replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, "$2").replace(/(^|[^\w*])\*(?=\S)([^*\n]*?\S)\*(?!\w)/g, "$1$2").replace(/(^|[^\w_])_(?=\S)([^_\n]*?\S)_(?!\w)/g, "$1$2")
+    .replace(/~~(?=\S)([\s\S]*?\S)~~/g, "$1").replace(/==(?=\S)([\s\S]*?\S)==/g, "$1").replace(/<\/?[A-Za-z][^>]*>/g, "")
+    .replace(/(^|\s)\^[A-Za-z0-9-]+(?=\s*$)/gm, "$1")
+    .replace(/\u0000(\d+)\u0000/g, (_, index) => kept[Number(index)]).replace(/\s+/g, " ").trim();
+  const characters = [...text];
+  return characters.length > limit ? `${characters.slice(0, Math.max(1, limit - 1)).join("").trimEnd()}\u2026` : text;
+}
+const plainTitle = (value, limit = 80) => plainText(value, limit).replace(/^[\s:\uff1a,\uff0c;\uff1b\u3001\u00b7.\u3002\-\u2013\u2014]+/u, "");
+function displayName(login, roster = [], agent = false) {
+  const label = login ? roster.find(member => member?.id === login)?.label : "";
+  const name = typeof label === "string" && label.trim() ? label.trim() : login ? `@${login}` : t("Someone");
+  return agent ? t("{name} (Agent)", { name }) : name;
+}
+const quote = title => t("\u201c{title}\u201d", { title: plainTitle(title, ITEM_CHARS) });
+const dateFormats = new Map();
+function dateText(iso) {
+  try {
+    const locale = language() === "en" ? "en" : "zh-CN";
+    if (!dateFormats.has(locale)) dateFormats.set(locale, new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }));
+    return dateFormats.get(locale).format(new Date(iso));
+  } catch { return String(iso || "").slice(0, 10); }
+}
+function activityText(row, name, item = "", facts = {}) {
+  const own = (map, key, fallback) => (Object.hasOwn(map, key) ? map[key] : fallback);
+  if (row.kind === "notice") return t(own(NOTICES, row.reason, "Some Git activity could not be analyzed ({reason})."), { from: (row.base || "").slice(0, 7), to: (row.head || "").slice(0, 7), reason: row.reason });
+  const pair = row.reason === "decision-result" && !facts.outcome ? CLOSED : own(TEMPLATES, row.reason, UPDATED);
+  return t(pair[item ? 0 : 1], { name, item, count: row.count, outcome: facts.outcome || "", title: plainTitle(facts.title || facts.item || "", ITEM_CHARS) });
+}
+function reminderText(row, name, item = "", facts = {}) {
+  const category = row.category === "deadline" && row.reason === "Overdue" ? "overdue" : row.category === "assignment" && row.reason === ACCEPTANCE ? "acceptance" : row.category;
+  const pair = Object.hasOwn(REMINDERS, category) ? REMINDERS[category] : row.sender && category === undefined ? REMINDERS["comment-mention"] : null;
+  const personal = (row.sender || facts.sender) && pair?.[0];
+  const reason = t(row.reason, { date: row.due ? dateText(row.due) : "" });
+  if (DECISION_REASONS.has(category) && !personal) return item ? t("Decision {item}: {reason}", { item, reason }) : reason;
+  if (!pair) return reason;
+  const [inline, body] = personal ? pair[0] : pair[1];
+  return t(item ? inline : body, { name, item });
+}
+function contextText(parts = []) {
+  return parts.map(part => (typeof part === "string" ? part : Array.isArray(part?.size) ? `+${part.size[0]} \u2212${part.size[1]}` : part?.text || "")).filter(Boolean).join(" \u00b7 ");
+}
+
+class NotificationDelivery {
+  constructor({ state = initialState(), save, notify, current = () => true, clickable = current, open = async () => {}, report = () => {}, title = row => (typeof row.title === "string" ? row.title : ""),
+    facts = async () => ({}), preview = async () => "", clock = Date.now, setTimer = (callback, ms) => setTimeout(callback, ms), clearTimer = handle => clearTimeout(handle), shared = {} }) {
+    this.state = adoptState(state); this.save = save; this.notify = notify; this.current = current; this.clickable = clickable; this.open = open; this.report = report; this.title = title; this.facts = facts;
+    this.preview = preview; this.clock = clock; this.setTimer = setTimer; this.clearTimer = clearTimer;
+    const call = (name, fallback) => (...args) => { try { return typeof shared[name] === "function" ? shared[name](...args) : fallback; } catch { return fallback; } };
+    const read = typeof shared.read === "function" ? call("read", false) : row => row?.read === true;
+    const readReminder = typeof shared.readReminder === "function" ? call("readReminder", false) : id => this.shared.seen(id, false);
+    const archived = typeof shared.archived === "function" ? call("archived", false) : () => false;
+    this.shared = { seen: call("seen", false), snooze: call("snooze", null), deliveredAt: call("deliveredAt", 0), delivered: call("delivered", undefined), read, readReminder, archived };
+    this.queue = Promise.resolve(); this.disposed = false;
+    this.prunedAt = new Map(); this.inboxViews = new WeakMap(); this.rowViews = new WeakMap();
+  }
+  serial(action) { const result = this.queue.then(() => { if (this.disposed) throw new Error("Notifications are disabled."); return action(); }); this.queue = result.catch(() => {}); return result; }
+  async persist(actor, bucket) {
+    bucket.check(actor);
+    const next = Object.freeze({ ...this.state, actors: Object.freeze({ ...this.state.actors, [actor]: bucket.build() }) });
+    await this.commit(next, { settings: false, actors: { [actor]: [...bucket.parts] } });
+  }
+  async commit(next, change) { await this.save({ ...next, kinds: storedKinds(next.kinds) }, change); this.state = next; }
+  unavailable(actor, context) {
+    let transient = false;
+    if (validLogin(actor) && this.clickable !== this.current) { try { transient = this.clickable(actor, context) === true; } catch { transient = false; } }
+    return transient ? { status: "unavailable", transient: true } : { status: "unavailable" };
+  }
+  settle(task, fallback) {
+    return new Promise((resolve, reject) => {
+      let pending;
+      try { pending = Promise.resolve(task()); } catch (error) { reject(error); return; }
+      const timer = this.setTimer(() => resolve(fallback), BANNER_FACTS_TIMEOUT_MS);
+      pending.then(value => { this.clearTimer(timer); resolve(value); }, error => { this.clearTimer(timer); reject(error); });
+    });
+  }
+  cursor(actor) { return this.state.actors[actor]?.cursor || null; }
+  receipt(actor, id) { return this.state.actors[actor]?.receipts[id] || null; }
+  inbox(actor) {
+    const bucket = this.state.actors[actor];
+    if (!bucket) return NO_ROWS;
+    let views = this.inboxViews.get(bucket);
+    if (!views) {
+      views = Object.freeze(bucket.inbox.map(row => this.rowView(row, bucket.receipts[row.id]?.status || "")));
+      this.inboxViews.set(bucket, views);
+    }
+    return views;
+  }
+  rowView(row, delivery) {
+    const known = this.rowViews.get(row);
+    if (known?.delivery === delivery) return known;
+    const view = Object.freeze({ ...row, delivery });
+    this.rowViews.set(row, view);
+    return view;
+  }
+  recent(state, bucket, group, now) {
+    const time = bucket.folds[group];
+    return time !== undefined && now - time < (group.startsWith("thread:") ? state.threadFoldMinutes : state.foldMinutes) * MINUTE;
+  }
+  unreadEntry(inbox, receipts, row) {
+    if (!lasting(row)) return false;
+    return inbox.some(item => item.group === row.group && item.id !== row.id && Math.abs(item.at - row.at) < UNREAD_FOLD && lasting(item)
+      && ["submitted", "folded"].includes(receipts[item.id]?.status) && !this.shared.read(item));
+  }
+  pruneWhenDue(actor, bucket, rows, now) {
+    const last = this.prunedAt.get(actor);
+    if (last !== undefined && now - last < PRUNE_INTERVAL_MS && now >= last) return;
+    this.prunedAt.set(actor, now);
+    prune(bucket, rows, now);
+  }
+  async settings(patch) {
+    return this.serial(async () => {
+      if (!object(patch) || !Object.keys(patch).length || Object.entries(patch).some(([key, value]) => !Object.hasOwn(SETTINGS, key) || !SETTINGS[key](value))) throw new Error("Invalid notification preferences.");
+      const next = { ...this.state, ...patch, kinds: Object.freeze(withKinds({ ...this.state.kinds, ...patch.kinds })) };
+      checkPreferences(next);
+      await this.commit(Object.freeze(next), { settings: true, actors: {} });
+    });
+  }
+  ingest(actor, batch, context) {
+    return this.serial(async () => {
+      if (!validLogin(actor) || !this.current(actor, context)) return { ...this.unavailable(actor, context), added: 0, folded: 0, duplicates: 0 };
+      const rows = batch?.rows ?? [], notices = batch?.notices ?? [];
+      if (!object(batch) || !Array.isArray(rows) || !Array.isArray(notices) || (batch.cursor !== undefined && !validCursor(batch.cursor))
+        || (batch.remove !== undefined && !Array.isArray(batch.remove))) throw new Error("Invalid activity batch.");
+      const now = this.clock(), state = this.state, fresh = !Object.hasOwn(state.actors, actor), bucket = new BucketDraft(state.actors[actor] || emptyActor(), fresh), created = new Map();
+      const rebuilding = bucket.cursor === null;
+      let inbox = batch.reset === true ? [] : [...bucket.inbox];
+      let added = 0, folded = 0, duplicates = 0;
+      if (Array.isArray(batch.remove) && batch.remove.length) {
+        const gone = new Set(batch.remove.filter(id => FIELDS.id(id)));
+        const kept = inbox.filter(row => !gone.has(row.id));
+        if (kept.length !== inbox.length) {
+          for (const row of inbox) if (gone.has(row.id)) bucket.dropReceipt(row.id);
+          inbox = kept;
+        }
+      }
+      if (Array.isArray(batch.recent)) {
+        const recent = batch.recent.filter(validRecent).slice(-RECENT);
+        if (JSON.stringify(recent) !== JSON.stringify(bucket.recent)) bucket.set("recent", Object.freeze(recent.map(copiedRecent)));
+      }
+      const listed = new Map(inbox.map((row, index) => [row.id, index]));
+      const keep = row => { listed.set(row.id, inbox.push(row) - 1); };
+      for (const [input, notice] of [...rows.map(row => [row, false]), ...notices.map(row => [row, true])]) {
+        const row = inboxRow(notice && object(input) ? { ...input, kind: "notice", group: input.group || `notice:${input.id}` } : input, now);
+        if (!row) throw new Error("Activity rows need a SHA-256 id.");
+        const known = listed.get(row.id);
+        if (known === undefined && bucket.receipts[row.id]) { if (rebuilding) keep(row); duplicates++; continue; }
+        if (known !== undefined) {
+          const before = JSON.stringify(inbox[known]), next = { ...row, read: inbox[known].read };
+          if (JSON.stringify(next) !== before) inbox[known] = frozenRow(next);
+          duplicates++; continue;
+        }
+        if (notice) { keep(row); bucket.setReceipt(row.id, receipt("baseline", now)); added++; continue; }
+        if (batch.quiet === true) { keep(row); bucket.setReceipt(row.id, receipt("baseline", now)); added++; continue; }
+        const recent = this.recent(state, bucket, row.group, now) || created.has(row.group) || this.unreadEntry(inbox, bucket.receipts, row);
+        keep(row); created.set(row.group, row); bucket.setReceipt(row.id, receipt(recent ? "folded" : "pending", now));
+        if (recent) folded++; else added++;
+      }
+      inbox.sort((a, b) => b.at - a.at);
+      if (inbox.length > INBOX) {
+        const waiting = row => bucket.receipts[row.id]?.status === "pending";
+        const drop = new Set([...inbox].sort((a, b) => waiting(a) - waiting(b) || a.at - b.at).slice(0, inbox.length - INBOX).map(row => row.id));
+        for (const id of drop) if (bucket.receipts[id]?.status === "pending") bucket.setReceipt(id, receipt("folded", now));
+        inbox = inbox.filter(row => !drop.has(row.id));
+      }
+      if (inbox.length !== bucket.inbox.length || inbox.some((row, index) => row !== bucket.inbox[index])) bucket.set("inbox", Object.freeze(inbox));
+      if (batch.cursor !== undefined) {
+        const cursor = batch.cursor && Object.freeze({ head: batch.cursor.head, at: batch.cursor.at });
+        if (!sameCursor(cursor, bucket.cursor)) bucket.set("cursor", cursor);
+      }
+      if (Number.isSafeInteger(batch.feed) && batch.feed >= 1) bucket.set("feed", batch.feed);
+      if (!bucket.changed) return { status: "ingested", added, folded, duplicates };
+      await this.persist(actor, bucket);
+      return { status: "ingested", added, folded, duplicates };
+    });
+  }
+  refresh(actor, input, context) {
+    return this.serial(async () => {
+      if (!validLogin(actor) || !this.current(actor, context)) return { ...this.unavailable(actor, context), count: 0 };
+      const { reminders = [], feedHealthy = false, analyzed = () => true, held = () => false } = Array.isArray(input) ? { reminders: input } : object(input) ? input : {};
+      const rows = validRows(reminders), now = this.clock(), state = this.state, fresh = !Object.hasOwn(state.actors, actor);
+      const bucket = new BucketDraft(state.actors[actor] || emptyActor(), fresh);
+      let baseline = false;
+      if (bucket.rebaseline) {
+        for (const row of rows) if (!bucket.receipts[row.id]) bucket.setReceipt(row.id, receipt("baseline", now));
+        bucket.set("rebaseline", false); baseline = true;
+      }
+      this.pruneWhenDue(actor, bucket, rows, now);
+      if (!state.enabled) { if (bucket.changed) await this.persist(actor, bucket); return { status: baseline ? "baseline" : "disabled", count: 0 }; }
+      const banner = [], quiet = [], previous = new Map(), shared = this.shared;
+      const reserve = group => { if (!previous.has(group)) previous.set(group, bucket.folds[group]); bucket.setFold(group, now); };
+      for (const row of bucket.inbox) if (bucket.receipts[row.id]?.status === "pending") (row.kind !== "notice" && state.kinds[ACTIVITY_KIND[row.kind]] !== false && !shared.seen(row.id, true) && !shared.read(row) ? banner : quiet).push({ activity: true, row });
+      for (const row of rows) {
+        const snooze = shared.snooze(row.id), entry = bucket.receipts[row.id];
+        if (!snooze || !Number.isSafeInteger(snooze.until) || (entry && entry.at >= snooze.at) || (entry?.status === "snoozed" && entry.until === snooze.until)) continue;
+        bucket.setReceipt(row.id, receipt("snoozed", now, snooze.until));
+      }
+      banner.sort((a, b) => (b.row.kind === "agent") - (a.row.kind === "agent") || b.row.at - a.row.at);
+      for (const { row } of banner) { reserve(row.group); if (row.kind === "agent") for (const path of row.paths || []) reserve(`review:${path}`); }
+      const docWindow = state.foldMinutes * MINUTE;
+      for (const row of rows) {
+        const entry = bucket.receipts[row.id];
+        if (row.kind === "page" && !row.acknowledged && !entry && !this.recent(state, bucket, `review:${row.targetId}`, now)) {
+          bucket.setReceipt(row.id, receipt("pending", now, now + PAGE_GRACE)); continue;
+        }
+        const waiting = row.kind === "page" && entry?.status === "pending";
+        if (waiting && entry.until > now) continue;
+        if (row.acknowledged || shared.archived(row) || (entry && !waiting && !(entry.status === "snoozed" && entry.until <= now))) continue;
+        const kind = row.kind === "page" ? "review" : REMINDER_KIND[row.category] || "", task = row.kind === "task" && TASK_REMINDERS.has(row.category);
+        const holding = path => { try { return Boolean(path) && held(path) === true; } catch { return false; } };
+        const source = row.sourcePath || "";
+        const announced = QUIET.has(row.category) && (row.category === "comment-mention" ? feedHealthy : analyzed(source) && (feedHealthy || holding(source)));
+        const snoozed = entry?.status === "snoozed", snooze = snoozed ? shared.snooze(row.id) : null;
+        if (snoozed && snooze && shared.deliveredAt(row.id) > snooze.at) { quiet.push({ activity: false, row }); continue; }
+        const silent = row.kind === "release" || shared.readReminder(row.id) || (kind && state.kinds[kind] === false)
+          || (!snoozed && (announced || shared.seen(row.id, false)
+            || (row.category === "assignment" && row.sourcePath && Object.entries(bucket.folds).some(([group, time]) => group.startsWith(`doc:${row.sourcePath}:`) && now - time < docWindow))
+            || (row.kind === "page" && this.recent(state, bucket, `review:${row.targetId}`, now))
+            || (task && this.recent(state, bucket, `task:${row.targetId}`, now))));
+        (silent ? quiet : banner).push({ activity: false, row });
+        if (!silent && row.kind === "page") reserve(`review:${row.targetId}`);
+        if (!silent && task) reserve(`task:${row.targetId}`);
+      }
+      for (const { row } of quiet) bucket.setReceipt(row.id, receipt("folded", now));
+      if (!banner.length) { if (bucket.changed) await this.persist(actor, bucket); return { status: baseline ? "baseline" : "unchanged", count: 0 }; }
+      const lead = banner[0];
+      let facts = {}, excerpt = "", item = "";
+      try { facts = (await this.settle(() => this.facts(lead.row, lead.activity, context), {})) || {}; } catch { facts = {}; }
+      try { item = plainTitle(String(facts.item || (await this.settle(() => this.title(lead.row, context), "")) || ""), ITEM_CHARS); } catch { item = ""; }
+      if (state.previews) { try { excerpt = plainText(await this.settle(() => this.preview(lead.row, lead.activity, context), ""), EXCERPT_CHARS); } catch { excerpt = ""; } }
+      if (this.disposed || !this.current(actor, context)) return { status: "changed", count: 0 };
+      for (const { row } of banner) bucket.setReceipt(row.id, receipt("submitted", now));
+      await this.persist(actor, bucket);
+      shared.delivered(banner.map(({ row }) => row.id));
+      const fail = async () => {
+        const failed = new BucketDraft(this.state.actors[actor]);
+        for (const { row } of banner) { const entry = failed.receipts[row.id]; failed.setReceipt(row.id, receipt("failed", entry.at, entry.until)); }
+        for (const [group, time] of previous) failed.restoreFold(group, time);
+        await this.persist(actor, failed);
+      };
+      if (this.disposed || !this.current(actor, context)) { await fail(); return { status: "changed", count: 0 }; }
+      const first = this.line(lead, state, context, facts, excerpt), id = banner.length === 1 ? lead.row.id : null;
+      const body = banner.length === 1 ? first : t("{count} new updates \u00b7 {text}", { count: banner.length, text: first });
+      let result;
+      try { result = this.notify({ title: item || "Orbit", body, tag: `orbit-${actor}`, onClick: () => { if (!this.disposed && this.clickable(actor, context)) return this.open(actor, id, context); } }); }
+      catch { result = { ok: false, status: "error" }; }
+      if (!result?.ok) {
+        await fail();
+        this.report("Native delivery was unavailable. Your notifications stay in the inbox; grant notification permission and use Retry failed banners.");
+      }
+      return { status: result?.ok ? "submitted" : "failed", count: banner.length, ids: banner.map(({ row }) => row.id) };
+    });
+  }
+  line({ activity, row }, state, context, facts = {}, excerpt = "") {
+    const name = displayName(row.sender || facts.sender || "", members(context), row.agent === true && row.kind !== "agent");
+    const text = [activity ? activityText(row, name, "", facts) : reminderText(row, name, "", facts), contextText(facts.context)].filter(Boolean).join(" \u00b7 ");
+    return state.previews && excerpt ? t("{text}: {excerpt}", { text, excerpt }) : text;
+  }
+  snooze(actor, id, milliseconds, rows, context) {
+    return this.serial(async () => {
+      if (!this.current(actor, context) || !validLogin(actor) || !validRows(rows).some(row => row.id === id && !row.acknowledged)) throw new Error("Reminder or identity changed; refresh before snoozing.");
+      if (!Number.isSafeInteger(milliseconds) || milliseconds < 60000 || milliseconds > 30 * DAY) throw new Error("Snooze must be between one minute and 30 days.");
+      const now = this.clock();
+      if (!Object.hasOwn(this.state.actors, actor)) throw new Error("Wait for the notification baseline before snoozing.");
+      const bucket = new BucketDraft(this.state.actors[actor]);
+      bucket.setReceipt(id, receipt("snoozed", now, now + milliseconds)); await this.persist(actor, bucket);
+    });
+  }
+  retry(actor, rows, context) {
+    return this.serial(async () => {
+      if (!validLogin(actor) || !this.current(actor, context)) throw new Error("Refresh the current identity before retrying.");
+      if (!Object.hasOwn(this.state.actors, actor)) return;
+      const bucket = new BucketDraft(this.state.actors[actor]);
+      for (const row of validRows(rows)) if (!row.acknowledged && bucket.receipts[row.id]?.status === "failed") bucket.dropReceipt(row.id);
+      for (const row of bucket.inbox) if (bucket.receipts[row.id]?.status === "failed") bucket.setReceipt(row.id, receipt("pending", this.clock()));
+      if (bucket.changed) await this.persist(actor, bucket);
+    });
+  }
+  dispose() { this.disposed = true; }
+}
+
+const {
+  documentLifecycle,
+  deletedDocument,
+  documentEvents,
+  reviewPagePath,
+  boundDecision,
+  documentArchived,
+  deletedThread,
+} = __orbitUse("orbit-core/collab/notification-links.js");
+module.exports = { ACCEPTANCE, TEMPLATES, REMINDERS, NotificationDelivery, initialState, validateState, validateBucket, migrateState, validRecent, validChange, validRows, displayName, activityText, reminderText, contextText, quote, plainText, plainTitle, rowId, dateText, cluster, LIMIT, INBOX, KINDS, FEED, BUCKET_PARTS, PREFERENCE_KEYS, PRUNE_INTERVAL_MS, BANNER_FACTS_TIMEOUT_MS,
+  documentLifecycle, deletedDocument, documentEvents, reviewPagePath, boundDecision, documentArchived, deletedThread };
+
+},
+"orbit-core/collab/notification-links.js": (module, exports) => {
+"use strict";
+
+const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
+
+const LIFECYCLE_EVENTS = new Set(["created", "moved", "archived", "deleted", "restored"]);
+
+function identityApi(app) {
+  try { return app?.plugins?.plugins?.["orbit-identity"]?.api || null; } catch { return null; }
+}
+
+function documentLifecycle(app) {
+  let api = null;
+  try { api = identityApi(app)?.documentLifecycle || null; } catch { api = null; }
+  return api && api.version === 1 && typeof api.status === "function" ? api : null;
+}
+
+const exists = (app, path) => {
+  try { return Boolean(app?.vault?.getAbstractFileByPath?.(path)); } catch { return false; }
+};
+
+function deletedDocument(app, path, lifecycle = documentLifecycle(app)) {
+  if (!lifecycle || typeof path !== "string" || !path) return null;
+  try {
+    let current = path, status = null;
+    for (let hop = 0; hop < 4; hop++) {
+      if (exists(app, current)) return null;
+      status = lifecycle.status(current);
+      if (status?.state !== "moved" || typeof status.path !== "string" || !status.path || status.path === current) break;
+      current = status.path;
+    }
+    if (status?.state !== "deleted" || exists(app, current)) return null;
+    const at = Number(status.at);
+    return { path: current, at: Number.isFinite(at) && at > 0 ? at : 0, by: validLogin(status.by) ? status.by : "", commit: typeof status.commit === "string" ? status.commit : "" };
+  } catch { return null; }
+}
+
+function documentEvents(app, path, lifecycle = documentLifecycle(app)) {
+  if (!lifecycle || typeof lifecycle.history !== "function" || typeof path !== "string" || !path) return [];
+  try {
+    const list = lifecycle.history(path);
+    return (Array.isArray(list) ? list : [])
+      .filter(entry => entry && LIFECYCLE_EVENTS.has(entry.event) && Number.isFinite(Number(entry.at)))
+      .map(entry => ({
+        event: entry.event,
+        path: typeof entry.path === "string" ? entry.path : path,
+        to: typeof entry.to === "string" ? entry.to : "",
+        at: Number(entry.at),
+        by: validLogin(entry.by) ? entry.by : "",
+        commit: typeof entry.commit === "string" ? entry.commit : "",
+      }))
+      .sort((a, b) => a.at - b.at);
+  } catch { return []; }
+}
+
+const REVIEW_SHAPE = ["approve", "revise"].join(",");
+function reviewPagePath(values) {
+  if (!values || !String(values.title || "").startsWith("\u5ba1\u9605\uff1a")) return "";
+  if ((Array.isArray(values.options) ? values.options : []).map(option => option?.id).join(",") !== REVIEW_SHAPE) return "";
+  const match = /\[\[([^\]|#^]+)(?:[|#^][^\]]*)?\]\]/.exec(String(values.rationale || ""));
+  const target = match ? match[1].trim() : "";
+  return !target ? "" : /\.md$/i.test(target) ? target : `${target}.md`;
+}
+
+function boundDecision(app, record, lifecycle = documentLifecycle(app)) {
+  if (!lifecycle || !record || typeof record.id !== "string" || !record.values) return null;
+  const page = reviewPagePath(record.values);
+  if (page) { const gone = deletedDocument(app, page, lifecycle); return gone ? { ...gone, reason: "review" } : null; }
+  let found = null;
+  try {
+    const api = app?.plugins?.plugins?.["orbit-decisions"]?.api;
+    found = api?.version === 1 && typeof api.documentBound === "function" ? api.documentBound(record.id) : null;
+  } catch { found = null; }
+  if (!found || typeof found.path !== "string" || !found.path) return null;
+  const at = Number(found.at);
+  return { path: found.path, at: Number.isFinite(at) && at > 0 ? at : 0, by: validLogin(found.by) ? found.by : "", commit: typeof found.commit === "string" ? found.commit : "", reason: "block" };
+}
+
+function documentArchived(record, bound) {
+  if (!record || !bound || record.archived) return record;
+  return { ...record, archived: { actor: bound.by || "", at: bound.at ? new Date(bound.at).toISOString() : "", derived: "document-deleted", path: bound.path } };
+}
+
+function movedToExisting(app, path, lifecycle) {
+  try {
+    let current = path;
+    for (let hop = 0; hop < 4; hop++) {
+      const status = lifecycle.status(current);
+      if (status?.state !== "moved" || typeof status.path !== "string" || !status.path || status.path === current) return false;
+      current = status.path;
+      if (exists(app, current)) return true;
+    }
+  } catch { return false; }
+  return false;
+}
+
+function deletedThread(app, id, lifecycle = documentLifecycle(app)) {
+  if (!lifecycle || typeof id !== "string" || !id) return null;
+  let location = null;
+  try { location = identityApi(app)?.comments?.location?.(id) || null; } catch { location = null; }
+  if (location?.status === "deleted") {
+    const at = Number(location.at), path = typeof location.path === "string" ? location.path : "";
+    if (path && (exists(app, path) || movedToExisting(app, path, lifecycle))) return null;
+    const known = path ? deletedDocument(app, path, lifecycle) : null;
+    return known || { path, at: Number.isFinite(at) && at > 0 ? at : Number.isFinite(Date.parse(location.at)) ? Date.parse(location.at) : 0, by: validLogin(location.by) ? location.by : "", commit: "" };
+  }
+  return typeof location?.path === "string" && location.path ? deletedDocument(app, location.path, lifecycle) : null;
+}
+
+module.exports = {
+  documentLifecycle,
+  deletedDocument,
+  documentEvents,
+  reviewPagePath,
+  boundDecision,
+  documentArchived,
+  deletedThread,
+};
+
+},
+"orbit-core/markdown/markdown.js": (module, exports) => {
+"use strict";
+
+const { createHash } = require("node:crypto");
+const {
+  archivedPath,
+  hiddenPath,
+  protectedPath,
+  safePath,
+  assertPhysicalPath,
+  forgetPhysicalPaths,
+  within,
+} = __orbitUse("orbit-core/storage/vault-paths.js");
+const {
+  parseFenceOpen,
+  isFenceClose,
+  isMathFenceLine,
+  opensMathBlock,
+  closesMathBlock,
+  obsidianCommentMarks,
+  startsObsidianComment,
+} = __orbitUse("orbit-core/markdown/fences.js");
+const {
+  splitFrontmatter,
+  bodyEquivalent,
+  parseSimpleFrontmatterYaml,
+} = __orbitUse("orbit-core/markdown/frontmatter.js");
+
+const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const STATES = Object.freeze(["backlog", "todo", "in-progress", "in-review", "done", "canceled"]);
+const DEFAULT_SCOPE = Object.freeze({
+  version: 1,
+  watchedFolders: Object.freeze([""]),
+  excludedFolders: Object.freeze([]),
+  maxFiles: 5000,
+  maxFileBytes: 1048576,
+});
+
+function digest(text) {
+  return createHash("sha256").update(String(text ?? "")).digest("hex");
+}
+
+function stableId(text) {
+  const h = digest(text);
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
+
+function inScope(path, scope, { isStore = null } = {}) {
+  if (!safePath(path)) return false;
+  if (typeof isStore === "function" && isStore(path)) return false;
+  if ((scope?.excludedFolders || []).some(folder => within(path, folder))) return false;
+  return (scope?.watchedFolders || []).some(folder => within(path, folder));
+}
+
+function validateScope(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value) || value.version !== 1) {
+    throw new Error("Unsupported scan scope version.");
+  }
+  for (const name of ["watchedFolders", "excludedFolders"]) {
+    if (!Array.isArray(value[name]) || value[name].length > 100
+      || value[name].some(p => typeof p !== "string" || (p !== "" && !safePath(`${p}/scope.md`)))) {
+      throw new Error(`Invalid ${name}; use safe vault-relative folder paths.`);
+    }
+  }
+  return {
+    ...DEFAULT_SCOPE,
+    watchedFolders: [...new Set(value.watchedFolders)],
+    excludedFolders: [...new Set(value.excludedFolders)],
+  };
+}
+
+function splitTableCells(line) {
+  const raw = String(line ?? "").trim();
+  let start = raw.startsWith("|") ? 1 : 0;
+  let end = raw.endsWith("|") && !raw.endsWith("\\|") ? raw.length - 1 : raw.length;
+  const cells = [];
+  let current = "";
+  let inCode = false;
+  let tickLen = 0;
+
+  for (let i = start; i < end; i++) {
+    const ch = raw[i];
+    if (ch === "\\" && !inCode && i + 1 < end && raw[i + 1] === "|") {
+      current += "|";
+      i++;
+      continue;
+    }
+    if (ch === "`") {
+      let run = 1;
+      while (i + run < end && raw[i + run] === "`") run++;
+      if (!inCode) { inCode = true; tickLen = run; }
+      else if (run === tickLen) { inCode = false; tickLen = 0; }
+      current += raw.slice(i, i + run);
+      i += run - 1;
+      continue;
+    }
+    if (ch === "|" && !inCode) {
+      cells.push(current.trim());
+      current = "";
+      continue;
+    }
+    current += ch;
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+const GFM_TABLE_SEP = /^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$/;
+
+function isGfmTableStart(headerLine, sepLine) {
+  if (!headerLine || !sepLine) return false;
+  if (!String(headerLine).includes("|")) return false;
+  return GFM_TABLE_SEP.test(String(sepLine));
+}
+
+function calloutHeaderOf(line) {
+  const m = /^ {0,3}>\s*\[!([^\]\n]+)\]([+-]?)(?:\s+(.*))?$/.exec(String(line ?? ""));
+  if (!m) return null;
+  return { type: m[1].trim(), fold: m[2] || "", title: (m[3] || "").trim() };
+}
+
+const QUOTE_PREFIX = /^(?:\s{0,3}> ?)+/;
+const LIST_ITEM_PREFIX = /^(\s*(?:[-*+]|\d+[.)])\s+)(\[[^\]]\]\s+)?(.*)$/;
+
+function stripColumns(line, width) {
+  let col = 0;
+  let pos = 0;
+  const text = String(line ?? "");
+  while (pos < text.length && col < width) {
+    if (text[pos] === " ") {
+      col += 1;
+      pos += 1;
+    } else if (text[pos] === "\t") {
+      col += 4 - (col % 4);
+      pos += 1;
+    } else {
+      break;
+    }
+  }
+  return text.slice(pos);
+}
+
+function scanContainerProtection(blockLines) {
+  return containerProtection(blockLines, false);
+}
+
+function containerProtection(blockLines, wholeDocument) {
+  const rawLines = Array.isArray(blockLines) ? blockLines : String(blockLines ?? "").split(/\r?\n/);
+  if (!rawLines.length) return [];
+  const dequoted = rawLines.map(line => String(line ?? "").replace(QUOTE_PREFIX, ""));
+  const listHead = wholeDocument ? null : LIST_ITEM_PREFIX.exec(dequoted[0] || "");
+  const listWidth = listHead ? listHead[1].replace(/\t/g, "    ").length : 0;
+  const checkboxExtra = listHead?.[2] ? listHead[2].replace(/\t/g, "    ").length : 0;
+
+  const unwrapped = dequoted.map((line, index) => {
+    if (index === 0) return listHead ? listHead[3] : line;
+    return listWidth ? stripColumns(line, listWidth) : line;
+  });
+
+  const flags = new Array(rawLines.length);
+  let fence = null;
+  let fenceExtraIndent = 0;
+  let inComment = false;
+  let hidden = false;
+
+  for (let i = 0; i < unwrapped.length; i++) {
+    const line = unwrapped[i];
+    const flag = {
+      protected: false,
+      fenceOpen: false,
+      fenceClose: false,
+      comment: false,
+      hidden: false,
+      stripped: line,
+    };
+
+    if (fence) {
+      flag.protected = true;
+      if (fence.char === "$") {
+        if (closesMathBlock(line)) {
+          fence = null;
+          fenceExtraIndent = 0;
+          flag.fenceClose = true;
+        }
+      } else {
+        let closeCandidate = line;
+        if (!isFenceClose(closeCandidate, fence) && fenceExtraIndent > 0) {
+          closeCandidate = stripColumns(line, fenceExtraIndent);
+        }
+        if (isFenceClose(closeCandidate, fence)) {
+          fence = null;
+          fenceExtraIndent = 0;
+          flag.fenceClose = true;
+        }
+      }
+      flags[i] = flag;
+      continue;
+    }
+
+    if (inComment) {
+      flag.protected = true;
+      flag.comment = true;
+      if (line.includes("-->")) inComment = false;
+      flags[i] = flag;
+      continue;
+    }
+
+    if (hidden) {
+      flag.protected = true;
+      flag.comment = true;
+      flag.hidden = true;
+      if (obsidianCommentMarks(line) % 2) hidden = false;
+      flags[i] = flag;
+      continue;
+    }
+
+    if (/^\s*<!--/.test(line)) {
+      flag.protected = true;
+      flag.comment = true;
+      if (!line.includes("-->")) inComment = true;
+      flags[i] = flag;
+      continue;
+    }
+
+    let candidate = line;
+    let nextExtra = checkboxExtra;
+    if (!parseFenceOpen(candidate) && !isMathFenceLine(candidate)) {
+      const nestedList = i > 0 || wholeDocument ? LIST_ITEM_PREFIX.exec(line) : null;
+      if (nestedList) {
+        candidate = nestedList[3];
+        nextExtra = nestedList[1].replace(/\t/g, "    ").length + (nestedList[2] ? nestedList[2].replace(/\t/g, "    ").length : 0);
+      } else if (checkboxExtra > 0 && i > 0) {
+        const extraStripped = stripColumns(line, checkboxExtra);
+        if (parseFenceOpen(extraStripped) || isMathFenceLine(extraStripped)) {
+          candidate = extraStripped;
+        }
+      }
+    }
+
+    const open = parseFenceOpen(candidate);
+    if (open) {
+      flag.protected = true;
+      flag.fenceOpen = true;
+      fence = open;
+      fenceExtraIndent = nextExtra;
+      flags[i] = flag;
+      continue;
+    }
+
+    if (isMathFenceLine(candidate)) {
+      flag.protected = true;
+      if (opensMathBlock(candidate)) {
+        flag.fenceOpen = true;
+        fence = { char: "$", length: 2, marker: "$$" };
+        fenceExtraIndent = nextExtra;
+      } else {
+        flag.fenceClose = true;
+      }
+      flags[i] = flag;
+      continue;
+    }
+
+    if (obsidianCommentMarks(line) % 2) {
+      hidden = true;
+      if (startsObsidianComment(candidate)) {
+        flag.protected = true;
+        flag.comment = true;
+        flag.hidden = true;
+      }
+    }
+
+    flags[i] = flag;
+  }
+
+  return flags;
+}
+
+function hiddenLineMask(lines) {
+  if (!lines.some(line => String(line ?? "").includes("%%"))) return null;
+  return containerProtection(lines, true).map(flag => flag.hidden);
+}
+
+const CONFLICT_OURS = /^<<<<<<<(?:[ \t]|$)/;
+const CONFLICT_SEPARATOR = /^=======[ \t]*$/;
+const CONFLICT_THEIRS = /^>>>>>>>(?:[ \t]|$)/;
+
+function hasConflictMarkers(raw) {
+  const text = String(raw ?? "");
+  if (!text.includes("<<<<<<<")) return false;
+  let stage = 0;
+  for (const line of text.split(/\r?\n/)) {
+    if (CONFLICT_OURS.test(line)) stage = 1;
+    else if (stage === 1 && CONFLICT_SEPARATOR.test(line)) stage = 2;
+    else if (stage === 2 && CONFLICT_THEIRS.test(line)) return true;
+  }
+  return false;
+}
+
+function safeBlockAnchorIndex(blockLines, preferredIndex = blockLines.length - 1, allowedIndices = null) {
+  const flags = scanContainerProtection(blockLines);
+  const clamped = Math.max(0, Math.min(blockLines.length - 1, preferredIndex));
+  const isSafe = idx => {
+    if (idx < 0 || idx >= blockLines.length) return false;
+    if (allowedIndices && !allowedIndices.has(idx)) return false;
+    if (flags[idx]?.protected) return false;
+    const stripped = String(flags[idx]?.stripped ?? blockLines[idx] ?? "").trim();
+    if (!stripped) return false;
+    if (parseFenceOpen(stripped) || isMathFenceLine(stripped) || /^\s*<!--/.test(stripped)) return false;
+    return true;
+  };
+  if (isSafe(clamped)) return clamped;
+  for (let i = clamped - 1; i >= 0; i--) if (isSafe(i)) return i;
+  for (let i = clamped + 1; i < blockLines.length; i++) if (isSafe(i)) return i;
+  return -1;
+}
+
+function replaceWithValue(node, name, value) {
+  Object.defineProperty(node, name, { value, writable: true, enumerable: true, configurable: true });
+  return value;
+}
+
+function defineLazyAnchor(node, compute) {
+  Object.defineProperty(node, "anchorLine", {
+    configurable: true,
+    enumerable: true,
+    get() { return replaceWithValue(node, "anchorLine", compute()); },
+    set(value) { replaceWithValue(node, "anchorLine", value); },
+  });
+}
+
+const indentWidth = line => /^\s*/.exec(line)[0].replace(/\t/g, "    ").length;
+const listMarkerOf = line => /^( {0,3})([-*+]|\d+[.)])\s+(.*)$/.exec(line);
+const headingOf = line => /^ {0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/.exec(line);
+const isQuoteLine = line => /^ {0,3}> ?/.test(line);
+const isRemarkStart = line => /^\s*<!--/.test(line);
+const SETEXT_UNDERLINE = /^ {0,3}(?:=+|-+)\s*$/;
+const dropListIndent = (text, width) => {
+  let at = 0;
+  while (at < width && text[at] === " ") at++;
+  return at ? text.slice(at) : text;
+};
+
+function structuralBlocks(lines) {
+  const source = Array.from(lines);
+  const nodes = [];
+  const hidden = hiddenLineMask(source);
+  const blank = row => !row.text.trim() || (hidden !== null && hidden[row.line] === true);
+  const trimEnd = (rows, start, end) => {
+    while (end > start && blank(rows[end])) end--;
+    return end;
+  };
+  const richEnd = (rows, start) => {
+    const opening = parseFenceOpen(rows[start].text);
+    if (!opening && !opensMathBlock(rows[start].text)) return start;
+    for (let end = start + 1; end < rows.length; end++) {
+      if (opening ? isFenceClose(rows[end].text, opening) : closesMathBlock(rows[end].text)) return end;
+    }
+    return rows.length - 1;
+  };
+  const anchorOf = (node, firstPass) => {
+    const slice = source.slice(node.start, node.end + 1);
+    let preferred = slice.length - 1;
+    if (node.type === "list") preferred = 0;
+    else if (firstPass) {
+      const passLines = firstPass.rows.slice(firstPass.start, firstPass.end + 1).map(row => row.text);
+      const local = safeBlockAnchorIndex(passLines, passLines.length - 1);
+      preferred = (local >= 0 ? firstPass.rows[firstPass.start + local].line : firstPass.rows[firstPass.end].line) - node.start;
+    }
+    const local = safeBlockAnchorIndex(slice, preferred);
+    return local >= 0 ? node.start + local : node.end;
+  };
+
+  const parse = (rows, parent, insideList) => {
+    const headings = [];
+    let i = 0;
+    const context = () => headings.at(-1) || parent;
+    const add = (type, start, end, ownText, extra = {}) => {
+      const node = {
+        type,
+        start: rows[start].line,
+        end: rows[end].line,
+        anchorLine: rows[end].line,
+        ownText,
+        parent: context(),
+        ...extra,
+      };
+      const firstPass = insideList && type !== "list" ? { rows, start, end } : null;
+      defineLazyAnchor(node, () => anchorOf(node, firstPass));
+      nodes.push(node);
+      return node;
+    };
+
+    while (i < rows.length) {
+      const text = rows[i].text;
+      if (blank(rows[i])) { i++; continue; }
+      if (parseFenceOpen(text) || isMathFenceLine(text)) { i = richEnd(rows, i) + 1; continue; }
+      if (isRemarkStart(text)) {
+        while (!rows[i].text.includes("-->") && i + 1 < rows.length) i++;
+        i++;
+        continue;
+      }
+      if (indentWidth(text) >= 4) { i++; continue; }
+
+      const h = headingOf(text);
+      const setext = !h && i + 1 < rows.length && !blank(rows[i + 1]) && SETEXT_UNDERLINE.test(rows[i + 1].text)
+        && !listMarkerOf(text) && !isQuoteLine(text) && !isGfmTableStart(text, rows[i + 1].text);
+      if (h || setext) {
+        const level = h ? h[1].length : rows[i + 1].text.trim()[0] === "=" ? 1 : 2;
+        while (headings.length && headings.at(-1).level >= level) {
+          headings.pop().end = rows[Math.max(0, i - 1)].line;
+        }
+        const node = add("heading", i, rows.length - 1, h ? h[2] : text, { level });
+        headings.push(node);
+        i += setext ? 2 : 1;
+        continue;
+      }
+
+      if (i + 1 < rows.length && !blank(rows[i + 1]) && isGfmTableStart(text, rows[i + 1].text)) {
+        let end = i + 1;
+        while (end + 1 < rows.length) {
+          const next = rows[end + 1].text;
+          if (blank(rows[end + 1]) || !next.includes("|") || parseFenceOpen(next) || headingOf(next) || isQuoteLine(next) || listMarkerOf(next)) break;
+          end++;
+        }
+        const header = splitTableCells(text);
+        add("table", i, end, header.join(" | "), { columns: header.length });
+        i = end + 1;
+        continue;
+      }
+
+      if (isQuoteLine(text)) {
+        let end = i;
+        while (end + 1 < rows.length && (isQuoteLine(rows[end + 1].text)
+          || (blank(rows[end + 1]) && isQuoteLine(rows[end + 2]?.text || "")))) {
+          end++;
+        }
+        const callout = calloutHeaderOf(text);
+        const children = rows.slice(i, end + 1).map((row, idx) => ({
+          ...row,
+          text: idx === 0 && callout ? (callout.title || "") : row.text.replace(/^ {0,3}> ?/, ""),
+        }));
+        const node = add("blockquote", i, end, callout ? text.replace(/^ {0,3}> ?/, "") : children[0].text, {
+          callout: callout || null,
+        });
+        parse(callout ? children.slice(1) : children, node, insideList);
+        i = end + 1;
+        continue;
+      }
+
+      const marker = listMarkerOf(text);
+      if (marker) {
+        const width = marker[0].length - marker[3].length;
+        const base = marker[1].length;
+        let end = i;
+        while (end + 1 < rows.length) {
+          const next = rows[end + 1];
+          if (!blank(next) && indentWidth(next.text) <= base) break;
+          end++;
+        }
+        end = trimEnd(rows, i, end);
+        const node = add("list", i, end, marker[3], { checkbox: /^\[([^\]])\]\s+/.exec(marker[3])?.[1] ?? null });
+        const children = rows.slice(i + 1, end + 1).map(row => ({ ...row, text: dropListIndent(row.text, width) }));
+        const childStart = nodes.length;
+        const firstBody = marker[3].replace(/^\[[^\]]\]\s+/, "");
+        const openRich = parseFenceOpen(firstBody) || isMathFenceLine(firstBody);
+        parse(openRich ? [{ text: firstBody, line: rows[i].line }, ...children] : children, node, true);
+        for (let index = childStart; index < nodes.length; index++) {
+          const child = nodes[index];
+          if (child.parent === node && child.type === "paragraph") node.ownText += `\n${child.ownText}`;
+        }
+        i = end + 1;
+        continue;
+      }
+
+      let end = i;
+      while (end + 1 < rows.length
+        && !blank(rows[end + 1])
+        && !headingOf(rows[end + 1].text)
+        && !listMarkerOf(rows[end + 1].text)
+        && !isQuoteLine(rows[end + 1].text)
+        && !parseFenceOpen(rows[end + 1].text)
+        && !isMathFenceLine(rows[end + 1].text)
+        && !isRemarkStart(rows[end + 1].text)
+        && !SETEXT_UNDERLINE.test(rows[end + 1].text)
+        && !(end + 2 < rows.length && !blank(rows[end + 2]) && isGfmTableStart(rows[end + 1].text, rows[end + 2].text))
+        && indentWidth(rows[end + 1].text) < 4) {
+        end++;
+      }
+      const ownEnd = end;
+      while (end + 1 < rows.length) {
+        let next = end + 1;
+        if (blank(rows[next])) next++;
+        if (next >= rows.length || blank(rows[next]) || (!parseFenceOpen(rows[next].text) && !isMathFenceLine(rows[next].text))) break;
+        end = richEnd(rows, next);
+      }
+      add("paragraph", i, end, rows.slice(i, ownEnd + 1).map(row => row.text).join("\n"), { ownEnd: rows[ownEnd].line });
+      i = end + 1;
+    }
+  };
+
+  parse(source.map((text, line) => ({ text, line })), null, false);
+  for (const node of nodes) {
+    while (node.end > node.start && (!source[node.end].trim() || (hidden !== null && hidden[node.end] === true))) node.end--;
+  }
+  return nodes;
+}
+
+function checkState(checkbox) {
+  return checkbox === null
+    ? "backlog"
+    : /x/i.test(checkbox)
+      ? "done"
+      : checkbox === "-"
+        ? "canceled"
+        : checkbox === "/"
+          ? "in-progress"
+          : "todo";
+}
+
+const PRIORITY_EMOJI = [["\u{1f53a}", "urgent"], ["\u23eb", "high"], ["\u{1f53c}", "medium"], ["\u{1f53d}", "low"], ["\u23ec", "low"]];
+
+function emojiPriority(text) {
+  return PRIORITY_EMOJI.find(([emoji]) => text.includes(emoji))?.[1] || "";
+}
+
+const plainLine = text => text.replace(
+  /(`+)[^`]*?\1|<!--[\s\S]*?(?:-->|$)|\[\[[^\]]*\]\]|!?\[[^\]]*\]\([^)]*\)/g,
+  match => " ".repeat(match.length),
+);
+
+function todoRecords(path, body, offset, hashes) {
+  const lines = body.split(/\r?\n/);
+  const nodes = structuralBlocks(lines);
+  const records = [];
+  const provisional = [];
+  const duplicate = new Map();
+  const headingText = node => node.ownText
+    .replace(/<!--[\s\S]*?(?:-->|$)/g, " ")
+    .replace(/\s+\^[\w-]+\s*$/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  const nestedOf = new Map();
+  for (const other of nodes) {
+    if (!other.parent || (other.type !== "list" && other.type !== "blockquote")) continue;
+    const list = nestedOf.get(other.parent);
+    if (list) list.push(other);
+    else nestedOf.set(other.parent, [other]);
+  }
+
+  for (const node of nodes) {
+    if (node.type !== "list" || node.checkbox === null) continue;
+    const checkbox = node.checkbox;
+    const primary = lines[node.start];
+    const covered = new Uint8Array(node.end - node.start + 1);
+    for (const other of nestedOf.get(node) || []) {
+      for (let idx = Math.max(other.start, node.start); idx <= Math.min(other.end, node.end); idx++) covered[idx - node.start] = 1;
+    }
+    const sliceFlags = scanContainerProtection(lines.slice(node.start, node.end + 1));
+    let effectiveEnd = node.end;
+    let foundAnchor = "";
+    let foundAnchorLine = -1;
+    let foundMarkerId = null;
+    for (let idx = node.start; idx <= node.end; idx++) {
+      if (covered[idx - node.start] || sliceFlags[idx - node.start]?.protected) continue;
+      const lineText = lines[idx] || "";
+      const aHit = /(?:^|\s)\^([A-Za-z0-9-]+)\s*$/.exec(lineText);
+      if (aHit && !foundAnchor) {
+        foundAnchor = aHit[1];
+        foundAnchorLine = idx;
+      }
+      const idHit = /<!--\s*orbit-id:([0-9a-f-]{36})\s*-->/.exec(lineText);
+      if (idHit && !foundMarkerId) foundMarkerId = idHit[1];
+    }
+    if (!foundAnchor && !foundMarkerId) {
+      const nextStandalone = /^\s*\^([A-Za-z0-9-]+)\s*$/.exec(lines[node.end + 1] || "");
+      if (nextStandalone) {
+        foundAnchor = nextStandalone[1];
+        foundAnchorLine = node.end + 1;
+        effectiveEnd = node.end + 1;
+      }
+    }
+    const block = lines.slice(node.start, effectiveEnd + 1).join("\n");
+    const blockAnchorLine = foundAnchorLine >= 0 ? foundAnchorLine : (node.anchorLine ?? node.end);
+    const anchor = foundAnchor;
+    const markerId = foundMarkerId;
+    const explicit = anchor.startsWith("orbit-") && ID.test(anchor.slice(6))
+      ? anchor.slice(6)
+      : ID.test(markerId || "")
+        ? markerId
+        : null;
+    const clean = node.ownText
+      .replace(/^\[[^\]]\]\s+/, "")
+      .replace(/<!--\s*orbit-(?:status:[a-z-]+|id:[0-9a-f-]{36})\s*-->/g, "")
+      .replace(/\s+\^[\w-]+\s*$/, "");
+    const key = `${path}\0${anchor || clean.replace(/\s+/g, " ").trim()}`;
+    const nth = duplicate.get(key) || 0;
+    duplicate.set(key, nth + 1);
+    if (Buffer.byteLength(block, "utf8") > 65536) {
+      throw new Error("A checkbox block exceeds 64 KiB; split it before indexing.");
+    }
+    const inlineStatus = /<!--\s*orbit-status:([a-z-]+)\s*-->/.exec(primary)?.[1];
+    const checkStatus = checkState(checkbox);
+    const status = /x/i.test(checkbox) ? "done" : STATES.includes(inlineStatus) ? inlineStatus : checkStatus;
+    const title = clean.split("\n")[0].replace(/\s+\^[\w-]+\s*$/, "").replace(/\s+/g, " ").trim().slice(0, 300) || "Untitled";
+    const trail = [];
+    for (let parent = node.parent; parent; parent = parent.parent) {
+      if (parent.type === "heading") trail.unshift(parent);
+    }
+
+    const record = {
+      id: explicit || stableId(`${key}\0${nth}`),
+      kind: "task",
+      nativeKind: "todo",
+      parentId: "",
+      depth: 0,
+      values: {
+        title,
+        description: "",
+        status,
+        priority: emojiPriority(plainLine(primary)) || "none",
+        labels: [],
+        project: "",
+        cycle: "",
+        due: /\ud83d\udcc5\s*(\d{4}-\d\d-\d\d)/.exec(node.ownText)?.[1] || "",
+        note: path,
+        parentId: "",
+        blockedBy: [],
+        archived: false,
+        rank: offset + node.start,
+      },
+      source: {
+        path,
+        ...hashes,
+        line: offset + node.start,
+        primaryLine: offset + node.start,
+        anchorLine: offset + blockAnchorLine,
+        endLine: offset + effectiveEnd,
+        blockId: anchor,
+        text: block,
+        hash: digest(block),
+        checkbox,
+        checkStatus,
+        managed: false,
+        stable: Boolean(explicit),
+        structure: "list",
+        headings: trail.map(headingText).filter(Boolean),
+      },
+      heads: [hashes.documentHash],
+    };
+    node.record = record;
+    records.push(record);
+    if (!explicit) provisional.push({ record, key, nth });
+  }
+
+  const persistent = records.filter(record => record.source.stable).map(record => record.id);
+  const used = new Set(persistent);
+  if (used.size !== persistent.length) {
+    throw new Error("Duplicate task IDs or multiple primary anchors; keep both and resolve before editing.");
+  }
+  for (const entry of provisional) {
+    let { nth } = entry;
+    while (used.has(entry.record.id)) entry.record.id = stableId(`${entry.key}\0${++nth}`);
+    used.add(entry.record.id);
+  }
+
+  for (const node of nodes) {
+    if (!node.record) continue;
+    let parent = node.parent;
+    while (parent && !parent.record) parent = parent.parent;
+    node.record.parentId = node.record.values.parentId = parent?.record.id || "";
+    node.record.depth = parent ? parent.record.depth + 1 : 0;
+  }
+
+  return records;
+}
+
+function linkChildren(records) {
+  const TASK_KINDS = new Set(["task", "todo"]);
+  const byId = new Map(records.map(record => [record.id, record]));
+  for (const record of records) {
+    record.childIds = [];
+    record.progress = { done: 0, total: 0 };
+    record.relatedIds = [];
+  }
+  const relate = (record, id) => {
+    if (id !== record.id && !record.relatedIds.includes(id)) record.relatedIds.push(id);
+  };
+  for (const record of records) {
+    for (const id of Array.isArray(record.values.related) ? record.values.related : []) {
+      if (typeof id !== "string" || !id) continue;
+      relate(record, id);
+      const other = byId.get(id);
+      if (other && TASK_KINDS.has(other.nativeKind)) relate(other, record.id);
+    }
+  }
+  for (const record of records) {
+    const parent = byId.get(record.parentId || record.values.parentId || "");
+    if (!parent || parent === record) continue;
+    parent.childIds.push(record.id);
+    if (TASK_KINDS.has(record.nativeKind) && record.values.status !== "canceled" && !record.values.archived) {
+      parent.progress.total++;
+      if (record.values.status === "done") parent.progress.done++;
+    }
+  }
+  return records;
+}
+
+function scanMarkdown(path, raw, parseYaml = parseSimpleFrontmatterYaml, { taskRecords = null, isStore = null, skipKinds = [] } = {}) {
+  if (!safePath(path)) return [];
+  if (hasConflictMarkers(raw)) {
+    throw new Error("Conflict markers in source; no task edits or index overwrite allowed.");
+  }
+  const { properties, body, offset } = splitFrontmatter(raw, parseYaml);
+  if (/\.excalidraw\.md$/i.test(path) || Object.prototype.hasOwnProperty.call(properties, "excalidraw-plugin")) {
+    return [];
+  }
+  const hashes = {
+    documentHash: digest(raw),
+    editorHash: digest(String(raw).replace(/\r\n/g, "\n").replace(/^\uFEFF/, "")),
+  };
+  if (typeof taskRecords === "function") {
+    const custom = taskRecords(path, raw, properties, hashes);
+    if (Array.isArray(custom)) return linkChildren(custom);
+  }
+  if (skipKinds.includes(properties.orbit_kind)) return [];
+  if (typeof isStore === "function" && isStore(path)) return [];
+  return linkChildren(todoRecords(path, body, offset, hashes));
+}
+
+function patchBlock(raw, record, patch = {}) {
+  const eol = raw.includes("\r\n") ? "\r\n" : "\n";
+  const lines = raw.split(/\r?\n/);
+  const source = record.source;
+  if (digest(raw) !== source.documentHash) {
+    throw new Error("Source document changed. Refresh before editing; no other identical paragraph was selected.");
+  }
+  const actual = lines.slice(source.line, source.endLine + 1).join("\n");
+  if (actual !== source.text || digest(actual) !== source.hash) {
+    throw new Error("Source paragraph changed. Refresh and review before editing.");
+  }
+
+  const blockLines = actual.split("\n");
+  const primaryIndex = Math.max(0, Math.min(blockLines.length - 1, (source.primaryLine ?? source.line) - source.line));
+  const checkbox = /^((?:\s*>)*\s*(?:[-*+]|\d+[.)])\s+)\[[^\]]\]/;
+  const isCheckboxLine = checkbox.test(blockLines[primaryIndex]);
+
+  if (patch.title !== undefined || patch.status !== undefined) {
+    if (!isCheckboxLine) throw new Error("Source paragraph changed. Refresh and review before editing.");
+  }
+
+  if (isCheckboxLine) {
+    let block = blockLines[primaryIndex];
+    if (patch.title !== undefined && (typeof patch.title !== "string" || !patch.title.trim() || /[\r\n]/.test(patch.title))) {
+      throw new Error("Task titles must be one nonempty line.");
+    }
+    if (patch.title !== undefined && patch.title.trim() !== String(record.values?.title ?? "").trim()) {
+      const marker = /^((?:\s*>)*\s*(?:[-*+]|\d+[.)])\s+\[[^\]]\]\s+)/.exec(block)?.[1] || "";
+      const anchor = /\s+\^[\w-]+\s*$/.exec(block)?.[0] || "";
+      const annotations = [...block.matchAll(/\s*<!--[\s\S]*?-->/g)];
+      const visibleRaw = block
+        .slice(marker.length, block.length - anchor.length)
+        .replace(/\s*<!--[\s\S]*?-->/g, "")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (visibleRaw.length > 300) {
+        throw new Error("This checkbox is longer than its title shows. Edit it in its note.");
+      }
+      const preserved = annotations.map(m => m[0]).join("");
+      block = `${marker}${patch.title.trim()}${preserved}${anchor}`;
+    }
+    if (patch.status !== undefined) {
+      if (!STATES.includes(patch.status)) throw new Error("Unknown task status.");
+      block = block.replace(checkbox, `$1[${patch.status === "done" ? "x" : " "}]`).replace(/\s*<!--\s*orbit-status:[a-z-]+\s*-->/g, "");
+      if (!["todo", "done"].includes(patch.status)) {
+        const anchor = /\s+\^[\w-]+\s*$/.exec(block)?.[0] || "";
+        block = `${anchor ? block.slice(0, -anchor.length) : block} <!-- orbit-status:${patch.status} -->${anchor}`;
+      }
+    }
+    blockLines[primaryIndex] = block;
+  }
+
+  const preferredAnchor = source.anchorLine !== undefined
+    ? source.anchorLine - source.line
+    : isCheckboxLine ? primaryIndex : blockLines.length - 1;
+  const safeIdx = safeBlockAnchorIndex(blockLines, preferredAnchor);
+  const hasOwnIdAnchor = actual.includes(`^orbit-${record.id}`) || actual.includes(`orbit-id:${record.id}`);
+
+  if (safeIdx >= 0) {
+    let anchored = blockLines[safeIdx];
+    const existingAnchor = /(?:^|\s)\^([\w-]+)\s*$/.exec(anchored);
+    if (!existingAnchor && !hasOwnIdAnchor) {
+      anchored = `${anchored.trimEnd()} ^orbit-${record.id}`;
+    } else if (existingAnchor && existingAnchor[1] !== `orbit-${record.id}` && !hasOwnIdAnchor) {
+      const head = anchored.slice(0, existingAnchor.index).trimEnd();
+      const leadIndent = /^(\s*)/.exec(anchored)?.[1] || "";
+      anchored = head
+        ? `${head} <!-- orbit-id:${record.id} -->${existingAnchor[0]}`
+        : `${leadIndent}<!-- orbit-id:${record.id} --> ${existingAnchor[0].trimStart()}`;
+    }
+    blockLines[safeIdx] = anchored;
+  } else {
+    const trailing = blockLines.at(-1) || "";
+    const existingStandalone = /^\s*\^([\w-]+)\s*$/.exec(trailing);
+    if (!existingStandalone && !hasOwnIdAnchor) {
+      const listLead = (source.structure === "list" || isCheckboxLine)
+        ? /^(?=((?:\s{0,3}> ?)*))\1(\s*(?:[-*+]|\d+[.)])\s+)/.exec(blockLines[0] || "")
+        : null;
+      const prefix = listLead
+        ? `${listLead[1]}${" ".repeat(listLead[2].replace(/\t/g, "    ").length)}`
+        : "";
+      blockLines.push(`${prefix}^orbit-${record.id}`);
+    }
+  }
+
+  lines.splice(source.line, source.endLine - source.line + 1, ...blockLines);
+  return lines.join(eol);
+}
+
+module.exports = {
+  DEFAULT_SCOPE,
+  STATES,
+  digest,
+  stableId,
+  safePath,
+  archivedPath,
+  hiddenPath,
+  protectedPath,
+  assertPhysicalPath,
+  forgetPhysicalPaths,
+  within,
+  inScope,
+  validateScope,
+  splitFrontmatter,
+  bodyEquivalent,
+  splitTableCells,
+  isGfmTableStart,
+  calloutHeaderOf,
+  structuralBlocks,
+  scanContainerProtection,
+  hasConflictMarkers,
+  scanMarkdown,
+  patchBlock,
+  linkChildren,
+  emojiPriority,
+  checkState,
+};
+
+},
+"orbit-core/markdown/frontmatter.js": (module, exports) => {
+"use strict";
+
+const MAX_FRONTMATTER_LINE = 4096;
+
+function parseYamlKeyLine(line) {
+  const text = String(line ?? "");
+  if (!text || text.length > MAX_FRONTMATTER_LINE) return null;
+  if (/^\s*(?:#|$)/.test(text) || /^\s+-\s/.test(text)) return null;
+  const colon = text.indexOf(":");
+  if (colon <= 0) return null;
+  const rawKey = text.slice(0, colon);
+  if (/^\s/.test(rawKey)) return null;
+  const key = rawKey.trim().replace(/^["']|["']$/g, "");
+  if (!key) return null;
+  const rest = text.slice(colon + 1).trim();
+  return { key, rest };
+}
+
+function parseSimpleFrontmatterYaml(yamlText) {
+  const result = {};
+  const lines = String(yamlText ?? "").split(/\r?\n/);
+  let currentListKey = null;
+  for (const line of lines) {
+    if (line.length > MAX_FRONTMATTER_LINE) {
+      currentListKey = null;
+      continue;
+    }
+    const item = /^\s+-\s*(.*)$/.exec(line) || /^-(?:\s+(.*))?$/.exec(line);
+    if (item && currentListKey) {
+      const val = (item[1] || "").trim().replace(/^["']|["']$/g, "");
+      if (!Array.isArray(result[currentListKey])) result[currentListKey] = [];
+      result[currentListKey].push(val);
+      continue;
+    }
+    const kv = parseYamlKeyLine(line);
+    if (!kv) {
+      if (!/^\s*(?:#|$)/.test(line)) currentListKey = null;
+      continue;
+    }
+    const { key, rest } = kv;
+    if (rest === "" || rest === "[]") {
+      result[key] = [];
+      currentListKey = rest === "" ? key : null;
+      continue;
+    }
+    currentListKey = null;
+    if (rest === "true") result[key] = true;
+    else if (rest === "false") result[key] = false;
+    else if (rest === "null" || rest === "~") result[key] = null;
+    else if (/^-?\d+(?:\.\d+)?$/.test(rest)) result[key] = Number(rest);
+    else if (rest.startsWith("[") && rest.endsWith("]")) {
+      result[key] = rest
+        .slice(1, -1)
+        .split(",")
+        .map(part => part.trim().replace(/^["']|["']$/g, ""))
+        .filter(Boolean);
+    } else {
+      result[key] = rest.replace(/^["']|["']$/g, "");
+    }
+  }
+  return result;
+}
+
+function splitFrontmatter(raw, parseYaml = parseSimpleFrontmatterYaml) {
+  const source = String(raw ?? "");
+  const match = /^(?:\uFEFF)?---\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(source);
+  if (!match) {
+    const emptyMatch = /^(?:\uFEFF)?---\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(source);
+    if (!emptyMatch) {
+      return { properties: {}, frontmatter: "", hasFrontmatter: false, body: source, prefix: "", offset: 0 };
+    }
+    const body = source.slice(emptyMatch[0].length);
+    return {
+      properties: {},
+      frontmatter: "",
+      hasFrontmatter: true,
+      body,
+      prefix: emptyMatch[0],
+      offset: emptyMatch[0].split(/\r?\n/).length - 1,
+    };
+  }
+  const properties = typeof parseYaml === "function" ? parseYaml(match[1]) || {} : {};
+  if (!properties || Array.isArray(properties) || typeof properties !== "object") {
+    throw new Error("Frontmatter must be an object.");
+  }
+  const body = source.slice(match[0].length);
+  return {
+    properties,
+    frontmatter: match[1],
+    hasFrontmatter: true,
+    body,
+    prefix: match[0],
+    offset: match[0].split(/\r?\n/).length - 1,
+  };
+}
+
+function bodyEquivalent(a, b, parseYaml = null) {
+  const extract = text => {
+    const { body } = splitFrontmatter(text, parseYaml);
+    return body.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\n+$/, "");
+  };
+  return extract(a) === extract(b);
+}
+
+module.exports = {
+  MAX_FRONTMATTER_LINE,
+  parseYamlKeyLine,
+  parseSimpleFrontmatterYaml,
+  splitFrontmatter,
+  bodyEquivalent,
+};
+
+},
+"orbit-core/markdown/fences.js": (module, exports) => {
+"use strict";
+
+function parseFenceOpen(line) {
+  const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(String(line || ""));
+  if (!m) return null;
+  const char = m[1][0];
+  const info = m[2] || "";
+  if (char === "`" && info.includes("`")) return null;
+  return { char, length: m[1].length, info };
+}
+
+function isFenceClose(line, open) {
+  if (!open) return false;
+  const m = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(String(line || ""));
+  return Boolean(m && m[1][0] === open.char && m[1].length >= open.length);
+}
+
+function isMathFenceLine(line) {
+  return /^ {0,3}\$\$/.test(String(line || ""));
+}
+
+const UNESCAPED_MATH_DELIMITER = /(?:^|[^\\])\$\$/;
+const OBSIDIAN_COMMENT_SCAN_MAX_CHARS = 4096;
+
+function closesMathBlock(line) {
+  return UNESCAPED_MATH_DELIMITER.test(String(line ?? ""));
+}
+
+function opensMathBlock(line) {
+  const text = String(line ?? "");
+  const opener = /^ {0,3}\$\$/.exec(text);
+  return Boolean(opener) && !closesMathBlock(text.slice(opener[0].length));
+}
+
+function codeSpanEnd(text, start) {
+  let open = start;
+  while (open < text.length && text[open] === "`") open++;
+  const run = open - start;
+  for (let at = text.indexOf("`", open); at >= 0; at = text.indexOf("`", at)) {
+    let close = at;
+    while (close < text.length && text[close] === "`") close++;
+    if (close - at === run) return close;
+    at = close;
+  }
+  return open;
+}
+
+function obsidianCommentMarks(line) {
+  const text = String(line ?? "");
+  const first = text.indexOf("%%");
+  if (first < 0) return 0;
+  const skipsCode = text.includes("`") && text.length <= OBSIDIAN_COMMENT_SCAN_MAX_CHARS;
+  let count = 0;
+  for (let at = skipsCode ? 0 : first; at < text.length;) {
+    if (skipsCode && text[at] === "`") { at = codeSpanEnd(text, at); continue; }
+    if (text[at] === "%" && text[at + 1] === "%") { count++; at += 2; continue; }
+    at++;
+  }
+  return count;
+}
+
+function startsObsidianComment(line) {
+  return /^\s*%%/.test(String(line ?? ""));
+}
+
+function scanLineProtection(lines) {
+  const flags = Array.from({ length: lines.length }, () => ({
+    protected: false,
+    inFence: false,
+    inMath: false,
+    inComment: false,
+    isFenceEdge: false,
+  }));
+
+  let fence = null;
+  let inMath = false;
+  let inComment = false;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = String(lines[i] ?? "");
+    const f = flags[i];
+
+    if (fence) {
+      f.protected = true;
+      f.inFence = true;
+      if (isFenceClose(line, fence)) {
+        f.isFenceEdge = true;
+        fence = null;
+      }
+      continue;
+    }
+
+    if (inMath) {
+      f.protected = true;
+      f.inMath = true;
+      if (closesMathBlock(line)) {
+        f.isFenceEdge = true;
+        inMath = false;
+      }
+      continue;
+    }
+
+    if (inComment) {
+      f.protected = true;
+      f.inComment = true;
+      if (line.includes("-->")) inComment = false;
+      continue;
+    }
+
+    const opened = parseFenceOpen(line);
+    if (opened) {
+      f.protected = true;
+      f.inFence = true;
+      f.isFenceEdge = true;
+      fence = opened;
+      continue;
+    }
+
+    if (isMathFenceLine(line)) {
+      f.protected = true;
+      f.inMath = true;
+      f.isFenceEdge = true;
+      if (opensMathBlock(line)) inMath = true;
+      continue;
+    }
+
+    if (/^\s*<!--/.test(line)) {
+      f.protected = true;
+      f.inComment = true;
+      if (!line.includes("-->")) inComment = true;
+    }
+  }
+
+  return flags;
+}
+
+const QUOTE_PREFIX = /^(?:[ \t]{0,3}>[ \t]?)*/;
+const FENCE_MARKER = /^([ \t]*)(`{3,}|~{3,})(.*)$/;
+
+function unquoteFenceLine(line) {
+  const prefix = QUOTE_PREFIX.exec(String(line || ""))[0];
+  return { depth: (prefix.match(/>/g) || []).length, rest: String(line || "").slice(prefix.length) };
+}
+
+function fenceOpener(line) {
+  const { depth, rest } = unquoteFenceLine(line), match = FENCE_MARKER.exec(rest);
+  if (!match || (match[2][0] === "`" && match[3].includes("`"))) return null;
+  return { depth, indent: match[1].length, marker: match[2], info: match[3].trim() };
+}
+
+function fenceCloses(open, line) {
+  const { depth, rest } = unquoteFenceLine(line), match = FENCE_MARKER.exec(rest);
+  return depth === open.depth && Boolean(match) && match[2][0] === open.marker[0] && match[2].length >= open.marker.length && !match[3].trim();
+}
+
+const fenceLeft = (open, line) => unquoteFenceLine(line).depth < open.depth;
+
+function fencedBlocks(text) {
+  const lines = String(text ?? "").replace(/^\uFEFF/, "").split(/\r?\n/), blocks = [];
+  for (let index = 0; index < lines.length; index++) {
+    const open = fenceOpener(lines[index]);
+    if (!open) continue;
+    const body = [];
+    let end = index + 1;
+    for (; end < lines.length; end++) {
+      if (fenceLeft(open, lines[end])) { end--; break; }
+      if (fenceCloses(open, lines[end])) break;
+      const rest = unquoteFenceLine(lines[end]).rest, indent = /^[ \t]*/.exec(rest)[0].length;
+      body.push(rest.slice(Math.min(indent, open.indent)));
+    }
+    end = Math.min(end, lines.length - 1);
+    blocks.push({ line: index, end, info: open.info, body: body.join("\n") });
+    index = end;
+  }
+  return blocks;
+}
+
+module.exports = {
+  OBSIDIAN_COMMENT_SCAN_MAX_CHARS,
+  parseFenceOpen,
+  isFenceClose,
+  isMathFenceLine,
+  opensMathBlock,
+  closesMathBlock,
+  obsidianCommentMarks,
+  startsObsidianComment,
+  scanLineProtection,
+  fenceOpener,
+  fenceCloses,
+  fenceLeft,
+  fencedBlocks,
+};
+
+},
+"orbit-core/storage/vault-paths.js": (module, exports) => {
+"use strict";
+
+const PHYSICAL_TTL = 2000;
+const PHYSICAL_BACKSTOP = 600000;
+const PHYSICAL_MAX = 20000;
+const PATH_CHECKS_REGISTRY_KEY = Symbol.for("orbit.vaultPaths.v1");
+const BASE_REALPATHS_MAX = 256;
+const DIR_REALPATHS_MAX = 4096;
+
+function isPathCheckRegistry(value) {
+  return Boolean(value) && typeof value === "object"
+    && [value.checks, value.bases, value.dirs].every(map => map && typeof map.get === "function" && typeof map.delete === "function")
+    && Boolean(value.forgotten) && typeof value.forgotten.has === "function" && typeof value.forgotten.add === "function";
+}
+
+function pathCheckRegistry() {
+  const existing = globalThis[PATH_CHECKS_REGISTRY_KEY];
+  if (isPathCheckRegistry(existing)) return existing;
+  const registry = { checks: new Map(), bases: new Map(), dirs: new Map(), forgotten: new Set() };
+  try {
+    Object.defineProperty(globalThis, PATH_CHECKS_REGISTRY_KEY, { value: registry, configurable: true, enumerable: false, writable: false });
+  } catch {
+    globalThis[PATH_CHECKS_REGISTRY_KEY] = registry;
+  }
+  return registry;
+}
+
+function normalizePath(value) {
+  return String(value ?? "").replace(/\\/g, "/");
+}
+
+function within(target, folder) {
+  if (typeof target !== "string" || typeof folder !== "string") return false;
+  if (folder === "") return true;
+  return target === folder || target.startsWith(`${folder}/`);
+}
+
+const ARCHIVE_FOLDER_SEGMENT = /^(?:archive|archives|archived|\u5f52\u6863)$/i;
+const EXCLUDED_FOLDER_SEGMENT = /^(?:private|archive|archives|archived|\u79c1\u6709|\u79c1\u4eba|\u5f52\u6863)$/i;
+
+function archivedPath(path, app = null) {
+  if (typeof path !== "string" || !path) return false;
+  if (path.split("/").some(part => ARCHIVE_FOLDER_SEGMENT.test(part))) return true;
+  try { return app?.metadataCache?.isUserIgnored?.(path) === true; } catch { return false; }
+}
+
+function excludedFolderPath(path) {
+  return typeof path === "string" && path.split("/").some(part => EXCLUDED_FOLDER_SEGMENT.test(part));
+}
+
+function hiddenPath(path) {
+  return typeof path === "string" && path.split("/").some(part => part.startsWith("."));
+}
+
+function protectedPath(path, { extraProtectedPrefixes = [] } = {}) {
+  if (typeof path !== "string" || hiddenPath(path)) return true;
+  if (path.split("/").some(part => EXCLUDED_FOLDER_SEGMENT.test(part))) return true;
+  return extraProtectedPrefixes.some(prefix => within(path, prefix));
+}
+
+function safePath(path, extension = "md", { excluded } = {}) {
+  return typeof path === "string" && path.length > 0 && path.length <= 1024 && path === path.trim()
+    && (!extension || path.toLowerCase().endsWith(`.${extension}`))
+    && !/[\\:*?"<>|\u0000-\u001f\u007f#]/.test(path)
+    && path.split("/").every(part => part && part === part.trim() && !part.startsWith(".") && !part.endsWith(".")
+      && (excluded !== undefined || !EXCLUDED_FOLDER_SEGMENT.test(part)))
+    && !(typeof excluded === "function" && excluded(path));
+}
+
+function vaultRelative(path) {
+  return normalizePath(path).replace(/^\/+|\/+$/g, "");
+}
+
+function namedRelatives(paths) {
+  const list = typeof paths === "string" ? [paths] : Array.isArray(paths) ? paths : [];
+  const relatives = list.map(path => (typeof path === "string" ? vaultRelative(path) : ""));
+  return relatives.length && relatives.every(Boolean) ? relatives : null;
+}
+
+function forgetPhysicalPaths(paths) {
+  const registry = pathCheckRegistry();
+  const relatives = namedRelatives(paths);
+  if (relatives) {
+    for (const relative of relatives) registry.forgotten.add(relative);
+    return;
+  }
+  registry.forgotten.clear();
+  registry.checks.clear();
+  registry.bases.clear();
+  registry.dirs.clear();
+}
+
+function coveredByForgotten(forgotten, relative) {
+  if (forgotten.has(relative)) return true;
+  for (let slash = relative.indexOf("/"); slash >= 0; slash = relative.indexOf("/", slash + 1)) {
+    if (forgotten.has(relative.slice(0, slash))) return true;
+  }
+  return false;
+}
+
+function applyForgotten(registry) {
+  const { forgotten } = registry;
+  if (!forgotten.size) return;
+  for (const [key, entry] of registry.checks) {
+    if (coveredByForgotten(forgotten, entry.relative)) registry.checks.delete(key);
+  }
+  for (const [key, entry] of registry.dirs) {
+    if (coveredByForgotten(forgotten, entry.relDir)) registry.dirs.delete(key);
+  }
+  forgotten.clear();
+}
+
+function resolveBaseRealpath(fs, base, now) {
+  const { bases } = pathCheckRegistry();
+  const cached = bases.get(base);
+  if (cached && now - cached.at < PHYSICAL_TTL) return cached.root;
+  if (!fs.existsSync(base)) return null;
+  const root = fs.realpathSync(base);
+  if (bases.size >= BASE_REALPATHS_MAX) bases.clear();
+  bases.set(base, { at: now, root });
+  return root;
+}
+
+function resolveDirEntry(fs, paths, base, root, relDir, now) {
+  const { dirs } = pathCheckRegistry();
+  const key = `${base}\0${relDir}`;
+  const cached = dirs.get(key);
+  if (cached && now - cached.at < PHYSICAL_TTL) return cached;
+  const dirTarget = fs.realpathSync(paths.join(base, relDir));
+  const resolved = paths.relative(root, dirTarget);
+  const visible = resolved.split(paths.sep).join("/");
+  const outside = resolved === ".." || resolved.startsWith(`..${paths.sep}`) || paths.isAbsolute(resolved)
+    || Boolean(resolved && !safePath(`${visible}/probe.md`));
+  const entry = { at: now, visible, outside, relDir: vaultRelative(relDir) };
+  if (dirs.size >= DIR_REALPATHS_MAX) dirs.clear();
+  dirs.set(key, entry);
+  return entry;
+}
+
+function checkPhysicalPath(base, relative, allowHiddenRoots = []) {
+  let fs;
+  let paths;
+  try {
+    fs = require("node:fs");
+    paths = require("node:path");
+  } catch {
+    return;
+  }
+  if (!base) return;
+  const now = Date.now();
+  const root = resolveBaseRealpath(fs, base, now);
+  if (!root) return;
+  let candidate = paths.join(base, relative);
+  if (!allowHiddenRoots.length && typeof relative === "string" && relative && !relative.includes("\\")) {
+    try {
+      const stat = fs.lstatSync(candidate);
+      if (!stat.isSymbolicLink()) {
+        const slash = relative.lastIndexOf("/");
+        if (slash < 0) {
+          if (!safePath(`${relative}/probe.md`)) {
+            throw Object.assign(new Error("Source resolves outside the vault or into a protected path."), { physical: true });
+          }
+          return;
+        }
+        const relDir = relative.slice(0, slash);
+        const leaf = relative.slice(slash + 1);
+        const dirEntry = resolveDirEntry(fs, paths, base, root, relDir, now);
+        const fullVisible = dirEntry.visible ? `${dirEntry.visible}/${leaf}` : leaf;
+        if (dirEntry.outside || !safePath(`${fullVisible}/probe.md`)) {
+          throw Object.assign(new Error("Source resolves outside the vault or into a protected path."), { physical: true });
+        }
+        return;
+      }
+    } catch (error) {
+      if (error?.physical === true) throw error;
+      if (error.code !== "ENOENT") throw error;
+    }
+  }
+  while (true) {
+    try {
+      fs.lstatSync(candidate);
+      break;
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+      const parent = paths.dirname(candidate);
+      if (parent === candidate) break;
+      candidate = parent;
+    }
+  }
+  const target = fs.realpathSync(candidate);
+  const resolved = paths.relative(root, target);
+  let visible = resolved.split(paths.sep).join("/");
+  for (const prefix of allowHiddenRoots) {
+    if (within(visible, prefix)) {
+      visible = `Hidden${visible.slice(prefix.length)}`;
+      break;
+    }
+  }
+  if (resolved === ".." || resolved.startsWith(`..${paths.sep}`) || paths.isAbsolute(resolved)
+    || (resolved && !safePath(`${visible}/probe.md`))) {
+    throw Object.assign(new Error("Source resolves outside the vault or into a protected path."), { physical: true });
+  }
+}
+
+function assertPhysicalPath(base, relative, { allowHiddenRoots = [] } = {}) {
+  const registry = pathCheckRegistry();
+  applyForgotten(registry);
+  const { checks } = registry;
+  const key = `${base}\0${relative}\0${allowHiddenRoots.join("\0")}`;
+  const now = Date.now();
+  const cached = checks.get(key);
+  if (cached && now - cached.at < (hiddenPath(relative) ? PHYSICAL_TTL : PHYSICAL_BACKSTOP)) {
+    if (cached.outside) throw new Error("Source resolves outside the vault or into a protected path.");
+    return;
+  }
+  let outside = false;
+  try {
+    checkPhysicalPath(base, relative, allowHiddenRoots);
+  } catch (error) {
+    if (error?.physical !== true) throw error;
+    outside = true;
+  }
+  if (checks.size >= PHYSICAL_MAX) checks.clear();
+  checks.set(key, { at: now, outside, relative: vaultRelative(relative) });
+  if (outside) throw new Error("Source resolves outside the vault or into a protected path.");
+}
+
+function safeNotePath(path, excludedPattern = EXCLUDED_FOLDER_SEGMENT) {
+  return safePath(path, "md") && path.length > 3
+    && path.split("/").every(part => !excludedPattern.test(part));
+}
+
+function parentFolders(path) {
+  const parts = String(path || "").split("/").slice(0, -1);
+  const out = [];
+  for (let i = 0; i < parts.length; i++) {
+    out.push(parts.slice(0, i + 1).join("/"));
+  }
+  return out;
+}
+
+module.exports = {
+  ARCHIVE_FOLDER_SEGMENT,
+  EXCLUDED_FOLDER_SEGMENT,
+  PATH_CHECKS_REGISTRY_KEY,
+  BASE_REALPATHS_MAX,
+  DIR_REALPATHS_MAX,
+  normalizePath,
+  within,
+  archivedPath,
+  excludedFolderPath,
+  hiddenPath,
+  protectedPath,
+  safePath,
+  safeNotePath,
+  forgetPhysicalPaths,
+  assertPhysicalPath,
+  parentFolders,
 };
 
 },
@@ -12932,2143 +15089,6 @@ function blockExcerpt(text) {
 }
 
 module.exports = { editExcerpt, lineExcerpt, blockExcerpt, markChanges };
-
-},
-"orbit-collab-core/notifications.js": (module, exports) => {
-"use strict";
-
-module.exports = __orbitUse("orbit-core/collab/notifications.js");
-
-},
-"orbit-core/collab/notifications.js": (module, exports) => {
-"use strict";
-
-const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
-const { digest } = __orbitUse("orbit-core/markdown/markdown.js");
-const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
-const HASH = /^[a-f0-9]{64}$/, SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/, REASON = /^[a-z][a-z0-9-]{0,63}$/;
-const LIMIT = 20000, INBOX = 500, MINUTE = 60000, DAY = 86400000, RETENTION = 30 * DAY, FOLD_MAX = 240, PAGE_GRACE = 2 * MINUTE;
-const CAP = 15000, RECENT = 300;
-const ITEM_CHARS = 40, EXCERPT_CHARS = 120;
-const KINDS = Object.freeze(["mention", "comment", "edit", "decision", "review", "agent", "task"]), LEGACY_KINDS = KINDS.slice(0, 6);
-const STATUSES = ["baseline", "pending", "submitted", "folded", "snoozed", "failed"];
-const ROW_KINDS = ["mention", "comment", "edit", "decision", "assignment", "summary", "notice", "agent", "release", "task", "message"];
-const FEED = 2;
-const CATEGORIES = ["assignment", "mention-candidate", "decision-request-candidate", "deadline", "document-review", "vote", "draft", "expired", "comment-mention", "page-review",
-  "page-rereview", "page-revise", "decision-tie", "decision-unanswered", "decision-edited", "decision-ended", "sync-conflict", "release-update", "decision-close"];
-const REMINDER_KINDS = ["task", "decision", "document", "page", "sync", "release"];
-const DECISION_REASONS = new Set(["expired", "decision-tie", "decision-unanswered", "decision-edited"]);
-const TASK_REMINDERS = new Set(["assignment", "deadline"]);
-const QUIET = new Set(["mention-candidate", "decision-request-candidate", "comment-mention"]);
-const ACTIVITY_KIND = { mention: "mention", assignment: "mention", comment: "comment", edit: "edit", summary: "edit", decision: "decision", agent: "agent", release: "release", task: "task", message: "agent" };
-const REMINDER_KIND = { "mention-candidate": "mention", "decision-request-candidate": "mention", "comment-mention": "comment", "page-review": "review", "decision-ended": "decision" };
-const ACCEPTANCE = "Waiting for your acceptance";
-const REASONS = [
-  ["bulk-change", ["{name} changed {count} pages, including {item}", "{name} changed {count} pages, including yours"]],
-  ["edited-your-page", ["{name} edited your page {item}", "{name} edited your page"]],
-  ["edited-your-text", ["{name} edited your text in {item}", "{name} edited your text"]],
-  ["replied-in-thread", ["{name} replied in a thread you joined on {item}", "{name} replied in a thread you joined"], "thread-reply"],
-  ["commented-your-decision", ["{name} commented on your decision {item}", "{name} commented on your decision"], "comment-your-decision"],
-  ["commented-your-task", ["{name} commented on your task {item}", "{name} commented on your task"], "comment-your-task"],
-  ["commented-your-document", ["{name} commented on your page {item}", "{name} commented on your page"], "comment-your-page"],
-  ["commented-your-text", ["{name} commented on your text in {item}", "{name} commented on your text"], "comment-your-text"],
-  ["replied-to-you", ["{name} replied to your comment on {item}", "{name} replied to your comment"], "reply"],
-  ["assigned-page", ["{name} assigned the page {item} to you", "{name} assigned this page to you"]],
-  ["assigned-task", ["{name} assigned you the task {item}", "{name} assigned you this task"]],
-  ["mention-all", ["{name} mentioned everyone in {item}", "{name} mentioned everyone"]],
-  ["comment-mention-all", ["{name} mentioned everyone in a comment on {item}", "{name} mentioned everyone in a comment"]],
-  ["mention", ["{name} mentioned you in {item}", "{name} mentioned you"]],
-  ["comment-mention", ["{name} mentioned you in a comment on {item}", "{name} mentioned you in a comment"]],
-  ["decision-request", ["{name} asked for your decision in {item}", "{name} asked for your decision"]],
-  ["decision-edited", ["{name} edited the decision {item}: please review it and vote again", "{name} edited this decision: please review it and vote again"]],
-  ["decision-result", ["Decision {item} closed: {outcome}", "Decision closed: {outcome}"]],
-  ["agent-finished", ["Your agent asks you to review {item}", "Your agent finished a task: please review"]],
-  ["release-published", ["{name} released {item}", "{name} released {title}"]],
-  ["completed-your-task", ["{name} completed your task {item}", "{name} completed your task"]],
-  ["notice-you", ["{name} left you a message: {item}", "{name} left you a message"]],
-  ["notice-everyone", ["{name} posted a notice for everyone: {item}", "{name} posted a notice for everyone"]],
-];
-const TEMPLATES = Object.fromEntries(REASONS.flatMap(([code, pair, alias]) => [[code, pair], ...(alias ? [[alias, pair]] : [])]));
-const UPDATED = ["{name} updated {item}", "{name} updated something that concerns you"], CLOSED = ["Decision {item} closed", "Decision closed"];
-const RANK = Object.fromEntries(REASONS.flatMap(([code, , alias], order) => [[code, order], ...(alias ? [[alias, order]] : [])]));
-const REVIEW = [["{name} asked you to review {item}", "{name} asked you to review this page"], ["{item} waits for your review", "An agent page waits for your review"]];
-const REMINDERS = {
-  "page-review": REVIEW, "document-review": REVIEW,
-  "page-rereview": [["{name} revised {item}: please review it again", "{name} revised this page: please review it again"], ["{item} was revised: please review it again", "Revised page waits for your re-review"]],
-  "page-revise": [["{name} requested changes to {item}", "{name} requested changes to your page"], ["Changes were requested to {item}", "Changes were requested on your page"]],
-  assignment: [["{name} assigned you the task {item}", "{name} assigned you this task"], ["Your task {item}", "Your task"]],
-  deadline: [null, ["Task {item} is due soon", "This task is due soon"]], overdue: [null, ["Task {item} is overdue", "This task is overdue"]],
-  "mention-candidate": [null, ["You were mentioned in {item}", "You were mentioned on a page"]],
-  "decision-request-candidate": [null, ["Your decision is requested in {item}", "Your decision is requested on a page"]],
-  vote: [null, ["Decision {item} awaits your vote", "This decision awaits your vote"]],
-  draft: [null, ["Your draft decision {item} has not started voting", "Your draft decision has not started voting"]],
-  "comment-mention": [["{name} mentioned you in a comment on {item}", "{name} mentioned you in a comment"], ["You were mentioned in a comment on {item}", "You were mentioned in a comment"]],
-  "sync-conflict": [["Sync conflict in {item} with {name}", "Sync conflict with {name}"], ["Sync conflict in {item}", "Sync conflict on a page"]],
-  "release-update": [["{name} released an update: {item}", "{name} released an update"], ["Update to {item}", "Update Orbit"]],
-  "decision-edited": [["{name} edited the decision {item}: please review it and vote again", "{name} edited this decision: please review it and vote again"], null],
-  "decision-ended": [null, ["Voting on {item} has ended: open it to see the result", "This vote has ended: open it to see the result"]],
-  "decision-close": [null, ["Everyone voted on {item}: end the vote to record the result", "Everyone voted: end the vote to record the result"]],
-  acceptance: [null, ["Task {item} waits for your acceptance", "This task waits for your acceptance"]],
-};
-const rank = reason => (Object.hasOwn(RANK, reason) ? RANK[reason] : -1);
-const HEADLINE = ["kind", "reason", "line", "endLine", "lineKey", "blockKey", "base", "eventId", "commentId", "topicKind", "topicId", "decisionId", "request", "head"];
-const NOTICES = {
-  "history-rewritten": "Git history changed; activity between {from} and {to} may be incomplete",
-  "feed-unavailable": "Git activity failed three times in a row. Reminders still arrive; the status above shows the reason.",
-  "file-too-large": "A changed file is over 1 MiB, so its activity was not analyzed.",
-  "event-unreadable": "A collaboration event file could not be read, so its activity was not analyzed.",
-  "git-failed": "Git could not read a changed file, so its activity was not analyzed.",
-};
-const clone = value => JSON.parse(JSON.stringify(value));
-const object = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
-const stamp = value => Number.isSafeInteger(value) && value >= 0;
-const text = max => value => typeof value === "string" && value.length <= max;
-const strings = max => value => Array.isArray(value) && value.length <= 20 && value.every(text(max));
-const minutes = min => value => Number.isSafeInteger(value) && value >= min && value <= FOLD_MAX;
-const receipt = (status, at, until = 0) => Object.freeze({ status, at, until });
-const emptyActor = () => ({ receipts: {}, folds: {}, cursor: null, inbox: [], rebaseline: true, feed: FEED, recent: [] });
-const PRUNE_INTERVAL_MS = 10 * MINUTE;
-const BANNER_FACTS_TIMEOUT_MS = 10000;
-const PREFERENCE_KEYS = Object.freeze(["enabled", "previews", "foldMinutes", "threadFoldMinutes", "kinds"]);
-const BUCKET_PARTS = Object.freeze(["receipts", "folds", "cursor", "inbox", "rebaseline", "feed", "recent"]);
-const STATE_KEYS = Object.freeze(["actors", "enabled", "foldMinutes", "kinds", "previews", "schema", "threadFoldMinutes"]);
-const BUCKET_KEYS = Object.freeze(["cursor", "feed", "folds", "inbox", "rebaseline", "receipts", "recent"]);
-const RECEIPT_KEYS = Object.freeze(["at", "status", "until"]);
-const NO_ROWS = Object.freeze([]);
-const exactKeys = (value, keys) => { const own = Object.keys(value); return own.length === keys.length && keys.every(key => Object.hasOwn(value, key)); };
-const validReceipt = (id, entry) => HASH.test(id) && object(entry) && exactKeys(entry, RECEIPT_KEYS) && STATUSES.includes(entry.status) && stamp(entry.at) && stamp(entry.until);
-const validFold = (group, time) => FIELDS.group(group) && stamp(time);
-const sameCursor = (a, b) => (a === null || b === null ? a === b : a.head === b.head && a.at === b.at);
-function frozenRow(row) {
-  for (const value of Object.values(row)) if (value && typeof value === "object") Object.freeze(value);
-  return Object.freeze(row);
-}
-const copiedRow = row => frozenRow(Object.fromEntries(Object.entries(row).map(([key, value]) => [key, Array.isArray(value) ? [...value] : object(value) ? { ...value } : value])));
-const copiedRecent = entry => Object.freeze({ ...entry, paths: Object.freeze([...entry.paths]) });
-const byCodeUnits = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
-class BucketDraft {
-  constructor(base, created = false) {
-    this.base = base; this.created = created; this.parts = new Set(created ? BUCKET_PARTS : []);
-    this.receiptIds = new Set(); this.foldGroups = new Set();
-    for (const part of BUCKET_PARTS) this[part] = base[part];
-  }
-  get changed() { return this.parts.size > 0; }
-  ownReceipts() { if (this.receipts === this.base.receipts) this.receipts = { ...this.base.receipts }; this.parts.add("receipts"); return this.receipts; }
-  ownFolds() { if (this.folds === this.base.folds) this.folds = { ...this.base.folds }; this.parts.add("folds"); return this.folds; }
-  setReceipt(id, entry) { this.ownReceipts()[id] = entry; this.receiptIds.add(id); }
-  dropReceipt(id) { if (!Object.hasOwn(this.receipts, id)) return; delete this.ownReceipts()[id]; this.receiptIds.add(id); }
-  setFold(group, time) { this.ownFolds()[group] = time; this.foldGroups.add(group); }
-  dropFold(group) { if (!Object.hasOwn(this.folds, group)) return; delete this.ownFolds()[group]; this.foldGroups.add(group); }
-  restoreFold(group, time) { if (time === undefined) this.dropFold(group); else this.setFold(group, time); }
-  set(part, value) { if (this[part] === value) return; this[part] = value; this.parts.add(part); }
-  check(actor) {
-    const parts = this.parts, kept = parts.has("inbox") && !this.created ? new Set(this.base.inbox) : new Set();
-    if (!validLogin(actor) || typeof this.rebaseline !== "boolean" || !Number.isSafeInteger(this.feed) || this.feed < 1 || !validCursor(this.cursor)
-      || (parts.has("recent") && (!Array.isArray(this.recent) || this.recent.length > RECENT || !this.recent.every(validRecent)))
-      || (parts.has("inbox") && (!Array.isArray(this.inbox) || this.inbox.length > INBOX || new Set(this.inbox.map(row => row.id)).size !== this.inbox.length
-        || !this.inbox.every(row => kept.has(row) || validRow(row))))) throw new Error("Invalid notification recipient state.");
-    if (parts.has("folds") && ([...this.foldGroups].some(group => Object.hasOwn(this.folds, group) && !validFold(group, this.folds[group])) || Object.keys(this.folds).length > LIMIT)) throw new Error("Invalid notification fold times.");
-    for (const id of this.receiptIds) if (Object.hasOwn(this.receipts, id) && !validReceipt(id, this.receipts[id])) throw new Error("Invalid notification receipt.");
-  }
-  build() {
-    if (!this.changed) return this.base;
-    return Object.freeze({ receipts: this.receipts, folds: this.folds, cursor: this.cursor, inbox: Object.freeze(this.inbox), rebaseline: this.rebaseline, feed: this.feed, recent: Object.freeze(this.recent) });
-  }
-}
-const SHA_TEXT = value => typeof value === "string" && SHA.test(value);
-function validRecent(entry) {
-  return object(entry) && Object.keys(entry).sort().join(",") === "at,base,firstAt,key,paths,sender,session" && typeof entry.key === "string" && /^[scb]:[0-9a-f]{12,64}$/.test(entry.key)
-    && typeof entry.sender === "string" && entry.sender.length > 0 && entry.sender.length <= 330 && strings(1024)(entry.paths) && entry.paths.length >= 1 && entry.paths.length <= 8
-    && SHA_TEXT(entry.base) && stamp(entry.at) && stamp(entry.firstAt) && typeof entry.session === "string" && /^(?:[0-9a-f]{12})?$/.test(entry.session);
-}
-const rowId = (actor, ...parts) => digest(JSON.stringify([actor, ...parts]));
-const FIELDS = {
-  id: value => typeof value === "string" && HASH.test(value), group: value => typeof value === "string" && value.length > 0 && value.length <= 1600,
-  kind: value => ROW_KINDS.includes(value), reason: value => typeof value === "string" && REASON.test(value),
-  sender: value => value === "" || validLogin(value), senders: value => Array.isArray(value) && value.length <= 50 && value.every(validLogin),
-  path: text(1024), line: value => Number.isSafeInteger(value) && value >= 0, eventId: text(256), commentId: text(256), topicKind: text(32), topicId: text(256), decisionId: text(256),
-  agent: value => typeof value === "boolean", request: value => typeof value === "boolean", at: stamp, count: value => Number.isSafeInteger(value) && value >= 1 && value <= 1e6,
-  head: value => value === "" || (typeof value === "string" && SHA.test(value)), base: value => value === "" || (typeof value === "string" && SHA.test(value)),
-  paths: strings(1024), decisions: strings(256), tasks: strings(256), summary: text(200), read: value => typeof value === "boolean",
-  added: value => Number.isSafeInteger(value) && value >= 0 && value <= 1e6, removed: value => Number.isSafeInteger(value) && value >= 0 && value <= 1e6,
-  endLine: value => Number.isSafeInteger(value) && value >= 0, lineKey: value => typeof value === "string" && /^[0-9a-f]{16}$/.test(value),
-  blockKey: value => typeof value === "string" && /^[0-9a-f]{16}$/.test(value),
-  change: value => validChange(value),
-};
-function validChange(value) {
-  return object(value) && Object.keys(value).sort().join(",") === "at,base,editor,head,path" && typeof value.path === "string" && value.path.length > 0 && value.path.length <= 1024
-    && (value.base === "" || SHA_TEXT(value.base)) && SHA_TEXT(value.head) && validLogin(value.editor) && typeof value.at === "string" && Number.isFinite(Date.parse(value.at)) && value.at.length <= 40;
-}
-const REQUIRED = ["id", "group", "kind", "reason", "at", "count", "read"];
-const SETTINGS = { enabled: value => typeof value === "boolean", previews: value => typeof value === "boolean", foldMinutes: minutes(5), threadFoldMinutes: minutes(1),
-  kinds: value => object(value) && Object.entries(value).every(([kind, on]) => KINDS.includes(kind) && typeof on === "boolean") };
-const storedKinds = kinds => { const copy = { ...kinds }; if (copy.task !== false) delete copy.task; return copy; };
-const withKinds = kinds => ({ ...Object.fromEntries(KINDS.map(kind => [kind, true])), ...kinds });
-function initialState() {
-  return { schema: 3, enabled: true, previews: false, foldMinutes: 30, threadFoldMinutes: 5, kinds: Object.fromEntries(KINDS.map(kind => [kind, true])), actors: {} };
-}
-function validRow(row) {
-  return object(row) && REQUIRED.every(key => Object.hasOwn(row, key)) && Object.entries(row).every(([key, value]) => Object.hasOwn(FIELDS, key) && FIELDS[key](value));
-}
-function validCursor(value) {
-  return value === null || (object(value) && Object.keys(value).sort().join(",") === "at,head" && typeof value.head === "string" && SHA.test(value.head) && stamp(value.at));
-}
-function checkPreferences(value) {
-  if (!object(value) || !exactKeys(value, STATE_KEYS) || value.schema !== 3
-    || !SETTINGS.enabled(value.enabled) || !SETTINGS.previews(value.previews) || !SETTINGS.foldMinutes(value.foldMinutes) || !SETTINGS.threadFoldMinutes(value.threadFoldMinutes)
-    || !SETTINGS.kinds(value.kinds) || !LEGACY_KINDS.every(kind => Object.hasOwn(value.kinds, kind)) || !object(value.actors)) throw new Error("Invalid notification state. Preserve data.json and repair it before enabling delivery.");
-}
-function validateBucket(actor, bucket) {
-  if (!validLogin(actor) || !object(bucket) || !exactKeys(bucket, BUCKET_KEYS) || typeof bucket.rebaseline !== "boolean"
-    || !Number.isSafeInteger(bucket.feed) || bucket.feed < 1 || !Array.isArray(bucket.recent) || bucket.recent.length > RECENT || !bucket.recent.every(validRecent)
-    || !object(bucket.receipts) || !object(bucket.folds) || !validCursor(bucket.cursor) || !Array.isArray(bucket.inbox) || bucket.inbox.length > INBOX
-    || !bucket.inbox.every(validRow) || new Set(bucket.inbox.map(row => row.id)).size !== bucket.inbox.length) throw new Error("Invalid notification recipient state.");
-  const folds = Object.entries(bucket.folds);
-  if (folds.length > LIMIT || folds.some(([group, time]) => !validFold(group, time))) throw new Error("Invalid notification fold times.");
-  for (const id in bucket.receipts) if (!validReceipt(id, bucket.receipts[id])) throw new Error("Invalid notification receipt.");
-}
-function checkState(value) {
-  checkPreferences(value);
-  for (const [actor, bucket] of Object.entries(value.actors)) validateBucket(actor, bucket);
-}
-function validateState(value) {
-  checkState(value);
-  const result = clone(value); result.kinds = withKinds(result.kinds);
-  return result;
-}
-function withBucketDefaults(bucket) {
-  if (!object(bucket) || (Object.hasOwn(bucket, "feed") && Object.hasOwn(bucket, "recent"))) return bucket;
-  return { ...bucket, ...(Object.hasOwn(bucket, "feed") ? {} : { feed: 1 }), ...(Object.hasOwn(bucket, "recent") ? {} : { recent: [] }) };
-}
-function upgradeSchemaOne(value) {
-  if (Object.keys(value).sort().join(",") !== "actors,enabled,previews,schema" || typeof value.enabled !== "boolean" || typeof value.previews !== "boolean" || !object(value.actors)) throw new Error("Invalid notification state. Preserve data.json and repair it before enabling delivery.");
-  const next = { ...initialState(), enabled: value.enabled, previews: value.previews };
-  for (const [actor, receipts] of Object.entries(value.actors)) {
-    if (!validLogin(actor) || !object(receipts)) throw new Error("Invalid notification recipient receipts.");
-    next.actors[actor] = { ...emptyActor(), receipts };
-  }
-  return next;
-}
-function publishedBucket(bucket) {
-  return Object.freeze({ receipts: bucket.receipts, folds: bucket.folds, cursor: bucket.cursor && Object.freeze({ ...bucket.cursor }), inbox: Object.freeze(bucket.inbox.map(copiedRow)),
-    rebaseline: bucket.rebaseline, feed: bucket.feed, recent: Object.freeze(bucket.recent.map(copiedRecent)) });
-}
-function adoptState(value) {
-  const source = object(value) && value.schema === 1 ? upgradeSchemaOne(value) : value;
-  const upgradable = object(source) && [2, 3].includes(source.schema) && object(source.actors);
-  const candidate = upgradable ? { ...source, schema: 3, actors: Object.fromEntries(Object.entries(source.actors).map(([actor, bucket]) => [actor, withBucketDefaults(bucket)])) } : source;
-  checkState(candidate);
-  const actors = Object.fromEntries(Object.entries(candidate.actors).map(([actor, bucket]) => [actor, publishedBucket(bucket)]));
-  return Object.freeze({ ...candidate, kinds: Object.freeze(withKinds(candidate.kinds)), actors: Object.freeze(actors) });
-}
-function migrateState(value) { return clone(adoptState(value)); }
-function validRows(rows) {
-  if (!Array.isArray(rows) || rows.length > LIMIT || rows.some(row => !object(row) || !HASH.test(row.id) || !REMINDER_KINDS.includes(row.kind) || typeof row.targetId !== "string"
-    || typeof row.title !== "string" || typeof row.reason !== "string" || (row.sender !== undefined && !validLogin(row.sender)) || (row.acknowledged !== undefined && typeof row.acknowledged !== "boolean")
-    || (row.category !== undefined && !CATEGORIES.includes(row.category)) || (row.sourcePath !== undefined && typeof row.sourcePath !== "string"))) throw new Error("Invalid reminder inbox. Update matching Orbit plugins before delivery.");
-  return [...new Map(rows.map(row => [row.id, row])).values()];
-}
-
-function inboxRow(input, now) {
-  if (!object(input) || !FIELDS.id(input.id)) return null;
-  const row = { id: input.id, group: FIELDS.group(input.group) ? input.group : `row:${input.id}`, kind: FIELDS.kind(input.kind) ? input.kind : "notice",
-    reason: FIELDS.reason(input.reason) ? input.reason : "activity", at: stamp(input.at) ? input.at : now, count: FIELDS.count(input.count) ? input.count : 1, read: false };
-  for (const key of Object.keys(FIELDS)) {
-    if (Object.hasOwn(row, key) || (key === "summary" && row.kind !== "agent")) continue;
-    let value = input[key];
-    if (key === "senders" && Array.isArray(value)) value = [...new Set(value.filter(validLogin))].slice(0, 50);
-    if (value === undefined || value === null || value === "" || value === false || value === 0 || (Array.isArray(value) && !value.length) || !FIELDS[key](value)) continue;
-    row[key] = Array.isArray(value) ? [...value] : object(value) ? clone(value) : value;
-  }
-  return frozenRow(row);
-}
-const UNREAD_FOLD = DAY;
-const SEPARATE = new Set(["mention", "mention-all", "decision-request", "comment-mention", "comment-mention-all", "assigned-page", "assigned-task"]);
-const lasting = row => !SEPARATE.has(row.reason) && !["notice", "release", "message"].includes(row.kind);
-function cluster(rows, { foldMinutes = 30, threadMinutes = 5 } = {}) {
-  const sorted = [...rows].sort((a, b) => b.at - a.at || byCodeUnits(String(a.id), String(b.id))), last = new Map(), open = new Map(), edits = new Map(), out = [];
-  const join = (entry, row) => { entry.rows.push(row); entry.oldest = row.at; entry.unread &&= row.read !== true && lasting(row); };
-  for (const row of sorted) {
-    const window = (String(row.group).startsWith("thread:") ? threadMinutes : foldMinutes) * MINUTE, solo = ["notice", "release", "message", "agent"].includes(row.kind);
-    if (row.kind === "edit" && row.path) {
-      const previous = edits.get(row.path);
-      if (previous && row.sender && previous.sender === row.sender && (previous.oldest - row.at < window || previous.unread === (row.read !== true))) { join(previous, row); continue; }
-      const next = { rows: [row], oldest: row.at, newest: row.at, unread: row.read !== true && lasting(row), sender: row.sender || "" };
-      out.push(next); edits.set(row.path, next);
-      continue;
-    }
-    const fold = row.kind === "comment" && row.topicId ? `${row.group}\n${row.topicKind || ""}:${row.topicId}` : row.group;
-    const near = solo ? null : last.get(fold), entry = solo ? null : open.get(fold);
-    if (near && near.oldest - row.at < window) { join(near, row); continue; }
-    if (entry && row.read !== true && lasting(row) && entry.unread && entry.newest - row.at < UNREAD_FOLD) { join(entry, row); continue; }
-    const next = { rows: [row], oldest: row.at, newest: row.at, unread: row.read !== true && lasting(row) };
-    out.push(next);
-    if (!solo) { last.set(fold, next); if (lasting(row)) open.set(fold, next); }
-  }
-  return out.map(({ rows: members }) => {
-    const lead = members[0], best = members.reduce((top, row) => (rank(row.reason) > rank(top.reason) ? row : top), lead);
-    const entry = { ...lead, rows: members, count: members.reduce((sum, row) => sum + (row.count || 1), 0) };
-    if (best !== lead) for (const key of HEADLINE) { if (Object.hasOwn(best, key)) entry[key] = best[key]; else delete entry[key]; }
-    entry.senders = [...new Set(members.flatMap(row => row.senders || (row.sender ? [row.sender] : [])))].slice(0, 50);
-    for (const key of ["added", "removed"]) { const sum = members.reduce((total, row) => total + (row[key] || 0), 0); if (sum) entry[key] = Math.min(1e6, sum); else delete entry[key]; }
-    return entry;
-  });
-}
-function prune(bucket, rows, now) {
-  const keep = new Set([...rows.map(row => row.id), ...bucket.inbox.map(row => row.id)]);
-  const needed = (id, entry) => keep.has(id) || (entry.status === "snoozed" && entry.until > now);
-  for (const [id, entry] of Object.entries(bucket.receipts)) if (!needed(id, entry) && now - entry.at > RETENTION) bucket.dropReceipt(id);
-  const all = Object.entries(bucket.receipts);
-  if (all.length > CAP) for (const [id] of all.filter(([id, entry]) => !needed(id, entry)).sort((a, b) => a[1].at - b[1].at).slice(0, all.length - CAP)) bucket.dropReceipt(id);
-  for (const [group, time] of Object.entries(bucket.folds)) if (now - time >= FOLD_MAX * MINUTE) bucket.dropFold(group);
-}
-function members(context) { try { const list = context?.getMembers?.(); return Array.isArray(list) ? list : []; } catch { return []; } }
-function plainText(markdown, limit = 160) {
-  const kept = [], keep = value => `\u0000${kept.push(String(value).trim()) - 1}\u0000`;
-  let text = String(markdown ?? "").replace(/\u0000/g, "").replace(/\r\n?/g, "\n").replace(/<!--[\s\S]*?(?:-->|$)/g, " ").replace(/%%[\s\S]*?(?:%%|$)/g, " ")
-    .replace(/(^|\n)(`{3,}|~{3,})[^\n]*\n([\s\S]*?)(?:\n\2[^\n]*(?=\n|$)|(?![\s\S]))/g, (_, lead, fence, code) => lead + keep(code))
-    .replace(/(?<!`)(`+)(?!`)([\s\S]*?[^`])\1(?!`)/g, (_, ticks, code) => keep(code)).replace(/\\\$/g, () => keep("$"))
-    .replace(/\$\$([\s\S]+?)\$\$/g, (_, tex) => keep(tex))
-    .replace(/(^|[^\\$])\$(?=\S)((?:\\.|[^$\\\n])+?)(?<!\s)\$(?!\d)/g, (_, lead, tex) => lead + keep(tex))
-    .replace(/\\([\\`*_{}[\]()#+\-.!|~=<>])/g, (_, character) => keep(character));
-  const page = target => target.replace(/\.md(?=#|$)/i, "").split("/").at(-1).replace(/#\^?/g, " > ");
-  text = text.replace(/!\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/g, (_, target) => page(target)).replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, "$2").replace(/\[\[([^\]]+)\]\]/g, (_, target) => page(target))
-    .replace(/\[([^\]]+)\]\((?:[^()\s]|\([^)]*\))*(?:\s+"[^"]*")?\)/g, "$1").replace(/\[\^[^\]]+\]/g, "")
-    .replace(/^[ \t]{0,3}>[ \t]?\[![^\]]*\][+-]?[ \t]*/gm, "").replace(/^[ \t]{0,3}(?:>[ \t]?)+/gm, "").replace(/^[ \t]{0,3}#{1,6}[ \t]+/gm, "")
-    .replace(/^[ \t]*(?:[-*+]|\d+[.)])[ \t]+(?:\[.\][ \t]+)?/gm, "").replace(/^[ \t]*\|?[ \t]*:?-{3,}(?!-)(?:(?::[ \t]*(?:\|[ \t]*)?:?|[ \t]+(?:\|[ \t]*)?:?|\|[ \t]*:?)-{3,}(?!-))*:?[ \t]*\|?[ \t]*$/gm, " ")
-    .replace(/^[ \t]*\|(.*)$/gm, (_, row) => row.replace(/\|/g, " "))
-    .replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, "$2").replace(/(^|[^\w*])\*(?=\S)([^*\n]*?\S)\*(?!\w)/g, "$1$2").replace(/(^|[^\w_])_(?=\S)([^_\n]*?\S)_(?!\w)/g, "$1$2")
-    .replace(/~~(?=\S)([\s\S]*?\S)~~/g, "$1").replace(/==(?=\S)([\s\S]*?\S)==/g, "$1").replace(/<\/?[A-Za-z][^>]*>/g, "")
-    .replace(/(^|\s)\^[A-Za-z0-9-]+(?=\s*$)/gm, "$1")
-    .replace(/\u0000(\d+)\u0000/g, (_, index) => kept[Number(index)]).replace(/\s+/g, " ").trim();
-  const characters = [...text];
-  return characters.length > limit ? `${characters.slice(0, Math.max(1, limit - 1)).join("").trimEnd()}\u2026` : text;
-}
-const plainTitle = (value, limit = 80) => plainText(value, limit).replace(/^[\s:\uff1a,\uff0c;\uff1b\u3001\u00b7.\u3002\-\u2013\u2014]+/u, "");
-function displayName(login, roster = [], agent = false) {
-  const label = login ? roster.find(member => member?.id === login)?.label : "";
-  const name = typeof label === "string" && label.trim() ? label.trim() : login ? `@${login}` : t("Someone");
-  return agent ? t("{name} (Agent)", { name }) : name;
-}
-const quote = title => t("\u201c{title}\u201d", { title: plainTitle(title, ITEM_CHARS) });
-const dateFormats = new Map();
-function dateText(iso) {
-  try {
-    const locale = language() === "en" ? "en" : "zh-CN";
-    if (!dateFormats.has(locale)) dateFormats.set(locale, new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }));
-    return dateFormats.get(locale).format(new Date(iso));
-  } catch { return String(iso || "").slice(0, 10); }
-}
-function activityText(row, name, item = "", facts = {}) {
-  const own = (map, key, fallback) => (Object.hasOwn(map, key) ? map[key] : fallback);
-  if (row.kind === "notice") return t(own(NOTICES, row.reason, "Some Git activity could not be analyzed ({reason})."), { from: (row.base || "").slice(0, 7), to: (row.head || "").slice(0, 7), reason: row.reason });
-  const pair = row.reason === "decision-result" && !facts.outcome ? CLOSED : own(TEMPLATES, row.reason, UPDATED);
-  return t(pair[item ? 0 : 1], { name, item, count: row.count, outcome: facts.outcome || "", title: plainTitle(facts.title || facts.item || "", ITEM_CHARS) });
-}
-function reminderText(row, name, item = "", facts = {}) {
-  const category = row.category === "deadline" && row.reason === "Overdue" ? "overdue" : row.category === "assignment" && row.reason === ACCEPTANCE ? "acceptance" : row.category;
-  const pair = Object.hasOwn(REMINDERS, category) ? REMINDERS[category] : row.sender && category === undefined ? REMINDERS["comment-mention"] : null;
-  const personal = (row.sender || facts.sender) && pair?.[0];
-  const reason = t(row.reason, { date: row.due ? dateText(row.due) : "" });
-  if (DECISION_REASONS.has(category) && !personal) return item ? t("Decision {item}: {reason}", { item, reason }) : reason;
-  if (!pair) return reason;
-  const [inline, body] = personal ? pair[0] : pair[1];
-  return t(item ? inline : body, { name, item });
-}
-function contextText(parts = []) {
-  return parts.map(part => (typeof part === "string" ? part : Array.isArray(part?.size) ? `+${part.size[0]} \u2212${part.size[1]}` : part?.text || "")).filter(Boolean).join(" \u00b7 ");
-}
-
-class NotificationDelivery {
-  constructor({ state = initialState(), save, notify, current = () => true, clickable = current, open = async () => {}, report = () => {}, title = row => (typeof row.title === "string" ? row.title : ""),
-    facts = async () => ({}), preview = async () => "", clock = Date.now, setTimer = (callback, ms) => setTimeout(callback, ms), clearTimer = handle => clearTimeout(handle), shared = {} }) {
-    this.state = adoptState(state); this.save = save; this.notify = notify; this.current = current; this.clickable = clickable; this.open = open; this.report = report; this.title = title; this.facts = facts;
-    this.preview = preview; this.clock = clock; this.setTimer = setTimer; this.clearTimer = clearTimer;
-    const call = (name, fallback) => (...args) => { try { return typeof shared[name] === "function" ? shared[name](...args) : fallback; } catch { return fallback; } };
-    const read = typeof shared.read === "function" ? call("read", false) : row => row?.read === true;
-    const readReminder = typeof shared.readReminder === "function" ? call("readReminder", false) : id => this.shared.seen(id, false);
-    const archived = typeof shared.archived === "function" ? call("archived", false) : () => false;
-    this.shared = { seen: call("seen", false), snooze: call("snooze", null), deliveredAt: call("deliveredAt", 0), delivered: call("delivered", undefined), read, readReminder, archived };
-    this.queue = Promise.resolve(); this.disposed = false;
-    this.prunedAt = new Map(); this.inboxViews = new WeakMap(); this.rowViews = new WeakMap();
-  }
-  serial(action) { const result = this.queue.then(() => { if (this.disposed) throw new Error("Notifications are disabled."); return action(); }); this.queue = result.catch(() => {}); return result; }
-  async persist(actor, bucket) {
-    bucket.check(actor);
-    const next = Object.freeze({ ...this.state, actors: Object.freeze({ ...this.state.actors, [actor]: bucket.build() }) });
-    await this.commit(next, { settings: false, actors: { [actor]: [...bucket.parts] } });
-  }
-  async commit(next, change) { await this.save({ ...next, kinds: storedKinds(next.kinds) }, change); this.state = next; }
-  unavailable(actor, context) {
-    let transient = false;
-    if (validLogin(actor) && this.clickable !== this.current) { try { transient = this.clickable(actor, context) === true; } catch { transient = false; } }
-    return transient ? { status: "unavailable", transient: true } : { status: "unavailable" };
-  }
-  settle(task, fallback) {
-    return new Promise((resolve, reject) => {
-      let pending;
-      try { pending = Promise.resolve(task()); } catch (error) { reject(error); return; }
-      const timer = this.setTimer(() => resolve(fallback), BANNER_FACTS_TIMEOUT_MS);
-      pending.then(value => { this.clearTimer(timer); resolve(value); }, error => { this.clearTimer(timer); reject(error); });
-    });
-  }
-  cursor(actor) { return this.state.actors[actor]?.cursor || null; }
-  receipt(actor, id) { return this.state.actors[actor]?.receipts[id] || null; }
-  inbox(actor) {
-    const bucket = this.state.actors[actor];
-    if (!bucket) return NO_ROWS;
-    let views = this.inboxViews.get(bucket);
-    if (!views) {
-      views = Object.freeze(bucket.inbox.map(row => this.rowView(row, bucket.receipts[row.id]?.status || "")));
-      this.inboxViews.set(bucket, views);
-    }
-    return views;
-  }
-  rowView(row, delivery) {
-    const known = this.rowViews.get(row);
-    if (known?.delivery === delivery) return known;
-    const view = Object.freeze({ ...row, delivery });
-    this.rowViews.set(row, view);
-    return view;
-  }
-  recent(state, bucket, group, now) {
-    const time = bucket.folds[group];
-    return time !== undefined && now - time < (group.startsWith("thread:") ? state.threadFoldMinutes : state.foldMinutes) * MINUTE;
-  }
-  unreadEntry(inbox, receipts, row) {
-    if (!lasting(row)) return false;
-    return inbox.some(item => item.group === row.group && item.id !== row.id && Math.abs(item.at - row.at) < UNREAD_FOLD && lasting(item)
-      && ["submitted", "folded"].includes(receipts[item.id]?.status) && !this.shared.read(item));
-  }
-  pruneWhenDue(actor, bucket, rows, now) {
-    const last = this.prunedAt.get(actor);
-    if (last !== undefined && now - last < PRUNE_INTERVAL_MS && now >= last) return;
-    this.prunedAt.set(actor, now);
-    prune(bucket, rows, now);
-  }
-  async settings(patch) {
-    return this.serial(async () => {
-      if (!object(patch) || !Object.keys(patch).length || Object.entries(patch).some(([key, value]) => !Object.hasOwn(SETTINGS, key) || !SETTINGS[key](value))) throw new Error("Invalid notification preferences.");
-      const next = { ...this.state, ...patch, kinds: Object.freeze(withKinds({ ...this.state.kinds, ...patch.kinds })) };
-      checkPreferences(next);
-      await this.commit(Object.freeze(next), { settings: true, actors: {} });
-    });
-  }
-  ingest(actor, batch, context) {
-    return this.serial(async () => {
-      if (!validLogin(actor) || !this.current(actor, context)) return { ...this.unavailable(actor, context), added: 0, folded: 0, duplicates: 0 };
-      const rows = batch?.rows ?? [], notices = batch?.notices ?? [];
-      if (!object(batch) || !Array.isArray(rows) || !Array.isArray(notices) || (batch.cursor !== undefined && !validCursor(batch.cursor))
-        || (batch.remove !== undefined && !Array.isArray(batch.remove))) throw new Error("Invalid activity batch.");
-      const now = this.clock(), state = this.state, fresh = !Object.hasOwn(state.actors, actor), bucket = new BucketDraft(state.actors[actor] || emptyActor(), fresh), created = new Map();
-      const rebuilding = bucket.cursor === null;
-      let inbox = batch.reset === true ? [] : [...bucket.inbox];
-      let added = 0, folded = 0, duplicates = 0;
-      if (Array.isArray(batch.remove) && batch.remove.length) {
-        const gone = new Set(batch.remove.filter(id => FIELDS.id(id)));
-        const kept = inbox.filter(row => !gone.has(row.id));
-        if (kept.length !== inbox.length) {
-          for (const row of inbox) if (gone.has(row.id)) bucket.dropReceipt(row.id);
-          inbox = kept;
-        }
-      }
-      if (Array.isArray(batch.recent)) {
-        const recent = batch.recent.filter(validRecent).slice(-RECENT);
-        if (JSON.stringify(recent) !== JSON.stringify(bucket.recent)) bucket.set("recent", Object.freeze(recent.map(copiedRecent)));
-      }
-      const listed = new Map(inbox.map((row, index) => [row.id, index]));
-      const keep = row => { listed.set(row.id, inbox.push(row) - 1); };
-      for (const [input, notice] of [...rows.map(row => [row, false]), ...notices.map(row => [row, true])]) {
-        const row = inboxRow(notice && object(input) ? { ...input, kind: "notice", group: input.group || `notice:${input.id}` } : input, now);
-        if (!row) throw new Error("Activity rows need a SHA-256 id.");
-        const known = listed.get(row.id);
-        if (known === undefined && bucket.receipts[row.id]) { if (rebuilding) keep(row); duplicates++; continue; }
-        if (known !== undefined) {
-          const before = JSON.stringify(inbox[known]), next = { ...row, read: inbox[known].read };
-          if (JSON.stringify(next) !== before) inbox[known] = frozenRow(next);
-          duplicates++; continue;
-        }
-        if (notice) { keep(row); bucket.setReceipt(row.id, receipt("baseline", now)); added++; continue; }
-        if (batch.quiet === true) { keep(row); bucket.setReceipt(row.id, receipt("baseline", now)); added++; continue; }
-        const recent = this.recent(state, bucket, row.group, now) || created.has(row.group) || this.unreadEntry(inbox, bucket.receipts, row);
-        keep(row); created.set(row.group, row); bucket.setReceipt(row.id, receipt(recent ? "folded" : "pending", now));
-        if (recent) folded++; else added++;
-      }
-      inbox.sort((a, b) => b.at - a.at);
-      if (inbox.length > INBOX) {
-        const waiting = row => bucket.receipts[row.id]?.status === "pending";
-        const drop = new Set([...inbox].sort((a, b) => waiting(a) - waiting(b) || a.at - b.at).slice(0, inbox.length - INBOX).map(row => row.id));
-        for (const id of drop) if (bucket.receipts[id]?.status === "pending") bucket.setReceipt(id, receipt("folded", now));
-        inbox = inbox.filter(row => !drop.has(row.id));
-      }
-      if (inbox.length !== bucket.inbox.length || inbox.some((row, index) => row !== bucket.inbox[index])) bucket.set("inbox", Object.freeze(inbox));
-      if (batch.cursor !== undefined) {
-        const cursor = batch.cursor && Object.freeze({ head: batch.cursor.head, at: batch.cursor.at });
-        if (!sameCursor(cursor, bucket.cursor)) bucket.set("cursor", cursor);
-      }
-      if (Number.isSafeInteger(batch.feed) && batch.feed >= 1) bucket.set("feed", batch.feed);
-      if (!bucket.changed) return { status: "ingested", added, folded, duplicates };
-      await this.persist(actor, bucket);
-      return { status: "ingested", added, folded, duplicates };
-    });
-  }
-  refresh(actor, input, context) {
-    return this.serial(async () => {
-      if (!validLogin(actor) || !this.current(actor, context)) return { ...this.unavailable(actor, context), count: 0 };
-      const { reminders = [], feedHealthy = false, analyzed = () => true, held = () => false } = Array.isArray(input) ? { reminders: input } : object(input) ? input : {};
-      const rows = validRows(reminders), now = this.clock(), state = this.state, fresh = !Object.hasOwn(state.actors, actor);
-      const bucket = new BucketDraft(state.actors[actor] || emptyActor(), fresh);
-      let baseline = false;
-      if (bucket.rebaseline) {
-        for (const row of rows) if (!bucket.receipts[row.id]) bucket.setReceipt(row.id, receipt("baseline", now));
-        bucket.set("rebaseline", false); baseline = true;
-      }
-      this.pruneWhenDue(actor, bucket, rows, now);
-      if (!state.enabled) { if (bucket.changed) await this.persist(actor, bucket); return { status: baseline ? "baseline" : "disabled", count: 0 }; }
-      const banner = [], quiet = [], previous = new Map(), shared = this.shared;
-      const reserve = group => { if (!previous.has(group)) previous.set(group, bucket.folds[group]); bucket.setFold(group, now); };
-      for (const row of bucket.inbox) if (bucket.receipts[row.id]?.status === "pending") (row.kind !== "notice" && state.kinds[ACTIVITY_KIND[row.kind]] !== false && !shared.seen(row.id, true) && !shared.read(row) ? banner : quiet).push({ activity: true, row });
-      for (const row of rows) {
-        const snooze = shared.snooze(row.id), entry = bucket.receipts[row.id];
-        if (!snooze || !Number.isSafeInteger(snooze.until) || (entry && entry.at >= snooze.at) || (entry?.status === "snoozed" && entry.until === snooze.until)) continue;
-        bucket.setReceipt(row.id, receipt("snoozed", now, snooze.until));
-      }
-      banner.sort((a, b) => (b.row.kind === "agent") - (a.row.kind === "agent") || b.row.at - a.row.at);
-      for (const { row } of banner) { reserve(row.group); if (row.kind === "agent") for (const path of row.paths || []) reserve(`review:${path}`); }
-      const docWindow = state.foldMinutes * MINUTE;
-      for (const row of rows) {
-        const entry = bucket.receipts[row.id];
-        if (row.kind === "page" && !row.acknowledged && !entry && !this.recent(state, bucket, `review:${row.targetId}`, now)) {
-          bucket.setReceipt(row.id, receipt("pending", now, now + PAGE_GRACE)); continue;
-        }
-        const waiting = row.kind === "page" && entry?.status === "pending";
-        if (waiting && entry.until > now) continue;
-        if (row.acknowledged || shared.archived(row) || (entry && !waiting && !(entry.status === "snoozed" && entry.until <= now))) continue;
-        const kind = row.kind === "page" ? "review" : REMINDER_KIND[row.category] || "", task = row.kind === "task" && TASK_REMINDERS.has(row.category);
-        const holding = path => { try { return Boolean(path) && held(path) === true; } catch { return false; } };
-        const source = row.sourcePath || "";
-        const announced = QUIET.has(row.category) && (row.category === "comment-mention" ? feedHealthy : analyzed(source) && (feedHealthy || holding(source)));
-        const snoozed = entry?.status === "snoozed", snooze = snoozed ? shared.snooze(row.id) : null;
-        if (snoozed && snooze && shared.deliveredAt(row.id) > snooze.at) { quiet.push({ activity: false, row }); continue; }
-        const silent = row.kind === "release" || shared.readReminder(row.id) || (kind && state.kinds[kind] === false)
-          || (!snoozed && (announced || shared.seen(row.id, false)
-            || (row.category === "assignment" && row.sourcePath && Object.entries(bucket.folds).some(([group, time]) => group.startsWith(`doc:${row.sourcePath}:`) && now - time < docWindow))
-            || (row.kind === "page" && this.recent(state, bucket, `review:${row.targetId}`, now))
-            || (task && this.recent(state, bucket, `task:${row.targetId}`, now))));
-        (silent ? quiet : banner).push({ activity: false, row });
-        if (!silent && row.kind === "page") reserve(`review:${row.targetId}`);
-        if (!silent && task) reserve(`task:${row.targetId}`);
-      }
-      for (const { row } of quiet) bucket.setReceipt(row.id, receipt("folded", now));
-      if (!banner.length) { if (bucket.changed) await this.persist(actor, bucket); return { status: baseline ? "baseline" : "unchanged", count: 0 }; }
-      const lead = banner[0];
-      let facts = {}, excerpt = "", item = "";
-      try { facts = (await this.settle(() => this.facts(lead.row, lead.activity, context), {})) || {}; } catch { facts = {}; }
-      try { item = plainTitle(String(facts.item || (await this.settle(() => this.title(lead.row, context), "")) || ""), ITEM_CHARS); } catch { item = ""; }
-      if (state.previews) { try { excerpt = plainText(await this.settle(() => this.preview(lead.row, lead.activity, context), ""), EXCERPT_CHARS); } catch { excerpt = ""; } }
-      if (this.disposed || !this.current(actor, context)) return { status: "changed", count: 0 };
-      for (const { row } of banner) bucket.setReceipt(row.id, receipt("submitted", now));
-      await this.persist(actor, bucket);
-      shared.delivered(banner.map(({ row }) => row.id));
-      const fail = async () => {
-        const failed = new BucketDraft(this.state.actors[actor]);
-        for (const { row } of banner) { const entry = failed.receipts[row.id]; failed.setReceipt(row.id, receipt("failed", entry.at, entry.until)); }
-        for (const [group, time] of previous) failed.restoreFold(group, time);
-        await this.persist(actor, failed);
-      };
-      if (this.disposed || !this.current(actor, context)) { await fail(); return { status: "changed", count: 0 }; }
-      const first = this.line(lead, state, context, facts, excerpt), id = banner.length === 1 ? lead.row.id : null;
-      const body = banner.length === 1 ? first : t("{count} new updates \u00b7 {text}", { count: banner.length, text: first });
-      let result;
-      try { result = this.notify({ title: item || "Orbit", body, tag: `orbit-${actor}`, onClick: () => { if (!this.disposed && this.clickable(actor, context)) return this.open(actor, id, context); } }); }
-      catch { result = { ok: false, status: "error" }; }
-      if (!result?.ok) {
-        await fail();
-        this.report("Native delivery was unavailable. Your notifications stay in the inbox; grant notification permission and use Retry failed banners.");
-      }
-      return { status: result?.ok ? "submitted" : "failed", count: banner.length, ids: banner.map(({ row }) => row.id) };
-    });
-  }
-  line({ activity, row }, state, context, facts = {}, excerpt = "") {
-    const name = displayName(row.sender || facts.sender || "", members(context), row.agent === true && row.kind !== "agent");
-    const text = [activity ? activityText(row, name, "", facts) : reminderText(row, name, "", facts), contextText(facts.context)].filter(Boolean).join(" \u00b7 ");
-    return state.previews && excerpt ? t("{text}: {excerpt}", { text, excerpt }) : text;
-  }
-  snooze(actor, id, milliseconds, rows, context) {
-    return this.serial(async () => {
-      if (!this.current(actor, context) || !validLogin(actor) || !validRows(rows).some(row => row.id === id && !row.acknowledged)) throw new Error("Reminder or identity changed; refresh before snoozing.");
-      if (!Number.isSafeInteger(milliseconds) || milliseconds < 60000 || milliseconds > 30 * DAY) throw new Error("Snooze must be between one minute and 30 days.");
-      const now = this.clock();
-      if (!Object.hasOwn(this.state.actors, actor)) throw new Error("Wait for the notification baseline before snoozing.");
-      const bucket = new BucketDraft(this.state.actors[actor]);
-      bucket.setReceipt(id, receipt("snoozed", now, now + milliseconds)); await this.persist(actor, bucket);
-    });
-  }
-  retry(actor, rows, context) {
-    return this.serial(async () => {
-      if (!validLogin(actor) || !this.current(actor, context)) throw new Error("Refresh the current identity before retrying.");
-      if (!Object.hasOwn(this.state.actors, actor)) return;
-      const bucket = new BucketDraft(this.state.actors[actor]);
-      for (const row of validRows(rows)) if (!row.acknowledged && bucket.receipts[row.id]?.status === "failed") bucket.dropReceipt(row.id);
-      for (const row of bucket.inbox) if (bucket.receipts[row.id]?.status === "failed") bucket.setReceipt(row.id, receipt("pending", this.clock()));
-      if (bucket.changed) await this.persist(actor, bucket);
-    });
-  }
-  dispose() { this.disposed = true; }
-}
-
-const {
-  documentLifecycle,
-  deletedDocument,
-  documentEvents,
-  reviewPagePath,
-  boundDecision,
-  documentArchived,
-  deletedThread,
-} = __orbitUse("orbit-core/collab/notification-links.js");
-module.exports = { ACCEPTANCE, TEMPLATES, REMINDERS, NotificationDelivery, initialState, validateState, validateBucket, migrateState, validRecent, validChange, validRows, displayName, activityText, reminderText, contextText, quote, plainText, plainTitle, rowId, dateText, cluster, LIMIT, INBOX, KINDS, FEED, BUCKET_PARTS, PREFERENCE_KEYS, PRUNE_INTERVAL_MS, BANNER_FACTS_TIMEOUT_MS,
-  documentLifecycle, deletedDocument, documentEvents, reviewPagePath, boundDecision, documentArchived, deletedThread };
-
-},
-"orbit-core/collab/notification-links.js": (module, exports) => {
-"use strict";
-
-const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
-
-const LIFECYCLE_EVENTS = new Set(["created", "moved", "archived", "deleted", "restored"]);
-
-function identityApi(app) {
-  try { return app?.plugins?.plugins?.["orbit-identity"]?.api || null; } catch { return null; }
-}
-
-function documentLifecycle(app) {
-  let api = null;
-  try { api = identityApi(app)?.documentLifecycle || null; } catch { api = null; }
-  return api && api.version === 1 && typeof api.status === "function" ? api : null;
-}
-
-const exists = (app, path) => {
-  try { return Boolean(app?.vault?.getAbstractFileByPath?.(path)); } catch { return false; }
-};
-
-function deletedDocument(app, path, lifecycle = documentLifecycle(app)) {
-  if (!lifecycle || typeof path !== "string" || !path) return null;
-  try {
-    let current = path, status = null;
-    for (let hop = 0; hop < 4; hop++) {
-      if (exists(app, current)) return null;
-      status = lifecycle.status(current);
-      if (status?.state !== "moved" || typeof status.path !== "string" || !status.path || status.path === current) break;
-      current = status.path;
-    }
-    if (status?.state !== "deleted" || exists(app, current)) return null;
-    const at = Number(status.at);
-    return { path: current, at: Number.isFinite(at) && at > 0 ? at : 0, by: validLogin(status.by) ? status.by : "", commit: typeof status.commit === "string" ? status.commit : "" };
-  } catch { return null; }
-}
-
-function documentEvents(app, path, lifecycle = documentLifecycle(app)) {
-  if (!lifecycle || typeof lifecycle.history !== "function" || typeof path !== "string" || !path) return [];
-  try {
-    const list = lifecycle.history(path);
-    return (Array.isArray(list) ? list : [])
-      .filter(entry => entry && LIFECYCLE_EVENTS.has(entry.event) && Number.isFinite(Number(entry.at)))
-      .map(entry => ({
-        event: entry.event,
-        path: typeof entry.path === "string" ? entry.path : path,
-        to: typeof entry.to === "string" ? entry.to : "",
-        at: Number(entry.at),
-        by: validLogin(entry.by) ? entry.by : "",
-        commit: typeof entry.commit === "string" ? entry.commit : "",
-      }))
-      .sort((a, b) => a.at - b.at);
-  } catch { return []; }
-}
-
-const REVIEW_SHAPE = ["approve", "revise"].join(",");
-function reviewPagePath(values) {
-  if (!values || !String(values.title || "").startsWith("\u5ba1\u9605\uff1a")) return "";
-  if ((Array.isArray(values.options) ? values.options : []).map(option => option?.id).join(",") !== REVIEW_SHAPE) return "";
-  const match = /\[\[([^\]|#^]+)(?:[|#^][^\]]*)?\]\]/.exec(String(values.rationale || ""));
-  const target = match ? match[1].trim() : "";
-  return !target ? "" : /\.md$/i.test(target) ? target : `${target}.md`;
-}
-
-function boundDecision(app, record, lifecycle = documentLifecycle(app)) {
-  if (!lifecycle || !record || typeof record.id !== "string" || !record.values) return null;
-  const page = reviewPagePath(record.values);
-  if (page) { const gone = deletedDocument(app, page, lifecycle); return gone ? { ...gone, reason: "review" } : null; }
-  let found = null;
-  try {
-    const api = app?.plugins?.plugins?.["orbit-decisions"]?.api;
-    found = api?.version === 1 && typeof api.documentBound === "function" ? api.documentBound(record.id) : null;
-  } catch { found = null; }
-  if (!found || typeof found.path !== "string" || !found.path) return null;
-  const at = Number(found.at);
-  return { path: found.path, at: Number.isFinite(at) && at > 0 ? at : 0, by: validLogin(found.by) ? found.by : "", commit: typeof found.commit === "string" ? found.commit : "", reason: "block" };
-}
-
-function documentArchived(record, bound) {
-  if (!record || !bound || record.archived) return record;
-  return { ...record, archived: { actor: bound.by || "", at: bound.at ? new Date(bound.at).toISOString() : "", derived: "document-deleted", path: bound.path } };
-}
-
-function movedToExisting(app, path, lifecycle) {
-  try {
-    let current = path;
-    for (let hop = 0; hop < 4; hop++) {
-      const status = lifecycle.status(current);
-      if (status?.state !== "moved" || typeof status.path !== "string" || !status.path || status.path === current) return false;
-      current = status.path;
-      if (exists(app, current)) return true;
-    }
-  } catch { return false; }
-  return false;
-}
-
-function deletedThread(app, id, lifecycle = documentLifecycle(app)) {
-  if (!lifecycle || typeof id !== "string" || !id) return null;
-  let location = null;
-  try { location = identityApi(app)?.comments?.location?.(id) || null; } catch { location = null; }
-  if (location?.status === "deleted") {
-    const at = Number(location.at), path = typeof location.path === "string" ? location.path : "";
-    if (path && (exists(app, path) || movedToExisting(app, path, lifecycle))) return null;
-    const known = path ? deletedDocument(app, path, lifecycle) : null;
-    return known || { path, at: Number.isFinite(at) && at > 0 ? at : Number.isFinite(Date.parse(location.at)) ? Date.parse(location.at) : 0, by: validLogin(location.by) ? location.by : "", commit: "" };
-  }
-  return typeof location?.path === "string" && location.path ? deletedDocument(app, location.path, lifecycle) : null;
-}
-
-module.exports = {
-  documentLifecycle,
-  deletedDocument,
-  documentEvents,
-  reviewPagePath,
-  boundDecision,
-  documentArchived,
-  deletedThread,
-};
-
-},
-"orbit-core/markdown/markdown.js": (module, exports) => {
-"use strict";
-
-const { createHash } = require("node:crypto");
-const {
-  archivedPath,
-  hiddenPath,
-  protectedPath,
-  safePath,
-  assertPhysicalPath,
-  forgetPhysicalPaths,
-  within,
-} = __orbitUse("orbit-core/storage/vault-paths.js");
-const {
-  parseFenceOpen,
-  isFenceClose,
-  isMathFenceLine,
-  opensMathBlock,
-  closesMathBlock,
-  obsidianCommentMarks,
-  startsObsidianComment,
-} = __orbitUse("orbit-core/markdown/fences.js");
-const {
-  splitFrontmatter,
-  bodyEquivalent,
-  parseSimpleFrontmatterYaml,
-} = __orbitUse("orbit-core/markdown/frontmatter.js");
-
-const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const STATES = Object.freeze(["backlog", "todo", "in-progress", "in-review", "done", "canceled"]);
-const DEFAULT_SCOPE = Object.freeze({
-  version: 1,
-  watchedFolders: Object.freeze([""]),
-  excludedFolders: Object.freeze([]),
-  maxFiles: 5000,
-  maxFileBytes: 1048576,
-});
-
-function digest(text) {
-  return createHash("sha256").update(String(text ?? "")).digest("hex");
-}
-
-function stableId(text) {
-  const h = digest(text);
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
-}
-
-function inScope(path, scope, { isStore = null } = {}) {
-  if (!safePath(path)) return false;
-  if (typeof isStore === "function" && isStore(path)) return false;
-  if ((scope?.excludedFolders || []).some(folder => within(path, folder))) return false;
-  return (scope?.watchedFolders || []).some(folder => within(path, folder));
-}
-
-function validateScope(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value) || value.version !== 1) {
-    throw new Error("Unsupported scan scope version.");
-  }
-  for (const name of ["watchedFolders", "excludedFolders"]) {
-    if (!Array.isArray(value[name]) || value[name].length > 100
-      || value[name].some(p => typeof p !== "string" || (p !== "" && !safePath(`${p}/scope.md`)))) {
-      throw new Error(`Invalid ${name}; use safe vault-relative folder paths.`);
-    }
-  }
-  return {
-    ...DEFAULT_SCOPE,
-    watchedFolders: [...new Set(value.watchedFolders)],
-    excludedFolders: [...new Set(value.excludedFolders)],
-  };
-}
-
-function splitTableCells(line) {
-  const raw = String(line ?? "").trim();
-  let start = raw.startsWith("|") ? 1 : 0;
-  let end = raw.endsWith("|") && !raw.endsWith("\\|") ? raw.length - 1 : raw.length;
-  const cells = [];
-  let current = "";
-  let inCode = false;
-  let tickLen = 0;
-
-  for (let i = start; i < end; i++) {
-    const ch = raw[i];
-    if (ch === "\\" && !inCode && i + 1 < end && raw[i + 1] === "|") {
-      current += "|";
-      i++;
-      continue;
-    }
-    if (ch === "`") {
-      let run = 1;
-      while (i + run < end && raw[i + run] === "`") run++;
-      if (!inCode) { inCode = true; tickLen = run; }
-      else if (run === tickLen) { inCode = false; tickLen = 0; }
-      current += raw.slice(i, i + run);
-      i += run - 1;
-      continue;
-    }
-    if (ch === "|" && !inCode) {
-      cells.push(current.trim());
-      current = "";
-      continue;
-    }
-    current += ch;
-  }
-  cells.push(current.trim());
-  return cells;
-}
-
-const GFM_TABLE_SEP = /^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$/;
-
-function isGfmTableStart(headerLine, sepLine) {
-  if (!headerLine || !sepLine) return false;
-  if (!String(headerLine).includes("|")) return false;
-  return GFM_TABLE_SEP.test(String(sepLine));
-}
-
-function calloutHeaderOf(line) {
-  const m = /^ {0,3}>\s*\[!([^\]\n]+)\]([+-]?)(?:\s+(.*))?$/.exec(String(line ?? ""));
-  if (!m) return null;
-  return { type: m[1].trim(), fold: m[2] || "", title: (m[3] || "").trim() };
-}
-
-const QUOTE_PREFIX = /^(?:\s{0,3}> ?)+/;
-const LIST_ITEM_PREFIX = /^(\s*(?:[-*+]|\d+[.)])\s+)(\[[^\]]\]\s+)?(.*)$/;
-
-function stripColumns(line, width) {
-  let col = 0;
-  let pos = 0;
-  const text = String(line ?? "");
-  while (pos < text.length && col < width) {
-    if (text[pos] === " ") {
-      col += 1;
-      pos += 1;
-    } else if (text[pos] === "\t") {
-      col += 4 - (col % 4);
-      pos += 1;
-    } else {
-      break;
-    }
-  }
-  return text.slice(pos);
-}
-
-function scanContainerProtection(blockLines) {
-  return containerProtection(blockLines, false);
-}
-
-function containerProtection(blockLines, wholeDocument) {
-  const rawLines = Array.isArray(blockLines) ? blockLines : String(blockLines ?? "").split(/\r?\n/);
-  if (!rawLines.length) return [];
-  const dequoted = rawLines.map(line => String(line ?? "").replace(QUOTE_PREFIX, ""));
-  const listHead = wholeDocument ? null : LIST_ITEM_PREFIX.exec(dequoted[0] || "");
-  const listWidth = listHead ? listHead[1].replace(/\t/g, "    ").length : 0;
-  const checkboxExtra = listHead?.[2] ? listHead[2].replace(/\t/g, "    ").length : 0;
-
-  const unwrapped = dequoted.map((line, index) => {
-    if (index === 0) return listHead ? listHead[3] : line;
-    return listWidth ? stripColumns(line, listWidth) : line;
-  });
-
-  const flags = new Array(rawLines.length);
-  let fence = null;
-  let fenceExtraIndent = 0;
-  let inComment = false;
-  let hidden = false;
-
-  for (let i = 0; i < unwrapped.length; i++) {
-    const line = unwrapped[i];
-    const flag = {
-      protected: false,
-      fenceOpen: false,
-      fenceClose: false,
-      comment: false,
-      hidden: false,
-      stripped: line,
-    };
-
-    if (fence) {
-      flag.protected = true;
-      if (fence.char === "$") {
-        if (closesMathBlock(line)) {
-          fence = null;
-          fenceExtraIndent = 0;
-          flag.fenceClose = true;
-        }
-      } else {
-        let closeCandidate = line;
-        if (!isFenceClose(closeCandidate, fence) && fenceExtraIndent > 0) {
-          closeCandidate = stripColumns(line, fenceExtraIndent);
-        }
-        if (isFenceClose(closeCandidate, fence)) {
-          fence = null;
-          fenceExtraIndent = 0;
-          flag.fenceClose = true;
-        }
-      }
-      flags[i] = flag;
-      continue;
-    }
-
-    if (inComment) {
-      flag.protected = true;
-      flag.comment = true;
-      if (line.includes("-->")) inComment = false;
-      flags[i] = flag;
-      continue;
-    }
-
-    if (hidden) {
-      flag.protected = true;
-      flag.comment = true;
-      flag.hidden = true;
-      if (obsidianCommentMarks(line) % 2) hidden = false;
-      flags[i] = flag;
-      continue;
-    }
-
-    if (/^\s*<!--/.test(line)) {
-      flag.protected = true;
-      flag.comment = true;
-      if (!line.includes("-->")) inComment = true;
-      flags[i] = flag;
-      continue;
-    }
-
-    let candidate = line;
-    let nextExtra = checkboxExtra;
-    if (!parseFenceOpen(candidate) && !isMathFenceLine(candidate)) {
-      const nestedList = i > 0 || wholeDocument ? LIST_ITEM_PREFIX.exec(line) : null;
-      if (nestedList) {
-        candidate = nestedList[3];
-        nextExtra = nestedList[1].replace(/\t/g, "    ").length + (nestedList[2] ? nestedList[2].replace(/\t/g, "    ").length : 0);
-      } else if (checkboxExtra > 0 && i > 0) {
-        const extraStripped = stripColumns(line, checkboxExtra);
-        if (parseFenceOpen(extraStripped) || isMathFenceLine(extraStripped)) {
-          candidate = extraStripped;
-        }
-      }
-    }
-
-    const open = parseFenceOpen(candidate);
-    if (open) {
-      flag.protected = true;
-      flag.fenceOpen = true;
-      fence = open;
-      fenceExtraIndent = nextExtra;
-      flags[i] = flag;
-      continue;
-    }
-
-    if (isMathFenceLine(candidate)) {
-      flag.protected = true;
-      if (opensMathBlock(candidate)) {
-        flag.fenceOpen = true;
-        fence = { char: "$", length: 2, marker: "$$" };
-        fenceExtraIndent = nextExtra;
-      } else {
-        flag.fenceClose = true;
-      }
-      flags[i] = flag;
-      continue;
-    }
-
-    if (obsidianCommentMarks(line) % 2) {
-      hidden = true;
-      if (startsObsidianComment(candidate)) {
-        flag.protected = true;
-        flag.comment = true;
-        flag.hidden = true;
-      }
-    }
-
-    flags[i] = flag;
-  }
-
-  return flags;
-}
-
-function hiddenLineMask(lines) {
-  if (!lines.some(line => String(line ?? "").includes("%%"))) return null;
-  return containerProtection(lines, true).map(flag => flag.hidden);
-}
-
-const CONFLICT_OURS = /^<<<<<<<(?:[ \t]|$)/;
-const CONFLICT_SEPARATOR = /^=======[ \t]*$/;
-const CONFLICT_THEIRS = /^>>>>>>>(?:[ \t]|$)/;
-
-function hasConflictMarkers(raw) {
-  const text = String(raw ?? "");
-  if (!text.includes("<<<<<<<")) return false;
-  let stage = 0;
-  for (const line of text.split(/\r?\n/)) {
-    if (CONFLICT_OURS.test(line)) stage = 1;
-    else if (stage === 1 && CONFLICT_SEPARATOR.test(line)) stage = 2;
-    else if (stage === 2 && CONFLICT_THEIRS.test(line)) return true;
-  }
-  return false;
-}
-
-function safeBlockAnchorIndex(blockLines, preferredIndex = blockLines.length - 1, allowedIndices = null) {
-  const flags = scanContainerProtection(blockLines);
-  const clamped = Math.max(0, Math.min(blockLines.length - 1, preferredIndex));
-  const isSafe = idx => {
-    if (idx < 0 || idx >= blockLines.length) return false;
-    if (allowedIndices && !allowedIndices.has(idx)) return false;
-    if (flags[idx]?.protected) return false;
-    const stripped = String(flags[idx]?.stripped ?? blockLines[idx] ?? "").trim();
-    if (!stripped) return false;
-    if (parseFenceOpen(stripped) || isMathFenceLine(stripped) || /^\s*<!--/.test(stripped)) return false;
-    return true;
-  };
-  if (isSafe(clamped)) return clamped;
-  for (let i = clamped - 1; i >= 0; i--) if (isSafe(i)) return i;
-  for (let i = clamped + 1; i < blockLines.length; i++) if (isSafe(i)) return i;
-  return -1;
-}
-
-function replaceWithValue(node, name, value) {
-  Object.defineProperty(node, name, { value, writable: true, enumerable: true, configurable: true });
-  return value;
-}
-
-function defineLazyAnchor(node, compute) {
-  Object.defineProperty(node, "anchorLine", {
-    configurable: true,
-    enumerable: true,
-    get() { return replaceWithValue(node, "anchorLine", compute()); },
-    set(value) { replaceWithValue(node, "anchorLine", value); },
-  });
-}
-
-const indentWidth = line => /^\s*/.exec(line)[0].replace(/\t/g, "    ").length;
-const listMarkerOf = line => /^( {0,3})([-*+]|\d+[.)])\s+(.*)$/.exec(line);
-const headingOf = line => /^ {0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/.exec(line);
-const isQuoteLine = line => /^ {0,3}> ?/.test(line);
-const isRemarkStart = line => /^\s*<!--/.test(line);
-const SETEXT_UNDERLINE = /^ {0,3}(?:=+|-+)\s*$/;
-const dropListIndent = (text, width) => {
-  let at = 0;
-  while (at < width && text[at] === " ") at++;
-  return at ? text.slice(at) : text;
-};
-
-function structuralBlocks(lines) {
-  const source = Array.from(lines);
-  const nodes = [];
-  const hidden = hiddenLineMask(source);
-  const blank = row => !row.text.trim() || (hidden !== null && hidden[row.line] === true);
-  const trimEnd = (rows, start, end) => {
-    while (end > start && blank(rows[end])) end--;
-    return end;
-  };
-  const richEnd = (rows, start) => {
-    const opening = parseFenceOpen(rows[start].text);
-    if (!opening && !opensMathBlock(rows[start].text)) return start;
-    for (let end = start + 1; end < rows.length; end++) {
-      if (opening ? isFenceClose(rows[end].text, opening) : closesMathBlock(rows[end].text)) return end;
-    }
-    return rows.length - 1;
-  };
-  const anchorOf = (node, firstPass) => {
-    const slice = source.slice(node.start, node.end + 1);
-    let preferred = slice.length - 1;
-    if (node.type === "list") preferred = 0;
-    else if (firstPass) {
-      const passLines = firstPass.rows.slice(firstPass.start, firstPass.end + 1).map(row => row.text);
-      const local = safeBlockAnchorIndex(passLines, passLines.length - 1);
-      preferred = (local >= 0 ? firstPass.rows[firstPass.start + local].line : firstPass.rows[firstPass.end].line) - node.start;
-    }
-    const local = safeBlockAnchorIndex(slice, preferred);
-    return local >= 0 ? node.start + local : node.end;
-  };
-
-  const parse = (rows, parent, insideList) => {
-    const headings = [];
-    let i = 0;
-    const context = () => headings.at(-1) || parent;
-    const add = (type, start, end, ownText, extra = {}) => {
-      const node = {
-        type,
-        start: rows[start].line,
-        end: rows[end].line,
-        anchorLine: rows[end].line,
-        ownText,
-        parent: context(),
-        ...extra,
-      };
-      const firstPass = insideList && type !== "list" ? { rows, start, end } : null;
-      defineLazyAnchor(node, () => anchorOf(node, firstPass));
-      nodes.push(node);
-      return node;
-    };
-
-    while (i < rows.length) {
-      const text = rows[i].text;
-      if (blank(rows[i])) { i++; continue; }
-      if (parseFenceOpen(text) || isMathFenceLine(text)) { i = richEnd(rows, i) + 1; continue; }
-      if (isRemarkStart(text)) {
-        while (!rows[i].text.includes("-->") && i + 1 < rows.length) i++;
-        i++;
-        continue;
-      }
-      if (indentWidth(text) >= 4) { i++; continue; }
-
-      const h = headingOf(text);
-      const setext = !h && i + 1 < rows.length && !blank(rows[i + 1]) && SETEXT_UNDERLINE.test(rows[i + 1].text)
-        && !listMarkerOf(text) && !isQuoteLine(text) && !isGfmTableStart(text, rows[i + 1].text);
-      if (h || setext) {
-        const level = h ? h[1].length : rows[i + 1].text.trim()[0] === "=" ? 1 : 2;
-        while (headings.length && headings.at(-1).level >= level) {
-          headings.pop().end = rows[Math.max(0, i - 1)].line;
-        }
-        const node = add("heading", i, rows.length - 1, h ? h[2] : text, { level });
-        headings.push(node);
-        i += setext ? 2 : 1;
-        continue;
-      }
-
-      if (i + 1 < rows.length && !blank(rows[i + 1]) && isGfmTableStart(text, rows[i + 1].text)) {
-        let end = i + 1;
-        while (end + 1 < rows.length) {
-          const next = rows[end + 1].text;
-          if (blank(rows[end + 1]) || !next.includes("|") || parseFenceOpen(next) || headingOf(next) || isQuoteLine(next) || listMarkerOf(next)) break;
-          end++;
-        }
-        const header = splitTableCells(text);
-        add("table", i, end, header.join(" | "), { columns: header.length });
-        i = end + 1;
-        continue;
-      }
-
-      if (isQuoteLine(text)) {
-        let end = i;
-        while (end + 1 < rows.length && (isQuoteLine(rows[end + 1].text)
-          || (blank(rows[end + 1]) && isQuoteLine(rows[end + 2]?.text || "")))) {
-          end++;
-        }
-        const callout = calloutHeaderOf(text);
-        const children = rows.slice(i, end + 1).map((row, idx) => ({
-          ...row,
-          text: idx === 0 && callout ? (callout.title || "") : row.text.replace(/^ {0,3}> ?/, ""),
-        }));
-        const node = add("blockquote", i, end, callout ? text.replace(/^ {0,3}> ?/, "") : children[0].text, {
-          callout: callout || null,
-        });
-        parse(callout ? children.slice(1) : children, node, insideList);
-        i = end + 1;
-        continue;
-      }
-
-      const marker = listMarkerOf(text);
-      if (marker) {
-        const width = marker[0].length - marker[3].length;
-        const base = marker[1].length;
-        let end = i;
-        while (end + 1 < rows.length) {
-          const next = rows[end + 1];
-          if (!blank(next) && indentWidth(next.text) <= base) break;
-          end++;
-        }
-        end = trimEnd(rows, i, end);
-        const node = add("list", i, end, marker[3], { checkbox: /^\[([^\]])\]\s+/.exec(marker[3])?.[1] ?? null });
-        const children = rows.slice(i + 1, end + 1).map(row => ({ ...row, text: dropListIndent(row.text, width) }));
-        const childStart = nodes.length;
-        const firstBody = marker[3].replace(/^\[[^\]]\]\s+/, "");
-        const openRich = parseFenceOpen(firstBody) || isMathFenceLine(firstBody);
-        parse(openRich ? [{ text: firstBody, line: rows[i].line }, ...children] : children, node, true);
-        for (let index = childStart; index < nodes.length; index++) {
-          const child = nodes[index];
-          if (child.parent === node && child.type === "paragraph") node.ownText += `\n${child.ownText}`;
-        }
-        i = end + 1;
-        continue;
-      }
-
-      let end = i;
-      while (end + 1 < rows.length
-        && !blank(rows[end + 1])
-        && !headingOf(rows[end + 1].text)
-        && !listMarkerOf(rows[end + 1].text)
-        && !isQuoteLine(rows[end + 1].text)
-        && !parseFenceOpen(rows[end + 1].text)
-        && !isMathFenceLine(rows[end + 1].text)
-        && !isRemarkStart(rows[end + 1].text)
-        && !SETEXT_UNDERLINE.test(rows[end + 1].text)
-        && !(end + 2 < rows.length && !blank(rows[end + 2]) && isGfmTableStart(rows[end + 1].text, rows[end + 2].text))
-        && indentWidth(rows[end + 1].text) < 4) {
-        end++;
-      }
-      const ownEnd = end;
-      while (end + 1 < rows.length) {
-        let next = end + 1;
-        if (blank(rows[next])) next++;
-        if (next >= rows.length || blank(rows[next]) || (!parseFenceOpen(rows[next].text) && !isMathFenceLine(rows[next].text))) break;
-        end = richEnd(rows, next);
-      }
-      add("paragraph", i, end, rows.slice(i, ownEnd + 1).map(row => row.text).join("\n"), { ownEnd: rows[ownEnd].line });
-      i = end + 1;
-    }
-  };
-
-  parse(source.map((text, line) => ({ text, line })), null, false);
-  for (const node of nodes) {
-    while (node.end > node.start && (!source[node.end].trim() || (hidden !== null && hidden[node.end] === true))) node.end--;
-  }
-  return nodes;
-}
-
-function checkState(checkbox) {
-  return checkbox === null
-    ? "backlog"
-    : /x/i.test(checkbox)
-      ? "done"
-      : checkbox === "-"
-        ? "canceled"
-        : checkbox === "/"
-          ? "in-progress"
-          : "todo";
-}
-
-const PRIORITY_EMOJI = [["\u{1f53a}", "urgent"], ["\u23eb", "high"], ["\u{1f53c}", "medium"], ["\u{1f53d}", "low"], ["\u23ec", "low"]];
-
-function emojiPriority(text) {
-  return PRIORITY_EMOJI.find(([emoji]) => text.includes(emoji))?.[1] || "";
-}
-
-const plainLine = text => text.replace(
-  /(`+)[^`]*?\1|<!--[\s\S]*?(?:-->|$)|\[\[[^\]]*\]\]|!?\[[^\]]*\]\([^)]*\)/g,
-  match => " ".repeat(match.length),
-);
-
-function todoRecords(path, body, offset, hashes) {
-  const lines = body.split(/\r?\n/);
-  const nodes = structuralBlocks(lines);
-  const records = [];
-  const provisional = [];
-  const duplicate = new Map();
-  const headingText = node => node.ownText
-    .replace(/<!--[\s\S]*?(?:-->|$)/g, " ")
-    .replace(/\s+\^[\w-]+\s*$/, "")
-    .replace(/\s+/g, " ")
-    .trim();
-
-  const nestedOf = new Map();
-  for (const other of nodes) {
-    if (!other.parent || (other.type !== "list" && other.type !== "blockquote")) continue;
-    const list = nestedOf.get(other.parent);
-    if (list) list.push(other);
-    else nestedOf.set(other.parent, [other]);
-  }
-
-  for (const node of nodes) {
-    if (node.type !== "list" || node.checkbox === null) continue;
-    const checkbox = node.checkbox;
-    const primary = lines[node.start];
-    const covered = new Uint8Array(node.end - node.start + 1);
-    for (const other of nestedOf.get(node) || []) {
-      for (let idx = Math.max(other.start, node.start); idx <= Math.min(other.end, node.end); idx++) covered[idx - node.start] = 1;
-    }
-    const sliceFlags = scanContainerProtection(lines.slice(node.start, node.end + 1));
-    let effectiveEnd = node.end;
-    let foundAnchor = "";
-    let foundAnchorLine = -1;
-    let foundMarkerId = null;
-    for (let idx = node.start; idx <= node.end; idx++) {
-      if (covered[idx - node.start] || sliceFlags[idx - node.start]?.protected) continue;
-      const lineText = lines[idx] || "";
-      const aHit = /(?:^|\s)\^([A-Za-z0-9-]+)\s*$/.exec(lineText);
-      if (aHit && !foundAnchor) {
-        foundAnchor = aHit[1];
-        foundAnchorLine = idx;
-      }
-      const idHit = /<!--\s*orbit-id:([0-9a-f-]{36})\s*-->/.exec(lineText);
-      if (idHit && !foundMarkerId) foundMarkerId = idHit[1];
-    }
-    if (!foundAnchor && !foundMarkerId) {
-      const nextStandalone = /^\s*\^([A-Za-z0-9-]+)\s*$/.exec(lines[node.end + 1] || "");
-      if (nextStandalone) {
-        foundAnchor = nextStandalone[1];
-        foundAnchorLine = node.end + 1;
-        effectiveEnd = node.end + 1;
-      }
-    }
-    const block = lines.slice(node.start, effectiveEnd + 1).join("\n");
-    const blockAnchorLine = foundAnchorLine >= 0 ? foundAnchorLine : (node.anchorLine ?? node.end);
-    const anchor = foundAnchor;
-    const markerId = foundMarkerId;
-    const explicit = anchor.startsWith("orbit-") && ID.test(anchor.slice(6))
-      ? anchor.slice(6)
-      : ID.test(markerId || "")
-        ? markerId
-        : null;
-    const clean = node.ownText
-      .replace(/^\[[^\]]\]\s+/, "")
-      .replace(/<!--\s*orbit-(?:status:[a-z-]+|id:[0-9a-f-]{36})\s*-->/g, "")
-      .replace(/\s+\^[\w-]+\s*$/, "");
-    const key = `${path}\0${anchor || clean.replace(/\s+/g, " ").trim()}`;
-    const nth = duplicate.get(key) || 0;
-    duplicate.set(key, nth + 1);
-    if (Buffer.byteLength(block, "utf8") > 65536) {
-      throw new Error("A checkbox block exceeds 64 KiB; split it before indexing.");
-    }
-    const inlineStatus = /<!--\s*orbit-status:([a-z-]+)\s*-->/.exec(primary)?.[1];
-    const checkStatus = checkState(checkbox);
-    const status = /x/i.test(checkbox) ? "done" : STATES.includes(inlineStatus) ? inlineStatus : checkStatus;
-    const title = clean.split("\n")[0].replace(/\s+\^[\w-]+\s*$/, "").replace(/\s+/g, " ").trim().slice(0, 300) || "Untitled";
-    const trail = [];
-    for (let parent = node.parent; parent; parent = parent.parent) {
-      if (parent.type === "heading") trail.unshift(parent);
-    }
-
-    const record = {
-      id: explicit || stableId(`${key}\0${nth}`),
-      kind: "task",
-      nativeKind: "todo",
-      parentId: "",
-      depth: 0,
-      values: {
-        title,
-        description: "",
-        status,
-        priority: emojiPriority(plainLine(primary)) || "none",
-        labels: [],
-        project: "",
-        cycle: "",
-        due: /\ud83d\udcc5\s*(\d{4}-\d\d-\d\d)/.exec(node.ownText)?.[1] || "",
-        note: path,
-        parentId: "",
-        blockedBy: [],
-        archived: false,
-        rank: offset + node.start,
-      },
-      source: {
-        path,
-        ...hashes,
-        line: offset + node.start,
-        primaryLine: offset + node.start,
-        anchorLine: offset + blockAnchorLine,
-        endLine: offset + effectiveEnd,
-        blockId: anchor,
-        text: block,
-        hash: digest(block),
-        checkbox,
-        checkStatus,
-        managed: false,
-        stable: Boolean(explicit),
-        structure: "list",
-        headings: trail.map(headingText).filter(Boolean),
-      },
-      heads: [hashes.documentHash],
-    };
-    node.record = record;
-    records.push(record);
-    if (!explicit) provisional.push({ record, key, nth });
-  }
-
-  const persistent = records.filter(record => record.source.stable).map(record => record.id);
-  const used = new Set(persistent);
-  if (used.size !== persistent.length) {
-    throw new Error("Duplicate task IDs or multiple primary anchors; keep both and resolve before editing.");
-  }
-  for (const entry of provisional) {
-    let { nth } = entry;
-    while (used.has(entry.record.id)) entry.record.id = stableId(`${entry.key}\0${++nth}`);
-    used.add(entry.record.id);
-  }
-
-  for (const node of nodes) {
-    if (!node.record) continue;
-    let parent = node.parent;
-    while (parent && !parent.record) parent = parent.parent;
-    node.record.parentId = node.record.values.parentId = parent?.record.id || "";
-    node.record.depth = parent ? parent.record.depth + 1 : 0;
-  }
-
-  return records;
-}
-
-function linkChildren(records) {
-  const TASK_KINDS = new Set(["task", "todo"]);
-  const byId = new Map(records.map(record => [record.id, record]));
-  for (const record of records) {
-    record.childIds = [];
-    record.progress = { done: 0, total: 0 };
-    record.relatedIds = [];
-  }
-  const relate = (record, id) => {
-    if (id !== record.id && !record.relatedIds.includes(id)) record.relatedIds.push(id);
-  };
-  for (const record of records) {
-    for (const id of Array.isArray(record.values.related) ? record.values.related : []) {
-      if (typeof id !== "string" || !id) continue;
-      relate(record, id);
-      const other = byId.get(id);
-      if (other && TASK_KINDS.has(other.nativeKind)) relate(other, record.id);
-    }
-  }
-  for (const record of records) {
-    const parent = byId.get(record.parentId || record.values.parentId || "");
-    if (!parent || parent === record) continue;
-    parent.childIds.push(record.id);
-    if (TASK_KINDS.has(record.nativeKind) && record.values.status !== "canceled" && !record.values.archived) {
-      parent.progress.total++;
-      if (record.values.status === "done") parent.progress.done++;
-    }
-  }
-  return records;
-}
-
-function scanMarkdown(path, raw, parseYaml = parseSimpleFrontmatterYaml, { taskRecords = null, isStore = null, skipKinds = [] } = {}) {
-  if (!safePath(path)) return [];
-  if (hasConflictMarkers(raw)) {
-    throw new Error("Conflict markers in source; no task edits or index overwrite allowed.");
-  }
-  const { properties, body, offset } = splitFrontmatter(raw, parseYaml);
-  if (/\.excalidraw\.md$/i.test(path) || Object.prototype.hasOwnProperty.call(properties, "excalidraw-plugin")) {
-    return [];
-  }
-  const hashes = {
-    documentHash: digest(raw),
-    editorHash: digest(String(raw).replace(/\r\n/g, "\n").replace(/^\uFEFF/, "")),
-  };
-  if (typeof taskRecords === "function") {
-    const custom = taskRecords(path, raw, properties, hashes);
-    if (Array.isArray(custom)) return linkChildren(custom);
-  }
-  if (skipKinds.includes(properties.orbit_kind)) return [];
-  if (typeof isStore === "function" && isStore(path)) return [];
-  return linkChildren(todoRecords(path, body, offset, hashes));
-}
-
-function patchBlock(raw, record, patch = {}) {
-  const eol = raw.includes("\r\n") ? "\r\n" : "\n";
-  const lines = raw.split(/\r?\n/);
-  const source = record.source;
-  if (digest(raw) !== source.documentHash) {
-    throw new Error("Source document changed. Refresh before editing; no other identical paragraph was selected.");
-  }
-  const actual = lines.slice(source.line, source.endLine + 1).join("\n");
-  if (actual !== source.text || digest(actual) !== source.hash) {
-    throw new Error("Source paragraph changed. Refresh and review before editing.");
-  }
-
-  const blockLines = actual.split("\n");
-  const primaryIndex = Math.max(0, Math.min(blockLines.length - 1, (source.primaryLine ?? source.line) - source.line));
-  const checkbox = /^((?:\s*>)*\s*(?:[-*+]|\d+[.)])\s+)\[[^\]]\]/;
-  const isCheckboxLine = checkbox.test(blockLines[primaryIndex]);
-
-  if (patch.title !== undefined || patch.status !== undefined) {
-    if (!isCheckboxLine) throw new Error("Source paragraph changed. Refresh and review before editing.");
-  }
-
-  if (isCheckboxLine) {
-    let block = blockLines[primaryIndex];
-    if (patch.title !== undefined && (typeof patch.title !== "string" || !patch.title.trim() || /[\r\n]/.test(patch.title))) {
-      throw new Error("Task titles must be one nonempty line.");
-    }
-    if (patch.title !== undefined && patch.title.trim() !== String(record.values?.title ?? "").trim()) {
-      const marker = /^((?:\s*>)*\s*(?:[-*+]|\d+[.)])\s+\[[^\]]\]\s+)/.exec(block)?.[1] || "";
-      const anchor = /\s+\^[\w-]+\s*$/.exec(block)?.[0] || "";
-      const annotations = [...block.matchAll(/\s*<!--[\s\S]*?-->/g)];
-      const visibleRaw = block
-        .slice(marker.length, block.length - anchor.length)
-        .replace(/\s*<!--[\s\S]*?-->/g, "")
-        .replace(/\s+/g, " ")
-        .trim();
-      if (visibleRaw.length > 300) {
-        throw new Error("This checkbox is longer than its title shows. Edit it in its note.");
-      }
-      const preserved = annotations.map(m => m[0]).join("");
-      block = `${marker}${patch.title.trim()}${preserved}${anchor}`;
-    }
-    if (patch.status !== undefined) {
-      if (!STATES.includes(patch.status)) throw new Error("Unknown task status.");
-      block = block.replace(checkbox, `$1[${patch.status === "done" ? "x" : " "}]`).replace(/\s*<!--\s*orbit-status:[a-z-]+\s*-->/g, "");
-      if (!["todo", "done"].includes(patch.status)) {
-        const anchor = /\s+\^[\w-]+\s*$/.exec(block)?.[0] || "";
-        block = `${anchor ? block.slice(0, -anchor.length) : block} <!-- orbit-status:${patch.status} -->${anchor}`;
-      }
-    }
-    blockLines[primaryIndex] = block;
-  }
-
-  const preferredAnchor = source.anchorLine !== undefined
-    ? source.anchorLine - source.line
-    : isCheckboxLine ? primaryIndex : blockLines.length - 1;
-  const safeIdx = safeBlockAnchorIndex(blockLines, preferredAnchor);
-  const hasOwnIdAnchor = actual.includes(`^orbit-${record.id}`) || actual.includes(`orbit-id:${record.id}`);
-
-  if (safeIdx >= 0) {
-    let anchored = blockLines[safeIdx];
-    const existingAnchor = /(?:^|\s)\^([\w-]+)\s*$/.exec(anchored);
-    if (!existingAnchor && !hasOwnIdAnchor) {
-      anchored = `${anchored.trimEnd()} ^orbit-${record.id}`;
-    } else if (existingAnchor && existingAnchor[1] !== `orbit-${record.id}` && !hasOwnIdAnchor) {
-      const head = anchored.slice(0, existingAnchor.index).trimEnd();
-      const leadIndent = /^(\s*)/.exec(anchored)?.[1] || "";
-      anchored = head
-        ? `${head} <!-- orbit-id:${record.id} -->${existingAnchor[0]}`
-        : `${leadIndent}<!-- orbit-id:${record.id} --> ${existingAnchor[0].trimStart()}`;
-    }
-    blockLines[safeIdx] = anchored;
-  } else {
-    const trailing = blockLines.at(-1) || "";
-    const existingStandalone = /^\s*\^([\w-]+)\s*$/.exec(trailing);
-    if (!existingStandalone && !hasOwnIdAnchor) {
-      const listLead = (source.structure === "list" || isCheckboxLine)
-        ? /^(?=((?:\s{0,3}> ?)*))\1(\s*(?:[-*+]|\d+[.)])\s+)/.exec(blockLines[0] || "")
-        : null;
-      const prefix = listLead
-        ? `${listLead[1]}${" ".repeat(listLead[2].replace(/\t/g, "    ").length)}`
-        : "";
-      blockLines.push(`${prefix}^orbit-${record.id}`);
-    }
-  }
-
-  lines.splice(source.line, source.endLine - source.line + 1, ...blockLines);
-  return lines.join(eol);
-}
-
-module.exports = {
-  DEFAULT_SCOPE,
-  STATES,
-  digest,
-  stableId,
-  safePath,
-  archivedPath,
-  hiddenPath,
-  protectedPath,
-  assertPhysicalPath,
-  forgetPhysicalPaths,
-  within,
-  inScope,
-  validateScope,
-  splitFrontmatter,
-  bodyEquivalent,
-  splitTableCells,
-  isGfmTableStart,
-  calloutHeaderOf,
-  structuralBlocks,
-  scanContainerProtection,
-  hasConflictMarkers,
-  scanMarkdown,
-  patchBlock,
-  linkChildren,
-  emojiPriority,
-  checkState,
-};
-
-},
-"orbit-core/markdown/frontmatter.js": (module, exports) => {
-"use strict";
-
-const MAX_FRONTMATTER_LINE = 4096;
-
-function parseYamlKeyLine(line) {
-  const text = String(line ?? "");
-  if (!text || text.length > MAX_FRONTMATTER_LINE) return null;
-  if (/^\s*(?:#|$)/.test(text) || /^\s+-\s/.test(text)) return null;
-  const colon = text.indexOf(":");
-  if (colon <= 0) return null;
-  const rawKey = text.slice(0, colon);
-  if (/^\s/.test(rawKey)) return null;
-  const key = rawKey.trim().replace(/^["']|["']$/g, "");
-  if (!key) return null;
-  const rest = text.slice(colon + 1).trim();
-  return { key, rest };
-}
-
-function parseSimpleFrontmatterYaml(yamlText) {
-  const result = {};
-  const lines = String(yamlText ?? "").split(/\r?\n/);
-  let currentListKey = null;
-  for (const line of lines) {
-    if (line.length > MAX_FRONTMATTER_LINE) {
-      currentListKey = null;
-      continue;
-    }
-    const item = /^\s+-\s*(.*)$/.exec(line) || /^-(?:\s+(.*))?$/.exec(line);
-    if (item && currentListKey) {
-      const val = (item[1] || "").trim().replace(/^["']|["']$/g, "");
-      if (!Array.isArray(result[currentListKey])) result[currentListKey] = [];
-      result[currentListKey].push(val);
-      continue;
-    }
-    const kv = parseYamlKeyLine(line);
-    if (!kv) {
-      if (!/^\s*(?:#|$)/.test(line)) currentListKey = null;
-      continue;
-    }
-    const { key, rest } = kv;
-    if (rest === "" || rest === "[]") {
-      result[key] = [];
-      currentListKey = rest === "" ? key : null;
-      continue;
-    }
-    currentListKey = null;
-    if (rest === "true") result[key] = true;
-    else if (rest === "false") result[key] = false;
-    else if (rest === "null" || rest === "~") result[key] = null;
-    else if (/^-?\d+(?:\.\d+)?$/.test(rest)) result[key] = Number(rest);
-    else if (rest.startsWith("[") && rest.endsWith("]")) {
-      result[key] = rest
-        .slice(1, -1)
-        .split(",")
-        .map(part => part.trim().replace(/^["']|["']$/g, ""))
-        .filter(Boolean);
-    } else {
-      result[key] = rest.replace(/^["']|["']$/g, "");
-    }
-  }
-  return result;
-}
-
-function splitFrontmatter(raw, parseYaml = parseSimpleFrontmatterYaml) {
-  const source = String(raw ?? "");
-  const match = /^(?:\uFEFF)?---\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(source);
-  if (!match) {
-    const emptyMatch = /^(?:\uFEFF)?---\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(source);
-    if (!emptyMatch) {
-      return { properties: {}, frontmatter: "", hasFrontmatter: false, body: source, prefix: "", offset: 0 };
-    }
-    const body = source.slice(emptyMatch[0].length);
-    return {
-      properties: {},
-      frontmatter: "",
-      hasFrontmatter: true,
-      body,
-      prefix: emptyMatch[0],
-      offset: emptyMatch[0].split(/\r?\n/).length - 1,
-    };
-  }
-  const properties = typeof parseYaml === "function" ? parseYaml(match[1]) || {} : {};
-  if (!properties || Array.isArray(properties) || typeof properties !== "object") {
-    throw new Error("Frontmatter must be an object.");
-  }
-  const body = source.slice(match[0].length);
-  return {
-    properties,
-    frontmatter: match[1],
-    hasFrontmatter: true,
-    body,
-    prefix: match[0],
-    offset: match[0].split(/\r?\n/).length - 1,
-  };
-}
-
-function bodyEquivalent(a, b, parseYaml = null) {
-  const extract = text => {
-    const { body } = splitFrontmatter(text, parseYaml);
-    return body.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\n+$/, "");
-  };
-  return extract(a) === extract(b);
-}
-
-module.exports = {
-  MAX_FRONTMATTER_LINE,
-  parseYamlKeyLine,
-  parseSimpleFrontmatterYaml,
-  splitFrontmatter,
-  bodyEquivalent,
-};
-
-},
-"orbit-core/markdown/fences.js": (module, exports) => {
-"use strict";
-
-function parseFenceOpen(line) {
-  const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(String(line || ""));
-  if (!m) return null;
-  const char = m[1][0];
-  const info = m[2] || "";
-  if (char === "`" && info.includes("`")) return null;
-  return { char, length: m[1].length, info };
-}
-
-function isFenceClose(line, open) {
-  if (!open) return false;
-  const m = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(String(line || ""));
-  return Boolean(m && m[1][0] === open.char && m[1].length >= open.length);
-}
-
-function isMathFenceLine(line) {
-  return /^ {0,3}\$\$/.test(String(line || ""));
-}
-
-const UNESCAPED_MATH_DELIMITER = /(?:^|[^\\])\$\$/;
-const OBSIDIAN_COMMENT_SCAN_MAX_CHARS = 4096;
-
-function closesMathBlock(line) {
-  return UNESCAPED_MATH_DELIMITER.test(String(line ?? ""));
-}
-
-function opensMathBlock(line) {
-  const text = String(line ?? "");
-  const opener = /^ {0,3}\$\$/.exec(text);
-  return Boolean(opener) && !closesMathBlock(text.slice(opener[0].length));
-}
-
-function codeSpanEnd(text, start) {
-  let open = start;
-  while (open < text.length && text[open] === "`") open++;
-  const run = open - start;
-  for (let at = text.indexOf("`", open); at >= 0; at = text.indexOf("`", at)) {
-    let close = at;
-    while (close < text.length && text[close] === "`") close++;
-    if (close - at === run) return close;
-    at = close;
-  }
-  return open;
-}
-
-function obsidianCommentMarks(line) {
-  const text = String(line ?? "");
-  const first = text.indexOf("%%");
-  if (first < 0) return 0;
-  const skipsCode = text.includes("`") && text.length <= OBSIDIAN_COMMENT_SCAN_MAX_CHARS;
-  let count = 0;
-  for (let at = skipsCode ? 0 : first; at < text.length;) {
-    if (skipsCode && text[at] === "`") { at = codeSpanEnd(text, at); continue; }
-    if (text[at] === "%" && text[at + 1] === "%") { count++; at += 2; continue; }
-    at++;
-  }
-  return count;
-}
-
-function startsObsidianComment(line) {
-  return /^\s*%%/.test(String(line ?? ""));
-}
-
-function scanLineProtection(lines) {
-  const flags = Array.from({ length: lines.length }, () => ({
-    protected: false,
-    inFence: false,
-    inMath: false,
-    inComment: false,
-    isFenceEdge: false,
-  }));
-
-  let fence = null;
-  let inMath = false;
-  let inComment = false;
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = String(lines[i] ?? "");
-    const f = flags[i];
-
-    if (fence) {
-      f.protected = true;
-      f.inFence = true;
-      if (isFenceClose(line, fence)) {
-        f.isFenceEdge = true;
-        fence = null;
-      }
-      continue;
-    }
-
-    if (inMath) {
-      f.protected = true;
-      f.inMath = true;
-      if (closesMathBlock(line)) {
-        f.isFenceEdge = true;
-        inMath = false;
-      }
-      continue;
-    }
-
-    if (inComment) {
-      f.protected = true;
-      f.inComment = true;
-      if (line.includes("-->")) inComment = false;
-      continue;
-    }
-
-    const opened = parseFenceOpen(line);
-    if (opened) {
-      f.protected = true;
-      f.inFence = true;
-      f.isFenceEdge = true;
-      fence = opened;
-      continue;
-    }
-
-    if (isMathFenceLine(line)) {
-      f.protected = true;
-      f.inMath = true;
-      f.isFenceEdge = true;
-      if (opensMathBlock(line)) inMath = true;
-      continue;
-    }
-
-    if (/^\s*<!--/.test(line)) {
-      f.protected = true;
-      f.inComment = true;
-      if (!line.includes("-->")) inComment = true;
-    }
-  }
-
-  return flags;
-}
-
-const QUOTE_PREFIX = /^(?:[ \t]{0,3}>[ \t]?)*/;
-const FENCE_MARKER = /^([ \t]*)(`{3,}|~{3,})(.*)$/;
-
-function unquoteFenceLine(line) {
-  const prefix = QUOTE_PREFIX.exec(String(line || ""))[0];
-  return { depth: (prefix.match(/>/g) || []).length, rest: String(line || "").slice(prefix.length) };
-}
-
-function fenceOpener(line) {
-  const { depth, rest } = unquoteFenceLine(line), match = FENCE_MARKER.exec(rest);
-  if (!match || (match[2][0] === "`" && match[3].includes("`"))) return null;
-  return { depth, indent: match[1].length, marker: match[2], info: match[3].trim() };
-}
-
-function fenceCloses(open, line) {
-  const { depth, rest } = unquoteFenceLine(line), match = FENCE_MARKER.exec(rest);
-  return depth === open.depth && Boolean(match) && match[2][0] === open.marker[0] && match[2].length >= open.marker.length && !match[3].trim();
-}
-
-const fenceLeft = (open, line) => unquoteFenceLine(line).depth < open.depth;
-
-function fencedBlocks(text) {
-  const lines = String(text ?? "").replace(/^\uFEFF/, "").split(/\r?\n/), blocks = [];
-  for (let index = 0; index < lines.length; index++) {
-    const open = fenceOpener(lines[index]);
-    if (!open) continue;
-    const body = [];
-    let end = index + 1;
-    for (; end < lines.length; end++) {
-      if (fenceLeft(open, lines[end])) { end--; break; }
-      if (fenceCloses(open, lines[end])) break;
-      const rest = unquoteFenceLine(lines[end]).rest, indent = /^[ \t]*/.exec(rest)[0].length;
-      body.push(rest.slice(Math.min(indent, open.indent)));
-    }
-    end = Math.min(end, lines.length - 1);
-    blocks.push({ line: index, end, info: open.info, body: body.join("\n") });
-    index = end;
-  }
-  return blocks;
-}
-
-module.exports = {
-  OBSIDIAN_COMMENT_SCAN_MAX_CHARS,
-  parseFenceOpen,
-  isFenceClose,
-  isMathFenceLine,
-  opensMathBlock,
-  closesMathBlock,
-  obsidianCommentMarks,
-  startsObsidianComment,
-  scanLineProtection,
-  fenceOpener,
-  fenceCloses,
-  fenceLeft,
-  fencedBlocks,
-};
-
-},
-"orbit-core/storage/vault-paths.js": (module, exports) => {
-"use strict";
-
-const PHYSICAL_TTL = 2000;
-const PHYSICAL_BACKSTOP = 600000;
-const PHYSICAL_MAX = 20000;
-const PATH_CHECKS_REGISTRY_KEY = Symbol.for("orbit.vaultPaths.v1");
-const BASE_REALPATHS_MAX = 256;
-const DIR_REALPATHS_MAX = 4096;
-
-function isPathCheckRegistry(value) {
-  return Boolean(value) && typeof value === "object"
-    && [value.checks, value.bases, value.dirs].every(map => map && typeof map.get === "function" && typeof map.delete === "function")
-    && Boolean(value.forgotten) && typeof value.forgotten.has === "function" && typeof value.forgotten.add === "function";
-}
-
-function pathCheckRegistry() {
-  const existing = globalThis[PATH_CHECKS_REGISTRY_KEY];
-  if (isPathCheckRegistry(existing)) return existing;
-  const registry = { checks: new Map(), bases: new Map(), dirs: new Map(), forgotten: new Set() };
-  try {
-    Object.defineProperty(globalThis, PATH_CHECKS_REGISTRY_KEY, { value: registry, configurable: true, enumerable: false, writable: false });
-  } catch {
-    globalThis[PATH_CHECKS_REGISTRY_KEY] = registry;
-  }
-  return registry;
-}
-
-function normalizePath(value) {
-  return String(value ?? "").replace(/\\/g, "/");
-}
-
-function within(target, folder) {
-  if (typeof target !== "string" || typeof folder !== "string") return false;
-  if (folder === "") return true;
-  return target === folder || target.startsWith(`${folder}/`);
-}
-
-const ARCHIVE_FOLDER_SEGMENT = /^(?:archive|archives|archived|\u5f52\u6863)$/i;
-const EXCLUDED_FOLDER_SEGMENT = /^(?:private|archive|archives|archived|\u79c1\u6709|\u79c1\u4eba|\u5f52\u6863)$/i;
-
-function archivedPath(path, app = null) {
-  if (typeof path !== "string" || !path) return false;
-  if (path.split("/").some(part => ARCHIVE_FOLDER_SEGMENT.test(part))) return true;
-  try { return app?.metadataCache?.isUserIgnored?.(path) === true; } catch { return false; }
-}
-
-function excludedFolderPath(path) {
-  return typeof path === "string" && path.split("/").some(part => EXCLUDED_FOLDER_SEGMENT.test(part));
-}
-
-function hiddenPath(path) {
-  return typeof path === "string" && path.split("/").some(part => part.startsWith("."));
-}
-
-function protectedPath(path, { extraProtectedPrefixes = [] } = {}) {
-  if (typeof path !== "string" || hiddenPath(path)) return true;
-  if (path.split("/").some(part => EXCLUDED_FOLDER_SEGMENT.test(part))) return true;
-  return extraProtectedPrefixes.some(prefix => within(path, prefix));
-}
-
-function safePath(path, extension = "md", { excluded } = {}) {
-  return typeof path === "string" && path.length > 0 && path.length <= 1024 && path === path.trim()
-    && (!extension || path.toLowerCase().endsWith(`.${extension}`))
-    && !/[\\:*?"<>|\u0000-\u001f\u007f#]/.test(path)
-    && path.split("/").every(part => part && part === part.trim() && !part.startsWith(".") && !part.endsWith(".")
-      && (excluded !== undefined || !EXCLUDED_FOLDER_SEGMENT.test(part)))
-    && !(typeof excluded === "function" && excluded(path));
-}
-
-function vaultRelative(path) {
-  return normalizePath(path).replace(/^\/+|\/+$/g, "");
-}
-
-function namedRelatives(paths) {
-  const list = typeof paths === "string" ? [paths] : Array.isArray(paths) ? paths : [];
-  const relatives = list.map(path => (typeof path === "string" ? vaultRelative(path) : ""));
-  return relatives.length && relatives.every(Boolean) ? relatives : null;
-}
-
-function forgetPhysicalPaths(paths) {
-  const registry = pathCheckRegistry();
-  const relatives = namedRelatives(paths);
-  if (relatives) {
-    for (const relative of relatives) registry.forgotten.add(relative);
-    return;
-  }
-  registry.forgotten.clear();
-  registry.checks.clear();
-  registry.bases.clear();
-  registry.dirs.clear();
-}
-
-function coveredByForgotten(forgotten, relative) {
-  if (forgotten.has(relative)) return true;
-  for (let slash = relative.indexOf("/"); slash >= 0; slash = relative.indexOf("/", slash + 1)) {
-    if (forgotten.has(relative.slice(0, slash))) return true;
-  }
-  return false;
-}
-
-function applyForgotten(registry) {
-  const { forgotten } = registry;
-  if (!forgotten.size) return;
-  for (const [key, entry] of registry.checks) {
-    if (coveredByForgotten(forgotten, entry.relative)) registry.checks.delete(key);
-  }
-  for (const [key, entry] of registry.dirs) {
-    if (coveredByForgotten(forgotten, entry.relDir)) registry.dirs.delete(key);
-  }
-  forgotten.clear();
-}
-
-function resolveBaseRealpath(fs, base, now) {
-  const { bases } = pathCheckRegistry();
-  const cached = bases.get(base);
-  if (cached && now - cached.at < PHYSICAL_TTL) return cached.root;
-  if (!fs.existsSync(base)) return null;
-  const root = fs.realpathSync(base);
-  if (bases.size >= BASE_REALPATHS_MAX) bases.clear();
-  bases.set(base, { at: now, root });
-  return root;
-}
-
-function resolveDirEntry(fs, paths, base, root, relDir, now) {
-  const { dirs } = pathCheckRegistry();
-  const key = `${base}\0${relDir}`;
-  const cached = dirs.get(key);
-  if (cached && now - cached.at < PHYSICAL_TTL) return cached;
-  const dirTarget = fs.realpathSync(paths.join(base, relDir));
-  const resolved = paths.relative(root, dirTarget);
-  const visible = resolved.split(paths.sep).join("/");
-  const outside = resolved === ".." || resolved.startsWith(`..${paths.sep}`) || paths.isAbsolute(resolved)
-    || Boolean(resolved && !safePath(`${visible}/probe.md`));
-  const entry = { at: now, visible, outside, relDir: vaultRelative(relDir) };
-  if (dirs.size >= DIR_REALPATHS_MAX) dirs.clear();
-  dirs.set(key, entry);
-  return entry;
-}
-
-function checkPhysicalPath(base, relative, allowHiddenRoots = []) {
-  let fs;
-  let paths;
-  try {
-    fs = require("node:fs");
-    paths = require("node:path");
-  } catch {
-    return;
-  }
-  if (!base) return;
-  const now = Date.now();
-  const root = resolveBaseRealpath(fs, base, now);
-  if (!root) return;
-  let candidate = paths.join(base, relative);
-  if (!allowHiddenRoots.length && typeof relative === "string" && relative && !relative.includes("\\")) {
-    try {
-      const stat = fs.lstatSync(candidate);
-      if (!stat.isSymbolicLink()) {
-        const slash = relative.lastIndexOf("/");
-        if (slash < 0) {
-          if (!safePath(`${relative}/probe.md`)) {
-            throw Object.assign(new Error("Source resolves outside the vault or into a protected path."), { physical: true });
-          }
-          return;
-        }
-        const relDir = relative.slice(0, slash);
-        const leaf = relative.slice(slash + 1);
-        const dirEntry = resolveDirEntry(fs, paths, base, root, relDir, now);
-        const fullVisible = dirEntry.visible ? `${dirEntry.visible}/${leaf}` : leaf;
-        if (dirEntry.outside || !safePath(`${fullVisible}/probe.md`)) {
-          throw Object.assign(new Error("Source resolves outside the vault or into a protected path."), { physical: true });
-        }
-        return;
-      }
-    } catch (error) {
-      if (error?.physical === true) throw error;
-      if (error.code !== "ENOENT") throw error;
-    }
-  }
-  while (true) {
-    try {
-      fs.lstatSync(candidate);
-      break;
-    } catch (error) {
-      if (error.code !== "ENOENT") throw error;
-      const parent = paths.dirname(candidate);
-      if (parent === candidate) break;
-      candidate = parent;
-    }
-  }
-  const target = fs.realpathSync(candidate);
-  const resolved = paths.relative(root, target);
-  let visible = resolved.split(paths.sep).join("/");
-  for (const prefix of allowHiddenRoots) {
-    if (within(visible, prefix)) {
-      visible = `Hidden${visible.slice(prefix.length)}`;
-      break;
-    }
-  }
-  if (resolved === ".." || resolved.startsWith(`..${paths.sep}`) || paths.isAbsolute(resolved)
-    || (resolved && !safePath(`${visible}/probe.md`))) {
-    throw Object.assign(new Error("Source resolves outside the vault or into a protected path."), { physical: true });
-  }
-}
-
-function assertPhysicalPath(base, relative, { allowHiddenRoots = [] } = {}) {
-  const registry = pathCheckRegistry();
-  applyForgotten(registry);
-  const { checks } = registry;
-  const key = `${base}\0${relative}\0${allowHiddenRoots.join("\0")}`;
-  const now = Date.now();
-  const cached = checks.get(key);
-  if (cached && now - cached.at < (hiddenPath(relative) ? PHYSICAL_TTL : PHYSICAL_BACKSTOP)) {
-    if (cached.outside) throw new Error("Source resolves outside the vault or into a protected path.");
-    return;
-  }
-  let outside = false;
-  try {
-    checkPhysicalPath(base, relative, allowHiddenRoots);
-  } catch (error) {
-    if (error?.physical !== true) throw error;
-    outside = true;
-  }
-  if (checks.size >= PHYSICAL_MAX) checks.clear();
-  checks.set(key, { at: now, outside, relative: vaultRelative(relative) });
-  if (outside) throw new Error("Source resolves outside the vault or into a protected path.");
-}
-
-function safeNotePath(path, excludedPattern = EXCLUDED_FOLDER_SEGMENT) {
-  return safePath(path, "md") && path.length > 3
-    && path.split("/").every(part => !excludedPattern.test(part));
-}
-
-function parentFolders(path) {
-  const parts = String(path || "").split("/").slice(0, -1);
-  const out = [];
-  for (let i = 0; i < parts.length; i++) {
-    out.push(parts.slice(0, i + 1).join("/"));
-  }
-  return out;
-}
-
-module.exports = {
-  ARCHIVE_FOLDER_SEGMENT,
-  EXCLUDED_FOLDER_SEGMENT,
-  PATH_CHECKS_REGISTRY_KEY,
-  BASE_REALPATHS_MAX,
-  DIR_REALPATHS_MAX,
-  normalizePath,
-  within,
-  archivedPath,
-  excludedFolderPath,
-  hiddenPath,
-  protectedPath,
-  safePath,
-  safeNotePath,
-  forgetPhysicalPaths,
-  assertPhysicalPath,
-  parentFolders,
-};
 
 },
 "orbit-collab-core/activity.js": (module, exports) => {
@@ -32958,10 +32978,9 @@ class Notices {
     return { actor, items };
   }
   noticeItemOf(row) {
-    const kind = row.kind === "release" ? "release" : row.kind === "notice" ? "orbit" : row.kind === "agent" ? "report" : "";
-    if (!kind) return null;
+    const kind = row.kind === "release" ? "release" : row.kind === "notice" ? "orbit" : row.kind === "agent" ? "report" : "message";
     const release = kind === "release" ? this.releaseOf?.(row.path) || null : null;
-    const title = kind === "release" ? release?.title || "" : kind === "orbit" ? activityText(row, "") : row.summary || "";
+    const title = kind === "release" ? release?.title || "" : kind === "orbit" ? activityText(row, "") : row.summary || row.title || "";
     return { id: `${kind}:${row.id}`, kind, row: row.id, path: row.path || "", record: null, title, body: release?.summary || "", by: kind === "orbit" ? "" : row.sender || "", at: row.at,
       paths: [...(row.paths || [])], mine: kind === "report", everyone: kind === "release", agent: kind === "report", read: row.read === true, open: kind !== "orbit", expires: 0 };
   }

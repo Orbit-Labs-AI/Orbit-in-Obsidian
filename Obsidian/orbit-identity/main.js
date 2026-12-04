@@ -23776,7 +23776,7 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
     case "lifecycle.impact": return plugin.referencesService().impact({ action: args.action ?? "archive", paths: args.paths, choices: args.choices ?? {} });
     case "lifecycle.scan": return plugin.referencesService().scan();
     case "lifecycle.collect": return plugin.referencesService().collect({ dryRun: args.dryRun ?? true });
-    case "lifecycle.retry": return plugin.referencesService().retry(args.operation);
+    case "lifecycle.retry": return plugin.referencesService().retry(args.operationId);
     case "lifecycle.settle": return plugin.referencesService().settle({ choices: args.choices ?? {}, dryRun: args.dryRun ?? true, agent: args.agent ?? null });
     case "document.archive": return plugin.referencesService().apply({ action: "archive", paths: args.paths, choices: args.choices ?? {}, to: args.to ?? "", dryRun: args.dryRun ?? true, agent: args.agent ?? null });
     case "document.delete": return plugin.referencesService().apply({ action: "delete", paths: args.paths, choices: args.choices ?? {}, dryRun: args.dryRun ?? true, agent: args.agent ?? null });
@@ -23848,7 +23848,7 @@ const OPERATION_FIELDS = Object.freeze({
   "lifecycle.impact": Object.freeze(["action", "paths", "choices"]),
   "lifecycle.scan": Object.freeze([]),
   "lifecycle.collect": Object.freeze(["dryRun"]),
-  "lifecycle.retry": Object.freeze(["operation"]),
+  "lifecycle.retry": Object.freeze(["operationId"]),
   "lifecycle.settle": Object.freeze(["choices", "dryRun", "agent"]),
 });
 
@@ -24043,7 +24043,7 @@ function computeReminders({ actor, tasks = [], decisions = [], ballots = [], com
     if (candidate ? !mentionRelated(record, actor, { converted, assignedDocuments: record.source?.structure === "document" ? null : assignedDocuments }) : !taskRelated(record, actor)) continue;
     const submitted = !candidate && record.values.status === "in-review" && typeof owner === "string" && owner !== "";
     let starts = null;
-    const since = category => { if (candidate) return {}; starts ||= restarts().taskStartsOf(record, actor, history(record.id)); return restarts().sinceField(restarts().taskSince(starts, category)); };
+    const since = category => { if (candidate) return {}; starts ||= restarts().taskStartsOf(record, actor, Array.isArray(record.history) && record.history.length ? null : history(record.id)); return restarts().sinceField(restarts().taskSince(starts, category)); };
     if (submitted && owner === actor) add("task", record, ACCEPTANCE, [record.id, "acceptance"], "assignment", undefined, since("assignment"));
     if (!candidate && !assigned.includes(actor)) continue;
     if (record.source?.structure === "document" && record.values.documentReview && !reviewed.has(record.source.path)) add("task", record, "Document review pending", [record.id, "document-review"], "document-review", undefined, since("document-review"));
@@ -32401,6 +32401,10 @@ module.exports = {
 module.exports = {
   "Dismiss": "\u5173\u95ed\u63d0\u793a",
   "Related to me": "\u4e0e\u6211\u76f8\u5173",
+  "Orbit notifications": "Orbit \u901a\u77e5",
+  "{count} more wait for you; see them in the list": "\u53e6\u6709 {count} \u9879\u7b49\u5f85\u4f60\u5904\u7406\uff0c\u5728\u5217\u8868\u4e2d\u67e5\u770b",
+  "Open item": "\u6253\u5f00\u6761\u76ee",
+  "Untitled": "\u672a\u547d\u540d",
   "This board link names an unknown list.": "\u6b64\u770b\u677f\u94fe\u63a5\u6307\u5b9a\u4e86\u4e0d\u5b58\u5728\u7684\u5217\u8868\u3002",
   "Section": "\u7ae0\u8282",
   "List": "\u5217\u8868",
@@ -34708,6 +34712,7 @@ const { ensureKitStyles } = __orbitUse("orbit-core/ui/kit-styles.js");
 const STAGE_MILESTONES = Object.freeze({ journal: "identity:journal", workspace: "identity:workspace" });
 const STAGE_ISSUES = Object.freeze({ workspace: "workspace-start", join: "member-join" });
 const STAGE_RETRY_EVENTS = Object.freeze(["orbit-identity:changed", "orbit-collab:changed", "orbit-workspace:changed"]);
+const DECORATE_EVENTS = Object.freeze(["orbit-identity:changed", "orbit-access:changed", "orbit-workspace:changed", "orbit-collab:changed", "orbit-language:changed"]);
 const SPLIT_VIEW_LOAD_WAIT_MS = 30000;
 
 const has = (fm, key) => Object.prototype.hasOwnProperty.call(fm, key);
@@ -34716,6 +34721,7 @@ const managedKind = (fm, path = "") => Boolean(props.boardKindOf(path, fm));
 const hasOwner = fm => has(fm, "Owner") || has(fm, "orbit_owner");
 const authorRevision = fm => JSON.stringify(["Author", "orbit_author", "author", "authors", "Owner", "orbit_owner"].map(key => [key, has(fm, key), fm[key]]));
 const drawing = (path, fm) => /\.excalidraw\.md$/i.test(path || "") || (fm != null && has(fm, "excalidraw-plugin"));
+const broadcastRevision = () => `all:${language()}`;
 const dateText = value => value instanceof Date && !Number.isNaN(value.getTime()) ? value.toISOString().slice(0, 10) : String(value ?? "");
 const loginOf = value => typeof value === "string" ? value.trim().replace(/^@/, "").toLowerCase() : "";
 function refusal(path, reason) {
@@ -34749,8 +34755,11 @@ function finalCallout(text, result, final) {
   if (next === result.text) return result;
   return { ...result, text: next, changed: next !== text, changes: [...result.changes, { key: null, what: "callout" }] };
 }
+function controlButton(control) {
+  return control.querySelector(":scope > button.orbit-person") || control.querySelector("button.orbit-person") || control.querySelector("button");
+}
 function focusControl(control) {
-  const button = control.querySelector(":scope > button.orbit-person") || control.querySelector("button.orbit-person") || control.querySelector("button");
+  const button = controlButton(control);
   if (!button) return false;
   button.focus({ preventScroll: true });
   return button.ownerDocument.activeElement === button;
@@ -35330,11 +35339,8 @@ class IdentityExtension {
     if (contributions && typeof this.plugin.registerEditorExtension === "function") this.plugin.registerEditorExtension(contributions);
     this.plugin.registerEvent(this.app.workspace.on("layout-change", () => { this.queueDecorate(); this.closeEpisodes(); }));
     this.plugin.registerEvent(this.app.workspace.on("file-open", () => this.queueDecorate()));
-    this.plugin.registerEvent(this.app.metadataCache.on("changed", () => this.queueDecorate()));
-    this.plugin.registerEvent(this.app.workspace.on("orbit-identity:changed", () => this.queueDecorate()));
-    this.plugin.registerEvent(this.app.workspace.on("orbit-workspace:changed", () => this.queueDecorate()));
-    this.plugin.registerEvent(this.app.workspace.on("orbit-collab:changed", () => this.queueDecorate()));
-    this.plugin.registerEvent(this.app.workspace.on("orbit-language:changed", () => this.queueDecorate()));
+    this.plugin.registerEvent(this.app.metadataCache.on("changed", file => this.queueDecorate(file?.path)));
+    for (const event of DECORATE_EVENTS) this.plugin.registerEvent(this.app.workspace.on(event, () => this.queueDecorate()));
     this.observer = new MutationObserver(records => {
       const views = new Set();
       for (const record of records) {
@@ -35342,7 +35348,7 @@ class IdentityExtension {
         const view = this.observedViews.get(record.target.closest?.(".metadata-container, .view-header-title-container") || record.target);
         if (view) views.add(view);
       }
-      for (const view of views) this.decorateView(view);
+      for (const view of views) if (this.drawView(view, true)) this.decorateView(view);
     });
     this.observedViews = new WeakMap();
     this.observed = new WeakSet();
@@ -35822,7 +35828,7 @@ class IdentityExtension {
       return { Author: [...authors], ...(!hasOwner(fm) && owner ? { Owner: owner } : {}), updated: localDate() };
     });
     await this.plugin.workspaceService.audit({ action: "author-change-completed", actor, path, intent });
-    this.queueDecorate();
+    this.queueDecorate(path);
     return { path, authors };
   }
   async setOwner(path, to) {
@@ -35844,7 +35850,7 @@ class IdentityExtension {
       return { Owner: next, updated: localDate() };
     });
     await this.plugin.workspaceService.audit({ action: "owner-change-completed", actor, path, intent });
-    this.queueDecorate();
+    this.queueDecorate(path);
     return { path, owner: next };
   }
   async normalizeDocument(path, { final = false } = {}) {
@@ -35965,11 +35971,20 @@ class IdentityExtension {
     return (this.app.workspace.getLeavesOfType?.("markdown") || []).some(leaf => leaf.view?.file === file && typeof leaf.view.editor?.getValue === "function"
       && leaf.view.editor.getValue().replace(/\r\n/g, "\n") !== text.replace(/\r\n/g, "\n"));
   }
-  queueDecorate() { if (this.disposed) return; clearTimeout(this.decorateTimer); this.decorateTimer = setTimeout(() => this.decorate(), 100); }
+  queueDecorate(path) {
+    if (this.disposed) return;
+    if (typeof path !== "string") this.decorateScope = null;
+    else if (this.decorateScope !== null) (this.decorateScope ??= new Set()).add(path);
+    clearTimeout(this.decorateTimer); this.decorateTimer = setTimeout(() => this.decorate(), 100);
+  }
   decorate() {
     if (this.disposed) return;
+    const scope = this.decorateScope; this.decorateScope = undefined;
     this.refreshMentions?.();
-    for (const leaf of this.app.workspace.getLeavesOfType("markdown")) this.decorateView(leaf.view);
+    for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
+      if (scope && !scope.has(leaf.view?.file?.path)) continue;
+      if (this.drawView(leaf.view, true)) this.decorateView(leaf.view);
+    }
   }
   shownFrontmatter(view) {
     const doc = view.editor?.cm?.state?.doc;
@@ -35979,12 +35994,15 @@ class IdentityExtension {
     if (typeof text === "string") { const read = props.parse(text); if (!read.refused) return read.frontmatter; }
     return this.app.metadataCache.getFileCache(view.file)?.frontmatter || {};
   }
-  decorateView(view) {
-    if (this.disposed || !view) return;
+  decorateView(view) { this.drawView(view, false); }
+  drawView(view, dry) {
+    if (this.disposed || !view) return false;
+    const root = view.containerEl;
     if (!(view instanceof MarkdownView) || !view.file || !this.allowed(view.file.path)) {
-      view.containerEl?.querySelectorAll(".orbit-author-control").forEach(el => el.remove());
-      view.containerEl?.querySelectorAll(".orbit-property-person").forEach(el => el.classList.remove("orbit-property-person"));
-      return;
+      const controls = [...(root?.querySelectorAll(".orbit-author-control") || [])];
+      const rows = [...(root?.querySelectorAll(".orbit-property-person") || [])];
+      if (!dry) { controls.forEach(el => el.remove()); rows.forEach(el => el.classList.remove("orbit-property-person")); }
+      return controls.length > 0 || rows.length > 0;
     }
     const path = view.file.path; const fm = this.shownFrontmatter(view);
     const authors = documentAuthors(fm), members = this.plugin.api.getMembers();
@@ -36000,22 +36018,34 @@ class IdentityExtension {
     );
     const editable = !blockedByAccess && canEdit(docPolicy, actor);
     const failed = error => this.plugin.notifyError(error);
-    const root = view.containerEl;
     const fields = this.personFields(path, fm, { actor, editable, authors, members, root });
     const revision = JSON.stringify([path, fields.map(field => [field.key, field.values, field.editable]), language(), members.map(member => member.id)]);
-    const renderAuthors = parent => this.renderPeople(parent, fields[0], members, failed);
-    this.watchKeys(view.metadataEditor?.containerEl || root.querySelector(".metadata-container"));
-    for (const target of [view.metadataEditor?.containerEl || root.querySelector(".metadata-container"), root.querySelector(".view-header-title-container")]) {
+    const container = view.metadataEditor?.containerEl || root.querySelector(".metadata-container");
+    const header = root.querySelector(".view-header-title-container");
+    if (dry && container && !this.keyContainers?.has(container)) return true;
+    if (!dry) this.watchKeys(container);
+    for (const target of [container, header]) {
       if (!target) continue;
+      if (dry) {
+        if ((this.observedViews && this.observedViews.get(target) !== view) || (this.observer && !this.observed.has(target))) return true;
+        continue;
+      }
       this.observedViews?.set(target, view);
       if (!this.observer || this.observed.has(target)) continue;
       this.observed.add(target); this.observer.observe(target, { childList: true, subtree: true });
     }
-    for (const wrap of root.querySelectorAll(".orbit-mention[data-orbit-login]")) this.renderMention(wrap, wrap.dataset.orbitLogin);
-    for (const wrap of root.querySelectorAll(".orbit-mention[data-orbit-all]")) this.renderBroadcast(wrap);
+    for (const wrap of root.querySelectorAll(".orbit-mention[data-orbit-login]")) {
+      if (!dry) this.renderMention(wrap, wrap.dataset.orbitLogin);
+      else if (wrap.dataset.revision !== this.mentionRevision(wrap.dataset.orbitLogin)) return true;
+    }
+    for (const wrap of root.querySelectorAll(".orbit-mention[data-orbit-all]")) {
+      if (!dry) this.renderBroadcast(wrap);
+      else if (wrap.dataset.revision !== broadcastRevision()) return true;
+    }
     const placed = fields.flatMap(field => [...root.querySelectorAll(field.rows)].map(row => ({ row, field })));
     for (const row of root.querySelectorAll(".orbit-property-person")) {
       if (placed.some(item => item.row === row)) continue;
+      if (dry) return true;
       row.classList.remove("orbit-property-person");
       row.querySelectorAll(".orbit-author-control").forEach(el => el.remove());
     }
@@ -36026,10 +36056,16 @@ class IdentityExtension {
       if (field.key === "Author") found = true;
       let control = value.querySelector(":scope > .orbit-author-control");
       const focused = Boolean(active && value.contains(active) && !control?.contains(active));
+      if (dry) {
+        if (focused || !control || control.dataset.member !== revision || !row.classList.contains("orbit-property-person")
+          || control.getAttribute("role") !== "group" || control.getAttribute("aria-label") !== field.key) return true;
+        continue;
+      }
       const inside = Boolean(active && control?.contains(active));
-      row.classList.add("orbit-property-person");
+      if (!row.classList.contains("orbit-property-person")) row.classList.add("orbit-property-person");
       if (!control) { control = value.ownerDocument.createElement("span"); control.className = "orbit-author-control"; value.appendChild(control); }
-      control.setAttribute("role", "group"); control.setAttribute("aria-label", field.key);
+      if (control.getAttribute("role") !== "group") control.setAttribute("role", "group");
+      if (control.getAttribute("aria-label") !== field.key) control.setAttribute("aria-label", field.key);
       if (control.dataset.member !== revision) {
         control.replaceChildren(); control.dataset.member = revision;
         this.renderPeople(control, field, members, failed);
@@ -36037,15 +36073,18 @@ class IdentityExtension {
       }
       if (focused) focusControl(control);
     }
-    this.applyFocusReturn(root);
-    const header = root.querySelector(".view-header-title-container"); if (!header) return;
+    if (dry) { if (this.applyFocusReturn(root, true)) return true; }
+    else this.applyFocusReturn(root);
+    if (!header) return false;
     let badge = header.querySelector(":scope > .orbit-author-control");
+    if (dry) return !badge || badge.hidden !== found || badge.dataset.member !== revision;
     if (!badge) { badge = header.ownerDocument.createElement("span"); badge.className = "orbit-author-control"; header.appendChild(badge); }
-    badge.hidden = found;
+    if (badge.hidden !== found) badge.hidden = found;
     if (badge.dataset.member !== revision) {
       badge.replaceChildren(); badge.dataset.member = revision;
-      renderAuthors(badge);
+      this.renderPeople(badge, fields[0], members, failed);
     }
+    return true;
   }
   watchKeys(container) {
     if (!container) return;
@@ -36092,15 +36131,18 @@ class IdentityExtension {
     this.focusReturn = { root, rows, until: Date.now() + FOCUS_RETURN_MS };
     this.applyFocusReturn(root);
   }
-  applyFocusReturn(root) {
+  applyFocusReturn(root, dry = false) {
     const wanted = this.focusReturn;
-    if (!wanted || wanted.root !== root) return;
+    if (!wanted || wanted.root !== root) return false;
     const doc = root.ownerDocument, active = doc.activeElement;
     const waiting = !active || active === doc.body || Boolean(active.closest?.(".modal-container, .orbit-author-control"));
-    if (Date.now() > wanted.until || !waiting) { this.focusReturn = null; return; }
-    if (active && active !== doc.body) return;
+    if (Date.now() > wanted.until || !waiting) { if (!dry) this.focusReturn = null; return false; }
+    if (active && active !== doc.body) return false;
     const control = root.querySelector(wanted.rows.split(", ").map(row => `${row} .orbit-author-control`).join(", "));
-    if (control && focusControl(control)) this.focusReturn = null;
+    if (!control || !controlButton(control)) return false;
+    if (dry) return true;
+    if (focusControl(control)) this.focusReturn = null;
+    return true;
   }
   personFields(path, fm, { actor, editable, authors, members, root = null }) {
     const owner = documentOwner(fm), admin = Boolean(this.plugin.isAdmin?.(actor));
@@ -36155,19 +36197,23 @@ class IdentityExtension {
       const key = has(fm, "orbit_reviewers") && !has(fm, "Reviewer") ? "orbit_reviewers" : "Reviewer";
       return { [key]: [...wanted], updated: localDate() };
     });
-    this.queueDecorate();
+    this.queueDecorate(path);
     return { path, reviewers: wanted };
+  }
+  mentionRevision(login, members = this.plugin.getMembers()) {
+    const label = members.find(member => member.id === login)?.label;
+    return `${login}:${label || ""}:${language()}:${members.map(member => member.id).join(",")}`;
   }
   renderMention(wrap, login) {
     const members = this.plugin.getMembers(), label = members.find(member => member.id === login)?.label;
-    const revision = `${login}:${label || ""}:${language()}:${members.map(member => member.id).join(",")}`;
+    const revision = this.mentionRevision(login, members);
     if (wrap.dataset.revision === revision) return;
     wrap.replaceChildren(); wrap.dataset.revision = revision; wrap.dataset.orbitLogin = login;
     renderPerson(wrap, login, { label, mention: true, members, onClick: () => this.openMember(login) });
   }
   renderBroadcast(wrap) {
     ensureKitStyles(wrap, "people");
-    const revision = `all:${language()}`;
+    const revision = broadcastRevision();
     if (wrap.dataset.revision === revision) return;
     wrap.replaceChildren(); wrap.dataset.revision = revision; wrap.dataset.orbitAll = "true";
     const node = wrap.ownerDocument.createElement("button"); node.type = "button";

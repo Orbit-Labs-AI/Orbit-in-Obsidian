@@ -13176,6 +13176,10 @@ module.exports = {
 module.exports = {
   "Dismiss": "\u5173\u95ed\u63d0\u793a",
   "Related to me": "\u4e0e\u6211\u76f8\u5173",
+  "Orbit notifications": "Orbit \u901a\u77e5",
+  "{count} more wait for you; see them in the list": "\u53e6\u6709 {count} \u9879\u7b49\u5f85\u4f60\u5904\u7406\uff0c\u5728\u5217\u8868\u4e2d\u67e5\u770b",
+  "Open item": "\u6253\u5f00\u6761\u76ee",
+  "Untitled": "\u672a\u547d\u540d",
   "This board link names an unknown list.": "\u6b64\u770b\u677f\u94fe\u63a5\u6307\u5b9a\u4e86\u4e0d\u5b58\u5728\u7684\u5217\u8868\u3002",
   "Section": "\u7ae0\u8282",
   "List": "\u5217\u8868",

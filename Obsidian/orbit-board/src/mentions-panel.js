@@ -154,7 +154,7 @@ const mentionsPanel = {
     };
     const renderRow = (body, { record, depth }) => this.renderMentionRow(body, record, snapshot, Math.min(MAX_DEPTH, record.source?.depth ?? depth), timeOf(record.id), docTaskCounts, sharedLinkRefusal, accessOf(record));
     this.mentionPaged = Boolean(keys);
-    const groupSpecs = keys ? this.waitingMentionGroups(tasks, { rowSig, renderRow, lang }) : !tasks.length ? [] : ordered.map(({ path, records }) => {
+    const groupSpecs = keys ? this.waitingMentionGroups(tasks, { rowSig, renderRow, lang, snapshot }) : !tasks.length ? [] : ordered.map(({ path, records }) => {
       const first = records[0], folder = path.split("/").slice(0, -1).join("/");
       const editable = first.source && !first.source.managed && canUpdateDoc;
       return {
@@ -187,13 +187,19 @@ const mentionsPanel = {
     });
   },
 
-  waitingMentionGroups(tasks, { rowSig, renderRow, lang }) {
+  waitingMentionGroups(tasks, { rowSig, renderRow, lang, snapshot }) {
     const flat = records => [...records].sort((a, b) => String(a.source?.path || "").localeCompare(String(b.source?.path || "")) || (a.source?.line || 0) - (b.source?.line || 0)).map(record => ({ record, depth: 0 }));
-    const waiting = tasks.filter(record => this.mentionsUnread.has(record.id)), rest = tasks.filter(record => !this.mentionsUnread.has(record.id));
+    const { notifyEntries, joinWaiting, withEntries } = require("./waiting"), entries = notifyEntries(this, "mentions", snapshot);
+    let waiting = tasks.filter(record => this.mentionsUnread.has(record.id)), extra = [];
+    if (entries) {
+      const joined = joinWaiting(entries, waiting, record => require("../../orbit-collab-core/notify-sections").mentionKeysOf(record));
+      waiting = joined.items; extra = joined.entries; this.mentionsUnread = new Set(waiting.map(record => record.id));
+    }
+    const rest = tasks.filter(record => !this.mentionsUnread.has(record.id));
     const spec = (key, title, icon, records, extra) => ({ key: `mentions:${key}`, pageKey: `mentions:${key}`, datasetGroup: key, title: t(title), icon, iconKey: icon, count: records.length,
       items: () => flat(records), rowKey: ({ record }) => record.id, rowSig, renderRow, ...extra });
-    return [spec("@waiting", "Waiting for me", "inbox", waiting, { folded: false, tip: t(require("../../orbit-collab-core/notify-sections").SECTION_INFO.mentions.describe),
-      tail: waiting.length ? null : body => kit.el(body, "p", "orbit-board-group-note", t("Nothing waits for you here.")), tailSig: waiting.length ? "" : `nothing:${lang}` }),
+    return [withEntries(spec("@waiting", "Waiting for me", "inbox", waiting, { folded: false, tip: t(require("../../orbit-collab-core/notify-sections").SECTION_INFO.mentions.describe),
+      tail: waiting.length ? null : body => kit.el(body, "p", "orbit-board-group-note", t("Nothing waits for you here.")), tailSig: waiting.length ? "" : `nothing:${lang}` }), extra, this),
     ...(rest.length ? [spec("@history", "Mentions not yet turned into tasks", "at-sign", rest, { folded: true })] : [])];
   },
 

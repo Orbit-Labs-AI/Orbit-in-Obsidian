@@ -16,14 +16,20 @@ const watch = (host, path) => host.eval((path, keys) => {
   const root = leaf?.view?.containerEl;
   const container = root?.querySelector('.metadata-container');
   if (!container) return { error: 'no Properties panel for ' + path };
-  const state = { t0: performance.now(), frames: 0, plain: [], missing: [], mutations: 0, writes: 0, decorations: 0, stopped: false };
+  const state = { t0: performance.now(), frames: 0, plain: [], missing: [], mutations: 0, writes: 0, decorations: 0, strays: 0, modified: new Set(), stopped: false, cause: null, pending: [], round: null, rounds: [], direct: [] };
   const now = () => Math.round(performance.now() - state.t0);
   const observer = new MutationObserver(records => { state.mutations += records.length; });
   observer.observe(container, { subtree: true, childList: true, attributes: true, characterData: true });
-  const ref = window.app.vault.on('modify', item => { if (item.path === path) state.writes += 1; });
+  const ref = window.app.vault.on('modify', item => { state.modified.add(item.path); if (item.path === path) state.writes += 1; });
   const extension = window.app.plugins.plugins['orbit-identity']?.extension;
-  const original = extension?.decorateView;
-  if (extension && original) extension.decorateView = function (...args) { state.decorations += 1; return original.apply(this, args); };
+  state.leaves = window.app.workspace.getLeavesOfType('markdown').map(item => item.view?.file?.path === path ? 'page' : item.view?.file?.path || '');
+  const named = view => view?.file?.path === path ? 'page' : view?.file?.path || '';
+  const restores = [];
+  const wrap = (target, key, make) => { if (!target || typeof target[key] !== 'function') return; const own = Object.hasOwn(target, key), before = target[key]; target[key] = make(before); restores.push(() => { if (own) target[key] = before; else delete target[key]; }); };
+  for (const source of [window.app.workspace, window.app.metadataCache, window.app.vault]) wrap(source, 'trigger', before => function (name, ...args) { const prev = state.cause; state.cause = name + (args[0]?.path ? ' ' + args[0].path : ''); try { return before.call(this, name, ...args); } finally { state.cause = prev; } });
+  wrap(extension, 'queueDecorate', before => function (...args) { state.pending.push(state.cause || new Error().stack.split('\n').slice(2, 3).map(line => line.trim().replace(/^at (async )?/, '').replace(/ \(.*$/, '')).join('')); return before.apply(this, args); });
+  wrap(extension, 'decorate', before => function (...args) { const round = { t: now(), causes: state.pending.splice(0), views: [] }; state.round = round; try { return before.apply(this, args); } finally { state.round = null; state.rounds.push(round); } });
+  wrap(extension, 'decorateView', before => function (view, ...rest) { state.decorations += 1; if (named(view) !== 'page' && !state.modified.has(view?.file?.path)) state.strays += 1; (state.round ? state.round.views : state.direct).push(named(view)); return before.call(this, view, ...rest); });
   const tick = () => {
     if (state.stopped) return;
     state.frames += 1;
@@ -36,12 +42,12 @@ const watch = (host, path) => host.eval((path, keys) => {
     requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
-  state.stop = () => { state.stopped = true; observer.disconnect(); window.app.vault.offref(ref); if (extension && original) extension.decorateView = original; };
+  state.stop = () => { state.stopped = true; observer.disconnect(); window.app.vault.offref(ref); for (const restore of restores.splice(0).reverse()) restore(); };
   window.__people = state;
   return { ok: true };
 }, path, PEOPLE);
 
-const counts = host => host.eval(() => { const s = window.__people; return s ? { frames: s.frames, plain: s.plain.length, missing: s.missing.length, mutations: s.mutations, writes: s.writes, decorations: s.decorations, plainAt: s.plain.slice(0, 4), missingAt: s.missing.slice(0, 4) } : null; });
+const counts = host => host.eval(() => { const s = window.__people; return s ? { frames: s.frames, plain: s.plain.length, missing: s.missing.length, mutations: s.mutations, writes: s.writes, decorations: s.decorations, strays: s.strays, plainAt: s.plain.slice(0, 4), missingAt: s.missing.slice(0, 4), trace: { leaves: s.leaves, rounds: s.rounds, direct: s.direct } } : null; });
 
 async function settle(host) {
   const start = Date.now();
@@ -126,6 +132,7 @@ const focusIn = (host, field) => host.eval(field => {
 function steady(ctx, label, result, { writes = 1 } = {}) {
   ctx.check(`${label}: no frame shows Obsidian's plain value or an empty identity field`, result.plain === 0 && result.missing === 0, result);
   ctx.check(`${label}: ${writes} front-matter write${writes === 1 ? '' : 's'}, a bounded number of DOM changes, and everything stops`, result.settled && result.writes === writes && result.mutations < 400 && result.decorations < 12, result);
+  ctx.check(`${label}: no other open page is decorated`, result.strays === 0, result);
 }
 
 export default {
@@ -149,6 +156,10 @@ export default {
       await sleep(600);
       const idle = await counts(bob);
       ctx.check('an open page with identity fields changes nothing by itself', idle.writes === 0 && idle.mutations === 0 && idle.plain === 0 && idle.missing === 0, idle);
+      await bob.eval(() => { window.app.workspace.trigger('layout-change'); window.app.plugins.plugins['orbit-identity'].extension.decorate(); return true; });
+      await sleep(600);
+      const unchanged = await counts(bob);
+      ctx.check('a layout change and a decoration round while nothing changed decorate nothing and write nothing to the page', unchanged.decorations === 0 && unchanged.mutations === 0 && unchanged.writes === 0, unchanged);
       for (const [field, multi] of [['Author', true], ['Reviewer', true], ['Owner', false]]) {
         await watch(bob, EXISTING);
         const action = await pickByMouse(bob, field, 'maint', multi);
@@ -247,10 +258,49 @@ export default {
 
     await ctx.step('two devices, picker open during a pull', async () => {
       await create(maint, SHARED, page('maint'));
-      await syncNow(maint); await syncNow(bob);
-      await open(bob, SHARED); await open(maint, SHARED);
+      await syncNow(maint);
+      let arrived = false;
+      for (let round = 0; round < 10 && !arrived; round += 1) {
+        await syncNow(bob);
+        arrived = await bob.eval(path => Boolean(window.app.vault.getAbstractFileByPath(path)), SHARED);
+        if (!arrived) await sleep(1000);
+      }
+      ctx.require(arrived, 'the shared page did not reach bob1 within ten sync rounds');
+      const panelOn = async host => {
+        await host.eval(async SHARED => {
+          const path = SHARED;
+          const leaf = window.app.workspace.getLeaf('tab');
+          await leaf.openFile(window.app.vault.getAbstractFileByPath(path), { active: true, state: { mode: 'source', source: false } });
+          window.app.workspace.setActiveLeaf(leaf, { focus: true });
+          return true;
+        }, SHARED);
+        for (let wait = 0; wait < 40; wait += 1) {
+          const ready = await host.eval(path => {
+            const container = window.app.workspace.getLeavesOfType('markdown').find(item => item.view?.file?.path === path)?.view?.containerEl?.querySelector('.metadata-container');
+            const rows = container ? [...container.querySelectorAll('.metadata-property')].filter(row => /^(author|owner|reviewer)$/i.test(row.dataset.propertyKey || '')) : [];
+            return rows.length >= 3 && rows.every(row => row.querySelector('.metadata-property-value > .orbit-author-control'));
+          }, SHARED);
+          if (ready) break;
+          await sleep(250);
+        }
+        await sleep(1000);
+        if (!(await watch(host, SHARED)).error) return true;
+        return host.eval(path => ({ file: Boolean(window.app.vault.getAbstractFileByPath(path)), leaves: window.app.workspace.getLeavesOfType('markdown').filter(item => item.view?.file?.path === path).map(leaf => ({ mode: leaf.view.getMode?.(), panel: Boolean(leaf.view.containerEl.querySelector('.metadata-container')) })), props: window.app.vault.getConfig?.('propertiesInDocument') ?? null }), SHARED);
+      };
+      const others = await maint.eval(async (folder, text) => {
+        const vault = window.app.vault, opened = [];
+        for (let n = 1; n <= 4; n += 1) {
+          const path = `${folder}/其他打开的页面-${n}.md`;
+          if (!vault.getAbstractFileByPath(path)) await vault.create(path, text);
+          await window.app.workspace.getLeaf('tab').openFile(vault.getAbstractFileByPath(path), { active: false });
+          opened.push(path);
+        }
+        return opened.length;
+      }, FOLDER, page('maint'));
+      ctx.require(others === 4, 'maint did not open the four other pages');
       await sleep(1500);
-      ctx.require(!(await watch(bob, SHARED)).error && !(await watch(maint, SHARED)).error, 'no Properties panel on the shared page');
+      const panelBob = await panelOn(bob), panelMaint = await panelOn(maint);
+      ctx.require(panelBob === true && panelMaint === true, 'no Properties panel on the shared page: ' + JSON.stringify({ bob: panelBob, maint: panelMaint }));
       const opened = await clickElement(bob, '.workspace-leaf.mod-active .metadata-property[data-property-key="Author" i] .orbit-author-control button.orbit-person:last-of-type');
       await sleep(400);
       const maintPick = await pickByMouse(maint, 'Reviewer', 'bob', true);

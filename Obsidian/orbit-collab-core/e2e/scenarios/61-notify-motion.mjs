@@ -30,6 +30,14 @@ const record = host => host.eval(() => {
   return true;
 });
 const stop = host => host.eval(() => { const state = window.__orbitMotion; state.recording = false; return { clickAt: state.clickAt, frames: state.frames }; });
+const closeDialogs = async host => {
+  for (let round = 0; round < 3; round++) {
+    if (!await host.eval(() => document.querySelectorAll('.modal-container').length)) return 0;
+    if (!await clickElement(host, '.modal.orbit-guide .orbit-ui-modal-footer button.mod-primary')) await host.eval(() => { for (const button of document.querySelectorAll('.modal-container .modal-close-button')) button.click(); return true; });
+    await sleep(400);
+  }
+  return host.eval(() => document.querySelectorAll('.modal-container').length);
+};
 const mentionPane = host => host.eval(() => [...document.querySelectorAll('.orbit-notify-pane[data-pane="mentions"] .orbit-notify-row')].map(row => ({ id: row.dataset.id, key: row.dataset.key, leaving: row.classList.contains('is-leaving') })));
 
 export default {
@@ -38,6 +46,19 @@ export default {
   async run(ctx) {
     const bob = ctx.hosts.bob1;
     await waitSynced(bob);
+    const dialogs = await closeDialogs(bob);
+    if (dialogs) ctx.note(`${dialogs} dialog(s) still open after closing the first-run guide`);
+    const notices = await bob.eval(async () => {
+      const seen = [];
+      for (let round = 0; round < 20; round++) {
+        const shown = [...document.querySelectorAll('.notice-container .notice')];
+        if (!shown.length) break;
+        for (const notice of shown) { seen.push(notice.textContent.trim().slice(0, 80)); notice.click(); }
+        await new Promise(resolve => setTimeout(resolve, 250));
+      }
+      return [...new Set(seen)];
+    });
+    if (notices.length) ctx.note(`dismissed the notices over the inbox header: ${JSON.stringify(notices)}`);
     ctx.defer(() => bob.cdp.send('Emulation.setEmulatedMedia', { features: [] }).catch(() => null));
     await bob.eval(() => { window.app.plugins.plugins['orbit-notify'].setTab('activity'); return true; });
     await bob.eval(async () => Boolean(await window.app.plugins.plugins['orbit-notify'].api.open()));

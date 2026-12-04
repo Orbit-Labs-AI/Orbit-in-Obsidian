@@ -94,7 +94,7 @@ const reviewsPanel = {
       return JSON.stringify([row.path, row.state, row.title, row.round, row.updated, row.next, Boolean(row.incomplete), row.reviewers, (row.reviewers || []).map(id => memberLabels.get(id) || ""),
         row.decisionId, comments.get(row.path) || 0, note?.text || "", note?.tone || "", compact, lang]);
     };
-    const groupSpecs = waitingKeys ? this.waitingReviewGroups(shown, requests, waitingKeys, { order, pageSig, comments, listDoc, compact, lang }) : GROUPS.flatMap(([state, icon, tone]) => {
+    const groupSpecs = waitingKeys ? this.waitingReviewGroups(shown, requests, waitingKeys, { order, pageSig, comments, listDoc, compact, lang, snapshot }) : GROUPS.flatMap(([state, icon, tone]) => {
       let items = shown.filter(row => row.state === state), older = 0;
       if (state === "approved") {
         const recent = items.filter(row => now - row.updated <= RECENT || row.path === focus);
@@ -150,10 +150,13 @@ const reviewsPanel = {
     this.revealReview();
   },
 
-  waitingReviewGroups(shown, requests, waitingKeys, { order, pageSig, comments, listDoc, compact, lang }) {
+  waitingReviewGroups(shown, requests, waitingKeys, { order, pageSig, comments, listDoc, compact, lang, snapshot }) {
     const waits = row => waitingKeys.has(`page:${row.path}`);
-    const items = [...shown.filter(waits).sort(order).map(page => ({ page })), ...requests.filter(row => waitingKeys.has(`request:${row.id}`)).map(request => ({ request }))];
-    const others = shown.filter(row => !waits(row)).sort(order), [, requestIcon, requestTone] = REQUEST_GROUP, toneOf = row => GROUPS.find(([state]) => state === row.state) || GROUPS[0];
+    const { notifyEntries, joinWaiting, withEntries } = require("./waiting"), entries = notifyEntries(this, "reviews", snapshot);
+    let items = [...shown.filter(waits).sort(order).map(page => ({ page })), ...requests.filter(row => waitingKeys.has(`request:${row.id}`)).map(request => ({ request }))], extra = [];
+    if (entries) { const joined = joinWaiting(entries, items, item => [item.page ? `page:${item.page.path}` : `request:${item.request.id}`]); items = joined.items; extra = joined.entries; }
+    const waitingPages = new Set(items.filter(item => item.page).map(item => item.page));
+    const others = shown.filter(row => !waitingPages.has(row)).sort(order), [, requestIcon, requestTone] = REQUEST_GROUP, toneOf = row => GROUPS.find(([state]) => state === row.state) || GROUPS[0];
     const rowOf = item => ({
       rowKey: entry => (entry.page ? `review:${entry.page.path}` : `request:${entry.request.id}`),
       rowSig: entry => (entry.page ? pageSig(entry.page) : JSON.stringify([entry.request.id, entry.request.title, entry.request.reason, entry.request.sender, compact, lang])),
@@ -164,11 +167,11 @@ const reviewsPanel = {
       },
       ...item,
     });
-    return [rowOf({
+    return [withEntries(rowOf({
       key: "reviews:@waiting", pageKey: "reviews:@waiting", datasetGroup: "@waiting", title: t("Waiting for me"), tip: t(require("../../orbit-collab-core/notify-sections").SECTION_INFO.reviews.describe),
       get icon() { return kindIcon(listDoc.createElement("span"), "inbox", "", "accent"); }, iconKey: "review:inbox:accent", count: items.length, folded: false, items: () => items,
       tail: items.length ? null : body => kit.el(body, "p", "orbit-board-group-note", t("Nothing waits for you here.")), tailSig: items.length ? "" : `nothing:${lang}`,
-    }), ...(others.length ? [rowOf({
+    }), extra, this), ...(others.length ? [rowOf({
       key: "reviews:@others", pageKey: "reviews:@others", datasetGroup: "@others", title: t("Other reviews involving you"),
       get icon() { return kindIcon(listDoc.createElement("span"), "file-check-2", "", "gray"); }, iconKey: "review:file-check-2:gray", count: others.length, folded: true,
       items: () => others.map(page => ({ page })),

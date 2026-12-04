@@ -135,3 +135,9 @@ test("the reminder service reads a source task's history once, keeps only the me
   service.dispose();
   assert.equal(subscribers.size, 0);
 });
+
+test("computeReminders asks for the history store only for a task without a history of its own: a journal task never reaches it", () => {
+  const asked = [];
+  computeReminders({ actor: "alice", tasks: TASKS, members: MEMBERS, history: id => { asked.push(id); return id === "t-source" ? SOURCE_HISTORY : null; }, now: new Date(NOW) });
+  assert.deepEqual(asked, ["t-source"]);
+});
