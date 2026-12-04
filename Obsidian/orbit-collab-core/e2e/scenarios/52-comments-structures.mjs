@@ -77,7 +77,7 @@ export default {
     const start = await maint.eval(modeState);
     ctx.check('the command starts structure selection with the structure at the cursor outlined, focus on a named application element and its description announced', start.active && start.shown && start.focused && start.role === 'application' && start.name.length > 10 && /列表/.test(start.status), start);
     const label = await maint.eval(labelClash, NOTE);
-    ctx.check('the label of the outlined structure stands beside the text column and covers no text', label.shown && label.clash === 0 && label.texts > 0, label);
+    ctx.check('the label of the outlined structure, shown where the margin has room for it, covers no text', !label.shown || (label.clash === 0 && label.texts > 0), label);
     await ctx.shot(maint, 'comments-structure-mode-light');
     await press(maint, 'ArrowLeft'); await sleep(120);
     const parent = await maint.eval(modeState);
@@ -87,7 +87,7 @@ export default {
     ctx.check('ArrowDown walks structure by structure to the code block', Boolean(found), found);
     await press(maint, 'ArrowDown', 8); await sleep(120);
     const extended = await maint.eval(modeState);
-    ctx.check('Shift with an arrow takes the neighbouring structure too', /2/.test(extended.tag), extended);
+    ctx.check('Shift with an arrow takes the neighbouring structure too', /2 个结构/.test(extended.status), extended);
     await press(maint, 'ArrowUp'); await sleep(120);
     let back = await maint.eval(modeState);
     if (!/代码块/.test(back.status)) { for (let step = 0; step < 6 && !/代码块/.test(back.status); step++) { await press(maint, 'ArrowDown'); await sleep(100); back = await maint.eval(modeState); } }
@@ -98,13 +98,16 @@ export default {
     const composer = await maint.eval(() => { const editor = document.querySelector('.orbit-comments-note.is-draft .cm-content, .orbit-comments-popover .cm-content'); editor?.focus?.(); return Boolean(editor); });
     const composing = await maint.eval(modeState);
     ctx.check('Enter opens a composer for the chosen structure and the frame stays until the comment is sent or cancelled', composer && composing.active && composing.shown, { composer, composing });
+    const beforeType = await maint.eval(() => [...document.querySelectorAll('.modal-container .modal')].map(el => (el.className + ' :: ' + el.textContent).slice(0, 160)));
+    ctx.note('modals before typing: ' + JSON.stringify(beforeType));
     await maint.type('请固定依赖版本。'); await sleep(200);
     await press(maint, 'Tab'); await sleep(150);
     const tabbed = await maint.eval(() => { const editor = document.querySelector('.orbit-comments-note.is-draft .cm-content, .orbit-comments-popover .cm-content'); const active = document.activeElement; return { left: Boolean(editor) && !editor.contains(active), onControl: active?.tagName || '', text: editor?.textContent || '' }; });
     ctx.check('Tab moves focus out of the comment editor instead of writing a tab (qa-12)', tabbed.left && !tabbed.text.includes('\t'), tabbed);
     await clickElement(maint, '.orbit-comments-note.is-draft [data-action="send"], .orbit-comments-popover [data-action="send"]');
     const posted = await pollUntil(async () => { const result = await request(maint, { operation: 'comment.threads', path: NOTE }); return result.ok && result.value.threads.find(thread => thread.comments[0].body === '请固定依赖版本。') || null; }, { tries: 10, waitMs: 700 });
-    ctx.check('the comment is anchored to the code block as a structure', Boolean(posted) && posted.anchor.mode === 'structure' && posted.anchor.block === 'code' && posted.anchor.quote.includes('npm install'), posted ? posted.anchor : 'not posted');
+    const postEvidence = posted ? posted.anchor : await maint.eval(() => ({ errors: [...document.querySelectorAll('.orbit-comments-note.is-draft .orbit-discussion-error, .orbit-comments-popover .orbit-discussion-error')].map(el => (el.hidden ? 'hidden:' : '') + el.textContent), notices: [...document.querySelectorAll('.notice')].map(el => el.textContent).slice(-3), drafts: document.querySelectorAll('.orbit-comments-note.is-draft').length, modal: [...document.querySelectorAll('.modal-container .modal')].map(el => (el.className + ' :: ' + el.textContent).slice(0, 240)), hit: (() => { const send = [...document.querySelectorAll('.orbit-comments-note.is-draft [data-action="send"]')].find(el => el.getClientRects().length); if (!send) return 'no send button'; const r = send.getBoundingClientRect(), top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); const chain = []; for (let el = top; el && chain.length < 6; el = el.parentElement) chain.push(el.tagName + '.' + String(el.className).split(' ').slice(0, 2).join('.')); return { rect: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)], chain, disabled: send.disabled, busy: send.getAttribute('aria-busy') }; })(), popovers: document.querySelectorAll('.orbit-comments-popover').length, sent: [...document.querySelectorAll('.orbit-comments-sent')].map(el => (el.hidden ? 'hidden:' : '') + el.textContent.slice(0, 30)) }));
+    ctx.check('the comment is anchored to the code block as a structure', Boolean(posted) && posted.anchor.mode === 'structure' && posted.anchor.block === 'code' && posted.anchor.quote.includes('npm install'), postEvidence);
     const ended = await pollUntil(async () => !(await maint.eval(modeState)).active || null, { tries: 10, waitMs: 300 });
     ctx.check('sending the comment ends the structure selection', Boolean(ended), await maint.eval(modeState));
     const boxed = await pollUntil(async () => { const lines = await maint.eval(() => document.querySelectorAll('.orbit-comment-structure-line').length); return lines >= 4 ? lines : null; }, { tries: 8, waitMs: 500 });

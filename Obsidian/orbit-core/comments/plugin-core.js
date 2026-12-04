@@ -524,6 +524,8 @@ class CommentsCorePlugin extends Plugin {
   startStructureMode(view = this.activeMarkdown()) {
     if (!view?.file) throw new Error("Open a Markdown note first.");
     this.structureMode?.exit();
+    const open = this.popoverInstance?.current;
+    if (open && !String(open.editor?.getValue?.() ?? "").trim()) this.popoverInstance.close();
     const { StructureMode } = require("./structure-mode");
     this.structureMode = new StructureMode(this, view, { onExit: mode => { if (this.structureMode === mode) this.structureMode = null; } });
     return this.structureMode;

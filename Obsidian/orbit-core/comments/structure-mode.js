@@ -214,7 +214,11 @@ class StructureMode {
   reveal() {
     const span = this.span;
     if (!span) return;
-    if (!this.reading) { try { this.view.editor.scrollIntoView({ from: { line: span.line, ch: 0 }, to: { line: span.endLine, ch: 0 } }, false); } catch {} }
+    let vertical = null;
+    try { vertical = this.verticalOf(span); } catch { vertical = null; }
+    const top = this.scroller.scrollTop, bottom = top + this.scroller.clientHeight;
+    if (vertical && vertical.top >= top + EDGE && vertical.bottom <= bottom - 2 * LABEL_GAP) return;
+    if (!this.reading) { try { this.view.editor.scrollIntoView({ from: { line: span.line, ch: 0 }, to: { line: span.endLine, ch: 0 } }, true); } catch {} }
     else { try { this.view.previewMode?.applyScroll?.(span.line); } catch {} }
     this.schedule();
   }
