@@ -14,93 +14,30 @@ const { registerCatalogs } = require('../../orbit-core/runtime/i18n');
 const { SplitExplorerSettingTab } = require('../../orbit-core/split-explorer/settings-tab');
 const { SplitExplorerCorePlugin } = require('../../orbit-core/split-explorer/explorer-core');
 const { releaseKitStyles } = require('../../orbit-core/ui/kit-styles');
-const collab = require('./collab');
+require('./collab/strings');
+const collabConstants = require('./collab/constants');
+const policy = require('./collab/policy');
+const reviews = require('./collab/reviews');
+const suite = require('./collab/suite');
 
-registerCatalogs([() => require('../../orbit-core/locales/shared/loading'), () => require('../../orbit-core/locales/shared/common')]);
+registerCatalogs([
+  () => require('../../orbit-core/locales/shared/loading'),
+  () => require('../../orbit-core/locales/shared/common'),
+  () => require('../../orbit-core/locales/shared/keyed-list'),
+]);
 
 class SplitExplorerPlugin extends SplitExplorerCorePlugin {
   constructor(...args) {
     super(...args);
     this.login = null;
-    this.suite = new collab.CollabSuite(this);
+    this.suite = new suite.CollabSuite(this);
   }
-
-  defaults() {
-    return collab.DEFAULTS;
-  }
-
-  sanitize(saved) {
-    return collab.sanitizeSettings(saved);
-  }
-
-  refreshLogin() {
-    return this.suite.policy.refreshLogin();
-  }
-
-  showMemberFolders() {
-    return this.suite.expandOwnFolders();
-  }
-
-  get reviewLists() {
-    return this.suite.reviews.reviewLists;
-  }
-
-  reviewer() {
-    return this.suite.reviews.reviewer();
-  }
-
-  reviewable(view) {
-    return this.suite.reviews.reviewable(view);
-  }
-
-  loadReviews(options) {
-    return this.suite.reviews.loadReviews(options);
-  }
-
-  noteReview(file) {
-    return this.suite.reviews.noteReview(file);
-  }
-
-  markReview(files) {
-    return this.suite.reviews.markReview(files);
-  }
-
-  reviewPages(pane) {
-    return this.suite.reviews.reviewPages(pane);
-  }
-
-  reviewCount(view) {
-    return this.suite.reviews.reviewCount(view);
-  }
-
-  setReview(view, on) {
-    return this.suite.reviews.setReview(view, on);
-  }
-
-  moreReviewRows(view, state, count) {
-    return this.suite.reviews.moreReviewRows(view, state, count);
-  }
-
-  reviewRow(list, item, active) {
-    return this.suite.reviews.reviewRow(list, item, active);
-  }
-
-  reviewListKey(view, event, state) {
-    return this.suite.reviews.reviewListKey(view, event, state);
-  }
-
-  moveHistory() {
-    return this.suite.moveHistory();
-  }
-
-  teamSettings() {
-    return this.suite.policy.teamSettings();
-  }
-
-  propertyOrder() {
-    return this.suite.propertyOrder();
-  }
-
+  defaults() { return policy.DEFAULTS; }
+  sanitize(saved) { return policy.sanitizeSettings(saved); }
+  get reviewLists() { return this.suite.reviews.reviewLists; }
+  showMemberFolders() { return this.suite.expandOwnFolders(); }
+  moveHistory() { return this.suite.moveHistory(); }
+  propertyOrder() { return this.suite.propertyOrder(); }
   onunload() {
     super.onunload();
     require('../../orbit-core/ui/floating').closeOverlays(this);
@@ -108,30 +45,18 @@ class SplitExplorerPlugin extends SplitExplorerCorePlugin {
   }
 }
 
+for (const m of ['refreshLogin', 'teamSettings']) SplitExplorerPlugin.prototype[m] = function (...a) { return this.suite.policy[m](...a); };
+for (const m of ['reviewer', 'reviewable', 'loadReviews', 'noteReview', 'markReview', 'reviewPages', 'reviewCount', 'setReview', 'moreReviewRows', 'reviewRow', 'reviewListKey']) {
+  SplitExplorerPlugin.prototype[m] = function (...a) { return this.suite.reviews[m](...a); };
+}
+
 const exportBag = {
-  ...constants,
-  ...settingsCore,
-  ...stringsCore,
-  ...rules,
-  ...hidden,
-  ...diskMove,
-  ...history,
-  ...classifier,
-  ...obsidianHooks,
-  ...modals,
-  ...collab,
-  SplitExplorerSettingTab,
-  SplitExplorerCorePlugin,
-  SplitExplorerPlugin,
+  ...constants, ...settingsCore, ...stringsCore, ...rules, ...hidden, ...diskMove, ...history, ...classifier,
+  ...obsidianHooks, ...modals, ...collabConstants, ...policy, ...reviews, ...suite,
+  SplitExplorerSettingTab, SplitExplorerCorePlugin, SplitExplorerPlugin,
 };
-Object.defineProperty(exportBag, 'T', {
-  enumerable: true,
-  get: () => stringsCore.getT(),
-});
-Object.defineProperty(exportBag, 'sections', {
-  enumerable: true,
-  get: () => require('../../orbit-core/split-explorer/sections'),
-});
+Object.defineProperty(exportBag, 'T', { enumerable: true, get: () => stringsCore.getT() });
+Object.defineProperty(exportBag, 'sections', { enumerable: true, get: () => require('../../orbit-core/split-explorer/sections') });
 SplitExplorerPlugin.__exports = Object.freeze(exportBag);
 
 module.exports = SplitExplorerPlugin;

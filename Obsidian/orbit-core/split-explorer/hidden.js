@@ -4,75 +4,46 @@ const { AGENT, HUMAN, HISTORY_DIR, NEVER_SHOWN, TRASH_DIR } = require('./constan
 const { safeVaultPath, isHiddenPath } = require('./settings-core');
 const { parseRules, ruleMatch, ruleSection, isLiteralLineFor } = require('./rules');
 
-function parentOf(path) {
-  const slash = String(path).lastIndexOf('/');
-  return slash < 0 ? '' : path.slice(0, slash);
+const parentOf = (p) => { const s = String(p).lastIndexOf('/'); return s < 0 ? '' : p.slice(0, s); };
+const parseShowList = (ls) => parseRules(ls.map((l) => String(l).trim().replace(/\/+$/, '')));
+
+function protectedPath(p, cfg) {
+  const parts = String(p).split('/'), low = String(p).toLowerCase(), c = cfg?.toLowerCase().replace(/\/+$/, '');
+  if (parts.some((n) => NEVER_SHOWN.has(n.toLowerCase()))) return true;
+  if (c && (low === c || low.startsWith(`${c}/`))) return true;
+  const r = parts[0].toLowerCase();
+  return r === HISTORY_DIR || r === TRASH_DIR;
 }
 
-function parseShowList(lines) {
-  return parseRules(lines.map((line) => String(line).trim().replace(/\/+$/, '')));
-}
-
-function protectedPath(path, configDir) {
-  const names = String(path).split('/');
-  if (names.some((name) => NEVER_SHOWN.has(name.toLowerCase()))) return true;
-  const lower = String(path).toLowerCase();
-  const config = configDir?.toLowerCase().replace(/\/+$/, '');
-  if (config && (lower === config || lower.startsWith(`${config}/`))) return true;
-  const root = names[0].toLowerCase();
-  return root === HISTORY_DIR || root === TRASH_DIR;
-}
-
-function hiddenVisibility(path, rules, configDir, all = false) {
-  if (!safeVaultPath(path)) return { shown: false, by: 'unsafe' };
-  if (protectedPath(path, configDir)) return { shown: false, by: 'protected' };
-  const names = path.split('/');
-  const first = names.findIndex((name) => name.startsWith('.'));
+function hiddenVisibility(p, rules, cfg, all = false) {
+  if (!safeVaultPath(p)) return { shown: false, by: 'unsafe' };
+  if (protectedPath(p, cfg)) return { shown: false, by: 'protected' };
+  const parts = p.split('/'), first = parts.findIndex((n) => n.startsWith('.'));
   if (first < 0) return { shown: true, by: 'shown' };
-  for (let index = first; index < names.length; index++) {
-    const item = { path: names.slice(0, index + 1).join('/'), name: names[index], folder: true };
-    const rule = ruleMatch(rules, item);
-    if (rule?.section === HUMAN) return { shown: false, by: 'line', rule };
-    if (!rule && !all && names[index].startsWith('.')) return { shown: false, by: 'off' };
+  for (let i = first; i < parts.length; i++) {
+    const r = ruleMatch(rules, { path: parts.slice(0, i + 1).join('/'), name: parts[i], folder: true });
+    if (r?.section === HUMAN) return { shown: false, by: 'line', rule: r };
+    if (!r && !all && parts[i].startsWith('.')) return { shown: false, by: 'off' };
   }
   return { shown: true, by: 'shown' };
 }
 
-function linesForShow(lines, path, show) {
-  const kept = lines.filter((line) => !isLiteralLineFor(line, path));
+function linesForShow(ls, p, show) {
+  const kept = ls.filter((l) => !isLiteralLineFor(l, p));
   if (show === null) return kept;
-  const item = { path, name: path.split('/').pop(), folder: true };
   const want = show ? AGENT : HUMAN;
-  return ruleSection(parseShowList(kept), item) === want ? kept : [...kept, `${show ? '' : '!'}/${path}`];
+  return ruleSection(parseShowList(kept), { path: p, name: p.split('/').pop(), folder: true }) === want ? kept : [...kept, `${show ? '' : '!'}/${p}`];
 }
 
 function revealHidden(original, shows) {
-  const accepts = (path) => {
-    try {
-      return Boolean(shows(path));
-    } catch (error) {
-      console.error('Orbit Split View: could not decide whether to show', path, error);
-      return false;
+  const ok = (p) => { try { return Boolean(shows(p)); } catch (e) { console.error('Orbit Split View: could not decide whether to show', p, e); return false; } };
+  return async function (real, p, ...rest) {
+    if (typeof p === 'string' && isHiddenPath(p) && ok(p)) {
+      try { const res = await this.reconcileFileInternal(real, p); if (ok(p)) return res; }
+      catch (e) { if (e?.code !== 'ENOENT') console.error('Orbit Split View: could not read', p, e); }
     }
-  };
-  return async function (realPath, path, ...rest) {
-    if (typeof path === 'string' && isHiddenPath(path) && accepts(path)) {
-      try {
-        const result = await this.reconcileFileInternal(realPath, path);
-        if (accepts(path)) return result;
-      } catch (error) {
-        if (error?.code !== 'ENOENT') console.error('Orbit Split View: could not read', path, error);
-      }
-    }
-    return original.call(this, realPath, path, ...rest);
+    return original.call(this, real, p, ...rest);
   };
 }
 
-module.exports = {
-  parentOf,
-  parseShowList,
-  protectedPath,
-  hiddenVisibility,
-  linesForShow,
-  revealHidden,
-};
+module.exports = { parentOf, parseShowList, protectedPath, hiddenVisibility, linesForShow, revealHidden };
