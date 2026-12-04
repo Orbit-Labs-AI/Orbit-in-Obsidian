@@ -468,104 +468,6 @@ describe("controls: action bar", () => {
   });
 });
 
-describe("controls: choice cards", () => {
-  const OPTIONS = [
-    { id: "team", title: "Team can edit", help: "Everyone in the team" },
-    { id: "participants", title: "Participants only" },
-    { id: "owner", title: "Only the owner", disabled: true },
-    { id: "admins", title: "Admins" },
-  ];
-
-  it("single choice cards are a radio group with one tab stop on the chosen card", () => {
-    const { controls, host } = setup();
-    const group = controls.choiceCards(host, { options: OPTIONS, value: "participants", label: "Permissions", field: "permission" });
-    assert.equal(group.el.getAttribute("role"), "radiogroup");
-    assert.equal(group.el.getAttribute("aria-label"), "Permissions");
-    assert.equal(group.el.dataset.field, "permission");
-    const cards = group.el.children;
-    assert.deepEqual(cards.map(card => card.getAttribute("role")), ["radio", "radio", "radio", "radio"]);
-    assert.deepEqual(cards.map(card => card.getAttribute("aria-checked")), ["false", "true", "false", "false"]);
-    assert.deepEqual(cards.map(card => card.tabIndex), [-1, 0, -1, -1]);
-    assert.equal(group.get(), "participants");
-  });
-
-  it("arrow keys move and choose in a radio group, skip disabled cards, and only move when focus does not choose", () => {
-    const { env, controls, host } = setup();
-    const changes = [];
-    const group = controls.choiceCards(host, { options: OPTIONS, value: "team", onChange: value => changes.push(value) });
-    const [team, , , admins] = group.el.children;
-    team.focus();
-    env.key(team, "ArrowDown");
-    assert.equal(env.doc.activeElement.dataset.id, "participants");
-    env.key(env.doc.activeElement, "ArrowDown");
-    assert.equal(env.doc.activeElement, admins);
-    assert.deepEqual(changes, ["participants", "admins"]);
-    env.key(admins, "Home");
-    assert.equal(env.doc.activeElement, team);
-    const still = controls.choiceCards(host, { options: OPTIONS, value: "team", followFocus: false, onChange: value => changes.push(value) });
-    const first = still.el.children[0];
-    first.focus();
-    env.key(first, "End");
-    assert.equal(env.doc.activeElement.dataset.id, "admins");
-    assert.equal(still.get(), "team");
-    click(env, env.doc.activeElement);
-    assert.equal(still.get(), "admins");
-    assert.deepEqual(changes, ["participants", "admins", "team", "admins"]);
-  });
-
-  it("multiple choice cards toggle each card and report every chosen id", () => {
-    const { env, controls, host } = setup();
-    const changes = [];
-    const group = controls.choiceCards(host, { options: OPTIONS, multiple: true, value: ["team"], onChange: value => changes.push(value) });
-    assert.equal(group.el.getAttribute("role"), "group");
-    assert.ok(group.el.classList.contains("mod-multiple"));
-    const cards = group.el.children;
-    assert.deepEqual(cards.map(card => card.getAttribute("role")), ["checkbox", "checkbox", "checkbox", "checkbox"]);
-    assert.deepEqual(cards.map(card => card.tabIndex), [0, 0, -1, 0]);
-    click(env, cards[1]);
-    click(env, cards[0]);
-    click(env, cards[2]);
-    assert.deepEqual(changes, [["team", "participants"], ["participants"]]);
-  });
-
-  it("set() and setDisabled() never call onChange, and a disabled group refuses clicks", () => {
-    const { env, controls, host } = setup();
-    let changes = 0;
-    const group = controls.choiceCards(host, { options: OPTIONS, value: "team", onChange: () => { changes++; } });
-    group.set("admins");
-    assert.equal(group.get(), "admins");
-    group.set("nothing");
-    assert.equal(group.get(), undefined);
-    group.setDisabled(true);
-    click(env, group.el.children[0]);
-    assert.ok(group.el.children.every(card => card.disabled));
-    group.setDisabled(false);
-    assert.equal(group.el.children[2].disabled, true);
-    assert.equal(changes, 0);
-  });
-
-  it("a card is named by its title and described by its help, with ids unique across bundles", () => {
-    const { env, controls, host } = setup();
-    const other = loadControls(env).controls;
-    const a = controls.choiceCards(host, { options: OPTIONS.slice(0, 1) }).el.children[0];
-    const b = other.choiceCards(host, { options: OPTIONS.slice(0, 1) }).el.children[0];
-    const titleOf = card => env.doc.getElementById(card.getAttribute("aria-labelledby"));
-    assert.equal(titleOf(a).textContent, "Team can edit");
-    assert.equal(env.doc.getElementById(a.getAttribute("aria-describedby")).textContent, "Everyone in the team");
-    assert.notEqual(a.getAttribute("aria-labelledby"), b.getAttribute("aria-labelledby"));
-  });
-
-  it("cardOf gives the caller the card, its title and its extra slot", () => {
-    const { env, controls, host } = setup();
-    const group = controls.choiceCards(host, { options: [{ id: 7, render: title => env.element("strong", { parent: title, text: "Seven" }) }] });
-    const entry = group.cardOf("7");
-    assert.equal(entry.title.textContent, "Seven");
-    env.element("span", { parent: entry.extra, text: "3 votes" });
-    assert.equal(entry.card.textContent, "Seven3 votes");
-    assert.equal(group.cardOf("missing"), null);
-  });
-});
-
 describe("controls: banner", () => {
   it("a banner shows its tone's icon, its lines and a fix, and hides what is empty", () => {
     const { env, controls, host } = setup();
@@ -913,7 +815,6 @@ describe("controls: hooks, names and words", () => {
     controls.personChip(host, "a", { label: "A", onClick: () => {}, onRemove: () => {} });
     controls.inlineMark(host, { text: "1", label: "One", action: "one", onClick: () => {} });
     controls.actionBar(host, { actions: [{ icon: "reply", label: "Reply", action: "reply" }] });
-    controls.choiceCards(host, { field: "mode", label: "Mode", options: [{ id: "a", title: "A" }] });
     env.event(env.byClass("orbit-ui-menu-button", host)[0], "click");
     const interactive = env.all().filter(node => ["BUTTON", "INPUT", "SUMMARY"].includes(node.tagName) || ["option", "radio", "checkbox"].includes(node.getAttribute("role")));
     const nameOf = node => (node.getAttribute("aria-label") || (node.getAttribute("aria-labelledby") ? env.doc.getElementById(node.getAttribute("aria-labelledby"))?.textContent : "") || node.textContent || "").trim();

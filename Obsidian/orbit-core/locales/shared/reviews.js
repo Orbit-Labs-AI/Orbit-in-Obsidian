@@ -1,4 +1,5 @@
 "use strict";
+
 module.exports = {
   "Reviews": "审阅",
   "Search reviews…": "搜索审阅…",

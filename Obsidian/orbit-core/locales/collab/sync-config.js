@@ -1,4 +1,5 @@
 "use strict";
+
 module.exports = {
   "Team settings": "团队设置",
   "Team settings are not running.": "团队设置同步未运行。",
@@ -8,7 +9,8 @@ module.exports = {
   "You maintain the team settings: changes on this device are shared.": "你负责维护团队设置：本设备上的更改会共享给所有人。",
   "This device follows the team settings managed by {maintainers}.": "本设备使用由 {maintainers} 维护的团队设置。",
   "Waiting for Orbit Identity before applying team settings.": "正在等待 Orbit Identity，随后应用团队设置。",
-  "Obsidian settings, plugin settings, the sidebar layout, themes, snippets, enabled plugins and plugin builds come from Git. Identity and device bindings stay on this device; read marks and open tabs follow your account.": "Obsidian 设置、插件设置、侧栏布局、主题、CSS 片段、启用的插件和插件版本都通过 Git 同步。身份和本机绑定只保存在本设备；已读状态和打开的标签页跟随你的账号。",
+  "Obsidian settings, plugin settings, the sidebar layout, themes, snippets, enabled plugins and plugin builds come from Git. Identity and device bindings stay on this device; read marks and open tabs follow your account.":
+    "Obsidian 设置、插件设置、侧栏布局、主题、CSS 片段、启用的插件和插件版本都通过 Git 同步。身份和本机绑定只保存在本设备；已读状态和打开的标签页跟随你的账号。",
   "Could not update {path}: {error}": "无法更新 {path}：{error}",
   "Apply team settings now": "立即应用团队设置",
   "Applies the shared settings again without restarting Obsidian.": "重新应用共享设置，无需重启 Obsidian。",
@@ -45,7 +47,8 @@ module.exports = {
   "own values for: {keys}": "自定义的设置项：{keys}",
   "Your appearance change stays on this device; the team's appearance still applies to everything else. Orbit Sync settings can reset it.": "你的外观更改只保留在本设备；其余外观仍使用团队设置。可在 Orbit Sync 设置中恢复为团队外观。",
   "{path} keeps changing on this device; Orbit Sync stopped writing your appearance changes until the team's appearance changes.": "{path} 在本设备上反复被修改；在团队外观再次变化前，Orbit Sync 不再写入你的外观更改。",
-  "No account is known for this device (Orbit Identity gave none, and Git's e-mail is not a GitHub noreply address). The team settings apply; your changes to the team's files stay on this device, uncommitted.": "无法确定本设备的账号（Orbit Identity 没有给出账号，Git 的邮箱也不是 GitHub noreply 地址）。团队设置照常应用；你对团队文件的修改只保留在本设备，不会提交。",
+  "No account is known for this device (Orbit Identity gave none, and Git's e-mail is not a GitHub noreply address). The team settings apply; your changes to the team's files stay on this device, uncommitted.":
+    "无法确定本设备的账号（Orbit Identity 没有给出账号，Git 的邮箱也不是 GitHub noreply 地址）。团队设置照常应用；你对团队文件的修改只保留在本设备，不会提交。",
   "{plugin} could not load its update; its previous build runs until the next update arrives.": "{plugin} 的更新无法加载；在下一次更新到来之前，继续运行上一个版本。",
   "Another device keeps rewriting Orbit Sync's block in .gitignore; update Orbit Sync on every maintainer device.": "另一台设备在反复改写 .gitignore 中 Orbit Sync 管理的部分；请在维护者的每台设备上更新 Orbit Sync。",
 };

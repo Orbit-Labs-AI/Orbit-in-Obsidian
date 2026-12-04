@@ -126,9 +126,8 @@ function rowNav(container, { rowSelector, onOpen = null, onToggle = null, onEsca
   if (focused) { lastFocused = focused; lastIndex = Math.max(0, navigable().indexOf(focused)); }
   const ownsClass = !container.classList.contains(ROW_NAV_CLASS);
   if (ownsClass) container.classList.add(ROW_NAV_CLASS);
-  container.addEventListener("keydown", onKeydown);
-  container.addEventListener("focusin", onFocusIn);
-  container.addEventListener("focusout", onFocusOut);
+  const events = [["keydown", onKeydown], ["focusin", onFocusIn], ["focusout", onFocusOut]];
+  for (const [ev, fn] of events) container.addEventListener(ev, fn);
   const observer = typeof win?.MutationObserver === "function" ? new win.MutationObserver(onMutations) : null;
   observer?.observe(container, { childList: true, subtree: true, attributeFilter: ["hidden", "inert", "aria-hidden"] });
 
@@ -141,9 +140,7 @@ function rowNav(container, { rowSelector, onOpen = null, onToggle = null, onEsca
     dispose() {
       if (disposed) return;
       disposed = true;
-      container.removeEventListener("keydown", onKeydown);
-      container.removeEventListener("focusin", onFocusIn);
-      container.removeEventListener("focusout", onFocusOut);
+      for (const [ev, fn] of events) container.removeEventListener(ev, fn);
       observer?.disconnect();
       if (ownsClass) container.classList.remove(ROW_NAV_CLASS);
       stop = lastFocused = null;

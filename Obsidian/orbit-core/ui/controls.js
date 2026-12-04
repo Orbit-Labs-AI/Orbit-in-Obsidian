@@ -7,24 +7,23 @@ const { uiState } = require("./state");
 const CONTROLS_CATALOG = () => require("../locales/shared/controls");
 registerCatalogs?.([CONTROLS_CATALOG]);
 
-const LIVE_TIME_INTERVAL_MS = 60000;
-const LIVE_TIME_REGISTRY_KEY = Symbol.for("orbit.liveTime.v1");
-const MENU_SEARCH_MIN_OPTIONS = 9;
-const MENU_TYPEAHEAD_RESET_MS = 700;
+const LIVE_TIME_INTERVAL_MS = 60000, LIVE_TIME_REGISTRY_KEY = Symbol.for("orbit.liveTime.v1");
+const MENU_SEARCH_MIN_OPTIONS = 9, MENU_TYPEAHEAD_RESET_MS = 700;
 const CONTROL_TONES = Object.freeze(["gray", "accent", "blue", "cyan", "green", "yellow", "orange", "red", "purple", "pink"]);
 const BANNER_TONES = Object.freeze(["info", "warning", "error", "success"]);
 const FRESHNESS_STATES = Object.freeze(["fresh", "stale", "loading", "offline", "limited", "error", "waiting"]);
 const MARK_TONES = new Set(["muted", "accent", "success", "warning", "error"]);
 const BANNER_ICONS = { info: "info", warning: "triangle-alert", error: "circle-alert", success: "circle-check" };
-const MAC_KEYS = { Mod: "⌘", Meta: "⌘", Cmd: "⌘", Ctrl: "⌃", Shift: "⇧", Alt: "⌥", Enter: "↵", Escape: "Esc", Backspace: "⌫", Delete: "⌦", Tab: "⇥", Space: "Space", ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→" };
-const OTHER_KEYS = { Mod: "Ctrl", Meta: "Win", Cmd: "Ctrl", Ctrl: "Ctrl", Shift: "Shift", Alt: "Alt", Enter: "Enter", Escape: "Esc", Backspace: "Backspace", Delete: "Del", Tab: "Tab", Space: "Space", ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→" };
+const ARROWS = { Escape: "Esc", Space: "Space", ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→" };
+const MAC_KEYS = { ...ARROWS, Mod: "⌘", Meta: "⌘", Cmd: "⌘", Ctrl: "⌃", Shift: "⇧", Alt: "⌥", Enter: "↵", Backspace: "⌫", Delete: "⌦", Tab: "⇥" };
+const OTHER_KEYS = { ...ARROWS, Mod: "Ctrl", Meta: "Win", Cmd: "Ctrl", Ctrl: "Ctrl", Shift: "Shift", Alt: "Alt", Enter: "Enter", Backspace: "Backspace", Delete: "Del", Tab: "Tab" };
 
 const ensureStyles = doc => require("./kit-styles").ensureKitStyles(doc, "controls");
 const drawIcon = (holder, icon) => (typeof icon === "string" && icon ? kit.fillIcon(holder, icon) : icon?.nodeType === 1 ? (holder.appendChild(icon), true) : false);
 const iconSlot = (parent, icon, cls) => { const s = kit.el(parent, "span", cls); s.setAttribute("aria-hidden", "true"); drawIcon(s, icon); return s; };
 const copyIcon = icon => (icon?.nodeType === 1 ? icon.cloneNode(true) : icon);
 const toneOf = (tone, fb) => (CONTROL_TONES.includes(tone) ? tone : fb);
-const sameId = (a, b) => a !== undefined && a !== null && b !== undefined && b !== null && String(a) === String(b);
+const sameId = (a, b) => a != null && b != null && String(a) === String(b);
 const nextId = (doc, p) => `${p}-${++uiState(doc).pickerSerial}`;
 const norm = s => String(s ?? "").normalize("NFKC").toLocaleLowerCase();
 
@@ -49,7 +48,7 @@ function chip(parent, { text = "", tone = "gray", icon, size = "m", outline = fa
 
 function count(parent, value, { accent = false } = {}) {
   ensureStyles(parent.ownerDocument);
-  return kit.el(parent, "span", accent ? "orbit-ui-count mod-accent" : "orbit-ui-count", value === undefined || value === null || value === false ? "" : String(value));
+  return kit.el(parent, "span", accent ? "orbit-ui-count mod-accent" : "orbit-ui-count", value == null || value === false ? "" : String(value));
 }
 
 function dot(parent, { tone = "accent", label = "" } = {}) {
@@ -65,11 +64,7 @@ function keyText(keys, mac = Boolean(Platform?.isMacOS)) {
   const names = mac ? MAC_KEYS : OTHER_KEYS;
   return keys.map(k => names[k] ?? (String(k).length === 1 ? String(k).toUpperCase() : String(k))).join(mac ? "" : "+");
 }
-
-function kbd(parent, keys) {
-  ensureStyles(parent.ownerDocument);
-  return kit.el(parent, "kbd", "orbit-ui-kbd", keyText(keys));
-}
+function kbd(parent, keys) { ensureStyles(parent.ownerDocument); return kit.el(parent, "kbd", "orbit-ui-kbd", keyText(keys)); }
 
 function kind(parent, { icon, label = "", tone = "gray" } = {}) {
   ensureStyles(parent.ownerDocument);
@@ -91,19 +86,18 @@ function kind(parent, { icon, label = "", tone = "gray" } = {}) {
 function liveTime(el, at, { format, now = Date.now } = {}) {
   const doc = el.ownerDocument, win = doc.defaultView;
   const reg = typeof doc[LIVE_TIME_REGISTRY_KEY]?.entries?.set === "function"
-    ? doc[LIVE_TIME_REGISTRY_KEY]
-    : (doc[LIVE_TIME_REGISTRY_KEY] = { entries: new Map(), timer: 0 });
+    ? doc[LIVE_TIME_REGISTRY_KEY] : (doc[LIVE_TIME_REGISTRY_KEY] = { entries: new Map(), timer: 0 });
   let time = at;
   const stopTimer = () => { if (reg.timer) win?.clearInterval?.(reg.timer); reg.timer = 0; };
   const refresh = () => {
-    const rel = kit.relativeTime(time, now());
-    const text = rel && typeof format === "function" ? format(rel) : rel;
+    const rel = kit.relativeTime(time, now()), text = rel && typeof format === "function" ? format(rel) : rel;
     if (el.textContent !== text) el.textContent = text;
   };
   const stamp = () => {
     if (el.tagName !== "TIME") return;
     const ms = typeof time === "string" ? Date.parse(time) : Number(time);
-    Number.isFinite(ms) && ms > 0 ? el.setAttribute("datetime", new Date(ms).toISOString()) : el.removeAttribute("datetime");
+    if (Number.isFinite(ms) && ms > 0) el.setAttribute("datetime", new Date(ms).toISOString());
+    else el.removeAttribute("datetime");
   };
   const start = () => {
     reg.entries.set(el, refresh);
@@ -117,11 +111,10 @@ function liveTime(el, at, { format, now = Date.now } = {}) {
       }, LIVE_TIME_INTERVAL_MS);
     }
   };
-  const stop = () => {
-    if (reg.entries.get(el) === refresh) reg.entries.delete(el);
-    if (!reg.entries.size) stopTimer();
-  };
-  stamp(); refresh(); start();
+  const stop = () => { if (reg.entries.get(el) === refresh) reg.entries.delete(el); if (!reg.entries.size) stopTimer(); };
+  stamp();
+  refresh();
+  start();
   return { el, stop, set(next) { time = next; stamp(); refresh(); if (reg.entries.get(el) !== refresh) start(); } };
 }
 
@@ -143,13 +136,14 @@ function freshness(parent, { state = "fresh", at, text = "", onRefresh, label = 
     else if (Object.hasOwn(next, "state")) cur.text = "";
     btn.dataset.state = cur.state;
     btn.classList.toggle("is-open", cur.state === "offline" || cur.state === "limited" || cur.state === "error");
-    cur.state === "loading" ? btn.setAttribute("aria-busy", "true") : btn.removeAttribute("aria-busy");
+    if (cur.state === "loading") btn.setAttribute("aria-busy", "true"); else btn.removeAttribute("aria-busy");
     const ms = typeof cur.at === "string" ? Date.parse(cur.at) : Number(cur.at);
     if ((cur.state === "fresh" || cur.state === "stale") && Number.isFinite(ms) && ms > 0) {
-      clock ? clock.set(cur.at) : (clock = liveTime(labelEl, cur.at, { format: s => t("Updated {time}", { time: s }), now }));
+      if (clock) clock.set(cur.at); else clock = liveTime(labelEl, cur.at, { format: s => t("Updated {time}", { time: s }), now });
       return;
     }
-    clock?.stop(); clock = null;
+    clock?.stop();
+    clock = null;
     labelEl.textContent = cur.text || labels[cur.state]?.() || label || t("Refresh");
   }
   set({ state, at, text });
@@ -160,13 +154,15 @@ function newItemsPill(parent, { count: initial = 0, onClick, text, icon = "arrow
   registerCatalogs?.([CONTROLS_CATALOG]);
   ensureStyles(parent.ownerDocument);
   const el = kit.el(parent, "button", "orbit-ui-new-items");
-  el.type = "button"; el.dataset.action = "new-items";
+  el.type = "button";
+  el.dataset.action = "new-items";
   if (icon) iconSlot(el, icon, "orbit-ui-new-items-icon");
   const labelEl = kit.el(el, "span", "orbit-ui-new-items-label");
   el.addEventListener("click", e => { e.stopPropagation(); onClick?.(e); });
   const set = next => {
     const v = Math.max(0, Math.floor(Number(next) || 0));
-    el.hidden = v === 0; el.dataset.count = String(v);
+    el.hidden = v === 0;
+    el.dataset.count = String(v);
     labelEl.textContent = v ? (typeof text === "function" ? text(v) : t("{count} new", { count: v })) : "";
   };
   set(initial);
@@ -176,13 +172,14 @@ function newItemsPill(parent, { count: initial = 0, onClick, text, icon = "arrow
 function personChip(parent, id, { label = "", note = "", avatar, onClick, onRemove, removeLabel = "" } = {}) {
   registerCatalogs?.([CONTROLS_CATALOG]);
   ensureStyles(parent.ownerDocument);
-  const name = String(label || id || "");
-  const el = kit.el(parent, "span", "orbit-ui-person-chip");
+  const name = String(label || id || ""), el = kit.el(parent, "span", "orbit-ui-person-chip");
   el.dataset.id = String(id ?? "");
   let body = el;
   if (typeof onClick === "function") {
     body = kit.button(el, { variant: "quiet", onClick: e => onClick(e, id) });
-    body.classList.remove("mod-icon"); body.classList.add("orbit-ui-person-chip-open"); body.dataset.action = "open";
+    body.classList.remove("mod-icon");
+    body.classList.add("orbit-ui-person-chip-open");
+    body.dataset.action = "open";
     el.classList.add("mod-action");
   }
   const face = kit.el(body, "span", "orbit-ui-person-chip-avatar");
@@ -194,18 +191,18 @@ function personChip(parent, id, { label = "", note = "", avatar, onClick, onRemo
   if (typeof onRemove === "function") {
     el.classList.add("mod-removable");
     const rm = kit.iconButton(el, { icon: "x", label: removeLabel || t("Remove {name}", { name }), size: "small", onClick: e => { e.stopPropagation(); onRemove(e, id); } });
-    rm.classList.add("orbit-ui-person-chip-remove"); rm.dataset.action = "remove";
+    rm.classList.add("orbit-ui-person-chip-remove");
+    rm.dataset.action = "remove";
   }
   return el;
 }
 
 function inlineMark(parent, { icon, text = "", label = "", tone = "", onClick, action = "" } = {}) {
   ensureStyles(parent.ownerDocument);
-  const act = typeof onClick === "function";
-  const el = kit.el(parent, act ? "button" : "span", "orbit-ui-mark");
+  const act = typeof onClick === "function", el = kit.el(parent, act ? "button" : "span", "orbit-ui-mark");
   if (act) { el.type = "button"; el.addEventListener("click", e => { e.stopPropagation(); onClick(e, el); }); }
   if (icon) iconSlot(el, icon, "orbit-ui-mark-icon");
-  if (text !== "" && text !== null && text !== undefined) kit.el(el, "span", "orbit-ui-mark-text", text);
+  if (text != null && text !== "") kit.el(el, "span", "orbit-ui-mark-text", text);
   if (MARK_TONES.has(tone)) el.dataset.tone = tone;
   if (action) el.dataset.action = action;
   if (label) { el.setAttribute("aria-label", label); if (!act) el.setAttribute("role", "img"); }
@@ -229,81 +226,13 @@ function actionBar(parent, { actions = [], reveal = "hover", label = "", float =
   return { el, add, buttons };
 }
 
-function choiceCards(parent, { options = [], multiple = false, value, onChange, label = "", labelledBy = "", field = "", disabled = false, followFocus = !multiple } = {}) {
-  const doc = parent.ownerDocument;
-  ensureStyles(doc);
-  const group = kit.el(parent, "div", multiple ? "orbit-ui-choices mod-multiple" : "orbit-ui-choices");
-  kit.setAttrs(group, { role: multiple ? "group" : "radiogroup", "aria-labelledby": labelledBy || null, "aria-label": labelledBy ? null : label || null });
-  if (field) group.dataset.field = field;
-  const cards = new Map(), ids = new Map();
-  let chosen = new Set(), locked = Boolean(disabled);
-  const enabled = () => [...cards.values()].map(e => e.card).filter(c => !c.disabled);
-  const result = () => (multiple ? [...chosen] : [...chosen][0]);
-  const paint = () => {
-    const stops = enabled(), anchor = stops.find(c => chosen.has(ids.get(c))) || stops[0] || null;
-    for (const [id, { card }] of cards) {
-      const on = chosen.has(id);
-      card.setAttribute("aria-checked", String(on));
-      card.classList.toggle("is-selected", on);
-      card.tabIndex = multiple ? (card.disabled ? -1 : 0) : card === anchor ? 0 : -1;
-    }
-  };
-  const toggle = id => {
-    const e = cards.get(id);
-    if (!e || e.card.disabled) return;
-    if (multiple) { if (!chosen.delete(id)) chosen.add(id); }
-    else { if (chosen.has(id)) return; chosen = new Set([id]); }
-    paint(); onChange?.(result());
-  };
-  for (const opt of options) {
-    const card = kit.el(group, "button", "orbit-ui-choice");
-    card.type = "button"; card.setAttribute("role", multiple ? "checkbox" : "radio"); card.dataset.id = String(opt.id);
-    kit.el(card, "span", "orbit-ui-choice-mark").setAttribute("aria-hidden", "true");
-    const copy = kit.el(card, "span", "orbit-ui-choice-copy");
-    const title = kit.el(copy, "span", "orbit-ui-choice-title");
-    title.id = nextId(doc, "orbit-ui-choice"); card.setAttribute("aria-labelledby", title.id);
-    typeof opt.render === "function" ? opt.render(title, card) : (title.textContent = String(opt.title ?? opt.label ?? opt.id));
-    if (opt.help) { const h = kit.el(copy, "span", "orbit-ui-choice-help", opt.help); h.id = nextId(doc, "orbit-ui-choice-help"); card.setAttribute("aria-describedby", h.id); }
-    const extra = kit.el(card, "span", "orbit-ui-choice-extra");
-    card.disabled = locked || Boolean(opt.disabled);
-    card.addEventListener("click", () => toggle(opt.id));
-    cards.set(opt.id, { card, title, extra, opt }); ids.set(card, opt.id);
-  }
-  group.addEventListener("keydown", e => {
-    const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
-    if (!step && e.key !== "Home" && e.key !== "End") return;
-    const stops = enabled(), i = stops.indexOf(e.target);
-    if (i < 0) return;
-    e.preventDefault();
-    const target = e.key === "Home" ? stops[0] : e.key === "End" ? stops.at(-1) : stops[(i + step + stops.length) % stops.length];
-    if (!multiple) for (const c of stops) c.tabIndex = c === target ? 0 : -1;
-    target.focus();
-    if (!multiple && followFocus) toggle(ids.get(target));
-  });
-  const set = next => {
-    const list = next === undefined || next === null ? [] : multiple && Array.isArray(next) ? next : [next];
-    const known = new Set();
-    for (const item of list) for (const id of cards.keys()) if (sameId(id, item)) known.add(id);
-    chosen = multiple ? known : new Set([...known].slice(0, 1));
-    paint();
-  };
-  set(value);
-  return {
-    el: group, set, get: result,
-    setDisabled(on) { locked = Boolean(on); for (const { card, opt } of cards.values()) card.disabled = locked || Boolean(opt.disabled); paint(); },
-    cardOf(id) { for (const [k, e] of cards) if (sameId(k, id)) return { card: e.card, title: e.title, extra: e.extra }; return null; },
-  };
-}
-
 function banner(parent, { tone = "info", icon, text = "", fix = "", actions = [], onClose, closeLabel = "", live = false } = {}) {
   registerCatalogs?.([CONTROLS_CATALOG]);
   ensureStyles(parent.ownerDocument);
-  const el = kit.el(parent, "div", "orbit-ui-banner");
-  const lead = kit.el(el, "span", "orbit-ui-banner-icon"); lead.setAttribute("aria-hidden", "true");
-  const body = kit.el(el, "div", "orbit-ui-banner-body");
-  const textEl = kit.el(body, "div", "orbit-ui-banner-text");
-  const fixEl = kit.el(body, "div", "orbit-ui-banner-fix");
-  const bar = kit.el(body, "div", "orbit-ui-banner-actions");
+  const el = kit.el(parent, "div", "orbit-ui-banner"), lead = kit.el(el, "span", "orbit-ui-banner-icon");
+  lead.setAttribute("aria-hidden", "true");
+  const body = kit.el(el, "div", "orbit-ui-banner-body"), textEl = kit.el(body, "div", "orbit-ui-banner-text");
+  const fixEl = kit.el(body, "div", "orbit-ui-banner-fix"), bar = kit.el(body, "div", "orbit-ui-banner-actions");
   for (const a of actions) {
     const btn = kit.button(bar, { label: a.label, icon: a.icon, variant: a.variant || "", size: "small", disabled: a.disabled, onClick: e => a.onClick?.(e) });
     if (a.action) btn.dataset.action = a.action;
@@ -311,7 +240,8 @@ function banner(parent, { tone = "info", icon, text = "", fix = "", actions = []
   bar.hidden = !bar.childElementCount;
   if (typeof onClose === "function") {
     const close = kit.iconButton(el, { icon: "x", label: closeLabel || t("Dismiss"), size: "small", onClick: e => onClose(e) });
-    close.classList.add("orbit-ui-banner-close"); close.dataset.action = "dismiss";
+    close.classList.add("orbit-ui-banner-close");
+    close.dataset.action = "dismiss";
   }
   let shownTone = "", chosenIcon, drawnIcon;
   function set(next = {}) {
@@ -325,7 +255,7 @@ function banner(parent, { tone = "info", icon, text = "", fix = "", actions = []
     if (wanted !== drawnIcon) { lead.replaceChildren(); drawIcon(lead, copyIcon(wanted)); drawnIcon = wanted; }
     if (Object.hasOwn(next, "text")) {
       textEl.replaceChildren();
-      for (const line of (Array.isArray(next.text) ? next.text : [next.text]).filter(l => l !== undefined && l !== null && l !== "")) kit.el(textEl, "div", "orbit-ui-banner-line", line);
+      for (const line of (Array.isArray(next.text) ? next.text : [next.text]).filter(l => l != null && l !== "")) kit.el(textEl, "div", "orbit-ui-banner-line", line);
     }
     if (Object.hasOwn(next, "fix")) { fixEl.textContent = String(next.fix ?? ""); fixEl.hidden = !fixEl.textContent; }
   }
@@ -339,8 +269,7 @@ function errorState(parent, { title = "", detail = "", retry, retryLabel = "", d
   const el = kit.el(parent, "div", "orbit-ui-error-state");
   if (announce) el.setAttribute("role", "alert");
   iconSlot(el, icon, "orbit-ui-error-state-icon");
-  const titleEl = kit.el(el, "p", "orbit-ui-error-state-title");
-  const detailEl = kit.el(el, "p", "orbit-ui-error-state-text");
+  const titleEl = kit.el(el, "p", "orbit-ui-error-state-title"), detailEl = kit.el(el, "p", "orbit-ui-error-state-text");
   if (typeof retry === "function") kit.button(el, { label: retryLabel || t("Retry"), icon: "rotate-cw", size: "small", onClick: e => retry(e) }).dataset.action = "retry";
   const box = kit.el(el, "details", "orbit-ui-error-state-details");
   kit.el(box, "summary", "orbit-ui-error-state-summary", t("Details")).dataset.action = "details";
@@ -363,14 +292,15 @@ function menuButton(parent, {
   ensureStyles(doc);
   let choices = [...options], current = value, menu = null;
   const trigger = kit.button(parent, { trailingIcon: "chevron-down", variant: quiet ? "quiet" : "", size, disabled });
-  trigger.classList.remove("mod-icon"); trigger.classList.add("orbit-ui-menu-button");
+  trigger.classList.remove("mod-icon");
+  trigger.classList.add("orbit-ui-menu-button");
   if (quiet && flush) trigger.classList.add("mod-flush");
   kit.setAttrs(trigger, { "aria-haspopup": "listbox", "aria-expanded": "false" });
   if (field) trigger.dataset.field = field;
   const chevron = trigger.firstChild;
   const name = label && !showLabel ? kit.el(trigger, "span", "orbit-ui-sr", t("{field}:", { field: label })) : null;
-  const lead = kit.el(trigger, "span", "orbit-ui-menu-button-icon"); lead.setAttribute("aria-hidden", "true");
-  const text = kit.el(trigger, "span", "orbit-ui-btn-label");
+  const lead = kit.el(trigger, "span", "orbit-ui-menu-button-icon"), text = kit.el(trigger, "span", "orbit-ui-btn-label");
+  lead.setAttribute("aria-hidden", "true");
   for (const part of [name, lead, text]) if (part) trigger.insertBefore(part, chevron);
 
   const selected = () => choices.find(o => sameId(o.id, current)) || null;
@@ -381,7 +311,7 @@ function menuButton(parent, {
     const leadIcon = opt ? opt.icon ?? icon : icon;
     if (leadIcon) drawIcon(lead, copyIcon(leadIcon));
     else if (opt?.tone) kit.el(lead, "span", "orbit-ui-dot").dataset.tone = toneOf(opt.tone, "gray");
-    opt?.tone ? (lead.dataset.tone = toneOf(opt.tone, "gray")) : delete lead.dataset.tone;
+    if (opt?.tone) lead.dataset.tone = toneOf(opt.tone, "gray"); else delete lead.dataset.tone;
     lead.hidden = !lead.childElementCount;
     const valText = opt ? String(opt.label ?? opt.id) : placeholder || t("Choose…");
     text.textContent = showLabel && label ? t("{field}: {value}", { field: label, value: valText }) : valText;
@@ -389,7 +319,8 @@ function menuButton(parent, {
   }
   const isOpen = () => Boolean(menu?.handle?.el?.isConnected);
   function close({ focus = true } = {}) {
-    const cur = menu; menu = null;
+    const cur = menu;
+    menu = null;
     if (cur?.handle?.el?.isConnected) cur.handle.close(focus ? "close" : "quiet");
     trigger.setAttribute("aria-expanded", "false");
     if (focus && trigger.isConnected) trigger.focus?.({ preventScroll: true });
@@ -397,7 +328,9 @@ function menuButton(parent, {
   function choose(opt) {
     if (!opt || opt.disabled) return;
     const changed = !sameId(opt.id, current);
-    current = opt.id; render(); close();
+    current = opt.id;
+    render();
+    close();
     if (changed) onChange?.(opt.id);
   }
   function open({ from = "selected" } = {}) {
@@ -415,8 +348,10 @@ function menuButton(parent, {
         kit.setAttrs(input, { "aria-label": t("Search…"), role: "combobox", "aria-expanded": "true", "aria-autocomplete": "list", "aria-controls": listId });
         input.dataset.field = "search";
         list = kit.el(panel, "div", "orbit-ui-menu-list");
-        list.id = listId; kit.setAttrs(list, { role: "listbox", "aria-label": label || null });
-        empty = kit.el(panel, "div", "orbit-ui-menu-empty", t("No matches")); empty.hidden = true;
+        list.id = listId;
+        kit.setAttrs(list, { role: "listbox", "aria-label": label || null });
+        empty = kit.el(panel, "div", "orbit-ui-menu-empty", t("No matches"));
+        empty.hidden = true;
       }
       const pool = () => rows.filter(r => !r.el.hidden && !r.option.disabled);
       const activate = (row, { scroll = true, focus = true } = {}) => {
@@ -430,10 +365,10 @@ function menuButton(parent, {
         if (focus && !input) active.el.focus?.({ preventScroll: true });
       };
       const move = step => {
-        const enabled = pool();
-        if (!enabled.length) return;
-        const i = enabled.indexOf(active);
-        activate(i < 0 ? (step > 0 ? enabled[0] : enabled.at(-1)) : enabled[Math.max(0, Math.min(enabled.length - 1, i + step))]);
+        const en = pool();
+        if (!en.length) return;
+        const i = en.indexOf(active);
+        activate(i < 0 ? (step > 0 ? en[0] : en.at(-1)) : en[kit.clampNum(i + step, 0, en.length - 1)]);
       };
       const filter = () => {
         const needle = norm(input?.value).trim();
@@ -445,11 +380,14 @@ function menuButton(parent, {
       const fill = () => {
         const hadFocus = !input && rows.some(r => r.el === doc.activeElement);
         for (const r of rows) r.el.remove();
-        byEl.clear(); active = null;
+        byEl.clear();
+        active = null;
         const withIcons = choices.some(o => o.icon || o.tone);
         rows = choices.map((option, i) => {
           const el = kit.el(list, "div", "orbit-ui-menu-option");
-          el.id = `${listId}-${i}`; el.dataset.id = String(option.id); el.tabIndex = -1;
+          el.id = `${listId}-${i}`;
+          el.dataset.id = String(option.id);
+          el.tabIndex = -1;
           kit.setAttrs(el, { role: "option", "aria-selected": String(sameId(option.id, current)), "aria-disabled": option.disabled || null });
           if (withIcons) {
             const slot = iconSlot(el, copyIcon(option.icon), "orbit-ui-menu-option-icon");
@@ -467,22 +405,19 @@ function menuButton(parent, {
           return rec;
         });
         filter();
-        const enabled = pool(), start = enabled.find(r => sameId(r.option.id, current));
-        activate(from === "last" ? enabled.at(-1) : from === "first" ? enabled[0] : start || enabled[0] || null, { focus: false });
+        const en = pool(), start = en.find(r => sameId(r.option.id, current));
+        activate(from === "last" ? en.at(-1) : from === "first" ? en[0] : start || en[0] || null, { focus: false });
         if (hadFocus) (active?.el || panel).focus?.({ preventScroll: true });
       };
       const typeahead = (ch, stamp) => {
         typed = stamp - typedAt > MENU_TYPEAHEAD_RESET_MS ? ch : typed + ch;
         typedAt = stamp;
-        const enabled = pool(), i = Math.max(0, enabled.indexOf(active)), needle = norm(typed);
-        const order = typed.length === 1 ? [...enabled.slice(i + 1), ...enabled.slice(0, i + 1)] : [...enabled.slice(i), ...enabled.slice(0, i)];
+        const en = pool(), i = Math.max(0, en.indexOf(active)), needle = norm(typed);
+        const order = typed.length === 1 ? [...en.slice(i + 1), ...en.slice(0, i + 1)] : [...en.slice(i), ...en.slice(0, i)];
         const hit = order.find(r => r.words.startsWith(needle));
         if (hit) activate(hit);
       };
-      const rowOf = target => {
-        const optEl = target?.closest?.("[role='option']");
-        return optEl ? byEl.get(optEl) || null : null;
-      };
+      const rowOf = target => { const optEl = target?.closest?.("[role='option']"); return optEl ? byEl.get(optEl) || null : null; };
       const onKey = e => {
         if (e.isComposing || composing) return;
         const k = e.key;
@@ -509,8 +444,7 @@ function menuButton(parent, {
       Object.assign(state, { fill, focusTarget: () => input || active?.el || null });
     }, {
       kind: searchable ? "dialog" : "listbox", label: label || t("Choose…"), placement, className: "orbit-ui-menu",
-      ...(width ? { width } : {}), initialFocus: () => state.focusTarget?.() || null,
-      onClose: () => { if (menu === state) menu = null; },
+      ...(width ? { width } : {}), initialFocus: () => state.focusTarget?.() || null, onClose: () => { if (menu === state) menu = null; },
     });
   }
   trigger.addEventListener("click", () => (isOpen() ? close() : open()));
@@ -530,5 +464,5 @@ function menuButton(parent, {
 module.exports = {
   LIVE_TIME_INTERVAL_MS, LIVE_TIME_REGISTRY_KEY, MENU_SEARCH_MIN_OPTIONS, MENU_TYPEAHEAD_RESET_MS,
   CONTROL_TONES, BANNER_TONES, FRESHNESS_STATES,
-  chip, count, dot, kbd, keyText, kind, menuButton, banner, errorState, freshness, liveTime, newItemsPill, personChip, inlineMark, actionBar, choiceCards,
+  chip, count, dot, kbd, keyText, kind, menuButton, banner, errorState, freshness, liveTime, newItemsPill, personChip, inlineMark, actionBar,
 };

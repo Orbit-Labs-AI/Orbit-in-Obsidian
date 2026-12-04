@@ -1,4 +1,5 @@
 "use strict";
+
 module.exports = {
   "{path} was changed by @{login} and has no version from the maintainers; this device keeps it as it is and neither applies nor shares it.": "{path} 被 @{login} 修改，且没有维护者的版本；本设备保留它现在的内容，既不应用也不共享。",
   "Orbit Sync could not check who wrote {path}; this device keeps it as it is until it can.": "Orbit Sync 无法确认 {path} 由谁写入；在能确认之前，本设备保留它现在的内容。",

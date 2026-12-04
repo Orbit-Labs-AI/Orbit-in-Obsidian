@@ -1,4 +1,5 @@
 "use strict";
+
 module.exports = {
   "Retry": "重试",
   "Loading…": "正在加载…",

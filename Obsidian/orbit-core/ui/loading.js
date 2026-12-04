@@ -23,20 +23,20 @@ const BLOCKED_EVENTS = ["click", "keydown", "input", "change"];
 const busyControls = new WeakMap();
 
 const isEl = n => n?.nodeType === 1;
-const hasValue = v => v !== null && v !== undefined;
+const hasValue = v => v != null;
 const positiveMs = (v, fb) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : fb; };
+const clampInt = (v, lo, hi, fb) => { const n = Math.floor(Number(v)); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : fb; };
 const ensureStyles = doc => require("./kit-styles").ensureKitStyles(doc, "loading");
-const restoreAttr = (el, k, v) => (v === null || v === undefined ? el.removeAttribute(k) : el.setAttribute(k, v));
+const restoreAttr = (el, k, v) => (v == null ? el.removeAttribute(k) : el.setAttribute(k, v));
 const msgOf = err => (typeof err?.message === "string" ? err.message.trim() : "");
 const loadErrText = err => (err?.code === LOAD_TIMEOUT_CODE ? t("Loading took too long.") : msgOf(err) ? t(msgOf(err)) : t("Could not load."));
 const saveErrText = err => { const m = err?.code === LOAD_TIMEOUT_CODE ? "" : msgOf(err); return m ? t(m) : t("Not saved."); };
 
 function timersOf(node) {
-  const view = node?.ownerDocument?.defaultView;
-  if (typeof view?.setTimeout === "function" && typeof view?.clearTimeout === "function") {
-    return { start: (fn, ms) => view.setTimeout(fn, ms), stop: id => view.clearTimeout(id) };
-  }
-  return { start: (fn, ms) => setTimeout(fn, ms), stop: id => clearTimeout(id) };
+  const v = node?.ownerDocument?.defaultView;
+  return typeof v?.setTimeout === "function" && typeof v?.clearTimeout === "function"
+    ? { start: (fn, ms) => v.setTimeout(fn, ms), stop: id => v.clearTimeout(id) }
+    : { start: (fn, ms) => setTimeout(fn, ms), stop: id => clearTimeout(id) };
 }
 
 function mk(parent, tag, cls, text) {
@@ -78,14 +78,13 @@ function drawLines(parent, items) {
 function skeleton(parent, { shape = "rows", count = 3, cols, avatar = false } = {}) {
   ensureStyles(parent.ownerDocument);
   const kind = SKELETON_SHAPES.includes(shape) ? shape : "rows";
-  const items = Number.isFinite(Math.floor(Number(count))) ? Math.min(SKELETON_MAX_ITEMS, Math.max(1, Math.floor(Number(count)))) : 3;
+  const items = clampInt(count, 1, SKELETON_MAX_ITEMS, 3);
   const root = mk(parent, "div", `orbit-ui-skeleton mod-${kind}`);
   root.setAttribute("aria-hidden", "true");
   if (kind === "rows") {
     const written = typeof cols === "string" ? cols.trim() : "";
     const tpl = written && !/^\d+$/.test(written) ? written : "";
-    const cNum = Math.floor(Number(written || (cols ?? 1)));
-    const columns = tpl ? Math.max(1, trackCount(tpl) - (avatar ? 1 : 0)) : (Number.isFinite(cNum) ? Math.min(12, Math.max(1, cNum)) : 1);
+    const columns = tpl ? Math.max(1, trackCount(tpl) - (avatar ? 1 : 0)) : clampInt(written || (cols ?? 1), 1, 12, 1);
     if (tpl) root.style.setProperty("--orbit-ui-cols", tpl);
     else if (avatar || columns > 1) root.style.setProperty("--orbit-ui-cols", `${avatar ? "var(--orbit-ui-avatar-m) " : ""}minmax(0, 1fr)${" minmax(0, 72px)".repeat(columns - 1)}`);
     for (let i = 0; i < items; i++) {
@@ -317,54 +316,55 @@ function loadSurface(surface, { skeleton: skeletonSpec, render, renderEmpty, ren
   const content = mk(surface, "div", "orbit-ui-load-content");
   content.hidden = true;
   const status = statusLine(surface);
-  const view = { shown: "none", value: undefined, emptyBox: null, skeleton: null, progress: null, errorBox: null, errorShown: null, errorKept: false, settledReq: null, noticeTimer: null, noticeText: "", reported: null };
   const retryAction = typeof retry === "function" ? () => retry() : null;
-  let latest = null, destroyed = false;
+  let shown = "none", value, emptyBox = null, skel = null, progress = null;
+  let errorBox = null, errorShown = null, errorKept = false, settledReq = null;
+  let noticeTimer = null, noticeText = "", reported = null, latest = null, destroyed = false;
 
-  const keptOnScreen = () => view.shown === "content" || view.shown === "empty";
-  const dropEmpty = () => { view.emptyBox?.remove(); view.emptyBox = null; };
-  const dropError = () => { view.errorBox?.remove(); view.errorBox = view.errorShown = null; };
-  const markBroken = () => { dropEmpty(); content.hidden = true; view.shown = "broken"; };
+  const keptOnScreen = () => shown === "content" || shown === "empty";
+  const dropEmpty = () => { emptyBox?.remove(); emptyBox = null; };
+  const dropError = () => { errorBox?.remove(); errorBox = errorShown = null; };
+  const markBroken = () => { dropEmpty(); content.hidden = true; shown = "broken"; };
 
   function showError(error, kept) {
-    if (view.errorBox && view.errorShown === error && view.errorKept === kept) return;
+    if (errorBox && errorShown === error && errorKept === kept) return;
     dropError();
     const box = doc.createElement("div");
     box.className = kept ? "orbit-ui-load-error mod-inline" : "orbit-ui-load-error";
     surface.insertBefore(box, content);
-    view.errorBox = box; view.errorShown = error; view.errorKept = kept;
+    errorBox = box; errorShown = error; errorKept = kept;
     if (typeof renderError === "function") { renderError(box, error, { retry: retryAction, kept, snapshot: latest }); return; }
     box.setAttribute("role", "alert");
     const text = loadErrText(error);
-    const onFail = err => { if (!destroyed && view.errorBox === box) showError(err, kept); };
+    const onFail = err => { if (!destroyed && errorBox === box) showError(err, kept); };
     if (kept) { mk(box, "span", "orbit-ui-load-error-text", text); if (retryAction) retryButton(box, retryAction, onFail); }
     else { const st = require("./ui-kit").empty(box, { icon: "circle-alert", text }); if (retryAction) retryButton(st, retryAction, onFail); }
   }
 
   function showValue(snap, phase) {
     const val = snap.value;
-    const settled = !isBusyPhase(snap.phase) && snap.phase !== "error" && view.settledReq !== snap.requestId;
+    const settled = !isBusyPhase(snap.phase) && snap.phase !== "error" && settledReq !== snap.requestId;
     if (phase === "empty" || (phase === "ready" && !hasValue(val))) {
-      view.settledReq = snap.requestId;
-      if (view.shown === "empty" && view.value === val && view.emptyBox && !settled) return;
+      settledReq = snap.requestId;
+      if (shown === "empty" && value === val && emptyBox && !settled) return;
       dropEmpty(); content.hidden = true;
       const box = doc.createElement("div"); box.className = "orbit-ui-load-empty";
       surface.insertBefore(box, content.nextSibling);
-      view.emptyBox = box; view.shown = "empty"; view.value = val;
+      emptyBox = box; shown = "empty"; value = val;
       if (typeof renderEmpty === "function") renderEmpty(box, snap);
       else require("./ui-kit").empty(box, { text: t("Nothing to show.") });
       return;
     }
     if (!hasValue(val)) {
-      if (!(isBusyPhase(phase) && view.shown === "empty" && !hasValue(view.value))) { dropEmpty(); content.hidden = true; view.shown = "none"; view.value = undefined; }
+      if (!(isBusyPhase(phase) && shown === "empty" && !hasValue(value))) { dropEmpty(); content.hidden = true; shown = "none"; value = undefined; }
       return;
     }
-    if (phase === "ready") view.settledReq = snap.requestId;
-    if (view.value === val && view.shown !== "none" && !settled) return;
-    dropEmpty(); content.hidden = false; view.shown = "content"; view.value = val;
+    if (phase === "ready") settledReq = snap.requestId;
+    if (value === val && shown !== "none" && !settled) return;
+    dropEmpty(); content.hidden = false; shown = "content"; value = val;
     if (typeof render !== "function") return;
     const drawn = render(content, val, snap);
-    if (typeof drawn?.then === "function") drawn.then(undefined, err => { if (!destroyed && view.shown === "content" && view.value === val) { markBroken(); showError(err, false); } });
+    if (typeof drawn?.then === "function") drawn.then(undefined, err => { if (!destroyed && shown === "content" && value === val) { markBroken(); showError(err, false); } });
   }
 
   function update(snap) {
@@ -378,42 +378,41 @@ function loadSurface(surface, { skeleton: skeletonSpec, render, renderEmpty, ren
     surface.dataset.loadPhase = phase;
     phase === "loading" ? surface.setAttribute("aria-busy", "true") : surface.removeAttribute("aria-busy");
 
-    const needSkel = phase === "loading" ? view.shown !== "empty" : busy && view.shown === "broken";
-    if (needSkel && !view.skeleton) {
+    const needSkel = phase === "loading" ? shown !== "empty" : busy && shown === "broken";
+    if (needSkel && !skel) {
       if (typeof skeletonSpec === "function") {
         const holder = doc.createElement("div"); holder.className = "orbit-ui-load-skeleton";
         surface.insertBefore(holder, status.el); skeletonSpec(holder);
-        view.skeleton = { remove: () => holder.remove() };
+        skel = { remove: () => holder.remove() };
       } else {
-        const s = skeleton(surface, skeletonSpec && typeof skeletonSpec === "object" ? skeletonSpec : {});
-        surface.insertBefore(s.el, status.el);
-        view.skeleton = s;
+        skel = skeleton(surface, skeletonSpec && typeof skeletonSpec === "object" ? skeletonSpec : {});
+        surface.insertBefore(skel.el, status.el);
       }
-    } else if (!needSkel && view.skeleton) { view.skeleton.remove(); view.skeleton = null; }
+    } else if (!needSkel && skel) { skel.remove(); skel = null; }
 
     const p = snap.progress;
-    const share = p && p.done !== null && p.total !== null && Number.isFinite(Number(p.done)) && Number.isFinite(Number(p.total)) && Number(p.total) > 0 ? Number(p.done) / Number(p.total) : null;
+    const share = p && hasValue(p.done) && hasValue(p.total) && Number.isFinite(Number(p.done)) && Number.isFinite(Number(p.total)) && Number(p.total) > 0 ? Number(p.done) / Number(p.total) : null;
     if (busy && !snap.quiet && (keptOnScreen() || share !== null)) {
-      view.progress ||= progressLine(surface, { edge: "top", label });
-      view.progress.set(share);
-    } else if (view.progress) { view.progress.done(); view.progress = null; }
+      progress ||= progressLine(surface, { edge: "top", label });
+      progress.set(share);
+    } else if (progress) { progress.done(); progress = null; }
 
     if (failure) showError(failure, false);
     else {
       const err = phase === "error" ? snap.error : null;
-      if (!err) { if (busy || view.shown !== "broken") dropError(); }
+      if (!err) { if (busy || shown !== "broken") dropError(); }
       else if (snap.quiet) {
-        if (view.shown !== "broken") dropError();
-        if (view.reported !== err) { view.reported = err; reportUncaught(doc.defaultView, err, LOAD_QUIET_FAILED_EVENT, label ? { label: String(label) } : {}); }
+        if (shown !== "broken") dropError();
+        if (reported !== err) { reported = err; reportUncaught(doc.defaultView, err, LOAD_QUIET_FAILED_EVENT, label ? { label: String(label) } : {}); }
       } else showError(err, keptOnScreen());
     }
 
-    const showNotice = () => { const text = keptOnScreen() ? t("Updating…") : t("Loading…"); if (view.noticeText !== text) { view.noticeText = text; status.set(text); } };
+    const showNotice = () => { const text = keptOnScreen() ? t("Updating…") : t("Loading…"); if (noticeText !== text) { noticeText = text; status.set(text); } };
     if (!busy || snap.quiet) {
-      if (view.noticeTimer !== null) { timers.stop(view.noticeTimer); view.noticeTimer = null; }
-      if (view.noticeText) { status.clear(); view.noticeText = ""; }
-    } else if (view.noticeText) showNotice();
-    else if (view.noticeTimer === null) view.noticeTimer = timers.start(() => { view.noticeTimer = null; if (!destroyed) showNotice(); }, SLOW_NOTICE_MS);
+      if (noticeTimer !== null) { timers.stop(noticeTimer); noticeTimer = null; }
+      if (noticeText) { status.clear(); noticeText = ""; }
+    } else if (noticeText) showNotice();
+    else if (noticeTimer === null) noticeTimer = timers.start(() => { noticeTimer = null; if (!destroyed) showNotice(); }, SLOW_NOTICE_MS);
 
     if (failure) throw failure;
   }
@@ -423,9 +422,9 @@ function loadSurface(surface, { skeleton: skeletonSpec, render, renderEmpty, ren
     destroy() {
       if (destroyed) return;
       destroyed = true;
-      view.progress?.done(); view.skeleton?.remove();
-      if (view.noticeTimer !== null) timers.stop(view.noticeTimer);
-      view.progress = view.skeleton = view.noticeTimer = null;
+      progress?.done(); skel?.remove();
+      if (noticeTimer !== null) timers.stop(noticeTimer);
+      progress = skel = noticeTimer = null;
       dropError(); status.clear(); status.el.remove(); surface.removeAttribute("aria-busy");
     },
   };

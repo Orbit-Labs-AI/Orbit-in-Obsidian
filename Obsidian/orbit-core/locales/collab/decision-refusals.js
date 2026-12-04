@@ -1,5 +1,6 @@
 "use strict";
-module.exports = {
+
+module.exports = Object.assign({}, require("../shared/common"), {
   "This record changed during your action. Refresh and review before saving; your draft is not discarded.": "操作期间此记录已改变。请刷新并查看后再保存；你的草稿不会丢失。",
   "This item changed during your action. Review it before archiving.": "该内容在你操作期间发生了变化。请查看后再归档。",
   "The decision deadline has passed.": "决策截止时间已过。",
@@ -21,7 +22,6 @@ module.exports = {
   "You can restore only your own decisions.": "你只能恢复自己发起的决策。",
   "You can write only your own ballot.": "你只能填写自己的选票。",
   "You can edit only your own record.": "你只能编辑自己的记录。",
-  "This item no longer exists. Refresh to see the current list.": "该内容已不存在。请刷新查看最新列表。",
   "This item was deleted. Refresh to see the current list.": "该内容已被删除。请刷新查看最新列表。",
   "These items' events are no longer in the vault. Restore them from Git history.": "这些内容的记录文件已不在仓库中，请从 Git 历史恢复。",
   "Only the member who deleted these items can restore them.": "只有删除这些内容的成员可以恢复它们。",
@@ -48,7 +48,6 @@ module.exports = {
   "Incomplete decision record.": "决策记录不完整。",
   "Incomplete ballot record.": "投票记录不完整。",
   "Invalid owner.": "所有者无效。",
-  "Invalid title.": "标题无效。",
   "Invalid options.": "选项无效。",
   "Invalid voting mode.": "投票方式无效。",
   "Invalid allowOther.": "“允许其他回答”设置无效。",
@@ -69,10 +68,9 @@ module.exports = {
   "Ballot identity mismatch.": "选票身份不一致。",
   "Owner is immutable.": "所有者不可更改。",
   "decisionId is immutable.": "关联决策不可更改。",
-  "Unknown status.": "未知的状态。",
   "Invalid record kind or ID.": "记录类型或 ID 无效。",
   "Supply changed fields only; owner is managed by identity.": "只提交有变化的字段；所有者由身份自动管理。",
   "Review and explicitly resolve every conflicting field before writing.": "写入前请查看并逐项解决所有冲突字段。",
   "Invalid write time.": "写入时间无效。",
   "A tie-break record from someone other than the tie-breaker was ignored.": "有一条拍板记录不是指定的拍板成员写入的，已忽略。",
-};
+});

@@ -10,7 +10,7 @@ const TIP_OFFSET_PX = 14, TIP_MARGIN_PX = 8, SEG_ROOM_PX = 12, LIGHT_LUMA = 0.42
 const COLOR_CACHE_MAX = 512, WIDGET_GLIDE_MS = 100, PAGE_ROWS = 30;
 const MINUS = "−", ISO_DAY = /^\d{4}-\d{2}-\d{2}$/, FLIP = "orbit-ui-flip";
 const STAT_SIZES = new Set(["s", "m", "l", "hero"]);
-const isNum = v => v !== null && v !== undefined && v !== "" && typeof v !== "boolean" && Number.isFinite(Number(v));
+const isNum = v => v != null && v !== "" && typeof v !== "boolean" && Number.isFinite(Number(v));
 
 function iconInto(box, icon) {
   box.setAttribute("aria-hidden", "true");
@@ -18,10 +18,10 @@ function iconInto(box, icon) {
   else if (icon?.nodeType === 1) box.appendChild(icon);
   return box;
 }
-
 function drawSvg(parent, w, h, shapes, cls) {
   const doc = docOf(parent), svg = svgEl(doc, "svg", { viewBox: `0 0 ${w} ${h}`, width: w, height: h, "aria-hidden": "true" }, cls);
-  svg.style.width = `${w}px`; svg.style.height = `${h}px`;
+  svg.style.width = `${w}px`;
+  svg.style.height = `${h}px`;
   for (const [tag, attrs] of shapes) svg.appendChild(svgEl(doc, tag, attrs));
   parent.appendChild(svg);
   return svg;
@@ -32,9 +32,9 @@ function numFmt(lang, style, digits) {
   const key = `${lang}\0${style}\0${digits}`;
   let fmt = formats.get(key);
   if (!fmt) {
-    fmt = new Intl.NumberFormat(lang, style === "compact" ? { notation: "compact", maximumFractionDigits: digits }
-      : style === "percent" ? { style: "percent", maximumFractionDigits: digits } : { maximumFractionDigits: digits });
-    formats.set(key, fmt);
+    const opts = style === "compact" ? { notation: "compact", maximumFractionDigits: digits }
+      : style === "percent" ? { style: "percent", maximumFractionDigits: digits } : { maximumFractionDigits: digits };
+    formats.set(key, fmt = new Intl.NumberFormat(lang, opts));
   }
   return fmt;
 }
@@ -61,7 +61,8 @@ function formatPercent(ratio, { digits = 0, sign = false } = {}) {
 function chartTip(host) {
   ensureKitStyles(host, "charts");
   const doc = docOf(host), win = winOf(host), panel = doc.createElement("div"), book = listenBook();
-  panel.className = "orbit-ui-chart-tip"; panel.setAttribute("role", "tooltip"); panel.setAttribute("aria-hidden", "true");
+  panel.className = "orbit-ui-chart-tip";
+  kit.setAttrs(panel, { role: "tooltip", "aria-hidden": "true" });
   const box = { w: 0, h: 0 }, ptr = { x: 0, y: 0 }, view = { w: 0, h: 0 };
   let observer = null, measuring = null;
   const away = e => { if (!host.isConnected || !host.contains(e.target)) hide(); };
@@ -76,8 +77,10 @@ function chartTip(host) {
     panel.style.transform = `translate(${Math.round(l)}px, ${Math.round(top)}px)`;
   }
   function adopt(w, h) {
-    box.w = w; box.h = h;
-    view.w = Number(win.innerWidth) || 0; view.h = Number(win.innerHeight) || 0;
+    box.w = w;
+    box.h = h;
+    view.w = Number(win.innerWidth) || 0;
+    view.h = Number(win.innerHeight) || 0;
     place();
   }
   function measured(entries) {
@@ -98,12 +101,17 @@ function chartTip(host) {
   }
   function show(clientX, clientY, build) {
     if (!host.isConnected) { hide(); return; }
-    ptr.x = clientX; ptr.y = clientY;
+    ptr.x = clientX;
+    ptr.y = clientY;
     if (!panel.isConnected) {
       doc.body.appendChild(panel);
-      book.add(doc, "pointermove", away, true); book.add(doc, "pointerdown", away, true); book.add(doc, "scroll", scrolled, true);
-      book.add(win, "pagehide", hide); book.add(win, "unload", hide);
-      if (typeof win.ResizeObserver === "function") { observer ||= new win.ResizeObserver(measured); observer.observe(panel); } else measureLater();
+      book.add(doc, "pointermove", away, true);
+      book.add(doc, "pointerdown", away, true);
+      book.add(doc, "scroll", scrolled, true);
+      book.add(win, "pagehide", hide);
+      book.add(win, "unload", hide);
+      if (typeof win.ResizeObserver === "function") { observer ||= new win.ResizeObserver(measured); observer.observe(panel); }
+      else measureLater();
     }
     if (build) { panel.replaceChildren(); build(panel); if (!observer) measureLater(); }
     place();
@@ -111,16 +119,17 @@ function chartTip(host) {
   function hide() {
     book.clear();
     if (panel.isConnected) panel.remove();
-    observer?.disconnect(); observer = null;
-    measuring?.(); measuring = null;
+    observer?.disconnect();
+    observer = null;
+    measuring?.();
+    measuring = null;
   }
   return { show, hide, destroy: hide, el: panel };
 }
 
 const tipTitle = (panel, text) => el(panel, "div", "orbit-ui-chart-tip-title", text ?? "");
 function tipRow(panel, { color, shape = "line", label = "", value = "" } = {}) {
-  const line = el(panel, "div", "orbit-ui-chart-tip-row");
-  const key = el(line, "span", "orbit-ui-chart-tip-key");
+  const line = el(panel, "div", "orbit-ui-chart-tip-row"), key = el(line, "span", "orbit-ui-chart-tip-key");
   key.dataset.shape = shape;
   if (color) key.style.setProperty("--orbit-ui-key", color); else key.classList.add("is-empty");
   el(line, "span", "orbit-ui-chart-tip-label", label);
@@ -148,12 +157,14 @@ function stat(parent, { label, value, unit, delta: change, caption, size } = {})
   ensureKitStyles(parent, "charts");
   const root = el(parent, "div", `orbit-ui-stat mod-${STAT_SIZES.has(size) ? size : "auto"}`);
   const labelEl = el(root, "div", "orbit-ui-stat-label"), fig = el(root, "div", "orbit-ui-stat-figure");
-  const numEl = el(fig, "span", "orbit-ui-stat-number"), valEl = el(numEl, "span", "orbit-ui-stat-value"), unitEl = el(numEl, "span", "orbit-ui-stat-unit");
+  const numEl = el(fig, "span", "orbit-ui-stat-number");
+  const valEl = el(numEl, "span", "orbit-ui-stat-value"), unitEl = el(numEl, "span", "orbit-ui-stat-unit");
   const capEl = el(root, "div", "orbit-ui-stat-caption"), state = { label, value, unit, delta: change, caption };
   let chip = null;
   function set(changes = {}) {
     for (const k of Object.keys(changes)) if (k in state) state[k] = changes[k];
-    labelEl.textContent = state.label ?? ""; labelEl.hidden = !state.label;
+    labelEl.textContent = state.label ?? "";
+    labelEl.hidden = !state.label;
     let main = state.value == null ? "–" : String(state.value), suffix = "";
     if (typeof state.value === "number") {
       main = formatNumber(state.value);
@@ -163,47 +174,12 @@ function stat(parent, { label, value, unit, delta: change, caption, size } = {})
     valEl.textContent = main;
     unitEl.textContent = [suffix, state.unit].filter(p => p != null && p !== "").join(language() === "en" ? " " : "");
     unitEl.hidden = !unitEl.textContent;
-    chip?.remove(); chip = null;
-    if (state.delta != null) chip = delta(fig, typeof state.delta === "object" ? state.delta : { value: state.delta });
-    capEl.textContent = state.caption ?? ""; capEl.hidden = !state.caption;
+    chip?.remove();
+    chip = state.delta != null ? delta(fig, typeof state.delta === "object" ? state.delta : { value: state.delta }) : null;
+    capEl.textContent = state.caption ?? "";
+    capEl.hidden = !state.caption;
   }
   set();
-  return { el: root, set };
-}
-
-function barList(parent, { items = [], max, format, limit } = {}) {
-  ensureKitStyles(parent, "charts");
-  const root = el(parent, "div", "orbit-ui-barlist");
-  let list = [], open = false;
-  function render() {
-    root.replaceChildren();
-    const vals = list.map(x => Math.max(0, Number(x.value) || 0)), largest = Math.max(0, ...vals);
-    const top = isNum(max) && Number(max) > 0 ? Number(max) : largest;
-    const fmt = format || (v => formatNumber(v, { compact: largest >= 10000 ? "always" : false }));
-    const shown = limit > 0 && !open ? list.slice(0, limit) : list;
-    root.setAttribute("role", list.some(x => x.onClick) ? "group" : "list");
-    shown.forEach((item, i) => {
-      const v = vals[i], text = fmt(item.value, item);
-      const line = el(root, item.onClick ? "button" : "div", "orbit-ui-barlist-row");
-      if (item.onClick) { line.type = "button"; line.addEventListener("click", e => item.onClick(e, item)); } else line.setAttribute("role", "listitem");
-      if (item.id !== undefined) line.dataset.id = String(item.id);
-      if (item.color) line.style.setProperty("--orbit-ui-bar", item.color);
-      line.setAttribute("aria-label", [item.label, text, item.hint].filter(Boolean).join(" · "));
-      const track = el(line, "span", "orbit-ui-barlist-track");
-      el(track, "span", "orbit-ui-barlist-bar").style.width = top > 0 && v > 0 ? `max(3px, ${(v / top) * 100}%)` : "0px";
-      if (item.icon) iconInto(el(track, "span", "orbit-ui-barlist-icon"), item.icon);
-      el(track, "span", "orbit-ui-barlist-label", item.label ?? "");
-      el(line, "span", "orbit-ui-barlist-hint", item.hint ?? "");
-      el(line, "span", "orbit-ui-barlist-value", text);
-    });
-    if (limit > 0 && list.length > limit) {
-      const more = el(root, "button", "orbit-ui-barlist-more", open ? t("Show less") : `${t("Show more")} +${list.length - limit}`);
-      more.type = "button";
-      more.addEventListener("click", () => { open = !open; render(); root.querySelector(".orbit-ui-barlist-more")?.focus(); });
-    }
-  }
-  const set = next => { list = Array.isArray(next) ? next : []; render(); };
-  set(items);
   return { el: root, set };
 }
 
@@ -220,11 +196,10 @@ function parseColor(text) {
   let m = RGB_RE.exec(text);
   if (m) return [ch255(m[1], m[2]), ch255(m[3], m[4]), ch255(m[5], m[6]), alpha255(m[7], m[8])];
   m = SRGB_RE.exec(text);
-  if (m) return [Math.round(clampNum(Number(m[1]) * 255, 0, 255)), Math.round(clampNum(Number(m[2]) * 255, 0, 255)), Math.round(clampNum(Number(m[3]) * 255, 0, 255)), alpha255(m[4], m[5])];
+  if (m) return [ch255(Number(m[1]) * 255), ch255(Number(m[2]) * 255), ch255(Number(m[3]) * 255), alpha255(m[4], m[5])];
   m = HEX_RE.exec(text);
   if (m) {
-    const h = m[1], short = h.length <= 4;
-    const byte = i => parseInt(short ? h[i] + h[i] : h.slice(i * 2, i * 2 + 2), 16);
+    const h = m[1], short = h.length <= 4, byte = i => parseInt(short ? h[i] + h[i] : h.slice(i * 2, i * 2 + 2), 16);
     return [byte(0), byte(1), byte(2), h.length === 4 || h.length === 8 ? byte(3) : 255];
   }
   m = HSL_RE.exec(text);
@@ -235,7 +210,6 @@ function parseColor(text) {
   }
   return null;
 }
-
 function resolvedRgba(color) {
   const text = String(color ?? "").trim().toLowerCase();
   if (colorCache.has(text)) return colorCache.get(text);
@@ -264,8 +238,7 @@ const luma = ([r, g, b]) => {
 function segmentBar(parent, { parts = [], tall = false, format = v => formatNumber(v), print = "share", label, focusable = true } = {}) {
   ensureKitStyles(parent, "charts");
   const root = el(parent, "div", `orbit-ui-segbar${tall ? " mod-tall" : ""}`);
-  root.setAttribute("role", "group");
-  if (label) root.setAttribute("aria-label", label);
+  kit.setAttrs(root, { role: "group", "aria-label": label || null });
   const tip = chartTip(root), win = winOf(root);
   let list = [], total = 0, active = 0, observer = null, width = -1, described = null, reading = null, stale = true;
   const blocks = () => [...root.children];
@@ -305,14 +278,14 @@ function segmentBar(parent, { parts = [], tall = false, format = v => formatNumb
     list = (Array.isArray(next) ? next : []).filter(p => Number(p.value) > 0).map(p => ({ ...p, value: Number(p.value) }));
     total = list.reduce((s, p) => s + p.value, 0);
     active = Math.min(active, Math.max(0, list.length - 1));
-    described = null; root.replaceChildren();
+    described = null;
+    root.replaceChildren();
     list.forEach((part, i) => {
       const block = el(root, "span", "orbit-ui-segbar-part"), share = total ? part.value / total : 0;
       block.style.flexGrow = String(part.value);
       if (part.color) block.style.setProperty("--orbit-ui-part", part.color);
       if (part.id !== undefined) block.dataset.id = String(part.id);
-      block.setAttribute("role", "img");
-      block.setAttribute("aria-label", `${part.label ?? ""}: ${format(part.value, part)} (${formatPercent(share)})`);
+      kit.setAttrs(block, { role: "img", "aria-label": `${part.label ?? ""}: ${format(part.value, part)} (${formatPercent(share)})` });
       if (focusable) block.tabIndex = i === active ? 0 : -1;
       if (tall) el(block, "span", "orbit-ui-segbar-text is-clipped", print === "value" ? format(part.value, part) : formatPercent(share));
       const leave = () => { tip.hide(); described = null; };
@@ -321,7 +294,9 @@ function segmentBar(parent, { parts = [], tall = false, format = v => formatNumb
       block.addEventListener("focus", () => { const b = block.getBoundingClientRect(); describe(part, b.left + b.width / 2, b.bottom); });
       block.addEventListener("blur", leave);
     });
-    stale = true; arm(); scheduleLayout();
+    stale = true;
+    arm();
+    scheduleLayout();
   }
   root.addEventListener("keydown", e => {
     const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key], all = blocks(), i = all.indexOf(e.target);
@@ -360,14 +335,17 @@ function legend(parent, { items = [], onToggle } = {}) {
       if (item.on === false) off.add(item.id); else if (item.on === true) off.delete(item.id);
       const node = el(root, onToggle ? "button" : "span", "orbit-ui-legend-item");
       if (onToggle) {
-        node.type = "button"; node.setAttribute("aria-pressed", String(!off.has(item.id)));
+        node.type = "button";
+        node.setAttribute("aria-pressed", String(!off.has(item.id)));
         node.addEventListener("click", () => {
           const on = off.has(item.id);
           if (on) off.delete(item.id); else off.add(item.id);
-          node.setAttribute("aria-pressed", String(on)); onToggle(item.id, on);
+          node.setAttribute("aria-pressed", String(on));
+          onToggle(item.id, on);
         });
       } else node.setAttribute("role", "listitem");
-      const key = el(node, "span", "orbit-ui-legend-key"); key.dataset.shape = item.shape || "square";
+      const key = el(node, "span", "orbit-ui-legend-key");
+      key.dataset.shape = item.shape || "square";
       if (item.color) key.style.setProperty("--orbit-ui-key", item.color);
       if (item.icon) iconInto(el(node, "span", "orbit-ui-legend-icon"), item.icon);
       el(node, "span", "orbit-ui-legend-label", item.label ?? "");
@@ -384,19 +362,26 @@ function dataTable(parent, { columns = [], rows = [], sticky = true, onRow, sort
   const tracks = columns.map((c, i) => (typeof c.width === "number" ? `${c.width}px` : c.width) || (i ? "minmax(52px, 1fr)" : "minmax(0, 1.6fr)"));
   const list = kitRows(parent, { cols: tracks.join(" ") });
   list.classList.add("orbit-ui-table", "orbit-ui-data-table", "mod-compact");
-  list.classList.toggle("mod-static", !sticky); list.setAttribute("role", "table");
-  const head = el(list, "div", "orbit-ui-thead"); kit.setAttrs(head, { role: "row", "aria-rowindex": "1" });
+  list.classList.toggle("mod-static", !sticky);
+  list.setAttribute("role", "table");
+  const head = el(list, "div", "orbit-ui-thead");
+  kit.setAttrs(head, { role: "row", "aria-rowindex": "1" });
   const pageRows = Math.max(1, Math.floor(Number(page)) || PAGE_ROWS), headers = new Map(), pool = [], UNSET = Symbol("unset");
   let data = [], drawn = 0, more = null, moreRow = null, colLang = "", collator = null;
   let order = sort?.id !== undefined ? { id: sort.id, dir: /^asc/.test(sort.dir) ? "asc" : "desc" } : null;
   const numeric = col => (col.align ? col.align === "end" : data.some(r => typeof r[col.id] === "number"));
   for (const col of columns) {
-    const cell = el(head, "div", "orbit-ui-th-cell"); cell.setAttribute("role", "columnheader");
-    const th = el(cell, "button", "orbit-ui-th"); el(th, "span", "orbit-ui-th-label", col.label ?? "");
-    th.type = "button"; th.dataset.column = String(col.id);
+    const cell = el(head, "div", "orbit-ui-th-cell");
+    cell.setAttribute("role", "columnheader");
+    const th = el(cell, "button", "orbit-ui-th");
+    el(th, "span", "orbit-ui-th-label", col.label ?? "");
+    th.type = "button";
+    th.dataset.column = String(col.id);
     th.addEventListener("click", () => {
       const dir = order?.id === col.id ? (order.dir === "asc" ? "desc" : "asc") : numeric(col) ? "desc" : "asc";
-      order = { id: col.id, dir }; render(false); onSort?.(col.id, dir);
+      order = { id: col.id, dir };
+      render(false);
+      onSort?.(col.id, dir);
     });
     headers.set(col.id, { cell, th });
   }
@@ -431,23 +416,28 @@ function dataTable(parent, { columns = [], rows = [], sticky = true, onRow, sort
     if (left <= 0 && !more) return;
     if (!more) {
       const { sentinel, nextCount } = require("./windowed-list");
-      moreRow = el(list, "div", "orbit-ui-data-table-more"); moreRow.setAttribute("role", "row");
-      const holder = el(moreRow, "div"); holder.setAttribute("role", "cell");
+      moreRow = el(list, "div", "orbit-ui-data-table-more");
+      moreRow.setAttribute("role", "row");
+      const holder = el(moreRow, "div");
+      holder.setAttribute("role", "cell");
       more = sentinel(holder, { more: () => { drawn = nextCount(drawn, data.length, pageRows); render(false); }, label: n => `${t("Show more")} +${n}` });
     }
     if (list.lastElementChild !== moreRow) list.appendChild(moreRow);
-    moreRow.hidden = left <= 0; more.update(left);
+    moreRow.hidden = left <= 0;
+    more.update(left);
   }
   function render(fresh) {
     const lang = language(), nums = columns.map(numeric);
     columns.forEach((col, c) => {
       const { cell, th } = headers.get(col.id);
-      cell.classList.toggle("mod-num", nums[c]); th.classList.toggle("mod-num", nums[c]);
+      cell.classList.toggle("mod-num", nums[c]);
+      th.classList.toggle("mod-num", nums[c]);
       if (order?.id === col.id) cell.setAttribute("aria-sort", order.dir === "asc" ? "ascending" : "descending");
       else cell.removeAttribute("aria-sort");
     });
     const items = sorted(), count = Math.min(items.length, Math.max(drawn, pageRows));
-    drawn = count; list.setAttribute("aria-rowcount", String(items.length + 1));
+    drawn = count;
+    list.setAttribute("aria-rowcount", String(items.length + 1));
     const frag = count > pool.length && typeof doc?.createDocumentFragment === "function" ? doc.createDocumentFragment() : null;
     for (let i = 0; i < count; i++) {
       const item = items[i];
@@ -455,7 +445,9 @@ function dataTable(parent, { columns = [], rows = [], sticky = true, onRow, sort
       if (!rec) {
         rec = { item, line: null, baseClass: "", cells: [], prevVals: new Array(columns.length).fill(UNSET), prevNum: nums.slice(), lang: "" };
         const line = kitRow(frag || list, { onOpen: onRow ? () => onRow(rec.item) : undefined });
-        line.setAttribute("role", "row"); rec.line = line; rec.baseClass = line.className;
+        line.setAttribute("role", "row");
+        rec.line = line;
+        rec.baseClass = line.className;
         for (let c = 0; c < columns.length; c++) { const cell = kitCell(line, nums[c] ? "mod-num" : c === 0 ? "mod-title" : ""); cell.setAttribute("role", "cell"); rec.cells.push(cell); }
         pool.push(rec);
       } else {
@@ -481,12 +473,12 @@ function dataTable(parent, { columns = [], rows = [], sticky = true, onRow, sort
         }
         cell.classList.toggle("is-zero", val === 0);
       }
-      rec.lang = lang; decorate?.(rec.line, item);
+      rec.lang = lang;
+      decorate?.(rec.line, item);
     }
     if (frag) list.appendChild(frag);
     for (let i = count; i < pool.length; i++) if (pool[i].line.parentNode) pool[i].line.remove();
-    const cap = Math.max(count, pageRows * 2);
-    if (pool.length > cap) pool.length = cap;
+    if (pool.length > Math.max(count, pageRows * 2)) pool.length = Math.max(count, pageRows * 2);
     showMore(items.length - count);
   }
   const set = next => { data = Array.isArray(next) ? next : []; drawn = 0; render(true); };
@@ -500,13 +492,18 @@ const homes = new WeakMap();
 function widgetGrid(parent, { label, editing = false, onReorder, onFit, even = true } = {}) {
   ensureKitStyles(parent, "charts");
   const root = el(parent, "div", "orbit-ui-widget-grid"), win = winOf(root), tiles = new Map(), byEl = new Map();
-  root.setAttribute("role", "list"); if (label) root.setAttribute("aria-label", label);
-  const status = el(root, "div", "orbit-ui-sr"); status.setAttribute("role", "status");
+  kit.setAttrs(root, { role: "list", "aria-label": label || null });
+  const status = el(root, "div", "orbit-ui-sr");
+  status.setAttribute("role", "status");
   let columns = 0, width = -1, observer = null, editingOn = false, drag = null, metrics = null;
 
   const motion = () => {
     const st = win.getComputedStyle(root), dur = parseFloat(st.getPropertyValue("--orbit-ui-fast"));
-    return { reduce: Boolean(win.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches), duration: Number.isFinite(dur) ? dur : WIDGET_GLIDE_MS, easing: st.getPropertyValue("--orbit-ui-ease").trim() || "ease" };
+    return {
+      reduce: Boolean(win.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches),
+      duration: Number.isFinite(dur) ? dur : WIDGET_GLIDE_MS,
+      easing: st.getPropertyValue("--orbit-ui-ease").trim() || "ease",
+    };
   };
   const elements = () => [...root.children].filter(n => byEl.has(n));
   const order = () => elements().map(n => byEl.get(n).id);
@@ -523,10 +520,12 @@ function widgetGrid(parent, { label, editing = false, onReorder, onFit, even = t
       const st = win.getComputedStyle(root);
       metrics = { gap: parseFloat(st.columnGap) || 12, cell: parseFloat(st.getPropertyValue("--orbit-ui-widget-min")) || 164, page: st.getPropertyValue("--orbit-ui-widget-page").trim() };
     }
-    const resized = box !== width; width = box;
+    const resized = box !== width;
+    width = box;
     let next = clampNum(Math.floor((box + metrics.gap) / (metrics.cell + metrics.gap)), 2, 12);
     if (even && next > 4 && next % 2) next--;
-    const regrouped = next !== columns; columns = next;
+    const regrouped = next !== columns;
+    columns = next;
     if (root.style.getPropertyValue("--orbit-ui-widget-cols") !== String(columns)) root.style.setProperty("--orbit-ui-widget-cols", String(columns));
     if (!metrics.page || root.style.getPropertyValue("--orbit-ui-widget-page")) {
       root.style.setProperty("--orbit-ui-widget-page", root.closest(".mod-left-split, .mod-right-split, .workspace-drawer") ? "var(--background-secondary)" : "var(--background-primary)");
@@ -546,8 +545,7 @@ function widgetGrid(parent, { label, editing = false, onReorder, onFit, even = t
   }
   const stop = () => { endDrag(false); observer?.disconnect(); observer = null; width = -1; };
   function flip(change, still) {
-    const { reduce, duration, easing } = motion();
-    const moving = elements().filter(n => n !== still && n !== drag?.tile.el);
+    const { reduce, duration, easing } = motion(), moving = elements().filter(n => n !== still && n !== drag?.tile.el);
     const before = reduce ? null : new Map(moving.map(n => [n, n.getBoundingClientRect()]));
     for (const n of moving) for (const a of n.getAnimations?.() || []) if (a.id === FLIP) a.cancel();
     change();
@@ -569,10 +567,13 @@ function widgetGrid(parent, { label, editing = false, onReorder, onFit, even = t
     if (!tile?.el) return tile;
     const prev = tiles.get(tile.id);
     if (prev && prev !== tile) remove(prev.id);
-    tiles.set(tile.id, tile); byEl.set(tile.el, tile); homes.set(tile.el, internals);
+    tiles.set(tile.id, tile);
+    byEl.set(tile.el, tile);
+    homes.set(tile.el, internals);
     tile.el.setAttribute("role", "listitem");
     if (tile.el.parentNode !== root) root.insertBefore(tile.el, status);
-    place(tile); return tile;
+    place(tile);
+    return tile;
   }
   function remove(id) {
     const tile = tiles.get(id);
@@ -600,7 +601,10 @@ function widgetGrid(parent, { label, editing = false, onReorder, onFit, even = t
   function measureDrag() {
     const node = drag.tile.el;
     drag.rootBox = root.getBoundingClientRect();
-    drag.nodeLeft = node.offsetLeft; drag.nodeTop = node.offsetTop; drag.nodeW = node.offsetWidth; drag.nodeH = node.offsetHeight;
+    drag.nodeLeft = node.offsetLeft;
+    drag.nodeTop = node.offsetTop;
+    drag.nodeW = node.offsetWidth;
+    drag.nodeH = node.offsetHeight;
     let end = 0;
     drag.slots = elements().filter(n => n !== node).map(n => {
       const left = n.offsetLeft, top = n.offsetTop, wide = n.offsetWidth, high = n.offsetHeight;
@@ -615,17 +619,23 @@ function widgetGrid(parent, { label, editing = false, onReorder, onFit, even = t
   }
   function mark() {
     drag.slot.style.transform = `translate(${drag.nodeLeft}px, ${drag.nodeTop}px)`;
-    drag.slot.style.width = `${drag.nodeW}px`; drag.slot.style.height = `${drag.nodeH}px`;
+    drag.slot.style.width = `${drag.nodeW}px`;
+    drag.slot.style.height = `${drag.nodeH}px`;
   }
   function lift() {
     const node = drag.tile.el, box = node.getBoundingClientRect();
-    drag.lifted = true; drag.grabX = drag.x0 - box.left; drag.grabY = drag.y0 - box.top; drag.scale = motion().reduce ? 1 : 1.02;
+    drag.lifted = true;
+    drag.grabX = drag.x0 - box.left;
+    drag.grabY = drag.y0 - box.top;
+    drag.scale = motion().reduce ? 1 : 1.02;
     drag.scroller = scrollerOf(root);
     for (const a of node.getAnimations?.() || []) a.cancel();
-    root.classList.add("is-dragging"); node.classList.add("is-lifted");
+    root.classList.add("is-dragging");
+    node.classList.add("is-lifted");
     drag.slot = el(root, "div", "orbit-ui-widget-slot");
     drag.slot.style.transition = "none";
-    measureDrag(); mark();
+    measureDrag();
+    mark();
     void drag.slot.offsetWidth;
     drag.slot.style.transition = "";
   }
@@ -636,10 +646,8 @@ function widgetGrid(parent, { label, editing = false, onReorder, onFit, even = t
       if (x >= s.left + s.ix && x <= s.left + s.wide - s.ix && y >= s.top + s.iy && y <= s.top + s.high - s.iy) target = s.node;
     }
     const items = elements(), idx = target ? items.indexOf(target) : y > drag.endY ? items.length - 1 : -1;
-    if (idx < 0) return;
-    const key = target || "end";
-    if (key === drag.last) return;
-    drag.last = key;
+    if (idx < 0 || (target || "end") === drag.last) return;
+    drag.last = target || "end";
     let moved = false;
     flip(() => { moved = reorder(node, idx); }, node);
     if (moved) { measureDrag(); follow(); mark(); }
@@ -662,9 +670,12 @@ function widgetGrid(parent, { label, editing = false, onReorder, onFit, even = t
   }
   const onMove = e => {
     if (!drag || e.pointerId !== drag.pointer) return;
-    drag.x = e.clientX; drag.y = e.clientY;
+    drag.x = e.clientX;
+    drag.y = e.clientY;
     if (!drag.lifted) { if (Math.hypot(drag.x - drag.x0, drag.y - drag.y0) < 4) return; lift(); }
-    follow(); hover(); scrollEdge();
+    follow();
+    hover();
+    scrollEdge();
   };
   const onUp = e => { if (drag && (e.pointerId === undefined || e.pointerId === drag.pointer)) endDrag(true); };
   const onCancel = e => { if (drag && (e.pointerId === undefined || e.pointerId === drag.pointer)) endDrag(false); };
@@ -681,7 +692,8 @@ function widgetGrid(parent, { label, editing = false, onReorder, onFit, even = t
   function endDrag(keep) {
     if (!drag) return;
     const { tile, lifted, start, pointer, frame, slot } = drag, node = tile.el;
-    drag = null; frame?.();
+    drag = null;
+    frame?.();
     for (const [ev, fn] of DRAG_EVENTS) node.removeEventListener(ev, fn);
     docOf(root).removeEventListener("keydown", onKey, true);
     try { if (node.hasPointerCapture?.(pointer)) node.releasePointerCapture(pointer); } catch {}
@@ -697,7 +709,8 @@ function widgetGrid(parent, { label, editing = false, onReorder, onFit, even = t
     if (keep && now.join("\n") !== start.join("\n")) onReorder?.(now);
   }
   const internals = { startDrag, moveBy, place, flip, remove, editing: () => editingOn };
-  arm(); setEditing(editing);
+  arm();
+  setEditing(editing);
   return { el: root, add, remove, order, setEditing, fit() { fit(); }, move, destroy() { stop(); for (const tile of tiles.values()) tile.setBusy?.(false); root.remove(); } };
 }
 
@@ -717,17 +730,22 @@ function widget(target, { id, title = "", icon, size = "2x2", sizes, caption, to
   let current = sizeOf(size) ? String(size) : "2x2";
   const choices = [...new Set([...(Array.isArray(sizes) ? sizes : []), current].filter(sizeOf).map(String))]
     .sort((a, b) => { const [aw, ah] = sizeOf(a), [bw, bh] = sizeOf(b); return aw * ah - bw * bh || aw - bw; });
-  root.dataset.size = current; if (tone) root.dataset.tone = tone;
+  root.dataset.size = current;
+  if (tone) root.dataset.tone = tone;
   let removeBtn = null;
   if (onRemove) {
     removeBtn = iconButton(root, { icon: "minus", label: t("Remove {name}", { name: title }), size: "small", onClick: () => { if (onRemove() !== false) homes.get(root)?.remove(key); } });
-    removeBtn.classList.add("orbit-ui-widget-remove"); removeBtn.dataset.action = "remove";
+    removeBtn.classList.add("orbit-ui-widget-remove");
+    removeBtn.dataset.action = "remove";
   }
   const head = el(root, "header", "orbit-ui-widget-head");
   const grip = iconButton(head, { icon: "grip-vertical", label: t("Drag to rearrange"), size: "small" });
-  grip.classList.add("orbit-ui-widget-grip"); grip.dataset.action = "drag"; grip.setAttribute("aria-keyshortcuts", "Alt+ArrowLeft Alt+ArrowRight");
+  grip.classList.add("orbit-ui-widget-grip");
+  grip.dataset.action = "drag";
+  grip.setAttribute("aria-keyshortcuts", "Alt+ArrowLeft Alt+ArrowRight");
   if (icon) iconInto(el(head, "span", "orbit-ui-widget-icon"), icon);
-  const titleEl = el(head, "h3", "orbit-ui-widget-title", title); titleEl.id = `orbit-ui-widget-title-${serial}`;
+  const titleEl = el(head, "h3", "orbit-ui-widget-title", title);
+  titleEl.id = `orbit-ui-widget-title-${serial}`;
   root.setAttribute("aria-labelledby", titleEl.id);
   const capEl = el(head, "span", "orbit-ui-widget-caption");
   el(head, "span", "orbit-ui-spacer");
@@ -738,14 +756,16 @@ function widget(target, { id, title = "", icon, size = "2x2", sizes, caption, to
   }
   if (menu) {
     const more = iconButton(tools, { icon: "more-horizontal", label: t("More"), size: "small", onClick: () => popover(more, menu, { placement: "bottom-end", kind: "menu" }) });
-    more.setAttribute("aria-haspopup", "menu"); more.dataset.action = "menu";
+    more.setAttribute("aria-haspopup", "menu");
+    more.dataset.action = "menu";
   }
   const picker = el(head, "div", "orbit-ui-segmented mod-icons orbit-ui-widget-sizes");
   kit.setAttrs(picker, { role: "radiogroup", "aria-label": t("Resize") });
   const options = new Map();
   for (const choice of choices.length > 1 ? choices : []) {
     const [w, h] = sizeOf(choice), opt = el(picker, "button");
-    opt.type = "button"; opt.dataset.size = choice;
+    opt.type = "button";
+    opt.dataset.size = choice;
     kit.setAttrs(opt, { role: "radio", "aria-label": t("{columns} × {rows}", { columns: w, rows: h }) });
     sizeGlyph(opt, w, h);
     opt.addEventListener("click", () => choose(choice));
@@ -755,8 +775,10 @@ function widget(target, { id, title = "", icon, size = "2x2", sizes, caption, to
   book.add(picker, "keydown", e => {
     const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key], list = [...options.keys()], i = list.indexOf(current);
     if (!step || i < 0 || e.altKey) return;
-    e.preventDefault(); e.stopPropagation();
-    choose(list[(i + step + list.length) % list.length]); options.get(current)?.focus();
+    e.preventDefault();
+    e.stopPropagation();
+    choose(list[(i + step + list.length) % list.length]);
+    options.get(current)?.focus();
   });
   const body = el(root, "div", "orbit-ui-widget-body"), foot = el(root, "footer", "orbit-ui-widget-foot");
   let emptyEl = null, busySpinner = null, busyTimer = null;
@@ -775,16 +797,21 @@ function widget(target, { id, title = "", icon, size = "2x2", sizes, caption, to
     const win = doc.defaultView || globalThis;
     if (!on) {
       if (busyTimer !== null) win.clearTimeout(busyTimer);
-      busyTimer = null; busySpinner?.remove(); busySpinner = null;
-      root.classList.remove("is-busy"); root.removeAttribute("aria-busy");
+      busyTimer = null;
+      busySpinner?.remove();
+      busySpinner = null;
+      root.classList.remove("is-busy");
+      root.removeAttribute("aria-busy");
       return handle;
     }
     if (busySpinner || busyTimer !== null) return handle;
     busyTimer = win.setTimeout(() => {
       busyTimer = null;
-      busySpinner = spinner(head); busySpinner.classList.add("orbit-ui-widget-busy");
+      busySpinner = spinner(head);
+      busySpinner.classList.add("orbit-ui-widget-busy");
       head.insertBefore(busySpinner, tools);
-      root.classList.add("is-busy"); root.setAttribute("aria-busy", "true");
+      root.classList.add("is-busy");
+      root.setAttribute("aria-busy", "true");
     }, require("./loading").BUSY_DELAY_MS);
     return handle;
   }
@@ -802,11 +829,15 @@ function widget(target, { id, title = "", icon, size = "2x2", sizes, caption, to
     if (!e.altKey || e.ctrlKey || e.metaKey || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
     const home = homes.get(root);
     if (!home?.editing()) return;
-    e.preventDefault(); e.stopPropagation(); home.moveBy(handle, e.key === "ArrowLeft" ? -1 : 1);
+    e.preventDefault();
+    e.stopPropagation();
+    home.moveBy(handle, e.key === "ArrowLeft" ? -1 : 1);
   });
-  setTitle(title); setCaption(caption); showSize();
+  setTitle(title);
+  setCaption(caption);
+  showSize();
   if (grid) grid.add(handle); else parent.appendChild(root);
   return handle;
 }
 
-module.exports = { formatNumber, formatPercent, widgetGrid, widget, stat, delta, barList, segmentBar, meter, legend, chartTip, tipRow, tipTitle, dataTable };
+module.exports = { formatNumber, formatPercent, widgetGrid, widget, stat, delta, segmentBar, meter, legend, chartTip, tipRow, tipTitle, dataTable };

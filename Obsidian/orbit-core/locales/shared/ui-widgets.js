@@ -1,4 +1,5 @@
 "use strict";
+
 module.exports = {
   "Less": "较少",
   "No data": "暂无数据",

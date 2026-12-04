@@ -1,8 +1,8 @@
 "use strict";
-module.exports = {
+
+module.exports = Object.assign({}, require("./common"), {
   "Conflicts & upgrades": "冲突与升级",
   "Progress": "进展",
-  "Notices": "通知",
   "Tasks assigned to you, their deadlines, and tasks that wait for your acceptance or your document review.": "分配给你的任务及其截止日期，以及等你验收或审阅文档的任务。",
   "Votes to cast, drafts to start, and votes that wait for you to end them or break a tie.": "等你投票的决策、等你发起的草稿，以及等你结束投票或打破平票的决策。",
   "Pages that wait for your review or re-review, and your pages with requested changes.": "等你审阅或复审的页面，以及被要求修改的你的页面。",
@@ -22,15 +22,10 @@ module.exports = {
   "{name} posted a notice for everyone": "{name} 发布了公告",
   "Announcements to everyone, messages to you, and your own agents' reports.": "发给所有人的公告、给你的留言，以及你自己的 Agent 的报告。",
   "This notice was withdrawn or has expired.": "这条通知已撤回或已过期。",
-  "Only the member who sent a notice can withdraw it.": "只有发出通知的成员才能撤回。",
-  "This notice is no longer on the message board.": "这条通知已不在留言板上。",
-  "Drag to resize the sections": "拖动调整分区高度",
-  "Changed": "修改",
   "Assigned": "分配",
   "Agent": "Agent",
   "Notice": "提示",
-  "Open": "打开",
   "Task updates": "任务动态",
   "You can turn this off once every member runs Orbit Collab 0.0.6 or later (waiting: {members}).": "所有成员都运行 Orbit Collab 0.0.6 或更高版本后才能关闭（等待：{members}）。",
   "A task you created or assigned was completed.": "你创建或分配的任务已完成。",
-};
+});

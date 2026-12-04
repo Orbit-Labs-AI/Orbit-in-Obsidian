@@ -1,5 +1,6 @@
 "use strict";
-module.exports = Object.assign({}, require("../shared/ui-dialogs"), require("../shared/tasks"), {
+
+module.exports = Object.assign({}, require("../shared/tasks"), require("../shared/ui-dialogs"), {
   "Applied a decision outcome": "应用了决策结果",
   "Active decisions": "未结束的决策",
   "No active decisions. Type /decision in a note to start one.": "没有未结束的决策。在笔记中输入 /决策 即可发起。",
@@ -29,5 +30,4 @@ module.exports = Object.assign({}, require("../shared/ui-dialogs"), require("../
   "Details": "详情",
   "Context": "背景",
   "The two task notes use different line endings; nothing was moved.": "两个任务笔记的换行符不同，未移动任何内容。",
-  "Preview unavailable. Your text is kept.": "无法预览；文字已保留。",
 });

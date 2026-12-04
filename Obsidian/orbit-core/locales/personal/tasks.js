@@ -1,15 +1,12 @@
 "use strict";
-module.exports = Object.assign({}, require("../shared/tasks"), require("../shared/task-errors"), {
-  "Source moved, was replaced, or left the watched scope. Refresh before writing.": "原文已移动、被替换或已移出扫描范围。请刷新后再写入。",
-  "The source editor has unsaved or newer text. Save it and refresh before a board/API edit.": "原文编辑器中有未保存或更新的文字。请保存并刷新后，再通过看板或 API 编辑。",
-  "Unknown priority.": "未知的优先级。",
-  "Orbit cannot index {path}, so it is not edited from here until the note is repaired: {error}": "Orbit 无法索引 {path}，修复这篇笔记之前不会从这里修改它：{error}",
-  "Relate up to 100 distinct tasks.": "最多关联 100 个不同的任务。",
+
+module.exports = Object.assign({}, require("../shared/task-errors"), require("../shared/tasks"), {
   "Orbit in Obsidian Personal is not running. Enable it and try again.": "Orbit in Obsidian 个人效率版未在运行。请启用后重试。",
   "Orbit in Obsidian Personal is starting. Try again in a moment.": "Orbit in Obsidian 个人效率版正在启动，请稍后重试。",
   "Orbit is reading the scan scope. Try again in a moment.": "Orbit 正在读取扫描范围，请稍后重试。",
   "The scan scope in {path} cannot be used: {error}": "{path} 中的扫描范围无法使用：{error}",
-  "Orbit reads the task list {path}. These notes are task lists too and are not read: {paths}. Move their tasks into one list, or remove orbit_kind: tasks from their properties.": "Orbit 读取的任务列表是 {path}。以下笔记也是任务列表，但不会被读取：{paths}。请把它们的任务移到一个列表中，或从它们的属性中删除 orbit_kind: tasks。",
+  "Orbit reads the task list {path}. These notes are task lists too and are not read: {paths}. Move their tasks into one list, or remove orbit_kind: tasks from their properties.":
+    "Orbit 读取的任务列表是 {path}。以下笔记也是任务列表，但不会被读取：{paths}。请把它们的任务移到一个列表中，或从它们的属性中删除 orbit_kind: tasks。",
   "Orbit could not write the task history: {error}": "Orbit 无法写入任务历史：{error}",
   "{path} holds a note that is no task list. Move it, then try again.": "{path} 处是一篇不是任务列表的笔记。请先移走它，再重试。",
   "{path} changed while Orbit carried the tasks over; run it again.": "迁移任务期间 {path} 发生了变化，请重新运行。",

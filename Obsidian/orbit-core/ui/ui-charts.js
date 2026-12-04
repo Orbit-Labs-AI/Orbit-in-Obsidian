@@ -8,6 +8,7 @@ const { ensureKitStyles } = require("./kit-styles");
 const { levelsOf, levelOf } = require("../stats/levels");
 
 const CHART_RESIZE_REDRAW_MS = 100, BURST_DRAWS = 2, LEGEND_PX = 26, FALLBACK_FONT = "sans-serif";
+const ACCENT = "var(--orbit-ui-data-accent)";
 const frameScheduler = win => require("../runtime/frame").frameScheduler(win);
 const num = v => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 const rnd = v => Math.round(v * 10) / 10;
@@ -15,6 +16,8 @@ const sameInputs = (a, b) => Array.isArray(a) && a.length === b.length && a.ever
 const hiddenKey = c => [...c.hidden].map(String).sort().join("\0");
 const boxOf = s => { const w = Math.round(num(s?.width)), h = Math.round(num(s?.height)); return w > 0 ? { width: w, height: Math.max(0, h) } : null; };
 const parseDay = k => parseIsoDay(k) || new Date(1970, 0, 1, 12);
+const plain = v => formatNumber(v, { compact: false });
+const fmtVal = (o, v) => (o.format || o.yFormat || plain)(v);
 
 function svgNode(doc, tag, attrs = {}, cls = "") {
   const n = doc.createElementNS(SVG_NS, tag);
@@ -24,6 +27,16 @@ function svgNode(doc, tag, attrs = {}, cls = "") {
 }
 function svg(parent, tag, attrs = {}, cls) { const n = svgNode(docOf(parent), tag, attrs, cls); parent.appendChild(n); return n; }
 function label(parent, x, y, text, cls, anchor = "start", dy) { const n = svg(parent, "text", { x, y, "text-anchor": anchor, dy }, cls); n.textContent = text ?? ""; return n; }
+function setNumAttrs(node, attrs) { for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(rnd(v))); }
+function makeWash(doc, defs, id, color, op) {
+  const g = svgNode(doc, "linearGradient", { id, x1: 0, y1: 0, x2: 0, y2: 1 });
+  const s0 = svgNode(doc, "stop", { offset: 0 }), s1 = svgNode(doc, "stop", { offset: 1 });
+  if (color) { s0.style.cssText = `stop-color: ${color}; stop-opacity: ${op}`; s1.style.cssText = `stop-color: ${color}; stop-opacity: 0`; }
+  g.appendChild(s0);
+  g.appendChild(s1);
+  defs.appendChild(g);
+  return [s0, s1];
+}
 
 const fontFamilies = new WeakMap(), fontReads = new WeakSet(), contexts = new WeakMap();
 function chartFont(root) {
@@ -40,7 +53,7 @@ function refreshChartFont(root) {
 function measurer(root) {
   const doc = docOf(root), fam = chartFont(root);
   let st = contexts.get(doc);
-  if (!st) { st = { ctx: doc.createElement("canvas").getContext?.("2d") || null, widths: new Map(), font: "" }; contexts.set(doc, st); }
+  if (!st) contexts.set(doc, st = { ctx: doc.createElement("canvas").getContext?.("2d") || null, widths: new Map(), font: "" });
   return (content, size = 11, weight = 400) => {
     const text = String(content ?? ""), key = `${weight}\0${fam}\0${text}`;
     let w = st.widths.get(key);
@@ -62,7 +75,6 @@ function truncate(measure, content, width, size, weight) {
   return `${text.slice(0, lo)}…`;
 }
 const empty = plot => el(plot, "div", "orbit-ui-chart-empty", t("No data"));
-
 const dateText = (date, opts) => { const lang = language(); return cachedDtf(`${lang}:${JSON.stringify(opts)}`, lang, opts).format(date); };
 const weekdayNames = (names, form = "short") => (Array.isArray(names) && names.length === 7 ? names.map(String)
   : Array.from({ length: 7 }, (_, i) => dateText(new Date(2024, 0, 1 + i, 12), { weekday: form })));
@@ -98,7 +110,10 @@ function chartShell(parent, kind, options, { draw, fallback = 180, focusable = f
     chart.plotRect = null;
     const size = plotSize();
     if (!size || !(size.width > 0) || !(size.height > 0)) { stale = true; return; }
-    chart.width = size.width; chart.height = size.height; drawn = size; stale = false;
+    chart.width = size.width;
+    chart.height = size.height;
+    drawn = size;
+    stale = false;
     draw(chart);
   }
   function adopt(box, fromObs) {
@@ -106,9 +121,12 @@ function chartShell(parent, kind, options, { draw, fallback = 180, focusable = f
     let size = box;
     if (size.width > 0 && !(size.height > 0) && !fixedHeight()) {
       if (fromObs) { settling ??= frameScheduler(win).write(() => { settling = null; adopt(box, false); }); return; }
-      root.style.height = `${fallback}px`; fallen = true; size = { width: size.width, height: fallback };
+      root.style.height = `${fallback}px`;
+      fallen = true;
+      size = { width: size.width, height: fallback };
     }
-    observed = size; chart.plotRect = null;
+    observed = size;
+    chart.plotRect = null;
     if (!(size.width > 0 && size.height > 0)) { chart.tip.hide(); return; }
     if (!stale && drawn && drawn.width === size.width && drawn.height === size.height) return;
     if (fromObs) {
@@ -117,7 +135,8 @@ function chartShell(parent, kind, options, { draw, fallback = 180, focusable = f
         if (settleTimer === null) settleTimer = win.setTimeout(() => { settleTimer = null; if (!done) { resizedAt = clock(); paint(); } }, Math.max(0, resizedAt + CHART_RESIZE_REDRAW_MS - now));
         return;
       }
-      burst = quick ? burst + 1 : 1; resizedAt = now;
+      burst = quick ? burst + 1 : 1;
+      resizedAt = now;
     }
     paint();
   }
@@ -125,7 +144,8 @@ function chartShell(parent, kind, options, { draw, fallback = 180, focusable = f
     if (measuring || done) return;
     const sched = frameScheduler(win);
     measuring = sched.read(() => {
-      measuring = null; if (done) return;
+      measuring = null;
+      if (done) return;
       const box = { width: plot.clientWidth, height: plot.clientHeight };
       sched.write(() => adopt(box, false));
     });
@@ -149,16 +169,24 @@ function chartShell(parent, kind, options, { draw, fallback = 180, focusable = f
       if ("size" in next) hinted = boxOf(next.size);
       dress();
       if ("series" in next || "legend" in next) chart.syncKeys?.();
-      arm(); paint();
+      arm();
+      paint();
       return api;
     },
     destroy() {
       if (done) return;
-      done = true; observer?.disconnect(); observer = null;
-      measuring?.(); settling?.(); measuring = null; settling = null;
+      done = true;
+      observer?.disconnect();
+      observer = null;
+      measuring?.();
+      settling?.();
+      measuring = settling = null;
       if (settleTimer !== null) { win.clearTimeout(settleTimer); settleTimer = null; }
-      chart.tip.destroy(); root.remove(); plot.replaceChildren();
-      chart.layout = null; chart.keys = null; chart.options = {}; chart.plotRect = null;
+      chart.tip.destroy();
+      root.remove();
+      plot.replaceChildren();
+      chart.layout = chart.keys = chart.plotRect = null;
+      chart.options = {};
     },
   };
   if (focusable) root.tabIndex = 0;
@@ -171,8 +199,12 @@ function chartShell(parent, kind, options, { draw, fallback = 180, focusable = f
     }
     chart.keys.set(list.map(x => ({ id: x.id, label: x.label, color: x.color, shape: x.dashed ? "dash" : legendShape, icon: x.icon, value: x.value, on: !chart.hidden.has(x.id) })));
   } : null;
-  chart.syncKeys?.(); dress(); arm(); refreshChartFont(root);
-  chart.redraw = paint; chart.api = api;
+  chart.syncKeys?.();
+  dress();
+  arm();
+  refreshChartFont(root);
+  chart.redraw = paint;
+  chart.api = api;
   return chart;
 }
 
@@ -196,7 +228,7 @@ function axes(chart, layer, { count, min = 0, max, whole, band, endRoom = 8, lab
   const { width, height, root } = chart, measure = measurer(root);
   const scale = niceScale(min, max, clampNum(Math.floor((height - 30) / 30), 1, 5), whole);
   const maxAbs = Math.max(Math.abs(scale.bottom), Math.abs(scale.top));
-  const fmt = yFormat || (maxAbs >= 10000 ? v => formatNumber(v, { compact: "always" }) : v => formatNumber(v, { compact: false }));
+  const fmt = yFormat || (maxAbs >= 10000 ? v => formatNumber(v, { compact: "always" }) : plain);
   const texts = scale.ticks.map(fmt);
   const left = Math.ceil(Math.max(...texts.map(s => measure(s, 11)))) + 10, top = 8, bottom = height - 22, right = width - endRoom, span = Math.max(1, right - left);
   const x = band ? i => left + ((i + 0.5) * span) / count : i => (count <= 1 ? left + span / 2 : left + (i * span) / (count - 1));
@@ -238,7 +270,8 @@ function curve(pts) {
   const s2 = ([x0, y0], [x1, y1], tg) => (x1 - x0 ? ((3 * (y1 - y0)) / (x1 - x0) - tg) / 2 : tg);
   const tg = new Array(n).fill(0);
   for (let i = 1; i < n - 1; i++) tg[i] = s3(pts[i - 1], pts[i], pts[i + 1]);
-  tg[0] = s2(pts[0], pts[1], tg[1]); tg[n - 1] = s2(pts[n - 2], pts[n - 1], tg[n - 2]);
+  tg[0] = s2(pts[0], pts[1], tg[1]);
+  tg[n - 1] = s2(pts[n - 2], pts[n - 1], tg[n - 2]);
   const out = [`M${rnd(pts[0][0])},${rnd(pts[0][1])}`];
   for (let i = 1; i < n; i++) {
     const [x0, y0] = pts[i - 1], [x1, y1] = pts[i], dx = (x1 - x0) / 3;
@@ -283,6 +316,22 @@ function bindHit(chart, hit, { nearest, show, clear, onPick }) {
   if (onPick) hit.addEventListener("click", e => { const target = nearest(e); if (target != null) onPick(target); });
 }
 
+function seriesCanvas(chart) {
+  const o = chart.options, { width: w, height: h, plot } = chart;
+  const all = o.series || [], series = all.filter(s => !chart.hidden.has(s.id));
+  const n = Math.max(o.x?.length || 0, ...all.map(s => s.values?.length || 0));
+  plot.replaceChildren();
+  chart.layout = null;
+  const layer = svg(plot, "svg", { width: w, height: h, viewBox: `0 0 ${w} ${h}` }, "orbit-ui-chart-svg");
+  if (!n || !series.length) { empty(plot); return null; }
+  return { o, w, h, series, n, layer };
+}
+const horizKeyboard = (chart, show, clear) => keyboard(chart, {
+  steps: { ArrowLeft: -1, ArrowRight: 1 }, count: () => chart.layout?.n || 0,
+  start: () => (Number.isInteger(chart.options.selected) ? chart.options.selected : (chart.layout?.n || 1) - 1),
+  show: i => show(i), pick: i => chart.options.onPick?.(i), clear,
+});
+
 function sparkline(parent, options = {}) {
   const chart = chartShell(parent, "spark", { area: true, height: 32, highlightLast: true, ...options }, { draw, fallback: 32 });
   const { plot, tip } = chart, doc = docOf(chart.root);
@@ -293,40 +342,49 @@ function sparkline(parent, options = {}) {
     for (const v of values) { if (v > hi) hi = v; if (v < lo) lo = v; }
     const sy = hi - lo || 1, sx = w - 2 * pad, ih = h - 2 * pad;
     const pts = values.map((v, i) => [pad + (i * sx) / (n - 1), h - pad - ((v - lo) / sy) * ih]);
-    const color = chart.options.color || "var(--orbit-ui-data-accent)", d = curve(pts);
-    Object.assign(live, { values, points: pts, pad, color }); shown = -1;
-    live.linePath.setAttribute("d", d); live.linePath.style.stroke = color;
+    const color = chart.options.color || ACCENT, d = curve(pts);
+    Object.assign(live, { values, points: pts, pad, color });
+    shown = -1;
+    live.linePath.setAttribute("d", d);
+    live.linePath.style.stroke = color;
     if (live.areaPath) {
       live.areaPath.setAttribute("d", `${d}L${rnd(pts[n - 1][0])},${h}L${rnd(pts[0][0])},${h}Z`);
       live.stop0.style.cssText = `stop-color: ${color}; stop-opacity: .22`;
       live.stop1.style.cssText = `stop-color: ${color}; stop-opacity: 0`;
     }
-    if (live.endDot) { live.endDot.setAttribute("cx", String(rnd(pts[n - 1][0]))); live.endDot.setAttribute("cy", String(rnd(pts[n - 1][1]))); live.endDot.style.fill = color; }
-    live.hoverDot.style.fill = color; live.hoverDot.classList.remove("is-shown");
+    if (live.endDot) { setNumAttrs(live.endDot, { cx: pts[n - 1][0], cy: pts[n - 1][1] }); live.endDot.style.fill = color; }
+    live.hoverDot.style.fill = color;
+    live.hoverDot.classList.remove("is-shown");
   }
   function draw() {
     const o = chart.options, { width: w, height: h } = chart, values = (o.values || []).map(num), n = values.length;
     const inputs = [w, h, o.values, o.color, o.area, o.highlightLast];
     if (live && live.layer.parentNode === plot && sameInputs(live.inputs, inputs)) return;
     if (live && n >= 2 && live.area === Boolean(o.area) && live.highlightLast === Boolean(o.highlightLast) && live.w === w && live.h === h && live.layer.parentNode === plot) {
-      applyGeometry(values); live.inputs = inputs; return;
+      applyGeometry(values);
+      live.inputs = inputs;
+      return;
     }
-    plot.replaceChildren(); live = null;
+    plot.replaceChildren();
+    live = null;
     const layer = svgNode(doc, "svg", { width: w, height: h, viewBox: `0 0 ${w} ${h}` }, "orbit-ui-chart-svg");
     if (n < 2) { plot.appendChild(layer); return; }
     const frag = typeof doc.createDocumentFragment === "function" ? doc.createDocumentFragment() : null, dst = frag || layer;
     let areaPath = null, stop0 = null, stop1 = null, endDot = null;
     if (o.area) {
-      const id = `orbit-ui-chart-${chart.uid}-wash`, defs = svgNode(doc, "defs"), g = svgNode(doc, "linearGradient", { id, x1: 0, y1: 0, x2: 0, y2: 1 });
-      stop0 = svgNode(doc, "stop", { offset: 0 }); stop1 = svgNode(doc, "stop", { offset: 1 });
-      g.appendChild(stop0); g.appendChild(stop1); defs.appendChild(g); dst.appendChild(defs);
-      areaPath = svgNode(doc, "path", { fill: `url(#${id})` }, "orbit-ui-chart-area"); dst.appendChild(areaPath);
+      const id = `orbit-ui-chart-${chart.uid}-wash`, defs = svgNode(doc, "defs");
+      [stop0, stop1] = makeWash(doc, defs, id);
+      dst.appendChild(defs);
+      areaPath = svgNode(doc, "path", { fill: `url(#${id})` }, "orbit-ui-chart-area");
+      dst.appendChild(areaPath);
     }
-    const linePath = svgNode(doc, "path", {}, "orbit-ui-chart-line"); dst.appendChild(linePath);
+    const linePath = svgNode(doc, "path", {}, "orbit-ui-chart-line");
+    dst.appendChild(linePath);
     if (o.highlightLast) { endDot = svgNode(doc, "circle", { r: 4 }, "orbit-ui-chart-dot mod-spark"); dst.appendChild(endDot); }
     const hoverDot = svgNode(doc, "circle", { cx: 0, cy: 0, r: 4 }, "orbit-ui-chart-dot mod-spark is-hover");
     const hit = svgNode(doc, "rect", { x: 0, y: 0, width: w, height: h }, "orbit-ui-chart-hit");
-    dst.appendChild(hoverDot); dst.appendChild(hit);
+    dst.appendChild(hoverDot);
+    dst.appendChild(hit);
     if (frag) layer.appendChild(frag);
     plot.appendChild(layer);
     live = { layer, areaPath, stop0, stop1, linePath, endDot, hoverDot, area: Boolean(o.area), highlightLast: Boolean(o.highlightLast), w, h, values: [], points: [], pad: 6, color: "", inputs };
@@ -336,11 +394,12 @@ function sparkline(parent, options = {}) {
       if (!live || live.values.length < 2) return;
       const [px] = pointerIn(chart, e), len = live.values.length;
       const i = clampNum(Math.round(((px - live.pad) / Math.max(1, live.w - 2 * live.pad)) * (len - 1)), 0, len - 1);
-      live.hoverDot.setAttribute("cx", String(rnd(live.points[i][0]))); live.hoverDot.setAttribute("cy", String(rnd(live.points[i][1]))); live.hoverDot.classList.add("is-shown");
+      setNumAttrs(live.hoverDot, { cx: live.points[i][0], cy: live.points[i][1] });
+      live.hoverDot.classList.add("is-shown");
       tip.show(e.clientX, e.clientY, i === shown ? null : p => {
         const cur = chart.options;
         if (cur.x?.[i] !== undefined) tipTitle(p, String(cur.x[i]));
-        tipRow(p, { color: live.color, label: cur.seriesLabel ?? "", value: (cur.format || (v => formatNumber(v, { compact: false })))(live.values[i]) });
+        tipRow(p, { color: live.color, label: cur.seriesLabel ?? "", value: fmtVal(cur, live.values[i]) });
       });
       shown = i;
     });
@@ -352,44 +411,42 @@ function sparkline(parent, options = {}) {
 
 function lineChart(parent, options = {}) {
   const chart = chartShell(parent, "line", { area: false, endLabels: "auto", ...options }, { draw, fallback: 220, focusable: true, legendShape: "line" });
-  const { root, plot, tip } = chart;
-  const valText = v => (chart.options.format || chart.options.yFormat || (x => formatNumber(x, { compact: false })))(v);
+  const { root, tip } = chart, doc = docOf(root);
   function placeSel() {
     const l = chart.layout, idx = chart.options.selected;
     if (!l) return;
     if (!(Number.isInteger(idx) && idx >= 0 && idx < l.n)) { l.sel?.remove(); l.sel = null; return; }
-    const at = String(rnd(Math.round(l.axis.x(idx)) + 0.5));
-    l.sel ||= svgNode(docOf(root), "line", { y1: l.axis.top, y2: l.axis.bottom }, "orbit-ui-chart-selected");
-    l.sel.setAttribute("x1", at); l.sel.setAttribute("x2", at);
+    const at = Math.round(l.axis.x(idx)) + 0.5;
+    l.sel ||= svgNode(doc, "line", { y1: l.axis.top, y2: l.axis.bottom }, "orbit-ui-chart-selected");
+    setNumAttrs(l.sel, { x1: at, x2: at });
     if (l.sel.parentNode !== l.layer) l.layer.insertBefore(l.sel, l.defs);
   }
   function draw() {
-    const o = chart.options, { width: w, height: h } = chart, measure = measurer(root);
-    const inputs = [w, h, o.x, o.series, o.area, o.endLabels, o.xTicks, o.yFormat, hiddenKey(chart)];
+    const o = chart.options, inputs = [chart.width, chart.height, o.x, o.series, o.area, o.endLabels, o.xTicks, o.yFormat, hiddenKey(chart)];
     if (chart.layout && sameInputs(chart.layout.inputs, inputs)) { placeSel(); return; }
-    const all = o.series || [], series = all.filter(s => !chart.hidden.has(s.id));
-    const n = Math.max(o.x?.length || 0, ...all.map(s => s.values?.length || 0));
-    plot.replaceChildren(); chart.layout = null;
-    const layer = svg(plot, "svg", { width: w, height: h, viewBox: `0 0 ${w} ${h}` }, "orbit-ui-chart-svg");
-    if (!n || !series.length) { empty(plot); return; }
+    const base = seriesCanvas(chart);
+    if (!base) return;
+    const { w, series, n, layer } = base, measure = measurer(root);
     const vals = series.map(s => Array.from({ length: n }, (_, i) => num(s.values?.[i]))), flat = vals.flat();
     const ends = o.endLabels !== false && o.endLabels !== "none" && series.length <= 4 && (o.endLabels === true || o.endLabels === "always" || w >= 360);
     const room = ends ? Math.min(w * 0.22, Math.max(...series.map(s => measure(s.label ?? "", 11.5)))) : 0;
-    const axis = axes(chart, layer, { count: n, min: Math.min(0, ...flat), max: Math.max(0, ...flat), whole: flat.every(Number.isInteger), band: false, endRoom: ends ? room + 18 : 8, labels: (o.x || []).map(String), xTicks: o.xTicks, yFormat: o.yFormat });
+    const axis = axes(chart, layer, {
+      count: n, min: Math.min(0, ...flat), max: Math.max(0, ...flat), whole: flat.every(Number.isInteger),
+      band: false, endRoom: ends ? room + 18 : 8, labels: (o.x || []).map(String), xTicks: o.xTicks, yFormat: o.yFormat,
+    });
     const pts = vals.map(list => list.map((v, i) => [axis.x(i), axis.y(v)])), defs = svg(layer, "defs");
     chart.layout = { n, axis, series, vals, pts, layer, defs, sel: null, cross: null, marks: [], shown: -1, inputs };
     placeSel();
     series.forEach((s, k) => {
-      const col = s.color || "var(--orbit-ui-data-accent)";
+      const col = s.color || ACCENT;
       if (o.area) {
-        const id = `orbit-ui-chart-${chart.uid}-wash-${k}`, g = svg(defs, "linearGradient", { id, x1: 0, y1: 0, x2: 0, y2: 1 });
-        svg(g, "stop", { offset: 0 }).style.cssText = `stop-color: ${col}; stop-opacity: ${series.length > 1 ? 0.1 : 0.18}`;
-        svg(g, "stop", { offset: 1 }).style.cssText = `stop-color: ${col}; stop-opacity: 0`;
+        const id = `orbit-ui-chart-${chart.uid}-wash-${k}`;
+        makeWash(doc, defs, id, col, series.length > 1 ? 0.1 : 0.18);
         svg(layer, "path", { d: `${curve(pts[k])}L${rnd(pts[k][n - 1][0])},${rnd(axis.zero)}L${rnd(pts[k][0][0])},${rnd(axis.zero)}Z`, fill: `url(#${id})` }, "orbit-ui-chart-area");
       }
       svg(layer, "path", { d: curve(pts[k]) }, `orbit-ui-chart-line${s.dashed ? " is-dashed" : ""}`).style.stroke = col;
     });
-    series.forEach((s, k) => dot(layer, pts[k][n - 1][0], pts[k][n - 1][1], s.color || "var(--orbit-ui-data-accent)"));
+    series.forEach((s, k) => dot(layer, pts[k][n - 1][0], pts[k][n - 1][1], s.color || ACCENT));
     if (ends) {
       const items = series.map((s, k) => ({ s, x: pts[k][n - 1][0], y: pts[k][n - 1][1] })).sort((a, b) => a.y - b.y);
       let at = -Infinity, floor = axis.bottom;
@@ -401,33 +458,37 @@ function lineChart(parent, options = {}) {
       }
     }
     chart.layout.cross = svg(layer, "line", { x1: 0, x2: 0, y1: axis.top, y2: axis.bottom }, "orbit-ui-chart-crosshair");
-    chart.layout.marks = series.map(s => dot(layer, 0, 0, s.color || "var(--orbit-ui-data-accent)", "is-hover"));
+    chart.layout.marks = series.map(s => dot(layer, 0, 0, s.color || ACCENT, "is-hover"));
     const hit = svg(layer, "rect", { x: Math.max(0, axis.left - 6), y: 0, width: axis.right - axis.left + 12, height: axis.bottom + 4 }, "orbit-ui-chart-hit");
-    bindHit(chart, hit, { nearest: e => clampNum(Math.round(((pointerIn(chart, e)[0] - axis.left) / Math.max(1, axis.right - axis.left)) * (n - 1)), 0, n - 1), show, clear, onPick: i => chart.options.onPick?.(i) });
+    bindHit(chart, hit, {
+      nearest: e => clampNum(Math.round(((pointerIn(chart, e)[0] - axis.left) / Math.max(1, axis.right - axis.left)) * (n - 1)), 0, n - 1),
+      show, clear, onPick: i => chart.options.onPick?.(i),
+    });
   }
   function show(i, cx, cy) {
     const l = chart.layout;
     if (!l) return;
     const { axis, series, vals, pts, cross, marks } = l, at = Math.round(axis.x(i)) + 0.5;
     if (cx === undefined) [cx, cy] = screen(chart, axis.x(i), Math.min(...pts.map(p => p[i][1])));
-    cross.setAttribute("x1", String(at)); cross.setAttribute("x2", String(at)); cross.classList.add("is-shown");
-    marks.forEach((m, k) => { m.setAttribute("cx", String(rnd(pts[k][i][0]))); m.setAttribute("cy", String(rnd(pts[k][i][1]))); m.classList.add("is-shown"); });
+    setNumAttrs(cross, { x1: at, x2: at });
+    cross.classList.add("is-shown");
+    marks.forEach((m, k) => { setNumAttrs(m, { cx: pts[k][i][0], cy: pts[k][i][1] }); m.classList.add("is-shown"); });
     tip.show(cx, cy, i === l.shown ? null : p => {
-      tipTitle(p, chart.options.tipTitle ? chart.options.tipTitle(i) : String(chart.options.x?.[i] ?? ""));
-      series.forEach((s, k) => tipRow(p, { color: s.color || "var(--orbit-ui-data-accent)", shape: s.dashed ? "dash" : "line", label: s.label ?? "", value: valText(vals[k][i]) }));
+      const o = chart.options;
+      tipTitle(p, o.tipTitle ? o.tipTitle(i) : String(o.x?.[i] ?? ""));
+      series.forEach((s, k) => tipRow(p, { color: s.color || ACCENT, shape: s.dashed ? "dash" : "line", label: s.label ?? "", value: fmtVal(o, vals[k][i]) }));
     });
     l.shown = i;
   }
   function clear() { tip.hide(); const l = chart.layout; if (!l?.cross) return; l.cross.classList.remove("is-shown"); for (const m of l.marks) m.classList.remove("is-shown"); l.shown = -1; }
-  keyboard(chart, { steps: { ArrowLeft: -1, ArrowRight: 1 }, count: () => chart.layout?.n || 0, start: () => (Number.isInteger(chart.options.selected) ? chart.options.selected : (chart.layout?.n || 1) - 1), show: i => show(i), pick: i => chart.options.onPick?.(i), clear });
+  horizKeyboard(chart, show, clear);
   chart.redraw();
   return chart.api;
 }
 
 function columnChart(parent, options = {}) {
   const chart = chartShell(parent, "columns", { stacked: true, ...options }, { draw, fallback: 220, focusable: true, legendShape: "square" });
-  const { root, plot, tip } = chart, doc = docOf(root);
-  const valText = v => (chart.options.format || chart.options.yFormat || (x => formatNumber(x, { compact: false })))(v);
+  const { root, tip } = chart, doc = docOf(root);
   const colPath = (x, y, w, h, r) => {
     const rad = Math.min(r, w / 2, h);
     return `M${rnd(x)},${rnd(y + h)}V${rnd(y + rad)}Q${rnd(x)},${rnd(y)} ${rnd(x + rad)},${rnd(y)}H${rnd(x + w - rad)}Q${rnd(x + w)},${rnd(y)} ${rnd(x + w)},${rnd(y + rad)}V${rnd(y + h)}Z`;
@@ -436,24 +497,29 @@ function columnChart(parent, options = {}) {
     const l = chart.layout, sel = chart.options.selected;
     if (!l) return;
     if (Number.isInteger(sel) && sel >= 0 && sel < l.n) {
-      if (!l.selRect) { l.selRect = svgNode(doc, "rect", { y: l.axis.top - 4, height: l.axis.bottom - l.axis.top + 4, width: l.band, rx: 4 }, "orbit-ui-chart-band is-selected"); l.bands.appendChild(l.selRect); }
-      l.selRect.setAttribute("x", String(rnd(l.axis.left + sel * l.band))); l.selRect.setAttribute("width", String(rnd(l.band)));
+      if (!l.selRect) {
+        l.selRect = svgNode(doc, "rect", { y: l.axis.top - 4, height: l.axis.bottom - l.axis.top + 4, width: l.band, rx: 4 }, "orbit-ui-chart-band is-selected");
+        l.bands.appendChild(l.selRect);
+      }
+      setNumAttrs(l.selRect, { x: l.axis.left + sel * l.band, width: l.band });
     } else if (l.selRect) { l.selRect.remove(); l.selRect = null; }
   }
   function draw() {
-    const o = chart.options, { width: w, height: h } = chart;
-    const inputs = [w, h, o.x, o.series, o.stacked, o.xTicks, o.yFormat, hiddenKey(chart)];
+    const o = chart.options, inputs = [chart.width, chart.height, o.x, o.series, o.stacked, o.xTicks, o.yFormat, hiddenKey(chart)];
     if (chart.layout && sameInputs(chart.layout.inputs, inputs)) { syncSel(); return; }
-    const all = o.series || [], series = all.filter(s => !chart.hidden.has(s.id));
-    const n = Math.max(o.x?.length || 0, ...all.map(s => s.values?.length || 0));
-    plot.replaceChildren(); chart.layout = null;
-    const layer = svg(plot, "svg", { width: w, height: h, viewBox: `0 0 ${w} ${h}` }, "orbit-ui-chart-svg");
-    if (!n || !series.length) { empty(plot); return; }
-    const kc = series.length, vals = new Array(kc), totals = new Array(n).fill(0);
+    const base = seriesCanvas(chart);
+    if (!base) return;
+    const { series, n, layer } = base, kc = series.length, vals = new Array(kc), totals = new Array(n).fill(0);
     let maxVal = 0, whole = true;
     for (let k = 0; k < kc; k++) {
       const src = series[k].values, arr = new Array(n);
-      for (let i = 0; i < n; i++) { const v = Math.max(0, num(src?.[i])); arr[i] = v; totals[i] += v; if (v > maxVal) maxVal = v; if (whole && !Number.isInteger(v)) whole = false; }
+      for (let i = 0; i < n; i++) {
+        const v = Math.max(0, num(src?.[i]));
+        arr[i] = v;
+        totals[i] += v;
+        if (v > maxVal) maxVal = v;
+        if (whole && !Number.isInteger(v)) whole = false;
+      }
       vals[k] = arr;
     }
     const stacked = o.stacked !== false, max = stacked ? Math.max(0, ...totals) : maxVal;
@@ -466,11 +532,13 @@ function columnChart(parent, options = {}) {
       for (let i = 0; i < n; i++) {
         if (!(totals[i] > 0)) continue;
         const x = axis.x(i) - wide / 2;
-        let base = 0, last = -1;
+        let baseV = 0, last = -1;
         for (let k = 0; k < kc; k++) if (vals[k][i] > 0) last = k;
         for (let k = 0; k < kc; k++) {
-          const v = vals[k][i]; if (!(v > 0)) continue;
-          const y0 = axis.y(base), y1 = axis.y(base + v), lift = base > 0 ? gap : 0; base += v;
+          const v = vals[k][i];
+          if (!(v > 0)) continue;
+          const y0 = axis.y(baseV), y1 = axis.y(baseV + v), lift = baseV > 0 ? gap : 0;
+          baseV += v;
           const high = Math.max(1, y0 - y1 - lift);
           dParts[k].push(colPath(x, y0 - lift - high, wide, high, k === last ? 4 : 0));
         }
@@ -480,32 +548,35 @@ function columnChart(parent, options = {}) {
       for (let i = 0; i < n; i++) {
         const start = axis.x(i) - (wide * kc + gap * (kc - 1)) / 2;
         for (let k = 0; k < kc; k++) {
-          const v = vals[k][i]; if (!(v > 0)) continue;
+          const v = vals[k][i];
+          if (!(v > 0)) continue;
           const high = Math.max(1, bottom - axis.y(v));
           dParts[k].push(colPath(start + k * (wide + gap), bottom - high, wide, high, 4));
         }
       }
     }
-    for (let k = 0; k < kc; k++) if (dParts[k].length) svg(marks, "path", { d: dParts[k].join("") }, "orbit-ui-chart-column").style.fill = series[k].color || "var(--orbit-ui-data-accent)";
+    for (let k = 0; k < kc; k++) if (dParts[k].length) svg(marks, "path", { d: dParts[k].join("") }, "orbit-ui-chart-column").style.fill = series[k].color || ACCENT;
     const hit = svg(layer, "rect", { x: left, y: 0, width: span, height: bottom + 4 }, "orbit-ui-chart-hit");
     chart.layout = { n, axis, band, bands, selRect: null, series, vals, totals, hover, shown: -1, inputs };
     syncSel();
     bindHit(chart, hit, { nearest: e => clampNum(Math.floor((pointerIn(chart, e)[0] - left) / band), 0, n - 1), show, clear, onPick: i => chart.options.onPick?.(i) });
   }
   function show(i, cx, cy) {
-    const l = chart.layout; if (!l) return;
+    const l = chart.layout;
+    if (!l) return;
     const o = chart.options, { axis, band, series, vals, totals, hover } = l;
     if (cx === undefined) [cx, cy] = screen(chart, axis.x(i), axis.y(o.stacked === false ? Math.max(...vals.map(v => v[i])) : totals[i]));
-    hover.setAttribute("x", String(rnd(axis.left + i * band))); hover.classList.add("is-shown");
+    hover.setAttribute("x", String(rnd(axis.left + i * band)));
+    hover.classList.add("is-shown");
     tip.show(cx, cy, i === l.shown ? null : p => {
       tipTitle(p, o.tipTitle ? o.tipTitle(i) : String(o.x?.[i] ?? ""));
-      series.forEach((s, k) => tipRow(p, { color: s.color || "var(--orbit-ui-data-accent)", shape: "square", label: s.label ?? "", value: valText(vals[k][i]) }));
-      if (o.stacked !== false && series.length > 1) tipRow(p, { label: t("Total"), value: valText(totals[i]) }).classList.add("is-total");
+      series.forEach((s, k) => tipRow(p, { color: s.color || ACCENT, shape: "square", label: s.label ?? "", value: fmtVal(o, vals[k][i]) }));
+      if (o.stacked !== false && series.length > 1) tipRow(p, { label: t("Total"), value: fmtVal(o, totals[i]) }).classList.add("is-total");
     });
     l.shown = i;
   }
   function clear() { tip.hide(); if (chart.layout) { chart.layout.hover.classList.remove("is-shown"); chart.layout.shown = -1; } }
-  keyboard(chart, { steps: { ArrowLeft: -1, ArrowRight: 1 }, count: () => chart.layout?.n || 0, start: () => (Number.isInteger(chart.options.selected) ? chart.options.selected : (chart.layout?.n || 1) - 1), show: i => show(i), pick: i => chart.options.onPick?.(i), clear });
+  horizKeyboard(chart, show, clear);
   chart.redraw();
   return chart.api;
 }
@@ -526,10 +597,16 @@ function calendarHeatmap(parent, options = {}) {
     const tallest = Math.floor((height - top + gap) / 7) - gap;
     if (num(o.weeks) > 0) { weeks = Math.round(num(o.weeks)); cell = clampNum(Math.min(Math.floor((room + gap) / weeks) - gap, tallest), 6, 16); }
     else if (o.weeks === "fill") { cell = clampNum(tallest, 6, clampNum(num(o.cell) || 18, 6, 32)); if (cell < 10) gap = 2; weeks = clampNum(Math.floor((room + gap) / (cell + gap)), 1, 53); }
-    else { cell = clampNum(Math.min(14, tallest, Math.floor((room + gap) / spanned) - gap), 10, 14); if (tallest < 10) { gap = 2; cell = Math.max(6, Math.floor((height - top + gap) / 7) - gap); } weeks = clampNum(Math.floor((room + gap) / (cell + gap)), 1, 53); }
+    else {
+      cell = clampNum(Math.min(14, tallest, Math.floor((room + gap) / spanned) - gap), 10, 14);
+      if (tallest < 10) { gap = 2; cell = Math.max(6, Math.floor((height - top + gap) / 7) - gap); }
+      weeks = clampNum(Math.floor((room + gap) / (cell + gap)), 1, 53);
+    }
     if (gap === 3 && cell < 10) gap = 2;
     const pitch = cell + gap, gw = side + weeks * pitch - gap, gh = top + 7 * pitch - gap, first = addDays(lastStart, -(weeks - 1) * 7);
-    const months = Array.isArray(o.labels?.months) && o.labels.months.length === 12 ? o.labels.months : Array.from({ length: 12 }, (_, m) => dateText(new Date(2024, m, 1, 12), { month: "short" }));
+    const months = Array.isArray(o.labels?.months) && o.labels.months.length === 12
+      ? o.labels.months
+      : Array.from({ length: 12 }, (_, m) => dateText(new Date(2024, m, 1, 12), { month: "short" }));
     const less = o.labels?.less ?? t("Less"), more = o.labels?.more ?? t("More");
     const key = [chart.width, chart.height, dayKey(end), sun ? 0 : 1, weeks, cell, gap, side, names.join("\x01"), months.join("\x01"), less, more].join("\0");
     if (chart.layout?.key !== key) build({ key, measure, end, nameOf, shownRows, side, top, gap, cell, weeks, pitch, gw, gh, first, months, less, more });
@@ -537,15 +614,19 @@ function calendarHeatmap(parent, options = {}) {
   }
   function build(g) {
     const { measure, end, nameOf, shownRows, side, top, gap, cell, weeks, pitch, gw, gh, first, months, less, more } = g;
-    plot.replaceChildren(); chart.layout = null;
+    plot.replaceChildren();
+    chart.layout = null;
     const layer = svg(plot, "svg", { width: gw, height: gh, viewBox: `0 0 ${gw} ${gh}` }, "orbit-ui-chart-svg mod-static");
     const cells = [], byKey = new Map(), group = svg(layer, "g", {}, "orbit-ui-heat-cells");
     for (let c = 0; c < weeks; c++) for (let r = 0; r < 7; r++) {
-      const date = addDays(first, c * 7 + r); if (date > end) continue;
+      const date = addDays(first, c * 7 + r);
+      if (date > end) continue;
       const k = dayKey(date), x = side + c * pitch, y = top + r * pitch;
-      const rect = svg(group, "rect", { x, y, width: cell, height: cell, rx: cell >= 10 ? 2 : 1.5 }, "orbit-ui-heat-cell"); rect.dataset.day = k;
+      const rect = svg(group, "rect", { x, y, width: cell, height: cell, rx: cell >= 10 ? 2 : 1.5 }, "orbit-ui-heat-cell");
+      rect.dataset.day = k;
       const entry = { key: k, date, col: c, row: r, x, y, value: null, level: -1, rect, index: cells.length };
-      cells.push(entry); byKey.set(k, entry);
+      cells.push(entry);
+      byKey.set(k, entry);
     }
     const placed = [];
     for (let c = 0; c < weeks; c++) {
@@ -559,8 +640,10 @@ function calendarHeatmap(parent, options = {}) {
     for (const r of shownRows) label(layer, 0, top + r * pitch + cell / 2, nameOf(r), "orbit-ui-chart-tick mod-heat", "start", ".32em");
     const ring = svg(layer, "rect", { width: cell + 3, height: cell + 3, rx: 3.5 }, "orbit-ui-heat-ring");
     const hit = svg(layer, "rect", { x: side - gap / 2, y: top - gap / 2, width: weeks * pitch, height: 7 * pitch }, "orbit-ui-chart-hit");
-    const foot = el(plot, "div", "orbit-ui-heat-foot"); foot.setAttribute("aria-hidden", "true");
-    foot.style.width = `${gw}px`; foot.style.setProperty("--orbit-ui-heat-cell", `${Math.min(cell, 11)}px`);
+    const foot = el(plot, "div", "orbit-ui-heat-foot");
+    foot.setAttribute("aria-hidden", "true");
+    foot.style.width = `${gw}px`;
+    foot.style.setProperty("--orbit-ui-heat-cell", `${Math.min(cell, 11)}px`);
     el(foot, "span", "orbit-ui-heat-word", less);
     for (let lv = 0; lv <= 4; lv++) el(foot, "span", "orbit-ui-heat-swatch").dataset.level = String(lv);
     el(foot, "span", "orbit-ui-heat-word", more);
@@ -581,20 +664,23 @@ function calendarHeatmap(parent, options = {}) {
     const thr = Array.isArray(o.thresholds) ? o.thresholds : levelsOf(winVals);
     for (const e of l.cells) {
       const known = values.has(e.key), v = known ? values.get(e.key) : null, lv = known ? levelOf(v, thr) : -1, text = lv < 0 ? "none" : String(lv);
-      e.value = v; e.level = lv;
+      e.value = v;
+      e.level = lv;
       if (e.rect.dataset.level !== text) e.rect.dataset.level = text;
     }
     l.shown = -1;
     const picked = o.selected ? l.byKey.get(String(o.selected)) : null;
     if (!picked) { l.picked?.remove(); l.picked = null; return; }
     l.picked ||= svgNode(docOf(root), "rect", { width: l.cell + 3, height: l.cell + 3, rx: 3.5 }, "orbit-ui-heat-ring is-selected");
-    l.picked.setAttribute("x", String(rnd(picked.x - 1.5))); l.picked.setAttribute("y", String(rnd(picked.y - 1.5)));
+    setNumAttrs(l.picked, { x: picked.x - 1.5, y: picked.y - 1.5 });
     if (l.picked.parentNode !== l.layer) l.layer.insertBefore(l.picked, l.ring);
   }
   function show(i, cx, cy) {
-    const l = chart.layout, e = l?.cells[i]; if (!e) return;
+    const l = chart.layout, e = l?.cells[i];
+    if (!e) return;
     if (cx === undefined) { const b = l.layer.getBoundingClientRect(); [cx, cy] = [b.left + e.x + l.cell, b.top + e.y + l.cell]; }
-    l.ring.setAttribute("x", String(e.x - 1.5)); l.ring.setAttribute("y", String(e.y - 1.5)); l.ring.classList.add("is-shown");
+    setNumAttrs(l.ring, { x: e.x - 1.5, y: e.y - 1.5 });
+    l.ring.classList.add("is-shown");
     const o = chart.options;
     tip.show(cx, cy, i === l.shown ? null : p => {
       if (o.color) p.style.setProperty("--orbit-ui-heat", o.color); else p.style.removeProperty("--orbit-ui-heat");
@@ -603,14 +689,17 @@ function calendarHeatmap(parent, options = {}) {
       const rows = o.tip ? o.tip(e.key, e.value) : null;
       if (typeof rows === "string") tipRow(p, { label: rows, value: "" });
       else if (Array.isArray(rows)) for (const item of rows) tipRow(p, { color: item.color, shape: item.shape || "square", label: item.label ?? "", value: item.value ?? "" });
-      else tipRow(p, { color: `var(--orbit-ui-heat-${e.level})`, shape: "square", label: "", value: (o.format || (v => formatNumber(v, { compact: false })))(e.value) });
+      else tipRow(p, { color: `var(--orbit-ui-heat-${e.level})`, shape: "square", label: "", value: fmtVal(o, e.value) });
     });
     l.shown = i;
   }
   function clear() { tip.hide(); if (chart.layout) { chart.layout.ring.classList.remove("is-shown"); chart.layout.shown = -1; } }
-  keyboard(chart, { steps: { ArrowLeft: -7, ArrowRight: 7, ArrowUp: -1, ArrowDown: 1 }, count: () => chart.layout?.cells.length || 0,
+  keyboard(chart, {
+    steps: { ArrowLeft: -7, ArrowRight: 7, ArrowUp: -1, ArrowDown: 1 },
+    count: () => chart.layout?.cells.length || 0,
     start: () => chart.layout?.byKey.get(String(chart.options.selected))?.index ?? (chart.layout?.cells.length || 1) - 1,
-    show: i => show(i), pick: i => chart.options.onPick?.(chart.layout?.cells[i]?.key), clear });
+    show: i => show(i), pick: i => chart.options.onPick?.(chart.layout?.cells[i]?.key), clear,
+  });
   chart.redraw();
   return chart.api;
 }
@@ -627,7 +716,8 @@ function punchCard(parent, options = {}) {
   }
   function build(key, names, hours) {
     const { width: w, height: h } = chart, measure = measurer(root);
-    plot.replaceChildren(); chart.layout = null;
+    plot.replaceChildren();
+    chart.layout = null;
     const side = Math.ceil(Math.max(...names.map(s => measure(s, 11)))) + 10, bottom = 18;
     const px = (w - side) / 24, py = (h - bottom) / 7, reach = Math.max(2, Math.min(px, py) / 2 - 1.5);
     const layer = svg(plot, "svg", { width: w, height: h, viewBox: `0 0 ${w} ${h}` }, "orbit-ui-chart-svg");
@@ -652,7 +742,9 @@ function punchCard(parent, options = {}) {
       const v = matrix[e.day][e.hour], share = max ? Math.sqrt(v / max) : 0;
       if (e.value === v && e.share === share) continue;
       const r = v > 0 ? Math.max(1.75, share * l.reach) : 1.1;
-      e.value = v; e.share = share; e.r = r;
+      e.value = v;
+      e.share = share;
+      e.r = r;
       e.node.setAttribute("r", String(rnd(r)));
       e.node.setAttribute("class", v > 0 ? "orbit-ui-punch-dot" : "orbit-ui-punch-dot is-empty");
       e.node.style.opacity = v > 0 ? String(rnd(0.45 + 0.55 * share)) : "";
@@ -660,19 +752,25 @@ function punchCard(parent, options = {}) {
     l.shown = -1;
   }
   function show(i, cx, cy) {
-    const l = chart.layout, e = l?.cells[i]; if (!e) return;
+    const l = chart.layout, e = l?.cells[i];
+    if (!e) return;
     if (cx === undefined) [cx, cy] = screen(chart, e.x, e.y);
-    l.ring.setAttribute("cx", String(rnd(e.x))); l.ring.setAttribute("cy", String(rnd(e.y))); l.ring.setAttribute("r", String(rnd(Math.max(e.r + 2.5, 5)))); l.ring.classList.add("is-shown");
+    setNumAttrs(l.ring, { cx: e.x, cy: e.y, r: Math.max(e.r + 2.5, 5) });
+    l.ring.classList.add("is-shown");
     const hh = n => String(n).padStart(2, "0");
     tip.show(cx, cy, i === l.shown ? null : p => {
       tipTitle(p, `${l.names[e.day]} ${hh(e.hour)}:00–${hh(e.hour + 1)}:00`);
-      tipRow(p, { color: chart.options.color || "var(--orbit-ui-data-accent)", shape: "dot", label: "", value: (chart.options.format || (v => formatNumber(v, { compact: false })))(e.value) });
+      tipRow(p, { color: chart.options.color || ACCENT, shape: "dot", label: "", value: fmtVal(chart.options, e.value) });
     });
     l.shown = i;
   }
   function clear() { tip.hide(); if (chart.layout) { chart.layout.ring.classList.remove("is-shown"); chart.layout.shown = -1; } }
-  keyboard(chart, { steps: { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -24, ArrowDown: 24 }, count: () => chart.layout?.cells.length || 0,
-    start: () => (chart.layout?.cells || []).reduce((b, e, i, arr) => (e.value > (arr[b]?.value ?? -1) ? i : b), 0), show: i => show(i), pick: () => {}, clear });
+  keyboard(chart, {
+    steps: { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -24, ArrowDown: 24 },
+    count: () => chart.layout?.cells.length || 0,
+    start: () => (chart.layout?.cells || []).reduce((b, e, i, arr) => (e.value > (arr[b]?.value ?? -1) ? i : b), 0),
+    show: i => show(i), pick: () => {}, clear,
+  });
   chart.redraw();
   return chart.api;
 }
@@ -680,22 +778,25 @@ function punchCard(parent, options = {}) {
 function network(parent, options = {}) {
   const chart = chartShell(parent, "network", options, { draw, fallback: 260, focusable: true });
   const { root, plot, tip } = chart;
-  const valText = v => (chart.options.format || (x => formatNumber(x, { compact: false })))(v);
   function draw() {
     const o = chart.options, { width: w, height: h } = chart, measure = measurer(root), inputs = [w, h, o.nodes, o.links, o.selected];
     if (chart.layout && sameInputs(chart.layout.inputs, inputs)) return;
-    plot.replaceChildren(); chart.layout = null;
+    plot.replaceChildren();
+    chart.layout = null;
     const nodes = (o.nodes || []).filter(n => n?.id != null).map((n, index) => ({ ...n, index }));
     if (!nodes.length) { empty(plot); return; }
     const byId = new Map(nodes.map(n => [n.id, n])), byKey = new Map(nodes.map(n => [String(n.id), n]));
-    const links = (o.links || []).filter(l => byId.has(l.source) && byId.has(l.target) && l.source !== l.target && num(l.value) > 0)
-      .map(l => ({ ...l, value: num(l.value), a: byId.get(l.source), b: byId.get(l.target) })).sort((p, q) => p.value - q.value);
+    const links = (o.links || [])
+      .filter(l => byId.has(l.source) && byId.has(l.target) && l.source !== l.target && num(l.value) > 0)
+      .map(l => ({ ...l, value: num(l.value), a: byId.get(l.source), b: byId.get(l.target) }))
+      .sort((p, q) => p.value - q.value);
     const topN = Math.max(0, ...nodes.map(n => num(n.value))) || 1, topL = Math.max(0, ...links.map(l => l.value)) || 1;
     const withIcons = nodes.some(n => n.icon?.nodeType === 1), largest = clampNum(Math.min(w, h) * 0.07, 12, 22), smallest = withIcons ? 11 : 5;
     const longest = clampNum(w * 0.24, 48, 120), count = nodes.length, cx = w / 2, cy = h / 2;
     for (const n of nodes) {
       n.r = smallest + (largest - smallest) * Math.sqrt(Math.max(0, num(n.value)) / topN);
-      n.text = truncate(measure, n.label ?? String(n.id), longest, 11.5, 500); n.wide = measure(n.text, 11.5, 500);
+      n.text = truncate(measure, n.label ?? String(n.id), longest, 11.5, 500);
+      n.wide = measure(n.text, 11.5, 500);
       n.angle = count === 1 ? 0 : -Math.PI / 2 + (2 * Math.PI * n.index) / count;
     }
     let ring = count === 1 ? 0 : Math.min(cx, cy) - largest;
@@ -723,15 +824,17 @@ function network(parent, options = {}) {
     });
     const nodeGroup = svg(layer, "g", {}, "orbit-ui-net-nodes"), overlay = el(plot, "div", "orbit-ui-net-icons");
     for (const n of nodes) {
-      const g = svg(nodeGroup, "g", {}, "orbit-ui-net-node"); g.dataset.id = String(n.id);
+      const g = svg(nodeGroup, "g", {}, "orbit-ui-net-node");
+      g.dataset.id = String(n.id);
       if (String(n.id) === String(o.selected)) svg(g, "circle", { cx: n.x, cy: n.y, r: n.r + 4 }, "orbit-ui-net-selected");
-      svg(g, "circle", { cx: n.x, cy: n.y, r: n.r }, "orbit-ui-net-dot").style.fill = n.color || "var(--orbit-ui-data-accent)";
+      svg(g, "circle", { cx: n.x, cy: n.y, r: n.r }, "orbit-ui-net-dot").style.fill = n.color || ACCENT;
       const c = Math.cos(n.angle), s = Math.sin(n.angle), pad = n.r + 6;
       const [lx, ly, anc] = count === 1 ? [n.x, n.y + n.r + 14, "middle"] : c > 0.3 ? [n.x + pad, n.y, "start"] : c < -0.3 ? [n.x - pad, n.y, "end"] : [n.x, s < 0 ? n.y - pad - 2 : n.y + pad + 4, "middle"];
       label(g, lx, ly, n.text, "orbit-ui-net-label", anc, ".32em");
       svg(g, "circle", { cx: n.x, cy: n.y, r: Math.max(n.r + 4, 12) }, "orbit-ui-net-target");
       if (n.icon?.nodeType === 1) {
-        const box = el(overlay, "div", "orbit-ui-net-icon"); box.dataset.id = String(n.id);
+        const box = el(overlay, "div", "orbit-ui-net-icon");
+        box.dataset.id = String(n.id);
         box.style.cssText = `left: ${rnd(n.x - n.r)}px; top: ${rnd(n.y - n.r)}px; width: ${rnd(n.r * 2)}px; height: ${rnd(n.r * 2)}px;`;
         box.appendChild(typeof n.icon.cloneNode === "function" ? n.icon.cloneNode(true) : n.icon);
       }
@@ -744,57 +847,78 @@ function network(parent, options = {}) {
       else { const lk = links[Number(lkEl.getAttribute("data-link"))]; if (lk) showLink(lk, e.clientX, e.clientY); }
     });
     layer.addEventListener("pointerleave", () => { if (chart.active === null) clear(); else showNode(nodes[chart.active]); });
-    layer.addEventListener("click", e => { const ng = e.target?.closest?.(".orbit-ui-net-node"); const n = ng && byKey.get(ng.dataset.id); if (n) chart.options.onPick?.(n.id); });
+    layer.addEventListener("click", e => { const ng = e.target?.closest?.(".orbit-ui-net-node"), n = ng && byKey.get(ng.dataset.id); if (n) chart.options.onPick?.(n.id); });
     chart.layout = { nodes, links, layer, overlay, shown: null, inputs };
     if (o.selected != null && byId.has(o.selected)) emphasise(byId.get(o.selected), "is-picked");
   }
   function emphasise(node, mode = "is-focus") {
     const { layer, overlay, links } = chart.layout, near = new Set([String(node.id)]);
-    layer.classList.add(mode); overlay.classList.add(mode);
+    layer.classList.add(mode);
+    overlay.classList.add(mode);
     for (const lk of links) {
       const on = lk.a === node || lk.b === node;
       lk.path.classList.toggle(`${mode}-on`, on);
-      if (on) { near.add(String(lk.a.id)); near.add(String(lk.b.id)); lk.path.style.setProperty(mode === "is-focus" ? "--orbit-ui-net-focus" : "--orbit-ui-net-pick", node.color || "var(--orbit-ui-data-accent)"); }
+      if (on) {
+        near.add(String(lk.a.id));
+        near.add(String(lk.b.id));
+        lk.path.style.setProperty(mode === "is-focus" ? "--orbit-ui-net-focus" : "--orbit-ui-net-pick", node.color || ACCENT);
+      }
     }
     for (const g of [...layer.querySelectorAll(".orbit-ui-net-node"), ...overlay.children]) g.classList.toggle(`${mode}-near`, near.has(g.dataset.id));
   }
   function showNode(n, cx, cy) {
-    const l = chart.layout; if (!l) return;
+    const l = chart.layout;
+    if (!l) return;
     if (cx === undefined) [cx, cy] = screen(chart, n.x + n.r, n.y);
     if (l.shown !== n) { clear(false); emphasise(n); }
     const top = l.links.filter(lk => lk.a === n || lk.b === n).sort((p, q) => q.value - p.value).slice(0, 4);
     tip.show(cx, cy, l.shown === n ? null : p => {
       tipTitle(p, n.label ?? String(n.id));
-      tipRow(p, { color: n.color || "var(--orbit-ui-data-accent)", shape: "dot", label: t("Total"), value: valText(num(n.value)) });
-      for (const lk of top) { const o = lk.a === n ? lk.b : lk.a; tipRow(p, { color: o.color, shape: "line", label: o.label ?? String(o.id), value: valText(lk.value) }); }
+      tipRow(p, { color: n.color || ACCENT, shape: "dot", label: t("Total"), value: fmtVal(chart.options, num(n.value)) });
+      for (const lk of top) { const o = lk.a === n ? lk.b : lk.a; tipRow(p, { color: o.color, shape: "line", label: o.label ?? String(o.id), value: fmtVal(chart.options, lk.value) }); }
     });
     l.shown = n;
   }
   function showLink(lk, cx, cy) {
-    const l = chart.layout; if (!l) return;
+    const l = chart.layout;
+    if (!l) return;
     if (l.shown !== lk) {
-      clear(false); l.layer.classList.add("is-focus"); l.overlay.classList.add("is-focus");
-      lk.path.classList.add("is-focus-on"); lk.path.style.setProperty("--orbit-ui-net-focus", "var(--text-muted)");
-      for (const g of [...l.layer.querySelectorAll(".orbit-ui-net-node"), ...l.overlay.children]) g.classList.toggle("is-focus-near", g.dataset.id === String(lk.a.id) || g.dataset.id === String(lk.b.id));
+      clear(false);
+      l.layer.classList.add("is-focus");
+      l.overlay.classList.add("is-focus");
+      lk.path.classList.add("is-focus-on");
+      lk.path.style.setProperty("--orbit-ui-net-focus", "var(--text-muted)");
+      for (const g of [...l.layer.querySelectorAll(".orbit-ui-net-node"), ...l.overlay.children]) {
+        g.classList.toggle("is-focus-near", g.dataset.id === String(lk.a.id) || g.dataset.id === String(lk.b.id));
+      }
     }
     tip.show(cx, cy, l.shown === lk ? null : p => {
       tipTitle(p, `${lk.a.label ?? lk.a.id} ↔ ${lk.b.label ?? lk.b.id}`);
       const parts = Array.isArray(lk.parts) ? lk.parts.filter(x => num(x.value) > 0) : [];
-      for (const x of parts) tipRow(p, { label: x.label ?? "", value: valText(num(x.value)) });
-      tipRow(p, { label: t("Total"), value: valText(lk.value) }).classList.toggle("is-total", parts.length > 0);
+      for (const x of parts) tipRow(p, { label: x.label ?? "", value: fmtVal(chart.options, num(x.value)) });
+      tipRow(p, { label: t("Total"), value: fmtVal(chart.options, lk.value) }).classList.toggle("is-total", parts.length > 0);
     });
     l.shown = lk;
   }
   function clear(hide = true) {
     if (hide) tip.hide();
-    const l = chart.layout; if (!l) return;
-    l.layer.classList.remove("is-focus"); l.overlay.classList.remove("is-focus");
-    for (const n of [...l.layer.querySelectorAll(".is-focus-on, .is-focus-near"), ...l.overlay.querySelectorAll(".is-focus-near")]) n.classList.remove("is-focus-on", "is-focus-near");
+    const l = chart.layout;
+    if (!l) return;
+    l.layer.classList.remove("is-focus");
+    l.overlay.classList.remove("is-focus");
+    for (const n of [...l.layer.querySelectorAll(".is-focus-on, .is-focus-near"), ...l.overlay.querySelectorAll(".is-focus-near")]) {
+      n.classList.remove("is-focus-on", "is-focus-near");
+    }
     l.shown = null;
   }
-  keyboard(chart, { steps: { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }, count: () => chart.layout?.nodes.length || 0,
+  keyboard(chart, {
+    steps: { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 },
+    count: () => chart.layout?.nodes.length || 0,
     start: () => Math.max(0, chart.layout?.nodes.findIndex(n => String(n.id) === String(chart.options.selected)) ?? 0),
-    show: i => { const n = chart.layout?.nodes[i]; if (n) showNode(n); }, pick: i => chart.options.onPick?.(chart.layout?.nodes[i]?.id), clear: () => clear() });
+    show: i => { const n = chart.layout?.nodes[i]; if (n) showNode(n); },
+    pick: i => chart.options.onPick?.(chart.layout?.nodes[i]?.id),
+    clear: () => clear(),
+  });
   chart.redraw();
   return chart.api;
 }
@@ -824,8 +948,7 @@ function placeCloud(words, width, height, minSize, maxSize, scale, measure) {
         if ((inner[i] & mLo) | (inner[i + 1] & mHi)) { solid = true; break; }
         if ((cover[i] & mLo) | (cover[i + 1] & mHi)) touched = true;
       }
-      if (solid) continue;
-      if (touched && boxes.some(b => x < b.x + b.w && x + wide > b.x && y < b.y + b.h && y + high > b.y)) continue;
+      if (solid || (touched && boxes.some(b => x < b.x + b.w && x + wide > b.x && y < b.y + b.h && y + high > b.y))) continue;
       for (let r = gy0; r <= gy1; r++) { const i = r * 2; cover[i] |= mLo; cover[i + 1] |= mHi; }
       const ix0 = Math.ceil(x * sx), ix1 = Math.min(63, Math.floor((x + wide) * sx) - 1);
       const iy0 = Math.ceil(y * sy), iy1 = Math.min(31, Math.floor((y + high) * sy) - 1);
@@ -842,22 +965,33 @@ function placeCloud(words, width, height, minSize, maxSize, scale, measure) {
 }
 
 function wordCloud(parent, options = {}) {
-  const chart = chartShell(parent, "cloud", { max: 60, minSize: 12, maxSize: 34, ...options }, { draw, fallback: 220, controls: o => typeof o.onPick === "function" || (Array.isArray(o.words) && o.words.length > 0) });
+  const chart = chartShell(parent, "cloud", { max: 60, minSize: 12, maxSize: 34, ...options }, {
+    draw, fallback: 220, controls: o => typeof o.onPick === "function" || (Array.isArray(o.words) && o.words.length > 0),
+  });
   const { root, plot, tip } = chart;
   function draw() {
     const o = chart.options, measure = measurer(root);
     const inputs = [chart.width, chart.height, o.words, o.max, o.minSize, o.maxSize, o.color, typeof o.onPick === "function"];
     if (chart.layout && sameInputs(chart.layout.inputs, inputs)) return;
-    plot.replaceChildren(); chart.layout = null;
-    const words = (o.words || []).filter(w => w && String(w.text ?? "").trim() && num(w.value) > 0).map(w => ({ text: String(w.text), value: num(w.value) }))
-      .sort((p, q) => q.value - p.value || p.text.localeCompare(q.text)).slice(0, Math.max(1, num(o.max) || 60));
+    plot.replaceChildren();
+    chart.layout = null;
+    const words = (o.words || [])
+      .filter(w => w && String(w.text ?? "").trim() && num(w.value) > 0)
+      .map(w => ({ text: String(w.text), value: num(w.value) }))
+      .sort((p, q) => q.value - p.value || p.text.localeCompare(q.text))
+      .slice(0, Math.max(1, num(o.max) || 60));
     if (!words.length) { empty(plot); return; }
     const key = `${chart.width}x${chart.height}:${num(o.minSize)}:${num(o.maxSize)}:${chartFont(root)}:${words.map(w => `${w.text}\0${w.value}`).join("\x01")}`;
     let placed = cloudLru.get(key);
     if (placed) { cloudLru.delete(key); cloudLru.set(key, placed); }
     else {
-      let scale = 1; placed = [];
-      for (let a = 0; a < 6; a++) { placed = placeCloud(words, chart.width, chart.height, num(o.minSize), num(o.maxSize), scale, measure); if (placed.length >= Math.ceil(words.length * 0.9)) break; scale *= 0.88; }
+      let scale = 1;
+      placed = [];
+      for (let a = 0; a < 6; a++) {
+        placed = placeCloud(words, chart.width, chart.height, num(o.minSize), num(o.maxSize), scale, measure);
+        if (placed.length >= Math.ceil(words.length * 0.9)) break;
+        scale *= 0.88;
+      }
       placed.sort((p, q) => p.rank - q.rank);
       cloudLru.set(key, placed);
       if (cloudLru.size > 8) cloudLru.delete(cloudLru.keys().next().value);
@@ -868,12 +1002,13 @@ function wordCloud(parent, options = {}) {
     const items = placed.map((item, i) => {
       const node = el(box, o.onPick ? "button" : "span", `orbit-ui-cloud-word is-tier-${item.tier}`, item.text);
       node.style.cssText = `left: ${rnd(item.x)}px; top: ${rnd(item.y)}px; width: ${item.w}px; height: ${item.h}px; font-size: ${rnd(item.size)}px; font-weight: ${item.weight};`;
-      node.tabIndex = i ? -1 : 0; if (o.onPick) node.type = "button";
+      node.tabIndex = i ? -1 : 0;
+      if (o.onPick) node.type = "button";
       byNode.set(node, item);
       return node;
     });
     const describe = (item, x, y) => {
-      tip.show(x, y, described === item ? null : p => { tipTitle(p, item.text); tipRow(p, { label: "", value: (chart.options.format || (v => formatNumber(v, { compact: false })))(item.value) }); });
+      tip.show(x, y, described === item ? null : p => { tipTitle(p, item.text); tipRow(p, { label: "", value: fmtVal(chart.options, item.value) }); });
       described = item;
     };
     const leave = () => { tip.hide(); described = null; };

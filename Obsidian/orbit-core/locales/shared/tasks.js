@@ -1,4 +1,5 @@
 "use strict";
+
 module.exports = {
   "Source resolves outside the vault or into a protected path.": "路径实际指向仓库之外或受保护的位置。",
   "Frontmatter must be an object.": "属性区（frontmatter）必须是对象。",
@@ -44,5 +45,5 @@ module.exports = {
   "A checkbox block exceeds 64 KiB; split it before indexing.": "一个复选框块超过 64 KiB，请拆分后再索引。",
   "Invalid personal task related tasks.": "个人任务的关联任务无效。",
   "This checkbox is longer than its title shows. Edit it in its note.": "这个复选框的文字比标题能显示的更长，请在它所在的笔记里编辑。",
-  "Invalid personal task links.": "个人任务的关联文档无效。"
+  "Invalid personal task links.": "个人任务的关联文档无效。",
 };

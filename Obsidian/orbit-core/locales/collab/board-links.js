@@ -1,4 +1,5 @@
 "use strict";
+
 module.exports = Object.assign({}, require("../shared/board"), {
   "Resolve my comments": "解决我的评论",
   "Resolve your comments; the others' comments stay open until their authors resolve them.": "解决你发起的评论；其他人发起的评论在他们解决之前保持未解决。",

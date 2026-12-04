@@ -1,4 +1,5 @@
 "use strict";
+
 module.exports = Object.assign({}, require("../shared/reviews"), {
   "Revised, waiting for review": "已修改待审",
   "Enable Orbit in Obsidian Personal first.": "请先启用 Orbit in Obsidian 个人效率版。",

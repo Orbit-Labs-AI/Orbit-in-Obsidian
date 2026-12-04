@@ -5,7 +5,8 @@ function levelsOf(values, steps = 4) {
   const count = Math.max(1, Math.trunc(steps));
   if (!sorted.length) return [];
   return Array.from({ length: count - 1 }, (_, i) => {
-    const pos = ((i + 1) / count) * (sorted.length - 1), lo = Math.floor(pos), hi = Math.ceil(pos);
+    const pos = ((i + 1) / count) * (sorted.length - 1);
+    const lo = Math.floor(pos), hi = Math.ceil(pos);
     return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
   });
 }

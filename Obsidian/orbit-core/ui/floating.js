@@ -123,19 +123,17 @@ function listen(doc, reg) {
   const onScroll = event => { pending.targets.push(event.target); schedule(); };
   const onResize = () => { pending.all = true; schedule(); };
   const onUnload = () => { for (const e of [...reg.stack].reverse()) e.close("unload"); };
-  doc.addEventListener("pointerdown", onPointerDown, true);
-  doc.addEventListener("keydown", onKeyDown, true);
-  doc.addEventListener("scroll", onScroll, true);
-  view?.addEventListener?.("resize", onResize);
-  view?.addEventListener?.("pagehide", onUnload);
-  view?.addEventListener?.("unload", onUnload);
+  const bindings = [
+    [doc, "pointerdown", onPointerDown, true],
+    [doc, "keydown", onKeyDown, true],
+    [doc, "scroll", onScroll, true],
+    [view, "resize", onResize, false],
+    [view, "pagehide", onUnload, false],
+    [view, "unload", onUnload, false],
+  ];
+  for (const [t, ev, fn, cap] of bindings) t?.addEventListener?.(ev, fn, cap);
   reg.detach = () => {
-    doc.removeEventListener("pointerdown", onPointerDown, true);
-    doc.removeEventListener("keydown", onKeyDown, true);
-    doc.removeEventListener("scroll", onScroll, true);
-    view?.removeEventListener?.("resize", onResize);
-    view?.removeEventListener?.("pagehide", onUnload);
-    view?.removeEventListener?.("unload", onUnload);
+    for (const [t, ev, fn, cap] of bindings) t?.removeEventListener?.(ev, fn, cap);
     cancelRead?.(); cancelWrite?.();
     cancelRead = cancelWrite = reg.detach = null;
   };
