@@ -81,7 +81,7 @@
 - **Orbit Board**：在留言板上，悬停或展开的通知的标签不再被该行的按钮遮住，筛选标签不会被压缩，计数变化时所选页签的计数保持完整（dev.19）。
 - **Orbit Comments**：点击不再结束结构选择；只有按 Esc、点关闭按钮、开始新的选择，或评论发送或取消后才结束（dev.19）。
 - **Orbit Comments**：结构选择出错时会完全退出，笔记恢复正常点击，不会停在半开状态（dev.19）。
-- **Orbit Comments**：被评论的段落被改写或删除后，评论显示为已脱离并保留原段落，不再被放到附近无关的文字上（dev.19）。
+- **Orbit Comments**：评论沿着笔记的历史跟踪所评论的内容：段落被改写后评论仍留在原处，并说明内容已改动、可查看改动；只有内容被删除、结构被破坏或笔记被删除时跟踪才结束，内容回来后跟踪恢复（dev.19）。
 - **Orbit Comments**：所在笔记已不存在的评论串现在可以打开，显示保存的原文段落并说明笔记已不存在，不再报错（dev.19）。
 - **Orbit Comments**：打开评论侧栏时，页面右侧的**修改记录**和**评论**按钮不再在指针靠近时消失，这时评论按钮会打开侧栏（dev.19）。
 - **Orbit Comments**：评论卡片会显示引用中的图片，从加粗、删除线或斜体中间截取的引用不再出现多余的符号，指针停在评论侧栏的卡片上时不再弹出遮住列表的大提示框（dev.19）。
@@ -102,7 +102,7 @@
 - **Orbit Identity**：说明列出连同关联内容归档文档、以及连同一起处理的内容恢复文档的两个命令（dev.19）。
 - **Orbit Comments**：其他插件可用 `api.openThread({ topicId, path })` 或事件 `orbit-comments:open-thread` 打开讨论，笔记、段落和侧栏卡片一起打开；`structure-pick.js` 包含纯逻辑的选区规则（dev.19）。
 - **Orbit Comments**：`orbit-core/comments/quote-fold.js`（`renderQuote`、`quoteRenderer`、`foldQuote`）和 `quote-text.js`（`threadQuote`、`anchorQuote`）负责渲染和折叠引用，`liveMarkdown` 新增 `{ vaultMedia }`，工具栏的**更多**可以列出收起的开关组（dev.19）。
-- **Orbit Comments**：锚点匹配（`orbit-core/collab/comment-anchor.js`）只把短引文放在完全相同的文字上，较长的引文至少要在找到的位置上有 60% 的内容一致，否则评论串保持脱离；记录和格式不变（dev.19）。
+- **Orbit Comments**：评论锚点按一张判定表沿笔记历史跟踪（CONTRACT.md 的 "Following the history"，规则 C1 至 C6、E1 至 E4、R1 至 R3），由纯模块 `orbit-core/collab/anchor-track.js` 实现，历史来自接口 `orbit-core/collab/history-source.js`（团队版：`orbit-collab-core/history-source-git.js`）；无法读取历史时，由锚点匹配（`comment-anchor.js`）只把短引文放在完全相同的文字上，较长的引文至少要有 60% 的内容一致。记录和格式不变（dev.19）。
 - **Orbit Notify**：发给 Agent 身份的通知另写一条 `records/notice-addresses/<YYYY-MM>/<id>.json`，通知本身保持 0.1.0-dev.18 能读的格式；`notify.notice` 支持 `with`，`notify.board` 的 `sent` 范围对每位发送者都列出该通知，`api.identities()` 列出已知身份（dev.19）。
 - **Orbit Notify**：`api.postSystemNotice({ to, title, body, paths, days, key })` 以键 `orbit:<key>` 发出来自 Orbit 的通知：同一个键再次发送在任何设备上都不产生新通知，其他调用方不能使用以 `orbit:` 开头的键，通知条目带有 `system: true`（dev.19）。
 - **Orbit Board**：留言板的行带有 `data-audience`、`data-place` 和 `aria-expanded`（dev.19）。
