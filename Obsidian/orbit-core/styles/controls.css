@@ -12,67 +12,29 @@ body [data-tone="pink"] { --orbit-ui-tone: var(--color-pink-rgb); }
 body .orbit-ui-chip {
   --orbit-ui-chip-ink: color-mix(in srgb, rgb(var(--orbit-ui-tone)) 55%, var(--text-normal));
   --orbit-ui-chip-edge: rgba(var(--orbit-ui-tone), .35);
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 4px;
-  box-sizing: border-box;
-  min-width: 0;
-  max-width: 100%;
-  height: 20px;
-  padding: 0 8px;
-  border-radius: 999px;
-  background: rgba(var(--orbit-ui-tone), .12);
-  color: var(--orbit-ui-chip-ink);
-  font: 600 11.5px / 1 var(--font-interface);
-  white-space: nowrap;
-  vertical-align: middle;
+  display: inline-flex; flex: none; align-items: center; gap: 4px; box-sizing: border-box;
+  min-width: 0; max-width: 100%; height: 20px; padding: 0 8px; border-radius: 999px;
+  background: rgba(var(--orbit-ui-tone), .12); color: var(--orbit-ui-chip-ink);
+  font: 600 11.5px / 1 var(--font-interface); white-space: nowrap; vertical-align: middle;
 }
-body .orbit-ui-chip:is([data-tone="gray"], :not([data-tone])) {
-  background: var(--orbit-ui-hover);
-  color: var(--text-muted);
-}
+body .orbit-ui-chip:is([data-tone="gray"], :not([data-tone])) { background: var(--orbit-ui-hover); color: var(--text-muted); }
 body .orbit-ui-chip[data-tone="accent"] {
-  --orbit-ui-chip-ink: var(--text-accent);
-  --orbit-ui-chip-edge: hsla(var(--interactive-accent-hsl), .35);
-  background: hsla(var(--interactive-accent-hsl), .14);
-  color: var(--orbit-ui-chip-ink);
+  --orbit-ui-chip-ink: var(--text-accent); --orbit-ui-chip-edge: hsla(var(--interactive-accent-hsl), .35);
+  background: hsla(var(--interactive-accent-hsl), .14); color: var(--orbit-ui-chip-ink);
 }
 body .orbit-ui-chip[data-tone="hex"] {
   --orbit-ui-chip-edge: color-mix(in srgb, var(--orbit-ui-chip-ink) 22%, transparent);
   box-shadow: inset 0 0 0 1px var(--orbit-ui-chip-edge);
 }
-body .orbit-ui-chip.mod-outline[data-tone] {
-  background: transparent;
-  box-shadow: inset 0 0 0 1px var(--orbit-ui-chip-edge);
-}
-body .orbit-ui-chip.mod-small {
-  height: 18px;
-  padding: 0 6px;
-  font-size: 11px;
-  font-weight: 500;
-}
-body .orbit-ui-chip .orbit-ui-chip-icon > svg,
-body .orbit-ui-new-items-icon > svg { width: 12px; height: 12px; }
-:is(.orbit-ui-chip-icon, .orbit-ui-new-items-icon, .orbit-ui-person-chip-avatar, .orbit-ui-mark-icon) {
-  display: inline-flex;
-  flex: none;
-}
+body .orbit-ui-chip.mod-outline[data-tone] { background: transparent; box-shadow: inset 0 0 0 1px var(--orbit-ui-chip-edge); }
+body .orbit-ui-chip.mod-small { height: 18px; padding: 0 6px; font-size: 11px; font-weight: 500; }
+body .orbit-ui-chip .orbit-ui-chip-icon > svg, body .orbit-ui-new-items-icon > svg { width: 12px; height: 12px; }
+:is(.orbit-ui-chip-icon, .orbit-ui-new-items-icon, .orbit-ui-person-chip-avatar, .orbit-ui-mark-icon) { display: inline-flex; flex: none; }
 .orbit-ui-chip-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 :is(.orbit-ui-agent-tags, .orbit-ui-recipients, .orbit-ui-senders, .orbit-ui-participants) {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  max-width: 100%;
-  vertical-align: middle;
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; max-width: 100%; vertical-align: middle;
 }
-:is(.orbit-ui-recipients-arrow, .orbit-ui-recipients-more) {
-  flex: none;
-  color: var(--text-faint);
-  white-space: nowrap;
-}
+:is(.orbit-ui-recipients-arrow, .orbit-ui-recipients-more) { flex: none; color: var(--text-faint); white-space: nowrap; }
 body :where(.orbit-ui-agent-tags, .orbit-ui-recipients, .orbit-ui-senders, .orbit-ui-participants) .orbit-ui-chip { flex-shrink: 1; }
 @supports (color: oklch(from red l c h)) {
   body .orbit-ui-chip { --orbit-ui-chip-ink: oklch(from rgb(var(--orbit-ui-tone)) min(l, .47) c h); }
@@ -82,25 +44,10 @@ body :where(.orbit-ui-agent-tags, .orbit-ui-recipients, .orbit-ui-senders, .orbi
   body button.orbit-ui-new-items { --orbit-ui-new-items-ink: oklch(from hsl(var(--interactive-accent-hsl)) min(l, .47) c h); }
   body.theme-dark button.orbit-ui-new-items { --orbit-ui-new-items-ink: oklch(from hsl(var(--interactive-accent-hsl)) max(l, .78) c h); }
 }
-body .orbit-ui-dot {
-  display: inline-block;
-  flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: rgb(var(--orbit-ui-tone));
-}
+body .orbit-ui-dot { display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 50%; background: rgb(var(--orbit-ui-tone)); }
 body .orbit-ui-dot:is([data-tone="accent"], :not([data-tone])) { background: var(--interactive-accent); }
 body .orbit-ui-dot[data-tone="gray"] { background: var(--text-faint); }
-.orbit-ui-kind {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  color: rgb(var(--orbit-ui-tone));
-}
+.orbit-ui-kind { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 16px; height: 16px; color: rgb(var(--orbit-ui-tone)); }
 .orbit-ui-kind > svg { width: 15px; height: 15px; }
 .orbit-ui-kind[data-tone="gray"] { color: var(--text-muted); }
 .orbit-ui-kind[data-tone="accent"] { color: var(--interactive-accent); }
@@ -111,46 +58,19 @@ body button.orbit-ui-btn.orbit-ui-menu-button { justify-content: flex-start; max
 body button.orbit-ui-btn.orbit-ui-menu-button.is-placeholder > .orbit-ui-btn-label { color: var(--text-faint); }
 html body button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button { color: var(--text-normal); font-weight: 500; }
 body button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button > svg.orbit-ui-btn-trail {
-  opacity: 0;
-  transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease), opacity var(--orbit-ui-feedback) ease;
+  opacity: 0; transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease), opacity var(--orbit-ui-feedback) ease;
 }
-body button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button:is(:hover, :focus-visible, [aria-expanded="true"]):not(:disabled) > svg.orbit-ui-btn-trail {
-  opacity: 1;
-}
-body button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button:disabled {
-  opacity: 1;
-  color: var(--text-normal);
-  cursor: default;
-}
-:is(.orbit-ui-menu-button-icon, .orbit-ui-menu-option-icon) {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  color: var(--text-muted);
-}
+body button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button:is(:hover, :focus-visible, [aria-expanded="true"]):not(:disabled) > svg.orbit-ui-btn-trail { opacity: 1; }
+body button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button:disabled { opacity: 1; color: var(--text-normal); cursor: default; }
+:is(.orbit-ui-menu-button-icon, .orbit-ui-menu-option-icon) { display: inline-flex; flex: none; align-items: center; justify-content: center; color: var(--text-muted); }
 .orbit-ui-menu-button-icon > svg { width: 14px; height: 14px; }
-:is(.orbit-ui-menu-button-icon, .orbit-ui-menu-option-icon)[data-tone]:not([data-tone="gray"]) {
-  color: rgb(var(--orbit-ui-tone));
-}
+:is(.orbit-ui-menu-button-icon, .orbit-ui-menu-option-icon)[data-tone]:not([data-tone="gray"]) { color: rgb(var(--orbit-ui-tone)); }
 :is(.orbit-ui-menu-button-icon, .orbit-ui-menu-option-icon)[data-tone="accent"] { color: var(--interactive-accent); }
-.orbit-ui-menu {
-  --no-tooltip: true;
-  gap: 2px;
-  min-width: max(180px, var(--orbit-ui-menu-anchor-width, 0px));
-}
+.orbit-ui-menu { --no-tooltip: true; gap: 2px; min-width: max(180px, var(--orbit-ui-menu-anchor-width, 0px)); }
 body input.orbit-ui-menu-search {
-  box-sizing: border-box;
-  width: 100%;
-  height: var(--orbit-ui-control);
-  margin: 0 0 2px;
-  padding: 0 8px;
-  border: var(--orbit-ui-hairline);
-  border-radius: var(--orbit-ui-radius-s);
-  background: var(--orbit-ui-raised);
-  box-shadow: none;
-  color: var(--text-normal);
-  font: 13px / 1 var(--font-interface);
+  box-sizing: border-box; width: 100%; height: var(--orbit-ui-control); margin: 0 0 2px; padding: 0 8px;
+  border: var(--orbit-ui-hairline); border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-raised);
+  box-shadow: none; color: var(--text-normal); font: 13px / 1 var(--font-interface);
   transition: border-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease;
 }
 body input.orbit-ui-menu-search::placeholder { color: var(--text-faint); }
