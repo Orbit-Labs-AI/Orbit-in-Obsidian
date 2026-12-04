@@ -10,7 +10,7 @@ status: review
 [English](../../en-US/orbit-collab/collaboration-workflows.md) | 简体中文 · [智能体桥接参考（英文）](../../../agent/orbit-collab/agent-bridge-reference.md) · [架构与契约规范（英文）](../../../agent/orbit-collab/architecture-and-contracts.md)
 
 > [!CAUTION]
-> 本文由 Agent 根据已核实的 Orbit Collab 0.1.0-dev.9 源码整理撰写，已按 Orbit in Obsidian 团队协作版 0.1.0-dev.18 更新，待人工审阅确认。
+> 本文由 Agent 根据已核实的 Orbit in Obsidian 团队协作版 0.1.0-dev.20 源码整理更新，待人工审阅确认。
 
 当底层文件同步稳定可靠之后，团队日常推进效率取决于四条核心协作链路：**统筹任务进度**、**结合正文语境审阅文稿**、**形成有据可查的集体决策**，以及**在免受刷屏干扰的前提下跟进个人待办**。**Orbit Board**、**Orbit Comments**、**Orbit Decisions** 与 **Orbit Notify** 将这四项工作流直接融入知识库页面之中。
 

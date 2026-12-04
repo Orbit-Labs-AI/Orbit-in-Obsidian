@@ -13,7 +13,7 @@ Orbit in Obsidian is a product of [Orbit Labs](https://github.com/Orbit-Labs-AI)
 | Edition | For | What it is |
 | --- | --- | --- |
 | **Team** (团队协作版) | A team that shares one vault through Git | Two shared cores and ten plugins: identity and permissions, tasks and boards, comments, decisions, notifications and team activity, Git sync, a split file explorer, diagrams, link cards and GitHub projects. Internal name and branch: `orbit-collab`. |
-| **Personal** (个人效率版) | One person's vault | Five plugins: tasks and reviews, to-dos and activity, comments and the history of each note, the split file explorer, an export to PDF and the record service behind them. Nothing names a person, nothing needs Git. Internal name and branch: `orbit-personal`. |
+| **Personal** (个人效率版) | One person's vault | Six offline core plugins (personal store/tasks/reviews/comments/history/Choice Log/lifecycle, Board, Notify, Split View, Diagrams, standalone Orbit PDF) plus two optional network plugins (Orbit Projects, Orbit Cards), all inside one `Orbit/` folder. Nothing names a person, nothing needs Git. Internal name and branch: `orbit-personal`. |
 
 A vault runs one edition, never both. Each plugin keeps its plugin ID, settings and records when you update. The devices of a team usually update one after another; when a build needs every device updated before it is used, its changelog says so first, as 0.1.0-dev.18 does.
 
@@ -30,7 +30,7 @@ A vault runs one edition, never both. Each plugin keeps its plugin ID, settings 
 | Orbit Split View | The file explorer in three panes, with logs and agent docs in views of their own | [English](Obsidian/split-explorer/README.md) · [简体中文](Obsidian/split-explorer/README.zh-CN.md) |
 | Diagrams | Mermaid diagrams in the theme's colours, heatmaps and folder maps | [English](Obsidian/diagrams/README.md) · [简体中文](Obsidian/diagrams/README.zh-CN.md) |
 | Orbit Cards | X posts, GitHub items and web pages shown as cards | [English](Obsidian/tweet-card/README.md) · [简体中文](Obsidian/tweet-card/README.zh-CN.md) |
-| Orbit Projects | Project folders bound to GitHub repositories, with issues, pull requests and publishing | [English](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/Obsidian/orbit-projects/README.md) · [简体中文](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/Obsidian/orbit-projects/README.zh-CN.md) |
+| Orbit Projects | Project folders bound to GitHub repositories, with smart binding, upgraded PR/Issue detail review and publishing | [English](Obsidian/orbit-projects/README.md) · [简体中文](Obsidian/orbit-projects/README.zh-CN.md) |
 
 They work together over [`Obsidian/orbit-core`](Obsidian/orbit-core/README.md), the foundation both editions share, and [`Obsidian/orbit-collab-core`](Obsidian/orbit-collab-core/README.md), the collaboration protocol, builder and agent bridge. The interface is Chinese by default, with English selectable.
 
@@ -62,21 +62,21 @@ After the first installation, the getting started guide opens in Obsidian.
 
 ## Documentation
 
-- [Documentation library](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/README.md): product guides for people in English and Simplified Chinese, and the specifications for agents and developers.
+- [Complete Feature Catalog](docs/human/en-US/orbit-collab/features.md) ([简体中文](docs/human/zh-CN/orbit-collab/features.md)): plain-language reference for every feature across Team and Personal editions.
+- [Documentation library](docs/README.md): product guides for people in English and Simplified Chinese, and the specifications for agents and developers.
 - [Changelog of the Team edition](Obsidian/orbit-collab-core/CHANGELOG.md) ([简体中文](Obsidian/orbit-collab-core/CHANGELOG.zh-CN.md)) and, on the `orbit-personal` branch, of the Personal edition.
 - [Protocol](Obsidian/orbit-collab-core/CONTRACT.md): the records, formats and agent operations of the Team edition.
 
 ## Development
 
-```text
-Obsidian/
-├── orbit-core/          # Shared by both editions: runtime, UI kit, styles, storage, statistics, bundler
-├── orbit-collab-core/   # Team edition: suite manifest, protocol, builder, installer, agent bridge, tests
-├── orbit-identity/ … orbit-projects/, split-explorer/, diagrams/, tweet-card/   # The ten Team plugins
-└── orbit-personal/      # Personal edition: its own core and five plugins
-scripts/                 # Release policy and the shared-core sync between the two lines
-docs/                    # Documentation library and release workflow
-```
+| Path | Role |
+| --- | --- |
+| `Obsidian/orbit-core/` | Shared by both editions: runtime, UI kit, styles, storage, markdown AST, statistics, bundler |
+| `Obsidian/orbit-collab-core/` | Team edition: suite manifest, protocol, builder, installer, agent bridge, tests |
+| `Obsidian/orbit-identity/` … `orbit-projects/`, `split-explorer/`, `diagrams/`, `tweet-card/` | The ten Team plugins |
+| `Obsidian/orbit-personal/` | Personal edition (developed on `orbit-personal`): core and modular plugins |
+| `scripts/` | Release policy and the shared-core sync between the two lines |
+| `docs/` | Documentation library and release workflow |
 
 Node.js 22.19 or newer; there are no npm dependencies to install. Check the Team edition with:
 

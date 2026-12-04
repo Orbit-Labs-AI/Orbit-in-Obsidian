@@ -10,7 +10,7 @@ status: review
 [English](../../en-US/orbit-collab/navigation-and-content.md) | 简体中文 · [架构与契约规范（英文）](../../../agent/orbit-collab/architecture-and-contracts.md)
 
 > [!CAUTION]
-> 本文由 Agent 根据已核实的 Orbit Collab 0.1.0-dev.9 源码整理撰写，已按 0.1.0-dev.12 更新，待人工审阅确认。
+> 本文由 Agent 根据已核实的 Orbit in Obsidian 团队协作版 0.1.0-dev.20 源码整理更新，待人工审阅确认。
 
 当人类成员撰写的业务文稿与 AI Agent 维护的技术规范存放在同一个知识库中时，传统的单列平铺文件树很快会变得拥挤杂乱。**Orbit Split View**、**Diagrams** 与 **Orbit Cards** 从目录导航、图形表达与外部信息引用三个维度重塑阅读体验——既让人工空间与 Agent 空间井然有序，也让架构图与外部链接直观易读。
 

@@ -1,6 +1,6 @@
 ---
 added: 2026-11-15
-updated: 2026-11-22
+updated: 2026-12-04
 origin: agent
 status: review
 ---
@@ -10,13 +10,13 @@ status: review
 [English](../../en-US/orbit-collab/architecture.md) | 简体中文 · [架构与契约规范（英文）](../../../agent/orbit-collab/architecture-and-contracts.md)
 
 > [!CAUTION]
-> 本文由 Agent 根据已核实的 Orbit Collab 0.1.0-dev.9 源码整理撰写，并按 0.1.0-dev.12 更新，待人工审阅确认。
+> 本文由 Agent 根据已核实的 Orbit in Obsidian 团队协作版 0.1.0-dev.20 源码整理更新，待人工审阅确认。
 
 **Orbit in Obsidian 团队协作版** 的工程设计围绕两个在传统协作软件中难以兼顾的目标展开：**毫秒级响应的本地纯文本所有权**，以及**结构化、可防篡改的多人协同治理**。本文将说明三层架构如何在十款插件之间保持高内聚与松耦合、本地优先的 Git 事件存储如何消除并发冲突，以及默认拒绝（Fail-Closed）的安全边界如何保护共享知识库与外部代码仓库。
 
 ## 三层模块化架构
 
-Orbit Tools 如何在十款团队协作插件与独立的个人版产品线之间复用界面组件、解析器与构建工具，同时避免演变为臃肿的单体代码库？仓库将职责严格划分为自下而上的三个层级。
+Orbit in Obsidian 如何在十款团队协作插件与独立的个人版产品线之间复用界面组件、解析器与构建工具，同时避免演变为臃肿的单体代码库？仓库将职责严格划分为自下而上的三个层级。
 
 ```mermaid
 flowchart TB

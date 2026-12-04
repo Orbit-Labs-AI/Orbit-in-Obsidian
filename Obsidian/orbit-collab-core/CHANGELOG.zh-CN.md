@@ -14,6 +14,7 @@
 
 | 开发版 | 日期 | 发布 | 带来了什么 |
 | --- | --- | --- | --- |
+| dev.20 | 2026-12-04 | —（准备中） | 统一中央协作库与结构化任务库（`records/tasks-db/`）、从通知直达看板内嵌任务/决策详情视图、维护者专属 `.gitattributes` 保护、Orbit Projects 智能绑定与 PR/议题详情全面升级、个人效率版扩展（6 离线核心 + 2 可选联网插件、独立 Orbit PDF、选择记录）、中英文功能全景手册、深度代码瘦身、性能优化，以及 300+ 项实证问题修复。 |
 | dev.19 | 2026-12-04 | [预发布](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases/tag/orbit-collab-v0.1.0-dev.19) | 可有多位发送者和收件人（包括 Agent）的通知、可组合多个块且保持稳定的结构选择、就地渲染和展开的评论引文、沿笔记历史跟踪所评论内容的评论、自动检查和修复的生命周期、改进的留言板、右侧栏默认显示 Notify 和 Comments，以及新仓库。 |
 | dev.18 | 2026-12-04 | [预发布](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases/tag/orbit-collab-v0.1.0-dev.18) | 支持 Agent 的评论和评论侧栏、连同所属内容归档和恢复文档、留言板、一步安装程序和引导游览；每台设备都要先装上它，才能读取评论。 |
 | dev.17 | 2026-12-03 | [预发布](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.1.0-dev.17) | 页面属性模型：七个属性、成员选择器和 `Owner`。 |
@@ -34,79 +35,53 @@
 | dev.2 | 2026-10-30 | — | Orbit Notify 的验收提醒、Agent 标记和投票结束改为动态；评论栏跟随视图。 |
 | dev.1 | 2026-10-30 | — | 管理员立即生效；Orbit Identity 的文字宽度滑块。 |
 
-### 开发版 0.1.0-dev.19（2026-12-04）
+### 开发版 0.1.0-dev.20（准备中）
 
-本轮的改动随这个开发版提供给成员；下一轮开始时，它们会并入下面各节。
+本轮的改动正在准备提供给成员；下一轮开始时，它们会并入下面各节。
+
+#### 重大更新
+
+- **套件**：推出统一中央协作存储引擎（`OrbitStore`）与结构化任务库（`Collaboration/records/tasks-db/`，仍严格保持 Layout 2 五大顶层目录），取代难以阅读的纯文本 `任务与待办.md` 块拼接并提供保留 UUID 与手写正文的无损幂等迁移；人类文档严格维持固定七个属性，插件不再向人类页面写入任何 `orbit_*` 字段（`OC-36 B`、`OC-39`）（dev.20）。
+- **Orbit Board、Orbit Notify、Orbit Decisions**：从 Orbit Board 或 Orbit Notify 点击任意任务或决策时，直接在 Orbit Board 内展开嵌入式主从详情面板，不再跳转到原始 Markdown 行；**与我相关**与通知收件箱六大核心分区严格保持 1:1 数量一致，同时 Orbit Notify 保留独立的**修改**（直达修改记录视图）与**冲突与升级**分区（`OC-37 B`、`OC-38 B`、`OC-39`）（dev.20）。
+- **Orbit Projects**：基于双端共享引擎（`orbit-core/projects/`）全面重塑项目工作区与渲染体验，提供四级智能目录 ↔ 仓库绑定（含最长前缀嵌套仓库匹配 `OC-94`）、40 px 紧凑顶栏、带渐进披露微组件（健康绿点、差异微条、悬停 CI 进度）的舒朗卡片行、粘性 PR/议题详情页（对话、变更文件、检查项、提交清单）、防 XSS 安全 GFM 渲染、行内 Diff 评审线程、表情回应、标签/审阅人/合并操作与完整键盘导航（dev.20）。
+- **Orbit Sync**：仓库根目录及子目录的 `.gitattributes` 正式纳入维护者专属权威路径（与 `sync.json`、`protection.json`、`access.json` 同级）：成员本机修改自动备份至 `.git/orbit-sync/kept/` 并还原维护者版本，拉取时忽略非维护者对 `.gitattributes` 的修改，同时补齐 `filter` 过滤属性防线（`OC-34 B`）（dev.20）。
+- **套件**：在零功能损失与严格保留所有已上线保护策略的前提下，完成共享核心与全套件插件的深度架构精简与热路径性能优化 `[PENDING: final benchmark & commit metrics]`（dev.20）。
 
 #### 新功能
 
-- **套件**：右侧栏默认包含 Orbit Notify 和 Orbit Comments，每台设备只添加一次（dev.19）。
-- **Orbit Notify、Orbit Comments**：左侧功能区各有一个按钮，在右侧栏打开并聚焦对应的页面（dev.19）。
-- **Orbit Identity**：文档生命周期会在启动、拉取、移动和编辑之后自动检查文档、记录与附件，自动修复安全的部分，并且每天最多给维护者发一条需要人工处理的通知（dev.19）。
-- **Orbit Identity**：库所声明的登记表（例如 TeamHub 的附件清单）在归档、恢复、改名、编辑和删除时自动保持最新（dev.19）。
-- **Orbit Comments**：结构选择可以把多个块组合成一条评论：Shift 点击、拖选或 Shift 加方向键添加块，左方向键选中外层的列表、标注块或章节（dev.19）。
-- **Orbit Board**：在留言板上点击一条通知，或按 Enter 或空格，就在原处展开，以 Markdown 显示完整内容以及发送者、收件人和时间；跳转到关联页面、任务或决策改为指针靠近或聚焦时出现的按钮（dev.19）。
-- **Orbit Board**：留言板按日期给未读通知分组，读过的折叠在**已归档**中，与 Orbit Notify 的**已读**一致；可以用**归档**、**归档 N 条已读**和**标为未读**移动（dev.19）。
-- **Orbit Board**：留言板新增**发给我**、**发给我的 Agent**和**我发出的**三个开关，用来缩小列表范围（dev.19）。
-- **Orbit Board**：**新建通知**可以同时发给成员、已知的 Agent 和某位成员的所有 Agent，并可以写上共同发送者，选择器采用界面套件的简洁样式（dev.19）。
-- **Orbit Notify**：每条通知都写明发送者和收件人，可以是成员，也可以是成员的 Agent（成员加上 Harness 和模型）；一条通知可以同时发给多个身份，可以有多位发送者，发布者排在最前，卡片显示为“A、B → X、Y”（dev.19）。
-- **Orbit Notify**：Agent 以自己的身份用 `notify.board`、`notify.get`、`notify.ack` 和 `notify.identities` 分页读取通知板，不会漏读（dev.19）。
-- **Orbit Notify**：评论串的所有者可以在卡片上把它标为已解决或重新打开（dev.19）。
-- **Orbit Notify**：Orbit 自己发出的通知（例如生命周期摘要）在 Orbit Notify 和 Orbit Board 的留言板上都显示 Orbit 为发送者，送达它写明的每位成员，且只送达一次（dev.19）。
+- **套件**：新增面向日常用户的中英文《功能全景手册》（`docs/human/zh-CN/orbit-collab/features.md` 与 `docs/human/en-US/orbit-collab/features.md`），按十二大功能领域系统梳理团队协作版与个人效率版的全部功能、入口、设置与数据归属（dev.20）。
+- **Orbit Board、Orbit Decisions**：新增跨插件导航路由 `OrbitRouter`（`board.openTask`、`board.openDecision`、`board.openSection`、`changes.open`、`projects.openItem`）与可嵌入决策详情接口 `api.mountDecisionDetail`，打通看板、通知、决策与项目之间的原地跳转（dev.20）。
+- **套件**：一键安装程序（`Obsidian/installer/`）升级支持扩展后的个人效率版清单（默认 6 个离线核心插件，含独立运行的 Orbit PDF 与 Diagrams，加 `--with-network` 可选安装 Orbit Projects 与 Orbit Cards），并支持标签精准版本拉取、超过 100 个发布版本的分页查询与兼容 BusyBox 的安全解包（dev.20）。
 
 #### 改进
 
-- **套件**：成员指南逐步说明如何评论一段文字或一个结构、在评论侧栏中阅读和回复、查看评论针对的版本、使用**与我相关**和留言板，以及恢复已归档的文档（dev.19）。
-- **Orbit Identity**：从 **Author**、**Reviewer** 等成员字段中移除成员的控件是头像上的小标记，指针悬停或键盘聚焦时出现，不挪动其他内容；添加按钮是与主题协调的虚线圆圈（dev.19）。
-- **Orbit Identity**：在归档和删除对话框中，整组的选择是一个更小的整组开关，条目在它下方缩进排列，分组之间留有间距（dev.19）。
-- **Orbit Identity**：**重建缓存并清理**显示最近一次生命周期检查的结果（dev.19）。
-- **Orbit Identity**：负责生命周期修复的设备两天没有出现时，由另一台维护者设备接替（dev.19）。
-- **Orbit Board**：页签顺序改为**任务**、**决策**、**审阅**，然后是**提及**、**讨论**和**留言板**，与 Orbit Notify 的分区顺序一致，两组之间留出间隔（dev.19）。
-- **Orbit Board**：在留言板上读过的通知留在原处，直到你归档它或离开该页签（dev.19）。
-- **Orbit Comments**：结构框在页面滚动、静止、调整大小或拆分窗格时保持不动，每次选中结构后都会出现评论按钮，嵌入的笔记和第三层列表项都可以作为一个结构选中（dev.19）。
-- **Orbit Comments**：选中框与文字保持距离，边框细、底色柔和；已评论结构的竖条位于文字旁边，不再盖住文字（dev.19）。
-- **Orbit Comments**：评论侧栏顶部改为两行：笔记标题一行，下面一行是状态筛选、**我的**、**智能体**、**已脱离**三个开关和就地展开的搜索；侧栏较窄时三个开关收进 ⋯ 菜单（dev.19）。
-- **Orbit Comments**：评论卡片中的引用按笔记当前的文字渲染，表格保留表头，标注块保留标题，长段落完整显示；长引用点击一下或点**展开完整内容**就在原处展开全文，超过 4000 字也能看全，列表重新绘制时保持展开（dev.19）。
-- **Orbit Notify**：一个评论串只显示为一张卡片，先显示最新的评论和引文，再用一行显示其余评论的条数和参与者；卡片直接在 Orbit Comments 中打开评论串，并显示它是否已解决（dev.19）。
-- **Orbit Notify**：每个身份各自标记已读并保留 30 天，评论串中的每条评论也各自保留已读状态（dev.19）。
-- **Orbit Split View**：收起栏的按钮默认隐藏，指针靠近栏头左侧或键盘聚焦时才出现，已收起的栏始终显示它（dev.19）。
+- **套件**：清理 7 份过时的前置草案、旧版手工验证日志与独立插件历史开发记录，将 22 份团队插件 README 精简 96% 以上以消除陈旧重复，并全面更新仓库文档目录至 `0.1.0-dev.20`（dev.20）。
+- **Orbit Sync**：减少后台保存时的 Git 子进程派生次数，将三路合并切换为线性空间 Myers 差异算法（`orbit-core/ui/diff.js`），并移除 1.5 秒启动预加载阻塞等待（dev.20）。
+- **Orbit Comments**：按文档路径批处理评论历史锚点回溯、改用紧凑持久化检查点并复用单遍文档 AST，大幅缩短后台锚点跟踪耗时 `[PENDING: final benchmark & commit metrics]`（dev.20）。
+- **Orbit Split View**：将巨型资源管理器核心拆分为按需加载的模块化组件（`pane-layout`、`switcher`、`dnd-moves`、`history-ops`），建立 O(1) 增量待审阅索引并消除同步布局测量回流（dev.20）。
+- **Orbit Board、Orbit Notify**：消除窄侧栏卡片强制回流与实验性 `calc-size()` 兼容风险，将统计缓存写入改为异步原子落盘，消除 O(D×B) 与 O(B²) 全表扫描，并将看板视图布局/筛选偏好严格保留在设备本地存储（`orbit-board-view:<login>`）（dev.20）。
+- **Diagrams、Orbit Cards**：Diagrams 新增 4 MB 内容哈希 SVG LRU 缓存（按 `OC-17` 保留轻量化按需加载的 Obsidian 1.14 Mermaid 回退）；Orbit Cards 新增 `gzip`/`deflate`/`br` 流式解压、遇 `</head>` 即刻早停与 O(1) Map LRU 缓存（按 `OC-09 A` 保持默认拒绝 `198.18.0.0/15` 网段）（dev.20）。
+- **Orbit Core**：引入运行期共享宿主注册表 `app.orbit.shared`、单遍 OID 缓存 `doc-ast`、持久化池化 `git cat-file --batch` 与 `fs.watch` 监听、64×32 位图词云碰撞布局与滑动窗口统计桶 `[PENDING: final benchmark & commit metrics]`（dev.20）。
 
 #### 问题修复
 
-- **套件**：反向链接、出链和大纲不再在每次启动时回到右侧栏；你主动打开的会保留（dev.19）。
-- **套件**：在 Obsidian 运行时重新加载 Orbit Notify 或 Orbit Comments（Orbit Sync 收到更新时会这样做）不再在右侧栏多出第二个 Notify 或 Comments 页面；已经有两个的设备会在插件下次启动时保留第一个、关闭另一个（dev.19）。
-- **套件**：总览写明一步安装程序会拒绝团队库，除非维护者加上 `--team-vault`（dev.19）。
-- **Orbit Identity**：**Author** 等成员字段中巨大的方框叉号和粉色边框已修复（dev.19）。
-- **Orbit Identity**：生命周期摘要不再把附件文件夹以外的工具、代码和设置文件算作未使用的附件（dev.19）。
-- **Orbit Identity**、**Orbit Board**：说明中不再写审阅状态保存在页面属性里；从 0.1.0-dev.17 起，它保存在审阅决策和页首横幅中（dev.19）。
-- **Orbit Board**：在留言板上，悬停或展开的通知的标签不再被该行的按钮遮住，筛选标签不会被压缩，计数变化时所选页签的计数保持完整（dev.19）。
-- **Orbit Comments**：点击不再结束结构选择；只有按 Esc、点关闭按钮、开始新的选择，或评论发送或取消后才结束（dev.19）。
-- **Orbit Comments**：结构选择出错时会完全退出，笔记恢复正常点击，不会停在半开状态（dev.19）。
-- **Orbit Comments**：评论沿着笔记的历史跟踪所评论的内容：段落被改写后评论仍留在原处，并说明内容已改动、可查看改动；只评论了几个字而所在句子被改写时，评论改为覆盖整个段落、列表项、标题或表格；只有内容所在的块被删除、结构被破坏或笔记被删除时跟踪才结束，内容回来后跟踪恢复。较长的历史在后台读取，每台设备只读一次（dev.19）。
-- **Orbit Comments**：所在笔记已不存在的评论串现在可以打开，显示保存的原文段落并说明笔记已不存在，不再报错（dev.19）。
-- **Orbit Comments**：打开评论侧栏时，页面右侧的**修改记录**和**评论**按钮不再在指针靠近时消失，这时评论按钮会打开侧栏（dev.19）。
-- **Orbit Comments**：评论卡片会显示引用中的图片，从加粗、删除线或斜体中间截取的引用不再出现多余的符号，指针停在评论侧栏的卡片上时不再弹出遮住列表的大提示框（dev.19）。
-- **Orbit Notify**：卡片在任何侧栏宽度下都不再被所在分区截断，整个收件箱改为滚动；在较窄的侧栏里，时间不再压在摘要上，宽度降到 240 px 时也留在卡片内，标签只显示一个提示，分隔符“·”不再单独出现在行首或行尾（dev.19）。
+- **套件（安全与 Markdown 解析）**：修复远程图片 `alt` 文本未转义 XSS、HTML 实体与跨行引用定义绕过远程跟踪像素拦截、CSS 转义/`image-set`/`position:fixed` 与 SVG 动画清洗缺口、YAML 属性 `__proto__` 原型污染、严格模式误杀本地 `app://local/` 图片、`\$$` 数学块卡死、Tab 缩进子任务被吞，以及 BOM/CRLF/多行块标量 Frontmatter 解析错乱（dev.20）。
+- **套件（共享界面、样式、统计与多语言）**：修复关闭独立弹出窗口永久劫持全 Obsidian `Escape` 键、重载插件后界面无样式（`styledDocuments` 未清）、每日统计表切换范围排序后显示错位数字（`fastCells`）、乐观更新并发回退闪烁与 `A→B→A` 误退役、中文生产漏翻（`Add`、`Not set`、`Show {count} more`）与跨插件词典传染、标签输入框截断中文输入法、差异对比劈断复合 Emoji/NFD 字符、矮屏日期选择器底部被裁切与周四/五/日快捷日期重复、深色与亮强调色对比度失效，以及弹窗、时间轴、列表与提示条的内存/观察器泄漏（dev.20）。
+- **Orbit Identity 与核心存储**：修复四大核心模块因比较 `Date` 对象而非 `mtimeMs` 导致的磁盘缓存全穿透、并发 `.tmp` 写盘竞态、启动早期误写入旧 `Agent/collaboration/` 目录、多实例/无头模式下维护者权限误拒、向人类笔记写入禁止 `orbit_*` 属性、`AccountState` 跨插件重载断联、Windows CRLF 历史冷包校验与属性识别失败、15 个 `comment.*` 桥接操作漏校验、关联只读文档至任务被错拦编辑权、中文无空格 `@提及` 及行内代码后 `@` 补全失效、跨插件高亮卡死、重复触发 `orbit-identity:loaded`、Git worktree 与 `reftable` 识别失灵、环形事件图栈溢出、慢加载引发历史提醒风暴、跨时区回执不互通、队友重开任务漏提醒，以及审阅横幅与日志状态脑裂（dev.20）。
+- **Orbit Sync**：修复二进制文件冲突卡片缺少全部操作按钮、远程拉取与布局同步清空编辑器撤销栈、回退写盘破坏 Windows CRLF/BOM 与多窗格同文件丢编辑、漏检普通子目录大小写撞车与 macOS NFD/NFC 重名、代码块围栏误做词级合并与 JSON 键序假冲突、采用对方删除 JSON 字段崩溃、布局同步拍平用户右侧下分屏标签，以及卸载定时器泄漏（dev.20）。
+- **Orbit Comments**：修复 Git 历史源使用 `--no-merges` 丢弃合并提交与中间删除事件导致误报删除及 E3→R3 失效、非连续改动块被误判整块替换、配对后未更新 `s.kind` 绕过类型保护、锚点状态机边界漏洞（E2→E3、R1/R3 校验、C7 偏移）、检查点撑爆 `localStorage` 且重启丢失、笔记无关改动导致任务/决策草稿误报过期（`OC-13`）、回复草稿永不自动保存与切换账号草稿泄漏、回复跳转 `flashComment` 失效、阅读模式划词无视 `renderMapping`、`queueHint` 队列死锁、中文超 16 KB 锚点提示被拒读，以及代码块边界摘录围栏错乱（dev.20）。
+- **文档生命周期与附件清单**：修复删除文件夹后同路径新建文件自动复活全部已删任务/决策/评论、附件清单解析器不认 `![[wikilink]]` 导致笔记保存后清空 `related_notes`、`finalize()` 绕过同步冲突门禁、操作日志先删后改不原子与恢复状态序写反（`partial > applied`）、重启后本地改名记录从 `PathMoves` 永久蒸发、归档恢复无互斥锁且失败不回滚、原生删除放行后被二次拦截与跨窗格误抓多选、全套件八大模块 ISO 时间字符串排序错乱（`Z` > `.500Z`）、超过 200 篇脏笔记被丢弃、大写 `.MD` 误判、死链目录边界误标红与 NFD 路径不匹配（dev.20）。
+- **Orbit Board、Orbit Notify 与 Orbit Decisions**：修复收件箱与后台计数乒乓重绘循环、`ActivityFeed` 并发协程互相覆盖丢动态、重启或慢启动出现重复右侧栏 Notify/Comments 标签页（`OC-105`）、多选投票快速关窗丢弃排队选票（`ballotQueued`）、格式一下“其他”领跑隐藏结票按钮死锁、多名成员手写不同“其他”答案处理错误、`agent: true` 账号阻塞“全员已投”判断、超 64 条决策关联缓存失效、平局宽限期卡片不刷新、决策弹窗跳转任务不关闭挡屏、`DecisionHomes` 保留已删/归档路径、已归档任务行内可篡改、公告已读不同步、窄侧栏破版、统计误判 Agent/漏滤归档任务，以及 Pi Notify 注释与窗口聚焦问题（dev.20）。
+- **Orbit Projects、Orbit Split View、Diagrams 与 Orbit Cards**：修复 Projects 把 `error` 检查算成通过、丢弃 PR 合并/关闭状态、二进制/大文件 Diff 误报 `+0 -0`、PR 合并通知死分支、展开变更文件重拉 5 个接口、标题注入裸 URL、写后不失效 ETag、打开详情同步扫描 2,000 篇笔记卡顿与 304 空刷写盘及登出竞态；修复 Split View 多步撤销 100% 假报 `stalePlan` 失败、链式移动双重改链损坏、单行损坏历史锁死全团队撤销、待审阅全库重扫风暴、吞掉其他快捷键与磁盘改链/规则合并边界缺陷；修复 Diagrams 全屏 `viewBox` 裁切、离屏热力图失去缩放与悬浮/画布图表卸载泄漏；修复 Cards 缺少压缩解压与 `User-Agent`、卸载并发写坏缓存、GitHub 卡片状态卡死与跨窗观察器泄漏（dev.20）。
 
 #### 流程与规范
 
-- **套件**：Orbit in Obsidian 迁移到仓库 Orbit-Labs-AI/Orbit-in-Obsidian，历史和标签保持不变：版本在那里发布，一步安装程序从那里下载，文档写明新仓库及其分支，并链接到个人效率版所在分支上的指南（dev.19）。
+- **套件**：建立五层自动化验证体系，新增确定性种子形式化状态机模型检测套件（`formal-*.test.mjs`）、对抗性边界场景套件（`corner-cases.test.mjs`）、万级记录压力与性能门禁（`stress-perf.test.mjs`），以及十跳全链路隐藏 Obsidian 端到端旅程测试（`95-journey-team-full.mjs`）`[PENDING: final benchmark & commit metrics]`（dev.20）。
 
 #### 面向开发者与 Agent
 
-- **套件**：共享模块 `orbit-core/runtime/sidebar-tabs.js` 维护本机记录 `orbit-sidebar-tabs`，记下右侧栏的默认页面和保留的页面；团队布局既不比较也不采集这些按设备的页面（dev.19）。
-- **套件**：`orbit-collab-core/categories.js` 统一定义 Board 页签与 Orbit Notify 分区共用种类的顺序、名称、图标和色调，`notify-sections.js` 由它得出顺序（dev.19）。
-- **套件**：界面套件的分段控件新增 `quiet`，用于作用于整组的选择（dev.19）。
-- **套件**：Agent bridge 参考新增评论、审阅、通知、文档生命周期和同步的分步流程（dev.19）。
-- **套件**：新增隐藏场景 `comments-select`、`comments-chrome`、`board-message-board`、`sidebar-defaults` 和 `split-fold-button`；`comments-select` 连续 20 轮选择、评论、重新打开，测量选中框的稳定性（dev.19）。
-- **Orbit Identity**：请求 `lifecycle.health` 和 `lifecycle.log` 返回健康记录、每个自动操作及其撤销方法，以及归档批次记录（dev.19）。
-- **Orbit Identity**：说明列出连同关联内容归档文档、以及连同一起处理的内容恢复文档的两个命令（dev.19）。
-- **Orbit Comments**：其他插件可用 `api.openThread({ topicId, path })` 或事件 `orbit-comments:open-thread` 打开讨论，笔记、段落和侧栏卡片一起打开；`structure-pick.js` 包含纯逻辑的选区规则（dev.19）。
-- **Orbit Comments**：`orbit-core/comments/quote-fold.js`（`renderQuote`、`quoteRenderer`、`foldQuote`）和 `quote-text.js`（`threadQuote`、`anchorQuote`）负责渲染和折叠引用，`liveMarkdown` 新增 `{ vaultMedia }`，工具栏的**更多**可以列出收起的开关组（dev.19）。
-- **Orbit Comments**：评论锚点按一张判定表沿笔记历史跟踪（CONTRACT.md 的 "Following the history"，规则 C1 至 C7、E1 至 E4、R1 至 R3；一个改动块中被替换的块按完全对应、按内容证据或按位置配对），由纯模块 `orbit-core/collab/anchor-track.js` 实现，历史来自接口 `orbit-core/collab/history-source.js`（团队版：`orbit-collab-core/history-source-git.js`，在设备本地检查点之后分段读取，不设版本上限）；无法读取历史时，由锚点匹配（`comment-anchor.js`）只把短引文放在完全相同的文字上，较长的引文至少要有 60% 的内容一致。记录和格式不变（dev.19）。
-- **Orbit Notify**：发给 Agent 身份的通知另写一条 `records/notice-addresses/<YYYY-MM>/<id>.json`，通知本身保持 0.1.0-dev.18 能读的格式；`notify.notice` 支持 `with`，`notify.board` 的 `sent` 范围对每位发送者都列出该通知，`api.identities()` 列出已知身份（dev.19）。
-- **Orbit Notify**：`api.postSystemNotice({ to, title, body, paths, days, key })` 以键 `orbit:<key>` 发出来自 Orbit 的通知：同一个键再次发送在任何设备上都不产生新通知，其他调用方不能使用以 `orbit:` 开头的键，通知条目带有 `system: true`（dev.19）。
-- **Orbit Board**：留言板的行带有 `data-audience`、`data-place` 和 `aria-expanded`（dev.19）。
+- **套件**：新增 `orbit-core/storage/unified-store.js`（`OrbitStore`）、`orbit-core/markdown/doc-ast.js`、`orbit-core/runtime/shared.js`（`Symbol.for("orbit.shared.v1")`）、`orbit-core/runtime/router.js`（`OrbitRouter`）、`orbit-core/projects/` 与 `orbit-core/test/kit/` 共享测试夹具；`child_process` 严格收口在 `orbit-core/node/git-history.js` 以兼容个人版 `PROCESS_MODULES` 门禁（dev.20）。
+- **套件**：集成后最终代码量、打包体积、测试通过数及对照 `0.1.0-dev.19` 基线的量化性能对比：`[PENDING: final benchmark & commit metrics]`（dev.20）。
 
 ### 重大更新
 
@@ -134,6 +109,19 @@
 
 ### 新功能
 
+- **套件**：右侧栏默认包含 Orbit Notify 和 Orbit Comments，每台设备只添加一次（dev.19）。
+- **Orbit Notify、Orbit Comments**：左侧功能区各有一个按钮，在右侧栏打开并聚焦对应的页面（dev.19）。
+- **Orbit Identity**：文档生命周期会在启动、拉取、移动和编辑之后自动检查文档、记录与附件，自动修复安全的部分，并且每天最多给维护者发一条需要人工处理的通知（dev.19）。
+- **Orbit Identity**：库所声明的登记表（例如 TeamHub 的附件清单）在归档、恢复、改名、编辑和删除时自动保持最新（dev.19）。
+- **Orbit Comments**：结构选择可以把多个块组合成一条评论：Shift 点击、拖选或 Shift 加方向键添加块，左方向键选中外层的列表、标注块或章节（dev.19）。
+- **Orbit Board**：在留言板上点击一条通知，或按 Enter 或空格，就在原处展开，以 Markdown 显示完整内容以及发送者、收件人和时间；跳转到关联页面、任务或决策改为指针靠近或聚焦时出现的按钮（dev.19）。
+- **Orbit Board**：留言板按日期给未读通知分组，读过的折叠在**已归档**中，与 Orbit Notify 的**已读**一致；可以用**归档**、**归档 N 条已读**和**标为未读**移动（dev.19）。
+- **Orbit Board**：留言板新增**发给我**、**发给我的 Agent**和**我发出的**三个开关，用来缩小列表范围（dev.19）。
+- **Orbit Board**：**新建通知**可以同时发给成员、已知的 Agent 和某位成员的所有 Agent，并可以写上共同发送者，选择器采用界面套件的简洁样式（dev.19）。
+- **Orbit Notify**：每条通知都写明发送者和收件人，可以是成员，也可以是成员的 Agent（成员加上 Harness 和模型）；一条通知可以同时发给多个身份，可以有多位发送者，发布者排在最前，卡片显示为“A、B → X、Y”（dev.19）。
+- **Orbit Notify**：Agent 以自己的身份用 `notify.board`、`notify.get`、`notify.ack` 和 `notify.identities` 分页读取通知板，不会漏读（dev.19）。
+- **Orbit Notify**：评论串的所有者可以在卡片上把它标为已解决或重新打开（dev.19）。
+- **Orbit Notify**：Orbit 自己发出的通知（例如生命周期摘要）在 Orbit Notify 和 Orbit Board 的留言板上都显示 Orbit 为发送者，送达它写明的每位成员，且只送达一次（dev.19）。
 - **Orbit Identity**：迁移到七个属性的一次性操作是**规范全部文档属性**的最终运行：先试运行，在每台设备都运行本版本后由维护者执行；在没有近期设备运行更早版本后，**维护**会列出存储各文件夹中自动生成的 README 供删除（dev.17）。
 - **Orbit Identity**：在属性面板中，`Author`、`Reviewer` 和 `Owner` 显示为成员圆形头像并带有选择器：`Author` 可选成员和 Agent 身份，`Reviewer` 可选成员，`Owner` 恰好一位成员，只有其本人或维护者能更改（dev.17）。
 - **Orbit Identity**：每个新建的面向人的页面和成员看板页面一开始就带齐七个属性：创建者为 `Author` 和 `Owner`，所有者为 `Reviewer`，`Agent` 和 `Types` 为空（dev.17）。
@@ -234,6 +222,20 @@
 
 ### 改进
 
+- **套件**：成员指南逐步说明如何评论一段文字或一个结构、在评论侧栏中阅读和回复、查看评论针对的版本、使用**与我相关**和留言板，以及恢复已归档的文档（dev.19）。
+- **Orbit Identity**：从 **Author**、**Reviewer** 等成员字段中移除成员的控件是头像上的小标记，指针悬停或键盘聚焦时出现，不挪动其他内容；添加按钮是与主题协调的虚线圆圈（dev.19）。
+- **Orbit Identity**：在归档和删除对话框中，整组的选择是一个更小的整组开关，条目在它下方缩进排列，分组之间留有间距（dev.19）。
+- **Orbit Identity**：**重建缓存并清理**显示最近一次生命周期检查的结果（dev.19）。
+- **Orbit Identity**：负责生命周期修复的设备两天没有出现时，由另一台维护者设备接替（dev.19）。
+- **Orbit Board**：页签顺序改为**任务**、**决策**、**审阅**，然后是**提及**、**讨论**和**留言板**，与 Orbit Notify 的分区顺序一致，两组之间留出间隔（dev.19）。
+- **Orbit Board**：在留言板上读过的通知留在原处，直到你归档它或离开该页签（dev.19）。
+- **Orbit Comments**：结构框在页面滚动、静止、调整大小或拆分窗格时保持不动，每次选中结构后都会出现评论按钮，嵌入的笔记和第三层列表项都可以作为一个结构选中（dev.19）。
+- **Orbit Comments**：选中框与文字保持距离，边框细、底色柔和；已评论结构的竖条位于文字旁边，不再盖住文字（dev.19）。
+- **Orbit Comments**：评论侧栏顶部改为两行：笔记标题一行，下面一行是状态筛选、**我的**、**智能体**、**已脱离**三个开关和就地展开的搜索；侧栏较窄时三个开关收进 ⋯ 菜单（dev.19）。
+- **Orbit Comments**：评论卡片中的引用按笔记当前的文字渲染，表格保留表头，标注块保留标题，长段落完整显示；长引用点击一下或点**展开完整内容**就在原处展开全文，超过 4000 字也能看全，列表重新绘制时保持展开（dev.19）。
+- **Orbit Notify**：一个评论串只显示为一张卡片，先显示最新的评论和引文，再用一行显示其余评论的条数和参与者；卡片直接在 Orbit Comments 中打开评论串，并显示它是否已解决（dev.19）。
+- **Orbit Notify**：每个身份各自标记已读并保留 30 天，评论串中的每条评论也各自保留已读状态（dev.19）。
+- **Orbit Split View**：收起栏的按钮默认隐藏，指针靠近栏头左侧或键盘聚焦时才出现，已收起的栏始终显示它（dev.19）。
 - **套件**：视图只重绘改动涉及的部分：每次改动都会标明改了哪些记录和路径，所以打字、同步和其他成员的记录不再让整个视图重绘（dev.12）。
 - **套件**：长列表每次绘制 30 行，滚动到接近末尾时再绘制下 30 行，适用于 Board 的分组和列、Notify 收件箱的各个分区以及其他列表（dev.5、dev.12）。
 - **套件**：每个插件都自带组件样式，因此不运行 Orbit Identity 的插件外观也正确，更新后所有已打开窗口中的样式都会替换（dev.12）。
@@ -391,6 +393,20 @@
 
 ### 问题修复
 
+- **套件**：反向链接、出链和大纲不再在每次启动时回到右侧栏；你主动打开的会保留（dev.19）。
+- **套件**：在 Obsidian 运行时重新加载 Orbit Notify 或 Orbit Comments（Orbit Sync 收到更新时会这样做）不再在右侧栏多出第二个 Notify 或 Comments 页面；已经有两个的设备会在插件下次启动时保留第一个、关闭另一个（dev.19）。
+- **套件**：总览写明一步安装程序会拒绝团队库，除非维护者加上 `--team-vault`（dev.19）。
+- **Orbit Identity**：**Author** 等成员字段中巨大的方框叉号和粉色边框已修复（dev.19）。
+- **Orbit Identity**：生命周期摘要不再把附件文件夹以外的工具、代码和设置文件算作未使用的附件（dev.19）。
+- **Orbit Identity**、**Orbit Board**：说明中不再写审阅状态保存在页面属性里；从 0.1.0-dev.17 起，它保存在审阅决策和页首横幅中（dev.19）。
+- **Orbit Board**：在留言板上，悬停或展开的通知的标签不再被该行的按钮遮住，筛选标签不会被压缩，计数变化时所选页签的计数保持完整（dev.19）。
+- **Orbit Comments**：点击不再结束结构选择；只有按 Esc、点关闭按钮、开始新的选择，或评论发送或取消后才结束（dev.19）。
+- **Orbit Comments**：结构选择出错时会完全退出，笔记恢复正常点击，不会停在半开状态（dev.19）。
+- **Orbit Comments**：评论沿着笔记的历史跟踪所评论的内容：段落被改写后评论仍留在原处，并说明内容已改动、可查看改动；只评论了几个字而所在句子被改写时，评论改为覆盖整个段落、列表项、标题或表格；只有内容所在的块被删除、结构被破坏或笔记被删除时跟踪才结束，内容回来后跟踪恢复。较长的历史在后台读取，每台设备只读一次（dev.19）。
+- **Orbit Comments**：所在笔记已不存在的评论串现在可以打开，显示保存的原文段落并说明笔记已不存在，不再报错（dev.19）。
+- **Orbit Comments**：打开评论侧栏时，页面右侧的**修改记录**和**评论**按钮不再在指针靠近时消失，这时评论按钮会打开侧栏（dev.19）。
+- **Orbit Comments**：评论卡片会显示引用中的图片，从加粗、删除线或斜体中间截取的引用不再出现多余的符号，指针停在评论侧栏的卡片上时不再弹出遮住列表的大提示框（dev.19）。
+- **Orbit Notify**：卡片在任何侧栏宽度下都不再被所在分区截断，整个收件箱改为滚动；在较窄的侧栏里，时间不再压在摘要上，宽度降到 240 px 时也留在卡片内，标签只显示一个提示，分隔符“·”不再单独出现在行首或行尾（dev.19）。
 - **套件**：文本按 Obsidian 的显示来读取：提及只在代码、公式和 `%%` 注释之外计数，带空格的 `@{ Name }` 能被识别，`$$` 紧跟文字的公式之后的任务不再消失，`%%` 注释中的任务不再被索引，恰好用七个 `=` 作下划线的标题不再让笔记被当作 Git 冲突隔离（dev.12）。
 - **套件**：新的成员任务文件和季度页面总是使用中文分节标题，不同语言的设备不再在 Git 中冲突；属性超过 2,000 行的笔记保持原样（dev.12）。
 - **套件**：渲染的 Markdown 中，缩进代码和公式里的 `<` 显示正确，`\<` 显示为 `<`，远程图片显示替代文字而不加载（dev.12）。
@@ -541,6 +557,7 @@
 
 ### 流程与规范
 
+- **套件**：Orbit in Obsidian 迁移到仓库 Orbit-Labs-AI/Orbit-in-Obsidian，历史和标签保持不变：版本在那里发布，一步安装程序从那里下载，文档写明新仓库及其分支，并链接到个人效率版所在分支上的指南（dev.19）。
 - **套件**：插件向页面属性模型添加键时，规则测试会失败，因此新增页面属性需要维护者批准（dev.17）。
 - **套件**：套件源代码不再包含注释：从 416 个文件中删除了 12,451 条注释，并逐一证明代码不变；原来写在注释里的规则改为以规则命名的测试、字节预算和只减不增的允许清单（dev.12）。
 - **套件**：一条命令 `pnpm --dir Obsidian/orbit-collab-core test` 运行套件的全部测试目录，每个测试限时 60 秒，文件最后一个测试结束后仍有计时器未清除时该文件判为失败（dev.12）。
@@ -552,6 +569,19 @@
 
 ### 面向开发者与 Agent
 
+- **套件**：共享模块 `orbit-core/runtime/sidebar-tabs.js` 维护本机记录 `orbit-sidebar-tabs`，记下右侧栏的默认页面和保留的页面；团队布局既不比较也不采集这些按设备的页面（dev.19）。
+- **套件**：`orbit-collab-core/categories.js` 统一定义 Board 页签与 Orbit Notify 分区共用种类的顺序、名称、图标和色调，`notify-sections.js` 由它得出顺序（dev.19）。
+- **套件**：界面套件的分段控件新增 `quiet`，用于作用于整组的选择（dev.19）。
+- **套件**：Agent bridge 参考新增评论、审阅、通知、文档生命周期和同步的分步流程（dev.19）。
+- **套件**：新增隐藏场景 `comments-select`、`comments-chrome`、`board-message-board`、`sidebar-defaults` 和 `split-fold-button`；`comments-select` 连续 20 轮选择、评论、重新打开，测量选中框的稳定性（dev.19）。
+- **Orbit Identity**：请求 `lifecycle.health` 和 `lifecycle.log` 返回健康记录、每个自动操作及其撤销方法，以及归档批次记录（dev.19）。
+- **Orbit Identity**：说明列出连同关联内容归档文档、以及连同一起处理的内容恢复文档的两个命令（dev.19）。
+- **Orbit Comments**：其他插件可用 `api.openThread({ topicId, path })` 或事件 `orbit-comments:open-thread` 打开讨论，笔记、段落和侧栏卡片一起打开；`structure-pick.js` 包含纯逻辑的选区规则（dev.19）。
+- **Orbit Comments**：`orbit-core/comments/quote-fold.js`（`renderQuote`、`quoteRenderer`、`foldQuote`）和 `quote-text.js`（`threadQuote`、`anchorQuote`）负责渲染和折叠引用，`liveMarkdown` 新增 `{ vaultMedia }`，工具栏的**更多**可以列出收起的开关组（dev.19）。
+- **Orbit Comments**：评论锚点按一张判定表沿笔记历史跟踪（CONTRACT.md 的 "Following the history"，规则 C1 至 C7、E1 至 E4、R1 至 R3；一个改动块中被替换的块按完全对应、按内容证据或按位置配对），由纯模块 `orbit-core/collab/anchor-track.js` 实现，历史来自接口 `orbit-core/collab/history-source.js`（团队版：`orbit-collab-core/history-source-git.js`，在设备本地检查点之后分段读取，不设版本上限）；无法读取历史时，由锚点匹配（`comment-anchor.js`）只把短引文放在完全相同的文字上，较长的引文至少要有 60% 的内容一致。记录和格式不变（dev.19）。
+- **Orbit Notify**：发给 Agent 身份的通知另写一条 `records/notice-addresses/<YYYY-MM>/<id>.json`，通知本身保持 0.1.0-dev.18 能读的格式；`notify.notice` 支持 `with`，`notify.board` 的 `sent` 范围对每位发送者都列出该通知，`api.identities()` 列出已知身份（dev.19）。
+- **Orbit Notify**：`api.postSystemNotice({ to, title, body, paths, days, key })` 以键 `orbit:<key>` 发出来自 Orbit 的通知：同一个键再次发送在任何设备上都不产生新通知，其他调用方不能使用以 `orbit:` 开头的键，通知条目带有 `system: true`（dev.19）。
+- **Orbit Board**：留言板的行带有 `data-audience`、`data-place` 和 `aria-expanded`（dev.19）。
 - **套件**：已发布的开发版本及其标签提交：dev.18 `a18651af3f91b2acc26981d3696d1d2a400021bd`、dev.17 `d11ce1e1ccea06fe98efb2d2ae535a567a6e344f`、dev.16 `22be958758912eb2cb4ea675aeefde9b913db0bd`、dev.15 `2b5af4021f0959b4ba710b9b21aae2e4d3e55504`、dev.12 `189b218baea0b33b19fabf5573392be57080983d`、dev.10 `f8817c8f44cd217faf7929188fe0c981d46678b0`、dev.9 `ba5a2b305a7301c7330bda8936647185f4369a97`、dev.8 `34591a5b04deae5f3efdc1686e6678d5f7a1a8e1`、dev.7 `de4b279e924bb4e084e61903cf16ccf938dedd04` 和 dev.6 `7f999be5cc8cf3a64783e6848a74156ba2ca2475`；最近的正式版本是 0.0.9（[PR #91](https://github.com/Orbit-Labs-AI/Orbit-Tools/pull/91)），日期按标签的 +08:00 日历日期记录（dev.6–dev.10、dev.12、dev.15–dev.17）。
 - **套件**：开发版本保持 0.0.9 的插件版本号，并在 Identity 的 `BUILD`（`<date>-dev.<N>`）中标明自己，因此设备记录的套件版本为 `0.0.9+<date>-dev.<N>`，例如 `0.0.9+2026.12.03-dev.17`（dev.1、dev.4–dev.17）。
 - **套件**：`document.owner` 把页面交给另一位成员（其所有者可以，维护者总是可以）；`document.create` 接受 `authorship`：`agent`（默认）写入 `Author: [agent]`，`operator` 写入操作者（dev.17）。

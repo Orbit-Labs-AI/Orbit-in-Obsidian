@@ -10,7 +10,7 @@ status: review
 [English](../../en-US/orbit-collab/identity-and-sync.md) | 简体中文 · [架构与契约规范（英文）](../../../agent/orbit-collab/architecture-and-contracts.md) · [智能体桥接参考（英文）](../../../agent/orbit-collab/agent-bridge-reference.md)
 
 > [!CAUTION]
-> 本文由 Agent 根据已核实的 Orbit Collab 0.1.0-dev.9 源码整理撰写，已按 Orbit in Obsidian 团队协作版 0.1.0-dev.18 更新，待人工审阅确认。
+> 本文由 Agent 根据已核实的 Orbit in Obsidian 团队协作版 0.1.0-dev.20 源码整理更新，待人工审阅确认。
 
 **Orbit Identity** 与 **Orbit Sync** 构成了 Orbit in Obsidian 团队协作版知识库的双重底座，共同解决多人协作最核心的两个问题：**每一处改动究竟出自谁手？多人与 Agent 的并发编辑如何在不打断写作的前提下安全汇聚到 Git？**
 

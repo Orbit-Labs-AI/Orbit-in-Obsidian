@@ -112,7 +112,7 @@ First release of Orbit Comments: margin comments that follow their text, and the
 - Errors from Comments actions appear in the sidebar; a popup appears only when no Comments sidebar is open.
 
 - Fix selection toolbar geometry reads during CodeMirror's measurement write phase and load deferred sidebar views before refreshing them. Real-host acceptance used an isolated synthetic vault.
-- Record incomplete deployment acceptance: the inline discussions and embedded composer have not been checked in a real host yet, and earlier real-host results apply to a previous snapshot. See the [verification record](../../docs/orbit-upgrade-verification.md); passing offline checks is not acceptance of the current UI.
+- Record incomplete deployment acceptance: the inline discussions and embedded composer have not been checked in a real host yet, and earlier real-host results apply to a previous snapshot. See the archived October 2026 verification notes (retired in 0.1.0-dev.20); passing offline checks is not acceptance of the current UI.
 
 - Render all document/task/decision saved comments and previews with live native Obsidian Markdown/LaTeX, with async-race and Component cleanup.
 - Reveal a selection action immediately for pointer and keyboard selection, without right-click or focus stealing; suggest `Mod+Shift+M`. Register host-external CM6 decorations and stack deterministic Identity-colored author/range underlines. Reading subranges/overlays require exact complete-section mapping or refuse safely; stale/excluded/detached ranges are never guessed.

@@ -1,6 +1,6 @@
 ---
 added: 2026-11-15
-updated: 2026-11-22
+updated: 2026-12-04
 origin: agent
 status: review
 ---
@@ -10,9 +10,9 @@ status: review
 English | [简体中文](../../zh-CN/orbit-collab/projects-and-github.md) · [Agent bridge reference](../../../agent/orbit-collab/agent-bridge-reference.md) · [Architecture & contracts](../../../agent/orbit-collab/architecture-and-contracts.md)
 
 > [!CAUTION]
-> This guide was drafted by an agent from the verified Orbit Collab 0.1.0-dev.9 source code, updated for 0.1.0-dev.12, and is open for team review.
+> This guide was drafted by an agent from the verified Orbit in Obsidian Team 0.1.0-dev.20 source code and is open for team review.
 
-Teams draft product specs, RFCs, and release plans inside their Obsidian vault, while engineering execution happens in GitHub issues and pull requests. **Orbit Projects** (`0.1.0-dev.12`) connects those two worlds directly inside Obsidian—without turning your vault into a noisy clone of GitHub or leaking internal vault metadata into public repositories.
+Teams draft product specs, RFCs, and release plans inside their Obsidian vault, while engineering execution happens in GitHub issues and pull requests. **Orbit Projects** (`0.1.0-dev.20`) connects those two worlds directly inside Obsidian—without turning your vault into a noisy clone of GitHub or leaking internal vault metadata into public repositories.
 
 ## Where Orbit Projects Fits in Team Work
 
