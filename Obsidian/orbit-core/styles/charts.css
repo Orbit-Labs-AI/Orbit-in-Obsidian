@@ -206,6 +206,39 @@ html body button.orbit-ui-icon-btn.orbit-ui-widget-remove {
   &[data-trend="bad"] { background: color-mix(in srgb, var(--orbit-ui-bad) 12%, transparent); color: var(--orbit-ui-bad-text); }
 }
 .orbit-ui-delta-mark { flex: none; }
+.orbit-ui-barlist { --orbit-ui-bar: var(--orbit-ui-data-accent); display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.orbit-ui-barlist-row {
+  --orbit-ui-bar-wash: color-mix(in srgb, var(--orbit-ui-bar) 18%, transparent);
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; column-gap: 10px; min-width: 0;
+  height: 24px; color: var(--text-normal); font: 400 12.5px / 1 var(--font-interface);
+}
+.theme-dark .orbit-ui-barlist-row { --orbit-ui-bar-wash: color-mix(in srgb, var(--orbit-ui-bar) 28%, transparent); }
+body button.orbit-ui-barlist-row {
+  width: 100%; height: 24px; padding: 0; margin: 0; border: 0; border-radius: 4px; background: transparent;
+  box-shadow: none; font: inherit; font-size: 12.5px; text-align: start; cursor: pointer;
+  &:hover { background: transparent; & .orbit-ui-barlist-bar { background: color-mix(in srgb, var(--orbit-ui-bar) 30%, transparent); } }
+  &:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }
+}
+.orbit-ui-barlist-track { position: relative; display: flex; align-items: center; gap: 6px; height: 100%; min-width: 0; padding-inline: 8px; }
+.orbit-ui-barlist-bar {
+  position: absolute; inset-block: 0; inset-inline-start: 0; border-radius: 0 4px 4px 0; background: var(--orbit-ui-bar-wash);
+  transition: background-color var(--orbit-ui-feedback) ease;
+}
+.orbit-ui-barlist-icon { position: relative; display: inline-flex; flex: none; color: var(--text-muted); }
+body .orbit-ui-barlist-icon svg { width: 14px; height: 14px; }
+.orbit-ui-barlist-label { position: relative; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orbit-ui-barlist-hint { color: var(--orbit-ui-caption); font-size: 12px; white-space: nowrap; }
+.orbit-ui-barlist-value {
+  grid-column: 3; min-width: 2.4em; color: var(--text-normal); font-weight: 500; font-variant-numeric: tabular-nums;
+  text-align: end; white-space: nowrap;
+}
+@container orbit-ui-widget (max-width: 300px) { .orbit-ui-barlist-hint { display: none; } }
+body button.orbit-ui-barlist-more {
+  align-self: flex-start; height: 24px; padding: 0 8px; margin: 2px 0 0; border: 0; border-radius: var(--orbit-ui-radius-s);
+  background: transparent; box-shadow: none; color: var(--text-muted); font: 500 12px / 1 var(--font-interface); cursor: pointer;
+  &:hover { background: var(--orbit-ui-hover); color: var(--text-normal); }
+  &:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }
+}
 .orbit-ui-segbar {
   display: flex; gap: 2px; min-width: 0; height: 8px;
   &:hover > .orbit-ui-segbar-part:not(:hover),
@@ -451,6 +484,12 @@ body button.orbit-ui-cloud-word {
   .theme-dark .orbit-ui-cloud-word.is-tier-1 { color: oklch(from var(--orbit-ui-cloud) max(l, .72) c h); }
 }
 body .orbit-ui-cloud-word:hover { background: var(--orbit-ui-hover); }
+@media (prefers-reduced-motion: reduce) {
+  .orbit-ui-widget-actions, .orbit-ui-widget-slot, .orbit-ui-barlist-bar, .orbit-ui-segbar-part, .orbit-ui-meter-fill,
+  body button.orbit-ui-legend-item, .orbit-ui-net-link, .orbit-ui-net-node, .orbit-ui-net-icon, .orbit-ui-cloud-word {
+    transition: none;
+  }
+}
 body :is(
   .orbit-ui-widget-grid, .orbit-ui-widget, .orbit-ui-widget-head, .orbit-ui-widget-icon,
   .orbit-ui-widget-caption, .orbit-ui-widget-actions, .orbit-ui-widget-body, .orbit-ui-widget-empty,
@@ -458,7 +497,8 @@ body :is(
   .orbit-ui-widget-grid.is-editing > .orbit-ui-widget .orbit-ui-widget-sizes,
   .orbit-ui-widget-grid.is-editing > .orbit-ui-widget > button.orbit-ui-widget-remove,
   .orbit-ui-stat, .orbit-ui-stat-label, .orbit-ui-stat-figure, .orbit-ui-stat-number,
-  .orbit-ui-stat-unit, .orbit-ui-stat-caption, .orbit-ui-delta, .orbit-ui-segbar,
+  .orbit-ui-stat-unit, .orbit-ui-stat-caption, .orbit-ui-delta, .orbit-ui-barlist,
+  .orbit-ui-barlist-row, .orbit-ui-barlist-track, .orbit-ui-barlist-icon, .orbit-ui-segbar,
   .orbit-ui-segbar-part, .orbit-ui-meter, .orbit-ui-meter-fill, .orbit-ui-legend,
   .orbit-ui-legend-item, .orbit-ui-legend-icon, .orbit-ui-chart-tip, .orbit-ui-chart-tip-row,
   .orbit-ui-th-cell, .orbit-ui-chart, .orbit-ui-chart-svg, .orbit-ui-chart-empty,

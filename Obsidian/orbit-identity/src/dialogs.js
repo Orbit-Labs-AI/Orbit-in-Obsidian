@@ -176,15 +176,7 @@ class MemberCardModal extends IdentityModal {
     if (this.memberRevision !== undefined && this.memberRevision !== rev) this.resolve = false;
     if (this.memberRevision !== rev) {
       this.memberRevision = rev;
-      this.aliasesEl.empty();
-      const aliases = [...new Set(member?.values.aliases || [])].filter(a => a !== member?.values.label);
-      this.aliasesEl.classList?.toggle("orbit-ui-modal-section", aliases.length > 0);
-      if (aliases.length) {
-        this.aliasesEl.createEl("h3", { cls: "orbit-ui-modal-section-title", text: t("Historical aliases") });
-        const chips = div(this.aliasesEl, "orbit-identity-chips");
-        for (const a of aliases) chip(chips, a, "gray");
-        this.help(this.aliasesEl, t("Old aliases keep pointing to you, so earlier @-mentions still work. They cannot be removed."));
-      }
+      this.renderAliases(member);
       this.conflictEl.empty();
       if (hasConflicts(member)) {
         const body = banner(this.conflictEl, "warning", t("Your member card has conflicting changes."));
@@ -218,6 +210,16 @@ class MemberCardModal extends IdentityModal {
     const conflicted = hasConflicts(member);
     const changed = !member || conflicted || member.values.label !== alias;
     this.saveButton.disabled = this.busy || Boolean(problem) || !changed || (conflicted && !this.resolve);
+  }
+  renderAliases(member) {
+    this.aliasesEl.empty();
+    const aliases = [...new Set(member?.values.aliases || [])].filter(a => a !== member?.values.label);
+    this.aliasesEl.classList?.toggle("orbit-ui-modal-section", aliases.length > 0);
+    if (!aliases.length) return;
+    this.aliasesEl.createEl("h3", { cls: "orbit-ui-modal-section-title", text: t("Historical aliases") });
+    const chips = div(this.aliasesEl, "orbit-identity-chips");
+    for (const a of aliases) chip(chips, a, "gray");
+    this.help(this.aliasesEl, t("Old aliases keep pointing to you, so earlier @-mentions still work. They cannot be removed."));
   }
   submit() {
     const actor = this.plugin.getActor();

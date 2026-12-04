@@ -146,7 +146,7 @@ function fileSnapshot(app, { plugin, name, version, account = "", device, maxByt
         try {
           const files = adapter();
           if (!files || typeof files.write !== "function") throw new Error("The vault adapter cannot write files.");
-          await atomicWriteFile(files, path, text);
+          await atomicWriteFile(files, path, text, { allowHiddenRoots: [configDir] });
         } catch (error) { stored.knownSig = undefined; throw error; }
       });
     },

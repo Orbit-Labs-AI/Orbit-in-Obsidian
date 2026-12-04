@@ -3135,15 +3135,7 @@ class MemberCardModal extends IdentityModal {
     if (this.memberRevision !== undefined && this.memberRevision !== rev) this.resolve = false;
     if (this.memberRevision !== rev) {
       this.memberRevision = rev;
-      this.aliasesEl.empty();
-      const aliases = [...new Set(member?.values.aliases || [])].filter(a => a !== member?.values.label);
-      this.aliasesEl.classList?.toggle("orbit-ui-modal-section", aliases.length > 0);
-      if (aliases.length) {
-        this.aliasesEl.createEl("h3", { cls: "orbit-ui-modal-section-title", text: t("Historical aliases") });
-        const chips = div(this.aliasesEl, "orbit-identity-chips");
-        for (const a of aliases) chip(chips, a, "gray");
-        this.help(this.aliasesEl, t("Old aliases keep pointing to you, so earlier @-mentions still work. They cannot be removed."));
-      }
+      this.renderAliases(member);
       this.conflictEl.empty();
       if (hasConflicts(member)) {
         const body = banner(this.conflictEl, "warning", t("Your member card has conflicting changes."));
@@ -3177,6 +3169,16 @@ class MemberCardModal extends IdentityModal {
     const conflicted = hasConflicts(member);
     const changed = !member || conflicted || member.values.label !== alias;
     this.saveButton.disabled = this.busy || Boolean(problem) || !changed || (conflicted && !this.resolve);
+  }
+  renderAliases(member) {
+    this.aliasesEl.empty();
+    const aliases = [...new Set(member?.values.aliases || [])].filter(a => a !== member?.values.label);
+    this.aliasesEl.classList?.toggle("orbit-ui-modal-section", aliases.length > 0);
+    if (!aliases.length) return;
+    this.aliasesEl.createEl("h3", { cls: "orbit-ui-modal-section-title", text: t("Historical aliases") });
+    const chips = div(this.aliasesEl, "orbit-identity-chips");
+    for (const a of aliases) chip(chips, a, "gray");
+    this.help(this.aliasesEl, t("Old aliases keep pointing to you, so earlier @-mentions still work. They cannot be removed."));
   }
   submit() {
     const actor = this.plugin.getActor();
@@ -11349,14 +11351,21 @@ async function ensureParentDirs(adapter, filePath) {
   }
 }
 
-function atomicWriteFile(adapter, filePath, content, { queueKey = "" } = {}) {
+function atomicWriteFile(adapter, filePath, content, { queueKey = "", allowHiddenRoots = [] } = {}) {
   if (!adapter) return Promise.reject(new Error("atomicWriteFile requires an adapter."));
   const key = queueKey || filePath, prev = WRITE_QUEUES.get(key);
   const next = (async () => {
     if (prev) await prev.catch(() => {});
+    const parts = String(filePath || "").split("/");
+    const matchedRoot = allowHiddenRoots.find(r => within(filePath, r));
+    const visibleParts = matchedRoot ? filePath.slice(matchedRoot.length).replace(/^\/+/, "").split("/").filter(Boolean) : parts;
+    if (!parts.length || parts.some(seg => !seg || seg === "." || seg === ".." || seg.includes("\\"))
+      || visibleParts.some(seg => seg.startsWith("."))) {
+      throw new Error("Source resolves outside the vault or into a protected path.");
+    }
     const base = typeof adapter.getBasePath === "function" ? adapter.getBasePath() : "";
     if (base) {
-      assertPhysicalPath(base, filePath);
+      assertPhysicalPath(base, filePath, { allowHiddenRoots });
       const fs = require("node:fs"), pathMod = require("node:path");
       if (fs.existsSync(base)) {
         const target = pathMod.join(base, ...filePath.split("/"));
@@ -27347,6 +27356,12 @@ class WorkspaceService {
   fileAt(p) { return this.vault.getAbstractFileByPath(p); }
   warn(ev, d) { this.plugin.logger?.warn?.(ev, d); }
   localFile(name) { return `${this.plugin.manifest?.dir || `${this.vault.configDir || ".obsidian"}/plugins/orbit-identity`}/${name}`; }
+  localHiddenRoots() {
+    const roots = [this.vault.configDir || ".obsidian"], dir = String(this.plugin.manifest?.dir || "");
+    const first = dir.split("/")[0];
+    if (first && first.startsWith(".") && !roots.includes(first)) roots.push(first);
+    return roots;
+  }
   localIndexPath(actor) { return this.localFile(`index/${actor}.json`); }
   armTimer(field, ms, fn) {
     clearTimeout(this[field]);
@@ -28287,7 +28302,9 @@ class WorkspaceService {
   }
   writeBaselineDisk(snapshot) {
     const p = this.localIndexPath(snapshot.observer);
-    return unifiedStore().atomicWriteFile(this.adapter, p, `${JSON.stringify(snapshot)}\n`, { queueKey: `baseline:${p}` });
+    return unifiedStore().atomicWriteFile(this.adapter, p, `${JSON.stringify(snapshot)}\n`, {
+      queueKey: `baseline:${p}`, allowHiddenRoots: this.localHiddenRoots(),
+    });
   }
   queueBaselineWrite(snapshot) {
     const prev = this.baselineFlush;
@@ -28525,7 +28542,9 @@ class WorkspaceService {
       }
       const text = `${JSON.stringify({ schema: 1, identity: this.sourceCacheIdentity(layout), context, entries })}\n`;
       if (Buffer.byteLength(text, "utf8") > 16777216) { this.warn("workspace.source-cache-too-large", { notes: entries.length }); return; }
-      await unifiedStore().atomicWriteFile(this.adapter, p, text, { queueKey: `source-cache:${p}` });
+      await unifiedStore().atomicWriteFile(this.adapter, p, text, {
+        queueKey: `source-cache:${p}`, allowHiddenRoots: this.localHiddenRoots(),
+      });
     }).catch(e => { this.sourceCacheDirty = true; this.warn("workspace.source-cache-failed", { error: errName(e) }); });
     const settle = () => { if (this.sourceCacheWrite === run) this.sourceCacheWrite = null; };
     this.sourceCacheWrite = run;
@@ -29420,7 +29439,11 @@ class WorkspaceService {
   async markRolled(actor, now) {
     await this.rolledAt(actor);
     this.rollTimes[actor] = now;
-    try { await unifiedStore().atomicWriteFile(this.adapter, this.localFile("rollover.json"), `${JSON.stringify({ schema: 1, last: this.rollTimes })}\n`); } catch {}
+    try {
+      await unifiedStore().atomicWriteFile(this.adapter, this.localFile("rollover.json"), `${JSON.stringify({ schema: 1, last: this.rollTimes })}\n`, {
+        allowHiddenRoots: this.localHiddenRoots(),
+      });
+    } catch {}
   }
   async linkedBlocks(path) {
     const cache = this.app.metadataCache, resolved = cache?.resolvedLinks, adapter = this.adapter;
@@ -31185,7 +31208,7 @@ function fileSnapshot(app, { plugin, name, version, account = "", device, maxByt
         try {
           const files = adapter();
           if (!files || typeof files.write !== "function") throw new Error("The vault adapter cannot write files.");
-          await atomicWriteFile(files, path, text);
+          await atomicWriteFile(files, path, text, { allowHiddenRoots: [configDir] });
         } catch (error) { stored.knownSig = undefined; throw error; }
       });
     },
@@ -32561,7 +32584,6 @@ const propsRefusal = (path, refused) => new Error(
     path, reason: t(props.REFUSALS[refused] || props.REFUSALS.syntax),
   }),
 );
-const legacyAgentWrite = (p, fm) => legacyReview(fm) && /^Agent\//i.test(String(p || ""));
 let _docAst = null;
 const cmpTime = (a, b) => (_docAst ||= __orbitUse("orbit-core/markdown/doc-ast.js")).compareIsoTime(a, b);
 
@@ -32763,11 +32785,11 @@ class ReviewService {
     if (expected && info.state !== expected) throw new Error(t("This review changed. Review the page again before choosing."));
     if (!MOVES[info.state].includes(to)) throw new Error(t("This review step is not available now."));
     if (!info.next.includes(to)) throw new Error(t(VERDICTS.includes(to) ? "Only the page's reviewers can approve, request changes or reopen it." : "You cannot edit this page."));
-    const writeLegacy = legacyAgentWrite(file.path, parsed.frontmatter);
+    const writeLegacy = legacyReview(parsed.frontmatter);
     this.refusedProperties(file, raw, writeLegacy ? legacyPatch(to, info.round, info.decisionId || newId()) : null);
     const decisionId = await this.verdict(info, to, actor, { propose: Boolean(request) });
     const buildChange = fm => {
-      const cur = this.describe(file, fm), leg = legacyAgentWrite(file.path, fm);
+      const cur = this.describe(file, fm), leg = legacyReview(fm);
       if (cur && !MOVES[cur.state].includes(to) && cur.state !== to) throw new Error(t("This review changed. Review the page again before choosing."));
       return { banner: bannerLine(to, reviewersOf(fm), actor, decisionId, { legacy: leg }), patch: leg ? legacyPatch(to, (cur || info).round, decisionId) : null };
     };
@@ -32821,9 +32843,9 @@ class ReviewService {
       if (propose && !info.canRequest) throw new Error(t("Only the page's reviewers can approve, request changes or reopen it."));
       this.refusedProperties(file, raw);
       const decision = await this.decisionFor(info, { propose });
-      const callout = this.callouts.get(file.path), writeLegacy = legacyAgentWrite(file.path, parsed.frontmatter);
+      const callout = this.callouts.get(file.path), writeLegacy = legacyReview(parsed.frontmatter);
       if (!existingInfo || decision.id !== info.decisionId || (!writeLegacy && callout?.decisionId !== decision.id)) {
-        const nextText = await this.rewrite(file, fm => (legacyAgentWrite(file.path, fm)
+        const nextText = await this.rewrite(file, fm => (legacyReview(fm)
           ? { patch: { orbit_review_decision: decision.id } }
           : { banner: bannerLine(info.state, reviewersOf(fm), "", decision.id) }), raw);
         if (!this.disposed) this.app.workspace.trigger("orbit-reviews:changed", file.path);
@@ -37424,7 +37446,6 @@ module.exports = { dispatchRequest, assertTaskCreateAccess };
 "orbit-identity/src/operations.js": (module, exports) => {
 "use strict";
 
-const COMMENT_REV = "expectedHeads expectedSourceHash expectedTopicHeads expectedParentHeads agent resolve";
 const SPECS = {
   "identity.get": "",
   "reminders.list": "accept",
@@ -37486,21 +37507,6 @@ const SPECS = {
   "lifecycle.settle": "choices dryRun agent",
   "lifecycle.health": "refresh",
   "lifecycle.log": "since limit device",
-  "comment.query": "path member text",
-  "comment.capture": "path expectedHash from to mode",
-  "comment.add": "topicKind topicId text parentId anchor expectedSourceHash expectedTopicHeads expectedParentHeads agent",
-  "comment.edit": `id patch ${COMMENT_REV}`,
-  "comment.resolve": `id resolved ${COMMENT_REV}`,
-  "comment.reattach": `id anchor ${COMMENT_REV}`,
-  "comment.open": "id source anchor",
-  "comment.react": "id value expectedHeads expectedCommentHeads expectedTopicHeads expectedSourceHash resolve",
-  "comment.reactions": "id",
-  "comment.threads": "path state author writer since limit cursor document",
-  "comment.thread": "id",
-  "comment.select": "path selector",
-  "comment.post": "path selector text agent",
-  "comment.reply": "threadId parentId text agent expectedHeads",
-  "comment.state": "id resolved deleted agent expectedHeads",
 };
 
 const OPERATION_FIELDS = Object.freeze(
