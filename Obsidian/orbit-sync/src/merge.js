@@ -1,254 +1,248 @@
 "use strict";
 
-const MAX_D = 1500, CONTEXT = 64;
-const CODE = new Set(["js", "mjs", "cjs", "ts", "tsx", "jsx", "css", "scss", "less", "py", "sh", "bash", "zsh", "ps1", "bat", "cmd", "rb", "go", "rs",
-  "java", "kt", "swift", "c", "h", "cc", "cpp", "hpp", "cs", "php", "pl", "lua", "r", "sql", "yml", "yaml", "toml", "ini", "cfg", "conf", "html", "htm", "xml", "svg",
-  "vue", "svelte", "lock", "gitignore", "gitattributes", "editorconfig", "env", "base"]);
-const JSON_EXT = new Set(["json", "canvas"]);
-const LFS = /^version https:\/\/git-lfs\.github\.com\/spec\/v1\n/;
+const { diffKeys } = require("../../orbit-core/ui/diff");
+const { parseFenceOpen, isFenceClose } = require("../../orbit-core/markdown/fences");
 const properties = require("../../orbit-collab-core/properties");
-const LIST_KEYS = new Set(["tags", "tag", "aliases", "alias", "cssclasses", "cssclass", ...properties.SET_KEYS].map(key => key.toLowerCase()));
+const { isObj, lf } = require("./git");
+
+const MAX_D = 4000, CONTEXT = 64, MISSING = Symbol("missing");
+const CODE = new Set((
+  "js mjs cjs ts tsx jsx css scss less py sh bash zsh ps1 bat cmd rb go rs java kt swift c h cc cpp hpp cs php pl lua r sql "
+  + "yml yaml toml ini cfg conf html htm xml svg vue svelte lock gitignore gitattributes editorconfig env base"
+).split(" "));
+const JSON_EXT = new Set(["json", "canvas"]), LFS = /^version https:\/\/git-lfs\.github\.com\/spec\/v1\n/;
+const LIST_KEYS = new Set(["tags", "tag", "aliases", "alias", "cssclasses", "cssclass", ...properties.SET_KEYS].map(k => k.toLowerCase()));
 const DATE_KEY = /^(updated|modified|last_?modified|lastmod|date_?modified|date_?updated|updated_?at|modified_?at|mtime)$/i;
-const LATEST = new Set(properties.LATEST_KEYS.map(key => key.toLowerCase()));
-const latestKey = key => DATE_KEY.test(key) || LATEST.has(key.toLowerCase());
+const LATEST = new Set(properties.LATEST_KEYS.map(k => k.toLowerCase()));
+const latestKey = k => DATE_KEY.test(k) || LATEST.has(k.toLowerCase());
 const CJK = "\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}\\u3000-\\u303f\\uff00-\\uffef";
 const TOKEN = new RegExp(`\\n|[^\\S\\n]+|[${CJK}]|(?:(?![${CJK}])[\\p{L}\\p{N}\\p{M}_])+|[\\s\\S]`, "gu");
-
 const tokens = text => text.match(TOKEN) || [];
 const lines = text => text.match(/[^\n]*\n|[^\n]+$/g) || [];
 const join = parts => parts.join("");
-const same = (a, b) => a.length === b.length && a.every((value, index) => value === b[index]);
+const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
 const extension = path => {
-  const name = String(path).split("/").at(-1).toLowerCase();
-  if (name.endsWith(".excalidraw.md")) return "excalidraw.md";
-  const dot = name.lastIndexOf(".");
-  return dot > 0 ? name.slice(dot + 1) : dot === 0 ? name.slice(1) : "";
+  const n = String(path).split("/").at(-1).toLowerCase();
+  if (n.endsWith(".excalidraw.md")) return "excalidraw.md";
+  const d = n.lastIndexOf(".");
+  return d > 0 ? n.slice(d + 1) : d === 0 ? n.slice(1) : "";
 };
 
 function matches(a, b) {
   const pairs = [];
-  let start = 0;
-  while (start < a.length && start < b.length && a[start] === b[start]) { pairs.push([start, start]); start++; }
-  let endA = a.length, endB = b.length;
-  const tail = [];
-  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) { endA--; endB--; tail.push([endA, endB]); }
-  const middle = myers(a.slice(start, endA), b.slice(start, endB));
-  if (middle) for (const [x, y] of middle) pairs.push([x + start, y + start]);
-  return pairs.concat(tail.reverse());
-}
-function myers(a, b) {
-  const n = a.length, m = b.length, max = n + m;
-  if (!n || !m) return [];
-  const off = max + 1, v = new Int32Array(2 * max + 3), trace = [];
-  for (let d = 0; d <= max; d++) {
-    if (d > MAX_D) return null;
-    trace.push(v.slice(off - d, off + d + 1));
-    for (let k = -d; k <= d; k += 2) {
-      let x = k === -d || (k !== d && v[off + k - 1] < v[off + k + 1]) ? v[off + k + 1] : v[off + k - 1] + 1, y = x - k;
-      while (x < n && y < m && a[x] === b[y]) { x++; y++; }
-      v[off + k] = x;
-      if (x >= n && y >= m) return backtrack(trace, d, n, m);
-    }
+  let i = 0, j = 0;
+  for (const h of diffKeys(a, b, MAX_D)) {
+    while (i < h.a0 && j < h.b0) pairs.push([i++, j++]);
+    i = h.a1;
+    j = h.b1;
   }
-  return [];
-}
-function backtrack(trace, depth, n, m) {
-  const pairs = [];
-  let x = n, y = m;
-  for (let d = depth; d > 0; d--) {
-    const snapshot = trace[d], get = k => snapshot[k + d], k = x - y;
-    const prevK = k === -d || (k !== d && get(k - 1) < get(k + 1)) ? k + 1 : k - 1, prevX = get(prevK), prevY = prevX - prevK;
-    while (x > prevX && y > prevY) { pairs.push([x - 1, y - 1]); x--; y--; }
-    x = prevX; y = prevY;
-  }
-  while (x > 0 && y > 0) { pairs.push([x - 1, y - 1]); x--; y--; }
-  return pairs.reverse();
+  while (i < a.length && j < b.length) pairs.push([i++, j++]);
+  return pairs;
 }
 
 function chunks(base, ours, theirs) {
-  const mo = new Array(base.length), mt = new Array(base.length), result = [];
+  const mo = new Array(base.length), mt = new Array(base.length), res = [];
   for (const [i, j] of matches(base, ours)) mo[i] = j;
   for (const [i, k] of matches(base, theirs)) mt[i] = k;
-  let i = 0, j = 0, k = 0;
-  for (;;) {
+  for (let i = 0, j = 0, k = 0;;) {
     if (i < base.length && mo[i] === j && mt[i] === k) {
-      const last = result.at(-1);
-      if (last?.stable) last.items.push(base[i]); else result.push({ stable: true, items: [base[i]] });
-      i++; j++; k++; continue;
+      const last = res.at(-1);
+      if (last?.stable) last.items.push(base[i]);
+      else res.push({ stable: true, items: [base[i]] });
+      i++; j++; k++;
+      continue;
     }
     let next = i;
     while (next < base.length && (mo[next] === undefined || mt[next] === undefined)) next++;
     const endJ = next < base.length ? mo[next] : ours.length, endK = next < base.length ? mt[next] : theirs.length;
-    if (next > i || endJ > j || endK > k) result.push({ stable: false, base: base.slice(i, next), ours: ours.slice(j, endJ), theirs: theirs.slice(k, endK) });
+    if (next > i || endJ > j || endK > k) res.push({ stable: false, base: base.slice(i, next), ours: ours.slice(j, endJ), theirs: theirs.slice(k, endK) });
     if (next >= base.length) break;
     i = next; j = endJ; k = endK;
   }
-  return result;
+  return res;
 }
-function settle(chunk) {
-  if (same(chunk.ours, chunk.base) || same(chunk.ours, chunk.theirs)) return chunk.theirs;
-  if (same(chunk.theirs, chunk.base)) return chunk.ours;
-  return null;
-}
+
+const settle = c => (same(c.ours, c.base) || same(c.ours, c.theirs) ? c.theirs : same(c.theirs, c.base) ? c.ours : null);
 const STOP = /^[。！？；\n]$/, STOP_ASCII = /^[.!?;]$/;
+
 function anchored(items) {
   let solid = 0;
-  for (let index = 0; index < items.length; index++) {
-    const token = items[index];
-    if (STOP.test(token) || (STOP_ASCII.test(token) && index + 1 < items.length && /^\s/.test(items[index + 1]))) return true;
-    if (/\S/.test(token)) solid++;
+  for (let i = 0; i < items.length; i++) {
+    const t = items[i];
+    if (STOP.test(t) || (STOP_ASCII.test(t) && i + 1 < items.length && /^\s/.test(items[i + 1]))) return true;
+    if (/\S/.test(t)) solid++;
   }
   return solid >= 2;
 }
+
 function mergeTokens(base, ours, theirs) {
   let text = "", clean = true, last = "", between = [];
-  for (const chunk of chunks(tokens(base), tokens(ours), tokens(theirs))) {
-    if (chunk.stable) { text += join(chunk.items); between.push(...chunk.items); continue; }
-    const settled = settle(chunk);
-    if (!settled) { clean = false; text += join(chunk.ours); last = ""; between = []; continue; }
-    const side = same(chunk.ours, chunk.theirs) ? "" : same(chunk.theirs, chunk.base) ? "ours" : "theirs";
+  for (const c of chunks(tokens(base), tokens(ours), tokens(theirs))) {
+    if (c.stable) { text += join(c.items); between.push(...c.items); continue; }
+    const s = settle(c);
+    if (!s) { clean = false; text += join(c.ours); last = ""; between = []; continue; }
+    const side = same(c.ours, c.theirs) ? "" : same(c.theirs, c.base) ? "ours" : "theirs";
     if (side && last && side !== last && !anchored(between)) return { text: ours, clean: false };
     if (side) { last = side; between = []; }
-    text += join(settled);
+    text += join(s);
   }
   return { text, clean };
 }
-const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+
 function fenceAfter(open, text) {
-  for (const line of lines(text)) {
-    const marker = FENCE.exec(line)?.[1];
-    if (marker) open = !open ? marker[0] : marker[0] === open ? "" : open;
+  for (const raw of lines(text)) {
+    const l = raw.replace(/\r?\n$/, "");
+    open = !open ? parseFenceOpen(l) : isFenceClose(l, open) ? null : open;
   }
   return open;
 }
-const hasFence = text => lines(text).some(line => FENCE.test(line));
+const hasFence = text => lines(text).some(raw => {
+  const l = raw.replace(/\r?\n$/, "");
+  return Boolean(parseFenceOpen(l)) || /^ {0,3}(?:`{3,}|~{3,})[ \t]*$/.test(l);
+});
+
 function mergeText(base, ours, theirs, { words = true } = {}) {
-  let text = "", fence = "";
+  let text = "", fence = null;
   const conflicts = [];
   const add = part => { text += part; if (words) fence = fenceAfter(fence, part); };
-  for (const chunk of chunks(lines(base), lines(ours), lines(theirs))) {
-    if (chunk.stable) { add(join(chunk.items)); continue; }
-    const settled = settle(chunk);
-    if (settled) { add(join(settled)); continue; }
-    const hunk = { base: join(chunk.base), ours: join(chunk.ours), theirs: join(chunk.theirs) };
+  for (const c of chunks(lines(base), lines(ours), lines(theirs))) {
+    if (c.stable) { add(join(c.items)); continue; }
+    const s = settle(c);
+    if (s) { add(join(s)); continue; }
+    const hunk = { base: join(c.base), ours: join(c.ours), theirs: join(c.theirs) };
     const prose = words && !fence && ![hunk.base, hunk.ours, hunk.theirs].some(hasFence);
-    if (prose && !chunk.base.length && hunk.ours.endsWith("\n") && hunk.theirs.endsWith("\n")) {
+    if (prose && !c.base.length && hunk.ours.endsWith("\n") && hunk.theirs.endsWith("\n")) {
       add(hunk.ours.startsWith(hunk.theirs) ? hunk.ours : hunk.theirs.startsWith(hunk.ours) ? hunk.theirs : hunk.ours + hunk.theirs);
       continue;
     }
-    if (prose) {
-      const merged = mergeTokens(hunk.base, hunk.ours, hunk.theirs);
-      if (merged.clean) { add(merged.text); continue; }
-      conflicts.push({ from: text.length, to: text.length + merged.text.length, ...hunk });
-      add(merged.text); continue;
-    }
-    conflicts.push({ from: text.length, to: text.length + hunk.ours.length, ...hunk });
-    add(hunk.ours);
+    const m = prose ? mergeTokens(hunk.base, hunk.ours, hunk.theirs) : null;
+    if (m?.clean) { add(m.text); continue; }
+    const kept = m ? m.text : hunk.ours;
+    conflicts.push({ from: text.length, to: text.length + kept.length, base: hunk.base, ours: kept, theirs: hunk.theirs });
+    add(kept);
   }
   return { text, conflicts };
 }
-function syntheticBase(ours, theirs) {
-  const a = lines(ours), b = lines(theirs);
-  return join(matches(a, b).map(([i]) => a[i]));
-}
 
-function splitFrontMatter(text) {
-  const match = /^---[ \t]*\n([\s\S]*?\n)?---[ \t]*(?:\n|$)/.exec(text);
-  return match ? { yaml: match[1] || "", body: text.slice(match[0].length) } : null;
-}
+const syntheticBase = (ours, theirs) => { const a = lines(ours); return join(matches(a, lines(theirs)).map(([i]) => a[i])); };
+const splitFrontMatter = text => { const m = /^---[ \t]*\n([\s\S]*?\n)?---[ \t]*(?:\n|$)/.exec(text); return m ? { yaml: m[1] || "", body: text.slice(m[0].length) } : null; };
 const KEY_LINE = /^(?:"([^"]+)"|'([^']+)'|([^\s#:'"\-[{][^:]*?|-[^\s:][^:]*?))[ \t]*:(?=[ \t\r\n]|$)/;
+const unquote = v => v.trim().replace(/^(["'])([\s\S]*)\1$/, "$2");
+const keyColon = b => { const first = lines(b)[0] || "", m = KEY_LINE.exec(first); return m ? m[0].length - 1 : first.indexOf(":"); };
+
 function yamlBlocks(yaml) {
   const blocks = [];
-  for (const line of lines(yaml)) {
-    const match = KEY_LINE.exec(line);
-    if (match) blocks.push({ key: (match[1] ?? match[2] ?? match[3]).trim(), text: line });
-    else if (blocks.length) blocks.at(-1).text += line;
-    else blocks.push({ key: "\u0000preamble", text: line });
+  for (const l of lines(yaml)) {
+    const m = KEY_LINE.exec(l);
+    if (m) blocks.push({ key: (m[1] ?? m[2] ?? m[3]).trim(), text: l });
+    else if (blocks.length) blocks.at(-1).text += l;
+    else blocks.push({ key: "\u0000preamble", text: l });
   }
   return blocks;
 }
+
 function plainYaml(yaml) {
   const seen = new Set();
-  for (const line of lines(yaml)) {
-    const match = KEY_LINE.exec(line);
-    if (match) { const key = (match[1] ?? match[2] ?? match[3]).trim(); if (seen.has(key)) return false; seen.add(key); continue; }
-    if (!line.trim() || /^[ \t]*#/.test(line)) continue;
-    if (!seen.size || !/^(?:[ \t]+\S|-(?:[ \t]|$))/.test(line.replace(/\r?\n$/, ""))) return false;
+  for (const l of lines(yaml)) {
+    const m = KEY_LINE.exec(l);
+    if (m) {
+      const k = (m[1] ?? m[2] ?? m[3]).trim();
+      if (seen.has(k)) return false;
+      seen.add(k);
+      continue;
+    }
+    if (!l.trim() || /^[ \t]*#/.test(l)) continue;
+    if (!seen.size || !/^(?:[ \t]+\S|-(?:[ \t]|$))/.test(l.replace(/\r?\n$/, ""))) return false;
   }
   return true;
 }
-const unquote = value => value.trim().replace(/^(["'])([\s\S]*)\1$/, "$2");
-function keyColon(block) {
-  const first = lines(block)[0] || "";
-  const match = KEY_LINE.exec(first);
-  return match ? match[0].length - 1 : first.indexOf(":");
-}
+
 function flowUnsafe(item) {
-  const trimmed = String(item).trim();
-  if ((trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2) ||
-      (trimmed.startsWith("'") && trimmed.endsWith("'") && trimmed.length >= 2)) return false;
-  return /[,[\]{}]|:(?:\s|$)|(?:^|\s)#/.test(trimmed) || !trimmed;
+  const s = String(item).trim();
+  if (s.length >= 2 && ((s[0] === '"' && s.at(-1) === '"') || (s[0] === "'" && s.at(-1) === "'"))) return false;
+  return /[,[\]{}]|:(?:\s|$)|(?:^|\s)#/.test(s) || !s;
 }
+
 function flowItems(inner) {
   const items = [];
-  let current = "", quote = "";
-  for (let index = 0; index < inner.length; index++) {
-    const char = inner[index];
-    if (quote) {
-      current += char;
-      if (quote === '"' && char === "\\") current += inner[++index] ?? "";
-      else if (char === quote) { if (quote === "'" && inner[index + 1] === "'") current += inner[++index]; else quote = ""; }
-    } else if ((char === '"' || char === "'") && !current.trim()) { quote = char; current += char; }
-    else if ("[]{}".includes(char)) return null;
-    else if (char === ",") { items.push(current.trim()); current = ""; }
-    else current += char;
+  let cur = "", q = "";
+  for (let i = 0; i < inner.length; i++) {
+    const ch = inner[i];
+    if (q) {
+      cur += ch;
+      if (q === '"' && ch === "\\") cur += inner[++i] ?? "";
+      else if (ch === q) { if (q === "'" && inner[i + 1] === "'") cur += inner[++i]; else q = ""; }
+    } else if ((ch === '"' || ch === "'") && !cur.trim()) { q = ch; cur += ch; }
+    else if ("[]{}".includes(ch)) return null;
+    else if (ch === ",") { items.push(cur.trim()); cur = ""; }
+    else cur += ch;
   }
-  if (quote) return null;
-  items.push(current.trim());
+  if (q) return null;
+  items.push(cur.trim());
   return items.filter(Boolean);
 }
+
 function listItems(block) {
-  const value = lines(block)[0].slice(keyColon(block) + 1).trim();
-  if (value.startsWith("[")) {
-    if (!value.endsWith("]")) return null;
-    const items = flowItems(value.slice(1, -1));
-    return items ? { flow: true, items } : null;
-  }
-  if (value && !value.startsWith("#")) return value.includes(",") ? null : { flow: false, items: [value], scalar: true };
+  const ls = lines(block), v = ls[0].slice(keyColon(block) + 1).trim();
+  if (v.startsWith("[")) { const items = v.endsWith("]") ? flowItems(v.slice(1, -1)) : null; return items ? { flow: true, items } : null; }
+  if (v && !v.startsWith("#")) return v.includes(",") ? null : { flow: false, items: [v], scalar: true };
   const items = [];
   let indent = "  ";
-  for (const line of lines(block).slice(1)) {
-    const match = /^([ \t]*)-[ \t]+(.*?)[ \t]*\n?$/.exec(line);
-    if (match) { indent = match[1]; items.push(match[2]); } else if (line.trim()) return null;
+  for (const l of ls.slice(1)) {
+    const m = /^([ \t]*)-[ \t]+(.*?)[ \t]*\n?$/.exec(l);
+    if (m) { indent = m[1]; items.push(m[2]); }
+    else if (l.trim()) return null;
   }
   return { flow: false, items, indent };
 }
-function mergeList(key, base, ours, theirs) {
+
+function mergeList(base, ours, theirs) {
   const b = base ? listItems(base) : { items: [] }, o = listItems(ours), th = listItems(theirs);
   if (!b || !o || !th) return null;
-  const known = item => unquote(item), inBase = new Set(b.items.map(known)), inTheirs = new Set(th.items.map(known));
-  const result = o.items.filter(item => !(inBase.has(known(item)) && !inTheirs.has(known(item))));
-  const present = new Set(result.map(known));
-  for (const item of th.items) if (!inBase.has(known(item)) && !present.has(known(item))) { result.push(item); present.add(known(item)); }
-  const head = ours.slice(0, keyColon(ours) + 1), newline = ours.endsWith("\n") ? "\n" : "";
-  if (!result.length) return `${head} []${newline}`;
+  const inBase = new Set(b.items.map(unquote)), inTheirs = new Set(th.items.map(unquote));
+  const res = o.items.filter(x => !(inBase.has(unquote(x)) && !inTheirs.has(unquote(x))));
+  const present = new Set(res.map(unquote));
+  for (const x of th.items) if (!inBase.has(unquote(x)) && !present.has(unquote(x))) { res.push(x); present.add(unquote(x)); }
+  const head = ours.slice(0, keyColon(ours) + 1), nl = ours.endsWith("\n") ? "\n" : "";
+  if (!res.length) return `${head} []${nl}`;
   const oNeutral = o.scalar || (o.flow && !o.items.length);
-  const useFlow = !result.some(flowUnsafe) && ((o.flow && o.items.length > 0) || (oNeutral && th.flow && th.items.length > 0));
-  if (useFlow) return `${head} [${result.join(", ")}]${newline}`;
-  const indent = o.indent ?? th.indent ?? "  ";
-  return `${head}\n${result.map(item => `${indent}- ${item}`).join("\n")}${newline}`;
+  if (!res.some(flowUnsafe) && ((o.flow && o.items.length > 0) || (oNeutral && th.flow && th.items.length > 0))) return `${head} [${res.join(", ")}]${nl}`;
+  return `${head}\n${res.map(x => `${o.indent ?? th.indent ?? "  "}- ${x}`).join("\n")}${nl}`;
 }
-function scalar(block) { return block.slice(keyColon(block) + 1).trim(); }
+
 function later(ours, theirs) {
-  const a = unquote(scalar(ours)), b = unquote(scalar(theirs)), x = Date.parse(a), y = Date.parse(b);
-  if (Number.isFinite(x) && Number.isFinite(y)) return y > x ? theirs : ours;
-  return b > a ? theirs : ours;
+  const a = unquote(ours.slice(keyColon(ours) + 1).trim()), b = unquote(theirs.slice(keyColon(theirs) + 1).trim());
+  const x = Date.parse(a), y = Date.parse(b);
+  return (Number.isFinite(x) && Number.isFinite(y) ? y > x : b > a) ? theirs : ours;
 }
-const firstKey = out => (out[0]?.key === "\u0000preamble" ? 1 : 0);
+
+function mergeOrdered(oursKeys, theirsKeys, pick, keyOf, fallbackIdx) {
+  const out = [], seen = new Set();
+  for (const k of oursKeys) {
+    if (seen.has(k)) continue;
+    seen.add(k);
+    const v = pick(k);
+    if (v !== MISSING) out.push(v);
+  }
+  let prev = null;
+  for (const k of theirsKeys) {
+    if (!seen.has(k)) {
+      seen.add(k);
+      const v = pick(k);
+      if (v !== MISSING) {
+        const at = prev === null ? -1 : out.findIndex(e => keyOf(e) === prev);
+        out.splice(at >= 0 ? at + 1 : fallbackIdx(out), 0, v);
+      }
+    }
+    if (out.some(e => keyOf(e) === k)) prev = k;
+  }
+  return out;
+}
+
 function mergeFrontMatter(base, ours, theirs) {
-  const map = blocks => new Map(blocks.map(block => [block.key, block.text]));
-  const b = map(yamlBlocks(base)), o = yamlBlocks(ours), om = map(o), th = yamlBlocks(theirs), tm = map(th);
-  const out = [], conflicts = [];
+  const toMap = bs => new Map(bs.map(b => [b.key, b.text]));
+  const b = toMap(yamlBlocks(base)), o = yamlBlocks(ours), om = toMap(o), th = yamlBlocks(theirs), tm = toMap(th);
+  const conflicts = [];
   const pick = key => {
     const bv = b.get(key), ov = om.get(key), tv = tm.get(key);
     if (ov === tv) return ov;
@@ -256,176 +250,171 @@ function mergeFrontMatter(base, ours, theirs) {
     if (ov === bv) return tv;
     if (tv === bv) return ov;
     if (bv !== undefined && (ov === undefined) !== (tv === undefined) && LIST_KEYS.has(key.toLowerCase())) {
-      const empty = `${(ov ?? tv).slice(0, keyColon(ov ?? tv))}: []\n`, merged = mergeList(key, bv, ov ?? empty, tv ?? empty);
-      if (merged !== null) return listItems(merged)?.items.length ? merged : undefined;
+      const empty = `${(ov ?? tv).slice(0, keyColon(ov ?? tv))}: []\n`;
+      const m = mergeList(bv, ov ?? empty, tv ?? empty);
+      if (m !== null) return listItems(m)?.items.length ? m : undefined;
     }
     if (ov === undefined) return tv;
     if (tv === undefined) return ov;
-    if (latestKey(key)) return later(ov, tv);
-    if (LIST_KEYS.has(key.toLowerCase())) { const merged = mergeList(key, bv, ov, tv); if (merged !== null) return merged; }
-    const trim = text => (text ?? "").replace(/\n$/, "");
+    if (LIST_KEYS.has(key.toLowerCase())) { const m = mergeList(bv, ov, tv); if (m !== null) return m; }
+    const trim = s => (s ?? "").replace(/\n$/, "");
     conflicts.push({ key, base: trim(bv), ours: trim(ov), theirs: trim(tv) });
     return ov;
   };
-  const seen = new Set();
-  for (const block of o) { if (seen.has(block.key)) continue; seen.add(block.key); const value = pick(block.key); if (value !== undefined) out.push({ key: block.key, text: value }); }
-  let previous = null;
-  for (const block of th) {
-    if (!seen.has(block.key)) {
-      seen.add(block.key);
-      const value = pick(block.key);
-      if (value !== undefined) { const at = previous === null ? -1 : out.findIndex(entry => entry.key === previous); out.splice(at >= 0 ? at + 1 : firstKey(out), 0, { key: block.key, text: value }); }
-    }
-    if (out.some(entry => entry.key === block.key)) previous = block.key;
-  }
+  const out = mergeOrdered(
+    o.map(x => x.key), th.map(x => x.key),
+    k => { const v = pick(k); return v === undefined ? MISSING : { key: k, text: v }; },
+    e => e.key, list => (list[0]?.key === "\u0000preamble" ? 1 : 0),
+  );
   let yaml = "";
-  for (const block of out) {
+  for (const blk of out) {
     if (yaml && !yaml.endsWith("\n")) yaml += "\n";
-    const conflict = conflicts.find(item => item.key === block.key);
-    if (conflict) { conflict.from = yaml.length; conflict.to = yaml.length + block.text.replace(/\n$/, "").length; }
-    yaml += block.text;
+    const c = conflicts.find(x => x.key === blk.key);
+    if (c) { c.from = yaml.length; c.to = yaml.length + blk.text.replace(/\n$/, "").length; }
+    yaml += blk.text;
   }
-  if (yaml && !yaml.endsWith("\n")) yaml += "\n";
-  return { yaml, conflicts };
+  return { yaml: yaml && !yaml.endsWith("\n") ? `${yaml}\n` : yaml, conflicts };
 }
 
-const isObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
-const equal = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
-const byId = list => Array.isArray(list) && list.every(item => isObject(item) && (typeof item.id === "string" || typeof item.id === "number"));
-const MISSING = Symbol("missing");
-function mergeValue(base, ours, theirs, pointer, conflicts) {
+function equal(a, b) {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  const arr = Array.isArray(a);
+  if (arr !== Array.isArray(b)) return false;
+  if (arr) return a.length === b.length && a.every((v, i) => equal(v, b[i]));
+  const ka = Object.keys(a), kb = Object.keys(b);
+  return ka.length === kb.length && ka.every(k => Object.hasOwn(b, k) && equal(a[k], b[k]));
+}
+
+function byId(list) {
+  if (!Array.isArray(list)) return false;
+  const seen = new Set();
+  for (const x of list) {
+    if (!isObj(x) || (typeof x.id !== "string" && typeof x.id !== "number")) return false;
+    const k = String(x.id);
+    if (seen.has(k)) return false;
+    seen.add(k);
+  }
+  return true;
+}
+
+function mergeValue(base, ours, theirs, ptr, conflicts) {
   if (equal(ours, theirs)) return ours;
   if (base !== MISSING && equal(base, ours)) return theirs;
   if (base !== MISSING && equal(base, theirs)) return ours;
   if (ours === MISSING) return theirs;
   if (theirs === MISSING) return ours;
-  if (isObject(ours) && isObject(theirs) && (base === MISSING || isObject(base))) {
-    const b = base === MISSING ? {} : base, result = {};
-    for (const key of [...Object.keys(ours), ...Object.keys(theirs).filter(key => !Object.hasOwn(ours, key))]) {
-      const value = mergeValue(Object.hasOwn(b, key) ? b[key] : MISSING, Object.hasOwn(ours, key) ? ours[key] : MISSING,
-        Object.hasOwn(theirs, key) ? theirs[key] : MISSING, [...pointer, key], conflicts);
-      if (value !== MISSING) result[key] = value;
+  if (isObj(ours) && isObj(theirs) && (base === MISSING || isObj(base))) {
+    const b = base === MISSING ? {} : base, res = {};
+    const val = (o, k) => (Object.hasOwn(o, k) ? o[k] : MISSING);
+    for (const k of new Set([...Object.keys(ours), ...Object.keys(theirs)])) {
+      const v = mergeValue(val(b, k), val(ours, k), val(theirs, k), [...ptr, k], conflicts);
+      if (v !== MISSING) res[k] = v;
     }
-    return result;
+    return res;
   }
   if (byId(ours) && byId(theirs) && (base === MISSING || byId(base))) {
-    const index = list => new Map(list.map(item => [String(item.id), item]));
-    const b = base === MISSING ? new Map() : index(base), o = index(ours), th = index(theirs), result = [];
-    const merged = id => mergeValue(b.has(id) ? b.get(id) : MISSING, o.has(id) ? o.get(id) : MISSING, th.has(id) ? th.get(id) : MISSING, [...pointer, { id }], conflicts);
-    for (const item of ours) { const value = merged(String(item.id)); if (value !== MISSING) result.push(value); }
-    let previous = null;
-    for (const item of theirs) {
-      const id = String(item.id);
-      if (!o.has(id)) {
-        const value = merged(id);
-        if (value !== MISSING) {
-          const at = previous === null ? -1 : result.findIndex(entry => String(entry.id) === previous);
-          if (at >= 0) result.splice(at + 1, 0, value); else result.push(value);
-        }
-      }
-      if (result.some(entry => String(entry.id) === id)) previous = id;
-    }
-    return result;
+    const idx = l => new Map(l.map(x => [String(x.id), x]));
+    const b = base === MISSING ? new Map() : idx(base), o = idx(ours), th = idx(theirs);
+    const get = (m, id) => (m.has(id) ? m.get(id) : MISSING);
+    return mergeOrdered(
+      ours.map(x => String(x.id)), theirs.map(x => String(x.id)),
+      id => mergeValue(get(b, id), get(o, id), get(th, id), [...ptr, { id }], conflicts),
+      e => String(e.id), list => list.length,
+    );
   }
-  conflicts.push({ pointer, base: base === MISSING ? undefined : base, ours, theirs });
+  conflicts.push({ pointer: ptr, base: base === MISSING ? undefined : base, ours, theirs });
   return ours;
 }
-function jsonIndent(text) {
-  const match = /\n([ \t]+)\S/.exec(text);
-  if (!match) return /\n/.test(text.trim()) ? 2 : 0;
-  return match[1].startsWith("\t") ? "\t" : match[1].length;
-}
-function canvasText(value) {
-  if (!isObject(value)) return null;
-  const entry = ([key, item]) => Array.isArray(item)
-    ? `\t${JSON.stringify(key)}:[${item.length ? `\n${item.map(element => `\t\t${JSON.stringify(element)}`).join(",\n")}\n\t` : ""}]`
-    : `\t${JSON.stringify(key)}:${JSON.stringify(item)}`;
-  return `{\n${Object.entries(value).map(entry).join(",\n")}\n}`;
-}
+
 function formatJson(value, like) {
-  const indent = jsonIndent(like);
-  const layout = /^\{\n\t"[^"\n]+":\[\n\t\t\{/m.test(like) || /^\{\n\t"[^"\n]+":\[\]/.test(like) ? canvasText(value) : null;
+  const m = /\n([ \t]+)\S/.exec(like), indent = !m ? (/\n/.test(like.trim()) ? 2 : 0) : m[1][0] === "\t" ? "\t" : m[1].length;
+  let layout = null;
+  if (isObj(value) && (/^\{\n\t"[^"\n]+":\[\n\t\t\{/m.test(like) || /^\{\n\t"[^"\n]+":\[\]/.test(like))) {
+    const row = ([k, v]) => (Array.isArray(v)
+      ? `\t${JSON.stringify(k)}:[${v.length ? `\n${v.map(e => `\t\t${JSON.stringify(e)}`).join(",\n")}\n\t` : ""}]`
+      : `\t${JSON.stringify(k)}:${JSON.stringify(v)}`);
+    layout = `{\n${Object.entries(value).map(row).join(",\n")}\n}`;
+  }
   return (layout ?? (indent ? JSON.stringify(value, null, indent) : JSON.stringify(value))) + (like.endsWith("\n") ? "\n" : "");
 }
-function unsafeNumbers(text) {
-  const bare = String(text ?? "").replace(/"(?:[^"\\]|\\.)*"/g, '""');
-  return (bare.match(/-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g) || []).some(token => String(Number(token)) !== token);
-}
+
+const unsafeNumbers = text => (String(text ?? "").replace(/"(?:[^"\\]|\\.)*"/g, '""').match(/-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g) || []).some(t => String(Number(t)) !== t);
+
 function mergeJson(base, ours, theirs) {
   if ([base, ours, theirs].some(unsafeNumbers)) return null;
   let b, o, th;
   try { b = base === null ? MISSING : JSON.parse(base); o = JSON.parse(ours); th = JSON.parse(theirs); } catch { return null; }
-  const conflicts = [], value = mergeValue(b, o, th, [], conflicts), text = formatJson(value, ours);
-  return { text, conflicts: conflicts.map(item => ({ pointer: item.pointer, base: item.base === undefined ? "" : JSON.stringify(item.base, null, 2),
-    ours: JSON.stringify(item.ours, null, 2), theirs: JSON.stringify(item.theirs, null, 2) })) };
+  const conflicts = [], val = mergeValue(b, o, th, [], conflicts);
+  return {
+    text: formatJson(val, ours),
+    conflicts: conflicts.map(x => ({
+      pointer: x.pointer, base: x.base === undefined ? "" : JSON.stringify(x.base, null, 2),
+      ours: JSON.stringify(x.ours, null, 2), theirs: JSON.stringify(x.theirs, null, 2),
+    })),
+  };
 }
 
-function decode(buffer) {
-  if (buffer === null) return null;
-  if (buffer.subarray(0, 8000).includes(0)) return undefined;
-  try { return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(buffer); } catch { return undefined; }
+function decode(buf) {
+  if (buf === null) return null;
+  if (buf.subarray(0, 8000).includes(0)) return undefined;
+  try { return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(buf); } catch { return undefined; }
 }
-const pad = value => String(value).padStart(2, "0");
+const pad = v => String(v).padStart(2, "0");
+
 function copyPath(path, login, now = new Date()) {
   const slash = path.lastIndexOf("/"), folder = path.slice(0, slash + 1), name = path.slice(slash + 1), ext = extension(path);
-  const cut = ext && name.toLowerCase().endsWith(`.${ext}`) ? name.slice(0, name.length - ext.length - 1) : name, stem = cut || name;
+  const stem = (ext && name.toLowerCase().endsWith(`.${ext}`) ? name.slice(0, name.length - ext.length - 1) : name) || name;
   const who = String(login || "unknown").replace(/[<>:"/\\|?*\u0000-\u001f]/g, "-");
   const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}${pad(now.getMinutes())}`;
   return `${folder}${stem} (conflict ${who} ${stamp})${ext && stem !== name ? `.${name.slice(stem.length + 1)}` : ""}`;
 }
+
 function locate(text, from, to) {
-  from = Math.min(from, text.length); to = Math.min(Math.max(from, to), text.length);
-  return { line: text.slice(0, from).split("\n").length - 1, from, to, quote: text.slice(from, to),
-    prefix: text.slice(Math.max(0, from - CONTEXT), from), suffix: text.slice(to, to + CONTEXT) };
+  from = Math.min(from, text.length);
+  to = Math.min(Math.max(from, to), text.length);
+  return {
+    line: text.slice(0, from).split("\n").length - 1, from, to, quote: text.slice(from, to),
+    prefix: text.slice(Math.max(0, from - CONTEXT), from), suffix: text.slice(to, to + CONTEXT),
+  };
 }
+const mkConflict = (kind, extra = {}) => ({ kind, line: 0, from: 0, to: 0, quote: "", prefix: "", suffix: "", base: "", ours: "", theirs: "", ...extra });
 
 function mergeFile({ path, base = null, ours = null, theirs = null, theirsLogin = "", now = new Date() }) {
   if (ours === null && theirs === null) return { content: null, conflicts: [], copies: [] };
   if (ours === null) return { content: base !== null && theirs.equals(base) ? null : theirs, conflicts: [], copies: [] };
   if (theirs === null) return { content: base !== null && ours.equals(base) ? null : ours, conflicts: [], copies: [] };
-  if (ours.equals(theirs)) return { content: ours, conflicts: [], copies: [] };
+  if (ours.equals(theirs) || (base !== null && base.equals(theirs))) return { content: ours, conflicts: [], copies: [] };
   if (base !== null && base.equals(ours)) return { content: theirs, conflicts: [], copies: [] };
-  if (base !== null && base.equals(theirs)) return { content: ours, conflicts: [], copies: [] };
   const ext = extension(path), b = decode(base), o = decode(ours), th = decode(theirs);
-  const binary = () => {
+  if (ext === "excalidraw.md" || o === undefined || th === undefined || b === undefined || [ours, theirs].some(buf => LFS.test(buf.subarray(0, 64).toString("latin1")))) {
     const copy = copyPath(path, theirsLogin, now);
-    return { content: ours, copies: [{ path: copy, content: theirs }],
-      conflicts: [{ kind: "binary", line: 0, from: 0, to: 0, quote: "", prefix: "", suffix: "", base: "", ours: "", theirs: "", copyPath: copy }] };
-  };
-  if (ext === "excalidraw.md" || o === undefined || th === undefined || b === undefined || [ours, theirs].some(buffer => LFS.test(buffer.subarray(0, 64).toString("latin1")))) return binary();
-  const crlf = /\r\n/.test(o), bom = o.startsWith("\uFEFF");
-  const clean = text => text === null ? null : text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
-  const finalNewline = clean(o).endsWith("\n") || clean(o) === "", withNewline = text => (text === null || text === "" || text.endsWith("\n") ? text : `${text}\n`);
-  const cb = withNewline(clean(b)), co = withNewline(clean(o)), ct = withNewline(clean(th));
-  const trim = text => (!finalNewline && text.endsWith("\n") ? text.slice(0, -1) : text);
-  const finish = (text, conflicts) => {
-    const output = (bom ? "\uFEFF" : "") + (crlf ? text.replace(/\n/g, "\r\n") : text);
-    return { content: Buffer.from(output, "utf8"), conflicts, copies: [] };
-  };
-  if (JSON_EXT.has(ext)) {
-    const merged = mergeJson(cb, co, ct);
-    if (merged) return finish(trim(merged.text), merged.conflicts.map(item => ({ kind: "json", line: 0, from: 0, to: 0, quote: item.ours, prefix: "", suffix: "", ...item })));
-    const lined = mergeText(cb ?? syntheticBase(co, ct), co, ct, { words: false }), text = trim(lined.text);
-    let valid = true;
-    try { JSON.parse(text); } catch { valid = false; }
-    if (valid) return finish(text, lined.conflicts.map(item => ({ kind: "json", pointer: null, ...locate(text, item.from, item.to), base: item.base, ours: item.ours, theirs: item.theirs })));
-    return finish(trim(co), [{ kind: "json", pointer: null, line: 0, from: 0, to: 0, quote: "", prefix: "", suffix: "", base: cb ?? "", ours: trim(co), theirs: trim(ct) }]);
+    return { content: ours, copies: [{ path: copy, content: theirs }], conflicts: [mkConflict("binary", { copyPath: copy })] };
   }
-  const words = !CODE.has(ext) && !JSON_EXT.has(ext);
-  const baseText = cb ?? syntheticBase(co, ct);
+  const crlf = /\r\n/.test(o), bom = o.startsWith("\uFEFF"), clean = s => (s === null ? null : lf(s));
+  const co0 = clean(o), finalNl = co0.endsWith("\n") || co0 === "", withNl = s => (s === null || s === "" || s.endsWith("\n") ? s : `${s}\n`);
+  const cb = withNl(clean(b)), co = withNl(co0), ct = withNl(clean(th)), trim = s => (!finalNl && s.endsWith("\n") ? s.slice(0, -1) : s);
+  const finish = (text, conflicts) => ({ content: Buffer.from((bom ? "\uFEFF" : "") + (crlf ? text.replace(/\n/g, "\r\n") : text), "utf8"), conflicts, copies: [] });
+  if (JSON_EXT.has(ext)) {
+    const m = mergeJson(cb, co, ct);
+    if (m) return finish(trim(m.text), m.conflicts.map(x => mkConflict("json", { quote: x.ours, ...x })));
+    const lined = mergeText(cb ?? syntheticBase(co, ct), co, ct, { words: false }), text = trim(lined.text);
+    try { JSON.parse(text); return finish(text, lined.conflicts.map(x => mkConflict("json", { pointer: null, ...locate(text, x.from, x.to), base: x.base, ours: x.ours, theirs: x.theirs }))); }
+    catch { return finish(trim(co), [mkConflict("json", { pointer: null, base: cb ?? "", ours: trim(co), theirs: trim(ct) })]); }
+  }
+  const words = !CODE.has(ext), baseText = cb ?? syntheticBase(co, ct);
   const fo = words && splitFrontMatter(co), ft = words && splitFrontMatter(ct);
   const fb = fo && ft ? splitFrontMatter(baseText) ?? { yaml: "", body: baseText } : null;
-  if (fb && [fb, fo, ft].every(part => plainYaml(part.yaml))) {
+  if (fb && [fb, fo, ft].every(p => plainYaml(p.yaml))) {
     const head = mergeFrontMatter(fb.yaml, fo.yaml, ft.yaml), body = mergeText(fb.body, fo.body, ft.body, { words });
-    const prefix = `---\n${head.yaml}---\n`, text = trim(prefix + body.text);
-    const conflicts = [
-      ...head.conflicts.map(item => ({ kind: "frontmatter", ...locate(text, 4 + item.from, 4 + item.to), base: item.base, ours: item.ours, theirs: item.theirs })),
-      ...body.conflicts.map(item => ({ kind: "text", ...locate(text, prefix.length + item.from, prefix.length + item.to), base: item.base, ours: item.ours, theirs: item.theirs })),
-    ];
-    return finish(text, conflicts);
+    const pre = `---\n${head.yaml}---\n`, text = trim(pre + body.text);
+    return finish(text, [
+      ...head.conflicts.map(x => mkConflict("frontmatter", { ...locate(text, 4 + x.from, 4 + x.to), base: x.base, ours: x.ours, theirs: x.theirs })),
+      ...body.conflicts.map(x => mkConflict("text", { ...locate(text, pre.length + x.from, pre.length + x.to), base: x.base, ours: x.ours, theirs: x.theirs })),
+    ]);
   }
-  const merged = mergeText(baseText, co, ct, { words }), text = trim(merged.text);
-  return finish(text, merged.conflicts.map(item => ({ kind: "text", ...locate(text, item.from, item.to), base: item.base, ours: item.ours, theirs: item.theirs })));
+  const m = mergeText(baseText, co, ct, { words }), text = trim(m.text);
+  return finish(text, m.conflicts.map(x => mkConflict("text", { ...locate(text, x.from, x.to), base: x.base, ours: x.ours, theirs: x.theirs })));
 }
 
 module.exports = { mergeFile, formatJson, mergeFrontMatter, copyPath, matches, tokens, extension };

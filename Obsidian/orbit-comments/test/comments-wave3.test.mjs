@@ -314,7 +314,7 @@ test("Note changes read Git through one pooled reader, at most two at a time, on
 });
 
 test("PERF-03: orbit-comments uses runtime/i18n only, normalizes locales and covers every key in its compiled bundle", async () => {
-  const fromSrc = ["margin", "editor-extension", "reading-selection", "structure-mode", "sidebar", "popover", "drafts", "send", "block-labels"].map(name => path.join(coreDir, `${name}.js`));
+  const fromSrc = ["margin", "editor-extension", "reading-selection", "structure-mode", "sidebar", "popover", "plugin-core", "comment-panel", "discussion"].map(name => path.join(coreDir, `${name}.js`));
   const srcFiles = [...fs.readdirSync(srcDir).filter(file => file.endsWith(".js")).map(file => path.join(srcDir, file)), ...fromSrc].sort();
   assert.ok(srcFiles.length >= 5);
 

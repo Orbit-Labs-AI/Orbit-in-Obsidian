@@ -1,9 +1,5 @@
 "use strict";
 
-const { canEdit } = require("../../orbit-collab-core/permissions");
-const { archivedPath, hiddenPath } = require("../../orbit-collab-core/markdown");
-const { excludedFolderPath } = require("../../orbit-core/storage/vault-paths");
-
 const HOST = "orbit-identity";
 const TEXTS = Object.freeze({
   "owner-only-edit": "Only the comment owner can edit it.",
@@ -40,7 +36,7 @@ const TEAM_ADAPTER = Object.freeze({
   host: HOST,
   after: Object.freeze(["identity:journal"]),
   service(app) { const api = app?.plugins?.plugins?.[HOST]?.api; return api?.version === 1 ? api : null; },
-  can(_action, record, actor) { return canEdit(record, actor) === true; },
+  can(_action, record, actor) { return require("../../orbit-collab-core/permissions").canEdit(record, actor) === true; },
   text(key) { return Object.hasOwn(TEXTS, key) ? TEXTS[key] : ""; },
   get catalogs() { return require("../../orbit-core/collab/thread-catalogs").THREAD_CATALOGS; },
   events: Object.freeze({
@@ -53,9 +49,9 @@ const TEAM_ADAPTER = Object.freeze({
   touches: touchesComments,
   carriesPayload,
   warming(app) { return typeof app?.plugins?.plugins?.[HOST]?.api?.warming === "function"; },
-  excluded: path => excludedFolderPath(path),
-  archived: (path, app) => archivedPath(path, app),
-  hidden: path => hiddenPath(path),
+  excluded: path => require("../../orbit-core/storage/vault-paths").excludedFolderPath(path),
+  archived: (path, app) => require("../../orbit-collab-core/markdown").archivedPath(path, app),
+  hidden: path => require("../../orbit-collab-core/markdown").hiddenPath(path),
 });
 
 module.exports = { TEAM_ADAPTER };

@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { loadMargin, railScene, topicOf, tick } from "./helpers-margin.mjs";
 
 const require = createRequire(import.meta.url);
-const buttons = require("../../orbit-core/comments/page-buttons.js");
+const buttons = require("../../orbit-core/comments/comment-panel.js");
 
 const WAIT_PAST_HOT_DELAY_MS = 260;
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -108,7 +108,7 @@ test("with the margin's auto-fold off, both buttons still show while the sidebar
 });
 
 const path = require("node:path");
-const quotes = require("../../orbit-core/comments/quote-text.js");
+const quotes = require("../../orbit-core/comments/comment-panel.js");
 const { quoteMarkdown } = require("../../orbit-core/collab/excerpt.js");
 const { host, cm, documentFixture, loadLocal, coreDir } = await import("./helpers-margin.mjs");
 
@@ -168,7 +168,7 @@ test("a composer's or popover's quote uses the open note only when its hash matc
 function foldScene() {
   const doc = documentFixture(), box = doc.createElement("div");
   doc.body.appendChild(box);
-  const { foldQuote } = loadLocal(path.join(coreDir, "quote-fold.js"), host, { overrides: cm });
+  const { foldQuote } = loadLocal(path.join(coreDir, "comment-panel.js"), host, { overrides: cm });
   return { doc, box, foldQuote };
 }
 

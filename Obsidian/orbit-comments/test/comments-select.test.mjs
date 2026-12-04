@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const pick = require("../../orbit-core/comments/structure-pick.js");
+const pick = require("../../orbit-core/comments/structure-mode.js");
 const { parseStructure, extentOf } = require("../../orbit-core/collab/structure.js");
 const { quoteMarkdown } = require("../../orbit-core/collab/excerpt.js");
 

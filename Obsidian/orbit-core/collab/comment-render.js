@@ -9,168 +9,119 @@ const SAFE_AUTOLINK = /^<(?:https?:\/\/|mailto:)[^\s<>]+>$/i;
 const MEDIA_TAGS = new Set(["IMG", "SOURCE", "PICTURE", "VIDEO", "AUDIO", "TRACK"]);
 const URL_ATTRIBUTES = new Set(["href", "xlink:href", "src", "action", "formaction", "poster", "data", "background", "srcset"]);
 const URL_SCHEME = /^[a-z][a-z0-9+.-]*:/i;
+const REMOTE_MD_IMG = /!\[((?:\\.|[^\]\\])*)\]\(([^)\n]+)\)/g;
 
-function escapeTagSegment(segment) {
+const urlOutsideVault = value => {
+  const url = String(value ?? "").replace(/[\u0000-\u001f\u007f\s]+/g, "");
+  return url.startsWith("//") || url.startsWith("\\\\") || (URL_SCHEME.test(url) && !/^mailto:/i.test(url));
+};
+
+function stripRemoteMdImages(segment) {
+  if (!segment.includes("![")) return segment;
+  return segment.replace(REMOTE_MD_IMG, (full, alt, dest) => {
+    const target = dest.trim().replace(/^<([^>]*)>.*$/, "$1").split(/\s+/)[0];
+    return urlOutsideVault(target) ? alt : full;
+  });
+}
+
+function escapeTagSegment(raw) {
+  const segment = stripRemoteMdImages(raw);
   if (!segment.includes("<")) return segment;
-  let out = "", pos = 0, noMoreCommentEnd = false, noMoreGt = false;
+  let out = "", pos = 0, noEnd = false, noGt = false;
   while (pos < segment.length) {
     const lt = segment.indexOf("<", pos);
-    if (lt === -1) { out += segment.slice(pos); break; }
+    if (lt === -1) return out + segment.slice(pos);
     out += segment.slice(pos, lt);
     if (segment.startsWith("<!--", lt)) {
-      const end = noMoreCommentEnd ? -1 : segment.indexOf("-->", lt + 4);
-      if (end !== -1) {
-        out += segment.slice(lt, end + 3).replace(/</g, "&lt;").replace(/>/g, "&gt;");
-        pos = end + 3;
-        continue;
-      }
-      noMoreCommentEnd = true;
-      out += "&lt;";
-      pos = lt + 1;
-      continue;
+      const end = noEnd ? -1 : segment.indexOf("-->", lt + 4);
+      if (end !== -1) { out += segment.slice(lt, end + 3).replace(/</g, "&lt;").replace(/>/g, "&gt;"); pos = end + 3; continue; }
+      noEnd = true; out += "&lt;"; pos = lt + 1; continue;
     }
-    const gt = noMoreGt ? -1 : segment.indexOf(">", lt + 1);
+    const gt = noGt ? -1 : segment.indexOf(">", lt + 1);
     if (gt !== -1) {
-      const candidate = segment.slice(lt, gt + 1);
-      if (candidate.indexOf("<", 1) === -1) {
-        if (SAFE_AUTOLINK.test(candidate)) { out += candidate; pos = gt + 1; continue; }
-        if (/^<\/?[a-zA-Z!]|^<[^\s<>]+:[^\s<>]*>$/.test(candidate)) {
-          out += `&lt;${candidate.slice(1, -1)}&gt;`;
-          pos = gt + 1;
-          continue;
-        }
+      const cand = segment.slice(lt, gt + 1);
+      if (cand.indexOf("<", 1) === -1) {
+        if (SAFE_AUTOLINK.test(cand)) { out += cand; pos = gt + 1; continue; }
+        if (/^<\/?[a-zA-Z!]|^<[^\s<>]+:[^\s<>]*>$/.test(cand)) { out += `&lt;${cand.slice(1, -1)}&gt;`; pos = gt + 1; continue; }
       }
-    } else {
-      noMoreGt = true;
-    }
-    out += "&lt;";
-    pos = lt + 1;
+    } else noGt = true;
+    out += "&lt;"; pos = lt + 1;
   }
   return out;
 }
 
 function escapeInlineHtml(markdown) {
-  const source = String(markdown ?? "");
-  if (!source.includes("<")) return source;
+  const src = String(markdown ?? "");
+  if (!src.includes("<") && !src.includes("![")) return src;
   const parts = [];
-  let i = 0, plainStart = 0;
-  const flushPlain = end => {
-    if (end > plainStart) parts.push(escapeTagSegment(source.slice(plainStart, end)));
-  };
-  while (i < source.length) {
-    if ((i === 0 || source[i - 1] === "\n")) {
-      const fenceMatch = source.slice(i).match(/^[ \t]{0,3}(`{3,}|~{3,})/);
-      if (fenceMatch) {
-        const ch = fenceMatch[1][0], len = fenceMatch[1].length;
-        const firstNl = source.indexOf("\n", i);
-        if (ch !== "`" || !source.slice(i + fenceMatch[0].length, firstNl === -1 ? source.length : firstNl).includes("`")) {
-          flushPlain(i);
-          let pos = firstNl === -1 ? source.length : firstNl + 1;
-          while (pos < source.length) {
-            const nl = source.indexOf("\n", pos), lineEnd = nl === -1 ? source.length : nl;
-            const line = source.slice(pos, lineEnd);
-            const close = line.match(/^[ \t]{0,3}(`{3,}|~{3,})[ \t]*$/);
-            if (close && close[1][0] === ch && close[1].length >= len) {
-              pos = nl === -1 ? source.length : nl + 1;
-              break;
-            }
-            pos = nl === -1 ? source.length : nl + 1;
+  let i = 0, plain = 0;
+  const flush = end => { if (end > plain) parts.push(escapeTagSegment(src.slice(plain, end))); };
+  const keep = end => { flush(i); parts.push(src.slice(i, end)); i = plain = end; };
+  while (i < src.length) {
+    if (i === 0 || src[i - 1] === "\n") {
+      const m = /^[ \t]{0,3}(`{3,}|~{3,})/.exec(src.slice(i));
+      if (m) {
+        const ch = m[1][0], len = m[1].length, nl0 = src.indexOf("\n", i);
+        if (ch !== "`" || !src.slice(i + m[0].length, nl0 === -1 ? src.length : nl0).includes("`")) {
+          let pos = nl0 === -1 ? src.length : nl0 + 1;
+          while (pos < src.length) {
+            const nl = src.indexOf("\n", pos), close = /^[ \t]{0,3}(`{3,}|~{3,})[ \t]*$/.exec(src.slice(pos, nl === -1 ? src.length : nl));
+            pos = nl === -1 ? src.length : nl + 1;
+            if (close && close[1][0] === ch && close[1].length >= len) break;
           }
-          parts.push(source.slice(i, pos));
-          i = pos; plainStart = pos;
-          continue;
+          keep(pos); continue;
         }
       }
     }
-    if (source[i] === "\\" && i + 1 < source.length) { i += 2; continue; }
-    if (source[i] === "`") {
-      let n = 1; while (i + n < source.length && source[i + n] === "`") n++;
+    if (src[i] === "\\" && i + 1 < src.length) { i += 2; continue; }
+    if (src[i] === "`") {
+      let n = 1; while (src[i + n] === "`") n++;
       let close = -1;
-      for (let j = i + n; j <= source.length - n; j++) {
-        if (source[j] === "`") {
-          let m = 0; while (j + m < source.length && source[j + m] === "`") m++;
-          if (m === n) { close = j + m; break; }
-          j += m - 1;
-        }
+      for (let j = i + n; j <= src.length - n; j++) if (src[j] === "`") {
+        let m = 0; while (src[j + m] === "`") m++;
+        if (m === n) { close = j + m; break; }
+        j += m - 1;
       }
-      if (close !== -1) {
-        flushPlain(i);
-        parts.push(source.slice(i, close));
-        i = close; plainStart = close;
-        continue;
-      }
+      if (close !== -1) { keep(close); continue; }
       i += n; continue;
     }
-    if (source[i] === "$") {
-      if (source[i + 1] === "$") {
-        let close = -1;
-        for (let j = i + 2; j + 1 < source.length; j++) {
-          if (source[j] === "\\") { j++; continue; }
-          if (source[j] === "$" && source[j + 1] === "$") { close = j + 2; break; }
-        }
-        if (close !== -1) {
-          flushPlain(i);
-          parts.push(source.slice(i, close));
-          i = close; plainStart = close;
-          continue;
-        }
-      } else if (i + 1 < source.length && !/\s/.test(source[i + 1])) {
-        let close = -1;
-        for (let j = i + 1; j < source.length; j++) {
-          if (source[j] === "\n") break;
-          if (source[j] === "\\") { j++; continue; }
-          if (source[j] === "$" && !/\s/.test(source[j - 1])) { close = j + 1; break; }
-        }
-        if (close !== -1) {
-          flushPlain(i);
-          parts.push(source.slice(i, close));
-          i = close; plainStart = close;
-          continue;
-        }
+    if (src[i] === "$") {
+      let close = -1;
+      if (src[i + 1] === "$") {
+        for (let j = i + 2; j + 1 < src.length; j++) { if (src[j] === "\\") j++; else if (src[j] === "$" && src[j + 1] === "$") { close = j + 2; break; } }
+      } else if (i + 1 < src.length && !/\s/.test(src[i + 1])) {
+        for (let j = i + 1; j < src.length && src[j] !== "\n"; j++) { if (src[j] === "\\") j++; else if (src[j] === "$" && !/\s/.test(src[j - 1])) { close = j + 1; break; } }
       }
+      if (close !== -1 && !/<\/?[a-zA-Z!]/.test(src.slice(i, close))) { keep(close); continue; }
     }
     i++;
   }
-  flushPlain(source.length);
+  flush(src.length);
   return parts.join("");
 }
 
 function collectElements(root) {
-  const seen = new Set(), out = [];
-  const stack = Array.from(root.children || []).reverse();
+  const seen = new Set(), out = [], stack = Array.from(root.children || []).reverse();
   while (stack.length) {
     const el = stack.pop();
     if (!el || seen.has(el)) continue;
     seen.add(el); out.push(el);
-    const kids = el.children;
-    if (kids?.length) for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]);
+    for (let i = (el.children?.length || 0) - 1; i >= 0; i--) stack.push(el.children[i]);
   }
-  if (!out.length && typeof root.querySelectorAll === "function") {
-    for (const el of root.querySelectorAll("*")) if (el && !seen.has(el)) { seen.add(el); out.push(el); }
-  }
+  if (!out.length && typeof root.querySelectorAll === "function") for (const el of root.querySelectorAll("*")) if (el && !seen.has(el)) { seen.add(el); out.push(el); }
   return out;
 }
 
-function urlOutsideVault(value) {
-  const url = String(value ?? "").replace(/[\u0000-\u001f\u007f\s]+/g, "");
-  return url.startsWith("//") || url.startsWith("\\\\") || (URL_SCHEME.test(url) && !/^mailto:/i.test(url));
-}
-
-function srcsetUrls(value) {
-  return String(value ?? "").split(",").map(part => part.trim().split(/\s+/)[0]).filter(Boolean);
-}
-
 function attributeNames(node) {
-  const attributes = node.attributes;
-  if (attributes && typeof attributes.length === "number") return Array.from(attributes, attribute => attribute.name);
-  if (attributes && typeof attributes === "object") return Object.keys(attributes);
+  const attrs = node.attributes;
+  if (attrs && typeof attrs.length === "number") return Array.from(attrs, a => a.name);
+  if (attrs && typeof attrs === "object") return Object.keys(attrs);
   return [...URL_ATTRIBUTES].filter(name => node.getAttribute?.(name) != null);
 }
 
 function vaultMediaBase(app) {
   try {
-    const probe = String(app?.vault?.adapter?.getResourcePath?.("orbit-vault-probe") || "");
-    const at = probe.lastIndexOf("/orbit-vault-probe");
+    const probe = String(app?.vault?.adapter?.getResourcePath?.("orbit-vault-probe") || ""), at = probe.lastIndexOf("/orbit-vault-probe");
     return at > 0 && URL_SCHEME.test(probe) ? probe.slice(0, at + 1) : "";
   } catch { return ""; }
 }
@@ -178,27 +129,24 @@ function vaultMediaBase(app) {
 function sanitizeCommentDom(root, { keepMedia = null } = {}) {
   if (!root || (typeof root.querySelectorAll !== "function" && !root.children)) return sanitizeRenderedDom(root);
   const held = [];
-  if (typeof keepMedia === "function") {
-    for (const node of collectElements(root)) {
-      const src = MEDIA_TAGS.has(String(node?.tagName || "").toUpperCase()) ? String(node.getAttribute?.("src") ?? "") : "";
-      if (src && !node.hasAttribute?.("srcset") && keepMedia(src)) { held.push([node, src]); node.removeAttribute?.("src"); }
-    }
-  }
   for (const node of collectElements(root)) {
     if (!node?.parentNode) continue;
-    const tag = String(node.tagName || "").toUpperCase();
-    const media = MEDIA_TAGS.has(tag);
-    let mediaOutsideVault = false;
-    for (const attribute of attributeNames(node)) {
-      const name = String(attribute || "").toLowerCase();
-      if (!URL_ATTRIBUTES.has(name)) continue;
-      const value = String(node.getAttribute?.(attribute) ?? "");
-      const urls = name === "srcset" ? srcsetUrls(value) : [value];
-      const outside = media && urls.some(urlOutsideVault);
-      if (outside || urls.some(url => !safeUrl(url, name === "srcset" ? "src" : name, tag))) node.removeAttribute?.(attribute);
-      mediaOutsideVault ||= outside;
+    const tag = String(node.tagName || "").toUpperCase(), media = MEDIA_TAGS.has(tag);
+    if (media && typeof keepMedia === "function" && !node.hasAttribute?.("srcset")) {
+      const src = String(node.getAttribute?.("src") ?? "");
+      if (src && keepMedia(src)) { held.push([node, src]); node.removeAttribute?.("src"); }
     }
-    if (mediaOutsideVault) node.remove?.();
+    let outsideMedia = false;
+    for (const attr of attributeNames(node)) {
+      const name = String(attr || "").toLowerCase();
+      if (!URL_ATTRIBUTES.has(name)) continue;
+      const val = String(node.getAttribute?.(attr) ?? "");
+      const urls = name === "srcset" ? val.split(",").map(p => p.trim().split(/\s+/)[0]).filter(Boolean) : [val];
+      const out = media && urls.some(urlOutsideVault);
+      if (out || urls.some(u => !safeUrl(u, name === "srcset" ? "src" : name, tag))) node.removeAttribute?.(attr);
+      outsideMedia ||= out;
+    }
+    if (outsideMedia) node.remove?.();
   }
   const result = sanitizeRenderedDom(root);
   for (const [node, src] of held) if (node.parentNode) node.setAttribute?.("src", src);
@@ -207,56 +155,33 @@ function sanitizeCommentDom(root, { keepMedia = null } = {}) {
 
 function liveMarkdown(app, owner, target, sourcePath = "", { vaultMedia = false } = {}) {
   ensureKitStyles(target, "base");
-  let current = null;
-  let shown = null;
-  let alive = true;
-  const release = job => {
-    if (job) {
-      owner.removeChild(job.component);
-      job.target.replaceChildren();
-    }
-  };
-  const replaceShown = job => {
-    if (shown && shown !== job) release(shown);
-    shown = job;
-  };
+  let current = null, shown = null, alive = true;
+  const release = job => { if (job) { owner.removeChild(job.component); job.target.replaceChildren(); } };
+  const swap = job => { if (shown && shown !== job) release(shown); shown = job; };
   async function update(text) {
     if (!alive) return false;
     if (current && current !== shown) release(current);
     const job = { component: new Component(), target: target.ownerDocument.createElement("div") };
     job.target.className = "orbit-comment-render markdown-rendered";
-    current = job;
-    owner.addChild(job.component);
+    current = job; owner.addChild(job.component);
     try {
       const path = typeof sourcePath === "function" ? sourcePath() : sourcePath;
-      const safeSource = escapeInlineHtml(text || "");
-      await MarkdownRenderer.render(app, safeSource, job.target, path, job.component);
+      await MarkdownRenderer.render(app, escapeInlineHtml(text || ""), job.target, path, job.component);
       const base = vaultMedia ? vaultMediaBase(app) : "";
       sanitizeCommentDom(job.target, base ? { keepMedia: url => url.startsWith(base) && !/(?:^|\/)\.\.?(?:\/|$)|%2e/i.test(url.slice(base.length).split("?")[0]) } : undefined);
-      if (!alive || current !== job) {
-        release(job);
-        return false;
-      }
-      target.replaceChildren();
-      target.appendChild(job.target);
-      replaceShown(job);
+      if (!alive || current !== job) { release(job); return false; }
+      target.replaceChildren(); target.appendChild(job.target); swap(job);
       return true;
     } catch {
-      if (alive && current === job) {
-        target.textContent = t("Preview unavailable. Your text is kept.");
-        replaceShown(null);
-      }
-      release(job);
-      return false;
+      if (alive && current === job) { target.textContent = t("Preview unavailable. Your text is kept."); swap(null); }
+      release(job); return false;
     }
   }
   function dispose() {
     if (!alive) return;
     alive = false;
     if (current !== shown) release(current);
-    release(shown);
-    current = null;
-    shown = null;
+    release(shown); current = shown = null;
   }
   owner.register(dispose);
   return { update, dispose };

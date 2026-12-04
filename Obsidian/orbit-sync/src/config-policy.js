@@ -1,396 +1,291 @@
 "use strict";
 
-const nodePath = require("node:path");
-let nodeFs = null;
-try { nodeFs = require("node:fs"); } catch { nodeFs = null; }
-const { within: inFolder } = require("../../orbit-collab-core/vault-paths");
+const { AGENT_FOLDERS, TEAM_CONFIG, within: inFolder } = require("../../orbit-collab-core/vault-paths");
+const { trustedGit } = require("../../orbit-core/node/git-binary");
+const { isObj, UNSAFE } = require("./git");
 
-const SCHEMA = 1;
-const SHARED_ROOT = "tools/obsidian";
-const SYNC_FILE = `${SHARED_ROOT}/sync.json`;
-const SHARED_PLUGINS = `${SHARED_ROOT}/plugins`;
-const LAYOUT_FILE = `${SHARED_ROOT}/layout.json`;
-const PROTECTION_FILE = `${SHARED_ROOT}/protection.json`;
-const ACCESS_FILE = `${SHARED_ROOT}/access.json`;
-const samePath = (a, b) => typeof a === "string" && typeof b === "string" && a.length === b.length && inFolder(a, b);
+const SCHEMA = 1, SHARED_ROOT = `${AGENT_FOLDERS.tools[0].toLowerCase()}/${TEAM_CONFIG}`;
+const SYNC_FILE = `${SHARED_ROOT}/sync.json`, SHARED_PLUGINS = `${SHARED_ROOT}/plugins`;
+const MANAGED_FILES = Object.freeze({ sync: "sync.json", layout: "layout.json", protection: "protection.json", access: "access.json" });
 const DEFAULT_MAINTAINERS = Object.freeze([]);
 const CONFIG_FILES = Object.freeze(["app.json", "appearance.json", "community-plugins.json", "core-plugins.json", "types.json"]);
-const PLUGIN_BUILD = Object.freeze(["main.js", "manifest.json", "styles.css"]);
-const THEME_FILES = Object.freeze(["theme.css", "manifest.json"]);
+const PLUGIN_BUILD = Object.freeze(["main.js", "manifest.json", "styles.css"]), THEME_FILES = Object.freeze(["theme.css", "manifest.json"]);
 const POLICIES = Object.freeze(["shared", "keys", "local"]);
-const UNSAFE_SEGMENT = new Set(["__proto__", "prototype", "constructor"]);
-const BLOCKED_SYNC_KEYS = new Set(["gitpath", "commitmessagescript", "scriptfolderpath", "storescriptfilesasjavascript"]);
-const EXECUTABLE_KEY_RE = /^(?:gitpath|commitmessagescript|scriptfolderpath|storescriptfilesasjavascript|(?:shell|custom|hook|commit)?command|scriptpath|execpath|executablepath)$/i;
+const EXEC_KEY = /^(?:gitpath|commitmessagescript|scriptfolderpath|storescriptfilesasjavascript|(?:shell|custom|hook|commit)?command|scriptpath|execpath|executablepath)$/i;
 const PLUGIN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+const SECRET_KEY = /(?:api[-_]?key|token|secret|password|passphrase|credential|cookie|session)/i;
+const DEVICE_PATH = /^(?:\/(?:Users|home|private|var|tmp|opt|Volumes)\/|[A-Za-z]:[\\/]|\\\\|~\/)/;
+const GITIGNORE_BEGIN = "# BEGIN Orbit Sync: shared Obsidian files (written by Orbit Sync on maintainer devices; edit outside this block)";
+const GITIGNORE_END = "# END Orbit Sync";
 
-function isBlockedKey(path) {
-  if (typeof path !== "string" || !path) return false;
-  return path.split(".").some(part => {
-    const lower = part.toLowerCase();
-    return BLOCKED_SYNC_KEYS.has(lower) || EXECUTABLE_KEY_RE.test(lower);
-  });
-}
-
-function hasBlockedDefault(value, depth = 0) {
-  if (depth > 8 || !value || typeof value !== "object") return false;
-  if (Array.isArray(value)) return value.some(item => hasBlockedDefault(item, depth + 1));
-  return Object.entries(value).some(([key, item]) => isBlockedKey(key) || hasBlockedDefault(item, depth + 1));
-}
+const samePath = (a, b) => typeof a === "string" && typeof b === "string" && a.length === b.length && inFolder(a, b);
+const isGitattributes = p => typeof p === "string" && /(?:^|\/)\.gitattributes$/i.test(p);
+const isBlockedKey = p => typeof p === "string" && Boolean(p) && p.split(".").some(s => EXEC_KEY.test(s));
+const hasBlockedDefault = (v, d = 0) => d <= 8 && Boolean(v) && typeof v === "object"
+  && (Array.isArray(v) ? v.some(x => hasBlockedDefault(x, d + 1)) : Object.entries(v).some(([k, x]) => isBlockedKey(k) || hasBlockedDefault(x, d + 1)));
+const validPath = p => typeof p === "string" && p.length > 0 && p.length <= 200 && p.split(".").every(s => s && !UNSAFE.has(s));
+const clone = v => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
+const fail = detail => ({ error: "invalid", detail });
 
 function classify(path, configDir = ".obsidian") {
   if (typeof path !== "string" || !path) return null;
-  if (samePath(path, SYNC_FILE)) return { kind: "managed", file: "sync" };
-  if (samePath(path, LAYOUT_FILE)) return { kind: "managed", file: "layout" };
-  if (samePath(path, PROTECTION_FILE)) return { kind: "managed", file: "protection" };
-  if (samePath(path, ACCESS_FILE)) return { kind: "managed", file: "access" };
+  if (isGitattributes(path)) return { kind: "managed", file: "gitattributes" };
+  for (const [file, name] of Object.entries(MANAGED_FILES)) if (samePath(path, `${SHARED_ROOT}/${name}`)) return { kind: "managed", file };
   if (path.length > SHARED_PLUGINS.length + 1 && inFolder(path, SHARED_PLUGINS)) {
-    const name = path.slice(SHARED_PLUGINS.length + 1);
-    return /^[^/]+\.json$/.test(name) && PLUGIN_ID.test(name.slice(0, -5)) ? { kind: "managed", file: "plugin", id: name.slice(0, -5) } : null;
+    const n = path.slice(SHARED_PLUGINS.length + 1);
+    return /^[^/]+\.json$/.test(n) && PLUGIN_ID.test(n.slice(0, -5)) ? { kind: "managed", file: "plugin", id: n.slice(0, -5) } : null;
   }
   if (!path.startsWith(`${configDir}/`)) return null;
-  const parts = path.slice(configDir.length + 1).split("/");
-  if (parts.length === 1) return CONFIG_FILES.includes(parts[0]) ? { kind: "config", name: parts[0] } : null;
-  if (parts[0] === "plugins" && parts.length === 3 && PLUGIN_ID.test(parts[1]) && PLUGIN_BUILD.includes(parts[2])) return { kind: "build", id: parts[1], name: parts[2] };
-  if (parts[0] === "themes" && parts.length === 3 && !parts[1].startsWith(".") && THEME_FILES.includes(parts[2])) return { kind: "theme", name: parts[1] };
-  if (parts[0] === "snippets" && parts.length === 2 && !parts[1].startsWith(".") && parts[1].endsWith(".css")) return { kind: "snippet", name: parts[1].slice(0, -4) };
+  const [a, b, c, extra] = path.slice(configDir.length + 1).split("/");
+  if (b === undefined) return CONFIG_FILES.includes(a) ? { kind: "config", name: a } : null;
+  if (a === "plugins" && c !== undefined && extra === undefined && PLUGIN_ID.test(b) && PLUGIN_BUILD.includes(c)) return { kind: "build", id: b, name: c };
+  if (a === "themes" && c !== undefined && extra === undefined && !b.startsWith(".") && THEME_FILES.includes(c)) return { kind: "theme", name: b };
+  if (a === "snippets" && c === undefined && !b.startsWith(".") && b.endsWith(".css")) return { kind: "snippet", name: b.slice(0, -4) };
   return null;
+}
+
+function validStartup(s) {
+  if (!s || typeof s !== "object" || !["right", "left", "tab"].includes(s.place || "tab")) return false;
+  if (s.view !== undefined) return typeof s.view === "string" && /^[A-Za-z0-9._-]{1,100}$/.test(s.view) && (s.state === undefined || (s.state && typeof s.state === "object"));
+  return typeof s.file === "string" && s.file.length <= 500 && !s.file.startsWith("/") && !s.file.split("/").includes("..");
 }
 
 function parseSync(text) {
   let raw;
-  try { raw = JSON.parse(text); } catch (error) { return { error: "invalid", detail: error.message }; }
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { error: "invalid", detail: "not an object" };
-  if (raw.schema !== SCHEMA) return Number.isInteger(raw.schema) && raw.schema > SCHEMA ? { error: "newer", schema: raw.schema } : { error: "invalid", detail: "schema" };
+  try { raw = JSON.parse(text); } catch (e) { return fail(e.message); }
+  if (!isObj(raw)) return fail("not an object");
+  if (raw.schema !== SCHEMA) return Number.isInteger(raw.schema) && raw.schema > SCHEMA ? { error: "newer", schema: raw.schema } : fail("schema");
   const maintainers = raw.maintainers === undefined ? [...DEFAULT_MAINTAINERS]
-    : Array.isArray(raw.maintainers) && raw.maintainers.every(login => typeof login === "string" && /^[a-z0-9-]{1,39}$/i.test(login)) ? raw.maintainers.map(login => login.toLowerCase()) : null;
-  if (!maintainers) return { error: "invalid", detail: "maintainers" };
+    : Array.isArray(raw.maintainers) && raw.maintainers.every(l => typeof l === "string" && /^[a-z0-9-]{1,39}$/i.test(l))
+      ? raw.maintainers.map(l => l.toLowerCase()) : null;
+  if (!maintainers) return fail("maintainers");
   const plugins = {};
-  for (const [id, entry] of Object.entries(raw.plugins || {})) {
-    if (!PLUGIN_ID.test(id) || !entry || typeof entry !== "object") return { error: "invalid", detail: `plugins.${id}` };
-    const policy = entry.policy;
-    if (!POLICIES.includes(policy)) return { error: "invalid", detail: `plugins.${id}.policy` };
-    const keys = policy === "keys" ? entry.keys : undefined, local = entry.local || [];
-    if (policy === "keys" && (!Array.isArray(keys) || !keys.every(validPath) || keys.some(isBlockedKey))) return { error: "invalid", detail: `plugins.${id}.keys` };
-    if (!Array.isArray(local) || !local.every(validPath)) return { error: "invalid", detail: `plugins.${id}.local` };
-    const defaults = entry.defaults === undefined ? {} : entry.defaults;
-    if (!defaults || typeof defaults !== "object" || Array.isArray(defaults) || Object.keys(defaults).some(key => UNSAFE_SEGMENT.has(key)) || hasBlockedDefault(defaults)) return { error: "invalid", detail: `plugins.${id}.defaults` };
-    plugins[id] = Object.freeze({ policy, keys: keys ? [...keys] : undefined, local: [...local], defaults });
+  for (const [id, e] of Object.entries(raw.plugins || {})) {
+    if (!PLUGIN_ID.test(id) || !e || typeof e !== "object") return fail(`plugins.${id}`);
+    const pol = e.policy, keys = pol === "keys" ? e.keys : undefined, local = e.local || [], defaults = e.defaults === undefined ? {} : e.defaults;
+    if (!POLICIES.includes(pol)) return fail(`plugins.${id}.policy`);
+    if (pol === "keys" && (!Array.isArray(keys) || !keys.every(validPath) || keys.some(isBlockedKey))) return fail(`plugins.${id}.keys`);
+    if (!Array.isArray(local) || !local.every(validPath)) return fail(`plugins.${id}.local`);
+    if (!isObj(defaults) || Object.keys(defaults).some(k => UNSAFE.has(k)) || hasBlockedDefault(defaults)) return fail(`plugins.${id}.defaults`);
+    plugins[id] = Object.freeze({ policy: pol, keys: keys ? [...keys] : undefined, local: [...local], defaults });
   }
-  const startup = Array.isArray(raw.startup) ? raw.startup.filter(validStartup) : [];
-  return { schema: SCHEMA, maintainers, plugins, startup };
-}
-
-function validPath(path) {
-  return typeof path === "string" && path.length > 0 && path.length <= 200 && path.split(".").every(part => part && !UNSAFE_SEGMENT.has(part));
-}
-function validStartup(step) {
-  if (!step || typeof step !== "object") return false;
-  if (!["right", "left", "tab"].includes(step.place || "tab")) return false;
-  if (step.view !== undefined) return typeof step.view === "string" && /^[A-Za-z0-9._-]{1,100}$/.test(step.view) && (step.state === undefined || (step.state && typeof step.state === "object"));
-  return typeof step.file === "string" && step.file.length <= 500 && !step.file.startsWith("/") && !step.file.split("/").includes("..");
+  return { schema: SCHEMA, maintainers, plugins, startup: Array.isArray(raw.startup) ? raw.startup.filter(validStartup) : [] };
 }
 
 const policyOf = (sync, id) => sync?.plugins?.[id] || { policy: "local", local: [], defaults: {} };
-const split = path => path.split(".");
-const UNSAFE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
-const writable = path => { const parts = split(path); return parts.some(part => UNSAFE_KEYS.has(part)) ? null : parts; };
-function getPath(object, path) {
-  return split(path).reduce((value, part) => value && typeof value === "object" && Object.prototype.hasOwnProperty.call(value, part) ? value[part] : undefined, object);
+const getPath = (o, p) => p.split(".").reduce((v, k) => (v && typeof v === "object" && Object.hasOwn(v, k) ? v[k] : undefined), o);
+function mutatePath(o, p, create, apply) {
+  const parts = p.split(".");
+  if (parts.some(s => UNSAFE.has(s))) return;
+  const tgt = parts.slice(0, -1).reduce((n, k) => (create ? (isObj(n[k]) ? n[k] : (n[k] = {})) : (n && typeof n === "object" ? n[k] : undefined)), o);
+  if (tgt && typeof tgt === "object") apply(tgt, parts.at(-1));
 }
-function setPath(object, path, value) {
-  const parts = writable(path);
-  if (!parts) return;
-  const target = parts.slice(0, -1).reduce((node, part) => {
-    if (!node[part] || typeof node[part] !== "object" || Array.isArray(node[part])) node[part] = {};
-    return node[part];
-  }, object);
-  target[parts.at(-1)] = value;
-}
-function deletePath(object, path) {
-  const parts = writable(path);
-  if (!parts) return;
-  const target = parts.slice(0, -1).reduce((node, part) => node && typeof node === "object" ? node[part] : undefined, object);
-  if (target && typeof target === "object") delete target[parts.at(-1)];
-}
-const clone = value => value === undefined ? undefined : JSON.parse(JSON.stringify(value));
+const setPath = (o, p, v) => mutatePath(o, p, true, (t, k) => { t[k] = v; });
+const deletePath = (o, p) => mutatePath(o, p, false, (t, k) => { delete t[k]; });
 
-function stripBlocked(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
-  const out = {};
-  for (const [key, item] of Object.entries(value)) {
-    if (UNSAFE_SEGMENT.has(key) || isBlockedKey(key)) continue;
-    out[key] = stripBlocked(item);
-  }
-  return out;
+function stripBlocked(v) {
+  if (!isObj(v)) return v;
+  return Object.fromEntries(Object.entries(v).filter(([k]) => !UNSAFE.has(k) && !isBlockedKey(k)).map(([k, x]) => [k, stripBlocked(x)]));
 }
 
 function project(data, entry) {
   const out = {};
-  if (!data || typeof data !== "object" || Array.isArray(data) || entry.policy === "local") return out;
-  const roots = (entry.policy === "keys" ? entry.keys : Object.keys(data).filter(key => !UNSAFE_SEGMENT.has(key)))
-    .filter(path => !isBlockedKey(path));
-  for (const path of roots) {
-    const value = getPath(data, path);
-    if (value !== undefined) setPath(out, path, stripBlocked(clone(value)));
-  }
-  for (const path of entry.local) deletePath(out, path);
+  if (!isObj(data) || entry.policy === "local") return out;
+  const roots = (entry.policy === "keys" ? entry.keys : Object.keys(data).filter(k => !UNSAFE.has(k))).filter(p => !isBlockedKey(p));
+  for (const p of roots) { const v = getPath(data, p); if (v !== undefined) setPath(out, p, stripBlocked(clone(v))); }
+  for (const p of entry.local) deletePath(out, p);
   return out;
 }
 
 function merge(local, shared, entry) {
-  const base = local && typeof local === "object" && !Array.isArray(local) ? clone(local) : {};
-  if (entry.policy === "local") return applyDefaults(base, entry);
-  const values = project(shared, entry);
-  const roots = entry.policy === "keys" ? entry.keys.filter(path => getPath(values, path) !== undefined) : Object.keys(values);
-  for (const root of roots) {
-    const next = clone(getPath(values, root));
-    for (const path of entry.local.filter(path => path.startsWith(`${root}.`))) {
-      const inner = path.slice(root.length + 1), kept = getPath(local, path);
-      if (next && typeof next === "object" && !Array.isArray(next)) { if (kept === undefined) deletePath(next, inner); else setPath(next, inner, clone(kept)); }
+  const base = isObj(local) ? clone(local) : {};
+  if (entry.policy !== "local") {
+    const vals = project(shared, entry);
+    const roots = entry.policy === "keys" ? entry.keys.filter(p => getPath(vals, p) !== undefined) : Object.keys(vals);
+    for (const root of roots) {
+      const next = clone(getPath(vals, root));
+      for (const p of entry.local.filter(x => x.startsWith(`${root}.`))) {
+        const inner = p.slice(root.length + 1), kept = getPath(local, p);
+        if (isObj(next)) { if (kept === undefined) deletePath(next, inner); else setPath(next, inner, clone(kept)); }
+      }
+      setPath(base, root, next);
     }
-    setPath(base, root, next);
   }
-  return applyDefaults(base, entry);
-}
-function applyDefaults(base, entry) {
-  for (const [key, value] of Object.entries(entry.defaults || {})) {
-    if (!isBlockedKey(key) && !Object.prototype.hasOwnProperty.call(base, key)) base[key] = stripBlocked(clone(value));
-  }
+  for (const [k, v] of Object.entries(entry.defaults || {})) if (!isBlockedKey(k) && !Object.hasOwn(base, k)) base[k] = stripBlocked(clone(v));
   return base;
 }
 
 function threeWay(base, local, remote, preferLocal) {
   if (!preferLocal || !base) return clone(remote);
   const out = {};
-  for (const key of new Set([...Object.keys(remote), ...Object.keys(local)])) {
-    const value = same(local[key], base?.[key]) ? remote[key] : local[key];
-    if (value !== undefined) out[key] = clone(value);
+  for (const k of new Set([...Object.keys(remote), ...Object.keys(local)])) {
+    const v = same(local[k], base?.[k]) ? remote[k] : local[k];
+    if (v !== undefined) out[k] = clone(v);
   }
   return out;
 }
 
-function stable(value) {
-  if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
-  if (value && typeof value === "object") return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${stable(value[key])}`).join(",")}}`;
-  return JSON.stringify(value ?? null);
-}
+const stable = v => (
+  Array.isArray(v) ? `[${v.map(stable).join(",")}]`
+    : isObj(v) ? `{${Object.keys(v).sort().map(k => `${JSON.stringify(k)}:${stable(v[k])}`).join(",")}}` : JSON.stringify(v ?? null)
+);
 const same = (a, b) => stable(a) === stable(b);
-const formatJson = (value, newline = true) => `${JSON.stringify(value, null, 2)}${newline ? "\n" : ""}`;
+const formatJson = (v, nl = true) => `${JSON.stringify(v, null, 2)}${nl ? "\n" : ""}`;
+const secretVal = x => (
+  typeof x === "string" ? x !== "" && !/^\d+(?:\.\d+)?$/.test(x)
+    : x !== null && typeof x === "object" && JSON.stringify(x) !== "{}" && JSON.stringify(x) !== "[]"
+);
 
-const SECRET_KEY = /(?:api[-_]?key|token|secret|password|passphrase|credential|cookie|session)/i;
-const DEVICE_PATH = /^(?:\/(?:Users|home|private|var|tmp|opt|Volumes)\/|[A-Za-z]:[\\/]|\\\\|~\/)/;
-const secretValue = item => typeof item === "string" ? item !== "" && !/^\d+(?:\.\d+)?$/.test(item) : item !== null && typeof item === "object" ? JSON.stringify(item) !== "{}" && JSON.stringify(item) !== "[]" : false;
-function scrub(projection) {
+function scrub(proj) {
   const removed = [];
-  const walk = (value, prefix) => {
-    if (Array.isArray(value)) {
+  const walk = (v, pre) => {
+    if (Array.isArray(v)) {
       const out = [];
-      value.forEach((item, index) => { const path = `${prefix}[${index}]`; if (typeof item === "string" && DEVICE_PATH.test(item)) removed.push(path); else out.push(walk(item, path)); });
+      v.forEach((x, i) => {
+        const p = `${pre}[${i}]`;
+        if (typeof x === "string" && DEVICE_PATH.test(x)) removed.push(p);
+        else out.push(walk(x, p));
+      });
       return out;
     }
-    if (value && typeof value === "object") {
-      const out = {};
-      for (const [key, item] of Object.entries(value)) {
-        const path = prefix ? `${prefix}.${key}` : key;
-        if (isBlockedKey(key) || (SECRET_KEY.test(key) && secretValue(item)) || (typeof item === "string" && DEVICE_PATH.test(item))) { removed.push(path); continue; }
-        out[key] = walk(item, path);
-      }
-      return out;
+    if (!isObj(v)) return v;
+    const out = {};
+    for (const [k, x] of Object.entries(v)) {
+      const p = pre ? `${pre}.${k}` : k;
+      if (isBlockedKey(k) || (SECRET_KEY.test(k) && secretVal(x)) || (typeof x === "string" && DEVICE_PATH.test(x))) removed.push(p);
+      else out[k] = walk(x, p);
     }
-    return value;
+    return out;
   };
-  const value = walk(projection, "");
-  return { value: removed.length ? value : projection, removed };
+  const value = walk(proj, "");
+  return { value: removed.length ? value : proj, removed };
 }
 
 function filterPaths(entries, { configDir = ".obsidian", maintainer, enabled = null, untracked = null, self = "orbit-sync", holdRevert = null, hold = null } = {}) {
   const stage = [], revert = [], held = [];
-  for (const entry of entries || []) {
-    const path = typeof entry === "string" ? entry : entry?.path;
-    if (typeof path !== "string") continue;
-    if (hold?.has?.(path)) { held.push(path); continue; }
-    const status = typeof entry === "object" && entry ? String(entry.status ?? `${entry.x ?? ""}${entry.y ?? ""}`) : "";
-    const isUntracked = status === "??" || (typeof entry === "object" && entry?.untracked === true) || !!untracked?.has?.(path);
-    const kind = classify(path, configDir);
-    if (!kind) {
-      if (path.startsWith(`${configDir}/`)) held.push(path); else stage.push(path);
-      continue;
-    }
+  for (const e of entries || []) {
+    const p = typeof e === "string" ? e : e?.path;
+    if (typeof p !== "string") continue;
+    if (hold?.has?.(p)) { held.push(p); continue; }
+    const obj = typeof e === "object" && e, st = obj ? String(e.status ?? `${e.x ?? ""}${e.y ?? ""}`) : "";
+    const isUntracked = st === "??" || (obj && e.untracked === true) || Boolean(untracked?.has?.(p));
+    const kind = classify(p, configDir);
+    if (!kind) { (p.startsWith(`${configDir}/`) ? held : stage).push(p); continue; }
     if (maintainer) {
-      const deleted = typeof entry === "object" && entry && (entry.x === "D" || entry.y === "D" || /D/.test(String(entry.status || "")));
-      if (kind.kind === "build" && kind.id !== self && enabled && !enabled.has(kind.id) && !(deleted && !isUntracked)) held.push(path); else stage.push(path);
-    } else if (kind.kind === "config" && kind.name === "types.json") stage.push(path);
-    else if (isUntracked || holdRevert?.has?.(path)) held.push(path);
-    else revert.push(path);
+      const del = obj && (e.x === "D" || e.y === "D" || /D/.test(st));
+      (kind.kind === "build" && kind.id !== self && enabled && !enabled.has(kind.id) && !(del && !isUntracked) ? held : stage).push(p);
+    } else if (kind.kind === "config" && kind.name === "types.json") stage.push(p);
+    else if (holdRevert?.has?.(p) || (isUntracked && kind.file !== "gitattributes")) held.push(p);
+    else revert.push(p);
   }
   return { stage, revert, held };
 }
 
 function compareVersions(a, b) {
-  const pa = String(a || "0").split(/[.-]/).map(n => parseInt(n, 10) || 0), pb = String(b || "0").split(/[.-]/).map(n => parseInt(n, 10) || 0);
-  for (let i = 0; i < Math.max(pa.length, pb.length); i++) { const d = (pa[i] || 0) - (pb[i] || 0); if (d) return d > 0 ? 1 : -1; }
+  const pa = String(a || "0").split(/[.-]/).map(n => parseInt(n, 10) || 0);
+  const pb = String(b || "0").split(/[.-]/).map(n => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] || 0) - (pb[i] || 0);
+    if (d) return d > 0 ? 1 : -1;
+  }
   return 0;
 }
 
-const GITIGNORE_BEGIN = "# BEGIN Orbit Sync: shared Obsidian files (written by Orbit Sync on maintainer devices; edit outside this block)";
-const GITIGNORE_END = "# END Orbit Sync";
-const ignoreName = name => String(name).replace(/[\\*?[\]!#]/g, char => `\\${char}`).replace(/ +$/, match => "\\ ".repeat(match.length));
+const ignoreName = n => String(n).replace(/[\\*?[\]!#]/g, c => `\\${c}`).replace(/ +$/, m => "\\ ".repeat(m.length));
+const safeName = n => typeof n === "string" && n && !n.startsWith(".") && !/[/\n]/.test(n);
+
 function gitignoreBlock({ configDir = ".obsidian", plugins = [], theme = "", snippets = [] }) {
-  const dir = configDir, lines = [GITIGNORE_BEGIN, `${dir}/*`];
-  for (const name of [...CONFIG_FILES].sort()) lines.push(`!${dir}/${name}`);
+  const d = configDir, ls = [GITIGNORE_BEGIN, `${d}/*`, ...[...CONFIG_FILES].sort().map(n => `!${d}/${n}`)];
   const ids = [...new Set(plugins)].filter(id => typeof id === "string" && PLUGIN_ID.test(id)).sort();
-  if (ids.length) lines.push(`!${dir}/plugins/`, `${dir}/plugins/*`);
-  for (const id of ids) lines.push(`!${dir}/plugins/${id}/`, `${dir}/plugins/${id}/*`, ...PLUGIN_BUILD.map(file => `!${dir}/plugins/${id}/${file}`));
-  if (typeof theme === "string" && theme && !theme.startsWith(".") && !/[/\n]/.test(theme)) {
-    const name = ignoreName(theme);
-    lines.push(`!${dir}/themes/`, `${dir}/themes/*`, `${dir}/themes/*/*`, `!${dir}/themes/${name}/`, `${dir}/themes/${name}/*`, ...THEME_FILES.map(file => `!${dir}/themes/${name}/${file}`));
+  if (ids.length) ls.push(`!${d}/plugins/`, `${d}/plugins/*`);
+  for (const id of ids) ls.push(`!${d}/plugins/${id}/`, `${d}/plugins/${id}/*`, ...PLUGIN_BUILD.map(f => `!${d}/plugins/${id}/${f}`));
+  if (safeName(theme)) {
+    const n = ignoreName(theme);
+    ls.push(`!${d}/themes/`, `${d}/themes/*`, `${d}/themes/*/*`, `!${d}/themes/${n}/`, `${d}/themes/${n}/*`, ...THEME_FILES.map(f => `!${d}/themes/${n}/${f}`));
   }
-  const names = [...new Set(snippets)].filter(name => typeof name === "string" && name && !name.startsWith(".") && !/[/\n]/.test(name)).sort();
-  if (names.length) lines.push(`!${dir}/snippets/`, `${dir}/snippets/*`, ...names.map(name => `!${dir}/snippets/${ignoreName(name)}.css`));
-  lines.push(GITIGNORE_END);
-  return lines.join("\n");
+  const names = [...new Set(snippets)].filter(safeName).sort();
+  if (names.length) ls.push(`!${d}/snippets/`, `${d}/snippets/*`, ...names.map(n => `!${d}/snippets/${ignoreName(n)}.css`));
+  ls.push(GITIGNORE_END);
+  return ls.join("\n");
 }
+
 function splitGitignore(text, configDir = ".obsidian") {
-  const value = String(text || ""), start = value.indexOf(GITIGNORE_BEGIN);
-  if (start < 0) return { before: value, block: "", after: "" };
-  const endAt = value.indexOf(GITIGNORE_END, start);
-  const nextBegin = value.indexOf(GITIGNORE_BEGIN, start + GITIGNORE_BEGIN.length);
+  const v = String(text || ""), start = v.indexOf(GITIGNORE_BEGIN);
+  if (start < 0) return { before: v, block: "", after: "" };
+  const endAt = v.indexOf(GITIGNORE_END, start), nextBegin = v.indexOf(GITIGNORE_BEGIN, start + GITIGNORE_BEGIN.length);
   if (endAt >= 0 && (nextBegin < 0 || endAt < nextBegin)) {
     const end = endAt + GITIGNORE_END.length;
-    return { before: value.slice(0, start), block: value.slice(start, end), after: value.slice(end) };
+    return { before: v.slice(0, start), block: v.slice(start, end), after: v.slice(end) };
   }
-  let end = value.indexOf("\n", start);
-  end = end < 0 ? value.length : end;
+  let end = v.indexOf("\n", start);
+  end = end < 0 ? v.length : end;
   for (;;) {
-    const next = value.indexOf("\n", end + 1), line = value.slice(end + 1, next < 0 ? value.length : next);
-    if (end >= value.length || !(line.startsWith(`${configDir}/`) || line.startsWith(`!${configDir}/`))) break;
-    end = next < 0 ? value.length : next;
+    const next = v.indexOf("\n", end + 1), line = v.slice(end + 1, next < 0 ? v.length : next);
+    if (end >= v.length || !(line.startsWith(`${configDir}/`) || line.startsWith(`!${configDir}/`))) break;
+    end = next < 0 ? v.length : next;
   }
-  return { before: value.slice(0, start), block: value.slice(start, end), after: value.slice(end) };
+  return { before: v.slice(0, start), block: v.slice(start, end), after: v.slice(end) };
 }
+
 function withGitignoreBlock(text, block, configDir = ".obsidian") {
-  const parts = splitGitignore(text, configDir);
-  if (parts.block) {
-    let after = parts.after;
-    for (let more = splitGitignore(after, configDir); more.block; more = splitGitignore(after, configDir)) after = more.before.replace(/\n+$/, "\n") + more.after.replace(/^\n/, "");
-    return `${parts.before}${block}${after}`;
+  const p = splitGitignore(text, configDir);
+  if (p.block) {
+    let after = p.after;
+    for (let m = splitGitignore(after, configDir); m.block; m = splitGitignore(after, configDir)) {
+      after = m.before.replace(/\n+$/, "\n") + m.after.replace(/^\n/, "");
+    }
+    return `${p.before}${block}${after}`;
   }
-  const base = parts.before.replace(/\n*$/, "");
+  const base = p.before.replace(/\n*$/, "");
   return `${base}${base ? "\n\n" : ""}${block}\n`;
 }
 
 function resolveStartup(steps, values) {
-  const fill = text => text.replace(/\{(login|alias)\}/g, (match, key) => values[key] ?? "\u0000");
-  const deep = value => typeof value === "string" ? fill(value) : Array.isArray(value) ? value.map(deep)
-    : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, deep(item)])) : value;
-  return steps.map(step => deep(step)).filter(step => !JSON.stringify(step).includes("\\u0000"));
+  const deep = v => (
+    typeof v === "string" ? v.replace(/\{(login|alias)\}/g, (_, k) => values[k] ?? "\u0000")
+      : Array.isArray(v) ? v.map(deep)
+        : isObj(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, deep(x)])) : v
+  );
+  return steps.map(deep).filter(s => !JSON.stringify(s).includes("\\u0000"));
 }
 
-const snippetList = value => Array.isArray(value?.enabledCssSnippets) ? value.enabledCssSnippets.filter(name => typeof name === "string") : [];
-const plainObject = value => !!value && typeof value === "object" && !Array.isArray(value);
-function appearanceOverrides(mine, team) {
-  if (!plainObject(mine) || !plainObject(team)) return null;
-  const on = snippetList(mine), teamOn = snippetList(team);
-  const added = on.filter(name => !teamOn.includes(name)), removed = teamOn.filter(name => !on.includes(name)), set = {}, unset = [];
-  for (const key of new Set([...Object.keys(mine), ...Object.keys(team)])) {
-    if (key === "enabledCssSnippets" || UNSAFE_SEGMENT.has(key)) continue;
-    if (Object.prototype.hasOwnProperty.call(mine, key)) { if (!same(mine[key], team[key])) set[key] = clone(mine[key]); }
-    else unset.push(key);
-  }
-  return normalizeAppearance({ added, removed, set, unset });
-}
-function normalizeAppearance(value) {
-  if (!plainObject(value)) return null;
-  const names = list => Array.isArray(list) ? [...new Set(list.filter(name => typeof name === "string" && name))] : [];
-  const set = plainObject(value.set) ? Object.fromEntries(Object.entries(value.set).filter(([key]) => !UNSAFE_SEGMENT.has(key) && key !== "enabledCssSnippets").map(([key, item]) => [key, clone(item)])) : {};
-  const out = { added: names(value.added), removed: names(value.removed), set, unset: names(value.unset).filter(key => !UNSAFE_SEGMENT.has(key) && key !== "enabledCssSnippets" && !(key in set)) };
+const snippetsOf = v => (Array.isArray(v?.enabledCssSnippets) ? v.enabledCssSnippets.filter(n => typeof n === "string") : []);
+const appKey = k => !UNSAFE.has(k) && k !== "enabledCssSnippets";
+
+function normalizeAppearance(v) {
+  if (!isObj(v)) return null;
+  const names = l => (Array.isArray(l) ? [...new Set(l.filter(n => typeof n === "string" && n))] : []);
+  const set = isObj(v.set) ? Object.fromEntries(Object.entries(v.set).filter(([k]) => appKey(k)).map(([k, x]) => [k, clone(x)])) : {};
+  const out = { added: names(v.added), removed: names(v.removed), set, unset: names(v.unset).filter(k => appKey(k) && !(k in set)) };
   return out.added.length || out.removed.length || Object.keys(out.set).length || out.unset.length ? out : null;
 }
+
+function appearanceOverrides(mine, team) {
+  if (!isObj(mine) || !isObj(team)) return null;
+  const on = snippetsOf(mine), teamOn = snippetsOf(team), set = {}, unset = [];
+  for (const k of new Set([...Object.keys(mine), ...Object.keys(team)])) {
+    if (!appKey(k)) continue;
+    if (Object.hasOwn(mine, k)) { if (!same(mine[k], team[k])) set[k] = clone(mine[k]); }
+    else unset.push(k);
+  }
+  return normalizeAppearance({ added: on.filter(n => !teamOn.includes(n)), removed: teamOn.filter(n => !on.includes(n)), set, unset });
+}
+
 function applyAppearance(team, overrides) {
-  const out = plainObject(team) ? clone(team) : {}, value = normalizeAppearance(overrides);
-  if (!value) return out;
-  for (const key of value.unset) delete out[key];
-  for (const [key, item] of Object.entries(value.set)) out[key] = clone(item);
-  if (value.added.length || value.removed.length) {
-    const teamOn = snippetList(team);
-    out.enabledCssSnippets = [...teamOn.filter(name => !value.removed.includes(name)), ...value.added.filter(name => !teamOn.includes(name))];
+  const out = isObj(team) ? clone(team) : {}, v = normalizeAppearance(overrides);
+  if (!v) return out;
+  for (const k of v.unset) delete out[k];
+  for (const [k, x] of Object.entries(v.set)) out[k] = clone(x);
+  if (v.added.length || v.removed.length) {
+    const teamOn = snippetsOf(team);
+    out.enabledCssSnippets = [...teamOn.filter(n => !v.removed.includes(n)), ...v.added.filter(n => !teamOn.includes(n))];
   }
   return out;
 }
 
-const STANDARD_GIT_POSIX = Object.freeze([
-  "/usr/bin/git",
-  "/usr/local/bin/git",
-  "/opt/homebrew/bin/git",
-  "/opt/local/bin/git",
-  "/bin/git",
-  "/usr/libexec/git-core/git",
-  "/Library/Developer/CommandLineTools/usr/bin/git",
-  "/Applications/Xcode.app/Contents/Developer/usr/bin/git",
-  "/home/linuxbrew/.linuxbrew/bin/git",
-]);
-const STANDARD_GIT_REAL_PREFIXES = Object.freeze([
-  "/usr/bin/",
-  "/usr/local/",
-  "/usr/libexec/",
-  "/opt/homebrew/",
-  "/opt/local/",
-  "/bin/",
-  "/Library/Developer/CommandLineTools/",
-  "/Applications/Xcode.app/",
-  "/home/linuxbrew/.linuxbrew/",
-]);
-
-function insideFolder(folder, target) {
-  const rel = nodePath.relative(nodePath.resolve(folder).toLowerCase(), nodePath.resolve(target).toLowerCase());
-  return !rel || (rel !== ".." && !rel.startsWith(`..${nodePath.sep}`) && !nodePath.isAbsolute(rel));
-}
-
-function isStandardSystemGit(candidate, platform = process.platform) {
-  if (platform === "win32" || /^[A-Za-z]:[\\/]/.test(candidate)) {
-    const winNorm = candidate.replaceAll("/", "\\").toLowerCase();
-    const sysRoot = String(process.env.SystemRoot || "C:\\Windows").replace(/\//g, "\\").toLowerCase();
-    return /^c:\\program files(?: \(x86\))?\\git\\(?:cmd|bin|mingw64\\bin|usr\\bin)\\git\.exe$/i.test(winNorm)
-      || winNorm === `${sysRoot}\\system32\\git.exe`;
-  }
-  const normalized = nodePath.posix.normalize(candidate);
-  if (STANDARD_GIT_POSIX.includes(normalized)) {
-    if (nodeFs?.realpathSync) {
-      try {
-        const real = nodeFs.realpathSync(normalized);
-        return STANDARD_GIT_REAL_PREFIXES.some(prefix => real.startsWith(prefix)) && /^git(?:\.exe)?$/i.test(nodePath.basename(real));
-      } catch {
-        return true;
-      }
-    }
-    return true;
-  }
-  return false;
-}
-
-function trustedGit(value, app) {
-  if (typeof value !== "string" || !value.trim() || /[\0\r\n]/.test(value)) return null;
-  const candidate = value.trim();
-  if (/^(?:\\\\|\/\/)/.test(candidate) || /^\\\\\?\\UNC\\/i.test(candidate)) return null;
-  if (!/^git(?:\.exe)?$/i.test(candidate.split(/[\\/]/).at(-1))) return null;
-  if (/^git(?:\.exe)?$/i.test(candidate)) return candidate;
-  const isWinAbs = /^[A-Za-z]:[\\/]/.test(candidate);
-  if (!isWinAbs && !nodePath.isAbsolute(candidate)) return null;
-  try {
-    const base = app?.vault?.adapter?.getBasePath?.();
-    if (typeof base === "string" && base) {
-      const real = item => { try { return nodeFs?.realpathSync ? nodeFs.realpathSync(item) : item; } catch { return item; } };
-      if ([candidate, real(candidate)].some(target => [base, real(base)].some(folder => insideFolder(folder, target)))) return null;
-    }
-  } catch { return null; }
-  if (!isStandardSystemGit(candidate)) return null;
-  return candidate;
-}
-
 module.exports = {
-  appearanceOverrides, normalizeAppearance, applyAppearance,
-  SYNC_FILE, samePath, DEFAULT_MAINTAINERS, PLUGIN_BUILD, trustedGit,
-  gitignoreBlock, splitGitignore, withGitignoreBlock,
-  classify, parseSync, policyOf, project, merge, threeWay, stable, same, formatJson, scrub, filterPaths,
-  compareVersions, resolveStartup,
+  appearanceOverrides, normalizeAppearance, applyAppearance, SYNC_FILE, samePath,
+  DEFAULT_MAINTAINERS, PLUGIN_BUILD, trustedGit, isGitattributes, gitignoreBlock,
+  splitGitignore, withGitignoreBlock, classify, parseSync, policyOf, project, merge,
+  threeWay, stable, same, formatJson, scrub, filterPaths, compareVersions, resolveStartup,
 };

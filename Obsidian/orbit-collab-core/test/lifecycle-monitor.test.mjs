@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { LifecycleMonitor, electDevice, buildRank, compareRank, digestOf, lastStamp, AWAY_MS } = require("../lifecycle-monitor.js");
+const R = require("../lifecycle-service.js");
+const { LifecycleMonitor, electDevice, buildRank, compareRank, digestOf, lastStamp, AWAY_MS } = R;
 const { place } = require("../store-layout.js");
-const R = require("../lifecycle-registries.js");
 
 const NOTICE_KEY = /^[A-Za-z0-9._:-]{1,128}$/;
 const DECLARATION = JSON.stringify({ version: 1, registries: [{ id: "attachments", path: "Attachments/清单.json", format: "teamhub-attachments" }] });
