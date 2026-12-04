@@ -51,7 +51,6 @@ module.exports = {
   "No unread notices. Notices you read move to Archived.": "没有未读通知。读过的通知会移到「已归档」。",
   "Open linked items": "打开关联内容",
   "Sent at": "发送时间",
-  "You": "你",
   "Show notices": "显示的通知",
   "To me": "发给我",
   "To my agents": "发给我的 Agent",

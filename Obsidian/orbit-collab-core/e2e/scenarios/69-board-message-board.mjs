@@ -113,7 +113,7 @@ export default {
     await sleep(600);
     let facts = await pollUntil(async () => { const value = await rowFacts(maint, ids.jump); return value?.open && value.text.includes('结尾句 69') ? value : null; }, { tries: 10, waitMs: 400 });
     ctx.check('a click on the row opens it in place with the whole text, rendered as Markdown (heading, bold, list), not cut and not raw', Boolean(facts) && facts.expanded === 'true' && facts.fullHeight > 60 && facts.rendered.strong && facts.rendered.list === 2 && facts.rendered.heading && !facts.rendered.raw, facts && { ...facts, text: facts.text.length });
-    ctx.check('the opened row names who sent it and to whom', Boolean(facts) && /Claude Code|maint/.test(facts.people) && /你|You/.test(facts.people), facts?.people);
+    ctx.check('the opened row names who sent it and to whom', Boolean(facts) && /Claude Code|maint/.test(facts.people) && /我|Me|你|You/.test(facts.people), facts?.people);
     const active = await maint.eval(() => window.app.workspace.getActiveFile()?.path || '');
     ctx.check('the click did not jump to the page', active !== '产品与研发/留言板测试/跳转页.md', active);
     const read = await pollUntil(() => maint.eval(id => window.app.plugins.plugins['orbit-notify'].api.notices()?.items.find(item => item.id === id)?.read === true, ids.jump), { tries: 10, waitMs: 500 });

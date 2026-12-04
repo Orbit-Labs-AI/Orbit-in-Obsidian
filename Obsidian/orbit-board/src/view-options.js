@@ -229,19 +229,25 @@ const viewOptions = {
     this.myTasks.dataset.filter = "mine";
     this.broadcastPill = kit.button(sub.start, { label: t("Include @all"), variant: "quiet", size: "small", onClick: () => { this.includeBroadcast = !this.includeBroadcast; this.renderData(); } });
     this.broadcastPill.dataset.filter = "broadcast";
+    this.filterChips = kit.el(sub.start, "div", "orbit-board-chips");
+    this.progress = kit.el(sub.end, "span", "orbit-board-progress");
+    this.wbBar = kit.el(sub.end, "div", "orbit-board-wb-bar");
+    this.wbBar.hidden = true;
+  },
+
+  noticeControls() {
+    const sub = this.sub;
+    if (this.audienceBar?.parentNode === sub.start) return;
     this.audienceBar = kit.el(sub.start, "div", "orbit-board-audience");
+    sub.start.insertBefore(this.audienceBar, this.filterChips);
     this.audienceBar.setAttribute("role", "group"); this.audienceBar.setAttribute("aria-label", t("Show notices"));
     this.audiencePills = new Map(NOTICE_AUDIENCES.map(([id, label, icon]) => {
       const pill = kit.iconButton(this.audienceBar, { icon, label: t(label), size: "small", pressed: false, onClick: () => this.toggleAudience(id) });
       pill.dataset.filter = `audience-${id}`;
       return [id, pill];
     }));
-    this.filterChips = kit.el(sub.start, "div", "orbit-board-chips");
-    this.progress = kit.el(sub.end, "span", "orbit-board-progress");
     this.archiveReadButton = kit.button(sub.end, { label: t("Archive {count} read", { count: 0 }), icon: "archive", variant: "quiet", size: "small", onClick: () => this.archiveReadNotices() });
     this.archiveReadButton.dataset.action = "archive-read"; this.archiveReadButton.hidden = true;
-    this.wbBar = kit.el(sub.end, "div", "orbit-board-wb-bar");
-    this.wbBar.hidden = true;
   },
 
   setScope(scope) {
@@ -301,9 +307,12 @@ const viewOptions = {
     this.myTasks.setAttribute("aria-label", t(RELATED[mode]));
     this.broadcastPill.hidden = mode !== "mentions" || !scope || scope === "@unassigned";
     this.broadcastPill.setAttribute("aria-pressed", String(this.includeBroadcast === true));
-    const audience = this.noticeAudience();
-    this.audienceBar.hidden = mode !== "notices";
-    for (const [id, pill] of this.audiencePills) pill.setAttribute("aria-pressed", String(audience.includes(id)));
+    if (mode === "notices") this.noticeControls();
+    if (this.audienceBar) {
+      const audience = this.noticeAudience();
+      this.audienceBar.hidden = mode !== "notices";
+      for (const [id, pill] of this.audiencePills) pill.setAttribute("aria-pressed", String(audience.includes(id)));
+    }
     this.renderChips(snapshot);
     const whiteboard = tasksMode && this.layout === "whiteboard";
     const workload = tasksMode ? this.visibleTasks(snapshot, "tasks", scope, { display: false }).filter(task => !MENTION_KINDS.includes(task.nativeKind) && !["backlog", "canceled"].includes(task.values.status)) : [];

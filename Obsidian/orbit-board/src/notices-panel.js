@@ -66,7 +66,7 @@ function recipientNames(item, actor, label) {
   const record = item.record;
   if (!record) return [t(item.kind === "release" ? "Everyone" : "To you")];
   if (noticeModel().forEveryone(record)) return [t("Everyone")];
-  return record.to.map(login => (login === actor ? t("You") : label(login)));
+  return record.to.map(login => (login === actor ? t("Me") : label(login)));
 }
 function senderName(item, label) {
   const by = item.record ? item.record.by : item.by;

@@ -62,7 +62,7 @@ test("a click opens a message board row in place with its whole text, who sent i
   assert.ok(full && row.getAttribute("aria-controls") === full.id);
   assert.ok(full.querySelector(".orbit-board-notice-text.markdown-rendered").textContent.includes("The end."), "the whole text, rendered as Markdown");
   const people = full.querySelector(".orbit-board-notice-people").textContent;
-  assert.match(people, /bob/i); assert.match(people, /carol/i); assert.match(people, /You/);
+  assert.match(people, /bob/i); assert.match(people, /carol/i); assert.match(people, /Me/);
   assert.deepEqual(marked, [[["row-n1"], true]], "reading it marks it read, as before");
   assert.deepEqual(opened, [], "a click no longer jumps away");
   assert.equal(row.dataset.place, "fresh", "a row read here stays where it is");
