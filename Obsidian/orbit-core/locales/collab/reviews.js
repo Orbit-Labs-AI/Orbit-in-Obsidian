@@ -18,7 +18,7 @@ module.exports = Object.assign(
     "Review trajectory": "审阅轨迹",
     "Open review decision": "打开审阅决策",
     "{count} approved earlier are not shown.": "另有 {count} 篇更早通过的页面未显示。",
-    "No pages are waiting for review. Agent pages that name reviewers in orbit_reviewers appear here.": "没有待审阅的页面。在属性 orbit_reviewers 中写明审阅人的 Agent 页面会显示在这里。",
+    "No pages are waiting for review. Pages that name reviewers in Reviewer appear here.": "没有待审阅的页面。在属性 Reviewer 中写明审阅人的页面会显示在这里。",
     "Only pages with requested changes can be marked as revised.": "只有“需修改”的页面才能标记为已修改。",
     "Only approved pages can be reopened for review.": "只有已通过的页面才能重新审阅。",
     "Reopen the review before changing an approved page.": "已通过的页面要先重新审阅，才能改变状态。",

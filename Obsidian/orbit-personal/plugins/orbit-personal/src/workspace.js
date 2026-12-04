@@ -317,8 +317,8 @@ class WorkspaceService {
     }
   }
   async configure(scope) {
-    if (this.disposed || this.plugin.disposed) throw new Error(t("Orbit Personal is not running. Enable it and try again."));
-    if (!this.started) throw new Error(t("Orbit Personal is starting. Try again in a moment."));
+    if (this.disposed || this.plugin.disposed) throw new Error(t("Orbit in Obsidian Personal is not running. Enable it and try again."));
+    if (!this.started) throw new Error(t("Orbit in Obsidian Personal is starting. Try again in a moment."));
     const next = validateScope({ version: 1, watchedFolders: this.scope.watchedFolders, excludedFolders: this.scope.excludedFolders, ...scope });
     const path = place("scope"), adapter = this.app.vault.adapter, stored = { version: 1, watchedFolders: next.watchedFolders, excludedFolders: next.excludedFolders };
     assertPhysicalPath(adapter.getBasePath?.(), path);
@@ -338,8 +338,8 @@ class WorkspaceService {
     }
   }
   assertWrite() {
-    if (this.disposed || this.plugin.disposed) throw new Error(t("Orbit Personal is not running. Enable it and try again."));
-    if (!this.started) throw new Error(t("Orbit Personal is starting. Try again in a moment."));
+    if (this.disposed || this.plugin.disposed) throw new Error(t("Orbit in Obsidian Personal is not running. Enable it and try again."));
+    if (!this.started) throw new Error(t("Orbit in Obsidian Personal is starting. Try again in a moment."));
     if (this.scopeError) throw new Error(this.scopeError);
   }
   scan() {

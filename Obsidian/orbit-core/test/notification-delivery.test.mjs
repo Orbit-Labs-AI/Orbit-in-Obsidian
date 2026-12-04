@@ -299,6 +299,18 @@ describe("notification text", () => {
     assert.equal(plainText("`code` and \u00001\u0000"), "code and 1");
   });
 
+  it("a line of dashes, colons and pipes that is no table separator takes linear time, and a separator still becomes a blank row", () => {
+    for (const line of ["|" + "-".repeat(48) + "x", "|" + "---:".repeat(24) + "x", "|" + "--- ".repeat(24) + "x", "| " + "--- | :---: ".repeat(400) + "x", "`".repeat(4000) + "x"]) {
+      const started = performance.now();
+      plainText(line, 400);
+      assert.ok(performance.now() - started < 50, line.slice(0, 16));
+    }
+    assert.equal(plainText("| --- | :---: | ---: |"), "");
+    assert.equal(plainText("before\n|---|:---:|\n---:---\nafter"), "before after");
+    assert.equal(plainText("| -- | x |"), "-- x");
+    assert.equal(plainText("run `npm test` or ``a ` b`` now"), "run npm test or a ` b now");
+  });
+
   it("dates in banner and inbox text build one formatter per language", () => {
     const Exact = Intl.DateTimeFormat;
     let built = 0;

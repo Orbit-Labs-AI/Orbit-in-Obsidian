@@ -344,7 +344,10 @@ class TaskEditorModal extends BoardModal {
       this.childrenBox.querySelector?.(".orbit-board-new-child input")?.focus?.();
     };
     title.addEventListener("keydown", event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); event.stopPropagation(); add(); } });
-    kitButton(line, "Add", add, { icon: "plus", mods: ["quiet", "small"] });
+    const adder = kitButton(line, "Add", add, { icon: "plus", mods: ["quiet", "small"] });
+    const ready = () => { adder.disabled = !title.value.trim(); };
+    title.addEventListener("input", ready);
+    ready();
     kitButton(box, "Choose subtasks", () => {
       const chosen = this.children.filter(child => child.id).map(child => child.id);
       pickTasks(this.app, { tasks: this.plugin.snapshot().tasks, exclude: [this.id], multiple: true, selected: chosen, title: t("Choose subtasks"), applyLabel: t("Apply"),

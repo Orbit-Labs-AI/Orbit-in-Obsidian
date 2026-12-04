@@ -371,6 +371,7 @@ class SplitExplorerSettingTab extends PluginSettingTab {
     const reason = this.plugin.classifier.explainKind(item);
     if (reason.only) return t.explain.kindOnly;
     if (reason.tag) return t.explain.kindTag(reason.kind, reason.tag);
+    if (reason.type) return reason.kind ? t.explain.kindType(reason.kind, reason.type) : t.explain.ordinaryType(reason.type);
     if (!reason.rule) return null;
     const { text, line } = reason.rule;
     if (reason.kind) return reason.folder ? t.explain.kindFolder(reason.kind, reason.folder, text, where(reason.rule), line) : t.explain.kind(reason.kind, text, where(reason.rule), line);

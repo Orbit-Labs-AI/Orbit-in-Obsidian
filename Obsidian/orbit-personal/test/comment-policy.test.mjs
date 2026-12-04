@@ -9,8 +9,8 @@ const PERSONAL_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)),
 const OBSIDIAN_ROOT = path.dirname(PERSONAL_ROOT);
 const PERSONAL_FOLDER = path.basename(PERSONAL_ROOT);
 
-describe("Orbit Personal's comment policy", () => {
-  it("no source, test or stylesheet of Orbit Personal holds a comment apart from a hashbang", () => {
+describe("Orbit in Obsidian Personal's comment policy", () => {
+  it("no source, test or stylesheet of Orbit in Obsidian Personal holds a comment apart from a hashbang", () => {
     const results = checkFiles(policyFiles(OBSIDIAN_ROOT, [PERSONAL_FOLDER]));
     const scanned = results.filter(result => !result.skipped);
     assert.ok(scanned.length > 50, `${scanned.length} files scanned`);

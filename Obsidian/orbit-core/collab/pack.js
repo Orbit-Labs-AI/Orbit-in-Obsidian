@@ -94,7 +94,7 @@ function touchKeys(kind, id, values = {}) {
 }
 
 function settleTimes(active, limit) {
-  const [topics, hidden] = active >= limit * 0.6 ? [7, 3] : [14, 7];
+  const [topics, hidden] = active >= limit * 0.6 ? [3, 1] : [7, 3];
   return { days: topics, hiddenDays: hidden, topics: topics * DAY, hidden: hidden * DAY };
 }
 

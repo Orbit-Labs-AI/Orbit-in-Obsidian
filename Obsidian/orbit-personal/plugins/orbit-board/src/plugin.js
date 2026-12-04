@@ -387,8 +387,8 @@ class OrbitBoardPlugin extends Plugin {
 
   writer() {
     const api = this.provider();
-    if (!this.active || !api) throw new Error("Enable Orbit Personal first.");
-    if (!api.ready()) throw new Error("Orbit Personal is still starting. Try again in a moment.");
+    if (!this.active || !api) throw new Error("Enable Orbit in Obsidian Personal first.");
+    if (!api.ready()) throw new Error("Orbit in Obsidian Personal is still starting. Try again in a moment.");
     return api;
   }
 
@@ -439,26 +439,26 @@ class OrbitBoardPlugin extends Plugin {
 
   readSnapshot(api) {
     const empty = { available: false, canWrite: false, tasks: [], errors: [], quarantined: [] };
-    if (!api) return { ...empty, reason: "Enable Orbit Personal first." };
+    if (!api) return { ...empty, reason: "Enable Orbit in Obsidian Personal first." };
     try {
       const problems = (api.errors() || []).map(error => String(error?.message || error)).filter(Boolean);
-      if (!api.ready()) return { ...empty, errors: problems, reason: problems[0] || "Orbit Personal is still starting. Try again in a moment." };
+      if (!api.ready()) return { ...empty, errors: problems, reason: problems[0] || "Orbit in Obsidian Personal is still starting. Try again in a moment." };
       const errors = [...problems, ...(api.workspace.diagnostics || []).map(String)];
       return { available: true, canWrite: errors.length === 0, tasks: api.list("task"), errors, quarantined: quarantined(api), reason: errors[0] || "" };
     } catch (error) {
-      return { ...empty, reason: "Orbit Personal could not read your tasks. Refresh the board and try again.", errors: [error instanceof Error ? error.message : "Unknown error"] };
+      return { ...empty, reason: "Orbit in Obsidian Personal could not read your tasks. Refresh the board and try again.", errors: [error instanceof Error ? error.message : "Unknown error"] };
     }
   }
 
   async readyProvider(write = false, { rescan = false } = {}) {
     if (!this.active) throw new Error("Orbit Board is no longer active. Re-enable it before retrying.");
     const api = this.provider();
-    if (!api) throw new Error("Enable Orbit Personal first.");
+    if (!api) throw new Error("Enable Orbit in Obsidian Personal first.");
     if (!rescan && typeof api.settle === "function") await api.settle();
     else await api.refresh();
     if (!this.active) throw new Error("Orbit Board was disabled during this action. No new action was started.");
-    if (this.provider() !== api) throw new Error("Orbit Personal reloaded during this action. Try again.");
-    if (write && !api.ready()) throw new Error("Orbit Personal is still starting. Try again in a moment.");
+    if (this.provider() !== api) throw new Error("Orbit in Obsidian Personal reloaded during this action. Try again.");
+    if (write && !api.ready()) throw new Error("Orbit in Obsidian Personal is still starting. Try again in a moment.");
     const problems = write ? api.errors() || [] : [];
     if (problems.length) throw new Error(String(problems[0]?.message || problems[0]));
     return api;

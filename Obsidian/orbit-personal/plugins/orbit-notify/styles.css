@@ -141,3 +141,9 @@ body button.orbit-ui-btn.orbit-notify-feed-more { align-self: flex-start; margin
 .orbit-notify-activity-body[hidden], .orbit-notify-activity-stats[hidden] { display: none; }
 .orbit-notify-activity-stats { box-sizing: border-box; width: 100%; max-width: 1440px; margin: 0 auto; padding: 6px 20px 48px; container: orbit-notify-stats / inline-size; }
 .orbit-notify-activity-head .orbit-ui-toolbar-title { flex-shrink: 0; }
+
+.orbit-notify-comment-who { flex-wrap: wrap; }
+.orbit-notify-comment-text { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.orbit-notify-comment-quote { margin: 6px 0 0; padding: 1px 0 1px 10px; border-inline-start: 2px solid var(--background-modifier-border-hover); color: var(--text-muted); font-size: var(--font-ui-small); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.orbit-notify-comment-place { overflow-wrap: anywhere; }
+.orbit-notify-reply { display: grid; gap: 6px; margin-top: 8px; }

@@ -1,0 +1,46 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { requireWithObsidian } from "./helpers/obsidian.mjs";
+
+const require = requireWithObsidian(import.meta.url);
+const { Lists, commentRows } = require("../plugins/orbit-notify/src/todos.js");
+const { TABS, commentSection } = require("../plugins/orbit-notify/src/notify-sections.js");
+
+const AGENT = { harness: "Claude Code", model: "Opus 5.5" };
+const id = n => `${String(n).padStart(8, "0")}-0000-4000-8000-000000000000`;
+const comment = (n, { depth = 0, authors = ["agent", "me"], at = n, deleted = false, quote = "" } = {}) => ({ id: id(n), parentId: depth ? id(1) : null, depth, authors, agent: authors.includes("agent") ? AGENT : null,
+  createdAt: new Date(Date.UTC(2026, 11, 3, 10, at)).toISOString(), body: deleted ? "" : `Text ${n}`, deleted, heads: [id(100 + n)], origin: { quote, startLine: 9, headings: ["Risks"] } });
+const thread = (comments, extra = {}) => ({ id: comments[0].id, path: "Notes/Plan.md", state: "open", document: { state: "live" }, anchor: { quote: "the selected text", original: "", startLine: 3, headings: ["Plan"] }, comments, ...extra });
+
+describe("Notify's rows of comments by agents", () => {
+  it("lists every comment and reply an agent wrote, newest first, with the selected text, the place and the read state, and none of the person's", () => {
+    const threads = [
+      thread([comment(1), comment(2, { depth: 1, authors: ["me"] }), comment(3, { depth: 1, quote: "the reply's passage" }), comment(4, { depth: 1, deleted: true })]),
+      thread([comment(5, { at: 0 })], { path: "Other.md", state: "resolved", document: { state: "deleted" } }),
+    ];
+    const rows = commentRows(threads, key => key === id(3));
+    assert.deepEqual(rows.map(row => row.id), [id(3), id(1), id(5)]);
+    assert.deepEqual(rows.map(row => [row.first, row.quote, row.startLine, row.headings.join("/"), row.read]), [
+      [false, "the reply's passage", 9, "Risks", true],
+      [true, "the selected text", 3, "Plan", false],
+      [true, "the selected text", 3, "Plan", false],
+    ]);
+    assert.equal(rows[2].gone, true);
+    assert.equal(rows[2].state, "resolved");
+    assert.deepEqual(rows[0].threadHeads, [id(101)]);
+    assert.deepEqual(rows[0].agent, AGENT);
+  });
+
+  it("keeps read marks per comment in the account's state, under their own keys", () => {
+    const values = new Map();
+    const store = { get: key => values.get(key), setMany(patch) { for (const [key, value] of Object.entries(patch)) { if (value === null) values.delete(key); else values.set(key, value); } } };
+    const lists = Object.assign(Object.create(Lists.prototype), { store: () => store, changed() { lists.changes = (lists.changes || 0) + 1; } });
+    lists.markComments([id(1), "not-an-id"], true);
+    assert.deepEqual([...values.keys()], [`c:${id(1)}`]);
+    assert.equal(lists.commentRead(id(1)), true);
+    lists.markComments([id(1)], false);
+    assert.equal(values.size, 0);
+    assert.deepEqual(TABS.comments, { sections: ["unread"], last: "read" });
+    assert.equal(commentSection({ read: true }), "read");
+  });
+});

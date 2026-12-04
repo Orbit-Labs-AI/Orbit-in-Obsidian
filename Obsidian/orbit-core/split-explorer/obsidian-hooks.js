@@ -311,7 +311,17 @@ function patchExplorerPrototype(plugin, proto) {
   }));
 
   plugin.register(wrapMethod(proto, 'revealInFolder', (original) => function (file) {
-    if (guarded(plugin, 'revealInFolder', () => outside(this, file), false)) return undefined;
+    if (guarded(plugin, 'revealInFolder', () => outside(this, file), false)) {
+      if (!plugin.routingReveal) {
+        plugin.routingReveal = true;
+        void revealInPane(plugin, file).then((revealed) => {
+          if (revealed) return;
+          const view = plugin.paneView('upper');
+          if (view && !outside(view, file)) revealing(original).call(view, file);
+        }).catch((error) => reportHookFailure(plugin, 'revealInFolder', error)).finally(() => { plugin.routingReveal = false; });
+      }
+      return undefined;
+    }
     guarded(plugin, 'revealInFolder', () => {
       if (plugin.isSpecialListOpen?.(this)) plugin.closeSpecialList?.(this);
     });
@@ -326,7 +336,6 @@ function patchExplorerPrototype(plugin, proto) {
       if (plugin.isSpecialListOpen?.(this)) plugin.closeSpecialList?.(this);
       const section = plugin.viewSection(this);
       if (section && file) {
-        if (ownerNode !== this) plugin.assignCreated(file, section);
         if (plugin.isPanes() && plugin.paneOf(this) !== AGENT) plugin.scopeTo(this, file);
         plugin.uncover(this, file, section);
       }
@@ -446,6 +455,7 @@ function watchFileManagerCreation(plugin) {
         const paneView = active ? plugin.paneView(active) : null;
         return { pane: active, view: paneView, section: paneView ? plugin.viewSection(paneView) : null };
       }, { pane: null, view: null, section: null });
+      const chosen = parent == null && Boolean(pane);
       const target = parent ?? (pane ? guarded(plugin, name, () => plugin.targetFolder(pane, { picked: true }), null) : null);
       const folder = plugin.allowedParent(target ?? null);
       const refusal = plugin.createRefusal(kindOf(rest), folder, section);
@@ -454,7 +464,7 @@ function watchFileManagerCreation(plugin) {
         throw new Error(plugin.refusalText(refusal));
       }
       const item = await original.call(this, folder, ...rest);
-      if (item instanceof TFile || item instanceof TFolder) guarded(plugin, name, () => plugin.claimCreated(item, view, section));
+      if (item instanceof TFile || item instanceof TFolder) guarded(plugin, name, () => plugin.claimCreated(item, chosen ? view : null, chosen ? section : null));
       return item;
     }));
   };

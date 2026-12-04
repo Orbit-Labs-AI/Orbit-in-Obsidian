@@ -3,7 +3,7 @@
   "name": "Orbit Board",
   "version": "0.0.8",
   "minAppVersion": "1.5.0",
-  "description": "Your tasks in list, table, board and whiteboard layouts, the checkboxes of your notes, and pages that wait for your review. Part of Orbit Personal.",
+  "description": "Your tasks in list, table, board and whiteboard layouts, the checkboxes of your notes, and pages that wait for your review. Part of Orbit in Obsidian Personal.",
   "author": "Orbit Labs",
   "authorUrl": "https://github.com/Orbit-Labs-AI",
   "isDesktopOnly": true

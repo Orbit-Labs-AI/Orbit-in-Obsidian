@@ -1,15 +1,6 @@
 "use strict";
 
-const ORDER = Object.freeze([
-  "added", "updated", "created",
-  "origin", "status",
-  "orbit_review", "orbit_reviewed",
-  "orbit_kind", "orbit_period",
-  "workspace",
-  "aliases", "tags", "cssclasses",
-  "sources",
-  "editor-width",
-]);
+const { ORDER } = require("../../../core/property-order");
 const rank = key => { const index = ORDER.indexOf(key); return index === -1 ? ORDER.length : index; };
 function ordered(frontmatter) {
   const keys = Object.keys(frontmatter || {});

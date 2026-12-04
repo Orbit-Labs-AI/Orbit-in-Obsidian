@@ -25,6 +25,9 @@ const { Stats } = require("./stats-data");
 registerCatalogs([
   require("../../../../orbit-core/locales/personal/common"),
   require("../../../../orbit-core/locales/personal/notify"),
+  require("../../../../orbit-core/locales/personal/comments"),
+  require("../../../../orbit-core/locales/shared/structures"),
+  require("../../../../orbit-core/locales/shared/controls"),
   require("../../../../orbit-core/locales/personal/stats"),
   require("../../../../orbit-core/locales/personal/tasks"),
   require("../../../../orbit-core/locales/personal/reviews"),
@@ -154,7 +157,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     this.settingsTab = new NotifySettings(this.app, this); this.addSettingTab(this.settingsTab);
     this.addRibbonIcon("bell", t("Orbit notifications"), () => { void this.run(() => this.openInbox()); });
     this.registerCommands();
-    for (const name of ["orbit-workspace:changed", "orbit-personal:changed", "orbit-personal:loaded", "orbit-reviews:changed"]) this.registerEvent(this.app.workspace.on(name, () => { this.epoch++; this.schedule(); }));
+    for (const name of ["orbit-workspace:changed", "orbit-personal:changed", "orbit-personal:loaded", "orbit-reviews:changed", "orbit-personal:comments"]) this.registerEvent(this.app.workspace.on(name, () => { this.epoch++; this.schedule(); }));
     this.registerEvent(this.app.workspace.on("orbit-language:changed", () => {
       this.epoch++; this.registerCommands(); this.settingsTab?.refresh(); this.changed();
       for (const leaf of this.app.workspace.getLeavesOfType(ACTIVITY)) if (leaf.view instanceof ActivityView) void leaf.view.relabel().catch(() => {});
@@ -243,7 +246,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   async takeSnapshot(api) {
     if (!this.current(api)) {
       const failure = this.startFailure(api);
-      throw failure ? new Error(failure) : notReady(t("Orbit Personal is still starting. Your to-dos appear once it is ready."));
+      throw failure ? new Error(failure) : notReady(t("Orbit in Obsidian Personal is still starting. Your to-dos appear once it is ready."));
     }
     await this.ensureStore(api);
     let listed;
@@ -309,8 +312,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     this.stateStore = entry;
     return entry.ready;
   }
-  tab() { return this.store().get("ui:tab") === "notices" ? "notices" : "todo"; }
-  setTab(id) { this.store().set("ui:tab", id === "notices" ? "notices" : "todo"); this.changed(); }
+  tab() { const tab = this.store().get("ui:tab"); return tab === "notices" || tab === "comments" ? tab : "todo"; }
+  setTab(id) { this.store().set("ui:tab", id === "notices" || id === "comments" ? id : "todo"); this.changed(); }
   paneOpen(tab, id, last = false) { const value = this.device.panes?.[tab]?.open?.[id]; return typeof value === "boolean" ? value : !last; }
   setPaneOpen(tab, id, open) { this.savePanes(tab, item => ({ ...item, open: { ...item.open, [id]: Boolean(open) } })); }
   paneShare(tab, id) { const value = this.device.panes?.[tab]?.shares?.[id]; return Number.isFinite(value) ? value : 1; }
@@ -423,7 +426,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   async completeTask(id) {
     const api = this.provider();
-    if (!this.current(api)) throw new Error(t("Orbit Personal is still starting. Try again in a moment."));
+    if (!this.current(api)) throw new Error(t("Orbit in Obsidian Personal is still starting. Try again in a moment."));
     const task = record(api, "task", id);
     if (!task) throw new Error(t("This task is no longer available."));
     await api.request({ operation: "task.update", id, patch: { status: "done" }, expectedHeads: task.heads });
@@ -461,7 +464,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   async reviewRequest(input) {
     if (!this.delivery) throw new Error("Orbit Notify is not loaded, so no notice was recorded.");
     const api = this.provider();
-    if (!this.current(api)) throw new Error("Orbit Personal is not ready yet, so no notice was recorded. Try again in a moment.");
+    if (!this.current(api)) throw new Error("Orbit in Obsidian Personal is not ready yet, so no notice was recorded. Try again in a moment.");
     const summary = typeof input.summary === "string" ? input.summary.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").trim() : "";
     if (!summary || summary.length > SUMMARY_CHARS) throw new Error(`summary must be 1–${SUMMARY_CHARS} characters.`);
     const list = (name, max) => {

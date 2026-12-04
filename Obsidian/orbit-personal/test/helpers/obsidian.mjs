@@ -41,6 +41,7 @@ export const obsidianStub = {
   Component,
   Plugin: class Plugin extends Component { constructor(app, manifest) { super(); this.app = app; this.manifest = manifest; } },
   ItemView: class ItemView extends Component { constructor(leaf) { super(); this.leaf = leaf; this.app = leaf?.app; } },
+  MarkdownRenderChild: class MarkdownRenderChild extends Component { constructor(containerEl) { super(); this.containerEl = containerEl; } },
   Modal: class Modal { constructor(app) { this.app = app; } open() {} close() {} },
   PluginSettingTab: class PluginSettingTab { constructor(app, plugin) { this.app = app; this.plugin = plugin; } },
   Setting: class Setting {},

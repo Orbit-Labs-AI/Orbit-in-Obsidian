@@ -28,7 +28,7 @@ module.exports = Object.assign(
     "Untitled": "未命名",
     "Today": "今天",
     "Clear filters": "清除筛选",
-    "Orbit Personal is still starting. Try again in a moment.": "Orbit Personal 仍在启动，请稍后再试。",
+    "Orbit in Obsidian Personal is still starting. Try again in a moment.": "Orbit in Obsidian 个人效率版仍在启动，请稍后再试。",
     "Layout": "布局",
     "Newest first": "最新在前",
     "More actions": "更多操作",

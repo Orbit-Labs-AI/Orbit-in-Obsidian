@@ -18,6 +18,8 @@ class PersonalSettingsTab extends PluginSettingTab {
     new Setting(container).setName(t("Language")).setDesc(t("Language of the Orbit plugins. Note content is not translated."))
       .addDropdown(control => control.addOption("zh-CN", t("Simplified Chinese")).addOption("en", t("English")).setValue(settings.language)
         .onChange(async value => { await save({ language: value }); if (!plugin.disposed) this.display(); }));
+    new Setting(container).setName(t("Getting started")).setDesc(t("What Orbit in Obsidian Personal offers and your first steps."))
+      .addButton(control => control.setButtonText(t("Open the guide")).onClick(() => { plugin.guide?.open(); }));
 
     new Setting(container).setName(t("Reminders")).setHeading();
     new Setting(container).setName(t("Enable local reminders"))

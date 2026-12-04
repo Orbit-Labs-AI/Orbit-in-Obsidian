@@ -2,6 +2,24 @@
 const { digest } = require("../../../../orbit-core/markdown/markdown");
 const { HASH, DAY } = require("./common");
 const TOUCH_AFTER = 20 * DAY;
+const COMMENT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const COMMENT_ROWS = 100;
+
+function commentRows(threads, read = () => false) {
+  const rows = [];
+  for (const thread of threads || []) {
+    const root = thread.comments?.[0];
+    for (const comment of thread.comments || []) {
+      if (comment.deleted || !Array.isArray(comment.authors) || !comment.authors.includes("agent")) continue;
+      const first = comment.depth === 0, quote = first ? (thread.anchor?.quote || thread.anchor?.original || "") : (comment.origin?.quote || "");
+      rows.push({ id: comment.id, threadId: thread.id, parentId: comment.parentId || null, first, text: String(comment.body || ""), agent: comment.agent || null,
+        at: Date.parse(comment.createdAt || "") || 0, path: thread.path, quote, startLine: first ? thread.anchor?.startLine ?? null : comment.origin?.startLine ?? null,
+        headings: first ? thread.anchor?.headings || [] : comment.origin?.headings || [], state: thread.state, heads: comment.heads || [], threadHeads: root?.heads || [],
+        gone: thread.document?.state === "deleted", read: read(comment.id) });
+    }
+  }
+  return rows.sort((a, b) => b.at - a.at || a.id.localeCompare(b.id)).slice(0, COMMENT_ROWS);
+}
 
 class Lists {
   todoKey(row) { return row?.kind === "task" ? digest(JSON.stringify(["task", row.targetId, row.due || ""])) : row?.id || ""; }
@@ -51,5 +69,22 @@ class Lists {
     this.changed();
   }
   markAllNoticesRead() { this.markNotices(this.noticeList().filter(notice => !notice.read).map(notice => notice.id), true); }
+  commentsApi() { const api = this.provider?.(); return api?.comments?.version === 1 ? api.comments : null; }
+  async commentList() {
+    const api = this.commentsApi();
+    if (!api) return [];
+    let page = null;
+    try { page = await api.threads({ writer: "agent", limit: COMMENT_ROWS }); } catch { return []; }
+    const store = this.store();
+    return commentRows(page?.threads, id => this.commentRead(id, store));
+  }
+  commentRead(id, store = this.store()) { return store.get(`c:${id}`) === 1; }
+  markComments(ids, read) {
+    const store = this.store(), values = {};
+    for (const id of ids) if (COMMENT_ID.test(id) && this.commentRead(id, store) !== read) values[`c:${id}`] = read ? 1 : null;
+    if (Object.keys(values).length) store.setMany(values);
+    this.changed();
+  }
+  async markAllCommentsRead() { this.markComments((await this.commentList()).filter(row => !row.read).map(row => row.id), true); }
 }
-module.exports = { Lists };
+module.exports = { Lists, commentRows, COMMENT_ROWS };
