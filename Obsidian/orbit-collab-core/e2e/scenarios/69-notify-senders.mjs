@@ -76,13 +76,14 @@ export default {
     const card = await pollUntil(async () => {
       await syncNow(maint);
       await maint.eval(async () => { await window.app.plugins.plugins['orbit-notify'].api.refresh(); return true; });
-      return maint.eval(() => {
-        const row = [...document.querySelectorAll('.orbit-notify-row[data-kind="message"]:not(.is-snapshot)')].find(node => node.querySelector('.orbit-ui-senders'));
-        if (!row) return null;
+      return maint.eval(noticeId => {
+        const own = window.app.plugins.plugins['orbit-notify'].noticeBoard('maint')?.items.find(item => item.id === noticeId)?.row || '';
+        const row = own ? document.querySelector(`.orbit-notify-row[data-kind="message"][data-id="${own}"]:not(.is-snapshot)`) : null;
+        if (!row?.querySelector('.orbit-ui-senders')) return null;
         const senders = row.querySelector('.orbit-ui-senders'), recipients = row.querySelector('.orbit-ui-recipients');
         return { senders: [...senders.querySelectorAll('[data-sender]')].map(chip => chip.dataset.sender), recipients: [...recipients.querySelectorAll('[data-recipient]')].map(chip => chip.dataset.recipient),
           label: senders.getAttribute('aria-label'), order: senders.compareDocumentPosition(recipients) === 4 };
-      });
+      }, posted.value?.notice || '');
     }, { tries: 40, waitMs: 1500 });
     ctx.check('maint\'s card reads "A, B → X, Y": both senders, poster first, then the recipients, each group spoken', Boolean(card) && JSON.stringify(card.senders) === JSON.stringify(['bob@Codex@GPT-6', 'bob']) && card.recipients.length === 2 && card.order && /来自|From/.test(card.label || ''), card);
     await ctx.shot(maint, 'senders-card');
@@ -174,7 +175,7 @@ export default {
       const actual = await setWidth(maint, width);
       await afterFrames(maint, 4);
       const measured = await overlaps(maint), boxes = await cardBoxes(maint);
-      const row = await maint.eval(() => { const group = document.querySelector('.orbit-notify-thread-line .orbit-ui-participants'); const tops = [...(group?.querySelectorAll('[data-participant]:not([hidden])') || [])].map(chip => Math.round(chip.getBoundingClientRect().top)); return { shown: tops.length, rows: new Set(tops).size, more: group?.querySelector('.orbit-notify-fit-more:not([hidden])')?.textContent || '' }; });
+      const row = await maint.eval(() => { const own = [...document.querySelectorAll('.orbit-notify-row.is-comment:not(.is-leaving):not(.is-snapshot)')].find(card => card.querySelector('.orbit-notify-comment-text')?.textContent.includes('Pi 也看过')), group = own?.querySelector('.orbit-notify-thread-line .orbit-ui-participants'); const tops = [...(group?.querySelectorAll('[data-participant]:not([hidden])') || [])].map(chip => Math.round(chip.getBoundingClientRect().top)); return { shown: tops.length, rows: new Set(tops).size, more: group?.querySelector('.orbit-notify-fit-more:not([hidden])')?.textContent || '' }; });
       ctx.check(`at a sidebar of ${width} px no card's content overflows its box or its section, the participants keep one row and no separator stands alone (inbox ${actual} px)`,
         Math.abs(actual - width) <= 2 && measured.cards >= 2 && !measured.problems.length && boxes.cards >= 2 && !boxes.problems.length && row.shown >= 1 && row.rows === 1, { measured, boxes, row });
       await ctx.shot(maint, `groups-${width}`);

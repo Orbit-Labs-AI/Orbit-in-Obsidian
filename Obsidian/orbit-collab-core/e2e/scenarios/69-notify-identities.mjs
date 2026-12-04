@@ -71,12 +71,12 @@ export default {
     const drawn = await pollUntil(async () => {
       await syncNow(maint);
       await maint.eval(async () => { await window.app.plugins.plugins['orbit-notify'].api.refresh(); return true; });
-      return maint.eval(() => {
-        const rows = [...document.querySelectorAll('.orbit-notify-row.is-card:not(.is-snapshot)')];
-        const message = rows.find(row => row.dataset.kind === 'message' && row.querySelector('.orbit-ui-recipients'));
-        const reports = rows.filter(row => row.dataset.kind === 'agent' && row.querySelector('.orbit-ui-agent-tags'));
-        return message && reports.length >= 2 ? { message: [...message.querySelectorAll('.orbit-ui-recipients .orbit-ui-chip')].map(chip => chip.textContent), label: message.querySelector('.orbit-ui-recipients').getAttribute('aria-label'), reports: reports.length } : null;
-      });
+      return maint.eval((noticeId, reportIds) => {
+        const plugin = window.app.plugins.plugins['orbit-notify'], rowOf = id => document.querySelector(`.orbit-notify-row.is-card[data-id="${id}"]:not(.is-snapshot)`);
+        const ownRow = plugin.noticeBoard('maint')?.items.find(item => item.id === noticeId)?.row || '';
+        const message = ownRow ? rowOf(ownRow) : null, reports = reportIds.map(rowOf).filter(row => row?.dataset.kind === 'agent' && row.querySelector('.orbit-ui-agent-tags'));
+        return message?.querySelector('.orbit-ui-recipients') && reports.length === reportIds.length ? { message: [...message.querySelectorAll('.orbit-ui-recipients .orbit-ui-chip')].map(chip => chip.textContent), label: message.querySelector('.orbit-ui-recipients').getAttribute('aria-label'), reports: reports.length } : null;
+      }, noticeId, [report.value?.id, english.value?.id].filter(Boolean));
     }, { tries: 40, waitMs: 1500 });
     ctx.check('maint\'s inbox draws the message with its recipients as chips and a spoken list, and both agent reports', Boolean(drawn) && drawn.message.length === 3 && /发给|To /.test(drawn.label || ''), drawn);
 
@@ -133,7 +133,7 @@ export default {
     const threadItem = await pollUntil(async () => {
       await syncNow(maint);
       const answer = await board(maint, { scope: 'member', kind: ['comment', 'mention'] });
-      return answer.value?.items?.find(item => item.thread) || null;
+      return answer.value?.items?.find(item => item.thread && item.path === NOTE) || null;
     }, { tries: 30, waitMs: 1500 });
     ctx.check('the reply is on maint\'s board with its thread and its sender identity', Boolean(threadItem?.thread) && threadItem.from?.key === 'bob@Codex@GPT-6', threadItem);
     const full = threadItem ? await pluginRequest(maint, 'orbit-notify', { operation: 'notify.get', agent: OPUS, id: threadItem.id }) : null;
