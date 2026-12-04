@@ -1,6 +1,7 @@
 "use strict";
-const TODO_SECTIONS = Object.freeze(["tasks", "decisions", "reviews", "system"]);
-const ACTIVITY_SECTIONS = Object.freeze(["mentions", "discussions", "progress", "edits", "notices"]);
+const { inCategoryOrder } = require("./categories");
+const TODO_SECTIONS = Object.freeze(inCategoryOrder(["tasks", "decisions", "reviews", "system"]));
+const ACTIVITY_SECTIONS = Object.freeze(inCategoryOrder(["mentions", "discussions", "progress", "edits", "notices"]));
 const TODO_CATEGORIES = Object.freeze({
   tasks: ["assignment", "deadline", "document-review"],
   decisions: ["vote", "draft", "expired", "decision-tie", "decision-unanswered", "decision-edited", "decision-close"],

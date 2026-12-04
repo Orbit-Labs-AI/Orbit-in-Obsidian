@@ -64,6 +64,7 @@ Identity 实例化运行中的协作日志、工作区服务和本地 **Reminder
 | `store-layout.js`、`store-pages.js`、`store-move.js` | 协作存储在两种结构中的位置、仓库当前使用的结构、存储为自身写入的页面（README 页面；旧 `tasks.base` 已在 0.1.0-dev.8 停用），以及迁移到结构 2 和整理旧文件夹；迁移会保留有人改过的页面，并修复被移动笔记中的相对链接（[存储结构（英文）](CONTRACT.md#store-layouts)）。`store-pages.js` 和 `store-move.js` 只打包进 Orbit Identity。 |
 | `diff.js`、`changes.js` | 修改提醒、摘录和改动视图共用的行与词级差异，以及成员在笔记中改了什么：`revealChange` 在笔记中高亮一次修改，`openChanges` 打开改动视图，从 0.1.0-dev.6 起是笔记旁的标签页，带有像 Git 图一样的历史栏和按编辑者筛选；`changes.js` 打包进 Identity、Comments 和 Notify，三者共用一次视图注册（[共享界面模块（英文）](CONTRACT.md#shared-ui-modules)）。 |
 | `notify-sections.js` | Notify 待办和动态标签页的分区（[分区（英文）](CONTRACT.md#to-do-and-activity-sections)）。 |
+| `categories.js` | Board 页签与 Notify 分区共用的种类：统一的顺序、名称、图标和色调（[共享界面模块（英文）](CONTRACT.md#shared-ui-modules)）。 |
 | `anchor-hints.js` | 存储中 `anchors/` 文件夹里的共享提示，让每台设备在编辑之后都能重新找到评论的原文段落（[跟随文字（英文）](CONTRACT.md#following-the-text)）。 |
 | `reminders.js`、`notifications.js`、`native-notification.js` | 提醒（稳定 ID、类别、Agent 页面审阅，回执保存在账号状态中）及 Notify 投递状态（schema 3：回执、合并时间、Git 读取位置、动态格式、最近改动的记录和收件箱，合并只在显示时进行）；`native-notification.js` 由 pi-notify 生成。 |
 | `account-state.js` | [账号状态（英文）](CONTRACT.md#account-state)：在 `Agent/collaboration/accounts/` 中按账号、插件命名空间和设备各写一个文件，读取时按“最新写入优先”合并，用于同一 GitHub 账号的所有设备必须一致的内容（提醒回执、Notify 的已读和归档、打开的标签页，以及从 0.1.0-dev.5 起新手指南的状态和团队动态的上次查看）。支持按键前缀设置保留期和永不裁剪的前缀、永不过期的键（`forever`，0.1.0-dev.5），文件保持在约 900 KB 以下（先裁剪保留期最短的键），写入失败后自动重试，且本次写入不受设备时钟偏差影响。打包进 Identity、Comments（用于设备 ID）、Notify 和 Orbit Sync。 |

@@ -130,7 +130,9 @@ export default {
         await window.app.workspace.revealLeaf(leaf);
         const root = leaf.view.containerEl, tab = root.querySelector('[data-tab="notices"]');
         tab?.click(); await new Promise(resolve => setTimeout(resolve, 1500));
-        const rows = [...root.querySelectorAll('.orbit-board-notice')].filter(row => row.textContent.includes(title)).map(row => ({ group: row.closest('.orbit-ui-group')?.dataset.group || '', unread: row.classList.contains('is-unread'), open: Boolean(row.querySelector('[data-action="open"]')) }));
+        for (const toggle of root.querySelectorAll('.orbit-board-columns .orbit-ui-group-toggle[aria-expanded="false"]')) toggle.click();
+        await new Promise(resolve => setTimeout(resolve, 300));
+        const rows = [...root.querySelectorAll('.orbit-board-notice')].filter(row => row.textContent.includes(title)).map(row => ({ group: row.dataset.audience || '', unread: row.classList.contains('is-unread'), open: Boolean(row.querySelector('[data-action="open"]')) }));
         const listed = (await window.app.plugins.plugins['orbit-notify'].api.request({ operation: 'notify.list' })).activity.filter(row => row.section === 'notices');
         return { rows, count: Number((tab?.textContent.match(/\d+/) || ['0'])[0]), unread: listed.filter(row => !row.read).length };
       }, RELEASE_TITLE);

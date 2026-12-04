@@ -17,7 +17,7 @@ Product guides explain concepts, workflows, interface controls and everyday coll
 | **Navigation, Diagrams & Cards / 分栏导航、图表与卡片** | [Navigation & Rich Content](human/en-US/orbit-collab/navigation-and-content.md) | [三栏导航、图表与智能卡片](human/zh-CN/orbit-collab/navigation-and-content.md) |
 | **Tasks, Comments, Votes & Activity / 看板、批注、投票与动态** | [Collaboration Workflows](human/en-US/orbit-collab/collaboration-workflows.md) | [任务看板、页边批注、决策与通知](human/zh-CN/orbit-collab/collaboration-workflows.md) |
 | **Projects & GitHub Integration / 项目空间与 GitHub 联动** | [Projects & GitHub Guide](human/en-US/orbit-collab/projects-and-github.md) | [项目工作区与 GitHub 协作指南](human/zh-CN/orbit-collab/projects-and-github.md) |
-| **Personal Edition / 个人效率版** | [Personal Guide](../Obsidian/orbit-personal/README.md) | [个人效率版指南](../Obsidian/orbit-personal/README.zh-CN.md) |
+| **Personal Edition / 个人效率版** | [Personal Guide](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-personal/Obsidian/orbit-personal/README.md) (branch `orbit-personal`) | [个人效率版指南](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-personal/Obsidian/orbit-personal/README.zh-CN.md)（`orbit-personal` 分支） |
 
 ## Agent & Engineering Specifications / Agent 与工程规范
 
@@ -45,4 +45,4 @@ Agent 与工程规范采用受控技术英文编写，提供编号章节、稳�
 - Repository overview: [English README](../README.md) · [中文 README](../README.zh-CN.md) · [AGENTS.md](../AGENTS.md) · [CONTRIBUTING.md](../CONTRIBUTING.md)
 - Shared foundation and Team core: [Orbit Core](../Obsidian/orbit-core/README.md) ([中文](../Obsidian/orbit-core/README.zh-CN.md)) · [Orbit Collab Core](../Obsidian/orbit-collab-core/README.md) ([中文](../Obsidian/orbit-collab-core/README.zh-CN.md))
 - Team plugins: [Orbit Identity](../Obsidian/orbit-identity/README.md) · [Orbit Sync](../Obsidian/orbit-sync/README.md) · [Orbit Split View](../Obsidian/split-explorer/README.md) · [Orbit Board](../Obsidian/orbit-board/README.md) · [Orbit Comments](../Obsidian/orbit-comments/README.md) · [Orbit Decisions](../Obsidian/orbit-decisions/README.md) · [Orbit Notify](../Obsidian/orbit-notify/README.md) · [Orbit Projects](../Obsidian/orbit-projects/README.md) · [Diagrams](../Obsidian/diagrams/README.md) · [Orbit Cards](../Obsidian/tweet-card/README.md)
-- Personal edition: [Orbit Personal](../Obsidian/orbit-personal/README.md) ([中文](../Obsidian/orbit-personal/README.zh-CN.md))
+- Personal edition, on the `orbit-personal` branch: [Orbit in Obsidian Personal](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-personal/Obsidian/orbit-personal/README.md) ([中文](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-personal/Obsidian/orbit-personal/README.zh-CN.md))

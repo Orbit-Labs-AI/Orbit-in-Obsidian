@@ -1,6 +1,6 @@
 ---
 added: 2026-11-15
-updated: 2026-12-03
+updated: 2026-12-04
 ---
 
 # Orbit in Obsidian Team Agent Bridge Reference
@@ -60,7 +60,7 @@ Obsidian's `obsidian eval` IPC channel truncates or corrupts inline string paylo
 
 `agent.mjs` chooses the target plugin by the operation's prefix and calls `app.plugins.plugins[<id>].api.request(request)` with the whole request object:
 
-- `notify.*` -> `orbit-notify`; `projects.*` -> `orbit-projects`; `cards.*` -> `orbit-tweet-card` (from `0.1.0-dev.12`; see [section 12](#12-card-operations-cards); before that build the bridge sent `cards.*` to `orbit-identity`, which refused them).
+- `notify.*` -> `orbit-notify`; `projects.*` -> `orbit-projects`; `cards.*` -> `orbit-tweet-card` (from `0.1.0-dev.12`; see [Orbit Cards](#orbit-cards-orbit-tweet-card); before that build the bridge sent `cards.*` to `orbit-identity`, which refused them).
 - `decision.*` -> `orbit-decisions`; `sync.*` -> `orbit-sync`; every other operation -> `orbit-identity` (which hands `comment.*` to `orbit-comments` when that plugin is enabled).
 - `--mode personal` sends everything except `notify.*`, `projects.*` and `cards.*` to `orbit-personal`; in `auto` mode an operation whose suite plugin is not installed falls back to `orbit-personal`.
 - A target without `api.request` (not enabled, or an older build) fails with "Enable the current Orbit plugin version first."
@@ -129,7 +129,9 @@ Notes that hold for many operations:
 | `journal.restore` | `receipt` | `receipt`; undoes the operator's own deletion (an admin's operator: anyone's) from the kept events; use only at the user's request |
 | `journal.thaw` | `keys`, `kind`, `path`, `review`, `hidden` | The same selectors, one required; loads those topics for this session and returns how many ([thawing](../../../Obsidian/orbit-collab-core/CONTRACT.md#storage-tiers-and-capacity)) |
 | `lifecycle.collect` | `dryRun` | 0.1.0. `dryRun` (default `true`). Removes only derived and disposable data: this device's whiteboard positions of tasks that no longer exist and operation `.tmp` files older than a day; `{dryRun, positions, temporary, left}` (dry run: the lists and `findings`) |
+| `lifecycle.health` | `refresh` | 0.1.0-dev.19. Optional `refresh` (`true` runs a full pass first; a pass that is running is awaited, never doubled). The monitor's health record `{at, reason, device, actor, acting, electedDevice, state, took, counts, findings, total, needPerson, registries, traced, nextTrace, errors}` ([automatic lifecycle](../../../Obsidian/orbit-collab-core/CONTRACT.md#document-references-and-lifecycle-operations)) |
 | `lifecycle.impact` | `action`, `paths`, `choices` | 0.1.0. `action` (`archive`, the default, or `delete`), `paths` (files or folders), optional `choices` `{<item key>: "keep" \| "archive" \| "delete"}` (an attachment's key is `attachment:<path>`). Changes nothing. `{action, affected, documents, counts, items: [{key, kind, id, category, reason, choice, fixed, locked, incharge, kept, before, after, via, title, owner, people, status, source, may, dependents}], followers, shared, attachments: {collected, shared}, links, roots}` ([document references](../../../Obsidian/orbit-collab-core/CONTRACT.md#document-references-and-lifecycle-operations)) |
+| `lifecycle.log` | `since`, `limit`, `device` | 0.1.0-dev.19. Optional `since` (ISO time), `limit` (1–500, default 100), `device`. The automatic actions of every device, newest first, and the lifecycle operations (the archive batch records): `{entries: [{schema, id, at, device, actor, action, target, cause, summary, undo, changes}], problems: [{path, line, reason}], operations: [{id, action, actor, device, at, state, agent?, documents: [{path, to}], attachments: [{path, to, choice, done}], restores}]}` |
 | `lifecycle.retry` | `operationId` | 0.1.0. `operationId`. Runs again the steps of an archive or a deletion that ended `partial`, for the member who ran it or a maintainer; returns the operation. A partial operation stays visible as an Identity status issue and in **Rebuild caches and clean up** (**Try again**) until it applies; the dialog's notice says so and stays until it is clicked. |
 | `lifecycle.scan` | none | 0.1.0. No inputs. `{at, counts, findings: [{type, key?, kind?, id?, path?, owner?, written}]}`: dangling pointers, orphans, cycles, leaks, unused attachments and stuck operations |
 | `lifecycle.settle` | `choices`, `dryRun`, `agent` | 0.1.0. Optional `choices` (`keep` or `archive` per item key), `agent`, `dryRun` (default `true`). The items whose documents were archived or deleted outside the impact dialog (another device, Git, an agent's script) and that nothing keeps: the dry run answers `{dryRun, impact}` in the shape of `lifecycle.impact`; applying writes one `archive` operation over the documents that are gone (`to` empty) with the choices: `{dryRun: false, impact, operation}` |
@@ -178,9 +180,13 @@ Notes that hold for many operations:
 
 | Operation | Parameters | Answer and rules |
 | --- | --- | --- |
+| `notify.ack` | `agent`, `ids`, `read` | 0.1.0-dev.19. `ids` (1–500 item IDs of `notify.board`), optional `read` (default `true`) and `agent`. Without `agent` it is the operator's read mark (as `notify.read`, a notice by its row); with `agent` it marks the items for that agent identity only ([read state](../../../Obsidian/orbit-collab-core/CONTRACT.md#notices-and-the-message-board)). Returns `{identity, updated, unknown}` (`unknown`: IDs not on this identity's board, left alone). |
 | `notify.archive` | `ids` | `ids` (1–500 to-do or Activity IDs); archives open to-dos or restores archived ones for the account, and marks Activity rows read (archive) or unread (restore). Returns `{updated}`. Unknown fields are refused |
+| `notify.board` | `agent`, `scope`, `kind`, `unread`, `path`, `thread`, `order`, `limit`, `cursor` | 0.1.0-dev.19 (`sent` and `senders` from the co-senders round). The board as one identity sees it: the operator, or with `agent` (`{harness, model}`) that agent of the operator. Optional `scope` (`all` default: everything the operator's board shows; `mine`: notices addressed to this identity, exactly or by pattern, for the member also everyone's; `member`: notices to the operator and the operator's Activity and To-do rows; `sent`: notices this identity is a sender of, for the member every notice that the member or one of its agents is a sender of), `kind` (one kind or a list: `message`, `announcement`, `comment`, `mention`, `request`, `edit`, `assignment`, `task`, `decision`, `review`, `agent`, `release`, `orbit`, `sync`, …), `unread` (`true`: only items this identity has not read), `path` (items that name this vault path), `thread` (items of this comment thread), `order` (`newest` default or `oldest`), `limit` (1–100, default 20) and `cursor` (the `next` of the previous answer, same order). Returns `{identity, scope, order, total, unread, items, next, remaining, note?}`: each item `{id, source: "notice" | "activity" | "todo", kind, section?, at, from, senders? (when a notice has several), to, title?, summary?, path?, paths?, tasks?, decisions?, thread?, comment?, threadState?, task?, decision?, review?, expires?, read}` with `from` and `to` as identities `{key, login, agent?}` (`from: {key: "orbit", system: true}` for Orbit's own notices). Activity and To-do items carry no titles or text, as `notify.list`; read them with `notify.get`. A page ends at `limit` items or about 32 KiB, whichever comes first (`note` says so), and `next` continues strictly after its last item in the chosen order, so a board read in steps skips nothing; items that arrive meanwhile are newer than the first page and show at the top of the next read. Reading changes nothing except that an agent identity is remembered (`ix:`). |
+| `notify.get` | `agent`, `id` | 0.1.0-dev.19. `id` (an item of `notify.board` of this identity), optional `agent`. Returns the item complete: for a notice its `body`, `paths` (`{path, exists, review?}`), `tasks` (`{id, title, status, assignees}` or `{id, missing: true}`) and `decisions` (`{id, title, status}`); for a comment item `thread` (`{id, available, path, state, deleted, quote, headings, line, comments: [{id, parent, from, at, body}]}`, bodies up to 2,000 characters, from Orbit Comments' read model); `taskInfo`, `decisionInfo` and `reviewInfo` for a to-do. An item that is not on this identity's board fails with `NOT_FOUND`. |
+| `notify.identities` | `agent` | 0.1.0-dev.19. Optional `agent`. Returns `{you, members, agents, patterns}`: the asking identity, the roster's members `{login, name}`, the agent identities known on this device (the account's remembered agents, the senders and recipients of the listed notices and the authors of cached comment threads) and the key forms of the patterns. |
 | `notify.list` | none | No inputs. Returns `{actor, feed: {state, reason, at, cursor}, activity, todo}`: inbox rows with their read and delivery status, and the To-do list (unacknowledged reminders; never mention reminders) with each row's delivery status and the account's `read` mark, without titles or summaries. Every row carries its `section` ([To-do and Activity sections](../../../Obsidian/orbit-collab-core/CONTRACT.md#to-do-and-activity-sections)); Activity also lists the mention and news reminders it shows (with `category`, `targetId`, `sourcePath`, `commentId` when present, and `group: "reminder:<id>"`). Activity rows of moved pages carry the current `path` and the stored one in `origin`. From 0.1.0 a row whose page was archived, deleted or restored carries `state` (`archived`, `deleted` or `restored`, the shared document state; for a comment row its thread's document state) and, when the page lives elsewhere now, `statePath`. |
-| `notify.notice` | `agent`, `body`, `to`, `title`, `paths`, `decisions`, `tasks`, `key`, `days` | 0.1.0. An agent posts a [notice](../../../Obsidian/orbit-collab-core/CONTRACT.md#notices-and-the-message-board) on the operator's behalf: `agent` (required, `{harness, model}`: two labels of 1–40 characters without line breaks or `@`), `body` (required, 1–2,000 characters), optional `to` (`"*"` for everyone or 1–50 member logins of the roster; default the operator), `title` (one line, at most 120), `paths`, `tasks`, `decisions` (as `notify.review`), `key` (a second call with the same key returns the first notice) and `days` (1–90, default 30). The record's authors are `["agent", <operator>]`; the caller never chooses the member. Returns `{notice, status: "posted" | "duplicate"}`, or the `notify.review` result when the operator is a recipient. |
+| `notify.notice` | `agent`, `body`, `to`, `with`, `title`, `paths`, `decisions`, `tasks`, `key`, `days` | 0.1.0. An agent posts a [notice](../../../Obsidian/orbit-collab-core/CONTRACT.md#notices-and-the-message-board) on the operator's behalf: `agent` (required, `{harness, model}`: two labels of 1–40 characters without line breaks or `@`), `body` (required, 1–2,000 characters), optional `with` (1–9 co-senders: members of the roster or agents of members, `{login, harness, model}` or key strings, no patterns; the record's address record lists them after the poster), `to` (`"*"` for everyone or 1–50 identities, each a key string or an object `{login, agent}` / `{login, harness, model}`: member logins of the roster, agents of members, `<login>@*`, `*@<harness>@<model>` or `*`; every named login must be a member; default the operator; [identities](../../../Obsidian/orbit-collab-core/CONTRACT.md#notices-and-the-message-board)), `title` (one line, at most 120), `paths`, `tasks`, `decisions` (as `notify.review`), `key` (a second call with the same key returns the first notice) and `days` (1–90, default 30). The record's authors are `["agent", <operator>]`; the caller never chooses the member. A recipient list with an agent identity or a pattern also writes the notice's address record. Returns `{notice, status: "posted" | "duplicate", recipients}` (`recipients`: the identity keys), or the `notify.review` result (with `recipients`) when the operator is a recipient. |
 | `notify.read` | `ids`, `read` | `ids` (1–500 activity row or to-do IDs), optional `read` (default `true`); account marks, every device of the account. Returns `{updated}` |
 | `notify.resend` | `path` | `path`: a Markdown page that Identity's scope allows. Raises the page's `orbit_notify_round` by one when the current member may [re-send](../../../Obsidian/orbit-collab-core/CONTRACT.md#re-sending-mentions) its mentions and the page mentions someone, and, from 0.1.0-dev.6, Identity's `api.access.can("edit", path)` does not refuse the member with `enforced: true`. Returns `{path, round}`; the page's mentions go out again once Orbit Sync shares the change |
 | `notify.restore` | `ids` | `ids` (1–500 to-do or Activity IDs); archives open to-dos or restores archived ones for the account, and marks Activity rows read (archive) or unread (restore). Returns `{updated}`. Unknown fields are refused |
@@ -218,3 +224,47 @@ Notes that hold for many operations:
 | `cards.switch` | `path`, `line`, `card` | `path`, `line`, `card` (`true` shows the link as a card, `false` as a link); returns `{changed}`, `false` when the line already shows that way |
 
 <!-- end of the generated operations -->
+
+## 4. Common Workflows
+
+The procedures below combine the operations of section 3 for the tasks that agents do most. Each request is a separate bridge call. Agents act with their operator's rights and only when their operator asked for the change.
+
+### 4.1 Read the Comments of a Note
+
+1. Send `comment.threads` with `path` (and `state`, `writer`, `since` or `limit` to narrow the list). Follow `next` as `cursor` until it is empty: the list is paged.
+2. For one thread, send `comment.thread` with the `id` of its root comment. The answer holds the passage as it is now (`anchor.quote`, `startLine`, `endLine`), the passage as it was written (`anchor.original`), the anchor `status` (`attached`, `moved`, `pending`, `detached`, `ambiguous`, `deleted` or `document`), the state of the note (`document.state`) and every comment with `authors`, `agent`, `createdAt`, `body` and `heads`.
+3. Use the thread's `path`: it is the note's current path, also after a rename.
+
+### 4.2 Comment, Reply and Resolve as an Agent
+
+1. Choose a selector: `{quote, prefix?, suffix?, occurrence?}`, `{start, end}` (two quotes), `{lines: {from, to}}`, `{heading: [titles]}`, `{block: {kind, heading?, occurrence?}}` or `{document: true}`.
+2. Send `comment.select` with `path` and the selector. It writes nothing; a selector that matches several places or none fails with up to ten candidates. Orbit guesses nothing.
+3. Send `comment.post` with `path`, `selector`, `text` and `agent: {harness, model}`. People see the tags `@<harness>/<model>`, `@Agent` and `@<operator>` on the comment.
+4. To answer, read the thread again (`comment.thread`) and send `comment.reply` with `threadId`, `text`, `agent` and the fresh `expectedHeads`.
+5. To resolve or reopen a thread, or delete or restore a comment, send `comment.state` with `id`, `resolved` or `deleted`, `agent` and `expectedHeads`. A `CONFLICT` means the thread changed: read it again before you decide.
+
+### 4.3 Ask for the Review of a Page
+
+1. Write the page with its properties, `agent` in `Author`, and the first body line `> [!danger] Agent 撰写 · 待 <login> 审阅`.
+2. Set the reviewers with `document.reviewers` (`path`, `set`: registered members, never `agent`).
+3. Send `review.request` with `path`. Orbit creates the review decision and puts the page in each reviewer's to-dos.
+4. Send one `notify.review` (`summary`, `paths`, `agent`) for the whole task.
+5. Read the state with `review.list` or `review.timeline`. After changes are requested and the page is revised, send `review.revised`. Agents never approve or request changes.
+
+### 4.4 Notices and the Operator's To-dos
+
+1. Send `notify.list` to read the operator's activity and to-do rows; each row names its `section` and, for a page, its lifecycle `state`.
+2. Send `notify.notice` with `agent` and `body` (and `to`, `title`, `paths`, `tasks`, `decisions`, `key`, `days`) to post a notice on the message board in the operator's name; `to` is `"*"` for everyone or a list of logins. A `key` makes a retry a duplicate instead of a second notice.
+3. Send `notify.withdraw` with `notice` to take back a notice that the operator sent.
+
+### 4.5 Archive, Delete and Restore a Document
+
+1. Send `lifecycle.impact` (`action`, `paths`) or the write itself (`document.archive` or `document.delete` with `paths` and `agent`) without `dryRun`: the answer is a dry run that lists every item that belongs to the documents, by kind.
+2. Give the impact to the person who decides. An agent MUST NOT choose `keep`, `archive` or `delete` for an item by itself.
+3. Send the write again with `dryRun: false` and the person's `choices`.
+4. To undo, send `document.restore` with `path` or `operationId`, first as a dry run. An operation that ended `partial` is completed with `lifecycle.retry` and its `operationId`.
+5. `lifecycle.scan` lists the findings of the store without a change; `lifecycle.settle` handles the records of pages that left without the lifecycle, with the same dry run and choices.
+
+### 4.6 Sync State
+
+`sync.status` gives the state of Orbit Sync, unpushed commits, conflicts and held changes. Pause with `sync.pause` before a manual commit or a bulk move and resume with `sync.resume`. `sync.signers` with `action: "status"` only reads whether signed maintainer commits are active; its `pin` action is a maintainer's decision.
