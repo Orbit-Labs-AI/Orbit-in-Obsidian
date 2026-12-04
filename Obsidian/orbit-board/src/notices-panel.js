@@ -4,165 +4,197 @@ const { Component } = require("obsidian");
 const kit = require("../../orbit-collab-core/ui-kit");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const { flashElement } = require("../../orbit-core/collab/flash");
-const { element, input, openMenu, renderMarkdown } = require("./ui");
-const { itemRow, kindIcon, timeCell, syncPanelGroups } = require("./rows");
-const { plainLine } = require("./posts-panel");
+const { pluginApi, element, input, openMenu, renderMarkdown, plainLine, fileName, inlineMark, memberLabelMap } = require("./ui");
+const { itemRow, kindIcon, timeCell, rowAction, syncPanelGroups } = require("./rows");
 const { BoardModal, kitButton, kitField } = require("./modals");
 const { byDay, dayTitle, noticeTime, placeNotices, settleVisit } = require("./notice-groups");
 
 const agentTags = () => require("../../orbit-core/collab/agent-tags");
 const noticeModel = () => require("../../orbit-core/collab/notices");
-const inlineMark = (parent, options) => require("../../orbit-core/ui/controls").inlineMark(parent, options);
-const NOTICE_GROUPS = Object.freeze([
-  ["everyone", "megaphone", "accent", "Announcements"],
-  ["direct", "message-circle", "blue", "Messages to me"],
-  ["orbit", "triangle-alert", "gray", "From Orbit"],
-  ["sent", "send", "gray", "Sent"],
-]);
-const AUDIENCE = Object.freeze(Object.fromEntries(NOTICE_GROUPS.map(([key, icon, tone, title]) => [key, Object.freeze({ icon, tone, title })])));
+const AUDIENCE = Object.freeze({
+  everyone: { icon: "megaphone", tone: "accent" },
+  direct: { icon: "message-circle", tone: "blue" },
+  orbit: { icon: "triangle-alert", tone: "gray" },
+  sent: { icon: "send", tone: "gray" },
+});
 const ROW_KINDS = Object.freeze({ release: ["package", "Release"], orbit: ["triangle-alert", "Orbit notice"], report: ["bot", "Report"] });
 const NOTIFY_MISSING = "Enable Orbit Notify to read and post notices.";
-const FULL = ".orbit-board-notice-full";
-const TARGETS_MAX = 20;
+const fromOrbit = item => item?.system === true;
 
 function notifyApi(app) {
-  const api = app?.plugins?.plugins?.["orbit-notify"]?.api;
+  const api = pluginApi(app, "orbit-notify");
   return api?.version === 1 && typeof api.notices === "function" && typeof api.postNotice === "function" ? api : null;
 }
+
 function followPath(app, plugin, path) {
   if (typeof path !== "string" || !path || app?.vault?.getAbstractFileByPath?.(path)) return path;
   try {
-    const moves = plugin?.provider?.()?.moves, found = moves?.version === 1 && typeof moves.resolve === "function" ? moves.resolve(path) : null;
+    const moves = plugin?.provider?.()?.moves;
+    const found = moves?.version === 1 && typeof moves.resolve === "function" ? moves.resolve(path) : null;
     return typeof found === "string" && found && app.vault.getAbstractFileByPath(found) ? found : path;
   } catch { return path; }
 }
-const fromOrbit = item => item?.system === true;
+
 function groupOf(item, actor) {
   if (item.kind === "release") return "everyone";
-  if (fromOrbit(item)) return "orbit";
-  if (item.kind === "orbit") return "orbit";
+  if (fromOrbit(item) || item.kind === "orbit") return "orbit";
   if (!item.record) return "direct";
   if (item.mine && !(item.agent && item.record.to.includes(actor))) return "sent";
   return item.everyone ? "everyone" : "direct";
 }
-function noticeTitle(item) {
-  return item.record ? item.record.title || plainLine(item.record.body) : item.title || plainLine(item.body || "");
-}
-function noticeBody(item) {
-  return item.record ? item.record.body : item.body || "";
-}
+
+const noticeTitle = item => item.record ? item.record.title || plainLine(item.record.body) : item.title || plainLine(item.body || "");
+const noticeBody = item => item.record ? item.record.body : item.body || "";
+const senderName = (item, label) => fromOrbit(item) ? t("Orbit") : (item.record?.by || item.by ? label(item.record ? item.record.by : item.by) : t("Orbit"));
+
 function recipientsText(record, actor, label) {
   if (noticeModel().forEveryone(record)) return t("To everyone");
-  const others = record.to.filter(login => login !== actor);
+  const others = record.to.filter(l => l !== actor);
   if (others.length < record.to.length) return others.length ? t("To you and {count} others", { count: others.length }) : t("To you");
   return t("To {names}", { names: others.map(label).join(", ") });
 }
+
 function audienceOf(item, actor) {
-  const record = item.record;
-  const toMe = typeof item.toMe === "boolean" ? item.toMe : record ? noticeModel().addressedTo(record, actor) : !item.mine || item.kind === "report";
+  const rec = item.record;
+  const toMe = typeof item.toMe === "boolean" ? item.toMe : rec ? noticeModel().addressedTo(rec, actor) : !item.mine || item.kind === "report";
   return { me: toMe, agents: item.toMyAgents === true, sent: item.mine === true && !fromOrbit(item) };
 }
+
 function recipientNames(item, actor, label) {
   const tags = agentTags();
-  if (Array.isArray(item.recipients) && item.recipients.length && typeof tags.identityLabel === "function") return item.recipients.map(identity => tags.identityLabel(identity, actor));
-  const record = item.record;
-  if (!record) return [t(item.kind === "release" ? "Everyone" : "To you")];
-  if (noticeModel().forEveryone(record)) return [t("Everyone")];
-  return record.to.map(login => (login === actor ? t("Me") : label(login)));
+  if (Array.isArray(item.recipients) && item.recipients.length && typeof tags.identityLabel === "function") {
+    return item.recipients.map(id => tags.identityLabel(id, actor));
+  }
+  const rec = item.record;
+  if (!rec) return [t(item.kind === "release" ? "Everyone" : "To you")];
+  return noticeModel().forEveryone(rec) ? [t("Everyone")] : rec.to.map(l => l === actor ? t("Me") : label(l));
 }
-function senderName(item, label) {
-  if (fromOrbit(item)) return t("Orbit");
-  const by = item.record ? item.record.by : item.by;
-  return by ? label(by) : t("Orbit");
-}
-function jumpTargets(app, plugin, item, api) {
-  if (!item.record) return item.open && item.row && typeof api?.openActivity === "function" ? [{ icon: "arrow-up-right", label: t("Open"), run: () => api.openActivity(item.row) }] : [];
-  const record = item.record, name = path => path.split("/").at(-1).replace(/\.md$/i, "");
+
+function jumpTargets(app, plugin, item, api, view = null) {
+  if (!item.record) {
+    return item.open && item.row && typeof api?.openActivity === "function"
+      ? [{ icon: "arrow-up-right", label: t("Open"), run: () => api.openActivity(item.row) }]
+      : [];
+  }
+  const rec = item.record;
   return [
-    ...(record.paths || []).map(path => followPath(app, plugin, path)).map(path => ({ icon: "file-text", label: t("Open {name}", { name: name(path) }), run: () => plugin.openNote(path) })),
-    ...(record.tasks || []).map(id => ({ icon: "list-checks", label: t("Open task"), detail: id, run: () => plugin.openTask(id) })),
-    ...(record.decisions || []).map(id => ({ icon: "vote", label: t("Open decision"), detail: id, run: () => plugin.openDecision(id) })),
-  ].slice(0, TARGETS_MAX);
+    ...(rec.paths || []).map(p => followPath(app, plugin, p)).map(p => ({ icon: "file-text", label: t("Open {name}", { name: fileName(p) }), run: () => plugin.openNote(p) })),
+    ...(rec.tasks || []).map(id => ({ icon: "list-checks", label: t("Open task"), detail: id, run: () => view?.openDetail ? view.openDetail("task", id) : plugin.openTask(id) })),
+    ...(rec.decisions || []).map(id => ({ icon: "vote", label: t("Open decision"), detail: id, run: () => view?.openDetail ? view.openDetail("decision", id) : plugin.openDecision(id) })),
+  ].slice(0, 20);
 }
 
 const noticesPanel = {
-  noticeItems(snapshot) {
+  noticeAll(snapshot) {
     const api = notifyApi(this.app || this.plugin.app);
-    if (!api) return null;
-    let board = null;
-    try { board = api.notices(); } catch { board = null; }
-    if (!board || board.actor !== snapshot.actor) return [];
-    const member = this.state.filters.assignee, query = this.state.filters.query.trim().toLocaleLowerCase(), audience = this.noticeAudience?.() || [];
-    return board.items.filter(item => {
-      const by = fromOrbit(item) ? "" : item.record ? item.record.by : item.by || "", to = item.record ? item.record.to : [];
-      if (member && member !== "@me" && !(by === member || to.includes(member))) return false;
-      if (audience.length) { const of = audienceOf(item, board.actor); if (!audience.some(id => of[id])) return false; }
-      return !query || [noticeTitle(item), noticeBody(item)].some(text => text.toLocaleLowerCase().includes(query));
+    try {
+      const b = api?.notices();
+      return b && b.actor === snapshot.actor ? b.items : null;
+    } catch { return null; }
+  },
+
+  noticeItems(snapshot) {
+    if (!notifyApi(this.app || this.plugin.app)) return null;
+    const all = this.noticeAll(snapshot);
+    if (!all) return [];
+    const member = this.state.filters.assignee;
+    const query = this.state.filters.query.trim().toLocaleLowerCase();
+    const audience = this.noticeAudience?.() || [];
+    return all.filter(item => {
+      const by = fromOrbit(item) ? "" : item.record ? item.record.by : item.by || "";
+      const to = item.record ? item.record.to : [];
+      if (member && member !== "@me" && by !== member && !to.includes(member)) return false;
+      if (audience.length && !audience.some(id => audienceOf(item, snapshot.actor)[id])) return false;
+      return !query || [noticeTitle(item), noticeBody(item)].some(s => s.toLocaleLowerCase().includes(query));
     });
   },
 
   noticeCount(snapshot) {
     const items = this.noticeItems(snapshot) || [];
-    return this.tabMember("notices") === "@me" ? items.filter(item => item.row && !item.read).length : items.length;
+    return this.tabMember("notices") === "@me" ? items.filter(i => i.row && !i.read).length : items.length;
   },
 
   noticeVisit() {
-    return (this.noticeState ||= { open: new Set(), kept: new Set(), archived: new Set(), owners: new Map() });
+    return this.noticeState ||= { open: new Set(), kept: new Set(), archived: new Set(), localRead: new Set(), owners: new Map() };
+  },
+
+  syncExternalNoticeRead() {
+    const state = this.noticeState;
+    if (!state) return;
+    const all = this.noticeAll(this.plugin.snapshot?.() || {});
+    if (!all) return;
+    for (const item of all) {
+      if (item.read === true && !state.open.has(item.id) && !state.localRead.has(item.id)) state.kept.delete(item.id);
+    }
   },
 
   endNoticeVisit() {
     const state = this.noticeVisit();
-    state.kept.clear(); state.archived.clear();
+    state.kept.clear();
+    state.archived.clear();
+    state.localRead.clear();
+    for (const entry of state.owners.values()) this.removeChild?.(entry.owner);
+    state.owners.clear();
   },
 
   renderNotices(snapshot) {
-    const compact = this.opt("density", "notices") === "compact", lang = language(), actor = snapshot.actor;
+    const compact = this.opt("density", "notices") === "compact";
+    const lang = language();
+    const actor = snapshot.actor;
     const list = { mode: "notices", cols: "20px minmax(0, 1fr) 76px", compact, className: "is-notices", detailCol: "2 / -1" };
     const items = this.noticeItems(snapshot);
-    if (!items) { this.showArchiveRead(0); syncPanelGroups(this, { ...list, groups: [], empty: { icon: "messages-square", text: t(NOTIFY_MISSING) } }); this.pruneNoticeOwners(); return; }
-    const state = this.noticeVisit(), all = this.noticeAll(snapshot) || items;
-    settleVisit(all, state);
-    const labels = new Map((snapshot.members || []).map(member => [member.id, member.values?.label || ""]));
-    const label = login => labels.get(login) || `@${login}`;
-    const doc = this.board.ownerDocument, focus = this.focusNotice || "";
-    const place = placeNotices(items, { sent: item => groupOf(item, actor) === "sent", kept: state.kept, archived: state.archived });
-    const where = id => (place.fresh.some(item => item.id === id) ? "fresh" : place.sent.some(item => item.id === id) ? "sent" : "archive");
-    if (focus && items.some(item => item.id === focus)) {
-      state.open.add(focus);
-      const at = where(focus);
-      if (at !== "fresh") this.unfoldForVisit(`notices:${at}`, "notices");
-      else this.unfoldForVisit(`notices:day:${byDay(place.fresh).find(day => day.items.some(item => item.id === focus))?.key}`, "notices");
+    if (!items) {
+      this.showArchiveRead(0);
+      syncPanelGroups(this, { ...list, groups: [], empty: { icon: "messages-square", text: t(NOTIFY_MISSING) } });
+      this.pruneNoticeOwners();
+      return;
     }
-    const context = { actor, label, members: snapshot.members, compact, lang };
+    const state = this.noticeVisit();
+    const all = this.noticeAll(snapshot) || items;
+    settleVisit(all, state);
+    const labels = memberLabelMap(snapshot);
+    const label = l => labels.get(l) || `@${l}`;
+    const doc = this.board.ownerDocument;
+    const focus = this.focusNotice || "";
+    const place = placeNotices(items, { sent: item => groupOf(item, actor) === "sent", kept: state.kept, archived: state.archived });
+    if (focus && items.some(i => i.id === focus)) {
+      state.open.add(focus);
+      const at = place.fresh.some(i => i.id === focus) ? "fresh" : place.sent.some(i => i.id === focus) ? "sent" : "archive";
+      const groupKey = at === "fresh" ? `notices:day:${byDay(place.fresh).find(d => d.items.some(i => i.id === focus))?.key}` : `notices:${at}`;
+      this.unfoldForVisit(groupKey, "notices");
+    }
+    const ctx = { actor, label, members: snapshot.members, compact, lang };
     const spec = (key, title, shown, { icon = null, tone = "", folded = false, area, dividers = false, tail = null } = {}) => ({
-      key, pageKey: key, datasetGroup: key.slice("notices:".length), title, count: shown.filter(entry => !entry.divider).length, folded,
+      key,
+      pageKey: key,
+      datasetGroup: key.slice("notices:".length),
+      title,
+      count: shown.filter(e => !e.divider).length,
+      folded,
       ...(icon ? { get icon() { return kindIcon(doc.createElement("span"), icon, "", tone); }, iconKey: `notice:${icon}:${tone}` } : {}),
-      items: () => (dividers ? this.withDayDividers(shown, lang) : shown),
-      rowKey: entry => (entry.divider ? `day:${entry.divider}` : `notice:${entry.id}`),
-      rowSig: entry => (entry.divider ? JSON.stringify(["day", entry.divider, entry.title]) : this.noticeSig(entry, area, context)),
-      renderRow: (body, entry) => (entry.divider ? this.renderNoticeDay(body, entry) : this.renderNoticeRow(body, entry, { ...context, area })),
+      items: () => dividers ? byDay(shown).flatMap(d => [{ divider: d.key, title: dayTitle(d.key, { t, lang }) }, ...d.items]) : shown,
+      rowKey: e => e.divider ? `day:${e.divider}` : `notice:${e.id}`,
+      rowSig: e => e.divider ? JSON.stringify(["day", e.divider, e.title]) : this.noticeSig(e, area, ctx),
+      renderRow: (body, e) => e.divider ? this.renderNoticeDay(body, e) : this.renderNoticeRow(body, e, { ...ctx, area }),
       ...(tail ? { tail, tailSig: key } : {}),
     });
     const groups = place.fresh.length
-      ? byDay(place.fresh).map(day => spec(`notices:day:${day.key}`, dayTitle(day.key, { t, lang }), day.items, { area: "fresh" }))
-      : (place.archive.length || place.sent.length ? [spec("notices:fresh", t("Unread"), [], { icon: "inbox", tone: "accent", area: "fresh",
-        tail: body => kit.el(body, "p", "orbit-board-group-note", t("No unread notices. Notices you read move to Archived.")) })] : []);
+      ? byDay(place.fresh).map(d => spec(`notices:day:${d.key}`, dayTitle(d.key, { t, lang }), d.items, { area: "fresh" }))
+      : (place.archive.length || place.sent.length ? [spec("notices:fresh", t("Unread"), [], {
+        icon: "inbox", tone: "accent", area: "fresh",
+        tail: body => kit.el(body, "p", "orbit-board-group-note", t("No unread notices. Notices you read move to Archived.")),
+      })] : []);
     if (place.sent.length) groups.push(spec("notices:sent", t("Sent"), place.sent, { icon: "send", tone: "gray", folded: true, area: "sent" }));
     if (place.archive.length) groups.push(spec("notices:archive", t("Archived"), place.archive, { icon: "archive", tone: "gray", folded: true, area: "archive", dividers: true }));
-    syncPanelGroups(this, { ...list, groups, empty: { icon: "messages-square", text: t(this.state.filters.query.trim() || (this.state.filters.assignee && this.state.filters.assignee !== "@me") || this.noticeAudience?.().length
-      ? "No notices match these filters." : "No notices yet. Announcements to everyone, messages to you and what you or your agents sent appear here.") } });
-    this.showArchiveRead(place.fresh.filter(item => item.read === true && item.row).length);
+    const filtered = Boolean(this.state.filters.query.trim() || (this.state.filters.assignee && this.state.filters.assignee !== "@me") || this.noticeAudience?.().length);
+    syncPanelGroups(this, {
+      ...list,
+      groups,
+      empty: { icon: "messages-square", text: t(filtered ? "No notices match these filters." : "No notices yet. Announcements to everyone, messages to you and what you or your agents sent appear here.") },
+    });
+    this.showArchiveRead(place.fresh.filter(i => i.read === true && i.row).length);
     this.pruneNoticeOwners();
     this.revealNotice();
-  },
-
-  noticeAll(snapshot) {
-    const api = notifyApi(this.app || this.plugin.app);
-    try { const board = api?.notices(); return board && board.actor === snapshot.actor ? board.items : null; } catch { return null; }
-  },
-
-  withDayDividers(items, lang) {
-    return byDay(items).flatMap(day => [{ divider: day.key, title: dayTitle(day.key, { t, lang }) }, ...day.items]);
   },
 
   renderNoticeDay(body, entry) {
@@ -173,24 +205,38 @@ const noticesPanel = {
   },
 
   noticeSig(item, area, { actor, label, compact, lang }) {
-    const record = item.record, open = this.noticeVisit().open.has(item.id);
-    return JSON.stringify([item.id, item.kind || "", item.read, area, open, noticeTitle(item), open ? noticeBody(item) : plainLine(noticeBody(item)), record?.to || [], record?.authors || [], record?.agent || null,
-      (record?.to || []).map(label), label(record?.by || item.by || ""), record ? "" : item.at, item.open === true, item.mine === true, fromOrbit(item), Boolean(item.row),
-      record?.paths || item.paths || [], record?.tasks || [], record?.decisions || [], (item.recipients || []).map(identity => JSON.stringify(identity)),
-      (item.senders || []).map(identity => JSON.stringify(identity)), actor, compact, lang]);
+    const rec = item.record;
+    const open = this.noticeVisit().open.has(item.id);
+    return JSON.stringify([
+      item.id, item.kind || "", item.read, area, open, noticeTitle(item), open ? noticeBody(item) : plainLine(noticeBody(item)),
+      rec?.to || [], rec?.authors || [], rec?.agent || null, (rec?.to || []).map(label), label(rec?.by || item.by || ""), rec ? "" : item.at,
+      item.open === true, item.mine === true, fromOrbit(item), Boolean(item.row), rec?.paths || item.paths || [], rec?.tasks || [], rec?.decisions || [],
+      item.recipients || null, item.senders || null, actor, compact, lang,
+    ]);
   },
 
   renderNoticeRow(body, item, { actor, label, members, area }) {
-    const app = this.app || this.plugin.app, api = notifyApi(app), record = item.record, key = `notice:${item.id}`, open = this.noticeVisit().open.has(item.id);
-    const audience = groupOf(item, actor), { icon, tone } = AUDIENCE[audience];
-    const node = itemRow(body, { focusKey: key, className: `orbit-board-notice${item.read ? " is-read" : " is-unread"}${open ? " is-open" : ""}`,
-      onOpen: event => { if (!event?.target?.closest?.(FULL)) this.toggleNotice(item); } });
-    node.dataset.notice = item.id; node.dataset.audience = audience; node.dataset.place = area;
+    const app = this.app || this.plugin.app;
+    const api = notifyApi(app);
+    const rec = item.record;
+    const key = `notice:${item.id}`;
+    const open = this.noticeVisit().open.has(item.id);
+    const audience = groupOf(item, actor);
+    const { icon, tone } = AUDIENCE[audience];
+    const node = itemRow(body, {
+      focusKey: key,
+      className: `orbit-board-notice${item.read ? " is-read" : " is-unread"}${open ? " is-open" : ""}`,
+      onOpen: e => { if (!e?.target?.closest?.(".orbit-board-notice-full")) this.toggleNotice(item); },
+    });
+    node.dataset.notice = item.id;
+    node.dataset.audience = audience;
+    node.dataset.place = area;
     node.setAttribute("aria-expanded", String(open));
-    node.addEventListener("keydown", event => {
-      if (event.target !== node || event.altKey || event.ctrlKey || event.metaKey || event.key !== " ") return;
-      event.preventDefault();
-      this.toggleNotice(item);
+    node.addEventListener("keydown", e => {
+      if (e.target === node && !e.altKey && !e.ctrlKey && !e.metaKey && e.key === " ") {
+        e.preventDefault();
+        this.toggleNotice(item);
+      }
     });
     const [glyph, kindLabel] = ROW_KINDS[fromOrbit(item) ? "orbit" : item.kind] || [icon, item.everyone ? "Announcement" : "Message"];
     kindIcon(kit.cell(node, "mod-icon orbit-board-cell is-kind"), glyph, t(kindLabel), tone);
@@ -198,95 +244,105 @@ const noticesPanel = {
     kit.el(title, "span", "orbit-board-title", noticeTitle(item).slice(0, 120));
     const marks = kit.el(title, "span", "orbit-board-marks");
     if (!item.read) inlineMark(marks, { text: t("Unread"), tone: "accent" });
-    timeCell(node, record ? record.at : item.at);
+    timeCell(node, rec ? rec.at : item.at);
     const actions = kit.cell(node, "mod-actions orbit-board-cell is-actions orbit-board-hover-actions");
-    const button = (action, iconName, name, run, extra = {}) => {
-      const control = kit.iconButton(actions, { icon: iconName, label: name, size: "small", onClick: run, ...extra });
-      control.dataset.focusKey = `${key}-${action}`; control.dataset.action = action;
-      return control;
-    };
-    const targets = jumpTargets(app, this.plugin, item, api);
+    const targets = jumpTargets(app, this.plugin, item, api, this);
     if (targets.length === 1) {
-      const jump = button("open", targets[0].icon === "file-text" ? "arrow-up-right" : targets[0].icon, targets[0].label, () => { void this.plugin.run("Open", () => this.jumpNotice(item, targets[0]), jump, this); });
+      const j = rowAction(actions, `${key}-open`, {
+        icon: targets[0].icon === "file-text" ? "arrow-up-right" : targets[0].icon,
+        label: targets[0].label, action: "open",
+        onClick: () => { void this.plugin.run("Open", () => this.jumpNotice(item, targets[0]), j, this); },
+      });
     } else if (targets.length > 1) {
-      const jump = button("open", "arrow-up-right", t("Open linked items"), event => openMenu(this.plugin, targets.map(target => ({ title: target.label, icon: target.icon, action: () => this.jumpNotice(item, target) })), event, jump, this));
-      jump.setAttribute("aria-haspopup", "menu");
+      const j = rowAction(actions, `${key}-open`, {
+        icon: "arrow-up-right", label: t("Open linked items"), action: "open", hasPopup: "menu",
+        onClick: e => openMenu(this.plugin, targets.map(tgt => ({ title: tgt.label, icon: tgt.icon, action: () => this.jumpNotice(item, tgt) })), e, j, this),
+      });
     }
     if (item.row && area === "fresh") {
-      const archive = button("archive", "archive", t("Archive"), () => { void this.plugin.run("Archive", () => this.archiveNotice(item), archive, this); });
+      const a = rowAction(actions, `${key}-archive`, {
+        icon: "archive", label: t("Archive"), action: "archive",
+        onClick: () => { void this.plugin.run("Archive", () => this.archiveNotice(item), a, this); },
+      });
     } else if (item.row && area === "archive") {
-      const back = button("unread", "circle-dot", t("Mark as unread"), () => { void this.plugin.run("Mark as unread", () => this.restoreNotice(item), back, this); });
+      const b = rowAction(actions, `${key}-unread`, {
+        icon: "circle-dot", label: t("Mark as unread"), action: "unread",
+        onClick: () => { void this.plugin.run("Mark as unread", () => this.restoreNotice(item), b, this); },
+      });
     }
-    if (item.mine && record && !fromOrbit(item)) {
-      const withdraw = button("withdraw", "trash-2", t("Withdraw"), () => { void this.plugin.run("Withdraw", () => api.withdrawNotice(item.id), withdraw, this); });
+    if (item.mine && rec && !fromOrbit(item) && api) {
+      const w = rowAction(actions, `${key}-withdraw`, {
+        icon: "trash-2", label: t("Withdraw"), action: "withdraw",
+        onClick: () => { void this.plugin.run("Withdraw", () => api.withdrawNotice(item.id), w, this); },
+      });
     }
-    const more = button("more", "more-horizontal", t("More actions"), event => openMenu(this.plugin, this.noticeMenu(item, area), event, more, this));
-    more.setAttribute("aria-haspopup", "menu");
-    node.addEventListener("contextmenu", event => { event.preventDefault(); openMenu(this.plugin, this.noticeMenu(item, area), event, node, this); });
+    const more = rowAction(actions, `${key}-more`, {
+      icon: "more-horizontal", label: t("More actions"), action: "more", hasPopup: "menu",
+      onClick: e => openMenu(this.plugin, this.noticeMenu(item, area), e, more, this),
+    });
+    node.addEventListener("contextmenu", e => {
+      e.preventDefault();
+      openMenu(this.plugin, this.noticeMenu(item, area), e, node, this);
+    });
     const meta = kit.el(kit.cell(node, "mod-detail orbit-board-cell is-meta"), "span", "orbit-ui-meta");
-    this.renderNoticeSender(meta, item, { actor, label, members });
-    this.renderNoticeRecipients(meta, item, { actor, label, members });
-    if (open) this.renderNoticeFull(node, item, { actor, label });
-    else {
-      const line = kit.cell(node, "mod-detail orbit-board-cell is-latest");
-      line.textContent = plainLine(noticeBody(item));
+    const tags = agentTags();
+    const putFrom = () => {
+      const name = senderName(item, label);
+      kit.el(meta, "span", "orbit-board-notice-from", name).setAttribute("aria-label", t("{field}: {value}", { field: t("From"), value: name }));
+    };
+    if (fromOrbit(item)) putFrom();
+    else if (!(Array.isArray(item.senders) && item.senders.length > 1 && tags.renderSenders?.(meta, item.senders, { actor, members, shown: 3, size: "s", className: "orbit-board-notice-from" }))
+      && !tags.renderAgentTags(meta, rec ? { agent: rec.agent, authors: rec.authors, members } : { agent: null, authors: item.kind === "report" ? ["agent", actor] : [], members })) {
+      putFrom();
     }
+    if (!(Array.isArray(item.recipients) && item.recipients.length && tags.renderRecipients?.(meta, item.recipients, { actor, members, shown: 3, size: "s", className: "orbit-board-notice-to" })) && (rec || item.kind === "release")) {
+      kit.el(meta, "span", "orbit-board-notice-to", rec ? recipientsText(rec, actor, label) : t("To everyone"));
+    }
+    if (open) this.renderNoticeFull(node, item, { actor, label });
+    else kit.cell(node, "mod-detail orbit-board-cell is-latest").textContent = plainLine(noticeBody(item));
     return node;
   },
 
-  renderNoticeSender(meta, item, { actor, label, members }) {
-    const record = item.record, tags = agentTags();
-    if (fromOrbit(item)) {
-      const name = senderName(item, label), from = kit.el(meta, "span", "orbit-board-notice-from", name);
-      from.setAttribute("aria-label", t("{field}: {value}", { field: t("From"), value: name }));
-      return;
-    }
-    if (Array.isArray(item.senders) && item.senders.length > 1 && typeof tags.renderSenders === "function"
-      && tags.renderSenders(meta, item.senders, { actor, members, shown: 3, size: "s", className: "orbit-board-notice-from" })) return;
-    if (agentTags().renderAgentTags(meta, record ? { agent: record.agent, authors: record.authors, members } : { agent: null, authors: item.kind === "report" ? ["agent", actor] : [], members })) return;
-    const name = senderName(item, label), from = kit.el(meta, "span", "orbit-board-notice-from", name);
-    from.setAttribute("aria-label", t("{field}: {value}", { field: t("From"), value: name }));
-  },
-
-  renderNoticeRecipients(meta, item, { actor, label, members }) {
-    const tags = agentTags();
-    if (Array.isArray(item.recipients) && item.recipients.length && typeof tags.renderRecipients === "function") {
-      const shown = tags.renderRecipients(meta, item.recipients, { actor, members, shown: 3, size: "s", className: "orbit-board-notice-to" });
-      if (shown) return;
-    }
-    if (item.record || item.kind === "release") kit.el(meta, "span", "orbit-board-notice-to", item.record ? recipientsText(item.record, actor, label) : t("To everyone"));
-  },
-
   renderNoticeFull(node, item, { actor, label }) {
-    const app = this.app || this.plugin.app, record = item.record, state = this.noticeVisit();
+    const app = this.app || this.plugin.app;
+    const rec = item.record;
+    const state = this.noticeVisit();
     const full = kit.el(node, "div", "orbit-board-notice-full");
     full.id = `${this.uid}-notice-${String(item.id).replace(/[^A-Za-z0-9_-]/g, "-")}`;
     node.setAttribute("aria-controls", full.id);
     const people = kit.el(full, "div", "orbit-board-notice-people");
-    const line = (field, value) => {
-      const row = kit.el(people, "span", "orbit-board-notice-person");
-      kit.el(row, "span", "orbit-board-notice-field", `${t(field)}${language() === "en" ? ":" : "："}`);
-      kit.el(row, "span", "orbit-board-notice-value", value);
+    const sep = language() === "en" ? ", " : "、";
+    const tags = agentTags();
+    const line = (f, v) => {
+      const r = kit.el(people, "span", "orbit-board-notice-person");
+      kit.el(r, "span", "orbit-board-notice-field", `${t(f)}${language() === "en" ? ":" : "："}`);
+      kit.el(r, "span", "orbit-board-notice-value", v);
     };
-    const tags = agentTags(), agent = record?.agent, separator = language() === "en" ? ", " : "、";
     const senders = Array.isArray(item.senders) && item.senders.length ? item.senders : item.from ? [item.from] : [];
-    line("From", fromOrbit(item) ? senderName(item, label) : senders.length && typeof tags.identityLabel === "function" ? senders.map(identity => tags.identityLabel(identity, actor)).join(separator)
-      : agent ? `${agent.harness}/${agent.model} · ${senderName(item, label)}` : senderName(item, label));
-    line("To", recipientNames(item, actor, label).join(separator));
+    line("From", fromOrbit(item)
+      ? senderName(item, label)
+      : senders.length && typeof tags.identityLabel === "function"
+        ? senders.map(i => tags.identityLabel(i, actor)).join(sep)
+        : rec?.agent
+          ? `${rec.agent.harness}/${rec.agent.model} · ${senderName(item, label)}`
+          : senderName(item, label));
+    line("To", recipientNames(item, actor, label).join(sep));
     const ms = noticeTime(item);
     if (ms) line("Sent at", new Date(ms).toLocaleString(language()));
-    const previous = state.owners.get(item.id);
-    if (previous) { this.removeChild?.(previous.owner); state.owners.delete(item.id); }
+    const prev = state.owners.get(item.id);
+    if (prev) {
+      this.removeChild?.(prev.owner);
+      state.owners.delete(item.id);
+    }
     const owner = new Component();
     this.addChild?.(owner);
-    const text = noticeBody(item) || noticeTitle(item);
-    const sourcePath = record?.paths?.[0] || item.paths?.[0] || "";
-    const target = renderMarkdown(app, full, text, sourcePath, owner);
+    const sourcePath = rec?.paths?.[0] || item.paths?.[0] || "";
+    const target = renderMarkdown(app, full, noticeBody(item) || noticeTitle(item), sourcePath, owner);
     target.classList.add("orbit-board-notice-text");
-    full.addEventListener("click", event => {
-      const link = event.target?.closest?.("a.internal-link");
+    full.addEventListener("click", e => {
+      const link = e.target?.closest?.("a.internal-link");
       if (!link || !full.contains(link)) return;
-      event.preventDefault();
+      e.preventDefault();
       const href = link.dataset?.href || link.getAttribute?.("href") || "";
       if (href) void this.plugin.run("Open", () => app.workspace.openLinkText(href, sourcePath, false), null, this);
     });
@@ -296,14 +352,21 @@ const noticesPanel = {
 
   pruneNoticeOwners() {
     const owners = this.noticeVisit().owners;
-    for (const [id, entry] of owners) if (!entry.target.isConnected) { this.removeChild?.(entry.owner); owners.delete(id); }
+    for (const [id, entry] of owners) {
+      if (!entry.target.isConnected) {
+        this.removeChild?.(entry.owner);
+        owners.delete(id);
+      }
+    }
   },
 
   toggleNotice(item, open = !this.noticeVisit().open.has(item.id)) {
     const state = this.noticeVisit();
-    if (open) state.open.add(item.id); else state.open.delete(item.id);
+    if (open) state.open.add(item.id);
+    else state.open.delete(item.id);
     if (open && item.row && !item.read) {
       state.kept.add(item.id);
+      state.localRead.add(item.id);
       const api = notifyApi(this.app || this.plugin.app);
       if (api) void this.plugin.run("Mark as read", () => api.markRead([item.row], true), null, this);
     }
@@ -313,59 +376,81 @@ const noticesPanel = {
 
   async jumpNotice(item, target) {
     const api = notifyApi(this.app || this.plugin.app);
-    if (item.row && !item.read && item.record && api) { this.noticeVisit().kept.add(item.id); await api.markRead([item.row], true); }
+    if (item.row && !item.read && item.record && api) {
+      const s = this.noticeVisit();
+      s.kept.add(item.id);
+      s.localRead.add(item.id);
+      await api.markRead([item.row], true);
+    }
     return target.run();
   },
 
   async archiveNotice(item) {
-    const state = this.noticeVisit(), api = notifyApi(this.app || this.plugin.app);
+    const state = this.noticeVisit();
+    const api = notifyApi(this.app || this.plugin.app);
     if (!api || !item.row) return;
-    state.kept.delete(item.id); state.archived.add(item.id);
+    state.kept.delete(item.id);
+    state.localRead.delete(item.id);
+    state.archived.add(item.id);
     this.renderData();
-    try { if (!item.read) await api.markRead([item.row], true); }
-    catch (error) { state.archived.delete(item.id); this.renderData(); throw error; }
+    try {
+      if (!item.read) await api.markRead([item.row], true);
+    } catch (err) {
+      state.archived.delete(item.id);
+      this.renderData();
+      throw err;
+    }
   },
 
   async restoreNotice(item) {
-    const state = this.noticeVisit(), api = notifyApi(this.app || this.plugin.app);
+    const state = this.noticeVisit();
+    const api = notifyApi(this.app || this.plugin.app);
     if (!api || !item.row) return;
     state.archived.delete(item.id);
     await api.markRead([item.row], false);
   },
 
   archiveReadNotices() {
-    const state = this.noticeVisit(), items = this.noticeAll(this.plugin.snapshot()) || [];
-    const read = new Set(items.filter(item => item.read === true).map(item => item.id));
-    for (const id of [...state.kept]) if (read.has(id)) state.kept.delete(id);
+    const state = this.noticeVisit();
+    const read = new Set((this.noticeAll(this.plugin.snapshot()) || []).filter(i => i.read === true).map(i => i.id));
+    for (const id of [...state.kept]) {
+      if (read.has(id)) {
+        state.kept.delete(id);
+        state.localRead.delete(id);
+      }
+    }
     this.renderData();
   },
 
   showArchiveRead(count) {
-    const control = this.archiveReadButton;
-    if (!control) return;
-    control.hidden = this.mode !== "notices" || count < 1;
+    const ctrl = this.archiveReadButton;
+    if (!ctrl) return;
+    ctrl.hidden = this.mode !== "notices" || count < 1;
     const text = t("Archive {count} read", { count });
-    const labelEl = control.querySelector(".orbit-ui-btn-label"), countEl = control.querySelector(".orbit-board-archive-count");
-    if (labelEl && labelEl.textContent !== text) labelEl.textContent = text;
-    if (countEl && countEl.textContent !== String(count)) countEl.textContent = String(count);
-    control.setAttribute("aria-label", text);
+    const l = ctrl.querySelector(".orbit-ui-btn-label");
+    const c = ctrl.querySelector(".orbit-board-archive-count");
+    if (l && l.textContent !== text) l.textContent = text;
+    if (c && c.textContent !== String(count)) c.textContent = String(count);
+    ctrl.setAttribute("aria-label", text);
   },
 
   noticeMenu(item, area = "fresh") {
-    const app = this.app || this.plugin.app, api = notifyApi(app), record = item.record, open = this.noticeVisit().open.has(item.id);
+    const app = this.app || this.plugin.app;
+    const api = notifyApi(app);
+    const open = this.noticeVisit().open.has(item.id);
     return [
       { title: open ? "Show less" : "Show more", icon: open ? "chevron-up" : "chevron-down", action: () => this.toggleNotice(item, !open) },
-      ...(item.row ? [{ title: item.read ? "Mark as unread" : "Mark as read", icon: item.read ? "circle-dot" : "check", action: () => (item.read ? this.restoreNotice(item) : api.markRead([item.row], true)) }] : []),
+      ...(item.row && api ? [{ title: item.read ? "Mark as unread" : "Mark as read", icon: item.read ? "circle-dot" : "check", action: () => item.read ? this.restoreNotice(item) : api.markRead([item.row], true) }] : []),
       ...(item.row && area === "fresh" ? [{ title: "Archive", icon: "archive", action: () => this.archiveNotice(item) }] : []),
-      ...jumpTargets(app, this.plugin, item, api).map(target => ({ title: target.label, icon: target.icon, action: () => this.jumpNotice(item, target) })),
-      ...(item.mine && record && !fromOrbit(item) ? ["separator", { title: "Withdraw", icon: "trash-2", action: () => api.withdrawNotice(item.id) }] : []),
+      ...jumpTargets(app, this.plugin, item, api, this).map(tgt => ({ title: tgt.label, icon: tgt.icon, action: () => this.jumpNotice(item, tgt) })),
+      ...(item.mine && item.record && !fromOrbit(item) && api ? ["separator", { title: "Withdraw", icon: "trash-2", action: () => api.withdrawNotice(item.id) }] : []),
     ];
   },
 
   revealNotice() {
     const id = this.focusNotice;
     if (!id) return;
-    const row = [...this.board.querySelectorAll(".orbit-board-notice")].find(node => node.dataset.notice === id);
+    const row = [...this.board.querySelectorAll(".orbit-board-notice")].find(n => n.dataset.notice === id);
     if (!row) return;
     this.focusNotice = "";
     flashElement(row, { block: "center" });
@@ -380,21 +465,30 @@ const noticesPanel = {
 };
 
 class NoticeModal extends BoardModal {
-  constructor(plugin, api) { super(plugin); this.api = api; }
+  constructor(plugin, api) {
+    super(plugin);
+    this.api = api;
+  }
 
   onOpen() {
     this.mount("New notice", "narrow");
     element(this.hero, "p", "orbit-board-dialog-lead", "A notice reaches every member you choose in Orbit Notify, with a system banner, and stays on the message board for 30 days.");
-    const snapshot = this.plugin.snapshot(), actor = snapshot.actor, model = noticeModel();
+    const snap = this.plugin.snapshot();
+    const model = noticeModel();
     const form = element(this.contentEl, "form", "orbit-board-dialog-form");
-    form.addEventListener("submit", event => { event.preventDefault(); this.primary?.click(); });
+    form.addEventListener("submit", e => {
+      e.preventDefault();
+      this.primary?.click();
+    });
     let known = [];
-    try { known = typeof this.api.identities === "function" ? this.api.identities()?.agents || [] : []; } catch { known = []; }
-    this.addressing = require("./notice-addressing").renderNoticeAddressing(form, { actor, members: snapshot.members || [], agents: known, onChange: () => this.check() });
+    try { known = typeof this.api.identities === "function" ? this.api.identities()?.agents || [] : []; } catch {}
+    this.addressing = require("./notice-addressing").renderNoticeAddressing(form, { actor: snap.actor, members: snap.members || [], agents: known, onChange: () => this.check() });
     this.title = kitField(form, "Title (optional)", wrap => input(wrap, "text", ""), { field: "title" });
     this.title.maxLength = model.NOTICE_TITLE_MAX;
     this.body = kitField(form, "Text", wrap => element(wrap, "textarea", "orbit-board-notice-body"), { field: "body", wide: true });
-    this.body.rows = 6; this.body.maxLength = model.NOTICE_BODY_MAX; this.body.required = true;
+    this.body.rows = 6;
+    this.body.maxLength = model.NOTICE_BODY_MAX;
+    this.body.required = true;
     this.counter = element(form, "p", "orbit-ui-field-help orbit-board-notice-count");
     this.counter.setAttribute("aria-live", "polite");
     this.body.addEventListener("input", () => this.check());
@@ -407,12 +501,15 @@ class NoticeModal extends BoardModal {
     this.body.focus();
   }
 
-  recipients() { return this.addressing.recipients(); }
+  recipients() {
+    return this.addressing.recipients();
+  }
 
   check() {
-    const length = this.body.value.trim().length, model = noticeModel();
-    this.counter.textContent = t("{count}/{max} characters", { count: length, max: model.NOTICE_BODY_MAX });
-    const ready = length > 0 && length <= model.NOTICE_BODY_MAX && this.recipients().length > 0;
+    const len = this.body.value.trim().length;
+    const max = noticeModel().NOTICE_BODY_MAX;
+    this.counter.textContent = t("{count}/{max} characters", { count: len, max });
+    const ready = len > 0 && len <= max && this.recipients().length > 0;
     this.primary.disabled = !ready;
     this.setStatus(this.status, this.addressing.problem(), "info");
     return ready;
@@ -427,7 +524,9 @@ class NoticeModal extends BoardModal {
     }, this.primary);
   }
 
-  showError(message) { this.setStatus(this.status, message, "error"); }
+  showError(msg) {
+    this.setStatus(this.status, msg, "error");
+  }
 }
 
 module.exports = { noticesPanel, NoticeModal, notifyApi, groupOf, followPath };

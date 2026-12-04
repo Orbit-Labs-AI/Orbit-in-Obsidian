@@ -8,9 +8,15 @@ const { place } = require("../../orbit-collab-core/store-layout");
 const { element, input, conflicted, copy, changedFields, assertUnchanged, errorText } = require("./ui");
 
 const VARIANTS = ["primary", "soft", "quiet", "danger", "link"];
+let dialogSerial = 0;
+
 function kitButton(parent, label, onClick, { icon = "", mods = [], title = "" } = {}) {
-  const node = kit.button(parent, { label: label ? t(label) : "", icon: icon || undefined, variant: mods.filter(mod => VARIANTS.includes(mod)).join(" "),
-    size: mods.includes("small") ? "small" : mods.includes("large") ? "large" : undefined, onClick: onClick || undefined, tooltip: title ? t(title) : undefined });
+  const node = kit.button(parent, {
+    label: label ? t(label) : "", icon: icon || undefined,
+    variant: mods.filter(m => VARIANTS.includes(m)).join(" "),
+    size: mods.includes("small") ? "small" : mods.includes("large") ? "large" : undefined,
+    onClick: onClick || undefined, tooltip: title ? t(title) : undefined,
+  });
   if (mods.includes("flush")) node.classList.add("mod-flush");
   return node;
 }
@@ -19,24 +25,79 @@ function kitField(parent, label, build, { wide = false, help = "", className = "
   const wrap = element(parent, "label", `orbit-ui-field${wide ? " is-wide" : ""}${className ? ` ${className}` : ""}`);
   if (field) wrap.dataset.field = field;
   element(wrap, "span", "orbit-ui-field-label", label);
-  const control = build(wrap);
+  const ctrl = build(wrap);
   if (help) element(wrap, "span", "orbit-ui-field-help", help);
-  return control;
+  return ctrl;
 }
 
-let dialogSerial = 0;
+function buildFooter(parent) {
+  const bar = element(parent, "footer", "orbit-ui-modal-footer orbit-board-dialog-footer");
+  const start = element(bar, "div", "orbit-board-dialog-actions");
+  element(bar, "span", "orbit-ui-spacer");
+  return { bar, start, end: element(bar, "div", "orbit-board-dialog-actions") };
+}
+
+function buildStatusLine(parent) {
+  const node = element(parent, "div", "orbit-ui-banner orbit-board-dialog-status");
+  node.setAttribute("role", "status");
+  node.hidden = true;
+  return node;
+}
+
+function applyStatus(node, message, tone = "warning") {
+  if (!node) return;
+  node.textContent = message ? t(message) : "";
+  node.dataset.tone = tone;
+  node.hidden = !message;
+}
+
+function runHostAttempt(host, plugin, label, action, control) {
+  return plugin.run(label, async () => {
+    host.error = "";
+    try { await action(); }
+    catch (err) { host.error = t("{field}: {value}", { field: t(label), value: errorText(err) }); }
+    if (!host.disposed) host.showError?.(host.error);
+  }, control);
+}
+
+function createDetailHost(plugin, container, { title = "", close, openTask, openDecision } = {}) {
+  container.classList.add("orbit-board-modal");
+  const hero = element(container, "header", "orbit-ui-modal-hero");
+  const heading = element(hero, "h2", "orbit-board-dialog-title", title);
+  const renderOwner = new Component();
+  renderOwner.load();
+  const host = {
+    app: plugin.app, contentEl: container, hero, heading, renderOwner, disposed: false, error: "",
+    statusLine: (p = container) => buildStatusLine(p),
+    setStatus: applyStatus,
+    footer: (p = container) => buildFooter(p),
+    attempt: (label, action, ctrl) => runHostAttempt(host, plugin, label, action, ctrl),
+    watch(cb) { host.unsubscribe?.(); host.unsubscribe = plugin.subscribe(() => { if (!host.disposed) cb(); }); },
+    close: () => close?.(),
+    openTask: id => (openTask ? openTask(id) : plugin.openTask(id)),
+    openDecision: id => (openDecision ? openDecision(id) : plugin.openDecision(id)),
+    dispose() {
+      if (host.disposed) return;
+      host.disposed = true;
+      host.unsubscribe?.();
+      renderOwner.unload();
+    },
+  };
+  return host;
+}
+
 class BoardModal extends Modal {
   constructor(plugin) {
     super(plugin.app);
     this.plugin = plugin;
     this.disposed = false;
-    this.renderOwner = new Component(); this.renderOwner.load();
+    this.renderOwner = new Component();
+    this.renderOwner.load();
   }
 
   mount(title, size = "") {
     this.disposed = false;
-    this.modalEl.classList.add("orbit-ui-modal", "orbit-board-dialog");
-    if (size) this.modalEl.classList.add(`mod-${size}`);
+    this.modalEl.classList.add("orbit-ui-modal", "orbit-board-dialog", ...(size ? [`mod-${size}`] : []));
     this.contentEl.classList.add("orbit-board-modal");
     this.hero = element(this.contentEl, "header", "orbit-ui-modal-hero");
     this.heading = element(this.hero, "h2", "orbit-board-dialog-title", title);
@@ -46,61 +107,25 @@ class BoardModal extends Modal {
     if (!this.modalEl.getAttribute("role")) this.modalEl.setAttribute("role", "dialog");
     this.modalEl.setAttribute("aria-modal", "true");
     this.plugin.modals.add(this);
-    this.bindPrimaryKey();
+    if (!this.primaryKeyBound) {
+      this.primaryKeyBound = true;
+      const run = () => {
+        if (this.contentEl.ownerDocument?.activeElement?.closest?.(".orbit-discussion")) return false;
+        if (this.primary && !this.primary.disabled && this.contentEl.contains(this.primary)) this.primary.click();
+        return true;
+      };
+      if (typeof this.scope?.register === "function") this.scope.register(["Mod"], "Enter", () => { run(); return false; });
+      else this.modalEl.addEventListener?.("keydown", e => {
+        if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.defaultPrevented && run()) e.preventDefault();
+      });
+    }
   }
 
-  bindPrimaryKey() {
-    if (this.primaryKeyBound) return;
-    this.primaryKeyBound = true;
-    const run = () => {
-      const active = this.contentEl.ownerDocument?.activeElement;
-      if (active?.closest?.(".orbit-discussion")) return false;
-      if (this.primary && !this.primary.disabled && this.contentEl.contains(this.primary)) this.primary.click();
-      return true;
-    };
-    if (typeof this.scope?.register === "function") this.scope.register(['Mod'], 'Enter', () => { run(); return false; });
-    else this.modalEl.addEventListener?.("keydown", event => {
-      if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.defaultPrevented && run()) event.preventDefault();
-    });
-  }
-
-  footer(parent = this.contentEl) {
-    const bar = element(parent, "footer", "orbit-ui-modal-footer orbit-board-dialog-footer");
-    const start = element(bar, "div", "orbit-board-dialog-actions");
-    element(bar, "span", "orbit-ui-spacer");
-    const end = element(bar, "div", "orbit-board-dialog-actions");
-    return { bar, start, end };
-  }
-
-  statusLine(parent = this.contentEl) {
-    const node = element(parent, "div", "orbit-ui-banner orbit-board-dialog-status");
-    node.setAttribute("role", "status");
-    node.hidden = true;
-    return node;
-  }
-
-  setStatus(node, message, tone = "warning") {
-    if (!node) return;
-    node.textContent = message ? t(message) : "";
-    node.dataset.tone = tone;
-    node.hidden = !message;
-  }
-
-  attempt(label, action, control) {
-    return this.plugin.run(label, async () => {
-      this.error = "";
-      try { await action(); }
-      catch (error) { this.error = t("{field}: {value}", { field: t(label), value: errorText(error) }); }
-      if (!this.disposed) this.showError?.(this.error);
-    }, control);
-  }
-
-  watch(callback) {
-    this.unsubscribe?.();
-    this.unsubscribe = this.plugin.subscribe(() => {
-      if (!this.disposed) callback();
-    });
-  }
+  footer(parent = this.contentEl) { return buildFooter(parent); }
+  statusLine(parent = this.contentEl) { return buildStatusLine(parent); }
+  setStatus(node, msg, tone) { applyStatus(node, msg, tone); }
+  attempt(label, action, ctrl) { return runHostAttempt(this, this.plugin, label, action, ctrl); }
+  watch(cb) { this.unsubscribe?.(); this.unsubscribe = this.plugin.subscribe(() => { if (!this.disposed) cb(); }); }
 
   onClose() {
     this.disposed = true;
@@ -116,8 +141,8 @@ class SaveViewModal extends BoardModal {
     super(plugin);
     this.view = view;
     this.state = copy(view.state);
-    this.previous = plugin.snapshot().views.find((record) => record.id === view.selectedViewId);
-    if (this.previous) this.previous = copy(this.previous);
+    const prev = plugin.snapshot().views.find(r => r.id === view.selectedViewId);
+    this.previous = prev ? copy(prev) : null;
   }
 
   onOpen() {
@@ -131,47 +156,44 @@ class SaveViewModal extends BoardModal {
     const row = element(form, "label", "orbit-board-check-row");
     row.hidden = !this.previous;
     this.overwrite = input(row, "checkbox", false);
+    this.overwrite.disabled = !own;
     const text = element(row, "span", "orbit-board-check-text");
     element(text, "span", "", "Update the selected view");
     element(text, "span", "orbit-ui-field-help", own ? "Only its owner can update it. Leave unchecked to save a copy." : "You can't update this view, so a copy will be saved.");
-    this.overwrite.disabled = !own;
     element(form, "p", "orbit-ui-field-help", "Shared views are visible to all collaborators; names and filters are not private.");
-    if (this.view.unshared?.length) kit.el(form, "p", "orbit-ui-field-help orbit-board-save-local",
-      t("These filters stay on this device and are not saved in the shared view: {fields}.", { fields: this.view.unshared.join(language() === "en" ? ", " : "、") }));
+    if (this.view.unshared?.length) {
+      kit.el(form, "p", "orbit-ui-field-help orbit-board-save-local",
+        t("These filters stay on this device and are not saved in the shared view: {fields}.", { fields: this.view.unshared.join(language() === "en" ? ", " : "、") }));
+    }
     this.banner = this.statusLine(form);
     const { end } = this.footer(form);
     kitButton(end, "Cancel", () => this.close(), { mods: ["quiet"] });
     this.save = this.primary = kitButton(end, "Save view", null, { mods: ["primary"] });
     this.save.type = "submit";
-    form.addEventListener("submit", event => {
-      event.preventDefault();
-      void this.attempt("Save view", () => this.submit(), this.save);
-    });
+    form.addEventListener("submit", e => { e.preventDefault(); void this.attempt("Save view", () => this.submit(), this.save); });
     const update = () => {
-      const snapshot = this.plugin.snapshot();
-      if (!this.error) this.setStatus(this.banner, snapshot.canWrite ? "" : snapshot.reason);
-      this.save.disabled = !snapshot.canWrite;
+      const snap = this.plugin.snapshot();
+      if (!this.error) this.setStatus(this.banner, snap.canWrite ? "" : snap.reason);
+      this.save.disabled = !snap.canWrite;
     };
-    this.showError = message => message ? this.setStatus(this.banner, message, "error") : update();
+    this.showError = msg => msg ? this.setStatus(this.banner, msg, "error") : update();
     this.watch(update);
     update();
     this.name.focus();
   }
 
   async submit() {
-    const api = await this.plugin.readyProvider(true);
-    const name = this.name.value.trim();
+    const api = await this.plugin.readyProvider(true), name = this.name.value.trim();
     if (!name) throw new Error("Enter a view name.");
     const draft = { name, filters: this.state.filters, groupBy: this.state.groupBy, sortBy: this.state.sortBy };
-    let id = newId();
-    let patch = draft;
+    let id = newId(), patch = draft;
     if (this.overwrite.checked) {
       if (!this.previous) throw new Error("Choose a view to update first.");
       id = this.previous.id;
-      const current = api.get("view", id);
-      if (!current || current.values.owner !== api.getActor() || conflicted(current)) throw new Error("This view is unavailable, conflicted or belongs to another member. Save a copy instead.");
+      const cur = api.get("view", id);
+      if (!cur || cur.values.owner !== api.getActor() || conflicted(cur)) throw new Error("This view is unavailable, conflicted or belongs to another member. Save a copy instead.");
       patch = changedFields(this.previous.values, draft);
-      assertUnchanged(this.previous.values, current.values, Object.keys(patch));
+      assertUnchanged(this.previous.values, cur.values, Object.keys(patch));
     }
     if (Object.keys(patch).length) await api.mutate("view", id, patch);
     this.view.selectedViewId = id;
@@ -183,29 +205,27 @@ class SaveViewModal extends BoardModal {
 class ScopeModal extends BoardModal {
   onOpen() {
     this.mount("Scan scope", "narrow");
-    const service = this.plugin.provider()?.workspace;
+    const svc = this.plugin.provider()?.workspace;
     element(this.hero, "p", "orbit-board-dialog-lead", t("The Board and notifications read only these folders. {path} is always included; hidden, private and archive folders are always skipped.", { path: place("tasks") }));
     this.banner = this.statusLine();
-    if (!service) { this.setStatus(this.banner, "Update and enable Orbit Identity first.", "error"); return; }
+    if (!svc) { this.setStatus(this.banner, "Update and enable Orbit Identity first.", "error"); return; }
     const form = element(this.contentEl, "form", "orbit-board-dialog-form");
-    const area = (label, help, value, rows, placeholder, field) => kitField(form, label, wrap => {
+    const area = (label, help, val, rows, ph, field) => kitField(form, label, wrap => {
       const node = element(wrap, "textarea", "orbit-board-folder-list");
-      node.rows = rows; node.value = value.join("\n"); node.spellcheck = false;
-      node.placeholder = t(placeholder);
+      node.rows = rows; node.value = val.join("\n"); node.spellcheck = false; node.placeholder = t(ph);
       return node;
     }, { help, field });
-    const whole = service.scope.watchedFolders.includes("");
     const watched = area("Include folders", "One vault-relative folder per line; no wildcards. Leave empty to scan the whole vault.",
-      whole ? [] : service.scope.watchedFolders, 6, "Whole vault. Or one folder per line, for example Projects/Launch", "include");
-    const excluded = area("Exclude folders", "Subfolders to skip inside the included folders.", service.scope.excludedFolders, 3, "One folder per line, for example Projects/Launch", "exclude");
-    this.showError = message => this.setStatus(this.banner, message, "error");
+      svc.scope.watchedFolders.includes("") ? [] : svc.scope.watchedFolders, 6, "Whole vault. Or one folder per line, for example Projects/Launch", "include");
+    const excluded = area("Exclude folders", "Subfolders to skip inside the included folders.", svc.scope.excludedFolders, 3, "One folder per line, for example Projects/Launch", "exclude");
+    this.showError = msg => this.setStatus(this.banner, msg, "error");
     const { end } = this.footer(form);
     kitButton(end, "Cancel", () => this.close(), { mods: ["quiet"] });
     const save = this.primary = kitButton(end, "Save and scan", null, { mods: ["primary"] });
     save.type = "submit";
-    const lines = node => node.value.split("\n").map(path => path.trim().replace(/^\/+|\/+$/g, "")).filter(Boolean);
-    form.addEventListener("submit", event => {
-      event.preventDefault();
+    const lines = n => n.value.split("\n").map(p => p.trim().replace(/^\/+|\/+$/g, "")).filter(Boolean);
+    form.addEventListener("submit", e => {
+      e.preventDefault();
       void this.attempt("Save and scan", async () => {
         const api = await this.plugin.readyProvider(true), folders = lines(watched);
         await api.workspace.configure({ version: 1, watchedFolders: folders.length ? folders : [""], excludedFolders: lines(excluded) });
@@ -216,4 +236,4 @@ class ScopeModal extends BoardModal {
   }
 }
 
-module.exports = { BoardModal, SaveViewModal, ScopeModal, kitButton, kitField };
+module.exports = { BoardModal, SaveViewModal, ScopeModal, kitButton, kitField, createDetailHost };

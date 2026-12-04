@@ -17,7 +17,8 @@ const OBSERVATIONS = new Set(["source-observation", "initial-index"]);
 const ROWS = 40;
 const ACTIVITY_SKELETON_ROWS = 3;
 
-const differing = (a = {}, b = {}) => Object.keys(a).filter(key => key !== "values" && key !== "source" && a[key] !== undefined && b[key] !== undefined && stable(a[key]) !== stable(b[key]));
+const differing = (a = {}, b = {}) => Object.keys(a).filter(k => k !== "values" && k !== "source" && a[k] !== undefined && b[k] !== undefined && stable(a[k]) !== stable(b[k]));
+
 function observedChange(entry, id) {
   const find = list => Array.isArray(list) ? list.find(item => item?.id === id) : undefined;
   const full = [find(entry.before), find(entry.after)], [before, after] = full.map(observedItem);
@@ -26,98 +27,90 @@ function observedChange(entry, id) {
   if ((!before || !after) && full.find(Boolean)?.source?.stable === false) return null;
   if (!before) return { key, text: entry.action === "initial-index" ? "First recorded" : "Appeared in the source" };
   if (!after) return { key, text: "Removed from the source" };
-  const item = differing(before, after), source = differing(before.source, after.source), changed = new Set(differing(before.values, after.values));
-  if (!item.length && !source.length && !changed.size) return null;
+  const item = differing(before, after), src = differing(before.source, after.source), changed = new Set(differing(before.values, after.values));
+  if (!item.length && !src.length && !changed.size) return null;
   if (item.includes("assignees")) changed.add("assignee");
   if (item.includes("parentId")) changed.add("parentId");
-  const moved = source.includes("path");
+  const moved = src.includes("path");
   if (moved && before.values?.note === before.source.path && after.values?.note === after.source.path) changed.delete("note");
-  const fields = TASK_FIELDS.filter(field => changed.has(field));
+  const fields = TASK_FIELDS.filter(f => changed.has(f));
   if (fields.length) return { key, fields };
   if (moved) return { key, text: "Source moved to {name}", name: noteName(after.source.path) };
-  return { key, text: source.includes("text") ? "The source text changed" : "The source document changed" };
+  return { key, text: src.includes("text") ? "The source text changed" : "The source document changed" };
 }
-function observerMark(row, login, api) {
-  const mark = element(row, "span", "orbit-board-activity-icon"), label = api?.getMembers?.().find(member => member.id === login)?.label;
-  setIcon(mark, "eye"); mark.setAttribute("role", "img");
-  mark.setAttribute("aria-label", t("Recorded by {name}'s device; who made the change is unknown", { name: label && label !== login ? `${label} (@${login})` : `@${login}` }));
-}
-function movedRows(api, record, since = "") {
-  const moves = api?.moves, rows = [], seen = new Set();
-  if (typeof moves?.history !== "function" || !record) return rows;
-  const name = (path, other) => noteName(path) !== noteName(other) ? noteName(path) : String(path).replace(/\.md$/i, "");
-  const add = (path, text) => {
-    if (typeof path !== "string" || !path || seen.has(path)) return;
-    seen.add(path);
-    let chain = [];
-    try { chain = moves.history(path) || []; } catch { chain = []; }
-    for (const move of chain) {
-      const at = new Date(move.at).toISOString();
-      if (since && at < since) continue;
-      rows.push({ at, actor: move.login || "", text, from: name(move.from, move.to), to: name(move.to, move.from), moved: true });
-    }
-  };
-  const links = documentLinks(record);
-  for (const path of links) add(path, "Related document “{from}” moved to “{to}”");
+
+function docPathsOf(record) {
+  const links = documentLinks(record), out = links.map(p => [p, "related"]);
   const note = record.values?.note;
-  if (note && note !== record.source?.path && !links.includes(note)) add(note, "Source note “{from}” moved to “{to}”");
-  return rows;
+  if (note && note !== record.source?.path && !links.includes(note)) out.push([note, "source"]);
+  return out;
 }
-function lifecycleRows(app, record, since = "") {
-  const lifecycle = documentLifecycle(app), rows = [], seen = new Set();
-  if (!lifecycle || !record) return rows;
-  const add = (path, kind) => {
-    if (typeof path !== "string" || !path || seen.has(path)) return;
-    seen.add(path);
-    for (const entry of documentEvents(app, path, lifecycle)) {
-      if (!["deleted", "restored"].includes(entry.event)) continue;
-      const at = new Date(entry.at).toISOString();
-      if (since && at < since) continue;
-      const text = entry.event === "deleted" ? (kind === "source" ? "Source note “{from}” was deleted" : "Related document “{from}” was deleted")
-        : kind === "source" ? "Source note “{from}” was restored" : "Related document “{from}” was restored";
-      rows.push({ at, actor: entry.by || "", text, from: noteName(entry.path || path), lifecycle: true });
+
+function extraDocRows(app, api, record, since = "") {
+  if (!record) return [];
+  const rows = [], seenM = new Set(), seenL = new Set(), moves = api?.moves, lifecycle = documentLifecycle(app);
+  const label = (p, o) => noteName(p) !== noteName(o) ? noteName(p) : String(p).replace(/\.md$/i, "");
+  for (const [path, kind] of docPathsOf(record)) {
+    if (typeof path !== "string" || !path) continue;
+    if (typeof moves?.history === "function" && !seenM.has(path)) {
+      seenM.add(path);
+      let chain = []; try { chain = moves.history(path) || []; } catch {}
+      const text = kind === "source" ? "Source note “{from}” moved to “{to}”" : "Related document “{from}” moved to “{to}”";
+      for (const m of chain) {
+        const at = new Date(m.at).toISOString();
+        if (!since || at >= since) rows.push({ at, actor: m.login || "", text, from: label(m.from, m.to), to: label(m.to, m.from), moved: true });
+      }
     }
-  };
-  const links = documentLinks(record);
-  for (const path of links) add(path, "related");
-  const note = record.values?.note;
-  if (note && note !== record.source?.path && !links.includes(note)) add(note, "source");
-  return rows;
-}
-function observedRows(audit, id) {
-  const rows = [];
-  for (const entry of audit.filter(item => OBSERVATIONS.has(item.action)).sort((a, b) => a.at.localeCompare(b.at))) {
-    const change = observedChange(entry, id);
-    if (!change || rows.at(-1)?.key === change.key || (entry.action === "initial-index" && rows.length)) continue;
-    rows.push({ ...change, at: entry.at, actor: entry.observedBy || "", observed: true });
+    if (lifecycle && !seenL.has(path)) {
+      seenL.add(path);
+      for (const e of documentEvents(app, path, lifecycle)) {
+        if (e.event !== "deleted" && e.event !== "restored") continue;
+        const at = new Date(e.at).toISOString();
+        if (since && at < since) continue;
+        const text = e.event === "deleted"
+          ? (kind === "source" ? "Source note “{from}” was deleted" : "Related document “{from}” was deleted")
+          : (kind === "source" ? "Source note “{from}” was restored" : "Related document “{from}” was restored");
+        rows.push({ at, actor: e.by || "", text, from: noteName(e.path || path), lifecycle: true });
+      }
+    }
   }
-  return rows.reverse();
+  return rows;
 }
 
 async function activityEntries(plugin, app, id) {
   const api = plugin.provider(), record = api?.get?.("task", id);
   const audit = typeof api?.workspace?.history === "function" ? await api.workspace.history(id, 200) : [];
-  const intents = new Map(audit.map(entry => [entry.id, entry]));
-  let entries = [...audit.filter(entry => ACTIVITY[entry.action]).map(entry => ({ at: entry.at, actor: entry.actor || entry.observedBy || "", text: ACTIVITY[entry.action],
-    fields: Object.keys(intents.get(entry.intent)?.patch || {}), name: typeof entry.to === "string" ? noteName(entry.to) : "" })), ...observedRows(audit, id)].sort((a, b) => b.at.localeCompare(a.at));
-  if (!entries.length) entries = (record?.history || []).map((event, index) => ({ at: event.at, actor: event.by || event.actor, admin: Boolean(event.by) || event.admin === true,
-    text: index ? "Updated the task" : "Created the task", fields: index ? Object.keys(event.patch || {}) : [] })).reverse();
-  const shown = followTasks(api, [record].filter(Boolean))[0], times = [...audit.map(entry => entry.at), ...(record?.history || []).map(event => event.at)].filter(at => typeof at === "string").sort();
-  return [...entries, ...movedRows(api, shown, times[0] || ""), ...lifecycleRows(app, shown, times[0] || "")].sort((a, b) => b.at.localeCompare(a.at));
+  const intents = new Map(audit.map(e => [e.id, e])), obs = [];
+  for (const e of audit.filter(i => OBSERVATIONS.has(i.action)).sort((a, b) => a.at.localeCompare(b.at))) {
+    const ch = observedChange(e, id);
+    if (ch && obs.at(-1)?.key !== ch.key && !(e.action === "initial-index" && obs.length)) obs.push({ ...ch, at: e.at, actor: e.observedBy || "", observed: true });
+  }
+  let entries = [
+    ...audit.filter(e => ACTIVITY[e.action]).map(e => ({ at: e.at, actor: e.actor || e.observedBy || "", text: ACTIVITY[e.action], fields: Object.keys(intents.get(e.intent)?.patch || {}), name: typeof e.to === "string" ? noteName(e.to) : "" })),
+    ...obs.reverse(),
+  ].sort((a, b) => b.at.localeCompare(a.at));
+  if (!entries.length) entries = (record?.history || []).map((ev, i) => ({ at: ev.at, actor: ev.by || ev.actor, admin: Boolean(ev.by) || ev.admin === true, text: i ? "Updated the task" : "Created the task", fields: i ? Object.keys(ev.patch || {}) : [] })).reverse();
+  const shown = followTasks(api, [record].filter(Boolean))[0];
+  const since = [...audit.map(e => e.at), ...(record?.history || []).map(e => e.at)].filter(at => typeof at === "string").sort()[0] || "";
+  return [...entries, ...extraDocRows(app, api, shown, since)].sort((a, b) => b.at.localeCompare(a.at));
 }
 
 function drawActivity(plugin, list, entries) {
   const api = plugin.provider();
-  for (const entry of entries.slice(0, ROWS)) {
-    const row = element(list, "div", `orbit-board-activity-row${entry.observed ? " is-observed" : ""}`);
-    if (entry.observed) observerMark(row, entry.actor, api);
-    else if (entry.actor) api?.renderPerson?.(row, entry.actor);
-    if (entry.admin) element(row, "span", "orbit-ui-chip orbit-board-activity-admin", "Admin").dataset.tone = "purple";
-    const text = element(row, "span", "orbit-board-activity-text");
-    const known = [...new Set((entry.fields || []).filter(field => TASK_FIELDS.includes(field) || field === "assignees").map(field => field === "assignees" ? "assignee" : field))];
-    text.textContent = known.length ? t(entry.observed ? "{fields} changed" : "Changed {fields}", { fields: known.map(fieldLabel).join(t(", ")) }) : t(entry.text, { name: entry.name, from: entry.from, to: entry.to });
+  for (const e of entries.slice(0, ROWS)) {
+    const row = element(list, "div", `orbit-board-activity-row${e.observed ? " is-observed" : ""}`);
+    if (e.observed) {
+      const mark = element(row, "span", "orbit-board-activity-icon"), label = api?.getMembers?.().find(m => m.id === e.actor)?.label;
+      setIcon(mark, "eye"); mark.setAttribute("role", "img");
+      mark.setAttribute("aria-label", t("Recorded by {name}'s device; who made the change is unknown", { name: label && label !== e.actor ? `${label} (@${e.actor})` : `@${e.actor}` }));
+    } else if (e.actor) api?.renderPerson?.(row, e.actor);
+    if (e.admin) element(row, "span", "orbit-ui-chip orbit-board-activity-admin", "Admin").dataset.tone = "purple";
+    const known = [...new Set((e.fields || []).filter(f => TASK_FIELDS.includes(f) || f === "assignees").map(f => f === "assignees" ? "assignee" : f))];
+    element(row, "span", "orbit-board-activity-text").textContent = known.length
+      ? t(e.observed ? "{fields} changed" : "Changed {fields}", { fields: known.map(fieldLabel).join(t(", ")) })
+      : t(e.text, { name: e.name, from: e.from, to: e.to });
     const time = element(row, "time", "orbit-board-activity-time");
-    time.textContent = relativeTime(entry.at); time.title = dateTime(entry.at);
+    time.textContent = relativeTime(e.at); time.title = dateTime(e.at);
   }
 }
 
@@ -135,10 +128,9 @@ async function renderActivity(plugin, app, id, list, current) {
   });
   holder.load = createLoadState({
     isEmpty: entries => !entries?.length,
-    onChange: snapshot => {
-      if (current()) { surface.update(snapshot); return; }
-      surface.destroy();
-      queueMicrotask(() => holder.load.destroy());
+    onChange: snap => {
+      if (current()) { surface.update(snap); return; }
+      surface.destroy(); queueMicrotask(() => holder.load.destroy());
     },
   });
   return holder.load.request(() => activityEntries(plugin, app, id));

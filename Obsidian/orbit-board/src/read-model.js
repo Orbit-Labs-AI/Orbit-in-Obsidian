@@ -11,47 +11,34 @@ let providerSerial = 0;
 
 function providerId(api) {
   if (!api || typeof api !== "object") return 0;
-  if (!providerIds.has(api)) providerIds.set(api, ++providerSerial);
-  return providerIds.get(api);
+  return providerIds.get(api) || providerIds.set(api, ++providerSerial).get(api);
 }
 
-function frozenSameList(previous, next) {
-  if (!Array.isArray(previous) || !Array.isArray(next) || previous === next || previous.length !== next.length) return false;
-  for (let index = 0; index < next.length; index++) {
-    if (next[index] !== previous[index] || !Object.isFrozen(next[index])) return false;
-  }
+function frozenSameList(prev, next) {
+  if (!Array.isArray(prev) || !Array.isArray(next) || prev === next || prev.length !== next.length) return false;
+  for (let i = 0; i < next.length; i++) if (next[i] !== prev[i] || !Object.isFrozen(next[i])) return false;
   return true;
 }
 
-const stringList = value => Array.isArray(value) && value.every(item => typeof item === "string") ? value : null;
+const stringList = v => Array.isArray(v) && v.every(x => typeof x === "string") ? v : null;
 
 function journalKindsOf(detail) {
   if (!detail || typeof detail !== "object") return null;
-  const kinds = stringList(detail.kinds) || stringList(detail.keys)?.map(key => key.includes("/") ? key.slice(0, key.indexOf("/")) : "");
-  if (!kinds || kinds.some(kind => !JOURNAL_KINDS.has(kind))) return null;
-  return new Set(kinds);
+  const kinds = stringList(detail.kinds) || stringList(detail.keys)?.map(k => k.includes("/") ? k.slice(0, k.indexOf("/")) : "");
+  return kinds && !kinds.some(k => !JOURNAL_KINDS.has(k)) ? new Set(kinds) : null;
 }
 
 function recordDeltaOf(detail) {
   if (!detail || typeof detail !== "object" || !Number.isFinite(detail.recordsRevision)) return null;
-  const records = detail.records;
-  const unknown = { revision: detail.recordsRevision, ids: null };
-  if (!records || typeof records !== "object") return unknown;
-  const changed = stringList(records.changed), removed = stringList(records.removed);
-  const headsOnly = records.headsOnly === undefined || typeof records.headsOnly === "boolean" ? [] : stringList(records.headsOnly);
-  if (!changed || !removed || !headsOnly) return unknown;
-  return { revision: detail.recordsRevision, ids: [...changed, ...removed, ...headsOnly] };
+  const r = detail.records, unknown = { revision: detail.recordsRevision, ids: null };
+  if (!r || typeof r !== "object") return unknown;
+  const changed = stringList(r.changed), removed = stringList(r.removed);
+  const headsOnly = r.headsOnly === undefined || typeof r.headsOnly === "boolean" ? [] : stringList(r.headsOnly);
+  return changed && removed && headsOnly ? { revision: detail.recordsRevision, ids: [...changed, ...removed, ...headsOnly] } : unknown;
 }
 
-const finiteOr = (value, fallback) => Number.isFinite(value) ? value : fallback;
-
-function readNumber(read) {
-  try { const value = read(); return Number.isFinite(value) ? value : null; } catch { return null; }
-}
-
-function readText(read) {
-  try { const value = read(); return value === undefined || value === null ? null : String(value); } catch { return null; }
-}
+const readNumber = fn => { try { const v = fn(); return Number.isFinite(v) ? v : null; } catch { return null; } };
+const readText = fn => { try { const v = fn(); return v === undefined || v === null ? null : String(v); } catch { return null; } };
 
 class ReadModel {
   constructor() {
@@ -59,71 +46,51 @@ class ReadModel {
     this.journal = { provider: 0, payloads: false, all: 0, kinds: new Map(), eventRevision: null };
     this.workspace = { provider: 0, contract: false, base: null, through: null, touched: new Set(), complete: false };
   }
-
   journalEvent(provider, detail, revision) {
     if (this.journal.provider !== provider) this.journal = { provider, payloads: false, all: 0, kinds: new Map(), eventRevision: null };
-    const journal = this.journal, kinds = journalKindsOf(detail);
-    journal.eventRevision = revision;
-    if (!kinds) { journal.all += 1; return; }
-    journal.payloads = true;
-    for (const kind of kinds) journal.kinds.set(kind, (journal.kinds.get(kind) || 0) + 1);
+    const kinds = journalKindsOf(detail);
+    this.journal.eventRevision = revision;
+    if (!kinds) { this.journal.all += 1; return; }
+    this.journal.payloads = true;
+    for (const k of kinds) this.journal.kinds.set(k, (this.journal.kinds.get(k) || 0) + 1);
   }
-
   journalKey(provider, kind, revision, identity) {
-    const journal = this.journal;
-    if (journal.provider !== provider || !journal.payloads || journal.eventRevision !== revision) return `r${revision}`;
-    return `k${journal.all}:${journal.kinds.get(kind) || 0}:${identity}`;
+    const j = this.journal;
+    return j.provider === provider && j.payloads && j.eventRevision === revision ? `k${j.all}:${j.kinds.get(kind) || 0}:${identity}` : `r${revision}`;
   }
-
   workspaceEvent(provider, detail) {
     if (this.workspace.provider !== provider) this.workspace = { provider, contract: false, base: null, through: null, touched: new Set(), complete: false };
-    const state = this.workspace, delta = recordDeltaOf(detail);
-    if (!delta) { state.complete = false; return; }
-    state.contract = true;
-    if (delta.revision === state.through) return;
-    if (!delta.ids || state.touched.size + delta.ids.length > DELTA_MAX_RECORDS) state.complete = false;
-    else for (const id of delta.ids) state.touched.add(id);
-    state.through = delta.revision;
+    const s = this.workspace, delta = recordDeltaOf(detail);
+    if (!delta) { s.complete = false; return; }
+    s.contract = true;
+    if (delta.revision === s.through) return;
+    if (!delta.ids || s.touched.size + delta.ids.length > DELTA_MAX_RECORDS) s.complete = false;
+    else for (const id of delta.ids) s.touched.add(id);
+    s.through = delta.revision;
   }
-
   workspaceKey(provider, workspace, fallback) {
-    const state = this.workspace;
-    if (state.provider === provider && state.contract) return `rr${finiteOr(readNumber(() => workspace?.recordsRevision), fallback)}`;
-    return `r${finiteOr(readNumber(() => workspace?.revision), fallback)}`;
+    const useRec = this.workspace.provider === provider && this.workspace.contract;
+    const rev = readNumber(() => useRec ? workspace?.recordsRevision : workspace?.revision);
+    return `${useRec ? "rr" : "r"}${rev ?? fallback}`;
   }
-
   workspaceDelta(provider, workspace, builtAt) {
-    const state = this.workspace, now = readNumber(() => workspace?.recordsRevision);
-    if (state.provider !== provider || !state.contract || !state.complete || now === null || builtAt !== state.base || state.through !== now) return null;
-    return new Set(state.touched);
+    const s = this.workspace, now = readNumber(() => workspace?.recordsRevision);
+    return s.provider === provider && s.contract && s.complete && now !== null && builtAt === s.base && s.through === now ? new Set(s.touched) : null;
   }
-
   workspaceBuilt(provider, workspace) {
     if (this.workspace.provider !== provider) this.workspace = { provider, contract: false, base: null, through: null, touched: new Set(), complete: false };
-    const state = this.workspace, now = readNumber(() => workspace?.recordsRevision);
-    state.base = now; state.through = now; state.touched.clear(); state.complete = now !== null;
+    const s = this.workspace, now = readNumber(() => workspace?.recordsRevision);
+    s.base = s.through = now; s.touched.clear(); s.complete = now !== null;
     return now;
   }
-
   part(name) { return this.parts.get(name) || null; }
-
   store(name, key, value, details = {}, same = frozenSameList) {
-    const previous = this.parts.get(name);
-    if (previous && same(previous.value, value)) {
-      const kept = { ...previous, ...details, key };
-      this.parts.set(name, kept);
-      return kept;
-    }
-    const next = { ...details, key, value, gen: (previous?.gen || 0) + 1 };
+    const prev = this.parts.get(name);
+    const next = prev && same(prev.value, value) ? { ...prev, ...details, key } : { ...details, key, value, gen: (prev?.gen || 0) + 1 };
     this.parts.set(name, next);
     return next;
   }
-
-  generations() {
-    const out = {};
-    for (const [name, part] of this.parts) out[name] = part.gen;
-    return out;
-  }
+  generations() { return Object.fromEntries([...this.parts].map(([k, v]) => [k, v.gen])); }
 }
 
 function applyTaskDelta(tasks, touched, read) {
