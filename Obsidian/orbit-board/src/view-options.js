@@ -8,7 +8,7 @@ const { STATUSES, PRIORITIES } = require("../../orbit-core/collab/core-constants
 const { friendly, titleCase, conflicted, display, openMenu, memberEntries, MENTION_KINDS, kitLoading } = require("./ui");
 const { INVOLVED } = require("./reviews-panel");
 
-const TABS = [["tasks", "Tasks"], ["mentions", "Mentions & requests"], ["reviews", "Reviews"], ["decisions", "Decisions"], ["posts", "Discussions"], ["notices", "Message board"]];
+const { BOARD_TABS: TABS, categoryOfTab, groupStarts } = require("../../orbit-collab-core/categories");
 const LAYOUTS = [["list", "List", "list"], ["table", "Table", "table-2"], ["board", "Board", "columns-3"], ["whiteboard", "Whiteboard", "waypoints"]];
 const GROUPS = [["status", "Status"], ["assignee", "Assignee"], ["priority", "Priority"], ["project", "Project"], ["none", "No grouping"]];
 const SORTS = {
@@ -37,7 +37,7 @@ const DEFAULTS = {
   reviews: { sort: "updated", density: "comfortable" },
   decisions: { sort: "priority", density: "comfortable" },
   posts: { sort: "activity", density: "comfortable", state: "unresolved" },
-  notices: { sort: "recent", density: "comfortable" },
+  notices: { sort: "recent", density: "comfortable", audience: [] },
 };
 const RELATED = {
   tasks: "Related to me: tasks assigned to you, and tasks you created while they wait for you (in review, or assigned to nobody).",
@@ -48,6 +48,7 @@ const RELATED = {
   notices: "Related to me: announcements to everyone, messages to you, and what you or your agents sent; the number counts the unread ones.",
 };
 const SEARCHES = { tasks: "Search tasks…", mentions: "Search mentions…", reviews: "Search reviews…", decisions: "Search decisions…", posts: "Search discussions…", notices: "Search notices…" };
+const NOTICE_AUDIENCES = [["me", "To me", "inbox"], ["agents", "To my agents", "bot"], ["sent", "From me", "send"]];
 const DEVICE = "orbit-board-view", FOLD_MAX = 300, SEARCH_DELAY = 150, ARCHIVED_GROUP = "decisions:archived";
 const REFRESH_DEADLINE_MS = 120000;
 const busy = (control, task, options) => kitLoading().runBusy(control, task, options);
@@ -56,6 +57,7 @@ const plain = value => Boolean(value) && typeof value === "object" && !Array.isA
 const oneOf = (list, value) => list.some(([id]) => id === value) ? value : undefined;
 const flag = value => typeof value === "boolean" ? value : undefined;
 const fieldsOf = value => Array.isArray(value) ? [...new Set(value.filter(id => FIELDS.some(([key]) => key === id)))] : undefined;
+const audiencesOf = value => Array.isArray(value) ? [...new Set(value.filter(id => NOTICE_AUDIENCES.some(([key]) => key === id)))] : undefined;
 const valuesOf = value => Array.isArray(value) ? [...new Set(value.filter(item => typeof item === "string" && item && item.length <= 300))].slice(0, 50) : [];
 const deviceKey = actor => (actor ? `${DEVICE}:${actor}` : DEVICE);
 
@@ -70,6 +72,7 @@ function tabPrefs(tab, raw) {
   put("sort", oneOf(SORTS[tab] || [], raw.sort)); put("density", oneOf(DENSITIES, raw.density));
   if (tab === "mentions") put("broadcast", flag(raw.broadcast));
   if (tab === "posts") put("state", oneOf(POST_STATES, raw.state));
+  if (tab === "notices") put("audience", audiencesOf(raw.audience));
   if (plain(raw.folded)) {
     const folded = Object.entries(raw.folded).filter(([key, value]) => key.length <= 600 && typeof value === "boolean").slice(-FOLD_MAX);
     if (folded.length) out.folded = Object.fromEntries(folded);
@@ -193,7 +196,13 @@ const viewOptions = {
       options: TABS.map(([id, label]) => ({ id, label: t(label), count: "" })) });
     this.tabsControl.el.classList.add("orbit-board-tabs");
     this.tabs = new Map([...this.tabsControl.el.children].map(node => [node.dataset.id, node]));
-    for (const [id, tab] of this.tabs) { tab.id = `${this.uid}-tab-${id}`; tab.dataset.tab = id; }
+    const starts = groupStarts("tab");
+    for (const [id, tab] of this.tabs) {
+      tab.id = `${this.uid}-tab-${id}`; tab.dataset.tab = id;
+      const category = categoryOfTab(id);
+      if (category) { tab.dataset.category = category.id; tab.dataset.group = category.group; }
+      tab.classList.toggle("is-group-start", starts.includes(id));
+    }
     this.searchControl = kit.search(end, { placeholder: t(SEARCHES.tasks), delay: SEARCH_DELAY, onInput: () => this.applySearch() });
     this.search = this.searchControl.input;
     this.filterButton = kit.iconButton(end, { icon: "list-filter", label: t("Filter"), expand: true, onClick: () => this.openFilters(this.filterButton) });
@@ -220,14 +229,33 @@ const viewOptions = {
     this.myTasks.dataset.filter = "mine";
     this.broadcastPill = kit.button(sub.start, { label: t("Include @all"), variant: "quiet", size: "small", onClick: () => { this.includeBroadcast = !this.includeBroadcast; this.renderData(); } });
     this.broadcastPill.dataset.filter = "broadcast";
+    this.audienceBar = kit.el(sub.start, "div", "orbit-board-audience");
+    this.audienceBar.setAttribute("role", "group"); this.audienceBar.setAttribute("aria-label", t("Show notices"));
+    this.audiencePills = new Map(NOTICE_AUDIENCES.map(([id, label, icon]) => {
+      const pill = kit.iconButton(this.audienceBar, { icon, label: t(label), size: "small", pressed: false, onClick: () => this.toggleAudience(id) });
+      pill.dataset.filter = `audience-${id}`;
+      return [id, pill];
+    }));
     this.filterChips = kit.el(sub.start, "div", "orbit-board-chips");
     this.progress = kit.el(sub.end, "span", "orbit-board-progress");
+    this.archiveReadButton = kit.button(sub.end, { label: t("Archive {count} read", { count: 0 }), icon: "archive", variant: "quiet", size: "small", onClick: () => this.archiveReadNotices() });
+    this.archiveReadButton.dataset.action = "archive-read"; this.archiveReadButton.hidden = true;
     this.wbBar = kit.el(sub.end, "div", "orbit-board-wb-bar");
     this.wbBar.hidden = true;
   },
 
   setScope(scope) {
     this.state.filters.assignee = scope;
+    this.renderData();
+  },
+
+  noticeAudience() {
+    return audiencesOf(this.opt("audience", "notices")) || [];
+  },
+
+  toggleAudience(id) {
+    const now = this.noticeAudience();
+    this.setOpt("audience", now.includes(id) ? now.filter(value => value !== id) : [...now, id], "notices");
     this.renderData();
   },
 
@@ -250,6 +278,7 @@ const viewOptions = {
   renderHeader(snapshot, revisions) {
     const mode = this.mode, tasksMode = mode === "tasks", scope = this.state.filters.assignee;
     if (this.shownTab !== mode) { this.tabsControl.set(mode); this.shownTab = mode; }
+    if (mode !== "notices" && this.archiveReadButton) this.archiveReadButton.hidden = true;
     this.renderCounts(snapshot, revisions);
     this.board.setAttribute("aria-labelledby", this.tabs.get(mode)?.id || "");
     this.search.placeholder = t(SEARCHES[mode]); this.search.setAttribute("aria-label", t(SEARCHES[mode]));
@@ -272,6 +301,9 @@ const viewOptions = {
     this.myTasks.setAttribute("aria-label", t(RELATED[mode]));
     this.broadcastPill.hidden = mode !== "mentions" || !scope || scope === "@unassigned";
     this.broadcastPill.setAttribute("aria-pressed", String(this.includeBroadcast === true));
+    const audience = this.noticeAudience();
+    this.audienceBar.hidden = mode !== "notices";
+    for (const [id, pill] of this.audiencePills) pill.setAttribute("aria-pressed", String(audience.includes(id)));
     this.renderChips(snapshot);
     const whiteboard = tasksMode && this.layout === "whiteboard";
     const workload = tasksMode ? this.visibleTasks(snapshot, "tasks", scope, { display: false }).filter(task => !MENTION_KINDS.includes(task.nativeKind) && !["backlog", "canceled"].includes(task.values.status)) : [];
@@ -624,4 +656,4 @@ const viewOptions = {
   },
 };
 
-module.exports = { viewOptions, TABS, SORTS, NATURAL, FIELDS, DEFAULTS, POST_KINDS, DUE, REFRESH_DEADLINE_MS, teamPrefsFrom, projectRootOf, tabPrefs, readDevice, deviceKey };
+module.exports = { viewOptions, TABS, SORTS, NATURAL, FIELDS, DEFAULTS, POST_KINDS, DUE, NOTICE_AUDIENCES, REFRESH_DEADLINE_MS, teamPrefsFrom, projectRootOf, tabPrefs, readDevice, deviceKey };
