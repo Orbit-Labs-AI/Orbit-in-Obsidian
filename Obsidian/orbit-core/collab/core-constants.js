@@ -6,6 +6,8 @@ const { place, recordAt, monthFolder } = require("./store-layout");
 const { PERMISSIONS, assertCanEdit, canEdit } = require("./permissions");
 const { validateAnchor } = require("./comment-anchor");
 const { OPTIONS: REVIEW_OPTIONS } = require("./review-state");
+let _docAst = null;
+const compareIsoTime = (a, b) => (_docAst ||= require("../markdown/doc-ast")).compareIsoTime(a, b);
 const agentIdentity = () => require("./agent-identity");
 const commentRecords = () => require("./comment-records");
 
@@ -17,38 +19,64 @@ const FLAGS_OF = () => place("flags");
 const FLAGGABLE = Object.freeze({ archived: ["decision"], tiebreak: ["decision"] });
 const TEAM_OF = () => place("team");
 const DEVICES_OF = () => place("devices");
-const DECISION_FORMAT = 2;
+const ADMIN_OF = () => place("admin");
+const PACKS_OF = () => place("packs");
+const DECISION_FORMAT = 2, VERSION = 1, DAY = 86400000;
 const EDITING_OFF = "Decision editing is not switched on for this team yet.";
 const TIEBREAK_IGNORED = "A tie-break record from someone other than the tie-breaker was ignored.";
 const ARCHIVED = "This decision is archived. Restore it before changing it, voting or commenting.";
 const ADMIN_WORDS = "Admins can change others' comments but never their words.";
-const ADMIN_OF = () => place("admin");
 const ADMIN_RECEIPT_SKIPPED = "An admin receipt was skipped; the change it names shows its owner as author.";
-const PACKS_OF = () => place("packs");
-const eventPath = (event) => recordAt("events", event.id, event.at);
-const parentOf = (path) => path.slice(0, path.lastIndexOf("/"));
-const VERSION = 1;
+const PACK_MISSING = "A history pack is missing or unreadable; finish Git sync before writing.";
+const INVALID_PACK = "Invalid history pack.", INVALID_REQUEST = "Invalid request for older history.";
+const ACTIVE_FULL = "The shared log has reached 50,000 active entries. Resolve finished threads, close old decisions, or delete what you no longer need; "
+  + "Orbit then moves settled history into packs. If this keeps happening, look for a tool writing in a loop.";
+const RECORD_FULL = "This item has reached 1,000 changes and is now read-only. Copy it into a new item to continue.";
+const RECORD_LEFT_OUT = "An item has more than 5,000 changes and was left out; its files stay in the vault for review.";
+const PACK_SKIPPED = "A history pack file could not be read and was skipped; it stays in the vault for review.";
+const PACKS_IGNORED = () => "Git ignores the journal's pack folder, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.";
+const eventPath = ev => recordAt("events", ev.id, ev.at);
+const parentOf = p => p.slice(0, p.lastIndexOf("/"));
+
 const RECORD_TITLE_MAX_CHARS = 300;
 const DECISION_OPTIONS_MAX = 20;
 const OPTION_LABEL_MAX_CHARS = 200;
 const MAX_ACTIVE_EVENTS = 50000;
 const MAX_RECEIPT_ENTITIES = 10000;
-const MAX_RECORD_EVENTS = 1000, MAX_SAFE_EVENTS = 5000;
+const MAX_RECORD_EVENTS = 1000;
+const MAX_SAFE_EVENTS = 5000;
 const MAX_BYTES = 65536;
-const MAX_PACK_EVENTS = 4000, MAX_PACK_BYTES = 4 * 1048576, MAX_INDEX_BYTES = 512 * 1024;
-const DAY = 86400000;
-const PACK_MISSING = "A history pack is missing or unreadable; finish Git sync before writing.";
-const INVALID_PACK = "Invalid history pack.";
-const INVALID_REQUEST = "Invalid request for older history.";
-const ACTIVE_FULL = "The shared log has reached 50,000 active entries. Resolve finished threads, close old decisions, or delete what you no longer need; Orbit then moves settled history into packs. If this keeps happening, look for a tool writing in a loop.";
-const RECORD_FULL = "This item has reached 1,000 changes and is now read-only. Copy it into a new item to continue.";
-const RECORD_LEFT_OUT = "An item has more than 5,000 changes and was left out; its files stay in the vault for review.";
-const PACK_SKIPPED = "A history pack file could not be read and was skipped; it stays in the vault for review.";
-const PACKS_IGNORED = () => "Git ignores the journal's pack folder, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.";
+const MAX_PACK_EVENTS = 4000;
+const MAX_PACK_BYTES = 4 * 1048576;
+const MAX_INDEX_BYTES = 512 * 1024;
+const EXTENSION_DAYS = 3;
+const MAX_EXTENSIONS = 3;
+const VOTE_GRACE_MS = 120000;
+const MAX_LINKS = 50;
+const READ_BATCH = 32;
+const CACHE_SCHEMA = 1;
+const CACHE_WRITE_MS = 5000;
+const VERIFY_MS = 15000;
+const VERIFY_SAMPLE_FILES = 8;
+const VERIFY_SAMPLE_EVERY = 8;
+const NONE = Object.freeze([]);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const isUuid = (value) => typeof value === "string" && UUID.test(value);
+const OPTION_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
+const BUILD = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$/;
 const STATUSES = Object.freeze(["backlog", "todo", "in-progress", "in-review", "done", "canceled"]);
 const PRIORITIES = Object.freeze(["none", "low", "medium", "high", "urgent"]);
+const LINK_RELATIONS = Object.freeze({ task: ["link"], page: ["link"], decision: ["supersedes", "follows", "related"] });
+const ADMIN_KINDS = Object.freeze(["comment", "decision", "task"]);
+const DEFINITION = Object.freeze(["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt"]);
+const RECHECK_FIELDS = Object.freeze(["title", "options", "mode", "allowOther"]);
+const TALLY_FIELDS = Object.freeze(["options", "mode", "allowOther", "eligible", "quorum", "closesAt"]);
+const TEAM_KEYS = Object.freeze(["schema", "tieBreaker", "decisionFormat", "decisionFormatBy", "decisionFormatAt", "changedBy", "changedAt"]);
+const TEAM_DEFAULTS = Object.freeze({ tieBreaker: "", decisionFormat: 1, decisionFormatBy: "", decisionFormatAt: "", changedBy: "", changedAt: "" });
+const REVIEW_OPTION_IDS = REVIEW_OPTIONS.map(o => o.id).join(",");
+const REVIEW_TRANSITION_FIELDS = Object.freeze(["status", "outcome"]);
+const REVIEW_CLOSE_OUTCOMES = Object.freeze(["approve", "revise"]);
+const REVIEW_PROTECTED_METADATA = Object.freeze(["owner", "title", "options", "allowOther", "eligible", "permission", "editors"]);
+const FILTER_KEYS = ["assignee", "status", "priority", "label", "project", "cycle", "query"];
 
 const FIELDS = {
   member: ["label", "aliases"],
@@ -59,355 +87,366 @@ const FIELDS = {
   comment: ["taskId", "text", "deleted", "decisionId", "parentId", "documentId", "anchor", "resolved", "authors", "agent", "origin", "range"],
   view: ["name", "filters", "groupBy", "sortBy"],
 };
-
 const OPTIONAL = {
   member: { aliases: [] },
   task: { parentId: "", permission: "team", editors: [] },
   decision: { priority: "none", permission: "team", editors: [], links: [] },
   comment: { decisionId: "", parentId: "", documentId: "", anchor: null, resolved: false },
 };
+const FROZEN = { ballot: ["decisionId"], reaction: ["commentId"], comment: ["taskId", "decisionId", "documentId", "parentId", "origin"] };
 
-const DEFINITION = Object.freeze(["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt"]);
-const RECHECK_FIELDS = Object.freeze(["title", "options", "mode", "allowOther"]);
-const TALLY_FIELDS = Object.freeze(["options", "mode", "allowOther", "eligible", "quorum", "closesAt"]);
-const EXTENSION_DAYS = 3;
-const MAX_EXTENSIONS = 3, VOTE_GRACE_MS = 2 * 60 * 1000;
-const frozenFields = kind => kind === "ballot" ? ["decisionId"] : kind === "reaction" ? ["commentId"] : kind === "comment" ? ["taskId", "decisionId", "documentId", "parentId", "origin"] : [];
-const authorshipFields = kind => kind === "comment" ? commentRecords().AUTHORSHIP_FIELDS : [];
-const sameList = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, index) => item === b[index]);
-const OPTION_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
-const LINK_RELATIONS = Object.freeze({ task: ["link"], page: ["link"], decision: ["supersedes", "follows", "related"] });
-const MAX_LINKS = 50;
-
-const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
-const fieldValue = (kind, values, field) => has(values, field) ? values[field] : OPTIONAL[kind]?.[field];
-const clone = (value) => JSON.parse(JSON.stringify(value));
-
-function freeze(value) {
-  if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
-    Object.freeze(value);
-    for (const item of Array.isArray(value) ? value : Object.values(value)) freeze(item);
+const isUuid = v => typeof v === "string" && UUID.test(v);
+const frozenFields = k => FROZEN[k] || [];
+const authorshipFields = k => (k === "comment" ? commentRecords().AUTHORSHIP_FIELDS : []);
+const sameList = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => v === b[i]);
+const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+const fieldValue = (k, v, f) => (has(v, f) ? v[f] : OPTIONAL[k]?.[f]);
+const clone = v => JSON.parse(JSON.stringify(v));
+const freeze = v => {
+  if (v !== null && typeof v === "object" && !Object.isFrozen(v)) {
+    Object.freeze(v);
+    for (const i of Array.isArray(v) ? v : Object.values(v)) freeze(i);
   }
-  return value;
-}
-
-const READ_BATCH = 32, CACHE_SCHEMA = 1, CACHE_WRITE_MS = 5000, VERIFY_MS = 15000, NONE = Object.freeze([]);
-const VERIFY_SAMPLE_FILES = 8, VERIFY_SAMPLE_EVERY = 8;
-async function inBatches(items, size, work) { for (let at = 0; at < items.length; at += size) await Promise.all(items.slice(at, at + size).map(work)); }
-const plain = (value) => value !== null && typeof value === "object" && !Array.isArray(value)
-  && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
-function ensure(condition, message) { if (!condition) throw Object.assign(new Error(message), { code: "INVALID_ARGUMENT" }); }
-
-function text(value, max, name, nonempty = false) {
-  ensure(typeof value === "string" && value.length <= max && !value.includes("\0") && (!nonempty || value.trim().length > 0), `Invalid ${name}.`);
-}
-function array(value, max, check, name) {
-  ensure(Array.isArray(value) && value.length <= max && value.every(check) && new Set(value.map(stable)).size === value.length, `Invalid ${name}.`);
-}
-function iso(value) {
-  try { return typeof value === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value) && new Date(value).toISOString() === value; }
+  return v;
+};
+const inBatches = async (items, size, work) => {
+  for (let at = 0; at < items.length; at += size) {
+    await Promise.all(items.slice(at, at + size).map(work));
+  }
+};
+const plain = v => v !== null && typeof v === "object" && !Array.isArray(v)
+  && (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null);
+const exactKeys = (v, expected) => plain(v) && Object.keys(v).sort().join(",") === expected;
+const ensure = (cond, msg) => {
+  if (!cond) throw Object.assign(new Error(msg), { code: "INVALID_ARGUMENT" });
+};
+const text = (v, max, name, nonempty = false) => ensure(
+  typeof v === "string" && v.length <= max && !v.includes("\0") && (!nonempty || v.trim().length > 0),
+  `Invalid ${name}.`,
+);
+const stable = v => {
+  if (Array.isArray(v)) return `[${v.map(stable).join(",")}]`;
+  if (plain(v)) return `{${Object.keys(v).sort().map(k => `${JSON.stringify(k)}:${stable(v[k])}`).join(",")}}`;
+  return JSON.stringify(v);
+};
+const array = (v, max, check, name) => ensure(
+  Array.isArray(v) && v.length <= max && v.every(check) && new Set(v.map(stable)).size === v.length,
+  `Invalid ${name}.`,
+);
+const iso = v => {
+  try { return typeof v === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(v) && new Date(v).toISOString() === v; }
   catch { return false; }
-}
+};
+const date = v => {
+  try { return /^\d{4}-\d\d-\d\d$/.test(v) && new Date(`${v}T00:00:00.000Z`).toISOString().slice(0, 10) === v; }
+  catch { return false; }
+};
+
 function stampAfter(...times) {
   const now = Date.now();
   let floor = now;
-  for (const time of times) {
-    const ms = typeof time === "number" ? time : typeof time === "string" && time ? Date.parse(time) : NaN;
+  for (const tm of times) {
+    const ms = typeof tm === "number" ? tm : typeof tm === "string" && tm ? Date.parse(tm) : NaN;
     if (Number.isFinite(ms) && ms + 1 > floor && ms <= now + DAY) floor = ms + 1;
   }
   return new Date(floor).toISOString();
 }
-function date(value) {
-  try { return /^\d{4}-\d\d-\d\d$/.test(value) && new Date(`${value}T00:00:00.000Z`).toISOString().slice(0, 10) === value; }
-  catch { return false; }
-}
-function stable(value) {
-  if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
-  if (plain(value)) return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stable(value[key])}`).join(",")}}`;
-  return JSON.stringify(value);
-}
 function validId(kind, id) {
   if (kind === "member") return validLogin(id);
-  if (["ballot", "reaction"].includes(kind)) {
-    if (typeof id !== "string") return false;
-    return UUID.test(id.slice(0, 36)) && id.slice(36, 38) === "--" && validLogin(id.slice(38));
-  }
-  return typeof id === "string" && UUID.test(id);
+  if (kind === "ballot" || kind === "reaction") return typeof id === "string" && UUID.test(id.slice(0, 36)) && id.slice(36, 38) === "--" && validLogin(id.slice(38));
+  return isUuid(id);
 }
+
+const boolField = (v, k) => ensure(typeof v === "boolean", `Invalid ${k}.`);
+const optUuid = (v, k, kind) => ensure((v === "" && kind !== "ballot") || isUuid(v), `Invalid ${k}.`);
+const FIELD_CHECKS = {
+  owner: v => ensure(validLogin(v), "Invalid owner."),
+  label: (v, k) => text(v, 120, k, true),
+  name: (v, k) => text(v, 120, k, true),
+  title: (v, k) => text(v, RECORD_TITLE_MAX_CHARS, k, true),
+  description: (v, k) => text(v, 10000, k),
+  text: (v, k) => text(v, 10000, k, true),
+  rationale: (v, k) => text(v, 10000, k),
+  otherText: (v, k) => text(v, 10000, k),
+  project: (v, k) => text(v, 120, k),
+  cycle: (v, k) => text(v, 120, k),
+  status: (v, _k, kind) => ensure((kind === "task" ? STATUSES : ["draft", "open", "closed"]).includes(v), "Invalid status."),
+  assignee: v => ensure(v === "" || validLogin(v), "Use a lowercase GitHub login for assignee."),
+  priority: v => ensure(PRIORITIES.includes(v), "Invalid priority."),
+  permission: v => ensure(PERMISSIONS.includes(v), "Invalid permission."),
+  editors: (v, k) => array(v, 100, validLogin, k),
+  aliases: (v, k) => array(v, 100, i => typeof i === "string" && i.trim() === i && i.length > 0 && i.length <= 120 && !/[\u0000-\u001f\u007f{}@\\/]/.test(i), k),
+  parentId: v => ensure(v === "" || isUuid(v), "Invalid parentId."),
+  labels: (v, k) => array(v, 30, i => typeof i === "string" && i.trim().length > 0 && i.length <= 60, k),
+  due: v => ensure(v === "" || date(v), "Invalid due date."),
+  note: v => ensure(v === "" || safeNotePath(v), "Unsafe linked note path."),
+  anchor: v => { if (v !== null) validateAnchor(v); },
+  authors: v => ensure(sameList(agentIdentity().normalizeAuthors(v), v), "Invalid comment authors."),
+  agent: v => { const a = agentIdentity().normalizeAgent(v); ensure(Boolean(a) && Object.keys(v).length === 2 && a.harness === v.harness && a.model === v.model, "Invalid comment agent."); },
+  origin: v => commentRecords().validateOrigin(v),
+  range: v => commentRecords().validateRange(v),
+  commentId: v => ensure(isUuid(v), "Invalid commentId."),
+  value: v => ensure(["like", "dislike", "neutral"].includes(v), "Invalid reaction value."),
+  taskId: optUuid,
+  decisionId: optUuid,
+  documentId: optUuid,
+  blockedBy: (v, k) => array(v, 100, isUuid, k),
+  rank: v => ensure(typeof v === "number" && Number.isFinite(v), "Invalid rank."),
+  archived: boolField,
+  allowOther: boolField,
+  withdrawn: boolField,
+  deleted: boolField,
+  resolved: boolField,
+  options: (v, k) => {
+    const ok = i => plain(i) && Object.keys(i).length === 2 && OPTION_ID.test(i.id) && i.id !== "other"
+      && typeof i.label === "string" && i.label.trim().length > 0 && i.label.length <= OPTION_LABEL_MAX_CHARS;
+    array(v, DECISION_OPTIONS_MAX, ok, k);
+    ensure(v.length >= 2 && new Set(v.map(i => i.id)).size === v.length, "Use 2–20 distinct options.");
+  },
+  mode: v => ensure(["single", "multiple"].includes(v), "Invalid voting mode."),
+  eligible: (v, k) => array(v, 500, validLogin, k),
+  quorum: v => ensure(Number.isInteger(v) && v >= 0 && v <= 10000, "Invalid quorum."),
+  closesAt: v => ensure(v === "" || iso(v), "Use an ISO UTC deadline."),
+  outcome: v => ensure(typeof v === "string" && (v === "" || OPTION_ID.test(v)), "Invalid outcome."),
+  choices: (v, k) => array(v, 21, i => typeof i === "string" && OPTION_ID.test(i), k),
+  links: (v, k) => {
+    const ok = l => exactKeys(l, "kind,relation,target") && typeof l.kind === "string" && has(LINK_RELATIONS, l.kind)
+      && LINK_RELATIONS[l.kind].includes(l.relation) && (l.kind === "page" ? safeNotePath(l.target) : isUuid(l.target));
+    array(v, MAX_LINKS, ok, k);
+    ensure(new Set(v.map(l => `${l.kind}:${l.target}`)).size === v.length, "Link each task, page or decision only once.");
+  },
+  groupBy: v => ensure(["status", "assignee"].includes(v), "Invalid grouping."),
+  sortBy: v => ensure(["rank", "priority", "due"].includes(v), "Invalid sorting."),
+  filters: v => {
+    ensure(plain(v) && Object.keys(v).every(n => FILTER_KEYS.includes(n)), "Invalid filters.");
+    Object.values(v).forEach(i => text(i, 300, "filter"));
+  },
+};
 
 function validateFields(kind, values, full = false) {
   ensure(has(FIELDS, kind) && plain(values), "Unknown record kind or invalid fields.");
-  ensure(Object.keys(values).every((key) => key === "owner" || FIELDS[kind].includes(key)), "Unknown record field. Update the plugin instead of dropping data.");
-  if (full) ensure(["owner", ...FIELDS[kind].filter(key => !has(OPTIONAL[kind] || {}, key) && !(kind === "comment" && [...commentRecords().AUTHORSHIP_FIELDS, ...commentRecords().PLACEMENT_FIELDS].includes(key)))].every((key) => has(values, key)), `Incomplete ${kind} record.`);
-  for (const [key, value] of Object.entries(values)) {
-    if (key === "owner") ensure(validLogin(value), "Invalid owner.");
-    else if (["label", "name", "title"].includes(key)) text(value, key === "title" ? RECORD_TITLE_MAX_CHARS : 120, key, true);
-    else if (["description", "text", "rationale", "otherText"].includes(key)) text(value, 10000, key, key === "text");
-    else if (["project", "cycle"].includes(key)) text(value, 120, key);
-    else if (key === "status") ensure((kind === "task" ? STATUSES : ["draft", "open", "closed"]).includes(value), "Invalid status.");
-    else if (key === "assignee") ensure(value === "" || validLogin(value), "Use a lowercase GitHub login for assignee.");
-    else if (key === "priority") ensure(PRIORITIES.includes(value), "Invalid priority.");
-    else if (key === "permission") ensure(PERMISSIONS.includes(value), "Invalid permission.");
-    else if (key === "editors") array(value, 100, validLogin, key);
-    else if (key === "aliases") array(value, 100, item => typeof item === "string" && item.trim() === item && item.length > 0 && item.length <= 120 && !/[\u0000-\u001f\u007f{}@\\/]/.test(item), key);
-    else if (key === "parentId") ensure(value === "" || (typeof value === "string" && UUID.test(value)), "Invalid parentId.");
-    else if (key === "labels") array(value, 30, (item) => typeof item === "string" && item.trim().length > 0 && item.length <= 60, key);
-    else if (key === "due") ensure(value === "" || date(value), "Invalid due date.");
-    else if (key === "note") ensure(value === "" || safeNotePath(value), "Unsafe linked note path.");
-    else if (key === "anchor") { if (value !== null) validateAnchor(value); }
-    else if (key === "authors") ensure(sameList(agentIdentity().normalizeAuthors(value), value), "Invalid comment authors.");
-    else if (key === "agent") { const agent = agentIdentity().normalizeAgent(value); ensure(Boolean(agent) && Object.keys(value).length === 2 && agent.harness === value.harness && agent.model === value.model, "Invalid comment agent."); }
-    else if (key === "origin") commentRecords().validateOrigin(value);
-    else if (key === "range") commentRecords().validateRange(value);
-    else if (key === "commentId") ensure(typeof value === "string" && UUID.test(value), "Invalid commentId.");
-    else if (key === "value") ensure(["like", "dislike", "neutral"].includes(value), "Invalid reaction value.");
-    else if (["taskId", "decisionId", "documentId"].includes(key)) ensure((value === "" && kind !== "ballot") || (typeof value === "string" && UUID.test(value)), `Invalid ${key}.`);
-    else if (key === "blockedBy") array(value, 100, (item) => typeof item === "string" && UUID.test(item), key);
-    else if (key === "rank") ensure(typeof value === "number" && Number.isFinite(value), "Invalid rank.");
-    else if (["archived", "allowOther", "withdrawn", "deleted", "resolved"].includes(key)) ensure(typeof value === "boolean", `Invalid ${key}.`);
-    else if (key === "options") {
-      array(value, DECISION_OPTIONS_MAX, (item) => plain(item) && Object.keys(item).length === 2 && /^[a-z0-9][a-z0-9-]{0,31}$/.test(item.id)
-        && item.id !== "other" && typeof item.label === "string" && item.label.trim().length > 0 && item.label.length <= OPTION_LABEL_MAX_CHARS, key);
-      ensure(value.length >= 2 && new Set(value.map((item) => item.id)).size === value.length, "Use 2–20 distinct options.");
-    } else if (key === "mode") ensure(["single", "multiple"].includes(value), "Invalid voting mode.");
-    else if (key === "eligible") array(value, 500, validLogin, key);
-    else if (key === "quorum") ensure(Number.isInteger(value) && value >= 0 && value <= 10000, "Invalid quorum.");
-    else if (key === "closesAt") ensure(value === "" || iso(value), "Use an ISO UTC deadline.");
-    else if (key === "outcome") ensure(typeof value === "string" && (value === "" || /^[a-z0-9][a-z0-9-]{0,31}$/.test(value)), "Invalid outcome.");
-    else if (key === "choices") array(value, 21, (item) => typeof item === "string" && /^[a-z0-9][a-z0-9-]{0,31}$/.test(item), key);
-    else if (key === "links") {
-      array(value, MAX_LINKS, (link) => plain(link) && Object.keys(link).sort().join(",") === "kind,relation,target" && typeof link.kind === "string" && has(LINK_RELATIONS, link.kind)
-        && LINK_RELATIONS[link.kind].includes(link.relation) && (link.kind === "page" ? safeNotePath(link.target) : isUuid(link.target)), key);
-      ensure(new Set(value.map((link) => `${link.kind}:${link.target}`)).size === value.length, "Link each task, page or decision only once.");
-    }
-    else if (key === "groupBy") ensure(["status", "assignee"].includes(value), "Invalid grouping.");
-    else if (key === "sortBy") ensure(["rank", "priority", "due"].includes(value), "Invalid sorting.");
-    else if (key === "filters") {
-      ensure(plain(value) && Object.keys(value).every((name) => ["assignee", "status", "priority", "label", "project", "cycle", "query"].includes(name)), "Invalid filters.");
-      Object.values(value).forEach((item) => text(item, 300, "filter"));
-    }
+  ensure(Object.keys(values).every(k => k === "owner" || FIELDS[kind].includes(k)), "Unknown record field. Update the plugin instead of dropping data.");
+  if (full) {
+    const skip = kind === "comment" ? [...commentRecords().AUTHORSHIP_FIELDS, ...commentRecords().PLACEMENT_FIELDS] : [];
+    const req = ["owner", ...FIELDS[kind].filter(k => !has(OPTIONAL[kind] || {}, k) && !skip.includes(k))];
+    ensure(req.every(k => has(values, k)), `Incomplete ${kind} record.`);
   }
-  if (kind === "decision" && full) ensure(!values.outcome || values.options.some((item) => item.id === values.outcome) || (values.allowOther && values.outcome === "other"), "Outcome is not an option.");
+  for (const [k, v] of Object.entries(values)) FIELD_CHECKS[k]?.(v, k, kind);
+  if (kind === "decision" && full) {
+    ensure(!values.outcome || values.options.some(i => i.id === values.outcome) || (values.allowOther && values.outcome === "other"), "Outcome is not an option.");
+  }
   if (kind === "comment") {
     ensure(!has(values, "agent") || has(values, "authors"), "An agent's comment names its authors.");
-    const writer = has(values, "authors") ? values.authors[values.authors.length - 1] : "";
-    if (has(values, "authors")) ensure(writer !== agentIdentity().AGENT_AUTHOR && sameList(values.authors, agentIdentity().authorsFor(writer, has(values, "agent") ? values.agent : null)), "Authors are the writer, with the agent first for agent content.");
+    if (has(values, "authors")) {
+      const ai = agentIdentity(), w = values.authors.at(-1);
+      ensure(w !== ai.AGENT_AUTHOR && sameList(values.authors, ai.authorsFor(w, has(values, "agent") ? values.agent : null)), "Authors are the writer, with the agent first for agent content.");
+    }
+    if (full) {
+      ensure([values.taskId, values.decisionId, values.documentId].filter(Boolean).length === 1, "A comment must belong to exactly one task, decision or document.");
+      ensure(!values.parentId || (!values.anchor && !values.resolved), "Only a root comment can have an anchor or resolved state.");
+      ensure(values.documentId && !values.parentId ? Boolean(values.anchor) : !values.anchor, "Only a document root must have an anchor.");
+      if (has(values, "authors")) ensure(values.authors.at(-1) === values.owner, "A comment's authors end with its writer.");
+      ensure(!has(values, "range") || (values.documentId && !values.parentId && values.anchor?.kind === "range"), "Only a document root with a range anchor has a range.");
+    }
   }
-  if (kind === "comment" && full) {
-    ensure([values.taskId, values.decisionId, values.documentId].filter(Boolean).length === 1, "A comment must belong to exactly one task, decision or document.");
-    ensure(!values.parentId || (!values.anchor && !values.resolved), "Only a root comment can have an anchor or resolved state.");
-    ensure(values.documentId && !values.parentId ? Boolean(values.anchor) : !values.anchor, "Only a document root must have an anchor.");
-    if (has(values, "authors")) ensure(values.authors[values.authors.length - 1] === values.owner, "A comment's authors end with its writer.");
-    ensure(!has(values, "range") || (values.documentId && !values.parentId && values.anchor?.kind === "range"), "Only a document root with a range anchor has a range.");
-  }
 }
 
-function validateRecord(kind, id, values) {
-  if (kind === "decision") ensure(!(values.links || []).some((link) => link.kind === "decision" && link.target === id), "A decision cannot link to itself.");
+const validateRecord = (kind, id, values) => {
+  if (kind === "decision") ensure(!(values.links || []).some(l => l.kind === "decision" && l.target === id), "A decision cannot link to itself.");
+};
+function adminReceiptEnvelope(r) {
+  const ok = exactKeys(r, "admin,at,entity,entityId,event,owner,schema") && r.schema === VERSION && UUID.test(r.event)
+    && ADMIN_KINDS.includes(r.entity) && validId(r.entity, r.entityId) && validLogin(r.admin) && validLogin(r.owner) && r.admin !== r.owner && iso(r.at);
+  ensure(ok, "Invalid admin receipt.");
 }
-
-const ADMIN_KINDS = Object.freeze(["comment", "decision", "task"]);
-
-function adminReceiptEnvelope(receipt) {
-  ensure(plain(receipt) && Object.keys(receipt).sort().join(",") === "admin,at,entity,entityId,event,owner,schema", "Invalid admin receipt.");
-  ensure(receipt.schema === VERSION && UUID.test(receipt.event) && ADMIN_KINDS.includes(receipt.entity) && validId(receipt.entity, receipt.entityId)
-    && validLogin(receipt.admin) && validLogin(receipt.owner) && receipt.admin !== receipt.owner && iso(receipt.at), "Invalid admin receipt.");
+function envelope(ev) {
+  const keys = plain(ev) && has(ev, "admin") ? "actor,admin,at,entity,entityId,id,parents,patch,schema" : "actor,at,entity,entityId,id,parents,patch,schema";
+  ensure(exactKeys(ev, keys) && (!has(ev, "admin") || ev.admin === true), "Invalid event envelope.");
+  ensure(ev.schema === VERSION && UUID.test(ev.id) && has(FIELDS, ev.entity) && validId(ev.entity, ev.entityId), "Unsupported schema or invalid event ID.");
+  ensure(validLogin(ev.actor) && iso(ev.at), "Invalid actor or event timestamp.");
+  array(ev.parents, MAX_RECORD_EVENTS, id => UUID.test(id) && id !== ev.id, "parents");
+  validateFields(ev.entity, ev.patch);
+  ensure(Object.keys(ev.patch).length > 0, "Empty events are not allowed.");
 }
-
-function envelope(event) {
-  const keys = plain(event) && has(event, "admin") ? "actor,admin,at,entity,entityId,id,parents,patch,schema" : "actor,at,entity,entityId,id,parents,patch,schema";
-  ensure(plain(event) && Object.keys(event).sort().join(",") === keys && (!has(event, "admin") || event.admin === true), "Invalid event envelope.");
-  ensure(event.schema === VERSION && UUID.test(event.id) && has(FIELDS, event.entity) && validId(event.entity, event.entityId), "Unsupported schema or invalid event ID.");
-  ensure(validLogin(event.actor) && iso(event.at), "Invalid actor or event timestamp.");
-  array(event.parents, MAX_RECORD_EVENTS, (id) => UUID.test(id) && id !== event.id, "parents");
-  validateFields(event.entity, event.patch);
-  ensure(Object.keys(event.patch).length > 0, "Empty events are not allowed.");
+function receiptEnvelope(r) {
+  ensure(exactKeys(r, "actor,at,entities,id,schema") && r.schema === VERSION && isUuid(r.id) && validLogin(r.actor) && iso(r.at), "Invalid deletion receipt.");
+  array(r.entities, MAX_RECEIPT_ENTITIES, i => Array.isArray(i) && i.length === 2 && has(FIELDS, i[0]) && validId(i[0], i[1]), "deleted records");
+  ensure(r.entities.length > 0, "A deletion receipt must name at least one record.");
 }
-
-function receiptEnvelope(receipt) {
-  ensure(plain(receipt) && Object.keys(receipt).sort().join(",") === "actor,at,entities,id,schema", "Invalid deletion receipt.");
-  ensure(receipt.schema === VERSION && isUuid(receipt.id) && validLogin(receipt.actor) && iso(receipt.at), "Invalid deletion receipt.");
-  array(receipt.entities, MAX_RECEIPT_ENTITIES, (item) => Array.isArray(item) && item.length === 2 && has(FIELDS, item[0]) && validId(item[0], item[1]), "deleted records");
-  ensure(receipt.entities.length > 0, "A deletion receipt must name at least one record.");
+function flagEnvelope(f) {
+  const keys = plain(f) && f.flag === "tiebreak" ? "actor,at,choice,entities,flag,id,schema" : "actor,at,entities,flag,id,schema";
+  ensure(exactKeys(f, keys) && f.schema === VERSION && isUuid(f.id) && validLogin(f.actor) && iso(f.at) && typeof f.flag === "string" && has(FLAGGABLE, f.flag), "Invalid record flag.");
+  const target = Array.isArray(f.entities) && f.entities.length === 1 && Array.isArray(f.entities[0]) && f.entities[0].length === 2 ? f.entities[0] : null;
+  ensure(Boolean(target) && FLAGGABLE[f.flag].includes(target[0]) && validId(target[0], target[1]), "A flag must name exactly one record of a supported kind.");
+  if (f.flag === "tiebreak") ensure(typeof f.choice === "string" && OPTION_ID.test(f.choice), "Invalid record flag.");
 }
-
-function flagEnvelope(flag) {
-  const keys = plain(flag) && flag.flag === "tiebreak" ? "actor,at,choice,entities,flag,id,schema" : "actor,at,entities,flag,id,schema";
-  ensure(plain(flag) && Object.keys(flag).sort().join(",") === keys, "Invalid record flag.");
-  ensure(flag.schema === VERSION && isUuid(flag.id) && validLogin(flag.actor) && iso(flag.at) && typeof flag.flag === "string" && has(FLAGGABLE, flag.flag), "Invalid record flag.");
-  ensure(Array.isArray(flag.entities) && flag.entities.length === 1 && Array.isArray(flag.entities[0]) && flag.entities[0].length === 2
-    && FLAGGABLE[flag.flag].includes(flag.entities[0][0]) && validId(flag.entities[0][0], flag.entities[0][1]), "A flag must name exactly one record of a supported kind.");
-  if (flag.flag === "tiebreak") ensure(typeof flag.choice === "string" && OPTION_ID.test(flag.choice), "Invalid record flag.");
-}
-
-const TEAM_KEYS = Object.freeze(["schema", "tieBreaker", "decisionFormat", "decisionFormatBy", "decisionFormatAt", "changedBy", "changedAt"]);
-const TEAM_DEFAULTS = Object.freeze({ tieBreaker: "", decisionFormat: 1, decisionFormatBy: "", decisionFormatAt: "", changedBy: "", changedAt: "" });
-
-function validateTeam(value) {
-  ensure(plain(value) && Object.keys(value).every((key) => TEAM_KEYS.includes(key)) && ["schema", "tieBreaker", "decisionFormat"].every((key) => has(value, key)) && value.schema === VERSION,
+function validateTeam(v) {
+  ensure(plain(v) && Object.keys(v).every(k => TEAM_KEYS.includes(k)) && ["schema", "tieBreaker", "decisionFormat"].every(k => has(v, k)) && v.schema === VERSION,
     "Team settings need schema 1, tieBreaker and decisionFormat, and no other keys.");
-  ensure((value.tieBreaker === "" || validLogin(value.tieBreaker)) && (value.decisionFormat === 1 || value.decisionFormat === 2),
+  ensure((v.tieBreaker === "" || validLogin(v.tieBreaker)) && (v.decisionFormat === 1 || v.decisionFormat === 2),
     "Use a lowercase GitHub login or an empty text for tieBreaker, and 1 or 2 for decisionFormat.");
-  const by = has(value, "decisionFormatBy"), at = has(value, "decisionFormatAt");
-  ensure((value.decisionFormat === 2 ? by && at : by === at) && (!by || validLogin(value.decisionFormatBy)) && (!at || iso(value.decisionFormatAt)),
+  const by = has(v, "decisionFormatBy"), at = has(v, "decisionFormatAt"), changed = has(v, "changedBy");
+  ensure((v.decisionFormat === 2 ? by && at : by === at) && (!by || validLogin(v.decisionFormatBy)) && (!at || iso(v.decisionFormatAt)),
     "Decision format 2 names who switched it on and when (decisionFormatBy, decisionFormatAt).");
-  const changed = has(value, "changedBy");
-  ensure(changed === has(value, "changedAt") && (!changed || (validLogin(value.changedBy) && iso(value.changedAt))),
+  ensure(changed === has(v, "changedAt") && (!changed || (validLogin(v.changedBy) && iso(v.changedAt))),
     "Team settings name who changed them last and when together (changedBy, changedAt).");
-  return { tieBreaker: value.tieBreaker, decisionFormat: value.decisionFormat, decisionFormatBy: by ? value.decisionFormatBy : "", decisionFormatAt: at ? value.decisionFormatAt : "",
-    changedBy: changed ? value.changedBy : "", changedAt: changed ? value.changedAt : "" };
+  return {
+    tieBreaker: v.tieBreaker, decisionFormat: v.decisionFormat,
+    decisionFormatBy: by ? v.decisionFormatBy : "", decisionFormatAt: at ? v.decisionFormatAt : "",
+    changedBy: changed ? v.changedBy : "", changedAt: changed ? v.changedAt : "",
+  };
+}
+const teamOf = v => { const t = plain(v) ? v : {}; return { tieBreaker: validLogin(t.tieBreaker) ? t.tieBreaker : "", decisionFormat: t.decisionFormat === 2 ? 2 : 1 }; };
+function validateDevice(v, file) {
+  const ok = exactKeys(v, "at,build,decisionFormat,device,login,schema") && v.schema === VERSION && validLogin(v.login) && isUuid(v.device)
+    && typeof v.build === "string" && BUILD.test(v.build) && Number.isSafeInteger(v.decisionFormat) && v.decisionFormat >= 1 && v.decisionFormat <= 1000 && iso(v.at);
+  ensure(ok, "Invalid device readiness record.");
+  ensure(file === `${v.login}--${v.device}.json`, "A device readiness file must be named <login>--<device>.json.");
+  return v;
 }
 
-function teamOf(value) {
-  const team = plain(value) ? value : {};
-  return { tieBreaker: validLogin(team.tieBreaker) ? team.tieBreaker : "", decisionFormat: team.decisionFormat === 2 ? 2 : 1 };
+const isReviewDecision = v => String(v?.title || "").startsWith("审阅：") && (v?.options || []).map(o => o.id).join(",") === REVIEW_OPTION_IDS;
+function canTransitionReviewDecision(values, actor, patch, conflicts = {}) {
+  if (!values || !validLogin(actor) || !plain(patch) || REVIEW_PROTECTED_METADATA.some(f => has(conflicts, f)) || !isReviewDecision(values) || values.allowOther !== false) return false;
+  const keys = Object.keys(patch);
+  if (!keys.length || !keys.every(f => REVIEW_TRANSITION_FIELDS.includes(f))) return false;
+  const eligible = Array.isArray(values.eligible) && values.eligible.includes(actor);
+  if (patch.status === "closed") return REVIEW_CLOSE_OUTCOMES.includes(patch.outcome) && eligible;
+  return patch.status === "open" && (!has(patch, "outcome") || patch.outcome === "") && (eligible || canEdit({ values, conflicts: {} }, actor, { admin: false }));
 }
-
-const BUILD = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$/;
-function validateDevice(value, file) {
-  ensure(plain(value) && Object.keys(value).sort().join(",") === "at,build,decisionFormat,device,login,schema" && value.schema === VERSION
-    && validLogin(value.login) && isUuid(value.device) && typeof value.build === "string" && BUILD.test(value.build)
-    && Number.isSafeInteger(value.decisionFormat) && value.decisionFormat >= 1 && value.decisionFormat <= 1000 && iso(value.at), "Invalid device readiness record.");
-  ensure(file === `${value.login}--${value.device}.json`, "A device readiness file must be named <login>--<device>.json.");
-  return value;
+function causalAncestors(ev, byIdMap) {
+  const seen = new Set(), q = [...ev.parents];
+  while (q.length) {
+    const p = byIdMap.get(q.pop());
+    if (!p || seen.has(p)) continue;
+    seen.add(p);
+    for (const pid of p.parents) q.push(pid);
+  }
+  return seen;
+}
+function reduceSnapshot(kind, ordered, children, include) {
+  const below = new Map();
+  for (let i = ordered.length - 1; i >= 0; i--) {
+    const cur = ordered[i], fields = new Set();
+    for (const ch of children.get(cur.id) || []) {
+      if (include && !include.has(ch)) continue;
+      for (const f of Object.keys(ch.patch)) fields.add(f);
+      for (const f of below.get(ch.id)) fields.add(f);
+    }
+    below.set(cur.id, fields);
+  }
+  const values = {}, conflicts = {};
+  for (const f of ["owner", ...FIELDS[kind]]) {
+    const latest = authorshipFields(kind).includes(f)
+      ? ordered.filter(e => !e.parents.length && has(e.patch, f))
+      : ordered.filter(e => has(e.patch, f) && !below.get(e.id).has(f));
+    const distinct = new Set(latest.map(e => stable(e.patch[f])));
+    if (distinct.size === 1) values[f] = clone(latest[0].patch[f]);
+    else if (distinct.size > 1) conflicts[f] = latest.sort((a, b) => a.id.localeCompare(b.id)).map(e => ({ value: clone(e.patch[f]), event: e.id, actor: e.actor, at: e.at }));
+  }
+  for (const [f, val] of Object.entries(OPTIONAL[kind] || {})) if (!has(values, f) && !has(conflicts, f)) values[f] = clone(val);
+  return { values, conflicts };
 }
 
 function project(kind, id, events) {
   ensure(events.length <= MAX_SAFE_EVENTS, RECORD_LEFT_OUT);
-  const byId = new Map(events.map((event) => [event.id, event]));
-  const roots = events.filter((event) => !event.parents.length).sort((a, b) => a.id.localeCompare(b.id));
+  const byIdMap = new Map(events.map(e => [e.id, e])), roots = events.filter(e => !e.parents.length).sort((a, b) => a.id.localeCompare(b.id));
   ensure(roots.length > 0 && (roots.length === 1 || ["member", "ballot", "reaction"].includes(kind)), "Missing or ambiguous record creation.");
-  const root = roots[0];
-  const owner = root.actor;
-  for (const genesis of roots) {
-    ensure(genesis.patch.owner === genesis.actor && genesis.actor === owner, "Creation owner must equal its actor and agree across devices.");
-    validateFields(kind, genesis.patch, true);
-    if (kind === "comment" && genesis.patch.documentId) ensure(genesis.patch.parentId ? genesis.patch.documentId !== id : genesis.patch.documentId === id, "Document topic identity must reference its root comment.");
-    if (kind === "ballot") ensure(genesis.patch.decisionId === root.patch.decisionId, "Concurrent ballots must reference the same decision.");
-    if (kind === "reaction") ensure(genesis.patch.commentId === root.patch.commentId, "Concurrent reactions must reference the same comment.");
+  const root = roots[0], owner = root.actor;
+  for (const g of roots) {
+    ensure(g.patch.owner === g.actor && g.actor === owner, "Creation owner must equal its actor and agree across devices.");
+    validateFields(kind, g.patch, true);
+    if (kind === "comment" && g.patch.documentId) ensure(g.patch.parentId ? g.patch.documentId !== id : g.patch.documentId === id, "Document topic identity must reference its root comment.");
+    if (kind === "ballot") ensure(g.patch.decisionId === root.patch.decisionId, "Concurrent ballots must reference the same decision.");
+    if (kind === "reaction") ensure(g.patch.commentId === root.patch.commentId, "Concurrent reactions must reference the same comment.");
   }
   const children = new Map(), waiting = new Map();
-  for (const event of events) {
-    for (const parentId of event.parents) {
-      ensure(byId.has(parentId), `Missing causal parent ${parentId}. Finish Git sync before writing.`);
-      if (!children.has(parentId)) children.set(parentId, []);
-      children.get(parentId).push(event);
+  for (const ev of events) {
+    for (const pid of ev.parents) {
+      ensure(byIdMap.has(pid), `Missing causal parent ${pid}. Finish Git sync before writing.`);
+      if (!children.has(pid)) children.set(pid, []);
+      children.get(pid).push(ev);
     }
-    waiting.set(event.id, event.parents.length);
+    waiting.set(ev.id, ev.parents.length);
   }
-  const order = [], ready = events.filter((event) => !event.parents.length);
+  const order = [], ready = events.filter(e => !e.parents.length);
   while (ready.length) {
-    const event = ready.pop();
-    order.push(event);
-    for (const child of children.get(event.id) || []) { waiting.set(child.id, waiting.get(child.id) - 1); if (!waiting.get(child.id)) ready.push(child); }
+    const ev = ready.pop();
+    order.push(ev);
+    for (const ch of children.get(ev.id) || []) {
+      const left = waiting.get(ch.id) - 1;
+      waiting.set(ch.id, left);
+      if (!left) ready.push(ch);
+    }
   }
   ensure(order.length === events.length, "Cyclic event history.");
-  for (const event of events) {
-    const admin = event.admin === true;
-    if (admin) ensure(event.parents.length > 0 && ADMIN_KINDS.includes(kind), "Invalid admin event.");
+  for (const ev of events) {
+    const admin = ev.admin === true;
+    if (admin) ensure(ev.parents.length > 0 && ADMIN_KINDS.includes(kind), "Invalid admin event.");
     if (kind !== "task") {
-      if (kind === "decision" && event.actor !== owner && !admin) {
-        const ancestors = causalAncestors(event, byId);
-        const { values: ancestorValues, conflicts: ancestorConflicts } = ancestors.size
-          ? reduceSnapshot(kind, order.filter((item) => ancestors.has(item)), children, ancestors)
-          : { values: {}, conflicts: {} };
-        ensure(canTransitionReviewDecision(ancestorValues, event.actor, event.patch, ancestorConflicts), `Only the owner may write ${kind} history.`);
+      if (kind === "decision" && ev.actor !== owner && !admin) {
+        const anc = causalAncestors(ev, byIdMap);
+        const snap = anc.size ? reduceSnapshot(kind, order.filter(i => anc.has(i)), children, anc) : { values: {}, conflicts: {} };
+        ensure(canTransitionReviewDecision(snap.values, ev.actor, ev.patch, snap.conflicts), `Only the owner may write ${kind} history.`);
       } else {
-        ensure(event.actor === owner || (admin && (kind !== "comment" || Object.keys(event.patch).every((field) => field === "resolved" || authorshipFields(kind).includes(field)))), `Only the owner may write ${kind} history.`);
+        const allowAdmin = admin
+          && (kind !== "comment" || Object.keys(ev.patch).every(f => f === "resolved" || authorshipFields(kind).includes(f)));
+        ensure(ev.actor === owner || allowAdmin, `Only the owner may write ${kind} history.`);
       }
     }
-    if (kind === "member") ensure(id === event.actor, "Member identity mismatch.");
-    if (kind === "ballot") ensure(id === `${root.patch.decisionId}--${event.actor}`, "Ballot identity mismatch.");
-    if (kind === "reaction") ensure(id === `${root.patch.commentId}--${event.actor}`, "Reaction identity mismatch.");
-    if (event.parents.length) {
-      ensure(!has(event.patch, "owner"), "Owner is immutable.");
-      for (const field of frozenFields(kind)) if (has(event.patch, field)) ensure(stable(event.patch[field]) === stable(fieldValue(kind, root.patch, field)), `${field} is immutable.`);
-      if (kind === "task" && ["permission", "editors"].some(field => has(event.patch, field))) ensure(event.actor === owner || admin, "Only the owner can change permissions.");
+    if (kind === "member") ensure(id === ev.actor, "Member identity mismatch.");
+    if (kind === "ballot") ensure(id === `${root.patch.decisionId}--${ev.actor}`, "Ballot identity mismatch.");
+    if (kind === "reaction") ensure(id === `${root.patch.commentId}--${ev.actor}`, "Reaction identity mismatch.");
+    if (ev.parents.length) {
+      ensure(!has(ev.patch, "owner"), "Owner is immutable.");
+      for (const f of frozenFields(kind)) {
+        if (has(ev.patch, f)) ensure(stable(ev.patch[f]) === stable(fieldValue(kind, root.patch, f)), `${f} is immutable.`);
+      }
+      if (kind === "task" && ["permission", "editors"].some(f => has(ev.patch, f))) {
+        ensure(ev.actor === owner || admin, "Only the owner can change permissions.");
+      }
     }
   }
-  const allParents = new Set(events.flatMap((event) => event.parents));
-  const heads = events.filter((event) => !allParents.has(event.id)).map((event) => event.id).sort();
+  const allParents = new Set(events.flatMap(e => e.parents));
+  const heads = events.filter(e => !allParents.has(e.id)).map(e => e.id).sort();
   const { values, conflicts } = reduceSnapshot(kind, order, children, null);
-  if (!Object.keys(conflicts).length) { validateFields(kind, values, true); validateRecord(kind, id, values); }
-  return { kind, id, values, heads, conflicts, history: [...events].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)) };
-}
-
-const REVIEW_OPTION_IDS = REVIEW_OPTIONS.map((option) => option.id).join(",");
-const REVIEW_TRANSITION_FIELDS = Object.freeze(["status", "outcome"]);
-const REVIEW_CLOSE_OUTCOMES = Object.freeze(["approve", "revise"]);
-const REVIEW_PROTECTED_METADATA = Object.freeze(["owner", "title", "options", "allowOther", "eligible", "permission", "editors"]);
-const isReviewDecision = (values) => String(values?.title || "").startsWith("审阅：") && (values?.options || []).map((option) => option.id).join(",") === REVIEW_OPTION_IDS;
-
-function canTransitionReviewDecision(values, actor, patch, conflicts = {}) {
-  if (!values || !validLogin(actor) || !plain(patch)) return false;
-  if (REVIEW_PROTECTED_METADATA.some((field) => has(conflicts, field))) return false;
-  if (!isReviewDecision(values) || values.allowOther !== false) return false;
-  const keys = Object.keys(patch);
-  if (!keys.length || !keys.every((field) => REVIEW_TRANSITION_FIELDS.includes(field))) return false;
-  const eligible = Array.isArray(values.eligible) && values.eligible.includes(actor);
-  if (patch.status === "closed") return REVIEW_CLOSE_OUTCOMES.includes(patch.outcome) && eligible;
-  if (patch.status === "open") return (!has(patch, "outcome") || patch.outcome === "") && (eligible || canEdit({ values, conflicts: {} }, actor, { admin: false }));
-  return false;
-}
-
-function causalAncestors(event, byId) {
-  const seen = new Set();
-  const queue = [...event.parents];
-  while (queue.length) {
-    const parent = byId.get(queue.pop());
-    if (!parent || seen.has(parent)) continue;
-    seen.add(parent);
-    for (const parentId of parent.parents) queue.push(parentId);
+  if (!Object.keys(conflicts).length) {
+    validateFields(kind, values, true);
+    validateRecord(kind, id, values);
   }
-  return seen;
+  return {
+    kind, id, values, heads, conflicts,
+    history: [...events].sort((a, b) => compareIsoTime(a.at, b.at) || a.id.localeCompare(b.id)),
+  };
 }
 
-function reduceSnapshot(kind, ordered, children, include) {
-  const below = new Map();
-  for (let index = ordered.length - 1; index >= 0; index--) {
-    const current = ordered[index];
-    const fields = new Set();
-    for (const child of children.get(current.id) || []) {
-      if (include && !include.has(child)) continue;
-      for (const field of Object.keys(child.patch)) fields.add(field);
-      for (const field of below.get(child.id)) fields.add(field);
-    }
-    below.set(current.id, fields);
-  }
-  const values = {};
-  const conflicts = {};
-  for (const field of ["owner", ...FIELDS[kind]]) {
-    const latest = authorshipFields(kind).includes(field) ? ordered.filter((event) => !event.parents.length && has(event.patch, field)) : ordered.filter((event) => has(event.patch, field) && !below.get(event.id).has(field));
-    const distinct = new Set(latest.map((event) => stable(event.patch[field])));
-    if (distinct.size === 1) values[field] = clone(latest[0].patch[field]);
-    else if (distinct.size > 1) conflicts[field] = latest.sort((a, b) => a.id.localeCompare(b.id)).map((event) => ({ value: clone(event.patch[field]), event: event.id, actor: event.actor, at: event.at }));
-  }
-  for (const [field, value] of Object.entries(OPTIONAL[kind] || {})) if (!has(values, field) && !has(conflicts, field)) values[field] = clone(value);
-  return { values, conflicts };
-}
-const byId = (a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
-const keyOf = (event) => `${event.entity}/${event.entityId}`;
-const splitKey = (key) => [key.slice(0, key.indexOf("/")), key.slice(key.indexOf("/") + 1)];
-const namesOf = (value) => value === undefined ? [] : Array.isArray(value) ? value : [value];
-
+const byId = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+const keyOf = ev => `${ev.entity}/${ev.entityId}`;
+const splitKey = key => [key.slice(0, key.indexOf("/")), key.slice(key.indexOf("/") + 1)];
+const namesOf = v => (v === undefined ? [] : Array.isArray(v) ? v : [v]);
 function causalOrder(events) {
-  const index = new Map(events.map((event) => [event.id, event])), done = new Set(), order = [];
+  const index = new Map(events.map(e => [e.id, e])), done = new Set(), order = [];
   for (const start of events) {
     if (done.has(start.id)) continue;
     done.add(start.id);
     const stack = [{ event: start, next: 0 }];
     while (stack.length) {
-      const top = stack[stack.length - 1];
+      const top = stack.at(-1);
       if (top.next < top.event.parents.length) {
-        const parent = index.get(top.event.parents[top.next++]);
-        if (parent && !done.has(parent.id)) { done.add(parent.id); stack.push({ event: parent, next: 0 }); }
-      } else { order.push(top.event); stack.pop(); }
+        const p = index.get(top.event.parents[top.next++]);
+        if (p && !done.has(p.id)) {
+          done.add(p.id);
+          stack.push({ event: p, next: 0 });
+        }
+      } else {
+        order.push(top.event);
+        stack.pop();
+      }
     }
   }
   return order;
 }
-
-const retireOrder = (events) => causalOrder(events).reverse();
+const retireOrder = events => causalOrder(events).reverse();
 
 module.exports = {
   ROOT_OF, LEGACY_ROOT, PURGED_OF, PURGEABLE, FLAGS_OF, FLAGGABLE, TEAM_OF, DEVICES_OF, ADMIN_OF, PACKS_OF,

@@ -15,5 +15,8 @@ module.exports = {
   "This review changed. Review the page again before choosing.": "审阅状态刚刚变化。请重新查看页面后再选择。",
   "This review step is not available now.": "现在不能执行这个审阅步骤。",
   "The step took too long. Check the review state before you try again.": "这一步用时过长。请先查看审阅状态再重试。",
-  "Now {state}.": "已改为“{state}”。"
+  "Now {state}.": "已改为“{state}”。",
+  "Approved": "已通过",
+  "Approve": "通过",
+  "{count} approved earlier are not shown.": "另有 {count} 篇更早通过的页面未显示。",
 };

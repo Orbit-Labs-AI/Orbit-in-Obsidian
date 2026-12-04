@@ -1016,7 +1016,7 @@ describe("orbit-core/ui/structures: the kit's larger building blocks", () => {
     first.state.dom = popout;
     first.s.meta(popout.doc.body, ["Two"]);
     assert.deepEqual(kitLayers(popout.doc), [...firstLayers, "structures"]);
-    assert.ok(popout.doc.head.children.find(node => node.getAttribute("data-orbit-kit") === "structures").textContent.includes(".orbit-ui-split"));
+    assert.ok(popout.doc.head.children.find(node => node.getAttribute("data-orbit-kit") === "structures").textContent.includes(".orbit-ui-card"));
   });
 
   it("builders read no layout while they draw", async () => {
@@ -1027,13 +1027,12 @@ describe("orbit-core/ui/structures: the kit's larger building blocks", () => {
     env.s.card(body, { title: "Card", meta: ["a", "b"], actions: [{ icon: "pencil", label: "Edit" }], body: "text", onOpen() {} });
     env.s.dialog(app, { title: "Dialog", hero: "Lead", cancel: true, primary: { label: "Save", run() {} } }).open();
     env.s.props(body, [{ label: "State", value: "Open", action: { icon: "copy", label: "Copy", onClick() {} } }]);
-    env.s.field(env.s.formGrid(body, { columns: 2 }), { label: "Name", help: "Help" });
+    env.s.field(body, { label: "Name", help: "Help" });
     env.s.disclosure(body, { title: "More", open: true, build: slot => slot.append("built") });
     env.s.meta(body, ["one", "two"]);
     const rendered = env.s.markdown(body, "Some *text*", { clamp: { lines: 4 } });
     env.s.list(body, { rows: [{ id: "a", title: "A" }, { id: "b", title: "B" }], onMove() {}, onRemove() {} });
     env.s.panes(body, { panes: [{ id: "a", title: "A" }, { id: "b", title: "B" }] });
-    env.s.splitView(body, { list: "List", detail: "Detail", app, persistKey: "x" });
     await rendered.ready;
     assert.equal(env.dom.reads, 0, env.dom.readLog.join(", "));
   });
@@ -1257,7 +1256,7 @@ describe("orbit-core/ui/structures: the kit's larger building blocks", () => {
     });
   });
 
-  describe("props, field and formGrid", () => {
+  describe("props and field", () => {
     it("props draws one label column of text, node and built values with an optional action, and set() redraws only what changed", () => {
       const env = setup();
       let copied = 0;
@@ -1333,15 +1332,6 @@ describe("orbit-core/ui/structures: the kit's larger building blocks", () => {
       assert.equal(made.control.getAttribute("aria-invalid"), null);
       made.setHelp("");
       assert.ok(made.help.hidden);
-    });
-
-    it("formGrid lays fields out in a fixed column count when asked", () => {
-      const env = setup();
-      const auto = env.s.formGrid(env.doc.body);
-      assert.ok(auto.classList.contains("orbit-ui-form-grid") && !auto.classList.contains("mod-columns"));
-      const fixed = env.s.formGrid(env.doc.body, { columns: 2 });
-      assert.ok(fixed.classList.contains("mod-columns"));
-      assert.equal(fixed.style.getPropertyValue("--orbit-ui-form-columns"), "2");
     });
   });
 
@@ -1716,13 +1706,6 @@ describe("orbit-core/ui/structures: the kit's larger building blocks", () => {
       fire(grip, "pointerdown", { pointerId: 2, clientY: 0 });
       fire(grip, "pointerup", { pointerId: 2, clientY: 0 });
       assert.equal(stack.length, 0);
-      const split = env.s.splitView(env.doc.body, { list: "L", detail: "D" });
-      env.dom.resize(split.el, { width: 1000 });
-      fire(split.divider, "pointerdown", { pointerId: 3, clientX: 320 });
-      fire(split.divider, "pointermove", { pointerId: 3, clientX: 400 });
-      assert.equal(stack.length, 1);
-      stack[0].press([], "Escape");
-      assert.equal(split.width, 320);
       const sections = env.s.panes(env.doc.body, { panes: [{ id: "a" }, { id: "b" }] });
       env.dom.place(sections.pane("a").el, { height: 200 });
       env.dom.place(sections.pane("b").el, { height: 200 });
@@ -1732,7 +1715,6 @@ describe("orbit-core/ui/structures: the kit's larger building blocks", () => {
       assert.equal(stack.length, 0);
       assert.deepEqual(moves, []);
       made.dispose();
-      split.dispose();
     });
 
     it("dispose() during a drag releases every listener, the pointer and the drop line", () => {
@@ -1946,79 +1928,6 @@ describe("orbit-core/ui/structures: the kit's larger building blocks", () => {
     });
   });
 
-  describe("splitView", () => {
-    it("splitView shows both panes from the breakpoint up and one pane below it, and reports each change of mode", () => {
-      const env = setup();
-      const modes = [];
-      const made = env.s.splitView(env.doc.body, { list: "List", detail: "Detail", breakpoint: 720, onMode: mode => modes.push(mode) });
-      assert.equal(made.list.textContent, "List");
-      assert.equal(made.detail.textContent, "Detail");
-      env.dom.resize(made.el, { width: 1000 });
-      assert.equal(made.mode, "split");
-      assert.equal(made.el.style.getPropertyValue("--orbit-ui-split-width"), "320px");
-      assert.equal(made.divider.getAttribute("aria-valuenow"), "32");
-      env.dom.resize(made.el, { width: 600 });
-      assert.equal(made.mode, "list");
-      assert.ok(!made.el.classList.contains("is-switching"));
-      assert.equal(made.show("detail"), "detail");
-      assert.ok(made.el.classList.contains("is-switching"));
-      assert.equal(made.el.dataset.mode, "detail");
-      env.dom.resize(made.el, { width: 900 });
-      assert.deepEqual(modes, ["split", "list", "detail", "split"]);
-      assert.equal(made.divider.getAttribute("aria-label"), catalog["Drag to resize"]);
-      made.dispose();
-    });
-
-    it("the divider resizes the list pane without layout reads per move, keeps both minimums and saves the width on this device", () => {
-      const env = setup();
-      const saved = new Map();
-      const app = { loadLocalStorage: key => saved.get(key) ?? null, saveLocalStorage: (key, value) => saved.set(key, value) };
-      const widths = [];
-      const made = env.s.splitView(env.doc.body, { list: "L", detail: "D", app, persistKey: "projects", onResize: width => widths.push(width) });
-      env.dom.resize(made.el, { width: 1000 });
-      const idle = env.dom.listenerCount();
-      env.dom.resetReads();
-      fire(made.divider, "pointerdown", { pointerId: 2, clientX: 320 });
-      const startReads = env.dom.reads;
-      fire(made.divider, "pointermove", { pointerId: 2, clientX: 400 });
-      assert.equal(made.el.style.getPropertyValue("--orbit-ui-split-width"), "400px");
-      fire(made.divider, "pointermove", { pointerId: 2, clientX: 5000 });
-      fire(made.divider, "pointermove", { pointerId: 2, clientX: -5000 });
-      assert.equal(made.width, env.s.SPLIT_LIST_MIN_WIDTH_PX);
-      fire(made.divider, "pointermove", { pointerId: 2, clientX: 5000 });
-      assert.equal(env.dom.reads, startReads);
-      assert.ok(startReads <= 1);
-      fire(made.divider, "pointerup", { pointerId: 2, clientX: 5000 });
-      assert.equal(made.width, 1000 - env.s.SPLIT_DETAIL_MIN_WIDTH_PX);
-      assert.deepEqual(widths, [680]);
-      assert.equal(saved.get("orbit-ui-split:projects"), 680);
-      assert.equal(env.dom.listenerCount(), idle);
-      made.dispose();
-      const again = env.s.splitView(env.doc.body, { app, persistKey: "projects" });
-      assert.equal(again.width, 680);
-      again.dispose();
-    });
-
-    it("Escape cancels a width drag, arrow keys and Home step the width, and dispose() leaves no observer or listener", () => {
-      const env = setup();
-      const made = env.s.splitView(env.doc.body, { list: "L", detail: "D" });
-      env.dom.resize(made.el, { width: 1000 });
-      fire(made.divider, "pointerdown", { pointerId: 1, clientX: 320 });
-      fire(made.divider, "pointermove", { pointerId: 1, clientX: 500 });
-      fire(env.doc, "keydown", { key: "Escape" });
-      assert.equal(made.width, 320);
-      fire(made.divider, "keydown", { key: "ArrowRight" });
-      assert.equal(made.width, 320 + env.s.SPLIT_STEP_PX);
-      fire(made.divider, "keydown", { key: "Home" });
-      assert.equal(made.width, env.s.SPLIT_LIST_MIN_WIDTH_PX);
-      fire(made.divider, "dblclick");
-      assert.equal(made.width, env.s.SPLIT_LIST_WIDTH_PX);
-      made.dispose();
-      assert.equal(env.dom.observationCount(), 0);
-      assert.equal(env.dom.listenerCount(), 0);
-    });
-  });
-
   describe("strings and the stylesheet", () => {
     it("the module's strings come from its own catalog in Simplified Chinese", () => {
       const env = setup();
@@ -2072,7 +1981,7 @@ describe("orbit-core/ui/structures: the kit's larger building blocks", () => {
     it("every focusable part the layer styles shows a focus ring drawn with the focus tokens", () => {
       const rules = stylesheetRules(stylesheet);
       const focusRules = rules.filter(rule => rule.prelude.includes(":focus-visible"));
-      for (const selector of [".orbit-ui-card.is-action", "button.orbit-ui-pane-header", ".orbit-ui-pane-divider", ".orbit-ui-split-divider"]) {
+      for (const selector of [".orbit-ui-card.is-action", "button.orbit-ui-pane-header", ".orbit-ui-pane-divider"]) {
         const rule = focusRules.find(item => item.prelude.includes(selector));
         assert.ok(rule, selector);
         assert.match(rule.body, /var\(--orbit-ui-focus-(color|ring|ring-inset)\)/, selector);

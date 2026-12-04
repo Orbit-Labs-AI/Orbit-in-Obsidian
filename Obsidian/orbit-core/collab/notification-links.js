@@ -3,10 +3,15 @@
 const { validLogin } = require("../runtime/login");
 
 const LIFECYCLE_EVENTS = new Set(["created", "moved", "archived", "deleted", "restored"]);
+const REVIEW_SHAPE = "approve,revise";
 
-function identityApi(app) {
-  try { return app?.plugins?.plugins?.["orbit-identity"]?.api || null; } catch { return null; }
-}
+const identityApi = app => { try { return app?.plugins?.plugins?.["orbit-identity"]?.api || null; } catch { return null; } };
+const exists = (app, path) => { try { return Boolean(app?.vault?.getAbstractFileByPath?.(path)); } catch { return false; } };
+const posTime = v => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : 0; };
+const normMeta = (src, path) => ({
+  path, at: posTime(src.at), by: validLogin(src.by) ? src.by : "",
+  commit: typeof src.commit === "string" ? src.commit : "",
+});
 
 function documentLifecycle(app) {
   let api = null;
@@ -14,23 +19,22 @@ function documentLifecycle(app) {
   return api && api.version === 1 && typeof api.status === "function" ? api : null;
 }
 
-const exists = (app, path) => {
-  try { return Boolean(app?.vault?.getAbstractFileByPath?.(path)); } catch { return false; }
-};
+function followMoves(app, path, lifecycle) {
+  let current = path, status = null;
+  for (let hop = 0; hop < 4; hop++) {
+    if (exists(app, current)) return { current, status, live: true };
+    status = lifecycle.status(current);
+    if (status?.state !== "moved" || typeof status.path !== "string" || !status.path || status.path === current) break;
+    current = status.path;
+  }
+  return { current, status, live: exists(app, current) };
+}
 
 function deletedDocument(app, path, lifecycle = documentLifecycle(app)) {
   if (!lifecycle || typeof path !== "string" || !path) return null;
   try {
-    let current = path, status = null;
-    for (let hop = 0; hop < 4; hop++) {
-      if (exists(app, current)) return null;
-      status = lifecycle.status(current);
-      if (status?.state !== "moved" || typeof status.path !== "string" || !status.path || status.path === current) break;
-      current = status.path;
-    }
-    if (status?.state !== "deleted" || exists(app, current)) return null;
-    const at = Number(status.at);
-    return { path: current, at: Number.isFinite(at) && at > 0 ? at : 0, by: validLogin(status.by) ? status.by : "", commit: typeof status.commit === "string" ? status.commit : "" };
+    const { current, status, live } = followMoves(app, path, lifecycle);
+    return !live && status?.state === "deleted" ? normMeta(status, current) : null;
   } catch { return null; }
 }
 
@@ -39,25 +43,20 @@ function documentEvents(app, path, lifecycle = documentLifecycle(app)) {
   try {
     const list = lifecycle.history(path);
     return (Array.isArray(list) ? list : [])
-      .filter(entry => entry && LIFECYCLE_EVENTS.has(entry.event) && Number.isFinite(Number(entry.at)))
-      .map(entry => ({
-        event: entry.event,
-        path: typeof entry.path === "string" ? entry.path : path,
-        to: typeof entry.to === "string" ? entry.to : "",
-        at: Number(entry.at),
-        by: validLogin(entry.by) ? entry.by : "",
-        commit: typeof entry.commit === "string" ? entry.commit : "",
+      .filter(e => e && LIFECYCLE_EVENTS.has(e.event) && Number.isFinite(Number(e.at)))
+      .map(e => ({
+        event: e.event, path: typeof e.path === "string" ? e.path : path,
+        to: typeof e.to === "string" ? e.to : "", at: Number(e.at),
+        by: validLogin(e.by) ? e.by : "", commit: typeof e.commit === "string" ? e.commit : "",
       }))
       .sort((a, b) => a.at - b.at);
   } catch { return []; }
 }
 
-const REVIEW_SHAPE = ["approve", "revise"].join(",");
 function reviewPagePath(values) {
   if (!values || !String(values.title || "").startsWith("审阅：")) return "";
-  if ((Array.isArray(values.options) ? values.options : []).map(option => option?.id).join(",") !== REVIEW_SHAPE) return "";
-  const match = /\[\[([^\]|#^]+)(?:[|#^][^\]]*)?\]\]/.exec(String(values.rationale || ""));
-  const target = match ? match[1].trim() : "";
+  if ((Array.isArray(values.options) ? values.options : []).map(o => o?.id).join(",") !== REVIEW_SHAPE) return "";
+  const target = /\[\[([^\]|#^]+)(?:[|#^][^\]]*)?\]\]/.exec(String(values.rationale || ""))?.[1]?.trim() || "";
   return !target ? "" : /\.md$/i.test(target) ? target : `${target}.md`;
 }
 
@@ -70,9 +69,7 @@ function boundDecision(app, record, lifecycle = documentLifecycle(app)) {
     const api = app?.plugins?.plugins?.["orbit-decisions"]?.api;
     found = api?.version === 1 && typeof api.documentBound === "function" ? api.documentBound(record.id) : null;
   } catch { found = null; }
-  if (!found || typeof found.path !== "string" || !found.path) return null;
-  const at = Number(found.at);
-  return { path: found.path, at: Number.isFinite(at) && at > 0 ? at : 0, by: validLogin(found.by) ? found.by : "", commit: typeof found.commit === "string" ? found.commit : "", reason: "block" };
+  return found && typeof found.path === "string" && found.path ? { ...normMeta(found, found.path), reason: "block" } : null;
 }
 
 function documentArchived(record, bound) {
@@ -80,38 +77,23 @@ function documentArchived(record, bound) {
   return { ...record, archived: { actor: bound.by || "", at: bound.at ? new Date(bound.at).toISOString() : "", derived: "document-deleted", path: bound.path } };
 }
 
-function movedToExisting(app, path, lifecycle) {
-  try {
-    let current = path;
-    for (let hop = 0; hop < 4; hop++) {
-      const status = lifecycle.status(current);
-      if (status?.state !== "moved" || typeof status.path !== "string" || !status.path || status.path === current) return false;
-      current = status.path;
-      if (exists(app, current)) return true;
-    }
-  } catch { return false; }
-  return false;
-}
-
 function deletedThread(app, id, lifecycle = documentLifecycle(app)) {
   if (!lifecycle || typeof id !== "string" || !id) return null;
   let location = null;
   try { location = identityApi(app)?.comments?.location?.(id) || null; } catch { location = null; }
   if (location?.status === "deleted") {
-    const at = Number(location.at), path = typeof location.path === "string" ? location.path : "";
-    if (path && (exists(app, path) || movedToExisting(app, path, lifecycle))) return null;
-    const known = path ? deletedDocument(app, path, lifecycle) : null;
-    return known || { path, at: Number.isFinite(at) && at > 0 ? at : Number.isFinite(Date.parse(location.at)) ? Date.parse(location.at) : 0, by: validLogin(location.by) ? location.by : "", commit: "" };
+    const path = typeof location.path === "string" ? location.path : "";
+    if (path) {
+      try {
+        const res = followMoves(app, path, lifecycle);
+        if (res.live) return null;
+        if (res.status?.state === "deleted") return normMeta(res.status, res.current);
+      } catch {}
+    }
+    const parsed = Date.parse(location.at);
+    return { path, at: posTime(location.at) || (Number.isFinite(parsed) ? parsed : 0), by: validLogin(location.by) ? location.by : "", commit: "" };
   }
   return typeof location?.path === "string" && location.path ? deletedDocument(app, location.path, lifecycle) : null;
 }
 
-module.exports = {
-  documentLifecycle,
-  deletedDocument,
-  documentEvents,
-  reviewPagePath,
-  boundDecision,
-  documentArchived,
-  deletedThread,
-};
+module.exports = { documentLifecycle, deletedDocument, documentEvents, reviewPagePath, boundDecision, documentArchived, deletedThread };

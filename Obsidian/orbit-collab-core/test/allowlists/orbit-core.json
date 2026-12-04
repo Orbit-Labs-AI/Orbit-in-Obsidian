@@ -15,7 +15,6 @@
     ],
     "orbit-core/collab/trajectory.js": [
       "el(…, \"button\")",
-      "el(…, \"button\")",
       "role=\"button\""
     ],
     "orbit-core/comments/comment-selection.js": [
@@ -59,9 +58,6 @@
     "orbit-core/collab/trajectory.js": [
       "orbit-ui-banner",
       "orbit-ui-banner",
-      "orbit-ui-banner",
-      "orbit-ui-chip",
-      "orbit-ui-chip",
       "orbit-ui-chip",
       "orbit-ui-chip",
       "orbit-ui-chip",

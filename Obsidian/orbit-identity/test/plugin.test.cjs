@@ -18,15 +18,23 @@ class Element {
     this.attributes = {};
     this.handlers = {};
     this.text = options.text || "";
+    this.className = options.cls || "";
     this.hidden = false;
     this.style = { setProperty() {} };
     this.ownerDocument = { createElement: () => new Element() };
+    this.classList = {
+      add: (...ns) => { this.className = [...new Set(`${this.className} ${ns.join(" ")}`.trim().split(/\s+/))].join(" "); },
+      remove: (...ns) => { this.className = this.className.split(/\s+/).filter(n => n && !ns.includes(n)).join(" "); },
+      contains: n => this.className.split(/\s+/).includes(n),
+      toggle: (n, f) => { const on = f === undefined ? !this.classList.contains(n) : Boolean(f); if (on) this.classList.add(n); else this.classList.remove(n); return on; },
+    };
   }
   appendChild(node) { this.children.push(node); return node; }
-  addClass() {}
+  addClass(...ns) { this.classList.add(...ns); }
   setAttribute(key, value) { this.attributes[key] = value; }
   setText(text) { this.text = text; }
   empty() { this.children = []; this.text = ""; }
+  replaceChildren(...nodes) { this.children = [...nodes]; this.text = ""; }
   remove() { this.removed = true; }
   addEventListener(name, handler) { this.handlers[name] = handler; }
   removeEventListener(name) { delete this.handlers[name]; }

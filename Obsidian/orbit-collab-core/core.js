@@ -1,270 +1,164 @@
 "use strict";
 
 const baseCore = require("../orbit-core/collab/core");
-
 const NONE = Object.freeze([]);
 
-function ballotPrefixDecisionId(id) {
-  if (typeof id !== "string" || id.length <= 38) return "";
-  const sep = id.indexOf("--");
-  return sep === 36 ? id.slice(0, 36) : "";
+const ballotPrefix = id => (typeof id === "string" && id.length > 38 && id.indexOf("--") === 36 ? id.slice(0, 36) : "");
+const addSlot = (map, k, item) => { if (!k) return; let set = map.get(k); if (!set) map.set(k, (set = new Set())); set.add(item); };
+const delSlot = (map, k, item) => { if (!k) return; const set = map.get(k); if (!set) return; set.delete(item); if (!set.size) map.delete(k); };
+
+function recordSlots(rec) {
+  const v = rec.values, out = [["byKind", rec.kind]];
+  if (rec.kind === "ballot") {
+    const d = v?.decisionId || "", p = ballotPrefix(rec.id);
+    if (d) out.push(["ballotsByDecision", d]);
+    if (p && p !== d) out.push(["ballotsByDecision", p]);
+  } else if (rec.kind === "comment") {
+    if (v?.decisionId) out.push(["commentsByDecision", v.decisionId]);
+    if (v?.documentId) out.push(["commentsByDocument", v.documentId]);
+    if (v?.parentId) out.push(["childrenByParent", v.parentId]);
+  } else if (rec.kind === "reaction" && v?.commentId) {
+    out.push(["reactionsByComment", v.commentId]);
+  }
+  return out;
 }
 
-function pushMap(map, key, item) {
-  if (!key) return;
-  let arr = map.get(key);
-  if (!arr) {
-    arr = [];
-    map.set(key, arr);
-  }
-  arr.push(item);
-}
-
-function buildRawIndex(records) {
-  const byKind = new Map();
-  const ballotsByDecision = new Map();
-  const commentsByDecision = new Map();
-  const commentsByDocument = new Map();
-  const childrenByParent = new Map();
-  const reactionsByComment = new Map();
-  const reactionOrder = new WeakMap();
-  let reactionIdx = 0;
-
-  for (const record of records.values()) {
-    pushMap(byKind, record.kind, record);
-    const v = record.values;
-    if (record.kind === "ballot") {
-      const dId = v?.decisionId || "";
-      const pId = ballotPrefixDecisionId(record.id);
-      if (dId) pushMap(ballotsByDecision, dId, record);
-      if (pId && pId !== dId) pushMap(ballotsByDecision, pId, record);
-    } else if (record.kind === "comment") {
-      if (v?.decisionId) pushMap(commentsByDecision, v.decisionId, record);
-      if (v?.documentId) pushMap(commentsByDocument, v.documentId, record);
-      if (v?.parentId) pushMap(childrenByParent, v.parentId, record);
-    } else if (record.kind === "reaction") {
-      reactionOrder.set(record, reactionIdx++);
-      if (v?.commentId) pushMap(reactionsByComment, v.commentId, record);
-    }
-  }
-
-  return {
-    records,
-    byKind,
-    ballotsByDecision,
-    commentsByDecision,
-    commentsByDocument,
-    childrenByParent,
-    reactionsByComment,
-    reactionOrder,
+function createIndex(records) {
+  const idx = {
+    records, byKind: new Map(), ballotsByDecision: new Map(), commentsByDecision: new Map(),
+    commentsByDocument: new Map(), childrenByParent: new Map(), reactionsByComment: new Map(),
+    reactionOrder: new WeakMap(), nextOrder: 0,
   };
+  for (const rec of records.values()) {
+    if (rec.kind === "reaction") idx.reactionOrder.set(rec, idx.nextOrder++);
+    for (const [bag, key] of recordSlots(rec)) addSlot(idx[bag], key, rec);
+  }
+  return idx;
 }
 
-function adminSignatureOf(journal, state) {
-  const receipts = journal.adminReceipts;
-  if (!receipts || receipts.size === 0) return "";
-  if (state.receiptSource !== receipts) {
-    const admins = new Set();
-    for (const r of receipts.values()) {
-      if (typeof r?.admin === "string" && r.admin) admins.add(r.admin);
-    }
-    state.receiptSource = receipts;
-    state.receiptAdmins = [...admins].sort();
+function updateIndex(prev, nextRecords) {
+  if (!prev || prev.records.size === 0) return createIndex(nextRecords);
+  const removed = [], added = [];
+  for (const [k, oldRec] of prev.records) {
+    const cur = nextRecords.get(k);
+    if (cur !== oldRec) { removed.push(oldRec); if (cur) added.push(cur); }
   }
-  if (!state.receiptAdmins.length) return "";
-  return state.receiptAdmins.map(login => (journal.isAdmin(login) ? login : "")).join(",");
+  for (const [k, cur] of nextRecords) if (!prev.records.has(k)) added.push(cur);
+  if (removed.length + added.length > Math.max(32, Math.floor(prev.records.size * 0.25))) return createIndex(nextRecords);
+  for (const oldRec of removed) for (const [bag, key] of recordSlots(oldRec)) delSlot(prev[bag], key, oldRec);
+  for (const cur of added) {
+    if (cur.kind === "reaction") prev.reactionOrder.set(cur, prev.nextOrder++);
+    for (const [bag, key] of recordSlots(cur)) addSlot(prev[bag], key, cur);
+  }
+  prev.records = nextRecords;
+  return prev;
+}
+
+function adminSig(journal, st) {
+  const r = journal.adminReceipts;
+  if (!r || !r.size) return "";
+  if (st.receiptSource !== r) {
+    const admins = new Set();
+    for (const x of r.values()) if (typeof x?.admin === "string" && x.admin) admins.add(x.admin);
+    st.receiptSource = r;
+    st.receiptAdmins = [...admins].sort();
+  }
+  return st.receiptAdmins.length ? st.receiptAdmins.map(l => (journal.isAdmin(l) ? l : "")).join(",") : "";
 }
 
 function enhanceJournal(journal) {
-  if (!journal || journal._orbitIndexed || typeof journal.revision !== "function" || typeof journal.attributed !== "function" || !(journal.records instanceof Map)) {
-    return journal;
-  }
-
+  if (!journal || journal._orbitIndexed || typeof journal.revision !== "function" || typeof journal.attributed !== "function" || !(journal.records instanceof Map)) return journal;
   const origGet = journal.get.bind(journal);
   const origErrors = typeof journal.errors === "function" ? journal.errors.bind(journal) : null;
   const origNotices = typeof journal.notices === "function" ? journal.notices.bind(journal) : null;
   const origColdTopics = typeof journal.coldTopics === "function" ? journal.coldTopics.bind(journal) : null;
 
-  const state = {
-    rawIndex: null,
-    receiptSource: null,
-    receiptAdmins: NONE,
-    snapRev: -1,
-    snapAdminSig: "",
-    attributedByKind: new Map(),
-    attributedGet: new Map(),
-    coldMemoKey: "",
-    coldMemoMap: new Map(),
-  };
-
-  const ensureRaw = () => {
-    if (!state.rawIndex || state.rawIndex.records !== journal.records) {
-      state.rawIndex = buildRawIndex(journal.records);
-    }
-    return state.rawIndex;
-  };
-
-  const ensureSnapshot = () => {
-    const rev = journal.revision();
-    const adminSig = adminSignatureOf(journal, state);
-    if (state.snapRev !== rev || state.snapAdminSig !== adminSig) {
-      state.snapRev = rev;
-      state.snapAdminSig = adminSig;
-      state.attributedByKind.clear();
-      state.attributedGet.clear();
-    }
+  const st = { raw: null, receiptSource: null, receiptAdmins: NONE, rev: -1, sig: "", byKind: new Map(), byKey: new Map(), coldKey: "", coldMap: new Map() };
+  const ensureRaw = () => (st.raw?.records === journal.records ? st.raw : (st.raw = updateIndex(st.raw, journal.records)));
+  const ensureSnap = () => {
+    const rev = journal.revision(), sig = adminSig(journal, st);
+    if (st.rev !== rev || st.sig !== sig) { st.rev = rev; st.sig = sig; st.byKind.clear(); st.byKey.clear(); }
     return ensureRaw();
   };
-
-  const attributedOf = raw => {
-    const key = `${raw.kind}/${raw.id}`;
-    let copy = state.attributedGet.get(key);
-    if (!copy) {
-      copy = journal.attributed(raw);
-      state.attributedGet.set(key, copy);
-    }
-    return copy;
+  const attr = raw => {
+    const k = `${raw.kind}/${raw.id}`;
+    let c = st.byKey.get(k);
+    if (!c) st.byKey.set(k, (c = journal.attributed(raw)));
+    return c;
   };
 
   journal.list = function indexedList(kind) {
-    const rawIdx = ensureSnapshot();
-    let cached = state.attributedByKind.get(kind);
+    const raw = ensureSnap();
+    let cached = st.byKind.get(kind);
     if (!cached) {
-      const rawList = rawIdx.byKind.get(kind);
-      cached = rawList && rawList.length ? rawList.map(attributedOf) : NONE;
-      state.attributedByKind.set(kind, cached);
+      const set = raw.byKind.get(kind);
+      cached = set?.size ? Object.freeze([...set].map(attr)) : NONE;
+      st.byKind.set(kind, cached);
     }
     return cached === NONE ? [] : cached.slice();
   };
-
   journal.get = function indexedGet(kind, id) {
-    const key = `${kind}/${id}`;
-    if (journal.records.has(key)) {
-      ensureSnapshot();
-      return attributedOf(journal.records.get(key));
-    }
+    const k = `${kind}/${id}`;
+    if (journal.records.has(k)) { ensureSnap(); return attr(journal.records.get(k)); }
     return origGet(kind, id);
   };
-
   journal.decisionBallots = function indexedDecisionBallots(id) {
-    const rawIdx = ensureRaw();
-    const list = rawIdx.ballotsByDecision.get(id);
-    return list ? list.slice() : [];
+    const set = ensureRaw().ballotsByDecision.get(id);
+    return set ? [...set].map(attr) : [];
   };
-
   journal.purgeTargets = function indexedPurgeTargets(kind, id) {
-    const rawIdx = ensureRaw();
-    const keys = new Set([`${kind}/${id}`]);
-    const commentIds = [];
-    const addCommentKey = cid => {
-      const ck = `comment/${cid}`;
-      if (!keys.has(ck)) {
-        keys.add(ck);
-        commentIds.push(cid);
-      }
-    };
-    const thread = rootId => {
-      const queue = [rootId];
-      for (let q = 0; q < queue.length; q++) {
-        const current = queue[q];
-        addCommentKey(current);
-        const children = rawIdx.childrenByParent.get(current);
-        if (children) {
-          for (const child of children) {
-            if (!keys.has(`comment/${child.id}`)) queue.push(child.id);
-          }
-        }
+    const raw = ensureRaw(), keys = new Set([`${kind}/${id}`]), cids = [];
+    const addC = cid => { const ck = `comment/${cid}`; if (!keys.has(ck)) { keys.add(ck); cids.push(cid); } };
+    const walk = rootId => {
+      const q = [rootId];
+      for (let i = 0; i < q.length; i++) {
+        addC(q[i]);
+        for (const ch of raw.childrenByParent.get(q[i]) || NONE) if (!keys.has(`comment/${ch.id}`)) q.push(ch.id);
       }
     };
     if (kind === "comment") {
-      if ( baseRecordDocMatches(journal.records.get(`comment/${id}`), id) ) {
-        const docComments = rawIdx.commentsByDocument.get(id);
-        if (docComments) for (const c of docComments) addCommentKey(c.id);
+      if (journal.records.get(`comment/${id}`)?.values?.documentId === id) {
+        for (const c of raw.commentsByDocument.get(id) || NONE) addC(c.id);
       }
-      if (keys.has(`comment/${id}`) && !commentIds.includes(id)) commentIds.push(id);
-      thread(id);
+      if (keys.has(`comment/${id}`) && !cids.includes(id)) cids.push(id);
+      walk(id);
+    } else if (kind === "decision") {
+      for (const b of raw.ballotsByDecision.get(id) || NONE) keys.add(`ballot/${b.id}`);
+      for (const c of raw.commentsByDecision.get(id) || NONE) walk(c.id);
     }
-    if (kind === "decision") {
-      const ballots = rawIdx.ballotsByDecision.get(id);
-      if (ballots) for (const b of ballots) keys.add(`ballot/${b.id}`);
-      const dComments = rawIdx.commentsByDecision.get(id);
-      if (dComments) for (const c of dComments) thread(c.id);
-    }
-    if (commentIds.length && rawIdx.reactionsByComment.size) {
-      const matchedReactions = [];
-      for (const cid of commentIds) {
-        const rx = rawIdx.reactionsByComment.get(cid);
-        if (rx) for (const r of rx) matchedReactions.push(r);
-      }
-      if (matchedReactions.length > 1) {
-        matchedReactions.sort((a, b) => (rawIdx.reactionOrder.get(a) || 0) - (rawIdx.reactionOrder.get(b) || 0));
-      }
-      for (const r of matchedReactions) keys.add(`reaction/${r.id}`);
+    if (cids.length && raw.reactionsByComment.size) {
+      const rx = [];
+      for (const cid of cids) for (const r of raw.reactionsByComment.get(cid) || NONE) rx.push(r);
+      if (rx.length > 1) rx.sort((a, b) => (raw.reactionOrder.get(a) || 0) - (raw.reactionOrder.get(b) || 0));
+      for (const r of rx) keys.add(`reaction/${r.id}`);
     }
     return [...keys];
   };
-
-  if (origErrors) {
-    journal.errors = function fastErrors() {
-      if (!Array.isArray(journal.diagnostics) || journal.diagnostics.length === 0) return [];
-      return origErrors();
-    };
-  }
-
-  if (origNotices) {
-    journal.notices = function fastNotices() {
-      if ((!Array.isArray(journal.notes) || journal.notes.length === 0) && (!Array.isArray(journal.passNotes) || journal.passNotes.length === 0)) {
-        return [];
-      }
-      return origNotices();
-    };
-  }
-
+  if (origErrors) journal.errors = () => (!Array.isArray(journal.diagnostics) || !journal.diagnostics.length ? [] : origErrors());
+  if (origNotices) journal.notices = () => ((!Array.isArray(journal.notes) || !journal.notes.length) && (!Array.isArray(journal.passNotes) || !journal.passNotes.length) ? [] : origNotices());
   if (origColdTopics) {
     journal.coldTopics = function fastColdTopics(spec = {}) {
-      const isEmptyPlain = spec !== null && typeof spec === "object" && !Array.isArray(spec)
-        && (Object.getPrototypeOf(spec) === Object.prototype || Object.getPrototypeOf(spec) === null)
-        && Object.keys(spec).length === 0;
-      if (isEmptyPlain) {
-        if (journal.coldTopicInfo instanceof Map && journal.coldTopicInfo.size === 0) {
-          return { count: 0, topics: [] };
-        }
-        const memoKey = `${journal.generations?.meta || 0}:${journal.generations?.thawed || 0}:${journal.warm?.size || 0}:${journal.purged?.size || 0}:${journal.receipts?.size || 0}`;
-        if (state.coldMemoKey !== memoKey) {
-          state.coldMemoKey = memoKey;
-          state.coldMemoMap.clear();
-        }
-        if (!state.coldMemoMap.has("")) {
-          state.coldMemoMap.set("", origColdTopics(spec));
-        }
-        const hit = state.coldMemoMap.get("");
-        return {
-          count: hit.count,
-          topics: hit.topics.map(t => ({ ...t, records: t.records.map(pair => [...pair]) })),
-        };
-      }
-      return origColdTopics(spec);
+      const empty = spec && typeof spec === "object" && !Array.isArray(spec)
+        && (Object.getPrototypeOf(spec) === Object.prototype || Object.getPrototypeOf(spec) === null) && !Object.keys(spec).length;
+      if (!empty) return origColdTopics(spec);
+      if (journal.coldTopicInfo instanceof Map && !journal.coldTopicInfo.size) return { count: 0, topics: [] };
+      const mk = `${journal.generations?.meta || 0}:${journal.generations?.thawed || 0}:${journal.warm?.size || 0}:${journal.purged?.size || 0}:${journal.receipts?.size || 0}`;
+      if (st.coldKey !== mk) { st.coldKey = mk; st.coldMap.clear(); }
+      if (!st.coldMap.has("")) st.coldMap.set("", origColdTopics(spec));
+      const hit = st.coldMap.get("");
+      return { count: hit.count, topics: hit.topics.map(t => ({ ...t, records: t.records.map(p => [...p]) })) };
     };
   }
-
   Object.defineProperty(journal, "_orbitIndexed", { value: true, enumerable: false });
   return journal;
 }
 
-function baseRecordDocMatches(raw, id) {
-  return Boolean(raw && raw.values && raw.values.documentId === id);
-}
-
 class IndexedJournal extends baseCore.Journal {
-  constructor(options) {
-    super(options);
-    enhanceJournal(this);
-  }
+  constructor(options) { super(options); enhanceJournal(this); }
 }
 
 const exported = {};
 Object.defineProperties(exported, Object.getOwnPropertyDescriptors(baseCore));
 exported.Journal = IndexedJournal;
 exported.enhanceJournal = enhanceJournal;
-
 module.exports = exported;

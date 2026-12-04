@@ -11,40 +11,24 @@ export const GENERATED_MIRRORS = Object.freeze([
   Object.freeze({ suite: "personal", path: "orbit-personal/plugins/orbit-notify/src/native-notification.js", source: "Pi/pi-notify/shared/notification.js" }),
 ]);
 
-function entryExists(file) {
-  try {
-    lstatSync(file);
-    return true;
-  } catch (error) {
-    if (error.code === "ENOENT" || error.code === "ENOTDIR") return false;
-    throw error;
-  }
+function lstatOrNull(file) {
+  try { return lstatSync(file); }
+  catch (error) { if (error.code === "ENOENT" || error.code === "ENOTDIR") return null; throw error; }
 }
 
-function isDirectory(file) {
-  try {
-    return lstatSync(file).isDirectory();
-  } catch (error) {
-    if (error.code === "ENOENT" || error.code === "ENOTDIR") return false;
-    throw error;
-  }
-}
-
-const byPath = (left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0);
+const byPath = (a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
 
 export function pluginOutputs(obsidianRoot, plugin) {
   const folder = path.join(obsidianRoot, plugin);
-  if (!entryExists(path.join(folder, ...PLUGIN_ENTRY_PATH.split("/")))) return [];
+  if (!lstatOrNull(path.join(folder, ...PLUGIN_ENTRY_PATH.split("/")))) return [];
   const outputs = [{ kind: "bundle", plugin, path: `${plugin}/${PLUGIN_BUNDLE_FILE}` }];
-  if (isDirectory(path.join(folder, PLUGIN_STYLE_PARTS_FOLDER))) {
+  if (lstatOrNull(path.join(folder, PLUGIN_STYLE_PARTS_FOLDER))?.isDirectory()) {
     outputs.push({ kind: "stylesheet", plugin, path: `${plugin}/${PLUGIN_STYLESHEET_FILE}`, parts: `${plugin}/${PLUGIN_STYLE_PARTS_FOLDER}` });
   }
   return outputs;
 }
 
-export function suiteMirrors(suite) {
-  return GENERATED_MIRRORS.filter(mirror => mirror.suite === suite);
-}
+export const suiteMirrors = suite => GENERATED_MIRRORS.filter(m => m.suite === suite);
 
 export function generatedOutputs(obsidianRoot) {
   const outputs = [];
@@ -52,11 +36,9 @@ export function generatedOutputs(obsidianRoot) {
     if (entry.isDirectory()) outputs.push(...pluginOutputs(obsidianRoot, entry.name));
   }
   for (const mirror of GENERATED_MIRRORS) {
-    if (entryExists(path.join(obsidianRoot, ...mirror.path.split("/")))) outputs.push({ kind: "mirror", ...mirror });
+    if (lstatOrNull(path.join(obsidianRoot, ...mirror.path.split("/")))) outputs.push({ kind: "mirror", ...mirror });
   }
   return outputs.sort(byPath);
 }
 
-export function generatedFiles(obsidianRoot) {
-  return generatedOutputs(obsidianRoot).map(output => output.path);
-}
+export const generatedFiles = obsidianRoot => generatedOutputs(obsidianRoot).map(o => o.path);

@@ -1,111 +1,100 @@
 "use strict";
 
 const SET_BACK = new Set(["done", "in-review"]), ENDED = new Set(["done", "in-review", "canceled"]);
-const OBSERVED = new Set(["source-observation", "initial-index"]);
-const SINCE_EDIT = new Set(["decision-edited", "decision-close"]);
+const OBSERVED = new Set(["source-observation", "initial-index"]), SINCE_EDIT = new Set(["decision-edited", "decision-close"]);
 const FIELDS = ["status", "assignees", "due"];
-const plain = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
-const has = (object, key) => plain(object) && Object.prototype.hasOwnProperty.call(object, key);
-const timeOf = value => { const time = typeof value === "string" ? Date.parse(value) : NaN; return Number.isFinite(time) ? time : NaN; };
-const latest = (...times) => times.reduce((best, time) => (Number.isFinite(time) && !(time <= best) ? time : best), NaN);
-const people = value => (Array.isArray(value) ? value.filter(item => typeof item === "string" && item) : []);
+const plain = v => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+const has = (o, k) => plain(o) && Object.prototype.hasOwnProperty.call(o, k);
+const timeOf = v => { const t = typeof v === "string" ? Date.parse(v) : NaN; return Number.isFinite(t) ? t : NaN; };
+const latest = (...ts) => ts.reduce((best, t) => (Number.isFinite(t) && !(t <= best) ? t : best), NaN);
+const people = v => (Array.isArray(v) ? v.filter(x => typeof x === "string" && x) : []);
+let _docAst = null;
+const cmpTime = (a, b) => (_docAst ||= require("../orbit-core/markdown/doc-ast")).compareIsoTime(a, b);
 const ordered = list => (Array.isArray(list) ? list : []).filter(plain)
-  .sort((a, b) => String(a.at || "").localeCompare(String(b.at || "")) || String(a.id || "").localeCompare(String(b.id || "")));
-const itemIn = (list, id) => (Array.isArray(list) ? list.find(item => plain(item) && item.id === id) : undefined);
+  .sort((a, b) => cmpTime(a.at, b.at) || String(a.id || "").localeCompare(String(b.id || "")));
+const itemIn = (list, id) => (Array.isArray(list) ? list.find(i => plain(i) && i.id === id) : undefined);
 
 function decisionStart(record) {
   let status = null, closesAt = "", start = NaN;
-  for (const event of ordered(record?.history)) {
-    const patch = plain(event.patch) ? event.patch : {}, at = timeOf(event.at), first = status === null;
-    const next = has(patch, "status") ? patch.status : first ? "open" : status;
-    const deadline = has(patch, "closesAt") ? patch.closesAt : closesAt;
-    const resumed = status === "open" && has(patch, "closesAt") && timeOf(closesAt) <= at && timeOf(deadline) > at;
+  for (const ev of ordered(record?.history)) {
+    const p = plain(ev.patch) ? ev.patch : {}, at = timeOf(ev.at), first = status === null;
+    const next = has(p, "status") ? p.status : first ? "open" : status;
+    const dl = has(p, "closesAt") ? p.closesAt : closesAt;
+    const resumed = status === "open" && has(p, "closesAt") && timeOf(closesAt) <= at && timeOf(dl) > at;
     if (!first && Number.isFinite(at) && next === "open" && (status !== "open" || resumed)) start = at;
     status = next;
-    closesAt = typeof deadline === "string" ? deadline : "";
+    closesAt = typeof dl === "string" ? dl : "";
   }
   return start;
 }
 
-function patchStep(patch, at) {
-  const step = { at };
-  if (has(patch, "status")) step.status = patch.status;
-  if (has(patch, "assignees")) step.assignees = people(patch.assignees);
-  else if (has(patch, "assignee")) step.assignees = people([patch.assignee]);
-  if (has(patch, "due")) step.due = typeof patch.due === "string" ? patch.due : "";
-  return step;
+function patchStep(p, at) {
+  const s = { at };
+  if (has(p, "status")) s.status = p.status;
+  if (has(p, "assignees")) s.assignees = people(p.assignees);
+  else if (has(p, "assignee")) s.assignees = people([p.assignee]);
+  if (has(p, "due")) s.due = typeof p.due === "string" ? p.due : "";
+  return s;
 }
 
 function itemState(item, full) {
-  const state = {}, values = plain(item?.values) ? item.values : {};
-  if (has(values, "status")) state.status = values.status;
-  if (has(item, "assignees")) state.assignees = people(item.assignees);
-  else if (has(values, "assignee")) state.assignees = people([values.assignee]);
-  else if (full) state.assignees = [];
-  if (has(values, "due")) state.due = typeof values.due === "string" ? values.due : "";
-  else if (full) state.due = "";
-  return state;
+  const s = {}, v = plain(item?.values) ? item.values : {};
+  if (has(v, "status")) s.status = v.status;
+  if (has(item, "assignees")) s.assignees = people(item.assignees);
+  else if (has(v, "assignee")) s.assignees = people([v.assignee]);
+  else if (full) s.assignees = [];
+  if (has(v, "due")) s.due = typeof v.due === "string" ? v.due : "";
+  else if (full) s.due = "";
+  return s;
 }
 
-function journalSteps(record) {
-  return ordered(record?.history).map(event => patchStep(plain(event.patch) ? event.patch : {}, timeOf(event.at)));
-}
+const journalSteps = rec => ordered(rec?.history).map(e => patchStep(plain(e.patch) ? e.patch : {}, timeOf(e.at)));
 
 function historySteps(records, id) {
   const list = ordered(records), steps = [];
-  const completed = new Set(list.filter(record => /-completed$/.test(record.action || "") && typeof record.intent === "string").map(record => record.intent));
-  for (const record of list) {
-    const at = timeOf(record.at);
-    if (OBSERVED.has(record.action)) {
-      const after = itemIn(record.after, id);
+  const completed = new Set(list.filter(r => /-completed$/.test(r.action || "") && typeof r.intent === "string").map(r => r.intent));
+  for (const r of list) {
+    const at = timeOf(r.at);
+    if (OBSERVED.has(r.action)) {
+      const after = itemIn(r.after, id);
       if (!after) continue;
-      const before = itemIn(record.before, id), full = record.changes !== "fields", next = itemState(after, full);
+      const before = itemIn(r.before, id), full = r.changes !== "fields", next = itemState(after, full);
       if (before) {
         const prior = itemState(before, full);
-        if (!full) for (const key of ["assignees", "due"]) if (prior[key] !== undefined && next[key] === undefined) next[key] = key === "due" ? "" : [];
+        if (!full) for (const k of ["assignees", "due"]) if (prior[k] !== undefined && next[k] === undefined) next[k] = k === "due" ? "" : [];
         steps.push({ ...prior, at, prior: true });
       }
       steps.push({ ...next, at });
-    } else if (/-intent$/.test(record.action || "") && record.taskId === id && completed.has(record.id)) {
-      const patch = plain(record.patch) ? record.patch : plain(record.after) ? record.after : null;
-      if (patch) steps.push(patchStep(patch, at));
+    } else if (/-intent$/.test(r.action || "") && r.taskId === id && completed.has(r.id)) {
+      const p = plain(r.patch) ? r.patch : plain(r.after) ? r.after : null;
+      if (p) steps.push(patchStep(p, at));
     }
   }
   return steps;
 }
 
 function taskStarts(steps, actor) {
-  const state = {};
+  const st = {};
   let reopened = NaN, assigned = NaN, moved = NaN;
   for (const step of steps) {
-    for (const key of FIELDS) {
-      if (step[key] === undefined) continue;
-      const value = step[key], known = state[key] !== undefined;
-      if (step.prior) { if (!known) state[key] = value; continue; }
+    for (const k of FIELDS) {
+      if (step[k] === undefined) continue;
+      const val = step[k], known = st[k] !== undefined;
+      if (step.prior) { if (!known) st[k] = val; continue; }
       if (known && Number.isFinite(step.at)) {
-        if (key === "status" && SET_BACK.has(state.status) && !ENDED.has(value)) reopened = step.at;
-        if (key === "assignees" && !state.assignees.includes(actor) && value.includes(actor)) assigned = step.at;
-        if (key === "due" && value !== state.due) moved = step.at;
+        if (k === "status" && SET_BACK.has(st.status) && !ENDED.has(val)) reopened = step.at;
+        if (k === "assignees" && !st.assignees.includes(actor) && val.includes(actor)) assigned = step.at;
+        if (k === "due" && val !== st.due) moved = step.at;
       }
-      state[key] = value;
+      st[k] = val;
     }
   }
   return { reopened, assigned, moved };
 }
 
-function taskStartsOf(record, actor, records) {
-  return taskStarts(Array.isArray(record?.history) && record.history.length ? journalSteps(record) : historySteps(records, record?.id), actor);
-}
-
-function taskSince(starts, category) {
-  if (!starts) return NaN;
-  return category === "deadline" ? latest(starts.reopened, starts.assigned, starts.moved) : latest(starts.reopened, starts.assigned);
-}
-
-function decisionSince(start, category, editedAt) {
-  return SINCE_EDIT.has(category) ? latest(start, timeOf(editedAt)) : start;
-}
-
+const taskStartsOf = (rec, actor, records) => taskStarts(Array.isArray(rec?.history) && rec.history.length ? journalSteps(rec) : historySteps(records, rec?.id), actor);
+const taskSince = (starts, cat) => (!starts ? NaN : cat === "deadline" ? latest(starts.reopened, starts.assigned, starts.moved) : latest(starts.reopened, starts.assigned));
+const decisionSince = (start, cat, editedAt) => (SINCE_EDIT.has(cat) ? latest(start, timeOf(editedAt)) : start);
 const sinceField = time => (Number.isFinite(time) ? { since: new Date(time).toISOString() } : {});
 
 module.exports = { decisionStart, journalSteps, historySteps, taskStarts, taskStartsOf, taskSince, decisionSince, sinceField };

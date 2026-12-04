@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { bundleCommonJs, computeSuiteBuild } from "../build/bundler.mjs";
 import { ORBIT_CORE_ROOT, createEnvironment, loadOrbitModule } from "./helpers/kit-dom.mjs";
 
 const REGISTRY_KEY = Symbol.for("orbit.kitStyles.v1");
@@ -427,5 +428,95 @@ describe("kit-styles: one kit stylesheet per document", () => {
     kit.ensureKitStyles(environment.doc, "explorer");
     kit.releaseKitStyles();
     assert.deepEqual(environment.counters, { listeners: 0, timers: 0, frames: 0, observers: 0, mutationObservers: 0, intervals: 0 });
+  });
+});
+
+describe("kit-styles-runtime: selective layer registration and build precedence (C-04 §4.2)", () => {
+  const loadRuntime = (options = {}) => loadOrbitModule("ui/kit-styles-runtime.js", { build: BUILD, ...options });
+
+  it("registers only the 5 eager layers by default and exposes frozen KIT_LAYER_SOURCES view", () => {
+    const runtime = loadRuntime();
+    assert.ok(Object.isFrozen(runtime.KIT_LAYER_SOURCES));
+    assert.deepEqual(Object.keys(runtime.KIT_LAYER_SOURCES), [...runtime.KIT_LAYER_ORDER]);
+    for (const layer of EAGER) {
+      assert.ok(runtime.KIT_LAYER_SOURCES[layer].length > 0, layer);
+      assert.ok(runtime.kitLayerText(layer).length > 0, layer);
+    }
+    for (const layer of runtime.KIT_LAYER_ORDER.filter(name => !EAGER.includes(name))) {
+      assert.deepEqual([...runtime.KIT_LAYER_SOURCES[layer]], [], layer);
+      assert.equal(runtime.kitLayerText(layer), "", layer);
+    }
+  });
+
+  it("supports registerKitLayer for selective lazy layers and rejects unknown layer names", () => {
+    const runtime = loadRuntime();
+    assert.throws(() => runtime.registerKitLayer("unknown-layer", [() => ".x{}"]), RangeError);
+    const { doc } = createEnvironment();
+    runtime.registerKitLayer("charts", [() => ".selective-chart { color: red; }"]);
+    assert.equal(runtime.KIT_LAYER_SOURCES.charts.length, 1);
+    assert.equal(runtime.kitLayerText("charts"), ".selective-chart { color: red; }");
+    const style = runtime.ensureKitStyles(doc, "charts");
+    assert.equal(style.textContent, ".selective-chart { color: red; }");
+    assert.deepEqual(layersOf(doc), [...EAGER, "charts"]);
+    runtime.registerKitLayer("stats", () => ".selective-stats { color: blue; }");
+    assert.equal(runtime.ensureKitStyles(doc, "stats").textContent, ".selective-stats { color: blue; }");
+    assert.deepEqual(layersOf(doc), [...EAGER, "charts", "stats"]);
+  });
+
+  it("never clobbers an already-injected lazy layer from an unregistered selective bundle, and honors build precedence when registered", () => {
+    const { doc } = createEnvironment();
+    const olderFull = loadKit({ build: "0.1.0-dev.11+2026.11.20", cssOverrides: { "charts.css": ".older-charts {}" } });
+    const newerSlim = loadRuntime({ build: "0.1.0-dev.12+2026.11.21" });
+    olderFull.ensureKitStyles(doc, "charts");
+    newerSlim.ensureKitStyles(doc, "base");
+    const charts = kitElements(doc).find(node => node.getAttribute("data-orbit-kit") === "charts");
+    assert.equal(charts.textContent, ".older-charts {}");
+    assert.equal(charts.getAttribute("data-build"), "0.1.0-dev.11+2026.11.20");
+    newerSlim.registerKitLayer("charts", [() => ".newer-charts {}"]);
+    newerSlim.ensureKitStyles(doc, "charts");
+    assert.equal(charts.textContent, ".newer-charts {}");
+    assert.equal(charts.getAttribute("data-build"), "0.1.0-dev.12+2026.11.21");
+  });
+
+  it("converges equal-stamp registered selective layers regardless of load order", () => {
+    const texts = [];
+    for (const order of [[0, 1], [1, 0]]) {
+      delete globalThis[REGISTRY_KEY];
+      const { doc } = createEnvironment();
+      const a = loadRuntime({ build: BUILD });
+      const b = loadRuntime({ build: BUILD });
+      a.registerKitLayer("charts", [() => ".chart-alpha { color: red; }"]);
+      b.registerKitLayer("charts", [() => ".chart-beta { color: blue; }"]);
+      const pair = [a, b];
+      for (const index of order) pair[index].ensureKitStyles(doc, "charts");
+      texts.push(kitElements(doc).find(node => node.getAttribute("data-orbit-kit") === "charts").textContent);
+    }
+    assert.equal(texts[0], texts[1]);
+  });
+
+  it("bundles only the 5 eager layers (with tokens.css once) when bundling kit-styles-runtime.js", async () => {
+    const obsidianRoot = path.resolve(ORBIT_CORE_ROOT, "..");
+    const { bundle, modules } = await bundleCommonJs({
+      entryFile: path.join(ORBIT_CORE_ROOT, "ui/kit-styles-runtime.js"),
+      sourceRoot: obsidianRoot,
+      suiteBuild: computeSuiteBuild({ suiteVersion: "9.9.9", suiteDate: "2026-12-04" }),
+    });
+    const cssModules = modules.filter(id => id.endsWith(".css")).sort();
+    assert.deepEqual(cssModules, [
+      "orbit-core/styles/cards.css",
+      "orbit-core/styles/controls.css",
+      "orbit-core/styles/loading.css",
+      "orbit-core/styles/markdown.css",
+      "orbit-core/styles/modals.css",
+      "orbit-core/styles/overlay.css",
+      "orbit-core/styles/panel.css",
+      "orbit-core/styles/tokens.css",
+    ]);
+    const mod = { exports: {} };
+    new Function("require", "module", "exports", bundle)(() => ({}), mod, mod.exports);
+    const runtime = mod.exports;
+    assert.equal(runtime.KIT_BUILD, "9.9.9+2026.12.04");
+    assert.equal(runtime.kitLayerText("charts"), "");
+    assert.ok(runtime.kitLayerText("tokens").length > 0);
   });
 });

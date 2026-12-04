@@ -11,22 +11,21 @@ const installerDir = path.dirname(fileURLToPath(import.meta.url));
 const obsidianRoot = path.resolve(installerDir, "..");
 const USAGE = "Usage: node package-release.mjs --out <folder> [--label <version>] [--from <folder of built plugins>] [--edition team|personal]";
 const LABEL = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
-const DOS_TIME = 0;
 const DOS_DATE = (2026 - 1980) << 9 | 1 << 5 | 1;
-const FILE_MODE = 0o100644;
-const EXECUTABLE_MODE = 0o100755;
-const FOLDER_MODE = 0o040755;
+const DEFAULT_LINES = Object.freeze({
+  "install.sh": [/^EDITION_DEFAULT="[a-z]+"$/m, n => `EDITION_DEFAULT="${n}"`],
+  "install.ps1": [/^  \[string\]\$Edition = '[a-z]+',$/m, n => `  [string]$Edition = '${n}',`],
+});
 
-function fail(message) {
-  console.error(`Orbit release packaging: ${message}`);
-  process.exit(1);
-}
-
-function insideWorkTree(folder) {
-  for (let at = path.resolve(folder); ; at = path.dirname(at)) {
-    if (existsSync(path.join(at, ".git"))) return at;
-    if (path.dirname(at) === at) return null;
+function pack(size, fields) {
+  const buf = Buffer.alloc(size);
+  let pos = 0;
+  for (const [bits, val] of fields) {
+    if (bits === 32) buf.writeUInt32LE(val >>> 0, pos);
+    else buf.writeUInt16LE(val & 0xffff, pos);
+    pos += bits / 8;
   }
+  return buf;
 }
 
 export function zipArchive(entries) {
@@ -35,91 +34,41 @@ export function zipArchive(entries) {
   let offset = 0;
   for (const entry of entries) {
     const name = Buffer.from(entry.name, "utf8");
-    const folder = entry.name.endsWith("/");
-    const data = folder ? Buffer.alloc(0) : Buffer.from(entry.data);
-    const packed = folder ? data : deflateRawSync(data, { level: 9 });
-    const method = folder ? 0 : 8;
-    const checksum = folder ? 0 : crc32(data) >>> 0;
-    const local = Buffer.alloc(30);
-    local.writeUInt32LE(0x04034b50, 0);
-    local.writeUInt16LE(20, 4);
-    local.writeUInt16LE(0x0800, 6);
-    local.writeUInt16LE(method, 8);
-    local.writeUInt16LE(DOS_TIME, 10);
-    local.writeUInt16LE(DOS_DATE, 12);
-    local.writeUInt32LE(checksum, 14);
-    local.writeUInt32LE(packed.length, 18);
-    local.writeUInt32LE(data.length, 22);
-    local.writeUInt16LE(name.length, 26);
-    local.writeUInt16LE(0, 28);
+    const dir = entry.name.endsWith("/");
+    const data = dir ? Buffer.alloc(0) : Buffer.from(entry.data);
+    const packed = dir ? data : deflateRawSync(data, { level: 9 });
+    const common = [[16, 20], [16, 0x0800], [16, dir ? 0 : 8], [16, 0], [16, DOS_DATE], [32, dir ? 0 : crc32(data)], [32, packed.length], [32, data.length], [16, name.length], [16, 0]];
+    const local = pack(30, [[32, 0x04034b50], ...common]);
+    const mode = dir ? 0o040755 : entry.mode ?? 0o100644;
+    const central = pack(46, [[32, 0x02014b50], [16, 3 << 8 | 20], ...common, [16, 0], [16, 0], [16, 0], [32, (mode << 16) | (dir ? 0x10 : 0)], [32, offset]]);
     locals.push(local, name, packed);
-    const mode = folder ? FOLDER_MODE : entry.mode ?? FILE_MODE;
-    const central = Buffer.alloc(46);
-    central.writeUInt32LE(0x02014b50, 0);
-    central.writeUInt16LE(3 << 8 | 20, 4);
-    central.writeUInt16LE(20, 6);
-    central.writeUInt16LE(0x0800, 8);
-    central.writeUInt16LE(method, 10);
-    central.writeUInt16LE(DOS_TIME, 12);
-    central.writeUInt16LE(DOS_DATE, 14);
-    central.writeUInt32LE(checksum, 16);
-    central.writeUInt32LE(packed.length, 20);
-    central.writeUInt32LE(data.length, 24);
-    central.writeUInt16LE(name.length, 28);
-    central.writeUInt16LE(0, 30);
-    central.writeUInt16LE(0, 32);
-    central.writeUInt16LE(0, 34);
-    central.writeUInt16LE(0, 36);
-    central.writeUInt32LE(((mode << 16) | (folder ? 0x10 : 0)) >>> 0, 38);
-    central.writeUInt32LE(offset, 42);
     centrals.push(central, name);
     offset += local.length + name.length + packed.length;
   }
   const directory = Buffer.concat(centrals);
-  const end = Buffer.alloc(22);
-  end.writeUInt32LE(0x06054b50, 0);
-  end.writeUInt16LE(0, 4);
-  end.writeUInt16LE(0, 6);
-  end.writeUInt16LE(entries.length, 8);
-  end.writeUInt16LE(entries.length, 10);
-  end.writeUInt32LE(directory.length, 12);
-  end.writeUInt32LE(offset, 16);
-  end.writeUInt16LE(0, 20);
+  const end = pack(22, [[32, 0x06054b50], [16, 0], [16, 0], [16, entries.length], [16, entries.length], [32, directory.length], [32, offset], [16, 0]]);
   return Buffer.concat([...locals, directory, end]);
 }
 
-function sha256(data) {
-  return createHash("sha256").update(data).digest("hex");
-}
+const isRegular = f => {
+  const s = existsSync(f) ? lstatSync(f) : null;
+  return Boolean(s?.isFile()) && !s.isSymbolicLink();
+};
 
-function regularFile(file) {
-  const stat = existsSync(file) ? lstatSync(file) : null;
-  return Boolean(stat?.isFile()) && !stat.isSymbolicLink();
-}
-
-function pluginSource(from, id, edition) {
-  for (const name of from ? [id, edition.folders[id]] : [edition.folders[id]]) {
-    const folder = path.join(from || obsidianRoot, name);
-    if (regularFile(path.join(folder, "manifest.json"))) return folder;
+function insideWorkTree(folder) {
+  for (let at = path.resolve(folder); ; at = path.dirname(at)) {
+    if (existsSync(path.join(at, ".git"))) return at;
+    if (path.dirname(at) === at) return null;
   }
-  return null;
-}
-
-const DEFAULT_EDITION_LINES = Object.freeze({
-  "install.sh": [/^EDITION_DEFAULT="[a-z]+"$/m, name => `EDITION_DEFAULT="${name}"`],
-  "install.ps1": [/^  \[string\]\$Edition = '[a-z]+',$/m, name => `  [string]$Edition = '${name}',`],
-});
-
-function withDefaultEdition(name, text, editionName) {
-  const rule = DEFAULT_EDITION_LINES[name];
-  if (!rule) return text;
-  const [pattern, line] = rule;
-  if ((text.match(new RegExp(pattern.source, "gm")) || []).length !== 1) throw new Error(`${name} must name its default edition on exactly one line`);
-  return text.replace(pattern, () => line(editionName));
 }
 
 export function installerText(name, editionName = DEFAULT_EDITION) {
-  const text = withDefaultEdition(name, readFileSync(path.join(installerDir, name), "utf8").replace(/\r\n/g, "\n"), editionName);
+  let text = readFileSync(path.join(installerDir, name), "utf8").replace(/\r\n/g, "\n");
+  const rule = DEFAULT_LINES[name];
+  if (rule) {
+    if ((text.match(new RegExp(rule[0].source, "gm")) || []).length !== 1) throw new Error(`${name} must name its default edition on exactly one line`);
+    text = text.replace(rule[0], () => rule[1](editionName));
+  }
   return CRLF_FILES.includes(name) ? text.replace(/\n/g, "\r\n") : text;
 }
 
@@ -133,23 +82,23 @@ export function packageRelease({ out, label, from = "", edition: editionName = D
   if (existsSync(target) && readdirSync(target).length) throw new Error(`${target} is not empty`);
   const assets = new Map();
   for (const id of edition.plugins) {
-    const folder = pluginSource(from, id, edition);
+    const candidates = from ? [id, edition.folders[id]] : [edition.folders[id]];
+    const folder = candidates.map(n => path.join(from || obsidianRoot, n)).find(f => isRegular(path.join(f, "manifest.json")));
     if (!folder) throw new Error(`no build of ${id} in ${from || obsidianRoot}`);
-    for (const name of BUILD_FILES) if (!regularFile(path.join(folder, name))) throw new Error(`${folder} lacks ${name}`);
+    for (const name of BUILD_FILES) if (!isRegular(path.join(folder, name))) throw new Error(`${folder} lacks ${name}`);
     const manifest = JSON.parse(readFileSync(path.join(folder, "manifest.json"), "utf8"));
     if (manifest.id !== id) throw new Error(`${folder} holds the manifest of ${manifest.id}, not ${id}`);
-    const entries = [{ name: `${id}/` }, ...BUILD_FILES.map(name => ({ name: `${id}/${name}`, data: readFileSync(path.join(folder, name)) }))];
-    assets.set(`${id}-${label}.zip`, zipArchive(entries));
+    assets.set(`${id}-${label}.zip`, zipArchive([{ name: `${id}/` }, ...BUILD_FILES.map(n => ({ name: `${id}/${n}`, data: readFileSync(path.join(folder, n)) }))]));
   }
   for (const name of INSTALLER_FILES) assets.set(name, Buffer.from(installerText(name, editionName), "utf8"));
   for (const [bundle, names] of Object.entries(INSTALLER_BUNDLES)) {
-    assets.set(bundle, zipArchive(names.map(name => ({ name, data: Buffer.from(installerText(name, editionName), "utf8"), mode: EXECUTABLE_FILES.includes(name) ? EXECUTABLE_MODE : FILE_MODE }))));
+    assets.set(bundle, zipArchive(names.map(n => ({ name: n, data: Buffer.from(installerText(n, editionName), "utf8"), mode: EXECUTABLE_FILES.includes(n) ? 0o100755 : 0o100644 }))));
   }
   mkdirSync(target, { recursive: true });
   const sums = [];
   for (const [name, data] of [...assets].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
     writeFileSync(path.join(target, name), data, { mode: EXECUTABLE_FILES.includes(name) ? 0o755 : 0o644 });
-    sums.push(`${sha256(data)}  ${name}`);
+    sums.push(`${createHash("sha256").update(data).digest("hex")}  ${name}`);
     log(`${name}  ${data.length} bytes`);
   }
   writeFileSync(path.join(target, CHECKSUMS_FILE), `${sums.join("\n")}\n`);
@@ -159,18 +108,19 @@ export function packageRelease({ out, label, from = "", edition: editionName = D
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
   const options = { out: "", label: "", from: "", edition: DEFAULT_EDITION };
-  for (let at = 0; at < args.length; at++) {
-    const arg = args[at];
+  const fail = msg => { console.error(`Orbit release packaging: ${msg}`); process.exit(1); };
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
     if (arg === "--help" || arg === "-h") { console.log(USAGE); process.exit(0); }
-    if (!["--out", "--label", "--from", "--edition"].includes(arg) || !args[at + 1]) fail(USAGE);
-    options[arg.slice(2)] = args[++at];
+    if (!["--out", "--label", "--from", "--edition"].includes(arg) || !args[i + 1]) fail(USAGE);
+    options[arg.slice(2)] = args[++i];
   }
   if (!options.out) fail(USAGE);
   options.label ||= EDITIONS[options.edition]?.version || "";
   try {
-    const result = packageRelease({ ...options, log: line => console.log(line) });
-    console.log(`${result.files.length} files for ${result.tag} in ${result.out}; attach them all to the release, ${CHECKSUMS_FILE} included.`);
-  } catch (error) {
-    fail(error.message);
+    const res = packageRelease({ ...options, log: line => console.log(line) });
+    console.log(`${res.files.length} files for ${res.tag} in ${res.out}; attach them all to the release, ${CHECKSUMS_FILE} included.`);
+  } catch (err) {
+    fail(err.message);
   }
 }

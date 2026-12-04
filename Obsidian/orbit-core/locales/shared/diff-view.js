@@ -1,7 +1,6 @@
 "use strict";
 
-module.exports = {
-  "Changes": "改动",
+module.exports = Object.assign({}, require("./common"), {
   "File added": "新增文件",
   "File deleted": "删除文件",
   "File modified": "修改文件",
@@ -17,5 +16,5 @@ module.exports = {
   "A combined diff of a merge is not shown.": "不显示合并提交的组合差异。",
   "Show {count} more lines": "再显示 {count} 行",
   "{count} more characters": "还有 {count} 个字符",
-  "No newline at end of file": "文件末尾没有换行符"
-};
+  "No newline at end of file": "文件末尾没有换行符",
+});

@@ -1,61 +1,49 @@
 "use strict";
-const { setIcon } = require("obsidian");
 const { t, registerCatalogs } = require("../runtime/i18n");
 const { wordRanges } = require("./diff");
 const kit = require("./ui-kit");
-const diffViewCatalog = require("../locales/shared/diff-view");
 
-const PATCH_MAX_CHARS = 2097152;
-const DIFF_FIRST_PAINT_ROWS = 160;
-const DIFF_PAGE_ROWS = 1000;
-const DIFF_SPLIT_MIN_PX = 900;
-const DIFF_LINE_MAX_CHARS = 5000;
-const DIFF_WORD_PAIR_MAX_LINES = 40;
-const DIFF_WORD_MAX_EDITS = 400;
-const DIFF_STAT_BLOCKS = 5;
-const DIFF_REGISTRY_KEY = Symbol.for("orbit.diff-view.v1");
-
-const MINUS_SIGN = "−";
-const NULL_PATH = "/dev/null";
-const HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?: ?(.*))?$/;
-const STATUS_NAMES = Object.freeze({
-  added: "added", deleted: "deleted", removed: "deleted", modified: "modified", changed: "modified", unchanged: "modified",
-  renamed: "renamed", copied: "copied",
-});
-const QUOTED_ESCAPES = Object.freeze({ a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, "\"": 34, "\\": 92 });
-const MODES = new Set(["unified", "split", "auto"]);
-const DIFF_NUMBER_COLUMNS = Object.freeze(["one", "both"]);
+const PATCH_MAX_CHARS = 2097152, DIFF_FIRST_PAINT_ROWS = 160, PAGE_ROWS = 1000, DIFF_SPLIT_MIN_PX = 900;
+const DIFF_LINE_MAX_CHARS = 5000, PAIR_MAX_LINES = 40, WORD_MAX_EDITS = 400, STAT_BLOCKS = 5;
+const REGISTRY_KEY = Symbol.for("orbit.diff-view.v1");
+const MINUS = "−", NULL_PATH = "/dev/null", HUNK_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?: ?(.*))?$/;
+const STATUS = Object.freeze({ added: "added", deleted: "deleted", removed: "deleted", modified: "modified", changed: "modified", unchanged: "modified", renamed: "renamed", copied: "copied" });
+const ESC = Object.freeze({ a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, "\"": 34, "\\": 92 });
+const MODES = new Set(["unified", "split", "auto"]), NUM_COLS = new Set(["one", "both"]);
 const DATA_FIELDS = Object.freeze(["patch", "files", "hunks", "path", "oldPath", "status", "binary"]);
+const STATUS_MARKS = Object.freeze({
+  added: ["file-plus", "green", "File added"], deleted: ["file-minus", "red", "File deleted"],
+  renamed: ["file-symlink", "gray", "File renamed"], copied: ["copy", "gray", "File copied"], modified: ["file-diff", "yellow", "File modified"],
+});
 
-function decodeUtf8(bytes) {
-  return new TextDecoder().decode(Uint8Array.from(bytes));
-}
+const decodeUtf8 = bytes => new TextDecoder().decode(Uint8Array.from(bytes));
+const unprefix = (p, pre) => (pre && typeof p === "string" && p.startsWith(pre) ? p.slice(pre.length) : p);
+const safeCut = (s, max) => {
+  let end = Math.min(max, s.length);
+  if (end > 0 && end < s.length && s.charCodeAt(end - 1) >= 0xD800 && s.charCodeAt(end - 1) <= 0xDBFF) end--;
+  return end;
+};
 
 function quotedToken(text, from) {
-  const bytes = [], encoder = new TextEncoder();
-  let index = from + 1;
-  while (index < text.length) {
-    const char = text[index];
-    if (char === "\"") return { value: decodeUtf8(bytes), end: index + 1 };
-    if (char === "\\" && index + 1 < text.length) {
-      let digits = 0, code = 0;
-      while (digits < 3 && /[0-7]/.test(text[index + 1 + digits] || "")) { code = code * 8 + Number(text[index + 1 + digits]); digits++; }
-      if (digits) { bytes.push(code & 255); index += 1 + digits; continue; }
-      const next = text[index + 1];
-      if (Object.hasOwn(QUOTED_ESCAPES, next)) bytes.push(QUOTED_ESCAPES[next]);
-      else bytes.push(...encoder.encode(next));
-      index += 2;
+  const bytes = [], enc = new TextEncoder();
+  let i = from + 1;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === "\"") return { value: decodeUtf8(bytes), end: i + 1 };
+    if (ch === "\\" && i + 1 < text.length) {
+      let d = 0, code = 0;
+      while (d < 3 && /[0-7]/.test(text[i + 1 + d] || "")) { code = code * 8 + Number(text[i + 1 + d]); d++; }
+      if (d) { bytes.push(code & 255); i += 1 + d; continue; }
+      const pt = String.fromCodePoint(text.codePointAt(i + 1));
+      if (Object.hasOwn(ESC, pt)) bytes.push(ESC[pt]); else bytes.push(...enc.encode(pt));
+      i += 1 + pt.length;
       continue;
     }
-    const point = String.fromCodePoint(text.codePointAt(index));
-    bytes.push(...encoder.encode(point));
-    index += point.length;
+    const pt = String.fromCodePoint(text.codePointAt(i));
+    bytes.push(...enc.encode(pt));
+    i += pt.length;
   }
   return { value: decodeUtf8(bytes), end: text.length };
-}
-
-function withoutPrefix(path, prefix) {
-  return prefix && typeof path === "string" && path.startsWith(prefix) ? path.slice(prefix.length) : path;
 }
 
 function gitHeaderPaths(rest) {
@@ -63,319 +51,228 @@ function gitHeaderPaths(rest) {
     const first = quotedToken(rest, 0), tail = rest.slice(first.end).replace(/^ /, "");
     return [first.value, tail.startsWith("\"") ? quotedToken(tail, 0).value : tail];
   }
-  const quotedAt = rest.indexOf(" \"");
-  if (quotedAt > 0) return [rest.slice(0, quotedAt), quotedToken(rest, quotedAt + 1).value];
+  const qAt = rest.indexOf(" \"");
+  if (qAt > 0) return [rest.slice(0, qAt), quotedToken(rest, qAt + 1).value];
   const half = (rest.length - 1) / 2;
   if (Number.isInteger(half) && rest[half] === " ") {
-    const left = rest.slice(0, half), right = rest.slice(half + 1);
-    if (withoutPrefix(left, "a/") === withoutPrefix(right, "b/")) return [left, right];
+    const l = rest.slice(0, half), r = rest.slice(half + 1);
+    if (unprefix(l, "a/") === unprefix(r, "b/")) return [l, r];
   }
-  const prefixed = rest.indexOf(" b/");
-  if (prefixed > 0) return [rest.slice(0, prefixed), rest.slice(prefixed + 1)];
-  const space = rest.indexOf(" ");
-  return space > 0 ? [rest.slice(0, space), rest.slice(space + 1)] : [rest, rest];
+  const pre = rest.indexOf(" b/");
+  if (pre > 0) return [rest.slice(0, pre), rest.slice(pre + 1)];
+  const sp = rest.indexOf(" ");
+  return sp > 0 ? [rest.slice(0, sp), rest.slice(sp + 1)] : [rest, rest];
 }
-
-function headerPath(rest) {
-  if (rest.startsWith("\"")) return quotedToken(rest, 0).value;
-  const tab = rest.indexOf("\t");
-  return tab >= 0 ? rest.slice(0, tab) : rest;
-}
-
-function namedPath(rest) {
-  return rest.startsWith("\"") ? quotedToken(rest, 0).value : rest;
-}
-
-function draftFile(fields = {}) {
-  return {
-    gitOld: "", gitNew: "", headerOld: "", headerNew: "", renameFrom: "", renameTo: "", copyFrom: "", copyTo: "",
-    prefixes: false, git: false, combined: false, implicit: false, oldNull: false, newNull: false, sawOld: false,
-    added: false, deleted: false, modeChanged: false, oldMode: "", newMode: "", similarity: null, binary: false,
-    status: "", hunks: [], additions: 0, deletions: 0, truncated: false,
-    ...fields,
-  };
-}
-
-function finishFile(draft) {
-  const oldName = draft.renameFrom || draft.copyFrom || (draft.headerOld && !draft.oldNull ? draft.headerOld : "") || draft.gitOld;
-  const newName = draft.renameTo || draft.copyTo || (draft.headerNew && !draft.newNull ? draft.headerNew : "") || draft.gitNew;
-  let status = STATUS_NAMES[draft.status] || "";
-  if (!status) {
-    if (draft.deleted || draft.newNull) status = "deleted";
-    else if (draft.added || draft.oldNull) status = "added";
-    else if (draft.renameFrom || draft.renameTo) status = "renamed";
-    else if (draft.copyFrom || draft.copyTo) status = "copied";
-    else status = "modified";
+function binaryHeaderPaths(names) {
+  const mid = (names.length - 5) / 2;
+  if (Number.isInteger(mid) && names.slice(mid, mid + 5) === " and ") {
+    const l = names.slice(0, mid), r = names.slice(mid + 5);
+    if (unprefix(l, "a/") === unprefix(r, "b/")) return [l, r];
   }
-  const path = draft.combined ? draft.gitNew : status === "deleted" ? oldName || newName : newName || oldName;
-  const movedFrom = (status === "renamed" || status === "copied") && oldName && oldName !== path ? oldName : "";
+  for (const sep of [" and b/", " and /dev/null", " and "]) {
+    const at = names.indexOf(sep);
+    if (at >= 0) return [names.slice(0, at), names.slice(at + 5)];
+  }
+  return ["", ""];
+}
+const headerPath = rest => (rest.startsWith("\"") ? quotedToken(rest, 0).value : rest.includes("\t") ? rest.slice(0, rest.indexOf("\t")) : rest);
+const namedPath = rest => (rest.startsWith("\"") ? quotedToken(rest, 0).value : rest);
+
+const draftFile = (fields = {}) => ({
+  gitOld: "", gitNew: "", headerOld: "", headerNew: "", renameFrom: "", renameTo: "", copyFrom: "", copyTo: "",
+  prefixes: false, git: false, combined: false, implicit: false, oldNull: false, newNull: false, sawOld: false,
+  added: false, deleted: false, modeChanged: false, oldMode: "", newMode: "", similarity: null, binary: false,
+  status: "", hunks: [], additions: 0, deletions: 0, truncated: false, ...fields,
+});
+function finishFile(d) {
+  const oldName = d.renameFrom || d.copyFrom || (d.headerOld && !d.oldNull ? d.headerOld : "") || d.gitOld;
+  const newName = d.renameTo || d.copyTo || (d.headerNew && !d.newNull ? d.headerNew : "") || d.gitNew;
+  const status = STATUS[d.status] || (d.deleted || d.newNull ? "deleted" : d.added || d.oldNull ? "added"
+    : d.renameFrom || d.renameTo ? "renamed" : d.copyFrom || d.copyTo ? "copied" : "modified");
+  const path = d.combined ? d.gitNew : status === "deleted" ? oldName || newName : newName || oldName;
+  const oldPath = (status === "renamed" || status === "copied") && oldName && oldName !== path ? oldName : "";
   return {
-    path,
-    oldPath: movedFrom,
-    status,
-    binary: draft.binary,
-    combined: draft.combined,
-    similarity: draft.similarity,
-    oldMode: draft.modeChanged ? draft.oldMode : "",
-    newMode: draft.modeChanged ? draft.newMode : "",
-    additions: draft.additions,
-    deletions: draft.deletions,
-    hunks: draft.hunks,
-    truncated: draft.truncated,
+    path, oldPath, status, binary: d.binary, combined: d.combined, similarity: d.similarity,
+    oldMode: d.modeChanged ? d.oldMode : "", newMode: d.modeChanged ? d.newMode : "",
+    additions: d.additions, deletions: d.deletions, hunks: d.hunks, truncated: d.truncated,
   };
 }
 
 function parsePatch(text, { path = "", oldPath = "", status = "", binary = false, maxChars = PATCH_MAX_CHARS } = {}) {
-  let source = text === undefined || text === null ? "" : String(text), truncated = false;
-  if (source.length > maxChars) {
+  let src = text == null ? "" : String(text), truncated = false;
+  const cutByMax = src.length > maxChars;
+  if (cutByMax) {
     truncated = true;
-    const lastBreak = source.lastIndexOf("\n", maxChars);
-    source = lastBreak > 0 ? source.slice(0, lastBreak) : "";
+    const brk = src.lastIndexOf("\n", maxChars);
+    src = src.slice(0, brk > 0 ? brk : safeCut(src, maxChars));
   }
-  const rows = source.length ? source.split("\n") : [];
-  if (rows.length && rows[rows.length - 1] === "") rows.pop();
+  const rows = src.length ? src.split("\n") : [];
+  if (rows.length && rows.at(-1) === "") rows.pop();
   const drafts = [];
-  let file = null, hunk = null, lastLine = null, oldLeft = 0, newLeft = 0, oldNumber = 0, newNumber = 0;
+  let file = null, hunk = null, last = null, oldL = 0, newL = 0, oldN = 0, newN = 0;
   const closeHunk = () => {
-    if (hunk && (oldLeft > 0 || newLeft > 0)) { hunk.truncated = true; file.truncated = true; truncated = true; }
-    hunk = null; oldLeft = 0; newLeft = 0;
+    if (hunk && (oldL > 0 || newL > 0)) { hunk.truncated = true; file.truncated = true; truncated = true; }
+    hunk = null;
+    oldL = newL = 0;
   };
-  const openFile = fields => {
-    closeHunk();
-    file = draftFile(fields);
-    drafts.push(file);
-    lastLine = null;
-    return file;
-  };
-  const implicitFile = () => openFile({ implicit: true, gitOld: oldPath || path, gitNew: path, status, binary: Boolean(binary) });
+  const openFile = f => { closeHunk(); file = draftFile(f); drafts.push(file); last = null; return file; };
+  const implicit = () => openFile({ implicit: true, gitOld: oldPath || path, gitNew: path, status, binary: Boolean(binary), truncated });
   for (const raw of rows) {
     const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw, lead = line[0];
-    if (lead === "\\" && lastLine) { lastLine.noNewline = true; continue; }
+    if (lead === "\\" && last) { last.noNewline = true; continue; }
     if (hunk) {
-      if (oldLeft > 0 && newLeft > 0 && (lead === " " || line === "")) {
-        lastLine = { kind: "context", text: line.slice(1), oldNumber: oldNumber++, newNumber: newNumber++, noNewline: false };
-        hunk.lines.push(lastLine); oldLeft--; newLeft--;
+      const push = (kind, oldNumber, newNumber) => {
+        last = { kind, text: line.slice(1), oldNumber, newNumber, noNewline: false };
+        hunk.lines.push(last);
+      };
+      if (oldL > 0 && newL > 0 && (lead === " " || line === "")) {
+        push("context", oldN++, newN++);
+        oldL--; newL--;
         continue;
       }
-      if (lead === "-" && oldLeft > 0) {
-        lastLine = { kind: "removed", text: line.slice(1), oldNumber: oldNumber++, newNumber: 0, noNewline: false };
-        hunk.lines.push(lastLine); oldLeft--; file.deletions++;
-        continue;
-      }
-      if (lead === "+" && newLeft > 0) {
-        lastLine = { kind: "added", text: line.slice(1), oldNumber: 0, newNumber: newNumber++, noNewline: false };
-        hunk.lines.push(lastLine); newLeft--; file.additions++;
-        continue;
-      }
+      if (lead === "-" && oldL > 0) { push("removed", oldN++, 0); oldL--; file.deletions++; continue; }
+      if (lead === "+" && newL > 0) { push("added", 0, newN++); newL--; file.additions++; continue; }
       closeHunk();
     }
-    lastLine = null;
-    const header = HUNK_HEADER.exec(line);
-    if (header) {
-      if (!file) implicitFile();
-      hunk = {
-        oldStart: Number(header[1]), oldLines: header[2] === undefined ? 1 : Number(header[2]),
-        newStart: Number(header[3]), newLines: header[4] === undefined ? 1 : Number(header[4]),
-        section: header[5] || "", lines: [], truncated: false,
-      };
+    last = null;
+    const m = HUNK_RE.exec(line);
+    if (m) {
+      if (!file) implicit();
+      hunk = { oldStart: +m[1], oldLines: m[2] === undefined ? 1 : +m[2], newStart: +m[3], newLines: m[4] === undefined ? 1 : +m[4], section: m[5] || "", lines: [], truncated: false };
       file.hunks.push(hunk);
-      oldLeft = hunk.oldLines; newLeft = hunk.newLines; oldNumber = hunk.oldStart; newNumber = hunk.newStart;
+      oldL = hunk.oldLines;
+      newL = hunk.newLines;
+      oldN = hunk.oldStart;
+      newN = hunk.newStart;
       continue;
     }
     if (line.startsWith("diff --git ")) {
-      const [left, right] = gitHeaderPaths(line.slice(11)), prefixes = left.startsWith("a/") && right.startsWith("b/");
-      openFile({ git: true, prefixes, gitOld: prefixes ? left.slice(2) : left, gitNew: prefixes ? right.slice(2) : right });
-      continue;
-    }
-    if (line.startsWith("diff --cc ") || line.startsWith("diff --combined ")) {
+      const [l, r] = gitHeaderPaths(line.slice(11)), pre = l.startsWith("a/") && r.startsWith("b/");
+      openFile({ git: true, prefixes: pre, gitOld: pre ? l.slice(2) : l, gitNew: pre ? r.slice(2) : r });
+    } else if (line.startsWith("diff --cc ") || line.startsWith("diff --combined ")) {
       const name = namedPath(line.slice(line.indexOf(" ", 5) + 1));
       openFile({ git: true, combined: true, prefixes: true, gitOld: name, gitNew: name });
-      continue;
-    }
-    if (line.startsWith("--- ")) {
+    } else if (line.startsWith("--- ")) {
       if (!file || file.hunks.length || file.sawOld) openFile({});
       const name = headerPath(line.slice(4));
       file.sawOld = true;
-      if (name === NULL_PATH) file.oldNull = true; else file.headerOld = withoutPrefix(name, file.prefixes ? "a/" : "");
-      continue;
-    }
-    if (line.startsWith("+++ ")) {
+      if (name === NULL_PATH) file.oldNull = true; else file.headerOld = unprefix(name, file.prefixes ? "a/" : "");
+    } else if (line.startsWith("+++ ")) {
       if (!file) openFile({});
       const name = headerPath(line.slice(4));
-      if (name === NULL_PATH) file.newNull = true; else file.headerNew = withoutPrefix(name, file.prefixes ? "b/" : "");
-      continue;
-    }
-    if (line.startsWith("Binary files ") && line.endsWith(" differ")) {
+      if (name === NULL_PATH) file.newNull = true; else file.headerNew = unprefix(name, file.prefixes ? "b/" : "");
+    } else if (line.startsWith("Binary files ") && line.endsWith(" differ")) {
       if (!file || file.hunks.length) openFile({});
-      const names = line.slice(13, -7), split = names.indexOf(" and ");
-      const left = split >= 0 ? names.slice(0, split) : "", right = split >= 0 ? names.slice(split + 5) : "";
+      const [l, r] = binaryHeaderPaths(line.slice(13, -7));
       file.binary = true;
-      if (left === NULL_PATH) file.oldNull = true;
-      if (right === NULL_PATH) file.newNull = true;
-      if (!file.gitOld && left && left !== NULL_PATH) file.gitOld = withoutPrefix(left, "a/");
-      if (!file.gitNew && right && right !== NULL_PATH) file.gitNew = withoutPrefix(right, "b/");
-      continue;
+      if (l === NULL_PATH) file.oldNull = true;
+      if (r === NULL_PATH) file.newNull = true;
+      if (!file.gitOld && l && l !== NULL_PATH) file.gitOld = unprefix(l, "a/");
+      if (!file.gitNew && r && r !== NULL_PATH) file.gitNew = unprefix(r, "b/");
+    } else if (file?.git && !file.hunks.length) {
+      if (line === "GIT binary patch") file.binary = true;
+      else if (line.startsWith("new file mode ")) { file.added = true; file.newMode = line.slice(14); }
+      else if (line.startsWith("deleted file mode ")) { file.deleted = true; file.oldMode = line.slice(18); }
+      else if (line.startsWith("old mode ")) { file.modeChanged = true; file.oldMode = line.slice(9); }
+      else if (line.startsWith("new mode ")) { file.modeChanged = true; file.newMode = line.slice(9); }
+      else if (line.startsWith("similarity index ")) file.similarity = Number.parseInt(line.slice(17), 10);
+      else if (line.startsWith("rename from ")) file.renameFrom = namedPath(line.slice(12));
+      else if (line.startsWith("rename to ")) file.renameTo = namedPath(line.slice(10));
+      else if (line.startsWith("copy from ")) file.copyFrom = namedPath(line.slice(10));
+      else if (line.startsWith("copy to ")) file.copyTo = namedPath(line.slice(8));
     }
-    if (!file || !file.git || file.hunks.length) continue;
-    if (line === "GIT binary patch") file.binary = true;
-    else if (line.startsWith("new file mode ")) { file.added = true; file.newMode = line.slice(14); }
-    else if (line.startsWith("deleted file mode ")) { file.deleted = true; file.oldMode = line.slice(18); }
-    else if (line.startsWith("old mode ")) { file.modeChanged = true; file.oldMode = line.slice(9); }
-    else if (line.startsWith("new mode ")) { file.modeChanged = true; file.newMode = line.slice(9); }
-    else if (line.startsWith("similarity index ")) file.similarity = Number.parseInt(line.slice(17), 10);
-    else if (line.startsWith("rename from ")) file.renameFrom = namedPath(line.slice(12));
-    else if (line.startsWith("rename to ")) file.renameTo = namedPath(line.slice(10));
-    else if (line.startsWith("copy from ")) file.copyFrom = namedPath(line.slice(10));
-    else if (line.startsWith("copy to ")) file.copyTo = namedPath(line.slice(8));
   }
   closeHunk();
-  if (!drafts.length && (path || oldPath)) implicitFile();
+  if (cutByMax && drafts.length) drafts.at(-1).truncated = true;
+  if (!drafts.length && (path || oldPath)) implicit();
   return { files: drafts.map(finishFile), truncated };
 }
 
-
 function nextDiffId(doc) {
-  if (!doc[DIFF_REGISTRY_KEY]) Object.defineProperty(doc, DIFF_REGISTRY_KEY, { value: { serial: 0 }, configurable: true, writable: true });
-  const registry = doc[DIFF_REGISTRY_KEY];
-  registry.serial = (Number(registry.serial) || 0) + 1;
-  return `orbit-ui-diff-${registry.serial}`;
+  if (!doc[REGISTRY_KEY]) Object.defineProperty(doc, REGISTRY_KEY, { value: { serial: 0 }, configurable: true, writable: true });
+  return `orbit-ui-diff-${++doc[REGISTRY_KEY].serial}`;
 }
-
-function node(parent, tag, className, text) {
-  const element = parent.ownerDocument.createElement(tag);
-  if (className) element.className = className;
-  if (text !== undefined && text !== null && text !== "") element.textContent = String(text);
-  parent.appendChild(element);
-  return element;
+function node(parent, tag, cls, text) {
+  const el = parent.ownerDocument.createElement(tag);
+  if (cls) el.className = cls;
+  if (text != null && text !== "") el.textContent = String(text);
+  parent.appendChild(el);
+  return el;
 }
-
-function iconBox(parent, name, className) {
-  const box = node(parent, "span", className);
-  box.setAttribute("aria-hidden", "true");
-  try { setIcon(box, name); } catch { box.replaceChildren(); }
-  return box;
-}
-
 function writeMarkedText(span, text, ranges, tag) {
-  const doc = span.ownerDocument;
-  const marked = (ranges || []).reduce((sum, [from, to]) => sum + to - from, 0);
+  const doc = span.ownerDocument, marked = (ranges || []).reduce((s, [a, b]) => s + b - a, 0);
   let at = 0;
   if (marked && marked < text.trim().length) {
-    for (const [from, to] of ranges) {
-      if (from > at) span.appendChild(doc.createTextNode(text.slice(at, from)));
+    for (const [a, b] of ranges) {
+      if (a > at) span.appendChild(doc.createTextNode(text.slice(at, a)));
       const mark = doc.createElement(tag);
-      mark.textContent = text.slice(from, to);
+      mark.textContent = text.slice(a, b);
       span.appendChild(mark);
-      at = to;
+      at = b;
     }
   }
   if (at < text.length) span.appendChild(doc.createTextNode(text.slice(at)));
 }
-
-function hunkRange(hunk) {
-  return `@@ ${MINUS_SIGN}${hunk.oldStart},${hunk.oldLines} +${hunk.newStart},${hunk.newLines} @@`;
-}
-
-function numberDigits(file) {
-  let largest = 1;
-  for (const hunk of file.hunks) largest = Math.max(largest, hunk.oldStart + hunk.oldLines, hunk.newStart + hunk.newLines);
-  return String(largest).length;
-}
-
-function statBlocks(additions, deletions) {
-  const total = additions + deletions;
-  if (total <= DIFF_STAT_BLOCKS) return { added: additions, removed: deletions };
-  let added = Math.round((additions / total) * DIFF_STAT_BLOCKS), removed = DIFF_STAT_BLOCKS - added;
-  if (additions && !added) { added = 1; removed = DIFF_STAT_BLOCKS - 1; }
-  if (deletions && !removed) { removed = 1; added = DIFF_STAT_BLOCKS - 1; }
+function statBlocks(add, del) {
+  const total = add + del;
+  if (total <= STAT_BLOCKS) return { added: add, removed: del };
+  let added = Math.round((add / total) * STAT_BLOCKS), removed = STAT_BLOCKS - added;
+  if (add && !added) { added = 1; removed = STAT_BLOCKS - 1; }
+  if (del && !removed) { removed = 1; added = STAT_BLOCKS - 1; }
   return { added, removed };
 }
-
-function statusMark(status) {
-  if (status === "added") return { icon: "file-plus", tone: "green", label: t("File added") };
-  if (status === "deleted") return { icon: "file-minus", tone: "red", label: t("File deleted") };
-  if (status === "renamed") return { icon: "file-symlink", tone: "gray", label: t("File renamed") };
-  if (status === "copied") return { icon: "copy", tone: "gray", label: t("File copied") };
-  return { icon: "file-diff", tone: "yellow", label: t("File modified") };
+function walkBlocks(hunk, onBlock, onContext) {
+  let rem = [], add = [];
+  const flush = () => { if (rem.length || add.length) { onBlock(rem, add); rem = []; add = []; } };
+  for (const line of hunk.lines) {
+    if (line.kind === "removed") { if (add.length) flush(); rem.push(line); }
+    else if (line.kind === "added") add.push(line);
+    else { flush(); onContext?.(line); }
+  }
+  flush();
 }
-
 function pairPartners(file) {
-  const partners = new Map();
-  for (const hunk of file.hunks) {
-    let removed = [], added = [];
-    const flush = () => {
-      if (removed.length && added.length && removed.length <= DIFF_WORD_PAIR_MAX_LINES && added.length <= DIFF_WORD_PAIR_MAX_LINES) {
-        for (let index = 0; index < Math.min(removed.length, added.length); index++) {
-          partners.set(removed[index], added[index]);
-          partners.set(added[index], removed[index]);
-        }
-      }
-      removed = []; added = [];
-    };
-    for (const line of hunk.lines) {
-      if (line.kind === "removed") { if (added.length) flush(); removed.push(line); }
-      else if (line.kind === "added") added.push(line);
-      else flush();
+  const map = new Map();
+  for (const h of file.hunks) walkBlocks(h, (rem, add) => {
+    if (rem.length && add.length && rem.length <= PAIR_MAX_LINES && add.length <= PAIR_MAX_LINES) {
+      for (let i = 0; i < Math.min(rem.length, add.length); i++) { map.set(rem[i], add[i]); map.set(add[i], rem[i]); }
     }
-    flush();
-  }
-  return partners;
+  });
+  return map;
 }
-
-function unifiedRows(file) {
+function buildRows(file, split) {
   const rows = [];
   for (const hunk of file.hunks) {
     rows.push({ type: "hunk", hunk });
-    for (const line of hunk.lines) rows.push({ type: "line", line });
+    if (split) {
+      walkBlocks(hunk, (rem, add) => {
+        for (let i = 0; i < Math.max(rem.length, add.length); i++) rows.push({ type: "pair", left: rem[i] || null, right: add[i] || null });
+      }, line => rows.push({ type: "pair", left: line, right: line }));
+    } else for (const line of hunk.lines) rows.push({ type: "line", line });
   }
   return rows;
 }
-
-function splitRows(file) {
-  const rows = [];
-  for (const hunk of file.hunks) {
-    rows.push({ type: "hunk", hunk });
-    let removed = [], added = [];
-    const flush = () => {
-      for (let index = 0; index < Math.max(removed.length, added.length); index++) rows.push({ type: "pair", left: removed[index] || null, right: added[index] || null });
-      removed = []; added = [];
-    };
-    for (const line of hunk.lines) {
-      if (line.kind === "removed") { if (added.length) flush(); removed.push(line); }
-      else if (line.kind === "added") added.push(line);
-      else { flush(); rows.push({ type: "pair", left: line, right: line }); }
-    }
-    flush();
-  }
-  return rows;
-}
-
-function unifiedRowCount(file) {
-  return file.hunks.reduce((sum, hunk) => sum + 1 + hunk.lines.length, 0);
-}
-
+const unifiedCount = file => file.hunks.reduce((s, h) => s + 1 + h.lines.length, 0);
 function fileNotes(file, { partial = false } = {}) {
   const notes = [];
   if (file.combined) notes.push(t("A combined diff of a merge is not shown."));
   else if (file.binary) notes.push(t("Binary file not shown."));
   else if (!file.hunks.length && !(file.oldMode && file.newMode)) {
-    if (file.status === "renamed") notes.push(t("File renamed without changes."));
-    else if (file.status === "copied") notes.push(t("File copied without changes."));
-    else if (file.status === "added" || file.status === "deleted") notes.push(t("This file is empty."));
-    else notes.push(t("No text changes."));
+    const msg = file.status === "renamed" ? "File renamed without changes." : file.status === "copied" ? "File copied without changes."
+      : file.status === "added" || file.status === "deleted" ? "This file is empty." : "No text changes.";
+    notes.push(t(msg));
   }
   if (file.oldMode && file.newMode) notes.push(t("File mode changed from {from} to {to}.", { from: file.oldMode, to: file.newMode }));
   if (file.truncated && !partial) notes.push(t("The rest of this diff was cut off."));
   return notes;
 }
-
 function inputFiles(input) {
-  if (Array.isArray(input.files)) return { files: input.files.filter(Boolean), truncated: input.files.some(file => file?.truncated) };
+  if (Array.isArray(input.files)) return { files: input.files.filter(Boolean), truncated: input.files.some(f => f?.truncated) };
   if (Array.isArray(input.hunks)) {
     const file = finishFile(draftFile({ gitOld: input.oldPath || input.path || "", gitNew: input.path || "", status: input.status || "", binary: Boolean(input.binary) }));
-    file.hunks = input.hunks.filter(Boolean).map(hunk => ({ ...hunk, lines: Array.isArray(hunk.lines) ? hunk.lines : [] }));
-    for (const hunk of file.hunks) for (const line of hunk.lines) { if (line.kind === "added") file.additions++; else if (line.kind === "removed") file.deletions++; }
-    file.truncated = file.hunks.some(hunk => hunk.truncated);
+    file.hunks = input.hunks.filter(Boolean).map(h => ({ ...h, lines: Array.isArray(h.lines) ? h.lines : [] }));
+    for (const h of file.hunks) for (const l of h.lines) { if (l.kind === "added") file.additions++; else if (l.kind === "removed") file.deletions++; }
+    file.truncated = file.hunks.some(h => h.truncated);
     return { files: [file], truncated: file.truncated };
   }
   return parsePatch(input.patch, input);
@@ -383,325 +280,277 @@ function inputFiles(input) {
 
 function diffView(parent, options = {}) {
   const doc = parent.ownerDocument, win = doc.defaultView;
-  registerCatalogs([diffViewCatalog]);
-  require("./kit-styles").ensureKitStyles(doc, "diff");
+  registerCatalogs([() => require("../locales/shared/diff-view")]);
+  const rt = require("./kit-styles-runtime");
+  if (!rt.KIT_LAYER_SOURCES.diff.length) {
+    rt.registerKitLayer("diff", [() => require("../styles/changes.css"), () => require("../styles/diff-view.css")]);
+  }
+  rt.ensureKitStyles(doc, "diff");
   const root = node(parent, "div", "orbit-ui-diff");
   root.setAttribute("role", "region");
   let settings = {}, data = {}, model = { files: [], truncated: false }, sections = [], wantOpen = new Set();
   let run = new AbortController(), queue = Promise.resolve(), observer = null, measuredMode = null, rendered = false, disposed = false;
 
-  const requestedMode = () => (MODES.has(settings.mode) ? settings.mode : "unified");
-  const numberColumns = () => (DIFF_NUMBER_COLUMNS.includes(settings.numbers) ? settings.numbers : "one");
-  const effectiveMode = () => (requestedMode() === "auto" ? measuredMode || "unified" : requestedMode());
+  const reqMode = () => (MODES.has(settings.mode) ? settings.mode : "unified");
+  const numCols = () => (NUM_COLS.has(settings.numbers) ? settings.numbers : "one");
+  const effMode = () => (reqMode() === "auto" ? measuredMode || "unified" : reqMode());
   const firstRows = () => (Number.isFinite(settings.firstRows) ? Math.max(0, settings.firstRows) : DIFF_FIRST_PAINT_ROWS);
-  const rowCap = () => (Number.isFinite(settings.rowCap) ? Math.max(1, settings.rowCap) : DIFF_PAGE_ROWS);
-  const sliceOptions = signal => (Number.isFinite(settings.budgetMs) ? { win, signal, budgetMs: settings.budgetMs } : { win, signal });
+  const rowCap = () => (Number.isFinite(settings.rowCap) ? Math.max(1, settings.rowCap) : PAGE_ROWS);
+  const sliceOpts = signal => (Number.isFinite(settings.budgetMs) ? { win, signal, budgetMs: settings.budgetMs } : { win, signal });
 
-  function childController() {
-    const controller = new AbortController(), parentSignal = run.signal;
-    if (parentSignal.aborted) {
-      controller.abort();
-      return controller;
-    }
-    const forward = () => controller.abort();
-    parentSignal.addEventListener("abort", forward, { once: true });
-    controller.signal.addEventListener("abort", () => parentSignal.removeEventListener("abort", forward), { once: true });
-    return controller;
+  function childCtrl() {
+    const ctrl = new AbortController(), pSig = run.signal;
+    if (pSig.aborted) { ctrl.abort(); return ctrl; }
+    const fwd = () => ctrl.abort();
+    pSig.addEventListener("abort", fwd, { once: true });
+    ctrl.signal.addEventListener("abort", () => pSig.removeEventListener("abort", fwd), { once: true });
+    return ctrl;
   }
-  function report(error) {
-    if (typeof settings.onError === "function") settings.onError(error);
-    else require("../runtime/frame").reportUncaught(win, error);
+  const report = err => (typeof settings.onError === "function" ? settings.onError(err) : require("../runtime/frame").reportUncaught(win, err));
+  const drawSign = (p, kind) => node(p, "span", "orbit-ui-diff-sign", kind === "added" ? "+" : kind === "removed" ? MINUS : "");
+  function wordMarks(sec, line, partner) {
+    const rem = line.kind === "removed" ? line : partner, add = line.kind === "removed" ? partner : line;
+    let r = sec.words.get(rem);
+    if (!r) sec.words.set(rem, r = wordRanges(rem.text, add.text, WORD_MAX_EDITS));
+    return line.kind === "removed" ? r.removed : r.added;
   }
-  function drawSign(parent, kind) {
-    return node(parent, "span", "orbit-ui-diff-sign", kind === "added" ? "+" : kind === "removed" ? MINUS_SIGN : "");
-  }
-  function wordMarks(section, line, partner) {
-    const removed = line.kind === "removed" ? line : partner, added = line.kind === "removed" ? partner : line;
-    let ranges = section.words.get(removed);
-    if (!ranges) {
-      ranges = wordRanges(removed.text, added.text, DIFF_WORD_MAX_EDITS);
-      section.words.set(removed, ranges);
-    }
-    return line.kind === "removed" ? ranges.removed : ranges.added;
-  }
-  function drawText(parent, section, line) {
-    const span = node(parent, "span", "orbit-ui-diff-text"), text = String(line.text ?? "");
+  function drawText(p, sec, line) {
+    const span = node(p, "span", "orbit-ui-diff-text"), text = String(line.text ?? "");
     if (text.length > DIFF_LINE_MAX_CHARS) {
-      span.appendChild(doc.createTextNode(text.slice(0, DIFF_LINE_MAX_CHARS)));
-      const cut = node(span, "span", "orbit-ui-diff-cut", "…");
-      cut.setAttribute("role", "img");
-      cut.setAttribute("aria-label", t("{count} more characters", { count: text.length - DIFF_LINE_MAX_CHARS }));
+      const cutAt = safeCut(text, DIFF_LINE_MAX_CHARS);
+      span.appendChild(doc.createTextNode(text.slice(0, cutAt)));
+      kit.setAttrs(node(span, "span", "orbit-ui-diff-cut", "…"), { role: "img", "aria-label": t("{count} more characters", { count: text.length - cutAt }) });
     } else {
-      const partner = settings.wordMarks === false || line.kind === "context" ? null : section.partners.get(line);
-      writeMarkedText(span, text, partner ? wordMarks(section, line, partner) : null, line.kind === "added" ? "ins" : "del");
+      const partner = settings.wordMarks === false || line.kind === "context" ? null : sec.partners.get(line);
+      writeMarkedText(span, text, partner ? wordMarks(sec, line, partner) : null, line.kind === "added" ? "ins" : "del");
     }
-    if (line.noNewline) {
-      const marker = iconBox(span, "ban", "orbit-ui-diff-eof");
-      marker.removeAttribute("aria-hidden");
-      marker.setAttribute("role", "img");
-      marker.setAttribute("aria-label", t("No newline at end of file"));
-    }
+    if (line.noNewline) kit.setAttrs(kit.iconBox(span, "ban", "orbit-ui-diff-eof"), { "aria-hidden": null, role: "img", "aria-label": t("No newline at end of file") });
     return span;
   }
-  function drawHalf(pair, section, line, side) {
+  function drawHalf(pair, sec, line, side) {
     const half = node(pair, "div", `orbit-ui-diff-half is-${line ? line.kind : "empty"}`);
     if (!line) return half;
     drawSign(half, line.kind);
     node(half, "span", "orbit-ui-diff-num", side === "left" ? line.oldNumber || "" : line.newNumber || "");
-    drawText(half, section, line);
+    drawText(half, sec, line);
     return half;
   }
-  function drawRow(section, row) {
-    const element = doc.createElement("div");
+  function drawRow(sec, row) {
+    const el = doc.createElement("div");
     if (row.type === "hunk") {
-      element.className = "orbit-ui-diff-hunk";
-      node(element, "span", "orbit-ui-diff-range", hunkRange(row.hunk));
-      if (row.hunk.section) node(element, "span", "orbit-ui-diff-context", row.hunk.section);
+      el.className = "orbit-ui-diff-hunk";
+      node(el, "span", "orbit-ui-diff-range", `@@ ${MINUS}${row.hunk.oldStart},${row.hunk.oldLines} +${row.hunk.newStart},${row.hunk.newLines} @@`);
+      if (row.hunk.section) node(el, "span", "orbit-ui-diff-context", row.hunk.section);
     } else if (row.type === "pair") {
-      element.className = "orbit-ui-diff-pair";
-      drawHalf(element, section, row.left, "left");
-      drawHalf(element, section, row.right, "right");
+      el.className = "orbit-ui-diff-pair";
+      drawHalf(el, sec, row.left, "left");
+      drawHalf(el, sec, row.right, "right");
     } else {
-      element.className = `orbit-ui-diff-line is-${row.line.kind}`;
-      drawSign(element, row.line.kind);
-      if (section.numbers === "both") {
-        node(element, "span", "orbit-ui-diff-num mod-old", row.line.oldNumber || "");
-        node(element, "span", "orbit-ui-diff-num mod-new", row.line.newNumber || "");
-      } else {
-        node(element, "span", "orbit-ui-diff-num", row.line.kind === "removed" ? row.line.oldNumber || "" : row.line.newNumber || "");
-      }
-      drawText(element, section, row.line);
+      el.className = `orbit-ui-diff-line is-${row.line.kind}`;
+      drawSign(el, row.line.kind);
+      if (sec.numbers === "both") {
+        node(el, "span", "orbit-ui-diff-num mod-old", row.line.oldNumber || "");
+        node(el, "span", "orbit-ui-diff-num mod-new", row.line.newNumber || "");
+      } else node(el, "span", "orbit-ui-diff-num", row.line.kind === "removed" ? row.line.oldNumber || "" : row.line.newNumber || "");
+      drawText(el, sec, row.line);
     }
-    return element;
+    return el;
   }
-  function placeRow(section, row) {
-    section.body.insertBefore(drawRow(section, row), section.tail);
-    section.drawn++;
+  const placeRow = (sec, row) => { sec.body.insertBefore(drawRow(sec, row), sec.tail); sec.drawn++; };
+  function drawNow(sec, budget) {
+    const end = Math.min(sec.limit, sec.rows.length, sec.drawn + Math.max(0, budget)), before = sec.drawn;
+    while (sec.drawn < end) placeRow(sec, sec.rows[sec.drawn]);
+    return sec.drawn - before;
   }
-  function drawNow(section, budget) {
-    const end = Math.min(section.limit, section.rows.length, section.drawn + Math.max(0, budget)), before = section.drawn;
-    while (section.drawn < end) placeRow(section, section.rows[section.drawn]);
-    return section.drawn - before;
-  }
-  function updateMore(section) {
-    const left = section.rows.length - section.drawn;
-    section.more?.remove();
-    section.more = null;
-    if (left <= 0 || section.drawn < section.limit) return;
+  function updateMore(sec) {
+    const left = sec.rows.length - sec.drawn;
+    sec.more?.remove();
+    sec.more = null;
+    if (left <= 0 || sec.drawn < sec.limit) return;
     const row = doc.createElement("div");
     row.className = "orbit-ui-diff-more";
-    const control = kit.button(row, { label: t("Show {count} more lines", { count: Math.min(left, rowCap()) }), icon: "chevrons-down", variant: "quiet", size: "small", onClick: () => { void showMore(section); } });
-    control.dataset.action = "more";
-    section.tail.insertBefore(row, section.tail.firstChild);
-    section.more = row;
+    kit.button(row, { label: t("Show {count} more lines", { count: Math.min(left, rowCap()) }), icon: "chevrons-down", variant: "quiet", size: "small", onClick: () => { void showMore(sec); } }).dataset.action = "more";
+    sec.tail.insertBefore(row, sec.tail.firstChild);
+    sec.more = row;
   }
-  async function drawSlices(section, signal) {
-    if (disposed || signal.aborted || !section.open) return;
-    const end = Math.min(section.limit, section.rows.length);
-    if (section.drawn < end) {
-      const { sliceWork } = require("../runtime/frame");
-      await sliceWork(section.rows.slice(section.drawn, end), row => placeRow(section, row), sliceOptions(signal));
-    }
-    if (!disposed && !signal.aborted && section.open) updateMore(section);
+  async function drawSlices(sec, signal) {
+    if (disposed || signal.aborted || !sec.open) return;
+    const end = Math.min(sec.limit, sec.rows.length);
+    if (sec.drawn < end) await require("../runtime/frame").sliceWork(sec.rows.slice(sec.drawn, end), r => placeRow(sec, r), sliceOpts(signal));
+    if (!disposed && !signal.aborted && sec.open) updateMore(sec);
   }
-  function enqueue(section) {
-    const signal = section.controller.signal;
+  function enqueue(sec) {
+    const signal = sec.controller.signal;
     queue = queue
-      .then(() => (disposed || signal.aborted ? undefined : require("../runtime/frame").frameScheduler(win).task(() => drawSlices(section, signal), { signal })))
-      .catch(error => { if (!disposed && !signal.aborted) report(error); });
+      .then(() => (disposed || signal.aborted ? undefined : require("../runtime/frame").frameScheduler(win).task(() => drawSlices(sec, signal), { signal })))
+      .catch(err => { if (!disposed && !signal.aborted) report(err); });
     return queue;
   }
-  function showMore(section) {
-    if (disposed || !section.open) return queue;
-    section.limit += rowCap();
-    section.more?.remove();
-    section.more = null;
-    return enqueue(section);
+  function showMore(sec) {
+    if (disposed || !sec.open) return queue;
+    sec.limit += rowCap();
+    sec.more?.remove();
+    sec.more = null;
+    return enqueue(sec);
   }
-  function drawNote(section, text) {
-    const box = node(section.tail, "div", "orbit-ui-diff-note");
-    iconBox(box, "info", "orbit-ui-diff-note-icon");
-    node(box, "span", "orbit-ui-diff-note-text", text);
-    const action = settings.noteAction;
-    if (action && typeof action.onClick === "function") {
-      const control = kit.button(box, { label: action.label || "", icon: action.icon, variant: "link", size: "small", onClick: () => action.onClick(section.file) });
-      control.dataset.action = action.action || "note";
-    }
-    return box;
-  }
-  function buildBody(section) {
-    const { file } = section;
-    section.partners ||= pairPartners(file);
-    section.mode = effectiveMode();
-    section.rows = section.mode === "split" ? splitRows(file) : unifiedRows(file);
-    section.drawn = 0;
-    section.limit = rowCap();
-    section.more = null;
-    section.body = node(section.el, "div", "orbit-ui-diff-body");
-    section.body.id = nextDiffId(doc);
-    section.body.dataset.mode = section.mode;
-    section.numbers = section.mode === "split" ? "one" : numberColumns();
-    section.body.dataset.numbers = section.numbers;
-    section.body.style.setProperty("--orbit-ui-diff-digits", String(numberDigits(file)));
-    section.toggle?.setAttribute("aria-controls", section.body.id);
-    section.tail = node(section.body, "div", "orbit-ui-diff-tail");
-    for (const text of fileNotes(file, { partial: settings.partial === true })) drawNote(section, text);
-  }
-  function openSection(section) {
-    section.open = true;
-    section.el.classList.add("is-open");
-    section.toggle?.setAttribute("aria-expanded", "true");
-    section.controller.abort();
-    section.controller = childController();
-    if (!section.body || section.mode !== effectiveMode()) { section.body?.remove(); buildBody(section); }
-    section.body.hidden = false;
-  }
-  function stopReveal(section) {
-    section.reveal?.cancel();
-    section.reveal = null;
-  }
-  function closeSection(section) {
-    stopReveal(section);
-    section.open = false;
-    section.el.classList.remove("is-open");
-    section.toggle?.setAttribute("aria-expanded", "false");
-    section.controller.abort();
-    if (section.body) section.body.hidden = true;
-  }
-  function toggleSection(section, open, byUser) {
-    if (disposed || section.open === open) return queue;
-    if (open) {
-      openSection(section);
-      drawNow(section, firstRows());
-      if (byUser) {
-        stopReveal(section);
-        section.reveal = require("./loading").reveal([section.body]);
+  function buildBody(sec) {
+    const { file } = sec;
+    sec.partners ||= pairPartners(file);
+    sec.mode = effMode();
+    sec.rows = buildRows(file, sec.mode === "split");
+    sec.drawn = 0;
+    sec.limit = rowCap();
+    sec.more = null;
+    sec.body = node(sec.el, "div", "orbit-ui-diff-body");
+    sec.body.id = nextDiffId(doc);
+    sec.body.dataset.mode = sec.mode;
+    sec.numbers = sec.mode === "split" ? "one" : numCols();
+    sec.body.dataset.numbers = sec.numbers;
+    const maxLine = file.hunks.reduce((m, h) => Math.max(m, h.oldStart + h.oldLines, h.newStart + h.newLines), 1);
+    sec.body.style.setProperty("--orbit-ui-diff-digits", String(String(maxLine).length));
+    sec.toggle?.setAttribute("aria-controls", sec.body.id);
+    sec.tail = node(sec.body, "div", "orbit-ui-diff-tail");
+    for (const text of fileNotes(file, { partial: settings.partial === true })) {
+      const box = node(sec.tail, "div", "orbit-ui-diff-note");
+      kit.iconBox(box, "info", "orbit-ui-diff-note-icon");
+      node(box, "span", "orbit-ui-diff-note-text", text);
+      const act = settings.noteAction;
+      if (act && typeof act.onClick === "function") {
+        kit.button(box, { label: act.label || "", icon: act.icon, variant: "link", size: "small", onClick: () => act.onClick(file) }).dataset.action = act.action || "note";
       }
-      enqueue(section);
-    } else closeSection(section);
-    if (byUser) settings.onToggle?.(section.file, open);
+    }
+  }
+  const stopReveal = sec => { sec.reveal?.cancel(); sec.reveal = null; };
+  function openSection(sec) {
+    sec.open = true;
+    sec.el.classList.add("is-open");
+    sec.toggle?.setAttribute("aria-expanded", "true");
+    sec.controller.abort();
+    sec.controller = childCtrl();
+    if (!sec.body || sec.mode !== effMode()) { sec.body?.remove(); buildBody(sec); }
+    sec.body.hidden = false;
+  }
+  function closeSection(sec) {
+    stopReveal(sec);
+    sec.open = false;
+    sec.el.classList.remove("is-open");
+    sec.toggle?.setAttribute("aria-expanded", "false");
+    sec.controller.abort();
+    if (sec.body) sec.body.hidden = true;
+  }
+  function toggleSection(sec, open, byUser) {
+    if (disposed || sec.open === open) return queue;
+    if (open) {
+      openSection(sec);
+      drawNow(sec, firstRows());
+      if (byUser) { stopReveal(sec); sec.reveal = require("./loading").reveal([sec.body]); }
+      enqueue(sec);
+    } else closeSection(sec);
+    if (byUser) settings.onToggle?.(sec.file, open);
     return queue;
   }
-  function drawHeader(section) {
-    const { file } = section, head = node(section.el, "div", "orbit-ui-diff-file-head");
-    const toggle = section.toggle = node(head, "button", "orbit-ui-diff-file-toggle");
+  function drawHeader(sec) {
+    const { file } = sec, head = node(sec.el, "div", "orbit-ui-diff-file-head");
+    const toggle = sec.toggle = node(head, "button", "orbit-ui-diff-file-toggle");
     toggle.type = "button";
     toggle.dataset.action = "toggle-file";
     toggle.setAttribute("aria-expanded", "false");
-    iconBox(toggle, "chevron-right", "orbit-ui-diff-chevron");
-    require("./controls").kind(toggle, statusMark(file.status));
+    kit.iconBox(toggle, "chevron-right", "orbit-ui-diff-chevron");
+    const [icon, tone, label] = STATUS_MARKS[file.status] || STATUS_MARKS.modified;
+    require("./controls").kind(toggle, { icon, tone, label: t(label) });
     const where = node(toggle, "span", "orbit-ui-diff-path");
-    if (file.oldPath) {
-      node(where, "span", "orbit-ui-diff-old", file.oldPath);
-      node(where, "span", "orbit-ui-diff-arrow", "→").setAttribute("aria-hidden", "true");
-    }
+    if (file.oldPath) { node(where, "span", "orbit-ui-diff-old", file.oldPath); node(where, "span", "orbit-ui-diff-arrow", "→").setAttribute("aria-hidden", "true"); }
     const slash = file.path.lastIndexOf("/");
     if (slash >= 0) node(where, "span", "orbit-ui-diff-dir", file.path.slice(0, slash + 1));
     node(where, "span", "orbit-ui-diff-name", file.path.slice(slash + 1));
     if (!file.binary && (file.additions || file.deletions)) {
       const stat = node(toggle, "span", "orbit-ui-diff-stat"), counts = statBlocks(file.additions, file.deletions);
       node(stat, "span", "is-added", `+${file.additions}`);
-      node(stat, "span", "is-removed", `${MINUS_SIGN}${file.deletions}`);
+      node(stat, "span", "is-removed", `${MINUS}${file.deletions}`);
       const blocks = node(stat, "span", "orbit-ui-diff-blocks");
       blocks.setAttribute("aria-hidden", "true");
-      for (let index = 0; index < DIFF_STAT_BLOCKS; index++) {
-        node(blocks, "span", `orbit-ui-diff-block ${index < counts.added ? "is-added" : index < counts.added + counts.removed ? "is-removed" : "is-neutral"}`);
+      for (let i = 0; i < STAT_BLOCKS; i++) {
+        node(blocks, "span", `orbit-ui-diff-block ${i < counts.added ? "is-added" : i < counts.added + counts.removed ? "is-removed" : "is-neutral"}`);
       }
     }
-    toggle.addEventListener("click", () => { void toggleSection(section, !section.open, true); });
+    toggle.addEventListener("click", () => { void toggleSection(sec, !sec.open, true); });
     if (typeof settings.fileActions === "function") settings.fileActions(node(head, "span", "orbit-ui-diff-file-actions"), file);
   }
-  function initiallyOpen(file, index, openedRows) {
-    const choice = settings.open ?? "auto";
-    if (typeof choice === "function") return Boolean(choice(file, index));
-    if (choice !== "auto") return Boolean(choice);
-    return index === 0 || openedRows + unifiedRowCount(file) <= rowCap();
+  function initiallyOpen(file, idx, opened) {
+    const c = settings.open ?? "auto";
+    if (typeof c === "function") return Boolean(c(file, idx));
+    return c === "auto" ? idx === 0 || opened + unifiedCount(file) <= rowCap() : Boolean(c);
   }
-  function addSection(file, openedRows) {
+  function addSection(file, opened) {
     const el = node(root, "section", "orbit-ui-diff-file");
     el.dataset.status = file.status;
     el.dataset.path = file.path;
-    const section = { file, el, open: false, toggle: null, body: null, tail: null, more: null, reveal: null, rows: [], drawn: 0, limit: 0, mode: "", partners: null, words: new WeakMap(), controller: childController() };
-    sections.push(section);
-    if (settings.fileHeader !== false) drawHeader(section);
-    if (settings.fileHeader === false || wantOpen.has(file.path) || initiallyOpen(file, sections.length - 1, openedRows)) openSection(section);
-    return section;
-  }
-  function addLater(files, counter) {
-    const signal = run.signal;
-    queue = queue
-      .then(() => (disposed || signal.aborted ? undefined : require("../runtime/frame").frameScheduler(win).task(() => {
-        const { sliceWork } = require("../runtime/frame");
-        return sliceWork(files, file => {
-          const section = addSection(file, counter.openedRows);
-          if (section.open) {
-            counter.openedRows += unifiedRowCount(file);
-            enqueue(section);
-          }
-        }, sliceOptions(signal));
-      }, { signal })))
-      .catch(error => { if (!disposed && !signal.aborted) report(error); });
+    const sec = { file, el, open: false, toggle: null, body: null, tail: null, more: null, reveal: null, rows: [], drawn: 0, limit: 0, mode: "", partners: null, words: new WeakMap(), controller: childCtrl() };
+    sections.push(sec);
+    if (settings.fileHeader !== false) drawHeader(sec);
+    if (settings.fileHeader === false || wantOpen.has(file.path) || initiallyOpen(file, sections.length - 1, opened)) openSection(sec);
+    return sec;
   }
   function render() {
     run.abort();
     run = new AbortController();
     queue = Promise.resolve();
-    for (const section of sections) stopReveal(section);
+    for (const s of sections) stopReveal(s);
     sections = [];
     rendered = true;
     root.replaceChildren();
-    root.dataset.mode = effectiveMode();
+    root.dataset.mode = effMode();
     root.classList.toggle("mod-bare", settings.fileHeader === false);
     root.setAttribute("aria-label", settings.label || t("Changes"));
     if (!model.files.length) {
-      node(root, "div", "orbit-ui-diff-empty", settings.emptyText || t("No text changes."));
+      node(root, "div", "orbit-ui-diff-empty", settings.emptyText || t(model.truncated ? "The rest of this diff was cut off." : "No text changes."));
       return queue;
     }
-    const counter = { openedRows: 0 };
-    let budget = firstRows(), index = 0;
-    while (index < model.files.length && (budget > 0 || index === 0)) {
-      const section = addSection(model.files[index++], counter.openedRows);
+    const counter = { opened: 0 };
+    let budget = firstRows(), i = 0;
+    while (i < model.files.length && (budget > 0 || i === 0)) {
+      const sec = addSection(model.files[i++], counter.opened);
       budget -= 1;
-      if (!section.open) continue;
-      counter.openedRows += unifiedRowCount(section.file);
-      budget -= drawNow(section, budget);
+      if (!sec.open) continue;
+      counter.opened += unifiedCount(sec.file);
+      budget -= drawNow(sec, budget);
     }
-    if (index < model.files.length) addLater(model.files.slice(index), counter);
-    for (const section of sections) if (section.open) enqueue(section);
+    if (i < model.files.length) {
+      const rest = model.files.slice(i), signal = run.signal, frame = require("../runtime/frame");
+      queue = queue
+        .then(() => (disposed || signal.aborted ? undefined : frame.frameScheduler(win).task(() =>
+          frame.sliceWork(rest, f => { const s = addSection(f, counter.opened); if (s.open) { counter.opened += unifiedCount(f); enqueue(s); } }, sliceOpts(signal)), { signal })))
+        .catch(err => { if (!disposed && !signal.aborted) report(err); });
+    }
+    for (const s of sections) if (s.open) enqueue(s);
     return queue;
   }
   function redrawOpen() {
-    root.dataset.mode = effectiveMode();
+    root.dataset.mode = effMode();
     let budget = firstRows();
-    for (const section of sections) {
-      section.controller.abort();
-      section.body?.remove();
-      section.body = null;
-      if (!section.open) continue;
-      openSection(section);
-      budget -= drawNow(section, budget);
-      enqueue(section);
+    for (const s of sections) {
+      s.controller.abort();
+      s.body?.remove();
+      s.body = null;
+      if (!s.open) continue;
+      openSection(s);
+      budget -= drawNow(s, budget);
+      enqueue(s);
     }
     return queue;
   }
-  function measure(entries) {
-    if (disposed) return;
-    const width = entries[entries.length - 1]?.contentRect?.width;
-    if (!Number.isFinite(width)) return;
-    const next = width >= DIFF_SPLIT_MIN_PX ? "split" : "unified";
-    if (next === measuredMode && rendered) return;
-    measuredMode = next;
-    if (!rendered) render(); else redrawOpen();
-  }
   function awaitingMeasure() {
-    if (requestedMode() !== "auto" || typeof win?.ResizeObserver !== "function") {
-      observer?.disconnect();
-      observer = null;
-      measuredMode = null;
-      return false;
-    }
+    if (reqMode() !== "auto" || typeof win?.ResizeObserver !== "function") { observer?.disconnect(); observer = null; measuredMode = null; return false; }
     if (!observer) {
-      observer = new win.ResizeObserver(entries => measure(entries));
+      observer = new win.ResizeObserver(entries => {
+        if (disposed) return;
+        const w = entries.at(-1)?.contentRect?.width;
+        if (!Number.isFinite(w)) return;
+        const next = w >= DIFF_SPLIT_MIN_PX ? "split" : "unified";
+        if (next === measuredMode && rendered) return;
+        measuredMode = next;
+        if (!rendered) render(); else redrawOpen();
+      });
       observer.observe(root);
     }
     return measuredMode === null;
@@ -710,14 +559,14 @@ function diffView(parent, options = {}) {
     if (disposed) return Promise.resolve();
     const next = input && typeof input === "object" ? input : {};
     if ("patch" in next || "files" in next || "hunks" in next) {
-      data = Object.fromEntries(DATA_FIELDS.filter(name => name in next).map(name => [name, next[name]]));
+      data = Object.fromEntries(DATA_FIELDS.filter(n => n in next).map(n => [n, next[n]]));
       wantOpen = new Set();
     }
-    settings = { ...settings, ...Object.fromEntries(Object.entries(next).filter(([name]) => !DATA_FIELDS.includes(name))) };
+    settings = { ...settings, ...Object.fromEntries(Object.entries(next).filter(([n]) => !DATA_FIELDS.includes(n))) };
     model = inputFiles({ maxChars: settings.maxChars, ...data });
     if (awaitingMeasure()) {
       run.abort();
-      for (const section of sections) stopReveal(section);
+      for (const s of sections) stopReveal(s);
       sections = [];
       rendered = false;
       root.replaceChildren();
@@ -726,55 +575,28 @@ function diffView(parent, options = {}) {
     return render();
   }
   function setMode(mode) {
-    if (disposed || !MODES.has(mode) || mode === requestedMode()) return queue;
+    if (disposed || !MODES.has(mode) || mode === reqMode()) return queue;
     settings = { ...settings, mode };
-    if (awaitingMeasure()) return queue;
-    return rendered ? redrawOpen() : render();
+    return awaitingMeasure() ? queue : rendered ? redrawOpen() : render();
   }
   function openFile(path, open = true) {
-    const section = sections.find(item => item.file.path === path);
-    if (section) return toggleSection(section, Boolean(open), false);
-    if (open && model.files.some(file => file.path === path)) wantOpen.add(path);
-    else wantOpen.delete(path);
+    const sec = sections.find(s => s.file.path === path);
+    if (sec) return toggleSection(sec, Boolean(open), false);
+    if (open && model.files.some(f => f.path === path)) wantOpen.add(path); else wantOpen.delete(path);
     return queue;
   }
   function dispose() {
     if (disposed) return;
     disposed = true;
     run.abort();
-    for (const section of sections) {
-      section.controller.abort();
-      stopReveal(section);
-    }
+    for (const s of sections) { s.controller.abort(); stopReveal(s); }
     observer?.disconnect();
     observer = null;
     sections = [];
     root.remove();
   }
   set(options);
-  return {
-    el: root,
-    get files() { return model.files; },
-    get truncated() { return model.truncated; },
-    get mode() { return effectiveMode(); },
-    get ready() { return queue; },
-    set,
-    setMode,
-    open: openFile,
-    dispose,
-  };
+  return { el: root, get files() { return model.files; }, get truncated() { return model.truncated; }, get mode() { return effMode(); }, get ready() { return queue; }, set, setMode, open: openFile, dispose };
 }
 
-module.exports = {
-  diffView,
-  parsePatch,
-  PATCH_MAX_CHARS,
-  DIFF_FIRST_PAINT_ROWS,
-  DIFF_PAGE_ROWS,
-  DIFF_SPLIT_MIN_PX,
-  DIFF_LINE_MAX_CHARS,
-  DIFF_WORD_PAIR_MAX_LINES,
-  DIFF_WORD_MAX_EDITS,
-  DIFF_STAT_BLOCKS,
-  DIFF_NUMBER_COLUMNS,
-};
+module.exports = { diffView, parsePatch, PATCH_MAX_CHARS, DIFF_FIRST_PAINT_ROWS, DIFF_SPLIT_MIN_PX, DIFF_LINE_MAX_CHARS };

@@ -1,8 +1,11 @@
 "use strict";
-const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const AT = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/;
-const MAX_COORDINATE = 1e7, MAX_NODES = 10000, MAX_SKEW_MS = 24 * 60 * 60 * 1000;
-const DEVICE_FILE = /^([a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?)--([0-9a-f-]{36})\.jsonl$/;
+const MAX_COORDINATE = 1e7, MAX_NODES = 10000, MAX_SKEW_MS = 864e5;
+const DEVICE_FILE = /^([a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?)--([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i;
+const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+let _docAst = null;
+const cmpTime = (a, b) => (_docAst ||= require("../orbit-core/markdown/doc-ast")).compareIsoTime(a, b);
 
 function node(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
@@ -11,57 +14,56 @@ function node(value) {
   if (!Number.isFinite(x) || !Number.isFinite(y) || Math.abs(x) > MAX_COORDINATE || Math.abs(y) > MAX_COORDINATE) return null;
   return { id, x, y, at };
 }
-const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 function newer(next, current, { now, maxFutureMs = MAX_SKEW_MS } = {}) {
   if (!current) return true;
   const a = Date.parse(next.at), b = Date.parse(current.at);
   if (Number.isFinite(now)) {
-    const aFuture = a > now + maxFutureMs, bFuture = b > now + maxFutureMs;
-    if (aFuture !== bFuture) return !aFuture;
+    const af = a > now + maxFutureMs, bf = b > now + maxFutureMs;
+    if (af !== bf) return !af;
   }
-  return a !== b ? a > b : compare(JSON.stringify([next.x, next.y]), JSON.stringify([current.x, current.y])) > 0;
+  return a !== b ? a > b : cmp(JSON.stringify([next.x, next.y]), JSON.stringify([current.x, current.y])) > 0;
 }
 function parse(text) {
   const found = new Map();
   for (const line of String(text || "").split(/\r?\n/)) {
     if (!line.trim()) continue;
-    let value = null;
+    let value;
     try { value = JSON.parse(line); } catch { continue; }
-    const entry = node(value);
-    if (entry && newer(entry, found.get(entry.id))) found.set(entry.id, entry);
+    const e = node(value);
+    if (e && newer(e, found.get(e.id))) found.set(e.id, e);
   }
   return [...found.values()];
 }
-function serialize(nodes) {
-  return fold([nodes]).map(entry => `${JSON.stringify({ id: entry.id, x: entry.x, y: entry.y, at: entry.at })}\n`).join("");
-}
+const serialize = nodes => fold([nodes]).map(e => `${JSON.stringify({ id: e.id, x: e.x, y: e.y, at: e.at })}\n`).join("");
 function fold(lists, options = {}) {
   const found = new Map();
-  for (const list of lists || []) for (const value of Array.isArray(list) ? list : []) {
-    const entry = node(value);
-    if (entry && newer(entry, found.get(entry.id), options)) found.set(entry.id, entry);
+  for (const list of lists || []) for (const v of Array.isArray(list) ? list : []) {
+    const e = node(v);
+    if (e && newer(e, found.get(e.id), options)) found.set(e.id, e);
   }
-  return [...found.values()].sort((a, b) => compare(a.id, b.id));
+  return [...found.values()].sort((a, b) => cmp(a.id, b.id));
 }
 function advanceClockSkew(own, nodes, peers = [], { maxSkewMs = MAX_SKEW_MS } = {}) {
-  const baseline = new Map(fold([own, peers]).map(entry => [entry.id, entry]));
+  const base = new Map(fold([own, peers]).map(e => [e.id, e]));
   return (Array.isArray(nodes) ? nodes : []).map(item => {
-    const entry = node(item);
-    if (!entry) return item;
-    const ref = baseline.get(entry.id);
-    if (!ref) return entry;
-    const entryMs = Date.parse(entry.at), refMs = Date.parse(ref.at);
-    if (!Number.isFinite(entryMs) || !Number.isFinite(refMs) || refMs < entryMs || refMs - entryMs > maxSkewMs) return entry;
-    return { ...entry, at: new Date(refMs + 1).toISOString() };
+    const e = node(item);
+    if (!e) return item;
+    const ref = base.get(e.id);
+    if (!ref) return e;
+    const em = Date.parse(e.at), rm = Date.parse(ref.at);
+    if (!Number.isFinite(em) || !Number.isFinite(rm) || rm < em || rm - em > maxSkewMs) return e;
+    return { ...e, at: new Date(rm + 1).toISOString() };
   });
 }
 function merge(own, nodes, exists = () => true, { peers = [], maxSkewMs = MAX_SKEW_MS } = {}) {
-  const adjusted = advanceClockSkew(own, nodes, peers || [], { maxSkewMs });
-  let kept = fold([own, adjusted]).filter(entry => exists(entry.id));
-  if (kept.length > MAX_NODES) kept = kept.sort((a, b) => compare(b.at, a.at)).slice(0, MAX_NODES).sort((a, b) => compare(a.id, b.id));
+  let kept = fold([own, advanceClockSkew(own, nodes, peers || [], { maxSkewMs })]).filter(e => exists(e.id));
+  if (kept.length > MAX_NODES) kept = kept.sort((a, b) => cmpTime(b.at, a.at)).slice(0, MAX_NODES).sort((a, b) => cmp(a.id, b.id));
   return kept;
 }
-function fileName(login, device) { return `${login}--${device}.jsonl`; }
-function fileOwner(name) { const match = DEVICE_FILE.exec(String(name || "")); return match ? { login: match[1], device: match[2] } : null; }
+const fileName = (login, device) => `${login}--${device}.jsonl`;
+function fileOwner(name) {
+  const m = DEVICE_FILE.exec(String(name || ""));
+  return m ? { login: m[1].toLowerCase(), device: m[2].toLowerCase() } : null;
+}
 
 module.exports = { MAX_NODES, MAX_SKEW_MS, node, parse, serialize, fold, advanceClockSkew, merge, fileName, fileOwner };
