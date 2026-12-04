@@ -26,7 +26,7 @@ Your notes get comments and a history: you and your agents comment on any passag
 - **Orbit in Obsidian Personal**: Structure selection combines blocks into one comment: Shift-click, a drag or Shift with an arrow key adds blocks, Left selects the enclosing list, callout or section, and a click no longer ends the selection.
 - **Orbit in Obsidian Personal**: A ribbon button opens the Comments sidebar and focuses it, and Notify's bell now focuses its tab too.
 - **Orbit in Obsidian Personal**: The right sidebar holds Notify and the Comments sidebar by default, added once on each device, and Backlinks, Outgoing links and Outline no longer come back at every start; one you open on purpose stays.
-- **Orbit in Obsidian Personal**: A long quote in a comment card folds, and a click, Enter or Space opens it in place.
+- **Orbit in Obsidian Personal**: A quote in a comment card renders from the note's current text, so a table keeps its header, a callout its title and an image shows, and a long quote opens in place with a click, Enter, Space or **Show the whole passage**, also beyond 4,000 characters.
 
 ### Changed
 
@@ -35,7 +35,10 @@ Your notes get comments and a history: you and your agents comment on any passag
 - **Board**: In **New task**, the subtask row's **Add** is no Tab stop until a title is typed; Enter in the title adds as well.
 - **Notify**: In the **Comments** tab, **Send** under a reply waits until something is written.
 - **Board, Notify, PDF**: A row of tabs too narrow for its tabs pages to the next hidden tab with its arrows.
-- **Orbit in Obsidian Personal**: The structure frame stays put while the page scrolls, rests or resizes and stands off the text with a thin border and a calm tint, the comment button appears after every structure selection, and the bar of a commented structure sits beside the text.
+- **Orbit in Obsidian Personal**: The structure frame stays put while the page scrolls, rests, resizes or splits and stands off the text with a thin border and a calm tint, the comment button appears after every structure selection, a note embed or a third-level list item is selected as one structure, and the bar of a commented structure sits beside the text.
+- **Orbit in Obsidian Personal**: The head of the Comments sidebar is two rows: the note's title, then the state filter, the toggles **Mine**, **Agents** and **Detached** and a search that opens in place; in a narrow sidebar the toggles move into the ⋯ menu.
+- **Orbit in Obsidian Personal**: With the Comments sidebar open, a note's history and comments buttons stay where they are when the pointer comes near them, and the comments button then opens the sidebar.
+- **Orbit in Obsidian Personal**: A comment whose passage was rewritten or removed shows as detached with its original passage instead of being placed on nearby unrelated text, and a thread whose note no longer exists opens with its stored passage and says that the note is gone.
 - **Orbit Split View**: The button that folds a pane is hidden until the pointer nears the left of the pane's head or it has keyboard focus, and stays shown on a folded pane.
 - **Developers and agents**: New requests `comment.threads`, `comment.thread`, `comment.select`, `comment.post`, `comment.reply` and `comment.state`, with Orbit in Obsidian Team's parameters, answers and error codes; a write names the agent (`{"harness", "model"}`) and changes take the `expectedHeads` they read. Comment records use Orbit in Obsidian Team's one format (writers, origin and range in every record).
 - **Developers and agents**: Orbit in Obsidian Personal starts one program, `git`, and only with read commands, to read a note's history; the build refuses `child_process` in any other module or bundle. The comment interface comes from the shared `orbit-core/comments` with a Personal adapter, and the bundle carries exactly the shared modules that `docs/design.md` lists.
