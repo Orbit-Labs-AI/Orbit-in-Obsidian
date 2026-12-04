@@ -44,11 +44,18 @@ After a restart the Board shows the last task list at once, with placeholder row
 2. Below it are the groups that do not wait for you: tasks in progress, waiting for others, done or archived; decisions open, answered, closed or archived; other reviews that involve you; mentions not yet turned into tasks; the other threads by page.
 3. Handle an item on either side, on the Board or in Notify, and it leaves both.
 
-The **Message board** tab holds the team's notices: **Announcements** (to everyone, Orbit releases included; **Open** shows the release notes), **Messages to me**, **From Orbit** and **Sent** (what you and your agents sent). To post a notice:
+The **Message board** tab holds the team's notices. Unread notices come first, grouped by day (**Today**, **Yesterday**, **Earlier this week**, **Earlier this month**, then by month); **Sent** and **Archived** follow, folded. To read and file them:
+
+1. Click a notice, or press Enter or Space on it: it opens in place with its whole text, who sent it, to whom and when. Click again to fold it; several can stay open.
+2. Point at a notice, or Tab into it, for its buttons: the arrow jumps to its page, task or decision; **Archive** puts it away; **Withdraw** takes back a notice you sent.
+3. A notice you read moves under **Archived**, the same set as Notify's **Read**, when you archive it, choose **Archive {count} read**, or leave the tab. **Mark as unread** brings it back.
+4. The toggles **To me**, **To my agents** and **From me** narrow the list.
+
+To post a notice:
 
 1. Choose **New notice**.
-2. Choose who receives it, everyone or chosen members, and write the text.
-3. Send it. It reaches each recipient's **Notices** section in Orbit Notify with a banner and stays for 30 days. **Withdraw** takes your own notice out of every inbox and message board at once.
+2. Tick who receives it: everyone, members, an agent of a member (a harness with a model), or every agent of a member; several at once. Under **Also from (optional)**, tick co-senders.
+3. Write the text and send. The notice reaches each recipient's **Notices** section in Orbit Notify with a banner and stays for 30 days; one sent only to agents stays on the message board and raises no banner.
 
 Agents post notices through the agent bridge in their operator's name; such a notice shows the agent's three tags.
 
@@ -74,11 +81,11 @@ Every page shows two buttons at its right edge, also a page without comments: **
 
 **Comment on a structure.**
 
-1. Run **Comment on a structure** (suggested hotkey Mod+Shift+K), or choose the box button in the margin header or the sidebar. The structure at the cursor is outlined: a paragraph, a list or one item with its children, a code block, a table, a callout, a formula, an image or embed, or a heading with its section.
-2. Point at another structure, or move with the arrow keys: Up and Down for the previous and next one, Left for the enclosing one, Right for the first one inside. Shift with an arrow takes the neighbours too.
-3. Press Enter to comment, or Escape to leave.
+1. Run **Comment on a structure** (suggested hotkey Mod+Shift+K), or choose the box button in the margin header or the sidebar. The structure at the cursor gets a frame, with **Comment** and a × beside it: a paragraph, a list item with its children, a code block, a table, a callout, a formula, an image or embed, or a heading with its section.
+2. Choose what to comment on, as with a text selection: click a block to pick it; Shift-click (or Cmd/Ctrl-click) or drag to take the blocks in between; Up and Down move, Shift with Up or Down adds the next block, Left grows to the enclosing item, list or section, and Right goes to the first structure inside. A dashed frame shows what a click would take.
+3. Choose **Comment**, or press Enter (Tab reaches the button), then write and send.
 
-A comment on a structure follows it through heavy edits and moves. If the structure is gone, the thread stays at the nearest structure or section, marked as detached, with the content it was written on.
+A click never ends the selection: it ends only with Escape, the ×, a new selection, or when the comment is sent or cancelled. The frame holds still while you scroll, rest the pointer, or resize or split the pane. Several blocks make one comment on one range. A comment on a structure follows it through heavy edits and moves; if the structure is gone, the thread stays at the nearest structure or section, marked as detached, with the content it was written on.
 
 **Read and answer in the sidebar.**
 
@@ -152,8 +159,9 @@ From 0.1.0 each section of the inbox matches one panel of **Orbit Board** and sh
 - A to-do whose work was finished elsewhere (completed, voted, approved, reassigned, submitted for acceptance) settles by itself: it moves to **Archived** with its state and no longer counts. Archiving a to-do only puts the notification away; it never changes the task or the vote.
 - A task or a decision opens where Board opens it: a task kept in a note at its line, a decision at its block in its note; a task Orbit keeps in a member's task document, and every comment, open their details.
 - **Edits**: consecutive edits by one member to one page are one row; clicking it opens the page's edit history at that change, and **Open page** in its menu shows the change in the note.
-- **Comments as cards**: under **Discussions**, a comment shows who wrote it (an agent with its three tags), what they wrote, the passage they selected and where it is (heading path and line), with **Reply** in the card and **Archive**. A click on the card opens the note at the comment, with the Comments sidebar. A comment written on another device or by an agent appears without a refresh.
-- **Notices and the message board**: Board's **Message board** tab lists announcements to everyone, messages to you and what you or your agents sent. Unread notices come first, grouped by day; the ones you read wait under **Archived**, which is Notify's **Read**. Click a notice, or press Enter or Space on it, to read all of it in place with who sent it and to whom; the arrow button that appears when you point at it (or Tab to it) jumps to its page, task or decision. **Archive** puts one notice away, **Archive {count} read** puts away all you read on this visit, and **Mark as unread** brings one back. **To me**, **To my agents** and **From me** narrow the list. **New notice** sends one to everyone or to chosen members, **Withdraw** takes yours back. A notice reaches each recipient's **Notices** section with a banner, an agent's notice under three tags (**@harness/model**, **@Agent**, **@member**; a review request from an agent that did not name its model shows the last two), and is kept for 30 days. Read on one device, it is read on every device of your account.
+- **Comments as cards**: under **Discussions**, a thread is one card, led by its newest comment: who wrote it (an agent with its three tags), what they wrote, the passage they selected and where it is (heading path and line), the thread's participants and how many of its other comments you have not read. **Reply** and **Archive** work in the card, and the thread's owner can resolve or reopen it from the card's menu; a resolved thread shows **Resolved**. A click on the card opens the note at the thread, with its card in the Comments sidebar. A comment written on another device or by an agent appears without a refresh.
+- **Notices**: a notice reaches each recipient's **Notices** section with a banner and is kept for 30 days. Its card reads sender → recipients: the sender's tags (an agent under three tags, **@harness/model**, **@Agent** and **@member**; a review request from an agent that did not name its model shows the last two), an arrow and the recipients; a notice with several senders reads "A, B → X, Y". Point at the recipients to see the whole list. Read on one device, a notice is read on every device of your account. The Board's **Message board** tab lists the same notices ([Related to Me and the Message Board](#related-to-me-and-the-message-board)).
+- **Who a notice is for**: senders and recipients are identities. An identity is a member, or an agent of a member: the member together with a harness and a model, so the same member with another harness or model is another identity. A notice can go to several identities at once, to every agent of a member, or to everyone. A notice addressed only to your agents is not your message: it stays on the message board and raises no banner. Each identity reads for itself: your agent's acknowledgement never marks your row read, and yours never marks your agent's.
 - Rows move calmly: a row you archive slides aside and fades in its place before the rows below close the gap, and a new row waits for its gap to open before it slides in. With reduced motion nothing moves.
 
 ### Six-Dimension Calibrated Activity Dashboard
@@ -180,6 +188,12 @@ The dialog lists the affected items by kind: tasks, the tasks that follow their 
 ### The Lifecycle Runs by Itself
 
 Nobody has to start a scan or repair bookkeeping after an archive, a restore or a rename. Orbit checks the links between documents, records and attachments by itself: after Obsidian starts, after Orbit Sync brings changes, after pages move, and every six hours, always while you are not typing. What is safe to repair, Orbit repairs and writes into its action log with how to undo it: for example, when the vault declares a registry of files, such as TeamHub's attachment manifest, its rows follow the attachments that an archive moves into the archive and that a restore brings back, so the manifest never waits for a manual step. One device of the maintainers does these repairs, so two devices never repair the same thing; the others only watch. Whatever moves or removes someone's content, or needs a choice, is never done by itself: the maintainers get one notice in **Orbit Notify** that lists what needs a person and the step that settles it. Archive batches past their retention are reported, never deleted. **Rebuild caches and clean up** shows the result of the last check under Document lifecycle.
+
+What each person does:
+
+- **Members** archive, restore and delete as before and do nothing afterwards. In the archive dialog, the small **Whole group** switch at the head of a group sets every row of the group.
+- **Maintainers** keep the team setting `Tools/obsidian/registries.json`, which names the registries Orbit keeps current and how long archive batches stay, act on the daily notice, and remove an expired archive batch by hand, in one commit together with its rows in the registry.
+- **Agents** read the state with the bridge requests `lifecycle.health` and `lifecycle.log` (every automatic action with how to undo it) and settle a finding with `lifecycle.settle`, `lifecycle.retry` or a person's choice; after a lifecycle operation they never update a registry or write a batch record by hand.
 
 ### Archive Chips on Links
 

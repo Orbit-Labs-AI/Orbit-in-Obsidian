@@ -36,7 +36,7 @@ For every Markdown note, **Orbit Identity** tracks both the original creator and
 
 From development build 0.1.0-dev.17, a page shows seven properties only: `added`, `updated`, `Author` (everyone who created or edited it; `agent` marks a page an agent wrote for people), `Owner` (the one person in charge, handed on by the owner or a maintainer), `Agent` (the harness and model, such as `Pi · Opus 5.5`), `Reviewer` (people) and `Types` (`State`, `Changelog`, `Log`, `Research`, `Summary`). Review progress shows as the color of the callout at the top of the page (red waiting, orange changes requested, blue revised, green approved); the plugins keep the rest of their state to themselves. Existing pages switch to this form when a maintainer runs the one-time migration.
 
-The people properties (`Author`, `Owner`, `Reviewer`) show members by name. Choose people with the mouse, or press Enter or Tab on the property's name to reach its people control by keyboard; after a choice the focus returns there, and the field changes in place without flashing, also while a sync brings someone else's change.
+The people properties (`Author`, `Owner`, `Reviewer`) show members by name. Choose people with the mouse, or press Enter or Tab on the property's name to reach its people control by keyboard; after a choice the focus returns there, and the field changes in place without flashing, also while a sync brings someone else's change. To remove a person, point at their avatar and choose the small × on its edge, or Tab to it and press Enter; it shows on hover, on keyboard focus and always on touch screens, and nothing moves when it appears. The dashed + opens the member picker (0.1.0-dev.19).
 
 ### First Start: the Getting Started Guide and the Tour
 
