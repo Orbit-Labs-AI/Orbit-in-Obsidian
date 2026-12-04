@@ -13,6 +13,7 @@ const { frameBatched } = require("../../../../orbit-core/runtime/schedule");
 const { startupScheduler } = require("../../../../orbit-core/runtime/startup");
 const { releaseKitStyles } = require("../../../../orbit-core/ui/kit-styles");
 const { getCapability } = require("../../../../orbit-core/runtime/capabilities");
+const { useSidebarTabs, revealSideView } = require("../../../../orbit-core/runtime/sidebar-tabs");
 const { VIEW, DEVICE, SHARE_MIN, SHARE_MAX, PANE_ID, HASH, SETTINGS_URL, OPEN_IN, node, basename, platform, record, dueText, priorityChip, bannerNeeds, bannerSteps, notifierText } = require("./common");
 const { NotifyView } = require("./view");
 const { Lists } = require("./todos");
@@ -154,8 +155,9 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     void this.ensureStore();
     this.registerView(VIEW, leaf => new NotifyView(leaf, this));
     this.registerView(ACTIVITY, leaf => new ActivityView(leaf, this));
+    useSidebarTabs(this, { defaultTab: VIEW });
     this.settingsTab = new NotifySettings(this.app, this); this.addSettingTab(this.settingsTab);
-    this.addRibbonIcon("bell", t("Orbit notifications"), () => { void this.run(() => this.openInbox()); });
+    this.addRibbonIcon("bell", t("Orbit notifications"), () => { void this.run(async () => revealSideView(this.app, await this.openInbox())); });
     this.registerCommands();
     for (const name of ["orbit-workspace:changed", "orbit-personal:changed", "orbit-personal:loaded", "orbit-reviews:changed", "orbit-personal:comments"]) this.registerEvent(this.app.workspace.on(name, () => { this.epoch++; this.schedule(); }));
     this.registerEvent(this.app.workspace.on("orbit-language:changed", () => {

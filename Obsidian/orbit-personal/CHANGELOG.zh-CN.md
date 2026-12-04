@@ -23,6 +23,10 @@ Orbit in Obsidian 个人效率版的所有重要变更都记录在这里。版�
 - **Orbit in Obsidian 个人效率版**：笔记的历史页面：Git 提交（重命名前后都算）和尚未提交的改动、Obsidian Sync 的版本、文件恢复的快照，排在一条时间线上，每个版本标出来源并可按来源筛选。没有任何版本的笔记会说明怎样才能有历史。可以从笔记菜单、文件列表菜单或命令列表打开。
 - **Orbit in Obsidian 个人效率版**：Orbit in Obsidian 个人效率版第一次在库里启动时打开新手指南：已安装的插件和你的第一步。升级时不会打扰你；**打开新手指南** 命令和设置中的 **新手指南** 可以再次打开它。
 - **Notify**：新增 **评论** 分页，列出 Agent 在你笔记上写的评论和回复，未读的在前，并显示所选内容及位置；**回复** 以你的身份回答，**解决** 解决评论，点击一行会打开笔记并选中那段内容。
+- **Orbit in Obsidian 个人效率版**：结构选择可以把多个块组合成一条评论：Shift 点击、拖选或 Shift 加方向键添加块，左方向键选中外层的列表、标注块或章节，点击不再结束选择。
+- **Orbit in Obsidian 个人效率版**：左侧功能区新增一个按钮，打开并聚焦评论侧栏；Notify 的铃铛按钮现在也会聚焦它的页面。
+- **Orbit in Obsidian 个人效率版**：右侧栏默认包含 Notify 和评论侧栏，每台设备只添加一次；反向链接、出链和大纲不再在每次启动时回来，你主动打开的会保留。
+- **Orbit in Obsidian 个人效率版**：评论卡片中较长的引用会折叠，点击或按 Enter、空格即可在原处展开。
 
 ### 变更
 
@@ -31,10 +35,13 @@ Orbit in Obsidian 个人效率版的所有重要变更都记录在这里。版�
 - **Board**：在 **新建任务** 中，子任务行的 **添加** 在输入标题之前不再是 Tab 停留点；在标题中按 Enter 同样可以添加。
 - **Notify**：在 **评论** 分页中，回复下方的 **发送** 要等写了内容后才可用。
 - **Board、Notify、PDF**：放不下全部标签的标签行，点箭头会翻到下一个隐藏的标签。
+- **Orbit in Obsidian 个人效率版**：结构框在页面滚动、静止和调整大小时保持不动，与文字保持距离，边框细、底色柔和；每次选中结构后都会出现评论按钮，已评论结构的竖条位于文字旁边。
+- **Orbit Split View**：收起栏的按钮默认隐藏，指针靠近栏头左侧或键盘聚焦时才出现，已收起的栏始终显示它。
 - **面向开发者与 Agent**：新增请求 `comment.threads`、`comment.thread`、`comment.select`、`comment.post`、`comment.reply` 和 `comment.state`，参数、返回和错误代码与 Orbit in Obsidian 团队协作版相同；写入时要写明 Agent（`{"harness", "model"}`），改动要带上读到的 `expectedHeads`。评论记录使用 Orbit in Obsidian 团队协作版的统一格式（每条记录都有写作者、出处和范围）。
 - **面向开发者与 Agent**：Orbit in Obsidian 个人效率版只为读取笔记的历史启动一个程序：`git`，且只用读取命令；构建时会拒绝其他任何模块或插件包提到 `child_process`。评论界面来自共享的 `orbit-core/comments`，并配有个人版适配器；插件包恰好包含 `docs/design.md` 列出的共享模块。
 - **面向开发者与 Agent**：`comment.threads` 的 `path` 写的是笔记以前的路径（重命名或归档移动之前）时，也能找到它的评论，返回的是笔记当前的路径。
 - **面向开发者与 Agent**：共享核心从 Orbit in Obsidian 团队协作版合并后的代码树同步。离线测试从 64 个增加到 105 个，`e2e/` 中的隐藏端到端场景覆盖历史页面、评论、新手指南、评论栏、评论线程和从 0.0.8 升级。
+- **面向开发者与 Agent**：事件 `orbit-comments:open-thread`（参数 `{ topicId, path }`）会打开笔记中的讨论，并在评论侧栏中显示它的卡片；共享核心取自 Orbit in Obsidian 团队协作版 0.1.0-dev.19 的代码树，`orbit-core/collab/identities.js` 加入 `docs/design.md` 列出的共享模块。
 
 ### 说明
 
