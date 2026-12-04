@@ -1,7 +1,7 @@
 "use strict";
 const obsidian = require("obsidian");
 const { liveMarkdown } = require("../markdown/safe-markdown");
-const { ensureKitStyles } = require("./kit-styles");
+const ensureKitStyles = (doc, layer) => require("./kit-styles-runtime").ensureKitStyles(doc, layer);
 const { listenBook, docOf } = require("./ui-kit");
 
 const PREVIEW_DELAY = 150;

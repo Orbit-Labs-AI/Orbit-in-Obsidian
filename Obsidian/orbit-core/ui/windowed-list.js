@@ -1,5 +1,13 @@
 "use strict";
-const { ensureKitStyles } = require("./kit-styles");
+let listStyles = false;
+function ensureKitStyles(target, layer) {
+  const rt = require("./kit-styles-runtime");
+  if (!listStyles) {
+    listStyles = true;
+    rt.registerKitLayer("lists", [() => require("../styles/windowed-list.css")]);
+  }
+  return rt.ensureKitStyles(target, layer);
+}
 
 const PAGE = 30;
 const MARGIN = 600;

@@ -4,9 +4,17 @@ const kit = require("../ui/ui-kit");
 const w = require("../ui/ui-widgets");
 const { cachedDtf } = require("../ui/dates");
 const { t, language } = require("../runtime/i18n");
-const { ensureKitStyles } = require("../ui/kit-styles");
 const { addDays } = require("./stats");
 const { catalog } = require("./stats-widgets");
+let statsStyles = false;
+function ensureKitStyles(target, layer) {
+  const rt = require("../ui/kit-styles-runtime");
+  if (!statsStyles) {
+    statsStyles = true;
+    rt.registerKitLayer("stats", [() => require("../styles/stats.css")]);
+  }
+  return rt.ensureKitStyles(target, layer);
+}
 
 const RANGES = Object.freeze([7, 30, 90, 365]), STATS_FIRST_PAINT_TILES = 8;
 const HISTORY_DAYS = 365, POINT_MS = 1200, LOAD_DEADLINE_MS = 15000;

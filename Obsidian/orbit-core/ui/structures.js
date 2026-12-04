@@ -25,11 +25,17 @@ const primaryPress = e => e.pointerType !== "mouse" || e.button === 0;
 const msgOf = err => String(err?.message || (typeof err === "string" ? err : "") || "") || t("Something went wrong.");
 const nextId = (doc, k) => { const r = doc[REG_KEY] || (doc[REG_KEY] = { serial: 0 }); return `orbit-ui-${k}-${++r.serial}`; };
 
+let stylesReady = false;
 function reqLayers(parent, layers = ["structures"]) {
   const doc = docOf(parent);
   registerCatalogs?.([STRUCTURES_CATALOG]);
-  const { ensureKitStyles } = require("./kit-styles");
-  for (const l of layers) ensureKitStyles(doc, l);
+  const rt = require("./kit-styles-runtime");
+  if (!stylesReady) {
+    stylesReady = true;
+    rt.registerKitLayer("structures", [() => require("../styles/structures.css")]);
+    rt.registerKitLayer("lists", [() => require("../styles/windowed-list.css")]);
+  }
+  for (const l of layers) rt.ensureKitStyles(doc, l);
   return doc;
 }
 function mk(doc, tag, className = "", text) {

@@ -15,7 +15,11 @@ const ENTRY_STATES = new Set(["", "pending", "failed"]);
 
 function prepare(doc) {
   registerCatalogs([() => require("../locales/shared/timeline")]);
-  require("./kit-styles").ensureKitStyles(doc, "timeline");
+  const rt = require("./kit-styles-runtime");
+  if (!rt.KIT_LAYER_SOURCES.timeline.length) {
+    rt.registerKitLayer("timeline", [() => require("../styles/timeline.css")]);
+  }
+  rt.ensureKitStyles(doc, "timeline");
 }
 
 const hasKey = s => Boolean(s) && s.key !== undefined && s.key !== null && s.key !== "";

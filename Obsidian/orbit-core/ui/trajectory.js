@@ -2,7 +2,15 @@
 const { t } = require("../runtime/i18n");
 const { getCapability } = require("../runtime/capabilities");
 const { el, button } = require("./ui-kit");
-const { ensureKitStyles } = require("./kit-styles");
+let reviewStyles = false;
+function ensureKitStyles(target, layer) {
+  const rt = require("./kit-styles-runtime");
+  if (!reviewStyles) {
+    reviewStyles = true;
+    rt.registerKitLayer("review", [() => require("../styles/trajectory.css")]);
+  }
+  return rt.ensureKitStyles(target, layer);
+}
 
 const REVIEW_STATES = Object.freeze({
   pending: Object.freeze({ label: "Pending review", tone: "accent", lane: "Pending review" }),

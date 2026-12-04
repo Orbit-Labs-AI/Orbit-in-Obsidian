@@ -4,8 +4,16 @@ const { el, docOf, winOf, clampNum, SVG_NS } = require("./ui-kit");
 const { parseDay: parseIsoDay, dayKey, addDays, mondayIndex, cachedDtf } = require("./dates");
 const { chartTip, tipRow, tipTitle, formatNumber, legend } = require("./ui-widgets");
 const { uiState } = require("./state");
-const { ensureKitStyles } = require("./kit-styles");
 const { levelsOf, levelOf } = require("../stats/levels");
+let chartStyles = false;
+function ensureKitStyles(target, layer) {
+  const rt = require("./kit-styles-runtime");
+  if (!chartStyles) {
+    chartStyles = true;
+    rt.registerKitLayer("charts", [() => require("../styles/charts.css")]);
+  }
+  return rt.ensureKitStyles(target, layer);
+}
 
 const CHART_RESIZE_REDRAW_MS = 100, BURST_DRAWS = 2, LEGEND_PX = 26, FALLBACK_FONT = "sans-serif";
 const ACCENT = "var(--orbit-ui-data-accent)";

@@ -26,7 +26,7 @@ const isEl = n => n?.nodeType === 1;
 const hasValue = v => v != null;
 const positiveMs = (v, fb) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : fb; };
 const clampInt = (v, lo, hi, fb) => { const n = Math.floor(Number(v)); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : fb; };
-const ensureStyles = doc => require("./kit-styles").ensureKitStyles(doc, "loading");
+const ensureStyles = doc => require("./kit-styles-runtime").ensureKitStyles(doc, "loading");
 const restoreAttr = (el, k, v) => (v == null ? el.removeAttribute(k) : el.setAttribute(k, v));
 const msgOf = err => (typeof err?.message === "string" ? err.message.trim() : "");
 const loadErrText = err => (err?.code === LOAD_TIMEOUT_CODE ? t("Loading took too long.") : msgOf(err) ? t(msgOf(err)) : t("Could not load."));

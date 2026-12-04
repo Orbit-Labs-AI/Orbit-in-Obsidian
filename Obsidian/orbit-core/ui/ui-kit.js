@@ -2,7 +2,7 @@
 const { setIcon } = require("obsidian");
 const { t, language } = require("../runtime/i18n");
 const { uiState } = require("./state");
-const { ensureKitStyles } = require("./kit-styles");
+const ensureKitStyles = (doc, layer) => require("./kit-styles-runtime").ensureKitStyles(doc, layer);
 
 const TOOLBAR_SLACK_PX = 8, TOOLBAR_SEARCH_WIDTH_PX = 200, CONTROL_SIZE_PX = 28, SEGMENTED_STEP_PX = 20;
 const STATUS_TONES = Object.freeze({ backlog: "gray", todo: "gray", "in-progress": "yellow", "in-review": "green", done: "accent", canceled: "gray", archived: "gray" });

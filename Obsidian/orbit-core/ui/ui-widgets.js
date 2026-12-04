@@ -4,7 +4,15 @@ const { t, language } = require("../runtime/i18n");
 const kit = require("./ui-kit");
 const { el, iconButton, popover, rows: kitRows, row: kitRow, cell: kitCell, spinner, docOf, winOf, clampNum, svgEl, listenBook } = kit;
 const { uiState } = require("./state");
-const { ensureKitStyles } = require("./kit-styles");
+let chartStyles = false;
+function ensureKitStyles(target, layer) {
+  const rt = require("./kit-styles-runtime");
+  if (!chartStyles) {
+    chartStyles = true;
+    rt.registerKitLayer("charts", [() => require("../styles/charts.css")]);
+  }
+  return rt.ensureKitStyles(target, layer);
+}
 
 const TIP_OFFSET_PX = 14, TIP_MARGIN_PX = 8, SEG_ROOM_PX = 12, LIGHT_LUMA = 0.42;
 const COLOR_CACHE_MAX = 512, WIDGET_GLIDE_MS = 100, PAGE_ROWS = 30;

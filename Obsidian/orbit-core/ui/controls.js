@@ -18,7 +18,7 @@ const ARROWS = { Escape: "Esc", Space: "Space", ArrowUp: "↑", ArrowDown: "↓"
 const MAC_KEYS = { ...ARROWS, Mod: "⌘", Meta: "⌘", Cmd: "⌘", Ctrl: "⌃", Shift: "⇧", Alt: "⌥", Enter: "↵", Backspace: "⌫", Delete: "⌦", Tab: "⇥" };
 const OTHER_KEYS = { ...ARROWS, Mod: "Ctrl", Meta: "Win", Cmd: "Ctrl", Ctrl: "Ctrl", Shift: "Shift", Alt: "Alt", Enter: "Enter", Backspace: "Backspace", Delete: "Del", Tab: "Tab" };
 
-const ensureStyles = doc => require("./kit-styles").ensureKitStyles(doc, "controls");
+const ensureStyles = doc => require("./kit-styles-runtime").ensureKitStyles(doc, "controls");
 const drawIcon = (holder, icon) => (typeof icon === "string" && icon ? kit.fillIcon(holder, icon) : icon?.nodeType === 1 ? (holder.appendChild(icon), true) : false);
 const iconSlot = (parent, icon, cls) => { const s = kit.el(parent, "span", cls); s.setAttribute("aria-hidden", "true"); drawIcon(s, icon); return s; };
 const copyIcon = icon => (icon?.nodeType === 1 ? icon.cloneNode(true) : icon);

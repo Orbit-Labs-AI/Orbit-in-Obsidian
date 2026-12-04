@@ -2,7 +2,7 @@
 
 const { Scope } = require("obsidian");
 const { frameScheduler } = require("../runtime/frame");
-const { ensureKitStyles } = require("./kit-styles");
+const ensureKitStyles = (doc, layer) => require("./kit-styles-runtime").ensureKitStyles(doc, layer);
 
 const OVERLAY_OFFSET_PX = 8;
 const OVERLAY_VIEWPORT_MARGIN_PX = 8;

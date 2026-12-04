@@ -3,8 +3,16 @@ const { Platform } = require("obsidian");
 const { t, language } = require("../runtime/i18n");
 const kit = require("./ui-kit");
 const { uiState } = require("./state");
-const { ensureKitStyles } = require("./kit-styles");
 const { DAY_MS, dayKey: iso, today, exactDate, parseDay: fromIso, addDays, monthStart, daysInMonth: daysIn, addMonths, mondayIndex: weekday, cachedDtf, cachedRtf } = require("./dates");
+let dateStyles = false;
+function ensureKitStyles(target, layer) {
+  const rt = require("./kit-styles-runtime");
+  if (!dateStyles) {
+    dateStyles = true;
+    rt.registerKitLayer("dates", [() => require("../styles/date-picker.css")]);
+  }
+  return rt.ensureKitStyles(target, layer);
+}
 
 const MIN = "2000-01-01", MAX = "2100-12-31", LAST_MONTH = "2100-12-01";
 const inRange = v => v >= MIN && v <= MAX;

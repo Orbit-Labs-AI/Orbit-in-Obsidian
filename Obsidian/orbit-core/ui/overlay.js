@@ -2,7 +2,7 @@
 
 const { t, registerCatalogs } = require("../runtime/i18n");
 const { nextFrame } = require("../runtime/frame");
-const { ensureKitStyles } = require("./kit-styles");
+const ensureKitStyles = (doc, layer) => require("./kit-styles-runtime").ensureKitStyles(doc, layer);
 const {
   OVERLAY_OFFSET_PX, OVERLAY_VIEWPORT_MARGIN_PX, OVERLAY_KINDS, TOASTS_KEY, bundleOwner,
   floating, closeOverlays, overlayPosition, documentOf, contains, trackDocument,

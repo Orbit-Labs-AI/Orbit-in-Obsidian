@@ -1611,7 +1611,7 @@ class OrbitIdentityPlugin extends Plugin {
     this.badgeEl?.remove();
     this.app.workspace.trigger("orbit-identity:changed");
     this.unloadStep("overlays", () => require("../../orbit-core/ui/floating").closeOverlays(this));
-    this.unloadStep("kit-styles", () => require("../../orbit-core/ui/kit-styles").releaseKitStyles(this));
+    this.unloadStep("kit-styles", () => require("../../orbit-core/ui/kit-styles-runtime").releaseKitStyles(this));
   }
   unloadStep(label, work) {
     try { work(); }

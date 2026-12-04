@@ -281,7 +281,11 @@ function inputFiles(input) {
 function diffView(parent, options = {}) {
   const doc = parent.ownerDocument, win = doc.defaultView;
   registerCatalogs([() => require("../locales/shared/diff-view")]);
-  require("./kit-styles").ensureKitStyles(doc, "diff");
+  const rt = require("./kit-styles-runtime");
+  if (!rt.KIT_LAYER_SOURCES.diff.length) {
+    rt.registerKitLayer("diff", [() => require("../styles/changes.css"), () => require("../styles/diff-view.css")]);
+  }
+  rt.ensureKitStyles(doc, "diff");
   const root = node(parent, "div", "orbit-ui-diff");
   root.setAttribute("role", "region");
   let settings = {}, data = {}, model = { files: [], truncated: false }, sections = [], wantOpen = new Set();

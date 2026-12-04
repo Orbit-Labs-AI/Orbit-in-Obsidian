@@ -5,8 +5,16 @@ const { getCapability } = require("../runtime/capabilities");
 const { frameBatched } = require("../runtime/schedule");
 const kit = require("./ui-kit");
 const { uiState } = require("./state");
-const { ensureKitStyles } = require("./kit-styles");
 const { archivedPath, within, safeNotePath } = require("../storage/vault-paths");
+let pickerStyles = false;
+function ensureKitStyles(target, layer) {
+  const rt = require("./kit-styles-runtime");
+  if (!pickerStyles) {
+    pickerStyles = true;
+    rt.registerKitLayer("pickers", [() => require("../styles/pickers.css")]);
+  }
+  return rt.ensureKitStyles(target, layer);
+}
 
 const PICKER_CATALOGS = [() => require("../locales/shared/ui-dialogs"), () => require("../locales/shared/common")];
 registerCatalogs?.(PICKER_CATALOGS);

@@ -19,7 +19,13 @@ const L = {
   folders: () => mod("folders", () => require("./member-folders")),
   perm: () => mod("perm", () => require("./permissions")),
   liveEd: () => mod("liveEd", () => require("../orbit-core/ui/live-editor")),
-  kitCss: () => mod("kitCss", () => require("../orbit-core/ui/kit-styles")),
+  kitCss: () => mod("kitCss", () => {
+    const rt = require("../orbit-core/ui/kit-styles-runtime");
+    if (!rt.KIT_LAYER_SOURCES.people.length) {
+      rt.registerKitLayer("people", [() => require("../orbit-core/styles/collab-people.css")]);
+    }
+    return rt;
+  }),
   uiKit: () => mod("uiKit", () => require("../orbit-core/ui/ui-kit")),
   git: () => mod("git", () => require("../orbit-core/node/git-history")),
   startup: () => mod("startup", () => require("../orbit-core/runtime/startup")),
