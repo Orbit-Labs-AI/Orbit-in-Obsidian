@@ -1,17 +1,10 @@
 "use strict";
 const { validLogin } = require("../../orbit-core/runtime/login");
 
-const PROVIDER_ID = /^[a-z0-9][a-z0-9._:-]{0,63}$/;
-const PROVIDED_CATEGORY = /^[a-z][a-z0-9-]{0,63}$/;
-const PROVIDED_SECTIONS = Object.freeze(["todo", "activity"]);
-const PROVIDED_ROWS_MAX = 200;
-const PROVIDED_KEY_MAX = 256;
-const PROVIDED_TITLE_MAX = 300;
-const PROVIDED_REASON_MAX = 200;
-const PROVIDED_KIND = "provided";
-
-const isObject = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
-const cleanText = (value, max) => (typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").trim().slice(0, max) : "");
+const PROVIDER_ID = /^[a-z0-9][a-z0-9._:-]{0,63}$/, PROVIDED_CATEGORY = /^[a-z][a-z0-9-]{0,63}$/, PROVIDED_SECTIONS = Object.freeze(["todo", "activity"]);
+const PROVIDED_ROWS_MAX = 200, PROVIDED_KEY_MAX = 256, PROVIDED_TITLE_MAX = 300, PROVIDED_REASON_MAX = 200, PROVIDED_KIND = "provided";
+const isObject = v => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+const cleanText = (v, max) => (typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").trim().slice(0, max) : "");
 
 function providedItem(item) {
   if (!isObject(item) || typeof item.id !== "string" || !item.id || item.id.length > PROVIDED_KEY_MAX) return null;
@@ -19,22 +12,15 @@ function providedItem(item) {
   const title = cleanText(item.title, PROVIDED_TITLE_MAX);
   if (!title) return null;
   return {
-    key: item.id,
-    section: item.section,
-    category: item.category,
-    title,
-    reason: cleanText(item.reason, PROVIDED_REASON_MAX),
-    sender: validLogin(item.sender || "") ? item.sender : "",
-    at: Number.isSafeInteger(item.at) && item.at > 0 ? item.at : 0,
+    key: item.id, section: item.section, category: item.category, title, reason: cleanText(item.reason, PROVIDED_REASON_MAX),
+    sender: validLogin(item.sender || "") ? item.sender : "", at: Number.isSafeInteger(item.at) && item.at > 0 ? item.at : 0,
     open: typeof item.open === "function" ? item.open : null,
   };
 }
 
 class ProvidedRows {
   constructor({ rowIdOf, onChange = () => {}, report = () => {} }) {
-    Object.assign(this, { rowIdOf, onChange, report });
-    this.providers = new Map();
-    this.opened = new Map();
+    Object.assign(this, { rowIdOf, onChange, report, providers: new Map(), opened: new Map() });
   }
 
   provide(id, provider) {
@@ -44,20 +30,14 @@ class ProvidedRows {
     const entry = { provider, off: null };
     this.providers.set(id, entry);
     if (typeof provider.onChange === "function") {
-      try {
-        const off = provider.onChange(() => { if (this.providers.get(id) === entry) this.onChange(id); });
-        entry.off = typeof off === "function" ? off : null;
-      } catch (error) { this.report("subscribe", id, error); }
+      try { const off = provider.onChange(() => { if (this.providers.get(id) === entry) this.onChange(id); }); entry.off = typeof off === "function" ? off : null; }
+      catch (error) { this.report("subscribe", id, error); }
     }
     this.onChange(id);
     return () => { if (this.providers.get(id) === entry) this.withdraw(id); };
   }
 
-  withdraw(id) {
-    if (!this.drop(id)) return false;
-    this.onChange(id);
-    return true;
-  }
+  withdraw(id) { if (!this.drop(id)) return false; this.onChange(id); return true; }
 
   drop(id) {
     const entry = this.providers.get(id);
@@ -80,8 +60,10 @@ class ProvidedRows {
         if (!item || keys.has(item.key)) continue;
         keys.add(item.key);
         const id = this.rowIdOf(actor, providerId, item.key);
-        const row = { id, kind: PROVIDED_KIND, provider: providerId, targetId: item.key, category: item.category, title: item.title, reason: item.reason || item.category, sourcePath: "", due: "",
-          ...(item.sender ? { sender: item.sender } : {}), ...(item.at ? { at: item.at } : {}) };
+        const row = {
+          id, kind: PROVIDED_KIND, provider: providerId, targetId: item.key, category: item.category, title: item.title, reason: item.reason || item.category, sourcePath: "", due: "",
+          ...(item.sender ? { sender: item.sender } : {}), ...(item.at ? { at: item.at } : {}),
+        };
         opened.set(id, item.open);
         (item.section === "todo" ? todo : activity).push(row);
       }
@@ -96,20 +78,7 @@ class ProvidedRows {
     return open({ event });
   }
 
-  dispose() {
-    for (const id of [...this.providers.keys()]) this.drop(id);
-    this.opened = new Map();
-  }
+  dispose() { for (const id of [...this.providers.keys()]) this.drop(id); this.opened = new Map(); }
 }
 
-module.exports = {
-  ProvidedRows,
-  providedItem,
-  PROVIDER_ID,
-  PROVIDED_KIND,
-  PROVIDED_SECTIONS,
-  PROVIDED_ROWS_MAX,
-  PROVIDED_KEY_MAX,
-  PROVIDED_TITLE_MAX,
-  PROVIDED_REASON_MAX,
-};
+module.exports = { ProvidedRows, PROVIDED_KIND };

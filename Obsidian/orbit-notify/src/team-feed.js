@@ -12,49 +12,30 @@ const TYPES = [
   ["release", "other", "package", "Releases"],
 ];
 const TYPE_IDS = TYPES.map(([id]) => id), HIDDEN_TYPES = Object.freeze(["moved"]);
-const BULK_MIN = 5, BULK_MS = 10 * 60000;
+const BULK_MIN = 5, BULK_MS = 10 * 60000, PAGE_TYPES = new Set(["created", "edited", "moved", "deleted"]);
 const GENERIC = /^(?:answers?|readme|index|untitled|notes?|未命名|无标题)(?:[\s_-]*\d+)?$/iu;
-const PAGE_TYPES = new Set(["created", "edited", "moved", "deleted"]);
 const RECORDS = "\u0001records", RELEASES = "\u0001releases";
 
-const basename = path => String(path || "").split("/").at(-1).replace(/\.md$/i, "");
-const parentOf = path => { const value = String(path || ""), at = value.lastIndexOf("/"); return at < 0 ? "" : value.slice(0, at); };
-const areaOf = path => { const value = String(path || ""), at = value.indexOf("/"); return at < 0 ? "" : value.slice(0, at); };
+const basename = p => String(p || "").split("/").at(-1).replace(/\.md$/i, "");
+const parentOf = p => { const s = String(p || ""), at = s.lastIndexOf("/"); return at < 0 ? "" : s.slice(0, at); };
+const areaOf = p => { const s = String(p || ""), at = s.indexOf("/"); return at < 0 ? "" : s.slice(0, at); };
 const isGeneric = name => GENERIC.test(String(name || "").trim());
-function isWideCode(cp) {
-  if (cp < 0x1100) return false;
-  return (cp <= 0x115f)
-    || (cp >= 0x2e80 && cp <= 0xa4cf)
-    || (cp >= 0xac00 && cp <= 0xd7a3)
-    || (cp >= 0xf900 && cp <= 0xfaff)
-    || (cp >= 0xfe30 && cp <= 0xfe6f)
-    || (cp >= 0xff00 && cp <= 0xff60)
-    || (cp >= 0xffe0 && cp <= 0xffe6);
-}
-function units(text) {
-  const value = String(text || "");
-  let sum = 0;
-  for (let i = 0; i < value.length;) {
-    const cp = value.codePointAt(i);
-    sum += isWideCode(cp) ? 2 : 1;
-    i += cp > 0xffff ? 2 : 1;
-  }
-  return sum;
-}
+const isWide = cp => cp >= 0x1100 && (cp <= 0x115f || (cp >= 0x2e80 && cp <= 0xa4cf) || (cp >= 0xac00 && cp <= 0xd7a3) || (cp >= 0xf900 && cp <= 0xfaff) || (cp >= 0xfe30 && cp <= 0xfe6f) || (cp >= 0xff00 && cp <= 0xff60) || (cp >= 0xffe0 && cp <= 0xffe6));
+const units = text => { let sum = 0; for (const ch of String(text || "")) sum += isWide(ch.codePointAt(0)) ? 2 : 1; return sum; };
 function tail(text, max) {
-  const value = String(text || "");
-  if (units(value) <= max) return value;
-  const chars = [...value];
-  let width = 1, start = chars.length;
-  while (start > 0 && width + (isWideCode(chars[start - 1].codePointAt(0)) ? 2 : 1) <= max) { width += isWideCode(chars[start - 1].codePointAt(0)) ? 2 : 1; start--; }
-  return `…${chars.slice(start).join("")}`;
+  const s = String(text || "");
+  if (units(s) <= max) return s;
+  const chars = [...s];
+  let w = 1, i = chars.length;
+  while (i > 0) { const step = isWide(chars[i - 1].codePointAt(0)) ? 2 : 1; if (w + step > max) break; w += step; i--; }
+  return `…${chars.slice(i).join("")}`;
 }
 function commonFolder(folders) {
-  const lists = (folders || []).map(folder => String(folder || "").split("/").filter(Boolean));
+  const lists = (folders || []).map(f => String(f || "").split("/").filter(Boolean));
   if (!lists.length) return "";
-  const shared = [];
-  for (let index = 0; lists.every(parts => index < parts.length && parts[index] === lists[0][index]); index++) shared.push(lists[0][index]);
-  return shared.join("/");
+  const out = [];
+  for (let i = 0; lists.every(p => i < p.length && p[i] === lists[0][i]); i++) out.push(lists[0][i]);
+  return out.join("/");
 }
 function folderLabel(folder, max = 22) {
   const parts = String(folder || "").split("/").filter(Boolean);
@@ -64,37 +45,40 @@ function folderLabel(folder, max = 22) {
 }
 
 function pageRows(commits) {
-  const rows = new Map(), byPath = new Map(), order = new WeakMap(), key = (login, path) => `${login}\u0000${path}`;
+  const rows = new Map(), byPath = new Map(), order = new WeakMap(), key = (l, p) => `${l}\u0000${p}`;
   let placed = 0;
   const place = (id, row) => {
-    const displaced = rows.get(id);
-    if (displaced && displaced !== row) { byPath.get(displaced.path)?.delete(id); order.set(row, order.get(displaced)); }
-    else if (!displaced) order.set(row, placed++);
+    const old = rows.get(id);
+    if (old && old !== row) { byPath.get(old.path)?.delete(id); order.set(row, order.get(old)); }
+    else if (!old) order.set(row, placed++);
     rows.set(id, row);
-    if (!byPath.has(row.path)) byPath.set(row.path, new Set());
-    byPath.get(row.path).add(id);
+    (byPath.get(row.path) || byPath.set(row.path, new Set()).get(row.path)).add(id);
   };
-  for (const commit of commits || []) {
-    const login = commit.login || "";
-    for (const entry of commit.paths || []) {
-      const { status, path, oldPath } = entry, renamed = status === "R" && Boolean(oldPath) && oldPath !== path;
+  for (const c of commits || []) {
+    const login = c.login || "";
+    for (const { status, path, oldPath } of c.paths || []) {
+      const renamed = status === "R" && Boolean(oldPath) && oldPath !== path;
       if (renamed) {
         const moving = [...(byPath.get(oldPath) || [])].map(id => rows.get(id)).filter(Boolean).sort((a, b) => order.get(a) - order.get(b));
         byPath.delete(oldPath);
-        for (const row of moving) { rows.delete(key(row.login, row.path)); row.path = path; place(key(row.login, row.path), row); }
+        for (const r of moving) { rows.delete(key(r.login, r.path)); r.path = path; place(key(r.login, r.path), r); }
       }
       const id = key(login, path);
       let row = rows.get(id);
       if (!row) {
-        row = { login, path, start: renamed ? oldPath : path, created: status === "A", deleted: false, renamed: false, count: 0,
-          first: commit.at || 0, at: 0, base: commit.parents?.[0] || "", last: "", lastPath: "", commits: [] };
+        row = { login, path, start: renamed ? oldPath : path, created: status === "A", deleted: false, renamed: false, count: 0, first: c.at || 0, at: 0, base: c.parents?.[0] || "", last: "", lastPath: "", commits: [] };
         place(id, row);
       }
-      row.count++; row.at = Math.max(row.at, commit.at || 0); row.last = commit.sha; row.lastPath = path; row.deleted = status === "D"; row.commits.push(commit.sha);
+      row.count++;
+      row.at = Math.max(row.at, c.at || 0);
+      row.last = c.sha;
+      row.lastPath = path;
+      row.deleted = status === "D";
+      row.commits.push(c.sha);
       if (renamed) row.renamed = true;
     }
   }
-  return [...rows.values()].filter(row => !(row.created && row.deleted)).map(row => ({ ...row, action: row.deleted ? "deleted" : row.created ? "created" : "edited" }));
+  return [...rows.values()].filter(r => !(r.created && r.deleted)).map(r => ({ ...r, action: r.deleted ? "deleted" : r.created ? "created" : "edited" }));
 }
 
 function placeRows(rows, { exists, resolve, fate, arrived = () => false, shown = () => true }) {
@@ -103,19 +87,14 @@ function placeRows(rows, { exists, resolve, fate, arrived = () => false, shown =
     const gitPath = row.lastPath || row.path;
     if (row.action === "deleted") {
       if (exists(row.path)) continue;
-      const state = fate(row.path) || {};
-      if (state.state === "archived") continue;
-      if (state.state === "moved" && state.path && state.path !== row.path) {
-        if (exists(state.path) && shown(state.path)) out.push({ ...row, gitPath, from: row.path, path: state.path, type: "moved" });
-        continue;
-      }
+      const st = fate(row.path) || {};
+      if (st.state === "archived") continue;
+      if (st.state === "moved" && st.path && st.path !== row.path) { if (exists(st.path) && shown(st.path)) out.push({ ...row, gitPath, from: row.path, path: st.path, type: "moved" }); continue; }
       if (shown(row.path, true)) out.push({ ...row, gitPath, type: "deleted" });
       continue;
     }
-    let path = row.path;
-    if (!exists(path)) { path = resolve(path); if (!path || !exists(path)) continue; }
-    if (!shown(path)) continue;
-    if (row.action === "created" && arrived(path, row.start)) continue;
+    const path = exists(row.path) ? row.path : resolve(row.path);
+    if (!path || !exists(path) || !shown(path) || (row.action === "created" && arrived(path, row.start))) continue;
     out.push({ ...row, gitPath, path, type: row.action === "created" ? "created" : "edited", ...(row.renamed ? { from: row.start } : {}) });
   }
   return out;
@@ -123,142 +102,113 @@ function placeRows(rows, { exists, resolve, fate, arrived = () => false, shown =
 
 function attachmentRows(commits, { exists, resolve, shown = () => true, since = 0 }) {
   const rows = new Map();
-  for (const commit of commits || []) {
-    if (since && (commit.at || 0) < since) continue;
-    for (const change of commit.changes || []) {
-      if (change.status !== "A" || /\.md$/i.test(change.path || "")) continue;
-      rows.set(`${commit.login || ""}\u0000${change.path}`, { login: commit.login || "", path: change.path, at: commit.at || 0, commits: [commit.sha] });
-    }
+  for (const c of commits || []) {
+    if (since && (c.at || 0) < since) continue;
+    for (const ch of c.changes || []) if (ch.status === "A" && !/\.md$/i.test(ch.path || "")) rows.set(`${c.login || ""}\u0000${ch.path}`, { login: c.login || "", path: ch.path, at: c.at || 0, commits: [c.sha] });
   }
   const out = [];
-  for (const row of rows.values()) {
-    let path = row.path;
-    if (!exists(path)) { path = resolve(path); if (!path || !exists(path)) continue; }
-    if (shown(path)) out.push({ ...row, path, type: "attachment" });
-  }
+  for (const r of rows.values()) { const p = exists(r.path) ? r.path : resolve(r.path); if (p && exists(p) && shown(p)) out.push({ ...r, path: p, type: "attachment" }); }
   return out;
 }
 
 function recordEvents({ comments = [], decisions = [], ballots = [], tasks = [] } = {}, { since = 0, until = Infinity, topicPath = () => "", reviewPath = () => "", review = () => null, ended = () => 0 } = {}) {
-  const events = [];
-  const when = value => { const at = typeof value === "number" ? value : Date.parse(value || ""); return Number.isFinite(at) && at > 0 && at >= since && at <= until ? at : 0; };
-  const latest = (history, test) => { let found = null; for (const event of history || []) if (test(event.patch || {}) && (!found || String(event.at) > String(found.at))) found = event; return found; };
-  const who = event => event?.by || event?.actor || "";
-  const clean = record => Boolean(record) && !record.archived && !Object.keys(record.conflicts || {}).length;
-  const replies = new Map();
-  for (const record of comments) {
-    const values = record?.values || {};
-    if (!clean(record) || values.deleted) continue;
-    const topic = values.documentId ? { kind: "document", id: values.documentId } : values.taskId ? { kind: "task", id: values.taskId } : values.decisionId ? { kind: "decision", id: values.decisionId } : null;
-    if (!topic) continue;
-    const path = topic.kind === "document" ? topicPath(topic.id) : "";
-    if (topic.kind === "document" && !path) continue;
-    const created = record.history?.[0], at = when(created?.at), login = who(created);
-    const reply = Boolean(values.parentId) || (topic.kind === "document" && record.id !== values.documentId);
-    const base = { id: record.id, topic, path, text: typeof values.text === "string" ? values.text : "" };
+  const events = [], replies = new Map();
+  const when = v => { const at = typeof v === "number" ? v : Date.parse(v || ""); return Number.isFinite(at) && at > 0 && at >= since && at <= until ? at : 0; };
+  const latest = (h, test) => (h || []).reduce((f, e) => (test(e.patch || {}) && (!f || String(e.at) > String(f.at)) ? e : f), null);
+  const who = e => e?.by || e?.actor || "", clean = r => Boolean(r) && !r.archived && !Object.keys(r.conflicts || {}).length;
+  for (const r of comments) {
+    const v = r?.values || {};
+    if (!clean(r) || v.deleted) continue;
+    const topic = v.documentId ? { kind: "document", id: v.documentId } : v.taskId ? { kind: "task", id: v.taskId } : v.decisionId ? { kind: "decision", id: v.decisionId } : null;
+    const path = topic?.kind === "document" ? topicPath(topic.id) : "";
+    if (!topic || (topic.kind === "document" && !path)) continue;
+    const created = r.history?.[0], at = when(created?.at), login = who(created), reply = Boolean(v.parentId) || (topic.kind === "document" && r.id !== v.documentId);
+    const base = { id: r.id, topic, path, text: typeof v.text === "string" ? v.text : "" };
     if (at && reply) {
-      const key = `${login}\u0000${topic.kind}:${topic.id}`, entry = replies.get(key);
-      if (!entry) replies.set(key, { ...base, type: "reply", login, at, count: 1 });
-      else { entry.count++; if (at > entry.at) Object.assign(entry, base, { at }); }
+      const k = `${login}\u0000${topic.kind}:${topic.id}`, e = replies.get(k);
+      if (!e) replies.set(k, { ...base, type: "reply", login, at, count: 1 });
+      else { e.count++; if (at > e.at) Object.assign(e, base, { at }); }
     } else if (at) events.push({ ...base, type: "thread", login, at });
-    const resolved = !reply && values.resolved ? latest(record.history, patch => patch.resolved === true) : null, done = when(resolved?.at);
-    if (done) events.push({ ...base, type: "resolved", login: who(resolved), at: done, text: "" });
+    const res = !reply && v.resolved ? latest(r.history, p => p.resolved === true) : null, done = when(res?.at);
+    if (done) events.push({ ...base, type: "resolved", login: who(res), at: done, text: "" });
   }
   events.push(...replies.values());
-  const byId = new Map(decisions.filter(Boolean).map(record => [record.id, record])), ballotById = new Map();
-  for (const ballot of ballots || []) if (ballot && !ballotById.has(ballot.id)) ballotById.set(ballot.id, ballot);
-  for (const decision of decisions) {
-    if (!clean(decision)) continue;
-    const values = decision.values || {}, page = reviewPath(values), created = decision.history?.[0], at = when(created?.at);
+  const byId = new Map(decisions.filter(Boolean).map(r => [r.id, r])), ballotById = new Map();
+  for (const b of ballots || []) if (b && !ballotById.has(b.id)) ballotById.set(b.id, b);
+  for (const d of decisions) {
+    if (!clean(d)) continue;
+    const v = d.values || {}, page = reviewPath(v), created = d.history?.[0], at = when(created?.at);
     if (page) {
-      const owner = values.owner || who(created), info = review(page), own = ballotById.get(`${decision.id}--${owner}`);
+      const owner = v.owner || who(created), info = review(page), own = ballotById.get(`${d.id}--${owner}`);
       const voted = Date.parse(own?.history?.[0]?.at || ""), opened = Date.parse(created?.at || "");
-      if (at && info && (!(info.reviewers || []).includes(owner) || !Number.isFinite(voted) || voted - opened > 60000)) events.push({ type: "review", login: owner, at, id: decision.id, path: page, title: values.title || "" });
+      if (at && info && (!(info.reviewers || []).includes(owner) || !Number.isFinite(voted) || voted - opened > 60000)) events.push({ type: "review", login: owner, at, id: d.id, path: page, title: v.title || "" });
       continue;
     }
-    if (at) events.push({ type: "decision", login: who(created), at, id: decision.id, title: values.title || "" });
-    const close = values.status === "closed" ? latest(decision.history, patch => patch.status === "closed") : null;
-    const closedAt = close ? when(close.at) : when(ended(decision));
-    const option = values.outcome ? (values.options || []).find(item => item?.id === values.outcome) : null;
-    if (closedAt) events.push({ type: "closed", login: close ? who(close) : values.owner || "", at: closedAt, id: decision.id, title: values.title || "", outcome: { id: values.outcome || "", label: option?.label || "" } });
+    if (at) events.push({ type: "decision", login: who(created), at, id: d.id, title: v.title || "" });
+    const close = v.status === "closed" ? latest(d.history, p => p.status === "closed") : null, closedAt = close ? when(close.at) : when(ended(d));
+    const opt = v.outcome ? (v.options || []).find(i => i?.id === v.outcome) : null;
+    if (closedAt) events.push({ type: "closed", login: close ? who(close) : v.owner || "", at: closedAt, id: d.id, title: v.title || "", outcome: { id: v.outcome || "", label: opt?.label || "" } });
   }
-  for (const ballot of ballots || []) {
-    const values = ballot?.values || {}, decision = byId.get(values.decisionId);
-    if (!clean(ballot) || !clean(decision) || values.withdrawn || !Array.isArray(values.choices) || !values.choices.length) continue;
-    const event = latest(ballot.history, patch => Array.isArray(patch.choices) || patch.withdrawn === false), at = when(event?.at);
+  for (const b of ballots || []) {
+    const v = b?.values || {}, d = byId.get(v.decisionId);
+    if (!clean(b) || !clean(d) || v.withdrawn || !v.choices?.length) continue;
+    const ev = latest(b.history, p => Array.isArray(p.choices) || p.withdrawn === false), at = when(ev?.at);
     if (!at) continue;
-    const login = who(event) || String(ballot.id || "").slice(String(decision.id).length + 2), page = reviewPath(decision.values || {});
-    if (page) {
-      const choice = values.choices[0];
-      if (choice === "approve" || choice === "revise") events.push({ type: choice === "approve" ? "approved" : "changes", login, at, id: decision.id, path: page, title: decision.values?.title || "" });
-      continue;
-    }
-    const options = values.choices.map(id => (id === "other" ? { id, label: values.otherText || "" } : { id, label: (decision.values?.options || []).find(option => option?.id === id)?.label || "" }));
-    events.push({ type: "vote", login, at, id: decision.id, title: decision.values?.title || "", options });
+    const login = who(ev) || String(b.id || "").slice(String(d.id).length + 2), page = reviewPath(d.values || {});
+    if (page) { const ch = v.choices[0]; if (ch === "approve" || ch === "revise") events.push({ type: ch === "approve" ? "approved" : "changes", login, at, id: d.id, path: page, title: d.values?.title || "" }); continue; }
+    events.push({ type: "vote", login, at, id: d.id, title: d.values?.title || "", options: v.choices.map(id => (id === "other" ? { id, label: v.otherText || "" } : { id, label: (d.values?.options || []).find(o => o?.id === id)?.label || "" })) });
   }
-  for (const task of tasks || []) {
-    const values = task?.values || {};
-    if (!task || values.archived || Object.keys(task.conflicts || {}).length) continue;
-    const title = values.title || "", history = Array.isArray(task.history) ? task.history : [];
-    if (history.length) {
-      const created = history[0], at = when(created?.at);
-      if (at) events.push({ type: "task", login: who(created), at, id: task.id, title, assignee: created.patch?.assignee || "" });
-      const assigned = latest(history.slice(1), patch => typeof patch.assignee === "string" && Boolean(patch.assignee)), assignedAt = when(assigned?.at);
-      if (assignedAt && values.assignee === assigned.patch.assignee) events.push({ type: "assigned", login: who(assigned), at: assignedAt, id: task.id, title, assignee: assigned.patch.assignee });
-      const done = values.status === "done" ? latest(history, patch => patch.status === "done") : null, doneAt = when(done?.at);
-      if (doneAt) events.push({ type: "completed", login: who(done), at: doneAt, id: task.id, title });
+  for (const tk of tasks || []) {
+    const v = tk?.values || {};
+    if (!tk || v.archived || Object.keys(tk.conflicts || {}).length) continue;
+    const title = v.title || "", hist = Array.isArray(tk.history) ? tk.history : [];
+    if (hist.length) {
+      const created = hist[0], at = when(created?.at);
+      if (at) events.push({ type: "task", login: who(created), at, id: tk.id, title, assignee: created.patch?.assignee || "" });
+      const asg = latest(hist.slice(1), p => typeof p.assignee === "string" && Boolean(p.assignee)), asgAt = when(asg?.at);
+      if (asgAt && v.assignee === asg.patch.assignee) events.push({ type: "assigned", login: who(asg), at: asgAt, id: tk.id, title, assignee: asg.patch.assignee });
+      const done = v.status === "done" ? latest(hist, p => p.status === "done") : null, doneAt = when(done?.at);
+      if (doneAt) events.push({ type: "completed", login: who(done), at: doneAt, id: tk.id, title });
     } else {
-      const at = when(values.createdAt);
-      if (at && values.createdBy) events.push({ type: "task", login: values.createdBy, at, id: task.id, title, assignee: values.assignee || "" });
-      const doneAt = values.status === "done" ? when(values.updatedAt) : 0;
-      if (doneAt && values.updatedBy) events.push({ type: "completed", login: values.updatedBy, at: doneAt, id: task.id, title });
+      const at = when(v.createdAt), doneAt = v.status === "done" ? when(v.updatedAt) : 0;
+      if (at && v.createdBy) events.push({ type: "task", login: v.createdBy, at, id: tk.id, title, assignee: v.assignee || "" });
+      if (doneAt && v.updatedBy) events.push({ type: "completed", login: v.updatedBy, at: doneAt, id: tk.id, title });
     }
   }
   return events;
 }
 
-function passes(event, { actor = "", own = false, members = [], memberSet = null, hidden = HIDDEN_TYPES, hiddenSet = null, query = "", needle: preNeedle = null, text = () => "", lowerText = null } = {}) {
-  if (actor && event.login === actor) { if (!own) return false; }
-  else if (memberSet ? (memberSet.size && !memberSet.has(event.login)) : (members.length && !members.includes(event.login))) return false;
-  if (event.type === "edited" && event.renamed) {
-    if (hiddenSet ? (hiddenSet.has("edited") && hiddenSet.has("moved")) : (hidden.includes("edited") && hidden.includes("moved"))) return false;
-  } else if (hiddenSet ? hiddenSet.has(event.type) : hidden.includes(event.type)) return false;
-  const needle = preNeedle !== null ? preNeedle : String(query || "").trim().toLocaleLowerCase();
-  if (!needle) return true;
-  const hay = lowerText ? lowerText(event) : String(text(event) || "").toLocaleLowerCase();
-  return hay.includes(needle);
+function passes(ev, { actor = "", own = false, members = [], memberSet = null, hidden = HIDDEN_TYPES, hiddenSet = null, query = "", needle: pre = null, text = () => "", lowerText = null } = {}) {
+  if (actor && ev.login === actor) { if (!own) return false; }
+  else if (memberSet ? (memberSet.size && !memberSet.has(ev.login)) : (members.length && !members.includes(ev.login))) return false;
+  const isHidden = k => (hiddenSet ? hiddenSet.has(k) : hidden.includes(k));
+  if (ev.type === "edited" && ev.renamed ? (isHidden("edited") && isHidden("moved")) : isHidden(ev.type)) return false;
+  const needle = pre !== null ? pre : String(query || "").trim().toLocaleLowerCase();
+  return !needle || (lowerText ? lowerText(ev) : String(text(ev) || "").toLocaleLowerCase()).includes(needle);
 }
 
 function bulkGroups(rows, action) {
-  const time = row => (action === "created" ? row.first || row.at : row.at), clusters = [], bySha = new Map();
-  const join = (cluster, shas) => {
-    for (const sha of shas) {
-      cluster.commits.add(sha);
-      const known = bySha.get(sha);
-      if (!known || cluster.index < known.index) bySha.set(sha, cluster);
-    }
-  };
+  const time = r => (action === "created" ? r.first || r.at : r.at), clusters = [], bySha = new Map();
+  const join = (c, shas) => { for (const s of shas) { c.commits.add(s); const k = bySha.get(s); if (!k || c.index < k.index) bySha.set(s, c); } };
   for (const row of [...rows].sort((a, b) => time(a) - time(b))) {
     const shas = row.commits || [];
-    let shared = null;
-    for (const sha of shas) { const found = bySha.get(sha); if (found && (!shared || found.index < shared.index)) shared = found; }
+    const shared = shas.reduce((best, s) => { const f = bySha.get(s); return f && (!best || f.index < best.index) ? f : best; }, null);
     const last = clusters.at(-1), cluster = shared || (last && time(row) - last.start <= BULK_MS ? last : null);
     if (cluster) { cluster.rows.push(row); join(cluster, shas); }
-    else { const created = { index: clusters.length, start: time(row), rows: [row], commits: new Set() }; clusters.push(created); join(created, shas); }
+    else { const c = { index: clusters.length, start: time(row), rows: [row], commits: new Set() }; clusters.push(c); join(c, shas); }
   }
   const groups = [], singles = [];
-  for (const cluster of clusters) {
-    if (cluster.rows.length < BULK_MIN) { singles.push(...cluster.rows); continue; }
-    const left = new Set(cluster.rows), folders = new Map();
-    for (const row of cluster.rows) {
-      const parts = parentOf(row.path).split("/").filter(Boolean);
-      for (let depth = parts.length; depth >= 1; depth--) { const folder = parts.slice(0, depth).join("/"); if (!folders.has(folder)) folders.set(folder, []); folders.get(folder).push(row); }
+  for (const c of clusters) {
+    if (c.rows.length < BULK_MIN) { singles.push(...c.rows); continue; }
+    const left = new Set(c.rows), folders = new Map();
+    for (const r of c.rows) {
+      const parts = parentOf(r.path).split("/").filter(Boolean);
+      for (let d = parts.length; d >= 1; d--) { const f = parts.slice(0, d).join("/"); (folders.get(f) || folders.set(f, []).get(f)).push(r); }
     }
-    const deepest = [...folders].sort((a, b) => b[0].split("/").length - a[0].split("/").length || a[0].localeCompare(b[0]));
-    for (const [folder, members] of deepest) {
-      const free = members.filter(row => left.has(row));
+    for (const [folder, members] of [...folders].sort((a, b) => b[0].split("/").length - a[0].split("/").length || a[0].localeCompare(b[0]))) {
+      const free = members.filter(r => left.has(r));
       if (free.length < BULK_MIN) continue;
-      for (const row of free) left.delete(row);
+      for (const r of free) left.delete(r);
       groups.push({ folder, rows: free });
     }
     singles.push(...left);
@@ -266,42 +216,41 @@ function bulkGroups(rows, action) {
   return { groups, singles };
 }
 
+const newest = (a, b) => b.at - a.at || String(a.key || a.path || a.id || "").localeCompare(String(b.key || b.path || b.id || ""));
+
 function aggregate(events) {
   const rows = [], deletions = new Map(), attachments = new Map(), bulk = new Map();
-  const add = (map, key, event) => { if (!map.has(key)) map.set(key, []); map.get(key).push(event); };
-  for (const event of events || []) {
-    if (event.type === "deleted") add(deletions, event.login, event);
-    else if (event.type === "attachment") add(attachments, `${event.login}\u0000${parentOf(event.path)}`, event);
-    else if (event.type === "created" || (event.type === "edited" && !event.renamed)) add(bulk, `${event.type}\u0000${event.login}`, event);
-    else rows.push(event);
+  const add = (m, k, e) => (m.get(k) || m.set(k, []).get(k)).push(e);
+  for (const ev of events || []) {
+    if (ev.type === "deleted") add(deletions, ev.login, ev);
+    else if (ev.type === "attachment") add(attachments, `${ev.login}\u0000${parentOf(ev.path)}`, ev);
+    else if (ev.type === "created" || (ev.type === "edited" && !ev.renamed)) add(bulk, `${ev.type}\u0000${ev.login}`, ev);
+    else rows.push(ev);
   }
-  for (const [key, list] of bulk) {
-    const action = key.slice(0, key.indexOf("\u0000")), { groups, singles } = bulkGroups(list, action);
-    rows.push(...singles);
-    for (const group of groups) rows.push({ type: "files", action, login: group.rows[0].login, folder: group.folder, members: group.rows, at: Math.max(...group.rows.map(row => row.at)) });
+  for (const [k, list] of bulk) {
+    const action = k.slice(0, k.indexOf("\u0000")), { groups, singles } = bulkGroups(list, action);
+    rows.push(...singles, ...groups.map(g => ({ type: "files", action, login: g.rows[0].login, folder: g.folder, members: g.rows, at: Math.max(...g.rows.map(r => r.at)) })));
   }
-  for (const list of deletions.values()) rows.push(list.length === 1 ? list[0] : { type: "deleted", login: list[0].login, folder: commonFolder(list.map(row => parentOf(row.path))), members: list, at: Math.max(...list.map(row => row.at)) });
-  for (const list of attachments.values()) rows.push({ type: "attachment", login: list[0].login, folder: parentOf(list[0].path), members: list, at: Math.max(...list.map(row => row.at)) });
+  for (const l of deletions.values()) rows.push(l.length === 1 ? l[0] : { type: "deleted", login: l[0].login, folder: commonFolder(l.map(r => parentOf(r.path))), members: l, at: Math.max(...l.map(r => r.at)) });
+  for (const l of attachments.values()) rows.push({ type: "attachment", login: l[0].login, folder: parentOf(l[0].path), members: l, at: Math.max(...l.map(r => r.at)) });
   const keyed = new Set();
-  return rows.map(event => {
-    const row = { ...event, ...(event.members ? { members: [...event.members].sort(newest) } : {}) };
-    const target = row.members ? row.folder ?? "" : row.path || row.id || "", base = `${row.type}:${row.action || ""}:${row.login || ""}:${target}`;
+  return rows.map(ev => {
+    const row = { ...ev, ...(ev.members ? { members: [...ev.members].sort(newest) } : {}) };
+    const base = `${row.type}:${row.action || ""}:${row.login || ""}:${row.members ? row.folder ?? "" : row.path || row.id || ""}`;
     let key = base;
     for (let n = 2; keyed.has(key); n++) key = `${base}:${n}`;
     keyed.add(key);
     row.key = key;
-    row.area = ["task", "assigned", "completed", "decision", "vote", "closed"].includes(row.type) || (row.topic && row.topic.kind !== "document") ? RECORDS
-      : row.type === "release" ? RELEASES : areaOf(row.members ? `${row.folder}/` : row.path);
+    row.area = ["task", "assigned", "completed", "decision", "vote", "closed"].includes(row.type) || (row.topic && row.topic.kind !== "document") ? RECORDS : row.type === "release" ? RELEASES : areaOf(row.members ? `${row.folder}/` : row.path);
     return row;
   }).sort(newest);
 }
-const newest = (a, b) => b.at - a.at || String(a.key || a.path || a.id || "").localeCompare(String(b.key || b.path || b.id || ""));
 
 function repeatedNames(rows) {
   const paths = new Map();
-  const add = path => { if (!path) return; const name = basename(path).toLocaleLowerCase(); if (!paths.has(name)) paths.set(name, new Set()); paths.get(name).add(path); };
-  for (const row of rows || []) { if (PAGE_TYPES.has(row.type) && !row.members) add(row.path); for (const member of row.members || []) add(member.path); }
-  return new Set([...paths].filter(([, set]) => set.size > 1).map(([name]) => name));
+  const add = p => { if (!p) return; const n = basename(p).toLocaleLowerCase(); (paths.get(n) || paths.set(n, new Set()).get(n)).add(p); };
+  for (const r of rows || []) { if (PAGE_TYPES.has(r.type) && !r.members) add(r.path); for (const m of r.members || []) add(m.path); }
+  return new Set([...paths].filter(([, s]) => s.size > 1).map(([n]) => n));
 }
 function pageTitle(path, repeated = new Set()) {
   const name = basename(path);
@@ -309,24 +258,14 @@ function pageTitle(path, repeated = new Set()) {
   const parent = parentOf(path).split("/").at(-1);
   return parent ? `${tail(parent, 16)} / ${name}` : name;
 }
-
-function dayKey(at) {
-  const date = new Date(at);
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-}
-function groupKey(row, grouping) {
-  if (grouping === "member") return `member:${row.login || ""}`;
-  if (grouping === "folder") return `folder:${row.area ?? ""}`;
-  return `day:${dayKey(row.at)}`;
-}
+function dayKey(at) { const d = new Date(at); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
 function groupRows(rows, grouping = "day") {
   const groups = new Map();
-  for (const row of rows || []) {
-    const key = groupKey(row, grouping);
-    if (!groups.has(key)) groups.set(key, { key, rows: [] });
-    groups.get(key).rows.push(row);
+  for (const r of rows || []) {
+    const key = grouping === "member" ? `member:${r.login || ""}` : grouping === "folder" ? `folder:${r.area ?? ""}` : `day:${dayKey(r.at)}`;
+    (groups.get(key) || groups.set(key, { key, rows: [] }).get(key)).rows.push(r);
   }
-  for (const group of groups.values()) group.rows.sort(newest);
+  for (const g of groups.values()) g.rows.sort(newest);
   return [...groups.values()].sort((a, b) => b.rows[0].at - a.rows[0].at || a.key.localeCompare(b.key));
 }
 
@@ -334,13 +273,14 @@ function bodyLines(text) {
   const raw = splitFrontmatter(text, null).body.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n"), lines = [];
   let fence = "";
   for (const line of raw.split("\n")) {
-    const value = line.trim(), marker = /^(`{3,}|~{3,}|\$\$)/.exec(value)?.[1] || "";
-    if (!value) continue;
-    if (marker && (!fence || (marker[0] === fence[0] && marker.length >= fence.length))) {
-      if (!(marker === "$$" && !fence && value.length > 2 && value.endsWith("$$"))) fence = fence ? "" : marker;
-      lines.push({ text: value, code: true }); continue;
+    const v = line.trim(), m = /^(`{3,}|~{3,}|\$\$)/.exec(v)?.[1] || "";
+    if (!v) continue;
+    if (m && (!fence || (m[0] === fence[0] && m.length >= fence.length))) {
+      if (!(m === "$$" && !fence && v.length > 2 && v.endsWith("$$"))) fence = fence ? "" : m;
+      lines.push({ text: v, code: true });
+      continue;
     }
-    lines.push({ text: value, code: Boolean(fence) });
+    lines.push({ text: v, code: Boolean(fence) });
   }
   return lines;
 }
@@ -352,25 +292,23 @@ function firstSentence(line, limit = 48) {
   return chars.length > limit ? `${chars.slice(0, limit - 1).join("").trimEnd()}…` : cut;
 }
 function whatChanged(before, after) {
-  const old = before == null ? [] : bodyLines(before), now = bodyLines(after), pool = new Map();
-  for (const line of old) pool.set(line.text, (pool.get(line.text) || 0) + 1);
-  const added = [];
-  for (const line of now) { const left = pool.get(line.text) || 0; if (left) pool.set(line.text, left - 1); else added.push(line); }
-  const removed = [];
-  for (const line of old) { const left = pool.get(line.text) || 0; if (left) { pool.set(line.text, left - 1); removed.push(line); } }
-  const sentence = (lines, skipHeadings = false) => {
-    const prose = lines.filter(line => !line.code).map(line => line.text), heading = line => /^#{1,6}\s/.test(line);
-    for (const line of skipHeadings ? [...prose.filter(line => !heading(line)), ...prose.filter(heading)] : prose) { const found = firstSentence(line); if (found) return found; }
+  const old = before == null ? [] : bodyLines(before), now = bodyLines(after), pool = new Map(), added = [], removed = [];
+  for (const l of old) pool.set(l.text, (pool.get(l.text) || 0) + 1);
+  for (const l of now) { const left = pool.get(l.text) || 0; if (left) pool.set(l.text, left - 1); else added.push(l); }
+  for (const l of old) { const left = pool.get(l.text) || 0; if (left) { pool.set(l.text, left - 1); removed.push(l); } }
+  const sentence = (lines, skipH = false) => {
+    const prose = lines.filter(l => !l.code).map(l => l.text), isH = l => /^#{1,6}\s/.test(l);
+    for (const l of skipH ? [...prose.filter(s => !isH(s)), ...prose.filter(isH)] : prose) { const f = firstSentence(l); if (f) return f; }
     return "";
   };
   return { added: added.length, removed: removed.length, sentence: sentence(added, before == null), removedSentence: added.length ? "" : sentence(removed) };
 }
-
-function settled(row, result) {
-  if (!result || row.type !== "edited") return row;
-  if (result.body) return { ...row, added: result.added, removed: result.removed, sentence: result.sentence, removedSentence: result.removedSentence };
-  return row.renamed ? { ...row, type: "moved" } : null;
+function settled(row, res) {
+  if (!res || row.type !== "edited") return row;
+  return res.body ? { ...row, added: res.added, removed: res.removed, sentence: res.sentence, removedSentence: res.removedSentence } : row.renamed ? { ...row, type: "moved" } : null;
 }
 
-module.exports = { TYPES, TYPE_IDS, HIDDEN_TYPES, BULK_MIN, RECORDS, RELEASES, basename, parentOf, isGeneric, units, tail, folderLabel, pageRows, placeRows,
-  attachmentRows, recordEvents, passes, aggregate, repeatedNames, pageTitle, dayKey, groupRows, whatChanged, settled };
+module.exports = {
+  TYPES, TYPE_IDS, HIDDEN_TYPES, BULK_MIN, RECORDS, RELEASES, basename, parentOf, isGeneric, units, tail, folderLabel,
+  pageRows, placeRows, attachmentRows, recordEvents, passes, aggregate, repeatedNames, pageTitle, dayKey, groupRows, whatChanged, settled,
+};
