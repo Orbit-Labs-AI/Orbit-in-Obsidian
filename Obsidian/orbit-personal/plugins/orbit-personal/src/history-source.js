@@ -5,6 +5,8 @@ const kit = require("../../../../orbit-core/ui/ui-kit");
 const { t } = require("../../../../orbit-core/runtime/i18n");
 const { timeOf } = require("../../../../orbit-core/collab/changes");
 const { normalize } = require("../../../../orbit-core/collab/excerpt");
+const { blobId } = require("../../../../orbit-core/collab/comment-origin");
+const { digest } = require("../../../../orbit-core/markdown/markdown");
 const { GitSource, GIT, WORKING } = require("./history-git");
 const { SyncSource, SYNC } = require("./history-sync");
 const { RecoverySource, RECOVERY } = require("./history-recovery");
@@ -175,4 +177,93 @@ function historyCapability({ threads = null, reveal = null } = {}) {
   });
 }
 
-module.exports = { historyCapability, HistorySession, sourceLanes, validChange, reasonsOf, notesOf, renderEmpty, SOURCES };
+const FOLLOW_LIMIT = 400, NEAR_HASH = 24, NEAR_TIME = 5, WALK_BATCH = 16, LIST_MS = 30000, TEXTS_MAX = 256;
+
+function snapshotsOf(changes) {
+  const ordered = (Array.isArray(changes) ? changes : []).filter(validChange).sort((a, b) => timeOf(a.at) - timeOf(b.at));
+  const out = [], seen = new Set();
+  const add = (id, path, at) => { if (!id || id.startsWith(`${WORKING}:`) || seen.has(id)) return; seen.add(id); out.push({ id, path, at }); };
+  const first = ordered[0];
+  if (first) add(first.base, typeof first.oldPath === "string" && first.oldPath ? first.oldPath : first.path, timeOf(first.at) - 1);
+  for (const change of ordered) add(change.head, change.path, timeOf(change.at));
+  return out;
+}
+
+async function bindSnapshot(snapshots, { blob, hash, at, quote, locate }, baseId, read) {
+  if (baseId) { const index = snapshots.findIndex(item => item.id === baseId); if (index !== -1) return { index, nearest: false }; }
+  const timed = Number.isFinite(at), order = snapshots.map((item, index) => index);
+  if (timed) order.sort((a, b) => Math.abs(snapshots[a].at - at) - Math.abs(snapshots[b].at - at));
+  if (blob || hash) {
+    const near = order.slice(0, timed ? NEAR_HASH : order.length), text = await read(near.map(index => snapshots[index]));
+    const found = near.find(index => { const body = text(snapshots[index]); return typeof body === "string" && ((blob && blobId(body) === blob) || (hash && digest(body) === hash)); });
+    if (found !== undefined) return { index: found, nearest: false };
+  }
+  if (timed && quote) {
+    let before = -1;
+    for (let index = snapshots.length - 1; index >= 0; index--) if (snapshots[index].at <= at) { before = index; break; }
+    const near = Array.from({ length: NEAR_TIME + 1 }, (_, step) => before + step).filter(index => index >= 0 && index < snapshots.length), text = await read(near.map(index => snapshots[index]));
+    for (const index of near) {
+      const body = text(snapshots[index]), found = typeof body === "string" ? body.indexOf(quote) : -1;
+      if (found !== -1 && body.indexOf(quote, found + 1) === -1) return { index, nearest: true };
+    }
+  }
+  if (typeof locate !== "function") return null;
+  for (let end = snapshots.length; end > 0; end -= WALK_BATCH) {
+    const batch = [];
+    for (let index = end - 1; index >= Math.max(0, end - WALK_BATCH); index--) batch.push(index);
+    const text = await read(batch.map(index => snapshots[index]));
+    for (const index of batch) {
+      const body = text(snapshots[index]);
+      if (typeof body !== "string") continue;
+      let place = null;
+      try { place = locate(body); } catch { place = null; }
+      if (place && Number.isInteger(place.from) && Number.isInteger(place.to) && place.to > place.from) return { index, nearest: false, place };
+    }
+  }
+  return null;
+}
+
+function historyVersionSource(app, { open = () => new HistorySession(app), now = () => Date.now() } = {}) {
+  const lists = new Map(), texts = new Map();
+  const listOf = async (session, path) => {
+    const known = lists.get(path);
+    if (known && now() - known.at < LIST_MS) return known.snapshots;
+    const snapshots = snapshotsOf((await session.history(path, { limit: FOLLOW_LIMIT }))?.changes);
+    lists.set(path, { at: now(), snapshots });
+    while (lists.size > 64) lists.delete(lists.keys().next().value);
+    return snapshots;
+  };
+  const reader = session => async list => {
+    const wanted = list.filter(item => !texts.has(item.id));
+    if (wanted.length) {
+      const found = await session.versionTexts(wanted.map(item => ({ key: item.id, id: item.id, path: item.path })));
+      for (const item of wanted) { const entry = found.get(item.id); texts.set(item.id, typeof entry?.text === "string" ? entry.text : null); }
+      while (texts.size > TEXTS_MAX) texts.delete(texts.keys().next().value);
+    }
+    return item => texts.get(item.id);
+  };
+  return Object.freeze({
+    kind: "personal",
+    async versions(path, { blob = "", hash = "", at = null, quote = "", locate = null } = {}, { base: baseId = "", after = "", limit = Infinity } = {}) {
+      if (typeof path !== "string" || !path || (!blob && !hash && typeof locate !== "function")) return null;
+      const session = open();
+      try {
+        const snapshots = await listOf(session, path), read = reader(session);
+        if (!snapshots.length) return null;
+        const bound = await bindSnapshot(snapshots, { blob, hash, at, quote, locate }, baseId, read);
+        if (!bound) return null;
+        const first = snapshots[bound.index], later = snapshots.slice(bound.index + 1);
+        let next = 0, start = null;
+        if (after && after !== first.id) { const found = later.findIndex(item => item.id === after); if (found !== -1) { next = found + 1; start = later[found]; } }
+        else if (after) start = first;
+        const slice = later.slice(next, next + Math.max(0, limit)), text = await read([start || first, ...slice]);
+        if (typeof text(start || first) !== "string") return null;
+        const versions = slice.filter(item => typeof text(item) === "string").map(item => ({ id: item.id, at: item.at, text: text(item) }));
+        const base = { id: first.id, at: first.at, nearest: bound.nearest, ...(start ? {} : { text: text(first) }), ...(bound.place ? { from: bound.place.from, to: bound.place.to } : {}) };
+        return { base, start: start ? { id: start.id, at: start.at, text: text(start) } : null, versions, more: next + slice.length < later.length, total: later.length };
+      } finally { session.dispose(); }
+    },
+  });
+}
+
+module.exports = { historyCapability, HistorySession, historyVersionSource, snapshotsOf, sourceLanes, validChange, reasonsOf, notesOf, renderEmpty, SOURCES };

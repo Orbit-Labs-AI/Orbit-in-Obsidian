@@ -28,11 +28,14 @@ export const SHARED_COLLAB_MODULES = Object.freeze({
   'orbit-notify': Object.freeze([
     'orbit-core/collab/agent-identity.js',
     'orbit-core/collab/agent-tags.js',
+    'orbit-core/collab/identities.js',
     'orbit-core/collab/person-style.js',
   ]),
   'orbit-personal': Object.freeze([
     'orbit-core/collab/agent-identity.js',
     'orbit-core/collab/agent-tags.js',
+    'orbit-core/collab/anchor-follow.js',
+    'orbit-core/collab/anchor-track.js',
     'orbit-core/collab/changes-view.js',
     'orbit-core/collab/changes.js',
     'orbit-core/collab/comment-anchor.js',
@@ -45,6 +48,8 @@ export const SHARED_COLLAB_MODULES = Object.freeze({
     'orbit-core/collab/editing.js',
     'orbit-core/collab/excerpt.js',
     'orbit-core/collab/flash.js',
+    'orbit-core/collab/history-source.js',
+    'orbit-core/collab/identities.js',
     'orbit-core/collab/mentions.js',
     'orbit-core/collab/notification-links.js',
     'orbit-core/collab/person-style.js',

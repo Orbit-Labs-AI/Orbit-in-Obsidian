@@ -10,6 +10,7 @@ const { nextFrame } = require("../runtime/frame");
 const discussion = () => require("./discussion");
 const liveMarkdown = (...args) => require("../collab/comment-render").liveMarkdown(...args);
 const busy = () => require("../ui/loading");
+const pageButtons = () => require("./page-buttons");
 const agentTags = () => require("../collab/agent-tags");
 function node(parent, tag, className, text) {
   const el = parent.ownerDocument.createElement(tag);
@@ -246,7 +247,11 @@ class DraftCard {
     el.style.setProperty("--orbit-person-hue", String(personColor(capture.actor)));
     const quote = node(el, "div", `orbit-comments-note-quote${this.document ? " is-document" : ""}`);
     if (this.document) node(quote, "span", "").textContent = t("Whole document");
-    else void liveMarkdown(rail.app, this.owner, node(quote, "div", "orbit-comments-quote-render"), path).update(rail.plugin.passageMarkdown(capture.anchor));
+    else {
+      const render = node(quote, "div", "orbit-comments-quote-render"), passage = rail.plugin.passageQuote?.(capture.anchor) || { markdown: rail.plugin.passageMarkdown(capture.anchor), full: "" };
+      const view = require("./quote-fold").quoteRenderer(rail.app, this.owner, render, { sourcePath: path, onToggle: () => rail.invalidateHeight?.(DRAFT) });
+      void view.update(passage.markdown, passage.full).then(() => rail.invalidateHeight?.(DRAFT));
+    }
     this.editor = createLiveEditor(rail.app, el, { owner: this.owner, value: kept.get(draftKey) || "", placeholder: t("Comment… (Markdown and math supported)"), sourcePath: path,
       className: "orbit-discussion-live", inputClass: "orbit-discussion-input", previewClass: "orbit-discussion-preview",
       onChange: text => kept.set(draftKey, text), onSubmit: () => { void this.post(); }, onEscape: () => rail.cancelDraft() });
@@ -298,6 +303,7 @@ class DraftCard {
   destroy() {
     if (this.settling?.timer != null) this.rail.win?.clearTimeout?.(this.settling.timer);
     this.rail.unobserve(this.el); this.rail.cachedHeights?.delete(DRAFT); this.rail.dirtyHeights?.delete(DRAFT); this.rail.owner.removeChild(this.owner); this.el.remove();
+    this.rail.plugin?.composeEnded?.(this.capture);
   }
 }
 
@@ -341,7 +347,7 @@ class MarginRail {
     this.chip.setAttribute("aria-label", t("Show comments ({count})", { count: 0 }));
     setIcon(node(this.chip, "span", "orbit-comments-margin-chip-icon"), "message-square"); this.chipCount = node(this.chip, "span", "");
     this.chip.addEventListener("click", event => {
-      if (this.mode === "compact" || this.commentable === false) { void plugin.run(() => plugin.showSidebar?.({ path: this.notePath, focus: event.detail === 0 })); return; }
+      if (pageButtons().commentsButtonAction({ mode: this.mode, commentable: this.commentable, handedOff: this.handedOff }) === "sidebar") { void plugin.run(() => plugin.showSidebar?.({ path: this.notePath, focus: this.handedOff || event.detail === 0 })); return; }
       if (this.unfold() && event.detail === 0) this.focusInside();
     });
     this.changes = node(cap, "button", "orbit-comments-margin-changes"); this.changes.type = "button"; this.changes.hidden = true; this.changes.dataset.action = "history";
@@ -377,7 +383,7 @@ class MarginRail {
   get shown() { return this.alive && (this.mode === "wide" || this.mode === "reserve"); }
   get foldable() { return this.plugin.settings?.marginAutoFold !== false; }
   get isFolded() { return this.foldable && !this.unfolded; }
-  get markersShown() { return this.mode === "compact" || this.isFolded; }
+  get markersShown() { return pageButtons().buttonsShown({ mode: this.mode, folded: this.isFolded, handedOff: this.handedOff }); }
   get hasContent() { return Boolean(this.draft) || this.topics.length > 0 || this.openCount > 0 || this.coldCount > 0; }
   get followsText() { return this.items.length > 0 || this.changeCount > 0; }
   get thawing() { return Boolean(this.path) && Boolean(this.plugin.thawingThreads?.(this.path)); }
@@ -666,7 +672,7 @@ class MarginRail {
   }
   setOpen(open, { keep = "top" } = {}) {
     open = Boolean(open);
-    if (!this.foldable || open === this.unfolded) { this.applyState(); return; }
+    if (!this.foldable || open === this.unfolded || (open && this.handedOff)) { this.applyState(); return; }
     this.unfolded = open; this.clear("hot"); this.clear("fold");
     this.setHeader(false); this.pointer.moved = false;
     if (this.geometry) this.geometry = { ...this.geometry, railWidth: 0, bar: null };
@@ -746,7 +752,8 @@ class MarginRail {
     if (!g || !p.inside || p.x < g.left || p.x > g.right || p.y < g.top || p.y > g.bottom) return { hot: false, over: false, band: false };
     const left = g.left + (g.railLeft - g.scrollLeft) * (g.sx || 1), b = g.bar;
     const onBar = Boolean(b) && this.headerShown && p.x >= b.left && p.x <= b.right && p.y >= b.top && p.y <= b.bottom;
-    const edge = p.x >= g.right - HOT_ZONE, hot = edge && !onBar;
+    const edge = p.x >= g.right - HOT_ZONE, buttons = edge && this.markersShown && pageButtons().nearButtons(p, [this.chip, this.changes].filter(button => !button.hidden).map(button => button.getBoundingClientRect?.()));
+    const hot = edge && !onBar && pageButtons().edgeUnfolds({ foldable: this.foldable, handedOff: this.handedOff, gliding: Boolean(this.glide), nearButtons: buttons });
     const band = Boolean(b) && p.x >= b.left - BAR_BAND && p.x <= b.right + BAR_BAND && p.y <= b.bottom + BAR_BAND && (onBar || !(this.isFolded && edge));
     return { hot, over: !this.markersShown && p.x >= left && p.x <= left + g.railWidth * (g.sx || 1), band };
   }
@@ -754,7 +761,7 @@ class MarginRail {
     if (!this.alive) return;
     if (!this.shown) { this.clear("hot"); this.setHeader(false); return; }
     const near = this.near();
-    if (!this.foldable || this.glide) this.clear("hot");
+    if (!this.foldable || this.glide || this.handedOff) this.clear("hot");
     else if (!this.unfolded) {
       if (!near.hot || this.pointer.buttons || !this.hasContent) this.clear("hot");
       else if (this.timers.hot == null) this.timers.hot = this.later(HOT_DELAY, () => { this.timers.hot = null; if (!this.unfolded && !this.glide && this.near().hot && !this.pointer.buttons) this.setOpen(true); });
@@ -774,7 +781,7 @@ class MarginRail {
   }
   get headerShown() { return this.el.classList.contains("is-header-shown"); }
   setHeader(on) { if (!on) this.clear("bar"); this.el.classList.toggle("is-header-shown", Boolean(on)); }
-  get barAvailable() { return this.shown && Boolean(this.geometry?.bar) && !this.glide && !this.pendingGlide && (!this.isFolded || !this.chip.hidden || !this.changes.hidden); }
+  get barAvailable() { return this.shown && !this.handedOff && Boolean(this.geometry?.bar) && !this.glide && !this.pendingGlide && (!this.isFolded || !this.chip.hidden || !this.changes.hidden); }
   updateHeader(near = this.near()) {
     if (!this.barAvailable) { this.setHeader(false); return; }
     const shown = this.headerShown;

@@ -7,6 +7,7 @@ const HEADING = /^\s{0,3}#{1,6}(?:\s|$)/;
 const QUOTE = /^\s{0,3}>/;
 const DELIMITER_ROW = /^\s*\|?\s*:?-{1,}:?\s*(?:\|\s*:?-{1,}:?\s*)*\|?\s*$/;
 const ORBIT_MARKERS = /<!--\s*orbit-[\s\S]*?-->/g, ORBIT_BLOCK_ID = /\s+\^orbit-[A-Za-z0-9-]+\s*$/;
+const CALLOUT_HEAD = /^\s{0,3}>\s*\[![^\]\s]+\]/;
 const NOTE_MODEL_CACHE_ENTRIES = 4;
 const NOTE_MODEL_CACHE_MAX_CHARS = 2 * 1024 * 1024;
 
@@ -161,7 +162,9 @@ function excerptLines(text, start, end = start, { maxChars = MAX_CHARS } = {}) {
 }
 
 function inlineSpans(line) {
-  const spans = [], patterns = [/(`+)[\s\S]*?\1/g, /\$\$[\s\S]*?\$\$|(?<![\\$])\$(?!\s)(?:\\.|[^$\\\n])+?(?<!\s)\$(?!\d)/g, /!?\[\[[^\]]*\]\]/g, /!?\[[^\]]*\]\([^)]*\)/g, /==[^=\n]+==/g];
+  const spans = [], patterns = [/(`+)[\s\S]*?\1/g, /\$\$[\s\S]*?\$\$|(?<![\\$])\$(?!\s)(?:\\.|[^$\\\n])+?(?<!\s)\$(?!\d)/g, /!?\[\[[^\]]*\]\]/g, /!?\[[^\]]*\]\([^)]*\)/g, /==[^=\n]+==/g,
+    /(?<![*\\])\*\*(?![\s*])[^\n]*?[^\s\\*]\*\*(?!\*)/g, /(?<![_\w\\])__(?![\s_])[^\n]*?[^\s\\_]__(?![_\w])/g, /(?<![~\\])~~(?!\s)[^~\n]*?[^\s\\~]~~/g,
+    /(?<![*\\])\*(?![\s*])[^*\n]*?[^\s\\*]\*(?!\*)/g, /(?<![_\w\\])_(?![\s_])[^_\n]*?[^\s\\_]_(?![_\w])/g];
   for (const pattern of patterns) for (const match of line.matchAll(pattern)) spans.push([match.index, match.index + match[0].length]);
   return spans;
 }
@@ -171,24 +174,44 @@ function quoteMarkdown(text, from, to, { maxChars = MAX_CHARS } = {}) {
   const first = lineAt(starts, from), last = lineAt(starts, Math.max(from, to - 1));
   const grow = (line, offset, side) => {
     const base = starts[line], column = offset - base;
-    for (const [start, end] of inlineSpans(lines[line])) if (start < column && column < end) return base + (side < 0 ? start : end);
-    return offset;
+    let grown = column;
+    for (const [start, end] of inlineSpans(lines[line])) if (start < column && column < end) grown = side < 0 ? Math.min(grown, start) : Math.max(grown, end);
+    return base + grown;
   };
-  const start = grow(first, from, -1), end = grow(last, to, 1);
-  const owner = blocksOf(model).find(block => block.start <= first && block.end >= last && ["code", "math"].includes(block.type));
+  let start = grow(first, from, -1), end = grow(last, to, 1);
+  const parsed = blocksOf(model), owner = parsed.find(block => block.start <= first && block.end >= last && ["code", "math"].includes(block.type));
+  const tableAt = line => parsed.find(block => block.type === "table" && block.start <= line && block.end >= line) || null;
+  const quoteAt = line => parsed.find(block => block.type === "quote" && block.start <= line && block.end >= line) || null;
+  const head = [], startTable = tableAt(first), endTable = tableAt(last);
+  if (startTable) {
+    start = starts[first <= startTable.start + 1 ? startTable.start : first];
+    if (first > startTable.start + 1) head.push(lines[startTable.start], lines[startTable.start + 1]);
+  }
+  if (endTable) end = starts[last] + lines[last].length;
+  const startQuote = !startTable && !owner ? quoteAt(first) : null;
+  if (startQuote) {
+    const lead = lines[first].slice(0, start - starts[first]);
+    if (/^\s{0,3}(?:>\s?)*$/.test(lead)) start = starts[first];
+    if (first > startQuote.start && CALLOUT_HEAD.test(lines[startQuote.start])) head.push(lines[startQuote.start]);
+  }
   let body = source.slice(start, end).replace(ORBIT_MARKERS, "").split("\n").map(line => line.replace(ORBIT_BLOCK_ID, ""));
   if (owner?.type === "code" && owner.start < first && owner.end > last) {
     const fence = FENCE.exec(lines[owner.start]), info = lines[owner.start].slice(fence[0].length).trim();
     return cap(`${fence[2]}${info}\n${body.join("\n")}\n${fence[2]}`, maxChars);
   }
   if (owner?.type === "math" && owner.start < first && owner.end > last) return cap(`$$\n${body.join("\n").trim()}\n$$`, maxChars);
+  if (startQuote) {
+    const quoted = [...head, ...body.map((line, index) => index === 0 && !QUOTE.test(line) ? `> ${line.replace(/^\s+/, "")}` : line)];
+    return cap(balance(quoted.join("\n").replace(/\s+$/, "")), maxChars);
+  }
+  if (head.length) body = [...head, ...body];
   let rest = body.slice(1);
   if (rest.length) {
     if (rest.filter(line => !blank(line)).every(line => QUOTE.test(line))) rest = rest.map(line => line.replace(/^\s{0,3}>\s?/, ""));
     const indent = Math.min(...rest.filter(line => !blank(line)).map(columns));
     if (Number.isFinite(indent) && indent > 0) rest = rest.map(line => dedentLine(line, indent));
   }
-  body = [body[0].replace(/^\s{0,3}>\s?/, "").replace(/^\s+/, ""), ...rest];
+  body = [startTable ? body[0] : body[0].replace(/^\s{0,3}>\s?/, "").replace(/^\s+/, ""), ...rest];
   return cap(balance(body.join("\n").replace(/\s+$/, "")), maxChars);
 }
 

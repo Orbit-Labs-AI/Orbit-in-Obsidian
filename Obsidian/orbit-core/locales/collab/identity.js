@@ -475,6 +475,7 @@ module.exports = {
   "Sync is working": "同步正常",
   "Orbit Sync saves and shares your changes every few seconds.": "Orbit Sync 每隔几秒保存并共享你的改动。",
   "Orbit Sync is not running on this device.": "本设备没有运行 Orbit Sync。",
+  "The lifecycle service is not running on this device. Reload Orbit Identity.": "本设备的生命周期服务没有运行。请重新加载 Orbit Identity。",
   "Open sync status": "打开同步状态",
   "Orbit tells you when someone mentions you or assigns you work.": "有人提及你或给你分配工作时，Orbit 会通知你。",
   "Send a test notification": "发送测试通知",

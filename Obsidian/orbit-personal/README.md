@@ -6,7 +6,7 @@ Orbit in Obsidian Personal is five Obsidian plugins for one person's vault: task
 
 Every task, review and notification in it is yours. So nothing names a person: there are no accounts, no assignees or authors, and an `@name` in a note is plain text. The vault does not have to be a Git repository, and syncing stays with whatever you already use, such as Obsidian Sync.
 
-**Current version: 0.0.8.** Obsidian desktop 1.14 or newer; earlier releases were checked on Obsidian 1.15.0 and 1.15.1 on macOS.
+**Current version: 0.0.9.** Obsidian desktop 1.14 or newer; earlier releases were checked on Obsidian 1.15.0 and 1.15.1 on macOS.
 
 | Plugin | In Obsidian's list | What it does |
 | --- | --- | --- |
@@ -34,7 +34,7 @@ node build.mjs
 node install.mjs "/path/to/your vault" --enable
 ```
 
-Or unpack `orbit-personal-0.0.8.zip` from the [release](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-personal-v0.0.8) and run its `install.mjs` the same way; without Node.js, copy the five plugin folders into `<vault>/.obsidian/plugins/` yourself and turn them on.
+Or unpack `orbit-personal-0.0.9.zip` from the [release](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases/tag/orbit-personal-v0.0.9) and run its `install.mjs` the same way; without Node.js, copy the five plugin folders into `<vault>/.obsidian/plugins/` yourself and turn them on.
 
 The installer copies `main.js`, `manifest.json` and `styles.css` of each plugin into `<vault>/.obsidian/plugins/<id>/`. It keeps every `data.json` and changes no note. Its options:
 

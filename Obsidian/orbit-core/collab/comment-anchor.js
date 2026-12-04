@@ -73,10 +73,12 @@ function captureAnchor(path, raw, { from = 0, to = 0, documentKey = "" } = {}) {
 }
 
 const MAX_HITS = 200, SHORT_QUOTE = 12, MIN_CONTEXT = 4, CLEAR_LEAD = 3, SIMILAR = 0.5, LIKENESS = 24, MAX_PAIRS = 400, STRONG = 8;
+const EVIDENCE_MIN = 18, OWN_SHARE = 0.6, SPAN_SLACK = 3;
 const TAILS = [32, 24, 16, 12, 8, 6], SKIPS = [0, 8, 16];
 const HEADING_LINE = /(?:^|\n)[ \t]{0,3}#{1,6}(?=[ \t\n]|$)/, HEADING_INSIDE = /\n[ \t]{0,3}#{1,6}(?=[ \t\n]|$)/;
 const CJK = "\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\p{sc=Hangul}";
 const TOKEN = new RegExp(`[${CJK}]+|(?:(?![${CJK}])[\\p{L}\\p{N}_])+`, "gu"), CJK_RUN = new RegExp(`^[${CJK}]`, "u"), CJK_CHAR = new RegExp(`[${CJK}]`, "u");
+const OWN_UNIT = new RegExp(`[${CJK}]|(?:(?![${CJK}])[\\p{L}\\p{N}_])+`, "gu");
 function weightedLength(text) {
   const str = String(text || "");
   let score = 0;
@@ -333,6 +335,25 @@ function approximate(text, basis, quote, edge, forward) {
   if (!best || best.dice < SIMILAR) return null;
   return forward ? { from: edge, to: best.at, dice: best.dice } : { from: best.at, to: edge, dice: best.dice };
 }
+function ownUnits(text) {
+  const counts = new Map();
+  for (const match of String(text || "").matchAll(OWN_UNIT)) { const unit = match[0].toLowerCase(); counts.set(unit, (counts.get(unit) || 0) + 1); }
+  return counts;
+}
+function ownShare(quote, located) {
+  const want = ownUnits(quote), have = ownUnits(located);
+  let total = 0, shared = 0;
+  for (const [unit, count] of want) { total += count; shared += Math.min(count, have.get(unit) || 0); }
+  return total ? shared / total : 0;
+}
+function evidenced(text, item, quote) {
+  if (!quote || !quote.trim()) return true;
+  const located = text.slice(item.from, item.to);
+  if (located === quote) return true;
+  if (item.from === item.to) return Boolean(item.strong);
+  if (weightedLength(quote.trim()) < EVIDENCE_MIN || located.length > SPAN_SLACK * quote.length + 20) return false;
+  return ownShare(quote, located) >= OWN_SHARE;
+}
 function locateBasis(text, basis, matterEnd, memo) {
   const once = (kind, key, run) => { const id = `${kind}\0${key}`; if (!memo.has(id)) memo.set(id, run()); return memo.get(id); };
   let quoteBag = null;
@@ -413,6 +434,7 @@ function locateBasis(text, basis, matterEnd, memo) {
     if (item.exact || item.from > hit.from || item.to < hit.to) continue;
     candidates.delete(key); if (item.score > hit.score) { hit.score = item.score; hit.strong ||= item.strong; }
   }
+  for (const [key, item] of candidates) if (!evidenced(text, item, basis.quote)) candidates.delete(key);
   const ranked = [...candidates.values()].sort((a, b) => b.score - a.score);
   if (!ranked.length) return overflow ? { ambiguous: true } : null;
   const [best, second] = ranked;
@@ -511,4 +533,4 @@ function resolveAnchor(anchor, raw, hints = [], { strict = false, documentHash =
 function commentTopic(values) {
   return values.documentId ? { kind: "document", id: values.documentId } : values.decisionId ? { kind: "decision", id: values.decisionId } : { kind: "task", id: values.taskId };
 }
-module.exports = { DOC_CACHE_MAX_CHARS, captureAnchor, resolveAnchor, validateAnchor, commentPath, excludedNote, archivedNote, normalized, commentTopic, lineAt, anchorHash, canonical, commonPrefix, commonSuffix };
+module.exports = { DOC_CACHE_MAX_CHARS, EVIDENCE_MIN, OWN_SHARE, ownShare, weightedLength, captureAnchor, resolveAnchor, validateAnchor, commentPath, excludedNote, archivedNote, normalized, commentTopic, lineAt, anchorHash, canonical, commonPrefix, commonSuffix };

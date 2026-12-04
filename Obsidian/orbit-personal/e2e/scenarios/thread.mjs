@@ -36,6 +36,15 @@ async function typeInto(host, scope) {
 }
 const expand = host => host.eval(() => { const card = document.querySelector('.orbit-comments-sidebar-list .orbit-comments-card'); const toggle = [...(card?.querySelectorAll('button') || [])].find(item => /^评论（\d+）$/.test((item.getAttribute('aria-label') || item.textContent).trim())); const state = toggle?.getAttribute('aria-expanded') ?? null; if (toggle && state !== 'true') toggle.click(); return state; });
 const rowShown = (host, text) => until(host, wanted => [...document.querySelectorAll('.orbit-comments-sidebar-list .orbit-comments-card .orbit-discussion-comment')].some(item => item.textContent.includes(wanted) && [...item.querySelectorAll('button')].some(button => button.offsetParent && (button.getAttribute('aria-label') || '') === '编辑')), [text], `the row "${text}"`);
+const SIDEBAR = 'orbit-comments-sidebar';
+const commentTabs = host => host.eval(type => {
+  const ids = [];
+  const walk = item => { if (!item) return; if (typeof item.getViewState === 'function' && !Array.isArray(item.children)) { if (item.getViewState().type === type) ids.push(item.id); return; } for (const child of item.children || []) walk(child); };
+  walk(window.app.workspace.rightSplit);
+  let record = null;
+  try { record = window.app.loadLocalStorage('orbit-sidebar-tabs'); } catch { record = null; }
+  return { ids, seeded: record?.seeded || [] };
+}, SIDEBAR);
 const pressIn = (host, name) => host.eval(label => { const card = document.querySelector('.orbit-comments-sidebar-list .orbit-comments-card'); const button = [...(card?.querySelectorAll('button') || [])].find(item => item.offsetParent && (item.getAttribute('aria-label') || item.textContent.trim()).startsWith(label)); button?.click(); return Boolean(button); }, name);
 
 export async function run(env, built, run, results) {
@@ -49,6 +58,8 @@ export async function run(env, built, run, results) {
     await host.eval(() => window.app.commands.executeCommandById('orbit-personal:show-sidebar'));
     await until(host, () => Boolean(document.querySelector('.orbit-comments-sidebar-list .orbit-comments-card .orbit-discussion-comment')), [], 'the thread in the sidebar');
     const root = await record(host, 'Is the timeline final?');
+    const startTabs = await commentTabs(host);
+    run.check('The right sidebar holds exactly one Comments tab, added once on this device, and the command shows that tab', startTabs.ids.length === 1 && startTabs.seeded.includes(SIDEBAR), startTabs);
 
     const replyOpened = await clickIn(host, 'Is the timeline final?', '回复');
     await until(host, () => [...document.querySelectorAll('.orbit-comments-sidebar-list .orbit-comments-card .cm-content')].some(item => item.offsetParent), [], 'the reply editor');
@@ -95,6 +106,12 @@ export async function run(env, built, run, results) {
     const tree = await axTree(host, '.orbit-comments-sidebar-list');
     const bad = tree.filter(item => item.role === 'button' && (!item.name || !item.focusable));
     run.check('The thread view reads as a named list with named, focusable buttons', tree.some(item => item.role === 'list' && item.name === '评论') && bad.length === 0, { bad, buttons: tree.filter(item => item.role === 'button').map(item => item.name) });
+    const loaded = await host.eval(async type => { const leaf = window.app.workspace.getLeavesOfType(type)[0]; await leaf?.loadIfDeferred?.(); window.app.saveLocalStorage('orbit-sidebar-tabs', null); return Boolean(leaf && !leaf.isDeferred); }, SIDEBAR);
+    await host.eval(async () => { await window.app.plugins.disablePlugin('orbit-personal'); try { await window.app.plugins.loadManifests?.(); } catch {} await window.app.plugins.enablePlugin('orbit-personal'); return true; });
+    await host.waitFor(() => window.app.plugins.plugins['orbit-personal']?.api?.status?.().state === 'ready', [], { timeout: 60000, label: 'Orbit in Obsidian Personal ready again' });
+    await sleep(2000);
+    const reloadTabs = await commentTabs(host);
+    run.check('Turning Orbit in Obsidian Personal off and on while its Comments tab is loaded, on a device without the record, keeps that one tab in its place and only marks it', loaded && JSON.stringify(reloadTabs.ids) === JSON.stringify(startTabs.ids) && reloadTabs.seeded.includes(SIDEBAR), { loaded, start: startTabs, reload: reloadTabs });
     const errors = hosts.flatMap(item => item.consoleErrors.map(text => `${item.name}: ${text}`)).filter(text => /orbit|comment/i.test(text));
     run.check('No console error of Orbit during the scenario', errors.length === 0, errors.slice(0, 5));
   } finally {

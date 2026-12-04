@@ -11,10 +11,10 @@ class SelectionToolbar {
     this.label = doc.createElement("span"); this.label.className = "orbit-ui-btn-label"; this.label.textContent = t("Comment on selection"); this.control.appendChild(this.label);
     this.control.setAttribute("aria-label", t("Comment on selection (Mod+Shift+M)")); doc.body.appendChild(this.control);
     this.extra = doc.createElement("button"); this.extra.type = "button"; this.extra.className = "orbit-ui-btn orbit-comment-selection is-extra"; this.extra.hidden = true;
-    const extraGlyph = doc.createElement("span"); extraGlyph.className = "orbit-comment-selection-icon"; this.extra.appendChild(extraGlyph); icon(extraGlyph, "text-cursor-input");
+    const extraGlyph = this.extraGlyph = doc.createElement("span"); extraGlyph.className = "orbit-comment-selection-icon"; this.extra.appendChild(extraGlyph); icon(extraGlyph, "text-cursor-input"); this.extraIcon = "text-cursor-input";
     this.extraLabel = doc.createElement("span"); this.extraLabel.className = "orbit-ui-btn-label"; this.extra.appendChild(this.extraLabel); doc.body.appendChild(this.extra);
     for (const type of ["pointerdown", "mousedown"]) this.extra.addEventListener(type, event => event.preventDefault());
-    this.extra.addEventListener("click", () => { const action = this.extraAction; if (!action || !this.snapshot || this.disposed) return; action.activate(); this.activate(); });
+    this.extra.addEventListener("click", () => { const action = this.extraAction; if (!action || !this.snapshot || this.disposed) return; action.activate(); if (!action.alone) this.activate(); });
     this.control.addEventListener("pointerdown", event => event.preventDefault());
     this.control.addEventListener("mousedown", event => event.preventDefault());
     this.control.addEventListener("click", () => this.activate());
@@ -30,7 +30,7 @@ class SelectionToolbar {
       this.placeFrame = nextFrame(win, () => { this.placeFrame = null; this.place(); });
     };
     const reposition = () => this.schedulePlace();
-    const menu = () => { cancelPlace(); this.snapshot = null; this.control.hidden = true; this.extra.hidden = true; };
+    const menu = () => { if (this.snapshot?.extra?.alone) return; cancelPlace(); this.snapshot = null; this.control.hidden = true; this.extra.hidden = true; };
     doc.addEventListener?.("scroll", reposition, true); win?.addEventListener("resize", reposition); doc.addEventListener?.("contextmenu", menu, true);
     this.release = () => {
       cancelPlace();
@@ -44,11 +44,15 @@ class SelectionToolbar {
     this.snapshot = snapshot; this.control.hidden = false;
     this.label.textContent = t(snapshot.refused ? "Use source mode for exact selection" : this.owner?.selectionLabel?.(snapshot) || "Comment on selection");
     this.control.classList.toggle("is-refused", Boolean(snapshot.refused)); this.control.classList.toggle("mod-primary", !snapshot.refused);
+    if (snapshot.title) this.control.title = snapshot.title; else this.control.removeAttribute("title");
     let extra = null;
-    try { extra = snapshot.refused ? null : this.owner?.selectionExtra?.(snapshot) || null; } catch { extra = null; }
-    this.extraAction = extra; this.extraLabel.textContent = extra ? t(extra.label) : "";
+    try { extra = snapshot.refused ? null : snapshot.extra || this.owner?.selectionExtra?.(snapshot) || null; } catch { extra = null; }
+    this.extraAction = extra; this.extraLabel.textContent = extra && !extra.alone ? t(extra.label) : "";
+    const glyph = extra?.icon || "text-cursor-input";
+    if (glyph !== this.extraIcon) { this.extraGlyph.replaceChildren(); icon(this.extraGlyph, glyph); this.extraIcon = glyph; }
+    this.extra.classList.toggle("is-close", Boolean(extra?.alone));
     this.extra.hidden = !extra;
-    if (extra) this.extra.setAttribute("aria-label", t(extra.label));
+    if (extra) { this.extra.setAttribute("aria-label", t(extra.label)); this.extra.title = t(extra.label); } else this.extra.removeAttribute("title");
     this.schedulePlace();
   }
   place() {
