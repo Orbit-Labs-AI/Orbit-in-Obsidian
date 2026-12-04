@@ -10,10 +10,10 @@ const permissions = require("../../orbit-collab-core/permissions");
 const { useEdition } = require("../../orbit-core/comments/edition");
 const { CommentsCorePlugin } = require("../../orbit-core/comments/plugin-core");
 const { TEAM_ADAPTER } = require("./team-adapter");
+const { registerHistorySource } = require("../../orbit-core/collab/history-source");
 
 const changes = () => require("../../orbit-collab-core/changes");
 const gitHistory = () => require("../../orbit-collab-core/git-history");
-const { registerHistorySource } = require("../../orbit-core/collab/history-source");
 
 const COMMENT_LOCAL_CATALOG = Object.freeze({
   "{field}: {value}": "{field}：{value}",
@@ -80,68 +80,60 @@ const COMMENT_LOCAL_CATALOG = Object.freeze({
 });
 
 const COMMENT_CATALOGS = Object.freeze([
-  () => require("../../orbit-core/locales/shared/common"),
-  () => require("../../orbit-core/locales/shared/board"),
-  () => require("../../orbit-core/locales/shared/notify"),
-  () => require("../../orbit-core/locales/shared/ui-dialogs"),
-  () => require("../../orbit-core/locales/shared/ui-widgets"),
-  () => require("../../orbit-core/locales/collab/common"),
-  () => require("../../orbit-core/locales/collab/ui-dialogs"),
-  () => require("../../orbit-core/locales/collab/ui-widgets"),
-  () => require("../../orbit-core/locales/collab/comments"),
-  () => require("../../orbit-core/locales/collab/discussion"),
-  () => require("../../orbit-core/locales/collab/changes"),
-  () => require("../../orbit-core/locales/collab/board-links"),
-  () => require("../../orbit-core/locales/collab/board-panels"),
-  () => require("../../orbit-core/locales/collab/board-posts"),
-  () => require("../../orbit-core/locales/shared/loading"),
-  () => require("../../orbit-core/locales/shared/overlay"),
-  () => require("../../orbit-core/locales/shared/controls"),
-  COMMENT_LOCAL_CATALOG,
+  () => require("../../orbit-core/locales/shared/common"), () => require("../../orbit-core/locales/shared/board"),
+  () => require("../../orbit-core/locales/shared/notify"), () => require("../../orbit-core/locales/shared/ui-dialogs"),
+  () => require("../../orbit-core/locales/shared/ui-widgets"), () => require("../../orbit-core/locales/collab/common"),
+  () => require("../../orbit-core/locales/collab/ui-dialogs"), () => require("../../orbit-core/locales/collab/ui-widgets"),
+  () => require("../../orbit-core/locales/collab/comments"), () => require("../../orbit-core/locales/collab/discussion"),
+  () => require("../../orbit-core/locales/collab/changes"), () => require("../../orbit-core/locales/collab/board-links"),
+  () => require("../../orbit-core/locales/collab/board-panels"), () => require("../../orbit-core/locales/collab/board-posts"),
+  () => require("../../orbit-core/locales/shared/loading"), () => require("../../orbit-core/locales/shared/overlay"),
+  () => require("../../orbit-core/locales/shared/controls"), COMMENT_LOCAL_CATALOG,
 ]);
 registerCatalogs(COMMENT_CATALOGS);
 useEdition(TEAM_ADAPTER);
-const CHANGES_DELAY = 3000;
-const CHANGES_CONCURRENCY = 2;
-const CHANGE_CACHE_MAX_NOTES = 128;
+
+const CHANGES_DELAY = 3000, CHANGES_CONCURRENCY = 2, CHANGE_CACHE_MAX_NOTES = 128;
 
 class OrbitCommentsPlugin extends CommentsCorePlugin {
   get adapter() { return TEAM_ADAPTER; }
+  get historyShown() { return true; }
   startEdition() {
     this.logger = createLogger(this.app, { plugin: this.manifest?.id || "orbit-comments", build: this.manifest?.version });
-    permissions.configurePermissions({ isAdmin: login => { try { return this.app.plugins?.plugins?.["orbit-identity"]?.api?.isAdmin?.(login) === true; } catch { return false; } } });
-    if (typeof this.registerEvent === "function" && typeof this.app.workspace?.on === "function") this.registerEvent(this.app.workspace.on("orbit-sync:team-settings", () => {
-      if (this.settingsTab?.containerEl?.isConnected) this.settingsTab.display();
-    }));
+    permissions.configurePermissions({ isAdmin: l => { try { return this.app.plugins?.plugins?.["orbit-identity"]?.api?.isAdmin?.(l) === true; } catch { return false; } } });
+    if (typeof this.registerEvent === "function" && typeof this.app.workspace?.on === "function")
+      this.registerEvent(this.app.workspace.on("orbit-sync:team-settings", () => { if (this.settingsTab?.containerEl?.isConnected) this.settingsTab.display(); }));
   }
   stopEdition() { void this.logger?.dispose().catch(() => {}); }
   useLanguage() { configureI18n(languageResolver(this.app, { preferredBy: TEAM_ADAPTER.host })); }
   addSettingsTab() { return addSettingsTab(this); }
-  followStore() { return followLayout(this, () => { const hints = this.service?.hints; if (hints && !hints.disposed) { hints.reset?.(); void hints.load(); } }); }
+  followStore() { return followLayout(this, () => { const h = this.service?.hints; if (h && !h.disposed) { h.reset?.(); void h.load(); } }); }
   discussionModule() { return require("./discussion"); }
-  get historyShown() { return true; }
+
   watchChanges() {
     if (!this.active) return;
     this.releaseHistory?.();
-    this.releaseHistory = registerHistorySource(this.app, { kind: "git", revision: () => this.changesHead || "", versions: async (path, basis, options) => {
-      const git = await this.changesGit();
-      if (!git) throw new Error("The note's Git history is not ready.");
-      if (this.gitSource?.git !== git) this.gitSource = { git, source: require("../../orbit-collab-core/history-source-git").createGitHistorySource({ git }) };
-      return this.gitSource.source.versions(path, basis, options);
-    } });
-    const root = this.app.vault.adapter?.getBasePath?.();
-    if (!root) return;
+    this.releaseHistory = registerHistorySource(this.app, {
+      kind: "git",
+      revision: () => this.changesHead || this.gitSource?.source?.revision?.() || "",
+      versions: async (path, basis, options) => {
+        const git = await this.changesGit();
+        if (!git) throw new Error("The note's Git history is not ready.");
+        if (this.gitSource?.git !== git) this.gitSource = { git, source: require("../../orbit-collab-core/history-source-git").createGitHistorySource({ git }) };
+        return this.gitSource.source.versions(path, basis, options);
+      },
+    });
+    const root = this.app.vault.adapter?.getBasePath?.(); if (!root) return;
     const { watchHead, useGitLogger } = gitHistory();
     useGitLogger(this.logger);
-    try { this.stopHead = watchHead({ root, onChange: move => this.changesMoved(move?.after) }); } catch { this.stopHead = null; }
-    void changes().movedPaths(this.app, null).then(({ head }) => { if (this.active && !this.changesHead) this.changesHead = head; }, () => {});
+    try { this.stopHead = watchHead({ root, onChange: m => this.changesMoved(m?.after) }); } catch { this.stopHead = null; }
+    void changes().movedPaths(this.app, null).then(({ head }) => { if (this.active && head && !this.changesHead) { this.changesHead = head; this.service?.schedule?.(); } }, () => {});
   }
   headMoved(detail) {
     if (!this.active) return;
-    const after = typeof detail?.after === "string" && detail.after ? detail.after : "";
-    const follows = Boolean(after) && (!this.changesHead || detail?.before === this.changesHead);
+    const after = typeof detail?.after === "string" && detail.after ? detail.after : "", follows = Boolean(after) && (!this.changesHead || detail?.before === this.changesHead);
     if (follows && detail?.own === true) { this.changesHead = after; return; }
-    const lists = ["added", "modified", "deleted"].map(field => detail?.[field]);
+    const lists = ["added", "modified", "deleted"].map(f => detail?.[f]);
     if (follows && lists.every(Array.isArray)) { this.changesHead = after; this.changesTouched(new Set(lists.flat())); return; }
     this.changesMoved(after);
   }
@@ -149,75 +141,50 @@ class OrbitCommentsPlugin extends CommentsCorePlugin {
     if (!this.active) return null;
     const root = this.app?.vault?.adapter?.getBasePath?.();
     if (typeof root !== "string" || !root) { this.disposeChangesGit(); return null; }
-    if (this._changesGitPool && this._changesGitPool.root === root && !this._changesGitPool.disposed) {
-      return this._changesGitPool.promise;
-    }
+    if (this._changesGitPool?.root === root && !this._changesGitPool.disposed) return this._changesGitPool.promise;
     this.disposeChangesGit();
-    const pool = { root, disposed: false, instance: null, promise: null };
-    const { GitHistory, gitBinary, useGitLogger } = gitHistory();
+    const pool = { root, disposed: false, instance: null, promise: null }, { GitHistory, gitBinary, useGitLogger } = gitHistory();
     useGitLogger(this.logger);
     pool.promise = (async () => {
       const gitPath = await gitBinary(this.app);
       if (!this.active || pool.disposed || this._changesGitPool !== pool) return null;
       const git = new GitHistory({ root, gitPath, logger: this.logger });
-      if (!this.active || pool.disposed || this._changesGitPool !== pool) {
-        try { git.dispose(); } catch {}
-        return null;
-      }
-      pool.instance = git;
-      return git;
+      if (!this.active || pool.disposed || this._changesGitPool !== pool) { try { git.dispose(); } catch {} return null; }
+      return (pool.instance = git);
     })().catch(() => null);
-    this._changesGitPool = pool;
-    return pool.promise;
+    this._changesGitPool = pool; return pool.promise;
   }
   disposeChangesGit() {
-    const pool = this._changesGitPool;
-    this._changesGitPool = null;
-    if (!pool) return;
-    pool.disposed = true;
-    try { pool.instance?.dispose?.(); } catch {}
-    pool.instance = null;
+    const p = this._changesGitPool; this._changesGitPool = null; if (!p) return;
+    p.disposed = true; try { p.instance?.dispose?.(); } catch {} p.instance = null;
   }
   async runQueuedChange(path) {
-    const git = await this.changesGit();
-    if (!this.active) return null;
+    const git = await this.changesGit(); if (!this.active) return null;
     const all = await changes().listChanges(this.app, path, git ? { git } : undefined);
     return this.active ? all : null;
   }
   drainChangesQueue() {
-    const queue = this.changesQueue;
-    if (!queue?.length || !this.active) return;
+    const q = this.changesQueue; if (!q?.length || !this.active) return;
     if (!this.changesIdle && this.startup && !this.startup.reached("idle")) {
-      if (!this.changesWaiting) {
-        this.changesWaiting = true;
-        void this.startup.when("idle").then(() => { this.changesWaiting = false; this.changesIdle = true; this.drainChangesQueue(); });
-      }
+      if (!this.changesWaiting) { this.changesWaiting = true; void this.startup.when("idle").then(() => { this.changesWaiting = false; this.changesIdle = true; this.drainChangesQueue(); }); }
       return;
     }
-    while (this.active && (this.changesInFlight || 0) < CHANGES_CONCURRENCY && queue.length) {
-      const task = queue.shift();
-      if (!task || this.changeCache?.get(task.path)?.loading !== task.token) continue;
+    while (this.active && (this.changesInFlight || 0) < CHANGES_CONCURRENCY && q.length) {
+      const task = q.shift(); if (!task || this.changeCache?.get(task.path)?.loading !== task.token) continue;
       this.changesInFlight = (this.changesInFlight || 0) + 1;
       void this.runQueuedChange(task.path)
-        .then(
-          all => { if (Array.isArray(all)) task.settle({ all }); else task.settle(task.entry.value || { all: [] }); },
-          () => task.settle(task.entry.value || { all: [] }),
-        )
-        .finally(() => {
-          this.changesInFlight = Math.max(0, (this.changesInFlight || 1) - 1);
-          this.drainChangesQueue();
-        });
+        .then(all => task.settle(Array.isArray(all) ? { all } : task.entry.value || { all: [] }), () => task.settle(task.entry.value || { all: [] }))
+        .finally(() => { this.changesInFlight = Math.max(0, (this.changesInFlight || 1) - 1); this.drainChangesQueue(); });
     }
   }
   rememberChange(path, entry) {
-    const cache = (this.changeCache ||= new Map());
-    cache.delete(path); cache.set(path, entry);
-    while (cache.size > CHANGE_CACHE_MAX_NOTES) cache.delete(cache.keys().next().value);
+    const c = (this.changeCache ||= new Map()); c.delete(path); c.set(path, entry);
+    while (c.size > CHANGE_CACHE_MAX_NOTES) c.delete(c.keys().next().value);
   }
   changesOf(path) {
     if (!this.active || typeof path !== "string" || !/\.md$/i.test(path) || archivedPath(path, this.app)) return null;
     const cache = (this.changeCache ||= new Map()), entry = cache.get(path) || {}, actor = this.provider()?.getActor?.() || "";
-    const answer = value => (value ? { all: value.all, others: actor ? value.all.filter(change => change.editor && change.editor !== actor) : [] } : null);
+    const answer = v => (v ? { all: v.all, others: actor ? v.all.filter(c => c.editor && c.editor !== actor) : [] } : null);
     if ((entry.value && !entry.stale) || entry.loading) return answer(entry.value);
     const token = {}; this.rememberChange(path, { ...entry, loading: token });
     const settle = value => {
@@ -227,46 +194,37 @@ class OrbitCommentsPlugin extends CommentsCorePlugin {
       if (value?.all?.length && !this.readingRailFor(path)) this.syncReadingRails(undefined, new Set([path]));
     };
     (this.changesQueue ||= []).push({ path, token, entry, settle });
-    this.drainChangesQueue();
-    return answer(entry.value);
+    this.drainChangesQueue(); return answer(entry.value);
   }
   changesMoved(target = "") {
     if (!this.active || (target && target === this.changesHead)) return;
-    this.changesTarget = target;
-    clearTimeout(this.changesTimer);
+    this.changesTarget = target; clearTimeout(this.changesTimer);
     this.changesTimer = setTimeout(() => { void this.changesRefresh(); }, CHANGES_DELAY);
   }
   async changesRefresh() {
     if (!this.active || (this.changesTarget && this.changesTarget === this.changesHead)) return;
-    let moved = { head: null, paths: null };
-    try { moved = await changes().movedPaths(this.app, this.changesHead); } catch { moved = { head: null, paths: null }; }
+    let moved = { head: null, paths: null }; try { moved = await changes().movedPaths(this.app, this.changesHead); } catch {}
     if (!this.active) return;
     if (moved.head) this.changesHead = moved.head;
     this.changesTouched(moved.paths);
   }
   changesTouched(moved) {
-    const cache = this.changeCache || new Map();
-    const touched = path => !moved || moved.has(path) || (cache.get(path)?.value?.all || []).some(change => moved.has(change.oldPath));
-    const shown = new Set([...(this.rails || [])].filter(rail => rail.alive && rail.path).map(rail => rail.path));
-    for (const [path, entry] of [...cache]) {
-      if (!touched(path)) continue;
-      if (shown.has(path)) cache.set(path, { ...entry, stale: true, loading: null }); else cache.delete(path);
+    const cache = this.changeCache || new Map(), shown = new Set([...(this.rails || [])].filter(r => r.alive && r.path).map(r => r.path));
+    for (const [p, e] of [...cache]) {
+      if (moved && !moved.has(p) && !(e?.value?.all || []).some(c => moved.has(c.oldPath))) continue;
+      if (shown.has(p)) cache.set(p, { ...e, stale: true, loading: null }); else cache.delete(p);
     }
-    for (const path of shown) if (cache.get(path)?.stale) this.changesOf(path);
+    for (const p of shown) if (cache.get(p)?.stale) this.changesOf(p);
   }
   changesSince(path) {
     const visits = (this.visits ||= new Map());
-    if (!visits.has(path)) {
-      const actor = this.provider()?.getActor?.() || "";
-      const { lastSeen, markSeen } = changes();
-      visits.set(path, lastSeen(this.app, actor, path)); markSeen(this.app, actor, path);
-    }
+    if (!visits.has(path)) { const actor = this.provider()?.getActor?.() || "", { lastSeen, markSeen } = changes(); visits.set(path, lastSeen(this.app, actor, path)); markSeen(this.app, actor, path); }
     return visits.get(path);
   }
   endVisits() {
     if (!this.visits?.size) return;
-    const open = new Set(this.app.workspace.getLeavesOfType("markdown").map(leaf => leaf.view?.file?.path).filter(Boolean));
-    for (const path of [...this.visits.keys()]) if (!open.has(path)) this.visits.delete(path);
+    const open = new Set(this.app.workspace.getLeavesOfType("markdown").map(l => l.view?.file?.path).filter(Boolean));
+    for (const p of [...this.visits.keys()]) if (!open.has(p)) this.visits.delete(p);
   }
   async openNoteChanges(path, { since: from } = {}) {
     const since = Number.isFinite(from) ? from : this.changesSince(path), view = changes();
@@ -274,14 +232,10 @@ class OrbitCommentsPlugin extends CommentsCorePlugin {
     await view.openChanges(this.app, path, { since, onSeen: () => { this.visits?.set(path, Date.now()); this.changesShown(path); } });
   }
   stopHistory() {
-    try { this.releaseHistory?.(); } catch {}
-    this.releaseHistory = null;
-    try { this.stopHead?.(); } catch {}
-    this.stopHead = null;
-    clearTimeout(this.changesTimer);
-    this.changeCache?.clear();
-    if (this.changesQueue) this.changesQueue.length = 0;
-    this.changesInFlight = 0;
+    try { this.releaseHistory?.(); } catch {} this.releaseHistory = null;
+    try { this.stopHead?.(); } catch {} this.stopHead = null;
+    clearTimeout(this.changesTimer); this.changeCache?.clear();
+    if (this.changesQueue) this.changesQueue.length = 0; this.changesInFlight = 0;
     this.disposeChangesGit();
   }
   ensureProvider() {
@@ -290,15 +244,15 @@ class OrbitCommentsPlugin extends CommentsCorePlugin {
     if (identity === this.registeredWith && this.service && identity.comments === this.service) return;
     this.registering = true;
     try {
-      const previous = this.unregister; this.unregister = null; this.registeredWith = null; this.service = null;
-      try { previous?.(); } catch {}
+      const prev = this.unregister; this.unregister = null; this.registeredWith = null; this.service = null;
+      try { prev?.(); } catch {}
       if (!this.active) return;
       let created = null;
-      const unregister = identity.registerCommentsProvider(host => (created = new CommentsService(host)));
-      if (typeof unregister === "function") { this.unregister = unregister; this.registeredWith = identity; this.service = created; }
-    } catch { this.service = null; }
-    finally { this.registering = false; }
+      const off = identity.registerCommentsProvider(host => (created = new CommentsService(host)));
+      if (typeof off === "function") { this.unregister = off; this.registeredWith = identity; this.service = created; }
+    } catch { this.service = null; } finally { this.registering = false; }
     this.announce();
   }
 }
+
 module.exports = OrbitCommentsPlugin;

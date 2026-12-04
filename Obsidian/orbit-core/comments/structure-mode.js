@@ -5,438 +5,287 @@ const { nextFrame, reportUncaught } = require("../runtime/frame");
 const { normalized } = require("../collab/comment-anchor");
 const { BLOCK_LABELS, BLOCK_ICONS } = require("./block-labels");
 const { chip } = require("../ui/controls");
+const { node } = require("./comment-panel");
 const pick = require("./structure-pick");
 
 const structures = () => require("../collab/structure");
 const readingMarks = () => require("./reading-selection");
-const BOM = String.fromCharCode(0xfeff);
 const KEYS = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Enter", "Escape", "Home", "End"]);
-const STAND_OFF_X = 10, STAND_OFF_Y = 4, LABEL_GAP = 6, EDGE = 2;
+const STAND_X = 10, STAND_Y = 4, LABEL_GAP = 6, EDGE = 2, COMPACT_CHIP = 24;
 const FOREIGN = ".orbit-comments-margin, .orbit-comments-popover, .orbit-comment-selection, .orbit-comments-structure-label, .orbit-ui-overlay";
 
-function node(parent, tag, className, text) {
-  const el = parent.ownerDocument.createElement(tag);
-  if (className) el.className = className;
-  if (text !== undefined) el.textContent = text;
-  parent.appendChild(el);
-  return el;
-}
-
+const lineRange = (a, b) => b > a ? t("Lines {from}–{to}", { from: a + 1, to: b + 1 }) : t("Line {line}", { line: a + 1 });
 function describe(block) {
   if (!block) return "";
-  const kind = t(BLOCK_LABELS[block.kind] || "Paragraph"), extent = structures().extentOf(block);
-  const where = [...(block.headings || []), ...(block.kind === "heading" ? [block.title] : [])].join(" › ");
-  const lines = extent.endLine > extent.line ? t("Lines {from}–{to}", { from: extent.line + 1, to: extent.endLine + 1 }) : t("Line {line}", { line: extent.line + 1 });
-  return [kind, where, lines].filter(Boolean).join(" · ");
+  const ext = structures().extentOf(block), where = [...(block.headings || []), ...(block.kind === "heading" ? [block.title] : [])].join(" › ");
+  return [t(BLOCK_LABELS[block.kind] || "Paragraph"), where, lineRange(ext.line, ext.endLine)].filter(Boolean).join(" · ");
 }
-
-function describeSpan(structure, span) {
+function describeSpan(st, span) {
   if (!span) return "";
-  const single = pick.exactBlock(structure, span);
-  if (single) return describe(single);
-  const count = Math.max(2, pick.spanBlocks(structure, span).length);
-  const lines = span.endLine > span.line ? t("Lines {from}–{to}", { from: span.line + 1, to: span.endLine + 1 }) : t("Line {line}", { line: span.line + 1 });
-  return [t("{count} structures", { count }), lines].join(" · ");
+  const single = pick.exactBlock(st, span);
+  return single ? describe(single) : [t("{count} structures", { count: Math.max(2, pick.spanBlocks(st, span).length) }), lineRange(span.line, span.endLine)].join(" · ");
 }
+const ownListItems = el => [...el.querySelectorAll("li")].filter(li => { const nest = li.closest(".internal-embed, .callout"); return !nest || !el.contains(nest); });
 
 class StructureMode {
   constructor(plugin, view, { onExit = () => {} } = {}) {
     this.plugin = plugin; this.view = view; this.file = view.file; this.path = view.file?.path || ""; this.onExit = onExit;
-    this.reading = view.getMode?.() === "preview"; this.alive = true; this.listeners = []; this.frame = null; this.composing = false; this.drag = null;
-    this.doc = view.containerEl.ownerDocument; this.win = this.doc.defaultView;
-    const snapshot = this.reading ? plugin.sourceSnapshots?.get(this.path) : null;
-    const raw = this.reading ? snapshot?.text : view.editor?.getValue?.();
-    if (typeof raw !== "string" || (this.reading && snapshot.file !== this.file)) throw new Error(t("Comments are not available for this note: it is outside the shared workspace."));
+    this.reading = view.getMode?.() === "preview"; this.alive = true; this.listeners = []; this.frame = this.drag = this.span = this.hovered = this.tag = null;
+    this.composing = false; this.drawn = new Map(); this.doc = view.containerEl.ownerDocument; this.win = this.doc.defaultView;
+    const snap = this.reading ? plugin.sourceSnapshots?.get(this.path) : null, raw = this.reading ? snap?.text : view.editor?.getValue?.();
+    if (typeof raw !== "string" || (this.reading && snap.file !== this.file)) throw new Error(t("Comments are not available for this note: it is outside the shared workspace."));
     this.scroller = this.reading ? plugin.scrollerOf?.(view) || null : view.editor?.cm?.scrollDOM || null;
     if (!this.scroller) throw new Error(t("Open a Markdown note first."));
-    this.useText(raw, snapshot);
+    this.useText(raw, snap);
     if (!pick.basicBlocks(this.parsed).length) throw new Error(t("This note has no structure to comment on yet."));
-    this.span = null; this.hovered = null; this.drawn = new Map(); this.tag = null; this.tagKey = ""; this.labelWidth = 0;
-    try { this.enter(view, plugin); }
-    catch (error) { this.fail(error, "start"); throw error; }
+    try { this.enter(view, plugin); } catch (e) { this.fail(e, "start"); throw e; }
   }
   enter(view, plugin) {
-    let positioned = true;
-    try { positioned = this.win.getComputedStyle(this.scroller).position !== "static"; } catch {}
-    this.hostClasses = ["orbit-comments-structure-host", ...(positioned ? [] : ["is-static"])];
+    let pos = true; try { pos = this.win.getComputedStyle(this.scroller).position !== "static"; } catch {}
+    this.hostClasses = ["orbit-comments-structure-host", ...(pos ? [] : ["is-static"])];
     this.scroller.classList.add(...this.hostClasses);
     this.layer = node(this.scroller, "div", "orbit-comments-structure-layer"); this.layer.setAttribute("aria-hidden", "true");
     this.box = node(this.layer, "div", "orbit-comments-structure-box is-selected"); this.box.hidden = true;
     this.hover = node(this.layer, "div", "orbit-comments-structure-box is-candidate"); this.hover.hidden = true;
     this.label = node(this.scroller, "div", "orbit-comments-structure-label"); this.label.setAttribute("aria-hidden", "true"); this.label.hidden = true;
     this.sink = node(view.containerEl, "div", "orbit-comments-structure-sink");
-    this.sink.tabIndex = -1; this.sink.setAttribute("role", "application");
-    this.sink.setAttribute("aria-roledescription", t("Structure selection"));
+    this.sink.tabIndex = -1; this.sink.setAttribute("role", "application"); this.sink.setAttribute("aria-roledescription", t("Structure selection"));
     this.sink.setAttribute("aria-label", t("Select structures to comment on. Arrow keys move, Shift with an arrow adds the next structure, Left selects the enclosing structure, Right the first one inside, Enter comments, Tab reaches the comment button, Escape leaves."));
     this.status = node(this.sink, "div", "orbit-comments-structure-status"); this.status.setAttribute("role", "status"); this.status.setAttribute("aria-live", "polite");
     this.doc.body.classList.add("orbit-comments-structure-mode");
-    this.listen(this.win, "keydown", event => this.key(event), true);
-    for (const type of ["pointerdown", "mousedown"]) this.listen(this.scroller, type, event => this.press(event), true);
-    for (const type of ["click", "dblclick", "auxclick", "contextmenu"]) this.listen(this.scroller, type, event => this.swallow(event), true);
-    this.listen(this.scroller, "pointermove", event => this.moved(event), { passive: true });
+    this.listen(this.win, "keydown", e => this.key(e), true);
+    for (const ev of ["pointerdown", "mousedown"]) this.listen(this.scroller, ev, e => this.press(e), true);
+    for (const ev of ["click", "dblclick", "auxclick", "contextmenu"]) this.listen(this.scroller, ev, e => this.swallow(e), true);
+    this.listen(this.scroller, "pointermove", e => this.moved(e), { passive: true });
     this.listen(this.scroller, "pointerleave", () => { if (this.hovered && !this.drag) { this.hovered = null; this.schedule(); } }, { passive: true });
     this.listen(this.win, "resize", () => this.schedule(), { passive: true });
-    const Observer = this.win.ResizeObserver;
-    if (Observer) {
-      this.resizer = new Observer(() => this.guard("resize", () => this.schedule()));
+    if (this.win.ResizeObserver) {
+      this.resizer = new this.win.ResizeObserver(() => this.guard("resize", () => this.schedule()));
       this.resizer.observe(this.scroller);
       const inner = this.reading ? this.scroller.querySelector(".markdown-preview-sizer") : view.editor?.cm?.contentDOM;
       if (inner) this.resizer.observe(inner);
     }
-    const Mutations = this.win.MutationObserver;
-    if (this.reading && Mutations) {
-      const sizer = this.scroller.querySelector(".markdown-preview-sizer") || this.scroller;
-      this.mutations = new Mutations(() => this.guard("sections", () => this.schedule()));
-      this.mutations.observe(sizer, { childList: true });
+    if (this.reading && this.win.MutationObserver) {
+      this.mutations = new this.win.MutationObserver(() => this.guard("sections", () => this.schedule()));
+      this.mutations.observe(this.scroller.querySelector(".markdown-preview-sizer") || this.scroller, { childList: true });
     }
-    const workspace = plugin.app.workspace;
-    for (const name of ["layout-change", "file-open"]) {
-      const ref = workspace.on(name, () => this.guard(name, () => this.check()));
-      this.listeners.push(() => workspace.offref(ref));
-    }
-    const start = this.startBlock();
-    if (start) this.select(start, start, { reveal: false });
+    for (const n of ["layout-change", "file-open"]) { const ref = plugin.app.workspace.on(n, () => this.guard(n, () => this.check())); this.listeners.push(() => plugin.app.workspace.offref(ref)); }
+    const start = this.startBlock(); if (start) this.select(start, start, { reveal: false });
     this.sink.focus({ preventScroll: true });
   }
-  listen(target, type, callback, options) {
-    const guarded = event => this.guard(type, () => callback(event));
-    target.addEventListener(type, guarded, options); this.listeners.push(() => target.removeEventListener(type, guarded, options));
-  }
-  guard(phase, run) {
-    if (!this.alive) return undefined;
-    try { return run(); } catch (error) { this.fail(error, phase); return undefined; }
-  }
-  fail(error, phase) {
-    try { reportUncaught(this.win, error, "comments.structure-mode-failed", { phase: String(phase || "") }); } catch {}
-    this.exit();
-  }
-  useText(raw, snapshot = this.snapshot) {
-    this.raw = raw; this.snapshot = snapshot; this.text = normalized(raw);
-    this.shift = !this.reading && raw.startsWith(BOM) ? 1 : 0;
-    this.parsed = structures().parseStructure(this.text);
-  }
+  listen(t, ev, cb, opts) { const g = e => this.guard(ev, () => cb(e)); t.addEventListener(ev, g, opts); this.listeners.push(() => t.removeEventListener(ev, g, opts)); }
+  guard(phase, run) { if (!this.alive) return undefined; try { return run(); } catch (e) { this.fail(e, phase); return undefined; } }
+  fail(e, phase) { try { reportUncaught(this.win, e, "comments.structure-mode-failed", { phase: String(phase || "") }); } catch {} this.exit(); }
+  useText(raw, snap = this.snapshot) { this.raw = raw; this.snapshot = snap; this.text = normalized(raw); this.shift = !this.reading && raw.startsWith("\uFEFF") ? 1 : 0; this.parsed = structures().parseStructure(this.text); }
   toolbar() { try { return this.plugin.toolbar(this.doc); } catch { return null; } }
   startBlock() {
-    if (!this.reading) {
-      const editor = this.view.editor, cursor = editor?.getCursor?.("from"), offset = cursor ? editor.posToOffset(cursor) - this.shift : 0;
-      return pick.hitBlock(this.parsed, Math.max(0, offset)) || pick.stepBlock(this.parsed, null, 1);
-    }
+    if (!this.reading) { const ed = this.view.editor, c = ed?.getCursor?.("from"); return pick.hitBlock(this.parsed, Math.max(0, (c ? ed.posToOffset(c) : 0) - this.shift)) || pick.stepBlock(this.parsed, null, 1); }
     const top = this.scroller.getBoundingClientRect().top;
-    for (const entry of this.sections()) {
-      const rect = entry.el.getBoundingClientRect();
-      if (rect.bottom > top + 8) { const block = pick.hitLine(this.parsed, entry.info.lineStart); if (block) return block; }
-    }
+    for (const e of this.sections()) if (e.el.getBoundingClientRect().bottom > top + 8) { const b = pick.hitLine(this.parsed, e.info.lineStart); if (b) return b; }
     return pick.stepBlock(this.parsed, null, 1);
   }
-  sections() {
-    const entries = [...(this.plugin.readingSections?.get(this.path) || [])].filter(entry => entry.el?.isConnected && this.scroller.contains(entry.el));
-    return entries.sort((a, b) => a.info.lineStart - b.info.lineStart);
-  }
-  check() {
-    if (!this.alive) return;
-    const mode = this.view.getMode?.() === "preview";
-    if (!this.view.containerEl.isConnected || this.view.file !== this.file || mode !== this.reading || !this.scroller.isConnected) { this.exit(); return; }
-    this.schedule();
-  }
-  inside(event) {
-    const target = event.target;
-    if (!target || !this.scroller.contains(target) || target.closest?.(FOREIGN)) return false;
-    if (target === this.scroller && Number.isFinite(event.offsetX) && event.offsetX >= this.scroller.clientWidth) return false;
-    return true;
-  }
-  blockAt(event) {
+  sections() { return [...(this.plugin.readingSections?.get(this.path) || [])].filter(e => e.el?.isConnected && this.scroller.contains(e.el)).sort((a, b) => a.info.lineStart - b.info.lineStart); }
+  check() { if (!this.alive) return; if (!this.view.containerEl.isConnected || this.view.file !== this.file || (this.view.getMode?.() === "preview") !== this.reading || !this.scroller.isConnected) this.exit(); else this.schedule(); }
+  inside(e) { const t = e.target; return Boolean(t && this.scroller.contains(t) && !t.closest?.(FOREIGN) && !(t === this.scroller && Number.isFinite(e.offsetX) && e.offsetX >= this.scroller.clientWidth)); }
+  blockAt(e) {
     if (!this.reading) {
-      const cm = this.view.editor?.cm;
-      if (!cm?.posAtCoords) return null;
-      const content = cm.contentDOM.getBoundingClientRect();
-      if (event.clientY < content.top || event.clientY > content.bottom) return null;
-      const pos = cm.posAtCoords({ x: event.clientX, y: event.clientY }, false);
+      const cm = this.view.editor?.cm; if (!cm?.posAtCoords) return null;
+      const c = cm.contentDOM.getBoundingClientRect(); if (e.clientY < c.top || e.clientY > c.bottom) return null;
+      const pos = cm.posAtCoords({ x: e.clientX, y: e.clientY }, false);
       return Number.isInteger(pos) ? pick.hitBlock(this.parsed, Math.max(0, pos - this.shift)) : null;
     }
-    const target = event.target, entry = this.sections().find(item => item.el.contains(target));
-    if (!entry) return null;
+    const target = e.target, entry = this.sections().find(x => x.el.contains(target)); if (!entry) return null;
     const li = target.closest?.("li");
     if (li && entry.el.contains(li)) {
-      const items = this.parsed.blocks.filter(block => block.kind === "item" && block.line >= entry.info.lineStart && block.endLine <= entry.info.lineEnd);
-      const found = items[[...entry.el.querySelectorAll("li")].indexOf(li)];
-      if (found) return found;
+      const items = this.parsed.blocks.filter(b => b.kind === "item" && b.line >= entry.info.lineStart && b.endLine <= entry.info.lineEnd), idx = ownListItems(entry.el).indexOf(li);
+      if (idx >= 0 && items[idx]) return items[idx];
     }
     return pick.hitLine(this.parsed, entry.info.lineStart);
   }
-  swallow(event) {
-    if (!this.alive || this.composing || !this.inside(event)) return;
-    event.preventDefault(); event.stopPropagation();
-    if (event.type === "click" && event.detail >= 2 && this.span && !this.drag) void this.comment();
-  }
-  press(event) {
-    if (!this.alive || this.composing || !this.inside(event)) return;
-    event.preventDefault(); event.stopPropagation();
-    if (event.type !== "pointerdown" || event.button !== 0) return;
-    this.focusSink();
-    const block = this.blockAt(event);
-    if (!block) return;
-    const extend = Boolean(this.span) && (event.shiftKey || event.metaKey || event.ctrlKey);
-    let anchor = block;
-    if (extend) { anchor = this.span.anchor; this.select(anchor, block, { button: false }); }
-    else if (!pick.covers(this.span, block)) this.select(block, block, { button: false });
+  swallow(e) { if (this.alive && !this.composing && this.inside(e)) { e.preventDefault(); e.stopPropagation(); if (e.type === "click" && e.detail >= 2 && this.span && !this.drag) void this.comment(); } }
+  press(e) {
+    if (!this.alive || this.composing || !this.inside(e)) return;
+    e.preventDefault(); e.stopPropagation(); if (e.type !== "pointerdown" || e.button !== 0) return;
+    this.focusSink(); const block = this.blockAt(e); if (!block) return;
+    const extend = Boolean(this.span) && (e.shiftKey || e.metaKey || e.ctrlKey);
+    const anchor = extend ? this.span.anchor : block;
+    if (extend) this.select(anchor, block, { button: false }); else if (!pick.covers(this.span, block)) this.select(block, block, { button: false });
     this.drag = { anchor, from: block, last: block, moved: false };
-    const move = next => this.guard("pointermove", () => this.dragged(next)), up = () => this.guard("pointerup", () => this.dropped());
-    this.win.addEventListener("pointermove", move, true); this.win.addEventListener("pointerup", up, true); this.win.addEventListener("pointercancel", up, true);
-    this.drag.release = () => { this.win.removeEventListener("pointermove", move, true); this.win.removeEventListener("pointerup", up, true); this.win.removeEventListener("pointercancel", up, true); };
+    const move = n => this.guard("pointermove", () => this.dragged(n)), up = () => this.guard("pointerup", () => this.dropped());
+    const evs = [["pointermove", move], ["pointerup", up], ["pointercancel", up]];
+    for (const [ev, fn] of evs) this.win.addEventListener(ev, fn, true);
+    this.drag.release = () => { for (const [ev, fn] of evs) this.win.removeEventListener(ev, fn, true); };
     this.doc.body.classList.add("orbit-comments-structure-dragging");
   }
-  dragged(event) {
-    const drag = this.drag;
-    if (!drag || !this.alive) return;
-    const block = this.blockAt(event);
-    if (!block || block === drag.last) return;
-    drag.last = block;
-    if (block === drag.from && !drag.moved) return;
-    drag.moved = true;
-    this.select(drag.anchor, block, { button: false });
-  }
-  dropped() {
-    const drag = this.drag;
-    if (!drag) return;
-    this.drag = null; drag.release?.();
-    this.doc.body.classList.remove("orbit-comments-structure-dragging");
-    if (this.alive) { this.focusSink(); this.showButton(); }
-  }
-  moved(event) {
-    if (!this.alive || this.composing || this.drag || event.buttons || !this.inside(event)) return;
-    const block = this.blockAt(event);
-    if (!block || block === this.hovered) return;
-    if (this.hovered && !pick.nestedIn(block, this.hovered) && pick.withinRect(this.clientRect(this.drawn.get(this.hover)), event.clientX, event.clientY)) return;
-    this.hovered = block; this.schedule();
+  dragged(e) { const d = this.drag; if (!d || !this.alive) return; const b = this.blockAt(e); if (!b || b === d.last) return; d.last = b; if (b !== d.from || d.moved) { d.moved = true; this.select(d.anchor, b, { button: false }); } }
+  dropped() { const d = this.drag; if (!d) return; this.drag = null; d.release?.(); this.doc.body.classList.remove("orbit-comments-structure-dragging"); if (this.alive) { this.focusSink(); this.showButton(); } }
+  moved(e) {
+    if (!this.alive || this.composing || this.drag || e.buttons || !this.inside(e)) return;
+    const b = this.blockAt(e); if (!b || b === this.hovered) return;
+    if (this.hovered && !pick.nestedIn(b, this.hovered) && pick.withinRect(this.clientRect(this.drawn.get(this.hover)), e.clientX, e.clientY)) return;
+    this.hovered = b; this.schedule();
   }
   focusSink() { if (this.alive && this.doc.activeElement !== this.sink) this.sink.focus({ preventScroll: true }); }
   select(anchor, focus = anchor, { block = null, reveal = false, button = true } = {}) {
     if (!anchor || !this.alive) return;
-    this.span = pick.spanOf(anchor, focus, block);
-    this.status.textContent = describeSpan(this.parsed, this.span);
-    this.schedule();
-    if (button) this.showButton();
-    if (reveal) this.reveal();
+    this.span = pick.spanOf(anchor, focus, block); this.status.textContent = describeSpan(this.parsed, this.span);
+    this.schedule(); if (button) this.showButton(); if (reveal) this.reveal();
   }
+  boxAnchor() { const a = () => { if (!this.alive || this.box.hidden || !this.box.isConnected) return null; const r = this.box.getBoundingClientRect(); return r.width > 0 && r.height > 0 ? r : null; }; a.ownerDocument = this.doc; return a; }
   showButton() {
-    const toolbar = this.toolbar();
-    if (!toolbar) return;
-    if (!this.alive || this.composing || this.drag || !this.span) { toolbar.hide(this); return; }
-    const anchor = () => { if (!this.alive || this.box.hidden || !this.box.isConnected) return null; const rect = this.box.getBoundingClientRect(); return rect.width > 0 && rect.height > 0 ? rect : null; };
-    anchor.ownerDocument = this.doc;
-    toolbar.show({ source: this, path: this.path, anchor, title: this.status.textContent, activate: () => this.comment(), extra: { label: "Leave structure selection", icon: "x", alone: true, activate: () => this.exit() } });
+    const tb = this.toolbar(); if (!tb) return;
+    if (!this.alive || this.composing || this.drag || !this.span) { tb.hide(this); return; }
+    tb.show({ source: this, path: this.path, anchor: this.boxAnchor(), title: this.status.textContent, activate: () => this.comment(), extra: { label: "Leave structure selection", icon: "x", alone: true, activate: () => this.exit() } });
   }
   reveal() {
-    const span = this.span;
-    if (!span) return;
-    let vertical = null;
-    try { vertical = this.verticalOf(span); } catch { vertical = null; }
-    const top = this.scroller.scrollTop, bottom = top + this.scroller.clientHeight;
-    if (vertical && vertical.top >= top + EDGE && vertical.bottom <= bottom - 2 * LABEL_GAP) return;
-    if (!this.reading) { try { this.view.editor.scrollIntoView({ from: { line: span.line, ch: 0 }, to: { line: span.endLine, ch: 0 } }, true); } catch {} }
-    else { try { this.view.previewMode?.applyScroll?.(span.line); } catch {} }
+    const sp = this.span; if (!sp) return;
+    let v = null; try { v = this.verticalOf(sp); } catch {}
+    const top = this.scroller.scrollTop, bot = top + this.scroller.clientHeight;
+    if (v && v.top >= top + EDGE && v.bottom <= bot - 2 * LABEL_GAP) return;
+    try { this.reading ? this.view.previewMode?.applyScroll?.(sp.line) : this.view.editor.scrollIntoView({ from: { line: sp.line, ch: 0 }, to: { line: sp.endLine, ch: 0 } }, true); } catch {}
     this.schedule();
   }
-  schedule() {
-    if (this.frame !== null || !this.alive) return;
-    this.frame = nextFrame(this.win, () => { this.frame = null; this.guard("place", () => this.place()); });
-  }
+  schedule() { if (this.frame === null && this.alive) this.frame = nextFrame(this.win, () => { this.frame = null; this.guard("place", () => this.place()); }); }
   syncSnapshot() {
     if (!this.reading) return true;
-    const next = this.plugin.sourceSnapshots?.get(this.path);
-    if (!next || next === this.snapshot) return true;
+    const next = this.plugin.sourceSnapshots?.get(this.path); if (!next || next === this.snapshot) return true;
     if (next.file !== this.file) return false;
-    const before = this.span ? this.text.slice(this.span.from, this.span.to) : "";
-    const changed = normalized(next.text) !== this.text;
+    const before = this.span ? this.text.slice(this.span.from, this.span.to) : "", changed = normalized(next.text) !== this.text;
     this.useText(next.text, next);
     if (!changed || !this.span) return true;
-    const at = before ? this.text.indexOf(before) : -1, unique = at >= 0 && this.text.indexOf(before, at + 1) < 0;
-    const span = unique ? pick.remapSpan(this.parsed, at, at + before.length) : null;
-    this.span = span; this.hovered = null;
-    if (!span) this.toolbar()?.hide(this);
-    return true;
+    const at = before ? this.text.indexOf(before) : -1, span = at >= 0 && this.text.indexOf(before, at + 1) < 0 ? pick.remapSpan(this.parsed, at, at + before.length) : null;
+    this.span = span; this.hovered = null; if (!span) this.toolbar()?.hide(this); return true;
   }
-  editorUpdate(cm, update) { this.guard("update", () => this.applyUpdate(cm, update)); }
-  applyUpdate(cm, update) {
+  editorUpdate(cm, up) { this.guard("update", () => this.applyUpdate(cm, up)); }
+  applyUpdate(cm, up) {
     if (!this.alive || this.reading || cm !== this.view.editor?.cm) return;
-    if (update.docChanged) {
-      const span = this.span, shift = this.shift, raw = cm.state.doc.toString();
-      const from = span ? update.changes.mapPos(span.from + shift, 1) : 0, to = span ? update.changes.mapPos(span.to + shift, -1) : 0;
-      this.useText(raw);
-      this.hovered = null;
-      if (span) {
-        const next = pick.remapSpan(this.parsed, Math.max(0, from - this.shift), Math.max(0, to - this.shift));
-        this.span = next;
-        if (next) this.status.textContent = describeSpan(this.parsed, next);
-        else this.toolbar()?.hide(this);
-      }
+    if (up.docChanged) {
+      const sp = this.span, sh = this.shift, from = sp ? up.changes.mapPos(sp.from + sh, 1) : 0, to = sp ? up.changes.mapPos(sp.to + sh, -1) : 0;
+      this.useText(cm.state.doc.toString()); this.hovered = null;
+      if (sp) { const next = pick.remapSpan(this.parsed, Math.max(0, from - this.shift), Math.max(0, to - this.shift)); this.span = next; if (next) this.status.textContent = describeSpan(this.parsed, next); else this.toolbar()?.hide(this); }
     }
-    if (update.docChanged || update.geometryChanged || update.heightChanged || update.viewportChanged) this.schedule();
+    if (up.docChanged || up.geometryChanged || up.heightChanged || up.viewportChanged) this.schedule();
   }
   column() {
-    const scroller = this.scroller, box = scroller.getBoundingClientRect(), x = value => value - box.left + scroller.scrollLeft;
-    const min = scroller.scrollLeft + EDGE, max = scroller.scrollLeft + scroller.clientWidth - EDGE;
-    const target = this.reading ? scroller.querySelector(".markdown-preview-sizer") || scroller : this.view.editor.cm.contentDOM;
-    const rect = target.getBoundingClientRect();
-    let padLeft = 0, padRight = 0;
-    try { const style = this.win.getComputedStyle(target); padLeft = parseFloat(style.paddingLeft) || 0; padRight = parseFloat(style.paddingRight) || 0; } catch {}
+    const sc = this.scroller, box = sc.getBoundingClientRect(), x = v => v - box.left + sc.scrollLeft;
+    const min = sc.scrollLeft + EDGE, max = sc.scrollLeft + sc.clientWidth - EDGE;
+    const target = this.reading ? sc.querySelector(".markdown-preview-sizer") || sc : this.view.editor.cm.contentDOM, rect = target.getBoundingClientRect();
+    let padL = 0, padR = 0; try { const s = this.win.getComputedStyle(target); padL = parseFloat(s.paddingLeft) || 0; padR = parseFloat(s.paddingRight) || 0; } catch {}
     let floor = min;
-    if (!this.reading) {
-      const gutters = this.view.editor.cm.dom.querySelector?.(".cm-gutters"), rectOfGutters = gutters?.getBoundingClientRect?.();
-      if (rectOfGutters && rectOfGutters.width > 0) floor = Math.max(floor, x(rectOfGutters.right) + EDGE);
-    }
-    return { left: x(rect.left) + padLeft, right: x(rect.right) - padRight, min: floor, max };
+    if (!this.reading) { const g = this.view.editor.cm.dom.querySelector?.(".cm-gutters")?.getBoundingClientRect?.(); if (g?.width > 0) floor = Math.max(floor, x(g.right) + EDGE); }
+    return { left: x(rect.left) + padL, right: x(rect.right) - padR, min: floor, max };
   }
   verticalOf(span) {
     if (!span) return null;
-    const scroller = this.scroller, box = scroller.getBoundingClientRect();
+    const sc = this.scroller, box = sc.getBoundingClientRect();
     if (!this.reading) {
-      const cm = this.view.editor?.cm, doc = cm?.state?.doc;
-      if (!doc) return null;
-      const from = Math.min(doc.length, span.from + this.shift), to = Math.min(doc.length, Math.max(span.from, span.to) + this.shift);
-      const offset = cm.documentTop - box.top + scroller.scrollTop, first = cm.lineBlockAt(from), last = cm.lineBlockAt(to);
-      return { top: first.top + offset, bottom: last.bottom + offset };
+      const cm = this.view.editor?.cm, doc = cm?.state?.doc; if (!doc) return null;
+      const from = Math.min(doc.length, span.from + this.shift), to = Math.min(doc.length, Math.max(span.from, span.to) + this.shift), off = cm.documentTop - box.top + sc.scrollTop;
+      return { top: cm.lineBlockAt(from).top + off, bottom: cm.lineBlockAt(to).bottom + off };
     }
     const rects = this.readingRects(span);
-    if (!rects.length) return null;
-    return { top: Math.min(...rects.map(rect => rect.top)) - box.top + scroller.scrollTop, bottom: Math.max(...rects.map(rect => rect.bottom)) - box.top + scroller.scrollTop };
+    return rects.length ? { top: Math.min(...rects.map(r => r.top)) - box.top + sc.scrollTop, bottom: Math.max(...rects.map(r => r.bottom)) - box.top + sc.scrollTop } : null;
   }
   readingRects(span) {
     const out = [];
-    for (const entry of this.sections()) {
-      const { lineStart, lineEnd } = entry.info;
-      if (lineEnd < span.line || lineStart > span.endLine) continue;
-      if (lineStart >= span.line && lineEnd <= span.endLine) { out.push(entry.el.getBoundingClientRect()); continue; }
-      const items = this.parsed.blocks.filter(block => block.kind === "item" && block.line >= lineStart && block.endLine <= lineEnd);
-      const chosen = items.filter(block => block.line >= span.line && block.endLine <= span.endLine);
-      if (chosen.length) {
-        const nodes = [...entry.el.querySelectorAll("li")], rects = chosen.map(block => nodes[items.indexOf(block)]?.getBoundingClientRect()).filter(Boolean);
-        if (rects.length) { out.push(...rects); continue; }
-      }
-      out.push(...(this.innerRects(entry, span) || [entry.el.getBoundingClientRect()]));
+    for (const e of this.sections()) {
+      const { lineStart, lineEnd } = e.info; if (lineEnd < span.line || lineStart > span.endLine) continue;
+      if (lineStart >= span.line && lineEnd <= span.endLine) { out.push(e.el.getBoundingClientRect()); continue; }
+      const items = this.parsed.blocks.filter(b => b.kind === "item" && b.line >= lineStart && b.endLine <= lineEnd), chosen = items.filter(b => b.line >= span.line && b.endLine <= span.endLine);
+      if (chosen.length) { const lis = ownListItems(e.el), rects = chosen.map(b => lis[items.indexOf(b)]?.getBoundingClientRect()).filter(Boolean); if (rects.length) { out.push(...rects); continue; } }
+      out.push(...(this.innerRects(e, span) || [e.el.getBoundingClientRect()]));
     }
-    return out.filter(rect => rect.width > 0 || rect.height > 0);
+    return out.filter(r => r.width > 0 || r.height > 0);
   }
-  innerRects(entry, extent) {
-    const snapshot = this.snapshot;
-    if (!snapshot) return null;
+  innerRects(entry, ext) {
+    const snap = this.snapshot; if (!snap) return null;
     try {
-      const { sectionMap, sectionBounds, domRange } = readingMarks(), bounds = sectionBounds(snapshot, entry.info);
-      if (extent.from <= bounds.from && extent.to >= bounds.to) return null;
-      const ctx = sectionMap(entry, snapshot), mapping = ctx.renderMapping || ctx.mapping;
-      if (!mapping) return null;
-      const from = Math.max(extent.from, bounds.from), to = Math.min(extent.to, bounds.to);
-      const mapped = typeof mapping.range === "function" ? mapping.range(from, to) : { from: Math.max(0, from - mapping.from), to: Math.min(mapping.length, to - mapping.from) };
-      const range = mapped && mapped.to > mapped.from ? domRange(this.doc, ctx.nodes, mapped.from, mapped.to) : null;
-      const rects = range ? [...range.getClientRects()].filter(rect => rect.width > 0 && rect.height > 0) : [];
+      const { sectionMap, sectionBounds, domRange } = readingMarks(), b = sectionBounds(snap, entry.info);
+      if (ext.from <= b.from && ext.to >= b.to) return null;
+      const ctx = sectionMap(entry, snap), map = ctx.renderMapping || ctx.mapping; if (!map) return null;
+      const from = Math.max(ext.from, b.from), to = Math.min(ext.to, b.to);
+      const m = typeof map.range === "function" ? map.range(from, to) : { from: Math.max(0, from - map.from), to: Math.min(map.length, to - map.from) };
+      const range = m && m.to > m.from ? domRange(this.doc, ctx.nodes, m.from, m.to) : null;
+      const rects = range ? [...range.getClientRects()].filter(r => r.width > 0 && r.height > 0) : [];
       return rects.length ? rects : null;
     } catch { return null; }
   }
-  frameOf(span, column) {
-    const vertical = this.verticalOf(span);
-    if (!vertical || !column) return null;
-    const left = Math.max(column.min, column.left - STAND_OFF_X), right = Math.min(column.max, column.right + STAND_OFF_X);
-    if (right - left < 8) return null;
-    return { left, top: vertical.top - STAND_OFF_Y, width: right - left, height: Math.max(8, vertical.bottom - vertical.top + 2 * STAND_OFF_Y) };
+  frameOf(span, col) {
+    const v = this.verticalOf(span); if (!v || !col) return null;
+    const left = Math.max(col.min, col.left - STAND_X), right = Math.min(col.max, col.right + STAND_X);
+    return right - left < 8 ? null : { left, top: v.top - STAND_Y, width: right - left, height: Math.max(8, v.bottom - v.top + 2 * STAND_Y) };
   }
   draw(el, rect) {
-    const key = rect ? [rect.left, rect.top, rect.width, rect.height].map(value => Math.round(value)).join(",") : "";
+    const key = rect ? [rect.left, rect.top, rect.width, rect.height].map(Math.round).join(",") : "";
     if (this.drawn.get(el)?.key === key) return;
     this.drawn.set(el, rect ? { key, left: Math.round(rect.left), top: Math.round(rect.top), width: Math.round(rect.width), height: Math.round(rect.height) } : { key });
     el.hidden = !rect;
-    if (!rect) return;
-    el.style.transform = `translate(${Math.round(rect.left)}px, ${Math.round(rect.top)}px)`;
-    el.style.width = `${Math.round(rect.width)}px`; el.style.height = `${Math.round(rect.height)}px`;
+    if (rect) Object.assign(el.style, { transform: `translate(${Math.round(rect.left)}px, ${Math.round(rect.top)}px)`, width: `${Math.round(rect.width)}px`, height: `${Math.round(rect.height)}px` });
   }
-  clientRect(drawn) {
-    if (!drawn || !Number.isFinite(drawn.left)) return null;
-    const box = this.scroller.getBoundingClientRect(), left = drawn.left - this.scroller.scrollLeft + box.left, top = drawn.top - this.scroller.scrollTop + box.top;
-    return { left, top, right: left + drawn.width, bottom: top + drawn.height };
+  clientRect(d) {
+    if (!d || !Number.isFinite(d.left)) return null;
+    const box = this.scroller.getBoundingClientRect(), left = d.left - this.scroller.scrollLeft + box.left, top = d.top - this.scroller.scrollTop + box.top;
+    return { left, top, right: left + d.width, bottom: top + d.height };
   }
   place() {
     if (!this.alive) return;
     if (!this.view.containerEl.isConnected || this.view.file !== this.file || !this.scroller.isConnected || !this.syncSnapshot()) { this.exit(); return; }
-    const column = this.span || this.hovered ? this.column() : null;
-    const frame = this.span ? this.frameOf(this.span, column) : null;
-    const candidate = this.hovered && !this.composing && !pick.covers(this.span, this.hovered) ? this.frameOf(pick.spanOf(this.hovered), column) : null;
-    this.draw(this.box, frame); this.draw(this.hover, candidate);
-    this.placeLabel(frame, column);
+    const col = this.span || this.hovered ? this.column() : null, frame = this.span ? this.frameOf(this.span, col) : null;
+    const cand = this.hovered && !this.composing && !pick.covers(this.span, this.hovered) ? this.frameOf(pick.spanOf(this.hovered), col) : null;
+    this.draw(this.box, frame); this.draw(this.hover, cand); this.placeLabel(frame, col);
     if (this.span && !this.composing && !this.drag) this.toolbar()?.schedulePlace?.();
   }
-  drawTag(compact) {
-    const span = this.span, single = span ? pick.exactBlock(this.parsed, span) : null;
-    const text = single ? t(BLOCK_LABELS[single.kind] || "Paragraph") : t("{count} structures", { count: Math.max(2, pick.spanBlocks(this.parsed, span).length) });
-    const icon = single ? BLOCK_ICONS[single.kind] || "pilcrow" : "layers", key = JSON.stringify([text, icon, compact]);
-    if (this.tag && key === this.tagKey) return this.tag;
-    this.tag?.remove();
-    this.tag = chip(this.label, { text: compact ? "" : text, icon, tone: "accent", size: "s", title: text });
-    this.tagKey = key; this.labelWidth = 0;
-    return this.tag;
-  }
-  placeLabel(frame, column) {
-    if (!frame || !column) { if (!this.label.hidden) this.label.hidden = true; this.drawn.delete(this.label); return; }
+  placeLabel(frame, col) {
+    if (!frame || !col) { if (!this.label.hidden) this.label.hidden = true; this.drawn.delete(this.label); return; }
     if (this.label.hidden) this.label.hidden = false;
-    const sizeKey = JSON.stringify([this.status.textContent, this.span?.from, this.span?.to]);
-    if (this.sizes?.key !== sizeKey) {
-      this.drawTag(false); const full = this.label.offsetWidth || 0;
-      this.drawTag(true); const compact = this.label.offsetWidth || 0;
-      this.sizes = { key: sizeKey, full, compact };
+    const single = pick.exactBlock(this.parsed, this.span);
+    const text = single ? t(BLOCK_LABELS[single.kind] || "Paragraph") : t("{count} structures", { count: Math.max(2, pick.spanBlocks(this.parsed, this.span).length) });
+    const icon = single ? BLOCK_ICONS[single.kind] || "pilcrow" : "layers", baseKey = `${text}\0${icon}`;
+    if (this.tagBase !== baseKey) {
+      this.tag?.remove(); this.tag = chip(this.label, { text, icon, tone: "accent", size: "s", title: text });
+      this.tagLabel = this.tag.querySelector(".orbit-ui-chip-label") || [...this.tag.childNodes].find(n => n.nodeType === 3) || null;
+      this.tagBase = baseKey; this.tagCompact = false; this.sizes = { full: this.label.offsetWidth || 0, compact: COMPACT_CHIP };
     }
-    const spot = width => { const left = frame.left - LABEL_GAP - width, right = frame.left + frame.width + LABEL_GAP; return width && left >= column.min ? left : width && right + width <= column.max ? right : null; };
-    let x = spot(this.sizes.full), compact = false;
-    if (x === null) { x = spot(this.sizes.compact); compact = true; }
+    const spot = w => { const l = frame.left - LABEL_GAP - w, r = frame.left + frame.width + LABEL_GAP; return w && l >= col.min ? l : w && r + w <= col.max ? r : null; };
+    let x = spot(this.sizes.full), compact = false; if (x === null) { x = spot(this.sizes.compact); compact = true; }
     if (x === null) { this.label.hidden = true; this.drawn.delete(this.label); return; }
-    this.drawTag(compact);
+    if (compact !== this.tagCompact) { this.tagCompact = compact; if (this.tagLabel?.nodeType === 1) this.tagLabel.hidden = compact; else if (this.tagLabel) this.tagLabel.textContent = compact ? "" : text; }
     const key = `${Math.round(x)},${Math.round(frame.top)}`;
     if (this.drawn.get(this.label)?.key === key) return;
-    this.drawn.set(this.label, { key });
-    this.label.style.transform = `translate(${Math.round(x)}px, ${Math.round(frame.top)}px)`;
+    this.drawn.set(this.label, { key }); this.label.style.transform = `translate(${Math.round(x)}px, ${Math.round(frame.top)}px)`;
   }
-  key(event) {
-    if (!this.alive || event.isComposing) return;
-    const active = this.doc.activeElement, mine = active === this.sink, onButton = Boolean(active?.closest?.(".orbit-comment-selection"));
-    if (event.key === "Escape" && !this.composing && (mine || onButton)) { event.preventDefault(); event.stopPropagation(); this.exit(); return; }
+  key(e) {
+    if (!this.alive || e.isComposing) return;
+    const act = this.doc.activeElement, mine = act === this.sink, onBtn = Boolean(act?.closest?.(".orbit-comment-selection"));
+    if (e.key === "Escape" && !this.composing && (mine || onBtn)) { e.preventDefault(); e.stopPropagation(); this.exit(); return; }
     if (!mine || this.composing) return;
-    if (event.key === "Tab" && !event.shiftKey && this.span) {
-      const control = this.toolbar()?.control;
-      if (control && !control.hidden) { event.preventDefault(); event.stopPropagation(); control.focus(); }
-      return;
-    }
-    if (!KEYS.has(event.key)) return;
-    event.preventDefault(); event.stopPropagation();
-    const span = this.span, focus = span?.focus || null;
-    if (event.key === "Enter") { if (span) void this.comment(); return; }
-    if (event.key === "Home") { const first = pick.stepBlock(this.parsed, null, 1); return this.select(first, first, { reveal: true }); }
-    if (event.key === "End") { const last = pick.stepBlock(this.parsed, null, -1); return this.select(last, last, { reveal: true }); }
-    if (event.key === "ArrowLeft") { const grown = pick.growSpan(this.parsed, span); if (grown) this.select(grown.anchor, grown.focus, { block: grown.block, reveal: true }); return; }
-    if (event.key === "ArrowRight") { const inner = pick.shrinkSpan(this.parsed, span); if (inner) this.select(inner.anchor, inner.focus, { reveal: true }); return; }
-    const next = pick.stepBlock(this.parsed, focus, event.key === "ArrowDown" ? 1 : -1);
-    if (!next) return;
-    if (event.shiftKey && span) this.select(span.anchor, next, { reveal: true });
-    else this.select(next, next, { reveal: true });
+    if (e.key === "Tab" && !e.shiftKey && this.span) { const c = this.toolbar()?.control; if (c && !c.hidden) { e.preventDefault(); e.stopPropagation(); c.focus(); } return; }
+    if (!KEYS.has(e.key)) return;
+    e.preventDefault(); e.stopPropagation();
+    const sp = this.span;
+    if (e.key === "Enter") { if (sp) void this.comment(); return; }
+    if (e.key === "Home" || e.key === "End") { const b = pick.stepBlock(this.parsed, null, e.key === "Home" ? 1 : -1); return this.select(b, b, { reveal: true }); }
+    if (e.key === "ArrowLeft") { const g = pick.growSpan(this.parsed, sp); if (g) this.select(g.anchor, g.focus, { block: g.block, reveal: true }); return; }
+    if (e.key === "ArrowRight") { const s = pick.shrinkSpan(this.parsed, sp); if (s) this.select(s.anchor, s.focus, { reveal: true }); return; }
+    const next = pick.stepBlock(this.parsed, sp?.focus || null, e.key === "ArrowDown" ? 1 : -1);
+    if (next) this.select(e.shiftKey && sp ? sp.anchor : next, next, { reveal: true });
   }
   async comment() {
     if (!this.alive || !this.span || this.composing) return false;
-    const span = this.span, single = pick.exactBlock(this.parsed, span), mode = single ? "structure" : "text";
-    const anchor = () => { if (!this.alive || this.box.hidden || !this.box.isConnected) return null; const rect = this.box.getBoundingClientRect(); return rect.width > 0 && rect.height > 0 ? rect : null; };
-    anchor.ownerDocument = this.doc;
-    const plugin = this.plugin, view = this.view, path = this.path, snapshot = this.snapshot, raw = this.raw, file = this.file;
-    const element = this.reading ? this.sections().find(entry => entry.info.lineStart <= span.line && entry.info.lineEnd >= span.line)?.el || null : null;
+    const sp = this.span, mode = pick.exactBlock(this.parsed, sp) ? "structure" : "text", anchor = this.boxAnchor();
+    const el = this.reading ? this.sections().find(e => e.info.lineStart <= sp.line && e.info.lineEnd >= sp.line)?.el || null : null;
     this.composing = true; this.hovered = null; this.toolbar()?.hide(this); this.schedule();
     const onEnd = () => this.exit();
-    const ok = await plugin.run(() => this.reading ? plugin.captureReading(path, snapshot, span.from, span.to, anchor, element, mode, { onEnd })
-      : plugin.captureOffsets(view, raw, span.from, span.to, anchor, { file, path }, mode, { onEnd }));
+    const ok = await this.plugin.run(() => this.reading ? this.plugin.captureReading(this.path, this.snapshot, sp.from, sp.to, anchor, el, mode, { onEnd })
+      : this.plugin.captureOffsets(this.view, this.raw, sp.from, sp.to, anchor, { file: this.file, path: this.path }, mode, { onEnd }));
     if (!ok && this.alive) { this.composing = false; this.focusSink(); this.showButton(); this.schedule(); }
     return ok;
   }
   exit() {
     if (!this.alive) return;
-    this.alive = false;
-    if (typeof this.frame === "function") this.frame();
-    this.frame = null;
+    this.alive = false; if (typeof this.frame === "function") this.frame(); this.frame = null;
     if (this.drag) { try { this.drag.release?.(); } catch {} this.drag = null; }
-    for (const off of this.listeners) { try { off(); } catch {} }
-    this.listeners.length = 0;
+    for (const off of this.listeners.splice(0)) { try { off(); } catch {} }
     try { this.resizer?.disconnect(); this.mutations?.disconnect(); } catch {}
     const focused = Boolean(this.sink) && this.doc.activeElement === this.sink;
     try { this.toolbar()?.hide(this); } catch {}

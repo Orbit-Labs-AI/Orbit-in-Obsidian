@@ -1,16 +1,16 @@
 "use strict";
 
 const { historySource } = require("./history-source");
-const { trackAnchor } = require("./anchor-track");
+const { trackAnchor, fastKey } = require("./anchor-track");
 const { normalized, resolveAnchor } = require("./comment-anchor");
 
-const CACHE_MAX = 256, LAST_MAX = 600, TRAIL_MAX = 20, CHUNK = 32, SLICE_MS = 12, PAUSE_MS = 16, NOTIFY_MS = 1000, SAVE_MS = 2000;
-const STORE_KEY = "orbit-comments-anchor-follow", STORE_VERSION = 1, ENTRY_MAX = 32768, ENTRIES_MAX = 4096, HITS_MAX = 2000;
+const CACHE_MAX = 256, LAST_MAX = 600, TRAIL_MAX = 20, CHUNK = 128, SLICE_MS = 12, NOTIFY_MS = 1000, SAVE_MS = 2000;
+const STORE_KEY = "orbit-comments-anchor-follow", STORE_VERSION = 1, ENTRY_MAX = 32768, ENTRIES_MAX = 512, STORE_MAX_BYTES = 512 * 1024, HITS_MAX = 2000, TEXT_CAP = 2048;
 const PENDING = Object.freeze({ state: "pending" });
 
 function remember(map, key, value) {
   map.delete(key); map.set(key, value);
-  while (map.size > CACHE_MAX) map.delete(map.keys().next().value);
+  if (map.size > CACHE_MAX) map.delete(map.keys().next().value);
   return value;
 }
 
@@ -24,11 +24,14 @@ function step(item) {
 function summary(result) {
   if (!result) return null;
   const last = result.last ? { text: String(result.last.text || "").slice(0, LAST_MAX), version: result.last.version || "" } : null;
-  return Object.freeze({ state: result.state, rule: result.rule || "", reason: result.reason || "", widened: Boolean(result.widened), changed: Boolean(result.changed), since: result.since || "", sinceAt: result.sinceAt ?? null,
-    endedAt: result.endedAt || "", last, trail: (result.trail || []).slice(-TRAIL_MAX).map(step), original: result.original ?? "" });
+  return Object.freeze({
+    state: result.state, rule: result.rule || "", reason: result.reason || "", widened: Boolean(result.widened), changed: Boolean(result.changed),
+    since: result.since || "", sinceAt: result.sinceAt ?? null, endedAt: result.endedAt || "", last,
+    trail: (result.trail || []).slice(-TRAIL_MAX).map(step), original: result.original ?? "",
+  });
 }
 
-function followKey(follow) { return follow ? [follow.state, follow.rule, follow.reason || "", follow.widened ? 1 : 0, follow.changed, follow.endedAt, follow.since].join("|") : ""; }
+const followKey = f => f ? [f.state, f.rule, f.reason || "", f.widened ? 1 : 0, f.changed, f.endedAt, f.since].join("|") : "";
 
 function basisOf(root) {
   const anchor = root?.values?.anchor, origin = root?.values?.origin, range = root?.values?.range;
@@ -45,7 +48,7 @@ function basisOf(root) {
   };
 }
 
-const basisKey = basis => [basis.blob, basis.hash, basis.from, basis.to, basis.mode, basis.kind, basis.quote.length, basis.quote.slice(0, 64)].join("|");
+const basisKey = b => [b.blob, b.hash, b.from, b.to, b.mode, b.kind, b.quote.length, b.quote.slice(0, 64)].join("|");
 
 function standsIn(anchor) {
   const quote = typeof anchor?.quote === "string" ? anchor.quote : "", prefix = typeof anchor?.prefix === "string" ? anchor.prefix : "", suffix = typeof anchor?.suffix === "string" ? anchor.suffix : "";
@@ -68,38 +71,69 @@ function placedIn(anchor, raw) {
 }
 
 const revisionOf = source => { try { return String(source.revision?.() || ""); } catch { return ""; } };
-const pause = () => new Promise(resolve => setTimeout(resolve, PAUSE_MS));
-const lean = state => ({ ...state, trail: (state.trail || []).slice(-TRAIL_MAX) });
+const yieldSlice = () => new Promise(resolve => {
+  if (typeof setImmediate === "function") setImmediate(resolve);
+  else setTimeout(resolve, 0);
+});
+
+function lean(state) {
+  const out = { ...state, trail: (state.trail || []).slice(-TRAIL_MAX) };
+  if (typeof out.original === "string" && out.original.length > TEXT_CAP) {
+    out.originalKey = out.originalKey || fastKey(out.original);
+    out.original = out.original.slice(0, LAST_MAX);
+  }
+  if (!out.ended && out.last && typeof out.last.text === "string" && out.last.text.length > TEXT_CAP) {
+    out.last = { ...out.last, text: out.last.text.slice(0, LAST_MAX) };
+  }
+  return out;
+}
 
 function createAnchorFollower(app, { onCaughtUp = null, perf = null, onError = null } = {}) {
   const results = new Map(), queue = new Map(), points = new Map(), walks = new Map(), tries = new Map();
-  let running = null, saveTimer = null, disposed = false, notifiedAt = 0, dirty = false;
+  let running = null, saveTimer = null, disposed = false, notifiedAt = 0, dirty = false, unsaved = false;
+  let activeId = "", activeKey = "", lastPath = "";
   try {
     const stored = app?.loadLocalStorage?.(STORE_KEY);
-    if (stored?.v === STORE_VERSION && stored.items && typeof stored.items === "object") for (const [id, point] of Object.entries(stored.items)) if (point && typeof point.key === "string") points.set(id, point);
+    if (stored?.v === STORE_VERSION && stored.items && typeof stored.items === "object") {
+      for (const [id, point] of Object.entries(stored.items)) if (point && typeof point.key === "string") points.set(id, point);
+    }
   } catch {}
   const save = () => {
-    clearTimeout(saveTimer); saveTimer = null;
-    try {
-      const items = {};
-      for (const [id, point] of [...points].slice(-ENTRIES_MAX)) if (JSON.stringify(point).length <= ENTRY_MAX) items[id] = point;
-      app?.saveLocalStorage?.(STORE_KEY, { v: STORE_VERSION, items });
-    } catch {}
+    clearTimeout(saveTimer); saveTimer = null; unsaved = false;
+    const recent = [...points].slice(-ENTRIES_MAX);
+    const keepList = [];
+    let total = 32;
+    for (let i = recent.length - 1; i >= 0; i--) {
+      const [id, point] = recent[i];
+      let size = 0;
+      try { size = JSON.stringify(point).length + id.length + 8; } catch { continue; }
+      if (size > ENTRY_MAX) continue;
+      if (total + size > STORE_MAX_BYTES && keepList.length) break;
+      total += size;
+      keepList.push([id, point]);
+    }
+    keepList.reverse();
+    const write = slice => app?.saveLocalStorage?.(STORE_KEY, { v: STORE_VERSION, items: Object.fromEntries(slice) });
+    try { write(keepList); } catch {
+      try { write(keepList.slice(Math.ceil(keepList.length / 2))); } catch {}
+    }
   };
-  const saveSoon = () => { if (!saveTimer && !disposed) saveTimer = setTimeout(save, SAVE_MS); };
-  const keep = (id, point) => { points.delete(id); points.set(id, point); };
+  const saveSoon = () => { unsaved = true; if (!saveTimer && !disposed) saveTimer = setTimeout(save, SAVE_MS); };
+  const keep = (id, point) => { points.delete(id); points.set(id, point); unsaved = true; };
   const notify = force => {
     if (!dirty || (!force && Date.now() - notifiedAt < NOTIFY_MS)) return;
     dirty = false; notifiedAt = Date.now();
     try { onCaughtUp?.(); } catch {}
   };
   const unreadable = (id, key, revision) => { keep(id, { key, unreadable: true, revision }); saveSoon(); return true; };
+
   async function walk(id, { path, basis, key, anchor }) {
     const source = historySource(app);
     if (!source) return false;
     const revision = revisionOf(source), probe = { blob: basis.blob, hash: basis.hash, at: basis.at, quote: basis.quote, locate: standsIn(anchor) };
     let point = points.get(id);
     if (point && (point.key !== key || point.unreadable)) point = null;
+    let sliceStart = Date.now();
     for (;;) {
       if (disposed) return false;
       const started = Date.now();
@@ -107,8 +141,8 @@ function createAnchorFollower(app, { onCaughtUp = null, perf = null, onError = n
       if (disposed) return false;
       if (!history) return unreadable(id, key, revision);
       if (point && !history.start) point = null;
-      let state, text, version;
-      if (point) { state = point.state; text = history.start.text === null ? null : normalized(history.start.text); version = history.start.id; }
+      let state, text, version, blob = "";
+      if (point) { state = point.state; text = history.start.text === null ? null : normalized(history.start.text); version = history.start.id; blob = history.start.blob || ""; }
       else {
         if (typeof history.base?.text !== "string") return unreadable(id, key, revision);
         let baseText = normalized(history.base.text);
@@ -120,42 +154,52 @@ function createAnchorFollower(app, { onCaughtUp = null, perf = null, onError = n
           if (typeof stands?.base?.text === "string" && Number.isInteger(stands.base.from)) { history = stands; baseText = normalized(stands.base.text); start = { from: stands.base.from, to: stands.base.to }; }
         }
         if (!start) return unreadable(id, key, revision);
-        state = trackAnchor({ base: { id: history.base.id, text: baseText, from: start.from, to: start.to }, versions: [], kind: basis.kind, mode: basis.mode }).checkpoint;
-        text = baseText; version = history.base.id;
+        state = trackAnchor({ base: { id: history.base.id, blob: history.base.blob || "", text: baseText, from: start.from, to: start.to }, versions: [], kind: basis.kind, mode: basis.mode }).checkpoint;
+        text = baseText; version = history.base.id; blob = history.base.blob || "";
         point = { key, base: history.base.id, baseAt: history.base.at ?? null, version, state: lean(state) };
       }
-      let slice = Date.now(), longest = 0;
+      let longest = 0;
       for (const next of history.versions) {
-        const after = next.text === null ? null : normalized(next.text), begun = Date.now();
-        state = trackAnchor({ base: { id: version, text }, versions: [{ id: next.id, text: after }], resume: state }).checkpoint;
-        longest = Math.max(longest, Date.now() - begun); text = after; version = next.id;
-        if (Date.now() - slice >= SLICE_MS) { point = { ...point, version, state: lean(state) }; keep(id, point); await pause(); slice = Date.now(); if (disposed) return false; }
+        const after = next.text === null ? null : normalized(next.text), begun = Date.now(), nextBlob = next.blob || "";
+        state = trackAnchor({ base: { id: version, blob, text }, versions: [{ id: next.id, blob: nextBlob, text: after }], resume: state }).checkpoint;
+        longest = Math.max(longest, Date.now() - begun); text = after; version = next.id; blob = nextBlob;
+        if (Date.now() - sliceStart >= SLICE_MS) { point = { ...point, version, state: lean(state) }; keep(id, point); saveSoon(); await yieldSlice(); sliceStart = Date.now(); if (disposed) return false; }
       }
       point = { ...point, version, state: lean(state) }; keep(id, point);
       try { perf?.("comments.follow-chunk", Date.now() - started, { versions: history.versions.length, total: history.total ?? null, step: longest }); } catch {}
       if (!history.more || !history.versions.length) break;
-      await pause();
+      if (Date.now() - sliceStart >= SLICE_MS) { await yieldSlice(); sliceStart = Date.now(); }
     }
     saveSoon();
     return true;
   }
+
+  function pickNext() {
+    if (lastPath) for (const entry of queue.entries()) if (entry[1].path === lastPath) return entry;
+    return queue.entries().next().value;
+  }
+
   function enqueue(id, job) {
-    if (disposed) return;
+    if (disposed || (activeId === id && activeKey === job.key)) return;
     queue.set(id, job);
     if (running) return;
     running = (async () => {
+      let burst = Date.now();
       while (queue.size && !disposed) {
-        const [next, task] = queue.entries().next().value;
+        const [next, task] = pickNext();
         queue.delete(next);
+        activeId = next; activeKey = task.key; lastPath = task.path;
         let moved = false;
         try { moved = await walk(next, task); } catch (error) { try { onError?.(error, { path: task.path }); } catch {} moved = unreadable(next, task.key, ""); }
+        activeId = ""; activeKey = "";
         walks.set(next, (walks.get(next) || 0) + 1);
         if (moved) dirty = true;
         notify(queue.size === 0);
-        if (queue.size) await pause();
+        if (queue.size && Date.now() - burst >= SLICE_MS) { await yieldSlice(); burst = Date.now(); }
       }
-    })().finally(() => { running = null; notify(true); });
+    })().finally(() => { running = null; activeId = ""; activeKey = ""; notify(true); });
   }
+
   return {
     mark(id) {
       const point = points.get(id), walked = walks.get(id) || 0;
@@ -181,14 +225,14 @@ function createAnchorFollower(app, { onCaughtUp = null, perf = null, onError = n
         if (point.revision === revision) return remember(results, [root.id, key, "!", revision].join("\n"), summary({ state: "not-followed", rule: "E4" }));
         enqueue(root.id, job); return PENDING;
       }
-      const current = normalized(raw), resultKey = [root.id, key, point.version, revision, path, hash || current.length].join("\n"), known = results.get(resultKey);
+      const current = normalized(raw), currentSig = hash || fastKey(current), resultKey = [root.id, key, point.version, revision, path, currentSig].join("\n"), known = results.get(resultKey);
       if (known) return known;
       const history = await Promise.resolve().then(() => source.versions(path, { blob: basis.blob, hash: basis.hash, at: basis.at, quote: basis.quote }, { base: point.base, after: point.version, limit: 0 })).catch(error => { try { onError?.(error, { path }); } catch {} return null; });
       if (!history || !history.start) return retry();
       if (history.more) { enqueue(root.id, job); return PENDING; }
       tries.delete(root.id);
       const startText = history.start.text === null ? null : normalized(history.start.text);
-      const tracked = trackAnchor({ base: { id: history.start.id, text: startText }, versions: startText === current ? [] : [{ id: "", text: current }], resume: point.state });
+      const tracked = trackAnchor({ base: { id: history.start.id, blob: history.start.blob || "", text: startText }, versions: startText === current ? [] : [{ id: "", text: current }], resume: point.state });
       return remember(results, resultKey, Object.freeze({ ...summary({ ...tracked, since: point.base, sinceAt: point.baseAt ?? null, original: String(point.state.original || "").slice(0, LAST_MAX) }), from: tracked.from, to: tracked.to }));
     },
     retain(ids) {
@@ -198,7 +242,7 @@ function createAnchorFollower(app, { onCaughtUp = null, perf = null, onError = n
       if (dropped) saveSoon();
     },
     async idle() { while (running) await running; },
-    dispose() { disposed = true; queue.clear(); if (saveTimer) save(); results.clear(); },
+    dispose() { disposed = true; queue.clear(); if (saveTimer || unsaved) save(); results.clear(); },
   };
 }
 
