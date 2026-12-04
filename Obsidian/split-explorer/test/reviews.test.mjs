@@ -166,3 +166,48 @@ test("without a journal revision from Identity every orbit-collab:changed rechec
   t.mock.timers.tick(1000);
   assert.equal(asked(), before + 2);
 });
+
+test("redrawing an expanded review list rounds up to full REVIEW_PAGE multiples so newly arriving pages appear at once", () => {
+  const { plugin, view } = reviewPlugin();
+  const makePages = n => Array.from({ length: n }, (_, i) => ({
+    file: { path: `Notes/p${String(i + 1).padStart(2, "0")}.md`, basename: `p${i + 1}` },
+    state: "pending",
+    round: 1,
+  }));
+  let currentPages = makePages(40);
+  plugin.suite.reviews.reviewPages = () => currentPages;
+  const rows = [];
+  const el = {
+    scrollTop: 0,
+    setAttribute() {},
+    querySelector() { return null; },
+    querySelectorAll() { return rows; },
+    createDiv() { return { remove() {} }; },
+    insertBefore() {},
+  };
+  const st = { el, pages: [], shown: 0, rowMap: new Map(), observer: null, emptyEl: null, signature: "" };
+  plugin.suite.reviews.reviewLists.set(view, st);
+  const prevIO = globalThis.IntersectionObserver;
+  globalThis.IntersectionObserver = class { observe() {} disconnect() {} };
+  plugin.suite.reviews.reviewRow = (_list, item) => {
+    const r = { parentElement: el, dataset: { path: item.file.path }, remove() {} };
+    rows.push(r);
+    return r;
+  };
+  plugin.suite.reviews._updateRow = () => {};
+  try {
+    plugin.suite.reviews.renderReviewList(view);
+    assert.equal(st.shown, 30);
+    plugin.suite.reviews.moreReviewRows(view, st);
+    assert.equal(st.shown, 40);
+    currentPages = makePages(37);
+    plugin.suite.reviews.renderReviewList(view);
+    assert.equal(st.shown, 37);
+    currentPages = makePages(38);
+    plugin.suite.reviews.renderReviewList(view);
+    assert.equal(st.shown, 38);
+  } finally {
+    plugin.suite.reviews.reviewLists.delete(view);
+    globalThis.IntersectionObserver = prevIO;
+  }
+});
