@@ -9,6 +9,7 @@ const { reviewState, bannerLine, withBanner, legacyReview, legacyPatch, readCall
 const { mayResend } = require("../../orbit-core/collab/resend");
 const { REVIEW_OPTION_IDS } = require("../../orbit-core/collab/core-constants");
 const { layout } = require("../../orbit-core/collab/placement");
+const { lf } = require("./git");
 
 const DEFAULT_MEMBER_ROOT = "团队/成员与分工", MANAGED_NOTICE = "> [!info] 由 Orbit 自动维护，请在看板中编辑任务。";
 const MAX_TEXT = 2 * 1048576, MAX_LINE = 4096, decoder = new TextDecoder("utf-8", { fatal: true });
@@ -50,12 +51,17 @@ function textOf(v) {
   if (v === null || v === undefined) return null;
   const b = Buffer.isBuffer(v) ? v : Buffer.from(String(v), "utf8");
   if (b.length > MAX_TEXT || b.includes(0)) return null;
-  try { return decoder.decode(b).replace(/^\uFEFF/, "").replace(/\r\n/g, "\n"); } catch { return null; }
+  try { return lf(decoder.decode(b)); } catch { return null; }
 }
 
 function parsed(text) {
   const span = props.span(text);
   return span?.lines.some(l => l.length > MAX_LINE) ? { span, entries: [], frontmatter: {}, refused: "long" } : props.parse(text);
+}
+
+function readFm(text) {
+  const v = textOf(text), r = v === null ? null : parsed(v);
+  return r?.span && !r.refused ? { v, fm: r.frontmatter } : null;
 }
 
 function frontOf(text) {
@@ -72,17 +78,22 @@ function frontOf(text) {
 }
 
 function notePolicy(text) {
-  const v = textOf(text), r = v === null ? null : parsed(v);
-  if (!r?.span || r.refused) return null;
-  const fm = r.frontmatter;
-  return { owner: documentOwner(fm) || "", permission: typeof fm.orbit_permission === "string" && fm.orbit_permission ? fm.orbit_permission : "team", editors: documentLogins(fm.orbit_editors), assignees: documentLogins(fm.orbit_assignees) };
+  const hit = readFm(text);
+  if (!hit) return null;
+  const fm = hit.fm;
+  return {
+    owner: documentOwner(fm) || "",
+    permission: typeof fm.orbit_permission === "string" && fm.orbit_permission ? fm.orbit_permission : "team",
+    editors: documentLogins(fm.orbit_editors),
+    assignees: documentLogins(fm.orbit_assignees),
+  };
 }
 
 function noteKind(text, page = "") {
-  const v = textOf(text), r = v === null ? null : parsed(v);
-  if (!r?.span || r.refused) return "";
-  if (Object.hasOwn(r.frontmatter, "orbit_kind")) return typeof r.frontmatter.orbit_kind === "string" ? r.frontmatter.orbit_kind : "";
-  return page && v.includes(MANAGED_NOTICE) ? boardKind(page) : "";
+  const hit = readFm(text);
+  if (!hit) return "";
+  if (Object.hasOwn(hit.fm, "orbit_kind")) return typeof hit.fm.orbit_kind === "string" ? hit.fm.orbit_kind : "";
+  return page && hit.v.includes(MANAGED_NOTICE) ? boardKind(page) : "";
 }
 
 const rawBytes = v => (Buffer.isBuffer(v) ? v : Buffer.from(String(v), "utf8"));
@@ -98,7 +109,8 @@ function keyExempt(key, before, after, { actor = "", frontmatter = null, maintai
 
 function pageDecision(d, path) {
   return Boolean(d?.exists === true && !d.deleted && !d.archived && typeof path === "string" && path)
-    && typeof d.rationale === "string" && d.rationale.startsWith(`审阅 [[${path.replace(/\.md$/i, "")}|`) && Array.isArray(d.options) && d.options.join(",") === REVIEW_OPTION_IDS;
+    && typeof d.rationale === "string" && d.rationale.startsWith(`审阅 [[${path.replace(/\.md$/i, "")}|`)
+    && Array.isArray(d.options) && d.options.join(",") === REVIEW_OPTION_IDS;
 }
 
 function reviewMove(before, after, { actor, requester = "", decisionOf = null, path = "" }) {
@@ -108,7 +120,8 @@ function reviewMove(before, after, { actor, requester = "", decisionOf = null, p
   const legacy = legacyReview(old.frontmatter), info = reviewState(old.frontmatter, { callout: readCallout(before) });
   if (!info) return "";
   const ask = id => { try { return typeof id === "string" && UUID.test(id) ? decisionOf?.(id) || null : null; } catch { return null; } };
-  const target = frontOf(after), same = txt => { if (txt === null) return false; const m = frontOf(txt); return !m.refused && sameValues(m.values, target.values) && m.body === target.body; };
+  const target = frontOf(after);
+  const same = txt => { if (txt === null) return false; const m = frontOf(txt); return !m.refused && sameValues(m.values, target.values) && m.body === target.body; };
   const replaceable = id => { if (!id) return true; const d = ask(id); return Boolean(d) && (d.exists !== true || d.deleted === true || d.archived === true); };
   const newDec = id => replaceable(info.decisionId) && pageDecision(ask(id), path);
   const nextDec = (legacy ? next.frontmatter.orbit_review_decision : readCallout(after)?.decisionId) || undefined;
@@ -121,7 +134,8 @@ function reviewMove(before, after, { actor, requester = "", decisionOf = null, p
     const planned = props.plan(before, legacy ? { patch: legacyPatch(to, info.round, id) } : {});
     if (!planned.refused && same(withBanner(planned.text, bannerLine(to, info.reviewers, actor, legacy ? "" : id, { legacy })))) return to;
   }
-  if (nextDec !== (info.decisionId || undefined) && newDec(nextDec) && (info.authors.includes(actor) || ((!info.authors.length || info.reviewers.includes(actor)) && ask(nextDec)?.owner === actor))) {
+  const canAttach = info.authors.includes(actor) || ((!info.authors.length || info.reviewers.includes(actor)) && ask(nextDec)?.owner === actor);
+  if (nextDec !== (info.decisionId || undefined) && newDec(nextDec) && canAttach) {
     const planned = props.plan(before, legacy ? { patch: { orbit_review_decision: nextDec } } : {});
     const txt = planned.refused ? null : legacy ? planned.text : withBanner(planned.text, bannerLine(info.state, info.reviewers, "", nextDec));
     if (same(txt)) return "request";
@@ -130,15 +144,22 @@ function reviewMove(before, after, { actor, requester = "", decisionOf = null, p
 }
 
 const blankLines = ls => ls.every(l => !l.trim() || QUOTE_BLANK.test(l));
+
 function decisionScan(ls) {
   const blocks = [];
   let other = 0;
   for (let i = 0; i < ls.length;) {
     const mention = ls[i].length <= 2000 && MENTION.test(ls[i]) && ls[i + 1] === FENCE ? ls[i] : "";
     const at = mention ? i + 1 : i, line = ls[at];
-    const pre = mention ? "" : (typeof line === "string" && line.endsWith(FENCE) && line.length - FENCE.length <= 64 && BLOCK_PREFIX.test(line.slice(0, -FENCE.length)) ? line.slice(0, -FENCE.length) : null);
+    const pre = mention ? ""
+      : (typeof line === "string" && line.endsWith(FENCE) && line.length - FENCE.length <= 64 && BLOCK_PREFIX.test(line.slice(0, -FENCE.length))
+        ? line.slice(0, -FENCE.length) : null);
     const body = ls[at + 1] || "", id = pre !== null && body.startsWith(pre) ? DECISION_ID.exec(body.slice(pre.length))?.[1] : undefined;
-    if (pre !== null && line === `${pre}${FENCE}` && id && UUID.test(id) && ls[at + 2] === `${pre}${CLOSE}`) { blocks.push({ id, mention }); i = at + 3; continue; }
+    if (pre !== null && line === `${pre}${FENCE}` && id && UUID.test(id) && ls[at + 2] === `${pre}${CLOSE}`) {
+      blocks.push({ id, mention });
+      i = at + 3;
+      continue;
+    }
     if (ls[i].trim() && !QUOTE_BLANK.test(ls[i])) other++;
     i++;
   }
@@ -146,6 +167,7 @@ function decisionScan(ls) {
 }
 
 const mentionOk = (m, members) => !m || m === "@所有人" || (members instanceof Set && members.size > 0 && m.split(" ").every(w => !RESERVED_MENTIONS.has(w.slice(1).toLowerCase()) && members.has(w.slice(1))));
+
 function decisionStretch(ls, { added, blocked, at, actor, members, decisionOf }) {
   const scan = decisionScan(ls);
   if (!scan.blocks.length || scan.other || (at >= 0 && blocked[at])) return false;
@@ -161,13 +183,21 @@ function linkOf(m) {
   const split = t => { const h = t.indexOf("#"); return h < 0 ? { dest: t, sub: "" } : { dest: t.slice(0, h), sub: t.slice(h) }; };
   if (m[2] !== undefined) {
     const inner = m[2], pipe = inner.search(/\\?\|/);
-    return { kind: `wiki${m[1]}`, ...split(pipe < 0 ? inner : inner.slice(0, pipe)), text: pipe < 0 ? null : inner.slice(pipe).replace(/^\\?\|/, ""), title: "", pipe: pipe < 0 ? "" : inner.slice(pipe, pipe + (inner[pipe] === "\\" ? 2 : 1)) };
+    const sep = pipe < 0 ? "" : inner.slice(pipe, pipe + (inner[pipe] === "\\" ? 2 : 1));
+    return { kind: `wiki${m[1]}`, ...split(pipe < 0 ? inner : inner.slice(0, pipe)), text: pipe < 0 ? null : inner.slice(pipe + sep.length), title: "", pipe: sep };
   }
   if (m[5] !== undefined) {
     const inside = m[5].trim();
     let target, title = "";
-    if (inside.startsWith("<")) { const end = inside.indexOf(">"); target = end < 0 ? inside : inside.slice(1, end); title = end < 0 ? "" : inside.slice(end + 1).trim(); }
-    else { const sp = inside.search(/\s/); target = sp < 0 ? inside : inside.slice(0, sp); title = sp < 0 ? "" : inside.slice(sp).trim(); }
+    if (inside.startsWith("<")) {
+      const end = inside.indexOf(">");
+      target = end < 0 ? inside : inside.slice(1, end);
+      title = end < 0 ? "" : inside.slice(end + 1).trim();
+    } else {
+      const sp = inside.search(/\s/);
+      target = sp < 0 ? inside : inside.slice(0, sp);
+      title = sp < 0 ? "" : inside.slice(sp).trim();
+    }
     try { target = decodeURI(target); } catch {}
     return { kind: `md${m[3]}`, ...split(target), text: m[4], title, pipe: "" };
   }
@@ -188,7 +218,8 @@ function namesFile(dest, file, sourcePath = "") {
     const parts = base ? [...base] : [];
     for (const seg of v.split("/")) {
       if (!seg || seg === ".") continue;
-      if (seg === "..") { if (!parts.length) return false; parts.pop(); } else parts.push(seg);
+      if (seg === "..") { if (!parts.length) return false; parts.pop(); }
+      else parts.push(seg);
     }
     const res = parts.join("/").toLowerCase();
     return Boolean(res) && (res === full || res === bare);
@@ -198,20 +229,21 @@ function namesFile(dest, file, sourcePath = "") {
 }
 
 function renameIndex(pairs = [], { tracked = null, path: defPath = "" } = {}) {
-  const byName = new Map();
+  const byName = new Map(), push = (m, k, v) => { let l = m.get(k); if (!l) m.set(k, (l = [])); l.push(v); };
   for (const p of pairs) {
-    if (!p || typeof p.from !== "string" || typeof p.to !== "string" || p.from === p.to || !tracked?.has?.(p.from)) continue;
-    const k = stemOf(p.from).toLowerCase();
-    (byName.get(k) || (byName.set(k, []), byName.get(k))).push(p);
+    if (p && typeof p.from === "string" && typeof p.to === "string" && p.from !== p.to && tracked?.has?.(p.from)) push(byName, stemOf(p.from).toLowerCase(), p);
   }
   let byStem = null;
   const named = (dest, src) => {
-    if (!byStem) { byStem = new Map(); for (const f of tracked) { const k = stemOf(f).toLowerCase(); (byStem.get(k) || (byStem.set(k, []), byStem.get(k))).push(f); } }
+    if (!byStem) { byStem = new Map(); for (const f of tracked) push(byStem, stemOf(f).toLowerCase(), f); }
     return (byStem.get(stemOf(dest).toLowerCase()) || []).filter(f => namesFile(dest, f, src));
   };
   return (oldDest, newDest, src = defPath) => {
     for (const p of byName.get(stemOf(oldDest).toLowerCase()) || []) {
-      if (namesFile(oldDest, p.from, src) && namesFile(newDest, p.to, src)) { const res = named(oldDest, src); if (res.length === 1 && res[0] === p.from) return p; }
+      if (namesFile(oldDest, p.from, src) && namesFile(newDest, p.to, src)) {
+        const res = named(oldDest, src);
+        if (res.length === 1 && res[0] === p.from) return p;
+      }
     }
     return null;
   };
@@ -221,7 +253,13 @@ function linkOnly(before, after, follows, options = {}) {
   if (before === after || typeof follows !== "function") return false;
   const opts = typeof options === "string" ? { sourcePath: options, frontmatter: false } : (options || {});
   const src = typeof opts.sourcePath === "string" ? opts.sourcePath : "";
-  const parse = l => { const parts = [], links = []; let at = 0; for (const m of l.matchAll(LINK)) { parts.push(l.slice(at, m.index)); at = m.index + m[0].length; links.push(linkOf(m)); } parts.push(l.slice(at)); return { parts, links }; };
+  const parse = l => {
+    const parts = [], links = [];
+    let at = 0;
+    for (const m of l.matchAll(LINK)) { parts.push(l.slice(at, m.index)); at = m.index + m[0].length; links.push(linkOf(m)); }
+    parts.push(l.slice(at));
+    return { parts, links };
+  };
   const x = parse(before), y = parse(after);
   if (!x.links.length || x.links.length !== y.links.length || x.parts.length !== y.parts.length) return false;
   const ap = [...x.parts], bp = [...y.parts];
@@ -230,7 +268,8 @@ function linkOnly(before, after, follows, options = {}) {
       if (ap[i] === bp[i]) continue;
       const ao = ap[i].slice(-1), bo = bp[i].slice(-1);
       if ((ao === "'" || ao === '"') && ap[i + 1][0] === ao && (bo === "'" || bo === '"') && bp[i + 1][0] === bo && ap[i].slice(0, -1) === bp[i].slice(0, -1)) {
-        ap[i] = ap[i].slice(0, -1); bp[i] = bp[i].slice(0, -1); ap[i + 1] = ap[i + 1].slice(1); bp[i + 1] = bp[i + 1].slice(1);
+        ap[i] = ap[i].slice(0, -1); bp[i] = bp[i].slice(0, -1);
+        ap[i + 1] = ap[i + 1].slice(1); bp[i + 1] = bp[i + 1].slice(1);
       }
     }
   }
@@ -257,7 +296,10 @@ function judgeChange({ before, after, actor = "", follows = null, members = null
     if (h.a1 - h.a0 !== h.b1 - h.b0) continue;
     for (let i = 0; i < h.a1 - h.a0; i++) {
       const ln = h.a0 + i;
-      if (linkOnly(was[ln], now[h.b0 + i], follows, { sourcePath: path, frontmatter: fmEnd > 0 && ln > 0 && ln < fmEnd })) { relinked[h.b0 + i] = was[ln]; kinds.add("links"); }
+      if (linkOnly(was[ln], now[h.b0 + i], follows, { sourcePath: path, frontmatter: fmEnd > 0 && ln > 0 && ln < fmEnd })) {
+        relinked[h.b0 + i] = was[ln];
+        kinds.add("links");
+      }
     }
   }
   const c = relinked.join("\n");
@@ -271,7 +313,10 @@ function judgeChange({ before, after, actor = "", follows = null, members = null
     const oldFm = old.has ? parsed(a).frontmatter : {};
     for (const k of new Set([...old.values.keys(), ...next.values.keys()])) {
       const x = old.values.get(k), y = next.values.get(k);
-      if (x !== y) { if (keyExempt(k, x, y, { actor, frontmatter: oldFm, maintainers: teamMaintainers })) kinds.add("properties"); else refused = true; }
+      if (x !== y) {
+        if (keyExempt(k, x, y, { actor, frontmatter: oldFm, maintainers: teamMaintainers })) kinds.add("properties");
+        else refused = true;
+      }
     }
     if (!kinds.has("properties") && old.raw !== next.raw) refused = true;
   }
@@ -289,4 +334,8 @@ function judgeChange({ before, after, actor = "", follows = null, members = null
   return { exempt: !refused, mixed: refused && kinds.size > 0, kinds: [...kinds] };
 }
 
-module.exports = { managedPath, boardPage, boardKind, memberFolderOk, memberRootOf, DEFAULT_MEMBER_ROOT, noteKind, textOf, frontOf, notePolicy, judgeChange, reviewMove, linkOnly, renameIndex, namesFile, decisionScan, keyExempt };
+module.exports = {
+  managedPath, boardPage, boardKind, memberFolderOk, memberRootOf, DEFAULT_MEMBER_ROOT,
+  noteKind, textOf, frontOf, notePolicy, judgeChange, reviewMove, linkOnly, renameIndex,
+  namesFile, decisionScan, keyExempt,
+};

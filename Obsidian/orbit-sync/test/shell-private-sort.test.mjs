@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { kindOf } = require("../src/private-sort");
+const { kindOf } = require("../src/engine");
 const cases = JSON.parse(readFileSync(new URL("./fixtures/private-sort-kinds.json", import.meta.url), "utf8"));
 
 test("Orbit Sync sorts every ignored path of the shared case table as the table says, the table that teamhub.py private follows too", () => {

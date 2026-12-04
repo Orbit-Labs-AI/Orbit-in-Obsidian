@@ -25,7 +25,7 @@ Module._load = function loadWithObsidian(request, parent, isMain) {
 export const { createGit } = require("../src/git");
 export const trust = require("../src/trust");
 export const policy = require("../src/config-policy");
-export const memoStore = require("../src/trust-memo");
+export const memoStore = trust;
 export const { ConfigSync } = require("../src/config-sync");
 export const configApply = require("../src/config-apply");
 

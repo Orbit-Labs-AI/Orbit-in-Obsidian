@@ -3,36 +3,41 @@
 const nodePath = require("node:path");
 const { execFile } = require("node:child_process");
 const { randomUUID, randomBytes } = require("node:crypto");
-const { classify, MAINTENANCE_TIMEOUT_MS, BLOB_BATCH_BYTES: BLOB_READ_BATCH_BYTES, chunksOf, lsTreeBlobs, lsTreeNames, parseStatus, ensureWrite, copyFileSafe, isAncestor, revParseHead } = require("./git");
+const {
+  classify, MAINTENANCE_TIMEOUT_MS, BLOB_BATCH_BYTES: BLOB_READ_BATCH_BYTES,
+  chunksOf, lsTreeBlobs, lsTreeNames, parseStatus, ensureWrite, copyFileSafe,
+  isAncestor, revParseHead, loginOf, lf,
+} = require("./git");
 const { COMMIT_TOKEN_REL, isProtected, topOf, keptFolder, KEPT_DIR } = require("./protection");
 const { isGitattributes } = require("./config-policy");
 const { mergeFile, copyPath, extension } = require("./merge");
 const layoutMod = require("../../orbit-collab-core/store-layout");
 const { storePath, place, inLayout, currentLayout } = layoutMod;
 const { AGENT_FOLDERS, TEAM_CONFIG, agentFolderOf } = require("../../orbit-collab-core/vault-paths");
-const { loginOf } = require("./login");
-const { kindOf, isProtectedDir, hasEnvMarker, companionLocked, isZip, topLevelNames, destination, candidateFolders, topmost, nfc, pathKey, KEYNOTE_MIN_BYTES, MOVES_LOG, RETRY_MS: PRIVATE_RETRY_MS, RETRY_STEPS: PRIVATE_RETRY_STEPS } = require("./private-sort");
-const { AccessPart, SyncWait, EDITOR_TRIES, EDITOR_RETRY_MS, EDITOR_BUDGET_MS } = require("./engine-access");
+const { AccessPart, SyncWait, SPECIAL, HASH_RE, EDITOR_TRIES, EDITOR_RETRY_MS, EDITOR_BUDGET_MS } = require("./engine-access");
 
-const storeCanon = p => layoutMod.canonicalPath(p);
-const within = (p, f) => layoutMod.within(p, f);
+const storeCanon = p => layoutMod.canonicalPath(p), within = (p, f) => layoutMod.within(p, f);
 const PAUSE = "orbit-sync.pause", INDEX = "orbit-sync-index-", REMOTE_TIP = "orbit-sync/remote-tip";
-const MAINTAINED = "orbit-sync/maintenance.json", HELD_DELETES = "orbit-sync/held-deletes.json", TRANSPORT_FILE = "orbit-sync/transport.json";
+const MAINTAINED = "orbit-sync/maintenance.json", HELD_DELETES = "orbit-sync/held-deletes.json";
+const TRANSPORT_FILE = "orbit-sync/transport.json", MOVES_LOG = "orbit-sync/private-moves.jsonl";
 const DAY = 24 * 3600000, KEEP_DAYS = 30, STALE_LOCK = 10 * 60000, MIN_GIT = [2, 38], MASS_DELETE = 100;
 const LOCKS = Symbol.for("orbit-sync.locks");
 const BACKOFF = [10000, 30000, 60000, 300000], AUTH_RETRY = 300000, ERROR_RETRY = 60000, PUSH_TRIES = 6;
 const DEBOUNCE = 3000, MAX_WAIT = 15000, MAX_BYTES = 50 * 1048576, CAP = 20480, HOT_MS = 3000;
-const IDLE_FETCH_MS = 60000, FULL_CHECK_MS = 120000, PAUSE_POLL_MS = 60000, WAIT_RETRY = 3000, COMPOSE_WAIT_MS = 10000;
-const QUIET_STEPS = [[2 * 60000, 1], [10 * 60000, 2], [30 * 60000, 3], [Infinity, 6]], MAX_ACTIVE_FETCH_MS = 60000, MAX_IDLE_FETCH_MS = 300000;
+const IDLE_FETCH_MS = 60000, FULL_CHECK_MS = 120000, PAUSE_POLL_MS = 60000, AFTER_PULL_CHECK_MS = 5000;
+const QUIET_STEPS = [[2 * 60000, 1], [10 * 60000, 2], [30 * 60000, 3], [Infinity, 6]];
 const SLOW = { fetch: 5000, push: 5000, merge: 2000, commit: 2000, integrate: 3000, protect: 1000, access: 1000, private: 2000, cycle: 15000 };
-const SUMMARY_MS = 30 * 60000, FORCED = new Set(["startup", "manual", "resume", "lock removed"]), MANUAL = new Set(["manual", "resume"]);
-const PROBE_REASONS = new Set(["timer", "hot"]), SPECIAL = new Set(["120000", "160000"]), UNMERGED = new Set(["DD", "AU", "UD", "UA", "DU", "AA", "UU"]);
-const PROTECT_LOOP_WINDOW_MS = 600000, PROTECT_LOOP_RESTORES = 3, SIGNING_RETRY_MS = 60000;
+const PRIVATE_STEPS = [5 * 60000, 15 * 60000, 60 * 60000, 24 * 60 * 60000];
+const FORCED = new Set(["startup", "manual", "resume", "lock removed"]), MANUAL = new Set(["manual", "resume"]);
+const PROBE_REASONS = new Set(["timer", "hot"]), UNMERGED = new Set(["DD", "AU", "UD", "UA", "DU", "AA", "UU"]);
+const PROACTIVE_AUTH = "http.proactiveAuth=basic", CAP_FIELDS = ["quote", "base", "ours", "theirs"];
+const REWRITE_ATTRIBUTES = ["text", "eol", "crlf", "working-tree-encoding", "ident", "filter"];
 const LOOP_HOLD_REASON = "managed by the maintainers; it keeps changing on this device, so it stays uncommitted";
 const SIGNING_HELD = "signing is unavailable on this device, so this maintainer change stays here until Git can sign it";
 const ATTRIBUTE_REWRITE = "a .gitattributes file in the repository would change this binary file; it stays on this device until .gitattributes is fixed";
 const REWRITTEN = "The remote history was rewritten. Orbit Sync does not merge the old history back; ask a maintainer how to move this device to the new history.";
-const NAME_CLASH = "A pulled change has two names that differ only in letter case or form, which Mac and Windows keep as one, so nothing was pulled. A maintainer removes one of the two names with Git; this device then syncs again by itself.";
+const NAME_CLASH = "A pulled change has two names that differ only in letter case or form, which Mac and Windows keep as one, so nothing was pulled. "
+  + "A maintainer removes one of the two names with Git; this device then syncs again by itself.";
 const STORE_RECORD = /^(?:collaboration\/(?:log|state)|Agent\/collaboration\/(?:events|history|packs|purged|flags|admin|documents|accounts|devices|anchors|index|conflicts|diagnostics|boards|explorer-history))\//;
 const SEED = [/^Agent\/collaboration\/(?:(?:[^/]+\/)?README\.md|tasks\.base)$/, /^collaboration\/(?:(?:[^/]+\/){0,2}README\.md|records\/tasks\.base)$/];
 const DIAGNOSTICS = /^(?:collaboration\/log|Agent\/collaboration)\/diagnostics\/\d{4}-\d{2}\/[^/]+\.jsonl$/;
@@ -41,21 +46,23 @@ const LAZY = /^(?:collaboration\/(?:state\/(?:accounts|devices|anchors|index|boa
 const DEVICE_FILE = /^(?:collaboration\/(?:state\/boards|log\/explorer)|Agent\/collaboration\/(?:boards|explorer-history))\/(?:[^/]+\/)*(?:[^/]*--)?([0-9a-f][0-9a-f-]{5,35})\.jsonl$/i;
 const ACCOUNT_STATE = /^(?:collaboration\/state\/accounts|Agent\/collaboration\/accounts)\//;
 const RECORD = /^(?:collaboration\/(?:log\/(?:events|purged|flags|admin|documents)|records\/releases|state\/conflicts)|Agent\/collaboration\/(?:events|purged|flags|admin|documents|releases|conflicts))\//;
-const LAZY_MS = 60000, ACCOUNT_STATE_MAX_WAIT_MS = 10 * 60000, DIAGNOSTICS_MAX_WAIT_MS = 4 * 3600000;
-const RECORD_COMMIT_WINDOW_MS = 400, FAST_COMMITS_PER_SPAN = 4, FAST_COMMIT_SPAN_MS = 60000;
-const TEAM_ACTIVE_POLL_MS = 5000, TEAM_ACTIVE_WINDOW_MS = 2 * 60000, AFTER_PULL_CHECK_MS = 5000;
-const REMOTE_HEAD_ACTIVE_POLL_MS = 2000, REMOTE_HEAD_BACKGROUND_POLL_MS = 15000, REMOTE_HEAD_WAIT_MS = 3000;
-const OFFLINE_ACTIVE_MAX_RETRY_MS = 60000, OFFLINE_EDIT_RETRY_MS = 15000;
-const NETWORK_TIMEOUT_MS = 120000, LOW_SPEED_LIMIT_BYTES_PER_SECOND = 1000, LOW_SPEED_TIME_SECONDS = 20;
-const PROACTIVE_AUTH = "http.proactiveAuth=basic", DELIVERY_PATHS_MAX = 2048, PHASE_SLEEP_GAP_MS = 60000;
-const CAP_FIELDS = ["quote", "base", "ours", "theirs"];
 const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
 const EXECUTABLE = /\.(exe|dll|msi|dmg|pkg|so|dylib)$/i, APP_BUNDLE = /(^|\/)[^/]+\.app\/Contents\//i;
 const FOLDER_REASONS = new Set(["new top-level entry; only the maintainers add these", "inside a new hidden folder", "inside the private folder"]);
 const IGNORED_IN_NAMES = /[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/gu, SHORT_NAME = /^([^~.\s]{1,6})~\d{1,6}(?:\.[^.]{0,3})?$/u;
-const SIGNING_ERROR = /failed to write commit object|gpg failed to sign|Couldn't load public key|ssh-keygen|signing failed|signingkey|defaultKeyCommand|Load key|incorrect passphrase|agent refused operation/i;
-const REWRITE_ATTRIBUTES = ["text", "eol", "crlf", "working-tree-encoding", "ident", "filter"];
-const BINARY_EXTENSIONS = new Set(["pdf", "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "heic", "tif", "tiff", "zip", "gz", "7z", "rar", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "key", "pages", "numbers", "epub", "mp3", "m4a", "wav", "ogg", "mp4", "mov", "webm", "psd", "ai", "sketch", "fig", "ttf", "otf", "woff", "woff2"]);
+const SIGNING_ERROR = new RegExp(
+  "failed to write commit object|gpg failed to sign|Couldn't load public key|ssh-keygen|signing failed"
+  + "|signingkey|defaultKeyCommand|Load key|incorrect passphrase|agent refused operation",
+  "i",
+);
+const BINARY_EXTENSIONS = new Set(
+  "pdf png jpg jpeg gif webp bmp ico heic tif tiff zip gz 7z rar doc docx xls xlsx ppt pptx key pages numbers epub mp3 m4a wav ogg mp4 mov webm psd ai sketch fig ttf otf woff woff2".split(" "),
+);
+const SYSTEM_NAMES = new Set([".ds_store", "thumbs.db", "desktop.ini", "icon\r"]), SYSTEM_FOLDER = "__pycache__";
+const EDITOR_FILE = /^(?:~\$.*|\.~lock\..*#|.*\.(?:swp|swo|swx|tmp))$/i, SECRET_FILE = /^(?:\.env(?:\..+)?|.+\.(?:pem|key))$/i;
+const PRIVATE_HIDDEN = new Set([".private-originals"]);
+const DEPENDENCIES = new Set("node_modules bower_components jspm_packages vendor venv virtualenv target dist build out pods carthage".split(" "));
+const ENV_MARKERS = new Set([".git", "pyvenv.cfg", "cachedir.tag", "cargo.toml"]);
 const STOPS = [
   ["rebase-merge", "A rebase is in progress. Finish or abort it, then sync again."],
   ["rebase-apply", "A rebase is in progress. Finish or abort it, then sync again."],
@@ -63,6 +70,75 @@ const STOPS = [
   ["REVERT_HEAD", "A revert is in progress. Finish or abort it, then sync again."],
   ["BISECT_LOG", "A bisect is in progress. Run git bisect reset, then sync again."],
 ];
+const FAIL_MAP = {
+  auth: ["auth", "Sign in to GitHub again", AUTH_RETRY],
+  unavailable: ["unavailable", "Git unavailable", AUTH_RETRY],
+  locked: ["waiting", "Waiting for another Git process", 2000],
+  reflock: ["waiting", "Waiting for another Git process", 2000],
+  hostkey: ["auth", "The Git server's SSH host key could not be verified", AUTH_RETRY],
+  timeout: ["error", "A Git command took too long and was stopped", ERROR_RETRY],
+};
+
+const nfc = v => String(v).normalize("NFC"), pathKey = v => nfc(v).toLowerCase();
+const blockedPart = p => DEPENDENCIES.has(p.toLowerCase()) || (p.startsWith(".") && !PRIVATE_HIDDEN.has(p));
+const entryName = x => (typeof x === "string" ? x : x.name);
+const isProtectedDir = dir => String(dir).replace(/\/+$/, "").split("/").filter(Boolean).some(blockedPart);
+const hasEnvMarker = names => Array.isArray(names) && names.some(n => ENV_MARKERS.has(String(n).toLowerCase()));
+const isZip = b => Boolean(b) && b.length >= 4 && b[0] === 0x50 && b[1] === 0x4b && b[2] === 0x03 && b[3] === 0x04;
+const topLevelNames = (names, pf) => {
+  const own = pathKey(pf);
+  return names.filter(n => typeof n === "string" && n && !n.startsWith(".") && n.toLowerCase() !== "archive" && pathKey(n) !== own);
+};
+const topmost = folders => {
+  const s = new Set(folders);
+  return folders.filter(f => !s.has(f.slice(0, Math.max(0, f.lastIndexOf("/"))))).sort();
+};
+
+function kindOf(p) {
+  if (String(p).endsWith("/")) return "stay";
+  const parts = String(p).split("/"), name = parts.pop(), lower = name.toLowerCase();
+  if (parts.some(blockedPart)) return "stay";
+  if (parts.includes(SYSTEM_FOLDER) || SYSTEM_NAMES.has(lower) || lower.endsWith(".pyc")) return "system";
+  if (p === "conflict-files-obsidian-git.md" || EDITOR_FILE.test(name)) return "stay";
+  if (SECRET_FILE.test(name) && lower !== ".env.example") return "secret";
+  return name.startsWith(".") && !PRIVATE_HIDDEN.has(name) ? "stay" : "move";
+}
+
+function companionLocked(fileName, siblingNames) {
+  const lower = String(fileName).toLowerCase(), dot = lower.lastIndexOf("."), ext = dot > 0 ? lower.slice(dot) : "";
+  for (const raw of siblingNames || []) {
+    const s = String(raw).toLowerCase();
+    if (s === `.~lock.${lower}#` || s === `.${lower}.swp` || s === `.${lower}.swo` || s === `.${lower}.swx`) return true;
+    if (s.startsWith("~$")) {
+      const rest = s.slice(2);
+      if (rest === lower || (ext && rest.endsWith(ext) && rest.length >= ext.length + 3 && lower.endsWith(rest))) return true;
+    }
+  }
+  return false;
+}
+
+async function destination(p, pf, taken) {
+  const rel = String(p).replace(/\/$/, ""), cut = rel.lastIndexOf("/");
+  const folder = cut >= 0 ? rel.slice(0, cut) : "", name = rel.slice(cut + 1), dot = name.lastIndexOf(".");
+  const [stem, suffix] = p.endsWith("/") || name.startsWith(".") || dot <= 0 ? [name, ""] : [name.slice(0, dot), name.slice(dot)];
+  const base = folder ? `${pf}/${folder}/` : `${pf}/`;
+  for (let n = 1; n < 10000; n++) {
+    const c = base + (n === 1 ? name : `${stem} (${n})${suffix}`);
+    if (!(await taken(c))) return c;
+  }
+  throw Object.assign(new Error("no free name"), { code: "ENAMES" });
+}
+
+function candidateFolders(paths) {
+  const folders = new Set();
+  for (const p of paths) {
+    const parts = String(p).replace(/\/$/, "").split("/");
+    if (!String(p).endsWith("/")) parts.pop();
+    for (let d = 1; d <= parts.length; d++) folders.add(parts.slice(0, d).join("/"));
+  }
+  const depth = f => f.split("/").length;
+  return [...folders].sort((a, b) => depth(b) - depth(a) || (a < b ? -1 : a > b ? 1 : 0));
+}
 
 const awakeMs = () => (typeof process?.hrtime?.bigint === "function" ? Number(process.hrtime.bigint() / 1000000n) : Date.now());
 const homeDir = () => { try { return require("node:os").homedir(); } catch { return ""; } };
@@ -76,21 +152,23 @@ function scrubText(t, roots = []) {
   return v.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "<email>").slice(0, 2000);
 }
 const diagnosticsPath = p => DIAGNOSTICS.test(storeCanon(p));
-const lazyPath = p => LAZY.test(storeCanon(p));
 const deviceFile = p => (DEVICE_FILE.exec(storeCanon(p))?.[1] || "").toLowerCase();
-const recordPath = p => RECORD.test(storeCanon(p));
-const storeStateWaitMs = p => (diagnosticsPath(p) ? DIAGNOSTICS_MAX_WAIT_MS : ACCOUNT_STATE.test(storeCanon(p)) ? ACCOUNT_STATE_MAX_WAIT_MS : lazyPath(p) ? LAZY_MS : 0);
+const storeStateWaitMs = p => (diagnosticsPath(p) ? 4 * 3600000 : ACCOUNT_STATE.test(storeCanon(p)) ? 600000 : LAZY.test(storeCanon(p)) ? 60000 : 0);
 const DERIVED = (p, base = undefined) => {
   const c = storeCanon(p);
-  return diagnosticsPath(p) || [1, 2].some(l => ((within(p, storePath(l, "index")) || within(p, storePath(l, "anchors"))) && c.endsWith(".json")) || storeCanon(storePath(l, "members")) === c)
+  return diagnosticsPath(p)
+    || [1, 2].some(l => ((within(p, storePath(l, "index")) || within(p, storePath(l, "anchors"))) && c.endsWith(".json")) || storeCanon(storePath(l, "members")) === c)
     || CATALOG.test(c) || (base === null && SEED.some(re => re.test(c))) || (currentLayout() === 2 && inLayout(c, 1));
 };
 const isProtectedConfig = p => /^\.obsidian\//i.test(p) || isGitattributes(p);
 const deletedOf = item => item.y === "D" || (item.x === "D" && item.y === " ");
-const lf = t => String(t).replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
 const fileMode = m => (/^100(644|755)$/.test(m) ? m : "100644");
 const capText = v => (Buffer.byteLength(v || "", "utf8") > CAP ? null : v || "");
 const pad = v => String(v).padStart(2, "0");
+const addFolders = (p, map) => {
+  const pts = p.split("/");
+  for (let i = 1; i < pts.length; i++) { const pre = pts.slice(0, i).join("/"), k = pathKey(pre); if (!map.has(k)) map.set(k, pre); }
+};
 
 function unionLines(mine, other) {
   const toLines = b => (b ? b.toString("utf8") : "").split("\n").filter(Boolean);
@@ -124,7 +202,9 @@ function unsharedName(p, trackedDots) {
 
 function commitTitle(d, count) {
   const off = -d.getTimezoneOffset(), s = off >= 0 ? "+" : "-", a = Math.abs(off);
-  return `docs(sync): ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())} ${s}${pad(Math.floor(a / 60))}:${pad(a % 60)} · ${count} files`;
+  return `docs(sync): ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} `
+    + `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())} `
+    + `${s}${pad(Math.floor(a / 60))}:${pad(a % 60)} · ${count} files`;
 }
 
 function invalidName(p) {
@@ -137,7 +217,12 @@ function invalidName(p) {
 }
 
 function overwrittenPaths(text) {
-  const unq = v => (!v.startsWith('"') ? v : Buffer.from(v.slice(1, -1).replace(/\\([0-7]{3})|\\(.)/g, (_, o, c) => (o ? String.fromCharCode(parseInt(o, 8)) : ({ n: "\n", t: "\t", '"': '"', "\\": "\\" }[c] ?? c))), "latin1").toString("utf8"));
+  const unq = v => (!v.startsWith('"')
+    ? v
+    : Buffer.from(
+      v.slice(1, -1).replace(/\\([0-7]{3})|\\(.)/g, (_, o, c) => (o ? String.fromCharCode(parseInt(o, 8)) : ({ n: "\n", t: "\t", '"': '"', "\\": "\\" }[c] ?? c))),
+      "latin1",
+    ).toString("utf8"));
   return String(text || "").split(/\r?\n/).filter(l => l.startsWith("\t")).map(l => unq(l.slice(1).trimEnd())).filter(Boolean);
 }
 
@@ -191,10 +276,11 @@ function pathClashes(listed, changed, configDir = ".obsidian") {
   for (const p of changed) {
     let hit = "", folderHit = "";
     walk(p, ({ parent, parentKey, seg, exact, key }) => {
-      const spelled = [...spellings.get(key)].find(o => o !== exact) || "";
-      const short = shortNameTwin(seg, children.get(parent));
+      const spelled = [...spellings.get(key)].find(o => o !== exact) || "", short = shortNameTwin(seg, children.get(parent));
       const shortKey = short ? (parentKey ? `${parentKey}/${nameKey(short)}` : nameKey(short)) : "";
-      const primary = spelled && (exact === p || guarded(key)) ? spelled : short && (guarded(key) || guarded(shortKey)) ? (parent ? `${parent}/${short}` : short) : "";
+      const primary = spelled && (exact === p || guarded(key))
+        ? spelled
+        : short && (guarded(key) || guarded(shortKey)) ? (parent ? `${parent}/${short}` : short) : "";
       if (primary) { hit = primary; return false; }
       if (!folderHit && spelled && !priorFolders.has(exact)) folderHit = spelled;
     });
@@ -206,7 +292,10 @@ function pathClashes(listed, changed, configDir = ".obsidian") {
 class SyncStop extends Error {
   constructor(state, message, detail = "") { super(message); this.state = state; this.detail = detail; }
 }
-const versionAtLeast = (t, [maj, min]) => { const m = /(\d+)\.(\d+)/.exec(String(t || "")); return Boolean(m) && (Number(m[1]) > maj || (Number(m[1]) === maj && Number(m[2]) >= min)); };
+const versionAtLeast = (t, [maj, min]) => {
+  const m = /(\d+)\.(\d+)/.exec(String(t || ""));
+  return Boolean(m) && (Number(m[1]) > maj || (Number(m[1]) === maj && Number(m[2]) >= min));
+};
 
 let cachedLsof = null;
 function runLsof(args) {
@@ -227,35 +316,58 @@ function runLsof(args) {
 
 class SyncEngine {
   constructor({ git, fs, root, clock = {}, hooks = {}, settings = {} }) {
-    const c = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id), random: Math.random, monotonic: clock.now && !clock.monotonic ? clock.now : awakeMs, ...clock };
+    const c = {
+      now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id),
+      random: Math.random, monotonic: clock.now && !clock.monotonic ? clock.now : awakeMs, ...clock,
+    };
     const s = { fetchMs: 10000, conflictFolder: () => place("conflicts"), maxBytes: MAX_BYTES, derived: DERIVED, ...settings };
     Object.assign(this, {
       git, fs, root, hooks, clock: c, settings: s, log: s.log || null, phase: "", lastFailure: "",
-      state: { state: "idle", message: "", detail: "", at: 0, ahead: 0, behind: 0, skipped: [], setAside: [], kept: null, heldDeletes: null, heldAccess: [], heldTotal: 0, accessNotes: [], accessError: null, waitingMerge: [], crossed: [], privateSort: null, paused: null, next: 0, branch: "", upstream: "", staleLock: false },
-      held: new Set(), accessHeld: new Map(), privateLogged: new Set(), privateNames: new Set(), heldDeletions: new Set(), deleteGrant: new Set(),
-      selfWritten: new Map(), localRolledBack: new Map(), storeStateSince: new Map(), deliveries: new Map(), failedHooks: new Set(),
-      privateDue: true, privateSeen: "", privateRetryAt: 0, privateFailures: 0, failures: 0, running: null, again: false, stopped: true,
+      state: {
+        state: "idle", message: "", detail: "", at: 0, ahead: 0, behind: 0, skipped: [], setAside: [], kept: null,
+        heldDeletes: null, heldAccess: [], heldTotal: 0, accessNotes: [], accessError: null, waitingMerge: [],
+        crossed: [], privateSort: null, paused: null, next: 0, branch: "", upstream: "", staleLock: false,
+      },
+      held: new Set(), accessHeld: new Map(), privateLogged: new Set(), privateNames: new Set(),
+      heldDeletions: new Set(), deleteGrant: new Set(), selfWritten: new Map(), localRolledBack: new Map(),
+      storeStateSince: new Map(), deliveries: new Map(), failedHooks: new Set(),
+      privateDue: true, privateSeen: "", privateRetryAt: 0, privateFailures: 0,
+      failures: 0, running: null, again: false, stopped: true,
       timer: null, touchTimer: null, firstTouch: 0, dirty: true, lastFull: 0, lazyTimer: null, changedDuring: false,
-      windowOpen: false, windowRecordsOnly: false, touchFast: false, fastCommits: [], writeSeq: 0, commitSeq: 0, pullSeq: 0,
-      regularCheckAt: 0, teamActiveUntil: 0, lastFailureAt: 0, cyclePhases: {}, remoteProbe: null, probeLive: false, lastFetchAt: 0,
-      fetchFallbackMs: 0, countsKey: "", countsValue: null, upstreamCache: null, gitCfgCache: null, cycleToken: 0,
+      windowOpen: false, windowRecordsOnly: false, touchFast: false, fastCommits: [],
+      writeSeq: 0, commitSeq: 0, pullSeq: 0, regularCheckAt: 0, teamActiveUntil: 0, lastFailureAt: 0,
+      cyclePhases: {}, remoteProbe: null, probeLive: false, lastFetchAt: 0, fetchFallbackMs: 0,
+      countsKey: "", countsValue: null, upstreamCache: null, gitCfgCache: null, cycleToken: 0,
       lastTips: { head: "", remote: "" }, lastActivity: c.now(), deleteCheck: null, selfWriteExpiry: Infinity, composeSince: 0,
     });
     this.resetStats();
   }
 
   resetStats() {
-    this.stats = { since: this.clock.now(), cycles: 0, git: 0, commits: 0, files: 0, lazyDeferred: 0, statusSkipped: 0, fetches: 0, pulls: 0, merges: 0, pushes: 0, conflicts: 0, kept: 0, errors: 0, editorMerges: 0, phases: {} };
+    this.stats = {
+      since: this.clock.now(), cycles: 0, git: 0, commits: 0, files: 0, lazyDeferred: 0, statusSkipped: 0,
+      fetches: 0, pulls: 0, merges: 0, pushes: 0, conflicts: 0, kept: 0, errors: 0, editorMerges: 0, phases: {},
+    };
   }
   countGit() { this.stats.git += 1; }
   status() {
-    const s = this.state;
-    return { ...s, skipped: [...s.skipped], setAside: [...s.setAside], heldAccess: s.heldAccess.map(i => ({ ...i, owners: [...i.owners] })), accessNotes: (s.accessNotes || []).map(i => ({ ...i })), accessError: s.accessError ? { ...s.accessError } : null, waitingMerge: (s.waitingMerge || []).map(i => ({ ...i })), crossed: s.crossed.map(i => ({ ...i })), nameClashes: (s.nameClashes || []).map(i => ({ ...i })), running: Boolean(this.running) };
+    const s = this.state, clone = a => (a || []).map(i => ({ ...i }));
+    return {
+      ...s, skipped: [...s.skipped], setAside: [...s.setAside],
+      heldAccess: s.heldAccess.map(i => ({ ...i, owners: [...i.owners] })),
+      accessNotes: clone(s.accessNotes), accessError: s.accessError ? { ...s.accessError } : null,
+      waitingMerge: clone(s.waitingMerge), crossed: clone(s.crossed), nameClashes: clone(s.nameClashes),
+      running: Boolean(this.running),
+    };
   }
   set(patch) {
     if (typeof patch.detail === "string" && patch.detail) patch = { ...patch, detail: scrubCredentials(patch.detail) };
-    if (patch.state && patch.state !== "blocked" && patch.state !== "syncing" && patch.nameClashes === undefined && this.state.nameClashes?.length) patch = { ...patch, nameClashes: [] };
-    if (Object.keys(patch).every(k => Object.is(this.state[k], patch[k]) || (Array.isArray(patch[k]) && !patch[k].length && Array.isArray(this.state[k]) && !this.state[k].length))) return;
+    if (patch.state && patch.state !== "blocked" && patch.state !== "syncing" && patch.nameClashes === undefined && this.state.nameClashes?.length) {
+      patch = { ...patch, nameClashes: [] };
+    }
+    const same = Object.keys(patch).every(k => Object.is(this.state[k], patch[k])
+      || (Array.isArray(patch[k]) && !patch[k].length && Array.isArray(this.state[k]) && !this.state[k].length));
+    if (same) return;
     Object.assign(this.state, patch);
     try { this.hooks.onStatus?.(this.status()); } catch {}
   }
@@ -272,7 +384,8 @@ class SyncEngine {
   stop() {
     this.stopped = true;
     for (const k of ["timer", "touchTimer", "lazyTimer", "maintainTimer"]) { this.clock.clearTimeout(this[k]); this[k] = null; }
-    this.gitCfgCache = null; this.cycleToken = 0;
+    this.gitCfgCache = null;
+    this.cycleToken = 0;
     this.summary(true);
   }
   schedule(delay, reason = "timer") {
@@ -292,23 +405,27 @@ class SyncEngine {
     try {
       ans = await Promise.race([
         Promise.resolve().then(() => this.hooks.remoteHead({ url: repo.url, branch: repo.remoteBranch })),
-        new Promise(r => { timer = this.clock.setTimeout(() => r(null), REMOTE_HEAD_WAIT_MS); }),
+        new Promise(r => { timer = this.clock.setTimeout(() => r(null), 3000); }),
       ]);
     } catch {} finally { this.clock.clearTimeout(timer); }
     const sha = typeof ans?.sha === "string" ? ans.sha.toLowerCase() : "";
-    this.probeLive = /^[0-9a-f]{40,64}$/.test(sha);
+    this.probeLive = HASH_RE.test(sha);
     if (this.probeLive) this.remoteProbe = { sha };
   }
   remoteUnchanged(reason) {
-    const probe = this.remoteProbe; this.remoteProbe = null;
+    const probe = this.remoteProbe;
+    this.remoteProbe = null;
     return Boolean(probe && PROBE_REASONS.has(reason) && this.lastTips.remote && this.clock.now() - this.lastFetchAt < this.fetchFallbackMs && probe.sha === this.lastTips.remote.toLowerCase());
   }
   delivery(p) { return this.deliveries.get(String(p || ""))?.state || "local"; }
   setDelivery(p, state, seq) {
-    this.deliveries.delete(p); this.deliveries.set(p, { state, seq });
-    while (this.deliveries.size > DELIVERY_PATHS_MAX) this.deliveries.delete(this.deliveries.keys().next().value);
+    this.deliveries.delete(p);
+    this.deliveries.set(p, { state, seq });
+    while (this.deliveries.size > 2048) this.deliveries.delete(this.deliveries.keys().next().value);
   }
-  noteCommitted(paths) { for (const p of paths) { const e = this.deliveries.get(p); if (!e || e.seq <= this.commitSeq) this.setDelivery(p, "committed", e?.seq || 0); } }
+  noteCommitted(paths) {
+    for (const p of paths) { const e = this.deliveries.get(p); if (!e || e.seq <= this.commitSeq) this.setDelivery(p, "committed", e?.seq || 0); }
+  }
   notePushed(outgoing, before) {
     const paths = new Set(outgoing.filter(p => this.deliveries.get(p)?.state !== "local"));
     for (const [p, e] of this.deliveries) if (e.state === "committed") paths.add(p);
@@ -345,7 +462,12 @@ class SyncEngine {
   idleDelay(active = this.isActive()) {
     const base = active ? this.settings.fetchMs : Math.max(this.settings.fetchMs, this.settings.idleFetchMs ?? IDLE_FETCH_MS);
     const factor = QUIET_STEPS.find(([limit]) => this.clock.now() - this.lastActivity < limit)[1];
-    return factor === 1 ? base : Math.max(base, Math.min(base * factor, active ? MAX_ACTIVE_FETCH_MS : MAX_IDLE_FETCH_MS));
+    return factor === 1 ? base : Math.max(base, Math.min(base * factor, active ? 60000 : 300000));
+  }
+  clearLazy() {
+    this.storeStateSince.clear();
+    this.clock.clearTimeout(this.lazyTimer);
+    this.lazyTimer = null;
   }
   touch(p = "") {
     if (this.privatePath(p) || this.isSelfWrite(p)) return;
@@ -355,13 +477,13 @@ class SyncEngine {
     if (!waitMs) this.activity();
     if (this.stopped || this.parked()) return;
     if (waitMs) { if (!this.storeStateSince.has(waitMs)) this.storeStateSince.set(waitMs, this.clock.now()); this.armStoreState(); return; }
-    const rec = recordPath(p);
+    const rec = RECORD.test(storeCanon(p));
     this.windowRecordsOnly = this.windowOpen ? this.windowRecordsOnly && rec : rec;
     this.windowOpen = true;
     this.armCommit();
   }
   parked() {
-    if (this.state.state === "offline") return this.clock.now() - this.lastFailureAt < OFFLINE_EDIT_RETRY_MS;
+    if (this.state.state === "offline") return this.clock.now() - this.lastFailureAt < 15000;
     return ["auth", "unsupported", "error", "paused"].includes(this.state.state);
   }
   armCommit() {
@@ -369,17 +491,20 @@ class SyncEngine {
     if (!this.touchTimer) this.firstTouch = now;
     else if (this.touchFast && this.windowRecordsOnly) return;
     this.clock.clearTimeout(this.touchTimer);
-    this.fastCommits = this.fastCommits.filter(at => now - at < FAST_COMMIT_SPAN_MS);
-    const fast = this.windowRecordsOnly && this.fastCommits.length < FAST_COMMITS_PER_SPAN;
+    this.fastCommits = this.fastCommits.filter(at => now - at < 60000);
+    const fast = this.windowRecordsOnly && this.fastCommits.length < 4;
     this.touchFast = fast;
-    const delay = fast ? RECORD_COMMIT_WINDOW_MS : Math.max(0, Math.min(DEBOUNCE, this.firstTouch + MAX_WAIT - now));
+    const delay = fast ? 400 : Math.max(0, Math.min(DEBOUNCE, this.firstTouch + MAX_WAIT - now));
     this.touchTimer = this.clock.setTimeout(() => { this.touchTimer = null; if (fast) this.fastCommits.push(this.clock.now()); void this.sync("change"); }, delay);
   }
   storeStateDue() { let d = Infinity; for (const [w, s] of this.storeStateSince) d = Math.min(d, s + w); return d; }
   armStoreState(now = this.clock.now()) {
-    this.clock.clearTimeout(this.lazyTimer); this.lazyTimer = null;
+    this.clock.clearTimeout(this.lazyTimer);
+    this.lazyTimer = null;
     const due = this.storeStateDue();
-    if (Number.isFinite(due)) this.lazyTimer = this.clock.setTimeout(() => { this.lazyTimer = null; this.dirty = true; void this.sync("store-state"); }, Math.max(0, due - now) + 50);
+    if (Number.isFinite(due)) {
+      this.lazyTimer = this.clock.setTimeout(() => { this.lazyTimer = null; this.dirty = true; void this.sync("store-state"); }, Math.max(0, due - now) + 50);
+    }
   }
   sync(reason = "manual") {
     if (this.stopped) return Promise.resolve(this.status());
@@ -389,7 +514,8 @@ class SyncEngine {
       return this.running;
     }
     if (FORCED.has(reason) || reason === "focus") this.activity();
-    this.clock.clearTimeout(this.timer); this.timer = null;
+    this.clock.clearTimeout(this.timer);
+    this.timer = null;
     this.running = (async () => {
       let delay = this.settings.fetchMs, next = reason, nextReason = "timer";
       const pullsBefore = this.pullSeq;
@@ -398,7 +524,8 @@ class SyncEngine {
         if (PROBE_REASONS.has(reason)) await this.askRemoteHead();
         if (!this.stopped) {
           do {
-            this.again = this.againFull = false; this.againForced = "";
+            this.again = this.againFull = false;
+            this.againForced = "";
             delay = await this.cycle(next);
             if (this.againFull) next = this.againForced || "change";
           } while (this.again && !this.stopped);
@@ -407,12 +534,12 @@ class SyncEngine {
       if (delay === this.settings.fetchMs && this.state.state === "synced") {
         const active = this.isActive(), now = this.clock.now();
         delay = this.idleDelay(active);
-        if (active && this.teamActive()) delay = Math.min(delay, TEAM_ACTIVE_POLL_MS);
+        if (active && this.teamActive()) delay = Math.min(delay, 5000);
         if (this.pullSeq !== pullsBefore) { this.regularCheckAt = now + delay; delay = Math.min(delay, AFTER_PULL_CHECK_MS); }
         else if (this.regularCheckAt > now) delay = Math.min(delay, this.regularCheckAt - now);
         if (active && this.settings.fetchMs > HOT_MS) { try { if (this.hooks.hot?.()) { delay = HOT_MS; nextReason = "hot"; } } catch {} }
         this.fetchFallbackMs = delay;
-        if (this.probeLive) delay = Math.min(delay, active ? REMOTE_HEAD_ACTIVE_POLL_MS : REMOTE_HEAD_BACKGROUND_POLL_MS);
+        if (this.probeLive) delay = Math.min(delay, active ? 2000 : 15000);
         if (!active) this.planMaintenance();
       }
       this.schedule(delay, nextReason);
@@ -437,6 +564,16 @@ class SyncEngine {
   workFile(p) { return nodePath.join(this.root, ...p.split("/")); }
   exists(file) { return this.fs.stat(file).then(() => true, () => false); }
   lexists(p) { return this.fs.lstat(this.workFile(p)).then(() => true, e => !["ENOENT", "ENOTDIR"].includes(e?.code)); }
+  diffNames(a, b) { return this.git.fields(["diff", "--name-only", "--no-renames", "-z", a, b]); }
+  async readHead(p, len) {
+    let h = null;
+    try {
+      h = await this.fs.open(this.workFile(p), "r");
+      const buf = Buffer.alloc(len), { bytesRead } = await h.read(buf, 0, len, 0);
+      return buf.subarray(0, bytesRead);
+    } catch { return null; }
+    finally { await h?.close?.().catch(() => {}); }
+  }
   async pausedUntil() {
     if (!this.gitDir) return null;
     let raw;
@@ -463,7 +600,10 @@ class SyncEngine {
   }
   async checkPause() { const p = await this.pausedUntil(); if (p) { this.set({ paused: p }); throw new SyncStop("paused", "Paused"); } }
   async locate() { if (!this.gitDir) this.gitDir = (await this.git.trimmed(["rev-parse", "--absolute-git-dir"])).replace(/\//g, nodePath.sep); return this.gitDir; }
-  async checkGit() { if (this.gitVersion === undefined) this.gitVersion = (await this.git.trimmed(["version"])).replace(/^git version\s*/, ""); return { version: this.gitVersion, supported: versionAtLeast(this.gitVersion, MIN_GIT) }; }
+  async checkGit() {
+    if (this.gitVersion === undefined) this.gitVersion = (await this.git.trimmed(["version"])).replace(/^git version\s*/, "");
+    return { version: this.gitVersion, supported: versionAtLeast(this.gitVersion, MIN_GIT) };
+  }
   async lockFiles(repo = this.repo) {
     const c = await this.commonDir(), ref = n => `${nodePath.join(c, ...n.split("/"))}.lock`;
     return [this.gitFile("index.lock"), this.gitFile("HEAD.lock"), nodePath.join(c, "packed-refs.lock"), ...(repo ? [ref(`refs/heads/${repo.branch}`), ref(repo.tracking)] : [])];
@@ -484,7 +624,10 @@ class SyncEngine {
     for (let w = 0; ; w++) {
       const locks = await this.heldLocks(repo);
       if (!locks.length) return true;
-      if (locks.some(i => i.stale)) { this.set({ state: "blocked", message: "A stale Git lock stops sync", detail: locks.filter(i => i.stale).map(i => i.file).join("\n"), staleLock: true }); return false; }
+      if (locks.some(i => i.stale)) {
+        this.set({ state: "blocked", message: "A stale Git lock stops sync", detail: locks.filter(i => i.stale).map(i => i.file).join("\n"), staleLock: true });
+        return false;
+      }
       if (w >= 5) { this.set({ state: "waiting", message: "Waiting for another Git process", detail: "" }); return false; }
       await this.sleep(1000);
     }
@@ -511,7 +654,7 @@ class SyncEngine {
     catch (err) { if (err && typeof err === "object" && !err.phase) { try { err.phase = name; } catch {} } throw err; }
     finally {
       const ms = this.clock.now() - started;
-      if (ms - (this.clock.monotonic() - awakeAt) < PHASE_SLEEP_GAP_MS) {
+      if (ms - (this.clock.monotonic() - awakeAt) < 60000) {
         const e = (this.stats.phases[name] ||= { n: 0, total: 0, max: 0 });
         e.n++; e.total += ms; e.max = Math.max(e.max, ms);
         this.cyclePhases[name] = (this.cyclePhases[name] || 0) + ms;
@@ -569,28 +712,36 @@ class SyncEngine {
       }
       if (pushed) { counts = await this.counts(repo); await this.guardRemote(repo, this.lastTips.remote); }
       if (reason !== "hot") await this.sortPrivateStep(reason, repo);
-      if (this.auditDue && this.clock.now() >= (this.auditAfter || 0)) { try { await this.checkCrossed(""); } catch (err) { this._log("warn", "sync.access-audit-failed", { error: String(err?.name || "Error") }); } }
+      if (this.auditDue && this.clock.now() >= (this.auditAfter || 0)) {
+        try { await this.checkCrossed(""); } catch (err) { this._log("warn", "sync.access-audit-failed", { error: String(err?.name || "Error") }); }
+      }
       this.failures = 0; this.lastFailure = "";
       this.set({ state: "synced", message: "", detail: "", at: this.clock.now(), ...counts });
       return this.settings.fetchMs;
     } catch (err) { return await this.fail(err); }
     finally {
-      const ms = this.clock.now() - started, slept = ms - (this.clock.monotonic() - awakeAt) >= PHASE_SLEEP_GAP_MS;
-      if (ms >= SLOW.cycle && !slept) { try { this.log?.perf?.("sync.cycle", ms, { reason, git: this.stats.git - gitBefore, state: this.state.state }); } catch {} }
-      this.state.lastCycle = { reason, at: started, ms: slept ? null : ms, git: this.stats.git - gitBefore, state: this.state.state, phases: { ...this.cyclePhases } };
+      const ms = this.clock.now() - started, slept = ms - (this.clock.monotonic() - awakeAt) >= 60000, gitCount = this.stats.git - gitBefore;
+      if (ms >= SLOW.cycle && !slept) { try { this.log?.perf?.("sync.cycle", ms, { reason, git: gitCount, state: this.state.state }); } catch {} }
+      this.state.lastCycle = { reason, at: started, ms: slept ? null : ms, git: gitCount, state: this.state.state, phases: { ...this.cyclePhases } };
       this.summary(false);
     }
   }
   pauseDelay() { const u = Number(this.state.paused?.until) || 0; return u ? Math.max(1000, Math.min(PAUSE_POLL_MS, u - this.clock.now())) : PAUSE_POLL_MS; }
   summary(final) {
-    if (!this.log || (!final && this.clock.now() - this.stats.since < SUMMARY_MS) || !this.stats.cycles) return;
+    if (!this.log || (!final && this.clock.now() - this.stats.since < 30 * 60000) || !this.stats.cycles) return;
     const min = Math.max(1, (this.clock.now() - this.stats.since) / 60000), s = this.stats, phases = {};
     for (const [n, e] of Object.entries(s.phases)) phases[n] = { n: e.n, avg: Math.round(e.total / Math.max(1, e.n)), max: Math.round(e.max) };
-    try { this.deviceRecord("sync.summary", { minutes: Math.round(min), cycles: s.cycles, git: s.git, gitPerMinute: Math.round(s.git / min * 10) / 10, commits: s.commits, files: s.files, lazyDeferred: s.lazyDeferred, statusSkipped: s.statusSkipped, fetches: s.fetches, pulls: s.pulls, merges: s.merges, pushes: s.pushes, conflicts: s.conflicts, kept: s.kept, errors: s.errors, phases }); } catch {}
+    try {
+      this.deviceRecord("sync.summary", {
+        minutes: Math.round(min), cycles: s.cycles, git: s.git, gitPerMinute: Math.round(s.git / min * 10) / 10,
+        commits: s.commits, files: s.files, lazyDeferred: s.lazyDeferred, statusSkipped: s.statusSkipped,
+        fetches: s.fetches, pulls: s.pulls, merges: s.merges, pushes: s.pushes, conflicts: s.conflicts, kept: s.kept, errors: s.errors, phases,
+      });
+    } catch {}
     this.resetStats();
   }
   async fail(err) {
-    if (err?.wait) { this.set({ state: "waiting", message: err.message, detail: err.detail || "" }); return WAIT_RETRY; }
+    if (err?.wait) { this.set({ state: "waiting", message: err.message, detail: err.detail || "" }); return 3000; }
     if (err instanceof SyncStop) {
       this.set({ state: err.state, message: err.message, detail: err.detail, nameClashes: err.clashes || [] });
       if (err.state !== "paused") this.record("sync.stopped", { state: err.state, message: err.message, phase: this.phase });
@@ -604,9 +755,12 @@ class SyncEngine {
     this.record("sync.error", { kind: kind || "error", phase: err?.phase || this.phase || "cycle", exit: err?.code ?? null, args: Array.isArray(err?.args) ? err.args.slice(0, 3).join(" ") : "" }, err);
     let ahead = this.state.ahead;
     try { if (this.repo) ahead = (await this.counts(this.repo)).ahead; } catch {}
-    if (kind === "offline") { const d = BACKOFF[Math.min(this.failures++, BACKOFF.length - 1)]; this.set({ state: "offline", message: "Offline", detail, ahead }); return this.isActive() ? Math.min(d, OFFLINE_ACTIVE_MAX_RETRY_MS) : d; }
-    const map = { auth: ["auth", "Sign in to GitHub again", AUTH_RETRY], unavailable: ["unavailable", "Git unavailable", AUTH_RETRY], locked: ["waiting", "Waiting for another Git process", 2000], reflock: ["waiting", "Waiting for another Git process", 2000], hostkey: ["auth", "The Git server's SSH host key could not be verified", AUTH_RETRY], timeout: ["error", "A Git command took too long and was stopped", ERROR_RETRY] };
-    const [st, msg, delay] = map[kind] || ["error", "Sync failed", ERROR_RETRY];
+    if (kind === "offline") {
+      const d = BACKOFF[Math.min(this.failures++, BACKOFF.length - 1)];
+      this.set({ state: "offline", message: "Offline", detail, ahead });
+      return this.isActive() ? Math.min(d, 60000) : d;
+    }
+    const [st, msg, delay] = FAIL_MAP[kind] || ["error", "Sync failed", ERROR_RETRY];
     this.set({ state: st, message: msg, detail, ...(st === "waiting" || st === "unavailable" ? {} : { ahead }) });
     return delay;
   }
@@ -628,8 +782,7 @@ class SyncEngine {
 
   async preflight() {
     const stop = (message, detail = "", extra = {}) => { this.set({ state: "blocked", message, detail, ...extra }); return null; };
-    try { await this.locate(); }
-    catch (err) { if (err?.code === "ENOENT") throw err; return stop("This vault is not a Git repository", String(err.message || "")); }
+    try { await this.locate(); } catch (err) { if (err?.code === "ENOENT") throw err; return stop("This vault is not a Git repository", String(err.message || "")); }
     const git = await this.checkGit();
     if (!git.supported) { this.set({ state: "unsupported", message: "Update Git to 2.38 or newer to use Orbit Sync", detail: `git ${git.version}` }); return null; }
     const paused = await this.pausedUntil();
@@ -640,12 +793,18 @@ class SyncEngine {
     if (await this.exists(this.gitFile("MERGE_HEAD"))) return stop("A merge is in progress outside Orbit Sync. Finish or abort it, then sync again.");
     const branch = await this.currentBranch();
     if (!branch) return stop("No branch is checked out");
-    if (this.settings.branch && branch !== this.settings.branch) return stop("Another branch is checked out. Orbit Sync syncs only its own branch on this device; switch back to sync.", `${this.settings.branch} → ${branch}`, { branch });
+    if (this.settings.branch && branch !== this.settings.branch) {
+      return stop("Another branch is checked out. Orbit Sync syncs only its own branch on this device; switch back to sync.", `${this.settings.branch} → ${branch}`, { branch });
+    }
     const { remote, merge, https, url } = await this.upstreamOf(branch);
     if (!remote || remote === "." || !merge.startsWith("refs/heads/")) return stop("The branch has no upstream branch", branch);
     const remoteBranch = merge.slice("refs/heads/".length), tracking = `refs/remotes/${remote}/${remoteBranch}`;
     if (this.settings.upstream && `${remote}/${remoteBranch}` !== this.settings.upstream) {
-      return stop("The branch's upstream changed. Orbit Sync syncs only with the upstream it started with on this device; set it back, or clear the synced branch in the settings to accept the new one.", `${this.settings.upstream} → ${remote}/${remoteBranch}`, { branch });
+      return stop(
+        "The branch's upstream changed. Orbit Sync syncs only with the upstream it started with on this device; set it back, or clear the synced branch in the settings to accept the new one.",
+        `${this.settings.upstream} → ${remote}/${remoteBranch}`,
+        { branch },
+      );
     }
     const repo = { branch, remote, remoteBranch, tracking, https, url };
     if (!await this.waitForLocks(repo)) return null;
@@ -657,10 +816,9 @@ class SyncEngine {
 
   async currentBranch() {
     try {
-      const t = await this.fs.readFile(this.gitFile("HEAD"), "utf8");
-      const m = /^ref: refs\/heads\/(.+?)\s*$/.exec(t);
+      const t = await this.fs.readFile(this.gitFile("HEAD"), "utf8"), m = /^ref: refs\/heads\/(.+?)\s*$/.exec(t);
       if (m) return m[1];
-      if (/^[0-9a-f]{40,64}\s*$/.test(t)) return "";
+      if (HASH_RE.test(t.trim())) return "";
     } catch {}
     return (await this.git.run(["symbolic-ref", "--short", "-q", "HEAD"], { ok: [0, 1] })).stdout.toString("utf8").trim();
   }
@@ -698,7 +856,7 @@ class SyncEngine {
   }
   async refTip(name) {
     const c = await this.commonDir();
-    try { const t = (await this.fs.readFile(nodePath.join(c, ...name.split("/")), "utf8")).trim(); return /^[0-9a-f]{40,64}$/.test(t) ? t : null; }
+    try { const t = (await this.fs.readFile(nodePath.join(c, ...name.split("/")), "utf8")).trim(); return HASH_RE.test(t) ? t : null; }
     catch (e) { if (!["ENOENT", "ENOTDIR", "EISDIR"].includes(e?.code)) return null; }
     const file = nodePath.join(c, "packed-refs");
     let st;
@@ -728,16 +886,21 @@ class SyncEngine {
       this.remoteSeenKey = key; this.remoteSeen = "";
       try {
         const [ref, sha, url] = (await this.fs.readFile(file, "utf8")).trim().split(" ");
-        if (ref === repo.tracking && /^[0-9a-f]{40,64}$/.test(sha || "") && (!url || !repo.url || url === repo.url)) this.remoteSeen = sha;
+        if (ref === repo.tracking && HASH_RE.test(sha || "") && (!url || !repo.url || url === repo.url)) this.remoteSeen = sha;
       } catch {}
     }
     const seen = this.remoteSeen;
     if (seen === tip) return;
-    if (seen && tip !== this.lastTips.head && !(await isAncestor(this.git, seen, tip)) && await isAncestor(this.git, seen, "HEAD")) throw new SyncStop("blocked", REWRITTEN, `${repo.remote}/${repo.remoteBranch}`);
+    if (seen && tip !== this.lastTips.head && !(await isAncestor(this.git, seen, tip)) && await isAncestor(this.git, seen, "HEAD")) {
+      throw new SyncStop("blocked", REWRITTEN, `${repo.remote}/${repo.remoteBranch}`);
+    }
     this.remoteSeen = tip;
     try { await ensureWrite(this.fs, file, `${repo.tracking} ${tip}${repo.url ? ` ${repo.url}` : ""}\n`); } catch {}
   }
-  async onBranch(repo) { const b = await this.currentBranch(); if (b !== repo.branch) throw new SyncStop("blocked", "The checked-out branch changed during sync", `${repo.branch} → ${b || "HEAD"}`); }
+  async onBranch(repo) {
+    const b = await this.currentBranch();
+    if (b !== repo.branch) throw new SyncStop("blocked", "The checked-out branch changed during sync", `${repo.branch} → ${b || "HEAD"}`);
+  }
   async cleanIndexes() {
     if (this.cleaned) return;
     this.cleaned = true;
@@ -747,8 +910,7 @@ class SyncEngine {
   }
   async checkOutgoing(repo) {
     if (!this.lastTips.remote) return [];
-    const out = nameStatus(await this.git.fields(["diff", "--name-status", "--no-renames", "-z", repo.tracking, "HEAD"]));
-    const bad = out.added.filter(invalidName);
+    const out = nameStatus(await this.git.fields(["diff", "--name-status", "--no-renames", "-z", repo.tracking, "HEAD"])), bad = out.added.filter(invalidName);
     if (bad.length) throw new SyncStop("blocked", "A commit to push has a file name that Windows cannot use. Rename the file, then sync again.", bad.slice(0, 20).join("\n"));
     return out.paths;
   }
@@ -784,7 +946,7 @@ class SyncEngine {
     try { const a = await this.hooks.signingRequired?.(); required = a === true ? true : a === null ? null : false; } catch { required = null; }
     const ssh = String(cfg["gpg.format"] || "").toLowerCase() === "ssh" && Boolean(cfg["user.signingkey"] || cfg["gpg.ssh.defaultkeycommand"]);
     const wanted = String(cfg["commit.gpgsign"] || "").toLowerCase() === "true";
-    const failing = Boolean(this.signingFailure) && this.clock.now() - this.signingFailure.at < SIGNING_RETRY_MS;
+    const failing = Boolean(this.signingFailure) && this.clock.now() - this.signingFailure.at < 60000;
     return { required, ssh, wanted, usable: ssh && !failing, sign: ssh && !failing && (required !== false || wanted), failure: failing ? this.signingFailure.message : "" };
   }
   noteSigningFailure(err) {
@@ -795,7 +957,9 @@ class SyncEngine {
 
   async setAside(message) {
     const acc = new Map(), typing = new Set();
-    for (const e of this.accessHeld?.values() || []) for (const p of [e.path, e.from].filter(Boolean)) if (e.reason === "typing") typing.add(p); else acc.set(p.toLowerCase(), p);
+    for (const e of this.accessHeld?.values() || []) {
+      for (const p of [e.path, e.from].filter(Boolean)) if (e.reason === "typing") typing.add(p); else acc.set(p.toLowerCase(), p);
+    }
     const named = overwrittenPaths(message), blocked = [...new Set(named.map(p => acc.get(p.toLowerCase())).filter(Boolean))];
     if (blocked.length) await this.keepHeldForPull(blocked);
     const paths = named.filter(p => this.held.has(p) && !acc.has(p.toLowerCase()) && !typing.has(p));
@@ -815,7 +979,8 @@ class SyncEngine {
       }
       if (!safe) continue;
       if (inHead.has(p)) await this.git.run(["checkout", "HEAD", "--", p]); else await this.fs.unlink(file);
-      this.held.delete(p); moved.push({ path: p, copy });
+      this.held.delete(p);
+      moved.push({ path: p, copy });
     }
     if (moved.length) {
       this.set({ setAside: [...this.state.setAside, ...moved].slice(-50) });
@@ -832,7 +997,8 @@ class SyncEngine {
     if (!remote) val = { ahead: head ? Number(await this.git.trimmed(["rev-list", "--count", "HEAD"])) : 0, behind: 0 };
     else if (head === remote) val = { ahead: 0, behind: 0 };
     else { const [ahead, behind] = (await this.git.trimmed(["rev-list", "--left-right", "--count", `HEAD...${repo.tracking}`])).split(/\s+/).map(Number); val = { ahead, behind }; }
-    this.countsKey = head ? key : ""; this.countsValue = val;
+    this.countsKey = head ? key : "";
+    this.countsValue = val;
     return { ...val };
   }
   async proactiveAuthAllowed() {
@@ -848,13 +1014,13 @@ class SyncEngine {
     try { this.deviceRecord("sync.proactive-auth-off", {}); } catch {}
   }
   async transfer(repo, args) {
-    const cfg = [`http.lowSpeedLimit=${LOW_SPEED_LIMIT_BYTES_PER_SECOND}`, `http.lowSpeedTime=${LOW_SPEED_TIME_SECONDS}`];
+    const cfg = ["http.lowSpeedLimit=1000", "http.lowSpeedTime=20"];
     if (repo?.https && await this.proactiveAuthAllowed()) cfg.push(PROACTIVE_AUTH);
-    try { return await this.git.run(args, { timeout: NETWORK_TIMEOUT_MS, config: cfg }); }
+    try { return await this.git.run(args, { timeout: 120000, config: cfg }); }
     catch (err) {
       if (!cfg.includes(PROACTIVE_AUTH) || classify(err?.stderr || err?.message) !== "auth") throw err;
       let res;
-      try { res = await this.git.run(args, { timeout: NETWORK_TIMEOUT_MS, config: cfg.filter(x => x !== PROACTIVE_AUTH) }); }
+      try { res = await this.git.run(args, { timeout: 120000, config: cfg.filter(x => x !== PROACTIVE_AUTH) }); }
       catch (r) { if (classify(`${r?.stderr || r?.message}\n${r?.stdout || ""}`) === "rejected") await this.dropProactiveAuth(); throw r; }
       await this.dropProactiveAuth();
       return res;
@@ -862,8 +1028,13 @@ class SyncEngine {
   }
   async fetch(repo) {
     this.stats.fetches++;
-    try { await this.transfer(repo, ["fetch", "--no-tags", "--no-auto-maintenance", "--no-write-fetch-head", repo.remote, `refs/heads/${repo.remoteBranch}:${repo.tracking}`]); this.lastFetchAt = this.clock.now(); }
-    catch (err) { if (/^ ?! \[rejected\].*\(non-fast-forward\)/m.test(err?.stderr || "")) throw new SyncStop("blocked", REWRITTEN, `${repo.remote}/${repo.remoteBranch}`); throw err; }
+    try {
+      await this.transfer(repo, ["fetch", "--no-tags", "--no-auto-maintenance", "--no-write-fetch-head", repo.remote, `refs/heads/${repo.remoteBranch}:${repo.tracking}`]);
+      this.lastFetchAt = this.clock.now();
+    } catch (err) {
+      if (/^ ?! \[rejected\].*\(non-fast-forward\)/m.test(err?.stderr || "")) throw new SyncStop("blocked", REWRITTEN, `${repo.remote}/${repo.remoteBranch}`);
+      throw err;
+    }
   }
 
   async commitLocal(repo = null, { flush = false } = {}) {
@@ -875,22 +1046,19 @@ class SyncEngine {
     if (!entries.length) {
       if (this.state.skipped.length || this.state.heldDeletes) this.set({ skipped: [], heldDeletes: null });
       this.held = new Set(); this.heldDeletions = new Set(); this.deleteGrant = new Set(); this.deleteCheck = null;
-      this.storeStateSince.clear(); this.clock.clearTimeout(this.lazyTimer); this.lazyTimer = null;
+      this.clearLazy();
       await this.settleAccess(new Map());
       await this.releaseHeldConflicts(new Set(), new Set());
       return 0;
     }
     const unmerged = entries.filter(e => UNMERGED.has(e.x + e.y));
-    if (unmerged.length) throw new SyncStop("blocked", "Git's index has unmerged files (for example after git stash pop). Resolve them with Git, then sync again.", unmerged.slice(0, 20).map(e => e.path).join("\n"));
+    if (unmerged.length) {
+      throw new SyncStop("blocked", "Git's index has unmerged files (for example after git stash pop). Resolve them with Git, then sync again.", unmerged.slice(0, 20).map(e => e.path).join("\n"));
+    }
     const { tracked, lower: lowerHead, dotFolders } = await this.trackedFiles(repo);
     const lowerNew = new Map(), lower = { get: k => lowerNew.get(k) ?? lowerHead.get(k), set: (k, v) => lowerNew.set(k, v) };
     let folders = null;
-    const folderMap = () => {
-      if (folders) return folders;
-      folders = new Map();
-      for (const p of tracked) { const pts = p.split("/"); for (let i = 1; i < pts.length; i++) { const pre = pts.slice(0, i).join("/"), k = pathKey(pre); if (!folders.has(k)) folders.set(k, pre); } }
-      return folders;
-    };
+    const folderMap = () => { if (!folders) { folders = new Map(); for (const p of tracked) addFolders(p, folders); } return folders; };
     const leaving = new Set();
     for (const e of entries) { if (e.from) leaving.add(e.from); if (e.x === "D") leaving.add(e.path); }
     const caseVariant = new Set(), lowerKept = new Set(entries.filter(e => e.x !== "D").map(e => pathKey(e.path)));
@@ -900,9 +1068,10 @@ class SyncEngine {
       const sp = this.spellFolders(e.path, folderMap());
       if (sp === e.path) continue;
       const a = e.path.split("/"), b = sp.split("/");
-      let i = 0; while (i < a.length - 1 && a[i] === b[i]) i++;
+      let i = 0;
+      while (i < a.length - 1 && a[i] === b[i]) i++;
       const old = `${b.slice(0, i + 1).join("/")}/`, under = [...tracked].filter(f => f.startsWith(old));
-      if (under.length && under.every(f => leaving.has(f))) folders.set(pathKey(a.slice(0, i + 1).join("/")), a.slice(0, i + 1).join("/"));
+      if (under.length && under.every(f => leaving.has(f))) { const np = a.slice(0, i + 1).join("/"); folders.set(pathKey(np), np); }
     }
     const candidates = new Map(), skipped = [];
     for (const entry of entries) {
@@ -920,10 +1089,11 @@ class SyncEngine {
             if (same && !candidates.has(sp)) {
               let unstaged = true;
               if (item.x !== "?") { try { await this.git.run(["rm", "--cached", "-q", "--ignore-unmatch", "--", p]); } catch { unstaged = false; } }
-              if (unstaged) { p = sp; caseVariant.delete(sp); } else reason = "could not be staged under the folder's spelling; tried again at the next sync";
+              if (unstaged) { p = sp; caseVariant.delete(sp); }
+              else reason = "could not be staged under the folder's spelling; tried again at the next sync";
             } else reason = "folder name differs from an existing folder only in letter case";
           }
-          if (!reason) { const pts = p.split("/"); for (let i = 1; i < pts.length; i++) { const pre = pts.slice(0, i).join("/"), k = pathKey(pre); if (!folders.has(k)) folders.set(k, pre); } }
+          if (!reason) addFolders(p, folders);
         }
         if (!reason && added) {
           const k = pathKey(p), other = lower.get(k);
@@ -953,24 +1123,30 @@ class SyncEngine {
     if (guard?.rules && candidates.size) skipped.push(...await this.step("protect", () => this.protect(candidates, tracked, guard)));
     this.set({ skipped: collapseSkipped(skipped) });
     const list = [...candidates.values()], signing = await this.signingMode();
-    const filtered = this.hooks.filterCommit ? await this.hooks.filterCommit(list, { signing: { required: signing.required, usable: signing.usable, failure: signing.failure } }) : { stage: list.map(i => i.path), revert: [] };
+    const filtered = this.hooks.filterCommit
+      ? await this.hooks.filterCommit(list, { signing: { required: signing.required, usable: signing.usable, failure: signing.failure } })
+      : { stage: list.map(i => i.path), revert: [] };
     const named = items => (items || []).map(i => (typeof i === "string" ? i : i?.path)).filter(p => candidates.has(p));
     const reverting = named(filtered?.revert), revert = reverting.filter(p => tracked.has(p)), unstage = reverting.filter(p => !tracked.has(p));
     const attrsReverting = reverting.filter(isGitattributes);
     if (attrsReverting.length) {
-      const folder = keptFolder(this.clock.now()), keptRoot = this._gitRel(folder);
+      const keptRoot = this._gitRel(keptFolder(this.clock.now()));
       for (const p of attrsReverting) await this._backupKept(p, keptRoot).catch(() => {});
     }
     if (revert.length) { this.markSelfWrite(revert, 2000); await this.git.chunked(["checkout", "HEAD"], revert); await this.hooks.afterRevert?.(revert); }
     if (unstage.length) {
-      for (const p of unstage) if (isGitattributes(p)) { await this.fs.unlink(this.workFile(p)).catch(() => {}); await this.removeEmptyParents(p); }
+      for (const p of unstage) if (isGitattributes(p)) await this._removeWorkFile(p).catch(() => {});
       await this.git.chunked(["rm", "--cached", "-q", "--ignore-unmatch"], unstage);
     }
     let stage = named(filtered?.stage).filter(p => !reverting.includes(p));
     const needsSigning = p => (signing.required !== false && this.hooks.signedOnly?.(p) === true) || this.hooks.signersFile?.(p) === true;
+    const holdUnsigned = (paths, addHeld) => {
+      for (const p of paths) { if (addHeld) this.held.add(p); skipped.push({ path: p, reason: SIGNING_HELD }); }
+      this.set({ skipped: collapseSkipped(skipped) });
+    };
     if (!signing.usable) {
       const unsigned = stage.filter(needsSigning);
-      if (unsigned.length) { stage = stage.filter(p => !unsigned.includes(p)); for (const p of unsigned) skipped.push({ path: p, reason: SIGNING_HELD }); this.set({ skipped: collapseSkipped(skipped) }); }
+      if (unsigned.length) { stage = stage.filter(p => !unsigned.includes(p)); holdUnsigned(unsigned, false); }
     }
     stage = await this.holdDeletions(stage, candidates, tracked, raw);
     stage = await this.accessStep(stage, candidates, tracked, entries);
@@ -981,7 +1157,7 @@ class SyncEngine {
       for (const w of present) if (!this.storeStateSince.has(w)) this.storeStateSince.set(w, now);
       if (now < this.storeStateDue()) { deferred = new Set(stage); stage = []; this.stats.lazyDeferred++; this.armStoreState(now); }
     }
-    if (stage.length) { this.storeStateSince.clear(); this.clock.clearTimeout(this.lazyTimer); this.lazyTimer = null; }
+    if (stage.length) this.clearLazy();
     const staging = new Set(stage);
     this.held = new Set([...skipped.map(i => i.path), ...list.map(i => i.path).filter(p => !staging.has(p) && !reverting.includes(p) && !deferred.has(p))]);
     const stagedByHand = new Set(entries.filter(e => e.x !== " " && e.x !== "?").flatMap(e => [e.path, e.from].filter(Boolean)));
@@ -989,9 +1165,10 @@ class SyncEngine {
     if (unstaged.length) await this.git.chunked(["reset", "-q"], unstaged);
     if (!stage.length && !stagedByHand.size) return 0;
     this.working();
+    const updateIdx = (flags, ps) => this.git.run(["update-index", ...flags, "-z", "--stdin"], { input: Buffer.from(ps.map(p => `${p}\0`).join(""), "utf8") });
     const forced = stage.filter(p => caseVariant.has(p)), plain = stage.filter(p => !caseVariant.has(p));
-    if (forced.length) await this.git.run(["update-index", "--force-remove", "-z", "--stdin"], { input: Buffer.from(forced.map(p => `${p}\0`).join(""), "utf8") });
-    if (plain.length) await this.git.run(["update-index", "--add", "--remove", "-z", "--stdin"], { input: Buffer.from(plain.map(p => `${p}\0`).join(""), "utf8") });
+    if (forced.length) await updateIdx(["--force-remove"], forced);
+    if (plain.length) await updateIdx(["--add", "--remove"], plain);
     let own = nameStatus(await this.git.fields(["diff", "--cached", "--name-status", "-z"])), staged = own.named;
     const headBefore = this.lastTips.head;
     if (!staged.length) return 0;
@@ -1012,8 +1189,9 @@ class SyncEngine {
         if (signFlag[0] !== "-S" || !SIGNING_ERROR.test(`${err?.stderr || ""}\n${err?.message || ""}`)) throw err;
         this.noteSigningFailure(err);
         const unsigned = staged.filter(needsSigning);
-        if (unsigned.length) { await this.git.chunked(["reset", "-q"], unsigned); for (const p of unsigned) { this.held.add(p); skipped.push({ path: p, reason: SIGNING_HELD }); } this.set({ skipped: collapseSkipped(skipped) }); }
-        own = nameStatus(await this.git.fields(["diff", "--cached", "--name-status", "-z"])); staged = own.named;
+        if (unsigned.length) { await this.git.chunked(["reset", "-q"], unsigned); holdUnsigned(unsigned, true); }
+        own = nameStatus(await this.git.fields(["diff", "--cached", "--name-status", "-z"]));
+        staged = own.named;
         if (!staged.length) return 0;
         res = await commit(["--no-gpg-sign"], staged);
       }
@@ -1025,7 +1203,11 @@ class SyncEngine {
     }
     const headAfter = repo ? (await this.tips(repo)).head : "";
     this.noteCommitted(own.paths);
-    try { this.hooks.afterCommit?.(staged, { before: headBefore, after: headAfter, added: own.added, modified: own.modified, deleted: own.deleted, at: this.clock.now(), signed }); } catch {}
+    try {
+      this.hooks.afterCommit?.(staged, {
+        before: headBefore, after: headAfter, added: own.added, modified: own.modified, deleted: own.deleted, at: this.clock.now(), signed,
+      });
+    } catch {}
     this.stats.commits++; this.stats.files += staged.length; this.activity();
     return staged.length;
   }
@@ -1034,7 +1216,7 @@ class SyncEngine {
     if (!candidates.size || ![...tracked, ...candidates.keys()].some(isGitattributes)) return [];
     const binary = [];
     for (const item of candidates.values()) {
-      if (!deletedOf(item) && (BINARY_EXTENSIONS.has(extension(item.path)) || await this.startsBinary(item.path))) binary.push(item.path);
+      if (!deletedOf(item) && (BINARY_EXTENSIONS.has(extension(item.path)) || Boolean((await this.readHead(item.path, 8000))?.includes(0)))) binary.push(item.path);
     }
     if (!binary.length) return [];
     const fields = await this.git.fields(["check-attr", "-z", "--stdin", ...REWRITE_ATTRIBUTES], { input: Buffer.from(binary.map(p => `${p}\0`).join(""), "utf8") });
@@ -1043,13 +1225,6 @@ class SyncEngine {
     const held = binary.filter(p => rewritesBinary(found.get(p) || {}));
     if (held.length) this._log("warn", "sync.attributes-rewrite-held", { count: held.length, paths: held.slice(0, 20) });
     return held;
-  }
-  async startsBinary(p) {
-    try {
-      const h = await this.fs.open(this.workFile(p), "r");
-      try { const buf = Buffer.alloc(8000), { bytesRead } = await h.read(buf, 0, buf.length, 0); return buf.subarray(0, bytesRead).includes(0); }
-      finally { await h.close(); }
-    } catch { return false; }
   }
   async trackedFiles(repo) {
     const head = repo ? (await this.tips(repo)).head : "";
@@ -1182,7 +1357,10 @@ class SyncEngine {
     }
     const session = await this.openEditors(before, target, async () => { const ps = await list(); return [...ps, ...this.heldMoveTargets(new Set(ps))]; });
     const composing = this.composeWait(session);
-    if (composing) { try { session.close?.(); } catch {} throw new SyncWait("The team changed a note you are typing in: it syncs as soon as the input method has finished.", composing.join("\n")); }
+    if (composing) {
+      try { session.close?.(); } catch {}
+      throw new SyncWait("The team changed a note you are typing in: it syncs as soon as the input method has finished.", composing.join("\n"));
+    }
     let held = null;
     try { await this.settleDeferredForPull(list, session); held = await this.stageHeldForPull(before, target, list); }
     catch (err) { try { session?.close?.(); } catch {} throw err; }
@@ -1202,7 +1380,7 @@ class SyncEngine {
       await this.unstageHeld(held);
       throw err;
     }
-    this.stats.pulls++; this.pullSeq++; this.activity(); this.teamActiveUntil = this.clock.now() + TEAM_ACTIVE_WINDOW_MS;
+    this.stats.pulls++; this.pullSeq++; this.activity(); this.teamActiveUntil = this.clock.now() + 2 * 60000;
     const pull = await pullDelta(), changed = pull.paths;
     let after = targetCommit;
     try { after = (await this.tips(repo)).head || targetCommit; } catch {}
@@ -1247,7 +1425,7 @@ class SyncEngine {
     }
     return res;
   }
-  async openEditors(before, target, list = () => this.git.fields(["diff", "--name-only", "--no-renames", "-z", before, target])) {
+  async openEditors(before, target, list = () => this.diffNames(before, target)) {
     if (!this.hooks.editors) return null;
     try { const s = await this.hooks.editors(list); if (s?.paths?.length) return s; s?.close?.(); } catch {}
     return null;
@@ -1258,7 +1436,7 @@ class SyncEngine {
     if (!paths.length) { this.composeSince = 0; return null; }
     const now = this.clock.now();
     if (!this.composeSince) this.composeSince = now;
-    if (now - this.composeSince < COMPOSE_WAIT_MS) return paths;
+    if (now - this.composeSince < 10000) return paths;
     this._log("info", "sync.compose-wait-over", { waited: now - this.composeSince, notes: paths.length });
     this.composeSince = 0;
     return null;
@@ -1350,26 +1528,24 @@ class SyncEngine {
     try {
       const items = await this.conflictItems(list, at);
       if (!items.length) return;
-      if (local) { await this.keepHeldConflicts(items); this._log("info", "sync.conflict", { count: items.length, editor: true, held: "kept", items: items.map(e => ({ path: e.item.path, kind: e.item.kind })) }, { keep: true }); return; }
+      const summary = items.map(e => ({ path: e.item.path, kind: e.item.kind }));
+      if (local) { await this.keepHeldConflicts(items); this._log("info", "sync.conflict", { count: items.length, editor: true, held: "kept", items: summary }, { keep: true }); return; }
       await this.writeConflicts(items);
       this.stats.conflicts += items.length; this.dirty = true;
-      this._log("info", "sync.conflict", { count: items.length, editor: true, items: items.map(e => ({ path: e.item.path, kind: e.item.kind })) }, { keep: true });
+      this._log("info", "sync.conflict", { count: items.length, editor: true, items: summary }, { keep: true });
       this.hooks.onConflicts?.(items.map(e => e.item));
     } catch (err) { this._log("warn", "sync.editor-conflict-failed", { error: String(err?.name || "Error") }); }
   }
+  async _authorLine(rev, p = "") { return (await this.git.text(["log", "-1", "--format=%ae%x00%an", rev, ...(p ? ["--", p] : [])], { ok: [0, 128] })).trim(); }
   async authorsFor(rev, paths, members = []) {
     const out = new Map(), uniq = [...new Set(paths.filter(Boolean))];
     if (!uniq.length) return out;
-    const headLine = (await this.git.text(["log", "-1", "--format=%ae%x00%an", rev], { ok: [0, 128] })).trim();
-    const fallback = loginOf(...headLine.split("\0"), members);
-    if (uniq.length === 1) {
-      const line = (await this.git.text(["log", "-1", "--format=%ae%x00%an", rev, "--", uniq[0]], { ok: [0, 128] })).trim();
-      out.set(uniq[0], loginOf(...(line || headLine).split("\0"), members));
-      return out;
-    }
+    const headLine = await this._authorLine(rev), fallback = loginOf(...headLine.split("\0"), members);
+    if (uniq.length === 1) { out.set(uniq[0], loginOf(...((await this._authorLine(rev, uniq[0])) || headLine).split("\0"), members)); return out; }
     const missing = new Set(uniq);
     for (const batch of chunksOf(uniq)) {
-      for (const rec of (await this.git.text(["log", "-z", "-n", "500", "--format=%x1e%ae%x1f%an%x1f", "--name-only", rev, "--", ...batch], { ok: [0, 128] })).split("\x1e")) {
+      const raw = await this.git.text(["log", "-z", "-n", "500", "--format=%x1e%ae%x1f%an%x1f", "--name-only", rev, "--", ...batch], { ok: [0, 128] });
+      for (const rec of raw.split("\x1e")) {
         const f = rec.split("\x1f");
         if (f.length < 3) continue;
         const login = loginOf(f[0], f[1], members);
@@ -1378,16 +1554,16 @@ class SyncEngine {
       }
       if (!missing.size) break;
     }
-    for (const file of missing) {
-      const line = (await this.git.text(["log", "-1", "--format=%ae%x00%an", rev, "--", file], { ok: [0, 128] })).trim();
-      out.set(file, line ? loginOf(...line.split("\0"), members) : fallback);
-    }
+    for (const file of missing) { const line = await this._authorLine(rev, file); out.set(file, line ? loginOf(...line.split("\0"), members) : fallback); }
     return out;
   }
   readBlobs(shas) {
-    const uniq = [...new Set(shas.filter(s => typeof s === "string" && /^[0-9a-f]{40,64}$/.test(s)))];
+    const uniq = [...new Set(shas.filter(s => typeof s === "string" && HASH_RE.test(s)))];
     if (!uniq.length) return Promise.resolve(new Map());
-    return this.catBlobs(uniq, { maxBytes: Number.isFinite(this.settings?.maxBytes) ? this.settings.maxBytes : MAX_BYTES, batchBytes: Number.isFinite(this.settings?.blobBatchBytes) ? this.settings.blobBatchBytes : BLOB_READ_BATCH_BYTES });
+    return this.catBlobs(uniq, {
+      maxBytes: Number.isFinite(this.settings?.maxBytes) ? this.settings.maxBytes : MAX_BYTES,
+      batchBytes: Number.isFinite(this.settings?.blobBatchBytes) ? this.settings.blobBatchBytes : BLOB_READ_BATCH_BYTES,
+    });
   }
   makeConflictItem(p, c, at, oursLogin, theirsLogin, extra = {}) {
     return {
@@ -1410,13 +1586,13 @@ class SyncEngine {
     for (const [p, entries] of byPath) {
       const limit = Math.min(entries.length, 100);
       for (let i = 0; i < limit; i++) {
-        const { conflict: c, theirs, theirsPath } = entries[i];
-        const item = this.makeConflictItem(p, c, at, oursLogin, authors.get(theirsPath || p) || "");
+        const { conflict: c, theirs, theirsPath } = entries[i], item = this.makeConflictItem(p, c, at, oursLogin, authors.get(theirsPath || p) || "");
         items.push({ item, copy: this.capConflictItem(item, theirs, at) ? theirs : null });
       }
       if (entries.length > limit) {
         const first = entries[limit], tl = authors.get(first.theirsPath || p) || "";
-        items.push({ item: this.makeConflictItem(p, { kind: "text", line: first.conflict.line, from: first.conflict.from, to: first.conflict.to, copyPath: copyPath(p, tl, new Date(at)) }, at, oursLogin, tl), copy: first.theirs });
+        const item = this.makeConflictItem(p, { kind: "text", line: first.conflict.line, from: first.conflict.from, to: first.conflict.to, copyPath: copyPath(p, tl, new Date(at)) }, at, oursLogin, tl);
+        items.push({ item, copy: first.theirs });
       }
     }
     return items;
@@ -1450,8 +1626,7 @@ class SyncEngine {
       const stages = new Map();
       for (const e of fields.slice(1)) { if (!e) break; this.addStage(stages, e); }
       lap("tree");
-      const pending = new Map(), diffs = {}, zero = "0".repeat(before.length);
-      const write = (p, e) => { pending.set(p, e); touched.add(p); };
+      const pending = new Map(), diffs = {}, zero = "0".repeat(before.length), write = (p, e) => { pending.set(p, e); touched.add(p); };
       await this.resolve({
         stages, ours: before, theirs, mergeBase, touched, tree, diffs,
         read: p => this.blobAt(`${tree}:${p}`),
@@ -1474,7 +1649,7 @@ class SyncEngine {
     } finally { await this.fs.unlink(index).catch(() => {}); }
   }
   async verifyMerge({ merged, before, theirs, mergeBase, touched, diffs = {} }) {
-    const names = async (a, b) => new Set(await this.git.fields(["diff", "--name-only", "--no-renames", "-z", a, b]));
+    const names = async (a, b) => new Set(await this.diffNames(a, b));
     const changed = new Set([...(diffs.theirs || await names(mergeBase, theirs)), ...(diffs.ours || await names(mergeBase, before)), ...touched]);
     const stray = [...await names(before, merged), ...await names(theirs, merged)].filter(p => !changed.has(p));
     if (stray.length) throw new Error(`The merge check failed; nothing was changed. Unexpected paths: ${[...new Set(stray)].slice(0, 5).join(", ")}`);
@@ -1505,37 +1680,29 @@ class SyncEngine {
     const allShas = [], paths = [...stages.keys()];
     for (const e of stages.values()) for (const k of [1, 2, 3]) if (e[k]?.sha) allShas.push(e[k].sha);
     const [blobCache, authOurs, authTheirs] = await Promise.all([
-      allShas.length ? this.readBlobs(allShas) : new Map(),
-      this.authorsFor(ours, paths, members),
-      this.authorsFor(theirs, paths, members),
+      allShas.length ? this.readBlobs(allShas) : new Map(), this.authorsFor(ours, paths, members), this.authorsFor(theirs, paths, members),
     ]);
     const authorCache = new Map([[ours, authOurs], [theirs, authTheirs]]);
     const author = async (rev, p) => {
       const m = authorCache.get(rev);
       if (m?.has(p)) return m.get(p);
-      const line = (await this.git.text(["log", "-1", "--format=%ae%x00%an", rev, "--", p], { ok: [0, 128] })).trim() || (await this.git.text(["log", "-1", "--format=%ae%x00%an", rev], { ok: [0, 128] })).trim();
-      const login = loginOf(...line.split("\0"), members);
+      const login = loginOf(...((await this._authorLine(rev, p)) || (await this._authorLine(rev))).split("\0"), members);
       m?.set(p, login);
       return login;
     };
-    const record = async (p, c) => {
-      const item = this.makeConflictItem(p, c, at, await author(ours, c.oursPath || p), await author(theirs, c.theirsPath || p));
-      records.push(item);
-      return item;
-    };
+    const record = async (p, c) => { const item = this.makeConflictItem(p, c, at, await author(ours, c.oursPath || p), await author(theirs, c.theirsPath || p)); records.push(item); return item; };
     const newerSide = async p => {
       const t = async r => Number((await this.git.text(["log", "-1", "--format=%ct", r, "--", p], { ok: [0, 128] })).trim()) || 0;
       return (await t(theirs)) > (await t(ours)) ? "theirs" : "ours";
     };
-    const [markerOurs, markerTheirs] = await Promise.all([this.storeMarker(ours), this.storeMarker(theirs)]);
-    const moved = markerOurs || markerTheirs;
+    const [markerOurs, markerTheirs] = await Promise.all([this.storeMarker(ours), this.storeMarker(theirs)]), moved = markerOurs || markerTheirs;
     const derived = (p, b) => { try { return (moved && inLayout(storeCanon(p), 1)) || Boolean(this.settings.derived?.(p, b)); } catch { return false; } };
     const merge = async (p, base, mine, other, mode) => {
       if (diagnosticsPath(p)) { if (mine === null && other === null) await drop(p); else await put(p, unionLines(mine, other), mode); return; }
-      let res = mergeFile({ path: p, base, ours: mine, theirs: other, now: new Date(at) }), tl = "";
+      let res = mergeFile({ path: p, base, ours: mine, theirs: other, now: new Date(at) });
       const settled = !res.conflicts.length && !res.copies.length;
       if (!settled && !derived(p, base)) {
-        tl = await author(theirs, p);
+        const tl = await author(theirs, p);
         if (res.copies.length) res = mergeFile({ path: p, base, ours: mine, theirs: other, theirsLogin: tl, now: new Date(at) });
       }
       if (!settled && derived(p, base)) { const k = (await newerSide(p)) === "theirs" ? other : mine; if (k === null) await drop(p); else await put(p, k, mode); return; }
@@ -1549,8 +1716,7 @@ class SyncEngine {
     let ids = null;
     const deviceSide = async (p, dev) => {
       if (!ids) { try { ids = new Set(((await this.hooks.devices?.()) || []).filter(i => typeof i === "string" && i).map(i => i.toLowerCase())); } catch { ids = new Set(); } }
-      if (ids.has(dev)) return "ours";
-      return [...ids].some(i => (i.length === 36) === (dev.length === 36)) ? "theirs" : newerSide(p);
+      return ids.has(dev) ? "ours" : [...ids].some(i => (i.length === 36) === (dev.length === 36)) ? "theirs" : newerSide(p);
     };
     const blob = async e => (!e ? null : blobCache.get(e.sha) ?? (await this.git.run(["cat-file", "blob", e.sha])).stdout);
     for (const [p, e] of stages) {
@@ -1582,8 +1748,8 @@ class SyncEngine {
       }
       await merge(p, await blob(base), await blob(mine), await blob(other), (mine || other || base).mode);
     }
-    const changedHere = (diffs.ours = new Set(await this.git.fields(["diff", "--name-only", "--no-renames", "-z", mergeBase, ours])));
-    diffs.theirs = await this.git.fields(["diff", "--name-only", "--no-renames", "-z", mergeBase, theirs]);
+    const changedHere = (diffs.ours = new Set(await this.diffNames(mergeBase, ours)));
+    diffs.theirs = await this.diffNames(mergeBase, theirs);
     for (const p of diffs.theirs) {
       if (!changedHere.has(p) || stages.has(p)) continue;
       const dev = deviceFile(p);
@@ -1694,7 +1860,7 @@ class SyncEngine {
   }
 
   async protect(candidates, tracked, guard) {
-    const rules = guard.rules, restore = [], aside = [], held = [];
+    const rules = guard.rules, restore = [], aside = [], held = [], maintMsg = s => `managed by the maintainers; ${s}`;
     const low = v => v.toLowerCase(), headTops = new Set([...tracked].map(p => low(topOf(p)))), gone = new Map();
     const topGone = async top => { const k = low(top); if (!gone.has(k)) gone.set(k, !await this.exists(this.workFile(top))); return gone.get(k); };
     this.loopHeld ||= new Map(); this.reportedTop ||= new Set();
@@ -1732,12 +1898,7 @@ class SyncEngine {
     const settled = new Set([...restore.map(i => i.path), ...held.map(i => i.path), ...aside]);
     const sources = [...candidates.values()].filter(i => tracked.has(i.path) && deletedOf(i) && !settled.has(i.path)).map(i => i.path);
     if (fresh.length && sources.length && !guard.hold) {
-      const [hashes, blobs] = await Promise.all([this.hashFiles(fresh), this.headBlobs(sources)]), bySha = new Map(), byName = new Map();
-      const push = (m, k, v) => { if (!m.has(k)) m.set(k, []); m.get(k).push(v); };
-      for (const p of sources) { const s = blobs.get(p); if (s) push(bySha, s, p); push(byName, p.split("/").pop(), p); }
-      const take = list => { while (list?.length) { const p = list.shift(); if (!settled.has(p)) return p; } return ""; };
-      const pairs = fresh.map(p => { const s = take(bySha.get(hashes.get(p) || "")); if (s) { settled.add(s); restore.push({ path: s, deleted: true }); } return s || null; });
-      fresh.forEach((p, idx) => { if (!pairs[idx]) for (const s of byName.get(p.split("/").pop()) || []) if (!settled.has(s)) { settled.add(s); restore.push({ path: s, deleted: true }); } });
+      for (const [src] of await this._pairByHashOrName(fresh, sources, { exclude: settled, multiName: true })) { settled.add(src); restore.push({ path: src, deleted: true }); }
     }
     const now = this.clock.now(), folder = keptFolder(now);
     if (!restore.length && !aside.length && !held.length) return [];
@@ -1752,7 +1913,7 @@ class SyncEngine {
     const repeated = new Set([...copied.keys()].filter(p => !delSet.has(p) && this.restoredBefore(p, hashes.get(p), heads.get(p))));
     for (const p of repeated) {
       copied.delete(p); held.push({ path: p, reason: LOOP_HOLD_REASON }); this.loopHeld.set(p, heads.get(p));
-      this._log("warn", "protect.loop", { path: p, count: (this.restores?.get(p) || []).filter(at => now - at < PROTECT_LOOP_WINDOW_MS).length, same: true });
+      this._log("warn", "protect.loop", { path: p, count: (this.restores?.get(p) || []).filter(at => now - at < 600000).length, same: true });
     }
     for (const p of [...copied.keys()]) {
       try {
@@ -1764,7 +1925,7 @@ class SyncEngine {
           if (sha) this.keptHash.set(p, { sha, folder: `.git/${folder}`, file: target(p), size: copied.get(p).size }); else this.keptHash.delete(p);
         }
         kept.push(p);
-      } catch (err) { copied.delete(p); if (err?.code !== "ENOENT") failed.set(p, "managed by the maintainers; could not be kept aside"); }
+      } catch (err) { copied.delete(p); if (err?.code !== "ENOENT") failed.set(p, maintMsg("could not be kept aside")); }
     }
     const sameIno = new Set();
     for (const p of aside) { const st = await this.fs.stat(this.workFile(p)).catch(() => null); if (st?.ino && restInos.has(`${st.dev}:${st.ino}`)) sameIno.add(p); }
@@ -1774,27 +1935,28 @@ class SyncEngine {
       if (sameIno.has(p)) continue;
       try {
         await this.fs.mkdir(nodePath.dirname(target(p)), { recursive: true });
-        try { await this.fs.rename(this.workFile(p), target(p)); } catch { await this.fs.copyFile(this.workFile(p), target(p)); await this.fs.unlink(this.workFile(p)); }
+        await this.moveFile(this.workFile(p), target(p), { anyErr: true });
         moved.push(p); keptIn.set(p, `.git/${folder}`); await this.removeEmptyParents(p);
-      } catch (err) { if (err?.code !== "ENOENT") failed.set(p, "managed by the maintainers; could not be kept aside"); }
+      } catch (err) { if (err?.code !== "ENOENT") failed.set(p, maintMsg("could not be kept aside")); }
     }
     const restoring = [], ready = [];
     for (const p of wanted) {
       const b = copied.get(p);
       if (b) {
         const st = await this.fs.stat(this.workFile(p)).catch(() => null);
-        if (st && (st.mtimeMs !== b.mtimeMs || st.size !== b.size)) { if (copiedNow.has(p)) this.keptHash.delete(p); failed.set(p, "managed by the maintainers; changed while it was kept aside"); continue; }
+        if (st && (st.mtimeMs !== b.mtimeMs || st.size !== b.size)) { if (copiedNow.has(p)) this.keptHash.delete(p); failed.set(p, maintMsg("changed while it was kept aside")); continue; }
       }
       ready.push(p);
     }
-    if (ready.length === 1) {
-      try { await this.git.run(["checkout", "HEAD", "--", ready[0]]); restoring.push(ready[0]); } catch { failed.set(ready[0], "managed by the maintainers; could not be restored (locked or read-only)"); }
-    } else if (ready.length > 1) {
+    if (ready.length) {
       try { await this.git.chunked(["checkout", "HEAD"], ready); restoring.push(...ready); }
-      catch { for (const p of ready) { try { await this.git.run(["checkout", "HEAD", "--", p]); restoring.push(p); } catch { failed.set(p, "managed by the maintainers; could not be restored (locked or read-only)"); } } }
+      catch {
+        if (ready.length === 1) failed.set(ready[0], maintMsg("could not be restored (locked or read-only)"));
+        else for (const p of ready) { try { await this.git.run(["checkout", "HEAD", "--", p]); restoring.push(p); } catch { failed.set(p, maintMsg("could not be restored (locked or read-only)")); } }
+      }
     }
     for (const p of restoring) { const e = this.keptHash.get(p); if (e && copied.has(p) && e.sha === hashes.get(p)) e.head = heads.get(p) || ""; }
-    if (aside.length) { try { await this.git.chunked(["rm", "--cached", "-q", "--ignore-unmatch"], aside); } catch { for (const p of aside) failed.set(p, "managed by the maintainers; could not be kept aside"); } }
+    if (aside.length) { try { await this.git.chunked(["rm", "--cached", "-q", "--ignore-unmatch"], aside); } catch { for (const p of aside) failed.set(p, maintMsg("could not be kept aside")); } }
     for (const [p, r] of failed) if (!held.some(i => i.path === p)) held.push({ path: p, reason: r });
     for (const p of [...restore.map(i => i.path), ...aside, ...held.map(i => i.path)]) candidates.delete(p);
     const top = held.filter(i => i.top).map(i => i.path), refused = restoring.length + moved.length, newTop = top.filter(p => !this.reportedTop.has(p));
@@ -1814,9 +1976,10 @@ class SyncEngine {
   }
   noteRestore(p, now) {
     this.restores ||= new Map(); this.loopHeld ||= new Map();
-    const times = (this.restores.get(p) || []).filter(at => now - at < PROTECT_LOOP_WINDOW_MS);
-    times.push(now); this.restores.set(p, times);
-    if (times.length >= PROTECT_LOOP_RESTORES && !this.loopHeld.has(p)) { this.loopHeld.set(p, null); this._log("warn", "protect.loop", { path: p, count: times.length }); }
+    const times = (this.restores.get(p) || []).filter(at => now - at < 600000);
+    times.push(now);
+    this.restores.set(p, times);
+    if (times.length >= 3 && !this.loopHeld.has(p)) { this.loopHeld.set(p, null); this._log("warn", "protect.loop", { path: p, count: times.length }); }
   }
   restoredBefore(p, sha, head) { const e = this.keptHash?.get(p); return Boolean(sha && head && e?.head) && e.sha === sha && e.head === head; }
   async keptCopyIntact(e) { if (!e?.file) return false; try { const s = await this.fs.stat(e.file); return s.isFile() && s.size === e.size; } catch { return false; } }
@@ -1842,13 +2005,14 @@ class SyncEngine {
     this.privateSeen = folder;
     if (res.failed) {
       this.privateFailures++; this.privateDue = true;
-      this.privateRetryAt = this.clock.now() + PRIVATE_RETRY_STEPS[Math.min(this.privateFailures, PRIVATE_RETRY_STEPS.length) - 1];
-      if (res.waiting) this.privateRetryAt = Math.min(this.privateRetryAt, this.clock.now() + PRIVATE_RETRY_MS);
+      this.privateRetryAt = this.clock.now() + PRIVATE_STEPS[Math.min(this.privateFailures, PRIVATE_STEPS.length) - 1];
+      if (res.waiting) this.privateRetryAt = Math.min(this.privateRetryAt, this.clock.now() + 5 * 60000);
       const sig = Object.keys(res.errors || {}).sort().join(",");
-      if (!this.privateLogged.has(sig)) { this.privateLogged.add(sig); this._log("warn", "private.failed", { failed: res.failed, errors: res.errors || {}, moved: res.moved, removed: res.removed, retryMinutes: Math.round((this.privateRetryAt - this.clock.now()) / 60000) }); }
-    } else {
-      this.privateFailures = 0; this.privateDue = Boolean(res.waiting); this.privateRetryAt = res.waiting ? this.clock.now() + PRIVATE_RETRY_MS : 0;
-    }
+      if (!this.privateLogged.has(sig)) {
+        this.privateLogged.add(sig);
+        this._log("warn", "private.failed", { failed: res.failed, errors: res.errors || {}, moved: res.moved, removed: res.removed, retryMinutes: Math.round((this.privateRetryAt - this.clock.now()) / 60000) });
+      }
+    } else { this.privateFailures = 0; this.privateDue = Boolean(res.waiting); this.privateRetryAt = res.waiting ? this.clock.now() + 5 * 60000 : 0; }
     return res;
   }
   async sortPrivate(folder) {
@@ -1860,7 +2024,7 @@ class SyncEngine {
     const dirNames = async rel => {
       const k = rel || ".";
       if (dirCache.has(k)) return dirCache.get(k);
-      const names = await this.fs.readdir(k === "." ? this.root : this.workFile(k), { withFileTypes: true }).then(es => es.map(e => (typeof e === "string" ? e : e.name)), () => []);
+      const names = await this.fs.readdir(k === "." ? this.root : this.workFile(k), { withFileTypes: true }).then(es => es.map(entryName), () => []);
       dirCache.set(k, names);
       return names;
     };
@@ -1919,8 +2083,10 @@ class SyncEngine {
     const order = candidateFolders([...kinds.keys()]), verdict = new Map();
     for (const item of order) {
       let es;
-      try { if ((await this.fs.lstat(this.workFile(item))).dev !== rootDev) { verdict.set(nfc(item), false); continue; } es = await this.fs.readdir(this.workFile(item), { withFileTypes: true }); }
-      catch { verdict.set(nfc(item), false); continue; }
+      try {
+        if ((await this.fs.lstat(this.workFile(item))).dev !== rootDev) { verdict.set(nfc(item), false); continue; }
+        es = await this.fs.readdir(this.workFile(item), { withFileTypes: true });
+      } catch { verdict.set(nfc(item), false); continue; }
       verdict.set(nfc(item), es.every(e => { const r = nfc(`${item}/${e.name}`); return e.isDirectory() ? verdict.get(r) === true : byName.get(r) === "system"; }));
     }
     const removable = order.filter(i => verdict.get(nfc(i)) === true), refused = [];
@@ -1938,20 +2104,23 @@ class SyncEngine {
     const removed = topmost(removable.filter(i => !refused.includes(i))), secrets = [...kinds.values()].filter(k => k === "secret").length;
     const res = { at: started, folder, moved: moved.length, removed: removed.length, secrets, waiting, failed };
     this.set({ privateSort: res });
-    if (moved.length || removed.length) { await this.recordPrivate(started, moved, removed); this._log("info", "private.sorted", { moved: moved.length, removed: removed.length, secrets, waiting, failed }, { keep: true }); }
+    if (moved.length || removed.length) {
+      await this.recordPrivate(started, moved, removed);
+      this._log("info", "private.sorted", { moved: moved.length, removed: removed.length, secrets, waiting, failed }, { keep: true });
+    }
     if (moved.length || removed.length || secrets) { try { this.hooks.onPrivateSorted?.({ ...res }); } catch {} }
     return { ...res, errors };
   }
   async listIgnored(tops, { dirCache = new Map(), markerCache = new Map() } = {}) {
     const listed = await this.git.fields(["-c", "core.excludesFile=", "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--", ...tops]);
-    const results = [], seenDirs = new Set(), limit = 50000;
+    const results = [], seenDirs = new Set();
     for (const e of listed) {
       if (!e) continue;
       if (!e.endsWith("/")) { results.push(e); continue; }
       const dir = e.slice(0, -1);
       if (isProtectedDir(dir)) { results.push(e); continue; }
       const queue = [dir], files = [];
-      while (queue.length && files.length + results.length < limit) {
+      while (queue.length && files.length + results.length < 50000) {
         const d = queue.shift(), k = pathKey(d);
         if (seenDirs.has(k)) continue;
         seenDirs.add(k);
@@ -1962,15 +2131,15 @@ class SyncEngine {
           if (!st.isDirectory() || st.isSymbolicLink()) { results.push(d); continue; }
           es = await this.fs.readdir(this.workFile(d), { withFileTypes: true });
         } catch { results.push(`${d}/`); continue; }
-        const names = es.map(x => (typeof x === "string" ? x : x.name));
+        const names = es.map(entryName);
         dirCache.set(d, names);
         const hit = hasEnvMarker(names); markerCache.set(k, hit);
         if (hit) { results.push(`${d}/`); continue; }
         for (const x of es) {
-          const name = typeof x === "string" ? x : x.name, rel = `${d}/${name}`;
+          const name = entryName(x), rel = `${d}/${name}`;
           if (typeof x !== "string" && x.isSymbolicLink?.()) { results.push(rel); continue; }
           if (typeof x !== "string" && x.isDirectory?.()) {
-            if (name === "__pycache__" || name === ".private-originals" || (!name.startsWith(".") && !isProtectedDir(rel))) queue.push(rel);
+            if (name === SYSTEM_FOLDER || PRIVATE_HIDDEN.has(name) || (!name.startsWith(".") && !isProtectedDir(rel))) queue.push(rel);
             else results.push(`${rel}/`);
           } else files.push(rel);
         }
@@ -1983,14 +2152,14 @@ class SyncEngine {
     return results;
   }
   async externalOpenPaths(rels) {
-    if (typeof this.hooks.externalOpenPaths === "function") { try { return new Set(((await this.hooks.externalOpenPaths(rels)) || []).map(pathKey)); } catch { return new Set(); } }
+    if (typeof this.hooks.externalOpenPaths === "function") {
+      try { return new Set(((await this.hooks.externalOpenPaths(rels)) || []).map(pathKey)); } catch { return new Set(); }
+    }
     if (process.platform === "win32" || !rels.length) return new Set();
     const absToRel = new Map(), absPaths = [];
     for (const rel of rels) {
-      const w = this.workFile(rel); absToRel.set(w, rel);
-      let real = w;
-      if (typeof this.fs.realpath === "function") real = await this.fs.realpath(w).catch(() => w);
-      absToRel.set(real, rel); absPaths.push(real);
+      const w = this.workFile(rel), real = typeof this.fs.realpath === "function" ? await this.fs.realpath(w).catch(() => w) : w;
+      absToRel.set(w, rel); absToRel.set(real, rel); absPaths.push(real);
     }
     const out = new Set();
     for (let i = 0; i < absPaths.length; i += 80) {
@@ -2024,15 +2193,11 @@ class SyncEngine {
     return ignored;
   }
   async keynoteFile(p) {
-    let h = null;
     try {
       const st = await this.fs.lstat(this.workFile(p));
       if (!st.isFile()) return false;
-      if (st.size >= KEYNOTE_MIN_BYTES) return true;
-      h = await this.fs.open(this.workFile(p), "r");
-      const b = Buffer.alloc(4), { bytesRead } = await h.read(b, 0, 4, 0);
-      return isZip(b.subarray(0, bytesRead));
-    } catch { return false; } finally { await h?.close?.().catch(() => {}); }
+      return st.size >= 65536 || isZip(await this.readHead(p, 4));
+    } catch { return false; }
   }
   async recordPrivate(at, moved, removed) {
     if (!this.gitDir) return;
@@ -2047,10 +2212,7 @@ for (const name of Object.getOwnPropertyNames(AccessPart.prototype)) {
 }
 
 module.exports = {
-  pathClashes, deviceFile, lazyPath, scrubText, scrubCredentials, SyncEngine, SyncStop, commitTitle, invalidName, parseStatus,
-  overwrittenPaths, collapseSkipped, loginOf, versionAtLeast, PAUSE, HOT_MS, DERIVED, MASS_DELETE, unsharedName, nameStatus,
-  recordPath, storeStateWaitMs, RECORD_COMMIT_WINDOW_MS, FAST_COMMITS_PER_SPAN, FAST_COMMIT_SPAN_MS, ACCOUNT_STATE_MAX_WAIT_MS,
-  DIAGNOSTICS_MAX_WAIT_MS, TEAM_ACTIVE_POLL_MS, TEAM_ACTIVE_WINDOW_MS, AFTER_PULL_CHECK_MS, OFFLINE_ACTIVE_MAX_RETRY_MS,
-  OFFLINE_EDIT_RETRY_MS, NETWORK_TIMEOUT_MS, LOW_SPEED_LIMIT_BYTES_PER_SECOND, LOW_SPEED_TIME_SECONDS, DELIVERY_PATHS_MAX,
-  PHASE_SLEEP_GAP_MS, BLOB_READ_BATCH_BYTES, KEEP_DAYS, DAY, PROTECT_LOOP_WINDOW_MS, PROTECT_LOOP_RESTORES, LOOP_HOLD_REASON,
+  SyncEngine, SyncStop, pathClashes, scrubText, scrubCredentials, parseStatus, loginOf,
+  PAUSE, HOT_MS, DERIVED, MASS_DELETE, AFTER_PULL_CHECK_MS, BLOB_READ_BATCH_BYTES, KEEP_DAYS, DAY,
+  kindOf, isProtectedDir, hasEnvMarker, companionLocked,
 };
