@@ -1,5 +1,4 @@
 "use strict";
-
 module.exports = {
   "Documents": "文档",
   "Discussion kind": "讨论类型",
@@ -11,5 +10,5 @@ module.exports = {
   "Passage": "段落",
   "Passage not found": "找不到原段落",
   "Open discussion": "打开讨论",
-  "This discussion is unavailable.": "这条讨论不可用。"
+  "This discussion is unavailable.": "这条讨论不可用。",
 };

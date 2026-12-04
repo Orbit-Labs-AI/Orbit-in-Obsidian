@@ -1,5 +1,4 @@
 "use strict";
-
 module.exports = {
   "Confirm": "确认",
   "Cancel": "取消",

@@ -1,5 +1,4 @@
 "use strict";
-
 module.exports = {
   "Store layout": "存储结构",
   "Where Orbit keeps the team's shared records. Shared with every member through the vault.": "Orbit 存放团队共享记录的位置。通过仓库与所有成员共享。",
@@ -51,5 +50,5 @@ module.exports = {
   "Only the people who may edit “{title}” can give it subtasks.": "只有可以编辑“{title}”的人才能给它添加子任务。",
   "Relate up to 100 distinct tasks.": "最多关联 100 个不同的任务。",
   "This device has no Orbit device ID yet. Reload Orbit Identity, then move the card again.": "这台设备还没有 Orbit 设备 ID。请重新加载 Orbit Identity，然后再移动卡片。",
-  "History compaction stopped before it finished: {error} Orbit Sync stays paused so that nothing half-done is shared. Run the compaction again, then resume the sync.": "任务历史压缩没有完成：{error} Orbit Sync 保持暂停，避免把做到一半的结果同步出去。请再次运行压缩，然后恢复同步。"
+  "History compaction stopped before it finished: {error} Orbit Sync stays paused so that nothing half-done is shared. Run the compaction again, then resume the sync.": "任务历史压缩没有完成：{error} Orbit Sync 保持暂停，避免把做到一半的结果同步出去。请再次运行压缩，然后恢复同步。",
 };

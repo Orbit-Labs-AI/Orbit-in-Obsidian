@@ -1,5 +1,4 @@
 "use strict";
-
 module.exports = {
   "Statistics": "统计",
   "1 year": "1 年",
@@ -86,5 +85,10 @@ module.exports = {
   "The open formula with this period's numbers": "公开的计算公式和本期的数字",
   "Every day of the range in one table": "本期每一天的数字，一张表看完",
   "How keywords are counted": "关键词怎么算",
-  "A word counts by the pages it was written on: once for a page and day, however often the page repeats it. The number of a word is this count of pages.": "一个词按写到它的页面计数：同一页同一天不管出现多少次都只算一次。词的数字就是这个页次。"
+  "A word counts by the pages it was written on: once for a page and day, however often the page repeats it. The number of a word is this count of pages.": "一个词按写到它的页面计数：同一页同一天不管出现多少次都只算一次。词的数字就是这个页次。",
+  "Pages changed": "改动的页面",
+  "{count} pages": "{count} 篇",
+  "{count} page": "{count} 篇",
+  "Tasks done": "完成任务",
+  "Active folders": "活跃文件夹",
 };

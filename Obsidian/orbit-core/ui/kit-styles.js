@@ -1,25 +1,9 @@
 "use strict";
 
 const KIT_LAYER_ORDER = Object.freeze([
-  "tokens",
-  "base",
-  "loading",
-  "overlay",
-  "controls",
-  "people",
-  "structures",
-  "charts",
-  "stats",
-  "dates",
-  "pickers",
-  "review",
-  "lists",
-  "diff",
-  "timeline",
-  "explorer",
-  "flash",
+  "tokens", "base", "loading", "overlay", "controls", "people", "structures",
+  "charts", "stats", "dates", "pickers", "review", "lists", "diff", "timeline", "explorer", "flash",
 ]);
-
 const KIT_LAYER_SOURCES = Object.freeze({
   tokens: Object.freeze([() => require("../styles/tokens.css")]),
   base: Object.freeze([
@@ -44,102 +28,59 @@ const KIT_LAYER_SOURCES = Object.freeze({
   explorer: Object.freeze([() => require("../styles/split-explorer.css")]),
   flash: Object.freeze([() => require("../styles/flash.css")]),
 });
-
 const KIT_EAGER_LAYERS = Object.freeze(["tokens", "base", "loading", "overlay", "controls"]);
 const KIT_STYLE_ATTRIBUTE = "data-orbit-kit";
 const KIT_BUILD_ATTRIBUTE = "data-build";
 const KIT_STYLES_KEY = Symbol.for("orbit.kitStyles.v1");
-const KIT_LEGACY_STYLE_IDS = Object.freeze(["orbit-ui-core-style", "orbit-pickers-style", "orbit-live-editor-style", "orbit-changes-style"]);
-const KIT_BUILD_UNKNOWN = "0.0.0+0";
-const KIT_BUILD = typeof __ORBIT_SUITE_BUILD__ === "string" && __ORBIT_SUITE_BUILD__ ? __ORBIT_SUITE_BUILD__ : KIT_BUILD_UNKNOWN;
-
-const KIT_LAYER_RANK = new Map(KIT_LAYER_ORDER.map((layer, index) => [layer, index]));
+const LEGACY_IDS = new Set(["orbit-ui-core-style", "orbit-pickers-style", "orbit-live-editor-style", "orbit-changes-style"]);
+const KIT_BUILD = typeof __ORBIT_SUITE_BUILD__ === "string" && __ORBIT_SUITE_BUILD__ ? __ORBIT_SUITE_BUILD__ : "0.0.0+0";
+const LAYER_RANK = new Map(KIT_LAYER_ORDER.map((layer, index) => [layer, index]));
 const bundleOwner = Object.freeze({ kitStylesBundle: KIT_BUILD });
 const explicitOwners = new Set();
 const layerTexts = new Map();
 const ensuredLayers = new WeakMap();
 const checkedElements = new WeakMap();
+const BUILD_RE = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?$/;
 
-const BUILD_PATTERN = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?$/;
-
-function parseKitBuild(stamp) {
-  const match = typeof stamp === "string" ? BUILD_PATTERN.exec(stamp.trim()) : null;
-  if (!match) return null;
-  return {
-    release: [match[1], match[2], match[3]],
-    prerelease: match[4] ? match[4].split(".") : [],
-    metadata: match[5] ? match[5].split(".") : [],
-  };
+function cmpId(a, b) {
+  const an = /^\d+$/.test(a), bn = /^\d+$/.test(b);
+  if (an && bn) {
+    const av = BigInt(a), bv = BigInt(b);
+    return av === bv ? 0 : av < bv ? -1 : 1;
+  }
+  if (an !== bn) return an ? -1 : 1;
+  return a === b ? 0 : a < b ? -1 : 1;
 }
 
-function compareIdentifier(left, right) {
-  const leftNumeric = /^\d+$/.test(left);
-  const rightNumeric = /^\d+$/.test(right);
-  if (leftNumeric && rightNumeric) {
-    const leftValue = BigInt(left);
-    const rightValue = BigInt(right);
-    return leftValue === rightValue ? 0 : leftValue < rightValue ? -1 : 1;
+function cmpList(a, b) {
+  for (let i = 0, n = Math.min(a.length, b.length); i < n; i++) {
+    const d = cmpId(a[i], b[i]);
+    if (d) return d;
   }
-  if (leftNumeric !== rightNumeric) return leftNumeric ? -1 : 1;
-  return left === right ? 0 : left < right ? -1 : 1;
-}
-
-function compareIdentifierLists(left, right) {
-  const length = Math.min(left.length, right.length);
-  for (let index = 0; index < length; index++) {
-    const order = compareIdentifier(left[index], right[index]);
-    if (order) return order;
-  }
-  return left.length === right.length ? 0 : left.length < right.length ? -1 : 1;
+  return a.length === b.length ? 0 : a.length < b.length ? -1 : 1;
 }
 
 function compareKitBuild(left, right) {
-  const a = parseKitBuild(left);
-  const b = parseKitBuild(right);
+  const a = typeof left === "string" ? BUILD_RE.exec(left.trim()) : null;
+  const b = typeof right === "string" ? BUILD_RE.exec(right.trim()) : null;
   if (!a || !b) return a ? 1 : b ? -1 : 0;
-  const release = compareIdentifierLists(a.release, b.release);
-  if (release) return release;
-  if (a.prerelease.length !== b.prerelease.length && (!a.prerelease.length || !b.prerelease.length)) {
-    return a.prerelease.length ? -1 : 1;
-  }
-  const prerelease = compareIdentifierLists(a.prerelease, b.prerelease);
-  if (prerelease) return prerelease;
-  return compareIdentifierLists(a.metadata, b.metadata);
+  const rel = cmpList([a[1], a[2], a[3]], [b[1], b[2], b[3]]);
+  if (rel) return rel;
+  const ap = a[4] ? a[4].split(".") : [], bp = b[4] ? b[4].split(".") : [];
+  if (ap.length !== bp.length && (!ap.length || !bp.length)) return ap.length ? -1 : 1;
+  return cmpList(ap, bp) || cmpList(a[5] ? a[5].split(".") : [], b[5] ? b[5].split(".") : []);
 }
 
-function kitTextRank(text) {
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < text.length; index++) {
-    hash ^= text.charCodeAt(index);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return hash >>> 0;
-}
-
-function prefersText(candidate, current) {
-  if (candidate === current || !candidate) return false;
-  if (!current) return true;
-  const candidateRank = kitTextRank(candidate);
-  const currentRank = kitTextRank(current);
-  if (candidateRank !== currentRank) return candidateRank > currentRank;
-  return candidate > current;
-}
-
-function readSource(read) {
-  try {
-    const text = read();
-    return typeof text === "string" ? text : "";
-  } catch {
-    return "";
-  }
-}
+const prefersText = (a, b) => Boolean(a) && a !== b && (!b || a.length > b.length || (a.length === b.length && a > b));
 
 function kitLayerText(layer) {
   if (layerTexts.has(layer)) return layerTexts.get(layer);
   const parts = [];
   for (const read of KIT_LAYER_SOURCES[layer] || []) {
-    const part = readSource(read);
-    if (part) parts.push(part);
+    try {
+      const text = read();
+      if (typeof text === "string" && text) parts.push(text);
+    } catch {}
   }
   const text = parts.join("\n");
   layerTexts.set(layer, text);
@@ -147,201 +88,135 @@ function kitLayerText(layer) {
 }
 
 function kitRegistry() {
-  const existing = globalThis[KIT_STYLES_KEY];
-  if (existing && existing.owners instanceof Set && existing.documents instanceof Set) return existing;
-  const registry = { owners: new Set(), documents: new Set() };
-  globalThis[KIT_STYLES_KEY] = registry;
-  return registry;
+  const cur = globalThis[KIT_STYLES_KEY];
+  if (cur && cur.owners instanceof Set && cur.documents instanceof Set) return cur;
+  return (globalThis[KIT_STYLES_KEY] = { owners: new Set(), documents: new Set() });
 }
 
-function documentOf(target) {
-  if (!target || typeof target !== "object") return null;
-  if (target.nodeType === 9) return target;
-  return target.ownerDocument || null;
-}
+const docOf = target => (!target || typeof target !== "object" ? null : target.nodeType === 9 ? target : target.ownerDocument || null);
+const kids = head => [...(head.children || head.childNodes || [])];
+const isStyle = node => node?.nodeType === 1 && String(node.tagName || "").toUpperCase() === "STYLE";
+const owns = node => node?.[KIT_STYLES_KEY] === true;
+const dropNode = node => (typeof node.remove === "function" ? node.remove() : node.parentNode?.removeChild?.(node));
 
-function documentClosed(doc) {
-  const view = doc.defaultView;
-  return view === null || Boolean(view?.closed);
+function layerOf(node) {
+  const layer = isStyle(node) ? node.getAttribute?.(KIT_STYLE_ATTRIBUTE) || "" : "";
+  return LAYER_RANK.has(layer) ? layer : "";
 }
 
 function trackedDocuments(registry) {
-  const documents = [];
-  for (const reference of [...registry.documents]) {
-    const doc = typeof reference?.deref === "function" ? reference.deref() : reference;
-    if (!doc || documentClosed(doc)) registry.documents.delete(reference);
-    else documents.push(doc);
+  const docs = [];
+  for (const ref of [...registry.documents]) {
+    const doc = typeof ref?.deref === "function" ? ref.deref() : ref;
+    if (!doc || doc.defaultView === null || doc.defaultView?.closed) registry.documents.delete(ref);
+    else docs.push(doc);
   }
-  return documents;
+  return docs;
 }
 
-function trackDocument(registry, doc) {
-  if (trackedDocuments(registry).includes(doc)) return;
-  registry.documents.add(typeof WeakRef === "function" ? new WeakRef(doc) : doc);
-}
-
-function holdOwner(registry, owner) {
-  registry.owners.add(owner);
-  if (owner !== bundleOwner) explicitOwners.add(owner);
-}
-
-function isStyleElement(node) {
-  return node?.nodeType === 1 && String(node.tagName || "").toUpperCase() === "STYLE";
-}
-
-function kitLayerOf(node) {
-  if (!isStyleElement(node)) return "";
-  const layer = node.getAttribute?.(KIT_STYLE_ATTRIBUTE) || "";
-  return KIT_LAYER_RANK.has(layer) ? layer : "";
-}
-
-function ownsElement(node) {
-  return node?.[KIT_STYLES_KEY] === true;
-}
-
-function headChildren(head) {
-  return [...(head.children || head.childNodes || [])];
-}
-
-function kitElementsByLayer(head) {
-  const byLayer = new Map();
-  for (const node of headChildren(head)) {
-    const layer = kitLayerOf(node);
+function byLayer(head) {
+  const map = new Map();
+  for (const node of kids(head)) {
+    const layer = layerOf(node);
     if (!layer) continue;
-    if (!byLayer.has(layer)) byLayer.set(layer, []);
-    byLayer.get(layer).push(node);
+    let list = map.get(layer);
+    if (!list) map.set(layer, (list = []));
+    list.push(node);
   }
-  return byLayer;
+  return map;
 }
 
-function removeNode(node) {
-  if (typeof node.remove === "function") node.remove();
-  else node.parentNode?.removeChild?.(node);
+function writeLayer(el, text) {
+  if (el.textContent !== text) el.textContent = text;
+  if (el.getAttribute(KIT_BUILD_ATTRIBUTE) !== KIT_BUILD) el.setAttribute(KIT_BUILD_ATTRIBUTE, KIT_BUILD);
 }
 
-function removeLegacyStyles(head) {
-  for (const node of headChildren(head)) {
-    if (isStyleElement(node) && KIT_LEGACY_STYLE_IDS.includes(node.id)) removeNode(node);
-  }
-}
-
-function writeLayer(element, text) {
-  if (element.textContent !== text) element.textContent = text;
-  if (element.getAttribute(KIT_BUILD_ATTRIBUTE) !== KIT_BUILD) element.setAttribute(KIT_BUILD_ATTRIBUTE, KIT_BUILD);
-}
-
-function settleLayer(element, layer) {
-  const build = element.getAttribute(KIT_BUILD_ATTRIBUTE);
-  if (checkedElements.get(element) === build) return;
+function settleLayer(el, layer) {
+  const build = el.getAttribute(KIT_BUILD_ATTRIBUTE);
+  if (checkedElements.get(el) === build) return;
   const order = compareKitBuild(KIT_BUILD, build);
-  if (order > 0) {
+  if (order >= 0) {
     const text = kitLayerText(layer);
-    if (text) writeLayer(element, text);
-  } else if (order === 0) {
-    const text = kitLayerText(layer);
-    if (prefersText(text, element.textContent || "")) writeLayer(element, text);
+    if (order > 0 ? text : prefersText(text, el.textContent || "")) writeLayer(el, text);
   }
-  checkedElements.set(element, element.getAttribute(KIT_BUILD_ATTRIBUTE));
+  checkedElements.set(el, el.getAttribute(KIT_BUILD_ATTRIBUTE));
 }
 
-function keeperOf(elements) {
-  return elements.find(node => !ownsElement(node)) || elements[0];
-}
-
-function dropOwnedDuplicates(elements, keeper) {
-  for (const node of elements) if (node !== keeper && ownsElement(node)) removeNode(node);
-}
-
-function insertionPoint(head, layer) {
-  const rank = KIT_LAYER_RANK.get(layer);
+function insertPoint(head, layer) {
+  const rank = LAYER_RANK.get(layer);
   let after = null;
-  for (const node of headChildren(head)) {
-    if (!ownsElement(node)) continue;
-    const nodeRank = KIT_LAYER_RANK.get(kitLayerOf(node));
+  for (const node of kids(head)) {
+    if (!owns(node)) continue;
+    const nodeRank = LAYER_RANK.get(layerOf(node));
     if (nodeRank === undefined) continue;
     if (nodeRank > rank) return node;
     after = node;
   }
-  if (after) return after.nextSibling || null;
-  return head.firstChild || null;
+  return after ? after.nextSibling || null : head.firstChild || null;
 }
 
 function createLayer(doc, head, layer) {
-  const element = doc.createElement("style");
-  element.setAttribute(KIT_STYLE_ATTRIBUTE, layer);
-  element.setAttribute(KIT_BUILD_ATTRIBUTE, KIT_BUILD);
-  element.textContent = kitLayerText(layer);
-  Object.defineProperty(element, KIT_STYLES_KEY, { value: true, configurable: true });
-  head.insertBefore(element, insertionPoint(head, layer));
-  checkedElements.set(element, KIT_BUILD);
-  return element;
+  const el = doc.createElement("style");
+  el.setAttribute(KIT_STYLE_ATTRIBUTE, layer);
+  el.setAttribute(KIT_BUILD_ATTRIBUTE, KIT_BUILD);
+  el.textContent = kitLayerText(layer);
+  Object.defineProperty(el, KIT_STYLES_KEY, { value: true, configurable: true });
+  head.insertBefore(el, insertPoint(head, layer));
+  checkedElements.set(el, KIT_BUILD);
+  return el;
 }
 
-function dedupeRelayedLayer(registry, origin, layer) {
+function dedupeRelayed(registry, origin, layer) {
   for (const doc of trackedDocuments(registry)) {
     if (doc === origin || !doc.head) continue;
-    const elements = kitElementsByLayer(doc.head).get(layer) || [];
-    const relayed = elements.filter(node => !ownsElement(node));
+    const list = byLayer(doc.head).get(layer) || [];
+    const relayed = list.filter(node => !owns(node));
     if (!relayed.length) continue;
-    const newest = relayed.reduce((best, node) => (compareKitBuild(node.getAttribute(KIT_BUILD_ATTRIBUTE), best.getAttribute(KIT_BUILD_ATTRIBUTE)) > 0 ? node : best));
-    for (const node of elements) {
-      if (ownsElement(node) && compareKitBuild(newest.getAttribute(KIT_BUILD_ATTRIBUTE), node.getAttribute(KIT_BUILD_ATTRIBUTE)) >= 0) removeNode(node);
+    const newest = relayed.reduce((a, b) => (compareKitBuild(b.getAttribute(KIT_BUILD_ATTRIBUTE), a.getAttribute(KIT_BUILD_ATTRIBUTE)) > 0 ? b : a));
+    for (const node of list) {
+      if (owns(node) && compareKitBuild(newest.getAttribute(KIT_BUILD_ATTRIBUTE), node.getAttribute(KIT_BUILD_ATTRIBUTE)) >= 0) dropNode(node);
     }
   }
 }
 
-function layersFor(layer) {
-  return KIT_EAGER_LAYERS.includes(layer) ? [...KIT_EAGER_LAYERS] : [...KIT_EAGER_LAYERS, layer];
-}
-
-function ensureInDocument(doc, layer, registry) {
-  const head = doc.head;
-  trackDocument(registry, doc);
-  removeLegacyStyles(head);
-  let known = ensuredLayers.get(doc);
-  if (!known) {
-    known = new Map();
-    ensuredLayers.set(doc, known);
+function ensureKitStyles(target, layer = "base", owner = bundleOwner) {
+  if (!LAYER_RANK.has(layer)) throw new RangeError(`Unknown kit layer: ${String(layer)}`);
+  const doc = docOf(target);
+  if (!doc?.head || typeof doc.createElement !== "function") return null;
+  const registry = kitRegistry();
+  const holder = owner ?? bundleOwner;
+  if (holder !== bundleOwner) {
+    registry.owners.add(holder);
+    explicitOwners.add(holder);
+  } else if (!explicitOwners.size) {
+    registry.owners.add(bundleOwner);
   }
-  const present = kitElementsByLayer(head);
-  for (const [name, elements] of present) {
-    const keeper = keeperOf(elements);
-    dropOwnedDuplicates(elements, keeper);
+  const cached = ensuredLayers.get(doc)?.get(layer);
+  if (cached?.isConnected) return cached;
+  const head = doc.head;
+  if (!trackedDocuments(registry).includes(doc)) registry.documents.add(typeof WeakRef === "function" ? new WeakRef(doc) : doc);
+  for (const node of kids(head)) if (isStyle(node) && LEGACY_IDS.has(node.id)) dropNode(node);
+  let known = ensuredLayers.get(doc);
+  if (!known) ensuredLayers.set(doc, (known = new Map()));
+  const present = byLayer(head);
+  for (const [name, list] of present) {
+    const keeper = list.find(node => !owns(node)) || list[0];
+    for (const node of list) if (node !== keeper && owns(node)) dropNode(node);
     settleLayer(keeper, name);
     known.set(name, keeper);
   }
   const created = [];
-  for (const name of layersFor(layer)) {
+  const needed = KIT_EAGER_LAYERS.includes(layer) ? KIT_EAGER_LAYERS : [...KIT_EAGER_LAYERS, layer];
+  for (const name of needed) {
     if (present.has(name)) continue;
     known.set(name, createLayer(doc, head, name));
     created.push(name);
   }
   if (created.length) {
-    Promise.resolve().then(() => {
-      for (const name of created) dedupeRelayedLayer(registry, doc, name);
-    });
+    const sweep = () => { for (const name of created) dedupeRelayed(registry, doc, name); };
+    Promise.resolve().then(sweep).then(sweep);
   }
   return known.get(layer) || null;
-}
-
-function ensureKitStyles(target, layer = "base", owner = bundleOwner) {
-  if (!KIT_LAYER_RANK.has(layer)) throw new RangeError(`Unknown kit layer: ${String(layer)}`);
-  const doc = documentOf(target);
-  if (!doc?.head || typeof doc.createElement !== "function") return null;
-  const registry = kitRegistry();
-  holdOwner(registry, owner ?? bundleOwner);
-  const cached = ensuredLayers.get(doc)?.get(layer);
-  if (cached?.isConnected) return cached;
-  return ensureInDocument(doc, layer, registry);
-}
-
-function removeKitStyles(registry) {
-  for (const doc of trackedDocuments(registry)) {
-    if (!doc.head) continue;
-    for (const node of headChildren(doc.head)) if (kitLayerOf(node)) removeNode(node);
-    ensuredLayers.delete(doc);
-  }
-  registry.documents.clear();
 }
 
 function releaseKitStyles(owner) {
@@ -352,7 +227,11 @@ function releaseKitStyles(owner) {
   }
   if (!explicitOwners.size) registry.owners.delete(bundleOwner);
   if (registry.owners.size) return false;
-  removeKitStyles(registry);
+  for (const doc of trackedDocuments(registry)) {
+    if (doc.head) for (const node of kids(doc.head)) if (layerOf(node)) dropNode(node);
+    ensuredLayers.delete(doc);
+  }
+  registry.documents.clear();
   return true;
 }
 
@@ -361,7 +240,6 @@ module.exports = {
   KIT_EAGER_LAYERS,
   KIT_BUILD,
   KIT_STYLE_ATTRIBUTE,
-  KIT_BUILD_ATTRIBUTE,
   ensureKitStyles,
   releaseKitStyles,
   compareKitBuild,

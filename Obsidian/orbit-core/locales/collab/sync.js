@@ -1,5 +1,4 @@
 "use strict";
-
 module.exports = {
   "Sync starting": "正在启动同步",
   "Syncing…": "正在同步…",
@@ -277,5 +276,5 @@ module.exports = {
   "Trust this key": "信任这个密钥",
   "Pin a fingerprint in advance": "预先固定指纹",
   "Enter the fingerprint your maintainer announced (SHA256:…); this device then trusts only the versions of the signers file that it proves.": "输入维护者公布的指纹（SHA256:…）；之后这台设备只信任由它证明的签名者文件版本。",
-  "Pin": "固定"
+  "Pin": "固定",
 };

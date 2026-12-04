@@ -1,5 +1,4 @@
 "use strict";
-
 module.exports = {
   "Export to PDF": "导出为 PDF",
   "Export to PDF…": "导出为 PDF…",
@@ -117,5 +116,5 @@ module.exports = {
   "Export to PDF in a note's menu, in the File menu and in the command list opens Orbit PDF. When off, those open Obsidian's export and Orbit PDF has a menu entry of its own.": "笔记菜单、“文件”菜单和命令列表中的“导出为 PDF”都会打开 Orbit PDF。关闭后，它们打开 Obsidian 自带的导出，Orbit PDF 则有自己的菜单项。",
   "Extra CSS for the PDF": "PDF 的附加 CSS",
   "Added after all other styles. It applies to exported files only, never to the app.": "添加在所有样式之后，只作用于导出的文件，不影响应用。",
-  "Paper, content, header, footer and fonts are chosen in the export dialog. The dialog remembers what you used last.": "纸张、内容、页眉、页脚和字体在导出对话框中选择。对话框会记住你上次使用的选项。"
+  "Paper, content, header, footer and fonts are chosen in the export dialog. The dialog remembers what you used last.": "纸张、内容、页眉、页脚和字体在导出对话框中选择。对话框会记住你上次使用的选项。",
 };

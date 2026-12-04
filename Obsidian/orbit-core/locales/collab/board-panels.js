@@ -1,5 +1,4 @@
 "use strict";
-
 module.exports = {
   "Dismiss": "关闭提示",
   "Related to me": "与我相关",
@@ -91,11 +90,9 @@ module.exports = {
   "A notice reaches every member you choose in Orbit Notify, with a system banner, and stays on the message board for 30 days.": "通知会出现在你选择的每位成员的 Orbit Notify 中并弹出系统横幅，在留言板上保留 30 天。",
   "To": "发给",
   "Everyone": "所有人",
-  "Chosen members": "指定成员",
   "Title (optional)": "标题（可选）",
   "Text": "正文",
   "{count}/{max} characters": "{count}/{max} 字",
-  "Choose at least one member.": "请至少选择一位成员。",
   "Only the member who sent a notice can withdraw it.": "只有发出通知的成员才能撤回。",
   "This notice is no longer on the message board.": "这条通知已不在留言板上。",
   "Pull requests waiting for your review": "等你审阅的拉取请求",
@@ -105,5 +102,5 @@ module.exports = {
   "One verdict cannot be read on this device; the review waits for it.": "有一条审阅意见在此设备上无法读取；审阅会等待它。",
   "One vote cannot be read on this device; the result waits for it.": "有一张选票在此设备上无法读取；结果会等待它。",
   "{count} tasks cannot be read on this device; they show again once they can be read.": "有 {count} 个任务在此设备上无法读取；可以读取后会重新显示。",
-  "{count} decisions cannot be read on this device; they show again once they can be read.": "有 {count} 个决策在此设备上无法读取；可以读取后会重新显示。"
+  "{count} decisions cannot be read on this device; they show again once they can be read.": "有 {count} 个决策在此设备上无法读取；可以读取后会重新显示。",
 };

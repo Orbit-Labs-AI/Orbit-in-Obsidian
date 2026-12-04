@@ -1,5 +1,4 @@
 "use strict";
-
 module.exports = {
   "a property appears twice": "有属性重复出现",
   "a comment among the properties": "属性中有注释",
@@ -27,5 +26,5 @@ module.exports = {
   "Left alone: {reason}": "保持原样：{reason}",
   "Skipped: it changed meanwhile or has unsaved text": "已跳过：期间有改动或有未保存的内容",
   "Apply to {count} documents": "应用到 {count} 篇文档",
-  "A maintainer applies these changes.": "这些调整由维护者应用。"
+  "A maintainer applies these changes.": "这些调整由维护者应用。",
 };

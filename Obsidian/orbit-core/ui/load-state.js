@@ -3,111 +3,65 @@
 const LOAD_DEADLINE_MS = 15000;
 const LOAD_TIMEOUT_CODE = "ORBIT_LOAD_TIMEOUT";
 const LOAD_PHASES = Object.freeze(["idle", "loading", "refreshing", "ready", "empty", "error"]);
-const LOAD_BUSY_PHASES = Object.freeze(["loading", "refreshing"]);
-const LOAD_SETTLED_PHASES = Object.freeze(["ready", "empty", "error"]);
+const BUSY = new Set(["loading", "refreshing"]);
+const SETTLED = new Set(["ready", "empty", "error"]);
 
-const hasValue = value => value !== null && value !== undefined;
-const isBusyPhase = phase => LOAD_BUSY_PHASES.includes(phase);
-const isSettledPhase = phase => LOAD_SETTLED_PHASES.includes(phase);
-
-function positiveMs(value, fallback) {
-  const number = Number(value);
-  return Number.isFinite(number) && number > 0 ? number : fallback;
-}
+const hasValue = v => v !== null && v !== undefined;
+const isBusyPhase = phase => BUSY.has(phase);
+const isSettledPhase = phase => SETTLED.has(phase);
+const positiveMs = (v, fallback) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : fallback; };
 
 function loadTimeoutError(deadlineMs) {
-  const error = new Error(`The load made no progress for ${deadlineMs} ms.`);
-  error.name = "LoadTimeoutError";
-  error.code = LOAD_TIMEOUT_CODE;
-  error.deadlineMs = deadlineMs;
-  return error;
+  const err = new Error(`The load made no progress for ${deadlineMs} ms.`);
+  err.name = "LoadTimeoutError";
+  err.code = LOAD_TIMEOUT_CODE;
+  err.deadlineMs = deadlineMs;
+  return err;
 }
 
 function asError(reason) {
   if (reason instanceof Error) return reason;
   if (reason && typeof reason === "object" && typeof reason.message === "string") return reason;
-  const error = new Error(reason === undefined || reason === null ? "The load failed." : String(reason));
-  error.cause = reason;
-  return error;
+  const err = new Error(hasValue(reason) ? String(reason) : "The load failed.");
+  err.cause = reason;
+  return err;
 }
 
-function countOrNull(value) {
-  if (value === null || value === undefined || value === "") return null;
-  const number = Number(value);
-  return Number.isFinite(number) && number >= 0 ? number : null;
-}
-
-function progressFrom(update, previous) {
-  if (!update || typeof update !== "object") return previous;
-  if (!Object.hasOwn(update, "done") && !Object.hasOwn(update, "total")) return previous;
-  return Object.freeze({ done: countOrNull(update.done), total: countOrNull(update.total) });
-}
+const countOrNull = v => {
+  if (!hasValue(v) || v === "") return null;
+  const n = Number(v);
+  return Number.isFinite(n) && n >= 0 ? n : null;
+};
 
 function createLoadState({
   deadlineMs = LOAD_DEADLINE_MS,
   isEmpty = () => false,
   onChange,
   now = () => Date.now(),
-  setTimer = (callback, ms) => setTimeout(callback, ms),
-  clearTimer = handle => clearTimeout(handle),
+  setTimer = (fn, ms) => (globalThis.activeWindow?.setTimeout || setTimeout)(fn, ms),
+  clearTimer = id => (globalThis.activeWindow?.clearTimeout || clearTimeout)(id),
   value: initialValue,
 } = {}) {
   const limitMs = positiveMs(deadlineMs, LOAD_DEADLINE_MS);
   const emptyTest = typeof isEmpty === "function" ? isEmpty : () => false;
   const waiters = [];
   let listener = typeof onChange === "function" ? onChange : null;
-  let current = null;
-  let trailing = null;
-  let lastRequest = null;
-  let serial = 0;
-  let destroyed = false;
-  let recoveringListener = false;
-  let snapshot = Object.freeze({ ...openingFields(), at: now() });
+  let current = null, trailing = null, lastRequest = null, serial = 0, destroyed = false, recovering = false;
 
-  function openingFields() {
-    const base = { value: null, error: null, progress: null, requestId: 0, quiet: false };
-    if (!hasValue(initialValue)) return { ...base, phase: "idle" };
-    try {
-      return { ...base, value: initialValue, phase: emptyTest(initialValue) ? "empty" : "ready" };
-    } catch (error) {
-      return { ...base, value: initialValue, phase: "error", error: asError(error) };
-    }
+  let opening = { value: null, error: null, progress: null, requestId: 0, quiet: false, phase: "idle" };
+  if (hasValue(initialValue)) {
+    try { opening = { ...opening, value: initialValue, phase: emptyTest(initialValue) ? "empty" : "ready" }; }
+    catch (err) { opening = { ...opening, value: initialValue, phase: "error", error: asError(err) }; }
   }
+  let snapshot = Object.freeze({ ...opening, at: now() });
 
   const isBusy = () => !destroyed && Boolean(current && !current.settled);
-
-  function stopTimer(record) {
-    if (record.timer === null) return;
-    clearTimer(record.timer);
-    record.timer = null;
-  }
-
-  function startDeadline(record) {
-    stopTimer(record);
-    record.timer = setTimer(() => expire(record), limitMs);
-  }
-
-  function retire(record) {
-    if (!record) return;
-    stopTimer(record);
-    if (!record.settled || record.timedOut) record.controller.abort();
-    record.settled = true;
-  }
+  const stopTimer = rec => { if (rec.timer !== null) { clearTimer(rec.timer); rec.timer = null; } };
+  const startDeadline = rec => { stopTimer(rec); rec.timer = setTimer(() => expire(rec), limitMs); };
 
   function flushWaiters() {
     if (!isSettledPhase(snapshot.phase) || isBusy()) return;
     for (const resolve of waiters.splice(0)) resolve(snapshot);
-  }
-
-  function endAfterListenerFailure(failure) {
-    const record = current;
-    if (record && !record.settled) {
-      stopTimer(record);
-      record.settled = true;
-      record.controller.abort();
-    }
-    trailing = null;
-    snapshot = Object.freeze({ ...snapshot, phase: "error", error: asError(failure), progress: null, at: now() });
   }
 
   function notify() {
@@ -115,98 +69,79 @@ function createLoadState({
     try {
       listener(snapshot);
     } catch (failure) {
-      if (recoveringListener || destroyed || !listener) throw failure;
-      recoveringListener = true;
+      if (recovering || destroyed || !listener) throw failure;
+      recovering = true;
       try {
-        endAfterListenerFailure(failure);
+        if (current && !current.settled) { stopTimer(current); current.settled = true; current.controller.abort(); }
+        trailing = null;
+        snapshot = Object.freeze({ ...snapshot, phase: "error", error: asError(failure), progress: null, at: now() });
         listener(snapshot);
       } finally {
-        recoveringListener = false;
+        recovering = false;
         flushWaiters();
       }
     }
   }
 
-  function commit(fields) {
-    snapshot = Object.freeze({ ...fields, at: now() });
-    notify();
-  }
+  const commit = fields => { snapshot = Object.freeze({ ...fields, at: now() }); notify(); };
 
-  function settledFields(record, outcome) {
-    const base = { value: snapshot.value, progress: null, requestId: record.id, quiet: record.spec.quiet };
+  function settledFields(rec, outcome) {
+    const base = { value: snapshot.value, progress: null, requestId: rec.id, quiet: rec.spec.quiet };
     if (Object.hasOwn(outcome, "error")) return { ...base, phase: "error", error: asError(outcome.error) };
-    try {
-      return { ...base, value: outcome.value, phase: emptyTest(outcome.value) ? "empty" : "ready", error: null };
-    } catch (error) {
-      return { ...base, value: outcome.value, phase: "error", error: asError(error) };
-    }
+    try { return { ...base, value: outcome.value, phase: emptyTest(outcome.value) ? "empty" : "ready", error: null }; }
+    catch (err) { return { ...base, value: outcome.value, phase: "error", error: asError(err) }; }
   }
 
-  function finish(record, outcome) {
-    stopTimer(record);
-    record.settled = true;
-    const fields = settledFields(record, outcome);
+  function finish(rec, outcome) {
+    stopTimer(rec);
+    rec.settled = true;
+    const fields = settledFields(rec, outcome);
     const queued = trailing;
     trailing = null;
-    if (queued) {
-      begin(queued, fields);
-      return;
-    }
+    if (queued) { begin(queued, fields); return; }
     commit(fields);
     flushWaiters();
   }
 
-  function arrive(record, value) {
-    if (destroyed || record !== current) return;
-    if (!record.settled) {
-      finish(record, { value });
-      return;
-    }
-    if (!record.timedOut) return;
-    commit(settledFields(record, { value }));
+  function arrive(rec, value) {
+    if (destroyed || rec !== current) return;
+    if (!rec.settled) { finish(rec, { value }); return; }
+    if (!rec.timedOut) return;
+    commit(settledFields(rec, { value }));
     flushWaiters();
   }
 
-  function fail(record, error) {
-    if (destroyed || record !== current || record.settled) return;
-    finish(record, { error });
+  const fail = (rec, error) => { if (!destroyed && rec === current && !rec.settled) finish(rec, { error }); };
+
+  function expire(rec) {
+    rec.timer = null;
+    if (destroyed || rec !== current || rec.settled) return;
+    rec.timedOut = true;
+    finish(rec, { error: loadTimeoutError(limitMs) });
   }
 
-  function expire(record) {
-    record.timer = null;
-    if (destroyed || record !== current || record.settled) return;
-    record.timedOut = true;
-    finish(record, { error: loadTimeoutError(limitMs) });
-  }
-
-  function advance(record, update) {
-    if (destroyed || record !== current || record.settled) return;
-    startDeadline(record);
-    const fields = { ...snapshot, progress: progressFrom(update, snapshot.progress) };
+  function advance(rec, update) {
+    if (destroyed || rec !== current || rec.settled) return;
+    startDeadline(rec);
+    const hasProgress = update && typeof update === "object" && (Object.hasOwn(update, "done") || Object.hasOwn(update, "total"));
+    const progress = hasProgress ? Object.freeze({ done: countOrNull(update.done), total: countOrNull(update.total) }) : snapshot.progress;
+    const fields = { ...snapshot, progress };
     if (update && typeof update === "object" && Object.hasOwn(update, "partial")) fields.value = update.partial;
     commit(fields);
   }
 
-  function invoke(record) {
-    let result;
-    try {
-      result = record.spec.run({ signal: record.controller.signal, progress: update => advance(record, update) });
-    } catch (error) {
-      fail(record, error);
-      return;
-    }
-    Promise.resolve(result).then(value => arrive(record, value), error => fail(record, error));
-  }
-
   function begin(spec, base) {
-    retire(current);
-    const record = { id: ++serial, spec, controller: new AbortController(), settled: false, timedOut: false, timer: null };
-    current = record;
+    if (current) { stopTimer(current); if (!current.settled || current.timedOut) current.controller.abort(); current.settled = true; }
+    const rec = { id: ++serial, spec, controller: new AbortController(), settled: false, timedOut: false, timer: null };
+    current = rec;
     const value = spec.keepValue ? base.value : null;
-    commit({ phase: hasValue(value) ? "refreshing" : "loading", value, error: null, progress: null, requestId: record.id, quiet: spec.quiet });
-    if (destroyed || current !== record || record.settled) return;
-    startDeadline(record);
-    invoke(record);
+    commit({ phase: hasValue(value) ? "refreshing" : "loading", value, error: null, progress: null, requestId: rec.id, quiet: spec.quiet });
+    if (destroyed || current !== rec || rec.settled) return;
+    startDeadline(rec);
+    let result;
+    try { result = spec.run({ signal: rec.controller.signal, progress: u => advance(rec, u) }); }
+    catch (err) { fail(rec, err); return; }
+    Promise.resolve(result).then(v => arrive(rec, v), err => fail(rec, err));
   }
 
   function request(run, { quiet = false, coalesce = false, keepValue = true } = {}) {
@@ -215,49 +150,25 @@ function createLoadState({
     const spec = { run, quiet: Boolean(quiet), keepValue: keepValue !== false };
     lastRequest = spec;
     const settled = new Promise(resolve => waiters.push(resolve));
-    if (coalesce && isBusy()) {
-      trailing = spec;
-      return settled;
-    }
+    if (coalesce && isBusy()) { trailing = spec; return settled; }
     trailing = null;
     begin(spec, snapshot);
     return settled;
   }
 
-  function retry() {
-    if (destroyed || !lastRequest) return Promise.resolve(snapshot);
-    return request(lastRequest.run, { quiet: lastRequest.quiet, keepValue: lastRequest.keepValue });
-  }
-
-  function destroy() {
-    if (destroyed) return;
-    destroyed = true;
-    if (current) {
-      stopTimer(current);
-      current.controller.abort();
-    }
-    trailing = null;
-    listener = null;
-    for (const resolve of waiters.splice(0)) resolve(snapshot);
-  }
-
   return {
     request,
-    retry,
-    destroy,
+    retry: () => (destroyed || !lastRequest ? Promise.resolve(snapshot) : request(lastRequest.run, { quiet: lastRequest.quiet, keepValue: lastRequest.keepValue })),
+    destroy() {
+      if (destroyed) return;
+      destroyed = true;
+      if (current) { stopTimer(current); current.controller.abort(); }
+      trailing = listener = null;
+      for (const resolve of waiters.splice(0)) resolve(snapshot);
+    },
     get snapshot() { return snapshot; },
     get busy() { return isBusy(); },
   };
 }
 
-module.exports = {
-  LOAD_DEADLINE_MS,
-  LOAD_TIMEOUT_CODE,
-  LOAD_PHASES,
-  LOAD_BUSY_PHASES,
-  LOAD_SETTLED_PHASES,
-  createLoadState,
-  loadTimeoutError,
-  isBusyPhase,
-  isSettledPhase,
-};
+module.exports = { LOAD_DEADLINE_MS, LOAD_TIMEOUT_CODE, LOAD_PHASES, createLoadState, loadTimeoutError, isBusyPhase, isSettledPhase };

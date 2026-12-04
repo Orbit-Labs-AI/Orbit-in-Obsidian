@@ -2,151 +2,142 @@
 const obsidian = require("obsidian");
 const { liveMarkdown } = require("../markdown/safe-markdown");
 const { ensureKitStyles } = require("./kit-styles");
+const { listenBook, docOf } = require("./ui-kit");
 
 const PREVIEW_DELAY = 150;
 const editorClasses = new WeakMap();
-const platform = () => { try { return obsidian.Platform || {}; } catch { return {}; } };
-const SUBMIT_SHORTCUT = platform().isMacOS ? "⌘ ↵" : "Ctrl ↵";
-const pathOf = sourcePath => { try { return (typeof sourcePath === "function" ? sourcePath() : sourcePath) || ""; } catch { return ""; } };
+const SUBMIT_SHORTCUT = (() => { try { return obsidian.Platform?.isMacOS ? "⌘ ↵" : "Ctrl ↵"; } catch { return "Ctrl ↵"; } })();
+const pathOf = s => { try { return (typeof s === "function" ? s() : s) || ""; } catch { return ""; } };
+const FOCUSABLE = "a[href], button:not([disabled]), input:not([disabled]):not([type='hidden']), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1']), [contenteditable='true']";
+const LIVE_FACET_KEY = Symbol.for("orbit.liveEditorFacet");
 
 function markdownEditorClass(app) {
   if (!app || typeof app !== "object") return null;
-  if (editorClasses.has(app)) return editorClasses.get(app);
+  const cached = editorClasses.get(app);
+  if (cached) return cached;
   let found = null, probe = null;
   try {
     const create = app.embedRegistry?.embedByExtension?.md, doc = app.workspace?.containerEl?.ownerDocument || globalThis.document;
     if (typeof create === "function" && typeof doc?.createElement === "function") {
       probe = create({ app, containerEl: doc.createElement("div"), state: {} }, null, "");
       probe.load?.(); probe.editable = true; probe.showEditor?.();
-      const mode = probe.editMode, base = mode && Object.getPrototypeOf(Object.getPrototypeOf(mode));
-      const candidate = base?.constructor;
-      if (typeof candidate === "function" && ["set", "buildLocalExtensions", "destroy"].every(name => typeof candidate.prototype?.[name] === "function")) found = candidate;
+      const mode = probe.editMode, cand = mode && Object.getPrototypeOf(Object.getPrototypeOf(mode))?.constructor;
+      if (typeof cand === "function" && ["set", "buildLocalExtensions", "destroy"].every(m => typeof cand.prototype?.[m] === "function")) found = cand;
     }
   } catch { found = null; }
   try { probe?.unload?.(); } catch {}
-  editorClasses.set(app, found);
+  if (found) editorClasses.set(app, found);
   return found;
 }
 
 function keyScope(app, el) {
-  const Scope = obsidian.Scope, keymap = app?.keymap;
-  if (typeof Scope !== "function" || typeof keymap?.pushScope !== "function") return () => {};
+  const Scope = obsidian.Scope, km = app?.keymap;
+  if (typeof Scope !== "function" || typeof km?.pushScope !== "function") return () => {};
   let scope, pushed = false;
-  try { scope = new Scope(app.scope); scope.register(["Mod"], "Enter", () => true); scope.register([], "Escape", () => true); }
-  catch { return () => {}; }
-  const pop = () => { if (!pushed) return; pushed = false; try { keymap.popScope(scope); } catch {} };
-  el.addEventListener("focusin", () => { if (pushed) return; try { keymap.pushScope(scope); pushed = true; } catch {} });
-  el.addEventListener("focusout", event => { if (!event.relatedTarget || !el.contains(event.relatedTarget)) pop(); });
-  return pop;
+  try { scope = new Scope(app.scope); scope.register(["Mod"], "Enter", () => true); scope.register([], "Escape", () => true); } catch { return () => {}; }
+  const pop = () => { if (!pushed) return; pushed = false; try { km.popScope(scope); } catch {} };
+  const book = listenBook(), win = docOf(el)?.defaultView;
+  book.add(el, "focusin", () => { if (pushed) return; try { km.pushScope(scope); pushed = true; } catch {} });
+  book.add(el, "focusout", e => { if (!e.relatedTarget || !el.contains(e.relatedTarget)) pop(); });
+  if (win) { book.add(win, "pagehide", pop); book.add(win, "unload", pop); }
+  return () => { pop(); book.clear(); };
 }
 
-const LIVE_FACET_KEY = Symbol.for("orbit.liveEditorFacet");
 function getLiveEditorFacet() {
   if (globalThis[LIVE_FACET_KEY]) return globalThis[LIVE_FACET_KEY];
   try {
     const cm = require("@codemirror/state");
-    if (typeof cm?.Facet?.define === "function") {
-      globalThis[LIVE_FACET_KEY] = cm.Facet.define({ combine: values => values.some(Boolean) });
-      return globalThis[LIVE_FACET_KEY];
-    }
+    if (typeof cm?.Facet?.define === "function") return (globalThis[LIVE_FACET_KEY] = cm.Facet.define({ combine: v => v.some(Boolean) }));
   } catch {}
   return null;
 }
 
-function container(parent, options, kind) {
+function container(parent, opts, kind) {
   ensureKitStyles(parent, "base");
   const el = parent.ownerDocument.createElement("div");
-  el.className = `orbit-live-editor ${kind} ${options.className || ""}`.trim();
-  if (options.maxHeight) el.style.setProperty("--orbit-live-editor-max", options.maxHeight);
-  if (options.minHeight) el.style.setProperty("--orbit-live-editor-min", options.minHeight);
-  parent.appendChild(el); return el;
+  el.className = `orbit-live-editor ${kind} ${opts.className || ""}`.trim();
+  if (opts.maxHeight) el.style.setProperty("--orbit-live-editor-max", opts.maxHeight);
+  if (opts.minHeight) el.style.setProperty("--orbit-live-editor-min", opts.minHeight);
+  parent.appendChild(el);
+  return el;
 }
-const FOCUSABLE = "a[href], button:not([disabled]), input:not([disabled]):not([type='hidden']), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1']), [contenteditable='true']";
-function moveFocus(from, backwards) {
+
+function moveFocus(from, back) {
   const doc = from?.ownerDocument;
   if (!doc) return false;
   const scope = from.closest(".modal, .orbit-ui-overlay, .popover, .workspace-leaf-content") || doc.body;
-  const all = [...scope.querySelectorAll(FOCUSABLE)].filter(node => node === from || (node.getClientRects().length > 0 && !node.closest("[inert]") && !from.contains(node)));
-  const at = all.indexOf(from);
-  const next = all[at + (backwards ? -1 : 1)];
+  const all = [...scope.querySelectorAll(FOCUSABLE)].filter(n => n === from || (n.getClientRects().length > 0 && !n.closest("[inert]") && !from.contains(n)));
+  const at = all.indexOf(from), next = all[at + (back ? -1 : 1)];
   if (at < 0 || !next) return false;
   next.focus();
   return true;
 }
-function watchEscape(el) {
-  let used = false;
-  el.addEventListener("keydown", event => { if (event.key === "Escape") used = event.defaultPrevented; }, true);
-  return () => { const value = used; used = false; return value; };
-}
 
-function nativeEditor(app, parent, options, Base, comp) {
-  const { keymap, placeholder } = require("@codemirror/view");
-  const { Prec } = require("@codemirror/state");
-  const el = container(parent, options, "is-native");
-  let silent = false, finished = false, editor = null, popScope = () => {}, savedEditor = null;
-  const editorHost = { app, orbitLiveEditor: true, file: null, getMode: () => "source", onMarkdownScroll() {}, syncScroll() {}, onMarkdownFold() {}, applyScope() {}, getHoverSource: () => "editor", get path() { return pathOf(options.sourcePath); } };
+function nativeEditor(app, parent, opts, Base, comp) {
+  const { keymap, placeholder } = require("@codemirror/view"), { Prec } = require("@codemirror/state");
+  const el = container(parent, opts, "is-native"), book = listenBook();
+  let silent = false, finished = false, editor = null, dropScope = () => {}, savedEditor = null, escUsed = false;
+  const host = { app, orbitLiveEditor: true, file: null, getMode: () => "source", onMarkdownScroll() {}, syncScroll() {}, onMarkdownFold() {}, applyScope() {}, getHoverSource: () => "editor", get path() { return pathOf(opts.sourcePath); } };
   const claim = () => {
     try {
-      if (finished || !app.workspace || app.workspace.activeEditor === editorHost) return;
+      if (finished || !app.workspace || app.workspace.activeEditor === host) return;
       if (app.workspace.activeEditor && !app.workspace.activeEditor.orbitLiveEditor) savedEditor = app.workspace.activeEditor;
-      app.workspace.activeEditor = editorHost;
+      app.workspace.activeEditor = host;
     } catch {}
   };
   const release = () => {
     try {
-      if (app.workspace?.activeEditor === editorHost) {
-        const restore = savedEditor && savedEditor._loaded !== false ? savedEditor : null;
-        app.workspace.activeEditor = restore;
-      }
+      if (app.workspace?.activeEditor === host) app.workspace.activeEditor = savedEditor && savedEditor._loaded !== false ? savedEditor : null;
       savedEditor = null;
     } catch {}
   };
   const finish = () => {
-    if (finished) return; finished = true; popScope();
-    release();
+    if (finished) return;
+    finished = true; book.clear(); dropScope(); release();
     try { editor?.destroy(); } catch {}
     el.remove();
   };
-  const escapeUsed = watchEscape(el);
-  const key = (callback, escape = false) => view => { if (!callback || view?.composing || (escape && escapeUsed())) return false; callback(); return true; };
+  book.add(el, "keydown", e => { if (e.key === "Escape") escUsed = e.defaultPrevented; }, true);
+  const key = (cb, esc = false) => view => {
+    if (!cb || view?.composing) return false;
+    if (esc) { const u = escUsed; escUsed = false; if (u) return false; }
+    cb();
+    return true;
+  };
   class OrbitLiveEditor extends Base {
     onUpdate(update, changed) {
       super.onUpdate(update, changed);
       if (update?.docChanged && this.cm?.hasFocus) claim();
-      if (changed && !silent) options.onChange?.(this.cm.state.doc.toString());
+      if (changed && !silent) opts.onChange?.(this.cm.state.doc.toString());
     }
     buildLocalExtensions() {
-      const extensions = super.buildLocalExtensions();
-      const facet = getLiveEditorFacet();
-      if (facet) extensions.push(facet.of(true));
-      if (options.placeholder && placeholder) extensions.push(placeholder(options.placeholder));
-      extensions.push(Prec.highest(keymap.of([
-        { key: "Mod-Enter", run: key(options.onSubmit), preventDefault: true, stopPropagation: true },
-        { key: "Escape", run: key(options.onEscape, true), preventDefault: true, stopPropagation: true },
-        { key: "Tab", run: view => moveFocus(view.contentDOM, false), preventDefault: true },
-        { key: "Shift-Tab", run: view => moveFocus(view.contentDOM, true), preventDefault: true },
+      const ext = super.buildLocalExtensions(), facet = getLiveEditorFacet();
+      if (facet) ext.push(facet.of(true));
+      if (opts.placeholder && placeholder) ext.push(placeholder(opts.placeholder));
+      ext.push(Prec.highest(keymap.of([
+        { key: "Mod-Enter", run: key(opts.onSubmit), preventDefault: true, stopPropagation: true },
+        { key: "Escape", run: key(opts.onEscape, true), preventDefault: true, stopPropagation: true },
+        { key: "Tab", run: v => moveFocus(v.contentDOM, false), preventDefault: true },
+        { key: "Shift-Tab", run: v => moveFocus(v.contentDOM, true), preventDefault: true },
       ])));
-      return extensions;
+      return ext;
     }
     onunload() { super.onunload(); finish(); }
   }
   try {
-    editor = new OrbitLiveEditor(app, el, editorHost);
-    editorHost.editMode = editor; editorHost.editor = editor.editor;
+    editor = new OrbitLiveEditor(app, el, host);
+    host.editMode = editor; host.editor = editor.editor;
     try { editor.sourceMode = false; } catch {}
     comp.addChild(editor);
-    silent = true; try { editor.set(options.value || "", true); } finally { silent = false; }
-    popScope = keyScope(app, el);
-    el.addEventListener("focusin", claim);
-    el.addEventListener("focusout", event => {
-      if (event.relatedTarget && el.contains(event.relatedTarget)) return;
-      release();
-    });
-  } catch (error) {
+    silent = true; try { editor.set(opts.value || "", true); } finally { silent = false; }
+    dropScope = keyScope(app, el);
+    book.add(el, "focusin", claim);
+    book.add(el, "focusout", e => { if (!e.relatedTarget || !el.contains(e.relatedTarget)) release(); });
+  } catch (err) {
     try { if (editor) comp.removeChild(editor); } catch {}
-    finish(); throw error;
+    finish(); throw err;
   }
-  const api = {
+  return {
     el, native: true, input: editor.cm?.contentDOM || el, preview: null, release,
     focus() { try { editor.focus(); } catch { editor.cm?.focus?.(); } },
     getValue: () => editor.cm.state.doc.toString(),
@@ -157,32 +148,27 @@ function nativeEditor(app, parent, options, Base, comp) {
     get composing() { return Boolean(editor.cm?.composing); },
     destroy() { if (finished) return; try { comp.removeChild(editor); } catch {} finish(); },
   };
-  return api;
 }
 
-function fallbackEditor(app, parent, options, comp) {
-  const doc = parent.ownerDocument, el = container(parent, options, "is-fallback");
+function fallbackEditor(app, parent, opts, comp) {
+  const doc = parent.ownerDocument, el = container(parent, opts, "is-fallback"), book = listenBook();
   const input = doc.createElement("textarea");
-  input.className = `orbit-live-editor-input ${options.inputClass || ""}`.trim();
-  input.rows = options.rows || 3; input.value = options.value || ""; input.placeholder = options.placeholder || "";
+  input.className = `orbit-live-editor-input ${opts.inputClass || ""}`.trim();
+  input.rows = opts.rows || 3; input.value = opts.value || ""; input.placeholder = opts.placeholder || "";
   el.appendChild(input);
   const preview = doc.createElement("div");
-  preview.className = `orbit-live-editor-preview markdown-rendered ${options.previewClass || ""}`.trim();
+  preview.className = `orbit-live-editor-preview markdown-rendered ${opts.previewClass || ""}`.trim();
   el.appendChild(preview);
-  const renderer = liveMarkdown(app, comp, preview, options.sourcePath ?? "");
+  const renderer = liveMarkdown(app, comp, preview, opts.sourcePath ?? ""), dropScope = keyScope(app, el);
   let timer = null, lastInput = 0, composing = false, shown = false, finished = false;
-  const popScope = keyScope(app, el);
-  const grow = () => {
-    try { input.style.height = "auto"; const height = input.scrollHeight; if (Number.isFinite(height) && height > 0) input.style.height = `${height + 2}px`; }
-    catch {}
-  };
+  const grow = () => { try { input.style.height = "auto"; const h = input.scrollHeight; if (Number.isFinite(h) && h > 0) input.style.height = `${h + 2}px`; } catch {} };
   function render() {
     if (finished) return;
     clearTimeout(timer); timer = null;
-    const text = input.value, visible = Boolean(text.trim());
-    preview.hidden = !visible;
-    if (!visible && !shown) return;
-    shown = visible; void renderer.update(visible ? text : "");
+    const text = input.value, vis = Boolean(text.trim());
+    preview.hidden = !vis;
+    if (!vis && !shown) return;
+    shown = vis; void renderer.update(vis ? text : "");
   }
   function schedule() {
     const now = Date.now();
@@ -190,51 +176,54 @@ function fallbackEditor(app, parent, options, comp) {
     clearTimeout(timer);
     timer = setTimeout(() => { timer = null; lastInput = Date.now(); render(); }, PREVIEW_DELAY);
   }
-  input.addEventListener("input", () => { grow(); options.onChange?.(input.value); schedule(); });
-  input.addEventListener("compositionstart", () => { composing = true; });
-  input.addEventListener("compositionend", () => { composing = false; });
-  input.addEventListener("keydown", event => {
-    if (composing || event.isComposing || event.keyCode === 229) return;
-    const submit = event.key === "Enter" && (event.metaKey || event.ctrlKey) && options.onSubmit;
-    const escape = event.key === "Escape" && options.onEscape && !event.defaultPrevented;
-    if (!submit && !escape) return;
-    event.preventDefault(); event.stopPropagation?.();
-    (submit ? options.onSubmit : options.onEscape)();
+  book.add(input, "input", () => { grow(); opts.onChange?.(input.value); schedule(); });
+  book.add(input, "compositionstart", () => { composing = true; });
+  book.add(input, "compositionend", () => { composing = false; });
+  book.add(input, "keydown", e => {
+    if (composing || e.isComposing || e.keyCode === 229) return;
+    const sub = e.key === "Enter" && (e.metaKey || e.ctrlKey) && opts.onSubmit;
+    const esc = e.key === "Escape" && opts.onEscape && !e.defaultPrevented;
+    if (!sub && !esc) return;
+    e.preventDefault(); e.stopPropagation?.();
+    (sub ? opts.onSubmit : opts.onEscape)();
   });
   preview.hidden = true; grow();
   if (input.value.trim()) render();
   return {
     el, native: false, input, preview,
-    focus(focusOptions = { preventScroll: true }) { input.focus(focusOptions); },
+    focus(fOpts = { preventScroll: true }) { input.focus(fOpts); },
     getValue: () => input.value,
     setValue(text) { input.value = String(text ?? ""); grow(); render(); },
-    refreshPreview: render,
-    layout: grow,
+    refreshPreview: render, layout: grow,
     hasFocus: () => doc.activeElement === input,
     get composing() { return composing; },
-    destroy() { if (finished) return; finished = true; clearTimeout(timer); renderer.dispose(); popScope(); el.remove(); },
+    destroy() { if (finished) return; finished = true; clearTimeout(timer); book.clear(); renderer.dispose(); dropScope(); el.remove(); },
   };
 }
 
-function createLiveEditor(app, parent, options = {}) {
-  const comp = options.component || options.host || options.owner;
+function createLiveEditor(app, parent, opts = {}) {
+  const comp = opts.component || opts.host || opts.owner;
   if (!comp || typeof comp.addChild !== "function") throw new Error("Missing component context for live editor.");
-  const Base = options.native === false ? null : markdownEditorClass(app);
+  const Base = opts.native === false ? null : markdownEditorClass(app);
   let editor = null;
-  if (Base) { try { editor = nativeEditor(app, parent, options, Base, comp); } catch { editor = null; } }
-  editor ||= fallbackEditor(app, parent, options, comp);
+  if (Base) { try { editor = nativeEditor(app, parent, opts, Base, comp); } catch { editor = null; } }
+  editor ||= fallbackEditor(app, parent, opts, comp);
   let disabled = false;
-  Object.defineProperty(editor, "disabled", { configurable: true, get: () => disabled, set: next => {
-    disabled = Boolean(next); editor.el.classList.toggle("is-disabled", disabled); editor.el.inert = disabled;
-    if (disabled) editor.release?.();
-    if (!editor.native) editor.input.disabled = disabled;
-  } });
+  Object.defineProperty(editor, "disabled", {
+    configurable: true,
+    get: () => disabled,
+    set: next => {
+      disabled = Boolean(next); editor.el.classList.toggle("is-disabled", disabled); editor.el.inert = disabled;
+      if (disabled) editor.release?.();
+      if (!editor.native) editor.input.disabled = disabled;
+    },
+  });
   comp.register?.(() => editor.destroy());
-  if (options.autofocus) {
-    const { nextFrame } = require("../runtime/frame");
-    const cancelFocus = nextFrame(parent.ownerDocument.defaultView || globalThis, () => { if (editor.el.isConnected && !disabled) editor.focus(); });
-    comp.register?.(cancelFocus);
+  if (opts.autofocus) {
+    const cancel = require("../runtime/frame").nextFrame(parent.ownerDocument.defaultView || globalThis, () => { if (editor.el.isConnected && !disabled) editor.focus(); });
+    comp.register?.(cancel);
   }
   return editor;
 }
+
 module.exports = { createLiveEditor, getLiveEditorFacet, SUBMIT_SHORTCUT };

@@ -1,5 +1,4 @@
 "use strict";
-
 module.exports = {
   "Document comments": "文档评论",
   "Only the thread owner or an admin can change a comment whose document is gone.": "文档已不存在，只有评论发起人或管理员可以更改这条评论。",
@@ -142,5 +141,5 @@ module.exports = {
   "Fold the passage": "收起内容",
   "{count} structures": "{count} 个结构",
   "This note has no structure to comment on yet.": "这篇笔记还没有可以评论的结构。",
-  "Open a Markdown note first.": "请先打开一篇 Markdown 笔记。"
+  "Open a Markdown note first.": "请先打开一篇 Markdown 笔记。",
 };

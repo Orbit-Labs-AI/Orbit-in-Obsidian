@@ -1,8 +1,10 @@
 "use strict";
 
-const { t } = require("../runtime/i18n");
+const { t, registerCatalogs } = require("../runtime/i18n");
 const { frameScheduler, sliceWork, reportUncaught, windowTiming } = require("../runtime/frame");
 const { PAGE, MARGIN, nextCount, sentinel } = require("./windowed-list");
+
+registerCatalogs?.([() => require("../locales/shared/keyed-list")]);
 
 const KEYED_LIST_FIRST_PAINT_ROWS = 24;
 const KEYED_LIST_SLICE_MS = 6;
@@ -13,212 +15,104 @@ const KEYED_LIST_EXIT_KEYFRAMES = Object.freeze([
   Object.freeze({ opacity: 1, transform: "translateY(0)" }),
   Object.freeze({ opacity: 0, transform: "translateY(4px)" }),
 ]);
-const KEYED_LIST_LEAVING_CLASS = "is-leaving";
-const KEYED_LIST_SLIDE_PX = 24;
 const KEYED_LIST_GLIDE_EASING = "cubic-bezier(.2, .8, .2, 1)";
 const KEYED_LIST_TALL_EASING = "cubic-bezier(.25, .5, .25, 1)";
-const KEYED_LIST_GLIDE_FRAME_MS = 1000 / 60, KEYED_LIST_GLIDE_STEP_PX = 40, KEYED_LIST_GLIDE_LONGEST_MS = 280, KEYED_LIST_GLIDE_SLOPE = 4.07;
-const KEYED_LIST_LEAVE_GRACE_MS = 120;
-const END_OF_LIST = Symbol("orbit.keyedList.end");
+const KEYED_LIST_GLIDE_LONGEST_MS = 280;
+const KEYED_LIST_MOTION = Object.freeze({ leaveMs: 100, glideMs: 100, enterMs: 100, slide: 24, ease: KEYED_LIST_GLIDE_EASING, exitEase: KEYED_LIST_EXIT_EASING });
+const LEAVING = "is-leaving";
+const END = Symbol("orbit.keyedList.end");
 
-function isElement(value) {
-  return Boolean(value) && typeof value === "object" && value.nodeType === 1;
-}
+const isEl = v => Boolean(v) && typeof v === "object" && v.nodeType === 1;
+const countOpt = (v, fb) => (v === Infinity ? Infinity : Number.isFinite(Number(v)) && Number(v) >= 0 ? Math.floor(Number(v)) : fb);
+const reduced = win => { try { return Boolean(win?.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches); } catch { return false; } };
 
-function countOption(value, fallback) {
-  if (value === Infinity) return Infinity;
-  const number = Number(value);
-  return Number.isFinite(number) && number >= 0 ? Math.floor(number) : fallback;
-}
-
-function longestIncreasingRun(values) {
-  const tails = [];
-  const previous = new Array(values.length);
-  for (let index = 0; index < values.length; index += 1) {
-    let low = 0;
-    let high = tails.length;
-    while (low < high) {
-      const middle = (low + high) >> 1;
-      if (values[tails[middle]] < values[index]) low = middle + 1;
-      else high = middle;
-    }
-    previous[index] = low > 0 ? tails[low - 1] : -1;
-    tails[low] = index;
+function lis(values) {
+  const tails = [], prev = new Array(values.length);
+  for (let i = 0; i < values.length; i++) {
+    let lo = 0, hi = tails.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (values[tails[mid]] < values[i]) lo = mid + 1; else hi = mid; }
+    prev[i] = lo > 0 ? tails[lo - 1] : -1;
+    tails[lo] = i;
   }
   const run = new Array(tails.length);
-  for (let position = tails.length - 1, index = tails[tails.length - 1]; position >= 0; position -= 1) {
-    run[position] = index;
-    index = previous[index];
-  }
+  for (let p = tails.length - 1, i = tails[tails.length - 1]; p >= 0; p--) { run[p] = i; i = prev[i]; }
   return run;
 }
 
-function placeRow(parent, node, reference) {
-  const target = reference && reference.parentNode === parent ? reference : null;
+function placeRow(parent, node, ref) {
+  const target = ref?.parentNode === parent ? ref : null;
   if (node.parentNode === parent && node.nextSibling === target) return false;
   if (node.parentNode === parent && node.isConnected && typeof parent.moveBefore === "function") {
-    try {
-      parent.moveBefore(node, target);
-      return true;
-    } catch {}
+    try { parent.moveBefore(node, target); return true; } catch {}
   }
   parent.insertBefore(node, target);
   return true;
 }
 
 function focusedWithin(container) {
-  const doc = container.ownerDocument;
-  const active = doc?.activeElement;
-  if (!active || active === doc.body || active === container) return null;
-  return container.contains(active) ? active : null;
+  const doc = container.ownerDocument, active = doc?.activeElement;
+  return active && active !== doc.body && active !== container && container.contains(active) ? active : null;
 }
 
 function refocus(container, held) {
   if (!held) return;
   const doc = container.ownerDocument;
   if (doc.activeElement === held || !held.isConnected || !container.contains(held)) return;
-  try {
-    held.focus({ preventScroll: true });
-  } catch {}
-}
-
-function stampKey(node, key) {
-  if (node.dataset && node.dataset.key !== key) node.dataset.key = key;
-}
-
-function prefersReducedMotion(win) {
-  try {
-    return Boolean(win?.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
-  } catch {
-    return false;
-  }
+  try { held.focus({ preventScroll: true }); } catch {}
 }
 
 function fadeOutRow(node, done) {
-  if (prefersReducedMotion(node.ownerDocument?.defaultView) || typeof node.animate !== "function") {
-    done();
-    return;
-  }
-  let animation = null;
-  try {
-    animation = node.animate(KEYED_LIST_EXIT_KEYFRAMES.map(frame => ({ ...frame })), { duration: KEYED_LIST_EXIT_MS, easing: KEYED_LIST_EXIT_EASING, fill: "forwards" });
-  } catch {
-    done();
-    return;
-  }
-  animation.onfinish = () => done();
-  animation.oncancel = () => done();
+  if (reduced(node.ownerDocument?.defaultView) || typeof node.animate !== "function") { done(); return; }
+  let anim;
+  try { anim = node.animate(KEYED_LIST_EXIT_KEYFRAMES.map(f => ({ ...f })), { duration: KEYED_LIST_EXIT_MS, easing: KEYED_LIST_EXIT_EASING, fill: "forwards" }); }
+  catch { done(); return; }
+  anim.onfinish = anim.oncancel = () => done();
 }
-
-const KEYED_LIST_MOTION = Object.freeze({ leaveMs: KEYED_LIST_EXIT_MS, glideMs: KEYED_LIST_EXIT_MS, enterMs: KEYED_LIST_EXIT_MS, slide: KEYED_LIST_SLIDE_PX,
-  ease: KEYED_LIST_GLIDE_EASING, exitEase: KEYED_LIST_EXIT_EASING });
 
 function glideTiming(distance) {
-  const span = Math.abs(Number(distance)) || 0, needed = Math.ceil(span * KEYED_LIST_GLIDE_SLOPE * KEYED_LIST_GLIDE_FRAME_MS / KEYED_LIST_GLIDE_STEP_PX);
-  if (needed <= KEYED_LIST_MOTION.glideMs) return { duration: KEYED_LIST_MOTION.glideMs, easing: KEYED_LIST_GLIDE_EASING };
-  if (needed <= KEYED_LIST_GLIDE_LONGEST_MS) return { duration: needed, easing: KEYED_LIST_GLIDE_EASING };
-  return { duration: KEYED_LIST_GLIDE_LONGEST_MS, easing: KEYED_LIST_TALL_EASING };
+  const needed = Math.ceil((Math.abs(Number(distance)) || 0) * 4.07 * (1000 / 60) / 40);
+  if (needed <= 100) return { duration: 100, easing: KEYED_LIST_GLIDE_EASING };
+  return needed <= KEYED_LIST_GLIDE_LONGEST_MS ? { duration: needed, easing: KEYED_LIST_GLIDE_EASING } : { duration: KEYED_LIST_GLIDE_LONGEST_MS, easing: KEYED_LIST_TALL_EASING };
 }
 
-function windowOptions(more) {
-  const options = more && typeof more === "object" ? more : {};
-  return {
-    root: options.root ?? null,
-    margin: options.margin ?? MARGIN,
-    page: Math.max(1, countOption(options.page, PAGE)),
-    label: typeof options.label === "function" ? options.label : left => t("Show {count} more", { count: left }),
-  };
-}
+const sameKeys = (a, b) => a.length === b.length && a.every((k, i) => k === b[i]);
 
 function keyedList(container, options = {}) {
-  if (!isElement(container)) throw new TypeError("keyedList needs a container element");
+  if (!isEl(container)) throw new TypeError("keyedList needs a container element");
   const {
-    key: keyOf,
-    sig: sigOf = null,
-    create,
-    update = null,
-    discard = null,
-    anchor = null,
-    firstPaint = KEYED_LIST_FIRST_PAINT_ROWS,
-    budgetMs = KEYED_LIST_SLICE_MS,
-    keep = KEYED_LIST_KEEP_ROWS,
-    more = null,
-    exit = null,
-    motion = null,
+    key: keyOf, sig: sigOf = null, create, update = null, discard = null, anchor = null,
+    firstPaint = KEYED_LIST_FIRST_PAINT_ROWS, budgetMs = KEYED_LIST_SLICE_MS, keep = KEYED_LIST_KEEP_ROWS,
+    more = null, exit = null, motion = null,
   } = options;
   if (typeof keyOf !== "function" || typeof create !== "function") throw new TypeError("keyedList needs key and create functions");
   const win = container.ownerDocument?.defaultView || null;
-  const firstPaintRows = countOption(firstPaint, KEYED_LIST_FIRST_PAINT_ROWS);
-  const keepRows = countOption(keep, KEYED_LIST_KEEP_ROWS);
-  const windowed = more ? windowOptions(more) : null;
-  const entries = new Map();
-  const detached = new Map();
-  const leaving = new Map();
+  const firstPaintRows = countOpt(firstPaint, KEYED_LIST_FIRST_PAINT_ROWS);
+  const keepRows = countOpt(keep, KEYED_LIST_KEEP_ROWS);
+  const moreObj = more && typeof more === "object" ? more : {};
+  const windowed = more ? {
+    root: moreObj.root ?? null,
+    margin: moreObj.margin ?? MARGIN,
+    page: Math.max(1, countOpt(moreObj.page, PAGE)),
+    label: typeof moreObj.label === "function" ? moreObj.label : left => t("Show {count} more", { count: left }),
+  } : null;
+
+  const entries = new Map(), detached = new Map(), leaving = new Map(), glides = new Map();
   const timing = windowTiming(win);
-  const followersOf = motion && typeof motion.followers === "function" ? motion.followers : () => [];
-  const glides = new Map();
-  let removals = null;
-  let order = [];
-  let target = windowed ? windowed.page : Infinity;
-  let generation = 0;
-  let pass = null;
-  let lastContext;
-  let disposed = false;
-  const end = windowed
-    ? sentinel(container, { root: windowed.root, margin: windowed.margin, label: windowed.label, more: () => grow() })
-    : null;
+  const followersOf = typeof motion?.followers === "function" ? motion.followers : () => [];
+  let removals = null, cancelRemovals = null, order = [], target = windowed ? windowed.page : Infinity;
+  let generation = 0, pass = null, lastContext, disposed = false;
+  const end = windowed ? sentinel(container, { root: windowed.root, margin: windowed.margin, label: windowed.label, anchor, more: () => grow() }) : null;
 
-  const report = error => reportUncaught(win, error);
+  const report = err => reportUncaught(win, err);
   const drawLimit = () => Math.min(order.length, target);
-  const endNode = () => {
-    if (isElement(anchor) && anchor.parentNode === container) return anchor;
-    if (end && end.el.parentNode === container) return end.el;
-    return null;
-  };
-  const referenceOf = ref => (ref === END_OF_LIST || !ref?.node ? endNode() : ref.node);
-  const contextOf = (entry, callContext) => ({ key: entry.key, index: entry.index, context: callContext });
-
-  function keyOfItem(item) {
-    try {
-      return String(keyOf(item));
-    } catch (error) {
-      report(error);
-      return null;
-    }
-  }
-
-  function sigOfItem(item) {
-    if (typeof sigOf !== "function") return item;
-    try {
-      return String(sigOf(item));
-    } catch (error) {
-      report(error);
-      return {};
-    }
-  }
-
-  function release(node, key) {
-    if (typeof discard !== "function") return;
-    try {
-      discard(node, key);
-    } catch (error) {
-      report(error);
-    }
-  }
-
-  function remember(key, node, drawn) {
-    if (keepRows <= 0) {
-      release(node, key);
-      return;
-    }
-    detached.delete(key);
-    detached.set(key, { node, drawn });
-    while (detached.size > keepRows) {
-      const [oldestKey, oldest] = detached.entries().next().value;
-      detached.delete(oldestKey);
-      release(oldest.node, oldestKey);
-    }
-  }
+  const endNode = () => (isEl(anchor) && anchor.parentNode === container ? anchor : end?.el.parentNode === container ? end.el : null);
+  const refOf = ref => (ref === END || !ref?.node ? endNode() : ref.node);
+  const ctxOf = (e, c) => ({ key: e.key, index: e.index, context: c });
+  const keyItem = item => { try { return String(keyOf(item)); } catch (err) { report(err); return null; } };
+  const sigItem = item => { if (typeof sigOf !== "function") return item; try { return String(sigOf(item)); } catch (err) { report(err); return {}; } };
+  const release = (node, key) => { if (typeof discard === "function") try { discard(node, key); } catch (err) { report(err); } };
+  const stamp = (node, key) => { if (node.dataset && node.dataset.key !== key) node.dataset.key = key; };
+  const moving = () => Boolean(motion) && !reduced(win);
 
   function detach(entry) {
     const node = entry.node;
@@ -226,543 +120,380 @@ function keyedList(container, options = {}) {
     if (!node) return;
     if (entry.attached) node.remove();
     entry.attached = false;
-    remember(entry.key, node, entry.drawn);
+    if (keepRows <= 0) { release(node, entry.key); return; }
+    detached.delete(entry.key);
+    detached.set(entry.key, { node, drawn: entry.drawn });
+    while (detached.size > keepRows) {
+      const [k, old] = detached.entries().next().value;
+      detached.delete(k);
+      release(old.node, k);
+    }
   }
 
-  function holdsFocus(node) {
-    const active = node.ownerDocument?.activeElement;
-    return Boolean(active) && (active === node || node.contains(active));
-  }
+  const holdsFocus = node => { const a = node.ownerDocument?.activeElement; return Boolean(a && (a === node || node.contains(a))); };
 
-  const timings = () => KEYED_LIST_MOTION;
-  const moving = () => Boolean(motion) && !prefersReducedMotion(win);
-
-  function watched() {
-    const nodes = [];
-    for (const child of container.children) if (!child.classList.contains(KEYED_LIST_LEAVING_CLASS)) nodes.push(child);
-    let followers = [];
-    try { followers = followersOf() || []; } catch (error) { report(error); }
-    for (const node of followers) if (isElement(node) && node.isConnected) nodes.push(node);
-    return nodes;
-  }
-
-  function measure(nodes) {
+  function measureWatched() {
     const tops = new Map();
-    for (const node of nodes) tops.set(node, node.getBoundingClientRect().top);
+    for (const c of container.children) if (!c.classList.contains(LEAVING)) tops.set(c, c.getBoundingClientRect().top);
+    let followers = [];
+    try { followers = followersOf() || []; } catch (err) { report(err); }
+    for (const n of followers) if (isEl(n) && n.isConnected) tops.set(n, n.getBoundingClientRect().top);
     return tops;
   }
 
   function glideFrom(before) {
-    for (const node of before.keys()) glides.get(node)?.cancel();
+    for (const n of before.keys()) glides.get(n)?.cancel();
     const moves = [];
-    for (const [node, top] of before) {
-      if (!node.isConnected || node.classList.contains(KEYED_LIST_LEAVING_CLASS) || typeof node.animate !== "function") continue;
-      const delta = top - node.getBoundingClientRect().top;
-      if (Math.abs(delta) >= 0.5) moves.push([node, delta]);
+    for (const [n, top] of before) {
+      if (!n.isConnected || n.classList.contains(LEAVING) || typeof n.animate !== "function") continue;
+      const d = top - n.getBoundingClientRect().top;
+      if (Math.abs(d) >= 0.5) moves.push([n, d]);
     }
-    const { duration, easing } = glideTiming(Math.max(0, ...moves.map(([, delta]) => Math.abs(delta))));
+    const { duration, easing } = glideTiming(Math.max(0, ...moves.map(([, d]) => Math.abs(d))));
     let moved = 0;
-    for (const [node, delta] of moves) {
-      let animation = null;
-      try { animation = node.animate([{ transform: `translateY(${delta}px)` }, { transform: "translateY(0)" }], { duration, easing }); } catch { continue; }
-      glides.set(node, animation);
-      moved += 1;
-      const clear = () => { if (glides.get(node) === animation) glides.delete(node); };
-      animation.onfinish = clear;
-      animation.oncancel = clear;
+    for (const [n, d] of moves) {
+      let anim;
+      try { anim = n.animate([{ transform: `translateY(${d}px)` }, { transform: "translateY(0)" }], { duration, easing }); } catch { continue; }
+      glides.set(n, anim);
+      moved++;
+      anim.onfinish = anim.oncancel = () => { if (glides.get(n) === anim) glides.delete(n); };
     }
     return { moved, duration };
   }
 
-  function enter(entries, delay) {
-    const { enterMs, slide, ease } = timings();
-    for (const entry of entries) {
-      const node = entry.node;
-      if (!node || !entry.attached || typeof node.animate !== "function") continue;
-      try {
-        node.animate([{ opacity: 0, transform: `translateX(${-slide}px)` }, { opacity: 1, transform: "translateX(0)" }],
-          { duration: enterMs, delay, easing: ease, fill: "backwards" });
-      } catch (error) { report(error); }
-    }
-  }
-
-  function settle(before, arrivals) {
-    if (disposed) return;
-    const { moved, duration } = glideFrom(before);
-    enter(arrivals, moved > 0 ? duration : 0);
+  function finishLeaving(rec) {
+    if (rec.finished) return;
+    rec.finished = true;
+    rec.cancelTimer?.(); rec.cancelTimer = null;
+    if (leaving.get(rec.key) === rec) leaving.delete(rec.key);
+    rec.node.remove();
+    release(rec.node, rec.key);
   }
 
   function flushRemovals() {
-    const batch = removals ? [...removals].filter(record => !record.finished) : [];
+    cancelRemovals = null;
+    const batch = removals ? [...removals].filter(r => !r.finished) : [];
     removals = null;
     if (disposed || !batch.length) return;
-    const before = moving() ? measure(watched()) : null;
-    for (const record of batch) finishLeaving(record);
+    const before = moving() ? measureWatched() : null;
+    for (const rec of batch) finishLeaving(rec);
     if (before) glideFrom(before);
   }
 
-  function removeAfterLeave(record) {
-    if (record.finished) return;
-    if (!removals) {
-      removals = new Set();
-      timing.nextFrame(flushRemovals);
-    }
-    removals.add(record);
-  }
-
-  function focusAway(node) {
-    if (!holdsFocus(node)) return;
-    const shown = item => isElement(item) && item.parentNode === container && !item.classList.contains(KEYED_LIST_LEAVING_CLASS);
-    let target = node.nextElementSibling;
-    while (target && !shown(target)) target = target.nextElementSibling;
-    if (!target) { target = node.previousElementSibling; while (target && !shown(target)) target = target.previousElementSibling; }
-    if (target && target.tabIndex < 0 && !target.hasAttribute("tabindex")) target = null;
-    try { (target || container).focus({ preventScroll: true }); } catch {}
-  }
-
-  function finishLeaving(record) {
-    if (record.finished) return;
-    record.finished = true;
-    record.cancelTimer?.();
-    record.cancelTimer = null;
-    if (leaving.get(record.key) === record) leaving.delete(record.key);
-    record.node.remove();
-    release(record.node, record.key);
+  function queueRemoval(rec) {
+    if (rec.finished) return;
+    if (!removals) { removals = new Set(); cancelRemovals = timing.nextFrame(flushRemovals); }
+    removals.add(rec);
   }
 
   function leave(entry) {
     const node = entry.node;
-    entry.node = null;
-    entry.attached = false;
-    const record = { key: entry.key, node, finished: false, cancelTimer: null };
-    leaving.set(entry.key, record);
-    if (motion) focusAway(node);
-    node.classList.add(KEYED_LIST_LEAVING_CLASS);
+    entry.node = null; entry.attached = false;
+    const rec = { key: entry.key, node, finished: false, cancelTimer: null };
+    leaving.set(entry.key, rec);
+    if (motion && holdsFocus(node)) {
+      const ok = n => isEl(n) && n.parentNode === container && !n.classList.contains(LEAVING);
+      let next = node.nextElementSibling;
+      while (next && !ok(next)) next = next.nextElementSibling;
+      if (!next) { next = node.previousElementSibling; while (next && !ok(next)) next = next.previousElementSibling; }
+      if (next && next.tabIndex < 0 && !next.hasAttribute("tabindex")) next = null;
+      try { (next || container).focus({ preventScroll: true }); } catch {}
+    }
+    node.classList.add(LEAVING);
     node.inert = true;
     node.setAttribute("aria-hidden", "true");
     if (motion) {
-      const { leaveMs, slide, exitEase } = timings();
-      let animation = null;
+      let anim = null;
       if (typeof node.animate === "function") {
-        try {
-          animation = node.animate([{ opacity: 1, transform: "translateX(0)" }, { opacity: 0, transform: `translateX(${slide}px)` }], { duration: leaveMs, easing: exitEase, fill: "forwards" });
-        } catch (error) { report(error); }
+        try { anim = node.animate([{ opacity: 1, transform: "translateX(0)" }, { opacity: 0, transform: "translateX(24px)" }], { duration: 100, easing: KEYED_LIST_EXIT_EASING, fill: "forwards" }); }
+        catch (err) { report(err); }
       }
-      if (!animation) { removeAfterLeave(record); return; }
-      animation.onfinish = () => removeAfterLeave(record);
-      animation.oncancel = () => removeAfterLeave(record);
-      record.cancelTimer = timing.later(() => removeAfterLeave(record), leaveMs + KEYED_LIST_LEAVE_GRACE_MS);
+      if (!anim) { queueRemoval(rec); return; }
+      anim.onfinish = anim.oncancel = () => queueRemoval(rec);
+      rec.cancelTimer = timing.later(() => queueRemoval(rec), 220);
       return;
     }
-    record.cancelTimer = timing.later(() => finishLeaving(record), KEYED_LIST_EXIT_MS);
-    try {
-      exit(node, () => finishLeaving(record));
-    } catch (error) {
-      report(error);
-      finishLeaving(record);
-    }
-  }
-
-  function leavesAnimated(entry) {
-    if (!entry.attached || !isElement(entry.node) || entry.node.parentNode !== container) return false;
-    if (motion) return moving();
-    return typeof exit === "function" && !holdsFocus(entry.node);
-  }
-
-  function returning(key) {
-    const record = leaving.get(key);
-    if (record) finishLeaving(record);
+    rec.cancelTimer = timing.later(() => finishLeaving(rec), KEYED_LIST_EXIT_MS);
+    try { exit(node, () => finishLeaving(rec)); } catch (err) { report(err); finishLeaving(rec); }
   }
 
   function adopt(entry) {
-    const cached = detached.get(entry.key);
-    if (!cached) return;
+    const c = detached.get(entry.key);
+    if (!c) return;
     detached.delete(entry.key);
-    entry.node = cached.node;
-    entry.drawn = cached.drawn;
-    entry.attached = false;
+    entry.node = c.node; entry.drawn = c.drawn; entry.attached = false;
   }
 
-  function build(entry, callContext) {
+  function build(entry, callCtx) {
     let node = null;
-    try {
-      node = create(entry.item, contextOf(entry, callContext));
-    } catch (error) {
-      report(error);
-      return false;
-    }
-    if (!isElement(node)) {
-      report(new TypeError(`keyedList create() returned no element for "${entry.key}"`));
-      return false;
-    }
-    stampKey(node, entry.key);
-    entry.node = node;
-    entry.attached = false;
-    entry.drawn = entry.sig;
+    try { node = create(entry.item, ctxOf(entry, callCtx)); } catch (err) { report(err); return false; }
+    if (!isEl(node)) { report(new TypeError(`keyedList create() returned no element for "${entry.key}"`)); return false; }
+    stamp(node, entry.key);
+    entry.node = node; entry.attached = false; entry.drawn = entry.sig;
     return true;
   }
 
-  function swap(entry, fresh) {
-    const old = entry.node;
-    stampKey(fresh, entry.key);
-    if (entry.attached && old.parentNode === container) {
-      container.insertBefore(fresh, old);
-      old.remove();
-    }
-    entry.node = fresh;
-    release(old, entry.key);
-  }
-
-  function refresh(entry, callContext) {
+  function refresh(entry, callCtx) {
     let fresh = null;
-    try {
-      fresh = typeof update === "function"
-        ? update(entry.node, entry.item, contextOf(entry, callContext))
-        : create(entry.item, contextOf(entry, callContext));
-    } catch (error) {
-      report(error);
-      return false;
+    try { fresh = typeof update === "function" ? update(entry.node, entry.item, ctxOf(entry, callCtx)) : create(entry.item, ctxOf(entry, callCtx)); }
+    catch (err) { report(err); return false; }
+    if (typeof update !== "function" && !isEl(fresh)) { report(new TypeError(`keyedList create() returned no element for "${entry.key}"`)); return false; }
+    if (isEl(fresh) && fresh !== entry.node) {
+      const old = entry.node;
+      stamp(fresh, entry.key);
+      if (entry.attached && old.parentNode === container) { container.insertBefore(fresh, old); old.remove(); }
+      entry.node = fresh;
+      release(old, entry.key);
     }
-    if (typeof update !== "function" && !isElement(fresh)) {
-      report(new TypeError(`keyedList create() returned no element for "${entry.key}"`));
-      return false;
-    }
-    if (isElement(fresh) && fresh !== entry.node) swap(entry, fresh);
     entry.drawn = entry.sig;
     return true;
+  }
+
+  function closePass(cur, aborting) {
+    if (cur.ended) return;
+    cur.ended = true;
+    if (pass === cur) pass = null;
+    for (const fn of cur.unlinks.splice(0)) fn();
+    if (aborting && !cur.controller.signal.aborted) cur.controller.abort();
+    cur.queue = [];
+    cur.resolve();
   }
 
   function openPass() {
     const controller = new AbortController();
-    let resolve = null;
+    let resolve;
     const promise = new Promise(done => { resolve = done; });
-    const current = { controller, queue: [], promise, resolve, unlinks: [], ended: false, scheduled: false };
-    const onAbort = () => closePass(current, true);
+    const cur = { controller, queue: [], promise, resolve, unlinks: [], ended: false, scheduled: false };
+    const onAbort = () => closePass(cur, true);
     controller.signal.addEventListener("abort", onAbort, { once: true });
-    current.unlinks.push(() => controller.signal.removeEventListener("abort", onAbort));
-    pass = current;
-    return current;
+    cur.unlinks.push(() => controller.signal.removeEventListener("abort", onAbort));
+    return (pass = cur);
   }
 
-  function link(current, signal) {
-    if (!signal || current.ended) return;
-    if (signal.aborted) {
-      closePass(current, true);
-      return;
-    }
-    const onAbort = () => closePass(current, true);
-    signal.addEventListener("abort", onAbort, { once: true });
-    current.unlinks.push(() => signal.removeEventListener("abort", onAbort));
-  }
-
-  function closePass(current, aborting) {
-    if (current.ended) return;
-    current.ended = true;
-    if (pass === current) pass = null;
-    for (const unlink of current.unlinks.splice(0)) unlink();
-    if (aborting && !current.controller.signal.aborted) current.controller.abort();
-    current.queue = [];
-    current.resolve();
-  }
-
-  function schedulePass(current) {
-    if (current.scheduled || current.ended || !current.queue.length) return;
-    current.scheduled = true;
-    frameScheduler(win).task(() => runPass(current), { signal: current.controller.signal });
-  }
-
-  function materialize(entry, callContext) {
+  function materialize(entry, callCtx) {
     if (!entry.node) adopt(entry);
-    if (entry.node) {
-      if (entry.drawn !== entry.sig) refresh(entry, callContext);
-      return true;
-    }
-    if (build(entry, callContext)) return true;
+    if (entry.node) { if (entry.drawn !== entry.sig) refresh(entry, callCtx); return true; }
+    if (build(entry, callCtx)) return true;
     entry.failed = true;
     return false;
   }
 
-  function perform(current, work) {
-    if (current.ended || disposed) return;
-    const entry = work.entry;
-    if (entries.get(entry.key) !== entry) return;
-    if (work.create) {
-      if (entry.attached || entry.failed) return;
-      if (!materialize(entry, work.context)) return;
-      placeRow(container, entry.node, referenceOf(work.ref));
-      entry.attached = true;
-      return;
-    }
-    if (entry.node && entry.drawn !== entry.sig) refresh(entry, work.context);
-  }
-
-  async function runPass(current) {
-    current.scheduled = false;
-    if (current.ended) return;
-    const batch = current.queue;
-    current.queue = [];
-    let result = null;
-    try {
-      result = await sliceWork(batch, work => perform(current, work), { win, signal: current.controller.signal, budgetMs });
-    } catch (error) {
-      report(error);
-      closePass(current, true);
-      return;
-    }
-    if (current.ended || !result.done) return;
-    if (current.queue.length) schedulePass(current);
-    else closePass(current, false);
+  function schedulePass(cur) {
+    if (cur.scheduled || cur.ended || !cur.queue.length) return;
+    cur.scheduled = true;
+    frameScheduler(win).task(async () => {
+      cur.scheduled = false;
+      if (cur.ended) return;
+      const batch = cur.queue;
+      cur.queue = [];
+      let res;
+      try {
+        res = await sliceWork(batch, w => {
+          if (cur.ended || disposed || entries.get(w.entry.key) !== w.entry) return;
+          if (w.create) {
+            if (!w.entry.attached && !w.entry.failed && materialize(w.entry, w.context)) {
+              placeRow(container, w.entry.node, refOf(w.ref));
+              w.entry.attached = true;
+            }
+          } else if (w.entry.node && w.entry.drawn !== w.entry.sig) refresh(w.entry, w.context);
+        }, { win, signal: cur.controller.signal, budgetMs });
+      } catch (err) { report(err); closePass(cur, true); return; }
+      if (cur.ended || !res.done) return;
+      cur.queue.length ? schedulePass(cur) : closePass(cur, false);
+    }, { signal: cur.controller.signal });
   }
 
   function startWork(queue, signal) {
-    const current = pass || openPass();
-    link(current, signal);
-    if (current.ended) return Promise.resolve();
-    current.queue.push(...queue);
-    schedulePass(current);
-    return current.promise;
+    const cur = pass || openPass();
+    if (signal && !cur.ended) {
+      if (signal.aborted) closePass(cur, true);
+      else {
+        const onAbort = () => closePass(cur, true);
+        signal.addEventListener("abort", onAbort, { once: true });
+        cur.unlinks.push(() => signal.removeEventListener("abort", onAbort));
+      }
+    }
+    if (cur.ended) return Promise.resolve();
+    cur.queue.push(...queue);
+    schedulePass(cur);
+    return cur.promise;
   }
 
-  function set(items, { signal = null, firstPaint: paintRows = firstPaintRows, context: callContext } = {}) {
+  function set(items, { signal = null, firstPaint: paintRows = firstPaintRows, context: callCtx } = {}) {
     if (disposed || signal?.aborted) return Promise.resolve();
     if (pass) closePass(pass, true);
-    lastContext = callContext;
-    generation += 1;
+    lastContext = callCtx;
+    generation++;
     const held = focusedWithin(container);
-    const shownBefore = motion ? order.filter(entry => entry.attached).map(entry => entry.key) : [];
+    const shownBefore = motion ? order.filter(e => e.attached).map(e => e.key) : [];
     let slot = 0;
-    for (const entry of order) entry.slot = entry.attached ? slot++ : -1;
+    for (const e of order) e.slot = e.attached ? slot++ : -1;
     const next = [];
+    let overlap = false;
     for (const item of items ?? []) {
-      const key = keyOfItem(item);
+      const key = keyItem(item);
       if (key === null) continue;
-      let entry = entries.get(key);
-      if (entry && entry.generation === generation) continue;
-      if (!entry) {
-        returning(key);
-        entry = { key, node: null, attached: false, drawn: undefined, slot: -1 };
-        entries.set(key, entry);
+      let e = entries.get(key);
+      if (e?.generation === generation) continue;
+      if (e) overlap = true;
+      else {
+        const rec = leaving.get(key);
+        if (rec) finishLeaving(rec);
+        e = { key, node: null, attached: false, drawn: undefined, slot: -1 };
+        entries.set(key, e);
       }
-      entry.generation = generation;
-      entry.item = item;
-      entry.sig = sigOfItem(item);
-      entry.index = next.length;
-      entry.failed = false;
-      entry.deferred = false;
-      entry.stable = false;
-      entry.ref = END_OF_LIST;
-      next.push(entry);
+      e.generation = generation; e.item = item; e.sig = sigItem(item);
+      e.index = next.length; e.failed = e.deferred = e.stable = false; e.ref = END;
+      next.push(e);
     }
+    const nextTarget = windowed ? (overlap ? Math.max(windowed.page, Math.min(target, Math.max(windowed.page, next.length))) : windowed.page) : Infinity;
     let before = null, arrivals = [];
     if (shownBefore.length && moving()) {
-      const known = new Set(order.map(entry => entry.key)), drawn = new Set(shownBefore), staying = new Set(next.map(entry => entry.key));
-      const shownLimit = Math.min(next.length, windowed ? Math.max(windowed.page, target) : Infinity);
-      arrivals = next.slice(0, shownLimit).filter(entry => !known.has(entry.key));
-      const kept = shownBefore.filter(key => staying.has(key)), now = next.filter(entry => drawn.has(entry.key)).map(entry => entry.key);
-      if (arrivals.length || JSON.stringify(kept) !== JSON.stringify(now)) before = measure(watched());
+      const known = new Set(order.map(e => e.key)), drawn = new Set(shownBefore), staying = new Set(next.map(e => e.key));
+      arrivals = next.slice(0, Math.min(next.length, nextTarget)).filter(e => !known.has(e.key));
+      const kept = shownBefore.filter(k => staying.has(k)), now = next.filter(e => drawn.has(e.key)).map(e => e.key);
+      if (arrivals.length || !sameKeys(kept, now)) before = measureWatched();
     }
-    for (const entry of order) {
-      if (entry.generation === generation) continue;
-      if (leavesAnimated(entry)) leave(entry);
-      else detach(entry);
-      entries.delete(entry.key);
+    for (const e of order) {
+      if (e.generation === generation) continue;
+      const anim = e.attached && isEl(e.node) && e.node.parentNode === container && (motion ? moving() : typeof exit === "function" && !holdsFocus(e.node));
+      anim ? leave(e) : detach(e);
+      entries.delete(e.key);
     }
     order = next;
-    if (windowed) target = Math.max(windowed.page, target);
+    target = nextTarget;
     const limit = drawLimit();
-    for (let index = limit; index < order.length; index += 1) detach(order[index]);
-    let budget = countOption(paintRows, firstPaintRows);
-    for (let index = 0; index < limit; index += 1) {
-      const entry = order[index];
-      if (!entry.node) adopt(entry);
-      if (entry.node && entry.drawn === entry.sig) continue;
-      if (budget <= 0) {
-        entry.deferred = true;
-        continue;
-      }
-      budget -= 1;
-      if (entry.node) refresh(entry, callContext);
-      else if (!build(entry, callContext)) entry.failed = true;
+    for (let i = limit; i < order.length; i++) detach(order[i]);
+    let budget = countOpt(paintRows, firstPaintRows);
+    for (let i = 0; i < limit; i++) {
+      const e = order[i];
+      if (!e.node) adopt(e);
+      if (e.node && e.drawn === e.sig) continue;
+      if (budget <= 0) { e.deferred = true; continue; }
+      budget--;
+      if (e.node) refresh(e, callCtx);
+      else if (!build(e, callCtx)) e.failed = true;
     }
     const placed = [];
-    for (let index = 0; index < limit; index += 1) {
-      const entry = order[index];
-      if (entry.attached && entry.node) placed.push(entry);
-    }
-    for (const position of longestIncreasingRun(placed.map(entry => entry.slot))) placed[position].stable = true;
-    let ref = END_OF_LIST;
-    for (let index = limit - 1; index >= 0; index -= 1) {
-      const entry = order[index];
-      if (!entry.node) {
-        entry.ref = ref;
-        continue;
-      }
-      if (!(entry.attached && entry.stable)) {
-        placeRow(container, entry.node, referenceOf(ref));
-        entry.attached = true;
-      }
-      ref = entry;
+    for (let i = 0; i < limit; i++) if (order[i].attached && order[i].node) placed.push(order[i]);
+    for (const pos of lis(placed.map(e => e.slot))) placed[pos].stable = true;
+    let ref = END;
+    for (let i = limit - 1; i >= 0; i--) {
+      const e = order[i];
+      if (!e.node) { e.ref = ref; continue; }
+      if (!(e.attached && e.stable)) { placeRow(container, e.node, refOf(ref)); e.attached = true; }
+      ref = e;
     }
     const queue = [];
-    for (let index = 0; index < limit; index += 1) {
-      const entry = order[index];
-      if (!entry.deferred) continue;
-      queue.push(entry.node
-        ? { entry, create: false, context: callContext }
-        : { entry, create: true, ref: entry.ref, context: callContext });
+    for (let i = 0; i < limit; i++) {
+      const e = order[i];
+      if (e.deferred) queue.push(e.node ? { entry: e, create: false, context: callCtx } : { entry: e, create: true, ref: e.ref, context: callCtx });
     }
     refocus(container, held);
     if (before) {
-      const shown = arrivals.filter(entry => entry.attached);
-      queueMicrotask(() => settle(before, shown));
+      const shown = arrivals.filter(e => e.attached);
+      queueMicrotask(() => {
+        if (disposed) return;
+        const { moved, duration } = glideFrom(before);
+        const delay = moved > 0 ? duration : 0;
+        for (const e of shown) {
+          if (e.node && e.attached && typeof e.node.animate === "function") {
+            try { e.node.animate([{ opacity: 0, transform: "translateX(-24px)" }, { opacity: 1, transform: "translateX(0)" }], { duration: 100, delay, easing: KEYED_LIST_GLIDE_EASING, fill: "backwards" }); }
+            catch (err) { report(err); }
+          }
+        }
+      });
     }
-    if (!queue.length) {
-      end?.update(order.length - limit);
-      return Promise.resolve();
-    }
+    if (!queue.length) { end?.update(order.length - limit); return Promise.resolve(); }
     const drawing = startWork(queue, signal);
     end?.update(order.length - limit, { after: drawing });
     return drawing;
   }
 
-  function append(chunk, { signal = null, context: callContext } = {}) {
+  function append(chunk, { signal = null, context: callCtx } = {}) {
     if (disposed || signal?.aborted) return Promise.resolve();
-    lastContext = callContext;
+    lastContext = callCtx;
     const added = [];
     for (const item of chunk ?? []) {
-      const key = keyOfItem(item);
+      const key = keyItem(item);
       if (key === null || entries.has(key)) continue;
-      returning(key);
-      const entry = {
-        key, node: null, attached: false, drawn: undefined, slot: -1, generation, item, sig: sigOfItem(item),
-        index: order.length, failed: false, deferred: false, stable: false, ref: END_OF_LIST,
-      };
-      entries.set(key, entry);
-      order.push(entry);
-      added.push(entry);
+      const rec = leaving.get(key);
+      if (rec) finishLeaving(rec);
+      const e = { key, node: null, attached: false, drawn: undefined, slot: -1, generation, item, sig: sigItem(item), index: order.length, failed: false, deferred: false, stable: false, ref: END };
+      entries.set(key, e); order.push(e); added.push(e);
     }
     const limit = drawLimit();
-    const pending = drawAppended(added.filter(entry => entry.index < limit), signal, callContext);
+    const drawable = added.filter(e => e.index < limit);
+    let pending = pass ? pass.promise : null;
+    if (drawable.length) {
+      let drawnRows = 0;
+      for (const e of order) if (e.attached) drawnRows++;
+      let budget = Math.max(0, firstPaintRows - drawnRows);
+      const queue = [];
+      for (const e of drawable) {
+        const w = { entry: e, create: true, ref: END, context: callCtx };
+        if (pass || queue.length) { queue.push(w); continue; }
+        adopt(e);
+        if (!e.node || e.drawn !== e.sig) {
+          if (budget <= 0) { queue.push(w); continue; }
+          budget--;
+          if (!materialize(e, callCtx)) continue;
+        }
+        placeRow(container, e.node, endNode());
+        e.attached = true;
+      }
+      if (queue.length) pending = startWork(queue, signal);
+    }
     end?.update(order.length - limit, pending ? { after: pending } : undefined);
     return pending ?? Promise.resolve();
-  }
-
-  function drawAppended(drawable, signal, callContext) {
-    if (!drawable.length) return pass ? pass.promise : null;
-    let drawnRows = 0;
-    for (const entry of order) if (entry.attached) drawnRows += 1;
-    let budget = Math.max(0, firstPaintRows - drawnRows);
-    const queue = [];
-    for (const entry of drawable) {
-      const work = { entry, create: true, ref: END_OF_LIST, context: callContext };
-      if (pass || queue.length) {
-        queue.push(work);
-        continue;
-      }
-      adopt(entry);
-      if (!entry.node || entry.drawn !== entry.sig) {
-        if (budget <= 0) {
-          queue.push(work);
-          continue;
-        }
-        budget -= 1;
-        if (!materialize(entry, callContext)) continue;
-      }
-      placeRow(container, entry.node, endNode());
-      entry.attached = true;
-    }
-    if (!queue.length) return pass ? pass.promise : null;
-    return startWork(queue, signal);
   }
 
   function widen(nextTarget) {
     const before = drawLimit();
     target = Math.max(target, nextTarget);
-    const limit = drawLimit();
-    const queue = [];
-    for (let index = before; index < limit; index += 1) {
-      const entry = order[index];
-      if (!entry.attached && !entry.failed) queue.push({ entry, create: true, ref: END_OF_LIST, context: lastContext });
-    }
-    const settle = () => {
-      if (!disposed) end?.update(order.length - drawLimit());
-    };
-    if (!queue.length) {
-      settle();
-      return pass ? pass.promise : Promise.resolve();
-    }
-    return startWork(queue, null).then(settle);
+    const limit = drawLimit(), queue = [];
+    for (let i = before; i < limit; i++) if (!order[i].attached && !order[i].failed) queue.push({ entry: order[i], create: true, ref: END, context: lastContext });
+    const done = () => { if (!disposed) end?.update(order.length - drawLimit()); };
+    if (!queue.length) { done(); return pass ? pass.promise : Promise.resolve(); }
+    return startWork(queue, null).then(done);
   }
 
-  function grow() {
-    if (disposed || !windowed) return Promise.resolve();
-    return widen(nextCount(drawLimit(), order.length, windowed.page));
-  }
+  const grow = () => (disposed || !windowed ? Promise.resolve() : widen(nextCount(drawLimit(), order.length, windowed.page)));
+  const nodeOf = key => { const e = entries.get(String(key)); return e?.attached ? e.node : null; };
 
   function reveal(key) {
-    const entry = disposed ? null : entries.get(String(key));
-    if (!entry) return Promise.resolve(null);
-    if (entry.attached) return Promise.resolve(entry.node);
-    const shown = entry.index < drawLimit() ? (pass ? pass.promise : Promise.resolve()) : widen(entry.index + 1);
-    return shown.then(() => nodeOf(entry.key));
-  }
-
-  function nodeOf(key) {
-    const entry = entries.get(String(key));
-    return entry && entry.attached ? entry.node : null;
+    const e = disposed ? null : entries.get(String(key));
+    if (!e) return Promise.resolve(null);
+    if (e.attached) return Promise.resolve(e.node);
+    return (e.index < drawLimit() ? (pass ? pass.promise : Promise.resolve()) : widen(e.index + 1)).then(() => nodeOf(e.key));
   }
 
   function dispose() {
     if (disposed) return;
     disposed = true;
     if (pass) closePass(pass, true);
+    cancelRemovals?.(); cancelRemovals = null; removals = null;
     end?.disconnect();
-    for (const animation of [...glides.values()]) animation.cancel();
+    for (const anim of [...glides.values()]) anim.cancel();
     glides.clear();
-    for (const record of [...leaving.values()]) finishLeaving(record);
-    for (const entry of order) {
-      const node = entry.node;
-      entry.node = null;
-      if (!node) continue;
-      if (entry.attached) node.remove();
-      entry.attached = false;
-      release(node, entry.key);
+    for (const rec of [...leaving.values()]) finishLeaving(rec);
+    for (const e of order) {
+      const n = e.node; e.node = null;
+      if (!n) continue;
+      if (e.attached) n.remove();
+      e.attached = false;
+      release(n, e.key);
     }
-    for (const [key, cached] of detached) release(cached.node, key);
-    detached.clear();
-    entries.clear();
-    order = [];
+    for (const [k, c] of detached) release(c.node, k);
+    detached.clear(); entries.clear(); order = [];
   }
 
-  return {
-    set,
-    append,
-    nodeOf,
-    reveal,
-    dispose,
-    get size() {
-      return order.length;
-    },
-  };
+  return { set, append, nodeOf, reveal, dispose, get size() { return order.length; } };
 }
 
 module.exports = {
-  KEYED_LIST_FIRST_PAINT_ROWS,
-  KEYED_LIST_SLICE_MS,
-  KEYED_LIST_KEEP_ROWS,
-  KEYED_LIST_EXIT_MS,
-  KEYED_LIST_EXIT_EASING,
-  KEYED_LIST_EXIT_KEYFRAMES,
-  KEYED_LIST_LEAVING_CLASS,
-  KEYED_LIST_SLIDE_PX,
-  KEYED_LIST_GLIDE_EASING,
-  KEYED_LIST_MOTION,
-  KEYED_LIST_TALL_EASING,
-  KEYED_LIST_GLIDE_LONGEST_MS,
-  glideTiming,
-  keyedList,
-  fadeOutRow,
-  placeRow,
-  focusedWithin,
-  refocus,
+  KEYED_LIST_FIRST_PAINT_ROWS, KEYED_LIST_SLICE_MS, KEYED_LIST_KEEP_ROWS, KEYED_LIST_EXIT_MS,
+  KEYED_LIST_EXIT_EASING, KEYED_LIST_EXIT_KEYFRAMES, KEYED_LIST_GLIDE_EASING, KEYED_LIST_MOTION,
+  KEYED_LIST_TALL_EASING, KEYED_LIST_GLIDE_LONGEST_MS, glideTiming, keyedList, fadeOutRow,
+  placeRow, focusedWithin, refocus,
 };

@@ -1,5 +1,4 @@
 "use strict";
-
 module.exports = {
   "Show more": "展开",
   "Show less": "收起",
@@ -17,5 +16,5 @@ module.exports = {
   "Move down": "下移",
   "Moved to position {index} of {count}": "已移到第 {index} 位，共 {count} 个",
   "Drag to resize the sections": "拖动调整分区高度",
-  "Drag to resize": "拖动调整宽度"
+  "Drag to resize": "拖动调整宽度",
 };

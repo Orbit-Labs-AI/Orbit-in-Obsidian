@@ -1,5 +1,4 @@
 "use strict";
-
 module.exports = {
   "Still working. The board updates when it finishes.": "仍在处理，完成后看板会自动更新。",
   "The shared tasks did not load.": "共享任务没有加载出来。",
