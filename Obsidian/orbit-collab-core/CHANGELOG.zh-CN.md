@@ -14,7 +14,7 @@
 
 | 开发版 | 日期 | 发布 | 带来了什么 |
 | --- | --- | --- | --- |
-| dev.19 | 2026-12-04 | [预发布](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases/tag/orbit-collab-v0.1.0-dev.19) | 可有多位发送者和收件人（包括 Agent）的通知、可组合多个块且保持稳定的结构选择、就地渲染和展开的评论引文、不会落到无关文字上的评论、自动检查和修复的生命周期、改进的留言板、右侧栏默认显示 Notify 和 Comments，以及新仓库。 |
+| dev.19 | 2026-12-04 | [预发布](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases/tag/orbit-collab-v0.1.0-dev.19) | 可有多位发送者和收件人（包括 Agent）的通知、可组合多个块且保持稳定的结构选择、就地渲染和展开的评论引文、沿笔记历史跟踪所评论内容的评论、自动检查和修复的生命周期、改进的留言板、右侧栏默认显示 Notify 和 Comments，以及新仓库。 |
 | dev.18 | 2026-12-04 | [预发布](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases/tag/orbit-collab-v0.1.0-dev.18) | 支持 Agent 的评论和评论侧栏、连同所属内容归档和恢复文档、留言板、一步安装程序和引导游览；每台设备都要先装上它，才能读取评论。 |
 | dev.17 | 2026-12-03 | [预发布](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.1.0-dev.17) | 页面属性模型：七个属性、成员选择器和 `Owner`。 |
 | dev.16 | 2026-12-03 | [预发布](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.1.0-dev.16) | 被拒绝的网页卡片记录为信息；已发布的 `main` 合并回分支。 |
