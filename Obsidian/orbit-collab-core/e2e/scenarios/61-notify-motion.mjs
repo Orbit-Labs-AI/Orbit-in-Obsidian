@@ -58,7 +58,8 @@ export default {
       }
       return [...new Set(seen)];
     });
-    if (notices.length) ctx.note(`dismissed the notices over the inbox header: ${JSON.stringify(notices)}`);    ctx.defer(() => bob.cdp.send('Emulation.setEmulatedMedia', { features: [] }).catch(() => null));
+    if (notices.length) ctx.note(`dismissed the notices over the inbox header: ${JSON.stringify(notices)}`);
+    ctx.defer(() => bob.cdp.send('Emulation.setEmulatedMedia', { features: [] }).catch(() => null));
     await bob.eval(() => { window.app.plugins.plugins['orbit-notify'].setTab('activity'); return true; });
     await bob.eval(async () => Boolean(await window.app.plugins.plugins['orbit-notify'].api.open()));
     const now = Date.now();
