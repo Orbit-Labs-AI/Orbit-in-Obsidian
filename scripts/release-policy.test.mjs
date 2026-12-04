@@ -6,6 +6,9 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { checkVersion, parseVersion, releaseNotes, validateRelease, TOOLS } from './release-policy.mjs';
 
+const pluginsModule = new URL('../Obsidian/orbit-collab-core/plugins.mjs', import.meta.url);
+const pluginList = fs.existsSync(pluginsModule) ? (await import(pluginsModule)).PLUGIN_FOLDER_NAMES : null;
+
 for (const [before, after] of [['0.0.1', '0.0.2'], ['0.2.0', '0.2.1'], ['0.6.9', '0.6.10'], ['1.0.0', '1.0.1']]) {
   test(`allows the next patch ${before} -> ${after}`, () => assert.equal(checkVersion('tool', before, after), 'patch'));
 }
@@ -34,25 +37,16 @@ function fixture(t) {
   const commit = () => { git('add', '.'); git('commit', '-qm', 'fixture'); return git('rev-parse', 'HEAD'); };
   const tool = (name, version) => {
     const config = TOOLS[name];
-    for (const manifest of config.manifests) write(`${config.directory}/${manifest}`, JSON.stringify({ version, ...(manifest === 'package-lock.json' ? { packages: { '': { version } } } : {}) }));
+    for (const manifest of config.manifests) write(`${config.directory}/${manifest}`, JSON.stringify({ version }));
     for (const lang of ['', '.zh-CN']) write(`${config.directory}/CHANGELOG${lang}.md`, `## ${version} — 2026-10-09\n\n- Fixture release.\n`);
   };
   git('init', '-q', '-b', 'main'); git('config', 'user.name', 'Test'); git('config', 'user.email', 'test@example.invalid');
-  write('README.md', 'Fixture'); tool('translator', '0.6.1');
+  write('README.md', 'Fixture');
   const base = commit();
-  return { cwd, git, write, commit, tool, base, check: (options = {}) => validateRelease({ base, head: 'HEAD', branch: 'rich-markdown', ...options }, cwd) };
+  return { cwd, git, write, commit, tool, base, check: (options = {}) => validateRelease({ base, head: 'HEAD', branch: 'orbit-personal', ...options }, cwd) };
 }
 
-test('extracted wechat-gateway tool is no longer registered in Orbit Tools', () => {
-  assert.equal(TOOLS['wechat-gateway'], undefined);
-});
-test('Tweet Card is released with Orbit Collab from its 0.0.4 baseline, not on its own branch', () => {
-  assert.equal(TOOLS['tweet-card'], undefined);
-  assert.equal(TOOLS['orbit-collab'].plugins['Obsidian/tweet-card'], '0.0.4');
-});
-test('Orbit Collab has a suite version over plugin versions; Split Explorer continues from its 0.0.4 baseline', t => {
-  assert.equal(TOOLS['split-explorer'], undefined);
-  assert.equal(TOOLS['orbit-collab'].plugins['Obsidian/split-explorer'], '0.0.4');
+function collabFixture(t) {
   const f = fixture(t);
   const id = directory => directory === 'Obsidian/split-explorer' ? 'orbit-split-explorer' : path.basename(directory);
   const versions = { ...Object.fromEntries(Object.entries(TOOLS['orbit-collab'].plugins)), 'Obsidian/orbit-identity': '0.0.2' };
@@ -65,173 +59,143 @@ test('Orbit Collab has a suite version over plugin versions; Split Explorer cont
   const suite = version => {
     f.tool('orbit-collab', version);
     const plugins = Object.fromEntries(Object.entries(versions).map(([directory, value]) => [id(directory), value]));
-    f.write('Obsidian/orbit-collab-core/suite.json', JSON.stringify({ name: 'Orbit Collab', version, date: '2026-10-09', plugins }));
+    f.write('Obsidian/orbit-collab-core/suite.json', JSON.stringify({ name: TOOLS['orbit-collab'].suite.name, version, date: '2026-10-09', plugins }));
   };
   for (const [directory, version] of Object.entries(versions)) plugin(directory, version, '2026.10.01');
   suite('0.0.2');
-  const released = f.commit();
-  plugin('Obsidian/orbit-identity', '0.0.3', '2026.10.09');
-  plugin('Obsidian/split-explorer', '0.0.5', '2026.10.09');
+  return { ...f, plugin, suite, versions, released: f.commit() };
+}
+
+test('the repository releases exactly the two editions', () => {
+  assert.deepEqual(Object.keys(TOOLS).sort(), ['orbit-collab', 'orbit-personal']);
+});
+test('the Team edition releases exactly the plugin folders of orbit-collab-core/plugins.mjs', { skip: pluginList ? false : 'this branch carries a Team release older than plugins.mjs' }, () => {
+  assert.deepEqual(Object.keys(TOOLS['orbit-collab'].plugins).sort(), pluginList.map(folder => `Obsidian/${folder}`).sort());
+});
+test('plugins that were released on their own continue from their last separate release', () => {
+  assert.equal(TOOLS['orbit-collab'].plugins['Obsidian/split-explorer'], '0.0.4');
+  assert.equal(TOOLS['orbit-collab'].plugins['Obsidian/diagrams'], '0.0.1');
+  assert.equal(TOOLS['orbit-collab'].plugins['Obsidian/tweet-card'], '0.0.4');
+  assert.equal(TOOLS['orbit-collab'].plugins['Obsidian/orbit-projects'], '0.0.0');
+});
+test('the Team edition has a suite version over plugin versions', t => {
+  const f = collabFixture(t);
+  f.plugin('Obsidian/orbit-identity', '0.0.3', '2026.10.09');
+  f.plugin('Obsidian/split-explorer', '0.0.5', '2026.10.09');
   for (const directory of ['Obsidian/orbit-identity', 'Obsidian/split-explorer']) {
-    for (const lang of ['', '.zh-CN']) f.write(`${directory}/CHANGELOG${lang}.md`, `## ${versions[directory]} — 2026-10-09\n\n- Fixture release.\n`);
+    for (const lang of ['', '.zh-CN']) f.write(`${directory}/CHANGELOG${lang}.md`, `## ${f.versions[directory]} — 2026-10-09\n\nReleased with the suite's 0.0.3.\n`);
   }
-  suite('0.0.3');
+  f.suite('0.0.3');
+  f.write('Obsidian/install.sh', '#!/bin/sh\n');
+  for (const name of ['install.sh', 'install.ps1', 'Install-Orbit.command', 'Install-Orbit.cmd', 'editions.mjs', 'package-release.mjs']) f.write(`Obsidian/installer/${name}`, 'x\n');
   f.commit();
-  const result = f.check({ base: released, branch: 'orbit-collab', tag: 'orbit-collab-v0.0.3' });
+  const result = f.check({ base: f.released, branch: 'orbit-collab', tag: 'orbit-collab-v0.0.3' });
   assert.equal(result.tool, 'orbit-collab');
   assert.deepEqual(result.plugins.find(item => item.directory === 'Obsidian/split-explorer'), { directory: 'Obsidian/split-explorer', id: 'orbit-split-explorer', before: '0.0.4', version: '0.0.5' });
   assert.equal(result.suite.build, '0.0.3+2026.10.09');
-  assert.equal(result.suite.plugins['orbit-board'], '0.0.1');
-  assert.throws(() => f.check({ base: released, branch: 'split-explorer' }), /orbit-collab releases/);
-  // A plugin whose shipped files are unchanged keeps its version; a changed one must rise.
-  plugin('Obsidian/orbit-board', '0.0.2', '2026.10.01'); suite('0.0.3'); f.commit();
-  assert.throws(() => f.check({ base: released, branch: 'orbit-collab' }), /ships the same files/);
-  plugin('Obsidian/orbit-board', '0.0.1', '2026.10.09'); suite('0.0.3'); f.commit();
-  assert.throws(() => f.check({ base: released, branch: 'orbit-collab' }), /ships changed files/);
-  plugin('Obsidian/orbit-board', '0.0.1', '2026.10.01'); suite('0.0.3');
+  assert.equal(result.suite.name, TOOLS['orbit-collab'].suite.name);
+  assert.throws(() => f.check({ base: f.released, branch: 'orbit-personal' }), /orbit-collab releases/);
+  f.plugin('Obsidian/orbit-board', '0.0.2', '2026.10.01'); f.suite('0.0.3'); f.commit();
+  assert.throws(() => f.check({ base: f.released, branch: 'orbit-collab' }), /ships the same files/);
+  f.plugin('Obsidian/orbit-board', '0.0.1', '2026.10.09'); f.suite('0.0.3'); f.commit();
+  assert.throws(() => f.check({ base: f.released, branch: 'orbit-collab' }), /ships changed files/);
+  f.plugin('Obsidian/orbit-board', '0.0.1', '2026.10.01'); f.suite('0.0.3');
   f.write('Obsidian/orbit-identity/src/plugin.js', 'const BUILD = "2026.10.08";\n'); f.commit();
-  assert.throws(() => f.check({ base: released, branch: 'orbit-collab' }), /BUILD must be/);
+  assert.throws(() => f.check({ base: f.released, branch: 'orbit-collab' }), /BUILD must be/);
   f.write('Obsidian/orbit-identity/src/plugin.js', 'const BUILD = "2026.10.09";\n');
   f.write('Obsidian/split-explorer/manifest.json', JSON.stringify({ id: 'orbit-split-explorer', version: '0.0.6' })); f.commit();
-  assert.throws(() => f.check({ base: released, branch: 'orbit-collab' }), /manifest.json must match/);
+  assert.throws(() => f.check({ base: f.released, branch: 'orbit-collab' }), /manifest.json must match/);
 });
-test('initial Pi Metrics release uses its own branch and zero baseline', t => {
-  const f = fixture(t); f.tool('pi-metrics', '0.0.1'); f.commit();
-  const result = f.check({ branch: 'pi-metrics', tag: 'pi-metrics-v0.0.1' });
+test('a suite manifest with another name is refused', t => {
+  const f = collabFixture(t);
+  f.plugin('Obsidian/orbit-identity', '0.0.3', '2026.10.09');
+  for (const lang of ['', '.zh-CN']) f.write(`Obsidian/orbit-identity/CHANGELOG${lang}.md`, '## 0.0.3 — 2026-10-09\n\nReleased with the suite.\n');
+  f.suite('0.0.3');
+  const suiteFile = 'Obsidian/orbit-collab-core/suite.json';
+  const data = JSON.parse(fs.readFileSync(path.join(f.cwd, suiteFile), 'utf8'));
+  f.write(suiteFile, JSON.stringify({ ...data, name: 'Another suite' })); f.commit();
+  assert.throws(() => f.check({ base: f.released, branch: 'orbit-collab' }), /must name the suite/);
+});
+test('the Team edition owns the vault installers, Obsidian/install.sh and Obsidian/installer/, which the Personal edition may not release', t => {
+  assert.deepEqual(TOOLS['orbit-collab'].paths, ['Obsidian/install.sh']);
+  assert.deepEqual(TOOLS['orbit-collab'].folders, ['Obsidian/installer']);
+  for (const file of ['Obsidian/install.sh', 'Obsidian/installer/install.ps1', 'Obsidian/installer/editions.mjs']) {
+    const f = fixture(t); f.tool('orbit-personal', '0.0.1'); f.write(file, 'x\n'); f.commit();
+    assert.throws(() => f.check(), /exactly one tool/, file);
+  }
+});
+test('the first Personal release uses its own branch and the zero baseline', t => {
+  const f = fixture(t); f.tool('orbit-personal', '0.0.1'); f.commit();
+  const result = f.check({ tag: 'orbit-personal-v0.0.1' });
   assert.equal(result.before, '0.0.0');
   assert.equal(result.version, '0.0.1');
-  assert.throws(() => f.check({ branch: 'translator' }), /pi-metrics releases/);
+  assert.equal(result.directory, 'Obsidian/orbit-personal');
+  assert.throws(() => f.check({ branch: 'orbit-collab' }), /orbit-personal releases/);
+  assert.throws(() => f.check({ tag: 'orbit-personal-v0.0.2' }), /Expected tag/);
 });
-test('Rich Markdown imports only the available 0.0.4 snapshot on its own branch', t => {
-  const f = fixture(t); f.tool('rich-markdown', '0.0.4'); f.commit();
-  const result = f.check({ branch: 'rich-markdown', tag: 'rich-markdown-v0.0.4' });
-  assert.equal(result.before, '0.0.3');
-  assert.equal(result.version, '0.0.4');
-  assert.equal(result.directory, 'Pi/rich-markdown');
-  assert.throws(() => f.check({ branch: 'pi-metrics' }), /rich-markdown releases/);
-  assert.throws(() => f.check({ branch: 'rich-markdown', tag: 'rich-markdown-v0.0.3' }), /Expected tag/);
-});
-for (const version of ['0.0.1', '0.0.2', '0.0.3', '0.0.5']) {
-  test(`Rich Markdown cannot invent an initial ${version} source release`, t => {
-    const f = fixture(t); f.tool('rich-markdown', version); f.commit();
-    assert.throws(() => f.check({ branch: 'rich-markdown' }), /not the next patch/);
+for (const version of ['0.0.2', '0.0.3', '0.1.0']) {
+  test(`the Personal edition cannot start at ${version}`, t => {
+    const f = fixture(t); f.tool('orbit-personal', version); f.commit();
+    assert.throws(() => f.check(), /not the next patch/);
   });
 }
-test('Rich Markdown checks both lockfile versions, dated bilingual notes and subsequent patches', t => {
-  const f = fixture(t); f.tool('rich-markdown', '0.0.4');
-  const lock = 'Pi/rich-markdown/package-lock.json';
-  f.write(lock, JSON.stringify({ version: '0.0.4', packages: { '': { version: '0.0.3' } } })); f.commit();
-  assert.throws(() => f.check({ branch: 'rich-markdown' }), /packages/);
-  f.write(lock, JSON.stringify({ version: '0.0.3' })); f.commit();
-  assert.throws(() => f.check({ branch: 'rich-markdown' }), /must match/);
-  f.tool('rich-markdown', '0.0.4');
-  f.write('Pi/rich-markdown/CHANGELOG.zh-CN.md', '## Unreleased\n\n- Import.\n'); f.commit();
-  assert.throws(() => f.check({ branch: 'rich-markdown' }), /Missing dated/);
-  f.tool('rich-markdown', '0.0.4'); const released = f.commit();
-  f.tool('rich-markdown', '0.0.5'); f.commit();
-  assert.equal(f.check({ branch: 'rich-markdown', base: released }).version, '0.0.5');
-});
-test('Pi Metrics remains unreleasable until bilingual Unreleased notes are dated', t => {
-  const f = fixture(t); f.tool('pi-metrics', '0.0.1');
-  f.write('Pi/pi-metrics/CHANGELOG.md', '## Unreleased\n\n- New extension.\n'); f.commit();
-  assert.throws(() => f.check({ branch: 'pi-metrics' }), /Missing dated/);
-});
-test('rejects unrelated tools and governance-only main PRs', t => {
-  const f = fixture(t); f.write('AGENTS.md', 'Policy'); f.commit();
-  assert.throws(() => f.check(), /exactly one tool/);
-  f.tool('rich-markdown', '0.0.4'); f.tool('translator', '0.6.2'); f.commit();
-  assert.throws(() => f.check(), /exactly one tool/);
-});
-test('rejects unsynchronized lock root and other manifests', t => {
-  const f = fixture(t); f.tool('rich-markdown', '0.0.4');
-  const lock = 'Pi/rich-markdown/package-lock.json';
-  f.write(lock, JSON.stringify({ version: '0.0.4', packages: { '': { version: '0.0.3' } } })); f.commit();
-  assert.throws(() => f.check(), /packages/);
-  f.write(lock, JSON.stringify({ version: '0.0.3' })); f.commit();
+test('every Personal manifest carries the version', t => {
+  const f = fixture(t); f.tool('orbit-personal', '0.0.1');
+  f.write('Obsidian/orbit-personal/plugins/orbit-pdf/manifest.json', JSON.stringify({ version: '0.0.0' })); f.commit();
   assert.throws(() => f.check(), /must match/);
 });
-test('the repository lint settings may accompany a tool release', t => {
-  const f = fixture(t); f.tool('pi-metrics', '0.0.1');
-  for (const file of ['.pi-lens.json', '.oxlintrc.json', '.markdownlint.jsonc', '.markdownlint-cli2.jsonc', '.yamllint.yaml']) f.write(file, '{}\n');
-  f.commit();
-  assert.equal(f.check({ branch: 'pi-metrics' }).version, '0.0.1');
-  f.write('.eslintrc.json', '{}\n'); f.commit();
-  assert.throws(() => f.check({ branch: 'pi-metrics' }), /Unregistered/);
-});
-test('requires both changelogs and rejects unregistered tool paths', t => {
-  const f = fixture(t); f.tool('rich-markdown', '0.0.4');
-  fs.unlinkSync(path.join(f.cwd, 'Pi/rich-markdown/CHANGELOG.zh-CN.md')); f.commit();
+test('a release needs dated notes in both changelogs', t => {
+  const f = fixture(t); f.tool('orbit-personal', '0.0.1');
+  f.write('Obsidian/orbit-personal/CHANGELOG.zh-CN.md', '## Unreleased\n\n- Change.\n'); f.commit();
+  assert.throws(() => f.check(), /Missing dated/);
+  f.tool('orbit-personal', '0.0.1');
+  fs.unlinkSync(path.join(f.cwd, 'Obsidian/orbit-personal/CHANGELOG.zh-CN.md')); f.commit();
   assert.throws(() => f.check(), /CHANGELOG.zh-CN/);
-  f.tool('rich-markdown', '0.0.4'); f.write('Other/tool.mjs', 'export {};'); f.commit();
-  assert.throws(() => f.check(), /Unregistered/);
-});
-test('diff uses merge-base so other tools released on main do not contaminate a tool branch', t => {
-  const f = fixture(t); f.git('switch', '-qc', 'rich-markdown'); f.tool('rich-markdown', '0.0.4'); f.commit();
-  f.git('switch', '-q', 'main'); f.tool('translator', '0.6.2'); const updatedMain = f.commit();
-  f.git('switch', '-q', 'rich-markdown');
-  assert.equal(f.check({ base: updatedMain }).tool, 'rich-markdown');
-});
-test('compares against current main version to reject stale releases', t => {
-  const f = fixture(t); f.git('switch', '-qc', 'rich-markdown'); f.tool('rich-markdown', '0.0.4'); f.commit();
-  f.git('switch', '-q', 'main'); f.tool('rich-markdown', '0.0.4'); f.write('README.md', 'Released independently'); const updatedMain = f.commit();
-  f.git('switch', '-q', 'rich-markdown');
-  assert.throws(() => f.check({ base: updatedMain }), /not the next patch/);
 });
 test('repeat patch releases retain changelog and version checks', t => {
-  const f = fixture(t); f.tool('rich-markdown', '0.0.4'); const released = f.commit();
-  f.tool('rich-markdown', '0.0.5'); f.commit();
+  const f = fixture(t); f.tool('orbit-personal', '0.0.1'); const released = f.commit();
+  f.tool('orbit-personal', '0.0.2'); f.commit();
   assert.equal(f.check({ base: released }).level, 'patch');
 });
-
-test('Obsidian/orbit-core/ is shared across orbit-personal and orbit-collab but cannot release alone', t => {
-  const f = fixture(t);
-  f.write('Obsidian/orbit-core/runtime/capabilities.js', 'export const MODE = 1;\n');
-  f.commit();
-  assert.throws(() => f.check({ branch: 'orbit-personal' }), /exactly one tool/);
-
-  f.tool('orbit-personal', '0.0.1');
-  f.commit();
-  const personal = f.check({ branch: 'orbit-personal', tag: 'orbit-personal-v0.0.1' });
-  assert.equal(personal.tool, 'orbit-personal');
-  assert.equal(personal.version, '0.0.1');
-
-  const fCollab = fixture(t);
-  const id = directory => directory === 'Obsidian/split-explorer' ? 'orbit-split-explorer' : path.basename(directory);
-  const versions = { ...Object.fromEntries(Object.entries(TOOLS['orbit-collab'].plugins)), 'Obsidian/orbit-identity': '0.0.2' };
-  const plugin = (directory, version, build) => {
-    versions[directory] = version;
-    for (const manifest of ['package.json', 'manifest.json']) fCollab.write(`${directory}/${manifest}`, JSON.stringify({ id: id(directory), version }));
-    fCollab.write(`${directory}/main.js`, `// ${directory} build ${build}\n`);
-    if (directory === 'Obsidian/orbit-identity') fCollab.write(`${directory}/src/plugin.js`, `const BUILD = "${build}";\n`);
-  };
-  const suite = version => {
-    fCollab.tool('orbit-collab', version);
-    const plugins = Object.fromEntries(Object.entries(versions).map(([directory, value]) => [id(directory), value]));
-    fCollab.write('Obsidian/orbit-collab-core/suite.json', JSON.stringify({ name: 'Orbit Collab', version, date: '2026-10-09', plugins }));
-  };
-  for (const [directory, version] of Object.entries(versions)) plugin(directory, version, '2026.10.01');
-  suite('0.0.2');
-  const released = fCollab.commit();
-  fCollab.write('Obsidian/orbit-core/runtime/capabilities.js', 'export const MODE = 2;\n');
-  plugin('Obsidian/orbit-identity', '0.0.3', '2026.10.09');
-  for (const lang of ['', '.zh-CN']) fCollab.write(`Obsidian/orbit-identity/CHANGELOG${lang}.md`, `## 0.0.3 — 2026-10-09\n\n- Shared core update.\n`);
-  suite('0.0.3');
-  fCollab.commit();
-  const collab = fCollab.check({ base: released, branch: 'orbit-collab', tag: 'orbit-collab-v0.0.3' });
-  assert.equal(collab.tool, 'orbit-collab');
-  assert.equal(collab.version, '0.0.3');
-
-  fCollab.tool('orbit-personal', '0.0.1');
-  fCollab.commit();
-  assert.throws(() => fCollab.check({ base: released, branch: 'orbit-collab' }), /exactly one tool/);
+test('rejects unregistered paths and governance-only releases', t => {
+  const f = fixture(t); f.write('AGENTS.md', 'Policy'); f.commit();
+  assert.throws(() => f.check(), /exactly one tool/);
+  f.tool('orbit-personal', '0.0.1'); f.write('Other/tool.mjs', 'export {};'); f.commit();
+  assert.throws(() => f.check(), /Unregistered/);
 });
-
-test('pi-antigravity starts from baseline 0.0.0 with first release 0.0.1', t => {
-  const f = fixture(t);
-  f.tool('pi-antigravity', '0.0.1');
+test('the repository lint settings and the shared notification source may accompany a release', t => {
+  const f = fixture(t); f.tool('orbit-personal', '0.0.1');
+  for (const file of ['.oxlintrc.json', '.markdownlint.jsonc', '.markdownlint-cli2.jsonc', '.yamllint.yaml', '.jscpd.json']) f.write(file, '{}\n');
+  f.write('Pi/pi-notify/shared/notification.js', 'module.exports = 1;\n');
   f.commit();
-  const res = f.check({ branch: 'pi-antigravity', tag: 'pi-antigravity-v0.0.1' });
-  assert.equal(res.tool, 'pi-antigravity');
-  assert.equal(res.version, '0.0.1');
-  assert.equal(res.level, 'patch');
+  assert.equal(f.check().version, '0.0.1');
+  f.write('.eslintrc.json', '{}\n'); f.commit();
+  assert.throws(() => f.check(), /Unregistered/);
+});
+test('diff uses merge-base so a release of the other edition on main does not contaminate a line', t => {
+  const f = fixture(t); f.git('switch', '-qc', 'orbit-personal'); f.tool('orbit-personal', '0.0.1'); f.commit();
+  f.git('switch', '-q', 'main'); f.write('Obsidian/orbit-collab-core/notes.md', 'Released elsewhere'); const updatedMain = f.commit();
+  f.git('switch', '-q', 'orbit-personal');
+  assert.equal(f.check({ base: updatedMain }).tool, 'orbit-personal');
+});
+test('compares against the current main version to reject stale releases', t => {
+  const f = fixture(t); f.git('switch', '-qc', 'orbit-personal'); f.tool('orbit-personal', '0.0.1'); f.commit();
+  f.git('switch', '-q', 'main'); f.tool('orbit-personal', '0.0.1'); f.write('README.md', 'Released independently'); const updatedMain = f.commit();
+  f.git('switch', '-q', 'orbit-personal');
+  assert.throws(() => f.check({ base: updatedMain }), /not the next patch/);
+});
+test('Obsidian/orbit-core/ is shared by both lines but cannot be released alone', t => {
+  const f = fixture(t);
+  f.write('Obsidian/orbit-core/runtime/capabilities.js', 'export const MODE = 1;\n'); f.commit();
+  assert.throws(() => f.check(), /exactly one tool/);
+  f.tool('orbit-personal', '0.0.1'); f.commit();
+  assert.equal(f.check({ tag: 'orbit-personal-v0.0.1' }).tool, 'orbit-personal');
+  const c = collabFixture(t);
+  c.write('Obsidian/orbit-core/runtime/capabilities.js', 'export const MODE = 2;\n');
+  c.plugin('Obsidian/orbit-identity', '0.0.3', '2026.10.09');
+  for (const lang of ['', '.zh-CN']) c.write(`Obsidian/orbit-identity/CHANGELOG${lang}.md`, '## 0.0.3 — 2026-10-09\n\nShared core update.\n');
+  c.suite('0.0.3'); c.commit();
+  assert.equal(c.check({ base: c.released, branch: 'orbit-collab', tag: 'orbit-collab-v0.0.3' }).version, '0.0.3');
+  c.tool('orbit-personal', '0.0.1'); c.commit();
+  assert.throws(() => c.check({ base: c.released, branch: 'orbit-collab' }), /exactly one tool/);
 });
