@@ -192,7 +192,10 @@ function installPeleWrapper(plugin, pele) {
     if (typeof result?.svg === 'string' && result.svg) plugin.svgLru.put(key, { ...result }, result.svg.length);
     return result;
   };
-  globalThis.pele = plugin.peleWrapped = Object.assign(Object.create(pele), { mount, render });
+  globalThis.pele = plugin.peleWrapped = Object.create(pele, {
+    mount: { value: mount, enumerable: true, writable: true, configurable: true },
+    render: { value: render, enumerable: true, writable: true, configurable: true },
+  });
   return true;
 }
 
