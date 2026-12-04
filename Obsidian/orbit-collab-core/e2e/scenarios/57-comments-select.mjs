@@ -19,7 +19,7 @@ function state() {
   const sink = document.querySelector('.orbit-comments-structure-sink'), rect = el => { if (!el || el.hidden) return null; const r = el.getBoundingClientRect(); return r.height > 0 ? { left: r.left, top: r.top, width: r.width, height: r.height, bottom: r.bottom, right: r.right } : null; };
   const visible = el => Boolean(el) && !el.hidden && el.getClientRects().length > 0;
   const button = [...document.querySelectorAll('.orbit-comment-selection')].find(el => !el.classList.contains('is-extra') && !el.classList.contains('is-close') && visible(el));
-  const close = [...document.querySelectorAll('.orbit-comment-selection.is-close')].find(visible);
+  const close = [...document.querySelectorAll('.orbit-comment-selection.is-extra.is-close')].find(visible);
   const layer = document.querySelector('.orbit-comments-structure-layer');
   return { active: Boolean(box), box: rect(box), candidate: rect(candidate), status: sink?.querySelector('[role="status"]')?.textContent || '', focused: document.activeElement === sink,
     button: button ? { text: button.textContent.trim(), rect: rect(button) } : null, close: close ? close.getAttribute('aria-label') : '', inScroller: Boolean(layer?.parentElement?.matches('.cm-scroller, .markdown-preview-view')) };
@@ -193,8 +193,8 @@ export default {
     if (composer?.foldable) {
       await clickElement(maint, '.orbit-comments-quote-fold.is-foldable');
       await sleep(250);
-      const unfolded = await maint.eval(() => { const quote = document.querySelector('.orbit-comments-quote-fold.is-expanded'); return quote ? { full: quote.scrollHeight <= quote.clientHeight + 2, expanded: quote.getAttribute('aria-expanded') } : null; });
-      ctx.check('a click on the long quote unfolds it in place to its full height', Boolean(unfolded) && unfolded.full && unfolded.expanded === 'true', unfolded);
+      const unfolded = await maint.eval(() => { const quote = document.querySelector('.orbit-comments-quote-fold.is-expanded'); return quote ? { full: quote.scrollHeight <= quote.clientHeight + 2, title: quote.title } : null; });
+      ctx.check('a click on the long quote unfolds it in place to its full height', Boolean(unfolded) && unfolded.full, unfolded);
       await ctx.shot(maint, 'select-composer-unfolded-light');
     } else ctx.note('the combined quote fitted without folding');
     await maint.eval(() => { const editor = document.querySelector('.orbit-comments-note.is-draft .cm-content, .orbit-comments-popover .cm-content'); editor?.focus?.(); return Boolean(editor); });

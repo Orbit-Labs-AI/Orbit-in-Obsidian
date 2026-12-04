@@ -11,14 +11,10 @@ class SelectionToolbar {
     this.label = doc.createElement("span"); this.label.className = "orbit-ui-btn-label"; this.label.textContent = t("Comment on selection"); this.control.appendChild(this.label);
     this.control.setAttribute("aria-label", t("Comment on selection (Mod+Shift+M)")); doc.body.appendChild(this.control);
     this.extra = doc.createElement("button"); this.extra.type = "button"; this.extra.className = "orbit-ui-btn orbit-comment-selection is-extra"; this.extra.hidden = true;
-    const extraGlyph = doc.createElement("span"); extraGlyph.className = "orbit-comment-selection-icon"; this.extra.appendChild(extraGlyph); icon(extraGlyph, "text-cursor-input");
+    const extraGlyph = this.extraGlyph = doc.createElement("span"); extraGlyph.className = "orbit-comment-selection-icon"; this.extra.appendChild(extraGlyph); icon(extraGlyph, "text-cursor-input"); this.extraIcon = "text-cursor-input";
     this.extraLabel = doc.createElement("span"); this.extraLabel.className = "orbit-ui-btn-label"; this.extra.appendChild(this.extraLabel); doc.body.appendChild(this.extra);
     for (const type of ["pointerdown", "mousedown"]) this.extra.addEventListener(type, event => event.preventDefault());
-    this.closer = doc.createElement("button"); this.closer.type = "button"; this.closer.className = "orbit-ui-btn orbit-comment-selection is-close"; this.closer.hidden = true;
-    const closeGlyph = doc.createElement("span"); closeGlyph.className = "orbit-comment-selection-icon"; this.closer.appendChild(closeGlyph); icon(closeGlyph, "x"); doc.body.appendChild(this.closer);
-    for (const type of ["pointerdown", "mousedown"]) this.closer.addEventListener(type, event => event.preventDefault());
-    this.closer.addEventListener("click", () => { const close = this.snapshot?.close; if (close && !this.disposed) close.activate(); });
-    this.extra.addEventListener("click", () => { const action = this.extraAction; if (!action || !this.snapshot || this.disposed) return; action.activate(); this.activate(); });
+    this.extra.addEventListener("click", () => { const action = this.extraAction; if (!action || !this.snapshot || this.disposed) return; action.activate(); if (!action.alone) this.activate(); });
     this.control.addEventListener("pointerdown", event => event.preventDefault());
     this.control.addEventListener("mousedown", event => event.preventDefault());
     this.control.addEventListener("click", () => this.activate());
@@ -34,11 +30,11 @@ class SelectionToolbar {
       this.placeFrame = nextFrame(win, () => { this.placeFrame = null; this.place(); });
     };
     const reposition = () => this.schedulePlace();
-    const menu = event => { if (this.snapshot?.close && !this.control.contains(event?.target) && !this.closer.contains(event?.target)) return; cancelPlace(); this.snapshot = null; this.control.hidden = true; this.extra.hidden = true; this.closer.hidden = true; };
+    const menu = () => { if (this.snapshot?.extra?.alone) return; cancelPlace(); this.snapshot = null; this.control.hidden = true; this.extra.hidden = true; };
     doc.addEventListener?.("scroll", reposition, true); win?.addEventListener("resize", reposition); doc.addEventListener?.("contextmenu", menu, true);
     this.release = () => {
       cancelPlace();
-      this.control.remove(); this.extra.remove(); this.closer.remove(); doc.removeEventListener?.("scroll", reposition, true); win?.removeEventListener("resize", reposition); doc.removeEventListener?.("contextmenu", menu, true); this.snapshot = null;
+      this.control.remove(); this.extra.remove(); doc.removeEventListener?.("scroll", reposition, true); win?.removeEventListener("resize", reposition); doc.removeEventListener?.("contextmenu", menu, true); this.snapshot = null;
     };
     lifetime.register(() => this.dispose());
   }
@@ -49,18 +45,19 @@ class SelectionToolbar {
     this.label.textContent = t(snapshot.refused ? "Use source mode for exact selection" : this.owner?.selectionLabel?.(snapshot) || "Comment on selection");
     this.control.classList.toggle("is-refused", Boolean(snapshot.refused)); this.control.classList.toggle("mod-primary", !snapshot.refused);
     if (snapshot.title) this.control.title = snapshot.title; else this.control.removeAttribute("title");
-    this.closer.hidden = !snapshot.close;
-    if (snapshot.close) { this.closer.setAttribute("aria-label", t(snapshot.close.label)); this.closer.title = t(snapshot.close.label); }
     let extra = null;
-    try { extra = snapshot.refused ? null : this.owner?.selectionExtra?.(snapshot) || null; } catch { extra = null; }
-    this.extraAction = extra; this.extraLabel.textContent = extra ? t(extra.label) : "";
+    try { extra = snapshot.refused ? null : snapshot.extra || this.owner?.selectionExtra?.(snapshot) || null; } catch { extra = null; }
+    this.extraAction = extra; this.extraLabel.textContent = extra && !extra.alone ? t(extra.label) : "";
+    const glyph = extra?.icon || "text-cursor-input";
+    if (glyph !== this.extraIcon) { this.extraGlyph.replaceChildren(); icon(this.extraGlyph, glyph); this.extraIcon = glyph; }
+    this.extra.classList.toggle("is-close", Boolean(extra?.alone));
     this.extra.hidden = !extra;
-    if (extra) this.extra.setAttribute("aria-label", t(extra.label));
+    if (extra) { this.extra.setAttribute("aria-label", t(extra.label)); this.extra.title = t(extra.label); } else this.extra.removeAttribute("title");
     this.schedulePlace();
   }
   place() {
     if (!this.snapshot || this.disposed) return;
-    const controlVisible = !this.control.hidden, extraVisible = !this.extra.hidden, closeWanted = Boolean(this.snapshot.close);
+    const controlVisible = !this.control.hidden, extraVisible = !this.extra.hidden;
     const rect = rectOf(this.snapshot.anchor), win = this.doc.defaultView, vp = win?.visualViewport;
     const left = vp?.offsetLeft || 0, top = vp?.offsetTop || 0, width = vp?.width || win?.innerWidth || 1024, height = vp?.height || win?.innerHeight || 768;
     const offscreen = !rect || rect.bottom < top || rect.top > top + height;
@@ -77,7 +74,7 @@ class SelectionToolbar {
     }
     w = Math.min(w, Math.max(1, width - 16));
     if (offscreen) {
-      this.control.hidden = true; this.extra.hidden = true; this.closer.hidden = true;
+      this.control.hidden = true; this.extra.hidden = true;
       return;
     }
     const wantExtraHidden = !this.extraAction;
@@ -89,12 +86,6 @@ class SelectionToolbar {
       const fits = x + w + 6 + extraWidth <= left + width - 8;
       Object.assign(this.extra.style, { position: "fixed", zIndex: "var(--layer-popover, 30)", maxWidth: `${width - 16}px`, left: `${fits ? x + w + 6 : x}px`, top: `${fits ? y : y + h + 4}px` });
     }
-    if (closeWanted) {
-      if (this.closer.hidden) this.closer.hidden = false;
-      const after = this.extraAction && x + w + 6 + extraWidth <= left + width - 8 ? x + w + 6 + extraWidth + 4 : x + w + 4;
-      const size = this.closer.offsetWidth || h, fits = after + size <= left + width - 8;
-      Object.assign(this.closer.style, { position: "fixed", zIndex: "var(--layer-popover, 30)", left: `${fits ? after : Math.max(left + 8, x - size - 4)}px`, top: `${y}px` });
-    } else if (!this.closer.hidden) this.closer.hidden = true;
     if (!controlVisible || (this.extraAction && !extraVisible)) this.schedulePlace();
   }
   activate() {
@@ -105,7 +96,7 @@ class SelectionToolbar {
   hide(source) {
     if (source && this.snapshot?.source !== source) return;
     this.cancelPlace();
-    this.snapshot = null; this.extraAction = null; this.control.hidden = true; this.extra.hidden = true; this.closer.hidden = true;
+    this.snapshot = null; this.extraAction = null; this.control.hidden = true; this.extra.hidden = true;
   }
 }
 module.exports = { SelectionToolbar };

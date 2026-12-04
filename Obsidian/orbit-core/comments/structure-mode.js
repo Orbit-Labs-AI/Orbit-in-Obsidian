@@ -209,7 +209,7 @@ class StructureMode {
     if (!this.alive || this.composing || this.drag || !this.span) { toolbar.hide(this); return; }
     const anchor = () => { if (!this.alive || this.box.hidden || !this.box.isConnected) return null; const rect = this.box.getBoundingClientRect(); return rect.width > 0 && rect.height > 0 ? rect : null; };
     anchor.ownerDocument = this.doc;
-    toolbar.show({ source: this, path: this.path, anchor, title: this.status.textContent, activate: () => this.comment(), close: { label: "Leave structure selection", activate: () => this.exit() } });
+    toolbar.show({ source: this, path: this.path, anchor, title: this.status.textContent, activate: () => this.comment(), extra: { label: "Leave structure selection", icon: "x", alone: true, activate: () => this.exit() } });
   }
   reveal() {
     const span = this.span;

@@ -17,8 +17,7 @@ function foldQuote(box) {
   const mark = on => {
     foldable = on;
     box.classList.toggle("is-foldable", on);
-    if (on) { box.tabIndex = 0; box.setAttribute("role", "button"); box.setAttribute("aria-expanded", String(expanded)); box.title = label(); }
-    else { box.removeAttribute("tabindex"); box.removeAttribute("role"); box.removeAttribute("aria-expanded"); box.removeAttribute("title"); }
+    if (on) box.title = label(); else box.removeAttribute("title");
   };
   const measure = () => {
     frame = null;
@@ -30,7 +29,7 @@ function foldQuote(box) {
   const set = on => {
     expanded = Boolean(on);
     box.classList.toggle("is-expanded", expanded);
-    if (foldable) { box.setAttribute("aria-expanded", String(expanded)); box.title = label(); }
+    if (foldable) box.title = label();
     schedule();
     return expanded;
   };
@@ -41,9 +40,7 @@ function foldQuote(box) {
     event.preventDefault(); event.stopPropagation();
     set(!expanded);
   };
-  const key = event => { if (event.target === box && (event.key === "Enter" || event.key === " ")) toggle(event); };
   box.addEventListener("click", toggle);
-  box.addEventListener("keydown", key);
   box.addEventListener("load", schedule, true);
   const Mutations = win?.MutationObserver, Resize = win?.ResizeObserver;
   const mutations = Mutations ? new Mutations(schedule) : null, resize = Resize ? new Resize(schedule) : null;
@@ -61,7 +58,7 @@ function foldQuote(box) {
       if (typeof frame === "function") frame();
       frame = null;
       mutations?.disconnect(); resize?.disconnect();
-      box.removeEventListener("click", toggle); box.removeEventListener("keydown", key); box.removeEventListener("load", schedule, true);
+      box.removeEventListener("click", toggle); box.removeEventListener("load", schedule, true);
       delete box.orbitQuoteFold;
     },
   });
