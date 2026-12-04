@@ -189,9 +189,7 @@ class OrbitBoardView extends ItemView {
       get sortBy() { return view.opt("sort", "tasks"); },
       set sortBy(v) { view.setOpt("sort", v, "tasks"); },
     };
-    this.selectedViewId = "";
-    this.mode = "tasks";
-    this.uid = `orbit-board-${++viewSerial}`;
+    Object.assign(this, { selectedViewId: "", mode: "tasks", uid: `orbit-board-${++viewSerial}` });
     for (const k of ["folded", "discussions", "memberByTab", "pages", "taskLists", "boardLanesByField", "panelLists", "optimistic"]) this[k] = new Map();
   }
 
@@ -242,50 +240,58 @@ class OrbitBoardView extends ItemView {
     if (!this.board || !id) return false;
     const { element } = ui(), kit = kitMod();
     this.closeDetail();
-    const split = this.splitEl = this.board.ownerDocument.createElement("div");
-    split.className = "orbit-board-split has-detail";
-    this.board.before(split);
-    split.appendChild(this.board);
-    this.detailEl = element(split, "aside", "orbit-board-detail");
-    const head = element(this.detailEl, "div", "orbit-board-detail-head");
-    element(head, "span", "orbit-board-detail-kind", kind === "decision" ? "Decision" : "Task");
-    element(head, "span", "orbit-ui-spacer");
-    kit.iconButton(head, {
-      icon: "external-link", label: t("Pop out"), size: "small",
-      onClick: () => {
-        this.closeDetail();
-        const isDec = kind === "decision";
-        void this.plugin.run(isDec ? "Open decision" : "Open task", () => (isDec ? this.plugin.openDecision(id, { modal: true }) : this.plugin.openTask(id, { modal: true })), null, this);
-      },
-    });
-    kit.iconButton(head, { icon: "x", label: t("Close"), size: "small", onClick: () => this.closeDetail() });
-    const body = element(this.detailEl, "div", "orbit-board-detail-body");
-    const { createDetailHost } = require("./modals");
-    const hostOpts = { close: () => this.closeDetail(), openTask: nextId => this.openDetail("task", nextId), openDecision: nextId => this.openDetail("decision", nextId) };
-    let cleanup = null;
-    if (kind === "task") {
-      const host = createDetailHost(this.plugin, body, { ...hostOpts, title: "Task details" });
-      const pane = new (taskModals().TaskDetailPane)(this.plugin, id, host, { embedded: true, commentId: options?.commentId });
-      host.showError = err => { pane.error = err; pane.update(); };
-      pane.mount();
-      cleanup = () => { pane.dispose(); host.dispose(); };
-    } else if (kind === "decision") {
-      const app = this.app || this.plugin.app;
-      const decApi = pluginApi(app, "orbit-decisions");
-      if (decApi?.version === 1 && typeof decApi.mountDecisionDetail === "function") {
-        const mounted = decApi.mountDecisionDetail(body, id, {
-          embedded: true, ballot: Boolean(options?.ballot), discussion: Boolean(options?.discussion),
-          commentId: options?.commentId || "", close: () => this.closeDetail(),
-        });
-        cleanup = typeof mounted === "function" ? mounted : () => mounted?.destroy?.();
-      } else {
-        const host = createDetailHost(this.plugin, body, { ...hostOpts, title: "Linked decision" });
-        const stopSummary = panelsModule().mountDecisionSummary(host, this.plugin, app, id, { embedded: true });
-        cleanup = () => { stopSummary(); host.dispose(); };
+    const entry = { kind, id, cleanup: null };
+    const closeSelf = () => { if (this.activeDetail === entry) this.closeDetail(); };
+    this.activeDetail = entry;
+    try {
+      const split = this.splitEl = this.board.ownerDocument.createElement("div");
+      split.className = "orbit-board-split has-detail";
+      this.board.before(split);
+      split.appendChild(this.board);
+      this.detailEl = element(split, "aside", "orbit-board-detail");
+      const head = element(this.detailEl, "div", "orbit-board-detail-head");
+      element(head, "span", "orbit-board-detail-kind", kind === "decision" ? "Decision" : "Task");
+      element(head, "span", "orbit-ui-spacer");
+      kit.iconButton(head, {
+        icon: "external-link", label: t("Pop out"), size: "small",
+        onClick: () => {
+          closeSelf();
+          const isDec = kind === "decision";
+          void this.plugin.run(isDec ? "Open decision" : "Open task", () => (isDec ? this.plugin.openDecision(id, { modal: true }) : this.plugin.openTask(id, { modal: true })), null, this);
+        },
+      });
+      kit.iconButton(head, { icon: "x", label: t("Close"), size: "small", onClick: closeSelf });
+      const body = element(this.detailEl, "div", "orbit-board-detail-body");
+      const { createDetailHost } = require("./modals");
+      const hostOpts = { close: closeSelf, openTask: nextId => this.openDetail("task", nextId), openDecision: nextId => this.openDetail("decision", nextId) };
+      if (kind === "task") {
+        const host = createDetailHost(this.plugin, body, { ...hostOpts, title: "Task details" });
+        entry.cleanup = () => host.dispose();
+        const pane = new (taskModals().TaskDetailPane)(this.plugin, id, host, { embedded: true, commentId: options?.commentId });
+        host.showError = err => { pane.error = err; pane.update(); };
+        entry.cleanup = () => { pane.dispose(); host.dispose(); };
+        pane.mount();
+      } else if (kind === "decision") {
+        const app = this.app || this.plugin.app;
+        const decApi = pluginApi(app, "orbit-decisions");
+        if (decApi?.version === 1 && typeof decApi.mountDecisionDetail === "function") {
+          const mounted = decApi.mountDecisionDetail(body, id, {
+            embedded: true, ballot: Boolean(options?.ballot), discussion: Boolean(options?.discussion),
+            commentId: options?.commentId || "", close: closeSelf,
+          });
+          entry.cleanup = typeof mounted === "function" ? mounted : () => mounted?.destroy?.();
+        } else {
+          const host = createDetailHost(this.plugin, body, { ...hostOpts, title: "Linked decision" });
+          entry.cleanup = () => host.dispose();
+          const stopSummary = panelsModule().mountDecisionSummary(host, this.plugin, app, id, { embedded: true });
+          entry.cleanup = () => { stopSummary(); host.dispose(); };
+        }
       }
+      return true;
+    } catch (err) {
+      this.closeDetail();
+      throw err;
     }
-    this.activeDetail = { kind, id, cleanup };
-    return true;
   }
 
   closeDetail() {
@@ -846,7 +852,7 @@ class OrbitBoardView extends ItemView {
       }
       return true;
     }
-    if (Boolean(this.plugin.dragged) && (!this.plugin.dragView || this.plugin.dragView === this)) {
+    if (this.holdsDrag()) {
       this.watchDragGuard();
       return false;
     }
@@ -947,25 +953,24 @@ class OrbitBoardPlugin extends Plugin {
     this.logger = createLogger(this.app, { plugin: this.manifest?.id || "orbit-board", build: this.manifest?.version });
     configureI18n(languageResolver(this.app, { preferredBy: "orbit-identity" }));
     permissions.configurePermissions({ isAdmin: login => { try { return this.app.plugins?.plugins?.["orbit-identity"]?.api?.isAdmin?.(login) === true; } catch { return false; } } });
-    this.active = true;
-    this.drafts = new Map();
-    this.subscribers = new Set();
-    this.modals = new Set();
-    this.readyWaiters = new Set();
-    this.reported = new Set();
-    this.routeDisposers = [];
+    Object.assign(this, {
+      active: true, drafts: new Map(), subscribers: new Set(), modals: new Set(), readyWaiters: new Set(), reported: new Set(), routeDisposers: [],
+      serials: { workspace: 0, journal: 0, identity: 0, comments: 0, moves: 0, lifecycle: 0, reviews: 0, layout: 0, boardLayout: 0, access: 0, notices: 0 },
+      data: null,
+    });
     this.releaseDrag();
-    this.serials = { workspace: 0, journal: 0, identity: 0, comments: 0, moves: 0, lifecycle: 0, reviews: 0, layout: 0, boardLayout: 0, access: 0, notices: 0 };
-    this.data = null;
     this.registerView(VIEW_TYPE, leaf => new OrbitBoardView(leaf, this));
     this.registerChangeEvents();
     this.registerProtocol();
     const router = sharedRouter(this.app);
     if (router) {
       for (const [route, fn] of [
-        ["board.openTask", (p = {}) => this.openTask(p.id, { inBoard: true, commentId: p.focusCommentId || p.commentId || "" })],
-        ["board.openDecision", (p = {}) => this.openDecision(p.id, { inBoard: true, ballot: Boolean(p.ballot), commentId: p.focusCommentId || p.commentId || "" })],
-        ["board.openSection", (p = {}) => this.openSection(p.section || "tasks", p)],
+        ["board.openTask", (p = {}, o = {}) => this.openTask(p.id, { inBoard: true, commentId: p.focusCommentId || p.commentId || o.commentId || "" })],
+        ["board.openDecision", (p = {}, o = {}) => this.openDecision(p.id, {
+          inBoard: true, ballot: Boolean(p.ballot ?? o.ballot), discussion: Boolean(p.discussion ?? o.discussion),
+          commentId: p.focusCommentId || p.commentId || o.commentId || "",
+        })],
+        ["board.openSection", (p = {}, o = {}) => this.openSection(p.section || o.section || "tasks", { ...o, ...p })],
       ]) this.routeDisposers.push(router.register(route, fn, this));
     }
     this.ribbon = this.addRibbonIcon("kanban-square", "Orbit Board", () => { void this.run("Open board", () => this.openBoard()); });
@@ -988,34 +993,33 @@ class OrbitBoardPlugin extends Plugin {
   boardViews() { return (this.app.workspace.getLeavesOfType?.(VIEW_TYPE) || []).map(l => l.view).filter(Boolean); }
 
   registerChangeEvents() {
-    const ws = this.app.workspace;
-    const cache = this.app.metadataCache;
-    const vault = this.app.vault;
+    const ws = this.app.workspace, cache = this.app.metadataCache, vault = this.app.vault;
+    const on = (ev, fn) => this.registerEvent(ws.on(ev, fn));
     for (const [ev, key] of [
       ["orbit-access:changed", "access"], ["orbit-identity:changed", "identity"], ["orbit-comments:changed", "comments"],
       ["orbit-moves:changed", "moves"], ["orbit-identity:lifecycle", "lifecycle"], ["orbit-references:changed", "lifecycle"],
       ["orbit-reviews:changed", "reviews"], ["orbit-board-layout:changed", "boardLayout"],
-    ]) this.registerEvent(ws.on(ev, () => this.changed(key)));
-    this.registerEvent(ws.on("orbit-collab:changed", d => {
+    ]) on(ev, () => this.changed(key));
+    on("orbit-collab:changed", d => {
       const api = this.provider();
       if (api) this.model.journalEvent(providerId(api), d, this.rawJournalRevision(api));
       this.changed("journal");
-    }));
-    this.registerEvent(ws.on("orbit-workspace:changed", d => {
+    });
+    on("orbit-workspace:changed", d => {
       const api = this.provider();
       if (api) this.model.workspaceEvent(providerId(api), d);
       this.changed("workspace");
-    }));
-    this.registerEvent(ws.on("orbit-notify:changed", () => {
+    });
+    on("orbit-notify:changed", () => {
       this.serials.notices++;
       for (const v of this.boardViews()) {
         v.syncExternalNoticeRead?.();
         v.mentionTimesChanged?.();
         if (v.mode === "notices") v.refreshSafely?.();
       }
-    }));
-    this.registerEvent(ws.on("orbit-notify:counts", () => { for (const v of this.boardViews()) v.notifyCountsChanged?.(); }));
-    this.registerEvent(ws.on("orbit-language:changed", () => this.languageChanged()));
+    });
+    on("orbit-notify:counts", () => { for (const v of this.boardViews()) v.notifyCountsChanged?.(); });
+    on("orbit-language:changed", () => this.languageChanged());
     this.reviewSignatures = new Map();
     if (typeof cache?.on === "function") this.registerEvent(cache.on("changed", (f, _d, m) => this.reviewPageChanged(f?.path, m?.frontmatter)));
     if (typeof vault?.on === "function") {
@@ -1025,14 +1029,14 @@ class OrbitBoardPlugin extends Plugin {
         this.reviewPageChanged(f?.path, cache?.getFileCache?.(f)?.frontmatter);
       }));
     }
-    this.registerEvent(ws.on("orbit-comments:ready", () => this.commentsChanged(false)));
-    this.registerEvent(ws.on("orbit-comments:unload", () => this.commentsChanged(true)));
+    on("orbit-comments:ready", () => this.commentsChanged(false));
+    on("orbit-comments:unload", () => this.commentsChanged(true));
     this.lastNote = ws.getActiveFile?.()?.path || "";
-    this.registerEvent(ws.on("file-open", file => {
+    on("file-open", file => {
       if (!file || file.extension?.toLowerCase?.() !== "md" || file.path === this.lastNote) return;
       this.lastNote = file.path;
       for (const v of this.boardViews()) if (v.mode === "posts" && v.filtersOf?.("posts").here?.length) v.refreshSafely?.();
-    }));
+    });
   }
 
   registerProtocol() {
@@ -1072,23 +1076,24 @@ class OrbitBoardPlugin extends Plugin {
       if (ws ? !api?.workspace : !api) throw new Error("Enable Orbit Identity v1 in Settings → Community plugins, then retry.");
       return api;
     };
+    const run = (label, fn) => (...a) => this.run(label, () => fn.apply(this, a));
     return {
       version: 1,
-      openTask: (id, opts) => this.run("Open task", () => this.openTask(id, opts)),
-      openDecision: (id, opts) => this.run("Open decision", () => this.openDecision(id, opts)),
-      openSection: (section, opts) => this.run("Open board", () => this.openSection(section, opts)),
-      openThread: opts => this.run("Open discussion", () => this.openThread(opts)),
-      openForMember: (member, panel) => this.openForMember(member, panel),
-      openDiscussion: (id, opts) => this.openDiscussion(id, opts),
+      openTask: run("Open task", this.openTask),
+      openDecision: run("Open decision", this.openDecision),
+      openSection: run("Open board", this.openSection),
+      openThread: run("Open discussion", this.openThread),
+      openForMember: (m, p) => this.openForMember(m, p),
+      openDiscussion: (id, o) => this.openDiscussion(id, o),
       openPosts: async ({ member, text = "" } = {}) => {
         const view = await this.openBoard();
         if (view) { view.setSearch(text); view.selectTab("posts", member ?? (text ? "" : undefined)); }
       },
-      openReviews: path => this.openReviews(path),
-      openNotices: id => this.run("Open message board", () => this.openNotices(id)),
-      migrateTasksToDb: opts => this.migrateTasksToDb(opts),
-      personalLink: member => this.personalLink(member),
-      query: filters => this.provider()?.workspace?.query(filters) || [],
+      openReviews: p => this.openReviews(p),
+      openNotices: run("Open message board", this.openNotices),
+      migrateTasksToDb: o => this.migrateTasksToDb(o),
+      personalLink: m => this.personalLink(m),
+      query: f => this.provider()?.workspace?.query(f) || [],
       createTask: values => {
         const api = needApi(true), { taskCreateTargetPath, MEMBER_ROOT, assertNoteAccess } = ui();
         const target = taskCreateTargetPath(this.app, api, this.snapshot(), values) || `${MEMBER_ROOT}/`;

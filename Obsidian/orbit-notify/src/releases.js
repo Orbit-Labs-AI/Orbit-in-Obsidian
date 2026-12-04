@@ -1,10 +1,10 @@
 "use strict";
 const { Modal, ButtonComponent } = require("obsidian");
 const { rowId } = require("../../orbit-collab-core/notifications");
-const { archivedPath, protectedPath, safePath, digest } = require("../../orbit-collab-core/markdown");
+const { archivedPath, protectedPath, safePath, digest } = require("../../orbit-core/collab/markdown");
 const { validLogin } = require("../../orbit-core/runtime/login");
 const { place } = require("../../orbit-collab-core/store-layout");
-const { openPlace } = require("../../orbit-collab-core/reveal");
+const { openPlace } = require("../../orbit-core/collab/reveal");
 const { t } = require("../../orbit-core/runtime/i18n");
 const { HASH, ERR, isObj, mdFile, safely, readJsonCached, readLocal, writeLocal } = require("./common");
 

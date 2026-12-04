@@ -15,7 +15,7 @@ class Stats {
     this.statsRuntime = null;
     if (!engine) return;
     engine.dispose();
-    require("../../orbit-collab-core/stats").releaseTermIndexes();
+    require("../../orbit-core/stats/stats").releaseTermIndexes();
   }
   async statsRequest(input) {
     const { validLogin } = require("../../orbit-core/runtime/login"), refuse = msg => requestErrors().requestRefusal(msg, "INVALID_ARGUMENT");

@@ -14,6 +14,8 @@ const { decisionBlock, editRefusal } = require("./blocks");
 
 const { has, hasConflicts, voteState, teamOf, sameHeads, checkTask, checkQuorum } = V;
 const { provider, manages, followPage, followedLinks, coded, need } = P;
+const ok = (c, m, p) => need(c, "invalid", m, p);
+const needF2 = api => need(teamOf(api).decisionFormat >= 2, "format", V.EDITING_OFF);
 
 const EVERYONE_MENTION = "@所有人";
 const RESERVED = new Set(["all", "everyone"]);
@@ -26,22 +28,22 @@ const latestAt = r => (r?.history || []).reduce((m, e) => (e.at > m ? e.at : m),
 
 function checkKeys(obj, allowed, msg) {
   const unknown = Object.keys(obj).filter(k => !allowed.includes(k));
-  need(!unknown.length, "invalid", msg, { keys: unknown.join(", "), allowed: allowed.join(", ") });
+  ok(!unknown.length, msg, { keys: unknown.join(", "), allowed: allowed.join(", ") });
 }
 
 function parseRawOptions(raw, { collapse = false } = {}) {
-  need(Array.isArray(raw), "invalid", "values.options must list the options, as labels or {id, label}.");
+  ok(Array.isArray(raw), "values.options must list the options, as labels or {id, label}.");
   const clean = s => (collapse ? s.replace(/\s+/g, " ").trim() : s.trim());
   const rows = raw.map(x => (
     typeof x === "string" ? { label: clean(x) }
       : isObj(x) && typeof x.label === "string" && Object.keys(x).every(k => k === "id" || k === "label")
         ? { id: x.id, label: clean(x.label) } : null
   ));
-  need(!rows.some(r => r === null), "invalid", "Each option is a label or {id, label}.");
+  ok(!rows.some(r => r === null), "Each option is a label or {id, label}.");
   for (const r of rows) {
-    need(
+    ok(
       r.id === undefined || (typeof r.id === "string" && V.OPTION_ID.test(r.id) && r.id !== "other"),
-      "invalid", "Option IDs use a-z, 0-9 and \"-\" (at most 32, never \"other\"): {id}.", { id: String(r.id) },
+      "Option IDs use a-z, 0-9 and \"-\" (at most 32, never \"other\"): {id}.", { id: String(r.id) },
     );
   }
   return rows;
@@ -49,17 +51,17 @@ function parseRawOptions(raw, { collapse = false } = {}) {
 
 function checkExtra(input, target) {
   if (has(input, "context")) {
-    need(typeof input.context === "string" && input.context.length <= 10000, "invalid", "context must be Markdown text of at most 10000 characters.");
+    ok(typeof input.context === "string" && input.context.length <= 10000, "context must be Markdown text of at most 10000 characters.");
     target.rationale = input.context.trim();
   }
   if (has(input, "priority")) {
-    need(V.PRIORITIES.includes(input.priority), "invalid", "priority must be one of {priorities}.", { priorities: V.PRIORITIES.join(", ") });
+    ok(V.PRIORITIES.includes(input.priority), "priority must be one of {priorities}.", { priorities: V.PRIORITIES.join(", ") });
     target.priority = input.priority;
   }
 }
 
 function createValues(input, { draft = false } = {}) {
-  need(isObj(input), "invalid", "values must be an object with title and options.");
+  ok(isObj(input), "values must be an object with title and options.");
   checkKeys(input, draft ? PROPOSE_KEYS : CREATE_KEYS, "Unknown values: {keys}. Use {allowed}.");
   const rows = parseRawOptions(draft && input.options === undefined ? DEFAULT_OPTS : input.options);
   const valid = V.validateDecisionInput({
@@ -68,29 +70,29 @@ function createValues(input, { draft = false } = {}) {
     quorum: input.quorum ?? 1, closesAt: V.parseClosesAt(input.closesAt), cleanLogins: true, strictQuorum: true,
   });
   const options = V.assignOptionIds(null, rows);
-  need(new Set(options.map(o => o.id)).size === options.length, "invalid", "Option IDs must differ.");
+  ok(new Set(options.map(o => o.id)).size === options.length, "Option IDs must differ.");
   const extra = { priority: "none", rationale: "" };
   checkExtra({ priority: input.priority ?? "none", context: input.context ?? "" }, extra);
   const taskId = input.taskId ?? "";
-  need(typeof taskId === "string", "invalid", "taskId must be a task ID or \"\".");
+  ok(typeof taskId === "string", "taskId must be a task ID or \"\".");
   return V.newDecisionValues({ ...valid, options, ...extra, taskId });
 }
 
 function editPatch(d, input, now = Date.now()) {
-  need(isObj(input) && Object.keys(input).length > 0, "invalid", "patch must be an object with the fields to change: {allowed}.", { allowed: EDIT_KEYS.join(", ") });
+  ok(isObj(input) && Object.keys(input).length > 0, "patch must be an object with the fields to change: {allowed}.", { allowed: EDIT_KEYS.join(", ") });
   checkKeys(input, EDIT_KEYS, "Unknown patch fields: {keys}. Use {allowed}.");
   const v = d.values, given = k => has(input, k);
-  need(!given("title") || typeof input.title === "string", "invalid", "title must be text.");
+  ok(!given("title") || typeof input.title === "string", "title must be text.");
   let rows = null;
   if (given("options")) {
     rows = parseRawOptions(input.options, { collapse: true });
-    need(!rows.some(r => !r.label), "invalid", "Each option needs a label.");
+    ok(!rows.some(r => !r.label), "Each option needs a label.");
     for (const r of rows) if (r.id === undefined) r.id = (v.options || []).find(o => o.label.trim() === r.label)?.id;
     const ids = rows.map(r => r.id).filter(Boolean);
-    need(new Set(ids).size === ids.length, "invalid", "Option IDs must differ.");
+    ok(new Set(ids).size === ids.length, "Option IDs must differ.");
   }
   const iso = given("closesAt") ? V.parseClosesAt(input.closesAt) : v.closesAt;
-  need(!given("closesAt") || !iso || iso === v.closesAt || Date.parse(iso) > now, "invalid", "closesAt must be in the future.");
+  ok(!given("closesAt") || !iso || iso === v.closesAt || Date.parse(iso) > now, "closesAt must be in the future.");
   const fields = ["title", "mode", "allowOther", "eligible", "quorum", "closesAt"];
   const valid = V.validateDecisionInput({
     ...v, ...input, title: given("title") ? input.title.trim() : v.title,
@@ -109,16 +111,16 @@ function editPatch(d, input, now = Date.now()) {
 
 function linkItems(list, name, { remove = false } = {}) {
   if (list === undefined) return [];
-  need(
+  ok(
     Array.isArray(list) && list.every(x => isObj(x) && Object.keys(x).every(k => k === "kind" || k === "target" || k === "relation")),
-    "invalid", "{name} must list links {kind, target, relation}.", { name },
+    "{name} must list links {kind, target, relation}.", { name },
   );
   return list.map(x => {
     const kind = x.kind, target = typeof x.target === "string" ? x.target.trim() : "";
-    need(has(V.RELATIONS, kind) && target, "invalid", "A link needs kind task, page or decision and a target.");
+    ok(has(V.RELATIONS, kind) && target, "A link needs kind task, page or decision and a target.");
     const relation = x.relation ?? (kind === "decision" ? "" : "link");
-    need(
-      remove || V.RELATIONS[kind].includes(relation), "invalid",
+    ok(
+      remove || V.RELATIONS[kind].includes(relation),
       kind === "decision" ? "A decision link needs the relation supersedes, follows or related." : "Task and page links use the relation link.",
     );
     return { kind, target, relation };
@@ -132,12 +134,12 @@ class DecisionRequests {
   }
 
   async handle(req) {
-    need(this.active && req && typeof req === "object", "invalid", "Provide a JSON request to an enabled Decisions plugin.");
+    ok(this.active && req && typeof req === "object", "Provide a JSON request to an enabled Decisions plugin.");
     const operation = req.operation, { DECISIONS_REQUEST_FIELDS } = require("./request-fields");
     const fields = has(DECISIONS_REQUEST_FIELDS, operation) ? DECISIONS_REQUEST_FIELDS[operation] : null;
     need(fields, "UNKNOWN_OPERATION", "Unknown Decisions request operation.");
     const unknown = Object.keys(req).filter(k => !fields.includes(k));
-    need(!unknown.length, "invalid", "Unknown {operation} fields: {fields}. It takes {accepted}.", {
+    ok(!unknown.length, "Unknown {operation} fields: {fields}. It takes {accepted}.", {
       operation, fields: unknown.join(", "), accepted: fields.filter(k => k !== "operation").join(", ") || "no parameters",
     });
     if (operation === "decision.query") {
@@ -169,7 +171,7 @@ class DecisionRequests {
 
   async endRequest(api, req, actor) {
     const id = await this.resolveDecision(api, req.id);
-    need(req.choice === undefined || typeof req.choice === "string", "invalid", "choice must be the ID of one of the tied options.");
+    ok(req.choice === undefined || typeof req.choice === "string", "choice must be the ID of one of the tied options.");
     const rec = api.get("decision", id), state = voteState(api, rec);
     const breaks = !!req.choice && state?.phase === "ended"
       && ((state.waiting === "tiebreak" && (V.tieBreakerOf(api) || rec?.values.owner) === actor) || (state.waiting === "owner" && !!state.result?.other));
@@ -231,10 +233,10 @@ class DecisionRequests {
     if (op === "decision.open") return this.reopenVote(api, d, req);
     if (op === "decision.conclude") return this.enqueue(() => api.mutate("decision", id, { status: "closed", outcome: req.outcome, rationale: req.rationale || "" }, { expectedHeads: d.heads }));
     const settled = v => (v?.phase === "ended" || v?.phase === "closed") && !!v.outcome, state = voteState(api, d);
-    need(req.confirmed === true && settled(state) && d.values.taskId, "invalid", "Explicit confirmation, a result of an ended vote and a linked task are required.");
-    need(
+    ok(req.confirmed === true && settled(state) && d.values.taskId, "Explicit confirmation, a result of an ended vote and a linked task are required.");
+    ok(
       req.patch && !Object.keys(req.patch).some(k => k !== "status" && k !== "assignee" && k !== "assignees") && Array.isArray(req.expectedTaskHeads),
-      "invalid", "Supply only the reviewed task status/people patch and current expectedTaskHeads.",
+      "Supply only the reviewed task status/people patch and current expectedTaskHeads.",
     );
     const beforeWrite = () => {
       need(this.active && P.requireIdentity(this.app, actor) === api, "stale", "Decision or Identity provider changed before application.");
@@ -253,7 +255,7 @@ class DecisionRequests {
 
   async resolveDecision(api, value) {
     const text = typeof value === "string" ? value.trim().toLowerCase() : "";
-    need(/^[0-9a-f-]{8,36}$/.test(text), "invalid", "id must be a decision ID or a unique prefix of at least 8 characters.");
+    ok(/^[0-9a-f-]{8,36}$/.test(text), "id must be a decision ID or a unique prefix of at least 8 characters.");
     const ids = new Set(api.list("decision").map(r => r.id));
     try { for (const x of api.coldTopics?.({ kind: "decision" })?.topics || []) ids.add(x.id); } catch {}
     const matches = text.length === 36 ? (ids.has(text) || V.coldDecision(api, text) ? [text] : []) : [...ids].filter(id => id.startsWith(text));
@@ -323,7 +325,7 @@ class DecisionRequests {
     const d = await this.ownerRecord(api, req.id, req.expectedHeads, actor);
     const patch = editPatch(d, req.patch), def = Object.keys(patch).filter(f => V.DEFINITION.includes(f));
     if (def.length) {
-      need(teamOf(api).decisionFormat >= 2, "format", V.EDITING_OFF);
+      needF2(api);
       need(d.values.status === "draft" || d.values.status === "open", "not-editable", "Only a draft or an open vote can change its question, options or rules. Reopen voting first.");
     }
     if (has(patch, "quorum") || has(patch, "eligible")) checkQuorum(api, patch.quorum ?? d.values.quorum, patch.eligible ?? d.values.eligible);
@@ -351,7 +353,7 @@ class DecisionRequests {
     for (const l of add) {
       if (l.kind === "decision") {
         l.target = await this.resolveDecision(api, l.target);
-        need(l.target !== id, "invalid", "A decision cannot link to itself.");
+        ok(l.target !== id, "A decision cannot link to itself.");
       } else if (l.kind === "task") {
         const task = api.get("task", l.target);
         need(task, "not-found", "No task matches {id}.", { id: l.target });
@@ -363,9 +365,9 @@ class DecisionRequests {
 
   async linkVote(api, req, actor) {
     const d = await this.ownerRecord(api, req.id, req.expectedHeads, actor);
-    need(teamOf(api).decisionFormat >= 2, "format", V.EDITING_OFF);
+    needF2(api);
     const add = linkItems(req.add, "add"), remove = linkItems(req.remove, "remove", { remove: true });
-    need(add.length || remove.length, "invalid", "Pass add, remove or both.");
+    ok(add.length || remove.length, "Pass add, remove or both.");
     await this.validateAddLinks(api, d.id, add);
     for (const l of remove) {
       if (l.kind === "decision" && l.target.length < 36) {
@@ -383,8 +385,8 @@ class DecisionRequests {
 
   async tiebreakVote(api, req, actor) {
     const d = await this.getRecord(api, req.id), team = teamOf(api), E = P.END_ERRORS;
-    need(typeof req.choice === "string" && req.choice, "invalid", "choice must be the ID of one of the tied options.");
-    need(team.decisionFormat >= 2, "format", V.EDITING_OFF);
+    ok(typeof req.choice === "string" && req.choice, "choice must be the ID of one of the tied options.");
+    needF2(api);
     need(typeof api.tiebreak === "function", "format", "Update Orbit Identity to break ties.");
     need(team.tieBreaker && team.tieBreaker === actor, "not-tiebreaker", "Only the team's tie-breaker records a tie-break for another member's vote; the owner ends a tie with decision.end and choice.");
     need(d.values.owner !== actor, "owner", "This is your own vote: end it with decision.end and choice.");
@@ -418,9 +420,9 @@ class DecisionRequests {
 
   async queryDecisions(api, req) {
     const { status, owner, text, eligible, linked, includeOlder = false, results = false, limit = 50 } = req;
-    need(status === undefined || ["draft", "open", "closed"].includes(status), "invalid", "status must be draft, open or closed.");
-    need(Number.isSafeInteger(limit) && limit >= 1 && limit <= 500, "invalid", "limit must be a whole number from 1 to 500.");
-    for (const [k, v] of Object.entries({ owner, text, eligible, linked })) need(v === undefined || typeof v === "string", "invalid", "{name} must be a string.", { name: k });
+    ok(status === undefined || ["draft", "open", "closed"].includes(status), "status must be draft, open or closed.");
+    ok(Number.isSafeInteger(limit) && limit >= 1 && limit <= 500, "limit must be a whole number from 1 to 500.");
+    for (const [k, v] of Object.entries({ owner, text, eligible, linked })) ok(v === undefined || typeof v === "string", "{name} must be a string.", { name: k });
     if (includeOlder === true && V.olderDecisions(api)) await api.thaw({ kind: "decision" });
     const me = api.getActor(), who = v => (v === "@me" ? me : V.cleanLogin(v)), needle = (text || "").trim().toLocaleLowerCase();
     const records = journalListing(api, "decision"), votes = new Map(records.map(r => [r.id, voteState(api, r)]));
@@ -449,7 +451,7 @@ class DecisionRequests {
   }
 
   insertTarget(insert) {
-    need(isObj(insert), "invalid", "insert must be {path} with at most one of line, after or heading.");
+    ok(isObj(insert), "insert must be {path} with at most one of line, after or heading.");
     checkKeys(insert, ["path", "line", "after", "heading"], "Unknown insert fields: {keys}.");
     try { provider(this.app)?.validateNotePath?.(insert.path); } catch (e) { throw coded("path", e.message); }
     return this.pageFile(
@@ -473,16 +475,16 @@ class DecisionRequests {
   mentionLine(mention) {
     if (mention === undefined || mention === null) return "";
     if (mention === "all") return EVERYONE_MENTION;
-    need(Array.isArray(mention) && mention.length > 0, "invalid", "mention must be \"all\" or a list of GitHub logins.");
+    ok(Array.isArray(mention) && mention.length > 0, "mention must be \"all\" or a list of GitHub logins.");
     return V.normalizeLogins(mention, { clean: true, message: "mention must be \"all\" or a list of GitHub logins." }).map(l => `@${l}`).join(" ");
   }
 
   async createVote(api, req) {
     const values = createValues(req.values);
     checkQuorum(api, values.quorum, values.eligible);
-    need(req.start === undefined || typeof req.start === "boolean", "invalid", "start must be true or false.");
+    ok(req.start === undefined || typeof req.start === "boolean", "start must be true or false.");
     const start = req.start !== false;
-    need(!start || !values.closesAt || Date.parse(values.closesAt) > Date.now(), "invalid", "closesAt must be in the future.");
+    ok(!start || !values.closesAt || Date.parse(values.closesAt) > Date.now(), "closesAt must be in the future.");
     try { checkTask(api, values.taskId); } catch (e) { throw coded("invalid", e.message); }
     let file = null, mention = "";
     if (req.insert !== undefined) {
@@ -491,7 +493,7 @@ class DecisionRequests {
       const placed = placeBlock(await this.app.vault.read(file), req.insert, { block: decisionBlock(newId()), mention });
       const refusal = this.mentionGoesOut(mention, placed) ? null : editRefusal(this.app, file.path);
       if (refusal) throw refusal;
-    } else need(req.mention === undefined, "invalid", "mention needs insert: the @ line goes into the page, right above the block.");
+    } else ok(req.mention === undefined, "mention needs insert: the @ line goes into the page, right above the block.");
     const id = newId();
     await this.enqueue(() => api.mutate("decision", id, { ...values, status: start ? "open" : "draft" }));
     if (!file) {

@@ -1,7 +1,7 @@
 "use strict";
 const { documentLifecycle, deletedDocument, deletedThread, boundDecision, rowId, cluster } = require("../../orbit-collab-core/notifications");
-const { notifyRound, mentionText } = require("../../orbit-collab-core/activity");
-const { digest, archivedPath, protectedPath } = require("../../orbit-collab-core/markdown");
+const { notifyRound, mentionText } = require("../../orbit-core/collab/activity");
+const { digest, archivedPath, protectedPath } = require("../../orbit-core/collab/markdown");
 const { DAY, SEEN_MAX, isMention, isNews, isAcceptance, SNAPSHOT_MAX, HASH, CANDIDATES, basename, fileOf, record, snapshotOf, shareable, isObj, safely, mapGet, sameDeps } = require("./common");
 
 const ARCHIVE_KEEP = 30 * DAY;

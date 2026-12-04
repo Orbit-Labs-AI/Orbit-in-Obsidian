@@ -41,6 +41,8 @@ class DecisionHomes {
 
   save() { if (!this.disposed && this.saveTimer === null) this.saveTimer = setTimeout(() => { this.saveTimer = null; this.flush(); }, 1000); }
 
+  warn(ev, data) { this.plugin.logger?.warn?.(ev, data); }
+
   flush() {
     if (typeof this.app.saveLocalStorage !== "function") return;
     try {
@@ -50,7 +52,7 @@ class DecisionHomes {
         checked: [...this.checked].slice(-2000),
         stamps: Object.fromEntries([...this.stamps].slice(-5000)),
       });
-    } catch (e) { this.plugin.logger?.warn?.("decisions.homes-save-failed", { paths: this.byPath.size, error: msg(e) }); }
+    } catch (e) { this.warn("decisions.homes-save-failed", { paths: this.byPath.size, error: msg(e) }); }
   }
 
   set(path, ids, stamp) {
@@ -70,7 +72,7 @@ class DecisionHomes {
 
   async readNote(file, stamp) {
     try { return !this.disposed && this.set(file.path, blockIds(await this.app.vault.cachedRead(file)), stamp); }
-    catch (e) { this.plugin.logger?.warn?.("decisions.homes-read-failed", { error: msg(e) }); return false; }
+    catch (e) { this.warn("decisions.homes-read-failed", { error: msg(e) }); return false; }
   }
 
   async index(file) {
@@ -83,7 +85,7 @@ class DecisionHomes {
     return (this.scanning ||= this.runScan(signal).then(c => {
       if (!this.disposed && !signal?.aborted) this.scanned = true; else this.scanning = null;
       return c;
-    }, e => { this.scanning = null; this.plugin.logger?.warn?.("decisions.homes-scan-failed", { error: msg(e) }); return false; }));
+    }, e => { this.scanning = null; this.warn("decisions.homes-scan-failed", { error: msg(e) }); return false; }));
   }
 
   async runScan(signal) {
@@ -189,9 +191,9 @@ class DecisionHomes {
         if (ids.length && !this.byPath.has(p)) learned = this.set(p, ids) || learned;
       }
       this.save();
-    } catch (e) { this.plugin.logger?.warn?.("decisions.homes-git-failed", { paths: wanted.length, error: msg(e) }); }
+    } catch (e) { this.warn("decisions.homes-git-failed", { paths: wanted.length, error: msg(e) }); }
     finally { try { git?.dispose(); } catch {} }
-    if (failures) this.plugin.logger?.warn?.("decisions.homes-git-reads-failed", { paths: wanted.length, failures });
+    if (failures) this.warn("decisions.homes-git-reads-failed", { paths: wanted.length, failures });
     return learned;
   }
 

@@ -428,5 +428,5 @@ function relatedTasks(snapshot, record, idx) {
 
 module.exports = {
   BoardModal, SaveViewModal, ScopeModal, kitButton, kitField, createDetailHost, sortableList,
-  draftTasks, sideState, relatedLinkState, relationRefuser, addRelation, removeRelation, relatedTasks,
+  draftTasks, relatedLinkState, relationRefuser, addRelation, removeRelation, relatedTasks,
 };

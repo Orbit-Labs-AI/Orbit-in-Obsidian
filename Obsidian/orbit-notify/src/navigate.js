@@ -1,12 +1,12 @@
 "use strict";
-const { openPlace, clickMode } = require("../../orbit-collab-core/reveal");
+const { openPlace, clickMode } = require("../../orbit-core/collab/reveal");
 const { PROVIDED_KIND } = require("./providers");
 const { t } = require("../../orbit-core/runtime/i18n");
 const { isNews, CANDIDATES, ERR, basename, fileOf, mdFile, record, reviewUi, safely, isObj, rowIds } = require("./common");
 
 const SHARED_KEY = Symbol.for("orbit.shared.v1");
 const nav = () => require("../../orbit-collab-core/reminder-targets");
-const changeViews = () => require("../../orbit-collab-core/changes");
+const changeViews = () => require("../../orbit-core/collab/changes");
 const boardRoute = kind => (kind === "decision" ? "board.openDecision" : "board.openTask");
 
 class Navigation {
@@ -168,7 +168,13 @@ class Navigation {
     return tk ? nav().openTaskPlace(this.app, tk, opts) : this.openTask(id);
   }
   async openRecord(kind, id, options = {}) {
-    const routed = await this.routeBoard(boardRoute(kind), { id, ...(options?.commentId ? { focusCommentId: options.commentId } : {}) }, options);
+    const payload = {
+      id,
+      ...(options?.ballot ? { ballot: true } : {}),
+      ...(options?.discussion ? { discussion: true } : {}),
+      ...(options?.commentId ? { focusCommentId: options.commentId } : {}),
+    };
+    const routed = await this.routeBoard(boardRoute(kind), payload, options);
     if (routed !== undefined) return routed;
     const api = this.provider();
     if (kind === "decision") {

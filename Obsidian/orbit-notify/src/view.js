@@ -1,15 +1,15 @@
 "use strict";
 const { ItemView, Menu, Component, MarkdownRenderer, Keymap } = require("obsidian");
-const kit = require("../../orbit-collab-core/ui-kit");
+const kit = require("../../orbit-core/collab/ui-kit");
 const { sanitizeRenderedDom, escapeHtmlOutsideCode } = require("../../orbit-core/markdown/safe-markdown");
 const { displayName, activityText, reminderText, plainText, plainTitle } = require("../../orbit-collab-core/notifications");
 const { MENTION_CATEGORIES, MENTION_REASONS, SECTION_INFO, todoSection, activitySection } = require("../../orbit-collab-core/notify-sections");
-const { mentionSpans } = require("../../orbit-collab-core/markdown");
+const { mentionSpans } = require("../../orbit-core/collab/markdown");
 const { inStore } = require("../../orbit-collab-core/store-layout");
-const { isPersonalTaskPath } = require("../../orbit-collab-core/personal-tasks");
+const { isPersonalTaskPath } = require("../../orbit-core/collab/personal-tasks");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const { frameBatched } = require("../../orbit-collab-core/schedule");
-const { PAGE, nextCount, sentinel } = require("../../orbit-collab-core/windowed-list");
+const { PAGE, nextCount, sentinel } = require("../../orbit-core/ui/windowed-list");
 const {
   VIEW, HOUR, DAY, SHARE_MIN, PANES, SETTINGS_URL, NEEDS, STEPS, FEED_STATUS,
   EPOCH_EVENTS, ERR, workspaceQuiet, node, glyph, memberList, basename, fileOf, platform, record, reviewUi,
@@ -392,37 +392,37 @@ class ReminderView extends ItemView {
   wire(list) {
     const src = el => el.closest?.(".orbit-notify-row")?.dataset.source || "";
     const linkOf = e => e.target.closest?.("a.internal-link"), linkHref = el => el.dataset.href || el.getAttribute("href") || "";
-    const moved = () => { this.scrolled = Date.now(); };
+    const moved = () => { this.scrolled = Date.now(); }, on = (ev, fn, o) => list.addEventListener(ev, fn, o);
     const release = () => { if (this.gripping) { this.gripping = false; moved(); } };
-    for (const n of ["wheel", "scroll", "touchmove"]) list.addEventListener(n, moved, { capture: true, passive: true });
-    list.addEventListener("touchstart", () => { this.gripping = true; moved(); }, { passive: true });
-    for (const n of ["touchend", "touchcancel"]) list.addEventListener(n, release, { passive: true });
-    list.addEventListener("mousedown", e => { if (e.button === 1 && e.target.closest?.(".orbit-notify-row")) e.preventDefault(); });
-    list.addEventListener("pointerdown", () => {
+    for (const n of ["wheel", "scroll", "touchmove"]) on(n, moved, { capture: true, passive: true });
+    on("touchstart", () => { this.gripping = true; moved(); }, { passive: true });
+    for (const n of ["touchend", "touchcancel"]) on(n, release, { passive: true });
+    on("mousedown", e => { if (e.button === 1 && e.target.closest?.(".orbit-notify-row")) e.preventDefault(); });
+    on("pointerdown", () => {
       this.pressSelection = selectionText(list);
       this.pressing = true;
       moved();
       this.trackDocUp(list.ownerDocument, () => { this.defer(() => { this.pressing = false; }, 0); });
     }, { capture: true });
-    list.addEventListener("pointerdown", e => {
+    on("pointerdown", e => {
       const box = e.target;
       if (typeof box?.matches !== "function" || !box.matches(".orbit-ui-pane-body, .orbit-notify-list") || e.offsetX < box.clientWidth) return;
       this.gripping = true;
       moved();
       this.trackDocUp(list.ownerDocument, release);
     });
-    list.addEventListener("click", e => {
+    on("click", e => {
       const link = linkOf(e);
       if (!link) return;
       e.preventDefault();
       e.stopPropagation();
       void this.app.workspace.openLinkText(linkHref(link), src(link), Keymap?.isModEvent?.(e) || false);
     });
-    list.addEventListener("mouseover", e => {
+    on("mouseover", e => {
       const link = linkOf(e);
       if (link) this.app.workspace.trigger("hover-link", { event: e, source: VIEW, hoverParent: this, targetEl: link, linktext: linkHref(link), sourcePath: src(link) });
     });
-    list.addEventListener("keydown", e => {
+    on("keydown", e => {
       const row = e.target.closest?.(".orbit-notify-row");
       if (!row || e.target !== row || !["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
       const rows = visRows(list), idx = rows.indexOf(row);
@@ -731,13 +731,9 @@ class ReminderView extends ItemView {
   clearPane(pane) {
     void pane.keyed?.set([]);
     pane.drawn.clear();
-    pane.rows = [];
-    pane.count = PAGE;
-    pane.lastItems = null;
-    pane.fresh = 0;
     pane.header.fresh.set(0);
     pane.end?.disconnect();
-    pane.end = null;
+    Object.assign(pane, { rows: [], count: PAGE, lastItems: null, fresh: 0, end: null });
   }
   resetPanes() {
     const seen = new Set(this.panes.values());
@@ -1542,10 +1538,7 @@ class ReminderView extends ItemView {
   forget() {
     for (const k of [...this.excerpts.keys()]) this.dropExcerpt(k);
     this.resetPanes();
-    this.excerpts.clear();
-    this.byRow.clear();
-    this.texts.clear();
-    this.expanded.clear();
+    for (const m of [this.excerpts, this.byRow, this.texts, this.expanded]) m.clear();
     this.viewError = this.viewNote = "";
     this.shownApi = this.data = this.todoViewMemo = this.activityUnreadMemo = this.groupsMemo = null;
     this.stalled = 0;

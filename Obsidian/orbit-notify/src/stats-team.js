@@ -1,7 +1,7 @@
 "use strict";
 const { setIcon } = require("obsidian");
-const kit = require("../../orbit-collab-core/ui-kit");
-const w = require("../../orbit-collab-core/ui-widgets");
+const kit = require("../../orbit-core/collab/ui-kit");
+const w = require("../../orbit-core/ui/ui-widgets");
 const { t } = require("../../orbit-core/runtime/i18n");
 const { STATUSES } = require("../../orbit-core/collab/core-constants");
 const { SMALL_EDIT_WORDS, LINK_WEIGHTS, num } = require("./stats-records");
@@ -54,88 +54,89 @@ function teamModel({ provider = () => null } = {}) {
     assign: t("Assignments"), vote: t("Votes"), coedit: t("Edited together"),
   };
   const fig = (id, metric, title, icon, describe, detail, extra) => (
-    { id, kind: "figure", metric, title, icon, describe, ...(detail ? { detail } : {}), ...extra }
+    { id, kind: "figure", metric, title: t(title), icon, describe: t(describe), ...(detail ? { detail } : {}), ...extra }
   );
-  const tile = (id, title, icon, describe, extra) => ({ id, title, icon, describe, ...extra });
-  const docDetail = k => m => plural(num(m[k]), "{count} doc", "{count} docs", { count: fmt(num(m[k])) });
+  const tile = (id, title, icon, describe, extra) => ({ id, title, icon, describe: t(describe), ...extra });
+  const docDetail = k => m => pluralFmt(m[k], "{count} doc", "{count} docs");
+  const pluralFmt = (v, one, many) => plural(num(v), one, many, { count: fmt(num(v)) });
   const cnt = (tpl, k) => m => t(tpl, { count: fmt(num(m[k])) });
   const toggleScope = (ctx, id) => ctx.setScope(ctx.scope === id ? null : id);
 
   const model = {
     version: 1,
     metrics: Object.fromEntries([
-      ["pages", t("Documents"), { unit: pages, icon: "file-text" }],
-      ["created", t("New documents"), { short: t("New") }],
-      ["deleted", t("Deleted documents")],
-      ["words", t("Words"), { unit: words, icon: "pen-line" }],
-      ["removed", t("Words removed"), { short: t("Removed words"), good: "none" }],
-      ["agentPages", t("Agent documents")],
-      ["agentWords", t("Agent words"), { unit: words, icon: "bot" }],
-      ["agentRemoved", t("Agent words removed"), { good: "none" }],
-      ["bulkPages", t("Bulk documents")],
-      ["bulkWords", t("Bulk words"), { unit: words, icon: "package" }],
-      ["bulkRemoved", t("Bulk words removed"), { good: "none" }],
-      ["commits", t("Commits"), { icon: "git-commit-horizontal" }],
-      ["files", t("Attachments"), { icon: "paperclip" }],
-      ["comments", t("Comments"), { icon: "message-square" }],
-      ["resolved", t("Resolved")],
-      ["decisionsStarted", t("Decisions started")],
-      ["votes", t("Votes")],
-      ["decisionsClosed", t("Decisions closed")],
-      ["decisions", t("Decisions"), { icon: "vote" }],
-      ["reviewRequests", t("Review requests")],
-      ["reviews", t("Reviews")],
-      ["tasksCreated", t("Tasks created")],
-      ["tasksDone", t("Tasks completed"), { icon: "list-checks" }],
-      ["assigned", t("Assignments")],
-      ["mentions", t("Mentions")],
-      ["mentioned", t("Mentioned")],
-      ["notices", t("Notifications"), { icon: "bell" }],
-      ["activeDays", t("Active days")],
-    ].map(([id, label, extra]) => [id, { label, ...extra }])),
+      ["pages", "Documents", { unit: pages, icon: "file-text" }],
+      ["created", "New documents", { short: t("New") }],
+      ["deleted", "Deleted documents"],
+      ["words", "Words", { unit: words, icon: "pen-line" }],
+      ["removed", "Words removed", { short: t("Removed words"), good: "none" }],
+      ["agentPages", "Agent documents"],
+      ["agentWords", "Agent words", { unit: words, icon: "bot" }],
+      ["agentRemoved", "Agent words removed", { good: "none" }],
+      ["bulkPages", "Bulk documents"],
+      ["bulkWords", "Bulk words", { unit: words, icon: "package" }],
+      ["bulkRemoved", "Bulk words removed", { good: "none" }],
+      ["commits", "Commits", { icon: "git-commit-horizontal" }],
+      ["files", "Attachments", { icon: "paperclip" }],
+      ["comments", "Comments", { icon: "message-square" }],
+      ["resolved", "Resolved"],
+      ["decisionsStarted", "Decisions started"],
+      ["votes", "Votes"],
+      ["decisionsClosed", "Decisions closed"],
+      ["decisions", "Decisions", { icon: "vote" }],
+      ["reviewRequests", "Review requests"],
+      ["reviews", "Reviews"],
+      ["tasksCreated", "Tasks created"],
+      ["tasksDone", "Tasks completed", { icon: "list-checks" }],
+      ["assigned", "Assignments"],
+      ["mentions", "Mentions"],
+      ["mentioned", "Mentioned"],
+      ["notices", "Notifications", { icon: "bell" }],
+      ["activeDays", "Active days"],
+    ].map(([id, label, extra]) => [id, { label: t(label), ...extra }])),
     sources: [
-      ["own", t("Member-written"), 1, "words", "removed", "pages"],
-      ["agent", t("Agent-written"), 2, "agentWords", "agentRemoved", "agentPages"],
-      ["bulk", t("Bulk-written"), "muted", "bulkWords", "bulkRemoved", "bulkPages"],
-    ].map(([id, label, c, wordsKey, removed, pagesKey]) => ({ id, label, color: dataVar(c), words: wordsKey, removed, pages: pagesKey })),
+      ["own", "Member-written", 1, "words", "removed", "pages"],
+      ["agent", "Agent-written", 2, "agentWords", "agentRemoved", "agentPages"],
+      ["bulk", "Bulk-written", "muted", "bulkWords", "bulkRemoved", "bulkPages"],
+    ].map(([id, label, c, wordsKey, removed, pagesKey]) => ({ id, label: t(label), color: dataVar(c), words: wordsKey, removed, pages: pagesKey })),
     dimensions: Object.fromEntries([
-      ["writing", t("Writing"), 1], ["agent", "Agent", 2], ["discussion", t("Discussion"), 3],
-      ["decisions", t("Decisions"), 4], ["tasks", t("Tasks"), 5], ["rhythm", t("Rhythm"), 7],
-    ].map(([id, label, c]) => [id, { label, color: dataVar(c) }])),
+      ["writing", "Writing", 1], ["agent", "Agent", 2], ["discussion", "Discussion", 3],
+      ["decisions", "Decisions", 4], ["tasks", "Tasks", 5], ["rhythm", "Rhythm", 7],
+    ].map(([id, label, c]) => [id, { label: id === "agent" ? label : t(label), color: dataVar(c) }])),
     statuses: STATUSES.map(id => ({ id, label: t(STATUS_STYLE[id]?.[0] || id), color: STATUS_STYLE[id]?.[1] || dataVar("muted") })),
     widgets: [
-      tile("score", t("Activity score"), "activity", t("Each member's share in writing, discussion, decisions, tasks and rhythm, from 0 to 100")),
-      fig("words", "words", t("Words"), "pen-line", t("Words members wrote themselves"), m => t("Net {count}", { count: fmt(num(m.words) - num(m.removed)) })),
-      fig("pages", "pages", t("Documents"), "file-text", t("Documents with a change of their text"), cnt("{count} created", "created")),
-      fig("agent", "agentWords", t("Agent-written"), "bot", t("Words agents wrote, and in how many documents"), docDetail("agentPages")),
-      fig("bulk", "bulkWords", t("Bulk-written"), "package", t("Imports, scripts and large pastes"), docDetail("bulkPages")),
-      fig("comments", "comments", t("Comments"), "message-square", t("Comment threads started and replies"), cnt("{count} resolved", "resolved")),
-      fig("decisions", "decisions", t("Decisions"), "vote", t("Decisions started, votes cast and decisions closed"), (m, ctx) => [
-        plural(num(m.votes), "{count} vote", "{count} votes", { count: fmt(num(m.votes)) }),
+      tile("score", "Activity score", "activity", "Each member's share in writing, discussion, decisions, tasks and rhythm, from 0 to 100"),
+      fig("words", "words", "Words", "pen-line", "Words members wrote themselves", m => t("Net {count}", { count: fmt(num(m.words) - num(m.removed)) })),
+      fig("pages", "pages", "Documents", "file-text", "Documents with a change of their text", cnt("{count} created", "created")),
+      fig("agent", "agentWords", "Agent-written", "bot", "Words agents wrote, and in how many documents", docDetail("agentPages")),
+      fig("bulk", "bulkWords", "Bulk-written", "package", "Imports, scripts and large pastes", docDetail("bulkPages")),
+      fig("comments", "comments", "Comments", "message-square", "Comment threads started and replies", cnt("{count} resolved", "resolved")),
+      fig("decisions", "decisions", "Decisions", "vote", "Decisions started, votes cast and decisions closed", (m, ctx) => [
+        pluralFmt(m.votes, "{count} vote", "{count} votes"),
         ...(ctx?.wide >= 2 ? [t("{count} started", { count: fmt(num(m.decisionsStarted)) })] : []),
       ].join(" · ")),
-      fig("tasks", "tasksDone", t("Tasks done"), "list-checks", t("Tasks completed and created"), cnt("{count} created", "tasksCreated")),
+      fig("tasks", "tasksDone", "Tasks done", "list-checks", "Tasks completed and created", cnt("{count} created", "tasksCreated")),
       fig(
-        "notices", "notices", t("Notifications"), "bell",
-        t("Mentions, assignments, review requests, vote invitations, replies and verdicts received"),
-        m => plural(num(m.mentioned), "{count} mention", "{count} mentions", { count: fmt(num(m.mentioned)) }),
+        "notices", "notices", "Notifications", "bell",
+        "Mentions, assignments, review requests, vote invitations, replies and verdicts received",
+        m => pluralFmt(m.mentioned, "{count} mention", "{count} mentions"),
         { good: "none" },
       ),
-      fig("commits", "commits", t("Commits"), "git-commit-horizontal", t("Commits that changed documents"), m => plural(num(m.activeDays), "{count} active day", "{count} active days", { count: fmt(num(m.activeDays)) })),
-      fig("files", "files", t("Attachments"), "paperclip", t("Files other than documents that were added")),
-      tile("heatmap", t("Activity heatmap"), "calendar-days", t("Each day of the past year by its activity score"), { metrics: ["score", "words", "pages", "commits"] }),
-      tile("trend", t("Trend"), "chart-spline", t("A metric day by day, one line per member"), { metrics: ["score", "words", "pages", "comments", "decisions", "tasksDone"] }),
-      tile("ranking", t("Member activity"), "trophy", t("Members by their activity score, with its parts and change"), {
+      fig("commits", "commits", "Commits", "git-commit-horizontal", "Commits that changed documents", m => pluralFmt(m.activeDays, "{count} active day", "{count} active days")),
+      fig("files", "files", "Attachments", "paperclip", "Files other than documents that were added"),
+      tile("heatmap", t("Activity heatmap"), "calendar-days", "Each day of the past year by its activity score", { metrics: ["score", "words", "pages", "commits"] }),
+      tile("trend", t("Trend"), "chart-spline", "A metric day by day, one line per member", { metrics: ["score", "words", "pages", "comments", "decisions", "tasksDone"] }),
+      tile("ranking", t("Member activity"), "trophy", "Members by their activity score, with its parts and change", {
         sizes: ["2x2", "2x3", "4x2"], fluid: true, draw: ranking, table: rankingTable, caption: ctx => ctx.range(),
       }),
-      tile("network", t("Collaboration"), "waypoints", t("Who works with whom: mentions, replies, reviews, assignments, votes and shared documents")),
-      tile("folders", t("Active folders"), "folder-open", t("Where the words went, by kind of writing"), { fluid: true }),
-      tile("keywords", t("Keywords"), "hash", t("The most frequent words of the range or of the focused day")),
-      tile("hours", t("Active hours"), "clock", t("Commits by weekday and hour")),
-      tile("sources", t("Writing sources"), "layers", t("Member-written, agent-written and bulk-written words per day")),
-      tile("overview", t("Project overview"), "layout-dashboard", t("Version, documents, tasks by status, reviews and the newest release")),
-      tile("breakdown", t("How the score works"), "sigma", t("The open formula with this period's numbers")),
-      tile("daily", t("Daily details"), "table-2", t("Every day of the range in one table"), {
+      tile("network", t("Collaboration"), "waypoints", "Who works with whom: mentions, replies, reviews, assignments, votes and shared documents"),
+      tile("folders", t("Active folders"), "folder-open", "Where the words went, by kind of writing", { fluid: true }),
+      tile("keywords", t("Keywords"), "hash", "The most frequent words of the range or of the focused day"),
+      tile("hours", t("Active hours"), "clock", "Commits by weekday and hour"),
+      tile("sources", t("Writing sources"), "layers", "Member-written, agent-written and bulk-written words per day"),
+      tile("overview", t("Project overview"), "layout-dashboard", "Version, documents, tasks by status, reviews and the newest release"),
+      tile("breakdown", t("How the score works"), "sigma", "The open formula with this period's numbers"),
+      tile("daily", t("Daily details"), "table-2", "Every day of the range in one table", {
         fluid: true, metrics: ["score", "words", "removed", "pages", "created", "agentWords", "bulkWords", "comments", "decisions", "tasksDone", "notices", "commits"],
       }),
     ],

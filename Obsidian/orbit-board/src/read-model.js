@@ -94,6 +94,6 @@ function applyTaskDelta(tasks, touched, read) {
 }
 
 module.exports = {
-  PROVIDER_FRESH_MS, ACTION_DEADLINE_MS, DATA_WAIT_MS, DELTA_MAX_RECORDS, JOURNAL_KINDS,
+  PROVIDER_FRESH_MS, ACTION_DEADLINE_MS, DATA_WAIT_MS,
   providerId, frozenSameList, journalKindsOf, recordDeltaOf, readNumber, readText, applyTaskDelta, ReadModel,
 };

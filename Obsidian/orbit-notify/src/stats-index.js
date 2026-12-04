@@ -1,5 +1,5 @@
 "use strict";
-const { addDays, dayKey, dayRange, dayStart } = require("../../orbit-collab-core/stats");
+const { addDays, dayKey, dayRange, dayStart } = require("../../orbit-core/stats/stats");
 const { inStore } = require("../../orbit-collab-core/store-layout");
 const { dayKeys, DAY_KEY, mapGet } = require("./stats-records");
 const { abortReason } = require("./stats-lock");

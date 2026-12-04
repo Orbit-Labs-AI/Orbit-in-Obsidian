@@ -56,10 +56,11 @@ const CONFLICT_LABELS = {
   priority: "Priority", permission: "Permission", editors: "Editors",
 };
 
+const safely = (fn, fb) => { try { return fn(); } catch { return fb; } };
 const priorityOf = v => (PRIORITIES.includes(v?.priority) ? v.priority : "none");
 const hasConflicts = r => Object.keys(r?.conflicts || {}).length > 0;
 const revision = r => (r ? JSON.stringify([r.heads, r.values, r.conflicts]) : "missing");
-const safeList = (api, k) => { try { return api?.list(k) || []; } catch { return []; } };
+const safeList = (api, k) => safely(() => api?.list(k) || [], []);
 const sameHeads = (a, b) => Array.isArray(a) && Array.isArray(b) && JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
 const pad = n => String(n).padStart(2, "0");
 const dateOf = iso => { const d = new Date(iso || ""); return Number.isFinite(d.getTime()) ? d : null; };
@@ -73,12 +74,10 @@ const newDecisionValues = o => ({
   ...o,
 });
 
-function teamOf(api) {
-  try {
-    const team = api?.team?.() || null;
-    return { tieBreaker: typeof team?.tieBreaker === "string" ? team.tieBreaker : "", decisionFormat: team?.decisionFormat === 2 ? 2 : 1, known: !!team };
-  } catch { return { tieBreaker: "", decisionFormat: 1, known: false }; }
-}
+const teamOf = api => safely(() => {
+  const team = api?.team?.() || null;
+  return { tieBreaker: typeof team?.tieBreaker === "string" ? team.tieBreaker : "", decisionFormat: team?.decisionFormat === 2 ? 2 : 1, known: !!team };
+}, { tieBreaker: "", decisionFormat: 1, known: false });
 
 const tieBreakerOf = api => teamOf(api).tieBreaker;
 
@@ -119,17 +118,8 @@ function dateLabel(value, withTime = true) {
   catch { return d.toLocaleString(); }
 }
 
-function heldBallotsFor(api) {
-  let held = null;
-  try { held = api?.held?.() ?? null; } catch {}
-  return id => heldBallotsOf(held, id);
-}
-
-function voteState(api, r, now = Date.now()) {
-  if (!r) return null;
-  try { return decisionState(r, decisionRecords(api, "ballot", r.id), { team: teamOf(api), now, heldBallots: heldBallotsFor(api) }); }
-  catch { return null; }
-}
+const heldBallotsFor = api => { const held = safely(() => api?.held?.() ?? null, null); return id => heldBallotsOf(held, id); };
+const voteState = (api, r, now = Date.now()) => (!r ? null : safely(() => decisionState(r, decisionRecords(api, "ballot", r.id), { team: teamOf(api), now, heldBallots: heldBallotsFor(api) }), null));
 
 function stateLabel(s, { stale = false } = {}) {
   if (stale || !s) return { state: "unavailable", label: "Unavailable", tone: "gray" };
@@ -153,9 +143,9 @@ function stateNote(s, api, d) {
 }
 
 const shownValues = (v, s) => (!s || s.conflicted || s.phase === "draft" || s.phase === "voting" ? v : { ...v, status: "closed", outcome: s.outcome || "" });
-const purgedDecision = (app, id) => { try { return !!provider(app)?.hidden?.("decision", id); } catch { return false; } };
-const coldDecision = (api, id) => { try { return api?.isCold?.("decision", id) === true; } catch { return false; } };
-const olderDecisions = api => { try { return typeof api?.thaw === "function" ? Number(api?.coldTopics?.({ kind: "decision" })?.count) || 0 : 0; } catch { return 0; } };
+const purgedDecision = (app, id) => safely(() => !!provider(app)?.hidden?.("decision", id), false);
+const coldDecision = (api, id) => safely(() => api?.isCold?.("decision", id) === true, false);
+const olderDecisions = api => safely(() => (typeof api?.thaw === "function" ? Number(api?.coldTopics?.({ kind: "decision" })?.count) || 0 : 0), 0);
 const optionLabel = (v, id, miss = "Unavailable option") => (id === "other" ? t("Other") : v?.options?.find(o => o.id === id)?.label || t(miss));
 const outcomeLabel = (v, id) => (id ? optionLabel(v, id, "Unavailable outcome") : "");
 const voteCountText = (v, tally) => (v.eligible?.length ? t("{count} of {total} voted", { count: tally.voters, total: v.eligible.length }) : t("{count} voted", { count: tally.voters }));

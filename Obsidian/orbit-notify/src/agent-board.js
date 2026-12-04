@@ -261,4 +261,4 @@ class AgentBoard {
   }
 }
 
-module.exports = { AgentBoard, BOARD_BYTES_MAX, decodeCursor, pageOf, boardQuery, filterItems };
+module.exports = { AgentBoard, decodeCursor, pageOf, boardQuery };

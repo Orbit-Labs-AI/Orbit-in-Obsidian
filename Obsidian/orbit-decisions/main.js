@@ -2684,6 +2684,8 @@ const { decisionBlock, editRefusal } = __orbitUse("orbit-decisions/src/blocks.js
 
 const { has, hasConflicts, voteState, teamOf, sameHeads, checkTask, checkQuorum } = V;
 const { provider, manages, followPage, followedLinks, coded, need } = P;
+const ok = (c, m, p) => need(c, "invalid", m, p);
+const needF2 = api => need(teamOf(api).decisionFormat >= 2, "format", V.EDITING_OFF);
 
 const EVERYONE_MENTION = "@\u6240\u6709\u4eba";
 const RESERVED = new Set(["all", "everyone"]);
@@ -2696,22 +2698,22 @@ const latestAt = r => (r?.history || []).reduce((m, e) => (e.at > m ? e.at : m),
 
 function checkKeys(obj, allowed, msg) {
   const unknown = Object.keys(obj).filter(k => !allowed.includes(k));
-  need(!unknown.length, "invalid", msg, { keys: unknown.join(", "), allowed: allowed.join(", ") });
+  ok(!unknown.length, msg, { keys: unknown.join(", "), allowed: allowed.join(", ") });
 }
 
 function parseRawOptions(raw, { collapse = false } = {}) {
-  need(Array.isArray(raw), "invalid", "values.options must list the options, as labels or {id, label}.");
+  ok(Array.isArray(raw), "values.options must list the options, as labels or {id, label}.");
   const clean = s => (collapse ? s.replace(/\s+/g, " ").trim() : s.trim());
   const rows = raw.map(x => (
     typeof x === "string" ? { label: clean(x) }
       : isObj(x) && typeof x.label === "string" && Object.keys(x).every(k => k === "id" || k === "label")
         ? { id: x.id, label: clean(x.label) } : null
   ));
-  need(!rows.some(r => r === null), "invalid", "Each option is a label or {id, label}.");
+  ok(!rows.some(r => r === null), "Each option is a label or {id, label}.");
   for (const r of rows) {
-    need(
+    ok(
       r.id === undefined || (typeof r.id === "string" && V.OPTION_ID.test(r.id) && r.id !== "other"),
-      "invalid", "Option IDs use a-z, 0-9 and \"-\" (at most 32, never \"other\"): {id}.", { id: String(r.id) },
+      "Option IDs use a-z, 0-9 and \"-\" (at most 32, never \"other\"): {id}.", { id: String(r.id) },
     );
   }
   return rows;
@@ -2719,17 +2721,17 @@ function parseRawOptions(raw, { collapse = false } = {}) {
 
 function checkExtra(input, target) {
   if (has(input, "context")) {
-    need(typeof input.context === "string" && input.context.length <= 10000, "invalid", "context must be Markdown text of at most 10000 characters.");
+    ok(typeof input.context === "string" && input.context.length <= 10000, "context must be Markdown text of at most 10000 characters.");
     target.rationale = input.context.trim();
   }
   if (has(input, "priority")) {
-    need(V.PRIORITIES.includes(input.priority), "invalid", "priority must be one of {priorities}.", { priorities: V.PRIORITIES.join(", ") });
+    ok(V.PRIORITIES.includes(input.priority), "priority must be one of {priorities}.", { priorities: V.PRIORITIES.join(", ") });
     target.priority = input.priority;
   }
 }
 
 function createValues(input, { draft = false } = {}) {
-  need(isObj(input), "invalid", "values must be an object with title and options.");
+  ok(isObj(input), "values must be an object with title and options.");
   checkKeys(input, draft ? PROPOSE_KEYS : CREATE_KEYS, "Unknown values: {keys}. Use {allowed}.");
   const rows = parseRawOptions(draft && input.options === undefined ? DEFAULT_OPTS : input.options);
   const valid = V.validateDecisionInput({
@@ -2738,29 +2740,29 @@ function createValues(input, { draft = false } = {}) {
     quorum: input.quorum ?? 1, closesAt: V.parseClosesAt(input.closesAt), cleanLogins: true, strictQuorum: true,
   });
   const options = V.assignOptionIds(null, rows);
-  need(new Set(options.map(o => o.id)).size === options.length, "invalid", "Option IDs must differ.");
+  ok(new Set(options.map(o => o.id)).size === options.length, "Option IDs must differ.");
   const extra = { priority: "none", rationale: "" };
   checkExtra({ priority: input.priority ?? "none", context: input.context ?? "" }, extra);
   const taskId = input.taskId ?? "";
-  need(typeof taskId === "string", "invalid", "taskId must be a task ID or \"\".");
+  ok(typeof taskId === "string", "taskId must be a task ID or \"\".");
   return V.newDecisionValues({ ...valid, options, ...extra, taskId });
 }
 
 function editPatch(d, input, now = Date.now()) {
-  need(isObj(input) && Object.keys(input).length > 0, "invalid", "patch must be an object with the fields to change: {allowed}.", { allowed: EDIT_KEYS.join(", ") });
+  ok(isObj(input) && Object.keys(input).length > 0, "patch must be an object with the fields to change: {allowed}.", { allowed: EDIT_KEYS.join(", ") });
   checkKeys(input, EDIT_KEYS, "Unknown patch fields: {keys}. Use {allowed}.");
   const v = d.values, given = k => has(input, k);
-  need(!given("title") || typeof input.title === "string", "invalid", "title must be text.");
+  ok(!given("title") || typeof input.title === "string", "title must be text.");
   let rows = null;
   if (given("options")) {
     rows = parseRawOptions(input.options, { collapse: true });
-    need(!rows.some(r => !r.label), "invalid", "Each option needs a label.");
+    ok(!rows.some(r => !r.label), "Each option needs a label.");
     for (const r of rows) if (r.id === undefined) r.id = (v.options || []).find(o => o.label.trim() === r.label)?.id;
     const ids = rows.map(r => r.id).filter(Boolean);
-    need(new Set(ids).size === ids.length, "invalid", "Option IDs must differ.");
+    ok(new Set(ids).size === ids.length, "Option IDs must differ.");
   }
   const iso = given("closesAt") ? V.parseClosesAt(input.closesAt) : v.closesAt;
-  need(!given("closesAt") || !iso || iso === v.closesAt || Date.parse(iso) > now, "invalid", "closesAt must be in the future.");
+  ok(!given("closesAt") || !iso || iso === v.closesAt || Date.parse(iso) > now, "closesAt must be in the future.");
   const fields = ["title", "mode", "allowOther", "eligible", "quorum", "closesAt"];
   const valid = V.validateDecisionInput({
     ...v, ...input, title: given("title") ? input.title.trim() : v.title,
@@ -2779,16 +2781,16 @@ function editPatch(d, input, now = Date.now()) {
 
 function linkItems(list, name, { remove = false } = {}) {
   if (list === undefined) return [];
-  need(
+  ok(
     Array.isArray(list) && list.every(x => isObj(x) && Object.keys(x).every(k => k === "kind" || k === "target" || k === "relation")),
-    "invalid", "{name} must list links {kind, target, relation}.", { name },
+    "{name} must list links {kind, target, relation}.", { name },
   );
   return list.map(x => {
     const kind = x.kind, target = typeof x.target === "string" ? x.target.trim() : "";
-    need(has(V.RELATIONS, kind) && target, "invalid", "A link needs kind task, page or decision and a target.");
+    ok(has(V.RELATIONS, kind) && target, "A link needs kind task, page or decision and a target.");
     const relation = x.relation ?? (kind === "decision" ? "" : "link");
-    need(
-      remove || V.RELATIONS[kind].includes(relation), "invalid",
+    ok(
+      remove || V.RELATIONS[kind].includes(relation),
       kind === "decision" ? "A decision link needs the relation supersedes, follows or related." : "Task and page links use the relation link.",
     );
     return { kind, target, relation };
@@ -2802,12 +2804,12 @@ class DecisionRequests {
   }
 
   async handle(req) {
-    need(this.active && req && typeof req === "object", "invalid", "Provide a JSON request to an enabled Decisions plugin.");
+    ok(this.active && req && typeof req === "object", "Provide a JSON request to an enabled Decisions plugin.");
     const operation = req.operation, { DECISIONS_REQUEST_FIELDS } = __orbitUse("orbit-decisions/src/request-fields.js");
     const fields = has(DECISIONS_REQUEST_FIELDS, operation) ? DECISIONS_REQUEST_FIELDS[operation] : null;
     need(fields, "UNKNOWN_OPERATION", "Unknown Decisions request operation.");
     const unknown = Object.keys(req).filter(k => !fields.includes(k));
-    need(!unknown.length, "invalid", "Unknown {operation} fields: {fields}. It takes {accepted}.", {
+    ok(!unknown.length, "Unknown {operation} fields: {fields}. It takes {accepted}.", {
       operation, fields: unknown.join(", "), accepted: fields.filter(k => k !== "operation").join(", ") || "no parameters",
     });
     if (operation === "decision.query") {
@@ -2839,7 +2841,7 @@ class DecisionRequests {
 
   async endRequest(api, req, actor) {
     const id = await this.resolveDecision(api, req.id);
-    need(req.choice === undefined || typeof req.choice === "string", "invalid", "choice must be the ID of one of the tied options.");
+    ok(req.choice === undefined || typeof req.choice === "string", "choice must be the ID of one of the tied options.");
     const rec = api.get("decision", id), state = voteState(api, rec);
     const breaks = !!req.choice && state?.phase === "ended"
       && ((state.waiting === "tiebreak" && (V.tieBreakerOf(api) || rec?.values.owner) === actor) || (state.waiting === "owner" && !!state.result?.other));
@@ -2901,10 +2903,10 @@ class DecisionRequests {
     if (op === "decision.open") return this.reopenVote(api, d, req);
     if (op === "decision.conclude") return this.enqueue(() => api.mutate("decision", id, { status: "closed", outcome: req.outcome, rationale: req.rationale || "" }, { expectedHeads: d.heads }));
     const settled = v => (v?.phase === "ended" || v?.phase === "closed") && !!v.outcome, state = voteState(api, d);
-    need(req.confirmed === true && settled(state) && d.values.taskId, "invalid", "Explicit confirmation, a result of an ended vote and a linked task are required.");
-    need(
+    ok(req.confirmed === true && settled(state) && d.values.taskId, "Explicit confirmation, a result of an ended vote and a linked task are required.");
+    ok(
       req.patch && !Object.keys(req.patch).some(k => k !== "status" && k !== "assignee" && k !== "assignees") && Array.isArray(req.expectedTaskHeads),
-      "invalid", "Supply only the reviewed task status/people patch and current expectedTaskHeads.",
+      "Supply only the reviewed task status/people patch and current expectedTaskHeads.",
     );
     const beforeWrite = () => {
       need(this.active && P.requireIdentity(this.app, actor) === api, "stale", "Decision or Identity provider changed before application.");
@@ -2923,7 +2925,7 @@ class DecisionRequests {
 
   async resolveDecision(api, value) {
     const text = typeof value === "string" ? value.trim().toLowerCase() : "";
-    need(/^[0-9a-f-]{8,36}$/.test(text), "invalid", "id must be a decision ID or a unique prefix of at least 8 characters.");
+    ok(/^[0-9a-f-]{8,36}$/.test(text), "id must be a decision ID or a unique prefix of at least 8 characters.");
     const ids = new Set(api.list("decision").map(r => r.id));
     try { for (const x of api.coldTopics?.({ kind: "decision" })?.topics || []) ids.add(x.id); } catch {}
     const matches = text.length === 36 ? (ids.has(text) || V.coldDecision(api, text) ? [text] : []) : [...ids].filter(id => id.startsWith(text));
@@ -2993,7 +2995,7 @@ class DecisionRequests {
     const d = await this.ownerRecord(api, req.id, req.expectedHeads, actor);
     const patch = editPatch(d, req.patch), def = Object.keys(patch).filter(f => V.DEFINITION.includes(f));
     if (def.length) {
-      need(teamOf(api).decisionFormat >= 2, "format", V.EDITING_OFF);
+      needF2(api);
       need(d.values.status === "draft" || d.values.status === "open", "not-editable", "Only a draft or an open vote can change its question, options or rules. Reopen voting first.");
     }
     if (has(patch, "quorum") || has(patch, "eligible")) checkQuorum(api, patch.quorum ?? d.values.quorum, patch.eligible ?? d.values.eligible);
@@ -3021,7 +3023,7 @@ class DecisionRequests {
     for (const l of add) {
       if (l.kind === "decision") {
         l.target = await this.resolveDecision(api, l.target);
-        need(l.target !== id, "invalid", "A decision cannot link to itself.");
+        ok(l.target !== id, "A decision cannot link to itself.");
       } else if (l.kind === "task") {
         const task = api.get("task", l.target);
         need(task, "not-found", "No task matches {id}.", { id: l.target });
@@ -3033,9 +3035,9 @@ class DecisionRequests {
 
   async linkVote(api, req, actor) {
     const d = await this.ownerRecord(api, req.id, req.expectedHeads, actor);
-    need(teamOf(api).decisionFormat >= 2, "format", V.EDITING_OFF);
+    needF2(api);
     const add = linkItems(req.add, "add"), remove = linkItems(req.remove, "remove", { remove: true });
-    need(add.length || remove.length, "invalid", "Pass add, remove or both.");
+    ok(add.length || remove.length, "Pass add, remove or both.");
     await this.validateAddLinks(api, d.id, add);
     for (const l of remove) {
       if (l.kind === "decision" && l.target.length < 36) {
@@ -3053,8 +3055,8 @@ class DecisionRequests {
 
   async tiebreakVote(api, req, actor) {
     const d = await this.getRecord(api, req.id), team = teamOf(api), E = P.END_ERRORS;
-    need(typeof req.choice === "string" && req.choice, "invalid", "choice must be the ID of one of the tied options.");
-    need(team.decisionFormat >= 2, "format", V.EDITING_OFF);
+    ok(typeof req.choice === "string" && req.choice, "choice must be the ID of one of the tied options.");
+    needF2(api);
     need(typeof api.tiebreak === "function", "format", "Update Orbit Identity to break ties.");
     need(team.tieBreaker && team.tieBreaker === actor, "not-tiebreaker", "Only the team's tie-breaker records a tie-break for another member's vote; the owner ends a tie with decision.end and choice.");
     need(d.values.owner !== actor, "owner", "This is your own vote: end it with decision.end and choice.");
@@ -3088,9 +3090,9 @@ class DecisionRequests {
 
   async queryDecisions(api, req) {
     const { status, owner, text, eligible, linked, includeOlder = false, results = false, limit = 50 } = req;
-    need(status === undefined || ["draft", "open", "closed"].includes(status), "invalid", "status must be draft, open or closed.");
-    need(Number.isSafeInteger(limit) && limit >= 1 && limit <= 500, "invalid", "limit must be a whole number from 1 to 500.");
-    for (const [k, v] of Object.entries({ owner, text, eligible, linked })) need(v === undefined || typeof v === "string", "invalid", "{name} must be a string.", { name: k });
+    ok(status === undefined || ["draft", "open", "closed"].includes(status), "status must be draft, open or closed.");
+    ok(Number.isSafeInteger(limit) && limit >= 1 && limit <= 500, "limit must be a whole number from 1 to 500.");
+    for (const [k, v] of Object.entries({ owner, text, eligible, linked })) ok(v === undefined || typeof v === "string", "{name} must be a string.", { name: k });
     if (includeOlder === true && V.olderDecisions(api)) await api.thaw({ kind: "decision" });
     const me = api.getActor(), who = v => (v === "@me" ? me : V.cleanLogin(v)), needle = (text || "").trim().toLocaleLowerCase();
     const records = journalListing(api, "decision"), votes = new Map(records.map(r => [r.id, voteState(api, r)]));
@@ -3119,7 +3121,7 @@ class DecisionRequests {
   }
 
   insertTarget(insert) {
-    need(isObj(insert), "invalid", "insert must be {path} with at most one of line, after or heading.");
+    ok(isObj(insert), "insert must be {path} with at most one of line, after or heading.");
     checkKeys(insert, ["path", "line", "after", "heading"], "Unknown insert fields: {keys}.");
     try { provider(this.app)?.validateNotePath?.(insert.path); } catch (e) { throw coded("path", e.message); }
     return this.pageFile(
@@ -3143,16 +3145,16 @@ class DecisionRequests {
   mentionLine(mention) {
     if (mention === undefined || mention === null) return "";
     if (mention === "all") return EVERYONE_MENTION;
-    need(Array.isArray(mention) && mention.length > 0, "invalid", "mention must be \"all\" or a list of GitHub logins.");
+    ok(Array.isArray(mention) && mention.length > 0, "mention must be \"all\" or a list of GitHub logins.");
     return V.normalizeLogins(mention, { clean: true, message: "mention must be \"all\" or a list of GitHub logins." }).map(l => `@${l}`).join(" ");
   }
 
   async createVote(api, req) {
     const values = createValues(req.values);
     checkQuorum(api, values.quorum, values.eligible);
-    need(req.start === undefined || typeof req.start === "boolean", "invalid", "start must be true or false.");
+    ok(req.start === undefined || typeof req.start === "boolean", "start must be true or false.");
     const start = req.start !== false;
-    need(!start || !values.closesAt || Date.parse(values.closesAt) > Date.now(), "invalid", "closesAt must be in the future.");
+    ok(!start || !values.closesAt || Date.parse(values.closesAt) > Date.now(), "closesAt must be in the future.");
     try { checkTask(api, values.taskId); } catch (e) { throw coded("invalid", e.message); }
     let file = null, mention = "";
     if (req.insert !== undefined) {
@@ -3161,7 +3163,7 @@ class DecisionRequests {
       const placed = placeBlock(await this.app.vault.read(file), req.insert, { block: decisionBlock(newId()), mention });
       const refusal = this.mentionGoesOut(mention, placed) ? null : editRefusal(this.app, file.path);
       if (refusal) throw refusal;
-    } else need(req.mention === undefined, "invalid", "mention needs insert: the @ line goes into the page, right above the block.");
+    } else ok(req.mention === undefined, "mention needs insert: the @ line goes into the page, right above the block.");
     const id = newId();
     await this.enqueue(() => api.mutate("decision", id, { ...values, status: start ? "open" : "draft" }));
     if (!file) {
@@ -4360,10 +4362,11 @@ const CONFLICT_LABELS = {
   priority: "Priority", permission: "Permission", editors: "Editors",
 };
 
+const safely = (fn, fb) => { try { return fn(); } catch { return fb; } };
 const priorityOf = v => (PRIORITIES.includes(v?.priority) ? v.priority : "none");
 const hasConflicts = r => Object.keys(r?.conflicts || {}).length > 0;
 const revision = r => (r ? JSON.stringify([r.heads, r.values, r.conflicts]) : "missing");
-const safeList = (api, k) => { try { return api?.list(k) || []; } catch { return []; } };
+const safeList = (api, k) => safely(() => api?.list(k) || [], []);
 const sameHeads = (a, b) => Array.isArray(a) && Array.isArray(b) && JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
 const pad = n => String(n).padStart(2, "0");
 const dateOf = iso => { const d = new Date(iso || ""); return Number.isFinite(d.getTime()) ? d : null; };
@@ -4377,12 +4380,10 @@ const newDecisionValues = o => ({
   ...o,
 });
 
-function teamOf(api) {
-  try {
-    const team = api?.team?.() || null;
-    return { tieBreaker: typeof team?.tieBreaker === "string" ? team.tieBreaker : "", decisionFormat: team?.decisionFormat === 2 ? 2 : 1, known: !!team };
-  } catch { return { tieBreaker: "", decisionFormat: 1, known: false }; }
-}
+const teamOf = api => safely(() => {
+  const team = api?.team?.() || null;
+  return { tieBreaker: typeof team?.tieBreaker === "string" ? team.tieBreaker : "", decisionFormat: team?.decisionFormat === 2 ? 2 : 1, known: !!team };
+}, { tieBreaker: "", decisionFormat: 1, known: false });
 
 const tieBreakerOf = api => teamOf(api).tieBreaker;
 
@@ -4423,17 +4424,8 @@ function dateLabel(value, withTime = true) {
   catch { return d.toLocaleString(); }
 }
 
-function heldBallotsFor(api) {
-  let held = null;
-  try { held = api?.held?.() ?? null; } catch {}
-  return id => heldBallotsOf(held, id);
-}
-
-function voteState(api, r, now = Date.now()) {
-  if (!r) return null;
-  try { return decisionState(r, decisionRecords(api, "ballot", r.id), { team: teamOf(api), now, heldBallots: heldBallotsFor(api) }); }
-  catch { return null; }
-}
+const heldBallotsFor = api => { const held = safely(() => api?.held?.() ?? null, null); return id => heldBallotsOf(held, id); };
+const voteState = (api, r, now = Date.now()) => (!r ? null : safely(() => decisionState(r, decisionRecords(api, "ballot", r.id), { team: teamOf(api), now, heldBallots: heldBallotsFor(api) }), null));
 
 function stateLabel(s, { stale = false } = {}) {
   if (stale || !s) return { state: "unavailable", label: "Unavailable", tone: "gray" };
@@ -4457,9 +4449,9 @@ function stateNote(s, api, d) {
 }
 
 const shownValues = (v, s) => (!s || s.conflicted || s.phase === "draft" || s.phase === "voting" ? v : { ...v, status: "closed", outcome: s.outcome || "" });
-const purgedDecision = (app, id) => { try { return !!provider(app)?.hidden?.("decision", id); } catch { return false; } };
-const coldDecision = (api, id) => { try { return api?.isCold?.("decision", id) === true; } catch { return false; } };
-const olderDecisions = api => { try { return typeof api?.thaw === "function" ? Number(api?.coldTopics?.({ kind: "decision" })?.count) || 0 : 0; } catch { return 0; } };
+const purgedDecision = (app, id) => safely(() => !!provider(app)?.hidden?.("decision", id), false);
+const coldDecision = (api, id) => safely(() => api?.isCold?.("decision", id) === true, false);
+const olderDecisions = api => safely(() => (typeof api?.thaw === "function" ? Number(api?.coldTopics?.({ kind: "decision" })?.count) || 0 : 0), 0);
 const optionLabel = (v, id, miss = "Unavailable option") => (id === "other" ? t("Other") : v?.options?.find(o => o.id === id)?.label || t(miss));
 const outcomeLabel = (v, id) => (id ? optionLabel(v, id, "Unavailable outcome") : "");
 const voteCountText = (v, tally) => (v.eligible?.length ? t("{count} of {total} voted", { count: tally.voters, total: v.eligible.length }) : t("{count} voted", { count: tally.voters }));
@@ -13532,11 +13524,19 @@ class DecisionRenderChild extends MarkdownRenderChild {
     finally { this.busy = false; if (fin) fin(); else if (this.alive) this.refresh(); }
   }
 
+  clearBallot(dropQueue = false) {
+    clearTimeout(this.ballotTimer);
+    this.ballotTimer = null;
+    if (dropQueue) this.ballotQueued = false;
+  }
+
   onload() {
     this.alive = true;
     this.plugin.renderers.add(this);
     this.register(() => {
-      if (this.ballotTimer || this.ballotQueued) { this.closing = true; this.flushBallot(); }
+      const unloadingPlugin = !this.plugin.active;
+      if (!unloadingPlugin && (this.ballotTimer || this.ballotQueued)) { this.closing = true; this.flushBallot(); }
+      else this.clearBallot(true);
       this.alive = false;
       this.plugin.renderers.delete(this);
       clearTimeout(this.deadlineTimer);
@@ -13547,6 +13547,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
       this.closeDiscussion();
       clearMarkdown(this, this.root);
       this.root?.remove();
+      if (unloadingPlugin && this.embedded) this.closeDialog?.();
     });
     this.buildShell();
     const soon = this.refreshSoon = frameBatched(() => this.refresh(), () => this.root?.ownerDocument?.defaultView);
@@ -13707,7 +13708,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.editSaveButton = kb(this.editActions, "Save changes", () => this.act(this.editSaveButton, () => this.saveEdit(), this.editing?.status || this.ownerStatus), "p", "", "save-edit");
   }
 
-  async openTask(taskId) { await P.openLinkedTask(this.app, this.api(), taskId); this.closeDialog?.(); }
+  async openTask(taskId) { await P.openLinkedTask(this.app, this.api(), taskId); if (!this.embedded) this.closeDialog?.(); }
 
   afterWrites(action) {
     const run = (this.writes || Promise.resolve()).then(action);
@@ -13731,6 +13732,9 @@ class DecisionRenderChild extends MarkdownRenderChild {
       return await fn(api, d, actor);
     }, onFinally);
   }
+
+  manage(fn) { return this.runMutation({ guard: this.canManage }, fn); }
+  editMutation(fn, extra = {}) { return this.runMutation({ checkFormat2: true, ...extra }, fn); }
 
   renderDeleteButton(label) {
     if (this.deleteButton && (this.deleteLabel === label || this.deleteButton.classList.contains("is-armed"))) return;
@@ -13778,6 +13782,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
       this.lockedControls = null;
       if (this.shellLanguage !== language()) {
         const advOpen = this.advanced.open;
+        if (this.editing && !this.editingContext) this.releaseKeys();
         this.closeDiscussion();
         U.clearReports(this.root);
         clearMarkdown(this, this.root);
@@ -14144,7 +14149,12 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.otherOwner = this.addChild(new Component());
     this.otherInput = U.fieldBlock(this.otherField, "Your answer", w => U.mountMarkdownEditor(this.app, this.otherOwner, w, {
       field: "other", placeholder: "Shared with your ballot.", minHeight: "3.5em", sourcePath: () => this.sourcePath,
-      onChange: text => { if (this.draft) { this.draft.otherText = text; this.draft.dirty = true; this.updateDirtyLabel(); } },
+      onChange: text => {
+        if (!this.draft) return;
+        this.clearBallot(true);
+        Object.assign(this.draft, { otherText: text, dirty: true, version: (this.draft.version || 0) + 1 });
+        this.updateDirtyLabel();
+      },
       onSubmit: () => { if (!this.saveButton.disabled) this.saveButton.click(); },
       onEscape: () => this.closeDialog?.(),
     }), "Shared with your ballot.");
@@ -14175,10 +14185,15 @@ class DecisionRenderChild extends MarkdownRenderChild {
       choices.add(id);
     } else if (!choices.delete(id)) choices.add(id);
     Object.assign(this.draft, { choices, dirty: true, version: (this.draft.version || 0) + 1 });
-    if (choices.has("other") && !this.draft.otherText.trim()) { this.refresh(); this.otherInput?.focus(); return; }
+    if (choices.has("other") && !this.draft.otherText.trim()) {
+      this.clearBallot(true);
+      this.refresh();
+      this.otherInput?.focus();
+      return;
+    }
     if (v.mode === "multiple") {
       this.refresh();
-      clearTimeout(this.ballotTimer);
+      this.clearBallot();
       this.ballotTimer = setTimeout(() => { this.ballotTimer = null; void this.saveDraft(); }, BALLOT_PAUSE_MS);
       return;
     }
@@ -14186,8 +14201,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
   }
 
   saveDraft() {
-    clearTimeout(this.ballotTimer);
-    this.ballotTimer = null;
+    this.clearBallot();
     if (this.busy) { this.ballotQueued = true; return; }
     const draft = this.draft, own = this.ownBallot;
     if (!draft?.dirty || (draft.choices.has("other") && !draft.otherText.trim())) return;
@@ -14200,7 +14214,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
   }
 
   flushQueuedBallot() { if (this.ballotQueued && !this.busy) { this.ballotQueued = false; void this.saveDraft(); } }
-  flushBallot() { if (this.ballotTimer) { clearTimeout(this.ballotTimer); this.ballotTimer = null; void this.saveDraft(); } else this.flushQueuedBallot(); }
+  flushBallot() { if (this.ballotTimer) { this.clearBallot(); void this.saveDraft(); } else this.flushQueuedBallot(); }
 
   async reviewVerdict(optionId) {
     const review = this.review, to = VERDICT_STEPS[optionId];
@@ -14591,7 +14605,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
 
   async changeLinks(change) {
     P.must(this.canManage && !this.busy, P.OWNER_ONLY);
-    await this.runMutation({ checkFormat2: true }, async (api, d) => {
+    await this.editMutation(async (api, d) => {
       const patch = V.linkPatch(d.values, V.computeLinks(api, P.followedLinks(api, d.values), change));
       if (patch.taskId) V.checkTask(api, patch.taskId);
       if (Object.keys(patch).length) await this.mutate(api, d, patch, false);
@@ -14623,37 +14637,38 @@ class DecisionRenderChild extends MarkdownRenderChild {
     if (this.reopening && phase !== "ended" && phase !== "closed") this.reopening = false;
     const definable = owner && !!this.format2 && (status === "draft" || status === "open") && !frozen && !unavailable;
     this.canEditDefinition = definable && this.canManage;
-    this.editButton.hidden = !definable || this.choosing || !!this.editing;
-    this.editButton.disabled = !this.canManage;
+    const eb = this.editButton, db = this.deleteButton, ab = this.archiveButton, cb = this.closeButton, ap = this.applyButton;
+    eb.hidden = !definable || this.choosing || !!this.editing;
+    eb.disabled = !this.canManage;
     this.editHint.hidden = !(owner && !this.format2 && this.teamKnown && (status === "draft" || status === "open") && !frozen && !unavailable);
     this.editHint.textContent = this.editHint.hidden ? "" : t("Editing the question, options and voting rules turns on with decision format 2 (Orbit Identity settings \u2192 Team decisions).");
     this.renderTieChoice(v, plan);
     if (owner && api && !this.archived) {
       const cKey = typeof api.journalRevision === "function" ? `${api.journalRevision()}:${language()}` : null;
-      if ((cKey === null || cKey !== this.cascadeKey) && !this.deleteButton?.classList.contains("is-armed")) {
+      if ((cKey === null || cKey !== this.cascadeKey) && !db?.classList.contains("is-armed")) {
         this.cascadeKey = cKey;
         this.renderDeleteButton(V.armedText(V.cascadeCounts(api, this.id)));
       }
     }
     this.deleteButton.hidden = !owner || this.archived;
     this.deleteButton.disabled = !this.canManage;
-    this.archiveButton.hidden = !owner || typeof api?.archive !== "function" || this.choosing || !!this.archivedDerived;
-    setLabel(this.archiveButton, t(this.archived ? "Unarchive" : "Archive"));
-    U.setButtonIcon(this.archiveButton, this.archived ? "archive-restore" : "archive");
-    this.archiveButton.disabled = !this.canArchive || unavailable;
+    ab.hidden = !owner || typeof api?.archive !== "function" || this.choosing || !!this.archivedDerived;
+    setLabel(ab, t(this.archived ? "Unarchive" : "Archive"));
+    U.setButtonIcon(ab, this.archived ? "archive-restore" : "archive");
+    ab.disabled = !this.canArchive || unavailable;
     const reopenable = phase === "closed" || (phase === "ended" && !!this.format2), activePhase = phase === "draft" || phase === "voting";
-    this.closeButton.hidden = !owner || frozen || this.choosing || this.reopening || (!activePhase && !otherWaits && !reopenable);
-    setLabel(this.closeButton, t(phase === "draft" ? "Start voting" : phase === "voting" ? "End voting" : otherWaits ? "Choose the result" : "Reopen voting"));
-    this.closeButton.classList.toggle("mod-primary", activePhase || otherWaits);
-    this.closeButton.classList.toggle("mod-quiet", !activePhase && !otherWaits);
+    cb.hidden = !owner || frozen || this.choosing || this.reopening || (!activePhase && !otherWaits && !reopenable);
+    setLabel(cb, t(phase === "draft" ? "Start voting" : phase === "voting" ? "End voting" : otherWaits ? "Choose the result" : "Reopen voting"));
+    cb.classList.toggle("mod-primary", activePhase || otherWaits);
+    cb.classList.toggle("mod-quiet", !activePhase && !otherWaits);
     const refused = !!plan && !plan.ok && plan.code !== "choose";
-    this.closeButton.disabled = !this.canManage || unavailable || refused;
+    cb.disabled = !this.canManage || unavailable || refused;
     const reason = refused ? P.END_REASONS[plan.code] || "" : plan?.stop ? P.END_REASONS.tie : "";
     this.endReason.textContent = reason ? t(reason, { name: personName(api, plan?.decider) }) : "";
-    this.endReason.hidden = !reason || this.closeButton.hidden;
-    this.applyButton.hidden = !owner || (phase !== "ended" && phase !== "closed") || !vote?.outcome || !v.taskId || frozen;
-    this.applyButton.classList.toggle("mod-primary", !this.applyButton.hidden);
-    this.applyButton.disabled = !this.canManage || unavailable;
+    this.endReason.hidden = !reason || cb.hidden;
+    ap.hidden = !owner || (phase !== "ended" && phase !== "closed") || !vote?.outcome || !v.taskId || frozen;
+    ap.classList.toggle("mod-primary", !ap.hidden);
+    ap.disabled = !this.canManage || unavailable;
     this.updateOwnerDraftLabel();
   }
 
@@ -14677,6 +14692,8 @@ class DecisionRenderChild extends MarkdownRenderChild {
     return buttons;
   }
 
+  focusClose() { this.closeButton?.focus?.(); }
+
   renderTieChoice(v, plan) {
     const show = this.choosing && plan?.code === "choose";
     const otherAnswers = show ? (plan.otherAnswers || V.distinctOtherAnswers(this.vote?.tally)) : [];
@@ -14685,7 +14702,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
         title: plan.other ? "Other leads: choose the result" : "Tied: choose the result",
         helpText: plan.other || plan.otherConflict ? "Other has the most votes, but its answers differ (see Other answers). The option you choose becomes the result." : TIE_OWNER_HELP,
         otherAnswers: plan.other || plan.otherConflict ? otherAnswers : [], ids: plan.tied, values: v, disabled: !this.canManage,
-        onPick: id => this.endVoting(id), onCancel: () => { this.choosing = false; this.refresh(); this.closeButton?.focus?.(); },
+        onPick: id => this.endVoting(id), onCancel: () => { this.choosing = false; this.refresh(); this.focusClose(); },
       });
     }, true);
   }
@@ -14698,7 +14715,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
   }
 
   async saveOwner(mode) {
-    await this.runMutation({ guard: this.canManage }, async (api, d) => {
+    await this.manage(async (api, d) => {
       const saved = await this.mutate(api, d, { status: "open", ...(mode === "reopen" && d.values.outcome ? { outcome: "" } : {}) });
       const dl = voteState(api, saved || d)?.deadline || d.values.closesAt, past = !!dl && Date.parse(dl) <= Date.now();
       this.say(mode !== "reopen" ? "Voting started."
@@ -14724,7 +14741,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
       this.reopenTime = el(row, "input", "", undefined, { type: "time", value: "23:59", "aria-label": t("Time") });
       const actions = el(box, "div", "od-flex");
       spacer(actions);
-      kb(actions, "Cancel", () => { this.reopening = false; this.refresh(); this.closeButton?.focus?.(); }, "qs");
+      kb(actions, "Cancel", () => { this.reopening = false; this.refresh(); this.focusClose(); }, "qs");
       const btn = kb(actions, "Reopen voting", () => this.act(btn, () => this.saveReopen()), "ps", "", "reopen");
     });
   }
@@ -14733,7 +14750,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     if (!this.canManage || this.busy || !this.reopenDate) return;
     const closesAt = V.deadlineIso(this.reopenDate.value, this.reopenTime?.value || "23:59");
     P.must(closesAt && Date.parse(closesAt) > Date.now(), "Choose a deadline in the future.");
-    await this.runMutation({ checkFormat2: true }, async (api, d) => {
+    await this.editMutation(async (api, d) => {
       await this.mutate(api, d, { ...(d.values.status !== "open" ? { status: "open" } : {}), ...(d.values.outcome ? { outcome: "" } : {}), closesAt });
       this.reopening = false;
       this.say("Voting reopened until {date}.", { date: dateLabel(closesAt) });
@@ -14769,7 +14786,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
 
   async saveContext() {
     const text = String(this.ownerDraft?.rationale ?? this.rationaleInput.value).trim();
-    await this.runMutation({ guard: this.canManage }, async (api, d) => {
+    await this.manage(async (api, d) => {
       if (text !== (d.values.rationale || "")) await this.mutate(api, d, { rationale: text });
       this.ownerDraft = null;
       this.editingContext = false;
@@ -14779,7 +14796,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
   }
 
   async saveOwnerField(name, value) {
-    await this.runMutation({ guard: this.canManage }, async (api, d) => {
+    await this.manage(async (api, d) => {
       if (name === "taskId" && value) V.checkTask(api, value);
       if ((d.values[name] || { priority: "none", permission: "team" }[name] || "") === value) return;
       await this.mutate(api, d, { [name]: value });
@@ -15318,29 +15335,31 @@ class CreateDecisionModal extends Modal {
 
   summarize() {
     if (!this.summaryEl) return;
+    const val = k => this[k]?.value;
     let dl = "";
-    try { if (this.deadlineInput?.value) dl = t("Closes {date}", { date: V.dateLabel(V.deadlineIso(this.deadlineInput.value, this.deadlineTime?.value)) }); } catch {}
-    const p = this.priorityInput?.value, perm = this.permissionInput?.value, q = this.quorumInput?.value.trim();
+    try { if (val("deadlineInput")) dl = t("Closes {date}", { date: V.dateLabel(V.deadlineIso(val("deadlineInput"), val("deadlineTime"))) }); } catch {}
+    const p = val("priorityInput"), perm = val("permissionInput"), q = val("quorumInput")?.trim();
     const parts = [
-      this.modeInput?.value === "multiple" && t("Multiple choices"), dl,
+      val("modeInput") === "multiple" && t("Multiple choices"), dl,
       this.eligible?.length && t("{count} can vote", { count: this.eligible.length }),
       p && p !== "none" && t(V.PRIORITY_LABELS[p]),
       this.quorumInput && q !== "1" && t("Quorum: {count}", { count: q || "0" }),
-      this.taskInput?.value && t("Linked task"),
+      val("taskInput") && t("Linked task"),
       perm && perm !== "team" && t(V.PERMISSION_LABELS[perm] || perm),
       this.otherInput && !this.otherInput.checked && t("No Other"),
-      this.rationaleInput?.value?.trim() && t("Context"),
+      val("rationaleInput")?.trim() && t("Context"),
     ].filter(Boolean);
     Object.assign(this.summaryEl, { textContent: parts.join(" \u00b7 "), hidden: !parts.length });
   }
 
   definition() {
+    const val = k => this[k]?.value;
     return decisionDefinition({
-      title: this.titleInput.value, labels: this.optionsInput.value.split(/\r?\n/), preset: this.presetInput?.value,
-      mode: this.modeInput.value, allowOther: this.otherInput.checked, eligible: this.eligible, quorum: this.quorumInput.value,
-      deadline: this.deadlineInput.value, time: this.deadlineTime?.value, open: !!this.openNow,
-      priority: this.priorityInput?.value ?? "none", permission: this.permissionInput?.value ?? "team",
-      rationale: this.rationaleInput?.value?.trim?.() || "", taskId: this.taskInput.value,
+      title: val("titleInput"), labels: val("optionsInput").split(/\r?\n/), preset: val("presetInput"),
+      mode: val("modeInput"), allowOther: this.otherInput.checked, eligible: this.eligible, quorum: val("quorumInput"),
+      deadline: val("deadlineInput"), time: val("deadlineTime"), open: !!this.openNow,
+      priority: val("priorityInput") ?? "none", permission: val("permissionInput") ?? "team",
+      rationale: val("rationaleInput")?.trim?.() || "", taskId: val("taskInput"),
     }, { api: P.provider(this.plugin?.app || {}) });
   }
 
@@ -18000,6 +18019,8 @@ class DecisionHomes {
 
   save() { if (!this.disposed && this.saveTimer === null) this.saveTimer = setTimeout(() => { this.saveTimer = null; this.flush(); }, 1000); }
 
+  warn(ev, data) { this.plugin.logger?.warn?.(ev, data); }
+
   flush() {
     if (typeof this.app.saveLocalStorage !== "function") return;
     try {
@@ -18009,7 +18030,7 @@ class DecisionHomes {
         checked: [...this.checked].slice(-2000),
         stamps: Object.fromEntries([...this.stamps].slice(-5000)),
       });
-    } catch (e) { this.plugin.logger?.warn?.("decisions.homes-save-failed", { paths: this.byPath.size, error: msg(e) }); }
+    } catch (e) { this.warn("decisions.homes-save-failed", { paths: this.byPath.size, error: msg(e) }); }
   }
 
   set(path, ids, stamp) {
@@ -18029,7 +18050,7 @@ class DecisionHomes {
 
   async readNote(file, stamp) {
     try { return !this.disposed && this.set(file.path, blockIds(await this.app.vault.cachedRead(file)), stamp); }
-    catch (e) { this.plugin.logger?.warn?.("decisions.homes-read-failed", { error: msg(e) }); return false; }
+    catch (e) { this.warn("decisions.homes-read-failed", { error: msg(e) }); return false; }
   }
 
   async index(file) {
@@ -18042,7 +18063,7 @@ class DecisionHomes {
     return (this.scanning ||= this.runScan(signal).then(c => {
       if (!this.disposed && !signal?.aborted) this.scanned = true; else this.scanning = null;
       return c;
-    }, e => { this.scanning = null; this.plugin.logger?.warn?.("decisions.homes-scan-failed", { error: msg(e) }); return false; }));
+    }, e => { this.scanning = null; this.warn("decisions.homes-scan-failed", { error: msg(e) }); return false; }));
   }
 
   async runScan(signal) {
@@ -18148,9 +18169,9 @@ class DecisionHomes {
         if (ids.length && !this.byPath.has(p)) learned = this.set(p, ids) || learned;
       }
       this.save();
-    } catch (e) { this.plugin.logger?.warn?.("decisions.homes-git-failed", { paths: wanted.length, error: msg(e) }); }
+    } catch (e) { this.warn("decisions.homes-git-failed", { paths: wanted.length, error: msg(e) }); }
     finally { try { git?.dispose(); } catch {} }
-    if (failures) this.plugin.logger?.warn?.("decisions.homes-git-reads-failed", { paths: wanted.length, failures });
+    if (failures) this.warn("decisions.homes-git-reads-failed", { paths: wanted.length, failures });
     return learned;
   }
 

@@ -1,6 +1,6 @@
 "use strict";
 const { plainText } = require("../../orbit-collab-core/notifications");
-const { splitFrontmatter } = require("../../orbit-collab-core/markdown");
+const { splitFrontmatter } = require("../../orbit-core/collab/markdown");
 const { basename, dayIso: dayKey, mapGet } = require("./common");
 
 const TYPES = [

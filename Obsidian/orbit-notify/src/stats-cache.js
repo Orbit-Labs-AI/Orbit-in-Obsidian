@@ -1,6 +1,6 @@
 "use strict";
-const { addDays, dayKey } = require("../../orbit-collab-core/stats");
-const { digest } = require("../../orbit-collab-core/markdown");
+const { addDays, dayKey } = require("../../orbit-core/stats/stats");
+const { digest } = require("../../orbit-core/collab/markdown");
 const { AGENT_FOLDERS, rootNames } = require("../../orbit-collab-core/vault-paths");
 const { ARCHIVE_FOLDER_SEGMENT, EXCLUDED_FOLDER_SEGMENT } = require("../../orbit-core/storage/vault-paths");
 const { validLogin } = require("../../orbit-core/runtime/login");
@@ -10,11 +10,12 @@ const { createDayIndex } = require("./stats-index");
 const STATS_CACHE_VERSION = 4, LEGACY_VERSION = 3, RETENTION_DAYS = 400, STATS_CACHE_SAVE_DELAY_MS = 10000;
 const CACHE_FILE = Object.freeze(["plugins", "orbit-notify", "stats-cache", "days-v1.json"]);
 const RULE_SEGMENTS = ["archive", "archives", "Archived", "归档", "private", "Private", "私有", "私人", "Notes"];
+const SAMPLE_DIR = "团队/成员/Alice (@alice)/";
 const RULE_PAGES = [
-  ".hidden/Page.md", "Notes/Drawing.excalidraw.md", "团队/成员/Alice (@alice)/任务与待办.md",
-  "团队/成员/Alice (@alice)/个人看板.md", "团队/成员/Alice (@alice)/已完成任务 2026 Q1.md",
+  ".hidden/Page.md", "Notes/Drawing.excalidraw.md", `${SAMPLE_DIR}任务与待办.md`,
+  `${SAMPLE_DIR}个人看板.md`, `${SAMPLE_DIR}已完成任务 2026 Q1.md`,
 ];
-const RULE_FILES = [".hidden/image.png", "团队/成员/Alice (@alice)/orbit-member-folder.json", "Notes/data.json"];
+const RULE_FILES = [".hidden/image.png", `${SAMPLE_DIR}orbit-member-folder.json`, "Notes/data.json"];
 const deviceOffset = () => -new Date().getTimezoneOffset();
 const deviceZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { return ""; } };
 const userIgnoreFilters = app => { try { const raw = app?.vault?.getConfig?.("userIgnoreFilters"); return Array.isArray(raw) ? raw.map(String) : []; } catch { return []; } };
@@ -65,20 +66,35 @@ function readDays(val) {
   for (const [day, rec] of Object.entries(val?.days && typeof val.days === "object" ? val.days : {})) if (validRecord(day, rec)) days.set(day, rec);
   return days;
 }
+const ACTIVE_TMPS = new Set(), WRITE_CHAINS = new Map();
+let tmpSeq = 0;
+
 function createStatsCache({ app, gitReader, logger = null, fs = require("node:fs"), paths = require("node:path"), now = () => Date.now(), setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
-  let generation = null, serial = 0, loading = null, saveTimer = null, writing = null;
+  let generation = null, serial = 0, loading = null, saveTimer = null, writing = null, resolvedFile = "";
   let writes = 0, ignored = null, ignoreCheck = null, reportedNotIgnored = false, lastFailure = "", disposed = false;
   const stats = { reads: 0, writes: 0, wiped: 0, migrated: 0, removedTemporaries: 0, ignoreChecks: 0 };
   const clearSave = () => { if (saveTimer !== null) { clearTimer(saveTimer); saveTimer = null; } };
   const canFlush = cur => Boolean(!writing && cur && cur.dirty && !cur.pending && cur.writable);
-  const trackWrite = p => { const t = p.finally(() => { if (writing === t) writing = null; }); return (writing = t); };
+  const runWrite = (cur, forceDisposing = false) => {
+    const key = resolvedFile;
+    const prev = (key && WRITE_CHAINS.get(key)) || writing || Promise.resolve();
+    const t = prev.catch(() => {}).then(() => writeAsync(cur, forceDisposing)).finally(() => {
+      if (writing === t) writing = null;
+      if (key && WRITE_CHAINS.get(key) === t) WRITE_CHAINS.delete(key);
+    });
+    writing = t;
+    if (key) WRITE_CHAINS.set(key, t);
+    return t;
+  };
   async function cacheFile() {
     try {
       const base = app?.vault?.adapter?.getBasePath?.();
       if (typeof base !== "string" || !base) return "";
       const home = paths.join(base, ...String(app.vault.configDir || ".obsidian").split("/"), ...CACHE_FILE.slice(0, 2));
       await fs.promises.stat(home);
-      return paths.join(home, ...CACHE_FILE.slice(2));
+      const file = paths.join(home, ...CACHE_FILE.slice(2));
+      resolvedFile = file;
+      return file;
     } catch { return ""; }
   }
   const isIgnored = () => (ignored === true ? Promise.resolve(true) : (ignoreCheck ||= (async () => {
@@ -95,10 +111,16 @@ function createStatsCache({ app, gitReader, logger = null, fs = require("node:fs
   async function load(zone, tz, key, rules) {
     const base = { key, zone, tz, rules }, file = await cacheFile();
     if (!file || !(await isIgnored())) return newGen(base);
+    const inFlight = WRITE_CHAINS.get(file);
+    if (inFlight) await inFlight.catch(() => {});
     try {
       const folder = paths.dirname(file), name = paths.basename(file);
       for (const e of await fs.promises.readdir(folder)) {
-        if (e !== name && e.startsWith(`${name}.`) && e.endsWith(".tmp")) { await fs.promises.rm(paths.join(folder, e), { force: true }); stats.removedTemporaries++; }
+        const full = paths.join(folder, e);
+        if (e !== name && e.startsWith(`${name}.`) && e.endsWith(".tmp") && !ACTIVE_TMPS.has(full)) {
+          await fs.promises.rm(full, { force: true });
+          stats.removedTemporaries++;
+        }
       }
     } catch {}
     let val = null;
@@ -157,36 +179,64 @@ function createStatsCache({ app, gitReader, logger = null, fs = require("node:fs
       index: current.index.snapshot(), days: Object.fromEntries([...current.days].sort((a, b) => (a[0] < b[0] ? -1 : 1))),
     });
   }
+  const onWriteOk = () => { writes++; stats.writes++; lastFailure = ""; };
+  const onWriteErr = (cur, err) => {
+    cur.dirty = true;
+    const code = err?.code || err?.name || "Error";
+    if (code !== lastFailure) { lastFailure = code; logger?.warn?.("notify.stats-cache-write-failed", { error: code }); }
+  };
+  const tempOf = file => `${file}.${process.pid}.${++tmpSeq}.tmp`;
   async function writeAsync(current, forceDisposing = false) {
     if (!current || !current.dirty || current.pending || (!forceDisposing && current !== generation)) return;
     if (!current.writable) { current.writable = await isIgnored(); if (!current.writable || (!forceDisposing && current !== generation)) return; }
     const file = await cacheFile();
     if (!file) return;
     current.dirty = false;
-    const text = serialize(current), temp = `${file}.tmp`;
+    const text = serialize(current), temp = tempOf(file);
+    ACTIVE_TMPS.add(temp);
     try {
       await fs.promises.mkdir(paths.dirname(file), { recursive: true });
       await fs.promises.writeFile(temp, text, "utf8");
       await fs.promises.rename(temp, file);
-      writes++;
-      stats.writes++;
-      lastFailure = "";
+      onWriteOk();
     } catch (err) {
-      current.dirty = true;
-      const code = err?.code || err?.name || "Error";
-      if (code !== lastFailure) { lastFailure = code; logger?.warn?.("notify.stats-cache-write-failed", { error: code }); }
+      await fs.promises.rm(temp, { force: true }).catch(() => {});
+      onWriteErr(current, err);
+    } finally {
+      ACTIVE_TMPS.delete(temp);
     }
   }
-  function save() { clearSave(); const cur = generation; return trackWrite((writing || Promise.resolve()).catch(() => {}).then(() => writeAsync(cur))); }
+  function save() { clearSave(); return runWrite(generation); }
   function schedule(cur) { if (!cur || disposed) return; cur.dirty = true; if (saveTimer === null) saveTimer = setTimer(() => { saveTimer = null; void save(); }, STATS_CACHE_SAVE_DELAY_MS); }
-  function flushSync() { clearSave(); if (!canFlush(generation)) return false; void save(); return true; }
+  function flushSync() {
+    clearSave();
+    const cur = generation;
+    if (!canFlush(cur) || !resolvedFile || WRITE_CHAINS.has(resolvedFile) || typeof fs.writeFileSync !== "function" || typeof fs.renameSync !== "function") return false;
+    cur.dirty = false;
+    const text = serialize(cur), temp = tempOf(resolvedFile);
+    ACTIVE_TMPS.add(temp);
+    try {
+      fs.mkdirSync?.(paths.dirname(resolvedFile), { recursive: true });
+      fs.writeFileSync(temp, text, "utf8");
+      fs.renameSync(temp, resolvedFile);
+      onWriteOk();
+      return true;
+    } catch (err) {
+      try { fs.rmSync?.(temp, { force: true }); } catch {}
+      onWriteErr(cur, err);
+      return false;
+    } finally {
+      ACTIVE_TMPS.delete(temp);
+    }
+  }
   function dispose() {
-    if (disposed) return;
+    if (disposed) return writing || Promise.resolve();
     clearSave();
     const cur = generation;
     disposed = true;
     generation = loading = null;
-    if (canFlush(cur)) trackWrite(writeAsync(cur, true));
+    if (cur && cur.dirty && !cur.pending && cur.writable) return runWrite(cur, true);
+    return writing || Promise.resolve();
   }
   return {
     open, changed(cur) { cur.revision++; schedule(cur); }, schedule, save, flushSync, dispose,
@@ -194,4 +244,4 @@ function createStatsCache({ app, gitReader, logger = null, fs = require("node:fs
     get timerPending() { return saveTimer !== null; }, get stats() { return { ...stats, writes }; },
   };
 }
-module.exports = { STATS_CACHE_VERSION, STATS_CACHE_SAVE_DELAY_MS, createStatsCache, rulesDigest, legacyRulesDigest, validRecord };
+module.exports = { STATS_CACHE_VERSION, STATS_CACHE_SAVE_DELAY_MS, createStatsCache, rulesDigest, legacyRulesDigest };

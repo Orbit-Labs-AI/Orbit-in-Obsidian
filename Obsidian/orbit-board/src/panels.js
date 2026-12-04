@@ -1818,25 +1818,16 @@ const noticesPanel = {
   toggleNotice(item, open = !this.noticeVisit().open.has(item.id)) {
     const st = this.noticeVisit();
     open ? st.open.add(item.id) : st.open.delete(item.id);
-    if (open && item.row && !item.read) {
-      st.kept.add(item.id); st.localRead.add(item.id);
-      const api = notifyApi(appOf(this));
-      if (api) runView(this, "Mark as read", () => api.markRead([item.row], true));
-    }
+    if (open) { const p = markNoticeRead(this, item); if (p) runView(this, "Mark as read", () => p); }
     this.pendingFocusKey = `notice:${item.id}`;
     this.renderData();
   },
   async jumpNotice(item, target) {
-    const api = notifyApi(appOf(this));
-    if (item.row && !item.read && item.record && api) {
-      const s = this.noticeVisit();
-      s.kept.add(item.id); s.localRead.add(item.id);
-      await api.markRead([item.row], true);
-    }
+    if (item.record) await markNoticeRead(this, item);
     return target.run();
   },
   async archiveNotice(item) {
-    const st = this.noticeVisit(), api = notifyApi(appOf(this));
+    const st = this.noticeVisit(), api = nApi(this);
     if (!api || !item.row) return;
     st.kept.delete(item.id); st.localRead.delete(item.id); st.archived.add(item.id);
     this.renderData();
@@ -1844,7 +1835,7 @@ const noticesPanel = {
     catch (err) { st.archived.delete(item.id); this.renderData(); throw err; }
   },
   async restoreNotice(item) {
-    const api = notifyApi(appOf(this));
+    const api = nApi(this);
     if (!api || !item.row) return;
     this.noticeVisit().archived.delete(item.id);
     await api.markRead([item.row], false);
@@ -1888,11 +1879,20 @@ const noticesPanel = {
     row.focus({ preventScroll: true });
   },
   composeNotice() {
-    const api = notifyApi(appOf(this));
+    const api = nApi(this);
     if (!api) throw new Error(NOTIFY_MISSING);
     new NoticeModal(this.plugin, api).open();
   },
 };
+
+const nApi = view => notifyApi(appOf(view));
+function markNoticeRead(view, item) {
+  const api = nApi(view);
+  if (!item.row || item.read || !api) return null;
+  const st = view.noticeVisit();
+  st.kept.add(item.id); st.localRead.add(item.id);
+  return api.markRead([item.row], true);
+}
 
 class NoticeModal extends BoardModal {
   constructor(plugin, api) { super(plugin); this.api = api; }
@@ -1941,13 +1941,10 @@ class NoticeModal extends BoardModal {
 
 module.exports = {
   mentionsPanel, reviewsPanel, postsPanel, decisionsPanel, noticesPanel,
-  MENTION_KINDS, MENTION_ACTION_DEADLINE_MS, mentionText, breadcrumb, headingTrail, fileName,
-  waitingFor, refusal, INVOLVED, REVIEW_FLASH_MS,
-  revealThread, withoutDeletedPages, postRelated, plainLine,
-  DecisionSummaryModal, renderDecisionSummary, mountDecisionSummary, linkMention, linkedDecisions, decisionState, heldBallotsFor, decisionRelated, decisionWaits,
-  indexBallots, readBallots, voteWake,
-  coldRecord, retryCold, warmRecord, coldTopics, thawTopics, olderRow,
-  NoticeModal, notifyApi, groupOf, followPath: followNoticePath,
-  addressingOptions, renderNoticeAddressing, EVERYONE,
-  DAY_TITLES, noticeTime, dayKey, dayTitle, byDay, placeNotices, settleVisit, newestFirst: newestNotices,
+  MENTION_KINDS, mentionText, breadcrumb, fileName,
+  waitingFor, refusal, INVOLVED, REVIEW_FLASH_MS, plainLine,
+  DecisionSummaryModal, mountDecisionSummary, linkMention, linkedDecisions, decisionState, heldBallotsFor, decisionRelated, decisionWaits,
+  indexBallots, coldRecord, retryCold, warmRecord, coldTopics, thawTopics, olderRow,
+  notifyApi, followPath: followNoticePath,
+  addressingOptions, dayKey, dayTitle, placeNotices, settleVisit,
 };

@@ -1,15 +1,16 @@
 "use strict";
-const { addDays, dayKey, dayRange, dayStart } = require("../../orbit-collab-core/stats");
+const { addDays, dayKey, dayRange, dayStart } = require("../../orbit-core/stats/stats");
 const { yieldTurn } = require("../../orbit-collab-core/schedule");
-const { digest, hiddenPath, protectedPath, archivedPath } = require("../../orbit-collab-core/markdown");
+const { digest, hiddenPath, protectedPath, archivedPath } = require("../../orbit-core/collab/markdown");
 const { inStore } = require("../../orbit-collab-core/store-layout");
 const { agentFolderOf, spellAs, rootNames } = require("../../orbit-collab-core/vault-paths");
-const { personColor } = require("../../orbit-collab-core/person-style");
+const { personColor } = require("../../orbit-core/collab/person-style");
 const { reviewPagePath } = require("../../orbit-collab-core/notifications");
-const { agentAuthored } = require("../../orbit-collab-core/document-metadata");
-const { boardKindOf } = require("../../orbit-collab-core/properties");
+const { agentAuthored } = require("../../orbit-core/collab/document-metadata");
+const { boardKindOf } = require("../../orbit-core/collab/properties");
 const { decisionState } = require("../../orbit-core/collab/decisions-tally");
 const { validLogin } = require("../../orbit-core/runtime/login");
+const { safely } = require("./common");
 const { LOOKBACK_MS, skipPage, skipFile, frontMatterInfo, copiesOf, dayBuilder, recordFacts, mapGet } = require("./stats-records");
 const { buildStats } = require("./stats-build");
 const { createStatsCache } = require("./stats-cache");
@@ -30,7 +31,6 @@ const PUBLIC_MESSAGES = new Set([
   "Orbit Notify is unloading.", "Git activity needs a desktop vault folder.", "days must be 7, 30, 90 or 365.",
 ]);
 
-const safely = (read, fallback) => { try { return read(); } catch { return fallback; } };
 const errName = e => e?.name || "Error";
 const resolveMove = (api, p) => { const m = safely(() => api?.moves?.resolve?.(p), null); return typeof m === "string" && m ? m : ""; };
 const chunksOf = days => days.reduce((out, d) => {
