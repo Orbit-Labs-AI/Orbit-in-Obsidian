@@ -215,17 +215,17 @@ class OrbitPersonalPlugin extends Plugin {
           await markMigrated(this.app);
         }
       }
+      await Promise.all([
+        this.choiceService?.start?.().catch(() => {}),
+        this.lifecycleService?.start?.().catch(() => {}),
+      ]);
       if (this.disposed) return;
       this.started = true;
       this.setIssue("startup", null);
       this.saveLocalValue(STARTED_KEY, true);
       this.changed(true);
       void this.guide?.check?.({ created: this.storeCreated === true });
-      await Promise.all([
-        this.choiceService?.start?.().catch(() => {}),
-        this.lifecycleService?.start?.().catch(() => {}),
-        this.reminderService?.start?.(),
-      ]);
+      await this.reminderService?.start?.();
     } catch (error) {
       if (this.disposed) return;
       this.logger?.error("plugin.start-failed", error);
@@ -348,6 +348,7 @@ class OrbitPersonalPlugin extends Plugin {
         }
       case "reminders.list": {
         this.assertReady();
+        if (!this.reminderService.started) await this.reminderService.start();
         const rows = this.reminderService.list();
         this.reminderService.keepAlive?.(rows);
         return rows;

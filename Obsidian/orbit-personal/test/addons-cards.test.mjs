@@ -311,4 +311,39 @@ describe("Orbit Cards (Personal opt-in network add-on)", () => {
     assert.equal(BUILD_BANNED.test(renderSrc), false);
     assert.equal(PERSONAL_BANNED_WORDING.test(renderSrc), false);
   });
+
+  it("blocks non-http URLs in renderCard, handles hex/out-of-range HTML entities and </head> inside scripts, and observes detached hosts", () => {
+    const renderMod = require("../plugins/orbit-tweet-card/src/render.js");
+    const fetchApi = require("../plugins/orbit-tweet-card/src/fetch.js");
+    const env = renderEnv();
+    const host = env.doc.createElement("div");
+    renderMod.renderCard(host, {
+      state: "ok",
+      card: { kind: "web", url: "javascript:alert(1)", title: "Bad", image: "data:text/html,<svg>", description: "d", site: "s" },
+    }, { url: "javascript:alert(1)", lang: "en" });
+    assert.equal(host.querySelectorAll("a[href]").length, 0);
+    assert.equal(host.querySelectorAll("img[src]").length, 0);
+
+    const parsed = fetchApi.parseOgHtml("<head><script>var s = '</head>';</script><meta property=\"og:title\" content=\"Hi &#x41; &#99999999;\"></head>", "https://example.com/");
+    assert.equal(parsed.title, "Hi A &#99999999;");
+
+    let observed = 0, disconnected = 0;
+    const prevIO = env.doc.defaultView.IntersectionObserver;
+    env.doc.defaultView.IntersectionObserver = class {
+      constructor(cb) { this.cb = cb; }
+      observe() { observed++; }
+      disconnect() { disconnected++; }
+    };
+    try {
+      const plugin = new OrbitCardsPlugin({ plugins: { plugins: {} }, vault: { adapter: {} } }, { id: "orbit-tweet-card" });
+      plugin.store = { peek: () => null, resolve: async () => ({ state: "error" }), saveToDisk: async () => {} };
+      const detached = env.doc.createElement("div");
+      plugin.mount(detached, "https://example.com/a", null, null);
+      assert.equal(observed, 1, "detached CM6/post-processor host must still use IntersectionObserver");
+      plugin.onunload();
+      assert.equal(disconnected, 1, "observers must disconnect on unload");
+    } finally {
+      env.doc.defaultView.IntersectionObserver = prevIO;
+    }
+  });
 });

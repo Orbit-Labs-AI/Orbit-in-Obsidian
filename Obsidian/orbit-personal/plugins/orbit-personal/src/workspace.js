@@ -54,8 +54,16 @@ function normalizeValues(raw = {}, prev = null) {
 }
 
 function freezeRecord({ id, source, heads, values }) {
-  return Object.freeze({ id, nativeKind: "task", source: Object.freeze({ ...source }), heads: Object.freeze([...heads]),
-    values: Object.isFrozen(values) ? values : Object.freeze({ ...values }) });
+  const isCheckbox = source?.kind === "checkbox";
+  const isPersonal = source?.kind === "db" || source?.kind === "personal" || Boolean(source?.personal);
+  const frozenSource = Object.freeze({ ...source, ...(isPersonal ? { personal: true } : {}) });
+  return Object.freeze({
+    id,
+    nativeKind: isCheckbox ? "todo" : "task",
+    source: frozenSource,
+    heads: Object.freeze([...heads]),
+    values: Object.isFrozen(values) ? values : Object.freeze({ ...values }),
+  });
 }
 
 class WorkspaceService {
@@ -359,21 +367,23 @@ class WorkspaceService {
       const current = this.records.get(id);
       if (!current) throw new Error("Personal task no longer exists.");
       if (expectedHeads && !sameHeads(current.heads, expectedHeads)) throw Object.assign(new Error("Task changed. Refresh and try again."), { code: "CONFLICT" });
-      if (current.source.kind === "checkbox" && patch.status !== undefined && Object.keys(patch).length === 1) {
+      if (current.source.kind === "checkbox") {
         const file = this.app.vault.getAbstractFileByPath(current.source.path);
-        if (file instanceof TFile) {
-          const mark = patch.status === "done" ? "x" : patch.status === "canceled" ? "-" : " ";
-          await this.app.vault.process(file, raw => {
-            const lines = raw.split("\n");
-            if (lines[current.source.line] && CHECKBOX_LINE.test(lines[current.source.line])) {
-              lines[current.source.line] = lines[current.source.line].replace(CHECKBOX_LINE, `$1${mark}$3$4`);
-            }
-            return lines.join("\n");
+        if (!(file instanceof TFile)) throw new Error("Checkbox note no longer exists.");
+        const mark = patch.status === "done" ? "x" : patch.status === "canceled" ? "-" : patch.status !== undefined ? " " : null;
+        const nextTitle = patch.title !== undefined ? String(patch.title || "").replace(/[\r\n\0]+/g, " ").trim() : null;
+        await this.app.vault.process(file, raw => {
+          const lines = raw.split("\n"), line = lines[current.source.line];
+          if (!line || !CHECKBOX_LINE.test(line)) return raw;
+          lines[current.source.line] = line.replace(CHECKBOX_LINE, (_, p1, p2, p3, p4) => {
+            const bid = BLOCK_ID_TAIL.exec(p4)?.[0] || "";
+            return `${p1}${mark ?? p2}${p3}${nextTitle !== null ? `${nextTitle}${bid}` : p4}`;
           });
-          this.fileCache.delete(file.path);
-          await this.scanInternal();
-          return this.records.get(id) || current;
-        }
+          return lines.join("\n");
+        });
+        this.fileCache.delete(file.path);
+        await this.scanInternal();
+        return this.records.get(id) || current;
       }
       const nextValues = normalizeValues({ ...patch, updatedAt: new Date().toISOString() }, current.values);
       this.assertRelations(id, nextValues, this.list().filter(r => r.id !== id));
@@ -434,8 +444,10 @@ class WorkspaceService {
         }
       }
       if (!dryRun && imported) {
-        if (keptText.trim()) await adapter.write(path, `${keptText}\n`);
+        await adapter.write(path, keptText.trim() ? `${keptText}\n` : "");
         this.fileCache.delete(path);
+        this.vaultRecords.clear();
+        for (const entry of this.fileCache.values()) for (const r of entry.records) this.vaultRecords.set(r.id, r);
         this.rebuild();
       }
       return { tasks: out, keptText, stats: {

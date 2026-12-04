@@ -52,7 +52,12 @@ class OrbitCardsPlugin extends Plugin {
     this.addCommand({ id: "toggle-offline", name: c.toggleOffline, callback: () => { const on = setOffline(this.app,
       !isOffline(this.app)); new Notice(`${c.toggleOffline}: ${on ? "ON" : "OFF"}`); this.refreshAll(false); } });
   }
-  onunload() { this.unloaded = true; void this.store?.saveToDisk(); }
+  onunload() {
+    this.unloaded = true;
+    for (const io of this.ios || []) { try { io.disconnect(); } catch {} }
+    this.ios?.clear?.();
+    void this.store?.saveToDisk();
+  }
   lang() { return /^en/i.test(String(this.app?.plugins?.plugins?.["orbit-personal"]?.settings?.language || "")) ? "en" : "zh"; }
   projectsApi() { return this.app?.plugins?.plugins?.["orbit-projects"]?.api || null; }
   onPaste(evt, editor) {
@@ -79,8 +84,17 @@ class OrbitCardsPlugin extends Plugin {
     renderCard(host, hit, { url, width, lang, onResize, onRetry: () => this.loadInto(host, url, width, onResize, true) });
     if (hit && (hit.state !== "ok" || !hit.stale || offline)) return;
     const run = () => { if (!this.unloaded) void this.loadInto(host, url, width, onResize, false); };
-    if (typeof globalThis.IntersectionObserver === "function" && host.isConnected) {
-      const io = new globalThis.IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) { io.disconnect(); run(); } });
+    const IO = host.ownerDocument?.defaultView?.IntersectionObserver || globalThis.IntersectionObserver;
+    if (typeof IO === "function") {
+      this.ios ||= new Set();
+      const io = new IO(es => {
+        if (es.some(e => e.isIntersecting)) {
+          io.disconnect();
+          this.ios.delete(io);
+          run();
+        }
+      });
+      this.ios.add(io);
       io.observe(host);
     } else run();
   }

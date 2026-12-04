@@ -79,7 +79,10 @@ export async function run(env, built, run, results) {
     run.check('Document lifecycle computes impact, archives/restores and indexes Orbit/data/attachments.json', impact.ok && archived.ok && restored.ok && manifest.ok && Array.isArray(manifest.result.assets), { impact, archived, restored, manifest });
 
     const notifyList = await request(plain, { operation: 'reminders.list' });
-    run.check('Reminders include due task and choice revisit items', notifyList.ok && Array.isArray(notifyList.result?.items || notifyList.result), notifyList);
+    const reminderRows = Array.isArray(notifyList.result) ? notifyList.result : notifyList.result?.items || [];
+    const hasDueTask = reminderRows.some(r => r.kind === 'task' && r.targetId === createdTask.result?.id);
+    const hasChoiceRevisit = reminderRows.some(r => r.kind === 'choice' && r.targetId === choice.result?.id);
+    run.check('Reminders include due task and choice revisit items', notifyList.ok && hasDueTask && hasChoiceRevisit, { hasDueTask, hasChoiceRevisit, count: reminderRows.length });
 
     const pdfStandalone = await plain.eval(async () => {
       const mgr = window.app.plugins;

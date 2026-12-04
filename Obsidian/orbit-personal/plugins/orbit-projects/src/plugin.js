@@ -43,12 +43,39 @@ class OrbitProjectsPlugin extends Plugin {
     this.api = Object.freeze({ version: 1, projects: () => this.projects(), projectOf: p => this.projectOf(p), connected: () => this.connected(),
       open: o => this.open(o), openBindModal: o => this.openBindModal(o), lookup: u => this.lookup(u), fetchCard: u => this.fetchCard(u),
       request: r => this.handleRequest(r) });
-    for (const e of ["orbit-language:changed", "orbit-personal:loaded"]) this.registerEvent(this.app.workspace.on(e, () => this.refreshViews()));
+    for (const e of ["orbit-language:changed", "orbit-personal:loaded"]) this.registerEvent(this.app.workspace.on(e, () => {
+      this.registerRouter();
+      this.refreshViews();
+    }));
     this.registerEvent(this.app.workspace.on("orbit-notify:loaded", () => this.registerNotifyProviders()));
     this.boundProjects = await loadBindings(this.app.vault); this.publications = await loadPublications(this.app.vault);
     if (this.unloaded) return;
     this.auth = await resolveAuth(this.app); this.registerNotifyProviders();
-    this.dropRoute = this.app?.[Symbol.for("orbit.shared.v1")]?.router?.register?.("projects.openItem", p => this.open(p), this) || null;
+    this.registerRouter();
+  }
+  ensureRouter() {
+    if (!this.app || typeof this.app !== "object") return null;
+    const shared = (this.app[Symbol.for("orbit.shared.v1")] ||= {});
+    if (typeof shared.router?.register === "function") return shared.router;
+    const routes = new Map();
+    return (shared.router = {
+      register(route, handler, owner = null) {
+        const entry = { handler, owner };
+        routes.set(route, entry);
+        return () => { if (routes.get(route) === entry) routes.delete(route); };
+      },
+      has: route => routes.has(route),
+      async open(route, payload, options) {
+        const entry = routes.get(route);
+        return entry ? (await entry.handler(payload, options), true) : false;
+      },
+      releaseOwner(owner) { for (const [k, v] of [...routes]) if (v.owner === owner) routes.delete(k); },
+    });
+  }
+  registerRouter() {
+    if (this.unloaded) return;
+    this.dropRoute?.();
+    this.dropRoute = this.ensureRouter()?.register("projects.openItem", p => this.open(p), this) || null;
   }
   onunload() { this.unloaded = true; this.withdrawNotifyProviders(); this.dropRoute?.(); this.github?.dispose(); releaseKitStyles(this); }
   projects() { return this.boundProjects.map(p => ({ ...p })); }

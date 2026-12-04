@@ -357,4 +357,76 @@ describe("Orbit Projects (Personal opt-in network add-on)", () => {
       }
     }
   });
+
+  it("blocks backtick XSS and non-http links, preserves filter focus, ignores empty quick-issue, handles non-JSON 502, and registers router after late personal load", async () => {
+    const env = renderEnv();
+    const prevDoc = globalThis.document;
+    globalThis.document = env.doc;
+    try {
+      const host = env.doc.createElement("div");
+      const rendered = viewMod.renderSafeBody(host, "Check `<img src=x onerror=alert(1)>` and <script>bad()</script>");
+      assert.equal(rendered.querySelectorAll("img").length, 0);
+      assert.equal(rendered.querySelectorAll("script").length, 0);
+      assert.ok(rendered.textContent.includes("<img src=x onerror=alert(1)>"));
+      assert.equal(viewMod.safeHttpUrl("javascript:alert(1)"), "");
+      assert.equal(viewMod.safeHttpUrl("https://github.com/acme/site/pull/1"), "https://github.com/acme/site/pull/1");
+
+      const badRes = new (require("node:events").EventEmitter)();
+      badRes.statusCode = 502;
+      badRes.headers = { "content-type": "text/html" };
+      const gh = new github.GitHubClient({
+        requestImpl: (_u, _o, cb) => {
+          const req = new (require("node:events").EventEmitter)();
+          req.write = () => {};
+          req.end = () => { cb(badRes); badRes.emit("data", Buffer.from("<html>Bad Gateway</html>")); badRes.emit("end"); };
+          req.destroy = () => {};
+          return req;
+        },
+      });
+      await assert.rejects(() => gh.request("https://api.github.com/repos/acme/site"), /GitHub HTTP 502/);
+      gh.dispose();
+
+      let quickIssues = 0;
+      const listeners = new Map();
+      const app = {
+        vault: makeMemoryVault(),
+        workspace: {
+          on: (evt, cb) => { if (!listeners.has(evt)) listeners.set(evt, []); listeners.get(evt).push(cb); return { evt, cb }; },
+          trigger: (evt, ...a) => { for (const fn of listeners.get(evt) || []) fn(...a); },
+          getLeavesOfType: () => [],
+        },
+        plugins: { plugins: {} },
+      };
+      const plugin = new OrbitProjectsPlugin(app, { id: "orbit-projects", dir: ".obsidian/plugins/orbit-projects" });
+      plugin.registerView = () => {};
+      plugin.addCommand = () => {};
+      await plugin.onload();
+      assert.equal(app[Symbol.for("orbit.shared.v1")].router.has("projects.openItem"), true);
+      plugin.boundProjects = [{ repo: "acme/site", folder: "Site" }];
+      plugin.repoCache.set("acme/site", {
+        pulls: [{ kind: "pr", repo: "acme/site", number: 1, title: "Alpha", state: "open", url: "javascript:alert(1)", body: "" }],
+        issues: [],
+      });
+      plugin.createQuickIssue = async () => { quickIssues++; };
+      const view = new viewMod.ProjectsView({ app }, plugin);
+      view.contentEl = env.doc.createElement("div");
+      await view.onOpen();
+      const firstFilter = view.filterEl;
+      firstFilter.value = "Alp";
+      firstFilter.dispatchEvent(env.event("input"));
+      assert.equal(view.filterEl, firstFilter, "typing in filter must not rebuild/destroy input node");
+      firstFilter.value = "   ";
+      firstFilter.dispatchEvent(env.event("input"));
+      const newIssueBtn = [...view.contentEl.querySelectorAll("button")].find(b => b.textContent === "New issue" || b.textContent === "新建议题");
+      assert.ok(newIssueBtn);
+      newIssueBtn.dispatchEvent(env.event("click"));
+      assert.equal(quickIssues, 0, "empty filter must not create a literal placeholder issue");
+      await view.openItem(plugin.itemsOf("acme/site").pulls[0]);
+      assert.equal([...view.contentEl.querySelectorAll("a")].filter(a => String(a.getAttribute("href") || "").startsWith("javascript:")).length, 0);
+      plugin.onunload();
+      assert.equal(app[Symbol.for("orbit.shared.v1")].router.has("projects.openItem"), false);
+    } finally {
+      globalThis.document = prevDoc;
+    }
+  });
 });

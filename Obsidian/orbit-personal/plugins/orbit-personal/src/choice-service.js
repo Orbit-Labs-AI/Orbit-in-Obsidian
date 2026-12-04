@@ -69,20 +69,22 @@ class ChoiceService {
   }
   enqueue(op) { const run = this.queue.then(op); this.queue = run.catch(() => {}); return run; }
   async start() { await this.reload(); }
-  async reload() {
-    const root = place("choices");
-    this.records.clear();
-    if (await this.adapter.exists(root)) {
-      const files = ((await this.adapter.list(root)).files || []).filter(f => f.endsWith(".json"));
-      await Promise.all(files.map(async f => {
-        try {
-          const data = JSON.parse(await this.adapter.read(f));
-          if (data && data.schema === 1 && UUID.test(data.id || "")) this.records.set(data.id, Object.freeze(data));
-        } catch {}
-      }));
-    }
-    this.loaded = true;
-    this.notify();
+  reload() {
+    return this.enqueue(async () => {
+      const root = place("choices");
+      this.records.clear();
+      if (await this.adapter.exists(root)) {
+        const files = ((await this.adapter.list(root)).files || []).filter(f => f.endsWith(".json"));
+        await Promise.all(files.map(async f => {
+          try {
+            const data = JSON.parse(await this.adapter.read(f));
+            if (data && data.schema === 1 && UUID.test(data.id || "")) this.records.set(data.id, Object.freeze(data));
+          } catch {}
+        }));
+      }
+      this.loaded = true;
+      this.notify();
+    });
   }
   list(filter = {}) {
     let out = [...this.records.values()].filter(r => !r.deleted || filter.includeDeleted);

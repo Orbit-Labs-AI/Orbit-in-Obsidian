@@ -102,4 +102,53 @@ describe("Personal structured Task DB, migration, reviews and bug regressions", 
     assert.equal(fileMenuRegistrations, 1);
     plugin.onunload();
   });
+
+  it("classifies DB tasks as personal tasks, checkboxes as todos edited in-place, clears pure-legacy migration, and serializes startup/choice reload", async () => {
+    const boardUi = require("../plugins/orbit-board/src/ui.js");
+    const { ChoiceService } = require("../plugins/orbit-personal/src/choice-service.js");
+    const app = memoryApp();
+    const onlyLegacyBlock = tasks.taskBlock(tasks.taskData({ id: UUID1, title: "Only migrated", status: "todo" }), "");
+    const pureLegacy = tasks.taskListText().replace("<!-- orbit-status-section:todo -->\n\n", `<!-- orbit-status-section:todo -->\n\n${onlyLegacyBlock}\n`);
+    app.put(place("tasks"), pureLegacy);
+    app.put("Notes/box.md", "- [ ] Buy milk\n");
+    const plugin = recordPlugin(app);
+    const ws = new WorkspaceService(plugin);
+    await ws.start();
+
+    const cb = ws.list().find(r => r.values.title === "Buy milk");
+    assert.equal(cb.nativeKind, "todo");
+    assert.equal(boardUi.isTodo(cb), true);
+    assert.equal(boardUi.holdsRel(cb), false);
+    await ws.updateTask(cb.id, { title: "Buy oat milk", status: "done" });
+    assert.equal(app.files.get("Notes/box.md"), "- [x] Buy oat milk\n");
+    assert.equal(ws.dbRecords.has(cb.id), false, "checkbox edit must stay in note, never shadow into Task DB");
+
+    const dbTask = await ws.createTask({ title: "DB task with link", links: ["Notes/box.md"] }, UUID2);
+    assert.equal(dbTask.nativeKind, "task");
+    assert.equal(dbTask.source.personal, true);
+    assert.equal(boardUi.holdsRel(dbTask), true);
+    assert.deepEqual(boardUi.docLinks(dbTask), ["Notes/box.md"]);
+
+    const mig = await ws.migrateFromMarkdown(place("tasks"), { dryRun: false });
+    assert.equal(mig.applied, true);
+    assert.equal(await ws.removeTask(UUID1), true);
+    await ws.scan();
+    assert.equal(ws.get(UUID1), null, "deleted migrated task must not resurrect from Orbit/任务.md");
+    ws.dispose();
+
+    const cs = new ChoiceService(plugin);
+    const pReload = cs.reload();
+    const pCreate = cs.create({ title: "Concurrent choice", options: [{ label: "A" }, { label: "B" }] });
+    const [, createdChoice] = await Promise.all([pReload, pCreate]);
+    assert.equal(cs.get(createdChoice.id)?.title, "Concurrent choice", "reload must serialize with create");
+    cs.dispose();
+
+    const rApp = {};
+    const router = boardUi.getRouter(rApp);
+    const owner = {};
+    router.register("changes.open", () => {}, owner);
+    assert.equal(router.has("changes.open"), true);
+    router.releaseOwner(owner);
+    assert.equal(router.has("changes.open"), false);
+  });
 });

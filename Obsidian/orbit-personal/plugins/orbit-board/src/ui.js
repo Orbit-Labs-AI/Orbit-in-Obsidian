@@ -12,7 +12,7 @@ const NO_API = "Enable Orbit in Obsidian Personal first.", NO_TASK = "This task 
 const DEF_TASK = {
   title: "", description: "", status: "todo", priority: "none", labels: [], project: "", cycle: "", due: "", parentId: "", blockedBy: [], rank: 1024, archived: false };
 const NAT = { priority: "desc", due: "asc", updated: "desc", title: "asc", created: "desc" };
-const isTodo = r => r?.nativeKind === "todo", holdsRel = r => Boolean(r?.source?.personal), rank = r => (Number.isFinite(r?.values?.rank) ? r.values.rank : 0);
+const isTodo = r => r?.nativeKind === "todo", holdsRel = r => Boolean(r?.source?.personal || r?.source?.kind === "db"), rank = r => (Number.isFinite(r?.values?.rank) ? r.values.rank : 0);
 const tCase = v => (v === "in-progress" ? "In progress" : v === "in-review" ? "In review" : v ? v[0].toUpperCase() + v.slice(1) : "None");
 const fr = v => String(v ?? "").replace(/\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b|\b[0-9a-f]{40,64}\b/gi, t("Reference"));
 const plainTitle = r => (fr(r?.values?.title) || t("Untitled task")).replace(/!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (_m, a, b) => b
@@ -41,6 +41,7 @@ function getRouter(app) {
           },
     has: r => m.has(r),
     async open(r, p, o) { const e = m.get(r); return e ? (await e.handler(p, o), true) : false; },
+    releaseOwner(owner) { for (const [k, v] of [...m]) if (v.owner === owner) m.delete(k); },
   });
 }
 

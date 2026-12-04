@@ -2,7 +2,7 @@
 const { ItemView, Notice } = require("obsidian");
 const { ensureKitStyles } = require("../../../../orbit-core/ui/kit-styles");
 const { t } = require("../../../../orbit-core/runtime/i18n");
-const { escapeHtmlOutsideCode, sanitizeRenderedDom } = require("../../../../orbit-core/markdown/safe-markdown");
+const { sanitizeRenderedDom } = require("../../../../orbit-core/markdown/safe-markdown");
 const VIEW_TYPE = "orbit-projects-view";
 const mk = (doc, p, tag, cls, text, attrs) => {
   const e = doc.createElement(tag);
@@ -12,12 +12,36 @@ const mk = (doc, p, tag, cls, text, attrs) => {
   p.appendChild(e);
   return e;
   };
+const safeHttpUrl = raw => {
+  try {
+    const u = new URL(String(raw || "").trim());
+    return u.protocol === "https:" || u.protocol === "http:" ? u.href : "";
+  } catch {
+    return "";
+  }
+};
+const escapeHtmlAll = text => String(text || "").replace(/[&<>"']/g, ch => ({
+  "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;",
+}[ch]));
 function renderSafeBody(container, markdown) {
-  const doc = container.ownerDocument || globalThis.document; container.textContent = "";
+  const doc = container.ownerDocument || globalThis.document;
+  container.textContent = "";
   const el = doc.createElement("div");
   el.className = "orbit-proj-md";
-  el.innerHTML = escapeHtmlOutsideCode(String(markdown || "")).replace(/\r?\n/g, "<br>");
-  sanitizeRenderedDom(el, { policy: "strict" }); container.appendChild(el); return el;
+  const lines = String(markdown || "").split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    if (i > 0) el.appendChild(doc.createElement("br"));
+    const line = lines[i];
+    if (doc.createTextNode) el.appendChild(doc.createTextNode(line));
+    else {
+      const span = doc.createElement("span");
+      span.textContent = line;
+      el.appendChild(span);
+    }
+  }
+  sanitizeRenderedDom(el, { policy: "strict" });
+  container.appendChild(el);
+  return el;
 }
 class ProjectsView extends ItemView {
   constructor(leaf, plugin) {
@@ -56,20 +80,25 @@ class ProjectsView extends ItemView {
         this.render();
       } else if (this.filter) {
         this.filter = "";
-        this.render();
+        if (this.filterEl) this.filterEl.value = "";
+        this.renderBody();
       } return;
       }
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
     const rows = this.visibleItems();
-    if (e.key === "j" && rows.length) { this.selectedIdx = Math.min(rows.length - 1, this.selectedIdx + 1); this.render(); }
-    else if (e.key === "k" && rows.length) { this.selectedIdx = Math.max(0, this.selectedIdx - 1); this.render(); }
+    if (e.key === "j" && rows.length) { this.selectedIdx = Math.min(rows.length - 1, this.selectedIdx + 1); this.renderBody(); }
+    else if (e.key === "k" && rows.length) { this.selectedIdx = Math.max(0, this.selectedIdx - 1); this.renderBody(); }
     else if (e.key === "Enter" && rows[this.selectedIdx]) void this.openItem(rows[this.selectedIdx]);
     else if (e.key === "/") { e.preventDefault(); this.filterEl?.focus?.(); }
-    else if (e.key === "r") void this.plugin.refreshRepo(this.activeRepo).then(() => this.render());
+    else if (e.key === "r") void this.plugin.refreshRepo(this.activeRepo).then(() => this.renderBody()).catch(err => new Notice(String(err?.message || err)));
   }
   async openItem(item) {
-    this.selected = item; this.subTab = "conversation"; this.detail = null; this.render();
-    if (item.number && item.repo) { this.detail = await this.plugin.loadDetail(item.repo, item.number, item.kind); this.render(); }
+    this.selected = item; this.subTab = "conversation"; this.detail = null; this.renderBody();
+    if (item.number && item.repo) {
+      try { this.detail = await this.plugin.loadDetail(item.repo, item.number, item.kind); }
+      catch (err) { new Notice(String(err?.message || err)); }
+      this.renderBody();
+    }
   }
   render() {
     const doc = this.contentEl.ownerDocument || globalThis.document, root = this.contentEl;
@@ -79,18 +108,28 @@ class ProjectsView extends ItemView {
       const o = mk(doc, sel, "option", "", p.repo, { value: p.repo });
       if (p.repo === this.activeRepo) o.selected = true;
       }
-    sel.addEventListener("change", () => { this.activeRepo = sel.value; this.selected = null; this.selectedIdx = -1; this.render(); });
+    sel.addEventListener("change", () => { this.activeRepo = sel.value; this.selected = null; this.selectedIdx = -1; this.renderBody(); });
     const tabs = mk(doc, head, "div", "orbit-proj-tabs");
     for (const [k, lbl] of [["pr", t("Pull requests")], ["issue", t("Issues")], ["published", t("Published")]]) mk(doc, tabs, "button",
       `orbit-proj-tab${this.tab === k
       ? " is-active" : ""}`, lbl).addEventListener("click", () => { this.tab = k; this.selected = null; this.selectedIdx = -1; this.render(); });
     this.filterEl = mk(doc, head, "input", "orbit-proj-filter", "", { type: "search", placeholder: t("Filter items..."), value: this.filter });
-    this.filterEl.addEventListener("input", () => { this.filter = this.filterEl.value; this.render(); });
-    mk(doc, head, "button", "orbit-proj-tab", t("Refresh")).addEventListener("click", () => void this.plugin.refreshRepo(this.activeRepo).then(() => this.render()));
+    this.filterEl.addEventListener("input", () => { this.filter = this.filterEl.value; this.renderBody(); });
+    mk(doc, head, "button", "orbit-proj-tab", t("Refresh")).addEventListener("click", () => void this.plugin.refreshRepo(this.activeRepo).then(() => this.renderBody()).catch(err => new Notice(String(err?.message || err))));
     mk(doc, head, "button", "orbit-proj-tab", t("Actions")).addEventListener("click", () => this.plugin.openBindModal({}));
-    mk(doc, head, "button", "orbit-proj-tab", t("New issue")).addEventListener("click",
-      () => { if (this.activeRepo) void this.plugin.createQuickIssue(this.activeRepo, this.filter || t("New issue title...")); });
-    const body = mk(doc, root, "div", "orbit-proj-body"), list = mk(doc, body, "div", "orbit-proj-list"), rows = this.visibleItems();
+    mk(doc, head, "button", "orbit-proj-tab", t("New issue")).addEventListener("click", () => {
+      const title = this.filter.trim();
+      if (!this.activeRepo || !title) { this.filterEl?.focus?.(); return; }
+      void this.plugin.createQuickIssue(this.activeRepo, title).then(() => { this.filter = ""; if (this.filterEl) this.filterEl.value = ""; this.renderBody(); }).catch(err => new Notice(String(err?.message || err)));
+    });
+    this.bodyEl = mk(doc, root, "div", "orbit-proj-body");
+    this.renderBody();
+  }
+  renderBody() {
+    if (!this.bodyEl) { this.render(); return; }
+    const doc = this.contentEl.ownerDocument || globalThis.document, body = this.bodyEl;
+    body.textContent = "";
+    const list = mk(doc, body, "div", "orbit-proj-list"), rows = this.visibleItems();
     if (!this.plugin.projects().length) { mk(doc, list, "div", "orbit-proj-empty", t("No project connected.")); return; }
     if (!rows.length) mk(doc, list, "div", "orbit-proj-empty", t("No items match."));
     rows.forEach((item, i) => {
@@ -118,11 +157,12 @@ class ProjectsView extends ItemView {
   renderDetail(doc, body, item) {
     const pane = mk(doc, body, "aside", "orbit-proj-detail"), hd = mk(doc, pane, "div", "orbit-proj-detail__head");
     mk(doc, hd, "strong", "orbit-proj-title", `${item.number ? `#${item.number} ` : ""}${item.title || ""}`);
-    if (item.url) mk(doc, hd, "a", "orbit-proj-tab", t("Open on GitHub"), { href: item.url, target: "_blank", rel: "noopener noreferrer" });
+    const safeUrl = safeHttpUrl(item.url);
+    if (safeUrl) mk(doc, hd, "a", "orbit-proj-tab", t("Open on GitHub"), { href: safeUrl, target: "_blank", rel: "noopener noreferrer" });
     const st = mk(doc, pane, "div", "orbit-proj-detail__subtabs");
     for (const [k, lbl] of [["conversation", t("Conversation")], ["files", t("Files changed")], ["checks", t("Checks")], ["commits",
       t("Commits")]]) mk(doc, st, "button", `orbit-proj-tab${this.subTab === k
-      ? " is-active" : ""}`, lbl).addEventListener("click", () => { this.subTab = k; this.render(); });
+      ? " is-active" : ""}`, lbl).addEventListener("click", () => { this.subTab = k; this.renderBody(); });
     const content = mk(doc, pane, "div", "orbit-proj-detail__content"), d = this.detail || {
       comments: [], files: [], checks: [], commits: [] };
     if (this.subTab === "conversation") {
@@ -134,18 +174,32 @@ class ProjectsView extends ItemView {
     else if (this.subTab === "checks") for (const c of d.checks) mk(doc, content, "div", "orbit-proj-tier2", `${c.name}: ${c.status}`);
     else for (const c of d.commits) mk(doc, content, "div", "orbit-proj-tier2", `${c.sha} ${c.message}`);
     const actions = mk(doc, pane, "div", "orbit-proj-detail__actions"), input = mk(doc, actions, "input", "orbit-proj-filter", "", { placeholder: t("Write a comment...") });
+    const runAct = async fn => {
+      try {
+        await fn();
+        if (item.number && item.repo) this.detail = await this.plugin.loadDetail(item.repo, item.number, item.kind);
+        this.renderBody();
+      } catch (err) { new Notice(String(err?.message || err)); }
+    };
     mk(doc, actions, "button", "orbit-proj-tab", t("Comment")).addEventListener("click",
-      async () => { if (input.value.trim()) { await this.plugin.act("comment", item, { body: input.value.trim() }); input.value = ""; } });
+      () => { const text = input.value.trim(); if (text) void runAct(async () => { await this.plugin.act("comment", item, { body: text }); input.value = ""; }); });
     if (item.kind === "pr") {
-      mk(doc, actions, "button", "orbit-proj-tab", t("Approve")).addEventListener("click", () => void this.plugin.act("review", item, { event: "APPROVE" }));
-      mk(doc, actions, "button", "orbit-proj-tab", t("Request changes")).addEventListener("click", () => void this.plugin.act("review", item, { event: "REQUEST_CHANGES" }));
+      mk(doc, actions, "button", "orbit-proj-tab", t("Approve")).addEventListener("click", () => void runAct(() => this.plugin.act("review", item, { event: "APPROVE" })));
+      mk(doc, actions, "button", "orbit-proj-tab", t("Request changes")).addEventListener("click", () => void runAct(() => this.plugin.act("review", item, { event: "REQUEST_CHANGES" })));
     }
     mk(doc, actions, "button", "orbit-proj-tab", t("Labels")).addEventListener("click",
-      () => { const tags = input.value.split(",").map(s => s.trim()).filter(Boolean); if (tags.length) void this.plugin.act("labels", item, { labels: tags }); });
+      () => { const tags = input.value.split(",").map(s => s.trim()).filter(Boolean); if (tags.length) void runAct(() => this.plugin.act("labels", item, { labels: tags })); });
     mk(doc, actions, "button", "orbit-proj-tab", item.state === "closed" ? t("Reopen") : t("Close")).addEventListener("click",
-      () => void this.plugin.act("state", item, { state: item.state === "closed" ? "open" : "closed" }));
-    mk(doc, actions, "button", "orbit-proj-tab", t("Create task")).addEventListener("click",
-      async () => { const ws = this.app?.plugins?.plugins?.["orbit-personal"]?.api?.workspace; if (typeof ws?.createTask === "function") { await ws.createTask({ title: `${item.repo}#${item.number}: ${item.title}`, body: item.url || "", status: "todo" }); new Notice(t("Task created on Board.")); } });
+      () => void runAct(() => this.plugin.act("state", item, { state: item.state === "closed" ? "open" : "closed" })));
+    mk(doc, actions, "button", "orbit-proj-tab", t("Create task")).addEventListener("click", async () => {
+      try {
+        const ws = this.app?.plugins?.plugins?.["orbit-personal"]?.api?.workspace;
+        if (typeof ws?.createTask === "function") {
+          await ws.createTask({ title: `${item.repo}#${item.number}: ${item.title}`, body: safeUrl || "", status: "todo" });
+          new Notice(t("Task created on Board."));
+        }
+      } catch (err) { new Notice(String(err?.message || err)); }
+    });
   }
 }
-module.exports = { VIEW_TYPE, renderSafeBody, ProjectsView };
+module.exports = { VIEW_TYPE, renderSafeBody, safeHttpUrl, escapeHtmlAll, ProjectsView };

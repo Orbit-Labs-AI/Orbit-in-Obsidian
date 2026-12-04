@@ -63,6 +63,42 @@ function heatmapDefinition() {
             } }, styles: () => "" };
   return { id: "heatmap", detector: text => /^\s*heatmap\b/i.test(text), loader: async () => ({ id: "heatmap", diagram }) };
 }
+let svgUid = 0;
+function isolateSvgIds(svgText, prefix = `od${++svgUid}-`) {
+  const ids = new Map();
+  const raw = String(svgText || "");
+  for (const m of raw.matchAll(/\bid=(["'])([^"']+)\1/g)) {
+    if (!ids.has(m[2])) ids.set(m[2], `${prefix}${m[2]}`);
+  }
+  if (!ids.size) return raw;
+  return raw
+    .replace(/\bid=(["'])([^"']+)\1/g, (m, q, id) => (ids.has(id) ? `id=${q}${ids.get(id)}${q}` : m))
+    .replace(/url\(\s*(["']?)#([^)"'\s]+)\1\s*\)/g, (m, q, id) => (ids.has(id) ? `url(${q}#${ids.get(id)}${q})` : m))
+    .replace(/\b((?:xlink:)?href)=(["'])#([^"']+)\2/g, (m, a, q, id) => (ids.has(id) ? `${a}=${q}#${ids.get(id)}${q}` : m))
+    .replace(/\b(aria-(?:labelledby|describedby))=(["'])([^"']+)\2/g, (m, a, q, val) => `${a}=${q}${val.split(/\s+/).map(x => ids.get(x) || x).join(" ")}${q}`);
+}
+function isolateDomSvgIds(svgEl, prefix = `od${++svgUid}-`) {
+  if (!svgEl?.querySelectorAll) return;
+  const ids = new Map();
+  const nodes = [svgEl, ...svgEl.querySelectorAll("*")];
+  for (const n of nodes) {
+    const id = n.getAttribute?.("id");
+    if (id && !ids.has(id)) ids.set(id, `${prefix}${id}`);
+  }
+  if (!ids.size) return;
+  for (const n of nodes) {
+    const id = n.getAttribute?.("id");
+    if (id && ids.has(id)) n.setAttribute("id", ids.get(id));
+    for (const attr of ["fill", "stroke", "clip-path", "mask", "filter", "marker-start", "marker-mid", "marker-end", "style"]) {
+      const v = n.getAttribute?.(attr);
+      if (v && v.includes("url(#")) n.setAttribute(attr, v.replace(/url\(\s*(["']?)#([^)"'\s]+)\1\s*\)/g, (m, q, k) => (ids.has(k) ? `url(${q}#${ids.get(k)}${q})` : m)));
+    }
+    for (const attr of ["href", "xlink:href"]) {
+      const v = n.getAttribute?.(attr);
+      if (v && v.startsWith("#") && ids.has(v.slice(1))) n.setAttribute(attr, `#${ids.get(v.slice(1))}`);
+    }
+  }
+}
 class FullViewModal extends Modal {
   constructor(plugin, svg) { super(plugin.app); this.plugin = plugin; this.svg = svg; this.scale = 1; this.x = 0; this.y = 0; }
   onOpen() {
@@ -71,6 +107,7 @@ class FullViewModal extends Modal {
     const stage = doc.createElement("div"); stage.className = "orbit-diagrams-stage"; this.contentEl.appendChild(stage);
     const vb = parseViewBox(this.svg); this.viewBox = vb; this.size = { w: vb.w, h: vb.h };
     const clone = this.svg.cloneNode(true);
+    isolateDomSvgIds(clone);
     clone.setAttribute("viewBox", `${vb.x} ${vb.y} ${vb.w} ${vb.h}`);
     clone.setAttribute("width", String(vb.w));
     clone.setAttribute("height", String(vb.h));
@@ -136,6 +173,7 @@ class OrbitDiagramsPlugin extends Plugin {
     globalThis[LIVE] = this; this.applyTheme();
     this.registerMarkdownCodeBlockProcessor("heatmap", (s, el) => this.renderHeatmapBlock(s, el));
     this.registerMarkdownCodeBlockProcessor("orbit-folders", (s, el) => renderFolderMap(el, this.app, s, this.lang()));
+    this.registerMarkdownPostProcessor?.(el => this.attachToolsIn(el));
     this.registerEvent(this.app.workspace.on("css-change", () => { if (!this.unloaded) this.refreshTheme(); }));
     for (const e of ["orbit-language:changed", "orbit-personal:loaded"]) this.registerEvent(this.app.workspace.on(e,
       () => { if (!this.unloaded && this.settingTab?.containerEl?.isConnected) this.settingTab.display(); }));
@@ -183,7 +221,7 @@ class OrbitDiagramsPlugin extends Plugin {
     const wrapped = async function (id, text, container) {
       if (plugin.unloaded) return orig.call(this, id, text, container);
       const key = hashContent(`${kind}\0${plugin.signature}\0${text}`), hit = plugin.cache.get(key);
-      if (hit) return { svg: hit };
+      if (hit) return { svg: isolateSvgIds(hit) };
       const res = await orig.call(this, id, text, container); if (res?.svg) plugin.cache.set(key, res.svg); return res;
     };
     if (kind === "pele") {
@@ -207,19 +245,29 @@ class OrbitDiagramsPlugin extends Plugin {
       "mermaid"); m.registerExternalDiagrams?.([heatmapDefinition()]); this.applyTheme(); return m; }).finally(() => { this.mermaidPromise = null; });
     return this.mermaidPromise;
   }
+  attachFullButton(host, svg) {
+    if (!this.settings.fullView || !host || !svg || host.querySelector?.(".orbit-diagrams-tools")) return;
+    const doc = host.ownerDocument || globalThis.document;
+    const tools = doc.createElement("div"); tools.className = "orbit-diagrams-tools";
+    const btn = doc.createElement("button"); btn.className = "clickable-icon"; btn.setAttribute("aria-label", this.copy().fullView);
+    setIcon?.(btn, "maximize-2");
+    btn.addEventListener("click", e => { e.preventDefault(); e.stopPropagation(); new FullViewModal(this, svg).open(); });
+    tools.appendChild(btn); host.appendChild(tools);
+  }
+  attachToolsIn(el) {
+    if (!this.settings.fullView || !el?.querySelectorAll) return;
+    for (const box of el.querySelectorAll(".mermaid, .pele")) {
+      const svg = box.querySelector?.("svg");
+      if (svg) this.attachFullButton(box, svg);
+    }
+  }
   renderHeatmapBlock(source, el) {
     const doc = el.ownerDocument || globalThis.document; el.textContent = "";
     const frame = doc.createElement("div"); frame.className = "orbit-diagrams-frame";
     const svg = doc.createElementNS ? doc.createElementNS(SVG_NS, "svg") : doc.createElement("svg");
     drawHeatmap(parseHeatmap(/^\s*heatmap\b/i.test(source) ? source : `heatmap\n${source}`), svg, this.palette || buildPalette(readTheme(doc)), el.clientWidth || 600);
     frame.appendChild(svg);
-    if (this.settings.fullView) {
-      const tools = doc.createElement("div"); tools.className = "orbit-diagrams-tools";
-      const btn = doc.createElement("button"); btn.className = "clickable-icon"; btn.setAttribute("aria-label", this.copy().fullView);
-      setIcon?.(btn, "maximize-2");
-      btn.addEventListener("click", e => { e.preventDefault(); e.stopPropagation(); new FullViewModal(this, svg).open(); });
-      tools.appendChild(btn); frame.appendChild(tools);
-    }
+    this.attachFullButton(frame, svg);
     el.appendChild(frame);
   }
   async check(pathOrText) {

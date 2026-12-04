@@ -8,6 +8,14 @@ const STR = Object.freeze({
     refresh: "刷新当前笔记卡片", toggleOffline: "切换卡片离线模式", resize: "拖动调整卡片宽度", poster: "发帖人", xTag: "X", ghTag: "GitHub", webTag: "网页" },
 });
 const copyOf = lang => STR[lang === "en" ? "en" : "zh"];
+const safeHttpUrl = raw => {
+  try {
+    const u = new URL(String(raw || "").trim());
+    return u.protocol === "https:" || u.protocol === "http:" ? u.href : "";
+  } catch {
+    return "";
+  }
+};
 function mk(doc, parent, tag, cls, text, attrs) {
   const el = doc.createElement(tag); if (cls) el.className = cls; if (text !== undefined) el.textContent = text;
   if (attrs) for (const [k, v] of Object.entries(attrs)) if (v != null) el.setAttribute(k, String(v));
@@ -25,9 +33,10 @@ function attachResize(host, onResize, lang) {
       host.classList?.remove?.("is-resizing");
       doc.removeEventListener("pointermove", mv);
       doc.removeEventListener("pointerup", up);
+      doc.removeEventListener("pointercancel", up);
       onResize(cur);
       };
-    doc.addEventListener("pointermove", mv); doc.addEventListener("pointerup", up);
+    doc.addEventListener("pointermove", mv); doc.addEventListener("pointerup", up); doc.addEventListener("pointercancel", up);
   });
 }
 function renderCard(host, result, { url, width = null, lang = "zh", onRetry = null, onResize = null } = {}) {
@@ -43,29 +52,37 @@ function renderCard(host, result, { url, width = null, lang = "zh", onRetry = nu
     const a = mk(doc, host, "article", `orbit-card orbit-card--status orbit-card--${result.state || "error"}`);
     mk(doc, a, "div", "orbit-card__desc", result.state === "gone" ? c.unavailable : result.state === "offline" ? c.offline : c.failed);
     const act = mk(doc, a, "div", "orbit-card__actions");
-    mk(doc, act, "a", "orbit-card__title", c.open, { href: url, target: "_blank", rel: "noopener noreferrer" });
+    const safeU = safeHttpUrl(url);
+    if (safeU) mk(doc, act, "a", "orbit-card__title", c.open, { href: safeU, target: "_blank", rel: "noopener noreferrer" });
     if (onRetry && result.state !== "gone") mk(doc, act, "button", "orbit-card__retry", c.retry).addEventListener("click", e => { e.preventDefault(); onRetry(); });
     return;
   }
   const card = result.card, art = mk(doc, host, "article", `orbit-card orbit-card--${card.kind}`), head = mk(doc, art, "div", "orbit-card__header");
+  const cardHref = safeHttpUrl(card.url || url);
   if (card.kind === "x") {
-    if (card.poster?.avatar) mk(doc, head, "img", "orbit-card__avatar", "", { src: card.poster.avatar, alt: "", loading: "lazy", referrerpolicy: "no-referrer" });
+    const avatar = safeHttpUrl(card.poster?.avatar);
+    if (avatar) mk(doc, head, "img", "orbit-card__avatar", "", { src: avatar, alt: "", loading: "lazy", referrerpolicy: "no-referrer" });
     const p = mk(doc, head, "div", "orbit-card__poster");
     mk(doc, p, "span", "orbit-card__name", card.poster?.name || card.poster?.handle || c.poster);
     if (card.poster?.handle) mk(doc, p, "span", "orbit-card__handle", `@${card.poster.handle}`);
     mk(doc, head, "span", "orbit-card__tag", c.xTag);
     if (card.text) mk(doc, art, "div", "orbit-card__text", card.text);
-    if (card.media?.[0]) mk(doc, art, "img", "orbit-card__media", "", { src: card.media[0], alt: "", loading: "lazy", referrerpolicy: "no-referrer" });
+    const media0 = safeHttpUrl(card.media?.[0]);
+    if (media0) mk(doc, art, "img", "orbit-card__media", "", { src: media0, alt: "", loading: "lazy", referrerpolicy: "no-referrer" });
   } else {
     const info = mk(doc, head, "div", "orbit-card__poster");
-    mk(doc, info, "a", "orbit-card__title", card.title || card.repo || card.site, { href: card.url, target: "_blank", rel: "noopener noreferrer" });
+    const titleHref = safeHttpUrl(card.url);
+    if (titleHref) mk(doc, info, "a", "orbit-card__title", card.title || card.repo || card.site, { href: titleHref, target: "_blank", rel: "noopener noreferrer" });
+    else mk(doc, info, "span", "orbit-card__title", card.title || card.repo || card.site);
     mk(doc, info, "span", "orbit-card__handle", card.kind === "github" ? `${card.repo}${card.number ? `#${card.number}` : ""}${card.handle
       ? ` · @${card.handle}` : ""}` : (card.site || ""));
     mk(doc, head, "span", "orbit-card__tag", card.kind === "github" ? (card.state || c.ghTag) : c.webTag);
     if (card.description) mk(doc, art, "div", "orbit-card__desc", card.description);
-    if (card.image) mk(doc, art, "img", "orbit-card__media", "", { src: card.image, alt: "", loading: "lazy", referrerpolicy: "no-referrer" });
+    const imgUrl = safeHttpUrl(card.image);
+    if (imgUrl) mk(doc, art, "img", "orbit-card__media", "", { src: imgUrl, alt: "", loading: "lazy", referrerpolicy: "no-referrer" });
   }
-  mk(doc, mk(doc, art, "div", "orbit-card__footer"), "a", "orbit-card__handle", c.open, { href: card.url || url, target: "_blank", rel: "noopener noreferrer" });
+  const foot = mk(doc, art, "div", "orbit-card__footer");
+  if (cardHref) mk(doc, foot, "a", "orbit-card__handle", c.open, { href: cardHref, target: "_blank", rel: "noopener noreferrer" });
   attachResize(host, onResize, lang);
 }
 module.exports = { copyOf, renderCard };

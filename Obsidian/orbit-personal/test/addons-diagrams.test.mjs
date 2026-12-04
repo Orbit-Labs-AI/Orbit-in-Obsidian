@@ -283,4 +283,61 @@ describe("Orbit Diagrams (Personal offline core)", () => {
       }
     }
   });
+
+  it("isolates SVG IDs on cache hits and FullViewModal clones, and attaches Full-size tools to mermaid diagrams", async () => {
+    const env = renderEnv();
+    const prevDoc = globalThis.document;
+    globalThis.document = env.doc;
+    try {
+      const plugin = new OrbitDiagramsPlugin({ workspace: { on: () => ({}), trigger: () => {} }, plugins: { plugins: {} } }, { id: "orbit-diagrams" });
+      plugin.settings = { theme: true, fit: true, fullView: true };
+      plugin.cache = new OrbitDiagramsPlugin.SvgLruCache(1024 * 1024);
+      plugin.signature = "sig1";
+      let calls = 0;
+      const engine = {
+        render: async () => { calls++; return { svg: '<svg><defs><marker id="arr"/></defs><path marker-end="url(#arr)"/></svg>' }; },
+      };
+      plugin.wrapRenderer(engine, "pele");
+      const first = await engine.render("a", "graph TD; A-->B", null);
+      const second = await engine.render("b", "graph TD; A-->B", null);
+      assert.equal(calls, 1);
+      assert.notEqual(second.svg, first.svg, "cached SVG hit must rewrite IDs to prevent DOM collisions");
+      assert.match(second.svg, /id="od\d+-arr"/);
+      assert.match(second.svg, /url\(#od\d+-arr\)/);
+
+      const container = env.doc.createElement("div");
+      const mermaidBox = env.doc.createElement("div");
+      mermaidBox.className = "mermaid";
+      const svg = env.doc.createElement("svg");
+      svg.setAttribute("viewBox", "0 0 100 50");
+      const marker = env.doc.createElement("marker");
+      marker.setAttribute("id", "m1");
+      const pathEl = env.doc.createElement("path");
+      pathEl.setAttribute("marker-end", "url(#m1)");
+      svg.appendChild(marker);
+      svg.appendChild(pathEl);
+      mermaidBox.appendChild(svg);
+      container.appendChild(mermaidBox);
+      plugin.attachToolsIn(container);
+      assert.ok(mermaidBox.querySelector(".orbit-diagrams-tools button"), "mermaid block must receive Full-size button");
+
+      const cloneDom = node => {
+        const copy = env.doc.createElement(node.tagName.toLowerCase());
+        for (const [k, v] of node.attributeMap || []) copy.setAttribute(k, v);
+        for (const ch of node.children || []) copy.appendChild(cloneDom(ch));
+        return copy;
+      };
+      svg.cloneNode = () => cloneDom(svg);
+      const modal = new OrbitDiagramsPlugin.FullViewModal(plugin, svg);
+      modal.contentEl = env.doc.createElement("div");
+      modal.onOpen();
+      const clonedMarker = modal.view.querySelector("marker");
+      const clonedPath = modal.view.querySelector("path");
+      assert.notEqual(clonedMarker.getAttribute("id"), "m1", "FullViewModal clone must isolate SVG IDs");
+      assert.equal(clonedPath.getAttribute("marker-end"), `url(#${clonedMarker.getAttribute("id")})`);
+      modal.onClose();
+    } finally {
+      globalThis.document = prevDoc;
+    }
+  });
 });

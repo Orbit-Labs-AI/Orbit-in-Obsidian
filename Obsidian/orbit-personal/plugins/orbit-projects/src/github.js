@@ -29,7 +29,7 @@ class GitHubClient {
   dispose() { this.agent.destroy(); this.etags.clear(); }
   async request(url, { method = "GET", token = "", body = null, cacheKey = "" } = {}) {
     const key = method === "GET" ? (cacheKey || url) : "", cached = key ? this.etags.get(key) : null;
-    const headers = { "User-Agent": "Orbit-Projects/0.0.9", Accept: "application/vnd.github+json", "Accept-Encoding": "br, gzip, deflate" };
+    const headers = { "User-Agent": "Orbit-Projects/0.0.10", Accept: "application/vnd.github+json", "Accept-Encoding": "br, gzip, deflate" };
     if (token) headers.Authorization = `Bearer ${token}`;
     if (cached?.etag) headers["If-None-Match"] = cached.etag;
     const payload = body !== null ? JSON.stringify(body) : null;
@@ -39,6 +39,7 @@ class GitHubClient {
         const status = r.statusCode || 0;
         if (status === 304) { r.resume(); resolve({ status: 304, headers: r.headers || {}, text: "" }); return; }
         const chunks = [], stream = decompress(r);
+        if (stream !== r) r.on("error", reject);
         stream.on("data", c => chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c)));
         stream.on("end", () => resolve({ status, headers: r.headers || {}, text: Buffer.concat(chunks).toString("utf8") }));
         stream.on("error", reject);
@@ -47,7 +48,10 @@ class GitHubClient {
       req.on("error", reject); if (payload) req.write(payload); req.end();
     });
     if (res.status === 304 && cached) return { status: 304, notModified: true, data: cached.data, etag: cached.etag };
-    const data = res.text ? JSON.parse(res.text) : null;
+    let data = null;
+    if (res.text && res.status !== 204) {
+      try { data = JSON.parse(res.text); } catch { data = null; }
+    }
     if (res.status >= 400) throw Object.assign(new Error(data?.message || `GitHub HTTP ${res.status}`), { status: res.status });
     if (key && res.headers?.etag) this.etags.set(key, { etag: res.headers.etag, data });
     return { status: res.status, notModified: false, data, etag: res.headers?.etag || "" };

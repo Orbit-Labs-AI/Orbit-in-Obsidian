@@ -3,7 +3,12 @@ const http = require("node:http"), https = require("node:https"), zlib = require
 const { assertSafeUrl } = require("./policy"), { classifyUrl } = require("./links");
 const TIMEOUT_MS = 12000, MAX_REDIRECTS = 5, MAX_HEAD = 131072, MAX_JSON = 524288;
 const ENT = Object.freeze({ "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": "\"", "&#39;": "'", "&#x27;": "'" });
-const decodeHtml = s => String(s || "").replace(/&(?:amp|lt|gt|quot|#39|#x27);/gi, m => ENT[m.toLowerCase()] || m).replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n));
+const safeCp = n => (Number.isInteger(n) && n >= 0 && n <= 0x10ffff ? String.fromCodePoint(n) : "");
+const decodeHtml = s => String(s || "")
+  .replace(/&(?:amp|lt|gt|quot|#39|#x27);/gi, m => ENT[m.toLowerCase()] || m)
+  .replace(/&#x([0-9a-f]+);/gi, (m, h) => safeCp(parseInt(h, 16)) || m)
+  .replace(/&#(\d+);/g, (m, n) => safeCp(Number(n)) || m);
+const stripScripts = html => String(html || "").replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "");
 const syndicationToken = id => ((Number(id) / 1e15) * Math.PI).toString(36).replace(/(0+|\.)/g, "");
 const decompress = res => {
   const e = String(res.headers?.["content-encoding"] || "").toLowerCase().trim();
@@ -11,7 +16,7 @@ const decompress = res => {
   };
 async function fetchSafeStream(rawUrl, opts = {}) {
   const maxBytes = opts.maxBytes ?? MAX_JSON, stopHead = Boolean(opts.stopOnHeadEnd), headers = {
-    "User-Agent": "Orbit-Cards/0.0.9", "Accept-Encoding": "br, gzip, deflate", ...(opts.headers || {}) };
+    "User-Agent": "Orbit-Cards/0.0.10", "Accept-Encoding": "br, gzip, deflate", ...(opts.headers || {}) };
   let cur = String(rawUrl || "");
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     const u = await assertSafeUrl(cur, opts), transport = opts.requestImpl || (u.protocol === "https:" ? https.request : http.request);
@@ -31,9 +36,11 @@ async function fetchSafeStream(rawUrl, opts = {}) {
           if (err && !abortedEarly) reject(err);
           else resolve({ status, headers: res.headers || {}, body: Buffer.concat(chunks).toString("utf8"), url: u.href, abortedEarly });
           };
+        if (stream !== res) res.on("error", err => finish(err));
         stream.on("data", chunk => {
           const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk); bytes += buf.length; chunks.push(buf);
-          if ((stopHead && /<\/head>/i.test(Buffer.concat(chunks).toString("utf8"))) || bytes >= maxBytes) {
+          const text = stopHead ? stripScripts(Buffer.concat(chunks).toString("utf8")) : "";
+          if ((stopHead && !/<script\b[^>]*>(?![\s\S]*<\/script>)/i.test(text) && /<\/head>/i.test(text)) || bytes >= maxBytes) {
             abortedEarly = true;
             req.destroy();
             stream.destroy();
@@ -51,7 +58,8 @@ async function fetchSafeStream(rawUrl, opts = {}) {
   throw new Error("Too many redirects");
 }
 function parseOgHtml(html, url) {
-  const head = (/<head[^>]*>([\s\S]*?)<\/head>/i.exec(html) || [, html])[1], meta = {};
+  const cleaned = stripScripts(html);
+  const head = (/<head[^>]*>([\s\S]*?)<\/head>/i.exec(cleaned) || [, cleaned])[1], meta = {};
   for (const m of head.matchAll(/<meta\s+([^>]+)>/gi)) {
     const key = /(?:property|name)\s*=\s*["']([^"']+)["']/i.exec(m[1])?.[1]?.toLowerCase(), val = /content\s*=\s*["']([^"']*)["']/i.exec(m[1])?.[1];
     if (key && val !== undefined && !meta[key]) meta[key] = decodeHtml(val).trim();
