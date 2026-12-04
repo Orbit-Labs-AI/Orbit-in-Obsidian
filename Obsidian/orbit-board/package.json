@@ -9,7 +9,7 @@
   "author": "Orbit Labs",
   "repository": {
     "type": "git",
-    "url": "https://github.com/Orbit-Labs-AI/orbit-tools.git",
+    "url": "https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian.git",
     "directory": "Obsidian/orbit-board"
   },
   "keywords": ["obsidian", "kanban", "tasks", "collaboration", "orbit"],

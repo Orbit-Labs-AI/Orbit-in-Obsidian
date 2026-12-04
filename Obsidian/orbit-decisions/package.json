@@ -7,11 +7,11 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Orbit-Labs-AI/orbit-tools.git",
+    "url": "git+https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian.git",
     "directory": "Obsidian/orbit-decisions"
   },
-  "homepage": "https://github.com/Orbit-Labs-AI/orbit-tools/tree/main/Obsidian/orbit-decisions",
-  "bugs": { "url": "https://github.com/Orbit-Labs-AI/orbit-tools/issues" },
+  "homepage": "https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/tree/main/Obsidian/orbit-decisions",
+  "bugs": { "url": "https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues" },
   "keywords": ["obsidian", "obsidian-plugin", "decisions", "voting", "collaboration"],
   "engines": { "node": ">=22.19" },
   "scripts": {
