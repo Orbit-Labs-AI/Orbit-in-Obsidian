@@ -1,4 +1,6 @@
-import { sleep, clickElement, syncNow, waitSynced } from '../lib.mjs';
+import { mkdir, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { sleep, clickElement, clickPoint, syncNow, waitSynced } from '../lib.mjs';
 
 const FOLDER = '团队/身份字段测试';
 const EXISTING = `${FOLDER}/现有页面.md`;
@@ -8,6 +10,38 @@ const page = (author, extra = []) => ['---', 'added: 2026-12-01', 'updated: 2026
 const PEOPLE = ['author', 'owner', 'reviewer'];
 const QUIET_MS = 1500;
 const SETTLE_LIMIT_MS = 8000;
+
+const VIEWS = Object.freeze([['light', 1360], ['light', 600], ['dark', 1360], ['dark', 600]]);
+const peopleLook = host => host.eval(() => {
+  const leaf = document.querySelector('.workspace-leaf.mod-active');
+  const rowOf = key => [...(leaf?.querySelectorAll('.metadata-property') || [])].find(item => (item.dataset.propertyKey || '').toLowerCase() === key);
+  const rect = node => { const box = node.getBoundingClientRect(); return { x: Math.round(box.left), y: Math.round(box.top), w: Math.round(box.width), h: Math.round(box.height) }; };
+  const author = rowOf('author'), reviewer = rowOf('reviewer');
+  if (!author) return null;
+  const chips = [...author.querySelectorAll('.orbit-author-control > .orbit-author-chip')];
+  const removes = [...author.querySelectorAll('button.orbit-author-remove')];
+  const add = author.querySelector('.orbit-author-control > button.orbit-person-add');
+  const probe = document.createElement('span'); probe.style.color = 'var(--background-modifier-border-hover)'; document.body.appendChild(probe);
+  const themeBorder = getComputedStyle(probe).color; probe.remove();
+  const removeLook = node => { const style = getComputedStyle(node), badge = getComputedStyle(node, '::before'); return { ...rect(node), opacity: style.opacity, pointer: style.pointerEvents, background: style.backgroundColor, shadow: style.boxShadow, badge: badge.width + ' x ' + badge.height, label: node.getAttribute('aria-label') }; };
+  const addStyle = add ? getComputedStyle(add) : null;
+  return {
+    dark: document.body.classList.contains('theme-dark'), width: window.innerWidth, author: rect(author), reviewer: reviewer ? rect(reviewer) : null, chips: chips.map(rect),
+    removes: removes.map(removeLook), add: add ? { ...rect(add), border: addStyle.borderTopColor, borderStyle: addStyle.borderTopStyle, background: addStyle.backgroundColor, shadow: addStyle.boxShadow } : null, themeBorder,
+  };
+});
+const mouseTo = (host, point) => host.cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x, y: point.y, button: 'none' });
+const centre = box => ({ x: box.x + Math.round(box.w / 2), y: box.y + Math.round(box.h / 2) });
+async function closeUp(ctx, host, name, box) {
+  if (!host.shots || !box) return null;
+  const clip = { x: Math.max(0, box.x - 8), y: Math.max(0, box.y - 8), width: Math.min(560, box.w + 16), height: box.h + 16, scale: 2 };
+  const file = path.join(host.shots, `identity-fields-${host.name}-${name}-closeup.png`);
+  const { data } = await host.cdp.send('Page.captureScreenshot', { format: 'png', clip });
+  await mkdir(host.shots, { recursive: true });
+  await writeFile(file, Buffer.from(data, 'base64'));
+  ctx.note(`close-up ${file}`);
+  return file;
+}
 
 const watch = (host, path) => host.eval((path, keys) => {
   window.__people?.stop?.();
@@ -334,6 +368,61 @@ export default {
       await bob.eval(async path => { const file = window.app.vault.getAbstractFileByPath(path); await window.app.fileManager.processFrontMatter(file, fm => { fm.Types = ['Guide']; }); return true; }, EXISTING);
       const result = await settle(bob);
       ctx.check('a change of Types draws the identity fields without a plain frame and stops after one write', result.settled && result.plain === 0 && result.missing === 0 && result.writes === 1, result);
+    });
+
+    await ctx.step('the people controls: a small remove badge and a calm add button, light and dark, narrow and wide', async () => {
+      await open(bob, EXISTING);
+      await sleep(1000);
+      const zone = async () => {
+        const look = await peopleLook(bob);
+        return look ? { x: look.author.x, y: look.author.y - 4, w: look.author.w, h: (look.reviewer ? look.reviewer.y + look.reviewer.h : look.author.y + look.author.h) - look.author.y + 8 } : null;
+      };
+      for (const [theme, width] of VIEWS) {
+        const name = `${theme}-${width < 1000 ? 'narrow' : 'wide'}`;
+        await bob.eval(dark => { document.body.classList.toggle('theme-dark', dark); document.body.classList.toggle('theme-light', !dark); return true; }, theme === 'dark');
+        await bob.cdp.send('Emulation.setDeviceMetricsOverride', { width, height: 860, deviceScaleFactor: 1, mobile: false });
+        await sleep(500);
+        await bob.eval(() => { document.querySelector('.workspace-leaf.mod-active .metadata-property[data-property-key="Author" i]')?.scrollIntoView({ block: 'center' }); return true; });
+        await mouseTo(bob, { x: 2, y: 2 });
+        await sleep(300);
+        const rest = await peopleLook(bob);
+        ctx.require(rest && rest.chips.length >= 2 && rest.removes.length >= 2 && rest.add, 'the Author field of the page shows no two removable people and an add button: ' + JSON.stringify(rest));
+        ctx.check(`${name}: at rest the remove controls are invisible, take no pointer and carry no box or shadow of Obsidian's buttons`, rest.removes.every(item => item.opacity === '0' && item.pointer === 'none' && item.background === 'rgba(0, 0, 0, 0)' && item.shadow === 'none'), rest.removes);
+        ctx.check(`${name}: the add button is a dashed circle in the theme's border colour with no fill and no shadow, not the pink ring`, rest.add.border === rest.themeBorder && rest.add.borderStyle === 'dashed' && rest.add.background === 'rgba(0, 0, 0, 0)' && rest.add.shadow === 'none' && rest.add.w === 26 && rest.add.h === 26, rest.add);
+        await mouseTo(bob, centre(rest.chips[0]));
+        await sleep(350);
+        const hover = await peopleLook(bob);
+        const first = hover.removes[0];
+        ctx.check(`${name}: hovering a person shows only its remove badge, a 14 px circle in a 24 x 24 px target named for the person`, first.opacity === '1' && first.pointer === 'auto' && first.w === 24 && first.h === 24 && first.badge === '14px x 14px' && /\S/.test(first.label || '') && hover.removes.slice(1).every(item => item.opacity === '0'), hover.removes);
+        ctx.check(`${name}: showing the badge moves nothing: the chips, the add button and the rows keep their places`, JSON.stringify([hover.chips, hover.author, hover.reviewer, hover.add.x, hover.add.y]) === JSON.stringify([rest.chips, rest.author, rest.reviewer, rest.add.x, rest.add.y]), { rest: [rest.chips, rest.author, rest.add.x], hover: [hover.chips, hover.author, hover.add.x] });
+        await ctx.shot(bob, `people-${name}`);
+        await closeUp(ctx, bob, `people-${name}`, await zone());
+      }
+      await bob.cdp.send('Emulation.setDeviceMetricsOverride', { width: 1360, height: 860, deviceScaleFactor: 1, mobile: false });
+      await bob.eval(() => { document.body.classList.remove('theme-dark'); document.body.classList.add('theme-light'); return true; });
+      await sleep(400);
+      const before = await peopleLook(bob);
+      const last = before.chips.length - 1;
+      await watch(bob, EXISTING);
+      await mouseTo(bob, centre(before.chips[last]));
+      await sleep(300);
+      const target = centre((await peopleLook(bob)).removes[last]);
+      await mouseTo(bob, target);
+      await sleep(200);
+      const armed = (await peopleLook(bob)).removes[last];
+      ctx.check('moving from the person onto its badge keeps the badge shown and under the pointer', armed.opacity === '1' && armed.pointer === 'auto', armed);
+      await clickPoint(bob, target, { holdMs: 80 });
+      steady(ctx, 'bob1 removes the last author with the mouse on the badge', await settle(bob));
+      const removed = await peopleLook(bob);
+      ctx.check('the removal takes that one person away and the rows keep their height and place', removed.chips.length === before.chips.length - 1 && removed.author.h === before.author.h && removed.author.y === before.author.y && removed.reviewer?.y === before.reviewer?.y, { before: [before.chips.length, before.author, before.reviewer], after: [removed.chips.length, removed.author, removed.reviewer] });
+      await mouseTo(bob, { x: 2, y: 2 });
+      await watch(bob, EXISTING);
+      const action = await pickByMouse(bob, 'Author', 'maint', true);
+      ctx.require(action.clicked && action.chosen, 'the Author picker did not open again on bob1');
+      steady(ctx, 'bob1 adds the person back by mouse', await settle(bob));
+      const back = await peopleLook(bob);
+      ctx.check('adding the person back restores the chips and the rows keep their height and place', back.chips.length === before.chips.length && back.author.h === before.author.h && back.author.y === before.author.y && back.reviewer?.y === before.reviewer?.y, { before: [before.chips.length, before.author], after: [back.chips.length, back.author] });
+      await bob.cdp.send('Emulation.clearDeviceMetricsOverride').catch(() => {});
     });
 
     await ctx.step('Add property by keyboard', async () => {

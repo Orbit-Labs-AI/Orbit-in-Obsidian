@@ -45,7 +45,7 @@ function renderPerson(parent, login, { label, onClick, size = "", emptyLabel = t
   ensureKitStyles(parent, "people");
   const node = parent.ownerDocument.createElement(onClick ? "button" : "span");
   const initials = login ? personInitials(label, login) : emptyInitials;
-  node.className = `orbit-person${mention ? " orbit-person-mention" : ""}${!mention && CJK.test(initials) ? " orbit-person-cjk" : ""} ${size}`; if (onClick) node.type = "button";
+  node.className = `orbit-person${mention ? " orbit-person-mention" : ""}${!mention && CJK.test(initials) ? " orbit-person-cjk" : ""}${!login && onClick ? " orbit-person-add" : ""} ${size}`; if (onClick) node.type = "button";
   node.textContent = mention ? `@${label || login}` : initials;
   node.dataset.initials = initials;
   node.style.setProperty("--orbit-person-hue", String(personColor(login, members)));

@@ -14,6 +14,7 @@ const { changeBus } = require("../runtime/change-bus");
 const { startupScheduler } = require("../runtime/startup");
 const { nextFrame } = require("../runtime/frame");
 const { leafVisible } = require("../runtime/visibility");
+const { useSidebarTabs } = require("../runtime/sidebar-tabs");
 const kit = require("../collab/ui-kit");
 const { useEdition, wordingOf, eventsOf, hostOf, archivedIn, hiddenIn } = require("./edition");
 
@@ -79,6 +80,8 @@ class CommentsCorePlugin extends Plugin {
     } });
     this.registerView(SIDEBAR_VIEW, leaf => new (sidebar().CommentsSidebarView)(leaf, this));
     this.addCommand({ id: "show-sidebar", name: t("Show comments in the sidebar"), callback: () => { void this.run(() => this.showSidebar({ focus: true })); } });
+    this.addRibbonIcon?.("message-square", "Orbit Comments", () => { void this.run(() => this.showSidebar({ focus: true })); })?.setAttribute?.("aria-label", t("Show comments in the sidebar"));
+    useSidebarTabs(this, { defaultTab: SIDEBAR_VIEW });
     this.addCommand({ id: "comment-structure", name: t("Comment on a structure"), hotkeys: [{ modifiers: ["Mod", "Shift"], key: "k" }], callback: () => { void this.run(() => this.startStructureMode()); } });
     this.addCommand({ id: "toggle-margin", name: t("Show comments in the margin"), callback: () => {
       const view = this.activeMarkdown(), rail = view && this.railOf(view);
