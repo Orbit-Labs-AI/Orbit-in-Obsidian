@@ -13,7 +13,7 @@ async function open(host, path, mode, { split = false } = {}) {
     const file = window.app.vault.getAbstractFileByPath(path); if (!file) return false;
     const leaf = split ? window.app.workspace.getLeaf('split', 'vertical') : window.app.workspace.getLeaf(false);
     await leaf.openFile(file, { active: true, state: { mode } });
-    return true;
+    return leaf.id || true;
   }, path, mode, split);
 }
 
@@ -109,10 +109,19 @@ export default {
       survey.push({ path, ...(await maint.eval(buttonsAt, path))[0] });
     }
     ctx.check('every page shows the history and the comments button at rest, in Live Preview and Reading view, also without comments and outside the shared workspace', survey.every(item => item.margin && item.history && item.comments), survey);
-    await open(maint, NOTE, 'source'); await open(maint, NOTE, 'preview', { split: true }); await sleep(900);
+    await open(maint, NOTE, 'source');
+    const splitLeafId = await open(maint, NOTE, 'preview', { split: true });
+    const detachSplit = () => maint.eval(id => {
+      const leaf = window.app.workspace.getLeavesOfType('markdown').find(item => item.id === id);
+      leaf?.detach();
+      return Boolean(leaf);
+    }, splitLeafId);
+    ctx.defer(detachSplit);
+    await sleep(900);
     const panes = await maint.eval(buttonsAt, NOTE);
     ctx.check('both panes of a split that shows the same note have the two buttons', panes.length >= 2 && panes.every(item => item.history && item.comments), panes);
     await ctx.shot(maint, 'comments-default-buttons-light');
+    await detachSplit();
 
     await runCommand(maint, 'orbit-comments:show-sidebar'); await sleep(1200);
     await maint.eval(path => { const view = window.app.workspace.getLeavesOfType('orbit-comments-sidebar')[0]?.view; view?.setPath?.(path); return true; }, NOTE);
