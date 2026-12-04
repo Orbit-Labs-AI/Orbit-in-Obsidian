@@ -13,6 +13,7 @@ const { TEAM_ADAPTER } = require("./team-adapter");
 
 const changes = () => require("../../orbit-collab-core/changes");
 const gitHistory = () => require("../../orbit-collab-core/git-history");
+const { registerHistorySource } = require("../../orbit-core/collab/history-source");
 
 const COMMENT_LOCAL_CATALOG = Object.freeze({
   "{field}: {value}": "{field}：{value}",
@@ -121,6 +122,11 @@ class OrbitCommentsPlugin extends CommentsCorePlugin {
   get historyShown() { return true; }
   watchChanges() {
     if (!this.active) return;
+    this.releaseHistory?.();
+    this.releaseHistory = registerHistorySource(this.app, { kind: "git", versions: async (path, basis) => {
+      const git = await this.changesGit();
+      return git ? require("../../orbit-collab-core/history-source-git").createGitHistorySource({ git }).versions(path, basis) : null;
+    } });
     const root = this.app.vault.adapter?.getBasePath?.();
     if (!root) return;
     const { watchHead, useGitLogger } = gitHistory();
@@ -266,6 +272,8 @@ class OrbitCommentsPlugin extends CommentsCorePlugin {
     await view.openChanges(this.app, path, { since, onSeen: () => { this.visits?.set(path, Date.now()); this.changesShown(path); } });
   }
   stopHistory() {
+    try { this.releaseHistory?.(); } catch {}
+    this.releaseHistory = null;
     try { this.stopHead?.(); } catch {}
     this.stopHead = null;
     clearTimeout(this.changesTimer);

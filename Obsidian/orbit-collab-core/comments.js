@@ -16,6 +16,7 @@ const { discussionTopics, recentDeletion, adminAccess, adminsOf, UNDO_MS } = req
 const agentIdentity = () => require("./agent-identity");
 const documentStates = () => require("../orbit-core/collab/document-state");
 const origins = () => require("./comment-origin");
+const anchorFollow = () => require("../orbit-core/collab/anchor-follow");
 const selectors = () => require("./comment-selector");
 const readModel = () => require("./comment-read-model");
 const LOCATION_CACHE_PLUGIN = "orbit-comments", LOCATION_CACHE_NAME = "comment-locations", LOCATION_CACHE_VERSION = 1;
@@ -88,7 +89,8 @@ function samePublishedLocation(a, b) {
     && a.from === b.from && a.to === b.to && a.line === b.line && a.lastLine === b.lastLine
     && a.exact === b.exact && a.strong === b.strong && a.deleted === b.deleted
     && a.quote === b.quote && a.at === b.at && a.by === b.by && a.via === b.via && a.mode === b.mode
-    && (a.fallback?.level || "") === (b.fallback?.level || "") && a.fallback?.line === b.fallback?.line && a.fallback?.from === b.fallback?.from && a.fallback?.to === b.fallback?.to;
+    && (a.fallback?.level || "") === (b.fallback?.level || "") && a.fallback?.line === b.fallback?.line && a.fallback?.from === b.fallback?.from && a.fallback?.to === b.fallback?.to
+    && anchorFollow().followKey(a.follow) === anchorFollow().followKey(b.follow);
 }
 
 class CommentsService {
@@ -433,7 +435,8 @@ class CommentsService {
       const text = await this.noteText(doc, pass);
       if (!text || !this.healthy() || !this.validDocument(doc) || text.hash !== doc.source.documentHash) continue;
       const hints = this.hintsFor(root, doc, pass.memberSet);
-      const result = this.placeIn(root, text.raw, text.hash, hints, extension);
+      const result = await this.followed(root, doc, text, this.placeIn(root, text.raw, text.hash, hints, extension));
+      if (!this.healthy()) continue;
       if (result.status === "attached") this.lastLines.set(root.id, result.line);
       else result.lastLine = result.fallback ? result.fallback.line : this.lastLines.get(root.id) ?? lineAt(text.norm, anchor.from);
       this.confirm(root, result, doc, text.hash, pass.memberSet, hints);
@@ -441,6 +444,17 @@ class CommentsService {
       pass.rebuilt = true;
     }
     return !this.disposed;
+  }
+  async followed(root, doc, text, result) {
+    if (result.status === "attached" && result.exact) return result;
+    let follow = null;
+    try { follow = await (this.follower ||= anchorFollow().createAnchorFollower(this.app)).follow(root, { path: doc.source.path, raw: text.raw, hash: text.hash }); }
+    catch (error) { this.log().error("comments.follow-failed", error, { path: doc.source.path }); return result; }
+    if (!follow) return result;
+    const { from, to, ...summary } = follow;
+    if (follow.state === "not-followed") return { ...result, follow: summary };
+    if (follow.state === "ended") return { status: "detached", follow: summary, ...(result.fallback ? { fallback: result.fallback } : {}) };
+    return { status: "attached", from, to, line: lineAt(text.norm, from), exact: follow.state === "unchanged" && result.exact === true, quote: text.norm.slice(from, to), strong: true, follow: summary };
   }
   extensionOf(root) {
     const anchor = root?.values?.anchor;

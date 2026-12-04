@@ -113,6 +113,7 @@ function anchorModel(root, location, text, mode, key) {
     original: whole ? "" : excerpt(anchor.quote, 0, anchor.quote.length),
     lastLine: !whole && !attached && Number.isInteger(location?.lastLine) ? location.lastLine + 1 : null,
     fallback,
+    follow: !whole && location?.follow ? location.follow : null,
   };
 }
 
