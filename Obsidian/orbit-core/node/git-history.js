@@ -598,10 +598,12 @@ class GitHistory {
     });
   }
 
-  async changes(base, head) {
+  async changes(base, head, { firstParent = false, merges = false } = {}) {
     const from = base ? revision(base) : "", to = revision(head);
-    return this._withHeadRing("changes", to, from, async sha => {
-      const { stdout } = await this.run(["log", "--no-merges", "--topo-order", "--reverse", "--diff-filter=ADR", "-M", `-l${RENAME_LIMIT}`, "--raw", "--no-abbrev", "-z",
+    const mode = firstParent && merges ? "fpm" : firstParent ? "fp" : merges ? "m" : "";
+    const modeFlags = firstParent && merges ? ["--first-parent", "-m"] : firstParent ? ["--first-parent", "--no-merges"] : merges ? ["-m"] : ["--no-merges"];
+    return this._withHeadRing("changes", to, mode ? `${from}\0${mode}` : from, async sha => {
+      const { stdout } = await this.run(["log", ...modeFlags, "--topo-order", "--reverse", "--diff-filter=ADR", "-M", `-l${RENAME_LIMIT}`, "--raw", "--no-abbrev", "-z",
         "--no-color", "--no-show-signature", `--format=%x00${MARK}%x00%H%x00%aE%x00%at`, from ? `${from}..${sha}` : sha, "--"], { maxBuffer: 4 * LARGE });
       return [parseRawLog(stdout.toString("utf8")), stdout.length];
     });

@@ -1,5 +1,5 @@
 "use strict";
-module.exports = Object.assign({}, require("../shared/tasks"), {
+module.exports = Object.assign({}, require("../shared/tasks"), require("../shared/task-errors"), {
   "Source moved, was replaced, or left the watched scope. Refresh before writing.": "原文已移动、被替换或已移出扫描范围。请刷新后再写入。",
   "The source editor has unsaved or newer text. Save it and refresh before a board/API edit.": "原文编辑器中有未保存或更新的文字。请保存并刷新后，再通过看板或 API 编辑。",
   "Unknown priority.": "未知的优先级。",

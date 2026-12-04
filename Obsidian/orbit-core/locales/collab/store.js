@@ -1,5 +1,5 @@
 "use strict";
-module.exports = Object.assign({}, require("../shared/tasks"), {
+module.exports = Object.assign({}, require("../shared/tasks"), require("../shared/task-errors"), {
   "Unsupported collaboration scope version.": "不支持的扫描范围版本。",
   "Use a safe Markdown roster source path.": "请使用安全的 Markdown 成员名单来源路径。",
   "Shared scope is being validated; wait before scanning or writing.": "正在校验扫描范围设置，请稍候再扫描或写入。",

@@ -3,7 +3,7 @@
 const { windowTiming } = require("../runtime/frame");
 const { windowOf } = require("../runtime/visibility");
 let _uStore = null;
-const atomicWriteFile = (filePath, text) => (_uStore ||= require("./unified-store")).atomicWriteFile(filePath, text);
+const atomicWriteFile = (adapter, filePath, text, opts) => (_uStore ||= require("./unified-store")).atomicWriteFile(adapter, filePath, text, opts);
 
 const VIEW_SNAPSHOT_MAX_BYTES = 262144;
 const FILE_SNAPSHOT_MAX_BYTES = 4194304;

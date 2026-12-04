@@ -915,8 +915,8 @@ class WorkspaceService {
       const file = sourceFiles[index], listed = file.path;
       try {
         if (file.stat.size > this.scope.maxFileBytes) throw new Error("Source exceeds 1 MiB; narrow or split it.");
-        const p = file.path, stamp = fileStampOf(file.stat), earlier = parsed.get(p) || null;
-        const parse = stamp && earlier?.stamp === stamp && fits(earlier) && !forced.has(p) ? earlier : null;
+        const p = file.path, stamp = fileStampOf(file.stat), earlier = parsed.get(p) || null, metaAt = this.docMetaOf(p)?.updatedAt || "";
+        const parse = stamp && earlier?.stamp === stamp && (earlier.metaAt || "") === metaAt && fits(earlier) && !forced.has(p) ? earlier : null;
         if (!parse) { parsed.delete(p); misses.push({ index, file, path: p, listed, stamp, earlier }); }
         else {
           if (this.app.vault.getAbstractFileByPath(p) !== file) throw new Error("Source moved or was replaced during scanning; refresh the scope.");
@@ -940,8 +940,8 @@ class WorkspaceService {
           const raw = await this.app.vault.read(file); checkScope();
           if (file.path !== p || this.app.vault.getAbstractFileByPath(p) !== file || !this.allowedSource(p)) throw new Error("Source moved or was replaced during scanning; refresh the scope.");
           if (Buffer.byteLength(raw, "utf8") > this.scope.maxFileBytes) throw new Error("Source exceeds 1 MiB; narrow or split it.");
-          const rawHash = digest(raw);
-          const parse = earlier?.signature === rawHash && fits(earlier) ? this.reusedParse(earlier, stamp, file) : this.parseSource(p, raw, rawHash, { stamp, file, context, layout, members, aliases });
+          const rawHash = digest(raw), metaAt = this.docMetaOf(p)?.updatedAt || "";
+          const parse = earlier?.signature === rawHash && (earlier.metaAt || "") === metaAt && fits(earlier) ? this.reusedParse(earlier, stamp, file) : this.parseSource(p, raw, rawHash, { stamp, file, context, layout, members, aliases, metaAt });
           if (stamp && fileStampOf(file.stat) === stamp) { parsed.set(p, parse); parseChanged = true; }
           if (isPersonalTaskPath(p)) this.personalPaths.add(p);
           results[index] = { path: p, parse };
@@ -958,7 +958,7 @@ class WorkspaceService {
       checkScope();
     }
     const entries = results.filter(Boolean);
-    const keyOf = () => digest(`${context}\0${entries.filter(e => !failed.has(e.path) && !left(e.path)).map(e => `${e.path}\0${e.parse.signature}`).join("\0")}\0\0${[...failed].filter(([p]) => !left(p)).map(([p, prob]) => `${p}\0${prob.message}\0${this.files.get(p) || ""}`).join("\0")}`);
+    const keyOf = () => digest(`${context}\0${entries.filter(e => !failed.has(e.path) && !left(e.path)).map(e => `${e.path}\0${e.parse.signature}${e.parse.metaAt ? `\0${e.parse.metaAt}` : ""}`).join("\0")}\0\0${[...failed].filter(([p]) => !left(p)).map(([p, prob]) => `${p}\0${prob.message}\0${this.files.get(p) || ""}`).join("\0")}`);
     let journalRevision; try { journalRevision = this.plugin.journal.revision?.(); } catch { journalRevision = undefined; }
     const listingHeld = !failed.size && !this.quarantine.size && !moved.size && journalRevision !== undefined && journalRevision === this.journalSeen && Boolean(this.stateKey) && this.lastCleanScan?.context === context && this.lastCleanScan.entries.length === entries.length;
     const proseOnly = listingHeld ? this.proseOnlyEntries(entries) : null;
@@ -1093,7 +1093,7 @@ class WorkspaceService {
     if (earlier.document.file !== file) earlier.document = { ...earlier.document, file };
     return earlier;
   }
-  parseSource(path, raw, rawHash, { stamp, file, context, layout, members, aliases = memberAliasesOf(members) }) {
+  parseSource(path, raw, rawHash, { stamp, file, context, layout, members, aliases = memberAliasesOf(members), metaAt = this.docMetaOf(path)?.updatedAt || "" }) {
     const lfHash = editorHashOf(raw, rawHash);
     let cachedYaml, yamlParsed = false;
     const onceYaml = text => (yamlParsed ? cachedYaml : (yamlParsed = true, cachedYaml = parseYaml(text)));
@@ -1101,7 +1101,7 @@ class WorkspaceService {
     const documentKey = fm.orbit_document_id || this.docMetaOf(path)?.documentId || "";
     if (documentKey && !TASK_ID.test(documentKey)) throw new Error("Invalid orbit_document_id; review the source identity.");
     const records = this.takeWrittenParse(path, rawHash, context) || scanMarkdown(path, raw, onceYaml, members, { documentHash: rawHash, editorHash: lfHash });
-    return { stamp, records, document: { ...this.documentSnapshot(path, raw, { fm, documentHash: rawHash, editorHash: lfHash }), documentKey, file }, signature: rawHash, context: namesPeople(raw, aliases) ? context : layout };
+    return { stamp, metaAt, records, document: { ...this.documentSnapshot(path, raw, { fm, documentHash: rawHash, editorHash: lfHash }), documentKey, file }, signature: rawHash, context: namesPeople(raw, aliases) ? context : layout };
   }
   takeWrittenParse(path, hash, context) {
     const w = this.writtenParses.get(path);
