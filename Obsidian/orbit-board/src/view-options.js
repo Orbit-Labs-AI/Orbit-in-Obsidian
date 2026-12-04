@@ -247,6 +247,8 @@ const viewOptions = {
       return [id, pill];
     }));
     this.archiveReadButton = kit.button(sub.end, { label: t("Archive {count} read", { count: 0 }), icon: "archive", variant: "quiet", size: "small", onClick: () => this.archiveReadNotices() });
+    this.archiveReadButton.classList.add("orbit-board-archive-read");
+    kit.el(this.archiveReadButton, "span", "orbit-board-archive-count").setAttribute("aria-hidden", "true");
     this.archiveReadButton.dataset.action = "archive-read"; this.archiveReadButton.hidden = true;
   },
 
@@ -308,6 +310,7 @@ const viewOptions = {
     this.broadcastPill.hidden = mode !== "mentions" || !scope || scope === "@unassigned";
     this.broadcastPill.setAttribute("aria-pressed", String(this.includeBroadcast === true));
     if (mode === "notices") this.noticeControls();
+    this.sub.el.classList.toggle("is-notices", mode === "notices");
     if (this.audienceBar) {
       const audience = this.noticeAudience();
       this.audienceBar.hidden = mode !== "notices";

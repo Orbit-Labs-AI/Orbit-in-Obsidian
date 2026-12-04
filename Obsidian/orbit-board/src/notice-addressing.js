@@ -30,12 +30,16 @@ function addressingOptions({ actor = "", members = [], agents = [] } = {}) {
   return { recipients, senders };
 }
 
+let groupSerial = 0;
 function checkGroups(parent, groups, { checked = [], onChange }) {
   const boxes = new Map();
   for (const { group, legend, options } of groups) {
-    const set = element(parent, "fieldset", "orbit-board-check-list");
+    const set = element(parent, "div", "orbit-ui-field orbit-board-check-group");
     set.dataset.group = group;
-    element(set, "legend", "orbit-ui-field-label", legend);
+    set.setAttribute("role", "group");
+    const label = element(set, "span", "orbit-ui-field-label", legend);
+    label.id = `orbit-board-addressing-${++groupSerial}`;
+    set.setAttribute("aria-labelledby", label.id);
     for (const option of options) {
       const row = element(set, "label", "orbit-board-check-row");
       const box = input(row, "checkbox", checked.includes(option.key));
@@ -55,11 +59,11 @@ function renderNoticeAddressing(form, { actor = "", members = [], agents = [], o
   to.dataset.field = "to";
   element(to, "span", "orbit-ui-field-label", "To");
   const recipients = checkGroups(to, options.recipients, { checked: [EVERYONE], onChange });
-  const more = element(form, "details", "orbit-board-more orbit-board-cosenders");
+  const more = element(form, "details", "orbit-ui-section orbit-board-cosenders");
   more.dataset.field = "with";
-  element(more, "summary", "orbit-ui-field-label", "Also from (optional)");
+  element(element(more, "summary", "orbit-ui-section-header"), "span", "orbit-ui-section-title", "Also from (optional)");
   element(more, "p", "orbit-ui-field-help", "Name the members or agents who send this notice with you. You stay its first sender.");
-  const senders = checkGroups(more, options.senders, { onChange });
+  const senders = checkGroups(element(more, "div", "orbit-ui-field"), options.senders, { onChange });
   const chosen = boxes => [...boxes].filter(([, box]) => box.checked).map(([key]) => key);
   return {
     recipients: () => chosen(recipients),

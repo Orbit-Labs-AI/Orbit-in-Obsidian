@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { LifecycleMonitor, electDevice, buildRank, compareRank, digestOf } = require("../lifecycle-monitor.js");
+const { LifecycleMonitor, electDevice, buildRank, compareRank, digestOf, lastStamp, AWAY_MS } = require("../lifecycle-monitor.js");
+const { place } = require("../store-layout.js");
 const R = require("../lifecycle-registries.js");
 
 const NOTICE_KEY = /^[A-Za-z0-9._:-]{1,128}$/;
@@ -13,7 +14,7 @@ const row = (path, notes) => ({ path, sha256: "00", bytes: 3, kind: "original", 
 const archiveOp = { schema: 1, id: "11111111-1111-4111-8111-111111111111", action: "archive", actor: "bob", device: "dev-b", at: "2026-12-04T01:00:00.000Z", state: "applied",
   documents: [{ path: "页.md", to: "Archive/2026-12-04-页/页.md", documentId: "" }], items: [], attachments: [{ path: "Attachments/x.png", to: ARCHIVED, choice: "archive", done: true }], supersedes: [], restores: [], errors: [] };
 
-function setup({ actor = "maint", device = "dev-a", admins = ["maint"], devices = [], ops = [archiveOp], findings = [], files = null } = {}) {
+function setup({ actor = "maint", device = "dev-a", admins = ["maint"], devices = [], ops = [archiveOp], findings = [], files = null, olderNotify = false } = {}) {
   const store = new Map(files || [
     ["Tools/obsidian/registries.json", DECLARATION],
     ["Attachments/清单.json", R.serialize({ version: 1, assets: [row("Attachments/x.png", ["页.md"])] })],
@@ -46,7 +47,8 @@ function setup({ actor = "maint", device = "dev-a", admins = ["maint"], devices 
     metadataCache: { resolvedLinks: {} },
     workspace: { on: () => ({}), offref: () => {}, trigger: () => {} },
     loadLocalStorage: key => local.get(key) ?? null, saveLocalStorage: (key, value) => local.set(key, value),
-    plugins: { plugins: { "orbit-notify": { api: { postNotice: async notice => { posted.push(notice); return { notice: { id: "n" + posted.length } }; } } } } },
+    plugins: { plugins: { "orbit-notify": { api: { postNotice: async notice => { posted.push({ ...notice, from: "member" }); return { notice: { id: "n" + posted.length } }; },
+      ...(olderNotify ? {} : { postSystemNotice: async notice => { posted.push({ ...notice, from: "orbit" }); return { notice: { id: "n" + posted.length } }; } }) } } } },
   };
   const plugin = { app, isAdmin: login => admins.includes(login), admins: () => admins, devices: new Map(devices.map(record => ["Collaboration/state/devices/" + record.login + "--" + record.device + ".json", { stat: "1:1", record, problem: "" }])), suiteBuild: () => "0.1.0+2026.12.04-dev.19", workspaceService: { ensureFolder: async () => {} }, setIssue: (key, error) => issues.push([key, error?.message || null]) };
   let scans = 0, active = 0, most = 0;
@@ -71,7 +73,7 @@ describe("the lifecycle monitor", () => {
     ];
     const one = electDevice(records, { admins: ["maint"] });
     const two = electDevice([...records].reverse(), { admins: ["maint"] });
-    assert.deepEqual(one, { device: "beta", candidates: 3 });
+    assert.deepEqual([one.device, one.candidates], ["beta", 3]);
     assert.deepEqual(two, one);
     assert.equal(electDevice(records, { admins: ["maint"], device: "omega", build: "0.1.0+2026.12.05-dev.20" }).device, "omega");
     const order = ["0.1.1+2026.12.01", "0.1.0+2026.12.04", "0.1.0+2026.12.04-dev.19", "0.1.0+2026.12.04-dev.18", "0.0.9+2026.11.09-dev.4", "unknown"].map(build => buildRank(build));
@@ -104,6 +106,8 @@ describe("the lifecycle monitor", () => {
     assert.ok(log.entries[0].undo.length > 0);
     assert.equal(posted.length, 1);
     assert.deepEqual(posted[0].to, ["maint"]);
+    assert.equal(posted[0].from, "orbit", "the digest comes from Orbit itself, so the one maintainer whose device posts it receives it too");
+    assert.match(posted[0].key, /^lifecycle-digest-\d{4}-\d\d-\d\d-[0-9a-f]{8}$/, "with the key that makes a second post of the same digest a no-op on every device");
     const again = await monitor.pass("test", { trace: true });
     assert.deepEqual(again.registries.map(entry => entry.state), ["current"]);
     assert.equal((await monitor.log({})).entries.length, 1);
@@ -156,6 +160,76 @@ describe("the lifecycle monitor", () => {
     monitor.dispose();
   });
 
+it("a maintainer device not seen for 48 hours is skipped, so a retired device never holds the repairs", () => {
+    const now = Date.parse("2026-12-10T12:00:00.000Z");
+    const records = [
+      { login: "maint", device: "aaa", build: "0.1.0+2026.12.05-dev.20", at: "2026-12-05T00:00:00.000Z" },
+      { login: "maint", device: "bbb", build: "0.1.0+2026.12.04-dev.19", at: "2026-12-04T00:00:00.000Z" },
+    ];
+    const away = electDevice(records, { admins: ["maint"], now, seen: new Map([["aaa", now - AWAY_MS - 1], ["bbb", now - 3600000]]) });
+    assert.deepEqual(away, { device: "bbb", candidates: 2, present: 1, away: ["aaa"] });
+    const back = electDevice(records, { admins: ["maint"], now, seen: new Map([["aaa", now - 60000], ["bbb", now - 3600000]]) });
+    assert.equal(back.device, "aaa");
+    const recordOnly = electDevice([{ ...records[0], at: new Date(now - 3600000).toISOString() }, records[1]], { admins: ["maint"], now, seen: new Map() });
+    assert.equal(recordOnly.device, "aaa");
+    assert.equal(AWAY_MS, 172800000);
+  });
+
+  it("every device reaches the same choice from the same records, in any order and whichever device asks", () => {
+    const now = Date.parse("2026-12-10T12:00:00.000Z");
+    const records = ["ccc", "aaa", "bbb"].map((device, index) => ({ login: "maint", device, build: "0.1.0+2026.12.04-dev.19", at: new Date(now - (index + 1) * 86400000 * 3).toISOString() }));
+    const seen = new Map([["ccc", now - 1000], ["aaa", now - 3 * 86400000], ["bbb", now - 2000]]);
+    const answers = ["aaa", "bbb", "ccc"].flatMap(device => [records, [...records].reverse()].map(list => electDevice(list, { admins: ["maint"], device, build: "0.1.0+2026.12.04-dev.19", now, seen }).device));
+    assert.deepEqual(new Set(answers), new Set(["bbb"]));
+    const nobody = electDevice(records, { admins: ["maint"], now: now + 30 * 86400000, seen });
+    assert.deepEqual([nobody.device, nobody.present], ["aaa", 0]);
+  });
+
+  it("presence is the last time in each maintainer device's diagnostics file of this month or the last", async () => {
+    const { monitor, store } = setup({ ops: [] });
+    const month = new Date().toISOString().slice(0, 7);
+    store.set(place("diagnostics") + "/" + month + "/maint--dev-a.jsonl", '{"ts":"2026-12-01T00:00:00.000Z"}\n{"ts":"2026-12-03T12:00:00.000Z"}\n');
+    store.set(place("diagnostics") + "/" + month + "/bob--dev-b.jsonl", '{"ts":"2026-12-04T00:00:00.000Z"}\n');
+    const seen = await monitor.presence();
+    assert.deepEqual([...seen], [["dev-a", Date.parse("2026-12-03T12:00:00.000Z")]]);
+    assert.equal(lastStamp('{"ts":"2026-12-03T12:00:00.000Z"}\nbroken\n'), Date.parse("2026-12-03T12:00:00.000Z"));
+  });
+
+  it("a registry write by a pass does not ask for another pass by its own write", async () => {
+    const { monitor } = setup({ findings: [] });
+    monitor.started = true;
+    await monitor.pass("test");
+    assert.equal(monitor.wanted, null);
+    monitor.touched(["Attachments/清单.json"]);
+    assert.equal(monitor.wanted, null);
+    monitor.touched(["Attachments/清单.json", "页.md"]);
+    assert.notEqual(monitor.wanted, null);
+    monitor.dispose();
+  });
+
+  it("background repairs wait while Orbit Sync has commits to pull, a merge to finish or conflicts", async () => {
+    const { monitor, store } = setup({ findings: [] });
+    const before = store.get("Attachments/清单.json");
+    monitor.app.plugins.plugins["orbit-sync"] = { api: { status: () => ({ behind: 2, conflicts: 0, waitingMerge: [] }) } };
+    const health = await monitor.pass("test");
+    assert.equal(health.acting, true);
+    assert.deepEqual(health.registries.map(entry => entry.state), ["pending"]);
+    assert.equal(store.get("Attachments/清单.json"), before);
+    monitor.app.plugins.plugins["orbit-sync"] = { api: { status: () => ({ behind: 0, conflicts: 0, waitingMerge: [] }) } };
+    assert.deepEqual((await monitor.pass("test")).registries.map(entry => entry.state), ["updated"]);
+    monitor.dispose();
+  });
+
+  it("the digest counts unused files only inside the attachment folders: tools, code and settings elsewhere are no person's to-do", async () => {
+    const files = [["Tools/obsidian/registries.json", DECLARATION], ["Attachments/清单.json", R.serialize({ version: 1, assets: [row("Attachments/x.png", [])] })], ["Attachments/x.png", "png"]];
+    const { monitor, posted } = setup({ ops: [], files, findings: [{ type: "orphan-attachment", path: "Tools/teamhub/cli.py", users: [] }, { type: "orphan-attachment", path: "Attachments/loose.png", users: [] }, { type: "orphan-attachment", path: "Tools/obsidian/sync.json", users: [] }] });
+    const health = await monitor.pass("test", { trace: true });
+    assert.deepEqual([health.counts["orphan-attachment"], health.counts["unused-file"], health.needPerson], [1, 2, 1]);
+    assert.equal(posted.length, 1);
+    assert.match(posted[0].body, /1 × orphan-attachment/);
+    monitor.dispose();
+  });
+
   it("passes never run two at once: a request during a pass waits for it", async () => {
     const { monitor, stats } = setup();
     await Promise.all([monitor.pass("one", { trace: true }), monitor.pass("two", { trace: true }), monitor.health({ refresh: true })]);
@@ -177,5 +251,14 @@ describe("the lifecycle monitor", () => {
     await assert.rejects(monitor.log({ limit: 0 }));
     await assert.rejects(monitor.log({ since: "yesterday" }));
     await assert.rejects(monitor.health({ refresh: "yes" }));
+  });
+
+  it("with an older Notify that has no Orbit notices the digest still goes out as before, with its key", async () => {
+    const { monitor, posted } = setup({ olderNotify: true, findings: [{ type: "leak", written: "person" }] });
+    await monitor.pass("test", { trace: true });
+    assert.equal(posted.length, 1);
+    assert.equal(posted[0].from, "member");
+    assert.match(posted[0].key, /^lifecycle-digest-/);
+    monitor.dispose();
   });
 });

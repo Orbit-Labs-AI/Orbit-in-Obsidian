@@ -46,7 +46,7 @@ function identityLabel(identity, actor = "") {
   if (!identity) return "";
   if (identity.agent === null) return identity.login === "*" ? t("Everyone") : identity.login === actor ? t("Yourself") : `@${identity.login}`;
   const agent = identity.agent === "*" ? "" : `${identity.agent.harness}/${identity.agent.model}`;
-  if (identity.login === "*") return agent ? t("{agent} of every member", { agent }) : t("Every agent");
+  if (identity.login === "*") return agent ? t("Every {agent}", { agent }) : t("Every agent");
   if (!agent) return identity.login === actor ? t("All your agents") : t("Every agent of @{login}", { login: identity.login });
   return identity.login === actor ? t("Your agent {agent}", { agent }) : t("{agent} of @{login}", { agent, login: identity.login });
 }

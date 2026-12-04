@@ -87,7 +87,7 @@ export default {
       const restored = await pollUntil(async () => { const rows = JSON.parse(await readNote(maint, MANIFEST)).assets; const only = rows.find(row => row.path === ONLY); return only && only.related_notes.includes(PAGE_A) ? rows : null; }, { tries: 60, waitMs: 1000 });
       const pageA = await readNote(maint, PAGE_A);
       ctx.check('after the restore the attachment\'s row is back at its path and lists page A again, read from the restored page\'s links', Boolean(restored), { rows: restored, pageA });
-      ctx.note('page A after the restore (Obsidian keeps a relative link that still resolves for it, clamped at the vault root): ' + JSON.stringify(pageA.split('\n').filter(line => line.includes('](')))); 
+      ctx.note('page A after the restore (Obsidian keeps a relative link that still resolves for it, clamped at the vault root): ' + JSON.stringify(pageA.split('\n').filter(line => line.includes(']('))));
       toolCheck(ctx, ctx.device('maint'), 'after the restore');
       await syncNow(maint); await syncNow(bob1);
     });

@@ -1,7 +1,7 @@
 "use strict";
 
 const { place, inStore } = require("./store-layout");
-const { teamConfigPath, rootNames } = require("./vault-paths");
+const { teamConfigPath, rootNames, resolveTop } = require("./vault-paths");
 const { newId } = require("../orbit-core/runtime/ids");
 const { t } = require("../orbit-core/runtime/i18n");
 const registries = require("./lifecycle-registries");
@@ -21,6 +21,9 @@ const HEALTH_SAMPLE = 20;
 const LOG_LIMIT = 100;
 const LOG_MAX = 500;
 const DIGEST_DAYS = 7;
+const AWAY_MS = 172800000;
+const PRESENCE_EVERY_MS = 600000;
+const SELF_WRITE_MS = 5000;
 const BULK_PULL = 50;
 const PERSON_TYPES = Object.freeze(["leak", "partial-operation", "forked", "orphan-attachment", "unreadable-operation", "registry-missing", "registry-changed", "registry-unregistered", "registry-unreadable", "expired-batch", "cycle", "dangling-record"]);
 const ACTION_TEXT = Object.freeze({
@@ -58,16 +61,32 @@ function compareRank(a, b) {
   return 0;
 }
 
-function electDevice(records, { admins = [], device = "", build = "" } = {}) {
+function lastSeenOf(record, seen) {
+  const at = Date.parse(record?.at || "");
+  return Math.max(Number.isFinite(at) ? at : 0, Number(seen?.get?.(record?.device)) || 0);
+}
+
+function electDevice(records, { admins = [], device = "", build = "", seen = new Map(), now = Date.now(), awayMs = AWAY_MS } = {}) {
   const wanted = new Set(admins);
   const candidates = new Map();
   for (const record of Array.isArray(records) ? records : []) {
     if (!record || !wanted.has(record.login) || typeof record.device !== "string" || !record.device) continue;
-    candidates.set(record.device, buildRank(record.build));
+    candidates.set(record.device, { rank: buildRank(record.build), seen: lastSeenOf(record, seen) });
   }
-  if (device) candidates.set(device, buildRank(build));
-  const ranked = [...candidates].sort((a, b) => compareRank(b[1], a[1]) || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
-  return { device: ranked[0]?.[0] || "", candidates: ranked.length };
+  if (device && !candidates.has(device)) candidates.set(device, { rank: buildRank(build), seen: Number(seen?.get?.(device)) || 0 });
+  const all = [...candidates];
+  const present = all.filter(([, entry]) => now - entry.seen <= awayMs);
+  const pool = present.length ? present : all;
+  const ranked = pool.sort((a, b) => compareRank(b[1].rank, a[1].rank) || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  return { device: ranked[0]?.[0] || "", candidates: all.length, present: present.length, away: all.filter(([, entry]) => now - entry.seen > awayMs).map(([id]) => id).sort() };
+}
+
+function lastStamp(text) {
+  const lines = typeof text === "string" ? text.trimEnd().split("\n") : [];
+  for (let index = lines.length - 1; index >= 0; index--) {
+    try { const value = Date.parse(JSON.parse(lines[index])?.ts || ""); if (Number.isFinite(value)) return value; } catch {}
+  }
+  return 0;
 }
 
 function digestOf(findings, { now = Date.now() } = {}) {
@@ -105,6 +124,9 @@ class LifecycleMonitor {
     this.pending = new Map();
     this.declarationCache = null;
     this.dirtyNotes = new Set();
+    this.selfWrites = new Map();
+    this.presenceCache = { at: 0, files: new Map(), seen: new Map() };
+    this.runs = 0;
     this.started = false;
     this.disposed = false;
     this.refs = [];
@@ -134,6 +156,9 @@ class LifecycleMonitor {
 
   touched(paths = []) {
     if (!this.started) return;
+    const now = Date.now();
+    for (const [path, until] of this.selfWrites) if (until < now) this.selfWrites.delete(path);
+    if (paths.length && paths.every(path => this.selfWrites.has(path))) return;
     for (const path of paths) if (typeof path === "string" && path.endsWith(".md") && this.dirtyNotes.size < PARSE_MAX) this.dirtyNotes.add(path);
     this.request("vault", EVENT_PASS_MS);
   }
@@ -177,12 +202,14 @@ class LifecycleMonitor {
   async run(reason, { trace }) {
     const started = Date.now();
     const errors = [];
+    this.runs++;
+    await this.presence().catch(() => null);
     const election = this.election();
     let registryReport = [];
     const dirty = [...this.dirtyNotes];
     try {
       await this.service.load();
-      registryReport = await this.settleRegistries({ cause: "pass:" + reason, write: election.acting, parse: dirty });
+      registryReport = await this.settleRegistries({ cause: "pass:" + reason, write: election.acting && this.syncReady(), parse: dirty });
       for (const path of dirty) this.dirtyNotes.delete(path);
     } catch (error) { errors.push("registries: " + messageOf(error)); }
     if (trace || !this.lastTrace) {
@@ -196,7 +223,9 @@ class LifecycleMonitor {
     let expired = [];
     try { expired = await this.expired(); } catch (error) { errors.push("archive: " + messageOf(error)); }
     const registryFindings = registryReport.flatMap(entry => entry.findings);
-    const findings = [...this.traceFindings, ...registryFindings, ...expired.map(entry => ({ type: "expired-batch", operation: entry.operation, count: entry.count, paths: entry.paths, days: entry.days, written: "person" }))];
+    const folders = [resolveTop(rootNames(this.app), "attachments"), ...registryReport.map(entry => (this.declarationCache?.value?.registries || []).find(spec => spec.id === entry.id)?.files).filter(Boolean)];
+    const traced = this.traceFindings.map(finding => finding.type === "orphan-attachment" && !folders.some(folder => registries.within(finding.path, folder)) ? { ...finding, type: "unused-file", written: "derived" } : finding);
+    const findings = [...traced, ...registryFindings, ...expired.map(entry => ({ type: "expired-batch", operation: entry.operation, count: entry.count, paths: entry.paths, days: entry.days, written: "person" }))];
     const counts = {};
     for (const finding of findings) counts[finding.type] = (counts[finding.type] || 0) + 1;
     const person = findings.filter(finding => PERSON_TYPES.includes(finding.type));
@@ -222,8 +251,47 @@ class LifecycleMonitor {
     try { records = [...(this.plugin.devices?.values?.() || [])].map(entry => entry?.record || entry).filter(Boolean); } catch { records = []; }
     let build = "";
     try { build = this.plugin.suiteBuild?.() || ""; } catch { build = ""; }
-    const chosen = electDevice(records, { admins: this.plugin.admins?.() || [], device, build });
-    return { acting: chosen.device === device, device: chosen.device, candidates: chosen.candidates };
+    const chosen = electDevice(records, { admins: this.plugin.admins?.() || [], device, build, seen: this.presenceCache.seen });
+    return { acting: chosen.device === device, device: chosen.device, candidates: chosen.candidates, away: chosen.away };
+  }
+
+  async presence() {
+    const now = Date.now();
+    if (now - this.presenceCache.at < PRESENCE_EVERY_MS && this.presenceCache.at) return this.presenceCache.seen;
+    const adapter = this.app?.vault?.adapter, admins = new Set(this.plugin.admins?.() || []), seen = new Map();
+    if (!adapter || !admins.size) return seen;
+    const months = [new Date(now).toISOString().slice(0, 7), new Date(Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth() - 1, 15)).toISOString().slice(0, 7)];
+    for (const month of months) {
+      const folder = place("diagnostics") + "/" + month;
+      let files = [];
+      try { files = await adapter.exists(folder) ? (await adapter.list(folder)).files : []; } catch { files = []; }
+      for (const path of files) {
+        const match = /^([A-Za-z0-9-]+)--([A-Za-z0-9-]+)\.jsonl$/.exec(nameOf(path));
+        if (!match || !admins.has(match[1])) continue;
+        let stamp = "";
+        try { const stat = await adapter.stat(path); stamp = stat ? stat.size + ":" + stat.mtime : ""; } catch { stamp = ""; }
+        let value = this.presenceCache.files.get(path);
+        if (!value || value.stamp !== stamp || !stamp) {
+          let text = "";
+          try { text = await adapter.read(path); } catch { text = ""; }
+          value = { stamp, seen: lastStamp(text) };
+          this.presenceCache.files.set(path, value);
+        }
+        seen.set(match[2], Math.max(seen.get(match[2]) || 0, value.seen));
+      }
+    }
+    this.presenceCache.at = now;
+    this.presenceCache.seen = seen;
+    return seen;
+  }
+
+  syncReady() {
+    const sync = this.app.plugins?.plugins?.["orbit-sync"]?.api;
+    if (typeof sync?.status !== "function") return true;
+    try {
+      const status = sync.status() || {};
+      return !(Number(status.behind) > 0 || Number(status.conflicts) > 0 || (Array.isArray(status.waitingMerge) && status.waitingMerge.length > 0));
+    } catch { return true; }
   }
 
   async declarations() {
@@ -348,6 +416,7 @@ class LifecycleMonitor {
         if (current !== before) ({ before, manifest, planned } = await plan());
         if (!planned.changed) { entry.state = "current"; continue; }
         const next = registries.serialize(planned.manifest);
+        this.selfWrites.set(file.path, Date.now() + SELF_WRITE_MS);
         await this.app.vault.adapter.write(file.path, next);
         this.pending.delete(spec.id);
         entry.state = "updated";
@@ -455,10 +524,11 @@ class LifecycleMonitor {
     if (last && last.signature === digest.signature && now - (Number(last.at) || 0) < DIGEST_EVERY_MS * DIGEST_DAYS) return null;
     if (last && now - (Number(last.at) || 0) < DIGEST_EVERY_MS) return null;
     const notify = this.app.plugins?.plugins?.["orbit-notify"]?.api;
-    if (typeof notify?.postNotice !== "function") return null;
+    const post = typeof notify?.postSystemNotice === "function" ? notify.postSystemNotice : typeof notify?.postNotice === "function" ? notify.postNotice : null;
+    if (!post) return null;
     const admins = (this.plugin.admins?.() || []).filter(Boolean);
     if (!admins.length) return null;
-    const result = await notify.postNotice({ to: admins.slice(0, 50), title: digest.title, body: digest.body, key: digest.key, days: DIGEST_DAYS });
+    const result = await post.call(notify, { to: admins.slice(0, 50), title: digest.title, body: digest.body, key: digest.key, days: DIGEST_DAYS });
     try { this.app.saveLocalStorage?.(key, { signature: digest.signature, at: now, notice: result?.notice?.id || "" }); } catch {}
     this.logger()?.info?.("lifecycle.digest", { findings: digest.total, types: Object.keys(digest.counts).length });
     return result;
@@ -473,4 +543,4 @@ class LifecycleMonitor {
   }
 }
 
-module.exports = { LifecycleMonitor, electDevice, buildRank, compareRank, digestOf, PERSON_TYPES, TRACE_EVERY_MS };
+module.exports = { LifecycleMonitor, electDevice, buildRank, compareRank, digestOf, lastStamp, PERSON_TYPES, TRACE_EVERY_MS, AWAY_MS };
