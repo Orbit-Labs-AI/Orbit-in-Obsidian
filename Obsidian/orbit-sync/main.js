@@ -24181,6 +24181,7 @@ const TABS_MAX_LEAVES = 40;
 const LAYOUT_CAPTURE_DELAY_MS = 4000;
 const OWN_APPLY_QUIET_MS = 6000;
 const STARTUP_QUIET_MS = 8000;
+const CAPTURE_DEFERRALS_MAX = 30;
 const TABS_SAVE_INTERVAL_MS = 10 * 60000;
 const TABS_BLUR_SAVE_GAP_MS = 2 * 60000;
 const PRELOAD_WAIT_MS = 1500;
@@ -24561,12 +24562,23 @@ class LayoutSync {
     try { this.plugin.log?.info?.(event, data); } catch { return; }
   }
   onLayoutChange() {
-    if (this.stopped || !this.desktop || !this.config?.ready) return;
+    if (this.stopped || !this.desktop) return;
+    this.captureDeferrals = 0;
+    this.deferCapture(LAYOUT_CAPTURE_DELAY_MS);
+  }
+  deferCapture(wait) {
+    if (!this.layoutRef || this.stopped) return;
     window.clearTimeout(this.captureTimer);
-    this.captureTimer = window.setTimeout(() => { this.capture().catch(error => this.report("sync.layout-capture-failed", error)); }, LAYOUT_CAPTURE_DELAY_MS);
+    this.captureTimer = window.setTimeout(() => { this.captureTimer = null; this.capture().catch(error => this.report("sync.layout-capture-failed", error)); }, wait);
+  }
+  captureWait() {
+    if (!this.config?.ready || this.config.isReloading?.()) return LAYOUT_CAPTURE_DELAY_MS;
+    return Math.max(0, (this.ownApply || 0) + OWN_APPLY_QUIET_MS - Date.now(), (this.startedAt || 0) + STARTUP_QUIET_MS - Date.now());
   }
   async capture() {
-    if (this.stopped || !this.config?.ready || this.config.isReloading?.() || Date.now() - this.ownApply < OWN_APPLY_QUIET_MS || Date.now() - (this.startedAt || 0) < STARTUP_QUIET_MS) return;
+    if (this.stopped) return;
+    const wait = this.captureWait();
+    if (wait > 0) { if ((this.captureDeferrals = (this.captureDeferrals || 0) + 1) <= CAPTURE_DEFERRALS_MAX) this.deferCapture(wait); return; }
     const layout = this.currentLayout();
     if (!layout || this.syncPaused()) return;
     await this.captureTeam(layout);
