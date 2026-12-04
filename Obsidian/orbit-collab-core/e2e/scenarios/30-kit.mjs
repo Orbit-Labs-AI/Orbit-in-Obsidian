@@ -196,6 +196,7 @@ function gallery() {
   ids.layout = kit.segmented(segRow, { label: '布局', value: 'list', options: LAYOUTS });
   kit.segmented(segRow, { label: '布局', value: 'board', iconsOnly: true, options: LAYOUTS });
   kit.segmented(segRow, { value: 'body', options: [{ id: 'body', label: '正文' }, { id: 'props', label: '含属性' }] });
+  kit.segmented(segRow, { label: '整组', value: 'archive', quiet: true, options: [{ id: 'keep', label: '保留' }, { id: 'archive', label: '归档' }] });
   const tabRow = line(g, 'Tabs');
   kit.segmented(tabRow, { label: '列表', value: 'tasks', options: TABS });
   const legacy = kit.el(tabRow, 'div', 'orbit-ui-segmented');

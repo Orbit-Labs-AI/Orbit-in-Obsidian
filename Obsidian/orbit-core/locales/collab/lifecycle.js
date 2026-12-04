@@ -224,4 +224,5 @@ module.exports = {
   "document.archive the pages again: {paths}.": "用 document.archive 再次归档这些页面：{paths}。",
   "Removed {positions} whiteboard position(s) of tasks that no longer exist and {temporary} unfinished temporary file(s).": "已移除 {positions} 个已不存在任务的白板位置和 {temporary} 个未完成的临时文件。",
   "Nothing to undo: positions of missing tasks and stale temporary files are derived.": "无需撤销：已不存在任务的位置和过期临时文件都是派生数据。",
+  "Whole group": "整组",
 };
