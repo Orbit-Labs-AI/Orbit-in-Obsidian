@@ -266,31 +266,13 @@ class OrbitPersonalPlugin extends Plugin {
   }
 
   createApi() {
-    const reviews = Object.freeze({
-      version: 1, revision: () => this.reviewService.revision(),
-      get: p => this.reviewService.get(p), list: () => this.reviewService.list(),
-      transition: (p, to, o) => this.reviewService.transition(p, to, o),
-      timeline: p => this.reviewService.timeline(p), request: p => this.reviewService.request(p), revised: p => this.reviewService.revised(p),
-    });
-    const choices = Object.freeze({
-      version: 1, revision: () => this.choiceService.revision(),
-      list: f => this.choiceService.list(f), get: id => this.choiceService.get(id),
-      create: v => this.choiceService.create(v), update: (id, p) => this.choiceService.update(id, p),
-      conclude: (id, opt, r) => this.choiceService.conclude(id, opt, r),
-      archive: (id, a) => this.choiceService.archive(id, a), remove: id => this.choiceService.remove(id), restore: id => this.choiceService.restore(id),
-      revisitDue: n => this.choiceService.revisitDue(n), subscribe: fn => this.choiceService.subscribe(fn),
-    });
-    const lifecycle = Object.freeze({
-      version: 1,
-      impact: o => this.lifecycleService.impact(o), apply: o => this.lifecycleService.apply(o), restore: o => this.lifecycleService.restore(o),
-      scanAttachments: () => this.lifecycleService.scanAttachments(), collectOrphans: o => this.lifecycleService.collectOrphans(o), health: () => this.lifecycleService.health(),
-    });
-    const comments = Object.freeze({
-      version: 1, threads: f => this.commentService.threads(f), thread: id => this.commentService.thread(id),
-      pathThreads: p => this.commentService.pathThreads(p), threadsRevision: () => this.commentService.threadsRevision(),
-      reveal: r => this.commentService.reveal(r), reply: i => this.commentService.personReply(i),
-      setState: i => this.commentService.personState(i), subscribe: fn => this.commentService.subscribe(fn),
-    });
+    const bind = (svc, names, extra = {}) => Object.freeze({ version: 1, ...Object.fromEntries(names.map(n => [n, (...a) => svc[n](...a)])), ...extra });
+    const facets = {
+      reviews: bind(this.reviewService, ["revision", "get", "list", "transition", "timeline", "request", "revised"]),
+      choices: bind(this.choiceService, ["revision", "list", "get", "create", "update", "conclude", "archive", "remove", "restore", "revisitDue", "subscribe"]),
+      lifecycle: bind(this.lifecycleService, ["impact", "apply", "restore", "scanAttachments", "collectOrphans", "health"]),
+      comments: bind(this.commentService, ["threads", "thread", "pathThreads", "threadsRevision", "reveal", "subscribe"], { reply: i => this.commentService.personReply(i), setState: i => this.commentService.personState(i) }),
+    };
     const api = {
       version: 1, build: this.build(), workspace: this.workspaceService, router: this.router,
       properties: Object.freeze({ version: 1, order: properties.ORDER }),
@@ -300,10 +282,7 @@ class OrbitPersonalPlugin extends Plugin {
       get: (kind, id) => kind === "task" ? this.workspaceService.get(id) : kind === "choice" ? this.choiceService.get(id) : undefined,
       list: kind => kind === "task" ? this.workspaceService.list() : kind === "choice" ? this.choiceService.list() : [],
     };
-    Object.defineProperty(api, "comments", { enumerable: true, get: () => this.disposed ? null : comments });
-    Object.defineProperty(api, "reviews", { enumerable: true, get: () => this.disposed ? null : reviews });
-    Object.defineProperty(api, "choices", { enumerable: true, get: () => this.disposed ? null : choices });
-    Object.defineProperty(api, "lifecycle", { enumerable: true, get: () => this.disposed ? null : lifecycle });
+    for (const [k, v] of Object.entries(facets)) Object.defineProperty(api, k, { enumerable: true, get: () => this.disposed ? null : v });
     return Object.freeze(api);
   }
 
@@ -321,7 +300,7 @@ class OrbitPersonalPlugin extends Plugin {
     const { operation, ...args } = request, ws = this.workspaceService, reviews = this.reviewService;
     if (operation?.startsWith("comment.")) return this.commentService.request(operation, args);
     if (operation?.startsWith("choice.")) { this.assertReady(); return this.choiceService.request(operation, args); }
-    if (operation?.startsWith("lifecycle.") || ["document.archive", "document.delete", "document.restore"].includes(operation)) {
+    if (operation?.startsWith("lifecycle.") || operation?.startsWith("document.")) {
       this.assertReady(); return this.lifecycleService.request(operation, args);
     }
     switch (operation) {

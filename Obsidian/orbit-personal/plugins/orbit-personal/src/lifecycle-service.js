@@ -129,6 +129,12 @@ class LifecycleService {
     }
     return candidate;
   }
+  async moveFile(file, dest) {
+    const parent = dest.includes("/") ? dest.slice(0, dest.lastIndexOf("/")) : "";
+    if (parent) await ensureFolder(this.vault, parent);
+    if (typeof this.app.fileManager?.renameFile === "function") await this.app.fileManager.renameFile(file, dest);
+    else await this.vault.rename(file, dest);
+  }
   async apply({ action = "archive", paths = [], to = "", dryRun = false } = {}) {
     return this.enqueue(async () => {
       if (!["archive", "delete"].includes(action)) throw new Error(t("Unsupported lifecycle action."));
@@ -140,9 +146,7 @@ class LifecycleService {
         if (!(file instanceof TFile)) continue;
         if (action === "archive") {
           const dest = await this.freeArchivePath(p, to);
-          await ensureFolder(this.vault, dest.slice(0, dest.lastIndexOf("/")));
-          if (typeof this.app.fileManager?.renameFile === "function") await this.app.fileManager.renameFile(file, dest);
-          else await this.vault.rename(file, dest);
+          await this.moveFile(file, dest);
           moves.push({ from: p, to: dest });
         } else {
           if (typeof this.vault.trash === "function") await this.vault.trash(file, true);
@@ -177,10 +181,7 @@ class LifecycleService {
         if (!m.to) continue;
         const file = this.vault.getAbstractFileByPath(m.to);
         if (!(file instanceof TFile)) continue;
-        const parent = m.from.includes("/") ? m.from.slice(0, m.from.lastIndexOf("/")) : "";
-        if (parent) await ensureFolder(this.vault, parent);
-        if (typeof this.app.fileManager?.renameFile === "function") await this.app.fileManager.renameFile(file, m.from);
-        else await this.vault.rename(file, m.from);
+        await this.moveFile(file, m.from);
         restored.push({ from: m.to, to: m.from });
       }
       for (const tid of op.archivedTasks || []) { try { await this.plugin.workspaceService?.updateTask?.(tid, { archived: false }); } catch {} }
@@ -237,9 +238,7 @@ class LifecycleService {
         const f = this.vault.getAbstractFileByPath(p);
         if (!(f instanceof TFile)) continue;
         const dest = await this.freeArchivePath(p, `Archive/Attachments/${monthStamp()}`);
-        await ensureFolder(this.vault, dest.slice(0, dest.lastIndexOf("/")));
-        if (typeof this.app.fileManager?.renameFile === "function") await this.app.fileManager.renameFile(f, dest);
-        else await this.vault.rename(f, dest);
+        await this.moveFile(f, dest);
         archived.push({ from: p, to: dest });
       }
       await this.scanAttachmentsInternal();
@@ -252,14 +251,15 @@ class LifecycleService {
     return { attachments: assets.length, orphans, operations: this.ops.size, updatedAt: this.manifest.updatedAt };
   }
   async request(op, args = {}) {
+    const paths = args.paths || (args.path ? [args.path] : []);
     switch (op) {
-      case "lifecycle.impact": return this.impact(args);
-      case "lifecycle.scan": return this.scanAttachments();
+      case "lifecycle.impact": return this.impact({ ...args, paths });
+      case "lifecycle.scan": case "document.attachments": return this.scanAttachments();
       case "lifecycle.collect": return this.collectOrphans({ dryRun: args.dryRun !== false });
-      case "lifecycle.health": return this.health();
-      case "document.archive": return this.apply({ action: "archive", paths: args.paths, to: args.to || "", dryRun: args.dryRun === true });
-      case "document.delete": return this.apply({ action: "delete", paths: args.paths, dryRun: args.dryRun === true });
-      case "document.restore": return this.restore({ path: args.path || "", operationId: args.operationId || "", dryRun: args.dryRun === true });
+      case "lifecycle.health": case "document.health": return this.health();
+      case "lifecycle.archive": case "document.archive": return this.apply({ action: "archive", paths, to: args.to || "", dryRun: args.dryRun === true });
+      case "document.delete": return this.apply({ action: "delete", paths, dryRun: args.dryRun === true });
+      case "lifecycle.restore": case "document.restore": return this.restore({ path: args.path || "", operationId: args.operationId || "", dryRun: args.dryRun === true });
       default: throw new Error(t("Unknown request operation."));
     }
   }

@@ -57,14 +57,14 @@ export async function run(env, built, run, results) {
     });
     run.check('Structured Task DB persists new task under Orbit/data/tasks without Git', createdTask.ok && taskFiles.some(f => f.endsWith('.jsonl')), { createdTask, taskFiles });
 
-    const choice = await request(plain, { operation: 'choice.create', title: 'Keep single Orbit store', options: [{ label: 'Orbit/' }, { label: 'Split folders' }], linkedNotes: [NOTE], revisitAt: '2026-12-05' });
-    const concluded = choice.ok ? await request(plain, { operation: 'choice.conclude', id: choice.result.id, chosen: 'Orbit/', rationale: 'Single backup folder' }) : { ok: false };
-    run.check('Choice Log creates and concludes a personal choice inside Orbit/data/choices', choice.ok && concluded.ok && concluded.result.status === 'concluded', { choice, concluded });
+    const choice = await request(plain, { operation: 'choice.create', title: 'Keep single Orbit store', options: [{ id: 'orbit', label: 'Orbit/' }, { id: 'split', label: 'Split folders' }], links: { notes: [NOTE] }, revisitAt: '2026-12-05' });
+    const concluded = choice.ok ? await request(plain, { operation: 'choice.conclude', id: choice.result.id, optionId: 'orbit', rationale: 'Single backup folder' }) : { ok: false };
+    run.check('Choice Log creates and concludes a personal choice inside Orbit/data/choices', choice.ok && concluded.ok && concluded.result.status === 'settled', { choice, concluded });
 
     const routed = await plain.eval(async id => {
       const shared = window.app[Symbol.for('orbit.shared.v1')];
       if (!shared?.router?.open) return { ok: false, reason: 'no router' };
-      const opened = await shared.router.open('board.openTask', { taskId: id });
+      const opened = await shared.router.open('board.openTask', { id });
       return { ok: Boolean(opened), routes: typeof shared.router.has === 'function' ? shared.router.has('board.openTask') : null };
     }, createdTask.ok ? createdTask.result.id : '');
     run.check('OrbitRouter opens task in Board Master-Detail view', routed.ok, routed);
@@ -72,11 +72,11 @@ export async function run(env, built, run, results) {
     const commented = await request(plain, { operation: 'comment.post', path: NOTE, selector: { quote: PASSAGE }, text: 'Check milestone wording.', agent: AGENT });
     run.check('Comment attaches to note in non-Git vault', commented.ok && commented.result.anchor.status === 'attached', commented);
 
-    const impact = await request(plain, { operation: 'lifecycle.impact', path: NOTE });
-    const archived = await request(plain, { operation: 'lifecycle.archive', path: NOTE });
-    const restored = archived.ok ? await request(plain, { operation: 'lifecycle.restore', path: archived.result.to }) : { ok: false };
+    const impact = await request(plain, { operation: 'lifecycle.impact', paths: [NOTE] });
+    const archived = await request(plain, { operation: 'lifecycle.archive', paths: [NOTE] });
+    const restored = archived.ok && archived.result.moves?.[0]?.to ? await request(plain, { operation: 'lifecycle.restore', path: archived.result.moves[0].to }) : { ok: false };
     const manifest = await request(plain, { operation: 'document.attachments' });
-    run.check('Document lifecycle computes impact, archives/restores and indexes Orbit/data/attachments.json', impact.ok && archived.ok && restored.ok && manifest.ok && Array.isArray(manifest.result.entries), { impact, archived, restored, manifest });
+    run.check('Document lifecycle computes impact, archives/restores and indexes Orbit/data/attachments.json', impact.ok && archived.ok && restored.ok && manifest.ok && Array.isArray(manifest.result.assets), { impact, archived, restored, manifest });
 
     const notifyList = await request(plain, { operation: 'reminders.list' });
     run.check('Reminders include due task and choice revisit items', notifyList.ok && Array.isArray(notifyList.result?.items || notifyList.result), notifyList);
